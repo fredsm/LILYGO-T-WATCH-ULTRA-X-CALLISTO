@@ -1,8 +1,8 @@
 # Shared Watch SDK — Phase 2 portable contracts
 
-Status: all stages have a portable design baseline; initial service contracts and
-C function-table adapter implemented and host tested.
-No SDK service is wired into the watch, no ELF entrypoint is published,
+Status: portable service contracts and opt-in firmware adapters implemented.
+Host tests passed; full LVGL and ESP32-S3 integration builds are pending CI.
+No add-on engine or manager starts at boot, no ELF entrypoint is published,
 and the Xtensa binary ABI is **not frozen** until Phase 1 target validation.
 
 ## Stages
@@ -10,16 +10,16 @@ and the Xtensa binary ABI is **not frozen** until Phase 1 target validation.
 | Stage | Service | Status |
 |---|---|---|
 | 2A | Version, identity, owner lifetime, stable status types | Portable prototype + host tests |
-| 2B | UI | Bounded widget model + commands; renderer pending |
-| 2C | Navigation | Owned history / scene epochs; firmware router pending |
-| 2D | Input | Typed input / lock gate; keyboard adapter pending |
-| 2E | Events | FIFO/coalescing/subscriptions; mailbox bridge pending |
-| 2F | Tasks/timers | bounded timers/deadline, request broker; worker bridge pending |
-| 2G | Storage | path validation / request broker; FFat backend pending |
-| 2H | Networking | HTTPS admission/job/ACK; TLS backend pending |
+| 2B | UI | Bounded widget model + commands; opt-in LVGL renderer |
+| 2C | Navigation | Owned history / scene epochs; host Back/Power route; Tools registration later |
+| 2D | Input | Typed input / lock gate; central keyboard adapter |
+| 2E | Events | FIFO/coalescing/subscriptions; SPSC mailbox bridge |
+| 2F | Tasks/timers | bounded timers/deadline, request broker; worker bridge; actual scheduler later |
+| 2G | Storage | path validation / request broker; bounded FFat backend |
+| 2H | Networking | HTTPS admission/job/ACK; managed TLS backend; target test pending |
 | 2I | Hardware | GPS/sensor snapshots; managed radio/audio adapters pending |
-| 2J | Power | read-only snapshot and visibility gate; lifecycle bridge pending |
-| 2K | Diagnostics | permission/freshness-checked snapshot; cache bridge pending |
+| 2J | Power | read-only snapshot and visibility gate; shutdown + visibility bridge |
+| 2K | Diagnostics | permission/freshness-checked snapshot; cache-only bridge |
 | 2L | Permissions and validation | admission, ownership, bounds, teardown tests; target integration pending |
 
 ## 2A design
@@ -79,9 +79,8 @@ cmake --build build/sdk --parallel 2
 ctest --test-dir build/sdk --output-on-failure
 ```
 
-The independent Add-on contracts workflow checks manifest validation,
-C/C++ SDK contracts, host-native fixture and Lua resource probe. The sdk/
-project is not linked into the existing firmware/simulator builds yet.
-The local workspace lacks CMake and target compiler; equivalent direct
-GCC/G++ test builds passed with warnings treated as errors. CI execution
-is separate from these local results.
+The independent Add-on contracts workflow checks manifests, C/C++ SDK
+contracts, host-native fixture and Lua resource probe. It also builds the
+opt-in simulator and firmware adapters. The default simulator and firmware
+remain free of the SDK runtime. See [integration notes](addon-sdk-integration.md)
+for the 2M–2Q implementation, validation gates and remaining runtime work.

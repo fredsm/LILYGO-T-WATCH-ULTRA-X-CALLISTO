@@ -184,9 +184,9 @@ cancellation. Only after both UI and request ACKs, plus externally verified
 runtime quiescence, retire resource handles and owner token. Never unload
 ELF with active code on stack or unretired callbacks. Generation never wraps.
 The queue-independent cleanup path is available even with screen off or UI
-FIFO saturated. Actual cross-core wake/ACK and crash recovery need integration.
+FIFO saturated. Cross-core value mailboxes and ACKs are implemented in the opt-in adapter; the engine scheduler and crash recovery remain later runtime work.
 
-## Firmware binding map (next integration pass; not wired yet)
+## Firmware binding map (opt-in integration; see adapter notes)
 
 | Candidate service | Existing firmware owner/adapter |
 |---|---|
@@ -205,8 +205,7 @@ FIFO saturated. Actual cross-core wake/ACK and crash recovery need integration.
 | Diagnostics | diagnostics_snapshot / CPU governor |
 | Cleanup | UI owner ACK + managed worker completion + power lifecycle |
 
-During integration, start with read-only cache adapters and simulator
-backends, then enable the guarded UI/worker bridges. Do not touch production
+The opt-in integration implements the guarded UI/worker bridges and read-only cache adapters. Do not touch production
 boot, layout parser, driver ownership, or power behavior merely by including
 the SDK header. The candidate service table can be exercised in desktop tests
 now; the actual C++ ELF entry point/ABI and Lua binding happen only after
@@ -220,3 +219,5 @@ dispatch/callback owner scope. Existing C header and owner tests and
 manifest schema checks remain. Add-on contracts workflow compiles these via
 sdk/CMakeLists.txt. Host model tests are not the 60-screen simulator or
 ESP32-S3 firmware build, and do not establish real-time latency or target ABI.
+
+See [Phase 2 adapter integration](addon-sdk-integration.md) for precise build and validation status.

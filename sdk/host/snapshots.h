@@ -18,6 +18,9 @@ public:
     tw_status gps(tw_owner, uint64_t now, uint32_t max_age, tw_gps_snapshot&) const;
     tw_status sensors(tw_owner, uint64_t now, uint32_t max_age, tw_sensor_snapshot&) const;
     tw_status diagnostics(tw_owner, uint64_t now, uint32_t max_age, tw_diagnostics_snapshot&) const;
+    void invalidate_time() {time_={};}
+    void invalidate_diagnostics() {diagnostics_={};}
+    void invalidate_sensors() {sensors_={};}
     void invalidate() { power_={}; time_={}; gps_={}; sensors_={}; diagnostics_={}; }
 private:
     template<class T> struct Sample { T value{}; bool valid=false; };

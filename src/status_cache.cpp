@@ -7,7 +7,7 @@
 #endif
 namespace {
 struct tm base={};
-uint32_t base_at=0;
+uint32_t base_at=0,battery_at=0;
 bool clock_valid=false,battery_valid=false,charging=false;
 int battery=0;
 #ifdef TWATCH_SIMULATOR
@@ -41,7 +41,7 @@ void status_cache_sample_battery(){
     if(i2c_bus_failures()!=before)return;
     event_publish(e);
     if(event_take(UiEventKind::Battery,e)){
-        Guard guard;battery=e.value;charging=e.first;battery_valid=true;
+        Guard guard;battery=e.value;charging=e.first;battery_at=millis();battery_valid=true;
     }
 }
 void status_cache_clock(struct tm* utc){
@@ -63,4 +63,13 @@ bool status_cache_charging(){
     {Guard guard;valid=battery_valid;}
     if(!valid && ui_task_is_owner())status_cache_sample_battery();
     Guard guard;return charging;
+}
+
+StatusCacheSnapshot status_cache_snapshot(){
+    Guard guard;
+    StatusCacheSnapshot out{};
+    out.utc=base;out.clock_at=base_at;out.battery_at=battery_at;
+    out.clock_valid=clock_valid;out.battery_valid=battery_valid;
+    out.battery_percent=battery_valid?battery:-1;out.charging=battery_valid&&charging;
+    return out;
 }

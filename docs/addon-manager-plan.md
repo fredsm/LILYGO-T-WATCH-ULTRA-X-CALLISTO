@@ -60,8 +60,9 @@ They do not execute add-ons or modify firmware/simulator behavior.
 Phase 1 host feasibility has passed and an isolated ESP32-S3 probe is
 prepared; real-device validation is still pending. See
 [feasibility probes and results](../tools/addons/feasibility/README.md).
-Phase 2 portable SDK contracts and service model are implemented and host-tested;
-production adapters remain pending: [SDK contract](addon-sdk-phase2.md).
+Phase 2 portable contracts and opt-in firmware adapters are implemented;
+host validation passed, full simulator/target validation remains pending. See
+[SDK contract](addon-sdk-phase2.md) and [integration notes](addon-sdk-integration.md).
 The native ELF feasibility gate is intentionally early, before freezing the
 actual SDK binary ABI. Lua/ELF resource numbers are planning targets until
 measured with the existing toolchain and physical hardware. The currently

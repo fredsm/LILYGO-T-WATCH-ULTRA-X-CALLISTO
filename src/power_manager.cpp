@@ -1,3 +1,6 @@
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include "power_manager.h"
 #include "power_hold.h"
 #include "power_lifecycle.h"
@@ -379,6 +382,9 @@ void screenlock() {
     if (locked) return;
     locked = true;
     sync_input();
+#ifdef TWATCH_ADDON_SDK
+    addon_sdk_power_hidden(true);
+#endif
 }
 
 void screenunlock() {
@@ -390,6 +396,9 @@ void screenunlock() {
 void screenoff() {
     if (off) return;
     off = true;
+#ifdef TWATCH_ADDON_SDK
+    addon_sdk_power_hidden(false);
+#endif
     lifecycle.screen(true,millis());
     sync_input();
     pin_lock_on_screenoff();
@@ -447,6 +456,9 @@ void power_init() {
 namespace {
 uint32_t idle_blockers(){
     uint32_t blocked=0;
+#ifdef TWATCH_ADDON_SDK
+    if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
+#endif
     if(radio_job_busy())blocked|=BlockRadio;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
@@ -573,6 +585,9 @@ void deepsleep(){
         const auto stage=lifecycle.snapshot(millis()).stage;
         uint32_t blocked=0;
         if(stage==PowerStage::Stopping){
+#ifdef TWATCH_ADDON_SDK
+            if(!addon_sdk_shutdown_poll())blocked|=BlockAddon;
+#endif
             if(radio_job_busy())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
 #ifndef TWATCH_SIMULATOR

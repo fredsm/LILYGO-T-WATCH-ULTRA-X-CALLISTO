@@ -105,6 +105,7 @@ const char* radio_job_name(RadioJob job){
         case RadioJob::Adsb:return "Aircraft";
         case RadioJob::Voice:return "Voice";
         case RadioJob::Layout:return "Layout download";
+        case RadioJob::Addon:return "Add-on HTTPS";
         default:return "Idle";
     }
 }

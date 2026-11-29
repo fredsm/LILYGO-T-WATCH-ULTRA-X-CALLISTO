@@ -8,7 +8,7 @@ enum PowerBlock : uint32_t {
     BlockRadio=1u<<0, BlockAudio=1u<<1, BlockStorage=1u<<2,
     BlockDisplay=1u<<3, BlockSpi=1u<<4, BlockI2c=1u<<5,
     BlockPeripheral=1u<<6, BlockDeadline=1u<<7, BlockUsb=1u<<8,
-    BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11
+    BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12
 };
 struct PowerLifecycleStats {
     PowerStage stage=PowerStage::Awake;

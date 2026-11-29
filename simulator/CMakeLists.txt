@@ -84,6 +84,28 @@ target_include_directories(simulator_ui PUBLIC ../src/sim/mock)
 target_include_directories(simulator_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" ../src)
 target_compile_definitions(simulator_ui PUBLIC TWATCH_SIMULATOR=1)
 target_link_libraries(simulator_ui PUBLIC lvgl)
+# Opt-in real firmware adapters, using simulator's existing LVGL and FFat mocks.
+option(TWATCH_ADDON_SDK "Compile the add-on SDK platform adapters" OFF)
+if(TWATCH_ADDON_SDK)
+    add_subdirectory(../sdk ${CMAKE_CURRENT_BINARY_DIR}/sdk)
+    target_sources(simulator_ui PRIVATE
+        ../sdk/firmware/cache_adapter.cpp
+        ../sdk/firmware/lvgl_renderer.cpp
+        ../sdk/firmware/io_backend.cpp
+        ../sdk/firmware/platform_hooks.cpp)
+    target_include_directories(simulator_ui PUBLIC ../sdk/firmware)
+    target_compile_definitions(simulator_ui PUBLIC TWATCH_ADDON_SDK=1)
+    target_link_libraries(simulator_ui PUBLIC twatch_sdk_services)
+    add_executable(addon_adapter_test tests/addon_adapter_test.cpp)
+    target_include_directories(addon_adapter_test PRIVATE ../src)
+    target_link_libraries(addon_adapter_test PRIVATE simulator_ui)
+    add_test(NAME addon_firmware_adapters COMMAND addon_adapter_test)
+    add_executable(addon_storage_test tests/addon_storage_test.cpp)
+    target_include_directories(addon_storage_test PRIVATE ../src)
+    target_link_libraries(addon_storage_test PRIVATE simulator_ui)
+    add_test(NAME addon_private_storage COMMAND addon_storage_test)
+endif()
+
 add_executable(screen_ui_test tests/screen_ui_test.cpp)
 target_link_libraries(screen_ui_test PRIVATE simulator_ui)
 foreach(screen IN LISTS SCREEN_NAMES)

@@ -1,3 +1,6 @@
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include "radio_manager.h"
 #include <Arduino.h>
 #include <LilyGoLib.h>
@@ -1862,6 +1865,9 @@ void setup()
             power_note_activity(millis());
             dim_reset_activity();
             if (clock_vibrate) instance.vibrator();
+#ifdef TWATCH_ADDON_SDK
+            if (addon_sdk_handle_back()) return;
+#endif
             if (lv_screen_active() == clock_screen)
                 layout_open_home(HomeInput::Power);
             else if (gps_screen_is_active())
@@ -1955,6 +1961,9 @@ void loop()
     // navigation tried to fire — the tooling stays out of sight.
     if (stealth_active() && !pin_lock_active() && lv_screen_active() != clock_screen) clock_screen_show();
     pin_lock_enforce();
+#ifdef TWATCH_ADDON_SDK
+    addon_sdk_ui_tick();
+#endif
 
     // Back button (GPIO0) — consumed here, outside ISR context.
     // 250 ms debounce: mechanical bounce on GPIO0 can fire several FALLING
@@ -1971,6 +1980,9 @@ void loop()
             dim_reset_activity();
             if (clock_vibrate) instance.vibrator();
             if (pin_lock_handle_button()) return;
+#ifdef TWATCH_ADDON_SDK
+            if (addon_sdk_handle_back()) return;
+#endif
             if (diagnostics_screen_is_active()) {
                 task_manager_show();
             } else if (settings_screen_is_active()) {

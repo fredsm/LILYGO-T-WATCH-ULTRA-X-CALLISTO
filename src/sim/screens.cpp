@@ -1,3 +1,6 @@
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include "../layout_remote.h"
 #include "../settings_screen.h"
 #include "../camera_screen.h"
@@ -98,7 +101,11 @@ namespace sim {
 void initialize_filesystem();
 const Screen* screens(std::size_t& count){count=sizeof(registry)/sizeof(registry[0]);return registry;}
 void initialize_screens(lv_obj_t* home){event_manager_init();ui_task_claim();create_clock();home_screen=home;initialize_filesystem();storage_init(sim::hardware.sd_ready);storage_bind_lvgl();layout_load();layout_remote_load();for(const auto& s:registry)if(s.create)s.create();initialize_navigation();lv_screen_load(home);diagnostics_init();}
-void tick(){settings_layout_remote_tick();refresh_clock();nfc_screen_worker();nfc_write_screen_worker();nfc_credit_screen_worker();mifare_screen_worker();wardriver_bg_tick();wardriver_screen_update();if(!sim::startup_active())pin_lock_enforce();}
+void tick(){settings_layout_remote_tick();refresh_clock();nfc_screen_worker();nfc_write_screen_worker();nfc_credit_screen_worker();mifare_screen_worker();wardriver_bg_tick();wardriver_screen_update();if(!sim::startup_active())pin_lock_enforce();
+#ifdef TWATCH_ADDON_SDK
+    addon_sdk_ui_tick();
+#endif
+}
 void leave_screen(){for(const auto& s:registry)if(s.active()&&s.stop)s.stop();}
 void show_home(){leave_screen();lv_screen_load(home_screen);}
 }

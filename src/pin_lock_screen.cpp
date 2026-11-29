@@ -1,3 +1,6 @@
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include "pin_lock_screen.h"
 #include "power_manager.h"
 #include <Preferences.h>
@@ -206,6 +209,9 @@ void pin_lock_restore() {
 void pin_lock_activate() {
     if (!home || active) return;
     active = true;
+#ifdef TWATCH_ADDON_SDK
+    addon_sdk_power_hidden(true);
+#endif
     persist(true);
     clear_entry();
     update_home();

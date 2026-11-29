@@ -1,3 +1,4 @@
+#include "internal_flash_gate.h"
 #include "layout_config.h"
 #include "storage_manager.h"
 #include "power_manager.h"
@@ -128,7 +129,7 @@ bool export_file(const char* path,const char* temp,const char* backup,const char
 }
 const LayoutConfig& layout_config(){return current;}
 LayoutStatus layout_status(){return status;}
-void layout_load(){
+static void load_flash_locked(){
     current=layout_defaults();status={LayoutSource::Embedded,false,false};
     if(!mount_flash(status))return;
     Text primary;
@@ -139,6 +140,9 @@ void layout_load(){
     status.invalid_internal=result==ReadResult::Invalid||previous==ReadResult::Invalid;
     if(previous==ReadResult::Loaded)status.source=LayoutSource::Backup;
 }
+void layout_load(){
+    InternalFlashLease lease;if(lease)load_flash_locked();
+}
 LayoutResult layout_save_text(const char* text,size_t length){
     if(!text||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return LayoutResult::InvalidFile;
     auto* copy=static_cast<char*>(storage_allocate(length+1));
@@ -148,6 +152,7 @@ LayoutResult layout_save_text(const char* text,size_t length){
     const bool valid=layout_parse(copy,length,parsed);
     free(copy);
     if(!valid)return LayoutResult::InvalidFile;
+    InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
     if(!persist(text,length,status))return LayoutResult::WriteFailed;
     current=parsed;status={LayoutSource::Internal,true,false};apply();
@@ -169,6 +174,7 @@ LayoutResult layout_store_download(const char* text,size_t length,bool activate,
     if(!export_file(LAYOUT_PATH,"/Settings/layout_export.tmp","/Settings/layout_export.bak",text,length))
         return LayoutResult::WriteFailed;
     if(!activate)return LayoutResult::Ok;
+    InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(state))return LayoutResult::FlashUnavailable;
     if(!persist(text,length,state))return LayoutResult::FlashWriteFailed;
     state={LayoutSource::Internal,true,false};
@@ -194,6 +200,7 @@ LayoutResult layout_export_sd(bool defaults){
     size_t len=0;const char* data=layout_embedded_data(len);
     Text active;
     if(!defaults&&status.source!=LayoutSource::Embedded){
+        InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
         if(!mount_flash(status))return LayoutResult::FlashUnavailable;
         LayoutConfig parsed;
         const char* path=status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH;
@@ -206,6 +213,7 @@ LayoutResult layout_export_sd(bool defaults){
     return ok?LayoutResult::Ok:LayoutResult::WriteFailed;
 }
 LayoutResult layout_restore_defaults(){
+    InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
     // Remove only files owned by the layout manager, never the filesystem.
     if(!remove_if_present(FFat,temp_path)||!remove_if_present(FFat,backup_path)||
@@ -214,8 +222,9 @@ LayoutResult layout_restore_defaults(){
     return LayoutResult::Ok;
 }
 bool layout_initialize_flash(){
+    InternalFlashLease lease;if(!lease)return false;
     if(!mount_flash(status)&&!mount_flash(status,true))return false;
-    layout_load();apply();return status.flash_ready;
+    load_flash_locked();apply();return status.flash_ready;
 }
 const char* layout_result_message(LayoutResult result){
     switch(result){
