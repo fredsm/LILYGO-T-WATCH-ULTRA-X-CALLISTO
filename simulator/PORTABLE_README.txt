@@ -85,7 +85,8 @@ edit layout.txt and launch
 The simulator validates and saves this into its independent virtual internal
 flash, retained across simulated deep reboot (session only).
 On the real watch, Tools > Layout Manager (or Settings > Layout Manager > Open) can export the current or default
-layout to SD, then import /Settings/layout.txt after it is edited on a PC.
+layout to SD, then use Import layout from SD to select any TXT file in /Layouts.
+Exports and remote downloads use /Layouts/layout.txt (defaults: layout_default.txt).
 SD is never used as an active layout source. The internal layout falls back to
 its last valid backup, then to the embedded firmware default.
 

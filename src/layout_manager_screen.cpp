@@ -5,10 +5,16 @@
 #include "tools_screen.h"
 #include "keyboard_manager.h"
 #include <cstring>
+#include <string>
+#include <vector>
 
 void main_loop_request_lvgl_priority(int cycles);
 namespace {
 lv_obj_t* screen=nullptr;
+lv_obj_t* picker=nullptr;
+std::vector<std::string> picker_names;
+void show(bool settings);
+void show_picker();
 bool from_settings=false;
 lv_obj_t* layout_message=nullptr;
 lv_obj_t* layout_init_button=nullptr;
@@ -52,6 +58,7 @@ void layout_refresh_status(const char* detail=nullptr){
 void layout_action_cb(lv_event_t* e){
     const auto action=static_cast<LayoutAction>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
     if(layout_remote_busy())return;
+    if(action==LayoutAction::Import){reset_confirmation();show_picker();return;}
     if(action==LayoutAction::EditShortcuts){reset_confirmation();tool_shortcuts_edit();return;}
     if(action==LayoutAction::EditUrl){
         reset_confirmation();
@@ -88,9 +95,8 @@ void layout_action_cb(lv_event_t* e){
     LayoutResult result=LayoutResult::WriteFailed;
     const char* success=nullptr;
     switch(action){
-        case LayoutAction::Import:result=layout_import_sd();success="Imported and applied";break;
-        case LayoutAction::Export:result=layout_export_sd(false);success="Exported /Settings/layout.txt";break;
-        case LayoutAction::ExportDefault:result=layout_export_sd(true);success="Exported layout_default.txt";break;
+        case LayoutAction::Export:result=layout_export_sd(false);success="Exported /Layouts/layout.txt";break;
+        case LayoutAction::ExportDefault:result=layout_export_sd(true);success="Exported /Layouts/layout_default.txt";break;
         case LayoutAction::Restore:result=layout_restore_defaults();success="Default restored and applied";break;
         case LayoutAction::Initialize:
             result=layout_initialize_flash()?LayoutResult::Ok:LayoutResult::FlashUnavailable;
@@ -115,6 +121,61 @@ lv_obj_t* layout_button(const char* name,LayoutAction action){
         reinterpret_cast<void*>(static_cast<uintptr_t>(action)));
     layout_buttons[layout_button_count++]=button;
     return button;
+}
+lv_obj_t* picker_label(const char* text){
+    auto* label=lv_label_create(picker);lv_obj_set_width(label,350);
+    lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+    lv_label_set_text(label,text);return label;
+}
+lv_obj_t* picker_button(const char* text,lv_event_cb_t callback,uintptr_t id=0){
+    auto* b=lv_button_create(picker);lv_obj_set_width(b,350);lv_obj_set_height(b,LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(b,50,0);lv_obj_set_style_radius(b,8,0);
+    lv_obj_set_style_bg_color(b,lv_color_hex(0x174035),0);lv_obj_clear_flag(b,LV_OBJ_FLAG_SCROLLABLE);
+    auto* l=lv_label_create(b);lv_obj_set_width(l,lv_pct(100));lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_label_set_text(l,text);lv_obj_center(l);
+    lv_obj_add_event_cb(b,callback,LV_EVENT_CLICKED,reinterpret_cast<void*>(id));return b;
+}
+void show_picker(){
+    if(layout_remote_busy())return;
+    if(!picker){
+        picker=lv_obj_create(nullptr);lv_obj_set_style_bg_color(picker,lv_color_black(),0);
+        lv_obj_set_style_border_width(picker,0,0);lv_obj_set_style_pad_all(picker,0,0);
+        lv_obj_set_style_pad_top(picker,32,0);lv_obj_set_style_pad_bottom(picker,64,0);
+        lv_obj_set_style_pad_row(picker,10,0);
+        lv_obj_set_scroll_dir(picker,LV_DIR_VER);lv_obj_set_scrollbar_mode(picker,LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_set_flex_flow(picker,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(picker,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_event_cb(picker,[](lv_event_t* e){
+            auto* input=lv_event_get_indev(e);
+            if(input&&lv_indev_get_gesture_dir(input)==LV_DIR_RIGHT)layout_manager_screen_back();
+        },LV_EVENT_GESTURE,nullptr);
+    }
+    lv_obj_clean(picker);
+    auto* title=picker_label("SELECT LAYOUT");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
+    lv_obj_set_style_text_color(title,lv_color_hex(0x00cc88),0);
+    picker_label("SD card /Layouts\nTap a TXT file to load and apply.");
+    picker_button("Refresh files",[](lv_event_t*){show_picker();});
+    auto rc=layout_list_sd(picker_names);
+    if(rc!=LayoutResult::Ok)picker_label(layout_result_message(rc));
+    else if(picker_names.empty())picker_label("No TXT layouts found. Copy your layout files to /Layouts, then refresh.");
+    else for(unsigned i=0;i<picker_names.size();++i){
+        const auto& name=picker_names[i];
+        auto title=name==LAYOUT_PATH?"Legacy: "+name:name;
+        picker_button(title.c_str(),[](lv_event_t* e){
+            if(layout_remote_busy())return;
+            const auto index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+            if(index>=picker_names.size())return;
+            const auto name=picker_names[index];
+            const auto result=layout_import_sd(name.c_str());
+            std::string message=result==LayoutResult::Ok?"Applied: "+name:
+                name+"\n"+layout_result_message(result);
+            show(from_settings);layout_refresh_status(message.c_str());show_status();
+        },i);
+    }
+    lv_obj_scroll_to_y(picker,0,LV_ANIM_OFF);
+    main_loop_request_lvgl_priority(12);lv_screen_load(picker);
 }
 void url_save_cb(lv_event_t*){
     const char* text=lv_textarea_get_text(url_field);
@@ -222,9 +283,10 @@ void layout_manager_screen_create(){
 }
 void layout_manager_screen_show(){show(false);}
 void layout_manager_screen_show_from_settings(){show(true);}
-bool layout_manager_screen_is_active(){return screen&&lv_screen_active()==screen;}
+bool layout_manager_screen_is_active(){return (screen&&lv_screen_active()==screen)||(picker&&lv_screen_active()==picker);}
 bool layout_manager_screen_back(){
     if(!layout_manager_screen_is_active())return false;
+    if(picker&&lv_screen_active()==picker){show(from_settings);return true;}
     if(!lv_obj_has_flag(url_editor,LV_OBJ_FLAG_HIDDEN)){url_cancel_cb(nullptr);return true;}
     reset_confirmation();
     if(from_settings)settings_screen_show();else tools_screen_show();

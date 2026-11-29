@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <new>
 #include <string>
+#include <algorithm>
 void clock_screen_show();
 
 namespace {
@@ -49,6 +50,9 @@ template<class FS> ReadResult read_text(FS& fs,const char* path,Text& text){
     if(!fs.exists(path))return ReadResult::Missing;
     auto f=fs.open(path,FILE_READ);
     if(!f)return ReadResult::Invalid;
+#ifndef TWATCH_SIMULATOR
+    if(f.isDirectory()){f.close();return ReadResult::Invalid;}
+#endif
     const size_t n=f.size();
     if(n>LAYOUT_MAX_BYTES){f.close();return ReadResult::Invalid;}
     text.data=static_cast<char*>(storage_allocate(n+1));
@@ -119,7 +123,7 @@ void apply(){
 // Write and verify a temporary file before replacing the SD editing copy.
 // If an old file exists, preserve one backup rather than truncating it.
 bool export_file(const char* path,const char* temp,const char* backup,const char* data,size_t len){
-    if(!SD.exists("/Settings")&&!SD.mkdir("/Settings"))return false;
+    if(!SD.exists(LAYOUT_SD_DIR)&&!SD.mkdir(LAYOUT_SD_DIR))return false;
     if(!stage(SD,temp,data,len))return false;
     if(SD.exists(path)){
         if(!remove_if_present(SD,backup)||!SD.rename(path,backup))return false;
@@ -185,7 +189,7 @@ LayoutResult layout_store_download(const char* text,size_t length,bool activate,
     if(!valid)return LayoutResult::InvalidFile;
     StorageAccess access;
     if(!access)return LayoutResult::NoSd;
-    if(!export_file(LAYOUT_PATH,"/Settings/layout_export.tmp","/Settings/layout_export.bak",text,length))
+    if(!export_file(LAYOUT_SD_PATH,"/Layouts/layout_export.tmp","/Layouts/layout_export.bak",text,length))
         return LayoutResult::WriteFailed;
     if(!activate)return LayoutResult::Ok;
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
@@ -201,13 +205,64 @@ void layout_finish_download(LayoutResult result,bool activate,const LayoutStatus
     status=state;
     if(result==LayoutResult::Ok){*current=parsed;apply();}
 }
-LayoutResult layout_import_sd(){
-    StorageAccess access;
-    if(!access)return LayoutResult::NoSd;
+namespace {
+bool layout_filename(const std::string& name){
+    if(name.size()<5||name.size()>LAYOUT_SD_MAX_NAME||name.front()=='.'||
+       name.find('/')!=name.npos||name.find('\\')!=name.npos||name.find(':')!=name.npos)return false;
+    for(unsigned char c:name)if(c<32||c==127)return false;
+    auto ext=name.substr(name.size()-4);
+    for(auto& c:ext)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+    return ext==".txt";
+}
+}
+LayoutResult layout_list_sd(std::vector<std::string>& names){
+    names.clear();
+    StorageAccess access;if(!access)return LayoutResult::NoSd;
+    if(!SD.exists(LAYOUT_SD_DIR)&&!SD.mkdir(LAYOUT_SD_DIR))return LayoutResult::WriteFailed;
+    unsigned visited=0;
+    auto add=[&](const std::string& name,bool directory){
+        if(++visited>512)return false;
+        if(directory||!layout_filename(name))return true;
+        if(names.size()>=LAYOUT_SD_MAX_FILES)return false;
+        names.push_back(name);return true;
+    };
+#ifdef TWATCH_SIMULATOR
+    if(!sim::hardware.sd_ready)return LayoutResult::NoSd;
+    if(!sim_sd_dirs.count(LAYOUT_SD_DIR))return LayoutResult::InvalidFile;
+    const std::string prefix=std::string(LAYOUT_SD_DIR)+"/";
+    for(const auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0){
+        const auto name=f.first.substr(prefix.size());
+        if(name.find('/')==name.npos&&!add(name,false)){names.clear();return LayoutResult::ListLimit;}
+    }
+#else
+    auto dir=SD.open(LAYOUT_SD_DIR,FILE_READ);
+    if(!dir||!dir.isDirectory())return LayoutResult::InvalidFile;
+    for(auto f=dir.openNextFile();f;f=dir.openNextFile()){
+        std::string name=f.name();auto slash=name.find_last_of('/');
+        if(slash!=name.npos)name.erase(0,slash+1);
+        if(!add(name,f.isDirectory())){f.close();dir.close();names.clear();return LayoutResult::ListLimit;}
+        f.close();
+    }
+    dir.close();
+#endif
+    std::sort(names.begin(),names.end());
+    // Older cards retain an explicit, separately labeled migration route.
+    if(SD.exists(LAYOUT_PATH))names.push_back(LAYOUT_PATH);
+    return LayoutResult::Ok;
+}
+LayoutResult layout_import_sd(const char* name){
+    if(!name)return LayoutResult::InvalidFile;
+    const bool legacy=strcmp(name,LAYOUT_PATH)==0;
+    if(!legacy&&!layout_filename(name))return LayoutResult::InvalidFile;
+    const std::string path=legacy?name:std::string(LAYOUT_SD_DIR)+"/"+name;
     Text text;
-    const auto result=read_text(SD,LAYOUT_PATH,text);
-    if(result==ReadResult::Missing)return LayoutResult::MissingFile;
-    if(result!=ReadResult::Loaded)return LayoutResult::InvalidFile;
+    {
+        StorageAccess access;
+        if(!access)return LayoutResult::NoSd;
+        const auto result=read_text(SD,path.c_str(),text);
+        if(result==ReadResult::Missing)return LayoutResult::MissingFile;
+        if(result!=ReadResult::Loaded)return LayoutResult::InvalidFile;
+    }
     return layout_save_text(text.data,text.size);
 }
 LayoutResult layout_export_sd(bool defaults){
@@ -224,8 +279,8 @@ LayoutResult layout_export_sd(bool defaults){
         data=active.data;len=active.size;
     }
     const bool ok=defaults?
-        export_file(LAYOUT_DEFAULT_PATH,"/Settings/layout_default.tmp","/Settings/layout_default.bak",data,len):
-        export_file(LAYOUT_PATH,"/Settings/layout_export.tmp","/Settings/layout_export.bak",data,len);
+        export_file(LAYOUT_SD_DEFAULT_PATH,"/Layouts/layout_default.tmp","/Layouts/layout_default.bak",data,len):
+        export_file(LAYOUT_SD_PATH,"/Layouts/layout_export.tmp","/Layouts/layout_export.bak",data,len);
     return ok?LayoutResult::Ok:LayoutResult::WriteFailed;
 }
 LayoutResult layout_restore_defaults(){
@@ -247,7 +302,8 @@ const char* layout_result_message(LayoutResult result){
     switch(result){
         case LayoutResult::Ok:return "Done";
         case LayoutResult::NoSd:return "SD unavailable or owned by USB";
-        case LayoutResult::MissingFile:return "Missing /Settings/layout.txt on SD";
+        case LayoutResult::MissingFile:return "Selected layout file is missing";
+        case LayoutResult::ListLimit:return "Too many layout files; keep at most 64 TXT files in /Layouts";
         case LayoutResult::InvalidFile:return "Invalid layout; unchanged";
         case LayoutResult::FlashUnavailable:return "Internal storage unavailable";
         case LayoutResult::WriteFailed:return "Write failed; check storage";

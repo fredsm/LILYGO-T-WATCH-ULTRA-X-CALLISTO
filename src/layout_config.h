@@ -1,15 +1,23 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string>
+#include <vector>
 
 // Boot-time presentation only. No code, radio actions or executable paths.
 constexpr const char* LAYOUT_PATH="/Settings/layout.txt";
-constexpr const char* LAYOUT_DEFAULT_PATH="/Settings/layout_default.txt";
+// Internal active path is unchanged; SD profiles are separate named files.
+constexpr const char* LAYOUT_DEFAULT_PATH="/Settings/layout_default.txt"; // legacy SD file
+constexpr const char* LAYOUT_SD_DIR="/Layouts";
+constexpr const char* LAYOUT_SD_PATH="/Layouts/layout.txt";
+constexpr const char* LAYOUT_SD_DEFAULT_PATH="/Layouts/layout_default.txt";
+constexpr unsigned LAYOUT_SD_MAX_FILES=64;
+constexpr unsigned LAYOUT_SD_MAX_NAME=128;
 constexpr size_t LAYOUT_MAX_BYTES=4096;
 enum class HomeInput:uint8_t { SwipeLeft, SwipeRight, SwipeUp, SwipeDown, Back, Power, Count };
 enum class LayoutSource:uint8_t { Embedded, Internal, Backup };
 struct LayoutStatus { LayoutSource source; bool flash_ready, invalid_internal; };
-enum class LayoutResult:uint8_t { Ok, NoSd, MissingFile, InvalidFile, FlashUnavailable, WriteFailed, FlashWriteFailed };
+enum class LayoutResult:uint8_t { Ok, NoSd, MissingFile, InvalidFile, FlashUnavailable, WriteFailed, FlashWriteFailed, ListLimit };
 
 enum class HomeTarget:uint8_t {
     None, Time, Meshtastic, Tools, QuickControls, Settings, Gps, LoRa,
@@ -51,7 +59,9 @@ const LayoutConfig& layout_config();
 LayoutStatus layout_status();
 void layout_load(); // boot: internal flash only, independent of SD
 LayoutResult layout_save_text(const char* text,size_t length); // validate, persist, apply
-LayoutResult layout_import_sd(); // explicit transfer; never called during firmware boot
+// Names are basenames from /Layouts, or the exact legacy /Settings/layout.txt.
+LayoutResult layout_list_sd(std::vector<std::string>& names);
+LayoutResult layout_import_sd(const char* name="layout.txt"); // explicit transfer; never at boot
 LayoutResult layout_export_sd(bool defaults);
 LayoutResult layout_restore_defaults();
 bool layout_initialize_flash(); // explicit destructive confirmation required by UI

@@ -9,6 +9,10 @@ namespace sim {void initialize_filesystem();}
 int main(){
     sim::hardware.sd_ready=true;
     storage_init(true);storage_sim_defer(true);
+    CHECK(SD.exists("/Layouts")&&SD.exists("/Settings")&&SD.exists("/Addons"));
+    CHECK(SD.exists("/Meshtastic/Messages")&&SD.exists("/Screenshots")&&SD.exists("/Recordings"));
+    CHECK(!SD.exists("/map")); // installed map data only
+
     char input[]="one";
     CHECK(storage_submit_write("/Test/a",input,3,StorageMode::Replace));
     input[0]='X';
@@ -56,7 +60,9 @@ int main(){
     storage_usb_io_release();
     CHECK(!storage_usb_owned()&&storage_idle()&&storage_needs_remount());
     CHECK(!storage_local_acquire()&&!storage_try_usb_claim());
+    sim_sd_dirs.erase("/Layouts");
     storage_media_inserted(); // SDK remount completed
+    CHECK(SD.exists("/Layouts")&&*sim_sd_files["/Test/a"]=="onetwo");
 
     // Removal cancels queued writes rather than sending them to a new card.
     CHECK(storage_submit_write("/Test/a","lost",4,StorageMode::Replace));

@@ -47,7 +47,7 @@ lv_obj_t* textarea(lv_obj_t* root){
     for(unsigned i=0;i<lv_obj_get_child_count(root);++i)if(auto* o=textarea(lv_obj_get_child(root,i)))return o;
     return nullptr;
 }
-void save(const char* text,const char* path=LAYOUT_PATH){auto f=SD.open(path,FILE_WRITE);f.print(text);f.close();}
+void save(const char* text,const char* path=LAYOUT_SD_PATH){auto f=SD.open(path,FILE_WRITE);f.print(text);f.close();}
 constexpr const char* custom=
     "# user config\r\n"
     "home.swipe_left=tools\r\n"
@@ -111,11 +111,43 @@ int main(){
     lv_indev_set_read_cb(input,[](lv_indev_t*,lv_indev_data_t* data){data->point=point;data->state=pressed?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;});
     lv_indev_set_mode(input,LV_INDEV_MODE_EVENT);lv_indev_set_scroll_limit(input,35);
     // SD edits must not influence initial boot.
-    save("home.power=timer\n",LAYOUT_DEFAULT_PATH);
+    save("home.power=timer\n",LAYOUT_SD_DEFAULT_PATH);
     save(custom);
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
     CHECK(layout_config().home[5]==HomeTarget::Gps);
+    // On-watch editor selection is persistent without overwriting other layout keys.
+    const char* custom_power="home.power=timer\nshortcuts.tools=Time";
+    CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
+    std::string favorites;
+    for(unsigned i=0;i<17;++i){if(i)favorites+=", ";favorites+=layout_tool_name(i);}
+    CHECK(layout_set_shortcuts(favorites.c_str())==LayoutResult::Ok);
+    CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
+    layout_load();CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
+    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active());
+    CHECK(lv_obj_get_child_count(lv_screen_active())==17); // 16 tiles + page indicator
+    swipe(330,250,-240,0);CHECK(tool_shortcuts_active());
+    CHECK(lv_obj_get_child_count(lv_screen_active())==2); // final tile + page indicator
+    swipe(330,250,-240,0);CHECK(time_screen_is_active());
+    sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    // Toggle all off from the same persisted config and skip empty pages.
+    CHECK(layout_set_shortcuts("")==LayoutResult::Ok);
+    swipe(330,250,-240,0);CHECK(time_screen_is_active());
+    sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
+    layout_manager_screen_show();pump();
+    auto* config_favorites=label(lv_screen_active(),"Configure home shortcuts");CHECK(config_favorites);
+    lv_obj_send_event(lv_obj_get_parent(config_favorites),LV_EVENT_CLICKED,nullptr);pump();
+    auto* save_favorites=label(lv_screen_active(),"Save shortcuts");CHECK(save_favorites);
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* obj=lv_obj_get_child(lv_screen_active(),i);
+        if(lv_obj_check_type(obj,&lv_checkbox_class))lv_obj_clear_state(obj,LV_STATE_CHECKED);
+    }
+    lv_obj_send_event(lv_obj_get_parent(save_favorites),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(layout_manager_screen_is_active()&&layout_config().shortcut_count==0);
+    layout_load();CHECK(layout_config().shortcut_count==0);
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
+
     // Settings keeps a compact launch row, and the tool owns all layout actions.
     settings_screen_show();pump();
     CHECK(!label(lv_screen_active(),"Import layout from SD"));
@@ -129,9 +161,36 @@ int main(){
     CHECK(layout_manager_screen_is_active());
     // Import using the real Layout Manager button; apply only after persistence.
     auto* import=label(lv_screen_active(),"Import layout from SD");CHECK(import);
-    lv_obj_send_event(lv_obj_get_parent(import),LV_EVENT_CLICKED,nullptr);
+    CHECK(SD.exists("/Layouts")&&SD.exists("/Settings")&&SD.exists("/Addons"));
+    save(custom,"/Layouts/layout-power.txt");
+    save("home.power=timer","/Layouts/layout-travel.TXT");
+    save("not a layout","/Layouts/layout.bin");
+    save("home.power=calendar","/Layouts/nested/hidden.txt");
+    save("home.power=alarm",LAYOUT_PATH); // legacy file remains explicit
+    std::vector<std::string> names;
+    CHECK(layout_list_sd(names)==LayoutResult::Ok&&names.size()==5);
+    CHECK(names[0]=="layout-power.txt"&&names[1]=="layout-travel.TXT"&&names.back()==LAYOUT_PATH);
+    CHECK(layout_import_sd("../Settings/layout.txt")==LayoutResult::InvalidFile);
+    CHECK(layout_import_sd("/Layouts/layout-power.txt")==LayoutResult::InvalidFile);
+    CHECK(layout_import_sd("not-here.txt")==LayoutResult::MissingFile);
+    lv_obj_send_event(lv_obj_get_parent(import),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(label(lv_screen_active(),"SELECT LAYOUT")&&label(lv_screen_active(),"layout-power.txt"));
+    CHECK(!label(lv_screen_active(),"layout.bin")&&!label(lv_screen_active(),"hidden.txt"));
+    CHECK(layout_status().source==LayoutSource::Embedded);
+    CHECK(layout_manager_screen_back());pump();
+    CHECK(label(lv_screen_active(),"Import layout from SD"));
+    lv_obj_send_event(lv_obj_get_parent(import),LV_EVENT_CLICKED,nullptr);pump();
+    auto* named=label(lv_screen_active(),"layout-power.txt");CHECK(named);
+    lv_obj_send_event(lv_obj_get_parent(named),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(layout_status().source==LayoutSource::Internal);
     CHECK(FFat.exists(LAYOUT_PATH));
+    CHECK(layout_import_sd("layout-travel.TXT")==LayoutResult::Ok);
+    CHECK(layout_config().home[5]==HomeTarget::Timer);
+    save("home.power=invalid","/Layouts/invalid.txt");
+    CHECK(layout_import_sd("invalid.txt")==LayoutResult::InvalidFile);
+    CHECK(layout_config().home[5]==HomeTarget::Timer);
+    CHECK(layout_import_sd(LAYOUT_PATH)==LayoutResult::Ok&&layout_config().home[5]==HomeTarget::Alarm);
+    CHECK(layout_import_sd("layout-power.txt")==LayoutResult::Ok&&layout_config().home[5]==HomeTarget::Settings);
     sim::show_home();pump();
     swipe(330,250,-240,0);CHECK(tools_screen_is_active());
     CHECK(!label(lv_screen_active(),"Duress"));
@@ -212,18 +271,21 @@ int main(){
     layout_load();CHECK(layout_config().home[5]==HomeTarget::Timer);
     // Export current and canonical default independently. Preserve prior SD copy.
     CHECK(layout_export_sd(false)==LayoutResult::Ok);
-    CHECK(*sim_sd_files[LAYOUT_PATH]=="home.power=timer\ntools.order=Time");
-    CHECK(*sim_sd_files["/Settings/layout_export.bak"]=="home.power=calendar");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=timer\ntools.order=Time");
+    CHECK(*sim_sd_files["/Layouts/layout-power.txt"]==custom);
+    CHECK(*sim_sd_files["/Layouts/layout_export.bak"]=="home.power=calendar");
     CHECK(layout_export_sd(true)==LayoutResult::Ok);
     size_t len;const auto* embedded=layout_embedded_data(len);
-    CHECK(*sim_sd_files[LAYOUT_DEFAULT_PATH]==std::string(embedded,len));
+    CHECK(*sim_sd_files[LAYOUT_SD_DEFAULT_PATH]==std::string(embedded,len));
     // SD absence and USB ownership cannot affect internal boot; transfer is refused.
     sim::hardware.sd_ready=false;storage_media_removed();layout_load();
     CHECK(layout_status().source==LayoutSource::Internal&&layout_config().home[5]==HomeTarget::Timer);
     CHECK(layout_import_sd()==LayoutResult::NoSd&&layout_export_sd(false)==LayoutResult::NoSd);
+    CHECK(layout_list_sd(names)==LayoutResult::NoSd&&names.empty());
     sim::hardware.sd_ready=true;storage_media_inserted();
     CHECK(storage_try_usb_claim());
     CHECK(layout_import_sd()==LayoutResult::NoSd&&layout_export_sd(true)==LayoutResult::NoSd);
+    CHECK(layout_list_sd(names)==LayoutResult::NoSd);
     storage_usb_release();
     storage_media_inserted(); // USB ejected and local FAT remounted
     // Remote source is held in NVS, never the SD boot source.
@@ -267,7 +329,7 @@ int main(){
     layout_manager_screen_show();pump();
     CHECK(!lv_obj_has_state(lv_obj_get_parent(apply),LV_STATE_DISABLED));
     CHECK(layout_remote_result()==LayoutRemoteResult::Downloaded);
-    CHECK(*sim_sd_files[LAYOUT_PATH]=="home.power=alarm");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=alarm");
     CHECK(layout_config().home[5]==HomeTarget::Timer);
     layout_remote_sim_response("home.power=stopwatch");
     lv_obj_send_event(lv_obj_get_parent(apply),LV_EVENT_CLICKED,nullptr);
@@ -285,7 +347,7 @@ int main(){
         pump();
         return layout_remote_result()==expect &&
             layout_config().home[5]==HomeTarget::Stopwatch &&
-            *sim_sd_files[LAYOUT_PATH]=="home.power=stopwatch";
+            *sim_sd_files[LAYOUT_SD_PATH]=="home.power=stopwatch";
     };
     CHECK(remote_fail("home.power=alarm",302,true,LayoutRemoteResult::HttpError));
     CHECK(remote_fail("home.power=alarm",200,false,LayoutRemoteResult::Incomplete));
@@ -311,7 +373,7 @@ int main(){
     CHECK(layout_remote_start(true));pump();
     CHECK(layout_remote_result()==LayoutRemoteResult::FlashWriteFailed);
     CHECK(layout_config().home[5]==HomeTarget::Stopwatch);
-    CHECK(*sim_sd_files[LAYOUT_PATH]=="home.power=alarm");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=alarm");
     // A failed internal write leaves the validated download on SD for retry.
     CHECK(layout_import_sd()==LayoutResult::Ok&&layout_config().home[5]==HomeTarget::Alarm);
     deepsleep();CHECK(power_is_asleep());power_button_down(20000);
@@ -329,37 +391,6 @@ int main(){
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
     layout_load();CHECK(layout_status().source==LayoutSource::Embedded&&layout_config().home[5]==HomeTarget::Gps);
     CHECK(!FFat.exists(LAYOUT_PATH)&&!FFat.exists("/Settings/layout.bak"));
-    // On-watch editor selection is persistent without overwriting other layout keys.
-    const char* custom_power="home.power=timer\nshortcuts.tools=Time";
-    CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
-    std::string favorites;
-    for(unsigned i=0;i<17;++i){if(i)favorites+=", ";favorites+=layout_tool_name(i);}
-    CHECK(layout_set_shortcuts(favorites.c_str())==LayoutResult::Ok);
-    CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
-    layout_load();CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
-    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active());
-    CHECK(lv_obj_get_child_count(lv_screen_active())==17); // 16 tiles + page indicator
-    swipe(330,250,-240,0);CHECK(tool_shortcuts_active());
-    CHECK(lv_obj_get_child_count(lv_screen_active())==2); // final tile + page indicator
-    swipe(330,250,-240,0);CHECK(time_screen_is_active());
-    sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
-    // Toggle all off from the same persisted config and skip empty pages.
-    CHECK(layout_set_shortcuts("")==LayoutResult::Ok);
-    swipe(330,250,-240,0);CHECK(time_screen_is_active());
-    sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
-    CHECK(layout_restore_defaults()==LayoutResult::Ok);
-    layout_manager_screen_show();pump();
-    auto* config_favorites=label(lv_screen_active(),"Configure home shortcuts");CHECK(config_favorites);
-    lv_obj_send_event(lv_obj_get_parent(config_favorites),LV_EVENT_CLICKED,nullptr);pump();
-    auto* save_favorites=label(lv_screen_active(),"Save shortcuts");CHECK(save_favorites);
-    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
-        auto* obj=lv_obj_get_child(lv_screen_active(),i);
-        if(lv_obj_check_type(obj,&lv_checkbox_class))lv_obj_clear_state(obj,LV_STATE_CHECKED);
-    }
-    lv_obj_send_event(lv_obj_get_parent(save_favorites),LV_EVENT_CLICKED,nullptr);pump();
-    CHECK(layout_manager_screen_is_active()&&layout_config().shortcut_count==0);
-    layout_load();CHECK(layout_config().shortcut_count==0);
-    CHECK(layout_restore_defaults()==LayoutResult::Ok);
     // Mount failure is non-destructive. Only explicit initialize can format.
     sim_ffat_files["/keep.txt"]=std::make_shared<std::string>("preserve");
     sim_ffat_available=false;layout_load();

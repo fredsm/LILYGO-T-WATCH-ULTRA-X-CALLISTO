@@ -78,6 +78,19 @@ bool usage_job(const char*,const void*,size_t){
     if(media && total){usage.total=total;usage.used=used;usage.valid=true;}
     return total!=0;
 }
+void initialize_sd_folders(){
+    StorageAccess access;if(!access)return;
+    // Existing names/casing are kept for compatibility with all built-in tools.
+    // /map is intentionally not created: its presence signals installed map tiles.
+    static const char* const folders[]={
+        "/Settings","/Layouts","/Addons","/AddonData","/Screenshots","/Recordings",
+        "/Meshtastic","/Meshtastic/Messages","/Meshtastic/Nodes","/Wardrive",
+        "/APRS","/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
+        "/Flock","/Flipper","/ThreatRadar","/CounterTail","/meta","/frantic",
+        "/pwn","/pwn/fish"
+    };
+    for(const auto* dir:folders)if(!SD.exists(dir))SD.mkdir(dir);
+}
 bool ensure_parent(const char* path){
     char dir[96];size_t n=strlen(path);
     if(n>=sizeof(dir))return false;
@@ -140,6 +153,7 @@ lv_fs_res_t dir_close(lv_fs_drv_t* d,void* f){
 
 void storage_init(bool present){
     {Guard guard(mux);media=present;suspended=false;}
+    if(present)initialize_sd_folders();
 #ifndef TWATCH_SIMULATOR
     if(!worker && xTaskCreatePinnedToCore(task,"sd_worker",4096,nullptr,1,&worker,0)!=pdPASS)worker=nullptr;
 #endif
@@ -246,7 +260,10 @@ void storage_media_removed(){
     {Guard guard(mux);media=false;usage.valid=false;}
     notify_worker();
 }
-void storage_media_inserted(){Guard guard(mux);media=true;remount=false;}
+void storage_media_inserted(){
+    {Guard guard(mux);media=true;remount=false;}
+    initialize_sd_folders();
+}
 bool storage_idle(){Guard guard(mux);return idle();}
 void storage_suspend(){Guard guard(mux);suspended=true;}
 void storage_resume(){Guard guard(mux);suspended=false;}

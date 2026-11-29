@@ -27,20 +27,25 @@ It is pinned first in the Tools grid when visible, followed by Add-on Manager in
 remains available for recovery. The whole page scrolls vertically; physical Back returns to the screen that opened it.
 
 - **Export current layout to SD** writes the active internal layout (or the
-  embedded default if no custom layout is active) to SD `/Settings/layout.txt`.
+  embedded default if no custom layout is active) to SD `/Layouts/layout.txt`.
 - **Export default layout to SD** writes the canonical firmware default to SD
-  `/Settings/layout_default.txt`.
-- **Import layout from SD** reads SD `/Settings/layout.txt`, validates it
-  against the embedded default, verifies an internal temporary file and saves
-  it to FFat. Successful import immediately applies the layout and persists
-  across reboots and deep sleep. SD `layout_default.txt` is a reference only;
-  rename/copy it to `layout.txt` before import.
+  `/Layouts/layout_default.txt`.
+- **Import layout from SD** lists TXT files directly inside `/Layouts`.
+  Tap any filename (for example, `layout-power.txt`, `layout-travel.txt` or
+  `layout_default.txt`) to validate, save a verified internal snapshot and apply
+  it. The selected SD file is not modified. Back cancels without applying.
+  The new layout persists across reboots and deep sleep even without SD.
+  Older cards with `/Settings/layout.txt` show a separately labeled legacy
+  entry; no automatic import or migration is performed. The list is bounded
+  to 64 profiles, filenames up to 128 bytes, and 512 directory entries; nested
+  directories and non-TXT files are ignored.
 - **Restore default layout** requires two taps and removes only the layout
   manager's internal primary/backup/temp files. It immediately applies the
   embedded default. It does not erase SD or other internal files.
 
 Export stages and verifies the new file before publication; an existing SD
-editing copy is preserved as `layout_export.bak` (or `layout_default.bak`).
+editing copy is preserved under `/Layouts` as `layout_export.bak` (or `layout_default.bak`).
+Rename/copy an exported file on your PC to keep multiple named profiles.
 Keep your own backups before overwriting these paths. Eject the USB SD drive
 before importing or exporting; the normal SD ownership guard refuses transfers
 when USB owns the card.
@@ -60,6 +65,44 @@ than background polling. Native storage latency (especially formatting) is not
 bounded by the byte limit. Remote downloads and their SD/FFat transactions run
 in a background worker; only the UI owner applies the resulting layout.
 
+## SD card directory structure
+
+On initial mount, insertion and post-USB remount, the storage manager creates
+any missing standard directories without overwriting files or formatting the
+card. A card must already use a supported, mountable filesystem.
+
+```text
+/
+├── Layouts/          # named layout profiles
+├── Settings/         # existing settings and publisher public key
+├── Addons/           # signed .twp packages
+├── AddonData/        # SDK add-on data
+├── Screenshots/
+├── Recordings/
+├── Meshtastic/
+│   ├── Messages/
+│   └── Nodes/
+├── Wardrive/
+├── APRS/
+├── Pager/
+├── PingSweeps/
+├── AirTag/
+├── Skimmers/
+├── EvilTwin/
+├── Flock/
+├── Flipper/
+├── ThreatRadar/
+├── CounterTail/
+├── meta/
+├── frantic/
+└── pwn/
+    └── fish/
+```
+
+Optional `/map` is not automatically created: it should only be present when
+map tiles are installed, because existing navigation uses its presence to
+identify map availability. All existing paths and user files are preserved.
+
 ### Remote configuration
 
 1. Host a plain-text layout file at a direct URL (for GitHub, use the **Raw**
@@ -69,8 +112,8 @@ in a background worker; only the UI owner applies the resulting layout.
    (up to 512 characters), and tap Save URL. It is stored in internal NVS,
    independent of the SD card or the FFat partition. Save an empty field to
    clear the URL. Avoid putting credentials or access tokens in URLs.
-4. **Download layout to SD** validates and replaces SD `/Settings/layout.txt`
-   without touching the active layout. Use Import layout from SD when ready.
+4. **Download layout to SD** validates and replaces SD `/Layouts/layout.txt`
+   without touching the active layout. Use Import layout from SD and select `layout.txt` when ready.
 5. **Download & Apply Layout** performs the same verified SD transfer, then
    saves the validated bytes to internal FFat and applies the layout immediately.
    If the internal write fails, the downloaded SD copy remains available for

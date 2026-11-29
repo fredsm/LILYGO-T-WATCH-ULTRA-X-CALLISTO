@@ -146,3 +146,5 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
   Core demand sliders work in fixed and Auto modes; memory values are fixtures.
   `diagnostics_monitor` exercises ongoing/recovered stalls, rollover history,
   metrics, pause/resume, reset, and the Task Manager entry point.
+
+Layout profile regression: mount/remount creates standard folders; select named TXT profiles from /Layouts, ignore nested/non-TXT files, preserve legacy entry, cancel or reject invalid selections, and keep the active snapshot across reboot.
