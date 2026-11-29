@@ -18,6 +18,7 @@
 #include "lora_analyze_screen.h"
 #include "mouse_hid.h"
 #include "usb_sd.h"
+#include "sd_manager_screen.h"
 #include "pager.h"
 #include "tpms.h"
 #include "aprs.h"
@@ -82,6 +83,7 @@ void stop(const char* ref){
     else if(is("Analyze")){analyze_screen_stop();bt_analyze_screen_stop();lora_analyze_screen_stop();}
     else if(is("Mouse"))mouse_hid_stop();
     else if(is("USB SD"))usb_sd_stop();
+    else if(is("SD Manager"))sd_manager_screen_stop();
     else if(is("Pager"))pager_stop();
     else if(is("TPMS"))tpms_stop();
     else if(is("LoRa APRS"))aprs_stop();

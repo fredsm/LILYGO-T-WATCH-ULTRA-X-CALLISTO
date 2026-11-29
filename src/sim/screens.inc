@@ -4,6 +4,7 @@ SIM_SCREEN(calendar, calendar_screen_create, calendar_screen_show, calendar_scre
 SIM_SCREEN(timer, timer_screen_create, timer_screen_show, timer_screen_is_active, nullptr)
 SIM_SCREEN(alarm, alarm_screen_create, alarm_screen_show, alarm_screen_is_active, nullptr)
 SIM_SCREEN(time, time_screen_create, time_screen_show, time_screen_is_active, nullptr)
+SIM_SCREEN(sd_manager, sd_manager_screen_create, sd_manager_screen_show, sd_manager_screen_is_active, sd_manager_screen_stop)
 SIM_SCREEN(usb_sd, usb_sd_screen_create, usb_sd_screen_show, usb_sd_screen_is_active, nullptr)
 SIM_SCREEN(mouse, mouse_screen_create, mouse_screen_show, mouse_screen_is_active, nullptr)
 SIM_SCREEN(webpanel, webpanel_screen_create, webpanel_screen_show, webpanel_screen_is_active, nullptr)

@@ -43,6 +43,7 @@
 #include "../alarm_screen.h"
 #include "../time_screen.h"
 #include "../usb_sd_screen.h"
+#include "../sd_manager_screen.h"
 #include "../storage_manager.h"
 #include "mock/hardware.hpp"
 #include "../mouse_screen.h"

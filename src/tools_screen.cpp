@@ -35,6 +35,7 @@
 #include "pager_screen.h"
 #include "mouse_screen.h"
 #include "usb_sd_screen.h"
+#include "sd_manager_screen.h"
 #include "aprs_screen.h"
 #include "wifi_screen.h"
 #include "analyze_screen.h"
@@ -1611,7 +1612,7 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
     if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"Analyze"))return LV_SYMBOL_WIFI;
-    if(!strcmp(name,"USB SD"))return LV_SYMBOL_SD_CARD;
+    if(!strcmp(name,"USB SD")||!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"AirTag"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
     if(!strcmp(name,"Download"))return LV_SYMBOL_DOWNLOAD;
@@ -1959,6 +1960,7 @@ void tools_screen_create()
     lv_obj_t *t_analyze = make_tile(grid, "Analyze");
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
     lv_obj_t *t_usbsd   = make_tile(grid, "USB SD");
+    lv_obj_t *t_sdmanager=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
     lv_obj_t *t_tpms    = make_tile(grid, "TPMS");
     lv_obj_t *t_aprs    = make_tile(grid, "LoRa APRS");
@@ -2004,6 +2006,7 @@ void tools_screen_create()
     draw_analyzer_icon(art_canvas(t_analyze));
     draw_mouse_icon(art_canvas(t_mouse));
     draw_microsd_icon(art_canvas(t_usbsd));
+    draw_microsd_icon(art_canvas(t_sdmanager));
     draw_pager_icon(art_canvas(t_pager));
     draw_tpms_icon(art_canvas(t_tpms));
     draw_aprs_icon(art_canvas(t_aprs));
@@ -2108,6 +2111,7 @@ void tools_screen_create()
     // Mouse tile opens the Bluetooth HID mouse screen.
     lv_obj_add_event_cb(t_mouse, [](lv_event_t *) { mouse_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
+    lv_obj_add_event_cb(t_sdmanager,[](lv_event_t*){sd_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
     // USB SD tile opens the USB mass-storage card-reader screen.
     lv_obj_add_event_cb(t_usbsd, [](lv_event_t *) { usb_sd_screen_show(); }, LV_EVENT_CLICKED, NULL);
 

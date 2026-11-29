@@ -326,3 +326,31 @@ namespace, not in SD settings or layout files. A successful change is used for
 the next unlock and restored at boot. A four-digit PIN is intended for local
 casual-access protection, not protection against an attacker with flash access.
 The simulator uses its session-only Preferences mock and a mock verifier.
+
+### SD Manager
+
+**Tools > SD Manager** is a built-in tool, separate from USB SD. Browse
+directories in pages of 40 entries, create empty files and folders, rename
+files/folders, and delete files or empty folders after confirmation. Names
+are bounded to 96 bytes and full paths to 255 bytes. Existing files are
+never overwritten by Create or Rename.
+
+Initialize T-Watch folders uses the same directory inventory as boot.
+It does not delete existing files. Storage health reports capacity,
+usage, driver/worker status and queue statistics, and offers a temporary
+512-byte read/write verification (not a physical wear/SMART test).
+
+Formatting requires a separate red **ERASE SD CARD** confirmation. It
+formats the currently mounted microSD as FAT32, then creates the standard
+folders. It never targets internal FFat. Back up the card first: all SD
+data is lost. Stop tools that use the SD card and unmount USB SD.
+An unreadable or unmounted card must first be formatted on a computer;
+the watch intentionally does not guess a raw drive number. Format
+failures are reported instead of silently erasing other storage.
+
+Operations run on the storage worker with exclusive card ownership:
+local handles and pending writes must finish before a job is admitted.
+New SD work and USB takeover are refused until the operation finishes.
+A media generation check invalidates stale selections after removal.
+A started operation completes safely even if the UI is closed or the tool
+is disabled. Simulator formatting affects only the virtual card.

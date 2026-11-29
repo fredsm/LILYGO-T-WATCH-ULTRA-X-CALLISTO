@@ -60,6 +60,7 @@
 #include "mouse_screen.h"
 #include "usb_sd.h"
 #include "usb_sd_screen.h"
+#include "sd_manager_screen.h"
 #include "aprs.h"
 #include "aprs_screen.h"
 #include "tesla_cp_screen.h"
@@ -546,7 +547,8 @@ static void update_sd_indicator()
     // On any SD-usability state edge (card insert/eject *or* USB-SD
     // claim/release), nudge the settings screen so it can grey out /
     // re-enable the "Screenshot long press" toggle accordingly.
-    bool now_usable = storage_stats().accepting;
+    const auto state = storage_stats();
+    bool now_usable = state.accepting || (state.maintenance_busy && state.media && !state.usb_owned);
     if (now_usable != prev_usable || sd_was_ready != prev_ready)
         settings_screen_apply_sd_state();
     prev_usable = now_usable;
@@ -1329,7 +1331,7 @@ static void update_clock()
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
-    if(pin_settings_back())return;
+    if(pin_settings_back()||sd_manager_screen_back())return;
     if (lv_screen_active() == clock_screen)
         layout_open_home(HomeInput::Power);
     else if (tool_shortcuts_step(true)||layout_radio_step(true)) return;
@@ -1352,7 +1354,7 @@ static void navigation_back_step(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
-    if(pin_settings_back()||layout_manager_screen_back())return;
+    if(pin_settings_back()||sd_manager_screen_back()||layout_manager_screen_back())return;
     if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
     if (diagnostics_screen_is_active()) {
         task_manager_show();
@@ -1942,6 +1944,7 @@ void setup()
     pager_screen_create();
     mouse_screen_create();
     usb_sd_screen_create();
+    sd_manager_screen_create();
     aprs_screen_create();
     tesla_cp_screen_create();
     wifi_screen_create();

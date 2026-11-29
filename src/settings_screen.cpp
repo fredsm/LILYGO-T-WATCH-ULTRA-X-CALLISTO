@@ -1267,7 +1267,8 @@ void settings_screen_apply_sd_state()
 {
     if (!screenshot_switch) return;
 
-    bool sd_usable = storage_stats().accepting && instance.isCardReady();
+    const auto state = storage_stats();
+    bool sd_usable = (state.accepting || (state.maintenance_busy && state.media && !state.usb_owned)) && instance.isCardReady();
 
     if (sd_usable) {
         // Re-enable interaction; don't touch the checked state — the user

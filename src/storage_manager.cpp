@@ -17,13 +17,14 @@ namespace {
 constexpr unsigned capacity=12;
 constexpr size_t budget=2*1024*1024;
 constexpr size_t preference_reserve=8192;
-struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; };
+struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; };
 Job jobs[capacity]={};
 unsigned head=0, count=0, local_users=0, usb_io=0;
 bool media=true, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
 size_t in_flight_bytes=0;
 StorageStats stats;
 StorageUsage usage;
+StorageMaintenance maintenance;
 #ifdef TWATCH_SIMULATOR
 std::mutex mux;
 using Guard=std::lock_guard<std::mutex>;
@@ -33,7 +34,7 @@ portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~Guard(){portEXIT_CRITICAL(&m_);} portMUX_TYPE& m_; };
 TaskHandle_t worker=nullptr;
 #endif
-bool local_allowed(){return media && !suspended && !usb && !remount;}
+bool local_allowed(){return media && !suspended && !usb && !remount && !maintenance.busy;}
 bool idle(){return !count && !active && !local_users && !usb_io && !usb;}
 void notify_worker(){
 #ifndef TWATCH_SIMULATOR
@@ -47,7 +48,7 @@ bool run_one(){
         Guard guard(mux);
         if(!count || active)return false;
         job=jobs[head];head=(head+1)%capacity;--count;active=true;
-        execute=media && !usb;
+        execute=media && !usb && (!job.maintenance||job.generation==stats.media_generation);
     }
     uint32_t start=millis();
     bool ok=execute && job.fn(job.path,job.data,job.bytes);
@@ -56,6 +57,7 @@ bool run_one(){
         Guard guard(mux);
         active=false;in_flight_bytes-=job.bytes;
         if(job.fn==usage_job)usage.pending=false;
+        if(job.maintenance){maintenance.success=execute&&ok;maintenance.busy=false;usage.valid=false;}
         if(!execute)++stats.cancelled;
         else if(ok)++stats.completed;
         else ++stats.failed;
@@ -78,8 +80,7 @@ bool usage_job(const char*,const void*,size_t){
     if(media && total){usage.total=total;usage.used=used;usage.valid=true;}
     return total!=0;
 }
-void initialize_sd_folders(){
-    StorageAccess access;if(!access)return;
+bool initialize_sd_folders_impl(bool verify_existing){
     // Existing names/casing are kept for compatibility with all built-in tools.
     // /map is intentionally not created: its presence signals installed map tiles.
     static const char* const folders[]={
@@ -89,8 +90,20 @@ void initialize_sd_folders(){
         "/Flock","/Flipper","/ThreatRadar","/CounterTail","/meta","/frantic",
         "/pwn","/pwn/fish"
     };
-    for(const auto* dir:folders)if(!SD.exists(dir))SD.mkdir(dir);
+    bool ok=true;
+    for(const auto* dir:folders){
+        if(!SD.exists(dir)){if(!SD.mkdir(dir))ok=false;}
+        else if(verify_existing){
+#ifdef TWATCH_SIMULATOR
+            if(!sim_sd_dirs.count(dir))ok=false;
+#else
+            auto f=SD.open(dir,FILE_READ);if(!f||!f.isDirectory())ok=false;f.close();
+#endif
+        }
+    }
+    return ok;
 }
+void initialize_sd_folders(){StorageAccess access;if(access)initialize_sd_folders_impl(false);}
 bool ensure_parent(const char* path){
     char dir[96];size_t n=strlen(path);
     if(n>=sizeof(dir))return false;
@@ -152,7 +165,7 @@ lv_fs_res_t dir_close(lv_fs_drv_t* d,void* f){
 }
 
 void storage_init(bool present){
-    {Guard guard(mux);media=present;suspended=false;}
+    {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
     if(present)initialize_sd_folders();
 #ifndef TWATCH_SIMULATOR
     if(!worker && xTaskCreatePinnedToCore(task,"sd_worker",4096,nullptr,1,&worker,0)!=pdPASS)worker=nullptr;
@@ -192,7 +205,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
@@ -206,6 +219,29 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
 #endif
     return true;
 }
+bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
+    bool ok=false;
+    {
+        Guard guard(mux);
+        if(data&&bytes&&bytes<=budget&&fn&&worker&&local_allowed()&&idle()&&stats.media_generation==expected_generation){
+            maintenance.busy=true;maintenance.success=false;
+            Job& job=jobs[head];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;
+            ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
+        }else ++stats.rejected;
+    }
+    if(!ok){free(data);return false;}
+#ifdef TWATCH_SIMULATOR
+    if(!deferred)while(run_one()){}
+#else
+    notify_worker();
+#endif
+    return true;
+}
+StorageMaintenance storage_maintenance_status(){Guard guard(mux);return maintenance;}
+bool storage_initialize_folders_exclusive(){
+    {Guard guard(mux);if(!maintenance.busy||!active||!media)return false;}
+    return initialize_sd_folders_impl(true);
+}
 bool storage_submit_owned_write(const char* path,void* data,size_t bytes,StorageMode mode){
     return storage_submit_owned(path,data,bytes,mode==StorageMode::Append?append_file:replace_file);
 }
@@ -217,7 +253,7 @@ bool storage_submit_write(const char* path,const void* data,size_t bytes,Storage
 StorageStats storage_stats(){
     Guard guard(mux);auto s=stats;
     s.pending=count;s.active=active;s.queued_bytes=in_flight_bytes;s.local_users=local_users;
-    s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=bool(worker);
+    s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=bool(worker);s.maintenance_busy=maintenance.busy;
     return s;
 }
 bool storage_request_usage(){
@@ -257,11 +293,11 @@ void storage_usb_io_release(){
 bool storage_usb_owned(){Guard guard(mux);return usb;}
 bool storage_needs_remount(){Guard guard(mux);return remount;}
 void storage_media_removed(){
-    {Guard guard(mux);media=false;usage.valid=false;}
+    {Guard guard(mux);media=false;usage.valid=false;++stats.media_generation;}
     notify_worker();
 }
 void storage_media_inserted(){
-    {Guard guard(mux);media=true;remount=false;}
+    {Guard guard(mux);media=true;remount=false;++stats.media_generation;}
     initialize_sd_folders();
 }
 bool storage_idle(){Guard guard(mux);return idle();}

@@ -1,0 +1,87 @@
+#include "../../src/sd_manager.h"
+#include "../../src/sd_manager_screen.h"
+#include "../../src/storage_manager.h"
+#include "../../src/tools_screen.h"
+#include "../../src/sim/clock.hpp"
+#include "../../src/sim/screens.hpp"
+#include "../../src/tool_policy.h"
+#include "../../src/power_manager.h"
+#include "SD.h"
+#include "FFat.h"
+#include <lvgl.h>
+#include <array>
+#include <cstdio>
+#include <cstring>
+
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
+namespace {
+bool run(SdAction a,const char* path="/",const char* name="",unsigned page=0){
+    return sd_manager_start(a,path,name,page)&&sd_manager_poll()&&sd_manager_view().success;
+}
+bool entry(const char* name,bool dir){
+    for(auto& e:sd_manager_view().entries)if(e.name==name&&e.directory==dir)return true;
+    return false;
+}
+lv_obj_t* find(lv_obj_t* o,const char* text){
+    if(lv_obj_check_type(o,&lv_label_class)&&!strcmp(lv_label_get_text(o),text))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=find(lv_obj_get_child(o,i),text))return v;
+    return nullptr;
+}
+void pump(){for(int i=0;i<10;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
+bool click(const char* text){auto* o=find(lv_screen_active(),text);if(!o)return false;lv_obj_send_event(lv_obj_get_parent(o),LV_EVENT_CLICKED,nullptr);pump();return true;}
+}
+int main(){
+    lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
+    lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
+    auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
+    CHECK(run(SdAction::List)&&entry("Layouts",true));
+    CHECK(run(SdAction::CreateFolder,"/","Test"));
+    CHECK(run(SdAction::CreateFile,"/Test","zero.txt"));
+    CHECK(SD.exists("/Test/zero.txt"));
+    auto f=SD.open("/Test/zero.txt",FILE_WRITE);f.print("keep");f.close();
+    CHECK(!run(SdAction::CreateFile,"/Test","zero.txt"));
+    CHECK(SD.open("/Test/zero.txt").size()==4);
+    CHECK(!sd_manager_start(SdAction::CreateFile,"/Test","../bad"));
+    CHECK(!sd_manager_start(SdAction::Delete,"/"));
+    CHECK(run(SdAction::Rename,"/Test/zero.txt","renamed.txt"));
+    CHECK(run(SdAction::List,"/Test")&&entry("renamed.txt",false));
+    CHECK(!run(SdAction::Delete,"/Test")); // not recursive
+    CHECK(run(SdAction::Rename,"/Test","Moved")&&SD.exists("/Moved/renamed.txt"));
+    CHECK(run(SdAction::Delete,"/Moved/renamed.txt")&&run(SdAction::Delete,"/Moved"));
+    CHECK(!SD.exists("/Moved"));
+    CHECK(run(SdAction::Check)&&!SD.exists("/.twatch-sd-check.tmp"));
+    // Pagination and non-overwrite.
+    CHECK(run(SdAction::CreateFolder,"/","Many"));
+    for(unsigned i=0;i<SD_MANAGER_PAGE_SIZE+1;++i){char name[20];snprintf(name,sizeof(name),"item%03u",i);CHECK(run(SdAction::CreateFile,"/Many",name));}
+    CHECK(run(SdAction::List,"/Many")&&sd_manager_view().more&&sd_manager_view().entries.size()==SD_MANAGER_PAGE_SIZE);
+    CHECK(run(SdAction::List,"/Many","",1)&&!sd_manager_view().more&&sd_manager_view().entries.size()==1);
+
+    // Exclusivity blocks both USB claims and ordinary readers/writers.
+    CHECK(storage_local_acquire());CHECK(!sd_manager_start(SdAction::Format));storage_local_release();
+    CHECK(storage_try_usb_claim());CHECK(!sd_manager_start(SdAction::Format));storage_usb_release();storage_media_inserted();
+    storage_sim_defer(true);
+    CHECK(sd_manager_start(SdAction::List));CHECK(sd_manager_busy()&&!storage_idle());
+    CHECK(!storage_try_usb_claim()&&!storage_local_acquire());
+    CHECK(!storage_submit_write("/blocked","x",1,StorageMode::Replace));
+    CHECK(storage_sim_pump()&&sd_manager_poll()&&sd_manager_view().success);
+    auto generation=storage_stats().media_generation;
+    storage_media_removed();storage_media_inserted();
+    CHECK(!sd_manager_start(SdAction::Format,"/","",0,generation));
+    CHECK(sd_manager_start(SdAction::Format));
+    storage_media_removed();storage_media_inserted();
+    CHECK(storage_sim_pump()&&sd_manager_poll()&&!sd_manager_view().success&&SD.exists("/Many"));
+    storage_sim_defer(false);
+
+    // Formatting is explicitly confirmed on screen, only virtual SD changes.
+    CHECK(FFat.begin());auto ff=FFat.open("/internal-sentinel",FILE_WRITE);ff.print("safe");ff.close();
+    tools_screen_show();pump();CHECK(click("SD Manager"));CHECK(sd_manager_screen_is_active());
+    CHECK(click("Card maintenance")&&click("Format SD card (FAT32)")&&find(lv_screen_active(),"ERASE SD CARD"));
+    CHECK(click("Cancel")&&SD.exists("/Many"));
+    CHECK(click("Format SD card (FAT32)")&&click("ERASE SD CARD"));
+    CHECK(!SD.exists("/Many")&&SD.exists("/Layouts")&&SD.exists("/Recordings")&&FFat.exists("/internal-sentinel"));
+    CHECK(sd_manager_screen_back()&&tools_screen_is_active());
+    CHECK(tool_policy_set("SD Manager",false));CHECK(!sd_manager_start(SdAction::List));
+    CHECK(tool_policy_set("SD Manager",true));
+    return 0;
+}

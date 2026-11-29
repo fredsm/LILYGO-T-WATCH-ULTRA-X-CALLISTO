@@ -1,0 +1,186 @@
+#include "sd_manager.h"
+#include "storage_manager.h"
+#include "tool_policy.h"
+#include <SD.h>
+#include <algorithm>
+#include <cstring>
+#include <cstdlib>
+#ifdef TWATCH_SIMULATOR
+#include <map>
+#else
+#include <ff.h>
+#endif
+
+namespace {
+constexpr unsigned max_path=255,max_name=96;
+struct Request {SdAction action;char path[max_path+1],name[max_name+1];unsigned page;};
+SdView worker_view,view;
+bool pending=false;
+bool valid_name(const std::string& name){
+    if(name.empty()||name.size()>max_name||name=="."||name==".."||name.back()=='.'||name.back()==' ')return false;
+    for(unsigned char c:name)if(c<32||c==127||strchr("<>:\"/\\|?*",c))return false;
+    return true;
+}
+bool valid_path(const std::string& path){
+    if(path.empty()||path.size()>max_path||path[0]!='/')return false;
+    if(path=="/")return true;
+    size_t pos=1;
+    while(pos<path.size()){
+        auto end=path.find('/',pos);if(end==path.npos)end=path.size();
+        if(!valid_name(path.substr(pos,end-pos)))return false;
+        pos=end+1;
+    }
+    return path.back()!='/';
+}
+std::string join(const std::string& dir,const std::string& name){return dir=="/"?dir+name:dir+"/"+name;}
+bool is_dir(const std::string& path){
+#ifdef TWATCH_SIMULATOR
+    return path=="/"||sim_sd_dirs.count(path);
+#else
+    auto f=SD.open(path.c_str(),FILE_READ);bool yes=f&&f.isDirectory();f.close();return yes;
+#endif
+}
+bool list(const std::string& path,unsigned page){
+    if(!is_dir(path))return false;
+    size_t skip=size_t(page)*SD_MANAGER_PAGE_SIZE;
+    auto add=[&](const std::string& name,bool dir,uint64_t size){
+        if(skip){--skip;return true;}
+        if(worker_view.entries.size()>=SD_MANAGER_PAGE_SIZE){worker_view.more=true;return false;}
+        SdEntry entry;entry.name=name;entry.size=size;entry.directory=dir;worker_view.entries.push_back(std::move(entry));return true;
+    };
+#ifdef TWATCH_SIMULATOR
+    const std::string prefix=path=="/"?path:path+"/";
+    for(const auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.size()>prefix.size()){
+        auto n=d.substr(prefix.size());if(n.find('/')==n.npos&&!add(n,true,0))return true;
+    }
+    for(const auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0){
+        auto n=f.first.substr(prefix.size());if(n.find('/')==n.npos&&!add(n,false,f.second->size()))return true;
+    }
+#else
+    auto directory=SD.open(path.c_str(),FILE_READ);if(!directory)return false;
+    for(auto f=directory.openNextFile();f;f=directory.openNextFile()){
+        std::string name=f.name();auto slash=name.find_last_of('/');if(slash!=name.npos)name.erase(0,slash+1);
+        bool more=add(name,f.isDirectory(),f.size());f.close();if(!more)break;
+    }
+    directory.close();
+#endif
+    return true;
+}
+bool remove_entry(const std::string& path){
+    if(!is_dir(path))return SD.remove(path.c_str());
+#ifdef TWATCH_SIMULATOR
+    const auto prefix=path+"/";
+    for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0)return false;
+    for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)return false;
+    return sim_sd_dirs.erase(path)>0;
+#else
+    return SD.rmdir(path.c_str()); // deliberately only empty directories
+#endif
+}
+bool rename_entry(const std::string& from,const std::string& to){
+    if(SD.exists(to.c_str())||!SD.exists(from.c_str()))return false;
+#ifdef TWATCH_SIMULATOR
+    if(is_dir(from)){
+        // Snapshot names before moving; the simulator is an in-memory FAT fixture.
+        std::vector<std::string> dirs,files;
+        auto prefix=from+"/";
+        for(auto& d:sim_sd_dirs)if(d==from||d.compare(0,prefix.size(),prefix)==0)dirs.push_back(d);
+        for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)files.push_back(f.first);
+        for(auto& d:dirs){sim_sd_dirs.erase(d);sim_sd_dirs.insert(to+d.substr(from.size()));}
+        for(auto& f:files){auto data=sim_sd_files[f];sim_sd_files.erase(f);sim_sd_files[to+f.substr(from.size())]=data;}
+        return true;
+    }
+#endif
+    return SD.rename(from.c_str(),to.c_str());
+}
+// Arduino-ESP32 2.0.x SDFS owns the FatFs physical drive number. Access
+// its protected member via a pointer-to-member, never guessing a drive
+// number (internal FFat may be mounted as another drive).
+#ifndef TWATCH_SIMULATOR
+struct SdDriveAccess:fs::SDFS {
+    static uint8_t drive(fs::SDFS& card){return card.*(&SdDriveAccess::_pdrv);}
+};
+#endif
+bool format_card(){
+#ifdef TWATCH_SIMULATOR
+    if(!sim::hardware.sd_ready)return false;
+    sim_sd_files.clear();sim_sd_dirs.clear();return true;
+#else
+    const auto id=SdDriveAccess::drive(SD);
+    if(id>=FF_VOLUMES||id>9||!SD.cardSize())return false;
+    char drive[]={char('0'+id),':',0};
+    FATFS* fs=nullptr;DWORD free_clusters=0;
+    if(f_getfree(drive,&free_clusters,&fs)!=FR_OK||!fs)return false;
+    auto* work=static_cast<BYTE*>(malloc(8 * FF_MAX_SS));
+    if(!work)return false;
+    auto result=f_mkfs(drive,FM_FAT32,0,work,8 * FF_MAX_SS);
+    free(work);
+    const auto mounted=f_mount(fs,drive,1);
+    if(mounted!=FR_OK)storage_media_removed(); // main loop safely retries once idle
+    return result==FR_OK&&mounted==FR_OK;
+#endif
+}
+bool health_check(){
+    constexpr char path[]="/.twatch-sd-check.tmp";
+    if(SD.exists(path)){worker_view.message="Test file already exists; remove it manually first.";return false;}
+    uint8_t expected[512],actual[512];
+    for(unsigned i=0;i<sizeof(expected);++i)expected[i]=uint8_t(i^0xa5);
+    auto f=SD.open(path,FILE_WRITE);
+    bool ok=f&&f.write(expected,sizeof(expected))==sizeof(expected);f.close();
+    if(ok){f=SD.open(path,FILE_READ);ok=f&&f.read(actual,sizeof(actual))==sizeof(actual)&&memcmp(actual,expected,sizeof(actual))==0;f.close();}
+    if(SD.exists(path)&&!SD.remove(path))ok=false;
+    worker_view.message=ok?"Read/write verification passed.":"Read/write verification failed.";
+    return ok;
+}
+bool execute(const char*,const void* data,size_t bytes){
+    if(bytes!=sizeof(Request))return false;
+    auto& req=*static_cast<const Request*>(data);
+    worker_view=SdView{};
+    std::string path=req.path,name=req.name;
+    bool ok=false;
+    switch(req.action){
+        case SdAction::List:ok=list(path,req.page);break;
+        case SdAction::CreateFile:{
+            auto dest=join(path,name);
+            if(is_dir(path)&&!SD.exists(dest.c_str())){auto f=SD.open(dest.c_str(),FILE_WRITE);ok=bool(f);f.close();}
+            break;
+        }
+        case SdAction::CreateFolder:{auto dest=join(path,name);ok=is_dir(path)&&!SD.exists(dest.c_str())&&SD.mkdir(dest.c_str());break;}
+        case SdAction::Rename:{auto slash=path.find_last_of('/');auto dest=join(slash?path.substr(0,slash):"/",name);ok=rename_entry(path,dest);break;}
+        case SdAction::Delete:ok=remove_entry(path);break;
+        case SdAction::Initialize:ok=storage_initialize_folders_exclusive();break;
+        case SdAction::Format:
+            ok=format_card();
+            if(ok){ok=storage_initialize_folders_exclusive();worker_view.message=ok?"FAT32 formatted; watch folders initialized.":"Formatted, but folder initialization failed.";}
+            else worker_view.message="Format failed. Check card and mount status.";
+            break;
+        case SdAction::Check:ok=health_check();break;
+    }
+    if(storage_stats().media){worker_view.total=SD.totalBytes();worker_view.used=SD.usedBytes();}
+    worker_view.success=ok;
+    if(worker_view.message.empty())worker_view.message=ok?"Completed.":"Operation failed (missing, exists, or not empty).";
+    return ok;
+}
+}
+bool sd_manager_start(SdAction action,const std::string& path,const std::string& name,unsigned page,uint32_t expected_generation){
+    if(pending||!tool_policy_enabled("SD Manager")||!valid_path(path)||name.size()>max_name||page>100000)return false;
+    if((action==SdAction::CreateFile||action==SdAction::CreateFolder||action==SdAction::Rename)&&!valid_name(name))return false;
+    if((action==SdAction::Delete||action==SdAction::Rename)&&path=="/")return false;
+    if((action==SdAction::CreateFile||action==SdAction::CreateFolder)&&join(path,name).size()>max_path)return false;
+    if(action==SdAction::Rename&&join(path.substr(0,path.find_last_of('/')),name).size()>max_path)return false;
+    if(expected_generation==UINT32_MAX)expected_generation=storage_stats().media_generation;
+    storage_release_image_cache();
+    auto* req=static_cast<Request*>(storage_allocate(sizeof(Request)));if(!req)return false;
+    *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;
+    worker_view=SdView{};
+    pending=storage_submit_maintenance_owned(req,sizeof(Request),execute,expected_generation);return pending;
+}
+bool sd_manager_busy(){return pending;}
+bool sd_manager_poll(){
+    if(!pending)return false;
+    auto state=storage_maintenance_status();if(state.busy)return false;
+    pending=false;view=std::move(worker_view);view.success=state.success;
+    if(view.message.empty())view.message="Card removed or operation cancelled.";
+    return true;
+}
+const SdView& sd_manager_view(){return view;}

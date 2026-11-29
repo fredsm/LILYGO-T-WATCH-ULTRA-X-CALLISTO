@@ -8,9 +8,9 @@ enum class StorageMode : uint8_t { Replace, Append };
 using StorageJobFn = bool (*)(const char* path, const void* data, size_t bytes);
 struct StorageStats {
     uint32_t accepted=0, completed=0, failed=0, rejected=0, cancelled=0, coalesced=0;
-    uint32_t max_job_ms=0, queued_bytes=0;
+    uint32_t max_job_ms=0, queued_bytes=0, media_generation=0;
     unsigned pending=0, local_users=0;
-    bool active=false, media=false, usb_owned=false, accepting=false, worker=false;
+    bool active=false, media=false, usb_owned=false, accepting=false, worker=false, maintenance_busy=false;
 };
 void storage_init(bool media);
 void* storage_allocate(size_t bytes); // free() compatible (large buffers use PSRAM)
@@ -21,6 +21,13 @@ bool storage_submit_owned_write(const char* path, void* data, size_t bytes, Stor
 StorageStats storage_stats();
 struct StorageUsage { uint64_t total=0, used=0; bool valid=false, pending=false; };
 bool storage_request_usage();
+// Exclusive maintenance jobs run on the storage worker, only when the
+// queue, USB host, and local file handles are idle. Ownership is consumed.
+struct StorageMaintenance {bool busy=false, success=false;};
+bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
+StorageMaintenance storage_maintenance_status();
+bool storage_initialize_folders_exclusive(); // only from an exclusive job
+
 StorageUsage storage_usage();
 
 // Existing synchronous readers/writers take a short lifecycle lease (not a
