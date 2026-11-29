@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(twatch_native_module)
+include("${CMAKE_CURRENT_LIST_DIR}/../elf_loader_idf44.cmake")
+twatch_elf_loader_idf44()
 include(elf_loader)
 project_elf(twatch_native_module)

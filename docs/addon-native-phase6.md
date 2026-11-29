@@ -126,7 +126,12 @@ rejects its ABI until the real device gate and production integration pass.
 
 The separate **Native ELF feasibility** Actions workflow uses ESP-IDF
 4.4.7 (matching the Arduino 2.0.17 IDF generation) and the pinned 2.1.0
-loader. Both the freestanding Xtensa module and isolated probe are built,
+loader. The loader's C11 atomic function pointer is incompatible with
+IDF 4.4's atomic header; the isolated projects generate a narrowly patched
+build copy of the resolver using sequentially consistent GCC atomic
+builtins, leaving managed sources untouched. The patch fails if the
+expected source or target changes. Both the freestanding Xtensa module
+and isolated probe are built,
 the preflight runs on the actual generated .app.elf and the build artifacts
 and readelf/map evidence are retained. Compile success is not runtime
 proof, nor proof of compatibility with the Arduino package's exact SDK.
