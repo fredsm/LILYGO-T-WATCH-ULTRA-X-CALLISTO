@@ -3,7 +3,7 @@
 # touches (everything logs to the external microSD via SD.h), plus a second
 # 3 MB OTA slot we never use (we flash over USB). Reclaim both: one 6 MB app
 # slot, a small FAT area kept only so the FS layer mounts. NVS stays at the same
-# offset/size, so duress + onboarding settings survive the reflash.
+# offset/size, so PIN lock + onboarding settings survive the reflash.
 # Name,     Type, SubType,  Offset,   Size,     Flags
 nvs,        data, nvs,      0x9000,   0x5000,
 otadata,    data, ota,      0xe000,   0x2000,

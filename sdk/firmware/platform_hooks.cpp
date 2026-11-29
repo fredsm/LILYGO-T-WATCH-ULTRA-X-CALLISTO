@@ -7,7 +7,6 @@
 #include "event_manager.h"
 #include "power_manager.h"
 #include "pin_lock_screen.h"
-#include "stealth.h"
 #ifdef TWATCH_SIMULATOR
 #include "tools_screen.h"
 #include "settings_screen.h"
@@ -36,9 +35,8 @@ void hide(Attachment& a,bool locked){
     if(!a.host)return;
     auto& t=*a.host;
     // PIN/lock may replace the active app screen. Retire its scene safely,
-    // keeping only explicitly approved background work. Stealth still stops.
-    if(stealth_active())t.request_exit();
-    else if(locked&&t.foreground_active()){
+    // keeping only explicitly approved background work.
+    if(locked&&t.foreground_active()){
         auto owner=t.runtime.ui.foreground();
         if(!t.runtime.ui.detaching(owner)&&
            (!t.runtime.background_work(owner)||t.runtime.background_detach(owner,true)!=TW_OK))t.request_exit();
@@ -82,7 +80,7 @@ bool addon_sdk_attach(Transport& t,LvglRenderer& r){
     for(auto& a:hosts)if(a.host==&t)return false;
     for(auto& a:hosts)if(!a.host){
         a={&t,&r,0,false,true};
-        const bool visible=!power_screen_locked()&&!pin_lock_active()&&!stealth_active()&&!power_screen_off();
+        const bool visible=!power_screen_locked()&&!pin_lock_active()&&!power_screen_off();
         t.ui_visibility(visible);a.hidden=!visible;return true;
     }
     return false;
@@ -107,7 +105,7 @@ void addon_sdk_ui_tick(){
     addon_manager_screen_tick();
     json_autostart_tick();
     const bool locked=power_screen_locked()||pin_lock_active();
-    if(locked||stealth_active()||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
+    if(locked||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
     else for(auto& a:hosts)if(a.host){
         a.hidden=false;
         if(a.renderer->has_scene()&&!a.renderer->scene_active()&&
@@ -125,8 +123,8 @@ void addon_sdk_ui_tick(){
 }
 bool addon_sdk_handle_back(){
     if(json_launch_back())return true;
-    if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!stealth_active()&&addon_manager_screen_back())return true;
-    if(power_screen_off()||power_screen_locked()||pin_lock_active()||stealth_active())return false;
+    if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&addon_manager_screen_back())return true;
+    if(power_screen_off()||power_screen_locked()||pin_lock_active())return false;
     for(auto& a:hosts)if(a.host&&a.host->foreground_active()){
         if(a.renderer->dismiss_keyboard())return true;
         a.host->request_back();return true;

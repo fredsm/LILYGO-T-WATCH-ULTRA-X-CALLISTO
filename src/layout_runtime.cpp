@@ -6,7 +6,6 @@
 #include "storage_manager.h"
 #include "power_manager.h"
 #include "pin_lock_screen.h"
-#include "stealth.h"
 #include "time_screen.h"
 #include "meshtastic.h"
 #include "meshtastic_screen.h"
@@ -255,7 +254,7 @@ const char* layout_result_message(LayoutResult result){
     return "Unknown error";
 }
 void layout_open_home(HomeInput input){
-    if(power_screen_off()||power_shutting_down()||pin_lock_active()||stealth_active())return;
+    if(power_screen_off()||power_shutting_down()||pin_lock_active())return;
     const unsigned i=static_cast<unsigned>(input);
     if(i>=static_cast<unsigned>(HomeInput::Count))return;
     const auto& current=layout_config();

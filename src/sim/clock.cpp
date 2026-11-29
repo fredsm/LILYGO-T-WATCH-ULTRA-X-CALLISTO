@@ -28,7 +28,6 @@
 #include "../meshtastic.h"
 #include "../tools_screen.h"
 #include "../time_screen.h"
-#include "../stealth.h"
 #include "../pin_lock_screen.h"
 #include "../diagnostics_screen.h"
 #include "../task_manager.h"

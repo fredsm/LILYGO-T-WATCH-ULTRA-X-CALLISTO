@@ -99,7 +99,7 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
   wrong PINs clear the masked entry and display an error. Clear and Backspace
   are available. The opening touch must not enter a digit.
 - After correct entry the watch returns to its clock with the gray indicator.
-  PIN lock is separate from duress and from the temporary sleep input block.
+  PIN lock is separate from the temporary sleep input block.
 - The screen-off timer still runs while locked; it discards partial PIN digits.
   Power wakes the keypad, and a five-second shutdown remains available.
   Internal NVS retains the lock across a reboot (desktop NVS is session-only).

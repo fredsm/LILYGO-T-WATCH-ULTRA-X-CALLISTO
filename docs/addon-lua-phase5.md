@@ -30,7 +30,7 @@ simulator are unchanged. Native ELF remains disabled.
   managed I/O worker, created only for Lua tools with an I/O grant.
   Simulator I/O uses deterministic mock storage; no live network.
 - Screen-off hides the UI and pauses callbacks; wake retains the scene.
-  Lock, duress, external navigation, root Back, exit, shutdown or script
+  Lock, external navigation, root Back, exit, shutdown or script
   failure stop the owner, close the VM, drain worker/UI acknowledgments,
   join the I/O worker, and detach. Package management stays blocked
   until retirement. Phase 5 was foreground-only; Phase 7 adds managed background work, not arbitrary hardware control.

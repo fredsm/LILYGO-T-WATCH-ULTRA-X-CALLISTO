@@ -118,15 +118,6 @@ def ic_task():    # Task Mgr: barre attività (verde)
         x0,y0,x1,y1=sc(x-4,52-h,x+4,52); d.rounded_rectangle([x0,y0,x1,y1],radius=W(2),fill=G+(255,))
     line(d,10,52,56,52,G+(160,),2)
     return im,G
-def ic_duress():  # Duress: lucchetto chiuso (rosso)
-    im=new(); d=dr(im)
-    arc(d,32,26,10,180,360,R+(255,),5)                  # arco (shackle)
-    line(d,22,26,22,32,R+(255,),5); line(d,42,26,42,32,R+(255,),5)
-    x0,y0,x1,y1=sc(16,32,48,52); d.rounded_rectangle([x0,y0,x1,y1],radius=W(4),fill=R+(255,))
-    circle(d,32,40,3.2,fill=DARK+(255,));
-    x0,y0,x1,y1=sc(30.6,40,33.4,48); d.rectangle([x0,y0,x1,y1],fill=DARK+(255,))  # buco chiave
-    return im,R
-
 def ic_printer(): # stampante + foglio "CALMATI" (verde)
     im=new(); d=dr(im)
     x0,y0,x1,y1=sc(20,12,44,24); d.rounded_rectangle([x0,y0,x1,y1],radius=W(2),outline=G+(255,),width=W(3))  # foglio in alto
@@ -150,7 +141,7 @@ def ic_lora():    # marchio LoRa: swirl a 3 bracci di onde attorno a un nucleo
 
 ICONS=[('ic_ring',ic_ring),('ic_drone',ic_drone),('ic_gatt',ic_gatt),('ic_replay',ic_replay),
        ('ic_phantom',ic_phantom),('ic_rid',ic_rid),('ic_sentinel',ic_sentinel),('ic_skimmer',ic_skimmer),
-       ('ic_arp',ic_arp),('ic_bleaudit',ic_bleaudit),('ic_mifare',ic_mifare),('ic_task',ic_task),('ic_duress',ic_duress),
+       ('ic_arp',ic_arp),('ic_bleaudit',ic_bleaudit),('ic_mifare',ic_mifare),('ic_task',ic_task),
        ('ic_printer',ic_printer),('ic_lora',ic_lora)]
 
 def finish(im,accent):

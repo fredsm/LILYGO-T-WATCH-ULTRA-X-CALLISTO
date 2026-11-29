@@ -13,6 +13,5 @@ extern const lv_image_dsc_t ic_arp;
 extern const lv_image_dsc_t ic_bleaudit;
 extern const lv_image_dsc_t ic_mifare;
 extern const lv_image_dsc_t ic_task;
-extern const lv_image_dsc_t ic_duress;
 extern const lv_image_dsc_t ic_printer;
 extern const lv_image_dsc_t ic_lora;

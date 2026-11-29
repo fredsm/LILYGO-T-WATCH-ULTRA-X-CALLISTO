@@ -15,7 +15,7 @@ enum class HomeTarget:uint8_t {
     None, Time, Meshtastic, Tools, QuickControls, Settings, Gps, LoRa,
     WifiRadio, Bluetooth, Nfc, Calendar, Stopwatch, Timer, Alarm, Diagnostics, TaskManager
 };
-constexpr unsigned LAYOUT_TOOL_COUNT=45;
+constexpr unsigned LAYOUT_TOOL_COUNT=44;
 constexpr unsigned LAYOUT_CONTROL_COUNT=6;
 constexpr unsigned LAYOUT_ACTION_COUNT=2;
 constexpr unsigned LAYOUT_ADDON_MAX=16;

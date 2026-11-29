@@ -10,14 +10,13 @@
 #include "../../handshake.h"
 #include "../../counter_tail.h"
 #include "../../pwnagotchi_peer.h"
-#include "../../stealth.h"
 #include <vector>
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
 namespace {
  std::vector<wifi_beacon_cb_t> consumers;
- bool camera=false,cam_queued=false,probe=false,armed=false;
+ bool camera=false,cam_queued=false,probe=false;
  bool flock=false,airtag=false,flipper=false,skimmer=false,twin=false,handshake=false;
 }
 bool wifi_beacon_add(wifi_beacon_cb_t cb){
@@ -61,6 +60,3 @@ void counter_tail_observe_ble(const uint8_t*,int8_t){}
 int pwnagotchi_peer_count(){return 1;}
 const char* pwnagotchi_last_name(){return "SIM peer";}
 int pwnagotchi_last_pwnd(){return 1;}
-void stealth_set_armed(bool v){armed=v;}
-bool stealth_armed(){return armed;}
-bool stealth_active(){return false;}

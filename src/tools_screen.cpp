@@ -47,7 +47,6 @@ extern "C" const lv_image_dsc_t calmati_icon;
 #include "meta_screen.h"
 #include "task_manager.h"
 #include "pet_screen.h"
-#include "stealth.h"
 #include "handshake.h"
 #include "camera_screen.h"
 #include "deauther_screen.h"
@@ -77,7 +76,6 @@ static lv_obj_t *t_airtag;    // referenced by on_airtag_clicked for colour swap
 static lv_obj_t *t_skimmer;   // referenced by on_skimmer_clicked for colour swap
 static lv_obj_t *t_eviltwin;  // opens the active Evil Twin panel (no colour swap)
 static lv_obj_t *t_flock;     // referenced by on_flock_clicked for colour swap
-static lv_obj_t *t_duress;    // referenced by on_duress_clicked for colour swap
 static lv_obj_t *t_handshake; // referenced by on_handshake_clicked for colour swap
 static lv_obj_t *s_tools_grid = nullptr; // the scrollable tile grid, for on_gesture
 
@@ -156,23 +154,6 @@ static void on_flock_clicked(lv_event_t *e)
         bool ok = flock_start();
         set_flock_tile_running(ok);
     }
-}
-
-// Duress disguise arm/disarm. Green when armed; a shake then drops the watch
-// into the bare-clock disguise (which survives reboot until the 4 s hold).
-static void set_duress_tile_armed(bool armed)
-{
-    lv_obj_set_style_bg_color(t_duress,
-        armed ? lv_color_make(0x00, 0x55, 0x22)
-              : lv_color_make(0x11, 0x11, 0x11),
-        LV_PART_MAIN);
-}
-
-static void on_duress_clicked(lv_event_t *)
-{
-    bool now = !stealth_armed();
-    stealth_set_armed(now);
-    set_duress_tile_armed(now);
 }
 
 // Passive WPA handshake / PMKID capture toggle. Green while capturing.
@@ -1305,43 +1286,6 @@ static void draw_pet_icon(lv_obj_t *tile)
     lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 84);
 }
 
-// Duress — a domino mask (go-dark / disguise) over a faint clock outline.
-static void draw_duress_icon(lv_obj_t *tile)
-{
-    lv_obj_t *mask = lv_obj_create(tile);
-    lv_obj_set_size(mask, 108, 48);
-    lv_obj_set_style_radius(mask, 24, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(mask, lv_color_make(0x20, 0x22, 0x2a), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(mask, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(mask, lv_color_make(0x55, 0x5a, 0x66), LV_PART_MAIN);
-    lv_obj_set_style_border_width(mask, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(mask, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(mask, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(mask, LV_ALIGN_TOP_MID, 0, 58);
-
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *eye = lv_obj_create(tile);
-        lv_obj_set_size(eye, 22, 22);
-        lv_obj_set_style_radius(eye, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(eye, lv_color_make(0x11, 0x11, 0x11), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(eye, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(eye, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(eye, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(eye, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(eye, LV_ALIGN_TOP_MID, i == 0 ? -24 : 24, 71);
-    }
-
-    lv_obj_t *clk = lv_obj_create(tile);
-    lv_obj_set_size(clk, 40, 40);
-    lv_obj_set_style_radius(clk, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(clk, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(clk, lv_color_make(0x66, 0x66, 0x66), LV_PART_MAIN);
-    lv_obj_set_style_border_width(clk, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(clk, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(clk, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(clk, LV_ALIGN_TOP_MID, 0, 122);
-}
-
 // Handshake capture — signal rings with a captured packet dropping out (orange).
 static void draw_handshake_icon(lv_obj_t *tile)
 {
@@ -1728,7 +1672,6 @@ void tools_screen_create()
     lv_obj_align(wardriver_icon, LV_ALIGN_TOP_MID, 0, 36);
     lv_obj_add_event_cb(t_wardriver, [](lv_event_t*){wardriver_screen_show();}, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *t_scanner = make_tile(grid, "Scanner");
-    t_duress            = make_tile(grid, "Duress");
     lv_obj_t *t_wifi    = make_tile(grid, "WiFi");
     lv_obj_t *t_analyze = make_tile(grid, "Analyze");
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
@@ -1800,7 +1743,6 @@ void tools_screen_create()
     draw_meta_icon(t_meta);
     place_icon(t_task, &ic_task);
     draw_pet_icon(t_pet);
-    place_icon(t_duress, &ic_duress);
     draw_handshake_icon(t_handshake);
     draw_camera_scan_icon(t_cameras);
     draw_deauth_icon(t_deauth);
@@ -1868,9 +1810,6 @@ void tools_screen_create()
     // Pet tile opens the pwnpet mascot (meets nearby Pwnagotchis, reacts to events).
     lv_obj_add_event_cb(t_pet, [](lv_event_t *) { pet_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-    // Duress tile arms/disarms the shake-to-disguise mode (green when armed).
-    lv_obj_add_event_cb(t_duress, on_duress_clicked, LV_EVENT_CLICKED, NULL);
-    set_duress_tile_armed(stealth_armed());
 
     // Pwn tile arms/disarms passive handshake/PMKID capture (green when running).
     lv_obj_add_event_cb(t_handshake, on_handshake_clicked, LV_EVENT_CLICKED, NULL);

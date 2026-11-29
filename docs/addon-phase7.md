@@ -28,7 +28,7 @@ boundary. No production ELF ABI or native launch route is enabled.
   A visible tool with explicitly flagged background work is detached on
   lock, with ordinary UI and input revoked. Other foreground tools stop.
   Screen off alone retains the scene but delivery remains background-only.
-  Stealth and shutdown terminate services.
+  Shutdown terminates services.
 - Auto-start is a **user** setting, off by default, allowed only for
   enabled, compatible Lua tools granted Background. It is persisted in
   the authenticated-package installed journal; permission revocation,
@@ -102,7 +102,7 @@ Do not enroll the CI test key on a production watch.
 
 ## Remaining physical/release gates
 
-- Run real watch screen-off/lock/stealth/sleep/stop tests and ensure a
+- Run real watch screen-off/lock/sleep/stop tests and ensure a
   detached services continue through lock/off without drawing UI, consuming stale input or surviving shutdown.
 - Verify battery drain, time budgets, memory, SD/flash contention and
   24–48-hour soak. A live session currently prevents automatic light sleep.

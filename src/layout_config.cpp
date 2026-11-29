@@ -11,7 +11,7 @@
 namespace {
 // Order matches the existing compiled Tools menu; labels are stable config IDs.
 const char* const tools[]={
-    "Time","Wardriver","Scanner","Duress","WiFi","Analyze","Mouse","USB SD",
+    "Time","Wardriver","Scanner","WiFi","Analyze","Mouse","USB SD",
     "Pager","TPMS","LoRa APRS","Tesla CP","AirTag","Skimmers","Evil Twin","Flock",
     "Radar","Meta","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
     "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sentinel","Printer",
@@ -36,14 +36,21 @@ template<size_t N> int find(const char* s,const char* const(&names)[N]){
     for(unsigned i=0;i<N;++i)if(!strcmp(s,names[i]))return int(i);
     return -1;
 }
-template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,uint8_t& count){
-    count=0;bool seen[N]={};
+template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,uint8_t& count,bool legacy_tools=false){
+    count=0;bool seen[N]={};bool retired_seen=false;
     if(!*s)return true;
     while(true){
         char* comma=strchr(s,',');if(comma)*comma=0;
-        int id=find(trim(s),names);
-        if(id<0||seen[id]||count>=N)return false;
-        seen[id]=true;out[count++]=uint8_t(id);
+        auto* token=trim(s);
+        if(legacy_tools&&!strcmp(token,"Duress")){
+            // Retired built-in ID: preserve existing exported layouts.
+            if(retired_seen)return false;
+            retired_seen=true;
+        }else{
+            int id=find(token,names);
+            if(id<0||seen[id]||count>=N)return false;
+            seen[id]=true;out[count++]=uint8_t(id);
+        }
         if(!comma)return true;
         s=comma+1;
     }
@@ -58,13 +65,19 @@ int addon_ref(LayoutConfig& c,const char* ref){
     memcpy(c.addon_pool+c.addon_used,ref,n);c.addon_used+=n;return i;
 }
 bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
-    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX]={};
+    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX]={};bool retired_seen=false;
     if(!*value)return true;
     while(true){
         auto* comma=strchr(value,',');if(comma)*comma=0;
-        auto* token=trim(value);int i=find(token,tools);
-        if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}
-        if(seen[i])return false;seen[i]=true;out[count++]=uint8_t(i);
+        auto* token=trim(value);
+        if(!strcmp(token,"Duress")){
+            if(retired_seen)return false;
+            retired_seen=true;
+        }else{
+            int i=find(token,tools);
+            if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}
+            if(seen[i])return false;seen[i]=true;out[count++]=uint8_t(i);
+        }
         if(!comma)return true;value=comma+1;
     }
 }
@@ -127,7 +140,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
                 }
 #else
                 uint8_t order[LAYOUT_TOOL_COUNT],count;
-                if(!list(value,tools,order,count))return false;
+                if(!list(value,tools,order,count,true))return false;
                 bool used[LAYOUT_TOOL_COUNT]={};
                 for(unsigned i=0;i<count;++i){c.tools[i]=order[i];used[order[i]]=true;}
                 for(unsigned i=0;i<base.tool_count;++i)if(!used[base.tools[i]])c.tools[count++]=base.tools[i];
@@ -141,7 +154,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
                     else c.addon_hidden[ids[i]-LAYOUT_TOOL_COUNT]=true;
 #else
                 uint8_t ids[LAYOUT_TOOL_COUNT],count;
-                if(!list(value,tools,ids,count))return false;
+                if(!list(value,tools,ids,count,true))return false;
                 memset(c.hidden,0,sizeof(c.hidden));
                 for(unsigned i=0;i<count;++i)c.hidden[ids[i]]=true;
 #endif

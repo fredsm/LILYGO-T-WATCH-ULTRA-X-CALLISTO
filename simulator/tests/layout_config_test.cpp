@@ -56,8 +56,8 @@ constexpr const char* custom=
     "home.swipe_down=gps\n"
     "home.back=calendar\n"
     "home.power=settings\n"
-    "tools.order=Task Mgr,Time\n"
-    "tools.hide=Mouse\n"
+    "tools.order=Task Mgr,Duress,Time\n"
+    "tools.hide=Mouse,Duress\n"
     "quick.controls=brightness,gps,wifi\n"
     "quick.actions=lock,settings\n";
 }
@@ -65,7 +65,8 @@ int main(){
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
-    CHECK(c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==44&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
@@ -80,7 +81,7 @@ int main(){
 
     // Reject whole files without changing the caller's last good configuration.
     for(auto* bad:{"home.power=not_a_screen","home.power=time\nhome.power=gps",
-        "tools.order=Time,Time","tools.hide=unknown","quick.controls=gps,","quick.actions=lock,lock",
+        "tools.order=Time,Time","tools.order=Duress,Duress","tools.hide=Duress,","tools.hide=unknown","quick.controls=gps,","quick.actions=lock,lock",
         "bad=key","home.back=none\nhome.swipe_down=none","home.back=none\nquick.actions=lock"}){
         CHECK(!parse(bad,c));CHECK(c.home[5]==HomeTarget::Settings);
     }
@@ -123,6 +124,7 @@ int main(){
     CHECK(FFat.exists(LAYOUT_PATH));
     sim::show_home();pump();
     swipe(330,250,-240,0);CHECK(tools_screen_is_active());
+    CHECK(!label(lv_screen_active(),"Duress"));
     auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==0);
     auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==1);
     auto* mouse=label(lv_screen_active(),"Mouse");CHECK(mouse&&lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));

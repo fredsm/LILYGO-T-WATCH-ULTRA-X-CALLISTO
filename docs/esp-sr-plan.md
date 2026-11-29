@@ -178,7 +178,6 @@ Start small — MultiNet6 accuracy drops as you add commands. First cut:
 | "map"                | open Meshtastic Map                            |
 | "messages"           | open Meshtastic Messages                       |
 | "silence"            | dismiss any active alarm / haptic              |
-| "duress"             | arm the duress screen                          |
 
 12 commands, all English, all short (grapheme-friendly). Each maps to
 one existing `_screen_show()` call we already have. Nothing new fires

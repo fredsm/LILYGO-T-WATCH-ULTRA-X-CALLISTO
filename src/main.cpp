@@ -109,7 +109,6 @@
 #include "phone_link.h"
 #include "pet_screen.h"
 #include "handshake.h"
-#include "stealth.h"
 #include "matrix_bg.h"
 #include "nfc_icon.h"
 
@@ -722,11 +721,7 @@ static void update_wardriver_indicator()
 
 static void on_clock_gesture(lv_event_t *e)
 {
-    // Duress disguise: navigation is locked on the clock face. Swallow every
-    // swipe here so no target screen even briefly renders (before, the loop's
-    // fallback bounced back to the clock a frame later — you could glimpse the
-    // Tools icons). Long-press 4 s still disarms.
-    if (stealth_active() || pin_lock_active()) return;
+    if (pin_lock_active()) return;
 
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
@@ -780,16 +775,6 @@ static void update_scan_indicators()
     if (!airtag_indicator || !flock_indicator ||
         !flipper_indicator || !skimmer_indicator ||
         !evil_twin_indicator) return;
-
-    // Duress disguise: hide every scan-count badge so the clock looks innocent.
-    if (stealth_active()) {
-        lv_obj_add_flag(airtag_indicator,    LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(flipper_indicator,   LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(skimmer_indicator,   LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(evil_twin_indicator, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(flock_indicator,     LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
 
     bool airtag_vis   = airtag_is_running()    || airtag_get_count()    > 0;
     // Flipper / Skimmer / EvilTwin indicators show only when at least one
@@ -1038,7 +1023,6 @@ static void motion_wake_poll()
 
     float delta = fabsf(mag - s_motion_last_mag);
     s_motion_last_mag = mag;
-    stealth_feed_accel_delta(delta);   // vigorous shake → duress disguise
     if (delta >= MOTION_DELTA_G) {
         dim_reset_activity();
     }
@@ -1788,7 +1772,6 @@ void setup()
     channels_screen_create();
     settings_screen_create();
     layout_manager_screen_create();
-    stealth_load();   // restore duress state before the Tools tile reads `armed`
     tools_screen_create();
     espnow_screen_create();
     threat_radar_screen_create();
@@ -1957,10 +1940,6 @@ void loop()
     layout_manager_screen_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
-    if (!pin_lock_active()) stealth_poll();   // 4 s long-press disarms the duress disguise
-    // While the disguise is armed, pin the UI to the bare clock no matter what
-    // navigation tried to fire — the tooling stays out of sight.
-    if (stealth_active() && !pin_lock_active() && lv_screen_active() != clock_screen) clock_screen_show();
     pin_lock_enforce();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_ui_tick();

@@ -45,7 +45,7 @@ No per-installed-package runtime allocation.
 
 Host Back/Power short clicks go through SDK navigation only while an add-on
 foreground exists and the lock/wake path permits navigation. SDK root exit
-returns to a trusted firmware home route. Host lock/duress/navigation away
+returns to a trusted firmware home route. Host lock/navigation away
 requests foreground teardown; screen-off alone hides keyboard and clears
 passwords, defers UI commands and rejects stale input. Scene and visibility
 epochs distinguish old taps from new visits. Keyboard submission is typed,
