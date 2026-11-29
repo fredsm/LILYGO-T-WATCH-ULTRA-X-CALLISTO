@@ -20,8 +20,37 @@ public:
     Ui ui;
     Requests requests;
     Snapshots snapshots;
+    bool foreground(tw_owner owner) const { return ui.foreground_available()&&same(ui.foreground(),owner); }
+    tw_status background_detach(tw_owner owner) {
+        auto rc=ui.begin_background_cleanup(owner);
+        if(rc!=TW_OK)return rc;
+        timers.clear_foreground(owner);requests.stop_foreground(owner);events.clear_foreground(owner);
+        return TW_OK;
+    }
+    tw_status start_timer(tw_owner owner,const tw_timer_spec& spec,uint64_t now,tw_handle& out) {
+        out={};
+        if(!foreground(owner)&&!(spec.flags&TW_TIMER_BACKGROUND))return TW_DENIED;
+        return timers.start(owner,spec,now,out);
+    }
+    tw_status submit_request(tw_owner owner,const tw_request_spec& spec,uint64_t now,tw_handle& out) {
+        out={};
+        if(!foreground(owner)&&!(spec.flags&TW_REQUEST_BACKGROUND))return TW_DENIED;
+        if(!(spec.flags&TW_REQUEST_BACKGROUND))return requests.submit(owner,spec,out);
+        auto auth=owners.authorize(owner,TW_PERM_BACKGROUND);
+        if(auth!=TW_OK)return auth;
+        auto& stamp=background_request_[owner.slot-1];
+        if(same(stamp.owner,owner)&&(now<stamp.ms||now-stamp.ms<1000))return TW_BUSY;
+        auto rc=requests.submit(owner,spec,out);
+        if(rc==TW_OK)stamp={owner,now};
+        return rc;
+    }
+    tw_status subscribe(tw_owner owner,tw_event_kind kind,bool enabled) {
+        if(enabled&&!foreground(owner))return TW_DENIED;
+        return events.subscribe(owner,kind,enabled);
+    }
     tw_status take_event(tw_owner owner, tw_event& out) {
         out = {};
+        if(ui.detaching(owner))return TW_BUSY;
         const bool foreground = ui.foreground_available() && same(ui.foreground(),owner);
         auto rc = owners.authorize(owner,foreground ? 0 : TW_PERM_BACKGROUND);
         if (rc != TW_OK) return rc;
@@ -47,5 +76,8 @@ public:
     }
     void tick(uint64_t now) { timers.tick(now, ui.foreground_available(), ui.foreground()); }
     uint64_t next_deadline() const { return timers.next_deadline(ui.foreground_available(), ui.foreground()); }
+private:
+    struct RequestStamp {tw_owner owner{};uint64_t ms=0;};
+    std::array<RequestStamp,OwnerRegistry::capacity> background_request_{};
 };
 } // namespace twatch::sdk

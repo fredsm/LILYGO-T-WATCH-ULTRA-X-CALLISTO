@@ -100,11 +100,10 @@ No catch-up storm after sleep; overdue repeating timer schedules one event
 then the next interval from now. Full event queue retries with 100 ms
 backoff. One-shot handle retires when its event is queued; cancellation
 after that point is too late. Repeating cancel purges queued events.
-Background timers require explicit permission AND timer flag. Runtime
+Background timers require explicit permission AND timer flag; SDK 1.1 requires at least 1000 ms delay/interval for background timers. Runtime
 event delivery admits only explicitly background-tagged work when another
 owner is foreground or screen is unavailable. No automatic wake source.
-The final scheduler must additionally suppress callbacks during light/deep
-sleep and host shutdown, regardless of background grant.
+Phase 7 keeps the conservative sleep veto while a session is alive, and stops all sessions on lock/shutdown. No add-on wake source is installed.
 
 ## 2G/2H — storage and networking
 

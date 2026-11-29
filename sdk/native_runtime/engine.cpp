@@ -4,8 +4,7 @@ namespace { constexpr uint64_t callback_target_ms=10; }
 tw_status Engine::start(std::string_view package,std::string_view tool,tw_permissions requested,tw_permissions granted){
     if(active())return TW_BUSY;
     status_=TW_OK;started_=false;stopped_=false;max_ms_=0;
-    // The initial engine is foreground only, even if publisher requested bg.
-    if(!clock_||(granted&TW_PERM_BACKGROUND)){backend_.unload();return status_=TW_DENIED;}
+    if(!clock_){backend_.unload();return status_=TW_INVALID;}
     auto rc=api_.bind();
     if(rc!=TW_OK){backend_.unload();return status_=rc;}
     rc=transport_.runtime.owners.activate(package,tool,requested,granted,owner_);
@@ -46,9 +45,11 @@ void Engine::tick(uint64_t now){
         return;
     }
     if(rc!=TW_OK){fail(rc);return;}
-    if(!transport_.callbacks_allowed()||!transport_.runtime.ui.foreground_available())return;
+    if(!transport_.callbacks_allowed())return;
+    const bool fg=transport_.runtime.foreground(owner_);
+    if(!fg&&(!started_||transport_.runtime.owners.authorize(owner_,TW_PERM_BACKGROUND)!=TW_OK))return;
     if(!started_){started_=true;rc=callback(TW_NATIVE_START);if(rc!=TW_OK)fail(rc);return;}
-    if(transport_.runtime.ui.pending()>=sdk::Ui::queue_capacity-1)return;
+    if(fg&&transport_.runtime.ui.pending()>=sdk::Ui::queue_capacity-1)return;
     tw_event event{};if(transport_.runtime.take_event(owner_,event)!=TW_OK)return;
     rc=callback(TW_NATIVE_EVENT,&event);if(rc!=TW_OK)fail(rc);
 }

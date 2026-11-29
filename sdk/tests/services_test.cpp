@@ -97,8 +97,8 @@ int main() {
     // A background-approved app cannot receive ordinary foreground events.
     assert(r.events.enqueue(b,edge,false)==TW_OK);
     assert(r.take_event(b,event)==TW_NOT_FOUND);
-    tw_handle timer{}; assert(r.timers.start(b,{50,0,TW_TIMER_BACKGROUND},40,timer)==TW_OK);
-    r.tick(90);
+    tw_handle timer{}; assert(r.timers.start(b,{1000,0,TW_TIMER_BACKGROUND},40,timer)==TW_OK);
+    r.tick(1040);
     assert(r.take_event(b,event)==TW_OK && same(event.subject,timer) && event.flags==TW_EVENT_BACKGROUND);
     // Snapshots: permission, availability, age, invalid samples, no fabricated readings.
     tw_power_snapshot power{}; assert(r.snapshots.power(a,100,50,power)==TW_UNAVAILABLE);

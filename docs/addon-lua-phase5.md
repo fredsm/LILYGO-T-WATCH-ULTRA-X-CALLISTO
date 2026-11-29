@@ -33,7 +33,7 @@ simulator are unchanged. Native ELF remains disabled.
   Lock, duress, external navigation, root Back, exit, shutdown or script
   failure stop the owner, close the VM, drain worker/UI acknowledgments,
   join the I/O worker, and detach. Package management stays blocked
-  until retirement. No background scripts or arbitrary hardware control.
+  until retirement. Phase 5 was foreground-only; Phase 7 adds managed background work, not arbitrary hardware control.
 
 This is a restricted scripting environment, not isolation from firmware
 bugs. Instruction hooks do not preempt native Lua C functions or parser/GC
@@ -95,7 +95,7 @@ startup or callback error to the manager. It does not reboot the watch.
 | gps() | status, latitude/longitude in E7; gps.read |
 | acceleration() | status, x/y/z milligravity; sensors.read |
 | diagnostics() | status, internal free bytes, PSRAM free bytes, max UI gap ms; diagnostics.read |
-| timer(delay_ms[,interval_ms]) | status, opaque timer token; foreground only |
+| timer(delay_ms[,interval_ms]) | status, opaque timer token; foreground by default (SDK 1.1 adds optional background flag) |
 | cancel_timer(token) | status |
 | subscribe("battery"/"time"/"gps", enabled) | status; corresponding read permission |
 | storage_read(path) | status, request token; asynchronous read up to 1024 bytes |
@@ -145,3 +145,5 @@ Save/Load, Reset and Exit. Package release versions remain immutable.
   runs portable contracts. The usual simulator and standard firmware
   workflows continue running independently.
 - Hardware measurements and native ELF feasibility remain exit gates.
+
+For SDK 1.1 managed background timers, requests and detach, see [Phase 7](addon-phase7.md).

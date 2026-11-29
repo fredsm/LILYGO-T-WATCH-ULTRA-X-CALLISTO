@@ -4,6 +4,7 @@
 #include "manager_service.h"
 #include "manager_screen.h"
 #include "platform_hooks.h"
+#include "json_session.h"
 #include "power_manager.h"
 #include "sim/clock.hpp"
 #include "sim/screens.hpp"
@@ -96,4 +97,37 @@ int main(){
         "scripts/main.lua",scene,"while true do end");
     manager_fixture(install.value,runaway);job(install);assert(addon_manager_launch(ref));pump(120);
     assert(!addon_sdk_sleep_blocked());
+    // Real manager route and LVGL renderer: grant background, detach to
+    // home, keep running through screen off, stop from manager or lock.
+    m=manifest("1.4.0","\"background\"");
+    pos=m.find("\"runtime\":\"json\"");
+    assert(pos!=std::string::npos);
+    m.replace(pos,strlen("\"runtime\":\"json\""),"\"runtime\":\"lua\",\"entry\":\"scripts/main.lua\"");
+    auto service=archive(key,m,"scripts/main.lua",scene,R"(
+        function on_start()
+            assert(watch.timer(1000,1000,true)==0)
+            assert(watch.background()==0)
+        end
+        function on_event(kind)
+            if kind=="timer" then
+                assert(not watch.foreground())
+                assert(watch.set_text("result","hidden")~=0)
+            end
+        end
+    )");
+    manager_fixture(install.value,service);job(install);
+    enable.grants=TW_PERM_BACKGROUND;job(enable);
+    assert(addon_manager_launch(ref));pump(120);
+    assert(lv_screen_active()==home&&json_background_running()&&addon_sdk_sleep_blocked());
+    screenoff();pump(120);screenon();pump();
+    assert(json_background_running()&&lv_screen_active()==home);
+    assert(!manager_start({Action::Remove,"net.test.demo"}));
+    addon_manager_screen_show(false);pump();
+    auto* stop=find(lv_screen_active(),&lv_label_class,"Stop background add-on");assert(stop);
+    lv_obj_send_event(lv_obj_get_parent(stop),LV_EVENT_CLICKED,nullptr);pump();
+    assert(!json_background_running()&&!addon_sdk_sleep_blocked());
+    assert(addon_manager_launch(ref));pump(120);
+    assert(json_background_running());
+    addon_sdk_power_hidden(true);pump();
+    assert(!json_background_running()&&!addon_sdk_sleep_blocked());
 }

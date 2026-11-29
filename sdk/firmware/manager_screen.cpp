@@ -10,7 +10,7 @@
 using namespace twatch::addons;
 namespace {
 lv_obj_t *screen=nullptr,*body=nullptr,*editor=nullptr,*field=nullptr,*keyboard=nullptr;
-bool from_settings=false,dirty=false,sd_page=false;
+bool from_settings=false,dirty=false,sd_page=false,last_background=false;
 Action editor_action=Action::SetUrl;
 std::string selection,permission_review,launch_error;
 Request confirm;
@@ -65,6 +65,11 @@ void rebuild(){
     const auto& v=manager_view();
     label(manager_busy()?"Working...":message(v.result));
     if(!launch_error.empty())label(launch_error);
+    if(json_background_running()){
+        label("Background add-on active. Stop it before opening another tool or changing packages.");
+        button("Stop background add-on",[](lv_event_t*){json_background_stop();dirty=true;});
+        return;
+    }
     if(manager_busy())return;
     if(!v.detail.empty())label(v.detail);
     if(confirm_pending){
@@ -189,6 +194,8 @@ bool addon_manager_screen_back(){
     if(from_settings)settings_screen_show();else tools_screen_show();return true;
 }
 void addon_manager_screen_tick(){
+    const bool background=json_background_running();
+    if(background!=last_background){last_background=background;dirty=true;}
     if(manager_poll()){dirty=true;if(manager_view().action!=Action::OpenJson)tools_screen_apply_layout();json_launch_completed();}
     if(screen&&lv_screen_active()==screen&&dirty)rebuild();
 }

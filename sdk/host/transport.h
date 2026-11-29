@@ -74,6 +74,7 @@ public:
     bool post_input(const InputPacket&);
     bool publish(const CachedSamples&);
     void ui_poll(Renderer&);
+    bool background_active() const {return background_active_.load(std::memory_order_acquire);}
     bool foreground_active() const {return foreground_active_.load(std::memory_order_acquire);}
     bool host_exit_requested() const {return exit_.load(std::memory_order_acquire);}
     void request_back() {back_.store(true,std::memory_order_release);}
@@ -101,7 +102,7 @@ private:
     Mailbox<IoAck,1> results_;
     std::array<tw_owner,OwnerRegistry::capacity> active_{};
     std::atomic<bool> visible_{false},shutdown_{false},exit_{false},ui_blocked_{false},
-        back_{false},foreground_active_{false},quiescent_{true},busy_{false},cancel_{false};
+        back_{false},foreground_active_{false},background_active_{false},quiescent_{true},busy_{false},cancel_{false};
     std::atomic<uint32_t> dropped_{0},visibility_epoch_{0};
     uint32_t seen_visibility_=0;
     // Dispatcher-owned in-flight messages, retained until peer ACK.

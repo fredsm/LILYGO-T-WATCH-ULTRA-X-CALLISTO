@@ -34,8 +34,8 @@ uint64_t micros_now(){
     using namespace std::chrono;
     return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
 }
-enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics };
-const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics"};
+enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground };
+const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground"};
 const char* kind(tw_event_kind k){
     switch(k){case TW_EVENT_CLICK:return "click";case TW_EVENT_CHANGE:return "change";case TW_EVENT_SUBMIT:return "submit";
       case TW_EVENT_TIMER:return "timer";case TW_EVENT_BATTERY:return "battery";case TW_EVENT_TIME:return "time";case TW_EVENT_GPS:return "gps";
@@ -94,6 +94,8 @@ int Vm::sdk_call(lua_State* L){
     case Show:return status(L,r.ui.show(o,s.widget(L,1)));
     case Back:return status(L,r.ui.back(o));
     case Exit:s.transport_->request_exit();return status(L,TW_OK);
+    case Background:return status(L,r.background_detach(o));
+    case Foreground:lua_pushboolean(L,r.foreground(o));return 1;
     case Battery:case Cpu:{
         tw_power_snapshot p{};auto rc=r.snapshots.power(o,s.now_,5000,p);
         auto val=op==Battery?int64_t(p.battery_percent):int64_t(p.cpu_mhz);
@@ -111,7 +113,7 @@ int Vm::sdk_call(lua_State* L){
     }
     case Timer:{
         if(!int_range(L,1,0,UINT32_MAX,v)||(!lua_isnoneornil(L,2)&&!int_range(L,2,0,UINT32_MAX,w)))return number(L,TW_INVALID,0);
-        tw_handle h{};auto rc=r.timers.start(o,{uint32_t(v),uint32_t(w),0},s.now_,h);return number(L,rc,token(h));
+        tw_handle h{};auto rc=r.start_timer(o,{uint32_t(v),uint32_t(w),lua_toboolean(L,3)?TW_TIMER_BACKGROUND:0u},s.now_,h);return number(L,rc,token(h));
     }
     case CancelTimer:return status(L,r.timers.cancel(o,handle(L,1)));
     case Subscribe:{
@@ -119,7 +121,7 @@ int Vm::sdk_call(lua_State* L){
         if(n==7&&!std::memcmp(p,"battery",7))k=TW_EVENT_BATTERY;
         if(n==4&&!std::memcmp(p,"time",4))k=TW_EVENT_TIME;
         if(n==3&&!std::memcmp(p,"gps",3))k=TW_EVENT_GPS;
-        return status(L,r.events.subscribe(o,k,lua_toboolean(L,2)));
+        return status(L,r.subscribe(o,k,lua_toboolean(L,2)));
     }
     case Read:case Write:case Remove:{
         tw_request_spec req{};size_t n=0;auto* p=luaL_checklstring(L,1,&n);
@@ -128,7 +130,8 @@ int Vm::sdk_call(lua_State* L){
         req.target_length=uint16_t(n);std::memcpy(req.target,p,n);
         if(op==Read)req.read_limit=TW_PAYLOAD_MAX;
         if(op==Write){p=luaL_checklstring(L,2,&n);if(n>TW_PAYLOAD_MAX)return number(L,TW_LIMIT,0);req.body.length=uint16_t(n);std::memcpy(req.body.bytes,p,n);}
-        tw_handle h{};auto rc=r.requests.submit(o,req,h);return number(L,rc,token(h));
+        req.flags=lua_toboolean(L,op==Write?3:2)?TW_REQUEST_BACKGROUND:0u;
+        tw_handle h{};auto rc=r.submit_request(o,req,s.now_,h);return number(L,rc,token(h));
     }
     case CancelRequest:return status(L,r.requests.cancel(o,handle(L,1)));
     case Https:{
@@ -140,7 +143,8 @@ int Vm::sdk_call(lua_State* L){
         if(n>TW_URL_MAX)return number(L,TW_LIMIT,0);
         req.kind=TW_NETWORK_HTTPS;req.target_length=uint16_t(n);std::memcpy(req.target,p,n);req.read_limit=TW_PAYLOAD_MAX;
         if(!lua_isnoneornil(L,3)){p=luaL_checklstring(L,3,&n);if(n>TW_PAYLOAD_MAX)return number(L,TW_LIMIT,0);req.body.length=uint16_t(n);std::memcpy(req.body.bytes,p,n);}
-        tw_handle h{};auto rc=r.requests.submit(o,req,h);return number(L,rc,token(h));
+        req.flags=lua_toboolean(L,4)?TW_REQUEST_BACKGROUND:0u;
+        tw_handle h{};auto rc=r.submit_request(o,req,s.now_,h);return number(L,rc,token(h));
     }
     case Diagnostics:{
         tw_diagnostics_snapshot d{};auto rc=r.snapshots.diagnostics(o,s.now_,5000,d);

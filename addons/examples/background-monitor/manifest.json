@@ -1,0 +1,25 @@
+{
+  "manifest_version": 1,
+  "id": "net.example.background-monitor",
+  "name": "Background Monitor",
+  "version": "1.0.0",
+  "sdk": {"major": 1, "minor": 1},
+  "tools": [
+    {
+      "id": "monitor",
+      "name": "Battery Monitor",
+      "runtime": "lua",
+      "entry": "scripts/monitor.lua",
+      "ui": "ui/main.json",
+      "permissions": ["background", "power.read", "storage.private"],
+      "resources": {"heap_kib": 64}
+    },
+    {
+      "id": "about",
+      "name": "Monitor Help",
+      "runtime": "json",
+      "ui": "ui/about.json",
+      "permissions": []
+    }
+  ]
+}

@@ -95,6 +95,57 @@ function on_event(kind,id,value,text,token,status)
 end
 )",TW_PERM_STORAGE_PRIVATE);
     assert(s.engine.active()&&s.io.count==1&&!strcmp(s.renderer.text(),"storage + timer"));s.exit();
+    // Screen-off delivery and explicit detach retain only flagged work.
+    Test bg;
+    bg.start(R"(
+function on_start()
+    assert(watch.timer(5000,5000,true)==0)
+    assert(watch.timer(50,0,true)~=0)
+end
+function on_event(kind,id,value,text,token,status)
+    if kind=="click" then
+        assert(watch.background()==0)
+    elseif kind=="timer" and not watch.foreground() then
+        assert(watch.set_text("result","hidden")~=0)
+        assert(watch.timer(50,0)==watch.DENIED)
+        assert(watch.storage_read("test.txt")==watch.DENIED)
+        assert(watch.storage_read("test.txt",true)==0)
+        assert(watch.storage_read("test.txt",true)==watch.BUSY)
+    elseif kind=="storage" then
+        assert(status==0 and text=="saved")
+        watch.exit()
+    end
+end
+)",TW_PERM_BACKGROUND|TW_PERM_STORAGE_PRIVATE);
+    bg.event(bg.renderer.tap,TW_EVENT_CLICK);
+    assert(bg.engine.active()&&!bg.transport.foreground_active()&&bg.renderer.nodes.empty());
+    bg.transport.ui_visibility(false);bg.pump(300);
+    assert(!bg.engine.active()&&bg.transport.quiescent()&&bg.io.count==1);
+    Test hidden;
+    hidden.start(R"(
+function on_start()
+    assert(watch.timer(5000,0,true)==0)
+    assert(watch.timer(4000,0)==0)
+end
+function on_event(kind,id,value,text,token,status)
+    if kind=="timer" then
+        assert(not watch.foreground())
+        assert(watch.storage_read("test.txt",true)==0)
+    elseif kind=="storage" then
+        watch.exit()
+    end
+end
+)",TW_PERM_BACKGROUND|TW_PERM_STORAGE_PRIVATE);
+    hidden.transport.ui_visibility(false);hidden.pump(300);
+    assert(!hidden.engine.active()&&hidden.transport.quiescent()&&hidden.io.count==1);
+    Test no;
+    no.start(R"(
+function on_start()
+    assert(watch.timer(1000,0,true)==watch.DENIED)
+    assert(watch.background()==watch.DENIED)
+end
+)");
+    assert(no.engine.active());no.exit();
     // Each fault must stop, close and retire its VM, renderer and SDK owner.
     for(const char* bad:{"while true do end","function on_start() error('bad') end","local x={}; while true do x[#x+1]=x end","local x = ", "function on_start() local f; f=function() return 1+f() end; f() end"}){
         Test f;f.start(bad,0,32);assert(!f.engine.active()&&f.transport.quiescent()&&f.engine.error()&&f.renderer.nodes.empty());

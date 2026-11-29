@@ -29,6 +29,7 @@ public:
     tw_status take_result(tw_owner, tw_handle, tw_request_result&);
     void notify();
     void stop(tw_owner);
+    void stop_foreground(tw_owner);
     bool quiescent(tw_owner) const;
 private:
     enum class State : uint8_t { Free, Queued, InFlight, Cancelling, Ready };

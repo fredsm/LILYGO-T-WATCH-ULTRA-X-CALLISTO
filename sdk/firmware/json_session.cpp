@@ -117,9 +117,15 @@ void json_launch_completed(){
     if(s->needs_io&&!s->start_worker()){s->error="Could not start add-on I/O worker";s->transport.request_exit();}
     session=std::move(s);manager_runtime_busy(true);
 }
+bool json_background_running(){
+    return session&&session->engine.active()&&session->transport.background_active();
+}
+void json_background_stop(){
+    if(json_background_running()&&ui_task_is_owner())session->transport.request_exit();
+}
 void json_session_dispatch(uint64_t now){
     if(!session)return;
-    if(!session->renderer.has_scene()&&lv_screen_active()!=session->start_screen)session->transport.request_exit();
+    if(session->transport.foreground_active()&&!session->transport.runtime.ui.detaching(session->engine.owner())&&!session->renderer.has_scene()&&lv_screen_active()!=session->start_screen)session->transport.request_exit();
     session->engine.tick(now);session->io_tick();
     if(!session->engine.active()&&session->transport.quiescent()){
         // Cleanup has been ACKed; no renderer callback references this owner.

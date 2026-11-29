@@ -11,7 +11,7 @@ The Phase 5 Lua and Phase 4 JSON engines are unaffected.
 The public candidate C header is `sdk/include/twatch/native.h`. A module uses
 the existing versioned `tw_sdk_api` table rather than importing firmware,
 Arduino, LVGL or RTOS symbols. Phase 6's experimental ABI label is
-`twatch-esp32s3-xtensa-idf44-sdk1-native1-exp`; it is deliberately not a
+`twatch-esp32s3-xtensa-idf44-sdk1-native2-exp`; it is deliberately not a
 release ABI. The final label must identify the exact compiler, flags, IDF,
 loader and SDK layout validated on the target. An ELF machine number by
 itself does not distinguish ESP32 variants or prove the calling convention.
@@ -28,7 +28,7 @@ success, not the module's entry return value.
 | EVENT | Handle one copied SDK event; no raw renderer pointers |
 | STOP | Cooperative local cleanup after normal SDK access is revoked; API pointer is null |
 
-All pointers are borrowed for the duration of the callback only. No native
+All pointers are borrowed for the duration of the callback only. No unmanaged native
 background tasks, retained function pointers, ISRs, exceptions across the
 boundary, TLS, static constructor/finalizer arrays, raw LVGL, native imports,
 direct hardware, or unmanaged allocations. The host accepts only signed,
@@ -80,9 +80,11 @@ The CLI reports image entry, flags, loaded bytes and relocation count.
 `sdk/native_runtime/engine.cpp` reuses the SDK owner registry, UI queue,
 event broker, timers, private request broker, cached read permissions and
 `ApiDispatch`. The trusted backend is relocated before session admission.
-Only one foreground native owner is admitted; even a granted background
-permission is rejected in the initial profile. UI availability gates all
-ordinary callbacks. Native modules never touch LVGL directly.
+Phase 7 extends the shared SDK to support explicitly flagged background
+timers and worker requests with a granted background permission. Only one
+session is admitted by the current watch adapter. Native modules remain
+experimental and must rebuild against the SDK 1.1 candidate ABI; they never
+touch LVGL directly. See [Phase 7](addon-phase7.md).
 
 The dedicated dispatcher calls one event at a time. The 10 ms callback
 target is **diagnostic/cooperative**; no native instruction preemption.

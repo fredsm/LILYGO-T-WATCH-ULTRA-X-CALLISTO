@@ -12,7 +12,7 @@ extern "C" {
  * A relocation-free import policy passes the API table explicitly, not via
  * exported firmware symbols. The loader ignores main's return value.
  */
-#define TW_NATIVE_EXPERIMENTAL_ABI "twatch-esp32s3-xtensa-idf44-sdk1-native1-exp"
+#define TW_NATIVE_EXPERIMENTAL_ABI "twatch-esp32s3-xtensa-idf44-sdk1-native2-exp"
 #define TW_NATIVE_MAGIC UINT32_C(0x54574E31)
 #define TW_NATIVE_START 1u
 #define TW_NATIVE_EVENT 2u
@@ -32,7 +32,7 @@ static inline int tw_native_frame_valid(const tw_native_frame* f) {
            f->operation >= TW_NATIVE_START && f->operation <= TW_NATIVE_STOP &&
            (f->operation == TW_NATIVE_STOP ?
                f->api == NULL :
-               f->api && tw_sdk_check_header(&f->api->header, sizeof(tw_sdk_api),
+               f->api && tw_sdk_check_header(&f->api->header, f->api->header.byte_size,
                    TW_SDK_MAJOR, TW_SDK_MINOR, sizeof(tw_sdk_api)) == TW_OK);
 }
 #ifdef __cplusplus

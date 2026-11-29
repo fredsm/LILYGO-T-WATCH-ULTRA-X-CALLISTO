@@ -88,3 +88,9 @@ managed callback lifecycle, actual isolated Espressif 2.1.0 backend and
 separate target feasibility workflow. Production native admission remains
 disabled pending physical measurements and Arduino integration. See
 [Phase 6 native engine](addon-native-phase6.md).
+
+Phase 7 starts integration and hardening with SDK 1.1 managed background
+callbacks, a one-session stop control, a mixed JSON/Lua sample package and
+an independent test packaging workflow. See [Phase 7](addon-phase7.md).
+Native production launch, real-device sleep/power measurements, recovery
+and publisher release gates remain pending.

@@ -33,6 +33,11 @@ tw_status Transport::retire(tw_owner owner,bool engine_quiescent) {
     if(rc==TW_OK) {
         active_[owner.slot-1]={};
         if(empty(runtime.ui.foreground())) foreground_active_.store(false,std::memory_order_release);
+        bool any=false;for(auto a:active_)if(!empty(a))any=true;
+        if(!any){
+            exit_.store(false,std::memory_order_release);
+            background_active_.store(false,std::memory_order_release);
+        }
         publish_state();
     }
     return rc;
@@ -44,7 +49,7 @@ void Transport::ui_visibility(bool available) {
     }
 }
 bool Transport::post_input(const InputPacket& input) {
-    if(!visible_.load(std::memory_order_acquire) || ui_blocked_.load(std::memory_order_acquire) ||
+    if(!foreground_active() || !visible_.load(std::memory_order_acquire) || ui_blocked_.load(std::memory_order_acquire) ||
        shutdown_requested() || host_exit_requested()) return false;
     auto copy=input; copy.visibility_epoch=visibility_epoch_.load(std::memory_order_acquire);
     if(inputs_.push(copy)) return true;
@@ -90,12 +95,18 @@ void Transport::ui_service() {
     if(ui_acks_.pop(ack) && ui_sent_ && ack.sequence==ui_pending_.sequence) {
         ui_sent_=false;
         if(ui_pending_.cleanup) {
+            const bool detached=runtime.ui.detaching(ui_pending_.owner)&&
+                runtime.owners.authorize(ui_pending_.owner,TW_PERM_BACKGROUND)==TW_OK;
             if(ack.status==TW_OK && runtime.ui.finish_cleanup(ui_pending_.owner)==TW_OK) {
+                if(detached)background_active_.store(true,std::memory_order_release);
                 ui_pending_={};
                 foreground_active_.store(false,std::memory_order_release);
-                exit_.store(false,std::memory_order_release);
+                // Exit remains sticky until the last runtime owner retires.
             }
             // On failure retain cleanup packet and retry; do not retire.
+        } else if(runtime.ui.detaching(ui_pending_.owner)){
+            // Detach intentionally invalidated this ordinary UI command.
+            ui_pending_={};
         } else if(ack.status==TW_UNAVAILABLE &&
                   runtime.owners.authorize(ui_pending_.owner,0)==TW_OK) {
             // Renderer deferred due to current UI gate; retry when visible.
@@ -108,7 +119,7 @@ void Transport::ui_service() {
     }
     if(ui_sent_) return;
     if(ui_pending_.sequence && !ui_pending_.cleanup &&
-       runtime.owners.authorize(ui_pending_.owner,0)!=TW_OK) ui_pending_={};
+       (runtime.owners.authorize(ui_pending_.owner,0)!=TW_OK||runtime.ui.detaching(ui_pending_.owner))) ui_pending_={};
     if(!ui_pending_.sequence) {
         tw_owner owner{};
         if(runtime.ui.take_cleanup(owner)) ui_pending_={++ui_seq_,true,owner,{}};
@@ -149,7 +160,10 @@ void Transport::dispatch(uint64_t now) {
     if(epoch!=seen_visibility_) {runtime.ui.available(false);seen_visibility_=epoch;}
     runtime.ui.available(visible_.load(std::memory_order_acquire) && !shutdown_requested());
     if(shutdown_requested()) for(auto owner:active_) if(!empty(owner)) stop(owner);
-    if(host_exit_requested() && !empty(runtime.ui.foreground())) stop(runtime.ui.foreground());
+    if(host_exit_requested())for(auto owner:active_)if(!empty(owner))stop(owner);
+    if(!empty(runtime.ui.foreground())&&(runtime.ui.detaching(runtime.ui.foreground())||
+       runtime.owners.authorize(runtime.ui.foreground(),0)!=TW_OK))
+        ui_blocked_.store(true,std::memory_order_release);
     if(back_.exchange(false,std::memory_order_acq_rel) && !shutdown_requested() && !host_exit_requested() &&
        !empty(runtime.ui.foreground())) {
         if(runtime.ui.back(runtime.ui.foreground())!=TW_OK) request_exit();

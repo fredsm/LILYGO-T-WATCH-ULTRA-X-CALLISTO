@@ -2,15 +2,15 @@
   "manifest_version": 1,
   "id": "net.example.hello-native",
   "name": "Hello Native",
-  "version": "0.1.0",
-  "sdk": {"major": 1, "minor": 0},
+  "version": "0.2.0",
+  "sdk": {"major": 1, "minor": 1},
   "tools": [{
     "id": "hello",
     "name": "Hello Native",
     "runtime": "elf",
     "entry": "bin/hello.elf",
     "target": "esp32s3",
-    "abi": "twatch-esp32s3-xtensa-idf44-sdk1-native1-exp",
+    "abi": "twatch-esp32s3-xtensa-idf44-sdk1-native2-exp",
     "permissions": [],
     "resources": {"heap_kib": 32, "image_kib": 256}
   }]

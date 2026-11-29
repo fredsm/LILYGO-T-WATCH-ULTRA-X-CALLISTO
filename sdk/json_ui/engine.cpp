@@ -66,7 +66,9 @@ tw_status Engine::act(const Action& a,const tw_event& e){
 }
 void Engine::step(){
     auto& runtime=transport_.runtime;
-    if(!active()||!transport_.callbacks_allowed()||!runtime.ui.foreground_available())return;
+    if(!active()||!transport_.callbacks_allowed())return;
+    const bool foreground=runtime.foreground(owner_);
+    if(!foreground&&(!lua_started_||!vm_||runtime.owners.authorize(owner_,TW_PERM_BACKGROUND)!=TW_OK))return;
     // At most two ordinary creation commands per turn. Never build all
     // LVGL objects synchronously or overflow the SDK command mailbox.
     if(!shown_){
@@ -95,17 +97,18 @@ void Engine::step(){
         lua_started_=true;std::string{}.swap(script_);return;
     }
     // One event per turn. If queue is saturated keep the SDK event queued.
-    if(runtime.ui.pending()>=sdk::Ui::queue_capacity-1)return;
+    if(foreground&&runtime.ui.pending()>=sdk::Ui::queue_capacity-1)return;
     tw_event e{};if(runtime.take_event(owner_,e)!=TW_OK)return;
     unsigned index=e.kind==TW_EVENT_CLICK?0:e.kind==TW_EVENT_CHANGE?1:e.kind==TW_EVENT_SUBMIT?2:3;
-    if(index<3)for(unsigned i=0;i<document_.nodes.size();++i)if(sdk::same(handles_[i],e.subject)){
+    if(foreground&&index<3)for(unsigned i=0;i<document_.nodes.size();++i)if(sdk::same(handles_[i],e.subject)){
         auto rc=act(document_.nodes[i].actions[index],e);
         // Back-stack duplicate navigation is safely ignored; no arbitrary
         // loops or repeated callbacks. Other failures stop the scene.
         if(rc!=TW_OK&&rc!=TW_BUSY&&rc!=TW_UNAVAILABLE&&rc!=TW_CANCELLED){fail(rc);return;}
         break;
     }
-    if(vm_&&transport_.callbacks_allowed()&&runtime.ui.foreground_available()&&!vm_->event(e,now_)){
+    if(vm_&&transport_.callbacks_allowed()&&
+       (runtime.foreground(owner_)||(!foreground&&(e.flags&TW_EVENT_BACKGROUND)))&&!vm_->event(e,now_)){
         error_="Lua callback failed (script, resource or execution budget)";fail(TW_INVALID);
     }
 }

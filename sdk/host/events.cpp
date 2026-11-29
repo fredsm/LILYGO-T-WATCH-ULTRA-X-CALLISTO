@@ -30,6 +30,11 @@ tw_status Events::enqueue(tw_owner owner, const tw_event& event, bool coalesce) 
     if (rc != TW_OK) return rc;
     if (event.kind < TW_EVENT_CLICK || event.kind > TW_EVENT_STORAGE ||
         (event.flags & ~TW_EVENT_BACKGROUND) || !valid_text(event.text, true)) return TW_INVALID;
+    if(event.flags&TW_EVENT_BACKGROUND){
+        if(event.kind!=TW_EVENT_TIMER&&event.kind!=TW_EVENT_STORAGE&&event.kind!=TW_EVENT_NETWORK)return TW_INVALID;
+        rc=owners_.authorize(owner,TW_PERM_BACKGROUND);
+        if(rc!=TW_OK)return rc;
+    }
     unsigned own = 0;
     for (unsigned i = 0; i < count_; ++i) {
         auto& q = queue_[i];
@@ -95,6 +100,13 @@ void Events::clear_input(tw_owner owner) {
         if (same(owner, queue_[i].owner) && input(queue_[i].event.kind)) erase(i); else ++i;
 }
 
+void Events::clear_foreground(tw_owner owner) {
+    for(auto& s:subscriptions_)if(same(s.owner,owner))s={};
+    for(unsigned i=0;i<count_;)
+        if(same(queue_[i].owner,owner)&&!(queue_[i].event.flags&TW_EVENT_BACKGROUND))erase(i);
+        else ++i;
+}
+
 tw_status Timers::start(tw_owner owner, const tw_timer_spec& spec, uint64_t now, tw_handle& out) {
     out = {};
     if (spec.flags & ~TW_TIMER_BACKGROUND || spec.delay_ms < 50 || spec.delay_ms > MAX_MS ||
@@ -102,6 +114,7 @@ tw_status Timers::start(tw_owner owner, const tw_timer_spec& spec, uint64_t now,
         after(now, spec.delay_ms) == NEVER) return TW_INVALID;
     const bool bg = (spec.flags & TW_TIMER_BACKGROUND) != 0;
     auto rc = owners_.authorize(owner, bg ? TW_PERM_BACKGROUND : 0);
+    if(rc==TW_OK&&bg&&(spec.delay_ms<1000||(spec.interval_ms&&spec.interval_ms<1000)))return TW_INVALID;
     if (rc != TW_OK) return rc;
     unsigned count=0;
     for (const auto& t : timers_) if (!empty(t.handle) && same(t.owner, owner)) ++count;
@@ -145,6 +158,11 @@ uint64_t Timers::next_deadline(bool available, tw_owner fg) const {
     uint64_t result = NEVER;
     for (const auto& t : timers_) if (eligible(t, available, fg)) result = std::min(result, t.due);
     return result;
+}
+void Timers::clear_foreground(tw_owner owner) {
+    for(auto& t:timers_)if(same(t.owner,owner)&&!t.background&&!empty(t.handle)){
+        events_.clear_subject(owner,t.handle);resources_.release(owner,t.handle,ResourceKind::Timer);t={};
+    }
 }
 void Timers::clear(tw_owner owner) {
     for (auto& t : timers_) if (same(owner, t.owner)) t = {};

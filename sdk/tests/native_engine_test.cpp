@@ -32,6 +32,25 @@ struct Render:Renderer{
     tw_status clear(tw_owner)override{if(!clear_allowed)return TW_BUSY;cleared=true;return TW_OK;}
 };
 void pump(Engine& e,Transport& t,Renderer& r,unsigned n=32){for(unsigned i=0;i<n;++i){++ticks;e.tick(now());t.ui_poll(r);}}
+struct Background:Backend {
+    unsigned events=0,stops=0,unloads=0;
+    tw_handle timer{};
+    tw_status call(tw_native_frame& f)override{
+        if(f.operation==TW_NATIVE_START){
+            tw_timer_spec s{1000,1000,TW_TIMER_BACKGROUND};
+            assert(f.api->timer_start(f.owner,&s,&timer)==TW_OK);
+            assert(f.api->background_detach(f.owner)==TW_OK);
+        }else if(f.operation==TW_NATIVE_EVENT){
+            assert(f.event.kind==TW_EVENT_TIMER&&(f.event.flags&TW_EVENT_BACKGROUND));
+            tw_widget_spec s{};s.kind=TW_WIDGET_SCREEN;tw_handle h{};
+            assert(f.api->ui_create(f.owner,&s,&h)==TW_DENIED);
+            assert(f.api->session_stop(f.owner)==TW_OK);
+            ++events;
+        }else{assert(!f.api);++stops;}
+        f.result=TW_OK;return TW_OK;
+    }
+    void unload()override{++unloads;}
+};
 struct Fault:Backend {
     unsigned calls=0,unloads=0;bool late=false;bool unset=false;
     tw_status call(tw_native_frame& f)override{
@@ -66,7 +85,10 @@ int main(int argc,char** argv){
         assert(!ef.active()&&tf.quiescent()&&backend.unloads==1&&backend.calls==2);
         assert(ef.status()==(i==0?TW_IO_ERROR:i==1?TW_INVALID:TW_LIMIT));
     }
-    Transport tf;Fault backend;Engine ef(tf,backend,now);tf.ui_visibility(true);
-    assert(ef.start("net.example.probe","main",TW_PERM_BACKGROUND,TW_PERM_BACKGROUND)==TW_DENIED&&backend.unloads==1);
+    Transport tf;Background backend;Engine ef(tf,backend,now);Render r;tf.ui_visibility(true);
+    assert(ef.start("net.example.probe","main",TW_PERM_BACKGROUND,TW_PERM_BACKGROUND)==TW_OK);
+    pump(ef,tf,r);assert(ef.active()&&!tf.foreground_active()&&r.cleared);
+    tf.ui_visibility(false);ticks+=1000;pump(ef,tf,r);
+    assert(!ef.active()&&tf.quiescent()&&backend.events==1&&backend.stops==1&&backend.unloads==1);
     puts("Native host fixture SDK UI/event, visibility, fault, retained cleanup and 100 unload cycles passed");
 }

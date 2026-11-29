@@ -196,6 +196,12 @@ void Requests::notify() {
         if (events_.enqueue(entry.owner,event,false)==TW_OK) entry.notified=true;
     }
 }
+void Requests::stop_foreground(tw_owner owner) {
+    for(auto& e:entries_)if(e.state!=State::Free&&same(e.owner,owner)&&!(e.spec.flags&TW_REQUEST_BACKGROUND)){
+        if(e.state==State::InFlight||e.state==State::Cancelling)e.state=State::Cancelling;
+        else drop(e);
+    }
+}
 void Requests::stop(tw_owner owner) {
     for(auto& e:entries_) if(e.state!=State::Free && same(e.owner,owner)) {
         if(e.state==State::InFlight || e.state==State::Cancelling) e.state=State::Cancelling;

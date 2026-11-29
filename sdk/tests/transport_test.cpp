@@ -76,5 +76,37 @@ int main(){
     assert(t.retire(o,true)==TW_OK&&t.quiescent()&&!t.foreground_active());
     assert(t.runtime.owners.authorize(o,0)==TW_STALE);
     assert(!t.post_input(p));assert(r.clears==2);
+    // Explicit detach does not retire owner until requested; renderer ACK
+    // is mandatory, pending UI commands are discarded, only flagged work remains.
+    Transport bg;FakeRenderer rr;FakeIo ii;tw_owner b{};
+    constexpr auto bgperms=TW_PERM_BACKGROUND|TW_PERM_STORAGE_PRIVATE;
+    assert(bg.runtime.owners.activate("example.test","service",bgperms,bgperms,b)==TW_OK);
+    bg.ui_visibility(true);assert(bg.start(b,true)==TW_OK);
+    auto bs=make(bg,b,TW_WIDGET_SCREEN);assert(bg.runtime.ui.show(b,bs)==TW_OK);
+    tw_handle bt{},ft{},br{};
+    assert(bg.runtime.start_timer(b,{1000,1000,TW_TIMER_BACKGROUND},0,bt)==TW_OK);
+    assert(bg.runtime.start_timer(b,{50,250,0},0,ft)==TW_OK);
+    bg.dispatch(0); // UI command is in flight at detach
+    assert(bg.runtime.background_detach(b)==TW_OK);
+    bg.dispatch(1);bg.ui_poll(rr);
+    rr.fail_clear=true;bg.dispatch(2);bg.ui_poll(rr);bg.dispatch(3);
+    assert(!bg.background_active()&&!bg.quiescent());
+    rr.fail_clear=false;
+    for(unsigned i=4;i<12;++i){bg.ui_poll(rr);bg.dispatch(i);}
+    assert(bg.background_active()&&!bg.foreground_active()&&bg.runtime.owners.authorize(b,0)==TW_OK);
+    assert(bg.runtime.ui.show(b,bs)==TW_DENIED);
+    assert(bg.runtime.resources.check(b,bs,ResourceKind::Widget)==TW_STALE);
+    assert(bg.runtime.resources.check(b,ft,ResourceKind::Timer)==TW_STALE);
+    assert(!bg.post_input(p));
+    bg.ui_visibility(false);bg.dispatch(1000);
+    assert(bg.runtime.take_event(b,e)==TW_OK&&e.flags==TW_EVENT_BACKGROUND&&same(e.subject,bt));
+    assert(bg.runtime.take_event(b,e)==TW_NOT_FOUND);
+    spec.flags=TW_REQUEST_BACKGROUND;
+    assert(bg.runtime.submit_request(b,spec,1000,br)==TW_OK);
+    assert(bg.runtime.submit_request(b,spec,1001,req)==TW_BUSY);
+    bg.dispatch(1001);bg.request_exit();bg.dispatch(1002);
+    assert(bg.retire(b,true)==TW_BUSY);
+    bg.worker_poll(ii);bg.dispatch(1003);
+    assert(bg.retire(b,true)==TW_OK&&bg.quiescent()&&!bg.background_active()&&ii.jobs==0);
     std::printf("Transport: mailbox ordering, visibility epochs, saturation, cancellation and cleanup ACKs passed (%zu bytes)\n",sizeof(Transport));
 }

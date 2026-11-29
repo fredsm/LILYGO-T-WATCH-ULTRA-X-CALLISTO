@@ -218,6 +218,15 @@ tw_status Ui::begin_cleanup(tw_owner owner) {
     events_.clear_input(owner);
     return TW_OK;
 }
+tw_status Ui::begin_background_cleanup(tw_owner owner) {
+    auto rc=gate(owner);
+    if(rc!=TW_OK)return rc;
+    rc=owners_.authorize(owner,TW_PERM_BACKGROUND);
+    if(rc!=TW_OK)return rc;
+    cleaning_=background_cleanup_=true;
+    clear_commands();events_.clear_input(owner);
+    return TW_OK;
+}
 bool Ui::take_cleanup(tw_owner& owner) {
     owner = {};
     if (!cleaning_ || cleanup_taken_) return false;
@@ -226,9 +235,12 @@ bool Ui::take_cleanup(tw_owner& owner) {
 }
 tw_status Ui::finish_cleanup(tw_owner owner) {
     if (!same(foreground_, owner) || !cleaning_ || !cleanup_taken_) return TW_INVALID;
-    if (owners_.authorize(owner, 0) != TW_CANCELLED) return TW_STALE;
+    auto rc=owners_.authorize(owner,0);
+    if(rc!=TW_CANCELLED && !(rc==TW_OK&&background_cleanup_))return TW_STALE;
+    if(rc==TW_OK)for(auto& w:widgets_)if(!empty(w.handle))
+        resources_.release(owner,w.handle,ResourceKind::Widget);
     widgets_ = {}; history_ = {}; depth_ = widget_count_ = 0; scene_epoch_=0;
-    cleaning_ = cleanup_taken_ = exiting_ = false;
+    cleaning_ = cleanup_taken_ = exiting_ = background_cleanup_ = false;
     foreground_ = {};
     return TW_OK;
 }

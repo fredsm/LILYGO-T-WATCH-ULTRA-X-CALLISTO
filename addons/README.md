@@ -40,3 +40,8 @@ See [Phase 5 Lua runtime and SDK bindings](../docs/addon-lua-phase5.md).
 
 The [hello-native source fixture](examples/hello-native) is for the isolated
 Phase 6 feasibility workflow; native packages are not enabled on production firmware.
+
+The [background-monitor](examples/background-monitor) SDK 1.1 package
+demonstrates a user-started Lua background timer, private storage and a
+separate declarative help tool. See [Phase 7](../docs/addon-phase7.md) for
+permissions, stop behavior and the independent test package workflow.

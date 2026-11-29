@@ -32,6 +32,8 @@ public:
     tw_status take(tw_ui_command&);
     // Separate guaranteed teardown handshake, not blocked by a full queue.
     tw_status begin_cleanup(tw_owner);
+    tw_status begin_background_cleanup(tw_owner);
+    bool detaching(tw_owner owner) const { return cleanup_pending(owner) && background_cleanup_; }
     bool take_cleanup(tw_owner&);
     tw_status finish_cleanup(tw_owner);
     bool cleanup_pending(tw_owner) const;
@@ -48,7 +50,7 @@ private:
     tw_owner foreground_{};
     unsigned count_=0, depth_=0, widget_count_=0;
     uint32_t scene_epoch_=0;
-    bool visible_=false, exiting_=false, cleaning_=false, cleanup_taken_=false;
+    bool visible_=false, exiting_=false, cleaning_=false, cleanup_taken_=false, background_cleanup_=false;
     tw_status gate(tw_owner) const;
     tw_status widget(tw_owner, tw_handle, const Widget*&) const;
     bool displayed(tw_handle) const;

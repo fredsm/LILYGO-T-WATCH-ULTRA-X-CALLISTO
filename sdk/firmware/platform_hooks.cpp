@@ -45,7 +45,7 @@ void addon_sdk_power_hidden(bool locked){
     host->ui_visibility(false);
     if(!hidden)renderer->conceal();
     hidden=true;
-    if(locked&&host->foreground_active())host->request_exit();
+    if(locked)host->request_exit();
 }
 void addon_sdk_ui_tick(){
     if(!ui_task_is_owner())return;

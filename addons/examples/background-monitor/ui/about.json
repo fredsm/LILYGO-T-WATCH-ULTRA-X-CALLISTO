@@ -1,0 +1,10 @@
+{
+  "ui_version": 1,
+  "start": "main",
+  "screens": [
+    {"id": "main", "title": "Monitor Help", "widgets": [
+      {"id": "info", "type": "label", "text": "Enable Battery Monitor with background, power and storage permissions. It saves the latest battery percent every 60 seconds. Stop it in Add-on Manager."},
+      {"id": "exit", "type": "button", "text": "Close", "on_click": {"action": "exit"}}
+    ]}
+  ]
+}

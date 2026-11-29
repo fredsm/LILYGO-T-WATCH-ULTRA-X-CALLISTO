@@ -25,6 +25,7 @@ int main() {
     assert(api->identity(a,&id)==TW_OK && same(id.owner,a));
     assert(api->identity(b,&id)==TW_DENIED && empty(id.owner));
     assert(api->identity(a,nullptr)==TW_INVALID);
+    assert(api->background_detach(a)==TW_DENIED);
     tw_widget_spec screen{}; screen.kind=TW_WIDGET_SCREEN;
     tw_handle h{};
     assert(api->ui_create(a,&screen,&h)==TW_OK);

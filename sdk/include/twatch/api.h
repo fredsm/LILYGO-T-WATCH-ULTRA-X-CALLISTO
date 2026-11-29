@@ -35,6 +35,10 @@ typedef struct {
     tw_status (*gps_read)(tw_owner, uint32_t max_age, tw_gps_snapshot*);
     tw_status (*sensor_read)(tw_owner, uint32_t max_age, tw_sensor_snapshot*);
     tw_status (*diagnostics_read)(tw_owner, uint32_t max_age, tw_diagnostics_snapshot*);
+    /* SDK 1.1: detach the foreground scene, retain approved background work.
+     * Irreversible for this session; explicit stop/lock/shutdown retires it. */
+    tw_status (*background_detach)(tw_owner);
+    tw_status (*session_stop)(tw_owner); /* cooperative stop after return */
 } tw_sdk_api;
 
 /* Use with tw_sdk_check_header on the trusted readable table extent before
