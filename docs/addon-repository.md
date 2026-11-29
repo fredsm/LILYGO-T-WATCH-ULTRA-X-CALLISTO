@@ -1,16 +1,20 @@
 # Extension source repository and release distribution
 
-Design decision: maintain the firmware and all official add-ons in two
-separately versioned Git repositories. The add-on repository is planned,
-not created by the firmware repository. It is the source of Lua scripts,
-JSON UI, optional assets, and C/C++ extension source. It consumes a released
-Watch SDK; it is not a copy of the firmware. No compilation or git client
-is required on the watch.
+Design decision: keep the firmware, shared SDK and official add-ons in
+the existing T-Watch firmware Git repository, with separate build targets
+and independently versioned release artifacts. This supersedes the earlier
+two-repository proposal. Co-location makes SDK development, native ABI
+checks and cross-runtime regression testing simpler. Add-ons consume only
+the versioned public SDK contract, not firmware-private headers; co-location
+does not remove compatibility checks. No compilation or git client is
+required on the watch.
 
 ## Proposed source tree
 
 ```
-twatch-addons/
+LILYGO-T-WATCH-ULTRA-X-CALMATI/
+  src/                        # core firmware and SDK service implementation
+  sdk/                        # public versioned API, ABI and build contract
   addons/
     homeagents/
       manifest.json
@@ -25,13 +29,19 @@ twatch-addons/
       src/analyzer.cpp
       ui/analyzer.json
       CMakeLists.txt
-  sdk/                        # pinned released headers or fetched SDK artifact
-  tools/                      # validate, build, package, catalog, sign
-  .github/workflows/release.yml
+  tools/addons/               # validate, build, package, catalog, sign
+  .github/workflows/
+    build.yml                 # existing firmware release
+    addons-release.yml        # proposed independent add-on release
 ```
 
-Each package can have mixed-runtime tools. Keep the source/build tree separate
-from the distributable payload. The CI pipeline validates every manifest,
+Each package can have mixed-runtime tools. Firmware PlatformIO sources stay
+under src/; add-on C++ source lives under addons/ and builds separately.
+No extension is linked into the firmware merely because it is in the same
+Git repository. The SDK contract must be exported/versioned and the native
+build must target an ABI actually published by firmware, not just whichever
+SDK headers happen to be at HEAD. Keep the source/build tree separate from
+the distributable payload. The CI pipeline validates every manifest,
 checks JSON UI and Lua source syntax, builds native extensions for the
 supported target and exact SDK ABI, stages only declared runtime files and
 assets, creates independent versioned package archives, generates content
@@ -44,7 +54,8 @@ Keep native debug artifacts separately for crash decoding.
 
 | Field | Meaning |
 |---|---|
-| Source repository release/tag | A published catalog snapshot, e.g. v1.4.0 |
+| Add-on release/tag | A published catalog snapshot, e.g. addons-v1.4.0 |
+| Firmware release/tag | Existing independent firmware tags v* |
 | Package ID | Stable reverse-DNS identity, e.g. net.example.homeagents |
 | Package version | Independent numeric version, e.g. 1.2.0 |
 | Tool ID | Stable ID within package; preserves layout and enable state |
@@ -63,7 +74,7 @@ Retain the previous artifacts so pinned releases and rollback are usable.
 ## Proposed release output
 
 ```
-release v1.4.0/
+release addons-v1.4.0/
   repository.json
   repository.sig
   net.example.homeagents-1.2.0.zip
@@ -77,15 +88,25 @@ plus a verifiable integrity inventory and signature envelope. The watch
 downloads the catalog first, and only selected package archives thereafter.
 It does not download the source tree or every release asset.
 
-Use a single configured HTTPS catalog URL in Add-on Manager. GitHub Releases
-can expose a stable latest-asset URL, for example (placeholder repository):
+Use a single configured HTTPS catalog URL in Add-on Manager. The shared
+repository has firmware releases as well, so do not use the repository-wide
+`releases/latest` endpoint for add-on discovery. Proposed fixed add-on
+channel URL (not yet published):
 
 ```
-https://github.com/OWNER/twatch-addons/releases/latest/download/repository.json
+https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.json
 ```
 
-A pinned release URL is also valid. See
-[GitHub linking to releases](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases).
+The rolling `addons-latest` release holds only the signed discovery catalog;
+package URLs point at immutable, versioned `addons-vX.Y.Z` releases. Publish
+and verify package assets first, then update the rolling index/signature.
+If a refresh during publication sees a mismatched signature, reject it and
+keep the previous verified index. Pinned catalog release URLs also work.
+Add-on release tags use `addons-v*`, not firmware's `v*`; do not mark
+add-on releases as GitHub's latest firmware release. Existing firmware
+rolling release/tag stays unchanged. CI trigger and release configuration
+will be implemented in Phase 7; this is not an active release workflow.
+See [GitHub linking to releases](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases).
 Account for GitHub's asset redirects using a bounded HTTPS-only redirect
 policy, validating destination, certificate and hostname for each hop and
 never forwarding credentials to another origin. Do not reuse the existing
@@ -181,6 +202,7 @@ Phase 2: SDK release artifacts and native ABI.
 Phase 3: repository URL configuration, signed catalog refresh, discovery,
 selection, per-package install/update/rollback and offline catalog behavior.
 Phases 4–6: runtime-specific build/validation toolchain.
-Phase 7: separate extensions repository CI, release publishing workflow and
-sample packages. Exact repository name, ownership and public/private hosting
-will be supplied when the user creates or identifies that repository.
+Phase 7: independent add-on CI/release workflow within the existing repository
+and sample packages. Use the dedicated tag namespace and prevent add-on
+release jobs from publishing firmware artifacts or changing the firmware
+latest-release pointer.

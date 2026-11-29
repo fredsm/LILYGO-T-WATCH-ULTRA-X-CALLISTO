@@ -62,11 +62,14 @@ An example multi-runtime manifest is in
 [fixtures](../simulator/tests/fixtures/addons/mixed-manifest.json). It is a
 contract fixture, **not** an installable or executable package.
 
-### Separate source repository
+### Co-located source, independent releases
 
-A single separate Git repository will house official C/C++ source, Lua
-scripts, JSON UI and assets. A versioned release publishes a signed discovery
-catalog and individual immutable package archives with independent versions.
+The existing firmware Git repository houses official C/C++ source, Lua
+scripts, JSON UI and assets under addons/ and the public SDK under sdk/.
+Add-ons have separate build targets and never link into firmware merely by
+being in the same repository. A dedicated add-on release publishes a signed
+discovery catalog and individual immutable package archives with independent
+versions, separate from firmware releases.
 The watch refreshes the catalog from a configured HTTPS URL, offers new
 packages for installation and upgrades of already installed compatible
 packages, and retains local enabled state and data on update. See

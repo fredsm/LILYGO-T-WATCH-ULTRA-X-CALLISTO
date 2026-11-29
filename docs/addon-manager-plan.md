@@ -27,9 +27,10 @@ SDK services. The UI task alone owns LVGL. Existing power and navigation
 safety paths remain authoritative. No interpreter or loader is active solely
 because an extension is installed.
 
-All official extensions will live in a separate versioned source repository
-for C++, Lua, JSON and assets. Its build/release workflow publishes independent
-versioned packages and a signed repository catalog. The watch discovers new
+All official extensions will live in the existing firmware source repository
+under addons/, alongside the public versioned SDK under sdk/. An independent
+add-on build/release workflow publishes versioned packages and a signed
+repository catalog without rebuilding or releasing firmware. The watch discovers new
 packages and updates to installed packages by refreshing one configured
 catalog URL. See [extension repository and release distribution](addon-repository.md).
 
@@ -43,7 +44,7 @@ catalog URL. See [extension repository and release distribution](addon-repositor
 | 4 — JSON UI | Bounded parser, widget renderer, safe actions, keyboard integration and native UI event dispatch | JSON-only demo works in simulator and firmware; malformed UI rejected; rounded display and navigation tests pass |
 | 5 — Lua runtime | Pinned Lua 5.4, selected libraries, bindings, PSRAM allocator, instruction/time budgets, events and cleanup | Resource and fault tests; screen/sleep lifecycle; UI latency on physical watch at 80/160/240 MHz |
 | 6 — Native ELF runtime | Compatible pinned loader, SDK C ABI, restricted imports, package trust, cooperative lifecycle, native build tooling | Phase 1 feasibility gate passed; binary validation, repeated load/unload, sleep, radio contention, watchdog/safe-boot recovery validated on hardware |
-| 7 — Integration and hardening | Separate add-on repo build/release workflow, sample multi-tool packages, simulator adapters, developer documentation, diagnostics, compatibility, performance and release testing | Desktop regression suite and hardware soak tests; flash/RAM/PSRAM/CPU and battery comparison with baseline |
+| 7 — Integration and hardening | Independent add-on build/release workflow in the same repo, sample multi-tool packages, simulator adapters, developer documentation, diagnostics, compatibility, performance and release testing | Desktop regression suite and hardware soak tests; flash/RAM/PSRAM/CPU and battery comparison with baseline |
 
 Desktop contract tests and simulator support accompany every phase. Phase 7
 is final integration, not the first time the simulator is tested. Each phase
