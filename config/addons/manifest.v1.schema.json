@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://twatch.local/schema/addons/manifest.v1.json",
+  "title": "T-Watch add-on manifest v1 (design baseline)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifest_version", "id", "name", "version", "sdk", "tools"],
+  "properties": {
+    "manifest_version": { "const": 1 },
+    "id": {
+      "type": "string", "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:[.][a-z][a-z0-9]*(?:-[a-z0-9]+)*)+$"
+    },
+    "name": { "$ref": "#/$defs/name" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,4})[.](0|[1-9][0-9]{0,4})[.](0|[1-9][0-9]{0,4})$" },
+    "sdk": {
+      "type": "object", "additionalProperties": false,
+      "required": ["major", "minor"],
+      "properties": {
+        "major": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "minor": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    },
+    "tools": {
+      "type": "array", "minItems": 1, "maxItems": 16,
+      "items": { "$ref": "#/$defs/tool" }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 48, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+    "path": {
+      "type": "string", "maxLength": 192,
+      "pattern": "^[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?(?:/[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?)*$"
+    },
+    "ui": { "allOf": [{ "$ref": "#/$defs/path" }, { "pattern": "[.]json$" }] },
+    "tool": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "runtime"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 48, "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" },
+        "name": { "$ref": "#/$defs/name" },
+        "runtime": { "enum": ["json", "lua", "elf"] },
+        "entry": { "$ref": "#/$defs/path" },
+        "ui": { "$ref": "#/$defs/ui" },
+        "icon": { "$ref": "#/$defs/path" },
+        "target": { "const": "esp32s3" },
+        "abi": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+        "permissions": {
+          "type": "array", "uniqueItems": true, "maxItems": 16,
+          "items": { "enum": ["power.read", "time.read", "sensors.read", "gps.read", "storage.private", "network.https", "bluetooth.managed", "lora.managed", "audio.managed", "notifications", "background"] }
+        },
+        "resources": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "heap_kib": { "type": "integer", "minimum": 32, "maximum": 512, "default": 128 },
+            "image_kib": { "type": "integer", "minimum": 1, "maximum": 256, "default": 256 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "runtime": { "const": "json" } } },
+          "then": {
+            "required": ["ui"],
+            "not": { "anyOf": [{"required": ["entry"]}, {"required": ["target"]}, {"required": ["abi"]}] }
+          }
+        },
+        {
+          "if": { "properties": { "runtime": { "const": "lua" } } },
+          "then": {
+            "required": ["entry", "ui"],
+            "properties": { "entry": { "pattern": "[.]lua$" } },
+            "not": { "anyOf": [{"required": ["target"]}, {"required": ["abi"]}] }
+          }
+        },
+        {
+          "if": { "properties": { "runtime": { "const": "elf" } } },
+          "then": {
+            "required": ["entry", "target", "abi"],
+            "properties": { "entry": { "pattern": "[.]elf$" } }
+          },
+          "else": {
+            "properties": { "resources": { "not": { "required": ["image_kib"] } } }
+          }
+        }
+      ]
+    }
+  }
+}

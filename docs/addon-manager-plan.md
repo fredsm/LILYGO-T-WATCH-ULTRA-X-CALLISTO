@@ -1,0 +1,56 @@
+# Add-on platform — frozen architecture and rollout
+
+Target: T-Watch Ultra, dev branch. Design baseline v1, not a shipped SDK.
+We are adding one extension platform and two execution engines, not a second
+firmware or a general-purpose OS. MicroPython is outside this plan.
+
+## Architecture
+
+```
+Settings / Add-on Manager / Tools / configurable navigation
+                        |
+             Catalog + runtime manager
+                 /              \\
+       JSON UI + Lua        Native C/C++ ELF
+                 \\              /
+             versioned Watch SDK
+                        |
+  UI owner / events / power / radio / storage / sensors / diagnostics
+                        |
+                     ESP32-S3
+```
+
+JSON-only tools run without a VM. Lua + JSON is the preferred general-purpose
+extension; native ELF is an advanced, trusted extension type, with JSON UI
+or managed SDK UI commands. The Lua bindings and native ABI share the same
+SDK services. The UI task alone owns LVGL. Existing power and navigation
+safety paths remain authoritative. No interpreter or loader is active solely
+because an extension is installed.
+
+## Seven-phase rollout
+
+| Phase | Deliverables | Exit gate |
+|---|---|---|
+| 1 — Architecture | Extension types, package format, lifecycle, tool identity, security, budgets, compatibility, recovery, storage, desktop strategy, early Lua/ELF feasibility probes | Contract reviewed; manifest examples/test vectors pass; real-watch feasibility measurements recorded before making native support a production requirement |
+| 2 — Shared SDK | Versioning and ABI, handles, UI, navigation, input, events, workers, storage, network, hardware, power, diagnostics, permissions and validation | Contract tests; binding-independent API; no direct LVGL ownership or blocking work on UI task; existing firmware/mocks regressions pass |
+| 3 — Add-on Manager | Catalog, package installation/update/removal, validation, enable/disable each tool, storage transactions, tool registration, layout integration | Install and recover from interrupted transactions; no auto-run; disabled/missing tools cannot launch; existing layout remains valid |
+| 4 — JSON UI | Bounded parser, widget renderer, safe actions, keyboard integration and native UI event dispatch | JSON-only demo works in simulator and firmware; malformed UI rejected; rounded display and navigation tests pass |
+| 5 — Lua runtime | Pinned Lua 5.4, selected libraries, bindings, PSRAM allocator, instruction/time budgets, events and cleanup | Resource and fault tests; screen/sleep lifecycle; UI latency on physical watch at 80/160/240 MHz |
+| 6 — Native ELF runtime | Compatible pinned loader, SDK C ABI, restricted imports, package trust, cooperative lifecycle, native build tooling | Phase 1 feasibility gate passed; binary validation, repeated load/unload, sleep, radio contention, watchdog/safe-boot recovery validated on hardware |
+| 7 — Integration and hardening | Sample multi-tool packages, simulator adapters, developer documentation, diagnostics, compatibility, performance and release testing | Desktop regression suite and hardware soak tests; flash/RAM/PSRAM/CPU and battery comparison with baseline |
+
+Desktop contract tests and simulator support accompany every phase. Phase 7
+is final integration, not the first time the simulator is tested. Each phase
+is incremental; do not enable an incomplete runtime in production builds.
+
+## Phase 1 status
+
+See [Phase 1 architecture](addon-manager-phase1.md) for the detailed
+design contracts and substage gates. The initial repository changes add the
+manifest schema, illustrative fixture and host-side contract checker/tests.
+They do not execute add-ons or modify firmware/simulator behavior.
+
+The native ELF feasibility gate is intentionally early, before freezing the
+actual SDK binary ABI. Lua/ELF resource numbers are planning targets until
+measured with the existing toolchain and physical hardware. The currently
+discussed budgets are documented in the Phase 1 contract.

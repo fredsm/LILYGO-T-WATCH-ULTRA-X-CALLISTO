@@ -1,0 +1,35 @@
+{
+  "manifest_version": 1,
+  "id": "net.example.watch-tools",
+  "name": "Example watch toolkit",
+  "version": "1.0.0",
+  "sdk": { "major": 1, "minor": 0 },
+  "tools": [
+    {
+      "id": "status",
+      "name": "Status",
+      "runtime": "json",
+      "ui": "ui/status.json",
+      "permissions": ["power.read"]
+    },
+    {
+      "id": "dashboard",
+      "name": "Dashboard",
+      "runtime": "lua",
+      "entry": "scripts/dashboard.lua",
+      "ui": "ui/dashboard.json",
+      "permissions": ["network.https", "storage.private"],
+      "resources": { "heap_kib": 128 }
+    },
+    {
+      "id": "analyzer",
+      "name": "Analyzer",
+      "runtime": "elf",
+      "entry": "bin/analyzer.elf",
+      "target": "esp32s3",
+      "abi": "example-not-a-real-abi",
+      "permissions": ["sensors.read"],
+      "resources": { "heap_kib": 128, "image_kib": 256 }
+    }
+  ]
+}
