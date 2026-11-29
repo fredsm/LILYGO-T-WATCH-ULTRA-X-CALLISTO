@@ -228,14 +228,44 @@ static void tile_icons_passthrough(lv_obj_t *obj)
     }
 }
 
+// The original icon artwork uses a 180px design coordinate system. Keep
+// the individual colored LVGL shapes, but build them at 5/8 scale, inside a
+// transparent canvas. This avoids full-tile transform layers and image copies.
+constexpr int ART_IMAGE_SCALE=160; // LVGL 256 = 1x
+static int art_px(int value){return value>=0?(value*5+4)/8:-((-value*5+4)/8);}
+static int art_thickness(int value){return value>0?std::max(1,art_px(value)):value;}
+static void art_size(lv_obj_t* o,int w,int h){
+    lv_obj_set_size(o,art_thickness(w),art_thickness(h));
+}
+static void art_align(lv_obj_t* o,lv_align_t align,int x,int y){
+    lv_obj_align(o,align,art_px(x),art_px(y));
+}
+static void art_radius(lv_obj_t* o,int r,lv_style_selector_t selector){
+    lv_obj_set_style_radius(o,r==LV_RADIUS_CIRCLE?r:art_thickness(r),selector);
+}
+static void art_border(lv_obj_t* o,int w,lv_style_selector_t selector){
+    lv_obj_set_style_border_width(o,art_thickness(w),selector);
+}
+static void art_arc_width(lv_obj_t* o,int w,lv_style_selector_t selector){
+    lv_obj_set_style_arc_width(o,art_thickness(w),selector);
+}
+static lv_obj_t* art_canvas(lv_obj_t* tile){
+    auto* canvas=lv_obj_create(tile);
+    lv_obj_remove_style_all(canvas);
+    lv_obj_set_size(canvas,art_px(180),art_px(180));
+    lv_obj_align(canvas,LV_ALIGN_TOP_MID,0,0);
+    lv_obj_clear_flag(canvas,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
+    return canvas;
+}
+
 // Upper-left: WiFi — signal glyph in cyan, for the site-survey / ping-sweep tool
 static void draw_wifi_icon(lv_obj_t *tile)
 {
     lv_obj_t *wifi = lv_label_create(tile);
     lv_obj_set_style_text_color(wifi, lv_color_make(0x33, 0xBB, 0xFF), LV_PART_MAIN);
-    lv_obj_set_style_text_font(wifi, &lv_font_montserrat_48, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wifi, &lv_font_montserrat_28, LV_PART_MAIN);
     lv_label_set_text(wifi, LV_SYMBOL_WIFI);
-    lv_obj_align(wifi, LV_ALIGN_TOP_MID, 0, 44);
+    art_align(wifi, LV_ALIGN_TOP_MID, 0, 44);
 }
 
 // Analyze — spectrum-analyzer logo: a row of vertical bars at varying heights
@@ -245,13 +275,13 @@ static void draw_analyzer_icon(lv_obj_t *tile)
 {
     // Baseline (axis) under the bars.
     lv_obj_t *base = lv_obj_create(tile);
-    lv_obj_set_size(base, 116, 2);
+    art_size(base, 116, 2);
     lv_obj_set_style_bg_color(base, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(base, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(base, 0, LV_PART_MAIN);
+    art_border(base, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(base, 0, LV_PART_MAIN);
     lv_obj_clear_flag(base, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(base, LV_ALIGN_TOP_MID, 0, 116);
+    art_align(base, LV_ALIGN_TOP_MID, 0, 116);
 
     // Bar heights / colours give a spectrum-analyzer look with a clear peak.
     static const int heights[7]    = { 22, 44, 70, 96, 78, 50, 30 };
@@ -266,19 +296,19 @@ static void draw_analyzer_icon(lv_obj_t *tile)
 
     for (int i = 0; i < 7; i++) {
         lv_obj_t *b = lv_obj_create(tile);
-        lv_obj_set_size(b, bar_w, heights[i]);
+        art_size(b, bar_w, heights[i]);
         lv_obj_set_style_bg_color(b,
             lv_color_make((colors[i] >> 16) & 0xFF,
                           (colors[i] >>  8) & 0xFF,
                           (colors[i]      ) & 0xFF),
             LV_PART_MAIN);
         lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_radius(b, 2, LV_PART_MAIN);
-        lv_obj_set_style_border_width(b, 0, LV_PART_MAIN);
+        art_radius(b, 2, LV_PART_MAIN);
+        art_border(b, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
         lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
         // Each bar stands on the baseline at y=116, growing upward.
-        lv_obj_align(b, LV_ALIGN_TOP_LEFT,
+        art_align(b, LV_ALIGN_TOP_LEFT,
                      start + i * (bar_w + gap),
                      116 - heights[i]);
     }
@@ -289,51 +319,51 @@ static void draw_airtag_icon(lv_obj_t *tile)
 {
     // Outer disc (off-white)
     lv_obj_t *outer = lv_obj_create(tile);
-    lv_obj_set_size(outer, 84, 84);
-    lv_obj_set_style_radius(outer, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(outer, 84, 84);
+    art_radius(outer, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(outer, lv_color_make(0xEE, 0xEE, 0xEE), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(outer, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(outer, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
-    lv_obj_set_style_border_width(outer, 2, LV_PART_MAIN);
+    art_border(outer, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(outer, 0, LV_PART_MAIN);
     lv_obj_clear_flag(outer, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(outer, LV_ALIGN_TOP_MID, 0, 28);
+    art_align(outer, LV_ALIGN_TOP_MID, 0, 28);
 
     // Small dot (the AirTag's Apple-logo placement)
     lv_obj_t *dot = lv_obj_create(tile);
-    lv_obj_set_size(dot, 20, 20);
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(dot, 20, 20);
+    art_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(dot, lv_color_make(0x99, 0x99, 0x99), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
+    art_border(dot, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(dot, LV_ALIGN_TOP_MID, 0, 60);
+    art_align(dot, LV_ALIGN_TOP_MID, 0, 60);
 }
 
 // Small helper: a filled circle on the tile at (dx,dy) from top-mid.
 static lv_obj_t *icon_dot(lv_obj_t *tile, int sz, lv_color_t col, int dx, int dy) {
     lv_obj_t *o = lv_obj_create(tile);
-    lv_obj_set_size(o, sz, sz);
-    lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(o, sz, sz);
+    art_radius(o, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(o, col, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(o, 0, LV_PART_MAIN);
+    art_border(o, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(o, 0, LV_PART_MAIN);
     lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(o, LV_ALIGN_TOP_MID, dx, dy);
+    art_align(o, LV_ALIGN_TOP_MID, dx, dy);
     return o;
 }
 static lv_obj_t *icon_rect(lv_obj_t *tile, int w, int h, int rad, lv_color_t col, int dx, int dy) {
     lv_obj_t *o = lv_obj_create(tile);
-    lv_obj_set_size(o, w, h);
-    lv_obj_set_style_radius(o, rad, LV_PART_MAIN);
+    art_size(o, w, h);
+    art_radius(o, rad, LV_PART_MAIN);
     lv_obj_set_style_bg_color(o, col, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(o, 0, LV_PART_MAIN);
+    art_border(o, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(o, 0, LV_PART_MAIN);
     lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(o, LV_ALIGN_TOP_MID, dx, dy);
+    art_align(o, LV_ALIGN_TOP_MID, dx, dy);
     return o;
 }
 
@@ -341,7 +371,10 @@ static lv_obj_t *icon_rect(lv_obj_t *tile, int w, int h, int rad, lv_color_t col
 static void place_icon(lv_obj_t *tile, const lv_image_dsc_t *dsc) {
     lv_obj_t *img = lv_image_create(tile);
     lv_image_set_src(img, dsc);
-    lv_obj_align(img, LV_ALIGN_TOP_MID, 0, 26);
+    lv_image_set_scale(img, ART_IMAGE_SCALE);
+    // LVGL's default image pivot is its center; center the scaled image at
+    // the scaled original top offset rather than the unscaled bounds.
+    lv_obj_align(img, LV_ALIGN_TOP_MID, 0, art_px(26) - (int(dsc->header.h)-art_px(dsc->header.h))/2);
 }
 
 // Drone ID — quadcopter: central body + 4 rotor discs.
@@ -360,7 +393,7 @@ static void draw_key_icon(lv_obj_t *tile) {
     lv_obj_t *bow = icon_dot(tile, 34, pur, -14, 30);   // bow (ring)
     lv_obj_set_style_bg_opa(bow, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(bow, pur, LV_PART_MAIN);
-    lv_obj_set_style_border_width(bow, 6, LV_PART_MAIN);
+    art_border(bow, 6, LV_PART_MAIN);
     icon_rect(tile, 40, 8, 4, pur, 12, 44);             // shaft
     icon_rect(tile, 8, 16, 2, pur, 26, 52);             // tooth 1
     icon_rect(tile, 8, 12, 2, pur, 34, 52);             // tooth 2
@@ -398,7 +431,7 @@ static void draw_sentinel_icon(lv_obj_t *tile) {
     lv_obj_t *sh = icon_rect(tile, 46, 54, 14, gr, 0, 30);  // shield body
     lv_obj_set_style_bg_opa(sh, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(sh, gr, LV_PART_MAIN);
-    lv_obj_set_style_border_width(sh, 5, LV_PART_MAIN);
+    art_border(sh, 5, LV_PART_MAIN);
     icon_dot(tile, 14, gr, 0, 50);                // core
 }
 
@@ -409,68 +442,68 @@ static void draw_skimmer_icon(lv_obj_t *tile)
 {
     // Card body — wide rounded rectangle in a neutral plastic colour.
     lv_obj_t *card = lv_obj_create(tile);
-    lv_obj_set_size(card, 116, 74);
-    lv_obj_set_style_radius(card, 8, LV_PART_MAIN);
+    art_size(card, 116, 74);
+    art_radius(card, 8, LV_PART_MAIN);
     lv_obj_set_style_bg_color(card, lv_color_make(0xDD, 0xDD, 0xDD), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(card, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
-    lv_obj_set_style_border_width(card, 2, LV_PART_MAIN);
+    art_border(card, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(card, 0, LV_PART_MAIN);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 36);   // y=36..110
+    art_align(card, LV_ALIGN_TOP_MID, 0, 36);   // y=36..110
 
     // Magnetic stripe — the long black band across the upper portion.
     lv_obj_t *stripe = lv_obj_create(tile);
-    lv_obj_set_size(stripe, 116, 14);
-    lv_obj_set_style_radius(stripe, 0, LV_PART_MAIN);
+    art_size(stripe, 116, 14);
+    art_radius(stripe, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(stripe, lv_color_make(0x22, 0x22, 0x22), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(stripe, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(stripe, 0, LV_PART_MAIN);
+    art_border(stripe, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(stripe, 0, LV_PART_MAIN);
     lv_obj_clear_flag(stripe, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(stripe, LV_ALIGN_TOP_MID, 0, 48);
+    art_align(stripe, LV_ALIGN_TOP_MID, 0, 48);
 
     // EMV chip — small gold square in the lower-left quadrant of the card.
     lv_obj_t *chip = lv_obj_create(tile);
-    lv_obj_set_size(chip, 18, 14);
-    lv_obj_set_style_radius(chip, 2, LV_PART_MAIN);
+    art_size(chip, 18, 14);
+    art_radius(chip, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(chip, lv_color_make(0xD4, 0xAF, 0x37), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(chip, lv_color_make(0x88, 0x66, 0x11), LV_PART_MAIN);
-    lv_obj_set_style_border_width(chip, 1, LV_PART_MAIN);
+    art_border(chip, 1, LV_PART_MAIN);
     lv_obj_set_style_pad_all(chip, 0, LV_PART_MAIN);
     lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(chip, LV_ALIGN_TOP_LEFT, 44, 74);
+    art_align(chip, LV_ALIGN_TOP_LEFT, 44, 74);
 
     // Two short digit-stripe placeholders on the card face to suggest
     // embossed numbers without trying to render real digits.
     for (int row = 0; row < 2; row++) {
         lv_obj_t *digits = lv_obj_create(tile);
-        lv_obj_set_size(digits, 44, 3);
-        lv_obj_set_style_radius(digits, 1, LV_PART_MAIN);
+        art_size(digits, 44, 3);
+        art_radius(digits, 1, LV_PART_MAIN);
         lv_obj_set_style_bg_color(digits, lv_color_make(0x99, 0x99, 0x99), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(digits, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(digits, 0, LV_PART_MAIN);
+        art_border(digits, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(digits, 0, LV_PART_MAIN);
         lv_obj_clear_flag(digits, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(digits, LV_ALIGN_TOP_MID, 16, 92 + row * 6);
+        art_align(digits, LV_ALIGN_TOP_MID, 16, 92 + row * 6);
     }
 
     // Warning badge in the upper-right — red circle with a "!" so the icon
     // reads as "compromise" rather than just "credit card".
     lv_obj_t *badge = lv_obj_create(tile);
-    lv_obj_set_size(badge, 26, 26);
-    lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(badge, 26, 26);
+    art_radius(badge, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(badge, lv_color_make(0xCC, 0x22, 0x22), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(badge, lv_color_make(0x11, 0x11, 0x11), LV_PART_MAIN);
-    lv_obj_set_style_border_width(badge, 2, LV_PART_MAIN);
+    art_border(badge, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
     lv_obj_clear_flag(badge, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(badge, LV_ALIGN_TOP_RIGHT, -8, 26);
+    art_align(badge, LV_ALIGN_TOP_RIGHT, -8, 26);
 
     lv_obj_t *bang = lv_label_create(badge);
-    lv_obj_set_style_text_font(bang, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(bang, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_set_style_text_color(bang, lv_color_white(), LV_PART_MAIN);
     lv_label_set_text(bang, "!");
     lv_obj_center(bang);
@@ -501,49 +534,49 @@ static void draw_eviltwin_icon(lv_obj_t *tile)
     };
     for (auto &a : arcs) {
         lv_obj_t *arc = lv_obj_create(tile);
-        lv_obj_set_size(arc, a.w, a.h);
-        lv_obj_set_style_radius(arc, a.h / 2, LV_PART_MAIN);
+        art_size(arc, a.w, a.h);
+        art_radius(arc, a.h / 2, LV_PART_MAIN);
         lv_obj_set_style_bg_color(arc, a.col, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(arc, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(arc, 0, LV_PART_MAIN);
+        art_border(arc, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(arc, 0, LV_PART_MAIN);
         lv_obj_clear_flag(arc, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(arc, LV_ALIGN_TOP_MID, a.x, a.y);
+        art_align(arc, LV_ALIGN_TOP_MID, a.x, a.y);
     }
 
     // Dot for legit AP
     lv_obj_t *d1 = lv_obj_create(tile);
-    lv_obj_set_size(d1, 8, 8);
-    lv_obj_set_style_radius(d1, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(d1, 8, 8);
+    art_radius(d1, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(d1, legit, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(d1, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(d1, 0, LV_PART_MAIN);
+    art_border(d1, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(d1, 0, LV_PART_MAIN);
     lv_obj_clear_flag(d1, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(d1, LV_ALIGN_TOP_MID, -24, 68);
+    art_align(d1, LV_ALIGN_TOP_MID, -24, 68);
 
     // Dot for rogue AP
     lv_obj_t *d2 = lv_obj_create(tile);
-    lv_obj_set_size(d2, 8, 8);
-    lv_obj_set_style_radius(d2, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(d2, 8, 8);
+    art_radius(d2, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(d2, rogue, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(d2, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(d2, 0, LV_PART_MAIN);
+    art_border(d2, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(d2, 0, LV_PART_MAIN);
     lv_obj_clear_flag(d2, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(d2, LV_ALIGN_TOP_MID, 12, 78);
+    art_align(d2, LV_ALIGN_TOP_MID, 12, 78);
 
     // Small "=" badge between the two APs to suggest "same name, different AP"
     for (int i = 0; i < 2; i++) {
         lv_obj_t *eq = lv_obj_create(tile);
-        lv_obj_set_size(eq, 12, 3);
-        lv_obj_set_style_radius(eq, 1, LV_PART_MAIN);
+        art_size(eq, 12, 3);
+        art_radius(eq, 1, LV_PART_MAIN);
         lv_obj_set_style_bg_color(eq, shared, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(eq, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(eq, 0, LV_PART_MAIN);
+        art_border(eq, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(eq, 0, LV_PART_MAIN);
         lv_obj_clear_flag(eq, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(eq, LV_ALIGN_TOP_MID, -6, 56 + i * 7);
+        art_align(eq, LV_ALIGN_TOP_MID, -6, 56 + i * 7);
     }
 }
 
@@ -560,71 +593,71 @@ static void draw_flock_icon(lv_obj_t *tile)
 
     // Camera body
     lv_obj_t *body = lv_obj_create(tile);
-    lv_obj_set_size(body, 88, 56);
-    lv_obj_set_style_radius(body, 6, LV_PART_MAIN);
+    art_size(body, 88, 56);
+    art_radius(body, 6, LV_PART_MAIN);
     lv_obj_set_style_bg_color(body, cam_body, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(body, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(body, cam_edge, LV_PART_MAIN);
-    lv_obj_set_style_border_width(body, 2, LV_PART_MAIN);
+    art_border(body, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
     lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 30);
+    art_align(body, LV_ALIGN_TOP_MID, 0, 30);
 
     // Lens ring
     lv_obj_t *lring = lv_obj_create(tile);
-    lv_obj_set_size(lring, 36, 36);
-    lv_obj_set_style_radius(lring, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(lring, 36, 36);
+    art_radius(lring, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(lring, lens_ring, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(lring, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(lring, 0, LV_PART_MAIN);
+    art_border(lring, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(lring, 0, LV_PART_MAIN);
     lv_obj_clear_flag(lring, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(lring, LV_ALIGN_TOP_MID, 0, 40);
+    art_align(lring, LV_ALIGN_TOP_MID, 0, 40);
 
     // Lens fill
     lv_obj_t *lfill = lv_obj_create(tile);
-    lv_obj_set_size(lfill, 26, 26);
-    lv_obj_set_style_radius(lfill, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(lfill, 26, 26);
+    art_radius(lfill, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(lfill, lens_fill, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(lfill, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(lfill, 0, LV_PART_MAIN);
+    art_border(lfill, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(lfill, 0, LV_PART_MAIN);
     lv_obj_clear_flag(lfill, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(lfill, LV_ALIGN_TOP_MID, 0, 45);
+    art_align(lfill, LV_ALIGN_TOP_MID, 0, 45);
 
     // Lens glint
     lv_obj_t *glint = lv_obj_create(tile);
-    lv_obj_set_size(glint, 7, 7);
-    lv_obj_set_style_radius(glint, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(glint, 7, 7);
+    art_radius(glint, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(glint, lens_glint, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(glint, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(glint, 0, LV_PART_MAIN);
+    art_border(glint, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(glint, 0, LV_PART_MAIN);
     lv_obj_clear_flag(glint, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(glint, LV_ALIGN_TOP_MID, -6, 48);
+    art_align(glint, LV_ALIGN_TOP_MID, -6, 48);
 
     // Small mount stub on top of the body
     lv_obj_t *mount = lv_obj_create(tile);
-    lv_obj_set_size(mount, 18, 10);
-    lv_obj_set_style_radius(mount, 2, LV_PART_MAIN);
+    art_size(mount, 18, 10);
+    art_radius(mount, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(mount, cam_body, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(mount, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(mount, cam_edge, LV_PART_MAIN);
-    lv_obj_set_style_border_width(mount, 2, LV_PART_MAIN);
+    art_border(mount, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(mount, 0, LV_PART_MAIN);
     lv_obj_clear_flag(mount, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(mount, LV_ALIGN_TOP_MID, 0, 21);
+    art_align(mount, LV_ALIGN_TOP_MID, 0, 21);
 
     // Red recording indicator dot (top-right of body)
     lv_obj_t *rec = lv_obj_create(tile);
-    lv_obj_set_size(rec, 10, 10);
-    lv_obj_set_style_radius(rec, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(rec, 10, 10);
+    art_radius(rec, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(rec, alert_red, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(rec, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(rec, 0, LV_PART_MAIN);
+    art_border(rec, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(rec, 0, LV_PART_MAIN);
     lv_obj_clear_flag(rec, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(rec, LV_ALIGN_TOP_RIGHT, -24, 38);
+    art_align(rec, LV_ALIGN_TOP_RIGHT, -24, 38);
 }
 
 // Lower-left: microSD card — rounded body with a chamfered top-left corner and
@@ -636,61 +669,61 @@ static void draw_microsd_icon(lv_obj_t *tile)
 {
     // Card body — narrower and a touch darker than the previous SD-ish slab.
     lv_obj_t *card = lv_obj_create(tile);
-    lv_obj_set_size(card, 60, 88);
-    lv_obj_set_style_radius(card, 6, LV_PART_MAIN);
+    art_size(card, 60, 88);
+    art_radius(card, 6, LV_PART_MAIN);
     lv_obj_set_style_bg_color(card, lv_color_make(0x2A, 0x3A, 0x55), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(card, lv_color_make(0x7A, 0x90, 0xBA), LV_PART_MAIN);
-    lv_obj_set_style_border_width(card, 2, LV_PART_MAIN);
+    art_border(card, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(card, 0, LV_PART_MAIN);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     // 180-wide tile → card spans x=60..120; top edge at y=24
-    lv_obj_align(card, LV_ALIGN_TOP_MID, 0, 24);
+    art_align(card, LV_ALIGN_TOP_MID, 0, 24);
 
     // Chamfered top-left corner — a tile-coloured square rotated 45° about
     // its own centre, positioned over the card's corner.
     lv_obj_t *chamfer = lv_obj_create(tile);
-    lv_obj_set_size(chamfer, 30, 30);
-    lv_obj_set_style_radius(chamfer, 0, LV_PART_MAIN);
+    art_size(chamfer, 30, 30);
+    art_radius(chamfer, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(chamfer, lv_color_make(0x11, 0x11, 0x11), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(chamfer, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(chamfer, 0, LV_PART_MAIN);
+    art_border(chamfer, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(chamfer, 0, LV_PART_MAIN);
-    lv_obj_set_style_transform_pivot_x(chamfer, 15, LV_PART_MAIN);
-    lv_obj_set_style_transform_pivot_y(chamfer, 15, LV_PART_MAIN);
+    lv_obj_set_style_transform_pivot_x(chamfer, art_px(15), LV_PART_MAIN);
+    lv_obj_set_style_transform_pivot_y(chamfer, art_px(15), LV_PART_MAIN);
     lv_obj_set_style_transform_rotation(chamfer, 450, LV_PART_MAIN);
     lv_obj_clear_flag(chamfer, LV_OBJ_FLAG_SCROLLABLE);
     // Centre the 30x30 square on the card's top-left corner (60, 24)
-    lv_obj_align(chamfer, LV_ALIGN_TOP_LEFT, 45, 9);
+    art_align(chamfer, LV_ALIGN_TOP_LEFT, 45, 9);
 
     // Eight gold contact pins — the microSD card layout (vs the nine of an
     // SD card). Pins centred under the chamfer.
     for (int i = 0; i < 8; i++) {
         lv_obj_t *pin = lv_obj_create(tile);
-        lv_obj_set_size(pin, 4, 18);
-        lv_obj_set_style_radius(pin, 1, LV_PART_MAIN);
+        art_size(pin, 4, 18);
+        art_radius(pin, 1, LV_PART_MAIN);
         lv_obj_set_style_bg_color(pin, lv_color_make(0xD4, 0xAF, 0x37), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(pin, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(pin, 0, LV_PART_MAIN);
+        art_border(pin, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(pin, 0, LV_PART_MAIN);
         lv_obj_clear_flag(pin, LV_OBJ_FLAG_SCROLLABLE);
         // Pin centres at offsets -21 .. +21 in steps of 6 from tile centre
-        lv_obj_align(pin, LV_ALIGN_TOP_MID, -21 + i * 6, 50);
+        art_align(pin, LV_ALIGN_TOP_MID, -21 + i * 6, 50);
     }
 
     // The microSD-defining notch on the lower-left edge — tile-coloured
     // rectangle that overlaps the card border to carve a small chunk out.
     lv_obj_t *notch = lv_obj_create(tile);
-    lv_obj_set_size(notch, 6, 8);
-    lv_obj_set_style_radius(notch, 0, LV_PART_MAIN);
+    art_size(notch, 6, 8);
+    art_radius(notch, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(notch, lv_color_make(0x11, 0x11, 0x11), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(notch, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(notch, 0, LV_PART_MAIN);
+    art_border(notch, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(notch, 0, LV_PART_MAIN);
     lv_obj_clear_flag(notch, LV_OBJ_FLAG_SCROLLABLE);
     // Left edge of card is at x=60; place the notch straddling it so a few
     // px of card disappear (the rest of the notch sits over the tile bg).
-    lv_obj_align(notch, LV_ALIGN_TOP_LEFT, 57, 88);
+    art_align(notch, LV_ALIGN_TOP_LEFT, 57, 88);
 }
 
 // Pager -- iconic yellow plastic body, wide green LCD across the top,
@@ -708,39 +741,39 @@ static void draw_pager_icon(lv_obj_t *tile)
 
     // Yellow body -- body spans y=20..116 in tile coords
     lv_obj_t *body = lv_obj_create(tile);
-    lv_obj_set_size(body, 116, 96);
-    lv_obj_set_style_radius(body, 8, LV_PART_MAIN);
+    art_size(body, 116, 96);
+    art_radius(body, 8, LV_PART_MAIN);
     lv_obj_set_style_bg_color(body, body_yellow, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(body, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(body, body_shade, LV_PART_MAIN);
-    lv_obj_set_style_border_width(body, 2, LV_PART_MAIN);
+    art_border(body, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
     lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 20);
+    art_align(body, LV_ALIGN_TOP_MID, 0, 20);
 
     // Green LCD display
     lv_obj_t *lcd = lv_obj_create(tile);
-    lv_obj_set_size(lcd, 96, 30);
-    lv_obj_set_style_radius(lcd, 2, LV_PART_MAIN);
+    art_size(lcd, 96, 30);
+    art_radius(lcd, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(lcd, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(lcd, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(lcd, lv_color_make(0x00, 0x77, 0x33), LV_PART_MAIN);
-    lv_obj_set_style_border_width(lcd, 1, LV_PART_MAIN);
+    art_border(lcd, 1, LV_PART_MAIN);
     lv_obj_set_style_pad_all(lcd, 0, LV_PART_MAIN);
     lv_obj_clear_flag(lcd, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(lcd, LV_ALIGN_TOP_MID, 0, 28);
+    art_align(lcd, LV_ALIGN_TOP_MID, 0, 28);
 
     // Two darker bands standing in for pager message text
     for (int row = 0; row < 2; row++) {
         lv_obj_t *line = lv_obj_create(tile);
-        lv_obj_set_size(line, 72, 3);
-        lv_obj_set_style_radius(line, 1, LV_PART_MAIN);
+        art_size(line, 72, 3);
+        art_radius(line, 1, LV_PART_MAIN);
         lv_obj_set_style_bg_color(line, lv_color_make(0x00, 0x55, 0x22), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(line, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(line, 0, LV_PART_MAIN);
+        art_border(line, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(line, 0, LV_PART_MAIN);
         lv_obj_clear_flag(line, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(line, LV_ALIGN_TOP_MID, 0, 35 + row * 9);
+        art_align(line, LV_ALIGN_TOP_MID, 0, 35 + row * 9);
     }
 
     // ---- Control row ----
@@ -750,47 +783,47 @@ static void draw_pager_icon(lv_obj_t *tile)
 
     // Green action button
     lv_obj_t *gbtn = lv_obj_create(tile);
-    lv_obj_set_size(gbtn, 18, 18);
-    lv_obj_set_style_radius(gbtn, 3, LV_PART_MAIN);
+    art_size(gbtn, 18, 18);
+    art_radius(gbtn, 3, LV_PART_MAIN);
     lv_obj_set_style_bg_color(gbtn, btn_face, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(gbtn, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(gbtn, btn_edge, LV_PART_MAIN);
-    lv_obj_set_style_border_width(gbtn, 1, LV_PART_MAIN);
+    art_border(gbtn, 1, LV_PART_MAIN);
     lv_obj_set_style_pad_all(gbtn, 0, LV_PART_MAIN);
     lv_obj_clear_flag(gbtn, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(gbtn, LV_ALIGN_TOP_MID, -38, 76);
+    art_align(gbtn, LV_ALIGN_TOP_MID, -38, 76);
 
     lv_obj_t *gled = lv_obj_create(gbtn);
-    lv_obj_set_size(gled, 8, 5);
-    lv_obj_set_style_radius(gled, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(gled, 8, 5);
+    art_radius(gled, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(gled, lv_color_make(0x22, 0xFF, 0x44), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(gled, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(gled, 0, LV_PART_MAIN);
+    art_border(gled, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(gled, 0, LV_PART_MAIN);
     lv_obj_clear_flag(gled, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(gled, LV_ALIGN_TOP_MID, 0, 3);
+    art_align(gled, LV_ALIGN_TOP_MID, 0, 3);
 
     // Red action button
     lv_obj_t *rbtn = lv_obj_create(tile);
-    lv_obj_set_size(rbtn, 18, 18);
-    lv_obj_set_style_radius(rbtn, 3, LV_PART_MAIN);
+    art_size(rbtn, 18, 18);
+    art_radius(rbtn, 3, LV_PART_MAIN);
     lv_obj_set_style_bg_color(rbtn, btn_face, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(rbtn, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(rbtn, btn_edge, LV_PART_MAIN);
-    lv_obj_set_style_border_width(rbtn, 1, LV_PART_MAIN);
+    art_border(rbtn, 1, LV_PART_MAIN);
     lv_obj_set_style_pad_all(rbtn, 0, LV_PART_MAIN);
     lv_obj_clear_flag(rbtn, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(rbtn, LV_ALIGN_TOP_MID, -18, 76);
+    art_align(rbtn, LV_ALIGN_TOP_MID, -18, 76);
 
     lv_obj_t *rled = lv_obj_create(rbtn);
-    lv_obj_set_size(rled, 8, 5);
-    lv_obj_set_style_radius(rled, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(rled, 8, 5);
+    art_radius(rled, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(rled, lv_color_make(0xFF, 0x22, 0x22), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(rled, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(rled, 0, LV_PART_MAIN);
+    art_border(rled, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(rled, 0, LV_PART_MAIN);
     lv_obj_clear_flag(rled, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(rled, LV_ALIGN_TOP_MID, 0, 3);
+    art_align(rled, LV_ALIGN_TOP_MID, 0, 3);
 
     // Right side: Advisor-style 4-way directional pad.
     // Four separate rounded keys with a 2 px gap between each arm and the
@@ -810,28 +843,28 @@ static void draw_pager_icon(lv_obj_t *tile)
     };
     for (int i = 0; i < 4; i++) {
         lv_obj_t *key = lv_obj_create(tile);
-        lv_obj_set_size(key, dp_keys[i].w, dp_keys[i].h);
-        lv_obj_set_style_radius(key, 2, LV_PART_MAIN);
+        art_size(key, dp_keys[i].w, dp_keys[i].h);
+        art_radius(key, 2, LV_PART_MAIN);
         lv_obj_set_style_bg_color(key, dpad_face, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(key, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_border_color(key, dpad_edge, LV_PART_MAIN);
-        lv_obj_set_style_border_width(key, 1, LV_PART_MAIN);
+        art_border(key, 1, LV_PART_MAIN);
         lv_obj_set_style_pad_all(key, 0, LV_PART_MAIN);
         lv_obj_clear_flag(key, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(key, LV_ALIGN_TOP_MID, dp_keys[i].x, dp_keys[i].y);
+        art_align(key, LV_ALIGN_TOP_MID, dp_keys[i].x, dp_keys[i].y);
     }
 
     // Centre circle (OK / select key)
     lv_obj_t *dp_ctr = lv_obj_create(tile);
-    lv_obj_set_size(dp_ctr, 8, 8);
-    lv_obj_set_style_radius(dp_ctr, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(dp_ctr, 8, 8);
+    art_radius(dp_ctr, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(dp_ctr, lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(dp_ctr, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(dp_ctr, lv_color_make(0x66, 0x66, 0x66), LV_PART_MAIN);
-    lv_obj_set_style_border_width(dp_ctr, 1, LV_PART_MAIN);
+    art_border(dp_ctr, 1, LV_PART_MAIN);
     lv_obj_set_style_pad_all(dp_ctr, 0, LV_PART_MAIN);
     lv_obj_clear_flag(dp_ctr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(dp_ctr, LV_ALIGN_TOP_MID, 30, 83);
+    art_align(dp_ctr, LV_ALIGN_TOP_MID, 30, 83);
 }
 
 // Lower-right: TPMS — tire ring with a small valve stem
@@ -839,36 +872,36 @@ static void draw_tpms_icon(lv_obj_t *tile)
 {
     // Tire (thick gray ring)
     lv_obj_t *tire = lv_obj_create(tile);
-    lv_obj_set_size(tire, 84, 84);
-    lv_obj_set_style_radius(tire, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(tire, 84, 84);
+    art_radius(tire, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(tire, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(tire, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
-    lv_obj_set_style_border_width(tire, 10, LV_PART_MAIN);
+    art_border(tire, 10, LV_PART_MAIN);
     lv_obj_set_style_pad_all(tire, 0, LV_PART_MAIN);
     lv_obj_clear_flag(tire, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(tire, LV_ALIGN_TOP_MID, 0, 24);
+    art_align(tire, LV_ALIGN_TOP_MID, 0, 24);
 
     // Inner rim ring for contrast
     lv_obj_t *rim = lv_obj_create(tile);
-    lv_obj_set_size(rim, 32, 32);
-    lv_obj_set_style_radius(rim, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(rim, 32, 32);
+    art_radius(rim, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(rim, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(rim, lv_color_make(0x66, 0x66, 0x66), LV_PART_MAIN);
-    lv_obj_set_style_border_width(rim, 2, LV_PART_MAIN);
+    art_border(rim, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(rim, 0, LV_PART_MAIN);
     lv_obj_clear_flag(rim, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(rim, LV_ALIGN_TOP_MID, 0, 50);
+    art_align(rim, LV_ALIGN_TOP_MID, 0, 50);
 
     // Valve stem protruding from the bottom of the tire
     lv_obj_t *valve = lv_obj_create(tile);
-    lv_obj_set_size(valve, 6, 12);
-    lv_obj_set_style_radius(valve, 2, LV_PART_MAIN);
+    art_size(valve, 6, 12);
+    art_radius(valve, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(valve, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(valve, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(valve, 0, LV_PART_MAIN);
+    art_border(valve, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(valve, 0, LV_PART_MAIN);
     lv_obj_clear_flag(valve, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(valve, LV_ALIGN_TOP_MID, 0, 102);
+    art_align(valve, LV_ALIGN_TOP_MID, 0, 102);
 }
 
 // Lower-right: Mouse — rounded body with a button-divider line and scroll wheel
@@ -876,36 +909,36 @@ static void draw_mouse_icon(lv_obj_t *tile)
 {
     // Mouse body — rounded, taller than wide
     lv_obj_t *body = lv_obj_create(tile);
-    lv_obj_set_size(body, 62, 92);
-    lv_obj_set_style_radius(body, 30, LV_PART_MAIN);
+    art_size(body, 62, 92);
+    art_radius(body, 30, LV_PART_MAIN);
     lv_obj_set_style_bg_color(body, lv_color_make(0xCC, 0xCC, 0xCC), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(body, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(body, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
-    lv_obj_set_style_border_width(body, 2, LV_PART_MAIN);
+    art_border(body, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
     lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(body, LV_ALIGN_TOP_MID, 0, 26);
+    art_align(body, LV_ALIGN_TOP_MID, 0, 26);
 
     // Vertical divider separating the two top buttons
     lv_obj_t *divider = lv_obj_create(tile);
-    lv_obj_set_size(divider, 2, 32);
+    art_size(divider, 2, 32);
     lv_obj_set_style_bg_color(divider, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(divider, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(divider, 0, LV_PART_MAIN);
+    art_border(divider, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(divider, 0, LV_PART_MAIN);
     lv_obj_clear_flag(divider, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(divider, LV_ALIGN_TOP_MID, 0, 30);
+    art_align(divider, LV_ALIGN_TOP_MID, 0, 30);
 
     // Scroll wheel
     lv_obj_t *wheel = lv_obj_create(tile);
-    lv_obj_set_size(wheel, 8, 16);
-    lv_obj_set_style_radius(wheel, 4, LV_PART_MAIN);
+    art_size(wheel, 8, 16);
+    art_radius(wheel, 4, LV_PART_MAIN);
     lv_obj_set_style_bg_color(wheel, lv_color_make(0x55, 0x55, 0x55), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(wheel, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(wheel, 0, LV_PART_MAIN);
+    art_border(wheel, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(wheel, 0, LV_PART_MAIN);
     lv_obj_clear_flag(wheel, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(wheel, LV_ALIGN_TOP_MID, 0, 42);
+    art_align(wheel, LV_ALIGN_TOP_MID, 0, 42);
 }
 
 // APRS — broadcast antenna with two radiating signal arcs
@@ -915,53 +948,53 @@ static void draw_aprs_icon(lv_obj_t *tile)
     for (int i = 0; i < 2; i++) {
         lv_coord_t d = 40 + i * 30;
         lv_obj_t *wave = lv_arc_create(tile);
-        lv_obj_set_size(wave, d, d);
+        art_size(wave, d, d);
         lv_obj_set_style_bg_opa(wave, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_arc_opa(wave, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_border_width(wave, 0, LV_PART_MAIN);
+        art_border(wave, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(wave, 0, LV_PART_MAIN);
         lv_obj_set_style_arc_color(wave, lv_color_make(0x00, 0xCC, 0x66), LV_PART_INDICATOR);
-        lv_obj_set_style_arc_width(wave, 4, LV_PART_INDICATOR);
+        art_arc_width(wave, 4, LV_PART_INDICATOR);
         lv_obj_set_style_bg_opa(wave, LV_OPA_TRANSP, LV_PART_KNOB);
         lv_arc_set_bg_angles(wave, 0, 360);
         lv_arc_set_angles(wave, 210, 330);
         lv_obj_clear_flag(wave, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(wave, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(wave, LV_ALIGN_TOP_MID, 0, 59 - d / 2);
+        art_align(wave, LV_ALIGN_TOP_MID, 0, 59 - d / 2);
     }
 
     // Transmitter tip
     lv_obj_t *tip = lv_obj_create(tile);
-    lv_obj_set_size(tip, 14, 14);
-    lv_obj_set_style_radius(tip, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(tip, 14, 14);
+    art_radius(tip, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(tip, lv_color_make(0xFF, 0xCC, 0x00), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(tip, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(tip, 0, LV_PART_MAIN);
+    art_border(tip, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(tip, 0, LV_PART_MAIN);
     lv_obj_clear_flag(tip, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(tip, LV_ALIGN_TOP_MID, 0, 52);
+    art_align(tip, LV_ALIGN_TOP_MID, 0, 52);
 
     // Antenna mast
     lv_obj_t *mast = lv_obj_create(tile);
-    lv_obj_set_size(mast, 5, 52);
-    lv_obj_set_style_radius(mast, 1, LV_PART_MAIN);
+    art_size(mast, 5, 52);
+    art_radius(mast, 1, LV_PART_MAIN);
     lv_obj_set_style_bg_color(mast, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(mast, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(mast, 0, LV_PART_MAIN);
+    art_border(mast, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(mast, 0, LV_PART_MAIN);
     lv_obj_clear_flag(mast, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(mast, LV_ALIGN_TOP_MID, 0, 64);
+    art_align(mast, LV_ALIGN_TOP_MID, 0, 64);
 
     // Antenna base
     lv_obj_t *base = lv_obj_create(tile);
-    lv_obj_set_size(base, 36, 5);
-    lv_obj_set_style_radius(base, 1, LV_PART_MAIN);
+    art_size(base, 36, 5);
+    art_radius(base, 1, LV_PART_MAIN);
     lv_obj_set_style_bg_color(base, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(base, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(base, 0, LV_PART_MAIN);
+    art_border(base, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(base, 0, LV_PART_MAIN);
     lv_obj_clear_flag(base, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(base, LV_ALIGN_TOP_MID, 0, 112);
+    art_align(base, LV_ALIGN_TOP_MID, 0, 112);
 }
 
 // Tesla charge-port icon — stylized rear-quarter view of a real Tesla
@@ -972,22 +1005,22 @@ static void draw_credit_icon(lv_obj_t *tile)
 {
     // Gettone/moneta viola (tema Frantic Fest): cerchio pieno + anello interno.
     lv_obj_t *coin = lv_obj_create(tile);
-    lv_obj_set_size(coin, 96, 96);
-    lv_obj_set_style_radius(coin, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(coin, 96, 96);
+    art_radius(coin, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(coin, lv_color_make(0x8A, 0x63, 0xD6), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(coin, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(coin, lv_color_make(0xB9, 0x9C, 0xF5), LV_PART_MAIN);
-    lv_obj_set_style_border_width(coin, 3, LV_PART_MAIN);
+    art_border(coin, 3, LV_PART_MAIN);
     lv_obj_set_style_pad_all(coin, 0, LV_PART_MAIN);
     lv_obj_clear_flag(coin, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(coin, LV_ALIGN_TOP_MID, 0, 34);
+    art_align(coin, LV_ALIGN_TOP_MID, 0, 34);
 
     lv_obj_t *inner = lv_obj_create(coin);
-    lv_obj_set_size(inner, 58, 58);
-    lv_obj_set_style_radius(inner, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(inner, 58, 58);
+    art_radius(inner, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(inner, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(inner, lv_color_make(0x2A, 0x1B, 0x45), LV_PART_MAIN);
-    lv_obj_set_style_border_width(inner, 3, LV_PART_MAIN);
+    art_border(inner, 3, LV_PART_MAIN);
     lv_obj_set_style_pad_all(inner, 0, LV_PART_MAIN);
     lv_obj_clear_flag(inner, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_center(inner);
@@ -998,10 +1031,10 @@ static lv_obj_t *ic_shape(lv_obj_t *par, int w, int h, int radius, bool filled,
                           lv_color_t col, lv_align_t al, int xo, int yo)
 {
     lv_obj_t *o = lv_obj_create(par);
-    lv_obj_set_size(o, w, h);
-    lv_obj_set_style_radius(o, radius, LV_PART_MAIN);
+    art_size(o, w, h);
+    art_radius(o, radius, LV_PART_MAIN);
     lv_obj_set_style_pad_all(o, 0, LV_PART_MAIN);
-    lv_obj_set_style_border_width(o, filled ? 0 : 4, LV_PART_MAIN);
+    art_border(o, filled ? 0 : 4, LV_PART_MAIN);
     if (filled) {
         lv_obj_set_style_bg_color(o, col, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_PART_MAIN);
@@ -1010,7 +1043,7 @@ static lv_obj_t *ic_shape(lv_obj_t *par, int w, int h, int radius, bool filled,
         lv_obj_set_style_border_color(o, col, LV_PART_MAIN);
     }
     lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(o, al, xo, yo);
+    art_align(o, al, xo, yo);
     return o;
 }
 
@@ -1043,41 +1076,41 @@ static void draw_tesla_cp_icon(lv_obj_t *tile)
 {
     // Outer port housing — matte black with subtle bezel.
     lv_obj_t *port = lv_obj_create(tile);
-    lv_obj_set_size(port, 120, 78);
-    lv_obj_set_style_radius(port, 18, LV_PART_MAIN);
+    art_size(port, 120, 78);
+    art_radius(port, 18, LV_PART_MAIN);
     lv_obj_set_style_bg_color(port, lv_color_make(0x14, 0x14, 0x14), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(port, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(port, lv_color_make(0x55, 0x55, 0x55), LV_PART_MAIN);
-    lv_obj_set_style_border_width(port, 2, LV_PART_MAIN);
+    art_border(port, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(port, 0, LV_PART_MAIN);
     lv_obj_clear_flag(port, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(port, LV_ALIGN_TOP_MID, 0, 38);
+    art_align(port, LV_ALIGN_TOP_MID, 0, 38);
 
     // Three connector prongs, evenly spaced across the housing's middle.
     for (int i = -1; i <= 1; i++) {
         lv_obj_t *prong = lv_obj_create(port);
-        lv_obj_set_size(prong, 12, 20);
-        lv_obj_set_style_radius(prong, 2, LV_PART_MAIN);
+        art_size(prong, 12, 20);
+        art_radius(prong, 2, LV_PART_MAIN);
         lv_obj_set_style_bg_color(prong, lv_color_make(0x55, 0x55, 0x55), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(prong, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(prong, 0, LV_PART_MAIN);
+        art_border(prong, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(prong, 0, LV_PART_MAIN);
         lv_obj_clear_flag(prong, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(prong, LV_ALIGN_CENTER, i * 24, -6);
+        art_align(prong, LV_ALIGN_CENTER, i * 24, -6);
     }
 
     // Tiny red status LED — the "is the port unlocked" tell on a real Tesla.
     // Makes the icon legible as a *Tesla* charge port rather than a power
     // socket, without resorting to the literal Tesla logo.
     lv_obj_t *led = lv_obj_create(port);
-    lv_obj_set_size(led, 8, 8);
-    lv_obj_set_style_radius(led, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(led, 8, 8);
+    art_radius(led, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(led, lv_color_make(0xFF, 0x33, 0x33), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(led, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(led, 0, LV_PART_MAIN);
+    art_border(led, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(led, 0, LV_PART_MAIN);
     lv_obj_clear_flag(led, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(led, LV_ALIGN_BOTTOM_RIGHT, -10, -6);
+    art_align(led, LV_ALIGN_BOTTOM_RIGHT, -10, -6);
 }
 
 // Unified Scanner — a mini results panel: a dark display holding three neon
@@ -1086,15 +1119,15 @@ static void draw_tesla_cp_icon(lv_obj_t *tile)
 static void draw_scanner_icon(lv_obj_t *tile)
 {
     lv_obj_t *panel = lv_obj_create(tile);
-    lv_obj_set_size(panel, 108, 96);
-    lv_obj_set_style_radius(panel, 14, LV_PART_MAIN);
+    art_size(panel, 108, 96);
+    art_radius(panel, 14, LV_PART_MAIN);
     lv_obj_set_style_bg_color(panel, lv_color_make(0x08, 0x0A, 0x08), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(panel, lv_color_make(0x2c, 0xa0, 0x60), LV_PART_MAIN);
-    lv_obj_set_style_border_width(panel, 2, LV_PART_MAIN);
+    art_border(panel, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(panel, 0, LV_PART_MAIN);
     lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(panel, LV_ALIGN_TOP_MID, 0, 30);
+    art_align(panel, LV_ALIGN_TOP_MID, 0, 30);
 
     const lv_color_t rowc[3] = {
         lv_color_make(0xFF, 0x33, 0x55),   // AirTag red
@@ -1104,26 +1137,26 @@ static void draw_scanner_icon(lv_obj_t *tile)
     const int roww[3] = { 74, 58, 66 };
     for (int i = 0; i < 3; i++) {
         lv_obj_t *r = lv_obj_create(panel);
-        lv_obj_set_size(r, roww[i], 10);
-        lv_obj_set_style_radius(r, 5, LV_PART_MAIN);
+        art_size(r, roww[i], 10);
+        art_radius(r, 5, LV_PART_MAIN);
         lv_obj_set_style_bg_color(r, rowc[i], LV_PART_MAIN);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(r, 0, LV_PART_MAIN);
+        art_border(r, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(r, 0, LV_PART_MAIN);
         lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(r, LV_ALIGN_TOP_LEFT, 12, 16 + i * 22);
+        art_align(r, LV_ALIGN_TOP_LEFT, 12, 16 + i * 22);
     }
 
     // Bright scan line sweeping down the panel.
     lv_obj_t *scan = lv_obj_create(panel);
-    lv_obj_set_size(scan, 92, 3);
-    lv_obj_set_style_radius(scan, 2, LV_PART_MAIN);
+    art_size(scan, 92, 3);
+    art_radius(scan, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(scan, lv_color_make(0x66, 0xFF, 0xAA), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(scan, LV_OPA_90, LV_PART_MAIN);
-    lv_obj_set_style_border_width(scan, 0, LV_PART_MAIN);
+    art_border(scan, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(scan, 0, LV_PART_MAIN);
     lv_obj_clear_flag(scan, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(scan, LV_ALIGN_TOP_MID, 0, 48);
+    art_align(scan, LV_ALIGN_TOP_MID, 0, 48);
 }
 
 // Task manager — a battery outline with a kill "×" over it, amber. Reads as
@@ -1132,35 +1165,35 @@ static void draw_taskmgr_icon(lv_obj_t *tile)
 {
     lv_color_t c = lv_color_make(0xFF, 0x9A, 0x33);
     lv_obj_t *body = lv_obj_create(tile);          // battery body
-    lv_obj_set_size(body, 104, 60);
-    lv_obj_set_style_radius(body, 12, LV_PART_MAIN);
+    art_size(body, 104, 60);
+    art_radius(body, 12, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(body, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_color(body, c, LV_PART_MAIN);
-    lv_obj_set_style_border_width(body, 5, LV_PART_MAIN);
+    art_border(body, 5, LV_PART_MAIN);
     lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
     lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(body, LV_ALIGN_TOP_MID, -6, 56);
+    art_align(body, LV_ALIGN_TOP_MID, -6, 56);
     lv_obj_t *nub = lv_obj_create(tile);           // + terminal
-    lv_obj_set_size(nub, 10, 26);
-    lv_obj_set_style_radius(nub, 4, LV_PART_MAIN);
+    art_size(nub, 10, 26);
+    art_radius(nub, 4, LV_PART_MAIN);
     lv_obj_set_style_bg_color(nub, c, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(nub, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(nub, 0, LV_PART_MAIN);
+    art_border(nub, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(nub, 0, LV_PART_MAIN);
     lv_obj_clear_flag(nub, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(nub, LV_ALIGN_TOP_MID, 52, 73);
+    art_align(nub, LV_ALIGN_TOP_MID, 52, 73);
     // kill "×" inside
     for (int i = 0; i < 2; i++) {
         lv_obj_t *bar = lv_obj_create(tile);
-        lv_obj_set_size(bar, 44, 6);
-        lv_obj_set_style_radius(bar, 3, LV_PART_MAIN);
+        art_size(bar, 44, 6);
+        art_radius(bar, 3, LV_PART_MAIN);
         lv_obj_set_style_bg_color(bar, lv_color_make(0xFF, 0x44, 0x44), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(bar, 0, LV_PART_MAIN);
+        art_border(bar, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(bar, 0, LV_PART_MAIN);
         lv_obj_set_style_transform_rotation(bar, i == 0 ? 450 : -450, LV_PART_MAIN);
         lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(bar, LV_ALIGN_TOP_MID, -6, 83);
+        art_align(bar, LV_ALIGN_TOP_MID, -6, 83);
     }
 }
 
@@ -1171,32 +1204,32 @@ static void draw_meta_icon(lv_obj_t *tile)
     lv_color_t c = lv_color_make(0x33, 0x88, 0xFF);
     for (int i = 0; i < 2; i++) {
         lv_obj_t *lens = lv_obj_create(tile);
-        lv_obj_set_size(lens, 52, 44);
-        lv_obj_set_style_radius(lens, 14, LV_PART_MAIN);
+        art_size(lens, 52, 44);
+        art_radius(lens, 14, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(lens, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_border_color(lens, c, LV_PART_MAIN);
-        lv_obj_set_style_border_width(lens, 5, LV_PART_MAIN);
+        art_border(lens, 5, LV_PART_MAIN);
         lv_obj_set_style_pad_all(lens, 0, LV_PART_MAIN);
         lv_obj_clear_flag(lens, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(lens, LV_ALIGN_TOP_MID, i == 0 ? -32 : 32, 62);
+        art_align(lens, LV_ALIGN_TOP_MID, i == 0 ? -32 : 32, 62);
     }
     lv_obj_t *br = lv_obj_create(tile);              // bridge
-    lv_obj_set_size(br, 18, 5);
+    art_size(br, 18, 5);
     lv_obj_set_style_bg_color(br, c, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(br, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(br, 0, LV_PART_MAIN);
+    art_border(br, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(br, 0, LV_PART_MAIN);
     lv_obj_clear_flag(br, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(br, LV_ALIGN_TOP_MID, 0, 80);
+    art_align(br, LV_ALIGN_TOP_MID, 0, 80);
     for (int i = 0; i < 2; i++) {                    // temples
         lv_obj_t *t = lv_obj_create(tile);
-        lv_obj_set_size(t, 18, 5);
+        art_size(t, 18, 5);
         lv_obj_set_style_bg_color(t, c, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(t, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(t, 0, LV_PART_MAIN);
+        art_border(t, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(t, 0, LV_PART_MAIN);
         lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(t, LV_ALIGN_TOP_MID, i == 0 ? -66 : 66, 66);
+        art_align(t, LV_ALIGN_TOP_MID, i == 0 ? -66 : 66, 66);
     }
 }
 
@@ -1209,34 +1242,34 @@ static void draw_radar_icon(lv_obj_t *tile)
     const int rings[3] = { 96, 64, 32 };
     for (int i = 0; i < 3; i++) {
         lv_obj_t *r = lv_obj_create(tile);
-        lv_obj_set_size(r, rings[i], rings[i]);
-        lv_obj_set_style_radius(r, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        art_size(r, rings[i], rings[i]);
+        art_radius(r, LV_RADIUS_CIRCLE, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(r, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_border_color(r, green, LV_PART_MAIN);
-        lv_obj_set_style_border_width(r, 2, LV_PART_MAIN);
+        art_border(r, 2, LV_PART_MAIN);
         lv_obj_set_style_pad_all(r, 0, LV_PART_MAIN);
         lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(r, LV_ALIGN_TOP_MID, 0, 30 + (96 - rings[i]) / 2);
+        art_align(r, LV_ALIGN_TOP_MID, 0, 30 + (96 - rings[i]) / 2);
     }
     lv_obj_t *spoke = lv_obj_create(tile);
-    lv_obj_set_size(spoke, 3, 48);
-    lv_obj_set_style_radius(spoke, 2, LV_PART_MAIN);
+    art_size(spoke, 3, 48);
+    art_radius(spoke, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(spoke, green, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(spoke, LV_OPA_70, LV_PART_MAIN);
-    lv_obj_set_style_border_width(spoke, 0, LV_PART_MAIN);
+    art_border(spoke, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(spoke, 0, LV_PART_MAIN);
     lv_obj_clear_flag(spoke, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(spoke, LV_ALIGN_TOP_MID, 18, 34);
+    art_align(spoke, LV_ALIGN_TOP_MID, 18, 34);
 
     lv_obj_t *blip = lv_obj_create(tile);
-    lv_obj_set_size(blip, 14, 14);
-    lv_obj_set_style_radius(blip, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(blip, 14, 14);
+    art_radius(blip, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(blip, lv_color_make(0xFF, 0x33, 0x33), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(blip, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(blip, 0, LV_PART_MAIN);
+    art_border(blip, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(blip, 0, LV_PART_MAIN);
     lv_obj_clear_flag(blip, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(blip, LV_ALIGN_TOP_MID, 28, 44);
+    art_align(blip, LV_ALIGN_TOP_MID, 28, 44);
 }
 
 // Pwnpet — a Tamagotchi-ish handheld with a little face (two eyes + a smile).
@@ -1247,47 +1280,47 @@ static void draw_pet_icon(lv_obj_t *tile)
     lv_color_t eye  = lv_color_make(0x33, 0xdd, 0x88);
 
     lv_obj_t *b = lv_obj_create(tile);
-    lv_obj_set_size(b, 104, 116);
-    lv_obj_set_style_radius(b, 26, LV_PART_MAIN);
+    art_size(b, 104, 116);
+    art_radius(b, 26, LV_PART_MAIN);
     lv_obj_set_style_bg_color(b, body, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(b, lv_color_make(0x2c, 0xa0, 0x60), LV_PART_MAIN);
-    lv_obj_set_style_border_width(b, 2, LV_PART_MAIN);
+    art_border(b, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
     lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 26);
+    art_align(b, LV_ALIGN_TOP_MID, 0, 26);
 
     lv_obj_t *f = lv_obj_create(tile);
-    lv_obj_set_size(f, 76, 64);
-    lv_obj_set_style_radius(f, 14, LV_PART_MAIN);
+    art_size(f, 76, 64);
+    art_radius(f, 14, LV_PART_MAIN);
     lv_obj_set_style_bg_color(f, face, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(f, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(f, 0, LV_PART_MAIN);
+    art_border(f, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(f, 0, LV_PART_MAIN);
     lv_obj_clear_flag(f, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(f, LV_ALIGN_TOP_MID, 0, 44);
+    art_align(f, LV_ALIGN_TOP_MID, 0, 44);
 
     for (int i = 0; i < 2; i++) {
         lv_obj_t *e = lv_obj_create(tile);
-        lv_obj_set_size(e, 12, 16);
-        lv_obj_set_style_radius(e, 6, LV_PART_MAIN);
+        art_size(e, 12, 16);
+        art_radius(e, 6, LV_PART_MAIN);
         lv_obj_set_style_bg_color(e, eye, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(e, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(e, 0, LV_PART_MAIN);
+        art_border(e, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(e, 0, LV_PART_MAIN);
         lv_obj_clear_flag(e, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(e, LV_ALIGN_TOP_MID, i == 0 ? -16 : 16, 58);
+        art_align(e, LV_ALIGN_TOP_MID, i == 0 ? -16 : 16, 58);
     }
 
     lv_obj_t *m = lv_obj_create(tile);
-    lv_obj_set_size(m, 28, 5);
-    lv_obj_set_style_radius(m, 2, LV_PART_MAIN);
+    art_size(m, 28, 5);
+    art_radius(m, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(m, eye, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(m, 0, LV_PART_MAIN);
+    art_border(m, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(m, 0, LV_PART_MAIN);
     lv_obj_clear_flag(m, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 84);
+    art_align(m, LV_ALIGN_TOP_MID, 0, 84);
 }
 
 // Handshake capture — signal rings with a captured packet dropping out (orange).
@@ -1297,24 +1330,24 @@ static void draw_handshake_icon(lv_obj_t *tile)
     const int d[3] = { 96, 66, 36 };
     for (int i = 0; i < 3; i++) {
         lv_obj_t *a = lv_obj_create(tile);
-        lv_obj_set_size(a, d[i], d[i]);
-        lv_obj_set_style_radius(a, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        art_size(a, d[i], d[i]);
+        art_radius(a, LV_RADIUS_CIRCLE, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(a, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_border_color(a, o, LV_PART_MAIN);
-        lv_obj_set_style_border_width(a, 3, LV_PART_MAIN);
+        art_border(a, 3, LV_PART_MAIN);
         lv_obj_set_style_pad_all(a, 0, LV_PART_MAIN);
         lv_obj_clear_flag(a, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(a, LV_ALIGN_TOP_MID, 0, 30 + (96 - d[i]) / 2);
+        art_align(a, LV_ALIGN_TOP_MID, 0, 30 + (96 - d[i]) / 2);
     }
     lv_obj_t *pkt = lv_obj_create(tile);
-    lv_obj_set_size(pkt, 22, 16);
-    lv_obj_set_style_radius(pkt, 3, LV_PART_MAIN);
+    art_size(pkt, 22, 16);
+    art_radius(pkt, 3, LV_PART_MAIN);
     lv_obj_set_style_bg_color(pkt, o, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(pkt, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(pkt, 0, LV_PART_MAIN);
+    art_border(pkt, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(pkt, 0, LV_PART_MAIN);
     lv_obj_clear_flag(pkt, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(pkt, LV_ALIGN_TOP_MID, 0, 124);
+    art_align(pkt, LV_ALIGN_TOP_MID, 0, 124);
 }
 
 // Cameras -- camera silhouette (body + lens + mount) with a small green WiFi
@@ -1329,62 +1362,62 @@ static void draw_camera_scan_icon(lv_obj_t *tile)
     lv_color_t glint = lv_color_make(0xAA, 0xFF, 0xDD);
 
     lv_obj_t *b = lv_obj_create(tile);
-    lv_obj_set_size(b, 88, 56);
-    lv_obj_set_style_radius(b, 6, LV_PART_MAIN);
+    art_size(b, 88, 56);
+    art_radius(b, 6, LV_PART_MAIN);
     lv_obj_set_style_bg_color(b, body, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(b, edge, LV_PART_MAIN);
-    lv_obj_set_style_border_width(b, 2, LV_PART_MAIN);
+    art_border(b, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
     lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(b, LV_ALIGN_TOP_MID, 0, 44);
+    art_align(b, LV_ALIGN_TOP_MID, 0, 44);
 
     lv_obj_t *lr = lv_obj_create(tile);
-    lv_obj_set_size(lr, 36, 36);
-    lv_obj_set_style_radius(lr, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(lr, 36, 36);
+    art_radius(lr, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(lr, ring, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(lr, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(lr, 0, LV_PART_MAIN);
+    art_border(lr, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(lr, 0, LV_PART_MAIN);
     lv_obj_clear_flag(lr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(lr, LV_ALIGN_TOP_MID, 0, 54);
+    art_align(lr, LV_ALIGN_TOP_MID, 0, 54);
 
     lv_obj_t *lf = lv_obj_create(tile);
-    lv_obj_set_size(lf, 26, 26);
-    lv_obj_set_style_radius(lf, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(lf, 26, 26);
+    art_radius(lf, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(lf, lens, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(lf, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(lf, 0, LV_PART_MAIN);
+    art_border(lf, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(lf, 0, LV_PART_MAIN);
     lv_obj_clear_flag(lf, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(lf, LV_ALIGN_TOP_MID, 0, 59);
+    art_align(lf, LV_ALIGN_TOP_MID, 0, 59);
 
     lv_obj_t *g = lv_obj_create(tile);
-    lv_obj_set_size(g, 7, 7);
-    lv_obj_set_style_radius(g, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(g, 7, 7);
+    art_radius(g, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(g, glint, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(g, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(g, 0, LV_PART_MAIN);
+    art_border(g, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(g, 0, LV_PART_MAIN);
     lv_obj_clear_flag(g, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(g, LV_ALIGN_TOP_MID, -6, 62);
+    art_align(g, LV_ALIGN_TOP_MID, -6, 62);
 
     lv_obj_t *m = lv_obj_create(tile);
-    lv_obj_set_size(m, 18, 10);
-    lv_obj_set_style_radius(m, 2, LV_PART_MAIN);
+    art_size(m, 18, 10);
+    art_radius(m, 2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(m, body, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_color(m, edge, LV_PART_MAIN);
-    lv_obj_set_style_border_width(m, 2, LV_PART_MAIN);
+    art_border(m, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(m, 0, LV_PART_MAIN);
     lv_obj_clear_flag(m, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 35);
+    art_align(m, LV_ALIGN_TOP_MID, 0, 35);
 
     lv_obj_t *w = lv_label_create(tile);
     lv_obj_set_style_text_color(w, lv_color_make(0x33, 0xDD, 0x88), LV_PART_MAIN);
-    lv_obj_set_style_text_font(w, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(w, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_label_set_text(w, LV_SYMBOL_WIFI);
-    lv_obj_align(w, LV_ALIGN_TOP_RIGHT, -16, 30);
+    art_align(w, LV_ALIGN_TOP_RIGHT, -16, 30);
 }
 
 // Deauth -- red WiFi glyph over a burst of red "packets", for the dedicated
@@ -1395,21 +1428,21 @@ static void draw_deauth_icon(lv_obj_t *tile)
 
     lv_obj_t *w = lv_label_create(tile);
     lv_obj_set_style_text_color(w, red, LV_PART_MAIN);
-    lv_obj_set_style_text_font(w, &lv_font_montserrat_48, LV_PART_MAIN);
+    lv_obj_set_style_text_font(w, &lv_font_montserrat_28, LV_PART_MAIN);
     lv_label_set_text(w, LV_SYMBOL_WIFI);
-    lv_obj_align(w, LV_ALIGN_TOP_MID, 0, 40);
+    art_align(w, LV_ALIGN_TOP_MID, 0, 40);
 
     const int xs[5] = { -40, -20, 0, 20, 40 };
     for (int i = 0; i < 5; i++) {
         lv_obj_t *p = lv_obj_create(tile);
-        lv_obj_set_size(p, 14, 10);
-        lv_obj_set_style_radius(p, 2, LV_PART_MAIN);
+        art_size(p, 14, 10);
+        art_radius(p, 2, LV_PART_MAIN);
         lv_obj_set_style_bg_color(p, red, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(p, (i == 2) ? LV_OPA_COVER : LV_OPA_50, LV_PART_MAIN);
-        lv_obj_set_style_border_width(p, 0, LV_PART_MAIN);
+        art_border(p, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(p, 0, LV_PART_MAIN);
         lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(p, LV_ALIGN_TOP_MID, xs[i], 120);
+        art_align(p, LV_ALIGN_TOP_MID, xs[i], 120);
     }
 }
 
@@ -1422,15 +1455,15 @@ static void draw_waterfall_icon(lv_obj_t *tile)
     };
     for (int i = 0; i < 7; i++) {
         lv_obj_t *r = lv_obj_create(tile);
-        lv_obj_set_size(r, 96, 12);
-        lv_obj_set_style_radius(r, 2, LV_PART_MAIN);
+        art_size(r, 96, 12);
+        art_radius(r, 2, LV_PART_MAIN);
         uint32_t c = cols[i];
         lv_obj_set_style_bg_color(r, lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), LV_PART_MAIN);
         lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(r, 0, LV_PART_MAIN);
+        art_border(r, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(r, 0, LV_PART_MAIN);
         lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(r, LV_ALIGN_TOP_MID, 0, 34 + i * 15);
+        art_align(r, LV_ALIGN_TOP_MID, 0, 34 + i * 15);
     }
 }
 
@@ -1443,25 +1476,25 @@ static void draw_espnow_icon(lv_obj_t *tile)
     // Left + right nodes.
     for (int i = 0; i < 2; i++) {
         lv_obj_t *node = lv_obj_create(tile);
-        lv_obj_set_size(node, 34, 34);
-        lv_obj_set_style_radius(node, 8, LV_PART_MAIN);
+        art_size(node, 34, 34);
+        art_radius(node, 8, LV_PART_MAIN);
         lv_obj_set_style_bg_color(node, teal, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(node, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_style_border_width(node, 0, LV_PART_MAIN);
+        art_border(node, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_all(node, 0, LV_PART_MAIN);
         lv_obj_clear_flag(node, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(node, LV_ALIGN_TOP_MID, i == 0 ? -46 : 46, cy);
+        art_align(node, LV_ALIGN_TOP_MID, i == 0 ? -46 : 46, cy);
     }
     // Link bar between them.
     lv_obj_t *link = lv_obj_create(tile);
-    lv_obj_set_size(link, 58, 8);
-    lv_obj_set_style_radius(link, 4, LV_PART_MAIN);
+    art_size(link, 58, 8);
+    art_radius(link, 4, LV_PART_MAIN);
     lv_obj_set_style_bg_color(link, teal, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(link, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(link, 0, LV_PART_MAIN);
+    art_border(link, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(link, 0, LV_PART_MAIN);
     lv_obj_clear_flag(link, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(link, LV_ALIGN_TOP_MID, 0, cy + 13);
+    art_align(link, LV_ALIGN_TOP_MID, 0, cy + 13);
 }
 
 // Auto / find-my-car — folded map (green + blue/yellow roads) with a red pin,
@@ -1471,62 +1504,62 @@ static void draw_espnow_icon(lv_obj_t *tile)
 static void draw_car_icon(lv_obj_t *tile)
 {
     lv_obj_t *map = lv_obj_create(tile);
-    lv_obj_set_size(map, 108, 66);
-    lv_obj_set_style_radius(map, 10, LV_PART_MAIN);
+    art_size(map, 108, 66);
+    art_radius(map, 10, LV_PART_MAIN);
     lv_obj_set_style_bg_color(map, lv_color_make(0x35, 0xA8, 0x53), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(map, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(map, 0, LV_PART_MAIN);
+    art_border(map, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(map, 0, LV_PART_MAIN);
     lv_obj_set_style_clip_corner(map, true, LV_PART_MAIN);
     lv_obj_clear_flag(map, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(map, LV_ALIGN_CENTER, 0, 22);
+    art_align(map, LV_ALIGN_CENTER, 0, 22);
 
     lv_obj_t *blue = lv_obj_create(map);          // blue diagonal road (clipped to map)
-    lv_obj_set_size(blue, 160, 22);
-    lv_obj_set_style_radius(blue, 0, LV_PART_MAIN);
+    art_size(blue, 160, 22);
+    art_radius(blue, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(blue, lv_color_make(0x1E, 0x88, 0xE5), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(blue, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(blue, 0, LV_PART_MAIN);
+    art_border(blue, 0, LV_PART_MAIN);
     lv_obj_set_style_transform_rotation(blue, -300, LV_PART_MAIN);
     lv_obj_clear_flag(blue, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(blue, LV_ALIGN_CENTER, -6, 12);
+    art_align(blue, LV_ALIGN_CENTER, -6, 12);
 
     lv_obj_t *ylw = lv_obj_create(map);           // yellow diagonal road
-    lv_obj_set_size(ylw, 160, 9);
-    lv_obj_set_style_radius(ylw, 0, LV_PART_MAIN);
+    art_size(ylw, 160, 9);
+    art_radius(ylw, 0, LV_PART_MAIN);
     lv_obj_set_style_bg_color(ylw, lv_color_make(0xF4, 0xC2, 0x0D), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ylw, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(ylw, 0, LV_PART_MAIN);
+    art_border(ylw, 0, LV_PART_MAIN);
     lv_obj_set_style_transform_rotation(ylw, 300, LV_PART_MAIN);
     lv_obj_clear_flag(ylw, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(ylw, LV_ALIGN_CENTER, 6, -6);
+    art_align(ylw, LV_ALIGN_CENTER, 6, -6);
 
     lv_obj_t *tail = lv_obj_create(tile);         // pin point (rotated square, behind head)
-    lv_obj_set_size(tail, 16, 16);
-    lv_obj_set_style_radius(tail, 3, LV_PART_MAIN);
+    art_size(tail, 16, 16);
+    art_radius(tail, 3, LV_PART_MAIN);
     lv_obj_set_style_bg_color(tail, lv_color_make(0xEA, 0x43, 0x35), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(tail, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(tail, 0, LV_PART_MAIN);
+    art_border(tail, 0, LV_PART_MAIN);
     lv_obj_set_style_transform_rotation(tail, 450, LV_PART_MAIN);
     lv_obj_clear_flag(tail, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(tail, LV_ALIGN_TOP_MID, 0, 44);
+    art_align(tail, LV_ALIGN_TOP_MID, 0, 44);
 
     lv_obj_t *pin = lv_obj_create(tile);          // pin head (circle)
-    lv_obj_set_size(pin, 34, 34);
-    lv_obj_set_style_radius(pin, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(pin, 34, 34);
+    art_radius(pin, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(pin, lv_color_make(0xEA, 0x43, 0x35), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(pin, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(pin, 0, LV_PART_MAIN);
+    art_border(pin, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(pin, 0, LV_PART_MAIN);
     lv_obj_clear_flag(pin, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(pin, LV_ALIGN_TOP_MID, 0, 20);
+    art_align(pin, LV_ALIGN_TOP_MID, 0, 20);
 
     lv_obj_t *hole = lv_obj_create(pin);          // white hole
-    lv_obj_set_size(hole, 14, 14);
-    lv_obj_set_style_radius(hole, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    art_size(hole, 14, 14);
+    art_radius(hole, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(hole, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(hole, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(hole, 0, LV_PART_MAIN);
+    art_border(hole, 0, LV_PART_MAIN);
     lv_obj_clear_flag(hole, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_center(hole);
 }
@@ -1540,13 +1573,13 @@ static void add_time_tile(lv_obj_t* grid){
     auto* label=lv_label_create(time_tile);lv_label_set_text(label,"Time");
     lv_obj_set_style_text_font(label,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(label,lv_color_hex(0x00cc00),0);
     lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-12);
-    auto* face=lv_obj_create(time_tile);lv_obj_set_size(face,88,88);lv_obj_align(face,LV_ALIGN_TOP_MID,0,24);
+    auto* face=lv_obj_create(art_canvas(time_tile));art_size(face,88,88);art_align(face,LV_ALIGN_TOP_MID,0,24);
     lv_obj_set_style_radius(face,LV_RADIUS_CIRCLE,0);lv_obj_set_style_bg_color(face,lv_color_hex(0x101b25),0);
-    lv_obj_set_style_border_color(face,lv_color_hex(0x65caff),0);lv_obj_set_style_border_width(face,3,0);
+    lv_obj_set_style_border_color(face,lv_color_hex(0x65caff),0);art_border(face,3,0);
     lv_obj_set_style_pad_all(face,0,0);lv_obj_clear_flag(face,LV_OBJ_FLAG_SCROLLABLE);
-    static const lv_point_precise_t hands[]={{41,16},{41,41},{62,53}};
+    static const lv_point_precise_t hands[]={{art_px(41),art_px(16)},{art_px(41),art_px(41)},{art_px(62),art_px(53)}};
     auto* hand=lv_line_create(face);lv_line_set_points(hand,hands,3);lv_obj_set_style_line_color(hand,lv_color_white(),0);
-    lv_obj_set_style_line_width(hand,4,0);lv_obj_set_style_line_rounded(hand,true,0);
+    lv_obj_set_style_line_width(hand,art_thickness(4),0);lv_obj_set_style_line_rounded(hand,true,0);
     tile_icons_passthrough(time_tile);
     lv_obj_add_event_cb(time_tile,[](lv_event_t*){time_screen_show_from_tools();},LV_EVENT_CLICKED,nullptr);
     lv_obj_move_to_index(time_tile,0);
@@ -1571,8 +1604,8 @@ unsigned favorite_page=0;
 struct Favorite {lv_obj_t* tile;const char* name;};
 std::vector<Favorite> visible_favorites;
 
-// Keep the original image assets where available; simplify primitive artwork
-// to readable glyphs for compact tiles and the four-column favorites grid.
+// Small shortcuts and tools without existing artwork use these fallback icons.
+// Built-in Tools tiles retain their original colored drawings and images.
 const char* compact_symbol(const char* name){
     if(!strcmp(name,"Time")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
     if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
@@ -1613,13 +1646,13 @@ void compact_art(lv_obj_t* tile,const char* name,bool small){
 }
 void compact_existing(lv_obj_t* tile){
     auto* label=lv_obj_get_child(tile,0);if(!label)return;
-    while(lv_obj_get_child_count(tile)>1)lv_obj_delete(lv_obj_get_child(tile,1));
     lv_obj_set_size(tile,180,128);
     lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
     lv_obj_set_width(label,172);lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-11);
-    compact_art(tile,lv_label_get_text(label),false);tile_icons_passthrough(tile);
+    if(lv_obj_get_child_count(tile)==1)compact_art(tile,lv_label_get_text(label),false);
+    tile_icons_passthrough(tile);
 }
 const char* shortcut_ref(unsigned id){
     if(id<LAYOUT_TOOL_COUNT)return layout_tool_name(id);
@@ -1810,7 +1843,6 @@ void tools_screen_apply_layout(){
             if(t.ref==c.addon_pool+c.addon_offsets[a]&&c.addon_hidden[a])hidden=true;
         if(hidden||!tool_policy_enabled(t.ref.c_str()))continue;
         t.tile=make_tile(s_tools_grid,t.name.c_str());
-        auto* flag=lv_label_create(t.tile);lv_label_set_text(flag,t.runnable?"Add-on tool":"Runtime pending");lv_obj_center(flag);
         compact_existing(t.tile);
         if(!t.runnable){auto* pending=lv_label_create(t.tile);lv_label_set_text(pending,"Runtime pending");lv_obj_align(pending,LV_ALIGN_TOP_MID,0,66);tile_icons_passthrough(t.tile);}
         lv_obj_add_event_cb(t.tile,[](lv_event_t* e){
@@ -1920,7 +1952,7 @@ void tools_screen_create()
     lv_label_set_text(wardriver_icon, LV_SYMBOL_EYE_OPEN);
     lv_obj_set_style_text_font(wardriver_icon, &lv_font_montserrat_48, 0);
     lv_obj_set_style_text_color(wardriver_icon, lv_color_hex(0x65caff), 0);
-    lv_obj_align(wardriver_icon, LV_ALIGN_TOP_MID, 0, 36);
+    lv_obj_align(wardriver_icon, LV_ALIGN_TOP_MID, 0, 20);
     lv_obj_add_event_cb(t_wardriver, [](lv_event_t*){wardriver_screen_show();}, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *t_scanner = make_tile(grid, "Scanner");
     lv_obj_t *t_wifi    = make_tile(grid, "WiFi");
@@ -1967,43 +1999,43 @@ void tools_screen_create()
     // the deauther; PMF (mandatory on WPA3) doesn't protect against this.
     lv_obj_t *t_sae     = make_tile(grid, "WPA3 SAE");
 
-    draw_scanner_icon(t_scanner);
-    draw_wifi_icon(t_wifi);
-    draw_analyzer_icon(t_analyze);
-    draw_mouse_icon(t_mouse);
-    draw_microsd_icon(t_usbsd);
-    draw_pager_icon(t_pager);
-    draw_tpms_icon(t_tpms);
-    draw_aprs_icon(t_aprs);
-    draw_tesla_cp_icon(t_tesla);
-    draw_airtag_icon(t_airtag);
-    place_icon(t_drone,    &ic_drone);
-    place_icon(t_gatt,     &ic_gatt);
-    place_icon(t_phantom,  &ic_phantom);
-    place_icon(t_rid,      &ic_rid);
-    place_icon(t_sentinel, &ic_sentinel);
-    place_icon(t_udda,     &ic_lora);      // swirl LoRa sulla tile UDDA
-    place_icon(t_skimmer,  &ic_skimmer);
-    place_icon(t_arp,      &ic_arp);
-    place_icon(t_bleaudit, &ic_bleaudit);
-    place_icon(t_mifare,   &ic_mifare);
-    place_icon(t_printer,  &ic_printer);
-    draw_eviltwin_icon(t_eviltwin);
-    draw_flock_icon(t_flock);
-    draw_radar_icon(t_radar);
-    draw_meta_icon(t_meta);
-    place_icon(t_task, &ic_task);
-    draw_pet_icon(t_pet);
-    draw_handshake_icon(t_handshake);
-    draw_camera_scan_icon(t_cameras);
-    draw_deauth_icon(t_deauth);
-    draw_waterfall_icon(t_waterfall);
-    draw_espnow_icon(t_espnow);
-    draw_car_icon(t_car);
-    draw_credit_icon(t_credito);
-    draw_adsb_icon(t_adsb);
-    draw_mic_icon(t_mic);
-    draw_panel_icon(t_panel);
+    draw_scanner_icon(art_canvas(t_scanner));
+    draw_wifi_icon(art_canvas(t_wifi));
+    draw_analyzer_icon(art_canvas(t_analyze));
+    draw_mouse_icon(art_canvas(t_mouse));
+    draw_microsd_icon(art_canvas(t_usbsd));
+    draw_pager_icon(art_canvas(t_pager));
+    draw_tpms_icon(art_canvas(t_tpms));
+    draw_aprs_icon(art_canvas(t_aprs));
+    draw_tesla_cp_icon(art_canvas(t_tesla));
+    draw_airtag_icon(art_canvas(t_airtag));
+    place_icon(art_canvas(t_drone),    &ic_drone);
+    place_icon(art_canvas(t_gatt),     &ic_gatt);
+    place_icon(art_canvas(t_phantom),  &ic_phantom);
+    place_icon(art_canvas(t_rid),      &ic_rid);
+    place_icon(art_canvas(t_sentinel), &ic_sentinel);
+    place_icon(art_canvas(t_udda),     &ic_lora);      // swirl LoRa sulla tile UDDA
+    place_icon(art_canvas(t_skimmer),  &ic_skimmer);
+    place_icon(art_canvas(t_arp),      &ic_arp);
+    place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
+    place_icon(art_canvas(t_mifare),   &ic_mifare);
+    place_icon(art_canvas(t_printer),  &ic_printer);
+    draw_eviltwin_icon(art_canvas(t_eviltwin));
+    draw_flock_icon(art_canvas(t_flock));
+    draw_radar_icon(art_canvas(t_radar));
+    draw_meta_icon(art_canvas(t_meta));
+    place_icon(art_canvas(t_task), &ic_task);
+    draw_pet_icon(art_canvas(t_pet));
+    draw_handshake_icon(art_canvas(t_handshake));
+    draw_camera_scan_icon(art_canvas(t_cameras));
+    draw_deauth_icon(art_canvas(t_deauth));
+    draw_waterfall_icon(art_canvas(t_waterfall));
+    draw_espnow_icon(art_canvas(t_espnow));
+    draw_car_icon(art_canvas(t_car));
+    draw_credit_icon(art_canvas(t_credito));
+    draw_adsb_icon(art_canvas(t_adsb));
+    draw_mic_icon(art_canvas(t_mic));
+    draw_panel_icon(art_canvas(t_panel));
 
     // Credito tile opens the Frantic Fest cashless-balance reader (NFC page 50).
     lv_obj_add_event_cb(t_credito, [](lv_event_t *) { nfc_credit_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -2044,11 +2076,12 @@ void tools_screen_create()
     // Calmati tile: remote control of the T-Dongle-C5 "Calmati" AP over HTTP.
     lv_obj_add_event_cb(t_calmati, [](lv_event_t *) { calmati_remote_screen_show(); }, LV_EVENT_CLICKED, NULL);
     {
-        lv_obj_t *ic = lv_image_create(t_calmati);
+        lv_obj_t *ic = lv_image_create(art_canvas(t_calmati));
         lv_image_set_src(ic, &calmati_icon);
+        lv_image_set_scale(ic,ART_IMAGE_SCALE);
         lv_obj_set_style_image_recolor(ic, lv_color_white(), LV_PART_MAIN);
         lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 20);
+        lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, art_px(20)-(int(calmati_icon.header.h)-art_px(calmati_icon.header.h))/2);
         lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
     }
 
@@ -2139,7 +2172,7 @@ void tools_screen_create()
     auto* layout_icon=lv_label_create(layout_tile);
     lv_label_set_text(layout_icon,LV_SYMBOL_SETTINGS);
     lv_obj_set_style_text_font(layout_icon,&lv_font_montserrat_48,0);
-    lv_obj_set_style_text_color(layout_icon,lv_color_hex(0x00cc88),0);lv_obj_center(layout_icon);
+    lv_obj_set_style_text_color(layout_icon,lv_color_hex(0x00cc88),0);lv_obj_align(layout_icon,LV_ALIGN_TOP_MID,0,20);
     lv_obj_add_event_cb(layout_tile,[](lv_event_t*){layout_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
 
     // lv_obj_create() makes objects LV_OBJ_FLAG_CLICKABLE by default, so the
@@ -2167,7 +2200,7 @@ void tools_screen_create()
     auto* addon_icon=lv_label_create(addons);
     lv_label_set_text(addon_icon,LV_SYMBOL_DIRECTORY);
     lv_obj_set_style_text_font(addon_icon,&lv_font_montserrat_48,0);
-    lv_obj_set_style_text_color(addon_icon,lv_color_hex(0x00cc88),0);lv_obj_center(addon_icon);
+    lv_obj_set_style_text_color(addon_icon,lv_color_hex(0x00cc88),0);lv_obj_align(addon_icon,LV_ALIGN_TOP_MID,0,20);
     lv_obj_add_event_cb(addons,[](lv_event_t*){addon_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
     tile_icons_passthrough(addons);
 #endif

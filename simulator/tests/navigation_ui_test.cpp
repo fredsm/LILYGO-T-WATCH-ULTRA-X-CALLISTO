@@ -98,6 +98,18 @@ int main(){
  swipe(205,330,0,-240);
  auto* grid=lv_obj_get_child(lv_screen_active(),1);
  if(!check(lv_obj_get_height(lv_obj_get_child(grid,0))==128,"compact tools tiles"))return 52;
+ // Compaction must keep the original colored artwork, not generic symbols.
+ auto* analyze_title=label(lv_screen_active(),"Analyze");
+ auto* analyzer_art=analyze_title?lv_obj_get_child(lv_obj_get_parent(analyze_title),1):nullptr;
+ if(!check(analyzer_art&&lv_obj_get_child_count(analyzer_art)==8,"original analyzer artwork retained"))return 53;
+ auto* analyzer_bar=lv_obj_get_child(analyzer_art,4);
+ if(!check(lv_color_to_u32(lv_obj_get_style_bg_color(analyzer_bar,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0xFFCC00)),"analyzer retains multicolor bars"))return 54;
+ lv_area_t art_bounds,label_bounds;lv_obj_get_coords(analyzer_bar,&art_bounds);lv_obj_get_coords(analyze_title,&label_bounds);
+ if(!check(art_bounds.y2<label_bounds.y1,"analyzer fits above tile caption"))return 55;
+ auto* drone_title=label(lv_screen_active(),"Drone ID");
+ auto* drone_art=drone_title?lv_obj_get_child(lv_obj_get_parent(drone_title),1):nullptr;
+ if(!check(drone_art&&lv_obj_get_child_count(drone_art)==1&&lv_obj_check_type(lv_obj_get_child(drone_art,0),&lv_image_class),"original Drone ID image retained"))return 56;
+
  swipe(205,400,0,-240);
  if(!check(tools_screen_is_active() && lv_obj_get_scroll_top(grid)>0,"tools inward swipe scrolls tiles"))return 12;
  sim::show_home();pump();
