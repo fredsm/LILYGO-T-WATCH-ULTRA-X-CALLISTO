@@ -79,7 +79,8 @@ the presented SHA-256 fingerprint with the independently obtained value,
 then explicitly trust the fingerprint. NVS stores the verified public key and
 source URL. Trust replacement/rotation is not implemented; an enrolled key
 cannot be silently replaced by changing the SD file or catalog URL.
-The SD is not used for installed packages or discovery cache.
+The SD is not used for installed packages or discovery cache; it is only
+import media for explicitly selected signed packages and publisher enrollment.
 
 Package a clean staged runtime payload directory (not a source/build tree):
 
@@ -96,6 +97,50 @@ TLS verification is mandatory; redirects are limited to the same HTTPS
 authority or GitHub's recognized asset hosts. Simulator downloads require
 explicit fixtures and never use live network. Refresh alone never installs
 or runs a package.
+
+## Direct package deployment (no catalog required)
+
+All three acquisition paths use the same signed-package validation and
+transactional installer. Direct sources authenticate the entire package
+with the enrolled P-256 public key, even without a signed repository catalog.
+The installed journal supports sequence zero with an empty repository ID
+and catalog digest, and later repository discovery works without reinstalling.
+
+- **Repository:** configure a catalog URL, refresh, then select a package.
+- **Direct HTTPS:** select **Install from HTTPS URL** and enter the URL of
+  a signed `.twp` download. The same TLS/redirect, size and timeout limits
+  apply. It does not change the configured catalog source URL.
+- **SD:** copy signed `.twp` files into the SD card's `/Addons` directory,
+  then choose **Import from SD card**. Select a file or explicitly confirm
+  **Import all shown**. The scan is nonrecursive, limited to 128 directory
+  entries and 32 package filenames (lowercase ASCII letters, numbers, dots,
+  hyphens, underscores; length up to 128 bytes). The importer is read-only
+  on SD. It installs each selected file independently into FFat; a batch
+  can partly succeed, and the UI reports changed, unchanged and failed
+  files. A failed package does not remove earlier successful imports.
+  Shutdown requests cancel reads/downloads or the remaining batch between
+  transactions; an already-started durable transaction completes first.
+
+Same version and exact hash is a no-op across all deployment methods.
+Same version with a different hash (including a freshly re-signed archive)
+is rejected if it conflicts with the active/retained or cached signed
+repository version. Older versions cannot replace active newer versions;
+explicit rollback is separate. New tools remain disabled pending approval
+and existing grants follow the same update rules.
+
+To build a manually written Lua + JSON add-on, copy the
+[hello-lua deployment fixture](../addons/examples/hello-lua) and edit the
+manifest, scripts and UI. The packaging command is:
+
+```sh
+python tools/addons/package_release.py pack addons/examples/hello-lua --key /path/to/publisher-private.pem --out release
+```
+
+The signer must match the one enrolled publisher on the watch. For personal
+development, enroll your own public key on an unenrolled watch; arbitrary
+unsigned packages and packages signed by other keys are not accepted.
+The sample is installable in Phase 3; its illustrative JSON UI and Lua
+source are not executable until Phases 4 and 5 define the runtime contracts.
 
 ## Storage and power integration
 

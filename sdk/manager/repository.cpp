@@ -10,6 +10,17 @@ Result Repository::refresh(std::string_view url,const std::atomic<bool>& cancel)
     if(data.size()>max_catalog)return Result::Limit;
     return manager_.refresh(data);
 }
+Result Repository::install_direct(std::string_view url,bool quiescent,const std::atomic<bool>& cancel){
+    if(!manager_.ready())return Result::Unavailable;
+    if(!quiescent)return Result::Busy;
+    if(!https_url(url))return Result::Invalid;
+    if(cancel.load())return Result::Cancelled;
+    Bytes data;auto rc=fetch_.get(url,max_archive,data,cancel);
+    if(rc!=Result::Ok)return rc;
+    if(cancel.load())return Result::Cancelled;
+    if(data.size()>max_archive)return Result::Limit;
+    return manager_.install_direct(data,true);
+}
 Result Repository::install(const std::string& id,bool quiescent,const std::atomic<bool>& cancel){
     if(!manager_.ready())return Result::Unavailable;
     if(!quiescent)return Result::Busy;

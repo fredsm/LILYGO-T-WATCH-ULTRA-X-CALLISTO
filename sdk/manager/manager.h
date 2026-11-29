@@ -35,6 +35,8 @@ public:
     Result recover(); // no network; fails closed if neither journal slot validates
     Result refresh(const Bytes& signed_catalog);
     Result install(const std::string& id,const Bytes& archive,bool runtime_quiescent);
+    // Independent signed package, without requiring a repository catalog.
+    Result install_direct(const Bytes& archive,bool runtime_quiescent);
     Result remove(const std::string& id,bool runtime_quiescent);
     Result rollback(const std::string& id,bool runtime_quiescent);
     Result set_tool(const std::string& package,const std::string& tool,bool enabled,tw_permissions granted,bool runtime_quiescent);
@@ -51,6 +53,7 @@ private:
     Store& store_;const Crypto& crypto_;Compatibility compat_;
     State state_;Catalog discovery_;
     State slots_[2];bool valid_[2]={false,false};int active_slot_=-1;bool ready_=false;
+    Result install_verified(const Bytes&,Package&&,const Digest&);
     Result commit(State&&);
     Result read_state(int,State&);
     Result load_artifact(const std::string&,const Artifact&,Bytes&,Package&);

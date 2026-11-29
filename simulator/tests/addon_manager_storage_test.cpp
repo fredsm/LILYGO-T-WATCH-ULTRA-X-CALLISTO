@@ -42,6 +42,15 @@ int main(){
     job({Action::InspectKey});assert(!manager_view().trusted&&!manager_view().candidate.empty());
     Request trust{Action::TrustKey};trust.value=manager_view().candidate;job(trust);
     assert(manager_view().trusted&&manager_view().ready);
+    // Direct HTTPS installs even before any signed repository exists.
+    auto url=manager_view().url;
+    Request direct{Action::InstallDirect};direct.value="https://example.test/demo.twp";
+    manager_fixture(direct.value,data);job(direct);
+    assert(manager_view().installed.sequence==0&&manager_view().installed.packages.size()==1);
+    job({Action::Load});assert(manager_view().installed.packages.size()==1);
+    const auto gen=manager_view().installed.generation;
+    job(direct);assert(manager_view().detail=="Already installed; no changes"&&manager_view().installed.generation==gen);
+    assert(manager_view().url==url);
     manager_fixture(manager_view().url,index);job({Action::Refresh});
     manager_fixture("https://example.test/demo.twp",data);job({Action::Install,id});
     assert(manager_view().installed.packages.size()==1&&!manager_view().installed.packages[0].choices[0].enabled);
@@ -52,6 +61,27 @@ int main(){
     assert(manager_view().result==Result::Io&&manager_view().installed.packages.size()==1);
     job({Action::Load});assert(manager_view().installed.packages[0].choices[0].enabled);
     job({Action::Remove,id});assert(manager_view().installed.packages.empty());
+    // SD files are only import media; never deleted or executed from SD.
+    auto file=[&](const char* p,const Bytes& b){
+        auto f=SD.open(p,FILE_WRITE);assert(f&&f.write(b.data(),b.size())==b.size());f.close();
+    };
+    SD.mkdir("/Addons");
+    file("/Addons/demo.twp",data);file("/Addons/ignore.zip",data);
+    file("/Addons/sub/hidden.twp",data);
+    auto damaged=data;damaged[20]^=1;file("/Addons/bad.twp",damaged);
+    job({Action::ListSd});assert(manager_view().sd_packages==std::vector<std::string>({"bad.twp","demo.twp"}));
+    Request invalid{Action::ImportSd};invalid.value="../Settings/addons-publisher.pem";
+    assert(manager_start(invalid)&&manager_poll()&&manager_view().result==Result::Invalid);
+    Request sd{Action::ImportSd};sd.value="demo.twp";job(sd);
+    assert(manager_view().installed.packages.size()==1&&!manager_view().installed.packages[0].choices[0].enabled);
+    assert(SD.exists("/Addons/demo.twp"));
+    Request batch{Action::ImportSdBatch};batch.files=manager_view().sd_packages;
+    assert(manager_start(batch)&&manager_poll()&&manager_view().result==Result::Untrusted);
+    assert(manager_view().detail.find("1 unchanged, 1 failed")!=std::string::npos);
+    assert(manager_view().installed.packages.size()==1);
+    job({Action::Remove,id});
+    assert(manager_start(sd));manager_cancel();assert(manager_poll()&&manager_view().result==Result::Cancelled);
+    assert(manager_view().installed.packages.empty());
     // Reinstall is explicit and starts disabled. Layout references survive absence.
     LayoutConfig cfg=layout_defaults();
     char txt[]="tools.order=Time,addon:net.test.demo/main,Mouse\nhome.power=addon:net.test.demo/main\ntools.hide=addon:net.test.demo/other";

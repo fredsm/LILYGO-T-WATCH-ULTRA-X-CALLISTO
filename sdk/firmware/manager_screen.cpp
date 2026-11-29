@@ -9,7 +9,8 @@
 using namespace twatch::addons;
 namespace {
 lv_obj_t *screen=nullptr,*body=nullptr,*editor=nullptr,*field=nullptr,*keyboard=nullptr;
-bool from_settings=false,dirty=false;
+bool from_settings=false,dirty=false,sd_page=false;
+Action editor_action=Action::SetUrl;
 std::string selection,permission_review;
 Request confirm;
 bool confirm_pending=false;
@@ -26,8 +27,8 @@ void label(const std::string& text){
     lv_label_set_text(l,text.c_str());lv_obj_set_style_text_color(l,lv_color_white(),0);
 }
 lv_obj_t* button(const char* text,lv_event_cb_t cb,uintptr_t id=0){
-    auto* b=lv_button_create(body);lv_obj_set_width(b,lv_pct(100));lv_obj_set_height(b,44);
-    auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);
+    auto* b=lv_button_create(body);lv_obj_set_width(b,lv_pct(100));lv_obj_set_height(b,LV_SIZE_CONTENT);lv_obj_set_style_min_height(b,44,0);
+    auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_set_width(l,lv_pct(100));lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_obj_center(l);
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(id));return b;
 }
 void submit(Request r){
@@ -39,14 +40,16 @@ void action(const char* text,Request r){
     auto* b=button(text,[](lv_event_t* e){
         auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i>=actions.size()||manager_busy())return;
         auto r=actions[i];
-        if(r.action==Action::Remove||r.action==Action::Rollback||(r.action==Action::SetTool&&r.grants)){
+        if(r.action==Action::Remove||r.action==Action::Rollback||r.action==Action::ImportSdBatch||(r.action==Action::SetTool&&r.grants)){
             confirm=std::move(r);confirm_pending=true;dirty=true;
         }else submit(std::move(r));
     },id);
     if(manager_busy())lv_obj_add_state(b,LV_STATE_DISABLED);
 }
-void open_editor(){
-    lv_textarea_set_text(field,manager_view().url.c_str());
+void open_editor(Action a){
+    editor_action=a;
+    lv_textarea_set_placeholder_text(field,a==Action::InstallDirect?"HTTPS .twp package URL":"HTTPS catalog URL");
+    lv_textarea_set_text(field,a==Action::InstallDirect?"https://":manager_view().url.c_str());
     lv_obj_clear_flag(editor,LV_OBJ_FLAG_HIDDEN);watch_keyboard_show(keyboard,field);
 }
 const Installed* installed(const std::string& id){
@@ -61,10 +64,13 @@ void rebuild(){
     const auto& v=manager_view();
     label(manager_busy()?"Working...":message(v.result));
     if(manager_busy())return;
+    if(!v.detail.empty())label(v.detail);
     if(confirm_pending){
         label(confirm.action==Action::Remove?"Remove package? Private data is retained.":
               confirm.action==Action::Rollback?"Restore previous verified version?":
+              confirm.action==Action::ImportSdBatch?"Import all listed signed packages? Each is installed separately.":
               "Grant permissions: "+permission_names(confirm.grants)+"?");
+        if(confirm.action==Action::ImportSdBatch)for(auto& f:confirm.files)label(f);
         button("Confirm",[](lv_event_t*){submit(confirm);});
         button("Cancel",[](lv_event_t*){confirm_pending=false;dirty=true;});
         return;
@@ -76,6 +82,18 @@ void rebuild(){
             label("Compare SHA-256 fingerprint with the publisher:\n"+v.candidate);
             Request r{Action::TrustKey};r.value=v.candidate;action("Trust this fingerprint",std::move(r));
         }
+    }else if(sd_page){
+        label("SD card /Addons — choose a signed .twp package.");
+        action("Scan SD card",{Action::ListSd});
+        for(auto& name:v.sd_packages){
+            Request r{Action::ImportSd};r.value=name;action(name.c_str(),std::move(r));
+        }
+        if(v.sd_packages.size()>1){
+            Request r{Action::ImportSdBatch};r.files=v.sd_packages;action("Import all shown",std::move(r));
+        }
+        if(v.sd_packages.empty())label("No package files listed. Copy .twp files to /Addons and scan.");
+        button("Package list",[](lv_event_t*){sd_page=false;dirty=true;});
+        return;
     }else if(!selection.empty()){
         auto* p=installed(selection);auto* r=remote(selection);
         label(selection);
@@ -103,7 +121,11 @@ void rebuild(){
         return;
     }else{
         label("Trusted publisher SHA-256:\n"+v.fingerprint);
-        if(v.ready)action("Refresh repository",{Action::Refresh});
+        if(v.ready){
+            action("Refresh repository",{Action::Refresh});
+            button("Install from HTTPS URL",[](lv_event_t*){open_editor(Action::InstallDirect);});
+            button("Import from SD card",[](lv_event_t*){sd_page=true;submit({Action::ListSd});dirty=true;});
+        }
         for(auto& p:v.installed.packages)packages.push_back(p.id);
         for(auto& r:v.remote.packages)if(std::find(packages.begin(),packages.end(),r.id)==packages.end())packages.push_back(r.id);
         std::sort(packages.begin(),packages.end());
@@ -117,7 +139,7 @@ void rebuild(){
         if(packages.empty())label("No packages in the installed or cached catalog.");
     }
     label("Catalog source:\n"+v.url);
-    button("Change source URL",[](lv_event_t*){open_editor();});
+    button("Change source URL",[](lv_event_t*){open_editor(Action::SetUrl);});
     action("Reload local state",{Action::Load});
 }
 void create(){
@@ -138,7 +160,7 @@ void create(){
     keyboard=watch_keyboard_create(editor);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){
         if(!https_url(lv_textarea_get_text(field)))return;
-        Request r{Action::SetUrl};r.value=lv_textarea_get_text(field);
+        Request r{editor_action};r.value=lv_textarea_get_text(field);
         watch_keyboard_hide(keyboard);lv_obj_add_flag(editor,LV_OBJ_FLAG_HIDDEN);submit(std::move(r));
     },LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);lv_obj_add_flag(editor,LV_OBJ_FLAG_HIDDEN);},LV_EVENT_CANCEL,nullptr);
@@ -148,13 +170,14 @@ void create(){
 }
 void addon_manager_screen_show(bool settings){
     if(!screen)create();
-    from_settings=settings;selection.clear();confirm_pending=false;
+    from_settings=settings;selection.clear();sd_page=false;confirm_pending=false;
     lv_scr_load(screen);if(!manager_busy())manager_start({Action::Load});dirty=true;rebuild();
 }
 bool addon_manager_screen_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(!lv_obj_has_flag(editor,LV_OBJ_FLAG_HIDDEN)){watch_keyboard_hide(keyboard);lv_obj_add_flag(editor,LV_OBJ_FLAG_HIDDEN);return true;}
     if(confirm_pending){confirm_pending=false;dirty=true;return true;}
+    if(sd_page){sd_page=false;dirty=true;return true;}
     if(!selection.empty()){selection.clear();dirty=true;return true;}
     if(from_settings)settings_screen_show();else tools_screen_show();return true;
 }

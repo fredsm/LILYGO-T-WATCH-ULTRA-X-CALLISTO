@@ -34,7 +34,8 @@ bool decode(const Bytes& b,const Crypto& c,State& s){
     if(b.size()<36||b.size()>max_index||memcmp(b.data(),"TWI1",4))return false;
     Digest hash{};if(!c.hash(b.data(),b.size()-32,hash)||memcmp(hash.data(),b.data()+b.size()-32,32))return false;
     Decoder d(b.data()+4,b.size()-36);State t;uint16_t n;
-    if(!d.u32(t.generation)||!t.generation||!d.u32(t.sequence)||!t.sequence||!d.str(t.repository,96)||!package_id(t.repository)||!d.dig(t.publisher)||!d.dig(t.catalog)||!d.u16(n)||n>max_packages)return false;
+    if(!d.u32(t.generation)||!t.generation||!d.u32(t.sequence)||!d.str(t.repository,96)||!d.dig(t.publisher)||!d.dig(t.catalog)||!d.u16(n)||n>max_packages)return false;
+    if(t.sequence? !package_id(t.repository):(!t.repository.empty()||t.catalog!=Digest{}))return false;
     for(unsigned i=0;i<n;++i){
         Installed p;uint16_t count;
         if(!d.str(p.id,96)||!package_id(p.id)||!d.art(p.active)||!p.active.present()||!d.art(p.previous)||!d.u16(count)||count>max_tools)return false;
@@ -108,7 +109,7 @@ Result Manager::recover(){
     }
 
     Bytes cache;Catalog cat;
-    if(store_.read(cname(state_.catalog),max_catalog,cache)==Result::Ok&&
+    if(state_.sequence&&store_.read(cname(state_.catalog),max_catalog,cache)==Result::Ok&&
        verify_catalog(cache,crypto_,cat)==Result::Ok&&cat.id==state_.repository&&cat.sequence==state_.sequence&&cat.signed_digest==state_.catalog)
         discovery_=std::move(cat);
     return Result::Ok;
@@ -139,7 +140,7 @@ Result Manager::collect(){
         if(!generated(f.name))continue;
         bool keep=false;
         for(int i=0;i<2;++i)if(valid_[i]){
-            auto& s=slots_[i];if(f.name==cname(s.catalog))keep=true;
+            auto& s=slots_[i];if(s.sequence&&f.name==cname(s.catalog))keep=true;
             for(auto& p:s.packages)if(f.name==pname(p.active.sha)||(p.previous.present()&&f.name==pname(p.previous.sha)))keep=true;
         }
         if(!keep&&store_.erase(f.name)!=Result::Ok)return Result::Io;
@@ -188,13 +189,34 @@ Result Manager::install(const std::string& id,const Bytes& b,bool stopped){
     Digest d;if(b.size()!=e->bytes||!crypto_.hash(b.data(),b.size(),d)||d!=e->sha)return Result::Invalid;
     Package p;auto rc=verify_package(b,crypto_,p);if(rc!=Result::Ok)return rc;
     if(!matches(p.manifest,*e))return Result::Conflict;
+    return install_verified(b,std::move(p),d);
+}
+Result Manager::install_direct(const Bytes& b,bool stopped){
+    if(!ready_)return Result::Unavailable;
+    if(!stopped)return Result::Busy;
+    Package p;auto rc=verify_package(b,crypto_,p);if(rc!=Result::Ok)return rc;
+    Digest d{};if(!crypto_.hash(b.data(),b.size(),d))return Result::Untrusted;
+    return install_verified(b,std::move(p),d);
+}
+Result Manager::install_verified(const Bytes& b,Package&& p,const Digest& d){
+    const auto id=p.manifest.id;
     if(!compatible(p.manifest,compat_))return Result::Incompatible;
-    if(kind==Availability::Current)return Result::Ok;
+    // Direct imports must not contradict a known signed repository version,
+    // active artifact, or retained rollback version.
+    if(auto* e=remote(id);e&&e->ver==p.manifest.ver){
+        if(e->sha!=d||e->bytes!=b.size()||!matches(p.manifest,*e))return Result::Conflict;
+    }
     const auto* old=find(id);
+    if(old){
+        if(old->active.ver==p.manifest.ver&&old->active.sha!=d)return Result::Conflict;
+        if(old->previous.present()&&old->previous.ver==p.manifest.ver&&old->previous.sha!=d)return Result::Conflict;
+        if(p.manifest.ver<old->active.ver)return Result::Rollback;
+        if(old->active.ver==p.manifest.ver&&old->valid)return Result::Ok;
+    }
     if(!old&&state_.packages.size()>=max_packages)return Result::Limit;
-    if((rc=reserve(b.size()))!=Result::Ok)return rc;
+    auto rc=reserve(b.size());if(rc!=Result::Ok)return rc;
     if((rc=publish_object(pname(d),b))!=Result::Ok)return rc;
-    Installed next;next.id=id;next.active={e->ver,d,e->bytes};next.valid=true;
+    Installed next;next.id=id;next.active={p.manifest.ver,d,uint32_t(b.size())};next.valid=true;
     next.choices=preserve(old,p.manifest);next.manifest=std::move(p.manifest);
     if(old){next.previous=old->active.ver==next.active.ver?old->previous:(old->valid?old->active:old->previous);}
     State s=state_;

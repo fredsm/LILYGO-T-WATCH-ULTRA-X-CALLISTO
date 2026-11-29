@@ -115,6 +115,16 @@ Private repositories would require a separately designed authenticated
 delivery mechanism; public artifact hosting does not require exposing the
 source repository.
 
+## Standalone and offline package delivery
+
+A repository is optional. The watch also accepts a direct HTTPS URL to a
+signed `.twp` or an explicitly selected `.twp` in the SD card's
+`/Addons` folder (single file or confirmed batch). The same trusted
+publisher, compatibility checks and immutable-version rules apply.
+These imports neither change the repository URL nor create a catalog.
+Installed bytes and journal still live exclusively in internal FFat.
+See [manual packaging and deployment](addon-manager-phase3.md#direct-package-deployment-no-catalog-required).
+
 ## Repository catalog versus installed catalog
 
 The remote signed repository catalog is a discovery index, not the watch's

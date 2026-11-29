@@ -73,7 +73,13 @@ bool addon_sdk_sleep_blocked(){
     return twatch::addons::manager_working()||(host&&(!host->quiescent()||host->activity_pending()));
 }
 bool addon_sdk_shutdown_poll(){
-    if(twatch::addons::manager_working())return false;
+    if(twatch::addons::manager_working()){
+        twatch::addons::manager_cancel();
+#ifdef TWATCH_SIMULATOR
+        twatch::addons::manager_poll(); // deterministic worker must acknowledge cancellation
+#endif
+        return false;
+    }
     if(!host)return true;
     addon_sdk_power_hidden(true);host->shutdown(true);host->ui_poll(*renderer);
     return host->quiescent();

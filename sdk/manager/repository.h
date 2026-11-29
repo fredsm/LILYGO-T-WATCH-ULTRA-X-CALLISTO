@@ -13,6 +13,7 @@ class Repository {
 public:
     Repository(Manager& manager,Fetch& fetch):manager_(manager),fetch_(fetch){}
     Result refresh(std::string_view url,const std::atomic<bool>& cancel);
+    Result install_direct(std::string_view url,bool quiescent,const std::atomic<bool>& cancel);
     Result install(const std::string& id,bool quiescent,const std::atomic<bool>& cancel);
 private:
     Manager& manager_;

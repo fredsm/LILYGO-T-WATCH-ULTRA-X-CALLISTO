@@ -1,0 +1,6 @@
+{
+  "title": "Hello Lua",
+  "widgets": [
+    { "type": "label", "text": "Hello from Lua" }
+  ]
+}

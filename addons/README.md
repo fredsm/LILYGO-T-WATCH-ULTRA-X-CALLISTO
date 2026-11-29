@@ -4,7 +4,32 @@ Each package gets its own subdirectory here, containing its manifest, Lua
 scripts and/or native C/C++ source, JSON UI and assets. Packages build and
 release independently of the watch firmware, using the public ../sdk contract.
 
-This directory is reserved for the upcoming add-on build system. No installable
-packages or runtime implementation are present yet. See
-[distribution and release design](../docs/addon-repository.md) and
+## Manual packaging example
+
+The `examples/hello-lua` directory contains a valid v1 package manifest, a
+small Lua source file, and illustrative JSON UI. It is a **deployment fixture**:
+it can be signed and installed by Phase 3, but the UI schema and runtime
+lifecycle are not finalized until Phases 4 and 5.
+
+From the repository root, with Python, OpenSSL 3 and a signing key matching
+the public key enrolled on the watch:
+
+```sh
+python -m pip install jsonschema
+python tools/addons/package_release.py pack addons/examples/hello-lua --key /path/to/publisher-private.pem --out release
+```
+
+This produces `release/net.example.hello-lua-1.0.0.twp` containing the
+manifest, Lua source, JSON, and signature. Publish that file at a direct HTTPS
+download URL or copy it into `/Addons` on the watch's SD card. Open Add-on
+Manager and choose Install from HTTPS URL or Import from SD card. No catalog
+or firmware rebuild is required. Native ELF still needs a published ABI.
+
+Keep the private key outside the staged package and source repository.
+Reuse the exact signed archive for an unchanged version. Bump the version
+before changing any payload file; re-signing even the same version creates
+a different artifact hash.
+
+See [manual deployment, trust enrollment and limits](../docs/addon-manager-phase3.md),
+[distribution and release design](../docs/addon-repository.md), and
 [manifest schema](../config/addons/manifest.v1.schema.json).

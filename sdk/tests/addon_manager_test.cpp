@@ -73,5 +73,31 @@ int main(){
     auto ci=catalog(key,crypto,two,"1.1.0",3,"1");fs.free=4*1024*1024;
     assert(after.refresh(ci)==Result::Ok&&after.availability(*after.remote("net.test.demo"))==Availability::Incompatible);
     assert(after.install("net.test.demo",two,true)==Result::Incompatible);
+    // Standalone first install must survive reboot without a catalog or replay state.
+    Memory local;Manager standalone(local,crypto);assert(standalone.recover()==Result::Ok);
+    assert(standalone.install_direct(one,false)==Result::Busy);
+    assert(standalone.install_direct(one,true)==Result::Ok);
+    assert(standalone.installed().sequence==0&&standalone.installed().repository.empty());
+    Manager direct_boot(local,crypto);assert(direct_boot.recover()==Result::Ok&&direct_boot.find("net.test.demo"));
+    assert(direct_boot.set_tool("net.test.demo","main",true,TW_PERM_POWER_READ,true)==Result::Ok);
+    auto gen=direct_boot.installed().generation;
+    assert(direct_boot.install_direct(one,true)==Result::Ok&&direct_boot.installed().generation==gen);
+    auto same_version=archive(key,manifest("1.0.0","\"power.read\""));
+    assert(direct_boot.install_direct(same_version,true)==Result::Conflict);
+    auto tampered=one;tampered[20]^=1;
+    assert(direct_boot.install_direct(tampered,true)==Result::Untrusted);
+    assert(direct_boot.install_direct(archive(other,manifest("2.0.0")),true)==Result::Untrusted);
+    assert(direct_boot.refresh(c1)==Result::Ok);
+    assert(direct_boot.refresh(c2)==Result::Ok);
+    auto conflicting_new=archive(key,manifest("1.1.0"));
+    assert(direct_boot.install_direct(conflicting_new,true)==Result::Conflict);
+    local.cut_index=true;assert(direct_boot.install_direct(two,true)==Result::Io);local.cut_index=false;
+    Manager direct_retry(local,crypto);assert(direct_retry.recover()==Result::Ok&&direct_retry.eligible(ref));
+    assert(direct_retry.install_direct(two,true)==Result::Ok&&!direct_retry.eligible(ref));
+    assert(direct_retry.install_direct(one,true)==Result::Rollback);
+    assert(direct_retry.install_direct(same_version,true)==Result::Conflict);
+    assert(direct_retry.rollback("net.test.demo",true)==Result::Ok);
+    assert(direct_retry.find("net.test.demo")->active.ver.str()=="1.0.0");
+    assert(direct_retry.installed().sequence==2);
     std::puts("Phase 3: real ECDSA/SHA, strict archive validation, install/update, rollback, permissions and interrupted journal recovery passed");
 }
