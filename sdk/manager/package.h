@@ -8,7 +8,7 @@
 
 namespace twatch::addons {
 constexpr size_t max_catalog=32768, max_archive=512*1024, max_manifest=16384;
-constexpr unsigned max_packages=8, max_remote=32, max_tools=16, max_files=64;
+constexpr unsigned max_packages=30, max_enabled=48, max_remote=32, max_tools=16, max_files=64;
 constexpr size_t store_budget=3*1024*1024;
 using Bytes=std::vector<uint8_t>;
 using Digest=std::array<uint8_t,32>;

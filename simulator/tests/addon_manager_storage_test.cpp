@@ -19,7 +19,8 @@ static void job(Request r){
 }
 int main(){
     SigningKey key;PublisherCrypto c(key.pem());
-    auto data=archive(key,manifest("1.0.0","\"power.read\""));
+    auto data=archive(key,manifest("1.0.0","\"power.read\""),"",
+        R"({"ui_version":1,"start":"main","screens":[{"id":"main","title":"Test","widgets":[{"id":"hello","type":"label","text":"Hello"}]}]})");
     auto index=catalog(key,c,data,"1.0.0",1);
     auto* id="net.test.demo";
     const auto ref="addon:net.test.demo/main";
@@ -56,6 +57,10 @@ int main(){
     assert(manager_view().installed.packages.size()==1&&!manager_view().installed.packages[0].choices[0].enabled);
     Request enable{Action::SetTool,id,"main"};enable.enabled=true;enable.grants=TW_PERM_POWER_READ;job(enable);
     {FlashStore f;Manager mgr(f,c);assert(mgr.recover()==Result::Ok&&mgr.eligible(ref));}
+    Request open{Action::OpenJson};open.value=ref;job(open);
+    auto launch=manager_take_launch();assert(launch&&launch->document.nodes.size()==2&&launch->granted==TW_PERM_POWER_READ);
+    assert(!manager_take_launch());
+    manager_runtime_busy(true);assert(!manager_start({Action::Remove,id}));manager_runtime_busy(false);
     // Failed commit preserves prior installed selection.
     sim_ffat_fail_write=true;assert(manager_start({Action::Remove,id}));assert(manager_poll());
     assert(manager_view().result==Result::Io&&manager_view().installed.packages.size()==1);

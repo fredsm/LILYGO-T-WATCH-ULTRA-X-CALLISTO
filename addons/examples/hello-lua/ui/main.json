@@ -1,6 +1,17 @@
 {
-  "title": "Hello Lua",
-  "widgets": [
-    { "type": "label", "text": "Hello from Lua" }
+  "ui_version": 1,
+  "start": "main",
+  "screens": [
+    {
+      "id": "main",
+      "title": "Hello Lua",
+      "widgets": [
+        {
+          "id": "result",
+          "type": "label",
+          "text": "Hello from Lua"
+        }
+      ]
+    }
   ]
 }

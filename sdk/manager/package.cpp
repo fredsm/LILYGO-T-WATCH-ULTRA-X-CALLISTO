@@ -1,4 +1,5 @@
 #include "package.h"
+#include "json_reader.h"
 #include "validation.h"
 #include "requests.h"
 #include <algorithm>
@@ -29,80 +30,8 @@ bool abi(std::string_view s){
     for(char c:s)if(!an(c)&&c!='.'&&c!='-'&&c!='_')return false;
     return true;
 }
-int nibble(char c){return digit(c)?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
-// Schema-directed reader: no general recursive DOM, no duplicate/unknown keys,
-// no floating-point numbers, no arbitrary skip of unvalidated fields.
-class Reader {
-    std::string_view s_;size_t p_=0;
-    void ws(){while(p_<s_.size()&&(s_[p_]==' '||s_[p_]=='\t'||s_[p_]=='\r'||s_[p_]=='\n'))++p_;}
-    bool literal(char c){ws();if(p_>=s_.size()||s_[p_]!=c)return false;++p_;return true;}
-    bool hex4(uint32_t& u){u=0;for(int i=0;i<4;++i){if(p_>=s_.size())return false;char c=s_[p_++];if(c>='A'&&c<='F')c=char(c-'A'+'a');int n=nibble(c);if(n<0)return false;u=u*16+unsigned(n);}return true;}
-    static void utf(std::string& s,uint32_t cp){
-        if(cp<0x80)s+=char(cp);
-        else if(cp<0x800){s+=char(0xc0|(cp>>6));s+=char(0x80|(cp&63));}
-        else if(cp<0x10000){s+=char(0xe0|(cp>>12));s+=char(0x80|((cp>>6)&63));s+=char(0x80|(cp&63));}
-        else{s+=char(0xf0|(cp>>18));s+=char(0x80|((cp>>12)&63));s+=char(0x80|((cp>>6)&63));s+=char(0x80|(cp&63));}
-    }
-public:
-    explicit Reader(std::string_view s):s_(s){}
-    bool done(){ws();return p_==s_.size();}
-    bool str(std::string& out,size_t max){
-        out.clear();if(!literal('"'))return false;
-        while(p_<s_.size()){
-            unsigned char c=s_[p_++];if(c=='"')return true;
-            if(c<32)return false;
-            if(c!='\\')out+=char(c);
-            else{
-                if(p_>=s_.size())return false;
-                char e=s_[p_++];
-                if(e=='"'||e=='\\'||e=='/')out+=e;
-                else if(e=='u'){
-                    uint32_t u;if(!hex4(u))return false;
-                    if(u>=0xd800&&u<=0xdbff){
-                        if(p_+2>s_.size()||s_[p_++]!='\\'||s_[p_++]!='u')return false;
-                        uint32_t lo;if(!hex4(lo)||lo<0xdc00||lo>0xdfff)return false;u=0x10000+((u-0xd800)<<10)+(lo-0xdc00);
-                    }else if(u>=0xdc00&&u<=0xdfff)return false;
-                    if(u<32||u==127)return false;
-                    utf(out,u);
-                }else return false; // no control escapes in any v1 field
-            }
-            if(out.size()>max)return false;
-        }return false;
-    }
-    bool number(uint32_t& n,uint32_t min,uint32_t max){
-        ws();n=0;size_t start=p_;
-        while(p_<s_.size()&&digit(s_[p_])){
-            unsigned d=unsigned(s_[p_++]-'0');
-            if(n>(UINT32_MAX-d)/10)return false;
-            n=n*10+d;
-        }
-        return p_>start&&!(p_-start>1&&s_[start]=='0')&&n>=min&&n<=max;
-    }
-    template<size_t N,class F>bool object(const char*const(&keys)[N],uint32_t required,F f,uint32_t* seen_out=nullptr){
-        if(!literal('{'))return false;
-        uint32_t seen=0;
-        if(!literal('}'))while(true){
-            std::string key;if(!str(key,32)||!literal(':'))return false;
-            unsigned i=0;while(i<N&&key!=keys[i])++i;
-            if(i==N||(seen&(1u<<i))||!f(i))return false;
-            seen|=1u<<i;
-            if(literal('}'))break;
-            if(!literal(','))return false;
-        }
-        if(seen_out)*seen_out=seen;
-        return (seen&required)==required;
-    }
-    template<class F>bool array(unsigned min,unsigned max,F f){
-        if(!literal('['))return false;
-        unsigned n=0;
-        if(!literal(']'))while(true){
-            if(n==max||!f())return false;
-            ++n;
-            if(literal(']'))break;
-            if(!literal(','))return false;
-        }return n>=min;
-    }
-};
+using json::Reader;
+using json::nibble;
 bool read_sdk(Reader& r,uint16_t& major,uint16_t& minor){
     const char*const keys[]={"major","minor"};
     return r.object(keys,3,[&](unsigned i){uint32_t v;if(!r.number(v,i?0:1,65535))return false;(i?minor:major)=uint16_t(v);return true;});

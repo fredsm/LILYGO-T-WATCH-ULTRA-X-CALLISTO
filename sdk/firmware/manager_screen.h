@@ -2,5 +2,7 @@
 void addon_manager_screen_show(bool from_settings=false);
 bool addon_manager_screen_back();
 void addon_manager_screen_tick();
-// Phase 3: returns false (no runtime); later engines may claim a verified route.
+// Claim an eligible JSON route; Lua and ELF remain dormant.
 bool addon_manager_launch(const char* reference);
+
+void addon_manager_launch_failed(const char* detail);

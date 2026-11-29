@@ -1,5 +1,6 @@
 #include "manager_screen.h"
 #include "manager_service.h"
+#include "json_session.h"
 #include "keyboard_manager.h"
 #include "tools_screen.h"
 #include "settings_screen.h"
@@ -11,7 +12,7 @@ namespace {
 lv_obj_t *screen=nullptr,*body=nullptr,*editor=nullptr,*field=nullptr,*keyboard=nullptr;
 bool from_settings=false,dirty=false,sd_page=false;
 Action editor_action=Action::SetUrl;
-std::string selection,permission_review;
+std::string selection,permission_review,launch_error;
 Request confirm;
 bool confirm_pending=false;
 std::vector<Request> actions;
@@ -32,7 +33,7 @@ lv_obj_t* button(const char* text,lv_event_cb_t cb,uintptr_t id=0){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(id));return b;
 }
 void submit(Request r){
-    confirm_pending=false;permission_review.clear();
+    confirm_pending=false;permission_review.clear();launch_error.clear();
     if(manager_start(std::move(r)))dirty=true;
 }
 void action(const char* text,Request r){
@@ -63,6 +64,7 @@ void rebuild(){
     lv_obj_clean(body);actions.clear();packages.clear();dirty=false;
     const auto& v=manager_view();
     label(manager_busy()?"Working...":message(v.result));
+    if(!launch_error.empty())label(launch_error);
     if(manager_busy())return;
     if(!v.detail.empty())label(v.detail);
     if(confirm_pending){
@@ -103,6 +105,11 @@ void rebuild(){
             if(p->valid)for(auto& t:p->manifest.tools){
                 const Choice* c=nullptr;for(auto& x:p->choices)if(x.id==t.id)c=&x;
                 if(!c)continue;
+                if(c->enabled&&t.runtime==Json){
+                    Request q{Action::OpenJson};q.value="addon:"+selection+"/"+t.id;
+                    auto n=actions.size();actions.push_back(q);
+                    button("Open JSON tool",[](lv_event_t* e){auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i<actions.size())addon_manager_launch(actions[i].value.c_str());},n);
+                }
                 label(t.name+(c->enabled?" (enabled)":" (disabled)")+"\nRequested: "+permission_names(t.requested)+"\nGranted: "+permission_names(c->granted));
                 Request q{Action::SetTool,selection,t.id};q.enabled=!c->enabled;q.grants=c->enabled?0:c->granted;
                 action(c->enabled?"Disable and revoke":"Enable with current grants",q);
@@ -116,7 +123,7 @@ void rebuild(){
             else if(!p||p->active.ver<r->ver||(!p->valid&&p->active.ver==r->ver))action(p?"Update / repair":"Install",{Action::Install,selection});
             else label("No newer version");
         }else label("Not listed in current catalog");
-        label("Execution engines are not enabled in Phase 3.");
+        label("JSON UI tools can run; Lua and ELF engines are not enabled yet.");
         button("Package list",[](lv_event_t*){selection.clear();dirty=true;});
         return;
     }else{
@@ -170,7 +177,7 @@ void create(){
 }
 void addon_manager_screen_show(bool settings){
     if(!screen)create();
-    from_settings=settings;selection.clear();sd_page=false;confirm_pending=false;
+    from_settings=settings;selection.clear();sd_page=false;confirm_pending=false;launch_error.clear();
     lv_scr_load(screen);if(!manager_busy())manager_start({Action::Load});dirty=true;rebuild();
 }
 bool addon_manager_screen_back(){
@@ -182,8 +189,13 @@ bool addon_manager_screen_back(){
     if(from_settings)settings_screen_show();else tools_screen_show();return true;
 }
 void addon_manager_screen_tick(){
-    if(manager_poll()){dirty=true;tools_screen_apply_layout();}
+    if(manager_poll()){dirty=true;if(manager_view().action!=Action::OpenJson)tools_screen_apply_layout();json_launch_completed();}
     if(screen&&lv_screen_active()==screen&&dirty)rebuild();
 }
 
-bool addon_manager_launch(const char*){return false;} // execution begins in Phase 4
+bool addon_manager_launch(const char* ref){return json_launch_request(ref);}
+void addon_manager_launch_failed(const char* detail){
+    if(!screen)create();
+    selection.clear();sd_page=false;confirm_pending=false;launch_error=detail;
+    lv_scr_load(screen);dirty=true;
+}

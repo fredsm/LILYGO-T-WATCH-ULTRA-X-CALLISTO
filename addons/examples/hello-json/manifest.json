@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "id": "net.example.hello-json",
+  "name": "Hello JSON",
+  "version": "1.0.0",
+  "sdk": { "major": 1, "minor": 0 },
+  "tools": [
+    {
+      "id": "hello",
+      "name": "Hello JSON",
+      "runtime": "json",
+      "ui": "ui/main.json",
+      "permissions": ["power.read", "time.read"]
+    }
+  ]
+}

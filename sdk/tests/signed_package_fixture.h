@@ -23,10 +23,10 @@ static Bytes bytes(std::string s){return Bytes(s.begin(),s.end());}
 static std::string manifest(std::string v,std::string perms="",std::string extra=""){
     return "{\"manifest_version\":1,\"id\":\"net.test.demo\",\"name\":\"Demo\",\"version\":\""+v+"\",\"sdk\":{\"major\":1,\"minor\":0},\"tools\":[{\"id\":\"main\",\"name\":\"Demo\",\"runtime\":\"json\",\"ui\":\"ui/main.json\",\"permissions\":["+perms+"]}"+extra+"]}";
 }
-static Bytes archive(SigningKey& key,const std::string& manifest,std::string extra=""){
+static Bytes archive(SigningKey& key,const std::string& manifest,std::string extra="",std::string ui="{}"){
     Bytes p={uint8_t(extra.empty()?2:3),0};
     auto file=[&](std::string name,std::string data){uint16_t l=name.size();uint32_t n=data.size();p.push_back(l);p.push_back(l>>8);for(unsigned i=0;i<4;++i)p.push_back(n>>(8*i));p.insert(p.end(),name.begin(),name.end());p.insert(p.end(),data.begin(),data.end());};
-    file("manifest.json",manifest);file("ui/main.json","{}");if(!extra.empty())file(extra,"x");return key.sign("TWP1",p);
+    file("manifest.json",manifest);file("ui/main.json",ui);if(!extra.empty())file(extra,"x");return key.sign("TWP1",p);
 }
 static Bytes catalog(SigningKey& k,const Crypto& c,const Bytes& b,std::string v,unsigned seq,std::string sdk="0",std::string name="Demo"){
     Digest d{};assert(c.hash(b.data(),b.size(),d));

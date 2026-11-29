@@ -11,7 +11,10 @@ on:
       - 'config/addons/**'
       - 'tools/addons/**'
       - 'scripts/check_addon_manifest.py'
+      - 'scripts/check_addon_ui.py'
+      - 'addons/**'
       - 'simulator/tests/addon_manifest_test.py'
+      - 'simulator/tests/addon_ui_test.py'
       - 'simulator/tests/fixtures/addons/**'
       - '.github/workflows/addon-contracts.yml'
   pull_request:
@@ -25,7 +28,10 @@ on:
       - 'config/addons/**'
       - 'tools/addons/**'
       - 'scripts/check_addon_manifest.py'
+      - 'scripts/check_addon_ui.py'
+      - 'addons/**'
       - 'simulator/tests/addon_manifest_test.py'
+      - 'simulator/tests/addon_ui_test.py'
       - 'simulator/tests/fixtures/addons/**'
       - '.github/workflows/addon-contracts.yml'
   workflow_dispatch:
@@ -41,7 +47,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install jsonschema==4.26.0
-      - run: python -m unittest discover -s simulator/tests -p addon_manifest_test.py
+      - run: python -m unittest discover -s simulator/tests -p "addon_*test.py"
       - run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - run: cmake -S sdk -B build/sdk -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/sdk --parallel 2

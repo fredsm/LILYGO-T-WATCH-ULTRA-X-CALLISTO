@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from check_addon_manifest import validate_manifest
+from check_addon_ui import validate_ui
 
 MAX_PACKAGE = 512 * 1024
 MAX_CATALOG = 32 * 1024
@@ -104,6 +105,9 @@ def pack(args):
             raise ValueError("Package exceeds size limit")
         files[path] = p.read_bytes()
     m = validate_files(files)
+    for t in m["tools"]:
+        if "ui" in t:
+            validate_ui(files[t["ui"]])
     payload = struct.pack("<H", len(files))
     for p, b in files.items():
         payload += struct.pack("<HI", len(p), len(b)) + p.encode("ascii") + b

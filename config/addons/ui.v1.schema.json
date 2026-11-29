@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "TWatch declarative UI v1",
+  "type": "object",
+  "properties": {
+    "ui_version": {
+      "const": 1
+    },
+    "start": {
+      "$ref": "#/$defs/id"
+    },
+    "screens": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/screen"
+      }
+    }
+  },
+  "required": [
+    "ui_version",
+    "start",
+    "screens"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "set_text"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/id"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "set_value"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/id"
+            },
+            "value": {
+              "type": "integer",
+              "minimum": -1000000,
+              "maximum": 1000000
+            }
+          },
+          "required": [
+            "action",
+            "target",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "copy_text",
+                "show_value",
+                "navigate",
+                "read_battery",
+                "read_cpu",
+                "read_utc"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "action",
+            "target"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "enum": [
+                "back",
+                "exit"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "widget": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "enum": [
+            "container",
+            "label",
+            "button",
+            "toggle",
+            "slider",
+            "text",
+            "number",
+            "password"
+          ]
+        },
+        "parent": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "min": {
+          "type": "integer",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "max": {
+          "type": "integer",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "value": {
+          "type": "integer",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "input_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 160
+        },
+        "on_click": {
+          "$ref": "#/$defs/action"
+        },
+        "on_change": {
+          "$ref": "#/$defs/action"
+        },
+        "on_submit": {
+          "$ref": "#/$defs/action"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "additionalProperties": false
+    },
+    "screen": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "widgets": {
+          "type": "array",
+          "maxItems": 47,
+          "items": {
+            "$ref": "#/$defs/widget"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "widgets"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

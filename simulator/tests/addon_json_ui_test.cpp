@@ -1,0 +1,68 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "manager_service.h"
+#include "manager_screen.h"
+#include "platform_hooks.h"
+#include "power_manager.h"
+#include "sim/clock.hpp"
+#include "sim/screens.hpp"
+#include "SD.h"
+#include "../../sdk/tests/signed_package_fixture.h"
+#include <cassert>
+#include <cstring>
+using namespace twatch::addons;
+static lv_obj_t* find(lv_obj_t* o,const lv_obj_class_t* type,const char* label=nullptr){
+    if(lv_obj_check_type(o,type)&&(!label||!strcmp(lv_label_get_text(o),label)))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* x=find(lv_obj_get_child(o,i),type,label))return x;
+    return nullptr;
+}
+static void pump(unsigned n=80){for(unsigned i=0;i<n;++i){lv_tick_inc(20);addon_sdk_ui_tick();lv_timer_handler();}}
+static void job(Request r){assert(manager_start(std::move(r)));pump(2);assert(manager_view().result==Result::Ok);}
+int main(){
+    lv_init();auto* d=lv_display_create(410,502);
+    static uint16_t buf[410*32]{};
+    lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(d,buf,nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
+    auto* home=sim::create_clock();sim::initialize_screens(home);power_init();
+    SigningKey key;auto pub=key.pem();auto f=SD.open("/Settings/addons-publisher.pem",FILE_WRITE);
+    assert(f.write(reinterpret_cast<const uint8_t*>(pub.data()),pub.size())==pub.size());f.close();
+    job({Action::InspectKey});Request trust{Action::TrustKey};trust.value=manager_view().candidate;job(trust);
+    const char* scene=R"({"ui_version":1,"start":"main","screens":[
+      {"id":"main","title":"Hello Watch","widgets":[
+        {"id":"result","type":"label","text":"Ready"},
+        {"id":"tap","type":"button","text":"Tap","on_click":{"action":"set_text","target":"result","text":"Tapped"}},
+        {"id":"field","type":"text","input_limit":32,"on_submit":{"action":"copy_text","target":"result"}},
+        {"id":"next","type":"button","text":"Next","on_click":{"action":"navigate","target":"second"}}]},
+      {"id":"second","title":"Second","widgets":[{"id":"back","type":"button","text":"Back","on_click":{"action":"back"}}]}]})";
+    auto data=archive(key,manifest("1.0.0"),"",scene);
+    Request install{Action::InstallDirect};install.value="https://example.test/json.twp";
+    manager_fixture(install.value,data);job(install);
+    const char* ref="addon:net.test.demo/main";
+    assert(!addon_manager_launch(ref)); // unopened tool defaults disabled
+    Request enable{Action::SetTool,"net.test.demo","main"};enable.enabled=true;job(enable);
+    assert(addon_manager_launch(ref));pump();
+    auto* active=lv_screen_active();assert(active!=home&&find(active,&lv_label_class,"Hello Watch"));
+    auto* tap=find(active,&lv_label_class,"Tap");assert(tap);
+    lv_obj_send_event(lv_obj_get_parent(tap),LV_EVENT_CLICKED,nullptr);pump();
+    assert(find(active,&lv_label_class,"Tapped"));
+    auto* field=find(active,&lv_textarea_class);assert(field);
+    lv_obj_send_event(field,LV_EVENT_CLICKED,nullptr);
+    auto* kb=find(active,&lv_keyboard_class);assert(kb);
+    lv_textarea_set_text(field,"Round watch");lv_obj_send_event(kb,LV_EVENT_READY,nullptr);pump();
+    assert(find(active,&lv_label_class,"Round watch"));
+    lv_obj_send_event(field,LV_EVENT_CLICKED,nullptr);assert(addon_sdk_handle_back());pump();
+    assert(lv_screen_active()==active&&lv_obj_has_flag(kb,LV_OBJ_FLAG_HIDDEN));
+    auto* next=find(active,&lv_label_class,"Next");assert(next);
+    lv_obj_send_event(lv_obj_get_parent(next),LV_EVENT_CLICKED,nullptr);pump();
+    assert(find(lv_screen_active(),&lv_label_class,"Second"));
+    assert(addon_sdk_handle_back());pump();assert(lv_screen_active()==active);
+    screenoff();pump();screenon();pump();assert(lv_screen_active()==active);
+    assert(!manager_start({Action::Remove,"net.test.demo"}));
+    assert(addon_sdk_handle_back());pump();assert(lv_screen_active()==home&&!addon_sdk_sleep_blocked());
+    // Reject malformed UI without rendering it, even though the signed package is authentic.
+    auto bad=archive(key,manifest("1.1.0"),"","{}");manager_fixture(install.value,bad);job(install);
+    assert(addon_manager_launch(ref));pump();
+    assert(manager_view().result==Result::Invalid&&!addon_sdk_sleep_blocked());
+}

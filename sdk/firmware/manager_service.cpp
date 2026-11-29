@@ -9,6 +9,7 @@
 #include <SD.h>
 #include <atomic>
 #include <algorithm>
+#include <new>
 #ifndef TWATCH_SIMULATOR
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
@@ -22,6 +23,7 @@ std::atomic<Phase> phase{Phase::Idle};
 Request job;
 View view,next;
 std::atomic<bool> cancel{false};
+bool runtime_busy=false; // UI owner only
 std::string candidate_pem; // worker-only; exact reviewed bytes
 FirmwareFetch fetch;
 constexpr char sd_root[]="/Addons";
@@ -99,8 +101,30 @@ Result import_batch(Manager& mgr,const std::vector<std::string>& names,std::stri
     detail=std::to_string(changed)+" installed/updated, "+std::to_string(same)+" unchanged, "+std::to_string(failed)+" failed"+detail;
     return first;
 }
+Result open_json(Manager& mgr,const std::string& ref,std::unique_ptr<ui::Launch>& result){
+    if(cancel.load())return Result::Cancelled;
+    Bytes b;Package pkg;tw_permissions grants=0;
+    auto rc=mgr.open(ref,b,pkg,grants);if(rc!=Result::Ok)return rc;
+    auto slash=ref.find('/');if(slash==ref.npos)return Result::Invalid;
+    auto tool_id=ref.substr(slash+1);
+    for(auto& t:pkg.manifest.tools)if(t.id==tool_id){
+        if(t.runtime!=Json)return Result::Incompatible;
+        auto* f=pkg.find(t.ui);if(!f)return Result::Invalid;
+#ifndef TWATCH_SIMULATOR
+        if(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)<98304)return Result::Limit;
+#endif
+        auto launch=std::unique_ptr<ui::Launch>(new(std::nothrow) ui::Launch);
+        if(!launch)return Result::Limit;
+        rc=ui::parse({reinterpret_cast<const char*>(f->data),f->size},launch->document);
+        if(rc!=Result::Ok)return rc;
+        if(cancel.load())return Result::Cancelled;
+        launch->package=pkg.manifest.id;launch->tool=t.id;launch->requested=t.requested;launch->granted=grants;
+        result=std::move(launch);return Result::Ok;
+    }
+    return Result::NotFound;
+}
 void execute(){
-    next={};
+    next={};next.action=job.action;
     Preferences prefs;
     if(!prefs.begin("addon_mgr",false)){next.result=Result::Io;return;}
     struct End{Preferences& p;~End(){p.end();}} end{prefs};
@@ -154,6 +178,10 @@ void execute(){
     if(action==Result::Ok)switch(job.action){
         case Action::Refresh:action=repo.refresh(next.url,cancel);break;
         case Action::Install:action=repo.install(job.package,true,cancel);break;
+        case Action::OpenJson:
+            action=open_json(mgr,job.value,next.launch);
+            if(action!=Result::Ok)next.detail="JSON UI could not be opened";
+            break;
         case Action::InstallDirect:action=repo.install_direct(job.value,true,cancel);break;
         case Action::ListSd:action=scan_sd(next.sd_packages);break;
         case Action::ImportSd:action=import_sd(mgr,job.value);break;
@@ -179,9 +207,11 @@ void task(void*){run();vTaskDelete(nullptr);}
 const View& manager_view(){return view;}
 bool manager_busy(){return phase.load(std::memory_order_acquire)!=Phase::Idle;}
 void manager_cancel(){cancel.store(true);}
+void manager_runtime_busy(bool busy){runtime_busy=busy;}
+std::unique_ptr<ui::Launch> manager_take_launch(){return std::move(view.launch);}
 bool manager_working(){return phase.load(std::memory_order_acquire)==Phase::Working;}
 bool manager_start(Request r){
-    if(!ui_task_is_owner()||manager_busy()||power_shutting_down())return false;
+    if(!ui_task_is_owner()||runtime_busy||manager_busy()||power_shutting_down())return false;
     job=std::move(r);cancel.store(false);
     phase.store(Phase::Working,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR

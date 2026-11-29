@@ -99,5 +99,16 @@ int main(){
     assert(direct_retry.rollback("net.test.demo",true)==Result::Ok);
     assert(direct_retry.find("net.test.demo")->active.ver.str()=="1.0.0");
     assert(direct_retry.installed().sequence==2);
+    // All 30 independent packages and their enabled choices survive reboot.
+    Memory many;Manager maxed(many,crypto);assert(maxed.recover()==Result::Ok);
+    for(unsigned i=0;i<max_packages+1;++i){
+        auto m=manifest("1.0.0");auto id="net.test.app"+std::to_string(i);
+        m.replace(m.find("net.test.demo"),strlen("net.test.demo"),id);
+        auto b=archive(key,m);
+        assert(maxed.install_direct(b,true)==(i<max_packages?Result::Ok:Result::Limit));
+        if(i<max_packages)assert(maxed.set_tool(id,"main",true,0,true)==Result::Ok);
+    }
+    Manager max_boot(many,crypto);assert(max_boot.recover()==Result::Ok&&max_boot.installed().packages.size()==30);
+    for(unsigned i=0;i<30;++i)assert(max_boot.eligible("addon:net.test.app"+std::to_string(i)+"/main"));
     std::puts("Phase 3: real ECDSA/SHA, strict archive validation, install/update, rollback, permissions and interrupted journal recovery passed");
 }

@@ -71,3 +71,8 @@ discussed budgets are documented in the Phase 1 contract.
 Phase 3 implements the opt-in signed package manager and layout registry.
 See [Phase 3 implementation and validation gates](addon-manager-phase3.md).
 Production enablement and physical watch tests remain pending.
+
+Phase 4 implements the opt-in declarative JSON UI engine with bounded native
+actions, permission-checked cached reads, shared keyboard and SDK-owned
+foreground lifecycle. See [Phase 4](addon-json-ui-phase4.md). Full CI and
+physical-watch validation remain exit gates.

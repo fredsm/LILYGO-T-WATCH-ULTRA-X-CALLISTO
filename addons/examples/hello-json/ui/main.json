@@ -1,0 +1,29 @@
+{
+  "ui_version": 1,
+  "start": "main",
+  "screens": [
+    {
+      "id": "main",
+      "title": "Hello Watch",
+      "widgets": [
+        {"id": "result", "type": "label", "text": "Ready"},
+        {"id": "hello", "type": "button", "text": "Say hello", "on_click": {"action": "set_text", "target": "result", "text": "Hello from JSON!"}},
+        {"id": "name", "type": "text", "input_limit": 40, "on_submit": {"action": "copy_text", "target": "result"}},
+        {"id": "temperature", "type": "slider", "text": "Slider", "min": -10, "max": 50, "value": 20, "on_change": {"action": "show_value", "target": "result"}},
+        {"id": "enabled", "type": "toggle", "text": "Toggle", "value": 0, "on_change": {"action": "show_value", "target": "result"}},
+        {"id": "details", "type": "button", "text": "Watch status", "on_click": {"action": "navigate", "target": "status"}}
+      ]
+    },
+    {
+      "id": "status",
+      "title": "Watch status",
+      "widgets": [
+        {"id": "reading", "type": "label", "text": "Tap a reading"},
+        {"id": "battery", "type": "button", "text": "Battery", "on_click": {"action": "read_battery", "target": "reading"}},
+        {"id": "cpu", "type": "button", "text": "CPU speed", "on_click": {"action": "read_cpu", "target": "reading"}},
+        {"id": "utc", "type": "button", "text": "UTC time", "on_click": {"action": "read_utc", "target": "reading"}},
+        {"id": "back", "type": "button", "text": "Back", "on_click": {"action": "back"}}
+      ]
+    }
+  ]
+}

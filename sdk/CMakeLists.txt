@@ -57,3 +57,11 @@ target_link_libraries(twatch_addon_manager PUBLIC twatch_sdk_services OpenSSL::C
 add_executable(addon_manager_test tests/addon_manager_test.cpp)
 target_link_libraries(addon_manager_test PRIVATE twatch_addon_manager)
 add_test(NAME addon_manager_transactions COMMAND addon_manager_test)
+
+# Phase 4 portable declarative UI parser/engine, no LVGL dependency.
+add_library(twatch_json_ui STATIC json_ui/document.cpp json_ui/engine.cpp)
+target_include_directories(twatch_json_ui PUBLIC json_ui)
+target_link_libraries(twatch_json_ui PUBLIC twatch_addon_manager)
+add_executable(json_ui_test tests/json_ui_test.cpp)
+target_link_libraries(json_ui_test PRIVATE twatch_json_ui)
+add_test(NAME json_ui_contract COMMAND json_ui_test)

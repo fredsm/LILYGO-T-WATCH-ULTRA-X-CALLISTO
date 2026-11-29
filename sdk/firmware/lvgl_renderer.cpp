@@ -40,29 +40,29 @@ tw_status LvglRenderer::create(const tw_ui_command& c){
         lv_obj_set_style_pad_right(e.obj,WATCH_KEYBOARD_SIDE_INSET+10,0);
         lv_obj_set_style_pad_top(e.obj,60,0);
         lv_obj_set_style_pad_bottom(e.obj,60,0);
-        e.label=lv_label_create(e.obj);sized(e.label);
+        e.label=lv_label_create(e.obj);if(!e.label)return TW_LIMIT;sized(e.label);
         break;
       case TW_WIDGET_CONTAINER:
-        e.obj=lv_obj_create(p);sized(e.obj);flow(e.obj);break;
+        e.obj=lv_obj_create(p);if(!e.obj)return TW_LIMIT;sized(e.obj);flow(e.obj);break;
       case TW_WIDGET_LABEL:
-        e.obj=e.label=lv_label_create(p);sized(e.obj);break;
+        e.obj=e.label=lv_label_create(p);if(!e.obj)return TW_LIMIT;sized(e.obj);break;
       case TW_WIDGET_BUTTON:
-        e.obj=e.control=lv_button_create(p);sized(e.obj,48);
-        e.label=lv_label_create(e.obj);sized(e.label);lv_obj_center(e.label);break;
+        e.obj=e.control=lv_button_create(p);if(!e.obj)return TW_LIMIT;sized(e.obj);lv_obj_set_style_min_height(e.obj,48,0);
+        e.label=lv_label_create(e.obj);if(!e.label)return TW_LIMIT;sized(e.label);lv_obj_center(e.label);break;
       case TW_WIDGET_TOGGLE:
       case TW_WIDGET_SLIDER:
-        e.obj=lv_obj_create(p);sized(e.obj);flow(e.obj);
-        e.label=lv_label_create(e.obj);sized(e.label);
+        e.obj=lv_obj_create(p);if(!e.obj)return TW_LIMIT;sized(e.obj);flow(e.obj);
+        e.label=lv_label_create(e.obj);if(!e.label)return TW_LIMIT;sized(e.label);
         if(s.kind==TW_WIDGET_TOGGLE){
-            e.control=lv_switch_create(e.obj);
+            e.control=lv_switch_create(e.obj);if(!e.control)return TW_LIMIT;
             if(s.value)lv_obj_add_state(e.control,LV_STATE_CHECKED);
         }else{
-            e.control=lv_slider_create(e.obj);sized(e.control,24);
+            e.control=lv_slider_create(e.obj);if(!e.control)return TW_LIMIT;sized(e.control,24);
             lv_slider_set_range(e.control,s.min_value,s.max_value);
             lv_slider_set_value(e.control,s.value,LV_ANIM_OFF);
         }break;
       case TW_WIDGET_TEXT:case TW_WIDGET_NUMBER:case TW_WIDGET_PASSWORD:
-        e.obj=e.control=lv_textarea_create(p);sized(e.obj,48);
+        e.obj=e.control=lv_textarea_create(p);if(!e.obj)return TW_LIMIT;sized(e.obj,48);
         lv_textarea_set_one_line(e.control,true);
         lv_textarea_set_max_length(e.control,s.input_limit);
         if(s.kind==TW_WIDGET_NUMBER)lv_textarea_set_accepted_chars(e.control,"-0123456789");
@@ -75,6 +75,14 @@ tw_status LvglRenderer::create(const tw_ui_command& c){
     if(e.label)lv_label_set_text(e.label,s.text.bytes);
     if(e.control)lv_obj_add_event_cb(e.control,control_event,LV_EVENT_ALL,&e);
     return TW_OK;
+}
+bool LvglRenderer::dismiss_keyboard(){
+    auto* r=root(active_);
+    if(!r||!r->keyboard||lv_obj_has_flag(r->keyboard,LV_OBJ_FLAG_HIDDEN))return false;
+    auto* field=lv_keyboard_get_textarea(r->keyboard);
+    applying_=true;
+    for(auto& e:entries_)if(e.control==field&&e.kind==TW_WIDGET_PASSWORD)lv_textarea_set_text(field,"");
+    watch_keyboard_hide(r->keyboard);applying_=false;return true;
 }
 void LvglRenderer::conceal(){
     if(auto* r=root(active_);r&&r->keyboard)watch_keyboard_hide(r->keyboard);

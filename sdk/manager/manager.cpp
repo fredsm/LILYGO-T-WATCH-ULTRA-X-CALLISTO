@@ -4,6 +4,8 @@
 namespace twatch::addons {
 namespace {
 constexpr size_t max_index=32768,reserve_flash=256*1024;
+// Worst-case encoded journal: header + 30 package IDs/artifacts/choices.
+static_assert(208+max_packages*(184+max_tools*56)<=max_index,"installed journal bound");
 std::string pname(const Digest& d){return "p-"+hex(d)+".twp";}
 std::string cname(const Digest& d){return "c-"+hex(d)+".twc";}
 std::string slotname(int i){return i?"index1.bin":"index0.bin";}
@@ -232,7 +234,7 @@ Result Manager::set_tool(const std::string& id,const std::string& tid,bool enabl
     if(enabled&&!compatible(p->manifest,compat_))return Result::Incompatible;
     if(enabled){
         unsigned count=0;for(auto& x:state_.packages)for(auto& c:x.choices)if(c.enabled&&!(x.id==id&&c.id==tid))++count;
-        if(count>=24)return Result::Limit;
+        if(count>=max_enabled)return Result::Limit;
     }
     State s=state_;for(auto& x:s.packages)if(x.id==id)for(auto& c:x.choices)if(c.id==tid){if(c.enabled==enabled&&c.granted==grants)return Result::Ok;c.enabled=enabled;c.granted=grants;return commit(std::move(s));}
     return Result::NotFound;

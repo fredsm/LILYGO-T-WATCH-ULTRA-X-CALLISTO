@@ -2,8 +2,8 @@
 
 The manager is **opt-in** with `twatch_ultra_addon_sdk` / simulator
 `-DTWATCH_ADDON_SDK=ON`. Standard firmware and the default simulator do
-not change. The manager never starts a Lua VM, JSON renderer or ELF loader.
-No add-on code executes in Phase 3. ELF packages remain incompatible until
+not change. In Phase 3 the manager does not start a Lua VM, JSON renderer or ELF loader.
+Phase 4 adds a declarative renderer; see [Phase 4](addon-json-ui-phase4.md). ELF packages remain incompatible until
 a real target ABI is published after physical feasibility testing.
 
 ## Stages
@@ -48,8 +48,8 @@ unchanged artifacts must be reused byte-for-byte, not re-signed every release.
 | Complete signed package | 512 KiB |
 | Manifest | 16 KiB |
 | Remote catalog packages | 32 |
-| Installed packages | 8 |
-| Tools per package / enabled globally | 16 / 24 |
+| Installed packages | 30 (raised in Phase 4) |
+| Tools per package / enabled globally | 16 / 48 (raised in Phase 4) |
 | Package files | 64 |
 | Names | 48 UTF-8 bytes |
 | Path / component | 192 / 64 ASCII bytes |
@@ -139,8 +139,8 @@ python tools/addons/package_release.py pack addons/examples/hello-lua --key /pat
 The signer must match the one enrolled publisher on the watch. For personal
 development, enroll your own public key on an unenrolled watch; arbitrary
 unsigned packages and packages signed by other keys are not accepted.
-The sample is installable in Phase 3; its illustrative JSON UI and Lua
-source are not executable until Phases 4 and 5 define the runtime contracts.
+The Lua sample has been updated to the Phase 4 UI schema (v1.1.0); its Lua
+entry is not executable until Phase 5. See the [JSON-only example](addon-json-ui-phase4.md).
 
 ## Storage and power integration
 
