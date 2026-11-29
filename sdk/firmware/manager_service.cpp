@@ -201,6 +201,7 @@ void execute(){
         case Action::Remove:action=mgr.remove(job.package,true);break;
         case Action::Rollback:action=mgr.rollback(job.package,true);break;
         case Action::SetTool:action=mgr.set_tool(job.package,job.tool,job.enabled,job.grants,true);break;
+        case Action::SetAutoStart:action=mgr.set_auto_start(job.package,job.tool,job.enabled);break;
         default:break;
     }
     if(action==Result::Ok&&(job.action==Action::Install||job.action==Action::InstallDirect||job.action==Action::ImportSd))
@@ -223,7 +224,7 @@ void manager_runtime_busy(bool busy){runtime_busy=busy;}
 std::unique_ptr<ui::Launch> manager_take_launch(){return std::move(view.launch);}
 bool manager_working(){return phase.load(std::memory_order_acquire)==Phase::Working;}
 bool manager_start(Request r){
-    if(!ui_task_is_owner()||runtime_busy||manager_busy()||power_shutting_down())return false;
+    if(!ui_task_is_owner()||(runtime_busy&&r.action!=Action::OpenJson&&r.action!=Action::SetAutoStart)||manager_busy()||power_shutting_down())return false;
     job=std::move(r);cancel.store(false);
     phase.store(Phase::Working,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR
@@ -240,6 +241,11 @@ bool manager_poll(){
     if(phase.load(std::memory_order_acquire)!=Phase::Ready)return false;
     if((job.action==Action::ImportSd||job.action==Action::ImportSdBatch)&&next.trusted)
         next.sd_packages=std::move(view.sd_packages);
+    if(!next.ready&&view.ready&&next.result==Result::Busy&&
+       (job.action==Action::OpenJson||job.action==Action::SetAutoStart)){
+        next.installed=std::move(view.installed);next.remote=std::move(view.remote);
+        next.ready=view.ready;next.trusted=view.trusted;next.fingerprint=std::move(view.fingerprint);
+    }
     view=std::move(next);next={};job={};phase.store(Phase::Idle,std::memory_order_release);return true;
 }
 #ifdef TWATCH_SIMULATOR

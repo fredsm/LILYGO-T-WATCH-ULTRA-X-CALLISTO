@@ -19,6 +19,7 @@ public:
     void clear_subject(tw_owner, tw_handle);
     void clear_input(tw_owner);
     void clear_foreground(tw_owner);
+    bool has_background(tw_owner) const;
     unsigned pending() const { return count_; }
 private:
     struct Envelope { tw_owner owner{}; tw_event event{}; bool coalesced=false; };
@@ -44,6 +45,7 @@ public:
     uint64_t next_deadline(bool foreground_available, tw_owner foreground) const;
     void clear(tw_owner);
     void clear_foreground(tw_owner);
+    bool has_background(tw_owner) const;
 private:
     struct Timer { tw_owner owner{}; tw_handle handle{}; uint64_t due=0;
                    uint32_t interval=0; bool background=false; };

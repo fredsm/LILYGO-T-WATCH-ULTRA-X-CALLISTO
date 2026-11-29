@@ -1,5 +1,10 @@
 -- User starts the service explicitly. No auto-start or hardware wake.
 local timer
+function on_background_start()
+    local rc, handle = watch.timer(60000, 60000, true)
+    assert(rc == watch.OK)
+    timer = handle
+end
 function on_event(kind, id, value, text, token, status)
     if kind == "click" and id == "exit" then
         watch.exit()

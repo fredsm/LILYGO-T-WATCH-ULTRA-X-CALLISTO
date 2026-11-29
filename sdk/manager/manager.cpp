@@ -29,7 +29,7 @@ public:
 bool encode(const State& s,const Crypto& c,Bytes& b){
     b={'T','W','I','1'};u32(b,s.generation);u32(b,s.sequence);string(b,s.repository);digest(b,s.publisher);digest(b,s.catalog);u16(b,uint16_t(s.packages.size()));
     for(auto& p:s.packages){string(b,p.id);artifact(b,p.active);artifact(b,p.previous);u16(b,uint16_t(p.choices.size()));
-        for(auto& t:p.choices){string(b,t.id);u16(b,t.enabled?1:0);u32(b,t.granted);}}
+        for(auto& t:p.choices){string(b,t.id);u16(b,(t.enabled?1:0)|(t.auto_start?2:0));u32(b,t.granted);}}
     Digest sha{};if(b.size()+sha.size()>max_index||!c.hash(b.data(),b.size(),sha))return false;digest(b,sha);return true;
 }
 bool decode(const Bytes& b,const Crypto& c,State& s){
@@ -44,9 +44,11 @@ bool decode(const Bytes& b,const Crypto& c,State& s){
         for(auto& e:t.packages)if(e.id==p.id)return false;
         if(p.previous.present()&&p.previous.ver==p.active.ver)return false;
         for(unsigned j=0;j<count;++j){Choice x;uint16_t enabled;uint32_t granted;
-            if(!d.str(x.id,48)||!tool_id(x.id)||!d.u16(enabled)||enabled>1||!d.u32(granted)||(granted&~TW_PERM_ALL))return false;
+            if(!d.str(x.id,48)||!tool_id(x.id)||!d.u16(enabled)||enabled>3||enabled==2||!d.u32(granted)||(granted&~TW_PERM_ALL))return false;
             for(auto& old:p.choices)if(old.id==x.id)return false;
-            x.enabled=enabled;x.granted=granted;p.choices.push_back(std::move(x));}
+            x.enabled=(enabled&1)!=0;x.auto_start=(enabled&2)!=0;x.granted=granted;
+            if(x.auto_start&&!(granted&TW_PERM_BACKGROUND))return false;
+            p.choices.push_back(std::move(x));}
         t.packages.push_back(std::move(p));
     }
     if(!d.done())return false;
@@ -106,7 +108,7 @@ Result Manager::recover(){
         p.valid=load_artifact(p.id,p.active,archive,pkg)==Result::Ok;
         if(!p.valid)continue;
         p.manifest=std::move(pkg.manifest);
-        for(auto& c:p.choices){auto* t=tool(p.manifest,c.id);if(!t||(c.granted&~t->requested)){p.valid=false;break;}}
+        for(auto& c:p.choices){auto* t=tool(p.manifest,c.id);if(!t||(c.granted&~t->requested)||(c.auto_start&&(t->runtime!=Lua||!compatible(p.manifest,compat_)))){p.valid=false;break;}}
         if(p.choices.size()!=p.manifest.tools.size())p.valid=false;
     }
 
@@ -236,7 +238,25 @@ Result Manager::set_tool(const std::string& id,const std::string& tid,bool enabl
         unsigned count=0;for(auto& x:state_.packages)for(auto& c:x.choices)if(c.enabled&&!(x.id==id&&c.id==tid))++count;
         if(count>=max_enabled)return Result::Limit;
     }
-    State s=state_;for(auto& x:s.packages)if(x.id==id)for(auto& c:x.choices)if(c.id==tid){if(c.enabled==enabled&&c.granted==grants)return Result::Ok;c.enabled=enabled;c.granted=grants;return commit(std::move(s));}
+    State s=state_;for(auto& x:s.packages)if(x.id==id)for(auto& c:x.choices)if(c.id==tid){if(c.enabled==enabled&&c.granted==grants)return Result::Ok;c.enabled=enabled;c.granted=grants;if(!enabled||!(grants&TW_PERM_BACKGROUND))c.auto_start=false;return commit(std::move(s));}
+    return Result::NotFound;
+}
+Result Manager::set_auto_start(const std::string& id,const std::string& tid,bool enabled){
+    if(!ready_)return Result::Unavailable;
+    auto* p=find(id);if(!p||!p->valid)return Result::NotFound;
+    auto* t=tool(p->manifest,tid);auto* c=choice(*p,tid);
+    if(!t||!c)return Result::NotFound;
+    if(enabled&&(t->runtime!=Lua||!compatible(p->manifest,compat_)||!c->enabled||
+        !(c->granted&TW_PERM_BACKGROUND)))return Result::Incompatible;
+    if(c->auto_start==enabled)return Result::Ok;
+    if(enabled){
+        unsigned n=0;for(auto& x:state_.packages)for(auto& k:x.choices)if(k.auto_start)++n;
+        if(n>=max_auto_start)return Result::Limit;
+    }
+    State s=state_;
+    for(auto& x:s.packages)if(x.id==id)for(auto& k:x.choices)if(k.id==tid){
+        k.auto_start=enabled;return commit(std::move(s));
+    }
     return Result::NotFound;
 }
 Result Manager::remove(const std::string& id,bool stopped){

@@ -3,7 +3,7 @@
 #include "engine.h"
 #include <memory>
 namespace twatch::addons {
-enum class Action { Load, Refresh, Install, Remove, Rollback, SetTool, SetUrl, InspectKey, TrustKey, InstallDirect, ListSd, ImportSd, ImportSdBatch, OpenJson };
+enum class Action { Load, Refresh, Install, Remove, Rollback, SetTool, SetUrl, InspectKey, TrustKey, InstallDirect, ListSd, ImportSd, ImportSdBatch, OpenJson, SetAutoStart };
 struct Request {
     Action action=Action::Load;
     std::string package,tool,value;

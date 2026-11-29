@@ -18,15 +18,32 @@ boundary. No production ELF ABI or native launch route is enabled.
   same VM/state/owner and flagged work remain alive; foreground timers,
   subscriptions, requests and UI handles are cancelled/released. Back at
   the root screen and normal Exit still stop, not detach.
-- Add-on Manager shows **Stop background add-on**. Only one add-on session
-  is supported in this initial adapter; stop it before changing installed
-  packages or starting any other add-on. Built-in watch tools remain usable.
-  Reopening the service UI is a fresh session after stop, not reattachment.
-- Lock, PIN, stealth and shutdown stop even a detached owner.
-  Light/deep sleep is not an execution environment: until verified suspend
-  and wake scheduling exists, the host conservatively vetoes light sleep
-  while any add-on is attached. No automatic boot start, hardware wake,
-  indefinite native thread or permission elevation.
+- Add-on Manager shows **Stop all background add-ons** at the top,
+  and per-tool **Start background tool**, **Stop background tool**, and
+  **Enable/Disable auto-start** controls. Up to three live sessions are
+  admitted (one foreground at most, memory permitting), with two marked
+  auto-start tools at most to leave a foreground slot. Stopping one tool
+  does not stop the others; global Stop cancels queued boot starts too.
+- Screen lock/PIN no longer terminates an already detached service.
+  A visible tool with explicitly flagged background work is detached on
+  lock, with ordinary UI and input revoked. Other foreground tools stop.
+  Screen off alone retains the scene but delivery remains background-only.
+  Stealth and shutdown terminate services.
+- Auto-start is a **user** setting, off by default, allowed only for
+  enabled, compatible Lua tools granted Background. It is persisted in
+  the authenticated-package installed journal; permission revocation,
+  disable, package change or rollback clears auto-start. Existing journal
+  records decode as off; turn auto-start off before downgrading to a
+  firmware that does not recognize the new flag.
+- Boot loads only the local verified catalog, sequentially opens the marked
+  tools and calls `on_background_start()` without constructing their UI.
+  There is one attempt per boot, no network refresh or automatic restart
+  after failure. Manual background Start uses the same callback. Stopping
+  a service does not change its boot preference; disable auto-start to stop
+  future boot launches. Native ELF auto-start remains unavailable until the
+  production native path is validated.
+- Until verified suspend/wake behavior exists, active services block light
+  sleep. No add-on executes in deep sleep or starts unmanaged tasks.
 
 ## Lua SDK 1.1
 
@@ -46,6 +63,7 @@ end
 | `watch.storage_remove(path[, background])` | asynchronous private remove |
 | `watch.https(method, url[, body[, background]])` | still requires host HTTPS allowlist (default deny) |
 | `watch.background()` | detach once; permission + foreground required |
+| `on_background_start()` | required Lua function for headless launch; no visible scene |
 | `watch.foreground()` | boolean, UI availability for this owner |
 | `watch.exit()` | stop this session, including after detach |
 
@@ -71,7 +89,7 @@ services on the watch until hardware feasibility and recovery gates pass.
 The mixed-package [Background Monitor](../addons/examples/background-monitor)
 has one Lua battery sampler and one JSON help tool. It samples cached
 battery percentage once per minute and stores the latest value in private
-`battery.txt`. The user must tap Run in background.
+`battery.txt`. The user may tap Run in background, start it from Add-on Manager, or explicitly enable auto-start.
 
 The independent **Add-on package build** workflow builds all supported
 example packages and a signed catalog with a fresh ephemeral test key.
@@ -85,7 +103,7 @@ Do not enroll the CI test key on a production watch.
 ## Remaining physical/release gates
 
 - Run real watch screen-off/lock/stealth/sleep/stop tests and ensure a
-  detached service cannot draw UI, consume stale input or survive shutdown.
+  detached services continue through lock/off without drawing UI, consuming stale input or surviving shutdown.
 - Verify battery drain, time budgets, memory, SD/flash contention and
   24–48-hour soak. A live session currently prevents automatic light sleep.
 - Validate native 1,000-cycle isolated target probe and integrate exact

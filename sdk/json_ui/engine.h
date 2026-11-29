@@ -18,7 +18,7 @@ class Engine {
 public:
     explicit Engine(sdk::Transport& transport);
     ~Engine();
-    tw_status start(Launch&&);
+    tw_status start(Launch&&,bool headless=false);
     void tick(uint64_t now);
     bool active()const{return !sdk::empty(owner_);}
     tw_owner owner()const{return owner_;}
@@ -37,7 +37,7 @@ private:
     std::string script_;
     size_t lua_quota_=0;
     const char* error_=nullptr;
-    bool lua_started_=false;
+    bool lua_started_=false,headless_=false;
     void step();
     tw_status act(const Action&,const tw_event&);
     void fail(tw_status);

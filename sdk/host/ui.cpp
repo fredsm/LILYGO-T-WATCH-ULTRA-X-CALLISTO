@@ -218,8 +218,11 @@ tw_status Ui::begin_cleanup(tw_owner owner) {
     events_.clear_input(owner);
     return TW_OK;
 }
-tw_status Ui::begin_background_cleanup(tw_owner owner) {
-    auto rc=gate(owner);
+tw_status Ui::begin_background_cleanup(tw_owner owner,bool host) {
+    auto rc=host?owners_.authorize(owner,0):gate(owner);
+    if(host&&rc==TW_OK&&(!same(foreground_,owner)||exiting_))return TW_DENIED;
+    if(host&&rc==TW_OK&&background_cleanup_)return TW_OK;
+    if(host&&rc==TW_OK&&cleaning_)return TW_DENIED;
     if(rc!=TW_OK)return rc;
     rc=owners_.authorize(owner,TW_PERM_BACKGROUND);
     if(rc!=TW_OK)return rc;

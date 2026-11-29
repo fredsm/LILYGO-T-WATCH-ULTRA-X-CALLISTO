@@ -9,6 +9,7 @@
 #include "pin_lock_screen.h"
 #include "stealth.h"
 #include <Arduino.h>
+#include <array>
 #ifndef TWATCH_SIMULATOR
 #include <esp_timer.h>
 #endif
@@ -16,10 +17,29 @@ using namespace twatch::sdk;
 namespace {
 // UI-owned attachment, no cross-task raw reads; all inter-task communication
 // is via Transport. Manager owns the instance until all contexts have joined.
-Transport* host=nullptr;
-LvglRenderer* renderer=nullptr;
-uint64_t last=0;
-bool published=false,hidden=true;
+struct Attachment {
+    Transport* host=nullptr;
+    LvglRenderer* renderer=nullptr;
+    uint64_t last=0;
+    bool published=false,hidden=true;
+};
+std::array<Attachment,3> hosts{};
+bool any_hosts(){for(auto& a:hosts)if(a.host)return true;return false;}
+void hide(Attachment& a,bool locked){
+    if(!a.host)return;
+    auto& t=*a.host;
+    // PIN/lock may replace the active app screen. Retire its scene safely,
+    // keeping only explicitly approved background work. Stealth still stops.
+    if(stealth_active())t.request_exit();
+    else if(locked&&t.foreground_active()){
+        auto owner=t.runtime.ui.foreground();
+        if(!t.runtime.ui.detaching(owner)&&
+           (!t.runtime.background_work(owner)||t.runtime.background_detach(owner,true)!=TW_OK))t.request_exit();
+    }
+    t.ui_visibility(false);
+    if(!a.hidden)a.renderer->conceal();
+    a.hidden=true;
+}
 }
 uint64_t addon_sdk_monotonic_ms(){
 #ifdef TWATCH_SIMULATOR
@@ -29,69 +49,74 @@ uint64_t addon_sdk_monotonic_ms(){
 #endif
 }
 bool addon_sdk_attach(Transport& t,LvglRenderer& r){
-    if(!ui_task_is_owner()||host||power_shutting_down()||!t.quiescent()||t.shutdown_requested())return false;
-    host=&t;renderer=&r;published=false;hidden=true;
-    const bool visible=!power_screen_locked()&&!pin_lock_active()&&!stealth_active()&&!power_screen_off();
-    host->ui_visibility(visible);hidden=!visible;return true;
+    if(!ui_task_is_owner()||power_shutting_down()||!t.quiescent()||t.shutdown_requested())return false;
+    for(auto& a:hosts)if(a.host==&t)return false;
+    for(auto& a:hosts)if(!a.host){
+        a={&t,&r,0,false,true};
+        const bool visible=!power_screen_locked()&&!pin_lock_active()&&!stealth_active()&&!power_screen_off();
+        t.ui_visibility(visible);a.hidden=!visible;return true;
+    }
+    return false;
+}
+bool addon_sdk_detach(Transport& t){
+    if(!ui_task_is_owner()||!t.quiescent())return false;
+    for(auto& a:hosts)if(a.host==&t){a={};return true;}
+    return false;
 }
 bool addon_sdk_detach(){
     if(!ui_task_is_owner())return false;
-    if(host&&!host->quiescent())return false;
-    host=nullptr;renderer=nullptr;return true;
+    Attachment* one=nullptr;
+    for(auto& a:hosts)if(a.host){if(one)return false;one=&a;}
+    return !one||addon_sdk_detach(*one->host);
 }
 void addon_sdk_power_hidden(bool locked){
-    json_launch_cancel();
-    if(!host)return;
-    host->ui_visibility(false);
-    if(!hidden)renderer->conceal();
-    hidden=true;
-    if(locked)host->request_exit();
+    json_launch_cancel(); // only foreground launch cancellation
+    for(auto& a:hosts)hide(a,locked);
 }
 void addon_sdk_ui_tick(){
     if(!ui_task_is_owner())return;
     addon_manager_screen_tick();
-    if(!host)return;
-    const bool locked=power_screen_locked()||pin_lock_active()||stealth_active();
-    if(locked||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
-    else{
-        hidden=false;
-        if(renderer->has_scene()&&!renderer->scene_active())host->request_exit();
-        host->ui_visibility(true);
+    json_autostart_tick();
+    const bool locked=power_screen_locked()||pin_lock_active();
+    if(locked||stealth_active()||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
+    else for(auto& a:hosts)if(a.host){
+        a.hidden=false;
+        if(a.renderer->has_scene()&&!a.renderer->scene_active()&&
+           !a.host->runtime.ui.detaching(a.host->runtime.ui.foreground()))a.host->request_exit();
+        a.host->ui_visibility(true);
     }
     auto now=addon_sdk_monotonic_ms();
     json_session_dispatch(now);
-    if(!host)return;
-    renderer->set_now(now);host->ui_poll(*renderer);
-    if(!published||now-last>=1000){
-        if(host->publish(firmware_cached_samples(now,millis()))){published=true;last=now;}
+    for(auto& a:hosts)if(a.host){
+        a.renderer->set_now(now);a.host->ui_poll(*a.renderer);
+        if(!a.published||now-a.last>=1000){
+            if(a.host->publish(firmware_cached_samples(now,millis()))){a.published=true;a.last=now;}
+        }
     }
 }
 bool addon_sdk_handle_back(){
     if(json_launch_back())return true;
     if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!stealth_active()&&addon_manager_screen_back())return true;
-    if(!host||!host->foreground_active())return false;
     if(power_screen_off()||power_screen_locked()||pin_lock_active()||stealth_active())return false;
-    if(renderer->dismiss_keyboard())return true;
-    host->request_back();return true;
+    for(auto& a:hosts)if(a.host&&a.host->foreground_active()){
+        if(a.renderer->dismiss_keyboard())return true;
+        a.host->request_back();return true;
+    }
+    return false;
 }
-bool addon_sdk_sleep_blocked(){
-    // Conservative until Phase 3/4 implement suspend/resume for engines. An
-    // active session may have queued or executing work not visible to UI yet.
-    return twatch::addons::manager_working()||host;
-}
+bool addon_sdk_sleep_blocked(){return twatch::addons::manager_working()||any_hosts();}
 bool addon_sdk_shutdown_poll(){
+    json_background_stop(); // cancel queued starts and all detached services
     json_launch_cancel();
     if(twatch::addons::manager_working()){
         twatch::addons::manager_cancel();
 #ifdef TWATCH_SIMULATOR
-        twatch::addons::manager_poll(); // deterministic worker must acknowledge cancellation
+        twatch::addons::manager_poll();
 #endif
         return false;
     }
-    if(!host)return true;
-    addon_sdk_power_hidden(true);host->shutdown(true);
+    for(auto& a:hosts)if(a.host){hide(a,false);a.host->shutdown(true);}
     json_session_dispatch(addon_sdk_monotonic_ms());
-    if(!host)return true;
-    host->ui_poll(*renderer);
-    return false; // runtime owner and worker must detach before sleep
+    for(auto& a:hosts)if(a.host)a.host->ui_poll(*a.renderer);
+    return !any_hosts();
 }

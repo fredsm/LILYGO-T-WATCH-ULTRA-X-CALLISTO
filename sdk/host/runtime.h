@@ -21,8 +21,12 @@ public:
     Requests requests;
     Snapshots snapshots;
     bool foreground(tw_owner owner) const { return ui.foreground_available()&&same(ui.foreground(),owner); }
-    tw_status background_detach(tw_owner owner) {
-        auto rc=ui.begin_background_cleanup(owner);
+    bool background_work(tw_owner owner) const {
+        return owners.authorize(owner,TW_PERM_BACKGROUND)==TW_OK&&
+            (timers.has_background(owner)||requests.has_background(owner)||events.has_background(owner));
+    }
+    tw_status background_detach(tw_owner owner,bool host=false) {
+        auto rc=ui.begin_background_cleanup(owner,host);
         if(rc!=TW_OK)return rc;
         timers.clear_foreground(owner);requests.stop_foreground(owner);events.clear_foreground(owner);
         return TW_OK;

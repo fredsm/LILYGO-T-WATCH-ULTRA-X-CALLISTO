@@ -174,8 +174,8 @@ int Vm::init(lua_State* L){
     if(luaL_loadbufferx(L,s.source_.data(),s.source_.size(),"@addon","t")!=LUA_OK)return lua_error(L);
     if(micros_now()>=s.deadline_)return luaL_error(L,"Lua startup budget exceeded");
     lua_call(L,0,0);
-    lua_getglobal(L,"on_start");
-    if(lua_isnil(L,-1)){lua_pop(L,1);return 0;}
+    lua_getglobal(L,s.headless_?"on_background_start":"on_start");
+    if(lua_isnil(L,-1)){lua_pop(L,1);return s.headless_?luaL_error(L,"on_background_start required"):0;}
     if(!lua_isfunction(L,-1))return luaL_error(L,"on_start must be a function");
     lua_call(L,0,0);return 0;
 }
@@ -219,9 +219,9 @@ bool Vm::run(int(*fn)(lua_State*)){
     lua_settop(L_,0);return false;
 }
 bool Vm::start(std::string_view source,size_t quota,sdk::Transport& t,tw_owner o,
-               const ui::Document& doc,const std::array<tw_handle,ui::max_nodes>& handles,uint64_t now){
+               const ui::Document& doc,const std::array<tw_handle,ui::max_nodes>& handles,uint64_t now,bool headless){
     if(L_||source.empty()||source.size()>max_source||quota<32*1024||quota>512*1024)return false;
-    transport_=&t;owner_=o;doc_=&doc;handles_=&handles;quota_=quota;now_=now;source_=source;
+    transport_=&t;owner_=o;doc_=&doc;handles_=&handles;quota_=quota;now_=now;source_=source;headless_=headless;
     L_=lua_newstate(allocate,this);
     if(!L_){std::snprintf(error_.data(),error_.size(),"Lua memory limit");return false;}
     *static_cast<Vm**>(lua_getextraspace(L_))=this;

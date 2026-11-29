@@ -103,7 +103,7 @@ after that point is too late. Repeating cancel purges queued events.
 Background timers require explicit permission AND timer flag; SDK 1.1 requires at least 1000 ms delay/interval for background timers. Runtime
 event delivery admits only explicitly background-tagged work when another
 owner is foreground or screen is unavailable. No automatic wake source.
-Phase 7 keeps the conservative sleep veto while a session is alive, and stops all sessions on lock/shutdown. No add-on wake source is installed.
+Phase 7 keeps the conservative sleep veto while a session is alive, and allows opted-in background work through lock while stopping all sessions on shutdown. No add-on wake source is installed.
 
 ## 2G/2H — storage and networking
 

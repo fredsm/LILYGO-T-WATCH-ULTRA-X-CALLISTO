@@ -13,7 +13,8 @@ public:
     virtual Result list(std::vector<ObjectInfo>&)=0;
     virtual size_t free_bytes()=0;
 };
-struct Choice {std::string id;bool enabled=false;tw_permissions granted=0;};
+constexpr unsigned max_auto_start=2;
+struct Choice {std::string id;bool enabled=false;tw_permissions granted=0;bool auto_start=false;};
 struct Artifact {Version ver{};Digest sha{};uint32_t bytes=0;bool present()const{return bytes!=0;}};
 struct Installed {
     std::string id;Artifact active,previous;
@@ -40,6 +41,7 @@ public:
     Result remove(const std::string& id,bool runtime_quiescent);
     Result rollback(const std::string& id,bool runtime_quiescent);
     Result set_tool(const std::string& package,const std::string& tool,bool enabled,tw_permissions granted,bool runtime_quiescent);
+    Result set_auto_start(const std::string& package,const std::string& tool,bool enabled);
     Availability availability(const Remote&)const;
     const State& installed()const{return state_;}
     const Catalog& discovery()const{return discovery_;}

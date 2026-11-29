@@ -42,10 +42,10 @@ struct Test {
     u::Engine engine{transport};
     uint64_t now=0;
     void pump(unsigned n=100){for(unsigned i=0;i<n;++i){now+=20;engine.tick(now);transport.ui_poll(renderer);transport.worker_poll(io);}}
-    void start(std::string script,tw_permissions permission=0,uint16_t heap=64){
+    void start(std::string script,tw_permissions permission=0,uint16_t heap=64,bool headless=false){
         u::Launch l;assert(u::parse(doc,l.document)==a::Result::Ok);
         l.package="net.example.lua";l.tool="main";l.requested=permission;l.granted=permission;l.script=std::move(script);l.heap_kib=heap;
-        transport.ui_visibility(true);assert(engine.start(std::move(l))==TW_OK);pump();
+        transport.ui_visibility(!headless);assert(engine.start(std::move(l),headless)==TW_OK);pump();
     }
     void event(tw_handle h,tw_event_kind kind,const char* text=""){
         InputPacket p{};p.owner=engine.owner();p.widget=h;p.scene_epoch=renderer.epoch;p.kind=kind;
@@ -138,6 +138,25 @@ end
 )",TW_PERM_BACKGROUND|TW_PERM_STORAGE_PRIVATE);
     hidden.transport.ui_visibility(false);hidden.pump(300);
     assert(!hidden.engine.active()&&hidden.transport.quiescent()&&hidden.io.count==1);
+    Test boot;
+    boot.start(R"(
+function on_start() error("must not build a foreground tool") end
+function on_background_start()
+    assert(not watch.foreground())
+    assert(watch.timer(5000,0,true)==0)
+end
+function on_event(kind)
+    if kind=="timer" then
+        assert(watch.set_text("result","hidden")~=0)
+        watch.exit()
+    end
+end
+)",TW_PERM_BACKGROUND,64,true);
+    assert(boot.engine.active()&&boot.transport.background_active()&&boot.renderer.nodes.empty());
+    boot.pump(300);assert(!boot.engine.active()&&boot.transport.quiescent());
+    Test missing;
+    missing.start("function on_start() end",TW_PERM_BACKGROUND,64,true);
+    assert(!missing.engine.active()&&missing.engine.error());
     Test no;
     no.start(R"(
 function on_start()

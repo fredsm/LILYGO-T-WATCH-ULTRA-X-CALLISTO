@@ -5,18 +5,19 @@
 namespace twatch::addons::ui {
 Engine::Engine(sdk::Transport& t):transport_(t){}
 Engine::~Engine()=default;
-tw_status Engine::start(Launch&& launch){
+tw_status Engine::start(Launch&& launch,bool headless){
+    if(headless&&(launch.script.empty()||!(launch.granted&TW_PERM_BACKGROUND)))return TW_DENIED;
     if(active()||launch.document.nodes.empty()||launch.document.nodes.size()>max_nodes||launch.document.start>=launch.document.nodes.size())return TW_INVALID;
     // JSON actions have no privileged services. Use persisted consent as
     // metadata, but never issue SDK network/hardware/background operations.
     auto rc=transport_.runtime.owners.activate(launch.package,launch.tool,launch.requested,launch.granted,owner_);
     if(rc!=TW_OK)return rc;
-    rc=transport_.start(owner_,true);
+    rc=transport_.start(owner_,!headless);
     if(rc!=TW_OK){
         transport_.runtime.begin_stop(owner_);
         transport_.runtime.finish_stop(owner_,true);owner_={};return rc;
     }
-    document_=std::move(launch.document);handles_={};built_=0;shown_=false;status_=TW_OK;
+    document_=std::move(launch.document);handles_={};built_=0;shown_=headless;headless_=headless;status_=TW_OK;
     script_=std::move(launch.script);lua_quota_=size_t(launch.heap_kib)*1024;lua_started_=false;error_=nullptr;
     return TW_OK;
 }
@@ -68,7 +69,7 @@ void Engine::step(){
     auto& runtime=transport_.runtime;
     if(!active()||!transport_.callbacks_allowed())return;
     const bool foreground=runtime.foreground(owner_);
-    if(!foreground&&(!lua_started_||!vm_||runtime.owners.authorize(owner_,TW_PERM_BACKGROUND)!=TW_OK))return;
+    if(!foreground&&((!headless_&&(!lua_started_||!vm_))||runtime.owners.authorize(owner_,TW_PERM_BACKGROUND)!=TW_OK))return;
     // At most two ordinary creation commands per turn. Never build all
     // LVGL objects synchronously or overflow the SDK command mailbox.
     if(!shown_){
@@ -91,7 +92,7 @@ void Engine::step(){
     if(!script_.empty()&&!lua_started_){
         if(runtime.ui.pending()||transport_.activity_pending())return;
         vm_.reset(new(std::nothrow) lua::Vm);
-        if(!vm_||!vm_->start(script_,lua_quota_,transport_,owner_,document_,handles_,now_)){
+        if(!vm_||!vm_->start(script_,lua_quota_,transport_,owner_,document_,handles_,now_,headless_)){
             error_="Lua startup failed (script, resource or execution budget)";fail(TW_INVALID);return;
         }
         lua_started_=true;std::string{}.swap(script_);return;

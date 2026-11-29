@@ -90,7 +90,7 @@ disabled pending physical measurements and Arduino integration. See
 [Phase 6 native engine](addon-native-phase6.md).
 
 Phase 7 starts integration and hardening with SDK 1.1 managed background
-callbacks, a one-session stop control, a mixed JSON/Lua sample package and
+callbacks, global/per-tool stop controls, limited concurrent services and opt-in auto-start, a mixed JSON/Lua sample package and
 an independent test packaging workflow. See [Phase 7](addon-phase7.md).
 Native production launch, real-device sleep/power measurements, recovery
 and publisher release gates remain pending.

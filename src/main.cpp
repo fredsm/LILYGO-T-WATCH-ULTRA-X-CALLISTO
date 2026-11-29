@@ -1,5 +1,6 @@
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
+#include "json_session.h"
 #endif
 #include "radio_manager.h"
 #include <Arduino.h>
@@ -1945,6 +1946,9 @@ void setup()
     gps_service_init();
     i2c_bus_runtime(true);
     diagnostics_init();
+#ifdef TWATCH_ADDON_SDK
+    json_autostart_begin();
+#endif
 }
 
 void loop()

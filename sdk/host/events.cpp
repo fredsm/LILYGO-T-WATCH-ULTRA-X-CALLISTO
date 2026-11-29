@@ -100,6 +100,10 @@ void Events::clear_input(tw_owner owner) {
         if (same(owner, queue_[i].owner) && input(queue_[i].event.kind)) erase(i); else ++i;
 }
 
+bool Events::has_background(tw_owner owner) const {
+    for(unsigned i=0;i<count_;++i)if(same(queue_[i].owner,owner)&&(queue_[i].event.flags&TW_EVENT_BACKGROUND))return true;
+    return false;
+}
 void Events::clear_foreground(tw_owner owner) {
     for(auto& s:subscriptions_)if(same(s.owner,owner))s={};
     for(unsigned i=0;i<count_;)
@@ -158,6 +162,10 @@ uint64_t Timers::next_deadline(bool available, tw_owner fg) const {
     uint64_t result = NEVER;
     for (const auto& t : timers_) if (eligible(t, available, fg)) result = std::min(result, t.due);
     return result;
+}
+bool Timers::has_background(tw_owner owner) const {
+    for(auto& t:timers_)if(!empty(t.handle)&&same(t.owner,owner)&&t.background)return true;
+    return false;
 }
 void Timers::clear_foreground(tw_owner owner) {
     for(auto& t:timers_)if(same(t.owner,owner)&&!t.background&&!empty(t.handle)){

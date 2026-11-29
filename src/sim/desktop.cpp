@@ -10,6 +10,9 @@
 #include "desktop_test.hpp"
 #include <memory>
 #include "screens.hpp"
+#ifdef TWATCH_ADDON_SDK
+#include "json_session.h"
+#endif
 #include "clock.hpp"
 #include "pointer.hpp"
 #include "keyboard.hpp"
@@ -159,6 +162,9 @@ int main(int argc,char** argv) {
     bool contact=false;int captured_button=-1;
     bool power_contact=false;
     power_init();
+#ifdef TWATCH_ADDON_SDK
+    json_autostart_begin();
+#endif
     auto input_blocked=[](){return power_screen_locked() || power_screen_off();};
     auto power_down=[&](){
         if(power_contact || sim::startup_active())return;

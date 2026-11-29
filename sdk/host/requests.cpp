@@ -208,6 +208,10 @@ void Requests::stop(tw_owner owner) {
         else drop(e);
     }
 }
+bool Requests::has_background(tw_owner owner) const {
+    for(auto& e:entries_)if(e.state!=State::Free&&e.state!=State::Cancelling&&same(e.owner,owner)&&(e.spec.flags&TW_REQUEST_BACKGROUND))return true;
+    return false;
+}
 bool Requests::quiescent(tw_owner owner) const {
     for(const auto& e:entries_) if(e.state!=State::Free && same(e.owner,owner)) return false;
     return true;

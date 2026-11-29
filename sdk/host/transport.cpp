@@ -8,6 +8,7 @@ tw_status Transport::start(tw_owner owner,bool foreground) {
     auto rc=runtime.owners.authorize(owner,0);
     if(rc!=TW_OK) return fail(rc);
     if(!empty(active_[owner.slot-1])) return fail(TW_BUSY);
+    if(!foreground&&runtime.owners.authorize(owner,TW_PERM_BACKGROUND)!=TW_OK)return fail(TW_DENIED);
     if(foreground) {
         if(!visible_.load(std::memory_order_acquire)) return fail(TW_UNAVAILABLE);
         runtime.ui.available(true);
@@ -17,6 +18,7 @@ tw_status Transport::start(tw_owner owner,bool foreground) {
         exit_.store(false,std::memory_order_release);
         foreground_active_.store(true,std::memory_order_release);
     }
+    if(!foreground){background_active_.store(true,std::memory_order_release);exit_.store(false,std::memory_order_release);}
     active_[owner.slot-1]=owner; publish_state(); return TW_OK;
 }
 tw_status Transport::stop(tw_owner owner) {

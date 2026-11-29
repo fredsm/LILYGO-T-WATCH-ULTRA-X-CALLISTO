@@ -31,6 +31,7 @@ public:
     void stop(tw_owner);
     void stop_foreground(tw_owner);
     bool quiescent(tw_owner) const;
+    bool has_background(tw_owner) const;
 private:
     enum class State : uint8_t { Free, Queued, InFlight, Cancelling, Ready };
     struct Entry {

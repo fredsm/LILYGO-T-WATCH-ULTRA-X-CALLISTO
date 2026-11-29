@@ -104,6 +104,9 @@ int main(){
     assert(pos!=std::string::npos);
     m.replace(pos,strlen("\"runtime\":\"json\""),"\"runtime\":\"lua\",\"entry\":\"scripts/main.lua\"");
     auto service=archive(key,m,"scripts/main.lua",scene,R"(
+        function on_background_start()
+            assert(watch.timer(1000,1000,true)==0)
+        end
         function on_start()
             assert(watch.timer(1000,1000,true)==0)
             assert(watch.background()==0)
@@ -123,11 +126,35 @@ int main(){
     assert(json_background_running()&&lv_screen_active()==home);
     assert(!manager_start({Action::Remove,"net.test.demo"}));
     addon_manager_screen_show(false);pump();
-    auto* stop=find(lv_screen_active(),&lv_label_class,"Stop background add-on");assert(stop);
+    auto* stop=find(lv_screen_active(),&lv_label_class,"Stop all background add-ons");assert(stop);
     lv_obj_send_event(lv_obj_get_parent(stop),LV_EVENT_CLICKED,nullptr);pump();
     assert(!json_background_running()&&!addon_sdk_sleep_blocked());
     assert(addon_manager_launch(ref));pump(120);
     assert(json_background_running());
-    addon_sdk_power_hidden(true);pump();
+    screenlock();pump(120);assert(json_background_running(ref));
+    screenunlock();pump();assert(json_background_running(ref));
+    json_background_stop(ref);pump();assert(!json_background_running()&&!addon_sdk_sleep_blocked());
+    // Headless start does not change active screen. Persist startup preference,
+    // then simulate the boot scheduler and run two distinct tools concurrently.
+    auto second_manifest=m;
+    auto package_pos=second_manifest.find("net.test.demo");
+    second_manifest.replace(package_pos,strlen("net.test.demo"),"net.test.other");
+    auto second=archive(key,second_manifest,"scripts/main.lua",scene,R"(
+        function on_background_start() assert(watch.timer(1000,1000,true)==0) end
+    )");
+    manager_fixture(install.value,second);job(install);
+    Request en2{Action::SetTool,"net.test.other","main"};en2.enabled=true;en2.grants=TW_PERM_BACKGROUND;job(en2);
+    Request auto1{Action::SetAutoStart,"net.test.demo","main"};auto1.enabled=true;job(auto1);
+    Request auto2{Action::SetAutoStart,"net.test.other","main"};auto2.enabled=true;job(auto2);
+    auto* before=lv_screen_active();
+    screenlock();json_autostart_begin();pump(200);
+    const char* other="addon:net.test.other/main";
+    assert(json_background_running(ref)&&json_background_running(other)&&json_background_count()==2);
+    assert(lv_screen_active()==before);
+    screenunlock();
+    json_background_stop(ref);pump();assert(!json_background_running(ref)&&json_background_running(other));
+    addon_manager_screen_show(false);pump();
+    auto* global=find(lv_screen_active(),&lv_label_class,"Stop all background add-ons");assert(global);
+    lv_obj_send_event(lv_obj_get_parent(global),LV_EVENT_CLICKED,nullptr);pump();
     assert(!json_background_running()&&!addon_sdk_sleep_blocked());
 }

@@ -32,7 +32,7 @@ public:
     tw_status take(tw_ui_command&);
     // Separate guaranteed teardown handshake, not blocked by a full queue.
     tw_status begin_cleanup(tw_owner);
-    tw_status begin_background_cleanup(tw_owner);
+    tw_status begin_background_cleanup(tw_owner,bool host=false);
     bool detaching(tw_owner owner) const { return cleanup_pending(owner) && background_cleanup_; }
     bool take_cleanup(tw_owner&);
     tw_status finish_cleanup(tw_owner);

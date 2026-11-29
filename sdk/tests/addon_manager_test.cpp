@@ -99,6 +99,28 @@ int main(){
     assert(direct_retry.rollback("net.test.demo",true)==Result::Ok);
     assert(direct_retry.find("net.test.demo")->active.ver.str()=="1.0.0");
     assert(direct_retry.installed().sequence==2);
+    // Auto-start is an explicit persisted user choice, never a manifest grant.
+    Memory boot_fs;Manager boot_mgr(boot_fs,crypto);assert(boot_mgr.recover()==Result::Ok);
+    auto lua_manifest=[](std::string v){
+        auto m=manifest(v,"\"background\"");
+        auto pos=m.find("\"runtime\":\"json\"");
+        m.replace(pos,strlen("\"runtime\":\"json\""),"\"runtime\":\"lua\",\"entry\":\"scripts/main.lua\"");
+        return m;
+    };
+    auto boot_pkg=archive(key,lua_manifest("1.0.0"),"scripts/main.lua","{}","function on_background_start() end");
+    assert(boot_mgr.install_direct(boot_pkg,true)==Result::Ok);
+    assert(boot_mgr.set_auto_start("net.test.demo","main",true)==Result::Incompatible);
+    assert(boot_mgr.set_tool("net.test.demo","main",true,TW_PERM_BACKGROUND,true)==Result::Ok);
+    assert(boot_mgr.set_auto_start("net.test.demo","main",true)==Result::Ok);
+    Manager reboot(boot_fs,crypto);assert(reboot.recover()==Result::Ok);
+    assert(reboot.find("net.test.demo")->choices[0].auto_start);
+    assert(reboot.set_tool("net.test.demo","main",false,0,true)==Result::Ok);
+    assert(!reboot.find("net.test.demo")->choices[0].auto_start);
+    assert(reboot.set_tool("net.test.demo","main",true,TW_PERM_BACKGROUND,true)==Result::Ok);
+    assert(reboot.set_auto_start("net.test.demo","main",true)==Result::Ok);
+    auto boot_update=archive(key,lua_manifest("1.1.0"),"scripts/main.lua","{}","function on_background_start() end");
+    assert(reboot.install_direct(boot_update,true)==Result::Ok);
+    assert(!reboot.find("net.test.demo")->choices[0].auto_start); // changed code needs new consent
     // All 30 independent packages and their enabled choices survive reboot.
     Memory many;Manager maxed(many,crypto);assert(maxed.recover()==Result::Ok);
     for(unsigned i=0;i<max_packages+1;++i){

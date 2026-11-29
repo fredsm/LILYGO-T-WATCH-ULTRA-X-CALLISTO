@@ -4,6 +4,7 @@
 // an instance; normal boot does not allocate Transport or start any task.
 namespace twatch::sdk {class Transport;class LvglRenderer;}
 bool addon_sdk_attach(twatch::sdk::Transport&,twatch::sdk::LvglRenderer&);
+bool addon_sdk_detach(twatch::sdk::Transport&);
 bool addon_sdk_detach(); // manager must first stop and join dispatcher/worker
 uint64_t addon_sdk_monotonic_ms();
 void addon_sdk_ui_tick();

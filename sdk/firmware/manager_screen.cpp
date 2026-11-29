@@ -10,7 +10,8 @@
 using namespace twatch::addons;
 namespace {
 lv_obj_t *screen=nullptr,*body=nullptr,*editor=nullptr,*field=nullptr,*keyboard=nullptr;
-bool from_settings=false,dirty=false,sd_page=false,last_background=false;
+bool from_settings=false,dirty=false,sd_page=false;
+unsigned last_revision=0;
 Action editor_action=Action::SetUrl;
 std::string selection,permission_review,launch_error;
 Request confirm;
@@ -41,11 +42,11 @@ void action(const char* text,Request r){
     auto* b=button(text,[](lv_event_t* e){
         auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i>=actions.size()||manager_busy())return;
         auto r=actions[i];
-        if(r.action==Action::Remove||r.action==Action::Rollback||r.action==Action::ImportSdBatch||(r.action==Action::SetTool&&r.grants)){
+        if(r.action==Action::Remove||r.action==Action::Rollback||r.action==Action::ImportSdBatch||(r.action==Action::SetTool&&r.grants)||(r.action==Action::SetAutoStart&&r.enabled)){
             confirm=std::move(r);confirm_pending=true;dirty=true;
         }else submit(std::move(r));
     },id);
-    if(manager_busy())lv_obj_add_state(b,LV_STATE_DISABLED);
+    if(manager_busy()||(json_sessions_active()&&actions[id].action!=Action::SetAutoStart))lv_obj_add_state(b,LV_STATE_DISABLED);
 }
 void open_editor(Action a){
     editor_action=a;
@@ -65,17 +66,16 @@ void rebuild(){
     const auto& v=manager_view();
     label(manager_busy()?"Working...":message(v.result));
     if(!launch_error.empty())label(launch_error);
-    if(json_background_running()){
-        label("Background add-on active. Stop it before opening another tool or changing packages.");
-        button("Stop background add-on",[](lv_event_t*){json_background_stop();dirty=true;});
-        return;
-    }
+    label("Background running: "+std::to_string(json_background_count()));
+    button("Stop all background add-ons",[](lv_event_t*){json_background_stop();dirty=true;});
+    if(json_sessions_active())label("Stop active tools before installing, updating or changing permissions.");
     if(manager_busy())return;
     if(!v.detail.empty())label(v.detail);
     if(confirm_pending){
         label(confirm.action==Action::Remove?"Remove package? Private data is retained.":
               confirm.action==Action::Rollback?"Restore previous verified version?":
               confirm.action==Action::ImportSdBatch?"Import all listed signed packages? Each is installed separately.":
+              confirm.action==Action::SetAutoStart?"Start this approved Lua tool automatically after watch boot, even if locked?":
               "Grant permissions: "+permission_names(confirm.grants)+"?");
         if(confirm.action==Action::ImportSdBatch)for(auto& f:confirm.files)label(f);
         button("Confirm",[](lv_event_t*){submit(confirm);});
@@ -116,6 +116,25 @@ void rebuild(){
                     button(t.runtime==Lua?"Open Lua tool":"Open JSON tool",[](lv_event_t* e){auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i<actions.size())addon_manager_launch(actions[i].value.c_str());},n);
                 }
                 label(t.name+(c->enabled?" (enabled)":" (disabled)")+"\nRequested: "+permission_names(t.requested)+"\nGranted: "+permission_names(c->granted));
+                if(c->enabled&&t.runtime==Lua&&(c->granted&TW_PERM_BACKGROUND)){
+                    const std::string ref="addon:"+selection+"/"+t.id;
+                    const bool running=json_background_running(ref.c_str()),pending=json_background_pending(ref.c_str());
+                    label(std::string("Background: ")+(running?"Running":pending?"Starting":"Stopped")+
+                          "\nAuto-start: "+(c->auto_start?"On":"Off"));
+                    if(auto* error=json_background_error(ref.c_str()))label(error);
+                    Request bg{Action::OpenJson};bg.value=ref;
+                    const auto n=actions.size();actions.push_back(bg);
+                    auto* b=button(running||pending?"Stop background tool":"Start background tool",[](lv_event_t* e){
+                        auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i>=actions.size())return;
+                        const auto ref=actions[i].value;
+                        if(json_background_running(ref.c_str())||json_background_pending(ref.c_str()))json_background_stop(ref.c_str());
+                        else json_background_start(ref.c_str());
+                        dirty=true;
+                    },n);
+                    if(manager_busy()&&!running&&!pending)lv_obj_add_state(b,LV_STATE_DISABLED);
+                    Request a{Action::SetAutoStart,selection,t.id};a.enabled=!c->auto_start;
+                    action(c->auto_start?"Disable auto-start":"Enable auto-start",a);
+                }
                 Request q{Action::SetTool,selection,t.id};q.enabled=!c->enabled;q.grants=c->enabled?0:c->granted;
                 action(c->enabled?"Disable and revoke":"Enable with current grants",q);
                 if(t.requested&&!c->enabled){q.enabled=true;q.grants=t.requested;action("Review & grant requested",q);}
@@ -133,7 +152,7 @@ void rebuild(){
         return;
     }else{
         label("Trusted publisher SHA-256:\n"+v.fingerprint);
-        if(v.ready){
+        if(v.ready&&!json_sessions_active()){
             action("Refresh repository",{Action::Refresh});
             button("Install from HTTPS URL",[](lv_event_t*){open_editor(Action::InstallDirect);});
             button("Import from SD card",[](lv_event_t*){sd_page=true;submit({Action::ListSd});dirty=true;});
@@ -151,7 +170,7 @@ void rebuild(){
         if(packages.empty())label("No packages in the installed or cached catalog.");
     }
     label("Catalog source:\n"+v.url);
-    button("Change source URL",[](lv_event_t*){open_editor(Action::SetUrl);});
+    if(!json_sessions_active())button("Change source URL",[](lv_event_t*){open_editor(Action::SetUrl);});
     action("Reload local state",{Action::Load});
 }
 void create(){
@@ -183,7 +202,7 @@ void create(){
 void addon_manager_screen_show(bool settings){
     if(!screen)create();
     from_settings=settings;selection.clear();sd_page=false;confirm_pending=false;launch_error.clear();
-    lv_scr_load(screen);if(!manager_busy())manager_start({Action::Load});dirty=true;rebuild();
+    lv_scr_load(screen);if(!manager_busy()&&!json_sessions_active())manager_start({Action::Load});dirty=true;rebuild();
 }
 bool addon_manager_screen_back(){
     if(!screen||lv_screen_active()!=screen)return false;
@@ -194,8 +213,8 @@ bool addon_manager_screen_back(){
     if(from_settings)settings_screen_show();else tools_screen_show();return true;
 }
 void addon_manager_screen_tick(){
-    const bool background=json_background_running();
-    if(background!=last_background){last_background=background;dirty=true;}
+    const unsigned current=json_session_revision();
+    if(current!=last_revision){last_revision=current;dirty=true;}
     if(manager_poll()){dirty=true;if(manager_view().action!=Action::OpenJson)tools_screen_apply_layout();json_launch_completed();}
     if(screen&&lv_screen_active()==screen&&dirty)rebuild();
 }

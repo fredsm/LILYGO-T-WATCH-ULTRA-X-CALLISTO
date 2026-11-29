@@ -14,7 +14,7 @@ public:
     Vm(const Vm&)=delete;
     Vm& operator=(const Vm&)=delete;
     bool start(std::string_view source,size_t quota,sdk::Transport&,tw_owner,
-               const ui::Document&,const std::array<tw_handle,ui::max_nodes>&,uint64_t now);
+               const ui::Document&,const std::array<tw_handle,ui::max_nodes>&,uint64_t now,bool headless=false);
     bool event(const tw_event&,uint64_t now);
     void close();
     const char* error()const{return error_.data();}
@@ -28,6 +28,7 @@ private:
     const std::array<tw_handle,ui::max_nodes>* handles_=nullptr;
     uint64_t now_=0,deadline_=0;
     unsigned instructions_=0,calls_=0;
+    bool headless_=false;
     std::string_view source_;
     const tw_event* event_=nullptr;
     std::array<char,161> error_{};
