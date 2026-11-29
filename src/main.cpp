@@ -1315,6 +1315,153 @@ static void update_clock()
 
 // Firmware name + version surfaced in the boot banner so support tickets carry
 // a fixed anchor. Bump FW_VERSION on each cut.
+
+
+// Shared firmware/simulator navigation actions. No GPIO or timing here.
+static void navigation_forward_step(){
+    if (lv_screen_active() == clock_screen)
+        layout_open_home(HomeInput::Power);
+    else if (tool_shortcuts_step(true)||layout_radio_step(true)) return;
+    else if (time_screen_from_clock()) clock_screen_show();
+    else if (meshtastic_screen_is_active())
+        nodes_screen_show();
+    else if (nodes_screen_is_active())
+        send_message_screen_show();
+    else if (send_message_screen_is_active()) {
+        if (map_screen_available()) map_screen_show();
+        else                        configuration_screen_show();
+    } else if (map_screen_is_active())
+        configuration_screen_show();
+    else if (configuration_screen_is_active()) {configuration_screen_commit();clock_screen_show();}
+    else if (settings_screen_is_active() || quick_controls_screen_is_active())
+        clock_screen_show();
+}
+static void navigation_back_step(){
+    if(onboarding_screen_is_active())return;
+#ifdef TWATCH_ADDON_SDK
+    if(addon_sdk_handle_back())return;
+#endif
+    if(layout_manager_screen_back())return;
+    if(tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
+    if (diagnostics_screen_is_active()) {
+        task_manager_show();
+    } else if (settings_screen_is_active()) {
+        clock_screen_show();
+    } else if (time_screen_is_active()) {
+        time_screen_back();
+    } else if (wardriver_screen_is_active()) {
+        tools_screen_show();
+    } else if (nfc_write_screen_is_active()) {
+        nfc_screen_show();
+    } else if (layout_radio_step(false)) {
+        return;
+    } else if (configuration_screen_is_active()) {
+        // BOOT mirrors swipe-LEFT: commit edits then step back
+        // through the chain Config -> Map (if tiles present)
+        // -> Send Message.
+        configuration_screen_commit();
+        if (map_screen_available()) map_screen_show();
+        else                        send_message_screen_show();
+    } else if (map_screen_is_active()) {
+        send_message_screen_show();
+    } else if (send_message_screen_is_active()) {
+        nodes_screen_show();
+    } else if (nodes_screen_is_active()) {
+        meshtastic_screen_show();
+    } else if (meshtastic_screen_is_active()) {
+        clock_screen_show();
+    } else if (analyze_screen_is_active()
+            || bt_analyze_screen_is_active()
+            || lora_analyze_screen_is_active()) {
+        // Each *_stop() is a no-op when its analyzer isn't running,
+        // so calling all three keeps the boot-button exit path the
+        // same regardless of which one the user is currently on.
+        // Without this, leaving via the back button would leave
+        // WiFi promiscuous channel-hopping, BLE still scanning, or
+        // pager/TPMS/APRS silently dropped — never re-armed.
+        analyze_screen_stop();
+        bt_analyze_screen_stop();
+        lora_analyze_screen_stop();
+        tools_screen_show();
+    } else if (camera_screen_is_active()) {
+        // Drop the WiFi-beacon + BLE consumers so the radio isn't left
+        // scanning after we leave the live camera list.
+        camera_screen_stop();
+        tools_screen_show();
+    } else if (deauther_screen_is_active()) {
+        // Halt any in-progress deauth flood and tear the radio back down.
+        deauther_screen_stop();
+        tools_screen_show();
+    } else if (wpa3_sae_screen_is_active()) {
+        // Stop the SAE Commit flood + free the mbedTLS state.
+        wpa3_sae_screen_stop();
+        tools_screen_show();
+    } else if (arp_mitm_screen_is_active()) {
+        // Stop any poison loop, heal the ARP caches, restore the radio.
+        arp_mitm_screen_stop();
+        tools_screen_show();
+    } else if (ble_pair_screen_is_active()) {
+        // Detach the passive BLE scan consumer before leaving.
+        ble_pair_screen_stop();
+        tools_screen_show();
+    } else if (skimmer_screen_is_active()) {
+        skimmer_screen_stop();
+        tools_screen_show();
+    } else if (drone_screen_is_active()) {
+        drone_screen_stop();
+        tools_screen_show();
+    } else if (gatt_explorer_screen_is_active()) {
+        gatt_explorer_screen_stop();
+        tools_screen_show();
+    } else if (phantom_flood_screen_is_active()) {
+        phantom_flood_screen_stop();
+        tools_screen_show();
+    } else if (rid_spoof_screen_is_active()) {
+        rid_spoof_screen_stop();
+        tools_screen_show();
+    } else if (subghz_sentinel_screen_is_active()) {
+        subghz_sentinel_screen_stop();
+        tools_screen_show();
+    } else if (printer_screen_is_active()) {
+        printer_screen_stop();
+        tools_screen_show();
+    } else if (mifare_screen_is_active()) {
+        // Deactivate + power the NFC field down before leaving.
+        mifare_screen_stop();
+        tools_screen_show();
+    } else if (badusb_screen_is_active()) {
+        // Abort any in-progress keystroke injection before leaving.
+        badusb_screen_stop();
+        tools_screen_show();
+    } else if (waterfall_screen_is_active()) {
+        // Release the promiscuous WiFi so the band analyzer isn't left
+        // channel-locked after we leave.
+        waterfall_screen_stop();
+        tools_screen_show();
+    } else if (nfc_credit_screen_is_active()) {
+        tools_screen_show();
+    } else if (lv_screen_active() == clock_screen) {
+        layout_open_home(HomeInput::Back);
+    } else {
+        clock_screen_show();
+    }
+}
+static void navigation_return_home(){
+    if(pin_lock_active()||onboarding_screen_is_active())return;
+    // Walk the normal exit paths so radio/tools cleanup and configuration
+    // commits still run. An asynchronous add-on exit may need another tick.
+    for(unsigned i=0;i<16&&lv_screen_active()!=clock_screen;++i){
+        auto* previous=lv_screen_active();
+        navigation_back_step();
+        if(lv_screen_active()==previous){
+#ifdef TWATCH_ADDON_SDK
+            // SDK back requests are cooperative; don't bypass a running session.
+            if(!layout_manager_screen_is_active()&&!tool_shortcuts_active())break;
+#endif
+        }
+    }
+}
+
 #define FW_NAME    "13:37"
 #define FW_VERSION "1.0.0"
 
@@ -1829,10 +1976,10 @@ void setup()
 
     // Power button short press cycles forward through screens:
     //   - clock -> GPS -> LoRa -> WiFi -> Bluetooth -> NFC
+    //   - NFC -> clock; horizontal radio gestures follow this same chain.
     //   - meshtastic -> nodes -> send_message -> map (when tiles exist)
-    //     -> configuration (the same chain swipe-RIGHT follows on the
-    //     Meshtastic family of screens, so the user can navigate via
-    //     buttons or gestures interchangeably)
+    //     -> configuration -> clock (same chain as swipe-RIGHT)
+    //   - favorite pages -> Time -> clock (swipe-LEFT chain)
     //   - settings -> clock
     instance.onEvent([](DeviceEvent_t event, void *params, void *user_data) {
         const auto type = instance.getPMUEventType(params);
@@ -1848,30 +1995,8 @@ void setup()
 #ifdef TWATCH_ADDON_SDK
             if (addon_sdk_handle_back()) return;
 #endif
-            if (layout_manager_screen_back()) return;
-            if (lv_screen_active() == clock_screen)
-                layout_open_home(HomeInput::Power);
-            else if (gps_screen_is_active())
-                lora_screen_show();
-            else if (lora_screen_is_active())
-                wifi_radio_screen_show();
-            else if (wifi_radio_screen_is_active())
-                bluetooth_screen_show();
-            else if (bluetooth_screen_is_active())
-                nfc_screen_show();
-            else if (meshtastic_screen_is_active())
-                nodes_screen_show();
-            else if (nodes_screen_is_active())
-                send_message_screen_show();
-            else if (send_message_screen_is_active()) {
-                if (map_screen_available()) map_screen_show();
-                else                        configuration_screen_show();
-            } else if (map_screen_is_active())
-                configuration_screen_show();
-            // configuration_screen: swipe-RIGHT is unbound, so power
-            // button is intentionally a no-op there too.
-            else if (settings_screen_is_active() || quick_controls_screen_is_active())
-                clock_screen_show();
+            if (onboarding_screen_is_active()||tool_shortcuts_editor_back()||layout_manager_screen_back()) return;
+            navigation_forward_step();
         }
     }, POWER_EVENT, NULL);
 
@@ -1945,133 +2070,30 @@ void loop()
     addon_sdk_ui_tick();
 #endif
 
-    // Back button (GPIO0) — consumed here, outside ISR context.
-    // 250 ms debounce: mechanical bounce on GPIO0 can fire several FALLING
-    // edges per press, which would skip multiple screens in one tap.
-    static uint32_t last_back_ms = 0;
-    if (event_take_back()) {
-        DiagScope diag_buttons(DiagStage::Buttons);
-        uint32_t now = millis();
-        if (now - last_back_ms < 250) {
-            // ignore bounce
-        } else if (!power_screen_off()) {
-            last_back_ms = now;
-            power_note_activity(now);
-            dim_reset_activity();
-            if (clock_vibrate) instance.vibrator();
-            if (pin_lock_handle_button()) return;
-#ifdef TWATCH_ADDON_SDK
-            if (addon_sdk_handle_back()) return;
-#endif
-            if (layout_manager_screen_back()) return;
-            if (diagnostics_screen_is_active()) {
-                task_manager_show();
-            } else if (settings_screen_is_active()) {
-                clock_screen_show();
-            } else if (time_screen_is_active()) {
-                time_screen_back();
-            } else if (wardriver_screen_is_active()) {
-                tools_screen_show();
-            } else if (nfc_write_screen_is_active()) {
-                nfc_screen_show();
-            } else if (nfc_screen_is_active()) {
-                bluetooth_screen_show();
-            } else if (bluetooth_screen_is_active()) {
-                wifi_radio_screen_show();
-            } else if (wifi_radio_screen_is_active()) {
-                lora_screen_show();
-            } else if (lora_screen_is_active()) {
-                gps_screen_show();
-            } else if (configuration_screen_is_active()) {
-                // BOOT mirrors swipe-LEFT: commit edits then step back
-                // through the chain Config -> Map (if tiles present)
-                // -> Send Message.
-                configuration_screen_commit();
-                if (map_screen_available()) map_screen_show();
-                else                        send_message_screen_show();
-            } else if (map_screen_is_active()) {
-                send_message_screen_show();
-            } else if (send_message_screen_is_active()) {
-                nodes_screen_show();
-            } else if (nodes_screen_is_active()) {
-                meshtastic_screen_show();
-            } else if (meshtastic_screen_is_active()) {
-                clock_screen_show();
-            } else if (analyze_screen_is_active()
-                    || bt_analyze_screen_is_active()
-                    || lora_analyze_screen_is_active()) {
-                // Each *_stop() is a no-op when its analyzer isn't running,
-                // so calling all three keeps the boot-button exit path the
-                // same regardless of which one the user is currently on.
-                // Without this, leaving via the back button would leave
-                // WiFi promiscuous channel-hopping, BLE still scanning, or
-                // pager/TPMS/APRS silently dropped — never re-armed.
-                analyze_screen_stop();
-                bt_analyze_screen_stop();
-                lora_analyze_screen_stop();
-                tools_screen_show();
-            } else if (camera_screen_is_active()) {
-                // Drop the WiFi-beacon + BLE consumers so the radio isn't left
-                // scanning after we leave the live camera list.
-                camera_screen_stop();
-                tools_screen_show();
-            } else if (deauther_screen_is_active()) {
-                // Halt any in-progress deauth flood and tear the radio back down.
-                deauther_screen_stop();
-                tools_screen_show();
-            } else if (wpa3_sae_screen_is_active()) {
-                // Stop the SAE Commit flood + free the mbedTLS state.
-                wpa3_sae_screen_stop();
-                tools_screen_show();
-            } else if (arp_mitm_screen_is_active()) {
-                // Stop any poison loop, heal the ARP caches, restore the radio.
-                arp_mitm_screen_stop();
-                tools_screen_show();
-            } else if (ble_pair_screen_is_active()) {
-                // Detach the passive BLE scan consumer before leaving.
-                ble_pair_screen_stop();
-                tools_screen_show();
-            } else if (skimmer_screen_is_active()) {
-                skimmer_screen_stop();
-                tools_screen_show();
-            } else if (drone_screen_is_active()) {
-                drone_screen_stop();
-                tools_screen_show();
-            } else if (gatt_explorer_screen_is_active()) {
-                gatt_explorer_screen_stop();
-                tools_screen_show();
-            } else if (phantom_flood_screen_is_active()) {
-                phantom_flood_screen_stop();
-                tools_screen_show();
-            } else if (rid_spoof_screen_is_active()) {
-                rid_spoof_screen_stop();
-                tools_screen_show();
-            } else if (subghz_sentinel_screen_is_active()) {
-                subghz_sentinel_screen_stop();
-                tools_screen_show();
-            } else if (printer_screen_is_active()) {
-                printer_screen_stop();
-                tools_screen_show();
-            } else if (mifare_screen_is_active()) {
-                // Deactivate + power the NFC field down before leaving.
-                mifare_screen_stop();
-                tools_screen_show();
-            } else if (badusb_screen_is_active()) {
-                // Abort any in-progress keystroke injection before leaving.
-                badusb_screen_stop();
-                tools_screen_show();
-            } else if (waterfall_screen_is_active()) {
-                // Release the promiscuous WiFi so the band analyzer isn't left
-                // channel-locked after we leave.
-                waterfall_screen_stop();
-                tools_screen_show();
-            } else if (nfc_credit_screen_is_active()) {
-                tools_screen_show();
-            } else if (lv_screen_active() == clock_screen) {
-                layout_open_home(HomeInput::Back);
-            } else {
-                clock_screen_show();
-            }
+    // The falling edge is latched by the ISR; release/hold are sampled by
+    // the UI owner, so one physical press cannot trigger both actions.
+    static bool back_down=false,back_consumed=false;
+    static uint32_t back_at=0,last_back_ms=0;
+    const uint32_t back_now=millis();
+    const bool edge=event_take_back();
+    const bool low=digitalRead(0)==LOW;
+    if(!back_down&&edge&&back_now-last_back_ms>=250){
+        back_down=true;back_at=back_now;
+        back_consumed=power_screen_off()||power_screen_locked()||onboarding_screen_is_active();
+        if(!back_consumed){
+            power_note_activity(back_now);dim_reset_activity();
+            if(clock_vibrate)instance.vibrator();
+            back_consumed=pin_lock_handle_button();
+        }
+    }
+    if(back_down){
+        if(!back_consumed&&back_now-back_at>=1500){
+            back_consumed=true;
+            if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active())navigation_return_home();
+        }
+        if(!low){
+            if(!back_consumed&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active())navigation_back_step();
+            back_down=false;last_back_ms=back_now;
         }
     }
 

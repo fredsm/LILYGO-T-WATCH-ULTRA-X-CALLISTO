@@ -2,11 +2,14 @@
 #include "manager_screen.h"
 #include "platform_hooks.h"
 #include "manager_service.h"
-#include <algorithm>
 #endif
 #include "tools_screen.h"
 #include "layout_config.h"
 #include "layout_manager_screen.h"
+#include "layout_remote.h"
+#include <algorithm>
+#include <string>
+#include <vector>
 #include <string.h>
 #include "time_screen.h"
 #include "wardriver_screen.h"
@@ -1559,6 +1562,220 @@ std::vector<AddonTile> addon_tiles;
 lv_obj_t* manager_tile=nullptr;
 }
 #endif
+namespace {
+lv_obj_t* favorites_screen=nullptr;
+lv_obj_t* favorites_editor=nullptr;
+unsigned favorite_page=0;
+struct Favorite {lv_obj_t* tile;const char* name;};
+std::vector<Favorite> visible_favorites;
+
+// Keep the original image assets where available; simplify primitive artwork
+// to readable glyphs for compact tiles and the four-column favorites grid.
+const char* compact_symbol(const char* name){
+    if(!strcmp(name,"Time")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
+    if(!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
+    if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
+    if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"Analyze"))return LV_SYMBOL_WIFI;
+    if(!strcmp(name,"USB SD"))return LV_SYMBOL_SD_CARD;
+    if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"AirTag"))return LV_SYMBOL_BLUETOOTH;
+    if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
+    if(!strcmp(name,"Download"))return LV_SYMBOL_DOWNLOAD;
+    if(!strcmp(name,"Wardriver")||!strcmp(name,"Cameras")||!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
+    if(!strcmp(name,"LoRa APRS")||!strcmp(name,"UDDA")||!strcmp(name,"ADS-B")||!strcmp(name,"Drone ID"))return LV_SYMBOL_GPS;
+    if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE")||!strcmp(name,"Flock"))return LV_SYMBOL_WARNING;
+    if(!strcmp(name,"TPMS")||!strcmp(name,"Tesla CP")||!strcmp(name,"Car"))return LV_SYMBOL_CHARGE;
+    if(!strcmp(name,"Waterfall")||!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
+    if(!strcmp(name,"Panel")||!strcmp(name,"Meta")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
+
+    return LV_SYMBOL_DIRECTORY;
+}
+const lv_image_dsc_t* compact_image(const char* name){
+    struct Icon {const char* name;const lv_image_dsc_t* image;};
+    static const Icon icons[]={{"Drone ID",&ic_drone},{"GATT",&ic_gatt},{"Phantom",&ic_phantom},
+        {"RID Spoof",&ic_rid},{"Sentinel",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
+        {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},{"Printer",&ic_printer},
+        {"Task Mgr",&ic_task},{"Calmati",&calmati_icon}};
+    for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
+    return nullptr;
+}
+void compact_art(lv_obj_t* tile,const char* name,bool small){
+    if(auto* image=compact_image(name)){
+        auto* icon=lv_image_create(tile);lv_image_set_src(icon,image);
+        lv_image_set_scale(icon,small?100:172);lv_obj_align(icon,LV_ALIGN_TOP_MID,0,small?-10:-1);
+    }else{
+        auto* icon=lv_label_create(tile);lv_label_set_text(icon,compact_symbol(name));
+        lv_obj_set_style_text_color(icon,lv_color_hex(0x65caff),0);
+        lv_obj_set_style_text_font(icon,small?&lv_font_montserrat_24:&lv_font_montserrat_48,0);
+        lv_obj_align(icon,LV_ALIGN_TOP_MID,0,small?9:11);
+    }
+}
+void compact_existing(lv_obj_t* tile){
+    auto* label=lv_obj_get_child(tile,0);if(!label)return;
+    while(lv_obj_get_child_count(tile)>1)lv_obj_delete(lv_obj_get_child(tile,1));
+    lv_obj_set_size(tile,180,128);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
+    lv_obj_set_width(label,172);lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-11);
+    compact_art(tile,lv_label_get_text(label),false);tile_icons_passthrough(tile);
+}
+const char* shortcut_ref(unsigned id){
+    if(id<LAYOUT_TOOL_COUNT)return layout_tool_name(id);
+#ifdef TWATCH_ADDON_SDK
+    if(id==LAYOUT_MANAGER_SHORTCUT)return "Add-on Manager";
+    const auto& c=layout_config();if(id-LAYOUT_TOOL_COUNT<c.addon_count)
+        return c.addon_pool+c.addon_offsets[id-LAYOUT_TOOL_COUNT];
+#endif
+    return nullptr;
+}
+void refresh_favorites(){
+    visible_favorites.clear();
+    const auto& c=layout_config();
+    for(unsigned i=0;i<c.shortcut_count;++i){
+        unsigned id=c.shortcuts[i];
+        if(id<LAYOUT_TOOL_COUNT){
+            if(layout_tiles[id]&&!c.hidden[id])visible_favorites.push_back({layout_tiles[id],layout_tool_name(id)});
+        }
+#ifdef TWATCH_ADDON_SDK
+        else if(id==LAYOUT_MANAGER_SHORTCUT){if(manager_tile&&addon_sdk_enabled())visible_favorites.push_back({manager_tile,"Add-on Manager"});}
+        else if(auto* ref=shortcut_ref(id)){
+            for(auto& t:addon_tiles)if(t.tile&&t.ref==ref&&t.runnable)visible_favorites.push_back({t.tile,t.name.c_str()});
+        }
+#endif
+    }
+}
+void render_favorites(unsigned page){
+    if(!favorites_screen){
+        favorites_screen=lv_obj_create(nullptr);
+        lv_obj_set_style_bg_color(favorites_screen,lv_color_black(),0);
+        lv_obj_set_style_border_width(favorites_screen,0,0);
+        lv_obj_set_style_pad_all(favorites_screen,0,0);
+        lv_obj_clear_flag(favorites_screen,LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(favorites_screen,[](lv_event_t* e){
+            auto* in=lv_event_get_indev(e);if(!in)return;
+            auto dir=lv_indev_get_gesture_dir(in);
+            if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)tool_shortcuts_step(dir==LV_DIR_LEFT);
+        },LV_EVENT_GESTURE,nullptr);
+    }
+    favorite_page=page;
+    lv_obj_clean(favorites_screen);
+    unsigned first=page*16;
+    for(unsigned i=first;i<visible_favorites.size()&&i<first+16;++i){
+        const auto& entry=visible_favorites[i];
+        auto* tile=make_tile(favorites_screen,entry.name);
+        lv_obj_set_size(tile,84,92);lv_obj_set_style_radius(tile,9,0);
+        // Center the 4x4 grid in the rounded display's safe rectangle.
+        unsigned slot=i-first;
+        lv_obj_set_pos(tile,29+(slot%4)*89,63+(slot/4)*98);
+        lv_obj_add_flag(tile,LV_OBJ_FLAG_GESTURE_BUBBLE);
+        auto* label=lv_obj_get_child(tile,0);lv_obj_set_width(label,80);
+        lv_obj_set_style_text_font(label,&lv_font_montserrat_14,0);
+        lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+        lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
+        compact_art(tile,entry.name,true);tile_icons_passthrough(tile);
+        lv_obj_add_event_cb(tile,[](lv_event_t* e){
+            unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+            if(index>=visible_favorites.size())return;
+            auto* target=visible_favorites[index].tile;
+            // Dispatch through the existing Tools tile, preserving its action and lifecycle.
+            lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
+    }
+    auto* dots=lv_label_create(favorites_screen);
+    lv_label_set_text_fmt(dots,"%u / %u",page+1,unsigned((visible_favorites.size()+15)/16));
+    lv_obj_set_style_text_font(dots,&lv_font_montserrat_14,0);
+    lv_obj_set_style_text_color(dots,lv_color_hex(0x888888),0);
+    lv_obj_align(dots,LV_ALIGN_BOTTOM_MID,0,-24);
+    lv_screen_load(favorites_screen);
+}
+struct EditChoice {std::string ref;lv_obj_t* box;};
+std::vector<EditChoice> choices;
+lv_obj_t* edit_status=nullptr;
+void add_choice(const char* ref,const char* name,bool selected){
+    auto* box=lv_checkbox_create(favorites_editor);
+    lv_checkbox_set_text(box,name);lv_obj_set_width(box,350);
+    lv_obj_set_style_text_font(box,&lv_font_montserrat_18,0);
+    if(selected)lv_obj_add_state(box,LV_STATE_CHECKED);
+    choices.push_back({ref,box});
+}
+}
+bool tool_shortcuts_active(){return favorites_screen&&lv_screen_active()==favorites_screen;}
+bool tool_shortcuts_show_first(){refresh_favorites();if(visible_favorites.empty())return false;render_favorites(0);return true;}
+bool tool_shortcuts_show_last(){refresh_favorites();if(visible_favorites.empty())return false;render_favorites((visible_favorites.size()-1)/16);return true;}
+bool tool_shortcuts_step(bool forward){
+    if(!tool_shortcuts_active())return false;
+    refresh_favorites();
+    if(forward){
+        if((favorite_page+1)*16<visible_favorites.size())render_favorites(favorite_page+1);
+        else time_screen_show_from_shortcuts();
+    }else if(favorite_page&&favorite_page*16<=visible_favorites.size())render_favorites(favorite_page-1);
+    else clock_screen_show();
+    return true;
+}
+bool tool_shortcuts_editor_back(){
+    if(!favorites_editor||lv_screen_active()!=favorites_editor)return false;
+    layout_manager_screen_return_from_shortcuts();return true;
+}
+void tool_shortcuts_edit(){
+    if(layout_remote_busy())return;
+    if(!favorites_editor){
+        favorites_editor=lv_obj_create(nullptr);
+        lv_obj_set_style_bg_color(favorites_editor,lv_color_black(),0);
+        lv_obj_set_style_pad_all(favorites_editor,0,0);
+        lv_obj_set_style_pad_top(favorites_editor,32,0);
+        lv_obj_set_style_pad_bottom(favorites_editor,64,0);
+        lv_obj_set_style_pad_row(favorites_editor,12,0);
+        lv_obj_set_scroll_dir(favorites_editor,LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(favorites_editor,LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_set_flex_flow(favorites_editor,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(favorites_editor,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    }
+    lv_obj_clean(favorites_editor);choices.clear();
+    auto* title=lv_label_create(favorites_editor);lv_label_set_text(title,"HOME SHORTCUTS");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
+    lv_obj_set_style_text_color(title,lv_color_hex(0x00cc88),0);
+    edit_status=lv_label_create(favorites_editor);lv_obj_set_width(edit_status,350);
+    lv_label_set_long_mode(edit_status,LV_LABEL_LONG_WRAP);
+    lv_label_set_text(edit_status,"Select tools. Each page fits 16. Save to apply; physical Back cancels.");
+    auto* save=lv_button_create(favorites_editor);lv_obj_set_size(save,350,50);
+    auto* text=lv_label_create(save);lv_label_set_text(text,"Save shortcuts");lv_obj_center(text);
+    lv_obj_add_event_cb(save,[](lv_event_t*){
+        std::string list;
+        for(const auto& c:choices)if(lv_obj_has_state(c.box,LV_STATE_CHECKED)){
+            if(!list.empty())list+=", ";list+=c.ref;
+        }
+        auto result=layout_set_shortcuts(list.c_str());
+        if(result==LayoutResult::Ok)layout_manager_screen_return_from_shortcuts();
+        else lv_label_set_text(edit_status,layout_result_message(result));
+    },LV_EVENT_CLICKED,nullptr);
+    const auto& c=layout_config();
+    bool selected[LAYOUT_TOOL_COUNT]={};
+    // Existing selected entries retain their order. New selections append.
+    for(unsigned i=0;i<c.shortcut_count;++i){
+        auto id=c.shortcuts[i];auto* ref=shortcut_ref(id);if(!ref)continue;
+        if(id<LAYOUT_TOOL_COUNT)selected[id]=true;
+        const char* name=ref;
+#ifdef TWATCH_ADDON_SDK
+        if(id>=LAYOUT_TOOL_COUNT&&id!=LAYOUT_MANAGER_SHORTCUT)
+            for(auto& t:addon_tiles)if(t.ref==ref){name=t.name.c_str();break;}
+#endif
+        add_choice(ref,name,true);
+    }
+    for(unsigned i=0;i<c.tool_count;++i){auto id=c.tools[i];if(!selected[id])add_choice(layout_tool_name(id),layout_tool_name(id),false);}
+#ifdef TWATCH_ADDON_SDK
+    if(addon_sdk_enabled()){
+        bool exists=false;for(const auto& ch:choices)if(ch.ref=="Add-on Manager")exists=true;
+        if(!exists)add_choice("Add-on Manager","Add-on Manager",false);
+    }
+    for(auto& t:addon_tiles)if(t.tile&&t.runnable){
+        bool exists=false;for(const auto& ch:choices)if(ch.ref==t.ref)exists=true;
+        if(!exists)add_choice(t.ref.c_str(),t.name.c_str(),false);
+    }
+#endif
+    lv_obj_scroll_to_y(favorites_editor,0,LV_ANIM_OFF);lv_screen_load(favorites_editor);
+}
+
 void tools_screen_apply_layout(){
     if(!s_tools_grid)return;
     const auto& c=layout_config();
@@ -1578,7 +1795,8 @@ void tools_screen_apply_layout(){
         if(hidden)continue;
         t.tile=make_tile(s_tools_grid,t.name.c_str());
         auto* flag=lv_label_create(t.tile);lv_label_set_text(flag,t.runnable?"Add-on tool":"Runtime pending");lv_obj_center(flag);
-        tile_icons_passthrough(t.tile);
+        compact_existing(t.tile);
+        if(!t.runnable){auto* pending=lv_label_create(t.tile);lv_label_set_text(pending,"Runtime pending");lv_obj_align(pending,LV_ALIGN_TOP_MID,0,66);tile_icons_passthrough(t.tile);}
         lv_obj_add_event_cb(t.tile,[](lv_event_t* e){
             auto* t=static_cast<AddonTile*>(lv_event_get_user_data(e));
             if(!addon_manager_launch(t->ref.c_str()))addon_manager_screen_show();
@@ -1624,6 +1842,11 @@ void tools_screen_apply_layout(){
 #endif
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
+    if(tool_shortcuts_active()){
+        refresh_favorites();
+        if(visible_favorites.empty())clock_screen_show();
+        else render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/16)));
+    }
 }
 
 void tools_screen_create()
@@ -1649,7 +1872,7 @@ void tools_screen_create()
     lv_obj_set_style_bg_color(grid, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(grid, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(grid, 8, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(grid, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(grid, 8, LV_PART_MAIN);
     lv_obj_set_style_pad_column(grid, 12, LV_PART_MAIN);
     lv_obj_set_scroll_dir(grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_AUTO);
@@ -1926,6 +2149,7 @@ void tools_screen_create()
     lv_obj_add_event_cb(addons,[](lv_event_t*){addon_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
     tile_icons_passthrough(addons);
 #endif
+    for(unsigned i=0;i<lv_obj_get_child_count(grid);++i)compact_existing(lv_obj_get_child(grid,i));
     tools_screen_apply_layout();
     lv_obj_add_event_cb(tools_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 }

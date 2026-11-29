@@ -247,6 +247,8 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int x_ofs, int y_o
 void nfc_screen_create()
 {
     nfc_screen = lv_obj_create(NULL);
+    extern void layout_radio_gesture(lv_event_t*);
+    lv_obj_add_event_cb(nfc_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(nfc_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(nfc_screen, 0, LV_PART_MAIN);
 

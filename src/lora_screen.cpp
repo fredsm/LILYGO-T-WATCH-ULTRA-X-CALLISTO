@@ -163,6 +163,8 @@ static void on_boosted_changed(lv_event_t *e)
 void lora_screen_create()
 {
     lora_screen = lv_obj_create(NULL);
+    extern void layout_radio_gesture(lv_event_t*);
+    lv_obj_add_event_cb(lora_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(lora_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(lora_screen, 0, LV_PART_MAIN);
 

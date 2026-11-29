@@ -18,9 +18,9 @@ lv_obj_t* url_field=nullptr;
 lv_obj_t* url_keyboard=nullptr;
 lv_obj_t* url_error=nullptr;
 lv_obj_t* url_indicator=nullptr;
-lv_obj_t* layout_buttons[8]{};
+lv_obj_t* layout_buttons[9]{};
 unsigned layout_button_count=0;
-enum class LayoutAction { Import, Export, ExportDefault, Restore, Initialize, EditUrl, Download, DownloadApply };
+enum class LayoutAction { Import, Export, ExportDefault, Restore, Initialize, EditUrl, Download, DownloadApply, EditShortcuts };
 LayoutAction confirm_action=LayoutAction::Import;
 bool confirm_pending=false;
 uint32_t confirm_at=0;
@@ -52,6 +52,7 @@ void layout_refresh_status(const char* detail=nullptr){
 void layout_action_cb(lv_event_t* e){
     const auto action=static_cast<LayoutAction>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
     if(layout_remote_busy())return;
+    if(action==LayoutAction::EditShortcuts){reset_confirmation();tool_shortcuts_edit();return;}
     if(action==LayoutAction::EditUrl){
         reset_confirmation();
         lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
@@ -201,6 +202,7 @@ void layout_manager_screen_create(){
     lv_obj_set_style_text_color(layout_message,lv_color_white(),0);
     lv_obj_set_style_text_align(layout_message,LV_TEXT_ALIGN_CENTER,0);
     lv_label_set_long_mode(layout_message,LV_LABEL_LONG_WRAP);
+    layout_button("Configure home shortcuts",LayoutAction::EditShortcuts);
     layout_button("Import layout from SD",LayoutAction::Import);
     layout_button("Export current layout to SD",LayoutAction::Export);
     layout_button("Export default layout to SD",LayoutAction::ExportDefault);
@@ -234,3 +236,5 @@ void layout_manager_screen_tick(){
 #endif
     if(layout_remote_poll()&&screen){layout_refresh_status(layout_remote_message());show_status();}
 }
+
+void layout_manager_screen_return_from_shortcuts(){show(from_settings);}

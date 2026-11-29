@@ -5,13 +5,16 @@ No compiler, SDL installation, watch or other hardware is required.
 
 The original firmware screens, Layout Manager and task manager are available.
 Startup shows the new circuit-security splash, then the watch face at 410 x 502 pixels.
-Swipe left: Time; right: Meshtastic; up: Tools; down: Quick Controls.
+Swipe left: favorite tool pages, then Time; right: Meshtastic; up: Tools; down: Quick Controls.
+Forward navigation wraps to the clock at the end of each chain.
 Layout Manager is first; Add-on Manager is next when SDK-enabled, followed by Time. Swipe down/Back from Time returns to Tools.
 Use the touchscreen or hold the left mouse button and drag.
 F1 opens the debug screen catalog; click a screen button to inspect it.
 Mouse clicks act as touch. F4 returns directly to the watch face.
 Power button: click below the watch, or F2 (P when not editing).
 Back button: click below the watch, or F3 (B/Escape when not editing).
+Hold Back for 1.5 seconds to return to the watch face.
+Configure 4x4 favorite tool pages in Tools > Layout Manager > Configure home shortcuts.
 F5 toggles the simulated display; F6 opens the hardware simulation panel.
 Ctrl+Q or the window close button exits.
 

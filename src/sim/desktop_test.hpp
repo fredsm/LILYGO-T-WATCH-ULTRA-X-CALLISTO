@@ -46,10 +46,17 @@ public:
         auto home=[](){return lv_screen_active()==create_clock();};
         check(home,"starts on original clock");check([]{return hardware.watch.brightness()==255;},"full brightness default");
         key(SDLK_F2,watch_id);check(gps_screen_is_active,"F2 opens GPS");key(SDLK_F4,watch_id);check(home,"F4 returns home");
-        swipe(330,250,-240,0);check(time_screen_is_active,"left opens Time");
+        swipe(330,250,-240,0);check(tool_shortcuts_active,"left opens tool shortcuts");
+        swipe(330,250,-240,0);check(time_screen_is_active,"favorites left opens Time");
         // The rounded AMOLED mask rejects a contact starting in a black corner.
         swipe(25,12,300,0);check(time_screen_is_active,"masked corner cannot start a swipe");
-        swipe(55,12,300,0);check(home,"Time returns home");
+        swipe(55,12,300,0);check(tool_shortcuts_active,"Time returns to shortcuts");
+        swipe(80,250,240,0);check(home,"shortcuts return home");
+        key(SDLK_F2,watch_id);check(gps_screen_is_active,"Power enters radio chain");
+        steps.push_back([this]{SDL_Event e{};e.type=SDL_KEYDOWN;e.key.windowID=watch_id;e.key.keysym.sym=SDLK_F3;SDL_PushEvent(&e);});
+        wait(80);check(home,"Back held 1.5s returns home");
+        steps.push_back([this]{SDL_Event e{};e.type=SDL_KEYUP;e.key.windowID=watch_id;e.key.keysym.sym=SDLK_F3;SDL_PushEvent(&e);});
+        wait();check(home,"release after long Back does not navigate");
         swipe(80,250,240,0);check(meshtastic_screen_is_active,"right opens mesh");swipe(355,12,-300,0);check(home,"mesh returns home");
         swipe(205,100,0,240);check(quick_controls_active,"down opens quick controls");
         sample(watch_id,115,425,SDL_MOUSEBUTTONDOWN);sample(watch_id,115,425,SDL_MOUSEBUTTONUP);wait();

@@ -22,7 +22,7 @@ FUNCTIONS = (
     'clock_screen_set_show_date', 'clock_screen_set_show_ampm',
     'clock_screen_set_show_secs', 'clock_screen_set_vibrate',
     'clock_screen_set_matrix',
-    'on_clock_gesture',
+    'on_clock_gesture', 'navigation_forward_step', 'navigation_back_step', 'navigation_return_home',
 )
 
 def between(source, start, end):
@@ -58,12 +58,6 @@ def extract(source):
     parts.extend(function(source, name) for name in FUNCTIONS)
     layout = between(source, '    clock_screen = lv_obj_create(NULL);', '    gps_screen_create();')
     parts.append('static void create_original_clock() {\n' + layout + '\n}\n')
-    power = between(source, '            if (lv_screen_active() == clock_screen)\n',
-                    '\n        }\n    }, POWER_EVENT, NULL);')
-    back = between(source, '            if (diagnostics_screen_is_active()) {',
-                   '\n        }\n    }\n\n    // Feed NMEA')
-    parts.append('static void original_power_click() {\n' + power + '\n}\n')
-    parts.append('static void original_back_click() {\n' + back + '\n}\n')
     # Reuse the production splash layout and brand; host timing is nonblocking.
     brand = between(source, '#define FW_NAME', '\nvoid setup()')
     splash = between(source, '    lv_obj_t *boot_splash = lv_obj_create(NULL);',

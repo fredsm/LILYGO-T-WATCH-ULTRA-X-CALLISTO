@@ -38,6 +38,10 @@ int main(){
  sim::back_button_click();if(!check(bluetooth_screen_is_active(),"back NFC -> Bluetooth"))return 6;
  sim::back_button_click();if(!check(bluetooth_screen_is_active(),"back debounce"))return 7;
  pump();sim::back_button_click();pump();if(!check(wifi_radio_screen_is_active(),"back Bluetooth -> WiFi"))return 8;
+ sim::power_button_click();pump();sim::power_button_click();pump();sim::power_button_click();pump();
+ if(!check(lv_screen_active()==home,"power NFC wraps home"))return 20;
+ sim::power_button_click();pump();sim::power_button_click();pump();sim::power_button_click();pump();
+ sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"hold Back skips radio chain"))return 21;
  sim::show_home();pump();sim::back_button_click();pump();if(!check(settings_screen_is_active(),"back clock -> settings"))return 9;
  sim::power_button_click();pump();if(!check(lv_screen_active()==home,"power settings -> clock"))return 10;
  send_message_screen_show();pump();if(!check(compose(),"open original compose keyboard"))return 11;

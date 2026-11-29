@@ -18,6 +18,10 @@ home.power = gps
 tools.order = Layout Manager, Time, Wardriver, Scanner, WiFi, Analyze, Mouse, USB SD, Pager, TPMS, LoRa APRS, Tesla CP, AirTag, Skimmers, Evil Twin, Flock, Radar, Meta, Task Mgr, Pet, Pwn, Cameras, Deauth, ARP MitM, BLE Audit, Drone ID, GATT, Phantom, RID Spoof, Sentinel, Printer, Calmati, Download, Mifare, Waterfall, ESP-NOW, Car, UDDA, ADS-B, Mic Rec, Assist, Panel, NFC Compare, WPA3 SAE
 tools.hide =
 
+# Favorite tool tiles, in page order (16 per page). Use exact Tools labels.
+# Empty disables the favorite pages. SDK builds also accept addon:package/tool.
+shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, USB SD, Pager
+
 # Exact order of visible controls and bottom action buttons.
 quick.controls = wifi, bluetooth, gps, lora, nfc, brightness
 quick.actions = settings, lock

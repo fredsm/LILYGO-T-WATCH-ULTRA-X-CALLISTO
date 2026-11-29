@@ -20,6 +20,7 @@ constexpr unsigned LAYOUT_CONTROL_COUNT=6;
 constexpr unsigned LAYOUT_ACTION_COUNT=2;
 constexpr unsigned LAYOUT_ADDON_MAX=16;
 constexpr unsigned LAYOUT_ADDON_POOL=1536;
+constexpr unsigned LAYOUT_MANAGER_SHORTCUT=LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX;
 struct LayoutConfig {
     HomeTarget home[static_cast<unsigned>(HomeInput::Count)];
     uint8_t tools[LAYOUT_TOOL_COUNT], tool_count;
@@ -32,6 +33,7 @@ struct LayoutConfig {
     bool addon_hidden[LAYOUT_ADDON_MAX];
     uint8_t placements[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],placement_count;
 #endif
+    uint8_t shortcuts[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1], shortcut_count;
     uint8_t controls[LAYOUT_CONTROL_COUNT], control_count;
     uint8_t actions[LAYOUT_ACTION_COUNT], action_count;
 };
@@ -60,3 +62,5 @@ const char* layout_result_message(LayoutResult result);
 LayoutResult layout_store_download(const char*,size_t,bool,LayoutStatus&,LayoutConfig&);
 void layout_finish_download(LayoutResult,bool,const LayoutStatus&,const LayoutConfig&);
 void layout_open_home(HomeInput input);
+LayoutResult layout_set_shortcuts(const char* list);
+bool layout_radio_step(bool forward);

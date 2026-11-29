@@ -19,10 +19,10 @@ Extract the entire ZIP before running it. These checks use synthetic data only.
 | Action | Expected result |
 | --- | --- |
 | Run `twatch_desktop.exe` | Original skull fades in, then clock appears after about 1.5 seconds. Watch area is 410 x 502; brightness starts at 100%. |
-| Swipe left/right/up/down from the clock | Time / Meshtastic / Tools / Quick Controls, respectively. F4 always returns to the clock after startup. |
+| Swipe left/right/up/down from the clock | Favorite tool pages then Time / Meshtastic / Tools / Quick Controls, respectively. F4 always returns to the clock after startup. |
 | Swipe up inside Tools | Tiles scroll. A downward swipe at the top edge returns to the clock. |
 | Open Tools, tap its first tile (Time), then Stopwatch, then start/stop/reset | Original stopwatch controls respond. F4 returns home. |
-| Tap Power and Back below the watch | Original firmware button routes execute. F2 and F3 do the same. |
+| Tap Power and Back below the watch | Original firmware button routes execute. F2 and F3 do the same. Forward chains wrap to Home. Hold Back 1.5 seconds to return Home; release does not step again. |
 | Change battery and charging in the separate panel | The original clock reflects battery changes within about one second. |
 | Lower brightness, toggle watch display off, then on | Watch dims/blanks; panel and physical buttons remain usable. |
 | Toggle GPS fix/satellite count with GPS enabled | Original GPS screen reflects the synthetic readings on its next refresh. |

@@ -342,6 +342,8 @@ static void on_gps_update(lv_timer_t *timer)
 void gps_screen_create()
 {
     gps_screen = lv_obj_create(NULL);
+    extern void layout_radio_gesture(lv_event_t*);
+    lv_obj_add_event_cb(gps_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(gps_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(gps_screen, 0, LV_PART_MAIN);
 

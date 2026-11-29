@@ -25,7 +25,7 @@ const char* const targets[]={"none","time","meshtastic","tools","quick_controls"
     "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager"};
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
-    "available-screens","available-home-targets"};
+    "available-screens","available-home-targets","shortcuts.tools"};
 char* trim(char* s){
     while(*s==' '||*s=='\t'||*s=='\r')++s;
     char* end=s+strlen(s);
@@ -64,8 +64,8 @@ int addon_ref(LayoutConfig& c,const char* ref){
     auto i=c.addon_count++;c.addon_offsets[i]=c.addon_used;
     memcpy(c.addon_pool+c.addon_used,ref,n);c.addon_used+=n;return i;
 }
-bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
-    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX]={};bool retired_seen=false;
+bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count,bool shortcuts=false){
+    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1]={};bool retired_seen=false;
     if(!*value)return true;
     while(true){
         auto* comma=strchr(value,',');if(comma)*comma=0;
@@ -74,7 +74,7 @@ bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
             if(retired_seen)return false;
             retired_seen=true;
         }else{
-            int i=find(token,tools);
+            int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):find(token,tools);
             if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}
             if(seen[i])return false;seen[i]=true;out[count++]=uint8_t(i);
         }
@@ -162,6 +162,12 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
                 if(!list(value,controls,c.controls,c.control_count))return false;
             }else if(key==9){
                 if(!list(value,actions,c.actions,c.action_count))return false;
+            }else if(key==12){
+#ifdef TWATCH_ADDON_SDK
+                if(!placement_list(value,c,c.shortcuts,c.shortcut_count,true))return false;
+#else
+                if(!list(value,tools,c.shortcuts,c.shortcut_count,true))return false;
+#endif
             }
             // The two inventory keys are informational only. They cannot
             // register screens or alter the compiled shortcut allowlist.

@@ -65,6 +65,7 @@ int main(){
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
+    CHECK(c.shortcut_count==8);
     CHECK(c.tool_count==44&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress"));
@@ -77,6 +78,13 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
+    CHECK(parse("shortcuts.tools=Time,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
+    CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
+    CHECK(!parse("shortcuts.tools=unknown",new_tool));
+#ifdef TWATCH_ADDON_SDK
+    CHECK(parse("shortcuts.tools=Add-on Manager,addon:net.example.demo/main",new_tool)&&new_tool.shortcut_count==2);
+#endif
+
     CHECK(parse("tools.order=Layout Manager,Time\ntools.hide=Layout Manager",new_tool));
     CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Layout Manager"));
     CHECK(new_tool.hidden[new_tool.tools[0]]);
@@ -321,6 +329,37 @@ int main(){
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
     layout_load();CHECK(layout_status().source==LayoutSource::Embedded&&layout_config().home[5]==HomeTarget::Gps);
     CHECK(!FFat.exists(LAYOUT_PATH)&&!FFat.exists("/Settings/layout.bak"));
+    // On-watch editor selection is persistent without overwriting other layout keys.
+    const char* custom_power="home.power=timer\nshortcuts.tools=Time";
+    CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
+    std::string favorites;
+    for(unsigned i=0;i<17;++i){if(i)favorites+=", ";favorites+=layout_tool_name(i);}
+    CHECK(layout_set_shortcuts(favorites.c_str())==LayoutResult::Ok);
+    CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
+    layout_load();CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
+    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active());
+    CHECK(lv_obj_get_child_count(lv_screen_active())==17); // 16 tiles + page indicator
+    swipe(330,250,-240,0);CHECK(tool_shortcuts_active());
+    CHECK(lv_obj_get_child_count(lv_screen_active())==2); // final tile + page indicator
+    swipe(330,250,-240,0);CHECK(time_screen_is_active());
+    sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    // Toggle all off from the same persisted config and skip empty pages.
+    CHECK(layout_set_shortcuts("")==LayoutResult::Ok);
+    swipe(330,250,-240,0);CHECK(time_screen_is_active());
+    sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
+    layout_manager_screen_show();pump();
+    auto* config_favorites=label(lv_screen_active(),"Configure home shortcuts");CHECK(config_favorites);
+    lv_obj_send_event(lv_obj_get_parent(config_favorites),LV_EVENT_CLICKED,nullptr);pump();
+    auto* save_favorites=label(lv_screen_active(),"Save shortcuts");CHECK(save_favorites);
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* obj=lv_obj_get_child(lv_screen_active(),i);
+        if(lv_obj_check_type(obj,&lv_checkbox_class))lv_obj_clear_state(obj,LV_STATE_CHECKED);
+    }
+    lv_obj_send_event(lv_obj_get_parent(save_favorites),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(layout_manager_screen_is_active()&&layout_config().shortcut_count==0);
+    layout_load();CHECK(layout_config().shortcut_count==0);
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
     // Mount failure is non-destructive. Only explicit initialize can format.
     sim_ffat_files["/keep.txt"]=std::make_shared<std::string>("preserve");
     sim_ffat_available=false;layout_load();

@@ -177,9 +177,19 @@ int main(int argc,char** argv) {
         if(clicked){power_button_up(lv_tick_get());if(power_allow_click() && !sim::startup_active())sim::power_button_click();}
         else power_cancel_press();
     };
+    bool back_contact=false,back_fired=false;uint32_t back_at=0;
+    auto back_down=[&](){
+        if(back_contact||sim::startup_active()||input_blocked())return;
+        back_contact=true;back_fired=pin_lock_handle_button();back_at=lv_tick_get();
+        power_note_activity(back_at);
+    };
+    auto back_up=[&](bool clicked){
+        if(back_contact&&clicked&&!back_fired&&!input_blocked()){power_note_activity(lv_tick_get());sim::back_button_click();}
+        back_contact=false;
+    };
     auto route_pointer=[&](int x,int y,bool down){
         int hit=(y>=H+8 && y<H+52 && x>=10 && x<400)?(x<195?0:(x>=215?1:-1)):-1;
-        if(down && !contact){contact=true;captured_button=y>=H?(hit>=0?hit:-2):(watch_display_contains(x,y)?-1:-2);if(captured_button==0)power_down();}
+        if(down && !contact){contact=true;captured_button=y>=H?(hit>=0?hit:-2):(watch_display_contains(x,y)?-1:-2);if(captured_button==0)power_down();else if(captured_button==1)back_down();}
         // Taps in the control-bar margin or masked display corners are ignored.
         if(captured_button==-2){if(!down){contact=false;captured_button=-1;}return;}
         if(captured_button>=0){
@@ -188,7 +198,7 @@ int main(int argc,char** argv) {
             else lv_obj_remove_state(button,LV_STATE_PRESSED);
             if(!down){
                 if(captured_button==0)power_up(hit==0);
-                else if(hit==captured_button && !sim::startup_active() && !input_blocked()){power_note_activity(lv_tick_get());sim::back_button_click();}
+                else back_up(hit==1);
                 captured_button=-1;contact=false;
             }
             return;
@@ -229,11 +239,12 @@ int main(int argc,char** argv) {
                 if(e.type==SDL_FINGERUP)touching=false;
             }
             if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
-                power_up(false);
+                power_up(false);back_up(false);
                 pressed=false;touching=false;contact=false;captured_button=-1;
                 for(auto* b:watch_buttons)lv_obj_remove_state(b,LV_STATE_PRESSED);if(!input_blocked())dispatch_pointer();
             }
             if(e.type==SDL_KEYUP && (e.key.keysym.sym==SDLK_F2 || e.key.keysym.sym==SDLK_p))power_up(true);
+            if(e.type==SDL_KEYUP && (e.key.keysym.sym==SDLK_F3 || e.key.keysym.sym==SDLK_b || e.key.keysym.sym==SDLK_ESCAPE))back_up(true);
             if(e.type==SDL_TEXTINPUT && !input_blocked()){power_note_activity(lv_tick_get());sim::text_input(e.text.text);}
             if(e.type==SDL_KEYDOWN) {
                 const auto key=e.key.keysym.sym;const bool ctrl=(e.key.keysym.mod&KMOD_CTRL)!=0;
@@ -251,7 +262,7 @@ int main(int argc,char** argv) {
                 if(input_blocked())continue;
                 power_note_activity(lv_tick_get());
                 if(pin_lock_handle_button())continue;
-                if(key==SDLK_F3 || (!editing && (key==SDLK_b || key==SDLK_ESCAPE)))sim::back_button_click();
+                if(key==SDLK_F3 || (!editing && (key==SDLK_b || key==SDLK_ESCAPE)))back_down();
                 if(key==SDLK_F4)sim::show_home();
                 if(key==SDLK_F5)watch.set_display_on(!watch.display_on());
                 if(key==SDLK_F1) { sim::leave_screen(); lv_screen_load(screen_catalog); }
@@ -262,6 +273,9 @@ int main(int argc,char** argv) {
         watch.advance(delta); lv_tick_inc(delta);
         if(sim::startup_active() || (pressed && !input_blocked()))power_note_activity(lv_tick_get());
         power_tick(lv_tick_get());
+        if(back_contact&&!back_fired&&lv_tick_get()-back_at>=1500){
+            back_fired=true;if(!input_blocked())sim::back_button_hold();
+        }
         if(!power_screen_locked()){sim::tick();sim::tick_boot();}
 #ifdef TWATCH_ADDON_SDK
         else addon_sdk_ui_tick(); // service ticks and shutdown ACKs continue during PIN lock

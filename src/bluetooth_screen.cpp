@@ -188,6 +188,8 @@ static void on_toggle(lv_event_t *)
 void bluetooth_screen_create()
 {
     bt_screen_root = lv_obj_create(NULL);
+    extern void layout_radio_gesture(lv_event_t*);
+    lv_obj_add_event_cb(bt_screen_root,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(bt_screen_root, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(bt_screen_root, 0, LV_PART_MAIN);
 

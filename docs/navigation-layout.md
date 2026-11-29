@@ -153,16 +153,43 @@ home.back = diagnostics
 home.power = settings
 ```
 
-Only the Home/clock mappings change. Inside an existing screen, gestures and
-button behavior retain their current semantics, including the radio and
-Meshtastic chains, returning from tools, editing, and cleanup callbacks.
+Home mappings remain configurable. The radio and Meshtastic chains wrap at
+their forward endpoints; reverse navigation, tool exits, editing, and cleanup
+callbacks retain their existing behavior.
 Wake presses, PIN unlock, five-second shutdown/wake, and boot onboarding are
 not configurable.
+
+## Home tool shortcut pages
+
+With the factory swipe-left mapping to Time, horizontal navigation from the
+watch face now opens favorite tools first, then Time, then returns to the watch
+face on the next forward swipe. The opposite direction steps back through the
+same pages. Each title-free page fits 16 small tiles (4 columns × 4 rows).
+Additional pages are generated automatically; empty lists skip the favorites
+pages. The Power radio chain and Meshtastic gesture chain also wrap to the
+watch face at their forward endpoints. Hold physical Back for 1.5 seconds to
+return home via normal exit handlers, without bypassing the PIN lock.
+
+**Tools > Layout Manager > Configure home shortcuts** opens a checkbox list.
+Save shortcuts persists the selection in internal flash; physical Back cancels.
+Existing selections keep their order, and new selections append in displayed
+order. The same preference can be imported or exported as:
+
+```ini
+shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, USB SD, Pager
+```
+
+Use exact built-in tile labels, or an enabled SDK add-on's
+`addon:package.id/tool-id` reference (SDK builds also accept `Add-on Manager`).
+Hidden or unavailable tools are skipped, and dormant references remain saved.
+Use an empty list to disable pages. Changing `home.swipe_left` away from Time
+retains the explicitly configured destination. Tapping a favorite dispatches
+the original Tools action; normal tool exit behavior remains unchanged.
 
 ## Menus
 
 - `tools.order`: exact, case-sensitive existing tile labels, comma separated.
-  Listed items move to the front of the two-column grid. All unlisted built-in
+  Listed items move to the front of the compact two-column grid. All unlisted built-in
   tools are appended at the end in the embedded default’s relative order, even
   when new built-in tools are added to the firmware. Only tools explicitly
   hidden by `tools.hide` are not shown. This lets a short list act as favorites.

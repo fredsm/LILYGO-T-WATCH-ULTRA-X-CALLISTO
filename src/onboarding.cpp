@@ -247,3 +247,5 @@ void onboarding_screen_show()
 {
     lv_scr_load(screen);
 }
+
+bool onboarding_screen_is_active(){return screen&&lv_screen_active()==screen;}

@@ -1,4 +1,5 @@
 #include "../layout_manager_screen.h"
+#include "../onboarding.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
 #endif
@@ -65,18 +66,18 @@ void power_button_click(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
-    if(layout_manager_screen_back())return;
-    original_power_click();
+    if(onboarding_screen_is_active()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
+    navigation_forward_step();
 }
 void back_button_click(){
     static bool seen=false;static uint32_t last=0;
     const auto now=lv_tick_get();if(seen && now-last<250)return;
     seen=true;last=now;if(pin_lock_handle_button())return;
-#ifdef TWATCH_ADDON_SDK
-    if(addon_sdk_handle_back())return;
-#endif
-    if(layout_manager_screen_back())return;
-    original_back_click();
+    navigation_back_step();
+}
+void back_button_hold(){
+    if(pin_lock_handle_button())return;
+    navigation_return_home();
 }
 lv_obj_t* create_clock(){
     if(!clock_screen){

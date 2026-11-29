@@ -15,6 +15,11 @@
 #include "../../src/sim/mock/SD.h"
 #include "../../src/wardriver_screen.h"
 #include "../../src/meshtastic_screen.h"
+#include "../../src/nodes_screen.h"
+#include "../../src/send_message_screen.h"
+#include "../../src/map_screen.h"
+#include "../../src/configuration_screen.h"
+#include "../../src/nfc_screen.h"
 #include "../../src/tools_screen.h"
 #include "../../src/time_screen.h"
 #include "../../src/stopwatch_screen.h"
@@ -77,8 +82,12 @@ int main(){
  lv_indev_set_mode(input,LV_INDEV_MODE_EVENT);
  auto* home=sim::create_clock();sim::initialize_screens(home);pump();
  for(int pass=0;pass<2;++pass){
-  swipe(330,250,-240,0);if(!check(time_screen_is_active(),"clock left -> Time"))return 1;
-  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"Time right -> clock"))return 2;
+  swipe(330,250,-240,0);if(!check(tool_shortcuts_active(),"clock left -> favorite tools"))return 1;
+  swipe(330,250,-240,0);if(!check(time_screen_is_active(),"favorites left -> Time"))return 1;
+  swipe(55,12,300,0);if(!check(tool_shortcuts_active(),"Time right -> favorites"))return 2;
+  swipe(80,250,240,0);if(!check(lv_screen_active()==home,"favorites right -> clock"))return 2;
+  swipe(330,250,-240,0);swipe(330,250,-240,0);swipe(355,12,-300,0);
+  if(!check(lv_screen_active()==home,"Time forward wraps to clock"))return 2;
   swipe(80,250,240,0);if(!check(meshtastic_screen_is_active(),"clock right -> mesh"))return 3;
   swipe(355,12,-300,0);if(!check(lv_screen_active()==home,"mesh left -> clock"))return 4;
   swipe(205,100,0,240);if(!check(sim::quick_controls_active(),"clock down -> quick controls"))return 5;
@@ -88,6 +97,7 @@ int main(){
  }
  swipe(205,330,0,-240);
  auto* grid=lv_obj_get_child(lv_screen_active(),1);
+ if(!check(lv_obj_get_height(lv_obj_get_child(grid,0))==128,"compact tools tiles"))return 52;
  swipe(205,400,0,-240);
  if(!check(tools_screen_is_active() && lv_obj_get_scroll_top(grid)>0,"tools inward swipe scrolls tiles"))return 12;
  sim::show_home();pump();
@@ -124,8 +134,23 @@ int main(){
  struct Toggle {const char* name;bool (*on)();};
  const Toggle toggles[]={{"Wi-Fi",wifi_radio_screen_is_powered},{"Bluetooth",bluetooth_screen_is_powered},
      {"GPS",gps_screen_is_powered},{"LoRa",lora_screen_is_powered},{"NFC",[](){return instance.pmu.isEnableDLDO1();}}};
- sim::show_home();pump();swipe(330,250,-240,0);sim::back_button_click();pump();
- if(!check(lv_screen_active()==home,"Time from home Back returns home"))return 44;
+ sim::show_home();pump();swipe(330,250,-240,0);swipe(330,250,-240,0);sim::back_button_click();pump();
+ if(!check(tool_shortcuts_active(),"Time Back returns to favorite pages"))return 44;
+ sim::back_button_click();pump();
+ if(!check(lv_screen_active()==home,"favorites Back returns home"))return 44;
+ // Use actual horizontal gestures to traverse both rolling chains.
+ swipe(80,250,240,0);swipe(55,12,300,0);
+ if(!check(nodes_screen_is_active(),"mesh forward to nodes"))return 45;
+ swipe(55,12,300,0);if(!check(send_message_screen_is_active(),"nodes forward to messages"))return 46;
+ swipe(55,12,300,0);if(map_screen_is_active())swipe(55,12,300,0);
+ if(!check(configuration_screen_is_active(),"mesh configuration endpoint"))return 47;
+ swipe(55,12,300,0);if(!check(lv_screen_active()==home,"mesh forward wraps home"))return 48;
+ sim::power_button_click();pump();
+ swipe(355,12,-300,0);if(!check(lora_screen_is_active(),"radio swipe GPS -> LoRa"))return 49;
+ swipe(355,12,-300,0);swipe(355,12,-300,0);swipe(355,12,-300,0);
+ if(!check(nfc_screen_is_active(),"radio swipe to NFC"))return 50;
+ swipe(355,12,-300,0);if(!check(lv_screen_active()==home,"radio swipe wraps home"))return 51;
+
  sim::show_quick_controls();pump();
  for(const auto& toggle:toggles){
   auto* name=label(lv_screen_active(),toggle.name);if(!name)return 24;

@@ -28,6 +28,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <new>
+#include <string>
+void clock_screen_show();
 
 namespace {
 constexpr const char* backup_path="/Settings/layout.bak";
@@ -253,6 +255,47 @@ const char* layout_result_message(LayoutResult result){
     }
     return "Unknown error";
 }
+// Update only the favorites key, keeping the rest of the active file intact.
+LayoutResult layout_set_shortcuts(const char* list){
+    if(!list||strpbrk(list,"\r\n#="))return LayoutResult::InvalidFile;
+    Text active; size_t len=0; const char* data=layout_embedded_data(len);
+    if(status.source!=LayoutSource::Embedded){
+        InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
+        LayoutConfig parsed;
+        if(read_valid(FFat,status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH,active,parsed)!=ReadResult::Loaded)
+            return LayoutResult::InvalidFile;
+        data=active.data;len=active.size;
+    }
+    std::string text(data,len),line=std::string("shortcuts.tools = ")+list;
+    bool replaced=false;
+    for(size_t pos=0;pos<text.size();){
+        size_t end=text.find('\n',pos);if(end==std::string::npos)end=text.size();
+        size_t start=text.find_first_not_of(" \t",pos==0&&text.compare(0,3,"\xef\xbb\xbf")==0?3:pos);
+        if(start<end&&text.compare(start,15,"shortcuts.tools")==0){
+            size_t eq=text.find('=',start+15);
+            if(eq<end&&text.find_first_not_of(" \t",start+15)==eq){
+                text.replace(start,end-start,line);replaced=true;break;
+            }
+        }
+        pos=end+1;
+    }
+    if(!replaced){if(!text.empty()&&text.back()!='\n')text+='\n';text+=line+"\n";}
+    return layout_save_text(text.c_str(),text.size());
+}
+bool layout_radio_step(bool forward){
+    if(gps_screen_is_active()){if(forward)lora_screen_show();else clock_screen_show();}
+    else if(lora_screen_is_active()){if(forward)wifi_radio_screen_show();else gps_screen_show();}
+    else if(wifi_radio_screen_is_active()){if(forward)bluetooth_screen_show();else lora_screen_show();}
+    else if(bluetooth_screen_is_active()){if(forward)nfc_screen_show();else wifi_radio_screen_show();}
+    else if(nfc_screen_is_active()){if(forward)clock_screen_show();else bluetooth_screen_show();}
+    else return false;
+    return true;
+}
+void layout_radio_gesture(lv_event_t* e){
+    auto* input=lv_event_get_indev(e);if(!input)return;
+    auto dir=lv_indev_get_gesture_dir(input);
+    if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)layout_radio_step(dir==LV_DIR_LEFT);
+}
 void layout_open_home(HomeInput input){
     if(power_screen_off()||power_shutting_down()||pin_lock_active())return;
     const unsigned i=static_cast<unsigned>(input);
@@ -263,7 +306,7 @@ void layout_open_home(HomeInput input){
 #endif
     switch(current.home[i]){
         case HomeTarget::None:break;
-        case HomeTarget::Time:time_screen_show_from_clock();break;
+        case HomeTarget::Time:if(input!=HomeInput::SwipeLeft||!tool_shortcuts_show_first())time_screen_show_from_clock();break;
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
         case HomeTarget::Tools:tools_screen_show();break;
         case HomeTarget::QuickControls:quick_controls_screen_show();break;

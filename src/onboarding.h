@@ -9,4 +9,5 @@
 bool onboarding_needed();          // true until the user has accepted once
 void onboarding_screen_create();
 void onboarding_screen_show();
+bool onboarding_screen_is_active();
 void onboarding_bg_tick();          // call from loop(): sends the install ping when online

@@ -1,3 +1,4 @@
+void clock_screen_show();
 #include "keyboard_manager.h"
 #include "configuration_screen.h"
 #include "channels_screen.h"
@@ -326,6 +327,9 @@ static void on_gesture(lv_event_t *e)
         // there are no tiles.
         if (map_screen_available()) map_screen_show();
         else                        send_message_screen_show();
+    }else if(lv_indev_get_gesture_dir(indev)==LV_DIR_RIGHT){
+        configuration_screen_commit();
+        clock_screen_show();
     }
 }
 

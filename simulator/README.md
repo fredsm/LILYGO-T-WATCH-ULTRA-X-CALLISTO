@@ -13,7 +13,7 @@ functions verbatim from `src/main.cpp` during the host build. Missing or
 ambiguous source boundaries fail the build. The production file is unchanged.
 The original DEF CON image, clock font and Matrix background are compiled too.
 
-Clock swipes reuse the original handler: left to Time, right to Meshtastic,
+Clock swipes reuse the original handler: left to favorite tools then Time, right to Meshtastic,
 up to Tools, down to Quick Controls. Layout Manager is first; Add-on Manager is next when SDK-enabled, followed by Time. Original destination-screen gestures and tile
 callbacks handle subsequent navigation. Mouse dragging and native touchscreen
 finger input use the LVGL pointer driver, with the firmware scroll threshold.
