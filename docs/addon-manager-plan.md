@@ -82,3 +82,9 @@ JSON UI/SDK bindings and asynchronous private storage. HTTPS policy remains
 default-deny; physical-watch resource and lifecycle measurements remain an
 exit gate. See [Phase 5 runtime](addon-lua-phase5.md). Native ELF is still
 Phase 6 and depends on target feasibility.
+
+Phase 6 now has a candidate native ABI, strict Xtensa image preflight,
+managed callback lifecycle, actual isolated Espressif 2.1.0 backend and
+separate target feasibility workflow. Production native admission remains
+disabled pending physical measurements and Arduino integration. See
+[Phase 6 native engine](addon-native-phase6.md).

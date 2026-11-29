@@ -1,0 +1,11 @@
+/device/build/
+/module/build/
+/device/managed_components/
+/module/managed_components/
+/device/sdkconfig
+/device/sdkconfig.old
+/module/sdkconfig
+/module/sdkconfig.old
+/device/dependencies.lock
+/module/dependencies.lock
+/device/main/probe.elf

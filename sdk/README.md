@@ -16,3 +16,5 @@ gate. See [Phase 2 SDK contract](../docs/addon-sdk-phase2.md). See
 See [service contracts and integration map](../docs/addon-sdk-services.md).
 
 Phase 5 adds the restricted Lua VM and SDK bindings. See the [Lua runtime](../docs/addon-lua-phase5.md).
+
+Phase 6 provides the [experimental native ABI, validator and isolated loader probe](../docs/addon-native-phase6.md). Native package admission remains disabled.

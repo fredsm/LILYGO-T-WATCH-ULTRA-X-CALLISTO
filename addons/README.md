@@ -37,3 +37,6 @@ For a runnable JSON-only example use `pack addons/examples/hello-json` with the
 same signing arguments. See [JSON UI schema and actions](../docs/addon-json-ui-phase4.md).
 
 See [Phase 5 Lua runtime and SDK bindings](../docs/addon-lua-phase5.md).
+
+The [hello-native source fixture](examples/hello-native) is for the isolated
+Phase 6 feasibility workflow; native packages are not enabled on production firmware.

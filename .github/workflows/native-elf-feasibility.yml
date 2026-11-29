@@ -1,0 +1,65 @@
+name: Native ELF feasibility
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - 'sdk/native_runtime/**'
+      - 'sdk/include/twatch/**'
+      - 'sdk/host/**'
+      - 'tools/addons/native/**'
+      - 'addons/examples/hello-native/**'
+      - '.github/workflows/native-elf-feasibility.yml'
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - 'sdk/native_runtime/**'
+      - 'sdk/include/twatch/**'
+      - 'sdk/host/**'
+      - 'tools/addons/native/**'
+      - 'addons/examples/hello-native/**'
+      - '.github/workflows/native-elf-feasibility.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-esp32s3-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build experimental freestanding native module (ESP-IDF 4.4.7)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work/tools/addons/native/module \
+            espressif/idf:v4.4.7 idf.py -DIDF_TARGET=esp32s3 build
+      - name: Validate actual Xtensa ELF before embedding
+        run: |
+          mkdir -p build/native-feasibility
+          g++ -std=c++17 -O2 -Isdk/native_runtime sdk/native_runtime/image.cpp sdk/native_runtime/check_image.cpp -o build/native-feasibility/native_image_check
+          readelf -h -l -S -s -r tools/addons/native/module/build/twatch_native_module.app.elf | tee build/native-feasibility/module-readelf.txt
+          build/native-feasibility/native_image_check tools/addons/native/module/build/twatch_native_module.app.elf 256
+          cp tools/addons/native/module/build/twatch_native_module.app.elf tools/addons/native/device/main/probe.elf
+      - name: Build isolated native device probe (not production watch firmware)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work/tools/addons/native/device \
+            espressif/idf:v4.4.7 idf.py -DIDF_TARGET=esp32s3 build
+          grep '^CONFIG_ELF_LOADER_LOAD_PSRAM=y' tools/addons/native/device/sdkconfig
+          grep '^# CONFIG_ELF_LOADER_LIBC_SYMBOLS is not set' tools/addons/native/device/sdkconfig
+          grep '^# CONFIG_ELF_LOADER_ESPIDF_SYMBOLS is not set' tools/addons/native/device/sdkconfig
+      - name: Preserve isolated probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-elf-feasibility-build-only
+          if-no-files-found: warn
+          path: |
+            tools/addons/native/module/build/twatch_native_module.app.elf
+            tools/addons/native/module/sdkconfig
+            tools/addons/native/device/build/twatch_native_device.elf
+            tools/addons/native/device/build/twatch_native_device.map
+            tools/addons/native/device/build/twatch_native_device.bin
+            tools/addons/native/device/build/bootloader/bootloader.bin
+            tools/addons/native/device/build/partition_table/partition-table.bin
+            tools/addons/native/device/build/flash_args
+            tools/addons/native/device/sdkconfig
+            tools/addons/native/device/dependencies.lock
+            build/native-feasibility/module-readelf.txt
