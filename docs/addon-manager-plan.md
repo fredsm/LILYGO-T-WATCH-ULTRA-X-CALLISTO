@@ -57,6 +57,10 @@ design contracts and substage gates. The initial repository changes add the
 manifest schema, illustrative fixture and host-side contract checker/tests.
 They do not execute add-ons or modify firmware/simulator behavior.
 
+Phase 1 host feasibility has passed and an isolated ESP32-S3 probe is
+prepared; real-device validation is still pending. See
+[feasibility probes and results](../tools/addons/feasibility/README.md).
+Phase 2A portable SDK work has started: [SDK contract](addon-sdk-phase2.md).
 The native ELF feasibility gate is intentionally early, before freezing the
 actual SDK binary ABI. Lua/ELF resource numbers are planning targets until
 measured with the existing toolchain and physical hardware. The currently

@@ -1,8 +1,9 @@
 # Add-on Manager — Phase 1 design baseline
 
-Status: initial design and host-side manifest contract implemented. Runtime
-implementation, package verification and native hardware feasibility are not
-complete. This document is the design baseline for Phase 2, not a promise
+Status: architecture baseline and host-side feasibility checks implemented.
+Manifest tests and isolated Lua/native host probes pass; ESP32-S3 device
+probe prepared but not target-compiled or flashed. Runtime implementation,
+package verification and native hardware feasibility are not complete. This document is the design baseline for Phase 2, not a promise
 that the current firmware already supports these capabilities.
 
 ## 1A. Extension types
@@ -257,5 +258,10 @@ python scripts/check_addon_manifest.py simulator/tests/fixtures/addons/mixed-man
 python -m unittest discover -s simulator/tests -p 'addon_manifest_test.py'
 ```
 
-Phase 1 is not complete until feasibility work is recorded. At this checkpoint
-the schema and host tests are available; hardware and packaging gates remain.
+See [feasibility probes](../tools/addons/feasibility/README.md) for runnable
+host tests, recorded results and the isolated target-build protocol.
+Phase 1 architecture and host work are complete for the current checkpoint.
+The hardware feasibility gate remains open; no target toolchain or watch is
+available in this workspace. The portable [Phase 2A SDK candidate](addon-sdk-phase2.md)
+can proceed without freezing the Xtensa ABI. Phase 3 packaging and Phase 6
+production ELF integration remain gated by their own tests.

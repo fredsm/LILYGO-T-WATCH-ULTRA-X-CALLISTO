@@ -1,0 +1,44 @@
+name: Add-on contracts
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - 'sdk/**'
+      - 'config/addons/**'
+      - 'tools/addons/**'
+      - 'scripts/check_addon_manifest.py'
+      - 'simulator/tests/addon_manifest_test.py'
+      - 'simulator/tests/fixtures/addons/**'
+      - '.github/workflows/addon-contracts.yml'
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - 'sdk/**'
+      - 'config/addons/**'
+      - 'tools/addons/**'
+      - 'scripts/check_addon_manifest.py'
+      - 'simulator/tests/addon_manifest_test.py'
+      - 'simulator/tests/fixtures/addons/**'
+      - '.github/workflows/addon-contracts.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install jsonschema==4.26.0
+      - run: python -m unittest discover -s simulator/tests -p addon_manifest_test.py
+      - run: cmake -S sdk -B build/sdk -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/sdk --parallel 2
+      - run: ctest --test-dir build/sdk --output-on-failure
+      - name: Lua 5.4 host feasibility
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y liblua5.4-0
+          python tools/addons/feasibility/lua_host_probe.py

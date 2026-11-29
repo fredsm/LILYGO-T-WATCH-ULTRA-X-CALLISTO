@@ -4,7 +4,9 @@ Reserved for versioned public headers, ABI metadata, C++ convenience wrappers
 and build contracts for add-ons. The host-side service implementation stays
 in ../src; extensions must not depend on firmware-private headers.
 
-The SDK is not implemented yet. Phase 2 will establish the API and compatible
-native ABI after the Phase 1 feasibility checks. See
+Phase 2A has started with a portable candidate API header and host-side
+owner registry tests. No production SDK bindings or native entry point yet.
+The target ABI will be finalized after the Phase 1 hardware feasibility
+gate. See [Phase 2 SDK contract](../docs/addon-sdk-phase2.md). See
 [architecture](../docs/addon-manager-phase1.md) and
 [release design](../docs/addon-repository.md).

@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(twatch_probe_module)
+include(elf_loader)
+project_elf(twatch_probe_module)
