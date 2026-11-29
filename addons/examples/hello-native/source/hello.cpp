@@ -27,7 +27,8 @@ static tw_status start(tw_native_frame& f){
 static tw_status event(tw_native_frame& f){
     if(!started)return TW_INVALID;
     if(f.event.kind==TW_EVENT_CLICK&&f.event.subject.slot==button.slot&&f.event.subject.generation==button.generation){
-        if(++count==10)count=0;tw_text t;clear(&t,sizeof(t));
+        if(++count==10)count=0;
+        tw_text t;clear(&t,sizeof(t));
         // Only single-digit display in this minimal fixture; no libc format calls.
         char caption[]="Count: 0";caption[7]=char('0'+count);text(t,caption);
         return f.api->ui_set_text(f.owner,label,&t);
