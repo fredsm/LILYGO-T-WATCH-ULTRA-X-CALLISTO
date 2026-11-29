@@ -1,0 +1,60 @@
+#include "api_dispatch.h"
+
+namespace twatch::sdk {
+ApiDispatch* ApiDispatch::bound_ = nullptr;
+tw_status ApiDispatch::bind() {
+    if (!clock_) return TW_INVALID;
+    if (bound_ && bound_!=this) return TW_BUSY;
+    bound_=this; return TW_OK;
+}
+void ApiDispatch::unbind() {
+    if (bound_==this) { current_={}; bound_=nullptr; }
+}
+tw_status ApiDispatch::enter(tw_owner owner) {
+    if (bound_!=this) return TW_UNAVAILABLE;
+    if (!empty(current_)) return TW_BUSY;
+    auto rc=runtime_.owners.authorize(owner,0);
+    if (rc!=TW_OK) return rc;
+    const bool fg=runtime_.ui.foreground_available() && same(runtime_.ui.foreground(),owner);
+    if (!fg && runtime_.owners.authorize(owner,TW_PERM_BACKGROUND)!=TW_OK) return TW_DENIED;
+    current_=owner; return TW_OK;
+}
+void ApiDispatch::leave() { current_={}; }
+const tw_sdk_api* ApiDispatch::table() const { return bound_==this ? &api_ : nullptr; }
+tw_status ApiDispatch::context(tw_owner owner, ApiDispatch*& result) {
+    result=nullptr;
+    if (!bound_) return TW_UNAVAILABLE;
+    if (!same(bound_->current_,owner) || empty(owner)) return TW_DENIED;
+    const auto rc=bound_->runtime_.owners.authorize(owner,0);
+    if (rc!=TW_OK) return rc;
+    result=bound_; return TW_OK;
+}
+// Each function validates the active callback scope again and clears output
+// on failure. Service-specific permission, bounds and handles are then checked
+// by the same portable implementation used by all runtimes.
+#define CONTEXT() ApiDispatch* d=nullptr; auto rc=context(o,d); if(rc!=TW_OK) return rc
+#define OUT() if(!out) return TW_INVALID; *out={}
+const tw_sdk_api ApiDispatch::api_ = {
+    {sizeof(tw_sdk_api),TW_SDK_MAJOR,TW_SDK_MINOR},
+    [](tw_owner o,tw_identity* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.owners.identity(o,*out); },
+    [](tw_owner o,const tw_widget_spec* s,tw_handle* out)->tw_status { OUT(); if(!s) return TW_INVALID; CONTEXT(); return d->runtime_.ui.create(o,*s,*out); },
+    [](tw_owner o,tw_handle h,const tw_text* t)->tw_status { if(!t) return TW_INVALID; CONTEXT(); return d->runtime_.ui.set_text(o,h,*t); },
+    [](tw_owner o,tw_handle h,int32_t v)->tw_status { CONTEXT(); return d->runtime_.ui.set_value(o,h,v); },
+    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.ui.destroy(o,h); },
+    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.ui.show(o,h); },
+    [](tw_owner o)->tw_status { CONTEXT(); return d->runtime_.ui.back(o); },
+    [](tw_owner o,tw_event_kind k,uint8_t enabled)->tw_status { if(enabled>1) return TW_INVALID; CONTEXT(); return d->runtime_.events.subscribe(o,k,enabled!=0); },
+    [](tw_owner o,const tw_timer_spec* s,tw_handle* out)->tw_status { OUT(); if(!s) return TW_INVALID; CONTEXT(); return d->runtime_.timers.start(o,*s,d->clock_(),*out); },
+    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.timers.cancel(o,h); },
+    [](tw_owner o,const tw_request_spec* s,tw_handle* out)->tw_status { OUT(); if(!s) return TW_INVALID; CONTEXT(); return d->runtime_.requests.submit(o,*s,*out); },
+    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.requests.cancel(o,h); },
+    [](tw_owner o,tw_handle h,tw_request_result* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.requests.take_result(o,h,*out); },
+    [](tw_owner o,uint32_t age,tw_power_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.power(o,d->clock_(),age,*out); },
+    [](tw_owner o,uint32_t age,tw_time_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.time(o,d->clock_(),age,*out); },
+    [](tw_owner o,uint32_t age,tw_gps_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.gps(o,d->clock_(),age,*out); },
+    [](tw_owner o,uint32_t age,tw_sensor_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.sensors(o,d->clock_(),age,*out); },
+    [](tw_owner o,uint32_t age,tw_diagnostics_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.diagnostics(o,d->clock_(),age,*out); }
+};
+#undef OUT
+#undef CONTEXT
+} // namespace twatch::sdk

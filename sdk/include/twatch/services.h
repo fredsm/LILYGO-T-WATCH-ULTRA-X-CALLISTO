@@ -1,0 +1,89 @@
+#ifndef TWATCH_SDK_SERVICES_H
+#define TWATCH_SDK_SERVICES_H
+#include <twatch/events.h>
+
+#define TW_PATH_MAX 128u
+#define TW_URL_MAX 512u
+#define TW_PAYLOAD_MAX 1024u
+
+typedef struct {
+    uint16_t length;
+    uint8_t bytes[TW_PAYLOAD_MAX];
+} tw_payload;
+
+typedef uint32_t tw_request_kind;
+#define TW_STORAGE_READ    1u
+#define TW_STORAGE_REPLACE 2u
+#define TW_STORAGE_REMOVE  3u
+#define TW_NETWORK_HTTPS   4u
+
+typedef uint32_t tw_http_method;
+#define TW_HTTP_GET    1u
+#define TW_HTTP_POST   2u
+#define TW_HTTP_PUT    3u
+#define TW_HTTP_PATCH  4u
+#define TW_HTTP_DELETE 5u
+
+#define TW_REQUEST_BACKGROUND UINT32_C(1)
+
+/* target is a canonical relative private path (storage), or HTTPS URL.
+ * The host derives the storage root and checks endpoint policy. No credentials,
+ * arbitrary headers, raw sockets, filesystem mounts or transport pointers. */
+typedef struct {
+    tw_request_kind kind;
+    uint32_t flags;
+    tw_http_method method;
+    uint32_t offset;
+    uint16_t read_limit;
+    uint16_t target_length;
+    char target[TW_URL_MAX + 1u];
+    tw_payload body;
+} tw_request_spec;
+
+typedef struct {
+    tw_status status;
+    int32_t detail; /* HTTP status on successful transport; otherwise backend status */
+    tw_payload body;
+} tw_request_result;
+
+/* All snapshots have host monotonic sample timestamps. Unavailable/freshness
+ * is a status, not a fabricated reading. Reads don't start hardware. */
+typedef struct {
+    uint64_t sample_ms;
+    int32_t battery_percent;  /* -1 if battery unknown */
+    uint32_t cpu_mhz;
+    uint8_t charging;
+    uint8_t screen_off;
+    uint8_t locked;
+    uint8_t sleeping;
+} tw_power_snapshot;
+
+typedef struct {
+    uint64_t sample_ms;
+    int64_t utc_seconds;
+} tw_time_snapshot;
+
+typedef struct {
+    uint64_t sample_ms;
+    int32_t latitude_e7;
+    int32_t longitude_e7;
+    uint8_t valid_fix;
+} tw_gps_snapshot;
+
+typedef struct {
+    uint64_t sample_ms;
+    int32_t acceleration_mg[3];
+    uint32_t valid_mask; /* bit 0: accelerometer */
+} tw_sensor_snapshot;
+
+typedef struct {
+    uint64_t sample_ms;
+    uint32_t internal_free;
+    uint32_t internal_min;
+    uint32_t internal_largest;
+    uint32_t psram_free;
+    uint32_t ui_max_gap_ms;
+    uint32_t ui_stalls;
+    int32_t core_load[2]; /* -1 invalid */
+} tw_diagnostics_snapshot;
+#endif

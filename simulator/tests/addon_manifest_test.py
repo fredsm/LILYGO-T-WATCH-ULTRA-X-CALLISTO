@@ -65,6 +65,10 @@ class ManifestContract(unittest.TestCase):
         self.manifest["tools"][0]["runtime"] = "micropython"
         self.invalid()
 
+    def test_diagnostics_permission(self):
+        self.manifest["tools"][0]["permissions"] = ["diagnostics.read"]
+        self.check()
+
     def test_permission_unknown(self):
         self.manifest["tools"][0]["permissions"] = ["hardware.raw"]
         self.invalid()

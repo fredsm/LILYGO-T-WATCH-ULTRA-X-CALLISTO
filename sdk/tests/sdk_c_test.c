@@ -1,7 +1,7 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include <twatch/sdk.h>
+#include <twatch/api.h>
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -26,6 +26,16 @@ int main(void) {
     assert(tw_sdk_check_header(&h, sizeof(h), 1, 0, sizeof(h)) == TW_INVALID);
     h.byte_size = 100;
     assert(tw_sdk_check_header(&h, sizeof(h), 1, 0, sizeof(h)) == TW_INVALID);
+    tw_sdk_api api = {0};
+    api.header.byte_size = sizeof(api);
+    api.header.major = TW_SDK_MAJOR;
+    api.header.minor = TW_SDK_MINOR;
+    assert(tw_sdk_check_header(&api.header, sizeof(api), TW_SDK_MAJOR, TW_SDK_MINOR,
+        TW_SDK_MEMBER_BYTES(diagnostics_read)) == TW_OK);
+    assert(api.diagnostics_read == NULL);
+    api.header.byte_size = TW_SDK_MEMBER_BYTES(ui_create);
+    assert(tw_sdk_check_header(&api.header, sizeof(api), TW_SDK_MAJOR, TW_SDK_MINOR,
+        TW_SDK_MEMBER_BYTES(request_submit)) == TW_INCOMPATIBLE);
     puts("SDK C header/version negotiation: PASS");
     return 0;
 }

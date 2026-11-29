@@ -1,6 +1,7 @@
-# Shared Watch SDK — Phase 2A initial portable contract
+# Shared Watch SDK — Phase 2 portable contracts
 
-Status: candidate header and isolated host-side lifecycle/identity prototype.
+Status: all stages have a portable design baseline; initial service contracts and
+C function-table adapter implemented and host tested.
 No SDK service is wired into the watch, no ELF entrypoint is published,
 and the Xtensa binary ABI is **not frozen** until Phase 1 target validation.
 
@@ -9,17 +10,17 @@ and the Xtensa binary ABI is **not frozen** until Phase 1 target validation.
 | Stage | Service | Status |
 |---|---|---|
 | 2A | Version, identity, owner lifetime, stable status types | Portable prototype + host tests |
-| 2B | UI | Pending |
-| 2C | Navigation | Pending |
-| 2D | Input | Pending |
-| 2E | Events | Pending |
-| 2F | Tasks/timers | Pending |
-| 2G | Storage | Pending |
-| 2H | Networking | Pending |
-| 2I | Hardware | Pending |
-| 2J | Power | Pending |
-| 2K | Diagnostics | Pending |
-| 2L | Permissions and validation | Pending (2A includes permission-mask groundwork) |
+| 2B | UI | Bounded widget model + commands; renderer pending |
+| 2C | Navigation | Owned history / scene epochs; firmware router pending |
+| 2D | Input | Typed input / lock gate; keyboard adapter pending |
+| 2E | Events | FIFO/coalescing/subscriptions; mailbox bridge pending |
+| 2F | Tasks/timers | bounded timers/deadline, request broker; worker bridge pending |
+| 2G | Storage | path validation / request broker; FFat backend pending |
+| 2H | Networking | HTTPS admission/job/ACK; TLS backend pending |
+| 2I | Hardware | GPS/sensor snapshots; managed radio/audio adapters pending |
+| 2J | Power | read-only snapshot and visibility gate; lifecycle bridge pending |
+| 2K | Diagnostics | permission/freshness-checked snapshot; cache bridge pending |
+| 2L | Permissions and validation | admission, ownership, bounds, teardown tests; target integration pending |
 
 ## 2A design
 
@@ -31,7 +32,7 @@ negotiation before use. The header checker receives an already-readable,
 trusted memory extent; it is not a pointer validator. Native machine ABI
 match is a separate requirement.
 
-Opaque values: owner (slot, generation) and future resource handle
+Opaque values: owner (slot, generation) and resource handle
 (slot, generation). Never expose firmware object pointers or rely on an
 untrusted client-provided permission mask. Owner identity is bound to
 canonical package/tool IDs. Grant only the intersection of requested and
@@ -50,17 +51,25 @@ Registry mutation/lookup is serialized by a single owning task in the
 future runtime. Tests exercise immediate stop rejection, no duplicate
 activation, stale generation rejection, grants not requested, denial,
 capacity and repeated reuse. Retire after external work is quiescent;
-this prototype does not cancel native tasks or manage resource handles.
+the owner registry alone does not cancel native tasks or release resources;
+the portable Runtime coordinates resource cleanup with UI/worker ACKs.
 Slot generations cannot wrap; exhausted slots are retired for that boot.
-Tokens are never persisted across reboot. Resource-handle allocation and
-validation will be implemented as the services are added.
+Tokens are never persisted across reboot. The shared typed resource registry
+now guards widget, timer and request handles.
 
 The actual SDK implementation will adapt existing firmware managers, not
-duplicate drivers or replace the power/event/UI architecture. Build a
-versioned service table and C++/Lua wrappers after compatibility checks.
+duplicate drivers or replace the power/event/UI architecture. The candidate versioned service table is host-tested;
+finalize the native ABI and C++/Lua bindings after compatibility checks.
 No native ABI compatibility claim based on desktop struct layout or Linux
 shared object tests. Exact ABI tag, function table layout, calling
 convention and toolchain are contingent on the target proof.
+
+## 2B–2L service design and integration map
+
+See [portable service contracts and firmware adapter plan](addon-sdk-services.md).
+The candidate function table in [api.h](../sdk/include/twatch/api.h) is
+exercised through the portable ApiDispatch adapter. Neither production UI
+nor target workers invoke it yet. No major/ABI release is claimed.
 
 ## Build/test
 

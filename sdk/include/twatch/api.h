@@ -1,0 +1,47 @@
+#ifndef TWATCH_SDK_API_H
+#define TWATCH_SDK_API_H
+#include <twatch/services.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Candidate function-table shape for both Lua bindings and C++ wrappers.
+ * Not implemented/exported in firmware yet, and not a frozen Xtensa ABI.
+ * Every call binds to an active owner. Arguments are copied before return;
+ * pointers must refer to readable/writable caller-owned objects of the
+ * declared size. No host object pointer or user callback crosses the ABI.
+ * Calls execute on the managed dispatch context, never ISR/UI callback.
+ * Async results arrive as runtime-delivered tw_event values, not by polling.
+ */
+typedef struct {
+    tw_sdk_header header;
+    tw_status (*identity)(tw_owner, tw_identity*);
+    tw_status (*ui_create)(tw_owner, const tw_widget_spec*, tw_handle*);
+    tw_status (*ui_set_text)(tw_owner, tw_handle, const tw_text*);
+    tw_status (*ui_set_value)(tw_owner, tw_handle, int32_t);
+    tw_status (*ui_destroy)(tw_owner, tw_handle);
+    tw_status (*navigate_show)(tw_owner, tw_handle);
+    tw_status (*navigate_back)(tw_owner);
+    tw_status (*subscribe)(tw_owner, tw_event_kind, uint8_t enabled);
+    tw_status (*timer_start)(tw_owner, const tw_timer_spec*, tw_handle*);
+    tw_status (*timer_cancel)(tw_owner, tw_handle);
+    tw_status (*request_submit)(tw_owner, const tw_request_spec*, tw_handle*);
+    tw_status (*request_cancel)(tw_owner, tw_handle);
+    tw_status (*request_result)(tw_owner, tw_handle, tw_request_result*);
+    /* max_age is milliseconds; monotonic now is chosen by host. */
+    tw_status (*power_read)(tw_owner, uint32_t max_age, tw_power_snapshot*);
+    tw_status (*time_read)(tw_owner, uint32_t max_age, tw_time_snapshot*);
+    tw_status (*gps_read)(tw_owner, uint32_t max_age, tw_gps_snapshot*);
+    tw_status (*sensor_read)(tw_owner, uint32_t max_age, tw_sensor_snapshot*);
+    tw_status (*diagnostics_read)(tw_owner, uint32_t max_age, tw_diagnostics_snapshot*);
+} tw_sdk_api;
+
+/* Use with tw_sdk_check_header on the trusted readable table extent before
+ * accessing an optional function member, then also test member non-NULL. */
+#define TW_SDK_MEMBER_BYTES(member) ((uint32_t)(offsetof(tw_sdk_api, member) + sizeof(((tw_sdk_api*)0)->member)))
+
+#ifdef __cplusplus
+}
+#endif
+#endif

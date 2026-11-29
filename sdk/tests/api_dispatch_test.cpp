@@ -1,0 +1,55 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "api_dispatch.h"
+#include <cassert>
+#include <cstdio>
+using namespace twatch::sdk;
+static uint64_t now=100;
+static uint64_t clock_ms() { return now; }
+int main() {
+    Runtime r;
+    ApiDispatch d(r,clock_ms), other(r,clock_ms);
+    assert(d.bind()==TW_OK && other.bind()==TW_BUSY);
+    auto* api=d.table();
+    assert(api && !other.table());
+    assert(tw_sdk_check_header(&api->header,sizeof(*api),1,0,TW_SDK_MEMBER_BYTES(diagnostics_read))==TW_OK);
+    tw_owner a{},b{};
+    assert(r.owners.activate("example.test","app",TW_PERM_POWER_READ,TW_PERM_POWER_READ,a)==TW_OK);
+    assert(r.owners.activate("example.test","other",0,0,b)==TW_OK);
+    assert(d.enter(a)==TW_DENIED);
+    r.ui.available(true);
+    assert(r.ui.attach(a)==TW_OK);
+    assert(d.enter(a)==TW_OK && d.enter(b)==TW_BUSY);
+    tw_identity id{};
+    assert(api->identity(a,&id)==TW_OK && same(id.owner,a));
+    assert(api->identity(b,&id)==TW_DENIED && empty(id.owner));
+    assert(api->identity(a,nullptr)==TW_INVALID);
+    tw_widget_spec screen{}; screen.kind=TW_WIDGET_SCREEN;
+    tw_handle h{};
+    assert(api->ui_create(a,&screen,&h)==TW_OK);
+    assert(api->navigate_show(a,h)==TW_OK);
+    tw_timer_spec timer{50,0,0}; tw_handle t{};
+    assert(api->timer_start(a,&timer,&t)==TW_OK);
+    assert(r.next_deadline()==150);
+    assert(r.snapshots.publish(tw_power_snapshot{100,80,80,0,0,0,0}));
+    tw_power_snapshot p{};
+    assert(api->power_read(a,10,&p)==TW_OK && p.battery_percent==80);
+    now=111; assert(api->power_read(a,10,&p)==TW_UNAVAILABLE);
+    tw_time_snapshot tm{}; assert(api->time_read(a,10,&tm)==TW_DENIED);
+    d.leave();
+    assert(api->identity(a,&id)==TW_DENIED);
+    r.ui.available(false);
+    assert(d.enter(a)==TW_DENIED);
+    r.ui.available(true);
+    assert(d.enter(a)==TW_OK);
+    assert(r.begin_stop(a)==TW_OK);
+    assert(api->identity(a,&id)==TW_CANCELLED);
+    d.leave(); assert(d.enter(a)==TW_CANCELLED);
+    tw_owner clear{}; assert(r.ui.take_cleanup(clear));
+    assert(r.ui.finish_cleanup(a)==TW_OK && r.finish_stop(a,true)==TW_OK);
+    assert(d.enter(a)==TW_STALE);
+    d.unbind(); assert(api->identity(a,&id)==TW_UNAVAILABLE && !d.table());
+    assert(other.bind()==TW_OK);
+    puts("SDK function-table dispatch and callback scope: PASS");
+}

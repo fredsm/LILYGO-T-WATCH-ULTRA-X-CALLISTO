@@ -1,7 +1,7 @@
 #ifndef TWATCH_SDK_H
 #define TWATCH_SDK_H
 
-/* Phase 2A candidate contract. NOT a released native ABI.
+/* Phase 2 candidate contract. NOT a released native ABI.
  * C99/C++ compatible, no Arduino, STL, LVGL or FreeRTOS dependencies.
  * All structs passed across the future native boundary use native target
  * alignment and a compatible calling convention; do not serialize as bytes.
@@ -85,7 +85,8 @@ typedef uint32_t tw_permissions;
 #define TW_PERM_AUDIO           (UINT32_C(1) << 8)
 #define TW_PERM_NOTIFICATIONS   (UINT32_C(1) << 9)
 #define TW_PERM_BACKGROUND      (UINT32_C(1) << 10)
-#define TW_PERM_ALL             ((UINT32_C(1) << 11) - 1u)
+#define TW_PERM_DIAGNOSTICS      (UINT32_C(1) << 11)
+#define TW_PERM_ALL             ((UINT32_C(1) << 12) - 1u)
 
 /* Immutable snapshot returned by the host in caller-owned storage.
  * Permission bits describe granted, not merely requested, permissions.
