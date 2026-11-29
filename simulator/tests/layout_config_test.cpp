@@ -11,6 +11,7 @@
 #include "../../src/quick_controls_screen.h"
 #include "../../src/tools_screen.h"
 #include "../../src/settings_screen.h"
+#include "../../src/layout_manager_screen.h"
 #include "../../src/time_screen.h"
 #include "../../src/gps_screen.h"
 #include "../../src/calendar_screen.h"
@@ -67,8 +68,13 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Wardriver")); // unlisted tools follow ordered entries
-    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
+    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Layout Manager"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
+    auto new_tool=c;
+    CHECK(parse("tools.order=Layout Manager,Time\ntools.hide=Layout Manager",new_tool));
+    CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Layout Manager"));
+    CHECK(new_tool.hidden[new_tool.tools[0]]);
+
     // Reject whole files without changing the caller's last good configuration.
     for(auto* bad:{"home.power=not_a_screen","home.power=time\nhome.power=gps",
         "tools.order=Time,Time","tools.hide=unknown","quick.controls=gps,","quick.actions=lock,lock",
@@ -96,8 +102,18 @@ int main(){
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
     CHECK(layout_config().home[5]==HomeTarget::Gps);
-    // Import using the actual Settings button; apply only after validation/persistence.
+    // Settings keeps a compact launch row, and the tool owns all layout actions.
     settings_screen_show();pump();
+    CHECK(!label(lv_screen_active(),"Import layout from SD"));
+    auto* shortcut=label(lv_screen_active(),"Layout Manager");CHECK(shortcut);
+    auto* open=label(lv_obj_get_parent(shortcut),"Open");CHECK(open);
+    lv_obj_send_event(lv_obj_get_parent(open),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(layout_manager_screen_is_active());
+    // Back from Settings returns to Settings, then the same shortcut reopens.
+    sim::back_button_click();pump();CHECK(settings_screen_is_active());
+    lv_obj_send_event(lv_obj_get_parent(open),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(layout_manager_screen_is_active());
+    // Import using the real Layout Manager button; apply only after persistence.
     auto* import=label(lv_screen_active(),"Import layout from SD");CHECK(import);
     lv_obj_send_event(lv_obj_get_parent(import),LV_EVENT_CLICKED,nullptr);
     CHECK(layout_status().source==LayoutSource::Internal);
@@ -117,6 +133,13 @@ int main(){
 #else
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT);
 #endif
+    auto* layout_tile=label(lv_screen_active(),"Layout Manager");CHECK(layout_tile);
+    lv_obj_send_event(lv_obj_get_parent(layout_tile),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(layout_manager_screen_is_active());
+    auto* back=label(lv_screen_active(),"Back");CHECK(back);
+    lv_obj_send_event(lv_obj_get_parent(back),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(tools_screen_is_active());
+
     sim::show_home();pump();swipe(80,250,240,0);CHECK(time_screen_is_active());
     sim::show_home();pump();swipe(205,330,0,-240);CHECK(quick_controls_screen_is_active());
     auto* brightness=label(lv_screen_active(),"Brightness");CHECK(brightness);
@@ -175,7 +198,7 @@ int main(){
     CHECK(!layout_remote_valid_url("https://host/layout.txt#fragment"));
     CHECK(!layout_remote_valid_url("https://host/layout file.txt"));
     CHECK(layout_remote_valid_url("http://192.168.1.10/layout.txt"));
-    settings_screen_show();pump();
+    layout_manager_screen_show();pump();
     auto* url_button=label(lv_screen_active(),"Layout Source URL");CHECK(url_button);
     lv_obj_send_event(lv_obj_get_parent(url_button),LV_EVENT_CLICKED,nullptr);
     auto* url_input=textarea(lv_screen_active());CHECK(url_input);
@@ -194,9 +217,9 @@ int main(){
     CHECK(radio_job_begin(RadioJob::Weather));
     CHECK(!layout_remote_start(true)&&layout_remote_result()==LayoutRemoteResult::RadioBusy);
     radio_job_end(RadioJob::Weather);
-    // The actual Settings actions start a deferred worker. Only the UI poll
+    // The actual Layout Manager actions start a deferred worker. Only the UI poll
     // publishes the newly persisted layout.
-    settings_screen_show();pump();
+    layout_manager_screen_show();pump();
     auto* remote=label(lv_screen_active(),"Download layout to SD");CHECK(remote);
     auto* apply=label(lv_screen_active(),"Download & Apply Layout");CHECK(apply);
     layout_remote_sim_response("home.power=alarm");
@@ -204,7 +227,10 @@ int main(){
     CHECK(layout_remote_busy()&&layout_remote_result()==LayoutRemoteResult::Pending);
     CHECK(!layout_remote_start(true)&&!layout_remote_set_url("http://other/layout.txt"));
     CHECK(lv_obj_has_state(lv_obj_get_parent(apply),LV_STATE_DISABLED));
-    pump();
+    CHECK(layout_manager_screen_back());CHECK(tools_screen_is_active());
+    pump(); // completion service continues while the tool is not on screen
+    layout_manager_screen_show();pump();
+    CHECK(!lv_obj_has_state(lv_obj_get_parent(apply),LV_STATE_DISABLED));
     CHECK(layout_remote_result()==LayoutRemoteResult::Downloaded);
     CHECK(*sim_sd_files[LAYOUT_PATH]=="home.power=alarm");
     CHECK(layout_config().home[5]==HomeTarget::Timer);

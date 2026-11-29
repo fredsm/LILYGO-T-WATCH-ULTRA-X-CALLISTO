@@ -3,7 +3,7 @@ T-Watch Ultra desktop simulator (Windows x64)
 Extract the entire ZIP, then double-click twatch_desktop.exe.
 No compiler, SDL installation, watch or other hardware is required.
 
-All 61 original dedicated firmware screens plus task manager are available.
+The original firmware screens, Layout Manager and task manager are available.
 Startup shows the original skull splash, then the watch face at 410 x 502 pixels.
 Swipe left: Time; right: Meshtastic; up: Tools; down: Quick Controls.
 Time is the first Tools tile. Swipe down/Back from Time returns to Tools.
@@ -33,7 +33,7 @@ Double-click onboarding.cmd to include the original optional onboarding screen.
 Acceptance is session-only; no email, consent or telemetry is saved/sent.
 Run twatch_desktop.exe --skip-boot to skip the 1.5-second splash.
 
-To automatically cycle all 63 entries through the SDL renderer, double-click
+To automatically cycle all screen entries through the SDL renderer, double-click
 smoke-test.cmd. It saves smoke-test.log and reports PASS or FAIL. The test uses
 an invisible dummy video driver; run twatch_desktop.exe for interactive viewing.
 
@@ -81,7 +81,7 @@ edit layout.txt and launch
   twatch_desktop.exe --layout layout.txt
 The simulator validates and saves this into its independent virtual internal
 flash, retained across simulated deep reboot (session only).
-On the real watch, Settings > Layout Manager can export the current or default
+On the real watch, Tools > Layout Manager (or Settings > Layout Manager > Open) can export the current or default
 layout to SD, then import /Settings/layout.txt after it is edited on a PC.
 SD is never used as an active layout source. The internal layout falls back to
 its last valid backup, then to the embedded firmware default.
@@ -96,7 +96,7 @@ physical corner radius is approximate and should be checked on the watch.
 
 
 Add-on SDK: enabled by default in this portable build. Open Tools > Add-ons
-(the final tile) or Settings > Layout Manager > Add-on Manager.
+(the final tile) or Settings > Add-on Manager > Open.
 The F6 hardware simulation panel has an "Add-on SDK enabled" checkbox.
 Unchecking it hides add-on tools and manager entry points, cancels pending
 launches and stops active add-ons. Checking it restores access; stopped

@@ -1,8 +1,8 @@
 # T-Watch Ultra built-in navigation layout; embedded in firmware at build time.
-# Export, edit on SD, then import using Settings > Layout Manager. Swipe directions describe finger motion.
+# Export, edit on SD, then import using Tools > Layout Manager (or Settings shortcut). Swipe directions describe finger motion.
 # Reference inventory only; these lists do not register or enable screens.
 # Includes internal screens reached through their existing menus and workflows.
-available-screens = adsb, alarm, analyze, aprs, arp_mitm, badusb, ble_pair, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, deauther, diagnostics, drone, espnow, evil_twin, gatt_explorer, gps, home, lora, lora_analyze, map, meshtastic, meta, mic, mifare, mouse, nfc, nfc_credit, nfc_write, nodes, onboarding, pager, pet, phantom_flood, pin_lock, portscan, printer, quick_controls, rid_spoof, scan, send_message, settings, skimmer, stopwatch, subghz_sentinel, task_manager, tesla_cp, threat_radar, time, timer, tools, tpms, usb_sd, voice, wardriver, waterfall, webpanel, wifi, wifi_radio, wpa3_sae
+available-screens = adsb, alarm, analyze, aprs, arp_mitm, badusb, ble_pair, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, deauther, diagnostics, drone, espnow, evil_twin, gatt_explorer, gps, home, layout_manager, lora, lora_analyze, map, meshtastic, meta, mic, mifare, mouse, nfc, nfc_credit, nfc_write, nodes, onboarding, pager, pet, phantom_flood, pin_lock, portscan, printer, quick_controls, rid_spoof, scan, send_message, settings, skimmer, stopwatch, subghz_sentinel, task_manager, tesla_cp, threat_radar, time, timer, tools, tpms, usb_sd, voice, wardriver, waterfall, webpanel, wifi, wifi_radio, wpa3_sae
 # Valid direct Home shortcut targets (none disables the shortcut).
 available-home-targets = none, time, meshtastic, tools, quick_controls, settings, gps, lora, wifi_radio, bluetooth, nfc, calendar, stopwatch, timer, alarm, diagnostics, task_manager
 # Keep at least one Home path to Settings.
@@ -15,7 +15,7 @@ home.power = gps
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Hide only changes presentation.
-tools.order = Time, Wardriver, Scanner, Duress, WiFi, Analyze, Mouse, USB SD, Pager, TPMS, LoRa APRS, Tesla CP, AirTag, Skimmers, Evil Twin, Flock, Radar, Meta, Task Mgr, Pet, Pwn, Cameras, Deauth, ARP MitM, BLE Audit, Drone ID, GATT, Phantom, RID Spoof, Sentinel, Printer, Calmati, Download, Mifare, Waterfall, ESP-NOW, Car, UDDA, ADS-B, Mic Rec, Assist, Panel, NFC Compare, WPA3 SAE
+tools.order = Time, Wardriver, Scanner, Duress, WiFi, Analyze, Mouse, USB SD, Pager, TPMS, LoRa APRS, Tesla CP, AirTag, Skimmers, Evil Twin, Flock, Radar, Meta, Task Mgr, Pet, Pwn, Cameras, Deauth, ARP MitM, BLE Audit, Drone ID, GATT, Phantom, RID Spoof, Sentinel, Printer, Calmati, Download, Mifare, Waterfall, ESP-NOW, Car, UDDA, ADS-B, Mic Rec, Assist, Panel, NFC Compare, WPA3 SAE, Layout Manager
 tools.hide =
 
 # Exact order of visible controls and bottom action buttons.

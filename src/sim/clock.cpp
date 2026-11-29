@@ -1,3 +1,4 @@
+#include "../layout_manager_screen.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
 #endif
@@ -66,6 +67,7 @@ void power_button_click(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
+    if(layout_manager_screen_back())return;
     original_power_click();
 }
 void back_button_click(){
@@ -75,6 +77,7 @@ void back_button_click(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
+    if(layout_manager_screen_back())return;
     original_back_click();
 }
 lv_obj_t* create_clock(){

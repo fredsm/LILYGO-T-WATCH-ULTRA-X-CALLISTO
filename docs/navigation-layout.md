@@ -20,7 +20,11 @@ if the primary is missing/corrupted, and otherwise uses the embedded default.
 Missing keys in a custom layout inherit from the embedded default. SD files
 are **never** consulted on boot; external SD is only a transfer workspace.
 
-### Settings > Layout Manager
+### Tools > Layout Manager (or Settings > Layout Manager > Open)
+
+Layout Manager is a built-in tool in both standard and SDK-enabled firmware.
+It can be reordered or hidden in the Tools grid; the Settings shortcut
+remains available for recovery. Back returns to the screen that opened it.
 
 - **Export current layout to SD** writes the active internal layout (or the
   embedded default if no custom layout is active) to SD `/Settings/layout.txt`.
@@ -42,7 +46,7 @@ before importing or exporting; the normal SD ownership guard refuses transfers
 when USB owns the card.
 
 FFat mounts without automatic formatting. If unformatted/unmountable, the
-watch remains usable with the embedded default. Settings shows **Initialize
+watch remains usable with the embedded default. Layout Manager shows **Initialize
 internal storage** only when FFat is unavailable. This retries the mount;
 after explicit two-tap confirmation it may format the internal FAT partition.
 **Formatting can erase all internal FAT files**, so only confirm after backup
@@ -61,7 +65,7 @@ in a background worker; only the UI owner applies the resulting layout.
 1. Host a plain-text layout file at a direct URL (for GitHub, use the **Raw**
    file URL, not the HTML repository view).
 2. Connect the watch to Wi-Fi, insert the SD card, and eject/stop USB SD mode.
-3. Open Settings > Layout Manager > **Layout Source URL**, enter the URL
+3. Open Tools > Layout Manager > **Layout Source URL**, enter the URL
    (up to 512 characters), and tap Save URL. It is stored in internal NVS,
    independent of the SD card or the FFat partition. Save an empty field to
    clear the URL. Avoid putting credentials or access tokens in URLs.

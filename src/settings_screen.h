@@ -26,8 +26,6 @@ void settings_screen_apply_sd_state();
 int settings_get_brightness();
 void settings_set_brightness(int level);
 
-// UI-owned completion service, called even when Settings is not active.
-void settings_layout_remote_tick();
 #if defined(TWATCH_ADDON_SDK) && defined(TWATCH_SIMULATOR)
 void settings_addon_sdk_visibility_changed();
 #endif

@@ -6,6 +6,7 @@
 #endif
 #include "tools_screen.h"
 #include "layout_config.h"
+#include "layout_manager_screen.h"
 #include <string.h>
 #include "time_screen.h"
 #include "wardriver_screen.h"
@@ -1941,6 +1942,14 @@ void tools_screen_create()
 
     // ESP-NOW tile opens the out-of-mesh device-to-device messaging screen.
     lv_obj_add_event_cb(t_espnow, [](lv_event_t *) { espnow_screen_show(); }, LV_EVENT_CLICKED, NULL);
+
+    // Layout Manager is a built-in tool, independent of the optional SDK.
+    auto* layout_tile=make_tile(grid,"Layout Manager");
+    auto* layout_icon=lv_label_create(layout_tile);
+    lv_label_set_text(layout_icon,LV_SYMBOL_SETTINGS);
+    lv_obj_set_style_text_font(layout_icon,&lv_font_montserrat_48,0);
+    lv_obj_set_style_text_color(layout_icon,lv_color_hex(0x00cc88),0);lv_obj_center(layout_icon);
+    lv_obj_add_event_cb(layout_tile,[](lv_event_t*){layout_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
 
     // lv_obj_create() makes objects LV_OBJ_FLAG_CLICKABLE by default, so the
     // icon shapes filling each tile's centre would otherwise become the touch

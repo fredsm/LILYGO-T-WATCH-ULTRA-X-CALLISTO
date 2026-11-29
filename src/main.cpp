@@ -27,6 +27,7 @@
 #include "configuration_screen.h"
 #include "channels_screen.h"
 #include "settings_screen.h"
+#include "layout_manager_screen.h"
 #include "screenshot.h"
 #include "tools_screen.h"
 #include "layout_config.h"
@@ -1792,6 +1793,7 @@ void setup()
     configuration_screen_create();
     channels_screen_create();
     settings_screen_create();
+    layout_manager_screen_create();
     stealth_load();   // restore duress state before the Tools tile reads `armed`
     tools_screen_create();
     espnow_screen_create();
@@ -1869,6 +1871,7 @@ void setup()
 #ifdef TWATCH_ADDON_SDK
             if (addon_sdk_handle_back()) return;
 #endif
+            if (layout_manager_screen_back()) return;
             if (lv_screen_active() == clock_screen)
                 layout_open_home(HomeInput::Power);
             else if (gps_screen_is_active())
@@ -1957,7 +1960,7 @@ void loop()
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
     if (power_shutting_down()) { delay(5); return; }
-    settings_layout_remote_tick();
+    layout_manager_screen_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
     if (!pin_lock_active()) stealth_poll();   // 4 s long-press disarms the duress disguise
@@ -1987,6 +1990,7 @@ void loop()
 #ifdef TWATCH_ADDON_SDK
             if (addon_sdk_handle_back()) return;
 #endif
+            if (layout_manager_screen_back()) return;
             if (diagnostics_screen_is_active()) {
                 task_manager_show();
             } else if (settings_screen_is_active()) {

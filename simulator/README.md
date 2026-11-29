@@ -52,7 +52,7 @@ For Windows x64, download the **TWatchUltra-simulator-windows-x64** artifact
 from a successful **Simulator tests** GitHub Actions run. Extract the ZIP and
 double-click `twatch_desktop.exe`. This portable package includes statically
 linked SDL2 and C runtime; no development tools are needed. `smoke-test.cmd`
-automatically cycles all 63 entries and saves a log. CI runs all desktop
+automatically cycles all screen entries and saves a log. CI runs all desktop
 tests on Windows before publishing the artifact.
 
 Requires Git, CMake 3.16+, a C/C++17 compiler, and network access on the first

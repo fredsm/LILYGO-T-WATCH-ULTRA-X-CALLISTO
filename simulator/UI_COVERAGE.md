@@ -116,8 +116,7 @@ for the included scripts and hands-on touchscreen checklist.
 
 The 218 approved translations now live in firmware sources, including clock
 weather/countdown wording. Host builds compile the same English UI directly.
-The catalog has 63 entries: 62 dedicated screens (including shared Quick Controls)
-and Task Manager.
+The catalog includes the shared Quick Controls, Diagnostics, Task Manager and the built-in Layout Manager.
 
 Clock swipe up opens Tools; its first tile is Time. Time opens the original
 utility menu and returns to Tools on swipe down or Back. Clock swipe down opens
