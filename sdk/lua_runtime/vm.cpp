@@ -1,4 +1,20 @@
 #include "vm.h"
+#include <limits.h>
+// Xtensa GCC/newlib exposes long long in C++, but its limits.h can hide
+// C99 LLONG_* macros in C++ mode. Lua 5.4 uses LLONG_MAX as its feature
+// test, so restore the compiler-provided limits before including Lua's
+// headers. Keep the same 64-bit integer ABI as the compiled Lua C core.
+#if defined(__LONG_LONG_MAX__)
+#ifndef LLONG_MAX
+#define LLONG_MAX __LONG_LONG_MAX__
+#endif
+#ifndef LLONG_MIN
+#define LLONG_MIN (-LLONG_MAX - 1LL)
+#endif
+#ifndef ULLONG_MAX
+#define ULLONG_MAX (LLONG_MAX * 2ULL + 1ULL)
+#endif
+#endif
 extern "C" {
 #include "lua.h"
 #include "lauxlib.h"
