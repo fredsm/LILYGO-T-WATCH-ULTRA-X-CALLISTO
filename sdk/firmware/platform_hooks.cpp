@@ -8,6 +8,10 @@
 #include "power_manager.h"
 #include "pin_lock_screen.h"
 #include "stealth.h"
+#ifdef TWATCH_SIMULATOR
+#include "tools_screen.h"
+#include "settings_screen.h"
+#endif
 #include <Arduino.h>
 #include <array>
 #ifndef TWATCH_SIMULATOR
@@ -24,6 +28,9 @@ struct Attachment {
     bool published=false,hidden=true;
 };
 std::array<Attachment,3> hosts{};
+#ifdef TWATCH_SIMULATOR
+bool sdk_enabled=true; // UI-owned, session-only simulator setting
+#endif
 bool any_hosts(){for(auto& a:hosts)if(a.host)return true;return false;}
 void hide(Attachment& a,bool locked){
     if(!a.host)return;
@@ -41,6 +48,28 @@ void hide(Attachment& a,bool locked){
     a.hidden=true;
 }
 }
+bool addon_sdk_enabled(){
+#ifdef TWATCH_SIMULATOR
+    return sdk_enabled;
+#else
+    return true;
+#endif
+}
+#ifdef TWATCH_SIMULATOR
+void addon_sdk_set_enabled(bool enabled){
+    if(!ui_task_is_owner()||sdk_enabled==enabled)return;
+    sdk_enabled=enabled;
+    if(!enabled){
+        json_background_stop();
+        json_launch_cancel();
+        twatch::addons::manager_cancel();
+        for(auto& a:hosts)if(a.host)a.host->request_exit();
+        addon_manager_screen_close();
+    }
+    tools_screen_apply_layout();
+    settings_addon_sdk_visibility_changed();
+}
+#endif
 uint64_t addon_sdk_monotonic_ms(){
 #ifdef TWATCH_SIMULATOR
     return lv_tick_get(); // simulator clock; wrap tested separately
@@ -49,7 +78,7 @@ uint64_t addon_sdk_monotonic_ms(){
 #endif
 }
 bool addon_sdk_attach(Transport& t,LvglRenderer& r){
-    if(!ui_task_is_owner()||power_shutting_down()||!t.quiescent()||t.shutdown_requested())return false;
+    if(!addon_sdk_enabled()||!ui_task_is_owner()||power_shutting_down()||!t.quiescent()||t.shutdown_requested())return false;
     for(auto& a:hosts)if(a.host==&t)return false;
     for(auto& a:hosts)if(!a.host){
         a={&t,&r,0,false,true};

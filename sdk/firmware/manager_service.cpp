@@ -1,4 +1,5 @@
 #include "manager_service.h"
+#include "platform_hooks.h"
 #include "vm.h"
 #include <cstring>
 #include "flash_store.h"
@@ -224,7 +225,7 @@ void manager_runtime_busy(bool busy){runtime_busy=busy;}
 std::unique_ptr<ui::Launch> manager_take_launch(){return std::move(view.launch);}
 bool manager_working(){return phase.load(std::memory_order_acquire)==Phase::Working;}
 bool manager_start(Request r){
-    if(!ui_task_is_owner()||(runtime_busy&&r.action!=Action::OpenJson&&r.action!=Action::SetAutoStart)||manager_busy()||power_shutting_down())return false;
+    if(!addon_sdk_enabled()||!ui_task_is_owner()||(runtime_busy&&r.action!=Action::OpenJson&&r.action!=Action::SetAutoStart)||manager_busy()||power_shutting_down())return false;
     job=std::move(r);cancel.store(false);
     phase.store(Phase::Working,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR

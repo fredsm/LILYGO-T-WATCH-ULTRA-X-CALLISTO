@@ -1,5 +1,6 @@
 #ifdef TWATCH_ADDON_SDK
 #include "manager_screen.h"
+#include "platform_hooks.h"
 #include "manager_service.h"
 #include <algorithm>
 #endif
@@ -1619,7 +1620,7 @@ void tools_screen_apply_layout(){
     using namespace twatch::addons;
     for(auto& t:addon_tiles)if(t.tile)lv_obj_delete(t.tile);
     addon_tiles.clear();
-    for(auto& p:manager_view().installed.packages)if(p.valid&&compatible(p.manifest,Compatibility{}))
+    if(addon_sdk_enabled())for(auto& p:manager_view().installed.packages)if(p.valid&&compatible(p.manifest,Compatibility{}))
         for(auto& choice:p.choices)if(choice.enabled)
             for(auto& t:p.manifest.tools)if(t.id==choice.id)
                 addon_tiles.push_back({"addon:"+p.id+"/"+t.id,t.name,nullptr,(t.runtime==Json||t.runtime==Lua)});
@@ -1654,7 +1655,11 @@ void tools_screen_apply_layout(){
             if(c.placements[i]>=LAYOUT_TOOL_COUNT&&t.ref==c.addon_pool+c.addon_offsets[c.placements[i]-LAYOUT_TOOL_COUNT])placed=true;
         if(!placed)lv_obj_move_to_index(t.tile,position++);
     }
-    if(manager_tile)lv_obj_move_to_index(manager_tile,position);
+    if(manager_tile){
+        if(addon_sdk_enabled())lv_obj_clear_flag(manager_tile,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(manager_tile,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_to_index(manager_tile,position);
+    }
 #else
     for(unsigned i=0;i<c.tool_count;++i){
         const unsigned id=c.tools[i];

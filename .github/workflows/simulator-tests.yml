@@ -25,8 +25,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
-      - run: cmake -G Ninja -S simulator -B build/desktop -DCMAKE_BUILD_TYPE=Release -DTWATCH_DESKTOP=ON
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev libssl-dev
+      - run: cmake -G Ninja -S simulator -B build/desktop -DCMAKE_BUILD_TYPE=Release -DTWATCH_DESKTOP=ON -DTWATCH_ADDON_SDK=ON
       - run: cmake --build build/desktop --config Release --parallel 2 -- -k 0
       - run: ctest --test-dir build/desktop -C Release --output-on-failure
   desktop-windows:
@@ -34,20 +34,38 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            git
       - name: Build static SDL2
-        shell: pwsh
+        shell: msys2 {0}
         run: |
           git clone --depth 1 --branch release-2.30.11 https://github.com/libsdl-org/SDL.git build/SDL
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S build/SDL -B build/SDL-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_TESTS=OFF "-DCMAKE_INSTALL_PREFIX=$pwd/build/SDL-install"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build/SDL-build --config Release --parallel 2
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --install build/SDL-build --config Release
-      - name: Configure Windows desktop
-        run: cmake -S simulator -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static -DTWATCH_DESKTOP=ON "-DCMAKE_PREFIX_PATH=$pwd/build/SDL-install"
-      - run: cmake --build build/desktop --config Release --parallel 2
-      - run: ctest --test-dir build/desktop -C Release --output-on-failure
+          cmake -S build/SDL -B build/SDL-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF -DSDL_TESTS=OFF "-DCMAKE_INSTALL_PREFIX=$(pwd)/build/SDL-install"
+          cmake --build build/SDL-build --parallel 2
+          cmake --install build/SDL-build
+      - name: Configure SDK-enabled Windows desktop
+        shell: msys2 {0}
+        run: cmake -S simulator -B build/desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS=-static -DTWATCH_DESKTOP=ON -DTWATCH_ADDON_SDK=ON -DOPENSSL_USE_STATIC_LIBS=TRUE "-DCMAKE_PREFIX_PATH=$(pwd)/build/SDL-install"
+      - run: cmake --build build/desktop --parallel 2
+        shell: msys2 {0}
+      - run: ctest --test-dir build/desktop --output-on-failure
+        shell: msys2 {0}
+      - name: Verify portable executable imports
+        shell: msys2 {0}
+        run: |
+          objdump -p build/desktop/twatch_desktop.exe | grep 'DLL Name:'
+          if objdump -p build/desktop/twatch_desktop.exe | grep -Ei 'DLL Name:.*(libcrypto|libssl|libgcc|libstdc\+\+|libwinpthread|SDL2)'; then
+            echo "Unexpected non-system DLL dependency"
+            exit 1
+          fi
       - name: Package portable simulator
         shell: pwsh
         run: |

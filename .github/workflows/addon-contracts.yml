@@ -78,3 +78,12 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install platformio "esptool==4.8.1"
       - run: pio run -e twatch_ultra_addon_sdk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: development-addon-sdk-firmware
+          path: |
+            .pio/build/twatch_ultra_addon_sdk/firmware.bin
+            .pio/build/twatch_ultra_addon_sdk/bootloader.bin
+            .pio/build/twatch_ultra_addon_sdk/partitions.bin
+          include-hidden-files: true
+          if-no-files-found: error

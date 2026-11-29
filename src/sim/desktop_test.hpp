@@ -1,5 +1,8 @@
 #pragma once
 #include "panel.hpp"
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include "../power_manager.h"
 #include "../pin_lock_screen.h"
 #include "clock.hpp"
@@ -55,6 +58,14 @@ public:
         swipe(205,330,0,-240);check(tools_screen_is_active,"up opens tools");
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Wardriver");if(!label){ok=false;return;}lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);});wait();
         check(wardriver_screen_is_active,"Tools opens Wardriver");swipe(55,12,300,0);check(tools_screen_is_active,"Wardriver returns to Tools");
+#ifdef TWATCH_ADDON_SDK
+        check([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-ons");return addon_sdk_enabled()&&lv_obj_has_state(panel.sdk,LV_STATE_CHECKED)&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"SDK enabled by default");
+        tap_panel(panel.sdk);
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-ons");return !addon_sdk_enabled()&&label&&lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK off hides manager");
+        tap_panel(panel.sdk);
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-ons");return addon_sdk_enabled()&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK on restores manager");
+#endif
+
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);if(lv_obj_get_index(tile)!=0){ok=false;return;}lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
         check(time_screen_is_active,"first Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");
         swipe(5,80,0,300);check(home,"tools edge returns home");

@@ -157,4 +157,18 @@ int main(){
     auto* global=find(lv_screen_active(),&lv_label_class,"Stop all background add-ons");assert(global);
     lv_obj_send_event(lv_obj_get_parent(global),LV_EVENT_CLICKED,nullptr);pump();
     assert(!json_background_running()&&!addon_sdk_sleep_blocked());
+    // Simulator feature switch is a real runtime boundary, not just a label.
+    assert(addon_sdk_enabled());
+    assert(json_background_start(ref));pump(120);
+    assert(json_background_running(ref));
+    addon_sdk_set_enabled(false);pump(120);
+    assert(!addon_sdk_enabled()&&!json_sessions_active()&&!addon_sdk_sleep_blocked());
+    assert(!json_background_start(ref)&&!addon_manager_launch(ref)&&!manager_start({Action::Load}));
+    auto* disabled_screen=lv_screen_active();
+    addon_manager_screen_show(false);
+    assert(lv_screen_active()==disabled_screen);
+    addon_sdk_set_enabled(true);pump();
+    assert(addon_sdk_enabled());
+    assert(json_background_start(ref));pump(120);assert(json_background_running(ref));
+    json_background_stop();pump(120);assert(!json_sessions_active());
 }

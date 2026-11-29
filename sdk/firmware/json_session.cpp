@@ -89,7 +89,7 @@ bool eligible(const std::string& ref,bool bg){
     return false;
 }
 bool launch_request(const char* ref,bool bg){
-    if(!ref||!tool_reference(ref)||!ui_task_is_owner()||power_shutting_down()||stealth_active()||(!bg&&!visible()))return false;
+    if(!addon_sdk_enabled()||!ref||!tool_reference(ref)||!ui_task_is_owner()||power_shutting_down()||stealth_active()||(!bg&&!visible()))return false;
     if(!pending_ref.empty())return pending_ref==ref&&pending_background==bg;
     if(exists(ref)||!free_slot()||(!bg&&foreground_busy())||manager_busy())return false;
     if(!eligible(ref,bg)){
@@ -126,7 +126,7 @@ void json_launch_completed(){
     if(manager_view().action!=Action::OpenJson||pending_ref.empty())return;
     auto ref=std::move(pending_ref);pending_ref.clear();
     const bool bg=pending_background;pending_background=false;
-    bool allowed=!power_shutting_down()&&!stealth_active()&&(bg||(visible()&&origin==lv_screen_active()&&!foreground_busy()));
+    bool allowed=addon_sdk_enabled()&&!power_shutting_down()&&!stealth_active()&&(bg||(visible()&&origin==lv_screen_active()&&!foreground_busy()));
     origin=nullptr;++revision;
     auto* slot=free_slot();
     if(!allowed||!slot||exists(ref))return;
@@ -190,9 +190,9 @@ void json_session_dispatch(uint64_t now){
     }
     manager_runtime_busy(json_sessions_active());
 }
-void json_autostart_begin(){if(!boot_scanned)boot_requested=true;}
+void json_autostart_begin(){if(addon_sdk_enabled()&&!boot_scanned)boot_requested=true;}
 void json_autostart_tick(){
-    if(!boot_requested||power_shutting_down()||stealth_active()||manager_busy()||!pending_ref.empty())return;
+    if(!addon_sdk_enabled()||!boot_requested||power_shutting_down()||stealth_active()||manager_busy()||!pending_ref.empty())return;
     if(!boot_scanned){
         if(!boot_loading){
             boot_loading=manager_start({Action::Load});return;

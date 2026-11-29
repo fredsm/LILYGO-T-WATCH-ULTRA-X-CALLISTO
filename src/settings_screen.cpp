@@ -1,5 +1,6 @@
 #ifdef TWATCH_ADDON_SDK
 #include "manager_screen.h"
+#include "platform_hooks.h"
 #endif
 #include "keyboard_manager.h"
 #include "settings_screen.h"
@@ -416,6 +417,9 @@ namespace {
 lv_obj_t* layout_section=nullptr;
 lv_obj_t* layout_message=nullptr;
 lv_obj_t* layout_init_button=nullptr;
+#ifdef TWATCH_ADDON_SDK
+lv_obj_t* addon_manager_button=nullptr;
+#endif
 lv_obj_t* url_editor=nullptr;
 lv_obj_t* url_field=nullptr;
 lv_obj_t* url_keyboard=nullptr;
@@ -437,7 +441,10 @@ void layout_refresh_status(const char* detail=nullptr){
     if(state.flash_ready)lv_obj_add_flag(layout_init_button,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(layout_init_button,LV_OBJ_FLAG_HIDDEN);
     #ifdef TWATCH_ADDON_SDK
-    lv_obj_set_height(layout_section,614);
+    const bool enabled=addon_sdk_enabled();
+    if(enabled)lv_obj_clear_flag(addon_manager_button,LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(addon_manager_button,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_height(layout_section,enabled?614:(state.flash_ready?510:562));
 #else
     lv_obj_set_height(layout_section,state.flash_ready?510:562);
 #endif
@@ -586,7 +593,7 @@ void create_layout_manager(){
     layout_button("Download & Apply Layout",430,LayoutAction::DownloadApply);
     layout_init_button=layout_button("Initialize internal storage",482,LayoutAction::Initialize);
 #ifdef TWATCH_ADDON_SDK
-    auto* addons=lv_button_create(layout_section);lv_obj_set_size(addons,330,44);
+    auto* addons=addon_manager_button=lv_button_create(layout_section);lv_obj_set_size(addons,330,44);
     lv_obj_align(addons,LV_ALIGN_TOP_MID,0,534);
     auto* l=lv_label_create(addons);lv_label_set_text(l,"Add-on Manager");lv_obj_center(l);
     lv_obj_add_event_cb(addons,[](lv_event_t*){addon_manager_screen_show(true);},LV_EVENT_CLICKED,nullptr);
@@ -1446,6 +1453,11 @@ void settings_set_brightness(int level){
     settings_save_to_sd();
 }
 
+#if defined(TWATCH_ADDON_SDK) && defined(TWATCH_SIMULATOR)
+void settings_addon_sdk_visibility_changed(){
+    if(layout_section)layout_refresh_status(layout_remote_result()==LayoutRemoteResult::Idle?nullptr:layout_remote_message());
+}
+#endif
 void settings_layout_remote_tick(){
 #ifdef TWATCH_SIMULATOR
     layout_remote_sim_pump();

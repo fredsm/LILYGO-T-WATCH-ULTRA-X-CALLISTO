@@ -1,4 +1,5 @@
 #include "manager_screen.h"
+#include "platform_hooks.h"
 #include "manager_service.h"
 #include "json_session.h"
 #include "keyboard_manager.h"
@@ -200,10 +201,18 @@ void create(){
 }
 }
 void addon_manager_screen_show(bool settings){
+    if(!addon_sdk_enabled())return;
     if(!screen)create();
     from_settings=settings;selection.clear();sd_page=false;confirm_pending=false;launch_error.clear();
     lv_scr_load(screen);if(!manager_busy()&&!json_sessions_active())manager_start({Action::Load});dirty=true;rebuild();
 }
+#ifdef TWATCH_SIMULATOR
+void addon_manager_screen_close(){
+    if(screen&&lv_screen_active()==screen){
+        if(from_settings)settings_screen_show();else tools_screen_show();
+    }
+}
+#endif
 bool addon_manager_screen_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(!lv_obj_has_flag(editor,LV_OBJ_FLAG_HIDDEN)){watch_keyboard_hide(keyboard);lv_obj_add_flag(editor,LV_OBJ_FLAG_HIDDEN);return true;}
@@ -221,6 +230,7 @@ void addon_manager_screen_tick(){
 
 bool addon_manager_launch(const char* ref){return json_launch_request(ref);}
 void addon_manager_launch_failed(const char* detail){
+    if(!addon_sdk_enabled())return;
     if(!screen)create();
     selection.clear();sd_page=false;confirm_pending=false;launch_error=detail;
     lv_scr_load(screen);dirty=true;

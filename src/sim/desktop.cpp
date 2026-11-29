@@ -12,6 +12,7 @@
 #include "screens.hpp"
 #ifdef TWATCH_ADDON_SDK
 #include "json_session.h"
+#include "platform_hooks.h"
 #endif
 #include "clock.hpp"
 #include "pointer.hpp"
@@ -262,6 +263,9 @@ int main(int argc,char** argv) {
         if(sim::startup_active() || (pressed && !input_blocked()))power_note_activity(lv_tick_get());
         power_tick(lv_tick_get());
         if(!power_screen_locked()){sim::tick();sim::tick_boot();}
+#ifdef TWATCH_ADDON_SDK
+        else addon_sdk_ui_tick(); // service ticks and shutdown ACKs continue during PIN lock
+#endif
         // Stationary holds still need reads for original long-press callbacks.
         if(!input_blocked() && pressed && now-pointer_event_at>=100 && now-held_read_at>=30){
             sim::dispatch_pointer(input,pressed);held_read_at=now;
@@ -285,6 +289,11 @@ int main(int argc,char** argv) {
         SDL_RenderPresent(renderer);panel.render(); SDL_Delay(10);
     }
     if(scenario&&!scenario->complete())smoke_ok=false;
+#ifdef TWATCH_ADDON_SDK
+    addon_sdk_set_enabled(false);
+    // Drain SDK sessions while their LVGL display and mock I/O remain alive.
+    while(!addon_sdk_shutdown_poll()){lv_tick_inc(20);addon_sdk_ui_tick();lv_timer_handler();}
+#endif
     SDL_StopTextInput();panel.close();lv_indev_delete(input);lv_display_delete(controls_display);lv_display_delete(display);lv_deinit();
     SDL_DestroyTexture(texture); SDL_DestroyRenderer(renderer); SDL_DestroyWindow(window); SDL_Quit();
     return smoke_ok?0:2;

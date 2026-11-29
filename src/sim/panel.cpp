@@ -1,6 +1,9 @@
 #include "panel.hpp"
 #include "../power_manager.h"
 #include "../diagnostics_manager.h"
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include <algorithm>
 namespace sim {
 bool HardwarePanel::open(lv_display_t* watch_display){
@@ -44,6 +47,12 @@ bool HardwarePanel::open(lv_display_t* watch_display){
         lv_obj_add_event_cb(c,changed,LV_EVENT_VALUE_CHANGED,this);return c;};
     charging=checkbox("Charging");display_on=checkbox("Watch display on");
     gps=checkbox("GPS fix available");sd=checkbox("SD card present (virtual)");
+#ifdef TWATCH_ADDON_SDK
+    sdk=checkbox("Add-on SDK enabled");
+#else
+    sdk=checkbox("Add-on SDK (not built)");
+    lv_obj_add_state(sdk,LV_STATE_DISABLED);
+#endif
     auto* reset=lv_button_create(root);lv_label_set_text(lv_label_create(reset),"Reset simulated inputs");
     lv_obj_add_event_cb(reset,[](lv_event_t* e){hardware.reset_inputs();if(power_screen_off())hardware.watch.set_display_on(false);static_cast<HardwarePanel*>(lv_event_get_user_data(e))->sync();},LV_EVENT_CLICKED,this);
     auto* stall=lv_button_create(root);lv_label_set_text(lv_label_create(stall),"Simulate 30s SD stall");
@@ -64,6 +73,9 @@ void HardwarePanel::changed(lv_event_t* e){
     if(target==p->display_on)hardware.watch.set_display_on(checked&&!power_screen_off());
     if(target==p->gps)hardware.gps_fix=checked;
     if(target==p->sd)hardware.sd_ready=checked;
+#ifdef TWATCH_ADDON_SDK
+    if(target==p->sdk)addon_sdk_set_enabled(checked);
+#endif
 }
 void HardwarePanel::sync(){
     lv_slider_set_value(battery,hardware.watch.battery(),LV_ANIM_OFF);
@@ -74,6 +86,9 @@ void HardwarePanel::sync(){
     auto check=[](lv_obj_t* obj,bool value){if(value)lv_obj_add_state(obj,LV_STATE_CHECKED);else lv_obj_remove_state(obj,LV_STATE_CHECKED);};
     check(charging,hardware.watch.charging());check(display_on,hardware.watch.display_on());
     check(gps,hardware.gps_fix);check(sd,hardware.sd_ready);
+#ifdef TWATCH_ADDON_SDK
+    check(sdk,addon_sdk_enabled());
+#endif
     lv_label_set_text_fmt(summary,"Battery %d%% | Brightness %d%%\nGPS %s | %d satellites\nCPU %lu MHz (%s)",hardware.watch.battery(),hardware.watch.brightness()*100/255,hardware.gps_fix?"fix":"no fix",hardware.satellites,(unsigned long)getCpuFrequency(),cpuAutomaticEnabled()?"Auto, simulated":"simulated");
 }
 bool HardwarePanel::event(const SDL_Event& e){
