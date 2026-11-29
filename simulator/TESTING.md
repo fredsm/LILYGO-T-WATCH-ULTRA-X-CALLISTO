@@ -95,7 +95,8 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 - Swipe down on the clock and tap **Lock** next to Settings. The watch stays
   on the clock with a green padlock at the top; touch or either physical
   button opens the numeric unlock screen without navigating elsewhere.
-- The PIN is currently hardcoded to `1234`. Four digits submit automatically;
+- The initial PIN is `5566` until a custom PIN is saved in Settings > Watch PIN.
+  Four digits submit automatically;
   wrong PINs clear the masked entry and display an error. Clear and Backspace
   are available. The opening touch must not enter a digit.
 - After correct entry the watch returns to its clock with the gray indicator.

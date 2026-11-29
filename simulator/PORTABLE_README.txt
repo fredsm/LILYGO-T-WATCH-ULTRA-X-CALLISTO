@@ -56,7 +56,7 @@ Bluetooth/LoRa stay on while another tool owns them; the UI explains why.
 
 Quick Controls includes Settings and Lock shortcuts beneath the radio tiles.
 Lock returns to the clock with a green padlock. Tap or press Power/Back to
-open the numeric keypad; enter 1234 to unlock until you set your own PIN.
+open the numeric keypad; enter 5566 to unlock until you set your own PIN.
 Settings > Watch PIN lets you set and confirm a 4-digit PIN. To change an
 existing custom PIN, enter the current PIN first, then the new PIN twice.
 The mock PIN is retained for simulated reboots during the same session.

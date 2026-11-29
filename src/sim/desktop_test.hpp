@@ -141,8 +141,8 @@ public:
         auto pin_key=[&](int x,int y){sample(watch_id,x,y,SDL_MOUSEBUTTONDOWN);sample(watch_id,x,y,SDL_MOUSEBUTTONUP);wait();};
         pin_key(325,353);pin_key(205,353);pin_key(85,353);pin_key(325,276);
         check([]{return pin_lock_active()&&pin_lock_unlock_screen_active();},"wrong PIN stays locked");
-        pin_key(85,200);pin_key(205,200);pin_key(325,200);pin_key(85,276);
-        check([home]{return !pin_lock_active()&&home();},"1234 unlocks to home");
+        pin_key(205,276);pin_key(205,276);pin_key(325,276);pin_key(325,276);
+        check([home]{return !pin_lock_active()&&home();},"5566 unlocks to home");
         // Real SDL mouse hold with deterministic 20 ms frames.
         sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);wait(240);
         check([]{return !power_screen_off();},"less than five seconds stays on");

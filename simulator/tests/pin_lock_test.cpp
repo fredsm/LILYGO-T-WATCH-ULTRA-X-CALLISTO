@@ -70,7 +70,8 @@ int main() {
     { Preferences p;p.begin("watchlock",false);p.putBool("locked",true);p.end(); }
     pin_lock_restore();CHECK(pin_lock_active());tap(205,250);
     CHECK(pin_lock_unlock_screen_active());
-    CHECK(tap_key("1") && tap_key("2") && tap_key("3") && tap_key("4"));
+    CHECK(enter_pin("1234") && pin_lock_active());
+    CHECK(enter_pin("5566"));
     CHECK(!pin_lock_active() && !persisted_lock() && lv_screen_active()==home);
     quick_controls_screen_show();pump();
     CHECK(tap_key("Lock"));
@@ -127,7 +128,7 @@ int main() {
     power_button_down(lv_tick_get());power_button_up(lv_tick_get());
     CHECK(!power_allow_click() && !power_screen_off() && pin_lock_unlock_screen_active());
     CHECK(find(lv_screen_active(),"  O  O  O  O  "));
-    CHECK(tap_key("1") && tap_key("2") && tap_key("3") && tap_key("4"));
+    CHECK(enter_pin("5566"));
     CHECK(!pin_lock_active() && !persisted_lock() && lv_screen_active()==home);
     CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(body,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0x333333)));
     sim::power_button_click();pump();CHECK(lv_screen_active()!=home);
@@ -141,7 +142,7 @@ int main() {
     lv_tick_inc(1501);sim::tick_boot();pump();
     CHECK(!power_is_asleep() && pin_lock_active() && persisted_lock() && lv_screen_active()==home);
     tap(205,250);CHECK(pin_lock_unlock_screen_active());
-    CHECK(tap_key("1") && tap_key("2") && tap_key("3") && tap_key("4"));
+    CHECK(enter_pin("5566"));
     CHECK(!pin_lock_active() && !persisted_lock() && lv_screen_active()==home);
     // First setup takes two matching entries; mismatches and cancellation
     // must not replace the existing default PIN.
@@ -156,13 +157,13 @@ int main() {
     {Preferences p;CHECK(p.begin("watchlock",true));auto value=p.getString("pin_v1","");CHECK(value.length()==96);p.end();}
     pin_lock_restore();CHECK(pin_settings_configured());
     pin_lock_activate();tap(205,250);CHECK(pin_lock_unlock_screen_active());
-    CHECK(enter_pin("1234")&&pin_lock_active());
+    CHECK(enter_pin("5566")&&pin_lock_active());
     CHECK(enter_pin("0732")&&!pin_lock_active());
 
     // Changes require the current custom PIN. Leaving (or screen-off) drops
     // both current-PIN authorization and any unconfirmed new PIN.
     CHECK(open_pin_settings("Change PIN")&&find(lv_screen_active(),"Enter current PIN"));
-    CHECK(enter_pin("1234")&&find(lv_screen_active(),"Incorrect current PIN"));
+    CHECK(enter_pin("5566")&&find(lv_screen_active(),"Incorrect current PIN"));
     CHECK(enter_pin("0732")&&find(lv_screen_active(),"Enter new 4-digit PIN"));
     CHECK(enter_pin("8675")&&find(lv_screen_active(),"Confirm new PIN"));
     sim::back_button_click();pump();CHECK(settings_screen_is_active());

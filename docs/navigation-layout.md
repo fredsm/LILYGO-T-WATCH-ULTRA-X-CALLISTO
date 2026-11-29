@@ -315,7 +315,7 @@ The simulator uses session-local mock NVS, including during simulated reboots.
 ### Watch PIN
 
 Open **Settings > Watch PIN**. On first setup, enter a four-digit PIN twice.
-Until setup succeeds, the legacy default PIN (1234) remains in effect.
+Until setup succeeds, the default PIN (5566) remains in effect.
 For later changes, verify the current PIN and enter the new PIN twice. Wrong
 current PINs, mismatched confirmation, or backing out do not modify the saved
 PIN. Screen-off cancels in-progress setup and clears entered digits.

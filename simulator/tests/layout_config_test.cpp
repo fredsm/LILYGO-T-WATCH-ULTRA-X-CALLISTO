@@ -230,8 +230,11 @@ int main(){
     auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
     auto* mouse=label(lv_screen_active(),"Mouse");CHECK(mouse&&lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
+    auto* tools_manager=label(lv_screen_active(),"Tools Manager");CHECK(tools_manager);
+    CHECK(lv_obj_get_parent(lv_obj_get_parent(tools_manager))==grid);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==manager_count-1);
 #ifdef TWATCH_ADDON_SDK
-    // Empty add-on registry: built-ins plus the permanent manager shortcut.
+    // Empty add-on registry: layout inventory plus Tools and Add-on Managers.
     auto* addons=label(lv_screen_active(),"Add-on Manager");CHECK(addons);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
     CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==1);
@@ -247,7 +250,7 @@ int main(){
     CHECK(addon_manager_screen_back());pump();
     CHECK(tools_screen_is_active());
 #else
-    CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT);
+    CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+1);
     CHECK(!label(lv_screen_active(),"Add-on Manager"));
 #endif
     lv_obj_send_event(lv_obj_get_parent(layout_tile),LV_EVENT_CLICKED,nullptr);pump();

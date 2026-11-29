@@ -19,7 +19,7 @@ void clock_screen_show();
 void main_loop_request_lvgl_priority(int cycles);
 
 namespace {
-constexpr char DEFAULT_PIN[] = "1234";
+constexpr char DEFAULT_PIN[] = "5566";
 constexpr unsigned PIN_LENGTH=4;
 constexpr unsigned SALT_BYTES=16, HASH_BYTES=32, RECORD_LENGTH=(SALT_BYTES+HASH_BYTES)*2;
 constexpr char RECORD_KEY[]="pin_v1";
@@ -350,7 +350,7 @@ void pin_lock_restore() {
         active = prefs.getBool("locked", false);
         auto saved=prefs.getString(RECORD_KEY,"");
         configured=saved.length()!=0;
-        // Malformed nonempty records fail closed rather than using 1234.
+        // Malformed nonempty records fail closed rather than using the default PIN.
         if(saved.length()==RECORD_LENGTH)std::memcpy(credential,saved.c_str(),RECORD_LENGTH);
         prefs.end();
     }
