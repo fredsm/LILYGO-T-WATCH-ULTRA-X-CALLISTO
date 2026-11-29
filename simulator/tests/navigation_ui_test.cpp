@@ -78,9 +78,9 @@ int main(){
  auto* home=sim::create_clock();sim::initialize_screens(home);pump();
  for(int pass=0;pass<2;++pass){
   swipe(330,250,-240,0);if(!check(time_screen_is_active(),"clock left -> Time"))return 1;
-  swipe(25,12,300,0);if(!check(lv_screen_active()==home,"Time right -> clock"))return 2;
+  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"Time right -> clock"))return 2;
   swipe(80,250,240,0);if(!check(meshtastic_screen_is_active(),"clock right -> mesh"))return 3;
-  swipe(350,12,-300,0);if(!check(lv_screen_active()==home,"mesh left -> clock"))return 4;
+  swipe(355,12,-300,0);if(!check(lv_screen_active()==home,"mesh left -> clock"))return 4;
   swipe(205,100,0,240);if(!check(sim::quick_controls_active(),"clock down -> quick controls"))return 5;
   swipe(5,400,0,-300);if(!check(lv_screen_active()==home,"quick controls up -> clock"))return 6;
   swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"clock up -> tools"))return 7;
@@ -96,7 +96,7 @@ int main(){
  auto* wd_tile=lv_obj_get_parent(wardriver);lv_obj_scroll_to_view(wd_tile,LV_ANIM_OFF);pump();lv_area_t wd;lv_obj_get_coords(wd_tile,&wd);
  sample((wd.x1+wd.x2)/2,(wd.y1+wd.y2)/2,true);sample((wd.x1+wd.x2)/2,(wd.y1+wd.y2)/2,false);pump();
  if(!check(wardriver_screen_is_active(),"Wardriver tile touch opens original screen"))return 41;
- swipe(25,12,300,0);if(!check(tools_screen_is_active(),"Wardriver swipe returns Tools"))return 42;
+ swipe(55,12,300,0);if(!check(tools_screen_is_active(),"Wardriver swipe returns Tools"))return 42;
  lv_obj_send_event(wd_tile,LV_EVENT_CLICKED,nullptr);pump();sim::back_button_click();pump();
  if(!check(tools_screen_is_active(),"Wardriver Back returns Tools"))return 43;
  auto* time=label(lv_screen_active(),"Time");if(!check(time!=nullptr,"Time tile exists"))return 20;
