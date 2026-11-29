@@ -9,10 +9,10 @@
 void main_loop_request_lvgl_priority(int cycles);
 namespace {
 lv_obj_t* screen=nullptr;
-lv_obj_t* layout_section=nullptr;
 bool from_settings=false;
 lv_obj_t* layout_message=nullptr;
 lv_obj_t* layout_init_button=nullptr;
+lv_obj_t* restore_button=nullptr;
 lv_obj_t* url_editor=nullptr;
 lv_obj_t* url_field=nullptr;
 lv_obj_t* url_keyboard=nullptr;
@@ -24,6 +24,15 @@ enum class LayoutAction { Import, Export, ExportDefault, Restore, Initialize, Ed
 LayoutAction confirm_action=LayoutAction::Import;
 bool confirm_pending=false;
 uint32_t confirm_at=0;
+void reset_confirmation(){
+    confirm_pending=false;
+    if(restore_button)lv_label_set_text(lv_obj_get_child(restore_button,0),"Restore default layout");
+    if(layout_init_button)lv_label_set_text(lv_obj_get_child(layout_init_button,0),"Initialize internal storage");
+}
+void show_status(){
+    if(screen&&lv_screen_active()==screen&&url_editor&&lv_obj_has_flag(url_editor,LV_OBJ_FLAG_HIDDEN))
+        lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
+}
 void layout_refresh_status(const char* detail=nullptr){
     const auto state=layout_status();
     const char* source=state.source==LayoutSource::Internal?"Internal custom":
@@ -44,7 +53,8 @@ void layout_action_cb(lv_event_t* e){
     const auto action=static_cast<LayoutAction>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
     if(layout_remote_busy())return;
     if(action==LayoutAction::EditUrl){
-        confirm_pending=false;
+        reset_confirmation();
+        lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
         lv_textarea_set_text(url_field,layout_remote_url());
         lv_label_set_text(url_error,"HTTPS recommended. HTTP is unencrypted.");
         lv_obj_clear_flag(url_editor,LV_OBJ_FLAG_HIDDEN);
@@ -53,21 +63,27 @@ void layout_action_cb(lv_event_t* e){
         return;
     }
     if(action==LayoutAction::Download||action==LayoutAction::DownloadApply){
-        confirm_pending=false;
+        reset_confirmation();
         layout_remote_start(action==LayoutAction::DownloadApply);
         layout_refresh_status(layout_remote_message());
+        show_status();
         return;
     }
     if(action==LayoutAction::Restore||action==LayoutAction::Initialize){
         const uint32_t now=lv_tick_get();
         if(!confirm_pending||confirm_action!=action||uint32_t(now-confirm_at)>15000){
+            reset_confirmation();
             confirm_pending=true;confirm_action=action;confirm_at=now;
+            auto* pending=action==LayoutAction::Restore?restore_button:layout_init_button;
+            lv_label_set_text(lv_obj_get_child(pending,0),action==LayoutAction::Restore?
+                "Tap again to restore defaults":"Tap again: format internal FAT\nand erase its files");
+
             layout_refresh_status(action==LayoutAction::Restore?
                 "Tap Restore again to remove custom layout.":"Tap Initialize again to format internal FAT. All internal FAT files may be erased.");
             return;
         }
     }
-    confirm_pending=false;
+    reset_confirmation();
     LayoutResult result=LayoutResult::WriteFailed;
     const char* success=nullptr;
     switch(action){
@@ -81,15 +97,18 @@ void layout_action_cb(lv_event_t* e){
         default:return;
     }
     layout_refresh_status(result==LayoutResult::Ok?success:layout_result_message(result));
+    show_status();
 }
-lv_obj_t* layout_button(const char* name,int y,LayoutAction action){
-    auto* button=lv_button_create(layout_section);
-    lv_obj_set_size(button,330,42);
-    lv_obj_align(button,LV_ALIGN_TOP_MID,0,y);
+lv_obj_t* layout_button(const char* name,LayoutAction action){
+    auto* button=lv_button_create(screen);
+    lv_obj_set_size(button,350,50);
+    lv_obj_clear_flag(button,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_radius(button,8,0);
     lv_obj_set_style_bg_color(button,lv_color_hex(0x174035),0);
     auto* label=lv_label_create(button);lv_label_set_text(label,name);
     lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);
+    lv_obj_set_width(label,330);lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_center(label);
     lv_obj_add_event_cb(button,layout_action_cb,LV_EVENT_CLICKED,
         reinterpret_cast<void*>(static_cast<uintptr_t>(action)));
@@ -107,6 +126,7 @@ void url_save_cb(lv_event_t*){
     watch_keyboard_hide(url_keyboard);
     lv_obj_add_flag(url_editor,LV_OBJ_FLAG_HIDDEN);
     layout_refresh_status("Source URL saved");
+    show_status();
 }
 void url_cancel_cb(lv_event_t*){
     watch_keyboard_hide(url_keyboard);
@@ -118,7 +138,8 @@ void create_url_editor(){
     lv_obj_set_size(url_editor,410,502);
     lv_obj_add_flag(url_editor,LV_OBJ_FLAG_FLOATING);
     lv_obj_clear_flag(url_editor,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(url_editor,LV_ALIGN_TOP_MID,0,0);
+    lv_obj_align(url_editor,LV_ALIGN_TOP_MID,0,-32);
+    lv_obj_set_style_border_width(url_editor,0,0);
     lv_obj_set_style_bg_color(url_editor,lv_color_hex(0x101a18),0);
     lv_obj_set_style_pad_all(url_editor,6,0);
     auto* title=lv_label_create(url_editor);lv_label_set_text(title,"Layout Source URL");
@@ -144,14 +165,14 @@ void create_url_editor(){
     lv_obj_add_event_cb(url_keyboard,url_save_cb,LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(url_keyboard,url_cancel_cb,LV_EVENT_CANCEL,nullptr);
     lv_obj_add_flag(url_editor,LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){url_cancel_cb(nullptr);confirm_pending=false;},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){url_cancel_cb(nullptr);reset_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
 }
 void show(bool settings){
     if(!screen)layout_manager_screen_create();
     from_settings=settings;
-    confirm_pending=false;
+    reset_confirmation();
     layout_refresh_status(layout_remote_result()==LayoutRemoteResult::Idle?nullptr:layout_remote_message());
-    lv_obj_scroll_to_y(layout_section,0,LV_ANIM_OFF);
+    lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
     main_loop_request_lvgl_priority(12);
     lv_screen_load(screen);
 }
@@ -160,45 +181,36 @@ void layout_manager_screen_create(){
     if(screen)return;
     screen=lv_obj_create(nullptr);
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);
-    lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_border_width(screen,0,0);
+    lv_obj_set_style_pad_all(screen,0,0);
+    lv_obj_set_style_pad_top(screen,32,0);
+    lv_obj_set_style_pad_bottom(screen,64,0);
+    lv_obj_set_style_pad_row(screen,10,0);
+    lv_obj_add_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(screen,LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(screen,LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     auto* title=lv_label_create(screen);
     lv_label_set_text(title,"LAYOUT MANAGER");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
     lv_obj_set_style_text_color(title,lv_color_hex(0x00cc88),0);
-    lv_obj_align(title,LV_ALIGN_TOP_MID,0,24);
     layout_message=lv_label_create(screen);
-    lv_obj_set_width(layout_message,345);
+    lv_obj_set_width(layout_message,350);
     lv_obj_set_style_text_font(layout_message,&lv_font_montserrat_14,0);
     lv_obj_set_style_text_color(layout_message,lv_color_white(),0);
     lv_obj_set_style_text_align(layout_message,LV_TEXT_ALIGN_CENTER,0);
     lv_label_set_long_mode(layout_message,LV_LABEL_LONG_WRAP);
-    lv_obj_align(layout_message,LV_ALIGN_TOP_MID,0,56);
-    // Fixed status area (including confirmation text) and Back button;
-    // scroll only the actions, so they remain usable on the watch display.
-    layout_section=lv_obj_create(screen);
-    lv_obj_set_size(layout_section,360,300);
-    lv_obj_align(layout_section,LV_ALIGN_TOP_MID,0,128);
-    lv_obj_set_style_bg_color(layout_section,lv_color_hex(0x101a18),0);
-    lv_obj_set_style_border_color(layout_section,lv_color_hex(0x225548),0);
-    lv_obj_set_style_pad_all(layout_section,6,0);
-    lv_obj_add_flag(layout_section,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scroll_dir(layout_section,LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(layout_section,LV_SCROLLBAR_MODE_AUTO);
-    layout_button("Import layout from SD",0,LayoutAction::Import);
-    layout_button("Export current layout to SD",50,LayoutAction::Export);
-    layout_button("Export default layout to SD",100,LayoutAction::ExportDefault);
-    layout_button("Restore default layout",150,LayoutAction::Restore);
-    layout_button("Layout Source URL",200,LayoutAction::EditUrl);
-    url_indicator=lv_label_create(layout_section);
+    layout_button("Import layout from SD",LayoutAction::Import);
+    layout_button("Export current layout to SD",LayoutAction::Export);
+    layout_button("Export default layout to SD",LayoutAction::ExportDefault);
+    restore_button=layout_button("Restore default layout",LayoutAction::Restore);
+    layout_button("Layout Source URL",LayoutAction::EditUrl);
+    url_indicator=lv_label_create(screen);
     lv_obj_set_style_text_font(url_indicator,&lv_font_montserrat_14,0);
-    lv_obj_align(url_indicator,LV_ALIGN_TOP_MID,0,246);
-    layout_button("Download layout to SD",270,LayoutAction::Download);
-    layout_button("Download & Apply Layout",320,LayoutAction::DownloadApply);
-    layout_init_button=layout_button("Initialize internal storage",370,LayoutAction::Initialize);
-    auto* back=lv_button_create(screen);
-    lv_obj_set_size(back,142,42);lv_obj_align(back,LV_ALIGN_BOTTOM_MID,0,-24);
-    auto* text=lv_label_create(back);lv_label_set_text(text,"Back");lv_obj_center(text);
-    lv_obj_add_event_cb(back,[](lv_event_t*){layout_manager_screen_back();},LV_EVENT_CLICKED,nullptr);
+    layout_button("Download layout to SD",LayoutAction::Download);
+    layout_button("Download & Apply Layout",LayoutAction::DownloadApply);
+    layout_init_button=layout_button("Initialize internal storage",LayoutAction::Initialize);
     lv_obj_add_event_cb(screen,[](lv_event_t* e){
         auto* input=lv_event_get_indev(e);
         if(input&&lv_indev_get_gesture_dir(input)==LV_DIR_RIGHT)layout_manager_screen_back();
@@ -212,7 +224,7 @@ bool layout_manager_screen_is_active(){return screen&&lv_screen_active()==screen
 bool layout_manager_screen_back(){
     if(!layout_manager_screen_is_active())return false;
     if(!lv_obj_has_flag(url_editor,LV_OBJ_FLAG_HIDDEN)){url_cancel_cb(nullptr);return true;}
-    confirm_pending=false;
+    reset_confirmation();
     if(from_settings)settings_screen_show();else tools_screen_show();
     return true;
 }
@@ -220,5 +232,5 @@ void layout_manager_screen_tick(){
 #ifdef TWATCH_SIMULATOR
     layout_remote_sim_pump();
 #endif
-    if(layout_remote_poll()&&screen)layout_refresh_status(layout_remote_message());
+    if(layout_remote_poll()&&screen){layout_refresh_status(layout_remote_message());show_status();}
 }

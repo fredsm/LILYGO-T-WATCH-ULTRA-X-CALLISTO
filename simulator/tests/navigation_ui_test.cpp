@@ -100,7 +100,15 @@ int main(){
  lv_obj_send_event(wd_tile,LV_EVENT_CLICKED,nullptr);pump();sim::back_button_click();pump();
  if(!check(tools_screen_is_active(),"Wardriver Back returns Tools"))return 43;
  auto* time=label(lv_screen_active(),"Time");if(!check(time!=nullptr,"Time tile exists"))return 20;
- auto* tile=lv_obj_get_parent(time);if(!check(lv_obj_get_index(tile)==0,"Time is first tile"))return 21;
+ auto* tile=lv_obj_get_parent(time);
+ auto* layout=label(lv_screen_active(),"Layout Manager");
+ if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==0,"Layout Manager is first"))return 21;
+#ifdef TWATCH_ADDON_SDK
+ auto* addon=label(lv_screen_active(),"Add-on Manager");
+ if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==1&&lv_obj_get_index(tile)==2,"Managers precede Time"))return 21;
+#else
+ if(!check(lv_obj_get_index(tile)==1,"Layout Manager precedes Time"))return 21;
+#endif
  lv_obj_scroll_to_view(tile,LV_ANIM_OFF);pump();lv_area_t t;lv_obj_get_coords(tile,&t);
  sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,true);sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,false);pump();
  if(!check(time_screen_is_active(),"tap Time tile"))return 22;

@@ -66,13 +66,15 @@ int main(){
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
     CHECK(c.tool_count==44&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time"));
-    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Wardriver")); // unlisted tools follow ordered entries
-    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Layout Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Wardriver")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
     CHECK(parse("tools.order=Layout Manager,Time\ntools.hide=Layout Manager",new_tool));
@@ -125,29 +127,44 @@ int main(){
     sim::show_home();pump();
     swipe(330,250,-240,0);CHECK(tools_screen_is_active());
     CHECK(!label(lv_screen_active(),"Duress"));
-    auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==0);
-    auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==1);
+    auto* layout_tile=label(lv_screen_active(),"Layout Manager");
+    CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==0);
+#ifdef TWATCH_ADDON_SDK
+    constexpr unsigned manager_count=2;
+#else
+    constexpr unsigned manager_count=1;
+#endif
+    auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count);
+    auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
     auto* mouse=label(lv_screen_active(),"Mouse");CHECK(mouse&&lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
 #ifdef TWATCH_ADDON_SDK
     // Empty add-on registry: built-ins plus the permanent manager shortcut.
     auto* addons=label(lv_screen_active(),"Add-on Manager");CHECK(addons);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
-    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==LAYOUT_TOOL_COUNT);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==1);
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+1);
     lv_obj_send_event(lv_obj_get_parent(addons),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(label(lv_screen_active(),"ADD-ON MANAGER"));
+    CHECK(label(lv_screen_active(),"Publisher setup required"));
+    CHECK(!label(lv_screen_active(),"Back"));
+    CHECK(lv_obj_get_scroll_bottom(lv_screen_active())>0);
+    CHECK(!lv_obj_has_flag(lv_obj_get_child(lv_screen_active(),1),LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_scroll_to_y(lv_screen_active(),100,LV_ANIM_OFF);pump();
+    CHECK(lv_obj_get_scroll_y(lv_screen_active())>0);
     CHECK(addon_manager_screen_back());pump();
     CHECK(tools_screen_is_active());
 #else
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT);
     CHECK(!label(lv_screen_active(),"Add-on Manager"));
 #endif
-    auto* layout_tile=label(lv_screen_active(),"Layout Manager");CHECK(layout_tile);
     lv_obj_send_event(lv_obj_get_parent(layout_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(layout_manager_screen_is_active());
-    auto* back=label(lv_screen_active(),"Back");CHECK(back);
-    lv_obj_send_event(lv_obj_get_parent(back),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(!label(lv_screen_active(),"Back"));
+    CHECK(lv_obj_get_scroll_bottom(lv_screen_active())>0);
+    lv_obj_scroll_to_y(lv_screen_active(),100,LV_ANIM_OFF);pump();
+    CHECK(lv_obj_get_scroll_y(lv_screen_active())>0);
+    sim::back_button_click();pump();
     CHECK(tools_screen_is_active());
 
     sim::show_home();pump();swipe(80,250,240,0);CHECK(time_screen_is_active());
@@ -170,7 +187,7 @@ int main(){
     CHECK(layout_status().source==LayoutSource::Internal);
     CHECK(layout_config().home[5]==HomeTarget::Settings);
     CHECK(lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
-    CHECK(lv_obj_get_index(lv_obj_get_parent(time))==1);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
     CHECK(lv_obj_has_flag(lv_obj_get_parent(bluetooth),LV_OBJ_FLAG_HIDDEN));
 
     // A new validated file replaces internal storage, and retains previous good file.

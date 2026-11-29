@@ -118,14 +118,14 @@ The 218 approved translations now live in firmware sources, including clock
 weather/countdown wording. Host builds compile the same English UI directly.
 The catalog includes the shared Quick Controls, Diagnostics, Task Manager and the built-in Layout Manager.
 
-Clock swipe up opens Tools; its first tile is Time. Time opens the original
+Clock swipe up opens Tools; its first tile is Layout Manager. Time opens the original
 utility menu and returns to Tools on swipe down or Back. Clock swipe down opens
 Quick Controls with Wi-Fi, Bluetooth, GPS, LoRa, NFC, brightness and Settings.
 Radio controls reuse the firmware handlers through host adapters. The real
 watch uses these same handlers against its hardware.
 Brightness cycles 33/66/100%. Settings also remains accessible via Back at home.
 
-Tests cover repeated swipe round trips, Time's first-tile position and touch
+Tests cover repeated swipe round trips, Time's position after the management tiles and touch
 activation, the nested Stopwatch path, every quick radio toggled on/off, all
 brightness presets, Settings touch activation and Back navigation. The SDL
 end-to-end test covers the new routes and Settings shortcut as well.

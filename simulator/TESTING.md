@@ -47,12 +47,12 @@ check Bluetooth stack ownership, LoRa pager ownership, and brightness settings
 persistence. Firmware CI compiles the actual ESP32 target separately.
 
 On the physical watch, check each shortcut against its status screen and home
-icon. Verify Time is first in Tools, Time returns to Tools, Settings opens from
+icon. Verify management tiles precede Time in Tools, Time returns to Tools, Settings opens from
 Quick Controls, and brightness survives dim/wake (and reboot with writable SD).
 Repeat the Power/Back radio-screen cycle and left/right home swipes. These
 on-device checks are still required; host tests cannot verify radio hardware.
 
-Wardriver is the second Tools tile, after Time. Home swipe right-to-left opens
+Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
 Time. Back or a rightward/downward swipe from Time returns to the screen that
 opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 

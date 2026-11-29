@@ -66,8 +66,12 @@ public:
         check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return addon_sdk_enabled()&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK on restores manager");
 #endif
 
-        steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);if(lv_obj_get_index(tile)!=0){ok=false;return;}lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
-        check(time_screen_is_active,"first Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Layout Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==0;},"Layout Manager first");
+#ifdef TWATCH_ADDON_SDK
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==1;},"Add-on Manager second");
+#endif
+        steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
+        check(time_screen_is_active,"Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");
         swipe(5,80,0,300);check(home,"tools edge returns home");
         tap_panel(panel.battery);wait(60);
         check([]{char text[16];std::snprintf(text,sizeof(text),"%d%%",instance.pmu.getBatteryPercent());return instance.pmu.getBatteryPercent()<10&&find(create_clock(),&lv_label_class,text);},"panel battery updates original clock");

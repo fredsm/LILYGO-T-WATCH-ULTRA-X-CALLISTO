@@ -6,7 +6,7 @@ No compiler, SDL installation, watch or other hardware is required.
 The original firmware screens, Layout Manager and task manager are available.
 Startup shows the new circuit-security splash, then the watch face at 410 x 502 pixels.
 Swipe left: Time; right: Meshtastic; up: Tools; down: Quick Controls.
-Time is the first Tools tile. Swipe down/Back from Time returns to Tools.
+Layout Manager is first; Add-on Manager is next when SDK-enabled, followed by Time. Swipe down/Back from Time returns to Tools.
 Use the touchscreen or hold the left mouse button and drag.
 F1 opens the debug screen catalog; click a screen button to inspect it.
 Mouse clicks act as touch. F4 returns directly to the watch face.
@@ -56,7 +56,7 @@ Lock returns to the clock with a green padlock. Tap or press Power/Back to
 open the numeric keypad; enter 1234 to unlock.
 The existing Back-from-home Settings shortcut remains available.
 
-Wardriver is the second Tools tile, after Time. Home swipe right-to-left opens
+Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
 Time. Back or a rightward/downward swipe from Time returns to the screen that
 opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 
@@ -96,7 +96,7 @@ physical corner radius is approximate and should be checked on the watch.
 
 
 Add-on SDK: enabled by default in this portable build. Open Tools > Add-on Manager
-(the final tile) or Settings > Add-on Manager > Open.
+(the second tile) or Settings > Add-on Manager > Open.
 The F6 hardware simulation panel has an "Add-on SDK enabled" checkbox.
 Unchecking it hides add-on tools and manager entry points, cancels pending
 launches and stops active add-ons. Checking it restores access; stopped

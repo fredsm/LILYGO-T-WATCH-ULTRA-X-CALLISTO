@@ -137,6 +137,13 @@ int main(){
     CHECK(open("layout_manager"));CHECK(layout_manager_screen_is_active());
     CHECK(click("Layout Source URL"));CHECK(safe("Source URL reopened",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(layout_manager_screen_back());CHECK(!keyboard()&&layout_manager_screen_is_active());
+#ifdef TWATCH_ADDON_SDK
+    CHECK(open("tools"));CHECK(click("Add-on Manager"));
+    auto* source=find(lv_screen_active(),&lv_label_class,"Change source URL");CHECK(source);
+    lv_obj_scroll_to_view_recursive(lv_obj_get_parent(source),LV_ANIM_OFF);pump();
+    CHECK(click("Change source URL"));CHECK(safe("Add-on source URL",LV_KEYBOARD_MODE_TEXT_LOWER));
+    CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
+#endif
     onboarding_screen_create();onboarding_screen_show();pump();
     auto* email=field("you@example.com");CHECK(email);lv_obj_get_coords(email,&before);
     focus(email);CHECK(safe("Onboarding email",LV_KEYBOARD_MODE_TEXT_LOWER));

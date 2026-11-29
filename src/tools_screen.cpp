@@ -1551,6 +1551,7 @@ static void add_time_tile(lv_obj_t* grid){
 // Cache existing tile objects by stable config label; moving/hiding preserves
 // every original event handler, icon and service lifecycle.
 static lv_obj_t* layout_tiles[LAYOUT_TOOL_COUNT]={};
+static lv_obj_t* layout_manager_tile=nullptr;
 #ifdef TWATCH_ADDON_SDK
 namespace {
 struct AddonTile {std::string ref,name;lv_obj_t* tile=nullptr;bool runnable=false;};
@@ -1615,6 +1616,12 @@ void tools_screen_apply_layout(){
         lv_obj_move_to_index(tile,i);
     }
     #endif
+    // Management shortcuts stay at the top even after importing an older
+    // custom order. Layout Manager still honors its explicit hide setting.
+    if(layout_manager_tile)lv_obj_move_to_index(layout_manager_tile,0);
+#ifdef TWATCH_ADDON_SDK
+    if(manager_tile)lv_obj_move_to_index(manager_tile,layout_manager_tile?1:0);
+#endif
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
 }
@@ -1883,7 +1890,7 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_espnow, [](lv_event_t *) { espnow_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Layout Manager is a built-in tool, independent of the optional SDK.
-    auto* layout_tile=make_tile(grid,"Layout Manager");
+    auto* layout_tile=layout_manager_tile=make_tile(grid,"Layout Manager");
     auto* layout_icon=lv_label_create(layout_tile);
     lv_label_set_text(layout_icon,LV_SYMBOL_SETTINGS);
     lv_obj_set_style_text_font(layout_icon,&lv_font_montserrat_48,0);

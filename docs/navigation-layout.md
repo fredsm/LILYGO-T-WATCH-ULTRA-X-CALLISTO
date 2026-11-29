@@ -23,8 +23,8 @@ are **never** consulted on boot; external SD is only a transfer workspace.
 ### Tools > Layout Manager (or Settings > Layout Manager > Open)
 
 Layout Manager is a built-in tool in both standard and SDK-enabled firmware.
-It can be reordered or hidden in the Tools grid; the Settings shortcut
-remains available for recovery. Back returns to the screen that opened it.
+It is pinned first in the Tools grid when visible, followed by Add-on Manager in SDK builds. It can still be hidden; the Settings shortcut
+remains available for recovery. The whole page scrolls vertically; physical Back returns to the screen that opened it.
 
 - **Export current layout to SD** writes the active internal layout (or the
   embedded default if no custom layout is active) to SD `/Settings/layout.txt`.

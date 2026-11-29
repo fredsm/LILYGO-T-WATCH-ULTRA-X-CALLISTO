@@ -184,7 +184,8 @@ Enabled verified tools can appear at configured positions; unlisted enabled
 tools append in stable ID order. Missing/disabled references are dormant,
 not a parse error. Home routes fall back to the existing built-in assignment
 until a runtime is available. Tools show a runtime-pending indicator.
-The built-in Add-on Manager tile remains reachable outside configurable tool order.
+The built-in Add-on Manager tile is pinned beside Layout Manager, outside configurable tool order.
+The manager uses full-screen vertical scrolling and the physical Back button.
 The standard non-opt-in build has its original parser and rejects add-on
 references; use an add-on-enabled build for these layouts.
 

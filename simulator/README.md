@@ -14,7 +14,7 @@ ambiguous source boundaries fail the build. The production file is unchanged.
 The original DEF CON image, clock font and Matrix background are compiled too.
 
 Clock swipes reuse the original handler: left to Time, right to Meshtastic,
-up to Tools, down to Quick Controls. Time is the first Tools tile. Original destination-screen gestures and tile
+up to Tools, down to Quick Controls. Layout Manager is first; Add-on Manager is next when SDK-enabled, followed by Time. Original destination-screen gestures and tile
 callbacks handle subsequent navigation. Mouse dragging and native touchscreen
 finger input use the LVGL pointer driver, with the firmware scroll threshold.
 Power and Back buttons below the watch display reuse the firmware button
@@ -145,7 +145,7 @@ becomes `NFC Compare`; dynamic status/error messages are included.
 
 ## Shared firmware and simulator navigation
 
-From the clock, swipe up to open Tools. Time is the first tile and opens the
+From the clock, swipe up to open Tools. Time follows the management tiles and opens the
 original Alarm/Stopwatch/Timer/Calendar menu. Swipe down or press Back from Time
 to return to Tools. A downward swipe at the top of Tools returns to the clock.
 
@@ -165,6 +165,6 @@ when the radio cannot be switched off.
 Quick Controls also includes a Settings shortcut beneath the radio tiles.
 The existing Back-from-home Settings shortcut remains available.
 
-Wardriver is the second Tools tile, after Time. Home swipe right-to-left opens
+Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
 Time. Back or a rightward/downward swipe from Time returns to the screen that
 opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
