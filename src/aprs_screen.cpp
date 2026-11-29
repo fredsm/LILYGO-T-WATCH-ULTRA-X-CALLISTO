@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "aprs_screen.h"
 #include "aprs.h"
@@ -343,6 +344,7 @@ void aprs_screen_create()
 
 void aprs_screen_show()
 {
+    if(!tool_policy_enabled("LoRa APRS"))return;
     lv_textarea_set_text(call_ta, aprs_get_callsign());
     hide_keyboard();
     s_flash_until = 0;

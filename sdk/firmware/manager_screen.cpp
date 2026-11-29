@@ -1,4 +1,5 @@
 #include "manager_screen.h"
+#include "tool_policy.h"
 #include "platform_hooks.h"
 #include "manager_service.h"
 #include "json_session.h"
@@ -129,13 +130,16 @@ void rebuild(){
                 heading(t.name.c_str());
                 label(std::string(t.runtime==Json?"JSON UI":t.runtime==Lua?"Lua":"Native ELF (experimental)")+
                       (c->enabled?" | Enabled":" | Disabled"));
-                if(c->enabled&&(t.runtime==Json||t.runtime==Lua)){
+                const std::string tool_ref="addon:"+selection+"/"+t.id;
+                const bool globally_enabled=tool_policy_enabled(tool_ref.c_str());
+                if(!globally_enabled)label("Disabled in Tools Manager");
+                if(globally_enabled&&c->enabled&&(t.runtime==Json||t.runtime==Lua)){
                     Request q{Action::OpenJson};q.value="addon:"+selection+"/"+t.id;
                     auto n=actions.size();actions.push_back(q);
                     button(t.runtime==Lua?"Open Lua tool":"Open JSON tool",[](lv_event_t* e){auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i<actions.size())addon_manager_launch(actions[i].value.c_str());},n);
                 }
                 label("Requested permissions: "+permission_names(t.requested)+"\nGranted: "+permission_names(c->granted));
-                if(c->enabled&&t.runtime==Lua&&(c->granted&TW_PERM_BACKGROUND)){
+                if(globally_enabled&&c->enabled&&t.runtime==Lua&&(c->granted&TW_PERM_BACKGROUND)){
                     const std::string ref="addon:"+selection+"/"+t.id;
                     const bool running=json_background_running(ref.c_str()),pending=json_background_pending(ref.c_str());
                     label(std::string("Background: ")+(running?"Running":pending?"Starting":"Stopped")+

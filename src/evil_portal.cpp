@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "evil_portal.h"
 #include "evil_twin_verify.h"
 #include <WiFi.h>
@@ -144,6 +145,7 @@ static void handle_not_found()
 // ─── lifecycle ───────────────────────────────────────────────────────────────
 bool evil_portal_start(const char *ssid, const uint8_t bssid[6], uint8_t channel)
 {
+    if(!tool_policy_enabled("Evil Twin"))return false;
     if (s_running) evil_portal_stop();
 
     strncpy(s_ssid, ssid && ssid[0] ? ssid : "Free WiFi", sizeof(s_ssid) - 1);

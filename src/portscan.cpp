@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "portscan.h"
 
 void clock_screen_get_local_time(struct tm *out);
@@ -323,6 +324,7 @@ static void scan_task(void *)
 bool portscan_start(uint32_t ip_host_order, PortScanTech tech,
                     PortScanPreset preset, uint16_t lo, uint16_t hi)
 {
+    if(!tool_policy_enabled("WiFi"))return false;
     if (s_running) return false;
     if (WiFi.status() != WL_CONNECTED) return false;
     if (ip_host_order == 0) return false;

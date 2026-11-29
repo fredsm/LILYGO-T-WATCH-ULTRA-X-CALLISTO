@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "airtag.h"
 #include "threat_radar.h"
 
@@ -156,6 +157,7 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param)
 
 bool airtag_start()
 {
+    if(!tool_policy_enabled("AirTag"))return false;
     if (s_running) return true;
 
     if (!s_queue) {

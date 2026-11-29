@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "adsb.h"
 #include "radio_manager.h"
 #include "gps_snapshot.h"
@@ -269,6 +270,7 @@ static void adsb_task(void *)
 
 void adsb_start()
 {
+    if(!tool_policy_enabled("ADS-B"))return;
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     if (!s_mtx || s_worker_active.exchange(true)) return;
     s_ssid[0]=s_pass[0]=0;

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "scan_screen.h"
 #include "scan_engine.h"
 #include "threat_radar.h"     // top-level follow score for the banner
@@ -385,6 +386,7 @@ void scan_screen_create()
 
 void scan_screen_show()
 {
+    if(!tool_policy_enabled("Scanner"))return;
     if (!s_screen) scan_screen_create();
     s_active = true;
     s_wifi_card.prev = s_ble_card.prev = s_flag_card.prev = 0;

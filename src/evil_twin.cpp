@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "evil_twin.h"
 #include "threat_radar.h"
 
@@ -167,6 +168,7 @@ static void et_beacon_cb(const WifiBeacon *b)
 
 bool evil_twin_start()
 {
+    if(!tool_policy_enabled("Evil Twin"))return false;
     if (s_et_running) return true;
     if (!wifi_beacon_add(et_beacon_cb)) return false;
     s_et_running = true;

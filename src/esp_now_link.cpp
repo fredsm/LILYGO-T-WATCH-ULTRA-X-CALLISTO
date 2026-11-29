@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "esp_now_link.h"
 
 #include <WiFi.h>
@@ -392,6 +393,7 @@ static void send_beacon()
 
 bool esp_now_link_set_active(bool on)
 {
+    if(on&&!tool_policy_enabled("ESP-NOW"))return false;
     if (on == s_active) return true;
 
     if (on) {

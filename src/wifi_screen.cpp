@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "radio_manager.h"
 #include "wifi_screen.h"
@@ -619,6 +620,7 @@ void wifi_screen_create()
 
 void wifi_screen_show()
 {
+    if(!tool_policy_enabled("WiFi"))return;
     exit_password_mode();
     if (WiFi.status() == WL_CONNECTED) {
         s_state = WST_CONNECTED;

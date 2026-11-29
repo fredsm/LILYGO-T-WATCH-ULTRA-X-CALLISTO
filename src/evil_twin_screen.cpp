@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "evil_twin_screen.h"
 #include "evil_portal.h"
 #include "evil_twin_verify.h"
@@ -487,6 +488,7 @@ void evil_twin_screen_create()
 
 void evil_twin_screen_show()
 {
+    if(!tool_policy_enabled("Evil Twin"))return;
     if (!screen) evil_twin_screen_create();
     if (s_ap_count > 0) { s_state = EST_LIST; show_aps(); }
     else                { s_state = EST_IDLE; lv_obj_clean(list_box); }

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "skimmer.h"
 #include "threat_radar.h"
 
@@ -152,6 +153,7 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param)
 
 bool skimmer_start()
 {
+    if(!tool_policy_enabled("Skimmers"))return false;
     if (s_running) return true;
 
     if (!s_queue) {

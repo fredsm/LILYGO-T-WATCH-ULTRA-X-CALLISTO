@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "nfc_credit_screen.h"
 #include <LilyGoLib.h>
@@ -322,6 +323,7 @@ void nfc_credit_screen_create()
 
 void nfc_credit_screen_show()
 {
+    if(!tool_policy_enabled("NFC Compare"))return;
     cr_nfc_powered = instance.pmu.isEnableDLDO1();
     cr_nfc_on();
     cr_stop_scan();

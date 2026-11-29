@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "adsb_screen.h"
 #include "adsb.h"
 #include "tools_screen.h"     // tools_screen_show() for the back-gesture
@@ -272,6 +273,7 @@ void adsb_screen_create()
 
 void adsb_screen_show()
 {
+    if(!tool_policy_enabled("ADS-B"))return;
     if (!s_screen) adsb_screen_create();
     s_active = true;
     s_prev_count = 0;

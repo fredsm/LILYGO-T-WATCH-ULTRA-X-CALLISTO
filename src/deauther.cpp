@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "deauther.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -94,12 +95,14 @@ static bool start_common(const uint8_t dst[6], const uint8_t bssid[6], uint8_t c
 
 bool deauther_start(const uint8_t bssid[6], uint8_t channel)
 {
+    if(!tool_policy_enabled("Deauth"))return false;
     static const uint8_t bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     return start_common(bcast, bssid, channel);
 }
 
 bool deauther_start_client(const uint8_t client[6], const uint8_t bssid[6], uint8_t channel)
 {
+    if(!tool_policy_enabled("Deauth"))return false;
     return start_common(client, bssid, channel);
 }
 

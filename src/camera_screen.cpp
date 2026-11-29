@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "camera_screen.h"
 #include "cam_audit.h"
 #include "deauther.h"
@@ -47,6 +48,7 @@ static lv_obj_t *status_label;
 
 // Deauth-a-camera: tap a LAN-audit result to knock that camera off WiFi.
 static uint8_t s_deauth_mac[6] = {0};
+static bool s_camera_deauth=false;
 static void update_status();
 static void on_cam_clicked(lv_event_t *e);
 static lv_obj_t *list_box;
@@ -385,7 +387,7 @@ static void on_cam_clicked(lv_event_t *e)
     memcpy(s_deauth_mac, s_find[idx].mac, 6);
 
     cam_audit_stop();                     // free the LAN scanner before taking the radio
-    deauther_start_client(s_deauth_mac, bssid, ch);
+    s_camera_deauth=deauther_start_client(s_deauth_mac, bssid, ch);
     update_status();
 }
 
@@ -541,6 +543,7 @@ void camera_screen_create()
 
 void camera_screen_show()
 {
+    if(!tool_policy_enabled("Cameras"))return;
     if (!s_queue) s_queue = xQueueCreate(CAM_QLEN, sizeof(CamHit));
     lv_scr_load(screen);
     // Already on a network? Start in LAN mode (idle) so we don't tear down the
@@ -551,7 +554,7 @@ void camera_screen_show()
 
 void camera_screen_stop()
 {
-    deauther_stop();
+    if(s_camera_deauth){deauther_stop();s_camera_deauth=false;}
     rf_off();
     cam_audit_stop();
 }

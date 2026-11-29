@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "webpanel.h"
 #include "console.h"
 #include "adsb.h"
@@ -142,6 +143,7 @@ static void handle_dl()
 
 void webpanel_start()
 {
+    if(!tool_policy_enabled("Panel"))return;
     if (s_running) return;
 
     WiFi.mode(WIFI_AP);

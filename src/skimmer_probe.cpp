@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "skimmer_probe.h"
 #include <Arduino.h>
 #include <string.h>
@@ -150,6 +151,7 @@ static void ensure_reg()
 
 void skimmer_probe_start(const uint8_t bda[6], esp_ble_addr_type_t addr_type)
 {
+    if(!tool_policy_enabled("Skimmers"))return;
     if (s_busy) return;
     ensure_reg();
     if (!s_reg) { snprintf(s_result, sizeof(s_result), "GATT client not ready"); s_done = true; return; }

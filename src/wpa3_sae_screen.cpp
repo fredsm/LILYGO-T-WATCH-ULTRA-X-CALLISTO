@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "wpa3_sae_screen.h"
 #include "wpa3_sae.h"
 #include "tools_screen.h"
@@ -354,6 +355,7 @@ void wpa3_sae_screen_create()
 
 void wpa3_sae_screen_show()
 {
+    if(!tool_policy_enabled("WPA3 SAE"))return;
     if (!screen) wpa3_sae_screen_create();
     if (s_ap_count > 0) { s_state = SST_LIST; show_aps(); }
     else                { s_state = SST_IDLE; lv_obj_clean(list_box); }

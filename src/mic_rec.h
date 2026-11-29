@@ -23,6 +23,7 @@ bool mic_rec_saved();
 uint32_t mic_rec_session();
 bool mic_rec_copy_path(char* out,size_t size);
 void mic_rec_stop();
+bool mic_rec_is_voice();
 
 bool     mic_rec_is_recording();
 uint32_t mic_rec_elapsed_ms();

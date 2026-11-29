@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "meta_screen.h"
 #include "meta_glasses.h"
 #include "tools_screen.h"
@@ -503,6 +504,7 @@ void meta_screen_create()
 
 void meta_screen_show()
 {
+    if(!tool_policy_enabled("Meta"))return;
     if (!s_screen) meta_screen_create();
     s_active = true;
     s_sig = 0xFFFFFFFF;

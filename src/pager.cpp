@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "pager.h"
 
@@ -410,6 +411,7 @@ static void process_flex_batch(const uint8_t *raw)
 
 bool pager_start(float freq_mhz, PagerMode mode)
 {
+    if(!tool_policy_enabled("Pager"))return false;
     if (s_running && s_freq_mhz == freq_mhz && s_mode == mode) return true;
     if (lora_screen_is_powered() || aprs_is_running()) return false;
 
@@ -503,6 +505,7 @@ static int16_t scanner_retune_to(float freq_mhz)
 
 bool pager_start_scanner(PagerMode mode)
 {
+    if(!tool_policy_enabled("Pager"))return false;
     if (lora_screen_is_powered() || aprs_is_running()) return false;
 
     s_scan_all          = false;        // pager_start() picks up the new freq

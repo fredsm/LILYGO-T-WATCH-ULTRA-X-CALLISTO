@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 // Host-only, deterministic fixtures. No real network, BLE, radio or phone I/O.
 #include "../../portscan.h"
 #include "../../ble_pair_audit.h"
@@ -15,6 +16,7 @@ namespace {
  void update_scan(){if(scanning && lv_tick_get()-started>=600){scanning=false;finished=true;result_count=2;}}
 }
 bool portscan_start(uint32_t ip,PortScanTech tech,PortScanPreset pre,uint16_t lo,uint16_t hi){
+    if(!tool_policy_enabled("WiFi"))return false;
  if(scanning || !ip || !tech || (pre==PSPRE_CUSTOM && (!lo || lo>hi)))return false;
  target=ip;technique=tech;preset=pre;low=lo;high=hi;started=lv_tick_get();scanning=true;finished=false;result_count=0;return true;
 }
@@ -32,7 +34,8 @@ PortScanPreset portscan_preset(){return preset;}
 uint16_t portscan_custom_lo(){return low;}
 uint16_t portscan_custom_hi(){return high;}
 void portscan_poll(){update_scan();}
-bool bpa_start(){pairing=true;pair_count=2;return true;}
+bool bpa_start(){
+    if(!tool_policy_enabled("BLE Audit"))return false;pairing=true;pair_count=2;return true;}
 void bpa_stop(){pairing=false;}
 bool bpa_is_running(){return pairing;}
 void bpa_clear(){pair_count=0;}
@@ -56,7 +59,8 @@ int threatradar_get_threats(TrThreat* out,int max){
 void threatradar_reset(){threats=false;}
 const char* threatradar_category_name(uint8_t){return "SIM tracker";}
 const char* threatradar_level_name(uint8_t){return "Simulated follow";}
-bool phone_link_start(){phone=true;return true;}
+bool phone_link_start(){
+    if(!tool_policy_enabled("Radar"))return false;phone=true;return true;}
 void phone_link_stop(){phone=false;}
 bool phone_link_active(){return phone;}
 bool tesla_cp_transmit_us(){return true;}

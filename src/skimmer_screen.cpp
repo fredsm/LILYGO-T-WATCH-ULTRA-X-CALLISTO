@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "skimmer_screen.h"
 #include <LilyGoLib.h>
 #include "skimmer.h"
@@ -52,6 +53,7 @@ static SkDev  s_dev[SK_MAX];
 static volatile int s_dev_n = 0;
 
 static bool   s_pending_scan = false;
+static bool s_policy_ble_owned=false;
 static bool   s_lock_gps = false;
 static double s_lock_lat = 0, s_lock_lon = 0;
 
@@ -348,7 +350,7 @@ static void on_refresh(lv_timer_t *)
     if (lv_scr_act() != s_scr) return;
     if (s_pending_scan) {
         s_pending_scan = false;
-        if (ble_stack_acquire()) ble_scan_add(sk_scan_cb);
+        if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(sk_scan_cb);}
     }
     if (s_view == SK_VIEW_DETAIL) { render_detail(); return; }
     lv_obj_clear_flag(list_box, LV_OBJ_FLAG_HIDDEN);
@@ -360,8 +362,9 @@ static void on_refresh(lv_timer_t *)
 
 void skimmer_screen_stop()
 {
+    s_pending_scan=false;
     ble_scan_remove(sk_scan_cb);
-    ble_stack_release();
+    if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
 }
 
 static void on_rescan(lv_event_t *)
@@ -552,6 +555,7 @@ void skimmer_screen_create()
 
 void skimmer_screen_show()
 {
+    if(!tool_policy_enabled("Skimmers"))return;
     Serial.printf("[SKIM] show, heap libero=%u\n", (unsigned)ESP.getFreeHeap());
     s_dev_n = 0;
     s_view  = SK_VIEW_LIST;

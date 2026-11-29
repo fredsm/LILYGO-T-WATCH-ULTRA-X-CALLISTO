@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "subghz_sentinel_screen.h"
 #include <LilyGoLib.h>          // provides the global RadioLib `radio` (SX1262)
@@ -152,6 +153,7 @@ void subghz_sentinel_screen_create()
 
 void subghz_sentinel_screen_show()
 {
+    if(!tool_policy_enabled("Sentinel"))return;
     lv_scr_load(s_scr);
     s_pending = true;
 }

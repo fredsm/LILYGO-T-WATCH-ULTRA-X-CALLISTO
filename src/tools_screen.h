@@ -14,3 +14,7 @@ bool tool_shortcuts_step(bool forward);
 bool tool_shortcuts_active();
 void tool_shortcuts_edit();
 bool tool_shortcuts_editor_back();
+
+void tools_manager_show();
+bool tools_manager_is_active();
+bool tools_manager_back();

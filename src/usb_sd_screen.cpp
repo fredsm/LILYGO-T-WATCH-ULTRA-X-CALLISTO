@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
 #include <LilyGoLib.h>
@@ -274,6 +275,7 @@ void usb_sd_screen_create()
 
 void usb_sd_screen_show()
 {
+    if(!tool_policy_enabled("USB SD"))return;
     // One FAT scan per screen-open — the user is actively looking at this
     // info, so it's worth paying ~50 ms once to give them a fresh value.
     recompute_usage();

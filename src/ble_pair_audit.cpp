@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "ble_pair_audit.h"
 #include "ble_scan_manager.h"
 #include <Arduino.h>
@@ -146,6 +147,7 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param) {
 
 // ---- public API -------------------------------------------------------------
 bool bpa_start() {
+    if(!tool_policy_enabled("BLE Audit"))return false;
     if (s_running) return true;
     if (!s_queue) {
         s_queue = xQueueCreate(24, sizeof(RawHit));

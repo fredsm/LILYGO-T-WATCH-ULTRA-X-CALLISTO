@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "pingsweep.h"
 
 void clock_screen_get_local_time(struct tm *out);
@@ -187,6 +188,7 @@ static void write_log()
 
 void pingsweep_start()
 {
+    if(!tool_policy_enabled("WiFi"))return;
     if (s_running) return;
     if (WiFi.status() != WL_CONNECTED) return;
 

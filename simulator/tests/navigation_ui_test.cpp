@@ -115,9 +115,9 @@ int main(){
  if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==0,"Layout Manager is first"))return 21;
 #ifdef TWATCH_ADDON_SDK
  auto* addon=label(lv_screen_active(),"Add-on Manager");
- if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==1&&lv_obj_get_index(tile)==2,"Managers precede Time"))return 21;
+ if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==1&&lv_obj_get_index(tile)==3,"Managers precede Time"))return 21;
 #else
- if(!check(lv_obj_get_index(tile)==1,"Layout Manager precedes Time"))return 21;
+ if(!check(lv_obj_get_index(tile)==2,"Layout Manager precedes Time"))return 21;
 #endif
  lv_obj_scroll_to_view(tile,LV_ANIM_OFF);pump();lv_area_t t;lv_obj_get_coords(tile,&t);
  sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,true);sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,false);pump();

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "phone_link.h"
 #include "ble_scan_manager.h"
 #include "threat_radar.h"
@@ -212,6 +213,7 @@ static void pl_gatts_event(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
 
 bool phone_link_start()
 {
+    if(!tool_policy_enabled("Radar"))return false;
     if (s_active) return true;
     if (!ble_stack_acquire()) return false;
 

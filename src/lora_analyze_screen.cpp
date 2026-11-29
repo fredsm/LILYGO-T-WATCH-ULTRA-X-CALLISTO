@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "lora_analyze_screen.h"
 #include "bt_analyze_screen.h"
@@ -453,6 +454,7 @@ void lora_analyze_screen_create()
 
 void lora_analyze_screen_show()
 {
+    if(!tool_policy_enabled("Analyze"))return;
     start_analysis();    // failure leaves the screen up with a status hint
     update_status();
     update_legend();

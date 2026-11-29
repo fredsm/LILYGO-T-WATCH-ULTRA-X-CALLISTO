@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "car_screen.h"
 #include "car_finder.h"
 #include "gps_screen.h"
@@ -235,6 +236,7 @@ static void car_screen_create()
 
 void car_screen_show()
 {
+    if(!tool_policy_enabled("Car"))return;
     if (!s_screen) car_screen_create();
     s_active = true;
     gps_screen_power_on();   // start acquiring a fix without hunting for the switch

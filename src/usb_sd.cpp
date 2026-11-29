@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "usb_sd.h"
 #include <Arduino.h>
 #include <SD.h>
@@ -100,6 +101,7 @@ void usb_sd_init()
 
 bool usb_sd_start()
 {
+    if(!tool_policy_enabled("USB SD"))return false;
     if (!s_inited) return false;
     if (s_running) return true;
 

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "aprs.h"
 
@@ -95,6 +96,7 @@ void aprs_set_callsign(const char *cs)
 
 bool aprs_start()
 {
+    if(!tool_policy_enabled("LoRa APRS"))return false;
     if (s_running) return true;
 
     // The SX1262 is shared and can only be in one mode. Refuse if Meshtastic

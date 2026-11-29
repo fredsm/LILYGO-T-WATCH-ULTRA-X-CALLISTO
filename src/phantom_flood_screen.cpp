@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "phantom_flood_screen.h"
 #include <LilyGoLib.h>
@@ -121,7 +122,7 @@ static void on_refresh(lv_timer_t *)
 void phantom_flood_screen_stop()
 {
     s_flooding = false;
-    esp_ble_gap_stop_advertising();
+    if(s_have_stack)esp_ble_gap_stop_advertising();
     if (s_have_stack) { ble_stack_release(); s_have_stack = false; }
 }
 
@@ -207,6 +208,7 @@ void phantom_flood_screen_create()
 
 void phantom_flood_screen_show()
 {
+    if(!tool_policy_enabled("Phantom"))return;
     s_flooding = false; s_sent = 0; s_last_ms = 0;
     set_btn(false);
     watch_keyboard_hide(keyboard);

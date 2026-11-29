@@ -1,4 +1,5 @@
 #include "json_session.h"
+#include "tool_policy.h"
 #include "manager_service.h"
 #include "manager_screen.h"
 #include "platform_hooks.h"
@@ -78,6 +79,7 @@ bool foreground_busy(){for(auto& s:sessions)if(s&&s->transport.foreground_active
 bool exists(const std::string& ref){for(auto& s:sessions)if(s&&s->reference==ref)return true;return false;}
 std::unique_ptr<Session>* free_slot(){for(auto& s:sessions)if(!s)return &s;return nullptr;}
 bool eligible(const std::string& ref,bool bg){
+    if(!tool_policy_enabled(ref.c_str()))return false;
     std::string_view r(ref);r.remove_prefix(6);auto slash=r.find('/');
     const auto& view=manager_view();
     if(!view.ready)return false;
@@ -88,7 +90,7 @@ bool eligible(const std::string& ref,bool bg){
     return false;
 }
 bool launch_request(const char* ref,bool bg){
-    if(!addon_sdk_enabled()||!ref||!tool_reference(ref)||!ui_task_is_owner()||power_shutting_down()||(!bg&&!visible()))return false;
+    if(!addon_sdk_enabled()||!ref||!tool_reference(ref)||!tool_policy_enabled(ref)||!ui_task_is_owner()||power_shutting_down()||(!bg&&!visible()))return false;
     if(!pending_ref.empty())return pending_ref==ref&&pending_background==bg;
     if(exists(ref)||!free_slot()||(!bg&&foreground_busy())||manager_busy())return false;
     if(!eligible(ref,bg)){
@@ -125,7 +127,7 @@ void json_launch_completed(){
     if(manager_view().action!=Action::OpenJson||pending_ref.empty())return;
     auto ref=std::move(pending_ref);pending_ref.clear();
     const bool bg=pending_background;pending_background=false;
-    bool allowed=addon_sdk_enabled()&&!power_shutting_down()&&(bg||(visible()&&origin==lv_screen_active()&&!foreground_busy()));
+    bool allowed=addon_sdk_enabled()&&tool_policy_enabled(ref.c_str())&&!power_shutting_down()&&(bg||(visible()&&origin==lv_screen_active()&&!foreground_busy()));
     origin=nullptr;++revision;
     auto* slot=free_slot();
     if(!allowed||!slot||exists(ref))return;
@@ -176,9 +178,18 @@ void json_background_stop(const char* ref){
     }
     for(auto& s:sessions)if(s&&(s->transport.background_active()||s->transport.runtime.ui.detaching(s->engine.owner()))&&(!ref||s->reference==ref))s->transport.request_exit();
 }
+// Stop both foreground and background execution, including queued autostart.
+void json_tool_stop(const char* ref){
+    if(!ref||!ui_task_is_owner())return;
+    json_background_stop(ref);
+    if(!pending_ref.empty()&&pending_ref==ref)json_launch_cancel();
+    for(auto& s:sessions)if(s&&s->reference==ref)s->transport.request_exit();
+    ++revision;
+}
 void json_session_dispatch(uint64_t now){
     for(auto& s:sessions)if(s){
         const bool bg=s->transport.background_active();
+        if(!tool_policy_enabled(s->reference.c_str()))s->transport.request_exit();
         if(s->transport.foreground_active()&&!s->transport.runtime.ui.detaching(s->engine.owner())&&!s->renderer.has_scene()&&lv_screen_active()!=s->start_screen)s->transport.request_exit();
         s->engine.tick(now);s->io_tick();
         if(bg!=s->transport.background_active())++revision;

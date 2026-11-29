@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "mouse_screen.h"
 #include "mouse_hid.h"
 #include <LilyGoLib.h>
@@ -228,6 +229,7 @@ void mouse_screen_create()
 
 void mouse_screen_show()
 {
+    if(!tool_policy_enabled("Mouse"))return;
     s_ble_busy = false;
     update_start_button();
     update_status();

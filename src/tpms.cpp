@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include <atomic>
 #include "tpms.h"
@@ -397,6 +398,7 @@ static void ook_task(void *param)
 
 bool tpms_start(bool freq_433, TpmsFormat fmt)
 {
+    if(!tool_policy_enabled("TPMS"))return false;
     if (s_running) {
         if (s_freq_433 == freq_433 && s_format == fmt) return true;
         tpms_stop();

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "cam_audit.h"
 #include "pingsweep.h"
 #include "flock.h"
@@ -427,6 +428,7 @@ static void audit_task(void *)
 
 bool cam_audit_start()
 {
+    if(!tool_policy_enabled("Cameras"))return false;
     if (s_run) return true;
     if (WiFi.status() != WL_CONNECTED) return false;
 

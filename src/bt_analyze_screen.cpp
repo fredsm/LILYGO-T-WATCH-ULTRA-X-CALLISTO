@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "bt_analyze_screen.h"
 #include "analyze_screen.h"
 #include "lora_analyze_screen.h"
@@ -312,6 +313,7 @@ void bt_analyze_screen_create()
 
 void bt_analyze_screen_show()
 {
+    if(!tool_policy_enabled("Analyze"))return;
     start_analysis();
     refresh();
     lv_scr_load(screen);

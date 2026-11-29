@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "threat_radar_screen.h"
 #include "threat_radar.h"
 #include "phone_link.h"            // PHONE toggle — mirror the radar to a phone
@@ -259,6 +260,7 @@ void threat_radar_screen_create()
 
 void threat_radar_screen_show()
 {
+    if(!tool_policy_enabled("Radar"))return;
     if (!s_screen) threat_radar_screen_create();
     s_active = true;
     refresh();

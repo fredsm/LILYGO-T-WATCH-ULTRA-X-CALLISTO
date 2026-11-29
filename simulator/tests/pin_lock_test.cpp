@@ -1,4 +1,6 @@
 #include "../../src/pin_lock_screen.h"
+#include "../../src/gps_screen.h"
+#include "../../src/sim/mock/hardware.hpp"
 #include "../../src/watch_display_geometry.h"
 #include "../../src/power_manager.h"
 #include "../../src/sim/clock.hpp"
@@ -72,10 +74,14 @@ int main() {
     CHECK(watch_display_contains(lock_bounds.x2,lock_bounds.y1));
     CHECK(watch_display_contains(lock_bounds.x1,lock_bounds.y2));
     CHECK(watch_display_contains(lock_bounds.x2,lock_bounds.y2));
-    if(auto* gps=find(home,LV_SYMBOL_GPS)){
-        lv_area_t gps_bounds;lv_obj_get_coords(gps,&gps_bounds);
-        CHECK(gps_bounds.x2<lock_bounds.x1);
-    }
+    gps_screen_power_on();sim::hardware.satellites=24;sim::refresh_status_icons();
+    lv_obj_update_layout(home);
+    auto* gps=find(home,LV_SYMBOL_GPS " 24");CHECK(gps);
+    lv_area_t gps_bounds;lv_obj_get_coords(gps,&gps_bounds);
+    CHECK(gps_bounds.x2+WATCH_STATUS_GAP<lock_bounds.x1);
+    CHECK(watch_display_contains(gps_bounds.x1,gps_bounds.y1));
+    CHECK(watch_display_contains(gps_bounds.x2,gps_bounds.y1));
+
 
     auto* body=lv_obj_get_child(indicator,1);
     CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(body,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0x00ff80)));

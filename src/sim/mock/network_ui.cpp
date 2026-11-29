@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "../../esp_now_link.h"
 #include "../../calmati_remote.h"
 #include "../../meshtastic.h"
@@ -7,7 +8,8 @@ void meshtastic_set_active(bool v){mesh=v;}
 float meshtastic_get_rssi(){return -70;}
 bool meshtastic_get_cad(){return false;}
 int meshtastic_get_rx_count(){return 0;}
-bool esp_now_link_set_active(bool v){active=v;return true;}
+bool esp_now_link_set_active(bool v){
+    if(v&&!tool_policy_enabled("ESP-NOW"))return false;active=v;return true;}
 bool esp_now_link_is_active(){return active;}
 uint32_t esp_now_link_self_id(){return 1;}
 const char* esp_now_link_self_name(){return "SIM watch";}

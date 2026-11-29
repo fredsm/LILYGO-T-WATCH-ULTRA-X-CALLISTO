@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "tesla_cp_screen.h"
 #include "tesla_cp.h"
 #include "lora_screen.h"
@@ -249,6 +250,7 @@ void tesla_cp_screen_create()
 
 void tesla_cp_screen_show()
 {
+    if(!tool_policy_enabled("Tesla CP"))return;
     update_status("Tap to send", lv_color_make(0x88, 0x88, 0x88));
     update_send_btn_state();
     lv_scr_load(tesla_cp_screen);

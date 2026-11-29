@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "mifare_screen.h"
 #include "mifare.h"
 #include <LilyGoLib.h>
@@ -227,6 +228,7 @@ void mifare_screen_create()
 
 void mifare_screen_show()
 {
+    if(!tool_policy_enabled("Mifare"))return;
     s_shown_card = false;
     s_dict_was_running = false;
     lv_label_set_text(info_label, "");

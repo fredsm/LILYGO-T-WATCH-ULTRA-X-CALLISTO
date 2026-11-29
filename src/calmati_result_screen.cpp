@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "calmati_result_screen.h"
 #include "calmati_remote_screen.h"
 #include "calmati_remote.h"
@@ -176,6 +177,7 @@ static void build() {
 }
 
 void calmati_result_screen_show(const char *title, const char *endpoint, bool alert) {
+    if(!tool_policy_enabled("Calmati"))return;
   strncpy(s_title, title, sizeof(s_title) - 1); s_title[sizeof(s_title)-1]=0;
   strncpy(s_endpoint, endpoint, sizeof(s_endpoint) - 1); s_endpoint[sizeof(s_endpoint)-1]=0;
   s_alert = alert;

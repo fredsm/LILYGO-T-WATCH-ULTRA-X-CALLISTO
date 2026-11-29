@@ -5,6 +5,7 @@
 #include "manager_screen.h"
 #include "platform_hooks.h"
 #include "json_session.h"
+#include "tool_policy.h"
 #include "power_manager.h"
 #include "sim/clock.hpp"
 #include "sim/screens.hpp"
@@ -133,7 +134,11 @@ int main(){
     assert(json_background_running());
     screenlock();pump(120);assert(json_background_running(ref));
     screenunlock();pump();assert(json_background_running(ref));
-    json_background_stop(ref);pump();assert(!json_background_running()&&!addon_sdk_sleep_blocked());
+    assert(tool_policy_set(ref,false));pump();assert(!json_background_running()&&!addon_sdk_sleep_blocked());
+    assert(!json_background_start(ref)&&!addon_manager_launch(ref));
+    tool_policy_load();assert(!tool_policy_enabled(ref));
+    assert(tool_policy_set(ref,true));
+
     // Headless start does not change active screen. Persist startup preference,
     // then simulate the boot scheduler and run two distinct tools concurrently.
     auto second_manifest=m;

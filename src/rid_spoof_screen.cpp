@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "rid_spoof_screen.h"
 #include <LilyGoLib.h>
 #include "ble_scan_manager.h"
@@ -72,7 +73,7 @@ static void on_refresh(lv_timer_t *)
 void rid_spoof_screen_stop()
 {
     s_spoofing = false;
-    esp_ble_gap_stop_advertising();
+    if(s_have_stack)esp_ble_gap_stop_advertising();
     if (s_have_stack) { ble_stack_release(); s_have_stack = false; }
 }
 
@@ -137,6 +138,7 @@ void rid_spoof_screen_create()
 
 void rid_spoof_screen_show()
 {
+    if(!tool_policy_enabled("RID Spoof"))return;
     s_spoofing = false;
     set_btn(false);
     lv_scr_load(s_scr);

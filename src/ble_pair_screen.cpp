@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "ble_pair_screen.h"
 #include "ble_pair_audit.h"
 #include <LilyGoLib.h>
@@ -237,6 +238,7 @@ void ble_pair_screen_create()
 
 void ble_pair_screen_show()
 {
+    if(!tool_policy_enabled("BLE Audit"))return;
     s_last_shown = -1;
     build_list();
     update_status();
@@ -248,6 +250,7 @@ void ble_pair_screen_show()
 
 void ble_pair_screen_stop()
 {
+    s_pending_start=false;
     bpa_stop();
 }
 

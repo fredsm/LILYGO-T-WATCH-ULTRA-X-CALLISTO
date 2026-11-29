@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "pager_screen.h"
 #include "pager.h"
@@ -886,6 +887,7 @@ void pager_screen_create()
 
 void pager_screen_show()
 {
+    if(!tool_policy_enabled("Pager"))return;
     s_start_error = false;
     // The scanner may have been stopped elsewhere (e.g. LoRa claimed the
     // shared radio) — sync the switch to the real state rather than trusting

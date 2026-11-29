@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "gatt_explorer_screen.h"
 #include <LilyGoLib.h>
 #include "ble_scan_manager.h"
@@ -30,6 +31,7 @@ static bool s_reg = false;
 static uint16_t s_conn = 0;
 
 static bool s_pending_scan = false;
+static bool s_policy_ble_owned=false;
 enum { VIEW_LIST, VIEW_ENUM };
 static int s_view = VIEW_LIST;
 
@@ -224,7 +226,7 @@ static void on_refresh(lv_timer_t *)
 {
     if (lv_scr_act() != s_scr) return;
     if (s_view == VIEW_LIST) {
-        if (s_pending_scan) { s_pending_scan = false; if (ble_stack_acquire()) ble_scan_add(gx_scan_cb); }
+        if (s_pending_scan) { s_pending_scan = false; if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(gx_scan_cb);} }
         build_device_list();
     } else {
         build_enum_list();
@@ -233,8 +235,9 @@ static void on_refresh(lv_timer_t *)
 
 void gatt_explorer_screen_stop()
 {
+    s_pending_scan=false;
     ble_scan_remove(gx_scan_cb);
-    ble_stack_release();
+    if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
 }
 
 static void on_gesture(lv_event_t *e)
@@ -243,7 +246,7 @@ static void on_gesture(lv_event_t *e)
     if (s_view == VIEW_ENUM) {          // back to the device list, resume scan
         s_view = VIEW_LIST;
         lv_label_set_text(title_label, "GATT");
-        if (ble_stack_acquire()) ble_scan_add(gx_scan_cb);
+        if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(gx_scan_cb);}
         return;
     }
     gatt_explorer_screen_stop();
@@ -289,6 +292,7 @@ void gatt_explorer_screen_create()
 
 void gatt_explorer_screen_show()
 {
+    if(!tool_policy_enabled("GATT"))return;
     s_dev_n = 0; s_view = VIEW_LIST;
     lv_scr_load(s_scr);
     s_pending_scan = true;

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 // Synthetic observations shared by the original camera, wardriver, pet and tools UIs.
 #include "../../wifi_beacon_manager.h"
 #include "../../cam_audit.h"
@@ -26,7 +27,8 @@ bool wifi_beacon_add(wifi_beacon_cb_t cb){
 void wifi_beacon_remove(wifi_beacon_cb_t cb){consumers.erase(std::remove(consumers.begin(),consumers.end(),cb),consumers.end());}
 bool wifi_beacon_active(){return !consumers.empty();}
 void wifi_beacon_set_data_capture(bool){}
-bool cam_audit_start(){camera=true;cam_queued=true;return true;}
+bool cam_audit_start(){
+    if(!tool_policy_enabled("Cameras"))return false;camera=true;cam_queued=true;return true;}
 void cam_audit_stop(){camera=false;cam_queued=false;}
 bool cam_audit_is_running(){return camera&&cam_queued;}
 CamAuditPhase cam_audit_phase(){return camera?(cam_queued?CA_PROBE:CA_DONE):CA_IDLE;}
@@ -40,18 +42,20 @@ bool flipper_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return fals
 bool skimmer_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return true;}
 bool evil_twin_check(const uint8_t*,const char*,const char*,int8_t,uint8_t){return false;}
 bool skimmer_ad_match(const uint8_t*,int n,char* name,int size){if(n<=0)return false;std::snprintf(name,size,"SIM serial module");return true;}
-void skimmer_probe_start(const uint8_t*,esp_ble_addr_type_t){probe=true;}
+void skimmer_probe_start(const uint8_t*,esp_ble_addr_type_t){
+    if(!tool_policy_enabled("Skimmers"))return;probe=true;}
 bool skimmer_probe_busy(){return false;}
 bool skimmer_probe_done(){return probe;}
 const char* skimmer_probe_result(){return "SIM fixture\nManufacturer: Simulator\nSerial service: present\nNo physical device contacted";}
-#define DETECTOR(name,state) bool name##_start(){state=true;return true;} void name##_stop(){state=false;} bool name##_is_running(){return state;} int name##_get_count(){return state?1:0;} void name##_reset_count(){} void name##_bg_tick(){}
-DETECTOR(flock,flock)
-DETECTOR(airtag,airtag)
-DETECTOR(flipper,flipper)
-DETECTOR(skimmer,skimmer)
-DETECTOR(evil_twin,twin)
+#define DETECTOR(name,state,ref) bool name##_start(){if(!tool_policy_enabled(ref))return false;state=true;return true;} void name##_stop(){state=false;} bool name##_is_running(){return state;} int name##_get_count(){return state?1:0;} void name##_reset_count(){} void name##_bg_tick(){}
+DETECTOR(flock,flock,"Flock")
+DETECTOR(airtag,airtag,"AirTag")
+DETECTOR(flipper,flipper,"")
+DETECTOR(skimmer,skimmer,"Skimmers")
+DETECTOR(evil_twin,twin,"Evil Twin")
 #undef DETECTOR
-bool handshake_start(){handshake=true;return true;}
+bool handshake_start(){
+    if(!tool_policy_enabled("Pwn"))return false;handshake=true;return true;}
 void handshake_stop(){handshake=false;}
 bool handshake_is_running(){return handshake;}
 int handshake_pwnd_count(){return handshake?1:0;}

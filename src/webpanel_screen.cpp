@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "webpanel_screen.h"
 #include "webpanel.h"
 #include "tools_screen.h"
@@ -102,6 +103,7 @@ void webpanel_screen_create()
 
 void webpanel_screen_show()
 {
+    if(!tool_policy_enabled("Panel"))return;
     if (!s_screen) webpanel_screen_create();
     s_active = true;
     if (s_timer) lv_timer_resume(s_timer);

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "pet_screen.h"
 #include "pwnagotchi_peer.h"
 #include "threat_radar.h"
@@ -312,6 +313,7 @@ void pet_screen_create()
 
 void pet_screen_show()
 {
+    if(!tool_policy_enabled("Pet"))return;
     if (!s_screen) pet_screen_create();
     if (!s_xp_loaded) load_xp();
     load_fish_frames();

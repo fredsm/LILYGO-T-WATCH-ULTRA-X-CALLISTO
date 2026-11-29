@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "waterfall_screen.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
@@ -261,6 +262,7 @@ void waterfall_screen_create()
 
 void waterfall_screen_show()
 {
+    if(!tool_policy_enabled("Waterfall"))return;
     if (fb) memset(fb, 0, (size_t)CV_W * CV_H * 2);
     s_epoch = 0;
     s_lastPkt = 0;

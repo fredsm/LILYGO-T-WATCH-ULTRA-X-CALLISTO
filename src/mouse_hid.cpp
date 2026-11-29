@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "mouse_hid.h"
 #include "ble_scan_manager.h"
 
@@ -72,6 +73,7 @@ static void send_report(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel)
 
 bool mouse_hid_start()
 {
+    if(!tool_policy_enabled("Mouse"))return false;
     if (s_running) return true;
 
     // The BLE controller exposes a single GAP callback slot; it can't be shared

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "espnow_screen.h"
 #include "esp_now_link.h"
 #include "send_message_screen.h"
@@ -223,6 +224,7 @@ void espnow_screen_create()
 
 void espnow_screen_show()
 {
+    if(!tool_policy_enabled("ESP-NOW"))return;
     if (!s_screen) espnow_screen_create();
     s_active = true;
     esp_now_link_mark_read();

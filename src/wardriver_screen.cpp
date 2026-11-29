@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "wardriver_screen.h"
 
 void clock_screen_get_local_time(struct tm *out);
@@ -362,6 +363,7 @@ static void roll_session() {
 
 // ─── Start / stop ──────────────────────────────────────────────
 static bool start_wardriving() {
+    if(!tool_policy_enabled("Wardriver"))return false;
     if (final_flush_pending && !flush_to_sd()) return false;
     final_flush_pending=false;
     if (!ap_table) {
@@ -589,6 +591,7 @@ void wardriver_screen_create()
 
 void wardriver_screen_show()
 {
+    if(!tool_policy_enabled("Wardriver"))return;
     wardriver_screen_update();
     lv_scr_load(wardriver_screen);
 }

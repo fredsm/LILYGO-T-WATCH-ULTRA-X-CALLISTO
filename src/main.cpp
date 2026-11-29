@@ -29,6 +29,8 @@
 #include "layout_manager_screen.h"
 #include "screenshot.h"
 #include "tools_screen.h"
+#include "tool_policy.h"
+#include "watch_display_geometry.h"
 #include "layout_config.h"
 #include "layout_remote.h"
 #include "camera_screen.h"
@@ -453,14 +455,18 @@ static void build_lora_indicator(lv_obj_t *screen)
 static void realign_status_icons()
 {
     lv_obj_update_layout(clock_screen);
-    lv_obj_align_to(wardriver_container, gps_indicator,        LV_ALIGN_OUT_LEFT_MID, -5, 0);
-    lv_obj_align_to(wifi_indicator,      wardriver_container, LV_ALIGN_OUT_LEFT_MID, -5, 0);
-    lv_obj_align_to(bt_indicator,        wifi_indicator,      LV_ALIGN_OUT_LEFT_MID, -5, 0);
-    lv_obj_align_to(sd_indicator,        bt_indicator,        LV_ALIGN_OUT_LEFT_MID, -5, 0);
-    lv_obj_align_to(nfc_indicator,       sd_indicator,        LV_ALIGN_OUT_LEFT_MID, -5, 0);
-    lv_obj_align_to(lora_container,      nfc_indicator,       LV_ALIGN_OUT_LEFT_MID, -5, 0);
+    lv_obj_align_to(wardriver_container, gps_indicator,        LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
+    lv_obj_align_to(wifi_indicator,      wardriver_container, LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
+    lv_obj_align_to(bt_indicator,        wifi_indicator,      LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
+    lv_obj_align_to(sd_indicator,        bt_indicator,        LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
+    lv_obj_align_to(nfc_indicator,       sd_indicator,        LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
+    lv_obj_align_to(lora_container,      nfc_indicator,       LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
     if (mesh_top_count_label) {
-        lv_obj_align_to(mesh_top_count_label, lora_container, LV_ALIGN_OUT_LEFT_MID, -4, 0);
+        lv_obj_align_to(mesh_top_count_label, lora_container, LV_ALIGN_OUT_LEFT_MID, -WATCH_STATUS_GAP, 0);
+        lv_obj_update_layout(clock_screen);
+        // Large survey counters must not push the unread badge into the curve.
+        lv_area_t badge;lv_obj_get_coords(mesh_top_count_label,&badge);
+        if(badge.x1<36)lv_obj_align_to(mesh_top_count_label,lora_container,LV_ALIGN_OUT_BOTTOM_MID,0,2);
     }
 }
 
@@ -698,13 +704,16 @@ static void update_wardriver_indicator()
     if (running) {
         lv_obj_set_style_text_color(wardriver_wifi_label,
             lv_color_make(0x00, 0xFF, 0x80), LV_PART_MAIN);
-        if (wc > 0)
+        if (wc > 999)
+            lv_label_set_text(wardriver_wifi_label, LV_SYMBOL_EYE_OPEN " 999+");
+        else if (wc > 0)
             lv_label_set_text_fmt(wardriver_wifi_label, LV_SYMBOL_EYE_OPEN " %d", wc);
         else
             lv_label_set_text(wardriver_wifi_label, LV_SYMBOL_EYE_OPEN);
 
         if (bc > 0) {
-            lv_label_set_text_fmt(wardriver_bt_label, " %d", bc);
+            if(bc>999)lv_label_set_text(wardriver_bt_label," 999+");
+            else lv_label_set_text_fmt(wardriver_bt_label, " %d", bc);
             lv_obj_clear_flag(wardriver_bt_label, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(wardriver_bt_label, LV_OBJ_FLAG_HIDDEN);
@@ -859,7 +868,8 @@ void clock_screen_set_mesh_count(int count)
         lv_obj_add_flag(mesh_top_count_label, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_clear_flag(mesh_top_count_label, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text_fmt(mesh_top_count_label, "%d", count);
+        if(count>99)lv_label_set_text(mesh_top_count_label,"99+");
+        else lv_label_set_text_fmt(mesh_top_count_label, "%d", count);
         realign_status_icons();
     }
 }
@@ -1342,7 +1352,7 @@ static void navigation_back_step(){
     if(addon_sdk_handle_back())return;
 #endif
     if(layout_manager_screen_back())return;
-    if(tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
+    if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
     if (diagnostics_screen_is_active()) {
         task_manager_show();
     } else if (settings_screen_is_active()) {
@@ -1545,6 +1555,7 @@ void setup()
     // host until the USB SD screen mounts it.
     storage_init(instance.isCardReady());
     storage_bind_lvgl();
+    tool_policy_load();
     layout_load();
     layout_remote_load();
     usb_sd_init();
@@ -1566,10 +1577,10 @@ void setup()
 
     // GPS indicator — anchored to top-right; others chain off it via realign_status_icons()
     gps_indicator = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(gps_indicator, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(gps_indicator, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(gps_indicator, lv_color_make(0x33, 0x33, 0x33), LV_PART_MAIN);
     lv_label_set_text(gps_indicator, LV_SYMBOL_GPS);
-    lv_obj_align(gps_indicator, LV_ALIGN_TOP_RIGHT, -70, 20);
+    lv_obj_align(gps_indicator, LV_ALIGN_TOP_RIGHT, -WATCH_GPS_RIGHT_INSET, WATCH_LOCK_TOP_INSET);
 
     // Wardriver indicator — flex container with green WiFi count and blue BT count
     wardriver_container = lv_obj_create(clock_screen);
@@ -1585,31 +1596,31 @@ void setup()
         LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
     wardriver_wifi_label = lv_label_create(wardriver_container);
-    lv_obj_set_style_text_font(wardriver_wifi_label, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wardriver_wifi_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(wardriver_wifi_label, lv_color_make(0x33, 0x33, 0x33), LV_PART_MAIN);
     lv_label_set_text(wardriver_wifi_label, LV_SYMBOL_EYE_OPEN);
 
     wardriver_bt_label = lv_label_create(wardriver_container);
-    lv_obj_set_style_text_font(wardriver_bt_label, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wardriver_bt_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(wardriver_bt_label, lv_color_make(0x55, 0x99, 0xFF), LV_PART_MAIN);
     lv_label_set_text(wardriver_bt_label, "");
     lv_obj_add_flag(wardriver_bt_label, LV_OBJ_FLAG_HIDDEN);
 
     // WiFi indicator
     wifi_indicator = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(wifi_indicator, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wifi_indicator, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(wifi_indicator, lv_color_make(0x33, 0x33, 0x33), LV_PART_MAIN);
     lv_label_set_text(wifi_indicator, LV_SYMBOL_WIFI);
 
     // Bluetooth indicator
     bt_indicator = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(bt_indicator, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(bt_indicator, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(bt_indicator, lv_color_make(0x33, 0x33, 0x33), LV_PART_MAIN);
     lv_label_set_text(bt_indicator, LV_SYMBOL_BLUETOOTH);
 
     // SD card indicator
     sd_indicator = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(sd_indicator, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(sd_indicator, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(sd_indicator, lv_color_make(0x33, 0x33, 0x33), LV_PART_MAIN);
     lv_label_set_text(sd_indicator, LV_SYMBOL_SD_CARD);
 
@@ -1995,7 +2006,7 @@ void setup()
 #ifdef TWATCH_ADDON_SDK
             if (addon_sdk_handle_back()) return;
 #endif
-            if (onboarding_screen_is_active()||tool_shortcuts_editor_back()||layout_manager_screen_back()) return;
+            if (onboarding_screen_is_active()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back()) return;
             navigation_forward_step();
         }
     }, POWER_EVENT, NULL);

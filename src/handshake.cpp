@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "handshake.h"
 #include "wifi_beacon_manager.h"
 #include <LilyGoLib.h>
@@ -34,6 +35,7 @@ int  handshake_pwnd_count() { return s_pwnd; }
 
 bool handshake_start()
 {
+    if(!tool_policy_enabled("Pwn"))return false;
     if (s_running) return true;
     if (!s_queue) {
         s_queue = xQueueCreate(8, sizeof(HsFrame));

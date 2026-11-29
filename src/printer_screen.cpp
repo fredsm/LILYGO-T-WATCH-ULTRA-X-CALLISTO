@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "printer_screen.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
@@ -201,6 +202,7 @@ void printer_screen_create()
 
 void printer_screen_show()
 {
+    if(!tool_policy_enabled("Printer"))return;
     s_found_n = 0; s_built = false;
     lv_obj_add_flag(btn, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clean(list_box);

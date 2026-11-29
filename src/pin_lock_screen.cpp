@@ -172,8 +172,8 @@ lv_obj_t* pin_lock_icon_create(lv_obj_t* parent, lv_color_t color, int size) {
 void pin_lock_init(lv_obj_t* clock) {
     if (home) return;
     home = clock;
-    indicator = pin_lock_icon_create(home, lv_color_hex(0x333333), 20);
-    // Occupy the right side of the GPS anchor (right inset 70). A 20px
+    indicator = pin_lock_icon_create(home, lv_color_hex(0x333333), WATCH_LOCK_SIZE);
+    // Reserve a dedicated slot beside the GPS satellite counter. A 20px
     // indicator here stays fully inside the conservative 90px corner mask.
     lv_obj_align(indicator, LV_ALIGN_TOP_RIGHT, -WATCH_LOCK_RIGHT_INSET, WATCH_LOCK_TOP_INSET);
 

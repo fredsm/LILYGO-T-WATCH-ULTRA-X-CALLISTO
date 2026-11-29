@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "calmati_remote_screen.h"
 #include "calmati_targets_screen.h"
 #include "calmati_result_screen.h"
@@ -246,6 +247,7 @@ static void build() {
 }
 
 void calmati_remote_screen_show() {
+    if(!tool_policy_enabled("Calmati"))return;
   if (!s_screen) build();
   s_active = true;
   set_status("Ready", C_MUTE());

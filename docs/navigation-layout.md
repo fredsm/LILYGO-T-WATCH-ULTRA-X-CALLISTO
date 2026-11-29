@@ -289,3 +289,25 @@ reboot/deep sleep; the custom layout should remain. Verify invalid import and
 interrupted-write recovery, restore defaults, and confirm USB storage exposes
 only SD, not internal flash. Real FFat/USB timing and failure behavior remain
 physical-watch validation items.
+
+
+### Tools Manager — execution policy
+
+Tools Manager is pinned next to Layout Manager and Add-on Manager (when the SDK
+is enabled). Check a tool to enable it; uncheck it to stop its active work and
+prevent new launches. Disabled tools are omitted from the Tools grid and Home
+shortcuts, but their saved layout positions and shortcut selections are retained.
+Changing profiles does not change the execution policy.
+
+The policy is saved in device NVS, independently of SD-card layout files, and is
+restored at boot. Add-on policy uses stable package/tool references and also blocks
+background starts and auto-start. Re-enabling an add-on does not grant permissions,
+approve a disabled package, or immediately restart a stopped task. Those operations
+remain separate in Add-on Manager. Native ELF availability remains subject to the
+existing experimental runtime restriction.
+
+Time, Task Manager, Layout Manager, Tools Manager and Add-on Manager are always
+enabled as recovery/control surfaces. Shared drivers and essential OS services
+remain available; disabling a tool is not a firmware uninstall or radio kill
+switch. Stopping a worker uses its existing cooperative cleanup mechanism.
+The simulator uses session-local mock NVS, including during simulated reboots.

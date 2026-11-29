@@ -1,0 +1,159 @@
+#include "tool_policy.h"
+#include "layout_config.h"
+#include "tools_screen.h"
+#include "skimmer_screen.h"
+#include "cam_audit.h"
+#include <Preferences.h>
+#include <atomic>
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "wardriver_screen.h"
+#include "scan_engine.h"
+#include "pingsweep.h"
+#include "portscan.h"
+#include "analyze_screen.h"
+#include "bt_analyze_screen.h"
+#include "lora_analyze_screen.h"
+#include "mouse_hid.h"
+#include "usb_sd.h"
+#include "pager.h"
+#include "tpms.h"
+#include "aprs.h"
+#include "airtag.h"
+#include "skimmer.h"
+#include "evil_twin.h"
+#include "evil_portal.h"
+#include "flock.h"
+#include "phone_link.h"
+#include "meta_glasses.h"
+#include "handshake.h"
+#include "camera_screen.h"
+#include "deauther_screen.h"
+#include "arp_mitm_screen.h"
+#include "ble_pair_screen.h"
+#include "drone_screen.h"
+#include "gatt_explorer_screen.h"
+#include "phantom_flood_screen.h"
+#include "rid_spoof_screen.h"
+#include "subghz_sentinel_screen.h"
+#include "printer_screen.h"
+#include "mifare_screen.h"
+#include "waterfall_screen.h"
+#include "esp_now_link.h"
+#include "adsb.h"
+#include "mic_rec.h"
+#include "meshtastic.h"
+#include "voice_screen.h"
+#include "webpanel.h"
+#include "wpa3_sae_screen.h"
+#ifdef TWATCH_ADDON_SDK
+#include "package.h"
+#include "json_session.h"
+#endif
+namespace {
+std::atomic<uint32_t> low{0},high{0};
+std::vector<std::string> disabled; // UI owner only (add-on references)
+int builtin(const char* ref){
+    if(ref)for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)if(!strcmp(ref,layout_tool_name(i)))return int(i);
+    return -1;
+}
+bool known(const char* ref){
+    if(builtin(ref)>=0)return true;
+#ifdef TWATCH_ADDON_SDK
+    return ref&&twatch::addons::tool_reference(ref);
+#else
+    return false;
+#endif
+}
+void publish(){
+    uint32_t a=0,b=0;
+    for(auto& ref:disabled){int i=builtin(ref.c_str());if(i>=0&&!tool_policy_protected(ref.c_str())){
+        if(i<32)a|=uint32_t(1)<<i;else b|=uint32_t(1)<<(i-32);
+    }}
+    low.store(a);high.store(b);
+}
+void stop(const char* ref){
+    auto is=[&](const char* name){return !strcmp(ref,name);};
+    if(is("Wardriver"))wardriver_stop();
+    else if(is("Scanner"))scan_engine_stop();
+    else if(is("WiFi")){pingsweep_stop();portscan_stop();}
+    else if(is("Analyze")){analyze_screen_stop();bt_analyze_screen_stop();lora_analyze_screen_stop();}
+    else if(is("Mouse"))mouse_hid_stop();
+    else if(is("USB SD"))usb_sd_stop();
+    else if(is("Pager"))pager_stop();
+    else if(is("TPMS"))tpms_stop();
+    else if(is("LoRa APRS"))aprs_stop();
+    else if(is("AirTag"))airtag_stop();
+    else if(is("Skimmers")){skimmer_stop();skimmer_screen_stop();}
+    else if(is("Evil Twin")){evil_twin_stop();evil_portal_stop();}
+    else if(is("Flock"))flock_stop();
+    else if(is("Radar"))phone_link_stop();
+    else if(is("Meta"))meta_glasses_stop();
+    else if(is("Pwn"))handshake_stop();
+    else if(is("Cameras"))camera_screen_stop();
+    else if(is("Deauth"))deauther_screen_stop();
+    else if(is("ARP MitM"))arp_mitm_screen_stop();
+    else if(is("BLE Audit"))ble_pair_screen_stop();
+    else if(is("Drone ID"))drone_screen_stop();
+    else if(is("GATT"))gatt_explorer_screen_stop();
+    else if(is("Phantom"))phantom_flood_screen_stop();
+    else if(is("RID Spoof"))rid_spoof_screen_stop();
+    else if(is("Sentinel"))subghz_sentinel_screen_stop();
+    else if(is("Printer"))printer_screen_stop();
+    else if(is("Mifare"))mifare_screen_stop();
+    else if(is("Waterfall"))waterfall_screen_stop();
+    else if(is("ESP-NOW"))esp_now_link_set_active(false);
+    else if(is("ADS-B"))adsb_stop();
+    else if(is("Mic Rec")){if(mic_rec_is_recording()&&!mic_rec_is_voice())mic_rec_stop();}
+    else if(is("Assist"))voice_screen_stop();
+    else if(is("UDDA")){if(!strcmp(meshtastic_get_short_name(),"UDDA"))meshtastic_set_announce(false,30000);}
+    else if(is("Panel"))webpanel_stop();
+    else if(is("WPA3 SAE"))wpa3_sae_screen_stop();
+#ifdef TWATCH_ADDON_SDK
+    else if(twatch::addons::tool_reference(ref))json_tool_stop(ref);
+#endif
+}
+}
+bool tool_policy_protected(const char* ref){
+    return ref&&(!strcmp(ref,"Time")||!strcmp(ref,"Task Mgr")||!strcmp(ref,"Layout Manager")||
+                 !strcmp(ref,"Tools Manager")||!strcmp(ref,"Add-on Manager"));
+}
+bool tool_policy_enabled(const char* ref){
+    if(!ref||tool_policy_protected(ref))return true;
+    int i=builtin(ref);
+    if(i>=0)return !(i<32?(low.load()&(uint32_t(1)<<i)):(high.load()&(uint32_t(1)<<(i-32))));
+#ifdef TWATCH_ADDON_SDK
+    if(twatch::addons::tool_reference(ref))return std::find(disabled.begin(),disabled.end(),ref)==disabled.end();
+#endif
+    return true;
+}
+void tool_policy_load(){
+    Preferences p;disabled.clear();
+    if(p.begin("tool_policy",true)){
+        std::string data=p.getString("disabled","").c_str();p.end();
+        for(size_t pos=0;pos<data.size();){
+            size_t end=data.find('\n',pos);if(end==data.npos)end=data.size();
+            auto ref=data.substr(pos,end-pos);
+            if(!ref.empty()&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
+            pos=end+1;
+        }
+    }
+    publish();
+}
+bool tool_policy_set(const char* ref,bool enabled){
+    if(!known(ref)||tool_policy_protected(ref))return false;
+    if(tool_policy_enabled(ref)==enabled)return true;
+    auto next=disabled;
+    if(enabled)next.erase(std::remove(next.begin(),next.end(),ref),next.end());else next.push_back(ref);
+    std::string data="\n";for(auto& entry:next)data+=entry+"\n";
+    if(data.size()>3500)return false;
+    Preferences p;if(!p.begin("tool_policy",false))return false;
+    const bool ok=p.putString("disabled",data.c_str())==data.size();p.end();
+    if(!ok)return false;
+    disabled.swap(next);publish();
+    if(!enabled)stop(ref);
+    tools_screen_apply_layout();
+    return true;
+}

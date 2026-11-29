@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
 #include <LilyGoLib.h>
@@ -297,6 +298,7 @@ void analyze_screen_create()
 
 void analyze_screen_show()
 {
+    if(!tool_policy_enabled("Analyze"))return;
     start_analysis();
     refresh();
     lv_scr_load(screen);

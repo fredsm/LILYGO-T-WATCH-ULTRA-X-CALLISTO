@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "mic_rec.h"
 #include "pcm_wav.h"
 #include "audio_manager.h"
@@ -204,10 +205,13 @@ bool start(bool voice){
 }
 }
 
-void mic_rec_start(){start(false);}
-bool mic_rec_start_voice(){return start(true);}
+void mic_rec_start(){
+    if(!tool_policy_enabled("Mic Rec"))return;start(false);}
+bool mic_rec_start_voice(){
+    if(!tool_policy_enabled("Assist"))return false;return start(true);}
 void mic_rec_stop(){if(s_recording)s_run=false;}
 void mic_rec_toggle(){if(s_recording)mic_rec_stop();else mic_rec_start();}
+bool mic_rec_is_voice(){return s_recording&&s_voice;}
 bool mic_rec_is_recording(){return s_recording;}
 uint32_t mic_rec_elapsed_ms(){return s_recording?millis()-s_start_ms.load():0;}
 size_t mic_rec_bytes(){return s_bytes;}

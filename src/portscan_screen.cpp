@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "portscan_screen.h"
 #include "portscan.h"
@@ -481,6 +482,7 @@ void portscan_screen_create()
 
 void portscan_screen_show(uint32_t ip_host_order, const char *name)
 {
+    if(!tool_policy_enabled("WiFi"))return;
     s_target_ip = ip_host_order;
     if (name && *name) {
         strncpy(s_target_name, name, sizeof(s_target_name) - 1);

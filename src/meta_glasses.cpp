@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "meta_glasses.h"
 #include "ble_scan_manager.h"
 #include "usb_sd.h"
@@ -140,6 +141,7 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param)
 
 bool meta_glasses_start()
 {
+    if(!tool_policy_enabled("Meta"))return false;
     if (s_running) return true;
     meta_glasses_reset();
     if (!ble_scan_add(on_scan_result)) return false;

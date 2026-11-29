@@ -16,3 +16,5 @@ unsigned json_session_revision();
 bool json_sessions_active();
 void json_autostart_begin();
 void json_autostart_tick();
+
+void json_tool_stop(const char* ref);

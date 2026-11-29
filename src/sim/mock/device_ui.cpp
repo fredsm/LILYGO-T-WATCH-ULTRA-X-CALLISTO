@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include <vector>
 #include <algorithm>
 #include "../../pingsweep.h"
@@ -10,7 +11,8 @@
 #include <cstring>
 namespace {bool auto_connect=false,meta=false,capture=false;int hits=0,devices=0;}
 void tools_screen_show();
-void pingsweep_start(){devices=1;}
+void pingsweep_start(){
+    if(!tool_policy_enabled("WiFi"))return;devices=1;}
 void pingsweep_stop(){}
 bool pingsweep_is_running(){return false;}
 int pingsweep_scanned(){return devices;}
@@ -39,7 +41,8 @@ void ble_scan_remove(ble_scan_cb_t cb){ble_consumers.erase(std::remove(ble_consu
 bool ble_scan_active(){return !ble_consumers.empty();}
 int ble_scan_consumer_count(){return int(ble_consumers.size());}
 bool phone_link_connected(){return false;}
-bool meta_glasses_start(){meta=true;return true;}
+bool meta_glasses_start(){
+    if(!tool_policy_enabled("Meta"))return false;meta=true;return true;}
 void meta_glasses_stop(){meta=false;}
 int meta_glasses_count(){return 0;}
 int meta_glasses_get(MetaHit*,int){return 0;}

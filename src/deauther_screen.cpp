@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "deauther_screen.h"
 #include "deauther.h"
 #include <LilyGoLib.h>
@@ -325,6 +326,7 @@ void deauther_screen_create()
 
 void deauther_screen_show()
 {
+    if(!tool_policy_enabled("Deauth"))return;
     if (s_ap_count > 0) {
         s_state = DST_LIST;
         show_aps();

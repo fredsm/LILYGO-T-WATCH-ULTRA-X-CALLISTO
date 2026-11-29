@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "scan_engine.h"
 #include "scan_radio.h"
 #include "wifi_beacon_manager.h"
@@ -177,6 +178,7 @@ static void fold_hit(const ScanHit *h, uint32_t now)
 
 void scan_engine_start()
 {
+    if(!tool_policy_enabled("Scanner"))return;
     if (s_running) return;
 
     // Take EXCLUSIVE control of the radios. The standalone switch-detectors run

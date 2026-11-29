@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "mic_screen.h"
 #include "mic_rec.h"
 #include "tools_screen.h"     // tools_screen_show() for the back-gesture
@@ -158,6 +159,7 @@ void mic_screen_create()
 
 void mic_screen_show()
 {
+    if(!tool_policy_enabled("Mic Rec"))return;
     if (!s_screen) mic_screen_create();
     s_active = true;
     if (s_timer) lv_timer_resume(s_timer);

@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "tpms_screen.h"
 #include "tpms.h"
 #include "lora_screen.h"
@@ -388,6 +389,7 @@ void tpms_screen_create()
 
 void tpms_screen_show()
 {
+    if(!tool_policy_enabled("TPMS"))return;
     s_start_error = false;
     update_freq_buttons();
     update_fmt_button();

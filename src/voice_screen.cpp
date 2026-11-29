@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "voice_screen.h"
 #include "radio_manager.h"
 #include <atomic>
@@ -415,6 +416,7 @@ static void build()
 
 void voice_screen_show()
 {
+    if(!tool_policy_enabled("Assist"))return;
     if (!s_scr) build();
     // Non azzerare se c'e' un upload in corso (rientro durante l'attesa).
     if (s_state != V_UPLOAD && s_state != V_SAVE && s_state != V_REC) {
@@ -427,4 +429,10 @@ void voice_screen_show()
     }
     lv_scr_load(s_scr);
     if (!s_tick) s_tick = lv_timer_create(tick_cb, 100, nullptr);
+}
+
+void voice_screen_stop(){
+    s_cancel=true;
+    if((s_state==V_REC||s_state==V_SAVE)&&mic_rec_is_recording()&&mic_rec_session()==s_voice_session)mic_rec_stop();
+    s_state=V_IDLE;
 }

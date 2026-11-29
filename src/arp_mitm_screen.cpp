@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "arp_mitm_screen.h"
 #include "arp_mitm.h"
 #include <LilyGoLib.h>
@@ -354,6 +355,7 @@ void arp_mitm_screen_create()
 
 void arp_mitm_screen_show()
 {
+    if(!tool_policy_enabled("ARP MitM"))return;
     s_sel = -1;
     lv_obj_clean(list_box);
     ArpNet n = arp_mitm_prepare();

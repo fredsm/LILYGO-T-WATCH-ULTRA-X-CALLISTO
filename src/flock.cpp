@@ -1,3 +1,4 @@
+#include "tool_policy.h"
 #include "flock.h"
 #include "threat_radar.h"
 #include "wifi_beacon_manager.h"
@@ -238,6 +239,7 @@ static void flock_ble_cb(esp_ble_gap_cb_param_t *param)
 
 bool flock_start()
 {
+    if(!tool_policy_enabled("Flock"))return false;
     if (s_flock_running) return true;
     // WiFi-only. Running WiFi-promiscuous + BLE scan together reliably crashes
     // this S3 build (black screen + reboot) — same root cause fixed in Cameras

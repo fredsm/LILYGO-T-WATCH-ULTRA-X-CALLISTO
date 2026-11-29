@@ -1,4 +1,6 @@
 #include "../../src/layout_config.h"
+#include "../../src/tool_policy.h"
+#include "../../src/airtag.h"
 #include "../../src/layout_remote.h"
 #include "../../src/radio_manager.h"
 #include "../../src/sim/mock/WiFi.h"
@@ -116,6 +118,29 @@ int main(){
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
     CHECK(layout_config().home[5]==HomeTarget::Gps);
+    // Policy is independent of profile and rejects starts even via service APIs.
+    tools_screen_show();pump();
+    auto* tm=label(lv_screen_active(),"Tools Manager");CHECK(tm);
+    CHECK(airtag_start()&&airtag_is_running());
+    lv_obj_send_event(lv_obj_get_parent(tm),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(tools_manager_is_active());
+    lv_obj_t* air=nullptr;
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* row=lv_obj_get_child(lv_screen_active(),i);
+        if(lv_obj_check_type(row,&lv_checkbox_class)&&!strcmp(lv_checkbox_get_text(row),"AirTag"))air=row;
+    }
+    CHECK(air&&lv_obj_has_state(air,LV_STATE_CHECKED));
+    lv_obj_clear_state(air,LV_STATE_CHECKED);lv_obj_send_event(air,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+    CHECK(!tool_policy_enabled("AirTag")&&!airtag_is_running()&&!airtag_start());
+    tool_policy_load();CHECK(!tool_policy_enabled("AirTag"));
+    CHECK(!tool_policy_set("Tools Manager",false));
+    CHECK(tools_manager_back());pump();
+    auto* air_tile=label(lv_screen_active(),"AirTag");CHECK(air_tile&&lv_obj_has_flag(lv_obj_get_parent(air_tile),LV_OBJ_FLAG_HIDDEN));
+    CHECK(layout_restore_defaults()==LayoutResult::Ok&&!tool_policy_enabled("AirTag"));
+    CHECK(tool_policy_set("AirTag",true)&&tool_policy_enabled("AirTag"));
+    CHECK(!lv_obj_has_flag(lv_obj_get_parent(air_tile),LV_OBJ_FLAG_HIDDEN));
+    sim::show_home();pump();
+
     // On-watch editor selection is persistent without overwriting other layout keys.
     const char* custom_power="home.power=timer\nshortcuts.tools=Time";
     CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
@@ -197,9 +222,9 @@ int main(){
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");
     CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==0);
 #ifdef TWATCH_ADDON_SDK
-    constexpr unsigned manager_count=2;
+    constexpr unsigned manager_count=3;
 #else
-    constexpr unsigned manager_count=1;
+    constexpr unsigned manager_count=2;
 #endif
     auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count);
     auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
@@ -210,7 +235,7 @@ int main(){
     auto* addons=label(lv_screen_active(),"Add-on Manager");CHECK(addons);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
     CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==1);
-    CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+1);
+    CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+2);
     lv_obj_send_event(lv_obj_get_parent(addons),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(label(lv_screen_active(),"ADD-ON MANAGER"));
     CHECK(label(lv_screen_active(),"Publisher setup required"));
