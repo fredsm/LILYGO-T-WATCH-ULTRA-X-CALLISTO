@@ -57,6 +57,27 @@ int main(){
     b=good;assert(validate(b,8)==ImageResult::Limit);
     b=good;u32(b,156,0x103);assert(validate(b)==ImageResult::Ok); // defined GLOB_DAT
     b=good;u32(b,156,0x103);u32(b,160,0xffffffff);assert(validate(b)==ImageResult::Relocation);
+    // Real Xtensa IDF 4.4 layout: a single ignored GOT word points to
+    // a stripped dynamic segment with zero file and memory size.
+    auto got=good;
+    constexpr uint32_t ph2=shoff+8*40;
+    got.resize(ph2+64);
+    std::memcpy(got.data()+ph2,got.data()+52,32);
+    u32(got,28,ph2);u16(got,44,2);u16(got,48,8);
+    u32(got,ph2+32,2);u32(got,ph2+40,0x1018);u32(got,ph2+60,4);
+    const char got_names[]="\0.text\0.data\0.dynsym\0.dynstr\0.rela.dyn\0.shstrtab\0.got\0";
+    std::memcpy(got.data()+168,got_names,sizeof(got_names));
+    u32(got,shoff+6*40+20,sizeof(got_names));
+    section(got,7,49,1,3,0x1020,96,4);
+    u32(got,96,0x1018);
+    assert(validate(got)==ImageResult::Ok);
+    b=got;u32(b,96,0x1019);assert(validate(b)==ImageResult::Section);
+    b=got;u32(b,shoff+7*40+20,8);assert(validate(b)==ImageResult::Section);
+    b=got;u32(b,shoff+7*40+12,0x1010);assert(validate(b)==ImageResult::Section);
+    b=got;u32(b,ph2+32,0);assert(validate(b)==ImageResult::Section);
+    b=got;u32(b,ph2+52,4);assert(validate(b)==ImageResult::Import);
+    b=got;u32(b,152,0x1020);assert(validate(b)==ImageResult::Relocation);
+    b=got;u32(b,92,0x1020);assert(validate(b)==ImageResult::Relocation);
     // Fixed-seed single/multi-byte mutations exercise parser bounds under sanitizers.
     uint32_t seed=0xabbafeed;
     for(unsigned i=0;i<10000;++i){b=good;for(unsigned j=0;j<3;++j){seed=seed*1664525u+1013904223u;b[seed%b.size()]^=uint8_t(seed>>24);}validate(b);}

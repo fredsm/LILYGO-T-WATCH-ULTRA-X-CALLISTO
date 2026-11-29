@@ -48,7 +48,10 @@ narrow candidate profile for Espressif's application loader:
 - Only recognized mapped .text, .rodata, .data, .data.rel.ro, .got.loc,
   .bss sections; total mapped bytes and virtual span must fit the declared
   image budget. Read-only dynamic symbol/string/hash/relocation metadata
-  is accepted. Duplicate/overlapping mapped sections are rejected.
+  is accepted. The actual IDF 4.4 Xtensa linker also emits a single reserved
+  four-byte `.got` word pointing at the stripped, empty dynamic segment.
+  Only that exact unmapped marker is accepted; relocations to/from it
+  are forbidden. Duplicate/overlapping mapped sections are rejected.
 - No interpreter, dependency-loading dynamic section, TLS, external
   undefined symbols (including weak imports), lifecycle arrays or REL
   relocations. The Espressif application build strips .dynamic.

@@ -63,19 +63,22 @@ ImageResult validate(const uint8_t* p,size_t n,size_t budget,ImageInfo& out){
     unsigned phnum=u16(p+44),shnum=u16(p+48),shstr=u16(p+50);
     if(!entry||!phnum||phnum>16||u16(p+42)!=32||shnum<2||shnum>96||u16(p+46)!=40||!shstr||shstr>=shnum)return ImageResult::Header;
     if(!range(n,phoff,phnum*32)||!range(n,shoff,shnum*40))return ImageResult::Bounds;
-    bool exec_segment=false;
+    bool exec_segment=false,empty_dynamic=false;uint32_t dynamic_addr=0;
     for(unsigned i=0;i<phnum;++i){
         auto h=p+phoff+i*32;auto type=u32(h),off=u32(h+4),addr=u32(h+8),file=u32(h+16),mem=u32(h+20),flags=u32(h+24),align=u32(h+28);
         if(!range(n,off,file)||file>mem||mem>UINT32_MAX-addr||!power2(align))return ImageResult::Bounds;
         if(type==3||type==7)return ImageResult::Import; // PT_INTERP, PT_TLS
-        if(type==2&&file)return ImageResult::Import; // project_elf strips .dynamic
+        if(type==2){ // project_elf strips .dynamic, retaining an empty header
+            if(file||mem||empty_dynamic)return ImageResult::Import;
+            empty_dynamic=true;dynamic_addr=addr;
+        }
         if(type==1&&(flags&1)&&!(flags&2)&&entry>=addr&&entry-addr<mem)exec_segment=true;
     }
     if(!exec_segment)return ImageResult::Section;
     Reader r{p,n,shoff,uint16_t(shnum),uint16_t(shstr)};
     auto z=r.section(0);if(z.name||z.type||z.flags||z.addr||z.off||z.size||z.link||z.info||z.align||z.entsize)return ImageResult::Section;
     auto st=r.section(shstr);if(st.type!=3||!st.size||!range(n,st.off,st.size)||p[st.off]!=0)return ImageResult::Section;
-    ImageInfo info{entry,u32(p+36),0,0};uint32_t first=UINT32_MAX,last=0;bool text=false;
+    ImageInfo info{entry,u32(p+36),0,0};uint32_t first=UINT32_MAX,last=0;bool text=false,reserved_got=false;
     for(unsigned i=1;i<shnum;++i){
         auto s=r.section(i);std::string_view name;
         if(!r.name(s,name)||name.empty()||s.link>=shnum||!power2(s.align)||s.align>4096)return ImageResult::Section;
@@ -83,7 +86,25 @@ ImageResult validate(const uint8_t* p,size_t n,size_t budget,ImageInfo& out){
         if(s.type==6||s.type==9||s.type==14||s.type==15||s.type==16||(s.flags&0x400)||name==".ctors"||name==".dtors")return ImageResult::Section;
         if(s.flags&2){
             if(!s.size)continue;
-            if(!loaded(name,s)){if(!meta(name,s))return ImageResult::Section;continue;}
+            if(!loaded(name,s)){
+                // Xtensa GNU ld emits a single reserved .got word pointing
+                // at the stripped .dynamic segment. The application loader
+                // ignores it; never map it or permit relocations into it.
+                if(name==".got"){
+                    if(reserved_got||!empty_dynamic||s.type!=1||s.flags!=3||
+                       s.size!=4||s.align!=4||(s.addr&3)||s.link||s.info||s.entsize||
+                       s.addr>UINT32_MAX-4||u32(p+s.off)!=dynamic_addr)return ImageResult::Section;
+                    reserved_got=true;
+                    // Reject any overlap with mapped sections (even if .got
+                    // comes before them in the section table).
+                    for(unsigned j=1;j<shnum;++j){auto q=r.section(j);std::string_view qn;
+                        if(r.name(q,qn)&&loaded(qn,q)&&
+                           uint64_t(s.addr)<uint64_t(q.addr)+q.size&&uint64_t(q.addr)<uint64_t(s.addr)+4)
+                            return ImageResult::Section;
+                    }
+                }else if(!meta(name,s))return ImageResult::Section;
+                continue;
+            }
             if(s.size>UINT32_MAX-s.addr||(s.align>1&&s.addr%s.align))return ImageResult::Bounds;
             if(s.size>budget-info.loaded_bytes)return ImageResult::Limit;
             info.loaded_bytes+=s.size;
