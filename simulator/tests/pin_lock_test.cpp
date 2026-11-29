@@ -1,4 +1,5 @@
 #include "../../src/pin_lock_screen.h"
+#include "../../src/watch_display_geometry.h"
 #include "../../src/power_manager.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
@@ -63,6 +64,19 @@ int main() {
     CHECK(!power_screen_locked() && !power_screen_off());
     auto* indicator = lv_obj_get_child(home, lv_obj_get_child_count(home)-2);
     CHECK(lv_obj_get_child_count(indicator)==2);
+    // All four corners of the full padlock, not just its center, must fit.
+    lv_obj_update_layout(home);
+    lv_area_t lock_bounds;lv_obj_get_coords(indicator,&lock_bounds);
+    CHECK(lock_bounds.x1>WATCH_DISPLAY_WIDTH/2 && lock_bounds.y1<48);
+    CHECK(watch_display_contains(lock_bounds.x1,lock_bounds.y1));
+    CHECK(watch_display_contains(lock_bounds.x2,lock_bounds.y1));
+    CHECK(watch_display_contains(lock_bounds.x1,lock_bounds.y2));
+    CHECK(watch_display_contains(lock_bounds.x2,lock_bounds.y2));
+    if(auto* gps=find(home,LV_SYMBOL_GPS)){
+        lv_area_t gps_bounds;lv_obj_get_coords(gps,&gps_bounds);
+        CHECK(gps_bounds.x2<lock_bounds.x1);
+    }
+
     auto* body=lv_obj_get_child(indicator,1);
     CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(body,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0x00ff80)));
 

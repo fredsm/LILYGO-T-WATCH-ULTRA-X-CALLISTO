@@ -4,7 +4,7 @@ Extract the entire ZIP, then double-click twatch_desktop.exe.
 No compiler, SDL installation, watch or other hardware is required.
 
 The original firmware screens, Layout Manager and task manager are available.
-Startup shows the original skull splash, then the watch face at 410 x 502 pixels.
+Startup shows the new circuit-security splash, then the watch face at 410 x 502 pixels.
 Swipe left: Time; right: Meshtastic; up: Tools; down: Quick Controls.
 Time is the first Tools tile. Swipe down/Back from Time returns to Tools.
 Use the touchscreen or hold the left mouse button and drag.

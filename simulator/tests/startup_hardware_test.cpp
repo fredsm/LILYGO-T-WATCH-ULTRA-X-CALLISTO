@@ -24,7 +24,11 @@ int main(){
  auto* home=sim::create_clock();sim::initialize_screens(home);
  CHECK(sim::hardware.watch.brightness()==255);
  sim::start_boot(false);auto* splash=lv_screen_active();CHECK(splash!=home&&sim::startup_active());
- CHECK(find(splash,&lv_image_class));CHECK(find(splash,&lv_label_class,"13:37"));
+ lv_obj_update_layout(splash);
+ auto* art=lv_obj_get_child(splash,0);CHECK(art);
+ CHECK(lv_obj_get_width(art)==320&&lv_obj_get_height(art)==320);
+ CHECK(find(art,&lv_line_class)&&!find(splash,&lv_image_class));
+ CHECK(find(splash,&lv_label_class,"13:37"));
  pump(200);CHECK(lv_obj_get_style_opa(splash,LV_PART_MAIN)>0&&lv_obj_get_style_opa(splash,LV_PART_MAIN)<255);
  pump(1200);CHECK(lv_screen_active()==splash);pump(120);CHECK(lv_screen_active()==home&&!sim::startup_active());
  sim::hardware.watch.set_battery(14);sim::hardware.watch.set_charging(true);pump(1200);
@@ -42,5 +46,5 @@ int main(){
  lv_obj_add_state(checkbox,LV_STATE_CHECKED);lv_obj_send_event(lv_obj_get_parent(accept),LV_EVENT_CLICKED,nullptr);
  CHECK(lv_screen_active()==home&&!onboarding_needed()&&!sim::startup_active());
  sim::start_boot(true);pump(1520);CHECK(lv_screen_active()==home);
- lv_deinit();std::puts("Original splash, onboarding, session consent and shared hardware: PASS");return 0;
+ lv_deinit();std::puts("Circuit-security splash, onboarding, session consent and shared hardware: PASS");return 0;
 }

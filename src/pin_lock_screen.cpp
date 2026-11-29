@@ -2,6 +2,7 @@
 #include "platform_hooks.h"
 #endif
 #include "pin_lock_screen.h"
+#include "watch_display_geometry.h"
 #include "power_manager.h"
 #include <Preferences.h>
 #include <cstring>
@@ -172,7 +173,9 @@ void pin_lock_init(lv_obj_t* clock) {
     if (home) return;
     home = clock;
     indicator = pin_lock_icon_create(home, lv_color_hex(0x333333), 20);
-    lv_obj_align(indicator, LV_ALIGN_TOP_LEFT, 18, 20);
+    // Occupy the right side of the GPS anchor (right inset 70). A 20px
+    // indicator here stays fully inside the conservative 90px corner mask.
+    lv_obj_align(indicator, LV_ALIGN_TOP_RIGHT, -WATCH_LOCK_RIGHT_INSET, WATCH_LOCK_TOP_INSET);
 
     // A transparent, non-bubbling target covers the clock without changing its
     // appearance. Interact on press, then wait for release so it cannot type.

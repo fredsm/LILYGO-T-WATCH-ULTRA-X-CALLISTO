@@ -2,7 +2,7 @@
 
 ## Watch-flow integration: Phases 1-6
 
-The desktop starts with the original skull splash, then the original clock face at 410 x 502 pixels.
+The desktop starts with the circuit-security splash, then the clock face at 410 x 502 pixels.
 **F1** opens the debug screen catalog; **F4** and firmware clock-return callbacks
 return to the watch face. The original analog/digital and time-format settings
 now control the face. Weather is a host-only synthetic fixture, populated by

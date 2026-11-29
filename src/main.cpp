@@ -12,8 +12,7 @@
 #include <esp_system.h>   // esp_reset_reason() — boot diagnostic
 #include <time.h>
 #include <math.h>
-#include "boot_skull_img.h"   // fisherman-skull boot splash (ported from Marauder C5)
-#include "defcon_img.h"       // DEF CON 34 logo (recolored to fluo) for the clock face
+#include "tech_art.h"         // shared circuit and security artwork
 #include "scan_radio.h"       // unified Scanner: time-sliced WiFi/BLE radio scheduler
 #include "evil_portal.h"      // Evil Twin: captive-portal pump (no-op unless up)
 #include "wifi_creds.h"       // remembered WiFi creds (+ /wifi.txt seed) → no keyboard
@@ -136,7 +135,7 @@ static lv_obj_t *analog_container;
 static lv_obj_t *hand_hour;
 static lv_obj_t *hand_min;
 static lv_obj_t *hand_sec;
-static lv_obj_t *defcon_logo      = nullptr;   // DEF CON 34 logo on the digital face
+static lv_obj_t *tech_logo      = nullptr;   // circuit emblem on the digital face
 static lv_obj_t *defcon_vegas     = nullptr;   // "LAS VEGAS" line
 static lv_obj_t *defcon_countdown = nullptr;   // DEF CON 34 countdown line
 static bool      analog_face = false;
@@ -745,7 +744,7 @@ void clock_screen_set_analog_face(bool analog)
         lv_obj_add_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
         // DEF CON logo/LAS VEGAS/countdown belong to the digital face — hide in analog.
-        if (defcon_logo)      lv_obj_add_flag(defcon_logo,      LV_OBJ_FLAG_HIDDEN);
+        if (tech_logo)      lv_obj_add_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
         if (defcon_vegas)     lv_obj_add_flag(defcon_vegas,     LV_OBJ_FLAG_HIDDEN);
         if (defcon_countdown) lv_obj_add_flag(defcon_countdown, LV_OBJ_FLAG_HIDDEN);
         // Immediately drive hands to the current time
@@ -756,7 +755,7 @@ void clock_screen_set_analog_face(bool analog)
     } else {
         lv_obj_clear_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
-        if (defcon_logo)      lv_obj_clear_flag(defcon_logo,      LV_OBJ_FLAG_HIDDEN);
+        if (tech_logo)      lv_obj_clear_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
         if (defcon_vegas)     lv_obj_clear_flag(defcon_vegas,     LV_OBJ_FLAG_HIDDEN);
         if (defcon_countdown) lv_obj_clear_flag(defcon_countdown, LV_OBJ_FLAG_HIDDEN);
     }
@@ -1392,7 +1391,7 @@ void setup()
         if (lv_indev_get_type(id) == LV_INDEV_TYPE_POINTER)
             lv_indev_set_scroll_limit(id, 35);
 
-    // Boot splash — the Marauder C5 "fisherman-skull" logo on black, with the
+    // Boot splash — technology/security emblem on black, with the
     // firmware name tucked at the bottom as a support anchor. Backlight on now so
     // it's visible; the splash stays up through the rest of setup (screen
     // construction) and is swapped for the clock below, held to a minimum time.
@@ -1400,10 +1399,7 @@ void setup()
     lv_obj_t *boot_splash = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(boot_splash, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(boot_splash, 0, LV_PART_MAIN);
-    lv_obj_t *boot_logo = lv_image_create(boot_splash);
-    lv_image_set_src(boot_logo, &boot_skull_img);
-    lv_image_set_pivot(boot_logo, 120, 120);            // centre of the 240x240 art
-    lv_image_set_scale(boot_logo, 384);                 // 1.5x -> ~360 px, fills the AMOLED
+    lv_obj_t *boot_logo = tech_boot_art_create(boot_splash);
     lv_obj_align(boot_logo, LV_ALIGN_CENTER, 0, -24);   // nudged up to leave room for the name
     lv_obj_t *boot_brand = lv_label_create(boot_splash);
     lv_label_set_text(boot_brand, FW_NAME);
@@ -1516,7 +1512,7 @@ void setup()
     lv_spangroup_set_align(time_label, LV_TEXT_ALIGN_CENTER);
     lv_spangroup_set_mode(time_label, LV_SPAN_MODE_FIXED);
     lv_obj_set_width(time_label, lv_pct(100));
-    lv_obj_align(time_label, LV_ALIGN_CENTER, 0, 50);   // lowered to make room for the DEF CON logo on top
+    lv_obj_align(time_label, LV_ALIGN_CENTER, 0, 50);   // lowered to make room for the circuit emblem on top
 
     s_span_hours = lv_spangroup_new_span(time_label);
     lv_span_set_text(s_span_hours, "00");
@@ -1535,12 +1531,10 @@ void setup()
     lv_obj_align(date_label, LV_ALIGN_CENTER, 0, 60);
     lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);   // DEF CON face shows LAS VEGAS + countdown instead
 
-    // ─── DEF CON 34 clock face: logo on top, LAS VEGAS + countdown below ───────
-    // Logo (recolored fluo) sits under the status icons, above the big time.
-    defcon_logo = lv_image_create(clock_screen);
-    lv_image_set_src(defcon_logo, &defcon_img);
-    lv_obj_align(defcon_logo, LV_ALIGN_TOP_MID, 0, 48);   // below the status-icon row
-    lv_obj_clear_flag(defcon_logo, LV_OBJ_FLAG_CLICKABLE);
+    // Original circuit emblem below the status icons, above the big time.
+    tech_logo = tech_clock_art_create(clock_screen);
+    lv_obj_align(tech_logo, LV_ALIGN_TOP_MID, 0, 48);   // below the status-icon row
+    lv_obj_clear_flag(tech_logo, LV_OBJ_FLAG_CLICKABLE);
 
     // Weather row (real, on-demand from Open-Meteo). Replaces the old "LAS
     // VEGAS" label so the space it took carries a genuinely useful reading

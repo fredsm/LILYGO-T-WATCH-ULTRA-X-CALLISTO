@@ -27,9 +27,16 @@ int main(){
  auto* home=sim::create_clock();sim::initialize_screens(home);pump();
  if(lv_screen_active()!=home || !frames || !label_contains(home,"75%") || !label_contains(home,"DEF CON 35"))return 1;
  if(lv_obj_get_width(home)!=410 || lv_obj_get_height(home)!=502)return 2;
+ lv_obj_t* art=nullptr;
+ for(unsigned i=0;i<lv_obj_get_child_count(home);++i){
+    auto* child=lv_obj_get_child(home,i);
+    if(lv_obj_get_width(child)==200&&lv_obj_get_height(child)==200&&lv_obj_get_child_count(child)>20){art=child;break;}
+ }
+ if(!art||lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 8;
  clock_screen_set_12h(false);pump();if(clock_screen_uses_12h())return 3;
- clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h())return 4;
+ clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 4;
  clock_screen_set_analog_face(false);clock_screen_set_12h(true);pump();
+ if(lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 9;
  settings_screen_show();pump();if(lv_screen_active()==home)return 5;
  clock_screen_show();pump();if(lv_screen_active()!=home)return 6;
  if(sim::create_clock()!=home)return 7;
