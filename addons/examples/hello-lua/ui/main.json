@@ -9,7 +9,37 @@
         {
           "id": "result",
           "type": "label",
-          "text": "Hello from Lua"
+          "text": "Loading Lua..."
+        },
+        {
+          "id": "tap",
+          "type": "button",
+          "text": "Count"
+        },
+        {
+          "id": "battery",
+          "type": "button",
+          "text": "Battery"
+        },
+        {
+          "id": "save",
+          "type": "button",
+          "text": "Save count"
+        },
+        {
+          "id": "load",
+          "type": "button",
+          "text": "Load count"
+        },
+        {
+          "id": "reset",
+          "type": "button",
+          "text": "Reset count"
+        },
+        {
+          "id": "exit",
+          "type": "button",
+          "text": "Exit"
         }
       ]
     }

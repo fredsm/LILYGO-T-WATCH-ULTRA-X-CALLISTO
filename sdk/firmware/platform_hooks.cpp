@@ -77,7 +77,7 @@ bool addon_sdk_handle_back(){
 bool addon_sdk_sleep_blocked(){
     // Conservative until Phase 3/4 implement suspend/resume for engines. An
     // active session may have queued or executing work not visible to UI yet.
-    return twatch::addons::manager_working()||(host&&(!host->quiescent()||host->activity_pending()));
+    return twatch::addons::manager_working()||host;
 }
 bool addon_sdk_shutdown_poll(){
     json_launch_cancel();
@@ -93,5 +93,5 @@ bool addon_sdk_shutdown_poll(){
     json_session_dispatch(addon_sdk_monotonic_ms());
     if(!host)return true;
     host->ui_poll(*renderer);
-    return host->quiescent();
+    return false; // runtime owner and worker must detach before sleep
 }

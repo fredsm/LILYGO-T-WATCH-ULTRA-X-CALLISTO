@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "net.example.hello-lua",
   "name": "Hello Lua",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "sdk": {
     "major": 1,
     "minor": 0
@@ -14,7 +14,11 @@
       "runtime": "lua",
       "entry": "scripts/main.lua",
       "ui": "ui/main.json",
-      "permissions": [],
+      "permissions": [
+        "power.read",
+        "time.read",
+        "storage.private"
+      ],
       "resources": {
         "heap_kib": 64
       }

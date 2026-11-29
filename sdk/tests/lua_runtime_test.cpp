@@ -1,0 +1,108 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "engine.h"
+#include "vm.h"
+#include <cassert>
+#include <cstring>
+#include <cstdio>
+#include <map>
+using namespace twatch::sdk;
+namespace u=twatch::addons::ui;
+namespace a=twatch::addons;
+const char* doc=R"({"ui_version":1,"start":"main","screens":[{"id":"main","title":"Lua","widgets":[{"id":"result","type":"label","text":"Ready"},{"id":"tap","type":"button","text":"Tap"},{"id":"field","type":"password","input_limit":16}]}]})";
+struct RendererMock:Renderer {
+    std::map<uint32_t,tw_widget_spec> nodes;
+    tw_handle scene{},tap{},field{},label{};
+    uint32_t epoch=0;
+    tw_status apply(const tw_ui_command& c)override{
+        if(c.op==TW_UI_CREATE){
+            nodes[c.subject.slot]=c.spec;
+            if(c.spec.kind==TW_WIDGET_LABEL)label=c.subject;
+            if(c.spec.kind==TW_WIDGET_BUTTON)tap=c.subject;
+            if(c.spec.kind==TW_WIDGET_PASSWORD)field=c.subject;
+        }else if(c.op==TW_UI_SHOW){scene=c.subject;epoch=c.scene_epoch;}
+        else if(c.op==TW_UI_SET_TEXT)nodes[c.subject.slot].text=c.spec.text;
+        return TW_OK;
+    }
+    tw_status clear(tw_owner)override{nodes.clear();return TW_OK;}
+    const char* text(){return nodes.at(label.slot).text.bytes;}
+};
+struct Io:IoBackend {
+    unsigned count=0;
+    tw_request_result execute(const RequestJob& j,const std::atomic<bool>& cancel)override{
+        ++count;assert(!cancel.load()&&j.spec.kind==TW_STORAGE_READ&&!strcmp(j.spec.target,"test.txt"));
+        tw_request_result r{};r.status=TW_OK;r.body.length=5;memcpy(r.body.bytes,"saved",5);return r;
+    }
+};
+struct Test {
+    Transport transport;
+    RendererMock renderer;
+    Io io;
+    u::Engine engine{transport};
+    uint64_t now=0;
+    void pump(unsigned n=100){for(unsigned i=0;i<n;++i){now+=20;engine.tick(now);transport.ui_poll(renderer);transport.worker_poll(io);}}
+    void start(std::string script,tw_permissions permission=0,uint16_t heap=64){
+        u::Launch l;assert(u::parse(doc,l.document)==a::Result::Ok);
+        l.package="net.example.lua";l.tool="main";l.requested=permission;l.granted=permission;l.script=std::move(script);l.heap_kib=heap;
+        transport.ui_visibility(true);assert(engine.start(std::move(l))==TW_OK);pump();
+    }
+    void event(tw_handle h,tw_event_kind kind,const char* text=""){
+        InputPacket p{};p.owner=engine.owner();p.widget=h;p.scene_epoch=renderer.epoch;p.kind=kind;
+        p.text.length=uint16_t(strlen(text));strcpy(p.text.bytes,text);assert(transport.post_input(p));pump(20);
+    }
+    void exit(){transport.request_exit();pump();assert(!engine.active()&&transport.quiescent()&&renderer.nodes.empty());}
+};
+int main(){
+    Test t;
+    t.start(R"(
+assert(io==nil and os==nil and package==nil and debug==nil and coroutine==nil)
+assert(load==nil and loadfile==nil and dofile==nil and pcall==nil and xpcall==nil)
+local clicks=0
+function on_start()
+    local rc,v=watch.battery()
+    assert(rc==watch.DENIED and v==nil)
+    assert(watch.https("GET","https://example.test/test")==watch.DENIED)
+    assert(watch.set_text("result","Lua ready")==0)
+end
+function on_event(kind,id,value,text,token,status)
+    if kind=="click" and id=="tap" then
+        clicks=clicks+1
+        assert(watch.set_text("result",tostring(clicks))==0)
+    elseif kind=="submit" then
+        assert(text==nil)
+    end
+end
+)");
+    assert(t.engine.active()&&!strcmp(t.renderer.text(),"Lua ready"));
+    t.event(t.renderer.tap,TW_EVENT_CLICK);assert(!strcmp(t.renderer.text(),"1"));
+    t.event(t.renderer.tap,TW_EVENT_CLICK);assert(!strcmp(t.renderer.text(),"2"));
+    t.event(t.renderer.field,TW_EVENT_SUBMIT,"private");assert(t.engine.active());
+    t.transport.ui_visibility(false);t.pump();assert(!t.transport.post_input({}));t.transport.ui_visibility(true);t.pump();
+    t.exit();
+    // Fresh VM, timers and asynchronous storage via the same SDK request broker.
+    Test s;
+    s.start(R"(
+function on_start()
+    assert(watch.storage_read("test.txt")==0)
+    local rc,tid=watch.timer(50)
+    assert(rc==0 and tid)
+end
+function on_event(kind,id,value,text,token,status)
+    if kind=="storage" then assert(status==0 and text=="saved"); saved=true end
+    if kind=="timer" then timer=true end
+    if saved and timer then assert(watch.set_text("result","storage + timer")==0) end
+end
+)",TW_PERM_STORAGE_PRIVATE);
+    assert(s.engine.active()&&s.io.count==1&&!strcmp(s.renderer.text(),"storage + timer"));s.exit();
+    // Each fault must stop, close and retire its VM, renderer and SDK owner.
+    for(const char* bad:{"while true do end","function on_start() error('bad') end","local x={}; while true do x[#x+1]=x end","local x = ", "function on_start() local f; f=function() return 1+f() end; f() end"}){
+        Test f;f.start(bad,0,32);assert(!f.engine.active()&&f.transport.quiescent()&&f.engine.error()&&f.renderer.nodes.empty());
+    }
+    Test f;f.start("function on_event() while true do end end");
+    f.event(f.renderer.tap,TW_EVENT_CLICK);f.pump();assert(!f.engine.active()&&f.transport.quiescent()&&f.engine.error());
+    // Lua text loader rejects precompiled bytecode, even as a signed source.
+    Test b;b.start("\x1bLua");assert(!b.engine.active()&&b.engine.error());
+    for(unsigned i=0;i<20;++i){Test r;r.start("function on_start() assert(watch.set_text('result','ready')==0) end");assert(r.engine.active());r.exit();}
+    puts("Lua sandbox, SDK event/permission/async storage/timer and fault lifecycle passed");
+}

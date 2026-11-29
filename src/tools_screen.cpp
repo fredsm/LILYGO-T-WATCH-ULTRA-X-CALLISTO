@@ -1622,7 +1622,7 @@ void tools_screen_apply_layout(){
     for(auto& p:manager_view().installed.packages)if(p.valid&&compatible(p.manifest,Compatibility{}))
         for(auto& choice:p.choices)if(choice.enabled)
             for(auto& t:p.manifest.tools)if(t.id==choice.id)
-                addon_tiles.push_back({"addon:"+p.id+"/"+t.id,t.name,nullptr,t.runtime==Json});
+                addon_tiles.push_back({"addon:"+p.id+"/"+t.id,t.name,nullptr,(t.runtime==Json||t.runtime==Lua)});
     std::sort(addon_tiles.begin(),addon_tiles.end(),[](const AddonTile& a,const AddonTile& b){return a.ref<b.ref;});
     for(auto& t:addon_tiles){
         bool hidden=false;
@@ -1630,7 +1630,7 @@ void tools_screen_apply_layout(){
             if(t.ref==c.addon_pool+c.addon_offsets[a]&&c.addon_hidden[a])hidden=true;
         if(hidden)continue;
         t.tile=make_tile(s_tools_grid,t.name.c_str());
-        auto* flag=lv_label_create(t.tile);lv_label_set_text(flag,t.runnable?"JSON tool":"Runtime pending");lv_obj_center(flag);
+        auto* flag=lv_label_create(t.tile);lv_label_set_text(flag,t.runnable?"Add-on tool":"Runtime pending");lv_obj_center(flag);
         tile_icons_passthrough(t.tile);
         lv_obj_add_event_cb(t.tile,[](lv_event_t* e){
             auto* t=static_cast<AddonTile*>(lv_event_get_user_data(e));

@@ -86,6 +86,8 @@ public:
     bool callbacks_allowed() const {return !shutdown_requested() && !host_exit_requested();}
     // Dedicated worker context; may block in backend, never called from UI.
     void worker_poll(IoBackend&);
+    // Dispatcher/UI owner only: wake the dedicated worker for a copied request.
+    bool io_work_pending() const{return io_sent_;}
     uint32_t dropped_input() const {return dropped_.load(std::memory_order_relaxed);}
 private:
     struct UiPacket { uint32_t sequence=0; bool cleanup=false; tw_owner owner{}; tw_ui_command command{}; };

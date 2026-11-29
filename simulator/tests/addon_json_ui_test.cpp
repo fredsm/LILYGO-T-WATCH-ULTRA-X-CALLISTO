@@ -65,4 +65,35 @@ int main(){
     auto bad=archive(key,manifest("1.1.0"),"","{}");manager_fixture(install.value,bad);job(install);
     assert(addon_manager_launch(ref));pump();
     assert(manager_view().result==Result::Invalid&&!addon_sdk_sleep_blocked());
+    // Same authenticated manager route, but Lua owns the button's dynamic behavior.
+    auto m=manifest("1.2.0");
+    auto pos=m.find("\"runtime\":\"json\"");
+    assert(pos!=std::string::npos);
+    m.replace(pos,strlen("\"runtime\":\"json\""),"\"runtime\":\"lua\",\"entry\":\"scripts/main.lua\"");
+    auto lua=archive(key,m,"scripts/main.lua",scene,R"(
+        local clicks=0
+        function on_start() assert(watch.set_text("result","Lua ready")==0) end
+        function on_event(kind,id)
+            if kind=="click" and id=="tap" then
+                clicks=clicks+1
+                assert(watch.set_text("result","Lua taps: "..clicks)==0)
+            end
+        end
+    )");
+    manager_fixture(install.value,lua);job(install);
+    assert(!addon_manager_launch(ref)); // runtime changes revoke enablement
+    job(enable);assert(addon_manager_launch(ref));pump(120);
+    active=lv_screen_active();assert(find(active,&lv_label_class,"Lua ready"));
+    tap=find(active,&lv_label_class,"Tap");assert(tap);
+    lv_obj_send_event(lv_obj_get_parent(tap),LV_EVENT_CLICKED,nullptr);pump();
+    assert(find(active,&lv_label_class,"Lua taps: 1"));
+    screenoff();pump();screenon();pump();assert(lv_screen_active()==active);
+    assert(addon_sdk_handle_back());pump();assert(lv_screen_active()==home&&!addon_sdk_sleep_blocked());
+    assert(addon_manager_launch(ref));pump(120);
+    assert(find(lv_screen_active(),&lv_label_class,"Lua ready")); // fresh VM
+    assert(addon_sdk_handle_back());pump();
+    auto runaway=archive(key,manifest("1.3.0").replace(pos,strlen("\"runtime\":\"json\""),"\"runtime\":\"lua\",\"entry\":\"scripts/main.lua\""),
+        "scripts/main.lua",scene,"while true do end");
+    manager_fixture(install.value,runaway);job(install);assert(addon_manager_launch(ref));pump(120);
+    assert(!addon_sdk_sleep_blocked());
 }

@@ -14,3 +14,5 @@ gate. See [Phase 2 SDK contract](../docs/addon-sdk-phase2.md). See
 [release design](../docs/addon-repository.md).
 
 See [service contracts and integration map](../docs/addon-sdk-services.md).
+
+Phase 5 adds the restricted Lua VM and SDK bindings. See the [Lua runtime](../docs/addon-lua-phase5.md).

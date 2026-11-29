@@ -1,4 +1,6 @@
 #include "manager_service.h"
+#include "vm.h"
+#include <cstring>
 #include "flash_store.h"
 #include "addon_fetch.h"
 #include "publisher_crypto.h"
@@ -108,7 +110,7 @@ Result open_json(Manager& mgr,const std::string& ref,std::unique_ptr<ui::Launch>
     auto slash=ref.find('/');if(slash==ref.npos)return Result::Invalid;
     auto tool_id=ref.substr(slash+1);
     for(auto& t:pkg.manifest.tools)if(t.id==tool_id){
-        if(t.runtime!=Json)return Result::Incompatible;
+        if(t.runtime!=Json&&t.runtime!=Lua)return Result::Incompatible;
         auto* f=pkg.find(t.ui);if(!f)return Result::Invalid;
 #ifndef TWATCH_SIMULATOR
         if(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)<98304)return Result::Limit;
@@ -117,6 +119,16 @@ Result open_json(Manager& mgr,const std::string& ref,std::unique_ptr<ui::Launch>
         if(!launch)return Result::Limit;
         rc=ui::parse({reinterpret_cast<const char*>(f->data),f->size},launch->document);
         if(rc!=Result::Ok)return rc;
+        if(t.runtime==Lua){
+            auto* source=pkg.find(t.entry);
+            if(!source||!source->size||source->size>lua::max_source||source->data[0]==0x1b||
+               std::memchr(source->data,0,source->size))return Result::Invalid;
+#ifndef TWATCH_SIMULATOR
+            if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<size_t(t.heap_kib)*1024+65536)return Result::Limit;
+#endif
+            launch->script.assign(reinterpret_cast<const char*>(source->data),source->size);
+            launch->heap_kib=t.heap_kib;
+        }
         if(cancel.load())return Result::Cancelled;
         launch->package=pkg.manifest.id;launch->tool=t.id;launch->requested=t.requested;launch->granted=grants;
         result=std::move(launch);return Result::Ok;

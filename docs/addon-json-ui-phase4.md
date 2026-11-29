@@ -2,7 +2,8 @@
 
 Phase 4 adds the first runnable add-on type to the opt-in
 `twatch_ultra_addon_sdk` firmware and `-DTWATCH_ADDON_SDK=ON` simulator.
-The standard build remains unchanged. Lua and ELF execution remain disabled.
+The standard build remains unchanged. Phase 5 now extends this renderer with
+[Lua execution](addon-lua-phase5.md); native ELF remains disabled.
 
 ## Implementation stages
 
@@ -18,8 +19,8 @@ A verified enabled tool with runtime `json` claims a Tools tile, Manager Open
 button or configured Home shortcut. If the installed inventory has not yet
 been loaded, a first Home shortcut access restores it asynchronously and
 uses the built-in fallback; subsequent accesses can open the add-on.
-A missing/disabled tool, incompatible package, or Lua/ELF runtime never
-claims a JSON route. No runtime starts simply because a package is installed.
+A missing/disabled tool or incompatible package never claims a route.
+Lua uses this same route in Phase 5; ELF remains disabled. No runtime starts simply because a package is installed.
 
 ## Document format v1
 
@@ -96,7 +97,7 @@ permission grant is required.
   package/tool identity. The selected file is parsed on the storage
   worker; only a bounded copied document crosses to the UI owner.
 - Session/transport allocation is on demand; watch heap guards are
-  conservative and need physical validation. No Lua VM or native loader.
+  conservative and need physical validation. JSON-only launches do not allocate a Lua VM or native loader.
 - The host dispatcher runs on the UI owner for this bounded pure state
   machine: max two creation commands and one event per turn, no blocking
   work. LVGL uses SDK command/ACK mailboxes and owner/scene/visibility

@@ -76,3 +76,9 @@ Phase 4 implements the opt-in declarative JSON UI engine with bounded native
 actions, permission-checked cached reads, shared keyboard and SDK-owned
 foreground lifecycle. See [Phase 4](addon-json-ui-phase4.md). Full CI and
 physical-watch validation remain exit gates.
+
+Phase 5 implements the opt-in Lua 5.4.9 foreground engine, bounded callbacks,
+JSON UI/SDK bindings and asynchronous private storage. HTTPS policy remains
+default-deny; physical-watch resource and lifecycle measurements remain an
+exit gate. See [Phase 5 runtime](addon-lua-phase5.md). Native ELF is still
+Phase 6 and depends on target feasibility.

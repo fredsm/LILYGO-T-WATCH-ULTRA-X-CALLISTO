@@ -129,7 +129,7 @@ explicit rollback is separate. New tools remain disabled pending approval
 and existing grants follow the same update rules.
 
 To build a manually written Lua + JSON add-on, copy the
-[hello-lua deployment fixture](../addons/examples/hello-lua) and edit the
+[hello-lua example](../addons/examples/hello-lua) and edit the
 manifest, scripts and UI. The packaging command is:
 
 ```sh
@@ -139,8 +139,7 @@ python tools/addons/package_release.py pack addons/examples/hello-lua --key /pat
 The signer must match the one enrolled publisher on the watch. For personal
 development, enroll your own public key on an unenrolled watch; arbitrary
 unsigned packages and packages signed by other keys are not accepted.
-The Lua sample has been updated to the Phase 4 UI schema (v1.1.0); its Lua
-entry is not executable until Phase 5. See the [JSON-only example](addon-json-ui-phase4.md).
+The Lua sample now executes in the opt-in Phase 5 build; see [Lua runtime](addon-lua-phase5.md). See also the [JSON-only example](addon-json-ui-phase4.md).
 
 ## Storage and power integration
 

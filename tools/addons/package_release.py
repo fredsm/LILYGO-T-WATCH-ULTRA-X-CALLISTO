@@ -108,6 +108,10 @@ def pack(args):
     for t in m["tools"]:
         if "ui" in t:
             validate_ui(files[t["ui"]])
+        if t["runtime"] == "lua":
+            source = files[t["entry"]]
+            if not 1 <= len(source) <= 8192 or source.startswith(b"\x1b") or b"\x00" in source:
+                raise ValueError("Lua entry must be nonempty text source of at most 8 KiB")
     payload = struct.pack("<H", len(files))
     for p, b in files.items():
         payload += struct.pack("<HI", len(p), len(b)) + p.encode("ascii") + b

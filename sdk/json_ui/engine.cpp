@@ -1,6 +1,10 @@
 #include "engine.h"
+#include "vm.h"
+#include <new>
 #include <cstdio>
 namespace twatch::addons::ui {
+Engine::Engine(sdk::Transport& t):transport_(t){}
+Engine::~Engine()=default;
 tw_status Engine::start(Launch&& launch){
     if(active()||launch.document.nodes.empty()||launch.document.nodes.size()>max_nodes||launch.document.start>=launch.document.nodes.size())return TW_INVALID;
     // JSON actions have no privileged services. Use persisted consent as
@@ -12,7 +16,9 @@ tw_status Engine::start(Launch&& launch){
         transport_.runtime.begin_stop(owner_);
         transport_.runtime.finish_stop(owner_,true);owner_={};return rc;
     }
-    document_=std::move(launch.document);handles_={};built_=0;shown_=false;status_=TW_OK;return TW_OK;
+    document_=std::move(launch.document);handles_={};built_=0;shown_=false;status_=TW_OK;
+    script_=std::move(launch.script);lua_quota_=size_t(launch.heap_kib)*1024;lua_started_=false;error_=nullptr;
+    return TW_OK;
 }
 void Engine::fail(tw_status rc){status_=rc;transport_.request_exit();}
 tw_status Engine::act(const Action& a,const tw_event& e){
@@ -79,17 +85,28 @@ void Engine::step(){
         }
         return;
     }
+    // Start Lua only after the renderer has acknowledged the initial scene.
+    if(!script_.empty()&&!lua_started_){
+        if(runtime.ui.pending()||transport_.activity_pending())return;
+        vm_.reset(new(std::nothrow) lua::Vm);
+        if(!vm_||!vm_->start(script_,lua_quota_,transport_,owner_,document_,handles_,now_)){
+            error_="Lua startup failed (script, resource or execution budget)";fail(TW_INVALID);return;
+        }
+        lua_started_=true;std::string{}.swap(script_);return;
+    }
     // One event per turn. If queue is saturated keep the SDK event queued.
     if(runtime.ui.pending()>=sdk::Ui::queue_capacity-1)return;
     tw_event e{};if(runtime.take_event(owner_,e)!=TW_OK)return;
     unsigned index=e.kind==TW_EVENT_CLICK?0:e.kind==TW_EVENT_CHANGE?1:e.kind==TW_EVENT_SUBMIT?2:3;
-    if(index>=3)return;
-    for(unsigned i=0;i<document_.nodes.size();++i)if(sdk::same(handles_[i],e.subject)){
+    if(index<3)for(unsigned i=0;i<document_.nodes.size();++i)if(sdk::same(handles_[i],e.subject)){
         auto rc=act(document_.nodes[i].actions[index],e);
         // Back-stack duplicate navigation is safely ignored; no arbitrary
         // loops or repeated callbacks. Other failures stop the scene.
-        if(rc!=TW_OK&&rc!=TW_BUSY&&rc!=TW_UNAVAILABLE&&rc!=TW_CANCELLED)fail(rc);
-        return;
+        if(rc!=TW_OK&&rc!=TW_BUSY&&rc!=TW_UNAVAILABLE&&rc!=TW_CANCELLED){fail(rc);return;}
+        break;
+    }
+    if(vm_&&transport_.callbacks_allowed()&&runtime.ui.foreground_available()&&!vm_->event(e,now_)){
+        error_="Lua callback failed (script, resource or execution budget)";fail(TW_INVALID);
     }
 }
 void Engine::tick(uint64_t now){
@@ -97,6 +114,7 @@ void Engine::tick(uint64_t now){
     now_=now;transport_.dispatch(now);
     auto auth=transport_.runtime.owners.authorize(owner_,0);
     if(auth==TW_CANCELLED){
+        vm_.reset();std::string{}.swap(script_);
         if(transport_.retire(owner_,true)==TW_OK){owner_={};document_={};handles_={};}
         return;
     }

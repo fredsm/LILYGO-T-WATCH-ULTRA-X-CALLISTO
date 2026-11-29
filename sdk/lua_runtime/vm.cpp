@@ -1,0 +1,215 @@
+#include "vm.h"
+extern "C" {
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+}
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <cstdio>
+#include <limits>
+#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+#include <esp_heap_caps.h>
+#endif
+namespace twatch::addons::lua {
+namespace {
+uint64_t micros_now(){
+    using namespace std::chrono;
+    return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
+}
+enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics };
+const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics"};
+const char* kind(tw_event_kind k){
+    switch(k){case TW_EVENT_CLICK:return "click";case TW_EVENT_CHANGE:return "change";case TW_EVENT_SUBMIT:return "submit";
+      case TW_EVENT_TIMER:return "timer";case TW_EVENT_BATTERY:return "battery";case TW_EVENT_TIME:return "time";case TW_EVENT_GPS:return "gps";
+      case TW_EVENT_STORAGE:return "storage";case TW_EVENT_NETWORK:return "https";default:return "unknown";}
+}
+static_assert(sizeof(lua_Integer)>=8,"SDK tokens require 64-bit Lua integers");
+lua_Integer token(tw_handle h){return static_cast<lua_Integer>((uint64_t(h.generation)<<32)|h.slot);}
+tw_handle handle(lua_State* L,int i){auto t=uint64_t(luaL_checkinteger(L,i));return {uint32_t(t),uint32_t(t>>32)};}
+int status(lua_State* L,tw_status rc){lua_pushinteger(L,rc);return 1;}
+int number(lua_State* L,tw_status rc,lua_Integer n){lua_pushinteger(L,rc);if(rc==TW_OK)lua_pushinteger(L,n);else lua_pushnil(L);return 2;}
+bool int_range(lua_State* L,int i,int64_t lo,int64_t hi,lua_Integer& v){v=luaL_checkinteger(L,i);return v>=lo&&v<=hi;}
+}
+Vm::~Vm(){close();}
+void* Vm::allocate(void* ud,void* ptr,size_t old,size_t n){
+    auto& s=*static_cast<Vm*>(ud);
+    if(!ptr)old=0;
+    if(!n){std::free(ptr);if(old<=s.used_)s.used_-=old;return nullptr;}
+    if(old>s.used_||n>s.quota_-(s.used_-old))return nullptr;
+#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+    void* next=heap_caps_realloc(ptr,n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+#else
+    void* next=std::realloc(ptr,n);
+#endif
+    if(next)s.used_=s.used_-old+n;
+    return next;
+}
+Vm& Vm::self(lua_State* L){return **static_cast<Vm**>(lua_getextraspace(L));}
+void Vm::hook(lua_State* L,lua_Debug*){
+    auto& s=self(L);
+    if(s.instructions_<=100||micros_now()>=s.deadline_||!s.transport_->callbacks_allowed())
+        luaL_error(L,"Lua callback budget exceeded");
+    s.instructions_-=100;
+}
+tw_handle Vm::widget(lua_State* L,int i){
+    size_t n=0;auto* id=luaL_checklstring(L,i,&n);
+    if(n>ui::max_id)return {};
+    for(size_t j=0;j<doc_->nodes.size();++j)
+        if(doc_->nodes[j].id.size()==n&&!std::memcmp(doc_->nodes[j].id.data(),id,n))return (*handles_)[j];
+    return {};
+}
+int Vm::sdk_call(lua_State* L){
+    auto& s=self(L);
+    if(++s.calls_>32||micros_now()>=s.deadline_||!s.transport_->callbacks_allowed())
+        return luaL_error(L,"SDK callback budget exceeded");
+    auto& r=s.transport_->runtime;auto o=s.owner_;
+    auto op=static_cast<Op>(lua_tointeger(L,lua_upvalueindex(1)));
+    lua_Integer v=0,w=0;
+    switch(op){
+    case Text:{
+        auto h=s.widget(L,1);size_t n=0;auto* p=luaL_checklstring(L,2,&n);tw_text t{};
+        if(n>TW_TEXT_MAX)return status(L,TW_LIMIT);
+        t.length=uint16_t(n);std::memcpy(t.bytes,p,n);
+        return status(L,r.ui.set_text(o,h,t));
+    }
+    case Value:{auto h=s.widget(L,1);if(!int_range(L,2,INT32_MIN,INT32_MAX,v))return status(L,TW_INVALID);return status(L,r.ui.set_value(o,h,int32_t(v)));}
+    case Show:return status(L,r.ui.show(o,s.widget(L,1)));
+    case Back:return status(L,r.ui.back(o));
+    case Exit:s.transport_->request_exit();return status(L,TW_OK);
+    case Battery:case Cpu:{
+        tw_power_snapshot p{};auto rc=r.snapshots.power(o,s.now_,5000,p);
+        auto val=op==Battery?int64_t(p.battery_percent):int64_t(p.cpu_mhz);
+        if(rc==TW_OK&&(val<0||(op==Cpu&&!val)))rc=TW_UNAVAILABLE;
+        return number(L,rc,val);
+    }
+    case Utc:{tw_time_snapshot p{};auto rc=r.snapshots.time(o,s.now_,5000,p);if(rc==TW_OK&&p.utc_seconds<0)rc=TW_UNAVAILABLE;return number(L,rc,p.utc_seconds);}
+    case Gps:{
+        tw_gps_snapshot p{};auto rc=r.snapshots.gps(o,s.now_,5000,p);if(rc==TW_OK&&!p.valid_fix)rc=TW_UNAVAILABLE;
+        lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;lua_pushinteger(L,p.latitude_e7);lua_pushinteger(L,p.longitude_e7);return 3;
+    }
+    case Acceleration:{
+        tw_sensor_snapshot p{};auto rc=r.snapshots.sensors(o,s.now_,5000,p);if(rc==TW_OK&&!(p.valid_mask&1))rc=TW_UNAVAILABLE;
+        lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;for(auto a:p.acceleration_mg)lua_pushinteger(L,a);return 4;
+    }
+    case Timer:{
+        if(!int_range(L,1,0,UINT32_MAX,v)||(!lua_isnoneornil(L,2)&&!int_range(L,2,0,UINT32_MAX,w)))return number(L,TW_INVALID,0);
+        tw_handle h{};auto rc=r.timers.start(o,{uint32_t(v),uint32_t(w),0},s.now_,h);return number(L,rc,token(h));
+    }
+    case CancelTimer:return status(L,r.timers.cancel(o,handle(L,1)));
+    case Subscribe:{
+        size_t n=0;auto* p=luaL_checklstring(L,1,&n);tw_event_kind k=0;
+        if(n==7&&!std::memcmp(p,"battery",7))k=TW_EVENT_BATTERY;
+        if(n==4&&!std::memcmp(p,"time",4))k=TW_EVENT_TIME;
+        if(n==3&&!std::memcmp(p,"gps",3))k=TW_EVENT_GPS;
+        return status(L,r.events.subscribe(o,k,lua_toboolean(L,2)));
+    }
+    case Read:case Write:case Remove:{
+        tw_request_spec req{};size_t n=0;auto* p=luaL_checklstring(L,1,&n);
+        if(n>TW_PATH_MAX)return number(L,TW_INVALID,0);
+        req.kind=op==Read?TW_STORAGE_READ:op==Write?TW_STORAGE_REPLACE:TW_STORAGE_REMOVE;
+        req.target_length=uint16_t(n);std::memcpy(req.target,p,n);
+        if(op==Read)req.read_limit=TW_PAYLOAD_MAX;
+        if(op==Write){p=luaL_checklstring(L,2,&n);if(n>TW_PAYLOAD_MAX)return number(L,TW_LIMIT,0);req.body.length=uint16_t(n);std::memcpy(req.body.bytes,p,n);}
+        tw_handle h{};auto rc=r.requests.submit(o,req,h);return number(L,rc,token(h));
+    }
+    case CancelRequest:return status(L,r.requests.cancel(o,handle(L,1)));
+    case Https:{
+        tw_request_spec req{};size_t n=0;auto* method=luaL_checklstring(L,1,&n);
+        constexpr const char* methods[]={"GET","POST","PUT","PATCH","DELETE"};
+        for(unsigned i=0;i<5;++i)if(n==std::strlen(methods[i])&&!std::memcmp(method,methods[i],n))req.method=i+1;
+        if(!req.method)return number(L,TW_INVALID,0);
+        auto* p=luaL_checklstring(L,2,&n);
+        if(n>TW_URL_MAX)return number(L,TW_LIMIT,0);
+        req.kind=TW_NETWORK_HTTPS;req.target_length=uint16_t(n);std::memcpy(req.target,p,n);req.read_limit=TW_PAYLOAD_MAX;
+        if(!lua_isnoneornil(L,3)){p=luaL_checklstring(L,3,&n);if(n>TW_PAYLOAD_MAX)return number(L,TW_LIMIT,0);req.body.length=uint16_t(n);std::memcpy(req.body.bytes,p,n);}
+        tw_handle h{};auto rc=r.requests.submit(o,req,h);return number(L,rc,token(h));
+    }
+    case Diagnostics:{
+        tw_diagnostics_snapshot d{};auto rc=r.snapshots.diagnostics(o,s.now_,5000,d);
+        lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;
+        lua_pushinteger(L,d.internal_free);lua_pushinteger(L,d.psram_free);lua_pushinteger(L,d.ui_max_gap_ms);return 4;
+    }
+    }
+    return status(L,TW_INVALID);
+}
+int Vm::init(lua_State* L){
+    auto& s=self(L);
+    luaL_requiref(L,"_G",luaopen_base,1);lua_pop(L,1);
+    // No protected script calls (would catch the instruction-budget error),
+    // dynamic code, metatables, loaders, IO, coroutines or GC control.
+    const char* deny[]={"dofile","loadfile","load","pcall","xpcall","collectgarbage","print","warn","getmetatable","setmetatable","rawset","rawget"};
+    for(auto* name:deny){lua_pushnil(L);lua_setglobal(L,name);}
+    luaL_requiref(L,"math",luaopen_math,1);lua_pop(L,1);
+    lua_createtable(L,0,sizeof(names)/sizeof(names[0]));
+    for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);++i){
+        lua_pushinteger(L,i);lua_pushcclosure(L,sdk_call,1);lua_setfield(L,-2,names[i]);
+    }
+    lua_pushinteger(L,TW_OK);lua_setfield(L,-2,"OK");
+    lua_pushinteger(L,TW_DENIED);lua_setfield(L,-2,"DENIED");
+    lua_pushinteger(L,TW_UNAVAILABLE);lua_setfield(L,-2,"UNAVAILABLE");
+    lua_pushinteger(L,TW_BUSY);lua_setfield(L,-2,"BUSY");
+    lua_setglobal(L,"watch");
+    if(luaL_loadbufferx(L,s.source_.data(),s.source_.size(),"@addon","t")!=LUA_OK)return lua_error(L);
+    if(micros_now()>=s.deadline_)return luaL_error(L,"Lua startup budget exceeded");
+    lua_call(L,0,0);
+    lua_getglobal(L,"on_start");
+    if(lua_isnil(L,-1)){lua_pop(L,1);return 0;}
+    if(!lua_isfunction(L,-1))return luaL_error(L,"on_start must be a function");
+    lua_call(L,0,0);return 0;
+}
+int Vm::invoke(lua_State* L){
+    auto& s=self(L);const auto& e=*s.event_;
+    // Consume completion even if the tool has no callback, so request slots cannot leak.
+    tw_request_result result{};auto rc=e.status;
+    if(e.kind==TW_EVENT_STORAGE||e.kind==TW_EVENT_NETWORK) {
+        auto take=s.transport_->runtime.requests.take_result(s.owner_,e.subject,result);
+        rc=take==TW_OK?result.status:take;
+    }
+    lua_getglobal(L,"on_event");
+    if(lua_isnil(L,-1)){lua_pop(L,1);return 0;}
+    if(!lua_isfunction(L,-1))return luaL_error(L,"on_event must be a function");
+    lua_pushstring(L,kind(e.kind));
+    const ui::Node* node=nullptr;
+    if(e.kind==TW_EVENT_CLICK||e.kind==TW_EVENT_CHANGE||e.kind==TW_EVENT_SUBMIT){
+        for(size_t i=0;i<s.doc_->nodes.size();++i)if(sdk::same((*s.handles_)[i],e.subject)){node=&s.doc_->nodes[i];break;}
+    }
+    if(node)lua_pushlstring(L,node->id.data(),node->id.size());else lua_pushnil(L);
+    lua_pushinteger(L,e.value);
+    if((e.kind==TW_EVENT_STORAGE||e.kind==TW_EVENT_NETWORK)&&rc==TW_OK)lua_pushlstring(L,reinterpret_cast<const char*>(result.body.bytes),result.body.length);
+    else if(node&&node->spec.kind!=TW_WIDGET_PASSWORD)lua_pushlstring(L,e.text.bytes,e.text.length);
+    else lua_pushnil(L);
+    lua_pushinteger(L,token(e.subject));lua_pushinteger(L,rc);
+    lua_call(L,6,0);return 0;
+}
+bool Vm::run(int(*fn)(lua_State*)){
+    // A protected entry covers every allocating Lua API and every script callback.
+    // Text-only compiler is separately bounded by max_source.
+    instructions_=12000;calls_=0;deadline_=micros_now()+(fn==init?30000:4000);
+    lua_sethook(L_,hook,LUA_MASKCOUNT,100);
+    lua_pushcfunction(L_,fn);
+    int rc=lua_pcall(L_,0,0,0);
+    lua_sethook(L_,nullptr,0,0);
+    if(rc==LUA_OK&&micros_now()<=deadline_)return true;
+    // Avoid converting arbitrary error objects (may allocate after OOM).
+    // Never display script-provided text, which might contain private data.
+    const char* msg=rc==LUA_ERRMEM?"Lua memory limit":rc==LUA_ERRSYNTAX?"Lua syntax error":rc==LUA_OK?"Lua elapsed-time limit":"Lua script error or budget exceeded";
+    std::snprintf(error_.data(),error_.size(),"%s",msg);
+    lua_settop(L_,0);return false;
+}
+bool Vm::start(std::string_view source,size_t quota,sdk::Transport& t,tw_owner o,
+               const ui::Document& doc,const std::array<tw_handle,ui::max_nodes>& handles,uint64_t now){
+    if(L_||source.empty()||source.size()>max_source||quota<32*1024||quota>512*1024)return false;
+    transport_=&t;owner_=o;doc_=&doc;handles_=&handles;quota_=quota;now_=now;source_=source;
+    L_=lua_newstate(allocate,this);
+    if(!L_){std::snprintf(error_.data(),error_.size(),"Lua memory limit");return false;}
+    *static_cast<Vm**>(lua_getextraspace(L_))=this;
+    bool ok=run(init);source_={};return ok;
+}
+bool Vm::event(const tw_event& e,uint64_t now){
+    if(!L_)return false;
+    now_=now;event_=&e;bool ok=run(invoke);event_=nullptr;return ok;
+}
+void Vm::close(){if(L_){lua_close(L_);L_=nullptr;}source_={};event_=nullptr;}
+}

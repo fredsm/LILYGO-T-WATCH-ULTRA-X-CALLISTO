@@ -105,10 +105,10 @@ void rebuild(){
             if(p->valid)for(auto& t:p->manifest.tools){
                 const Choice* c=nullptr;for(auto& x:p->choices)if(x.id==t.id)c=&x;
                 if(!c)continue;
-                if(c->enabled&&t.runtime==Json){
+                if(c->enabled&&(t.runtime==Json||t.runtime==Lua)){
                     Request q{Action::OpenJson};q.value="addon:"+selection+"/"+t.id;
                     auto n=actions.size();actions.push_back(q);
-                    button("Open JSON tool",[](lv_event_t* e){auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i<actions.size())addon_manager_launch(actions[i].value.c_str());},n);
+                    button(t.runtime==Lua?"Open Lua tool":"Open JSON tool",[](lv_event_t* e){auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i<actions.size())addon_manager_launch(actions[i].value.c_str());},n);
                 }
                 label(t.name+(c->enabled?" (enabled)":" (disabled)")+"\nRequested: "+permission_names(t.requested)+"\nGranted: "+permission_names(c->granted));
                 Request q{Action::SetTool,selection,t.id};q.enabled=!c->enabled;q.grants=c->enabled?0:c->granted;
@@ -123,7 +123,7 @@ void rebuild(){
             else if(!p||p->active.ver<r->ver||(!p->valid&&p->active.ver==r->ver))action(p?"Update / repair":"Install",{Action::Install,selection});
             else label("No newer version");
         }else label("Not listed in current catalog");
-        label("JSON UI tools can run; Lua and ELF engines are not enabled yet.");
+        label("JSON and Lua tools can run; native ELF remains disabled.");
         button("Package list",[](lv_event_t*){selection.clear();dirty=true;});
         return;
     }else{
