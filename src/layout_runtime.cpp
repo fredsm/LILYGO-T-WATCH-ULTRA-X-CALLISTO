@@ -28,11 +28,12 @@
 #include <SD.h>
 #include <string.h>
 #include <stdlib.h>
+#include <new>
 
 namespace {
 constexpr const char* backup_path="/Settings/layout.bak";
 constexpr const char* temp_path="/Settings/layout.tmp";
-LayoutConfig current=layout_defaults();
+LayoutConfig* current=nullptr; // UI-owned, allocated after hardware/PSRAM initialization
 LayoutStatus status{LayoutSource::Embedded,false,false};
 enum class ReadResult { Missing, Invalid, Loaded };
 struct Text {
@@ -130,16 +131,25 @@ bool export_file(const char* path,const char* temp,const char* backup,const char
 }
 
 }
-const LayoutConfig& layout_config(){return current;}
+bool layout_prepare(){
+    if(current)return true;
+    auto* mem=storage_allocate(sizeof(LayoutConfig));
+    if(!mem)return false;
+    current=new(mem) LayoutConfig(layout_default_config());
+    return true;
+}
+const LayoutConfig& layout_config(){return current?*current:layout_default_config();}
 LayoutStatus layout_status(){return status;}
 static void load_flash_locked(){
-    current=layout_defaults();status={LayoutSource::Embedded,false,false};
+    status={LayoutSource::Embedded,false,false};
+    if(!layout_prepare())return;
+    *current=layout_default_config();
     if(!mount_flash(status))return;
     Text primary;
-    const auto result=read_valid(FFat,LAYOUT_PATH,primary,current);
+    const auto result=read_valid(FFat,LAYOUT_PATH,primary,*current);
     if(result==ReadResult::Loaded){status.source=LayoutSource::Internal;return;}
     Text backup;
-    const auto previous=read_valid(FFat,backup_path,backup,current);
+    const auto previous=read_valid(FFat,backup_path,backup,*current);
     status.invalid_internal=result==ReadResult::Invalid||previous==ReadResult::Invalid;
     if(previous==ReadResult::Loaded)status.source=LayoutSource::Backup;
 }
@@ -157,8 +167,8 @@ LayoutResult layout_save_text(const char* text,size_t length){
     if(!valid)return LayoutResult::InvalidFile;
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
-    if(!persist(text,length,status))return LayoutResult::WriteFailed;
-    current=parsed;status={LayoutSource::Internal,true,false};apply();
+    if(!layout_prepare()||!persist(text,length,status))return LayoutResult::WriteFailed;
+    *current=parsed;status={LayoutSource::Internal,true,false};apply();
     return LayoutResult::Ok;
 }
 // Worker-only transaction. The caller reserves the layout manager until the
@@ -185,8 +195,10 @@ LayoutResult layout_store_download(const char* text,size_t length,bool activate,
 }
 void layout_finish_download(LayoutResult result,bool activate,const LayoutStatus& state,const LayoutConfig& parsed){
     if(!activate)return;
+    // Remote start reserves the live snapshot before the worker can persist.
+    if(!current)return;
     status=state;
-    if(result==LayoutResult::Ok){current=parsed;apply();}
+    if(result==LayoutResult::Ok){*current=parsed;apply();}
 }
 LayoutResult layout_import_sd(){
     StorageAccess access;
@@ -218,10 +230,11 @@ LayoutResult layout_export_sd(bool defaults){
 LayoutResult layout_restore_defaults(){
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
+    if(!layout_prepare())return LayoutResult::WriteFailed;
     // Remove only files owned by the layout manager, never the filesystem.
     if(!remove_if_present(FFat,temp_path)||!remove_if_present(FFat,backup_path)||
        !remove_if_present(FFat,LAYOUT_PATH))return LayoutResult::WriteFailed;
-    current=layout_defaults();status={LayoutSource::Embedded,true,false};apply();
+    *current=layout_default_config();status={LayoutSource::Embedded,true,false};apply();
     return LayoutResult::Ok;
 }
 bool layout_initialize_flash(){
@@ -245,6 +258,7 @@ void layout_open_home(HomeInput input){
     if(power_screen_off()||power_shutting_down()||pin_lock_active()||stealth_active())return;
     const unsigned i=static_cast<unsigned>(input);
     if(i>=static_cast<unsigned>(HomeInput::Count))return;
+    const auto& current=layout_config();
 #ifdef TWATCH_ADDON_SDK
     if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
 #endif

@@ -108,7 +108,15 @@ int main(){
     auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==1);
     auto* mouse=label(lv_screen_active(),"Mouse");CHECK(mouse&&lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
+#ifdef TWATCH_ADDON_SDK
+    // Empty add-on registry: built-ins plus the permanent manager shortcut.
+    auto* addons=label(lv_screen_active(),"Add-ons");CHECK(addons);
+    CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==LAYOUT_TOOL_COUNT);
+    CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+1);
+#else
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT);
+#endif
     sim::show_home();pump();swipe(80,250,240,0);CHECK(time_screen_is_active());
     sim::show_home();pump();swipe(205,330,0,-240);CHECK(quick_controls_screen_is_active());
     auto* brightness=label(lv_screen_active(),"Brightness");CHECK(brightness);

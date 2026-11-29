@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstring>
 #include <cstdlib>
+#include <new>
 #ifndef TWATCH_SIMULATOR
 #include <esp_http_client.h>
 #include <sdkconfig.h>
@@ -37,7 +38,9 @@ struct Request {
     LayoutConfig parsed{};
     LayoutResult stored=LayoutResult::WriteFailed;
     LayoutRemoteResult result=LayoutRemoteResult::Idle;
-} request;
+};
+Request* request=nullptr; // PSRAM-preferred, only while a request is in flight
+void release_request(){if(request){request->~Request();free(request);request=nullptr;}}
 #ifdef TWATCH_SIMULATOR
 std::string fixture="home.power=timer\n";
 int fixture_status=200;
@@ -55,11 +58,11 @@ LayoutRemoteResult download(char* buffer,size_t& size){
     return LayoutRemoteResult::Downloaded;
 #else
     esp_http_client_config_t cfg{};
-    cfg.url=request.url;
+    cfg.url=request->url;
     cfg.timeout_ms=5000; // connect/socket inactivity
     cfg.disable_auto_redirect=true; // direct URL only; never downgrade HTTPS
     cfg.buffer_size=1024;
-    if(https(request.url)){
+    if(https(request->url)){
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
         cfg.crt_bundle_attach=esp_crt_bundle_attach;
 #else
@@ -115,20 +118,20 @@ LayoutRemoteResult map(LayoutResult r,bool apply){
 }
 void run(){
     if(state.load(std::memory_order_acquire)!=State::Running)return;
-    if(!radio_job_begin(RadioJob::Layout)){request.result=LayoutRemoteResult::RadioBusy;}
+    if(!radio_job_begin(RadioJob::Layout)){request->result=LayoutRemoteResult::RadioBusy;}
     else{
-        if(WiFi.status()!=WL_CONNECTED)request.result=LayoutRemoteResult::NoWifi;
+        if(WiFi.status()!=WL_CONNECTED)request->result=LayoutRemoteResult::NoWifi;
         else {
             auto* bytes=static_cast<char*>(storage_allocate(LAYOUT_MAX_BYTES+1));
-            if(!bytes)request.result=LayoutRemoteResult::WorkerFailed;
+            if(!bytes)request->result=LayoutRemoteResult::WorkerFailed;
             else {
                 size_t count=0;
-                request.result=download(bytes,count);
-                if(request.result==LayoutRemoteResult::Downloaded){
-                    if(radio_manager_stats().suspended)request.result=LayoutRemoteResult::Cancelled;
+                request->result=download(bytes,count);
+                if(request->result==LayoutRemoteResult::Downloaded){
+                    if(radio_manager_stats().suspended)request->result=LayoutRemoteResult::Cancelled;
                     else {
-                        request.stored=layout_store_download(bytes,count,request.activate,request.flash,request.parsed);
-                        request.result=map(request.stored,request.activate);
+                        request->stored=layout_store_download(bytes,count,request->activate,request->flash,request->parsed);
+                        request->result=map(request->stored,request->activate);
                     }
                 }
                 free(bytes);
@@ -173,6 +176,9 @@ bool layout_remote_set_url(const char* url){
 void layout_remote_load(){
     // Simulated cold boot can discard a pending result only after its worker
     // is done; native reboot naturally clears the mailbox.
+    // Never discard storage while a worker owns the request.
+    if(state.load(std::memory_order_acquire)==State::Running)return;
+    release_request();
     state.store(State::Idle,std::memory_order_release);last=LayoutRemoteResult::Idle;
     source_url[0]=0;
     Preferences prefs;
@@ -190,12 +196,16 @@ bool layout_remote_start(bool activate){
     if(WiFi.status()!=WL_CONNECTED){last=LayoutRemoteResult::NoWifi;return false;}
     if(radio_job_busy()){last=LayoutRemoteResult::RadioBusy;return false;}
     {StorageAccess sd;if(!sd){last=LayoutRemoteResult::NoSd;return false;}}
-    request=Request{};strcpy(request.url,source_url);request.activate=activate;
-    request.flash=layout_status();
+    if(activate&&!layout_prepare()){last=LayoutRemoteResult::WorkerFailed;return false;}
+    auto* mem=storage_allocate(sizeof(Request));
+    if(!mem){last=LayoutRemoteResult::WorkerFailed;return false;}
+    request=new(mem) Request{};
+    strcpy(request->url,source_url);request->activate=activate;
+    request->flash=layout_status();
     state.store(State::Running,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR
     if(xTaskCreatePinnedToCore(task,"layout_fetch",12288,nullptr,1,nullptr,0)!=pdPASS){
-        state.store(State::Idle,std::memory_order_release);last=LayoutRemoteResult::WorkerFailed;return false;
+        release_request();state.store(State::Idle,std::memory_order_release);last=LayoutRemoteResult::WorkerFailed;return false;
     }
 #endif
     return true;
@@ -203,8 +213,8 @@ bool layout_remote_start(bool activate){
 bool layout_remote_poll(){
     if(state.load(std::memory_order_acquire)!=State::Ready)return false;
     if(power_shutting_down())return false;
-    layout_finish_download(request.stored,request.activate,request.flash,request.parsed);
-    last=request.result;state.store(State::Idle,std::memory_order_release);
+    layout_finish_download(request->stored,request->activate,request->flash,request->parsed);
+    last=request->result;release_request();state.store(State::Idle,std::memory_order_release);
     return true;
 }
 const char* layout_remote_message(){

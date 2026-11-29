@@ -36,6 +36,8 @@ struct LayoutConfig {
     uint8_t actions[LAYOUT_ACTION_COUNT], action_count;
 };
 LayoutConfig layout_defaults();
+const LayoutConfig& layout_default_config(); // immutable default or flash emergency layout
+bool layout_prepare(); // UI owner: reserve live config before an apply transaction
 // Atomic parse: invalid file leaves output unchanged. Input is bounded and writable.
 bool layout_parse(char* text,size_t length,LayoutConfig& output);
 // Overlay a valid file on a previously validated base; otherwise leave output alone.

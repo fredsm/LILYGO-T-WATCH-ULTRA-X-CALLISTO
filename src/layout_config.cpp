@@ -3,6 +3,8 @@
 #include "package.h"
 #endif
 #include "layout_default_embedded.h"
+#include "storage_manager.h"
+#include <new>
 #include <string.h>
 #include <stdlib.h>
 
@@ -70,7 +72,13 @@ bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
 }
 // Registry order is only the append order for tools absent from configuration.
 // The complete standard layout is parsed from the embedded canonical file.
-static LayoutConfig inventory(){
+// Arduino's legacy non-add-on environment still compiles as C++11.
+#ifdef TWATCH_ADDON_SDK
+#define LAYOUT_CONSTEXPR constexpr
+#else
+#define LAYOUT_CONSTEXPR
+#endif
+static LAYOUT_CONSTEXPR LayoutConfig inventory(){
     LayoutConfig c{};
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)c.tools[i]=i;
     c.tool_count=LAYOUT_TOOL_COUNT;
@@ -157,38 +165,51 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
 }
 
 
-// Parse once, including before hardware setup. The only emergency mapping below
-// is a minimal Settings/Tools escape hatch if a malformed canonical file was
-// compiled; CI explicitly rejects that condition.
+// The canonical layout is parsed lazily after PSRAM is available. Keep the
+// emergency layout in flash, so an allocation failure never hides Settings
+// or requires another full LayoutConfig in internal DRAM.
 namespace {
+LAYOUT_CONSTEXPR LayoutConfig emergency(){
+    auto c=inventory();
+    c.home[static_cast<unsigned>(HomeInput::Back)]=HomeTarget::Settings;
+    c.home[static_cast<unsigned>(HomeInput::SwipeUp)]=HomeTarget::Tools;
+    return c;
+}
+#ifdef TWATCH_ADDON_SDK
+constexpr LayoutConfig emergency_config=emergency();
+#else
+const LayoutConfig emergency_config=emergency();
+#endif
+#undef LAYOUT_CONSTEXPR
 struct EmbeddedLayout {
-    LayoutConfig config=inventory();
+    LayoutConfig config=emergency_config;
     bool valid=false;
     EmbeddedLayout(){
-        // Avoid placing the entire reference inventory on the early boot stack.
-        auto* text=static_cast<char*>(malloc(sizeof(layout_embedded_text)));
+        auto* text=static_cast<char*>(storage_allocate(sizeof(layout_embedded_text)));
         if(text){
             memcpy(text,layout_embedded_text,sizeof(layout_embedded_text));
             valid=parse(text,sizeof(layout_embedded_text)-1,config,config,true);
             free(text);
         }
-        if(!valid){
-            config.home[static_cast<unsigned>(HomeInput::Back)]=HomeTarget::Settings;
-            config.home[static_cast<unsigned>(HomeInput::SwipeUp)]=HomeTarget::Tools;
-        }
     }
 };
-const EmbeddedLayout& embedded(){
-    static const EmbeddedLayout result;
+const EmbeddedLayout* embedded(){
+    // Immutable after construction; C++ local-static initialization publishes
+    // it once. No allocation or PSRAM access in global constructors.
+    static const auto* result=[]()->EmbeddedLayout*{
+        auto* mem=storage_allocate(sizeof(EmbeddedLayout));
+        return mem?new(mem) EmbeddedLayout:nullptr;
+    }();
     return result;
 }
 }
-bool layout_embedded_valid(){return embedded().valid;}
+bool layout_embedded_valid(){auto* e=embedded();return e&&e->valid;}
 const char* layout_embedded_data(size_t& size){size=sizeof(layout_embedded_text)-1;return layout_embedded_text;}
-LayoutConfig layout_defaults(){return embedded().config;}
+const LayoutConfig& layout_default_config(){auto* e=embedded();return e?e->config:emergency_config;}
+LayoutConfig layout_defaults(){return layout_default_config();}
 bool layout_parse_overlay(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output){
     return parse(text,length,base,output,false);
 }
 bool layout_parse(char* text,size_t length,LayoutConfig& output){
-    return layout_parse_overlay(text,length,layout_defaults(),output);
+    return layout_parse_overlay(text,length,layout_default_config(),output);
 }
