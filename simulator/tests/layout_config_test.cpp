@@ -70,13 +70,15 @@ int main(){
     CHECK(c.shortcut_count==8);
     CHECK(c.tool_count==45&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[1]),"SD Manager"));
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Wardriver")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"SD Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Wardriver")); // unlisted tools follow ordered entries
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
@@ -222,9 +224,9 @@ int main(){
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");
     CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==0);
 #ifdef TWATCH_ADDON_SDK
-    constexpr unsigned manager_count=3;
+    constexpr unsigned manager_count=4;
 #else
-    constexpr unsigned manager_count=2;
+    constexpr unsigned manager_count=3;
 #endif
     auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count);
     auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
@@ -232,12 +234,15 @@ int main(){
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
     auto* tools_manager=label(lv_screen_active(),"Tools Manager");CHECK(tools_manager);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(tools_manager))==grid);
-    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==manager_count-1);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==1);
+    auto* sd_manager=label(lv_screen_active(),"SD Manager");CHECK(sd_manager);
+    CHECK(lv_obj_get_parent(lv_obj_get_parent(sd_manager))==grid);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(sd_manager))==manager_count-1);
 #ifdef TWATCH_ADDON_SDK
     // Empty add-on registry: layout inventory plus Tools and Add-on Managers.
     auto* addons=label(lv_screen_active(),"Add-on Manager");CHECK(addons);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
-    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==1);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==2);
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+2);
     lv_obj_send_event(lv_obj_get_parent(addons),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(label(lv_screen_active(),"ADD-ON MANAGER"));

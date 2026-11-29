@@ -90,7 +90,7 @@ void render(){
     char info[160];snprintf(info,sizeof(info),"%s\n%.2f GB total | %.2f GB used | %.2f GB free",state,
         double(view.total)/1e9,double(view.used)/1e9,double(view.total>=view.used?view.total-view.used:0)/1e9);
     label(st.media&&!st.usb_owned?info:state,0x65caff);
-    if(!message.empty())label(message);
+    if(!message.empty())label(message.c_str());
     if(waiting){label("Please wait. Do not remove the card.",0xffcc66);return;}
     if(mode==Mode::ConfirmFormat){
         label("ERASE ALL SD CARD DATA?\nThis formats the mounted microSD as FAT32 and creates T-Watch folders. Back up the card first. Stop SD-writing tools.",0xff7777);

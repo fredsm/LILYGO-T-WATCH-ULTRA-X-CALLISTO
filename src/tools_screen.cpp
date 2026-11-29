@@ -1591,6 +1591,7 @@ static void add_time_tile(lv_obj_t* grid){
 static lv_obj_t* layout_tiles[LAYOUT_TOOL_COUNT]={};
 static lv_obj_t* layout_manager_tile=nullptr;
 static lv_obj_t* tools_manager_tile=nullptr;
+static lv_obj_t* sd_manager_tile=nullptr;
 #ifdef TWATCH_ADDON_SDK
 namespace {
 struct AddonTile {std::string ref,name;lv_obj_t* tile=nullptr;bool runnable=false;};
@@ -1883,17 +1884,15 @@ void tools_screen_apply_layout(){
         lv_obj_move_to_index(tile,i);
     }
     #endif
-    // Management shortcuts stay at the top even after importing an older
-    // custom order. Layout Manager still honors its explicit hide setting.
-    if(layout_manager_tile)lv_obj_move_to_index(layout_manager_tile,0);
+    // Pin core management tools in a consistent order, even for older
+    // imported profiles. Hidden/disabled tiles retain their visibility policy.
+    unsigned manager_position=0;
+    if(layout_manager_tile)lv_obj_move_to_index(layout_manager_tile,manager_position++);
+    if(tools_manager_tile)lv_obj_move_to_index(tools_manager_tile,manager_position++);
 #ifdef TWATCH_ADDON_SDK
-    if(manager_tile)lv_obj_move_to_index(manager_tile,layout_manager_tile?1:0);
+    if(manager_tile)lv_obj_move_to_index(manager_tile,manager_position++);
 #endif
-#ifdef TWATCH_ADDON_SDK
-    if(tools_manager_tile)lv_obj_move_to_index(tools_manager_tile,2);
-#else
-    if(tools_manager_tile)lv_obj_move_to_index(tools_manager_tile,1);
-#endif
+    if(sd_manager_tile)lv_obj_move_to_index(sd_manager_tile,manager_position++);
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
     if(tool_shortcuts_active()){
@@ -1960,7 +1959,7 @@ void tools_screen_create()
     lv_obj_t *t_analyze = make_tile(grid, "Analyze");
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
     lv_obj_t *t_usbsd   = make_tile(grid, "USB SD");
-    lv_obj_t *t_sdmanager=make_tile(grid,"SD Manager");
+    lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
     lv_obj_t *t_tpms    = make_tile(grid, "TPMS");
     lv_obj_t *t_aprs    = make_tile(grid, "LoRa APRS");

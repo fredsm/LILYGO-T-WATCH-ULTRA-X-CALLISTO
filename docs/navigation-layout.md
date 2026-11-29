@@ -293,8 +293,10 @@ physical-watch validation items.
 
 ### Tools Manager — execution policy
 
-Tools Manager is pinned next to Layout Manager and Add-on Manager (when the SDK
-is enabled). Check a tool to enable it; uncheck it to stop its active work and
+The Tools grid pins Layout Manager, Tools Manager, Add-on Manager (when the
+SDK is enabled), and SD Manager, in that order, ahead of the remaining tools.
+Imported profiles retain their order for the remaining tiles and the normal
+visibility policy still applies. Check a tool to enable it; uncheck it to stop its active work and
 prevent new launches. Disabled tools are omitted from the Tools grid and Home
 shortcuts, but their saved layout positions and shortcut selections are retained.
 Changing profiles does not change the execution policy.
