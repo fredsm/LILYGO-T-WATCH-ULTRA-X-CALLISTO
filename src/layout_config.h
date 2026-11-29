@@ -18,10 +18,20 @@ enum class HomeTarget:uint8_t {
 constexpr unsigned LAYOUT_TOOL_COUNT=44;
 constexpr unsigned LAYOUT_CONTROL_COUNT=6;
 constexpr unsigned LAYOUT_ACTION_COUNT=2;
+constexpr unsigned LAYOUT_ADDON_MAX=16;
+constexpr unsigned LAYOUT_ADDON_POOL=1536;
 struct LayoutConfig {
     HomeTarget home[static_cast<unsigned>(HomeInput::Count)];
     uint8_t tools[LAYOUT_TOOL_COUNT], tool_count;
     bool hidden[LAYOUT_TOOL_COUNT];
+#ifdef TWATCH_ADDON_SDK
+    // Dormant references are preserved independently of the installed catalog.
+    char addon_pool[LAYOUT_ADDON_POOL];
+    uint16_t addon_offsets[LAYOUT_ADDON_MAX],addon_used;
+    uint8_t addon_count,addon_home[static_cast<unsigned>(HomeInput::Count)]; // 1-based
+    bool addon_hidden[LAYOUT_ADDON_MAX];
+    uint8_t placements[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],placement_count;
+#endif
     uint8_t controls[LAYOUT_CONTROL_COUNT], control_count;
     uint8_t actions[LAYOUT_ACTION_COUNT], action_count;
 };

@@ -92,10 +92,14 @@ if(TWATCH_ADDON_SDK)
         ../sdk/firmware/cache_adapter.cpp
         ../sdk/firmware/lvgl_renderer.cpp
         ../sdk/firmware/io_backend.cpp
-        ../sdk/firmware/platform_hooks.cpp)
+        ../sdk/firmware/platform_hooks.cpp
+        ../sdk/firmware/flash_store.cpp
+        ../sdk/firmware/addon_fetch.cpp
+        ../sdk/firmware/manager_service.cpp
+        ../sdk/firmware/manager_screen.cpp)
     target_include_directories(simulator_ui PUBLIC ../sdk/firmware)
     target_compile_definitions(simulator_ui PUBLIC TWATCH_ADDON_SDK=1)
-    target_link_libraries(simulator_ui PUBLIC twatch_sdk_services)
+    target_link_libraries(simulator_ui PUBLIC twatch_sdk_services twatch_addon_manager)
     add_executable(addon_adapter_test tests/addon_adapter_test.cpp)
     target_include_directories(addon_adapter_test PRIVATE ../src)
     target_link_libraries(addon_adapter_test PRIVATE simulator_ui)
@@ -104,6 +108,10 @@ if(TWATCH_ADDON_SDK)
     target_include_directories(addon_storage_test PRIVATE ../src)
     target_link_libraries(addon_storage_test PRIVATE simulator_ui)
     add_test(NAME addon_private_storage COMMAND addon_storage_test)
+    add_executable(addon_manager_storage_test tests/addon_manager_storage_test.cpp)
+    target_include_directories(addon_manager_storage_test PRIVATE ../src)
+    target_link_libraries(addon_manager_storage_test PRIVATE simulator_ui)
+    add_test(NAME addon_manager_storage COMMAND addon_manager_storage_test)
 endif()
 
 add_executable(screen_ui_test tests/screen_ui_test.cpp)

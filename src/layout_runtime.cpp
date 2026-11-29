@@ -1,3 +1,6 @@
+#ifdef TWATCH_ADDON_SDK
+#include "manager_screen.h"
+#endif
 #include "internal_flash_gate.h"
 #include "layout_config.h"
 #include "storage_manager.h"
@@ -242,6 +245,9 @@ void layout_open_home(HomeInput input){
     if(power_screen_off()||power_shutting_down()||pin_lock_active()||stealth_active())return;
     const unsigned i=static_cast<unsigned>(input);
     if(i>=static_cast<unsigned>(HomeInput::Count))return;
+#ifdef TWATCH_ADDON_SDK
+    if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
+#endif
     switch(current.home[i]){
         case HomeTarget::None:break;
         case HomeTarget::Time:time_screen_show_from_clock();break;

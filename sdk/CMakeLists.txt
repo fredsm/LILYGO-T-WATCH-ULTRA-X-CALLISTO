@@ -48,3 +48,12 @@ add_executable(sdk_cache_adapter_test tests/cache_adapter_test.cpp firmware/cach
 target_include_directories(sdk_cache_adapter_test PRIVATE firmware ../src)
 target_link_libraries(sdk_cache_adapter_test PRIVATE twatch_sdk_services)
 add_test(NAME sdk_cache_adapter COMMAND sdk_cache_adapter_test)
+
+# Phase 3 signed package/catalog and transactional manager (host crypto).
+find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+add_library(twatch_addon_manager STATIC manager/package.cpp manager/manager.cpp manager/publisher_crypto.cpp manager/repository.cpp)
+target_include_directories(twatch_addon_manager PUBLIC manager)
+target_link_libraries(twatch_addon_manager PUBLIC twatch_sdk_services OpenSSL::Crypto)
+add_executable(addon_manager_test tests/addon_manager_test.cpp)
+target_link_libraries(addon_manager_test PRIVATE twatch_addon_manager)
+add_test(NAME addon_manager_transactions COMMAND addon_manager_test)

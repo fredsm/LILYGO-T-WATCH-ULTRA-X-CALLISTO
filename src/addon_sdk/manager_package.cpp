@@ -1,0 +1,4 @@
+// PlatformIO source bridge for the opt-in package manager.
+#ifdef TWATCH_ADDON_SDK
+#include "../../sdk/manager/package.cpp"
+#endif

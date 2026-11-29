@@ -1,3 +1,8 @@
+#ifdef TWATCH_ADDON_SDK
+#include "manager_screen.h"
+#include "manager_service.h"
+#include <algorithm>
+#endif
 #include "tools_screen.h"
 #include "layout_config.h"
 #include <string.h>
@@ -1600,9 +1605,57 @@ static void add_time_tile(lv_obj_t* grid){
 // Cache existing tile objects by stable config label; moving/hiding preserves
 // every original event handler, icon and service lifecycle.
 static lv_obj_t* layout_tiles[LAYOUT_TOOL_COUNT]={};
+#ifdef TWATCH_ADDON_SDK
+namespace {
+struct AddonTile {std::string ref,name;lv_obj_t* tile=nullptr;};
+std::vector<AddonTile> addon_tiles;
+lv_obj_t* manager_tile=nullptr;
+}
+#endif
 void tools_screen_apply_layout(){
     if(!s_tools_grid)return;
     const auto& c=layout_config();
+#ifdef TWATCH_ADDON_SDK
+    using namespace twatch::addons;
+    for(auto& t:addon_tiles)if(t.tile)lv_obj_delete(t.tile);
+    addon_tiles.clear();
+    for(auto& p:manager_view().installed.packages)if(p.valid&&compatible(p.manifest,Compatibility{}))
+        for(auto& choice:p.choices)if(choice.enabled)
+            for(auto& t:p.manifest.tools)if(t.id==choice.id)
+                addon_tiles.push_back({"addon:"+p.id+"/"+t.id,t.name,nullptr});
+    std::sort(addon_tiles.begin(),addon_tiles.end(),[](const AddonTile& a,const AddonTile& b){return a.ref<b.ref;});
+    for(auto& t:addon_tiles){
+        bool hidden=false;
+        for(unsigned a=0;a<c.addon_count;++a)
+            if(t.ref==c.addon_pool+c.addon_offsets[a]&&c.addon_hidden[a])hidden=true;
+        if(hidden)continue;
+        t.tile=make_tile(s_tools_grid,t.name.c_str());
+        auto* flag=lv_label_create(t.tile);lv_label_set_text(flag,"Runtime pending");lv_obj_center(flag);
+        tile_icons_passthrough(t.tile);
+        lv_obj_add_event_cb(t.tile,[](lv_event_t* e){
+            auto* t=static_cast<AddonTile*>(lv_event_get_user_data(e));
+            if(!addon_manager_launch(t->ref.c_str()))addon_manager_screen_show();
+        },LV_EVENT_CLICKED,&t);
+    }
+    unsigned position=0;
+    for(unsigned i=0;i<c.placement_count;++i){
+        auto id=c.placements[i];
+        if(id<LAYOUT_TOOL_COUNT){
+            auto* tile=layout_tiles[id];if(!tile)continue;
+            if(c.hidden[id])lv_obj_add_flag(tile,LV_OBJ_FLAG_HIDDEN);else lv_obj_clear_flag(tile,LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_to_index(tile,position++);
+        }else{
+            auto* ref=c.addon_pool+c.addon_offsets[id-LAYOUT_TOOL_COUNT];
+            for(auto& t:addon_tiles)if(t.tile&&t.ref==ref){lv_obj_move_to_index(t.tile,position++);break;}
+        }
+    }
+    for(auto& t:addon_tiles)if(t.tile){
+        bool placed=false;for(unsigned i=0;i<c.placement_count;++i)
+            if(c.placements[i]>=LAYOUT_TOOL_COUNT&&t.ref==c.addon_pool+c.addon_offsets[c.placements[i]-LAYOUT_TOOL_COUNT])placed=true;
+        if(!placed)lv_obj_move_to_index(t.tile,position++);
+    }
+    if(manager_tile)lv_obj_move_to_index(manager_tile,position);
+#else
     for(unsigned i=0;i<c.tool_count;++i){
         const unsigned id=c.tools[i];
         auto* tile=layout_tiles[id];
@@ -1611,6 +1664,7 @@ void tools_screen_apply_layout(){
         else lv_obj_clear_flag(tile,LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_to_index(tile,i);
     }
+    #endif
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
 }
@@ -1900,6 +1954,11 @@ void tools_screen_create()
         for(unsigned id=0;id<LAYOUT_TOOL_COUNT;++id)
             if(!strcmp(lv_label_get_text(label),layout_tool_name(id)))layout_tiles[id]=tile;
     }
+#ifdef TWATCH_ADDON_SDK
+    auto* addons=manager_tile=make_tile(grid,"Add-ons");
+    lv_obj_add_event_cb(addons,[](lv_event_t*){addon_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
+    tile_icons_passthrough(addons);
+#endif
     tools_screen_apply_layout();
     lv_obj_add_event_cb(tools_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 }
@@ -1915,5 +1974,10 @@ void tools_screen_show()
 
     main_loop_request_lvgl_priority(12);
     lv_scr_load(tools_screen);
+#ifdef TWATCH_ADDON_SDK
+    // First Tools visit restores local registry only, never network.
+    static bool loaded=false;
+    if(!loaded&&!twatch::addons::manager_busy())loaded=twatch::addons::manager_start({twatch::addons::Action::Load});
+#endif
 }
 bool tools_screen_is_active() { return lv_screen_active() == tools_screen; }

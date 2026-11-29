@@ -1,4 +1,7 @@
 #include "layout_config.h"
+#ifdef TWATCH_ADDON_SDK
+#include "package.h"
+#endif
 #include "layout_default_embedded.h"
 #include <string.h>
 #include <stdlib.h>
@@ -43,6 +46,27 @@ template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,u
         s=comma+1;
     }
 }
+#ifdef TWATCH_ADDON_SDK
+int addon_ref(LayoutConfig& c,const char* ref){
+    if(!twatch::addons::tool_reference(ref))return -1;
+    for(unsigned i=0;i<c.addon_count;++i)if(!strcmp(c.addon_pool+c.addon_offsets[i],ref))return int(i);
+    auto n=strlen(ref)+1;
+    if(c.addon_count>=LAYOUT_ADDON_MAX||n>LAYOUT_ADDON_POOL-c.addon_used)return -1;
+    auto i=c.addon_count++;c.addon_offsets[i]=c.addon_used;
+    memcpy(c.addon_pool+c.addon_used,ref,n);c.addon_used+=n;return i;
+}
+bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
+    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX]={};
+    if(!*value)return true;
+    while(true){
+        auto* comma=strchr(value,',');if(comma)*comma=0;
+        auto* token=trim(value);int i=find(token,tools);
+        if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}
+        if(seen[i])return false;seen[i]=true;out[count++]=uint8_t(i);
+        if(!comma)return true;value=comma+1;
+    }
+}
+#endif
 }
 // Registry order is only the append order for tools absent from configuration.
 // The complete standard layout is parsed from the embedded canonical file.
@@ -50,6 +74,10 @@ static LayoutConfig inventory(){
     LayoutConfig c{};
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)c.tools[i]=i;
     c.tool_count=LAYOUT_TOOL_COUNT;
+#ifdef TWATCH_ADDON_SDK
+    c.placement_count=LAYOUT_TOOL_COUNT;
+    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)c.placements[i]=i;
+#endif
     return c;
 }
 const char* layout_tool_name(unsigned id){return id<LAYOUT_TOOL_COUNT?tools[id]:nullptr;}
@@ -69,19 +97,46 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
             if(key<0||(seen&(1u<<key)))return false;
             seen|=1u<<key;
             if(key<6){
-                int id=find(value,targets);if(id<0)return false;
+                int id=find(value,targets);
+#ifdef TWATCH_ADDON_SDK
+                if(id<0){int a=addon_ref(c,value);if(a<0)return false;c.addon_home[key]=uint8_t(a+1);line=next;continue;}
+                c.addon_home[key]=0;
+#endif
+                if(id<0)return false;
                 c.home[key]=static_cast<HomeTarget>(id);
             }else if(key==6){
+#ifdef TWATCH_ADDON_SDK
+                uint8_t order[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],count;
+                if(!placement_list(value,c,order,count))return false;
+                bool used[LAYOUT_TOOL_COUNT]={};unsigned built=0;
+                c.placement_count=0;
+                for(unsigned i=0;i<count;++i){
+                    auto id=order[i];c.placements[c.placement_count++]=id;
+                    if(id<LAYOUT_TOOL_COUNT){c.tools[built++]=id;used[id]=true;}
+                }
+                for(unsigned i=0;i<base.tool_count;++i)if(!used[base.tools[i]]){
+                    auto id=base.tools[i];c.tools[built++]=id;c.placements[c.placement_count++]=id;
+                }
+#else
                 uint8_t order[LAYOUT_TOOL_COUNT],count;
                 if(!list(value,tools,order,count))return false;
                 bool used[LAYOUT_TOOL_COUNT]={};
                 for(unsigned i=0;i<count;++i){c.tools[i]=order[i];used[order[i]]=true;}
                 for(unsigned i=0;i<base.tool_count;++i)if(!used[base.tools[i]])c.tools[count++]=base.tools[i];
+#endif
             }else if(key==7){
+#ifdef TWATCH_ADDON_SDK
+                uint8_t ids[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],count;
+                if(!placement_list(value,c,ids,count))return false;
+                memset(c.hidden,0,sizeof(c.hidden));memset(c.addon_hidden,0,sizeof(c.addon_hidden));
+                for(unsigned i=0;i<count;++i)if(ids[i]<LAYOUT_TOOL_COUNT)c.hidden[ids[i]]=true;
+                    else c.addon_hidden[ids[i]-LAYOUT_TOOL_COUNT]=true;
+#else
                 uint8_t ids[LAYOUT_TOOL_COUNT],count;
                 if(!list(value,tools,ids,count))return false;
                 memset(c.hidden,0,sizeof(c.hidden));
                 for(unsigned i=0;i<count;++i)c.hidden[ids[i]]=true;
+#endif
             }else if(key==8){
                 if(!list(value,controls,c.controls,c.control_count))return false;
             }else if(key==9){

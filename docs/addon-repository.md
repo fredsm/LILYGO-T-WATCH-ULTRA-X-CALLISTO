@@ -75,16 +75,16 @@ Retain the previous artifacts so pinned releases and rollback are usable.
 
 ```
 release addons-v1.4.0/
-  repository.json
-  repository.sig
-  net.example.homeagents-1.2.0.zip
-  net.example.calculator-1.0.0.zip
-  net.example.signal-analyzer-2.1.0.zip
+  repository.twc
+  net.example.homeagents-1.2.0.twp
+  net.example.calculator-1.0.0.twp
+  net.example.signal-analyzer-2.1.0.twp
 ```
 
-ZIP is the proposed transport, not yet the final archive format. Each
-package independently contains its manifest, Lua/JSON/ELF files and assets,
-plus a verifiable integrity inventory and signature envelope. The watch
+Phase 3 uses a bounded uncompressed signed container (TWP1). Each package
+contains its manifest, runtime files and assets in a signed file inventory.
+The signed catalog (TWC1) contains the JSON records. See
+[Phase 3 format and tools](addon-manager-phase3.md). The watch
 downloads the catalog first, and only selected package archives thereafter.
 It does not download the source tree or every release asset.
 
@@ -94,14 +94,13 @@ repository has firmware releases as well, so do not use the repository-wide
 channel URL (not yet published):
 
 ```
-https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.json
+https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.twc
 ```
 
 The rolling `addons-latest` release holds only the signed discovery catalog;
 package URLs point at immutable, versioned `addons-vX.Y.Z` releases. Publish
-and verify package assets first, then update the rolling index/signature.
-If a refresh during publication sees a mismatched signature, reject it and
-keep the previous verified index. Pinned catalog release URLs also work.
+and verify package assets first, then update the rolling signed catalog as one asset.
+If verification fails, keep the previous verified index. Pinned catalog release URLs also work.
 Add-on release tags use `addons-v*`, not firmware's `v*`; do not mark
 add-on releases as GitHub's latest firmware release. Existing firmware
 rolling release/tag stays unchanged. CI trigger and release configuration
@@ -119,7 +118,7 @@ source repository.
 ## Repository catalog versus installed catalog
 
 The remote signed repository catalog is a discovery index, not the watch's
-authoritative installed state. Example shape (illustrative, not a final schema):
+authoritative installed state. Catalog JSON payload shape:
 
 ```json
 {
@@ -134,7 +133,7 @@ authoritative installed state. Example shape (illustrative, not a final schema):
       "version": "1.2.0",
       "sdk": {"major": 1, "minor": 0},
       "runtimes": ["lua"],
-      "artifact": "https://example.invalid/releases/v1.4.0/homeagents-1.2.0.zip",
+      "artifact": "https://example.invalid/releases/v1.4.0/homeagents-1.2.0.twp",
       "bytes": 24576,
       "sha256": "<64 hexadecimal characters>"
     }
@@ -152,9 +151,8 @@ enrollment/rotation); verify selected archive size/hash, package signature,
 identity/version and SDK compatibility again before installation. A signature
 authenticates the publisher, not native code safety. Reject accidental
 downgrades/replayed catalog sequences; a manual rollback is a separate
-explicit operation with compatibility and trust checks. The signing envelope,
-exact catalog schema, limits and archive format will be finalized in Phase 3
-with the SDK ABI from Phase 2.
+explicit operation with compatibility and trust checks. The v1 signing envelope, archive format and bounds are specified in
+[Phase 3](addon-manager-phase3.md).
 
 Local FFat installed catalog stores selected version, enabled tools, granted
 permissions and previous valid version. The cached remote catalog is separate

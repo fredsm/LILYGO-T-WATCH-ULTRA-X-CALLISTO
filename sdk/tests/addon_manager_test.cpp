@@ -1,0 +1,77 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "manager.h"
+#include "publisher_crypto.h"
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <cassert>
+#include <map>
+#include <cstdio>
+#include <cstring>
+using namespace twatch::addons;
+#include "signed_package_fixture.h"
+struct Memory:Store{
+    std::map<std::string,Bytes> files;
+    bool cut_index=false,cut_object=false;
+    size_t free=4*1024*1024;
+    Result read(const std::string& name,size_t max,Bytes& out)override{auto i=files.find(name);if(i==files.end())return Result::NotFound;if(i->second.size()>max)return Result::Limit;out=i->second;return Result::Ok;}
+    Result write(const std::string& name,const Bytes& b)override{
+        bool cut=(name.find("index")==0?cut_index:cut_object);
+        files[name]=cut?Bytes(b.begin(),b.begin()+b.size()/2):b;return cut?Result::Io:Result::Ok;
+    }
+    Result erase(const std::string& n)override{files.erase(n);return Result::Ok;}
+    Result list(std::vector<ObjectInfo>& o)override{o.clear();for(auto& f:files)o.push_back({f.first,f.second.size()});return Result::Ok;}
+    size_t free_bytes()override{return free;}
+};
+int main(){
+    SigningKey key,other;PublisherCrypto crypto(key.pem()),untrusted(other.pem());
+    Digest fp{},fp2{};assert(crypto.fingerprint(fp)&&untrusted.fingerprint(fp2)&&fp!=fp2);
+    Manifest m;assert(parse_manifest(manifest("1.0.0"),m)==Result::Ok);
+    assert(parse_manifest(manifest("1.0.65536"),m)==Result::Invalid);
+    assert(parse_manifest(manifest("01.0.0"),m)==Result::Invalid);
+    assert(parse_manifest(manifest("1.0.0","\"power.read\",\"power.read\""),m)==Result::Invalid);
+    assert(!tool_reference("addon:net.test.demo/../x"));assert(tool_reference("addon:net.test.demo/main"));
+    auto one=archive(key,manifest("1.0.0","\"power.read\""));
+    auto two=archive(key,manifest("1.1.0","\"power.read\",\"time.read\"",",{\"id\":\"extra\",\"name\":\"Extra\",\"runtime\":\"json\",\"ui\":\"ui/main.json\"}"));
+    auto a=archive(key,manifest("1.0.0"),"../bad");Package pkg;assert(verify_package(a,crypto,pkg)==Result::Invalid);
+    a=archive(key,manifest("1.0.0"),"ui");assert(verify_package(a,crypto,pkg)==Result::Invalid);
+    a=archive(key,manifest("1.0.0"),"ui/main.json");assert(verify_package(a,crypto,pkg)==Result::Invalid);
+    assert(verify_package(one,untrusted,pkg)==Result::Untrusted);
+    auto c1=catalog(key,crypto,one,"1.0.0",1),c2=catalog(key,crypto,two,"1.1.0",2);
+    Catalog cat;assert(verify_catalog(c1,crypto,cat)==Result::Ok);
+    Memory fs;Manager mgr(fs,crypto);assert(mgr.recover()==Result::Ok);
+    auto bad=c1;bad[12]^=1;assert(mgr.refresh(bad)==Result::Untrusted);
+    assert(mgr.refresh(c1)==Result::Ok);assert(mgr.availability(*mgr.remote("net.test.demo"))==Availability::Install);
+    assert(mgr.install("net.test.demo",one,false)==Result::Busy);
+    assert(mgr.install("net.test.demo",two,true)==Result::Invalid);
+    fs.cut_object=true;assert(mgr.install("net.test.demo",one,true)==Result::Io);fs.cut_object=false;
+    assert(!mgr.find("net.test.demo"));assert(mgr.install("net.test.demo",one,true)==Result::Ok);
+    const char* ref="addon:net.test.demo/main";assert(!mgr.eligible(ref));
+    assert(mgr.set_tool("net.test.demo","main",true,TW_PERM_TIME_READ,true)==Result::Invalid);
+    assert(mgr.set_tool("net.test.demo","main",true,TW_PERM_POWER_READ,true)==Result::Ok&&mgr.eligible(ref));
+    Manager boot(fs,crypto);assert(boot.recover()==Result::Ok&&boot.eligible(ref)&&boot.remote("net.test.demo"));
+    Bytes opened;tw_permissions grants=0;assert(boot.open(ref,opened,pkg,grants)==Result::Ok&&grants==TW_PERM_POWER_READ);
+    assert(boot.refresh(c2)==Result::Ok);
+    assert(boot.refresh(c1)==Result::Rollback);
+    auto conflict=catalog(key,crypto,two,"1.0.0",3);assert(boot.refresh(conflict)==Result::Conflict);
+    fs.cut_index=true;assert(boot.install("net.test.demo",two,true)==Result::Io);fs.cut_index=false;
+    assert(boot.eligible(ref)&&boot.find("net.test.demo")->active.ver.str()=="1.0.0");
+    Manager retry(fs,crypto);assert(retry.recover()==Result::Ok&&retry.eligible(ref));
+    assert(retry.install("net.test.demo",two,true)==Result::Ok&&!retry.eligible(ref));
+    assert(!retry.eligible("addon:net.test.demo/extra"));assert(retry.find("net.test.demo")->choices[0].granted==TW_PERM_POWER_READ);
+    assert(retry.set_tool("net.test.demo","main",true,TW_PERM_POWER_READ|TW_PERM_TIME_READ,true)==Result::Ok&&retry.eligible(ref));
+    assert(retry.rollback("net.test.demo",true)==Result::Ok&&retry.find("net.test.demo")->active.ver.str()=="1.0.0");
+    assert(retry.find("net.test.demo")->choices[0].granted==TW_PERM_POWER_READ);
+    assert(retry.remove("net.test.demo",false)==Result::Busy);
+    assert(retry.remove("net.test.demo",true)==Result::Ok&&!retry.eligible(ref));
+    Manager after(fs,crypto);assert(after.recover()==Result::Ok&&!after.find("net.test.demo")&&after.discovery().sequence==2);
+    assert(after.refresh(c1)==Result::Rollback);
+    Manager wrong(fs,untrusted);assert(wrong.recover()==Result::Untrusted);
+    fs.free=0;assert(after.install("net.test.demo",two,true)==Result::Limit);
+    // Signed metadata incompatible must never authorize an install.
+    auto ci=catalog(key,crypto,two,"1.1.0",3,"1");fs.free=4*1024*1024;
+    assert(after.refresh(ci)==Result::Ok&&after.availability(*after.remote("net.test.demo"))==Availability::Incompatible);
+    assert(after.install("net.test.demo",two,true)==Result::Incompatible);
+    std::puts("Phase 3: real ECDSA/SHA, strict archive validation, install/update, rollback, permissions and interrupted journal recovery passed");
+}

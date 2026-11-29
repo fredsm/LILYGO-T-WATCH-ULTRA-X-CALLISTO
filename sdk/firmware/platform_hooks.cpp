@@ -1,3 +1,5 @@
+#include "manager_screen.h"
+#include "manager_service.h"
 #include "platform_hooks.h"
 #include "lvgl_renderer.h"
 #include "cache_adapter.h"
@@ -43,7 +45,9 @@ void addon_sdk_power_hidden(bool locked){
     if(locked&&host->foreground_active())host->request_exit();
 }
 void addon_sdk_ui_tick(){
-    if(!host||!ui_task_is_owner())return;
+    if(!ui_task_is_owner())return;
+    addon_manager_screen_tick();
+    if(!host)return;
     const bool locked=power_screen_locked()||pin_lock_active()||stealth_active();
     if(locked||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
     else{
@@ -58,6 +62,7 @@ void addon_sdk_ui_tick(){
     }
 }
 bool addon_sdk_handle_back(){
+    if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!stealth_active()&&addon_manager_screen_back())return true;
     if(!host||!host->foreground_active())return false;
     if(power_screen_off()||power_screen_locked()||pin_lock_active()||stealth_active())return false;
     host->request_back();return true;
@@ -65,9 +70,10 @@ bool addon_sdk_handle_back(){
 bool addon_sdk_sleep_blocked(){
     // Conservative until Phase 3/4 implement suspend/resume for engines. An
     // active session may have queued or executing work not visible to UI yet.
-    return host&&(!host->quiescent()||host->activity_pending());
+    return twatch::addons::manager_working()||(host&&(!host->quiescent()||host->activity_pending()));
 }
 bool addon_sdk_shutdown_poll(){
+    if(twatch::addons::manager_working())return false;
     if(!host)return true;
     addon_sdk_power_hidden(true);host->shutdown(true);host->ui_poll(*renderer);
     return host->quiescent();

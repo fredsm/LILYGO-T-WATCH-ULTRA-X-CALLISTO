@@ -42,6 +42,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install jsonschema==4.26.0
       - run: python -m unittest discover -s simulator/tests -p addon_manifest_test.py
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - run: cmake -S sdk -B build/sdk -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/sdk --parallel 2
       - run: ctest --test-dir build/sdk --output-on-failure
@@ -55,6 +56,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - run: cmake -G Ninja -S simulator -B build/sdk-simulator -DCMAKE_BUILD_TYPE=Release -DTWATCH_ADDON_SDK=ON
       - run: cmake --build build/sdk-simulator --parallel 2
       - run: ctest --test-dir build/sdk-simulator --output-on-failure
