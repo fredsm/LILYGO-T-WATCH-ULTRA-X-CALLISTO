@@ -38,6 +38,18 @@ bool tap_key(const char* key) {
     tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);
     return true;
 }
+bool enter_pin(const char* pin){
+    char key[2]={0,0};
+    for(unsigned i=0;i<4;++i){key[0]=pin[i];if(!tap_key(key))return false;}
+    return true;
+}
+bool open_pin_settings(const char* action){
+    settings_screen_show();pump();
+    auto* label=find(lv_screen_active(),action);
+    if(!label)return false;
+    lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);pump();
+    return pin_settings_is_active();
+}
 bool persisted_lock() {
     Preferences p;p.begin("watchlock",true);bool result=p.getBool("locked",false);p.end();return result;
 }
@@ -131,5 +143,40 @@ int main() {
     tap(205,250);CHECK(pin_lock_unlock_screen_active());
     CHECK(tap_key("1") && tap_key("2") && tap_key("3") && tap_key("4"));
     CHECK(!pin_lock_active() && !persisted_lock() && lv_screen_active()==home);
+    // First setup takes two matching entries; mismatches and cancellation
+    // must not replace the existing default PIN.
+    CHECK(open_pin_settings("Set PIN")&&find(lv_screen_active(),"Enter new 4-digit PIN"));
+    CHECK(enter_pin("0732")&&find(lv_screen_active(),"Confirm new PIN"));
+    CHECK(enter_pin("0733")&&find(lv_screen_active(),"PINs differ - enter new PIN"));
+    CHECK(!pin_settings_configured());
+    CHECK(enter_pin("0732")&&enter_pin("0732"));
+    CHECK(pin_settings_configured()&&find(lv_screen_active(),"PIN saved - press Back"));
+    sim::back_button_click();pump();CHECK(settings_screen_is_active());
+    CHECK(find(lv_screen_active(),"Change PIN"));
+    {Preferences p;CHECK(p.begin("watchlock",true));auto value=p.getString("pin_v1","");CHECK(value.length()==96);p.end();}
+    pin_lock_restore();CHECK(pin_settings_configured());
+    pin_lock_activate();tap(205,250);CHECK(pin_lock_unlock_screen_active());
+    CHECK(enter_pin("1234")&&pin_lock_active());
+    CHECK(enter_pin("0732")&&!pin_lock_active());
+
+    // Changes require the current custom PIN. Leaving (or screen-off) drops
+    // both current-PIN authorization and any unconfirmed new PIN.
+    CHECK(open_pin_settings("Change PIN")&&find(lv_screen_active(),"Enter current PIN"));
+    CHECK(enter_pin("1234")&&find(lv_screen_active(),"Incorrect current PIN"));
+    CHECK(enter_pin("0732")&&find(lv_screen_active(),"Enter new 4-digit PIN"));
+    CHECK(enter_pin("8675")&&find(lv_screen_active(),"Confirm new PIN"));
+    sim::back_button_click();pump();CHECK(settings_screen_is_active());
+    CHECK(open_pin_settings("Change PIN")&&find(lv_screen_active(),"Enter current PIN"));
+    CHECK(enter_pin("0732")&&tap_key("8"));
+    screenoff();CHECK(!pin_settings_is_active()&&power_screen_off());
+    screenon();pump();
+    CHECK(open_pin_settings("Change PIN")&&find(lv_screen_active(),"Enter current PIN"));
+    CHECK(enter_pin("0732")&&enter_pin("8675")&&enter_pin("8676"));
+    CHECK(find(lv_screen_active(),"PINs differ - enter new PIN"));
+    CHECK(enter_pin("8675")&&enter_pin("8675")&&find(lv_screen_active(),"PIN saved - press Back"));
+    sim::back_button_click();pump();CHECK(settings_screen_is_active());
+    pin_lock_restore();pin_lock_activate();tap(205,250);
+    CHECK(enter_pin("0732")&&pin_lock_active());
+    CHECK(enter_pin("8675")&&!pin_lock_active()&&lv_screen_active()==home);
     return 0;
 }

@@ -4,6 +4,7 @@
 #endif
 #include "settings_screen.h"
 #include "layout_manager_screen.h"
+#include "pin_lock_screen.h"
 #include "usb_sd.h"
 #include "power_manager.h"
 #include <LilyGoLib.h>
@@ -412,6 +413,7 @@ static void on_set_time_clicked(lv_event_t *e)
 }
 
 namespace {
+lv_obj_t* pin_action_label=nullptr;
 #ifdef TWATCH_ADDON_SDK
 lv_obj_t* addon_manager_row=nullptr;
 #endif
@@ -435,6 +437,7 @@ lv_obj_t* manager_row(const char* name,int y,lv_event_cb_t launch){
     return row;
 }
 void refresh_manager_rows(){
+    if(pin_action_label)lv_label_set_text(pin_action_label,pin_settings_configured()?"Change PIN":"Set PIN");
 #ifdef TWATCH_ADDON_SDK
     if(!addon_manager_row)return;
     if(addon_sdk_enabled())lv_obj_clear_flag(addon_manager_row,LV_OBJ_FLAG_HIDDEN);
@@ -442,9 +445,11 @@ void refresh_manager_rows(){
 #endif
 }
 void create_manager_rows(){
-    manager_row("Layout Manager",1360,[](lv_event_t*){layout_manager_screen_show_from_settings();});
+    auto* pin_row=manager_row("Watch PIN",1360,[](lv_event_t*){pin_settings_show();});
+    pin_action_label=lv_obj_get_child(lv_obj_get_child(pin_row,1),0);
+    manager_row("Layout Manager",1416,[](lv_event_t*){layout_manager_screen_show_from_settings();});
 #ifdef TWATCH_ADDON_SDK
-    addon_manager_row=manager_row("Add-on Manager",1416,[](lv_event_t*){addon_manager_screen_show(true);});
+    addon_manager_row=manager_row("Add-on Manager",1472,[](lv_event_t*){addon_manager_screen_show(true);});
 #endif
     refresh_manager_rows();
 }

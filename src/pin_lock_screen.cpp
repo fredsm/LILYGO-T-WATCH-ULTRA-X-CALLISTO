@@ -4,19 +4,100 @@
 #include "pin_lock_screen.h"
 #include "watch_display_geometry.h"
 #include "power_manager.h"
+#include "settings_screen.h"
 #include <Preferences.h>
 #include <cstring>
+#ifdef TWATCH_SIMULATOR
+#include <cstdint>
+#else
+#include <esp_random.h>
+#include <mbedtls/md.h>
+#include <mbedtls/pkcs5.h>
+#endif
 
 void clock_screen_show();
 void main_loop_request_lvgl_priority(int cycles);
 
 namespace {
-constexpr char PIN[] = "1234";
+constexpr char DEFAULT_PIN[] = "1234";
+constexpr unsigned PIN_LENGTH=4;
+constexpr unsigned SALT_BYTES=16, HASH_BYTES=32, RECORD_LENGTH=(SALT_BYTES+HASH_BYTES)*2;
+constexpr char RECORD_KEY[]="pin_v1";
+char credential[RECORD_LENGTH+1]={};
+bool configured=false;
+
+// Real devices use salted PBKDF2-HMAC-SHA256. Simulator Preferences is
+// process-local mock storage, so its verifier is deliberately a mock (not
+// a cryptographic security boundary and never copied to a physical watch).
+void wipe(void* data,size_t n){
+    volatile unsigned char* p=static_cast<volatile unsigned char*>(data);
+    while(n--)*p++=0;
+}
+bool derive(const char* pin,const unsigned char* salt,unsigned char* hash){
+#ifdef TWATCH_SIMULATOR
+    uint32_t state=2166136261u;
+    for(unsigned i=0;i<SALT_BYTES;++i)state=(state^salt[i])*16777619u;
+    for(unsigned i=0;i<PIN_LENGTH;++i)state=(state^static_cast<unsigned char>(pin[i]))*16777619u;
+    for(unsigned i=0;i<HASH_BYTES;++i){state=state*1664525u+1013904223u;hash[i]=state>>24;}
+    return true;
+#else
+    mbedtls_md_context_t ctx;
+    mbedtls_md_init(&ctx);
+    const auto* info=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    bool ok=info&&mbedtls_md_setup(&ctx,info,1)==0&&
+        mbedtls_pkcs5_pbkdf2_hmac(&ctx,reinterpret_cast<const unsigned char*>(pin),PIN_LENGTH,
+            salt,SALT_BYTES,4096,HASH_BYTES,hash)==0;
+    mbedtls_md_free(&ctx);
+    return ok;
+#endif
+}
+void random_salt(unsigned char* salt){
+#ifdef TWATCH_SIMULATOR
+    static uint32_t counter=1;
+    uint32_t state=++counter^lv_tick_get();
+    for(unsigned i=0;i<SALT_BYTES;++i){state=state*1664525u+1013904223u;salt[i]=state>>24;}
+#else
+    esp_fill_random(salt,SALT_BYTES);
+#endif
+}
+char hex_digit(unsigned n){return "0123456789abcdef"[n&15];}
+int hex_value(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
+void to_hex(const unsigned char* bytes,unsigned n,char* text){
+    for(unsigned i=0;i<n;++i){text[2*i]=hex_digit(bytes[i]>>4);text[2*i+1]=hex_digit(bytes[i]);}
+}
+bool from_hex(const char* text,unsigned n,unsigned char* bytes){
+    for(unsigned i=0;i<n;++i){int hi=hex_value(text[2*i]),lo=hex_value(text[2*i+1]);if(hi<0||lo<0)return false;bytes[i]=static_cast<unsigned char>(hi*16+lo);}
+    return true;
+}
+bool verify_pin(const char* pin){
+    if(!configured)return std::strcmp(pin,DEFAULT_PIN)==0;
+    if(std::strlen(credential)!=RECORD_LENGTH)return false;
+    unsigned char salt[SALT_BYTES],expected[HASH_BYTES],actual[HASH_BYTES]={};
+    if(!from_hex(credential,SALT_BYTES,salt)||!from_hex(credential+2*SALT_BYTES,HASH_BYTES,expected))return false;
+    bool ok=derive(pin,salt,actual);
+    unsigned diff=0;
+    for(unsigned i=0;i<HASH_BYTES;++i)diff|=actual[i]^expected[i];
+    wipe(actual,sizeof(actual));
+    return ok&&diff==0;
+}
+bool save_pin(const char* pin){
+    unsigned char salt[SALT_BYTES],hash[HASH_BYTES]={};
+    char record[RECORD_LENGTH+1]={};
+    random_salt(salt);
+    if(!derive(pin,salt,hash)){wipe(hash,sizeof(hash));return false;}
+    to_hex(salt,SALT_BYTES,record);to_hex(hash,HASH_BYTES,record+2*SALT_BYTES);wipe(hash,sizeof(hash));
+    Preferences prefs;
+    if(!prefs.begin("watchlock",false))return false;
+    bool ok=prefs.putString(RECORD_KEY,record)==RECORD_LENGTH;
+    prefs.end();
+    if(ok){std::memcpy(credential,record,sizeof(credential));configured=true;}
+    return ok;
+}
 constexpr uint32_t GREEN = 0x00ff80;
 lv_obj_t *home = nullptr, *indicator = nullptr, *shield = nullptr;
 lv_obj_t *unlock_screen = nullptr, *dots = nullptr, *message = nullptr;
 bool active = false;
-char entered[sizeof(PIN)] = {};
+char entered[PIN_LENGTH+1] = {};
 unsigned length = 0;
 
 void icon_color(lv_obj_t* icon, lv_color_t color) {
@@ -43,15 +124,17 @@ void update_home() {
     }
 }
 
-void update_dots() {
+void render_dots(lv_obj_t* target,unsigned count) {
     char masked[] = "  O  O  O  O  ";
     // Never display the digit itself, even briefly.
-    for (unsigned i = 0; i < length; ++i) masked[2 + i * 3] = '*';
-    lv_label_set_text(dots, masked);
+    for (unsigned i = 0; i < count; ++i) masked[2 + i * 3] = '*';
+    lv_label_set_text(target, masked);
 }
 
+void update_dots(){render_dots(dots,length);}
+
 void clear_entry() {
-    std::memset(entered, 0, sizeof(entered));
+    wipe(entered,sizeof(entered));
     length = 0;
     if (dots) update_dots();
     if (message) {
@@ -70,13 +153,13 @@ void digit_pressed(lv_event_t* event) {
         update_dots();
         return;
     }
-    if (length >= sizeof(PIN) - 1 || text[0] < '0' || text[0] > '9') return;
+    if (length >= PIN_LENGTH || text[0] < '0' || text[0] > '9') return;
     if (!length) clear_entry();
     entered[length++] = text[0];
     update_dots();
-    if (length != sizeof(PIN) - 1) return;
+    if (length != PIN_LENGTH) return;
 
-    if (std::strcmp(entered, PIN) == 0) {
+    if (verify_pin(entered)) {
         persist(false);
         active = false;
         clear_entry();
@@ -90,34 +173,33 @@ void digit_pressed(lv_event_t* event) {
     }
 }
 
-void build_keypad() {
-    if (unlock_screen) return;
+lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt,lv_event_cb_t on_digit) {
     auto* previous_display = lv_display_get_default();
     lv_display_set_default(lv_obj_get_display(home));
-    unlock_screen = lv_obj_create(nullptr);
+    auto* screen = lv_obj_create(nullptr);
     lv_display_set_default(previous_display);
-    lv_obj_clear_flag(unlock_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(unlock_screen, lv_color_hex(0x080e17), 0);
-    lv_obj_set_style_pad_all(unlock_screen, 0, 0);
-    lv_obj_set_style_border_width(unlock_screen, 0, 0);
-    lv_obj_set_style_text_color(unlock_screen, lv_color_white(), 0);
-    auto* icon = pin_lock_icon_create(unlock_screen, lv_color_hex(GREEN), 30);
+    lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_color(screen, lv_color_hex(0x080e17), 0);
+    lv_obj_set_style_pad_all(screen, 0, 0);
+    lv_obj_set_style_border_width(screen, 0, 0);
+    lv_obj_set_style_text_color(screen, lv_color_white(), 0);
+    auto* icon = pin_lock_icon_create(screen, lv_color_hex(GREEN), 30);
     lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 18);
-    auto* title = lv_label_create(unlock_screen);
-    lv_label_set_text(title, "UNLOCK WATCH");
+    auto* title = lv_label_create(screen);
+    lv_label_set_text(title,heading);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 56);
-    dots = lv_label_create(unlock_screen);
-    lv_obj_set_style_text_font(dots, &lv_font_montserrat_28, 0);
-    lv_obj_set_style_text_color(dots, lv_color_hex(GREEN), 0);
-    lv_obj_align(dots, LV_ALIGN_TOP_MID, 0, 92);
-    message = lv_label_create(unlock_screen);
-    lv_obj_set_style_text_font(message, &lv_font_montserrat_16, 0);
-    lv_obj_align(message, LV_ALIGN_TOP_MID, 0, 135);
+    mask = lv_label_create(screen);
+    lv_obj_set_style_text_font(mask, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_color(mask, lv_color_hex(GREEN), 0);
+    lv_obj_align(mask, LV_ALIGN_TOP_MID, 0, 92);
+    prompt = lv_label_create(screen);
+    lv_obj_set_style_text_font(prompt, &lv_font_montserrat_16, 0);
+    lv_obj_align(prompt, LV_ALIGN_TOP_MID, 0, 135);
 
     const char* keys[] = {"1","2","3","4","5","6","7","8","9","Clear","0",LV_SYMBOL_BACKSPACE};
     for (unsigned i = 0; i < 12; ++i) {
-        auto* button = lv_button_create(unlock_screen);
+        auto* button = lv_button_create(screen);
         lv_obj_set_size(button, 110, 67);
         lv_obj_set_pos(button, 30 + (i % 3) * 120, 166 + (i / 3) * 77);
         lv_obj_set_style_radius(button, 14, 0);
@@ -130,15 +212,77 @@ void build_keypad() {
         lv_obj_set_style_text_font(label, i == 9 ? &lv_font_montserrat_16 : &lv_font_montserrat_28, 0);
         lv_obj_center(label);
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(button, digit_pressed, LV_EVENT_CLICKED, nullptr);
+        lv_obj_add_event_cb(button, on_digit, LV_EVENT_CLICKED, nullptr);
     }
-    clear_entry();
+    return screen;
+}
+
+// Separate entry state: viewing PIN settings never changes lock state.
+enum class PinStage { Current, New, Confirm, Saved, Idle };
+lv_obj_t *pin_screen=nullptr,*pin_dots=nullptr,*pin_prompt=nullptr;
+PinStage stage=PinStage::Idle;
+char pending[PIN_LENGTH+1]={},candidate[PIN_LENGTH+1]={};
+unsigned pending_length=0;
+void reset_pin_flow(){
+    wipe(pending,sizeof(pending));wipe(candidate,sizeof(candidate));pending_length=0;stage=PinStage::Idle;
+}
+void pin_prompt_text(const char* text,bool error=false){
+    lv_label_set_text(pin_prompt,text);
+    lv_obj_set_style_text_color(pin_prompt,lv_color_hex(error?0xff6666:0x9baab8),0);
+}
+const char* stage_text(){
+    switch(stage){
+        case PinStage::Current:return "Enter current PIN";
+        case PinStage::New:return "Enter new 4-digit PIN";
+        case PinStage::Confirm:return "Confirm new PIN";
+        case PinStage::Saved:return "PIN saved - press Back";
+        default:return "";
+    }
+}
+void reset_pending(){
+    wipe(pending,sizeof(pending));pending_length=0;render_dots(pin_dots,0);
+}
+void pin_digit_pressed(lv_event_t* event){
+    if(active||lv_screen_active()!=pin_screen||stage==PinStage::Idle||stage==PinStage::Saved)return;
+    auto* button=static_cast<lv_obj_t*>(lv_event_get_target(event));
+    const char* text=lv_label_get_text(lv_obj_get_child(button,0));
+    if(text[0]=='C'){reset_pending();pin_prompt_text(stage_text());return;}
+    if(std::strcmp(text,LV_SYMBOL_BACKSPACE)==0){
+        if(pending_length)pending[--pending_length]=0;
+        render_dots(pin_dots,pending_length);return;
+    }
+    if(pending_length>=PIN_LENGTH||text[0]<'0'||text[0]>'9')return;
+    if(!pending_length)pin_prompt_text(stage_text());
+    pending[pending_length++]=text[0];render_dots(pin_dots,pending_length);
+    if(pending_length!=PIN_LENGTH)return;
+    if(stage==PinStage::Current){
+        bool ok=verify_pin(pending);reset_pending();
+        if(ok){stage=PinStage::New;pin_prompt_text(stage_text());}
+        else pin_prompt_text("Incorrect current PIN",true);
+        return;
+    }
+    if(stage==PinStage::New){
+        std::memcpy(candidate,pending,sizeof(candidate));reset_pending();
+        stage=PinStage::Confirm;pin_prompt_text(stage_text());return;
+    }
+    const bool match=std::strcmp(pending,candidate)==0;
+    const bool saved=match&&save_pin(candidate);
+    reset_pending();wipe(candidate,sizeof(candidate));
+    stage=saved?PinStage::Saved:PinStage::New;
+    if(saved){
+        pin_prompt_text(stage_text());
+        // Keep the success message visible and make the keypad inactive.
+        for(unsigned i=0;i<lv_obj_get_child_count(pin_screen);++i){
+            auto* child=lv_obj_get_child(pin_screen,i);
+            if(lv_obj_check_type(child,&lv_button_class))lv_obj_add_state(child,LV_STATE_DISABLED);
+        }
+    }else pin_prompt_text(match?"Save failed - enter new PIN":"PINs differ - enter new PIN",true);
 }
 
 void show_keypad() {
     if (!active || power_screen_off() || power_shutting_down() || power_is_asleep()) return;
     if (lv_screen_active() == unlock_screen) return;
-    build_keypad();
+    if(!unlock_screen)unlock_screen=build_pin_keypad("UNLOCK WATCH",dots,message,digit_pressed);
     clear_entry();
     main_loop_request_lvgl_priority(8);
     lv_screen_load(unlock_screen);
@@ -200,9 +344,14 @@ void pin_lock_init(lv_obj_t* clock) {
 
 void pin_lock_restore() {
     active = false;
+    configured=false;wipe(credential,sizeof(credential));reset_pin_flow();
     Preferences prefs;
     if (prefs.begin("watchlock", true)) {
         active = prefs.getBool("locked", false);
+        auto saved=prefs.getString(RECORD_KEY,"");
+        configured=saved.length()!=0;
+        // Malformed nonempty records fail closed rather than using 1234.
+        if(saved.length()==RECORD_LENGTH)std::memcpy(credential,saved.c_str(),RECORD_LENGTH);
         prefs.end();
     }
     clear_entry();
@@ -228,6 +377,7 @@ bool pin_lock_handle_button() {
     return true;
 }
 void pin_lock_on_screenoff() {
+    if(pin_settings_is_active())pin_settings_back();
     if (!active || !home) return;
     clear_entry();
     if (lv_screen_active() != home) lv_screen_load(home);
@@ -238,4 +388,27 @@ void pin_lock_enforce() {
         clear_entry();
         lv_screen_load(home);
     }
+}
+
+bool pin_settings_configured(){return configured;}
+bool pin_settings_is_active(){return pin_screen&&lv_screen_active()==pin_screen;}
+void pin_settings_show(){
+    if(active||!home||power_screen_off()||power_shutting_down()||power_is_asleep())return;
+    if(!pin_screen){
+        pin_screen=build_pin_keypad("WATCH PIN",pin_dots,pin_prompt,pin_digit_pressed);
+        lv_obj_add_event_cb(pin_screen,[](lv_event_t*){reset_pin_flow();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    }
+    reset_pin_flow();
+    stage=configured?PinStage::Current:PinStage::New;
+    reset_pending();pin_prompt_text(stage_text());
+    for(unsigned i=0;i<lv_obj_get_child_count(pin_screen);++i){
+        auto* child=lv_obj_get_child(pin_screen,i);
+        if(lv_obj_check_type(child,&lv_button_class))lv_obj_clear_state(child,LV_STATE_DISABLED);
+    }
+    main_loop_request_lvgl_priority(8);
+    lv_screen_load(pin_screen);
+}
+bool pin_settings_back(){
+    if(!pin_settings_is_active())return false;
+    reset_pin_flow();settings_screen_show();return true;
 }

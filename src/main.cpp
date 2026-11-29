@@ -1329,6 +1329,7 @@ static void update_clock()
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
+    if(pin_settings_back())return;
     if (lv_screen_active() == clock_screen)
         layout_open_home(HomeInput::Power);
     else if (tool_shortcuts_step(true)||layout_radio_step(true)) return;
@@ -1351,7 +1352,7 @@ static void navigation_back_step(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
-    if(layout_manager_screen_back())return;
+    if(pin_settings_back()||layout_manager_screen_back())return;
     if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
     if (diagnostics_screen_is_active()) {
         task_manager_show();

@@ -311,3 +311,18 @@ enabled as recovery/control surfaces. Shared drivers and essential OS services
 remain available; disabling a tool is not a firmware uninstall or radio kill
 switch. Stopping a worker uses its existing cooperative cleanup mechanism.
 The simulator uses session-local mock NVS, including during simulated reboots.
+
+### Watch PIN
+
+Open **Settings > Watch PIN**. On first setup, enter a four-digit PIN twice.
+Until setup succeeds, the legacy default PIN (1234) remains in effect.
+For later changes, verify the current PIN and enter the new PIN twice. Wrong
+current PINs, mismatched confirmation, or backing out do not modify the saved
+PIN. Screen-off cancels in-progress setup and clears entered digits.
+
+The keypad is masked; the physical Back button returns to Settings. Firmware
+stores a salted PBKDF2-HMAC-SHA256 verifier in the internal watchlock NVS
+namespace, not in SD settings or layout files. A successful change is used for
+the next unlock and restored at boot. A four-digit PIN is intended for local
+casual-access protection, not protection against an attacker with flash access.
+The simulator uses its session-only Preferences mock and a mock verifier.

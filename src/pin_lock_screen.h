@@ -13,3 +13,9 @@ void pin_lock_enforce();       // reject incidental navigation while locked
 
 // Shared padlock artwork for the clock status indicator and shortcut.
 lv_obj_t* pin_lock_icon_create(lv_obj_t* parent, lv_color_t color, int size);
+
+// Settings entry for first-time PIN creation and authenticated PIN changes.
+bool pin_settings_configured();
+bool pin_settings_is_active();
+void pin_settings_show();
+bool pin_settings_back();
