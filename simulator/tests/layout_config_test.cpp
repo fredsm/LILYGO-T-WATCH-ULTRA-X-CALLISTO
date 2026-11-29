@@ -12,6 +12,9 @@
 #include "../../src/tools_screen.h"
 #include "../../src/settings_screen.h"
 #include "../../src/layout_manager_screen.h"
+#ifdef TWATCH_ADDON_SDK
+#include "manager_screen.h"
+#endif
 #include "../../src/time_screen.h"
 #include "../../src/gps_screen.h"
 #include "../../src/calendar_screen.h"
@@ -126,12 +129,17 @@ int main(){
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
 #ifdef TWATCH_ADDON_SDK
     // Empty add-on registry: built-ins plus the permanent manager shortcut.
-    auto* addons=label(lv_screen_active(),"Add-ons");CHECK(addons);
+    auto* addons=label(lv_screen_active(),"Add-on Manager");CHECK(addons);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
     CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==LAYOUT_TOOL_COUNT);
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+1);
+    lv_obj_send_event(lv_obj_get_parent(addons),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(label(lv_screen_active(),"ADD-ON MANAGER"));
+    CHECK(addon_manager_screen_back());pump();
+    CHECK(tools_screen_is_active());
 #else
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT);
+    CHECK(!label(lv_screen_active(),"Add-on Manager"));
 #endif
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");CHECK(layout_tile);
     lv_obj_send_event(lv_obj_get_parent(layout_tile),LV_EVENT_CLICKED,nullptr);pump();

@@ -1969,7 +1969,14 @@ void tools_screen_create()
             if(!strcmp(lv_label_get_text(label),layout_tool_name(id)))layout_tiles[id]=tile;
     }
 #ifdef TWATCH_ADDON_SDK
-    auto* addons=manager_tile=make_tile(grid,"Add-ons");
+    // SDK control surface is built into the firmware, not an installed add-on.
+    auto* addons=manager_tile=make_tile(grid,"Add-on Manager");
+    // Match other built-in tiles and ensure the longer title fits.
+    lv_obj_set_style_text_font(lv_obj_get_child(addons,0),&lv_font_montserrat_16,0);
+    auto* addon_icon=lv_label_create(addons);
+    lv_label_set_text(addon_icon,LV_SYMBOL_DIRECTORY);
+    lv_obj_set_style_text_font(addon_icon,&lv_font_montserrat_48,0);
+    lv_obj_set_style_text_color(addon_icon,lv_color_hex(0x00cc88),0);lv_obj_center(addon_icon);
     lv_obj_add_event_cb(addons,[](lv_event_t*){addon_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
     tile_icons_passthrough(addons);
 #endif

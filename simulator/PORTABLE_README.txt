@@ -95,7 +95,7 @@ text and numeric keyboards use the shared 350-pixel safe-width layout; the
 physical corner radius is approximate and should be checked on the watch.
 
 
-Add-on SDK: enabled by default in this portable build. Open Tools > Add-ons
+Add-on SDK: enabled by default in this portable build. Open Tools > Add-on Manager
 (the final tile) or Settings > Add-on Manager > Open.
 The F6 hardware simulation panel has an "Add-on SDK enabled" checkbox.
 Unchecking it hides add-on tools and manager entry points, cancels pending

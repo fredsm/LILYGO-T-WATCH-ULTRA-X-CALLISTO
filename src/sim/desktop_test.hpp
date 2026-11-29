@@ -59,11 +59,11 @@ public:
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Wardriver");if(!label){ok=false;return;}lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);});wait();
         check(wardriver_screen_is_active,"Tools opens Wardriver");swipe(55,12,300,0);check(tools_screen_is_active,"Wardriver returns to Tools");
 #ifdef TWATCH_ADDON_SDK
-        check([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-ons");return addon_sdk_enabled()&&lv_obj_has_state(panel.sdk,LV_STATE_CHECKED)&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"SDK enabled by default");
+        check([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return addon_sdk_enabled()&&lv_obj_has_state(panel.sdk,LV_STATE_CHECKED)&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"SDK enabled by default");
         tap_panel(panel.sdk);
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-ons");return !addon_sdk_enabled()&&label&&lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK off hides manager");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return !addon_sdk_enabled()&&label&&lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK off hides manager");
         tap_panel(panel.sdk);
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-ons");return addon_sdk_enabled()&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK on restores manager");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return addon_sdk_enabled()&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK on restores manager");
 #endif
 
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);if(lv_obj_get_index(tile)!=0){ok=false;return;}lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();

@@ -74,7 +74,7 @@ openssl pkey -pubin -in addons-publisher.pem -outform DER | openssl dgst -sha256
 
 Keep the private key offline and outside the repository. Only the public PEM
 is copied temporarily to SD at `/Settings/addons-publisher.pem`. Open
-Settings → Add-on Manager (or Tools → Add-ons), Inspect public key, compare
+Settings → Add-on Manager → Open (or Tools → Add-on Manager), Inspect public key, compare
 the presented SHA-256 fingerprint with the independently obtained value,
 then explicitly trust the fingerprint. NVS stores the verified public key and
 source URL. Trust replacement/rotation is not implemented; an enrolled key
@@ -184,7 +184,7 @@ Enabled verified tools can appear at configured positions; unlisted enabled
 tools append in stable ID order. Missing/disabled references are dormant,
 not a parse error. Home routes fall back to the existing built-in assignment
 until a runtime is available. Tools show a runtime-pending indicator.
-The Add-ons manager tile remains reachable outside configurable tool order.
+The built-in Add-on Manager tile remains reachable outside configurable tool order.
 The standard non-opt-in build has its original parser and rejects add-on
 references; use an add-on-enabled build for these layouts.
 
