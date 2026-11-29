@@ -1,0 +1,186 @@
+# Extension source repository and release distribution
+
+Design decision: maintain the firmware and all official add-ons in two
+separately versioned Git repositories. The add-on repository is planned,
+not created by the firmware repository. It is the source of Lua scripts,
+JSON UI, optional assets, and C/C++ extension source. It consumes a released
+Watch SDK; it is not a copy of the firmware. No compilation or git client
+is required on the watch.
+
+## Proposed source tree
+
+```
+twatch-addons/
+  addons/
+    homeagents/
+      manifest.json
+      scripts/main.lua
+      ui/dashboard.json
+      assets/icon.png
+    calculator/
+      manifest.json
+      ui/calculator.json
+    signal-analyzer/
+      manifest.json
+      src/analyzer.cpp
+      ui/analyzer.json
+      CMakeLists.txt
+  sdk/                        # pinned released headers or fetched SDK artifact
+  tools/                      # validate, build, package, catalog, sign
+  .github/workflows/release.yml
+```
+
+Each package can have mixed-runtime tools. Keep the source/build tree separate
+from the distributable payload. The CI pipeline validates every manifest,
+checks JSON UI and Lua source syntax, builds native extensions for the
+supported target and exact SDK ABI, stages only declared runtime files and
+assets, creates independent versioned package archives, generates content
+hashes/signatures and publishes a release catalog. No C++ sources, SDK
+headers, debug symbols or compiler toolchain need to be sent to the watch.
+Lua stays as UTF-8 source; JSON-only tools are packaged without an interpreter.
+Keep native debug artifacts separately for crash decoding.
+
+## Versioning
+
+| Field | Meaning |
+|---|---|
+| Source repository release/tag | A published catalog snapshot, e.g. v1.4.0 |
+| Package ID | Stable reverse-DNS identity, e.g. net.example.homeagents |
+| Package version | Independent numeric version, e.g. 1.2.0 |
+| Tool ID | Stable ID within package; preserves layout and enable state |
+| SDK major/minor | Host service compatibility |
+| Native ABI tag | Exact binary target/toolchain/SDK ABI compatibility |
+| Artifact digest | Identity of exact released bytes |
+
+Increment the package version only when its distributable contents or
+compatibility contract change. A released version is immutable: do not
+replace an existing package version with different bytes. Reuse unchanged
+artifacts across catalog releases; do not force a package reinstall because
+the catalog tag changed. If a native rebuild for another ABI changes the
+artifact, publish a new version (v1 uses one target/ABI per native package).
+Retain the previous artifacts so pinned releases and rollback are usable.
+
+## Proposed release output
+
+```
+release v1.4.0/
+  repository.json
+  repository.sig
+  net.example.homeagents-1.2.0.zip
+  net.example.calculator-1.0.0.zip
+  net.example.signal-analyzer-2.1.0.zip
+```
+
+ZIP is the proposed transport, not yet the final archive format. Each
+package independently contains its manifest, Lua/JSON/ELF files and assets,
+plus a verifiable integrity inventory and signature envelope. The watch
+downloads the catalog first, and only selected package archives thereafter.
+It does not download the source tree or every release asset.
+
+Use a single configured HTTPS catalog URL in Add-on Manager. GitHub Releases
+can expose a stable latest-asset URL, for example (placeholder repository):
+
+```
+https://github.com/OWNER/twatch-addons/releases/latest/download/repository.json
+```
+
+A pinned release URL is also valid. See
+[GitHub linking to releases](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases).
+Account for GitHub's asset redirects using a bounded HTTPS-only redirect
+policy, validating destination, certificate and hostname for each hop and
+never forwarding credentials to another origin. Do not reuse the existing
+layout downloader's redirect-rejecting policy unchanged. No credentials
+or permanent access tokens should be embedded in firmware or published URLs.
+Private repositories would require a separately designed authenticated
+delivery mechanism; public artifact hosting does not require exposing the
+source repository.
+
+## Repository catalog versus installed catalog
+
+The remote signed repository catalog is a discovery index, not the watch's
+authoritative installed state. Example shape (illustrative, not a final schema):
+
+```json
+{
+  "catalog_version": 1,
+  "repository_id": "net.example.watch-addons",
+  "release": "1.4.0",
+  "sequence": 14,
+  "packages": [
+    {
+      "id": "net.example.homeagents",
+      "name": "HomeAgents",
+      "version": "1.2.0",
+      "sdk": {"major": 1, "minor": 0},
+      "runtimes": ["lua"],
+      "artifact": "https://example.invalid/releases/v1.4.0/homeagents-1.2.0.zip",
+      "bytes": 24576,
+      "sha256": "<64 hexadecimal characters>"
+    }
+  ]
+}
+```
+
+Catalog records include native target and ABI requirements when relevant.
+For mixed packages the complete set of tool runtime requirements must be
+represented, with authoritative verification against the downloaded manifest.
+Catalog bytes, package count, strings, artifact sizes and download time
+must be bounded. Verify signed catalog before publishing discovery entries;
+pin the publisher key to the configured source (with explicit trust
+enrollment/rotation); verify selected archive size/hash, package signature,
+identity/version and SDK compatibility again before installation. A signature
+authenticates the publisher, not native code safety. Reject accidental
+downgrades/replayed catalog sequences; a manual rollback is a separate
+explicit operation with compatibility and trust checks. The signing envelope,
+exact catalog schema, limits and archive format will be finalized in Phase 3
+with the SDK ABI from Phase 2.
+
+Local FFat installed catalog stores selected version, enabled tools, granted
+permissions and previous valid version. The cached remote catalog is separate
+and can be stale/offline without affecting installed apps. Package data
+remains in its existing namespaced directory, outside replaceable version
+directories.
+
+## Refresh and upgrades
+
+User-initiated **Refresh repository** downloads and verifies the catalog;
+compare package IDs and numeric versions with local state:
+
+| Remote versus local | Result |
+|---|---|
+| ID not installed | Available to install (no auto-install) |
+| Same version and digest | Installed, up to date |
+| Newer compatible version | Update available |
+| Newer incompatible version | Update blocked; keep existing version |
+| Same version, different digest | Reject publication/version conflict |
+| Older version | Keep installed version; no silent downgrade |
+| Removed from remote catalog | Keep installed package; show no longer listed |
+
+Offer **Update installed** (all eligible packages) and per-package Update /
+Install. Refresh alone does not execute extensions or alter installed state.
+Installation/updates run off the UI task and are transactional per package.
+Download and verify one archive at a time, stage on internal storage, check
+headroom, retire any running tool safely, then atomically switch the installed
+version pointer. Failed updates leave the previous version and data intact;
+do not activate partially written packages. Avoid forced updates while an
+extension is running: defer until it stops or request explicit close.
+
+Preserve existing tool IDs, enable/disable choices, layout shortcuts and
+granted permissions that are still requested. Newly added tools remain
+disabled until selected. Newly requested permissions or a runtime/trust
+change require approval; do not grant them implicitly. Removed tools become
+unavailable and their layout references dormant. Do not erase package data
+on update. Versioned data migrations (if needed) require separate rollback
+design before production releases. No automatic removal, installation, or
+network polling at boot.
+
+## Implementation placement
+
+Phase 1: distribution and version contracts (this document).
+Phase 2: SDK release artifacts and native ABI.
+Phase 3: repository URL configuration, signed catalog refresh, discovery,
+selection, per-package install/update/rollback and offline catalog behavior.
+Phases 4–6: runtime-specific build/validation toolchain.
+Phase 7: separate extensions repository CI, release publishing workflow and
+sample packages. Exact repository name, ownership and public/private hosting
+will be supplied when the user creates or identifies that repository.

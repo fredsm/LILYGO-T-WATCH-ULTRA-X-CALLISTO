@@ -62,6 +62,16 @@ An example multi-runtime manifest is in
 [fixtures](../simulator/tests/fixtures/addons/mixed-manifest.json). It is a
 contract fixture, **not** an installable or executable package.
 
+### Separate source repository
+
+A single separate Git repository will house official C/C++ source, Lua
+scripts, JSON UI and assets. A versioned release publishes a signed discovery
+catalog and individual immutable package archives with independent versions.
+The watch refreshes the catalog from a configured HTTPS URL, offers new
+packages for installation and upgrades of already installed compatible
+packages, and retains local enabled state and data on update. See
+[release distribution and upgrade contract](addon-repository.md).
+
 ## 1C. Lifecycle
 
 Keep installation state independent of execution state.
