@@ -526,6 +526,18 @@ uint32_t idle_blockers(){
 void resume_admission(){
     storage_resume();radio_manager_suspend(false);audio_suspend(false);
 }
+// Only after all shutdown blockers have cleared: darken the panel without
+// requiring the normal sleepDisplay() I2C rail-gating handshake. A display
+// command failure must never prevent ROM download entry.
+void blank_bootloader_display(){
+    instance.setBrightness(0);
+#ifdef TWATCH_SIMULATOR
+    sim::hardware.watch.set_display_on(false);
+#else
+    qspi_display_prepare_sleep(); // bounded, best-effort QSPI SLPIN
+#endif
+    off=true;
+}
 #ifndef TWATCH_SIMULATOR
 constexpr uint64_t back_wake_mask = 1ULL << GPIO_NUM_0;
 constexpr uint64_t button_wake_mask = (1ULL << PMU_INT) | back_wake_mask;
@@ -689,8 +701,11 @@ void deepsleep(){
         diagnostics_pause();pause_cpu_governor();screenlock();
         if(shutdown_target==ShutdownTarget::Bootloader){
 #ifndef TWATCH_SIMULATOR
-            // A restart does not require sleeping/gating the AMOLED. The
-            // extra I2C/SLPIN handshake can unnecessarily prevent ROM entry.
+            // Show Waiting before pausing the renderer; the panel stays
+            // available for a Blocked message until shutdown is committed.
+            lv_refr_now(nullptr);
+            // Do not gate the AMOLED rail or make its sleep command a
+            // shutdown prerequisite. Blank it only at the ROM handoff.
             qspi_display_pause(true);
             auto* timer=lv_display_get_refr_timer(lv_display_get_default());
             if(timer)lv_timer_pause(timer);
@@ -772,7 +787,9 @@ void deepsleep(){
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
             last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
             sim::leave_screen();
-            if(shutdown_target==ShutdownTarget::Bootloader)usb_persist_restart(RESTART_BOOTLOADER);
+            if(shutdown_target==ShutdownTarget::Bootloader){
+                blank_bootloader_display();usb_persist_restart(RESTART_BOOTLOADER);
+            }
             if(shutdown_target!=ShutdownTarget::Sleep)sim_wake(millis());
             return;
 #else
@@ -794,6 +811,7 @@ void deepsleep(){
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
             last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
             if(shutdown_target==ShutdownTarget::Bootloader){
+                blank_bootloader_display();
                 deep_wake_cookie=0;restart_in_rom_bootloader();
             }
             if(shutdown_target==ShutdownTarget::Restart){

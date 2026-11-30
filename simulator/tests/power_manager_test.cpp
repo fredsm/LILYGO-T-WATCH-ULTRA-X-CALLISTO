@@ -149,6 +149,8 @@ int main() {
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);
     power_tick(lv_tick_get());
     CHECK(!sim_bootloader_requested && power_shutting_down() && !power_screen_off());
+    CHECK(sim::hardware.watch.display_on() && sim::hardware.watch.brightness()>0);
+    CHECK(!std::strcmp(lv_label_get_text(lv_obj_get_child(boot,0)),"Waiting"));
     CHECK(power_lifecycle_stats().blockers&BlockStorage);
     lv_tick_inc(POWER_BOOTLOADER_DRAIN_TIMEOUT_MS+1);power_tick(lv_tick_get());
     CHECK(!sim_bootloader_requested && !power_shutting_down() && !power_screen_locked());
@@ -159,6 +161,8 @@ int main() {
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);CHECK(!sim_bootloader_requested);
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);
     power_tick(lv_tick_get());CHECK(sim_bootloader_requested);
+    CHECK(sim_bootloader_display_blank);
+    CHECK(sim::hardware.watch.display_on() && sim::hardware.watch.brightness()>0);
     lv_tick_inc(1501);sim::tick_boot();
     // Retentive light sleep does not prevent the independent PIN deadline.
     power_set_screenoff_timeout(60000,60000);
