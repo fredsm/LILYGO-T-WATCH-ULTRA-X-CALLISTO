@@ -68,9 +68,10 @@ int main(){
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
     CHECK(c.shortcut_count==8);
-    CHECK(c.tool_count==44&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==45&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[1]),"SD Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
@@ -78,7 +79,8 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[3]),"SD Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Wardriver")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Wardriver")); // unlisted tools follow ordered entries
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
@@ -140,6 +142,7 @@ int main(){
     CHECK(!tool_policy_enabled("AirTag")&&!airtag_is_running()&&!airtag_start());
     tool_policy_load();CHECK(!tool_policy_enabled("AirTag"));
     CHECK(!tool_policy_set("Tools Manager",false));
+    CHECK(!tool_policy_set("Memory Details",false));
     CHECK(tools_manager_back());pump();
     auto* air_tile=label(lv_screen_active(),"AirTag");CHECK(air_tile&&lv_obj_has_flag(lv_obj_get_parent(air_tile),LV_OBJ_FLAG_HIDDEN));
     CHECK(layout_restore_defaults()==LayoutResult::Ok&&!tool_policy_enabled("AirTag"));
@@ -229,9 +232,9 @@ int main(){
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");
     CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==0);
 #ifdef TWATCH_ADDON_SDK
-    constexpr unsigned manager_count=4;
+    constexpr unsigned manager_count=5;
 #else
-    constexpr unsigned manager_count=3;
+    constexpr unsigned manager_count=4;
 #endif
     auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count);
     auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
@@ -240,6 +243,8 @@ int main(){
     auto* tools_manager=label(lv_screen_active(),"Tools Manager");CHECK(tools_manager);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(tools_manager))==grid);
     CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==1);
+    auto* memory_details=label(lv_screen_active(),"Memory Details");CHECK(memory_details);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(memory_details))==manager_count-2);
     auto* sd_manager=label(lv_screen_active(),"SD Manager");CHECK(sd_manager);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(sd_manager))==grid);
     CHECK(lv_obj_get_index(lv_obj_get_parent(sd_manager))==manager_count-1);

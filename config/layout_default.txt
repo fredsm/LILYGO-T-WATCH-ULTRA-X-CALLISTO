@@ -2,7 +2,7 @@
 # Export or copy named TXT layouts into SD /Layouts, then select one in Tools > Layout Manager (or Settings shortcut). Swipe directions describe finger motion.
 # Reference inventory only; these lists do not register or enable screens.
 # Includes internal screens reached through their existing menus and workflows.
-available-screens = adsb, alarm, analyze, aprs, arp_mitm, badusb, ble_pair, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, deauther, diagnostics, drone, espnow, evil_twin, gatt_explorer, gps, home, layout_manager, lora, lora_analyze, map, meshtastic, meta, mic, mifare, mouse, nfc, nfc_credit, nfc_write, nodes, onboarding, pager, pet, phantom_flood, pin_lock, portscan, printer, quick_controls, rid_spoof, scan, sd_manager, send_message, settings, skimmer, stopwatch, subghz_sentinel, task_manager, tesla_cp, threat_radar, time, timer, tools, tpms, usb_sd, voice, wardriver, waterfall, webpanel, wifi, wifi_radio, wpa3_sae
+available-screens = adsb, alarm, analyze, aprs, arp_mitm, badusb, ble_pair, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, deauther, diagnostics, drone, espnow, evil_twin, gatt_explorer, gps, home, layout_manager, lora, lora_analyze, map, memory_details, meshtastic, meta, mic, mifare, mouse, nfc, nfc_credit, nfc_write, nodes, onboarding, pager, pet, phantom_flood, pin_lock, portscan, printer, quick_controls, rid_spoof, scan, sd_manager, send_message, settings, skimmer, stopwatch, subghz_sentinel, task_manager, tesla_cp, threat_radar, time, timer, tools, tpms, usb_sd, voice, wardriver, waterfall, webpanel, wifi, wifi_radio, wpa3_sae
 # Valid direct Home shortcut targets (none disables the shortcut).
 available-home-targets = none, time, meshtastic, tools, quick_controls, settings, gps, lora, wifi_radio, bluetooth, nfc, calendar, stopwatch, timer, alarm, diagnostics, task_manager
 # Keep at least one Home path to Settings.
@@ -15,7 +15,7 @@ home.power = gps
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Hide only changes presentation.
-tools.order = Layout Manager, SD Manager, Time, Wardriver, Scanner, WiFi, Analyze, Mouse, USB SD, Pager, TPMS, LoRa APRS, Tesla CP, AirTag, Skimmers, Evil Twin, Flock, Radar, Meta, Task Mgr, Pet, Pwn, Cameras, Deauth, ARP MitM, BLE Audit, Drone ID, GATT, Phantom, RID Spoof, Sentinel, Printer, Calmati, Mifare, Waterfall, ESP-NOW, Car, UDDA, ADS-B, Mic Rec, Assist, Panel, NFC Compare, WPA3 SAE
+tools.order = Layout Manager, Memory Details, SD Manager, Time, Wardriver, Scanner, WiFi, Analyze, Mouse, USB SD, Pager, TPMS, LoRa APRS, Tesla CP, AirTag, Skimmers, Evil Twin, Flock, Radar, Meta, Task Mgr, Pet, Pwn, Cameras, Deauth, ARP MitM, BLE Audit, Drone ID, GATT, Phantom, RID Spoof, Sentinel, Printer, Calmati, Mifare, Waterfall, ESP-NOW, Car, UDDA, ADS-B, Mic Rec, Assist, Panel, NFC Compare, WPA3 SAE
 tools.hide =
 
 # Favorite tool tiles, in page order (16 per page). Use exact Tools labels.

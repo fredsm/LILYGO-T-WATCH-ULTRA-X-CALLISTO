@@ -1,5 +1,6 @@
 #include "../../src/diagnostics_manager.h"
 #include "../../src/diagnostics_screen.h"
+#include "../../src/memory_manager.h"
 #include "../../src/task_manager.h"
 #include "../../src/power_manager.h"
 #include "../../src/sim/screens.hpp"
@@ -69,6 +70,22 @@ int main(){
     CHECK(find_label(lv_screen_active(),"Fixed frequency"));
     CHECK(find_label(lv_screen_active(),"RECENT UI STALLS"));
     CHECK(!task_manager_is_active());
+    auto* mem=find_label(lv_screen_active(),"Memory Details");CHECK(mem);
+    lv_obj_send_event(lv_obj_get_parent(mem),LV_EVENT_CLICKED,nullptr);
+    CHECK(memory_details_screen_is_active());
+    CHECK(find_label(lv_screen_active(),"SIMULATED DEMO"));
+    CHECK(find_label(lv_screen_active(),"TRACKED TOOL ALLOCATIONS"));
+    auto* capture=find_label(lv_screen_active(),"Capture baseline");CHECK(capture);
+    lv_obj_send_event(lv_obj_get_parent(capture),LV_EVENT_CLICKED,nullptr);
+    CHECK(find_label(lv_screen_active(),"Baseline at"));
+    auto* data=tw_memory::allocate(MemoryOwner::Scanner,1024);CHECK(data);
+    CHECK(memory_details_screen_back()&&diagnostics_screen_is_active());
+    memory_details_screen_show();
+    CHECK(find_label(lv_screen_active(),"Delta PSRAM +1024 B"));
+    tw_memory::release(MemoryOwner::Scanner,data,1024);
+    auto* clear=find_label(lv_screen_active(),"Clear baseline");CHECK(clear);
+    lv_obj_send_event(lv_obj_get_parent(clear),LV_EVENT_CLICKED,nullptr);
+    CHECK(find_label(lv_screen_active(),"No baseline captured"));
     diagnostics_reset();finish();snap=diagnostics_snapshot();CHECK(snap.ready&&snap.history_count==0&&snap.stalls==0);
     return 0;
 }

@@ -35,6 +35,7 @@
 #include "mouse_screen.h"
 #include "usb_sd_screen.h"
 #include "sd_manager_screen.h"
+#include "diagnostics_screen.h"
 #include "aprs_screen.h"
 #include "wifi_screen.h"
 #include "analyze_screen.h"
@@ -1580,6 +1581,7 @@ static lv_obj_t* layout_tiles[LAYOUT_TOOL_COUNT]={};
 static lv_obj_t* layout_manager_tile=nullptr;
 static lv_obj_t* tools_manager_tile=nullptr;
 static lv_obj_t* sd_manager_tile=nullptr;
+static lv_obj_t* memory_details_tile=nullptr;
 #ifdef TWATCH_ADDON_SDK
 namespace {
 struct AddonTile {std::string ref,name;lv_obj_t* tile=nullptr;bool runnable=false;};
@@ -1600,6 +1602,7 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Time")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
     if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
+    if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
     if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"Analyze"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"USB SD")||!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"AirTag"))return LV_SYMBOL_BLUETOOTH;
@@ -1879,6 +1882,7 @@ void tools_screen_apply_layout(){
 #ifdef TWATCH_ADDON_SDK
     if(manager_tile)lv_obj_move_to_index(manager_tile,manager_position++);
 #endif
+    if(memory_details_tile)lv_obj_move_to_index(memory_details_tile,manager_position++);
     if(sd_manager_tile)lv_obj_move_to_index(sd_manager_tile,manager_position++);
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
@@ -2160,6 +2164,9 @@ void tools_screen_create()
     lv_obj_set_style_text_font(layout_icon,&lv_font_montserrat_48,0);
     lv_obj_set_style_text_color(layout_icon,lv_color_hex(0x00cc88),0);lv_obj_align(layout_icon,LV_ALIGN_TOP_MID,0,20);
     lv_obj_add_event_cb(layout_tile,[](lv_event_t*){layout_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
+
+    memory_details_tile=make_tile(grid,"Memory Details");
+    lv_obj_add_event_cb(memory_details_tile,[](lv_event_t*){memory_details_screen_show();},LV_EVENT_CLICKED,nullptr);
 
     // lv_obj_create() makes objects LV_OBJ_FLAG_CLICKABLE by default, so the
     // icon shapes filling each tile's centre would otherwise become the touch

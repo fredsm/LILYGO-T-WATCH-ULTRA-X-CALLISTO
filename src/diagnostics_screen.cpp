@@ -1,4 +1,10 @@
 #include "memory_manager.h"
+#include "memory_details_data.h"
+#include "tools_screen.h"
+#include "wifi_radio_screen.h"
+#include "bluetooth_screen.h"
+#include "gps_screen.h"
+#include "lora_screen.h"
 #include "diagnostics_screen.h"
 #include "layout_config.h"
 #include "power_manager.h"
@@ -14,11 +20,23 @@
 #include "task_manager.h"
 #include <lvgl.h>
 #include <stdio.h>
+#include <new>
+#ifndef TWATCH_SIMULATOR
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+// ESP-IDF 4.4 S3 linker boundaries; weak for other toolchain layouts.
+extern "C" {
+extern char _data_start[] __attribute__((weak)), _data_end[] __attribute__((weak));
+extern char _bss_start[] __attribute__((weak)), _bss_end[] __attribute__((weak));
+extern char _iram_start[] __attribute__((weak)), _iram_end[] __attribute__((weak));
+}
+#endif
 
 namespace {
 lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
          *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr;
 lv_timer_t* timer=nullptr;
+void show_memory_details(bool from_diagnostics);
 lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
     auto* obj=lv_label_create(parent);
     lv_obj_set_width(obj,lv_pct(100));
@@ -220,6 +238,9 @@ void create() {
     label(body,"AUDIO SERVICE",true);audio=label(body,"");
     label(body,"POWER LIFECYCLE",true);power=label(body,"");
     label(body,"MEMORY",true);memory=label(body,"");
+    auto* details=lv_button_create(body);lv_obj_set_size(details,lv_pct(100),44);
+    auto* details_label=lv_label_create(details);lv_label_set_text(details_label,"Memory Details");lv_obj_center(details_label);
+    lv_obj_add_event_cb(details,[](lv_event_t*){show_memory_details(true);},LV_EVENT_CLICKED,nullptr);
     label(body,"TOOL MEMORY (TRACKED)",true);memory_tools=label(body,"");
     label(body,"SLOWEST OPERATIONS",true);timings=label(body,"");
     label(body,"RECENT UI STALLS",true);history=label(body,"");
@@ -229,3 +250,180 @@ void create() {
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
 bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;}
+
+namespace {
+using namespace memory_details;
+lv_obj_t* details_screen=nullptr;
+lv_obj_t *internal_label=nullptr,*external_label=nullptr,*component_label=nullptr,*task_label=nullptr,*comparison_label=nullptr;
+lv_obj_t* owner_rows[owner_count]{};
+bool from_diagnostics=false;
+Sample* live=nullptr;
+Sample* baseline=nullptr;
+bool baseline_valid=false;
+MemoryOwnerStats* last_rows=nullptr;
+uint32_t baseline_revision=0,rendered_revision=0;
+constexpr uint32_t physical_sram=512*1024;
+constexpr uint32_t physical_psram=8*1024*1024;
+
+#ifndef TWATCH_SIMULATOR
+Region heap_region(uint32_t caps){
+    multi_heap_info_t info{};
+    heap_caps_get_info(&info,caps);
+    Region r{};
+    r.capacity=heap_caps_get_total_size(caps);
+    r.used=info.total_allocated_bytes;r.free=info.total_free_bytes;
+    r.largest=info.largest_free_block;r.minimum=info.minimum_free_bytes;
+    return r;
+}
+uint32_t linked_size(const char* first,const char* last){
+    auto a=reinterpret_cast<uintptr_t>(first),b=reinterpret_cast<uintptr_t>(last);
+    return a&&b>=a?uint32_t(b-a):0;
+}
+#endif
+bool sample(Sample& out){
+    const auto d=diagnostics_snapshot();
+    out.uptime=d.uptime_ms;
+    // Record control state for before/after tests; these are not driver bytes.
+    out.controls=(wifi_radio_screen_is_powered()?1:0)|(bluetooth_screen_is_powered()?2:0)|
+        (gps_screen_is_powered()?4:0)|(lora_screen_is_powered()?8:0);
+#ifndef TWATCH_SIMULATOR
+    out.internal=heap_region(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    out.external=heap_region(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+#else
+    // Deliberately illustrative; never label simulated numbers as device data.
+    out.internal={};out.internal.capacity=320*1024;out.internal.free=d.heap;
+    out.internal.used=remainder(out.internal.capacity,out.internal.free);
+    out.internal.largest=d.largest;out.internal.minimum=d.min_heap;
+    out.external={};out.external.capacity=physical_psram;out.external.free=d.psram;
+    out.external.used=remainder(out.external.capacity,out.external.free);
+    out.external.largest=0;out.external.minimum=0;
+#endif
+    for(unsigned i=0;i<owner_count;++i)out.owners[i]=tw_memory::stats(static_cast<MemoryOwner>(i));
+    return out.internal.capacity!=0;
+}
+Sample* alloc_sample(){
+    auto* p=tw_memory::allocate(MemoryOwner::Other,sizeof(Sample));
+    return p?new(p) Sample{}:nullptr;
+}
+unsigned kb(uint32_t bytes){return bytes/1024;}
+const char* on(uint8_t flags,unsigned bit){return flags&bit?"on":"off";}
+void refresh_details(){
+    if(!live)live=alloc_sample();
+    if(!last_rows)last_rows=static_cast<MemoryOwnerStats*>(tw_memory::allocate(MemoryOwner::Other,sizeof(MemoryOwnerStats)*owner_count));
+    if(!live||!sample(*live)){
+        lv_label_set_text(internal_label,"Memory sample unavailable");return;
+    }
+    const auto& in=live->internal;const auto& ex=live->external;
+    const auto d=diagnostics_snapshot();
+    const uint32_t accounted_stack=tracked_stack(*live),accounted_psram=tracked_psram(*live);
+    lv_label_set_text_fmt(internal_label,
+        "%sPhysical SRAM: 512 KiB\nData heap capacity: %u KiB\nUsed heap: %u KiB\nFree heap: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB\nFree-block dispersion: %u%%\nOutside data heap (approx): %u KiB\nBLE 40 KiB target: %s",
+        d.simulated?"SIMULATED DEMO\n":"",kb(in.capacity),kb(in.used),kb(in.free),kb(in.largest),kb(in.minimum),
+        fragmentation(in),kb(remainder(physical_sram,in.capacity)),in.largest>=tw_memory::radio_block?"available":"low");
+#ifdef TWATCH_SIMULATOR
+    lv_label_set_text_fmt(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest/minimum: simulated unavailable",
+        kb(ex.capacity),kb(ex.used),kb(ex.free));
+#else
+    lv_label_set_text_fmt(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB",
+        kb(ex.capacity),kb(ex.used),kb(ex.free),kb(ex.largest),kb(ex.minimum));
+#endif
+    const uint32_t core_stacks=8192+(storage_stats().worker?4096:0)+(gps_service_stats().worker?3072:0);
+#ifndef TWATCH_SIMULATOR
+    const auto dram=linked_size(_data_start,_data_end)+linked_size(_bss_start,_bss_end);
+    const auto iram=linked_size(_iram_start,_iram_end);
+    lv_label_set_text_fmt(component_label,
+        "Linked DRAM data + BSS: %u KiB\nLinked IRAM span: %u KiB\nDisplay DMA staging: 8 KiB (static)\nUI/SD/GPS stack subtotal: %u KiB\nTracked tool stacks: %u KiB\nUnattributed internal heap (est.): %u KiB\nTracked PSRAM payload: %u KiB\nUnattributed PSRAM heap: %u KiB",
+        kb(dram),kb(iram),kb(core_stacks),kb(accounted_stack),kb(remainder(in.used,accounted_stack+core_stacks)),
+        kb(accounted_psram),kb(remainder(ex.used,accounted_psram)));
+#else
+    lv_label_set_text_fmt(component_label,"Linked DRAM / IRAM: hardware only\nDisplay DMA staging: 8 KiB (firmware)\nUI/SD/GPS stack subtotal: %u KiB\nTracked tool stacks: %u KiB\nUnattributed internal heap (est.): %u KiB\nTracked PSRAM payload: %u KiB\nUnattributed PSRAM heap: %u KiB",
+        kb(core_stacks),kb(accounted_stack),kb(remainder(in.used,accounted_stack+core_stacks)),
+        kb(accounted_psram),kb(remainder(ex.used,accounted_psram)));
+#endif
+    lv_label_set_text_fmt(task_label,
+        "UI / Arduino loop: 8 KiB, core 1\nUI minimum unused: %lu B\nSD worker: %s (4 KiB, core 0)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: two 3 KiB tasks, core 0\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
+        (unsigned long)d.ui_stack,storage_stats().worker?"present":"not reported",gps_service_stats().worker?"present":"not reported");
+    if(baseline_valid){
+        lv_label_set_text_fmt(comparison_label,
+            "Baseline at %lu s | Now %lu s\nWiFi %s -> %s | BLE %s -> %s\nGPS %s -> %s | LoRa %s -> %s\nInternal used: %+ld B\nInternal free: %+ld B\nLargest internal block: %+ld B\nPSRAM used: %+ld B\nTracked stack: %+ld B\nTracked PSRAM: %+ld B",
+            (unsigned long)(baseline->uptime/1000),(unsigned long)(live->uptime/1000),
+            on(baseline->controls,1),on(live->controls,1),on(baseline->controls,2),on(live->controls,2),
+            on(baseline->controls,4),on(live->controls,4),on(baseline->controls,8),on(live->controls,8),
+            (long)delta(in.used,baseline->internal.used),(long)delta(in.free,baseline->internal.free),
+            (long)delta(in.largest,baseline->internal.largest),(long)delta(ex.used,baseline->external.used),
+            (long)delta(accounted_stack,tracked_stack(*baseline)),(long)delta(accounted_psram,tracked_psram(*baseline)));
+    }else lv_label_set_text(comparison_label,"No baseline captured. Capture one, leave this screen to run a tool or radio, then return to compare.");
+    for(unsigned i=0;i<owner_count;++i){
+        auto owner=static_cast<MemoryOwner>(i);const auto& m=live->owners[i];
+        if(last_rows&&rendered_revision==baseline_revision&&lv_label_get_text(owner_rows[i])[0]){
+            const auto& old=last_rows[i];
+            if(old.bytes==m.bytes&&old.peak==m.peak&&old.stack==m.stack&&old.failures==m.failures)continue;
+        }
+        if(last_rows)last_rows[i]=m;
+        if(baseline_valid){
+            const auto& b=baseline->owners[i];
+            lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu\nDelta PSRAM %+ld B | Stack %+ld B",
+                tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,
+                (long)delta(m.bytes,b.bytes),(long)delta(m.stack,b.stack));
+        }else lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu%s",
+            tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,
+            m.stack?" | Worker active":m.bytes?" | Buffer present":" | No tracked allocation");
+    }
+    rendered_revision=baseline_revision;
+}
+void capture_baseline(){
+    if(!baseline)baseline=alloc_sample();
+    if(!baseline){lv_label_set_text(comparison_label,"Not enough PSRAM to capture baseline");return;}
+    baseline_valid=sample(*baseline);++baseline_revision;
+    refresh_details();
+}
+lv_obj_t* detail_label(const char* value,bool heading=false){
+    auto* l=label(details_screen,value,heading);lv_obj_set_width(l,350);return l;
+}
+void detail_button(const char* value,lv_event_cb_t cb){
+    auto* b=lv_button_create(details_screen);lv_obj_set_size(b,350,44);
+    auto* l=lv_label_create(b);lv_label_set_text(l,value);lv_obj_center(l);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+}
+void create_details(){
+    details_screen=lv_obj_create(nullptr);
+    lv_obj_set_style_bg_color(details_screen,lv_color_black(),0);
+    lv_obj_set_style_bg_opa(details_screen,LV_OPA_COVER,0);
+    lv_obj_set_style_pad_all(details_screen,0,0);
+    lv_obj_set_style_pad_top(details_screen,36,0);lv_obj_set_style_pad_bottom(details_screen,65,0);
+    lv_obj_set_style_pad_row(details_screen,12,0);
+    lv_obj_set_scroll_dir(details_screen,LV_DIR_VER);lv_obj_set_scrollbar_mode(details_screen,LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_set_flex_flow(details_screen,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(details_screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    auto* title=detail_label("MEMORY DETAILS",true);lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);
+    detail_label("INTERNAL SRAM",true);internal_label=detail_label("");
+    detail_label("EXTERNAL PSRAM",true);external_label=detail_label("");
+    detail_label("COMPONENT BREAKDOWN",true);component_label=detail_label("");
+    detail_label("Unattributed heap includes untracked system, radio, LVGL, drivers, queues, allocator overhead and application allocations. Static and heap figures are separate; compiler and runtime reports are not interchangeable.");
+    detail_label("SNAPSHOT COMPARISON",true);
+    detail_button("Capture baseline",[](lv_event_t*){capture_baseline();});
+    detail_button("Compare now",[](lv_event_t*){refresh_details();});
+    detail_button("Clear baseline",[](lv_event_t*){
+        if(baseline){baseline->~Sample();tw_memory::release(MemoryOwner::Other,baseline,sizeof(Sample));baseline=nullptr;}
+        baseline_valid=false;++baseline_revision;refresh_details();
+    });
+    comparison_label=detail_label("");
+    detail_label("TASK STACKS",true);task_label=detail_label("");
+    detail_label("TRACKED TOOL ALLOCATIONS",true);
+    detail_label("Stack bytes are active worker reservations, not high-water usage. A zero stack does not mean a tool is stopped. Buffers may be retained for history.");
+    for(unsigned i=0;i<owner_count;++i)owner_rows[i]=detail_label("");
+    lv_timer_create([](lv_timer_t*){if(memory_details_screen_is_active())refresh_details();},3000,nullptr);
+}
+void show_memory_details(bool from_diag){
+    from_diagnostics=from_diag;
+    if(!details_screen)create_details();
+    lv_screen_load(details_screen);lv_obj_scroll_to_y(details_screen,0,LV_ANIM_OFF);refresh_details();
+}
+}
+void memory_details_screen_show(){show_memory_details(false);}
+bool memory_details_screen_is_active(){return details_screen&&lv_screen_active()==details_screen;}
+bool memory_details_screen_back(){
+    if(!memory_details_screen_is_active())return false;
+    if(from_diagnostics)diagnostics_screen_show();else tools_screen_show();
+    return true;
+}

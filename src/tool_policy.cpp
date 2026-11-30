@@ -120,7 +120,7 @@ void stop(const char* ref){
 }
 bool tool_policy_protected(const char* ref){
     return ref&&(!strcmp(ref,"Time")||!strcmp(ref,"Task Mgr")||!strcmp(ref,"Layout Manager")||
-                 !strcmp(ref,"Tools Manager")||!strcmp(ref,"Add-on Manager"));
+                 !strcmp(ref,"Tools Manager")||!strcmp(ref,"Add-on Manager")||!strcmp(ref,"Memory Details"));
 }
 bool tool_policy_enabled(const char* ref){
     if(!ref||tool_policy_protected(ref))return true;

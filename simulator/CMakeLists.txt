@@ -137,6 +137,7 @@ endif()
 
 add_test(NAME ui_task_manager COMMAND screen_ui_test task_manager)
 add_test(NAME ui_diagnostics COMMAND screen_ui_test diagnostics)
+add_test(NAME ui_memory_details COMMAND screen_ui_test memory_details)
 add_test(NAME ui_quick_controls COMMAND screen_ui_test quick_controls)
 
 add_executable(screen_interaction_test tests/screen_interaction_test.cpp)

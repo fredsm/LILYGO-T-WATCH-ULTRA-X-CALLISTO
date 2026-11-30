@@ -56,3 +56,22 @@ largest block, minimum and PSRAM. Repeat with Bluetooth alone, WiFi alone,
 after a tool is stopped, and after disabling a tool. Check repeated start/stop
 and radio toggles, compare memory-report artifacts between builds. Keep the
 BLE safety guard until device measurements justify a change.
+
+## Memory Details tool
+Open **Tools > Memory Details**, pinned after Add-on Manager (or after Tools
+Manager if the SDK is omitted). It also opens from Diagnostics > Memory.
+Use the physical Back button to return to the launching management screen.
+The tool is part of the compiled layout inventory, supports saved layout
+visibility/favorites, and is protected against disabling like Task Manager.
+
+The screen reports actual data-capable internal and PSRAM heap stats, linked
+DRAM/IRAM spans where linker symbols are available, known core/worker stack
+reservations, and tracked per-owner PSRAM current/peak/worker/failure counters.
+Unattributed heap is shown separately, not assigned to radios or services by
+guesswork. Capture a baseline, leave the screen, start/stop a tool or radio,
+and return to compare signed memory deltas. The baseline is kept in PSRAM
+until cleared, replaced, or reboot; measurements include the memory view
+itself. Radio controls are recorded for context, not exact driver attribution.
+The pinned Arduino runtime does not enable full RTOS task enumeration; the UI
+stack watermark and known task reservations are shown instead. Simulator
+heap figures are deliberately illustrative and marked simulated.

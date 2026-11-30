@@ -138,13 +138,17 @@ int main(){
  if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==0,"Layout Manager is first"))return 21;
 auto* manager=label(lv_screen_active(),"Tools Manager");
  auto* sd=label(lv_screen_active(),"SD Manager");
- if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==1&&sd,"Tools and SD Managers exist"))return 21;
+ auto* mem=label(lv_screen_active(),"Memory Details");
+ if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==1&&sd&&mem,"Tools, memory and SD Managers exist"))return 21;
 #ifdef TWATCH_ADDON_SDK
  auto* addon=label(lv_screen_active(),"Add-on Manager");
- if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==2&&lv_obj_get_index(lv_obj_get_parent(sd))==3&&lv_obj_get_index(tile)==4,"Managers precede Time"))return 21;
+ if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==2&&lv_obj_get_index(lv_obj_get_parent(mem))==3&&lv_obj_get_index(lv_obj_get_parent(sd))==4&&lv_obj_get_index(tile)==5,"Managers precede Time"))return 21;
 #else
- if(!check(lv_obj_get_index(lv_obj_get_parent(sd))==2&&lv_obj_get_index(tile)==3,"Managers precede Time"))return 21;
+ if(!check(lv_obj_get_index(lv_obj_get_parent(mem))==2&&lv_obj_get_index(lv_obj_get_parent(sd))==3&&lv_obj_get_index(tile)==4,"Managers precede Time"))return 21;
 #endif
+ lv_obj_send_event(lv_obj_get_parent(mem),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(label(lv_screen_active(),"MEMORY DETAILS")!=nullptr,"Memory Details opens"))return 21;
+ sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Memory Details Back returns Tools"))return 21;
  lv_obj_scroll_to_view(tile,LV_ANIM_OFF);pump();lv_area_t t;lv_obj_get_coords(tile,&t);
  sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,true);sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,false);pump();
  if(!check(time_screen_is_active(),"tap Time tile"))return 22;

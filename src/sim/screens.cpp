@@ -98,6 +98,7 @@ const sim::Screen registry[]={
 #undef SIM_SCREEN
  {"task_manager",nullptr,show_task,task_active,nullptr},
  {"diagnostics",nullptr,diagnostics_screen_show,diagnostics_screen_is_active,nullptr},
+ {"memory_details",nullptr,memory_details_screen_show,memory_details_screen_is_active,nullptr},
  {"quick_controls",nullptr,sim::show_quick_controls,sim::quick_controls_active,nullptr},
 };
 }

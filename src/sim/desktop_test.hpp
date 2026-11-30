@@ -84,11 +84,13 @@ public:
         check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Tools Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==1;},"Tools Manager second");
 #ifdef TWATCH_ADDON_SDK
         check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==2;},"Add-on Manager third");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"SD Manager fourth");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"Time follows management tools");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"Memory Details fourth");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"SD Manager fifth");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");return label&&lv_obj_get_index(lv_obj_get_parent(label))==5;},"Time follows management tools");
 #else
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==2;},"SD Manager third without SDK");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"Time follows management tools");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==2;},"Memory Details third without SDK");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"SD Manager fourth without SDK");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"Time follows management tools");
 #endif
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
         check(time_screen_is_active,"Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");

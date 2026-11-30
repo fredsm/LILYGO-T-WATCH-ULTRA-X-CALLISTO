@@ -1,5 +1,6 @@
 #include "../../src/psram_table.h"
 #include "../../src/tool_queue.h"
+#include "../../src/memory_details_data.h"
 #include <cstdlib>
 #define CHECK(x) do { if(!(x)) std::abort(); } while(0)
 struct Entry { unsigned value; char name[32]; };
@@ -21,4 +22,12 @@ int main(){
     q.close();CHECK(!q&&!q.receive(out)&&!q.send(e)&&tw_memory::stats(owner).bytes==0);
     CHECK(q.open(2,owner)&&!q.receive(out)&&q.send(e));
     q.reset();CHECK(!q.receive(out));q.close();
+    memory_details::Region r{};r.free=45000;r.largest=11000;
+    CHECK(memory_details::fragmentation(r)==75);
+    r.largest=50000;CHECK(memory_details::fragmentation(r)==0);
+    r.free=0;CHECK(memory_details::fragmentation(r)==0);
+    CHECK(memory_details::delta(100,500)==-400&&memory_details::delta(1000,500)==500);
+    memory_details::Sample s{};s.owners[0].bytes=2048;s.owners[0].stack=4096;
+    CHECK(memory_details::tracked_stack(s)==4096&&memory_details::tracked_psram(s)==2048);
+    CHECK(memory_details::remainder(100,200)==0);
 }
