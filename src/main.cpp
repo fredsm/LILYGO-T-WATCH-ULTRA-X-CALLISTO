@@ -736,7 +736,9 @@ static void on_clock_gesture(lv_event_t *e)
     if (pin_lock_active()) return;
 
     lv_indev_t *indev = lv_event_get_indev(e);
+    if (!indev) return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    edge_navigation_consume_gesture(e);
     if (dir == LV_DIR_LEFT) layout_open_home(HomeInput::SwipeLeft);
     else if (dir == LV_DIR_RIGHT) layout_open_home(HomeInput::SwipeRight);
     else if (dir == LV_DIR_TOP) layout_open_home(HomeInput::SwipeUp);

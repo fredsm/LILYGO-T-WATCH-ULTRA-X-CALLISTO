@@ -1,3 +1,4 @@
+#include "edge_navigation.h"
 #include "map_screen.h"
 #include "gps_screen.h"
 #include "meshtastic.h"
@@ -412,6 +413,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT) {
+        edge_navigation_consume_gesture(e);
         // The swipe also fed PRESSING events to on_pan, which may have
         // shifted the view a bit during the gesture. Clear that side
         // effect so coming back to the map snaps to GPS rather than

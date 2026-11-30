@@ -181,6 +181,36 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);
  if(!check(nfc_screen_is_active(),"radio swipe to NFC"))return 50;
  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"radio right swipe wraps home"))return 51;
+ // A gesture that begins on a real control must neither toggle it nor
+ // pass the remaining contact to the next screen. Test the same input path
+ // as firmware (the simulator no longer cancels contacts separately).
+ sim::power_button_click();pump();
+ if(!check(gps_screen_is_active(),"GPS before control-origin swipe"))return 67;
+ lv_obj_t* gps_switch=nullptr;
+ for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+  auto* child=lv_obj_get_child(lv_screen_active(),i);
+  if(lv_obj_check_type(child,&lv_switch_class)){gps_switch=child;break;}
+ }
+ if(!check(gps_switch!=nullptr,"GPS switch exists"))return 68;
+ lv_area_t gps_bounds;lv_obj_get_coords(gps_switch,&gps_bounds);
+ const int gx=(gps_bounds.x1+gps_bounds.x2)/2,gy=(gps_bounds.y1+gps_bounds.y2)/2;
+ const bool gps_before=gps_screen_is_powered(),lora_before=lora_screen_is_powered();
+ swipe(gx,gy,240,0);
+ if(!check(lora_screen_is_active()&&gps_screen_is_powered()==gps_before&&lora_screen_is_powered()==lora_before,
+           "swipe over GPS switch navigates once without changing radios"))return 69;
+ swipe(355,12,-300,0);
+ if(!check(gps_screen_is_active(),"swipe back to GPS"))return 70;
+ sample(gx,gy,true);sample(gx,gy,false);pump();
+ if(!check(gps_screen_is_powered()!=gps_before,"intentional GPS switch tap still works"))return 71;
+ sample(gx,gy,true);sample(gx,gy,false);pump();
+ if(!check(gps_screen_is_powered()==gps_before,"second tap restores GPS state"))return 72;
+ sim::show_home();pump();
+ swipe(330,250,-240,0);
+ auto* first_shortcut=label(lv_screen_active(),"Layout Manager");
+ if(!check(first_shortcut!=nullptr,"shortcut tile for swipe test"))return 73;
+ lv_area_t shortcut;lv_obj_get_coords(lv_obj_get_parent(first_shortcut),&shortcut);
+ swipe((shortcut.x1+shortcut.x2)/2,(shortcut.y1+shortcut.y2)/2,240,0);
+ if(!check(lv_screen_active()==home,"swiping on a favorite tile returns home without launching it"))return 74;
  // Global edge gestures are independent of content scroll boundaries.
  sim::power_button_click();pump();if(!check(gps_screen_is_active(),"power still advances from home"))return 57;
  swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from a radio screen"))return 58;

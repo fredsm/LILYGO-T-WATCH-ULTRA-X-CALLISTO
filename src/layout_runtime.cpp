@@ -1,3 +1,4 @@
+#include "edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "manager_screen.h"
 #endif
@@ -350,7 +351,9 @@ bool layout_radio_step(bool forward){
 void layout_radio_gesture(lv_event_t* e){
     auto* input=lv_event_get_indev(e);if(!input)return;
     auto dir=lv_indev_get_gesture_dir(input);
-    if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)layout_radio_step(dir==LV_DIR_RIGHT);
+    if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT){
+        edge_navigation_consume_gesture(e);layout_radio_step(dir==LV_DIR_RIGHT);
+    }
 }
 void layout_open_home(HomeInput input){
     if(power_screen_off()||power_shutting_down()||pin_lock_active())return;

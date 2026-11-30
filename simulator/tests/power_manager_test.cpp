@@ -130,12 +130,18 @@ int main() {
     lv_tick_inc(1501);sim::tick_boot();
     settings_screen_show();
     auto* restart=find_action(lv_screen_active(),"Restart Watch");CHECK(restart);
+    auto* launch=find_action(lv_screen_active(),"Layout Manager");CHECK(launch);
+    lv_obj_update_layout(lv_screen_active());
+    CHECK(lv_obj_get_width(launch)>=130 && lv_obj_get_height(launch)>=48);
+    CHECK(lv_obj_get_width(restart)>=130 && lv_obj_get_height(restart)>=48);
     lv_obj_send_event(restart,LV_EVENT_CLICKED,nullptr);CHECK(!power_shutting_down());
     lv_obj_send_event(restart,LV_EVENT_CLICKED,nullptr);CHECK(power_shutting_down());
     power_tick(lv_tick_get());CHECK(!power_is_asleep()&&!power_shutting_down());
     lv_tick_inc(1501);sim::tick_boot();
     settings_screen_show();
     auto* boot=find_action(lv_screen_active(),"USB Bootloader");CHECK(boot);
+    lv_obj_update_layout(lv_screen_active());
+    CHECK(lv_obj_get_width(boot)>=130 && lv_obj_get_height(boot)>=48);
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);CHECK(!sim_bootloader_requested);
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);
     power_tick(lv_tick_get());CHECK(sim_bootloader_requested);

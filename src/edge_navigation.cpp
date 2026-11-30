@@ -13,6 +13,7 @@ namespace {
 lv_indev_t* pointer=nullptr;
 lv_indev_read_cb_t original_read=nullptr;
 lv_obj_t* contact_screen=nullptr;
+lv_obj_t* pressed_screen=nullptr;
 lv_obj_t* pending_screen=nullptr;
 bool (*navigate_action)(EdgeAction)=nullptr;
 EdgeGesture gesture;
@@ -34,7 +35,9 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
     // The vendor adapter reports a failed I2C read as release. Do not turn
     // that artificial release into a system navigation gesture.
     if(twatch_i2c_touch_failed()){
-        gesture.reset();contact_screen=nullptr;down=false;
+        // Treat an I2C failure as a cancelled contact, never a tap.
+        if(down)lv_indev_wait_release(input);
+        gesture.reset();contact_screen=nullptr;pressed_screen=nullptr;down=false;
         pending=EdgeAction::None;return;
     }
 #endif
@@ -43,7 +46,12 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
     const bool pressed=data->state==LV_INDEV_STATE_PRESSED;
     lv_point_t point=data->point;
     lv_display_rotate_point(display,&point); // same logical coordinates as LVGL
+    // Any screen transition during an existing contact owns that contact
+    // until physical release, including transitions triggered on the last
+    // pressed sample. Do this before LVGL can hit-test the new screen.
+    if(down&&active!=pressed_screen)lv_indev_wait_release(input);
     if(pressed&&!down){
+        pressed_screen=active;
         pending=EdgeAction::None;
         contact_screen=allowed()?active:nullptr;
         gesture.reset();
@@ -64,7 +72,7 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
             pending_screen=active;
             pending_at=retry_at=lv_tick_get();dispatched=false;
         }
-        contact_screen=nullptr;
+        contact_screen=nullptr;pressed_screen=nullptr;
     }
     down=pressed;
 }
@@ -81,7 +89,7 @@ void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
         if(cb==read_pointer)return;
         if(!cb)continue;
         pointer=input;original_read=cb;
-        down=false;gesture.reset();pending=EdgeAction::None;
+        down=false;pressed_screen=nullptr;gesture.reset();pending=EdgeAction::None;
         lv_indev_set_read_cb(pointer,read_pointer);
         return;
     }

@@ -1,3 +1,4 @@
+#include "edge_navigation.h"
 #include "psram_table.h"
 #include "keyboard_manager.h"
 #include "send_message_screen.h"
@@ -380,6 +381,7 @@ static void on_gesture(lv_event_t *e)
     // Entered from the ESP-NOW screen: any swipe returns there rather than
     // dropping into the Meshtastic nodes/map swipe chain.
     if (s_transport == TRANSPORT_ESPNOW) {
+        edge_navigation_consume_gesture(e);
         s_transport = TRANSPORT_MESH;
         s_dest_node = 0xFFFFFFFFu;
         espnow_screen_show();
@@ -387,6 +389,7 @@ static void on_gesture(lv_event_t *e)
     }
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)edge_navigation_consume_gesture(e);
     if (dir == LV_DIR_LEFT) {
         nodes_screen_show();
     } else if (dir == LV_DIR_RIGHT) {

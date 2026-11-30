@@ -1,3 +1,4 @@
+#include "edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "manager_screen.h"
 #include "platform_hooks.h"
@@ -96,11 +97,13 @@ static void on_gesture(lv_event_t *e)
     // upward flick would exit to the clock and the lower tiles (Cameras,
     // Deauth, Waterfall, ESP-NOW) would be unreachable.
     if (dir == LV_DIR_TOP) {
-        if (!s_tools_grid || lv_obj_get_scroll_bottom(s_tools_grid) <= 4)
-            clock_screen_show();
+        if (!s_tools_grid || lv_obj_get_scroll_bottom(s_tools_grid) <= 4){
+            edge_navigation_consume_gesture(e);clock_screen_show();
+        }
     } else if (dir == LV_DIR_BOTTOM) {
-        if (s_tools_grid && lv_obj_get_scroll_top(s_tools_grid) <= 4)
-            clock_screen_show();
+        if (s_tools_grid && lv_obj_get_scroll_top(s_tools_grid) <= 4){
+            edge_navigation_consume_gesture(e);clock_screen_show();
+        }
     }
 }
 
@@ -1681,7 +1684,9 @@ void render_favorites(unsigned page){
         lv_obj_add_event_cb(favorites_screen,[](lv_event_t* e){
             auto* in=lv_event_get_indev(e);if(!in)return;
             auto dir=lv_indev_get_gesture_dir(in);
-            if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)tool_shortcuts_step(dir==LV_DIR_LEFT);
+            if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT){
+                edge_navigation_consume_gesture(e);tool_shortcuts_step(dir==LV_DIR_LEFT);
+            }
         },LV_EVENT_GESTURE,nullptr);
     }
     favorite_page=page;

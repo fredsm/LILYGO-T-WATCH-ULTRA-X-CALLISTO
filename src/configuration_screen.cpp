@@ -1,3 +1,4 @@
+#include "edge_navigation.h"
 void clock_screen_show();
 #include "keyboard_manager.h"
 #include "configuration_screen.h"
@@ -319,6 +320,8 @@ static void on_announce_interval_changed(lv_event_t *)
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
+    if(lv_indev_get_gesture_dir(indev)==LV_DIR_LEFT||lv_indev_get_gesture_dir(indev)==LV_DIR_RIGHT)
+        edge_navigation_consume_gesture(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_LEFT) {
         configuration_screen_commit();
         save_config_to_sd();

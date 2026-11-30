@@ -19,14 +19,9 @@ inline void prepare_tools_scroll(){
         lv_obj_set_scroll_dir(child,static_cast<lv_dir_t>(directions));
     }
 }
-// A screen can change inside the original gesture callback. Keep the rest of
-// that contact from being interpreted as a second swipe on the new screen.
-inline void dispatch_pointer(lv_indev_t* input, bool pressed) {
+// Contact cancellation lives in shared edge_navigation, not the simulator.
+inline void dispatch_pointer(lv_indev_t* input, bool /*pressed*/) {
     prepare_tools_scroll();
-    auto* before=lv_screen_active();
     lv_indev_read(input);
-    if(before!=lv_screen_active()){
-        if(pressed)lv_indev_wait_release(input);
-    }
 }
 }

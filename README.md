@@ -90,7 +90,7 @@
 
 **System & misc**
 - Task Mgr · Layout Manager · USB SD (mass storage)
-- Firmware flashing: Settings > USB Bootloader (confirmation required)
+- Firmware flashing: Settings > USB Bootloader (confirmation required). Wait for the ESP32-S3 ROM USB Serial/JTAG port to appear; select that port in PlatformIO if it differs from the normal watch CDC/MSC port.
 - Mic Rec · Assist · Calmati · UDDA · Cameras · Printer
 
 ---

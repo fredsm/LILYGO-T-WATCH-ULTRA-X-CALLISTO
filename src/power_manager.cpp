@@ -28,6 +28,14 @@
 #include <Preferences.h>
 #ifndef TWATCH_SIMULATOR
 #include <esp_sleep.h>
+#include <esp_system.h>
+#include <driver/periph_ctrl.h>
+#include <soc/rtc_cntl_reg.h>
+#include <soc/usb_serial_jtag_reg.h>
+#include <soc/usb_serial_jtag_struct.h>
+#include <hal/usb_phy_ll.h>
+#include <esp32s3/rom/usb/usb_persist.h>
+#include <esp32s3/rom/usb/chip_usb_dw_wrapper.h>
 #include <driver/rtc_io.h>
 #include <esp32-hal-cpu.h>
 #include <esp_attr.h>
@@ -533,6 +541,27 @@ bool arm_power_wakeup(){
     return esp_sleep_enable_ext1_wakeup(button_wake_mask,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
 #endif
 }
+// After the storage and radio shutdown, switch the composite TinyUSB device
+// to the ESP32-S3 ROM serial downloader. Unlike usb_persist_restart(),
+// this does not depend on a free shutdown-handler slot or allocating a USB
+// bus-reset semaphore/interrupt while internal RAM is scarce.
+[[noreturn]] void restart_in_rom_bootloader(){
+    // Give the host a real disconnect before exposing the different USB PID.
+    tud_disconnect();
+    delay(150);
+    periph_module_reset(PERIPH_USB_MODULE);
+    periph_module_disable(PERIPH_USB_MODULE);
+    CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
+        RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+    CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
+        USB_SERIAL_JTAG_PHY_SEL | USB_SERIAL_JTAG_USB_PAD_ENABLE);
+    usb_phy_ll_int_jtag_enable(&USB_SERIAL_JTAG);
+    // Do not carry the application CDC/MSC descriptors into the ROM.
+    chip_usb_set_persist_flags(0);
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    esp_restart();
+}
+
 bool controllers_down(){
     // Stop only after managed leases have drained. Check actual SDK state,
     // not the cached radio toggle. Accepted stop/deinit must finish first.
@@ -700,7 +729,7 @@ void deepsleep(){
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
             last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
             if(shutdown_target==ShutdownTarget::Bootloader){
-                deep_wake_cookie=0;usb_persist_restart(RESTART_BOOTLOADER);return;
+                deep_wake_cookie=0;restart_in_rom_bootloader();
             }
             if(shutdown_target==ShutdownTarget::Restart){
                 deep_wake_cookie=0;ESP.restart();return;

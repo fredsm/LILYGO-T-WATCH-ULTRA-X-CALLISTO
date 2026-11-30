@@ -475,7 +475,7 @@ lv_obj_t* addon_manager_row=nullptr;
 #endif
 lv_obj_t* manager_row(const char* name,int y,lv_event_cb_t launch){
     auto* row=lv_obj_create(settings_screen);
-    lv_obj_set_size(row,380,48);
+    lv_obj_set_size(row,380,52);
     lv_obj_set_style_bg_opa(row,LV_OPA_TRANSP,0);
     lv_obj_set_style_border_width(row,0,0);
     lv_obj_set_style_pad_all(row,0,0);
@@ -487,8 +487,9 @@ lv_obj_t* manager_row(const char* name,int y,lv_event_cb_t launch){
     lv_obj_set_style_text_color(label,lv_color_hex(0x00aa00),0);
     lv_obj_align(label,LV_ALIGN_LEFT_MID,0,0);
     auto* button=lv_button_create(row);
-    lv_obj_set_size(button,106,40);lv_obj_align(button,LV_ALIGN_RIGHT_MID,0,0);
-    auto* text=lv_label_create(button);lv_label_set_text(text,"Open");lv_obj_center(text);
+    lv_obj_set_size(button,134,48);lv_obj_align(button,LV_ALIGN_RIGHT_MID,0,0);
+    auto* text=lv_label_create(button);lv_label_set_text(text,"Open");
+    lv_obj_set_style_text_font(text,&lv_font_montserrat_18,0);lv_obj_center(text);
     lv_obj_add_event_cb(button,launch,LV_EVENT_CLICKED,nullptr);
     return row;
 }
