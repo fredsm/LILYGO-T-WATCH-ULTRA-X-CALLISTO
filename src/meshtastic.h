@@ -22,6 +22,7 @@ struct MeshMessage {
     uint8_t  hop_limit;
 };
 
+bool meshtastic_prepare(); // allocate PSRAM histories before claiming radio
 void meshtastic_set_active(bool active);
 void meshtastic_bg_tick();
 

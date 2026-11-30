@@ -13,7 +13,7 @@
 // sets both. Manual Time always wins: while it's on, none of this touches the
 // clock.
 
-void timezone_init();                            // register WiFi hook + worker
+void timezone_init();                            // register WiFi hook (worker created on demand)
 void timezone_load_on_boot();                    // restore saved offset (unless manual)
 void timezone_note_detected(int offset_hours);   // persist a freshly-detected offset
 void timezone_bg_tick();                         // main loop: apply background WiFi results

@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "spi_bus_manager.h"
 #include "status_cache.h"
 #include "meshtastic.h"
@@ -114,7 +115,7 @@ static uint32_t      s_pos_request_dest    = 0;
 // Outgoing-TEXT tracker. Each entry holds the pkt_id we generated +
 // the message body so the Send screen can poll for ACK state. Newest
 // at index 0; aged out by bg_tick once PENDING crosses kAckTimeoutMs.
-static MeshOutgoing  s_outgoing[MESH_MAX_OUTGOING];
+static MeshOutgoing* s_outgoing = nullptr;
 static int           s_outgoing_count = 0;
 static const uint32_t kAckTimeoutMs   = 30000;
 static char          s_long_name[MESH_MAX_LONG_NAME]   = "T-Watch Ultra";
@@ -133,12 +134,12 @@ static uint8_t  s_rb_head         = 0;   // next slot to send
 static uint8_t  s_rb_count        = 0;   // queued items
 static uint32_t s_rb_send_after_ms = 0;  // earliest millis() to send next
 
-static MeshMessage s_msgs[MESH_MAX_MESSAGES];
+static MeshMessage* s_msgs = nullptr;
 static int s_count  = 0;   // messages stored (max MESH_MAX_MESSAGES)
 static int s_total  = 0;   // total ever received
 static int s_unread = 0;
 
-static MeshNode s_nodes[MESH_MAX_NODES];
+static MeshNode* s_nodes = nullptr;
 static int      s_node_count = 0;   // distinct nodes heard (max MESH_MAX_NODES)
 
 static volatile int  s_isr_count = 0;
@@ -1591,8 +1592,15 @@ static void process_packet(const uint8_t *buf, size_t len,
 
 // --- Public API ---
 
+bool meshtastic_prepare(){
+    return ensure_psram_table(s_outgoing,MESH_MAX_OUTGOING) &&
+        ensure_psram_table(s_msgs,MESH_MAX_MESSAGES) &&
+        ensure_psram_table(s_nodes,MESH_MAX_NODES);
+}
+
 void meshtastic_set_active(bool active)
 {
+    if(active&&!meshtastic_prepare())return;
     s_active = active;
     if (active) {
         if (s_node_id == 0) s_node_id = derive_node_id();
@@ -2096,7 +2104,7 @@ const MeshMessage *meshtastic_get_message(int idx)
 // clock-face indicator drops back to its idle state.
 void meshtastic_clear_messages()
 {
-    memset(s_msgs, 0, sizeof(s_msgs));
+    if(s_msgs)memset(s_msgs,0,sizeof(MeshMessage)*MESH_MAX_MESSAGES);
     s_count  = 0;
     s_unread = 0;
     clock_screen_set_mesh_count(0);

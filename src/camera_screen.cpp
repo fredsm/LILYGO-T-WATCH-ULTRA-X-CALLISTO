@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "camera_screen.h"
 #include "cam_audit.h"
@@ -58,12 +59,12 @@ static lv_obj_t *btn_lan, *btn_lan_lbl;
 static CamMode       s_mode = CM_RF;
 static bool          s_rf_on = false;
 
-static CamDev        s_dev[CAM_MAX];
+static CamDev*       s_dev = nullptr;
 static int           s_dev_count = 0;
 static QueueHandle_t s_queue = nullptr;
 static bool          s_dirty  = false;
 
-static CamFinding    s_find[CAM_MAX];
+static CamFinding*   s_find = nullptr;
 static int           s_find_count = 0;
 
 // ---- OFF-AIR capture callbacks (WiFi / BLE task context) --------------------
@@ -544,7 +545,9 @@ void camera_screen_create()
 void camera_screen_show()
 {
     if(!tool_policy_enabled("Cameras"))return;
+    if(!ensure_psram_table(s_dev,CAM_MAX)||!ensure_psram_table(s_find,CAM_MAX))return;
     if (!s_queue) s_queue = xQueueCreate(CAM_QLEN, sizeof(CamHit));
+    if(!s_queue)return;
     lv_scr_load(screen);
     // Already on a network? Start in LAN mode (idle) so we don't tear down the
     // association with promiscuous. Otherwise fall back to the off-air scan.

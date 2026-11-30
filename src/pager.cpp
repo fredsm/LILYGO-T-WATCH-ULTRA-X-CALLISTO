@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "pager.h"
@@ -74,7 +75,7 @@ static uint32_t  s_scan_hop_at_ms    = 0;
 static uint32_t  s_scan_sticky_until = 0;
 
 // Ring buffer — s_head is the index of the newest message.
-static PagerMsg  s_msgs[PAGER_MSG_MAX];
+static PagerMsg* s_msgs = nullptr;
 static int       s_head  = 0;
 static int       s_count = 0;
 
@@ -188,15 +189,15 @@ static void sd_log_msg(const PagerMsg &m)
 
 static void commit_msg(const PagerMsg &m)
 {
-    if (s_count > 0)
-        s_head = (s_head + 1) % PAGER_MSG_MAX;
-    s_msgs[s_head] = m;
-    if (s_count < PAGER_MSG_MAX) s_count++;
+    if(ensure_psram_table(s_msgs,PAGER_MSG_MAX)){
+        if (s_count > 0) s_head = (s_head + 1) % PAGER_MSG_MAX;
+        s_msgs[s_head] = m;
+        if (s_count < PAGER_MSG_MAX) s_count++;
+    }
 
     // Persist every decoded page — tone, numeric, alpha, voice, FLEX —
-    // to the SD card. Failure is silent on purpose: the in-RAM ring
-    // buffer already keeps the last N for the on-screen viewer, and SD
-    // writes shouldn't gate radio decode.
+    // to the SD card independently of the optional PSRAM history. SD
+    // writes should not gate radio decode.
     sd_log_msg(m);
 }
 

@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "esp_now_link.h"
 
@@ -103,7 +104,7 @@ static uint8_t  s_self_mac[6] = {0};
 static EnowPeer s_peers[ENOW_MAX_PEERS];
 static int      s_peer_count = 0;
 
-static EnowMessage s_msgs[ENOW_MAX_MESSAGES];
+static EnowMessage* s_msgs = nullptr;
 static int         s_msg_count = 0;   // valid entries; index 0 = newest
 static int         s_unread    = 0;
 
@@ -397,6 +398,7 @@ bool esp_now_link_set_active(bool on)
     if (on == s_active) return true;
 
     if (on) {
+        if(!ensure_psram_table(s_msgs,ENOW_MAX_MESSAGES))return false;
         s_prev_mode = WiFi.getMode();
         WiFi.mode(WIFI_STA);
         WiFi.disconnect(false, true);   // drop any association; keep radio up

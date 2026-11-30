@@ -36,6 +36,7 @@ static void update_status()
 // attiva in modo affidabile e l'indicatore a schermo resta coerente.
 void lora_screen_force_on()
 {
+    if(!meshtastic_prepare())return;
     if(lora_analyze_is_running())lora_analyze_screen_stop();
     pager_stop();
     tpms_stop();
@@ -127,6 +128,10 @@ static void on_toggle(lv_event_t *e)
         if(lora_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
         else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
         update_status();return;
+    }
+    if(wanted&&!meshtastic_prepare()){
+        lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
+        lv_label_set_text(status_label,"Memory unavailable");return;
     }
     if(wanted && lora_analyze_is_running())lora_analyze_screen_stop();
     lora_powered = wanted;

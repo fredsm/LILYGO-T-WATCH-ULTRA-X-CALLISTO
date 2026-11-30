@@ -255,3 +255,7 @@ add_test(NAME sd_manager_maintenance COMMAND sd_manager_test)
 
 add_executable(edge_gesture_test tests/edge_gesture_test.cpp)
 add_test(NAME edge_gesture_classification COMMAND edge_gesture_test)
+
+add_executable(psram_table_test tests/psram_table_test.cpp)
+target_include_directories(psram_table_test PRIVATE ../src/sim/mock)
+add_test(NAME psram_result_table_allocation COMMAND psram_table_test)

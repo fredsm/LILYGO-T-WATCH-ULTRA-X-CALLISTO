@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "scan_engine.h"
 #include "scan_radio.h"
@@ -33,7 +34,7 @@ struct ScanHit {
 };
 
 static QueueHandle_t s_queue = nullptr;
-static ScanDev       s_dev[SCAN_MAX_DEV];
+static ScanDev*      s_dev = nullptr;
 static int           s_dev_n = 0;
 static uint32_t      s_total = 0;
 static bool          s_running = false;
@@ -180,6 +181,9 @@ void scan_engine_start()
 {
     if(!tool_policy_enabled("Scanner"))return;
     if (s_running) return;
+    if (!ensure_psram_table(s_dev,SCAN_MAX_DEV)) return;
+    if (!s_queue) s_queue = xQueueCreate(SCAN_QUEUE_LEN, sizeof(ScanHit));
+    if (!s_queue) return;
 
     // Take EXCLUSIVE control of the radios. The standalone switch-detectors run
     // their own continuous BLE scan / WiFi-promiscuous capture; leaving one on
@@ -192,7 +196,6 @@ void scan_engine_start()
     flock_stop();
     handshake_stop();
 
-    if (!s_queue) s_queue = xQueueCreate(SCAN_QUEUE_LEN, sizeof(ScanHit));
     scan_engine_reset();
     scan_radio_start(wifi_cb, ble_cb);
     s_running = true;

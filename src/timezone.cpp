@@ -10,6 +10,7 @@
 #include "storage_text.h"
 #include <time.h>
 #include <limits.h>
+#include <atomic>
 #include "usb_sd.h"
 
 // Implemented in main.cpp (clock screen). The RTC holds UTC; clock_utc_offset
@@ -69,7 +70,8 @@ void timezone_load_on_boot()
 // task; the results are applied back on the main loop (timezone_bg_tick) so the
 // RTC / clock / SD are only touched from one context.
 
-static TaskHandle_t s_task = nullptr;
+static std::atomic<bool> s_requested{false}, s_running{false};
+static uint32_t s_retry_at=0;
 
 // Query ip-api.com for the current UTC offset (seconds, DST-aware). Free tier
 // is plain HTTP. Returns true and fills *out_h on success.
@@ -98,46 +100,56 @@ static bool http_get_offset(int *out_h)
 
 static void tz_worker(void *)
 {
-    for (;;) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (WiFi.status() != WL_CONNECTED || !radio_job_begin(RadioJob::TimeSync)) continue;
-        if(WiFi.status()!=WL_CONNECTED){radio_job_end(RadioJob::TimeSync);continue;}
+    if(WiFi.status()==WL_CONNECTED && radio_job_begin(RadioJob::TimeSync)){
+        if(WiFi.status()==WL_CONNECTED){
+            bool got_time=false, got_off=false;
+            int off_h=0;
+            struct tm tmutc={};
 
-        bool      got_time = false, got_off = false;
-        int       off_h = 0;
-        struct tm tmutc = {};
+            // NTP: configTime(0,0,...) keeps system time in UTC.
+            configTime(0,0,"pool.ntp.org","time.nist.gov");
+            if(getLocalTime(&tmutc,8000))got_time=true;
 
-        // NTP: configTime(0,0,...) keeps system time in UTC.
-        configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-        if (getLocalTime(&tmutc, 8000)) got_time = true;
-
-        // IP geolocation -> current UTC offset.
-        if (!radio_manager_stats().suspended && http_get_offset(&off_h)) got_off = true;
+            // IP geolocation -> current UTC offset.
+            if(!radio_manager_stats().suspended && http_get_offset(&off_h))got_off=true;
+            UiEvent result;
+            result.kind=UiEventKind::Timezone;
+            result.utc=tmutc;result.value=off_h;
+            result.first=got_time;result.second=got_off;
+            event_publish(result);
+        }
         radio_job_end(RadioJob::TimeSync);
-
-        UiEvent result;
-        result.kind=UiEventKind::Timezone;
-        result.utc=tmutc;result.value=off_h;
-        result.first=got_time;result.second=got_off;
-        event_publish(result);
     }
+    s_running.store(false,std::memory_order_release);
+    vTaskDelete(nullptr); // release the 8 KB internal task stack when idle
 }
 
 static void on_wifi_got_ip(arduino_event_id_t, arduino_event_info_t)
 {
-    if(s_task)xTaskNotifyGive(s_task);
+    s_requested.store(true,std::memory_order_release);
 }
 
 void timezone_init()
 {
-    if(!s_task && xTaskCreatePinnedToCore(tz_worker,"tz_sync",8192,nullptr,2,&s_task,0)==pdPASS)
-        WiFi.onEvent(on_wifi_got_ip, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+    WiFi.onEvent(on_wifi_got_ip, ARDUINO_EVENT_WIFI_STA_GOT_IP);
 }
 
 void timezone_bg_tick()
 {
+    if(!ui_task_is_owner())return;
+    if(s_requested.load(std::memory_order_acquire)&&!s_running.load(std::memory_order_acquire)&&
+       int32_t(millis()-s_retry_at)>=0&&!radio_job_busy()&&!radio_manager_stats().suspended){
+        if(s_requested.exchange(false)&&WiFi.status()==WL_CONNECTED){
+            s_running.store(true,std::memory_order_release);
+            if(xTaskCreatePinnedToCore(tz_worker,"tz_sync",8192,nullptr,2,nullptr,0)!=pdPASS){
+                s_running.store(false,std::memory_order_release);
+                s_requested.store(true,std::memory_order_release);
+                s_retry_at=millis()+1000;
+            }
+        }
+    }
     UiEvent result;
-    if(!ui_task_is_owner() || !event_take(UiEventKind::Timezone,result))return;
+    if(!event_take(UiEventKind::Timezone,result))return;
     // Manual Time wins; apply RTC, SD and UI results in the existing owner.
     if(clock_screen_manual_time_active())return;
     if(result.first){

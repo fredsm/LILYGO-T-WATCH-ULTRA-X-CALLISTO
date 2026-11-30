@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "ble_pair_audit.h"
 #include "ble_scan_manager.h"
@@ -34,9 +35,9 @@ struct RawHit {
     uint8_t adv_len;
 };
 
-static BpaDevice     s_dev[BPA_MAX_DEVICES];   // owned by the main task
+static BpaDevice*    s_dev = nullptr;   // owned by the main task
 static int           s_dev_n = 0;
-static BpaDevice     s_sorted[BPA_MAX_DEVICES];
+static BpaDevice*    s_sorted = nullptr;
 static int           s_sorted_n = 0;
 static QueueHandle_t s_queue    = nullptr;
 static volatile bool s_running  = false;
@@ -149,6 +150,7 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param) {
 bool bpa_start() {
     if(!tool_policy_enabled("BLE Audit"))return false;
     if (s_running) return true;
+    if (!ensure_psram_table(s_dev,BPA_MAX_DEVICES) || !ensure_psram_table(s_sorted,BPA_MAX_DEVICES))return false;
     if (!s_queue) {
         s_queue = xQueueCreate(24, sizeof(RawHit));
         if (!s_queue) return false;
@@ -175,7 +177,7 @@ void bpa_stop() {
 bool bpa_is_running() { return s_running; }
 
 void bpa_clear() {
-    s_dev_n = 0;
+    s_dev_n = s_sorted_n = 0;
     if (s_queue) xQueueReset(s_queue);
 }
 
@@ -189,7 +191,7 @@ int bpa_count() {
     bpa_drain();                       // fold queued hits in (main task)
     int n = s_dev_n;
     if (n > BPA_MAX_DEVICES) n = BPA_MAX_DEVICES;
-    memcpy(s_sorted, s_dev, sizeof(BpaDevice) * n);
+    if (n > 0) memcpy(s_sorted, s_dev, sizeof(BpaDevice) * n);
     if (n > 1) qsort(s_sorted, n, sizeof(BpaDevice), sort_cmp);
     s_sorted_n = n;
     return n;

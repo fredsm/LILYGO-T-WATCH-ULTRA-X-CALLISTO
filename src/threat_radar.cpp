@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "threat_radar.h"
 
 void clock_screen_get_local_time(struct tm *out);   // defined in main.cpp
@@ -63,7 +64,7 @@ struct TrContact {
 };
 
 static QueueHandle_t s_queue   = nullptr;
-static TrContact     s_contacts[TR_MAX_CONTACTS];
+static TrContact*    s_contacts = nullptr;
 static int           s_count   = 0;
 
 // Pending alert edge (consumed by the screen) + a tiny non-blocking buzz
@@ -118,6 +119,7 @@ static uint8_t score_level(const TrContact *c)
 
 static TrContact *find_or_alloc(const uint8_t *mac)
 {
+    if(!ensure_psram_table(s_contacts,TR_MAX_CONTACTS))return nullptr;
     int free_idx = -1;
     for (int i = 0; i < TR_MAX_CONTACTS; i++) {
         if (s_contacts[i].in_use) {
@@ -202,6 +204,7 @@ static void fold_sighting(const TrSighting *s, bool has_fix,
                           double lat, double lon, uint32_t now)
 {
     TrContact *c = find_or_alloc(s->mac);
+    if(!c)return;
     c->category = s->category;
     c->last_ms  = now;
     if (s->rssi > c->best_rssi || c->best_rssi == 0) c->best_rssi = s->rssi;
@@ -312,6 +315,7 @@ void threatradar_bg_tick()
 
 int threatradar_threat_count()
 {
+    if(!s_contacts)return 0;
     uint32_t now = millis();
     int n = 0;
     for (int i = 0; i < TR_MAX_CONTACTS; i++) {
@@ -325,6 +329,7 @@ int threatradar_threat_count()
 
 int threatradar_top_level()
 {
+    if(!s_contacts)return TR_LVL_NONE;
     uint32_t now = millis();
     int top = TR_LVL_NONE;
     for (int i = 0; i < TR_MAX_CONTACTS; i++) {
@@ -337,6 +342,7 @@ int threatradar_top_level()
 
 int threatradar_get_threats(TrThreat *out, int max)
 {
+    if(!s_contacts)return 0;
     uint32_t now = millis();
     int n = 0;
     for (int i = 0; i < TR_MAX_CONTACTS && n < max; i++) {
@@ -367,7 +373,7 @@ bool threatradar_take_alert(TrThreat *out)
 
 void threatradar_reset()
 {
-    memset(s_contacts, 0, sizeof(s_contacts));
+    if(s_contacts)memset(s_contacts,0,sizeof(TrContact)*TR_MAX_CONTACTS);
     s_count = 0;
     s_alert_pending = false;
     s_buzz_left = 0;
