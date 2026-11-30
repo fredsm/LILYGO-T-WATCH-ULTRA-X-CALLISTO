@@ -19,6 +19,9 @@ PowerLifecycleStats power_lifecycle_stats();
 void power_init();
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init
 void power_note_activity(uint32_t now);
+// Merge LVGL input age without replacing newer button/motion activity.
+bool power_note_display_activity(uint32_t now, uint32_t inactive_ms);
+constexpr uint32_t POWER_AUTO_LOCK_DELAY_MS = 5000;
 void power_set_screenoff_timeout(uint32_t ms, uint32_t now);
 uint32_t power_get_screenoff_timeout();
 bool power_allow_click(); // consume the wake press instead of navigating

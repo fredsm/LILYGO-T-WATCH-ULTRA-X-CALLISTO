@@ -9,7 +9,11 @@ sequence and only enables LVGL input when panel/brightness restoration
 has completed. I2C errors or quarantined DMA defer the transition.
 
 The user-selected 60-second default ScreenOff Timer (Off / 60 / 3000 s),
-PIN lock and five-second power-button hold/release contract are unchanged.
+five-second power-button hold/release contract is unchanged. Touch input,
+including a quick tap between main-loop samples, and physical buttons renew
+the idle deadline. After five uninterrupted seconds with the screen off, the
+watch automatically activates its persistent PIN lock, regardless of whether
+background services permit light sleep. Waking sooner cancels the pending lock.
 The PIN lock is independent of the temporary input lock used for sleep.
 
 ## 9B — Retentive light sleep

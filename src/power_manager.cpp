@@ -364,6 +364,11 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
 }
 
 void power_note_activity(uint32_t now) { last_activity = now; }
+bool power_note_display_activity(uint32_t now, uint32_t inactive_ms) {
+    if (off || inactive_ms >= uint32_t(now-last_activity)) return false;
+    last_activity = now-inactive_ms;
+    return true;
+}
 void power_set_screenoff_timeout(uint32_t ms, uint32_t now) {
     screenoff_timeout = ms;
     power_note_activity(now);
@@ -690,6 +695,8 @@ void power_button_down(uint32_t now) {
     power_note_activity(now);
     if (off) {
         consume_click = true;
+        // The key may arrive before the next idle tick after a slow driver.
+        if (lifecycle.idle_due(now) && !pin_lock_active()) pin_lock_activate();
         screenon();
         pin_lock_handle_button();
         power_note_activity(now);
@@ -733,6 +740,12 @@ void power_tick(uint32_t now, bool check_idle) {
        uint32_t(now-last_activity)>=screenoff_timeout){
         screenoff();lifecycle.screen(true,now);last_idle_attempt=now;
     }
+    // PIN locking is independent of whether a background job blocks light sleep.
+    // A wake before the grace interval cancels the pending automatic lock.
+    static_assert(POWER_AUTO_LOCK_DELAY_MS == PowerLifecycle::idle_grace_ms,
+                  "Automatic PIN lock precedes idle light sleep");
+    if(check_idle && off && !hold.down() && lifecycle.idle_due(now) && !pin_lock_active())
+        pin_lock_activate();
     if(check_idle && off && screenoff_timeout && !hold.down() && lifecycle.idle_due(now) &&
        uint32_t(now-last_idle_attempt)>=PowerLifecycle::idle_grace_ms){
         last_idle_attempt=now;lightsleep();

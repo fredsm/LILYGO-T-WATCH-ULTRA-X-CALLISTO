@@ -1813,8 +1813,13 @@ void meshtastic_bg_tick()
         return;
     }
 
-    // Live RSSI (valid while in receive mode)
-    s_rssi = radio.getRSSI(false);
+    // Live RSSI is display telemetry, not an RX deadline. Avoid issuing
+    // an SPI command on every idle scheduler round (RX IRQs still go first).
+    static uint32_t rssi_at = 0;
+    if (uint32_t(now-rssi_at)>=250) {
+        rssi_at = now;
+        s_rssi = radio.getRSSI(false);
+    }
 
     // CAD every 30 seconds — blocking call, kept infrequent to minimise the
     // window during which incoming packets could be missed.

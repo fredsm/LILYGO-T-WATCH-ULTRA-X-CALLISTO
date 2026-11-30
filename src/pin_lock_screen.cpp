@@ -367,7 +367,10 @@ void pin_lock_activate() {
     persist(true);
     clear_entry();
     update_home();
-    clock_screen_show();
+    // When auto-locking a sleeping display, do not force a synchronous
+    // clock redraw against the paused QSPI pipeline. Wake invalidates it.
+    if (power_screen_off()) lv_screen_load(home);
+    else clock_screen_show();
 }
 bool pin_lock_active() { return active; }
 bool pin_lock_unlock_screen_active() { return active && unlock_screen && lv_screen_active() == unlock_screen; }

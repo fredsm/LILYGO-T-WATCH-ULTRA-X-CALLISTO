@@ -2102,6 +2102,7 @@ void loop()
         }
     }
     if(back_down){
+        if(!power_screen_off()&&!power_screen_locked())power_note_activity(back_now);
         if(!back_consumed&&back_now-back_at>=1500){
             back_consumed=true;
             if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active())navigation_return_home();
@@ -2117,7 +2118,10 @@ void loop()
         DIAG_RUN(GPS, gps_service_tick());
     }
 
-    // Any touchscreen press resets the dim timer; rising edge also triggers vibration
+    // LVGL records input during its handler, including short taps that can
+    // start and finish between loop samples. A held pointer also counts.
+    bool touch_held = false;
+    bool touch_scrolling = false;
     {
         DiagScope diag_touch(DiagStage::TouchHaptic);
         static lv_indev_state_t prev_touch = LV_INDEV_STATE_RELEASED;
@@ -2125,6 +2129,8 @@ void loop()
         while (indev) {
             if (lv_indev_get_type(indev) == LV_INDEV_TYPE_POINTER) {
                 lv_indev_state_t state = lv_indev_get_state(indev);
+                touch_held = state == LV_INDEV_STATE_PRESSED;
+                touch_scrolling = lv_indev_get_scroll_obj(indev) != nullptr;
                 if (!power_screen_off() && state == LV_INDEV_STATE_PRESSED) {
                     power_note_activity(millis());
                     dim_reset_activity();
@@ -2140,6 +2146,9 @@ void loop()
         }
     }
 
+    const uint32_t display_idle_ms = lv_display_get_inactive_time(lv_display_get_default());
+    if (!power_screen_off() && power_note_display_activity(millis(), display_idle_ms))
+        dim_reset_activity();
     DIAG_RUN(Power, power_tick(millis())); // inactivity evaluated after this frame's input
     if (power_shutting_down()) { delay(5); return; }
 
@@ -2156,10 +2165,19 @@ void loop()
     // A slow job can still stall this task, but cannot be compounded by an
     // entire batch of other slow jobs before input is checked again.
     const bool transition = s_lvgl_priority_cycles > 0;
+    // Protect continuous drags and the brief post-release animation window.
+    // Give background work a bounded service opportunity during long drags.
+    const bool interacting = !power_screen_off() &&
+        (touch_held || touch_scrolling || display_idle_ms < 250);
+    static uint32_t last_status_pass = 0, last_job_pass = 0;
+    const uint32_t ui_now = millis();
+    const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=1500;
+    const bool jobs_due = !interacting || uint32_t(ui_now-last_job_pass)>=40;
     static bool matrix_paused = false;
-    if (transition != matrix_paused) {
-        matrix_bg_set_paused(transition);
-        matrix_paused = transition;
+    const bool pause_matrix = transition || interacting;
+    if (pause_matrix != matrix_paused) {
+        matrix_bg_set_paused(pause_matrix);
+        matrix_paused = pause_matrix;
     }
     if (transition) --s_lvgl_priority_cycles;
     pin_lock_enforce();
@@ -2172,11 +2190,17 @@ void loop()
     if (power_shutting_down()) return;
 
     // Status sampling is independent of the low-priority wardriver flush.
-    if (millis() - last_update_ms >= 1000 && !transition) {
+    // Keep alarm deadlines independent of display/indicator scheduling.
+    static uint32_t last_alarm_pass = 0;
+    if (uint32_t(millis()-last_alarm_pass)>=1000) {
+        last_alarm_pass=millis();
+        DIAG_RUN(Alarm, alarm_tick());
+    }
+    if (millis() - last_update_ms >= 1000 && !transition && status_due) {
+        last_status_pass = millis();
         last_update_ms = millis();
         DIAG_RUN(RTC, status_cache_poll_clock());
         update_clock();
-        DIAG_RUN(Alarm, alarm_tick());
         layout_battery_indicators();
         static uint32_t last_battery_ms=0;
         if(!last_battery_ms || uint32_t(millis()-last_battery_ms)>=5000){
@@ -2206,7 +2230,8 @@ void loop()
     // A short time budget between UI passes. This is cooperative, not a
     // deadline guarantee: once a synchronous driver is entered it may block.
     const uint32_t slice_start = millis();
-    if (!transition && !s_lvgl_priority_cycles) {
+    if (!transition && !s_lvgl_priority_cycles && jobs_due) {
+        last_job_pass = millis();
         uint32_t visited = 0;
         static_assert(JobCount <= 32, "job mask too small");
         for (unsigned n = 0; n < JobCount; ++n) {
@@ -2250,7 +2275,7 @@ void loop()
                     if (wardriver_screen_is_active()) DIAG_RUN(WardriverSD, wardriver_screen_update());
                     break;
             }
-            if (millis() - slice_start >= 4 || s_lvgl_priority_cycles || power_shutting_down()) break;
+            if (interacting || millis() - slice_start >= 4 || s_lvgl_priority_cycles || power_shutting_down()) break;
         }
         diagnostics_scheduler_slice(millis()-slice_start);
     }

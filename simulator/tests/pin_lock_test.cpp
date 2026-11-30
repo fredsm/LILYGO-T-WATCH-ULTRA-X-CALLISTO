@@ -83,6 +83,7 @@ int main() {
     lv_obj_update_layout(home);
     lv_area_t lock_bounds;lv_obj_get_coords(indicator,&lock_bounds);
     CHECK(lock_bounds.x1>WATCH_DISPLAY_WIDTH/2 && lock_bounds.y1<48);
+    CHECK(WATCH_DISPLAY_WIDTH-1-lock_bounds.x2>=60);
     CHECK(watch_display_contains(lock_bounds.x1,lock_bounds.y1));
     CHECK(watch_display_contains(lock_bounds.x2,lock_bounds.y1));
     CHECK(watch_display_contains(lock_bounds.x1,lock_bounds.y2));
@@ -133,12 +134,33 @@ int main() {
     CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(body,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0x333333)));
     sim::power_button_click();pump();CHECK(lv_screen_active()!=home);
 
+    // Short taps update display inactivity even when no held pointer is
+    // visible at the outer loop. Older LVGL activity must not undo a Back press.
+    power_set_screenoff_timeout(60000,10000);
+    CHECK(power_note_display_activity(69990,10));
+    CHECK(!power_note_display_activity(70000,100));
+    power_tick(70000);CHECK(!power_screen_off()&&!pin_lock_active());
+    power_tick(129979);CHECK(!power_screen_off());
+    power_tick(129980);CHECK(power_screen_off()&&!pin_lock_active());
+    power_tick(134979);CHECK(!pin_lock_active());
+    power_button_down(134979);power_button_up(134979);CHECK(!power_allow_click());
+    CHECK(!pin_lock_active()&&!power_screen_off());
+    // Active GPS blocks light sleep, but must not prevent PIN protection.
+    gps_screen_power_on();
+    CHECK(gps_screen_is_powered());
+    power_tick(194979);CHECK(power_screen_off()&&!pin_lock_active());
+    power_tick(199978);CHECK(!pin_lock_active());
+    power_tick(199979);CHECK(power_screen_off()&&pin_lock_active()&&!power_is_asleep());
+    CHECK(persisted_lock());
+    power_button_down(199980);power_button_up(199981);
+    CHECK(!power_allow_click()&&pin_lock_unlock_screen_active());
+    CHECK(enter_pin("5566")&&!pin_lock_active());
     // Lock survives simulated five-second shutdown and cold boot.
     pin_lock_activate();CHECK(persisted_lock());
-    power_button_down(100000);power_tick(105000);power_button_up(105000);power_tick(105000);
+    power_button_down(210000);power_tick(215000);power_button_up(215000);power_tick(215000);
     CHECK(power_is_asleep() && pin_lock_active());
-    power_button_down(106000);power_button_up(106100);CHECK(power_is_asleep());
-    power_button_down(107000);power_tick(112000);power_button_up(112100);
+    power_button_down(216000);power_button_up(216100);CHECK(power_is_asleep());
+    power_button_down(217000);power_tick(222000);power_button_up(222100);
     lv_tick_inc(1501);sim::tick_boot();pump();
     CHECK(!power_is_asleep() && pin_lock_active() && persisted_lock() && lv_screen_active()==home);
     tap(205,250);CHECK(pin_lock_unlock_screen_active());
