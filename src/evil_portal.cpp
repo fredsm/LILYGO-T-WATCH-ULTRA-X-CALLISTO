@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "evil_portal.h"
 #include "evil_twin_verify.h"
@@ -22,7 +23,7 @@ static bool        s_running   = false;
 static int         s_creds     = 0;
 static char        s_ssid[33]  = {0};
 static char        s_last[48]  = {0};
-static EvilCred    s_ring[EP_MAX_CREDS];
+static EvilCred* s_ring = nullptr;
 static int         s_ring_head = 0;   // index of the next write slot
 static uint8_t     s_target_bssid[6] = {0};   // for password verification
 static uint8_t     s_channel = 0;             // ditto
@@ -147,13 +148,14 @@ bool evil_portal_start(const char *ssid, const uint8_t bssid[6], uint8_t channel
 {
     if(!tool_policy_enabled("Evil Twin"))return false;
     if (s_running) evil_portal_stop();
+    if (!ensure_psram_table(s_ring,EP_MAX_CREDS,MemoryOwner::EvilPortal)) return false;
 
     strncpy(s_ssid, ssid && ssid[0] ? ssid : "Free WiFi", sizeof(s_ssid) - 1);
     s_ssid[sizeof(s_ssid) - 1] = '\0';
     s_creds  = 0;
     s_last[0] = '\0';
     s_ring_head = 0;
-    memset(s_ring, 0, sizeof(s_ring));
+    memset(s_ring, 0, EP_MAX_CREDS*sizeof(EvilCred));
 
     // Remember target BSSID + channel so log_cred() can enqueue a verify
     // round-trip against the real AP. bssid=NULL / all-zero disables it.

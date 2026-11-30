@@ -1,3 +1,4 @@
+#include "tool_queue.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "scan_engine.h"
@@ -33,7 +34,7 @@ struct ScanHit {
     char    name[24];
 };
 
-static QueueHandle_t s_queue = nullptr;
+static ToolQueue<ScanHit> s_queue;
 static ScanDev*      s_dev = nullptr;
 static int           s_dev_n = 0;
 static uint32_t      s_total = 0;
@@ -57,7 +58,7 @@ static uint8_t cat_priority(uint8_t cat)
 
 static void push_hit(const ScanHit *h)
 {
-    if (s_queue) xQueueSend(s_queue, h, 0);   // drop on overflow: it's telemetry
+    if (s_queue) s_queue.send(*h);   // drop on overflow: it's telemetry
 }
 
 static void wifi_cb(const WifiBeacon *b)
@@ -180,9 +181,10 @@ static void fold_hit(const ScanHit *h, uint32_t now)
 void scan_engine_start()
 {
     if(!tool_policy_enabled("Scanner"))return;
+    evil_twin_prepare(); counter_tail_prepare();
     if (s_running) return;
-    if (!ensure_psram_table(s_dev,SCAN_MAX_DEV)) return;
-    if (!s_queue) s_queue = xQueueCreate(SCAN_QUEUE_LEN, sizeof(ScanHit));
+    if (!ensure_psram_table(s_dev,SCAN_MAX_DEV,MemoryOwner::Scanner)) return;
+    if (!s_queue) s_queue.open(SCAN_QUEUE_LEN,MemoryOwner::Scanner);
     if (!s_queue) return;
 
     // Take EXCLUSIVE control of the radios. The standalone switch-detectors run
@@ -206,7 +208,7 @@ void scan_engine_stop()
     if (!s_running) return;
     scan_radio_stop();
     s_running = false;
-    if (s_queue) xQueueReset(s_queue);
+    s_queue.close();
 }
 
 bool scan_engine_running() { return s_running; }
@@ -215,7 +217,7 @@ void scan_engine_reset()
 {
     s_dev_n = 0;
     s_total = 0;
-    if (s_queue) xQueueReset(s_queue);
+    if (s_queue) s_queue.reset();
 }
 
 void scan_engine_tick()
@@ -224,7 +226,7 @@ void scan_engine_tick()
     uint32_t now = millis();
     ScanHit h;
     int budget = SCAN_DRAIN_MAX;
-    while (budget-- > 0 && xQueueReceive(s_queue, &h, 0) == pdTRUE)
+    while (budget-- > 0 && s_queue.receive(h) == pdTRUE)
         fold_hit(&h, now);
 }
 

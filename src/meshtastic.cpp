@@ -1593,9 +1593,9 @@ static void process_packet(const uint8_t *buf, size_t len,
 // --- Public API ---
 
 bool meshtastic_prepare(){
-    return ensure_psram_table(s_outgoing,MESH_MAX_OUTGOING) &&
-        ensure_psram_table(s_msgs,MESH_MAX_MESSAGES) &&
-        ensure_psram_table(s_nodes,MESH_MAX_NODES);
+    return ensure_psram_table(s_outgoing,MESH_MAX_OUTGOING,MemoryOwner::Mesh) &&
+        ensure_psram_table(s_msgs,MESH_MAX_MESSAGES,MemoryOwner::Mesh) &&
+        ensure_psram_table(s_nodes,MESH_MAX_NODES,MemoryOwner::Mesh);
 }
 
 void meshtastic_set_active(bool active)

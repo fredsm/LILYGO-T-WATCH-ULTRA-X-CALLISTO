@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "tool_policy.h"
 #include "voice_screen.h"
 #include "radio_manager.h"
@@ -180,6 +181,7 @@ static void run_upload()
     if(cancelled())fail("Upload cancelled");
 }
 static void upload_task(void*){
+    tw_memory::stack_enter(MemoryOwner::Voice,16384);
     // Own both connection setup and HTTP, never LVGL. A stop request is
     // cooperative; no newer upload can overwrite these buffers until done.
     if(!radio_job_begin(RadioJob::Voice))fail("Radio busy - try again");
@@ -189,7 +191,7 @@ static void upload_task(void*){
     }
     free(s_wav);s_wav=nullptr;s_wav_len=0;
     s_upl_done=true;
-    vTaskDelete(nullptr);
+    tw_memory::stack_leave(MemoryOwner::Voice,16384);vTaskDelete(nullptr);
 }
 
 static bool load_wav(const char* path){

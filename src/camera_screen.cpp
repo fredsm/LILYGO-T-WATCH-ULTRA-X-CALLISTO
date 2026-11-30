@@ -1,3 +1,4 @@
+#include "tool_queue.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "camera_screen.h"
@@ -61,7 +62,7 @@ static bool          s_rf_on = false;
 
 static CamDev*       s_dev = nullptr;
 static int           s_dev_count = 0;
-static QueueHandle_t s_queue = nullptr;
+static ToolQueue<CamHit> s_queue;
 static bool          s_dirty  = false;
 
 static CamFinding*   s_find = nullptr;
@@ -77,7 +78,7 @@ static void enqueue(const uint8_t *mac, int8_t rssi, uint8_t channel,
     memcpy(h.mac, mac, 6);
     h.rssi = rssi; h.channel = channel; h.vendor = vendor; h.source = source;
     if (name && name[0]) { strncpy(h.name, name, 32); h.name[32] = '\0'; }
-    xQueueSend(s_queue, &h, 0);
+    s_queue.send(h);
 }
 
 static void cam_beacon_cb(const WifiBeacon *b)
@@ -112,7 +113,7 @@ static void __attribute__((unused)) cam_ble_cb(esp_ble_gap_cb_param_t *param)
 static void rf_on()
 {
     if (s_rf_on) return;
-    if (!s_queue) s_queue = xQueueCreate(CAM_QLEN, sizeof(CamHit));
+    if (!s_queue.open(CAM_QLEN,MemoryOwner::Camera))return;
     s_dev_count = 0;
     s_dirty = true;
     // WiFi promiscuous ONLY. Running WiFi-promiscuous + BLE-scan at the same time
@@ -120,7 +121,7 @@ static void rf_on()
     // tile that started both at once. Surveillance cams (Ring/Flock/Axon…) are
     // WiFi devices, so WiFi covers the useful case; the BLE half will come back
     // time-sliced (alternate WiFi/BLE) in the scanner redesign.
-    wifi_beacon_add(cam_beacon_cb);
+    if(!wifi_beacon_add(cam_beacon_cb)){s_queue.close();return;}
     s_rf_on = true;
 }
 
@@ -129,6 +130,7 @@ static void rf_off()
     if (!s_rf_on) return;
     wifi_beacon_remove(cam_beacon_cb);
     s_rf_on = false;
+    s_queue.close();
 }
 
 static void upsert(const CamHit *h)
@@ -438,7 +440,7 @@ static void on_timer(lv_timer_t *)
     if (s_mode == CM_RF) {
         CamHit h;
         int drained = 0;
-        while (s_queue && drained < 32 && xQueueReceive(s_queue, &h, 0) == pdTRUE) {
+        while (s_queue && drained < 32 && s_queue.receive(h) == pdTRUE) {
             upsert(&h); drained++;
         }
         if (s_dirty) { rf_repaint(); update_status(); s_dirty = false; }
@@ -545,9 +547,7 @@ void camera_screen_create()
 void camera_screen_show()
 {
     if(!tool_policy_enabled("Cameras"))return;
-    if(!ensure_psram_table(s_dev,CAM_MAX)||!ensure_psram_table(s_find,CAM_MAX))return;
-    if (!s_queue) s_queue = xQueueCreate(CAM_QLEN, sizeof(CamHit));
-    if(!s_queue)return;
+    if(!ensure_psram_table(s_dev,CAM_MAX,MemoryOwner::Camera)||!ensure_psram_table(s_find,CAM_MAX,MemoryOwner::Camera))return;
     lv_scr_load(screen);
     // Already on a network? Start in LAN mode (idle) so we don't tear down the
     // association with promiscuous. Otherwise fall back to the off-air scan.

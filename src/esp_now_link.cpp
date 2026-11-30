@@ -398,7 +398,7 @@ bool esp_now_link_set_active(bool on)
     if (on == s_active) return true;
 
     if (on) {
-        if(!ensure_psram_table(s_msgs,ENOW_MAX_MESSAGES))return false;
+        if(!ensure_psram_table(s_msgs,ENOW_MAX_MESSAGES,MemoryOwner::ESPNow))return false;
         s_prev_mode = WiFi.getMode();
         WiFi.mode(WIFI_STA);
         WiFi.disconnect(false, true);   // drop any association; keep radio up

@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "bt_analyze_screen.h"
 #include "analyze_screen.h"
@@ -47,7 +48,7 @@ struct BtDev {
 // main task in refresh() on read/age-out. No lock — the writes are small and
 // the visualisation tolerates the occasional miscount of one. Done the same
 // way the AirTag dedup table is.
-static BtDev s_devs[BT_DEV_MAX];
+static BtDev* s_devs = nullptr;
 
 static volatile uint32_t s_pkts          = 0;   // total advertisements seen
 static uint32_t          s_pps_last_pkts = 0;
@@ -128,14 +129,15 @@ static void scan_cb(esp_ble_gap_cb_param_t *param)
 static void start_analysis()
 {
     if (s_running) return;
-    memset(s_devs, 0, sizeof(s_devs));
+    if (!ensure_psram_table(s_devs,BT_DEV_MAX,MemoryOwner::BTAnalyze)) return;
+    memset(s_devs, 0, BT_DEV_MAX*sizeof(BtDev));
     s_pkts           = 0;
     s_pps_last_pkts  = 0;
     s_pps_smoothed   = 0.0f;
     s_strongest_rssi = -127;
     s_last_tick_ms   = millis();
     s_running        = true;
-    ble_scan_add(scan_cb);
+    if(!ble_scan_add(scan_cb))s_running=false;
 }
 
 static void stop_analysis()

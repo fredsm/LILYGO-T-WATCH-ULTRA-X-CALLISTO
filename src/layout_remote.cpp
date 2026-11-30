@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "layout_remote.h"
 #include "layout_config.h"
 #include "power_manager.h"
@@ -144,7 +145,8 @@ void run(){
     state.store(State::Ready,std::memory_order_release);
 }
 #ifndef TWATCH_SIMULATOR
-void task(void*){run();vTaskDelete(nullptr);}
+void task(void*){
+    tw_memory::stack_enter(MemoryOwner::Layout,12288);run();tw_memory::stack_leave(MemoryOwner::Layout,12288);vTaskDelete(nullptr);}
 #endif
 }
 bool layout_remote_valid_url(const char* url){

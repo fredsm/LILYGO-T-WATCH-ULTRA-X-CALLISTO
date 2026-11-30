@@ -26,7 +26,7 @@ extern "C" {
 #include <cstdio>
 #include <limits>
 #if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
-#include <esp_heap_caps.h>
+#include "../../src/memory_manager.h"
 #endif
 namespace twatch::addons::lua {
 namespace {
@@ -34,8 +34,8 @@ uint64_t micros_now(){
     using namespace std::chrono;
     return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
 }
-enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground };
-const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground"};
+enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree };
+const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free"};
 const char* kind(tw_event_kind k){
     switch(k){case TW_EVENT_CLICK:return "click";case TW_EVENT_CHANGE:return "change";case TW_EVENT_SUBMIT:return "submit";
       case TW_EVENT_TIMER:return "timer";case TW_EVENT_BATTERY:return "battery";case TW_EVENT_TIME:return "time";case TW_EVENT_GPS:return "gps";
@@ -52,10 +52,18 @@ Vm::~Vm(){close();}
 void* Vm::allocate(void* ud,void* ptr,size_t old,size_t n){
     auto& s=*static_cast<Vm*>(ud);
     if(!ptr)old=0;
-    if(!n){std::free(ptr);if(old<=s.used_)s.used_-=old;return nullptr;}
+    if(!n){
+#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+        tw_memory::release(MemoryOwner::Lua,ptr,old);
+#else
+        std::free(ptr);
+#endif
+        if(old<=s.used_)s.used_-=old;return nullptr;
+    }
     if(old>s.used_||n>s.quota_-(s.used_-old))return nullptr;
 #if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
     void* next=heap_caps_realloc(ptr,n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if(next)tw_memory::change(MemoryOwner::Lua,old,n);else tw_memory::failed(MemoryOwner::Lua);
 #else
     void* next=std::realloc(ptr,n);
 #endif
@@ -146,6 +154,23 @@ int Vm::sdk_call(lua_State* L){
         req.flags=lua_toboolean(L,4)?TW_REQUEST_BACKGROUND:0u;
         tw_handle h{};auto rc=r.submit_request(o,req,s.now_,h);return number(L,rc,token(h));
     }
+    case MemAlloc:{
+        if(!int_range(L,1,1,UINT32_MAX,v))return number(L,TW_INVALID,0);
+        tw_handle h{};auto rc=r.memory.allocate(o,uint32_t(v),h);return number(L,rc,token(h));
+    }
+    case MemRead:{
+        if(!int_range(L,2,0,UINT32_MAX,v)||!int_range(L,3,0,TW_PAYLOAD_MAX,w))return status(L,TW_INVALID);
+        tw_payload out{};auto rc=r.memory.read(o,handle(L,1),uint32_t(v),uint16_t(w),out);
+        lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;
+        lua_pushlstring(L,reinterpret_cast<const char*>(out.bytes),out.length);return 2;
+    }
+    case MemWrite:{
+        if(!int_range(L,2,0,UINT32_MAX,v))return status(L,TW_INVALID);
+        size_t n=0;auto* bytes=luaL_checklstring(L,3,&n);if(n>TW_PAYLOAD_MAX)return status(L,TW_LIMIT);
+        tw_payload in{};in.length=uint16_t(n);std::memcpy(in.bytes,bytes,n);
+        return status(L,r.memory.write(o,handle(L,1),uint32_t(v),in));
+    }
+    case MemFree:return status(L,r.memory.free(o,handle(L,1)));
     case Diagnostics:{
         tw_diagnostics_snapshot d{};auto rc=r.snapshots.diagnostics(o,s.now_,5000,d);
         lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;

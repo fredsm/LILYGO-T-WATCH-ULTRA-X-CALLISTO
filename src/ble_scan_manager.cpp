@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "radio_manager.h"
 #include "ble_scan_manager.h"
 #include "esp_bt.h"
@@ -91,7 +92,7 @@ static bool stack_up()
     // host to come up, bail out cleanly instead of freezing the whole watch. A
     // failed audit that leaves the UI alive beats a lock-up that needs RESET.
     const auto largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-    if (esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_ENABLED && largest < 40 * 1024) {
+    if (esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_ENABLED && !tw_memory::radio_ready()) {
         Serial.printf("[BLE] stack_up ABORT: maxBlock %u < 40K, would hang\n",
                       (unsigned)largest);
         radio_note_failure(RadioFailure::LowMemory,"BLE 40 KB heap guard");

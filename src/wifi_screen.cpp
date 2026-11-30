@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "radio_manager.h"
@@ -44,7 +45,7 @@ static lv_obj_t *keyboard;
 static WifiState s_state = WST_IDLE;
 static uint32_t s_radio_notice_at=0;
 static bool s_radio_notice=false;
-static ScanNet   s_nets[24];
+static ScanNet* s_nets = nullptr;
 static int       s_net_count = 0;
 static int       s_pending   = -1;   // network index awaiting a password
 static uint32_t  s_connect_start = 0;
@@ -433,6 +434,7 @@ static void on_refresh(lv_timer_t *)
     case WST_SCANNING: {
         int n = WiFi.scanComplete();
         if (n >= 0) {
+    if (!ensure_psram_table(s_nets,24,MemoryOwner::WiFi)) {WiFi.scanDelete();s_state=WST_IDLE;return;}
             s_net_count = n > 24 ? 24 : n;
             for (int i = 0; i < s_net_count; i++) {
                 strncpy(s_nets[i].ssid, WiFi.SSID(i).c_str(), 32);

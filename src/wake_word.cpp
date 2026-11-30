@@ -1,3 +1,6 @@
+#include "memory_manager.h"
+#include <esp_wifi.h>
+#include <esp_bt.h>
 #include "wake_word.h"
 #include "audio_manager.h"
 #include "radio_manager.h"
@@ -115,6 +118,7 @@ static void detect_loop(){
     heap_caps_free(buf);
 }
 static void audio_task(void*){
+    tw_memory::stack_enter(MemoryOwner::WakeWord,6144);
     detect_loop();
     if(s_wn_iface && s_wn_data)s_wn_iface->destroy(s_wn_data);
     s_wn_data=nullptr;s_wn_iface=nullptr;
@@ -123,9 +127,12 @@ static void audio_task(void*){
     if(s_stop_req)s_status="";
     audio_release(AudioClient::WakeWord,s_token);
     s_active=false;
-    vTaskDelete(nullptr);
+    tw_memory::stack_leave(MemoryOwner::WakeWord,6144);vTaskDelete(nullptr);
 }
 bool wake_word_start(){
+    wifi_mode_t mode;
+    bool idle=esp_wifi_get_mode(&mode)!=ESP_OK&&esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
+    if(!s_active&&!tw_memory::optional_stack_ready(6144,idle)){s_status="radio memory reserve";return false;}
     bool expected=false;
     if(!s_active.compare_exchange_strong(expected,true))return true;
     s_token=audio_acquire(AudioClient::WakeWord);

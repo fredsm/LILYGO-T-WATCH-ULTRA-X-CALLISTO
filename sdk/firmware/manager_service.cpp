@@ -1,3 +1,4 @@
+#include "../../src/memory_manager.h"
 #include "manager_service.h"
 #include "platform_hooks.h"
 #include "vm.h"
@@ -215,7 +216,7 @@ void run(){
     phase.store(Phase::Ready,std::memory_order_release);
 }
 #ifndef TWATCH_SIMULATOR
-void task(void*){run();vTaskDelete(nullptr);}
+void task(void*){tw_memory::stack_enter(MemoryOwner::Catalog,12288);run();tw_memory::stack_leave(MemoryOwner::Catalog,12288);vTaskDelete(nullptr);}
 #endif
 }
 const View& manager_view(){return view;}

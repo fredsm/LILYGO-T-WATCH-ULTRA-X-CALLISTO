@@ -7,7 +7,7 @@
 namespace twatch::sdk {
 // One typed handle namespace prevents widget/timer/request collisions.
 // No dynamic allocation, no raw pointers in public handles. Dispatcher-only.
-enum class ResourceKind : uint8_t { Widget, Timer, Request };
+enum class ResourceKind : uint8_t { Widget, Timer, Request, Memory };
 class Resources {
 public:
     static constexpr unsigned capacity = 80;

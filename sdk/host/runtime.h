@@ -2,6 +2,7 @@
 #include "ui.h"
 #include "requests.h"
 #include "snapshots.h"
+#include "memory_service.h"
 
 namespace twatch::sdk {
 // Composition root for portable contract tests. All methods and components
@@ -10,7 +11,7 @@ class Runtime {
 public:
     explicit Runtime(NetworkPolicy policy = nullptr) :
         resources(owners), events(owners), timers(owners, resources, events),
-        ui(owners, resources, events), requests(owners, resources, events, policy), snapshots(owners) {}
+        ui(owners, resources, events), requests(owners, resources, events, policy), snapshots(owners), memory(resources) {}
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
     OwnerRegistry owners;
@@ -20,6 +21,7 @@ public:
     Ui ui;
     Requests requests;
     Snapshots snapshots;
+    MemoryService memory;
     bool foreground(tw_owner owner) const { return ui.foreground_available()&&same(ui.foreground(),owner); }
     bool background_work(tw_owner owner) const {
         return owners.authorize(owner,TW_PERM_BACKGROUND)==TW_OK&&
@@ -75,6 +77,7 @@ public:
     tw_status finish_stop(tw_owner owner, bool workers_quiescent) {
         if (owners.authorize(owner, 0) != TW_CANCELLED) return TW_STALE;
         if (!workers_quiescent || !requests.quiescent(owner) || ui.cleanup_pending(owner)) return TW_BUSY;
+        memory.clear(owner);
         resources.release_owner(owner);
         return owners.retire(owner);
     }

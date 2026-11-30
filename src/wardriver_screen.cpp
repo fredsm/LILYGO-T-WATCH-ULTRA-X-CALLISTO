@@ -1,3 +1,5 @@
+#include "psram_table.h"
+#include "tool_queue.h"
 #include "tool_policy.h"
 #include "wardriver_screen.h"
 
@@ -72,7 +74,7 @@ static int           total_bt_count   = 0;
 // Set from drain_queue() when the session table fills; wardriver_bg_tick()
 // drains it on the next pass by rolling the session.
 static volatile bool s_rollover_pending = false;
-static QueueHandle_t ap_queue    = nullptr;
+static ToolQueue<RawAp> ap_queue;
 static volatile bool is_running  = false;
 static bool          bt_ready    = false;
 static bool          wd_wifi_en  = true;
@@ -146,7 +148,7 @@ static void wd_beacon_cb(const WifiBeacon *b) {
     flock_check(raw.mac, raw.rssi, raw.ssid, 'W');
     evil_twin_check(raw.mac, raw.ssid, raw.auth, raw.rssi, raw.channel);
     counter_tail_observe_wifi(raw.mac, raw.rssi);
-    xQueueSend(ap_queue, &raw, 0);
+    ap_queue.send(raw);
 }
 
 // ─── BLE scan-result consumer (BT task) ──────────────────────
@@ -194,7 +196,7 @@ static void ble_gap_cb(esp_ble_gap_cb_param_t *param) {
     flipper_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len);
     skimmer_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len);
     counter_tail_observe_ble(raw.mac, raw.rssi);
-    xQueueSend(ap_queue, &raw, 0);
+    ap_queue.send(raw);
 }
 
 // ─── Drain queue → ap_table (main-loop task) ──────────────────
@@ -208,7 +210,7 @@ static void drain_queue() {
     bool tm_valid = false;
 
     RawAp raw;
-    while (xQueueReceive(ap_queue, &raw, 0) == pdTRUE) {
+    while (ap_queue.receive(raw) == pdTRUE) {
         ApRecord *rec = ap_find(raw.mac);
         if (rec) {
             if (raw.rssi > rec->rssi) {
@@ -364,11 +366,11 @@ static void roll_session() {
 // ─── Start / stop ──────────────────────────────────────────────
 static bool start_wardriving() {
     if(!tool_policy_enabled("Wardriver"))return false;
+    evil_twin_prepare(); counter_tail_prepare();
     if (final_flush_pending && !flush_to_sd()) return false;
     final_flush_pending=false;
     if (!ap_table) {
-        ap_table = (ApRecord *)heap_caps_calloc(
-            WD_BUCKETS, sizeof(ApRecord), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        ap_table = (ApRecord *)tw_memory::allocate(MemoryOwner::Wardriver,WD_BUCKETS*sizeof(ApRecord));
         if (!ap_table) return false;
     }
     wifi_count = 0;
@@ -384,7 +386,7 @@ static bool start_wardriving() {
     evil_twin_reset_count();
 
     if (!ap_queue)
-        ap_queue = xQueueCreate(WD_QUEUE_LEN, sizeof(RawAp));
+        if(!ap_queue.open(WD_QUEUE_LEN,MemoryOwner::Wardriver)){release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);return false;}
 
     open_new_csv();
 
@@ -392,6 +394,8 @@ static bool start_wardriving() {
         if (!wifi_beacon_add(wd_beacon_cb)) {
             // WiFi init failed — clean up and bail
             if (wd_bt_en && bt_ready) { ble_scan_remove(ble_gap_cb); bt_ready = false; }
+            ap_queue.close();
+            release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);
             return false;
         }
     }
@@ -427,7 +431,9 @@ void wardriver_stop() {
     }
 
     drain_queue();
+    ap_queue.close();
     final_flush_pending = storage_stats().media && !flush_to_sd();
+    if(!final_flush_pending)release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);
 }
 
 // ─── Toggle callbacks ──────────────────────────────────────────
@@ -605,6 +611,7 @@ void wardriver_bg_tick()
 {
     if (!is_running) {
         if (final_flush_pending && (!storage_stats().media || flush_to_sd())) final_flush_pending=false;
+        if(!final_flush_pending)release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);
         return;
     }
 

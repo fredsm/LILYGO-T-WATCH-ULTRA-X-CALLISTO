@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "keyboard_manager.h"
 #include "send_message_screen.h"
 #include "meshtastic.h"
@@ -46,7 +47,8 @@ static int       confirm_idx = -1;  // index into s_customs
 
 // In-memory copy of the persisted custom messages. Loaded once at
 // boot from CUSTOM_FILE; rewritten in full on each add/delete.
-static char  s_customs[MAX_CUSTOM][CUSTOM_MAX_LEN];
+using CustomMessage=char[CUSTOM_MAX_LEN];
+static CustomMessage* s_customs=nullptr;
 static int   s_custom_count = 0;
 
 // 0xFFFFFFFFu = broadcast (the default, what swipe-into-send sets). A
@@ -86,6 +88,7 @@ static void hide_confirm();
 // extras on disk are dropped.
 static void load_customs()
 {
+    if(!ensure_psram_table(s_customs,MAX_CUSTOM,MemoryOwner::Messages))return;
     StorageAccess sd_access;
     if (!sd_access) { return; }
     s_custom_count = 0;
@@ -129,6 +132,7 @@ static void save_customs()
 // we're at capacity.
 static void add_custom(const char *text)
 {
+    if(!ensure_psram_table(s_customs,MAX_CUSTOM,MemoryOwner::Messages))return;
     if (!text || !text[0]) return;
     if (strcmp(text, PRESET_MSG) == 0) return;
     for (int i = 0; i < s_custom_count; i++) {

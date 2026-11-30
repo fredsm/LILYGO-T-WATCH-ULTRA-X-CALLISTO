@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "waterfall_screen.h"
 #include <LilyGoLib.h>
@@ -136,9 +137,11 @@ static void stop_wifi()
 }
 
 // ---- un frame: campiona 256x @5kHz -> FFT -> area-graph + riga waterfall -----
+static float* re=nullptr;
+static float* im=nullptr;
 static void do_frame()
 {
-    static float re[256], im[256];
+    if(!ensure_psram_table(re,256,MemoryOwner::Waterfall)||!ensure_psram_table(im,256,MemoryOwner::Waterfall))return;
 
     // campiona il contatore pacchetti 256 volte a 200us (5 kHz), come il C5
     uint32_t t = micros();
@@ -278,6 +281,8 @@ void waterfall_screen_stop()
     if (!s_active) return;
     s_active = false;
     stop_wifi();
+    release_psram_table(re,256,MemoryOwner::Waterfall);
+    release_psram_table(im,256,MemoryOwner::Waterfall);
 }
 
 bool waterfall_screen_is_active()

@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "meta_glasses.h"
 #include "ble_scan_manager.h"
@@ -57,8 +58,9 @@ static int meta_prio(uint16_t id)
 // ─── live store ──────────────────────────────────────────────────────────────
 #define META_MAX 32
 #define META_RAW 62                          // max adv_data + scan_rsp
-static MetaHit s_hits[META_MAX];
-static uint8_t s_raw[META_MAX][META_RAW];    // last raw advert per hit (capture)
+static MetaHit* s_hits=nullptr;
+using RawAdvert=uint8_t[META_RAW];
+static RawAdvert* s_raw=nullptr;    // last raw advert per hit (capture)
 static uint8_t s_raw_len[META_MAX];
 static uint8_t s_atype[META_MAX];            // GAP address type per hit
 static int     s_count = 0;
@@ -143,6 +145,7 @@ bool meta_glasses_start()
 {
     if(!tool_policy_enabled("Meta"))return false;
     if (s_running) return true;
+    if(!ensure_psram_table(s_hits,META_MAX,MemoryOwner::Meta)||!ensure_psram_table(s_raw,META_MAX,MemoryOwner::Meta))return false;
     meta_glasses_reset();
     if (!ble_scan_add(on_scan_result)) return false;
     s_running = true;

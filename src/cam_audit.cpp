@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "tool_policy.h"
 #include "cam_audit.h"
 #include "pingsweep.h"
@@ -393,6 +394,7 @@ static void probe_host(const PingDevice *d)
 
 static void audit_task(void *)
 {
+    tw_memory::stack_enter(MemoryOwner::CameraAudit,8192);
     if (pingsweep_is_running()) pingsweep_stop();
     for (int i = 0; i < 40 && pingsweep_is_running(); i++) vTaskDelay(pdMS_TO_TICKS(50));
 
@@ -405,7 +407,7 @@ static void audit_task(void *)
     // the sweep stops running.
     for (int i = 0; i < 2600 && s_run && pingsweep_is_running(); i++) vTaskDelay(pdMS_TO_TICKS(50));
 
-    if (!s_run) { s_phase = CA_DONE; s_task = nullptr; vTaskDelete(nullptr); return; }
+    if (!s_run) { s_phase = CA_DONE; s_task = nullptr; tw_memory::stack_leave(MemoryOwner::CameraAudit,8192);vTaskDelete(nullptr); return; }
 
     int n = pingsweep_device_count();
     s_total   = n;
@@ -421,7 +423,7 @@ static void audit_task(void *)
     s_phase = CA_DONE;
     s_run   = false;
     s_task  = nullptr;
-    vTaskDelete(nullptr);
+    tw_memory::stack_leave(MemoryOwner::CameraAudit,8192);vTaskDelete(nullptr);
 }
 
 // ---- public API ------------------------------------------------------------
@@ -430,6 +432,7 @@ bool cam_audit_start()
 {
     if(!tool_policy_enabled("Cameras"))return false;
     if (s_run) return true;
+    if(s_task)return false;
     if (WiFi.status() != WL_CONNECTED) return false;
 
     if (!s_q) s_q = xQueueCreate(CA_QLEN, sizeof(CamFinding));
@@ -439,7 +442,7 @@ bool cam_audit_start()
     s_total   = 0;
     s_phase   = CA_SWEEP;
     s_run     = true;
-    xTaskCreatePinnedToCore(audit_task, "cam_audit", 8192, nullptr, 1, &s_task, 0);
+    if(xTaskCreatePinnedToCore(audit_task, "cam_audit", 8192, nullptr, 1, &s_task, 0)!=pdPASS){s_run=false;s_phase=CA_IDLE;s_task=nullptr;return false;}
     return true;
 }
 

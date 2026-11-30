@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "evil_twin.h"
 #include "threat_radar.h"
@@ -53,8 +54,8 @@ struct EvilTwinHit {
     uint8_t channel;
 };
 
-static SsidEntry    s_ssid_table[ET_SSID_TABLE_SIZE] = {};
-static PairEntry    s_pair_table[ET_PAIR_TABLE_SIZE] = {};
+static SsidEntry* s_ssid_table=nullptr;
+static PairEntry* s_pair_table=nullptr;
 static int          s_count = 0;
 static QueueHandle_t s_queue = nullptr;
 
@@ -123,7 +124,7 @@ bool evil_twin_check(const uint8_t *bssid, const char *ssid, const char *auth,
 {
     // Hidden / empty SSID can't be the target of a same-name impostor.
     if (!ssid || ssid[0] == '\0') return false;
-    if (!bssid || !auth)         return false;
+    if (!bssid || !auth || !s_ssid_table || !s_pair_table) return false;
 
     int slot = ssid_table_get_or_create(ssid, bssid, auth);
     SsidEntry &e = s_ssid_table[slot];
@@ -166,10 +167,15 @@ static void et_beacon_cb(const WifiBeacon *b)
     evil_twin_check(b->bssid, b->ssid, b->auth, b->rssi, b->channel);
 }
 
+bool evil_twin_prepare(){
+    return ensure_psram_table(s_ssid_table,ET_SSID_TABLE_SIZE,MemoryOwner::EvilTwin)&&ensure_psram_table(s_pair_table,ET_PAIR_TABLE_SIZE,MemoryOwner::EvilTwin);
+}
+
 bool evil_twin_start()
 {
     if(!tool_policy_enabled("Evil Twin"))return false;
     if (s_et_running) return true;
+    if (!evil_twin_prepare())return false;
     if (!wifi_beacon_add(et_beacon_cb)) return false;
     s_et_running = true;
     return true;
@@ -189,8 +195,8 @@ int  evil_twin_get_count() { return s_count; }
 void evil_twin_reset_count()
 {
     s_count = 0;
-    memset(s_ssid_table, 0, sizeof(s_ssid_table));
-    memset(s_pair_table, 0, sizeof(s_pair_table));
+    if(s_ssid_table)memset(s_ssid_table, 0, ET_SSID_TABLE_SIZE*sizeof(SsidEntry));
+    if(s_pair_table)memset(s_pair_table, 0, ET_PAIR_TABLE_SIZE*sizeof(PairEntry));
     if (s_queue) {
         EvilTwinHit dummy;
         while (xQueueReceive(s_queue, &dummy, 0) == pdTRUE) {}

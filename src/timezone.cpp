@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "timezone.h"
 #include "radio_manager.h"
 #include "event_manager.h"
@@ -100,6 +101,7 @@ static bool http_get_offset(int *out_h)
 
 static void tz_worker(void *)
 {
+    tw_memory::stack_enter(MemoryOwner::TimeSync,8192);
     if(WiFi.status()==WL_CONNECTED && radio_job_begin(RadioJob::TimeSync)){
         if(WiFi.status()==WL_CONNECTED){
             bool got_time=false, got_off=false;
@@ -121,7 +123,7 @@ static void tz_worker(void *)
         radio_job_end(RadioJob::TimeSync);
     }
     s_running.store(false,std::memory_order_release);
-    vTaskDelete(nullptr); // release the 8 KB internal task stack when idle
+    tw_memory::stack_leave(MemoryOwner::TimeSync,8192);vTaskDelete(nullptr); // release the 8 KB internal task stack when idle
 }
 
 static void on_wifi_got_ip(arduino_event_id_t, arduino_event_info_t)

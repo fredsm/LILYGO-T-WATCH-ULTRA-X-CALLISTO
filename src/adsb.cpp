@@ -1,3 +1,5 @@
+#include "memory_manager.h"
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "adsb.h"
 #include "radio_manager.h"
@@ -29,7 +31,7 @@ static volatile int s_range_idx = 1;   // default 40 nm
 
 // ---- shared state (guarded by s_mtx) ---------------------------------------
 static SemaphoreHandle_t s_mtx = nullptr;
-static AdsbAircraft s_ac[ADSB_MAX];
+static AdsbAircraft* s_ac = nullptr;
 static int          s_n        = 0;
 static volatile AdsbStatus s_status = ADSB_IDLE;
 static volatile uint32_t   s_last_ok = 0;
@@ -210,9 +212,10 @@ static bool do_fetch(float clat, float clon)
 
 static void adsb_task(void *)
 {
+    tw_memory::stack_enter(MemoryOwner::ADSB,8192);
     if(!radio_job_begin(RadioJob::Adsb)){
         s_status=ADSB_RADIO_BUSY;s_run=false;s_worker_active=false;
-        vTaskDelete(nullptr);return;
+        tw_memory::stack_leave(MemoryOwner::ADSB,8192);vTaskDelete(nullptr);return;
     }
     const bool owned=WiFi.getMode()==WIFI_OFF;
     if((owned && (!s_ssid[0] || !WiFi.mode(WIFI_STA)))
@@ -220,7 +223,7 @@ static void adsb_task(void *)
         if(owned)WiFi.mode(WIFI_OFF);
         radio_job_end(RadioJob::Adsb);
         s_status=ADSB_ERR_WIFI;s_run=false;s_worker_active=false;
-        vTaskDelete(nullptr);return;
+        tw_memory::stack_leave(MemoryOwner::ADSB,8192);vTaskDelete(nullptr);return;
     }
     if(owned)WiFi.begin(s_ssid,s_pass);
     s_status=ADSB_WIFI;
@@ -263,7 +266,7 @@ static void adsb_task(void *)
     s_status = ADSB_IDLE;
     s_run = false;
     s_worker_active = false;
-    vTaskDelete(nullptr);
+    tw_memory::stack_leave(MemoryOwner::ADSB,8192);vTaskDelete(nullptr);
 }
 
 // ---- public API ------------------------------------------------------------
@@ -271,6 +274,7 @@ static void adsb_task(void *)
 void adsb_start()
 {
     if(!tool_policy_enabled("ADS-B"))return;
+    if (!ensure_psram_table(s_ac,ADSB_MAX,MemoryOwner::ADSB)) return;
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     if (!s_mtx || s_worker_active.exchange(true)) return;
     s_ssid[0]=s_pass[0]=0;
@@ -293,7 +297,7 @@ bool adsb_is_running() { return s_run; }
 
 int adsb_get(AdsbAircraft *out, int max)
 {
-    if (!s_mtx) return 0;
+    if (!s_mtx || !s_ac) return 0;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     int n = s_n < max ? s_n : max;
     memcpy(out, s_ac, sizeof(AdsbAircraft) * n);
@@ -303,7 +307,7 @@ int adsb_get(AdsbAircraft *out, int max)
 
 int adsb_count()
 {
-    if (!s_mtx) return 0;
+    if (!s_mtx || !s_ac) return 0;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     int n = s_n;
     xSemaphoreGive(s_mtx);

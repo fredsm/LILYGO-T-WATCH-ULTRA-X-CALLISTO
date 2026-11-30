@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "diagnostics_screen.h"
 #include "layout_config.h"
 #include "power_manager.h"
@@ -15,7 +16,7 @@
 #include <stdio.h>
 
 namespace {
-lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr,
+lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
          *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr;
 lv_timer_t* timer=nullptr;
 lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
@@ -146,6 +147,26 @@ void refresh() {
         (unsigned long)(d.heap/1024),(unsigned long)(d.min_heap/1024),
         (unsigned long)(d.largest/1024),(unsigned long)(d.psram/1024),(unsigned long)d.ui_stack,
         (unsigned long)(d.uptime_ms>=d.memory_sample_ms?(d.uptime_ms-d.memory_sample_ms)/1000:0));
+    // Tracked explicit PSRAM payloads only, not a fabricated full heap attribution.
+    static char* tracked=nullptr;
+    constexpr size_t tracked_capacity=1536;
+    if(!tracked)tracked=static_cast<char*>(tw_memory::allocate(MemoryOwner::Other,tracked_capacity));
+    if(tracked){
+    size_t at=0;uint32_t total=0;
+    for(unsigned i=0;i<static_cast<unsigned>(MemoryOwner::Count);++i)total+=tw_memory::stats(static_cast<MemoryOwner>(i)).bytes;
+    int written=snprintf(tracked,tracked_capacity,"Tracked PSRAM: %lu KB\nBLE headroom target: 40 KB (%s)\nPSRAM current / peak KB; stack KB; failures",
+        (unsigned long)(total/1024),d.simulated?"simulated":d.largest>=tw_memory::radio_block?"available":"low");
+    at=written>0?size_t(written):0;
+    for(unsigned i=0;i<static_cast<unsigned>(MemoryOwner::Count)&&at<tracked_capacity;++i){
+        auto o=static_cast<MemoryOwner>(i);auto m=tw_memory::stats(o);
+        if(!m.peak&&!m.failures&&!m.stack)continue;
+        written=snprintf(tracked+at,tracked_capacity-at,"\n%s: %lu / %lu; %lu; %lu",tw_memory::name(o),
+            (unsigned long)((m.bytes+1023)/1024),(unsigned long)((m.peak+1023)/1024),(unsigned long)(m.stack/1024),(unsigned long)m.failures);
+        if(written<0||size_t(written)>=tracked_capacity-at)break;
+        at+=size_t(written);
+    }
+    lv_label_set_text(memory_tools,tracked);
+    }else lv_label_set_text(memory_tools,"Tracked memory view unavailable");
     // A compact ranking, excluding idle and not-yet-run operations.
     char text[640]=""; size_t used=0;
     bool picked[static_cast<unsigned>(DiagStage::Count)]={};
@@ -199,6 +220,7 @@ void create() {
     label(body,"AUDIO SERVICE",true);audio=label(body,"");
     label(body,"POWER LIFECYCLE",true);power=label(body,"");
     label(body,"MEMORY",true);memory=label(body,"");
+    label(body,"TOOL MEMORY (TRACKED)",true);memory_tools=label(body,"");
     label(body,"SLOWEST OPERATIONS",true);timings=label(body,"");
     label(body,"RECENT UI STALLS",true);history=label(body,"");
     label(body,"Operation timings include driver calls and waiting, not raw bus transactions. SPI timings cover bus transactions only. History is held in RAM.");

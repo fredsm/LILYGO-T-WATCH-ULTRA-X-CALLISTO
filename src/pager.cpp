@@ -189,7 +189,7 @@ static void sd_log_msg(const PagerMsg &m)
 
 static void commit_msg(const PagerMsg &m)
 {
-    if(ensure_psram_table(s_msgs,PAGER_MSG_MAX)){
+    if(ensure_psram_table(s_msgs,PAGER_MSG_MAX,MemoryOwner::Pager)){
         if (s_count > 0) s_head = (s_head + 1) % PAGER_MSG_MAX;
         s_msgs[s_head] = m;
         if (s_count < PAGER_MSG_MAX) s_count++;

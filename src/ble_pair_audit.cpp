@@ -1,3 +1,4 @@
+#include "tool_queue.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "ble_pair_audit.h"
@@ -39,7 +40,7 @@ static BpaDevice*    s_dev = nullptr;   // owned by the main task
 static int           s_dev_n = 0;
 static BpaDevice*    s_sorted = nullptr;
 static int           s_sorted_n = 0;
-static QueueHandle_t s_queue    = nullptr;
+static ToolQueue<RawHit> s_queue;
 static volatile bool s_running  = false;
 
 // ---- helpers (main task only) ----------------------------------------------
@@ -108,7 +109,7 @@ static void parse_into(BpaDevice *d, const uint8_t *buf, int len, bool connectab
 static void bpa_drain() {
     if (!s_queue) return;
     RawHit h;
-    while (xQueueReceive(s_queue, &h, 0) == pdTRUE) {
+    while (s_queue.receive(h) == pdTRUE) {
         int idx = -1;
         for (int i = 0; i < s_dev_n; i++)
             if (memcmp(s_dev[i].mac, h.bda, 6) == 0) { idx = i; break; }
@@ -143,16 +144,16 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param) {
     h.evt_type  = (uint8_t)res.ble_evt_type;
     h.adv_len   = (uint8_t)total;
     if (total) memcpy(h.adv, res.ble_adv, total);
-    xQueueSend(s_queue, &h, 0);   // drop if full — fine, we just miss a sighting
+    s_queue.send(h);   // drop if full — fine, we just miss a sighting
 }
 
 // ---- public API -------------------------------------------------------------
 bool bpa_start() {
     if(!tool_policy_enabled("BLE Audit"))return false;
     if (s_running) return true;
-    if (!ensure_psram_table(s_dev,BPA_MAX_DEVICES) || !ensure_psram_table(s_sorted,BPA_MAX_DEVICES))return false;
+    if (!ensure_psram_table(s_dev,BPA_MAX_DEVICES,MemoryOwner::BLEAudit) || !ensure_psram_table(s_sorted,BPA_MAX_DEVICES,MemoryOwner::BLEAudit))return false;
     if (!s_queue) {
-        s_queue = xQueueCreate(24, sizeof(RawHit));
+        s_queue.open(24,MemoryOwner::BLEAudit);
         if (!s_queue) return false;
     }
     // Only tear WiFi down if it is actually up (ARP MitM may have left STA on);
@@ -162,7 +163,7 @@ bool bpa_start() {
         WiFi.mode(WIFI_OFF);
         delay(60);
     }
-    if (!ble_scan_add(on_scan_result)) return false;
+    if (!ble_scan_add(on_scan_result)) { s_queue.close(); return false; }
     s_running = true;
     return true;
 }
@@ -171,14 +172,14 @@ void bpa_stop() {
     if (!s_running) return;
     s_running = false;
     ble_scan_remove(on_scan_result);
-    if (s_queue) xQueueReset(s_queue);
+    s_queue.close();
 }
 
 bool bpa_is_running() { return s_running; }
 
 void bpa_clear() {
     s_dev_n = s_sorted_n = 0;
-    if (s_queue) xQueueReset(s_queue);
+    if (s_queue) s_queue.reset();
 }
 
 static int sort_cmp(const void *a, const void *b) {

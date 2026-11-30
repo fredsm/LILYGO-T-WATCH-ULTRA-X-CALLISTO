@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "tool_policy.h"
 #include "portscan.h"
 
@@ -260,6 +261,7 @@ static int udp_probe(uint16_t port)
 
 static void scan_task(void *)
 {
+    tw_memory::stack_enter(MemoryOwner::PortScan,6144);
     s_scanned       = 0;
     s_result_count  = 0;
     s_done          = false;
@@ -318,7 +320,7 @@ static void scan_task(void *)
     s_just_finished = true;
     s_logged        = false;
     s_task          = nullptr;
-    vTaskDelete(NULL);
+    tw_memory::stack_leave(MemoryOwner::PortScan,6144);vTaskDelete(nullptr);
 }
 
 // ---- public API ------------------------------------------------------------
@@ -348,7 +350,7 @@ bool portscan_start(uint32_t ip_host_order, PortScanTech tech,
     }
 
     if (!s_results) s_results = static_cast<PortScanResult*>(
-        heap_caps_calloc(PORTSCAN_MAX_RESULTS, sizeof(PortScanResult), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        tw_memory::allocate(MemoryOwner::PortScan,PORTSCAN_MAX_RESULTS*sizeof(PortScanResult)));
     if (!s_results) return false;
 
     s_target_ip = ip_host_order;

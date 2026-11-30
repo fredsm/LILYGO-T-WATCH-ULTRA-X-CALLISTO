@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "aprs.h"
@@ -31,7 +32,7 @@ static int16_t   s_last_error = 0;
 static char      s_callsign[APRS_CALLSIGN_MAX] = "N0CALL";
 
 // Received-packet ring buffer. s_head is the index of the newest packet.
-static AprsPacket s_pkts[APRS_PKT_MAX];
+static AprsPacket* s_pkts = nullptr;
 static int        s_head  = -1;
 static int        s_count = 0;
 
@@ -98,6 +99,7 @@ bool aprs_start()
 {
     if(!tool_policy_enabled("LoRa APRS"))return false;
     if (s_running) return true;
+    if (!ensure_psram_table(s_pkts,APRS_PKT_MAX,MemoryOwner::APRS)) return false;
 
     // The SX1262 is shared and can only be in one mode. Refuse if Meshtastic
     // holds it; stop the FSK scanners so they can't steal IRQs.

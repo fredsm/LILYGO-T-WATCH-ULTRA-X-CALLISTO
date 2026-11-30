@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 #include <deque>
 #include <vector>
 #include <cstring>
@@ -10,3 +11,5 @@ inline int xQueueSend(QueueHandle_t q,const void* item,unsigned){if(!q||q->items
 inline int xQueueReceive(QueueHandle_t q,void* out,unsigned){if(!q||q->items.empty())return pdFALSE;std::memcpy(out,q->items.front().data(),q->item_size);q->items.pop_front();return pdTRUE;}
 inline void vQueueDelete(QueueHandle_t q){delete q;}
 inline void xQueueReset(QueueHandle_t q){if(q)q->items.clear();}
+using StaticQueue_t=SimQueue;
+inline QueueHandle_t xQueueCreateStatic(unsigned n,unsigned size,uint8_t*,StaticQueue_t*){return xQueueCreate(n,size);}

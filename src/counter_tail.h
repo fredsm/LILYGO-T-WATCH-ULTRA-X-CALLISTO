@@ -37,3 +37,5 @@ void counter_tail_mark_comover(const uint8_t *mac6);
 // True once a device has co-moved with you on >= 2 distinct days — i.e. it is
 // one of your own daily vehicles/gear, not a tail. Used to suppress the alert.
 bool counter_tail_is_familiar(const uint8_t *mac6);
+
+bool counter_tail_prepare();

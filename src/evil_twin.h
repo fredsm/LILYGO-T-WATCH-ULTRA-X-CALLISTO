@@ -24,3 +24,5 @@ void evil_twin_bg_tick();   // drains queued hits to /EvilTwin/discovered.txt
 bool evil_twin_start();
 void evil_twin_stop();
 bool evil_twin_is_running();
+
+bool evil_twin_prepare();

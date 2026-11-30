@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "weather.h"
 #include "radio_manager.h"
 #include "event_manager.h"
@@ -116,15 +117,16 @@ static void post(WeatherStatus status, bool done, int http_code=0)
 }
 static void fetch_task(void *arg)
 {
+    tw_memory::stack_enter(MemoryOwner::Weather,8192);
     // All request inputs are immutable copies from the UI task.
     FetchArgs a = *static_cast<FetchArgs*>(arg);
     delete static_cast<FetchArgs*>(arg);
     if(!radio_job_begin(RadioJob::Weather)){
-        post(Busy,true);vTaskDelete(nullptr);return;
+        post(Busy,true);tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);return;
     }
     const bool owned=WiFi.getMode()==WIFI_OFF;
     if(!owned && WiFi.status()!=WL_CONNECTED){
-        radio_job_end(RadioJob::Weather);post(Busy,true);vTaskDelete(nullptr);return;
+        radio_job_end(RadioJob::Weather);post(Busy,true);tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);return;
     }
     post(WifiUp,false);
     if(owned && a.ssid[0] && WiFi.mode(WIFI_STA)) WiFi.begin(a.ssid,a.pass);
@@ -135,7 +137,7 @@ static void fetch_task(void *arg)
         if(owned){WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
         radio_job_end(RadioJob::Weather);
         post(Timeout,true);
-        vTaskDelete(NULL);return;
+        tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);return;
     }
 
     post(Fetching,false);
@@ -176,7 +178,7 @@ static void fetch_task(void *arg)
     radio_job_end(RadioJob::Weather);
     // Final result comes only after radio teardown and persistence complete.
     event_publish(e);
-    vTaskDelete(NULL);
+    tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);
 }
 void weather_bg_tick(){
     UiEvent e;

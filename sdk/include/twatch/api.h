@@ -39,6 +39,13 @@ typedef struct {
      * Irreversible for this session; explicit stop/lock/shutdown retires it. */
     tw_status (*background_detach)(tw_owner);
     tw_status (*session_stop)(tw_owner); /* cooperative stop after return */
+    /* SDK 1.2: owner-scoped PSRAM storage, 32 KiB/session, 16 KiB/buffer.
+     * Zero-initialized; freed automatically after session quiescence.
+     * No raw host pointers cross the ABI; read/write at most TW_PAYLOAD_MAX. */
+    tw_status (*memory_alloc)(tw_owner, uint32_t bytes, tw_handle*);
+    tw_status (*memory_read)(tw_owner, tw_handle, uint32_t offset, uint16_t count, tw_payload*);
+    tw_status (*memory_write)(tw_owner, tw_handle, uint32_t offset, const tw_payload*);
+    tw_status (*memory_free)(tw_owner, tw_handle);
 } tw_sdk_api;
 
 /* Use with tw_sdk_check_header on the trusted readable table extent before

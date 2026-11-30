@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "tool_policy.h"
 #include "pingsweep.h"
 
@@ -78,6 +79,7 @@ static void lookup_mac(uint8_t a, uint8_t b, uint8_t c, uint8_t d, PingDevice *d
 
 static void sweep_task(void *)
 {
+    tw_memory::stack_enter(MemoryOwner::PingSweep,4096);
     // Batched, PATIENT ARP scan. ICMP is useless here: WiFi power-save IP
     // cameras drop ping and take up to ~1.7 s just to wake and answer even an
     // ARP who-has (measured: 1720 ms first reply). So we ARP a small batch,
@@ -134,7 +136,7 @@ static void sweep_task(void *)
     // task so the sweep task can exit immediately.
     hostresolve_start();
 
-    vTaskDelete(NULL);
+    tw_memory::stack_leave(MemoryOwner::PingSweep,4096);vTaskDelete(nullptr);
 }
 
 // ---- SD log ----------------------------------------------------------------
@@ -195,7 +197,7 @@ void pingsweep_start()
     if (WiFi.status() != WL_CONNECTED) return;
 
     if (!s_devices) s_devices = static_cast<PingDevice*>(
-        heap_caps_calloc(PINGSWEEP_MAX_DEVICES, sizeof(PingDevice), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        tw_memory::allocate(MemoryOwner::PingSweep,PINGSWEEP_MAX_DEVICES*sizeof(PingDevice)));
     if (!s_devices) return;
     if (!s_sem) s_sem = xSemaphoreCreateBinary();
     if (!s_sem) return;

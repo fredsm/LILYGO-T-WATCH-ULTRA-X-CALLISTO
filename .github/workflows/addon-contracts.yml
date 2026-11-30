@@ -72,6 +72,20 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install platformio "esptool==4.8.1"
       - run: pio run -e twatch_ultra_addon_sdk
+      - name: Report linked memory usage
+        run: |
+          BUILD=.pio/build/twatch_ultra_addon_sdk
+          OBJDUMP=$(find ~/.platformio/packages -name xtensa-esp32s3-elf-objdump | head -1)
+          python scripts/memory_report.py "$BUILD/firmware.elf" --objdump "$OBJDUMP" --map "$BUILD/firmware.map" --out "$BUILD/memory-report.md"
+          cat "$BUILD/memory-report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: memory-report-twatch_ultra_addon_sdk
+          path: |
+            .pio/build/twatch_ultra_addon_sdk/memory-report.md
+            .pio/build/twatch_ultra_addon_sdk/firmware.map
+          include-hidden-files: true
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: development-addon-sdk-firmware

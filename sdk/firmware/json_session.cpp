@@ -15,7 +15,9 @@
 #include <memory>
 #include <new>
 #ifndef TWATCH_SIMULATOR
-#include <esp_heap_caps.h>
+#include "../../src/memory_manager.h"
+#include <esp_bt.h>
+#include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #endif
@@ -23,6 +25,13 @@ void clock_screen_show();
 namespace {
 using namespace twatch::addons;
 struct Session {
+#ifndef TWATCH_SIMULATOR
+    static void* operator new(size_t bytes,const std::nothrow_t&) noexcept {
+        return tw_memory::allocate(MemoryOwner::Addon,bytes);
+    }
+    static void operator delete(void* p) noexcept {tw_memory::release(MemoryOwner::Addon,p,sizeof(Session));}
+    static void operator delete(void* p,const std::nothrow_t&) noexcept {operator delete(p);}
+#endif
     twatch::sdk::Transport transport;
     twatch::sdk::LvglRenderer renderer{transport,clock_screen_show};
     ui::Engine engine{transport};
@@ -35,16 +44,21 @@ struct Session {
     TaskHandle_t worker=nullptr;
     std::atomic<bool> stopping{false},joined{false};
     static void work(void* arg){
+        tw_memory::stack_enter(MemoryOwner::Addon,12288);
         auto* s=static_cast<Session*>(arg);
         for(;;){
             ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
             if(s->stopping.load(std::memory_order_acquire))break;
             s->transport.worker_poll(s->io);
         }
+        tw_memory::stack_leave(MemoryOwner::Addon,12288);
         s->joined.store(true,std::memory_order_release); // no session accesses after ACK
         vTaskDelete(nullptr);
     }
     bool start_worker(){
+        wifi_mode_t mode;
+        bool idle=esp_wifi_get_mode(&mode)!=ESP_OK&&esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
+        if(!tw_memory::optional_stack_ready(12288,idle))return false;
         return xTaskCreatePinnedToCore(work,"addon_lua_io",12288,this,1,&worker,0)==pdPASS;
     }
     bool join_worker(){
@@ -135,7 +149,7 @@ void json_launch_completed(){
         report("Add-on could not be opened",bg,ref);return;
     }
 #ifndef TWATCH_SIMULATOR
-    if(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)<sizeof(Session)+65536 ||
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<sizeof(Session) ||
        (!launch->script.empty()&&heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<32768+(launch->granted&(TW_PERM_STORAGE_PRIVATE|TW_PERM_NETWORK_HTTPS)?12288:0))||
        (!launch->script.empty()&&heap_caps_get_free_size(MALLOC_CAP_SPIRAM)<size_t(launch->heap_kib)*1024+65536)){
         report("Not enough memory for add-on",bg,ref);return;

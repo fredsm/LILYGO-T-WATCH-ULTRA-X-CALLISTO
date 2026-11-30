@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "counter_tail.h"
 #include "threat_radar.h"   // TR_CAT_VEHICLE + threatradar_observe()
 #include "tracker_rep.h"    // tracker_rep_hash() — shared MAC hashing
@@ -28,7 +29,8 @@ bool counter_tail_enabled()            { return s_enabled; }
 static const uint32_t CT_FEED_MS = 30000;   // re-feed a promoted MAC at most this often
 
 struct Cand { bool used; uint8_t mac[6]; uint16_t hits; uint32_t last_ms; uint32_t feed_ms; };
-static Cand s_cand[CT_CAND];
+static Cand* s_cand=nullptr;
+bool counter_tail_prepare(){return ensure_psram_table(s_cand,CT_CAND,MemoryOwner::CounterTail);}
 
 static Cand *cand_get(const uint8_t *mac)
 {
@@ -49,7 +51,7 @@ static Cand *cand_get(const uint8_t *mac)
 
 static void observe(const uint8_t *mac, int8_t rssi)
 {
-    if (!s_enabled || rssi < CT_MIN_RSSI) return;
+    if (!s_enabled || !s_cand || rssi < CT_MIN_RSSI) return;
     uint32_t now = millis();
     Cand *c = cand_get(mac);
     c->last_ms = now;
@@ -68,7 +70,7 @@ void counter_tail_observe_wifi(const uint8_t *bssid, int8_t rssi){ observe(bssid
 // as "HEX8 YYYYMMDD DAYS". Touched only from the main task (Threat Radar).
 #define CT_FAM 128
 struct Fam { bool used; uint32_t hash; uint32_t last_day; uint16_t days; };
-static Fam  s_fam[CT_FAM];
+static Fam* s_fam=nullptr;
 static bool s_loaded = false;
 
 static uint32_t today_int()
@@ -79,6 +81,7 @@ static uint32_t today_int()
 
 static void fam_load()
 {
+    if(!ensure_psram_table(s_fam,CT_FAM,MemoryOwner::CounterTail))return;
     StorageAccess sd_access;
     if (!sd_access) { return; }
     s_loaded = true;
@@ -127,6 +130,7 @@ static Fam *fam_find(uint32_t h)
 void counter_tail_mark_comover(const uint8_t *mac6)
 {
     if (!s_loaded) fam_load();
+    if(!s_fam)return;
     uint32_t h = tracker_rep_hash(mac6), day = today_int();
     Fam *e = fam_find(h);
     if (!e) {
@@ -146,6 +150,7 @@ void counter_tail_mark_comover(const uint8_t *mac6)
 bool counter_tail_is_familiar(const uint8_t *mac6)
 {
     if (!s_loaded) fam_load();
+    if(!s_fam)return false;
     Fam *e = fam_find(tracker_rep_hash(mac6));
     return e && e->days >= 2;
 }

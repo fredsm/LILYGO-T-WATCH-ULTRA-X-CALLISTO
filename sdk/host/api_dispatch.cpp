@@ -55,7 +55,11 @@ const tw_sdk_api ApiDispatch::api_ = {
     [](tw_owner o,uint32_t age,tw_sensor_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.sensors(o,d->clock_(),age,*out); },
     [](tw_owner o,uint32_t age,tw_diagnostics_snapshot* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.snapshots.diagnostics(o,d->clock_(),age,*out); },
     [](tw_owner o)->tw_status { CONTEXT(); return d->runtime_.background_detach(o); },
-    [](tw_owner o)->tw_status { CONTEXT(); return d->runtime_.begin_stop(o); }
+    [](tw_owner o)->tw_status { CONTEXT(); return d->runtime_.begin_stop(o); },
+    [](tw_owner o,uint32_t n,tw_handle* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.memory.allocate(o,n,*out); },
+    [](tw_owner o,tw_handle h,uint32_t offset,uint16_t count,tw_payload* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.memory.read(o,h,offset,count,*out); },
+    [](tw_owner o,tw_handle h,uint32_t offset,const tw_payload* in)->tw_status { if(!in)return TW_INVALID; CONTEXT(); return d->runtime_.memory.write(o,h,offset,*in); },
+    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.memory.free(o,h); }
 };
 #undef OUT
 #undef CONTEXT

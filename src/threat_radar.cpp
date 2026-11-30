@@ -119,7 +119,7 @@ static uint8_t score_level(const TrContact *c)
 
 static TrContact *find_or_alloc(const uint8_t *mac)
 {
-    if(!ensure_psram_table(s_contacts,TR_MAX_CONTACTS))return nullptr;
+    if(!ensure_psram_table(s_contacts,TR_MAX_CONTACTS,MemoryOwner::ThreatRadar))return nullptr;
     int free_idx = -1;
     for (int i = 0; i < TR_MAX_CONTACTS; i++) {
         if (s_contacts[i].in_use) {

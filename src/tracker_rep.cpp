@@ -1,3 +1,4 @@
+#include "psram_table.h"
 #include "tracker_rep.h"
 #include "meshtastic.h"
 #include <Arduino.h>     // millis()
@@ -35,7 +36,7 @@ struct RepEntry {
     uint32_t ts;       // millis() of last refresh
     bool     remote;   // ever heard from a peer
 };
-static RepEntry s_rep[TR_REP_MAX];
+static RepEntry* s_rep = nullptr;
 
 static bool expired(const RepEntry *e, uint32_t now)
 {
@@ -46,6 +47,7 @@ static bool expired(const RepEntry *e, uint32_t now)
 // (used by the local path to decide whether to broadcast — refreshes are quiet).
 static bool rep_add(uint32_t hash, uint8_t cat, uint32_t from, bool remote)
 {
+    if (!ensure_psram_table(s_rep,TR_REP_MAX,MemoryOwner::Tracker)) return false;
     uint32_t now = millis();
     int free_idx = -1;
     for (int i = 0; i < TR_REP_MAX; i++) {
@@ -106,6 +108,7 @@ bool tracker_rep_handle_text(uint32_t from_node, const char *text, uint32_t len)
 
 bool tracker_rep_is_flagged(const uint8_t *mac6, uint8_t *out_cat, uint32_t *out_from)
 {
+    if(!s_rep)return false;
     uint32_t h = tracker_rep_hash(mac6);
     uint32_t now = millis();
     for (int i = 0; i < TR_REP_MAX; i++) {
@@ -121,6 +124,7 @@ bool tracker_rep_is_flagged(const uint8_t *mac6, uint8_t *out_cat, uint32_t *out
 
 int tracker_rep_count()
 {
+    if(!s_rep)return 0;
     uint32_t now = millis();
     int n = 0;
     for (int i = 0; i < TR_REP_MAX; i++)
@@ -130,6 +134,7 @@ int tracker_rep_count()
 
 int tracker_rep_remote_count()
 {
+    if(!s_rep)return 0;
     uint32_t now = millis();
     int n = 0;
     for (int i = 0; i < TR_REP_MAX; i++)

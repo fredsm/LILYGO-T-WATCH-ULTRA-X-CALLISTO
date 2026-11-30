@@ -1,3 +1,4 @@
+#include "memory_manager.h"
 #include "tool_policy.h"
 #include "mic_rec.h"
 #include "pcm_wav.h"
@@ -82,6 +83,7 @@ static void update_level(const uint8_t *p, size_t n)
 
 // I2S reader owns only capture and the producer side of the stream buffer.
 void mic_task(void*){
+    tw_memory::stack_enter(MemoryOwner::Mic,4096);
     alignas(4) uint8_t buf[MIC_CHUNK];
     unsigned empty=0;
     while(s_run){
@@ -104,10 +106,11 @@ void mic_task(void*){
     }
     // Writer may free the buffer only after this release publication.
     s_task_done=true;
-    vTaskDelete(nullptr);
+    tw_memory::stack_leave(MemoryOwner::Mic,4096);vTaskDelete(nullptr);
 }
 
 void writer_task(void*){
+    tw_memory::stack_enter(MemoryOwner::Mic,8192);
     bool radio_owned=false;
     const char* error=nullptr;
     char path[48]={};
@@ -182,7 +185,7 @@ void writer_task(void*){
     // No session data is accessed after release; new start may claim it.
     audio_release(AudioClient::Recorder,token);
     s_recording=false;
-    vTaskDelete(nullptr);
+    tw_memory::stack_leave(MemoryOwner::Mic,8192);vTaskDelete(nullptr);
 }
 
 bool start(bool voice){
