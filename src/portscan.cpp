@@ -8,6 +8,7 @@ void clock_screen_get_local_time(struct tm *out);
 #include <SD.h>
 #include "storage_manager.h"
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <string.h>
 #include "lwip/sockets.h"
 #include "lwip/netdb.h"
@@ -48,7 +49,8 @@ static const int TOP_100_COUNT = (int)(sizeof(TOP_100) / sizeof(TOP_100[0]));
 
 // ---- State -----------------------------------------------------------------
 
-static PortScanResult s_results[PORTSCAN_MAX_RESULTS];
+// Non-DMA results need not compete with Wi-Fi/BLE for internal RAM.
+static PortScanResult* s_results = nullptr;
 static volatile int   s_result_count   = 0;
 static volatile int   s_scanned        = 0;
 static int            s_total          = 0;
@@ -344,6 +346,10 @@ bool portscan_start(uint32_t ip_host_order, PortScanTech tech,
         // and finishes in well under five minutes.
         if (hi - lo + 1 > 1024) hi = lo + 1024 - 1;
     }
+
+    if (!s_results) s_results = static_cast<PortScanResult*>(
+        heap_caps_calloc(PORTSCAN_MAX_RESULTS, sizeof(PortScanResult), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!s_results) return false;
 
     s_target_ip = ip_host_order;
     s_tech      = tech;

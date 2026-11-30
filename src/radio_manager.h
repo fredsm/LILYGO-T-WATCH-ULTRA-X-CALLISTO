@@ -3,14 +3,22 @@
 
 enum class RadioJob : uint8_t { None, Weather, TimeSync, Adsb, Voice, Layout, Addon };
 enum class RadioAction : uint8_t { WifiUp, WifiChange, WifiDown, BleUp, BleDown };
+enum class RadioFailure : uint8_t { None, Busy, OtherRadio, Suspended, LockTimeout, Driver, LowMemory };
 struct RadioStats {
     RadioJob job = RadioJob::None;
     bool suspended = false;
     uint32_t job_ms = 0, completed = 0, rejected = 0, lock_timeouts = 0;
     uint32_t wifi_calls = 0, ble_calls = 0, failures = 0;
     uint32_t wifi_max_us = 0, ble_max_us = 0;
+    RadioFailure last_failure = RadioFailure::None;
+    const char* last_stage = "-"; // static string literals only
+    int32_t last_error = 0;
+    uint32_t failure_free = 0, failure_largest = 0;
 };
 void radio_manager_init();
+void radio_clear_failure();
+void radio_note_failure(RadioFailure reason, const char* stage, int32_t error=0);
+const char* radio_failure_name(RadioFailure reason);
 bool radio_transition_enter();
 void radio_transition_leave();
 struct RadioTransition {

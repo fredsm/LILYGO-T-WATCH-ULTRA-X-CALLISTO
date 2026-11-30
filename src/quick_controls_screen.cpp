@@ -4,6 +4,8 @@
 #include <LilyGoLib.h>
 #include <esp_bt.h>
 #include <esp_wifi.h>
+#include <WiFi.h>
+#include "radio_manager.h"
 #include "pager.h"
 #include "tpms.h"
 #include "aprs.h"
@@ -31,7 +33,7 @@ void tile_icons_passthrough(lv_obj_t* obj){
         tile_icons_passthrough(child);
     }
 }
-bool wifi_on(){wifi_mode_t mode=WIFI_MODE_NULL;esp_wifi_get_mode(&mode);return mode!=WIFI_MODE_NULL;}
+bool wifi_on(){return WiFi.getMode()!=WIFI_MODE_NULL;}
 bool bluetooth_on(){return esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED;}
 bool lora_on(){return lora_screen_is_powered() || pager_is_running() || tpms_is_running() || aprs_is_running() || lora_analyze_is_running();}
 void gps_power(bool on){if(on)gps_screen_power_on();else gps_screen_power_off();}
@@ -51,8 +53,19 @@ Control controls[]={
 void toggle(lv_event_t* e){
     auto* c=static_cast<Control*>(lv_event_get_user_data(e));
     bool desired=!c->on();
+    const bool managed=c==&controls[0] || c==&controls[1];
+    if(managed)radio_clear_failure();
     c->set(desired);
-    lv_label_set_text(notice,desired!=c->on()?(desired?"Could not enable radio":"Radio still used by another tool"):"Swipe up to close");
+    const auto r=radio_manager_stats();
+    if(desired!=c->on()){
+        if(managed && r.last_failure==RadioFailure::LowMemory)
+            lv_label_set_text_fmt(notice,"Low internal RAM (%lu KB block)",(unsigned long)(r.failure_largest/1024));
+        else if(managed && r.last_failure==RadioFailure::Driver)
+            lv_label_set_text_fmt(notice,"Radio error 0x%lx (see Diagnostics)",(unsigned long)r.last_error);
+        else if(managed && r.last_failure!=RadioFailure::None)
+            lv_label_set_text(notice,radio_failure_name(r.last_failure));
+        else lv_label_set_text(notice,desired?"Could not enable radio":"Radio still used by another tool");
+    }else lv_label_set_text(notice,"Swipe up to close");
     quick_controls_screen_refresh();
 }
 lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** value){

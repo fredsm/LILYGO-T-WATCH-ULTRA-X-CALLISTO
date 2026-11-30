@@ -4,6 +4,7 @@
 #include "esp_bt_main.h"
 #include "esp_wifi.h"
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 
 #define BLE_SCAN_MAX_CONSUMERS 4
 
@@ -54,32 +55,25 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 static bool stack_up()
 {
     RadioTransition transition;
-    if(!transition || radio_job_busy() || radio_manager_stats().suspended)return false;
+    if(!transition)return false;
+    if(radio_job_busy()){radio_note_failure(RadioFailure::Busy,"BLE startup");return false;}
+    if(radio_manager_stats().suspended){radio_note_failure(RadioFailure::Suspended,"BLE startup");return false;}
     const bool controller_was_idle=esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
-    // This watch cannot run WiFi and Bluedroid at the same time (see the rule in
-    // scan_radio.cpp): bringing BLE up while WiFi is on hard-freezes the whole
-    // UI, and WiFi also holds ~50 KB of RAM the BT controller needs. So force the
-    // WiFi radio fully OFF here — the single choke point every BLE consumer
-    // passes through — before waking Bluedroid.
-    //
-    // WiFi.mode(WIFI_OFF) alone only *stops* the driver — it does NOT free the
-    // ~50 KB the WiFi driver holds. Bluedroid enable needs a big CONTIGUOUS
-    // block, and on a fragmented heap the largest free block can fall to ~24 KB,
-    // at which point esp_bluedroid_enable() doesn't fail cleanly — it HANGS the
-    // main task, killing the UI + touch + USB until the watchdog resets the
-    // watch. So fully tear the WiFi driver DOWN (stop + deinit) to reclaim its
-    // RAM, mirroring analyze_screen.cpp / deauther.cpp.
-    //
-    // Do this UNCONDITIONALLY: getMode()==WIFI_OFF only means "not associated",
-    // the driver can still be initialised and holding its RAM, so gating on it
-    // would skip the reclaim in exactly the low-memory case that hangs. The
-    // esp_wifi_* calls simply return ESP_ERR_WIFI_NOT_INIT (ignored) when the
-    // driver isn't up, so the unconditional path is safe.
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
-    esp_wifi_stop();
-    esp_wifi_deinit();
-    delay(80);
+    // Keep the Wi-Fi/BLE exclusion. Prefer Arduino shutdown, which also
+    // resets its cached initialization state; never deinit an idle driver.
+    if (!WiFi.mode(WIFI_OFF)) {
+        if(radio_manager_stats().last_failure==RadioFailure::None)
+            radio_note_failure(RadioFailure::Driver,"WiFi.mode(OFF)");
+        return false;
+    }
+    wifi_mode_t wifi_mode;
+    if(esp_wifi_get_mode(&wifi_mode)==ESP_OK){
+        // An externally initialized/partially started IDF driver remains.
+        // Do not initialize BLE until it is fully released.
+        esp_wifi_stop();
+        if(esp_wifi_deinit()!=ESP_OK)return false;
+        delay(80);
+    }
 
     // BLE-only firmware: on the classic ESP32 the controller reserves RAM for
     // BR/EDR we never use, so hand it back before init. The S3 has no Classic BT
@@ -96,9 +90,11 @@ static bool stack_up()
     // Safety net: if the largest contiguous block is still too small for the BT
     // host to come up, bail out cleanly instead of freezing the whole watch. A
     // failed audit that leaves the UI alive beats a lock-up that needs RESET.
-    if (ESP.getMaxAllocHeap() < 40 * 1024) {
+    const auto largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    if (esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_ENABLED && largest < 40 * 1024) {
         Serial.printf("[BLE] stack_up ABORT: maxBlock %u < 40K, would hang\n",
-                      (unsigned)ESP.getMaxAllocHeap());
+                      (unsigned)largest);
+        radio_note_failure(RadioFailure::LowMemory,"BLE 40 KB heap guard");
         return false;
     }
 

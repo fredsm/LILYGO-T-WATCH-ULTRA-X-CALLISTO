@@ -6,7 +6,7 @@
 #include <esp_bt_main.h>
 #include <esp_timer.h>
 namespace {
-template<class F> esp_err_t guarded(RadioAction action,F call){
+template<class F> esp_err_t guarded(RadioAction action,const char* stage,F call){
     RadioTransition lock;
     if(!lock)return ESP_ERR_INVALID_STATE;
     wifi_mode_t mode;
@@ -16,18 +16,22 @@ template<class F> esp_err_t guarded(RadioAction action,F call){
     auto start=esp_timer_get_time();
     auto result=call();
     radio_action_record(action,result==ESP_OK,esp_timer_get_time()-start);
+    // Expected teardown errors are not startup failures.
+    if(result!=ESP_OK && !(action==RadioAction::WifiDown &&
+        (result==ESP_ERR_WIFI_NOT_INIT || result==ESP_ERR_WIFI_NOT_STARTED)))
+        radio_note_failure(result==ESP_ERR_NO_MEM?RadioFailure::LowMemory:RadioFailure::Driver,stage,result);
     return result;
 }
 }
 #define WRAP0(name, action) \
 extern "C" esp_err_t __real_##name(void); \
 extern "C" esp_err_t __wrap_##name(void){ \
-    return guarded(RadioAction::action,[]{return __real_##name();}); \
+    return guarded(RadioAction::action,#name,[]{return __real_##name();}); \
 }
 #define WRAP1(name, action, arg_type) \
 extern "C" esp_err_t __real_##name(arg_type); \
 extern "C" esp_err_t __wrap_##name(arg_type arg){ \
-    return guarded(RadioAction::action,[&]{return __real_##name(arg);}); \
+    return guarded(RadioAction::action,#name,[&]{return __real_##name(arg);}); \
 }
 WRAP1(esp_wifi_init,WifiUp,const wifi_init_config_t*)
 WRAP0(esp_wifi_start,WifiUp)
@@ -35,7 +39,7 @@ WRAP0(esp_wifi_stop,WifiDown)
 WRAP0(esp_wifi_deinit,WifiDown)
 extern "C" esp_err_t __real_esp_wifi_set_mode(wifi_mode_t);
 extern "C" esp_err_t __wrap_esp_wifi_set_mode(wifi_mode_t mode){
-    return guarded(mode==WIFI_MODE_NULL?RadioAction::WifiDown:RadioAction::WifiUp,
+    return guarded(mode==WIFI_MODE_NULL?RadioAction::WifiDown:RadioAction::WifiUp,"esp_wifi_set_mode",
         [&]{return __real_esp_wifi_set_mode(mode);});
 }
 WRAP0(esp_wifi_connect,WifiUp)
@@ -50,6 +54,6 @@ WRAP0(esp_bluedroid_disable,BleDown)
 WRAP0(esp_bluedroid_deinit,BleDown)
 extern "C" esp_err_t __real_esp_wifi_set_config(wifi_interface_t,wifi_config_t*);
 extern "C" esp_err_t __wrap_esp_wifi_set_config(wifi_interface_t iface,wifi_config_t* cfg){
-    return guarded(RadioAction::WifiChange,[&]{return __real_esp_wifi_set_config(iface,cfg);});
+    return guarded(RadioAction::WifiChange,"esp_wifi_set_config",[&]{return __real_esp_wifi_set_config(iface,cfg);});
 }
 #endif

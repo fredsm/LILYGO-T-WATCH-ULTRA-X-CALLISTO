@@ -9,6 +9,7 @@ void clock_screen_get_local_time(struct tm *out);
 #include <SD.h>
 #include "storage_manager.h"
 #include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <string.h>
 #include "ping/ping_sock.h"
 #include "lwip/ip_addr.h"
@@ -17,7 +18,8 @@ void clock_screen_get_local_time(struct tm *out);
 
 // ---- state -----------------------------------------------------------------
 
-static PingDevice        s_devices[PINGSWEEP_MAX_DEVICES];
+// Keep result storage in PSRAM, with no allocation until first use.
+static PingDevice*       s_devices = nullptr;
 static volatile int      s_device_count = 0;
 static volatile int      s_scanned      = 0;
 static int               s_total        = 0;
@@ -192,6 +194,12 @@ void pingsweep_start()
     if (s_running) return;
     if (WiFi.status() != WL_CONNECTED) return;
 
+    if (!s_devices) s_devices = static_cast<PingDevice*>(
+        heap_caps_calloc(PINGSWEEP_MAX_DEVICES, sizeof(PingDevice), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!s_devices) return;
+    if (!s_sem) s_sem = xSemaphoreCreateBinary();
+    if (!s_sem) return;
+
     IPAddress ip = WiFi.localIP();
     s_net_a = ip[0];
     s_net_b = ip[1];
@@ -208,15 +216,14 @@ void pingsweep_start()
     s_logged        = false;
     s_just_finished = false;
 
-    if (!s_sem) s_sem = xSemaphoreCreateBinary();
-
     s_cbs.cb_args         = nullptr;
     s_cbs.on_ping_success = on_ping_success;
     s_cbs.on_ping_timeout = on_ping_timeout;
     s_cbs.on_ping_end     = on_ping_end;
 
     s_running = true;
-    xTaskCreatePinnedToCore(sweep_task, "pingsweep", 4096, NULL, 1, NULL, 0);
+    if (xTaskCreatePinnedToCore(sweep_task, "pingsweep", 4096, NULL, 1, NULL, 0) != pdPASS)
+        s_running = false;
 }
 
 void pingsweep_stop() { s_abort = true; }

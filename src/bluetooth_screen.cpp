@@ -1,3 +1,4 @@
+#include "radio_manager.h"
 #include "bluetooth_screen.h"
 #include "ble_scan_manager.h"
 #include "phone_link.h"
@@ -167,6 +168,7 @@ static void on_bt_update(lv_timer_t *)
 
 static void on_toggle(lv_event_t *)
 {
+    radio_clear_failure();
     bool checked = lv_obj_has_state(toggle_sw, LV_STATE_CHECKED);
     if (checked && !s_radio_wanted) {
         // First add brings the BT controller + Bluedroid stack up; the

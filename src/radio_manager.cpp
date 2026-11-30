@@ -9,6 +9,7 @@
 #include <freertos/task.h>
 #include <esp_timer.h>
 #include <esp_bt.h>
+#include <esp_heap_caps.h>
 #endif
 
 namespace {
@@ -49,21 +50,24 @@ void radio_manager_init(){
 }
 bool radio_transition_enter(){
     if(take())return true;
-    Guard g;++stats.lock_timeouts;return false;
+    {Guard g;++stats.lock_timeouts;}
+    radio_note_failure(RadioFailure::LockTimeout,"transition lock");return false;
 }
 void radio_transition_leave(){give();}
 bool radio_action_allowed(RadioAction action,bool wifi,bool ble){
-    Guard g;
+    RadioFailure reason=RadioFailure::None;
+    {Guard g;
     const bool wifi_action=action==RadioAction::WifiUp || action==RadioAction::WifiChange || action==RadioAction::WifiDown;
     const bool job_active=stats.job!=RadioJob::None;
     const bool own=job_active && owner==current();
-    bool allowed=true;
-    if(wifi_action && job_active && !own)allowed=false;
-    if(action==RadioAction::WifiUp && ble)allowed=false;
-    if(action==RadioAction::BleUp && (wifi || job_active))allowed=false;
-    if(stats.suspended && !own && action!=RadioAction::WifiDown && action!=RadioAction::BleDown)allowed=false;
-    if(!allowed)++stats.rejected;
-    return allowed;
+    if(wifi_action && job_active && !own)reason=RadioFailure::Busy;
+    if(action==RadioAction::WifiUp && ble)reason=RadioFailure::OtherRadio;
+    if(action==RadioAction::BleUp && wifi)reason=RadioFailure::OtherRadio;
+    if(action==RadioAction::BleUp && job_active)reason=RadioFailure::Busy;
+    if(stats.suspended && !own && action!=RadioAction::WifiDown && action!=RadioAction::BleDown)reason=RadioFailure::Suspended;
+    if(reason!=RadioFailure::None)++stats.rejected;}
+    if(reason!=RadioFailure::None)radio_note_failure(reason,"radio admission");
+    return reason==RadioFailure::None;
 }
 void radio_action_record(RadioAction action,bool success,uint64_t us){
     Guard g;
@@ -107,5 +111,30 @@ const char* radio_job_name(RadioJob job){
         case RadioJob::Layout:return "Layout download";
         case RadioJob::Addon:return "Add-on HTTPS";
         default:return "Idle";
+    }
+}
+
+void radio_clear_failure(){
+    Guard g;stats.last_failure=RadioFailure::None;stats.last_stage="-";stats.last_error=0;
+    stats.failure_free=stats.failure_largest=0;
+}
+void radio_note_failure(RadioFailure reason,const char* stage,int32_t error){
+    uint32_t free=0,largest=0;
+#ifndef TWATCH_SIMULATOR
+    free=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+#endif
+    Guard g;stats.last_failure=reason;stats.last_stage=stage;stats.last_error=error;
+    stats.failure_free=free;stats.failure_largest=largest;
+}
+const char* radio_failure_name(RadioFailure reason){
+    switch(reason){
+        case RadioFailure::Busy:return "Radio busy";
+        case RadioFailure::OtherRadio:return "Turn other radio off";
+        case RadioFailure::Suspended:return "Radio suspended";
+        case RadioFailure::LockTimeout:return "Radio lock busy";
+        case RadioFailure::Driver:return "Radio driver error";
+        case RadioFailure::LowMemory:return "Low internal RAM";
+        default:return "None";
     }
 }

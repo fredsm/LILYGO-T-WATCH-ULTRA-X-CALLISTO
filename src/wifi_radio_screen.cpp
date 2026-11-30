@@ -3,6 +3,7 @@
 #include <LilyGoLib.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <esp_bt.h>
 
 // Status / power-control screen for the on-board WiFi radio. Layout mirrors
 // the GPS and LoRa screens: title + toggle + status line + 7-row data
@@ -43,9 +44,7 @@ static const char *mode_name(wifi_mode_t m)
 
 static bool radio_is_on()
 {
-    wifi_mode_t m = WIFI_MODE_NULL;
-    esp_wifi_get_mode(&m);
-    return m != WIFI_MODE_NULL;
+    return WiFi.getMode() != WIFI_MODE_NULL;
 }
 
 static void update_status()
@@ -169,8 +168,10 @@ static void on_wifi_update(lv_timer_t *)
 
 static void on_toggle(lv_event_t *)
 {
+    radio_clear_failure();
     RadioTransition transition;
     if(!transition || radio_job_busy()){
+        if(transition)radio_note_failure(RadioFailure::Busy,"Wi-Fi toggle");
         wifi_powered=radio_is_on();
         if(wifi_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
         else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
@@ -181,7 +182,11 @@ static void on_toggle(lv_event_t *)
         // STA is the default mode — scanning, evil twin, etc. transition
         // away from it as needed. WiFi.mode() is a no-op if already in
         // that mode, so this is safe to call repeatedly.
-        WiFi.mode(WIFI_STA);
+        // Check the exclusion policy before Arduino allocates network resources.
+        if(radio_action_allowed(RadioAction::WifiUp,false,
+            esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE) &&
+            !WiFi.mode(WIFI_STA) && radio_manager_stats().last_failure==RadioFailure::None)
+            radio_note_failure(RadioFailure::Driver,"WiFi.mode(STA)");
     } else {
         // Disconnect cleanly before turning the radio off so any open
         // socket gets a proper close rather than a stuck-half-open state.
