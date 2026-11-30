@@ -145,13 +145,9 @@ int main(){
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
 #endif
     onboarding_screen_create();onboarding_screen_show();pump();
-    auto* email=field("you@example.com");CHECK(email);lv_obj_get_coords(email,&before);
-    focus(email);CHECK(safe("Onboarding email",LV_KEYBOARD_MODE_TEXT_LOWER));
-    CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
-    lv_obj_update_layout(lv_screen_active());lv_obj_get_coords(email,&after);CHECK(same(before,after));
-    focus(email);CHECK(safe("Onboarding re-opened",LV_KEYBOARD_MODE_TEXT_LOWER));
+    CHECK(!field()&&!keyboard()); // local-only disclaimer requests no input
     sim::show_home();pump();onboarding_screen_show();pump();
-    CHECK(!keyboard());lv_obj_get_coords(email,&after);CHECK(same(before,after));
+    CHECK(!field()&&!keyboard());
     // Dynamically removed fields/keyboards (future tools) must not leave a
     // stale textarea pointer or a moved field behind.
     auto* temporary=lv_obj_create(nullptr);lv_screen_load(temporary);

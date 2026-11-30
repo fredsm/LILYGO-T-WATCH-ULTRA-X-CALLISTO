@@ -33,7 +33,7 @@ panel; F6 reopens it. Clock battery updates take about one second. GPS and SD
 changes appear when the original screens refresh or reopen.
 
 Double-click onboarding.cmd to include the original optional onboarding screen.
-Acceptance is session-only; no email, consent or telemetry is saved/sent.
+Acceptance is session-only; no email or install ID is collected or sent.
 Run twatch_desktop.exe --skip-boot to skip the 1.5-second splash.
 
 To automatically cycle all screen entries through the SDL renderer, double-click

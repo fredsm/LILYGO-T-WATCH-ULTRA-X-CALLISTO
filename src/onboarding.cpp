@@ -1,51 +1,11 @@
-#include "keyboard_manager.h"
 #include "onboarding.h"
-#include <LilyGoLib.h>
-#include <WiFi.h>
 #include <Preferences.h>
-#include "esp_system.h"
-#include <string.h>
-#include <stdio.h>
 
 // Defined in main.cpp
 void clock_screen_show();
 
-// --- backend endpoint (optional telemetry) -----------------------------------
-// Leave ONBOARD_ENABLE at 0 and the disclaimer still shows + stores consent, but
-// nothing is sent and NO TLS/HTTP code is linked (no flash cost). To turn on the
-// anonymous install ping + optional email upload: deploy backend/onboard.gs, set
-// ONBOARD_ENABLE to 1, and paste its /exec URL into ONBOARD_ENDPOINT.
-#define ONBOARD_ENABLE   0
-#define ONBOARD_ENDPOINT ""
-#define ONBOARD_FW       "13-37"
-
-#if ONBOARD_ENABLE
-#include <WiFiClientSecure.h>
-#include <HTTPClient.h>
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
-#endif
-
-// --- bilingual authorized-use disclaimer -------------------------------------
+// --- authorized-use disclaimer -------------------------------------
 static const char *DISCLAIMER =
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-""
-"EN\n"
 "13:37 is a SECURITY RESEARCH and EDUCATIONAL tool. It includes radio features "
 "(WiFi, Bluetooth, LoRa) that can interfere with networks and devices.\n\n"
 "USE IT ONLY on equipment, networks and systems you OWN or for which you have "
@@ -56,84 +16,32 @@ static const char *DISCLAIMER =
 "damage, loss or unlawful use. Software provided \"AS IS\", WITHOUT WARRANTY.\n\n"
 "By continuing you confirm you have read and understood this, are of legal age, "
 "and accept these terms and all applicable laws.\n\n"
-"Privacy: the email (optional) is used ONLY to notify you of updates; you may "
-"request deletion. A random, anonymous install id may be sent to count "
-"installs. No other data is collected.\n\nCALMATI";
+"Privacy: onboarding is local only. No contact information or install "
+"identifier is collected or sent.\n\nCALMATI";
 
-static lv_obj_t *screen, *cb, *email_ta, *keyboard, *hint;
-static Preferences s_prefs;
-static char s_iid[20]  = {0};
-static char s_email[64] = {0};
-static bool s_consent  = false;
-static bool s_pinged   = true;      // assume sent until we know otherwise
-static volatile bool s_sending = false;
+static lv_obj_t *screen, *cb, *hint;
 
-// --- NVS ----------------------------------------------------------------------
+// Migrate only the old onboarding data. Keep the existing authorized-use
+// acceptance and leave all other namespaces (PIN, settings, etc.) intact.
+// No legacy values are ever read into application memory.
+void onboarding_init()
+{
+    Preferences prefs;
+    if (!prefs.begin("onboard", false)) return;
+    const char *const legacy_keys[] = {"email", "iid", "pinged"};
+    for (const char *key : legacy_keys) {
+        if (prefs.isKey(key)) prefs.remove(key);
+    }
+    prefs.end();
+}
+
 bool onboarding_needed()
 {
-    s_prefs.begin("onboard", true);
-    bool done = s_prefs.getBool("done", false);
-    s_prefs.end();
+    Preferences prefs;
+    if (!prefs.begin("onboard", true)) return true;
+    bool done = prefs.getBool("done", false);
+    prefs.end();
     return !done;
-}
-
-static void gen_install_id(char *out)   // 16 hex chars, random & anonymous
-{
-    for (int i = 0; i < 16; i += 8) {
-        uint32_t r = esp_random();
-        snprintf(out + i, 9, "%08x", (unsigned)r);
-    }
-}
-
-// --- install ping (one-shot task) --------------------------------------------
-#if ONBOARD_ENABLE
-static void send_task(void *)
-{
-    char body[300];
-    snprintf(body, sizeof(body),
-             "{\"install_id\":\"%s\",\"email\":\"%s\",\"fw\":\"%s\",\"event\":\"install\"}",
-             s_iid, s_email, ONBOARD_FW);
-
-    WiFiClientSecure cli;
-    cli.setInsecure();                       // telemetry only; skip cert pinning
-    HTTPClient http;
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // Apps Script 302 -> googleusercontent
-    http.setTimeout(9000);
-    if (http.begin(cli, ONBOARD_ENDPOINT)) {
-        http.addHeader("Content-Type", "application/json");
-        int code = http.POST((uint8_t *)body, strlen(body));
-        if (code > 0 && code < 400) {
-            s_pinged = true;
-            s_prefs.begin("onboard", false);
-            s_prefs.putBool("pinged", true);
-            s_prefs.end();
-        }
-        http.end();
-    }
-    s_sending = false;
-    vTaskDelete(nullptr);
-}
-#endif  // ONBOARD_ENABLE
-
-void onboarding_bg_tick()
-{
-#if ONBOARD_ENABLE
-    if (s_pinged || s_sending) return;
-    if (WiFi.status() != WL_CONNECTED) return;
-    s_sending = true;
-    xTaskCreatePinnedToCore(send_task, "onboard_ping", 8192, nullptr, 1, nullptr, 0);
-#endif
-}
-
-// --- screen ------------------------------------------------------------------
-static void on_email_focus(lv_event_t *e)
-{
-    lv_event_code_t c = lv_event_get_code(e);
-    if (c == LV_EVENT_FOCUSED) {
-        watch_keyboard_show(keyboard, email_ta);
-    } else if (c == LV_EVENT_DEFOCUSED || c == LV_EVENT_READY || c == LV_EVENT_CANCEL) {
-        watch_keyboard_hide(keyboard);
-    }
 }
 
 static void on_accept(lv_event_t *)
@@ -143,19 +51,11 @@ static void on_accept(lv_event_t *)
         lv_obj_set_style_text_color(hint, lv_color_make(0xFF, 0x66, 0x44), LV_PART_MAIN);
         return;
     }
-    const char *em = lv_textarea_get_text(email_ta);
-    strncpy(s_email, (em && strchr(em, '@')) ? em : "", sizeof(s_email) - 1);
-    if (!s_iid[0]) gen_install_id(s_iid);
-
-    s_prefs.begin("onboard", false);
-    s_prefs.putBool("done", true);
-    s_prefs.putString("iid", s_iid);
-    s_prefs.putString("email", s_email);
-    s_prefs.putBool("pinged", false);
-    s_prefs.end();
-
-    s_consent = true;
-    s_pinged  = false;               // let bg_tick send the ping once online
+    Preferences prefs;
+    if (prefs.begin("onboard", false)) {
+        prefs.putBool("done", true);
+        prefs.end();
+    }
     clock_screen_show();
 }
 
@@ -174,7 +74,7 @@ void onboarding_screen_create()
 
     // scrollable disclaimer
     lv_obj_t *box = lv_obj_create(screen);
-    lv_obj_set_size(box, 360, 270);   // narrower than the 410 panel so it clears the rounded corners
+    lv_obj_set_size(box, 360, 300);   // narrower than the 410 panel so it clears the rounded corners
     lv_obj_align(box, LV_ALIGN_TOP_MID, 0, 56);
     lv_obj_set_style_bg_color(box, lv_color_make(0x0d, 0x0f, 0x12), LV_PART_MAIN);
     lv_obj_set_style_border_color(box, lv_color_make(0x33, 0x33, 0x33), LV_PART_MAIN);
@@ -198,32 +98,17 @@ void onboarding_screen_create()
     lv_obj_set_style_height(cb, 30, LV_PART_INDICATOR);
     lv_obj_set_style_border_width(cb, 2, LV_PART_INDICATOR);
     lv_obj_set_style_radius(cb, 4, LV_PART_INDICATOR);
-    lv_obj_align(cb, LV_ALIGN_TOP_MID, 0, 334);
-
-    lv_obj_t *el = lv_label_create(screen);
-    lv_obj_set_style_text_font(el, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_set_style_text_color(el, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
-    lv_label_set_text(el, "Updates email (optional):");
-    lv_obj_align(el, LV_ALIGN_TOP_MID, 0, 366);
-
-    email_ta = lv_textarea_create(screen);
-    lv_textarea_set_one_line(email_ta, true);
-    lv_textarea_set_placeholder_text(email_ta, "you@example.com");
-    lv_obj_set_size(email_ta, 360, 42);
-    lv_obj_align(email_ta, LV_ALIGN_TOP_MID, 0, 388);
-    lv_obj_set_style_bg_color(email_ta, lv_color_make(0x11, 0x11, 0x11), LV_PART_MAIN);
-    lv_obj_set_style_text_color(email_ta, lv_color_white(), LV_PART_MAIN);
-    lv_obj_add_event_cb(email_ta, on_email_focus, LV_EVENT_ALL, NULL);
+    lv_obj_align(cb, LV_ALIGN_TOP_MID, 0, 366);
 
     hint = lv_label_create(screen);
     lv_obj_set_style_text_font(hint, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_obj_set_style_text_color(hint, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
     lv_label_set_text(hint, "");
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 436);
+    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 409);
 
     lv_obj_t *btn = lv_obj_create(screen);
     lv_obj_set_size(btn, 260, 46);
-    lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_align(btn, LV_ALIGN_BOTTOM_MID, 0, -12);
     lv_obj_set_style_radius(btn, 10, LV_PART_MAIN);
     lv_obj_set_style_bg_color(btn, lv_color_make(0x00, 0x88, 0x44), LV_PART_MAIN);
     lv_obj_set_style_border_width(btn, 0, LV_PART_MAIN);
@@ -235,12 +120,6 @@ void onboarding_screen_create()
     lv_obj_set_style_text_color(bl, lv_color_white(), LV_PART_MAIN);
     lv_label_set_text(bl, "ACCEPT");
     lv_obj_center(bl);
-
-    keyboard = watch_keyboard_create(screen);
-    lv_obj_add_event_cb(keyboard, [](lv_event_t*){watch_keyboard_hide(keyboard);}, LV_EVENT_READY, nullptr);
-    lv_obj_add_event_cb(keyboard, [](lv_event_t*){watch_keyboard_hide(keyboard);}, LV_EVENT_CANCEL, nullptr);
-
-    watch_keyboard_hide(keyboard);
 }
 
 void onboarding_screen_show()

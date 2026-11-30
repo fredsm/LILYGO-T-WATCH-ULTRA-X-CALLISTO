@@ -45,13 +45,19 @@ const char* label="PRIMA"; const char* command="select -a all";'''
                 translate('"PRIMA"', {'PRIMA': value})
 
     def test_onboarding_uses_existing_english_body_once(self):
-        catalogue = json.loads((ROOT / 'simulator/english_ui.json').read_text(encoding='utf-8'))
-        source = (ROOT / 'src/onboarding.cpp').read_text(encoding='utf-8')
-        result = translate(source, catalogue['onboarding.cpp'])
+        result = (ROOT / 'src/onboarding.cpp').read_text(encoding='utf-8')
         self.assertNotIn('"IT\\n"', result)
         self.assertEqual(result.count('13:37 is a SECURITY RESEARCH'), 1)
         self.assertIn('"ACCEPT"', result)
-        self.assertIn('#define ONBOARD_ENABLE   0', result)
+        for removed in ('ONBOARD_ENABLE', 'ONBOARD_ENDPOINT', 'onboarding_bg_tick',
+                        'HTTPClient', 'WiFiClientSecure', 'esp_random',
+                        'lv_textarea_create', 'lv_keyboard_create', 'putString',
+                        'install_id', 'onboard_ping'):
+            self.assertNotIn(removed, result)
+        self.assertNotIn('onboarding_bg_tick', (ROOT / 'src/main.cpp').read_text())
+        self.assertFalse((ROOT / 'backend/onboard.gs').exists())
+        self.assertFalse((ROOT / 'webflasher/1337-v20.bin').exists())
+        self.assertFalse((ROOT / 'webflasher/manifest.json').exists())
 
 if __name__ == '__main__':
     unittest.main()

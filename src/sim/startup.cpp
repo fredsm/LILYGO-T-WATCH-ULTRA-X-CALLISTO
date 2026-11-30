@@ -12,6 +12,7 @@ namespace sim {
 void start_boot(bool onboarding){
     if(!created){onboarding_screen_create();created=true;}
     if(splash)return;
+    onboarding_init();
     requested=onboarding;started=lv_tick_get();
     splash=create_boot_splash();
     // Only the transition is host-specific; the layout/art are original firmware.

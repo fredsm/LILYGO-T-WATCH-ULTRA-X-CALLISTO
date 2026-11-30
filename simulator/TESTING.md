@@ -29,7 +29,7 @@ Extract the entire ZIP before running it. These checks use synthetic data only.
 | Remove virtual SD, then reinsert it | Card-presence consumers see removal; virtual file reads/writes fail while absent. Existing in-memory contents remain after reinsertion. |
 | Close hardware panel, press F6 in watch window | Watch continues; panel reopens. |
 | Open a message compose field and type | Text enters the original editor. Backspace edits, Enter confirms, Escape cancels without quitting. |
-| Run `onboarding.cmd` | Original optional onboarding appears after splash. Accept requires the checkbox, then opens the clock. No real email is needed; nothing is sent or persisted. |
+| Run `onboarding.cmd` | Local-only onboarding appears after splash. Accept requires the checkbox, then opens the clock. No email field or keyboard; acceptance is session-only and nothing is sent. |
 | Press Ctrl+Q or close the watch window | Both windows exit. |
 
 All automated checks validate host integration. They do not establish physical

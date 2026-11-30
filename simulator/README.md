@@ -29,9 +29,9 @@ remain bright when the watch is dimmed or off. F6 reopens a closed panel.
 
 The original splash layout/art is reused with a host fade-in and a 1.5-second
 minimum display time. `--skip-boot` goes straight to the clock; `--onboarding`
-shows the original first-use screen after the splash. Onboarding acceptance is
-session-only, and telemetry is disabled in the original source. No email or
-consent is saved to disk. The original UI is compiled directly, not recreated.
+shows the local-only authorized-use screen after the splash. Acceptance is
+session-only. Onboarding collects no email or install identifier and makes no
+network requests. The original UI is compiled directly, not recreated.
 CI validates the integrated phases. Download its successful Windows
 artifact; previously downloaded EXEs do not contain these changes.
 
@@ -131,7 +131,7 @@ See [acceptance checks](TESTING.md) for the automated scripts and a touchscreen 
 
 ## English firmware and simulator UI
 
-The 218 approved UI translations now live directly in the original firmware
+The approved UI translations now live directly in the original firmware
 sources, including clock weather/countdown text and onboarding. The simulator
 compiles those exact sources without a translation step, so rendering tests
 also verify the wording shipped to the watch. The file-scoped catalogue remains

@@ -4,7 +4,7 @@
 
 [![build](https://github.com/ciccirix/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/workflows/build.yml/badge.svg)](https://github.com/ciccirix/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/workflows/build.yml)
 
-⬇️ **[Download the latest flashable build](https://github.com/ciccirix/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/latest)** — flash the merged `.bin` at offset `0x0` (esptool or any ESP Web Tools / esptool-js web flasher). Rebuilt automatically on every push.
+⬇️ **[Download a current dev firmware artifact](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions)** — select a successful dev build and flash its merged `.bin` at offset `0x0` (esptool or ESP Web Tools / esptool-js). Older upstream builds do not include this fork's privacy changes.
 
 ---
 
@@ -94,6 +94,16 @@
 - Mic Rec · Assist · Calmati · UDDA · Cameras · Printer
 
 ---
+
+## Onboarding privacy (dev)
+
+The first-use authorized-use disclaimer is entirely local. Only an acceptance
+flag is stored in NVS. Email collection, install identifiers, install pings and
+the corresponding backend have been removed. On boot, firmware deletes legacy
+onboarding email, ID and ping-status keys without resetting existing acceptance,
+PIN or other settings. This is logical NVS deletion, not a forensic flash wipe.
+The legacy bundled web-flasher binary has been retired; use a current build from
+[this fork's dev branch](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions).
 
 ## Credits & License
 

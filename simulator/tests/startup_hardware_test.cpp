@@ -4,6 +4,7 @@
 #include "../../src/sim/mock/LilyGoLib.h"
 #include "../../src/onboarding.h"
 #include "../../src/sim/mock/SD.h"
+#include "../../src/sim/mock/Preferences.h"
 #include <array>
 #include <cstring>
 #include <cstdio>
@@ -21,6 +22,20 @@ lv_obj_t* find(lv_obj_t* obj,const lv_obj_class_t* cls,const char* text=nullptr)
 int main(){
  lv_init();auto* d=lv_display_create(410,502);lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
  lv_display_set_buffers(d,buffer.data(),nullptr,sizeof(buffer),LV_DISPLAY_RENDER_MODE_PARTIAL);lv_display_set_flush_cb(d,flush);
+ // Simulate an upgraded watch with historical collected values and consent.
+ Preferences prefs;
+ CHECK(prefs.begin("onboard",false));
+ prefs.putBool("done",true);prefs.putString("email","old@example.invalid");
+ prefs.putString("iid","legacy-id");prefs.putBool("pinged",false);prefs.end();
+ CHECK(prefs.begin("unrelated",false));prefs.putString("keep","value");prefs.end();
+ onboarding_init();
+ CHECK(!onboarding_needed());
+ CHECK(prefs.begin("onboard",true));CHECK(prefs.getBool("done"));
+ CHECK(!prefs.isKey("email")&&!prefs.isKey("iid")&&!prefs.isKey("pinged"));prefs.end();
+ CHECK(prefs.begin("unrelated",true));CHECK(prefs.isKey("keep"));prefs.end();
+ // Fresh/previously unaccepted install still requires local acceptance.
+ CHECK(prefs.begin("onboard",false));prefs.remove("done");prefs.end();
+ CHECK(onboarding_needed());
  auto* home=sim::create_clock();sim::initialize_screens(home);
  CHECK(sim::hardware.watch.brightness()==255);
  sim::start_boot(false);auto* splash=lv_screen_active();CHECK(splash!=home&&sim::startup_active());
@@ -42,9 +57,16 @@ int main(){
  CHECK(sim::hardware.watch.brightness()==255&&instance.pmu.getBatteryPercent()==75&&!instance.pmu.isCharging());
  sim::start_boot(true);pump(1520);auto* onboarding=lv_screen_active();CHECK(onboarding!=home&&sim::startup_active());
  auto* accept=find(onboarding,&lv_label_class,"ACCEPT");auto* checkbox=find(onboarding,&lv_checkbox_class);CHECK(accept&&checkbox);
+ CHECK(!find(onboarding,&lv_textarea_class)&&!find(onboarding,&lv_keyboard_class));
+ CHECK(find(onboarding,&lv_label_class,"onboarding is local only"));
+ lv_obj_update_layout(onboarding);
+ lv_area_t confirm,button;lv_obj_get_coords(checkbox,&confirm);
+ lv_obj_get_coords(lv_obj_get_parent(accept),&button);CHECK(confirm.y2<button.y1);
  lv_obj_send_event(lv_obj_get_parent(accept),LV_EVENT_CLICKED,nullptr);CHECK(lv_screen_active()==onboarding&&onboarding_needed());
  lv_obj_add_state(checkbox,LV_STATE_CHECKED);lv_obj_send_event(lv_obj_get_parent(accept),LV_EVENT_CLICKED,nullptr);
  CHECK(lv_screen_active()==home&&!onboarding_needed()&&!sim::startup_active());
+ CHECK(prefs.begin("onboard",true));CHECK(prefs.getBool("done"));
+ CHECK(!prefs.isKey("email")&&!prefs.isKey("iid")&&!prefs.isKey("pinged"));prefs.end();
  sim::start_boot(true);pump(1520);CHECK(lv_screen_active()==home);
  lv_deinit();std::puts("Circuit-security splash, onboarding, session consent and shared hardware: PASS");return 0;
 }

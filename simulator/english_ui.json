@@ -214,30 +214,6 @@
     "%d reti WPA3 - toccane una": "%d WPA3 networks - tap one",
     "SAE Overflow attivo - swipe su per fermare": "SAE Overflow active - swipe up to stop"
   },
-  "onboarding.cpp": {
-    "Spunta la conferma per procedere / tick the box to continue": "Tick the box to continue",
-    "USO AUTORIZZATO / AUTHORIZED USE": "AUTHORIZED USE",
-    "Confermo l'uso autorizzato / I confirm authorized use": "I confirm authorized use",
-    "Email per aggiornamenti (opzionale) / updates email (optional):": "Updates email (optional):",
-    "ACCETTO / ACCEPT": "ACCEPT",
-    "IT\\n": "",
-    "13:37 e' uno strumento di RICERCA sulla SICUREZZA e a scopo EDUCATIVO. Include ": "",
-    "funzioni radio (WiFi, Bluetooth, LoRa) che possono interferire con reti e ": "",
-    "dispositivi.\\n\\n": "",
-    "USALO SOLO su apparecchiature, reti e sistemi di tua PROPRIETA' o per i quali ": "",
-    "hai un'AUTORIZZAZIONE ESPLICITA e SCRITTA a effettuare test. L'uso non ": "",
-    "autorizzato (deauth, intercettazione, scansione di reti o telecamere altrui) ": "",
-    "puo' costituire REATO secondo la legge.\\n\\n": "",
-    "Sei l'UNICO RESPONSABILE dell'uso che ne fai. L'autore NON e' responsabile di ": "",
-    "danni, perdite o usi illeciti. Software fornito \\\"COSI' COM'E'\\\", SENZA ": "",
-    "GARANZIE.\\n\\n": "",
-    "Procedendo dichiari di aver letto e compreso, di avere l'eta' legale e di ": "",
-    "accettare questi termini e le leggi applicabili.\\n\\n": "",
-    "Privacy: l'email (facoltativa) sara' usata SOLO per notificarti gli ": "",
-    "aggiornamenti; puoi chiederne la cancellazione. Un ID installazione casuale e ": "",
-    "anonimo puo' essere inviato per contare le installazioni. Nessun altro dato.\\n\\n": "",
-    "------------------------------\\n\\n": ""
-  },
   "task_manager.cpp": {
     "  Tutto spento.\\n\\nNessuna radio o scansione attiva:\\nbatteria al sicuro.": "  Everything is off.\\n\\nNo active radios or scans:\\nsaving battery."
   },

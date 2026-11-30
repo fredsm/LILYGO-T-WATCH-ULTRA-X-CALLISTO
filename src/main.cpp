@@ -1996,6 +1996,7 @@ void setup()
     badusb_screen_create();
     waterfall_screen_create();
     wpa3_sae_screen_create();
+    onboarding_init();
     onboarding_screen_create();
     stopwatch_screen_create();
     timer_screen_create();
@@ -2229,7 +2230,6 @@ void loop()
     if (power_shutting_down()) return;
     DIAG_RUN(Motion, motion_wake_poll());
     DIAG_RUN(Network, timezone_bg_tick());
-    DIAG_RUN(Network, onboarding_bg_tick());
     weather_bg_tick();
     if (power_shutting_down()) return;
 

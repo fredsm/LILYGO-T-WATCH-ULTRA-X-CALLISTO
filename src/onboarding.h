@@ -1,13 +1,10 @@
 #pragma once
 #include <lvgl.h>
 
-// One-time onboarding shown on the FIRST boot after a flash: a bilingual
-// authorized-use disclaimer the user must accept, plus an OPTIONAL email for
-// update notifications. On accept it stores consent in NVS (so it never shows
-// again) and, when WiFi is later available, sends a single install ping (a
-// random anonymous install id + the optional email) to the configured endpoint.
-bool onboarding_needed();          // true until the user has accepted once
+// Local-only first-use authorized-use disclaimer. Only its acceptance flag
+// is stored in NVS. No contact data, identifier, or network request.
+void onboarding_init();            // remove legacy collection keys at boot
+bool onboarding_needed();           // true until the user has accepted once
 void onboarding_screen_create();
 void onboarding_screen_show();
 bool onboarding_screen_is_active();
-void onboarding_bg_tick();          // call from loop(): sends the install ping when online
