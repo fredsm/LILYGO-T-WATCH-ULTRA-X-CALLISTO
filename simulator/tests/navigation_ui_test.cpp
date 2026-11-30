@@ -228,9 +228,15 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  // Observe both screens part-way through the actual LVGL animation.
  auto exits_up=[&](lv_obj_t* panel){
      for(int i=0;i<4;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}
+     // Animation timers change LVGL style coordinates; the renderer may
+     // defer calculating the actual object bounds until its next refresh.
+     lv_obj_update_layout(panel);lv_obj_update_layout(home);
      lv_area_t old_pos,home_pos;lv_obj_get_coords(panel,&old_pos);lv_obj_get_coords(home,&home_pos);
      const bool up=lv_display_get_screen_prev(d)==panel && old_pos.y1<0 && old_pos.y1>-502 &&
          lv_screen_active()==home && home_pos.y1==0;
+     if(!up)std::printf("Quick Controls transition: prev=%d active_home=%d panel_y=%d home_y=%d style_panel_y=%d style_home_y=%d\n",
+         lv_display_get_screen_prev(d)==panel,lv_screen_active()==home,
+         int(old_pos.y1),int(home_pos.y1),int(lv_obj_get_style_y(panel,LV_PART_MAIN)),int(lv_obj_get_style_y(home,LV_PART_MAIN)));
      pump();return up&&lv_screen_active()==home;
  };
  sample(205,491,true);for(int i=1;i<=8;++i)sample(205,491-20*i,true);sample(205,331,false);
