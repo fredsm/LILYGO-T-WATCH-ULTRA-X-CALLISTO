@@ -66,6 +66,17 @@ bool highlighted(lv_obj_t* home,const char* name,bool on){
      : lv_obj_get_style_text_color(icon,LV_PART_MAIN);
  return lv_color_to_u32(color)==lv_color_to_u32(lv_color_hex(on?0x00ff80:0x333333));
 }
+bool compact_control(lv_obj_t* name,lv_obj_t* value){
+ if(!name||!value)return false;
+ auto* tile=lv_obj_get_parent(name);
+ if(lv_obj_get_parent(value)!=tile)return false;
+ lv_area_t t,v,n,g;
+ lv_obj_get_coords(tile,&t);lv_obj_get_coords(value,&v);
+ lv_obj_get_coords(name,&n);lv_obj_get_coords(lv_obj_get_child(tile,0),&g);
+ return lv_obj_get_height(tile)==88 && v.x1>(t.x1+t.x2)/2 &&
+    v.x2<t.x2 && v.y1>t.y1 && v.y2<(t.y1+t.y2)/2 &&
+    v.x1>g.x2 && n.y1>g.y2;
+}
 bool check(bool condition,const char* name){
  std::printf("%s: %s\n",name,condition?"PASS":"FAIL");
  if(!condition){std::size_t count=0;const auto* entries=sim::screens(count);for(std::size_t i=0;i<count;++i)if(entries[i].active())std::printf("Active: %s\n",entries[i].name);}
@@ -180,7 +191,9 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  sim::show_quick_controls();pump();
  for(const auto& toggle:toggles){
   auto* name=label(lv_screen_active(),toggle.name);if(!name)return 24;
-  auto* button=lv_obj_get_parent(name);lv_area_t a;lv_obj_get_coords(button,&a);int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
+  auto* button=lv_obj_get_parent(name);
+  if(!check(compact_control(name,label(button,toggle.on()?"ON":"OFF")),"radio status in upper-right of compact tile"))return 66;
+  lv_area_t a;lv_obj_get_coords(button,&a);int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
   for(int i=0;i<2;++i){bool before=toggle.on();sample(x,y,true);sample(x,y,false);pump();
    if(!check(toggle.on()!=before,toggle.name)||!sim::quick_controls_active())return 25;
    sim::show_home();for(int j=0;j<4;++j)pump();
@@ -205,6 +218,13 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(pager_is_running() && label(lv_screen_active(),"Radio still used by another tool"),"LoRa shared owner retained"))return 37;
  pager_stop();pump();
  auto* brightness=label(lv_screen_active(),"Brightness");if(!brightness)return 26;
+ auto* brightness_button=lv_obj_get_parent(brightness);
+ auto* value=lv_obj_get_child(brightness_button,2);
+ if(!check(compact_control(brightness,value),"brightness percentage in upper-right"))return 67;
+ auto* settings=label(lv_screen_active(),LV_SYMBOL_SETTINGS "  Settings");
+ auto* lock=label(lv_screen_active(),"Lock");
+ if(!check(settings&&lock&&lv_obj_get_height(lv_obj_get_parent(settings))==60&&
+    lv_obj_get_height(lv_obj_get_parent(lock))==60,"enlarged Settings and Lock actions"))return 68;
  for(int expected:{85,170,255}){lv_obj_send_event(lv_obj_get_parent(brightness),LV_EVENT_CLICKED,nullptr);pump();if(sim::hardware.watch.brightness()!=expected || settings_get_brightness()!=expected)return 27;
   auto saved=sim_sd_files.find("/Settings/settings.txt");
   if(saved==sim_sd_files.end() || saved->second->find("brightness="+std::to_string(expected))==std::string::npos)return 35;}

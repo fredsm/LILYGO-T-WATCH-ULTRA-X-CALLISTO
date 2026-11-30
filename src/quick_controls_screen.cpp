@@ -22,6 +22,9 @@ void main_loop_request_lvgl_priority(int);
 #include "settings_screen.h"
 #include <cstdint>
 namespace {
+constexpr int tile_width=160, tile_height=88, tile_row_pitch=100;
+constexpr int tile_left=35, tile_column_pitch=180, tile_top=76;
+constexpr int action_top=380, action_height=60;
 lv_obj_t* quick=nullptr;
 lv_obj_t* notice=nullptr;
 lv_obj_t* brightness_value=nullptr;
@@ -70,15 +73,18 @@ void toggle(lv_event_t* e){
 }
 lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** value){
     auto* tile=lv_button_create(quick);
-    lv_obj_set_pos(tile,35+(index%2)*180,76+(index/2)*110);lv_obj_set_size(tile,160,98);
+    lv_obj_set_pos(tile,tile_left+(index%2)*tile_column_pitch,tile_top+(index/2)*tile_row_pitch);
+    lv_obj_set_size(tile,tile_width,tile_height);
     lv_obj_set_style_radius(tile,18,0);lv_obj_set_style_pad_all(tile,6,0);
     lv_obj_set_style_bg_color(tile,lv_color_hex(0x172331),0);
     lv_obj_set_style_border_width(tile,1,0);lv_obj_set_style_border_color(tile,lv_color_hex(0x344657),0);
     auto* glyph=lv_label_create(tile);lv_label_set_text(glyph,icon);
-    lv_obj_set_style_text_font(glyph,&lv_font_montserrat_28,0);lv_obj_align(glyph,LV_ALIGN_TOP_MID,0,0);
+    lv_obj_set_style_text_font(glyph,&lv_font_montserrat_28,0);lv_obj_align(glyph,LV_ALIGN_CENTER,0,-11);
     auto* label=lv_label_create(tile);lv_label_set_text(label,name);
-    lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);lv_obj_align(label,LV_ALIGN_CENTER,0,9);
-    *value=lv_label_create(tile);lv_obj_align(*value,LV_ALIGN_BOTTOM_MID,0,0);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-3);
+    *value=lv_label_create(tile);
+    lv_obj_set_style_text_font(*value,&lv_font_montserrat_14,0);
+    lv_obj_align(*value,LV_ALIGN_TOP_RIGHT,-4,4);
     tile_icons_passthrough(tile);return tile;
 }
 
@@ -100,15 +106,15 @@ void quick_controls_screen_create(){
             value<DEVICE_MAX_BRIGHTNESS_LEVEL*4/5 ? DEVICE_MAX_BRIGHTNESS_LEVEL : DEVICE_MAX_BRIGHTNESS_LEVEL/3);
         quick_controls_screen_refresh();
     },LV_EVENT_CLICKED,nullptr);
-    auto* settings=action_tiles[0]=lv_button_create(quick);lv_obj_set_size(settings,160,40);
-    lv_obj_set_pos(settings,35,405);lv_obj_set_style_radius(settings,14,0);
+    auto* settings=action_tiles[0]=lv_button_create(quick);lv_obj_set_size(settings,tile_width,action_height);
+    lv_obj_set_pos(settings,tile_left,action_top);lv_obj_set_style_radius(settings,14,0);
     lv_obj_set_style_bg_color(settings,lv_color_hex(0x26394c),0);
     auto* settings_label=lv_label_create(settings);
     lv_label_set_text(settings_label,LV_SYMBOL_SETTINGS "  Settings");lv_obj_center(settings_label);
     tile_icons_passthrough(settings);
     lv_obj_add_event_cb(settings,[](lv_event_t*){settings_screen_show();},LV_EVENT_CLICKED,nullptr);
-    auto* lock=action_tiles[1]=lv_button_create(quick);lv_obj_set_size(lock,160,40);
-    lv_obj_set_pos(lock,215,405);lv_obj_set_style_radius(lock,14,0);
+    auto* lock=action_tiles[1]=lv_button_create(quick);lv_obj_set_size(lock,tile_width,action_height);
+    lv_obj_set_pos(lock,tile_left+tile_column_pitch,action_top);lv_obj_set_style_radius(lock,14,0);
     lv_obj_set_style_bg_color(lock,lv_color_hex(0x26394c),0);
     auto* lock_icon=pin_lock_icon_create(lock,lv_color_white(),20);
     lv_obj_align(lock_icon,LV_ALIGN_LEFT_MID,24,0);
@@ -134,13 +140,13 @@ void quick_controls_screen_apply_layout(){
     for(auto* tile:tiles)lv_obj_add_flag(tile,LV_OBJ_FLAG_HIDDEN);
     for(unsigned i=0;i<c.control_count;++i){
         auto* tile=tiles[c.controls[i]];
-        lv_obj_set_pos(tile,35+(i%2)*180,76+(i/2)*110);
+        lv_obj_set_pos(tile,tile_left+(i%2)*tile_column_pitch,tile_top+(i/2)*tile_row_pitch);
         lv_obj_clear_flag(tile,LV_OBJ_FLAG_HIDDEN);
     }
     for(auto* tile:action_tiles)lv_obj_add_flag(tile,LV_OBJ_FLAG_HIDDEN);
     for(unsigned i=0;i<c.action_count;++i){
         auto* tile=action_tiles[c.actions[i]];
-        lv_obj_set_pos(tile,35+i*180,405);
+        lv_obj_set_pos(tile,tile_left+i*tile_column_pitch,action_top);
         lv_obj_clear_flag(tile,LV_OBJ_FLAG_HIDDEN);
     }
 }
