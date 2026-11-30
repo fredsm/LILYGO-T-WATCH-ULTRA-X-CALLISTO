@@ -1,6 +1,7 @@
 #include "tool_policy.h"
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
+#include "sd_manager_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
 #include "storage_manager.h"
@@ -209,6 +210,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
 
 void usb_sd_screen_create()
 {
+    if(usb_sd_screen)return;
     usb_sd_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(usb_sd_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(usb_sd_screen, 0, LV_PART_MAIN);
@@ -275,7 +277,8 @@ void usb_sd_screen_create()
 
 void usb_sd_screen_show()
 {
-    if(!tool_policy_enabled("USB SD"))return;
+    if(!tool_policy_enabled("SD Manager"))return;
+    usb_sd_screen_create();
     // One FAT scan per screen-open — the user is actively looking at this
     // info, so it's worth paying ~50 ms once to give them a fresh value.
     recompute_usage();
@@ -286,4 +289,11 @@ void usb_sd_screen_show()
 bool usb_sd_screen_is_active()
 {
     return lv_screen_active() == usb_sd_screen;
+}
+
+bool usb_sd_screen_back(){
+    if(!usb_sd_screen_is_active())return false;
+    if(tool_policy_enabled("SD Manager"))sd_manager_screen_show();
+    else tools_screen_show();
+    return true;
 }

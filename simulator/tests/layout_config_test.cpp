@@ -68,11 +68,11 @@ int main(){
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
     CHECK(c.shortcut_count==8);
-    CHECK(c.tool_count==45&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==44&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
-    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download"));
+    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download")&&strcmp(layout_tool_name(i),"USB SD"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
@@ -85,9 +85,10 @@ int main(){
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
     CHECK(parse("shortcuts.tools=Time,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
-    CHECK(parse("shortcuts.tools=Time,Download,Duress,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
+    CHECK(parse("shortcuts.tools=Time,Download,Duress,USB SD,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
     CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[0]),"Time"));
     CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[1]),"Layout Manager"));
+    CHECK(parse("tools.order=SD Manager,USB SD,Time\ntools.hide=USB SD",new_tool));
     CHECK(!parse("shortcuts.tools=Download,Download",new_tool));
     CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
     CHECK(!parse("shortcuts.tools=unknown",new_tool));
@@ -246,6 +247,7 @@ int main(){
     auto* memory_details=label(lv_screen_active(),"Memory Details");CHECK(memory_details);
     CHECK(lv_obj_get_index(lv_obj_get_parent(memory_details))==manager_count-2);
     auto* sd_manager=label(lv_screen_active(),"SD Manager");CHECK(sd_manager);
+    CHECK(!label(lv_screen_active(),"USB SD"));
     CHECK(lv_obj_get_parent(lv_obj_get_parent(sd_manager))==grid);
     CHECK(lv_obj_get_index(lv_obj_get_parent(sd_manager))==manager_count-1);
 #ifdef TWATCH_ADDON_SDK

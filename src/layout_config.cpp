@@ -11,7 +11,7 @@
 namespace {
 // Order matches the existing compiled Tools menu; labels are stable config IDs.
 const char* const tools[]={
-    "Time","Wardriver","Scanner","WiFi","Analyze","Mouse","USB SD",
+    "Time","Wardriver","Scanner","WiFi","Analyze","Mouse",
     "Pager","TPMS","LoRa APRS","Tesla CP","AirTag","Skimmers","Evil Twin","Flock",
     "Radar","Meta","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
     "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sentinel","Printer",
@@ -41,6 +41,7 @@ template<size_t N> int find(const char* s,const char* const(&names)[N]){
 unsigned retired_tool_bit(const char* token){
     if(!strcmp(token,"Duress"))return 1u;
     if(!strcmp(token,"Download"))return 2u;
+    if(!strcmp(token,"USB SD"))return 4u;
     return 0;
 }
 template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,uint8_t& count,bool legacy_tools=false){

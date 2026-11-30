@@ -13,10 +13,21 @@ public:
         else if(y>=height-26)direction=Direction::Up;
         start_x=x;start_y=y;
     }
+    // The pull-down panel dismisses only on an upward swipe, anywhere.
+    // Capture downward vertical drags too so they cannot toggle a tile.
+    void begin_panel(int x,int y){
+        reset();panel=true;start_x=x;start_y=y;
+    }
     // Return true exactly once, when the system wins ownership of this contact.
     bool move(int x,int y){
-        if(direction==Direction::None)return false;
         const int dx=x>=start_x?x-start_x:start_x-x;
+        if(panel&&direction==Direction::None){
+            const int signed_y=y-start_y;
+            const int dy=signed_y>=0?signed_y:-signed_y;
+            if(dy>=18&&dy*2>=dx*3)direction=signed_y<0?Direction::Up:Direction::Down;
+            else if(dx>=18)reset();
+        }
+        if(direction==Direction::None)return false;
         const int dy=direction==Direction::Down?y-start_y:start_y-y;
         if(!captured){
             if(dy>=18 && dy*2>=dx*3)captured=true;
@@ -29,12 +40,12 @@ public:
         return false;
     }
     Direction finish(){
-        auto result=captured&&qualifies?direction:Direction::None;
+        auto result=captured&&qualifies&&(!panel||direction==Direction::Up)?direction:Direction::None;
         reset();return result;
     }
-    void reset(){direction=Direction::None;captured=qualifies=false;}
+    void reset(){direction=Direction::None;captured=qualifies=panel=false;}
 private:
     Direction direction=Direction::None;
     int start_x=0,start_y=0;
-    bool captured=false,qualifies=false;
+    bool captured=false,qualifies=false,panel=false;
 };

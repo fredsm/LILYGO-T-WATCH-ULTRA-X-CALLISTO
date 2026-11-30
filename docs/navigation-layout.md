@@ -219,7 +219,7 @@ Existing selections keep their order, and new selections append in displayed
 order. The same preference can be imported or exported as:
 
 ```ini
-shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, USB SD, Pager
+shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, SD Manager, Pager
 ```
 
 Use exact built-in tile labels, or an enabled SDK add-on's
@@ -238,7 +238,7 @@ the original Tools action; normal tool exit behavior remains unchanged.
   hidden by `tools.hide` are not shown. This lets a short list act as favorites.
 - `tools.hide`: exact existing tile labels to hide from this grid. Does not
   disable a service or remove its implementation. An empty value hides none.
-  Retired Duress and Download IDs in older order/hide/shortcut lists are ignored for upgrade compatibility. Firmware download mode is now available only from Settings > USB Bootloader.
+  Retired Duress, Download and USB SD IDs in older order/hide/shortcut lists are ignored for upgrade compatibility. Firmware download mode is now available only from Settings > USB Bootloader.
 - `quick.controls`: exact order of visible large tiles. Available IDs:
   `wifi, bluetooth, gps, lora, nfc, brightness`. Unlisted tiles are hidden.
 - `quick.actions`: exact order of visible bottom buttons: `settings, lock`.
@@ -331,8 +331,9 @@ The simulator uses its session-only Preferences mock and a mock verifier.
 
 ### SD Manager
 
-**Tools > SD Manager** is a built-in tool, separate from USB SD. Browse
-directories in pages of 40 entries, create empty files and folders, rename
+**Tools > SD Manager** is a built-in tool with a USB SD computer-access
+subscreen. Select a directory, tap **Open folder**, and use **Create empty file**
+or **Create folder** in that directory. Browse directories in pages of 40 entries, rename
 files/folders, and delete files or empty folders after confirmation. Names
 are bounded to 96 bytes and full paths to 255 bytes. Existing files are
 never overwritten by Create or Rename.
@@ -350,9 +351,15 @@ An unreadable or unmounted card must first be formatted on a computer;
 the watch intentionally does not guess a raw drive number. Format
 failures are reported instead of silently erasing other storage.
 
-Operations run on the storage worker with exclusive card ownership:
-local handles and pending writes must finish before a job is admitted.
-New SD work and USB takeover are refused until the operation finishes.
+Folder listing and non-overwriting creation run in the normal SD worker FIFO
+alongside unrelated local handles and pending writes. Rename, delete,
+initialize, health checks and format still require exclusive card ownership:
+local handles and pending writes must finish before the operation is admitted.
+USB takeover remains blocked while any local operation is active. Open
+**USB SD (computer access)** to mount or unmount the card to a computer;
+physical Back returns to SD Manager without automatically ejecting the drive.
+The separate USB SD Tools entry is retired; old layout files still load
+and skip obsolete USB SD tile references.
 A media generation check invalidates stale selections after removal.
 A started operation completes safely even if the UI is closed or the tool
 is disabled. Simulator formatting affects only the virtual card.

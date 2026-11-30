@@ -1,5 +1,7 @@
 #include "sd_manager_screen.h"
 #include "sd_manager.h"
+#include "usb_sd_screen.h"
+#include "usb_sd.h"
 #include "storage_manager.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
@@ -13,14 +15,14 @@ lv_obj_t *screen=nullptr,*editor=nullptr,*field=nullptr,*keyboard=nullptr,*error
 std::string directory="/",selected,message,operation_message;
 uint32_t listing_generation=0,confirm_generation=0,requested_generation=0;
 unsigned page=0;
-bool selected_dir=false,waiting=false,loaded=false;
+bool selected_dir=false,waiting=false,loaded=false,awaiting_remount=false;
 enum class Mode { Browse, Entry, ConfirmDelete, ConfirmFormat, Rename, NewFile, NewFolder, Health, Maintenance };
 Mode mode=Mode::Browse;
 SdAction action=SdAction::List;
 std::string requested_path="/";
 unsigned requested_page=0;
 void render();
-void request_list(const std::string& path,unsigned p);
+void request_list(std::string path,unsigned p);
 lv_obj_t* label(const char* text,uint32_t color=0xe0e8eb){
     auto* l=lv_label_create(screen);lv_obj_set_width(l,350);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(l,lv_color_hex(color),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_16,0);
@@ -39,15 +41,24 @@ void start(SdAction a,const std::string& path="/",const std::string& name="",uns
     if(sd_manager_busy())return;
     if(generation==UINT32_MAX)generation=storage_stats().media_generation;
     if(!sd_manager_start(a,path,name,p,generation)){
-        message="SD unavailable or busy. Unmount USB SD, close active files, or retry.";
+        const auto state=storage_stats();
+        if(state.usb_owned||storage_needs_remount()){
+            awaiting_remount=true;
+            message=state.usb_owned?"USB drive is mounted. Open USB SD to unmount.":"Waiting for SD card to remount...";
+        }
+        else if(!state.media)message="No mounted SD card.";
+        else if(!state.worker)message="Storage worker unavailable.";
+        else if(generation!=state.media_generation)message="Card changed. Refresh folder.";
+        else if(a==SdAction::List)message="Cannot list folder. Retry or check the card.";
+        else message="Operation unavailable. Wait for active SD operations to finish and retry.";
         if(!operation_message.empty()){message=operation_message+"\n"+message;operation_message.clear();}
         if(a==SdAction::List)loaded=false;
         render();return;
     }
-    waiting=true;action=a;requested_path=path;requested_page=p;requested_generation=generation;
+    awaiting_remount=false;waiting=true;action=a;requested_path=path;requested_page=p;requested_generation=generation;
     message="Working...";render();
 }
-void request_list(const std::string& path,unsigned p){mode=Mode::Browse;selected.clear();start(SdAction::List,path,"",p);}
+void request_list(std::string path,unsigned p){mode=Mode::Browse;selected.clear();start(SdAction::List,path,"",p);}
 void editor_close(){
     if(!editor)return;
     watch_keyboard_hide(keyboard);lv_obj_del(editor);editor=nullptr;field=nullptr;keyboard=nullptr;error=nullptr;
@@ -126,6 +137,7 @@ void render(){
         button("Return to files",[](lv_event_t*){request_list(directory,page);});return;
     }
     label(("Folder: "+directory).c_str(),0x65ffb4);
+    button(st.usb_owned?"USB SD (mounted)":"USB SD (computer access)",[](lv_event_t*){usb_sd_screen_show();});
     button("Card maintenance",[](lv_event_t*){mode=Mode::Maintenance;render();});
     button("Refresh folder",[](lv_event_t*){request_list(directory,page);});
     if(directory!="/")button("Parent folder",[](lv_event_t*){request_list(parent(directory),0);});
@@ -151,7 +163,13 @@ void render(){
 }
 void tick(lv_timer_t*){
     if(!sd_manager_poll()){
-        if(sd_manager_screen_is_active()&&!waiting&&!editor&&loaded&&listing_generation!=storage_stats().media_generation){loaded=false;mode=Mode::Browse;message="Card changed. Refresh folder.";render();}
+        if(sd_manager_screen_is_active()&&!waiting&&!editor){
+            auto state=storage_stats();
+            if(awaiting_remount&&mode==Mode::Browse&&state.accepting){
+                awaiting_remount=false;request_list(directory,page);return;
+            }
+            if(loaded&&listing_generation!=state.media_generation){loaded=false;mode=Mode::Browse;message="Card changed. Refresh folder.";render();}
+        }
         return;
     }
     waiting=false;
@@ -186,7 +204,14 @@ void sd_manager_screen_show(){
     if(!tool_policy_enabled("SD Manager"))return;
     sd_manager_screen_create();mode=Mode::Browse;lv_screen_load(screen);
     if(sd_manager_busy()){render();return;}
-    waiting=false;operation_message.clear();request_list(directory,page);
+    waiting=false;operation_message.clear();
+    const auto state=storage_stats();
+    awaiting_remount=state.usb_owned||storage_needs_remount();
+    if(awaiting_remount){
+        loaded=false;message=state.usb_owned?"USB drive mounted. Unmount before browsing.":"Waiting for SD card to remount...";
+        render();return;
+    }
+    request_list(directory,page);
 }
 bool sd_manager_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool sd_manager_screen_back(){
@@ -196,4 +221,9 @@ bool sd_manager_screen_back(){
     if(!waiting&&directory!="/"){request_list(parent(directory),0);return true;}
     tools_screen_show();return true;
 }
-void sd_manager_screen_stop(){if(sd_manager_screen_is_active()){editor_close();mode=Mode::Browse;tools_screen_show();}}
+void sd_manager_screen_stop(){
+    usb_sd_stop();
+    if(sd_manager_screen_is_active()||usb_sd_screen_is_active()){
+        editor_close();mode=Mode::Browse;tools_screen_show();
+    }
+}

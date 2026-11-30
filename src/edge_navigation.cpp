@@ -1,6 +1,7 @@
 #include "edge_navigation.h"
 #include "edge_gesture.h"
 #include "onboarding.h"
+#include "quick_controls_screen.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
 #ifdef TWATCH_SIMULATOR
@@ -55,7 +56,9 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
         pending=EdgeAction::None;
         contact_screen=allowed()?active:nullptr;
         gesture.reset();
-        if(contact_screen)
+        if(contact_screen&&quick_controls_screen_is_active())
+            gesture.begin_panel(point.x,point.y);
+        else if(contact_screen)
             gesture.begin(point.x,point.y,lv_display_get_horizontal_resolution(display),
                 lv_display_get_vertical_resolution(display));
     }else if(pressed){

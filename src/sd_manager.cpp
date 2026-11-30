@@ -142,7 +142,9 @@ bool execute(const char*,const void* data,size_t bytes){
         case SdAction::List:ok=list(path,req.page);break;
         case SdAction::CreateFile:{
             auto dest=join(path,name);
-            if(is_dir(path)&&!SD.exists(dest.c_str())){auto f=SD.open(dest.c_str(),FILE_WRITE);ok=bool(f);f.close();}
+            if(is_dir(path)&&!SD.exists(dest.c_str())){// Append-create never truncates a file even if another writer
+                // creates the same name after the existence check.
+                auto f=SD.open(dest.c_str(),FILE_APPEND);ok=bool(f);f.close();}
             break;
         }
         case SdAction::CreateFolder:{auto dest=join(path,name);ok=is_dir(path)&&!SD.exists(dest.c_str())&&SD.mkdir(dest.c_str());break;}
@@ -169,17 +171,22 @@ bool sd_manager_start(SdAction action,const std::string& path,const std::string&
     if((action==SdAction::CreateFile||action==SdAction::CreateFolder)&&join(path,name).size()>max_path)return false;
     if(action==SdAction::Rename&&join(path.substr(0,path.find_last_of('/')),name).size()>max_path)return false;
     if(expected_generation==UINT32_MAX)expected_generation=storage_stats().media_generation;
-    storage_release_image_cache();
+    const bool browser=action==SdAction::List||action==SdAction::CreateFile||action==SdAction::CreateFolder;
+    if(!browser)storage_release_image_cache();
     auto* req=static_cast<Request*>(storage_allocate(sizeof(Request)));if(!req)return false;
     *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;
     worker_view=SdView{};
-    pending=storage_submit_maintenance_owned(req,sizeof(Request),execute,expected_generation);return pending;
+    pending=browser?storage_submit_browser_owned(req,sizeof(Request),execute,expected_generation):
+        storage_submit_maintenance_owned(req,sizeof(Request),execute,expected_generation);
+    return pending;
 }
 bool sd_manager_busy(){return pending;}
 bool sd_manager_poll(){
     if(!pending)return false;
     auto state=storage_maintenance_status();if(state.busy)return false;
-    pending=false;view=std::move(worker_view);view.success=state.success;
+    pending=false;view=std::move(worker_view);
+    if(!state.success&&view.success)view.message="Card removed or operation cancelled.";
+    view.success=state.success;
     if(view.message.empty())view.message="Card removed or operation cancelled.";
     return true;
 }

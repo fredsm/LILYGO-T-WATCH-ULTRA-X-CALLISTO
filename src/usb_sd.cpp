@@ -101,7 +101,7 @@ void usb_sd_init()
 
 bool usb_sd_start()
 {
-    if(!tool_policy_enabled("USB SD"))return false;
+    if(!tool_policy_enabled("SD Manager"))return false;
     if (!s_inited) return false;
     if (s_running) return true;
 

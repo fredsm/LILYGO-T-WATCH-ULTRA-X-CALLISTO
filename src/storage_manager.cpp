@@ -35,7 +35,7 @@ portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~Guard(){portEXIT_CRITICAL(&m_);} portMUX_TYPE& m_; };
 TaskHandle_t worker=nullptr;
 #endif
-bool local_allowed(){return media && !suspended && !usb && !remount && !maintenance.busy;}
+bool local_allowed(){return media && !suspended && !usb && !remount && !maintenance.exclusive;}
 bool idle(){return !count && !active && !local_users && !usb_io && !usb;}
 void notify_worker(){
 #ifndef TWATCH_SIMULATOR
@@ -58,7 +58,7 @@ bool run_one(){
         Guard guard(mux);
         active=false;in_flight_bytes-=job.bytes;
         if(job.fn==usage_job)usage.pending=false;
-        if(job.maintenance){maintenance.success=execute&&ok;maintenance.busy=false;usage.valid=false;}
+        if(job.maintenance){maintenance.success=execute&&ok&&media&&job.generation==stats.media_generation;maintenance.busy=maintenance.exclusive=false;usage.valid=false;}
         if(!execute)++stats.cancelled;
         else if(ok)++stats.completed;
         else ++stats.failed;
@@ -220,13 +220,15 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
 #endif
     return true;
 }
-bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
+static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive){
     bool ok=false;
     {
         Guard guard(mux);
-        if(data&&bytes&&bytes<=budget&&fn&&worker&&local_allowed()&&idle()&&stats.media_generation==expected_generation){
-            maintenance.busy=true;maintenance.success=false;
-            Job& job=jobs[head];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;
+        if(data&&bytes&&bytes<=budget&&fn&&worker&&local_allowed()&&!maintenance.busy&&
+           (exclusive?idle():(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
+           stats.media_generation==expected_generation){
+            maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }else ++stats.rejected;
     }
@@ -238,9 +240,15 @@ bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,ui
 #endif
     return true;
 }
+bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
+    return submit_tracked_owned(data,bytes,fn,expected_generation,true);
+}
+bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
+    return submit_tracked_owned(data,bytes,fn,expected_generation,false);
+}
 StorageMaintenance storage_maintenance_status(){Guard guard(mux);return maintenance;}
 bool storage_initialize_folders_exclusive(){
-    {Guard guard(mux);if(!maintenance.busy||!active||!media)return false;}
+    {Guard guard(mux);if(!maintenance.exclusive||!active||!media)return false;}
     return initialize_sd_folders_impl(true);
 }
 bool storage_submit_owned_write(const char* path,void* data,size_t bytes,StorageMode mode){
@@ -254,7 +262,7 @@ bool storage_submit_write(const char* path,const void* data,size_t bytes,Storage
 StorageStats storage_stats(){
     Guard guard(mux);auto s=stats;
     s.pending=count;s.active=active;s.queued_bytes=in_flight_bytes;s.local_users=local_users;
-    s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=bool(worker);s.maintenance_busy=maintenance.busy;
+    s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=bool(worker);s.maintenance_busy=maintenance.exclusive;
     return s;
 }
 bool storage_request_usage(){

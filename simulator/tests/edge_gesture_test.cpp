@@ -20,4 +20,10 @@ int main(){
     // A captured contact that reverses before release does not navigate.
     g.begin(205,491,410,502);CHECK(g.move(205,380));CHECK(!g.move(205,480));CHECK(g.finish()==D::None);
     g.begin(205,10,410,502);CHECK(g.move(205,100));g.reset();CHECK(g.finish()==D::None);
+    // The quick panel closes on upward finger movement anywhere, never down.
+    g.begin_panel(5,400);CHECK(g.move(5,375));CHECK(!g.move(5,250));CHECK(g.finish()==D::Up);
+    g.begin_panel(100,150);CHECK(g.move(100,180));CHECK(!g.move(100,350));CHECK(g.finish()==D::None);
+    g.begin_panel(100,150);CHECK(g.finish()==D::None);
+    g.begin_panel(100,150);CHECK(!g.move(130,150));CHECK(g.finish()==D::None);
+    g.begin_panel(100,150);CHECK(g.move(100,125));CHECK(g.finish()==D::None);
 }

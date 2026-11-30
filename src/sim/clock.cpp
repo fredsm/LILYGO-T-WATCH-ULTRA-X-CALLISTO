@@ -1,3 +1,4 @@
+#include "../usb_sd_screen.h"
 #include "../edge_navigation.h"
 #include "../layout_manager_screen.h"
 #include "../onboarding.h"

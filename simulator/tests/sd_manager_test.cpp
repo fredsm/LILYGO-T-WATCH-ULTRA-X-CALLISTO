@@ -1,5 +1,7 @@
 #include "../../src/sd_manager.h"
 #include "../../src/sd_manager_screen.h"
+#include "../../src/usb_sd_screen.h"
+#include "../../src/usb_sd.h"
 #include "../../src/storage_manager.h"
 #include "../../src/tools_screen.h"
 #include "../../src/sim/clock.hpp"
@@ -25,6 +27,11 @@ bool entry(const char* name,bool dir){
 lv_obj_t* find(lv_obj_t* o,const char* text){
     if(lv_obj_check_type(o,&lv_label_class)&&!strcmp(lv_label_get_text(o),text))return o;
     for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=find(lv_obj_get_child(o,i),text))return v;
+    return nullptr;
+}
+lv_obj_t* find_type(lv_obj_t* o,const lv_obj_class_t* type){
+    if(lv_obj_check_type(o,type))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=find_type(lv_obj_get_child(o,i),type))return v;
     return nullptr;
 }
 void pump(){for(int i=0;i<10;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
@@ -57,11 +64,21 @@ int main(){
     CHECK(run(SdAction::List,"/Many")&&sd_manager_view().more&&sd_manager_view().entries.size()==SD_MANAGER_PAGE_SIZE);
     CHECK(run(SdAction::List,"/Many","",1)&&!sd_manager_view().more&&sd_manager_view().entries.size()==1);
 
-    // Exclusivity blocks both USB claims and ordinary readers/writers.
-    CHECK(storage_local_acquire());CHECK(!sd_manager_start(SdAction::Format));storage_local_release();
-    CHECK(storage_try_usb_claim());CHECK(!sd_manager_start(SdAction::Format));storage_usb_release();storage_media_inserted();
+    // Browsing and non-overwriting creation share local access with unrelated
+    // open files and pending writes; destructive maintenance still excludes them.
+    CHECK(storage_local_acquire());
+    CHECK(run(SdAction::List,"/Many"));
+    CHECK(run(SdAction::CreateFile,"/Many","with-open-handle.txt"));
+    CHECK(!sd_manager_start(SdAction::Format));storage_local_release();
+    CHECK(storage_try_usb_claim());CHECK(!sd_manager_start(SdAction::List));
+    CHECK(!sd_manager_start(SdAction::Format));storage_usb_release();storage_media_inserted();
     storage_sim_defer(true);
+    CHECK(storage_submit_write("/queued","x",1,StorageMode::Replace));
     CHECK(sd_manager_start(SdAction::List));CHECK(sd_manager_busy()&&!storage_idle());
+    CHECK(!storage_try_usb_claim()&&storage_local_acquire());storage_local_release();
+    CHECK(storage_sim_pump()&&!sd_manager_poll()); // earlier normal job first
+    CHECK(storage_sim_pump()&&sd_manager_poll()&&sd_manager_view().success);
+    CHECK(sd_manager_start(SdAction::Check));
     CHECK(!storage_try_usb_claim()&&!storage_local_acquire());
     CHECK(!storage_submit_write("/blocked","x",1,StorageMode::Replace));
     CHECK(storage_sim_pump()&&sd_manager_poll()&&sd_manager_view().success);
@@ -71,17 +88,43 @@ int main(){
     CHECK(sd_manager_start(SdAction::Format));
     storage_media_removed();storage_media_inserted();
     CHECK(storage_sim_pump()&&sd_manager_poll()&&!sd_manager_view().success&&SD.exists("/Many"));
+    CHECK(sd_manager_start(SdAction::List));
+    storage_media_removed();storage_media_inserted();
+    CHECK(storage_sim_pump()&&sd_manager_poll()&&!sd_manager_view().success);
     storage_sim_defer(false);
 
     // Formatting is explicitly confirmed on screen, only virtual SD changes.
     CHECK(FFat.begin());auto ff=FFat.open("/internal-sentinel",FILE_WRITE);ff.print("safe");ff.close();
-    tools_screen_show();pump();CHECK(click("SD Manager"));CHECK(sd_manager_screen_is_active());
+    tools_screen_show();pump();CHECK(!find(lv_screen_active(),"USB SD"));
+    CHECK(click("SD Manager"));CHECK(sd_manager_screen_is_active());
+    // Real screen callbacks: navigate to nested folders (the previous
+    // selected-path self-alias bug was not covered by backend-only tests).
+    CHECK(run(SdAction::CreateFolder,"/Many","Nested"));
+    CHECK(click("Refresh folder")&&click("[DIR] Many")&&click("Open folder"));
+    CHECK(find(lv_screen_active(),"Folder: /Many"));
+    CHECK(click("[DIR] Nested")&&click("Open folder")&&find(lv_screen_active(),"Folder: /Many/Nested"));
+    CHECK(click("Create empty file"));
+    auto* field=find_type(lv_screen_active(),&lv_textarea_class);
+    auto* kb=find_type(lv_screen_active(),&lv_keyboard_class);
+    CHECK(field&&kb);lv_textarea_set_text(field,"nested.txt");
+    lv_obj_send_event(kb,LV_EVENT_READY,nullptr);pump();
+    CHECK(SD.exists("/Many/Nested/nested.txt")&&find(lv_screen_active(),"[FILE] nested.txt (0 B)"));
+    CHECK(click("Parent folder")&&click("Parent folder")&&find(lv_screen_active(),"Folder: /"));
+    CHECK(click("USB SD (computer access)")&&usb_sd_screen_is_active());
+    CHECK(click("MOUNT")&&usb_sd_is_running());
+    sim::back_button_click();pump();
+    CHECK(sd_manager_screen_is_active()&&find(lv_screen_active(),"USB SD (mounted)"));
+    CHECK(click("USB SD (mounted)")&&click("UNMOUNT")&&!usb_sd_is_running());
+    sim::back_button_click();pump();
+    CHECK(sd_manager_screen_is_active()&&find(lv_screen_active(),"Folder: /"));
     CHECK(click("Card maintenance")&&click("Format SD card (FAT32)")&&find(lv_screen_active(),"ERASE SD CARD"));
     CHECK(click("Cancel")&&SD.exists("/Many"));
     CHECK(click("Format SD card (FAT32)")&&click("ERASE SD CARD"));
     CHECK(!SD.exists("/Many")&&SD.exists("/Layouts")&&SD.exists("/Recordings")&&FFat.exists("/internal-sentinel"));
     CHECK(sd_manager_screen_back()&&tools_screen_is_active());
+    CHECK(usb_sd_start());
     CHECK(tool_policy_set("SD Manager",false));CHECK(!sd_manager_start(SdAction::List));
+    CHECK(!usb_sd_is_running()&&!usb_sd_start());
     CHECK(tool_policy_set("SD Manager",true));
     return 0;
 }

@@ -125,9 +125,8 @@ void quick_controls_screen_create(){
     notice=lv_label_create(quick);lv_label_set_text(notice,"Swipe up to close");
     lv_obj_set_width(notice,340);lv_obj_set_style_text_align(notice,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_align(notice,LV_ALIGN_BOTTOM_MID,0,-20);
-    lv_obj_add_event_cb(quick,[](lv_event_t* e){auto* input=lv_event_get_indev(e);
-        if(input&&lv_indev_get_gesture_dir(input)==LV_DIR_TOP)clock_screen_show();
-    },LV_EVENT_GESTURE,nullptr);
+    // Direction and dismissal are handled by the shared raw pointer capture.
+    // No competing LVGL gesture handler can close the panel on a down-swipe.
     quick_controls_screen_apply_layout();
     quick_controls_screen_refresh();
     lv_timer_create([](lv_timer_t*){if(quick_controls_screen_is_active())quick_controls_screen_refresh();},250,nullptr);

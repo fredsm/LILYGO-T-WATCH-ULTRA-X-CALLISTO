@@ -102,6 +102,11 @@ int main(){
   swipe(80,250,240,0);if(!check(meshtastic_screen_is_active(),"clock right -> mesh"))return 3;
   swipe(355,12,-300,0);if(!check(lv_screen_active()==home,"mesh left -> clock"))return 4;
   swipe(205,100,0,240);if(!check(sim::quick_controls_active(),"clock down -> quick controls"))return 5;
+  const bool before_panel_wifi=wifi_radio_screen_is_powered();
+  swipe(100,105,0,230);
+  if(!check(sim::quick_controls_active()&&wifi_radio_screen_is_powered()==before_panel_wifi,"downward drag on quick controls neither closes nor toggles"))return 75;
+  swipe(205,10,0,190);
+  if(!check(sim::quick_controls_active(),"downward top-edge drag leaves open panel alone"))return 76;
   swipe(5,400,0,-300);if(!check(lv_screen_active()==home,"quick controls up -> clock"))return 6;
   swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"clock up -> tools"))return 7;
   swipe(5,80,0,300);if(!check(lv_screen_active()==home,"tools edge down -> clock"))return 8;

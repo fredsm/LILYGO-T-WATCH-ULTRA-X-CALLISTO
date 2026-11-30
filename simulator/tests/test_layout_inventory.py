@@ -14,7 +14,8 @@ class LayoutInventoryTests(unittest.TestCase):
         screens = [name.strip() for name in fields["available-screens"].split(",")]
         expected = {path.stem.removesuffix("_screen")
                     for path in (ROOT / "src").glob("*_screen.h")}
-        expected |= {"home", "onboarding", "task_manager"}
+        # Memory Details is implemented in diagnostics_screen.cpp, not its own header.
+        expected |= {"home", "onboarding", "task_manager", "memory_details"}
         self.assertEqual(len(screens), len(set(screens)), "Duplicate screen identifiers")
         self.assertEqual(set(screens), expected)
         targets = [name.strip() for name in fields["available-home-targets"].split(",")]

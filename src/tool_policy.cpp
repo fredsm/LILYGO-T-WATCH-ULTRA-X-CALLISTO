@@ -82,7 +82,6 @@ void stop(const char* ref){
     else if(is("WiFi")){pingsweep_stop();portscan_stop();}
     else if(is("Analyze")){analyze_screen_stop();bt_analyze_screen_stop();lora_analyze_screen_stop();}
     else if(is("Mouse"))mouse_hid_stop();
-    else if(is("USB SD"))usb_sd_stop();
     else if(is("SD Manager"))sd_manager_screen_stop();
     else if(is("Pager"))pager_stop();
     else if(is("TPMS"))tpms_stop();
@@ -138,7 +137,7 @@ void tool_policy_load(){
         for(size_t pos=0;pos<data.size();){
             size_t end=data.find('\n',pos);if(end==data.npos)end=data.size();
             auto ref=data.substr(pos,end-pos);
-            if(!ref.empty()&&ref!="Download"&&ref!="Duress"&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
+            if(!ref.empty()&&ref!="Download"&&ref!="Duress"&&ref!="USB SD"&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
             pos=end+1;
         }
     }
