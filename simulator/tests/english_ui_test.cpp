@@ -20,7 +20,7 @@ int main(){
     if(!contains(sim::create_clock(),"weather")||contains(sim::create_clock(),"meteo"))return 2;
     struct Expect {const char* screen;const char* english;const char* italian;};
     const Expect checks[]={
-        {"tools","NFC Compare","Credito"},{"tools","Car","Auto"},
+        {"tools","NFC Compare","Credito"},{"tools","Car","Auto"},{"tools","T-Dongle-C5","Calmati"},
         {"car","SAVE CAR LOCATION","SALVA POSIZIONE AUTO"},
         {"voice","SPEAK","PARLA"},{"nfc_credit","BEFORE","PRIMA"},
         {"nfc_credit","AFTER","DOPO"},{"drone","drones","droni"},
@@ -30,7 +30,7 @@ int main(){
         {"printer","PRINT CALMATI","STAMPA CALMATI"},
         {"waterfall","Band Analyzer","Analizzatore Banda"},
         {"subghz_sentinel","Baseline","fondo"},
-        {"calmati_remote","R:Stations","R:Staz"},
+        {"calmati_remote","R:Stations","R:Staz"},{"calmati_remote","T-Dongle-C5",nullptr},
         {"calmati_targets","BACK","INDIETRO"},{"calmati_result","BACK","INDIETRO"},
         {"evil_twin","CLONE","CLONA"},{"wpa3_sae","FLOOD","RISCAN"},
         {"skimmer","CLOSE","CHIUDI"}
@@ -40,7 +40,7 @@ int main(){
         sim::show_home();bool found=false;
         for(std::size_t i=0;i<count;++i)if(!std::strcmp(entries[i].name,check.screen)){entries[i].show();found=true;break;}
         lv_tick_inc(40);sim::tick();lv_timer_handler();
-        if(!found||!contains(lv_screen_active(),check.english)||contains(lv_screen_active(),check.italian)){
+        if(!found||!contains(lv_screen_active(),check.english)||(check.italian&&contains(lv_screen_active(),check.italian))){
             std::fprintf(stderr,"English UI check failed: %s (%s)\n",check.screen,check.english);return 1;
         }
     }

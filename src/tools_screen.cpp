@@ -1623,7 +1623,7 @@ const lv_image_dsc_t* compact_image(const char* name){
     static const Icon icons[]={{"Drone ID",&ic_drone},{"GATT",&ic_gatt},{"Phantom",&ic_phantom},
         {"RID Spoof",&ic_rid},{"Sentinel",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
         {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},{"Printer",&ic_printer},
-        {"Task Mgr",&ic_task},{"Calmati",&calmati_icon}};
+        {"Task Mgr",&ic_task},{"T-Dongle-C5",&calmati_icon}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
     return nullptr;
 }
@@ -1977,7 +1977,7 @@ void tools_screen_create()
     lv_obj_t *t_rid     = make_tile(grid, "RID Spoof");
     lv_obj_t *t_sentinel= make_tile(grid, "Sentinel");
     lv_obj_t *t_printer = make_tile(grid, "Printer");
-    lv_obj_t *t_calmati = make_tile(grid, "Calmati");
+    lv_obj_t *t_calmati = make_tile(grid, "T-Dongle-C5");
     lv_obj_t *t_mifare  = make_tile(grid, "Mifare");
     lv_obj_t *t_waterfall = make_tile(grid, "Waterfall");
     lv_obj_t *t_espnow  = make_tile(grid, "ESP-NOW");
@@ -2067,7 +2067,7 @@ void tools_screen_create()
     // Panel tile opens the web control-panel screen (toggles the SoftAP).
     lv_obj_add_event_cb(t_panel, [](lv_event_t *) { webpanel_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-    // Calmati tile: remote control of the T-Dongle-C5 "Calmati" AP over HTTP.
+    // T-Dongle-C5 tile: remote control of the CALMATI AP over HTTP.
     lv_obj_add_event_cb(t_calmati, [](lv_event_t *) { calmati_remote_screen_show(); }, LV_EVENT_CLICKED, NULL);
     {
         lv_obj_t *ic = lv_image_create(art_canvas(t_calmati));

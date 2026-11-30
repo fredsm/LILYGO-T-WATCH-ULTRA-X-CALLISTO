@@ -238,6 +238,7 @@ the original Tools action; normal tool exit behavior remains unchanged.
   hidden by `tools.hide` are not shown. This lets a short list act as favorites.
 - `tools.hide`: exact existing tile labels to hide from this grid. Does not
   disable a service or remove its implementation. An empty value hides none.
+  Older layouts using the name Calmati resolve to T-Dongle-C5, preserving ordering, visibility and favorites.
   Retired Duress, Download and USB SD IDs in older order/hide/shortcut lists are ignored for upgrade compatibility. Firmware download mode is now available only from Settings > USB Bootloader.
 - `quick.controls`: exact order of visible large tiles. Available IDs:
   `wifi, bluetooth, gps, lora, nfc, brightness`. Unlisted tiles are hidden.

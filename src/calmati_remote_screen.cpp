@@ -137,14 +137,14 @@ static void build() {
   lv_image_set_scale(mark, 100);   // ~40% of 120px -> ~48px
   lv_obj_set_style_image_recolor(mark, C_VIOLET(), LV_PART_MAIN);
   lv_obj_set_style_image_recolor_opa(mark, LV_OPA_COVER, LV_PART_MAIN);
-  lv_obj_align(mark, LV_ALIGN_TOP_MID, -70, 6);
+  lv_obj_align(mark, LV_ALIGN_TOP_MID, -100, 6);
   lv_obj_clear_flag(mark, LV_OBJ_FLAG_CLICKABLE);
 
   lv_obj_t *title = lv_label_create(s_screen);
   lv_obj_set_style_text_font(title, &lv_font_montserrat_24, LV_PART_MAIN);
   lv_obj_set_style_text_color(title, C_VIOLET(), LV_PART_MAIN);
-  lv_label_set_text(title, "CALMATI");
-  lv_obj_align(title, LV_ALIGN_TOP_MID, 6, 16);
+  lv_label_set_text(title, "T-Dongle-C5");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 24, 16);
 
   // Scrollable control grid (proven-tappable config from the Tools menu).
   s_grid = lv_obj_create(s_screen);
@@ -247,7 +247,7 @@ static void build() {
 }
 
 void calmati_remote_screen_show() {
-    if(!tool_policy_enabled("Calmati"))return;
+    if(!tool_policy_enabled("T-Dongle-C5"))return;
   if (!s_screen) build();
   s_active = true;
   set_status("Ready", C_MUTE());

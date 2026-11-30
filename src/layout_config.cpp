@@ -15,7 +15,7 @@ const char* const tools[]={
     "Pager","TPMS","LoRa APRS","Tesla CP","AirTag","Skimmers","Evil Twin","Flock",
     "Radar","Meta","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
     "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sentinel","Printer",
-    "Calmati","Mifare","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
+    "T-Dongle-C5","Mifare","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
     "Mic Rec","Assist","Panel","NFC Compare","WPA3 SAE","Layout Manager","SD Manager","Memory Details"
 };
 static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory mismatch");
@@ -55,8 +55,8 @@ template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,u
             if(retired_seen&retired)return false;
             retired_seen|=retired;
         }else{
-            int id=find(token,names);
-            if(id<0||seen[id]||count>=N)return false;
+            int id=legacy_tools?layout_tool_id(token):find(token,names);
+            if(id<0||unsigned(id)>=N||seen[id]||count>=N)return false;
             seen[id]=true;out[count++]=uint8_t(id);
         }
         if(!comma)return true;
@@ -83,7 +83,7 @@ bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count,bool
             if(retired_seen&retired)return false;
             retired_seen|=retired;
         }else{
-            int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):find(token,tools);
+            int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):layout_tool_id(token);
             if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}
             if(seen[i])return false;seen[i]=true;out[count++]=uint8_t(i);
         }
@@ -111,6 +111,12 @@ static LAYOUT_CONSTEXPR LayoutConfig inventory(){
     return c;
 }
 const char* layout_tool_name(unsigned id){return id<LAYOUT_TOOL_COUNT?tools[id]:nullptr;}
+int layout_tool_id(const char* name){
+    if(!name)return -1;
+    // Keep old imported layouts and saved enable/disable preferences valid.
+    if(!strcmp(name,"Calmati"))name="T-Dongle-C5";
+    return find(name,tools);
+}
 static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output,bool complete){
     if(!text||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return false;
     // Caller supplies capacity length+1.

@@ -57,8 +57,7 @@ namespace {
 std::atomic<uint32_t> low{0},high{0};
 std::vector<std::string> disabled; // UI owner only (add-on references)
 int builtin(const char* ref){
-    if(ref)for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)if(!strcmp(ref,layout_tool_name(i)))return int(i);
-    return -1;
+    return layout_tool_id(ref);
 }
 bool known(const char* ref){
     if(builtin(ref)>=0)return true;
@@ -137,6 +136,7 @@ void tool_policy_load(){
         for(size_t pos=0;pos<data.size();){
             size_t end=data.find('\n',pos);if(end==data.npos)end=data.size();
             auto ref=data.substr(pos,end-pos);
+            int id=builtin(ref.c_str());if(id>=0)ref=layout_tool_name(id);
             if(!ref.empty()&&ref!="Download"&&ref!="Duress"&&ref!="USB SD"&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
             pos=end+1;
         }
@@ -144,6 +144,7 @@ void tool_policy_load(){
     publish();
 }
 bool tool_policy_set(const char* ref,bool enabled){
+    int id=builtin(ref);if(id>=0)ref=layout_tool_name(id);
     if(!known(ref)||tool_policy_protected(ref))return false;
     if(tool_policy_enabled(ref)==enabled)return true;
     auto next=disabled;

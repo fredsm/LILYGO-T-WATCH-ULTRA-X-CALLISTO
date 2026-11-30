@@ -9,6 +9,7 @@
 #include "../../src/sim/pointer.hpp"
 #include "../../src/sim/mock/SD.h"
 #include "../../src/sim/mock/FFat.h"
+#include "../../src/sim/mock/Preferences.h"
 #include "../../src/storage_manager.h"
 #include "../../src/quick_controls_screen.h"
 #include "../../src/tools_screen.h"
@@ -92,6 +93,13 @@ int main(){
     CHECK(!parse("shortcuts.tools=Download,Download",new_tool));
     CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
     CHECK(!parse("shortcuts.tools=unknown",new_tool));
+    const int dongle_id=layout_tool_id("T-Dongle-C5");
+    CHECK(dongle_id>=0&&layout_tool_id("Calmati")==dongle_id);
+    CHECK(parse("tools.order=Calmati,Time\ntools.hide=Calmati\nshortcuts.tools=Calmati",new_tool));
+    CHECK(new_tool.tools[0]==dongle_id&&new_tool.hidden[dongle_id]&&new_tool.shortcuts[0]==dongle_id);
+    CHECK(!strcmp(layout_tool_name(dongle_id),"T-Dongle-C5"));
+    CHECK(!parse("tools.order=Calmati,T-Dongle-C5",new_tool));
+    CHECK(!parse("shortcuts.tools=Calmati,T-Dongle-C5",new_tool));
 #ifdef TWATCH_ADDON_SDK
     CHECK(parse("shortcuts.tools=Add-on Manager,addon:net.example.demo/main",new_tool)&&new_tool.shortcut_count==2);
 #endif
@@ -127,6 +135,16 @@ int main(){
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
     CHECK(layout_config().home[5]==HomeTarget::Gps);
+    // Legacy saved disable state survives the rename, and enabling the new
+    // label removes the old entry rather than leaving a hidden duplicate.
+    Preferences prefs;CHECK(prefs.begin("tool_policy",false));
+    prefs.putString("disabled","\nCalmati\n");prefs.end();
+    tool_policy_load();
+    CHECK(!tool_policy_enabled("T-Dongle-C5")&&!tool_policy_enabled("Calmati"));
+    CHECK(tool_policy_set("T-Dongle-C5",true));tool_policy_load();
+    CHECK(tool_policy_enabled("Calmati")&&tool_policy_enabled("T-Dongle-C5"));
+    CHECK(tool_policy_set("Calmati",false)&&!tool_policy_enabled("T-Dongle-C5"));
+    CHECK(tool_policy_set("T-Dongle-C5",true));
     // Policy is independent of profile and rejects starts even via service APIs.
     tools_screen_show();pump();
     auto* tm=label(lv_screen_active(),"Tools Manager");CHECK(tm);

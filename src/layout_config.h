@@ -55,6 +55,7 @@ bool layout_parse_overlay(char* text,size_t length,const LayoutConfig& base,Layo
 bool layout_embedded_valid();
 const char* layout_embedded_data(size_t& size);
 const char* layout_tool_name(unsigned id);
+int layout_tool_id(const char* name); // canonical built-in ID, including renamed aliases
 const LayoutConfig& layout_config();
 LayoutStatus layout_status();
 void layout_load(); // boot: internal flash only, independent of SD
