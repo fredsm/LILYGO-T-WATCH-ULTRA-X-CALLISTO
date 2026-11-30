@@ -1,3 +1,4 @@
+#include "../../src/task_policy.h"
 #include "json_session.h"
 #include "tool_policy.h"
 #include "manager_service.h"
@@ -59,7 +60,7 @@ struct Session {
         wifi_mode_t mode;
         bool idle=esp_wifi_get_mode(&mode)!=ESP_OK&&esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
         if(!tw_memory::optional_stack_ready(12288,idle))return false;
-        return xTaskCreatePinnedToCore(work,"addon_lua_io",12288,this,1,&worker,0)==pdPASS;
+        return watch_tasks::start_background(work,"addon_lua_io",12288,this,&worker)==pdPASS;
     }
     bool join_worker(){
         if(!worker)return true;

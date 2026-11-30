@@ -1,3 +1,4 @@
+#include "../../src/task_policy.h"
 #include "../../src/memory_manager.h"
 #include "manager_service.h"
 #include "platform_hooks.h"
@@ -230,7 +231,7 @@ bool manager_start(Request r){
     job=std::move(r);cancel.store(false);
     phase.store(Phase::Working,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR
-    if(xTaskCreate(task,"addon_catalog",12288,nullptr,1,nullptr)!=pdPASS){
+    if(watch_tasks::start_background(task,"addon_catalog",12288,nullptr)!=pdPASS){
         phase.store(Phase::Idle,std::memory_order_release);return false;
     }
 #endif

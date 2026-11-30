@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "diagnostics_manager.h"
 #include "cpu_load_sampler.h"
 #include "event_manager.h"
@@ -241,7 +242,7 @@ void diagnostics_init() {
     }
     // If this allocation fails the heartbeat still runs; memory/USB stats
     // remain unavailable. No fatal error during boot.
-    xTaskCreatePinnedToCore(telemetry_task,"diag_telemetry",3072,nullptr,1,nullptr,0);
+    watch_tasks::start_background(telemetry_task,"diag_telemetry",3072,nullptr);
 #endif
     auto* display=lv_display_get_default();
     if (display) {

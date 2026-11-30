@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "storage_manager.h"
 #include <SD.h>
 #include <Arduino.h>
@@ -128,7 +129,7 @@ bool write_file(const char* path,const void* data,size_t bytes,StorageMode mode)
         if(file.write(p,n)!=n){ok=false;break;}
         bytes-=n;p+=n;
 #ifndef TWATCH_SIMULATOR
-        // A large file must not monopolize Core 0 or the shared SPI bus.
+        // A large file must not monopolize either core or the shared SPI bus.
         if(bytes)vTaskDelay(1);
 #endif
     }
@@ -168,7 +169,7 @@ void storage_init(bool present){
     {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
     if(present)initialize_sd_folders();
 #ifndef TWATCH_SIMULATOR
-    if(!worker && xTaskCreatePinnedToCore(task,"sd_worker",4096,nullptr,1,&worker,0)!=pdPASS)worker=nullptr;
+    if(!worker && watch_tasks::start_background(task,"sd_worker",4096,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
 }
 void* storage_allocate(size_t bytes){

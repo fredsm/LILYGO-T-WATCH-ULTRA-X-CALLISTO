@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
@@ -2088,6 +2089,12 @@ void setup()
 #ifdef TWATCH_ADDON_SDK
     json_autostart_begin();
 #endif
+    // UI ownership stays on the board's Arduino Core 1. Give its loop
+    // precedence over the flexible background workers once boot is ready.
+#ifdef ARDUINO_RUNNING_CORE
+    static_assert(ARDUINO_RUNNING_CORE == watch_tasks::ui_core, "UI core changed");
+#endif
+    watch_tasks::prioritize_ui();
 }
 
 void loop()
@@ -2303,5 +2310,8 @@ void loop()
     }
     pin_lock_enforce();
     diagnostics_ui_handler();
-    delay(2); // let the idle task and same-core SDK tasks run
+    // Block rather than spin/yield at the higher UI priority: low-priority
+    // workers and idle cleanup need real scheduling opportunities.
+    const auto pause = pdMS_TO_TICKS(2);
+    vTaskDelay(pause ? pause : 1);
 }

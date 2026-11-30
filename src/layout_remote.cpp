@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "memory_manager.h"
 #include "layout_remote.h"
 #include "layout_config.h"
@@ -206,7 +207,7 @@ bool layout_remote_start(bool activate){
     request->flash=layout_status();
     state.store(State::Running,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR
-    if(xTaskCreatePinnedToCore(task,"layout_fetch",12288,nullptr,1,nullptr,0)!=pdPASS){
+    if(watch_tasks::start_background(task,"layout_fetch",12288,nullptr)!=pdPASS){
         release_request();state.store(State::Idle,std::memory_order_release);last=LayoutRemoteResult::WorkerFailed;return false;
     }
 #endif

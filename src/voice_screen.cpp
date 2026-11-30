@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "memory_manager.h"
 #include "tool_policy.h"
 #include "voice_screen.h"
@@ -242,7 +243,7 @@ static void tick_cb(lv_timer_t *)
             }
             s_cancel=false;s_upl_done=false;s_upl_start=millis();
             s_state=V_UPLOAD;set_status("UDDA is thinking... (~30s)");
-            if(xTaskCreatePinnedToCore(upload_task,"voice_up",16384,nullptr,1,nullptr,0)!=pdPASS){
+            if(watch_tasks::start_background(upload_task,"voice_up",16384,nullptr)!=pdPASS){
                 fail("Upload task allocation failed");s_upl_done=true;
             }
         }

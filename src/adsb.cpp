@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "memory_manager.h"
 #include "psram_table.h"
 #include "tool_policy.h"
@@ -27,15 +28,15 @@
 #define ADSB_WIFI_TMO 15000     // give WiFi this long to associate
 
 static const int RANGES[] = { 20, 40, 80, 150 };
-static volatile int s_range_idx = 1;   // default 40 nm
+static std::atomic<int> s_range_idx{1};   // default 40 nm
 
 // ---- shared state (guarded by s_mtx) ---------------------------------------
 static SemaphoreHandle_t s_mtx = nullptr;
 static AdsbAircraft* s_ac = nullptr;
 static int          s_n        = 0;
-static volatile AdsbStatus s_status = ADSB_IDLE;
-static volatile uint32_t   s_last_ok = 0;
-static volatile uint32_t   s_seq     = 0;
+static std::atomic<AdsbStatus> s_status{ADSB_IDLE};
+static std::atomic<uint32_t> s_last_ok{0};
+static std::atomic<uint32_t> s_seq{0};
 static float        s_clat = 0, s_clon = 0;
 static bool         s_have_center = false;
 
@@ -283,7 +284,7 @@ void adsb_start()
     }
     s_run = true;
     s_status = ADSB_WIFI;
-    if(xTaskCreatePinnedToCore(adsb_task, "adsb", 8192, nullptr, 1, nullptr, 0)!=pdPASS){
+    if(watch_tasks::start_background(adsb_task, "adsb", 8192, nullptr)!=pdPASS){
         s_status=ADSB_ERR_WIFI;s_run=false;s_worker_active=false;
     }
 }
@@ -318,7 +319,7 @@ AdsbStatus adsb_status() { return s_status; }
 
 const char *adsb_status_text()
 {
-    switch (s_status) {
+    switch (s_status.load()) {
         case ADSB_WIFI:     return "WiFi...";
         case ADSB_NOGPS:    return "waiting GPS fix";
         case ADSB_FETCH:    return "fetching";
@@ -330,7 +331,7 @@ const char *adsb_status_text()
     }
 }
 
-uint32_t adsb_age_ms() { return s_last_ok ? (millis() - s_last_ok) : 0; }
+uint32_t adsb_age_ms() { const auto at=s_last_ok.load();return at ? (millis() - at) : 0; }
 
 uint32_t adsb_seq() { return s_seq; }
 

@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "memory_manager.h"
 #include "weather.h"
 #include "radio_manager.h"
@@ -227,8 +228,7 @@ bool weather_fetch_async()
 
     s_fetching = true;
     s_status = "starting...";
-    BaseType_t ok = xTaskCreatePinnedToCore(fetch_task, "weather",
-                                            8192, a, 2, nullptr, 0);
+    BaseType_t ok = watch_tasks::start_background(fetch_task, "weather", 8192, a);
     if (ok != pdPASS) {
         s_fetching = false;
         s_status = "task spawn failed";

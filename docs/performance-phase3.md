@@ -9,6 +9,8 @@ unbounded backlog. An accepted request owns its immutable bytes, including its
 copied path; an owned submission consumes the buffer even on rejection. The
 worker does not touch LVGL, PMU, RTC, GPS or other UI state.
 
+> Subsequent scheduling update: see [UI-priority dual-core scheduling](task-affinity.md) for the current affinity and priority policy.
+
 Two queue entries and 8 KiB are reserved for settings replacements. Pending
 replacements of the same settings path coalesce to the latest value. Other
 requests preserve FIFO ordering. Write failure, queue rejection, cancellation

@@ -6,6 +6,8 @@ for the remaining hardware/UI-coupled services. Arduino's existing Core 1
 setup/loop task is the sole UI owner. Its priority remains the SDK default:
 raising the priority of a synchronous bus operation would not make it safe.
 
+> Subsequent scheduling update: see [UI-priority dual-core scheduling](task-affinity.md) for the current affinity and priority policy.
+
 ## 2A — Event manager
 
 - Fixed, typed, value-copy latest-value mailboxes for clock, battery, GPS,

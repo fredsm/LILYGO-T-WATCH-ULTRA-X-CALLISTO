@@ -48,8 +48,7 @@ EventStats event_stats(){Guard guard(mux);return counters;}
 void ui_task_claim(){
 #ifndef TWATCH_SIMULATOR
     owner=xTaskGetCurrentTaskHandle();
-    // Keep the SDK priority until all legacy I/O has moved off this owner.
-    // Raising the entire old loop would also raise its blocking operations.
+    // Claim ownership now; setup promotes this same task after driver init.
 #else
     owner=std::this_thread::get_id();
 #endif

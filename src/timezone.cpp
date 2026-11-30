@@ -1,3 +1,4 @@
+#include "task_policy.h"
 #include "memory_manager.h"
 #include "timezone.h"
 #include "radio_manager.h"
@@ -143,7 +144,7 @@ void timezone_bg_tick()
        int32_t(millis()-s_retry_at)>=0&&!radio_job_busy()&&!radio_manager_stats().suspended){
         if(s_requested.exchange(false)&&WiFi.status()==WL_CONNECTED){
             s_running.store(true,std::memory_order_release);
-            if(xTaskCreatePinnedToCore(tz_worker,"tz_sync",8192,nullptr,2,nullptr,0)!=pdPASS){
+            if(watch_tasks::start_background(tz_worker,"tz_sync",8192,nullptr)!=pdPASS){
                 s_running.store(false,std::memory_order_release);
                 s_requested.store(true,std::memory_order_release);
                 s_retry_at=millis()+1000;
