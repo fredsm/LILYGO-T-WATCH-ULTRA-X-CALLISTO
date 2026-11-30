@@ -54,6 +54,14 @@ Quick Controls toggles Wi-Fi, Bluetooth, GPS, LoRa and NFC. Brightness cycles
 These navigation and control handlers are shared with the physical firmware.
 Bluetooth/LoRa stay on while another tool owns them; the UI explains why.
 
+System edge gestures: start in the middle half of the very top or bottom
+26 pixels of the watch display, then swipe vertically at least 64 pixels.
+Top-down opens Quick Controls; bottom-up returns directly to the watch face.
+Ordinary swipes away from the edge still navigate/scroll as before (including
+up from the clock to Tools). Edge navigation never bypasses the PIN lock,
+onboarding or power-off. On the Power-button radio sequence, swipe right
+to advance and left to go back; the physical buttons retain their behavior.
+
 Quick Controls includes Settings and Lock shortcuts beneath the radio tiles.
 Lock returns to the clock with a green padlock. Tap or press Power/Back to
 open the numeric keypad; enter 5566 to unlock until you set your own PIN.

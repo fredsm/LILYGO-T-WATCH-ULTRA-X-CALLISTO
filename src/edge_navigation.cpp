@@ -1,0 +1,109 @@
+#include "edge_navigation.h"
+#include "edge_gesture.h"
+#include "onboarding.h"
+#include "pin_lock_screen.h"
+#include "power_manager.h"
+#ifdef TWATCH_SIMULATOR
+#include "sim/startup.hpp"
+#else
+extern "C" bool twatch_i2c_touch_failed();
+#endif
+
+namespace {
+lv_indev_t* pointer=nullptr;
+lv_indev_read_cb_t original_read=nullptr;
+lv_obj_t* contact_screen=nullptr;
+lv_obj_t* pending_screen=nullptr;
+bool (*navigate_action)(EdgeAction)=nullptr;
+EdgeGesture gesture;
+EdgeAction pending=EdgeAction::None;
+bool down=false, dispatched=false;
+uint32_t pending_at=0,retry_at=0;
+
+bool allowed(){
+#ifdef TWATCH_SIMULATOR
+    if(sim::startup_active())return false;
+#endif
+    return !power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&
+        !pin_lock_active()&&!onboarding_screen_is_active();
+}
+
+void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
+    original_read(input,data);
+#ifndef TWATCH_SIMULATOR
+    // The vendor adapter reports a failed I2C read as release. Do not turn
+    // that artificial release into a system navigation gesture.
+    if(twatch_i2c_touch_failed()){
+        gesture.reset();contact_screen=nullptr;down=false;
+        pending=EdgeAction::None;return;
+    }
+#endif
+    auto* display=lv_indev_get_display(input);
+    auto* active=lv_display_get_screen_active(display);
+    const bool pressed=data->state==LV_INDEV_STATE_PRESSED;
+    lv_point_t point=data->point;
+    lv_display_rotate_point(display,&point); // same logical coordinates as LVGL
+    if(pressed&&!down){
+        pending=EdgeAction::None;
+        contact_screen=allowed()?active:nullptr;
+        gesture.reset();
+        if(contact_screen)
+            gesture.begin(point.x,point.y,lv_display_get_horizontal_resolution(display),
+                lv_display_get_vertical_resolution(display));
+    }else if(pressed){
+        if(!allowed()||active!=contact_screen)gesture.reset();
+        else if(gesture.move(point.x,point.y)){
+            // This happens before the normal 35 px scroll threshold. LVGL
+            // cancels its existing press on release, without firing CLICKED.
+            lv_indev_wait_release(input);
+        }
+    }else if(down){
+        const auto direction=gesture.finish();
+        if(allowed()&&active==contact_screen&&direction!=EdgeGesture::Direction::None){
+            pending=direction==EdgeGesture::Direction::Up?EdgeAction::Home:EdgeAction::QuickControls;
+            pending_screen=active;
+            pending_at=retry_at=lv_tick_get();dispatched=false;
+        }
+        contact_screen=nullptr;
+    }
+    down=pressed;
+}
+}
+
+void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
+    // Simulator and firmware both call once after their watch screen and
+    // pointer are ready. Ignore auxiliary input devices and displays.
+    navigate_action=navigate;
+    auto* display=lv_obj_get_display(home);
+    for(auto* input=lv_indev_get_next(nullptr);input;input=lv_indev_get_next(input)){
+        if(lv_indev_get_type(input)!=LV_INDEV_TYPE_POINTER||lv_indev_get_display(input)!=display)continue;
+        auto cb=lv_indev_get_read_cb(input);
+        if(cb==read_pointer)return;
+        if(!cb)continue;
+        pointer=input;original_read=cb;
+        down=false;gesture.reset();pending=EdgeAction::None;
+        lv_indev_set_read_cb(pointer,read_pointer);
+        return;
+    }
+}
+
+void edge_navigation_cancel(){
+    pending=EdgeAction::None;
+    gesture.reset();contact_screen=nullptr;
+}
+
+void edge_navigation_tick(){
+    if(pending==EdgeAction::None)return;
+    const uint32_t now=lv_tick_get();
+    // Act after input processing, only if the same screen still owns the
+    // first dispatch. Cooperative add-on exits and modal cleanup may take
+    // another UI tick. Retry briefly, never bypass shutdown or the PIN gate.
+    if(!navigate_action||!allowed()||now-pending_at>=3000||
+       (!dispatched&&lv_screen_active()!=pending_screen)){
+        edge_navigation_cancel();return;
+    }
+    if(int32_t(now-retry_at)<0)return;
+    dispatched=true;
+    retry_at=now+120;
+    if(navigate_action(pending))pending=EdgeAction::None;
+}

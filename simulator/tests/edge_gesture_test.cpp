@@ -1,0 +1,23 @@
+#include "../../src/edge_gesture.h"
+#include <cstdlib>
+#define CHECK(x) do { if(!(x)) std::abort(); } while(0)
+int main(){
+    EdgeGesture g;
+    using D=EdgeGesture::Direction;
+    g.begin(205,10,410,502);
+    CHECK(!g.move(205,20));CHECK(g.move(205,30));
+    CHECK(!g.move(205,90));CHECK(g.finish()==D::Down);
+    g.begin(205,491,410,502);
+    CHECK(g.move(205,470));CHECK(!g.move(202,400));CHECK(g.finish()==D::Up);
+    // Ordinary content scrolling and corner contacts are not system gestures.
+    g.begin(205,400,410,502);CHECK(!g.move(205,280));CHECK(g.finish()==D::None);
+    g.begin(55,12,410,502);CHECK(!g.move(55,120));CHECK(g.finish()==D::None);
+    // Edge taps, insufficient travel, horizontal and diagonal movement.
+    g.begin(205,10,410,502);CHECK(g.finish()==D::None);
+    g.begin(205,10,410,502);CHECK(g.move(205,30));CHECK(g.finish()==D::None);
+    g.begin(205,10,410,502);CHECK(!g.move(240,12));CHECK(!g.move(240,120));CHECK(g.finish()==D::None);
+    g.begin(205,491,410,502);CHECK(!g.move(230,470));CHECK(g.finish()==D::None);
+    // A captured contact that reverses before release does not navigate.
+    g.begin(205,491,410,502);CHECK(g.move(205,380));CHECK(!g.move(205,480));CHECK(g.finish()==D::None);
+    g.begin(205,10,410,502);CHECK(g.move(205,100));g.reset();CHECK(g.finish()==D::None);
+}

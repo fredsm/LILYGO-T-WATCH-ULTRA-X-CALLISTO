@@ -161,10 +161,21 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(configuration_screen_is_active(),"mesh configuration endpoint"))return 47;
  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"mesh forward wraps home"))return 48;
  sim::power_button_click();pump();
- swipe(355,12,-300,0);if(!check(lora_screen_is_active(),"radio swipe GPS -> LoRa"))return 49;
- swipe(355,12,-300,0);swipe(355,12,-300,0);swipe(355,12,-300,0);
+ swipe(55,12,300,0);if(!check(lora_screen_is_active(),"radio right swipe GPS -> LoRa"))return 49;
+ swipe(355,12,-300,0);if(!check(gps_screen_is_active(),"radio left swipe LoRa -> GPS"))return 49;
+ swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);
  if(!check(nfc_screen_is_active(),"radio swipe to NFC"))return 50;
- swipe(355,12,-300,0);if(!check(lv_screen_active()==home,"radio swipe wraps home"))return 51;
+ swipe(55,12,300,0);if(!check(lv_screen_active()==home,"radio right swipe wraps home"))return 51;
+ // Global edge gestures are independent of content scroll boundaries.
+ sim::power_button_click();pump();if(!check(gps_screen_is_active(),"power still advances from home"))return 57;
+ swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from a radio screen"))return 58;
+ swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge leaves Quick Controls"))return 59;
+ swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"ordinary home up still opens Tools"))return 60;
+ swipe(205,400,0,-160);if(!check(tools_screen_is_active(),"ordinary upward drag still scrolls Tools"))return 61;
+ swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge exits Tools even when scrolled"))return 62;
+ swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from home"))return 63;
+ swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge returns home"))return 64;
+ swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge on home remains home"))return 65;
 
  sim::show_quick_controls();pump();
  for(const auto& toggle:toggles){

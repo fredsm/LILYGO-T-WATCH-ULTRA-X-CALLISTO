@@ -157,6 +157,14 @@ and persists on SD when available. Wake restores the selected brightness.
 Swipe up, press Back or press Power to close Quick Controls. F4 returns home.
 A shared radio can remain on if another tool is using it; the panel reports this.
 
+System edge gestures: start in the middle half of the very top or bottom
+26 pixels of the watch display, then swipe vertically at least 64 pixels.
+Top-down opens Quick Controls; bottom-up returns directly to the watch face.
+Ordinary swipes away from the edge still navigate/scroll as before (including
+up from the clock to Tools). Edge navigation never bypasses the PIN lock,
+onboarding or power-off. On the Power-button radio sequence, swipe right
+to advance and left to go back; the physical buttons retain their behavior.
+
 The clock gestures, Time tile and `src/quick_controls_screen.cpp` now run in
 both builds. Simulator navigation contains only launcher wrappers. Bluetooth
 and LoRa shortcuts retain other tools' radio ownership and show an explanation

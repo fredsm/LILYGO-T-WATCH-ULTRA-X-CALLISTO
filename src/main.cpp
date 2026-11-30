@@ -1,3 +1,4 @@
+#include "edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
 #include "json_session.h"
@@ -1480,6 +1481,15 @@ static void navigation_return_home(){
     }
 }
 
+// A global edge gesture uses the same cleanup paths as a long Back press.
+static bool navigation_edge_action(EdgeAction action){
+    if(action==EdgeAction::QuickControls&&quick_controls_screen_is_active())return true;
+    navigation_return_home();
+    if(lv_screen_active()!=clock_screen)return false;
+    if(action==EdgeAction::QuickControls)quick_controls_screen_show();
+    return true;
+}
+
 #define FW_NAME    "13:37"
 #define FW_VERSION "1.0.0"
 
@@ -1993,10 +2003,11 @@ void setup()
     s_last_activity_ms = millis();
 
     power_init();
+    edge_navigation_install(clock_screen,navigation_edge_action);
 
     // Power button short press cycles forward through screens:
     //   - clock -> GPS -> LoRa -> WiFi -> Bluetooth -> NFC
-    //   - NFC -> clock; horizontal radio gestures follow this same chain.
+    //   - NFC -> clock; swipe-RIGHT advances, swipe-LEFT goes back.
     //   - meshtastic -> nodes -> send_message -> map (when tiles exist)
     //     -> configuration -> clock (same chain as swipe-RIGHT)
     //   - favorite pages -> Time -> clock (swipe-LEFT chain)
@@ -2004,6 +2015,7 @@ void setup()
     instance.onEvent([](DeviceEvent_t event, void *params, void *user_data) {
         const auto type = instance.getPMUEventType(params);
         if (type == PMU_EVENT_KEY_DOWN) {
+            edge_navigation_cancel();
             power_button_down(millis());
             if (!power_screen_off()) dim_reset_activity();
         }
@@ -2085,6 +2097,7 @@ void loop()
     layout_manager_screen_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
+    edge_navigation_tick();
     pin_lock_enforce();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_ui_tick();
@@ -2098,6 +2111,7 @@ void loop()
     const bool edge=event_take_back();
     const bool low=digitalRead(0)==LOW;
     if(!back_down&&edge&&(power_screen_off()||back_now-last_back_ms>=250)){
+        edge_navigation_cancel();
         back_down=true;back_at=back_now;
         back_consumed=power_back_button_down(back_now)||onboarding_screen_is_active();
         if(!back_consumed){

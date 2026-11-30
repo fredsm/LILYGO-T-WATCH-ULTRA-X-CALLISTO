@@ -70,6 +70,11 @@ int main() {
     { Preferences p;p.begin("watchlock",false);p.putBool("locked",true);p.end(); }
     pin_lock_restore();CHECK(pin_lock_active());tap(205,250);
     CHECK(pin_lock_unlock_screen_active());
+    // Neither global edge can open an unauthenticated screen.
+    sample(205,10,true);sample(205,110,true);sample(205,110,false);pump();
+    CHECK(pin_lock_active()&&pin_lock_unlock_screen_active());
+    sample(205,491,true);sample(205,391,true);sample(205,391,false);pump();
+    CHECK(pin_lock_active()&&pin_lock_unlock_screen_active());
     CHECK(enter_pin("1234") && pin_lock_active());
     CHECK(enter_pin("5566"));
     CHECK(!pin_lock_active() && !persisted_lock() && lv_screen_active()==home);

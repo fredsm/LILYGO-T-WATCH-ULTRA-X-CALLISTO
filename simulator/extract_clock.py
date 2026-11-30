@@ -22,7 +22,7 @@ FUNCTIONS = (
     'clock_screen_set_show_date', 'clock_screen_set_show_ampm',
     'clock_screen_set_show_secs', 'clock_screen_set_vibrate',
     'clock_screen_set_matrix',
-    'on_clock_gesture', 'navigation_forward_step', 'navigation_back_step', 'navigation_return_home',
+    'on_clock_gesture', 'navigation_forward_step', 'navigation_back_step', 'navigation_return_home', 'navigation_edge_action',
 )
 
 def between(source, start, end):

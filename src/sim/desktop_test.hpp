@@ -8,6 +8,7 @@
 #include "clock.hpp"
 #include "navigation.hpp"
 #include "../gps_screen.h"
+#include "../lora_screen.h"
 #include "../wardriver_screen.h"
 #include "../meshtastic_screen.h"
 #include "../tools_screen.h"
@@ -57,6 +58,12 @@ public:
         wait(80);check(home,"Back held 1.5s returns home");
         steps.push_back([this]{SDL_Event e{};e.type=SDL_KEYUP;e.key.windowID=watch_id;e.key.keysym.sym=SDLK_F3;SDL_PushEvent(&e);});
         wait();check(home,"release after long Back does not navigate");
+        key(SDLK_F2,watch_id);check(gps_screen_is_active,"Power enters GPS");
+        swipe(55,12,300,0);check(lora_screen_is_active,"radio right swipe advances");
+        swipe(355,12,-300,0);check(gps_screen_is_active,"radio left swipe goes back");
+        swipe(205,10,0,160);check(quick_controls_active,"top edge opens Quick Controls from GPS");
+        swipe(205,491,0,-160);check(home,"bottom edge returns directly to clock");
+        swipe(205,491,0,-160);check(home,"bottom edge on clock stays home");
         swipe(80,250,240,0);check(meshtastic_screen_is_active,"right opens mesh");swipe(355,12,-300,0);check(home,"mesh returns home");
         swipe(205,100,0,240);check(quick_controls_active,"down opens quick controls");
         sample(watch_id,115,425,SDL_MOUSEBUTTONDOWN);sample(watch_id,115,425,SDL_MOUSEBUTTONUP);wait();
@@ -142,6 +149,8 @@ public:
         check([home]{return pin_lock_active()&&home();},"Lock shortcut returns to locked clock");
         sample(watch_id,85,200,SDL_MOUSEBUTTONDOWN);sample(watch_id,85,200,SDL_MOUSEBUTTONUP);wait();
         check(pin_lock_unlock_screen_active,"touch opens PIN screen");
+        swipe(205,10,0,160);check(pin_lock_unlock_screen_active,"top edge cannot bypass PIN");
+        swipe(205,491,0,-160);check(pin_lock_unlock_screen_active,"bottom edge cannot bypass PIN");
         key(SDLK_F3,watch_id);check(pin_lock_unlock_screen_active,"Back cannot bypass PIN");
         key(SDLK_F1,watch_id);check(pin_lock_unlock_screen_active,"catalog shortcut cannot bypass PIN");
         auto pin_key=[&](int x,int y){sample(watch_id,x,y,SDL_MOUSEBUTTONDOWN);sample(watch_id,x,y,SDL_MOUSEBUTTONUP);wait();};
