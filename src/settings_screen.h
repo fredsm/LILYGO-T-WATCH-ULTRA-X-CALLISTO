@@ -4,6 +4,7 @@
 void settings_screen_create();
 void settings_screen_show();
 bool settings_screen_is_active();
+void settings_bootloader_status(const char* text);
 
 // Read /Settings/settings.txt from the SD card (if mounted) and apply each
 // value to the widgets and clock-screen setters. Safe to call when no card

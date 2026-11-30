@@ -48,7 +48,7 @@ void start(SdAction a,const std::string& path="/",const std::string& name="",uns
         }
         else if(!state.media)message="No mounted SD card.";
         else if(!state.worker)message="Storage worker unavailable.";
-        else if(generation!=state.media_generation)message="Card changed. Refresh folder.";
+        else if(generation!=state.media_generation)message=directory=="/"?"Card changed. Refresh folder.":"Card changed. Reopen the folder from its parent.";
         else if(a==SdAction::List)message="Cannot list folder. Retry or check the card.";
         else message="Operation unavailable. Wait for active SD operations to finish and retry.";
         if(!operation_message.empty()){message=operation_message+"\n"+message;operation_message.clear();}
@@ -58,7 +58,14 @@ void start(SdAction a,const std::string& path="/",const std::string& name="",uns
     awaiting_remount=false;waiting=true;action=a;requested_path=path;requested_page=p;requested_generation=generation;
     message="Working...";render();
 }
-void request_list(std::string path,unsigned p){mode=Mode::Browse;selected.clear();start(SdAction::List,path,"",p);}
+void request_list(std::string path,unsigned p){
+    mode=Mode::Browse;selected.clear();
+    // Parent navigation is a UI action even while USB owns the card or a
+    // directory listing fails. Don't trap the user in a subfolder with no
+    // root-only USB/refresh controls.
+    if(path!=directory){directory=path;page=p;loaded=false;}
+    start(SdAction::List,path,"",p);
+}
 void editor_close(){
     if(!editor)return;
     watch_keyboard_hide(keyboard);lv_obj_del(editor);editor=nullptr;field=nullptr;keyboard=nullptr;error=nullptr;
@@ -137,10 +144,13 @@ void render(){
         button("Return to files",[](lv_event_t*){request_list(directory,page);});return;
     }
     label(("Folder: "+directory).c_str(),0x65ffb4);
-    button(st.usb_owned?"USB SD (mounted)":"USB SD (computer access)",[](lv_event_t*){usb_sd_screen_show();});
-    button("Card maintenance",[](lv_event_t*){mode=Mode::Maintenance;render();});
-    button("Refresh folder",[](lv_event_t*){request_list(directory,page);});
-    if(directory!="/")button("Parent folder",[](lv_event_t*){request_list(parent(directory),0);});
+    if(directory=="/"){
+        button(st.usb_owned?"USB SD (mounted)":"USB SD (computer access)",[](lv_event_t*){usb_sd_screen_show();});
+        button("Card maintenance",[](lv_event_t*){mode=Mode::Maintenance;render();});
+        button("Refresh folder",[](lv_event_t*){request_list(directory,page);});
+    }else{
+        button("Parent folder",[](lv_event_t*){request_list(parent(directory),0);});
+    }
     if(loaded&&listing_generation==st.media_generation&&st.accepting){
         button("Create empty file",[](lv_event_t*){open_editor(Mode::NewFile);});
         button("Create folder",[](lv_event_t*){open_editor(Mode::NewFolder);});
@@ -168,7 +178,7 @@ void tick(lv_timer_t*){
             if(awaiting_remount&&mode==Mode::Browse&&state.accepting){
                 awaiting_remount=false;request_list(directory,page);return;
             }
-            if(loaded&&listing_generation!=state.media_generation){loaded=false;mode=Mode::Browse;message="Card changed. Refresh folder.";render();}
+            if(loaded&&listing_generation!=state.media_generation){loaded=false;mode=Mode::Browse;message=directory=="/"?"Card changed. Refresh folder.":"Card changed. Reopen the folder from its parent.";render();}
         }
         return;
     }

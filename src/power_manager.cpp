@@ -540,29 +540,54 @@ bool arm_power_wakeup(){
     return esp_sleep_enable_ext1_wakeup(button_wake_mask,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
 #endif
 }
-// After the storage and radio shutdown, switch the composite TinyUSB device
-// to the ESP32-S3 ROM serial downloader. Unlike usb_persist_restart(),
-// this does not depend on a free shutdown-handler slot or allocating a USB
-// bus-reset semaphore/interrupt while internal RAM is scarce.
+// This is registered before the application's USB/device services. ESP-IDF
+// runs shutdown handlers in reverse registration order, so the dedicated ROM
+// request is reasserted at the end of the normal reset sequence.
+bool rom_download_armed=false;
+void IRAM_ATTR rom_download_shutdown(){
+    if(rom_download_armed)REG_WRITE(RTC_CNTL_OPTION1_REG,RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+}
+
+// Switch the board's TinyUSB OTG device to the ESP32-S3 internal serial/JTAG
+// PHY, following Arduino 2.0.17's usb_switch_to_cdc_jtag sequence. Unlike the
+// original implementation, do not allocate an interrupt or semaphore when
+// internal RAM may be low. Poll the raw BUS_RESET bit with a bounded wait.
 [[noreturn]] void restart_in_rom_bootloader(){
-    // Give the host a real disconnect before exposing the different USB PID.
     tud_disconnect();
     delay(150);
     periph_module_reset(PERIPH_USB_MODULE);
     periph_module_disable(PERIPH_USB_MODULE);
-    // Same internal PHY handoff as IDF's usb_phy_ll_int_jtag_enable().
-    // Its 4.4 C HAL header cannot compile as C++ (volatile union copies),
-    // so use the equivalent SoC register masks instead.
-    CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
-        USB_SERIAL_JTAG_PHY_SEL | USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
-    SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
-        USB_SERIAL_JTAG_DP_PULLUP | USB_SERIAL_JTAG_USB_PAD_ENABLE);
     CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
-        RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
-    SET_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL);
-    // Do not carry the application CDC/MSC descriptors into the ROM.
+        RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+    CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
+        USB_SERIAL_JTAG_PHY_SEL | USB_SERIAL_JTAG_USB_PAD_ENABLE | USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+
+    // USB D- / D+ are GPIO19 / GPIO20 on ESP32-S3. Hold both lines low
+    // briefly to create an actual disconnect instead of just changing PID.
+    pinMode(19,OUTPUT_OPEN_DRAIN);pinMode(20,OUTPUT_OPEN_DRAIN);
+    digitalWrite(19,LOW);digitalWrite(20,LOW);
+    delay(150);
+    pinMode(19,INPUT);pinMode(20,INPUT);
+
+    // Switch PHY to hardware serial/JTAG, with D+ pullup and the internal
+    // pads reconnected. Use registers because IDF 4.4's C USB HAL header
+    // cannot compile as C++.
+    SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,USB_SERIAL_JTAG_DP_PULLUP);
+    SET_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,RTC_CNTL_SW_HW_USB_PHY_SEL);
+    REG_WRITE(USB_SERIAL_JTAG_INT_ENA_REG,0);
+    REG_WRITE(USB_SERIAL_JTAG_INT_CLR_REG,USB_SERIAL_JTAG_USB_BUS_RESET_INT_CLR);
+    // Direct flag is also the fallback if all SDK shutdown-handler slots
+    // were already occupied when power_boot_gate ran.
     chip_usb_set_persist_flags(0);
-    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    rom_download_armed=true;
+    REG_WRITE(RTC_CNTL_OPTION1_REG,RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,USB_SERIAL_JTAG_USB_PAD_ENABLE);
+    const uint32_t started=millis();
+    while(!(REG_READ(USB_SERIAL_JTAG_INT_RAW_REG)&USB_SERIAL_JTAG_USB_BUS_RESET_INT_RAW) &&
+          uint32_t(millis()-started)<1000)delay(10);
+    // No cable/host is also valid: ROM must still boot into download mode.
+    chip_usb_set_persist_flags(0);
+    REG_WRITE(RTC_CNTL_OPTION1_REG,RTC_CNTL_FORCE_DOWNLOAD_BOOT);
     esp_restart();
 }
 
@@ -661,7 +686,17 @@ void deepsleep(){
     const auto now=millis();
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
-        diagnostics_pause();pause_cpu_governor();screenlock();screenoff();
+        diagnostics_pause();pause_cpu_governor();screenlock();
+        if(shutdown_target==ShutdownTarget::Bootloader){
+#ifndef TWATCH_SIMULATOR
+            // A restart does not require sleeping/gating the AMOLED. The
+            // extra I2C/SLPIN handshake can unnecessarily prevent ROM entry.
+            qspi_display_pause(true);
+            auto* timer=lv_display_get_refr_timer(lv_display_get_default());
+            if(timer)lv_timer_pause(timer);
+            qspi_display_drain();
+#endif
+        }else screenoff();
         radio_manager_suspend(true);audio_suspend(true);
         gps_service_session(false);
         mouse_hid_stop();
@@ -669,6 +704,30 @@ void deepsleep(){
         adsb_stop();wake_word_stop();mic_rec_stop();alarm_stop_chime_loop();
         tpms_request_stop();mifare_dict_request_stop();usb_sd_stop();
 #endif
+    }
+    if(shutdown_target==ShutdownTarget::Bootloader &&
+       lifecycle.snapshot(now).shutdown_ms>=POWER_BOOTLOADER_DRAIN_TIMEOUT_MS){
+        // Never force a reset while there may be a live SD write. Restore
+        // admission/UI and retain the blocker mask for Diagnostics.
+        const auto state=lifecycle.snapshot(now);
+        last_shutdown_ms=state.shutdown_ms;
+        last_shutdown_blockers=state.shutdown_blockers;
+        final_storage_started=final_storage_retried=false;
+        lifecycle.cancel_shutdown();requested=false;asleep=false;hold.reset();
+        shutdown_target=ShutdownTarget::Sleep;
+        resume_admission();resume_cpu_governor();diagnostics_resume();
+        screenunlock();
+        if(off)screenon();
+#ifndef TWATCH_SIMULATOR
+        else {
+            qspi_display_pause(false);
+            auto* timer=lv_display_get_refr_timer(lv_display_get_default());
+            if(timer)lv_timer_resume(timer);
+        }
+#endif
+        settings_bootloader_status("Blocked");
+        lv_obj_invalidate(lv_screen_active());power_note_activity(now);
+        return;
     }
     // At most four cheap stage transitions per call; no waiting loops.
     for(unsigned n=0;n<4;++n){
@@ -909,6 +968,7 @@ void reject_wake(uint8_t observed) {
 }
 }
 void power_boot_gate() {
+    esp_register_shutdown_handler(rom_download_shutdown);
     if (deep_wake_cookie != deep_wake_magic ||
         esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT1) {
         deep_wake_cookie = 0;

@@ -142,6 +142,20 @@ int main() {
     auto* boot=find_action(lv_screen_active(),"USB Bootloader");CHECK(boot);
     lv_obj_update_layout(lv_screen_active());
     CHECK(lv_obj_get_width(boot)>=130 && lv_obj_get_height(boot)>=48);
+    // A busy SD handle must prevent ROM entry, but cannot trap the watch
+    // indefinitely on the bootloader request.
+    CHECK(storage_local_acquire());
+    lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);CHECK(!sim_bootloader_requested);
+    lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);
+    power_tick(lv_tick_get());
+    CHECK(!sim_bootloader_requested && power_shutting_down() && !power_screen_off());
+    CHECK(power_lifecycle_stats().blockers&BlockStorage);
+    lv_tick_inc(POWER_BOOTLOADER_DRAIN_TIMEOUT_MS+1);power_tick(lv_tick_get());
+    CHECK(!sim_bootloader_requested && !power_shutting_down() && !power_screen_locked());
+    CHECK(power_lifecycle_stats().last_shutdown_blockers&BlockStorage);
+    CHECK(!std::strcmp(lv_label_get_text(lv_obj_get_child(boot,0)),"Blocked"));
+    storage_local_release();
+    // Once resources are available the same confirmed button works again.
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);CHECK(!sim_bootloader_requested);
     lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);
     power_tick(lv_tick_get());CHECK(sim_bootloader_requested);

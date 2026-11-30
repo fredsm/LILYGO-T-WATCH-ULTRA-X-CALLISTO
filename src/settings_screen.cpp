@@ -514,6 +514,7 @@ void confirm_restart(bool bootloader){
     if(restart_confirmation && restart_confirm_bootloader==bootloader){
         clear_restart_confirmation();
         power_request_restart(bootloader);
+        if(bootloader)settings_bootloader_status("Waiting");
         return;
     }
     clear_restart_confirmation();
@@ -540,6 +541,9 @@ void create_manager_rows(){
     lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_restart_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     refresh_manager_rows();
 }
+}
+void settings_bootloader_status(const char* text){
+    if(bootloader_label)lv_label_set_text(bootloader_label,text);
 }
 void settings_screen_create()
 {

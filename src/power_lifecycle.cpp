@@ -12,6 +12,11 @@ void PowerLifecycle::begin_shutdown(uint32_t now){
     if(shutting_)return;
     shutting_=true;shutdown_at_=now;stats_.stage=PowerStage::Stopping;stats_.blockers=0;
 }
+void PowerLifecycle::cancel_shutdown(){
+    if(!shutting_ || stats_.stage==PowerStage::DeepSleep)return;
+    shutting_=false;stats_.stage=PowerStage::Awake;
+    stats_.blockers=stats_.shutdown_blockers=stats_.shutdown_ms=0;
+}
 bool PowerLifecycle::advance(uint32_t blockers,uint32_t now){
     if(!shutting_ || stats_.stage==PowerStage::DeepSleep)return false;
     stats_.blockers=blockers;stats_.shutdown_blockers|=blockers;

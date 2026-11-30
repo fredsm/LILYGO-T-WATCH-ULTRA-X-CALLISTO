@@ -1,3 +1,4 @@
+#include "../quick_controls_screen.h"
 #include "../edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
@@ -112,6 +113,6 @@ void tick(){edge_navigation_tick();layout_manager_screen_tick();refresh_clock();
 #endif
 }
 void leave_screen(){for(const auto& s:registry)if(s.active()&&s.stop)s.stop();}
-void show_home(){leave_screen();lv_screen_load(home_screen);}
+void show_home(){leave_screen();if(!quick_controls_screen_close_to(home_screen))lv_screen_load(home_screen);}
 }
 void clock_screen_show(){sim::show_home();}

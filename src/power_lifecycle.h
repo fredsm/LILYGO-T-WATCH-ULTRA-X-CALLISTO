@@ -23,6 +23,7 @@ public:
     bool idle_due(uint32_t now) const;
     void idle_blocked(uint32_t blockers){if(stats_.stage==PowerStage::ScreenOff){stats_.blockers=blockers;stats_.last_idle_blockers=blockers;}}
     void begin_shutdown(uint32_t now);
+    void cancel_shutdown(); // abort an explicit restart safely; never force busy resources
     // True only when this stage's blockers are clear. No forced timeout.
     bool advance(uint32_t blockers,uint32_t now);
     void light_enter(uint32_t now);

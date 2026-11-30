@@ -30,4 +30,12 @@ int main(){
     CHECK(s.shutdown_blockers==(BlockAudio|BlockRadio|BlockStorage|BlockDisplay|BlockSpi|BlockI2c|BlockDriver));
     CHECK(!p.advance(0,1000));
     p.reboot();CHECK(p.snapshot(1000).stage==PowerStage::Awake);
+    p.begin_shutdown(1000);
+    CHECK(p.advance(0,1001));
+    CHECK(!p.advance(BlockStorage,1002));
+    p.cancel_shutdown();
+    CHECK(p.snapshot(2000).stage==PowerStage::Awake);
+    CHECK(!p.advance(0,2000));
+    p.begin_shutdown(2001);
+    CHECK(p.advance(0,2002));
 }

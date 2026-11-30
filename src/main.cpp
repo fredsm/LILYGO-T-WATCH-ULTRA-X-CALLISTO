@@ -1123,6 +1123,7 @@ void main_loop_request_lvgl_priority(int cycles) {
 
 void clock_screen_show()
 {
+    if(quick_controls_screen_close_to(clock_screen))return;
     // Pause matrix-rain so the synchronous refresh below doesn't have to
     // re-render 22 recolored labels every refresh tick. The main loop
     // also pauses during the priority window, but pausing here covers
@@ -1472,6 +1473,7 @@ static void navigation_back_step(){
 }
 static void navigation_return_home(){
     if(pin_lock_active()||onboarding_screen_is_active())return;
+    if(quick_controls_screen_is_active()){clock_screen_show();return;}
     // Walk the normal exit paths so radio/tools cleanup and configuration
     // commits still run. An asynchronous add-on exit may need another tick.
     for(unsigned i=0;i<16&&lv_screen_active()!=clock_screen;++i){
@@ -1488,7 +1490,10 @@ static void navigation_return_home(){
 
 // A global edge gesture uses the same cleanup paths as a long Back press.
 static bool navigation_edge_action(EdgeAction action){
-    if(action==EdgeAction::QuickControls&&quick_controls_screen_is_active())return true;
+    if(quick_controls_screen_is_active()){
+        if(action==EdgeAction::Home)clock_screen_show();
+        return true; // animation queued; no retry or extra navigation
+    }
     navigation_return_home();
     if(lv_screen_active()!=clock_screen)return false;
     if(action==EdgeAction::QuickControls)quick_controls_screen_show();
@@ -2204,7 +2209,7 @@ void loop()
     // Keep shared buses on this task until their dedicated managers exist.
     // A slow job can still stall this task, but cannot be compounded by an
     // entire batch of other slow jobs before input is checked again.
-    const bool transition = s_lvgl_priority_cycles > 0;
+    const bool transition = s_lvgl_priority_cycles > 0 || quick_controls_screen_closing();
     // Protect continuous drags and the brief post-release animation window.
     // Give background work a bounded service opportunity during long drags.
     const bool interacting = !power_screen_off() &&
@@ -2219,7 +2224,7 @@ void loop()
         matrix_bg_set_paused(pause_matrix);
         matrix_paused = pause_matrix;
     }
-    if (transition) --s_lvgl_priority_cycles;
+    if (s_lvgl_priority_cycles > 0) --s_lvgl_priority_cycles;
     pin_lock_enforce();
     diagnostics_ui_handler();
     if (power_shutting_down()) return;

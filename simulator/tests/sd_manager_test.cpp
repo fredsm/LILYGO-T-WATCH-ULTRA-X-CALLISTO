@@ -102,7 +102,11 @@ int main(){
     CHECK(run(SdAction::CreateFolder,"/Many","Nested"));
     CHECK(click("Refresh folder")&&click("[DIR] Many")&&click("Open folder"));
     CHECK(find(lv_screen_active(),"Folder: /Many"));
+    CHECK(!find(lv_screen_active(),"USB SD (computer access)") &&
+          !find(lv_screen_active(),"Card maintenance") && !find(lv_screen_active(),"Refresh folder"));
     CHECK(click("[DIR] Nested")&&click("Open folder")&&find(lv_screen_active(),"Folder: /Many/Nested"));
+    CHECK(!find(lv_screen_active(),"USB SD (computer access)") &&
+          !find(lv_screen_active(),"Card maintenance") && !find(lv_screen_active(),"Refresh folder"));
     CHECK(click("Create empty file"));
     auto* field=find_type(lv_screen_active(),&lv_textarea_class);
     auto* kb=find_type(lv_screen_active(),&lv_keyboard_class);
@@ -110,6 +114,7 @@ int main(){
     lv_obj_send_event(kb,LV_EVENT_READY,nullptr);pump();
     CHECK(SD.exists("/Many/Nested/nested.txt")&&find(lv_screen_active(),"[FILE] nested.txt (0 B)"));
     CHECK(click("Parent folder")&&click("Parent folder")&&find(lv_screen_active(),"Folder: /"));
+    CHECK(find(lv_screen_active(),"Refresh folder")&&find(lv_screen_active(),"Card maintenance"));
     CHECK(click("USB SD (computer access)")&&usb_sd_screen_is_active());
     CHECK(click("MOUNT")&&usb_sd_is_running());
     sim::back_button_click();pump();

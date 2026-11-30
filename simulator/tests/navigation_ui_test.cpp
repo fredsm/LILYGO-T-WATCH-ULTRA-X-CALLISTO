@@ -224,7 +224,20 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe(205,400,0,-160);if(!check(tools_screen_is_active(),"ordinary upward drag still scrolls Tools"))return 61;
  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge exits Tools even when scrolled"))return 62;
  swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from home"))return 63;
- swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge returns home"))return 64;
+ auto* outgoing=lv_screen_active();
+ // Observe both screens part-way through the actual LVGL animation.
+ auto exits_up=[&](lv_obj_t* panel){
+     for(int i=0;i<4;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}
+     lv_area_t old_pos,home_pos;lv_obj_get_coords(panel,&old_pos);lv_obj_get_coords(home,&home_pos);
+     const bool up=lv_display_get_screen_prev(d)==panel && old_pos.y1<0 && old_pos.y1>-502 &&
+         lv_screen_active()==home && home_pos.y1==0;
+     pump();return up&&lv_screen_active()==home;
+ };
+ sample(205,491,true);for(int i=1;i<=8;++i)sample(205,491-20*i,true);sample(205,331,false);
+ if(!check(exits_up(outgoing),"swipe-up animates Quick Controls up, not down"))return 64;
+ sim::show_quick_controls();pump();outgoing=lv_screen_active();
+ sim::back_button_click();
+ if(!check(exits_up(outgoing),"Back animates Quick Controls up, not down"))return 77;
  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge on home remains home"))return 65;
 
  sim::show_quick_controls();pump();

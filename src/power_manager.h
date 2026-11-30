@@ -30,6 +30,7 @@ bool power_back_button_down(uint32_t now);
 void power_back_button_up(uint32_t now);
 void power_back_cancel_press();
 void power_request_restart(bool bootloader);
+constexpr uint32_t POWER_BOOTLOADER_DRAIN_TIMEOUT_MS=15000;
 void power_set_screenoff_timeout(uint32_t ms, uint32_t now);
 uint32_t power_get_screenoff_timeout();
 bool power_allow_click(); // consume the wake press instead of navigating
