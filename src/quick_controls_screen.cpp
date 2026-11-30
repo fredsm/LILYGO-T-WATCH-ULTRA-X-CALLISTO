@@ -1,3 +1,4 @@
+#include "subghz_manager.h"
 #include "quick_controls_screen.h"
 #include "layout_config.h"
 #include "pin_lock_screen.h"
@@ -7,9 +8,7 @@
 #include <WiFi.h>
 #include "radio_manager.h"
 #include "pager.h"
-#include "tpms.h"
-#include "aprs.h"
-#include "lora_analyze_screen.h"
+#include "band_scanner_screen.h"
 void clock_screen_show();
 void main_loop_request_lvgl_priority(int);
 #include "tools_screen.h"
@@ -38,7 +37,7 @@ void tile_icons_passthrough(lv_obj_t* obj){
 }
 bool wifi_on(){return WiFi.getMode()!=WIFI_MODE_NULL;}
 bool bluetooth_on(){return esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED;}
-bool lora_on(){return lora_screen_is_powered() || pager_is_running() || tpms_is_running() || aprs_is_running() || lora_analyze_is_running();}
+bool lora_on(){return lora_screen_is_powered() || pager_is_running() || subghz_active();}
 void gps_power(bool on){if(on)gps_screen_power_on();else gps_screen_power_off();}
 bool nfc_on(){return instance.pmu.isEnableDLDO1();}
 struct Control {

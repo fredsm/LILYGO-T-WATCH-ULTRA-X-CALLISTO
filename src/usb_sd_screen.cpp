@@ -215,7 +215,7 @@ void usb_sd_screen_create()
     lv_obj_set_style_bg_color(usb_sd_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(usb_sd_screen, 0, LV_PART_MAIN);
 
-    // Title — font_48 to match the PAGER / TPMS / SETTINGS headers.
+    // Title — font_48 to match the PAGER / SETTINGS headers.
     lv_obj_t *title = lv_label_create(usb_sd_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);

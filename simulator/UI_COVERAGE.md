@@ -24,7 +24,6 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/adsb_screen.cpp | Headless + SDL smoke verified |
 | src/alarm_screen.cpp | Headless + SDL smoke verified |
 | src/analyze_screen.cpp | Headless + SDL smoke verified |
-| src/aprs_screen.cpp | Headless + SDL smoke verified |
 | src/arp_mitm_screen.cpp | Headless + SDL smoke verified |
 | src/badusb_screen.cpp | Headless + SDL smoke verified |
 | src/ble_pair_screen.cpp | Headless + SDL smoke verified |
@@ -44,7 +43,9 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/evil_twin_screen.cpp | Headless + SDL smoke verified |
 | src/gatt_explorer_screen.cpp | Headless + SDL smoke verified |
 | src/gps_screen.cpp | Headless + SDL smoke verified |
-| src/lora_analyze_screen.cpp | Headless + SDL smoke verified |
+| src/band_scanner_screen.cpp | Headless smoke verified |
+| src/lora_radio_screen.cpp | Headless + keyboard + ownership verified |
+| src/subghz_radio_screen.cpp | Headless + ownership verified |
 | src/lora_screen.cpp | Headless + SDL smoke verified |
 | src/map_screen.cpp | Headless + SDL smoke verified |
 | src/meshtastic_screen.cpp | Headless + SDL smoke verified |
@@ -61,20 +62,16 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/pet_screen.cpp | Headless + SDL smoke verified |
 | src/phantom_flood_screen.cpp | Headless + SDL smoke verified |
 | src/portscan_screen.cpp | Headless + SDL smoke verified |
-| src/printer_screen.cpp | Headless + SDL smoke verified |
 | src/rid_spoof_screen.cpp | Headless + SDL smoke verified |
 | src/scan_screen.cpp | Headless + SDL smoke verified |
 | src/send_message_screen.cpp | Headless + SDL smoke verified |
 | src/settings_screen.cpp | Headless + SDL smoke verified |
 | src/skimmer_screen.cpp | Headless + SDL smoke verified |
 | src/stopwatch_screen.cpp | Headless + SDL smoke verified |
-| src/subghz_sentinel_screen.cpp | Headless + SDL smoke verified |
-| src/tesla_cp_screen.cpp | Headless + SDL smoke verified |
 | src/threat_radar_screen.cpp | Headless + SDL smoke verified |
 | src/time_screen.cpp | Headless + SDL smoke verified |
 | src/timer_screen.cpp | Headless + SDL smoke verified |
 | src/tools_screen.cpp | Headless + SDL smoke verified |
-| src/tpms_screen.cpp | Headless + SDL smoke verified |
 | src/usb_sd_screen.cpp | Headless + SDL smoke verified |
 | src/voice_screen.cpp | Headless + SDL smoke verified |
 | src/wardriver_screen.cpp | Headless + SDL smoke verified |

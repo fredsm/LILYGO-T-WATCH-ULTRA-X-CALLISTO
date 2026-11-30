@@ -1,3 +1,6 @@
+#include "subghz_manager.h"
+#include "lora_radio_screen.h"
+#include "subghz_radio_screen.h"
 #include "edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "manager_screen.h"
@@ -22,21 +25,16 @@
 #include "voice_screen.h"         // voice_screen_show() per la tile Assistente
 #include <LilyGoLib.h>            // instance, radio, POWER_RADIO, initLoRa
 #include "pager.h"                // pager_stop()  (libera la radio SX1262)
-#include "tpms.h"                 // tpms_stop()
-#include "aprs.h"                 // aprs_stop()
 #include "airtag.h"
 #include "skimmer.h"
 #include "skimmer_screen.h"
 #include "evil_twin.h"
 #include "evil_twin_screen.h"
 #include "flock.h"
-#include "tesla_cp_screen.h"
-#include "tpms_screen.h"
 #include "pager_screen.h"
 #include "mouse_screen.h"
 #include "sd_manager_screen.h"
 #include "diagnostics_screen.h"
-#include "aprs_screen.h"
 #include "wifi_screen.h"
 #include "analyze_screen.h"
 #include "threat_radar_screen.h"
@@ -61,8 +59,6 @@ extern "C" const lv_image_dsc_t calmati_icon;
 #include "gatt_explorer_screen.h"
 #include "phantom_flood_screen.h"
 #include "rid_spoof_screen.h"
-#include "subghz_sentinel_screen.h"
-#include "printer_screen.h"
 #include "tile_icons.h"
 #include "mifare_screen.h"
 #include "badusb_screen.h"
@@ -859,42 +855,7 @@ static void draw_pager_icon(lv_obj_t *tile)
     art_align(dp_ctr, LV_ALIGN_TOP_MID, 30, 83);
 }
 
-// Lower-right: TPMS — tire ring with a small valve stem
-static void draw_tpms_icon(lv_obj_t *tile)
-{
-    // Tire (thick gray ring)
-    lv_obj_t *tire = lv_obj_create(tile);
-    art_size(tire, 84, 84);
-    art_radius(tire, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(tire, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(tire, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
-    art_border(tire, 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(tire, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(tire, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(tire, LV_ALIGN_TOP_MID, 0, 24);
 
-    // Inner rim ring for contrast
-    lv_obj_t *rim = lv_obj_create(tile);
-    art_size(rim, 32, 32);
-    art_radius(rim, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(rim, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(rim, lv_color_make(0x66, 0x66, 0x66), LV_PART_MAIN);
-    art_border(rim, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(rim, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(rim, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(rim, LV_ALIGN_TOP_MID, 0, 50);
-
-    // Valve stem protruding from the bottom of the tire
-    lv_obj_t *valve = lv_obj_create(tile);
-    art_size(valve, 6, 12);
-    art_radius(valve, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(valve, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(valve, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(valve, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(valve, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(valve, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(valve, LV_ALIGN_TOP_MID, 0, 102);
-}
 
 // Lower-right: Mouse — rounded body with a button-divider line and scroll wheel
 static void draw_mouse_icon(lv_obj_t *tile)
@@ -933,61 +894,7 @@ static void draw_mouse_icon(lv_obj_t *tile)
     art_align(wheel, LV_ALIGN_TOP_MID, 0, 42);
 }
 
-// APRS — broadcast antenna with two radiating signal arcs
-static void draw_aprs_icon(lv_obj_t *tile)
-{
-    // Signal arcs radiating up from the transmitter tip (tip centre at y=59)
-    for (int i = 0; i < 2; i++) {
-        lv_coord_t d = 40 + i * 30;
-        lv_obj_t *wave = lv_arc_create(tile);
-        art_size(wave, d, d);
-        lv_obj_set_style_bg_opa(wave, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_arc_opa(wave, LV_OPA_TRANSP, LV_PART_MAIN);
-        art_border(wave, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(wave, 0, LV_PART_MAIN);
-        lv_obj_set_style_arc_color(wave, lv_color_make(0x00, 0xCC, 0x66), LV_PART_INDICATOR);
-        art_arc_width(wave, 4, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_opa(wave, LV_OPA_TRANSP, LV_PART_KNOB);
-        lv_arc_set_bg_angles(wave, 0, 360);
-        lv_arc_set_angles(wave, 210, 330);
-        lv_obj_clear_flag(wave, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(wave, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(wave, LV_ALIGN_TOP_MID, 0, 59 - d / 2);
-    }
 
-    // Transmitter tip
-    lv_obj_t *tip = lv_obj_create(tile);
-    art_size(tip, 14, 14);
-    art_radius(tip, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(tip, lv_color_make(0xFF, 0xCC, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(tip, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(tip, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(tip, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(tip, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(tip, LV_ALIGN_TOP_MID, 0, 52);
-
-    // Antenna mast
-    lv_obj_t *mast = lv_obj_create(tile);
-    art_size(mast, 5, 52);
-    art_radius(mast, 1, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(mast, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(mast, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(mast, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(mast, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(mast, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(mast, LV_ALIGN_TOP_MID, 0, 64);
-
-    // Antenna base
-    lv_obj_t *base = lv_obj_create(tile);
-    art_size(base, 36, 5);
-    art_radius(base, 1, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(base, lv_color_make(0xBB, 0xBB, 0xBB), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(base, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(base, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(base, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(base, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(base, LV_ALIGN_TOP_MID, 0, 112);
-}
 
 // Tesla charge-port icon — stylized rear-quarter view of a real Tesla
 // charge port: a rounded matte-black housing with the three connector
@@ -1064,46 +971,7 @@ static void draw_panel_icon(lv_obj_t *tile) // finestra/dashboard
     ic_shape(win, 44, 8,  4, true, col, LV_ALIGN_TOP_LEFT, 4, 46);   // riga
 }
 
-static void draw_tesla_cp_icon(lv_obj_t *tile)
-{
-    // Outer port housing — matte black with subtle bezel.
-    lv_obj_t *port = lv_obj_create(tile);
-    art_size(port, 120, 78);
-    art_radius(port, 18, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(port, lv_color_make(0x14, 0x14, 0x14), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(port, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(port, lv_color_make(0x55, 0x55, 0x55), LV_PART_MAIN);
-    art_border(port, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(port, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(port, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(port, LV_ALIGN_TOP_MID, 0, 38);
 
-    // Three connector prongs, evenly spaced across the housing's middle.
-    for (int i = -1; i <= 1; i++) {
-        lv_obj_t *prong = lv_obj_create(port);
-        art_size(prong, 12, 20);
-        art_radius(prong, 2, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(prong, lv_color_make(0x55, 0x55, 0x55), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(prong, LV_OPA_COVER, LV_PART_MAIN);
-        art_border(prong, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(prong, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(prong, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(prong, LV_ALIGN_CENTER, i * 24, -6);
-    }
-
-    // Tiny red status LED — the "is the port unlocked" tell on a real Tesla.
-    // Makes the icon legible as a *Tesla* charge port rather than a power
-    // socket, without resorting to the literal Tesla logo.
-    lv_obj_t *led = lv_obj_create(port);
-    art_size(led, 8, 8);
-    art_radius(led, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(led, lv_color_make(0xFF, 0x33, 0x33), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(led, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(led, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(led, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(led, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(led, LV_ALIGN_BOTTOM_RIGHT, -10, -6);
-}
 
 // Unified Scanner — a mini results panel: a dark display holding three neon
 // signal rows (the flagged devices) with a bright green scan line sweeping
@@ -1610,9 +1478,9 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"AirTag"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
     if(!strcmp(name,"Wardriver")||!strcmp(name,"Cameras")||!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
-    if(!strcmp(name,"LoRa APRS")||!strcmp(name,"UDDA")||!strcmp(name,"ADS-B")||!strcmp(name,"Drone ID"))return LV_SYMBOL_GPS;
+    if(!strcmp(name,"UDDA")||!strcmp(name,"ADS-B")||!strcmp(name,"Drone ID"))return LV_SYMBOL_GPS;
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE")||!strcmp(name,"Flock"))return LV_SYMBOL_WARNING;
-    if(!strcmp(name,"TPMS")||!strcmp(name,"Tesla CP")||!strcmp(name,"Car"))return LV_SYMBOL_CHARGE;
+    if(!strcmp(name,"Car"))return LV_SYMBOL_CHARGE;
     if(!strcmp(name,"Waterfall")||!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
     if(!strcmp(name,"Panel")||!strcmp(name,"Meta")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
 
@@ -1621,8 +1489,8 @@ const char* compact_symbol(const char* name){
 const lv_image_dsc_t* compact_image(const char* name){
     struct Icon {const char* name;const lv_image_dsc_t* image;};
     static const Icon icons[]={{"Drone ID",&ic_drone},{"GATT",&ic_gatt},{"Phantom",&ic_phantom},
-        {"RID Spoof",&ic_rid},{"Sentinel",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
-        {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},{"Printer",&ic_printer},
+        {"RID Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
+        {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},
         {"Task Mgr",&ic_task},{"T-Dongle-C5",&calmati_icon}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
     return nullptr;
@@ -1934,8 +1802,6 @@ void tools_screen_create()
     // Insertion order maps to row-major (grid wraps every 2 tiles):
     //   [WiFi]      [Analyze]
     //   [Mouse]
-    //   [Pager]     [TPMS]
-    //   [LoRa APRS] [Tesla CP]
     //   [AirTag]    [Flipper]
     //   [Skimmers]  [Evil Twin]
     //   [Flock]
@@ -1955,9 +1821,6 @@ void tools_screen_create()
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
     lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
-    lv_obj_t *t_tpms    = make_tile(grid, "TPMS");
-    lv_obj_t *t_aprs    = make_tile(grid, "LoRa APRS");
-    lv_obj_t *t_tesla   = make_tile(grid, "Tesla CP");
     t_airtag            = make_tile(grid, "AirTag");
     t_skimmer           = make_tile(grid, "Skimmers");
     t_eviltwin          = make_tile(grid, "Evil Twin");
@@ -1975,8 +1838,8 @@ void tools_screen_create()
     lv_obj_t *t_gatt    = make_tile(grid, "GATT");
     lv_obj_t *t_phantom = make_tile(grid, "Phantom");
     lv_obj_t *t_rid     = make_tile(grid, "RID Spoof");
-    lv_obj_t *t_sentinel= make_tile(grid, "Sentinel");
-    lv_obj_t *t_printer = make_tile(grid, "Printer");
+    lv_obj_t *t_lora = make_tile(grid, "LoRa Radio");
+    lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
     lv_obj_t *t_calmati = make_tile(grid, "T-Dongle-C5");
     lv_obj_t *t_mifare  = make_tile(grid, "Mifare");
     lv_obj_t *t_waterfall = make_tile(grid, "Waterfall");
@@ -1999,21 +1862,19 @@ void tools_screen_create()
     draw_mouse_icon(art_canvas(t_mouse));
     draw_microsd_icon(art_canvas(t_sdmanager));
     draw_pager_icon(art_canvas(t_pager));
-    draw_tpms_icon(art_canvas(t_tpms));
-    draw_aprs_icon(art_canvas(t_aprs));
-    draw_tesla_cp_icon(art_canvas(t_tesla));
     draw_airtag_icon(art_canvas(t_airtag));
     place_icon(art_canvas(t_drone),    &ic_drone);
     place_icon(art_canvas(t_gatt),     &ic_gatt);
     place_icon(art_canvas(t_phantom),  &ic_phantom);
     place_icon(art_canvas(t_rid),      &ic_rid);
-    place_icon(art_canvas(t_sentinel), &ic_sentinel);
+    place_icon(art_canvas(t_lora), &ic_lora);
+    lv_obj_add_event_cb(t_lora, [](lv_event_t*){lora_radio_screen_show();}, LV_EVENT_CLICKED, nullptr);
+    place_icon(art_canvas(t_subghz), &ic_sentinel);
     place_icon(art_canvas(t_udda),     &ic_lora);      // swirl LoRa sulla tile UDDA
     place_icon(art_canvas(t_skimmer),  &ic_skimmer);
     place_icon(art_canvas(t_arp),      &ic_arp);
     place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
     place_icon(art_canvas(t_mifare),   &ic_mifare);
-    place_icon(art_canvas(t_printer),  &ic_printer);
     draw_eviltwin_icon(art_canvas(t_eviltwin));
     draw_flock_icon(art_canvas(t_flock));
     draw_radar_icon(art_canvas(t_radar));
@@ -2034,8 +1895,6 @@ void tools_screen_create()
     // Credito tile opens the Frantic Fest cashless-balance reader (NFC page 50).
     lv_obj_add_event_cb(t_credito, [](lv_event_t *) { nfc_credit_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-    // Tesla CP tile opens the 315 MHz charge-port-open transmit screen.
-    lv_obj_add_event_cb(t_tesla, [](lv_event_t *) { tesla_cp_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // AirTag tile toggles the BLE Find My sniffer and swaps to a dim green
     // background while running.
@@ -2090,8 +1949,6 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_handshake, on_handshake_clicked, LV_EVENT_CLICKED, NULL);
     set_handshake_tile_running(handshake_is_running());
 
-    // TPMS tile opens the TPMS monitor screen.
-    lv_obj_add_event_cb(t_tpms, [](lv_event_t *) { tpms_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Pager tile opens the POCSAG/FLEX decoder screen.
     lv_obj_add_event_cb(t_pager, [](lv_event_t *) { pager_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -2101,14 +1958,12 @@ void tools_screen_create()
 
     lv_obj_add_event_cb(t_sdmanager,[](lv_event_t*){sd_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
 
-    // APRS tile opens the LoRa APRS receive/transmit screen.
-    lv_obj_add_event_cb(t_aprs, [](lv_event_t *) { aprs_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Auto tile opens the find-my-car screen (save spot → arrow + distance).
     lv_obj_add_event_cb(t_car, [](lv_event_t *) { car_screen_show(); }, LV_EVENT_CLICKED, NULL);
     // Tile "UDDA Tracker": un tap accende GPS + mesh e si fa rilevare da UDDA.
     lv_obj_add_event_cb(t_udda, [](lv_event_t *) {
-        if(!tool_policy_enabled("UDDA"))return;
+        if(!tool_policy_enabled("UDDA")||subghz_active())return;
         gps_screen_power_on();                   // GPS on -> acquisisce il fix
         // Accendi la radio LoRa con la STESSA sequenza della schermata LoRa
         // (l'unica provata) + aggiorna l'indicatore a schermo. Prima duplicavo
@@ -2145,8 +2000,7 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_gatt,   [](lv_event_t *) { gatt_explorer_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_phantom,  [](lv_event_t *) { phantom_flood_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_rid,      [](lv_event_t *) { rid_spoof_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_sentinel, [](lv_event_t *) { subghz_sentinel_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_printer,  [](lv_event_t *) { printer_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_subghz, [](lv_event_t *) { subghz_radio_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Mifare tile: ISO14443A card reader/identifier (UID/SAK/ATQA/type).
     lv_obj_add_event_cb(t_mifare, [](lv_event_t *) { mifare_screen_show(); }, LV_EVENT_CLICKED, NULL);

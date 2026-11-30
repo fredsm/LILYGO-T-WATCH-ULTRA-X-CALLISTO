@@ -12,9 +12,9 @@ namespace {
 // Order matches the existing compiled Tools menu; labels are stable config IDs.
 const char* const tools[]={
     "Time","Wardriver","Scanner","WiFi","Analyze","Mouse",
-    "Pager","TPMS","LoRa APRS","Tesla CP","AirTag","Skimmers","Evil Twin","Flock",
+    "Pager","LoRa Radio","AirTag","Skimmers","Evil Twin","Flock",
     "Radar","Meta","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
-    "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sentinel","Printer",
+    "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sub-GHz Radio",
     "T-Dongle-C5","Mifare","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
     "Mic Rec","Assist","Panel","NFC Compare","WPA3 SAE","Layout Manager","SD Manager","Memory Details"
 };

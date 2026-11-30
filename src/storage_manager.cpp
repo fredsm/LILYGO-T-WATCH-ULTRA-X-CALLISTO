@@ -87,7 +87,7 @@ bool initialize_sd_folders_impl(bool verify_existing){
     static const char* const folders[]={
         "/Settings","/Layouts","/Addons","/AddonData","/Screenshots","/Recordings",
         "/Meshtastic","/Meshtastic/Messages","/Meshtastic/Nodes","/Wardrive",
-        "/APRS","/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
+        "/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
         "/Flock","/Flipper","/ThreatRadar","/CounterTail","/meta","/frantic",
         "/pwn","/pwn/fish"
     };

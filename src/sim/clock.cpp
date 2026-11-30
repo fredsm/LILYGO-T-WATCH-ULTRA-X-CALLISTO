@@ -1,3 +1,4 @@
+#include "../subghz_manager.h"
 #include "../usb_sd_screen.h"
 #include "../edge_navigation.h"
 #include "../layout_manager_screen.h"
@@ -17,8 +18,6 @@
 #include "mock/esp_wifi.h"
 #include "mock/esp_bt.h"
 #include "../pager.h"
-#include "../tpms.h"
-#include "../aprs.h"
 #include "../usb_sd.h"
 #include "../tech_art.h"
 #include "../nfc_icon.h"

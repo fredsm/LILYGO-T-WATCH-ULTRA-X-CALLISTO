@@ -123,16 +123,6 @@
     "Nome:": "Name:",
     "0 phantom inviati": "0 phantoms sent"
   },
-  "printer_screen.cpp": {
-    "invio CALMATI...": "Sending CALMATI...",
-    "CALMATI inviato a %d/%d": "CALMATI sent to %d/%d",
-    "nessuna stampante (porta 9100) trovata": "No printers found (port 9100)",
-    "connessione WiFi...": "Connecting to WiFi...",
-    "scan rete %d%%  (trovate %d)": "Network scan %d%%  (%d found)",
-    "%d stampanti - tocca STAMPA": "%d printers - tap PRINT",
-    "stampanti di rete (TCP 9100) - solo rete tua": "Network printers (TCP 9100) - your network only",
-    "STAMPA CALMATI": "PRINT CALMATI"
-  },
   "rid_spoof_screen.cpp": {
     "pronto": "Ready",
     "TRASMETTI": "TRANSMIT",
@@ -166,15 +156,6 @@
     "CHIUDI": "CLOSE",
     "o": "",
     "i": "s"
-  },
-  "subghz_sentinel_screen.cpp": {
-    "radio non pronta": "Radio not ready",
-    "calibrazione...": "Calibrating...",
-    "RUMORE": "NOISE",
-    "QUIETE": "QUIET",
-    "fondo %d dBm": "Baseline %d dBm",
-    "jamming SubGHz 868 MHz - pausa la mesh": "868 MHz interference monitor - pauses mesh",
-    "fondo -- dBm": "Baseline -- dBm"
   },
   "tools_screen.cpp": {
     "Auto": "Car",

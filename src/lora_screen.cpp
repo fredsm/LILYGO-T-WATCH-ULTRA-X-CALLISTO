@@ -1,9 +1,8 @@
+#include "subghz_manager.h"
 #include "lora_screen.h"
-#include "lora_analyze_screen.h"
+#include "band_scanner_screen.h"
 #include "meshtastic.h"
 #include "pager.h"
-#include "tpms.h"
-#include "aprs.h"
 #include <LilyGoLib.h>
 
 // Defined in main.cpp
@@ -36,11 +35,8 @@ static void update_status()
 // attiva in modo affidabile e l'indicatore a schermo resta coerente.
 void lora_screen_force_on()
 {
-    if(!meshtastic_prepare())return;
-    if(lora_analyze_is_running())lora_analyze_screen_stop();
+    if(meshtastic_is_active()||subghz_active()||!meshtastic_prepare())return;
     pager_stop();
-    tpms_stop();
-    aprs_stop();
     instance.powerControl(POWER_RADIO, true);
     instance.initLoRa();
     radio.setRxBoostedGainMode(s_boosted_gain_enabled, true);
@@ -123,7 +119,7 @@ static void on_lora_update(lv_timer_t *timer)
 static void on_toggle(lv_event_t *e)
 {
     const bool wanted=lv_obj_has_state(toggle_sw,LV_STATE_CHECKED);
-    if(!wanted && (pager_is_running() || tpms_is_running() || aprs_is_running() || lora_analyze_is_running())){
+    if(!wanted && (pager_is_running() || subghz_active())){
         // The mesh toggle is not permission to cut another consumer's rail.
         if(lora_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
         else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
@@ -133,16 +129,15 @@ static void on_toggle(lv_event_t *e)
         lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
         lv_label_set_text(status_label,"Memory unavailable");return;
     }
-    if(wanted && lora_analyze_is_running())lora_analyze_screen_stop();
+    if(wanted && subghz_active()){lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);lv_label_set_text(status_label,"Radio busy");return;}
     lora_powered = wanted;
     if (lora_powered) {
         // The SX1262 is shared. Stop any FSK scanner before LoRa claims the
         // radio, otherwise its background tick keeps polling and steals
         // IRQs/packets from meshtastic.
         pager_stop();
-        tpms_stop();
-        aprs_stop();
     }
+    if (!lora_powered) meshtastic_set_active(false);
     instance.powerControl(POWER_RADIO, lora_powered);
     if (lora_powered) {
         instance.initLoRa();
@@ -150,7 +145,7 @@ static void on_toggle(lv_event_t *e)
         // and persist=true keeps it across the radio's internal RX↔standby cycles.
         radio.setRxBoostedGainMode(s_boosted_gain_enabled, true);
     }
-    meshtastic_set_active(lora_powered);
+    if(lora_powered)meshtastic_set_active(true);
     clock_screen_set_lora_active(lora_powered);
     update_status();
 }
@@ -177,7 +172,7 @@ void lora_screen_create()
     lv_obj_t *title = lv_label_create(lora_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(title, "LoRa");
+    lv_label_set_text(title, "Mesh Radio");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
 
     // Power toggle (left of center)
@@ -257,15 +252,15 @@ bool lora_screen_is_active()
 
 bool lora_screen_is_powered()
 {
-    return lora_powered;
+    return meshtastic_is_active();
 }
 
 void lora_screen_set_powered(bool on)
 {
     if (!toggle_sw) return;
     // Do not cut power beneath another shared-radio consumer.
-    if (!on && (pager_is_running() || tpms_is_running() || aprs_is_running() || lora_analyze_is_running())) return;
-    if (on && lora_analyze_is_running()) lora_analyze_screen_stop();
+    if (!on && (pager_is_running() || subghz_active())) return;
+    if (on && subghz_active()) return;
     if (on) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
     else lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
     on_toggle(nullptr);

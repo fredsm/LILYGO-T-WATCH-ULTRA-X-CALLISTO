@@ -32,7 +32,7 @@ cannot be preempted safely; synchronous interactive operations and
 device busy/timeout handling can still stall the caller. No timeout
 forcibly unlocks a live transaction.
 
-TPMS OOK and the NFC background worker now stop cooperatively, so a
+The NFC background worker now stops cooperatively, so a
 task cannot be deleted while holding SPI or continue touching a rail
 after shutdown. Sleep waits for those producers and storage to finish
 before the SDK powers rails down. Light sleep remains opt-in; full
@@ -52,7 +52,7 @@ The desktop sim uses the real arbiter but does not simulate electrical SPI.
   SD/LoRa counts grow, examine max wait/hold and UI stall history.
 - Read an owned NFC tag during SD activity; check NFC count and card
   discovery. Check USB mass-storage read/write/eject/remount.
-- Start/stop TPMS repeatedly during SD operations; confirm the bus returns
+- Start/stop radio monitoring repeatedly during SD operations; confirm the bus returns
   to idle and other devices remain responsive.
 - Exercise shutdown and long-press wake after active I/O; ensure no SD
   corruption or abandoned bus ownership.

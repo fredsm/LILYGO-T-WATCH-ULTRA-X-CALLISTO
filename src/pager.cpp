@@ -1,3 +1,4 @@
+#include "subghz_manager.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "spi_bus_manager.h"
@@ -5,7 +6,6 @@
 
 void clock_screen_get_local_time(struct tm *out);
 #include "lora_screen.h"
-#include "aprs.h"
 #include "usb_sd.h"
 #include "gps_screen.h"
 #include <LilyGoLib.h>
@@ -414,7 +414,7 @@ bool pager_start(float freq_mhz, PagerMode mode)
 {
     if(!tool_policy_enabled("Pager"))return false;
     if (s_running && s_freq_mhz == freq_mhz && s_mode == mode) return true;
-    if (lora_screen_is_powered() || aprs_is_running()) return false;
+    if (lora_screen_is_powered() || subghz_active()) return false;
 
     // The SX1262 can only tune 150–960 MHz; anything outside that range
     // turns into RADIOLIB_ERR_INVALID_FREQUENCY (-12) on radio.beginFSK()
@@ -488,6 +488,7 @@ void pager_stop()
     flush_pending();
     s_running = false;
     s_scan_all = false;     // single-freq stop also drops scanner mode
+    radio.clearPacketReceivedAction();
     radio.standby();
 }
 
@@ -507,7 +508,7 @@ static int16_t scanner_retune_to(float freq_mhz)
 bool pager_start_scanner(PagerMode mode)
 {
     if(!tool_policy_enabled("Pager"))return false;
-    if (lora_screen_is_powered() || aprs_is_running()) return false;
+    if (lora_screen_is_powered() || subghz_active()) return false;
 
     s_scan_all          = false;        // pager_start() picks up the new freq
     s_scan_idx          = 0;
@@ -871,7 +872,7 @@ bool pager_transmit_pocsag(uint32_t capcode, PagerFunc func,
         s_last_error = RADIOLIB_ERR_INVALID_FREQUENCY;
         return false;
     }
-    if (lora_screen_is_powered() || aprs_is_running()) return false;
+    if (lora_screen_is_powered() || subghz_active()) return false;
 
     // Encode message body (tone-only has none).
     uint32_t msg[15] = {};   // 15 message codewords max per batch
@@ -908,7 +909,7 @@ bool pager_transmit_flex(uint32_t capcode, const char *text, float freq_mhz)
         s_last_error = RADIOLIB_ERR_INVALID_FREQUENCY;
         return false;
     }
-    if (lora_screen_is_powered() || aprs_is_running()) return false;
+    if (lora_screen_is_powered() || subghz_active()) return false;
 
     // Build a 16-codeword payload symmetric with process_flex_batch():
     //   codeword 0   = FIW (any valid BCH word — we use IDLE)

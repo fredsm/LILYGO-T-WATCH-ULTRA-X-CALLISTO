@@ -25,7 +25,7 @@ const char* const names[] = {
     "Wi-Fi / BLE switch", "Web service", "USB console", "Network results",
     "Button navigation", "GPS UART", "Meshtastic / SPI", "Detector logs / SD",
     "Phone BLE", "ESP-NOW", "LVGL handler", "QSPI display flush",
-    "TPMS / SPI", "Pager / SPI", "APRS / SPI", "Scan results / SD",
+    "Pager / SPI", "Scan results / SD",
     "NFC / SPI", "Touch / haptic", "RTC / I2C", "Alarm", "Battery / I2C",
     "SD detect / mount", "Status indicators", "Wardriver / SD", "Screenshot / SD",
     "Captive portal", "AirTag / SD", "Flipper / SD", "Skimmer / SD", "Evil Twin / SD",

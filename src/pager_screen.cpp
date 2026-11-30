@@ -555,7 +555,7 @@ void pager_screen_create()
     lv_obj_set_style_bg_color(pager_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(pager_screen, 0, LV_PART_MAIN);
 
-    // Title — font_48 to match the TPMS / SETTINGS headers. The dropdown
+    // Title — font_48 to match the SETTINGS headers. The dropdown
     // below sits at y=70 which leaves a 14 px gap clear of the bigger
     // title (font_48 extends to ~y=56 from the y=8 origin).
     lv_obj_t *title = lv_label_create(pager_screen);

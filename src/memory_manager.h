@@ -6,7 +6,7 @@
 
 // Ownership tags are stable, bounded and require no heap allocations.
 #define TW_MEMORY_OWNERS(X) \
- X(Other,"Other") X(APRS,"LoRa APRS") X(EvilTwin,"Evil Twin") \
+ X(Other,"Other") X(EvilTwin,"Evil Twin") \
  X(CounterTail,"Counter Tail") X(Meta,"Meta") X(ADSB,"ADS-B") \
  X(Tracker,"Tracker reputation") X(EvilPortal,"Portal") X(BTAnalyze,"BT Analyzer") \
  X(WiFi,"WiFi") X(Messages,"Custom messages") X(Waterfall,"Waterfall") \

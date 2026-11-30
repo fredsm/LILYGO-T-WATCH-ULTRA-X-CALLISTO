@@ -34,8 +34,21 @@ struct SimRtc {
 };
 enum {POWER_GPS,POWER_RADIO,POWER_NFC};
 constexpr int RADIOLIB_ERR_NONE=0;
+constexpr int RADIOLIB_SHAPING_NONE=0,RADIOLIB_SHAPING_0_5=2;
 struct SimRadio {
  float frequency=915; bool receiving=false;
+ void (*packet_action)()=nullptr;
+ template<class... T> int beginFSK(float f,T...){frequency=f;return 0;}
+ int setDataShaping(int){return 0;}
+ void clearPacketReceivedAction(){packet_action=nullptr;}
+ void clearPacketSentAction(){packet_action=nullptr;}
+ void setPacketReceivedAction(void(*f)()){packet_action=f;}
+ void setPacketSentAction(void(*f)()){packet_action=f;}
+ int startTransmit(const uint8_t*,size_t){receiving=false;if(packet_action)packet_action();return 0;}
+ int finishTransmit(){return 0;}
+ size_t getPacketLength(){return 0;}
+ int readData(uint8_t*,size_t){return 0;}
+ float getSNR(){return 7.5f;}
  void setRxBoostedGainMode(bool,bool){}
  template<class... T> int begin(float f,T...){frequency=f;return 0;}
  int setFrequency(float f,bool=false){frequency=f;return 0;}

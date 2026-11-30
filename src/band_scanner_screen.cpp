@@ -1,11 +1,10 @@
 #include "tool_policy.h"
 #include "spi_bus_manager.h"
-#include "lora_analyze_screen.h"
-#include "bt_analyze_screen.h"
+#include "band_scanner_screen.h"
+#include "subghz_radio_screen.h"
+#include "subghz_manager.h"
 #include "lora_screen.h"
 #include "pager.h"
-#include "tpms.h"
-#include "aprs.h"
 #include <LilyGoLib.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,9 +42,9 @@ struct Band {
 // tuned for one band (depending on the watch variant), so off-band readings
 // have lower sensitivity than the native band.
 static const Band s_bands[] = {
-    { "915 MHz US ISM", "915 MHz", 902.0f, 2.0f  },   // 902-926 MHz, 26 MHz wide
-    { "868 MHz EU ISM", "868 MHz", 863.0f, 0.5f  },   // 863-869 MHz
-    { "433 MHz ISM",    "433 MHz", 433.0f, 0.15f },   // 433.0-434.8 MHz
+    { "915 MHz US ISM", "915 MHz", 902.0f, 2.1666667f  },   // 902-926 MHz, 26 MHz wide
+    { "868 MHz RX (off-band)", "868 MHz", 863.0f, 0.5f  },   // 863-869 MHz
+    { "433 MHz RX (off-band)",    "433 MHz", 433.0f, 0.15f },   // 433.0-434.8 MHz
 };
 static const int N_BANDS = sizeof(s_bands) / sizeof(s_bands[0]);
 
@@ -70,19 +69,6 @@ static bool     s_running         = false;
 static bool     s_start_error     = false;
 static int16_t  s_last_radio_err  = 0;
 static uint32_t s_hop_start_ms    = 0;
-
-// Snapshot of the prior SX1262 consumer so stop_analysis() can resume
-// whoever was using the radio before the analyzer barged in. Only one of
-// these can be true at a time because pager / TPMS / APRS each take the
-// radio exclusively, but tracking all three independently keeps the
-// restore branchless and obvious.
-static bool      s_prev_pager_running   = false;
-static float     s_prev_pager_freq      = 0.0f;
-static PagerMode s_prev_pager_mode      = PAGER_POCSAG_1200;
-static bool      s_prev_pager_scan_all  = false;
-static bool      s_prev_tpms_running    = false;
-static bool      s_prev_tpms_433        = true;
-static bool      s_prev_aprs_running    = false;
 
 // ---- helpers ---------------------------------------------------------------
 
@@ -126,79 +112,19 @@ static bool start_analysis()
     s_start_error    = false;
     s_last_radio_err = 0;
 
-    if (lora_screen_is_powered()) {
-        // Meshtastic owns the radio — we refuse rather than fight for it.
-        s_start_error = true;
-        return false;
-    }
-
-    // Snapshot whoever currently owns the SX1262 so stop_analysis() can
-    // hand the radio back to them on exit. Has to happen before we call
-    // their _stop() functions below — otherwise we'd record the cleared
-    // state and never resume.
-    s_prev_pager_running  = pager_is_running();
-    s_prev_pager_freq     = pager_get_freq();
-    s_prev_pager_mode     = pager_get_mode();
-    s_prev_pager_scan_all = pager_is_scanning_all();
-    s_prev_tpms_running   = tpms_is_running();
-    s_prev_tpms_433       = tpms_is_freq_433();
-    s_prev_aprs_running   = aprs_is_running();
-
-    // FSK scanners and APRS share the SX1262; standby them so they don't
-    // re-tune the radio out from under us.
-    pager_stop();
-    tpms_stop();
-    aprs_stop();
-
-    instance.powerControl(POWER_RADIO, true);
-
-    // Wide LoRa bandwidth maximises the per-sample frequency coverage; the SF
-    // and CR settings are irrelevant here because we're never receiving a
-    // payload, only reading the instantaneous channel RSSI.
-    int16_t rc = radio.begin(freq_of_bin(s_band, 0),
-                             500.0f,    // 500 kHz bandwidth (widest LoRa BW)
-                             7, 5, 0x12, 14, 8, 1.6f);
+    int16_t rc = subghz_begin(SubGhzOwner::Scanner, false, freq_of_bin(s_band, 0), 7, 125, 5, 4.8f, 10, 467.0f, false, 10);
     s_last_radio_err = rc;
-    if (rc != RADIOLIB_ERR_NONE) {
-        s_start_error = true;
-        return false;
-    }
-
-    radio.startReceive();
+    if (rc != 0) { s_start_error = true; return false; }
     reset_data();
     s_hop_start_ms = millis();
-    s_running      = true;
+    s_running = true;
     return true;
 }
-
-static void stop_analysis()
-{
-    if (!s_running) return;
+static void stop_analysis() {
     s_running = false;
-    radio.standby();
-    // Mirrors the APRS / pager / TPMS convention: leave POWER_RADIO on so
-    // those features can still claim the radio without re-powering the rail.
-    // Only the LoRa-screen "off" toggle drops the rail.
-
-    // Restore whoever owned the SX1262 before the analyzer started. At
-    // most one of these will fire because the three FSK consumers each
-    // hold the radio exclusively. Order is arbitrary — none can succeed
-    // while another is already holding the radio, and only one can have
-    // been running pre-snapshot.
-    if (s_prev_pager_running) {
-        if (s_prev_pager_scan_all) pager_start_scanner(s_prev_pager_mode);
-        else                       pager_start(s_prev_pager_freq, s_prev_pager_mode);
-    }
-    if (s_prev_tpms_running) tpms_start(s_prev_tpms_433);
-    if (s_prev_aprs_running) aprs_start();
-
-    s_prev_pager_running = false;
-    s_prev_tpms_running  = false;
-    s_prev_aprs_running  = false;
+    subghz_release(SubGhzOwner::Scanner);
 }
-
 // ---- per-tick sweep --------------------------------------------------------
-
 static int8_t read_rssi()
 {
     float r = radio.getRSSI(false);    // false = instantaneous, not packet RSSI
@@ -224,8 +150,7 @@ static void hop_one()
     // a fresh startReceive() every getRSSI() after the first hop reads a stale
     // floor value (= flat chart). skipCalibration=true: the band was calibrated
     // in begin(); intra-band hops don't need it (band switches recalibrate).
-    radio.setFrequency(freq_of_bin(s_band, s_cur_bin), true);
-    radio.startReceive();
+    if (radio.setFrequency(freq_of_bin(s_band, s_cur_bin), true) || radio.startReceive()) stop_analysis();
 }
 
 // ---- redraw ----------------------------------------------------------------
@@ -272,8 +197,8 @@ static void update_bars()
 static void update_status()
 {
     if (s_start_error || !s_running) {
-        if (lora_screen_is_powered()) {
-            lv_label_set_text(status_label, "LoRa radio in use - stop Meshtastic");
+        if (subghz_busy(SubGhzOwner::Scanner)) {
+            lv_label_set_text(status_label, "Radio in use - stop current owner");
             lv_obj_set_style_text_color(status_label,
                 lv_color_make(0xFF, 0xAA, 0x00), LV_PART_MAIN);
         } else if (s_last_radio_err != 0) {
@@ -317,6 +242,7 @@ static void update_legend()
 
 static void on_timer(lv_timer_t *)
 {
+    if (!band_scanner_screen_is_active()) { stop_analysis(); return; }
     if (s_running && (millis() - s_hop_start_ms >= HOP_MS) &&
         spi_bus_ui_ready(SpiClient::LoRa)) {
         s_hop_start_ms = millis();
@@ -334,22 +260,20 @@ static void on_band(lv_event_t *)
     reset_data();
     update_bin_labels();
     if (s_running) {
-        radio.setFrequency(freq_of_bin(s_band, 0));   // band jump → recalibrate
-        radio.startReceive();                         // re-arm RX after retune
+        if (radio.setFrequency(freq_of_bin(s_band, 0)) || radio.startReceive()) stop_analysis();
         s_cur_bin      = 0;
         s_hop_start_ms = millis();
-    }
+    }else start_analysis();
 }
 
-// Swipe RIGHT returns to the BT analyzer (the chain's neighbour to the left).
-// No LEFT handler — LoRa is the end of the analyzer chain.
+// Swipe RIGHT returns to the Sub-GHz Radio dashboard.
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_RIGHT) {
         stop_analysis();
-        bt_analyze_screen_show();
+        subghz_radio_screen_show();
     }
 }
 
@@ -377,7 +301,7 @@ static lv_obj_t *make_band_btn()
     return b;
 }
 
-void lora_analyze_screen_create()
+void band_scanner_screen_create()
 {
     screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
@@ -389,8 +313,8 @@ void lora_analyze_screen_create()
 
     title_label = lv_label_create(screen);
     lv_obj_set_style_text_color(title_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title_label, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(title_label, "LoRa");
+    lv_obj_set_style_text_font(title_label, &lv_font_montserrat_36, LV_PART_MAIN);
+    lv_label_set_text(title_label, "Band Scanner");
     // Anchored at the top centre to match the PAGER / TPMS / SETTINGS
     // screens. font_48 extends to ~y=56 from this origin; status/legend
     // below stay where they are with breathing room between them.
@@ -449,12 +373,13 @@ void lora_analyze_screen_create()
     lv_obj_align(axis_hint, LV_ALIGN_BOTTOM_MID, 0, -100);
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(screen, [](lv_event_t*){stop_analysis();}, LV_EVENT_SCREEN_UNLOADED, nullptr);
     lv_timer_create(on_timer, HOP_MS, NULL);
 }
 
-void lora_analyze_screen_show()
+void band_scanner_screen_show()
 {
-    if(!tool_policy_enabled("Analyze"))return;
+    if(!tool_policy_enabled("Sub-GHz Radio"))return;
     start_analysis();    // failure leaves the screen up with a status hint
     update_status();
     update_legend();
@@ -462,17 +387,17 @@ void lora_analyze_screen_show()
     lv_scr_load(screen);
 }
 
-bool lora_analyze_screen_is_active()
+bool band_scanner_screen_is_active()
 {
     return lv_screen_active() == screen;
 }
 
-bool lora_analyze_is_running()
+bool band_scanner_is_running()
 {
     return s_running;
 }
 
-void lora_analyze_screen_stop()
+void band_scanner_screen_stop()
 {
     // No-op when the analyzer isn't running; safe for the back-button
     // handler to call unconditionally on any analyze screen.

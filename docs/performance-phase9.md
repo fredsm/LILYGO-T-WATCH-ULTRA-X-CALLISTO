@@ -52,7 +52,7 @@ The current power-off gesture is a five-second hold followed by release
 locks input and turns off the screen, then advances the following stages:
 
 1. **Stopping workers:** stop admitting new managed audio/radio work,
-   request GPS, audio/voice, ADS-B, TPMS and NFC worker shutdown, and stop
+   request GPS, audio/voice, ADS-B and NFC worker shutdown, and stop
    USB media exposure. Wait for worker/transaction acknowledgment.
 2. **Final storage:** allow the existing final storage submission, wait
    for accepted work, release cached image leases, and close admission.

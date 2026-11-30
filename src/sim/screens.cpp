@@ -1,3 +1,5 @@
+#include "../subghz_radio_screen.h"
+#include "../lora_radio_screen.h"
 #include "../edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
@@ -50,8 +52,6 @@
 #include "../mouse_screen.h"
 #include "../webpanel_screen.h"
 #include "../pager_screen.h"
-#include "../tpms_screen.h"
-#include "../aprs_screen.h"
 #include "../adsb_screen.h"
 #include "../mic_screen.h"
 #include "../gps_screen.h"
@@ -71,16 +71,13 @@
 #include "../wifi_screen.h"
 #include "../bluetooth_screen.h"
 #include "../meta_screen.h"
-#include "../printer_screen.h"
 #include "../analyze_screen.h"
 #include "../bt_analyze_screen.h"
-#include "../lora_analyze_screen.h"
+#include "../band_scanner_screen.h"
 #include "../portscan_screen.h"
 #include "../ble_pair_screen.h"
 #include "../waterfall_screen.h"
-#include "../subghz_sentinel_screen.h"
 #include "../threat_radar_screen.h"
-#include "../tesla_cp_screen.h"
 
 namespace {
 lv_obj_t* home_screen=nullptr;

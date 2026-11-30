@@ -1,3 +1,5 @@
+#include "subghz_manager.h"
+#include "pager.h"
 #include "psram_table.h"
 #include "spi_bus_manager.h"
 #include "status_cache.h"
@@ -1600,7 +1602,8 @@ bool meshtastic_prepare(){
 
 void meshtastic_set_active(bool active)
 {
-    if(active&&!meshtastic_prepare())return;
+    if(active&&(subghz_active()||pager_is_running()||!meshtastic_prepare()))return;
+    if(!active&&!s_active)return;
     s_active = active;
     if (active) {
         if (s_node_id == 0) s_node_id = derive_node_id();

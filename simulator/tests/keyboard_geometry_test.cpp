@@ -107,8 +107,10 @@ int main(){
     CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("nfc_write"));focus(field());CHECK(safe("NFC text",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
-    CHECK(open("aprs"));focus(field());CHECK(safe("APRS",LV_KEYBOARD_MODE_TEXT_UPPER));
-    CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
+    CHECK(open("lora_radio"));CHECK(click("Settings"));focus(field("915"));
+    CHECK(safe("Radio frequency",LV_KEYBOARD_MODE_NUMBER));CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
+    CHECK(open("lora_radio"));CHECK(click("LoRa TX"));focus(field());
+    CHECK(safe("LoRa payload",LV_KEYBOARD_MODE_TEXT_LOWER));CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("portscan"));CHECK(click("Range"));focus(field());
     CHECK(safe("Port range",LV_KEYBOARD_MODE_NUMBER));CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("pager"));focus(field("152.240"));CHECK(safe("Pager RX",LV_KEYBOARD_MODE_NUMBER));

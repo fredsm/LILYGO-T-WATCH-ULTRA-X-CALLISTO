@@ -3,7 +3,6 @@
 #include "../../portscan.h"
 #include "../../ble_pair_audit.h"
 #include "../../threat_radar.h"
-#include "../../tesla_cp.h"
 #include "../../phone_link.h"
 #include <lvgl.h>
 #include <cstdio>
@@ -63,6 +62,3 @@ bool phone_link_start(){
     if(!tool_policy_enabled("Radar"))return false;phone=true;return true;}
 void phone_link_stop(){phone=false;}
 bool phone_link_active(){return phone;}
-bool tesla_cp_transmit_us(){return true;}
-bool tesla_cp_transmit_eu(){return true;}
-int16_t tesla_cp_last_error(){return 0;}

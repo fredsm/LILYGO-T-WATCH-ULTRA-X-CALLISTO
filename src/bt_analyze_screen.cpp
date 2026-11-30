@@ -2,7 +2,6 @@
 #include "tool_policy.h"
 #include "bt_analyze_screen.h"
 #include "analyze_screen.h"
-#include "lora_analyze_screen.h"
 #include "ble_scan_manager.h"
 #include <LilyGoLib.h>
 #include <string.h>
@@ -217,9 +216,7 @@ static void on_timer(lv_timer_t *) { refresh(); }
 
 // ---- events ----------------------------------------------------------------
 
-// Swipe RIGHT returns to the WiFi analyzer (the left-side neighbour); LEFT
-// hands off to the LoRa analyzer (the right-side neighbour). The BLE scan is
-// dropped first either way so the next analyzer can claim its radio cleanly.
+// Swipe RIGHT returns to the WiFi analyzer; Sub-GHz scanning has its own tool.
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
@@ -227,9 +224,6 @@ static void on_gesture(lv_event_t *e)
     if (dir == LV_DIR_RIGHT) {
         stop_analysis();
         analyze_screen_show();
-    } else if (dir == LV_DIR_LEFT) {
-        stop_analysis();
-        lora_analyze_screen_show();
     }
 }
 
@@ -247,7 +241,7 @@ void bt_analyze_screen_create()
     lv_obj_set_style_text_color(title_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title_label, &lv_font_montserrat_48, LV_PART_MAIN);
     lv_label_set_text(title_label, "Bluetooth");
-    // Anchored at the top centre to match the PAGER / TPMS / SETTINGS
+    // Anchored at the top centre to match the PAGER / SETTINGS
     // screens. font_48 extends to ~y=56 from this origin; status/legend
     // below stay where they are with breathing room between them.
     lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 8);

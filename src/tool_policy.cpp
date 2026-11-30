@@ -1,3 +1,5 @@
+#include "lora_radio_screen.h"
+#include "subghz_radio_screen.h"
 #include "tool_policy.h"
 #include "layout_config.h"
 #include "tools_screen.h"
@@ -15,13 +17,11 @@
 #include "portscan.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
-#include "lora_analyze_screen.h"
+#include "band_scanner_screen.h"
 #include "mouse_hid.h"
 #include "usb_sd.h"
 #include "sd_manager_screen.h"
 #include "pager.h"
-#include "tpms.h"
-#include "aprs.h"
 #include "airtag.h"
 #include "skimmer.h"
 #include "evil_twin.h"
@@ -38,8 +38,6 @@
 #include "gatt_explorer_screen.h"
 #include "phantom_flood_screen.h"
 #include "rid_spoof_screen.h"
-#include "subghz_sentinel_screen.h"
-#include "printer_screen.h"
 #include "mifare_screen.h"
 #include "waterfall_screen.h"
 #include "esp_now_link.h"
@@ -79,12 +77,12 @@ void stop(const char* ref){
     if(is("Wardriver"))wardriver_stop();
     else if(is("Scanner"))scan_engine_stop();
     else if(is("WiFi")){pingsweep_stop();portscan_stop();}
-    else if(is("Analyze")){analyze_screen_stop();bt_analyze_screen_stop();lora_analyze_screen_stop();}
+    else if(is("Analyze")){analyze_screen_stop();bt_analyze_screen_stop();}
     else if(is("Mouse"))mouse_hid_stop();
     else if(is("SD Manager"))sd_manager_screen_stop();
     else if(is("Pager"))pager_stop();
-    else if(is("TPMS"))tpms_stop();
-    else if(is("LoRa APRS"))aprs_stop();
+    else if(is("LoRa Radio"))lora_radio_screen_stop();
+    else if(is("Sub-GHz Radio")){subghz_radio_screen_stop();band_scanner_screen_stop();}
     else if(is("AirTag"))airtag_stop();
     else if(is("Skimmers")){skimmer_stop();skimmer_screen_stop();}
     else if(is("Evil Twin")){evil_twin_stop();evil_portal_stop();}
@@ -100,8 +98,6 @@ void stop(const char* ref){
     else if(is("GATT"))gatt_explorer_screen_stop();
     else if(is("Phantom"))phantom_flood_screen_stop();
     else if(is("RID Spoof"))rid_spoof_screen_stop();
-    else if(is("Sentinel"))subghz_sentinel_screen_stop();
-    else if(is("Printer"))printer_screen_stop();
     else if(is("Mifare"))mifare_screen_stop();
     else if(is("Waterfall"))waterfall_screen_stop();
     else if(is("ESP-NOW"))esp_now_link_set_active(false);

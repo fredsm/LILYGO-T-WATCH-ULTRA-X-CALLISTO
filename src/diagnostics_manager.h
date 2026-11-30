@@ -6,7 +6,7 @@
 enum class DiagStage : uint8_t {
     Idle, HardwareEvents, Power, Motion, ScanRadio, Web, Console, Network,
     Buttons, GPS, Meshtastic, DetectorSD, Phone, EspNow, LVGL, QspiFlush,
-    TPMS, Pager, APRS, ScanResultsSD, NFC, TouchHaptic, RTC, Alarm,
+    Pager, ScanResultsSD, NFC, TouchHaptic, RTC, Alarm,
     Battery, SDDetect, Indicators, WardriverSD, ScreenshotSD, CaptivePortal, AirTagSD, FlipperSD, SkimmerSD, EvilTwinSD,
     FlockSD, ThreatRadarSD, HandshakeSD, NFCWrite, NFCCredit, MIFARE, Count
 };

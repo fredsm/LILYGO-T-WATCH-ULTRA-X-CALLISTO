@@ -1,3 +1,8 @@
+#include "subghz_manager.h"
+#include "lora_screen.h"
+#include "lora_radio_screen.h"
+#include "subghz_radio_screen.h"
+#include "band_scanner_screen.h"
 #include "task_manager.h"
 #include "diagnostics_screen.h"
 #include "status_cache.h"
@@ -22,8 +27,6 @@
 #include "meta_glasses.h"
 #include "handshake.h"
 #include "pager.h"
-#include "tpms.h"
-#include "aprs.h"
 #include "deauther.h"
 #include "cam_audit.h"
 #include "pingsweep.h"
@@ -33,7 +36,8 @@
 // ─── task table ──────────────────────────────────────────────────────────────
 static bool wifi_on()   { return WiFi.status() == WL_CONNECTED; }
 static void wifi_off()  { WiFi.disconnect(true, false); }
-static void mesh_off()  { meshtastic_set_active(false); }
+static void mesh_off()  { lora_screen_set_powered(false); }
+static void stop_generic(){lora_radio_screen_stop();subghz_radio_screen_stop();band_scanner_screen_stop();}
 static void espnow_off(){ esp_now_link_set_active(false); }
 
 struct Task { const char *name; bool (*running)(); void (*stop)(); };
@@ -53,9 +57,8 @@ static const Task TASKS[] = {
     { "Evil Twin detect", evil_twin_is_running,    evil_twin_stop },
     { "Meta glasses",     meta_glasses_is_running, meta_glasses_stop },
     { "Pwn capture",      handshake_is_running,    handshake_stop },
+    { "Generic radio",     subghz_active,           stop_generic },
     { "Pager",            pager_is_running,        pager_stop },
-    { "TPMS",             tpms_is_running,         tpms_stop },
-    { "APRS",             aprs_is_running,         aprs_stop },
     { "Deauther",         deauther_is_running,     deauther_stop },
     { "Cam LAN audit",    cam_audit_is_running,    cam_audit_stop },
     { "Ping sweep",       pingsweep_is_running,    pingsweep_stop },

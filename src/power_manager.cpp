@@ -1,3 +1,7 @@
+#include "subghz_manager.h"
+#include "band_scanner_screen.h"
+#include "lora_radio_screen.h"
+#include "subghz_radio_screen.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
 #endif
@@ -48,14 +52,11 @@
 #include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_wifi.h>
-#include "lora_analyze_screen.h"
 #include "pager.h"
-#include "aprs.h"
 #include "onboarding.h"
 #include "mic_rec.h"
 #include "wake_word.h"
 #include "wardriver_screen.h"
-#include "tpms.h"
 #include "mifare.h"
 #include "i2c_bus_manager.h"
 #include "qspi_display.h"
@@ -507,7 +508,7 @@ uint32_t idle_blockers(){
     wifi_mode_t mode;
     if(esp_wifi_get_mode(&mode)==ESP_OK || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)blocked|=BlockRadio;
     if(wardriver_is_running() || wardriver_storage_pending() ||
-       pager_is_running() || tpms_is_running() || aprs_is_running() || lora_analyze_is_running() ||
+       pager_is_running() || subghz_active() ||
        mifare_dict_running() || onboarding_needed())blocked|=BlockPeripheral;
     if(clock_screen_motion_wake_enabled())blocked|=BlockMotion;
     if(panel_transition_pending || !qspi_display_idle())blocked|=BlockDisplay;
@@ -715,9 +716,10 @@ void deepsleep(){
         radio_manager_suspend(true);audio_suspend(true);
         gps_service_session(false);
         mouse_hid_stop();
+        subghz_radio_screen_stop();lora_radio_screen_stop();band_scanner_screen_stop();
 #ifndef TWATCH_SIMULATOR
         adsb_stop();wake_word_stop();mic_rec_stop();alarm_stop_chime_loop();
-        tpms_request_stop();mifare_dict_request_stop();usb_sd_stop();
+        mifare_dict_request_stop();usb_sd_stop();
 #endif
     }
     if(shutdown_target==ShutdownTarget::Bootloader &&
@@ -758,7 +760,7 @@ void deepsleep(){
 #ifndef TWATCH_SIMULATOR
             alarm_service_audio();
             const auto bus=spi_bus_stats();
-            if(mifare_dict_running() || bus.active || bus.waiters || !tpms_stop_ready())blocked|=BlockPeripheral;
+            if(mifare_dict_running() || bus.active || bus.waiters)blocked|=BlockPeripheral;
 #endif
         }else if(stage==PowerStage::FinalStorage){
 #ifndef TWATCH_SIMULATOR

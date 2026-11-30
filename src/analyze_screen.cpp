@@ -239,7 +239,7 @@ void analyze_screen_create()
     lv_obj_set_style_text_color(title_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title_label, &lv_font_montserrat_48, LV_PART_MAIN);
     lv_label_set_text(title_label, "WiFi");
-    // Anchored at the top centre to match the PAGER / TPMS / SETTINGS
+    // Anchored at the top centre to match the PAGER / SETTINGS
     // screens. font_48 extends to ~y=56 from this origin; status/legend
     // below stay where they are with breathing room between them.
     lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 8);

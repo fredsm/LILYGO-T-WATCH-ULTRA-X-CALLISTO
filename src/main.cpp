@@ -1,3 +1,6 @@
+#include "subghz_manager.h"
+#include "subghz_radio_screen.h"
+#include "lora_radio_screen.h"
 #include "task_policy.h"
 #include "edge_navigation.h"
 #ifdef TWATCH_ADDON_SDK
@@ -44,8 +47,6 @@
 #include "gatt_explorer_screen.h"
 #include "phantom_flood_screen.h"
 #include "rid_spoof_screen.h"
-#include "subghz_sentinel_screen.h"
-#include "printer_screen.h"
 #include "mifare_screen.h"
 #include "badusb_screen.h"
 #include "waterfall_screen.h"
@@ -54,24 +55,19 @@
 #include "esp_now_link.h"
 #include "onboarding.h"
 #include "weather.h"
-#include "tpms_screen.h"
 #include "timezone.h"
-#include "tpms.h"
 #include "pager_screen.h"
 #include "pager.h"
 #include "mouse_screen.h"
 #include "usb_sd.h"
 #include "usb_sd_screen.h"
 #include "sd_manager_screen.h"
-#include "aprs.h"
-#include "aprs_screen.h"
-#include "tesla_cp_screen.h"
 #include "wifi_screen.h"
 #include "wifi_radio_screen.h"
 #include "bluetooth_screen.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
-#include "lora_analyze_screen.h"
+#include "band_scanner_screen.h"
 #include "pingsweep.h"
 #include "portscan.h"
 #include "portscan_screen.h"
@@ -390,10 +386,8 @@ static void update_analog_clock(const struct tm *t)
 static void update_lora_indicator()
 {
     // Green whenever the shared SX1262 radio is in use — by LoRa/meshtastic,
-    // the pager scanner, the TPMS scanner, APRS, or the LoRa analyzer.
-    bool in_use = lora_screen_is_powered() || pager_is_running()
-               || tpms_is_running() || aprs_is_running()
-               || lora_analyze_is_running();
+    // the pager scanner or generic radio tools.
+    bool in_use = lora_screen_is_powered() || pager_is_running() || subghz_active();
     lv_color_t color = in_use
         ? lv_color_make(0x00, 0xFF, 0x80)
         : lv_color_make(0x33, 0x33, 0x33);
@@ -1394,18 +1388,10 @@ static void navigation_back_step(){
         meshtastic_screen_show();
     } else if (meshtastic_screen_is_active()) {
         clock_screen_show();
-    } else if (analyze_screen_is_active()
-            || bt_analyze_screen_is_active()
-            || lora_analyze_screen_is_active()) {
-        // Each *_stop() is a no-op when its analyzer isn't running,
-        // so calling all three keeps the boot-button exit path the
-        // same regardless of which one the user is currently on.
-        // Without this, leaving via the back button would leave
-        // WiFi promiscuous channel-hopping, BLE still scanning, or
-        // pager/TPMS/APRS silently dropped — never re-armed.
+    } else if (analyze_screen_is_active() || bt_analyze_screen_is_active()) {
+        // Stop either Wi-Fi or BLE analysis before leaving.
         analyze_screen_stop();
         bt_analyze_screen_stop();
-        lora_analyze_screen_stop();
         tools_screen_show();
     } else if (camera_screen_is_active()) {
         // Drop the WiFi-beacon + BLE consumers so the radio isn't left
@@ -1443,12 +1429,11 @@ static void navigation_back_step(){
     } else if (rid_spoof_screen_is_active()) {
         rid_spoof_screen_stop();
         tools_screen_show();
-    } else if (subghz_sentinel_screen_is_active()) {
-        subghz_sentinel_screen_stop();
-        tools_screen_show();
-    } else if (printer_screen_is_active()) {
-        printer_screen_stop();
-        tools_screen_show();
+    } else if (subghz_radio_screen_back() || lora_radio_screen_back()) {
+        return;
+    } else if (band_scanner_screen_is_active()) {
+        band_scanner_screen_stop();
+        subghz_radio_screen_show();
     } else if (mifare_screen_is_active()) {
         // Deactivate + power the NFC field down before leaving.
         mifare_screen_stop();
@@ -1590,8 +1575,6 @@ void setup()
     layout_remote_load();
     usb_sd_init();
 
-    // Load the saved APRS callsign from the SD card (if present).
-    aprs_init();
 
     // Load the saved alarm-clock configuration from the SD card (if present).
     alarm_init();
@@ -1967,20 +1950,19 @@ void setup()
     mic_screen_create();
     webpanel_screen_create();
     pet_screen_create();
-    tpms_screen_create();
     pager_screen_create();
     mouse_screen_create();
     usb_sd_screen_create();
     sd_manager_screen_create();
-    aprs_screen_create();
-    tesla_cp_screen_create();
     wifi_screen_create();
     wifi_radio_screen_create();
     bluetooth_screen_create();
     portscan_screen_create();
     analyze_screen_create();
     bt_analyze_screen_create();
-    lora_analyze_screen_create();
+    band_scanner_screen_create();
+    lora_radio_screen_create();
+    subghz_radio_screen_create();
     camera_screen_create();
     deauther_screen_create();
     arp_mitm_screen_create();
@@ -1990,8 +1972,6 @@ void setup()
     gatt_explorer_screen_create();
     phantom_flood_screen_create();
     rid_spoof_screen_create();
-    subghz_sentinel_screen_create();
-    printer_screen_create();
     mifare_screen_create();
     badusb_screen_create();
     waterfall_screen_create();
@@ -2266,7 +2246,7 @@ void loop()
     enum Job : unsigned {
         ScanRadio, Portal, Web, Console, Screenshot, Mesh, AirTag, Flipper,
         Skimmer, EvilTwin, Flock, ThreatRadar, Handshake, Phone, EspNow,
-        Tpms, Pager, Aprs, Ping, Port, Nfc, NfcWrite, NfcCredit, Mifare,
+        Pager, Ping, Port, Nfc, NfcWrite, NfcCredit, Mifare,
         Wardriver, JobCount
     };
     static UiScheduler scheduler;
@@ -2304,9 +2284,7 @@ void loop()
                 case Handshake: DIAG_RUN(HandshakeSD, handshake_bg_tick()); break;
                 case Phone: DIAG_RUN(Phone, phone_link_bg_tick()); break;
                 case EspNow: DIAG_RUN(EspNow, esp_now_link_bg_tick()); break;
-                case Tpms: DIAG_RUN(TPMS, tpms_bg_tick()); break;
                 case Pager: DIAG_RUN(Pager, pager_bg_tick()); break;
-                case Aprs: DIAG_RUN(APRS, aprs_bg_tick()); break;
                 case Ping: DIAG_RUN(ScanResultsSD, pingsweep_poll()); break;
                 case Port: DIAG_RUN(ScanResultsSD, portscan_poll()); break;
                 case Nfc: DIAG_RUN(NFC, nfc_screen_worker()); break;
