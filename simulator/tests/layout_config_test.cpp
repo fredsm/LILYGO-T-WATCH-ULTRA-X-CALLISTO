@@ -78,8 +78,8 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[3]),"SD Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[5]),"Wardriver")); // unlisted tools follow ordered entries
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
