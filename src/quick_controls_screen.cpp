@@ -151,15 +151,6 @@ void quick_controls_screen_apply_layout(){
 }
 void quick_controls_screen_show(){if(!quick)quick_controls_screen_create();main_loop_request_lvgl_priority(8);quick_controls_screen_refresh();lv_screen_load(quick);}
 bool quick_controls_screen_is_active(){return quick&&lv_screen_active()==quick;}
-bool quick_controls_screen_closing(){return quick&&lv_display_get_screen_prev(lv_obj_get_display(quick))==quick;}
-bool quick_controls_screen_close_to(lv_obj_t* home){
-    if(!home || !quick_controls_screen_is_active() || pin_lock_active())return false;
-    // Keep the watch face fixed underneath the outgoing panel. OUT_TOP
-    // moves the old screen upward rather than sliding Home over it.
-    main_loop_request_lvgl_priority(16);
-    lv_screen_load_anim(home,LV_SCREEN_LOAD_ANIM_OUT_TOP,180,0,false);
-    return true;
-}
 void quick_controls_screen_refresh(){
     if(!quick)return;
     for(auto& c:controls){bool on=c.on();lv_label_set_text(c.value,on?"ON":"OFF");
