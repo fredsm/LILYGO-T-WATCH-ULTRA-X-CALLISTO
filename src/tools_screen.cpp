@@ -14,7 +14,6 @@
 #include <string.h>
 #include "time_screen.h"
 #include "wardriver_screen.h"
-#include "esp32-hal-tinyusb.h"    // usb_persist_restart(RESTART_BOOTLOADER) — tile Download
 #include "gps_screen.h"           // gps_screen_power_on() per la tile UDDA
 #include "meshtastic.h"           // meshtastic_set_active/announce/short_name
 #include "meshtastic_screen.h"    // meshtastic_screen_show()
@@ -184,17 +183,6 @@ static void on_handshake_clicked(lv_event_t *)
 // The icon-drawing helpers below fill the upper portion using LVGL primitives
 // (no image assets needed). The tile is clickable so future feature wiring
 // is a single lv_obj_add_event_cb call per tile.
-// Force the ROM USB/UART download mode on the next boot, then reset. Lets us
-// reflash the watch without the BOOT-button dance: it reappears as the ROM
-// USB-JTAG (esptool-ready), then reboots to normal after flashing.
-static void enter_download_mode()
-{
-    // TinyUSB (USB-OTG) board: this persists USB and reboots into the ROM
-    // USB-Serial-JTAG bootloader with the USB link kept alive, so the watch
-    // re-enumerates ready for esptool (same effect as the DTR/RTS reset-dance).
-    usb_persist_restart(RESTART_BOOTLOADER);
-}
-
 static lv_obj_t *make_tile(lv_obj_t *parent, const char *label_text)
 {
     lv_obj_t *tile = lv_obj_create(parent);
@@ -1616,7 +1604,6 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"USB SD")||!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"AirTag"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
-    if(!strcmp(name,"Download"))return LV_SYMBOL_DOWNLOAD;
     if(!strcmp(name,"Wardriver")||!strcmp(name,"Cameras")||!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
     if(!strcmp(name,"LoRa APRS")||!strcmp(name,"UDDA")||!strcmp(name,"ADS-B")||!strcmp(name,"Drone ID"))return LV_SYMBOL_GPS;
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE")||!strcmp(name,"Flock"))return LV_SYMBOL_WARNING;
@@ -1984,7 +1971,6 @@ void tools_screen_create()
     lv_obj_t *t_sentinel= make_tile(grid, "Sentinel");
     lv_obj_t *t_printer = make_tile(grid, "Printer");
     lv_obj_t *t_calmati = make_tile(grid, "Calmati");
-    lv_obj_t *t_download = make_tile(grid, "Download");
     lv_obj_t *t_mifare  = make_tile(grid, "Mifare");
     lv_obj_t *t_waterfall = make_tile(grid, "Waterfall");
     lv_obj_t *t_espnow  = make_tile(grid, "ESP-NOW");
@@ -2086,9 +2072,6 @@ void tools_screen_create()
         lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, art_px(20)-(int(calmati_icon.header.h)-art_px(calmati_icon.header.h))/2);
         lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
     }
-
-    // Download tile: reboot straight into USB download mode for easy reflashing.
-    lv_obj_add_event_cb(t_download, [](lv_event_t *) { if(tool_policy_enabled("Download"))enter_download_mode(); }, LV_EVENT_CLICKED, NULL);
 
     lv_obj_add_event_cb(t_meta, [](lv_event_t *) { meta_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_task, [](lv_event_t *) { task_manager_show(); }, LV_EVENT_CLICKED, NULL);

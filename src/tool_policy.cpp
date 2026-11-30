@@ -138,7 +138,7 @@ void tool_policy_load(){
         for(size_t pos=0;pos<data.size();){
             size_t end=data.find('\n',pos);if(end==data.npos)end=data.size();
             auto ref=data.substr(pos,end-pos);
-            if(!ref.empty()&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
+            if(!ref.empty()&&ref!="Download"&&ref!="Duress"&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
             pos=end+1;
         }
     }

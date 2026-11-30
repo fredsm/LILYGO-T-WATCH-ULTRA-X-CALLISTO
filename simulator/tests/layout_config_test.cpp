@@ -58,8 +58,8 @@ constexpr const char* custom=
     "home.swipe_down=gps\n"
     "home.back=calendar\n"
     "home.power=settings\n"
-    "tools.order=Task Mgr,Duress,Time\n"
-    "tools.hide=Mouse,Duress\n"
+    "tools.order=Task Mgr,Duress,Download,Time\n"
+    "tools.hide=Mouse,Duress,Download\n"
     "quick.controls=brightness,gps,wifi\n"
     "quick.actions=lock,settings\n";
 }
@@ -68,10 +68,10 @@ int main(){
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
     CHECK(c.shortcut_count==8);
-    CHECK(c.tool_count==45&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==44&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"SD Manager"));
-    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress"));
+    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
@@ -83,6 +83,10 @@ int main(){
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
     CHECK(parse("shortcuts.tools=Time,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
+    CHECK(parse("shortcuts.tools=Time,Download,Duress,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
+    CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[0]),"Time"));
+    CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[1]),"Layout Manager"));
+    CHECK(!parse("shortcuts.tools=Download,Download",new_tool));
     CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
     CHECK(!parse("shortcuts.tools=unknown",new_tool));
 #ifdef TWATCH_ADDON_SDK
@@ -95,7 +99,7 @@ int main(){
 
     // Reject whole files without changing the caller's last good configuration.
     for(auto* bad:{"home.power=not_a_screen","home.power=time\nhome.power=gps",
-        "tools.order=Time,Time","tools.order=Duress,Duress","tools.hide=Duress,","tools.hide=unknown","quick.controls=gps,","quick.actions=lock,lock",
+        "tools.order=Time,Time","tools.order=Duress,Duress","tools.order=Download,Download","tools.hide=Duress,","tools.hide=unknown","quick.controls=gps,","quick.actions=lock,lock",
         "bad=key","home.back=none\nhome.swipe_down=none","home.back=none\nquick.actions=lock"}){
         CHECK(!parse(bad,c));CHECK(c.home[5]==HomeTarget::Settings);
     }
@@ -221,6 +225,7 @@ int main(){
     sim::show_home();pump();
     swipe(330,250,-240,0);CHECK(tools_screen_is_active());
     CHECK(!label(lv_screen_active(),"Duress"));
+    CHECK(!label(lv_screen_active(),"Download"));
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");
     CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==0);
 #ifdef TWATCH_ADDON_SDK

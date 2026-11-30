@@ -15,7 +15,7 @@ const char* const tools[]={
     "Pager","TPMS","LoRa APRS","Tesla CP","AirTag","Skimmers","Evil Twin","Flock",
     "Radar","Meta","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
     "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sentinel","Printer",
-    "Calmati","Download","Mifare","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
+    "Calmati","Mifare","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
     "Mic Rec","Assist","Panel","NFC Compare","WPA3 SAE","Layout Manager","SD Manager"
 };
 static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory mismatch");
@@ -36,16 +36,23 @@ template<size_t N> int find(const char* s,const char* const(&names)[N]){
     for(unsigned i=0;i<N;++i)if(!strcmp(s,names[i]))return int(i);
     return -1;
 }
+// Retired IDs are accepted only in tool lists, keeping existing SD/internal
+// layouts valid while never creating a tile or shortcut for those IDs.
+unsigned retired_tool_bit(const char* token){
+    if(!strcmp(token,"Duress"))return 1u;
+    if(!strcmp(token,"Download"))return 2u;
+    return 0;
+}
 template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,uint8_t& count,bool legacy_tools=false){
-    count=0;bool seen[N]={};bool retired_seen=false;
+    count=0;bool seen[N]={};unsigned retired_seen=0;
     if(!*s)return true;
     while(true){
         char* comma=strchr(s,',');if(comma)*comma=0;
         auto* token=trim(s);
-        if(legacy_tools&&!strcmp(token,"Duress")){
-            // Retired built-in ID: preserve existing exported layouts.
-            if(retired_seen)return false;
-            retired_seen=true;
+        const unsigned retired=legacy_tools?retired_tool_bit(token):0;
+        if(retired){
+            if(retired_seen&retired)return false;
+            retired_seen|=retired;
         }else{
             int id=find(token,names);
             if(id<0||seen[id]||count>=N)return false;
@@ -65,14 +72,15 @@ int addon_ref(LayoutConfig& c,const char* ref){
     memcpy(c.addon_pool+c.addon_used,ref,n);c.addon_used+=n;return i;
 }
 bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count,bool shortcuts=false){
-    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1]={};bool retired_seen=false;
+    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1]={};unsigned retired_seen=0;
     if(!*value)return true;
     while(true){
         auto* comma=strchr(value,',');if(comma)*comma=0;
         auto* token=trim(value);
-        if(!strcmp(token,"Duress")){
-            if(retired_seen)return false;
-            retired_seen=true;
+        const unsigned retired=retired_tool_bit(token);
+        if(retired){
+            if(retired_seen&retired)return false;
+            retired_seen|=retired;
         }else{
             int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):find(token,tools);
             if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}

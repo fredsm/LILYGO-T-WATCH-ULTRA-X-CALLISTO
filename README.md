@@ -89,7 +89,8 @@
 - Tamagotchi-style goldfish that meets Pwnagotchi units, reacts to tails, and eats captured WPA handshakes / PMKIDs (passive, authorized testing only).
 
 **System & misc**
-- Task Mgr · Layout Manager · USB SD (mass storage) · Download
+- Task Mgr · Layout Manager · USB SD (mass storage)
+- Firmware flashing: Settings > USB Bootloader (confirmation required)
 - Mic Rec · Assist · Calmati · UDDA · Cameras · Printer
 
 ---
