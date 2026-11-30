@@ -14,7 +14,8 @@ home.back = settings
 home.power = gps
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
-# front, remaining tiles retain factory order. Hide only changes presentation.
+# front, remaining tiles retain factory order. Unknown tool names are ignored.
+# Hide only changes presentation.
 tools.order = Layout Manager, Memory Details, SD Manager, Time, Wardriver, Scanner, WiFi, Analyze, Mouse, Pager, TPMS, LoRa APRS, Tesla CP, AirTag, Skimmers, Evil Twin, Flock, Radar, Meta, Task Mgr, Pet, Pwn, Cameras, Deauth, ARP MitM, BLE Audit, Drone ID, GATT, Phantom, RID Spoof, Sentinel, Printer, T-Dongle-C5, Mifare, Waterfall, ESP-NOW, Car, UDDA, ADS-B, Mic Rec, Assist, Panel, NFC Compare, WPA3 SAE
 tools.hide =
 

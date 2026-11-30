@@ -36,27 +36,20 @@ template<size_t N> int find(const char* s,const char* const(&names)[N]){
     for(unsigned i=0;i<N;++i)if(!strcmp(s,names[i]))return int(i);
     return -1;
 }
-// Retired IDs are accepted only in tool lists, keeping existing SD/internal
-// layouts valid while never creating a tile or shortcut for those IDs.
-unsigned retired_tool_bit(const char* token){
-    if(!strcmp(token,"Duress"))return 1u;
-    if(!strcmp(token,"Download"))return 2u;
-    if(!strcmp(token,"USB SD"))return 4u;
-    return 0;
-}
-template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,uint8_t& count,bool legacy_tools=false){
-    count=0;bool seen[N]={};unsigned retired_seen=0;
+// Tool lists tolerate unavailable names so a changed tool inventory cannot
+// invalidate an otherwise valid layout. Other lists remain strict.
+template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,uint8_t& count,bool ignore_unknown=false){
+    count=0;bool seen[N]={};
     if(!*s)return true;
     while(true){
         char* comma=strchr(s,',');if(comma)*comma=0;
         auto* token=trim(s);
-        const unsigned retired=legacy_tools?retired_tool_bit(token):0;
-        if(retired){
-            if(retired_seen&retired)return false;
-            retired_seen|=retired;
+        if(!*token)return false; // malformed list, not an unavailable tool
+        const int id=find(token,names);
+        if(id<0){
+            if(!ignore_unknown)return false;
         }else{
-            int id=legacy_tools?layout_tool_id(token):find(token,names);
-            if(id<0||unsigned(id)>=N||seen[id]||count>=N)return false;
+            if(seen[id]||count>=N)return false;
             seen[id]=true;out[count++]=uint8_t(id);
         }
         if(!comma)return true;
@@ -73,18 +66,19 @@ int addon_ref(LayoutConfig& c,const char* ref){
     memcpy(c.addon_pool+c.addon_used,ref,n);c.addon_used+=n;return i;
 }
 bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count,bool shortcuts=false){
-    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1]={};unsigned retired_seen=0;
+    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1]={};
     if(!*value)return true;
     while(true){
         auto* comma=strchr(value,',');if(comma)*comma=0;
         auto* token=trim(value);
-        const unsigned retired=retired_tool_bit(token);
-        if(retired){
-            if(retired_seen&retired)return false;
-            retired_seen|=retired;
-        }else{
-            int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):layout_tool_id(token);
-            if(i<0){int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;}
+        if(!*token)return false;
+        int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):layout_tool_id(token);
+        // Preserve well-formed dormant add-on references for future installs.
+        // Unknown ordinary tool names are skipped, not special-cased.
+        if(i<0&&twatch::addons::tool_reference(token)){
+            int a=addon_ref(c,token);if(a<0)return false;i=LAYOUT_TOOL_COUNT+a;
+        }
+        if(i>=0){
             if(seen[i])return false;seen[i]=true;out[count++]=uint8_t(i);
         }
         if(!comma)return true;value=comma+1;
@@ -113,8 +107,6 @@ static LAYOUT_CONSTEXPR LayoutConfig inventory(){
 const char* layout_tool_name(unsigned id){return id<LAYOUT_TOOL_COUNT?tools[id]:nullptr;}
 int layout_tool_id(const char* name){
     if(!name)return -1;
-    // Keep old imported layouts and saved enable/disable preferences valid.
-    if(!strcmp(name,"Calmati"))name="T-Dongle-C5";
     return find(name,tools);
 }
 static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output,bool complete){

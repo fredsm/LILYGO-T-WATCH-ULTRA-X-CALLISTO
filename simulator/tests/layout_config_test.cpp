@@ -90,18 +90,21 @@ int main(){
     CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[0]),"Time"));
     CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[1]),"Layout Manager"));
     CHECK(parse("tools.order=SD Manager,USB SD,Time\ntools.hide=USB SD",new_tool));
-    CHECK(!parse("shortcuts.tools=Download,Download",new_tool));
+    CHECK(parse("shortcuts.tools=Download,Download",new_tool)&&new_tool.shortcut_count==0);
     CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
-    CHECK(!parse("shortcuts.tools=unknown",new_tool));
+    CHECK(parse("shortcuts.tools=unknown",new_tool)&&new_tool.shortcut_count==0);
     const int dongle_id=layout_tool_id("T-Dongle-C5");
-    CHECK(dongle_id>=0&&layout_tool_id("Calmati")==dongle_id);
-    CHECK(parse("tools.order=Calmati,Time\ntools.hide=Calmati\nshortcuts.tools=Calmati",new_tool));
-    CHECK(new_tool.tools[0]==dongle_id&&new_tool.hidden[dongle_id]&&new_tool.shortcuts[0]==dongle_id);
-    CHECK(!strcmp(layout_tool_name(dongle_id),"T-Dongle-C5"));
-    CHECK(!parse("tools.order=Calmati,T-Dongle-C5",new_tool));
-    CHECK(!parse("shortcuts.tools=Calmati,T-Dongle-C5",new_tool));
+    CHECK(dongle_id>=0&&layout_tool_id("Calmati")==-1);
+    CHECK(parse("tools.order=Calmati,Time,Future Tool,T-Dongle-C5\ntools.hide=Calmati,Mouse\nshortcuts.tools=Calmati,T-Dongle-C5,Future Tool",new_tool));
+    CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Time")&&new_tool.tools[1]==dongle_id);
+    CHECK(!new_tool.hidden[dongle_id]&&new_tool.hidden[layout_tool_id("Mouse")]);
+    CHECK(new_tool.shortcut_count==1&&new_tool.shortcuts[0]==dongle_id);
+    CHECK(parse("tools.order=Future Tool,Future Tool\ntools.hide=Future Tool",new_tool));
+    CHECK(new_tool.tool_count==LAYOUT_TOOL_COUNT&&!new_tool.hidden[dongle_id]);
+    CHECK(!parse("tools.order=Future Tool,Time,Time",new_tool));
+    CHECK(!parse("shortcuts.tools=Future Tool,",new_tool));
 #ifdef TWATCH_ADDON_SDK
-    CHECK(parse("shortcuts.tools=Add-on Manager,addon:net.example.demo/main",new_tool)&&new_tool.shortcut_count==2);
+    CHECK(parse("shortcuts.tools=Add-on Manager,Future Tool,addon:net.example.demo/main",new_tool)&&new_tool.shortcut_count==2);
 #endif
 
     CHECK(parse("tools.order=Layout Manager,Time\ntools.hide=Layout Manager",new_tool));
@@ -110,7 +113,7 @@ int main(){
 
     // Reject whole files without changing the caller's last good configuration.
     for(auto* bad:{"home.power=not_a_screen","home.power=time\nhome.power=gps",
-        "tools.order=Time,Time","tools.order=Duress,Duress","tools.order=Download,Download","tools.hide=Duress,","tools.hide=unknown","quick.controls=gps,","quick.actions=lock,lock",
+        "tools.order=Time,Time","tools.hide=Duress,","quick.controls=gps,","quick.actions=lock,lock",
         "bad=key","home.back=none\nhome.swipe_down=none","home.back=none\nquick.actions=lock"}){
         CHECK(!parse(bad,c));CHECK(c.home[5]==HomeTarget::Settings);
     }
@@ -135,16 +138,17 @@ int main(){
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
     CHECK(layout_config().home[5]==HomeTarget::Gps);
-    // Legacy saved disable state survives the rename, and enabling the new
-    // label removes the old entry rather than leaving a hidden duplicate.
+    // Removed tool names never disable an unrelated or newly renamed tool.
     Preferences prefs;CHECK(prefs.begin("tool_policy",false));
-    prefs.putString("disabled","\nCalmati\n");prefs.end();
+    prefs.putString("disabled","\nCalmati\nFuture Tool\nT-Dongle-C5\n");prefs.end();
     tool_policy_load();
-    CHECK(!tool_policy_enabled("T-Dongle-C5")&&!tool_policy_enabled("Calmati"));
+    CHECK(!tool_policy_enabled("T-Dongle-C5"));
+    CHECK(!tool_policy_set("Calmati",false));
     CHECK(tool_policy_set("T-Dongle-C5",true));tool_policy_load();
-    CHECK(tool_policy_enabled("Calmati")&&tool_policy_enabled("T-Dongle-C5"));
-    CHECK(tool_policy_set("Calmati",false)&&!tool_policy_enabled("T-Dongle-C5"));
-    CHECK(tool_policy_set("T-Dongle-C5",true));
+    CHECK(tool_policy_enabled("T-Dongle-C5"));
+    CHECK(prefs.begin("tool_policy",true));
+    CHECK(!std::strstr(prefs.getString("disabled","").c_str(),"Calmati"));
+    CHECK(!std::strstr(prefs.getString("disabled","").c_str(),"Future Tool"));prefs.end();
     // Policy is independent of profile and rejects starts even via service APIs.
     tools_screen_show();pump();
     auto* tm=label(lv_screen_active(),"Tools Manager");CHECK(tm);

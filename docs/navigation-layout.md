@@ -238,8 +238,11 @@ the original Tools action; normal tool exit behavior remains unchanged.
   hidden by `tools.hide` are not shown. This lets a short list act as favorites.
 - `tools.hide`: exact existing tile labels to hide from this grid. Does not
   disable a service or remove its implementation. An empty value hides none.
-  Older layouts using the name Calmati resolve to T-Dongle-C5, preserving ordering, visibility and favorites.
-  Retired Duress, Download and USB SD IDs in older order/hide/shortcut lists are ignored for upgrade compatibility. Firmware download mode is now available only from Settings > USB Bootloader.
+  Unknown or unavailable built-in tool names in order, hide and shortcut lists
+  are skipped automatically. Update the layout file to use a renamed tool
+  explicitly; there are no legacy name aliases. Well-formed add-on references
+  remain dormant until installed. Firmware download mode is available only
+  from Settings > USB Bootloader.
 - `quick.controls`: exact order of visible large tiles. Available IDs:
   `wifi, bluetooth, gps, lora, nfc, brightness`. Unlisted tiles are hidden.
 - `quick.actions`: exact order of visible bottom buttons: `settings, lock`.
@@ -254,8 +257,8 @@ this is not an access-control mechanism.
 
 The file is limited to 4096 bytes and accepts blank lines, spaces, comments
 starting with `#`, CRLF/LF and a UTF-8 BOM. Missing keys inherit from the
-embedded default. Invalid keys, destinations, duplicate keys or list entries,
-unknown tile labels, malformed syntax, read failures and unsafe Settings
+embedded default. Invalid keys, destinations, duplicate keys or recognized list
+entries, malformed syntax, read failures and unsafe Settings
 reachability reject the entire candidate. Import never publishes an invalid
 file. Internal saves use a verified temporary file plus a previous-good
 backup; boot ignores an unfinished temporary file. If both internal files are

@@ -136,15 +136,13 @@ void tool_policy_load(){
         for(size_t pos=0;pos<data.size();){
             size_t end=data.find('\n',pos);if(end==data.npos)end=data.size();
             auto ref=data.substr(pos,end-pos);
-            int id=builtin(ref.c_str());if(id>=0)ref=layout_tool_name(id);
-            if(!ref.empty()&&ref!="Download"&&ref!="Duress"&&ref!="USB SD"&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
+            if(known(ref.c_str())&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
             pos=end+1;
         }
     }
     publish();
 }
 bool tool_policy_set(const char* ref,bool enabled){
-    int id=builtin(ref);if(id>=0)ref=layout_tool_name(id);
     if(!known(ref)||tool_policy_protected(ref))return false;
     if(tool_policy_enabled(ref)==enabled)return true;
     auto next=disabled;
