@@ -40,6 +40,9 @@ bool flock_check(const uint8_t*,int8_t,const char*,char){return true;}
 bool airtag_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return false;}
 bool flipper_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return false;}
 bool skimmer_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return true;}
+// Firmware lazily prepares PSRAM tables; synthetic observations have no table allocation.
+bool evil_twin_prepare(){return true;}
+bool counter_tail_prepare(){return true;}
 bool evil_twin_check(const uint8_t*,const char*,const char*,int8_t,uint8_t){return false;}
 bool skimmer_ad_match(const uint8_t*,int n,char* name,int size){if(n<=0)return false;std::snprintf(name,size,"SIM serial module");return true;}
 void skimmer_probe_start(const uint8_t*,esp_ble_addr_type_t){
