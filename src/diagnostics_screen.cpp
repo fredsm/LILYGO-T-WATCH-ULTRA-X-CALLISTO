@@ -16,6 +16,7 @@
 #include "i2c_bus_manager.h"
 #include "qspi_display.h"
 #include "radio_manager.h"
+#include "boot_recovery.h"
 #include "audio_manager.h"
 #include "task_manager.h"
 #include <lvgl.h>
@@ -135,13 +136,13 @@ void refresh() {
         (unsigned long)display.active_us,(unsigned long)display.max_wait_us,(unsigned long)display.max_submit_us,
         (unsigned long)display.max_transfer_us,(unsigned long)(display.bytes/1024),unsigned(QspiPipeline::capacity/1024));
     const auto r=radio_manager_stats();
-    lv_label_set_text_fmt(radio,"Job: %s | %lu ms%s\nCompleted: %lu | Rejected: %lu\nLock timeouts: %lu | Driver errors: %lu\nWiFi calls: %lu | Max: %lu us\nBLE calls: %lu | Max: %lu us\nLast failure: %s\nStage: %s (0x%lx)\nFailure RAM: %lu KB free / %lu KB block",
+    lv_label_set_text_fmt(radio,"Job: %s | %lu ms%s\nCompleted: %lu | Rejected: %lu\nLock timeouts: %lu | Driver errors: %lu\nWiFi calls: %lu | Max: %lu us\nBLE calls: %lu | Max: %lu us\nLast failure: %s\nStage: %s (0x%lx)\nFailure RAM: %lu KB free / %lu KB block\n%s\nPrevious startup: %s",
         radio_job_name(r.job),(unsigned long)r.job_ms,r.suspended?" (draining)":"",
         (unsigned long)r.completed,(unsigned long)r.rejected,(unsigned long)r.lock_timeouts,
         (unsigned long)r.failures,(unsigned long)r.wifi_calls,(unsigned long)r.wifi_max_us,
         (unsigned long)r.ble_calls,(unsigned long)r.ble_max_us,
         radio_failure_name(r.last_failure),r.last_stage,(unsigned long)r.last_error,
-        (unsigned long)(r.failure_free/1024),(unsigned long)(r.failure_largest/1024));
+        (unsigned long)(r.failure_free/1024),(unsigned long)(r.failure_largest/1024),boot_recovery_description(),boot_risk_previous());
     const auto g=gps_service_stats();
     lv_label_set_text_fmt(gps,"Parser: %s\nBytes: %lu | Sentences: %lu\nBacklog peak: %lu B | Full reads: %lu",
         g.worker?"Worker":"Fallback / simulated",(unsigned long)g.bytes,(unsigned long)g.sentences,

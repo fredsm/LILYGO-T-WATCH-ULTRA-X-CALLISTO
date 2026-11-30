@@ -1,6 +1,7 @@
 // Linker wrappers around shared controller lifecycle calls, not packet handling.
 #ifndef TWATCH_SIMULATOR
 #include "radio_manager.h"
+#include "memory_manager.h"
 #include <esp_wifi.h>
 #include <esp_bt.h>
 #include <esp_bt_main.h>
@@ -44,7 +45,15 @@ extern "C" esp_err_t __wrap_esp_wifi_set_mode(wifi_mode_t mode){
 }
 WRAP0(esp_wifi_connect,WifiUp)
 WRAP0(esp_wifi_disconnect,WifiDown)
-WRAP1(esp_bt_controller_init,BleUp,esp_bt_controller_config_t*)
+extern "C" esp_err_t __real_esp_bt_controller_init(esp_bt_controller_config_t*);
+extern "C" esp_err_t __wrap_esp_bt_controller_init(esp_bt_controller_config_t* cfg){
+    return guarded(RadioAction::BleUp,"esp_bt_controller_init",[&]{
+        // Protect every controller startup, even a caller outside the scan manager.
+        if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE && !tw_memory::radio_ready())
+            return esp_err_t(ESP_ERR_NO_MEM);
+        return __real_esp_bt_controller_init(cfg);
+    });
+}
 WRAP1(esp_bt_controller_enable,BleUp,esp_bt_mode_t)
 WRAP0(esp_bt_controller_disable,BleDown)
 WRAP0(esp_bt_controller_deinit,BleDown)

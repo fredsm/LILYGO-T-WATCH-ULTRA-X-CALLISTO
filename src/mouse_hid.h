@@ -11,17 +11,15 @@ enum {
     MOUSE_BTN_MIDDLE = 0x04,
 };
 
-// Bring up BLE and start advertising as a HID mouse. Returns false if BLE is
-// already held by the scanners (AirTag / wardriver) — they share a single GAP
-// callback slot and must be stopped first.
+// Claim the radio and queue checked asynchronous HID registration.
+// False means admission/setup failed; true may still be starting.
 bool mouse_hid_start();
-
-// Stop advertising and tear the BLE stack back down (controller memory is kept,
-// so the scanners can reclaim BLE afterwards).
 void mouse_hid_stop();
-
-bool mouse_hid_is_running();      // BLE up (advertising or connected)
-bool mouse_hid_is_connected();    // a host is currently connected
+void mouse_hid_tick();           // UI owner, including when screen is hidden
+bool mouse_hid_is_running();     // includes startup and cleanup
+bool mouse_hid_is_starting();
+bool mouse_hid_is_stopping();
+bool mouse_hid_is_connected();   // encrypted and subscribed to reports
 
 // Send a relative pointer movement (clamped to the HID ±127 range).
 void mouse_hid_move(int dx, int dy);

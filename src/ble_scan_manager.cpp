@@ -1,4 +1,5 @@
 #include "memory_manager.h"
+#include "boot_recovery.h"
 #include "radio_manager.h"
 #include "ble_scan_manager.h"
 #include "esp_bt.h"
@@ -11,6 +12,7 @@
 
 static ble_scan_cb_t     s_consumers[BLE_SCAN_MAX_CONSUMERS] = {};
 static int               s_consumer_count = 0;
+static bool              s_exclusive = false; // private GAP/GATTS owner
 static int               s_stack_holds    = 0;   // ble_stack_acquire() refs
 static ble_gap_forward_t s_gap_forward    = nullptr;
 
@@ -102,19 +104,27 @@ static bool stack_up()
     bool ok = true;
     if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
         esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+        boot_risk_set(BootRisk::BleControllerInit);
         ok = (esp_bt_controller_init(&bt_cfg) == ESP_OK);
+        boot_risk_set(BootRisk::None);
         Serial.printf("[BLE] controller_init ok=%d\n", ok);
     }
     if (ok && esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) {
+        boot_risk_set(BootRisk::BleControllerEnable);
         ok = (esp_bt_controller_enable(ESP_BT_MODE_BLE) == ESP_OK);
+        boot_risk_set(BootRisk::None);
         Serial.printf("[BLE] controller_enable ok=%d\n", ok);
     }
     if (ok && esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED) {
+        boot_risk_set(BootRisk::BleHostInit);
         ok = (esp_bluedroid_init() == ESP_OK);
+        boot_risk_set(BootRisk::None);
         Serial.printf("[BLE] bluedroid_init ok=%d\n", ok);
     }
     if (ok && esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED) {
+        boot_risk_set(BootRisk::BleHostEnable);
         ok = (esp_bluedroid_enable() == ESP_OK);
+        boot_risk_set(BootRisk::None);
         Serial.printf("[BLE] bluedroid_enable ok=%d\n", ok);
     }
     if (!ok) {
@@ -128,7 +138,14 @@ static bool stack_up()
         Serial.println("[BLE] stack_up FAILED"); return false;
     }
 
-    esp_ble_gap_register_callback(gap_cb);
+    if (esp_ble_gap_register_callback(gap_cb) != ESP_OK) {
+        radio_note_failure(RadioFailure::Driver,"BLE GAP callback");
+        if(controller_was_idle){
+            esp_bluedroid_disable(); esp_bluedroid_deinit();
+            esp_bt_controller_disable(); esp_bt_controller_deinit();
+        }
+        return false;
+    }
     Serial.println("[BLE] stack_up OK");
     return true;
 }
@@ -152,11 +169,13 @@ static void arm_scanning()
 
 static void tear_down_controller()
 {
-    esp_ble_gap_stop_scanning();
-    esp_bluedroid_disable();
-    esp_bluedroid_deinit();
-    esp_bt_controller_disable();
-    esp_bt_controller_deinit();
+    if(esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_ENABLED){
+        esp_ble_gap_stop_scanning();
+        if(esp_bluedroid_disable()!=ESP_OK)return;
+    }
+    if(esp_bluedroid_get_status()==ESP_BLUEDROID_STATUS_INITIALIZED && esp_bluedroid_deinit()!=ESP_OK)return;
+    if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED && esp_bt_controller_disable()!=ESP_OK)return;
+    if(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_INITED)esp_bt_controller_deinit();
 }
 
 // The stack stays up while anyone — scanner or GATT holder — still wants it.
@@ -164,7 +183,9 @@ static int total_users() { return s_consumer_count + s_stack_holds; }
 
 bool ble_scan_add(ble_scan_cb_t cb)
 {
-    if (!cb) return false;
+    RadioTransition transition;
+    if (!transition || !cb) return false;
+    if(s_exclusive){radio_note_failure(RadioFailure::Busy,"BLE mouse owns radio");return false;}
 
     // Idempotent: already-registered cbs aren't added twice.
     for (int i = 0; i < s_consumer_count; i++)
@@ -188,6 +209,8 @@ bool ble_scan_add(ble_scan_cb_t cb)
 
 void ble_scan_remove(ble_scan_cb_t cb)
 {
+    RadioTransition transition;
+    if(!transition)return;
     for (int i = 0; i < s_consumer_count; i++) {
         if (s_consumers[i] == cb) {
             for (int j = i; j < s_consumer_count - 1; j++)
@@ -207,6 +230,9 @@ void ble_scan_remove(ble_scan_cb_t cb)
 
 bool ble_stack_acquire()
 {
+    RadioTransition transition;
+    if(!transition)return false;
+    if(s_exclusive){radio_note_failure(RadioFailure::Busy,"BLE mouse owns radio");return false;}
     if (total_users() == 0 && !stack_up())
         return false;
     s_stack_holds++;
@@ -215,6 +241,8 @@ bool ble_stack_acquire()
 
 void ble_stack_release()
 {
+    RadioTransition transition;
+    if(!transition)return;
     if (s_stack_holds <= 0) return;
     s_stack_holds--;
     if (total_users() == 0)
@@ -234,4 +262,37 @@ bool ble_scan_active()
 int ble_scan_consumer_count()
 {
     return s_consumer_count;
+}
+
+// An exclusive peripheral installs its own GAP/GATTS callbacks. Never attach
+// to an existing controller (even if no scan is running).
+bool ble_exclusive_acquire()
+{
+    RadioTransition transition;
+    if(!transition)return false;
+    if(s_exclusive || total_users()!=0 ||
+       esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE ||
+       esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_UNINITIALIZED){
+        radio_note_failure(RadioFailure::Busy,"BLE already owned");return false;
+    }
+    wifi_mode_t mode;
+    if(!radio_action_allowed(RadioAction::BleUp,esp_wifi_get_mode(&mode)==ESP_OK,false))
+        return false;
+    if(!stack_up())return false;
+    s_exclusive=true;
+    return true;
+}
+bool ble_exclusive_release()
+{
+    RadioTransition transition;
+    if(!transition)return false;
+    if(!s_exclusive)return true;
+    tear_down_controller();
+    if(esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE ||
+       esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_UNINITIALIZED){
+        radio_note_failure(RadioFailure::Driver,"BLE teardown incomplete");
+        return false;
+    }
+    s_exclusive=false;
+    return true;
 }

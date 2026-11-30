@@ -5,6 +5,7 @@
 #include "power_hold.h"
 #include "power_lifecycle.h"
 #include "radio_manager.h"
+#include "mouse_hid.h"
 #include "audio_manager.h"
 #include "storage_manager.h"
 #include "spi_bus_manager.h"
@@ -660,6 +661,7 @@ void deepsleep(){
         diagnostics_pause();pause_cpu_governor();screenlock();screenoff();
         radio_manager_suspend(true);audio_suspend(true);
         gps_service_session(false);
+        mouse_hid_stop();
 #ifndef TWATCH_SIMULATOR
         adsb_stop();wake_word_stop();mic_rec_stop();alarm_stop_chime_loop();
         tpms_request_stop();mifare_dict_request_stop();usb_sd_stop();
@@ -673,7 +675,8 @@ void deepsleep(){
 #ifdef TWATCH_ADDON_SDK
             if(!addon_sdk_shutdown_poll())blocked|=BlockAddon;
 #endif
-            if(radio_job_busy())blocked|=BlockRadio;
+            mouse_hid_tick();
+            if(radio_job_busy() || mouse_hid_is_running())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
 #ifndef TWATCH_SIMULATOR
             alarm_service_audio();

@@ -112,6 +112,8 @@
 #include "webpanel.h"
 #include "console.h"
 #include "phone_link.h"
+#include "mouse_hid.h"
+#include "boot_recovery.h"
 #include "pet_screen.h"
 #include "handshake.h"
 #include "matrix_bg.h"
@@ -1498,6 +1500,8 @@ static bool navigation_edge_action(EdgeAction action){
 
 void setup()
 {
+    boot_recovery_begin();
+    boot_risk_capture();
     radio_manager_init();
     event_manager_init();
     ui_task_claim();
@@ -1530,6 +1534,7 @@ void setup()
         Serial.printf("[boot] reset reason: %s | free heap %u B | largest block %u B\n",
                       why, (unsigned)ESP.getFreeHeap(),
                       (unsigned)ESP.getMaxAllocHeap());
+        Serial.printf("[boot] previous in-flight startup: %s\n",boot_risk_previous());
     }
 
     spi_bus_init();
@@ -2081,13 +2086,18 @@ void setup()
     wifi_creds_seed_from_sd();
     // Auto-connect to a remembered WiFi (or one seeded from /wifi.txt on the SD),
     // so NTP + geolocation come up without ever touching the tiny keyboard.
-    wifi_creds_autoconnect();
+    if(!boot_recovery_active()){
+        boot_risk_set(BootRisk::AutoWifi);
+        wifi_creds_autoconnect();
+        boot_risk_set(BootRisk::None);
+    }
+    else Serial.println("[boot] Recovery: automatic WiFi and add-on startup skipped; manual controls available");
     power_note_activity(millis());
     gps_service_init();
     i2c_bus_runtime(true);
     diagnostics_init();
 #ifdef TWATCH_ADDON_SDK
-    json_autostart_begin();
+    if(!boot_recovery_active())json_autostart_begin();
 #endif
     // UI ownership stays on the board's Arduino Core 1. Give its loop
     // precedence over the flexible background workers once boot is ready.
@@ -2103,6 +2113,7 @@ void loop()
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
     if (power_shutting_down()) { delay(5); return; }
+    mouse_hid_tick();
     layout_manager_screen_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls

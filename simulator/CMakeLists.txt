@@ -264,3 +264,7 @@ add_executable(psram_table_test tests/psram_table_test.cpp)
 target_include_directories(psram_table_test PRIVATE ../src/sim/mock)
 target_compile_definitions(psram_table_test PRIVATE TWATCH_SIMULATOR)
 add_test(NAME psram_result_table_allocation COMMAND psram_table_test)
+
+add_executable(mouse_recovery_test tests/mouse_recovery_test.cpp)
+target_compile_definitions(mouse_recovery_test PRIVATE TWATCH_SIMULATOR=1)
+add_test(NAME mouse_startup_and_boot_recovery COMMAND mouse_recovery_test)

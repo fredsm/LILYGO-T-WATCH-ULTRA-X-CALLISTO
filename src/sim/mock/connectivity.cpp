@@ -5,6 +5,9 @@ namespace { bool mouse=false,web=false; }
 bool mouse_hid_start(){
     if(!tool_policy_enabled("Mouse"))return false;mouse=true;return true;}
 void mouse_hid_stop(){mouse=false;}
+void mouse_hid_tick(){}
+bool mouse_hid_is_starting(){return false;}
+bool mouse_hid_is_stopping(){return false;}
 bool mouse_hid_is_running(){return mouse;}
 bool mouse_hid_is_connected(){return mouse;}
 void mouse_hid_move(int,int){}

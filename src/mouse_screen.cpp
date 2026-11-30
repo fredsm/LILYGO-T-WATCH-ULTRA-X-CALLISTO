@@ -1,6 +1,7 @@
 #include "tool_policy.h"
 #include "mouse_screen.h"
 #include "mouse_hid.h"
+#include "radio_manager.h"
 #include <LilyGoLib.h>
 #include <stdlib.h>   // abs
 
@@ -20,8 +21,9 @@ static lv_obj_t *start_label;
 static lv_obj_t *trackpad;
 static lv_obj_t *hint_label;
 
-// Set when mouse_hid_start() fails because the BLE scanners hold the radio.
+// Keep an admission/startup failure visible after the radio has been released.
 static bool s_ble_busy = false;
+static bool s_start_pending = false;
 
 // Trackpad touch tracking
 static lv_coord_t s_last_x,  s_last_y;    // previous point — for delta movement
@@ -33,7 +35,7 @@ static bool       s_moved;                // travelled beyond TAP_SLOP_PX?
 static void update_start_button()
 {
     bool running = mouse_hid_is_running();
-    lv_label_set_text(start_label, running ? "STOP" : "START");
+    lv_label_set_text(start_label, mouse_hid_is_stopping() ? "STOPPING" : running ? "STOP" : "START");
     lv_obj_set_style_bg_color(start_btn,
         running ? lv_color_make(0xCC, 0x00, 0x00)
                 : lv_color_make(0x00, 0xAA, 0x44),
@@ -42,9 +44,25 @@ static void update_start_button()
 
 static void update_status()
 {
+    if(s_start_pending && !mouse_hid_is_starting()){
+        s_start_pending=false;
+        s_ble_busy=!mouse_hid_is_running() || mouse_hid_is_stopping();
+    }
+    if(mouse_hid_is_starting()){
+        lv_label_set_text(status_label,"Starting Bluetooth mouse...");
+        return;
+    }
+    if(mouse_hid_is_stopping()){
+        lv_label_set_text(status_label,"Releasing Bluetooth...");
+        return;
+    }
     if (!mouse_hid_is_running()) {
         if (s_ble_busy) {
-            lv_label_set_text(status_label, "BLE busy - stop AirTag / wardriver");
+            auto r=radio_manager_stats();
+            if(r.last_failure==RadioFailure::LowMemory)
+                lv_label_set_text_fmt(status_label,"Low internal RAM (%lu KB block)",(unsigned long)(r.failure_largest/1024));
+            else
+                lv_label_set_text_fmt(status_label,"%s: %s",radio_failure_name(r.last_failure),r.last_stage);
             lv_obj_set_style_text_color(status_label, lv_color_make(0xFF, 0xAA, 0x00), LV_PART_MAIN);
         } else {
             lv_label_set_text(status_label, "Stopped");
@@ -82,8 +100,10 @@ static void on_start_stop(lv_event_t *)
     if (mouse_hid_is_running()) {
         mouse_hid_stop();
         s_ble_busy = false;
+        s_start_pending = false;
     } else {
         s_ble_busy = !mouse_hid_start();
+        s_start_pending = mouse_hid_is_starting();
     }
     update_start_button();
     update_status();
