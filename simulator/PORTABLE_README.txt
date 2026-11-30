@@ -67,10 +67,11 @@ Time. Back or a rightward/downward swipe from Time returns to the screen that
 opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 
 Full power-off: hold Power (or F2) for five seconds until the watch blanks,
-then release. Only another five-second Power hold wakes it, showing a simulated boot.
+then release. Another five-second Power or Back hold wakes it, showing a simulated boot.
 The hardware panel and F5 cannot wake a powered-off watch.
-ScreenOff Timer in Settings defaults to 60 secs (Off / 60 secs / 3000 secs).
-A short Power press wakes normal screen-off without changing pages.
+Screen Off Idle Timer defaults to 60 secs (60 / 300 / Never).
+Auto Lock Idle Timer defaults to 300 secs (300 / 3600 / Never).
+A short Power or Back press wakes normal screen-off without changing pages.
 
 CPU Frequency: choose 80 / 160 / 240 MHz (default) or Auto in Settings. The simulated
 hardware panel shows the current frequency; this does not change the host CPU

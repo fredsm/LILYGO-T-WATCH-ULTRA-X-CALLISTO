@@ -21,11 +21,14 @@
 #include "gps_service.h"
 #include "gps_screen.h"
 #include "pin_lock_screen.h"
+#include "event_manager.h"
+#include "esp32-hal-tinyusb.h"
 #include <LilyGoLib.h>
 #include <lvgl.h>
 #include <Preferences.h>
 #ifndef TWATCH_SIMULATOR
 #include <esp_sleep.h>
+#include <driver/rtc_io.h>
 #include <esp32-hal-cpu.h>
 #include <esp_attr.h>
 #include <esp_idf_version.h>
@@ -230,7 +233,17 @@ void resume_cpu_governor() {
         start_governor();
     }
 }
-uint32_t last_activity = 0, screenoff_timeout = 60000;
+uint32_t last_activity = 0, screenoff_timeout = POWER_DEFAULT_SCREENOFF_MS;
+uint32_t autolock_timeout = POWER_DEFAULT_AUTOLOCK_MS;
+enum class ShutdownTarget { Sleep, Restart, Bootloader };
+ShutdownTarget shutdown_target = ShutdownTarget::Sleep;
+bool lock_due(uint32_t now) {
+    return autolock_timeout && !pin_lock_active() &&
+           uint32_t(now-last_activity)>=autolock_timeout;
+}
+void apply_idle_lock(uint32_t now) {
+    if (lock_due(now)) pin_lock_activate();
+}
 bool consume_click = false;
 bool locked = false, off = false, asleep = false, requested = false;
 bool light_asleep=false;
@@ -374,6 +387,11 @@ void power_set_screenoff_timeout(uint32_t ms, uint32_t now) {
     power_note_activity(now);
 }
 uint32_t power_get_screenoff_timeout() { return screenoff_timeout; }
+void power_set_autolock_timeout(uint32_t ms, uint32_t now) {
+    autolock_timeout = ms;
+    power_note_activity(now);
+}
+uint32_t power_get_autolock_timeout() { return autolock_timeout; }
 
 bool power_screen_locked() { return locked; }
 bool power_screen_off() { return off; }
@@ -494,7 +512,7 @@ uint32_t idle_blockers(){
         if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
         if(i2c_bus_failures()!=before)blocked|=BlockI2c;
     }
-    if(digitalRead(PMU_INT)==LOW)blocked|=BlockIrq;
+    if(digitalRead(PMU_INT)==LOW || digitalRead(0)==LOW)blocked|=BlockIrq;
 #endif
     return blocked;
 }
@@ -502,12 +520,17 @@ void resume_admission(){
     storage_resume();radio_manager_suspend(false);audio_suspend(false);
 }
 #ifndef TWATCH_SIMULATOR
+constexpr uint64_t back_wake_mask = 1ULL << GPIO_NUM_0;
+constexpr uint64_t button_wake_mask = (1ULL << PMU_INT) | back_wake_mask;
 bool arm_power_wakeup(){
     if(esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL)!=ESP_OK)return false;
+    // GPIO0 is the active-low Back/BOOT button and is RTC-capable on S3.
+    if(rtc_gpio_pullup_en(GPIO_NUM_0)!=ESP_OK || rtc_gpio_pulldown_dis(GPIO_NUM_0)!=ESP_OK)return false;
+    if(esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH,ESP_PD_OPTION_ON)!=ESP_OK)return false;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5,0,0)
-    return esp_sleep_enable_ext1_wakeup_io(1ULL<<PMU_INT,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
+    return esp_sleep_enable_ext1_wakeup_io(button_wake_mask,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
 #else
-    return esp_sleep_enable_ext1_wakeup(1ULL<<PMU_INT,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
+    return esp_sleep_enable_ext1_wakeup(button_wake_mask,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
 #endif
 }
 bool controllers_down(){
@@ -555,6 +578,14 @@ void lightsleep(){
     if(!arm_power_wakeup()){
         spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockDriver);return;
     }
+    if(autolock_timeout && !pin_lock_active()){
+        const uint32_t elapsed=millis()-last_activity;
+        const uint32_t remaining=elapsed>=autolock_timeout?1:autolock_timeout-elapsed;
+        if(esp_sleep_enable_timer_wakeup(uint64_t(remaining)*1000)!=ESP_OK){
+            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+            spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockDriver);return;
+        }
+    }
 #endif
     diagnostics_pause();pause_cpu_governor();screenlock();
     lifecycle.light_enter(millis());light_asleep=true;
@@ -562,15 +593,34 @@ void lightsleep(){
     // Mock wake is delivered by the simulated power-key contact.
 #else
     const auto result=esp_light_sleep_start();
+    const bool back_woke=result==ESP_OK && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1 &&
+        (esp_sleep_get_ext1_wakeup_status() & back_wake_mask);
+    rtc_gpio_hold_dis(GPIO_NUM_0);
+    rtc_gpio_deinit(GPIO_NUM_0);
+    pinMode(0,INPUT_PULLUP);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     spi_bus_lifecycle_end();
     light_asleep=false;
     lifecycle.light_exit(millis(),result==ESP_OK);
     resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
+    apply_idle_lock(millis());
+    if(back_woke){
+        event_take_back(); // consume the wake edge, never navigate on it
+        screenon();
+        pin_lock_handle_button();
+    }
     // The latched PMU IRQ is serviced by instance.loop() on the next tick.
     // Only an actual key edge lights the panel; charging IRQs merely wake CPU.
     // No rail or bus was torn down, so no peripheral is spuriously restarted.
 #endif
+}
+#ifdef TWATCH_SIMULATOR
+namespace { void sim_wake(uint32_t now); }
+#endif
+void power_request_restart(bool bootloader){
+    if(power_shutting_down() || power_is_asleep())return;
+    shutdown_target=bootloader?ShutdownTarget::Bootloader:ShutdownTarget::Restart;
+    requested=true;
 }
 void poweroff(){deepsleep();}
 void deepsleep(){
@@ -627,7 +677,10 @@ void deepsleep(){
             lifecycle.advance(0,millis());asleep=true;
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
             last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
-            sim::leave_screen();return;
+            sim::leave_screen();
+            if(shutdown_target==ShutdownTarget::Bootloader)usb_persist_restart(RESTART_BOOTLOADER);
+            if(shutdown_target!=ShutdownTarget::Sleep)sim_wake(millis());
+            return;
 #else
             RadioTransition radio_guard;
             if(!radio_guard){lifecycle.advance(BlockRadio,millis());return;}
@@ -640,15 +693,21 @@ void deepsleep(){
             if(i2c_bus_stats().active)late|=BlockI2c;
             if(!qspi_display_idle() || panel_transition_pending)late|=BlockDisplay;
             if(late){spi_bus_lifecycle_end();lifecycle.advance(late,millis());return;}
-            if(!arm_power_wakeup()){
+            if(shutdown_target==ShutdownTarget::Sleep && !arm_power_wakeup()){
                 spi_bus_lifecycle_end();lifecycle.advance(BlockDriver,millis());return;
             }
             lifecycle.advance(0,millis());asleep=true;
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
             last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
+            if(shutdown_target==ShutdownTarget::Bootloader){
+                deep_wake_cookie=0;usb_persist_restart(RESTART_BOOTLOADER);return;
+            }
+            if(shutdown_target==ShutdownTarget::Restart){
+                deep_wake_cookie=0;ESP.restart();return;
+            }
             deep_wake_cookie=deep_wake_magic;
             i2c_bus_runtime(false);
-            instance.sleep(WAKEUP_SRC_POWER_KEY,false);
+            instance.sleep(WakeupSource_t(WAKEUP_SRC_POWER_KEY | WAKEUP_SRC_BOOT_BUTTON),false);
             // SDK should never return; recover via a clean reboot if it does.
             ESP.restart();return;
 #endif
@@ -661,6 +720,8 @@ void deepsleep(){
 namespace {
 void sim_wake(uint32_t now) {
     const bool cold_boot = asleep;
+    if(!cold_boot)apply_idle_lock(now);
+    shutdown_target=ShutdownTarget::Sleep;
     if(cold_boot){lifecycle.reboot();final_storage_started=final_storage_retried=false;}
     else lifecycle.light_exit(now,true);
     resume_admission();
@@ -692,11 +753,10 @@ void power_button_down(uint32_t now) {
     if (light_asleep) { sim_wake(now); return; }
 #endif
     if (requested || hold.armed()) return;
+    if(off)apply_idle_lock(now);
     power_note_activity(now);
     if (off) {
         consume_click = true;
-        // The key may arrive before the next idle tick after a slow driver.
-        if (lifecycle.idle_due(now) && !pin_lock_active()) pin_lock_activate();
         screenon();
         pin_lock_handle_button();
         power_note_activity(now);
@@ -705,6 +765,30 @@ void power_button_down(uint32_t now) {
     consume_click = false;
     hold.press(now);
     consume_click = pin_lock_handle_button();
+}
+bool power_back_button_down(uint32_t now){
+#ifdef TWATCH_SIMULATOR
+    if(asleep){wake_hold.press(now);return true;}
+    if(light_asleep){sim_wake(now);return true;}
+#endif
+    if(power_shutting_down() || locked)return true;
+    if(!off)return false;
+    apply_idle_lock(now);
+    screenon();
+    power_note_activity(now);
+    pin_lock_handle_button();
+    return true;
+}
+void power_back_button_up(uint32_t now){
+#ifdef TWATCH_SIMULATOR
+    if(asleep){if(wake_hold.release(now))sim_wake(now);else wake_hold.reset();return;}
+#endif
+    if(!off&&!power_is_asleep())power_note_activity(now);
+}
+void power_back_cancel_press(){
+#ifdef TWATCH_SIMULATOR
+    if(asleep)wake_hold.reset();
+#endif
 }
 void power_button_up(uint32_t now) {
 #ifdef TWATCH_SIMULATOR
@@ -730,7 +814,10 @@ void power_tick(uint32_t now, bool check_idle) {
 #ifdef TWATCH_SIMULATOR
     if (asleep) { if (wake_hold.update(now)) sim_wake(now); return; }
 #endif
-    if (power_is_asleep()) return;
+    if (power_is_asleep()) {
+        if(check_idle && light_asleep)apply_idle_lock(now);
+        return;
+    }
 #ifndef TWATCH_SIMULATOR
     panel_transition();
 #endif
@@ -740,12 +827,7 @@ void power_tick(uint32_t now, bool check_idle) {
        uint32_t(now-last_activity)>=screenoff_timeout){
         screenoff();lifecycle.screen(true,now);last_idle_attempt=now;
     }
-    // PIN locking is independent of whether a background job blocks light sleep.
-    // A wake before the grace interval cancels the pending automatic lock.
-    static_assert(POWER_AUTO_LOCK_DELAY_MS == PowerLifecycle::idle_grace_ms,
-                  "Automatic PIN lock precedes idle light sleep");
-    if(check_idle && off && !hold.down() && lifecycle.idle_due(now) && !pin_lock_active())
-        pin_lock_activate();
+    if(check_idle && !hold.down())apply_idle_lock(now);
     if(check_idle && off && screenoff_timeout && !hold.down() && lifecycle.idle_due(now) &&
        uint32_t(now-last_idle_attempt)>=PowerLifecycle::idle_grace_ms){
         last_idle_attempt=now;lightsleep();
@@ -796,6 +878,18 @@ void power_boot_gate() {
         esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_EXT1) {
         deep_wake_cookie = 0;
         last_shutdown_ms=last_shutdown_blockers=0;
+        return;
+    }
+    const bool back_wake=esp_sleep_get_ext1_wakeup_status() & back_wake_mask;
+    rtc_gpio_hold_dis(GPIO_NUM_0);
+    rtc_gpio_deinit(GPIO_NUM_0);
+    pinMode(0,INPUT_PULLUP);
+    if(back_wake){
+        while(digitalRead(0)==LOW && esp_timer_get_time()<int64_t(PowerHold::hold_ms)*1000)
+            delay(10);
+        if(esp_timer_get_time()<int64_t(PowerHold::hold_ms)*1000 && arm_power_wakeup())
+            esp_deep_sleep_start();
+        deep_wake_cookie=0;consume_click=true;
         return;
     }
     Wire.begin(SDA, SCL);

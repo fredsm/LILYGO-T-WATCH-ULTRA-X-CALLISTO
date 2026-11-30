@@ -4,9 +4,13 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 extern void clock_screen_show();
 extern void clock_screen_set_analog_face(bool);
 extern void clock_screen_set_12h(bool);
+extern void clock_screen_set_show_day(bool);
+extern void clock_screen_set_show_date(bool);
+extern void clock_screen_get_local_time(struct tm*);
 extern bool clock_screen_uses_12h();
 namespace {
 std::array<uint16_t,410*32> buffer{};
@@ -15,6 +19,12 @@ void flush(lv_display_t* d,const lv_area_t*,uint8_t*){++frames;lv_display_flush_
 bool label_contains(lv_obj_t* obj,const char* text){
  if(lv_obj_check_type(obj,&lv_label_class) && std::strstr(lv_label_get_text(obj),text))return true;
  for(unsigned i=0;i<lv_obj_get_child_count(obj);++i)if(label_contains(lv_obj_get_child(obj,i),text))return true;
+ return false;
+}
+bool visible_label(lv_obj_t* obj,const char* text){
+ if(lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN))return false;
+ if(lv_obj_check_type(obj,&lv_label_class)&&!std::strcmp(lv_label_get_text(obj),text))return true;
+ for(unsigned i=0;i<lv_obj_get_child_count(obj);++i)if(visible_label(lv_obj_get_child(obj,i),text))return true;
  return false;
 }
 void pump(){for(int i=0;i<60;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
@@ -33,8 +43,21 @@ int main(){
     if(lv_obj_get_width(child)==200&&lv_obj_get_height(child)==200&&lv_obj_get_child_count(child)>20){art=child;break;}
  }
  if(!art||lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 8;
+ struct tm now{};clock_screen_get_local_time(&now);
+ char both[64],day[32],date[32];
+ std::strftime(both,sizeof(both),"%A, %b %d, %Y",&now);
+ std::strftime(day,sizeof(day),"%A",&now);
+ std::strftime(date,sizeof(date),"%B %d, %Y",&now);
+ if(!visible_label(home,both))return 10;
+ clock_screen_set_show_date(false);pump();
+ if(!visible_label(home,day)||visible_label(home,both))return 11;
+ clock_screen_set_show_day(false);pump();
+ if(visible_label(home,day)||visible_label(home,both))return 12;
+ clock_screen_set_show_date(true);pump();
+ if(!visible_label(home,date))return 13;
+ clock_screen_set_show_day(true);pump();
  clock_screen_set_12h(false);pump();if(clock_screen_uses_12h())return 3;
- clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 4;
+ clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||!visible_label(home,both))return 4;
  clock_screen_set_analog_face(false);clock_screen_set_12h(true);pump();
  if(lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 9;
  settings_screen_show();pump();if(lv_screen_active()==home)return 5;

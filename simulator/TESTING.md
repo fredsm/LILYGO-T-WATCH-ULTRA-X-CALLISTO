@@ -70,23 +70,22 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
   host-cached writes. The watch stops local recording and logging before SD
   unmount. The library's hardware shutdown sequence may take a few seconds.
 - On desktop, hold F2 (or the onscreen Power button) for five seconds, release,
-  and hold Power for five seconds again to see a simulated boot. F3/F4/F5, touch and the debug
+  and hold Power or Back (F3) for five seconds to see a simulated boot. F4/F5, touch and the debug
   hardware display toggle cannot wake deep sleep. The desktop models the UI
   and wake policy, not physical current draw or a complete MCU memory reset.
 - `power_button_hold` tests timing boundaries, repeat edges and timer wrap;
   `power_manager_shutdown` tests shared state transitions. The SDL end-to-end
-  test also holds the simulated physical button and verifies power-only wake.
+  test also holds the simulated physical button and verifies five-second Power/Back wake.
 
 ## Screen-off timer and wake
-- Settings > ScreenOff Timer: Off, 60 secs (default), or 3000 secs (50 minutes).
-  The selection is saved with other settings on a writable SD card.
+- Settings > Screen Off Idle Timer: 60 secs (default), 300 secs, Never. Auto Lock Idle Timer: 300 secs (default), 3600 secs, Never.
+  Both selections persist in internal NVS and are mirrored to writable SD settings.
 - Touch or button activity resets the independent inactivity timer. Motion still
-  resets only the dim timer. With the panel off, touch and Back cannot navigate.
-- A short Power press wakes the panel at the configured brightness, preserving
+  resets only the dim timer. With the panel off, touch cannot navigate; Back or Power wakes without navigation.
+- A short Power or Back press wakes the panel at the configured brightness, preserving
   the active screen; the wake press is not also a navigation click.
 - The screen-off timer does not suspend background services. The reusable
-  lightsleep() path also wakes on Power; automatic light-sleep scheduling and
-  a dedicated lock-screen UI are not enabled yet.
+  lightsleep() path also wakes on either physical button; a pending lock deadline wakes the MCU without lighting the display.
 - Verify physical five-second wake qualification on battery and USB: the PMIC
   wakes the MCU on the press edge, but the screen stays dark until the hold
   qualifies. A short tap returns to deep sleep without normal boot.

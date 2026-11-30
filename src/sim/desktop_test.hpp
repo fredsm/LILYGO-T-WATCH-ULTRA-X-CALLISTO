@@ -126,15 +126,15 @@ public:
         check([]{return hardware.core_load[1]==85&&getCpuLoad(1)==85&&getCpuFrequency()==240;},"per-core simulated demand reaches governor");
         steps.push_back([this]{auto* d=find(lv_obj_get_parent(find(lv_screen_active(),&lv_label_class,"CPU Frequency")),&lv_dropdown_class);lv_dropdown_set_selected(d,2);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);});wait();
         check([]{return !cpuAutomaticEnabled()&&getCpuFrequency()==240;},"fixed CPU selection disables governor");
-        check([]{auto* l=find(lv_screen_active(),&lv_label_class,"ScreenOff Timer");if(!l)return false;auto* d=find(lv_obj_get_parent(l),&lv_dropdown_class);return d&&lv_dropdown_get_selected(d)==1&&power_get_screenoff_timeout()==60000;},"ScreenOff Timer default 60 seconds");
-        steps.push_back([this]{auto* l=find(lv_screen_active(),&lv_label_class,"ScreenOff Timer");if(!l){ok=false;return;}auto* d=find(lv_obj_get_parent(l),&lv_dropdown_class);lv_dropdown_set_selected(d,2);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);});wait();
-        check([]{return power_get_screenoff_timeout()==3000000;},"3000 seconds is 50 minutes");
-        steps.push_back([this]{auto* d=find(lv_obj_get_parent(find(lv_screen_active(),&lv_label_class,"ScreenOff Timer")),&lv_dropdown_class);lv_dropdown_set_selected(d,0);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);});wait();
-        check([]{return power_get_screenoff_timeout()==0;},"Off disables timer");
-        steps.push_back([]{auto* d=find(lv_obj_get_parent(find(lv_screen_active(),&lv_label_class,"ScreenOff Timer")),&lv_dropdown_class);lv_dropdown_set_selected(d,1);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);power_note_activity(lv_tick_get()-60000);});wait();
+        check([]{auto* l=find(lv_screen_active(),&lv_label_class,"Screen Off Idle Timer");if(!l)return false;auto* d=find(lv_obj_get_parent(l),&lv_dropdown_class);return d&&lv_dropdown_get_selected(d)==0&&power_get_screenoff_timeout()==60000;},"Screen Off Idle Timer default 60 seconds");
+        check([]{auto* l=find(lv_screen_active(),&lv_label_class,"Auto Lock Idle Timer");return l&&power_get_autolock_timeout()==300000;},"Auto Lock defaults to 300 seconds");
+        steps.push_back([this]{auto* l=find(lv_screen_active(),&lv_label_class,"Screen Off Idle Timer");if(!l){ok=false;return;}auto* d=find(lv_obj_get_parent(l),&lv_dropdown_class);lv_dropdown_set_selected(d,1);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);});wait();
+        check([]{return power_get_screenoff_timeout()==300000;},"300 seconds is five minutes");
+        steps.push_back([this]{auto* d=find(lv_obj_get_parent(find(lv_screen_active(),&lv_label_class,"Screen Off Idle Timer")),&lv_dropdown_class);lv_dropdown_set_selected(d,2);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);});wait();
+        check([]{return power_get_screenoff_timeout()==0;},"Never disables screen-off timer");
+        steps.push_back([]{auto* d=find(lv_obj_get_parent(find(lv_screen_active(),&lv_label_class,"Screen Off Idle Timer")),&lv_dropdown_class);lv_dropdown_set_selected(d,0);lv_obj_send_event(d,LV_EVENT_VALUE_CHANGED,nullptr);power_note_activity(lv_tick_get()-60000);});wait();
         check([]{return power_screen_off()&&!power_is_asleep();},"inactive screen off without deep sleep");
-        key(SDLK_F3,watch_id);check(power_screen_off,"Back cannot wake screen");
-        key(SDLK_F2,watch_id);check([]{return !power_screen_off()&&settings_screen_is_active();},"Power wakes screen without changing page");
+        key(SDLK_F3,watch_id);check([]{return !power_screen_off()&&settings_screen_is_active();},"Back wakes screen without changing page");
         key(SDLK_F4,watch_id);
         // Use the real quick-control shortcut and the actual on-screen keypad.
         swipe(205,100,0,240);
@@ -157,12 +157,12 @@ public:
         check(power_is_asleep,"release enters deep sleep");
         key(SDLK_F3,watch_id);key(SDLK_F4,watch_id);key(SDLK_F5,watch_id);
         swipe(205,330,0,-240);tap_panel(panel.display_on);
-        check(power_is_asleep,"back, touch and panel cannot wake power-off");
+        check(power_is_asleep,"short Back, touch and panel cannot wake power-off");
         key(SDLK_F2,watch_id);check(power_is_asleep,"short Power press cannot wake deep sleep");
-        sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);wait(240);
-        check(power_is_asleep,"deep sleep wake requires five seconds");
-        wait(15);sample(watch_id,90,530,SDL_MOUSEBUTTONUP);wait(85);
-        check([home]{return !power_is_asleep()&&!power_screen_locked()&&!power_screen_off()&&home();},"power button alone reboots to clock");
+        sample(watch_id,305,530,SDL_MOUSEBUTTONDOWN);wait(240);
+        check(power_is_asleep,"deep sleep Back wake requires five seconds");
+        wait(15);sample(watch_id,305,530,SDL_MOUSEBUTTONUP);wait(85);
+        check([home]{return !power_is_asleep()&&!power_screen_locked()&&!power_screen_off()&&home();},"Back hold reboots to clock");
     }
     bool tick(){if(position==steps.size()||!ok)return false;steps[position++]();return true;}
     bool complete()const{return ok&&position==steps.size();}

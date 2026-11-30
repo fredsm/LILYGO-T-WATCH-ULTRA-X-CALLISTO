@@ -4,6 +4,8 @@
 #include "../../src/radio_manager.h"
 #include "../../src/alarm.h"
 #include "../../src/settings_screen.h"
+#include "../../src/pin_lock_screen.h"
+#include "esp32-hal-tinyusb.h"
 #include "SD.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
@@ -12,9 +14,9 @@
 #include <array>
 #include <cstdio>
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr,"failure at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
-static lv_obj_t* find_timer(lv_obj_t* root) {
+static lv_obj_t* find_timer(lv_obj_t* root,const char* name) {
     if (lv_obj_check_type(root,&lv_label_class) &&
-        std::strcmp(lv_label_get_text(root),"ScreenOff Timer")==0) {
+        std::strcmp(lv_label_get_text(root),name)==0) {
         auto* row=lv_obj_get_parent(root);
         for (uint32_t i=0;i<lv_obj_get_child_count(row);++i) {
             auto* child=lv_obj_get_child(row,i);
@@ -22,7 +24,14 @@ static lv_obj_t* find_timer(lv_obj_t* root) {
         }
     }
     for (uint32_t i=0;i<lv_obj_get_child_count(root);++i)
-        if (auto* result=find_timer(lv_obj_get_child(root,i))) return result;
+        if (auto* result=find_timer(lv_obj_get_child(root,i),name)) return result;
+    return nullptr;
+}
+static lv_obj_t* find_action(lv_obj_t* root,const char* name){
+    if(lv_obj_check_type(root,&lv_label_class)&&!std::strcmp(lv_label_get_text(root),name))
+        return lv_obj_get_child(lv_obj_get_parent(root),1);
+    for(unsigned i=0;i<lv_obj_get_child_count(root);++i)
+        if(auto* result=find_action(lv_obj_get_child(root,i),name))return result;
     return nullptr;
 }
 int main() {
@@ -40,40 +49,51 @@ int main() {
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("dim_timeout_idx=0\n"); }
     settings_screen_load();CHECK(power_get_screenoff_timeout()==60000);
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("screenoff_timeout_idx=2\n"); }
-    settings_screen_load();CHECK(power_get_screenoff_timeout()==3000000);
+    settings_screen_load();CHECK(power_get_screenoff_timeout()==300000);
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("screenoff_timeout_idx=0\n"); }
     settings_screen_load();CHECK(power_get_screenoff_timeout()==0);
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("screenoff_timeout_idx=99\n"); }
     settings_screen_load();CHECK(power_get_screenoff_timeout()==60000);
     settings_screen_show();
-    auto* dropdown=find_timer(lv_screen_active());
-    CHECK(dropdown && lv_dropdown_get_selected(dropdown)==1);
-    lv_dropdown_set_selected(dropdown,2);
-    lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
-    CHECK(power_get_screenoff_timeout()==3000000);
-    CHECK(sim_sd_files.at("/Settings/settings.txt")->find("screenoff_timeout_idx=2\n")!=std::string::npos);
+    auto* dropdown=find_timer(lv_screen_active(),"Screen Off Idle Timer");
+    auto* lock_dropdown=find_timer(lv_screen_active(),"Auto Lock Idle Timer");
+    CHECK(lock_dropdown && lv_dropdown_get_selected(lock_dropdown)==0 && power_get_autolock_timeout()==300000);
+    CHECK(dropdown && lv_dropdown_get_selected(dropdown)==0);
     lv_dropdown_set_selected(dropdown,1);
     lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(power_get_screenoff_timeout()==300000);
+    CHECK(sim_sd_files.at("/Settings/settings.txt")->find("screenoff_idle_secs=300\n")!=std::string::npos);
+    lv_dropdown_set_selected(lock_dropdown,1);
+    lv_obj_send_event(lock_dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(power_get_autolock_timeout()==3600000);
+    CHECK(sim_sd_files.at("/Settings/settings.txt")->find("autolock_idle_secs=3600\n")!=std::string::npos);
+    power_set_autolock_timeout(0,0);
+    settings_screen_load();CHECK(power_get_autolock_timeout()==3600000 && power_get_screenoff_timeout()==300000);
+    lv_dropdown_set_selected(dropdown,0);
+    lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(power_get_screenoff_timeout()==60000);
+    lv_dropdown_set_selected(lock_dropdown,2);
+    lv_obj_send_event(lock_dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(power_get_autolock_timeout()==0);
     sim::show_home();
     screenlock();CHECK(power_screen_locked());screenunlock();CHECK(!power_screen_locked());
     screenoff();CHECK(power_screen_off());screenon();CHECK(!power_screen_off());
     power_note_activity(100);
     power_tick(60099);CHECK(!power_screen_off());
     power_tick(60100);CHECK(power_screen_off()&&!power_is_asleep());
-    power_button_down(60101);CHECK(!power_screen_off());
-    power_button_up(60102);CHECK(!power_allow_click());
+    CHECK(power_back_button_down(60101));CHECK(!power_screen_off());
+    power_back_button_up(60102);
     power_tick(120101);CHECK(!power_screen_off());
     power_tick(120102);CHECK(power_screen_off());
     screenon();
     power_set_screenoff_timeout(0,0);power_tick(4000000);CHECK(!power_screen_off());
-    power_set_screenoff_timeout(3000000,0xfffffff0u);
-    power_tick(0xfffffff0u+2999999u);CHECK(!power_screen_off());
-    power_tick(0xfffffff0u+3000000u);CHECK(power_screen_off());
+    power_set_screenoff_timeout(300000,0xfffffff0u);
+    power_tick(0xfffffff0u+299999u);CHECK(!power_screen_off());
+    power_tick(0xfffffff0u+300000u);CHECK(power_screen_off());
     screenon();power_set_screenoff_timeout(60000,0);
     lightsleep();CHECK(power_is_asleep()&&power_screen_off());
-    power_button_down(1);CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
-    power_button_up(2);CHECK(!power_allow_click());
+    CHECK(power_back_button_down(1));CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
+    power_back_button_up(2);
     power_button_down(10);power_tick(5009);CHECK(!power_screen_off());
     power_button_up(5009);power_tick(5009);CHECK(!power_is_asleep());CHECK(power_allow_click());
     power_button_down(6000);power_tick(11000);
@@ -83,9 +103,9 @@ int main() {
     power_tick(20000);CHECK(power_is_asleep());
     power_button_down(20100);power_button_up(20101);CHECK(power_is_asleep());CHECK(!power_allow_click());
     power_tick(26000);CHECK(power_is_asleep());
-    power_button_down(27000);power_tick(31999);CHECK(power_is_asleep());
+    CHECK(power_back_button_down(27000));power_tick(31999);CHECK(power_is_asleep());
     power_tick(32000);CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
-    power_button_up(32100);CHECK(!power_allow_click());
+    power_back_button_up(32100);
     CHECK(sim::hardware.watch.display_on());
     lv_tick_inc(1501);sim::tick_boot();CHECK(lv_screen_active()==sim::create_clock());
     power_button_down(33000);power_cancel_press();power_tick(39000);CHECK(!power_screen_locked());
@@ -105,5 +125,29 @@ int main() {
     CHECK(!storage_local_acquire());
     storage_local_release();power_tick(45020);CHECK(power_is_asleep());
     CHECK(power_lifecycle_stats().last_shutdown_blockers&(BlockAudio|BlockStorage));
+    // Wake and exercise the Settings software reboot actions.
+    CHECK(power_back_button_down(46000));power_tick(51000);power_back_button_up(51001);
+    lv_tick_inc(1501);sim::tick_boot();
+    settings_screen_show();
+    auto* restart=find_action(lv_screen_active(),"Restart Watch");CHECK(restart);
+    lv_obj_send_event(restart,LV_EVENT_CLICKED,nullptr);CHECK(!power_shutting_down());
+    lv_obj_send_event(restart,LV_EVENT_CLICKED,nullptr);CHECK(power_shutting_down());
+    power_tick(lv_tick_get());CHECK(!power_is_asleep()&&!power_shutting_down());
+    lv_tick_inc(1501);sim::tick_boot();
+    settings_screen_show();
+    auto* boot=find_action(lv_screen_active(),"USB Bootloader");CHECK(boot);
+    lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);CHECK(!sim_bootloader_requested);
+    lv_obj_send_event(boot,LV_EVENT_CLICKED,nullptr);
+    power_tick(lv_tick_get());CHECK(sim_bootloader_requested);
+    lv_tick_inc(1501);sim::tick_boot();
+    // Retentive light sleep does not prevent the independent PIN deadline.
+    power_set_screenoff_timeout(60000,60000);
+    power_set_autolock_timeout(300000,60000);
+    power_tick(120000);CHECK(power_screen_off());
+    power_tick(125000);CHECK(power_is_asleep());
+    power_tick(359999);CHECK(!pin_lock_active());
+    power_tick(360000);CHECK(pin_lock_active());
+    CHECK(power_back_button_down(360001));power_back_button_up(360002);
+    CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
     return 0;
 }

@@ -9,6 +9,7 @@
 #include "power_manager.h"
 #include <LilyGoLib.h>
 #include <SD.h>
+#include <Preferences.h>
 #include "storage_text.h"
 #include <time.h>
 
@@ -46,6 +47,7 @@ static lv_obj_t *matrix_switch;
 static lv_obj_t *matrix_val_label;
 static lv_obj_t *dim_dropdown;
 static lv_obj_t *screenoff_dropdown;
+static lv_obj_t *autolock_dropdown;
 static lv_obj_t *cpu_dropdown;
 static lv_obj_t *cpu_lbl;
 static lv_obj_t *dim_brightness_slider;
@@ -168,6 +170,7 @@ static void apply_layout()
     for (int i = 0; i < s_shiftable_count; i++) {
         int base_y = s_shiftable[i].base_y;
         int offset = face_offset;
+        if (base_y >= 826) offset += 48; // independent auto-lock row before CPU
         if (!manual_on && base_y >= MANUAL_SECTION_TOP)
             offset -= MANUAL_HIDDEN_SHIFT;
         lv_obj_align(s_shiftable[i].obj, LV_ALIGN_TOP_MID,
@@ -217,14 +220,67 @@ static void on_dim_timeout_changed(lv_event_t *e)
     settings_save_to_sd();
 }
 
-static const uint32_t SCREENOFF_TIMEOUT_MS[] = {0, 60000, 3000000};
+static const uint32_t SCREENOFF_TIMEOUT_MS[] = {60000, 300000, 0};
+static const uint32_t AUTOLOCK_TIMEOUT_MS[] = {300000, 3600000, 0};
 
-static void on_screenoff_timeout_changed(lv_event_t *)
-{
-    uint32_t idx = lv_dropdown_get_selected(screenoff_dropdown);
-    if (idx >= 3) idx = 1;
-    power_set_screenoff_timeout(SCREENOFF_TIMEOUT_MS[idx], millis());
+static uint32_t idle_index(uint32_t ms,const uint32_t* values) {
+    for(uint32_t i=0;i<3;++i)if(ms==values[i])return i;
+    return 0;
+}
+static void refresh_idle_dropdowns(){
+    lv_dropdown_set_selected(screenoff_dropdown,idle_index(power_get_screenoff_timeout(),SCREENOFF_TIMEOUT_MS));
+    lv_dropdown_set_selected(autolock_dropdown,idle_index(power_get_autolock_timeout(),AUTOLOCK_TIMEOUT_MS));
+}
+static void save_idle_preference(const char* key,uint32_t ms){
+    Preferences p;
+    if(p.begin("watchidle",false)){p.putUInt(key,ms);p.end();}
+}
+static void on_screenoff_timeout_changed(lv_event_t *) {
+    uint32_t idx=lv_dropdown_get_selected(screenoff_dropdown);
+    if(idx>=3)idx=0;
+    power_set_screenoff_timeout(SCREENOFF_TIMEOUT_MS[idx],millis());
+    if(!g_loading)save_idle_preference("screenoff",SCREENOFF_TIMEOUT_MS[idx]);
     settings_save_to_sd();
+}
+static void on_autolock_timeout_changed(lv_event_t *) {
+    uint32_t idx=lv_dropdown_get_selected(autolock_dropdown);
+    if(idx>=3)idx=0;
+    power_set_autolock_timeout(AUTOLOCK_TIMEOUT_MS[idx],millis());
+    if(!g_loading)save_idle_preference("autolock",AUTOLOCK_TIMEOUT_MS[idx]);
+    settings_save_to_sd();
+}
+static bool valid_idle(uint32_t ms,const uint32_t* values){
+    return ms==values[0]||ms==values[1]||ms==values[2];
+}
+static lv_obj_t* idle_row(const char* name,const char* options,int y,lv_event_cb_t cb){
+    auto* row=lv_obj_create(settings_screen);
+    lv_obj_set_size(row,380,40);
+    lv_obj_set_style_bg_opa(row,LV_OPA_TRANSP,0);
+    lv_obj_set_style_border_width(row,0,0);
+    lv_obj_set_style_pad_all(row,0,0);
+    lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+    register_shiftable(row,y);
+    auto* label=lv_label_create(row);
+    lv_label_set_text(label,name);
+    lv_obj_set_style_text_color(label,lv_color_hex(0x00aa00),0);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);
+    lv_obj_align(label,LV_ALIGN_LEFT_MID,0,0);
+    auto* dropdown=lv_dropdown_create(row);
+    lv_dropdown_set_options(dropdown,options);
+    lv_obj_set_size(dropdown,140,34);
+    lv_obj_set_style_text_font(dropdown,&lv_font_montserrat_16,0);
+    lv_obj_set_style_bg_color(dropdown,lv_color_black(),0);
+    lv_obj_set_style_text_color(dropdown,lv_color_hex(0x00ff00),0);
+    lv_obj_set_style_border_color(dropdown,lv_color_hex(0x005500),0);
+    lv_obj_set_style_border_width(dropdown,1,0);
+    auto* list=lv_dropdown_get_list(dropdown);
+    lv_obj_set_style_bg_color(list,lv_color_black(),0);
+    lv_obj_set_style_text_color(list,lv_color_hex(0x00ff00),0);
+    lv_obj_set_style_text_font(list,&lv_font_montserrat_16,0);
+    lv_obj_set_style_border_color(list,lv_color_hex(0x005500),0);
+    lv_obj_align(dropdown,LV_ALIGN_RIGHT_MID,0,0);
+    lv_obj_add_event_cb(dropdown,cb,LV_EVENT_VALUE_CHANGED,nullptr);
+    return dropdown;
 }
 
 static const uint32_t CPU_FREQUENCIES[] = {80, 160, 240, CPU_AUTO};
@@ -444,6 +500,30 @@ void refresh_manager_rows(){
     else lv_obj_add_flag(addon_manager_row,LV_OBJ_FLAG_HIDDEN);
 #endif
 }
+lv_obj_t* restart_label=nullptr;
+lv_obj_t* bootloader_label=nullptr;
+lv_timer_t* restart_confirmation=nullptr;
+bool restart_confirm_bootloader=false;
+void clear_restart_confirmation(){
+    if(restart_confirmation){lv_timer_delete(restart_confirmation);restart_confirmation=nullptr;}
+    if(restart_label)lv_label_set_text(restart_label,"Restart");
+    if(bootloader_label)lv_label_set_text(bootloader_label,"Enter");
+}
+void confirm_restart(bool bootloader){
+    if(restart_confirmation && restart_confirm_bootloader==bootloader){
+        clear_restart_confirmation();
+        power_request_restart(bootloader);
+        return;
+    }
+    clear_restart_confirmation();
+    restart_confirm_bootloader=bootloader;
+    lv_label_set_text(bootloader?bootloader_label:restart_label,"Confirm");
+    restart_confirmation=lv_timer_create([](lv_timer_t*){
+        restart_confirmation=nullptr;
+        clear_restart_confirmation();
+    },5000,nullptr);
+    lv_timer_set_repeat_count(restart_confirmation,1);
+}
 void create_manager_rows(){
     auto* pin_row=manager_row("Watch PIN",1360,[](lv_event_t*){pin_settings_show();});
     pin_action_label=lv_obj_get_child(lv_obj_get_child(pin_row,1),0);
@@ -451,6 +531,12 @@ void create_manager_rows(){
 #ifdef TWATCH_ADDON_SDK
     addon_manager_row=manager_row("Add-on Manager",1472,[](lv_event_t*){addon_manager_screen_show(true);});
 #endif
+    auto* restart_row=manager_row("Restart Watch",1528,[](lv_event_t*){confirm_restart(false);});
+    restart_label=lv_obj_get_child(lv_obj_get_child(restart_row,1),0);
+    auto* bootloader_row=manager_row("USB Bootloader",1584,[](lv_event_t*){confirm_restart(true);});
+    bootloader_label=lv_obj_get_child(lv_obj_get_child(bootloader_row,1),0);
+    clear_restart_confirmation();
+    lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_restart_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     refresh_manager_rows();
 }
 }
@@ -817,39 +903,9 @@ void settings_screen_create()
     lv_obj_add_event_cb(dim_brightness_slider, on_dim_brightness_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(dim_brightness_slider, on_slider_released,         LV_EVENT_RELEASED,      NULL);
 
-    // ScreenOff Timer row: label on left, dropdown on right
-    lv_obj_t *screenoff_row = lv_obj_create(settings_screen);
-    lv_obj_set_size(screenoff_row, 380, 40);
-    lv_obj_set_style_bg_opa(screenoff_row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(screenoff_row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(screenoff_row, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(screenoff_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(screenoff_row, LV_ALIGN_TOP_MID, 0, 778);
-    register_shiftable(screenoff_row, 778);
-
-    lv_obj_t *screenoff_lbl = lv_label_create(screenoff_row);
-    lv_obj_set_style_text_color(screenoff_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(screenoff_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(screenoff_lbl, "ScreenOff Timer");
-    lv_obj_align(screenoff_lbl, LV_ALIGN_LEFT_MID, 0, 0);
-
-    screenoff_dropdown = lv_dropdown_create(screenoff_row);
-    lv_dropdown_set_options(screenoff_dropdown, "Off\n60 secs\n3000 secs");
-    lv_dropdown_set_selected(screenoff_dropdown, 1);
-    lv_obj_set_size(screenoff_dropdown, 185, 34);
-    lv_obj_set_style_text_font(screenoff_dropdown, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(screenoff_dropdown, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_text_color(screenoff_dropdown, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_border_color(screenoff_dropdown, lv_color_make(0x00, 0x55, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_border_width(screenoff_dropdown, 1, LV_PART_MAIN);
-    // Style the drop-down list
-    lv_obj_t *screenoff_list = lv_dropdown_get_list(screenoff_dropdown);
-    lv_obj_set_style_bg_color(screenoff_list, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_text_color(screenoff_list, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(screenoff_list, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_border_color(screenoff_list, lv_color_make(0x00, 0x55, 0x00), LV_PART_MAIN);
-    lv_obj_add_event_cb(screenoff_dropdown, on_screenoff_timeout_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(screenoff_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
+    screenoff_dropdown=idle_row("Screen Off Idle Timer","60 secs\n300 secs\nNever",778,on_screenoff_timeout_changed);
+    autolock_dropdown=idle_row("Auto Lock Idle Timer","300 secs\n3600 secs\nNever",825,on_autolock_timeout_changed);
+    refresh_idle_dropdowns();
 
     // CPU Frequency row: label on left, dropdown on right
     lv_obj_t *cpu_row = lv_obj_create(settings_screen);
@@ -1086,6 +1142,7 @@ void settings_screen_show()
 {
     main_loop_request_lvgl_priority(12);
     refresh_cpu_selection();
+    refresh_idle_dropdowns();
     refresh_manager_rows();
     // Refresh percentage label to match current slider position
     int pct = (int)s_brightness * 100 / (int)DEVICE_MAX_BRIGHTNESS_LEVEL;
@@ -1132,7 +1189,8 @@ static void settings_save_to_sd()
     f.printf("show_date=%d\n",       lv_obj_has_state(show_date_switch,   LV_STATE_CHECKED) ? 1 : 0);
     f.printf("vibrate=%d\n",         lv_obj_has_state(vibrate_switch,     LV_STATE_CHECKED) ? 1 : 0);
     f.printf("dim_timeout_idx=%lu\n",(unsigned long)lv_dropdown_get_selected(dim_dropdown));
-    f.printf("screenoff_timeout_idx=%lu\n",(unsigned long)lv_dropdown_get_selected(screenoff_dropdown));
+    f.printf("screenoff_idle_secs=%lu\n",(unsigned long)(power_get_screenoff_timeout()/1000));
+    f.printf("autolock_idle_secs=%lu\n",(unsigned long)(power_get_autolock_timeout()/1000));
     f.printf("dim_brightness=%d\n",  (int)s_dim_brightness);
     f.printf("motion_wake=%d\n",     lv_obj_has_state(motion_wake_switch, LV_STATE_CHECKED) ? 1 : 0);
     f.printf("manual_time=%d\n",     lv_obj_has_state(manual_time_switch, LV_STATE_CHECKED) ? 1 : 0);
@@ -1149,6 +1207,20 @@ static void apply_switch(lv_obj_t *sw, bool checked)
 
 void settings_screen_load()
 {
+    // Power/security preferences live in internal NVS even without an SD card.
+    // SD settings are a migration/backup fallback when no saved NVS value exists.
+    uint32_t saved_off=UINT32_MAX,saved_lock=UINT32_MAX;
+    Preferences p;
+    if(p.begin("watchidle",true)){
+        saved_off=p.getUInt("screenoff",UINT32_MAX);
+        saved_lock=p.getUInt("autolock",UINT32_MAX);
+        p.end();
+    }
+    const bool have_off=valid_idle(saved_off,SCREENOFF_TIMEOUT_MS);
+    const bool have_lock=valid_idle(saved_lock,AUTOLOCK_TIMEOUT_MS);
+    power_set_screenoff_timeout(have_off?saved_off:POWER_DEFAULT_SCREENOFF_MS,millis());
+    power_set_autolock_timeout(have_lock?saved_lock:POWER_DEFAULT_AUTOLOCK_MS,millis());
+    refresh_idle_dropdowns();
     StorageAccess sd_access;
     if (!sd_access) { return; }
     if (!instance.isCardReady()) return;
@@ -1211,11 +1283,13 @@ void settings_screen_load()
             if (idx >= (sizeof(DIM_TIMEOUT_MS)/sizeof(DIM_TIMEOUT_MS[0]))) idx = 0;
             lv_dropdown_set_selected(dim_dropdown, idx);
             clock_screen_set_dim_timeout(DIM_TIMEOUT_MS[idx]);
-        } else if (key == "screenoff_timeout_idx") {
-            uint32_t idx = (uint32_t)v;
-            if (idx >= 3) idx = 1;
-            lv_dropdown_set_selected(screenoff_dropdown, idx);
-            power_set_screenoff_timeout(SCREENOFF_TIMEOUT_MS[idx], millis());
+        } else if (key == "screenoff_timeout_idx" && !have_off) {
+            // Legacy choices: Off, 60 s, 3000 s. Map the retired long choice to 300 s.
+            power_set_screenoff_timeout(v==0?0:v==2?300000:POWER_DEFAULT_SCREENOFF_MS,millis());
+        } else if (key == "screenoff_idle_secs" && !have_off) {
+            if(v==0||v==60||v==300)power_set_screenoff_timeout(uint32_t(v)*1000,millis());
+        } else if (key == "autolock_idle_secs" && !have_lock) {
+            if(v==0||v==300||v==3600)power_set_autolock_timeout(uint32_t(v)*1000,millis());
         } else if (key == "dim_brightness") {
             if (v < 1) v = 1;
             if (v > DEVICE_MAX_BRIGHTNESS_LEVEL) v = DEVICE_MAX_BRIGHTNESS_LEVEL;
@@ -1247,6 +1321,7 @@ void settings_screen_load()
     settings_screen_apply_sd_state();
 
     f.close();
+    refresh_idle_dropdowns();
     g_loading = false;
 }
 

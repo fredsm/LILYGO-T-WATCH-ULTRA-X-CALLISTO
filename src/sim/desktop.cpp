@@ -179,12 +179,14 @@ int main(int argc,char** argv) {
     };
     bool back_contact=false,back_fired=false;uint32_t back_at=0;
     auto back_down=[&](){
-        if(back_contact||sim::startup_active()||input_blocked())return;
-        back_contact=true;back_fired=pin_lock_handle_button();back_at=lv_tick_get();
-        power_note_activity(back_at);
+        if(back_contact||sim::startup_active())return;
+        back_contact=true;back_at=lv_tick_get();
+        back_fired=power_back_button_down(back_at)||pin_lock_handle_button();
+        if(!input_blocked())power_note_activity(back_at);
     };
     auto back_up=[&](bool clicked){
         if(back_contact&&clicked&&!back_fired&&!input_blocked()){power_note_activity(lv_tick_get());sim::back_button_click();}
+        if(back_contact){if(clicked)power_back_button_up(lv_tick_get());else power_back_cancel_press();}
         back_contact=false;
     };
     auto route_pointer=[&](int x,int y,bool down){
@@ -259,10 +261,10 @@ int main(int argc,char** argv) {
                 if(sim::startup_active())continue;
                 const bool editing=!input_blocked() && sim::text_input_active();
                 if(key==SDLK_F2 || (!editing && key==SDLK_p)){power_down();continue;}
+                if(key==SDLK_F3 || (!editing && (key==SDLK_b || key==SDLK_ESCAPE))){back_down();continue;}
                 if(input_blocked())continue;
                 power_note_activity(lv_tick_get());
                 if(pin_lock_handle_button())continue;
-                if(key==SDLK_F3 || (!editing && (key==SDLK_b || key==SDLK_ESCAPE)))back_down();
                 if(key==SDLK_F4)sim::show_home();
                 if(key==SDLK_F5)watch.set_display_on(!watch.display_on());
                 if(key==SDLK_F1) { sim::leave_screen(); lv_screen_load(screen_catalog); }
@@ -271,7 +273,7 @@ int main(int argc,char** argv) {
         }
         auto now=SDL_GetTicks(); auto delta=(smoke||self_test)?20u:now-last; last=now;
         watch.advance(delta); lv_tick_inc(delta);
-        if(sim::startup_active() || (pressed && !input_blocked()))power_note_activity(lv_tick_get());
+        if(sim::startup_active() || ((pressed || back_contact) && !input_blocked()))power_note_activity(lv_tick_get());
         power_tick(lv_tick_get());
         if(back_contact&&!back_fired&&lv_tick_get()-back_at>=1500){
             back_fired=true;if(!input_blocked())sim::back_button_hold();

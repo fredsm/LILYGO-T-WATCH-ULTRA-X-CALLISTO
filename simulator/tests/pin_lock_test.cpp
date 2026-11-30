@@ -149,18 +149,31 @@ int main() {
     gps_screen_power_on();
     CHECK(gps_screen_is_powered());
     power_tick(194979);CHECK(power_screen_off()&&!pin_lock_active());
-    power_tick(199978);CHECK(!pin_lock_active());
-    power_tick(199979);CHECK(power_screen_off()&&pin_lock_active()&&!power_is_asleep());
+    power_tick(434978);CHECK(!pin_lock_active());
+    power_tick(434979);CHECK(power_screen_off()&&pin_lock_active()&&!power_is_asleep());
     CHECK(persisted_lock());
-    power_button_down(199980);power_button_up(199981);
-    CHECK(!power_allow_click()&&pin_lock_unlock_screen_active());
+    CHECK(power_back_button_down(434980));power_back_button_up(434981);
+    CHECK(pin_lock_unlock_screen_active());
     CHECK(enter_pin("5566")&&!pin_lock_active());
+    // Never screen-off still allows PIN auto-lock on an illuminated watch.
+    power_set_screenoff_timeout(0,440000);
+    power_set_autolock_timeout(300000,440000);
+    power_tick(739999);CHECK(!pin_lock_active()&&!power_screen_off());
+    power_tick(740000);CHECK(pin_lock_active()&&!power_screen_off());
+    tap(205,250);CHECK(enter_pin("5566")&&!pin_lock_active());
+    // Never auto-lock does not disable screen-off.
+    power_set_screenoff_timeout(60000,750000);
+    power_set_autolock_timeout(0,750000);
+    power_tick(810000);CHECK(power_screen_off());
+    power_tick(1200000);CHECK(!pin_lock_active());
+    CHECK(power_back_button_down(1200001));power_back_button_up(1200002);
+    power_set_autolock_timeout(300000,1200002);
     // Lock survives simulated five-second shutdown and cold boot.
     pin_lock_activate();CHECK(persisted_lock());
-    power_button_down(210000);power_tick(215000);power_button_up(215000);power_tick(215000);
+    power_button_down(1210000);power_tick(1215000);power_button_up(1215000);power_tick(1215000);
     CHECK(power_is_asleep() && pin_lock_active());
-    power_button_down(216000);power_button_up(216100);CHECK(power_is_asleep());
-    power_button_down(217000);power_tick(222000);power_button_up(222100);
+    power_button_down(1216000);power_button_up(1216100);CHECK(power_is_asleep());
+    power_button_down(1217000);power_tick(1222000);power_button_up(1222100);
     lv_tick_inc(1501);sim::tick_boot();pump();
     CHECK(!power_is_asleep() && pin_lock_active() && persisted_lock() && lv_screen_active()==home);
     tap(205,250);CHECK(pin_lock_unlock_screen_active());

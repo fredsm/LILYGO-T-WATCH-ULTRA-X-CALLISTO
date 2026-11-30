@@ -746,6 +746,7 @@ static void on_clock_gesture(lv_event_t *e)
 void clock_screen_set_analog_face(bool analog)
 {
     analog_face = analog;
+    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, analog ? 181 : 125);
     if (analog) {
         lv_obj_add_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
@@ -1313,16 +1314,20 @@ static void update_clock()
         lv_label_set_text(defcon_vegas, wbuf);
     }
 
-    char date_buf[32];
+    char date_buf[64];
     if (clock_show_day && clock_show_date)
-        strftime(date_buf, sizeof(date_buf), "%A\n%B %d, %Y", &t);
+        strftime(date_buf, sizeof(date_buf), "%A, %b %d, %Y", &t);
     else if (clock_show_day)
         strftime(date_buf, sizeof(date_buf), "%A", &t);
     else if (clock_show_date)
         strftime(date_buf, sizeof(date_buf), "%B %d, %Y", &t);
     else
         date_buf[0] = '\0';
-    lv_label_set_text(date_label, date_buf);
+    if (clock_show_day || clock_show_date) {
+        lv_obj_clear_flag(date_label, LV_OBJ_FLAG_HIDDEN);
+        if (strcmp(lv_label_get_text(date_label), date_buf) != 0)
+            lv_label_set_text(date_label, date_buf);
+    } else lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);
 }
 
 // Firmware name + version surfaced in the boot banner so support tickets carry
@@ -1673,8 +1678,8 @@ void setup()
     lv_obj_set_style_text_font(date_label, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_text_align(date_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(date_label, "");
-    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, 60);
-    lv_obj_add_flag(date_label, LV_OBJ_FLAG_HIDDEN);   // DEF CON face shows LAS VEGAS + countdown instead
+    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, 125);
+    // Visibility is driven by Show Day / Show Date in update_clock().
 
     // Original circuit emblem below the status icons, above the big time.
     tech_logo = tech_clock_art_create(clock_screen);
@@ -1690,9 +1695,9 @@ void setup()
     lv_obj_set_style_text_color(defcon_vegas, lv_color_make(0x00, 0xE8, 0xFF), LV_PART_MAIN);
     lv_obj_set_style_text_letter_space(defcon_vegas, 2, LV_PART_MAIN);
     lv_label_set_text(defcon_vegas, LV_SYMBOL_REFRESH "  weather");
-    lv_obj_align(defcon_vegas, LV_ALIGN_CENTER, 0, 112);
+    lv_obj_align(defcon_vegas, LV_ALIGN_CENTER, 0, 155);
     lv_obj_add_flag(defcon_vegas, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(defcon_vegas, 20);   // generous tap zone
+    lv_obj_set_ext_click_area(defcon_vegas, 5);   // generous tap zone
     lv_obj_add_event_cb(defcon_vegas, [](lv_event_t *) {
         weather_fetch_async();   // no-op if already fetching / no GPS / no wifi
     }, LV_EVENT_CLICKED, NULL);
@@ -1703,7 +1708,7 @@ void setup()
     lv_obj_set_style_text_color(defcon_countdown, lv_color_make(0xFF, 0x12, 0xB0), LV_PART_MAIN);
     lv_obj_set_style_text_align(defcon_countdown, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(defcon_countdown, "DEF CON 34");
-    lv_obj_align(defcon_countdown, LV_ALIGN_CENTER, 0, 148);
+    lv_obj_align(defcon_countdown, LV_ALIGN_CENTER, 0, 183);
 
     build_battery_widget(clock_screen);
 
@@ -2092,9 +2097,9 @@ void loop()
     const uint32_t back_now=millis();
     const bool edge=event_take_back();
     const bool low=digitalRead(0)==LOW;
-    if(!back_down&&edge&&back_now-last_back_ms>=250){
+    if(!back_down&&edge&&(power_screen_off()||back_now-last_back_ms>=250)){
         back_down=true;back_at=back_now;
-        back_consumed=power_screen_off()||power_screen_locked()||onboarding_screen_is_active();
+        back_consumed=power_back_button_down(back_now)||onboarding_screen_is_active();
         if(!back_consumed){
             power_note_activity(back_now);dim_reset_activity();
             if(clock_vibrate)instance.vibrator();
@@ -2109,6 +2114,7 @@ void loop()
         }
         if(!low){
             if(!back_consumed&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active())navigation_back_step();
+            power_back_button_up(back_now);
             back_down=false;last_back_ms=back_now;
         }
     }

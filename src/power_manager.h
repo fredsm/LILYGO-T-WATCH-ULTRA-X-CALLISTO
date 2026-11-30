@@ -10,7 +10,7 @@ void screenoff();
 void screenon();
 void lightsleep(); // retentive standby, only when peripherals and deadlines permit
 void poweroff();   // user-facing full power-off action
-void deepsleep();  // full power-off; only power key is a configured wake source
+void deepsleep();  // full power-off; Power or Back wakes with a five-second hold
 bool power_screen_locked();
 bool power_screen_off();
 bool power_is_asleep();
@@ -21,7 +21,15 @@ void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before U
 void power_note_activity(uint32_t now);
 // Merge LVGL input age without replacing newer button/motion activity.
 bool power_note_display_activity(uint32_t now, uint32_t inactive_ms);
-constexpr uint32_t POWER_AUTO_LOCK_DELAY_MS = 5000;
+constexpr uint32_t POWER_DEFAULT_SCREENOFF_MS = 60000;
+constexpr uint32_t POWER_DEFAULT_AUTOLOCK_MS = 300000;
+void power_set_autolock_timeout(uint32_t ms, uint32_t now);
+uint32_t power_get_autolock_timeout();
+// True when Back was consumed by wake rather than normal navigation.
+bool power_back_button_down(uint32_t now);
+void power_back_button_up(uint32_t now);
+void power_back_cancel_press();
+void power_request_restart(bool bootloader);
 void power_set_screenoff_timeout(uint32_t ms, uint32_t now);
 uint32_t power_get_screenoff_timeout();
 bool power_allow_click(); // consume the wake press instead of navigating
