@@ -79,7 +79,7 @@ cmake --build build/sdk --parallel 2
 ctest --test-dir build/sdk --output-on-failure
 ```
 
-The independent Add-on contracts workflow checks manifests, C/C++ SDK
+The independent `build - sdk - addons` workflow checks manifests, C/C++ SDK
 contracts, host-native fixture and Lua resource probe. It also builds the
 opt-in simulator and firmware adapters. The default simulator and firmware
 remain free of the SDK runtime. See [integration notes](addon-sdk-integration.md)

@@ -111,7 +111,7 @@ Locally: host C/C++ suites, threaded 100,000-value mailbox ordering and
 shutdown/cleanup, cache freshness/UTC/wrap tests, and real backend against
 the virtual FFat mock pass. The latter used a minimal mock clock declaration
 in lieu of LVGL (no rendering claim). The full simulator adapter test and
-ESP32 build are explicitly enabled in the Add-on contracts workflow; local
+ESP32 build are explicitly enabled in the `build - sdk - addons` workflow; local
 environment has neither CMake, LVGL nor Xtensa/PlatformIO.
 Do not call Phase 2 target-validated until CI and physical device tests pass.
 

@@ -9,7 +9,8 @@ constexpr unsigned ui_priority = 3;
 static_assert(ui_priority > background_priority, "UI must preempt background work");
 }
 
-#ifndef TWATCH_SIMULATOR
+// Simulator builds use the matching FreeRTOS task mock headers, so they
+// exercise the same helper contract and failure behavior as firmware.
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdint.h>
@@ -28,4 +29,3 @@ inline BaseType_t start_background(TaskFunction_t task, const char* name,
 // Keep Arduino's startup priority while drivers are being initialized.
 inline void prioritize_ui() { vTaskPrioritySet(nullptr, ui_priority); }
 }
-#endif

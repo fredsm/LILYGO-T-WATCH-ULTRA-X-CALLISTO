@@ -33,8 +33,6 @@
 #include <driver/periph_ctrl.h>
 #include <soc/rtc_cntl_reg.h>
 #include <soc/usb_serial_jtag_reg.h>
-#include <soc/usb_serial_jtag_struct.h>
-#include <hal/usb_phy_ll.h>
 #include <esp32s3/rom/usb/usb_persist.h>
 #include <esp32s3/rom/usb/chip_usb_dw_wrapper.h>
 #include <driver/rtc_io.h>
@@ -552,11 +550,16 @@ bool arm_power_wakeup(){
     delay(150);
     periph_module_reset(PERIPH_USB_MODULE);
     periph_module_disable(PERIPH_USB_MODULE);
-    CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
-        RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+    // Same internal PHY handoff as IDF's usb_phy_ll_int_jtag_enable().
+    // Its 4.4 C HAL header cannot compile as C++ (volatile union copies),
+    // so use the equivalent SoC register masks instead.
     CLEAR_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
-        USB_SERIAL_JTAG_PHY_SEL | USB_SERIAL_JTAG_USB_PAD_ENABLE);
-    usb_phy_ll_int_jtag_enable(&USB_SERIAL_JTAG);
+        USB_SERIAL_JTAG_PHY_SEL | USB_SERIAL_JTAG_PAD_PULL_OVERRIDE);
+    SET_PERI_REG_MASK(USB_SERIAL_JTAG_CONF0_REG,
+        USB_SERIAL_JTAG_DP_PULLUP | USB_SERIAL_JTAG_USB_PAD_ENABLE);
+    CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG,
+        RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+    SET_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL);
     // Do not carry the application CDC/MSC descriptors into the ROM.
     chip_usb_set_persist_flags(0);
     REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);

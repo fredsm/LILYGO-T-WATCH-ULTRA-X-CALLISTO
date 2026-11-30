@@ -239,6 +239,7 @@ add_test(NAME peripheral_power_lifecycle COMMAND power_lifecycle_test)
 add_executable(cpu_policy_test tests/cpu_policy_test.cpp)
 add_test(NAME cpu_governor_window_and_stability COMMAND cpu_policy_test)
 add_executable(task_policy_test tests/task_policy_test.cpp)
+target_compile_definitions(task_policy_test PRIVATE TWATCH_SIMULATOR=1)
 target_include_directories(task_policy_test PRIVATE ../src/sim/mock)
 add_test(NAME cpu_task_affinity_policy COMMAND task_policy_test)
 

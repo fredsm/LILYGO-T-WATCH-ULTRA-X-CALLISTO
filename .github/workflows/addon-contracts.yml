@@ -1,4 +1,4 @@
-name: Add-on contracts
+name: build - sdk - addons
 on:
   push:
     branches: [dev, main]

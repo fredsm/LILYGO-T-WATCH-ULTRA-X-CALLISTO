@@ -215,7 +215,7 @@ hardware feasibility and the runtime implementation phases.
 Three new suites exercise UI/navigation/input/timer semantics, asynchronous
 service/ownership/permission guards, and actual candidate function-table
 dispatch/callback owner scope. Existing C header and owner tests and
-manifest schema checks remain. Add-on contracts workflow compiles these via
+manifest schema checks remain. `build - sdk - addons` workflow compiles these via
 sdk/CMakeLists.txt. Host model tests are not the 60-screen simulator or
 ESP32-S3 firmware build, and do not establish real-time latency or target ABI.
 
