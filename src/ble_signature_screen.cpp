@@ -1,5 +1,6 @@
 #include "ble_signature_screen.h"
 #include "ble_signatures.h"
+#include "ble_signature_files.h"
 #include "ble_pair_screen.h"
 #include "ble_pair_audit.h"
 #include "tool_policy.h"
@@ -14,11 +15,15 @@ lv_obj_t *screen=nullptr,*list=nullptr,*editor=nullptr,*status=nullptr,*keyboard
 lv_obj_t *label_field=nullptr,*name_field=nullptr,*mode_field=nullptr,*type_field=nullptr,*pattern_field=nullptr,*rssi_field=nullptr;
 lv_obj_t *hint=nullptr,*monitor_button=nullptr,*delete_button=nullptr;
 unsigned editing=0;
-bool history_page=false;
+enum class Page { Rules, History, Settings };
+Page page=Page::Rules;
+enum class Confirm { None, Import, Export, Clear };
+Confirm confirm=Confirm::None;
 uint32_t last_revision=0;
 bool last_running=false;
 constexpr uint8_t types[]={0,0xff,0x16,0x21,0x20,0x02,0x03,0x06,0x07};
 void refresh();
+void select_page(Page p){page=p;confirm=Confirm::None;refresh();}
 void edit(unsigned index,const char* prefill=nullptr);
 lv_obj_t* title(lv_obj_t* parent,const char* s,int x,int y,int w=360){
     auto* o=lv_label_create(parent);lv_label_set_text(o,s);lv_obj_set_pos(o,x,y);lv_obj_set_width(o,w);
@@ -42,16 +47,66 @@ void toggle(lv_event_t*){
 void select_all(bool enabled){
     if(!ble_signatures_select_all(enabled)){lv_label_set_text(status,"Stop monitoring or retry save");return;}refresh();
 }
+const char* file_result(BleSignatureFileResult r){
+    switch(r){
+      case BleSignatureFileResult::Ok:return "Done";
+      case BleSignatureFileResult::Busy:return "Stop monitor / release SD USB";
+      case BleSignatureFileResult::Missing:return "No /BLE/signatures.json";
+      case BleSignatureFileResult::Invalid:return "Invalid signature JSON";
+      default:return "Could not save";
+    }
+}
 void refresh(){
     if(!screen||!list||!lv_obj_has_flag(editor,LV_OBJ_FLAG_HIDDEN))return;
     lv_obj_clean(list);
     const bool running=ble_signatures_monitoring();
     lv_label_set_text(lv_obj_get_child(monitor_button,0),running?"STOP":"MONITOR");
     lv_label_set_text_fmt(status,"%s | %u rules | %u alerts",running?"Monitoring":"Stopped",ble_signatures_count(),ble_signatures_alert_count());
-    if(history_page){
+    if(ble_signatures_history_save_failed())lv_label_set_text(status,"Alert history save failed");
+    if(page==Page::Settings){
+        auto* label=lv_label_create(list);lv_label_set_text(label,"/BLE/signatures.json");
+        auto* row=lv_obj_create(list);lv_obj_set_size(row,lv_pct(100),48);lv_obj_set_style_pad_all(row,0,0);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+        auto* import=button(row,confirm==Confirm::Import?"REPLACE?":"IMPORT",2,2,160,42,[](lv_event_t*){
+            if(confirm!=Confirm::Import){confirm=Confirm::Import;refresh();lv_label_set_text(status,"Tap REPLACE to replace all rules");return;}
+            confirm=Confirm::None;auto result=ble_signatures_import_sd();refresh();lv_label_set_text(status,file_result(result));
+        });
+        if(running)lv_obj_add_state(import,LV_STATE_DISABLED);
+        button(row,confirm==Confirm::Export?"OVERWRITE?":"EXPORT",171,2,160,42,[](lv_event_t*){
+            if(confirm!=Confirm::Export){confirm=Confirm::Export;refresh();lv_label_set_text(status,"Tap OVERWRITE to save SD file");return;}
+            confirm=Confirm::None;auto result=ble_signatures_export_sd();refresh();lv_label_set_text(status,file_result(result));
+        });
+        auto* v=lv_checkbox_create(list);lv_checkbox_set_text(v,"Vibrate on match");
+        if(ble_signatures_vibrate())lv_obj_add_state(v,LV_STATE_CHECKED);
+        lv_obj_add_event_cb(v,[](lv_event_t* e){
+            auto* obj=static_cast<lv_obj_t*>(lv_event_get_target(e));
+            if(!ble_signatures_set_vibrate(lv_obj_has_state(obj,LV_STATE_CHECKED))){
+                if(ble_signatures_vibrate())lv_obj_add_state(obj,LV_STATE_CHECKED);else lv_obj_clear_state(obj,LV_STATE_CHECKED);
+                lv_label_set_text(status,"Could not save vibration setting");
+            }
+        },LV_EVENT_VALUE_CHANGED,nullptr);
+        auto* keep=lv_checkbox_create(list);lv_checkbox_set_text(keep,"Keep last 20 alerts");
+        if(ble_signatures_keep_history())lv_obj_add_state(keep,LV_STATE_CHECKED);
+        lv_obj_add_event_cb(keep,[](lv_event_t* e){
+            auto* obj=static_cast<lv_obj_t*>(lv_event_get_target(e));
+            bool ok=ble_signatures_set_keep_history(lv_obj_has_state(obj,LV_STATE_CHECKED));
+            if(ble_signatures_keep_history())lv_obj_add_state(obj,LV_STATE_CHECKED);else lv_obj_clear_state(obj,LV_STATE_CHECKED);
+            lv_label_set_text(status,ok?"History preference saved":"History save failed");
+        },LV_EVENT_VALUE_CHANGED,nullptr);
+        auto* info=lv_label_create(list);lv_obj_set_width(info,lv_pct(100));lv_label_set_text(info,"Saved history is local. Turning off removes its saved copy.");
+        return;
+    }
+    if(page==Page::History){
+        auto* row=lv_obj_create(list);lv_obj_set_size(row,lv_pct(100),48);lv_obj_set_style_pad_all(row,0,0);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+        auto* clear=button(row,confirm==Confirm::Clear?"CONFIRM CLEAR":"CLEAR HISTORY",5,2,320,42,[](lv_event_t*){
+            if(confirm!=Confirm::Clear){confirm=Confirm::Clear;refresh();return;}
+            confirm=Confirm::None;bool ok=ble_signatures_clear_alerts();refresh();if(!ok)lv_label_set_text(status,"Could not clear saved history");
+        });
+        if(!ble_signatures_alert_count())lv_obj_add_state(clear,LV_STATE_DISABLED);
         for(unsigned i=0;i<ble_signatures_alert_count();++i){
             const auto* a=ble_signatures_alert(i);auto* l=lv_label_create(list);
-            lv_label_set_text_fmt(l,"%s | %d dBm | +%lu s",a->label,int(a->rssi),(unsigned long)(a->seen_ms/1000));
+            if(a->utc[0])lv_label_set_text_fmt(l,"%s | %d dBm\n%s",a->label,int(a->rssi),a->utc);
+            else if(a->restored)lv_label_set_text_fmt(l,"%s | %d dBm\nPrevious session +%lu s",a->label,int(a->rssi),(unsigned long)(a->seen_ms/1000));
+            else lv_label_set_text_fmt(l,"%s | %d dBm | +%lu s",a->label,int(a->rssi),(unsigned long)(a->seen_ms/1000));
             lv_obj_set_width(l,lv_pct(100));
         }
         if(!ble_signatures_alert_count())lv_label_set_text(lv_label_create(list),"No matches yet.");
@@ -88,7 +143,7 @@ lv_obj_t* field(const char* caption,int y,unsigned limit,const char* placeholder
 void edit(unsigned index,const char* prefill){
     if(ble_signatures_monitoring()){lv_label_set_text(status,"Stop monitoring to edit");return;}
     if(index>=BLE_SIGNATURE_MAX){lv_label_set_text(status,"Signature limit reached");return;}
-    editing=index;BleSignature r{};if(auto* old=ble_signatures_get(index))r=*old;
+    page=Page::Rules;confirm=Confirm::None;editing=index;BleSignature r{};if(auto* old=ble_signatures_get(index))r=*old;
     if(prefill){snprintf(r.name,sizeof(r.name),"%s",prefill);snprintf(r.label,sizeof(r.label),"%s",prefill);}
     lv_textarea_set_text(label_field,r.label);lv_textarea_set_text(name_field,r.name);
     lv_dropdown_set_selected(mode_field,unsigned(r.name_match));
@@ -113,19 +168,20 @@ void save(lv_event_t*){
         lv_label_set_text(hint,"Invalid rule: label and name or constrained hex required");return;
     }
     if(!ble_signatures_put(editing,r)){lv_label_set_text(hint,"Could not persist signature");return;}
-    history_page=false;show_list();
+    page=Page::Rules;confirm=Confirm::None;show_list();
 }
 void tick(lv_timer_t*){
     if(ble_signatures_monitoring()){
         if(!bpa_is_running())ble_signatures_stop();
         else bpa_count(); // queue drain only on UI task, not the BLE callback
     }
+    ble_signatures_service(millis());
     uint32_t rev=ble_signatures_alert_revision();
     bool changed=rev!=last_revision;last_revision=rev;
-    if(changed&&ble_signatures_monitoring()&&ble_signatures_alert_count())instance.vibrator();
+    if(changed&&ble_signatures_monitoring()&&ble_signatures_alert_count()&&ble_signatures_vibrate())instance.vibrator();
     bool running=ble_signatures_monitoring(),state_changed=running!=last_running;last_running=running;
     if(screen&&lv_screen_active()==screen&&(changed||state_changed)&&lv_obj_has_flag(editor,LV_OBJ_FLAG_HIDDEN)){
-        refresh();if(changed&&running&&ble_signatures_alert_count()){const auto* a=ble_signatures_alert(0);lv_label_set_text_fmt(status,"Match: %s | %d dBm",a->label,int(a->rssi));}
+        if(page!=Page::Settings||state_changed)refresh();if(changed&&running&&ble_signatures_alert_count()&&confirm==Confirm::None){const auto* a=ble_signatures_alert(0);lv_label_set_text_fmt(status,"Match: %s | %d dBm",a->label,int(a->rssi));}
     }
 }
 }
@@ -135,12 +191,13 @@ void ble_signature_screen_create(){
     status=title(screen,"Stopped",25,58);
     monitor_button=button(screen,"MONITOR",25,90,170,44,toggle);
     button(screen,"NEW",215,90,170,44,[](lv_event_t*){edit(ble_signatures_count());});
-    button(screen,"ALL",30,147,105,41,[](lv_event_t*){select_all(true);});
-    button(screen,"NONE",151,147,105,41,[](lv_event_t*){select_all(false);});
-    button(screen,"HISTORY",272,147,105,41,[](lv_event_t*){history_page=!history_page;refresh();});
+    button(screen,"ALL",30,147,105,41,[](lv_event_t*){page=Page::Rules;confirm=Confirm::None;select_all(true);});
+    button(screen,"NONE",151,147,105,41,[](lv_event_t*){page=Page::Rules;confirm=Confirm::None;select_all(false);});
+    button(screen,"HISTORY",272,147,105,41,[](lv_event_t*){select_page(page==Page::History?Page::Rules:Page::History);});
     list=lv_obj_create(screen);lv_obj_set_pos(list,27,200);lv_obj_set_size(list,356,205);
     lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_pad_all(list,5,0);lv_obj_set_style_pad_row(list,4,0);
-    button(screen,"BACK",125,420,160,42,[](lv_event_t*){leave();});
+    button(screen,"BACK",30,420,165,42,[](lv_event_t*){leave();});
+    button(screen,"SETTINGS",215,420,165,42,[](lv_event_t*){select_page(page==Page::Settings?Page::Rules:Page::Settings);});
     editor=lv_obj_create(screen);lv_obj_set_pos(editor,25,52);lv_obj_set_size(editor,360,410);
     lv_obj_set_scroll_dir(editor,LV_DIR_VER);lv_obj_set_style_pad_all(editor,0,0);lv_obj_set_style_bg_color(editor,lv_color_hex(0x142523),0);
     label_field=field("Signature label",5,24,"My test sensor");
@@ -166,7 +223,7 @@ void ble_signature_screen_create(){
 }
 void ble_signature_screen_show(){
     if(!tool_policy_enabled("BLE Audit"))return;
-    ble_signatures_load();history_page=false;show_list();lv_scr_load(screen);
+    ble_signatures_load();page=Page::Rules;confirm=Confirm::None;show_list();lv_scr_load(screen);
 }
 void ble_signature_screen_prefill(const char* name){ble_signature_screen_show();if(ble_signature_screen_is_active())edit(ble_signatures_count(),name);}
 bool ble_signature_screen_is_active(){return screen&&lv_screen_active()==screen;}

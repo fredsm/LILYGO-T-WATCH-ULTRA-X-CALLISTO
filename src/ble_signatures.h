@@ -19,6 +19,8 @@ struct BleSignatureAlert {
     char label[25]{};
     int8_t rssi=0;
     uint32_t seen_ms=0;
+    char utc[21]{}; // UTC timestamp, empty if watch clock unavailable
+    bool restored=false;
 };
 // Matches ONLY the advertisement passed in, not accumulated device state.
 bool ble_signature_matches(const BleSignature&,const uint8_t*,size_t,int rssi);
@@ -31,6 +33,7 @@ const BleSignature* ble_signatures_get(unsigned);
 bool ble_signatures_put(unsigned,const BleSignature&); // index==count appends
 bool ble_signatures_remove(unsigned);
 bool ble_signatures_select_all(bool);
+bool ble_signatures_replace(const BleSignature*,unsigned); // all-or-nothing
 bool ble_signatures_monitoring();
 bool ble_signatures_start();
 void ble_signatures_stop();
@@ -38,4 +41,13 @@ void ble_signatures_observe(const uint8_t*,size_t,int,uint32_t);
 unsigned ble_signatures_alert_count();
 const BleSignatureAlert* ble_signatures_alert(unsigned); // newest first
 uint32_t ble_signatures_alert_revision();
-void ble_signatures_clear_alerts();
+bool ble_signatures_clear_alerts();
+bool ble_signatures_keep_history();
+bool ble_signatures_set_keep_history(bool);
+bool ble_signatures_vibrate();
+bool ble_signatures_set_vibrate(bool);
+void ble_signatures_service(uint32_t now); // bounded batched NVS flush on UI task
+bool ble_signatures_history_save_failed();
+#ifdef TWATCH_SIMULATOR
+void ble_signatures_sim_reboot();
+#endif

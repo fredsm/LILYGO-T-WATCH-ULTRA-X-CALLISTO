@@ -1,4 +1,9 @@
 #include "../../src/ble_signatures.h"
+#include "../../src/ble_signature_files.h"
+#include "../../src/ble_test_profiles.h"
+#include "../../src/storage_manager.h"
+#include <SD.h>
+#include <string>
 #include <cstring>
 #include <cstdio>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"Line %d failed: %s\n",__LINE__,#x);return 1;}}while(0)
@@ -19,5 +24,52 @@ int main(){
     ble_signatures_observe(adv,sizeof(adv),-60,200);CHECK(ble_signatures_alert_count()==1);
     ble_signatures_observe(adv,sizeof(adv),-60,30200);CHECK(ble_signatures_alert_count()==2);
     CHECK(!ble_signatures_remove(0));ble_signatures_stop();CHECK(ble_signatures_remove(0));CHECK(ble_signatures_count()==0);
-    ble_signatures_clear_alerts();CHECK(ble_signatures_alert_count()==0);return 0;
+    CHECK(ble_signatures_clear_alerts());CHECK(ble_signatures_alert_count()==0);
+    // JSON round trip, including escape characters and whole-byte wildcards.
+    strcpy(r.label,"Lab \"sensor\\");
+    std::string json;
+    CHECK(ble_signatures_encode_json(&r,1,json));
+    BleSignature parsed[BLE_SIGNATURE_MAX]{};unsigned n=99;
+    CHECK(ble_signatures_decode_json(json.data(),json.size(),parsed,n));CHECK(n==1);
+    CHECK(!strcmp(parsed[0].label,r.label));CHECK(ble_signature_matches(parsed[0],adv,sizeof(adv),-60));
+    CHECK(!ble_signatures_decode_json(json.data(),json.size()-3,parsed,n));CHECK(n==1);
+    const char* duplicate="{\"version\":1,\"version\":1,\"signatures\":[]}";
+    CHECK(!ble_signatures_decode_json(duplicate,strlen(duplicate),parsed,n));CHECK(n==1);
+    std::string invalid=json;invalid.replace(invalid.find("-80"),3,"-121");
+    CHECK(!ble_signatures_decode_json(invalid.data(),invalid.size(),parsed,n));
+    CHECK(ble_signatures_replace(&r,1));
+    storage_init(true);
+    CHECK(ble_signatures_export_sd()==BleSignatureFileResult::Ok);
+    CHECK(ble_signatures_replace(nullptr,0));
+    CHECK(ble_signatures_import_sd()==BleSignatureFileResult::Ok);
+    CHECK(ble_signatures_count()==1&&!strcmp(ble_signatures_get(0)->label,r.label));
+    auto bad=SD.open(BLE_SIGNATURE_FILE,FILE_WRITE);bad.print("{bad");bad.close();
+    CHECK(ble_signatures_import_sd()==BleSignatureFileResult::Invalid);CHECK(ble_signatures_count()==1);
+    CHECK(storage_try_usb_claim());
+    CHECK(ble_signatures_import_sd()==BleSignatureFileResult::Busy);
+    CHECK(ble_signatures_export_sd()==BleSignatureFileResult::Busy);storage_usb_release();storage_media_inserted();
+    CHECK(!ble_signatures_keep_history());CHECK(ble_signatures_set_keep_history(true));
+    CHECK(ble_signatures_set_vibrate(false));CHECK(ble_signatures_start());
+    CHECK(ble_signatures_import_sd()==BleSignatureFileResult::Busy);
+    ble_signatures_observe(adv,sizeof(adv),-60,40000);
+    ble_signatures_service(40000);
+    ble_signatures_sim_reboot();
+    CHECK(ble_signatures_keep_history()&&!ble_signatures_vibrate()&&!ble_signatures_monitoring());
+    CHECK(ble_signatures_alert_count()==1&&ble_signatures_alert(0)->restored);
+    CHECK(!strcmp(ble_signatures_alert(0)->label,r.label));
+    CHECK(ble_signatures_clear_alerts());ble_signatures_sim_reboot();CHECK(ble_signatures_alert_count()==0);
+    CHECK(ble_signatures_start());ble_signatures_observe(adv,sizeof(adv),-60,50000);ble_signatures_stop();
+    ble_signatures_sim_reboot();CHECK(ble_signatures_alert_count()==1);
+    CHECK(ble_signatures_set_keep_history(false));ble_signatures_sim_reboot();CHECK(!ble_signatures_keep_history()&&ble_signatures_alert_count()==0);
+    BleTestProfile profile{};CHECK(ble_test_profile_get(0,profile));CHECK(profile.duration_s==30&&profile.interval_ms==500);
+    strcpy(profile.suffix,"Lab_1");profile.duration_s=5;profile.interval_ms=2000;
+    CHECK(ble_test_profile_put(3,profile));BleTestProfile restored{};CHECK(ble_test_profile_get(3,restored));
+    CHECK(!strcmp(restored.suffix,"Lab_1")&&restored.duration_s==5&&restored.interval_ms==2000);
+    uint8_t bytes[31];size_t size=ble_test_profile_payload(restored,bytes,sizeof(bytes));CHECK(size==18);
+    CHECK(bytes[3]==14&&bytes[4]==9&&!memcmp(bytes+5,"TW-TEST-Lab_1",13));
+    CHECK(!ble_test_profile_payload(restored,bytes,4));
+    restored.interval_ms=10;CHECK(!ble_test_profile_put(3,restored));
+    restored.interval_ms=500;strcpy(restored.suffix,"bad name");CHECK(!ble_test_profile_put(3,restored));
+    CHECK(ble_test_profile_get(3,restored)&&restored.interval_ms==2000);
+    return 0;
 }

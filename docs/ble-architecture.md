@@ -1,11 +1,44 @@
-# BLE architecture – initial consolidation
+# BLE architecture
 
-BLE Audit continues to use the shared passive scanner and its existing privacy/pairing heuristics. Nearby advertisements enter a bounded queue and the signature engine evaluates raw advertising fields on the UI task before the discovery table can discard hits.
+BLE Audit uses the shared passive scanner and its existing privacy/pairing heuristics. Nearby advertisements enter a bounded queue and the signature engine evaluates raw advertising fields on the UI task before the discovery table can discard hits.
 
-* In BLE Audit, open Signatures / Monitor, add rules, select individual rules or ALL/NONE, and tap MONITOR. A named discovery can prefill a rule using Save as signature.
+## BLE Audit: signatures and monitoring
+
+* Open Signatures / Monitor, add rules, select individual rules or ALL/NONE, and tap MONITOR. A named discovery can prefill a rule using Save as signature.
 * Rules combine a name match (exact/prefix/contains), optional AD-field prefix with hex bytes and whole-byte wildcards (??), and minimum RSSI. Fields are ANDed. Manufacturer/service IDs are represented by the leading bytes of their AD data in on-air byte order. A signature match is not a device identity or proof of a security issue.
-* Up to 16 records persist locally in NVS. Alerts use a 30-second rule cooldown and bounded in-memory history; they vibrate while the watch is awake. Monitoring is opt-in and remains active until stopped, disabled in Tools Manager or killed in Task Manager. No GPS or cloud logging.
-* BLE Spoof replaces the standalone RID Spoof tile. The existing RID screen is nested, not enhanced. Use it only for isolated authorized receiver tests. A new non-connectable TW-TEST lab beacon is clearly labeled, limited to 30 seconds, and uses an exclusive advertising lease so it cannot take over the phone-link advertiser or active scanners.
-* SD JSON import/export, saved custom beacon profiles, iBeacon simulation, optional audio notifications and durable alert history are follow-up work. No protocol impersonation or flood features added.
+* Up to 16 rules persist locally in NVS. Alerts use a 30-second per-rule cooldown and a 20-entry bounded history. Monitoring is opt-in and remains active until stopped, disabled in Tools Manager or killed in Task Manager. No GPS, device addresses, or cloud logging in the history.
+* Settings includes a vibration toggle (on by default) and Keep last 20 alerts (off by default). When enabled, history is saved to NVS no more often than every 30 seconds during monitoring, and flushed when explicitly stopped. A sudden loss of power can lose the most recent unsaved matches. The history screen shows UTC when the watch clock is valid, otherwise uptime and whether the record came from a previous session. Turning off retention deletes the saved snapshot; CLEAR HISTORY also clears the in-memory list after confirmation.
+* Signatures > Settings > IMPORT/EXPORT operates on `/BLE/signatures.json` on SD. Export writes a temporary file before replacing the previous file; import validates the entire file before replacing NVS rules. Both actions require a second tap; import requires monitoring stopped. If SD is unavailable or owned by USB, the action is rejected. An interrupted export may leave `signatures.bak` or `signatures.tmp` for manual recovery. Export a copy before importing to preserve existing rules.
 
-Hardware validation: verify passive matches on known test advertisements, selection persistence after reboot, cooldown, stop and shutdown, and exclusive test beacon start/stop with a second receiver. Verify all features on the physical watch before relying on alerts.
+### Portable signature schema (version 1)
+
+```json
+{
+  "version": 1,
+  "signatures": [
+    {
+      "label": "Lab beacon",
+      "name": "TW-TEST",
+      "name_match": "prefix",
+      "min_rssi": -90,
+      "ad_type": 0,
+      "pattern": "",
+      "enabled": 1
+    }
+  ]
+}
+```
+
+Files are limited to 8192 bytes and 16 records. All fields are required; unknown or duplicate fields, invalid/truncated JSON, and invalid rules are rejected. `enabled` is 0 or 1, `name_match` is exact/prefix/contains, minimum RSSI is -120..0, and label/name are up to 24 printable ASCII characters (no pipe character). `ad_type` is decimal: 0 (no AD constraint), 255 (manufacturer), 22/33/32 (service data 16/128/32), 2/3/6/7 (UUID lists). Patterns are up to 16 bytes, space-separated hex or whole-byte wildcards. A constrained AD field requires at least one fixed byte. Empty rule lists are allowed and replace all existing rules.
+
+## BLE Spoof: controlled lab tests
+
+BLE Spoof replaces the standalone RID Spoof tile. The existing RID screen is nested, not enhanced; use it only for isolated authorized receiver tests.
+
+The lab beacon is non-connectable, with exclusive advertising ownership so it cannot take over phone-link or active scanners. TEST PROFILES provides four independently saved local slots. Each has an optional 12-character alphanumeric/underscore/hyphen suffix (the advertised name always starts with TW-TEST), a 5/10/30-second limit, and a 500/1000/2000 ms interval. Save & Select makes the chosen slot active for this session. Transmission requires an explicit START TEST and stops on timeout, screen exit, tool disable, task-manager stop or shutdown. No custom MAC, arbitrary raw payload, manufacturer impersonation or flood mode is added.
+
+Optional audio notifications remain a follow-up; they must coexist with the alarm/timer speaker owner without interrupting it.
+
+## Hardware validation
+
+Verify passive matches on known test advertisements, rule selections after reboot, cooldown, import/export with USB ownership, opt-in history restoration/clear, and exclusive test beacon start/stop with a second receiver. Verify behavior on the physical watch before relying on alerts.

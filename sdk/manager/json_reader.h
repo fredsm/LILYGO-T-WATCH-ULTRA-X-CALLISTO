@@ -2,14 +2,17 @@
 #include <cstdint>
 #include <cstddef>
 #include <string>
+#if __cplusplus >= 201703L
 #include <string_view>
-namespace twatch::addons::json {
+#endif
+namespace twatch { namespace addons { namespace json {
 inline bool digit(char c){return c>='0'&&c<='9';}
 inline int nibble(char c){return digit(c)?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 // Schema-directed reader: no general recursive DOM, no duplicate/unknown keys,
 // no floating-point numbers, no arbitrary skip of unvalidated fields.
 class Reader {
-    std::string_view s_;size_t p_=0;
+    struct View { const char* data; size_t length; size_t size() const{return length;} char operator[](size_t i)const{return data[i];} };
+    View s_;size_t p_=0;
     void ws(){while(p_<s_.size()&&(s_[p_]==' '||s_[p_]=='\t'||s_[p_]=='\r'||s_[p_]=='\n'))++p_;}
     bool literal(char c){ws();if(p_>=s_.size()||s_[p_]!=c)return false;++p_;return true;}
     bool hex4(uint32_t& u){u=0;for(int i=0;i<4;++i){if(p_>=s_.size())return false;char c=s_[p_++];if(c>='A'&&c<='F')c=char(c-'A'+'a');int n=nibble(c);if(n<0)return false;u=u*16+unsigned(n);}return true;}
@@ -20,7 +23,10 @@ class Reader {
         else{s+=char(0xf0|(cp>>18));s+=char(0x80|((cp>>12)&63));s+=char(0x80|((cp>>6)&63));s+=char(0x80|(cp&63));}
     }
 public:
-    explicit Reader(std::string_view s):s_(s){}
+    Reader(const char* data,size_t length):s_{data,length}{}
+#if __cplusplus >= 201703L
+    explicit Reader(std::string_view s):Reader(s.data(),s.size()){}
+#endif
     bool done(){ws();return p_==s_.size();}
     bool str(std::string& out,size_t max,bool multiline=false){
         out.clear();if(!literal('"'))return false;
@@ -92,4 +98,4 @@ public:
         }return n>=min;
     }
 };
-}
+}}}

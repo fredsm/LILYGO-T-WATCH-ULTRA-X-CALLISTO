@@ -10,6 +10,8 @@
 #include "../../src/badusb.h"
 #include "../../src/mic_rec.h"
 #include "../../src/ble_scan_manager.h"
+#include "../../src/ble_spoof_screen.h"
+#include "../../src/ble_signatures.h"
 #include "esp_bt.h"
 #include "SD.h"
 #include <array>
@@ -40,6 +42,13 @@ int main(){
  sim::initialize_screens(lv_screen_active());
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
  CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("CLEAR"));CHECK(bpa_count()==0);
+ CHECK(open("ble_signature"));CHECK(click("SETTINGS"));CHECK(label(lv_screen_active(),"/BLE/signatures.json"));
+ CHECK(click("EXPORT"));CHECK(label(lv_screen_active(),"OVERWRITE?"));CHECK(click("OVERWRITE?"));CHECK(SD.exists("/BLE/signatures.json"));
+ CHECK(click("IMPORT"));CHECK(click("REPLACE?"));CHECK(ble_signatures_count()==0);
+ CHECK(click("HISTORY"));CHECK(label(lv_screen_active(),"CLEAR HISTORY"));
+ bpa_stop();
+ CHECK(open("ble_spoof"));CHECK(click("TEST PROFILES"));CHECK(click("SAVE & SELECT"));
+ CHECK(click("START TEST"));pump(1000);CHECK(ble_spoof_test_running());CHECK(click("STOP TEST"));pump();CHECK(!ble_spoof_test_running());
  CHECK(open("badusb"));CHECK(click("Type test line"));CHECK(click("RUN"));CHECK(badusb_is_running());pump(2500);CHECK(!badusb_is_running());CHECK(badusb_progress()==100);
  CHECK(open("nfc"));lv_obj_t* sw=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_switch_class))sw=o;}
  CHECK(sw);lv_obj_add_state(sw,LV_STATE_CHECKED);lv_obj_send_event(sw,LV_EVENT_VALUE_CHANGED,nullptr);

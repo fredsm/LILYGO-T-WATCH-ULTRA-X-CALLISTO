@@ -1,5 +1,6 @@
 #include "ble_signatures.h"
 #include <Preferences.h>
+#include "status_cache.h"
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,8 @@ bool seen[BLE_SIGNATURE_MAX]{};
 BleSignatureAlert history[BLE_ALERT_MAX]{};
 unsigned alerts=0,head=0;
 uint32_t revision=0;
+bool keep_history=false,vibrate=true,dirty=false,save_failed=false;
+uint32_t last_flush=0;
 constexpr uint32_t cooldown=30000;
 int nibble(char c){
     if(c>='0'&&c<='9')return c-'0';
@@ -40,7 +43,7 @@ bool field_matches(const BleSignature& r,const uint8_t* p,size_t n){
     return true;
 }
 // Single bounded NVS record; changes publish only after successful write.
-// Human-editable SD import/export is deliberately a later adapter.
+// The SD JSON adapter uses the same transactional replacement path.
 bool persist(const BleSignature* items,unsigned n){
     char buf[3072]{};
     size_t used=0;
@@ -54,11 +57,59 @@ bool persist(const BleSignature* items,unsigned n){
     bool ok=used?p.putString("rules",buf)==used:(p.remove("rules"),!p.isKey("rules"));
     p.end();return ok;
 }
+bool save_history(){
+    if(!keep_history||!dirty)return true;
+    char buf[1600]{};
+    size_t used=0;
+    // oldest first, so restore preserves the ring ordering
+    for(unsigned i=alerts;i>0;--i){
+        const auto& a=history[(head+BLE_ALERT_MAX-(i-1))%BLE_ALERT_MAX];
+        int n=snprintf(buf+used,sizeof(buf)-used,"%s|%d|%lu|%s\n",a.label,int(a.rssi),(unsigned long)a.seen_ms,a.utc);
+        if(n<0||size_t(n)>=sizeof(buf)-used){save_failed=true;return false;}
+        used+=size_t(n);
+    }
+    Preferences p;
+    if(!p.begin("ble-signatures",false)){save_failed=true;return false;}
+    bool ok=used?p.putString("history",buf)==used:(p.remove("history"),!p.isKey("history"));
+    p.end();save_failed=!ok;if(ok)dirty=false;return ok;
+}
+void restore_history(const char* raw){
+    if(strlen(raw)>=1600)return;
+    char buf[1600];strcpy(buf,raw);
+    char* p=buf;
+    while(*p&&alerts<BLE_ALERT_MAX){
+        char* end=strchr(p,'\n');if(!end)break;*end=0;
+        char* fields[4]={p};unsigned n=1;
+        for(char* q=p;*q;++q)if(*q=='|'&&n<4){*q=0;fields[n++]=q+1;}
+        if(n==4&&strlen(fields[0])<=24&&fields[0][0]&&text_ok(fields[0],25)){
+            char *rssi_end=nullptr,*ms_end=nullptr;
+            long rssi=strtol(fields[1],&rssi_end,10);
+            unsigned long ms=strtoul(fields[2],&ms_end,10);
+            size_t len=strlen(fields[3]);
+            bool utc_ok=len==0||len==20;
+            if(len==20)for(unsigned j=0;j<20;++j){
+                char c=fields[3][j];
+                if(j==4||j==7)utc_ok&=c=='-';
+                else if(j==10)utc_ok&=c=='T';
+                else if(j==13||j==16)utc_ok&=c==':';
+                else if(j==19)utc_ok&=c=='Z';
+                else utc_ok&=c>='0'&&c<='9';
+            }
+            if(rssi_end!=fields[1]&&!*rssi_end&&rssi>=-128&&rssi<=127&&ms_end!=fields[2]&&!*ms_end&&ms<=UINT32_MAX&&utc_ok){
+                head=(head+1)%BLE_ALERT_MAX;auto& a=history[head];a={};
+                strcpy(a.label,fields[0]);a.rssi=int8_t(rssi);a.seen_ms=uint32_t(ms);strcpy(a.utc,fields[3]);a.restored=true;++alerts;
+            }
+        }
+        p=end+1;
+    }
+}
+
 }
 bool ble_signature_valid(const BleSignature& r){
     if(!text_ok(r.label,sizeof(r.label))||!r.label[0]||!text_ok(r.name,sizeof(r.name)))return false;
     if(unsigned(r.name_match)>2||r.min_rssi<-120||r.min_rssi>0||r.pattern_len>16)return false;
     if(bool(r.ad_type)!=bool(r.pattern_len))return false;
+    switch(r.ad_type){case 0:case 0xff:case 0x16:case 0x21:case 0x20:case 0x02:case 0x03:case 0x06:case 0x07:break;default:return false;}
     bool constrained=false;
     for(unsigned i=0;i<r.pattern_len;++i){if(r.mask[i]!=0&&r.mask[i]!=255)return false;if(r.mask[i])constrained=true;}
     return (r.name[0]||constrained)&&(!r.ad_type||constrained);
@@ -99,7 +150,10 @@ bool ble_signature_matches(const BleSignature& r,const uint8_t* p,size_t n,int r
 void ble_signatures_load(){
     if(loaded)return;loaded=true;
     Preferences p;if(!p.begin("ble-signatures",true))return;
-    auto raw=p.getString("rules","");p.end();
+    auto raw=p.getString("rules","");
+    keep_history=p.getBool("keep-history",false);vibrate=p.getBool("vibrate",true);
+    if(keep_history){auto saved=p.getString("history","");restore_history(saved.c_str());}
+    p.end();
     if(raw.length()>3071)return;
     char buf[3072];raw.toCharArray(buf,sizeof(buf));
     char* pos=buf;
@@ -139,6 +193,12 @@ bool ble_signatures_select_all(bool enable){
     for(unsigned i=0;i<count;++i)copy[i].enabled=enable;
     if(!persist(copy,count))return false;memcpy(rules,copy,sizeof(copy));return true;
 }
+bool ble_signatures_replace(const BleSignature* items,unsigned n){
+    ble_signatures_load();if(monitoring||n>BLE_SIGNATURE_MAX||(n&&!items))return false;
+    for(unsigned i=0;i<n;++i)if(!ble_signature_valid(items[i]))return false;
+    if(!persist(items,n))return false;
+    if(n)memmove(rules,items,n*sizeof(BleSignature));count=n;return true;
+}
 bool ble_signatures_monitoring(){return monitoring;}
 bool ble_signatures_start(){
     ble_signatures_load();if(monitoring)return true;
@@ -146,7 +206,7 @@ bool ble_signatures_start(){
     if(!any)return false;
     memset(seen,0,sizeof(seen));monitoring=true;return true;
 }
-void ble_signatures_stop(){monitoring=false;}
+void ble_signatures_stop(){monitoring=false;save_history();}
 void ble_signatures_observe(const uint8_t* adv,size_t len,int rssi,uint32_t now){
     if(!monitoring)return;
     for(unsigned i=0;i<count;++i){
@@ -154,11 +214,48 @@ void ble_signatures_observe(const uint8_t* adv,size_t len,int rssi,uint32_t now)
         if(!ble_signature_matches(r,adv,len,rssi))continue;
         seen[i]=true;last[i]=now;
         head=(head+1)%BLE_ALERT_MAX;auto& a=history[head];
-        snprintf(a.label,sizeof(a.label),"%s",r.label);a.rssi=int8_t(rssi);a.seen_ms=now;
+        a={};snprintf(a.label,sizeof(a.label),"%s",r.label);a.rssi=int8_t(rssi);a.seen_ms=now;
+        const auto clock=status_cache_snapshot();
+        if(clock.clock_valid&&clock.utc.tm_year>=120&&clock.utc.tm_year<=199){
+            auto utc=clock.utc;utc.tm_sec+=int32_t(now-clock.clock_at)/1000;mktime(&utc);
+            strftime(a.utc,sizeof(a.utc),"%Y-%m-%dT%H:%M:%SZ",&utc);
+        }
+        if(keep_history)dirty=true;
         if(alerts<BLE_ALERT_MAX)++alerts;++revision;
     }
 }
-unsigned ble_signatures_alert_count(){return alerts;}
+unsigned ble_signatures_alert_count(){ble_signatures_load();return alerts;}
 const BleSignatureAlert* ble_signatures_alert(unsigned i){return i<alerts?&history[(head+BLE_ALERT_MAX-i)%BLE_ALERT_MAX]:nullptr;}
 uint32_t ble_signatures_alert_revision(){return revision;}
-void ble_signatures_clear_alerts(){alerts=0;++revision;}
+bool ble_signatures_clear_alerts(){
+    ble_signatures_load();
+    if(keep_history){
+        Preferences p;if(!p.begin("ble-signatures",false))return false;
+        p.remove("history");bool ok=!p.isKey("history");p.end();if(!ok)return false;
+    }
+    alerts=0;dirty=false;save_failed=false;++revision;return true;
+}
+bool ble_signatures_keep_history(){ble_signatures_load();return keep_history;}
+bool ble_signatures_set_keep_history(bool on){
+    ble_signatures_load();if(on==keep_history)return true;
+    Preferences p;if(!p.begin("ble-signatures",false))return false;
+    // Remove the old snapshot before changing the preference, including on enable.
+    p.remove("history");bool ok=!p.isKey("history")&&p.putBool("keep-history",on)>0;p.end();
+    if(!ok)return false;
+    keep_history=on;dirty=on&&alerts;save_failed=false;return save_history();
+}
+bool ble_signatures_vibrate(){ble_signatures_load();return vibrate;}
+bool ble_signatures_set_vibrate(bool on){
+    ble_signatures_load();Preferences p;if(!p.begin("ble-signatures",false))return false;
+    bool ok=p.putBool("vibrate",on)>0;p.end();if(ok)vibrate=on;return ok;
+}
+void ble_signatures_service(uint32_t now){
+    if(keep_history&&dirty&&uint32_t(now-last_flush)>=30000){last_flush=now;save_history();}
+}
+bool ble_signatures_history_save_failed(){return save_failed;}
+#ifdef TWATCH_SIMULATOR
+void ble_signatures_sim_reboot(){
+    loaded=monitoring=keep_history=dirty=save_failed=false;vibrate=true;count=alerts=head=revision=last_flush=0;
+    memset(seen,0,sizeof(seen));ble_signatures_load();
+}
+#endif
