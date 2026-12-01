@@ -75,7 +75,7 @@ endforeach()
 add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     "${CLOCK_INCLUDE}" "${LAYOUT_EMBEDDED}" ../src/sim/startup.cpp "${ENGLISH_ONBOARDING}" ../src/tech_art.cpp ../src/sim/clock.cpp ../src/sim/keyboard.cpp ../src/matrix_bg.cpp
     "${ENGLISH_TASK_MANAGER}" ../src/tile_icons.cpp ../src/fish_img.cpp ../src/lv_font_montserrat_clock_96.c ../src/calmati_icon.c
-    ../src/sim/screens.cpp ../src/sim/navigation.cpp ../src/edge_navigation.cpp ../src/quick_controls_screen.cpp ../src/power_manager.cpp ../src/power_lifecycle.cpp ../src/layout_config.cpp ../src/tool_policy.cpp ../src/layout_runtime.cpp ../src/layout_remote.cpp ../src/keyboard_manager.cpp ../src/pin_lock_screen.cpp ../src/diagnostics_manager.cpp ../src/diagnostics_screen.cpp ../src/event_manager.cpp ../src/status_cache.cpp ../src/gps_service.cpp ../src/storage_manager.cpp ../src/sd_manager.cpp ../src/spi_bus_manager.cpp ../src/i2c_bus_manager.cpp ../src/qspi_display.cpp ../src/radio_manager.cpp ../src/subghz_manager.cpp ../src/radio_tool_ui.cpp ../src/audio_manager.cpp ../src/gps_snapshot.cpp
+    ../src/sim/screens.cpp ../src/sim/navigation.cpp ../src/edge_navigation.cpp ../src/quick_controls_screen.cpp ../src/power_manager.cpp ../src/power_lifecycle.cpp ../src/layout_config.cpp ../src/tool_policy.cpp ../src/layout_runtime.cpp ../src/layout_remote.cpp ../src/keyboard_manager.cpp ../src/pin_lock_screen.cpp ../src/diagnostics_manager.cpp ../src/diagnostics_screen.cpp ../src/event_manager.cpp ../src/status_cache.cpp ../src/gps_service.cpp ../src/storage_manager.cpp ../src/sd_manager.cpp ../src/spi_bus_manager.cpp ../src/i2c_bus_manager.cpp ../src/qspi_display.cpp ../src/radio_manager.cpp ../src/nfc_reader_manager.cpp ../src/subghz_manager.cpp ../src/radio_tool_ui.cpp ../src/audio_manager.cpp ../src/gps_snapshot.cpp
     ../src/sim/mock/alarm.cpp ../src/sim/mock/usb_sd.cpp
     ../src/sim/mock/connectivity.cpp ../src/sim/mock/radio_ui.cpp
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
@@ -277,3 +277,7 @@ add_test(NAME subghz_radio_ownership COMMAND subghz_radio_test)
 add_executable(ble_signatures_test tests/ble_signatures_test.cpp)
 target_link_libraries(ble_signatures_test PRIVATE simulator_ui)
 add_test(NAME ble_signature_matching COMMAND ble_signatures_test)
+
+add_executable(nfc_reader_manager_test tests/nfc_reader_manager_test.cpp)
+target_link_libraries(nfc_reader_manager_test PRIVATE simulator_ui)
+add_test(NAME shared_nfc_reader_manager COMMAND nfc_reader_manager_test)

@@ -47,7 +47,7 @@ Double-click interaction-test.cmd for the SDL navigation, keyboard, touch-button
 and hardware-panel regression checks. Results are saved in interaction-test.log.
 
 Both simulator and physical firmware UI are English, including onboarding
-and status messages. Auto is now Car; Credito is NFC Compare.
+and status messages. Auto is now Car; Credito is now consolidated into NFC.
 
 Quick Controls toggles Wi-Fi, Bluetooth, GPS, LoRa and NFC. Brightness cycles
 33%, 66%, 100% and saves through Settings. Swipe up, Back or Power closes it.

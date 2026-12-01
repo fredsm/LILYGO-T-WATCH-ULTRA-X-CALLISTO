@@ -141,7 +141,7 @@ Italian UI literals. Comments and identifiers are not translated.
 Brands (Calmati, UDDA), device names, user messages, protocol commands and
 storage/configuration identifiers retain their original spelling. Onboarding
 keeps the existing English disclaimer once. `Auto` becomes `Car`, and `Credito`
-becomes `NFC Compare`; dynamic status/error messages are included.
+is consolidated into `NFC`; dynamic status/error messages are included.
 
 ## Shared firmware and simulator navigation
 

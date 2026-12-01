@@ -54,7 +54,7 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/mic_screen.cpp | Headless + SDL smoke verified |
 | src/mifare_screen.cpp | Headless + SDL smoke verified |
 | src/mouse_screen.cpp | Headless + SDL smoke verified |
-| src/nfc_credit_screen.cpp | Headless + SDL smoke verified |
+| src/nfc_memory_screen.cpp | Headless + SDL smoke verified |
 | src/nfc_screen.cpp | Headless + SDL smoke verified |
 | src/nfc_write_screen.cpp | Headless + SDL smoke verified |
 | src/nodes_screen.cpp | Headless + SDL smoke verified |

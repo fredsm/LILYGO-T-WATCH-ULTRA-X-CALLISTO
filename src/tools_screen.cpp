@@ -58,7 +58,7 @@ extern "C" const lv_image_dsc_t calmati_icon;
 #include "waterfall_screen.h"
 #include "wpa3_sae_screen.h"
 #include "espnow_screen.h"
-#include "nfc_credit_screen.h"
+#include "nfc_screen.h"
 #include <LilyGoLib.h>
 
 // Defined in main.cpp
@@ -744,35 +744,6 @@ static void draw_mouse_icon(lv_obj_t *tile)
 
 
 
-// Tesla charge-port icon — stylized rear-quarter view of a real Tesla
-// charge port: a rounded matte-black housing with the three connector
-// prongs visible inside. A small red dot off to the side stands in for
-// the port-status LED so the icon doesn't read as "generic outlet".
-static void draw_credit_icon(lv_obj_t *tile)
-{
-    // Gettone/moneta viola (tema Frantic Fest): cerchio pieno + anello interno.
-    lv_obj_t *coin = lv_obj_create(tile);
-    art_size(coin, 96, 96);
-    art_radius(coin, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(coin, lv_color_make(0x8A, 0x63, 0xD6), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(coin, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(coin, lv_color_make(0xB9, 0x9C, 0xF5), LV_PART_MAIN);
-    art_border(coin, 3, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(coin, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(coin, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(coin, LV_ALIGN_TOP_MID, 0, 34);
-
-    lv_obj_t *inner = lv_obj_create(coin);
-    art_size(inner, 58, 58);
-    art_radius(inner, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(inner, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_color(inner, lv_color_make(0x2A, 0x1B, 0x45), LV_PART_MAIN);
-    art_border(inner, 3, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(inner, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(inner, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_center(inner);
-}
-
 // Helper icone: rettangolo/cerchio pieno (filled) o solo bordo.
 static lv_obj_t *ic_shape(lv_obj_t *par, int w, int h, int radius, bool filled,
                           lv_color_t col, lv_align_t al, int xo, int yo)
@@ -1305,7 +1276,7 @@ const lv_image_dsc_t* compact_image(const char* name){
     struct Icon {const char* name;const lv_image_dsc_t* image;};
     static const Icon icons[]={
         {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},
-        {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},
+        {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"NFC",&ic_mifare},
         {"Task Mgr",&ic_task},{"T-Dongle-C5",&calmati_icon}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
     return nullptr;
@@ -1649,7 +1620,7 @@ void tools_screen_create()
     lv_obj_t *t_lora = make_tile(grid, "LoRa Radio");
     lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
     lv_obj_t *t_calmati = make_tile(grid, "T-Dongle-C5");
-    lv_obj_t *t_mifare  = make_tile(grid, "Mifare");
+    lv_obj_t *t_mifare  = make_tile(grid, "NFC");
     lv_obj_t *t_waterfall = make_tile(grid, "Waterfall");
     lv_obj_t *t_espnow  = make_tile(grid, "ESP-NOW");
     lv_obj_t *t_car     = make_tile(grid, "Car");
@@ -1658,7 +1629,6 @@ void tools_screen_create()
     lv_obj_t *t_mic     = make_tile(grid, "Mic Rec");
     lv_obj_t *t_assist  = make_tile(grid, "Assist");
     lv_obj_t *t_panel   = make_tile(grid, "Panel");
-    lv_obj_t *t_credito = make_tile(grid, "NFC Compare");
     // WPA3 SAE Overflow — flood a WPA3-SAE AP with random SAE Commit frames
     // to DoS its authentication path. Injection reuses the same primitive as
     // the deauther; PMF (mandatory on WPA3) doesn't protect against this.
@@ -1689,13 +1659,11 @@ void tools_screen_create()
     draw_waterfall_icon(art_canvas(t_waterfall));
     draw_espnow_icon(art_canvas(t_espnow));
     draw_car_icon(art_canvas(t_car));
-    draw_credit_icon(art_canvas(t_credito));
     draw_adsb_icon(art_canvas(t_adsb));
     draw_mic_icon(art_canvas(t_mic));
     draw_panel_icon(art_canvas(t_panel));
 
     // Credito tile opens the Frantic Fest cashless-balance reader (NFC page 50).
-    lv_obj_add_event_cb(t_credito, [](lv_event_t *) { nfc_credit_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
 
     // Evil Twin tile toggles the rogue-AP detector (WiFi beacon scan).
@@ -1790,8 +1758,8 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_rid,      [](lv_event_t *) { ble_spoof_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_subghz, [](lv_event_t *) { subghz_radio_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-    // Mifare tile: ISO14443A card reader/identifier (UID/SAK/ATQA/type).
-    lv_obj_add_event_cb(t_mifare, [](lv_event_t *) { mifare_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    // Unified NFC tools.
+    lv_obj_add_event_cb(t_mifare, [](lv_event_t *) { nfc_tools_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Waterfall tile opens the FFT band analyzer (identical to the Marauder C5).
     lv_obj_add_event_cb(t_waterfall, [](lv_event_t *) { waterfall_screen_show(); }, LV_EVENT_CLICKED, NULL);

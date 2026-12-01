@@ -1,3 +1,4 @@
+#include "nfc_reader_manager.h"
 #include "subghz_manager.h"
 #include "ble_pair_audit.h"
 #include "drone_screen.h"
@@ -50,6 +51,7 @@ struct Task { const char *name; bool (*running)(); void (*stop)(); };
 
 static const Task TASKS[] = {
     { "WiFi (STA)",       wifi_on,                 wifi_off },
+    { "NFC reader",       nfc_reader_powered,     nfc_reader_stop_all },
     { "GPS radio",        gps_screen_is_powered,   gps_screen_power_off },
     { "LoRa / Meshtastic",meshtastic_is_active,    mesh_off },
     { "ESP-NOW link",     esp_now_link_is_active,  espnow_off },
@@ -106,7 +108,7 @@ static void radios_off(lv_event_t *)
     WiFi.mode(WIFI_OFF);
     esp_wifi_stop();                            // WiFi controller down
     radio.standby();                            // SX1262 LoRa -> idle (recoverable)
-    instance.powerControl(POWER_NFC, false);    // NFC rail (DLDO1) off
+    nfc_reader_stop_all();
     // Stop UART ingestion before touching the GPS rail.
     gps_screen_power_off();
     instance.powerControl(POWER_GPS, false); // also enforce rail off if already marked off

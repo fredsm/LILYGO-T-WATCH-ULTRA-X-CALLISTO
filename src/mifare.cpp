@@ -1,3 +1,4 @@
+#include "nfc_reader_manager.h"
 #include "tool_policy.h"
 #include "mifare.h"
 #include "spi_bus_manager.h"
@@ -78,11 +79,10 @@ static void read_active_device()
 
 void mifare_reader_start()
 {
-    if(!tool_policy_enabled("Mifare"))return;
+    if(!tool_policy_enabled("NFC"))return;
     s_have_card = false;
     s_card_ready = false;
-    instance.powerControl(POWER_NFC, true);
-    instance.initNFC();
+    if(!nfc_reader_acquire(NfcOwner::Mifare))return;
     s_powered = true;
     start_discovery();
 }
@@ -95,10 +95,11 @@ void mifare_reader_stop()
         s_scanning = false;
     }
     if (s_powered) {
-        instance.powerControl(POWER_NFC, false);
+        nfc_reader_release(NfcOwner::Mifare);
         s_powered = false;
     }
     s_card_ready = false;
+    s_have_card = false;
 }
 
 void mifare_reader_worker()
@@ -279,9 +280,9 @@ static void dict_task(void *) {
 }
 
 bool mifare_dict_start() {
-    if(!tool_policy_enabled("Mifare"))return false;
+    if(!tool_policy_enabled("NFC"))return false;
     if (!s_dict_done.load()) return s_dict_running.load();
-    if (!s_have_card || !s_card.is_classic) return false;
+    if (!s_powered || !s_have_card || !s_card.is_classic) return false;
     s_dict_sector = 0; s_dict_found = 0; s_dict_total = s_card.sectors;
     memset(s_sec_done, 0, sizeof(s_sec_done));
     s_dict_running = true;

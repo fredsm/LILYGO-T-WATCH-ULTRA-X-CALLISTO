@@ -1,0 +1,69 @@
+#include "../../src/nfc_reader_manager.h"
+#include "../../src/sim/screens.hpp"
+#include "../../src/tool_policy.h"
+#include <LilyGoLib.h>
+#include <array>
+#include <cstdio>
+#include <cstring>
+#define CHECK(x) do { if(!(x)){std::fprintf(stderr,"NFC check failed at %d: %s\n",__LINE__,#x);return 1;} } while(0)
+namespace {
+std::array<uint16_t,410*32> buffer{};
+void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}
+}
+int main(){
+    lv_init();
+    auto* d=lv_display_create(410,502);
+    lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(d,buffer.data(),nullptr,sizeof(buffer),LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(d,flush);
+    sim::initialize_screens(lv_screen_active());
+    sim::show_home();
+    nfc_reader_stop_all();
+    NfcReadResult r;
+    auto id=nfc_reader_request(NfcReadMode::Ndef);
+    CHECK(id&&nfc_reader_status(id)==NfcReadStatus::Pending&&nfc_reader_powered());
+    CHECK(!nfc_reader_request(NfcReadMode::CardInfo));
+    CHECK(!nfc_reader_acquire(NfcOwner::Writer));
+    CHECK(!nfc_reader_acquire(NfcOwner::Mifare));
+    CHECK(!nfc_reader_take(id,r));
+    sim::tick();
+    CHECK(nfc_reader_status(id)==NfcReadStatus::Ok&&!nfc_reader_powered());
+    CHECK(!nfc_reader_request(NfcReadMode::CardInfo));
+    CHECK(!nfc_reader_take(id+1,r));
+    CHECK(nfc_reader_take(id,r)&&r.uid_length==4&&r.payload_kind==NfcPayloadKind::Text&&r.payload_complete);
+    CHECK(r.payload_length==11&&!memcmp(r.payload,"SIM NFC tag",11));
+    CHECK(!nfc_reader_take(id,r));
+    CHECK(nfc_reader_set_powered(true));
+    CHECK(nfc_reader_acquire(NfcOwner::Writer));
+    CHECK(!nfc_reader_set_powered(false));
+    CHECK(!nfc_reader_request(NfcReadMode::CardInfo));
+    nfc_reader_release(NfcOwner::Mifare);
+    CHECK(nfc_reader_owner()==NfcOwner::Writer);
+    nfc_reader_release(NfcOwner::Writer);
+    CHECK(nfc_reader_powered());
+    CHECK(nfc_reader_set_powered(false));
+    NFCReader.tag_present=false;
+    id=nfc_reader_request(NfcReadMode::CardInfo,1000);CHECK(id);
+    lv_tick_inc(1001);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Timeout&&!nfc_reader_powered());
+    id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);
+    CHECK(nfc_reader_cancel(id));CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled);
+    NFCReader.tag_present=true;
+    id=nfc_reader_request(NfcReadMode::Type2Memory);CHECK(id);nfc_reader_tick();nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&r.memory_length==48&&r.memory[0]==16);
+    NFCReader.device.dev.nfca.selRes.sak=8;
+    id=nfc_reader_request(NfcReadMode::Type2Memory);CHECK(id);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Unsupported&&!r.memory_length);
+    NFCReader.device.dev.nfca.selRes.sak=0;NFCReader.fail_memory=true;
+    id=nfc_reader_request(NfcReadMode::Type2Memory);CHECK(id);nfc_reader_tick();nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Error&&!r.memory_length);
+    NFCReader.fail_memory=false;NFCReader.fail_discovery=true;
+    id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Error&&!nfc_reader_powered());
+    NFCReader.fail_discovery=false;
+    id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_stop_all();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled&&!nfc_reader_powered());
+    CHECK(tool_policy_set("NFC",false));CHECK(!nfc_reader_request(NfcReadMode::Ndef));
+    CHECK(!nfc_reader_set_powered(true));CHECK(tool_policy_set("NFC",true));
+    sim::show_home();lv_deinit();std::puts("Shared NFC reader manager verified");return 0;
+}

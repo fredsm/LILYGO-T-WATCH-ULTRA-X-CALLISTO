@@ -8,7 +8,7 @@ enum class DiagStage : uint8_t {
     Buttons, GPS, Meshtastic, DetectorSD, Phone, EspNow, LVGL, QspiFlush,
     Pager, ScanResultsSD, NFC, TouchHaptic, RTC, Alarm,
     Battery, SDDetect, Indicators, WardriverSD, ScreenshotSD, CaptivePortal, AirTagSD, FlipperSD, SkimmerSD, EvilTwinSD,
-    FlockSD, ThreatRadarSD, HandshakeSD, NFCWrite, NFCCredit, MIFARE, Count
+    FlockSD, ThreatRadarSD, HandshakeSD, NFCWrite, NFCMemory, MIFARE, Count
 };
 const char* diagnostics_stage_name(DiagStage stage);
 struct DiagTiming { uint32_t last = 0, maximum = 0, count = 0; };

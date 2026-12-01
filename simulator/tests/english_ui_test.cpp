@@ -20,10 +20,10 @@ int main(){
     if(!contains(sim::create_clock(),"weather")||contains(sim::create_clock(),"meteo"))return 2;
     struct Expect {const char* screen;const char* english;const char* italian;};
     const Expect checks[]={
-        {"tools","NFC Compare","Credito"},{"tools","Car","Auto"},{"tools","T-Dongle-C5","Calmati"},
+        {"tools","NFC","Credito"},{"tools","Car","Auto"},{"tools","T-Dongle-C5","Calmati"},
         {"car","SAVE CAR LOCATION","SALVA POSIZIONE AUTO"},
-        {"voice","SPEAK","PARLA"},{"nfc_credit","BEFORE","PRIMA"},
-        {"nfc_credit","AFTER","DOPO"},{"drone","drones","droni"},
+        {"voice","SPEAK","PARLA"},{"nfc_memory","BEFORE","PRIMA"},
+        {"nfc_memory","AFTER","DOPO"},{"drone","drones","droni"},
         {"gatt_explorer","GATT","Scansione BLE"},
         {"scan","SCANNER","Aria pulita"},
         {"rid_spoof","TRANSMIT","TRASMETTI"},{"ble_spoof","START TEST",nullptr},{"ble_signature","BLE Signatures",nullptr},

@@ -1,3 +1,5 @@
+#include "nfc_reader_manager.h"
+#include "nfc_write_screen.h"
 #include "subghz_manager.h"
 #include "ble_pair_audit.h"
 #include "drone_screen.h"
@@ -500,7 +502,7 @@ uint32_t idle_blockers(){
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running())blocked|=BlockUsb;
-    if(gps_screen_is_powered() || lora_screen_is_powered())blocked|=BlockPeripheral;
+    if(gps_screen_is_powered() || lora_screen_is_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
     if(alarm_has_deadline() || timer_is_running() || stopwatch_is_running())blocked|=BlockDeadline;
 #ifdef TWATCH_SIMULATOR
     if(WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
@@ -723,6 +725,8 @@ void deepsleep(){
         mouse_hid_stop();
         bpa_stop();drone_screen_stop();gatt_explorer_screen_stop();ble_spoof_screen_stop();rid_spoof_screen_stop();
         subghz_radio_screen_stop();lora_radio_screen_stop();band_scanner_screen_stop();
+        nfc_write_screen_stop();
+        nfc_reader_set_powered(false);
 #ifndef TWATCH_SIMULATOR
         adsb_stop();wake_word_stop();mic_rec_stop();alarm_stop_chime_loop();
         mifare_dict_request_stop();usb_sd_stop();
@@ -767,6 +771,7 @@ void deepsleep(){
             alarm_service_audio();
             const auto bus=spi_bus_stats();
             if(mifare_dict_running() || bus.active || bus.waiters)blocked|=BlockPeripheral;
+            else nfc_reader_stop_all();
 #endif
         }else if(stage==PowerStage::FinalStorage){
 #ifndef TWATCH_SIMULATOR

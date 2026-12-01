@@ -7,16 +7,17 @@ using ReturnCode=int;
 using rfalNfcState=int;
 constexpr int ST_ERR_NONE=0,RFAL_NFC_STATE_ACTIVATED=1,RFAL_NFC_POLL_TECH_A=1,RFAL_NFCDEP_GB_MAX_LEN=48;
 struct rfalNfcDiscoverParam {int devLimit,techs2Find,GBLen;void(*notifyCb)(rfalNfcState);unsigned totalDuration;bool wakeupEnabled;};
-struct rfalNfcDevice {uint8_t nfcidLen=4,nfcid[10]={2,0,0,1};};
+constexpr int RFAL_NFC_LISTEN_TYPE_NFCA=1;
+struct rfalNfcDevice {int type=RFAL_NFC_LISTEN_TYPE_NFCA; struct {struct {struct {uint8_t sak=0;} selRes;struct {uint8_t anticollisionInfo=4,platformInfo=0;} sensRes;} nfca;} dev;uint8_t nfcidLen=4,nfcid[10]={2,0,0,1};};
 struct SimNfc {
- void(*notify)(rfalNfcState)=nullptr;bool pending=false;
+ void(*notify)(rfalNfcState)=nullptr;bool pending=false,tag_present=true,fail_discovery=false,fail_memory=false;
  rfalNfcDevice device;
- int rfalNfcDiscover(rfalNfcDiscoverParam* p){notify=p->notifyCb;pending=true;return 0;}
- void rfalNfcWorker(){if(pending&&notify){pending=false;notify(RFAL_NFC_STATE_ACTIVATED);}}
+ int rfalNfcDiscover(rfalNfcDiscoverParam* p){if(fail_discovery)return 1;notify=p->notifyCb;pending=true;return 0;}
+ void rfalNfcWorker(){if(pending&&notify&&tag_present){pending=false;notify(RFAL_NFC_STATE_ACTIVATED);}}
  int rfalNfcGetActiveDevice(rfalNfcDevice** p){*p=&device;return 0;}
  int rfalNfcDeactivate(bool){pending=false;return 0;}
  void rfalNfcaPollerSleep(){}
- int rfalT2TPollerRead(int page,uint8_t* out,int size,uint16_t* received){if(size<16)return 1;for(int i=0;i<16;++i)out[i]=uint8_t(page*4+i);*received=16;return 0;}
+ int rfalT2TPollerRead(int page,uint8_t* out,int size,uint16_t* received){if(size<16||(fail_memory&&page>0))return 1;for(int i=0;i<16;++i)out[i]=uint8_t(page*4+i);if(page==0){out[12]=0xe1;out[13]=0x10;out[14]=6;out[15]=0;}*received=16;return 0;}
 };
 inline SimNfc NFCReader;
 struct ndefConstBuffer {const uint8_t* buffer;uint32_t length;};

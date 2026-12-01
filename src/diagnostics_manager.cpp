@@ -29,7 +29,7 @@ const char* const names[] = {
     "NFC / SPI", "Touch / haptic", "RTC / I2C", "Alarm", "Battery / I2C",
     "SD detect / mount", "Status indicators", "Wardriver / SD", "Screenshot / SD",
     "Captive portal", "AirTag / SD", "Flipper / SD", "Skimmer / SD", "Evil Twin / SD",
-    "Flock / SD", "Threat Radar / SD", "Handshake / SD", "NFC write / SPI", "NFC credit / SPI", "MIFARE / SPI"
+    "Flock / SD", "Threat Radar / SD", "Handshake / SD", "NFC write / SPI", "NFC memory / SPI", "MIFARE / SPI"
 };
 static_assert(sizeof(names)/sizeof(names[0]) == stages, "stage names");
 DiagSnapshot state;

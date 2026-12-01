@@ -1,6 +1,11 @@
 #include "spi_bus_manager.h"
 #include "nfc_screen.h"
 #include "nfc_write_screen.h"
+#include "nfc_reader_manager.h"
+#include "nfc_memory_screen.h"
+#include "mifare_screen.h"
+#include "tool_policy.h"
+void tools_screen_show();
 #include <LilyGoLib.h>
 
 static lv_obj_t *nfc_screen;
@@ -14,135 +19,17 @@ static lv_obj_t *data_panel;
 static lv_obj_t *data_label;
 
 static bool nfc_powered = false;
-
-enum NfcReadState { NFC_IDLE, NFC_DISCOVERING };
-static NfcReadState s_read_state  = NFC_IDLE;
-static bool         s_card_ready  = false;
-static uint8_t      s_raw_buf[512];
-
-// Called by the RFAL state machine (from within rfalNfcWorker)
-static void on_rfal_notify(rfalNfcState st)
-{
-    if (st == RFAL_NFC_STATE_ACTIVATED)
-        s_card_ready = true;
-}
-
-static void start_discovery()
-{
-    rfalNfcDiscoverParam p;
-    memset(&p, 0, sizeof(p));
-    p.devLimit        = 1;
-    p.techs2Find      = RFAL_NFC_POLL_TECH_A;
-    p.GBLen           = RFAL_NFCDEP_GB_MAX_LEN;
-    p.notifyCb        = on_rfal_notify;
-    p.totalDuration   = 1000U;
-    p.wakeupEnabled   = false;
-    NFCReader.rfalNfcDiscover(&p);
-}
-
-// Appends NDEF record content to buf[n..bufsize]. Updates n.
-static void append_ndef(NdefClass &ndef, rfalNfcDevice *dev, char *buf, int &n, int bufsize)
-{
-    ReturnCode err = ndef.ndefPollerContextInitialization(dev);
-    if (err != ST_ERR_NONE) {
-        n += snprintf(buf + n, bufsize - n, "(No NDEF support)");
-        return;
-    }
-
-    ndefInfo info;
-    err = ndef.ndefPollerNdefDetect(&info);
-    if (err != ST_ERR_NONE) {
-        n += snprintf(buf + n, bufsize - n, "(No NDEF message)");
-        return;
-    }
-
-    uint32_t actual = 0;
-    memset(s_raw_buf, 0, sizeof(s_raw_buf));
-    err = ndef.ndefPollerReadRawMessage(s_raw_buf, sizeof(s_raw_buf), &actual);
-    if (err != ST_ERR_NONE) {
-        n += snprintf(buf + n, bufsize - n, "(Read error %d)", (int)err);
-        return;
-    }
-
-    ndefMessage    msg;
-    ndefConstBuffer ndefBuf = { s_raw_buf, actual };
-    err = ndef.ndefMessageDecode(&ndefBuf, &msg);
-    if (err != ST_ERR_NONE) {
-        n += snprintf(buf + n, bufsize - n, "(Decode error %d)", (int)err);
-        return;
-    }
-
-    ndefRecord *rec = ndefMessageGetFirstRecord(&msg);
-    while (rec && n < bufsize - 120) {
-        ndefType type;
-        if (ndef.ndefRecordToType(rec, &type) == ST_ERR_NONE) {
-            switch (type.id) {
-            case NDEF_TYPE_RTD_TEXT: {
-                uint8_t enc;
-                ndefConstBuffer8 lang;
-                ndefConstBuffer  sentence;
-                ndef.ndefGetRtdText(&type, &enc, &lang, &sentence);
-                n += snprintf(buf + n, bufsize - n, "Text: %.*s\n",
-                    (int)sentence.length, (const char *)sentence.buffer);
-                break;
-            }
-            case NDEF_TYPE_RTD_URI: {
-                ndefConstBuffer proto, url;
-                ndef.ndefGetRtdUri(&type, &proto, &url);
-                n += snprintf(buf + n, bufsize - n, "URL: %.*s%.*s\n",
-                    (int)proto.length,  (const char *)proto.buffer,
-                    (int)url.length,    (const char *)url.buffer);
-                break;
-            }
-            case NDEF_TYPE_MEDIA_WIFI: {
-                ndefTypeWifi wifi;
-                ndef.ndefGetWifi(&type, &wifi);
-                n += snprintf(buf + n, bufsize - n, "WiFi: %.*s\nKey: %.*s\n",
-                    (int)wifi.bufNetworkSSID.length, (const char *)wifi.bufNetworkSSID.buffer,
-                    (int)wifi.bufNetworkKey.length,  (const char *)wifi.bufNetworkKey.buffer);
-                break;
-            }
-            case NDEF_TYPE_RTD_AAR: {
-                ndefConstBuffer aar;
-                ndef.ndefGetRtdAar(&type, &aar);
-                n += snprintf(buf + n, bufsize - n, "App: %.*s\n",
-                    (int)aar.length, (const char *)aar.buffer);
-                break;
-            }
-            default:
-                n += snprintf(buf + n, bufsize - n, "Record type %d\n", (int)type.id);
-                break;
-            }
-        }
-        rec = ndefMessageGetNextRecord(rec);
+static bool from_tools = false;
+static NfcRequest read_request = 0;
+static lv_obj_t *info_btn, *memory_btn, *audit_btn;
+static void cancel_read() {
+    if (read_request) {
+        nfc_reader_cancel(read_request);
+        NfcReadResult discarded;
+        nfc_reader_take(read_request, discarded);
+        read_request=0;
     }
 }
-
-static void nfc_process_card()
-{
-    rfalNfcDevice *dev;
-    NFCReader.rfalNfcGetActiveDevice(&dev);
-
-    char buf[600];
-    int  n = 0;
-
-    // Card UID
-    n += snprintf(buf + n, sizeof(buf) - n, "UID:");
-    for (int i = 0; i < dev->nfcidLen; i++)
-        n += snprintf(buf + n, sizeof(buf) - n, " %02X", dev->nfcid[i]);
-    n += snprintf(buf + n, sizeof(buf) - n, "\n");
-
-    // NDEF records
-    NdefClass ndef(&NFCReader);
-    append_ndef(ndef, dev, buf, n, (int)sizeof(buf));
-
-    if (n == 0) n += snprintf(buf + n, sizeof(buf) - n, "(Empty)");
-    buf[n] = '\0';
-
-    lv_label_set_text(data_label, buf);
-    lv_obj_scroll_to_y(data_panel, 0, LV_ANIM_OFF);
-}
-
 static void set_read_btn_scanning(bool scanning)
 {
     if (scanning) {
@@ -150,8 +37,8 @@ static void set_read_btn_scanning(bool scanning)
         lv_obj_set_style_text_color(read_btn_label, lv_color_white(), LV_PART_MAIN);
         lv_label_set_text(read_btn_label, "Stop");
     } else {
-        lv_color_t bg  = nfc_powered ? lv_color_make(0x00, 0xCC, 0x66) : lv_color_make(0x33, 0x33, 0x33);
-        lv_color_t txt = nfc_powered ? lv_color_white()                 : lv_color_make(0x77, 0x77, 0x77);
+        lv_color_t bg  = lv_color_make(0x00, 0x88, 0x44);
+        lv_color_t txt = lv_color_white();
         lv_obj_set_style_bg_color(read_btn, bg, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_text_color(read_btn_label, txt, LV_PART_MAIN);
         lv_label_set_text(read_btn_label, "Read");
@@ -162,70 +49,40 @@ static void update_ui()
 {
     lv_label_set_text(status_label, nfc_powered ? "NFC: ON" : "NFC: OFF");
 
-    lv_color_t bg  = nfc_powered ? lv_color_make(0x00, 0xCC, 0x66) : lv_color_make(0x33, 0x33, 0x33);
-    lv_color_t txt = nfc_powered ? lv_color_white()                 : lv_color_make(0x77, 0x77, 0x77);
+    lv_color_t bg  = lv_color_make(0x00, 0x88, 0x44);
+    lv_color_t txt = lv_color_white();
 
     lv_obj_set_style_bg_color(write_btn, bg,  LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(write_btn_label, txt, LV_PART_MAIN);
 
     // Read button always reflects the live scan state so it stays correct
     // when re-entering the screen mid-scan
-    set_read_btn_scanning(s_read_state == NFC_DISCOVERING);
+    set_read_btn_scanning(read_request != 0);
 }
 
-static void on_toggle(lv_event_t *e)
+static void on_toggle(lv_event_t *)
 {
-    nfc_powered = lv_obj_has_state(toggle_sw, LV_STATE_CHECKED);
-    instance.powerControl(POWER_NFC, nfc_powered);
-    if (nfc_powered) {
-        instance.initNFC();
-    } else {
-        if (s_read_state == NFC_DISCOVERING) {
-            NFCReader.rfalNfcDeactivate(false);
-        }
-        s_read_state = NFC_IDLE;
-        set_read_btn_scanning(false);
-        lv_label_set_text(data_label, "");
-    }
+    bool on=lv_obj_has_state(toggle_sw,LV_STATE_CHECKED);
+    if (!on) cancel_read();
+    nfc_reader_set_powered(on);
+    nfc_powered=nfc_reader_powered();
+    if (nfc_powered) lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
+    else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
     update_ui();
 }
-
-static void on_read_btn(lv_event_t *e)
-{
-    if (!nfc_powered) return;
-
-    if (s_read_state == NFC_DISCOVERING) {
-        // Stop scanning
-        s_read_state = NFC_IDLE;
-        NFCReader.rfalNfcDeactivate(false);
-        set_read_btn_scanning(false);
-        lv_label_set_text(data_label, "");
-    } else {
-        // Start scanning
-        s_card_ready = false;
-        s_read_state = NFC_DISCOVERING;
-        set_read_btn_scanning(true);
-        lv_label_set_text(data_label, "Scanning...\nHold card near watch");
-        start_discovery();
-    }
+static void start_read(NfcReadMode mode) {
+    if (read_request) {cancel_read(); update_ui(); return;}
+    read_request=nfc_reader_request(mode);
+    lv_label_set_text(data_label,read_request?"Scanning...\nHold tag near watch":"NFC unavailable or busy");
+    update_ui();
 }
-
-static void on_write_btn(lv_event_t *e)
-{
-    if (!nfc_powered) return;
-    // Stop any in-progress read scan before handing the reader to the writer
-    if (s_read_state == NFC_DISCOVERING) {
-        NFCReader.rfalNfcDeactivate(false);
-        s_read_state = NFC_IDLE;
-    }
-    nfc_write_screen_show();
-}
-
+static void on_read_btn(lv_event_t *) {start_read(NfcReadMode::Ndef);}
+static void on_write_btn(lv_event_t *) {cancel_read(); nfc_write_screen_show();}
 static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int x_ofs, int y_ofs,
                            lv_obj_t **out_label)
 {
     lv_obj_t *btn = lv_obj_create(parent);
-    lv_obj_set_size(btn, 160, 60);
+    lv_obj_set_size(btn, 160, 48);
     lv_obj_set_style_radius(btn, 8, LV_PART_MAIN);
     lv_obj_set_style_bg_color(btn, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, LV_PART_MAIN);
@@ -235,8 +92,8 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int x_ofs, int y_o
     lv_obj_align(btn, LV_ALIGN_TOP_MID, x_ofs, y_ofs);
 
     lv_obj_t *lbl = lv_label_create(btn);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(lbl, lv_color_make(0x00, 0x77, 0x00), LV_PART_MAIN);
+    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_color(lbl, lv_color_white(), LV_PART_MAIN);
     lv_label_set_text(lbl, text);
     lv_obj_center(lbl);
 
@@ -248,7 +105,7 @@ void nfc_screen_create()
 {
     nfc_screen = lv_obj_create(NULL);
     extern void layout_radio_gesture(lv_event_t*);
-    lv_obj_add_event_cb(nfc_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
+    lv_obj_add_event_cb(nfc_screen,[](lv_event_t* e){if(!from_tools) layout_radio_gesture(e);},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(nfc_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(nfc_screen, 0, LV_PART_MAIN);
 
@@ -274,15 +131,23 @@ void nfc_screen_create()
     lv_obj_align(status_label, LV_ALIGN_TOP_MID, 60, 87);
 
     // Read / Write buttons — gray until NFC is on
-    read_btn  = make_btn(nfc_screen, "Read",  -90, 160, &read_btn_label);
-    write_btn = make_btn(nfc_screen, "Write", +90, 160, &write_btn_label);
+    read_btn  = make_btn(nfc_screen, "Read",  -90, 132, &read_btn_label);
+    write_btn = make_btn(nfc_screen, "Write", +90, 132, &write_btn_label);
     lv_obj_add_event_cb(read_btn,  on_read_btn,  LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(write_btn, on_write_btn, LV_EVENT_CLICKED, NULL);
 
+    lv_obj_t* ignored;
+    info_btn=make_btn(nfc_screen,"Card Info",-90,188,&ignored);
+    memory_btn=make_btn(nfc_screen,"Memory",90,188,&ignored);
+    audit_btn=make_btn(nfc_screen,"MIFARE Audit",0,244,&ignored);
+    lv_obj_add_event_cb(info_btn,[](lv_event_t*){start_read(NfcReadMode::CardInfo);},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(memory_btn,[](lv_event_t*){cancel_read();nfc_memory_screen_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(audit_btn,[](lv_event_t*){cancel_read();mifare_screen_show();if(!mifare_screen_is_active())lv_label_set_text(data_label,"NFC unavailable or busy");},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(nfc_screen,[](lv_event_t*){cancel_read();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     // Scrollable data result panel
     data_panel = lv_obj_create(nfc_screen);
-    lv_obj_set_size(data_panel, 390, 210);
-    lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 232);
+    lv_obj_set_size(data_panel, 390, 140);
+    lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 300);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(data_panel, 1, LV_PART_MAIN);
@@ -309,48 +174,39 @@ void nfc_screen_create()
     update_ui();
 }
 
-void nfc_screen_show()
-{
-    bool hw_on = instance.pmu.isEnableDLDO1();
-    nfc_powered = hw_on;
-    if (hw_on)
-        lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
-    else
-        lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-    update_ui();
-    lv_scr_load(nfc_screen);
+static void show_current() {
+    nfc_powered=nfc_reader_powered();
+    if(nfc_powered) lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
+    else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
+    update_ui(); lv_scr_load(nfc_screen);
 }
-
-bool nfc_screen_is_active()
-{
-    return lv_screen_active() == nfc_screen;
-}
-
-void nfc_screen_worker()
-{
-    if (s_read_state == NFC_IDLE) return;
-
-    // Pause while the user is on another screen, but keep the read state
-    // so returning to the NFC screen resumes the scan with the "Stop" button
-    if (!nfc_screen_is_active()) return;
-    if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
-
-    NFCReader.rfalNfcWorker();
-
-    if (s_card_ready) {
-        s_card_ready = false;
-        nfc_process_card();
-        NFCReader.rfalNfcDeactivate(true);
-        NFCReader.rfalNfcaPollerSleep();
-        s_read_state = NFC_IDLE;
-        set_read_btn_scanning(false);
+void nfc_screen_show(){from_tools=false;show_current();}
+void nfc_tools_show(){if(tool_policy_enabled("NFC")){from_tools=true;show_current();}}
+void nfc_tools_return(){show_current();}
+bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();tools_screen_show();return true;}
+bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
+void nfc_screen_worker() {
+    nfc_reader_tick(); // independent of current screen, including automation reads
+    if(!nfc_screen_is_active()){cancel_read();return;}
+    bool power=nfc_reader_powered();
+    if(power!=nfc_powered){
+        nfc_powered=power;
+        if(power)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
+        update_ui();
     }
+    if(!read_request||nfc_reader_status(read_request)==NfcReadStatus::Pending)return;
+    NfcReadResult r;
+    bool ok=nfc_reader_take(read_request,r);read_request=0;
+    char buf[650]={};size_t n=0;
+    if(ok&&r.uid_length){
+        n=snprintf(buf,sizeof(buf),"UID:");
+        for(unsigned i=0;i<r.uid_length;i++)n+=snprintf(buf+n,sizeof(buf)-n," %02X",r.uid[i]);
+        n+=snprintf(buf+n,sizeof(buf)-n,"\nNFC-A SAK %02X ATQA %02X %02X\n",r.sak,r.atqa[0],r.atqa[1]);
+        snprintf(buf+n,sizeof(buf)-n,"%s",r.status==NfcReadStatus::Error?"NDEF read error":r.text);
+    }else snprintf(buf,sizeof(buf),"%s",ok&&r.status==NfcReadStatus::Timeout?"No tag (timeout)":"Read cancelled or failed");
+    lv_label_set_text(data_label,buf);lv_obj_scroll_to_y(data_panel,0,LV_ANIM_OFF);update_ui();
 }
-
-void nfc_screen_set_powered(bool on)
-{
-    if (!toggle_sw) return;
-    if (on) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
-    else lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-    on_toggle(nullptr);
+void nfc_screen_set_powered(bool on) {
+    if(!on)nfc_reader_stop_all();else nfc_reader_set_powered(true);
+    if(toggle_sw){nfc_powered=nfc_reader_powered();if(nfc_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);update_ui();}
 }

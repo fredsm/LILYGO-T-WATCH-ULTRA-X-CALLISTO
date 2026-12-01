@@ -1,0 +1,104 @@
+#include "nfc_memory_screen.h"
+#include "nfc_reader_manager.h"
+#include "nfc_screen.h"
+#include "tool_policy.h"
+#include "storage_manager.h"
+#include <lvgl.h>
+#include <LilyGoLib.h>
+#include <SD.h>
+#include <string>
+#include <stdio.h>
+#include <string.h>
+
+namespace {
+lv_obj_t *screen,*status,*data;
+NfcRequest pending=0;
+unsigned target=0;
+NfcReadResult slots[2];
+bool valid[2]={false,false};
+void show_memory(unsigned slot) {
+    target=slot;
+    if(!valid[slot]){lv_label_set_text(data,"No capture");return;}
+    auto& r=slots[slot];
+    std::string text=slot?"AFTER\n":"BEFORE\n";
+    char line[64];
+    for(unsigned i=0;i<r.memory_length;i+=4){
+        snprintf(line,sizeof(line),"Page %u: %02X %02X %02X %02X\n",4+i/4,r.memory[i],r.memory[i+1],r.memory[i+2],r.memory[i+3]);
+        text+=line;
+    }
+    lv_label_set_text(data,text.c_str());
+}
+void compare() {
+    if(!valid[0]||!valid[1]){lv_label_set_text(data,"Capture BEFORE and AFTER");return;}
+    auto& a=slots[0];auto& b=slots[1];
+    if(a.uid_length!=b.uid_length||memcmp(a.uid,b.uid,a.uid_length)||a.memory_length!=b.memory_length){
+        lv_label_set_text(data,"Different tag or size; comparison refused");return;
+    }
+    std::string text;char line[100];unsigned changed=0;
+    for(unsigned i=0;i<a.memory_length;i+=4)if(memcmp(a.memory+i,b.memory+i,4)){
+        ++changed;snprintf(line,sizeof(line),"Page %u: %02X %02X %02X %02X -> %02X %02X %02X %02X\n",4+i/4,a.memory[i],a.memory[i+1],a.memory[i+2],a.memory[i+3],b.memory[i],b.memory[i+1],b.memory[i+2],b.memory[i+3]);text+=line;
+    }
+    snprintf(line,sizeof(line),"%u changed pages\n",changed);text=std::string(line)+text;lv_label_set_text(data,text.c_str());
+}
+void capture(unsigned slot){
+    if(pending){nfc_memory_screen_stop();lv_label_set_text(status,"Cancelled");return;}
+    pending=nfc_reader_request(NfcReadMode::Type2Memory);
+    if(!pending){lv_label_set_text(status,"NFC unavailable or busy");return;}
+    target=slot;valid[slot]=false;lv_label_set_text(status,"Tap your Type 2 tag (10s)");
+}
+void save(){
+    if(pending||!valid[target]){lv_label_set_text(status,"Capture a tag first");return;}
+    auto& r=slots[target];
+    // Explicit local save only; never automatically persist tag contents.
+    const char* path=target?"/nfc_after.txt":"/nfc_before.txt";
+    std::string text="Type 2 user memory\n";char line[64];
+    for(unsigned i=0;i<r.memory_length;i+=4){
+        snprintf(line,sizeof(line),"Page %u: %02X %02X %02X %02X\n",4+i/4,r.memory[i],r.memory[i+1],r.memory[i+2],r.memory[i+3]);text+=line;
+    }
+    lv_label_set_text(status,storage_submit_write(path,text.data(),text.size(),StorageMode::Replace)?"Save queued (SD Manager)":"SD unavailable");
+}
+void show_saved(){
+    if(pending){lv_label_set_text(status,"Finish capture first");return;}
+    StorageAccess access;
+    if(!access){lv_label_set_text(status,"SD unavailable");return;}
+    const char* paths[]={"/nfc_before.txt","/nfc_after.txt"};
+    std::string text;
+    for(unsigned i=0;i<2;++i){
+        text+=i?"\nAFTER (saved)\n":"BEFORE (saved)\n";
+        File f=SD.open(paths[i],FILE_READ);
+        if(!f){text+="No capture\n";continue;}
+        if(f.size()>8192){text+="Capture too large\n";f.close();continue;}
+        char chunk[128];size_t count,left=f.size();
+        while(left&&(count=f.read((uint8_t*)chunk,left<sizeof(chunk)?left:sizeof(chunk)))>0){text.append(chunk,count);left-=count;}
+        f.close();
+    }
+    lv_label_set_text(data,text.c_str());lv_label_set_text(status,"Saved captures (read-only)");
+}
+void button(const char* name,int x,int y,lv_event_cb_t cb){
+    auto* b=lv_button_create(screen);lv_obj_set_size(b,174,46);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+    auto* l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);
+}
+}
+void nfc_memory_screen_create(){
+    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    auto* title=lv_label_create(screen);lv_label_set_text(title,"NFC Memory");lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,10);
+    button("BEFORE",-94,55,[](lv_event_t*){capture(0);});button("AFTER",94,55,[](lv_event_t*){capture(1);});
+    button("View BEFORE",-94,107,[](lv_event_t*){if(!pending)show_memory(0);});button("View AFTER",94,107,[](lv_event_t*){if(!pending)show_memory(1);});
+    button("Compare",-94,159,[](lv_event_t*){if(!pending)compare();});button("Save to SD",94,159,[](lv_event_t*){save();});
+    button("Saved Captures",-94,211,[](lv_event_t*){show_saved();});button("Clear RAM",94,211,[](lv_event_t*){nfc_memory_screen_stop();valid[0]=valid[1]=false;slots[0]=NfcReadResult{};slots[1]=NfcReadResult{};lv_label_set_text(data,"Cleared");});
+    status=lv_label_create(screen);lv_obj_align(status,LV_ALIGN_TOP_MID,0,263);
+    auto* panel=lv_obj_create(screen);lv_obj_set_size(panel,400,174);lv_obj_align(panel,LV_ALIGN_TOP_MID,0,294);lv_obj_set_scroll_dir(panel,LV_DIR_VER);
+    data=lv_label_create(panel);lv_obj_set_width(data,lv_pct(100));lv_label_set_long_mode(data,LV_LABEL_LONG_WRAP);lv_label_set_text(data,"Capture your own Type 2 tag.");
+    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_memory_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+}
+void nfc_memory_screen_show(){if(!tool_policy_enabled("NFC"))return;lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
+bool nfc_memory_screen_is_active(){return lv_screen_active()==screen;}
+void nfc_memory_screen_stop(){if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}}
+void nfc_memory_screen_worker(){
+    if(!pending)return;
+    if(!nfc_memory_screen_is_active()){nfc_memory_screen_stop();return;}
+    if(nfc_reader_status(pending)==NfcReadStatus::Pending)return;
+    NfcReadResult r;bool ok=nfc_reader_take(pending,r);pending=0;
+    if(!ok||r.status!=NfcReadStatus::Ok){lv_label_set_text(status,"Capture failed / unsupported / timeout");return;}
+    slots[target]=r;valid[target]=true;lv_label_set_text(status,"Captured (RAM only)");show_memory(target);
+}

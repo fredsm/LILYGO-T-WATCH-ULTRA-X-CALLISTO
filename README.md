@@ -66,7 +66,7 @@
 
 **NFC**
 - Read (ISO 14443 / 15693) · Write NDEF (text / URL / phone)
-- Mifare · Credito
+- NFC (Card Info, NDEF, Memory, MIFARE Audit)
 
 **WiFi tools**
 - Scanner (unified) · WiFi survey + ping sweep · Port Scanner
@@ -114,3 +114,55 @@ Technique ports (MIT):
 - **[nfc-tools/mfcuk](https://github.com/nfc-tools/mfcuk)** — reader-side Crypto-1 (`crapto1`) used by the Mifare dictionary attack (GPLv2, vendored in `src/crapto1.{c,h}`).
 
 **Responsible use:** the RF / WiFi / BLE tools are for education and authorized security testing on hardware and networks you own or have permission to test. You are responsible for complying with local regulations.
+
+
+## Unified NFC and reader manager
+
+The **NFC** tool combines Card Info, NDEF Read/Write, Memory and MIFARE Audit.
+The NFC radio status screen provides the same controls; the power switch keeps
+the reader rail enabled when desired. A one-shot operation can temporarily power
+the rail and restores its previous off state when finished. No scans run in the
+background unless an app explicitly requests a read. All NFC operations share
+one exclusive reader lease; a write or MIFARE audit cannot be interrupted by an
+automation. Task Manager and disabling NFC in Tools Manager stop active sessions.
+
+Memory supports freely readable NFC-A Type 2 user data only (capability container
+validated, complete reads required). BEFORE/AFTER snapshots remain in RAM until
+explicitly saved; comparison refuses a different UID or memory size. Select View
+BEFORE or View AFTER to choose the slot, then Save to SD. Saved Captures previews
+the two text files (also accessible in SD Manager). Use these tools on tags you
+own or are authorized to test. NDEF writes require an already formatted tag;
+there is no implicit format. NDEF reads report text and URI content; other
+record types are identified without exposing credential payloads. URLs and tag
+contents are never executed automatically.
+
+### Native automation API
+
+Built-in apps can include `src/nfc_reader_manager.h` and call from the main
+application task (not from a FreeRTOS worker or ISR):
+
+```cpp
+// Start only after the user's explicit action; retain the ID in app state.
+NfcRequest scan = nfc_reader_request(NfcReadMode::Ndef, 10000);
+// 0 = busy or disabled; do not retry continuously.
+
+// In the app's periodic tick (the firmware already pumps nfc_reader_tick):
+NfcReadResult tag;
+if (scan && nfc_reader_take(scan, tag)) {
+    scan = 0;
+    if (tag.status == NfcReadStatus::Ok &&
+        tag.payload_kind == NfcPayloadKind::Text && tag.payload_complete) {
+        // Match tag.payload + tag.payload_length to a local allowlist.
+        // Run only a user-configured, authorized action.
+    }
+}
+// On app exit, cancel an outstanding ID and consume its terminal result.
+```
+
+`CardInfo` gives UID, SAK and ATQA; `Ndef` also returns the exact bytes
+of the first supported text/URI record (when complete); `Type2Memory` returns
+bounded data from page 4. Request timeouts are 1–30 seconds. Results are
+single-consumer and expire after 30 seconds. Tags are untrusted input; a UID is
+not proof of identity. There is no external network traffic in the NFC manager.
+The JSON/Lua add-on SDK does not expose NFC yet; it will need a separate
+permission-checked service before third-party add-ons can request reads.

@@ -1,0 +1,195 @@
+#include "nfc_reader_manager.h"
+#include "nfc_write_screen.h"
+#include "mifare_screen.h"
+#include "spi_bus_manager.h"
+#include "tool_policy.h"
+#include <LilyGoLib.h>
+#include <stdarg.h>
+#include <string.h>
+
+namespace {
+NfcOwner owner = NfcOwner::None;
+bool manual_power = false, ready = false;
+NfcRequest serial = 0, request = 0;
+NfcReadMode mode;
+NfcReadResult result;
+uint32_t started, timeout, finished;
+unsigned memory_expected=0,memory_offset=0;
+void power(bool on) {
+    if (on == nfc_reader_powered()) return;
+    instance.powerControl(POWER_NFC, on);
+    if (on) instance.initNFC();
+}
+void notify(rfalNfcState state) {
+    if (state == RFAL_NFC_STATE_ACTIVATED) ready = true;
+}
+void finish(NfcReadStatus status) {
+    if(status!=NfcReadStatus::Ok){result.memory_length=0;memset(result.memory,0,sizeof(result.memory));}
+    memory_expected=memory_offset=0;
+    result.status = status;
+    finished=millis();
+    nfc_reader_release(NfcOwner::Reader);
+}
+void append(const char* fmt, ...) {
+    size_t n = strlen(result.text);
+    if (n >= sizeof(result.text)-1) return;
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(result.text+n, sizeof(result.text)-n, fmt, args);
+    va_end(args);
+}
+void payload(NfcPayloadKind kind,const ndefConstBuffer& a,const ndefConstBuffer& b) {
+    if(result.payload_kind!=NfcPayloadKind::None) return;
+    result.payload_kind=kind;
+    if(a.length>sizeof(result.payload)||b.length>sizeof(result.payload)-a.length)return;
+    if((a.length&&!a.buffer)||(b.length&&!b.buffer))return;
+    if(a.length)memcpy(result.payload,a.buffer,a.length);
+    if(b.length)memcpy(result.payload+a.length,b.buffer,b.length);
+    result.payload_length=a.length+b.length;result.payload_complete=true;
+}
+int bounded(uint32_t n) { return n > 480 ? 480 : static_cast<int>(n); }
+NfcReadStatus read_ndef(rfalNfcDevice* dev) {
+    NdefClass ndef(&NFCReader);
+    ndefInfo info;
+    if (ndef.ndefPollerContextInitialization(dev)!=ST_ERR_NONE ||
+        ndef.ndefPollerNdefDetect(&info)!=ST_ERR_NONE) {
+        append("No readable NDEF message");
+        return NfcReadStatus::Unsupported;
+    }
+    uint8_t raw[512] = {};
+    uint32_t actual = 0;
+    if (ndef.ndefPollerReadRawMessage(raw,sizeof(raw),&actual)!=ST_ERR_NONE || actual>sizeof(raw))
+        return NfcReadStatus::Error;
+    ndefMessage msg;
+    ndefConstBuffer buf={raw,actual};
+    if (ndef.ndefMessageDecode(&buf,&msg)!=ST_ERR_NONE) return NfcReadStatus::Error;
+    unsigned count=0;
+    for (ndefRecord* rec=ndefMessageGetFirstRecord(&msg); rec && count<32; rec=ndefMessageGetNextRecord(rec),++count) {
+        ndefType type;
+        if (ndef.ndefRecordToType(rec,&type)!=ST_ERR_NONE) continue;
+        if (type.id==NDEF_TYPE_RTD_TEXT) {
+            uint8_t enc=0; ndefConstBuffer8 lang={}; ndefConstBuffer value={};
+            if (ndef.ndefGetRtdText(&type,&enc,&lang,&value)==ST_ERR_NONE && value.buffer && enc==TEXT_ENCODING_UTF8) {
+                append("Text: %.*s\n",bounded(value.length),(const char*)value.buffer);
+                payload(NfcPayloadKind::Text,{},value);
+            }
+            else append("Text record (unsupported encoding)\n");
+        } else if (type.id==NDEF_TYPE_RTD_URI) {
+            ndefConstBuffer prefix={}, value={};
+            if (ndef.ndefGetRtdUri(&type,&prefix,&value)==ST_ERR_NONE && (!prefix.length||prefix.buffer) && value.buffer) {
+                append("URL: %.*s%.*s\n",bounded(prefix.length),prefix.buffer?(const char*)prefix.buffer:"",bounded(value.length),(const char*)value.buffer);
+                payload(NfcPayloadKind::Uri,prefix,value);
+            }
+        } else append("Record type %d (payload omitted)\n",(int)type.id);
+    }
+    return NfcReadStatus::Ok;
+}
+NfcReadStatus read_memory() {
+    // Only NFC-A Type 2, free-read capability container, no authentication,
+    // no manufacturer, lock, configuration or password pages in snapshots.
+    if (!result.nfca || result.sak!=0) return NfcReadStatus::Unsupported;
+    uint8_t block[16]; uint16_t got=0;
+    if (NFCReader.rfalT2TPollerRead(0,block,sizeof(block),&got)!=ST_ERR_NONE || got!=16)
+        return NfcReadStatus::Error;
+    unsigned size=unsigned(block[14])*8;
+    if (block[12]!=0xE1 || (block[13]>>4)!=1 || (block[15]&0xF0)!=0 ||
+        size<16 || size>sizeof(result.memory)) return NfcReadStatus::Unsupported;
+    memory_expected=size;memory_offset=0;
+    return NfcReadStatus::Pending;
+}
+void memory_step() {
+    // Small chunks per cooperative scheduler pass so a large tag doesn't
+    // monopolize the UI task or SPI bus. No partial data is published.
+    for(unsigned pass=0;pass<4&&memory_offset<memory_expected;++pass) {
+        uint8_t block[16];uint16_t got=0;
+        unsigned base=memory_offset+16<=memory_expected?memory_offset:memory_expected-16;
+        if(NFCReader.rfalT2TPollerRead(4+base/4,block,sizeof(block),&got)!=ST_ERR_NONE||got!=16){
+            finish(NfcReadStatus::Error);return;
+        }
+        unsigned count=16-(memory_offset-base);
+        memcpy(result.memory+memory_offset,block+(memory_offset-base),count);
+        memory_offset+=count;
+    }
+    if(memory_offset==memory_expected){result.memory_length=memory_expected;finish(NfcReadStatus::Ok);}
+
+}
+}
+bool nfc_reader_powered() { return instance.pmu.isEnableDLDO1(); }
+NfcOwner nfc_reader_owner() { return owner; }
+bool nfc_reader_acquire(NfcOwner who) {
+    if (who==NfcOwner::None || owner!=NfcOwner::None || !tool_policy_enabled("NFC") ||
+        !spi_bus_ui_ready(SpiClient::Nfc)) return false;
+    owner=who;
+    power(true);
+    return true;
+}
+void nfc_reader_release(NfcOwner who) {
+    if (who==NfcOwner::None || owner!=who) return;
+    NFCReader.rfalNfcDeactivate(false);
+    owner=NfcOwner::None;
+    if (!manual_power) power(false);
+}
+bool nfc_reader_set_powered(bool on) {
+    if (on && !tool_policy_enabled("NFC")) return false;
+    if (!on && owner==NfcOwner::Reader) finish(NfcReadStatus::Cancelled);
+    if (!on && owner!=NfcOwner::None) return false;
+    manual_power=on;
+    power(on);
+    return true;
+}
+void nfc_reader_stop_all() {
+    nfc_write_screen_stop();
+    mifare_screen_stop();
+    nfc_reader_set_powered(false);
+}
+NfcRequest nfc_reader_request(NfcReadMode requested, uint32_t timeout_ms) {
+    if (requested!=NfcReadMode::CardInfo && requested!=NfcReadMode::Ndef && requested!=NfcReadMode::Type2Memory) return 0;
+    if(request&&result.status!=NfcReadStatus::Pending&&millis()-finished>=30000){request=0;result=NfcReadResult{};}
+    if (request || !nfc_reader_acquire(NfcOwner::Reader)) return 0;
+    if (++serial==0) ++serial;
+    request=serial; mode=requested; result=NfcReadResult{}; result.status=NfcReadStatus::Pending;
+    ready=false; started=millis(); timeout=timeout_ms<1000?1000:timeout_ms>30000?30000:timeout_ms;
+    rfalNfcDiscoverParam p={};
+    p.devLimit=1; p.techs2Find=RFAL_NFC_POLL_TECH_A; p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;
+    p.notifyCb=notify; p.totalDuration=1000U;
+    if (NFCReader.rfalNfcDiscover(&p)!=ST_ERR_NONE) finish(NfcReadStatus::Error);
+    return request;
+}
+NfcReadStatus nfc_reader_status(NfcRequest id) {
+    return id && id==request ? result.status : NfcReadStatus::Invalid;
+}
+bool nfc_reader_take(NfcRequest id,NfcReadResult& out) {
+    auto state=nfc_reader_status(id);
+    if (state==NfcReadStatus::Invalid || state==NfcReadStatus::Pending) return false;
+    out=result; request=0; result=NfcReadResult{}; return true;
+}
+bool nfc_reader_cancel(NfcRequest id) {
+    if (nfc_reader_status(id)!=NfcReadStatus::Pending) return false;
+    finish(NfcReadStatus::Cancelled); return true;
+}
+void nfc_reader_tick() {
+    if (owner!=NfcOwner::Reader) {
+        if(request&&millis()-finished>=30000){request=0;result=NfcReadResult{};}
+        return;
+    }
+    if (!tool_policy_enabled("NFC")) {finish(NfcReadStatus::Cancelled); return;}
+    if (millis()-started>=timeout) {finish(NfcReadStatus::Timeout); return;}
+    if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
+    if(memory_expected){memory_step();return;}
+    NFCReader.rfalNfcWorker();
+    if (!ready) return;
+    rfalNfcDevice* dev=nullptr;
+    if (NFCReader.rfalNfcGetActiveDevice(&dev)!=ST_ERR_NONE || !dev || !dev->nfcidLen) {
+        finish(NfcReadStatus::Error); return;
+    }
+    result.uid_length=dev->nfcidLen>10?10:dev->nfcidLen;
+    memcpy(result.uid,dev->nfcid,result.uid_length);
+    result.nfca=dev->type==RFAL_NFC_LISTEN_TYPE_NFCA;
+    if (result.nfca) {
+        result.sak=dev->dev.nfca.selRes.sak;
+        result.atqa[0]=dev->dev.nfca.sensRes.anticollisionInfo;
+        result.atqa[1]=dev->dev.nfca.sensRes.platformInfo;
+    }
+    auto state=mode==NfcReadMode::Ndef?read_ndef(dev):mode==NfcReadMode::Type2Memory?read_memory():NfcReadStatus::Ok;
+    if(state!=NfcReadStatus::Pending)finish(state);
+}

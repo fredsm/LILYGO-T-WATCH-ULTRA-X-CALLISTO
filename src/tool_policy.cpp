@@ -1,3 +1,4 @@
+#include "nfc_reader_manager.h"
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
 #include "tool_policy.h"
@@ -90,7 +91,7 @@ void stop(const char* ref){
     else if(is("ARP MitM"))arp_mitm_screen_stop();
     else if(is("BLE Audit")){ble_signatures_stop();bpa_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();}
     else if(is("BLE Spoof")){ble_spoof_screen_stop();rid_spoof_screen_stop();}
-    else if(is("Mifare"))mifare_screen_stop();
+    else if(is("NFC"))nfc_reader_stop_all();
     else if(is("Waterfall"))waterfall_screen_stop();
     else if(is("ESP-NOW"))esp_now_link_set_active(false);
     else if(is("ADS-B"))adsb_stop();

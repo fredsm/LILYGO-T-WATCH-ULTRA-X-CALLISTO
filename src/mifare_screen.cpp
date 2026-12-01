@@ -1,3 +1,5 @@
+#include "nfc_screen.h"
+#include "nfc_reader_manager.h"
 #include "tool_policy.h"
 #include "mifare_screen.h"
 #include "mifare.h"
@@ -5,8 +7,6 @@
 #include <string.h>
 #include <stdio.h>
 
-// Defined in tools_screen.cpp
-void tools_screen_show();
 
 static lv_obj_t *screen;
 static lv_obj_t *status_label;
@@ -153,7 +153,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         mifare_screen_stop();
-        tools_screen_show();
+        nfc_tools_return();
     }
 }
 
@@ -183,8 +183,8 @@ void mifare_screen_create()
 
     lv_obj_t *title = lv_label_create(screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(title, "Mifare");
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_28, LV_PART_MAIN);
+    lv_label_set_text(title, "MIFARE Audit");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
     status_label = lv_label_create(screen);
@@ -223,16 +223,18 @@ void mifare_screen_create()
     lv_obj_add_flag(btn_dict, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){mifare_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_timer_create(on_refresh, 300, NULL);
 }
 
 void mifare_screen_show()
 {
-    if(!tool_policy_enabled("Mifare"))return;
+    if(!tool_policy_enabled("NFC")||nfc_reader_owner()!=NfcOwner::None)return;
     s_shown_card = false;
     s_dict_was_running = false;
     lv_label_set_text(info_label, "");
     mifare_reader_start();
+    if(nfc_reader_owner()!=NfcOwner::Mifare)return;
     update_status();
     update_buttons();
     lv_scr_load(screen);
@@ -251,6 +253,6 @@ bool mifare_screen_is_active()
 
 void mifare_screen_worker()
 {
-    if (!mifare_screen_is_active()) return;
+    if (!mifare_screen_is_active()) {if(nfc_reader_owner()==NfcOwner::Mifare)mifare_screen_stop();return;}
     mifare_reader_worker();
 }

@@ -81,22 +81,6 @@
   "map_screen.cpp": {
     "AUTO": "CAR"
   },
-  "nfc_credit_screen.cpp": {
-    "PRIMA": "BEFORE",
-    "DOPO": "AFTER",
-    "pag %3d: %02X %02X %02X %02X\\n": "page %3d: %02X %02X %02X %02X\\n",
-    "--- CAMBIATO (PRIMA->DOPO) ---\\n": "--- CHANGED (BEFORE->AFTER) ---\\n",
-    "pag %d: %02X%02X%02X%02X -> %02X%02X%02X%02X\\n": "page %d: %02X%02X%02X%02X -> %02X%02X%02X%02X\\n",
-    "--- NESSUN CAMBIAMENTO ---\\n(chip identico: dato non sul chip)\\n": "--- NO CHANGES ---\\n(chip unchanged: data not on chip)\\n",
-    "Lettura incompleta, riprova": "Incomplete read, try again",
-    "%s salvato  %02d:%02d:%02d\\n": "%s saved  %02d:%02d:%02d\\n",
-    "!! UID PRIMA != DOPO (tessere diverse) !!\\n": "!! BEFORE UID != AFTER UID (different cards) !!\\n",
-    "[SD non pronta: solo a schermo]": "[SD unavailable: display only]",
-    "%s letto (%d pag)": "%s read (%d pages)",
-    "%s: avvicina la tessera": "%s: hold the card near the watch",
-    "PRIMA prima del pasto/ricarica, DOPO subito dopo": "BEFORE a purchase/top-up, AFTER immediately after",
-    "Swipe su / Boot per tornare": "Swipe up / Back button to return"
-  },
   "rid_spoof_screen.cpp": {
     "pronto": "Ready",
     "TRASMETTI": "TRANSMIT",
@@ -115,8 +99,7 @@
     "appariranno qui appena rilevati.": "appear here when detected."
   },
   "tools_screen.cpp": {
-    "Auto": "Car",
-    "Credito": "NFC Compare"
+    "Auto": "Car"
   },
   "voice_screen.cpp": {
     "WiFi UDDA non connesso. Riprova.": "UDDA WiFi not connected. Try again.",

@@ -74,7 +74,7 @@
 #include "wardriver_screen.h"
 #include "nfc_screen.h"
 #include "nfc_write_screen.h"
-#include "nfc_credit_screen.h"
+#include "nfc_memory_screen.h"
 #include "stopwatch_screen.h"
 #include "timer_screen.h"
 #include "alarm.h"
@@ -1370,7 +1370,10 @@ static void navigation_back_step(){
     } else if (wardriver_screen_is_active()) {
         tools_screen_show();
     } else if (nfc_write_screen_is_active()) {
-        nfc_screen_show();
+        nfc_write_screen_stop();
+        nfc_tools_return();
+    } else if (nfc_tools_back()) {
+        return;
     } else if (layout_radio_step(false)) {
         return;
     } else if (configuration_screen_is_active()) {
@@ -1435,7 +1438,7 @@ static void navigation_back_step(){
     } else if (mifare_screen_is_active()) {
         // Deactivate + power the NFC field down before leaving.
         mifare_screen_stop();
-        tools_screen_show();
+        nfc_tools_return();
     } else if (badusb_screen_is_active()) {
         // Abort any in-progress keystroke injection before leaving.
         badusb_screen_stop();
@@ -1445,8 +1448,9 @@ static void navigation_back_step(){
         // channel-locked after we leave.
         waterfall_screen_stop();
         tools_screen_show();
-    } else if (nfc_credit_screen_is_active()) {
-        tools_screen_show();
+    } else if (nfc_memory_screen_is_active()) {
+        nfc_memory_screen_stop();
+        nfc_tools_return();
     } else if (lv_screen_active() == clock_screen) {
         layout_open_home(HomeInput::Back);
     } else {
@@ -1932,7 +1936,7 @@ void setup()
     lora_screen_create();
     nfc_screen_create();
     nfc_write_screen_create();
-    nfc_credit_screen_create();
+    nfc_memory_screen_create();
     meshtastic_screen_create();
     nodes_screen_create();
     send_message_screen_create();
@@ -2244,7 +2248,7 @@ void loop()
     enum Job : unsigned {
         ScanRadio, Portal, Web, Console, Screenshot, Mesh, AirTag, Flipper,
         Skimmer, EvilTwin, Flock, ThreatRadar, Handshake, Phone, EspNow,
-        Pager, Ping, Port, Nfc, NfcWrite, NfcCredit, Mifare,
+        Pager, Ping, Port, Nfc, NfcWrite, NfcMemory, Mifare,
         Wardriver, JobCount
     };
     static UiScheduler scheduler;
@@ -2287,7 +2291,7 @@ void loop()
                 case Port: DIAG_RUN(ScanResultsSD, portscan_poll()); break;
                 case Nfc: DIAG_RUN(NFC, nfc_screen_worker()); break;
                 case NfcWrite: DIAG_RUN(NFCWrite, nfc_write_screen_worker()); break;
-                case NfcCredit: DIAG_RUN(NFCCredit, nfc_credit_screen_worker()); break;
+                case NfcMemory: DIAG_RUN(NFCMemory, nfc_memory_screen_worker()); break;
                 case Mifare: DIAG_RUN(MIFARE, mifare_screen_worker()); break;
                 case Wardriver:
                     wardriver_at = millis();
