@@ -2,6 +2,8 @@
 // Host-only, deterministic fixtures. No real network, BLE, radio or phone I/O.
 #include "../../portscan.h"
 #include "../../ble_pair_audit.h"
+#include "../../ble_signatures.h"
+#include "../../ble_scan_manager.h"
 #include "../../threat_radar.h"
 #include "../../phone_link.h"
 #include <lvgl.h>
@@ -34,11 +36,11 @@ uint16_t portscan_custom_lo(){return low;}
 uint16_t portscan_custom_hi(){return high;}
 void portscan_poll(){update_scan();}
 bool bpa_start(){
-    if(!tool_policy_enabled("BLE Audit"))return false;pairing=true;pair_count=2;return true;}
-void bpa_stop(){pairing=false;}
+    if(!tool_policy_enabled("BLE Audit")||ble_advertiser_active())return false;pairing=true;pair_count=2;return true;}
+void bpa_stop(){pairing=false;ble_signatures_stop();}
 bool bpa_is_running(){return pairing;}
 void bpa_clear(){pair_count=0;}
-int bpa_count(){return pair_count;}
+int bpa_count(){if(pairing){const uint8_t adv[]={17,9,'S','I','M',' ','p','e','r','i','p','h','e','r','a','l',' ','1'};ble_signatures_observe(adv,sizeof(adv),-55,lv_tick_get());}return pair_count;}
 bool bpa_get(int i,BpaDevice* out){
  if(!out||i<0||i>=pair_count)return false;
  *out={};out->mac[0]=2;out->mac[5]=uint8_t(i+1);out->rssi=-45-i*20;

@@ -76,6 +76,8 @@
 #include "../band_scanner_screen.h"
 #include "../portscan_screen.h"
 #include "../ble_pair_screen.h"
+#include "../ble_signature_screen.h"
+#include "../ble_spoof_screen.h"
 #include "../waterfall_screen.h"
 #include "../threat_radar_screen.h"
 

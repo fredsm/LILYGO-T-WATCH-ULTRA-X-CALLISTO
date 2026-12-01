@@ -34,6 +34,9 @@
 #include "deauther_screen.h"
 #include "arp_mitm_screen.h"
 #include "ble_pair_screen.h"
+#include "ble_pair_audit.h"
+#include "ble_signatures.h"
+#include "ble_spoof_screen.h"
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"
 #include "phantom_flood_screen.h"
@@ -93,11 +96,11 @@ void stop(const char* ref){
     else if(is("Cameras"))camera_screen_stop();
     else if(is("Deauth"))deauther_screen_stop();
     else if(is("ARP MitM"))arp_mitm_screen_stop();
-    else if(is("BLE Audit"))ble_pair_screen_stop();
+    else if(is("BLE Audit")){ble_signatures_stop();bpa_stop();ble_pair_screen_stop();}
     else if(is("Drone ID"))drone_screen_stop();
     else if(is("GATT"))gatt_explorer_screen_stop();
     else if(is("Phantom"))phantom_flood_screen_stop();
-    else if(is("RID Spoof"))rid_spoof_screen_stop();
+    else if(is("BLE Spoof")){ble_spoof_screen_stop();rid_spoof_screen_stop();}
     else if(is("Mifare"))mifare_screen_stop();
     else if(is("Waterfall"))waterfall_screen_stop();
     else if(is("ESP-NOW"))esp_now_link_set_active(false);

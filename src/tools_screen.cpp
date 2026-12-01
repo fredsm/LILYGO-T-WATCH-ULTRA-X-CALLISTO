@@ -58,7 +58,7 @@ extern "C" const lv_image_dsc_t calmati_icon;
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"
 #include "phantom_flood_screen.h"
-#include "rid_spoof_screen.h"
+#include "ble_spoof_screen.h"
 #include "tile_icons.h"
 #include "mifare_screen.h"
 #include "badusb_screen.h"
@@ -1489,7 +1489,7 @@ const char* compact_symbol(const char* name){
 const lv_image_dsc_t* compact_image(const char* name){
     struct Icon {const char* name;const lv_image_dsc_t* image;};
     static const Icon icons[]={{"Drone ID",&ic_drone},{"GATT",&ic_gatt},{"Phantom",&ic_phantom},
-        {"RID Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
+        {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
         {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},
         {"Task Mgr",&ic_task},{"T-Dongle-C5",&calmati_icon}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
@@ -1837,7 +1837,7 @@ void tools_screen_create()
     lv_obj_t *t_drone   = make_tile(grid, "Drone ID");
     lv_obj_t *t_gatt    = make_tile(grid, "GATT");
     lv_obj_t *t_phantom = make_tile(grid, "Phantom");
-    lv_obj_t *t_rid     = make_tile(grid, "RID Spoof");
+    lv_obj_t *t_rid     = make_tile(grid, "BLE Spoof");
     lv_obj_t *t_lora = make_tile(grid, "LoRa Radio");
     lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
     lv_obj_t *t_calmati = make_tile(grid, "T-Dongle-C5");
@@ -1999,7 +1999,7 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_drone,  [](lv_event_t *) { drone_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_gatt,   [](lv_event_t *) { gatt_explorer_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_phantom,  [](lv_event_t *) { phantom_flood_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_rid,      [](lv_event_t *) { rid_spoof_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_rid,      [](lv_event_t *) { ble_spoof_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_subghz, [](lv_event_t *) { subghz_radio_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Mifare tile: ISO14443A card reader/identifier (UID/SAK/ATQA/type).

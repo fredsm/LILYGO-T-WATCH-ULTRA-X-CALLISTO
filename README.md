@@ -75,7 +75,7 @@
 
 **BLE tools**
 - AirTag · Flipper · Skimmers detectors
-- BLE Audit · GATT explorer · Drone ID · RID Spoof
+- BLE Audit (local signature monitor) · GATT explorer · Drone ID · BLE Spoof (controlled test advertisements)
 - Meta (smart-glasses) · Mouse (BLE HID)
 
 **Sub-GHz / RF**

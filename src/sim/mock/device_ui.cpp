@@ -1,4 +1,5 @@
 #include "tool_policy.h"
+#include "../../ble_pair_audit.h"
 #include <vector>
 #include <algorithm>
 #include "../../pingsweep.h"
@@ -26,8 +27,9 @@ void wifi_creds_save(const char*,const char*){}
 bool wifi_creds_autoconnect(){if(auto_connect)WiFi.begin("SIM");return auto_connect;}
 bool wifi_creds_autoconnect_enabled(){return auto_connect;}
 void wifi_creds_set_autoconnect(bool v){auto_connect=v;}
-namespace { std::vector<ble_scan_cb_t> ble_consumers; int ble_holds=0; }
+namespace { std::vector<ble_scan_cb_t> ble_consumers; int ble_holds=0; bool advertiser_owned=false; }
 bool ble_scan_add(ble_scan_cb_t cb){
+ if(advertiser_owned)return false;
  if(std::find(ble_consumers.begin(),ble_consumers.end(),cb)==ble_consumers.end())ble_consumers.push_back(cb);
  sim_ble_active=true;
  esp_ble_gap_cb_param_t p{};
@@ -57,8 +59,12 @@ void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}
 void clock_screen_apply_manual_time(int,int,int,int,int){}
 
-bool ble_stack_acquire(){++ble_holds;sim_ble_active=true;return true;}
+bool ble_stack_acquire(){if(advertiser_owned)return false;++ble_holds;sim_ble_active=true;return true;}
 void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=ble_holds||!ble_consumers.empty();}
 void ble_gap_forward_set(ble_gap_forward_t){}
 
 bool meta_glasses_is_running(){return meta;}
+
+bool ble_advertiser_acquire(){if(advertiser_owned||ble_holds||!ble_consumers.empty()||bpa_is_running())return false;advertiser_owned=true;sim_ble_active=true;return true;}
+void ble_advertiser_release(){if(advertiser_owned){advertiser_owned=false;sim_ble_active=ble_holds||!ble_consumers.empty();}}
+bool ble_advertiser_active(){return advertiser_owned;}

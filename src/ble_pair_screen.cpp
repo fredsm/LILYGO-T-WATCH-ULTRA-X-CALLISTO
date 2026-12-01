@@ -1,6 +1,8 @@
 #include "tool_policy.h"
 #include "ble_pair_screen.h"
 #include "ble_pair_audit.h"
+#include "ble_signatures.h"
+#include "ble_signature_screen.h"
 #include <LilyGoLib.h>
 #include <string.h>
 #include <stdio.h>
@@ -72,6 +74,15 @@ static void build_list()
         lv_obj_set_style_text_font(l1, &lv_font_montserrat_20, LV_PART_MAIN);
         lv_obj_set_style_text_color(l1, risk_fg(d.risk), LV_PART_MAIN);
         lv_label_set_text(l1, d.name[0] ? d.name : "(no name)");
+        if(d.name[0]){
+            auto* save=lv_btn_create(card);lv_obj_set_size(save,160,30);
+            auto* caption=lv_label_create(save);lv_label_set_text(caption,"Save as signature");lv_obj_center(caption);
+            lv_obj_add_event_cb(save,[](lv_event_t* ev){
+                auto* b=static_cast<lv_obj_t*>(lv_event_get_target(ev));auto* card=lv_obj_get_parent(b);
+                char name[24];snprintf(name,sizeof(name),"%s",lv_label_get_text(lv_obj_get_child(card,0)));
+                ble_pair_screen_stop();ble_signature_screen_prefill(name);
+            },LV_EVENT_CLICKED,nullptr);
+        }
 
         char line[64];
         snprintf(line, sizeof(line), "%02X:%02X:%02X:%02X:%02X:%02X  %d dBm",
@@ -219,7 +230,7 @@ void ble_pair_screen_create()
     lv_label_set_text(btn_clear_lbl, "CLEAR");
 
     list_box = lv_obj_create(screen);
-    lv_obj_set_size(list_box, 404, 322);
+    lv_obj_set_size(list_box, 404, 256);
     lv_obj_align(list_box, LV_ALIGN_TOP_MID, 0, 168);
     lv_obj_set_style_bg_color(list_box, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(list_box, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
@@ -232,6 +243,10 @@ void ble_pair_screen_create()
     lv_obj_set_layout(list_box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
+    lv_obj_t* sig=make_button(screen,270,43,lv_color_make(0x16,0x47,0x3f),nullptr);
+    lv_label_set_text(lv_obj_get_child(sig,0),"Signatures / Monitor");lv_obj_align(sig,LV_ALIGN_BOTTOM_MID,0,-27);
+    lv_obj_add_event_cb(sig,[](lv_event_t*){ble_pair_screen_stop();ble_signature_screen_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){ble_pair_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 500, NULL);
 }
@@ -251,7 +266,7 @@ void ble_pair_screen_show()
 void ble_pair_screen_stop()
 {
     s_pending_start=false;
-    bpa_stop();
+    if(!ble_signatures_monitoring())bpa_stop();
 }
 
 bool ble_pair_screen_is_active()

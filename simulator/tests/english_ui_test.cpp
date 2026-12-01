@@ -26,7 +26,7 @@ int main(){
         {"nfc_credit","AFTER","DOPO"},{"drone","drones","droni"},
         {"gatt_explorer","GATT","Scansione BLE"},
         {"meta","META GLASSES","Scansione BLE"},{"scan","SCANNER","Aria pulita"},
-        {"phantom_flood","Name:","Nome:"},{"rid_spoof","TRANSMIT","TRASMETTI"},
+        {"phantom_flood","Name:","Nome:"},{"rid_spoof","TRANSMIT","TRASMETTI"},{"ble_spoof","START TEST",nullptr},{"ble_signature","BLE Signatures",nullptr},
         {"waterfall","Band Analyzer","Analizzatore Banda"},
         {"subghz_radio","RF Monitor",nullptr},{"lora_radio","LoRa Radio",nullptr},
         {"calmati_remote","R:Stations","R:Staz"},{"calmati_remote","T-Dongle-C5",nullptr},

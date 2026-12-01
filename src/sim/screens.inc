@@ -35,6 +35,8 @@ SIM_SCREEN(lora_radio, lora_radio_screen_create, lora_radio_screen_show, lora_ra
 SIM_SCREEN(subghz_radio, subghz_radio_screen_create, subghz_radio_screen_show, subghz_radio_screen_is_active, subghz_radio_screen_stop)
 SIM_SCREEN(band_scanner, band_scanner_screen_create, band_scanner_screen_show, band_scanner_screen_is_active, band_scanner_screen_stop)
 SIM_SCREEN(portscan, portscan_screen_create, show_ports, portscan_screen_is_active, nullptr)
+SIM_SCREEN(ble_signature, ble_signature_screen_create, ble_signature_screen_show, ble_signature_screen_is_active, ble_signature_screen_stop)
+SIM_SCREEN(ble_spoof, ble_spoof_screen_create, ble_spoof_screen_show, ble_spoof_screen_is_active, ble_spoof_screen_stop)
 SIM_SCREEN(ble_pair, ble_pair_screen_create, ble_pair_screen_show, ble_pair_screen_is_active, ble_pair_screen_stop)
 SIM_SCREEN(waterfall, waterfall_screen_create, waterfall_screen_show, waterfall_screen_is_active, waterfall_screen_stop)
 SIM_SCREEN(threat_radar, threat_radar_screen_create, threat_radar_screen_show, threat_radar_screen_is_active, nullptr)

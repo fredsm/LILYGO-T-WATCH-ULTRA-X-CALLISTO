@@ -53,3 +53,8 @@ int  ble_scan_consumer_count();
 // owner is active; release is retryable on incomplete driver shutdown.
 bool ble_exclusive_acquire();
 bool ble_exclusive_release();
+
+// Exclusive advertising lease: no other scanner/advertiser or GATT owner.
+bool ble_advertiser_acquire();
+void ble_advertiser_release();
+bool ble_advertiser_active();

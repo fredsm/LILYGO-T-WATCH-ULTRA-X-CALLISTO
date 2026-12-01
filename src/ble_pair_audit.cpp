@@ -2,6 +2,7 @@
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "ble_pair_audit.h"
+#include "ble_signatures.h"
 #include "ble_scan_manager.h"
 #include <Arduino.h>
 #include <WiFi.h>
@@ -109,7 +110,8 @@ static void parse_into(BpaDevice *d, const uint8_t *buf, int len, bool connectab
 static void bpa_drain() {
     if (!s_queue) return;
     RawHit h;
-    while (s_queue.receive(h) == pdTRUE) {
+    for(unsigned budget=0;budget<24&&s_queue.receive(h)==pdTRUE;++budget){
+        ble_signatures_observe(h.adv,h.adv_len,h.rssi,millis());
         int idx = -1;
         for (int i = 0; i < s_dev_n; i++)
             if (memcmp(s_dev[i].mac, h.bda, 6) == 0) { idx = i; break; }
@@ -169,6 +171,7 @@ bool bpa_start() {
 }
 
 void bpa_stop() {
+    ble_signatures_stop();
     if (!s_running) return;
     s_running = false;
     ble_scan_remove(on_scan_result);

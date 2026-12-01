@@ -296,3 +296,15 @@ bool ble_exclusive_release()
     s_exclusive=false;
     return true;
 }
+
+namespace { bool advertiser_owned=false; }
+bool ble_advertiser_acquire(){
+    if(advertiser_owned||!ble_exclusive_acquire())return false;
+    advertiser_owned=true;return true;
+}
+void ble_advertiser_release(){
+    if(!advertiser_owned)return;
+    esp_ble_gap_stop_advertising();ble_gap_forward_set(nullptr);
+    if(ble_exclusive_release())advertiser_owned=false;
+}
+bool ble_advertiser_active(){return advertiser_owned;}

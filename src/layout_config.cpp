@@ -14,7 +14,7 @@ const char* const tools[]={
     "Time","Wardriver","Scanner","WiFi","Analyze","Mouse",
     "Pager","LoRa Radio","AirTag","Skimmers","Evil Twin","Flock",
     "Radar","Meta","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
-    "BLE Audit","Drone ID","GATT","Phantom","RID Spoof","Sub-GHz Radio",
+    "BLE Audit","Drone ID","GATT","Phantom","BLE Spoof","Sub-GHz Radio",
     "T-Dongle-C5","Mifare","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
     "Mic Rec","Assist","Panel","NFC Compare","WPA3 SAE","Layout Manager","SD Manager","Memory Details"
 };

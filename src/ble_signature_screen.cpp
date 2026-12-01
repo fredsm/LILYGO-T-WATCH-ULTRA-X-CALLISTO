@@ -1,0 +1,173 @@
+#include "ble_signature_screen.h"
+#include "ble_signatures.h"
+#include "ble_pair_screen.h"
+#include "ble_pair_audit.h"
+#include "tool_policy.h"
+#include "keyboard_manager.h"
+#include <LilyGoLib.h>
+#include <cstring>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+lv_obj_t *screen=nullptr,*list=nullptr,*editor=nullptr,*status=nullptr,*keyboard=nullptr;
+lv_obj_t *label_field=nullptr,*name_field=nullptr,*mode_field=nullptr,*type_field=nullptr,*pattern_field=nullptr,*rssi_field=nullptr;
+lv_obj_t *hint=nullptr,*monitor_button=nullptr,*delete_button=nullptr;
+unsigned editing=0;
+bool history_page=false;
+uint32_t last_revision=0;
+bool last_running=false;
+constexpr uint8_t types[]={0,0xff,0x16,0x21,0x20,0x02,0x03,0x06,0x07};
+void refresh();
+void edit(unsigned index,const char* prefill=nullptr);
+lv_obj_t* title(lv_obj_t* parent,const char* s,int x,int y,int w=360){
+    auto* o=lv_label_create(parent);lv_label_set_text(o,s);lv_obj_set_pos(o,x,y);lv_obj_set_width(o,w);
+    lv_obj_set_style_text_color(o,lv_color_hex(0x65e6b3),0);lv_obj_set_style_text_font(o,&lv_font_montserrat_16,0);return o;
+}
+lv_obj_t* button(lv_obj_t* parent,const char* s,int x,int y,int w,int h,lv_event_cb_t cb,void* data=nullptr){
+    auto* b=lv_btn_create(parent);lv_obj_set_size(b,w,h);lv_obj_set_pos(b,x,y);
+    lv_obj_set_style_bg_color(b,lv_color_hex(0x16473f),0);auto* l=lv_label_create(b);lv_label_set_text(l,s);lv_obj_center(l);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,data);return b;
+}
+void show_list(){watch_keyboard_hide(keyboard);lv_obj_add_flag(editor,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(list,LV_OBJ_FLAG_HIDDEN);refresh();}
+void leave(){watch_keyboard_hide(keyboard);ble_pair_screen_show();}
+void toggle(lv_event_t*){
+    if(ble_signatures_monitoring()){ble_signatures_stop();bpa_stop();}
+    else if(ble_signatures_start()){
+        if(!bpa_start()){ble_signatures_stop();lv_label_set_text(status,"BLE unavailable");return;}
+        last_revision=ble_signatures_alert_revision();
+    }else{lv_label_set_text(status,"Select at least one valid signature");return;}
+    refresh();
+}
+void select_all(bool enabled){
+    if(!ble_signatures_select_all(enabled)){lv_label_set_text(status,"Stop monitoring or retry save");return;}refresh();
+}
+void refresh(){
+    if(!screen||!list||!lv_obj_has_flag(editor,LV_OBJ_FLAG_HIDDEN))return;
+    lv_obj_clean(list);
+    const bool running=ble_signatures_monitoring();
+    lv_label_set_text(lv_obj_get_child(monitor_button,0),running?"STOP":"MONITOR");
+    lv_label_set_text_fmt(status,"%s | %u rules | %u alerts",running?"Monitoring":"Stopped",ble_signatures_count(),ble_signatures_alert_count());
+    if(history_page){
+        for(unsigned i=0;i<ble_signatures_alert_count();++i){
+            const auto* a=ble_signatures_alert(i);auto* l=lv_label_create(list);
+            lv_label_set_text_fmt(l,"%s | %d dBm | +%lu s",a->label,int(a->rssi),(unsigned long)(a->seen_ms/1000));
+            lv_obj_set_width(l,lv_pct(100));
+        }
+        if(!ble_signatures_alert_count())lv_label_set_text(lv_label_create(list),"No matches yet.");
+        return;
+    }
+    for(unsigned i=0;i<ble_signatures_count();++i){
+        const auto* r=ble_signatures_get(i);
+        auto* row=lv_obj_create(list);lv_obj_set_size(row,lv_pct(100),50);lv_obj_set_style_pad_all(row,3,0);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+        auto* c=lv_checkbox_create(row);lv_checkbox_set_text(c,r->label);lv_obj_set_width(c,240);lv_obj_align(c,LV_ALIGN_LEFT_MID,0,0);
+        if(r->enabled)lv_obj_add_state(c,LV_STATE_CHECKED);
+        if(running)lv_obj_add_state(c,LV_STATE_DISABLED);
+        lv_obj_add_event_cb(c,[](lv_event_t* ev){
+            auto i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev)));auto* r=ble_signatures_get(i);if(!r)return;
+            auto* cb=static_cast<lv_obj_t*>(lv_event_get_target(ev));auto next=*r;next.enabled=lv_obj_has_state(cb,LV_STATE_CHECKED);
+            if(!ble_signatures_put(i,next)){
+                if(r->enabled)lv_obj_add_state(cb,LV_STATE_CHECKED);else lv_obj_clear_state(cb,LV_STATE_CHECKED);
+                lv_label_set_text(status,"Cannot save selection");
+            }
+        },LV_EVENT_VALUE_CHANGED,reinterpret_cast<void*>(uintptr_t(i)));
+        auto* b=button(row,"EDIT",245,2,78,39,[](lv_event_t* ev){edit(unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev))));},reinterpret_cast<void*>(uintptr_t(i)));
+        if(running)lv_obj_add_state(b,LV_STATE_DISABLED);
+    }
+    if(!ble_signatures_count())lv_label_set_text(lv_label_create(list),"Tap NEW to add a rule.");
+}
+lv_obj_t* field(const char* caption,int y,unsigned limit,const char* placeholder){
+    title(editor,caption,10,y);
+    auto* o=lv_textarea_create(editor);lv_obj_set_pos(o,10,y+20);lv_obj_set_size(o,330,38);
+    lv_textarea_set_one_line(o,true);lv_textarea_set_max_length(o,limit);lv_textarea_set_placeholder_text(o,placeholder);
+    lv_obj_add_event_cb(o,[](lv_event_t* ev){
+        lv_keyboard_set_mode(keyboard,LV_KEYBOARD_MODE_TEXT_LOWER);
+        watch_keyboard_show(keyboard,static_cast<lv_obj_t*>(lv_event_get_target(ev)));
+    },LV_EVENT_FOCUSED,nullptr);return o;
+}
+void edit(unsigned index,const char* prefill){
+    if(ble_signatures_monitoring()){lv_label_set_text(status,"Stop monitoring to edit");return;}
+    if(index>=BLE_SIGNATURE_MAX){lv_label_set_text(status,"Signature limit reached");return;}
+    editing=index;BleSignature r{};if(auto* old=ble_signatures_get(index))r=*old;
+    if(prefill){snprintf(r.name,sizeof(r.name),"%s",prefill);snprintf(r.label,sizeof(r.label),"%s",prefill);}
+    lv_textarea_set_text(label_field,r.label);lv_textarea_set_text(name_field,r.name);
+    lv_dropdown_set_selected(mode_field,unsigned(r.name_match));
+    unsigned t=0;for(unsigned i=0;i<sizeof(types);++i)if(types[i]==r.ad_type)t=i;
+    lv_dropdown_set_selected(type_field,t);
+    char b[49];ble_signature_format_pattern(r,b,sizeof(b));lv_textarea_set_text(pattern_field,b);
+    snprintf(b,sizeof(b),"%d",int(r.min_rssi));lv_textarea_set_text(rssi_field,b);
+    if(index<ble_signatures_count())lv_obj_clear_flag(delete_button,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(delete_button,LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(hint,"Name and AD fields are ANDed. Hex ?? = wildcard.");
+    lv_obj_add_flag(list,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(editor,LV_OBJ_FLAG_HIDDEN);lv_obj_move_foreground(editor);
+    lv_obj_scroll_to_y(editor,0,LV_ANIM_OFF);
+}
+void save(lv_event_t*){
+    BleSignature r{};if(auto* old=ble_signatures_get(editing))r=*old;
+    snprintf(r.label,sizeof(r.label),"%s",lv_textarea_get_text(label_field));snprintf(r.name,sizeof(r.name),"%s",lv_textarea_get_text(name_field));
+    r.name_match=BleNameMatch(lv_dropdown_get_selected(mode_field));
+    r.ad_type=types[lv_dropdown_get_selected(type_field)];
+    char* end=nullptr;const char* start=lv_textarea_get_text(rssi_field);long value=strtol(start,&end,10);
+    if(end==start||*end||value<-120||value>0){lv_label_set_text(hint,"RSSI must be -120 to 0");return;}
+    r.min_rssi=int8_t(value);
+    if(!ble_signature_parse_pattern(lv_textarea_get_text(pattern_field),r)||!ble_signature_valid(r)){
+        lv_label_set_text(hint,"Invalid rule: label and name or constrained hex required");return;
+    }
+    if(!ble_signatures_put(editing,r)){lv_label_set_text(hint,"Could not persist signature");return;}
+    history_page=false;show_list();
+}
+void tick(lv_timer_t*){
+    if(ble_signatures_monitoring()){
+        if(!bpa_is_running())ble_signatures_stop();
+        else bpa_count(); // queue drain only on UI task, not the BLE callback
+    }
+    uint32_t rev=ble_signatures_alert_revision();
+    bool changed=rev!=last_revision;last_revision=rev;
+    if(changed&&ble_signatures_monitoring()&&ble_signatures_alert_count())instance.vibrator();
+    bool running=ble_signatures_monitoring(),state_changed=running!=last_running;last_running=running;
+    if(screen&&lv_screen_active()==screen&&(changed||state_changed)&&lv_obj_has_flag(editor,LV_OBJ_FLAG_HIDDEN)){
+        refresh();if(changed&&running&&ble_signatures_alert_count()){const auto* a=ble_signatures_alert(0);lv_label_set_text_fmt(status,"Match: %s | %d dBm",a->label,int(a->rssi));}
+    }
+}
+}
+void ble_signature_screen_create(){
+    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    auto* h=title(screen,"BLE Signatures",45,12,320);lv_obj_set_style_text_font(h,&lv_font_montserrat_28,0);
+    status=title(screen,"Stopped",25,58);
+    monitor_button=button(screen,"MONITOR",25,90,170,44,toggle);
+    button(screen,"NEW",215,90,170,44,[](lv_event_t*){edit(ble_signatures_count());});
+    button(screen,"ALL",30,147,105,41,[](lv_event_t*){select_all(true);});
+    button(screen,"NONE",151,147,105,41,[](lv_event_t*){select_all(false);});
+    button(screen,"HISTORY",272,147,105,41,[](lv_event_t*){history_page=!history_page;refresh();});
+    list=lv_obj_create(screen);lv_obj_set_pos(list,27,200);lv_obj_set_size(list,356,205);
+    lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_pad_all(list,5,0);lv_obj_set_style_pad_row(list,4,0);
+    button(screen,"BACK",125,420,160,42,[](lv_event_t*){leave();});
+    editor=lv_obj_create(screen);lv_obj_set_pos(editor,25,52);lv_obj_set_size(editor,360,410);
+    lv_obj_set_scroll_dir(editor,LV_DIR_VER);lv_obj_set_style_pad_all(editor,0,0);lv_obj_set_style_bg_color(editor,lv_color_hex(0x142523),0);
+    label_field=field("Signature label",5,24,"My test sensor");
+    name_field=field("Device name (optional)",69,24,"Test name");
+    title(editor,"Name match",10,135,145);mode_field=lv_dropdown_create(editor);lv_obj_set_pos(mode_field,165,130);lv_obj_set_size(mode_field,175,39);
+    lv_dropdown_set_options(mode_field,"Exact\nPrefix\nContains");
+    title(editor,"AD field",10,181,145);type_field=lv_dropdown_create(editor);lv_obj_set_pos(type_field,165,176);lv_obj_set_size(type_field,175,39);
+    lv_dropdown_set_options(type_field,"None\nManufacturer\nService data 16\nService data 128\nService data 32\nUUID list 16 part\nUUID list 16 full\nUUID list 128 part\nUUID list 128 full");
+    pattern_field=field("Hex pattern (field starts with)",224,48,"AA BB ?? CC");
+    rssi_field=field("Minimum RSSI (dBm)",288,4,"-90");
+    hint=title(editor,"",10,352,330);lv_label_set_long_mode(hint,LV_LABEL_LONG_WRAP);
+    button(editor,"SAVE",10,410,100,42,save);
+    delete_button=button(editor,"DELETE",120,410,100,42,[](lv_event_t*){
+        if(ble_signatures_remove(editing))show_list();else lv_label_set_text(hint,"Delete failed");
+    });
+    button(editor,"CANCEL",230,410,110,42,[](lv_event_t*){show_list();});
+    keyboard=watch_keyboard_create(screen,KeyboardProfile::Compact);
+    lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
+    lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
+    watch_keyboard_hide(keyboard);
+    lv_obj_add_flag(editor,LV_OBJ_FLAG_HIDDEN);
+    lv_timer_create(tick,250,nullptr);
+}
+void ble_signature_screen_show(){
+    if(!tool_policy_enabled("BLE Audit"))return;
+    ble_signatures_load();history_page=false;show_list();lv_scr_load(screen);
+}
+void ble_signature_screen_prefill(const char* name){ble_signature_screen_show();if(ble_signature_screen_is_active())edit(ble_signatures_count(),name);}
+bool ble_signature_screen_is_active(){return screen&&lv_screen_active()==screen;}
+void ble_signature_screen_stop(){if(keyboard)watch_keyboard_hide(keyboard);} // monitor is explicitly stopped by button, policy, or Task Mgr

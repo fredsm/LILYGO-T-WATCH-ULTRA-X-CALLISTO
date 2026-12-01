@@ -1,5 +1,6 @@
 #include "tool_policy.h"
 #include "rid_spoof_screen.h"
+#include "ble_spoof_screen.h"
 #include <LilyGoLib.h>
 #include "ble_scan_manager.h"
 #include <string.h>
@@ -10,7 +11,7 @@
 void tools_screen_show();
 
 static lv_obj_t *s_scr, *status_label, *id_label, *btn, *btn_lbl;
-static bool s_pending_stack = false, s_have_stack = false, s_spoofing = false;
+static bool s_pending_stack = false, s_have_stack = false, s_spoofing = false, s_releasing=false;
 static char s_fake_id[21] = "1337-PHANTOM-0001";
 
 // Build the Open Drone ID BLE advert for a Basic-ID message and broadcast it.
@@ -66,22 +67,24 @@ static void on_btn(lv_event_t *)
 
 static void on_refresh(lv_timer_t *)
 {
+    if(s_releasing){ble_advertiser_release();s_releasing=ble_advertiser_active();if(s_releasing)return;}
     if (lv_scr_act() != s_scr) return;
-    if (s_pending_stack) { s_pending_stack = false; s_have_stack = ble_stack_acquire(); }
+    if (s_pending_stack) { s_pending_stack = false; s_have_stack = ble_advertiser_acquire(); if(!s_have_stack)lv_label_set_text(status_label,"BLE busy"); }
 }
 
 void rid_spoof_screen_stop()
 {
+    s_pending_stack=false;
     s_spoofing = false;
     if(s_have_stack)esp_ble_gap_stop_advertising();
-    if (s_have_stack) { ble_stack_release(); s_have_stack = false; }
+    if (s_have_stack) { ble_advertiser_release();s_releasing=ble_advertiser_active(); s_have_stack = false; }
 }
 
 static void on_gesture(lv_event_t *e)
 {
     if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) == LV_DIR_TOP) {
         rid_spoof_screen_stop();
-        tools_screen_show();
+        ble_spoof_screen_show();
     }
 }
 
@@ -132,13 +135,14 @@ void rid_spoof_screen_create()
     lv_label_set_text(btn_lbl, "TRANSMIT");
     lv_obj_center(btn_lbl);
 
+    lv_obj_add_event_cb(s_scr,[](lv_event_t*){rid_spoof_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_add_event_cb(s_scr, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 200, NULL);
 }
 
 void rid_spoof_screen_show()
 {
-    if(!tool_policy_enabled("RID Spoof"))return;
+    if(!tool_policy_enabled("BLE Spoof"))return;
     s_spoofing = false;
     set_btn(false);
     lv_scr_load(s_scr);

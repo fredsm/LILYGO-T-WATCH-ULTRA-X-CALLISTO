@@ -79,7 +79,7 @@ add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     ../src/sim/mock/alarm.cpp ../src/sim/mock/usb_sd.cpp
     ../src/sim/mock/connectivity.cpp ../src/sim/mock/radio_ui.cpp
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
-    ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
+    ../src/ble_signatures.cpp ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
 target_include_directories(simulator_ui PUBLIC ../src/sim/mock)
 target_include_directories(simulator_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" ../src)
 target_compile_definitions(simulator_ui PUBLIC TWATCH_SIMULATOR=1)
@@ -273,3 +273,7 @@ add_test(NAME mouse_startup_and_boot_recovery COMMAND mouse_recovery_test)
 add_executable(subghz_radio_test tests/subghz_radio_test.cpp)
 target_link_libraries(subghz_radio_test PRIVATE simulator_ui)
 add_test(NAME subghz_radio_ownership COMMAND subghz_radio_test)
+
+add_executable(ble_signatures_test tests/ble_signatures_test.cpp)
+target_link_libraries(ble_signatures_test PRIVATE simulator_ui)
+add_test(NAME ble_signature_matching COMMAND ble_signatures_test)

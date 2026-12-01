@@ -26,6 +26,8 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/analyze_screen.cpp | Headless + SDL smoke verified |
 | src/arp_mitm_screen.cpp | Headless + SDL smoke verified |
 | src/badusb_screen.cpp | Headless + SDL smoke verified |
+| src/ble_signature_screen.cpp | Added, build verification pending |
+| src/ble_spoof_screen.cpp | Added, build verification pending |
 | src/ble_pair_screen.cpp | Headless + SDL smoke verified |
 | src/bluetooth_screen.cpp | Headless + SDL smoke verified |
 | src/bt_analyze_screen.cpp | Headless + SDL smoke verified |

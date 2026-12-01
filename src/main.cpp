@@ -42,6 +42,8 @@
 #include "deauther_screen.h"
 #include "arp_mitm_screen.h"
 #include "ble_pair_screen.h"
+#include "ble_signature_screen.h"
+#include "ble_spoof_screen.h"
 #include "skimmer_screen.h"
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"
@@ -1410,6 +1412,10 @@ static void navigation_back_step(){
         // Stop any poison loop, heal the ARP caches, restore the radio.
         arp_mitm_screen_stop();
         tools_screen_show();
+    } else if(ble_signature_screen_is_active()){
+        ble_signature_screen_stop();ble_pair_screen_show();
+    } else if(ble_spoof_screen_is_active()){
+        ble_spoof_screen_stop();tools_screen_show();
     } else if (ble_pair_screen_is_active()) {
         // Detach the passive BLE scan consumer before leaving.
         ble_pair_screen_stop();
@@ -1428,7 +1434,7 @@ static void navigation_back_step(){
         tools_screen_show();
     } else if (rid_spoof_screen_is_active()) {
         rid_spoof_screen_stop();
-        tools_screen_show();
+        ble_spoof_screen_show();
     } else if (subghz_radio_screen_back() || lora_radio_screen_back()) {
         return;
     } else if (band_scanner_screen_is_active()) {
@@ -1967,6 +1973,8 @@ void setup()
     deauther_screen_create();
     arp_mitm_screen_create();
     ble_pair_screen_create();
+    ble_signature_screen_create();
+    ble_spoof_screen_create();
     skimmer_screen_create();
     drone_screen_create();
     gatt_explorer_screen_create();

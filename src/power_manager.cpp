@@ -1,4 +1,7 @@
 #include "subghz_manager.h"
+#include "ble_pair_audit.h"
+#include "ble_spoof_screen.h"
+#include "rid_spoof_screen.h"
 #include "band_scanner_screen.h"
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
@@ -716,6 +719,7 @@ void deepsleep(){
         radio_manager_suspend(true);audio_suspend(true);
         gps_service_session(false);
         mouse_hid_stop();
+        bpa_stop();ble_spoof_screen_stop();rid_spoof_screen_stop();
         subghz_radio_screen_stop();lora_radio_screen_stop();band_scanner_screen_stop();
 #ifndef TWATCH_SIMULATOR
         adsb_stop();wake_word_stop();mic_rec_stop();alarm_stop_chime_loop();
