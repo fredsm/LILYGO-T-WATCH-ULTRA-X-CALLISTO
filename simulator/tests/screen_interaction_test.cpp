@@ -41,8 +41,11 @@ int main(){
  ble_stack_release();CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE);
  sim::initialize_screens(lv_screen_active());
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
- CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("CLEAR"));CHECK(bpa_count()==0);
- CHECK(open("ble_signature"));CHECK(click("SETTINGS"));CHECK(label(lv_screen_active(),"/BLE/signatures.json"));
+ CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("Inspect advert"));CHECK(label(lv_screen_active(),"Advertisement inspector"));CHECK(click("Save raw snapshot"));CHECK(SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));CHECK(click("CLEAR"));CHECK(bpa_count()==0);
+ CHECK(open("ble_signature"));CHECK(click("BUILT-IN"));CHECK(label(lv_screen_active(),"Built-in signature groups"));
+ CHECK(click("ALL"));CHECK(ble_signatures_builtin_selection()==BLE_BUILTIN_ALL);
+ CHECK(click("NONE"));CHECK(ble_signatures_builtin_selection()==0);
+ CHECK(click("SETTINGS"));CHECK(label(lv_screen_active(),"/BLE/signatures.json"));
  CHECK(click("EXPORT"));CHECK(label(lv_screen_active(),"OVERWRITE?"));CHECK(click("OVERWRITE?"));CHECK(SD.exists("/BLE/signatures.json"));
  CHECK(click("IMPORT"));CHECK(click("REPLACE?"));CHECK(ble_signatures_count()==0);
  CHECK(click("HISTORY"));CHECK(label(lv_screen_active(),"CLEAR HISTORY"));

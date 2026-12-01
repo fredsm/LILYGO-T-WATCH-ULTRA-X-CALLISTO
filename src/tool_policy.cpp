@@ -3,7 +3,6 @@
 #include "tool_policy.h"
 #include "layout_config.h"
 #include "tools_screen.h"
-#include "skimmer_screen.h"
 #include "cam_audit.h"
 #include <Preferences.h>
 #include <atomic>
@@ -22,13 +21,10 @@
 #include "usb_sd.h"
 #include "sd_manager_screen.h"
 #include "pager.h"
-#include "airtag.h"
-#include "skimmer.h"
 #include "evil_twin.h"
 #include "evil_portal.h"
 #include "flock.h"
 #include "phone_link.h"
-#include "meta_glasses.h"
 #include "handshake.h"
 #include "camera_screen.h"
 #include "deauther_screen.h"
@@ -39,7 +35,6 @@
 #include "ble_spoof_screen.h"
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"
-#include "phantom_flood_screen.h"
 #include "rid_spoof_screen.h"
 #include "mifare_screen.h"
 #include "waterfall_screen.h"
@@ -86,20 +81,14 @@ void stop(const char* ref){
     else if(is("Pager"))pager_stop();
     else if(is("LoRa Radio"))lora_radio_screen_stop();
     else if(is("Sub-GHz Radio")){subghz_radio_screen_stop();band_scanner_screen_stop();}
-    else if(is("AirTag"))airtag_stop();
-    else if(is("Skimmers")){skimmer_stop();skimmer_screen_stop();}
     else if(is("Evil Twin")){evil_twin_stop();evil_portal_stop();}
     else if(is("Flock"))flock_stop();
     else if(is("Radar"))phone_link_stop();
-    else if(is("Meta"))meta_glasses_stop();
     else if(is("Pwn"))handshake_stop();
     else if(is("Cameras"))camera_screen_stop();
     else if(is("Deauth"))deauther_screen_stop();
     else if(is("ARP MitM"))arp_mitm_screen_stop();
-    else if(is("BLE Audit")){ble_signatures_stop();bpa_stop();ble_pair_screen_stop();}
-    else if(is("Drone ID"))drone_screen_stop();
-    else if(is("GATT"))gatt_explorer_screen_stop();
-    else if(is("Phantom"))phantom_flood_screen_stop();
+    else if(is("BLE Audit")){ble_signatures_stop();bpa_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();}
     else if(is("BLE Spoof")){ble_spoof_screen_stop();rid_spoof_screen_stop();}
     else if(is("Mifare"))mifare_screen_stop();
     else if(is("Waterfall"))waterfall_screen_stop();

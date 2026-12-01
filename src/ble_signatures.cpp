@@ -10,8 +10,9 @@ namespace {
 BleSignature rules[BLE_SIGNATURE_MAX]{};
 unsigned count=0;
 bool loaded=false,monitoring=false;
-uint32_t last[BLE_SIGNATURE_MAX]{};
-bool seen[BLE_SIGNATURE_MAX]{};
+uint32_t last[BLE_SIGNATURE_MAX+BLE_BUILTIN_COUNT]{};
+bool seen[BLE_SIGNATURE_MAX+BLE_BUILTIN_COUNT]{};
+uint32_t selected_builtins=0;
 BleSignatureAlert history[BLE_ALERT_MAX]{};
 unsigned alerts=0,head=0;
 uint32_t revision=0;
@@ -151,6 +152,7 @@ void ble_signatures_load(){
     if(loaded)return;loaded=true;
     Preferences p;if(!p.begin("ble-signatures",true))return;
     auto raw=p.getString("rules","");
+    selected_builtins=p.getUInt("builtins",0)&BLE_BUILTIN_ALL;
     keep_history=p.getBool("keep-history",false);vibrate=p.getBool("vibrate",true);
     if(keep_history){auto saved=p.getString("history","");restore_history(saved.c_str());}
     p.end();
@@ -199,29 +201,44 @@ bool ble_signatures_replace(const BleSignature* items,unsigned n){
     if(!persist(items,n))return false;
     if(n)memmove(rules,items,n*sizeof(BleSignature));count=n;return true;
 }
+uint32_t ble_signatures_builtin_selection(){ble_signatures_load();return selected_builtins;}
+bool ble_signatures_select_builtins(uint32_t mask){
+    ble_signatures_load();if(monitoring||mask&~BLE_BUILTIN_ALL)return false;
+    Preferences p;if(!p.begin("ble-signatures",false))return false;
+    bool ok=p.putUInt("builtins",mask)==sizeof(uint32_t);p.end();if(ok)selected_builtins=mask;return ok;
+}
 bool ble_signatures_monitoring(){return monitoring;}
 bool ble_signatures_start(){
     ble_signatures_load();if(monitoring)return true;
-    bool any=false;for(unsigned i=0;i<count;++i)any|=rules[i].enabled;
+    bool any=selected_builtins!=0;for(unsigned i=0;i<count;++i)any|=rules[i].enabled;
     if(!any)return false;
     memset(seen,0,sizeof(seen));monitoring=true;return true;
 }
 void ble_signatures_stop(){monitoring=false;save_history();}
+namespace {
+void alert(unsigned index,const char* label,int rssi,uint32_t now){
+    if(seen[index]&&uint32_t(now-last[index])<cooldown)return;
+    seen[index]=true;last[index]=now;
+    head=(head+1)%BLE_ALERT_MAX;auto& a=history[head];
+    a={};snprintf(a.label,sizeof(a.label),"%s",label);a.rssi=int8_t(rssi);a.seen_ms=now;
+    const auto clock=status_cache_snapshot();
+    if(clock.clock_valid&&clock.utc.tm_year>=120&&clock.utc.tm_year<=199){
+        auto utc=clock.utc;utc.tm_sec+=int32_t(now-clock.clock_at)/1000;mktime(&utc);
+        strftime(a.utc,sizeof(a.utc),"%Y-%m-%dT%H:%M:%SZ",&utc);
+    }
+    if(keep_history)dirty=true;
+    if(alerts<BLE_ALERT_MAX)++alerts;++revision;
+}
+}
 void ble_signatures_observe(const uint8_t* adv,size_t len,int rssi,uint32_t now){
     if(!monitoring)return;
+    if(selected_builtins){
+        uint32_t matches=ble_builtin_matches(adv,len)&selected_builtins;
+        for(unsigned i=0;i<BLE_BUILTIN_COUNT;++i)if(matches&(1u<<i))alert(BLE_SIGNATURE_MAX+i,ble_builtin_label(BleBuiltin(i)),rssi,now);
+    }
     for(unsigned i=0;i<count;++i){
-        const auto& r=rules[i];if(!r.enabled||(seen[i]&&uint32_t(now-last[i])<cooldown))continue;
-        if(!ble_signature_matches(r,adv,len,rssi))continue;
-        seen[i]=true;last[i]=now;
-        head=(head+1)%BLE_ALERT_MAX;auto& a=history[head];
-        a={};snprintf(a.label,sizeof(a.label),"%s",r.label);a.rssi=int8_t(rssi);a.seen_ms=now;
-        const auto clock=status_cache_snapshot();
-        if(clock.clock_valid&&clock.utc.tm_year>=120&&clock.utc.tm_year<=199){
-            auto utc=clock.utc;utc.tm_sec+=int32_t(now-clock.clock_at)/1000;mktime(&utc);
-            strftime(a.utc,sizeof(a.utc),"%Y-%m-%dT%H:%M:%SZ",&utc);
-        }
-        if(keep_history)dirty=true;
-        if(alerts<BLE_ALERT_MAX)++alerts;++revision;
+        const auto& r=rules[i];
+        if(r.enabled&&!(seen[i]&&uint32_t(now-last[i])<cooldown)&&ble_signature_matches(r,adv,len,rssi))alert(i,r.label,rssi,now);
     }
 }
 unsigned ble_signatures_alert_count(){ble_signatures_load();return alerts;}
@@ -255,7 +272,7 @@ void ble_signatures_service(uint32_t now){
 bool ble_signatures_history_save_failed(){return save_failed;}
 #ifdef TWATCH_SIMULATOR
 void ble_signatures_sim_reboot(){
-    loaded=monitoring=keep_history=dirty=save_failed=false;vibrate=true;count=alerts=head=revision=last_flush=0;
+    loaded=monitoring=keep_history=dirty=save_failed=false;vibrate=true;count=alerts=head=revision=last_flush=selected_builtins=0;
     memset(seen,0,sizeof(seen));ble_signatures_load();
 }
 #endif

@@ -1,4 +1,6 @@
 #include "tool_policy.h"
+#include "ble_pair_screen.h"
+#include "ble_signatures.h"
 #include "gatt_explorer_screen.h"
 #include <LilyGoLib.h>
 #include "ble_scan_manager.h"
@@ -9,7 +11,6 @@
 #include "esp_gatt_defs.h"
 #include "esp_gatt_common_api.h"
 
-void tools_screen_show();
 
 #define GX_APP_ID 0x13A8
 
@@ -29,6 +30,7 @@ static volatile bool s_connecting = false;
 static esp_gatt_if_t s_if = ESP_GATT_IF_NONE;
 static bool s_reg = false;
 static uint16_t s_conn = 0;
+static volatile bool s_connected=false;
 
 static bool s_pending_scan = false;
 static bool s_policy_ble_owned=false;
@@ -60,7 +62,9 @@ static void gx_cb(esp_gattc_cb_event_t ev, esp_gatt_if_t gi, esp_ble_gattc_cb_pa
         if (p->reg.status == ESP_GATT_OK) { s_if = gi; s_reg = true; }
         break;
     case ESP_GATTC_OPEN_EVT:
-        if (p->open.status != ESP_GATT_OK) { addline("Connection failed"); s_enum_done = true; break; }
+        if (p->open.status != ESP_GATT_OK) { addline("Connection failed"); s_enum_done = true; s_connecting=false; break; }
+        if(!s_connecting){esp_ble_gattc_close(gi,p->open.conn_id);break;}
+        s_connected=true;
         s_conn = p->open.conn_id;
         esp_ble_gattc_send_mtu_req(gi, s_conn);
         break;
@@ -96,10 +100,10 @@ static void gx_cb(esp_gattc_cb_event_t ev, esp_gatt_if_t gi, esp_ble_gattc_cb_pa
     }
     case ESP_GATTC_SEARCH_CMPL_EVT:
         esp_ble_gattc_close(gi, p->search_cmpl.conn_id);
-        s_enum_done = true;
+        s_enum_done = true;s_connecting=false;
         break;
     case ESP_GATTC_DISCONNECT_EVT:
-        s_enum_done = true;
+        s_enum_done = true;s_connected=false;s_connecting=false;
         break;
     default: break;
     }
@@ -145,13 +149,14 @@ static void gx_scan_cb(esp_ble_gap_cb_param_t *param)
 // ── connect + enumerate a chosen device (from a click) ────────────────────────
 static void start_enum(const GxDev &dev)
 {
-    esp_ble_gap_stop_scanning();
+    ble_scan_remove(gx_scan_cb);
     delay(40);
     s_line_n = 0; s_enum_done = false; s_connecting = true;
     s_view = VIEW_ENUM;
     lv_label_set_text(title_label, "GATT");
     lv_label_set_text(info_label, "Connecting and enumerating...");
     gx_begin();
+    if(!s_reg){addline("GATT client unavailable");s_connecting=false;s_enum_done=true;return;}
     esp_bd_addr_t a; memcpy(a, dev.bda, 6);
     esp_ble_gattc_open(s_if, a, dev.type, true);
 }
@@ -235,8 +240,10 @@ static void on_refresh(lv_timer_t *)
 
 void gatt_explorer_screen_stop()
 {
-    s_pending_scan=false;
+    s_pending_scan=false;s_connecting=false;
     ble_scan_remove(gx_scan_cb);
+    if(s_connected){esp_ble_gattc_close(s_if,s_conn);s_connected=false;}
+    if(s_reg){esp_ble_gattc_app_unregister(s_if);s_reg=false;s_if=ESP_GATT_IF_NONE;}
     if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
 }
 
@@ -244,13 +251,14 @@ static void on_gesture(lv_event_t *e)
 {
     if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) != LV_DIR_TOP) return;
     if (s_view == VIEW_ENUM) {          // back to the device list, resume scan
+        gatt_explorer_screen_stop();
         s_view = VIEW_LIST;
         lv_label_set_text(title_label, "GATT");
         if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(gx_scan_cb);}
         return;
     }
     gatt_explorer_screen_stop();
-    tools_screen_show();
+    ble_pair_screen_show();
 }
 
 void gatt_explorer_screen_create()
@@ -286,13 +294,14 @@ void gatt_explorer_screen_create()
     lv_obj_set_layout(list_box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
+    lv_obj_add_event_cb(s_scr,[](lv_event_t*){gatt_explorer_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_add_event_cb(s_scr, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 600, NULL);
 }
 
 void gatt_explorer_screen_show()
 {
-    if(!tool_policy_enabled("GATT"))return;
+    if(!tool_policy_enabled("BLE Audit")||ble_signatures_monitoring())return;
     s_dev_n = 0; s_view = VIEW_LIST;
     lv_scr_load(s_scr);
     s_pending_scan = true;

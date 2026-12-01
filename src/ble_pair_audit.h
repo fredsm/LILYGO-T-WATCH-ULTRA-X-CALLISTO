@@ -40,6 +40,9 @@ struct BpaDevice {
     bool     bredr;          // dual-mode (BR/EDR supported)
     bool     hid;            // advertises HID service 0x1812
     BpaRisk  risk;
+    uint8_t raw[62];
+    uint8_t raw_len;
+    uint32_t signature_mask;
 };
 
 bool bpa_start();      // attach scan consumer (brings the BLE stack up)
@@ -50,6 +53,7 @@ void bpa_clear();      // wipe the collected table
 int  bpa_count();
 // Copy entry i (already sorted High->Low risk, then RSSI). false if out of range.
 bool bpa_get(int i, BpaDevice *out);
+bool bpa_get_by_mac(const uint8_t mac[6],BpaDevice *out);
 
 // One-line tag summary for the UI, e.g. "PAIRING - HID - public". Returns `out`.
 const char *bpa_tags(const BpaDevice *d, char *out, int out_sz);

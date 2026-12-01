@@ -51,7 +51,6 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/lora_screen.cpp | Headless + SDL smoke verified |
 | src/map_screen.cpp | Headless + SDL smoke verified |
 | src/meshtastic_screen.cpp | Headless + SDL smoke verified |
-| src/meta_screen.cpp | Headless + SDL smoke verified |
 | src/mic_screen.cpp | Headless + SDL smoke verified |
 | src/mifare_screen.cpp | Headless + SDL smoke verified |
 | src/mouse_screen.cpp | Headless + SDL smoke verified |
@@ -62,13 +61,11 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/quick_controls_screen.cpp | Headless + SDL smoke verified |
 | src/pager_screen.cpp | Headless + SDL smoke verified |
 | src/pet_screen.cpp | Headless + SDL smoke verified |
-| src/phantom_flood_screen.cpp | Headless + SDL smoke verified |
 | src/portscan_screen.cpp | Headless + SDL smoke verified |
 | src/rid_spoof_screen.cpp | Headless + SDL smoke verified |
 | src/scan_screen.cpp | Headless + SDL smoke verified |
 | src/send_message_screen.cpp | Headless + SDL smoke verified |
 | src/settings_screen.cpp | Headless + SDL smoke verified |
-| src/skimmer_screen.cpp | Headless + SDL smoke verified |
 | src/stopwatch_screen.cpp | Headless + SDL smoke verified |
 | src/threat_radar_screen.cpp | Headless + SDL smoke verified |
 | src/time_screen.cpp | Headless + SDL smoke verified |

@@ -6,11 +6,10 @@
 #include "../../hostresolve.h"
 #include "../../wifi_creds.h"
 #include "../../ble_scan_manager.h"
-#include "../../meta_glasses.h"
 #include "esp_bt.h"
 #include "WiFi.h"
 #include <cstring>
-namespace {bool auto_connect=false,meta=false,capture=false;int hits=0,devices=0;}
+namespace {bool auto_connect=false;int devices=0;}
 void tools_screen_show();
 void pingsweep_start(){
     if(!tool_policy_enabled("WiFi"))return;devices=1;}
@@ -43,16 +42,6 @@ void ble_scan_remove(ble_scan_cb_t cb){ble_consumers.erase(std::remove(ble_consu
 bool ble_scan_active(){return !ble_consumers.empty();}
 int ble_scan_consumer_count(){return int(ble_consumers.size());}
 bool phone_link_connected(){return false;}
-bool meta_glasses_start(){
-    if(!tool_policy_enabled("Meta"))return false;meta=true;return true;}
-void meta_glasses_stop(){meta=false;}
-int meta_glasses_count(){return 0;}
-int meta_glasses_get(MetaHit*,int){return 0;}
-void meta_glasses_reset(){hits=0;}
-void meta_glasses_set_capture(bool v){capture=v;}
-bool meta_glasses_capture_enabled(){return capture;}
-bool meta_glasses_save_labeled(const uint8_t*,const char*){return false;}
-int meta_glasses_capture_total(){return hits;}
 void clock_screen_set_motion_wake(bool){}
 void clock_screen_set_manual_override(bool){}
 void clock_screen_set_dim_timeout(uint32_t){}
@@ -63,7 +52,6 @@ bool ble_stack_acquire(){if(advertiser_owned)return false;++ble_holds;sim_ble_ac
 void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=ble_holds||!ble_consumers.empty();}
 void ble_gap_forward_set(ble_gap_forward_t){}
 
-bool meta_glasses_is_running(){return meta;}
 
 bool ble_advertiser_acquire(){if(advertiser_owned||ble_holds||!ble_consumers.empty()||bpa_is_running())return false;advertiser_owned=true;sim_ble_active=true;return true;}
 void ble_advertiser_release(){if(advertiser_owned){advertiser_owned=false;sim_ble_active=ble_holds||!ble_consumers.empty();}}

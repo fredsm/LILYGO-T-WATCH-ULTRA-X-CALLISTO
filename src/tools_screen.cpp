@@ -25,9 +25,6 @@
 #include "voice_screen.h"         // voice_screen_show() per la tile Assistente
 #include <LilyGoLib.h>            // instance, radio, POWER_RADIO, initLoRa
 #include "pager.h"                // pager_stop()  (libera la radio SX1262)
-#include "airtag.h"
-#include "skimmer.h"
-#include "skimmer_screen.h"
 #include "evil_twin.h"
 #include "evil_twin_screen.h"
 #include "flock.h"
@@ -47,7 +44,6 @@
 extern "C" const lv_image_dsc_t calmati_icon;
 #include "scan_screen.h"
 #include "car_screen.h"
-#include "meta_screen.h"
 #include "task_manager.h"
 #include "pet_screen.h"
 #include "handshake.h"
@@ -55,9 +51,6 @@ extern "C" const lv_image_dsc_t calmati_icon;
 #include "deauther_screen.h"
 #include "arp_mitm_screen.h"
 #include "ble_pair_screen.h"
-#include "drone_screen.h"
-#include "gatt_explorer_screen.h"
-#include "phantom_flood_screen.h"
 #include "ble_spoof_screen.h"
 #include "tile_icons.h"
 #include "mifare_screen.h"
@@ -73,8 +66,6 @@ void clock_screen_show();
 void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *tools_screen;
-static lv_obj_t *t_airtag;    // referenced by on_airtag_clicked for colour swap
-static lv_obj_t *t_skimmer;   // referenced by on_skimmer_clicked for colour swap
 static lv_obj_t *t_eviltwin;  // opens the active Evil Twin panel (no colour swap)
 static lv_obj_t *t_flock;     // referenced by on_flock_clicked for colour swap
 static lv_obj_t *t_handshake; // referenced by on_handshake_clicked for colour swap
@@ -100,40 +91,6 @@ static void on_gesture(lv_event_t *e)
             edge_navigation_consume_gesture(e);clock_screen_show();
         }
     }
-}
-
-static void set_airtag_tile_running(bool running)
-{
-    lv_obj_set_style_bg_color(t_airtag,
-        running ? lv_color_make(0x00, 0x55, 0x22)
-                : lv_color_make(0x11, 0x11, 0x11),
-        LV_PART_MAIN);
-}
-
-static void on_airtag_clicked(lv_event_t *e)
-{
-    if (airtag_is_running()) {
-        airtag_stop();
-        set_airtag_tile_running(false);
-    } else {
-        bool ok = airtag_start();
-        set_airtag_tile_running(ok);   // stays gray if BT init failed
-    }
-}
-
-static void set_skimmer_tile_running(bool running)
-{
-    lv_obj_set_style_bg_color(t_skimmer,
-        running ? lv_color_make(0x00, 0x55, 0x22)
-                : lv_color_make(0x11, 0x11, 0x11),
-        LV_PART_MAIN);
-}
-
-static void on_skimmer_clicked(lv_event_t *e)
-{
-    // Opens the dedicated interactive scanner (bounded scan through the fixed
-    // stack_up — no more freezing background toggle).
-    skimmer_screen_show();
 }
 
 // The evil-twin DETECTOR now runs inside the unified Scanner, so this tile is
@@ -302,32 +259,7 @@ static void draw_analyzer_icon(lv_obj_t *tile)
     }
 }
 
-// Upper-right: AirTag — round disc with a small dot in the centre
-static void draw_airtag_icon(lv_obj_t *tile)
-{
-    // Outer disc (off-white)
-    lv_obj_t *outer = lv_obj_create(tile);
-    art_size(outer, 84, 84);
-    art_radius(outer, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(outer, lv_color_make(0xEE, 0xEE, 0xEE), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(outer, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(outer, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
-    art_border(outer, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(outer, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(outer, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(outer, LV_ALIGN_TOP_MID, 0, 28);
 
-    // Small dot (the AirTag's Apple-logo placement)
-    lv_obj_t *dot = lv_obj_create(tile);
-    art_size(dot, 20, 20);
-    art_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(dot, lv_color_make(0x99, 0x99, 0x99), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(dot, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(dot, LV_ALIGN_TOP_MID, 0, 60);
-}
 
 // Small helper: a filled circle on the tile at (dx,dy) from top-mid.
 static lv_obj_t *icon_dot(lv_obj_t *tile, int sz, lv_color_t col, int dx, int dy) {
@@ -365,17 +297,8 @@ static void place_icon(lv_obj_t *tile, const lv_image_dsc_t *dsc) {
     lv_obj_align(img, LV_ALIGN_TOP_MID, 0, art_px(26) - (int(dsc->header.h)-art_px(dsc->header.h))/2);
 }
 
-// Drone ID — quadcopter: central body + 4 rotor discs.
-static void draw_drone_icon(lv_obj_t *tile) {
-    lv_color_t blue = lv_color_make(0x33, 0xcc, 0xff);
-    icon_dot(tile, 20, blue, 0, 44);              // body
-    icon_dot(tile, 16, blue, -30, 30);            // NW rotor
-    icon_dot(tile, 16, blue,  30, 30);            // NE rotor
-    icon_dot(tile, 16, blue, -30, 62);            // SW rotor
-    icon_dot(tile, 16, blue,  30, 62);            // SE rotor
-}
 
-// GATT / SkeletonKey — a key: ring bow + shaft + two teeth.
+
 static void draw_key_icon(lv_obj_t *tile) {
     lv_color_t pur = lv_color_make(0xcc, 0x99, 0xff);
     lv_obj_t *bow = icon_dot(tile, 34, pur, -14, 30);   // bow (ring)
@@ -396,13 +319,7 @@ static void draw_replay_icon(lv_obj_t *tile) {
     icon_dot(tile, 14, org, -30, 56);             // bottom arrow head
 }
 
-// Phantom Flood — a little ghost: round head + two eyes.
-static void draw_phantom_icon(lv_obj_t *tile) {
-    lv_color_t pk = lv_color_make(0xff, 0x66, 0xcc);
-    icon_rect(tile, 44, 52, 22, pk, 0, 30);       // rounded body (top rounded)
-    icon_dot(tile, 10, lv_color_black(), -9, 46);  // left eye
-    icon_dot(tile, 10, lv_color_black(),  9, 46);  // right eye
-}
+
 
 // RID Spoof — drone body + a broadcast dot above (fake Remote ID).
 static void draw_ridspoof_icon(lv_obj_t *tile) {
@@ -426,76 +343,7 @@ static void draw_sentinel_icon(lv_obj_t *tile) {
 // Skimmer detector icon — a credit card on its side with a thin magnetic
 // stripe and a small red warning chip in the corner, hinting at "card +
 // compromise". Reads at-a-glance as "card reader / skimmer".
-static void draw_skimmer_icon(lv_obj_t *tile)
-{
-    // Card body — wide rounded rectangle in a neutral plastic colour.
-    lv_obj_t *card = lv_obj_create(tile);
-    art_size(card, 116, 74);
-    art_radius(card, 8, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(card, lv_color_make(0xDD, 0xDD, 0xDD), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(card, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
-    art_border(card, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(card, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(card, LV_ALIGN_TOP_MID, 0, 36);   // y=36..110
 
-    // Magnetic stripe — the long black band across the upper portion.
-    lv_obj_t *stripe = lv_obj_create(tile);
-    art_size(stripe, 116, 14);
-    art_radius(stripe, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(stripe, lv_color_make(0x22, 0x22, 0x22), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(stripe, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(stripe, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(stripe, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(stripe, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(stripe, LV_ALIGN_TOP_MID, 0, 48);
-
-    // EMV chip — small gold square in the lower-left quadrant of the card.
-    lv_obj_t *chip = lv_obj_create(tile);
-    art_size(chip, 18, 14);
-    art_radius(chip, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(chip, lv_color_make(0xD4, 0xAF, 0x37), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(chip, lv_color_make(0x88, 0x66, 0x11), LV_PART_MAIN);
-    art_border(chip, 1, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(chip, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(chip, LV_ALIGN_TOP_LEFT, 44, 74);
-
-    // Two short digit-stripe placeholders on the card face to suggest
-    // embossed numbers without trying to render real digits.
-    for (int row = 0; row < 2; row++) {
-        lv_obj_t *digits = lv_obj_create(tile);
-        art_size(digits, 44, 3);
-        art_radius(digits, 1, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(digits, lv_color_make(0x99, 0x99, 0x99), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(digits, LV_OPA_COVER, LV_PART_MAIN);
-        art_border(digits, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(digits, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(digits, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(digits, LV_ALIGN_TOP_MID, 16, 92 + row * 6);
-    }
-
-    // Warning badge in the upper-right — red circle with a "!" so the icon
-    // reads as "compromise" rather than just "credit card".
-    lv_obj_t *badge = lv_obj_create(tile);
-    art_size(badge, 26, 26);
-    art_radius(badge, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(badge, lv_color_make(0xCC, 0x22, 0x22), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(badge, lv_color_make(0x11, 0x11, 0x11), LV_PART_MAIN);
-    art_border(badge, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(badge, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(badge, LV_ALIGN_TOP_RIGHT, -8, 26);
-
-    lv_obj_t *bang = lv_label_create(badge);
-    lv_obj_set_style_text_font(bang, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_set_style_text_color(bang, lv_color_white(), LV_PART_MAIN);
-    lv_label_set_text(bang, "!");
-    lv_obj_center(bang);
-}
 
 // Evil Twin -- two overlapping WiFi wedge shapes, the second one in red to
 // signal "impostor".  The legitimate AP is drawn in white/grey at left-center;
@@ -1057,41 +905,8 @@ static void draw_taskmgr_icon(lv_obj_t *tile)
     }
 }
 
-// Meta / smart-glasses detector — a pair of glasses: two rounded lenses joined
 // by a bridge, with short temples. Blue to read as "Meta".
-static void draw_meta_icon(lv_obj_t *tile)
-{
-    lv_color_t c = lv_color_make(0x33, 0x88, 0xFF);
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *lens = lv_obj_create(tile);
-        art_size(lens, 52, 44);
-        art_radius(lens, 14, LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(lens, LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_border_color(lens, c, LV_PART_MAIN);
-        art_border(lens, 5, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(lens, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(lens, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(lens, LV_ALIGN_TOP_MID, i == 0 ? -32 : 32, 62);
-    }
-    lv_obj_t *br = lv_obj_create(tile);              // bridge
-    art_size(br, 18, 5);
-    lv_obj_set_style_bg_color(br, c, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(br, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(br, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(br, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(br, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(br, LV_ALIGN_TOP_MID, 0, 80);
-    for (int i = 0; i < 2; i++) {                    // temples
-        lv_obj_t *t = lv_obj_create(tile);
-        art_size(t, 18, 5);
-        lv_obj_set_style_bg_color(t, c, LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, LV_PART_MAIN);
-        art_border(t, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(t, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(t, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(t, LV_ALIGN_TOP_MID, i == 0 ? -66 : 66, 66);
-    }
-}
+
 
 // Threat Radar — concentric sweep rings with a single red blip, evoking a
 // radar scope. Rings are transparent circles with a green border; the blip is
@@ -1475,21 +1290,21 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
     if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"Analyze"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
-    if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"AirTag"))return LV_SYMBOL_BLUETOOTH;
+    if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
     if(!strcmp(name,"Wardriver")||!strcmp(name,"Cameras")||!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
-    if(!strcmp(name,"UDDA")||!strcmp(name,"ADS-B")||!strcmp(name,"Drone ID"))return LV_SYMBOL_GPS;
+    if(!strcmp(name,"UDDA")||!strcmp(name,"ADS-B"))return LV_SYMBOL_GPS;
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE")||!strcmp(name,"Flock"))return LV_SYMBOL_WARNING;
     if(!strcmp(name,"Car"))return LV_SYMBOL_CHARGE;
     if(!strcmp(name,"Waterfall")||!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
-    if(!strcmp(name,"Panel")||!strcmp(name,"Meta")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
+    if(!strcmp(name,"Panel")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
 
     return LV_SYMBOL_DIRECTORY;
 }
 const lv_image_dsc_t* compact_image(const char* name){
     struct Icon {const char* name;const lv_image_dsc_t* image;};
-    static const Icon icons[]={{"Drone ID",&ic_drone},{"GATT",&ic_gatt},{"Phantom",&ic_phantom},
-        {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},{"Skimmers",&ic_skimmer},
+    static const Icon icons[]={
+        {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},
         {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"Mifare",&ic_mifare},
         {"Task Mgr",&ic_task},{"T-Dongle-C5",&calmati_icon}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
@@ -1802,8 +1617,7 @@ void tools_screen_create()
     // Insertion order maps to row-major (grid wraps every 2 tiles):
     //   [WiFi]      [Analyze]
     //   [Mouse]
-    //   [AirTag]    [Flipper]
-    //   [Skimmers]  [Evil Twin]
+    //   [Evil Twin] [Flock]
     //   [Flock]
     // The timepiece tiles (Alarm / Stopwatch / Timer / Calendar) used to live
     // at the bottom of this grid; the first Time tile now opens their menu.
@@ -1821,12 +1635,9 @@ void tools_screen_create()
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
     lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
-    t_airtag            = make_tile(grid, "AirTag");
-    t_skimmer           = make_tile(grid, "Skimmers");
     t_eviltwin          = make_tile(grid, "Evil Twin");
     t_flock             = make_tile(grid, "Flock");
     lv_obj_t *t_radar   = make_tile(grid, "Radar");
-    lv_obj_t *t_meta    = make_tile(grid, "Meta");
     lv_obj_t *t_task    = make_tile(grid, "Task Mgr");
     lv_obj_t *t_pet     = make_tile(grid, "Pet");
     t_handshake         = make_tile(grid, "Pwn");
@@ -1834,9 +1645,6 @@ void tools_screen_create()
     lv_obj_t *t_deauth  = make_tile(grid, "Deauth");
     lv_obj_t *t_arp     = make_tile(grid, "ARP MitM");
     lv_obj_t *t_bleaudit = make_tile(grid, "BLE Audit");
-    lv_obj_t *t_drone   = make_tile(grid, "Drone ID");
-    lv_obj_t *t_gatt    = make_tile(grid, "GATT");
-    lv_obj_t *t_phantom = make_tile(grid, "Phantom");
     lv_obj_t *t_rid     = make_tile(grid, "BLE Spoof");
     lv_obj_t *t_lora = make_tile(grid, "LoRa Radio");
     lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
@@ -1862,23 +1670,17 @@ void tools_screen_create()
     draw_mouse_icon(art_canvas(t_mouse));
     draw_microsd_icon(art_canvas(t_sdmanager));
     draw_pager_icon(art_canvas(t_pager));
-    draw_airtag_icon(art_canvas(t_airtag));
-    place_icon(art_canvas(t_drone),    &ic_drone);
-    place_icon(art_canvas(t_gatt),     &ic_gatt);
-    place_icon(art_canvas(t_phantom),  &ic_phantom);
     place_icon(art_canvas(t_rid),      &ic_rid);
     place_icon(art_canvas(t_lora), &ic_lora);
     lv_obj_add_event_cb(t_lora, [](lv_event_t*){lora_radio_screen_show();}, LV_EVENT_CLICKED, nullptr);
     place_icon(art_canvas(t_subghz), &ic_sentinel);
     place_icon(art_canvas(t_udda),     &ic_lora);      // swirl LoRa sulla tile UDDA
-    place_icon(art_canvas(t_skimmer),  &ic_skimmer);
     place_icon(art_canvas(t_arp),      &ic_arp);
     place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
     place_icon(art_canvas(t_mifare),   &ic_mifare);
     draw_eviltwin_icon(art_canvas(t_eviltwin));
     draw_flock_icon(art_canvas(t_flock));
     draw_radar_icon(art_canvas(t_radar));
-    draw_meta_icon(art_canvas(t_meta));
     place_icon(art_canvas(t_task), &ic_task);
     draw_pet_icon(art_canvas(t_pet));
     draw_handshake_icon(art_canvas(t_handshake));
@@ -1895,16 +1697,6 @@ void tools_screen_create()
     // Credito tile opens the Frantic Fest cashless-balance reader (NFC page 50).
     lv_obj_add_event_cb(t_credito, [](lv_event_t *) { nfc_credit_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-
-    // AirTag tile toggles the BLE Find My sniffer and swaps to a dim green
-    // background while running.
-    lv_obj_add_event_cb(t_airtag, on_airtag_clicked, LV_EVENT_CLICKED, NULL);
-    set_airtag_tile_running(airtag_is_running());
-
-    // Skimmers tile toggles the HC-0x card-skimmer detector. Same green-
-    // when-running affordance as AirTag.
-    lv_obj_add_event_cb(t_skimmer, on_skimmer_clicked, LV_EVENT_CLICKED, NULL);
-    set_skimmer_tile_running(skimmer_is_running());
 
     // Evil Twin tile toggles the rogue-AP detector (WiFi beacon scan).
     lv_obj_add_event_cb(t_eviltwin, [](lv_event_t *) { evil_twin_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -1938,7 +1730,6 @@ void tools_screen_create()
         lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
     }
 
-    lv_obj_add_event_cb(t_meta, [](lv_event_t *) { meta_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_task, [](lv_event_t *) { task_manager_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Pet tile opens the pwnpet mascot (meets nearby Pwnagotchis, reacts to events).
@@ -1996,9 +1787,6 @@ void tools_screen_create()
 
     // BLE Audit tile: passive pairing/privacy auditor for nearby advertisers.
     lv_obj_add_event_cb(t_bleaudit, [](lv_event_t *) { ble_pair_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_drone,  [](lv_event_t *) { drone_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_gatt,   [](lv_event_t *) { gatt_explorer_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_phantom,  [](lv_event_t *) { phantom_flood_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_rid,      [](lv_event_t *) { ble_spoof_screen_show(); }, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(t_subghz, [](lv_event_t *) { subghz_radio_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
@@ -2063,8 +1851,6 @@ void tools_screen_show()
     // Re-sync the switch-tile colours: the Scanner (and others) can stop these
     // detectors behind our back, so reflect the real running state on entry
     // instead of leaving a stale green tile.
-    set_airtag_tile_running(airtag_is_running());
-    set_skimmer_tile_running(skimmer_is_running());
     set_flock_tile_running(flock_is_running());
 
     main_loop_request_lvgl_priority(12);

@@ -81,25 +81,6 @@
   "map_screen.cpp": {
     "AUTO": "CAR"
   },
-  "meta_screen.cpp": {
-    "ALTRO": "OTHER",
-    "0x%04X  ·  tocca per chiudere": "0x%04X  ·  tap to close",
-    "manca /meta/%s.bin sulla SD": "Missing /meta/%s.bin on SD",
-    "  CATTURA · %d salvati · tocca un occhiale": "  CAPTURE · %d saved · tap a device",
-    "  %d occhiali smart rilevati": "  %d smart glasses detected",
-    "  Scansione BLE...  (%d)": "  Scanning BLE...  (%d)",
-    "Nessun occhiale smart nei paraggi.\\n\\n": "No smart glasses nearby.\\n\\n",
-    "Rileva Ray-Ban Stories/Meta,\\n": "Detects Ray-Ban Stories/Meta,\\n",
-    "Oakley Meta e Quest via BLE\\n": "Oakley Meta and Quest over BLE\\n",
-    "Scegli il modello che hai davanti per salvarlo": "Select the model to save a sample",
-    "  CATTURA IL PIU' VICINO  (%d dBm)": "  CAPTURE NEAREST  (%d dBm)",
-    "  salvato [%s] · tot %d\\n(ritoccalo per un altro campione)": "  Saved [%s] · total %d\\n(tap again for another sample)",
-    "  non salvato (device sparito o SD non pronta)": "  Not saved (device lost or SD unavailable)",
-    "  Scansione BLE...": "  Scanning BLE...",
-    "  REGISTRA MODELLO": "  RECORD MODEL",
-    "Altro / sconosciuto": "Other / unknown",
-    "  CHIUDI": "  CLOSE"
-  },
   "nfc_credit_screen.cpp": {
     "PRIMA": "BEFORE",
     "DOPO": "AFTER",
@@ -115,13 +96,6 @@
     "%s: avvicina la tessera": "%s: hold the card near the watch",
     "PRIMA prima del pasto/ricarica, DOPO subito dopo": "BEFORE a purchase/top-up, AFTER immediately after",
     "Swipe su / Boot per tornare": "Swipe up / Back button to return"
-  },
-  "phantom_flood_screen.cpp": {
-    "FLOOD attivo - %lu inviati": "FLOOD active - %lu sent",
-    "%lu phantom inviati": "%lu phantoms sent",
-    "inonda i radar anti-stalking di\\nFindMy fantasma - col nome che scegli": "Broadcast synthetic Find My trackers\\nusing your chosen name",
-    "Nome:": "Name:",
-    "0 phantom inviati": "0 phantoms sent"
   },
   "rid_spoof_screen.cpp": {
     "pronto": "Ready",
@@ -139,23 +113,6 @@
     "a turno: AirTag, Flipper, skimmer,\\n": "AirTags, Flippers, skimmers,\\n",
     "telecamere Flock ed evil-twin\\n": "Flock cameras and evil twins\\n",
     "appariranno qui appena rilevati.": "appear here when detected."
-  },
-  "skimmer_screen.cpp": {
-    "VICINO": "NEAR",
-    "MEDIO": "MEDIUM",
-    "LONTANO": "FAR",
-    "RINOMINATO (FFE0)": "RENAMED (FFE0)",
-    "in ascolto...": "Listening...",
-    " AREA PULITA": " AREA CLEAR",
-    "%d dispositiv%s in zona": "%d device%s nearby",
-    " %d SKIMMER TROVATO": " %d SKIMMER FOUND",
-    "! segnale FFE0 - verifica": "! FFE0 signal - verify",
-    "GPS: nessun fix": "GPS: no fix",
-    "%02X:%02X:%02X:%02X:%02X:%02X\\n%s\\n\\nsondaggio GATT in corso...": "%02X:%02X:%02X:%02X:%02X:%02X\\n%s\\n\\nGATT probe in progress...",
-    " SKIMMER TROVATO": " SKIMMER FOUND",
-    "CHIUDI": "CLOSE",
-    "o": "",
-    "i": "s"
   },
   "tools_screen.cpp": {
     "Auto": "Car",
@@ -205,15 +162,5 @@
     "ora": "now",
     "vecchio": "stale",
     "  meteo": "  weather"
-  },
-  "skimmer_probe.cpp": {
-    "prodotto commerciale (benigno)": "commercial product (benign)",
-    "modulo seriale grezzo - contestualizza": "raw serial module - review context",
-    "device BLE generico": "generic BLE device",
-    "Marca: %s\\nModello: %s\\nFW: %s\\nSeriale: %s\\nServizio seriale: %s\\nServizi: %d\\nVerdetto: %s": "Brand: %s\\nModel: %s\\nFW: %s\\nSerial: %s\\nSerial service: %s\\nServices: %d\\nVerdict: %s",
-    "FFE0/FFF0 SI": "FFE0/FFF0 YES",
-    "connessione fallita\\n(avvicina il device / non connettibile)": "Connection failed\\n(move closer / device not connectable)",
-    "GATT client non pronto": "GATT client not ready",
-    "apertura fallita": "Failed to open connection"
   }
 }

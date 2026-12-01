@@ -37,28 +37,12 @@ def ic_ring():   # Fai Suonare (speaker + onde)
     arc(d,40,32,14,-90,90,G+(255,),4)
     arc(d,46,32,24,-90,90,G+(150,),4)
     return im,G
-def ic_drone():
-    im=new(); d=dr(im)
-    circle(d,32,32,6,fill=B+(255,))
-    for cx,cy in ((16,16),(48,16),(16,48),(48,48)): circle(d,cx,cy,6,outline=B+(255,),width=4)
-    for x0,y0,x1,y1 in ((21,21,27,27),(43,21,37,27),(21,43,27,37),(43,43,37,37)): line(d,x0,y0,x1,y1,B+(255,),3)
-    return im,B
-def ic_gatt():
-    im=new(); d=dr(im)
-    circle(d,22,24,11,outline=V+(255,),width=5); circle(d,22,24,3,fill=V+(255,))
-    line(d,29,31,50,52,V+(255,),5); line(d,44,50,50,44,V+(255,),5); line(d,38,44,44,38,V+(255,),5)
-    return im,V
 def ic_replay():
     im=new(); d=dr(im)
     arc(d,32,30,16,180,300,Y+(255,),4); arc(d,32,34,16,0,120,Y+(255,),4)
     d.polygon([sc(46,12),sc(49,23),sc(38,21)],fill=Y+(255,))
     d.polygon([sc(18,52),sc(15,41),sc(26,43)],fill=Y+(255,))
     return im,Y
-def ic_phantom():
-    im=new(); d=dr(im)
-    d.polygon([sc(16,46),sc(16,28)]+[sc(*p) for p in _ghosttop()]+[sc(48,46),sc(43,42),sc(38,46),sc(32,42),sc(26,46),sc(20,42)],fill=P+(255,))
-    circle(d,26,30,3.4,fill=DARK+(255,)); circle(d,38,30,3.4,fill=DARK+(255,))
-    return im,P
 def _ghosttop():
     pts=[];
     for a in range(180,361,10):
@@ -80,15 +64,6 @@ def ic_sentinel():
         x0,y0=pts[i]; x1,y1=pts[(i+1)%len(pts)]; line(d,x0,y0,x1,y1,G+(255,),4)
     line(d,23,32,29,38,G+(255,),4); line(d,29,38,41,24,G+(255,),4)
     return im,G
-def ic_skimmer():
-    im=new(); d=dr(im)
-    x0,y0,x1,y1=sc(10,16,54,46); d.rounded_rectangle([x0,y0,x1,y1],radius=W(4),outline=G+(255,),width=W(4))
-    x0,y0,x1,y1=sc(10,23,54,29); d.rectangle([x0,y0,x1,y1],fill=G+(255,))
-    line(d,40,42,49,33,B+(255,),3); line(d,40,33,49,42,B+(255,),3); line(d,49,30,49,45,B+(255,),3)
-    return im,G
-
-R=C('#ff4d5e')
-
 def ic_arp():     # ARP MitM: due nodi + intercettore centrale (rosso)
     im=new(); d=dr(im)
     circle(d,12,44,6,outline=B+(255,),width=4); circle(d,52,44,6,outline=B+(255,),width=4)
@@ -139,8 +114,8 @@ def ic_lora():    # marchio LoRa: swirl a 3 bracci di onde attorno a un nucleo
     circle(d,cx,cy,4.5,fill=LORA+(255,))                   # nucleo
     return im,LORA
 
-ICONS=[('ic_ring',ic_ring),('ic_drone',ic_drone),('ic_gatt',ic_gatt),('ic_replay',ic_replay),
-       ('ic_phantom',ic_phantom),('ic_rid',ic_rid),('ic_sentinel',ic_sentinel),('ic_skimmer',ic_skimmer),
+ICONS=[('ic_ring',ic_ring),('ic_replay',ic_replay),
+       ('ic_rid',ic_rid),('ic_sentinel',ic_sentinel),
        ('ic_arp',ic_arp),('ic_bleaudit',ic_bleaudit),('ic_mifare',ic_mifare),('ic_task',ic_task),
        ('ic_printer',ic_printer),('ic_lora',ic_lora)]
 

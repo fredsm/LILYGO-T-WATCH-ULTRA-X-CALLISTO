@@ -44,10 +44,8 @@
 #include "ble_pair_screen.h"
 #include "ble_signature_screen.h"
 #include "ble_spoof_screen.h"
-#include "skimmer_screen.h"
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"
-#include "phantom_flood_screen.h"
 #include "rid_spoof_screen.h"
 #include "mifare_screen.h"
 #include "badusb_screen.h"
@@ -790,7 +788,7 @@ static void update_scan_indicators()
         !flipper_indicator || !skimmer_indicator ||
         !evil_twin_indicator) return;
 
-    bool airtag_vis   = airtag_is_running()    || airtag_get_count()    > 0;
+    bool airtag_vis   = airtag_get_count() > 0;
     // Flipper / Skimmer / EvilTwin indicators show only when at least one
     // detection has happened — they stay hidden while the wardriver /
     // detector is idle or running with zero hits.
@@ -1420,18 +1418,12 @@ static void navigation_back_step(){
         // Detach the passive BLE scan consumer before leaving.
         ble_pair_screen_stop();
         tools_screen_show();
-    } else if (skimmer_screen_is_active()) {
-        skimmer_screen_stop();
-        tools_screen_show();
     } else if (drone_screen_is_active()) {
         drone_screen_stop();
-        tools_screen_show();
+        ble_pair_screen_show();
     } else if (gatt_explorer_screen_is_active()) {
         gatt_explorer_screen_stop();
-        tools_screen_show();
-    } else if (phantom_flood_screen_is_active()) {
-        phantom_flood_screen_stop();
-        tools_screen_show();
+        ble_pair_screen_show();
     } else if (rid_spoof_screen_is_active()) {
         rid_spoof_screen_stop();
         ble_spoof_screen_show();
@@ -1750,7 +1742,7 @@ void setup()
     build_analog_clock(clock_screen);
 
     // AirTag scanner indicator — flex row of disc-icon + count. Hidden until
-    // airtag_is_running(); update_airtag_indicator() positions it left of the
+    // Find My observations from Scanner / Wardriver position it left of the
     // mesh icon when both are visible, or centered when only this one is.
     airtag_indicator = lv_obj_create(clock_screen);
     lv_obj_set_size(airtag_indicator, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -1975,10 +1967,8 @@ void setup()
     ble_pair_screen_create();
     ble_signature_screen_create();
     ble_spoof_screen_create();
-    skimmer_screen_create();
     drone_screen_create();
     gatt_explorer_screen_create();
-    phantom_flood_screen_create();
     rid_spoof_screen_create();
     mifare_screen_create();
     badusb_screen_create();

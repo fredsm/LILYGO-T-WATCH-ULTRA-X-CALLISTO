@@ -1,5 +1,7 @@
 #include "subghz_manager.h"
 #include "ble_pair_audit.h"
+#include "drone_screen.h"
+#include "gatt_explorer_screen.h"
 #include "ble_spoof_screen.h"
 #include "rid_spoof_screen.h"
 #include "ble_scan_manager.h"
@@ -23,12 +25,9 @@
 #include "phone_link.h"
 #include "scan_engine.h"
 #include "evil_portal.h"
-#include "airtag.h"
 #include "flipper.h"
-#include "skimmer.h"
 #include "flock.h"
 #include "evil_twin.h"
-#include "meta_glasses.h"
 #include "handshake.h"
 #include "pager.h"
 #include "deauther.h"
@@ -42,6 +41,8 @@ static bool wifi_on()   { return WiFi.status() == WL_CONNECTED; }
 static void wifi_off()  { WiFi.disconnect(true, false); }
 static void mesh_off()  { lora_screen_set_powered(false); }
 static void stop_generic(){lora_radio_screen_stop();subghz_radio_screen_stop();band_scanner_screen_stop();}
+static bool audit_running(){return bpa_is_running()||drone_screen_is_active()||gatt_explorer_screen_is_active();}
+static void stop_audit(){bpa_stop();drone_screen_stop();gatt_explorer_screen_stop();}
 static void stop_ble_advertiser(){ble_spoof_screen_stop();rid_spoof_screen_stop();}
 static void espnow_off(){ esp_now_link_set_active(false); }
 
@@ -53,16 +54,13 @@ static const Task TASKS[] = {
     { "LoRa / Meshtastic",meshtastic_is_active,    mesh_off },
     { "ESP-NOW link",     esp_now_link_is_active,  espnow_off },
     { "Phone link (BLE)", phone_link_active,       phone_link_stop },
-    { "BLE Audit",         bpa_is_running,           bpa_stop },
+    { "BLE Audit",         audit_running,           stop_audit },
     { "BLE test TX",       ble_advertiser_active,    stop_ble_advertiser },
     { "Scanner",          scan_engine_running,     scan_engine_stop },
     { "Evil Twin portal", evil_portal_running,     evil_portal_stop },
-    { "AirTag scan",      airtag_is_running,       airtag_stop },
     { "Flipper scan",     flipper_is_running,      flipper_stop },
-    { "Skimmer scan",     skimmer_is_running,      skimmer_stop },
     { "Flock scan",       flock_is_running,        flock_stop },
     { "Evil Twin detect", evil_twin_is_running,    evil_twin_stop },
-    { "Meta glasses",     meta_glasses_is_running, meta_glasses_stop },
     { "Pwn capture",      handshake_is_running,    handshake_stop },
     { "Generic radio",     subghz_active,           stop_generic },
     { "Pager",            pager_is_running,        pager_stop },

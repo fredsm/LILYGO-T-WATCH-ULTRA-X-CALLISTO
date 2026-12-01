@@ -7,6 +7,8 @@
 #include "ble_scan_manager.h"
 #include "flock.h"
 #include "airtag.h"
+#include "ble_builtin_signatures.h"
+#include "ble_pair_audit.h"
 #include "flipper.h"
 #include "skimmer.h"
 #include "evil_twin.h"
@@ -113,13 +115,16 @@ static void ble_cb(esp_ble_gap_cb_param_t *param)
 
     if (flock_check(res.bda, h.rssi, h.name, 'L'))
         h.category = TR_CAT_FLOCK;
-    if (airtag_check(res.bda, h.rssi, res.ble_addr_type, res.ble_adv, total_len))
+    airtag_check(res.bda, h.rssi, res.ble_addr_type, res.ble_adv, total_len);
+    size_t find_my_len=0;
+    if (ble_find_my_data(res.ble_adv,total_len,find_my_len))
         h.category = TR_CAT_AIRTAG;
     // PURE classify — the Scanner must tag on the signature every time, not rely
     // on flipper_check's 5-min dedup (a recently-seen MAC would never get tagged).
     if (flipper_classify(res.ble_adv, total_len))
         h.category = TR_CAT_FLIPPER;
-    if (skimmer_check(res.bda, h.rssi, res.ble_addr_type, res.ble_adv, total_len))
+    skimmer_check(res.bda, h.rssi, res.ble_addr_type, res.ble_adv, total_len);
+    if (ble_serial_match(res.ble_adv,total_len))
         h.category = TR_CAT_SKIMMER;
     counter_tail_observe_ble(res.bda, h.rssi);
 
@@ -193,8 +198,7 @@ void scan_engine_start()
     // simultaneity that reliably crashes this build. Stop them all first (each
     // is a no-op if it wasn't running) so the Scanner can't collide with them.
     flipper_stop();
-    airtag_stop();
-    skimmer_stop();
+    bpa_stop();
     flock_stop();
     handshake_stop();
 

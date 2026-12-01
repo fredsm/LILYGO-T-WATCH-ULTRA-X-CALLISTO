@@ -71,12 +71,12 @@
 **WiFi tools**
 - Scanner (unified) · WiFi survey + ping sweep · Port Scanner
 - Wardriver (WiGLE CSV + GPS) · Evil Twin detector
-- Deauth · ARP MitM · Phantom · Panel (web) · Auto
+- Deauth · ARP MitM · Panel (web) · Auto
 
 **BLE tools**
-- AirTag · Flipper · Skimmers detectors
-- BLE Audit (local signature monitor) · GATT explorer · Drone ID · BLE Spoof (controlled test advertisements)
-- Meta (smart-glasses) · Mouse (BLE HID)
+- Flipper detector · Find My and BLE serial-module detection via shared classifiers
+- BLE Audit (built-in/custom signatures, GATT Explorer, Drone ID, advertisement inspector) · BLE Spoof (controlled test advertisements)
+- Mouse (BLE HID)
 
 **Sub-GHz / RF**
 - Pager (POCSAG / FLEX) · Sub-GHz Radio

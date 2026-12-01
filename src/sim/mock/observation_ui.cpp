@@ -4,9 +4,9 @@
 #include "../../cam_audit.h"
 #include "../../flock.h"
 #include "../../airtag.h"
+#include "../../ble_builtin_signatures.h"
 #include "../../flipper.h"
 #include "../../skimmer.h"
-#include "../../skimmer_probe.h"
 #include "../../evil_twin.h"
 #include "../../handshake.h"
 #include "../../counter_tail.h"
@@ -37,24 +37,18 @@ int cam_audit_total(){return 1;}
 bool cam_audit_next_finding(CamFinding* out){if(!cam_queued||!out)return false;*out={0xc0000214,{2,0,0,0,0,20},true,"SIM camera",CL_RTSP_AUTH,554,"SIM protected stream"};cam_queued=false;return true;}
 const char* flock_classify(const uint8_t*,const char* name){return name&&std::strstr(name,"SIM")?"SIM camera":nullptr;}
 bool flock_check(const uint8_t*,int8_t,const char*,char){return true;}
-bool airtag_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return false;}
+bool airtag_check(const uint8_t*,int8_t,uint8_t,const uint8_t* p,int len){size_t n;return len>0&&ble_find_my_data(p,len,n);}
 bool flipper_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return false;}
-bool skimmer_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return true;}
+bool skimmer_check(const uint8_t*,int8_t,uint8_t,const uint8_t* p,int len){return len>0&&ble_serial_match(p,len);}
 // Firmware lazily prepares PSRAM tables; synthetic observations have no table allocation.
 bool evil_twin_prepare(){return true;}
 bool counter_tail_prepare(){return true;}
 bool evil_twin_check(const uint8_t*,const char*,const char*,int8_t,uint8_t){return false;}
-bool skimmer_ad_match(const uint8_t*,int n,char* name,int size){if(n<=0)return false;std::snprintf(name,size,"SIM serial module");return true;}
-void skimmer_probe_start(const uint8_t*,esp_ble_addr_type_t){
-    if(!tool_policy_enabled("Skimmers"))return;probe=true;}
-bool skimmer_probe_busy(){return false;}
-bool skimmer_probe_done(){return probe;}
-const char* skimmer_probe_result(){return "SIM fixture\nManufacturer: Simulator\nSerial service: present\nNo physical device contacted";}
 #define DETECTOR(name,state,ref) bool name##_start(){if(!tool_policy_enabled(ref))return false;state=true;return true;} void name##_stop(){state=false;} bool name##_is_running(){return state;} int name##_get_count(){return state?1:0;} void name##_reset_count(){} void name##_bg_tick(){}
 DETECTOR(flock,flock,"Flock")
-DETECTOR(airtag,airtag,"AirTag")
+int airtag_get_count(){return 0;} void airtag_reset_count(){} void airtag_bg_tick(){}
 DETECTOR(flipper,flipper,"")
-DETECTOR(skimmer,skimmer,"Skimmers")
+int skimmer_get_count(){return 0;} void skimmer_reset_count(){} void skimmer_bg_tick(){}
 DETECTOR(evil_twin,twin,"Evil Twin")
 #undef DETECTOR
 bool handshake_start(){

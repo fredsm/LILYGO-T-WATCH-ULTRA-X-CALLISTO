@@ -10,6 +10,20 @@ BLE Audit uses the shared passive scanner and its existing privacy/pairing heuri
 * Settings includes a vibration toggle (on by default) and Keep last 20 alerts (off by default). When enabled, history is saved to NVS no more often than every 30 seconds during monitoring, and flushed when explicitly stopped. A sudden loss of power can lose the most recent unsaved matches. The history screen shows UTC when the watch clock is valid, otherwise uptime and whether the record came from a previous session. Turning off retention deletes the saved snapshot; CLEAR HISTORY also clears the in-memory list after confirmation.
 * Signatures > Settings > IMPORT/EXPORT operates on `/BLE/signatures.json` on SD. Export writes a temporary file before replacing the previous file; import validates the entire file before replacing NVS rules. Both actions require a second tap; import requires monitoring stopped. If SD is unavailable or owned by USB, the action is rejected. An interrupted export may leave `signatures.bak` or `signatures.tmp` for manual recovery. Export a copy before importing to preserve existing rules.
 
+### Built-in signature library
+
+Signatures / Monitor > BUILT-IN exposes five opt-in groups, stored separately from up to 16 custom signatures. ALL/NONE affect the displayed library (built-in or custom). Selection persists after reboot; monitoring itself does not auto-start.
+
+* Apple Find My: existing Apple manufacturer, subtype and record-length check.
+* Meta devices: the six original identifiers and five exclusion identifiers.
+* BLE serial modules: all 33 original name prefixes and both serial service UUIDs. A match does **not** establish that the device is a skimmer.
+* Drone Remote ID: existing BLE service-data recognition (legacy BLE only), with the Basic ID decoder retained under BLE Audit > Drone ID.
+* HID devices: existing HID service/solicitation identification.
+
+Direct, fixed classifiers preserve original detection logic. No general OR/NOT expression language or changes to the custom signature schema are introduced. Scanner/Wardriver reuse the same pure Find My/serial classifiers; their existing explicit scan logging and Threat Radar integrations remain separate from opt-in BLE Audit alert history. Group alerts use the same 30-second group cooldown.
+
+The live scan labels matched groups, and Inspect advert shows a snapshot of the last raw advertisement. An explicit Save raw snapshot queues a local SD append to `/BLE/advertisements.txt`; nothing is saved automatically by this inspector. The snapshot can contain identifiers encoded by the broadcasting device. GATT Explorer is nested under BLE Audit; stop signature monitoring before opening it. Only connect to devices you own or are authorized to test. The old standalone Meta/Skimmers screens and Phantom advertiser are removed, as are the separate AirTag, Drone ID and GATT top-level tiles. No layout-name compatibility aliases are added.
+
 ### Portable signature schema (version 1)
 
 ```json

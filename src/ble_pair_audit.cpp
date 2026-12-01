@@ -123,6 +123,8 @@ static void bpa_drain() {
         }
         BpaDevice *d = &s_dev[idx];
         d->rssi = h.rssi;
+        d->raw_len=h.adv_len;memcpy(d->raw,h.adv,h.adv_len);
+        d->signature_mask=ble_builtin_matches(h.adv,h.adv_len);
         d->addr = classify_addr(h.addr_type, h.bda);
         bool connectable = (h.evt_type == ESP_BLE_EVT_CONN_ADV ||
                             h.evt_type == ESP_BLE_EVT_CONN_DIR_ADV);
@@ -229,4 +231,10 @@ const char *bpa_tags(const BpaDevice *d, char *out, int out_sz) {
     }
     if (used == 0) add("beacon");
     return out;
+}
+
+bool bpa_get_by_mac(const uint8_t mac[6],BpaDevice* out){
+    if(!out||!mac)return false;
+    bpa_drain();for(int i=0;i<s_dev_n;++i)if(!memcmp(s_dev[i].mac,mac,6)){*out=s_dev[i];return true;}
+    return false;
 }

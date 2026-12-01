@@ -3,6 +3,9 @@
 #include "ble_pair_audit.h"
 #include "ble_signatures.h"
 #include "ble_signature_screen.h"
+#include "drone_screen.h"
+#include "gatt_explorer_screen.h"
+#include "storage_manager.h"
 #include <LilyGoLib.h>
 #include <string.h>
 #include <stdio.h>
@@ -13,6 +16,8 @@ void tools_screen_show();
 static lv_obj_t *screen;
 static lv_obj_t *status_label;
 static lv_obj_t *list_box;
+static lv_obj_t *inspector=nullptr,*inspector_body=nullptr,*inspector_status=nullptr;
+static BpaDevice inspected{};
 static lv_obj_t *btn_scan, *btn_scan_lbl;
 static lv_obj_t *btn_clear, *btn_clear_lbl;
 
@@ -41,6 +46,15 @@ static lv_color_t risk_fg(BpaRisk r) {
     }
 }
 
+static void inspect(const BpaDevice& d){
+    inspected=d;
+    char hex[187]={};for(unsigned i=0;i<d.raw_len&&i<62;++i)snprintf(hex+i*3,sizeof(hex)-i*3,"%02X ",d.raw[i]);
+    char body[490];int used=snprintf(body,sizeof(body),"%s | %d dBm\n%u raw bytes\n%s\n\nSignature groups:",d.name[0]?d.name:"(no name)",int(d.rssi),unsigned(d.raw_len),hex);
+    for(unsigned i=0;i<BLE_BUILTIN_COUNT&&used>0&&size_t(used)<sizeof(body);++i)if(d.signature_mask&(1u<<i))used+=snprintf(body+used,sizeof(body)-used,"\n%s",ble_builtin_label(BleBuiltin(i)));
+    if(!d.signature_mask&&used>0&&size_t(used)<sizeof(body))snprintf(body+used,sizeof(body)-used," none");
+    lv_label_set_text(inspector_body,body);lv_label_set_text(inspector_status,"Local snapshot only");
+    lv_obj_clear_flag(inspector,LV_OBJ_FLAG_HIDDEN);lv_obj_move_foreground(inspector);
+}
 static void build_list()
 {
     lv_obj_clean(list_box);
@@ -98,6 +112,24 @@ static void build_list()
         lv_obj_set_style_text_font(l3, &lv_font_montserrat_14, LV_PART_MAIN);
         lv_obj_set_style_text_color(l3, risk_border(d.risk), LV_PART_MAIN);
         lv_label_set_text(l3, tags);
+        if(d.signature_mask){
+            auto* match=lv_label_create(card);char groups[120]{};size_t used=0;
+            for(unsigned j=0;j<BLE_BUILTIN_COUNT;++j)if(d.signature_mask&(1u<<j)){
+                int n=snprintf(groups+used,sizeof(groups)-used,"%s%s",used?", ":"",ble_builtin_label(BleBuiltin(j)));
+                if(n<0||size_t(n)>=sizeof(groups)-used)break;used+=size_t(n);
+            }
+            lv_label_set_text(match,groups);lv_obj_set_width(match,lv_pct(100));lv_label_set_long_mode(match,LV_LABEL_LONG_WRAP);
+        }
+        auto* inspect_btn=lv_btn_create(card);lv_obj_set_size(inspect_btn,160,34);
+        auto* cap=lv_label_create(inspect_btn);lv_label_set_text(cap,"Inspect advert");lv_obj_center(cap);
+        // Copy the displayed MAC into button-owned user data so re-sorting
+        // cannot inspect a different device.
+        auto* mac=lv_malloc(6);if(mac){memcpy(mac,d.mac,6);
+            lv_obj_add_event_cb(inspect_btn,[](lv_event_t* ev){
+                BpaDevice current{};if(bpa_get_by_mac(static_cast<const uint8_t*>(lv_event_get_user_data(ev)),&current))inspect(current);
+            },LV_EVENT_CLICKED,mac);
+            lv_obj_add_event_cb(inspect_btn,[](lv_event_t* ev){lv_free(lv_event_get_user_data(ev));},LV_EVENT_DELETE,mac);
+        }
     }
 }
 
@@ -230,7 +262,7 @@ void ble_pair_screen_create()
     lv_label_set_text(btn_clear_lbl, "CLEAR");
 
     list_box = lv_obj_create(screen);
-    lv_obj_set_size(list_box, 404, 256);
+    lv_obj_set_size(list_box, 404, 216);
     lv_obj_align(list_box, LV_ALIGN_TOP_MID, 0, 168);
     lv_obj_set_style_bg_color(list_box, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(list_box, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
@@ -243,10 +275,33 @@ void ble_pair_screen_create()
     lv_obj_set_layout(list_box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
-    lv_obj_t* sig=make_button(screen,270,43,lv_color_make(0x16,0x47,0x3f),nullptr);
-    lv_label_set_text(lv_obj_get_child(sig,0),"Signatures / Monitor");lv_obj_align(sig,LV_ALIGN_BOTTOM_MID,0,-27);
+    lv_obj_t* sig=make_button(screen,360,43,lv_color_make(0x16,0x47,0x3f),nullptr);
+    lv_label_set_text(lv_obj_get_child(sig,0),"Signatures / Monitor");lv_obj_align(sig,LV_ALIGN_BOTTOM_MID,0,-65);
     lv_obj_add_event_cb(sig,[](lv_event_t*){ble_pair_screen_stop();ble_signature_screen_show();},LV_EVENT_CLICKED,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){ble_pair_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    auto* drone=make_button(screen,174,42,lv_color_hex(0x16473f),nullptr);
+    lv_label_set_text(lv_obj_get_child(drone,0),"Drone ID");lv_obj_align(drone,LV_ALIGN_BOTTOM_LEFT,25,-15);
+    lv_obj_add_event_cb(drone,[](lv_event_t*){ble_pair_screen_stop();drone_screen_show();},LV_EVENT_CLICKED,nullptr);
+    auto* gatt=make_button(screen,174,42,lv_color_hex(0x16473f),nullptr);
+    lv_label_set_text(lv_obj_get_child(gatt,0),"GATT Explorer");lv_obj_align(gatt,LV_ALIGN_BOTTOM_RIGHT,-25,-15);
+    lv_obj_add_event_cb(gatt,[](lv_event_t*){if(ble_signatures_monitoring()){lv_label_set_text(status_label,"Stop signature monitor first");return;}ble_pair_screen_stop();gatt_explorer_screen_show();},LV_EVENT_CLICKED,nullptr);
+    inspector=lv_obj_create(screen);lv_obj_set_pos(inspector,20,70);lv_obj_set_size(inspector,370,355);
+    lv_obj_set_style_bg_color(inspector,lv_color_hex(0x142523),0);lv_obj_set_style_pad_all(inspector,8,0);
+    lv_obj_set_flex_flow(inspector,LV_FLEX_FLOW_COLUMN);
+    auto* h=lv_label_create(inspector);lv_label_set_text(h,"Advertisement inspector");
+    inspector_body=lv_label_create(inspector);lv_obj_set_width(inspector_body,lv_pct(100));lv_label_set_long_mode(inspector_body,LV_LABEL_LONG_WRAP);
+    inspector_status=lv_label_create(inspector);lv_obj_set_width(inspector_status,lv_pct(100));
+    auto* save=make_button(inspector,300,40,lv_color_hex(0x16473f),nullptr);lv_label_set_text(lv_obj_get_child(save,0),"Save raw snapshot");
+    lv_obj_add_event_cb(save,[](lv_event_t*){
+        char raw[196];int n=snprintf(raw,sizeof(raw),"ADV ");
+        for(unsigned i=0;i<inspected.raw_len&&i<62;++i)n+=snprintf(raw+n,sizeof(raw)-n,"%02X ",inspected.raw[i]);
+        raw[n++]='\n';
+        bool ok=inspected.raw_len&&storage_submit_write("/BLE/advertisements.txt",raw,n,StorageMode::Append);
+        lv_label_set_text(inspector_status,ok?"Snapshot queued to SD":"SD unavailable / empty");
+    },LV_EVENT_CLICKED,nullptr);
+    auto* close=make_button(inspector,300,40,lv_color_hex(0x16473f),nullptr);lv_label_set_text(lv_obj_get_child(close,0),"Close");
+    lv_obj_add_event_cb(close,[](lv_event_t*){lv_obj_add_flag(inspector,LV_OBJ_FLAG_HIDDEN);},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_flag(inspector,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){ble_pair_screen_stop();lv_obj_add_flag(inspector,LV_OBJ_FLAG_HIDDEN);},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 500, NULL);
 }

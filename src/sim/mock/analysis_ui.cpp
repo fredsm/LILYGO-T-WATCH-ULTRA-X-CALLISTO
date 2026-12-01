@@ -8,6 +8,7 @@
 #include "../../phone_link.h"
 #include <lvgl.h>
 #include <cstdio>
+#include <cstring>
 namespace {
  bool scanning=false,finished=false,pairing=false,phone=false; int pair_count=0;
  uint32_t target=0,started=0; PortScanTech technique=PSTECH_TCP_CONNECT;
@@ -40,14 +41,16 @@ bool bpa_start(){
 void bpa_stop(){pairing=false;ble_signatures_stop();}
 bool bpa_is_running(){return pairing;}
 void bpa_clear(){pair_count=0;}
-int bpa_count(){if(pairing){const uint8_t adv[]={17,9,'S','I','M',' ','p','e','r','i','p','h','e','r','a','l',' ','1'};ble_signatures_observe(adv,sizeof(adv),-55,lv_tick_get());}return pair_count;}
+int bpa_count(){if(pairing){const uint8_t adv[]={17,9,'S','I','M',' ','p','e','r','i','p','h','e','r','a','l',' ','1'};ble_signatures_observe(adv,sizeof(adv),-55,lv_tick_get());const uint8_t hid[]={3,3,0x12,0x18};ble_signatures_observe(hid,sizeof(hid),-55,lv_tick_get());}return pair_count;}
 bool bpa_get(int i,BpaDevice* out){
  if(!out||i<0||i>=pair_count)return false;
  *out={};out->mac[0]=2;out->mac[5]=uint8_t(i+1);out->rssi=-45-i*20;
  std::snprintf(out->name,sizeof(out->name),"SIM peripheral %d",i+1);
  out->addr=i?BPA_ADDR_RPA:BPA_ADDR_PUBLIC;out->connectable=true;
- out->risk=i?BPA_RISK_LOW:BPA_RISK_HIGH;out->hid=!i;out->limited_disc=!i;return true;
+ out->risk=i?BPA_RISK_LOW:BPA_RISK_HIGH;out->hid=!i;out->limited_disc=!i;
+ const uint8_t adv[]={3,3,0x12,0x18};if(!i){memcpy(out->raw,adv,sizeof(adv));out->raw_len=sizeof(adv);out->signature_mask=ble_builtin_matches(adv,sizeof(adv));}return true;
 }
+bool bpa_get_by_mac(const uint8_t mac[6],BpaDevice* out){BpaDevice d{};for(int i=0;i<pair_count;++i)if(bpa_get(i,&d)&&!memcmp(d.mac,mac,6)){*out=d;return true;}return false;}
 const char* bpa_tags(const BpaDevice* d,char* out,int n){std::snprintf(out,n,"SIM - %s",d->hid?"PAIRING - HID - public":"private address");return out;}
 int threatradar_threat_count(){return threats?1:0;}
 int threatradar_top_level(){return threats?TR_LVL_LIKELY:TR_LVL_NONE;}

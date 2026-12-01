@@ -15,7 +15,7 @@ lv_obj_t *screen=nullptr,*list=nullptr,*editor=nullptr,*status=nullptr,*keyboard
 lv_obj_t *label_field=nullptr,*name_field=nullptr,*mode_field=nullptr,*type_field=nullptr,*pattern_field=nullptr,*rssi_field=nullptr;
 lv_obj_t *hint=nullptr,*monitor_button=nullptr,*delete_button=nullptr;
 unsigned editing=0;
-enum class Page { Rules, History, Settings };
+enum class Page { Rules, Builtin, History, Settings };
 Page page=Page::Rules;
 enum class Confirm { None, Import, Export, Clear };
 Confirm confirm=Confirm::None;
@@ -45,7 +45,8 @@ void toggle(lv_event_t*){
     refresh();
 }
 void select_all(bool enabled){
-    if(!ble_signatures_select_all(enabled)){lv_label_set_text(status,"Stop monitoring or retry save");return;}refresh();
+    bool ok=page==Page::Builtin?ble_signatures_select_builtins(enabled?BLE_BUILTIN_ALL:0):ble_signatures_select_all(enabled);
+    if(!ok){lv_label_set_text(status,"Stop monitoring or retry save");return;}refresh();
 }
 const char* file_result(BleSignatureFileResult r){
     switch(r){
@@ -61,8 +62,30 @@ void refresh(){
     lv_obj_clean(list);
     const bool running=ble_signatures_monitoring();
     lv_label_set_text(lv_obj_get_child(monitor_button,0),running?"STOP":"MONITOR");
-    lv_label_set_text_fmt(status,"%s | %u rules | %u alerts",running?"Monitoring":"Stopped",ble_signatures_count(),ble_signatures_alert_count());
+    lv_label_set_text_fmt(status,"%s | %u custom | %u alerts",running?"Monitoring":"Stopped",ble_signatures_count(),ble_signatures_alert_count());
     if(ble_signatures_history_save_failed())lv_label_set_text(status,"Alert history save failed");
+    if(page==Page::Builtin){
+        auto* heading=lv_label_create(list);lv_label_set_text(heading,"Built-in signature groups");
+        const auto mask=ble_signatures_builtin_selection();
+        for(unsigned i=0;i<BLE_BUILTIN_COUNT;++i){
+            auto* row=lv_obj_create(list);lv_obj_set_size(row,lv_pct(100),58);lv_obj_set_style_pad_all(row,3,0);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+            auto* cb=lv_checkbox_create(row);lv_checkbox_set_text(cb,ble_builtin_label(BleBuiltin(i)));lv_obj_set_pos(cb,2,0);
+            if(mask&(1u<<i))lv_obj_add_state(cb,LV_STATE_CHECKED);
+            if(running)lv_obj_add_state(cb,LV_STATE_DISABLED);
+            lv_obj_add_event_cb(cb,[](lv_event_t* e){
+                auto* obj=static_cast<lv_obj_t*>(lv_event_get_target(e));unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+                auto old=ble_signatures_builtin_selection();auto bit=1u<<i;
+                auto next=lv_obj_has_state(obj,LV_STATE_CHECKED)?old|bit:old&~bit;
+                if(!ble_signatures_select_builtins(next)){
+                    if(old&bit)lv_obj_add_state(obj,LV_STATE_CHECKED);else lv_obj_clear_state(obj,LV_STATE_CHECKED);
+                    lv_label_set_text(status,"Stop monitor or retry save");
+                }
+            },LV_EVENT_VALUE_CHANGED,reinterpret_cast<void*>(uintptr_t(i)));
+            auto* info=lv_label_create(row);lv_obj_set_width(info,lv_pct(100));lv_obj_set_pos(info,2,28);lv_obj_set_style_text_font(info,&lv_font_montserrat_14,0);
+            lv_label_set_text(info,ble_builtin_description(BleBuiltin(i)));
+        }
+        return;
+    }
     if(page==Page::Settings){
         auto* label=lv_label_create(list);lv_label_set_text(label,"/BLE/signatures.json");
         auto* row=lv_obj_create(list);lv_obj_set_size(row,lv_pct(100),48);lv_obj_set_style_pad_all(row,0,0);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
@@ -191,13 +214,14 @@ void ble_signature_screen_create(){
     status=title(screen,"Stopped",25,58);
     monitor_button=button(screen,"MONITOR",25,90,170,44,toggle);
     button(screen,"NEW",215,90,170,44,[](lv_event_t*){edit(ble_signatures_count());});
-    button(screen,"ALL",30,147,105,41,[](lv_event_t*){page=Page::Rules;confirm=Confirm::None;select_all(true);});
-    button(screen,"NONE",151,147,105,41,[](lv_event_t*){page=Page::Rules;confirm=Confirm::None;select_all(false);});
+    button(screen,"ALL",30,147,105,41,[](lv_event_t*){if(page!=Page::Builtin)page=Page::Rules;confirm=Confirm::None;select_all(true);});
+    button(screen,"NONE",151,147,105,41,[](lv_event_t*){if(page!=Page::Builtin)page=Page::Rules;confirm=Confirm::None;select_all(false);});
     button(screen,"HISTORY",272,147,105,41,[](lv_event_t*){select_page(page==Page::History?Page::Rules:Page::History);});
     list=lv_obj_create(screen);lv_obj_set_pos(list,27,200);lv_obj_set_size(list,356,205);
     lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_pad_all(list,5,0);lv_obj_set_style_pad_row(list,4,0);
-    button(screen,"BACK",30,420,165,42,[](lv_event_t*){leave();});
-    button(screen,"SETTINGS",215,420,165,42,[](lv_event_t*){select_page(page==Page::Settings?Page::Rules:Page::Settings);});
+    button(screen,"BACK",25,420,100,42,[](lv_event_t*){leave();});
+    button(screen,"BUILT-IN",135,420,140,42,[](lv_event_t*){select_page(page==Page::Builtin?Page::Rules:Page::Builtin);});
+    button(screen,"SETTINGS",285,420,105,42,[](lv_event_t*){select_page(page==Page::Settings?Page::Rules:Page::Settings);});
     editor=lv_obj_create(screen);lv_obj_set_pos(editor,25,52);lv_obj_set_size(editor,360,410);
     lv_obj_set_scroll_dir(editor,LV_DIR_VER);lv_obj_set_style_pad_all(editor,0,0);lv_obj_set_style_bg_color(editor,lv_color_hex(0x142523),0);
     label_field=field("Signature label",5,24,"My test sensor");

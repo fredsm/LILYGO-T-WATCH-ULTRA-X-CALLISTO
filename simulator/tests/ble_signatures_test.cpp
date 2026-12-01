@@ -71,5 +71,36 @@ int main(){
     restored.interval_ms=10;CHECK(!ble_test_profile_put(3,restored));
     restored.interval_ms=500;strcpy(restored.suffix,"bad name");CHECK(!ble_test_profile_put(3,restored));
     CHECK(ble_test_profile_get(3,restored)&&restored.interval_ms==2000);
+    // Built-ins are independent of the sixteen custom rule slots.
+    CHECK(ble_signatures_replace(nullptr,0));
+    CHECK(ble_signatures_builtin_selection()==0);
+    const uint8_t hid[]={5,3,0x0f,0x18,0x12,0x18};
+    const uint8_t serial[]={5,3,0x0f,0x18,0xe0,0xff};
+    const uint8_t serial_name[]={6,9,'H','C','-','0','5'};
+    const uint8_t meta[]={3,0xff,0x53,0x0d};
+    const uint8_t blocked[]={3,0xff,0x53,0x0d,3,3,0x4c,0x00};
+    const uint8_t drone[]={5,0x16,0xfa,0xff,0x0d,0x02};
+    uint8_t findmy[31]={30,0xff,0x4c,0x00,0x12,0x19};
+    CHECK(ble_builtin_matches(hid,sizeof(hid))==ble_builtin_bit(BleBuiltin::Hid));
+    CHECK(ble_builtin_matches(serial,sizeof(serial))==ble_builtin_bit(BleBuiltin::Serial));
+    CHECK(ble_builtin_matches(serial_name,sizeof(serial_name))==ble_builtin_bit(BleBuiltin::Serial));
+    CHECK(ble_builtin_matches(meta,sizeof(meta))==ble_builtin_bit(BleBuiltin::Meta));
+    CHECK(ble_builtin_matches(blocked,sizeof(blocked))==0);
+    CHECK(ble_builtin_matches(drone,sizeof(drone))==ble_builtin_bit(BleBuiltin::RemoteId));
+    CHECK(ble_builtin_matches(findmy,sizeof(findmy))==ble_builtin_bit(BleBuiltin::FindMy));
+    CHECK(ble_builtin_matches(findmy,sizeof(findmy)-1)==0);
+    CHECK(ble_builtin_matches(meta,sizeof(meta)-1)==0);
+    const uint8_t combined[]={3,3,0x12,0x18,3,0xff,0x53,0x0d};
+    CHECK(ble_builtin_matches(combined,sizeof(combined))==(ble_builtin_bit(BleBuiltin::Hid)|ble_builtin_bit(BleBuiltin::Meta)));
+    CHECK(ble_signatures_select_builtins(ble_builtin_bit(BleBuiltin::Hid)));
+    ble_signatures_sim_reboot();CHECK(ble_signatures_builtin_selection()==ble_builtin_bit(BleBuiltin::Hid));
+    CHECK(ble_signatures_start());CHECK(!ble_signatures_select_builtins(BLE_BUILTIN_ALL));
+    CHECK(ble_signatures_clear_alerts());
+    ble_signatures_observe(meta,sizeof(meta),-60,60000);CHECK(ble_signatures_alert_count()==0);
+    ble_signatures_observe(hid,sizeof(hid),-60,60001);CHECK(ble_signatures_alert_count()==1);
+    CHECK(!strcmp(ble_signatures_alert(0)->label,"HID devices"));
+    ble_signatures_observe(hid,sizeof(hid),-60,60002);CHECK(ble_signatures_alert_count()==1);
+    ble_signatures_stop();CHECK(ble_signatures_select_builtins(BLE_BUILTIN_ALL));
+    CHECK(ble_signatures_select_builtins(0));CHECK(!ble_signatures_start());
     return 0;
 }

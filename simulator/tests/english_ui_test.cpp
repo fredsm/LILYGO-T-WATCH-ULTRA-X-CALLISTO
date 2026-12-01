@@ -25,14 +25,14 @@ int main(){
         {"voice","SPEAK","PARLA"},{"nfc_credit","BEFORE","PRIMA"},
         {"nfc_credit","AFTER","DOPO"},{"drone","drones","droni"},
         {"gatt_explorer","GATT","Scansione BLE"},
-        {"meta","META GLASSES","Scansione BLE"},{"scan","SCANNER","Aria pulita"},
-        {"phantom_flood","Name:","Nome:"},{"rid_spoof","TRANSMIT","TRASMETTI"},{"ble_spoof","START TEST",nullptr},{"ble_signature","BLE Signatures",nullptr},
+        {"scan","SCANNER","Aria pulita"},
+        {"rid_spoof","TRANSMIT","TRASMETTI"},{"ble_spoof","START TEST",nullptr},{"ble_signature","BLE Signatures",nullptr},
         {"waterfall","Band Analyzer","Analizzatore Banda"},
         {"subghz_radio","RF Monitor",nullptr},{"lora_radio","LoRa Radio",nullptr},
         {"calmati_remote","R:Stations","R:Staz"},{"calmati_remote","T-Dongle-C5",nullptr},
         {"calmati_targets","BACK","INDIETRO"},{"calmati_result","BACK","INDIETRO"},
         {"evil_twin","CLONE","CLONA"},{"wpa3_sae","FLOOD","RISCAN"},
-        {"skimmer","CLOSE","CHIUDI"}
+        {"ble_pair","GATT Explorer",nullptr}
     };
     std::size_t count=0;auto* entries=sim::screens(count);
     for(const auto& check:checks){

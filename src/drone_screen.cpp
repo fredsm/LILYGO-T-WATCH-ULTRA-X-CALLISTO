@@ -1,4 +1,6 @@
 #include "tool_policy.h"
+#include "ble_builtin_signatures.h"
+#include "ble_pair_screen.h"
 #include "drone_screen.h"
 #include <LilyGoLib.h>
 #include "ble_scan_manager.h"
@@ -7,7 +9,6 @@
 #include <stdio.h>
 #include "esp_gap_ble_api.h"
 
-void tools_screen_show();
 
 // ── Open Drone ID (ASTM F3411) BLE decode ─────────────────────────────────────
 // Legacy BT4 advertising carries an AD structure:
@@ -55,35 +56,15 @@ static lv_obj_t *s_scr, *count_label, *list_box;
 static bool odid_parse(const uint8_t *adv, int len, char *id_out, int id_sz, uint8_t *uatype)
 {
     id_out[0] = '\0'; *uatype = 0xFF;
-    for (int pos = 0; pos + 1 < len; ) {
-        uint8_t seg = adv[pos];
-        if (seg == 0 || pos + 1 + seg > len) break;
-        uint8_t type = adv[pos + 1];
-        const uint8_t *d = adv + pos + 2;
-        int dlen = seg - 1;
-        // Service Data - 16-bit UUID, UUID 0xFFFA, app code 0x0D
-        if (type == 0x16 && dlen >= 3 && d[0] == 0xFA && d[1] == 0xFF && d[2] == 0x0D) {
-            const uint8_t *msg = d + 3;
-            int mlen = dlen - 3;
-            if (mlen >= 1) {
-                uint8_t msgType = (msg[0] >> 4) & 0x0F;
-                if (msgType == 0x0 && mlen >= 22) {          // Basic ID
-                    *uatype = (msg[1] >> 4) & 0x0F;
-                    int n = 20 < id_sz - 1 ? 20 : id_sz - 1;
-                    int w = 0;
-                    for (int i = 0; i < n; i++) {
-                        uint8_t c = msg[2 + i];
-                        if (c == 0) break;
-                        id_out[w++] = (c >= 0x20 && c < 0x7f) ? (char)c : '.';
-                    }
-                    id_out[w] = '\0';
-                }
-            }
-            return true;   // it IS a drone Remote-ID broadcast either way
-        }
-        pos += 1 + seg;
+    size_t mlen=0;const uint8_t* msg=ble_remote_id_data(adv,len>0?size_t(len):0,mlen);
+    if(!msg)return false;
+    if(mlen>=22&&(msg[0]>>4)==0){
+        *uatype=(msg[1]>>4)&0x0f;
+        int n=20<id_sz-1?20:id_sz-1,w=0;
+        for(int i=0;i<n&&msg[2+i];++i){uint8_t c=msg[2+i];id_out[w++]=c>=32&&c<127?char(c):'.';}
+        id_out[w]=0;
     }
-    return false;
+    return true;
 }
 
 static void dr_scan_cb(esp_ble_gap_cb_param_t *param)
@@ -179,7 +160,7 @@ static void on_gesture(lv_event_t *e)
 {
     if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) == LV_DIR_TOP) {
         drone_screen_stop();
-        tools_screen_show();
+        ble_pair_screen_show();
     }
 }
 
@@ -222,13 +203,14 @@ void drone_screen_create()
     lv_obj_set_layout(list_box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
+    lv_obj_add_event_cb(s_scr,[](lv_event_t*){drone_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_add_event_cb(s_scr, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 700, NULL);
 }
 
 void drone_screen_show()
 {
-    if(!tool_policy_enabled("Drone ID"))return;
+    if(!tool_policy_enabled("BLE Audit"))return;
     s_dr_n = 0;
     lv_scr_load(s_scr);
     s_pending_scan = true;

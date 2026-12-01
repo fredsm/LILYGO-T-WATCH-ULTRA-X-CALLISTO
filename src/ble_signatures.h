@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "ble_builtin_signatures.h"
 
 constexpr unsigned BLE_SIGNATURE_MAX=16;
 constexpr unsigned BLE_ALERT_MAX=20;
@@ -34,6 +35,8 @@ bool ble_signatures_put(unsigned,const BleSignature&); // index==count appends
 bool ble_signatures_remove(unsigned);
 bool ble_signatures_select_all(bool);
 bool ble_signatures_replace(const BleSignature*,unsigned); // all-or-nothing
+uint32_t ble_signatures_builtin_selection();
+bool ble_signatures_select_builtins(uint32_t);
 bool ble_signatures_monitoring();
 bool ble_signatures_start();
 void ble_signatures_stop();

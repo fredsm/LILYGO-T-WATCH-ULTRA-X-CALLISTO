@@ -79,7 +79,7 @@ add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     ../src/sim/mock/alarm.cpp ../src/sim/mock/usb_sd.cpp
     ../src/sim/mock/connectivity.cpp ../src/sim/mock/radio_ui.cpp
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
-    ../src/ble_signatures.cpp ../src/ble_signature_files.cpp ../src/ble_test_profiles.cpp ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
+    ../src/ble_signatures.cpp ../src/ble_builtin_signatures.cpp ../src/ble_signature_files.cpp ../src/ble_test_profiles.cpp ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
 target_include_directories(simulator_ui PUBLIC ../src/sim/mock)
 target_include_directories(simulator_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" ../src)
 target_compile_definitions(simulator_ui PUBLIC TWATCH_SIMULATOR=1)

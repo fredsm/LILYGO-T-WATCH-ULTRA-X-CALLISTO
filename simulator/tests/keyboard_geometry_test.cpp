@@ -120,7 +120,7 @@ int main(){
     focus(tx_msg);CHECK(safe("Pager TX text",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_OK));lv_obj_update_layout(lv_screen_active());lv_obj_get_coords(tx_msg,&after);CHECK(same(before,after));
     focus(field("1234567"));CHECK(safe("Pager TX number",LV_KEYBOARD_MODE_NUMBER));CHECK(tap_key(LV_SYMBOL_OK));
-    CHECK(open("phantom_flood"));focus(field());CHECK(safe("Phantom name",LV_KEYBOARD_MODE_TEXT_LOWER));
+    CHECK(open("ble_spoof"));CHECK(click("TEST PROFILES"));focus(field());CHECK(safe("Test beacon name",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
     // The URL editor now belongs to the built-in Layout Manager. Exercise
     // the real Settings shortcut (the SDK has a separate Open button).

@@ -1,9 +1,8 @@
-#include "tool_policy.h"
+#include "ble_builtin_signatures.h"
 #include "airtag.h"
 #include "threat_radar.h"
 
 void clock_screen_get_local_time(struct tm *out);
-#include "ble_scan_manager.h"
 #include "gps_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -27,7 +26,6 @@ struct AirtagHit {
     uint8_t apple_data_len;
 };
 
-static volatile bool s_running = false;
 static int           s_count   = 0;
 static QueueHandle_t s_queue   = nullptr;
 
@@ -73,114 +71,16 @@ static bool seen_recently_or_mark(const uint8_t *mac)
 bool airtag_check(const uint8_t *mac6, int8_t rssi, uint8_t addr_type,
                   const uint8_t *adv, int adv_len)
 {
-    // Walk AD records looking for Apple Find My manufacturer data
-    for (int pos = 0; pos < adv_len; ) {
-        uint8_t seg_len = adv[pos];
-        if (seg_len == 0) break;
-        if (pos + 1 + (int)seg_len > adv_len) break;
-        uint8_t        ad_type     = adv[pos + 1];
-        const uint8_t *ad_data     = adv + pos + 2;
-        int            ad_data_len = (int)seg_len - 1;
-
-        if (ad_type == 0xFF && ad_data_len >= 3) {
-            uint16_t company = (uint16_t)ad_data[0] | ((uint16_t)ad_data[1] << 8);
-            uint8_t  fm_type = ad_data[2];
-            // Apple company id 0x004C + sub-type 0x12 = Find My / offline finding.
-            //
-            // 0x12 alone is way too loose — it's broadcast by every Apple device
-            // participating in the Find My network: iPhones / iPads / Macs in
-            // owned mode, AirPods Pro/Max/3+, Apple Watches when separated from
-            // the paired phone, Beats earbuds, third-party Find My accessories
-            // (Chipolo, Pebblebee, Belkin trackers, …) AND actual AirTags. Counts
-            // pile up fast in any populated area.
-            //
-            // The cleanest extra filter is the payload-length byte. AirTag's
-            // lost-mode "separated" advert is exactly 25 bytes of payload after
-            // the length field (= 22-byte EC public key + status + hint), so
-            // ad_data[3] == 0x19 AND the manufacturer-data record itself is at
-            // least 27 bytes long. AirPods / iPhones in owned mode use a
-            // shorter Find My advert (length byte is much smaller), and
-            // pairing / nearby-action broadcasts use a different fm_type
-            // entirely. This still catches non-Apple Find My accessories
-            // (Chipolo Spot etc.) — those are "AirTag-shaped trackers" too,
-            // which is closer to what the screen is actually trying to surface.
-            // Lost-mode AirTag payload structure (from openhaystack RE):
-            //   ad_data[0..1] company id (0x004C)
-            //   ad_data[2]    fm_type   (0x12)
-            //   ad_data[3]    length-of-following-payload (0x19 = 25 for AirTag)
-            //   ad_data[4]    status byte (battery state etc)
-            //   ad_data[5..26] 22 bytes of EC P-224 public key (bytes 1..22)
-            //   ad_data[27]   public-key byte 0 (bits 6-7)
-            //   ad_data[28]   hint byte
-            // -> total ad_data_len = 4 header bytes + 25 payload bytes = 29.
-            constexpr uint8_t kAirTagLostLen   = 0x19;
-            constexpr int     kMinFindMyRecord = 29;
-            if (company == 0x004C && fm_type == 0x12 &&
-                ad_data_len >= kMinFindMyRecord &&
-                ad_data[3] == kAirTagLostLen) {
-                if (seen_recently_or_mark(mac6)) return false;
-
-                // Lazily create the queue — the wardriver can drive detections
-                // in without airtag_start() ever having run.
-                if (!s_queue)
-                    s_queue = xQueueCreate(8, sizeof(AirtagHit));
-
-                AirtagHit hit = {};
-                memcpy(hit.mac, mac6, 6);
-                hit.rssi      = rssi;
-                hit.addr_type = addr_type;
-                hit.apple_data_len = ad_data_len > AIRTAG_APPLE_DATA_MAX
-                                       ? AIRTAG_APPLE_DATA_MAX
-                                       : (uint8_t)ad_data_len;
-                memcpy(hit.apple_data, ad_data, hit.apple_data_len);
-
-                if (s_queue) xQueueSend(s_queue, &hit, 0);
-                threatradar_observe(mac6, rssi, TR_CAT_AIRTAG);
-                s_count++;
-                return true;
-            }
-        }
-        pos += 1 + (int)seg_len;
-    }
-    return false;
+    size_t len=0;
+    const uint8_t* data=adv_len>0?ble_find_my_data(adv,size_t(adv_len),len):nullptr;
+    if(!data||seen_recently_or_mark(mac6))return false;
+    if(!s_queue)s_queue=xQueueCreate(8,sizeof(AirtagHit));
+    AirtagHit hit={};memcpy(hit.mac,mac6,6);hit.rssi=rssi;hit.addr_type=addr_type;
+    hit.apple_data_len=len>AIRTAG_APPLE_DATA_MAX?AIRTAG_APPLE_DATA_MAX:uint8_t(len);
+    memcpy(hit.apple_data,data,hit.apple_data_len);
+    if(s_queue)xQueueSend(s_queue,&hit,0);
+    threatradar_observe(mac6,rssi,TR_CAT_AIRTAG);++s_count;return true;
 }
-
-// BLE scan-result consumer for the standalone AirTag tile. The shared manager
-// already filters to inquiry responses and handles the controller lifecycle.
-static void on_scan_result(esp_ble_gap_cb_param_t *param)
-{
-    if (!s_running) return;
-    auto &res = param->scan_rst;
-    int total = (int)res.adv_data_len + (int)res.scan_rsp_len;
-    airtag_check(res.bda, (int8_t)res.rssi, res.ble_addr_type, res.ble_adv, total);
-}
-
-bool airtag_start()
-{
-    if(!tool_policy_enabled("AirTag"))return false;
-    if (s_running) return true;
-
-    if (!s_queue) {
-        s_queue = xQueueCreate(8, sizeof(AirtagHit));
-        if (!s_queue) return false;
-    }
-
-    // Hand BT lifecycle off to the shared manager — coexists with wardriver.
-    if (!ble_scan_add(on_scan_result)) return false;
-
-    s_running    = true;
-    s_seen_count = 0;
-    return true;
-}
-
-void airtag_stop()
-{
-    if (!s_running) return;
-    s_running = false;
-    ble_scan_remove(on_scan_result);
-}
-
-bool airtag_is_running() { return s_running; }
 int  airtag_get_count()  { return s_count;   }
 
 void airtag_reset_count()

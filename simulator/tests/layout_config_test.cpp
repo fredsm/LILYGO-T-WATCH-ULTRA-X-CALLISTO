@@ -1,6 +1,6 @@
 #include "../../src/layout_config.h"
 #include "../../src/tool_policy.h"
-#include "../../src/airtag.h"
+#include "../../src/ble_pair_audit.h"
 #include "../../src/layout_remote.h"
 #include "../../src/radio_manager.h"
 #include "../../src/sim/mock/WiFi.h"
@@ -75,7 +75,7 @@ int main(){
     CHECK(parse("tools.order=Tesla CP,TPMS,Printer,LoRa APRS,Sentinel,LoRa Radio\ntools.hide=Printer\nshortcuts.tools=LoRa APRS,Sub-GHz Radio",retired));
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
-    CHECK(c.tool_count==41&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==35&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
@@ -158,24 +158,24 @@ int main(){
     // Policy is independent of profile and rejects starts even via service APIs.
     tools_screen_show();pump();
     auto* tm=label(lv_screen_active(),"Tools Manager");CHECK(tm);
-    CHECK(airtag_start()&&airtag_is_running());
+    CHECK(bpa_start()&&bpa_is_running());
     lv_obj_send_event(lv_obj_get_parent(tm),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(tools_manager_is_active());
     lv_obj_t* air=nullptr;
     for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
         auto* row=lv_obj_get_child(lv_screen_active(),i);
-        if(lv_obj_check_type(row,&lv_checkbox_class)&&!strcmp(lv_checkbox_get_text(row),"AirTag"))air=row;
+        if(lv_obj_check_type(row,&lv_checkbox_class)&&!strcmp(lv_checkbox_get_text(row),"BLE Audit"))air=row;
     }
     CHECK(air&&lv_obj_has_state(air,LV_STATE_CHECKED));
     lv_obj_clear_state(air,LV_STATE_CHECKED);lv_obj_send_event(air,LV_EVENT_VALUE_CHANGED,nullptr);pump();
-    CHECK(!tool_policy_enabled("AirTag")&&!airtag_is_running()&&!airtag_start());
-    tool_policy_load();CHECK(!tool_policy_enabled("AirTag"));
+    CHECK(!tool_policy_enabled("BLE Audit")&&!bpa_is_running()&&!bpa_start());
+    tool_policy_load();CHECK(!tool_policy_enabled("BLE Audit"));
     CHECK(!tool_policy_set("Tools Manager",false));
     CHECK(!tool_policy_set("Memory Details",false));
     CHECK(tools_manager_back());pump();
-    auto* air_tile=label(lv_screen_active(),"AirTag");CHECK(air_tile&&lv_obj_has_flag(lv_obj_get_parent(air_tile),LV_OBJ_FLAG_HIDDEN));
-    CHECK(layout_restore_defaults()==LayoutResult::Ok&&!tool_policy_enabled("AirTag"));
-    CHECK(tool_policy_set("AirTag",true)&&tool_policy_enabled("AirTag"));
+    auto* air_tile=label(lv_screen_active(),"BLE Audit");CHECK(air_tile&&lv_obj_has_flag(lv_obj_get_parent(air_tile),LV_OBJ_FLAG_HIDDEN));
+    CHECK(layout_restore_defaults()==LayoutResult::Ok&&!tool_policy_enabled("BLE Audit"));
+    CHECK(tool_policy_set("BLE Audit",true)&&tool_policy_enabled("BLE Audit"));
     CHECK(!lv_obj_has_flag(lv_obj_get_parent(air_tile),LV_OBJ_FLAG_HIDDEN));
     sim::show_home();pump();
 
