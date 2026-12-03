@@ -1,8 +1,5 @@
 #include "wifi_audit_screen.h"
 #include "wifi_audit.h"
-#include "analyze_screen.h"
-#include "waterfall_screen.h"
-#include "wardriver_screen.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
 #include <cstdio>
@@ -91,9 +88,6 @@ void wifi_audit_screen_create(){
     button(home,"Signature Matches",[](lv_event_t*){open(Page::Signatures);});
     button(home,"Signature Library",[](lv_event_t*){sync_groups();lv_scr_load(group_screen);});
     button(home,"Rogue AP Review",[](lv_event_t*){open(Page::Security);});
-    button(home,"Channel Activity",[](lv_event_t*){analyze_screen_show();});
-    button(home,"Packet Activity Waterfall",[](lv_event_t*){waterfall_screen_show();});
-    button(home,"Wireless Survey",[](lv_event_t*){wardriver_screen_show();});
     lv_obj_add_event_cb(home,exit_gesture,LV_EVENT_GESTURE,nullptr);
     group_screen=root();label(group_screen,"Signature Library");
     group_summary=lv_label_create(group_screen);lv_label_set_text(group_summary,"Choose existing signature groups");
@@ -137,8 +131,5 @@ bool wifi_audit_screen_back(){
     if(lv_screen_active()==home){tools_screen_show();return true;}
     if(lv_screen_active()==group_screen){wifi_audit_screen_show();return true;}
     if(lv_screen_active()==detail){wifi_audit_screen_stop();wifi_audit_screen_show();return true;}
-    if(analyze_screen_is_active()||waterfall_screen_is_active()||wardriver_screen_is_active()){
-        analyze_screen_stop();waterfall_screen_stop();wardriver_stop();wifi_audit_screen_show();return true;
-    }
     return false;
 }

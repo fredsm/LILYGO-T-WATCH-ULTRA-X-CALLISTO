@@ -35,18 +35,19 @@ const char* subghz_owner_name(){
         case SubGhzOwner::LoRa:return "LoRa Radio";
         case SubGhzOwner::SubGhz:return "Sub-GHz Radio";
         case SubGhzOwner::Scanner:return "Band Scanner";
+        case SubGhzOwner::Observation:return "Radio observation";
         default:return "Idle";
     }
 }
 int16_t subghz_begin(SubGhzOwner who,bool lora,float freq,int sf,float bw,int cr,
-                     float bitrate,float deviation,float rxBw,bool gaussian,int power){
+                     float bitrate,float deviation,float rxBw,bool gaussian,int power,uint8_t sync){
     if(who==SubGhzOwner::None||subghz_busy(who))return busy_error;
     if(!isfinite(freq)||freq<150||freq>960||power<0||power>10)return config_error;
     if(!spi_bus_ui_ready(SpiClient::LoRa))return busy_error;
     if(subghz_owns(who))subghz_release(who);
     owner=who; is_lora=lora; tuned=freq; reading={};
     instance.powerControl(POWER_RADIO,true);
-    int16_t rc=lora?radio.begin(freq,bw,sf,cr,0x12,power,8,1.6f)
+    int16_t rc=lora?radio.begin(freq,bw,sf,cr,sync,power,8,1.6f)
                    :radio.beginFSK(freq,bitrate,deviation,rxBw,power,32,1.6f);
     if(!rc&&!lora)rc=radio.setDataShaping(gaussian?RADIOLIB_SHAPING_0_5:RADIOLIB_SHAPING_NONE);
     if(!rc){
@@ -66,7 +67,7 @@ int16_t subghz_start_tx(SubGhzOwner who,const uint8_t* data,size_t len){
     // Deliberate, single packet on our native US band only, with margin
     // at the edges. This is not a certification of regulatory compliance.
     if(!subghz_owns(who)||reading.transmitting||!spi_bus_ui_ready(SpiClient::LoRa))return busy_error;
-    if(who==SubGhzOwner::Scanner||!data||!len||len>32||tuned<903||tuned>927)return config_error;
+    if((who==SubGhzOwner::Scanner||who==SubGhzOwner::Observation)||!data||!len||len>32||tuned<903||tuned>927)return config_error;
     clear();radio.setPacketSentAction(on_irq);
     int16_t rc=radio.startTransmit(data,len);
     if(rc){reading.result=rc;radio.clearPacketSentAction();radio.setPacketReceivedAction(on_irq);radio.startReceive();return rc;}
@@ -93,7 +94,7 @@ void subghz_poll(SubGhzOwner who){
             ++reading.packets;
             reading.rssi=radio.getRSSI(true);
             reading.snr=is_lora?radio.getSNR():0;
-            size_t show=n>32?32:n;
+            size_t show=who==SubGhzOwner::Observation?0:(n>32?32:n);
             for(size_t i=0;i<show;++i)snprintf(reading.payload+3*i,4,"%02X ",buf[i]);
             reading.payload[show*3]=0;
         }

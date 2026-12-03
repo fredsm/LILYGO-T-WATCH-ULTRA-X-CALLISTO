@@ -37,8 +37,9 @@ constexpr int RADIOLIB_ERR_NONE=0;
 constexpr int RADIOLIB_SHAPING_NONE=0,RADIOLIB_SHAPING_0_5=2;
 struct SimRadio {
  float frequency=915; bool receiving=false;
+ inline static size_t pending_packet=0;inline static bool lora_modulation=false;
  void (*packet_action)()=nullptr;
- template<class... T> int beginFSK(float f,T...){frequency=f;return 0;}
+ template<class... T> int beginFSK(float f,T...){frequency=f;lora_modulation=false;pending_packet=0;return 0;}
  int setDataShaping(int){return 0;}
  void clearPacketReceivedAction(){packet_action=nullptr;}
  void clearPacketSentAction(){packet_action=nullptr;}
@@ -46,11 +47,12 @@ struct SimRadio {
  void setPacketSentAction(void(*f)()){packet_action=f;}
  int startTransmit(const uint8_t*,size_t){receiving=false;if(packet_action)packet_action();return 0;}
  int finishTransmit(){return 0;}
- size_t getPacketLength(){return 0;}
- int readData(uint8_t*,size_t){return 0;}
+ size_t getPacketLength(){return pending_packet;}
+ int readData(uint8_t* data,size_t n){for(size_t i=0;i<n;++i)data[i]=uint8_t(i+1);pending_packet=0;return 0;}
+ void inject_packet(size_t n=3){if(receiving&&packet_action){pending_packet=n;packet_action();}}
  float getSNR(){return 7.5f;}
  void setRxBoostedGainMode(bool,bool){}
- template<class... T> int begin(float f,T...){frequency=f;return 0;}
+ template<class... T> int begin(float f,T...){frequency=f;lora_modulation=true;pending_packet=0;return 0;}
  int setFrequency(float f,bool=false){frequency=f;return 0;}
  int startReceive(){receiving=true;return 0;}
  int standby(){receiving=false;return 0;}

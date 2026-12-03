@@ -1,4 +1,4 @@
-#include "ble_pair_screen.h"
+#include "radio_analyze_screen.h"
 #include "radio_manager.h"
 #include <WiFi.h>
 #include "psram_table.h"
@@ -227,7 +227,7 @@ static void on_gesture(lv_event_t *e)
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_TOP) {
         stop_analysis();
-        ble_pair_screen_show();
+        radio_analyze_screen_show();
     }
 }
 
@@ -314,7 +314,7 @@ void bt_analyze_screen_create()
 
 void bt_analyze_screen_show()
 {
-    if(!tool_policy_enabled("BLE Audit"))return;
+    if(!tool_policy_enabled("Analyze"))return;
     start_analysis();
     refresh();
     lv_scr_load(screen);

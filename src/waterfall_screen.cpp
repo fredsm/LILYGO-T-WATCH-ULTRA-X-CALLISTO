@@ -1,6 +1,6 @@
 #include "psram_table.h"
 #include "tool_policy.h"
-#include "wifi_audit_screen.h"
+#include "radio_analyze_screen.h"
 #include "radio_manager.h"
 #include "esp_bt.h"
 #include "waterfall_screen.h"
@@ -228,7 +228,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         waterfall_screen_stop();
-        wifi_audit_screen_show();
+        radio_analyze_screen_show();
     }
 }
 
@@ -273,7 +273,7 @@ void waterfall_screen_create()
 
 void waterfall_screen_show()
 {
-    if(!tool_policy_enabled("WiFi Audit"))return;
+    if(!tool_policy_enabled("Analyze"))return;
     if (fb) memset(fb, 0, (size_t)CV_W * CV_H * 2);
     s_epoch = 0;
     s_lastPkt = 0;

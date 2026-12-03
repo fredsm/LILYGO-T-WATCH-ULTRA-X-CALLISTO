@@ -2,6 +2,7 @@
 #include "scan_screen.h"
 #include "scan_engine.h"
 #include "scan_radio.h"
+#include "radio_selection_ui.h"
 #include "threat_radar.h"     // top-level follow score for the banner
 #include "tools_screen.h"     // back-gesture target
 #include <lvgl.h>
@@ -30,6 +31,7 @@ static const char *cat_short(uint8_t cat)
         case TR_CAT_SKIMMER:  return "Skimmer";
         case TR_CAT_FLOCK:    return "Flock";
         case TR_CAT_EVILTWIN: return "Evil Twin";
+        case SCAN_CAT_SIGNATURE:return "Signature";
         default:              return "Device";
     }
 }
@@ -44,6 +46,8 @@ static lv_obj_t *s_badges      = nullptr;   // per-category pill row
 static lv_obj_t *s_list        = nullptr;   // flagged-device cards
 static lv_timer_t *s_timer     = nullptr;
 static lv_obj_t *s_start_btn=nullptr,*s_start_lbl=nullptr;
+static RadioSelectionUi s_radios;
+static lv_obj_t *s_radio_btn=nullptr,*s_sx_status=nullptr;
 static bool s_start_failed=false;
 static uint32_t s_started_ms=0;
 
@@ -162,10 +166,10 @@ static void add_dev_row(const ScanDev *d, uint32_t now)
     lv_obj_set_width(head, 300);
     if (d->name[0])
         lv_label_set_text_fmt(head, "%s  " LV_SYMBOL_RIGHT "  %s",
-                              cat_short(d->category), d->name);
+                              d->signature[0]?d->signature:cat_short(d->category), d->name);
     else
         lv_label_set_text_fmt(head, "%s  " LV_SYMBOL_RIGHT "  ..%02X:%02X:%02X",
-                              cat_short(d->category), d->mac[3], d->mac[4], d->mac[5]);
+                              d->signature[0]?d->signature:cat_short(d->category), d->mac[3], d->mac[4], d->mac[5]);
     lv_obj_align(head, LV_ALIGN_TOP_LEFT, 6, 2);
 
     // Footer: radio · signal · hits.
@@ -209,7 +213,7 @@ static void refresh()
     if(!running||stopping)pc=lv_color_make(0x88,0x88,0x88);
     lv_obj_set_style_bg_color(s_phase_dot, pc, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_phase_lbl, pc, LV_PART_MAIN);
-    lv_label_set_text(s_phase_lbl, stopping?"Stopping":running?(wifi?"WiFi":"BLE"):"Idle");
+    lv_label_set_text(s_phase_lbl, running?scan_radio_phase_name():"Idle");
     if(running){
         uint32_t elapsed=now-s_started_ms;
         uint32_t remaining=elapsed>=SCAN_RADIO_SESSION_MS?0:(SCAN_RADIO_SESSION_MS-elapsed+999)/1000;
@@ -218,6 +222,8 @@ static void refresh()
     }else lv_label_set_text(s_start_lbl,"START");
     lv_obj_set_style_bg_color(s_start_btn,running?lv_color_make(0x88,0x22,0x22):lv_color_make(0x00,0x66,0x33),LV_PART_MAIN);
 
+    if(running)lv_obj_add_state(s_radio_btn,LV_STATE_DISABLED);else lv_obj_clear_state(s_radio_btn,LV_STATE_DISABLED);
+    if(running){auto r=scan_radio_observation();lv_label_set_text_fmt(s_sx_status,"LoRa: %lu | FSK: %lu",(unsigned long)r.lora,(unsigned long)r.fsk);}
     // Big counters (with pulse).
     update_stat(&s_wifi_card, st.wifi);
     update_stat(&s_ble_card,  st.ble);
@@ -267,10 +273,10 @@ static void refresh()
             lv_obj_set_style_text_color(empty, lv_color_make(0x00, 0x77, 0x44), LV_PART_MAIN);
             lv_label_set_text(empty,
                 "No flagged devices.\n\n"
-                "WiFi and BLE scans alternate.\n"
+                "Selected radios listen in slices.\n"
                 "AirTags, Flippers, skimmers,\n"
                 "Flock cameras and evil twins\n"
-                "appear here when detected.");
+                "and signature hints appear here.");
             lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
         } else {
             for (int i = 0; i < nd; i++) add_dev_row(&devs[i], now);
@@ -283,13 +289,13 @@ static void on_start_stop(lv_event_t*){
     if(scan_engine_running()){scan_engine_stop();s_start_failed=false;}
     else{
         s_start_failed=false;s_started_ms=millis();
-        scan_engine_start();
+        scan_engine_start(s_radios.value());
         s_start_failed=!scan_engine_running();
         s_list_sig=0xFFFFFFFF;
     }
     refresh();
 }
-void scan_screen_stop(){scan_engine_stop();s_start_failed=false;}
+void scan_screen_stop(){scan_engine_stop();s_start_failed=false;s_radios.hide();}
 
 
 static void on_clear(lv_event_t *)
@@ -378,7 +384,7 @@ void scan_screen_create()
 
     // Flagged-device list.
     s_list = lv_obj_create(s_screen);
-    lv_obj_set_size(s_list, 404, 190);
+    lv_obj_set_size(s_list, 404, 145);
     lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(s_list, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(s_list, 4, LV_PART_MAIN);
@@ -386,7 +392,11 @@ void scan_screen_create()
     lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START,
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 252);
+    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 296);
+    s_radio_btn=lv_button_create(s_screen);lv_obj_set_size(s_radio_btn,125,38);lv_obj_align(s_radio_btn,LV_ALIGN_TOP_MID,-120,252);
+    auto* select_label=lv_label_create(s_radio_btn);lv_label_set_text(select_label,"Radios");lv_obj_center(select_label);
+    lv_obj_add_event_cb(s_radio_btn,[](lv_event_t*){s_radios.show();},LV_EVENT_CLICKED,nullptr);
+    s_sx_status=lv_label_create(s_screen);lv_label_set_text(s_sx_status,"LoRa: 0 | FSK: 0");lv_obj_align(s_sx_status,LV_ALIGN_TOP_MID,72,262);
 
     // CLEAR button.
     lv_obj_t *clr = lv_obj_create(s_screen);
@@ -414,6 +424,7 @@ void scan_screen_create()
     s_start_lbl=lv_label_create(s_start_btn);
     lv_label_set_text(s_start_lbl,"START");lv_obj_center(s_start_lbl);
     lv_obj_add_event_cb(s_start_btn,on_start_stop,LV_EVENT_CLICKED,nullptr);
+    s_radios.create(s_screen);
     s_timer = lv_timer_create(on_timer, 400, NULL);
 }
 

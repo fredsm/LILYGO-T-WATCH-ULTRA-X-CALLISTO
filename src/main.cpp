@@ -74,6 +74,7 @@
 #include "wifi_radio_screen.h"
 #include "bluetooth_screen.h"
 #include "analyze_screen.h"
+#include "radio_analyze_screen.h"
 #include "bt_analyze_screen.h"
 #include "band_scanner_screen.h"
 #include "pingsweep.h"
@@ -1345,7 +1346,8 @@ static void update_clock()
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back())return;
-    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back())return;
+    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
+    if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (lv_screen_active() == clock_screen)
         layout_open_home(HomeInput::Power);
@@ -1371,7 +1373,8 @@ static void navigation_back_step(){
 #endif
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
-    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back())return;
+    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
+    if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (diagnostics_screen_is_active()) {
         task_manager_show();
@@ -1403,10 +1406,6 @@ static void navigation_back_step(){
         clock_screen_show();
     } else if (scan_screen_is_active()) {
         scan_screen_stop();tools_screen_show();
-    } else if (bt_analyze_screen_is_active()) {
-        // Stop either Wi-Fi or BLE analysis before leaving.
-        bt_analyze_screen_stop();
-        ble_pair_screen_show();
     } else if (deauther_screen_is_active()) {
         // Halt any in-progress deauth flood and tear the radio back down.
         deauther_screen_stop();
@@ -1963,6 +1962,7 @@ void setup()
     wifi_radio_screen_create();
     bluetooth_screen_create();
     portscan_screen_create();
+    radio_analyze_screen_create();
     analyze_screen_create();
     bt_analyze_screen_create();
     band_scanner_screen_create();

@@ -4,13 +4,13 @@
 
 // SX1262 operations are owned by the UI task. Existing mesh and Pager
 // consumers participate in admission; no consumer may retune another.
-enum class SubGhzOwner : uint8_t { None, LoRa, SubGhz, Scanner };
+enum class SubGhzOwner : uint8_t { None, LoRa, SubGhz, Scanner, Observation };
 bool subghz_busy(SubGhzOwner requester=SubGhzOwner::None);
 bool subghz_active();
 const char* subghz_owner_name();
 int16_t subghz_begin(SubGhzOwner, bool lora, float freq, int sf, float bw,
                      int cr, float bitrate, float deviation, float rxBw,
-                     bool gaussian, int power);
+                     bool gaussian, int power, uint8_t sync=0x12);
 void subghz_release(SubGhzOwner);
 bool subghz_owns(SubGhzOwner);
 int16_t subghz_start_tx(SubGhzOwner, const uint8_t*, size_t);

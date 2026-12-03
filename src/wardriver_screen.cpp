@@ -15,7 +15,7 @@ void clock_screen_get_local_time(struct tm *out);
 #include "gps_manager.h"
 #include <cmath>
 #include "scan_radio.h"
-#include "wifi_audit_screen.h"
+#include "radio_selection_ui.h"
 #include "esp_gap_ble_api.h"
 #include "ble_scan_manager.h"
 #include "wifi_beacon_manager.h"
@@ -89,8 +89,11 @@ static bool final_flush_pending = false;
 static lv_obj_t *wardriver_screen;
 static lv_obj_t *gps_status_icon;
 static lv_obj_t *sd_status_icon;
-static lv_obj_t *wifi_toggle_sw;
-static lv_obj_t *bt_toggle_sw;
+static RadioSelectionUi wd_radios;
+static lv_obj_t *radio_btn,*gps_btn,*gps_btn_label,*sx_count;
+static char sx_path[72]{};
+static RadioObservation sx_saved{};
+static bool sx_logging=false,sx_log_failed=false;
 static lv_obj_t *start_btn;
 static lv_obj_t *start_btn_label;
 static lv_obj_t *device_count_label;
@@ -203,6 +206,7 @@ static void ble_gap_cb(esp_ble_gap_cb_param_t *param) {
 
 // ─── Drain queue → ap_table (main-loop task) ──────────────────
 static void drain_queue() {
+    if(!ap_queue)return;
     // RTC read is I2C (~1-2 ms) and was previously being done per new AP.
     // In a dense WiFi+BLE environment that turned into hundreds of I2C
     // round-trips per drain and dominated the main-thread budget. Sample
@@ -365,12 +369,31 @@ static void roll_session() {
 }
 
 // ─── Start / stop ──────────────────────────────────────────────
+static bool log_sx(){
+    if(!sx_logging)return true;
+    auto r=scan_radio_observation();
+    if(r.lora==sx_saved.lora&&r.fsk==sx_saved.fsk)return true;
+    if(!gps_manager_has_fix()){sx_saved=r;return true;}
+    const auto pos=gps_manager_fix();const auto profile=wd_radios.value();
+    struct tm t;clock_screen_get_local_time(&t);
+    char row[300];
+    int n=snprintf(row,sizeof(row),"%04d-%02d-%02d %02d:%02d:%02d,%.6f,%.6f,%.3f,%d,%.0f,%u,%s,%lu,%.1f,%.1f,%lu,%.1f\n",
+        t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec,pos.lat,pos.lon,
+        profile.frequency,profile.sf,profile.bandwidth,unsigned(profile.sync),profile.gaussian?"GFSK":"FSK",
+        (unsigned long)(r.lora-sx_saved.lora),r.lora_rssi,r.lora_snr,
+        (unsigned long)(r.fsk-sx_saved.fsk),r.fsk_rssi);
+    // A row describes reception at the watch, not the transmitter's location.
+    if(n<0||size_t(n)>=sizeof(row)||!storage_submit_write(sx_path,row,n,StorageMode::Append)){sx_log_failed=true;return false;}
+    sx_saved=r;return true;
+}
 static bool start_wardriving() {
-    if(!tool_policy_enabled("WiFi Audit")||!gps_manager_has_fix()||!gps_manager_has_owner(GpsClient::Survey))return false;
+    if(!tool_policy_enabled("Wardriver")||!gps_manager_has_fix()||!gps_manager_has_owner(GpsClient::Survey)||!storage_stats().accepting)return false;
+    const auto profile=wd_radios.value();if(!profile.any())return false;
+    wd_wifi_en=profile.wifi;wd_bt_en=profile.ble;sx_logging=false;sx_log_failed=false;sx_saved={};
     evil_twin_prepare(); counter_tail_prepare();
     if (final_flush_pending && !flush_to_sd()) return false;
     final_flush_pending=false;
-    if (!ap_table) {
+    if ((wd_wifi_en||wd_bt_en)&&!ap_table) {
         ap_table = (ApRecord *)tw_memory::allocate(MemoryOwner::Wardriver,WD_BUCKETS*sizeof(ApRecord));
         if (!ap_table) return false;
     }
@@ -379,20 +402,26 @@ static bool start_wardriving() {
     total_wifi_count = 0;
     total_bt_count   = 0;
     s_rollover_pending = false;
-    memset(ap_table, 0, WD_BUCKETS * sizeof(ApRecord));
+    if(ap_table)memset(ap_table, 0, WD_BUCKETS * sizeof(ApRecord));
     flock_reset_count();
     airtag_reset_count();
     flipper_reset_count();
     skimmer_reset_count();
     evil_twin_reset_count();
 
-    if (!ap_queue)
+    if ((wd_wifi_en||wd_bt_en)&&!ap_queue)
         if(!ap_queue.open(WD_QUEUE_LEN,MemoryOwner::Wardriver)){release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);return false;}
 
-    open_new_csv();
-
-    if(!scan_radio_start(wd_wifi_en?wd_beacon_cb:nullptr,wd_bt_en?ble_gap_cb:nullptr)){
+    if(wd_wifi_en||wd_bt_en)open_new_csv();else csv_path[0]=0;
+    if(!scan_radio_start(profile,wd_beacon_cb,ble_gap_cb,ScanRadioClient::Survey)){
         ap_queue.close();release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);return false;
+    }
+    if(profile.lora||profile.fsk){
+        struct tm t;clock_screen_get_local_time(&t);
+        snprintf(sx_path,sizeof(sx_path),"/Wardrive/RF_%04d%02d%02d_%02d%02d%02d.csv",t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec);
+        const char header[]="local_time,receiver_lat,receiver_lon,frequency_mhz,lora_sf,lora_bw_khz,lora_sync,fsk_mode,lora_packets,lora_last_rssi,lora_last_snr,fsk_packets,fsk_last_rssi\n";
+        sx_logging=storage_submit_write(sx_path,header,sizeof(header)-1,StorageMode::Replace);
+        if(!sx_logging){scan_radio_stop();ap_queue.close();release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);sx_log_failed=true;return false;}
     }
     last_flush_ms = millis();
     is_running    = true;
@@ -406,20 +435,13 @@ void wardriver_stop() {
     }
     is_running = false;
 
-    scan_radio_stop();
+    if(scan_radio_owned(ScanRadioClient::Survey))scan_radio_stop();
+    log_sx();sx_logging=false;
     drain_queue();
+    gps_manager_release(GpsClient::Survey);
     ap_queue.close();
     final_flush_pending = storage_stats().media && !flush_to_sd();
     if(!final_flush_pending)release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);
-}
-
-// ─── Toggle callbacks ──────────────────────────────────────────
-static void on_wifi_toggle(lv_event_t *) {
-    wd_wifi_en = lv_obj_has_state(wifi_toggle_sw, LV_STATE_CHECKED);
-}
-
-static void on_bt_toggle(lv_event_t *) {
-    wd_bt_en = lv_obj_has_state(bt_toggle_sw, LV_STATE_CHECKED);
 }
 
 // ─── Button ────────────────────────────────────────────────────
@@ -431,24 +453,21 @@ static void on_start_stop(lv_event_t *) {
         // sees instant feedback instead of staring at a stale START.
         lv_obj_set_style_bg_color(start_btn, lv_color_make(0xCC, 0x00, 0x00), LV_PART_MAIN);
         lv_label_set_text(start_btn_label, "STOP");
-        lv_obj_add_state(wifi_toggle_sw, LV_STATE_DISABLED);
-        lv_obj_add_state(bt_toggle_sw,   LV_STATE_DISABLED);
+        lv_obj_add_state(radio_btn, LV_STATE_DISABLED);lv_obj_add_state(gps_btn,LV_STATE_DISABLED);
         lv_refr_now(NULL);
 
         if (!start_wardriving()) {
             // Memory alloc failed - undo the optimistic UI flip.
             lv_obj_set_style_bg_color(start_btn, lv_color_make(0x00, 0xCC, 0x44), LV_PART_MAIN);
             lv_label_set_text(start_btn_label, "START (60s)");
-            lv_obj_clear_state(wifi_toggle_sw, LV_STATE_DISABLED);
-            lv_obj_clear_state(bt_toggle_sw,   LV_STATE_DISABLED);
+            lv_obj_clear_state(radio_btn, LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
         }
     } else {
         wardriver_stop();
-        lv_obj_clear_state(wifi_toggle_sw, LV_STATE_DISABLED);
-        lv_obj_clear_state(bt_toggle_sw,   LV_STATE_DISABLED);
+        lv_obj_clear_state(radio_btn, LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
         bool gps_ok = gps_manager_has_fix();
         bool sd_ok  = instance.isCardReady();
-        bool ready  = gps_ok && sd_ok && (wd_wifi_en || wd_bt_en);
+        bool ready  = gps_ok && sd_ok && wd_radios.value().any();
         lv_obj_set_style_bg_color(start_btn,
             ready ? lv_color_make(0x00, 0xCC, 0x44)
                   : lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
@@ -462,8 +481,8 @@ static void on_start_stop(lv_event_t *) {
 static void on_gesture(lv_event_t *e) {
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_RIGHT)
-        wifi_audit_screen_show();
+    if (dir == LV_DIR_RIGHT || dir == LV_DIR_TOP)
+        tools_screen_show();
 }
 
 // ─── UI helpers ────────────────────────────────────────────────
@@ -493,33 +512,6 @@ static void make_status_row(lv_obj_t *screen, const char *field,
     *icon_out = icon;
 }
 
-static void make_toggle_row(lv_obj_t *screen, const char *field,
-                             lv_obj_t **sw_out, int32_t y)
-{
-    lv_obj_t *row = lv_obj_create(screen);
-    lv_obj_set_size(row, 380, 55);
-    lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(row, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, y);
-
-    lv_obj_t *lbl = lv_label_create(row);
-    lv_obj_set_style_text_color(lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(lbl, field);
-    lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0);
-
-    lv_obj_t *sw = lv_switch_create(row);
-    lv_obj_set_size(sw, 80, 40);
-    lv_obj_set_style_bg_color(sw, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(sw, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_state(sw, LV_STATE_CHECKED);  // default ON
-    lv_obj_align(sw, LV_ALIGN_RIGHT_MID, 0, 0);
-
-    *sw_out = sw;
-}
-
 // ─── Public API ────────────────────────────────────────────────
 void wardriver_screen_create()
 {
@@ -537,24 +529,25 @@ void wardriver_screen_create()
     lv_obj_t *title = lv_label_create(wardriver_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_24, LV_PART_MAIN);
-    lv_label_set_text(title, "WIRELESS SURVEY");
+    lv_label_set_text(title, "WARDRIVER");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 25);
 
     make_status_row(wardriver_screen, "GPS",     &gps_status_icon, 88);
     make_status_row(wardriver_screen, "SD Card", &sd_status_icon,  152);
 
-    make_toggle_row(wardriver_screen, "WiFi Scan",      &wifi_toggle_sw, 220);
-    make_toggle_row(wardriver_screen, "Bluetooth Scan", &bt_toggle_sw,   278);
-
-    lv_obj_clear_state(bt_toggle_sw,LV_STATE_CHECKED);
-    lv_obj_add_event_cb(wifi_toggle_sw, on_wifi_toggle, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_event_cb(bt_toggle_sw,   on_bt_toggle,   LV_EVENT_VALUE_CHANGED, NULL);
+    gps_btn=lv_button_create(wardriver_screen);lv_obj_set_size(gps_btn,300,46);lv_obj_align(gps_btn,LV_ALIGN_TOP_MID,0,212);
+    gps_btn_label=lv_label_create(gps_btn);lv_label_set_text(gps_btn_label,"Enable GPS");lv_obj_center(gps_btn_label);
+    lv_obj_add_event_cb(gps_btn,[](lv_event_t*){if(gps_manager_has_owner(GpsClient::Survey))gps_manager_release(GpsClient::Survey);else gps_manager_acquire(GpsClient::Survey);wardriver_screen_update();},LV_EVENT_CLICKED,nullptr);
+    radio_btn=lv_button_create(wardriver_screen);lv_obj_set_size(radio_btn,300,46);lv_obj_align(radio_btn,LV_ALIGN_TOP_MID,0,264);
+    auto* rl=lv_label_create(radio_btn);lv_label_set_text(rl,"Select radios");lv_obj_center(rl);
+    lv_obj_add_event_cb(radio_btn,[](lv_event_t*){wd_radios.show();},LV_EVENT_CLICKED,nullptr);
+    sx_count=lv_label_create(wardriver_screen);lv_label_set_text(sx_count,"LoRa: 0 | FSK: 0");lv_obj_align(sx_count,LV_ALIGN_TOP_MID,0,356);
 
     device_count_label = lv_label_create(wardriver_screen);
     lv_obj_set_style_text_color(device_count_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(device_count_label, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_label_set_text(device_count_label, "WiFi: 0  BT: 0");
-    lv_obj_align(device_count_label, LV_ALIGN_TOP_MID, 0, 340);
+    lv_obj_align(device_count_label, LV_ALIGN_TOP_MID, 0, 325);
 
     start_btn = lv_button_create(wardriver_screen);
     lv_obj_set_size(start_btn, 220, 60);
@@ -572,12 +565,12 @@ void wardriver_screen_create()
     lv_obj_set_style_text_font(start_btn_label, &lv_font_montserrat_24, LV_PART_MAIN);
     lv_label_set_text(start_btn_label, "START (60s)");
     lv_obj_center(start_btn_label);
+    RadioSelection initial;initial.ble=false;wd_radios.create(wardriver_screen,initial);
 }
 
 void wardriver_screen_show()
 {
-    if(!tool_policy_enabled("WiFi Audit"))return;
-    gps_manager_acquire(GpsClient::Survey);
+    if(!tool_policy_enabled("Wardriver"))return;
     wardriver_screen_update();
     lv_scr_load(wardriver_screen);
 }
@@ -595,17 +588,17 @@ void wardriver_bg_tick()
         return;
     }
 
-    if(!scan_radio_running()||!gps_manager_has_owner(GpsClient::Survey)){wardriver_stop();return;}
+    if(!scan_radio_owned(ScanRadioClient::Survey)||!gps_manager_has_owner(GpsClient::Survey)){wardriver_stop();return;}
 
     // Temporary loss of a fix is acceptable; observations without a fresh fix
     // are discarded by drain_queue(). SD removal stops the session.
     if (!storage_stats().media) {
         wardriver_stop();
-        lv_obj_clear_state(wifi_toggle_sw, LV_STATE_DISABLED);
-        lv_obj_clear_state(bt_toggle_sw,   LV_STATE_DISABLED);
+        lv_obj_clear_state(radio_btn, LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
         return;
     }
 
+    if(!log_sx()){wardriver_stop();return;}
     drain_queue();
 
     // Session table is full → flush, archive the CSV, and start a fresh
@@ -629,7 +622,10 @@ int  wardriver_get_bt_count()   { return total_bt_count   + bt_count;   }
 
 void wardriver_screen_update()
 {
-    bool gps_ok = gps_manager_has_fix();
+    bool gps_ok = gps_manager_has_owner(GpsClient::Survey)&&gps_manager_has_fix();
+    lv_label_set_text(gps_btn_label,gps_manager_has_owner(GpsClient::Survey)?"Disable GPS":"Enable GPS");
+    if(is_running||sx_logging){auto r=scan_radio_observation();lv_label_set_text_fmt(sx_count,"LoRa: %lu | FSK: %lu",(unsigned long)r.lora,(unsigned long)r.fsk);}
+    if(sx_log_failed)lv_label_set_text(sx_count,"RF log unavailable");
     lv_label_set_text(gps_status_icon, gps_ok ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE);
     lv_obj_set_style_text_color(gps_status_icon,
         gps_ok ? lv_color_make(0x00, 0xCC, 0x44) : lv_color_make(0xFF, 0x33, 0x33),
@@ -642,8 +638,8 @@ void wardriver_screen_update()
         LV_PART_MAIN);
 
     if (!is_running) {
-        lv_obj_clear_state(wifi_toggle_sw,LV_STATE_DISABLED);lv_obj_clear_state(bt_toggle_sw,LV_STATE_DISABLED);
-        bool ready = gps_ok && sd_ok && (wd_wifi_en || wd_bt_en);
+        lv_obj_clear_state(radio_btn,LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
+        bool ready = gps_ok && sd_ok && wd_radios.value().any();
         lv_obj_set_style_bg_color(start_btn,
             ready ? lv_color_make(0x00, 0xCC, 0x44)
                   : lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
@@ -659,4 +655,4 @@ void wardriver_screen_update()
     lv_label_set_text(device_count_label, count_buf);
 }
 
-void wardriver_screen_stop(){wardriver_stop();gps_manager_release(GpsClient::Survey);}
+void wardriver_screen_stop(){wardriver_stop();gps_manager_release(GpsClient::Survey);wd_radios.hide();}

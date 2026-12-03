@@ -1,4 +1,6 @@
 #include "../../src/subghz_manager.h"
+#include "../../src/scan_radio.h"
+#include "../../src/radio_manager.h"
 #include "../../src/lora_screen.h"
 #include "../../src/pager.h"
 #include "../../src/lora_radio_screen.h"
@@ -46,5 +48,27 @@ int main(){
     CHECK(subghz_start_tx(O::SubGhz,packet,sizeof(packet))!=0);
     CHECK(subghz_owns(O::SubGhz));sim::show_home();CHECK(!subghz_active());
     CHECK(begin(O::LoRa,961)!=0);CHECK(!subghz_active());
+    RadioSelection selection;selection.wifi=false;selection.ble=false;selection.lora=true;selection.fsk=true;
+    CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze));
+    CHECK(subghz_owns(O::Observation)&&radio.receiving&&radio.lora_modulation);
+    radio.inject_packet();scan_radio_tick();CHECK(scan_radio_observation().lora==1&&scan_radio_observation().fsk==0);
+    CHECK(subghz_reading(O::Observation).payload[0]==0);
+    CHECK(subghz_start_tx(O::Observation,packet,sizeof(packet))!=0);
+    CHECK(!scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Survey));
+    CHECK(!lora_screen_is_powered());
+    lv_tick_inc(2600);scan_radio_tick();CHECK(subghz_owns(O::Observation)&&radio.receiving&&!radio.lora_modulation);
+    radio.inject_packet();scan_radio_tick();CHECK(scan_radio_observation().lora==1&&scan_radio_observation().fsk==1);
+    scan_radio_stop();CHECK(!subghz_active()&&!scan_radio_running()&&!radio.receiving);
+    CHECK(begin(O::LoRa)==0);
+    CHECK(!scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze));
+    CHECK(subghz_owns(O::LoRa));subghz_release(O::LoRa);
+    CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze));
+    lv_tick_inc(SCAN_RADIO_SESSION_MS);scan_radio_tick();CHECK(!subghz_active()&&!scan_radio_running());
+    selection.wifi=true;selection.ble=true;
+    CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze));
+    CHECK(wifi_beacon_active()&&!ble_scan_active()&&subghz_owns(O::Observation));
+    lv_tick_inc(2800);scan_radio_tick();
+    CHECK(!wifi_beacon_active()&&ble_scan_active()&&subghz_owns(O::Observation));
+    scan_radio_stop();CHECK(!wifi_beacon_active()&&!ble_scan_active()&&!subghz_active());
     lv_deinit();return 0;
 }

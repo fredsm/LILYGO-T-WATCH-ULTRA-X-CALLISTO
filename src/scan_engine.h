@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "radio_observation.h"
 #include <stdbool.h>
 #include "threat_radar.h"   // TrCategory — the classified kinds we surface
 
@@ -22,6 +23,7 @@
 
 // A device is "plain" (just counted) unless a detector claimed it.
 #define SCAN_CAT_NONE 0xFF
+#define SCAN_CAT_SIGNATURE 0xFE
 
 enum ScanKind { SCAN_KIND_WIFI = 0, SCAN_KIND_BLE = 1 };
 
@@ -35,6 +37,7 @@ struct ScanDev {
     uint16_t hits;        // times re-seen
     uint32_t last_ms;     // millis() of last sighting
     char     name[24];    // SSID / BLE local name ("" if none)
+    char     signature[25]; // possible signature match, not a verified identity
 };
 
 // Aggregate snapshot for the dashboard's big counters.
@@ -47,7 +50,7 @@ struct ScanStats {
 };
 
 // Bring the radios up (via scan_radio) and clear the store. Idempotent.
-void scan_engine_start();
+void scan_engine_start(const RadioSelection& selection=RadioSelection{});
 void scan_engine_stop();
 bool scan_engine_running();
 

@@ -78,13 +78,14 @@ int mifare_dict_progress(){int p=progress(dict_start);return p>100?100:p;}
 int mifare_dict_found(){return card?1:0;}
 int mifare_dict_total(){return 16;}
 bool mifare_dict_key(int s,uint8_t* type,uint8_t key[6]){if(!card||s!=0)return false;*type=0;std::memset(key,0xff,6);return true;}
-void scan_engine_start(){
-    if(!tool_policy_enabled("Scanner")||scanner)return;scanner=scan_radio_start([](const WifiBeacon*){},[](esp_ble_gap_cb_param_t*){});if(scanner)devices=2;}
-void scan_engine_stop(){if(scanner){scan_radio_stop();scanner=scan_radio_running();}}
+static RadioSelection scan_mock_selection;
+void scan_engine_start(const RadioSelection& selection){
+    if(!tool_policy_enabled("Scanner")||scanner)return;scanner=scan_radio_start(selection,[](const WifiBeacon*){},[](esp_ble_gap_cb_param_t*){},ScanRadioClient::Scanner);if(scanner){scan_mock_selection=selection;devices=int(selection.wifi)+int(selection.ble);}}
+void scan_engine_stop(){if(scanner){scan_radio_stop();scanner=scan_radio_owned(ScanRadioClient::Scanner);}}
 bool scan_engine_running(){return scanner;}
-void scan_engine_tick(){if(scanner)scanner=scan_radio_running();}
+void scan_engine_tick(){if(scanner)scanner=scan_radio_owned(ScanRadioClient::Scanner);}
 void scan_engine_reset(){devices=0;}
-void scan_engine_stats(ScanStats* out){*out={};if(devices){out->wifi=1;out->ble=1;out->threats=1;out->per_cat[TR_CAT_AIRTAG]=1;out->total_seen=2;}}
-int scan_engine_get_devices(ScanDev* out,int max){if(!out||max<1||!devices)return 0;*out={{2,0,0,0,0,2},-50,-45,SCAN_KIND_BLE,TR_CAT_AIRTAG,4,lv_tick_get(),"SIM tracker"};return 1;}
+void scan_engine_stats(ScanStats* out){*out={};if(devices){out->wifi=scan_mock_selection.wifi;out->ble=scan_mock_selection.ble;out->threats=scan_mock_selection.ble;out->per_cat[TR_CAT_AIRTAG]=scan_mock_selection.ble;out->total_seen=devices;}}
+int scan_engine_get_devices(ScanDev* out,int max){if(!out||max<1||!devices||!scan_mock_selection.ble)return 0;*out={{2,0,0,0,0,2},-50,-45,SCAN_KIND_BLE,TR_CAT_AIRTAG,4,lv_tick_get(),"SIM tracker"};return 1;}
 bool scan_engine_wifi_phase(){return scan_radio_wifi_phase();}
 void threatradar_observe(const uint8_t*,int8_t,uint8_t){}

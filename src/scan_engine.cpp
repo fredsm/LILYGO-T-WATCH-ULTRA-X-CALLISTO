@@ -8,6 +8,8 @@
 #include "flock.h"
 #include "airtag.h"
 #include "ble_builtin_signatures.h"
+#include "ble_signatures.h"
+#include "wifi_audit.h"
 #include "ble_pair_audit.h"
 #include "flipper.h"
 #include "skimmer.h"
@@ -34,6 +36,8 @@ struct ScanHit {
     uint8_t kind;      // ScanKind
     uint8_t category;  // TrCategory or SCAN_CAT_NONE
     char    name[24];
+    uint8_t adv_len;
+    uint8_t adv[62];
 };
 
 static ToolQueue<ScanHit> s_queue;
@@ -95,6 +99,8 @@ static void ble_cb(esp_ble_gap_cb_param_t *param)
     // same walk the wardriver uses.
     const uint8_t *adv       = res.ble_adv;
     int            total_len = (int)res.adv_data_len + (int)res.scan_rsp_len;
+    if(total_len<0||total_len>int(sizeof(h.adv)))return;
+    h.adv_len=uint8_t(total_len);memcpy(h.adv,adv,h.adv_len);
     for (int pos = 0; pos < total_len; ) {
         uint8_t seg_len = adv[pos];
         if (seg_len == 0) break;
@@ -133,10 +139,10 @@ static void ble_cb(esp_ble_gap_cb_param_t *param)
 
 // ─── store maintenance (main task) ───────────────────────────────────────────
 
-static ScanDev *find_dev(const uint8_t *mac)
+static ScanDev *find_dev(const uint8_t *mac,uint8_t kind)
 {
     for (int i = 0; i < s_dev_n; i++)
-        if (memcmp(s_dev[i].mac, mac, 6) == 0) return &s_dev[i];
+        if (s_dev[i].kind==kind&&memcmp(s_dev[i].mac, mac, 6) == 0) return &s_dev[i];
     return nullptr;
 }
 
@@ -156,7 +162,7 @@ static ScanDev *evict_victim()
 static void fold_hit(const ScanHit *h, uint32_t now)
 {
     s_total++;
-    ScanDev *d = find_dev(h->mac);
+    ScanDev *d = find_dev(h->mac,h->kind);
     if (!d) {
         if (s_dev_n < SCAN_MAX_DEV) d = &s_dev[s_dev_n++];
         else                        d = evict_victim();
@@ -176,6 +182,24 @@ static void fold_hit(const ScanHit *h, uint32_t now)
         (d->category == SCAN_CAT_NONE ||
          cat_priority(h->category) > cat_priority(d->category)))
         d->category = h->category;
+    // Reuse audit libraries on the UI task, including user-selected custom
+    // BLE rules. Legacy detector flags remain independent of these hints.
+    const char* match=nullptr;
+    if(h->kind==SCAN_KIND_WIFI){
+        WifiDiscoveryNetwork net{};memcpy(net.bssid,h->mac,6);strncpy(net.ssid,h->name,sizeof(net.ssid)-1);
+        const char* hint=wifi_audit_signature(net);if(wifi_audit_signature_selected(hint))match=hint;
+    }else{
+        uint32_t mask=ble_builtin_matches(h->adv,h->adv_len)&ble_signatures_builtin_selection();
+        for(unsigned i=0;i<BLE_BUILTIN_COUNT&&!match;++i)if(mask&(1u<<i))match=ble_builtin_label(BleBuiltin(i));
+        for(unsigned i=0;i<ble_signatures_count()&&!match;++i){
+            auto* rule=ble_signatures_get(i);
+            if(rule&&rule->enabled&&ble_signature_matches(*rule,h->adv,h->adv_len,h->rssi))match=rule->label;
+        }
+    }
+    if(match){
+        strncpy(d->signature,match,sizeof(d->signature)-1);
+        if(d->category==SCAN_CAT_NONE)d->category=SCAN_CAT_SIGNATURE;
+    }
     // Keep a name once we have a good one; don't clobber it with a later blank.
     if (h->name[0] && (d->name[0] == '\0'))
         strncpy(d->name, h->name, sizeof(d->name) - 1);
@@ -183,7 +207,7 @@ static void fold_hit(const ScanHit *h, uint32_t now)
 
 // ─── public API ──────────────────────────────────────────────────────────────
 
-void scan_engine_start()
+void scan_engine_start(const RadioSelection& selection)
 {
     if(!tool_policy_enabled("Scanner"))return;
     if (s_running) return;
@@ -195,15 +219,15 @@ void scan_engine_start()
     // Respect existing owners; admission refuses busy radios rather than stopping
     // unrelated tools. The scheduler is shared with wireless survey.
     scan_engine_reset();
-    s_running = scan_radio_start(wifi_cb, ble_cb);
+    s_running = scan_radio_start(selection,wifi_cb,ble_cb,ScanRadioClient::Scanner);
     if(!s_running)s_queue.close();
 }
 
 void scan_engine_stop()
 {
     if (!s_running) return;
-    scan_radio_stop();
-    if(!scan_radio_running()){s_running=false;s_queue.close();}
+    if(scan_radio_owned(ScanRadioClient::Scanner))scan_radio_stop();
+    if(!scan_radio_owned(ScanRadioClient::Scanner)){s_running=false;s_queue.close();}
 }
 
 bool scan_engine_running() { return s_running; }
@@ -217,7 +241,7 @@ void scan_engine_reset()
 
 void scan_engine_tick()
 {
-    if(s_running&&!scan_radio_running()){s_running=false;s_queue.close();}
+    if(s_running&&!scan_radio_owned(ScanRadioClient::Scanner)){s_running=false;s_queue.close();}
     if (!s_queue) return;
     uint32_t now = millis();
     ScanHit h;

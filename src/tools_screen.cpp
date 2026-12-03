@@ -36,7 +36,7 @@
 #include "wifi_screen.h"
 #include "wifi_audit_screen.h"
 #include "wifi_tools_screen.h"
-#include "analyze_screen.h"
+#include "radio_analyze_screen.h"
 #include "threat_radar_screen.h"
 #include "adsb_screen.h"
 #include "mic_screen.h"
@@ -1351,7 +1351,9 @@ void tools_screen_create()
     add_time_tile(grid);
     lv_obj_t *t_scanner = make_tile(grid, "Scanner");
     lv_obj_t *t_wifi    = make_tile(grid, "WiFi");
-    lv_obj_t *t_analyze = make_tile(grid, "WiFi Audit");
+    lv_obj_t *t_audit = make_tile(grid, "WiFi Audit");
+    lv_obj_t *t_analyze = make_tile(grid, "Analyze");
+    lv_obj_t *t_wardriver = make_tile(grid, "Wardriver");
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
     lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
@@ -1381,6 +1383,8 @@ void tools_screen_create()
     draw_scanner_icon(art_canvas(t_scanner));
     draw_wifi_icon(art_canvas(t_wifi));
     draw_analyzer_icon(art_canvas(t_analyze));
+    draw_analyzer_icon(art_canvas(t_audit));
+    draw_radar_icon(art_canvas(t_wardriver));
     draw_mouse_icon(art_canvas(t_mouse));
     draw_microsd_icon(art_canvas(t_sdmanager));
     draw_pager_icon(art_canvas(t_pager));
@@ -1451,7 +1455,9 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_wifi, [](lv_event_t *) { wifi_tools_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Analyze tile opens the WiFi channel utilisation visualisation.
-    lv_obj_add_event_cb(t_analyze, [](lv_event_t *) { wifi_audit_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_audit, [](lv_event_t *) { wifi_audit_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_analyze, [](lv_event_t *) { radio_analyze_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_wardriver, [](lv_event_t *) { wardriver_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Cameras tile opens the live surveillance-camera scanner (WiFi + BLE).
 

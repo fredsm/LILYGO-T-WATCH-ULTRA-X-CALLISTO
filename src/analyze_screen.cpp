@@ -1,5 +1,5 @@
 #include "tool_policy.h"
-#include "wifi_audit_screen.h"
+#include "radio_analyze_screen.h"
 #include "radio_manager.h"
 #include "esp_bt.h"
 #include "analyze_screen.h"
@@ -226,7 +226,7 @@ static void on_gesture(lv_event_t *e)
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_TOP) {
         stop_analysis();
-        wifi_audit_screen_show();
+        radio_analyze_screen_show();
     }
 }
 
@@ -304,7 +304,7 @@ void analyze_screen_create()
 
 void analyze_screen_show()
 {
-    if(!tool_policy_enabled("WiFi Audit"))return;
+    if(!tool_policy_enabled("Analyze"))return;
     start_analysis();
     lv_label_set_text(title_label,s_running?"Channel Activity":"Radio busy");
     refresh();

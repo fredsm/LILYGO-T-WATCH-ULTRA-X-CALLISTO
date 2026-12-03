@@ -30,6 +30,7 @@ SIM_SCREEN(wifi_tools, wifi_tools_screen_create, wifi_tools_screen_show, wifi_to
 SIM_SCREEN(wifi_audit, wifi_audit_screen_create, wifi_audit_screen_show, wifi_audit_screen_is_active, wifi_audit_screen_stop)
 SIM_SCREEN(wifi, wifi_screen_create, wifi_screen_show, wifi_screen_is_active, nullptr)
 SIM_SCREEN(bluetooth, bluetooth_screen_create, bluetooth_screen_show, bluetooth_screen_is_active, nullptr)
+SIM_SCREEN(radio_analyze, radio_analyze_screen_create, radio_analyze_screen_show, radio_analyze_screen_is_active, radio_analyze_screen_stop)
 SIM_SCREEN(analyze, analyze_screen_create, analyze_screen_show, analyze_screen_is_active, analyze_screen_stop)
 SIM_SCREEN(bt_analyze, bt_analyze_screen_create, bt_analyze_screen_show, bt_analyze_screen_is_active, bt_analyze_screen_stop)
 SIM_SCREEN(lora_radio, lora_radio_screen_create, lora_radio_screen_show, lora_radio_screen_is_active, lora_radio_screen_stop)

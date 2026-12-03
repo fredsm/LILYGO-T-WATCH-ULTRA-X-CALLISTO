@@ -76,6 +76,7 @@
 #include "../wifi_tools_screen.h"
 #include "../bluetooth_screen.h"
 #include "../analyze_screen.h"
+#include "../radio_analyze_screen.h"
 #include "../bt_analyze_screen.h"
 #include "../band_scanner_screen.h"
 #include "../portscan_screen.h"

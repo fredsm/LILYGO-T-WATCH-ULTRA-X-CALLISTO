@@ -16,7 +16,7 @@ const char* const tools[]={
     "Radar","Task Mgr","Pet","Pwn","Deauth","ARP MitM",
     "BLE Audit","BLE Spoof","Sub-GHz Radio",
     "API Tools","NFC","ESP-NOW","GPS",
-    "Mic Rec","Assist","Panel","WPA3 SAE","Layout Manager","SD Manager","Memory Details"
+    "Mic Rec","Assist","Panel","WPA3 SAE","Layout Manager","SD Manager","Memory Details","Wardriver","Analyze"
 };
 static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory mismatch");
 const char* const controls[]={"wifi","bluetooth","gps","lora","nfc","brightness"};

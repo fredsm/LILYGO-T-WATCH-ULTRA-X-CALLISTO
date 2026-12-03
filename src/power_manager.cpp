@@ -3,6 +3,7 @@
 #include "adsb_screen.h"
 #include "scan_screen.h"
 #include "scan_radio.h"
+#include "radio_analyze_screen.h"
 #include "wifi_discovery_manager.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
@@ -432,7 +433,7 @@ void screenlock() {
     if (locked) return;
     locked = true;
     wifi_discovery_stop();
-    wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
+    scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
@@ -447,9 +448,8 @@ void screenunlock() {
 
 void screenoff() {
     if (off) return;
-    scan_screen_stop();
     wifi_discovery_stop();
-    wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
+    scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
     gps_manager_pause_foreground();

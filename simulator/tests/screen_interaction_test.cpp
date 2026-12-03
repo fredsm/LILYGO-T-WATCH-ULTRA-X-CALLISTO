@@ -14,6 +14,8 @@
 #include "../../src/wifi_audit_screen.h"
 #include "../../src/wifi_tools_screen.h"
 #include "../../src/wardriver_screen.h"
+#include "../../src/radio_analyze_screen.h"
+#include "../../src/subghz_manager.h"
 #include "../../src/pet_screen.h"
 #include "../../src/radio_manager.h"
 #include "WiFi.h"
@@ -138,13 +140,17 @@ int main(){
  CHECK(open("wifi_audit"));CHECK(WiFi.getMode()==WIFI_OFF);
  CHECK(click("Access Points"));CHECK(WiFi.getMode()==WIFI_OFF);
  CHECK(click("SCAN"));pump();CHECK(label(lv_screen_active(),"Scan complete"));CHECK(WiFi.getMode()==WIFI_OFF);
- CHECK(wifi_audit_screen_back());CHECK(click("Channel Activity"));CHECK(radio_job_busy());
- CHECK(wifi_audit_screen_back());CHECK(!radio_job_busy()&&WiFi.getMode()==WIFI_OFF);
- CHECK(click("Packet Activity Waterfall"));CHECK(radio_job_busy());
- CHECK(wifi_audit_screen_back());CHECK(!radio_job_busy()&&WiFi.getMode()==WIFI_OFF);
- CHECK(click("Wireless Survey"));CHECK(gps_manager_has_owner(GpsClient::Survey));
+ CHECK(wifi_audit_screen_back());CHECK(open("radio_analyze"));CHECK(!scan_radio_running()&&!subghz_active());
+ CHECK(click("START"));CHECK(scan_radio_owned(ScanRadioClient::Analyze));pump(2800);CHECK(ble_scan_active());
+ CHECK(click("STOP"));CHECK(!scan_radio_running()&&!ble_scan_active());
+ CHECK(click("Start WiFi Channel Activity"));CHECK(radio_job_busy());
+ CHECK(radio_analyze_screen_back());CHECK(!radio_job_busy()&&WiFi.getMode()==WIFI_OFF);
+ CHECK(click("Start Packet Activity Waterfall"));CHECK(radio_job_busy());
+ CHECK(radio_analyze_screen_back());CHECK(!radio_job_busy()&&WiFi.getMode()==WIFI_OFF);
+ CHECK(open("wardriver"));CHECK(!gps_manager_has_owner(GpsClient::Survey));
+ CHECK(click("Enable GPS"));CHECK(gps_manager_has_owner(GpsClient::Survey));
  CHECK(click("START (60s)"));pump();CHECK(wardriver_is_running());
- CHECK(wifi_audit_screen_back());CHECK(!wardriver_is_running());CHECK(!gps_manager_has_owner(GpsClient::Survey));
+ sim::show_home();CHECK(!wardriver_is_running());CHECK(!gps_manager_has_owner(GpsClient::Survey));
  CHECK(open("pet"));CHECK(!wifi_beacon_active()&&WiFi.getMode()==WIFI_OFF);
  CHECK(open("wifi_tools"));CHECK(click("ARP Audit"));CHECK(label(lv_screen_active(),"Cached LAN sweep mappings"));
  CHECK(wifi_tools_screen_back());CHECK(click("Camera Service Discovery"));CHECK(!wifi_beacon_active());
