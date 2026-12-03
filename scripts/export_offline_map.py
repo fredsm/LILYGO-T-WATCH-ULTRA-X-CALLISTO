@@ -4,6 +4,7 @@
 No network requests, dependencies, or modifications to the source archive.
 """
 import argparse
+from contextlib import closing
 import math
 from pathlib import Path
 import sqlite3
@@ -63,7 +64,7 @@ def export_map(source, output, minimum=0, maximum=18, center=None):
     if center is not None and not valid_center(*center):
         raise ValueError("Invalid region center")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
         metadata = dict(db.execute("SELECT name, value FROM metadata"))
         fmt = str(metadata.get("format", "")).lower()
         if fmt and fmt != "png":

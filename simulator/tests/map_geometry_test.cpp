@@ -16,7 +16,12 @@ int main(){
     auto p=screen_point({0,-179.9},{0,179.9},10,410,502);
     CHECK(p.x>205&&p.x<400);
     CHECK(std::abs(unproject(project({90,180},18),18).lat-max_lat)<1e-6);
-    Point a{-100,100},b{1000,100};CHECK(clip(a,b,410,502));CHECK(a.x==0&&b.x==409);
+    Point a{-100,100},b{1000,100};CHECK(clip(a,b,410,502));CHECK(a.x>=0&&b.x<=409);
+    CHECK(std::abs(a.x)<1e-9&&std::abs(b.x-409)<1e-9);
+    CHECK(std::abs(a.y-100)<1e-9&&std::abs(b.y-100)<1e-9);
+    a={-1e7,-1e7};b={1e7,1e7};CHECK(clip(a,b,410,502));
+    CHECK(a.x>=0&&a.y>=0&&b.x<=409&&b.y<=501);
+    CHECK(std::abs(a.x)<1e-6&&std::abs(a.y)<1e-6&&std::abs(b.x-409)<1e-6);
     a={-10,-10};b={-1,-1};CHECK(!clip(a,b,410,502));
     a=screen_point({0,179.9},{0,0},10,410,502);b=screen_point({0,-179.9},{0,0},10,410,502);
     CHECK(!clip_wrapped(a,b,10,410,502));

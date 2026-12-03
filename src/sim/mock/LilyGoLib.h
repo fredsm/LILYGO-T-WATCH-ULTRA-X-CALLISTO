@@ -74,3 +74,8 @@ struct SimUart {void end(){}}; inline SimUart Serial1;
 #include "nfc.hpp"
 
 struct SimEsp {unsigned getFreeHeap()const{return 16*1024*1024;}};inline SimEsp ESP;
+
+// Arduino.h defines bit(b) on the embedded target. Keep the mock compatible.
+#ifndef bit
+#define bit(b) (1UL << (b))
+#endif

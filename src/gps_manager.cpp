@@ -7,7 +7,7 @@ void clock_screen_set_gps_active(bool active);
 
 namespace {
 uint32_t owners=0,paused=0;
-uint32_t bit(GpsClient c){return unsigned(c)<unsigned(GpsClient::Count)?1u<<unsigned(c):0;}
+uint32_t client_mask(GpsClient c){return unsigned(c)<unsigned(GpsClient::Count)?1u<<unsigned(c):0;}
 void enable(){
     Serial1.end();
 #ifndef TWATCH_SIMULATOR
@@ -25,7 +25,7 @@ void disable(){
 }
 }
 bool gps_manager_acquire(GpsClient c){
-    const auto b=bit(c);
+    const auto b=client_mask(c);
     if(!b||!tool_policy_enabled("GPS"))return false;
     if(owners&b)return true;
     const bool first=!owners;owners|=b;
@@ -33,13 +33,13 @@ bool gps_manager_acquire(GpsClient c){
     return true;
 }
 void gps_manager_release(GpsClient c){
-    const auto b=bit(c);paused&=~b;
+    const auto b=client_mask(c);paused&=~b;
     if(!(owners&b))return;
     owners&=~b;if(!owners)disable();
 }
 void gps_manager_force_off(){paused=0;if(owners){owners=0;disable();}}
 void gps_manager_pause_foreground(){
-    const auto mask=bit(GpsClient::Car)|bit(GpsClient::Map)|bit(GpsClient::Waypoints);
+    const auto mask=client_mask(GpsClient::Car)|client_mask(GpsClient::Map)|client_mask(GpsClient::Waypoints);
     paused=owners&mask;if(paused){owners&=~mask;if(!owners)disable();}
 }
 void gps_manager_resume_foreground(){
@@ -47,7 +47,7 @@ void gps_manager_resume_foreground(){
     const bool first=!owners;owners|=mask;if(first)enable();
 }
 bool gps_manager_powered(){return owners!=0;}
-bool gps_manager_has_owner(GpsClient c){return (owners&bit(c))!=0;}
+bool gps_manager_has_owner(GpsClient c){return (owners&client_mask(c))!=0;}
 uint32_t gps_manager_owners(){return owners;}
 const char* gps_manager_client_name(GpsClient c){
     static const char* const names[]={"Manual","Car Finder","Map","Waypoints","Track Logger","Mesh sharing","ADS-B"};

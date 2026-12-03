@@ -47,8 +47,12 @@ inline bool clip(Point& a,Point& b,double width,double height){
         if(lo>hi)return false;
     }
     const Point start=a;
-    a={start.x+lo*dx,start.y+lo*dy};
-    b={start.x+hi*dx,start.y+hi*dy};
+    // Clamp roundoff at the viewport boundaries before converting to pixels.
+    auto bounded=[&](double t){
+        return Point{std::fmax(0.0,std::fmin(width-1,start.x+t*dx)),
+                     std::fmax(0.0,std::fmin(height-1,start.y+t*dy))};
+    };
+    a=bounded(lo);b=bounded(hi);
     return true;
 }
 // Select the short wrapped segment, then test nearby world copies.
