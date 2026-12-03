@@ -98,9 +98,6 @@
     "telecamere Flock ed evil-twin\\n": "Flock cameras and evil twins\\n",
     "appariranno qui appena rilevati.": "appear here when detected."
   },
-  "tools_screen.cpp": {
-    "Auto": "Car"
-  },
   "voice_screen.cpp": {
     "WiFi UDDA non connesso. Riprova.": "UDDA WiFi not connected. Try again.",
     "UDDA: nessun IP (DHCP). Riprova.": "UDDA: no IP address (DHCP). Try again.",

@@ -1,3 +1,4 @@
+#include "gps_manager.h"
 #include "subghz_manager.h"
 #include "pager.h"
 #include "psram_table.h"
@@ -80,11 +81,9 @@ static uint32_t      s_nodeinfo_last_ms = 0;
 // up in node lists out of the box.
 static bool          s_announce_on       = true;
 static uint32_t      s_announce_interval = 600000UL;   // 10 min
-// Periodic GPS position broadcast (tracker mode). Rides s_announce_on:
-// when the mesh is active we blast our own Position on this cadence so
-// gateways/maps (UDDA) plot us live. Only fires with a real fix.
-static uint32_t      s_pos_bcast_interval = 60000UL;   // 1 min
-static uint32_t      s_pos_bcast_last_ms  = 0;
+// Position and device telemetry are independent, explicit opt-ins.
+static bool s_position_share=false, s_telemetry_on=false;
+static uint32_t s_pos_bcast_interval=120000UL, s_pos_bcast_last_ms=0, s_telemetry_last_ms=0;
 static bool          s_text_pending     = false;
 static char          s_pending_text[MESH_MAX_TEXT_LEN] = {0};
 // OTA dest for the next queued TEXT. 0xFFFFFFFF = broadcast (the
@@ -874,7 +873,7 @@ static void handle_position(uint32_t node_id, uint32_t ota_dest,
     // request when no fix (sending 0,0 would lie). Don't honour
     // broadcast requests - that would have every node spam-reply.
     if (plen == 0 && ota_dest == s_node_id) {
-        if (gps_screen_has_lock() && instance.gps.location.isValid()
+        if (s_position_share && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()
             && s_pos_reply_queue_count < 2) {
             s_pos_reply_queue[s_pos_reply_queue_count].dest = node_id;
             s_pos_reply_queue_count++;
@@ -1618,12 +1617,16 @@ void meshtastic_set_active(bool active)
         radio.setPreambleLength(16);
         s_pkt_flag         = false;
         s_cad_last_ms      = millis();
-        s_nodeinfo_pending = true;   // send NodeInfo on next bg tick
+        s_nodeinfo_pending = s_announce_on;
+        if(s_position_share) gps_manager_acquire(GpsClient::Mesh);
+        s_telemetry_last_ms=millis()-s_announce_interval;
         s_nodeinfo_last_ms = millis();
         radio.setPacketReceivedAction(on_pkt_isr);
         radio.startReceive();
         s_pkt_flag = false;   // clear any IRQ that fired before startReceive
     } else {
+        gps_manager_release(GpsClient::Mesh);
+        s_pos_reply_queue_count=0;
         radio.clearPacketReceivedAction();
         radio.standby();
         s_rssi             = 0.0f;
@@ -1678,38 +1681,20 @@ void meshtastic_bg_tick()
 
     uint32_t now = millis();
 
-    // Send NodeInfo on the cadence the Configuration screen owns.
-    // s_nodeinfo_pending is the "fire ASAP" trigger (set on activation
-    // and on long/short name change); the periodic timer only fires
-    // when s_announce_on is true. Telemetry rides the same cadence so
-    // other nodes see our battery + uptime alongside our identity.
-    if (s_nodeinfo_pending ||
-        (s_announce_on && s_announce_interval > 0 &&
-         now - s_nodeinfo_last_ms >= s_announce_interval)) {
-        s_nodeinfo_pending = false;
-        s_nodeinfo_last_ms = now;
-        s_cad_last_ms      = now;   // don't run CAD immediately after TX
-        send_nodeinfo();
-        send_telemetry_broadcast();
-        return;
+    if (s_announce_on && (s_nodeinfo_pending ||
+        now - s_nodeinfo_last_ms >= s_announce_interval)) {
+        s_nodeinfo_pending=false; s_nodeinfo_last_ms=now; s_cad_last_ms=now;
+        send_nodeinfo(); return;
     }
-
-    // --- Periodic GPS position broadcast (tracker mode) ---
-    // Blast our own Position so other nodes and map gateways (UDDA) can
-    // plot us live on the mesh. Only when we actually have a fix; sending
-    // 0,0 would lie. One packet per bg_tick, same as the blocks around it.
-    if (s_announce_on && s_pos_bcast_interval > 0 &&
-        now - s_pos_bcast_last_ms >= s_pos_bcast_interval &&
-        gps_screen_has_lock() && instance.gps.location.isValid()) {
-        s_pos_bcast_last_ms = now;
-        s_cad_last_ms       = now;   // don't run CAD immediately after TX
-        double  la = instance.gps.location.lat();
-        double  lo = instance.gps.location.lng();
-        int32_t lat_i = (int32_t)(la >= 0 ? la * 1e7 + 0.5 : la * 1e7 - 0.5);
-        int32_t lon_i = (int32_t)(lo >= 0 ? lo * 1e7 + 0.5 : lo * 1e7 - 0.5);
-        int32_t alt_m = instance.gps.altitude.isValid()
-                            ? (int32_t)instance.gps.altitude.meters() : 0;
-        do_send_position(lat_i, lon_i, alt_m, 0xFFFFFFFFUL);   // broadcast
+    if(s_telemetry_on && now-s_telemetry_last_ms>=s_announce_interval){
+        s_telemetry_last_ms=now;s_cad_last_ms=now;send_telemetry_broadcast();return;
+    }
+    if(s_position_share && gps_manager_has_owner(GpsClient::Mesh) &&
+        now-s_pos_bcast_last_ms>=s_pos_bcast_interval && gps_manager_has_fix()){
+        auto f=gps_manager_fix();s_pos_bcast_last_ms=now;s_cad_last_ms=now;
+        do_send_position((int32_t)lround(f.lat*1e7),(int32_t)lround(f.lon*1e7),
+            f.altitude_valid?(int32_t)f.altitude_m:0,0xFFFFFFFFUL);
+        if(!s_pos_bcast_interval)meshtastic_set_position_sharing(false,0);
         return;
     }
 
@@ -1786,11 +1771,10 @@ void meshtastic_bg_tick()
         for (uint8_t i = 1; i < s_pos_reply_queue_count; i++)
             s_pos_reply_queue[i - 1] = s_pos_reply_queue[i];
         s_pos_reply_queue_count--;
-        if (gps_screen_has_lock() && instance.gps.location.isValid()) {
-            int32_t lat_i = (int32_t)(instance.gps.location.lat() * 1e7);
-            int32_t lon_i = (int32_t)(instance.gps.location.lng() * 1e7);
-            int32_t alt_m = instance.gps.altitude.isValid()
-                ? (int32_t)instance.gps.altitude.meters() : 0;
+        if (s_position_share && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()) {
+            auto f=gps_manager_fix();
+            int32_t lat_i=(int32_t)lround(f.lat*1e7),lon_i=(int32_t)lround(f.lon*1e7);
+            int32_t alt_m=f.altitude_valid?(int32_t)f.altitude_m:0;
             s_cad_last_ms = now;
             do_send_position(lat_i, lon_i, alt_m, r.dest);
         }
@@ -1860,6 +1844,7 @@ void meshtastic_set_short_name(const char *name)
 void meshtastic_set_announce(bool on, uint32_t interval_ms)
 {
     s_announce_on       = on;
+    if(!on)s_nodeinfo_pending=false;
     if (interval_ms > 0) s_announce_interval = interval_ms;
     // Toggling off->on while the radio is up should fire a fresh
     // announce quickly instead of waiting up to a full interval. Push
@@ -2146,3 +2131,12 @@ const MeshDebugInfo *meshtastic_get_debug()
     s_dbg.isr_count = s_isr_count;
     return &s_dbg;
 }
+
+void meshtastic_set_position_sharing(bool on,uint32_t interval){
+    s_position_share=on;s_pos_bcast_interval=interval;s_pos_bcast_last_ms=millis()-interval;
+    if(on&&s_active){if(!gps_manager_acquire(GpsClient::Mesh))s_position_share=false;}
+    if(!s_position_share){gps_manager_release(GpsClient::Mesh);s_pos_reply_queue_count=0;}
+}
+bool meshtastic_position_sharing_enabled(){return s_position_share;}
+void meshtastic_set_telemetry(bool on){s_telemetry_on=on;s_telemetry_last_ms=millis()-s_announce_interval;}
+bool meshtastic_telemetry_enabled(){return s_telemetry_on;}

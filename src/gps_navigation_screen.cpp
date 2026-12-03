@@ -1,0 +1,128 @@
+#include <initializer_list>
+#include "gps_navigation_screen.h"
+#include "gps_manager.h"
+#include "gps_screen.h"
+#include "map_screen.h"
+#include "car_finder.h"
+#include "keyboard_manager.h"
+#include "storage_manager.h"
+#include "tool_policy.h"
+#include <LilyGoLib.h>
+#include <SD.h>
+#include <string.h>
+#include <math.h>
+#include <stdio.h>
+
+namespace {
+constexpr unsigned MAX_POINTS=12;
+struct Point {char name[25];double lat,lon;};
+Point points[MAX_POINTS];unsigned count=0,selected=0;
+lv_obj_t *screen,*way,*track,*menu,*name,*keyboard,*status,*track_status,*track_button,*track_label;
+bool track_mode=false,recording=false;uint32_t last_sample=0,session_start=0;unsigned samples=0;
+const char* point_path="/gps_waypoints.csv";
+const char* track_path="/gps_tracks.csv";
+void load(){
+    count=0;selected=0;StorageAccess access;if(!access||!instance.isCardReady())return;
+    File f=SD.open(point_path,FILE_READ);if(!f)return;
+    char line[100];unsigned n=0;bool overflow=false;
+    while(f.available()&&count<MAX_POINTS){
+        int c=f.read();if(c=='\r')continue;
+        if(c!='\n'&&c>=0){if(n<sizeof(line)-1)line[n++]=char(c);else overflow=true;continue;}
+        if(!overflow&&n){line[n]=0;Point p={};if(sscanf(line,"%24[^,],%lf,%lf",p.name,&p.lat,&p.lon)==3&&isfinite(p.lat)&&isfinite(p.lon)&&fabs(p.lat)<=90&&fabs(p.lon)<=180)points[count++]=p;}
+        n=0;overflow=false;
+    }
+    f.close();
+}
+bool save(){
+    StorageAccess access;if(!access||!instance.isCardReady())return false;
+    File f=SD.open(point_path,FILE_WRITE);if(!f)return false;
+    bool ok=true;for(unsigned i=0;i<count;i++)if(f.printf("%s,%.7f,%.7f\n",points[i].name,points[i].lat,points[i].lon)<=0)ok=false;
+    f.close();return ok;
+}
+void options(){
+    char buf[MAX_POINTS*26+1]={};size_t n=0;
+    for(unsigned i=0;i<count;i++){int w=snprintf(buf+n,sizeof(buf)-n,"%s%s",i?"\n":"",points[i].name);if(w<0||size_t(w)>=sizeof(buf)-n)break;n+=w;}
+    lv_dropdown_set_options(menu,count?buf:"No waypoints");
+    if(selected>=count)selected=0;lv_dropdown_set_selected(menu,selected);
+}
+void update(){
+    if(!gps_navigation_screen_is_active())return;
+    if(track_mode){
+        if(recording&&!gps_manager_has_owner(GpsClient::Track)){recording=false;lv_label_set_text(track_label,"START");lv_label_set_text(track_status,"GPS turned off");}
+        if(!recording)return;
+        auto now=millis();if(now-last_sample<5000)return;last_sample=now;
+        if(!gps_manager_has_fix()){lv_label_set_text(track_status,"Recording - waiting for GPS");return;}
+        const auto f=gps_manager_fix();char line[115];int n=snprintf(line,sizeof(line),"%lu,%lu,%.7f,%.7f\n",(unsigned long)session_start,(unsigned long)(now-session_start),f.lat,f.lon);
+        if(n<=0||size_t(n)>=sizeof(line)||!storage_submit_write(track_path,line,n,StorageMode::Append)){
+            gps_navigation_screen_stop();lv_label_set_text(track_status,"Stopped - SD queue unavailable");return;
+        }
+        ++samples;lv_label_set_text_fmt(track_status,"%u points queued to SD",samples);return;
+    }
+    if(!count){lv_label_set_text(status,gps_manager_has_fix()?"Fix ready - enter a name":"Acquiring GPS fix");return;}
+    selected=lv_dropdown_get_selected(menu);if(selected>=count)return;
+    if(!gps_manager_has_fix()){lv_label_set_text(status,"Waiting for current fix");return;}
+    const auto f=gps_manager_fix();const auto& p=points[selected];
+    char buf[80];snprintf(buf,sizeof(buf),"%.0f m | bearing %.0f deg",geo_distance_m(f.lat,f.lon,p.lat,p.lon),geo_bearing_deg(f.lat,f.lon,p.lat,p.lon));lv_label_set_text(status,buf);
+}
+void add(){
+    const char* text=lv_textarea_get_text(name);if(!*text||strlen(text)>24||strpbrk(text,",\n\r")){lv_label_set_text(status,"Use a name without commas");return;}
+    if(count>=MAX_POINTS||!gps_manager_has_fix()){lv_label_set_text(status,"Need a fix and free slot");return;}
+    Point p={};strncpy(p.name,text,sizeof(p.name)-1);const auto f=gps_manager_fix();p.lat=f.lat;p.lon=f.lon;
+    points[count++]=p;if(!save()){--count;lv_label_set_text(status,"SD save failed");return;}
+    selected=count-1;options();watch_keyboard_hide(keyboard);update();
+}
+void remove_point(){
+    if(!count)return;selected=lv_dropdown_get_selected(menu);if(selected>=count)return;
+    // Explicit delete affects only the selected local waypoint.
+    Point old=points[selected];unsigned ix=selected;
+    for(unsigned i=ix+1;i<count;i++)points[i-1]=points[i];--count;
+    if(!save()){for(unsigned i=count;i>ix;i--)points[i]=points[i-1];points[ix]=old;++count;lv_label_set_text(status,"SD save failed");return;}
+    options();update();
+}
+void track_toggle(){
+    if(recording){gps_navigation_screen_stop();lv_label_set_text(track_status,"Stopped - CSV in SD Manager");return;}
+    if(!storage_stats().accepting||!gps_manager_acquire(GpsClient::Track)){lv_label_set_text(track_status,"GPS or SD unavailable");return;}
+    session_start=millis();last_sample=session_start-5000;samples=0;
+    // Append a new session marker rather than overwriting previous routes.
+    char header[80];int n=snprintf(header,sizeof(header),"# session uptime_ms=%lu\n",(unsigned long)session_start);
+    if(!storage_submit_write(track_path,header,n,StorageMode::Append)){gps_manager_release(GpsClient::Track);lv_label_set_text(track_status,"SD unavailable");return;}
+    recording=true;lv_label_set_text(track_label,"STOP");lv_label_set_text(track_status,"Waiting for GPS");update();
+}
+lv_obj_t* button(lv_obj_t* p,const char* title,int x,int y,lv_event_cb_t cb){
+    auto* b=lv_button_create(p);lv_obj_set_size(b,174,45);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;
+}
+lv_obj_t* text_label(lv_obj_t* p,const char* t,int y){auto* l=lv_label_create(p);lv_obj_set_width(l,360);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);return l;}
+void show(bool t){
+    if(!tool_policy_enabled("GPS"))return;
+    if(!screen)gps_navigation_screen_create();gps_navigation_screen_stop();track_mode=t;
+    if(t){lv_obj_add_flag(way,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(track,LV_OBJ_FLAG_HIDDEN);}
+    else{gps_manager_acquire(GpsClient::Waypoints);load();options();lv_obj_add_flag(track,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(way,LV_OBJ_FLAG_HIDDEN);}
+    lv_scr_load(screen);update();
+}
+}
+void gps_navigation_screen_create(){
+    if(screen)return;screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    way=lv_obj_create(screen);track=lv_obj_create(screen);
+    for(auto* p:{way,track}){lv_obj_set_size(p,410,502);lv_obj_center(p);lv_obj_set_style_bg_color(p,lv_color_black(),0);lv_obj_set_style_border_width(p,0,0);lv_obj_clear_flag(p,LV_OBJ_FLAG_SCROLLABLE);}
+    text_label(way,"WAYPOINTS",22);
+    menu=lv_dropdown_create(way);lv_obj_set_size(menu,350,42);lv_obj_align(menu,LV_ALIGN_TOP_MID,0,65);
+    status=text_label(way,"GPS",120);
+    name=lv_textarea_create(way);lv_textarea_set_one_line(name,true);lv_textarea_set_max_length(name,24);lv_textarea_set_placeholder_text(name,"Waypoint name");lv_obj_set_size(name,350,42);lv_obj_align(name,LV_ALIGN_TOP_MID,0,165);
+    button(way,"Save current",-92,220,[](lv_event_t*){add();});button(way,"Show map",92,220,[](lv_event_t*){if(count){unsigned i=lv_dropdown_get_selected(menu);if(i<count)map_screen_focus(points[i].lat,points[i].lon);}});
+    button(way,"Delete",0,272,[](lv_event_t*){remove_point();});
+    keyboard=watch_keyboard_create(screen);lv_obj_add_event_cb(name,[](lv_event_t*){watch_keyboard_show(keyboard,name);},LV_EVENT_FOCUSED,nullptr);
+    lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
+    lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
+    text_label(track,"TRACK LOGGER",40);text_label(track,"Record a GPS point every 5 seconds.\nLocal SD only; stops on exit or screen off.",100);
+    track_status=text_label(track,"Idle",185);track_label=button(track,"START",0,250,[](lv_event_t*){track_toggle();});track_button=lv_obj_get_parent(track_label);
+    text_label(track,"/gps_tracks.csv\nSession, elapsed ms, latitude, longitude",320);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){gps_navigation_screen_stop();watch_keyboard_hide(keyboard);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)gps_tools_return();},LV_EVENT_GESTURE,nullptr);
+    lv_timer_create([](lv_timer_t*){update();},1000,nullptr);
+}
+void gps_waypoints_show(){show(false);}
+void gps_track_show(){show(true);}
+bool gps_navigation_screen_is_active(){return screen&&lv_screen_active()==screen;}
+void gps_navigation_screen_stop(){recording=false;gps_manager_release(GpsClient::Track);gps_manager_release(GpsClient::Waypoints);if(track_label)lv_label_set_text(track_label,"START");}
+
+void gps_track_stop(){if(recording){recording=false;gps_manager_release(GpsClient::Track);lv_label_set_text(track_label,"START");lv_label_set_text(track_status,"Stopped - screen off / GPS off");}}

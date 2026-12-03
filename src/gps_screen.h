@@ -12,3 +12,7 @@ bool gps_screen_has_lock();
 void gps_screen_power_on();
 // Power the GPS radio off (no-op if already off). Used by the Task Manager.
 void gps_screen_power_off();
+
+void gps_tools_show();
+void gps_tools_return();
+bool gps_tools_back();

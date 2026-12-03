@@ -29,3 +29,5 @@ bool configuration_screen_get_rebroadcast_enabled();
 // Both default ON.
 bool configuration_screen_get_vibrate_dm();
 bool configuration_screen_get_vibrate_broadcast();
+
+void configuration_screen_stop_location_sharing();

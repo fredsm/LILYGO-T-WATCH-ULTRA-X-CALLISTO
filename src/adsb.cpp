@@ -1,3 +1,5 @@
+#include "storage_manager.h"
+#include <SD.h>
 #include "task_policy.h"
 #include "memory_manager.h"
 #include "psram_table.h"
@@ -42,6 +44,14 @@ static bool         s_have_center = false;
 
 static std::atomic<bool> s_run{false}, s_worker_active{false};
 static char s_ssid[33],s_pass[65];
+static char s_ca[4097];
+static bool load_ca(){
+    StorageAccess access;if(!access||!instance.isCardReady())return false;
+    File f=SD.open("/adsb_ca.pem",FILE_READ);if(!f)return false;
+    size_t n=f.size();if(!n||n>=sizeof(s_ca)){f.close();return false;}
+    size_t read=f.read((uint8_t*)s_ca,n);f.close();if(read!=n)return false;s_ca[n]=0;
+    return strstr(s_ca,"-----BEGIN CERTIFICATE-----")&&strstr(s_ca,"-----END CERTIFICATE-----");
+}
 
 // ---- small helpers ---------------------------------------------------------
 
@@ -170,18 +180,16 @@ static void parse_and_store(const char *body, float clat, float clon)
     xSemaphoreGive(s_mtx);
 }
 
-// Read a fresh GPS fix, falling back to the last one we ever saw so the radar
-// keeps a centre through brief signal drops. Returns false only if we have
-// never had a lock this session.
+// Use only a fresh quality fix. Never transmit a stale GPS center.
 static bool current_center(float *lat, float *lon)
 {
     const auto fix=gps_snapshot();
     xSemaphoreTake(s_mtx,portMAX_DELAY);
-    if (fix.fresh(millis(),60000)) {
+    if (fix.fresh(millis(),5000) && fix.satellites>=4 && isfinite(fix.lat) && isfinite(fix.lon) && fabs(fix.lat)<=90 && fabs(fix.lon)<=180) {
         s_clat = (float)fix.lat;
         s_clon = (float)fix.lon;
         s_have_center = true;
-    }
+    } else s_have_center=false;
     bool valid=s_have_center;
     if(valid){*lat=s_clat;*lon=s_clon;}
     xSemaphoreGive(s_mtx);return valid;
@@ -193,11 +201,11 @@ static bool do_fetch(float clat, float clon)
     snprintf(url, sizeof(url), ADSB_HOST_FMT, clat, clon, RANGES[s_range_idx]);
 
     WiFiClientSecure cli;
-    cli.setInsecure();                 // public read-only data; no cert pinning
+    cli.setCACert(s_ca); // Fail closed unless the server chains to the configured CA.
     HTTPClient http;
     http.setConnectTimeout(4000);
     http.setTimeout(9000);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     if (!http.begin(cli, url)) return false;
 
     bool ok = false;
@@ -249,6 +257,7 @@ static void adsb_task(void *)
             continue;
         }
 
+        if(!s_run)break;
         s_status = ADSB_FETCH;
         if (do_fetch(clat, clon)) {
             s_status = ADSB_OK;
@@ -274,10 +283,11 @@ static void adsb_task(void *)
 
 void adsb_start()
 {
-    if(!tool_policy_enabled("ADS-B"))return;
+    if(!tool_policy_enabled("API Tools"))return;
     if (!ensure_psram_table(s_ac,ADSB_MAX,MemoryOwner::ADSB)) return;
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     if (!s_mtx || s_worker_active.exchange(true)) return;
+    if(!load_ca()){s_status=ADSB_ERR_CA;s_worker_active=false;return;}
     s_ssid[0]=s_pass[0]=0;
     if(WiFi.status()!=WL_CONNECTED && !wifi_creds_get(s_ssid,sizeof(s_ssid),s_pass,sizeof(s_pass))){
         s_status=ADSB_ERR_WIFI;s_worker_active=false;return;
@@ -325,7 +335,8 @@ const char *adsb_status_text()
         case ADSB_FETCH:    return "fetching";
         case ADSB_OK:       return "live";
         case ADSB_ERR_WIFI: return "no WiFi (check /wifi.txt)";
-        case ADSB_ERR_HTTP: return "API error";
+        case ADSB_ERR_HTTP: return "API / TLS error";
+        case ADSB_ERR_CA: return "SD: /adsb_ca.pem required";
         case ADSB_RADIO_BUSY:return "radio busy - try again";
         default:            return "idle";
     }

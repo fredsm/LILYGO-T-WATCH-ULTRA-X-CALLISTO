@@ -80,7 +80,7 @@
 
 **Sub-GHz / RF**
 - Pager (POCSAG / FLEX) · Sub-GHz Radio
-- Waterfall · Analyze (WiFi/BT spectrum) · ADS-B
+- Waterfall · Analyze (WiFi/BT spectrum) · GPS (Car Finder, Offline Map, Waypoints, Track Logger)
 
 **Threat Radar — anti-stalking**
 - Correlates AirTag / Flipper / Skimmer / Flock / Evil-Twin detections with GPS over time to flag devices **co-moving with you** (Possible → Likely → Confirmed), with haptic alert and mesh reputation sharing. Counter-tail extends the same test to vehicles.
@@ -91,7 +91,7 @@
 **System & misc**
 - Task Mgr · Layout Manager · SD Manager (includes USB mass storage)
 - Firmware flashing: Settings > USB Bootloader (confirmation required). Wait for the ESP32-S3 ROM USB Serial/JTAG port to appear; select that port in PlatformIO if it differs from the normal watch CDC/MSC port.
-- Mic Rec · Assist · T-Dongle-C5 · UDDA · Cameras
+- Mic Rec · Assist · API Tools (T-Dongle-C5, ADS-B) · Cameras
 
 ---
 

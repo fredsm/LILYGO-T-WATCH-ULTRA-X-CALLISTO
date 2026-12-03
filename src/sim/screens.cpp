@@ -1,3 +1,5 @@
+#include "../gps_navigation_screen.h"
+#include "../api_tools_screen.h"
 #include "../subghz_radio_screen.h"
 #include "../lora_radio_screen.h"
 #include "../edge_navigation.h"

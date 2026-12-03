@@ -34,6 +34,11 @@ void snapshot(TinyGPSPlus& parser,uint32_t gen){
     GpsSnapshot f;
     f.valid=parser.location.isValid();
     if(f.valid){auto loc=parser.location;f.lat=loc.lat();f.lon=loc.lng();f.fix_ms=millis()-loc.age();}
+    auto sats=parser.satellites;
+    if(sats.isValid()&&sats.age()<5000)f.satellites=sats.value();
+    auto alt=parser.altitude;f.altitude_valid=alt.isValid()&&alt.age()<5000;if(f.altitude_valid)f.altitude_m=alt.meters();
+    auto speed=parser.speed;f.speed_valid=speed.isValid()&&speed.age()<5000;if(f.speed_valid)f.speed_kmph=speed.kmph();
+    auto course=parser.course;f.course_valid=course.isValid()&&course.age()<5000;if(f.course_valid)f.course_deg=course.deg();
     gps_snapshot_publish(gen,f);
 }
 void publish(TinyGPSPlus& parser,uint32_t gen){

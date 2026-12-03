@@ -1,3 +1,13 @@
+#include "edge_navigation.h"
+#include "adsb_screen.h"
+#include "configuration_screen.h"
+#include "gps_manager.h"
+#include "tool_policy.h"
+#include "car_screen.h"
+#include "map_screen.h"
+#include "gps_navigation_screen.h"
+#include "tools_screen.h"
+#include "meshtastic.h"
 #include "gps_screen.h"
 #include <LilyGoLib.h>
 #include "timezone.h"
@@ -85,7 +95,9 @@ static lv_obj_t *val_altitude;
 static lv_obj_t *val_speed;
 static lv_obj_t *val_fix_age;
 
-static bool gps_powered = false;
+static bool gps_powered = false; // previous rail state for RTC sync
+static bool from_tools=false;
+static lv_obj_t* owners_label=nullptr;
 static bool rtc_synced  = false; // reset each GPS power cycle
 
 // TinyGPSPlus has no reset; after a power cycle it keeps the previous session's
@@ -101,71 +113,34 @@ static bool gps_fresh(const T &elem)
     return elem.isValid() && elem.age() < GPS_FRESH_MS;
 }
 
-static void update_status()
-{
-    lv_label_set_text(status_label, gps_powered ? "Radio: ON" : "Radio: OFF");
-}
-
-static void on_toggle(lv_event_t *e)
-{
-    const bool want = lv_obj_has_state(toggle_sw, LV_STATE_CHECKED);
-    if(want==gps_powered)return;
-    gps_powered=want;
-    // powerControl(POWER_GPS,false) gpio_reset_pin()s the UART pins but never
-    // calls Serial1.end(), so the Serial1.begin() it runs on the next enable
-    // re-inits a stale driver and RX stays detached → no NMEA, never locks.
-    // Tear the UART down explicitly so each enable's begin() starts clean.
-    if (gps_powered) {
-        Serial1.end();
-#ifndef TWATCH_SIMULATOR
-        Serial1.setRxBufferSize(1024);
-#endif
-        instance.powerControl(POWER_GPS, true);  // enableBLDO1 + Serial1.begin
-    } else {
-        gps_service_session(false);
-        instance.powerControl(POWER_GPS, false); // disableBLDO1 + reset pins
-        Serial1.end();
-    }
-    gps_service_session(gps_powered);
-    clock_screen_set_gps_active(gps_powered);
-    if (!gps_powered)
-        rtc_synced = false; // allow re-sync on next power-on
-    update_status();
-}
-
-// Power GPS on from elsewhere (e.g. the Auto tile) without the user hunting for
-// the switch. Mirrors on_toggle's enable branch and syncs the switch widget so
-// the GPS screen shows the real state. No-op if already powered.
-void gps_screen_power_on()
-{
-    if (gps_powered) return;
-    gps_powered = true;
-    Serial1.end();
-#ifndef TWATCH_SIMULATOR
-    Serial1.setRxBufferSize(1024);
-#endif
-    instance.powerControl(POWER_GPS, true);
-    gps_service_session(true);
-    clock_screen_set_gps_active(true);
-    if (toggle_sw) {
-        lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
-        update_status();
+static void update_status(){
+    const bool on=gps_manager_powered();
+    if(gps_powered&&!on)rtc_synced=false;
+    gps_powered=on;
+    if(!toggle_sw)return;
+    if(on)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
+    lv_label_set_text(status_label,on?"Radio: ON":"Radio: OFF");
+    if(owners_label){
+        char buf[120]="Owners: ";size_t n=strlen(buf);
+        for(unsigned i=0;i<unsigned(GpsClient::Count);i++)if(gps_manager_has_owner(GpsClient(i))){
+            int w=snprintf(buf+n,sizeof(buf)-n,"%s%s",n>8?", ":"",gps_manager_client_name(GpsClient(i)));
+            if(w<0||size_t(w)>=sizeof(buf)-n)break;n+=w;
+        }
+        if(n==8)strcpy(buf+n,"None");
+        lv_label_set_text(owners_label,buf);
     }
 }
-
-void gps_screen_power_off()
-{
-    if (!gps_powered) return;
-    gps_powered = false;
-    gps_service_session(false);
-    instance.powerControl(POWER_GPS, false);
-    Serial1.end();
-    clock_screen_set_gps_active(false);
-    rtc_synced = false;
-    if (toggle_sw) {
-        lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-        update_status();
-    }
+static void on_toggle(lv_event_t*){
+    if(lv_obj_has_state(toggle_sw,LV_STATE_CHECKED))gps_screen_power_on();
+    else gps_screen_power_off();
+}
+void gps_screen_power_on(){gps_manager_acquire(GpsClient::Manual);update_status();}
+void gps_screen_power_off(){
+    // Explicit global OFF also cancels position sharing; no silent re-acquire.
+    gps_track_stop();
+    if(gps_manager_has_owner(GpsClient::Adsb))adsb_screen_stop();
+    configuration_screen_stop_location_sharing();
+    gps_manager_force_off();rtc_synced=false;update_status();
 }
 
 // Creates one key/value row in the scrollable data panel.
@@ -204,6 +179,7 @@ static void on_gps_update(lv_timer_t *timer)
 {
     char buf[32];
     bool screen_active = gps_screen_is_active();
+    if(screen_active||gps_powered!=gps_manager_powered())update_status();
 
     // GPS off path. Push 0 sats to the home indicator so the badge clears
     // even if the user toggled GPS off from this screen and immediately
@@ -343,7 +319,7 @@ void gps_screen_create()
 {
     gps_screen = lv_obj_create(NULL);
     extern void layout_radio_gesture(lv_event_t*);
-    lv_obj_add_event_cb(gps_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
+    lv_obj_add_event_cb(gps_screen,[](lv_event_t* e){if(!from_tools)layout_radio_gesture(e);else if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP){edge_navigation_consume_gesture(e);gps_tools_back();}},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(gps_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(gps_screen, 0, LV_PART_MAIN);
 
@@ -371,8 +347,8 @@ void gps_screen_create()
 
     // Scrollable data panel — occupies the bottom portion of the screen
     lv_obj_t *data_panel = lv_obj_create(gps_screen);
-    lv_obj_set_size(data_panel, 380, 291);
-    lv_obj_align(data_panel, LV_ALIGN_BOTTOM_MID, 0, -75);
+    lv_obj_set_size(data_panel, 380, 205);
+    lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 135);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(data_panel, 1, LV_PART_MAIN);
@@ -394,28 +370,26 @@ void gps_screen_create()
     make_data_row(data_panel, "Speed",      &val_speed);
     make_data_row(data_panel, "Fix Age",    &val_fix_age);
 
+    owners_label=lv_label_create(gps_screen);lv_obj_set_width(owners_label,350);
+    lv_obj_set_style_text_color(owners_label,lv_color_white(),0);
+    lv_obj_set_style_text_font(owners_label,&lv_font_montserrat_14,0);
+    lv_label_set_long_mode(owners_label,LV_LABEL_LONG_DOT);lv_obj_align(owners_label,LV_ALIGN_TOP_MID,0,115);
+    auto button=[](const char* name,int x,int y,lv_event_cb_t cb){
+        auto* b=lv_button_create(gps_screen);lv_obj_set_size(b,175,45);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);
+        auto* l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+    };
+    button("Car Finder",-92,350,[](lv_event_t*){car_screen_show();});
+    button("Offline Map",92,350,[](lv_event_t*){map_screen_show_gps();});
+    button("Waypoints",-92,402,[](lv_event_t*){gps_waypoints_show();});
+    button("Track Logger",92,402,[](lv_event_t*){gps_track_show();});
+    update_status();
     lv_timer_create(on_gps_update, 1000, NULL);
 }
 
-void gps_screen_show()
-{
-    lv_scr_load(gps_screen);
-}
-
-bool gps_screen_is_active()
-{
-    return lv_screen_active() == gps_screen;
-}
-
-bool gps_screen_is_powered()
-{
-    return gps_powered;
-}
-
-bool gps_screen_has_lock()
-{
-    return gps_powered
-        && gps_fresh(instance.gps.location)
-        && gps_fresh(instance.gps.satellites)
-        && instance.gps.satellites.value() >= 4;
-}
+void gps_screen_show(){from_tools=false;gps_tools_return();}
+void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;gps_tools_return();}}
+void gps_tools_return(){update_status();lv_scr_load(gps_screen);}
+bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;tools_screen_show();return true;}
+bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
+bool gps_screen_is_powered(){return gps_manager_powered();}
+bool gps_screen_has_lock(){return gps_manager_has_fix();}

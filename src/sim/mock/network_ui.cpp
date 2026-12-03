@@ -1,3 +1,5 @@
+#include "../../gps_manager.h"
+#include "../../meshtastic.h"
 #include "tool_policy.h"
 #include "../../esp_now_link.h"
 #include "../../calmati_remote.h"
@@ -5,7 +7,7 @@
 #include <cstring>
 namespace {bool active=false,mesh=false,connected=false; EnowPeer peer={{2,0,0,0,0,1},123,"SIM peer",0,false};}
 bool meshtastic_prepare(){return true;}
-void meshtastic_set_active(bool v){mesh=v;}
+void meshtastic_set_active(bool v){mesh=v;if(v&&meshtastic_position_sharing_enabled())gps_manager_acquire(GpsClient::Mesh);else gps_manager_release(GpsClient::Mesh); }
 float meshtastic_get_rssi(){return -70;}
 bool meshtastic_get_cad(){return false;}
 int meshtastic_get_rx_count(){return 0;}

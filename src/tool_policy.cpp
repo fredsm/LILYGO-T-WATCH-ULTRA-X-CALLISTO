@@ -1,3 +1,5 @@
+#include "gps_screen.h"
+#include "adsb_screen.h"
 #include "nfc_reader_manager.h"
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
@@ -94,10 +96,10 @@ void stop(const char* ref){
     else if(is("NFC"))nfc_reader_stop_all();
     else if(is("Waterfall"))waterfall_screen_stop();
     else if(is("ESP-NOW"))esp_now_link_set_active(false);
-    else if(is("ADS-B"))adsb_stop();
+    else if(is("API Tools"))adsb_screen_stop();
+    else if(is("GPS"))gps_screen_power_off();
     else if(is("Mic Rec")){if(mic_rec_is_recording()&&!mic_rec_is_voice())mic_rec_stop();}
     else if(is("Assist"))voice_screen_stop();
-    else if(is("UDDA")){if(!strcmp(meshtastic_get_short_name(),"UDDA"))meshtastic_set_announce(false,30000);}
     else if(is("Panel"))webpanel_stop();
     else if(is("WPA3 SAE"))wpa3_sae_screen_stop();
 #ifdef TWATCH_ADDON_SDK

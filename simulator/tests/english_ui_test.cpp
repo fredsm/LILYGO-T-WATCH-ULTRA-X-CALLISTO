@@ -20,7 +20,7 @@ int main(){
     if(!contains(sim::create_clock(),"weather")||contains(sim::create_clock(),"meteo"))return 2;
     struct Expect {const char* screen;const char* english;const char* italian;};
     const Expect checks[]={
-        {"tools","NFC","Credito"},{"tools","Car","Auto"},{"tools","T-Dongle-C5","Calmati"},
+        {"tools","NFC","Credito"},{"tools","GPS","Auto"},{"tools","API Tools","Calmati"},
         {"car","SAVE CAR LOCATION","SALVA POSIZIONE AUTO"},
         {"voice","SPEAK","PARLA"},{"nfc_memory","BEFORE","PRIMA"},
         {"nfc_memory","AFTER","DOPO"},{"drone","drones","droni"},

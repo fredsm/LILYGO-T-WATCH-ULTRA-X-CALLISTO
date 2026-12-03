@@ -1,3 +1,4 @@
+#include "api_tools_screen.h"
 #include "subghz_manager.h"
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
@@ -18,10 +19,10 @@
 #include <string.h>
 #include "time_screen.h"
 #include "wardriver_screen.h"
-#include "gps_screen.h"           // gps_screen_power_on() per la tile UDDA
+#include "gps_screen.h"
 #include "meshtastic.h"           // meshtastic_set_active/announce/short_name
 #include "meshtastic_screen.h"    // meshtastic_screen_show()
-#include "lora_screen.h"          // lora_screen_force_on() per la tile UDDA
+#include "lora_screen.h"
 #include "voice_screen.h"         // voice_screen_show() per la tile Assistente
 #include <LilyGoLib.h>            // instance, radio, POWER_RADIO, initLoRa
 #include "pager.h"                // pager_stop()  (libera la radio SX1262)
@@ -40,8 +41,6 @@
 #include "webpanel_screen.h"
 #include "calmati_remote_screen.h"
 
-// Calmati brand logo (1-bit A1 mask, src/calmati_icon.c — C linkage).
-extern "C" const lv_image_dsc_t calmati_icon;
 #include "scan_screen.h"
 #include "car_screen.h"
 #include "task_manager.h"
@@ -765,14 +764,6 @@ static lv_obj_t *ic_shape(lv_obj_t *par, int w, int h, int radius, bool filled,
     return o;
 }
 
-static void draw_adsb_icon(lv_obj_t *tile)  // aeroplano
-{
-    lv_color_t col = lv_color_make(0x37, 0x8A, 0xDD);
-    ic_shape(tile, 16, 92, 8, true, col, LV_ALIGN_TOP_MID, 0, 42);   // fusoliera
-    ic_shape(tile, 98, 16, 8, true, col, LV_ALIGN_TOP_MID, 0, 74);   // ali
-    ic_shape(tile, 44, 12, 6, true, col, LV_ALIGN_TOP_MID, 0, 120);  // coda
-}
-
 static void draw_mic_icon(lv_obj_t *tile)   // microfono
 {
     lv_color_t col = lv_color_make(0xE0, 0x5A, 0x5A);
@@ -1147,68 +1138,7 @@ static void draw_espnow_icon(lv_obj_t *tile)
 // drawn as cheap boxes. A full-colour ARGB8888 image here froze the menu on
 // scroll (the heavy blit tripped the task watchdog), so it's box-art like the
 // other tiles.
-static void draw_car_icon(lv_obj_t *tile)
-{
-    lv_obj_t *map = lv_obj_create(tile);
-    art_size(map, 108, 66);
-    art_radius(map, 10, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(map, lv_color_make(0x35, 0xA8, 0x53), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(map, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(map, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(map, 0, LV_PART_MAIN);
-    lv_obj_set_style_clip_corner(map, true, LV_PART_MAIN);
-    lv_obj_clear_flag(map, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(map, LV_ALIGN_CENTER, 0, 22);
 
-    lv_obj_t *blue = lv_obj_create(map);          // blue diagonal road (clipped to map)
-    art_size(blue, 160, 22);
-    art_radius(blue, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(blue, lv_color_make(0x1E, 0x88, 0xE5), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(blue, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(blue, 0, LV_PART_MAIN);
-    lv_obj_set_style_transform_rotation(blue, -300, LV_PART_MAIN);
-    lv_obj_clear_flag(blue, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(blue, LV_ALIGN_CENTER, -6, 12);
-
-    lv_obj_t *ylw = lv_obj_create(map);           // yellow diagonal road
-    art_size(ylw, 160, 9);
-    art_radius(ylw, 0, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(ylw, lv_color_make(0xF4, 0xC2, 0x0D), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(ylw, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(ylw, 0, LV_PART_MAIN);
-    lv_obj_set_style_transform_rotation(ylw, 300, LV_PART_MAIN);
-    lv_obj_clear_flag(ylw, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(ylw, LV_ALIGN_CENTER, 6, -6);
-
-    lv_obj_t *tail = lv_obj_create(tile);         // pin point (rotated square, behind head)
-    art_size(tail, 16, 16);
-    art_radius(tail, 3, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(tail, lv_color_make(0xEA, 0x43, 0x35), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(tail, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(tail, 0, LV_PART_MAIN);
-    lv_obj_set_style_transform_rotation(tail, 450, LV_PART_MAIN);
-    lv_obj_clear_flag(tail, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(tail, LV_ALIGN_TOP_MID, 0, 44);
-
-    lv_obj_t *pin = lv_obj_create(tile);          // pin head (circle)
-    art_size(pin, 34, 34);
-    art_radius(pin, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(pin, lv_color_make(0xEA, 0x43, 0x35), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(pin, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(pin, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(pin, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(pin, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(pin, LV_ALIGN_TOP_MID, 0, 20);
-
-    lv_obj_t *hole = lv_obj_create(pin);          // white hole
-    art_size(hole, 14, 14);
-    art_radius(hole, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(hole, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(hole, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(hole, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(hole, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_center(hole);
-}
 
 static void add_time_tile(lv_obj_t* grid){
     auto* time_tile=lv_obj_create(grid);lv_obj_set_size(time_tile,180,180);
@@ -1264,9 +1194,9 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
     if(!strcmp(name,"Wardriver")||!strcmp(name,"Cameras")||!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
-    if(!strcmp(name,"UDDA")||!strcmp(name,"ADS-B"))return LV_SYMBOL_GPS;
+    if(!strcmp(name,"GPS"))return LV_SYMBOL_GPS;
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE")||!strcmp(name,"Flock"))return LV_SYMBOL_WARNING;
-    if(!strcmp(name,"Car"))return LV_SYMBOL_CHARGE;
+    if(!strcmp(name,"API Tools"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"Waterfall")||!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
     if(!strcmp(name,"Panel")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
 
@@ -1275,9 +1205,9 @@ const char* compact_symbol(const char* name){
 const lv_image_dsc_t* compact_image(const char* name){
     struct Icon {const char* name;const lv_image_dsc_t* image;};
     static const Icon icons[]={
-        {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},{"UDDA",&ic_lora},
+        {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},
         {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"NFC",&ic_mifare},
-        {"Task Mgr",&ic_task},{"T-Dongle-C5",&calmati_icon}};
+        {"Task Mgr",&ic_task}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
     return nullptr;
 }
@@ -1619,13 +1549,11 @@ void tools_screen_create()
     lv_obj_t *t_rid     = make_tile(grid, "BLE Spoof");
     lv_obj_t *t_lora = make_tile(grid, "LoRa Radio");
     lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
-    lv_obj_t *t_calmati = make_tile(grid, "T-Dongle-C5");
+    lv_obj_t *t_api = make_tile(grid, "API Tools");
     lv_obj_t *t_mifare  = make_tile(grid, "NFC");
     lv_obj_t *t_waterfall = make_tile(grid, "Waterfall");
     lv_obj_t *t_espnow  = make_tile(grid, "ESP-NOW");
-    lv_obj_t *t_car     = make_tile(grid, "Car");
-    lv_obj_t *t_udda    = make_tile(grid, "UDDA");
-    lv_obj_t *t_adsb    = make_tile(grid, "ADS-B");
+    lv_obj_t *t_gps     = make_tile(grid, "GPS");
     lv_obj_t *t_mic     = make_tile(grid, "Mic Rec");
     lv_obj_t *t_assist  = make_tile(grid, "Assist");
     lv_obj_t *t_panel   = make_tile(grid, "Panel");
@@ -1644,7 +1572,6 @@ void tools_screen_create()
     place_icon(art_canvas(t_lora), &ic_lora);
     lv_obj_add_event_cb(t_lora, [](lv_event_t*){lora_radio_screen_show();}, LV_EVENT_CLICKED, nullptr);
     place_icon(art_canvas(t_subghz), &ic_sentinel);
-    place_icon(art_canvas(t_udda),     &ic_lora);      // swirl LoRa sulla tile UDDA
     place_icon(art_canvas(t_arp),      &ic_arp);
     place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
     place_icon(art_canvas(t_mifare),   &ic_mifare);
@@ -1658,8 +1585,8 @@ void tools_screen_create()
     draw_deauth_icon(art_canvas(t_deauth));
     draw_waterfall_icon(art_canvas(t_waterfall));
     draw_espnow_icon(art_canvas(t_espnow));
-    draw_car_icon(art_canvas(t_car));
-    draw_adsb_icon(art_canvas(t_adsb));
+    compact_art(art_canvas(t_gps),"GPS",false);
+    compact_art(art_canvas(t_api),"API Tools",false);
     draw_mic_icon(art_canvas(t_mic));
     draw_panel_icon(art_canvas(t_panel));
 
@@ -1676,8 +1603,6 @@ void tools_screen_create()
     // Radar tile opens the Threat Radar spatio-temporal correlation screen.
     lv_obj_add_event_cb(t_radar, [](lv_event_t *) { threat_radar_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-    // ADS-B tile opens the live flight radar (WiFi fetch from adsb.fi, GPS-centred).
-    lv_obj_add_event_cb(t_adsb, [](lv_event_t *) { adsb_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Mic Rec tile opens the microphone recorder (streams a WAV to /Recordings).
     lv_obj_add_event_cb(t_mic, [](lv_event_t *) { mic_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -1686,17 +1611,7 @@ void tools_screen_create()
     // Panel tile opens the web control-panel screen (toggles the SoftAP).
     lv_obj_add_event_cb(t_panel, [](lv_event_t *) { webpanel_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
-    // T-Dongle-C5 tile: remote control of the CALMATI AP over HTTP.
-    lv_obj_add_event_cb(t_calmati, [](lv_event_t *) { calmati_remote_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    {
-        lv_obj_t *ic = lv_image_create(art_canvas(t_calmati));
-        lv_image_set_src(ic, &calmati_icon);
-        lv_image_set_scale(ic,ART_IMAGE_SCALE);
-        lv_obj_set_style_image_recolor(ic, lv_color_white(), LV_PART_MAIN);
-        lv_obj_set_style_image_recolor_opa(ic, LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, art_px(20)-(int(calmati_icon.header.h)-art_px(calmati_icon.header.h))/2);
-        lv_obj_clear_flag(ic, LV_OBJ_FLAG_CLICKABLE);
-    }
+    lv_obj_add_event_cb(t_api, [](lv_event_t *) { api_tools_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     lv_obj_add_event_cb(t_task, [](lv_event_t *) { task_manager_show(); }, LV_EVENT_CLICKED, NULL);
 
@@ -1718,20 +1633,7 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_sdmanager,[](lv_event_t*){sd_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
 
 
-    // Auto tile opens the find-my-car screen (save spot → arrow + distance).
-    lv_obj_add_event_cb(t_car, [](lv_event_t *) { car_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    // Tile "UDDA Tracker": un tap accende GPS + mesh e si fa rilevare da UDDA.
-    lv_obj_add_event_cb(t_udda, [](lv_event_t *) {
-        if(!tool_policy_enabled("UDDA")||subghz_active())return;
-        gps_screen_power_on();                   // GPS on -> acquisisce il fix
-        // Accendi la radio LoRa con la STESSA sequenza della schermata LoRa
-        // (l'unica provata) + aggiorna l'indicatore a schermo. Prima duplicavo
-        // i passi qui e l'indicatore restava "off": ora chiamo la funzione vera.
-        lora_screen_force_on();
-        meshtastic_set_short_name("UDDA");       // nome corto riconoscibile
-        meshtastic_set_announce(true, 30000);    // annuncia ogni 30s -> rilevato prima
-        meshtastic_screen_show();                // mostra lo stato mesh come conferma
-    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_gps, [](lv_event_t *) { gps_tools_show(); }, LV_EVENT_CLICKED, NULL);
 
     // WiFi tile opens the site-survey + ping-sweep screen.
     lv_obj_add_event_cb(t_scanner, [](lv_event_t *) { scan_screen_show(); }, LV_EVENT_CLICKED, NULL);

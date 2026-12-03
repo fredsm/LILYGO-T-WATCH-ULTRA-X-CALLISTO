@@ -1,3 +1,4 @@
+#include "gps_manager.h"
 #include "tool_policy.h"
 #include "car_screen.h"
 #include "car_finder.h"
@@ -55,7 +56,8 @@ static void show(lv_obj_t *o, bool v)
 
 static void refresh()
 {
-    bool lock = gps_screen_has_lock() && instance.gps.location.isValid();
+    const auto fix=gps_manager_fix();
+    bool lock=gps_manager_has_fix();
     double clat, clon;
     bool has = car_finder_get(&clat, &clon);
 
@@ -88,8 +90,8 @@ static void refresh()
         return;
     }
 
-    double ulat = instance.gps.location.lat();
-    double ulon = instance.gps.location.lng();
+    double ulat = fix.lat;
+    double ulon = fix.lon;
     double dist = geo_distance_m(ulat, ulon, clat, clon);
     double brg  = geo_bearing_deg(ulat, ulon, clat, clon);
 
@@ -103,9 +105,8 @@ static void refresh()
     // from GPS course-over-ground, which is valid only while moving. Standing
     // still → north-up (top of screen = north) and the arrow shows the absolute
     // bearing, with a note to start walking.
-    bool moving = instance.gps.speed.isValid() && instance.gps.speed.kmph() > 3.0
-                  && instance.gps.course.isValid();
-    double ang = moving ? (brg - instance.gps.course.deg()) : brg;
+    bool moving = fix.speed_valid && fix.speed_kmph > 3.0 && fix.course_valid;
+    double ang = moving ? (brg - fix.course_deg) : brg;
     set_arrow_angle(ang);
     show(s_arrow, true);
 
@@ -119,12 +120,13 @@ static void refresh()
 
 static void on_save(lv_event_t *)
 {
-    if (!(gps_screen_has_lock() && instance.gps.location.isValid())) {
+    if (!(gps_manager_has_fix())) {
         lv_label_set_text(s_status, "No GPS fix: location not saved");
         lv_obj_set_style_text_color(s_status, lv_color_make(0xFF, 0x66, 0x00), LV_PART_MAIN);
         return;
     }
-    car_finder_save(instance.gps.location.lat(), instance.gps.location.lng());
+    const auto fix=gps_manager_fix();
+    car_finder_save(fix.lat,fix.lon);
     refresh();
 }
 
@@ -140,14 +142,14 @@ static void on_map(lv_event_t *)
     if (car_finder_get(&clat, &clon)) map_screen_focus(clat, clon);
 }
 
-static void on_timer(lv_timer_t *) { if (s_active) refresh(); }
+static void on_timer(lv_timer_t *) { if (car_screen_is_active()) refresh(); }
 
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         s_active = false;
-        tools_screen_show();
+        car_screen_stop();gps_tools_return();
     }
 }
 
@@ -182,6 +184,7 @@ static void car_screen_create()
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_screen,[](lv_event_t*){car_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     lv_obj_t *title = lv_label_create(s_screen);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_28, LV_PART_MAIN);
@@ -236,12 +239,12 @@ static void car_screen_create()
 
 void car_screen_show()
 {
-    if(!tool_policy_enabled("Car"))return;
+    if(!tool_policy_enabled("GPS")||!gps_manager_acquire(GpsClient::Car))return;
     if (!s_screen) car_screen_create();
     s_active = true;
-    gps_screen_power_on();   // start acquiring a fix without hunting for the switch
     refresh();
     lv_scr_load(s_screen);
 }
 
-bool car_screen_is_active() { return s_active; }
+bool car_screen_is_active(){return s_screen&&lv_screen_active()==s_screen;}
+void car_screen_stop(){s_active=false;gps_manager_release(GpsClient::Car);}

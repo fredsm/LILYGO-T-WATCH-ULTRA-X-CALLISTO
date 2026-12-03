@@ -6,3 +6,5 @@
 void adsb_screen_create();
 void adsb_screen_show();
 bool adsb_screen_is_active();
+
+void adsb_screen_stop();

@@ -1,3 +1,6 @@
+#include "gps_manager.h"
+#include "gps_navigation_screen.h"
+#include "adsb_screen.h"
 #include "scan_screen.h"
 #include "scan_radio.h"
 #include "nfc_reader_manager.h"
@@ -437,6 +440,9 @@ void screenunlock() {
 void screenoff() {
     if (off) return;
     scan_screen_stop();
+    gps_track_stop();
+    if(adsb_screen_is_active())adsb_screen_stop();
+    gps_manager_pause_foreground();
     off = true;
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(false);
@@ -460,6 +466,7 @@ void screenoff() {
 void screenon() {
     if (!off || power_shutting_down()) return;
     off = false;
+    gps_manager_resume_foreground();
     lifecycle.screen(false,millis());
 #ifndef TWATCH_SIMULATOR
     panel_transition_pending=true;

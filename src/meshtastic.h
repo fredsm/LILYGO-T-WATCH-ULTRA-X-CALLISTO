@@ -242,3 +242,8 @@ struct MeshDebugInfo {
     uint8_t  last_plain1;     // plain[1] = portnum value if plain[0]==0x08
 };
 const MeshDebugInfo *meshtastic_get_debug();
+
+void meshtastic_set_position_sharing(bool on,uint32_t interval);
+bool meshtastic_position_sharing_enabled();
+void meshtastic_set_telemetry(bool on);
+bool meshtastic_telemetry_enabled();

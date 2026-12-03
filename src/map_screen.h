@@ -17,3 +17,7 @@ void map_screen_focus(double lat, double lon);
 // True only when /sd/map exists; the mesh screens use this to decide whether
 // to insert the map screen into their swipe navigation.
 bool map_screen_available();
+
+void map_screen_show_gps();
+bool map_screen_gps_back();
+void map_screen_stop();

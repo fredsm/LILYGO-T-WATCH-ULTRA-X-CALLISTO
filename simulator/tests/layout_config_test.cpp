@@ -75,7 +75,7 @@ int main(){
     CHECK(parse("tools.order=Tesla CP,TPMS,Printer,LoRa APRS,Sentinel,LoRa Radio\ntools.hide=Printer\nshortcuts.tools=LoRa APRS,Sub-GHz Radio",retired));
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
-    CHECK(c.tool_count==34&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==32&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
@@ -99,9 +99,9 @@ int main(){
     CHECK(parse("shortcuts.tools=Download,Download",new_tool)&&new_tool.shortcut_count==0);
     CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
     CHECK(parse("shortcuts.tools=unknown",new_tool)&&new_tool.shortcut_count==0);
-    const int dongle_id=layout_tool_id("T-Dongle-C5");
+    const int dongle_id=layout_tool_id("API Tools");
     CHECK(dongle_id>=0&&layout_tool_id("Calmati")==-1);
-    CHECK(parse("tools.order=Calmati,Time,Future Tool,T-Dongle-C5\ntools.hide=Calmati,Mouse\nshortcuts.tools=Calmati,T-Dongle-C5,Future Tool",new_tool));
+    CHECK(parse("tools.order=Calmati,Time,Future Tool,API Tools\ntools.hide=Calmati,Mouse\nshortcuts.tools=Calmati,API Tools,Future Tool",new_tool));
     CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Time")&&new_tool.tools[1]==dongle_id);
     CHECK(!new_tool.hidden[dongle_id]&&new_tool.hidden[layout_tool_id("Mouse")]);
     CHECK(new_tool.shortcut_count==1&&new_tool.shortcuts[0]==dongle_id);
@@ -146,12 +146,12 @@ int main(){
     CHECK(layout_config().home[5]==HomeTarget::Gps);
     // Removed tool names never disable an unrelated or newly renamed tool.
     Preferences prefs;CHECK(prefs.begin("tool_policy",false));
-    prefs.putString("disabled","\nCalmati\nFuture Tool\nT-Dongle-C5\n");prefs.end();
+    prefs.putString("disabled","\nCalmati\nFuture Tool\nAPI Tools\n");prefs.end();
     tool_policy_load();
-    CHECK(!tool_policy_enabled("T-Dongle-C5"));
+    CHECK(!tool_policy_enabled("API Tools"));
     CHECK(!tool_policy_set("Calmati",false));
-    CHECK(tool_policy_set("T-Dongle-C5",true));tool_policy_load();
-    CHECK(tool_policy_enabled("T-Dongle-C5"));
+    CHECK(tool_policy_set("API Tools",true));tool_policy_load();
+    CHECK(tool_policy_enabled("API Tools"));
     CHECK(prefs.begin("tool_policy",true));
     CHECK(!std::strstr(prefs.getString("disabled","").c_str(),"Calmati"));
     CHECK(!std::strstr(prefs.getString("disabled","").c_str(),"Future Tool"));prefs.end();

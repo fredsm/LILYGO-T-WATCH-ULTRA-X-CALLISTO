@@ -340,6 +340,7 @@ LayoutResult layout_set_shortcuts(const char* list){
     return layout_save_text(text.c_str(),text.size());
 }
 bool layout_radio_step(bool forward){
+    if(gps_tools_back())return true;
     if(gps_screen_is_active()){if(forward)lora_screen_show();else clock_screen_show();}
     else if(lora_screen_is_active()){if(forward)wifi_radio_screen_show();else gps_screen_show();}
     else if(wifi_radio_screen_is_active()){if(forward)bluetooth_screen_show();else lora_screen_show();}

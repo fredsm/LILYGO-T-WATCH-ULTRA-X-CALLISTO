@@ -1,3 +1,6 @@
+#include "gps_manager.h"
+#include "gps_screen.h"
+#include "tool_policy.h"
 #include "edge_navigation.h"
 #include "map_screen.h"
 #include "gps_screen.h"
@@ -315,12 +318,13 @@ static void refresh(bool force)
     //      and nothing on disk; user drags from here.
     // Manual-pan always wins regardless of which source seeded the
     // pre-pan centre.
-    bool has_live = gps_screen_has_lock() && instance.gps.location.isValid();
+    const auto fix=gps_manager_fix();
+    bool has_live = gps_manager_has_fix();
     double gps_lat = 0, gps_lon = 0;
     enum class Source { LIVE, SAVED, NONE } src = Source::NONE;
     if (has_live) {
-        gps_lat = instance.gps.location.lat();
-        gps_lon = instance.gps.location.lng();
+        gps_lat = fix.lat;
+        gps_lon = fix.lon;
         src     = Source::LIVE;
         save_last_fix(gps_lat, gps_lon);   // rate-limited internally
     } else if (s_have_saved_fix) {
@@ -408,10 +412,13 @@ static void on_zoom_out(lv_event_t *)
     if (s_zoom > s_zoom_min) { s_zoom--; refresh(true); }
 }
 
+static bool gps_origin=false;
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
+    if(!indev)return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if(gps_origin){if(dir==LV_DIR_TOP){edge_navigation_consume_gesture(e);gps_tools_return();}return;}
     if (dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT) {
         edge_navigation_consume_gesture(e);
         // The swipe also fed PRESSING events to on_pan, which may have
@@ -441,9 +448,8 @@ static void on_pan(lv_event_t *e)
     if (!s_manual_pan) {
         // Seed the view from the current GPS fix so the first drag
         // doesn't snap the map to the world origin.
-        if (gps_screen_has_lock() && instance.gps.location.isValid()) {
-            s_view_lat = instance.gps.location.lat();
-            s_view_lon = instance.gps.location.lng();
+        if (gps_manager_has_fix()) {
+            auto f=gps_manager_fix();s_view_lat=f.lat;s_view_lon=f.lon;
         } else {
             // No fix - start from the last rendered centre, which is
             // sane (it was either GPS or our previous view value).
@@ -462,9 +468,8 @@ static void on_pan(lv_event_t *e)
 static void on_recentre(lv_event_t *)
 {
     s_manual_pan = false;
-    if (gps_screen_has_lock() && instance.gps.location.isValid()) {
-        s_view_lat = instance.gps.location.lat();
-        s_view_lon = instance.gps.location.lng();
+    if (gps_manager_has_fix()) {
+        auto f=gps_manager_fix();s_view_lat=f.lat;s_view_lon=f.lon;
     }
     refresh(true);
 }
@@ -625,6 +630,7 @@ void map_screen_create()
                                   on_recentre);
 
     lv_obj_add_event_cb(map_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(map_screen,[](lv_event_t*){map_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     // Press-and-drag panning runs alongside swipe-nav. Fast directional
     // flicks still fire LV_EVENT_GESTURE for nav; slow drags accumulate
     // in on_pan via the indev vector.
@@ -632,7 +638,7 @@ void map_screen_create()
     lv_timer_create(on_timer, 2000, NULL);
 }
 
-void map_screen_show()
+static void show_map()
 {
     main_loop_request_lvgl_priority(12);
     detect_zooms();
@@ -651,8 +657,13 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
+void map_screen_show(){gps_origin=false;show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("GPS"))return;gps_origin=true;gps_manager_acquire(GpsClient::Map);show_map();}
+bool map_screen_gps_back(){if(!map_screen_is_active()||!gps_origin)return false;gps_tools_return();return true;}
+void map_screen_stop(){gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
+    gps_origin=true;gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
     detect_zooms();

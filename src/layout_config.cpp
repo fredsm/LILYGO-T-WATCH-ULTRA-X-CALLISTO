@@ -15,7 +15,7 @@ const char* const tools[]={
     "Pager","LoRa Radio","Evil Twin","Flock",
     "Radar","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
     "BLE Audit","BLE Spoof","Sub-GHz Radio",
-    "T-Dongle-C5","NFC","Waterfall","ESP-NOW","Car","UDDA","ADS-B",
+    "API Tools","NFC","Waterfall","ESP-NOW","GPS",
     "Mic Rec","Assist","Panel","WPA3 SAE","Layout Manager","SD Manager","Memory Details"
 };
 static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory mismatch");

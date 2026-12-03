@@ -1,3 +1,5 @@
+#include "api_tools_screen.h"
+#include "gps_manager.h"
 #include "tool_policy.h"
 #include "adsb_screen.h"
 #include "adsb.h"
@@ -26,6 +28,7 @@ static lv_obj_t *s_status   = nullptr;
 static lv_obj_t *s_range_lbl = nullptr;
 static lv_timer_t *s_timer  = nullptr;
 static bool  s_active = false;
+static lv_obj_t *s_run_label;
 
 static lv_point_precise_t s_beam_pts[2];
 static float s_sweep = 0;                // beam angle (deg)
@@ -118,6 +121,12 @@ static void refresh_status()
 static void on_timer(lv_timer_t *)
 {
     if (!s_active) return;
+    if(!adsb_is_running() || !gps_manager_has_owner(GpsClient::Adsb)){
+        if(adsb_is_running())adsb_stop();
+        gps_manager_release(GpsClient::Adsb);
+        lv_label_set_text(s_run_label,"START");
+        refresh_status();return;
+    }
 
     // Rotating sweep beam (advance 3 deg/tick @ 60ms -> slower, ~one turn / 7 s).
     s_sweep = fmodf(s_sweep + 3.0f, 360.0f);
@@ -151,9 +160,8 @@ static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        adsb_stop();
-        tools_screen_show();
+        adsb_screen_stop();
+        api_tools_screen_show();
     }
 }
 
@@ -265,6 +273,16 @@ void adsb_screen_create()
     lv_obj_center(s_range_lbl);
     lv_obj_add_flag(s_range_lbl, LV_OBJ_FLAG_EVENT_BUBBLE);
 
+    lv_obj_t *start=lv_button_create(s_screen);lv_obj_set_size(start,115,42);lv_obj_align(start,LV_ALIGN_BOTTOM_MID,-72,-24);
+    s_run_label=lv_label_create(start);lv_label_set_text(s_run_label,"START");lv_obj_center(s_run_label);
+    lv_obj_add_event_cb(start,[](lv_event_t*){
+        if(adsb_is_running()){adsb_screen_stop();s_active=true;lv_timer_resume(s_timer);return;}
+        if(gps_manager_acquire(GpsClient::Adsb)){adsb_start();if(adsb_is_running()){s_active=true;lv_timer_resume(s_timer);lv_label_set_text(s_run_label,"STOP");}else gps_manager_release(GpsClient::Adsb); }
+        refresh_status();
+    },LV_EVENT_CLICKED,nullptr);
+    lv_obj_set_size(rbtn,135,42);lv_obj_align(rbtn,LV_ALIGN_BOTTOM_MID,72,-24);
+    lv_obj_t *note=lv_label_create(s_screen);lv_label_set_text(note,"Start sends GPS to adsb.fi");lv_obj_set_style_text_font(note,&lv_font_montserrat_14,0);lv_obj_align(note,LV_ALIGN_TOP_MID,0,52);
+    lv_obj_add_event_cb(s_screen,[](lv_event_t*){adsb_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     set_range_labels();
 
     s_timer = lv_timer_create(on_timer, 60, NULL);
@@ -273,17 +291,18 @@ void adsb_screen_create()
 
 void adsb_screen_show()
 {
-    if(!tool_policy_enabled("ADS-B"))return;
+    if(!tool_policy_enabled("API Tools"))return;
     if (!s_screen) adsb_screen_create();
     s_active = true;
     s_prev_count = 0;
     s_last_seq = adsb_seq();
     lv_obj_clean(s_blips);
     set_range_labels();
-    adsb_start();
+    lv_label_set_text(s_run_label,"START");
     if (s_timer) lv_timer_resume(s_timer);
     refresh_status();
     lv_scr_load(s_screen);
 }
 
-bool adsb_screen_is_active() { return s_active; }
+bool adsb_screen_is_active(){return s_screen&&lv_screen_active()==s_screen;}
+void adsb_screen_stop(){s_active=false;adsb_stop();gps_manager_release(GpsClient::Adsb);if(s_timer)lv_timer_pause(s_timer);if(s_run_label)lv_label_set_text(s_run_label,"START");if(s_status)lv_label_set_text(s_status,"Stopped");if(s_blips)lv_obj_clean(s_blips);}

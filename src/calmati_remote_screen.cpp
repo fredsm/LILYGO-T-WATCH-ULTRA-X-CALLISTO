@@ -1,3 +1,4 @@
+#include "api_tools_screen.h"
 #include "tool_policy.h"
 #include "calmati_remote_screen.h"
 #include "calmati_targets_screen.h"
@@ -75,9 +76,9 @@ static void on_res_sta(lv_event_t *)  { s_active = false; calmati_result_screen_
 static void on_gesture(lv_event_t *e) {
   lv_dir_t dir = lv_indev_get_gesture_dir(lv_event_get_indev(e));
   if (dir == LV_DIR_TOP) {
-    if (!s_grid || lv_obj_get_scroll_bottom(s_grid) <= 4) { s_active = false; tools_screen_show(); }
+    if (!s_grid || lv_obj_get_scroll_bottom(s_grid) <= 4) { s_active = false; api_tools_screen_show(); }
   } else if (dir == LV_DIR_BOTTOM) {
-    if (s_grid && lv_obj_get_scroll_top(s_grid) <= 4) { s_active = false; tools_screen_show(); }
+    if (s_grid && lv_obj_get_scroll_top(s_grid) <= 4) { s_active = false; api_tools_screen_show(); }
   }
 }
 
@@ -247,7 +248,7 @@ static void build() {
 }
 
 void calmati_remote_screen_show() {
-    if(!tool_policy_enabled("T-Dongle-C5"))return;
+    if(!tool_policy_enabled("API Tools"))return;
   if (!s_screen) build();
   s_active = true;
   set_status("Ready", C_MUTE());
@@ -257,4 +258,4 @@ void calmati_remote_screen_show() {
   lv_timer_set_repeat_count(t, 1);
 }
 
-bool calmati_remote_screen_is_active() { return s_active; }
+bool calmati_remote_screen_is_active() { return s_active && s_screen && lv_screen_active()==s_screen; }

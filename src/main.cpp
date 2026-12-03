@@ -1,3 +1,6 @@
+#include "gps_navigation_screen.h"
+#include "api_tools_screen.h"
+#include "car_screen.h"
 #include "subghz_manager.h"
 #include "subghz_radio_screen.h"
 #include "lora_radio_screen.h"
@@ -1339,6 +1342,8 @@ static void update_clock()
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back())return;
+    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back())return;
+    if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (lv_screen_active() == clock_screen)
         layout_open_home(HomeInput::Power);
     else if (tool_shortcuts_step(true)||layout_radio_step(true)) return;
@@ -1363,6 +1368,8 @@ static void navigation_back_step(){
 #endif
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
+    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back())return;
+    if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (diagnostics_screen_is_active()) {
         task_manager_show();
     } else if (settings_screen_is_active()) {

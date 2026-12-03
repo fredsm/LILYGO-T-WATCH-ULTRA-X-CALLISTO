@@ -27,6 +27,7 @@ static lv_obj_t *gps_status_icon;
 static lv_obj_t *broadcast_row;
 static lv_obj_t *broadcast_switch;
 static bool      s_broadcast_enabled = false;
+static lv_obj_t *telemetry_switch;
 static lv_obj_t *interval_row;
 static lv_obj_t *interval_dropdown;
 static lv_obj_t *rebroadcast_row;
@@ -102,7 +103,8 @@ static void save_config_to_sd()
     if (!f) return;
     f.printf("long_name=%s\n",  meshtastic_get_long_name());
     f.printf("short_name=%s\n", meshtastic_get_short_name());
-    f.printf("broadcast=%d\n",  s_broadcast_enabled ? 1 : 0);
+    f.printf("location_share=%d\n", meshtastic_position_sharing_enabled() && configuration_screen_get_broadcast_interval_ms()!=0);
+    f.printf("telemetry=%d\n",meshtastic_telemetry_enabled());
     f.printf("interval_idx=%u\n",
         (unsigned)lv_dropdown_get_selected(interval_dropdown));
     f.printf("rebroadcast=%d\n", s_rebroadcast_enabled ? 1 : 0);
@@ -125,12 +127,15 @@ static void apply_config_kv(const char *key, const char *val)
     } else if (strcmp(key, "short_name") == 0) {
         meshtastic_set_short_name(val);
         if (short_ta) lv_textarea_set_text(short_ta, val);
-    } else if (strcmp(key, "broadcast") == 0) {
+    } else if (strcmp(key, "location_share") == 0) {
         s_broadcast_enabled = (strtol(val, nullptr, 10) != 0);
         if (broadcast_switch) {
             if (s_broadcast_enabled) lv_obj_add_state   (broadcast_switch, LV_STATE_CHECKED);
             else                     lv_obj_clear_state (broadcast_switch, LV_STATE_CHECKED);
         }
+    } else if(strcmp(key,"telemetry")==0){
+        meshtastic_set_telemetry(strtol(val,nullptr,10)!=0);
+        if(meshtastic_telemetry_enabled())lv_obj_add_state(telemetry_switch,LV_STATE_CHECKED);
     } else if (strcmp(key, "interval_idx") == 0) {
         uint32_t idx = (uint32_t)strtoul(val, nullptr, 10);
         if (idx < sizeof(BROADCAST_INTERVAL_MS) / sizeof(BROADCAST_INTERVAL_MS[0])
@@ -205,6 +210,7 @@ static void load_config_from_sd()
     }
     f.close();
     s_loading = false;
+    meshtastic_set_position_sharing(s_broadcast_enabled && configuration_screen_get_broadcast_interval_ms()!=0,configuration_screen_get_broadcast_interval_ms());
 }
 
 static void show_keyboard(lv_obj_t *ta)
@@ -263,6 +269,7 @@ static void on_kb_event(lv_event_t *e)
 static void on_broadcast_changed(lv_event_t *e)
 {
     s_broadcast_enabled = lv_obj_has_state(broadcast_switch, LV_STATE_CHECKED);
+    if(!s_loading)meshtastic_set_position_sharing(s_broadcast_enabled,configuration_screen_get_broadcast_interval_ms());
     save_config_to_sd();
 }
 
@@ -274,6 +281,7 @@ static void on_rebroadcast_changed(lv_event_t *e)
 
 static void on_interval_changed(lv_event_t *)
 {
+    if(!s_loading)meshtastic_set_position_sharing(s_broadcast_enabled,configuration_screen_get_broadcast_interval_ms());
     save_config_to_sd();
 }
 
@@ -402,7 +410,7 @@ void configuration_screen_create()
     lv_label_set_text(gps_status_icon, LV_SYMBOL_CLOSE);
     lv_obj_align(gps_status_icon, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // Broadcast Location row — locked until GPS reports a fix
+    // Opt-in GPS sharing; the mesh owns GPS only while active.
     broadcast_row = lv_obj_create(cfg_screen);
     lv_obj_set_size(broadcast_row, 380, 55);
     lv_obj_set_style_bg_opa(broadcast_row, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -414,14 +422,13 @@ void configuration_screen_create()
     lv_obj_t *bc_lbl = lv_label_create(broadcast_row);
     lv_obj_set_style_text_color(bc_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(bc_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(bc_lbl, "Broadcast Location");
+    lv_label_set_text(bc_lbl, "Share GPS Location");
     lv_obj_align(bc_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     broadcast_switch = lv_switch_create(broadcast_row);
     lv_obj_set_size(broadcast_switch, 80, 40);
     lv_obj_set_style_bg_color(broadcast_switch, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(broadcast_switch, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_state(broadcast_switch, LV_STATE_DISABLED);  // locked until GPS fix
     lv_obj_add_event_cb(broadcast_switch, on_broadcast_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(broadcast_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
@@ -552,7 +559,7 @@ void configuration_screen_create()
     lv_obj_t *an_lbl = lv_label_create(announce_row);
     lv_obj_set_style_text_color(an_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(an_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(an_lbl, "Announce Node");
+    lv_label_set_text(an_lbl, "Announce Identity");
     lv_obj_align(an_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     announce_switch = lv_switch_create(announce_row);
@@ -600,13 +607,21 @@ void configuration_screen_create()
     lv_obj_set_style_border_color(ai_list, lv_color_make(0x00, 0x55, 0x00), LV_PART_MAIN);
     lv_obj_align(announce_int_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
+    lv_obj_t *tr=lv_obj_create(cfg_screen);
+    lv_obj_set_size(tr,380,55);lv_obj_align(tr,LV_ALIGN_TOP_MID,0,735);
+    lv_obj_set_style_bg_opa(tr,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(tr,0,0);lv_obj_set_style_pad_all(tr,0,0);
+    lv_obj_clear_flag(tr,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *tl=lv_label_create(tr);lv_label_set_text(tl,"Share device telemetry");lv_obj_align(tl,LV_ALIGN_LEFT_MID,0,0);
+    lv_obj_set_style_text_color(tl,lv_color_white(),0);lv_obj_set_style_text_font(tl,&lv_font_montserrat_20,0);
+    telemetry_switch=lv_switch_create(tr);lv_obj_set_size(telemetry_switch,80,40);lv_obj_align(telemetry_switch,LV_ALIGN_RIGHT_MID,0,0);
+    lv_obj_add_event_cb(telemetry_switch,[](lv_event_t*){meshtastic_set_telemetry(lv_obj_has_state(telemetry_switch,LV_STATE_CHECKED));save_config_to_sd();},LV_EVENT_VALUE_CHANGED,nullptr);
     // "Channels >" link card - opens the channels sub-screen where
     // the user can enable / set-active the 4 channel slots. Sits
     // below the vibrate toggles in the scroll region; user flicks up
     // to reach it on the round 410-disc.
     lv_obj_t *ch_link = lv_obj_create(cfg_screen);
     lv_obj_set_size(ch_link, 380, 55);
-    lv_obj_align(ch_link, LV_ALIGN_TOP_MID, 0, 735);
+    lv_obj_align(ch_link, LV_ALIGN_TOP_MID, 0, 795);
     lv_obj_set_style_bg_color(ch_link, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ch_link, LV_OPA_70, LV_PART_MAIN);
     lv_obj_set_style_radius(ch_link, 10, LV_PART_MAIN);
@@ -636,7 +651,7 @@ void configuration_screen_create()
     // so the pad moves down by the same 120 px (was y=830).
     lv_obj_t *scroll_pad = lv_obj_create(cfg_screen);
     lv_obj_set_size(scroll_pad, 1, 1);
-    lv_obj_align(scroll_pad, LV_ALIGN_TOP_MID, 0, 950);
+    lv_obj_align(scroll_pad, LV_ALIGN_TOP_MID, 0, 1010);
     lv_obj_set_style_bg_opa(scroll_pad, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(scroll_pad, 0, LV_PART_MAIN);
     lv_obj_clear_flag(scroll_pad, LV_OBJ_FLAG_CLICKABLE);
@@ -675,15 +690,15 @@ void configuration_screen_update()
         lock ? lv_color_make(0x00, 0xCC, 0x44) : lv_color_make(0xFF, 0x33, 0x33),
         LV_PART_MAIN);
 
-    // Without a lock the switch is locked out — keep its checked state intact
-    // so the user's intent is preserved when GPS reacquires.
-    if (lock) lv_obj_clear_state(broadcast_switch, LV_STATE_DISABLED);
-    else      lv_obj_add_state(broadcast_switch,   LV_STATE_DISABLED);
+    s_broadcast_enabled=meshtastic_position_sharing_enabled();
+    lv_obj_clear_state(broadcast_switch,LV_STATE_DISABLED);
+    if(s_broadcast_enabled)lv_obj_add_state(broadcast_switch,LV_STATE_CHECKED);
+    else lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);
 }
 
 bool configuration_screen_get_broadcast_location()
 {
-    return s_broadcast_enabled;
+    return meshtastic_position_sharing_enabled();
 }
 
 uint32_t configuration_screen_get_broadcast_interval_ms()
@@ -701,3 +716,9 @@ bool configuration_screen_get_rebroadcast_enabled()
 
 bool configuration_screen_get_vibrate_dm()         { return s_vibrate_dm; }
 bool configuration_screen_get_vibrate_broadcast()  { return s_vibrate_broadcast; }
+
+void configuration_screen_stop_location_sharing(){
+    bool was_enabled=s_broadcast_enabled||meshtastic_position_sharing_enabled();
+    meshtastic_set_position_sharing(false,0);s_broadcast_enabled=false;
+    if(broadcast_switch){lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);if(was_enabled)save_config_to_sd();}
+}

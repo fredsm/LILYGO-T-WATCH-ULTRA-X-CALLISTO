@@ -1,3 +1,9 @@
+#include "../../src/gps_manager.h"
+#include "../../src/gps_screen.h"
+#include "../../src/gps_navigation_screen.h"
+#include "../../src/adsb.h"
+#include "../../src/meshtastic.h"
+#include "../../src/car_screen.h"
 #include "../../src/scan_engine.h"
 #include "../../src/scan_screen.h"
 #include "../../src/scan_radio.h"
@@ -45,6 +51,30 @@ int main(){
  CHECK(!ble_scan_active());CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED);
  ble_stack_release();CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE);
  sim::initialize_screens(lv_screen_active());
+ // GPS leases are independent. Opening/closing tools cannot disable manual GPS.
+ CHECK(!meshtastic_position_sharing_enabled()&&!meshtastic_telemetry_enabled());
+ CHECK(gps_manager_acquire(GpsClient::Manual));CHECK(gps_manager_acquire(GpsClient::Car));
+ gps_manager_release(GpsClient::Car);CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Manual));
+ gps_manager_release(GpsClient::Manual);CHECK(!gps_manager_powered());
+ gps_tools_show();CHECK(click("Car Finder"));CHECK(gps_manager_has_owner(GpsClient::Car));
+ screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Car));
+ sim::show_home();CHECK(!gps_manager_powered());
+ gps_tools_show();CHECK(click("Waypoints"));CHECK(gps_manager_has_owner(GpsClient::Waypoints));
+ auto find_ta=[](auto&& self,lv_obj_t* o)->lv_obj_t*{if(lv_obj_check_type(o,&lv_textarea_class))return o;for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=self(self,lv_obj_get_child(o,i)))return v;return nullptr;};
+ auto* waypoint=find_ta(find_ta,lv_screen_active());CHECK(waypoint);lv_textarea_set_text(waypoint,"Parking test");CHECK(click("Save current"));CHECK(SD.exists("/gps_waypoints.csv"));
+ sim::show_home();CHECK(!gps_manager_powered());
+ gps_tools_show();CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
+ CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/gps_tracks.csv"));
+ screenoff();CHECK(!gps_manager_powered());screenon();CHECK(!gps_manager_powered());
+ CHECK(open("api_tools"));CHECK(click("ADS-B Radar"));CHECK(!adsb_is_running()&&!gps_manager_powered());
+ CHECK(click("START"));CHECK(adsb_is_running()&&gps_manager_has_owner(GpsClient::Adsb));
+ sim::show_home();CHECK(!adsb_is_running()&&!gps_manager_powered());
+ meshtastic_set_active(true);CHECK(!gps_manager_powered());
+ meshtastic_set_telemetry(true);CHECK(meshtastic_telemetry_enabled()&&!gps_manager_powered());
+ meshtastic_set_position_sharing(true,120000);CHECK(gps_manager_has_owner(GpsClient::Mesh));
+ meshtastic_set_announce(false,600000);CHECK(meshtastic_position_sharing_enabled()&&meshtastic_telemetry_enabled());
+ gps_screen_power_off();CHECK(!meshtastic_position_sharing_enabled()&&!gps_manager_powered());
+ meshtastic_set_active(false);meshtastic_set_telemetry(false);meshtastic_set_announce(true,600000);
  // Opening Scanner must not activate either radio. Each explicit scan is
  // stoppable in both phases, on screen unload/idle, and at the time limit.
  CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(!wifi_beacon_active());CHECK(!ble_scan_active());
