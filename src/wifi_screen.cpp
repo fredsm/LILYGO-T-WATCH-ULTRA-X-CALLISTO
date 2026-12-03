@@ -1,4 +1,4 @@
-#include "psram_table.h"
+#include "wifi_discovery_manager.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "radio_manager.h"
@@ -25,13 +25,6 @@ enum WifiState {
     WST_CONNECTED,   // associated to a network
 };
 
-struct ScanNet {
-    char    ssid[33];
-    int32_t rssi;
-    uint8_t channel;
-    bool    open;
-};
-
 static lv_obj_t *wifi_screen;
 static lv_obj_t *status_label;
 static lv_obj_t *pw_label;
@@ -45,7 +38,6 @@ static lv_obj_t *keyboard;
 static WifiState s_state = WST_IDLE;
 static uint32_t s_radio_notice_at=0;
 static bool s_radio_notice=false;
-static ScanNet* s_nets = nullptr;
 static int       s_net_count = 0;
 static int       s_pending   = -1;   // network index awaiting a password
 static uint32_t  s_connect_start = 0;
@@ -98,15 +90,17 @@ static void show_networks()
     lv_obj_clean(list_box);
     if (s_net_count == 0) { placeholder("No networks found"); return; }
     for (int i = 0; i < s_net_count; i++) {
-        lv_obj_t *card = make_card(true);
-        lv_obj_add_event_cb(card, on_net_clicked, LV_EVENT_CLICKED,
+        const auto* net=wifi_discovery_network(i);
+        if(!net)continue;
+        lv_obj_t *card = make_card(net->ssid[0]);
+        if(net->ssid[0])lv_obj_add_event_cb(card, on_net_clicked, LV_EVENT_CLICKED,
                             (void *)(intptr_t)i);
-        add_text(card, s_nets[i].ssid[0] ? s_nets[i].ssid : "(hidden)",
+        add_text(card, net->ssid[0] ? net->ssid : "(hidden)",
                  &lv_font_montserrat_20, lv_color_white());
         char det[48];
         snprintf(det, sizeof(det), "%d dBm   ch %d   %s",
-                 (int)s_nets[i].rssi, s_nets[i].channel,
-                 s_nets[i].open ? "open" : "secured");
+                 (int)net->rssi, net->channel,
+                 net->open ? "open" : "secured");
         add_text(card, det, &lv_font_montserrat_14, lv_color_make(0x99, 0x99, 0x99));
     }
 }
@@ -303,7 +297,7 @@ static void update_buttons()
         lv_obj_align(btn1, LV_ALIGN_LEFT_MID,  6, 0);
         lv_obj_align(btn2, LV_ALIGN_RIGHT_MID, -6, 0);
     } else {
-        const char *l = (s_state == WST_SCANNING)   ? "SCANNING..." :
+        const char *l = (s_state == WST_SCANNING)   ? "STOP SCAN" :
                         (s_state == WST_CONNECTING) ? "CONNECTING..." : "SCAN";
         lv_label_set_text(btn1_label, l);
         lv_obj_set_style_bg_color(btn1, lv_color_black(), LV_PART_MAIN);
@@ -317,7 +311,7 @@ static void update_buttons()
 static void enter_password_mode()
 {
     char buf[48];
-    snprintf(buf, sizeof(buf), "Password for %s", s_nets[s_pending].ssid);
+    snprintf(buf, sizeof(buf), "Password for %s", wifi_discovery_network(s_pending)->ssid);
     lv_label_set_text(pw_label, buf);
     lv_textarea_set_text(pw_ta, "");
     lv_obj_clear_flag(pw_label, LV_OBJ_FLAG_HIDDEN);
@@ -359,13 +353,13 @@ static void begin_connect(const char *ssid, const char *pass)
 static void on_net_clicked(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx < 0 || idx >= s_net_count) return;
+    if (idx < 0 || idx >= s_net_count || !wifi_discovery_network(idx)) return;
     s_pending = idx;
     char known_pass[64];
-    if (s_nets[idx].open) {
-        begin_connect(s_nets[idx].ssid, nullptr);
-    } else if (wifi_creds_pass_for(s_nets[idx].ssid, known_pass, sizeof(known_pass))) {
-        begin_connect(s_nets[idx].ssid, known_pass);   // remembered — no keyboard
+    if (wifi_discovery_network(idx)->open) {
+        begin_connect(wifi_discovery_network(idx)->ssid, nullptr);
+    } else if (wifi_creds_pass_for(wifi_discovery_network(idx)->ssid, known_pass, sizeof(known_pass))) {
+        begin_connect(wifi_discovery_network(idx)->ssid, known_pass);   // remembered — no keyboard
     } else {
         s_state = WST_PASSWORD;
         enter_password_mode();
@@ -377,8 +371,8 @@ static void on_net_clicked(lv_event_t *e)
 static void on_kb_event(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_READY && s_pending >= 0) {
-        begin_connect(s_nets[s_pending].ssid, lv_textarea_get_text(pw_ta));
+    if (code == LV_EVENT_READY && s_pending >= 0 && wifi_discovery_network(s_pending)) {
+        begin_connect(wifi_discovery_network(s_pending)->ssid, lv_textarea_get_text(pw_ta));
     } else {
         s_state = WST_LIST;   // cancelled
     }
@@ -389,12 +383,12 @@ static void on_kb_event(lv_event_t *e)
 
 static void start_scan()
 {
-    RadioTransition transition;
-    if(!transition || radio_job_busy() || !WiFi.mode(WIFI_STA)){
+    if(!wifi_discovery_start()){
         busy_notice();return;
     }
-    WiFi.scanDelete();
-    if(WiFi.scanNetworks(true)==WIFI_SCAN_FAILED){busy_notice();return;}
+    s_net_count=0;
+    lv_obj_clean(list_box);
+    placeholder("Listening for access points...");
     s_state = WST_SCANNING;
 }
 
@@ -405,6 +399,8 @@ static void on_btn1(lv_event_t *)
             pingsweep_start();
             s_shown_dev = -1;
         }
+    } else if (s_state == WST_SCANNING) {
+        wifi_discovery_stop();
     } else if (s_state == WST_IDLE || s_state == WST_LIST) {
         start_scan();
     }
@@ -432,22 +428,15 @@ static void on_refresh(lv_timer_t *)
 {
     switch (s_state) {
     case WST_SCANNING: {
-        int n = WiFi.scanComplete();
-        if (n >= 0) {
-    if (!ensure_psram_table(s_nets,24,MemoryOwner::WiFi)) {WiFi.scanDelete();s_state=WST_IDLE;return;}
-            s_net_count = n > 24 ? 24 : n;
-            for (int i = 0; i < s_net_count; i++) {
-                strncpy(s_nets[i].ssid, WiFi.SSID(i).c_str(), 32);
-                s_nets[i].ssid[32] = '\0';
-                s_nets[i].rssi    = WiFi.RSSI(i);
-                s_nets[i].channel = WiFi.channel(i);
-                s_nets[i].open    = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
-            }
-            WiFi.scanDelete();
-            s_state = WST_LIST;
+        auto state=wifi_discovery_state();
+        if(state==WifiDiscoveryState::Complete){
+            s_net_count=wifi_discovery_count();
+            s_state=WST_LIST;
             show_networks();
-        } else if (n == WIFI_SCAN_FAILED) {
-            s_state = WST_IDLE;
+        }else if(state!=WifiDiscoveryState::Running){
+            s_state=WST_IDLE;
+            lv_obj_clean(list_box);
+            placeholder(state==WifiDiscoveryState::Cancelled ? "Scan cancelled" : "Scan failed / radio unavailable");
         }
         break;
     }
@@ -617,6 +606,7 @@ void wifi_screen_create()
     lv_obj_add_event_cb(keyboard, on_kb_event, LV_EVENT_READY,  NULL);
     lv_obj_add_event_cb(keyboard, on_kb_event, LV_EVENT_CANCEL, NULL);
 
+    lv_obj_add_event_cb(wifi_screen, [](lv_event_t*){wifi_discovery_stop();}, LV_EVENT_SCREEN_UNLOAD_START, nullptr);
     lv_timer_create(on_refresh, 1000, NULL);
 }
 
@@ -624,7 +614,9 @@ void wifi_screen_show()
 {
     if(!tool_policy_enabled("WiFi"))return;
     exit_password_mode();
-    if (WiFi.status() == WL_CONNECTED) {
+    if (wifi_discovery_state()==WifiDiscoveryState::Running){
+        s_state=WST_SCANNING;
+    } else if (WiFi.status() == WL_CONNECTED) {
         s_state = WST_CONNECTED;
         s_shown_dev = -1;
         show_devices();

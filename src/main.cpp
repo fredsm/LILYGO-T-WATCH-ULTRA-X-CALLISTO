@@ -11,6 +11,7 @@
 #include "json_session.h"
 #endif
 #include "radio_manager.h"
+#include "wifi_discovery_manager.h"
 #include <Arduino.h>
 #include <LilyGoLib.h>
 #include <LV_Helper.h>
@@ -2111,6 +2112,7 @@ void loop()
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
     if (power_shutting_down()) { delay(5); return; }
+    wifi_discovery_tick();
     mouse_hid_tick();
     layout_manager_screen_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker

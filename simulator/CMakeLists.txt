@@ -75,7 +75,7 @@ endforeach()
 add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     "${CLOCK_INCLUDE}" "${LAYOUT_EMBEDDED}" ../src/sim/startup.cpp "${ENGLISH_ONBOARDING}" ../src/tech_art.cpp ../src/sim/clock.cpp ../src/sim/keyboard.cpp ../src/matrix_bg.cpp
     "${ENGLISH_TASK_MANAGER}" ../src/tile_icons.cpp ../src/fish_img.cpp ../src/lv_font_montserrat_clock_96.c ../src/calmati_icon.c
-    ../src/sim/screens.cpp ../src/sim/navigation.cpp ../src/edge_navigation.cpp ../src/quick_controls_screen.cpp ../src/power_manager.cpp ../src/power_lifecycle.cpp ../src/layout_config.cpp ../src/tool_policy.cpp ../src/layout_runtime.cpp ../src/layout_remote.cpp ../src/keyboard_manager.cpp ../src/pin_lock_screen.cpp ../src/diagnostics_manager.cpp ../src/diagnostics_screen.cpp ../src/event_manager.cpp ../src/status_cache.cpp ../src/gps_service.cpp ../src/gps_manager.cpp ../src/storage_manager.cpp ../src/sd_manager.cpp ../src/spi_bus_manager.cpp ../src/i2c_bus_manager.cpp ../src/qspi_display.cpp ../src/radio_manager.cpp ../src/scan_radio.cpp ../src/nfc_reader_manager.cpp ../src/subghz_manager.cpp ../src/radio_tool_ui.cpp ../src/audio_manager.cpp ../src/gps_snapshot.cpp
+    ../src/sim/screens.cpp ../src/sim/navigation.cpp ../src/edge_navigation.cpp ../src/quick_controls_screen.cpp ../src/power_manager.cpp ../src/power_lifecycle.cpp ../src/layout_config.cpp ../src/tool_policy.cpp ../src/layout_runtime.cpp ../src/layout_remote.cpp ../src/keyboard_manager.cpp ../src/pin_lock_screen.cpp ../src/diagnostics_manager.cpp ../src/diagnostics_screen.cpp ../src/event_manager.cpp ../src/status_cache.cpp ../src/gps_service.cpp ../src/gps_manager.cpp ../src/storage_manager.cpp ../src/sd_manager.cpp ../src/spi_bus_manager.cpp ../src/i2c_bus_manager.cpp ../src/qspi_display.cpp ../src/radio_manager.cpp ../src/wifi_discovery_manager.cpp ../src/scan_radio.cpp ../src/nfc_reader_manager.cpp ../src/subghz_manager.cpp ../src/radio_tool_ui.cpp ../src/audio_manager.cpp ../src/gps_snapshot.cpp
     ../src/sim/mock/alarm.cpp ../src/sim/mock/usb_sd.cpp
     ../src/sim/mock/connectivity.cpp ../src/sim/mock/radio_ui.cpp
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
@@ -285,3 +285,7 @@ add_test(NAME shared_nfc_reader_manager COMMAND nfc_reader_manager_test)
 add_executable(map_geometry_test tests/map_geometry_test.cpp)
 add_test(NAME map_geometry_and_direction COMMAND map_geometry_test)
 add_test(NAME offline_map_import COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_offline_map.py")
+
+add_executable(wifi_discovery_test tests/wifi_discovery_test.cpp)
+target_link_libraries(wifi_discovery_test PRIVATE simulator_ui Threads::Threads)
+add_test(NAME wifi_discovery_lifecycle COMMAND wifi_discovery_test)

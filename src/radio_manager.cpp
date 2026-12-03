@@ -110,6 +110,7 @@ const char* radio_job_name(RadioJob job){
         case RadioJob::Voice:return "Voice";
         case RadioJob::Layout:return "Layout download";
         case RadioJob::Addon:return "Add-on HTTPS";
+        case RadioJob::WifiDiscovery:return "WiFi discovery";
         default:return "Idle";
     }
 }

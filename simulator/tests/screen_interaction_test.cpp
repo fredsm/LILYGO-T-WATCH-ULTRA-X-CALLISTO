@@ -10,6 +10,8 @@
 #include "../../src/scan_screen.h"
 #include "../../src/scan_radio.h"
 #include "../../src/wifi_beacon_manager.h"
+#include "../../src/wifi_discovery_manager.h"
+#include "WiFi.h"
 #include "../../src/power_manager.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/portscan.h"
@@ -118,6 +120,15 @@ int main(){
  CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(click("START"));screenoff();pump();CHECK(!scan_engine_running());screenon();
  CHECK(click("START"));lv_tick_inc(SCAN_RADIO_SESSION_MS);sim::tick();pump();CHECK(!scan_engine_running()&&!wifi_beacon_active()&&!ble_scan_active());
  CHECK(label(lv_screen_active(),"START",true));lv_obj_delete(elsewhere);
+ // WiFi discovery is opt-in and releases its temporary station at every exit.
+ WiFi.disconnect();WiFi.mode(WIFI_OFF);WiFi.scan_result=-1;
+ CHECK(open("wifi"));CHECK(WiFi.getMode()==WIFI_OFF);
+ CHECK(click("SCAN"));CHECK(wifi_discovery_state()==WifiDiscoveryState::Running);
+ CHECK(click("STOP SCAN"));pump();CHECK(WiFi.getMode()==WIFI_OFF);
+ CHECK(click("SCAN"));sim::show_home();pump();CHECK(WiFi.getMode()==WIFI_OFF);
+ CHECK(open("wifi"));CHECK(click("SCAN"));screenoff();pump();CHECK(WiFi.getMode()==WIFI_OFF);screenon();
+ WiFi.scan_result=1;CHECK(click("SCAN"));pump();CHECK(wifi_discovery_state()==WifiDiscoveryState::Complete);
+ CHECK(WiFi.getMode()==WIFI_OFF);CHECK(label(lv_screen_active(),"SIM"));
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
  CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("Inspect advert"));CHECK(label(lv_screen_active(),"Advertisement inspector"));CHECK(click("Save raw snapshot"));CHECK(SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));CHECK(click("CLEAR"));CHECK(bpa_count()==0);
  CHECK(open("ble_signature"));CHECK(click("BUILT-IN"));CHECK(label(lv_screen_active(),"Built-in signature groups"));

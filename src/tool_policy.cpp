@@ -16,6 +16,7 @@
 #include "wardriver_screen.h"
 #include "scan_engine.h"
 #include "pingsweep.h"
+#include "wifi_discovery_manager.h"
 #include "portscan.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
@@ -77,7 +78,7 @@ void stop(const char* ref){
     auto is=[&](const char* name){return !strcmp(ref,name);};
     if(is("Wardriver"))wardriver_stop();
     else if(is("Scanner"))scan_engine_stop();
-    else if(is("WiFi")){pingsweep_stop();portscan_stop();}
+    else if(is("WiFi")){wifi_discovery_stop();pingsweep_stop();portscan_stop();}
     else if(is("Analyze")){analyze_screen_stop();bt_analyze_screen_stop();}
     else if(is("Mouse"))mouse_hid_stop();
     else if(is("SD Manager"))sd_manager_screen_stop();

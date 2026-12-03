@@ -13,6 +13,8 @@ struct wifi_promiscuous_filter_t {uint32_t filter_mask;};
 constexpr uint32_t WIFI_PROMIS_FILTER_MASK_ALL=0xffffffff;
 inline void (*sim_promisc_cb)(void*,wifi_promiscuous_pkt_type_t)=nullptr;
 inline bool sim_promisc_enabled=false;
+inline int esp_wifi_scan_stop(){return 0;}
+inline int esp_wifi_get_promiscuous(bool* v){*v=sim_promisc_enabled;return 0;}
 inline int esp_wifi_set_promiscuous(bool v){sim_promisc_enabled=v;return 0;}
 inline int esp_wifi_set_promiscuous_filter(const wifi_promiscuous_filter_t*){return 0;}
 inline void sim_wifi_sample(uint32_t us){

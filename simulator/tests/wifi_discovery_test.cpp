@@ -1,0 +1,81 @@
+#include "../../src/wifi_discovery_manager.h"
+#include "../../src/radio_manager.h"
+#include "../../src/wifi_beacon_manager.h"
+#include "../../src/sim/mock/WiFi.h"
+#include "../../src/sim/mock/esp_wifi.h"
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <atomic>
+#define CHECK(x) do { if(!(x)) std::abort(); } while(0)
+static void observer(const WifiBeacon*){}
+int main(){
+    lv_init();
+    radio_manager_init();
+    WiFi.mode(WIFI_OFF);
+    WiFi.scan_result=1;
+    CHECK(wifi_discovery_start() && WiFi.scan_passive);
+    CHECK(WiFi.getMode()==WIFI_STA && radio_job_busy());
+    CHECK(!wifi_discovery_start());
+    CHECK(!radio_job_begin(RadioJob::Weather));
+    wifi_discovery_tick();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Complete);
+    CHECK(wifi_discovery_count()==1 && wifi_discovery_network(0));
+    CHECK(std::strcmp(wifi_discovery_network(0)->ssid,"SIM")==0);
+    CHECK(!wifi_discovery_network(1) && WiFi.getMode()==WIFI_OFF && !radio_job_busy());
+
+    WiFi.mode(WIFI_STA);
+    WiFi.begin("Existing network");
+    CHECK(wifi_discovery_start());
+    wifi_discovery_tick();
+    CHECK(WiFi.getMode()==WIFI_STA && WiFi.status()==WL_CONNECTED);
+    WiFi.disconnect();
+    WiFi.mode(WIFI_OFF);
+
+    WiFi.scan_result=-1;
+    CHECK(wifi_discovery_start());
+    wifi_discovery_tick();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Running);
+    wifi_discovery_stop();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Cancelled && !radio_job_busy());
+    CHECK(WiFi.getMode()==WIFI_OFF);
+    CHECK(wifi_discovery_start());
+    // A busy transition must latch cancellation and retry, not lose the stop.
+    std::atomic<bool> held{false},release{false};
+    std::thread blocker([&]{
+        RadioTransition guard;CHECK(guard);held=true;
+        while(!release)std::this_thread::yield();
+    });
+    while(!held)std::this_thread::yield();
+    wifi_discovery_stop();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Running);
+    release=true;blocker.join();
+    wifi_discovery_tick();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Cancelled && !radio_job_busy());
+    CHECK(WiFi.getMode()==WIFI_OFF);
+    CHECK(wifi_discovery_start());
+    lv_tick_inc(WIFI_DISCOVERY_TIMEOUT_MS);
+    wifi_discovery_tick();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Failed && !radio_job_busy());
+    CHECK(WiFi.getMode()==WIFI_OFF);
+    WiFi.scan_result=WIFI_SCAN_FAILED;
+    CHECK(!wifi_discovery_start() && !radio_job_busy() && WiFi.getMode()==WIFI_OFF);
+
+    WiFi.scan_result=1;
+    CHECK(wifi_beacon_add(observer));
+    CHECK(!wifi_discovery_start());
+    wifi_beacon_remove(observer);
+    WiFi.mode(WIFI_STA);
+    esp_wifi_set_promiscuous(true);
+    CHECK(!wifi_discovery_start());
+    esp_wifi_set_promiscuous(false);
+    WiFi.mode(WIFI_MODE_AP);
+    CHECK(!wifi_discovery_start());
+    WiFi.mode(WIFI_OFF);
+    CHECK(radio_job_begin(RadioJob::TimeSync));
+    CHECK(!wifi_discovery_start());
+    radio_job_end(RadioJob::TimeSync);
+    CHECK(wifi_discovery_start());
+    wifi_discovery_tick();
+    CHECK(wifi_discovery_state()==WifiDiscoveryState::Complete);
+}

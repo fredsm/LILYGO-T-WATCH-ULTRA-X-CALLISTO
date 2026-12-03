@@ -3,6 +3,7 @@
 #include "adsb_screen.h"
 #include "scan_screen.h"
 #include "scan_radio.h"
+#include "wifi_discovery_manager.h"
 #include "nfc_reader_manager.h"
 #include "nfc_write_screen.h"
 #include "subghz_manager.h"
@@ -425,6 +426,7 @@ bool power_shutting_down() { return hold.armed() || requested || asleep; }
 void screenlock() {
     if (locked) return;
     locked = true;
+    wifi_discovery_stop();
     sync_input();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
@@ -440,6 +442,7 @@ void screenunlock() {
 void screenoff() {
     if (off) return;
     scan_screen_stop();
+    wifi_discovery_stop();
     gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
     gps_manager_pause_foreground();
@@ -776,6 +779,7 @@ void deepsleep(){
             if(!addon_sdk_shutdown_poll())blocked|=BlockAddon;
 #endif
             mouse_hid_tick();
+            wifi_discovery_stop();
             if(scan_radio_running())scan_radio_stop();
             if(radio_job_busy() || mouse_hid_is_running() || scan_radio_running())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
