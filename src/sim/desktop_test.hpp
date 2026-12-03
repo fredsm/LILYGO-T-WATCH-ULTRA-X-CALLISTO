@@ -1,3 +1,4 @@
+#include "../wifi_audit_screen.h"
 #pragma once
 #include "panel.hpp"
 #ifdef TWATCH_ADDON_SDK
@@ -70,8 +71,8 @@ public:
         check(settings_screen_is_active,"quick Settings shortcut opens settings");key(SDLK_F4,watch_id);
         swipe(205,100,0,240);swipe(5,400,0,-300);check(home,"quick controls returns home");
         swipe(205,330,0,-240);check(tools_screen_is_active,"up opens tools");
-        steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Wardriver");if(!label){ok=false;return;}lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);});wait();
-        check(wardriver_screen_is_active,"Tools opens Wardriver");swipe(55,12,300,0);check(tools_screen_is_active,"Wardriver returns to Tools");
+        steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"WiFi Audit");if(!label){ok=false;return;}lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);});wait();
+        check(wifi_audit_screen_is_active,"Tools opens WiFi Audit");key(SDLK_F4,watch_id);check(tools_screen_is_active,"WiFi Audit returns to Tools");
 #ifdef TWATCH_ADDON_SDK
         check([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return addon_sdk_enabled()&&lv_obj_has_state(panel.sdk,LV_STATE_CHECKED)&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"SDK enabled by default");
         tap_panel(panel.sdk);

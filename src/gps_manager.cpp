@@ -50,7 +50,7 @@ bool gps_manager_powered(){return owners!=0;}
 bool gps_manager_has_owner(GpsClient c){return (owners&client_mask(c))!=0;}
 uint32_t gps_manager_owners(){return owners;}
 const char* gps_manager_client_name(GpsClient c){
-    static const char* const names[]={"Manual","Car Finder","Map","Waypoints","Track Logger","Mesh sharing","ADS-B"};
+    static const char* const names[]={"Manual","Car Finder","Map","Waypoints","Track Logger","Mesh sharing","ADS-B","Wireless survey"};
     return unsigned(c)<unsigned(GpsClient::Count)?names[unsigned(c)]:"Unknown";
 }
 GpsSnapshot gps_manager_fix(){

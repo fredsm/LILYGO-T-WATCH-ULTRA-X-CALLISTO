@@ -6,7 +6,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
-#include <MD5Builder.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -25,19 +24,6 @@ static volatile CamAuditPhase s_phase = CA_IDLE;
 static volatile int     s_scanned = 0;
 static volatile int     s_total   = 0;
 static QueueHandle_t    s_q = nullptr;
-
-// Well-known IP-camera / DVR default credentials, tried against any camera that
-// answers 401. Small, high-hit-rate list (Hikvision admin:12345, Dahua/generic
-// admin:admin, Axis root:pass, Foscam admin:<blank>, …).
-struct Cred { const char *u; const char *p; };
-static const Cred CREDS[] = {
-    {"admin", "admin"},   {"admin", ""},        {"admin", "12345"},
-    {"admin", "123456"},  {"admin", "1234"},    {"admin", "password"},
-    {"admin", "admin123"},{"admin", "9999"},    {"admin", "4321"},
-    {"root",  "root"},    {"root",  "pass"},    {"root",  "12345"},
-    {"root",  "admin"},   {"service","service"},{"supervisor","supervisor"},
-};
-#define NCREDS (int)(sizeof(CREDS) / sizeof(CREDS[0]))
 
 // ---- low-level probe helpers -----------------------------------------------
 
@@ -68,97 +54,6 @@ static void lower_copy(char *dst, const char *src, int n)
     dst[i] = '\0';
 }
 
-// Extract a token/quoted value for `key` from a WWW-Authenticate line.
-static bool www_val(const char *resp, const char *key, char *out, int n)
-{
-    size_t klen = strlen(key);
-    const char *hit = nullptr;
-    for (const char *p = resp; *p; p++)
-        if (strncasecmp(p, key, klen) == 0) { hit = p + klen; break; }
-    if (!hit) return false;
-    while (*hit == ' ' || *hit == '=') hit++;
-    bool q = (*hit == '"');
-    if (q) hit++;
-    int i = 0;
-    while (*hit && i < n - 1) {
-        if (q && *hit == '"') break;
-        if (!q && (*hit == ',' || *hit == ' ' || *hit == '\r' || *hit == '\n')) break;
-        out[i++] = *hit++;
-    }
-    out[i] = '\0';
-    return i > 0;
-}
-
-static bool ci_contains(const char *hay, const char *needle)
-{
-    size_t nl = strlen(needle);
-    for (const char *p = hay; *p; p++)
-        if (strncasecmp(p, needle, nl) == 0) return true;
-    return false;
-}
-
-static const char B64[] =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-static void b64_encode(const char *in, char *out)
-{
-    int len = strlen(in), o = 0;
-    for (int i = 0; i < len; i += 3) {
-        uint32_t v = (uint8_t)in[i] << 16;
-        if (i + 1 < len) v |= (uint8_t)in[i + 1] << 8;
-        if (i + 2 < len) v |= (uint8_t)in[i + 2];
-        out[o++] = B64[(v >> 18) & 63];
-        out[o++] = B64[(v >> 12) & 63];
-        out[o++] = (i + 1 < len) ? B64[(v >> 6) & 63] : '=';
-        out[o++] = (i + 2 < len) ? B64[v & 63] : '=';
-    }
-    out[o] = '\0';
-}
-
-static void md5hex(const char *s, char *out33)
-{
-    MD5Builder b;
-    b.begin();
-    b.add((uint8_t *)s, strlen(s));
-    b.calculate();
-    b.getChars(out33);   // 32 hex chars + NUL
-}
-
-// Build the Authorization header value for Basic or Digest auth.
-static void build_auth(char *out, int outn, bool digest, const char *realm,
-                       const char *nonce, const char *qop, const char *method,
-                       const char *uri, const char *user, const char *pass)
-{
-    if (!digest) {
-        char up[96], b64[160];
-        snprintf(up, sizeof(up), "%s:%s", user, pass);
-        b64_encode(up, b64);
-        snprintf(out, outn, "Authorization: Basic %s", b64);
-        return;
-    }
-    char ha1in[160], ha1[33], ha2in[160], ha2[33], resp[33];
-    snprintf(ha1in, sizeof(ha1in), "%s:%s:%s", user, realm, pass); md5hex(ha1in, ha1);
-    snprintf(ha2in, sizeof(ha2in), "%s:%s", method, uri);          md5hex(ha2in, ha2);
-    if (qop && qop[0]) {
-        char ri[220];
-        snprintf(ri, sizeof(ri), "%s:%s:%s:%s:%s:%s",
-                 ha1, nonce, "00000001", "1337c0de", qop, ha2);
-        md5hex(ri, resp);
-        snprintf(out, outn,
-                 "Authorization: Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", "
-                 "uri=\"%s\", qop=%s, nc=00000001, cnonce=\"1337c0de\", "
-                 "response=\"%s\", algorithm=MD5",
-                 user, realm, nonce, uri, qop, resp);
-    } else {
-        char ri[140];
-        snprintf(ri, sizeof(ri), "%s:%s:%s", ha1, nonce, ha2);
-        md5hex(ri, resp);
-        snprintf(out, outn,
-                 "Authorization: Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", "
-                 "uri=\"%s\", response=\"%s\", algorithm=MD5",
-                 user, realm, nonce, uri, resp);
-    }
-}
-
 // ---- service probes --------------------------------------------------------
 
 // RTSP probe. Returns CL_RTSP_OPEN / CL_RTSP_AUTH, or 0 if not RTSP.
@@ -185,47 +80,6 @@ static uint8_t probe_rtsp(IPAddress ip, uint16_t port)
     return CL_RTSP_AUTH;
 }
 
-// Try the default-cred list against an RTSP endpoint that needs auth.
-// Returns the matching CREDS[] index, or -1.
-static int rtsp_try_creds(IPAddress ip, uint16_t port)
-{
-    WiFiClient c;
-    if (!c.connect(ip, port, 700)) return -1;
-    char ips[16], uri[48], req[700], resp[512];
-    snprintf(ips, sizeof(ips), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-    snprintf(uri, sizeof(uri), "rtsp://%s:%u/", ips, port);
-
-    int cseq = 1;
-    snprintf(req, sizeof(req), "DESCRIBE %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: 1337\r\n\r\n", uri, cseq++);
-    c.print(req);
-    read_resp(c, resp, sizeof(resp), 800);
-    if (status_code(resp) != 401) { c.stop(); return -1; }
-
-    bool digest = ci_contains(resp, "Digest");
-    char realm[80] = "", nonce[96] = "", qop[24] = "";
-    www_val(resp, "realm", realm, sizeof(realm));
-    if (digest) { www_val(resp, "nonce", nonce, sizeof(nonce)); www_val(resp, "qop", qop, sizeof(qop)); }
-
-    for (int k = 0; k < NCREDS && s_run; k++) {
-        char auth[560];
-        build_auth(auth, sizeof(auth), digest, realm, nonce, qop, "DESCRIBE", uri, CREDS[k].u, CREDS[k].p);
-        if (!c.connected()) { c.stop(); if (!c.connect(ip, port, 700)) break; }
-        snprintf(req, sizeof(req),
-                 "DESCRIBE %s RTSP/1.0\r\nCSeq: %d\r\n%s\r\nAccept: application/sdp\r\nUser-Agent: 1337\r\n\r\n",
-                 uri, cseq++, auth);
-        c.print(req);
-        int n = read_resp(c, resp, sizeof(resp), 800);
-        int cc = (n > 0) ? status_code(resp) : -1;
-        if (cc == 200) { c.stop(); return k; }
-        if (cc == 401 && digest) {   // server may rotate the nonce on failure
-            char nn[96] = "";
-            if (www_val(resp, "nonce", nn, sizeof(nn))) strncpy(nonce, nn, sizeof(nonce) - 1);
-        }
-    }
-    c.stop();
-    return -1;
-}
-
 // HTTP probe. Returns 1 if the response looks like a camera/DVR, else 0.
 // *needs_auth set true when the server answered 401.
 static int http_probe(IPAddress ip, uint16_t port, bool *needs_auth)
@@ -250,44 +104,6 @@ static int http_probe(IPAddress ip, uint16_t port, bool *needs_auth)
     for (unsigned i = 0; i < sizeof(sig) / sizeof(sig[0]); i++)
         if (strstr(low, sig[i])) return 1;
     return 0;
-}
-
-static int http_try_creds(IPAddress ip, uint16_t port)
-{
-    // Fetch the challenge once.
-    char ips[16], req[700], resp[768];
-    snprintf(ips, sizeof(ips), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-    {
-        WiFiClient c;
-        if (!c.connect(ip, port, 600)) return -1;
-        snprintf(req, sizeof(req), "GET / HTTP/1.0\r\nHost: %s\r\nUser-Agent: 1337\r\n\r\n", ips);
-        c.print(req);
-        read_resp(c, resp, sizeof(resp), 700);
-        c.stop();
-        if (status_code(resp) != 401) return -1;
-    }
-    bool digest = ci_contains(resp, "Digest");
-    char realm[80] = "", nonce[96] = "", qop[24] = "";
-    www_val(resp, "realm", realm, sizeof(realm));
-    if (digest) { www_val(resp, "nonce", nonce, sizeof(nonce)); www_val(resp, "qop", qop, sizeof(qop)); }
-
-    for (int k = 0; k < NCREDS && s_run; k++) {
-        WiFiClient c;
-        if (!c.connect(ip, port, 600)) continue;
-        char auth[560];
-        build_auth(auth, sizeof(auth), digest, realm, nonce, qop, "GET", "/", CREDS[k].u, CREDS[k].p);
-        snprintf(req, sizeof(req), "GET / HTTP/1.0\r\nHost: %s\r\n%s\r\nUser-Agent: 1337\r\n\r\n", ips, auth);
-        c.print(req);
-        int n = read_resp(c, resp, sizeof(resp), 700);
-        int cc = (n > 0) ? status_code(resp) : -1;
-        c.stop();
-        if (cc == 200) return k;
-        if (cc == 401 && digest) {
-            char nn[96] = "";
-            if (www_val(resp, "nonce", nn, sizeof(nn))) strncpy(nonce, nn, sizeof(nonce) - 1);
-        }
-    }
-    return -1;
 }
 
 // ---- audit task ------------------------------------------------------------
@@ -340,14 +156,8 @@ static void probe_host(const PingDevice *d)
             level = CL_RTSP_OPEN;
             snprintf(note, sizeof(note), "RTSP OPEN :%u", port);
         } else {
-            int ci = rtsp_try_creds(addr, port);
-            if (ci >= 0) {
-                level = CL_DEFAULT_CREDS;
-                snprintf(note, sizeof(note), "DEFAULT %s:%s", CREDS[ci].u, CREDS[ci].p);
-            } else {
-                level = CL_RTSP_AUTH;
-                snprintf(note, sizeof(note), "RTSP auth :%u", port);
-            }
+            level = CL_RTSP_AUTH;
+            snprintf(note, sizeof(note), "RTSP auth :%u", port);
         }
         break;
     }
@@ -358,19 +168,8 @@ static void probe_host(const PingDevice *d)
             bool na = false;
             if (!http_probe(addr, http_ports[p], &na)) continue;
             port = http_ports[p];
-            if (na) {
-                int ci = http_try_creds(addr, port);
-                if (ci >= 0) {
-                    level = CL_DEFAULT_CREDS;
-                    snprintf(note, sizeof(note), "DEFAULT %s:%s @http", CREDS[ci].u, CREDS[ci].p);
-                } else {
-                    level = CL_HTTP;
-                    snprintf(note, sizeof(note), "HTTP auth :%u", port);
-                }
-            } else {
-                level = CL_HTTP;
-                snprintf(note, sizeof(note), "HTTP cam :%u", port);
-            }
+            level = CL_HTTP;
+            snprintf(note, sizeof(note), na ? "HTTP auth :%u" : "HTTP cam :%u", port);
             break;
         }
     }
@@ -430,7 +229,7 @@ static void audit_task(void *)
 
 bool cam_audit_start()
 {
-    if(!tool_policy_enabled("Cameras"))return false;
+    if(!tool_policy_enabled("WiFi"))return false;
     if (s_run) return true;
     if(s_task)return false;
     if (WiFi.status() != WL_CONNECTED) return false;

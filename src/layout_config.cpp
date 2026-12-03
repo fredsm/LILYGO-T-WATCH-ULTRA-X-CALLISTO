@@ -11,11 +11,11 @@
 namespace {
 // Order matches the existing compiled Tools menu; labels are stable config IDs.
 const char* const tools[]={
-    "Time","Wardriver","Scanner","WiFi","Analyze","Mouse",
-    "Pager","LoRa Radio","Evil Twin","Flock",
-    "Radar","Task Mgr","Pet","Pwn","Cameras","Deauth","ARP MitM",
+    "Time","WiFi Audit","Scanner","WiFi","Mouse",
+    "Pager","LoRa Radio","Evil Twin",
+    "Radar","Task Mgr","Pet","Pwn","Deauth","ARP MitM",
     "BLE Audit","BLE Spoof","Sub-GHz Radio",
-    "API Tools","NFC","Waterfall","ESP-NOW","GPS",
+    "API Tools","NFC","ESP-NOW","GPS",
     "Mic Rec","Assist","Panel","WPA3 SAE","Layout Manager","SD Manager","Memory Details"
 };
 static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory mismatch");

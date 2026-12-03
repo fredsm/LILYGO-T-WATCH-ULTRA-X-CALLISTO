@@ -14,6 +14,7 @@
 #include "../../src/pager.h"
 #include "../../src/sim/mock/SD.h"
 #include "../../src/wardriver_screen.h"
+#include "../../src/wifi_audit_screen.h"
 #include "../../src/meshtastic_screen.h"
 #include "../../src/nodes_screen.h"
 #include "../../src/send_message_screen.h"
@@ -115,7 +116,7 @@ int main(){
  auto* grid=lv_obj_get_child(lv_screen_active(),1);
  if(!check(lv_obj_get_height(lv_obj_get_child(grid,0))==128,"compact tools tiles"))return 52;
  // Compaction must keep the original colored artwork, not generic symbols.
- auto* analyze_title=label(lv_screen_active(),"Analyze");
+ auto* analyze_title=label(lv_screen_active(),"WiFi Audit");
  auto* analyzer_art=analyze_title?lv_obj_get_child(lv_obj_get_parent(analyze_title),1):nullptr;
  if(!check(analyzer_art&&lv_obj_get_child_count(analyzer_art)==8,"original analyzer artwork retained"))return 53;
  auto* analyzer_bar=lv_obj_get_child(analyzer_art,4);
@@ -130,13 +131,13 @@ int main(){
  if(!check(tools_screen_is_active() && lv_obj_get_scroll_top(grid)>0,"tools inward swipe scrolls tiles"))return 12;
  sim::show_home();pump();
  swipe(205,330,0,-240);
- auto* wardriver=label(lv_screen_active(),"Wardriver");if(!check(wardriver!=nullptr,"Wardriver tile exists"))return 40;
+ auto* wardriver=label(lv_screen_active(),"WiFi Audit");if(!check(wardriver!=nullptr,"WiFi Audit tile exists"))return 40;
  auto* wd_tile=lv_obj_get_parent(wardriver);lv_obj_scroll_to_view(wd_tile,LV_ANIM_OFF);pump();lv_area_t wd;lv_obj_get_coords(wd_tile,&wd);
  sample((wd.x1+wd.x2)/2,(wd.y1+wd.y2)/2,true);sample((wd.x1+wd.x2)/2,(wd.y1+wd.y2)/2,false);pump();
- if(!check(wardriver_screen_is_active(),"Wardriver tile touch opens original screen"))return 41;
- swipe(55,12,300,0);if(!check(tools_screen_is_active(),"Wardriver swipe returns Tools"))return 42;
+ if(!check(wifi_audit_screen_is_active(),"WiFi Audit tile touch opens hub"))return 41;
+ sim::back_button_click();pump();if(!check(tools_screen_is_active(),"WiFi Audit Back returns Tools"))return 42;
  lv_obj_send_event(wd_tile,LV_EVENT_CLICKED,nullptr);pump();sim::back_button_click();pump();
- if(!check(tools_screen_is_active(),"Wardriver Back returns Tools"))return 43;
+ if(!check(tools_screen_is_active(),"WiFi Audit Back returns Tools"))return 43;
  auto* time=label(lv_screen_active(),"Time");if(!check(time!=nullptr,"Time tile exists"))return 20;
  auto* tile=lv_obj_get_parent(time);
  auto* layout=label(lv_screen_active(),"Layout Manager");

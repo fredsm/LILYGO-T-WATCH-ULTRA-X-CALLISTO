@@ -4,7 +4,7 @@
 
 // UI/main-task ownership API. Each logical consumer holds at most one lease.
 // Read immutable snapshots from any task; do not start/stop the UART there.
-enum class GpsClient : uint8_t { Manual, Car, Map, Waypoints, Track, Mesh, Adsb, Count };
+enum class GpsClient : uint8_t { Manual, Car, Map, Waypoints, Track, Mesh, Adsb, Survey, Count };
 bool gps_manager_acquire(GpsClient client);
 void gps_manager_release(GpsClient client);
 void gps_manager_force_off();

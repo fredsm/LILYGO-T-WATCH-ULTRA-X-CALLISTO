@@ -11,6 +11,11 @@
 #include "../../src/scan_radio.h"
 #include "../../src/wifi_beacon_manager.h"
 #include "../../src/wifi_discovery_manager.h"
+#include "../../src/wifi_audit_screen.h"
+#include "../../src/wifi_tools_screen.h"
+#include "../../src/wardriver_screen.h"
+#include "../../src/pet_screen.h"
+#include "../../src/radio_manager.h"
 #include "WiFi.h"
 #include "../../src/power_manager.h"
 #include "../../src/sim/screens.hpp"
@@ -129,6 +134,20 @@ int main(){
  CHECK(open("wifi"));CHECK(click("SCAN"));screenoff();pump();CHECK(WiFi.getMode()==WIFI_OFF);screenon();
  WiFi.scan_result=1;CHECK(click("SCAN"));pump();CHECK(wifi_discovery_state()==WifiDiscoveryState::Complete);
  CHECK(WiFi.getMode()==WIFI_OFF);CHECK(label(lv_screen_active(),"SIM"));
+ // WiFi Audit and its nested pages use passive discovery; no automatic radio.
+ CHECK(open("wifi_audit"));CHECK(WiFi.getMode()==WIFI_OFF);
+ CHECK(click("Access Points"));CHECK(WiFi.getMode()==WIFI_OFF);
+ CHECK(click("SCAN"));pump();CHECK(label(lv_screen_active(),"Scan complete"));CHECK(WiFi.getMode()==WIFI_OFF);
+ CHECK(wifi_audit_screen_back());CHECK(click("Channel Activity"));CHECK(radio_job_busy());
+ CHECK(wifi_audit_screen_back());CHECK(!radio_job_busy()&&WiFi.getMode()==WIFI_OFF);
+ CHECK(click("Packet Activity Waterfall"));CHECK(radio_job_busy());
+ CHECK(wifi_audit_screen_back());CHECK(!radio_job_busy()&&WiFi.getMode()==WIFI_OFF);
+ CHECK(click("Wireless Survey"));CHECK(gps_manager_has_owner(GpsClient::Survey));
+ CHECK(click("START (60s)"));pump();CHECK(wardriver_is_running());
+ CHECK(wifi_audit_screen_back());CHECK(!wardriver_is_running());CHECK(!gps_manager_has_owner(GpsClient::Survey));
+ CHECK(open("pet"));CHECK(!wifi_beacon_active()&&WiFi.getMode()==WIFI_OFF);
+ CHECK(open("wifi_tools"));CHECK(click("ARP Audit"));CHECK(label(lv_screen_active(),"Cached LAN sweep mappings"));
+ CHECK(wifi_tools_screen_back());CHECK(click("Camera Service Discovery"));CHECK(!wifi_beacon_active());
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
  CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("Inspect advert"));CHECK(label(lv_screen_active(),"Advertisement inspector"));CHECK(click("Save raw snapshot"));CHECK(SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));CHECK(click("CLEAR"));CHECK(bpa_count()==0);
  CHECK(open("ble_signature"));CHECK(click("BUILT-IN"));CHECK(label(lv_screen_active(),"Built-in signature groups"));

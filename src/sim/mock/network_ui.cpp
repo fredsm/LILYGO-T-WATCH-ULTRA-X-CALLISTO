@@ -1,3 +1,6 @@
+#include "../../radio_manager.h"
+#include "WiFi.h"
+#include "esp_bt.h"
 #include "../../gps_manager.h"
 #include "../../meshtastic.h"
 #include "tool_policy.h"
@@ -12,7 +15,13 @@ float meshtastic_get_rssi(){return -70;}
 bool meshtastic_get_cad(){return false;}
 int meshtastic_get_rx_count(){return 0;}
 bool esp_now_link_set_active(bool v){
-    if(v&&!tool_policy_enabled("ESP-NOW"))return false;active=v;return true;}
+    if(v==active)return true;
+    if(v){
+        if(!tool_policy_enabled("ESP-NOW")||WiFi.getMode()!=WIFI_OFF||sim_ble_active||
+           !radio_session_begin(RadioSession::ESPNow))return false;
+        WiFi.mode(WIFI_STA);
+    }else{WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::ESPNow);}
+    active=v;return true;}
 bool esp_now_link_is_active(){return active;}
 uint32_t esp_now_link_self_id(){return 1;}
 const char* esp_now_link_self_name(){return "SIM watch";}

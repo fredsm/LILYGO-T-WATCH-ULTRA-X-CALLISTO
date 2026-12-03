@@ -1,3 +1,6 @@
+#include "radio_manager.h"
+#include "esp_bt.h"
+#include "scan_radio.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "esp_now_link.h"
@@ -397,11 +400,14 @@ bool esp_now_link_set_active(bool on)
     if(on&&!tool_policy_enabled("ESP-NOW"))return false;
     if (on == s_active) return true;
 
+    RadioTransition guard;
+    if(!guard)return false;
     if (on) {
+        if(radio_job_busy()||scan_radio_running()||WiFi.getMode()!=WIFI_OFF||esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
         if(!ensure_psram_table(s_msgs,ENOW_MAX_MESSAGES,MemoryOwner::ESPNow))return false;
+        if(!radio_session_begin(RadioSession::ESPNow))return false;
         s_prev_mode = WiFi.getMode();
-        WiFi.mode(WIFI_STA);
-        WiFi.disconnect(false, true);   // drop any association; keep radio up
+        if(!WiFi.mode(WIFI_STA)){radio_session_end(RadioSession::ESPNow);return false;}
         esp_wifi_set_ps(WIFI_PS_NONE);  // reliable RX for an idle listener
         esp_wifi_set_channel(ENOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
 
@@ -414,6 +420,7 @@ bool esp_now_link_set_active(bool on)
             // Roll back the radio to how we found it.
             if (s_prev_mode == WIFI_MODE_NULL) WiFi.mode(WIFI_OFF);
             else                               WiFi.mode(s_prev_mode);
+            radio_session_end(RadioSession::ESPNow);
             return false;
         }
         esp_now_set_pmk(s_group_key);
@@ -454,6 +461,7 @@ bool esp_now_link_set_active(bool on)
     }
     s_prev_mode = WIFI_MODE_NULL;
     s_active = false;
+    radio_session_end(RadioSession::ESPNow);
     return true;
 }
 

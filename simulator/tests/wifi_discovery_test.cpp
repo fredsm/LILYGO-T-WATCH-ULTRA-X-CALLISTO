@@ -1,4 +1,7 @@
 #include "../../src/wifi_discovery_manager.h"
+#include "../../src/wifi_audit.h"
+#include "../../src/scan_radio.h"
+#include "../../src/esp_now_link.h"
 #include "../../src/radio_manager.h"
 #include "../../src/wifi_beacon_manager.h"
 #include "../../src/sim/mock/WiFi.h"
@@ -10,6 +13,15 @@
 #define CHECK(x) do { if(!(x)) std::abort(); } while(0)
 static void observer(const WifiBeacon*){}
 int main(){
+    WifiDiscoveryNetwork a{},b{};
+    std::strcpy(a.ssid,"Example");std::strcpy(b.ssid,"Example");
+    b.bssid[5]=1;b.auth=1;
+    CHECK(wifi_audit_security_conflict(a,b));
+    a.auth=1;CHECK(!wifi_audit_security_conflict(a,b));
+    a.auth=0;b.bssid[5]=0;CHECK(!wifi_audit_security_conflict(a,b));
+    a.ssid[0]=0;b.bssid[5]=1;CHECK(!wifi_audit_security_conflict(a,b));
+    CHECK(wifi_audit_set_groups(0));CHECK(!wifi_audit_signature_selected("IP Camera"));
+    CHECK(wifi_audit_set_groups(WIFI_SIGNATURE_GROUP_ALL));CHECK(wifi_audit_signature_selected("IP Camera"));
     lv_init();
     radio_manager_init();
     WiFi.mode(WIFI_OFF);
@@ -78,4 +90,14 @@ int main(){
     CHECK(wifi_discovery_start());
     wifi_discovery_tick();
     CHECK(wifi_discovery_state()==WifiDiscoveryState::Complete);
+    CHECK(scan_radio_start(observer,nullptr));
+    CHECK(radio_session_active()==RadioSession::Survey);
+    CHECK(!radio_job_begin(RadioJob::Weather));
+    CHECK(!esp_now_link_set_active(true));
+    scan_radio_stop();
+    CHECK(radio_session_active()==RadioSession::None);
+    CHECK(esp_now_link_set_active(true));
+    CHECK(!wifi_discovery_start()&&!radio_job_begin(RadioJob::Weather));
+    CHECK(esp_now_link_set_active(false));
+    CHECK(radio_session_active()==RadioSession::None);
 }

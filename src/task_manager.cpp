@@ -61,7 +61,6 @@ static const Task TASKS[] = {
     { "Scanner",          scan_engine_running,     scan_engine_stop },
     { "Evil Twin portal", evil_portal_running,     evil_portal_stop },
     { "Flipper scan",     flipper_is_running,      flipper_stop },
-    { "Flock scan",       flock_is_running,        flock_stop },
     { "Evil Twin detect", evil_twin_is_running,    evil_twin_stop },
     { "Pwn capture",      handshake_is_running,    handshake_stop },
     { "Generic radio",     subghz_active,           stop_generic },

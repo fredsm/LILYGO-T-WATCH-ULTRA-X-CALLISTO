@@ -40,6 +40,8 @@ bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_
 #endif
 RadioStats stats;
 Owner owner{};
+RadioSession radio_session=RadioSession::None;
+Owner session_owner{};
 uint64_t job_started=0;
 }
 void radio_manager_init(){
@@ -61,6 +63,7 @@ bool radio_action_allowed(RadioAction action,bool wifi,bool ble){
     const bool job_active=stats.job!=RadioJob::None;
     const bool own=job_active && owner==current();
     if(wifi_action && job_active && !own)reason=RadioFailure::Busy;
+    if(radio_session!=RadioSession::None && session_owner!=current())reason=RadioFailure::Busy;
     if(action==RadioAction::WifiUp && ble)reason=RadioFailure::OtherRadio;
     if(action==RadioAction::BleUp && wifi)reason=RadioFailure::OtherRadio;
     if(action==RadioAction::BleUp && job_active)reason=RadioFailure::Busy;
@@ -78,12 +81,28 @@ void radio_action_record(RadioAction action,bool success,uint64_t us){
     if(!success)++stats.failures;
     if(us>maximum)maximum=us>UINT32_MAX?UINT32_MAX:uint32_t(us);
 }
+bool radio_session_begin(RadioSession session){
+    RadioTransition lock;
+    if(!lock)return false;
+    Guard g;
+    if(session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
+        ++stats.rejected;return false;
+    }
+    radio_session=session;session_owner=current();return true;
+}
+void radio_session_end(RadioSession session){
+    Guard g;
+    if(radio_session==session&&session_owner==current()){
+        radio_session=RadioSession::None;session_owner=Owner{};
+    }
+}
+RadioSession radio_session_active(){Guard g;return radio_session;}
 bool radio_job_begin(RadioJob job){
     RadioTransition lock;
     if(!lock)return false;
     bool bt=ble_live();
     Guard g;
-    if(job==RadioJob::None || stats.suspended || stats.job!=RadioJob::None || bt){
+    if(job==RadioJob::None || stats.suspended || stats.job!=RadioJob::None || radio_session!=RadioSession::None || bt){
         ++stats.rejected;return false;
     }
     stats.job=job;owner=current();job_started=now();return true;
@@ -111,6 +130,7 @@ const char* radio_job_name(RadioJob job){
         case RadioJob::Layout:return "Layout download";
         case RadioJob::Addon:return "Add-on HTTPS";
         case RadioJob::WifiDiscovery:return "WiFi discovery";
+        case RadioJob::WifiMonitor:return "WiFi monitor";
         default:return "Idle";
     }
 }

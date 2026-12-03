@@ -1,4 +1,7 @@
 #include "tool_policy.h"
+#include "wifi_audit_screen.h"
+#include "radio_manager.h"
+#include "esp_bt.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
 #include <LilyGoLib.h>
@@ -75,6 +78,7 @@ static void promisc_cb(void *buf, wifi_promiscuous_pkt_type_t type)
 static void start_analysis()
 {
     if (s_running) return;
+    if(WiFi.getMode()!=WIFI_OFF || radio_job_busy() || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return;
     // Snapshot the WiFi mode *before* we touch the radio so we can restore it
     // on the way out.
     s_prev_wifi_mode = WiFi.getMode();
@@ -87,9 +91,9 @@ static void start_analysis()
     s_cur_max_rssi = -127;
     s_total_pkts   = 0;
 
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-    esp_wifi_set_promiscuous(true);
+    if(!radio_job_begin(RadioJob::WifiMonitor))return;
+    if(!WiFi.mode(WIFI_STA)){radio_job_end(RadioJob::WifiMonitor);return;}
+    if(esp_wifi_set_promiscuous(true)!=0){WiFi.mode(WIFI_OFF);radio_job_end(RadioJob::WifiMonitor);return;}
     wifi_promiscuous_filter_t filt = { .filter_mask = WIFI_PROMIS_FILTER_MASK_ALL };
     esp_wifi_set_promiscuous_filter(&filt);
     esp_wifi_set_promiscuous_rx_cb(promisc_cb);
@@ -121,6 +125,7 @@ static void stop_analysis()
         WiFi.mode(s_prev_wifi_mode);
     }
     s_running = false;
+    radio_job_end(RadioJob::WifiMonitor);
 }
 
 // ---- per-tick state machine + redraw ---------------------------------------
@@ -219,9 +224,9 @@ static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_LEFT) {
+    if (dir == LV_DIR_TOP) {
         stop_analysis();
-        bt_analyze_screen_show();
+        wifi_audit_screen_show();
     }
 }
 
@@ -237,7 +242,7 @@ void analyze_screen_create()
 
     title_label = lv_label_create(screen);
     lv_obj_set_style_text_color(title_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title_label, &lv_font_montserrat_48, LV_PART_MAIN);
+    lv_obj_set_style_text_font(title_label, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_label_set_text(title_label, "WiFi");
     // Anchored at the top centre to match the PAGER / SETTINGS
     // screens. font_48 extends to ~y=56 from this origin; status/legend
@@ -293,13 +298,15 @@ void analyze_screen_create()
     lv_obj_set_pos(base, start_x, CHART_BOTTOM_Y);
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){analyze_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_timer_create(on_timer, 100, NULL);
 }
 
 void analyze_screen_show()
 {
-    if(!tool_policy_enabled("Analyze"))return;
+    if(!tool_policy_enabled("WiFi Audit"))return;
     start_analysis();
+    lv_label_set_text(title_label,s_running?"Channel Activity":"Radio busy");
     refresh();
     lv_scr_load(screen);
 }

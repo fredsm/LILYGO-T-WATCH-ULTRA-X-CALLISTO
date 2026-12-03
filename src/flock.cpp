@@ -204,63 +204,6 @@ bool flock_check(const uint8_t *mac6, int8_t rssi, const char *name, char source
     return true;
 }
 
-static bool s_flock_running = false;
-
-static void flock_beacon_cb(const WifiBeacon *b)
-{
-    flock_check(b->bssid, b->rssi, b->ssid, 'W');
-}
-
-static void flock_ble_cb(esp_ble_gap_cb_param_t *param)
-{
-    auto &res = param->scan_rst;
-
-    char name[33] = {};
-    const uint8_t *adv       = res.ble_adv;
-    int            total_len = (int)res.adv_data_len + (int)res.scan_rsp_len;
-    for (int pos = 0; pos < total_len; ) {
-        uint8_t seg_len = adv[pos];
-        if (seg_len == 0) break;
-        if (pos + 1 + (int)seg_len > total_len) break;
-        uint8_t ad_type    = adv[pos + 1];
-        int     ad_data_len = (int)seg_len - 1;
-        if ((ad_type == 0x08 || ad_type == 0x09) &&
-            ad_data_len > 0 && ad_data_len <= 32) {
-            if (ad_type == 0x09 || name[0] == '\0') {
-                memcpy(name, adv + pos + 2, ad_data_len);
-                name[ad_data_len] = '\0';
-            }
-        }
-        pos += 1 + (int)seg_len;
-    }
-
-    flock_check(res.bda, (int8_t)res.rssi, name, 'L');
-}
-
-bool flock_start()
-{
-    if(!tool_policy_enabled("Flock"))return false;
-    if (s_flock_running) return true;
-    // WiFi-only. Running WiFi-promiscuous + BLE scan together reliably crashes
-    // this S3 build (black screen + reboot) — same root cause fixed in Cameras
-    // OFF-AIR. Flock Safety / ALPR cameras are the primary target and are WiFi
-    // devices; BLE surveillance is covered by the AirTag/Meta tiles.
-    bool wifi_ok = wifi_beacon_add(flock_beacon_cb);
-    if (!wifi_ok) return false;
-    s_flock_running = true;
-    return true;
-}
-
-void flock_stop()
-{
-    if (!s_flock_running) return;
-    s_flock_running = false;
-    wifi_beacon_remove(flock_beacon_cb);
-    ble_scan_remove(flock_ble_cb);
-}
-
-bool flock_is_running() { return s_flock_running; }
-
 int flock_get_count() { return s_count; }
 
 void flock_reset_count()

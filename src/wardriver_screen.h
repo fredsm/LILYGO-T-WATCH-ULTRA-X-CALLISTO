@@ -11,3 +11,5 @@ bool wardriver_storage_pending();
 bool wardriver_is_running();
 int  wardriver_get_wifi_count();
 int  wardriver_get_bt_count();
+
+void wardriver_screen_stop();

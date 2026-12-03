@@ -10,6 +10,7 @@ struct WifiDiscoveryNetwork {
     int32_t rssi;
     uint8_t channel;
     bool open;
+    uint8_t auth;
 };
 enum class WifiDiscoveryState : uint8_t { Idle, Running, Complete, Cancelled, Failed };
 constexpr uint32_t WIFI_DISCOVERY_TIMEOUT_MS = 15000;
@@ -20,3 +21,5 @@ void wifi_discovery_stop();
 WifiDiscoveryState wifi_discovery_state();
 size_t wifi_discovery_count();
 const WifiDiscoveryNetwork* wifi_discovery_network(size_t index);
+
+uint32_t wifi_discovery_total_observations();

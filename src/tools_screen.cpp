@@ -34,6 +34,8 @@
 #include "sd_manager_screen.h"
 #include "diagnostics_screen.h"
 #include "wifi_screen.h"
+#include "wifi_audit_screen.h"
+#include "wifi_tools_screen.h"
 #include "analyze_screen.h"
 #include "threat_radar_screen.h"
 #include "adsb_screen.h"
@@ -66,7 +68,6 @@ void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *tools_screen;
 static lv_obj_t *t_eviltwin;  // opens the active Evil Twin panel (no colour swap)
-static lv_obj_t *t_flock;     // referenced by on_flock_clicked for colour swap
 static lv_obj_t *t_handshake; // referenced by on_handshake_clicked for colour swap
 static lv_obj_t *s_tools_grid = nullptr; // the scrollable tile grid, for on_gesture
 
@@ -96,24 +97,7 @@ static void on_gesture(lv_event_t *e)
 // repurposed as the ACTIVE Evil Twin panel (scan → clone → capture). No more
 // toggle/colour-swap here — it just opens the screen.
 
-static void set_flock_tile_running(bool running)
-{
-    lv_obj_set_style_bg_color(t_flock,
-        running ? lv_color_make(0x00, 0x55, 0x22)
-                : lv_color_make(0x11, 0x11, 0x11),
-        LV_PART_MAIN);
-}
 
-static void on_flock_clicked(lv_event_t *e)
-{
-    if (flock_is_running()) {
-        flock_stop();
-        set_flock_tile_running(false);
-    } else {
-        bool ok = flock_start();
-        set_flock_tile_running(ok);
-    }
-}
 
 // Passive WPA handshake / PMKID capture toggle. Green while capturing.
 static void set_handshake_tile_running(bool on)
@@ -417,83 +401,7 @@ static void draw_eviltwin_icon(lv_obj_t *tile)
 
 // Flock -- camera silhouette (rectangular body + circular lens) to represent
 // surveillance cameras and drones detected by OUI/name matching.
-static void draw_flock_icon(lv_obj_t *tile)
-{
-    lv_color_t cam_body  = lv_color_make(0x33, 0x33, 0x33);
-    lv_color_t cam_edge  = lv_color_make(0x66, 0x66, 0x66);
-    lv_color_t lens_ring = lv_color_make(0x88, 0x88, 0x88);
-    lv_color_t lens_fill = lv_color_make(0x11, 0x44, 0x88);
-    lv_color_t lens_glint= lv_color_make(0xAA, 0xCC, 0xFF);
-    lv_color_t alert_red = lv_color_make(0xCC, 0x22, 0x22);
 
-    // Camera body
-    lv_obj_t *body = lv_obj_create(tile);
-    art_size(body, 88, 56);
-    art_radius(body, 6, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(body, cam_body, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(body, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(body, cam_edge, LV_PART_MAIN);
-    art_border(body, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(body, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(body, LV_ALIGN_TOP_MID, 0, 30);
-
-    // Lens ring
-    lv_obj_t *lring = lv_obj_create(tile);
-    art_size(lring, 36, 36);
-    art_radius(lring, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(lring, lens_ring, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(lring, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(lring, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(lring, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(lring, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(lring, LV_ALIGN_TOP_MID, 0, 40);
-
-    // Lens fill
-    lv_obj_t *lfill = lv_obj_create(tile);
-    art_size(lfill, 26, 26);
-    art_radius(lfill, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(lfill, lens_fill, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(lfill, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(lfill, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(lfill, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(lfill, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(lfill, LV_ALIGN_TOP_MID, 0, 45);
-
-    // Lens glint
-    lv_obj_t *glint = lv_obj_create(tile);
-    art_size(glint, 7, 7);
-    art_radius(glint, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(glint, lens_glint, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(glint, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(glint, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(glint, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(glint, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(glint, LV_ALIGN_TOP_MID, -6, 48);
-
-    // Small mount stub on top of the body
-    lv_obj_t *mount = lv_obj_create(tile);
-    art_size(mount, 18, 10);
-    art_radius(mount, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(mount, cam_body, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(mount, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(mount, cam_edge, LV_PART_MAIN);
-    art_border(mount, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(mount, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(mount, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(mount, LV_ALIGN_TOP_MID, 0, 21);
-
-    // Red recording indicator dot (top-right of body)
-    lv_obj_t *rec = lv_obj_create(tile);
-    art_size(rec, 10, 10);
-    art_radius(rec, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(rec, alert_red, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(rec, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(rec, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(rec, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(rec, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(rec, LV_ALIGN_TOP_RIGHT, -24, 38);
-}
 
 // Lower-left: microSD card — rounded body with a chamfered top-left corner and
 // a row of gold contact pins. For the USB Mass Storage card-reader tool.
@@ -990,72 +898,7 @@ static void draw_handshake_icon(lv_obj_t *tile)
 // Cameras -- camera silhouette (body + lens + mount) with a small green WiFi
 // glyph, for the live surveillance-camera scanner (WiFi + BLE). Distinct from
 // the Flock detector tile by the green "networked scan" glyph.
-static void draw_camera_scan_icon(lv_obj_t *tile)
-{
-    lv_color_t body  = lv_color_make(0x33, 0x33, 0x33);
-    lv_color_t edge  = lv_color_make(0x66, 0x66, 0x66);
-    lv_color_t ring  = lv_color_make(0x88, 0x88, 0x88);
-    lv_color_t lens  = lv_color_make(0x11, 0x66, 0x55);
-    lv_color_t glint = lv_color_make(0xAA, 0xFF, 0xDD);
 
-    lv_obj_t *b = lv_obj_create(tile);
-    art_size(b, 88, 56);
-    art_radius(b, 6, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(b, body, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(b, edge, LV_PART_MAIN);
-    art_border(b, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(b, LV_ALIGN_TOP_MID, 0, 44);
-
-    lv_obj_t *lr = lv_obj_create(tile);
-    art_size(lr, 36, 36);
-    art_radius(lr, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(lr, ring, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(lr, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(lr, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(lr, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(lr, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(lr, LV_ALIGN_TOP_MID, 0, 54);
-
-    lv_obj_t *lf = lv_obj_create(tile);
-    art_size(lf, 26, 26);
-    art_radius(lf, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(lf, lens, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(lf, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(lf, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(lf, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(lf, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(lf, LV_ALIGN_TOP_MID, 0, 59);
-
-    lv_obj_t *g = lv_obj_create(tile);
-    art_size(g, 7, 7);
-    art_radius(g, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(g, glint, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(g, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(g, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(g, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(g, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(g, LV_ALIGN_TOP_MID, -6, 62);
-
-    lv_obj_t *m = lv_obj_create(tile);
-    art_size(m, 18, 10);
-    art_radius(m, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(m, body, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(m, edge, LV_PART_MAIN);
-    art_border(m, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(m, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(m, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(m, LV_ALIGN_TOP_MID, 0, 35);
-
-    lv_obj_t *w = lv_label_create(tile);
-    lv_obj_set_style_text_color(w, lv_color_make(0x33, 0xDD, 0x88), LV_PART_MAIN);
-    lv_obj_set_style_text_font(w, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_label_set_text(w, LV_SYMBOL_WIFI);
-    art_align(w, LV_ALIGN_TOP_RIGHT, -16, 30);
-}
 
 // Deauth -- red WiFi glyph over a burst of red "packets", for the dedicated
 // deauthentication transmitter.
@@ -1085,24 +928,7 @@ static void draw_deauth_icon(lv_obj_t *tile)
 
 // Waterfall -- cascata di righe colorate (blu->rosso, palette ESP32-DIV) per
 // l'Analizzatore Banda FFT (port identico del waterfall del Marauder C5).
-static void draw_waterfall_icon(lv_obj_t *tile)
-{
-    static const uint32_t cols[7] = {
-        0x1133AA, 0x2299CC, 0x22CC66, 0xCCCC22, 0xFF8822, 0xFF3322, 0xF0F0F0
-    };
-    for (int i = 0; i < 7; i++) {
-        lv_obj_t *r = lv_obj_create(tile);
-        art_size(r, 96, 12);
-        art_radius(r, 2, LV_PART_MAIN);
-        uint32_t c = cols[i];
-        lv_obj_set_style_bg_color(r, lv_color_make((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF), LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, LV_PART_MAIN);
-        art_border(r, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(r, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(r, LV_ALIGN_TOP_MID, 0, 34 + i * 15);
-    }
-}
+
 
 // ESP-NOW — two peer nodes joined by a link, in the same teal the ESP-NOW
 // screen uses. Conveys "two devices talking directly" at a glance.
@@ -1189,15 +1015,15 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
-    if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"Analyze"))return LV_SYMBOL_WIFI;
+    if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"WiFi Audit"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
-    if(!strcmp(name,"Wardriver")||!strcmp(name,"Cameras")||!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
+    if(!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
     if(!strcmp(name,"GPS"))return LV_SYMBOL_GPS;
-    if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE")||!strcmp(name,"Flock"))return LV_SYMBOL_WARNING;
+    if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE"))return LV_SYMBOL_WARNING;
     if(!strcmp(name,"API Tools"))return LV_SYMBOL_WIFI;
-    if(!strcmp(name,"Waterfall")||!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
+    if(!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
     if(!strcmp(name,"Panel")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
 
     return LV_SYMBOL_DIRECTORY;
@@ -1523,26 +1349,17 @@ void tools_screen_create()
     // The timepiece tiles (Alarm / Stopwatch / Timer / Calendar) used to live
     // at the bottom of this grid; the first Time tile now opens their menu.
     add_time_tile(grid);
-    lv_obj_t *t_wardriver = make_tile(grid, "Wardriver");
-    auto* wardriver_icon = lv_label_create(t_wardriver);
-    lv_label_set_text(wardriver_icon, LV_SYMBOL_EYE_OPEN);
-    lv_obj_set_style_text_font(wardriver_icon, &lv_font_montserrat_48, 0);
-    lv_obj_set_style_text_color(wardriver_icon, lv_color_hex(0x65caff), 0);
-    lv_obj_align(wardriver_icon, LV_ALIGN_TOP_MID, 0, 20);
-    lv_obj_add_event_cb(t_wardriver, [](lv_event_t*){wardriver_screen_show();}, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *t_scanner = make_tile(grid, "Scanner");
     lv_obj_t *t_wifi    = make_tile(grid, "WiFi");
-    lv_obj_t *t_analyze = make_tile(grid, "Analyze");
+    lv_obj_t *t_analyze = make_tile(grid, "WiFi Audit");
     lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
     lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
     t_eviltwin          = make_tile(grid, "Evil Twin");
-    t_flock             = make_tile(grid, "Flock");
     lv_obj_t *t_radar   = make_tile(grid, "Radar");
     lv_obj_t *t_task    = make_tile(grid, "Task Mgr");
     lv_obj_t *t_pet     = make_tile(grid, "Pet");
     t_handshake         = make_tile(grid, "Pwn");
-    lv_obj_t *t_cameras = make_tile(grid, "Cameras");
     lv_obj_t *t_deauth  = make_tile(grid, "Deauth");
     lv_obj_t *t_arp     = make_tile(grid, "ARP MitM");
     lv_obj_t *t_bleaudit = make_tile(grid, "BLE Audit");
@@ -1551,7 +1368,6 @@ void tools_screen_create()
     lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
     lv_obj_t *t_api = make_tile(grid, "API Tools");
     lv_obj_t *t_mifare  = make_tile(grid, "NFC");
-    lv_obj_t *t_waterfall = make_tile(grid, "Waterfall");
     lv_obj_t *t_espnow  = make_tile(grid, "ESP-NOW");
     lv_obj_t *t_gps     = make_tile(grid, "GPS");
     lv_obj_t *t_mic     = make_tile(grid, "Mic Rec");
@@ -1576,14 +1392,11 @@ void tools_screen_create()
     place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
     place_icon(art_canvas(t_mifare),   &ic_mifare);
     draw_eviltwin_icon(art_canvas(t_eviltwin));
-    draw_flock_icon(art_canvas(t_flock));
     draw_radar_icon(art_canvas(t_radar));
     place_icon(art_canvas(t_task), &ic_task);
     draw_pet_icon(art_canvas(t_pet));
     draw_handshake_icon(art_canvas(t_handshake));
-    draw_camera_scan_icon(art_canvas(t_cameras));
     draw_deauth_icon(art_canvas(t_deauth));
-    draw_waterfall_icon(art_canvas(t_waterfall));
     draw_espnow_icon(art_canvas(t_espnow));
     compact_art(art_canvas(t_gps),"GPS",false);
     compact_art(art_canvas(t_api),"API Tools",false);
@@ -1597,8 +1410,6 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_eviltwin, [](lv_event_t *) { evil_twin_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Flock tile toggles the surveillance-vendor detector (WiFi + BLE scan).
-    lv_obj_add_event_cb(t_flock, on_flock_clicked, LV_EVENT_CLICKED, NULL);
-    set_flock_tile_running(flock_is_running());
 
     // Radar tile opens the Threat Radar spatio-temporal correlation screen.
     lv_obj_add_event_cb(t_radar, [](lv_event_t *) { threat_radar_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -1637,13 +1448,12 @@ void tools_screen_create()
 
     // WiFi tile opens the site-survey + ping-sweep screen.
     lv_obj_add_event_cb(t_scanner, [](lv_event_t *) { scan_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_wifi, [](lv_event_t *) { wifi_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_wifi, [](lv_event_t *) { wifi_tools_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Analyze tile opens the WiFi channel utilisation visualisation.
-    lv_obj_add_event_cb(t_analyze, [](lv_event_t *) { analyze_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_analyze, [](lv_event_t *) { wifi_audit_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Cameras tile opens the live surveillance-camera scanner (WiFi + BLE).
-    lv_obj_add_event_cb(t_cameras, [](lv_event_t *) { camera_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Deauth tile opens the dedicated deauthentication transmitter.
     lv_obj_add_event_cb(t_deauth, [](lv_event_t *) { deauther_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -1664,7 +1474,6 @@ void tools_screen_create()
     lv_obj_add_event_cb(t_mifare, [](lv_event_t *) { nfc_tools_show(); }, LV_EVENT_CLICKED, NULL);
 
     // Waterfall tile opens the FFT band analyzer (identical to the Marauder C5).
-    lv_obj_add_event_cb(t_waterfall, [](lv_event_t *) { waterfall_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
     // ESP-NOW tile opens the out-of-mesh device-to-device messaging screen.
     lv_obj_add_event_cb(t_espnow, [](lv_event_t *) { espnow_screen_show(); }, LV_EVENT_CLICKED, NULL);
@@ -1721,7 +1530,6 @@ void tools_screen_show()
     // Re-sync the switch-tile colours: the Scanner (and others) can stop these
     // detectors behind our back, so reflect the real running state on entry
     // instead of leaving a stale green tile.
-    set_flock_tile_running(flock_is_running());
 
     main_loop_request_lvgl_priority(12);
     lv_scr_load(tools_screen);

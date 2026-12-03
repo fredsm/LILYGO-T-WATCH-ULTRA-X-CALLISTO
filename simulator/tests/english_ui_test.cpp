@@ -27,7 +27,7 @@ int main(){
         {"gatt_explorer","GATT","Scansione BLE"},
         {"scan","SCANNER","Aria pulita"},
         {"rid_spoof","TRANSMIT","TRASMETTI"},{"ble_spoof","START TEST",nullptr},{"ble_signature","BLE Signatures",nullptr},
-        {"waterfall","Band Analyzer","Analizzatore Banda"},
+        {"waterfall","Packet Waterfall","Analizzatore Banda"},
         {"subghz_radio","RF Monitor",nullptr},{"lora_radio","LoRa Radio",nullptr},
         {"calmati_remote","R:Stations","R:Staz"},{"calmati_remote","T-Dongle-C5",nullptr},
         {"calmati_targets","BACK","INDIETRO"},{"calmati_result","BACK","INDIETRO"},

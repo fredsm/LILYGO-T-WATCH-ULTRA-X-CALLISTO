@@ -13,7 +13,7 @@ namespace {
 WifiDiscoveryState state=WifiDiscoveryState::Idle;
 WifiDiscoveryNetwork* results=nullptr;
 size_t count=0;
-uint32_t started=0;
+uint32_t started=0,total_observations=0;
 bool powered_here=false, cancel_requested=false;
 
 // Called under the transition lock by the UI task which owns the job.
@@ -90,8 +90,10 @@ void wifi_discovery_tick(){
         if(mac)std::memcpy(r.bssid,mac,sizeof(r.bssid));
         r.rssi=WiFi.RSSI(i);
         r.channel=WiFi.channel(i);
-        r.open=WiFi.encryptionType(i)==WIFI_AUTH_OPEN;
+        r.auth=uint8_t(WiFi.encryptionType(i));
+        r.open=r.auth==WIFI_AUTH_OPEN;
     }
+    total_observations+=count;
     finish(WifiDiscoveryState::Complete,false);
 }
 void wifi_discovery_stop(){
@@ -103,3 +105,5 @@ void wifi_discovery_stop(){
 WifiDiscoveryState wifi_discovery_state(){return state;}
 size_t wifi_discovery_count(){return count;}
 const WifiDiscoveryNetwork* wifi_discovery_network(size_t i){return i<count?&results[i]:nullptr;}
+
+uint32_t wifi_discovery_total_observations(){return total_observations;}

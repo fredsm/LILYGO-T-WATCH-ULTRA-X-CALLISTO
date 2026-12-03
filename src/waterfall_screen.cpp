@@ -1,5 +1,8 @@
 #include "psram_table.h"
 #include "tool_policy.h"
+#include "wifi_audit_screen.h"
+#include "radio_manager.h"
+#include "esp_bt.h"
 #include "waterfall_screen.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
@@ -109,17 +112,19 @@ static void invalidate_canvas_rect(int lx, int ly, int lw, int lh)
 }
 
 // ---- WiFi promiscuous (stesso schema di analyze_screen) ---------------------
-static void start_wifi()
+static bool start_wifi()
 {
+    if(WiFi.getMode()!=WIFI_OFF || radio_job_busy() || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)return false;
     s_prev_mode = WiFi.getMode();
     s_pkts = 0;
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-    esp_wifi_set_promiscuous(true);
+    if(!radio_job_begin(RadioJob::WifiMonitor))return false;
+    if(!WiFi.mode(WIFI_STA)){radio_job_end(RadioJob::WifiMonitor);return false;}
+    if(esp_wifi_set_promiscuous(true)!=0){WiFi.mode(WIFI_OFF);radio_job_end(RadioJob::WifiMonitor);return false;}
     wifi_promiscuous_filter_t filt = { .filter_mask = WIFI_PROMIS_FILTER_MASK_ALL };
     esp_wifi_set_promiscuous_filter(&filt);
     esp_wifi_set_promiscuous_rx_cb(wf_promisc_cb);
     esp_wifi_set_channel(fftChans[s_chIdx], WIFI_SECOND_CHAN_NONE);
+    return true;
 }
 
 static void stop_wifi()
@@ -134,6 +139,7 @@ static void stop_wifi()
         WiFi.mode(s_prev_mode);
     }
     s_prev_mode = WIFI_MODE_NULL;
+    radio_job_end(RadioJob::WifiMonitor);
 }
 
 // ---- un frame: campiona 256x @5kHz -> FFT -> area-graph + riga waterfall -----
@@ -207,12 +213,13 @@ static void on_timer(lv_timer_t *)
 // ---- eventi -----------------------------------------------------------------
 static void on_canvas_click(lv_event_t *)
 {
+    if(!s_active)return;
     s_chIdx = (s_chIdx + 1) % nCh;
     esp_wifi_set_channel(fftChans[s_chIdx], WIFI_SECOND_CHAN_NONE);
     s_epoch = 0;
     if (fb) memset(fb, 0, (size_t)CV_W * CV_H * 2);
     lv_obj_invalidate(canvas);
-    lv_label_set_text_fmt(title_lbl, "Band Analyzer  Ch %d", fftChans[s_chIdx]);
+    lv_label_set_text_fmt(title_lbl, "Packet Waterfall  Ch %d", fftChans[s_chIdx]);
     s_lastPkt = s_pkts;
 }
 
@@ -221,7 +228,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         waterfall_screen_stop();
-        tools_screen_show();
+        wifi_audit_screen_show();
     }
 }
 
@@ -235,11 +242,12 @@ void waterfall_screen_create()
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){waterfall_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     title_lbl = lv_label_create(screen);
     lv_obj_set_style_text_font(title_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_text_color(title_lbl, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_label_set_text(title_lbl, "Band Analyzer  Ch 6");
+    lv_label_set_text(title_lbl, "Packet Waterfall  Ch 6");
     lv_obj_align(title_lbl, LV_ALIGN_TOP_MID, 0, 8);
 
     info_lbl = lv_label_create(screen);
@@ -265,13 +273,13 @@ void waterfall_screen_create()
 
 void waterfall_screen_show()
 {
-    if(!tool_policy_enabled("Waterfall"))return;
+    if(!tool_policy_enabled("WiFi Audit"))return;
     if (fb) memset(fb, 0, (size_t)CV_W * CV_H * 2);
     s_epoch = 0;
     s_lastPkt = 0;
     s_lastShow = millis();
-    start_wifi();
-    s_active = true;
+    s_active = start_wifi();
+    lv_label_set_text(info_lbl,s_active?"Packet activity only | tap channel":"Radio busy — turn other radio off");
     lv_obj_invalidate(canvas);
     lv_scr_load(screen);
 }

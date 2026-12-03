@@ -1,7 +1,8 @@
 #pragma once
 #include <stdint.h>
 
-enum class RadioJob : uint8_t { None, Weather, TimeSync, Adsb, Voice, Layout, Addon, WifiDiscovery };
+enum class RadioJob : uint8_t { None, Weather, TimeSync, Adsb, Voice, Layout, Addon, WifiDiscovery, WifiMonitor };
+enum class RadioSession : uint8_t { None, Survey, ESPNow };
 enum class RadioAction : uint8_t { WifiUp, WifiChange, WifiDown, BleUp, BleDown };
 enum class RadioFailure : uint8_t { None, Busy, OtherRadio, Suspended, LockTimeout, Driver, LowMemory };
 struct RadioStats {
@@ -33,6 +34,9 @@ private:
 // Called under the transition lock, using current driver state.
 bool radio_action_allowed(RadioAction action, bool wifi_initialized, bool ble_initialized);
 void radio_action_record(RadioAction action, bool success, uint64_t elapsed_us);
+bool radio_session_begin(RadioSession session);
+void radio_session_end(RadioSession session);
+RadioSession radio_session_active();
 bool radio_job_begin(RadioJob job);
 void radio_job_end(RadioJob job);
 bool radio_job_busy();

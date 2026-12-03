@@ -336,7 +336,7 @@ static void busy_notice(){s_radio_notice=true;s_radio_notice_at=millis();}
 static void begin_connect(const char *ssid, const char *pass)
 {
     RadioTransition transition;
-    if(!transition || radio_job_busy() || !WiFi.mode(WIFI_STA)){
+    if(!transition || radio_job_busy() || radio_session_active()!=RadioSession::None || !WiFi.mode(WIFI_STA)){
         busy_notice();s_state=WST_LIST;return;
     }
     strncpy(s_conn_ssid, ssid ? ssid : "", sizeof(s_conn_ssid) - 1);
@@ -411,7 +411,7 @@ static void on_btn1(lv_event_t *)
 static void on_btn2(lv_event_t *)   // DISCONNECT
 {
     RadioTransition transition;
-    if(!transition || radio_job_busy()){busy_notice();update_status();return;}
+    if(!transition || radio_job_busy() || radio_session_active()!=RadioSession::None){busy_notice();update_status();return;}
     pingsweep_stop();
     WiFi.disconnect(true);
     s_state = (s_net_count > 0) ? WST_LIST : WST_IDLE;
@@ -614,6 +614,7 @@ void wifi_screen_show()
 {
     if(!tool_policy_enabled("WiFi"))return;
     exit_password_mode();
+    s_net_count=wifi_discovery_count();
     if (wifi_discovery_state()==WifiDiscoveryState::Running){
         s_state=WST_SCANNING;
     } else if (WiFi.status() == WL_CONNECTED) {

@@ -28,14 +28,14 @@ void wifi_beacon_remove(wifi_beacon_cb_t cb){consumers.erase(std::remove(consume
 bool wifi_beacon_active(){return !consumers.empty();}
 void wifi_beacon_set_data_capture(bool){}
 bool cam_audit_start(){
-    if(!tool_policy_enabled("Cameras"))return false;camera=true;cam_queued=true;return true;}
+    if(!tool_policy_enabled("WiFi"))return false;camera=true;cam_queued=true;return true;}
 void cam_audit_stop(){camera=false;cam_queued=false;}
 bool cam_audit_is_running(){return camera&&cam_queued;}
 CamAuditPhase cam_audit_phase(){return camera?(cam_queued?CA_PROBE:CA_DONE):CA_IDLE;}
 int cam_audit_scanned(){return camera&&!cam_queued?1:0;}
 int cam_audit_total(){return 1;}
 bool cam_audit_next_finding(CamFinding* out){if(!cam_queued||!out)return false;*out={0xc0000214,{2,0,0,0,0,20},true,"SIM camera",CL_RTSP_AUTH,554,"SIM protected stream"};cam_queued=false;return true;}
-const char* flock_classify(const uint8_t*,const char* name){return name&&std::strstr(name,"SIM")?"SIM camera":nullptr;}
+const char* flock_classify(const uint8_t*,const char* name){return name&&std::strstr(name,"SIM")?"IP Camera":nullptr;}
 bool flock_check(const uint8_t*,int8_t,const char*,char){return true;}
 bool airtag_check(const uint8_t*,int8_t,uint8_t,const uint8_t* p,int len){size_t n;return len>0&&ble_find_my_data(p,len,n);}
 bool flipper_check(const uint8_t*,int8_t,uint8_t,const uint8_t*,int){return false;}
@@ -45,7 +45,7 @@ bool evil_twin_prepare(){return true;}
 bool counter_tail_prepare(){return true;}
 bool evil_twin_check(const uint8_t*,const char*,const char*,int8_t,uint8_t){return false;}
 #define DETECTOR(name,state,ref) bool name##_start(){if(!tool_policy_enabled(ref))return false;state=true;return true;} void name##_stop(){state=false;} bool name##_is_running(){return state;} int name##_get_count(){return state?1:0;} void name##_reset_count(){} void name##_bg_tick(){}
-DETECTOR(flock,flock,"Flock")
+int flock_get_count(){return 0;} void flock_reset_count(){} void flock_bg_tick(){}
 int airtag_get_count(){return 0;} void airtag_reset_count(){} void airtag_bg_tick(){}
 DETECTOR(flipper,flipper,"")
 int skimmer_get_count(){return 0;} void skimmer_reset_count(){} void skimmer_bg_tick(){}

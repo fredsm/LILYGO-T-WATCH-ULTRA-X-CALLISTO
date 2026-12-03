@@ -4,6 +4,12 @@
 #include "scan_screen.h"
 #include "scan_radio.h"
 #include "wifi_discovery_manager.h"
+#include "analyze_screen.h"
+#include "bt_analyze_screen.h"
+#include "waterfall_screen.h"
+#include "camera_screen.h"
+#include "esp_now_link.h"
+#include "wardriver_screen.h"
 #include "nfc_reader_manager.h"
 #include "nfc_write_screen.h"
 #include "subghz_manager.h"
@@ -69,7 +75,6 @@
 #include "onboarding.h"
 #include "mic_rec.h"
 #include "wake_word.h"
-#include "wardriver_screen.h"
 #include "mifare.h"
 #include "i2c_bus_manager.h"
 #include "qspi_display.h"
@@ -427,6 +432,7 @@ void screenlock() {
     if (locked) return;
     locked = true;
     wifi_discovery_stop();
+    wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
@@ -443,6 +449,7 @@ void screenoff() {
     if (off) return;
     scan_screen_stop();
     wifi_discovery_stop();
+    wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
     gps_manager_pause_foreground();
@@ -780,8 +787,9 @@ void deepsleep(){
 #endif
             mouse_hid_tick();
             wifi_discovery_stop();
+            if(esp_now_link_is_active())esp_now_link_set_active(false);
             if(scan_radio_running())scan_radio_stop();
-            if(radio_job_busy() || mouse_hid_is_running() || scan_radio_running())blocked|=BlockRadio;
+            if(radio_job_busy() || mouse_hid_is_running() || scan_radio_running() || esp_now_link_is_active())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
 #ifndef TWATCH_SIMULATOR
             alarm_service_audio();

@@ -26,6 +26,8 @@ SIM_SCREEN(calmati_targets, nullptr, calmati_targets_screen_show, calmati_target
 SIM_SCREEN(calmati_result, nullptr, show_results, calmati_result_screen_is_active, nullptr)
 SIM_SCREEN(settings, settings_screen_create, settings_screen_show, settings_screen_is_active, nullptr)
 SIM_SCREEN(layout_manager, layout_manager_screen_create, layout_manager_screen_show, layout_manager_screen_is_active, nullptr)
+SIM_SCREEN(wifi_tools, wifi_tools_screen_create, wifi_tools_screen_show, wifi_tools_screen_is_active, nullptr)
+SIM_SCREEN(wifi_audit, wifi_audit_screen_create, wifi_audit_screen_show, wifi_audit_screen_is_active, wifi_audit_screen_stop)
 SIM_SCREEN(wifi, wifi_screen_create, wifi_screen_show, wifi_screen_is_active, nullptr)
 SIM_SCREEN(bluetooth, bluetooth_screen_create, bluetooth_screen_show, bluetooth_screen_is_active, nullptr)
 SIM_SCREEN(analyze, analyze_screen_create, analyze_screen_show, analyze_screen_is_active, analyze_screen_stop)
@@ -56,7 +58,7 @@ SIM_SCREEN(nfc_write, nfc_write_screen_create, nfc_write_screen_show, nfc_write_
 SIM_SCREEN(nfc_memory, nfc_memory_screen_create, nfc_memory_screen_show, nfc_memory_screen_is_active, nullptr)
 SIM_SCREEN(pet, pet_screen_create, pet_screen_show, pet_screen_is_active, nullptr)
 SIM_SCREEN(voice, nullptr, show_voice, voice_active, nullptr)
-SIM_SCREEN(wardriver, wardriver_screen_create, wardriver_screen_show, wardriver_screen_is_active, nullptr)
+SIM_SCREEN(wardriver, wardriver_screen_create, wardriver_screen_show, wardriver_screen_is_active, wardriver_screen_stop)
 SIM_SCREEN(tools, tools_screen_create, tools_screen_show, tools_screen_is_active, nullptr)
 
 SIM_SCREEN(gps_navigation, gps_navigation_screen_create, gps_waypoints_show, gps_navigation_screen_is_active, gps_navigation_screen_stop)

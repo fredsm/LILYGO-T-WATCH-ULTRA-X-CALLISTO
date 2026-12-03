@@ -51,6 +51,8 @@ static void update_status()
 {
     if(radio_job_busy()){
         lv_label_set_text_fmt(status_label,"Radio busy: %s",radio_job_name(radio_manager_stats().job));
+    }else if(radio_session_active()!=RadioSession::None){
+        lv_label_set_text(status_label,radio_session_active()==RadioSession::Survey?"Wireless survey active":"ESP-NOW active");
     }else lv_label_set_text(status_label, radio_is_on() ? "Radio: ON" : "Radio: OFF");
 }
 
@@ -170,7 +172,7 @@ static void on_toggle(lv_event_t *)
 {
     radio_clear_failure();
     RadioTransition transition;
-    if(!transition || radio_job_busy()){
+    if(!transition || radio_job_busy() || radio_session_active()!=RadioSession::None){
         if(transition)radio_note_failure(RadioFailure::Busy,"Wi-Fi toggle");
         wifi_powered=radio_is_on();
         if(wifi_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);

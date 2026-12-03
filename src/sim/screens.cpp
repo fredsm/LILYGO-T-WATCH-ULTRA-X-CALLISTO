@@ -72,6 +72,8 @@
 #include "../calmati_result_screen.h"
 #include "../settings_screen.h"
 #include "../wifi_screen.h"
+#include "../wifi_audit_screen.h"
+#include "../wifi_tools_screen.h"
 #include "../bluetooth_screen.h"
 #include "../analyze_screen.h"
 #include "../bt_analyze_screen.h"

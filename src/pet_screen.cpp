@@ -1,10 +1,7 @@
+#include "wifi_discovery_manager.h"
 #include "tool_policy.h"
 #include "pet_screen.h"
-#include "pwnagotchi_peer.h"
-#include "threat_radar.h"
 #include "tools_screen.h"
-#include "wifi_beacon_manager.h"
-#include "handshake.h"
 #include "fish_img.h"
 #include <lvgl.h>
 #include <LilyGoLib.h>
@@ -59,9 +56,6 @@ static long     s_xp          = 0;
 static bool     s_xp_loaded   = false;
 static uint8_t  s_mood        = PET_BORED;
 static uint32_t s_mood_until  = 0;
-static int      s_last_peers  = 0;
-static int      s_last_pwnd   = 0;
-static bool     s_eat         = false;
 static bool     s_dirty       = false;
 static uint32_t s_last_save   = 0;
 
@@ -77,21 +71,7 @@ static int xp_into(long xp)  { return (int)(xp % 100); }
 // sees earns a little XP — XP then climbs anywhere there's WiFi, not only on the
 // rare handshake/peer/threat events. Deduped by BSSID; touched only on the WiFi
 // task, the count is read by on_tick on the main task.
-#define PET_NET_SEEN_MAX 96
-static uint8_t           s_net_seen[PET_NET_SEEN_MAX][6];
-static int               s_net_seen_count = 0;
-static volatile uint32_t s_nets_total = 0;
-static uint32_t          s_last_nets  = 0;
-
-static void pet_wifi_cb(const WifiBeacon *b)
-{
-    for (int i = 0; i < s_net_seen_count; i++)
-        if (memcmp(s_net_seen[i], b->bssid, 6) == 0) return;   // already counted
-    if (s_net_seen_count < PET_NET_SEEN_MAX) {
-        memcpy(s_net_seen[s_net_seen_count++], b->bssid, 6);
-        s_nets_total++;
-    }
-}
+static uint32_t s_last_nets=0;
 
 static void load_xp()
 {
@@ -160,19 +140,10 @@ static void load_fish_frames()
 
 static void refresh()
 {
-    if (s_mood == PET_EXCITED) {
-        if (s_eat) lv_label_set_text(s_speech, "nom! caught a handshake!");
-        else       lv_label_set_text_fmt(s_speech, "hi %s! blub!", pwnagotchi_last_name());
-    } else {
-        lv_label_set_text(s_speech, kSpeech[s_mood]);
-    }
-
-    lv_label_set_text_fmt(s_lvl, "LVL %d", level_of(s_xp));
-    lv_obj_set_width(s_bar_fill, 2 + (xp_into(s_xp) * 296) / 100);
-
-    int peers = pwnagotchi_peer_count();
-    lv_label_set_text_fmt(s_stats, "PWND %d   friends %d   xp %ld",
-        handshake_pwnd_count(), peers, s_xp);
+    lv_label_set_text(s_speech,s_mood==PET_EXCITED?"New network observations!":kSpeech[s_mood]);
+    lv_label_set_text_fmt(s_lvl,"LVL %d",level_of(s_xp));
+    lv_obj_set_width(s_bar_fill,2+(xp_into(s_xp)*296)/100);
+    lv_label_set_text_fmt(s_stats,"Observations %lu | XP %ld",(unsigned long)wifi_discovery_total_observations(),s_xp);
 
     // The SD pack is a single continuous swim (not life-stage groups), so the
     // whole loop plays in on_anim; the frame index is left alone here so the
@@ -184,38 +155,11 @@ static void on_tick(lv_timer_t *)
     if (!s_active) return;
     uint32_t now = millis();
 
-    // Wardriving XP: 1.5 per new WiFi network the pwnfish has swum past. XP is an
-    // integer, so award floor(1.5 * total) incrementally (2 nets = 3 xp).
-    uint32_t nets = s_nets_total;
-    if (nets > s_last_nets) {
-        s_xp += ((long)nets * 3 / 2) - ((long)s_last_nets * 3 / 2);
-        s_last_nets = nets;
-        s_dirty = true;
-    }
-
-    int peers  = pwnagotchi_peer_count();
-    int threat = threatradar_top_level();
-    int pwnd   = handshake_pwnd_count();
-
-    uint8_t newmood;
-    if (pwnd > s_last_pwnd) {
-        s_xp += 30L * (pwnd - s_last_pwnd);
-        s_last_pwnd = pwnd;
-        newmood = PET_EXCITED; s_eat = true;  s_mood_until = now + 5000; s_dirty = true;
-    } else if (peers > s_last_peers) {
-        s_xp += 50L * (peers - s_last_peers);
-        s_last_peers = peers;
-        newmood = PET_EXCITED; s_eat = false; s_mood_until = now + 6000; s_dirty = true;
-    } else if (threat >= TR_LVL_LIKELY) {
-        newmood = PET_WARY;    s_mood_until = now + 4000;
-    } else if (now < s_mood_until) {
-        newmood = s_mood;
-    } else {
-        newmood = peers > 0 ? PET_HAPPY : PET_BORED;
-    }
-    if (newmood == PET_WARY && s_mood != PET_WARY) { s_xp += 10; s_dirty = true; }
-    s_mood = newmood;
-
+    const auto nets=wifi_discovery_total_observations();
+    if(nets!=s_last_nets){
+        s_xp+=uint32_t(nets-s_last_nets);s_last_nets=nets;s_dirty=true;
+        s_mood=PET_EXCITED;s_mood_until=now+5000;
+    }else if(now>=s_mood_until)s_mood=PET_BORED;
     if (s_dirty && now - s_last_save > 15000) save_xp();
     refresh();
 }
@@ -246,7 +190,6 @@ static void on_gesture(lv_event_t *e)
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         s_active = false;
         if (s_dirty) save_xp();
-        wifi_beacon_remove(pet_wifi_cb);
         tools_screen_show();
     }
 }
@@ -258,6 +201,7 @@ void pet_screen_create()
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_screen,[](lv_event_t*){s_active=false;if(s_dirty)save_xp();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     // The fish — an image whose source is swapped each frame for the swim. Kept
     // in the TOP part of the screen (video-window style), stats below.
@@ -322,13 +266,10 @@ void pet_screen_show()
         lv_image_set_src(s_fish, &s_dsc[0]);
         lv_image_set_scale(s_fish, 384);   // 1.5x: 256x144 -> 384x216, fills the width
     }
-    s_last_peers = pwnagotchi_peer_count();
-    s_last_pwnd  = handshake_pwnd_count();
-    s_net_seen_count = 0; s_nets_total = 0; s_last_nets = 0;   // fresh wardriving tally
-    s_active = true;
-    wifi_beacon_add(pet_wifi_cb);      // power the scanner: meet peers + earn net XP
+    s_active=true;
+    on_tick(nullptr);
     refresh();
     lv_scr_load(s_screen);
 }
 
-bool pet_screen_is_active() { return s_active; }
+bool pet_screen_is_active() { return s_screen&&lv_screen_active()==s_screen; }

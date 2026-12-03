@@ -1,3 +1,5 @@
+#include "flock.h"
+#include "bt_analyze_screen.h"
 #include "tool_policy.h"
 #include "ble_pair_screen.h"
 #include "ble_pair_audit.h"
@@ -119,6 +121,10 @@ static void build_list()
                 if(n<0||size_t(n)>=sizeof(groups)-used)break;used+=size_t(n);
             }
             lv_label_set_text(match,groups);lv_obj_set_width(match,lv_pct(100));lv_label_set_long_mode(match,LV_LABEL_LONG_WRAP);
+        }
+        if(auto* vendor=flock_classify(d.mac,d.name)){
+            auto* match=lv_label_create(card);lv_obj_set_width(match,lv_pct(100));
+            lv_label_set_long_mode(match,LV_LABEL_LONG_WRAP);lv_label_set_text_fmt(match,"Possible vendor match: %s",vendor);
         }
         auto* inspect_btn=lv_btn_create(card);lv_obj_set_size(inspect_btn,160,34);
         auto* cap=lv_label_create(inspect_btn);lv_label_set_text(cap,"Inspect advert");lv_obj_center(cap);
@@ -262,7 +268,7 @@ void ble_pair_screen_create()
     lv_label_set_text(btn_clear_lbl, "CLEAR");
 
     list_box = lv_obj_create(screen);
-    lv_obj_set_size(list_box, 404, 216);
+    lv_obj_set_size(list_box, 404, 172);
     lv_obj_align(list_box, LV_ALIGN_TOP_MID, 0, 168);
     lv_obj_set_style_bg_color(list_box, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(list_box, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
@@ -278,6 +284,9 @@ void ble_pair_screen_create()
     lv_obj_t* sig=make_button(screen,360,43,lv_color_make(0x16,0x47,0x3f),nullptr);
     lv_label_set_text(lv_obj_get_child(sig,0),"Signatures / Monitor");lv_obj_align(sig,LV_ALIGN_BOTTOM_MID,0,-65);
     lv_obj_add_event_cb(sig,[](lv_event_t*){ble_pair_screen_stop();ble_signature_screen_show();},LV_EVENT_CLICKED,nullptr);
+    auto* activity=make_button(screen,360,40,lv_color_hex(0x16473f),nullptr);
+    lv_label_set_text(lv_obj_get_child(activity,0),"BLE Activity");lv_obj_align(activity,LV_ALIGN_BOTTOM_MID,0,-113);
+    lv_obj_add_event_cb(activity,[](lv_event_t*){ble_pair_screen_stop();bt_analyze_screen_show();},LV_EVENT_CLICKED,nullptr);
     auto* drone=make_button(screen,174,42,lv_color_hex(0x16473f),nullptr);
     lv_label_set_text(lv_obj_get_child(drone,0),"Drone ID");lv_obj_align(drone,LV_ALIGN_BOTTOM_LEFT,25,-15);
     lv_obj_add_event_cb(drone,[](lv_event_t*){ble_pair_screen_stop();drone_screen_show();},LV_EVENT_CLICKED,nullptr);

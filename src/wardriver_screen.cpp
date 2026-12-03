@@ -12,7 +12,10 @@ void clock_screen_get_local_time(struct tm *out);
 #ifndef TWATCH_SIMULATOR
 #include "freertos/task.h"
 #endif
-#include "gps_screen.h"
+#include "gps_manager.h"
+#include <cmath>
+#include "scan_radio.h"
+#include "wifi_audit_screen.h"
 #include "esp_gap_ble_api.h"
 #include "ble_scan_manager.h"
 #include "wifi_beacon_manager.h"
@@ -76,9 +79,8 @@ static int           total_bt_count   = 0;
 static volatile bool s_rollover_pending = false;
 static ToolQueue<RawAp> ap_queue;
 static volatile bool is_running  = false;
-static bool          bt_ready    = false;
 static bool          wd_wifi_en  = true;
-static bool          wd_bt_en    = true;
+static bool          wd_bt_en    = false;
 static char          csv_path[48] = {};
 static uint32_t      last_flush_ms = 0;
 static bool final_flush_pending = false;
@@ -210,17 +212,16 @@ static void drain_queue() {
     bool tm_valid = false;
 
     RawAp raw;
+    const auto fix=gps_manager_fix();
+    const bool fresh=fix.fresh(millis(),5000)&&fix.satellites>=4&&std::isfinite(fix.lat)&&std::isfinite(fix.lon)&&std::abs(fix.lat)<=90&&std::abs(fix.lon)<=180;
     while (ap_queue.receive(raw) == pdTRUE) {
+        if(!fresh)continue; // never write fabricated 0,0 or stale coordinates
         ApRecord *rec = ap_find(raw.mac);
         if (rec) {
             if (raw.rssi > rec->rssi) {
                 rec->rssi = raw.rssi;
-                if (instance.gps.location.isValid()) {
-                    rec->lat = instance.gps.location.lat();
-                    rec->lng = instance.gps.location.lng();
-                }
-                if (instance.gps.altitude.isValid())
-                    rec->alt = (float)instance.gps.altitude.meters();
+                rec->lat=fix.lat;rec->lng=fix.lon;
+                rec->alt=fix.altitude_valid?float(fix.altitude_m):0.0f;
             }
         } else {
             rec = ap_get_or_create(raw.mac);
@@ -252,9 +253,9 @@ static void drain_queue() {
                      tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
                      tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec);
 
-            rec->lat = instance.gps.location.isValid() ? instance.gps.location.lat() : 0.0;
-            rec->lng = instance.gps.location.isValid() ? instance.gps.location.lng() : 0.0;
-            rec->alt = instance.gps.altitude.isValid()  ? (float)instance.gps.altitude.meters() : 0.0f;
+            rec->lat = fix.lat;
+            rec->lng = fix.lon;
+            rec->alt = fix.altitude_valid ? float(fix.altitude_m) : 0.0f;
         }
     }
 }
@@ -365,7 +366,7 @@ static void roll_session() {
 
 // ─── Start / stop ──────────────────────────────────────────────
 static bool start_wardriving() {
-    if(!tool_policy_enabled("Wardriver"))return false;
+    if(!tool_policy_enabled("WiFi Audit")||!gps_manager_has_fix()||!gps_manager_has_owner(GpsClient::Survey))return false;
     evil_twin_prepare(); counter_tail_prepare();
     if (final_flush_pending && !flush_to_sd()) return false;
     final_flush_pending=false;
@@ -390,23 +391,9 @@ static bool start_wardriving() {
 
     open_new_csv();
 
-    if (wd_wifi_en) {
-        if (!wifi_beacon_add(wd_beacon_cb)) {
-            // WiFi init failed — clean up and bail
-            if (wd_bt_en && bt_ready) { ble_scan_remove(ble_gap_cb); bt_ready = false; }
-            ap_queue.close();
-            release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);
-            return false;
-        }
+    if(!scan_radio_start(wd_wifi_en?wd_beacon_cb:nullptr,wd_bt_en?ble_gap_cb:nullptr)){
+        ap_queue.close();release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);return false;
     }
-
-    if (wd_bt_en) {
-        // Hand BT lifecycle off to the shared manager so the AirTag sniffer
-        // (and any future BLE consumer) can run in parallel without us
-        // overwriting each other's GAP callback.
-        bt_ready = ble_scan_add(ble_gap_cb);
-    }
-
     last_flush_ms = millis();
     is_running    = true;
     return true;
@@ -419,17 +406,7 @@ void wardriver_stop() {
     }
     is_running = false;
 
-    if (wd_bt_en && bt_ready) {
-        // Manager ref-counts consumers; controller stays up if AirTag (or
-        // anything else) is still scanning.
-        ble_scan_remove(ble_gap_cb);
-        bt_ready = false;
-    }
-
-    if (wd_wifi_en) {
-        wifi_beacon_remove(wd_beacon_cb);
-    }
-
+    scan_radio_stop();
     drain_queue();
     ap_queue.close();
     final_flush_pending = storage_stats().media && !flush_to_sd();
@@ -461,7 +438,7 @@ static void on_start_stop(lv_event_t *) {
         if (!start_wardriving()) {
             // Memory alloc failed - undo the optimistic UI flip.
             lv_obj_set_style_bg_color(start_btn, lv_color_make(0x00, 0xCC, 0x44), LV_PART_MAIN);
-            lv_label_set_text(start_btn_label, "START");
+            lv_label_set_text(start_btn_label, "START (60s)");
             lv_obj_clear_state(wifi_toggle_sw, LV_STATE_DISABLED);
             lv_obj_clear_state(bt_toggle_sw,   LV_STATE_DISABLED);
         }
@@ -469,7 +446,7 @@ static void on_start_stop(lv_event_t *) {
         wardriver_stop();
         lv_obj_clear_state(wifi_toggle_sw, LV_STATE_DISABLED);
         lv_obj_clear_state(bt_toggle_sw,   LV_STATE_DISABLED);
-        bool gps_ok = gps_screen_has_lock();
+        bool gps_ok = gps_manager_has_fix();
         bool sd_ok  = instance.isCardReady();
         bool ready  = gps_ok && sd_ok && (wd_wifi_en || wd_bt_en);
         lv_obj_set_style_bg_color(start_btn,
@@ -477,7 +454,7 @@ static void on_start_stop(lv_event_t *) {
                   : lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
         if (ready) lv_obj_add_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
         else       lv_obj_clear_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_label_set_text(start_btn_label, "START");
+        lv_label_set_text(start_btn_label, "START (60s)");
     }
 }
 
@@ -486,7 +463,7 @@ static void on_gesture(lv_event_t *e) {
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_RIGHT)
-        tools_screen_show();
+        wifi_audit_screen_show();
 }
 
 // ─── UI helpers ────────────────────────────────────────────────
@@ -555,11 +532,12 @@ void wardriver_screen_create()
     lv_obj_clear_flag(wardriver_screen, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_add_event_cb(wardriver_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(wardriver_screen,[](lv_event_t*){wardriver_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     lv_obj_t *title = lv_label_create(wardriver_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(title, "WARDRIVER");
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_24, LV_PART_MAIN);
+    lv_label_set_text(title, "WIRELESS SURVEY");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 25);
 
     make_status_row(wardriver_screen, "GPS",     &gps_status_icon, 88);
@@ -568,6 +546,7 @@ void wardriver_screen_create()
     make_toggle_row(wardriver_screen, "WiFi Scan",      &wifi_toggle_sw, 220);
     make_toggle_row(wardriver_screen, "Bluetooth Scan", &bt_toggle_sw,   278);
 
+    lv_obj_clear_state(bt_toggle_sw,LV_STATE_CHECKED);
     lv_obj_add_event_cb(wifi_toggle_sw, on_wifi_toggle, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(bt_toggle_sw,   on_bt_toggle,   LV_EVENT_VALUE_CHANGED, NULL);
 
@@ -590,14 +569,15 @@ void wardriver_screen_create()
     // White: this button's bg toggles between START-green and STOP-red, so
     // the label must stay readable against both, not just the theme green.
     lv_obj_set_style_text_color(start_btn_label, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(start_btn_label, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(start_btn_label, "START");
+    lv_obj_set_style_text_font(start_btn_label, &lv_font_montserrat_24, LV_PART_MAIN);
+    lv_label_set_text(start_btn_label, "START (60s)");
     lv_obj_center(start_btn_label);
 }
 
 void wardriver_screen_show()
 {
-    if(!tool_policy_enabled("Wardriver"))return;
+    if(!tool_policy_enabled("WiFi Audit"))return;
+    gps_manager_acquire(GpsClient::Survey);
     wardriver_screen_update();
     lv_scr_load(wardriver_screen);
 }
@@ -615,12 +595,10 @@ void wardriver_bg_tick()
         return;
     }
 
-    // Only auto-stop on SD removal. GPS lock can come and go - especially
-    // during start_wardriving()'s WiFi init, which blocks the main loop
-    // long enough that TinyGPSPlus's age window expires. drain_queue()
-    // already handles gps.location.isValid()==false by writing lat=lng=0,
-    // and existing rows keep their captured fix - so dropping GPS lock
-    // is no reason to tear the whole session down.
+    if(!scan_radio_running()||!gps_manager_has_owner(GpsClient::Survey)){wardriver_stop();return;}
+
+    // Temporary loss of a fix is acceptable; observations without a fresh fix
+    // are discarded by drain_queue(). SD removal stops the session.
     if (!storage_stats().media) {
         wardriver_stop();
         lv_obj_clear_state(wifi_toggle_sw, LV_STATE_DISABLED);
@@ -651,7 +629,7 @@ int  wardriver_get_bt_count()   { return total_bt_count   + bt_count;   }
 
 void wardriver_screen_update()
 {
-    bool gps_ok = gps_screen_has_lock();
+    bool gps_ok = gps_manager_has_fix();
     lv_label_set_text(gps_status_icon, gps_ok ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE);
     lv_obj_set_style_text_color(gps_status_icon,
         gps_ok ? lv_color_make(0x00, 0xCC, 0x44) : lv_color_make(0xFF, 0x33, 0x33),
@@ -664,13 +642,14 @@ void wardriver_screen_update()
         LV_PART_MAIN);
 
     if (!is_running) {
+        lv_obj_clear_state(wifi_toggle_sw,LV_STATE_DISABLED);lv_obj_clear_state(bt_toggle_sw,LV_STATE_DISABLED);
         bool ready = gps_ok && sd_ok && (wd_wifi_en || wd_bt_en);
         lv_obj_set_style_bg_color(start_btn,
             ready ? lv_color_make(0x00, 0xCC, 0x44)
                   : lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
         if (ready) lv_obj_add_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
         else       lv_obj_clear_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_label_set_text(start_btn_label, "START");
+        lv_label_set_text(start_btn_label, "START (60s)");
     }
 
     char count_buf[32];
@@ -679,3 +658,5 @@ void wardriver_screen_update()
              total_bt_count + bt_count);
     lv_label_set_text(device_count_label, count_buf);
 }
+
+void wardriver_screen_stop(){wardriver_stop();gps_manager_release(GpsClient::Survey);}

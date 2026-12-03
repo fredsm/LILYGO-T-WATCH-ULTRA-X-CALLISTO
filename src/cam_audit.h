@@ -23,7 +23,6 @@ enum CamLevel {
     CL_HTTP   = 2,   // camera-looking HTTP UI reachable
     CL_RTSP_AUTH = 3,// RTSP present but DESCRIBE needs auth (401)
     CL_RTSP_OPEN = 4,// RTSP DESCRIBE returned 200 with no auth — stream exposed
-    CL_DEFAULT_CREDS = 5, // a default username/password worked — fully owned
 };
 
 struct CamFinding {

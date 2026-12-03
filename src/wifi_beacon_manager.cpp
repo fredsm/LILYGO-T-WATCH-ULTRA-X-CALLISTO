@@ -1,4 +1,5 @@
 #include "wifi_beacon_manager.h"
+#include "radio_manager.h"
 #include "pwnagotchi_peer.h"
 #include "handshake.h"
 #include "channel_ducb.h"
@@ -161,7 +162,7 @@ bool wifi_beacon_add(wifi_beacon_cb_t cb)
 
     for (int i = 0; i < WBM_MAX_CONSUMERS; i++) {
         if (!s_consumers[i]) {
-            if (s_count == 0 && !start_wifi()) return false;
+            if (s_count == 0 && (radio_job_busy() || !start_wifi())) return false;
             s_consumers[i] = cb;
             s_count++;
             return true;

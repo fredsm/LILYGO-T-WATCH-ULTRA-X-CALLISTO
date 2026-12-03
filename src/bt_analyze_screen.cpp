@@ -1,3 +1,6 @@
+#include "ble_pair_screen.h"
+#include "radio_manager.h"
+#include <WiFi.h>
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "bt_analyze_screen.h"
@@ -128,6 +131,7 @@ static void scan_cb(esp_ble_gap_cb_param_t *param)
 static void start_analysis()
 {
     if (s_running) return;
+    if(WiFi.getMode()!=WIFI_OFF || radio_job_busy())return;
     if (!ensure_psram_table(s_devs,BT_DEV_MAX,MemoryOwner::BTAnalyze)) return;
     memset(s_devs, 0, BT_DEV_MAX*sizeof(BtDev));
     s_pkts           = 0;
@@ -221,9 +225,9 @@ static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_RIGHT) {
+    if (dir == LV_DIR_TOP) {
         stop_analysis();
-        analyze_screen_show();
+        ble_pair_screen_show();
     }
 }
 
@@ -304,12 +308,13 @@ void bt_analyze_screen_create()
     lv_obj_align(axis_hint, LV_ALIGN_BOTTOM_MID, 0, -50);
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){bt_analyze_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_timer_create(on_timer, 500, NULL);
 }
 
 void bt_analyze_screen_show()
 {
-    if(!tool_policy_enabled("Analyze"))return;
+    if(!tool_policy_enabled("BLE Audit"))return;
     start_analysis();
     refresh();
     lv_scr_load(screen);

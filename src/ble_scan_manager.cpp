@@ -59,7 +59,7 @@ static bool stack_up()
 {
     RadioTransition transition;
     if(!transition)return false;
-    if(radio_job_busy()){radio_note_failure(RadioFailure::Busy,"BLE startup");return false;}
+    if(radio_job_busy()||radio_session_active()==RadioSession::ESPNow){radio_note_failure(RadioFailure::Busy,"BLE startup");return false;}
     if(radio_manager_stats().suspended){radio_note_failure(RadioFailure::Suspended,"BLE startup");return false;}
     const bool controller_was_idle=esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
     // Keep the Wi-Fi/BLE exclusion. Prefer Arduino shutdown, which also

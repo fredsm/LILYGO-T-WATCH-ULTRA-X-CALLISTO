@@ -192,16 +192,8 @@ void scan_engine_start()
     if (!s_queue) s_queue.open(SCAN_QUEUE_LEN,MemoryOwner::Scanner);
     if (!s_queue) return;
 
-    // Take EXCLUSIVE control of the radios. The standalone switch-detectors run
-    // their own continuous BLE scan / WiFi-promiscuous capture; leaving one on
-    // while scan_radio time-slices WiFi+BLE recreates the WiFi-promiscuous + BLE
-    // simultaneity that reliably crashes this build. Stop them all first (each
-    // is a no-op if it wasn't running) so the Scanner can't collide with them.
-    flipper_stop();
-    bpa_stop();
-    flock_stop();
-    handshake_stop();
-
+    // Respect existing owners; admission refuses busy radios rather than stopping
+    // unrelated tools. The scheduler is shared with wireless survey.
     scan_engine_reset();
     s_running = scan_radio_start(wifi_cb, ble_cb);
     if(!s_running)s_queue.close();

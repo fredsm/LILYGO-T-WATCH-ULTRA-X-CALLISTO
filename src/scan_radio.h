@@ -16,6 +16,7 @@
 // don't touch the radio managers directly.
 
 constexpr uint32_t SCAN_RADIO_SESSION_MS=60000;
+// Either callback may be null for a bounded single-radio session.
 bool scan_radio_start(wifi_beacon_cb_t wifi_cb, ble_scan_cb_t ble_cb);
 void scan_radio_stop();
 

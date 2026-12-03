@@ -80,9 +80,9 @@ int mifare_dict_total(){return 16;}
 bool mifare_dict_key(int s,uint8_t* type,uint8_t key[6]){if(!card||s!=0)return false;*type=0;std::memset(key,0xff,6);return true;}
 void scan_engine_start(){
     if(!tool_policy_enabled("Scanner")||scanner)return;scanner=scan_radio_start([](const WifiBeacon*){},[](esp_ble_gap_cb_param_t*){});if(scanner)devices=2;}
-void scan_engine_stop(){scan_radio_stop();scanner=scan_radio_running();}
+void scan_engine_stop(){if(scanner){scan_radio_stop();scanner=scan_radio_running();}}
 bool scan_engine_running(){return scanner;}
-void scan_engine_tick(){scanner=scan_radio_running();}
+void scan_engine_tick(){if(scanner)scanner=scan_radio_running();}
 void scan_engine_reset(){devices=0;}
 void scan_engine_stats(ScanStats* out){*out={};if(devices){out->wifi=1;out->ble=1;out->threats=1;out->per_cat[TR_CAT_AIRTAG]=1;out->total_seen=2;}}
 int scan_engine_get_devices(ScanDev* out,int max){if(!out||max<1||!devices)return 0;*out={{2,0,0,0,0,2},-50,-45,SCAN_KIND_BLE,TR_CAT_AIRTAG,4,lv_tick_get(),"SIM tracker"};return 1;}
