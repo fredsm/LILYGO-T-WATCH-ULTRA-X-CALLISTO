@@ -1,0 +1,25 @@
+#include "../../src/map_geometry.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+using namespace map_geometry;
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
+int main(){
+    const Coordinate home{35.0,-80.0};
+    for(int z=0;z<=18;++z){
+        auto p=project(home,z);auto c=unproject(p,z);
+        CHECK(std::abs(c.lat-home.lat)<1e-8&&std::abs(c.lon-home.lon)<1e-8);
+        auto east=at_screen({260,251},home,z,410,502);
+        auto pt=screen_point(east,home,z,410,502);
+        CHECK(std::abs(pt.x-260)<1e-6&&std::abs(pt.y-251)<1e-6);
+    }
+    auto p=screen_point({0,-179.9},{0,179.9},10,410,502);
+    CHECK(p.x>205&&p.x<400);
+    CHECK(std::abs(unproject(project({90,180},18),18).lat-max_lat)<1e-6);
+    Point a{-100,100},b{1000,100};CHECK(clip(a,b,410,502));CHECK(a.x==0&&b.x==409);
+    a={-10,-10};b={-1,-1};CHECK(!clip(a,b,410,502));
+    a=screen_point({0,179.9},{0,0},10,410,502);b=screen_point({0,-179.9},{0,0},10,410,502);
+    CHECK(!clip_wrapped(a,b,10,410,502));
+    CHECK(!std::strcmp(cardinal(0),"N")&&!std::strcmp(cardinal(135),"SE")&&!std::strcmp(cardinal(359),"N"));
+    return 0;
+}

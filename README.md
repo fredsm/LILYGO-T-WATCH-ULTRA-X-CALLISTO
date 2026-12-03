@@ -57,7 +57,7 @@
 - Meshtastic — RX/decrypt, messages, DMs, per-packet RSSI/SNR/hops
 - Nodes — heard-node list, traceroute, position request
 - Send Message — presets, compose, DM with ACK
-- Map — SD-tile slippy map with peer nodes
+- Map — local SD tiles, peer nodes, and direct GPS destination guidance ([map setup](docs/gps-architecture.md#prepare-sd-map-storage))
 - Mesh radio status · LoRa Radio · ESP-NOW
 
 **Navigation & Radios**

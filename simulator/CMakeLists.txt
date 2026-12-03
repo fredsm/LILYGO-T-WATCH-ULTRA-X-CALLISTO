@@ -281,3 +281,7 @@ add_test(NAME ble_signature_matching COMMAND ble_signatures_test)
 add_executable(nfc_reader_manager_test tests/nfc_reader_manager_test.cpp)
 target_link_libraries(nfc_reader_manager_test PRIVATE simulator_ui)
 add_test(NAME shared_nfc_reader_manager COMMAND nfc_reader_manager_test)
+
+add_executable(map_geometry_test tests/map_geometry_test.cpp)
+add_test(NAME map_geometry_and_direction COMMAND map_geometry_test)
+add_test(NAME offline_map_import COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_offline_map.py")

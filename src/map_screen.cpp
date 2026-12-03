@@ -2,8 +2,11 @@
 #include "gps_screen.h"
 #include "tool_policy.h"
 #include "edge_navigation.h"
+#include "power_manager.h"
+#include <cstring>
+#include <cstdlib>
 #include "map_screen.h"
-#include "gps_screen.h"
+#include "map_geometry.h"
 #include "meshtastic.h"
 #include "car_finder.h"
 #include <LilyGoLib.h>
@@ -38,6 +41,16 @@ static lv_obj_t *info_badge;
 static lv_obj_t *info_label;
 static lv_obj_t *status_label;
 static lv_obj_t *zoom_in_btn, *zoom_out_btn, *recentre_btn;
+static lv_obj_t *pin_dot,*pin_label,*route_line,*nav_badge,*nav_label,*pin_center_btn,*pick_btn,*pick_label,*region_btn,*crosshair,*nav_arrow;
+static lv_point_precise_t line_points[2],arrow_points[5];
+static const lv_point_precise_t crosshair_points[]={{12,2},{12,22},{12,12},{2,12},{22,12}};
+static int drag_distance=0;
+static bool gps_origin=false,has_target=false,picking=false,dragged=false,has_region=false;
+static map_geometry::Coordinate target{},region{};
+static uint32_t zoom_levels=0,media_generation=0;
+static bool media_available=false;
+static unsigned loaded_tiles=0;
+static bool tile_present[TILES]={};
 
 // Peer-node markers - one dot + short_name label per node slot. Pool
 // is sized to MESH_MAX_NODES (20) and lives for the lifetime of the
@@ -125,94 +138,75 @@ static void load_last_fix()
     buf[n] = '\0';
     f.close();
     double lat, lon;
-    if (sscanf(buf, "%lf,%lf", &lat, &lon) == 2) {
+    if (sscanf(buf, "%lf,%lf", &lat, &lon) == 2 && isfinite(lat) && isfinite(lon) && fabs(lat)<=90 && fabs(lon)<=180) {
         s_have_saved_fix = true;
         s_saved_lat      = lat;
         s_saved_lon      = lon;
     }
 }
 
-// Slippy-map degrees-per-pixel at the current zoom. Lon scale is
-// uniform across the projection; lat scale collapses with cos(lat) due
-// to Mercator. Linearisation around the view centre - fine for the
-// small per-event finger deltas we get from lv_indev_get_vect().
-static inline double lon_per_px(int z) {
-    return 360.0 / (256.0 * pow(2.0, (double)z));
+// Files use standard XYZ (north-origin) Web Mercator tile coordinates.
+static void hide_tiles(){
+    loaded_tiles=0;
+    for(int i=0;i<TILES;i++){
+        lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);
+        lv_image_set_src(tile_imgs[i],nullptr);s_paths[i][0]=0;tile_present[i]=false;
+    }
 }
-static inline double lat_per_px(int z, double lat_deg) {
-    double lat_rad = lat_deg * M_PI / 180.0;
-    return 360.0 * cos(lat_rad) / (256.0 * pow(2.0, (double)z));
+static bool detect_zooms(){
+    StorageAccess access;
+    media_available=bool(access)&&instance.isCardReady();
+    zoom_levels=0;has_region=false;
+    if(!media_available){s_zoom_min=0;s_zoom_max=18;return false;}
+    for(int z=0;z<=18;z++){
+        char path[24];snprintf(path,sizeof(path),"/map/%d",z);
+        if(SD.exists(path))zoom_levels|=1u<<z;
+    }
+    if(zoom_levels){
+        for(int z=0;z<=18;z++)if(zoom_levels&(1u<<z)){s_zoom_min=z;break;}
+        for(int z=18;z>=0;z--)if(zoom_levels&(1u<<z)){s_zoom_max=z;break;}
+    }else{s_zoom_min=0;s_zoom_max=18;}
+    auto f=SD.open("/map/center.txt",FILE_READ);
+    if(f){
+        char buf[64];size_t n=0;
+        while(f.available()&&n<sizeof(buf)-1){int c=f.read();if(c<0||c=='\n')break;buf[n++]=char(c);}
+        buf[n]=0;f.close();double lat,lon;
+        if(sscanf(buf,"%lf,%lf",&lat,&lon)==2&&isfinite(lat)&&isfinite(lon)&&fabs(lat)<=map_geometry::max_lat&&fabs(lon)<=180){region={lat,lon};has_region=true;}
+    }
+    if(zoom_levels&&!(zoom_levels&(1u<<s_zoom))){
+        int best=s_zoom_min;
+        for(int z=s_zoom_min;z<=s_zoom_max;z++)if((zoom_levels&(1u<<z))&&abs(z-s_zoom)<abs(best-s_zoom))best=z;
+        s_zoom=best;
+    }
+    return zoom_levels!=0;
 }
-
-// ---- tile maths (standard slippy-map) --------------------------------------
-
-static void rebuild_tiles(double lat, double lon, int z)
-{
-    double lat_rad = lat * M_PI / 180.0;
-    double n       = pow(2.0, (double)z);
-    double xtile_f = (lon + 180.0) / 360.0 * n;
-    double ytile_f = (1.0 - asinh(tan(lat_rad)) / M_PI) / 2.0 * n;
-
-    int cx = (int)floor(xtile_f);
-    int cy = (int)floor(ytile_f);
-    int px = (int)((xtile_f - cx) * TILE_PX);   // pixel offset within centre tile
-    int py = (int)((ytile_f - cy) * TILE_PX);
-
-    int cx_screen = MAP_W / 2 - px;
-    int cy_screen = MAP_H / 2 - py;
-    int maxt      = (int)n - 1;
-
-    int idx = 0;
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            int tx = cx + dx;
-            int ty = cy + dy;
-            if (tx < 0 || tx > maxt || ty < 0 || ty > maxt) {
-                lv_obj_add_flag(tile_imgs[idx], LV_OBJ_FLAG_HIDDEN);
-                idx++;
-                continue;
+static void rebuild_tiles(double lat,double lon,int z){
+    if(!media_available||!(zoom_levels&(1u<<z))){if(loaded_tiles)hide_tiles();return;}
+    StorageAccess access;
+    if(!access||!instance.isCardReady()){hide_tiles();return;}
+    auto p=map_geometry::project({lat,lon},z);
+    int n=1<<z,cx=int(floor(p.x/TILE_PX)),cy=int(floor(p.y/TILE_PX));
+    int px=int(p.x-cx*TILE_PX),py=int(p.y-cy*TILE_PX);
+    loaded_tiles=0;int idx=0;
+    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++,idx++){
+        int tx=(cx+dx+n)%n,ty=cy+dy;
+        const int sx=MAP_W/2-px+dx*TILE_PX,sy=MAP_H/2-py+dy*TILE_PX;
+        char path[80]={};
+        if(ty>=0&&ty<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0)snprintf(path,sizeof(path),"A:/map/%d/%d/%d.png",z,tx,ty);
+        if(strcmp(s_paths[idx],path)!=0){
+            lv_image_set_src(tile_imgs[idx],nullptr);
+            snprintf(s_paths[idx],sizeof(s_paths[idx]),"%s",path);
+            tile_present[idx]=path[0]&&SD.exists(path+2);
+            if(tile_present[idx]){
+                lv_image_header_t header{};
+                tile_present[idx]=lv_image_decoder_get_info(path,&header)==LV_RESULT_OK&&header.w==TILE_PX&&header.h==TILE_PX;
+                if(tile_present[idx])lv_image_set_src(tile_imgs[idx],s_paths[idx]);
             }
-            snprintf(s_paths[idx], sizeof(s_paths[idx]),
-                     "A:/map/%d/%d/%d.png", z, tx, ty);
-            // Force a reload even when the path-buffer pointer is unchanged.
-            lv_image_set_src(tile_imgs[idx], NULL);
-            lv_image_set_src(tile_imgs[idx], s_paths[idx]);
-            lv_obj_clear_flag(tile_imgs[idx], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_pos(tile_imgs[idx],
-                cx_screen + dx * TILE_PX,
-                cy_screen + dy * TILE_PX);
-            idx++;
         }
+        if(!tile_present[idx]){lv_obj_add_flag(tile_imgs[idx],LV_OBJ_FLAG_HIDDEN);continue;}
+        lv_obj_set_pos(tile_imgs[idx],sx,sy);
+        lv_obj_clear_flag(tile_imgs[idx],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
     }
-}
-
-// Walks /map/0 … /map/18 on the SD card to learn which zoom levels are present.
-static void detect_zooms()
-{
-    StorageAccess sd_access;
-    if (!sd_access) { return; }
-    if (!instance.isCardReady()) {
-        s_zoom_min = 1;
-        s_zoom_max = 6;
-        return;
-    }
-    int lo = 99, hi = -1;
-    for (int z = 0; z <= 18; z++) {
-        char p[24];
-        snprintf(p, sizeof(p), "/map/%d", z);
-        if (SD.exists(p)) {
-            if (z < lo) lo = z;
-            if (z > hi) hi = z;
-        }
-    }
-    if (hi < 0) { s_zoom_min = 1; s_zoom_max = 6; }
-    else        { s_zoom_min = lo; s_zoom_max = hi; }
-}
-
-static void hide_tiles()
-{
-    for (int i = 0; i < TILES; i++)
-        lv_obj_add_flag(tile_imgs[i], LV_OBJ_FLAG_HIDDEN);
 }
 
 // Project each known peer node's lat/lon onto the screen and either
@@ -223,8 +217,6 @@ static void render_peer_nodes(double view_lat, double view_lon)
     uint32_t self_id = meshtastic_get_node_id();
     int n = meshtastic_get_node_count();
     int slot = 0;
-    double lon_dpp = lon_per_px(s_zoom);
-    double lat_dpp = lat_per_px(s_zoom, view_lat);
     for (int i = 0; i < n && slot < MESH_MAX_NODES; i++) {
         const MeshNode *node = meshtastic_get_node(i);
         if (!node) continue;
@@ -233,10 +225,8 @@ static void render_peer_nodes(double view_lat, double view_lon)
 
         double node_lat = node->latitude_i / 1e7;
         double node_lon = node->longitude_i / 1e7;
-        double dx_px =  (node_lon - view_lon) / lon_dpp;
-        double dy_px = -(node_lat - view_lat) / lat_dpp;
-        int sx = (int)(MAP_W / 2.0 + dx_px);
-        int sy = (int)(MAP_H / 2.0 + dy_px);
+        auto p=map_geometry::screen_point({node_lat,node_lon},{view_lat,view_lon},s_zoom,MAP_W,MAP_H);
+        int sx=int(p.x),sy=int(p.y);
 
         // Cull off-screen dots; leave a small margin so a half-on-edge
         // marker still appears clipped rather than vanishing entirely.
@@ -291,12 +281,8 @@ static void render_car(double view_lat, double view_lon)
         lv_obj_add_flag(car_label, LV_OBJ_FLAG_HIDDEN);
         return;
     }
-    double lon_dpp = lon_per_px(s_zoom);
-    double lat_dpp = lat_per_px(s_zoom, view_lat);
-    double dx_px =  (clon - view_lon) / lon_dpp;
-    double dy_px = -(clat - view_lat) / lat_dpp;
-    int sx = (int)(MAP_W / 2.0 + dx_px);
-    int sy = (int)(MAP_H / 2.0 + dy_px);
+    auto p=map_geometry::screen_point({clat,clon},{view_lat,view_lon},s_zoom,MAP_W,MAP_H);
+    int sx=int(p.x),sy=int(p.y);
     if (sx < -10 || sx >= MAP_W + 10 || sy < -10 || sy >= MAP_H + 20) {
         lv_obj_add_flag(car_dot,   LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(car_label, LV_OBJ_FLAG_HIDDEN);
@@ -306,6 +292,55 @@ static void render_car(double view_lat, double view_lon)
     lv_obj_align(car_label, LV_ALIGN_TOP_LEFT, sx - 16, sy + 9);
     lv_obj_clear_flag(car_dot,   LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(car_label, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void show_obj(lv_obj_t* o,bool visible){
+    if(visible)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
+}
+static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
+    show_obj(nav_badge,gps_origin);
+    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);
+    show_obj(crosshair,gps_origin);
+    show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
+    lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
+    if(!gps_origin)return;
+    lv_label_set_text(pick_label,picking?"Cancel":has_target?"Clear pin":"Pick point");
+    char buf[110];
+    if(picking){lv_label_set_text(nav_label,"Tap destination on map");return;}
+    if(!has_target){lv_label_set_text(nav_label,"Pan map • Pin center or Pick point");return;}
+    auto dest=map_geometry::screen_point(target,center,s_zoom,MAP_W,MAP_H);
+    if(dest.x>=0&&dest.x<MAP_W&&dest.y>=0&&dest.y<MAP_H){
+        lv_obj_set_pos(pin_dot,int(dest.x)-8,int(dest.y)-8);
+        lv_obj_set_pos(pin_label,int(dest.x)-23,int(dest.y)+10);
+        show_obj(pin_dot,true);show_obj(pin_label,true);
+    }
+    if(!live){lv_label_set_text(nav_label,"Target set • Waiting for GPS fix");return;}
+    auto start=map_geometry::screen_point({fix.lat,fix.lon},center,s_zoom,MAP_W,MAP_H);
+    if(map_geometry::clip_wrapped(start,dest,s_zoom,MAP_W,MAP_H)){
+        line_points[0]={lv_value_precise_t(start.x),lv_value_precise_t(start.y)};
+        line_points[1]={lv_value_precise_t(dest.x),lv_value_precise_t(dest.y)};
+        lv_line_set_points(route_line,line_points,2);lv_obj_invalidate(route_line);show_obj(route_line,true);
+    }
+    double distance=geo_distance_m(fix.lat,fix.lon,target.lat,target.lon);
+    double bearing=geo_bearing_deg(fix.lat,fix.lon,target.lat,target.lon);
+    char d[24];
+    if(distance<1000)snprintf(d,sizeof(d),"%.0f m",distance);else snprintf(d,sizeof(d),"%.2f km",distance/1000);
+    if(distance<15){snprintf(buf,sizeof(buf),"%s • Near target",d);}
+    else if(fix.speed_valid&&fix.course_valid&&fix.speed_kmph>3&&isfinite(fix.course_deg)){
+        double turn=map_geometry::wrap_lon(bearing-fix.course_deg);
+        if(fabs(turn)<15)snprintf(buf,sizeof(buf),"%s | %03d° %s\nAhead (direct)",d,int(lround(bearing))%360,map_geometry::cardinal(bearing));
+        else snprintf(buf,sizeof(buf),"%s | %03d° %s\n%s %.0f° (GPS course)",d,int(lround(bearing))%360,map_geometry::cardinal(bearing),turn<0?"Left":"Right",fabs(turn));
+    }else snprintf(buf,sizeof(buf),"%s | %03d° %s\nDirect • North up",d,int(lround(bearing))%360,map_geometry::cardinal(bearing));
+    lv_label_set_text(nav_label,buf);
+    if(distance>=15){
+        double angle=bearing*map_geometry::pi/180.0;
+        const double sn=sin(angle),cs=cos(angle);
+        // Draw a north-up arrow; turn text above uses course only while moving.
+        const map_geometry::Point shape[]={{0,21},{0,-20},{-10,-5},{0,-20},{10,-5}};
+        for(int i=0;i<5;i++)arrow_points[i]={lv_value_precise_t(25+shape[i].x*cs-shape[i].y*sn),lv_value_precise_t(25+shape[i].x*sn+shape[i].y*cs)};
+        lv_line_set_points(nav_arrow,arrow_points,5);lv_obj_invalidate(nav_arrow);show_obj(nav_arrow,true);
+        lv_obj_set_width(nav_label,264);lv_obj_align(nav_label,LV_ALIGN_RIGHT_MID,0,0);
+    }
 }
 
 static void refresh(bool force)
@@ -318,8 +353,13 @@ static void refresh(bool force)
     //      and nothing on disk; user drags from here.
     // Manual-pan always wins regardless of which source seeded the
     // pre-pan centre.
+    auto stats=storage_stats();
+    bool ready=stats.media&&!stats.usb_owned&&instance.isCardReady();
+    if(stats.media_generation!=media_generation||ready!=media_available){
+        media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
+    }
     const auto fix=gps_manager_fix();
-    bool has_live = gps_manager_has_fix();
+    bool has_live = gps_manager_powered()&&fix.fresh(millis(),5000)&&fix.satellites>=4&&isfinite(fix.lat)&&isfinite(fix.lon)&&fabs(fix.lat)<=90&&fabs(fix.lon)<=180;
     double gps_lat = 0, gps_lon = 0;
     enum class Source { LIVE, SAVED, NONE } src = Source::NONE;
     if (has_live) {
@@ -343,23 +383,22 @@ static void refresh(bool force)
     } else {
         // Cold start. Drop to the lowest available zoom so the world
         // view actually renders something; user can drag from there.
-        lat = 0.0;
-        lon = 0.0;
-        if (s_zoom != s_zoom_min) s_zoom = s_zoom_min;
+        lat=has_region?region.lat:0.0;
+        lon=has_region?region.lon:0.0;
+
     }
 
-    if (force || s_zoom != s_last_zoom
-        || fabs(lat - s_last_lat) > 1e-5
-        || fabs(lon - s_last_lon) > 1e-5) {
+    lat=map_geometry::clamp_lat(lat);lon=map_geometry::wrap_lon(lon);
+    if (force || s_zoom != s_last_zoom || lat!=s_last_lat || lon!=s_last_lon) {
         s_last_lat  = lat;
         s_last_lon  = lon;
         s_last_zoom = s_zoom;
         rebuild_tiles(lat, lon, s_zoom);
     }
-    // Old "No GPS fix" overlay is gone - the map is always interactive
-    // now. Status label widget is kept around in case other code
-    // references it but stays hidden.
-    lv_obj_add_flag(status_label, LV_OBJ_FLAG_HIDDEN);
+    if(!media_available)lv_label_set_text(status_label,"SD unavailable");
+    else if(!zoom_levels)lv_label_set_text(status_label,"No maps on SD\nImport /map/z/x/y.png");
+    else if(!loaded_tiles)lv_label_set_text(status_label,"No tiles for this view\nPan, zoom, or open Region");
+    show_obj(status_label,!loaded_tiles);
 
     // GPS marker means "you are here right now". Only show it when
     // the source is LIVE - saved-fix mode gives us a view centre but
@@ -368,10 +407,8 @@ static void refresh(bool force)
     if (src != Source::LIVE) {
         lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
     } else if (s_manual_pan) {
-        double dx_px =  (gps_lon - lon) / lon_per_px(s_zoom);
-        double dy_px = -(gps_lat - lat) / lat_per_px(s_zoom, lat);
-        int    mx    = (int)(MAP_W / 2.0 + dx_px) - 7;   // marker is 14x14
-        int    my    = (int)(MAP_H / 2.0 + dy_px) - 7;
+        auto p=map_geometry::screen_point({gps_lat,gps_lon},{lat,lon},s_zoom,MAP_W,MAP_H);
+        int mx=int(p.x)-7,my=int(p.y)-7;
         if (mx < -14 || mx >= MAP_W || my < -14 || my >= MAP_H) {
             lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
         } else {
@@ -389,7 +426,7 @@ static void refresh(bool force)
     // args trailing %.4f doubles on RV32 soft-float (same bug we hit
     // on the P4).
     char info[48];
-    snprintf(info, sizeof(info), "%.4f, %.4f", lat, lon);   // coords only, centred
+    snprintf(info, sizeof(info), "z%d %.4f, %.4f %s", s_zoom,lat,lon,has_live?"GPS":"");
     lv_label_set_text(info_label, info);
 
     // Plot every other node we've heard a position from. Always uses
@@ -398,27 +435,27 @@ static void refresh(bool force)
     // without any extra work.
     render_peer_nodes(lat, lon);
     render_car(lat, lon);
+    render_navigation({lat,lon},fix,has_live);
 }
 
 // ---- events ----------------------------------------------------------------
 
 static void on_zoom_in(lv_event_t *)
 {
-    if (s_zoom < s_zoom_max) { s_zoom++; refresh(true); }
+    for(int z=s_zoom+1;z<=s_zoom_max;z++)if(!zoom_levels||(zoom_levels&(1u<<z))){s_zoom=z;refresh(true);break;}
 }
 
 static void on_zoom_out(lv_event_t *)
 {
-    if (s_zoom > s_zoom_min) { s_zoom--; refresh(true); }
+    for(int z=s_zoom-1;z>=s_zoom_min;z--)if(!zoom_levels||(zoom_levels&(1u<<z))){s_zoom=z;refresh(true);break;}
 }
 
-static bool gps_origin=false;
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
     if(!indev)return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if(gps_origin){if(dir==LV_DIR_TOP){edge_navigation_consume_gesture(e);gps_tools_return();}return;}
+    if(gps_origin){edge_navigation_consume_gesture(e);return;}
     if (dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT) {
         edge_navigation_consume_gesture(e);
         // The swipe also fed PRESSING events to on_pan, which may have
@@ -444,6 +481,8 @@ static void on_pan(lv_event_t *e)
     lv_point_t v;
     lv_indev_get_vect(indev, &v);
     if (v.x == 0 && v.y == 0) return;
+    drag_distance+=abs(v.x)+abs(v.y);
+    if(drag_distance<5)return;dragged=true;
 
     if (!s_manual_pan) {
         // Seed the view from the current GPS fix so the first drag
@@ -458,10 +497,9 @@ static void on_pan(lv_event_t *e)
         }
         s_manual_pan = true;
     }
-    // Drag finger right -> view shifts west (lon decreases).
-    // Drag finger down  -> view shifts north (lat increases).
-    s_view_lon -= (double)v.x * lon_per_px(s_zoom);
-    s_view_lat += (double)v.y * lat_per_px(s_zoom, s_view_lat);
+    const auto center=map_geometry::at_screen({MAP_W/2.0-v.x,MAP_H/2.0-v.y},
+        {s_view_lat,s_view_lon},s_zoom,MAP_W,MAP_H);
+    s_view_lat=center.lat;s_view_lon=center.lon;
     refresh(true);
 }
 
@@ -476,7 +514,7 @@ static void on_recentre(lv_event_t *)
 
 static void on_timer(lv_timer_t *)
 {
-    if (lv_screen_active() != map_screen) return;
+    if (lv_screen_active() != map_screen||power_screen_off()) return;
     refresh(false);
 }
 
@@ -507,6 +545,29 @@ static lv_obj_t *make_round_btn(const char *text, lv_align_t align,
     return b;
 }
 
+static void set_target(map_geometry::Coordinate c){
+    target=c;has_target=true;picking=false;refresh(false);
+}
+static void on_pin_center(lv_event_t*){if(map_screen_is_active())set_target({s_last_lat,s_last_lon});}
+static void on_pick(lv_event_t*){
+    if(picking)picking=false;else if(has_target)has_target=false;else picking=true;
+    refresh(false);
+}
+static void on_region(lv_event_t*){
+    if(!has_region)return;s_manual_pan=true;s_view_lat=region.lat;s_view_lon=region.lon;refresh(true);
+}
+static void on_map_tap(lv_event_t* e){
+    if(!gps_origin||!picking||dragged)return;
+    auto* indev=lv_event_get_indev(e);if(!indev)return;
+    lv_point_t p;lv_indev_get_point(indev,&p);
+    set_target(map_geometry::at_screen({double(p.x),double(p.y)},{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H));
+}
+static lv_obj_t* map_button(const char* text,int x,lv_event_cb_t cb,lv_obj_t** label=nullptr){
+    auto* b=lv_button_create(map_screen);lv_obj_set_size(b,102,42);lv_obj_align(b,LV_ALIGN_CENTER,x,190);
+    lv_obj_set_style_bg_color(b,lv_color_black(),0);lv_obj_set_style_border_color(b,lv_color_hex(0x55DDFF),0);lv_obj_set_style_border_width(b,1,0);
+    auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_set_style_text_font(l,&lv_font_montserrat_14,0);lv_obj_center(l);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);if(label)*label=l;return b;
+}
 void map_screen_create()
 {
     map_screen = lv_obj_create(NULL);
@@ -520,8 +581,21 @@ void map_screen_create()
         tile_imgs[i] = lv_image_create(map_screen);
         lv_obj_set_size(tile_imgs[i], TILE_PX, TILE_PX);
         lv_obj_add_flag(tile_imgs[i], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_CLICKABLE);
         s_paths[i][0] = '\0';
     }
+
+    route_line=lv_line_create(map_screen);lv_obj_set_pos(route_line,0,0);lv_obj_set_size(route_line,MAP_W,MAP_H);
+    lv_obj_set_style_line_color(route_line,lv_color_hex(0xFFDA45),0);lv_obj_set_style_line_width(route_line,3,0);
+    lv_obj_clear_flag(route_line,LV_OBJ_FLAG_CLICKABLE);show_obj(route_line,false);
+    crosshair=lv_line_create(map_screen);lv_line_set_points(crosshair,crosshair_points,5);lv_obj_set_size(crosshair,24,24);
+    lv_obj_set_style_line_color(crosshair,lv_color_white(),0);lv_obj_set_style_line_width(crosshair,2,0);lv_obj_clear_flag(crosshair,LV_OBJ_FLAG_CLICKABLE);lv_obj_center(crosshair);
+    pin_dot=lv_obj_create(map_screen);lv_obj_set_size(pin_dot,16,16);lv_obj_set_style_radius(pin_dot,LV_RADIUS_CIRCLE,0);
+    lv_obj_set_style_bg_color(pin_dot,lv_color_hex(0xFFDA45),0);lv_obj_set_style_border_color(pin_dot,lv_color_black(),0);lv_obj_set_style_border_width(pin_dot,2,0);
+    lv_obj_clear_flag(pin_dot,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE));
+    pin_label=lv_label_create(map_screen);lv_label_set_text(pin_label,"TARGET");lv_obj_set_style_text_color(pin_label,lv_color_hex(0xFFDA45),0);
+    lv_obj_set_style_text_font(pin_label,&lv_font_montserrat_14,0);lv_obj_set_style_bg_color(pin_label,lv_color_black(),0);lv_obj_set_style_bg_opa(pin_label,LV_OPA_80,0);
+    show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(crosshair,false);
 
     // Centre marker — sits exactly over the watch's GPS location.
     marker = lv_obj_create(map_screen);
@@ -532,7 +606,7 @@ void map_screen_create()
     lv_obj_set_style_border_color(marker, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(marker, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(marker, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(marker, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(marker, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
     lv_obj_center(marker);
 
     // Peer-node marker pool. Smaller (10x10) and blue so they're
@@ -548,7 +622,7 @@ void map_screen_create()
         lv_obj_set_style_border_color(node_dots[i], lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
         lv_obj_set_style_border_width(node_dots[i], 1, LV_PART_MAIN);
         lv_obj_set_style_pad_all(node_dots[i], 0, LV_PART_MAIN);
-        lv_obj_clear_flag(node_dots[i], LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(node_dots[i], lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
         lv_obj_add_flag(node_dots[i], LV_OBJ_FLAG_HIDDEN);
 
         node_labels[i] = lv_label_create(map_screen);
@@ -573,7 +647,7 @@ void map_screen_create()
     lv_obj_set_style_border_color(car_dot, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(car_dot, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(car_dot, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(car_dot, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(car_dot, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
     lv_obj_add_flag(car_dot, LV_OBJ_FLAG_HIDDEN);
 
     car_label = lv_label_create(map_screen);
@@ -596,12 +670,12 @@ void map_screen_create()
     lv_obj_set_style_radius(info_badge, 6, LV_PART_MAIN);
     lv_obj_set_style_pad_hor(info_badge, 10, LV_PART_MAIN);
     lv_obj_set_style_pad_ver(info_badge, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(info_badge, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(info_badge, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
     lv_obj_align(info_badge, LV_ALIGN_TOP_MID, 0, 8);
 
     info_label = lv_label_create(info_badge);
     lv_obj_set_style_text_color(info_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(info_label, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(info_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_label_set_text(info_label, "MAP");
     lv_obj_center(info_label);
 
@@ -611,7 +685,7 @@ void map_screen_create()
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_label_set_text(status_label, "No GPS fix\n(enable GPS to centre the map)");
     lv_obj_set_style_text_align(status_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_center(status_label);
+    lv_obj_set_style_bg_color(status_label,lv_color_black(),0);lv_obj_set_style_bg_opa(status_label,LV_OPA_80,0);lv_obj_align(status_label,LV_ALIGN_CENTER,0,-70);
 
     // BOTTOM_LEFT / BOTTOM_RIGHT would land the buttons at roughly
     // (38, 464) and (372, 464) on the 410x502 framebuffer - both well
@@ -620,28 +694,40 @@ void map_screen_create()
     // centred on the screen: a 164 px radial offset keeps the button
     // edge ~15 px clear of the bezel and well inside the y=60..440
     // safe-content band documented in the README.
-    zoom_out_btn = make_round_btn("-", LV_ALIGN_CENTER, -110, 215, on_zoom_out);
-    zoom_in_btn  = make_round_btn("+", LV_ALIGN_CENTER,  110, 215, on_zoom_in);
+    zoom_out_btn = make_round_btn("-", LV_ALIGN_CENTER, -110, 149, on_zoom_out);
+    zoom_in_btn  = make_round_btn("+", LV_ALIGN_CENTER,  110, 149, on_zoom_in);
 
     // Recentre / "lock to GPS" button - sits between the two zoom
     // buttons so the trio reads as a single map-control cluster.
     // GPS pin icon from the built-in LVGL symbol set.
-    recentre_btn = make_round_btn(LV_SYMBOL_GPS, LV_ALIGN_CENTER, 0, 215,
+    recentre_btn = make_round_btn(LV_SYMBOL_GPS, LV_ALIGN_CENTER, 0, 149,
                                   on_recentre);
 
+    nav_badge=lv_obj_create(map_screen);lv_obj_set_size(nav_badge,326,62);lv_obj_align(nav_badge,LV_ALIGN_TOP_MID,0,48);
+    lv_obj_set_style_bg_color(nav_badge,lv_color_black(),0);lv_obj_set_style_bg_opa(nav_badge,LV_OPA_80,0);lv_obj_set_style_border_width(nav_badge,0,0);
+    lv_obj_set_style_pad_all(nav_badge,3,0);lv_obj_clear_flag(nav_badge,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
+    nav_label=lv_label_create(nav_badge);lv_obj_set_width(nav_label,320);lv_label_set_long_mode(nav_label,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(nav_label,lv_color_hex(0xFFDA45),0);lv_obj_set_style_text_font(nav_label,&lv_font_montserrat_16,0);lv_obj_set_style_text_align(nav_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_center(nav_label);
+    nav_arrow=lv_line_create(nav_badge);lv_obj_set_size(nav_arrow,50,50);lv_obj_align(nav_arrow,LV_ALIGN_LEFT_MID,0,0);
+    lv_obj_set_style_line_color(nav_arrow,lv_color_hex(0xFFDA45),0);lv_obj_set_style_line_width(nav_arrow,3,0);lv_obj_clear_flag(nav_arrow,LV_OBJ_FLAG_CLICKABLE);show_obj(nav_arrow,false);
+    region_btn=map_button("Region",-105,on_region);
+    pin_center_btn=map_button("Pin center",0,on_pin_center);
+    pick_btn=map_button("Pick point",105,on_pick,&pick_label);
+    lv_obj_add_event_cb(map_screen,[](lv_event_t*){dragged=false;drag_distance=0;},LV_EVENT_PRESSED,nullptr);
+    lv_obj_add_event_cb(map_screen,on_map_tap,LV_EVENT_SHORT_CLICKED,nullptr);
     lv_obj_add_event_cb(map_screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(map_screen,[](lv_event_t*){map_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     // Press-and-drag panning runs alongside swipe-nav. Fast directional
     // flicks still fire LV_EVENT_GESTURE for nav; slow drags accumulate
     // in on_pan via the indev vector.
     lv_obj_add_event_cb(map_screen, on_pan, LV_EVENT_PRESSING, NULL);
-    lv_timer_create(on_timer, 2000, NULL);
+    lv_timer_create(on_timer, 1000, NULL);
 }
 
 static void show_map()
 {
     main_loop_request_lvgl_priority(12);
-    detect_zooms();
+    hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;
     // Pull the persisted last-known fix once (no-op on subsequent
@@ -657,16 +743,16 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){gps_origin=false;show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("GPS"))return;gps_origin=true;gps_manager_acquire(GpsClient::Map);show_map();}
+void map_screen_show(){gps_origin=false;picking=false;s_manual_pan=false;show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("GPS"))return;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
 bool map_screen_gps_back(){if(!map_screen_is_active()||!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
-    gps_origin=true;gps_manager_acquire(GpsClient::Map);
+    if(!tool_policy_enabled("GPS")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
-    detect_zooms();
+    hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
     // Finding a parked car needs street-level detail, not a country view:
     // jump straight to the closest zoom the SD actually has tiles for.
     s_zoom = s_zoom_max;

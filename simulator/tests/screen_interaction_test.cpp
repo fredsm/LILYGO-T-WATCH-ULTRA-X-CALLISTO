@@ -1,3 +1,5 @@
+#include "../../src/sim/pointer.hpp"
+#include "../../src/map_screen.h"
 #include "../../src/gps_manager.h"
 #include "../../src/gps_screen.h"
 #include "../../src/gps_navigation_screen.h"
@@ -30,6 +32,10 @@
 #include <cstring>
 namespace {
 std::array<uint16_t,410*32> buffer{};
+lv_indev_t* input=nullptr;lv_point_t touch{};bool pressed=false;
+void read_touch(lv_indev_t*,lv_indev_data_t* data){data->point=touch;data->state=pressed?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;}
+void sample(int x,int y,bool down){touch={x,y};pressed=down;lv_tick_inc(20);sim::dispatch_pointer(input,down);lv_timer_handler();}
+
 void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}
 void pump(int ms=1000){for(int i=0;i<ms;i+=20){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
 lv_obj_t* label(lv_obj_t* root,const char* text,bool exact=false){
@@ -50,6 +56,8 @@ int main(){
  CHECK(ble_scan_consumer_count()==1);ble_scan_remove(scan);
  CHECK(!ble_scan_active());CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED);
  ble_stack_release();CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE);
+ input=lv_indev_create();lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(input,read_touch);
+ lv_indev_set_scroll_limit(input,35);lv_indev_set_mode(input,LV_INDEV_MODE_EVENT);
  sim::initialize_screens(lv_screen_active());
  // GPS leases are independent. Opening/closing tools cannot disable manual GPS.
  CHECK(!meshtastic_position_sharing_enabled()&&!meshtastic_telemetry_enabled());
@@ -75,6 +83,27 @@ int main(){
  meshtastic_set_announce(false,600000);CHECK(meshtastic_position_sharing_enabled()&&meshtastic_telemetry_enabled());
  gps_screen_power_off();CHECK(!meshtastic_position_sharing_enabled()&&!gps_manager_powered());
  meshtastic_set_active(false);meshtastic_set_telemetry(false);meshtastic_set_announce(true,600000);
+ // Offline destination navigation and GPS lifecycle.
+ map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
+ CHECK(click("Pin center"));CHECK(label(lv_screen_active(),"Near target"));
+ CHECK(click("Clear pin"));CHECK(label(lv_screen_active(),"Pick point",true));
+ CHECK(click("Pick point"));CHECK(label(lv_screen_active(),"Tap destination on map"));
+ // Drag while picking must pan without selecting or leaving GPS map.
+ sample(205,290,true);for(int i=1;i<7;i++)sample(205+i*9,290,true);sample(259,290,false);pump(100);
+ CHECK(map_screen_is_active());CHECK(label(lv_screen_active(),"Tap destination on map"));
+ sample(255,250,true);sample(255,250,false);pump(100);
+ CHECK(label(lv_screen_active(),"Clear pin",true));CHECK(label(lv_screen_active(),"Direct"));
+ CHECK(click("Clear pin"));CHECK(click("Pick point"));CHECK(click("Cancel"));CHECK(label(lv_screen_active(),"Pick point",true));
+ map_screen_focus(35.001,-80.0);pump();
+ CHECK(label(lv_screen_active(),"111 m | 000"));CHECK(label(lv_screen_active(),"North up"));
+ sim::hardware.gps_fix=false;pump(1200);CHECK(label(lv_screen_active(),"Waiting for GPS fix"));CHECK(!label(lv_screen_active(),"111 m |"));
+ sim::hardware.gps_fix=true;pump(1200);CHECK(label(lv_screen_active(),"111 m |"));
+ CHECK(click("Region"));CHECK(label(lv_screen_active(),"35.0000, -80.0000"));
+ screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));
+ CHECK(click("Clear pin"));sim::show_home();CHECK(!gps_manager_powered());
+ // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
+ SD.mkdir("/map/4");map_screen_show_gps();pump();CHECK(click("+"));CHECK(label(lv_screen_active(),"z4"));CHECK(label(lv_screen_active(),"No tiles for this view"));
+ CHECK(click("-"));CHECK(label(lv_screen_active(),"z2"));sim::show_home();CHECK(!gps_manager_powered());
  // Opening Scanner must not activate either radio. Each explicit scan is
  // stoppable in both phases, on screen unload/idle, and at the time limit.
  CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(!wifi_beacon_active());CHECK(!ble_scan_active());

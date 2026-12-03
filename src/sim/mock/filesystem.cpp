@@ -7,9 +7,6 @@ const uint8_t tile[]={
 void* open_file(lv_fs_drv_t*,const char* path,lv_fs_mode_t mode){
  if(mode!=LV_FS_MODE_RD)return nullptr;
  std::string key=path;if(key.empty()||key[0]!='/')key='/'+key;
- if(key.find("/map/")==0 && key.size()>4 && key.substr(key.size()-4)==".png" && !SD.exists(key.c_str())){
-  auto f=SD.open(key.c_str(),FILE_WRITE);f.write(tile,sizeof(tile));
- }
  auto f=SD.open(key.c_str());if(!f)return nullptr;return new File(f);
 }
 lv_fs_res_t close_file(lv_fs_drv_t*,void* file){delete static_cast<File*>(file);return LV_FS_RES_OK;}
@@ -19,7 +16,11 @@ lv_fs_res_t tell_file(lv_fs_drv_t*,void* file,uint32_t* pos){*pos=uint32_t(stati
 }
 namespace sim {
 void initialize_filesystem(){
- SD.mkdir("/map");SD.mkdir("/map/1");SD.mkdir("/map/2");
+ SD.mkdir("/map");
+ for(int z=1;z<=2;++z){int n=1<<z;SD.mkdir(("/map/"+std::to_string(z)).c_str());
+  for(int x=0;x<n;++x)for(int y=0;y<n;++y){auto path="/map/"+std::to_string(z)+"/"+std::to_string(x)+"/"+std::to_string(y)+".png";auto f=SD.open(path.c_str(),FILE_WRITE);f.write(tile,sizeof(tile));}
+ }
+ auto center=SD.open("/map/center.txt",FILE_WRITE);center.print("35.0,-80.0\n");
  auto fix=SD.open("/Meshtastic/last_fix.txt",FILE_WRITE);fix.print("35.0,-80.0\n");
  static lv_fs_drv_t driver;lv_fs_drv_init(&driver);driver.letter='A';
  driver.open_cb=open_file;driver.close_cb=close_file;driver.read_cb=read_file;driver.seek_cb=seek_file;driver.tell_cb=tell_file;lv_fs_drv_register(&driver);

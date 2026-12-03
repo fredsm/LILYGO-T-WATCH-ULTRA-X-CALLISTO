@@ -15,3 +15,50 @@ The main-task GPS manager holds independent leases for Manual, Car Finder, Map, 
 Meshtastic Configuration separates identity announcements (default on), device telemetry (default off), and GPS sharing (default off). Old broadcast settings are not migrated to active location sharing. Location sharing acquires GPS only while mesh is active and answers position requests only when opted in with a fresh fix. The Once interval sends a single broadcast and releases its lease; it is not restored at boot.
 
 API Tools groups the existing T-Dongle-C5 LAN client and ADS-B Radar. ADS-B does not start on opening the page: START authorizes the request to opendata.adsb.fi containing the current GPS location. STOP, screen exit, or screen-off stops further polling; an in-flight HTTPS request may finish during cleanup. ADS-B requires a trusted PEM CA certificate (or chain, maximum 4096 bytes) at /adsb_ca.pem on the SD card, a valid clock, and Wi-Fi. The server certificate and hostname must verify; no insecure fallback or redirects. Obtain the appropriate trusted CA from its official source, not from an unverified server response. No certificate is bundled, and live TLS connectivity has not been tested on the watch.
+
+## Offline map packs and direct navigation
+Open Tools > GPS > Offline Map. All images are read directly from SD; there
+are no downloads, Wi-Fi requests, or external routing services on the watch.
+
+* The map is north-up. Drag to pan in any direction; +/- selects an installed
+  zoom level, and the GPS button follows the live fix. The center crosshair
+  marks the exact position used by **Pin center**.
+* **Pick point** enables a destination tap. Panning does not choose a point;
+  tap the map after panning, or use Pin center. **Clear pin** ends guidance.
+  Physical Back returns to GPS; ordinary drags do not leave the map.
+* A yellow target marker and straight map line show GPS-to-target guidance.
+  The badge shows distance, true-north bearing/cardinal direction, and a
+  north-up arrow. Above 3 km/h with valid GPS course it also shows the
+  relative turn toward the target. Under 15 m it says Near target; this is
+  approximate, not a guarantee of arrival. Without a fresh fix it displays
+  Waiting for GPS fix instead of using stale position. The temporary pin stays
+  in RAM while browsing/reopening; use named waypoints for permanent storage.
+* Opening a saved waypoint or car location on the map also sets the target.
+  GPS ownership remains foreground-only, including pause on screen-off.
+* This is **direct distance and direction**, not road or trail turn-by-turn
+  routing. Maps are visual context; the line does not account for roads,
+  access restrictions, terrain, water or obstacles.
+
+### Prepare SD map storage
+If you already have licensed/authorized 256x256 PNG XYZ tiles, put them in
+`/map/<zoom>/<x>/<y>.png` on the SD card (zoom 0–18). Folder names are
+decimal; Y increases southward. Only the currently visible tiles are decoded.
+An optional `/map/center.txt` contains latitude,longitude (one line); it
+enables the **Region** button for jumping to the installed map even without GPS.
+The map skips absent zoom folders and indicates when the view has no tiles.
+
+For an existing local raster PNG MBTiles archive, use the included desktop
+Python 3 converter (standard library only):
+
+```sh
+python scripts/export_offline_map.py area.mbtiles map --min-zoom 10 --max-zoom 17
+```
+
+Copy the generated `map` directory onto the root of the SD card, using USB SD
+mode or a card reader. The converter flips standard TMS rows into XYZ, checks
+PNG tile headers and checksums, copies source attribution metadata, generates
+the region center, and refuses to overwrite an existing output directory.
+Specify `--center LAT LON` if the archive lacks a useful center. It accepts
+PNG raster MBTiles only, not vector or JPEG packages. Obtain map data from a
+provider or generator that permits offline use; keep its required attribution
+and license with the map. No map data is bundled or downloaded automatically.

@@ -1,0 +1,68 @@
+#pragma once
+#include <cmath>
+
+namespace map_geometry {
+constexpr double pi=3.14159265358979323846;
+constexpr double max_lat=85.0511287798066;
+constexpr int tile_size=256;
+struct Point {double x,y;};
+struct Coordinate {double lat,lon;};
+inline double clamp_lat(double lat){return std::fmax(-max_lat,std::fmin(max_lat,lat));}
+inline double wrap_lon(double lon){
+    double r=std::fmod(lon+180.0,360.0);if(r<0)r+=360.0;return r-180.0;
+}
+inline double world_size(int zoom){return std::ldexp(double(tile_size),zoom);}
+inline Point project(Coordinate c,int zoom){
+    const double w=world_size(zoom), lat=clamp_lat(c.lat)*pi/180.0;
+    return {(wrap_lon(c.lon)+180.0)/360.0*w,
+            std::fmax(0.0,std::fmin(w-1e-7,(1.0-std::asinh(std::tan(lat))/pi)*0.5*w))};
+}
+inline Coordinate unproject(Point p,int zoom){
+    const double w=world_size(zoom);
+    p.y=std::fmax(0.0,std::fmin(w,p.y));
+    return {clamp_lat(std::atan(std::sinh(pi*(1-2*p.y/w)))*180.0/pi),wrap_lon(p.x/w*360.0-180.0)};
+}
+inline Point screen_point(Coordinate c,Coordinate center,int zoom,double width,double height){
+    const auto p=project(c,zoom), m=project(center,zoom);
+    const double w=world_size(zoom);
+    double dx=p.x-m.x;
+    if(dx>w/2)dx-=w;else if(dx<-w/2)dx+=w;
+    return {width/2+dx,height/2+p.y-m.y};
+}
+inline Coordinate at_screen(Point p,Coordinate center,int zoom,double width,double height){
+    auto m=project(center,zoom);
+    return unproject({m.x+p.x-width/2,m.y+p.y-height/2},zoom);
+}
+// Clip a segment before passing its coordinates to LVGL (distant points can
+// be millions of pixels off-screen at street zoom).
+inline bool clip(Point& a,Point& b,double width,double height){
+    const double dx=b.x-a.x,dy=b.y-a.y;
+    double lo=0,hi=1;
+    const double p[]={-dx,dx,-dy,dy};
+    const double q[]={a.x,width-1-a.x,a.y,height-1-a.y};
+    for(int i=0;i<4;++i){
+        if(p[i]==0){if(q[i]<0)return false;continue;}
+        double t=q[i]/p[i];
+        if(p[i]<0)lo=std::fmax(lo,t);else hi=std::fmin(hi,t);
+        if(lo>hi)return false;
+    }
+    const Point start=a;
+    a={start.x+lo*dx,start.y+lo*dy};
+    b={start.x+hi*dx,start.y+hi*dy};
+    return true;
+}
+// Select the short wrapped segment, then test nearby world copies.
+inline bool clip_wrapped(Point& a,Point& b,int zoom,double width,double height){
+    const double w=world_size(zoom);
+    if(b.x-a.x>w/2)b.x-=w;else if(b.x-a.x<-w/2)b.x+=w;
+    for(int shift=-1;shift<=1;shift++){
+        Point c{a.x+shift*w,a.y},d{b.x+shift*w,b.y};
+        if(clip(c,d,width,height)){a=c;b=d;return true;}
+    }
+    return false;
+}
+inline const char* cardinal(double bearing){
+    static const char* const names[]={"N","NE","E","SE","S","SW","W","NW"};
+    return names[int(std::floor((wrap_lon(bearing)+360+22.5)/45.0))%8];
+}
+}
