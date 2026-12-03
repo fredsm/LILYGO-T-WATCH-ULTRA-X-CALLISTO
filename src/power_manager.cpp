@@ -1,3 +1,5 @@
+#include "scan_screen.h"
+#include "scan_radio.h"
 #include "nfc_reader_manager.h"
 #include "nfc_write_screen.h"
 #include "subghz_manager.h"
@@ -434,6 +436,7 @@ void screenunlock() {
 
 void screenoff() {
     if (off) return;
+    scan_screen_stop();
     off = true;
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(false);
@@ -498,7 +501,7 @@ uint32_t idle_blockers(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
 #endif
-    if(radio_job_busy())blocked|=BlockRadio;
+    if(radio_job_busy() || scan_radio_running())blocked|=BlockRadio;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running())blocked|=BlockUsb;
@@ -720,6 +723,7 @@ void deepsleep(){
             qspi_display_drain();
 #endif
         }else screenoff();
+        scan_screen_stop();
         radio_manager_suspend(true);audio_suspend(true);
         gps_service_session(false);
         mouse_hid_stop();
@@ -765,7 +769,8 @@ void deepsleep(){
             if(!addon_sdk_shutdown_poll())blocked|=BlockAddon;
 #endif
             mouse_hid_tick();
-            if(radio_job_busy() || mouse_hid_is_running())blocked|=BlockRadio;
+            if(scan_radio_running())scan_radio_stop();
+            if(radio_job_busy() || mouse_hid_is_running() || scan_radio_running())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
 #ifndef TWATCH_SIMULATOR
             alarm_service_audio();

@@ -69,7 +69,7 @@
 - NFC (Card Info, NDEF, Memory, MIFARE Audit)
 
 **WiFi tools**
-- Scanner (unified) · WiFi survey + ping sweep · Port Scanner
+- Scanner (unified, explicit 60-second sessions; Stop, leave screen or screen-off ends the session) · WiFi survey + ping sweep · Port Scanner
 - Wardriver (WiGLE CSV + GPS) · Evil Twin detector
 - Deauth · ARP MitM · Panel (web) · Auto
 

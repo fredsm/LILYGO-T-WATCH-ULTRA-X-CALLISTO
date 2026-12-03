@@ -1,3 +1,8 @@
+#include "../../src/scan_engine.h"
+#include "../../src/scan_screen.h"
+#include "../../src/scan_radio.h"
+#include "../../src/wifi_beacon_manager.h"
+#include "../../src/power_manager.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/portscan.h"
 #include "../../src/ble_pair_audit.h"
@@ -40,6 +45,20 @@ int main(){
  CHECK(!ble_scan_active());CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED);
  ble_stack_release();CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE);
  sim::initialize_screens(lv_screen_active());
+ // Opening Scanner must not activate either radio. Each explicit scan is
+ // stoppable in both phases, on screen unload/idle, and at the time limit.
+ CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(!wifi_beacon_active());CHECK(!ble_scan_active());
+ auto other=[](const WifiBeacon*){};
+ CHECK(wifi_beacon_add(other));CHECK(click("START"));CHECK(!scan_engine_running());CHECK(wifi_beacon_active());CHECK(label(lv_screen_active(),"Radio unavailable / busy"));wifi_beacon_remove(other);
+ CHECK(click("START"));CHECK(scan_engine_running()&&wifi_beacon_active()&&!ble_scan_active());
+ pump(2800);CHECK(scan_engine_running()&&!wifi_beacon_active()&&ble_scan_active());
+ CHECK(click("STOP ("));CHECK(!scan_engine_running()&&!wifi_beacon_active()&&!ble_scan_active());
+ CHECK(click("START"));CHECK(scan_engine_running()&&wifi_beacon_active());
+ lv_obj_t* elsewhere=lv_obj_create(nullptr);lv_screen_load(elsewhere);pump();
+ CHECK(!scan_engine_running()&&!wifi_beacon_active()&&!ble_scan_active());CHECK(!scan_screen_is_active());
+ CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(click("START"));screenoff();pump();CHECK(!scan_engine_running());screenon();
+ CHECK(click("START"));lv_tick_inc(SCAN_RADIO_SESSION_MS);sim::tick();pump();CHECK(!scan_engine_running()&&!wifi_beacon_active()&&!ble_scan_active());
+ CHECK(label(lv_screen_active(),"START",true));lv_obj_delete(elsewhere);
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
  CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("Inspect advert"));CHECK(label(lv_screen_active(),"Advertisement inspector"));CHECK(click("Save raw snapshot"));CHECK(SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));CHECK(click("CLEAR"));CHECK(bpa_count()==0);
  CHECK(open("ble_signature"));CHECK(click("BUILT-IN"));CHECK(label(lv_screen_active(),"Built-in signature groups"));

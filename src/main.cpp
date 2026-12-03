@@ -18,6 +18,8 @@
 #include <time.h>
 #include <math.h>
 #include "tech_art.h"         // shared circuit and security artwork
+#include "scan_screen.h"
+#include "scan_engine.h"
 #include "scan_radio.h"       // unified Scanner: time-sliced WiFi/BLE radio scheduler
 #include "evil_portal.h"      // Evil Twin: captive-portal pump (no-op unless up)
 #include "wifi_creds.h"       // remembered WiFi creds (+ /wifi.txt seed) → no keyboard
@@ -1391,6 +1393,8 @@ static void navigation_back_step(){
         meshtastic_screen_show();
     } else if (meshtastic_screen_is_active()) {
         clock_screen_show();
+    } else if (scan_screen_is_active()) {
+        scan_screen_stop();tools_screen_show();
     } else if (analyze_screen_is_active() || bt_analyze_screen_is_active()) {
         // Stop either Wi-Fi or BLE analysis before leaving.
         analyze_screen_stop();
@@ -2271,7 +2275,7 @@ void loop()
             if (job < 0) break;
             visited |= 1UL << job;
             switch (job) {
-                case ScanRadio: DIAG_RUN(ScanRadio, scan_radio_tick()); break;
+                case ScanRadio: DIAG_RUN(ScanRadio, scan_radio_tick(); scan_engine_tick()); break;
                 case Portal: DIAG_RUN(CaptivePortal, evil_portal_tick()); break;
                 case Web: DIAG_RUN(Web, webpanel_tick()); break;
                 case Console: DIAG_RUN(Console, console_serial_tick()); break;

@@ -8,14 +8,15 @@
 // time — doing so hard-crashes/reboots the watch (radio coexistence; it's the
 // same root cause behind the INT_WDT reboots). So a scanner that wants to catch
 // BOTH worlds must alternate them. This scheduler holds WiFi up for a slice,
-// tears it fully down, holds BLE up for a slice, and repeats forever — never
+// tears it fully down, holds BLE up for a slice, and repeats for a bounded session — never
 // both radios at once.
 //
 // The caller supplies one WiFi-beacon callback and one BLE-scan callback; each
 // fires only during its own slice. Detectors classify from those callbacks and
 // don't touch the radio managers directly.
 
-void scan_radio_start(wifi_beacon_cb_t wifi_cb, ble_scan_cb_t ble_cb);
+constexpr uint32_t SCAN_RADIO_SESSION_MS=60000;
+bool scan_radio_start(wifi_beacon_cb_t wifi_cb, ble_scan_cb_t ble_cb);
 void scan_radio_stop();
 
 // Pump from the main loop; switches the active slice when its time is up.
@@ -25,3 +26,6 @@ void scan_radio_tick();
 // indicator ("scanning WiFi…" / "scanning BLE…").
 bool scan_radio_wifi_phase();
 bool scan_radio_running();
+
+// True while waiting for the transition lock to release our callbacks.
+bool scan_radio_stopping();

@@ -186,8 +186,8 @@ static void fold_hit(const ScanHit *h, uint32_t now)
 void scan_engine_start()
 {
     if(!tool_policy_enabled("Scanner"))return;
-    evil_twin_prepare(); counter_tail_prepare();
     if (s_running) return;
+    evil_twin_prepare(); counter_tail_prepare();
     if (!ensure_psram_table(s_dev,SCAN_MAX_DEV,MemoryOwner::Scanner)) return;
     if (!s_queue) s_queue.open(SCAN_QUEUE_LEN,MemoryOwner::Scanner);
     if (!s_queue) return;
@@ -203,16 +203,15 @@ void scan_engine_start()
     handshake_stop();
 
     scan_engine_reset();
-    scan_radio_start(wifi_cb, ble_cb);
-    s_running = true;
+    s_running = scan_radio_start(wifi_cb, ble_cb);
+    if(!s_running)s_queue.close();
 }
 
 void scan_engine_stop()
 {
     if (!s_running) return;
     scan_radio_stop();
-    s_running = false;
-    s_queue.close();
+    if(!scan_radio_running()){s_running=false;s_queue.close();}
 }
 
 bool scan_engine_running() { return s_running; }
@@ -226,6 +225,7 @@ void scan_engine_reset()
 
 void scan_engine_tick()
 {
+    if(s_running&&!scan_radio_running()){s_running=false;s_queue.close();}
     if (!s_queue) return;
     uint32_t now = millis();
     ScanHit h;

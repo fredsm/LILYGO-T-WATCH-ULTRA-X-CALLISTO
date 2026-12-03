@@ -47,7 +47,7 @@ SIM_SCREEN(evil_twin, evil_twin_screen_create, evil_twin_screen_show, evil_twin_
 SIM_SCREEN(drone, drone_screen_create, drone_screen_show, drone_screen_is_active, drone_screen_stop)
 SIM_SCREEN(rid_spoof, rid_spoof_screen_create, rid_spoof_screen_show, rid_spoof_screen_is_active, rid_spoof_screen_stop)
 SIM_SCREEN(mifare, mifare_screen_create, mifare_screen_show, mifare_screen_is_active, mifare_screen_stop)
-SIM_SCREEN(scan, scan_screen_create, scan_screen_show, scan_screen_is_active, nullptr)
+SIM_SCREEN(scan, scan_screen_create, scan_screen_show, scan_screen_is_active, scan_screen_stop)
 SIM_SCREEN(camera, camera_screen_create, camera_screen_show, camera_screen_is_active, camera_screen_stop)
 SIM_SCREEN(gatt_explorer, gatt_explorer_screen_create, gatt_explorer_screen_show, gatt_explorer_screen_is_active, gatt_explorer_screen_stop)
 SIM_SCREEN(map, map_screen_create, map_screen_show, map_screen_is_active, nullptr)

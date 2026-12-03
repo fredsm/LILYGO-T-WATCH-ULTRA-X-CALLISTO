@@ -1,6 +1,7 @@
 #include "tool_policy.h"
 #include "scan_screen.h"
 #include "scan_engine.h"
+#include "scan_radio.h"
 #include "threat_radar.h"     // top-level follow score for the banner
 #include "tools_screen.h"     // back-gesture target
 #include <lvgl.h>
@@ -42,7 +43,9 @@ static lv_obj_t *s_banner_lbl  = nullptr;
 static lv_obj_t *s_badges      = nullptr;   // per-category pill row
 static lv_obj_t *s_list        = nullptr;   // flagged-device cards
 static lv_timer_t *s_timer     = nullptr;
-static bool      s_active      = false;
+static lv_obj_t *s_start_btn=nullptr,*s_start_lbl=nullptr;
+static bool s_start_failed=false;
+static uint32_t s_started_ms=0;
 
 // Big-number stat card: {value label, caption label, base colour, prev value}.
 struct StatCard {
@@ -198,12 +201,22 @@ static void refresh()
     uint32_t now = millis();
 
     // Phase indicator.
+    bool running=scan_engine_running();
+    bool stopping=scan_radio_stopping();
     bool wifi = scan_engine_wifi_phase();
     lv_color_t pc = wifi ? lv_color_make(0x22, 0xDD, 0xEE)   // cyan for WiFi
                          : lv_color_make(0xB2, 0x66, 0xFF);  // violet for BLE
+    if(!running||stopping)pc=lv_color_make(0x88,0x88,0x88);
     lv_obj_set_style_bg_color(s_phase_dot, pc, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_phase_lbl, pc, LV_PART_MAIN);
-    lv_label_set_text(s_phase_lbl, wifi ? "WiFi" : "BLE");
+    lv_label_set_text(s_phase_lbl, stopping?"Stopping":running?(wifi?"WiFi":"BLE"):"Idle");
+    if(running){
+        uint32_t elapsed=now-s_started_ms;
+        uint32_t remaining=elapsed>=SCAN_RADIO_SESSION_MS?0:(SCAN_RADIO_SESSION_MS-elapsed+999)/1000;
+        if(stopping)lv_label_set_text(s_start_lbl,"Stopping...");
+        else lv_label_set_text_fmt(s_start_lbl,"STOP (%lus)",(unsigned long)remaining);
+    }else lv_label_set_text(s_start_lbl,"START");
+    lv_obj_set_style_bg_color(s_start_btn,running?lv_color_make(0x88,0x22,0x22):lv_color_make(0x00,0x66,0x33),LV_PART_MAIN);
 
     // Big counters (with pulse).
     update_stat(&s_wifi_card, st.wifi);
@@ -227,6 +240,7 @@ static void refresh()
         bcol = lv_color_make(0x00, 0x55, 0x2A);
         btext = LV_SYMBOL_OK "  All clear";
     }
+    if(!running){bcol=lv_color_make(0x33,0x33,0x33);btext=s_start_failed?"Radio unavailable / busy":"Stopped - tap START";}
     lv_obj_set_style_bg_color(s_banner, bcol, LV_PART_MAIN);
     lv_label_set_text(s_banner_lbl, btext);
 
@@ -264,7 +278,19 @@ static void refresh()
     }
 }
 
-static void on_timer(lv_timer_t *) { if (s_active) refresh(); }
+static void on_timer(lv_timer_t *) { if (scan_screen_is_active()) refresh(); }
+static void on_start_stop(lv_event_t*){
+    if(scan_engine_running()){scan_engine_stop();s_start_failed=false;}
+    else{
+        s_start_failed=false;s_started_ms=millis();
+        scan_engine_start();
+        s_start_failed=!scan_engine_running();
+        s_list_sig=0xFFFFFFFF;
+    }
+    refresh();
+}
+void scan_screen_stop(){scan_engine_stop();s_start_failed=false;}
+
 
 static void on_clear(lv_event_t *)
 {
@@ -277,9 +303,8 @@ static void on_clear(lv_event_t *)
 static void on_gesture(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        scan_engine_stop();      // radios down when we leave
+    if (indev && lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
+        scan_screen_stop();      // radios down when we leave
         tools_screen_show();
     }
 }
@@ -292,6 +317,7 @@ void scan_screen_create()
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_screen,[](lv_event_t*){scan_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     // Title.
     lv_obj_t *title = lv_label_create(s_screen);
@@ -372,7 +398,7 @@ void scan_screen_create()
     lv_obj_set_style_border_width(clr, 1, LV_PART_MAIN);
     lv_obj_clear_flag(clr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(clr, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(clr, LV_ALIGN_BOTTOM_MID, 0, -14);
+    lv_obj_align(clr, LV_ALIGN_BOTTOM_MID, 84, -14);
     lv_obj_add_event_cb(clr, on_clear, LV_EVENT_CLICKED, NULL);
     lv_obj_t *clr_lbl = lv_label_create(clr);
     lv_obj_set_style_text_font(clr_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
@@ -381,6 +407,13 @@ void scan_screen_create()
     lv_obj_center(clr_lbl);
     lv_obj_add_flag(clr_lbl, LV_OBJ_FLAG_EVENT_BUBBLE);
 
+    s_start_btn=lv_button_create(s_screen);
+    lv_obj_set_size(s_start_btn,150,40);
+    lv_obj_set_style_radius(s_start_btn,20,LV_PART_MAIN);
+    lv_obj_align(s_start_btn,LV_ALIGN_BOTTOM_MID,-84,-14);
+    s_start_lbl=lv_label_create(s_start_btn);
+    lv_label_set_text(s_start_lbl,"START");lv_obj_center(s_start_lbl);
+    lv_obj_add_event_cb(s_start_btn,on_start_stop,LV_EVENT_CLICKED,nullptr);
     s_timer = lv_timer_create(on_timer, 400, NULL);
 }
 
@@ -388,12 +421,11 @@ void scan_screen_show()
 {
     if(!tool_policy_enabled("Scanner"))return;
     if (!s_screen) scan_screen_create();
-    s_active = true;
+    s_start_failed=false;
     s_wifi_card.prev = s_ble_card.prev = s_flag_card.prev = 0;
     s_list_sig = 0xFFFFFFFF;
-    scan_engine_start();     // radios up, store cleared
     refresh();
     lv_scr_load(s_screen);
 }
 
-bool scan_screen_is_active() { return s_active; }
+bool scan_screen_is_active() { return s_screen && lv_screen_active()==s_screen; }
