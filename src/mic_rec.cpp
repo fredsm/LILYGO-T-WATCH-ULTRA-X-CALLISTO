@@ -35,6 +35,7 @@ std::atomic<const char*> s_status{"idle"},s_capture_error{nullptr};
 portMUX_TYPE path_mux=portMUX_INITIALIZER_UNLOCKED;
 char s_path[48]={};
 uint32_t s_audio_token=0;
+AudioClient s_audio_client=AudioClient::Recorder;
 bool s_voice=false;
 
 void set_path(const char* path){
@@ -88,9 +89,7 @@ void mic_task(void*){
     unsigned empty=0;
     while(s_run){
         size_t n=0;
-        const auto start=esp_timer_get_time();
-        bool ok=instance.mic.read(buf,sizeof(buf),&n,pdMS_TO_TICKS(100));
-        audio_note_io(true,ok && n>0,uint32_t(esp_timer_get_time()-start));
+        audio_read_pcm(s_audio_client,s_audio_token,buf,sizeof(buf),&n);
         n &= ~size_t(1);
         if(n){
             empty=0;
@@ -183,7 +182,7 @@ void writer_task(void*){
     s_status=error?error:s_saved.load()?"saved":"no audio";
     const auto token=s_audio_token;
     // No session data is accessed after release; new start may claim it.
-    audio_release(AudioClient::Recorder,token);
+    audio_release(s_audio_client,token);
     s_recording=false;
     tw_memory::stack_leave(MemoryOwner::Mic,8192);vTaskDelete(nullptr);
 }
@@ -191,17 +190,18 @@ void writer_task(void*){
 bool start(bool voice){
     bool expected=false;
     if(!s_recording.compare_exchange_strong(expected,true))return false;
-    s_audio_token=audio_acquire(AudioClient::Recorder);
+    s_audio_client=voice?AudioClient::Assist:AudioClient::Recorder;
+    s_audio_token=audio_acquire(s_audio_client);
     if(!s_audio_token){s_status="microphone busy";s_recording=false;return false;}
     if(!storage_local_acquire()){
-        audio_release(AudioClient::Recorder,s_audio_token);
+        audio_release(s_audio_client,s_audio_token);
         s_status="SD unavailable or busy";s_recording=false;return false;
     }
     s_voice=voice;s_saved=false;s_capture_error=nullptr;
     s_start_ms=millis();s_bytes=0;s_level=0;set_path("");
     ++s_session;s_task_done=true;s_run=true;s_status="starting";
     if(xTaskCreatePinnedToCore(writer_task,"mic_writer",8192,nullptr,1,nullptr,0)!=pdPASS){
-        s_run=false;storage_local_release();audio_release(AudioClient::Recorder,s_audio_token);
+        s_run=false;storage_local_release();audio_release(s_audio_client,s_audio_token);
         s_status="writer task allocation failed";s_recording=false;return false;
     }
     return true;
@@ -213,7 +213,7 @@ void mic_rec_start(){
 bool mic_rec_start_voice(){
     if(!tool_policy_enabled("Assist"))return false;return start(true);}
 void mic_rec_stop(){if(s_recording)s_run=false;}
-void mic_rec_toggle(){if(s_recording)mic_rec_stop();else mic_rec_start();}
+void mic_rec_toggle(){if(s_recording){if(!s_voice)mic_rec_stop();}else mic_rec_start();}
 bool mic_rec_is_voice(){return s_recording&&s_voice;}
 bool mic_rec_is_recording(){return s_recording;}
 uint32_t mic_rec_elapsed_ms(){return s_recording?millis()-s_start_ms.load():0;}

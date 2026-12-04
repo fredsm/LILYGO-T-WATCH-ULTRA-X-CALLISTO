@@ -94,9 +94,7 @@ static void detect_loop(){
     while(!s_stop_req){
         s_dbg_phase=1;
         size_t got=0;
-        const auto start=esp_timer_get_time();
-        bool ok=instance.mic.read(reinterpret_cast<uint8_t*>(buf)+filled,bytes-filled,&got,pdMS_TO_TICKS(100));
-        audio_note_io(true,ok && got>0,uint32_t(esp_timer_get_time()-start));
+        audio_read_pcm(AudioClient::WakeWord,s_token,reinterpret_cast<uint8_t*>(buf)+filled,bytes-filled,&got);
         if(!got){
             if(++empty>=5){s_status="microphone timeout";break;}
             vTaskDelay(pdMS_TO_TICKS(5));continue;

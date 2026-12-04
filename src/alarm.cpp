@@ -214,7 +214,6 @@ void alarm_set(int hour, int minute, bool enabled)
 
 static std::atomic<bool> s_chime_active{false};
 static std::atomic<bool> s_chime_done{true};
-static bool s_amp_powered=false; // UI-owned PMU rail
 // Volume override used while a borrowed chime (e.g. timer expiry) is
 // playing. 0 = no override → fall back to the user's saved alarm volume.
 // Read on every PCM chunk by chime_write_tone() so a caller can change it
@@ -251,10 +250,7 @@ static void chime_write_tone(uint32_t freq_hz, uint32_t duration_ms,
         }
         // Vendor Player::write ignores its timeout argument on IDF 4.x.
         size_t written=0;
-        const auto start=esp_timer_get_time();
-        auto rc=i2s_write(I2S_NUM_1,buf,n*sizeof(int16_t),&written,pdMS_TO_TICKS(100));
-        bool ok=rc==ESP_OK && written==size_t(n)*sizeof(int16_t);
-        audio_note_io(false,ok,uint32_t(esp_timer_get_time()-start));
+        bool ok=audio_write_pcm(AudioClient::Chime,s_chime_token,buf,n*sizeof(int16_t),&written);
         if(!ok){s_chime_active=false;break;}
         total_samples -= n;
     }
@@ -264,8 +260,8 @@ static void chime_write_tone(uint32_t freq_hz, uint32_t duration_ms,
 static void chime_task(void *)
 {
     vTaskDelay(pdMS_TO_TICKS(20));   // let the amp settle
-    if(s_chime_active && i2s_set_clk(I2S_NUM_1,CHIME_SAMPLE_RATE,I2S_BITS_PER_SAMPLE_16BIT,I2S_CHANNEL_MONO)!=ESP_OK){
-        audio_note_io(false,false,0);s_chime_active=false;
+    if(s_chime_active && !audio_configure_speaker(AudioClient::Chime,s_chime_token,CHIME_SAMPLE_RATE)){
+        s_chime_active=false;
     }
 
     int16_t chunk[CHIME_CHUNK_SAMPLES];
@@ -295,23 +291,19 @@ static void stop_chime()
 
 void alarm_service_audio()
 {
-    if (!s_amp_powered || !s_chime_done.load() || !i2c_bus_ready(0x34)) return;
-    const auto before=i2c_bus_failures();
-    instance.powerControl(POWER_SPEAK, false);
-    if(i2c_bus_failures()==before)s_amp_powered=false;
+    audio_service();
 }
 
 static void start_chime()
 {
     if (!s_chime_done.load()) return;
     if (!i2c_bus_ready(0x34)) return;
+    audio_service();
     s_chime_token=audio_acquire(AudioClient::Chime);
     if(!s_chime_token)return;
-    const auto before=i2c_bus_failures();
-    instance.powerControl(POWER_SPEAK, true);
-    // Even a partial write may have enabled the rail; keep cleanup pending.
-    s_amp_powered=true;
-    if(i2c_bus_failures()!=before){audio_release(AudioClient::Chime,s_chime_token);return;}
+    if(!audio_enable_speaker(AudioClient::Chime,s_chime_token)){
+        audio_release(AudioClient::Chime,s_chime_token);audio_service();return;
+    }
     s_chime_active=true;
     s_chime_done=false;
     if(xTaskCreatePinnedToCore(chime_task, "alarm_chime", 4096, NULL, 1,

@@ -42,6 +42,21 @@ int main(){
     CHECK(a.buffer_peak==4096 && a.dropped_bytes==512 && a.max_sd_us==12000);
     audio_release(AudioClient::WakeWord,wake);CHECK(audio_idle());
 
+    auto assist=audio_acquire(AudioClient::Assist);
+    CHECK(assist&&!audio_acquire(AudioClient::Recorder));
+    int16_t samples[16]{};size_t count=99;
+    CHECK(!audio_read_pcm(AudioClient::Recorder,assist,samples,sizeof(samples),&count)&&count==0);
+    CHECK(audio_read_pcm(AudioClient::Assist,assist,samples,sizeof(samples),&count)&&count==sizeof(samples));
+    audio_release(AudioClient::Assist,assist);
+    CHECK(!audio_read_pcm(AudioClient::Assist,assist,samples,sizeof(samples),&count));
+    auto playback=audio_acquire(AudioClient::Playback);
+    CHECK(playback&&audio_enable_speaker(AudioClient::Playback,playback));
+    CHECK(audio_configure_speaker(AudioClient::Playback,playback,16000));
+    CHECK(audio_write_pcm(AudioClient::Playback,playback,samples,sizeof(samples),&count)&&count==sizeof(samples));
+    audio_release(AudioClient::Playback,playback);
+    CHECK(!audio_idle()&&!audio_acquire(AudioClient::Chime));
+    audio_service();CHECK(audio_idle());
+
     gps_snapshot_session(1,true);
     GpsSnapshot f;f.valid=true;f.lat=35.5;f.lon=-80.5;f.fix_ms=UINT32_MAX-20;
     CHECK(gps_snapshot_publish(1,f));

@@ -99,21 +99,14 @@
     "appariranno qui appena rilevati.": "and signature hints appear here."
   },
   "voice_screen.cpp": {
-    "WiFi UDDA non connesso. Riprova.": "UDDA WiFi not connected. Try again.",
-    "UDDA: nessun IP (DHCP). Riprova.": "UDDA: no IP address (DHCP). Try again.",
-    "Non contatto UDDA %s (tent.%d)": "Cannot reach UDDA %s (attempt %d)",
-    "Errore HTTP %d (tent.%d/3) UDDA %s tuo %s": "HTTP error %d (attempt %d/3) UDDA %s local %s",
     "Registro... %lus": "Recording... %lus",
-    "Salvo...": "Saving...",
     "ATTENDI": "WAIT",
-    "Errore lettura audio": "Audio read error",
     "PARLA": "SPEAK",
-    "UDDA pensa... (~30s)": "UDDA is thinking... (~30s)",
     "Tu: %s": "You: %s",
     "(nessuna risposta)": "(no response)",
     "Pronto - swipe su per uscire": "Ready - swipe up to exit",
     "ANCORA": "AGAIN",
-    "Assistente UDDA": "UDDA Assistant",
+    "Assistente UDDA": "Assist",
     "Tocca PARLA e fai la domanda": "Tap SPEAK and ask your question"
   },
   "waterfall_screen.cpp": {

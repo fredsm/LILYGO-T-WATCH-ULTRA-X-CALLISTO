@@ -1,3 +1,4 @@
+#include "assist_manager.h"
 #include "gps_navigation_screen.h"
 #include "api_tools_screen.h"
 #include "car_screen.h"
@@ -2106,6 +2107,7 @@ void loop()
     wifi_discovery_tick();
     mouse_hid_tick();
     layout_manager_screen_tick();
+    assist_manager_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
     edge_navigation_tick();

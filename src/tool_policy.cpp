@@ -1,3 +1,4 @@
+#include "assist_manager.h"
 #include "gps_screen.h"
 #include "adsb_screen.h"
 #include "nfc_reader_manager.h"
@@ -100,7 +101,7 @@ void stop(const char* ref){
     else if(is("API Tools"))adsb_screen_stop();
     else if(is("GPS"))gps_screen_power_off();
     else if(is("Mic Rec")){if(mic_rec_is_recording()&&!mic_rec_is_voice())mic_rec_stop();}
-    else if(is("Assist"))voice_screen_stop();
+    else if(is("Assist")){assist_cancel_all();voice_screen_stop();}
     else if(is("Panel"))webpanel_stop();
     else if(is("WPA3 SAE"))wpa3_sae_screen_stop();
 #ifdef TWATCH_ADDON_SDK

@@ -23,6 +23,8 @@ static bool  s_active = false;
 static void paint_button()
 {
     bool rec = mic_rec_is_recording();
+    if(mic_rec_is_voice()){lv_label_set_text(s_reclbl,"Assist busy");lv_obj_add_state(s_recbtn,LV_STATE_DISABLED);return;}
+    lv_obj_clear_state(s_recbtn,LV_STATE_DISABLED);
     lv_color_t c = rec ? lv_color_make(0xFF, 0x33, 0x33)
                        : lv_color_make(0x00, 0xCC, 0x00);
     lv_obj_set_style_border_color(s_recbtn, c, LV_PART_MAIN);

@@ -28,6 +28,8 @@
 #include "../../src/nfc_memory_screen.h"
 #include "../../src/gatt_explorer_screen.h"
 #include "../../src/voice_screen.h"
+#include "../../src/assist_manager.h"
+#include "../../src/audio_manager.h"
 #include "../../src/badusb_screen.h"
 #include "../../src/badusb.h"
 #include "../../src/mic_rec.h"
@@ -176,6 +178,26 @@ int main(){
  CHECK(open("nfc_memory"));CHECK(click("BEFORE"));pump();CHECK(click("AFTER"));pump();CHECK(click("Compare"));CHECK(label(lv_screen_active(),"0 changed pages"));CHECK(click("Save to SD"));pump();CHECK(SD.exists("/nfc_after.txt"));CHECK(click("Saved Captures"));CHECK(label(lv_screen_active(),"AFTER (saved)"));
  CHECK(open("gatt_explorer"));CHECK(click("no name"));pump();CHECK(label(lv_screen_active(),"SVC 0x180F"));
  CHECK(open("map"));lv_image_header_t header{};CHECK(lv_image_decoder_get_info("A:/map/1/0/0.png",&header)==LV_RESULT_OK);CHECK(header.w==256&&header.h==256);
- CHECK(open("voice"));CHECK(click("SPEAK"));CHECK(mic_rec_is_recording());pump(11000);CHECK(label(lv_screen_active(),"Simulated assistant response."));
+ WiFi.disconnect();WiFi.mode(WIFI_OFF);
+ // Missing and public endpoint config fail closed: no audio/network work.
+ SD.remove("/assist.txt");CHECK(!assist_start());CHECK(!mic_rec_is_recording());
+ {auto f=SD.open("/assist.txt",FILE_WRITE);f.println("8.8.8.8:8082");}
+ CHECK(!assist_start());CHECK(!mic_rec_is_recording());
+ {auto f=SD.open("/assist.txt",FILE_WRITE);f.println("192.168.4.20:8082");}
+ {auto f=SD.open("/wifi2.txt",FILE_WRITE);f.println("SIM private network");}
+ CHECK(open("voice"));CHECK(click("SPEAK"));CHECK(mic_rec_is_recording());pump(11000);
+ CHECK(label(lv_screen_active(),"Simulated assistant response."));CHECK(WiFi.getMode()==WIFI_OFF);
+ sim::show_home();
+ // Other tools may call Assist without constructing or opening its UI.
+ auto token=assist_start();CHECK(token&&audio_stats().mic==AudioClient::Assist);
+ CHECK(!assist_start());CHECK(!assist_finish(token+1));CHECK(!assist_cancel(token+1));
+ mic_rec_toggle();CHECK(mic_rec_is_recording());pump(500);
+ CHECK(assist_finish(token));pump(1000);AssistResult result;
+ CHECK(assist_result(token,result)&&result.state==AssistState::Complete);
+ CHECK(!strcmp(result.transcript,"SIM voice request"));CHECK(!strcmp(result.response,"Simulated assistant response."));
+ CHECK(WiFi.getMode()==WIFI_OFF&&audio_idle());
+ auto next=assist_start();CHECK(next&&next!=token&&!assist_result(token,result));pump(500);
+ CHECK(assist_cancel(next));pump();CHECK(assist_result(next,result)&&result.state==AssistState::Cancelled);
+ CHECK(!mic_rec_is_recording()&&audio_idle()&&WiFi.getMode()==WIFI_OFF);
  sim::show_home();lv_deinit();std::puts("Original UI interaction flows passed");return 0;
 }

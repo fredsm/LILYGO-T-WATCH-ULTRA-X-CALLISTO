@@ -4,6 +4,7 @@
 #include "../../pager.h"
 #include "../../adsb.h"
 #include "../../mic_rec.h"
+#include "../../audio_manager.h"
 #include <lvgl.h>
 #include "SD.h"
 #include <cstdio>
@@ -46,14 +47,15 @@ int adsb_range_nm(){return range;}
 void adsb_cycle_range(){range=range==40?10:range*2;++seq;}
 static uint32_t mic_session=0;
 static bool voice_capture=false;
+static uint32_t mic_token=0;
 void mic_rec_start(){
-    if(!tool_policy_enabled("Mic Rec"))return;if(!m){voice_capture=false;++mic_session;start=lv_tick_get();elapsed=0;m=true;}}
-void mic_rec_stop(){if(m){elapsed=lv_tick_get()-start;m=false;auto f=SD.open("/Recordings/SIM.wav",FILE_WRITE);std::string wav(32044,0);std::memcpy(wav.data(),"RIFF",4);std::memcpy(wav.data()+8,"WAVE",4);f.write((const uint8_t*)wav.data(),wav.size());}}
-void mic_rec_toggle(){if(m)mic_rec_stop();else mic_rec_start();}
+    if(!tool_policy_enabled("Mic Rec"))return;if(!m){mic_token=audio_acquire(AudioClient::Recorder);if(!mic_token)return;voice_capture=false;++mic_session;start=lv_tick_get();elapsed=0;m=true;}}
+void mic_rec_stop(){if(m){elapsed=lv_tick_get()-start;m=false;audio_release(voice_capture?AudioClient::Assist:AudioClient::Recorder,mic_token);auto f=SD.open("/Recordings/SIM.wav",FILE_WRITE);std::string wav(32044,0);std::memcpy(wav.data(),"RIFF",4);std::memcpy(wav.data()+8,"WAVE",4);f.write((const uint8_t*)wav.data(),wav.size());}}
+void mic_rec_toggle(){if(m){if(!voice_capture)mic_rec_stop();}else mic_rec_start();}
 bool mic_rec_is_voice(){return m&&voice_capture;}
 bool mic_rec_is_recording(){return m;}
 bool mic_rec_start_voice(){
-    if(!tool_policy_enabled("Assist")||m)return false;voice_capture=true;++mic_session;start=lv_tick_get();elapsed=0;m=true;return true;}
+    if(!tool_policy_enabled("Assist")||m)return false;mic_token=audio_acquire(AudioClient::Assist);if(!mic_token)return false;voice_capture=true;++mic_session;start=lv_tick_get();elapsed=0;m=true;return true;}
 bool mic_rec_saved(){return !m && elapsed>0;}
 uint32_t mic_rec_session(){return mic_session;}
 bool mic_rec_copy_path(char* out,size_t n){if(!out || !n)return false;snprintf(out,n,"%s",mic_rec_last_path());return true;}

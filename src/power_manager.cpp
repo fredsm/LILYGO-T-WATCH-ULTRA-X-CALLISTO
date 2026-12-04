@@ -1,3 +1,4 @@
+#include "assist_manager.h"
 #include "gps_manager.h"
 #include "gps_navigation_screen.h"
 #include "adsb_screen.h"
@@ -432,6 +433,7 @@ bool power_shutting_down() { return hold.armed() || requested || asleep; }
 void screenlock() {
     if (locked) return;
     locked = true;
+    assist_cancel_all();
     wifi_discovery_stop();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
@@ -448,6 +450,7 @@ void screenunlock() {
 
 void screenoff() {
     if (off) return;
+    assist_cancel_all();
     wifi_discovery_stop();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     gps_track_stop();
@@ -740,6 +743,7 @@ void deepsleep(){
             qspi_display_drain();
 #endif
         }else screenoff();
+        assist_cancel_all();
         scan_screen_stop();
         radio_manager_suspend(true);audio_suspend(true);
         gps_service_session(false);
