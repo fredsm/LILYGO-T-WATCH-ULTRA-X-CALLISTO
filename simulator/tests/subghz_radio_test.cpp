@@ -64,6 +64,11 @@ int main(){
     CHECK(subghz_owns(O::LoRa));subghz_release(O::LoRa);
     CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze));
     lv_tick_inc(SCAN_RADIO_SESSION_MS);scan_radio_tick();CHECK(!subghz_active()&&!scan_radio_running());
+    CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Survey,900000));
+    lv_tick_inc(60000);scan_radio_tick();CHECK(scan_radio_owned(ScanRadioClient::Survey));
+    lv_tick_inc(840000);scan_radio_tick();CHECK(!scan_radio_running()&&!subghz_active());
+    CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze,900000));
+    lv_tick_inc(60000);scan_radio_tick();CHECK(!scan_radio_running());
     selection.wifi=true;selection.ble=true;
     CHECK(scan_radio_start(selection,nullptr,nullptr,ScanRadioClient::Analyze));
     CHECK(wifi_beacon_active()&&!ble_scan_active()&&subghz_owns(O::Observation));

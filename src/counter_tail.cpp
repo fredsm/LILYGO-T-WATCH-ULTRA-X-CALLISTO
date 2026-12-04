@@ -1,6 +1,5 @@
 #include "psram_table.h"
 #include "counter_tail.h"
-#include "threat_radar.h"   // TR_CAT_VEHICLE + threatradar_observe()
 #include "tracker_rep.h"    // tracker_rep_hash() — shared MAC hashing
 #include <LilyGoLib.h>      // instance, isCardReady
 #include <SD.h>
@@ -58,7 +57,6 @@ static void observe(const uint8_t *mac, int8_t rssi)
     if (c->hits < 0xFFFF) c->hits++;
     if (c->hits >= CT_PROMOTE && now - c->feed_ms >= CT_FEED_MS) {
         c->feed_ms = now;
-        threatradar_observe(mac, rssi, TR_CAT_VEHICLE);
     }
 }
 

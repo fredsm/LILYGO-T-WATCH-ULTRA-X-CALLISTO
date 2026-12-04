@@ -76,11 +76,11 @@ int main(){
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==30&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==29&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
-    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download")&&strcmp(layout_tool_name(i),"USB SD"));
+    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Radar")&&strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download")&&strcmp(layout_tool_name(i),"USB SD"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));

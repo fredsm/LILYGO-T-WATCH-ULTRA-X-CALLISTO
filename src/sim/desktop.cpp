@@ -1,3 +1,6 @@
+#include "../scan_radio.h"
+#include "../wardriver_screen.h"
+#include "../threat_radar.h"
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <lvgl.h>
@@ -278,10 +281,12 @@ int main(int argc,char** argv) {
         if(back_contact&&!back_fired&&lv_tick_get()-back_at>=1500){
             back_fired=true;if(!input_blocked())sim::back_button_hold();
         }
-        if(!power_screen_locked()){sim::tick();sim::tick_boot();}
+        if(!power_screen_locked()){sim::tick();sim::tick_boot();}else{
+            scan_radio_tick();wardriver_bg_tick();threatradar_bg_tick();
 #ifdef TWATCH_ADDON_SDK
-        else addon_sdk_ui_tick(); // service ticks and shutdown ACKs continue during PIN lock
+            addon_sdk_ui_tick(); // service ticks and shutdown ACKs continue during PIN lock
 #endif
+        }
         // Stationary holds still need reads for original long-press callbacks.
         if(!input_blocked() && pressed && now-pointer_event_at>=100 && now-held_read_at>=30){
             sim::dispatch_pointer(input,pressed);held_read_at=now;

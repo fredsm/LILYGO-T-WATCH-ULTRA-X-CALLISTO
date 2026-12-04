@@ -1,270 +1,135 @@
 #include "tool_policy.h"
 #include "threat_radar_screen.h"
 #include "threat_radar.h"
-#include "phone_link.h"            // PHONE toggle — mirror the radar to a phone
-#include "tools_screen.h"          // tools_screen_show() for the back-gesture
+#include "wardriver_screen.h"
+#include "map_screen.h"
+#include "storage_manager.h"
+#include <SD.h>
 #include <lvgl.h>
 #include <stdio.h>
+#include <string.h>
 
-// Level palette — matches the rest of the UI's "green ok / amber watch / red
-// alert" language used by the detector tiles.
-static lv_color_t lvl_color(uint8_t level)
-{
-    switch (level) {
-        case TR_LVL_CONFIRMED: return lv_color_make(0xFF, 0x22, 0x22);
-        case TR_LVL_LIKELY:    return lv_color_make(0xFF, 0x66, 0x00);
-        case TR_LVL_POSSIBLE:  return lv_color_make(0xFF, 0xCC, 0x00);
-        default:               return lv_color_make(0x44, 0x44, 0x44);
+namespace {
+lv_obj_t *screen=nullptr,*list=nullptr,*status=nullptr,*history_label=nullptr;
+bool history=false, report=false;
+char reports[12][96]{};
+constexpr int rows=16;
+TrThreat contacts[rows]{};
+int count=0;
+uint32_t render_hash=0;
+lv_color_t color(uint8_t level){
+    return level>=TR_LVL_LIKELY?lv_color_hex(0xff9922):lv_color_hex(0xffcc00);
+}
+void text(const char* value){
+    auto* l=lv_label_create(list);lv_obj_set_width(l,360);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+    lv_label_set_text(l,value);
+}
+// Read only the last bounded window of a local text file.
+bool read_tail(const char* path,char* buf,size_t cap){
+    StorageAccess access;
+    if(!access){text("SD unavailable");return false;}
+    File f=SD.open(path,FILE_READ);
+    if(!f){text("No saved history yet");return false;}
+    size_t start=f.size()>cap?f.size()-cap:0;
+    if(start&&!f.seek(start)){text("Unable to read history");f.close();return false;}
+    size_t n=f.read(reinterpret_cast<uint8_t*>(buf),cap);buf[n]=0;f.close();
+    if(start){auto* newline=strchr(buf,'\n');if(newline)memmove(buf,newline+1,strlen(newline+1)+1);}
+    return true;
+}
+void refresh(){
+    if(history)return;
+    TrThreat next[rows]{};
+    int n=threatradar_get_threats(next,rows);
+    uint32_t hash=2166136261u;
+    for(int i=0;i<n;++i){
+        const auto* bytes=reinterpret_cast<const uint8_t*>(&next[i]);
+        for(size_t j=0;j<sizeof(TrThreat);++j)hash=(hash^bytes[j])*16777619u;
+    }
+    hash=(hash^uint32_t(wardriver_is_running()))*16777619u;
+    if(hash==render_hash&&n==count)return;
+    render_hash=hash;memcpy(contacts,next,n*sizeof(TrThreat));
+    count=n;lv_obj_clean(list);
+    lv_label_set_text_fmt(status,"%s | %d indicators",wardriver_is_running()?"Survey running":"Survey stopped",n);
+    text("Receiver locations only. Repeated sightings do not prove following.");
+    if(!n){text("No co-movement indicators yet. Move with GPS enabled and allow at least 5 min.");return;}
+    for(int i=0;i<n;++i){
+        auto& t=contacts[i];
+        auto* b=lv_button_create(list);lv_obj_set_size(b,360,92);
+        lv_obj_set_style_bg_color(b,lv_color_hex(0x222222),0);
+        auto* l=lv_label_create(b);lv_obj_set_width(l,340);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_color(l,color(t.level),0);
+        lv_label_set_text_fmt(l,"%s %s | %s\n%u m · %u min · %u pts\n..%02X:%02X:%02X | %d dBm | Map",
+            t.radio=='W'?"WiFi":"BLE",threatradar_category_name(t.category),threatradar_level_name(t.level),
+            unsigned(t.span_m),unsigned(t.span_min),unsigned(t.waypoints),t.mac[3],t.mac[4],t.mac[5],int(t.best_rssi));
+        lv_obj_center(l);
+        // A map selection deliberately ends an active survey; coordinates mark
+        // the WATCH's first receiver location, never a transmitter position.
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            auto i=static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+            if(i>=count||!tool_policy_enabled("GPS"))return;
+            auto t=contacts[i];wardriver_screen_stop();
+            map_screen_observation(t.first_lat,t.first_lon);
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(intptr_t(i)));
     }
 }
-
-static lv_obj_t *s_screen = nullptr;
-static lv_obj_t *s_banner = nullptr;
-static lv_obj_t *s_banner_lbl = nullptr;
-static lv_obj_t *s_list   = nullptr;   // scrollable flex-column of rows
-static lv_obj_t *s_phone_btn = nullptr;
-static lv_obj_t *s_phone_lbl = nullptr;
-static lv_timer_t *s_timer = nullptr;
-static bool s_active = false;
-
-// PHONE button reflects the link state: grey = off, blue = advertising
-// (waiting for the phone), green = phone connected.
-static void update_phone_btn()
-{
-    lv_color_t c;
-    if (phone_link_connected())    c = lv_color_make(0x00, 0xCC, 0x66);
-    else if (phone_link_active())  c = lv_color_make(0x33, 0xBB, 0xFF);
-    else                           c = lv_color_make(0x66, 0x66, 0x66);
-    lv_obj_set_style_border_color(s_phone_btn, c, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_phone_lbl, c, LV_PART_MAIN);
-}
-
-#define TR_MAX_ROWS 16
-
-static void add_row(const TrThreat *t)
-{
-    lv_obj_t *row = lv_obj_create(s_list);
-    // A familiar vehicle (your own car/phone) is shown muted, never as a threat.
-    lv_color_t accent = t->familiar ? lv_color_make(0x55, 0x66, 0x55)
-                                     : lvl_color(t->level);
-    lv_obj_set_size(row, 380, 84);
-    lv_obj_set_style_bg_color(row, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(row, 10, LV_PART_MAIN);
-    lv_obj_set_style_border_color(row, accent, LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(row, 8, LV_PART_MAIN);
-    lv_obj_set_style_pad_left(row, 14, LV_PART_MAIN);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-
-    // Left accent stripe coloured by follow-level.
-    lv_obj_t *bar = lv_obj_create(row);
-    lv_obj_set_size(bar, 6, 52);
-    lv_obj_set_style_radius(bar, 3, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(bar, accent, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(bar, t->active ? LV_OPA_COVER : LV_OPA_40, LV_PART_MAIN);
-    lv_obj_set_style_border_width(bar, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(bar, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(bar, LV_ALIGN_LEFT_MID, -6, 0);
-
-    // Headline: "AirTag · LIKELY" (greyed when contact has gone stale).
-    lv_obj_t *head = lv_label_create(row);
-    lv_obj_set_style_text_font(head, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(head,
-        t->active ? accent : lv_color_make(0x77, 0x77, 0x77),
-        LV_PART_MAIN);
-    lv_label_set_text_fmt(head, "%s%s  ·  %s%s",
-        t->community ? LV_SYMBOL_BELL " " : "",   // flagged over the mesh
-        threatradar_category_name(t->category),
-        threatradar_level_name(t->level),
-        t->familiar ? "  (yours)" : (t->active ? "" : "  (lost)"));
-    lv_obj_align(head, LV_ALIGN_TOP_LEFT, 8, 2);
-
-    // Metrics: distance travelled alongside, dwell minutes, waypoint count.
-    lv_obj_t *m = lv_label_create(row);
-    lv_obj_set_style_text_font(m, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(m, lv_color_make(0x00, 0xCC, 0x00), LV_PART_MAIN);
-    lv_label_set_text_fmt(m, LV_SYMBOL_GPS " %u m  ·  %u min  ·  %u pts",
-        (unsigned)t->span_m, (unsigned)t->span_min, (unsigned)t->waypoints);
-    lv_obj_align(m, LV_ALIGN_TOP_LEFT, 8, 30);
-
-    // Footer: first-seen time, proximity (RSSI), MAC tail.
-    lv_obj_t *f = lv_label_create(row);
-    lv_obj_set_style_text_font(f, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_set_style_text_color(f, lv_color_make(0x00, 0x88, 0x00), LV_PART_MAIN);
-    lv_label_set_text_fmt(f, "first %s  ·  %d dBm  ·  ..%02X:%02X:%02X",
-        t->first_time, (int)t->best_rssi, t->mac[3], t->mac[4], t->mac[5]);
-    lv_obj_align(f, LV_ALIGN_TOP_LEFT, 8, 54);
-}
-
-static void refresh()
-{
-    // Keep the PHONE button truthful — a phone can connect/drop at any time.
-    update_phone_btn();
-
-    int top = threatradar_top_level();
-    int n   = threatradar_threat_count();
-
-    // Banner reflects the worst live contact.
-    lv_color_t bcol;
-    const char *btext;
-    if (top >= TR_LVL_LIKELY) {
-        bcol  = lv_color_make(0xFF, 0x22, 0x22);
-        btext = LV_SYMBOL_WARNING "  SOMEONE IS FOLLOWING YOU";
-    } else if (top == TR_LVL_POSSIBLE) {
-        bcol  = lv_color_make(0xFF, 0xCC, 0x00);
-        btext = LV_SYMBOL_EYE_OPEN "  Possible tail — keep watching";
-    } else {
-        bcol  = lv_color_make(0x00, 0x88, 0x44);
-        btext = LV_SYMBOL_OK "  Clear — nothing co-moving";
+void show_history(){
+    history=true;report=false;lv_obj_clean(list);lv_label_set_text(status,"Recent local sessions");
+    lv_label_set_text(history_label,"Results");
+    text("Latest surveys. Tap a session for its local motion report. Full CSV files are in /Wardrive.");
+    char buf[3501];if(!read_tail("/Wardrive/History.txt",buf,sizeof(buf)-1))return;
+    const char* lines[12]{};int n=0;char* save=nullptr;
+    for(char* line=strtok_r(buf,"\n",&save);line;line=strtok_r(nullptr,"\n",&save)){
+        if(n==12){memmove(lines,lines+1,11*sizeof(lines[0]));--n;}
+        lines[n++]=line;
     }
-    lv_obj_set_style_bg_color(s_banner, bcol, LV_PART_MAIN);
-    lv_label_set_text(s_banner_lbl, btext);
-
-    // Rebuild the list from the live store.
-    lv_obj_clean(s_list);
-
-    if (n == 0) {
-        lv_obj_t *empty = lv_label_create(s_list);
-        lv_obj_set_style_text_font(empty, &lv_font_montserrat_16, LV_PART_MAIN);
-        lv_obj_set_style_text_color(empty, lv_color_make(0x00, 0x66, 0x00), LV_PART_MAIN);
-        lv_label_set_text(empty,
-            "No co-moving devices.\n\n"
-            "Trackers seen at a single spot\n"
-            "are fixtures and don't count.\n"
-            "Keep moving — a real tail builds\n"
-            "score as it travels with you.");
-        lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-        return;
-    }
-
-    TrThreat threats[TR_MAX_ROWS];
-    int got = threatradar_get_threats(threats, TR_MAX_ROWS);
-    for (int i = 0; i < got; i++) add_row(&threats[i]);
-}
-
-static void on_timer(lv_timer_t *)
-{
-    if (s_active) refresh();
-}
-
-static void on_clear(lv_event_t *)
-{
-    threatradar_reset();
-    refresh();
-}
-
-static void on_phone(lv_event_t *)
-{
-    if (phone_link_active())
-        phone_link_stop();
-    else
-        phone_link_start();   // failure leaves it off; button stays grey
-    update_phone_btn();
-}
-
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        tools_screen_show();
+    for(int i=n-1;i>=0;--i){
+        const char* sep=strchr(lines[i],' ');
+        if(!sep||strncmp(lines[i],"Motion_",7)||size_t(sep-lines[i])>=70)continue;
+        char name[72]{};memcpy(name,lines[i],sep-lines[i]);
+        // Do not interpret arbitrary SD text as a filesystem path.
+        if(strchr(name,'/')||strchr(name,'\\')||strstr(name,"..")||!strstr(name,".txt"))continue;
+        snprintf(reports[i],sizeof(reports[i]),"/Wardrive/%s",name);
+        auto* b=lv_button_create(list);lv_obj_set_size(b,360,88);
+        auto* l=lv_label_create(b);lv_obj_set_width(l,338);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+        lv_label_set_text(l,lines[i]);lv_obj_center(l);
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            int idx=int(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+            report=true;lv_obj_clean(list);lv_label_set_text(status,"Saved movement report");
+            lv_label_set_text(history_label,"History");
+            char detail[3501];if(read_tail(reports[idx],detail,sizeof(detail)-1))text(detail);
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(intptr_t(i)));
     }
 }
-
-void threat_radar_screen_create()
-{
-    s_screen = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
-
-    // Title.
-    lv_obj_t *title = lv_label_create(s_screen);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_label_set_text(title, "THREAT RADAR");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 28);
-
-    // Status banner under the title.
-    s_banner = lv_obj_create(s_screen);
-    lv_obj_set_size(s_banner, 380, 52);
-    lv_obj_set_style_radius(s_banner, 12, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_banner, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(s_banner, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(s_banner, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(s_banner, LV_ALIGN_TOP_MID, 0, 58);
-    s_banner_lbl = lv_label_create(s_banner);
-    lv_obj_set_style_text_font(s_banner_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
-    // White: the banner's bg swaps between danger red/amber/ok-green
-    // (refresh()), so the label must stay readable against all three —
-    // green text specifically would be unreadable against the "clear" green
-    // banner and a bad look on the red danger one.
-    lv_obj_set_style_text_color(s_banner_lbl, lv_color_white(), LV_PART_MAIN);
-    lv_obj_center(s_banner_lbl);
-
-    // Scrollable list of contact cards.
-    s_list = lv_obj_create(s_screen);
-    lv_obj_set_size(s_list, 404, 320);
-    lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_list, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(s_list, 4, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(s_list, 8, LV_PART_MAIN);
-    lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 120);
-
-    // CLEAR button (new trip / panic wipe), left half of the bottom row.
-    lv_obj_t *clr = lv_obj_create(s_screen);
-    lv_obj_set_size(clr, 160, 44);
-    lv_obj_set_style_radius(clr, 22, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(clr, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(clr, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(clr, lv_color_make(0x00, 0x66, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_border_width(clr, 1, LV_PART_MAIN);
-    lv_obj_clear_flag(clr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(clr, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(clr, LV_ALIGN_BOTTOM_MID, -88, -28);
-    lv_obj_add_event_cb(clr, on_clear, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *clr_lbl = lv_label_create(clr);
-    lv_obj_set_style_text_font(clr_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(clr_lbl, lv_color_make(0x00, 0xCC, 0x00), LV_PART_MAIN);
-    lv_label_set_text(clr_lbl, LV_SYMBOL_TRASH "  CLEAR");
-    lv_obj_center(clr_lbl);
-    lv_obj_add_flag(clr_lbl, LV_OBJ_FLAG_EVENT_BUBBLE);   // tap on label reaches the button
-
-    // PHONE toggle (BLE link to the companion app), right half.
-    s_phone_btn = lv_obj_create(s_screen);
-    lv_obj_set_size(s_phone_btn, 160, 44);
-    lv_obj_set_style_radius(s_phone_btn, 22, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_phone_btn, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_phone_btn, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_phone_btn, 1, LV_PART_MAIN);
-    lv_obj_clear_flag(s_phone_btn, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_phone_btn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(s_phone_btn, LV_ALIGN_BOTTOM_MID, 88, -28);
-    lv_obj_add_event_cb(s_phone_btn, on_phone, LV_EVENT_CLICKED, NULL);
-    s_phone_lbl = lv_label_create(s_phone_btn);
-    lv_obj_set_style_text_font(s_phone_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_label_set_text(s_phone_lbl, LV_SYMBOL_BLUETOOTH "  PHONE");
-    lv_obj_center(s_phone_lbl);
-    lv_obj_add_flag(s_phone_lbl, LV_OBJ_FLAG_EVENT_BUBBLE);
-    update_phone_btn();
-
-    // Slow self-refresh while the screen is in front.
-    s_timer = lv_timer_create(on_timer, 1500, NULL);
+void back(){wardriver_screen_show();}
 }
-
-void threat_radar_screen_show()
-{
-    if(!tool_policy_enabled("Radar"))return;
-    if (!s_screen) threat_radar_screen_create();
-    s_active = true;
-    refresh();
-    lv_scr_load(s_screen);
+void threat_radar_screen_create(){
+    if(screen)return;
+    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){if(!wardriver_internal_navigation())wardriver_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){
+        auto* in=lv_event_get_indev(e);if(in&&(lv_indev_get_gesture_dir(in)==LV_DIR_TOP||lv_indev_get_gesture_dir(in)==LV_DIR_RIGHT))back();
+    },LV_EVENT_GESTURE,nullptr);
+    auto* title=lv_label_create(screen);lv_label_set_text(title,"CO-MOVEMENT");lv_obj_align(title,LV_ALIGN_TOP_MID,0,25);
+    status=lv_label_create(screen);lv_obj_align(status,LV_ALIGN_TOP_MID,0,55);
+    list=lv_obj_create(screen);lv_obj_set_size(list,390,292);lv_obj_align(list,LV_ALIGN_TOP_MID,0,82);
+    lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_bg_color(list,lv_color_black(),0);lv_obj_set_style_border_width(list,0,0);
+    auto make=[](const char* name,int x,lv_event_cb_t cb){
+        auto* b=lv_button_create(screen);lv_obj_set_size(b,168,44);lv_obj_align(b,LV_ALIGN_TOP_MID,x,385);
+        auto* l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);
+        lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;
+    };
+    make("Survey",-88,[](lv_event_t*){back();});
+    history_label=make("History",88,[](lv_event_t*){
+        if(report){show_history();}else if(history){render_hash=0;history=false;lv_label_set_text(history_label,"History");refresh();}else show_history();
+    });
+    lv_timer_create([](lv_timer_t*){
+        if(threat_radar_screen_is_active()&&!history&&!lv_obj_is_scrolling(list))refresh();
+    },2000,nullptr);
 }
-
-bool threat_radar_screen_is_active() { return s_active; }
+void threat_radar_screen_show(){
+    if(!tool_policy_enabled("Wardriver"))return;
+    threat_radar_screen_create();render_hash=0;history=false;report=false;lv_label_set_text(history_label,"History");refresh();lv_screen_load(screen);
+}
+bool threat_radar_screen_is_active(){return screen&&lv_screen_active()==screen;}

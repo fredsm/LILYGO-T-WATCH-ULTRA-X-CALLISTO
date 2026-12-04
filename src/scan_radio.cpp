@@ -17,7 +17,7 @@ RadioObservation observation{};
 std::atomic<uint32_t> wifi_hits{0},ble_hits{0};
 ScanRadioClient client=ScanRadioClient::Test;
 bool running=false, stopping=false, wifi=true, lora=true;
-uint32_t phase_ms=0, started_ms=0, sx_ms=0, sx_last=0;
+uint32_t phase_ms=0, started_ms=0, duration_ms=SCAN_RADIO_SESSION_MS, sx_ms=0, sx_last=0;
 void wifi_observe(const WifiBeacon* b){++wifi_hits;auto cb=wifi_cb.load();if(cb)cb(b);}
 void ble_observe(esp_ble_gap_cb_param_t* b){
     if(b){++ble_hits;auto cb=ble_cb.load();if(cb)cb(b);}
@@ -53,7 +53,7 @@ bool scan_radio_start(wifi_beacon_cb_t w,ble_scan_cb_t b){
     RadioSelection selection;selection.wifi=w!=nullptr;selection.ble=b!=nullptr;
     return scan_radio_start(selection,w,b,ScanRadioClient::Test);
 }
-bool scan_radio_start(const RadioSelection& selection,wifi_beacon_cb_t w,ble_scan_cb_t b,ScanRadioClient owner){
+bool scan_radio_start(const RadioSelection& selection,wifi_beacon_cb_t w,ble_scan_cb_t b,ScanRadioClient owner,uint32_t requested_ms){
     if(running||!selection.any())return false;
     RadioTransition guard;
     if(!guard||radio_job_busy())return false;
@@ -62,6 +62,7 @@ bool scan_radio_start(const RadioSelection& selection,wifi_beacon_cb_t w,ble_sca
        esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE))return false;
     if((selection.lora||selection.fsk)&&subghz_busy(sx))return false;
     if(!radio_session_begin(RadioSession::Survey))return false;
+    duration_ms=owner==ScanRadioClient::Survey && requested_ms>=SCAN_RADIO_SESSION_MS && requested_ms<=3600000 ? requested_ms : SCAN_RADIO_SESSION_MS;
     selected=selection;client=owner;wifi=selected.wifi;lora=selected.lora;
     wifi_cb=w;ble_cb=b;observation={};wifi_hits=0;ble_hits=0;
     if((selected.lora||selected.fsk)&&!sx_begin()){release_session();return false;}
@@ -79,7 +80,7 @@ void scan_radio_stop(){
 void scan_radio_tick(){
     if(!running)return;
     const uint32_t now=millis();
-    if(stopping||now-started_ms>=SCAN_RADIO_SESSION_MS){scan_radio_stop();return;}
+    if(stopping||now-started_ms>=duration_ms){scan_radio_stop();return;}
     if(!sx_sample()){scan_radio_stop();return;}
     if(selected.lora&&selected.fsk&&now-sx_ms>=SX_SLICE_MS){
         lora=!lora;sx_ms=now;

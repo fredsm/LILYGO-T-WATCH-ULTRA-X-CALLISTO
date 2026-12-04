@@ -167,7 +167,7 @@ Start small — MultiNet6 accuracy drops as you add commands. First cut:
 
 | spoken command       | action                                         |
 | -------------------- | ---------------------------------------------- |
-| "threat radar"       | open Threat Radar tile                         |
+| "threat radar"       | open Wardriver co-movement results                         |
 | "scanner"            | open Scanner (unified WiFi+BLE)                |
 | "camera"             | open Cameras tile                              |
 | "deauth"             | open Deauther (does NOT auto-fire)             |

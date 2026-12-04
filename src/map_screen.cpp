@@ -1,3 +1,4 @@
+#include "threat_radar_screen.h"
 #include "gps_manager.h"
 #include "gps_screen.h"
 #include "tool_policy.h"
@@ -45,6 +46,8 @@ static lv_obj_t *pin_dot,*pin_label,*route_line,*nav_badge,*nav_label,*pin_cente
 static lv_point_precise_t line_points[2],arrow_points[5];
 static const lv_point_precise_t crosshair_points[]={{12,2},{12,22},{12,12},{2,12},{22,12}};
 static int drag_distance=0;
+static bool observation_origin=false;
+static map_geometry::Coordinate observation_point{};
 static bool gps_origin=false,has_target=false,picking=false,dragged=false,has_region=false;
 static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
@@ -298,11 +301,22 @@ static void show_obj(lv_obj_t* o,bool visible){
     if(visible)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
 }
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
-    show_obj(nav_badge,gps_origin);
+    show_obj(nav_badge,gps_origin||observation_origin);
     show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);
     show_obj(crosshair,gps_origin);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
+    if(observation_origin){
+        lv_label_set_text(nav_label,"Receiver location (not transmitter)");
+        lv_label_set_text(pin_label,"OBSERVED");
+        auto point=map_geometry::screen_point(observation_point,center,s_zoom,MAP_W,MAP_H);
+        if(point.x>=0&&point.x<MAP_W&&point.y>=0&&point.y<MAP_H){
+            lv_obj_set_pos(pin_dot,int(point.x)-8,int(point.y)-8);lv_obj_set_pos(pin_label,int(point.x)-28,int(point.y)+10);
+            show_obj(pin_dot,true);show_obj(pin_label,true);
+        }
+        return;
+    }
+    lv_label_set_text(pin_label,"TARGET");
     if(!gps_origin)return;
     lv_label_set_text(pick_label,picking?"Cancel":has_target?"Clear pin":"Pick point");
     char buf[110];
@@ -455,7 +469,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if(!indev)return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if(gps_origin){edge_navigation_consume_gesture(e);return;}
+    if(observation_origin||gps_origin){edge_navigation_consume_gesture(e);return;}
     if (dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT) {
         edge_navigation_consume_gesture(e);
         // The swipe also fed PRESSING events to on_pan, which may have
@@ -743,13 +757,13 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){gps_origin=false;picking=false;s_manual_pan=false;show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("GPS"))return;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(!map_screen_is_active()||!gps_origin)return false;gps_tools_return();return true;}
+void map_screen_show(){observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("GPS"))return;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
+bool map_screen_gps_back(){if(!map_screen_is_active())return false;if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
 void map_screen_stop(){picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
-    if(!tool_policy_enabled("GPS")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
+    if(!tool_policy_enabled("GPS")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
@@ -771,4 +785,14 @@ bool map_screen_available()
     if (!sd_access) { return false; }
     if (!instance.isCardReady()) return false;
     return SD.exists("/map");
+}
+
+void map_screen_observation(double lat,double lon){
+    if(!tool_policy_enabled("GPS")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
+    observation_origin=true;observation_point={lat,lon};gps_origin=false;picking=false;
+    if(!map_screen)map_screen_create();
+    main_loop_request_lvgl_priority(12);
+    hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
+    s_zoom=s_zoom_max;s_manual_pan=true;s_view_lat=lat;s_view_lon=lon;
+    refresh(true);lv_scr_load(map_screen);
 }

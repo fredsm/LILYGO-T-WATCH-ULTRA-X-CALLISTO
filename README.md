@@ -10,7 +10,7 @@
 
 ## Previews
 
-| Threat Radar | pwnpet | pwnpet (live) |
+| Wardriver correlation (legacy screenshot) | pwnpet | pwnpet (live) |
 | :---: | :---: | :---: |
 | <img src="img/threat_radar.png" width="240" alt="Threat Radar"> | <img src="img/pwnpet.png" width="240" alt="pwnpet"> | <img src="img/pwnpet_loop.gif" width="240" alt="pwnpet swimming"> |
 
@@ -82,8 +82,8 @@
 - Pager (POCSAG / FLEX) · Sub-GHz Radio
 - Waterfall · Analyze (WiFi/BT spectrum) · GPS (Car Finder, Offline Map, Waypoints, Track Logger)
 
-**Threat Radar — anti-stalking**
-- Correlates AirTag / Flipper / Skimmer / Flock / Evil-Twin detections with GPS over time to flag devices **co-moving with you** (Possible → Likely → Confirmed), with haptic alert and mesh reputation sharing. Counter-tail extends the same test to vehicles.
+**Wardriver — prolonged moving analysis**
+- Select Wi-Fi, BLE, LoRa and/or FSK reception; run a bounded 1/15/30/60-minute survey. Local GPS-correlated Wi-Fi/BLE co-movement indicators (Possible → Likely → Sustained), offline receiver-location map, SD history, and opt-in haptics/screen-off continuation. Indicators are not proof of following; no automatic mesh reporting.
 
 **pwnpet**
 - Tamagotchi-style goldfish that meets Pwnagotchi units, reacts to tails, and eats captured WPA handshakes / PMKIDs (passive, authorized testing only).

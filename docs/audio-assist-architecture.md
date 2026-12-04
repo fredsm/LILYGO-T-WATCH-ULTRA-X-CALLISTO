@@ -1,6 +1,6 @@
 # Audio and Assist services
 
-The existing **Mouse**, **Mic Rec**, **Assist**, **Radar**, **ESP-NOW** and
+The existing **Mouse**, **Mic Rec**, **Assist**, **ESP-NOW** and
 **Panel** tiles keep their names and placements. This revision changes the
 audio implementation only. No new audio tool category is needed.
 

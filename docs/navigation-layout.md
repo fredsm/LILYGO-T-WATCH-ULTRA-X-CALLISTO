@@ -91,8 +91,6 @@ card. A card must already use a supported, mountable filesystem.
 ├── EvilTwin/
 ├── Flock/
 ├── Flipper/
-├── ThreatRadar/
-├── CounterTail/
 ├── meta/
 ├── frantic/
 └── pwn/

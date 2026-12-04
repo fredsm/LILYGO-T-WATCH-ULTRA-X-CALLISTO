@@ -21,3 +21,6 @@ bool map_screen_available();
 void map_screen_show_gps();
 bool map_screen_gps_back();
 void map_screen_stop();
+
+// Read-only offline map centered on the receiver location.
+void map_screen_observation(double lat,double lon);

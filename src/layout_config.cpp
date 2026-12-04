@@ -13,7 +13,7 @@ namespace {
 const char* const tools[]={
     "Time","WiFi Audit","Scanner","WiFi","Mouse",
     "Pager","LoRa Radio","Evil Twin",
-    "Radar","Task Mgr","Pet","Pwn","Deauth","ARP MitM",
+    "Task Mgr","Pet","Pwn","Deauth","ARP MitM",
     "BLE Audit","BLE Spoof","Sub-GHz Radio",
     "API Tools","NFC","ESP-NOW","GPS",
     "Mic Rec","Assist","Panel","WPA3 SAE","Layout Manager","SD Manager","Memory Details","Wardriver","Analyze"

@@ -88,8 +88,6 @@
     "drone fantasma - Remote ID ASTM F3411 (BLE)": "Synthetic drone - Remote ID ASTM F3411 (BLE)"
   },
   "scan_screen.cpp": {
-    "  QUALCUNO TI STA SEGUENDO": "  SOMEONE IS FOLLOWING YOU",
-    "  Possibile pedinamento": "  Possible tail",
     "  Dispositivi segnalati nei paraggi": "  Flagged devices nearby",
     "  Aria pulita": "  All clear",
     "Nessun dispositivo segnalato.\\n\\n": "No flagged devices.\\n\\n",

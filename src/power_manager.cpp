@@ -435,7 +435,7 @@ void screenlock() {
     locked = true;
     assist_cancel_all();
     wifi_discovery_stop();
-    scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
+    scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
@@ -452,7 +452,7 @@ void screenoff() {
     if (off) return;
     assist_cancel_all();
     wifi_discovery_stop();
-    scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
+    scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
     gps_manager_pause_foreground();
@@ -688,7 +688,7 @@ void lightsleep(){
         }
     }
 #endif
-    diagnostics_pause();pause_cpu_governor();screenlock();
+    diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
     lifecycle.light_enter(millis());light_asleep=true;
 #ifdef TWATCH_SIMULATOR
     // Mock wake is delivered by the simulated power-key contact.
@@ -729,7 +729,7 @@ void deepsleep(){
     const auto now=millis();
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
-        diagnostics_pause();pause_cpu_governor();screenlock();
+        diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
         if(shutdown_target==ShutdownTarget::Bootloader){
 #ifndef TWATCH_SIMULATOR
             // Show Waiting before pausing the renderer; the panel stays

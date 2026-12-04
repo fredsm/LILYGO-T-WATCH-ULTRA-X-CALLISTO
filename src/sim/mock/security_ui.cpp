@@ -88,4 +88,3 @@ void scan_engine_reset(){devices=0;}
 void scan_engine_stats(ScanStats* out){*out={};if(devices){out->wifi=scan_mock_selection.wifi;out->ble=scan_mock_selection.ble;out->threats=scan_mock_selection.ble;out->per_cat[TR_CAT_AIRTAG]=scan_mock_selection.ble;out->total_seen=devices;}}
 int scan_engine_get_devices(ScanDev* out,int max){if(!out||max<1||!devices||!scan_mock_selection.ble)return 0;*out={{2,0,0,0,0,2},-50,-45,SCAN_KIND_BLE,TR_CAT_AIRTAG,4,lv_tick_get(),"SIM tracker"};return 1;}
 bool scan_engine_wifi_phase(){return scan_radio_wifi_phase();}
-void threatradar_observe(const uint8_t*,int8_t,uint8_t){}

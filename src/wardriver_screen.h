@@ -13,3 +13,6 @@ int  wardriver_get_wifi_count();
 int  wardriver_get_bt_count();
 
 void wardriver_screen_stop();
+
+void wardriver_screen_hidden();
+bool wardriver_internal_navigation();

@@ -1348,6 +1348,7 @@ static void update_clock()
 static void navigation_forward_step(){
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
+    if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (lv_screen_active() == clock_screen)
@@ -1375,6 +1376,7 @@ static void navigation_back_step(){
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
+    if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (diagnostics_screen_is_active()) {

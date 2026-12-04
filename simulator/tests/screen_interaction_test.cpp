@@ -14,6 +14,8 @@
 #include "../../src/wifi_audit_screen.h"
 #include "../../src/wifi_tools_screen.h"
 #include "../../src/wardriver_screen.h"
+#include "../../src/threat_radar.h"
+#include "../../src/threat_radar_screen.h"
 #include "../../src/radio_analyze_screen.h"
 #include "../../src/subghz_manager.h"
 #include "../../src/pet_screen.h"
@@ -153,6 +155,40 @@ int main(){
  CHECK(click("Enable GPS"));CHECK(gps_manager_has_owner(GpsClient::Survey));
  CHECK(click("START (60s)"));pump();CHECK(wardriver_is_running());
  sim::show_home();CHECK(!wardriver_is_running());CHECK(!gps_manager_has_owner(GpsClient::Survey));
+ CHECK(open("wardriver"));CHECK(click("Enable GPS"));CHECK(click("Duration: 60s"));
+ CHECK(click("Screen off: stop"));CHECK(click("START (15 m)"));CHECK(wardriver_is_running());
+ CHECK(click("Results / History"));CHECK(threat_radar_screen_is_active()&&wardriver_is_running());
+ CHECK(click("Survey"));CHECK(wardriver_screen_is_active()&&wardriver_is_running());
+ screenoff();CHECK(wardriver_is_running());screenon();CHECK(wardriver_is_running());
+ lv_tick_inc(900000);scan_radio_tick();wardriver_bg_tick();CHECK(!wardriver_is_running()&&!gps_manager_has_owner(GpsClient::Survey));
+ CHECK(click("Results / History"));CHECK(click("History"));CHECK(label(lv_screen_active(),"Recent local sessions"));CHECK(label(lv_screen_active(),"Motion_"));
+ CHECK(click("Survey"));CHECK(click("Screen off: run"));CHECK(click("Enable GPS"));CHECK(click("START (15 m)"));
+ screenoff();CHECK(!wardriver_is_running());screenon();
+ // Real engine, deterministic survey points: stationary sightings and the
+ // same MAC on different radios cannot create one combined trajectory.
+ const uint8_t moving[]={2,0,0,0,0,1}, idle[]={2,0,0,0,0,2}, split[]={2,0,0,0,0,3};
+ threatradar_begin(false,"/Wardrive/test_motion.txt");
+ uint32_t base=lv_tick_get();
+ threatradar_survey_observe(moving,'L',-55,TR_CAT_AIRTAG,35,-80,base);
+ threatradar_survey_observe(idle,'W',-40,TR_CAT_DEVICE,35,-80,base);
+ threatradar_survey_observe(split,'W',-50,TR_CAT_DEVICE,35,-80,base);
+ lv_tick_inc(300000);
+ threatradar_survey_observe(moving,'L',-50,TR_CAT_DEVICE,35.003,-80,lv_tick_get());
+ CHECK(threatradar_top_level()==TR_LVL_POSSIBLE);
+ threatradar_survey_observe(split,'L',-50,TR_CAT_DEVICE,35.003,-80,lv_tick_get());
+ lv_tick_inc(300000);
+ threatradar_survey_observe(moving,'L',-50,TR_CAT_DEVICE,35.007,-80,lv_tick_get());
+ CHECK(threatradar_top_level()==TR_LVL_LIKELY);
+ CHECK(!threatradar_take_alert(nullptr));
+ lv_tick_inc(480000);
+ threatradar_survey_observe(moving,'L',-50,TR_CAT_DEVICE,35.015,-80,lv_tick_get());
+ threatradar_survey_observe(idle,'W',-40,TR_CAT_DEVICE,35,-80,lv_tick_get());
+ TrThreat found[4]{};CHECK(threatradar_get_threats(found,4)==1);
+ CHECK(found[0].level==TR_LVL_CONFIRMED&&found[0].category==TR_CAT_AIRTAG&&found[0].radio=='L');
+ CHECK(SD.exists("/Wardrive/test_motion.txt"));
+ threatradar_end();threatradar_survey_observe(idle,'W',-40,TR_CAT_DEVICE,35.02,-80,lv_tick_get());
+ CHECK(threatradar_get_threats(found,4)==1);threatradar_reset();
+
  CHECK(open("pet"));CHECK(!wifi_beacon_active()&&WiFi.getMode()==WIFI_OFF);
  CHECK(open("wifi_tools"));CHECK(click("ARP Audit"));CHECK(label(lv_screen_active(),"Cached LAN sweep mappings"));
  CHECK(wifi_tools_screen_back());CHECK(click("Camera Service Discovery"));CHECK(!wifi_beacon_active());

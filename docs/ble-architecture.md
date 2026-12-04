@@ -20,7 +20,7 @@ Signatures / Monitor > BUILT-IN exposes five opt-in groups, stored separately fr
 * Drone Remote ID: existing BLE service-data recognition (legacy BLE only), with the Basic ID decoder retained under BLE Audit > Drone ID.
 * HID devices: existing HID service/solicitation identification.
 
-Direct, fixed classifiers preserve original detection logic. No general OR/NOT expression language or changes to the custom signature schema are introduced. Scanner/Wardriver reuse the same pure Find My/serial classifiers; their existing explicit scan logging and Threat Radar integrations remain separate from opt-in BLE Audit alert history. Group alerts use the same 30-second group cooldown.
+Direct, fixed classifiers preserve original detection logic. No general OR/NOT expression language or changes to the custom signature schema are introduced. Scanner/Wardriver reuse the same pure Find My/serial classifiers; their explicit scan logging and Wardriver-only moving analysis remain separate from opt-in BLE Audit alert history. Group alerts use the same 30-second group cooldown.
 
 The live scan labels matched groups, and Inspect advert shows a snapshot of the last raw advertisement. An explicit Save raw snapshot queues a local SD append to `/BLE/advertisements.txt`; nothing is saved automatically by this inspector. The snapshot can contain identifiers encoded by the broadcasting device. GATT Explorer is nested under BLE Audit; stop signature monitoring before opening it. Only connect to devices you own or are authorized to test. The old standalone Meta/Skimmers screens and Phantom advertiser are removed, as are the separate AirTag, Drone ID and GATT top-level tiles. No layout-name compatibility aliases are added.
 

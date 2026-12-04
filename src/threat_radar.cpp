@@ -2,9 +2,8 @@
 #include "threat_radar.h"
 
 void clock_screen_get_local_time(struct tm *out);   // defined in main.cpp
-#include "gps_screen.h"
-#include "tracker_rep.h"
-#include "counter_tail.h"
+#include <cmath>
+#include <algorithm>
 #include <LilyGoLib.h>   // provides `instance`, whose .gps is a TinyGPSPlus
 #include <SD.h>
 #include "storage_text.h"
@@ -23,17 +22,7 @@ static const double  TR_WP_MIN_M     = 120.0;   // metres between waypoints
 static const uint32_t TR_STALE_MS    = 15UL * 60 * 1000;  // "active" window
 static const uint16_t TR_SPAN_CAP_M  = 65000;   // clamp span into uint16
 
-#define TR_MAX_CONTACTS 48
-
-// Detection enqueued by a *_check() on the BT/WiFi task; drained by
-// threatradar_bg_tick() on the main task, where GPS is read and the store is
-// mutated. Keeping ALL store writes on the main task is what lets the whole
-// engine run lock-free, the same trick the individual detectors use.
-struct TrSighting {
-    uint8_t mac[6];
-    int8_t  rssi;
-    uint8_t category;
-};
+#define TR_MAX_CONTACTS 256
 
 // One tracked device. Rather than store an array of waypoints we keep just the
 // first, the last-counted, and the farthest-from-first waypoint: that captures
@@ -43,13 +32,10 @@ struct TrSighting {
 struct TrContact {
     bool     in_use;
     uint8_t  mac[6];
+    char radio;
     uint8_t  category;
     uint8_t  level;
     bool     alerted;          // already buzzed for LIKELY+ (edge latch)
-    bool     community;        // flagged as a stalker over the mesh (peer or us)
-    bool     broadcast;        // we've already announced this tail to the mesh
-    bool     familiar;         // a vehicle you co-move with daily (your own car)
-    uint32_t flagged_by;       // peer node id that flagged it (0 = us / local)
 
     uint16_t nwp;              // distinct waypoints stepped through
     double   first_lat, first_lon;
@@ -63,7 +49,8 @@ struct TrContact {
     char     first_time[6];   // "HH:MM"
 };
 
-static QueueHandle_t s_queue   = nullptr;
+static bool survey_active=false, alerts_enabled=false;
+static char report_path[96]{};
 static TrContact*    s_contacts = nullptr;
 static int           s_count   = 0;
 
@@ -77,9 +64,9 @@ static uint32_t  s_buzz_last_ms = 0;
 // ---------------------------------------------------------------------------
 
 static const char *kCatNames[TR_CAT_COUNT] = {
-    "AirTag", "Flipper", "Skimmer", "Flock", "Evil-Twin", "Vehicle"
+    "AirTag", "Flipper", "Skimmer", "Flock", "Evil-Twin", "Vehicle", "Device"
 };
-static const char *kLvlNames[4] = { "—", "POSSIBLE", "LIKELY", "CONFIRMED" };
+static const char *kLvlNames[4] = { "—", "POSSIBLE", "LIKELY", "SUSTAINED" };
 
 const char *threatradar_category_name(uint8_t c)
 { return c < TR_CAT_COUNT ? kCatNames[c] : "?"; }
@@ -88,18 +75,15 @@ const char *threatradar_level_name(uint8_t l)
 
 // ---------------------------------------------------------------------------
 
-void threatradar_observe(const uint8_t *mac6, int8_t rssi, uint8_t category)
-{
-    if (category >= TR_CAT_COUNT) return;
-    if (!s_queue) {
-        s_queue = xQueueCreate(16, sizeof(TrSighting));
-        if (!s_queue) return;
-    }
-    TrSighting s;
-    memcpy(s.mac, mac6, 6);
-    s.rssi     = rssi;
-    s.category = category;
-    xQueueSend(s_queue, &s, 0);   // drop on overflow — next advert re-fires
+void threatradar_begin(bool alerts,const char* path){
+    threatradar_reset();survey_active=true;alerts_enabled=alerts;
+    snprintf(report_path,sizeof(report_path),"%s",path?path:"");
+}
+void threatradar_end(){survey_active=false;s_buzz_left=0;s_alert_pending=false;}
+static double distance_m(double a,double b,double c,double d){
+    constexpr double rad=3.141592653589793/180;
+    double x=sin((c-a)*rad/2),y=sin((d-b)*rad/2);
+    return 12742000*asin(sqrt(std::min(1.0,x*x+cos(a*rad)*cos(c*rad)*y*y)));
 }
 
 // Re-derive a contact's follow-level from its accumulated geometry. Thresholds
@@ -117,13 +101,13 @@ static uint8_t score_level(const TrContact *c)
     return TR_LVL_NONE;
 }
 
-static TrContact *find_or_alloc(const uint8_t *mac)
+static TrContact *find_or_alloc(const uint8_t *mac,char radio,uint32_t now)
 {
     if(!ensure_psram_table(s_contacts,TR_MAX_CONTACTS,MemoryOwner::ThreatRadar))return nullptr;
     int free_idx = -1;
     for (int i = 0; i < TR_MAX_CONTACTS; i++) {
         if (s_contacts[i].in_use) {
-            if (memcmp(s_contacts[i].mac, mac, 6) == 0) return &s_contacts[i];
+            if (s_contacts[i].radio==radio && memcmp(s_contacts[i].mac, mac, 6) == 0) return &s_contacts[i];
         } else if (free_idx < 0) {
             free_idx = i;
         }
@@ -132,7 +116,7 @@ static TrContact *find_or_alloc(const uint8_t *mac)
         TrContact *c = &s_contacts[free_idx];
         memset(c, 0, sizeof(*c));
         memcpy(c->mac, mac, 6);
-        c->in_use = true;
+        c->in_use = true; c->radio=radio; c->category=TR_CAT_DEVICE;
         s_count++;
         return c;
     }
@@ -142,20 +126,17 @@ static TrContact *find_or_alloc(const uint8_t *mac)
     for (int i = 1; i < TR_MAX_CONTACTS; i++) {
         const TrContact *a = &s_contacts[victim], *b = &s_contacts[i];
         if (b->level < a->level ||
-            (b->level == a->level && b->last_ms < a->last_ms))
+            (b->level == a->level && now-b->last_ms > now-a->last_ms))
             victim = i;
     }
     TrContact *c = &s_contacts[victim];
     memset(c, 0, sizeof(*c));
     memcpy(c->mac, mac, 6);
-    c->in_use = true;
+    c->in_use = true; c->radio=radio; c->category=TR_CAT_DEVICE;
     return c;
 }
 
-// Persist a confirmed tail to the SD card — the evidence trail. Called once per
-// contact, the first time it crosses the LIKELY alert threshold, from the main
-// task (threatradar_bg_tick), which already runs only while USB-SD is inactive.
-// Mirrors the per-detector logging format (timestamp + GPS + headline fields).
+// Persist each correlation level transition locally on the main task.
 static void log_tail_to_sd(const TrContact *c)
 {
     if (!storage_stats().accepting) return;
@@ -170,7 +151,8 @@ static void log_tail_to_sd(const TrContact *c)
         t.tm_hour, t.tm_min, t.tm_sec);
     f.printf("\t%s", threatradar_level_name(c->level));
     f.printf("\t%s", threatradar_category_name(c->category));
-    f.printf("\tMAC %02X:%02X:%02X:%02X:%02X:%02X",
+    f.printf("\t%c MAC",c->radio);
+    f.printf(" %02X:%02X:%02X:%02X:%02X:%02X",
         c->mac[0], c->mac[1], c->mac[2], c->mac[3], c->mac[4], c->mac[5]);
     f.printf("\tWaypoints %u", (unsigned)c->nwp);
     f.printf("\tSpan %.0fm", c->span_m);
@@ -180,12 +162,13 @@ static void log_tail_to_sd(const TrContact *c)
     f.printf("\tFirstGPS %.6f,%.6f", c->first_lat, c->first_lon);
     f.printf("\tFarGPS %.6f,%.6f", c->far_lat, c->far_lon);
     f.print("\n");
-    f.commit("/ThreatRadar/discovered.txt", StorageMode::Append);
+    if(report_path[0]) f.commit(report_path, StorageMode::Append);
 }
 
 static void fill_threat(const TrContact *c, TrThreat *t, uint32_t now)
 {
     memcpy(t->mac, c->mac, 6);
+    t->radio=c->radio;
     t->category  = c->category;
     t->level     = c->level;
     t->waypoints = c->nwp;
@@ -193,92 +176,41 @@ static void fill_threat(const TrContact *c, TrThreat *t, uint32_t now)
     t->span_min  = (uint16_t)((c->last_ms - c->first_ms) / 60000UL);
     t->best_rssi = c->best_rssi;
     t->active    = (now - c->last_ms) < TR_STALE_MS;
-    t->community = c->community;
-    t->familiar  = c->familiar;
+    t->community = false;
+    t->familiar  = false;
     t->first_lat = (float)c->first_lat;
     t->first_lon = (float)c->first_lon;
     memcpy(t->first_time, c->first_time, sizeof(t->first_time));
 }
 
-static void fold_sighting(const TrSighting *s, bool has_fix,
-                          double lat, double lon, uint32_t now)
-{
-    TrContact *c = find_or_alloc(s->mac);
+void threatradar_survey_observe(const uint8_t* mac,char radio,int8_t rssi,uint8_t category,
+                                double lat,double lon,uint32_t now){
+    if(!survey_active||!mac||category>=TR_CAT_COUNT||(radio!='W'&&radio!='L')||
+       !std::isfinite(lat)||!std::isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
+    auto* c=find_or_alloc(mac,radio,now);
     if(!c)return;
-    c->category = s->category;
-    c->last_ms  = now;
-    if (s->rssi > c->best_rssi || c->best_rssi == 0) c->best_rssi = s->rssi;
-
-    if (has_fix) {
-        if (c->nwp == 0) {
-            c->first_lat = c->last_lat = c->far_lat = lat;
-            c->first_lon = c->last_lon = c->far_lon = lon;
-            c->first_ms  = now;
-            c->nwp       = 1;
-            struct tm tmv; clock_screen_get_local_time(&tmv);
-            snprintf(c->first_time, sizeof(c->first_time), "%02d:%02d",
-                     tmv.tm_hour, tmv.tm_min);
-        } else {
-            // distanceBetween() is a static TinyGPSPlus helper; reach it through
-            // `instance.gps` so we don't depend on the library's header name.
-            double step = instance.gps.distanceBetween(c->last_lat, c->last_lon,
-                                                       lat, lon);
-            if (step >= TR_WP_MIN_M) {
-                c->nwp++;
-                c->last_lat = lat;
-                c->last_lon = lon;
-                double dfar = instance.gps.distanceBetween(
-                                  c->first_lat, c->first_lon, lat, lon);
-                if (dfar > c->span_m) {
-                    c->span_m  = dfar;
-                    c->far_lat = lat;
-                    c->far_lon = lon;
-                }
-            }
-        }
+    if(category!=TR_CAT_DEVICE)c->category=category;
+    c->last_ms=now;
+    if(!c->nwp||rssi>c->best_rssi)c->best_rssi=rssi;
+    if(!c->nwp){
+        c->first_lat=c->last_lat=c->far_lat=lat;
+        c->first_lon=c->last_lon=c->far_lon=lon;
+        c->first_ms=now;c->nwp=1;
+        struct tm t;clock_screen_get_local_time(&t);
+        snprintf(c->first_time,sizeof(c->first_time),"%02d:%02d",t.tm_hour,t.tm_min);
+    }else if(distance_m(c->last_lat,c->last_lon,lat,lon)>=TR_WP_MIN_M){
+        if(c->nwp<255)++c->nwp;
+        c->last_lat=lat;c->last_lon=lon;
+        double span=distance_m(c->first_lat,c->first_lon,lat,lon);
+        if(span>c->span_m){c->span_m=span;c->far_lat=lat;c->far_lon=lon;}
     }
-
-    // Distributed early warning: if a peer (or we) flagged this MAC over the
-    // mesh, escalate it on sight — don't wait for local co-movement to prove it.
-    if (!c->community) {
-        uint8_t rcat; uint32_t rfrom;
-        if (tracker_rep_is_flagged(c->mac, &rcat, &rfrom)) {
-            c->community  = true;
-            c->flagged_by = rfrom;
-            if (c->level < TR_LVL_LIKELY) c->level = TR_LVL_LIKELY;
+    // Every threshold transition is saved locally, even if alerts are off.
+    auto lvl=score_level(c);
+    if(lvl>c->level){
+        c->level=lvl;log_tail_to_sd(c);
+        if(lvl>=TR_LVL_LIKELY&&!c->alerted&&alerts_enabled){
+            c->alerted=true;fill_threat(c,&s_alert_snap,now);s_alert_pending=true;s_buzz_left=3;
         }
-    }
-
-    uint8_t lvl = score_level(c);
-    if (lvl > c->level) c->level = lvl;   // latch upward; recency handled at read
-
-    // Edge: first time this contact reaches LIKELY, raise the alert + buzz.
-    if (c->level >= TR_LVL_LIKELY && !c->alerted) {
-        c->alerted = true;
-        // A vehicle that co-moves with you on most days is your own — learn it
-        // and stay silent. Only an UNFAMILIAR co-moving vehicle is a tail.
-        bool suppress = false;
-        if (c->category == TR_CAT_VEHICLE) {
-            counter_tail_mark_comover(c->mac);
-            suppress = c->familiar = counter_tail_is_familiar(c->mac);
-        }
-        if (!suppress) {
-            log_tail_to_sd(c);      // evidence trail on the first alert
-            if (!s_alert_pending) {
-                fill_threat(c, &s_alert_snap, now);
-                s_alert_pending = true;
-            }
-            s_buzz_left = 3;        // distinctive triple-pulse
-        }
-    }
-
-    // Confirmed locally → announce this tail to the mesh so the whole group is
-    // warned. tracker_rep dedups + gates on the LoRa radio being active. Never
-    // broadcast one of your own familiar vehicles.
-    if (c->level >= TR_LVL_CONFIRMED && !c->broadcast) {
-        c->broadcast = true;
-        if (!(c->category == TR_CAT_VEHICLE && counter_tail_is_familiar(c->mac)))
-            tracker_rep_flag_local(c->mac, c->category);
     }
 }
 
@@ -294,21 +226,6 @@ void threatradar_bg_tick()
         }
     }
 
-    if (!s_queue) return;
-
-    bool   has_fix = gps_screen_has_lock() && instance.gps.location.isValid();
-    double lat = 0, lon = 0;
-    if (has_fix) {
-        lat = instance.gps.location.lat();
-        lon = instance.gps.location.lng();
-    }
-
-    // Drain a bounded batch per tick so a flood can't stall the loop.
-    TrSighting s;
-    for (int i = 0; i < 8; i++) {
-        if (xQueueReceive(s_queue, &s, 0) != pdTRUE) break;
-        fold_sighting(&s, has_fix, lat, lon, millis());
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -321,7 +238,7 @@ int threatradar_threat_count()
     for (int i = 0; i < TR_MAX_CONTACTS; i++) {
         const TrContact *c = &s_contacts[i];
         if (c->in_use && c->level >= TR_LVL_POSSIBLE &&
-            (now - c->last_ms) < TR_STALE_MS)
+            (!survey_active||(now - c->last_ms) < TR_STALE_MS))
             n++;
     }
     return n;
@@ -344,21 +261,19 @@ int threatradar_get_threats(TrThreat *out, int max)
 {
     if(!s_contacts)return 0;
     uint32_t now = millis();
-    int n = 0;
-    for (int i = 0; i < TR_MAX_CONTACTS && n < max; i++) {
-        const TrContact *c = &s_contacts[i];
-        if (!c->in_use || c->level < TR_LVL_POSSIBLE) continue;
-        fill_threat(c, &out[n++], now);
-    }
-    // Sort: active first, then level desc, then span desc. n is small (<=48).
-    for (int a = 0; a < n - 1; a++) {
-        for (int b = a + 1; b < n; b++) {
-            bool swap = false;
-            if (out[b].active != out[a].active)       swap = out[b].active;
-            else if (out[b].level != out[a].level)    swap = out[b].level > out[a].level;
-            else if (out[b].span_m > out[a].span_m)    swap = true;
-            if (swap) { TrThreat t = out[a]; out[a] = out[b]; out[b] = t; }
-        }
+    if(!out||max<=0)return 0;
+    int n=0;
+    for(int i=0;i<TR_MAX_CONTACTS;++i){
+        const auto* c=&s_contacts[i];
+        if(!c->in_use||c->level<TR_LVL_POSSIBLE)continue;
+        TrThreat t{};fill_threat(c,&t,now);
+        int pos=0;
+        while(pos<n && (out[pos].active!=t.active?out[pos].active:
+              out[pos].level!=t.level?out[pos].level>t.level:out[pos].span_m>=t.span_m))++pos;
+        if(pos>=max)continue;
+        if(n<max)++n;
+        for(int j=n-1;j>pos;--j)out[j]=out[j-1];
+        out[pos]=t;
     }
     return n;
 }

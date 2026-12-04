@@ -52,18 +52,7 @@ bool bpa_get(int i,BpaDevice* out){
 }
 bool bpa_get_by_mac(const uint8_t mac[6],BpaDevice* out){BpaDevice d{};for(int i=0;i<pair_count;++i)if(bpa_get(i,&d)&&!memcmp(d.mac,mac,6)){*out=d;return true;}return false;}
 const char* bpa_tags(const BpaDevice* d,char* out,int n){std::snprintf(out,n,"SIM - %s",d->hid?"PAIRING - HID - public":"private address");return out;}
-int threatradar_threat_count(){return threats?1:0;}
-int threatradar_top_level(){return threats?TR_LVL_LIKELY:TR_LVL_NONE;}
-int threatradar_get_threats(TrThreat* out,int max){
- if(!threats||!out||max<1)return 0;
- *out={};out->mac[0]=2;out->mac[5]=1;out->category=TR_CAT_AIRTAG;out->level=TR_LVL_LIKELY;
- out->waypoints=4;out->span_m=450;out->span_min=12;out->best_rssi=-51;out->active=true;
- std::snprintf(out->first_time,sizeof(out->first_time),"12:00");return 1;
-}
-void threatradar_reset(){threats=false;}
-const char* threatradar_category_name(uint8_t){return "SIM tracker";}
-const char* threatradar_level_name(uint8_t){return "Simulated follow";}
 bool phone_link_start(){
-    if(!tool_policy_enabled("Radar"))return false;phone=true;return true;}
+    return false;}
 void phone_link_stop(){phone=false;}
 bool phone_link_active(){return phone;}

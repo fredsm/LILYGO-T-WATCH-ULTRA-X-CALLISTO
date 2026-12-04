@@ -37,7 +37,6 @@
 #include "wifi_audit_screen.h"
 #include "wifi_tools_screen.h"
 #include "radio_analyze_screen.h"
-#include "threat_radar_screen.h"
 #include "adsb_screen.h"
 #include "mic_screen.h"
 #include "webpanel_screen.h"
@@ -1019,7 +1018,6 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
-    if(!strcmp(name,"Radar"))return LV_SYMBOL_EYE_OPEN;
     if(!strcmp(name,"GPS"))return LV_SYMBOL_GPS;
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE"))return LV_SYMBOL_WARNING;
     if(!strcmp(name,"API Tools"))return LV_SYMBOL_WIFI;
@@ -1358,7 +1356,6 @@ void tools_screen_create()
     lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
     lv_obj_t *t_pager   = make_tile(grid, "Pager");
     t_eviltwin          = make_tile(grid, "Evil Twin");
-    lv_obj_t *t_radar   = make_tile(grid, "Radar");
     lv_obj_t *t_task    = make_tile(grid, "Task Mgr");
     lv_obj_t *t_pet     = make_tile(grid, "Pet");
     t_handshake         = make_tile(grid, "Pwn");
@@ -1396,7 +1393,6 @@ void tools_screen_create()
     place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
     place_icon(art_canvas(t_mifare),   &ic_mifare);
     draw_eviltwin_icon(art_canvas(t_eviltwin));
-    draw_radar_icon(art_canvas(t_radar));
     place_icon(art_canvas(t_task), &ic_task);
     draw_pet_icon(art_canvas(t_pet));
     draw_handshake_icon(art_canvas(t_handshake));
@@ -1415,8 +1411,6 @@ void tools_screen_create()
 
     // Flock tile toggles the surveillance-vendor detector (WiFi + BLE scan).
 
-    // Radar tile opens the Threat Radar spatio-temporal correlation screen.
-    lv_obj_add_event_cb(t_radar, [](lv_event_t *) { threat_radar_screen_show(); }, LV_EVENT_CLICKED, NULL);
 
 
     // Mic Rec tile opens the microphone recorder (streams a WAV to /Recordings).

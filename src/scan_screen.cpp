@@ -3,7 +3,6 @@
 #include "scan_engine.h"
 #include "scan_radio.h"
 #include "radio_selection_ui.h"
-#include "threat_radar.h"     // top-level follow score for the banner
 #include "tools_screen.h"     // back-gesture target
 #include <lvgl.h>
 #include <Arduino.h>
@@ -229,17 +228,9 @@ static void refresh()
     update_stat(&s_ble_card,  st.ble);
     update_stat(&s_flag_card, st.threats);
 
-    // Threat banner reflects the worst FOLLOWING contact (co-moving), not just
-    // a static sighting — that's the question that matters on the move.
-    int top = threatradar_top_level();
+    // Scanner reports current signature matches, not historical movement.
     lv_color_t bcol; const char *btext;
-    if (top >= TR_LVL_LIKELY) {
-        bcol = lv_color_make(0xFF, 0x22, 0x22);
-        btext = LV_SYMBOL_WARNING "  SOMEONE IS FOLLOWING YOU";
-    } else if (top == TR_LVL_POSSIBLE) {
-        bcol = lv_color_make(0xCC, 0x88, 0x00);
-        btext = LV_SYMBOL_EYE_OPEN "  Possible tail";
-    } else if (st.threats > 0) {
+    if (st.threats > 0) {
         bcol = lv_color_make(0x22, 0x44, 0x00);
         btext = LV_SYMBOL_EYE_OPEN "  Flagged devices nearby";
     } else {

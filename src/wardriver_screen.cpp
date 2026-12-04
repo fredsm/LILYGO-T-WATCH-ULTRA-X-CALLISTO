@@ -24,7 +24,10 @@ void clock_screen_get_local_time(struct tm *out);
 #include "flipper.h"
 #include "skimmer.h"
 #include "evil_twin.h"
-#include "counter_tail.h"
+#include "threat_radar.h"
+#include "threat_radar_screen.h"
+#include "power_manager.h"
+#include <initializer_list>
 
 #include "tools_screen.h"
 
@@ -40,6 +43,8 @@ void clock_screen_get_local_time(struct tm *out);
 // ─── Structures ────────────────────────────────────────────────
 struct RawAp {
     uint8_t mac[6];
+    uint8_t category;
+    uint32_t observed_ms;
     char    ssid[33];
     char    auth[48];
     char    mfgr[10];   // manufacturer ID hex string (BLE) or empty
@@ -84,6 +89,13 @@ static bool          wd_bt_en    = false;
 static char          csv_path[48] = {};
 static uint32_t      last_flush_ms = 0;
 static bool final_flush_pending = false;
+static const unsigned durations[]={60,900,1800,3600};
+static unsigned duration_idx=0;
+static bool background=false, alerts=false, internal_navigation=false;
+static uint32_t session_started=0;
+static char session_path[96]{};
+static lv_obj_t *duration_btn,*duration_lbl,*background_btn,*background_lbl,*alerts_btn,*alerts_lbl;
+
 
 // ─── UI objects ────────────────────────────────────────────────
 static lv_obj_t *wardriver_screen;
@@ -105,28 +117,28 @@ static uint32_t mac_hash(const uint8_t *m) {
     return h;
 }
 
-static ApRecord *ap_find(const uint8_t *mac) {
+static ApRecord *ap_find(const uint8_t *mac,char type) {
     if (!ap_table) return nullptr;
     uint32_t idx = mac_hash(mac) & (WD_BUCKETS - 1);
     for (int i = 0; i < WD_BUCKETS; i++) {
         ApRecord *r = &ap_table[(idx + i) & (WD_BUCKETS - 1)];
         if (!r->valid) return nullptr;
-        if (memcmp(r->mac, mac, 6) == 0) return r;
+        if (r->type==type && memcmp(r->mac, mac, 6) == 0) return r;
     }
     return nullptr;
 }
 
-static ApRecord *ap_get_or_create(const uint8_t *mac) {
+static ApRecord *ap_get_or_create(const uint8_t *mac,char type) {
     if (!ap_table || (wifi_count + bt_count) >= WD_MAX_APS) return nullptr;
     uint32_t idx = mac_hash(mac) & (WD_BUCKETS - 1);
     for (int i = 0; i < WD_BUCKETS; i++) {
         ApRecord *r = &ap_table[(idx + i) & (WD_BUCKETS - 1)];
         if (!r->valid) {
             memcpy(r->mac, mac, 6);
-            r->valid = true;
+            r->valid = true; r->type=type;
             return r;  // caller increments the typed counter
         }
-        if (memcmp(r->mac, mac, 6) == 0) return r;
+        if (r->type==type && memcmp(r->mac, mac, 6) == 0) return r;
     }
     return nullptr;
 }
@@ -149,10 +161,10 @@ static void wd_beacon_cb(const WifiBeacon *b) {
     raw.rssi    = b->rssi;
     raw.channel = b->channel;
     raw.type    = 'W';
+    raw.category=TR_CAT_DEVICE;raw.observed_ms=millis();
 
-    flock_check(raw.mac, raw.rssi, raw.ssid, 'W');
-    evil_twin_check(raw.mac, raw.ssid, raw.auth, raw.rssi, raw.channel);
-    counter_tail_observe_wifi(raw.mac, raw.rssi);
+    if(flock_check(raw.mac, raw.rssi, raw.ssid, 'W'))raw.category=TR_CAT_FLOCK;
+    if(evil_twin_check(raw.mac, raw.ssid, raw.auth, raw.rssi, raw.channel))raw.category=TR_CAT_EVILTWIN;
     ap_queue.send(raw);
 }
 
@@ -168,6 +180,7 @@ static void ble_gap_cb(esp_ble_gap_cb_param_t *param) {
     raw.rssi    = (int8_t)res.rssi;
     raw.channel = 0;
     raw.type    = 'L';
+    raw.category=TR_CAT_DEVICE;raw.observed_ms=millis();
 
     if (res.ble_addr_type == BLE_ADDR_TYPE_RANDOM)
         snprintf(raw.auth, sizeof(raw.auth), "[LE] [RANDOM]");
@@ -196,11 +209,10 @@ static void ble_gap_cb(esp_ble_gap_cb_param_t *param) {
         pos += 1 + (int)seg_len;
     }
 
-    flock_check(raw.mac, raw.rssi, raw.ssid, 'L');
-    airtag_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len);
-    flipper_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len);
-    skimmer_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len);
-    counter_tail_observe_ble(raw.mac, raw.rssi);
+    if(flock_check(raw.mac, raw.rssi, raw.ssid, 'L'))raw.category=TR_CAT_FLOCK;
+    if(airtag_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len))raw.category=TR_CAT_AIRTAG;
+    if(flipper_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len))raw.category=TR_CAT_FLIPPER;
+    if(skimmer_check(raw.mac, raw.rssi, res.ble_addr_type, res.ble_adv, total_len))raw.category=TR_CAT_SKIMMER;
     ap_queue.send(raw);
 }
 
@@ -219,8 +231,9 @@ static void drain_queue() {
     const auto fix=gps_manager_fix();
     const bool fresh=fix.fresh(millis(),5000)&&fix.satellites>=4&&std::isfinite(fix.lat)&&std::isfinite(fix.lon)&&std::abs(fix.lat)<=90&&std::abs(fix.lon)<=180;
     while (ap_queue.receive(raw) == pdTRUE) {
-        if(!fresh)continue; // never write fabricated 0,0 or stale coordinates
-        ApRecord *rec = ap_find(raw.mac);
+        if(!fresh||uint32_t(millis()-raw.observed_ms)>5000)continue; // never write fabricated 0,0 or stale coordinates
+        threatradar_survey_observe(raw.mac,raw.type,raw.rssi,raw.category,fix.lat,fix.lon,raw.observed_ms);
+        ApRecord *rec = ap_find(raw.mac,raw.type);
         if (rec) {
             if (raw.rssi > rec->rssi) {
                 rec->rssi = raw.rssi;
@@ -228,7 +241,7 @@ static void drain_queue() {
                 rec->alt=fix.altitude_valid?float(fix.altitude_m):0.0f;
             }
         } else {
-            rec = ap_get_or_create(raw.mac);
+            rec = ap_get_or_create(raw.mac,raw.type);
             if (!rec) {
                 // Table is full — request a rollover and stop draining for
                 // this tick. wardriver_bg_tick() flushes the current CSV,
@@ -390,7 +403,7 @@ static bool start_wardriving() {
     if(!tool_policy_enabled("Wardriver")||!gps_manager_has_fix()||!gps_manager_has_owner(GpsClient::Survey)||!storage_stats().accepting)return false;
     const auto profile=wd_radios.value();if(!profile.any())return false;
     wd_wifi_en=profile.wifi;wd_bt_en=profile.ble;sx_logging=false;sx_log_failed=false;sx_saved={};
-    evil_twin_prepare(); counter_tail_prepare();
+    evil_twin_prepare();
     if (final_flush_pending && !flush_to_sd()) return false;
     final_flush_pending=false;
     if ((wd_wifi_en||wd_bt_en)&&!ap_table) {
@@ -413,7 +426,7 @@ static bool start_wardriving() {
         if(!ap_queue.open(WD_QUEUE_LEN,MemoryOwner::Wardriver)){release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);return false;}
 
     if(wd_wifi_en||wd_bt_en)open_new_csv();else csv_path[0]=0;
-    if(!scan_radio_start(profile,wd_beacon_cb,ble_gap_cb,ScanRadioClient::Survey)){
+    if(!scan_radio_start(profile,wd_beacon_cb,ble_gap_cb,ScanRadioClient::Survey,durations[duration_idx]*1000UL)){
         ap_queue.close();release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);return false;
     }
     if(profile.lora||profile.fsk){
@@ -423,6 +436,15 @@ static bool start_wardriving() {
         sx_logging=storage_submit_write(sx_path,header,sizeof(header)-1,StorageMode::Replace);
         if(!sx_logging){scan_radio_stop();ap_queue.close();release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);sx_log_failed=true;return false;}
     }
+    struct tm stamp;clock_screen_get_local_time(&stamp);
+    snprintf(session_path,sizeof(session_path),"/Wardrive/Motion_%04d%02d%02d_%02d%02d%02d_%lu.txt",
+        stamp.tm_year+1900,stamp.tm_mon+1,stamp.tm_mday,stamp.tm_hour,stamp.tm_min,stamp.tm_sec,(unsigned long)millis());
+    session_started=millis();
+    const char intro[]="Local receiver observations; correlation is not proof of following.\n";
+    if(!storage_submit_write(session_path,intro,sizeof(intro)-1,StorageMode::Replace)){
+        scan_radio_stop();ap_queue.close();release_psram_table(ap_table,WD_BUCKETS,MemoryOwner::Wardriver);sx_logging=false;return false;
+    }
+    threatradar_begin(alerts,session_path);
     last_flush_ms = millis();
     is_running    = true;
     return true;
@@ -438,6 +460,13 @@ void wardriver_stop() {
     if(scan_radio_owned(ScanRadioClient::Survey))scan_radio_stop();
     log_sx();sx_logging=false;
     drain_queue();
+    threatradar_end();
+    auto rf=scan_radio_observation();
+    char summary[256];int n=snprintf(summary,sizeof(summary),
+        "%s | %lus | WiFi %d BLE %d | LoRa %lu FSK %lu | indicators %d\n",
+        session_path+10,(unsigned long)((millis()-session_started)/1000),
+        wardriver_get_wifi_count(),wardriver_get_bt_count(),(unsigned long)rf.lora,(unsigned long)rf.fsk,threatradar_threat_count());
+    if(n>0&&size_t(n)<sizeof(summary))storage_submit_write("/Wardrive/History.txt",summary,n,StorageMode::Append);
     gps_manager_release(GpsClient::Survey);
     ap_queue.close();
     final_flush_pending = storage_stats().media && !flush_to_sd();
@@ -459,7 +488,7 @@ static void on_start_stop(lv_event_t *) {
         if (!start_wardriving()) {
             // Memory alloc failed - undo the optimistic UI flip.
             lv_obj_set_style_bg_color(start_btn, lv_color_make(0x00, 0xCC, 0x44), LV_PART_MAIN);
-            lv_label_set_text(start_btn_label, "START (60s)");
+            if(duration_idx==0)lv_label_set_text(start_btn_label,"START (60s)");else lv_label_set_text_fmt(start_btn_label,"START (%u m)",durations[duration_idx]/60);
             lv_obj_clear_state(radio_btn, LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
         }
     } else {
@@ -473,7 +502,7 @@ static void on_start_stop(lv_event_t *) {
                   : lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
         if (ready) lv_obj_add_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
         else       lv_obj_clear_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_label_set_text(start_btn_label, "START (60s)");
+        if(duration_idx==0)lv_label_set_text(start_btn_label,"START (60s)");else lv_label_set_text_fmt(start_btn_label,"START (%u m)",durations[duration_idx]/60);
     }
 }
 
@@ -524,7 +553,7 @@ void wardriver_screen_create()
     lv_obj_clear_flag(wardriver_screen, LV_OBJ_FLAG_SCROLLABLE);
 
     lv_obj_add_event_cb(wardriver_screen, on_gesture, LV_EVENT_GESTURE, NULL);
-    lv_obj_add_event_cb(wardriver_screen,[](lv_event_t*){wardriver_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(wardriver_screen,[](lv_event_t*){if(!wardriver_internal_navigation())wardriver_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     lv_obj_t *title = lv_label_create(wardriver_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
@@ -532,16 +561,16 @@ void wardriver_screen_create()
     lv_label_set_text(title, "WARDRIVER");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 25);
 
-    make_status_row(wardriver_screen, "GPS",     &gps_status_icon, 88);
-    make_status_row(wardriver_screen, "SD Card", &sd_status_icon,  152);
+    make_status_row(wardriver_screen, "GPS",     &gps_status_icon, 55);
+    make_status_row(wardriver_screen, "SD Card", &sd_status_icon,  100);
 
-    gps_btn=lv_button_create(wardriver_screen);lv_obj_set_size(gps_btn,300,46);lv_obj_align(gps_btn,LV_ALIGN_TOP_MID,0,212);
+    gps_btn=lv_button_create(wardriver_screen);lv_obj_set_size(gps_btn,172,42);lv_obj_align(gps_btn,LV_ALIGN_TOP_MID,-90,159);
     gps_btn_label=lv_label_create(gps_btn);lv_label_set_text(gps_btn_label,"Enable GPS");lv_obj_center(gps_btn_label);
     lv_obj_add_event_cb(gps_btn,[](lv_event_t*){if(gps_manager_has_owner(GpsClient::Survey))gps_manager_release(GpsClient::Survey);else gps_manager_acquire(GpsClient::Survey);wardriver_screen_update();},LV_EVENT_CLICKED,nullptr);
-    radio_btn=lv_button_create(wardriver_screen);lv_obj_set_size(radio_btn,300,46);lv_obj_align(radio_btn,LV_ALIGN_TOP_MID,0,264);
+    radio_btn=lv_button_create(wardriver_screen);lv_obj_set_size(radio_btn,172,42);lv_obj_align(radio_btn,LV_ALIGN_TOP_MID,90,159);
     auto* rl=lv_label_create(radio_btn);lv_label_set_text(rl,"Select radios");lv_obj_center(rl);
     lv_obj_add_event_cb(radio_btn,[](lv_event_t*){wd_radios.show();},LV_EVENT_CLICKED,nullptr);
-    sx_count=lv_label_create(wardriver_screen);lv_label_set_text(sx_count,"LoRa: 0 | FSK: 0");lv_obj_align(sx_count,LV_ALIGN_TOP_MID,0,356);
+    sx_count=lv_label_create(wardriver_screen);lv_label_set_text(sx_count,"LoRa: 0 | FSK: 0");lv_obj_align(sx_count,LV_ALIGN_TOP_MID,0,335);
 
     device_count_label = lv_label_create(wardriver_screen);
     lv_obj_set_style_text_color(device_count_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -549,9 +578,19 @@ void wardriver_screen_create()
     lv_label_set_text(device_count_label, "WiFi: 0  BT: 0");
     lv_obj_align(device_count_label, LV_ALIGN_TOP_MID, 0, 325);
 
+    auto button=[](const char* text,int x,int y,lv_obj_t** label,lv_event_cb_t cb){
+        auto* b=lv_button_create(wardriver_screen);lv_obj_set_size(b,172,40);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);
+        auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);if(label)*label=l;
+        lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
+    };
+    duration_btn=button("Duration: 60s",-90,207,&duration_lbl,[](lv_event_t*){duration_idx=(duration_idx+1)%4;wardriver_screen_update();});
+    background_btn=button("Screen off: stop",90,207,&background_lbl,[](lv_event_t*){background=!background;wardriver_screen_update();});
+    alerts_btn=button("Alerts: off",-90,253,&alerts_lbl,[](lv_event_t*){alerts=!alerts;wardriver_screen_update();});
+    button("Results / History",90,253,nullptr,[](lv_event_t*){internal_navigation=true;threat_radar_screen_show();internal_navigation=false;});
+
     start_btn = lv_button_create(wardriver_screen);
     lv_obj_set_size(start_btn, 220, 60);
-    lv_obj_align(start_btn, LV_ALIGN_BOTTOM_MID, 0, -40);
+    lv_obj_align(start_btn, LV_ALIGN_BOTTOM_MID, 0, -34);
     lv_obj_set_style_bg_color(start_btn, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_radius(start_btn, 12, LV_PART_MAIN);
     lv_obj_set_style_border_width(start_btn, 0, LV_PART_MAIN);
@@ -563,7 +602,7 @@ void wardriver_screen_create()
     // the label must stay readable against both, not just the theme green.
     lv_obj_set_style_text_color(start_btn_label, lv_color_white(), LV_PART_MAIN);
     lv_obj_set_style_text_font(start_btn_label, &lv_font_montserrat_24, LV_PART_MAIN);
-    lv_label_set_text(start_btn_label, "START (60s)");
+    if(duration_idx==0)lv_label_set_text(start_btn_label,"START (60s)");else lv_label_set_text_fmt(start_btn_label,"START (%u m)",durations[duration_idx]/60);
     lv_obj_center(start_btn_label);
     RadioSelection initial;initial.ble=false;wd_radios.create(wardriver_screen,initial);
 }
@@ -572,7 +611,7 @@ void wardriver_screen_show()
 {
     if(!tool_policy_enabled("Wardriver"))return;
     wardriver_screen_update();
-    lv_scr_load(wardriver_screen);
+    internal_navigation=true;lv_scr_load(wardriver_screen);internal_navigation=false;
 }
 
 bool wardriver_screen_is_active()
@@ -637,6 +676,18 @@ void wardriver_screen_update()
         sd_ok ? lv_color_make(0x00, 0xCC, 0x44) : lv_color_make(0xFF, 0x33, 0x33),
         LV_PART_MAIN);
 
+    for(auto* b:{duration_btn,background_btn,alerts_btn}){
+        if(is_running)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_clear_state(b,LV_STATE_DISABLED);
+    }
+    if(duration_idx==0)lv_label_set_text(duration_lbl,"Duration: 60s");
+    else lv_label_set_text_fmt(duration_lbl,"Duration: %u min",durations[duration_idx]/60);
+    lv_label_set_text(background_lbl,background?"Screen off: run":"Screen off: stop");
+    lv_label_set_text(alerts_lbl,alerts?"Alerts: on":"Alerts: off");
+    if(is_running){
+        uint32_t elapsed=(millis()-session_started)/1000;
+        uint32_t remaining=elapsed<durations[duration_idx]?durations[duration_idx]-elapsed:0;
+        lv_label_set_text_fmt(start_btn_label,"STOP %lu:%02lu",(unsigned long)(remaining/60),(unsigned long)(remaining%60));
+    }
     if (!is_running) {
         lv_obj_clear_state(radio_btn,LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
         bool ready = gps_ok && sd_ok && wd_radios.value().any();
@@ -645,7 +696,7 @@ void wardriver_screen_update()
                   : lv_color_make(0x44, 0x44, 0x44), LV_PART_MAIN);
         if (ready) lv_obj_add_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
         else       lv_obj_clear_flag(start_btn, LV_OBJ_FLAG_CLICKABLE);
-        lv_label_set_text(start_btn_label, "START (60s)");
+        if(duration_idx==0)lv_label_set_text(start_btn_label,"START (60s)");else lv_label_set_text_fmt(start_btn_label,"START (%u m)",durations[duration_idx]/60);
     }
 
     char count_buf[32];
@@ -656,3 +707,6 @@ void wardriver_screen_update()
 }
 
 void wardriver_screen_stop(){wardriver_stop();gps_manager_release(GpsClient::Survey);wd_radios.hide();}
+
+void wardriver_screen_hidden(){if(!is_running||!background)wardriver_screen_stop();}
+bool wardriver_internal_navigation(){return internal_navigation||(is_running&&background&&(power_screen_off()||power_screen_locked()));}

@@ -4,7 +4,6 @@
 #include "drone_screen.h"
 #include <LilyGoLib.h>
 #include "ble_scan_manager.h"
-#include "threat_radar.h"
 #include <string.h>
 #include <stdio.h>
 #include "esp_gap_ble_api.h"
@@ -91,7 +90,6 @@ static void dr_scan_cb(esp_ble_gap_cb_param_t *param)
     strncpy(d.id, id[0] ? id : "(Remote ID)", sizeof(d.id)-1);
     d.id[sizeof(d.id)-1] = '\0';
     s_dr_n++;
-    threatradar_observe(r.bda, (int8_t)r.rssi, TR_CAT_AIRTAG);   // reuse a category for the co-move engine
 }
 
 static void build_list()

@@ -1,6 +1,5 @@
 #include "ble_builtin_signatures.h"
 #include "airtag.h"
-#include "threat_radar.h"
 
 void clock_screen_get_local_time(struct tm *out);
 #include "gps_screen.h"
@@ -79,7 +78,7 @@ bool airtag_check(const uint8_t *mac6, int8_t rssi, uint8_t addr_type,
     hit.apple_data_len=len>AIRTAG_APPLE_DATA_MAX?AIRTAG_APPLE_DATA_MAX:uint8_t(len);
     memcpy(hit.apple_data,data,hit.apple_data_len);
     if(s_queue)xQueueSend(s_queue,&hit,0);
-    threatradar_observe(mac6,rssi,TR_CAT_AIRTAG);++s_count;return true;
+    ++s_count;return true;
 }
 int  airtag_get_count()  { return s_count;   }
 

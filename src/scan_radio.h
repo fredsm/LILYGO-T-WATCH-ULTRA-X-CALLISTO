@@ -22,7 +22,7 @@ constexpr uint32_t SCAN_RADIO_SESSION_MS=60000;
 // Legacy callback-only entry point for single-radio and scheduler tests.
 // The selection overload also supports metadata-only consumers (null callbacks).
 bool scan_radio_start(wifi_beacon_cb_t wifi_cb, ble_scan_cb_t ble_cb);
-bool scan_radio_start(const RadioSelection&, wifi_beacon_cb_t, ble_scan_cb_t, ScanRadioClient);
+bool scan_radio_start(const RadioSelection&, wifi_beacon_cb_t, ble_scan_cb_t, ScanRadioClient,uint32_t duration_ms=SCAN_RADIO_SESSION_MS);
 bool scan_radio_owned(ScanRadioClient);
 RadioObservation scan_radio_observation();
 const char* scan_radio_phase_name();

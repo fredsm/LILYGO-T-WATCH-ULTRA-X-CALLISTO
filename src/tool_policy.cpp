@@ -90,7 +90,6 @@ void stop(const char* ref){
     else if(is("LoRa Radio"))lora_radio_screen_stop();
     else if(is("Sub-GHz Radio")){subghz_radio_screen_stop();band_scanner_screen_stop();}
     else if(is("Evil Twin")){evil_twin_stop();evil_portal_stop();}
-    else if(is("Radar"))phone_link_stop();
     else if(is("Pwn"))handshake_stop();
     else if(is("Deauth"))deauther_screen_stop();
     else if(is("ARP MitM"))arp_mitm_screen_stop();

@@ -1,6 +1,5 @@
 #include "ble_builtin_signatures.h"
 #include "skimmer.h"
-#include "threat_radar.h"
 
 void clock_screen_get_local_time(struct tm *out);
 #include "gps_screen.h"
@@ -77,7 +76,6 @@ bool skimmer_check(const uint8_t *mac6, int8_t rssi, uint8_t addr_type,
     hit.name[sizeof(hit.name) - 1] = '\0';
 
     if (s_queue) xQueueSend(s_queue, &hit, 0);
-    threatradar_observe(mac6, rssi, TR_CAT_SKIMMER);
     s_count++;
     return true;
 }

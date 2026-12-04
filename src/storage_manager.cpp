@@ -88,7 +88,7 @@ bool initialize_sd_folders_impl(bool verify_existing){
         "/Settings","/Layouts","/Addons","/AddonData","/Screenshots","/Recordings",
         "/Meshtastic","/Meshtastic/Messages","/Meshtastic/Nodes","/Wardrive",
         "/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
-        "/BLE","/Flock","/Flipper","/ThreatRadar","/CounterTail","/meta","/frantic",
+        "/BLE","/Flock","/Flipper","/meta","/frantic",
         "/pwn","/pwn/fish"
     };
     bool ok=true;
