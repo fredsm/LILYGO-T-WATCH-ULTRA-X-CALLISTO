@@ -220,40 +220,45 @@ order. The same preference can be imported or exported as:
 shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, SD Manager, Pager
 ```
 
-Use exact built-in tile labels, stable grouped feature references, or an enabled SDK add-on's
+Use exact built-in tile labels, stable child tool references, or an enabled SDK add-on's
 `addon:package.id/tool-id` reference (SDK builds also accept `Add-on Manager`).
 Hidden or unavailable tools are skipped, and dormant references remain saved.
 Use an empty list to disable pages. Changing `home.swipe_left` away from Time
 retains the explicitly configured destination. Tapping a favorite dispatches
-the original Tools action or registered child-screen action; normal tool exit
+the original Tools action or registered tool action; normal tool exit
 behavior remains unchanged (Back returns to the existing parent menu).
 
-### Grouped feature shortcut registry
+### Shared tool catalog and folders
 
-The editor lists features alongside their parents, for example **API Tools /
-ADS-B Radar**. Choose either the parent, the feature, or both. Child features
-do not add tiles to the main Tools grid or independent Tool Manager switches.
-If a parent is disabled or hidden its child shortcuts are suppressed, but their
-saved selections are kept for when the parent is restored.
+The shortcut editor lists root tools and folders, and independently usable
+child tools under their folder, for example **API Tools / ADS-B Radar**.
+Choose a folder, a child tool, or both. Folders organize tools; features such
+as Wardriver history, NFC write/compare, LoRa RX/TX/settings, BLE signatures,
+WiFi Audit filters and SD Manager USB access remain internal to their tool.
 
 ```ini
-shortcuts.tools = API Tools, feature:api/adsb, feature:gps/map, feature:wardriver/history
+shortcuts.tools = API Tools, tool:api/adsb, tool:gps/map, tool:ble-audit/gatt
 ```
 
 The registry in `src/shortcut_registry_entries.inc` is the single source of
-stable `feature:group/name` references, parent names, shortcut titles and
-existing screen/page entry actions. It covers API Tools, GPS, NFC, BLE Audit,
-BLE Spoof, WiFi Audit, WiFi, Analyze, LoRa Radio, Sub-GHz Radio, Wardriver, Time
-and SD Manager. Unknown feature references are ignored like unknown tool names.
-Features are valid in `shortcuts.tools` only, never in `tools.order`,
-`tools.hide` or the fixed home navigation stacks. SDK add-on tool references
-continue to work in the same selector; nested add-on feature registration
-would require a future SDK manifest extension.
+root tool/folder identities, child `tool:group/name` IDs, parent folders,
+shortcut titles and existing entry actions. Root layout IDs and default order
+are unchanged. The seven folders are Time, API Tools, GPS, NFC, BLE Audit,
+BLE Spoof and WiFi. Existing Time/API/WiFi menus retain their presentation;
+the GPS/NFC/BLE folders use a shared folder screen. Child tools are not
+root Tools tiles or independent Tool Manager switches. Hiding/disabling the
+parent suppresses child shortcuts without removing their selections.
 
-Direct shortcuts use the same resource ownership and permissions as the
-existing child screens. They do not execute a separate radio action or bypass
-a child screen's confirmation. Screens that already start a passive scan on
-entry retain that behavior.
+Former `feature:group/name` references are migrated only for surviving child
+tools. Removed internal feature references are ignored; saving the editor
+writes canonical `tool:` references. Child IDs are valid only in
+`shortcuts.tools`, never in `tools.order`, `tools.hide` or fixed home stacks.
+SDK add-on tool references remain supported; nested add-on tool registration
+requires a future manifest extension.
+
+Both the root Tools grid and home favorites dispatch through the catalog.
+Direct entry preserves existing ownership and confirmation requirements;
+screens that start passive discovery on entry retain that behavior.
 
 ## Menus
 

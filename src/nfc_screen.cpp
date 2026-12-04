@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "spi_bus_manager.h"
 #include "nfc_screen.h"
 #include "nfc_write_screen.h"
@@ -21,7 +23,7 @@ static lv_obj_t *data_label;
 static bool nfc_powered = false;
 static bool from_tools = false;
 static NfcRequest read_request = 0;
-static lv_obj_t *info_btn, *memory_btn, *audit_btn;
+static lv_obj_t *info_btn, *memory_btn;
 static void cancel_read() {
     if (read_request) {
         nfc_reader_cancel(read_request);
@@ -139,15 +141,13 @@ void nfc_screen_create()
     lv_obj_t* ignored;
     info_btn=make_btn(nfc_screen,"Card Info",-90,188,&ignored);
     memory_btn=make_btn(nfc_screen,"Memory",90,188,&ignored);
-    audit_btn=make_btn(nfc_screen,"MIFARE Audit",0,244,&ignored);
     lv_obj_add_event_cb(info_btn,[](lv_event_t*){start_read(NfcReadMode::CardInfo);},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_event_cb(memory_btn,[](lv_event_t*){cancel_read();nfc_memory_screen_show();},LV_EVENT_CLICKED,nullptr);
-    lv_obj_add_event_cb(audit_btn,[](lv_event_t*){cancel_read();mifare_screen_show();if(!mifare_screen_is_active())lv_label_set_text(data_label,"NFC unavailable or busy");},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_event_cb(nfc_screen,[](lv_event_t*){cancel_read();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     // Scrollable data result panel
     data_panel = lv_obj_create(nfc_screen);
-    lv_obj_set_size(data_panel, 390, 140);
-    lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 300);
+    lv_obj_set_size(data_panel, 390, 190);
+    lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 244);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(data_panel, 1, LV_PART_MAIN);
@@ -183,7 +183,7 @@ static void show_current() {
 void nfc_screen_show(){from_tools=false;show_current();}
 void nfc_tools_show(){if(tool_policy_enabled("NFC")){from_tools=true;show_current();}}
 void nfc_tools_return(){show_current();}
-bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();tools_screen_show();return true;}
+bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();if(!tool_folder_show("NFC"))tools_screen_show();return true;}
 bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
 void nfc_screen_worker() {
     nfc_reader_tick(); // independent of current screen, including automation reads

@@ -18,3 +18,5 @@ void gps_tools_return();
 bool gps_tools_back();
 
 void gps_tools_prepare();
+
+void gps_status_tool_show();

@@ -1,3 +1,4 @@
+#include "shortcut_registry.h"
 #include "api_tools_screen.h"
 #include "adsb_screen.h"
 #include "calmati_remote_screen.h"
@@ -14,8 +15,8 @@ void button(const char* title,int y,lv_event_cb_t cb){
 void api_tools_screen_create(){
     if(screen)return;screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"API TOOLS");lv_obj_set_style_text_color(title,lv_color_white(),0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,42);
-    button("T-Dongle-C5 (LAN)",118,[](lv_event_t*){calmati_remote_screen_show();});
-    button("ADS-B Radar (Internet)",208,[](lv_event_t*){adsb_screen_show();});
+    button("T-Dongle-C5 (LAN)",118,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Dongle);});
+    button("ADS-B Radar (Internet)",208,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Adsb);});
     button("Back",340,[](lv_event_t*){tools_screen_show();});
     lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)tools_screen_show();},LV_EVENT_GESTURE,nullptr);
 }

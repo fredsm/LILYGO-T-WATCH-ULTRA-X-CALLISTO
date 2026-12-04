@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "nfc_screen.h"
 #include "nfc_reader_manager.h"
 #include "tool_policy.h"
@@ -153,7 +155,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         mifare_screen_stop();
-        nfc_tools_return();
+        if(!tool_folder_show("NFC"))tools_screen_show();
     }
 }
 

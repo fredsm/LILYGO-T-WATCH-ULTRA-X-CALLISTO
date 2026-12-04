@@ -24,16 +24,16 @@ enum class HomeTarget:uint8_t {
     None, Time, Meshtastic, Tools, QuickControls, Settings, Gps, LoRa,
     WifiRadio, Bluetooth, Nfc, Calendar, Stopwatch, Timer, Alarm, Diagnostics, TaskManager
 };
-constexpr unsigned LAYOUT_TOOL_COUNT=29;
+constexpr unsigned LAYOUT_TOOL_COUNT=TOOL_ROOT_COUNT;
 constexpr unsigned LAYOUT_CONTROL_COUNT=6;
 constexpr unsigned LAYOUT_ACTION_COUNT=2;
 constexpr unsigned LAYOUT_ADDON_MAX=16;
 constexpr unsigned LAYOUT_ADDON_POOL=1536;
 constexpr unsigned LAYOUT_MANAGER_SHORTCUT=LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX;
-constexpr unsigned LAYOUT_FEATURE_BASE=LAYOUT_MANAGER_SHORTCUT+1;
-constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_FEATURE_BASE+SHORTCUT_FEATURE_COUNT;
+constexpr unsigned LAYOUT_CHILD_BASE=LAYOUT_MANAGER_SHORTCUT+1;
+constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_CHILD_BASE+TOOL_CHILD_COUNT;
 static_assert(LAYOUT_SHORTCUT_COUNT<=255,"Shortcut IDs must fit in uint8_t");
-inline bool layout_is_feature(unsigned id){return id>=LAYOUT_FEATURE_BASE&&id<LAYOUT_SHORTCUT_COUNT;}
+inline bool layout_is_child(unsigned id){return id>=LAYOUT_CHILD_BASE&&id<LAYOUT_SHORTCUT_COUNT;}
 struct LayoutConfig {
     HomeTarget home[static_cast<unsigned>(HomeInput::Count)];
     uint8_t tools[LAYOUT_TOOL_COUNT], tool_count;

@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "tool_policy.h"
 #include "ble_builtin_signatures.h"
 #include "ble_pair_screen.h"
@@ -158,7 +160,7 @@ static void on_gesture(lv_event_t *e)
 {
     if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) == LV_DIR_TOP) {
         drone_screen_stop();
-        ble_pair_screen_show();
+        if(!tool_folder_show("BLE Audit"))tools_screen_show();
     }
 }
 

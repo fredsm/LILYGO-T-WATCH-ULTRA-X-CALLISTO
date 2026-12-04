@@ -1,3 +1,4 @@
+#include "shortcut_registry.h"
 #include "wifi_tools_screen.h"
 #include "wifi_screen.h"
 #include "wifi_radio_screen.h"
@@ -44,11 +45,10 @@ void wifi_tools_screen_create(){
     screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"WiFi");lv_obj_align(title,LV_ALIGN_TOP_MID,0,30);
     lv_obj_set_style_text_color(title,lv_color_white(),0);
-    button("Networks / Connect",70,[](lv_event_t*){wifi_screen_show();});
-    button("LAN Devices",144,[](lv_event_t*){wifi_screen_show();});
-    button("Network Diagnostics",218,[](lv_event_t*){wifi_tools_show_diagnostics();});
-    button("Camera Service Discovery",292,[](lv_event_t*){camera_screen_show();});
-    button("ARP Audit",366,[](lv_event_t*){wifi_tools_show_arp();});
+    button("Networks / LAN",70,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Networks);});
+    button("Network Diagnostics",155,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Diagnostics);});
+    button("Camera Service Discovery",240,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Cameras);});
+    button("ARP Audit",325,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::ArpAudit);});
     lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_tools_screen_back();},LV_EVENT_GESTURE,nullptr);
     arp=lv_obj_create(nullptr);lv_obj_set_style_bg_color(arp,lv_color_black(),0);
     lv_obj_set_style_pad_all(arp,24,0);lv_obj_set_flex_flow(arp,LV_FLEX_FLOW_COLUMN);

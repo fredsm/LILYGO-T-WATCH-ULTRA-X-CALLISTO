@@ -8,10 +8,7 @@
 #include "map_screen.h"
 #include "gps_navigation_screen.h"
 #include "nfc_screen.h"
-#include "nfc_write_screen.h"
-#include "nfc_memory_screen.h"
 #include "mifare_screen.h"
-#include "ble_signature_screen.h"
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"
 #include "rid_spoof_screen.h"
@@ -19,37 +16,96 @@
 #include "wifi_tools_screen.h"
 #include "wifi_screen.h"
 #include "camera_screen.h"
-#include "analyze_screen.h"
-#include "bt_analyze_screen.h"
-#include "waterfall_screen.h"
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
-#include "radio_tool_ui.h"
-#include "band_scanner_screen.h"
-#include "threat_radar_screen.h"
 #include "time_screen.h"
 #include "alarm_screen.h"
 #include "stopwatch_screen.h"
 #include "timer_screen.h"
 #include "calendar_screen.h"
-#include "usb_sd_screen.h"
 #include <cstring>
+
+#include "tools_screen.h"
+#include "api_tools_screen.h"
+#include "scan_screen.h"
+#include "mouse_screen.h"
+#include "pager_screen.h"
+#include "evil_twin_screen.h"
+#include "task_manager.h"
+#include "pet_screen.h"
+#include "deauther_screen.h"
+#include "arp_mitm_screen.h"
+#include "ble_pair_screen.h"
+#include "ble_spoof_screen.h"
+#include "espnow_screen.h"
+#include "mic_screen.h"
+#include "voice_screen.h"
+#include "webpanel_screen.h"
+#include "wpa3_sae_screen.h"
+#include "layout_manager_screen.h"
+#include "sd_manager_screen.h"
+#include "diagnostics_screen.h"
+#include "wardriver_screen.h"
+#include "radio_analyze_screen.h"
+#include <lvgl.h>
 
 namespace {
 using OpenAction=void(*)();
 const OpenAction actions[]={
-#define SHORTCUT_FEATURE(key,ref,parent,label,action) action,
+#define ROOT_TOOL(key,label,kind,action) action,
+#define CHILD_TOOL(key,ref,parent,label,action) action,
 #include "shortcut_registry_entries.inc"
-#undef SHORTCUT_FEATURE
+#undef ROOT_TOOL
+#undef CHILD_TOOL
 };
-static_assert(sizeof(actions)/sizeof(*actions)==SHORTCUT_FEATURE_COUNT,"Shortcut inventory mismatch");
+static_assert(sizeof(actions)/sizeof(*actions)==TOOL_CATALOG_COUNT,"Tool inventory mismatch");
+lv_obj_t* folder=nullptr;
+lv_obj_t* folder_status=nullptr;
 }
-bool shortcut_feature_available(unsigned index){
-    auto* e=shortcut_feature(index);if(!e)return false;
-    int id=layout_tool_id(e->parent);
-    return id>=0&&!layout_config().hidden[id]&&tool_policy_enabled(e->parent);
+bool tool_catalog_available(unsigned index){
+    auto* e=tool_catalog_entry(index);if(!e)return false;
+    int root=layout_tool_id(e->parent?e->parent:e->reference);
+    return root>=0&&!layout_config().hidden[root]&&tool_policy_enabled(layout_tool_name(root));
 }
-bool shortcut_feature_open(unsigned index){
-    if(!shortcut_feature_available(index))return false;
+bool tool_catalog_open(unsigned index){
+    if(!tool_catalog_available(index))return false;
     actions[index]();return true;
+}
+bool tool_catalog_open(ToolId id){return tool_catalog_open(static_cast<unsigned>(id));}
+bool tool_catalog_open_from_folder(ToolId id){
+    unsigned index=static_cast<unsigned>(id);
+    const auto* entry=tool_catalog_entry(index);
+    if(!entry||!entry->parent||!tool_policy_enabled(entry->parent))return false;
+    actions[index]();return true;
+}
+bool tool_folder_active(){return folder&&lv_screen_active()==folder;}
+bool tool_folder_back(){if(!tool_folder_active())return false;tools_screen_show();return true;}
+bool tool_folder_show(const char* parent){
+    int root=tool_catalog_index(parent);
+    if(root<0||unsigned(root)>=TOOL_ROOT_COUNT||tool_catalog_entry(root)->kind!=ToolKind::Folder||
+       !tool_catalog_available(root))return false;
+    if(!folder){
+        folder=lv_obj_create(nullptr);lv_obj_set_style_bg_color(folder,lv_color_black(),0);
+        lv_obj_set_style_pad_all(folder,28,0);lv_obj_set_style_pad_row(folder,12,0);
+        lv_obj_set_flex_flow(folder,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(folder,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_event_cb(folder,[](lv_event_t* e){
+            auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP&&!lv_obj_is_scrolling(folder))tool_folder_back();
+        },LV_EVENT_GESTURE,nullptr);
+    }
+    lv_obj_clean(folder);
+    auto* title=lv_label_create(folder);lv_label_set_text(title,parent);
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_white(),0);
+    for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
+        auto* e=tool_catalog_entry(i);if(strcmp(e->parent,parent))continue;
+        auto* b=lv_button_create(folder);lv_obj_set_size(b,350,60);
+        auto* l=lv_label_create(b);lv_label_set_text(l,e->label);lv_obj_center(l);
+        lv_obj_add_event_cb(b,[](lv_event_t* ev){
+            tool_catalog_open_from_folder(static_cast<ToolId>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev))));
+            if(tool_folder_active()&&folder_status)lv_label_set_text(folder_status,"Tool busy or unavailable");
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
+    }
+    folder_status=lv_label_create(folder);lv_label_set_text(folder_status,"");
+    lv_obj_set_style_text_color(folder_status,lv_color_white(),0);
+    lv_obj_scroll_to_y(folder,0,LV_ANIM_OFF);lv_screen_load(folder);return true;
 }

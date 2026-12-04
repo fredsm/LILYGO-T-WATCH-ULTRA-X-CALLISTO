@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "flock.h"
 #include "tool_policy.h"
 #include "ble_pair_screen.h"
@@ -199,7 +201,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         ble_pair_screen_stop();
-        tools_screen_show();
+        if(!tool_folder_show("BLE Audit"))tools_screen_show();
     }
 }
 
@@ -281,14 +283,8 @@ void ble_pair_screen_create()
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
     lv_obj_t* sig=make_button(screen,360,43,lv_color_make(0x16,0x47,0x3f),nullptr);
-    lv_label_set_text(lv_obj_get_child(sig,0),"Signatures / Monitor");lv_obj_align(sig,LV_ALIGN_BOTTOM_MID,0,-65);
+    lv_label_set_text(lv_obj_get_child(sig,0),"Signatures / Monitor");lv_obj_align(sig,LV_ALIGN_BOTTOM_MID,0,-15);
     lv_obj_add_event_cb(sig,[](lv_event_t*){ble_pair_screen_stop();ble_signature_screen_show();},LV_EVENT_CLICKED,nullptr);
-    auto* drone=make_button(screen,174,42,lv_color_hex(0x16473f),nullptr);
-    lv_label_set_text(lv_obj_get_child(drone,0),"Drone ID");lv_obj_align(drone,LV_ALIGN_BOTTOM_LEFT,25,-15);
-    lv_obj_add_event_cb(drone,[](lv_event_t*){ble_pair_screen_stop();drone_screen_show();},LV_EVENT_CLICKED,nullptr);
-    auto* gatt=make_button(screen,174,42,lv_color_hex(0x16473f),nullptr);
-    lv_label_set_text(lv_obj_get_child(gatt,0),"GATT Explorer");lv_obj_align(gatt,LV_ALIGN_BOTTOM_RIGHT,-25,-15);
-    lv_obj_add_event_cb(gatt,[](lv_event_t*){if(ble_signatures_monitoring()){lv_label_set_text(status_label,"Stop signature monitor first");return;}ble_pair_screen_stop();gatt_explorer_screen_show();},LV_EVENT_CLICKED,nullptr);
     inspector=lv_obj_create(screen);lv_obj_set_pos(inspector,20,70);lv_obj_set_size(inspector,370,355);
     lv_obj_set_style_bg_color(inspector,lv_color_hex(0x142523),0);lv_obj_set_style_pad_all(inspector,8,0);
     lv_obj_set_flex_flow(inspector,LV_FLEX_FLOW_COLUMN);

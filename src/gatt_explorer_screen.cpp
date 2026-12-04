@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "tool_policy.h"
 #include "ble_pair_screen.h"
 #include "ble_signatures.h"
@@ -258,7 +260,7 @@ static void on_gesture(lv_event_t *e)
         return;
     }
     gatt_explorer_screen_stop();
-    ble_pair_screen_show();
+    if(!tool_folder_show("BLE Audit"))tools_screen_show();
 }
 
 void gatt_explorer_screen_create()

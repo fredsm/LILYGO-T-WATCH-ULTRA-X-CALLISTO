@@ -1,3 +1,4 @@
+#include "shortcut_registry.h"
 #include "edge_navigation.h"
 #include "time_screen.h"
 #include "tools_screen.h"
@@ -410,10 +411,10 @@ void time_screen_create()
     draw_timer_icon(t_timer);
     draw_calendar_icon(t_calendar);
 
-    lv_obj_add_event_cb(t_alarm,     [](lv_event_t *) { alarm_screen_show();    }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_stopwatch, [](lv_event_t *) { stopwatch_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_timer,     [](lv_event_t *) { timer_screen_show();    }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_calendar,  [](lv_event_t *) { calendar_screen_show(); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_alarm,     [](lv_event_t *) { tool_catalog_open_from_folder(ToolId::Alarm);    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_stopwatch, [](lv_event_t *) { tool_catalog_open_from_folder(ToolId::Stopwatch); }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_timer,     [](lv_event_t *) { tool_catalog_open_from_folder(ToolId::Timer);    }, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(t_calendar,  [](lv_event_t *) { tool_catalog_open_from_folder(ToolId::Calendar); }, LV_EVENT_CLICKED, NULL);
 
     // lv_obj_create() children are CLICKABLE by default and would otherwise
     // swallow taps on the icon shapes. EVENT_BUBBLE on every child sends taps
@@ -439,4 +440,4 @@ void time_screen_show_from_tools(){entered_from_clock=false;entered_from_shortcu
 bool time_screen_from_clock(){return time_screen_is_active()&&entered_from_clock;}
 void time_screen_back(){if(entered_from_clock){if(!entered_from_shortcuts||!tool_shortcuts_show_last())clock_screen_show();}else tools_screen_show();}
 
-void time_screen_prepare_tools(){entered_from_clock=false;entered_from_shortcuts=false;}
+void time_screen_prepare_tools(){if(!time_screen_is_active()){entered_from_clock=false;entered_from_shortcuts=false;}}

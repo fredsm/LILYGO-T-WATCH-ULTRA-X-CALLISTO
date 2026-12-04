@@ -1346,7 +1346,7 @@ static void update_clock()
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
-    if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back())return;
+    if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
@@ -1374,7 +1374,7 @@ static void navigation_back_step(){
     if(addon_sdk_handle_back())return;
 #endif
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
-    if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false))return;
+    if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
@@ -1424,20 +1424,20 @@ static void navigation_back_step(){
     } else if(ble_signature_screen_is_active()){
         ble_signature_screen_stop();ble_pair_screen_show();
     } else if(ble_spoof_screen_is_active()){
-        ble_spoof_screen_stop();tools_screen_show();
+        ble_spoof_screen_stop();if(!tool_folder_show("BLE Spoof"))tools_screen_show();
     } else if (ble_pair_screen_is_active()) {
         // Detach the passive BLE scan consumer before leaving.
         ble_pair_screen_stop();
-        tools_screen_show();
+        if(!tool_folder_show("BLE Audit"))tools_screen_show();
     } else if (drone_screen_is_active()) {
         drone_screen_stop();
-        ble_pair_screen_show();
+        if(!tool_folder_show("BLE Audit"))tools_screen_show();
     } else if (gatt_explorer_screen_is_active()) {
         gatt_explorer_screen_stop();
-        ble_pair_screen_show();
+        if(!tool_folder_show("BLE Audit"))tools_screen_show();
     } else if (rid_spoof_screen_is_active()) {
         rid_spoof_screen_stop();
-        ble_spoof_screen_show();
+        if(!tool_folder_show("BLE Spoof"))tools_screen_show();
     } else if (subghz_radio_screen_back() || lora_radio_screen_back()) {
         return;
     } else if (band_scanner_screen_is_active()) {
@@ -1446,7 +1446,7 @@ static void navigation_back_step(){
     } else if (mifare_screen_is_active()) {
         // Deactivate + power the NFC field down before leaving.
         mifare_screen_stop();
-        nfc_tools_return();
+        if(!tool_folder_show("NFC"))tools_screen_show();
     } else if (badusb_screen_is_active()) {
         // Abort any in-progress keystroke injection before leaving.
         badusb_screen_stop();

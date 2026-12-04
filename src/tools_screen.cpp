@@ -67,7 +67,7 @@ void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *tools_screen;
 static lv_obj_t *t_eviltwin;  // opens the active Evil Twin panel (no colour swap)
-static lv_obj_t *t_handshake; // referenced by on_handshake_clicked for colour swap
+static lv_obj_t *t_handshake; // referenced by tools_toggle_handshake for colour swap
 static lv_obj_t *s_tools_grid = nullptr; // the scrollable tile grid, for on_gesture
 
 static void on_gesture(lv_event_t *e)
@@ -106,7 +106,7 @@ static void set_handshake_tile_running(bool on)
         LV_PART_MAIN);
 }
 
-static void on_handshake_clicked(lv_event_t *)
+void tools_toggle_handshake()
 {
     if (handshake_is_running()) {
         handshake_stop();
@@ -965,13 +965,13 @@ static void draw_espnow_icon(lv_obj_t *tile)
 // other tiles.
 
 
-static void add_time_tile(lv_obj_t* grid){
+static lv_obj_t* add_time_tile(lv_obj_t* grid,const char* name){
     auto* time_tile=lv_obj_create(grid);lv_obj_set_size(time_tile,180,180);
     lv_obj_set_style_bg_color(time_tile,lv_color_black(),0);lv_obj_set_style_bg_opa(time_tile,LV_OPA_COVER,0);
     lv_obj_set_style_radius(time_tile,14,0);lv_obj_set_style_pad_all(time_tile,0,0);
     lv_obj_set_style_border_width(time_tile,1,0);lv_obj_set_style_border_color(time_tile,lv_color_hex(0x004400),0);
     lv_obj_clear_flag(time_tile,LV_OBJ_FLAG_SCROLLABLE);
-    auto* label=lv_label_create(time_tile);lv_label_set_text(label,"Time");
+    auto* label=lv_label_create(time_tile);lv_label_set_text(label,name);
     lv_obj_set_style_text_font(label,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(label,lv_color_hex(0x00cc00),0);
     lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-12);
     auto* face=lv_obj_create(art_canvas(time_tile));art_size(face,88,88);art_align(face,LV_ALIGN_TOP_MID,0,24);
@@ -982,8 +982,8 @@ static void add_time_tile(lv_obj_t* grid){
     auto* hand=lv_line_create(face);lv_line_set_points(hand,hands,3);lv_obj_set_style_line_color(hand,lv_color_white(),0);
     lv_obj_set_style_line_width(hand,art_thickness(4),0);lv_obj_set_style_line_rounded(hand,true,0);
     tile_icons_passthrough(time_tile);
-    lv_obj_add_event_cb(time_tile,[](lv_event_t*){time_screen_show_from_tools();},LV_EVENT_CLICKED,nullptr);
-    lv_obj_move_to_index(time_tile,0);
+
+    return time_tile;
 }
 
 // Cache existing tile objects by stable config label; moving/hiding preserves
@@ -1004,7 +1004,7 @@ namespace {
 lv_obj_t* favorites_screen=nullptr;
 lv_obj_t* favorites_editor=nullptr;
 unsigned favorite_page=0;
-struct Favorite {lv_obj_t* tile;const char* name;int feature;Favorite(lv_obj_t* t,const char* n,int f=-1):tile(t),name(n),feature(f){}};
+struct Favorite {lv_obj_t* tile;const char* name;int catalog;Favorite(lv_obj_t* t,const char* n,int id=-1):tile(t),name(n),catalog(id){}};
 std::vector<Favorite> visible_favorites;
 
 // Small shortcuts and tools without existing artwork use these fallback icons.
@@ -1058,7 +1058,7 @@ void compact_existing(lv_obj_t* tile){
 }
 const char* shortcut_ref(unsigned id){
     if(id<LAYOUT_TOOL_COUNT)return layout_tool_name(id);
-    if(layout_is_feature(id))return shortcut_feature(id-LAYOUT_FEATURE_BASE)->reference;
+    if(layout_is_child(id))return tool_catalog_entry(TOOL_ROOT_COUNT+id-LAYOUT_CHILD_BASE)->reference;
 #ifdef TWATCH_ADDON_SDK
     if(id==LAYOUT_MANAGER_SHORTCUT)return "Add-on Manager";
     const auto& c=layout_config();if(id-LAYOUT_TOOL_COUNT<c.addon_count)
@@ -1072,10 +1072,10 @@ void refresh_favorites(){
     for(unsigned i=0;i<c.shortcut_count;++i){
         unsigned id=c.shortcuts[i];
         if(id<LAYOUT_TOOL_COUNT){
-            if(layout_tiles[id]&&!c.hidden[id]&&tool_policy_enabled(layout_tool_name(id)))visible_favorites.push_back({layout_tiles[id],layout_tool_name(id)});
-        }else if(layout_is_feature(id)){
-            unsigned feature=id-LAYOUT_FEATURE_BASE;
-            if(shortcut_feature_available(feature))visible_favorites.push_back({nullptr,shortcut_feature(feature)->label,int(feature)});
+            if(layout_tiles[id]&&!c.hidden[id]&&tool_policy_enabled(layout_tool_name(id)))visible_favorites.push_back({layout_tiles[id],layout_tool_name(id),int(id)});
+        }else if(layout_is_child(id)){
+            unsigned child=TOOL_ROOT_COUNT+id-LAYOUT_CHILD_BASE;
+            if(tool_catalog_available(child))visible_favorites.push_back({nullptr,tool_catalog_entry(child)->label,int(child)});
         }
 #ifdef TWATCH_ADDON_SDK
         else if(id==LAYOUT_MANAGER_SHORTCUT){if(manager_tile&&addon_sdk_enabled())visible_favorites.push_back({manager_tile,"Add-on Manager"});}
@@ -1116,12 +1116,12 @@ void render_favorites(unsigned page){
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-        compact_art(tile,entry.feature>=0?shortcut_feature(unsigned(entry.feature))->parent:entry.name,true);tile_icons_passthrough(tile);
+        compact_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,true);tile_icons_passthrough(tile);
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index>=visible_favorites.size())return;
             auto entry=visible_favorites[index];
-            if(entry.feature>=0){shortcut_feature_open(unsigned(entry.feature));return;}
+            if(entry.catalog>=0){tool_catalog_open(unsigned(entry.catalog));return;}
             auto* target=entry.tile;
             // Dispatch through the existing Tools tile, preserving its action and lifecycle.
             if(target)lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);
@@ -1196,7 +1196,7 @@ void tool_shortcuts_edit(){
     edit_status=lv_label_create(favorites_editor);lv_obj_set_width(edit_status,350);
     lv_label_set_long_mode(edit_status,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(edit_status,lv_color_hex(0xdce6ef),0);
-    lv_label_set_text(edit_status,"Select tools and grouped features. Each page fits 16. Save to apply; physical Back cancels.");
+    lv_label_set_text(edit_status,"Select tools, folders and subtools. Each page fits 16. Save to apply; physical Back cancels.");
     auto* save=lv_button_create(favorites_editor);lv_obj_set_size(save,350,50);
     auto* text=lv_label_create(save);lv_label_set_text(text,"Save shortcuts");lv_obj_center(text);
     lv_obj_add_event_cb(save,[](lv_event_t*){
@@ -1214,9 +1214,9 @@ void tool_shortcuts_edit(){
     for(unsigned i=0;i<c.shortcut_count;++i){
         auto id=c.shortcuts[i];auto* ref=shortcut_ref(id);if(!ref)continue;
         selected[id]=true;
-        std::string feature_name;
+        std::string child_name;
         const char* name=ref;
-        if(layout_is_feature(id)){auto* e=shortcut_feature(id-LAYOUT_FEATURE_BASE);feature_name=std::string(e->parent)+" / "+e->label;name=feature_name.c_str();}
+        if(layout_is_child(id)){auto* e=tool_catalog_entry(TOOL_ROOT_COUNT+id-LAYOUT_CHILD_BASE);child_name=std::string(e->parent)+" / "+e->label;name=child_name.c_str();}
 #ifdef TWATCH_ADDON_SDK
         if(id>=LAYOUT_TOOL_COUNT&&id<LAYOUT_MANAGER_SHORTCUT)
             for(auto& t:addon_tiles)if(t.ref==ref){name=t.name.c_str();break;}
@@ -1226,9 +1226,9 @@ void tool_shortcuts_edit(){
     for(unsigned i=0;i<c.tool_count;++i){
         auto id=c.tools[i];const char* parent=layout_tool_name(id);
         if(!selected[id])add_choice(parent,parent,false);
-        for(unsigned feature=0;feature<SHORTCUT_FEATURE_COUNT;++feature){
-            const auto* e=shortcut_feature(feature);
-            if(selected[LAYOUT_FEATURE_BASE+feature]||strcmp(e->parent,parent))continue;
+        for(unsigned child=TOOL_ROOT_COUNT;child<TOOL_CATALOG_COUNT;++child){
+            const auto* e=tool_catalog_entry(child);
+            if(selected[LAYOUT_CHILD_BASE+child-TOOL_ROOT_COUNT]||strcmp(e->parent,parent))continue;
             std::string name=std::string(parent)+" / "+e->label;
             add_choice(e->reference,name.c_str(),false);
         }
@@ -1356,172 +1356,55 @@ void tools_screen_create()
         LV_FLEX_ALIGN_START,
         LV_FLEX_ALIGN_START);
 
-    // Insertion order maps to row-major (grid wraps every 2 tiles):
-    //   [WiFi]      [Analyze]
-    //   [Mouse]
-    //   [Evil Twin] [Flock]
-    //   [Flock]
-    // The timepiece tiles (Alarm / Stopwatch / Timer / Calendar) used to live
-    // at the bottom of this grid; the first Time tile now opens their menu.
-    add_time_tile(grid);
-    lv_obj_t *t_scanner = make_tile(grid, "Scanner");
-    lv_obj_t *t_wifi    = make_tile(grid, "WiFi");
-    lv_obj_t *t_audit = make_tile(grid, "WiFi Audit");
-    lv_obj_t *t_analyze = make_tile(grid, "Analyze");
-    lv_obj_t *t_wardriver = make_tile(grid, "Wardriver");
-    lv_obj_t *t_mouse   = make_tile(grid, "Mouse");
-    lv_obj_t *t_sdmanager=sd_manager_tile=make_tile(grid,"SD Manager");
-    lv_obj_t *t_pager   = make_tile(grid, "Pager");
-    t_eviltwin          = make_tile(grid, "Evil Twin");
-    lv_obj_t *t_task    = make_tile(grid, "Task Mgr");
-    lv_obj_t *t_pet     = make_tile(grid, "Pet");
-    t_handshake         = make_tile(grid, "Pwn");
-    lv_obj_t *t_deauth  = make_tile(grid, "Deauth");
-    lv_obj_t *t_arp     = make_tile(grid, "ARP MitM");
-    lv_obj_t *t_bleaudit = make_tile(grid, "BLE Audit");
-    lv_obj_t *t_rid     = make_tile(grid, "BLE Spoof");
-    lv_obj_t *t_lora = make_tile(grid, "LoRa Radio");
-    lv_obj_t *t_subghz= make_tile(grid, "Sub-GHz Radio");
-    lv_obj_t *t_api = make_tile(grid, "API Tools");
-    lv_obj_t *t_mifare  = make_tile(grid, "NFC");
-    lv_obj_t *t_espnow  = make_tile(grid, "ESP-NOW");
-    lv_obj_t *t_gps     = make_tile(grid, "GPS");
-    lv_obj_t *t_mic     = make_tile(grid, "Mic Rec");
-    lv_obj_t *t_assist  = make_tile(grid, "Assist");
-    lv_obj_t *t_panel   = make_tile(grid, "Panel");
-    // WPA3 SAE Overflow — flood a WPA3-SAE AP with random SAE Commit frames
-    // to DoS its authentication path. Injection reuses the same primitive as
-    // the deauther; PMF (mandatory on WPA3) doesn't protect against this.
-    lv_obj_t *t_sae     = make_tile(grid, "WPA3 SAE");
-
-    draw_scanner_icon(art_canvas(t_scanner));
-    draw_wifi_icon(art_canvas(t_wifi));
-    draw_analyzer_icon(art_canvas(t_analyze));
-    draw_analyzer_icon(art_canvas(t_audit));
-    draw_radar_icon(art_canvas(t_wardriver));
-    draw_mouse_icon(art_canvas(t_mouse));
-    draw_microsd_icon(art_canvas(t_sdmanager));
-    draw_pager_icon(art_canvas(t_pager));
-    place_icon(art_canvas(t_rid),      &ic_rid);
-    place_icon(art_canvas(t_lora), &ic_lora);
-    lv_obj_add_event_cb(t_lora, [](lv_event_t*){lora_radio_screen_show();}, LV_EVENT_CLICKED, nullptr);
-    place_icon(art_canvas(t_subghz), &ic_sentinel);
-    place_icon(art_canvas(t_arp),      &ic_arp);
-    place_icon(art_canvas(t_bleaudit), &ic_bleaudit);
-    place_icon(art_canvas(t_mifare),   &ic_mifare);
-    draw_eviltwin_icon(art_canvas(t_eviltwin));
-    place_icon(art_canvas(t_task), &ic_task);
-    draw_pet_icon(art_canvas(t_pet));
-    draw_handshake_icon(art_canvas(t_handshake));
-    draw_deauth_icon(art_canvas(t_deauth));
-    draw_espnow_icon(art_canvas(t_espnow));
-    compact_art(art_canvas(t_gps),"GPS",false);
-    compact_art(art_canvas(t_api),"API Tools",false);
-    draw_mic_icon(art_canvas(t_mic));
-    draw_panel_icon(art_canvas(t_panel));
-
-    // Credito tile opens the Frantic Fest cashless-balance reader (NFC page 50).
-
-
-    // Evil Twin tile toggles the rogue-AP detector (WiFi beacon scan).
-    lv_obj_add_event_cb(t_eviltwin, [](lv_event_t *) { evil_twin_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Flock tile toggles the surveillance-vendor detector (WiFi + BLE scan).
-
-
-
-    // Mic Rec tile opens the microphone recorder (streams a WAV to /Recordings).
-    lv_obj_add_event_cb(t_mic, [](lv_event_t *) { mic_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_assist, [](lv_event_t *) { voice_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Panel tile opens the web control-panel screen (toggles the SoftAP).
-    lv_obj_add_event_cb(t_panel, [](lv_event_t *) { webpanel_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_add_event_cb(t_api, [](lv_event_t *) { api_tools_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_add_event_cb(t_task, [](lv_event_t *) { task_manager_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Pet tile opens the pwnpet mascot (meets nearby Pwnagotchis, reacts to events).
-    lv_obj_add_event_cb(t_pet, [](lv_event_t *) { pet_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-
-    // Pwn tile arms/disarms passive handshake/PMKID capture (green when running).
-    lv_obj_add_event_cb(t_handshake, on_handshake_clicked, LV_EVENT_CLICKED, NULL);
-    set_handshake_tile_running(handshake_is_running());
-
-
-    // Pager tile opens the POCSAG/FLEX decoder screen.
-    lv_obj_add_event_cb(t_pager, [](lv_event_t *) { pager_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Mouse tile opens the Bluetooth HID mouse screen.
-    lv_obj_add_event_cb(t_mouse, [](lv_event_t *) { mouse_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_add_event_cb(t_sdmanager,[](lv_event_t*){sd_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
-
-
-    lv_obj_add_event_cb(t_gps, [](lv_event_t *) { gps_tools_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // WiFi tile opens the site-survey + ping-sweep screen.
-    lv_obj_add_event_cb(t_scanner, [](lv_event_t *) { scan_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_wifi, [](lv_event_t *) { wifi_tools_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Analyze tile opens the WiFi channel utilisation visualisation.
-    lv_obj_add_event_cb(t_audit, [](lv_event_t *) { wifi_audit_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_analyze, [](lv_event_t *) { radio_analyze_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_wardriver, [](lv_event_t *) { wardriver_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Cameras tile opens the live surveillance-camera scanner (WiFi + BLE).
-
-    // Deauth tile opens the dedicated deauthentication transmitter.
-    lv_obj_add_event_cb(t_deauth, [](lv_event_t *) { deauther_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // ARP MitM tile: join WiFi, map the /24, MitM one host or blackhole all.
-    lv_obj_add_event_cb(t_arp, [](lv_event_t *) { arp_mitm_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // WPA3 SAE tile: scan → filter WPA3-SAE APs → flood the target with random
-    // SAE Commit frames (mbedTLS P-256, per-frame spoofed source MAC).
-    lv_obj_add_event_cb(t_sae, [](lv_event_t *) { wpa3_sae_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // BLE Audit tile: passive pairing/privacy auditor for nearby advertisers.
-    lv_obj_add_event_cb(t_bleaudit, [](lv_event_t *) { ble_pair_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_rid,      [](lv_event_t *) { ble_spoof_screen_show(); }, LV_EVENT_CLICKED, NULL);
-    lv_obj_add_event_cb(t_subghz, [](lv_event_t *) { subghz_radio_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Unified NFC tools.
-    lv_obj_add_event_cb(t_mifare, [](lv_event_t *) { nfc_tools_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Waterfall tile opens the FFT band analyzer (identical to the Marauder C5).
-
-    // ESP-NOW tile opens the out-of-mesh device-to-device messaging screen.
-    lv_obj_add_event_cb(t_espnow, [](lv_event_t *) { espnow_screen_show(); }, LV_EVENT_CLICKED, NULL);
-
-    // Layout Manager is a built-in tool, independent of the optional SDK.
-    auto* layout_tile=layout_manager_tile=make_tile(grid,"Layout Manager");
-    auto* layout_icon=lv_label_create(layout_tile);
-    lv_label_set_text(layout_icon,LV_SYMBOL_SETTINGS);
-    lv_obj_set_style_text_font(layout_icon,&lv_font_montserrat_48,0);
-    lv_obj_set_style_text_color(layout_icon,lv_color_hex(0x00cc88),0);lv_obj_align(layout_icon,LV_ALIGN_TOP_MID,0,20);
-    lv_obj_add_event_cb(layout_tile,[](lv_event_t*){layout_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
-
-    memory_details_tile=make_tile(grid,"Memory Details");
-    lv_obj_add_event_cb(memory_details_tile,[](lv_event_t*){memory_details_screen_show();},LV_EVENT_CLICKED,nullptr);
-
-    // lv_obj_create() makes objects LV_OBJ_FLAG_CLICKABLE by default, so the
-    // icon shapes filling each tile's centre would otherwise become the touch
-    // target and swallow the tap (the tile's CLICKED handler never runs). Make
-    // every decorative descendant non-clickable so the input device targets the
-    // tile itself no matter where inside it you press. Recursive in case an icon
-    // nests its parts. (More robust than EVENT_BUBBLE: with the shapes taken out
-    // of hit-testing, both the tap and the scroll grab land on the tile/grid.)
-    for (uint32_t i = 0; i < lv_obj_get_child_count(grid); i++)
-        tile_icons_passthrough(lv_obj_get_child(grid, i));
-
-    for(unsigned i=0;i<lv_obj_get_child_count(grid);++i){
-        auto* tile=lv_obj_get_child(grid,i);
-        auto* label=lv_obj_get_child(tile,0);
-        if(!label||!lv_obj_check_type(label,&lv_label_class))continue;
-        for(unsigned id=0;id<LAYOUT_TOOL_COUNT;++id)
-            if(!strcmp(lv_label_get_text(label),layout_tool_name(id)))layout_tiles[id]=tile;
+    // The catalog creates every root tile and provides its launch action.
+    // Artwork is optional: future entries automatically get compact fallback art.
+    for(unsigned id=0;id<TOOL_ROOT_COUNT;++id){
+        auto* entry=tool_catalog_entry(id);
+        const auto kind=static_cast<ToolId>(id);
+        auto* tile=kind==ToolId::Time?add_time_tile(grid,entry->label):make_tile(grid,entry->label);
+        layout_tiles[id]=tile;
+        switch(kind){
+            case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
+            case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
+            case ToolId::WifiAudit:
+            case ToolId::Analyze: draw_analyzer_icon(art_canvas(tile));break;
+            case ToolId::Wardriver: draw_radar_icon(art_canvas(tile));break;
+            case ToolId::Mouse: draw_mouse_icon(art_canvas(tile));break;
+            case ToolId::Sd: sd_manager_tile=tile;draw_microsd_icon(art_canvas(tile));break;
+            case ToolId::Pager: draw_pager_icon(art_canvas(tile));break;
+            case ToolId::BleSpoof: place_icon(art_canvas(tile),&ic_rid);break;
+            case ToolId::Lora: place_icon(art_canvas(tile),&ic_lora);break;
+            case ToolId::SubGhz: place_icon(art_canvas(tile),&ic_sentinel);break;
+            case ToolId::ArpMitm: place_icon(art_canvas(tile),&ic_arp);break;
+            case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
+            case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
+            case ToolId::EvilTwin: t_eviltwin=tile;draw_eviltwin_icon(art_canvas(tile));break;
+            case ToolId::TaskManager: place_icon(art_canvas(tile),&ic_task);break;
+            case ToolId::Pet: draw_pet_icon(art_canvas(tile));break;
+            case ToolId::Pwn:
+                t_handshake=tile;draw_handshake_icon(art_canvas(tile));
+                set_handshake_tile_running(handshake_is_running());break;
+            case ToolId::Deauth: draw_deauth_icon(art_canvas(tile));break;
+            case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
+            case ToolId::Gps:
+            case ToolId::Api: compact_art(art_canvas(tile),entry->label,false);break;
+            case ToolId::Mic: draw_mic_icon(art_canvas(tile));break;
+            case ToolId::Panel: draw_panel_icon(art_canvas(tile));break;
+            case ToolId::Layout:{
+                layout_manager_tile=tile;
+                auto* icon=lv_label_create(tile);lv_label_set_text(icon,LV_SYMBOL_SETTINGS);
+                lv_obj_set_style_text_font(icon,&lv_font_montserrat_48,0);
+                lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);
+                lv_obj_align(icon,LV_ALIGN_TOP_MID,0,20);break;
+            }
+            case ToolId::Memory: memory_details_tile=tile;break;
+            default: break;
+        }
+        // Decorative descendants must not consume the actual tile click.
+        tile_icons_passthrough(tile);
+        lv_obj_add_event_cb(tile,[](lv_event_t* e){
+            tool_catalog_open(unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(id)));
     }
 #ifdef TWATCH_ADDON_SDK
     // SDK control surface is built into the firmware, not an installed add-on.

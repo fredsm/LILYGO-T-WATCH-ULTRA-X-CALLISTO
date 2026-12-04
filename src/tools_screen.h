@@ -18,3 +18,5 @@ bool tool_shortcuts_editor_back();
 void tools_manager_show();
 bool tools_manager_is_active();
 bool tools_manager_back();
+
+void tools_toggle_handshake();

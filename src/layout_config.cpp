@@ -11,12 +11,11 @@
 namespace {
 // Order matches the existing compiled Tools menu; labels are stable config IDs.
 const char* const tools[]={
-    "Time","WiFi Audit","Scanner","WiFi","Mouse",
-    "Pager","LoRa Radio","Evil Twin",
-    "Task Mgr","Pet","Pwn","Deauth","ARP MitM",
-    "BLE Audit","BLE Spoof","Sub-GHz Radio",
-    "API Tools","NFC","ESP-NOW","GPS",
-    "Mic Rec","Assist","Panel","WPA3 SAE","Layout Manager","SD Manager","Memory Details","Wardriver","Analyze"
+#define ROOT_TOOL(key,label,kind,action) label,
+#define CHILD_TOOL(key,ref,parent,label,action)
+#include "shortcut_registry_entries.inc"
+#undef ROOT_TOOL
+#undef CHILD_TOOL
 };
 static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory mismatch");
 const char* const controls[]={"wifi","bluetooth","gps","lora","nfc","brightness"};
@@ -85,7 +84,7 @@ bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
     }
 }
 #endif
-// Feature references are recognized only here, not in tools.order/hide
+// Child tool references are recognized only here, not in tools.order/hide
 // or the fixed home navigation stacks.
 bool shortcut_list(char* value,LayoutConfig& c){
     c.shortcut_count=0;bool seen[LAYOUT_SHORTCUT_COUNT]={};
@@ -94,7 +93,7 @@ bool shortcut_list(char* value,LayoutConfig& c){
         auto* comma=strchr(value,',');if(comma)*comma=0;
         auto* token=trim(value);if(!*token)return false;
         int id=layout_tool_id(token);
-        if(id<0){int feature=shortcut_feature_index(token);if(feature>=0)id=LAYOUT_FEATURE_BASE+feature;}
+        if(id<0){int child=tool_catalog_shortcut_index(token);if(child>=int(TOOL_ROOT_COUNT))id=LAYOUT_CHILD_BASE+child-TOOL_ROOT_COUNT;}
 #ifdef TWATCH_ADDON_SDK
         if(id<0&&!strcmp(token,"Add-on Manager"))id=LAYOUT_MANAGER_SHORTCUT;
         if(id<0&&twatch::addons::tool_reference(token)){

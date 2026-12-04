@@ -1,34 +1,62 @@
 #pragma once
 #include <cstring>
 
-// Stable persisted references, independent of Tools order and add-on slots.
-// Data-only lookups can be used by the layout parser without linking LVGL.
-enum class ShortcutFeature : unsigned {
-#define SHORTCUT_FEATURE(key,ref,parent,label,action) key,
+// Catalog is data-only for the layout parser. All user-facing tool and folder
+// identities are declared in one place; internal UI features have no entry.
+enum class ToolKind { Tool, Folder };
+enum class ToolId : unsigned {
+#define ROOT_TOOL(key,label,kind,action) key,
+#define CHILD_TOOL(key,ref,parent,label,action) key,
 #include "shortcut_registry_entries.inc"
-#undef SHORTCUT_FEATURE
+#undef ROOT_TOOL
+#undef CHILD_TOOL
     Count
 };
-constexpr unsigned SHORTCUT_FEATURE_COUNT=static_cast<unsigned>(ShortcutFeature::Count);
-struct ShortcutEntry {
-    const char* reference;
-    const char* parent;
-    const char* label;
-};
-inline const ShortcutEntry* shortcut_feature(unsigned index){
-    static const ShortcutEntry entries[]={
-#define SHORTCUT_FEATURE(key,ref,parent,label,action) {ref,parent,label},
+constexpr unsigned TOOL_ROOT_COUNT=0
+#define ROOT_TOOL(key,label,kind,action) +1
+#define CHILD_TOOL(key,ref,parent,label,action)
 #include "shortcut_registry_entries.inc"
-#undef SHORTCUT_FEATURE
+#undef ROOT_TOOL
+#undef CHILD_TOOL
+;
+constexpr unsigned TOOL_CATALOG_COUNT=static_cast<unsigned>(ToolId::Count);
+constexpr unsigned TOOL_CHILD_COUNT=TOOL_CATALOG_COUNT-TOOL_ROOT_COUNT;
+struct ToolEntry {
+    const char* reference;
+    const char* parent; // nullptr = root, otherwise a folder's stable reference
+    const char* label;
+    ToolKind kind;
+};
+inline const ToolEntry* tool_catalog_entry(unsigned index){
+    static const ToolEntry entries[]={
+#define ROOT_TOOL(key,label,kind,action) {label,nullptr,label,ToolKind::kind},
+#define CHILD_TOOL(key,ref,parent,label,action) {ref,parent,label,ToolKind::Tool},
+#include "shortcut_registry_entries.inc"
+#undef ROOT_TOOL
+#undef CHILD_TOOL
     };
-    static_assert(sizeof(entries)/sizeof(*entries)==SHORTCUT_FEATURE_COUNT,"Shortcut inventory mismatch");
-    return index<SHORTCUT_FEATURE_COUNT?&entries[index]:nullptr;
+    static_assert(sizeof(entries)/sizeof(*entries)==TOOL_CATALOG_COUNT,"Tool inventory mismatch");
+    return index<TOOL_CATALOG_COUNT?&entries[index]:nullptr;
 }
-inline int shortcut_feature_index(const char* reference){
-    if(reference)for(unsigned i=0;i<SHORTCUT_FEATURE_COUNT;++i)
-        if(!strcmp(reference,shortcut_feature(i)->reference))return int(i);
+inline int tool_catalog_index(const char* ref){
+    if(ref)for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i)
+        if(!strcmp(ref,tool_catalog_entry(i)->reference))return int(i);
     return -1;
 }
-bool shortcut_feature_available(unsigned index);
-// True means dispatch was admitted; the destination may still decline a busy resource.
-bool shortcut_feature_open(unsigned index);
+// Old feature refs are migrated only if the corresponding standalone tool
+// still exists. Internal features deliberately have no legacy alias.
+inline int tool_catalog_shortcut_index(const char* ref){
+    int id=tool_catalog_index(ref);
+    if(id>=0||!ref||strncmp(ref,"feature:",8))return id;
+    for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i)
+        if(!strcmp(ref+8,tool_catalog_entry(i)->reference+5))return int(i);
+    return -1;
+}
+bool tool_catalog_available(unsigned index);
+bool tool_catalog_open(unsigned index);
+bool tool_catalog_open(ToolId id);
+// Folder entry respects execution policy, while layout hiding affects only root/favorites presentation.
+bool tool_catalog_open_from_folder(ToolId id);
+bool tool_folder_show(const char* parent);
+bool tool_folder_active();
+bool tool_folder_back();

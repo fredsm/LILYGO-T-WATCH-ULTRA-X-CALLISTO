@@ -1,3 +1,4 @@
+#include "shortcut_registry.h"
 #include "edge_navigation.h"
 #include "adsb_screen.h"
 #include "configuration_screen.h"
@@ -378,18 +379,16 @@ void gps_screen_create()
         auto* b=lv_button_create(gps_screen);lv_obj_set_size(b,175,45);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);
         auto* l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
     };
-    button("Car Finder",-92,350,[](lv_event_t*){car_screen_show();});
-    button("Offline Map",92,350,[](lv_event_t*){map_screen_show_gps();});
-    button("Waypoints",-92,402,[](lv_event_t*){gps_waypoints_show();});
-    button("Track Logger",92,402,[](lv_event_t*){gps_track_show();});
+    button("GPS Tools",0,380,[](lv_event_t*){gps_tools_show();});
     update_status();
     lv_timer_create(on_gps_update, 1000, NULL);
 }
 
-void gps_screen_show(){from_tools=false;gps_tools_return();}
-void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;gps_tools_return();}}
-void gps_tools_return(){update_status();lv_scr_load(gps_screen);}
-bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;tools_screen_show();return true;}
+void gps_screen_show(){from_tools=false;update_status();lv_scr_load(gps_screen);}
+void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
+void gps_status_tool_show(){if(tool_policy_enabled("GPS")){from_tools=true;update_status();lv_scr_load(gps_screen);}}
+void gps_tools_return(){if(from_tools){if(!tool_folder_show("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
+bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_show("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
 bool gps_screen_has_lock(){return gps_manager_has_fix();}

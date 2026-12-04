@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "ble_spoof_screen.h"
 #include "ble_scan_manager.h"
 #include "rid_spoof_screen.h"
@@ -103,8 +105,7 @@ void ble_spoof_screen_create(){
         if(owned){lv_label_set_text(status,"Stop test before editing");return;}
         lv_dropdown_set_selected(slot_field,selected);load_slot();lv_obj_clear_flag(config,LV_OBJ_FLAG_HIDDEN);lv_obj_move_foreground(config);
     });
-    btn("RID Spoof (existing test)",320,[](lv_event_t*){stop();if(!owned)rid_spoof_screen_show();});
-    btn("BACK",394,[](lv_event_t*){stop();tools_screen_show();});
+    btn("BACK",394,[](lv_event_t*){stop();if(!tool_folder_show("BLE Spoof"))tools_screen_show();});
     config=lv_obj_create(screen);lv_obj_set_pos(config,25,65);lv_obj_set_size(config,360,396);
     lv_obj_clear_flag(config,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_style_bg_color(config,lv_color_hex(0x142523),0);lv_obj_set_style_pad_all(config,4,0);
     auto label=[&](const char* text,int y){auto* l=lv_label_create(config);lv_label_set_text(l,text);lv_obj_set_pos(l,7,y);return l;};
