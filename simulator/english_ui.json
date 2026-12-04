@@ -93,10 +93,10 @@
     "  Dispositivi segnalati nei paraggi": "  Flagged devices nearby",
     "  Aria pulita": "  All clear",
     "Nessun dispositivo segnalato.\\n\\n": "No flagged devices.\\n\\n",
-    "WiFi e BLE vengono scansionati\\n": "WiFi and BLE scans alternate.\\n",
+    "WiFi e BLE vengono scansionati\\n": "Selected radios listen in slices.\\n",
     "a turno: AirTag, Flipper, skimmer,\\n": "AirTags, Flippers, skimmers,\\n",
     "telecamere Flock ed evil-twin\\n": "Flock cameras and evil twins\\n",
-    "appariranno qui appena rilevati.": "appear here when detected."
+    "appariranno qui appena rilevati.": "and signature hints appear here."
   },
   "voice_screen.cpp": {
     "WiFi UDDA non connesso. Riprova.": "UDDA WiFi not connected. Try again.",
@@ -118,8 +118,8 @@
   },
   "waterfall_screen.cpp": {
     "Ch %d (2.4)   pkt %lu   tap = canale": "Ch %d (2.4)   pkt %lu   tap = channel",
-    "Analizzatore Banda  Ch %d": "Band Analyzer  Ch %d",
-    "Analizzatore Banda  Ch 6": "Band Analyzer  Ch 6",
+    "Analizzatore Banda  Ch %d": "Packet Waterfall  Ch %d",
+    "Analizzatore Banda  Ch 6": "Packet Waterfall  Ch 6",
     "tap = canale   swipe su = esci": "tap = channel   swipe up = exit"
   },
   "wpa3_sae_screen.cpp": {
