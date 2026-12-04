@@ -393,3 +393,5 @@ bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;tools
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
 bool gps_screen_has_lock(){return gps_manager_has_fix();}
+
+void gps_tools_prepare(){from_tools=true;}

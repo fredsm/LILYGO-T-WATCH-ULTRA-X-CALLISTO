@@ -5,8 +5,8 @@ from pathlib import Path
 
 def generate(source: Path, destination: Path):
     data = source.read_bytes()
-    if not data or len(data) > 4096 or b"\x00" in data:
-        raise ValueError("layout_default.txt must be nonempty, <=4096 bytes, and contain no NUL")
+    if not data or len(data) > 8192 or b"\x00" in data:
+        raise ValueError("layout_default.txt must be nonempty, <=8192 bytes, and contain no NUL")
     # Octal byte escapes preserve the exact file content, even CRLF and BOM.
     # Adjacent string literals keep compiler input lines short.
     chunks = ['"' + ''.join(f'\\{byte:03o}' for byte in data[i:i+32]) + '"'

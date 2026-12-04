@@ -230,7 +230,7 @@ const char* layout_remote_message(){
         case LayoutRemoteResult::RadioBusy:return "Radio busy; retry later";
         case LayoutRemoteResult::NoSd:return "SD unavailable or owned by USB";
         case LayoutRemoteResult::HttpError:return "HTTP/TLS request failed (direct URL, HTTP 200 required)";
-        case LayoutRemoteResult::TooLarge:return "Remote layout exceeds 4096 bytes";
+        case LayoutRemoteResult::TooLarge:return "Remote layout exceeds 8192 bytes";
         case LayoutRemoteResult::Incomplete:return "Empty or incomplete response";
         case LayoutRemoteResult::Timeout:return "Download timed out";
         case LayoutRemoteResult::TlsUnavailable:return "TLS trust bundle unavailable";

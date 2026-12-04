@@ -103,7 +103,7 @@ void RadioToolUI::create(){
     lv_timer_create(timer,150,this);
 }
 bool RadioToolUI::active() const{return scr_&&lv_screen_active()==scr_;}
-void RadioToolUI::show(){if(!tool_policy_enabled(name()))return;open(Home);lv_scr_load(scr_);}
+void RadioToolUI::show(Page page){if(!tool_policy_enabled(name()))return;open(page);lv_scr_load(scr_);}
 void RadioToolUI::stop(){subghz_release(owner());if(keyboard_)watch_keyboard_hide(keyboard_);}
 bool RadioToolUI::back(){
     if(!active())return false;

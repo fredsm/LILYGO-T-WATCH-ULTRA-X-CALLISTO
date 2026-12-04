@@ -16,3 +16,5 @@ void gps_screen_power_off();
 void gps_tools_show();
 void gps_tools_return();
 bool gps_tools_back();
+
+void gps_tools_prepare();

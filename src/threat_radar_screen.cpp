@@ -133,3 +133,5 @@ void threat_radar_screen_show(){
     threat_radar_screen_create();render_hash=0;history=false;report=false;lv_label_set_text(history_label,"History");refresh();lv_screen_load(screen);
 }
 bool threat_radar_screen_is_active(){return screen&&lv_screen_active()==screen;}
+
+void threat_radar_screen_show_history(){if(!tool_policy_enabled("Wardriver"))return;threat_radar_screen_show();show_history();}

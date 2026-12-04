@@ -120,7 +120,7 @@ identify map availability. All existing paths and user files are preserved.
 HTTPS verifies the server certificate and hostname with the SDK's trusted CA
 bundle (requires an accurate clock); HTTP is supported for trusted local
 servers but is unencrypted. Redirects are rejected: use the final direct URL.
-Only HTTP 200 and complete, nonempty bodies up to 4096 bytes are accepted
+Only HTTP 200 and complete, nonempty bodies up to 8192 bytes are accepted
 (content length or chunked framing required). The worker uses a five-second
 socket timeout and checks a 20-second deadline between network operations.
 No network request occurs on boot, and there are no scheduled downloads.
@@ -220,12 +220,40 @@ order. The same preference can be imported or exported as:
 shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, SD Manager, Pager
 ```
 
-Use exact built-in tile labels, or an enabled SDK add-on's
+Use exact built-in tile labels, stable grouped feature references, or an enabled SDK add-on's
 `addon:package.id/tool-id` reference (SDK builds also accept `Add-on Manager`).
 Hidden or unavailable tools are skipped, and dormant references remain saved.
 Use an empty list to disable pages. Changing `home.swipe_left` away from Time
 retains the explicitly configured destination. Tapping a favorite dispatches
-the original Tools action; normal tool exit behavior remains unchanged.
+the original Tools action or registered child-screen action; normal tool exit
+behavior remains unchanged (Back returns to the existing parent menu).
+
+### Grouped feature shortcut registry
+
+The editor lists features alongside their parents, for example **API Tools /
+ADS-B Radar**. Choose either the parent, the feature, or both. Child features
+do not add tiles to the main Tools grid or independent Tool Manager switches.
+If a parent is disabled or hidden its child shortcuts are suppressed, but their
+saved selections are kept for when the parent is restored.
+
+```ini
+shortcuts.tools = API Tools, feature:api/adsb, feature:gps/map, feature:wardriver/history
+```
+
+The registry in `src/shortcut_registry_entries.inc` is the single source of
+stable `feature:group/name` references, parent names, shortcut titles and
+existing screen/page entry actions. It covers API Tools, GPS, NFC, BLE Audit,
+BLE Spoof, WiFi Audit, WiFi, Analyze, LoRa Radio, Sub-GHz Radio, Wardriver, Time
+and SD Manager. Unknown feature references are ignored like unknown tool names.
+Features are valid in `shortcuts.tools` only, never in `tools.order`,
+`tools.hide` or the fixed home navigation stacks. SDK add-on tool references
+continue to work in the same selector; nested add-on feature registration
+would require a future SDK manifest extension.
+
+Direct shortcuts use the same resource ownership and permissions as the
+existing child screens. They do not execute a separate radio action or bypass
+a child screen's confirmation. Screens that already start a passive scan on
+entry retain that behavior.
 
 ## Menus
 
@@ -253,7 +281,7 @@ this is not an access-control mechanism.
 
 ## Validation and recovery
 
-The file is limited to 4096 bytes and accepts blank lines, spaces, comments
+The file is limited to 8192 bytes and accepts blank lines, spaces, comments
 starting with `#`, CRLF/LF and a UTF-8 BOM. Missing keys inherit from the
 embedded default. Invalid keys, destinations, duplicate keys or recognized list
 entries, malformed syntax, read failures and unsafe Settings

@@ -438,3 +438,5 @@ void time_screen_show_from_shortcuts(){entered_from_clock=true;entered_from_shor
 void time_screen_show_from_tools(){entered_from_clock=false;entered_from_shortcuts=false;time_screen_show();}
 bool time_screen_from_clock(){return time_screen_is_active()&&entered_from_clock;}
 void time_screen_back(){if(entered_from_clock){if(!entered_from_shortcuts||!tool_shortcuts_show_last())clock_screen_show();}else tools_screen_show();}
+
+void time_screen_prepare_tools(){entered_from_clock=false;entered_from_shortcuts=false;}

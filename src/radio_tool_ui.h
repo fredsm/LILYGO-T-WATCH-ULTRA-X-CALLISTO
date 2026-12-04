@@ -7,12 +7,12 @@ class RadioToolUI {
 public:
     explicit RadioToolUI(bool lora):lora_(lora){}
     void create();
-    void show();
+    enum Page {Home, Rx, Tx, Monitor, Settings, Info};
+    void show(Page page=Home);
     void stop();
     bool active() const;
     bool back();
 private:
-    enum Page {Home, Rx, Tx, Monitor, Settings, Info};
     bool lora_;
     Page page_=Home;
     lv_obj_t *scr_=nullptr,*home_=nullptr,*operation_=nullptr,*settings_=nullptr,*info_=nullptr;

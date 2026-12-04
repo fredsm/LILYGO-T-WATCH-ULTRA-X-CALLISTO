@@ -1004,7 +1004,7 @@ namespace {
 lv_obj_t* favorites_screen=nullptr;
 lv_obj_t* favorites_editor=nullptr;
 unsigned favorite_page=0;
-struct Favorite {lv_obj_t* tile;const char* name;};
+struct Favorite {lv_obj_t* tile;const char* name;int feature;Favorite(lv_obj_t* t,const char* n,int f=-1):tile(t),name(n),feature(f){}};
 std::vector<Favorite> visible_favorites;
 
 // Small shortcuts and tools without existing artwork use these fallback icons.
@@ -1058,6 +1058,7 @@ void compact_existing(lv_obj_t* tile){
 }
 const char* shortcut_ref(unsigned id){
     if(id<LAYOUT_TOOL_COUNT)return layout_tool_name(id);
+    if(layout_is_feature(id))return shortcut_feature(id-LAYOUT_FEATURE_BASE)->reference;
 #ifdef TWATCH_ADDON_SDK
     if(id==LAYOUT_MANAGER_SHORTCUT)return "Add-on Manager";
     const auto& c=layout_config();if(id-LAYOUT_TOOL_COUNT<c.addon_count)
@@ -1072,6 +1073,9 @@ void refresh_favorites(){
         unsigned id=c.shortcuts[i];
         if(id<LAYOUT_TOOL_COUNT){
             if(layout_tiles[id]&&!c.hidden[id]&&tool_policy_enabled(layout_tool_name(id)))visible_favorites.push_back({layout_tiles[id],layout_tool_name(id)});
+        }else if(layout_is_feature(id)){
+            unsigned feature=id-LAYOUT_FEATURE_BASE;
+            if(shortcut_feature_available(feature))visible_favorites.push_back({nullptr,shortcut_feature(feature)->label,int(feature)});
         }
 #ifdef TWATCH_ADDON_SDK
         else if(id==LAYOUT_MANAGER_SHORTCUT){if(manager_tile&&addon_sdk_enabled())visible_favorites.push_back({manager_tile,"Add-on Manager"});}
@@ -1112,13 +1116,15 @@ void render_favorites(unsigned page){
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-        compact_art(tile,entry.name,true);tile_icons_passthrough(tile);
+        compact_art(tile,entry.feature>=0?shortcut_feature(unsigned(entry.feature))->parent:entry.name,true);tile_icons_passthrough(tile);
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index>=visible_favorites.size())return;
-            auto* target=visible_favorites[index].tile;
+            auto entry=visible_favorites[index];
+            if(entry.feature>=0){shortcut_feature_open(unsigned(entry.feature));return;}
+            auto* target=entry.tile;
             // Dispatch through the existing Tools tile, preserving its action and lifecycle.
-            lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);
+            if(target)lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
     }
     auto* dots=lv_label_create(favorites_screen);
@@ -1190,7 +1196,7 @@ void tool_shortcuts_edit(){
     edit_status=lv_label_create(favorites_editor);lv_obj_set_width(edit_status,350);
     lv_label_set_long_mode(edit_status,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(edit_status,lv_color_hex(0xdce6ef),0);
-    lv_label_set_text(edit_status,"Select tools. Each page fits 16. Save to apply; physical Back cancels.");
+    lv_label_set_text(edit_status,"Select tools and grouped features. Each page fits 16. Save to apply; physical Back cancels.");
     auto* save=lv_button_create(favorites_editor);lv_obj_set_size(save,350,50);
     auto* text=lv_label_create(save);lv_label_set_text(text,"Save shortcuts");lv_obj_center(text);
     lv_obj_add_event_cb(save,[](lv_event_t*){
@@ -1203,19 +1209,30 @@ void tool_shortcuts_edit(){
         else lv_label_set_text(edit_status,layout_result_message(result));
     },LV_EVENT_CLICKED,nullptr);
     const auto& c=layout_config();
-    bool selected[LAYOUT_TOOL_COUNT]={};
+    bool selected[LAYOUT_SHORTCUT_COUNT]={};
     // Existing selected entries retain their order. New selections append.
     for(unsigned i=0;i<c.shortcut_count;++i){
         auto id=c.shortcuts[i];auto* ref=shortcut_ref(id);if(!ref)continue;
-        if(id<LAYOUT_TOOL_COUNT)selected[id]=true;
+        selected[id]=true;
+        std::string feature_name;
         const char* name=ref;
+        if(layout_is_feature(id)){auto* e=shortcut_feature(id-LAYOUT_FEATURE_BASE);feature_name=std::string(e->parent)+" / "+e->label;name=feature_name.c_str();}
 #ifdef TWATCH_ADDON_SDK
-        if(id>=LAYOUT_TOOL_COUNT&&id!=LAYOUT_MANAGER_SHORTCUT)
+        if(id>=LAYOUT_TOOL_COUNT&&id<LAYOUT_MANAGER_SHORTCUT)
             for(auto& t:addon_tiles)if(t.ref==ref){name=t.name.c_str();break;}
 #endif
         add_choice(ref,name,true);
     }
-    for(unsigned i=0;i<c.tool_count;++i){auto id=c.tools[i];if(!selected[id])add_choice(layout_tool_name(id),layout_tool_name(id),false);}
+    for(unsigned i=0;i<c.tool_count;++i){
+        auto id=c.tools[i];const char* parent=layout_tool_name(id);
+        if(!selected[id])add_choice(parent,parent,false);
+        for(unsigned feature=0;feature<SHORTCUT_FEATURE_COUNT;++feature){
+            const auto* e=shortcut_feature(feature);
+            if(selected[LAYOUT_FEATURE_BASE+feature]||strcmp(e->parent,parent))continue;
+            std::string name=std::string(parent)+" / "+e->label;
+            add_choice(e->reference,name.c_str(),false);
+        }
+    }
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_enabled()){
         bool exists=false;for(const auto& ch:choices)if(ch.ref=="Add-on Manager")exists=true;

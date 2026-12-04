@@ -84,10 +84,10 @@ void exit_gesture(lv_event_t* e){
 void wifi_audit_screen_create(){
     if(home)return;
     home=root();label(home,"WiFi Audit");
-    button(home,"Access Points",[](lv_event_t*){open(Page::AccessPoints);});
-    button(home,"Signature Matches",[](lv_event_t*){open(Page::Signatures);});
-    button(home,"Signature Library",[](lv_event_t*){sync_groups();lv_scr_load(group_screen);});
-    button(home,"Rogue AP Review",[](lv_event_t*){open(Page::Security);});
+    button(home,"Access Points",[](lv_event_t*){wifi_audit_show_access_points();});
+    button(home,"Signature Matches",[](lv_event_t*){wifi_audit_show_signatures();});
+    button(home,"Signature Library",[](lv_event_t*){wifi_audit_show_library();});
+    button(home,"Rogue AP Review",[](lv_event_t*){wifi_audit_show_security();});
     lv_obj_add_event_cb(home,exit_gesture,LV_EVENT_GESTURE,nullptr);
     group_screen=root();label(group_screen,"Signature Library");
     group_summary=lv_label_create(group_screen);lv_label_set_text(group_summary,"Choose existing signature groups");
@@ -133,3 +133,8 @@ bool wifi_audit_screen_back(){
     if(lv_screen_active()==detail){wifi_audit_screen_stop();wifi_audit_screen_show();return true;}
     return false;
 }
+
+void wifi_audit_show_access_points(){if(tool_policy_enabled("WiFi Audit")){wifi_audit_screen_create();open(Page::AccessPoints);}}
+void wifi_audit_show_signatures(){if(tool_policy_enabled("WiFi Audit")){wifi_audit_screen_create();open(Page::Signatures);}}
+void wifi_audit_show_library(){if(tool_policy_enabled("WiFi Audit")){wifi_audit_screen_create();sync_groups();lv_scr_load(group_screen);}}
+void wifi_audit_show_security(){if(tool_policy_enabled("WiFi Audit")){wifi_audit_screen_create();open(Page::Security);}}

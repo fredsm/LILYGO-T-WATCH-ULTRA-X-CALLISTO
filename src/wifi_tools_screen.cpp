@@ -46,9 +46,9 @@ void wifi_tools_screen_create(){
     lv_obj_set_style_text_color(title,lv_color_white(),0);
     button("Networks / Connect",70,[](lv_event_t*){wifi_screen_show();});
     button("LAN Devices",144,[](lv_event_t*){wifi_screen_show();});
-    button("Network Diagnostics",218,[](lv_event_t*){diagnostics=true;wifi_radio_screen_show();});
+    button("Network Diagnostics",218,[](lv_event_t*){wifi_tools_show_diagnostics();});
     button("Camera Service Discovery",292,[](lv_event_t*){camera_screen_show();});
-    button("ARP Audit",366,[](lv_event_t*){arp_snapshot();});
+    button("ARP Audit",366,[](lv_event_t*){wifi_tools_show_arp();});
     lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_tools_screen_back();},LV_EVENT_GESTURE,nullptr);
     arp=lv_obj_create(nullptr);lv_obj_set_style_bg_color(arp,lv_color_black(),0);
     lv_obj_set_style_pad_all(arp,24,0);lv_obj_set_flex_flow(arp,LV_FLEX_FLOW_COLUMN);
@@ -73,3 +73,6 @@ bool wifi_tools_screen_back(){
     }
     return false;
 }
+
+void wifi_tools_show_diagnostics(){if(tool_policy_enabled("WiFi")){wifi_tools_screen_create();diagnostics=true;wifi_radio_screen_show();}}
+void wifi_tools_show_arp(){if(tool_policy_enabled("WiFi")){wifi_tools_screen_create();arp_snapshot();}}

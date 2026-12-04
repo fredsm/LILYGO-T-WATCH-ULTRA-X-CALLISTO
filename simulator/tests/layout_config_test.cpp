@@ -1,3 +1,14 @@
+#include "../../src/map_screen.h"
+#include "../../src/threat_radar_screen.h"
+#include "../../src/wardriver_screen.h"
+#include "../../src/lora_radio_screen.h"
+#include "../../src/subghz_manager.h"
+#include "../../src/shortcut_registry.h"
+#include "../../src/adsb_screen.h"
+#include "../../src/api_tools_screen.h"
+#include "../../src/gps_manager.h"
+#include "../../src/scan_radio.h"
+#include "../../src/adsb.h"
 #include "../../src/layout_config.h"
 #include "../../src/tool_policy.h"
 #include "../../src/ble_pair_audit.h"
@@ -100,6 +111,20 @@ int main(){
     CHECK(parse("shortcuts.tools=Download,Download",new_tool)&&new_tool.shortcut_count==0);
     CHECK(!parse("shortcuts.tools=Time,Time",new_tool));
     CHECK(parse("shortcuts.tools=unknown",new_tool)&&new_tool.shortcut_count==0);
+    const int adsb_feature=shortcut_feature_index("feature:api/adsb");
+    CHECK(adsb_feature>=0 && !strcmp(shortcut_feature(adsb_feature)->parent,"API Tools"));
+    CHECK(parse("shortcuts.tools=Time,feature:api/adsb,feature:future/unknown,feature:gps/map",new_tool));
+    CHECK(new_tool.shortcut_count==3&&new_tool.shortcuts[1]==LAYOUT_FEATURE_BASE+adsb_feature);
+    CHECK(!parse("shortcuts.tools=feature:api/adsb,feature:api/adsb",new_tool));
+    CHECK(parse("tools.order=feature:api/adsb,Time\ntools.hide=feature:api/adsb",new_tool));
+    CHECK(new_tool.tool_count==LAYOUT_TOOL_COUNT&&new_tool.tools[0]==layout_tool_id("Time"));
+    std::string all_features;
+    for(unsigned i=0;i<SHORTCUT_FEATURE_COUNT;++i){
+        auto* e=shortcut_feature(i);CHECK(e&&layout_tool_id(e->parent)>=0);
+        CHECK(shortcut_feature_index(e->reference)==int(i));
+        if(i)all_features+=", ";all_features+=e->reference;
+    }
+    CHECK(parse(("shortcuts.tools="+all_features).c_str(),new_tool)&&new_tool.shortcut_count==SHORTCUT_FEATURE_COUNT);
     const int dongle_id=layout_tool_id("API Tools");
     CHECK(dongle_id>=0&&layout_tool_id("Calmati")==-1);
     CHECK(parse("tools.order=Calmati,Time,Future Tool,API Tools\ntools.hide=Calmati,Mouse\nshortcuts.tools=Calmati,API Tools,Future Tool",new_tool));
@@ -194,10 +219,56 @@ int main(){
     CHECK(lv_obj_get_child_count(lv_screen_active())==2); // final tile + page indicator
     swipe(330,250,-240,0);CHECK(time_screen_is_active());
     sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    CHECK(layout_set_shortcuts("feature:api/adsb, feature:gps/map, feature:wardriver/history")==LayoutResult::Ok);
+    layout_load();CHECK(layout_config().shortcut_count==3);
+    sim::show_home();pump();CHECK(tool_shortcuts_show_first());
+    auto* adsb_tile=label(lv_screen_active(),"ADS-B Radar");CHECK(adsb_tile);
+    lv_obj_send_event(lv_obj_get_parent(adsb_tile),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(adsb_screen_is_active()&&!adsb_is_running()&&!gps_manager_has_owner(GpsClient::Adsb));
+    CHECK(api_tools_screen_back()&&api_tools_screen_is_active());
+    CHECK(tool_shortcuts_show_first());auto* map_tile=label(lv_screen_active(),"Offline Map");CHECK(map_tile);
+    lv_obj_send_event(lv_obj_get_parent(map_tile),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(map_screen_is_active()&&gps_manager_has_owner(GpsClient::Map));
+    CHECK(map_screen_gps_back()&&gps_screen_is_active());CHECK(!gps_manager_has_owner(GpsClient::Map));
+    CHECK(gps_tools_back()&&tools_screen_is_active());
+    CHECK(tool_shortcuts_show_first());auto* history_tile=label(lv_screen_active(),"Survey History");CHECK(history_tile);
+    lv_obj_send_event(lv_obj_get_parent(history_tile),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(threat_radar_screen_is_active()&&label(lv_screen_active(),"Recent local sessions"));
+    CHECK(!wardriver_is_running()&&!scan_radio_running());
+    sim::show_home();
+    CHECK(shortcut_feature_open(unsigned(ShortcutFeature::LoraTx)));
+    CHECK(lora_radio_screen_is_active()&&!subghz_active());
+    CHECK(label(lv_screen_active(),"SEND"));CHECK(lora_radio_screen_back());CHECK(lora_radio_screen_back());
+
+    CHECK(tool_policy_set("API Tools",false));CHECK(!shortcut_feature_open(adsb_feature));
+    sim::show_home();pump();CHECK(tool_shortcuts_show_first());
+    CHECK(!label(lv_screen_active(),"ADS-B Radar"));
+    CHECK(layout_config().shortcut_count==3); // dormant selection retained
+    CHECK(tool_policy_set("API Tools",true));
+    CHECK(layout_save_text("tools.hide=API Tools\nshortcuts.tools=feature:api/adsb",strlen("tools.hide=API Tools\nshortcuts.tools=feature:api/adsb"))==LayoutResult::Ok);
+    CHECK(!shortcut_feature_available(adsb_feature));CHECK(!tool_shortcuts_show_first());
+    CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
+    sim::show_home();pump();
     // Toggle all off from the same persisted config and skip empty pages.
     CHECK(layout_set_shortcuts("")==LayoutResult::Ok);
     swipe(330,250,-240,0);CHECK(time_screen_is_active());
     sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
+    std::string everything=all_features;
+    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i){everything+=", ";everything+=layout_tool_name(i);}
+#ifdef TWATCH_ADDON_SDK
+    everything+=", Add-on Manager";
+    for(unsigned i=0;i<LAYOUT_ADDON_MAX;++i){
+        everything+=", addon:net.example.longname"+std::to_string(i)+"/long-tool-name";
+    }
+#endif
+    CHECK(layout_set_shortcuts(everything.c_str())==LayoutResult::Ok);
+    layout_load();
+#ifdef TWATCH_ADDON_SDK
+    CHECK(layout_config().shortcut_count==LAYOUT_SHORTCUT_COUNT);
+#else
+    CHECK(layout_config().shortcut_count==LAYOUT_TOOL_COUNT+SHORTCUT_FEATURE_COUNT);
+#endif
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
     layout_manager_screen_show();pump();
     auto* config_favorites=label(lv_screen_active(),"Configure home shortcuts");CHECK(config_favorites);
@@ -207,8 +278,17 @@ int main(){
         auto* obj=lv_obj_get_child(lv_screen_active(),i);
         if(lv_obj_check_type(obj,&lv_checkbox_class))lv_obj_clear_state(obj,LV_STATE_CHECKED);
     }
+    lv_obj_t* feature_box=nullptr;
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* obj=lv_obj_get_child(lv_screen_active(),i);
+        if(lv_obj_check_type(obj,&lv_checkbox_class)&&strstr(lv_checkbox_get_text(obj),"ADS-B Radar"))feature_box=obj;
+    }
+    CHECK(feature_box);lv_obj_add_state(feature_box,LV_STATE_CHECKED);
     lv_obj_send_event(lv_obj_get_parent(save_favorites),LV_EVENT_CLICKED,nullptr);pump();
-    CHECK(layout_manager_screen_is_active()&&layout_config().shortcut_count==0);
+    CHECK(layout_manager_screen_is_active()&&layout_config().shortcut_count==1);
+    CHECK(layout_config().shortcuts[0]==LAYOUT_FEATURE_BASE+adsb_feature);
+    CHECK(layout_set_shortcuts("")==LayoutResult::Ok);
+
     layout_load();CHECK(layout_config().shortcut_count==0);
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
 

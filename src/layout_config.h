@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string>
 #include <vector>
+#include "shortcut_registry.h"
 
 // Boot-time presentation only. No code, radio actions or executable paths.
 constexpr const char* LAYOUT_PATH="/Settings/layout.txt";
@@ -13,7 +14,7 @@ constexpr const char* LAYOUT_SD_PATH="/Layouts/layout.txt";
 constexpr const char* LAYOUT_SD_DEFAULT_PATH="/Layouts/layout_default.txt";
 constexpr unsigned LAYOUT_SD_MAX_FILES=64;
 constexpr unsigned LAYOUT_SD_MAX_NAME=128;
-constexpr size_t LAYOUT_MAX_BYTES=4096;
+constexpr size_t LAYOUT_MAX_BYTES=8192;
 enum class HomeInput:uint8_t { SwipeLeft, SwipeRight, SwipeUp, SwipeDown, Back, Power, Count };
 enum class LayoutSource:uint8_t { Embedded, Internal, Backup };
 struct LayoutStatus { LayoutSource source; bool flash_ready, invalid_internal; };
@@ -29,6 +30,10 @@ constexpr unsigned LAYOUT_ACTION_COUNT=2;
 constexpr unsigned LAYOUT_ADDON_MAX=16;
 constexpr unsigned LAYOUT_ADDON_POOL=1536;
 constexpr unsigned LAYOUT_MANAGER_SHORTCUT=LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX;
+constexpr unsigned LAYOUT_FEATURE_BASE=LAYOUT_MANAGER_SHORTCUT+1;
+constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_FEATURE_BASE+SHORTCUT_FEATURE_COUNT;
+static_assert(LAYOUT_SHORTCUT_COUNT<=255,"Shortcut IDs must fit in uint8_t");
+inline bool layout_is_feature(unsigned id){return id>=LAYOUT_FEATURE_BASE&&id<LAYOUT_SHORTCUT_COUNT;}
 struct LayoutConfig {
     HomeTarget home[static_cast<unsigned>(HomeInput::Count)];
     uint8_t tools[LAYOUT_TOOL_COUNT], tool_count;
@@ -41,7 +46,7 @@ struct LayoutConfig {
     bool addon_hidden[LAYOUT_ADDON_MAX];
     uint8_t placements[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],placement_count;
 #endif
-    uint8_t shortcuts[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1], shortcut_count;
+    uint8_t shortcuts[LAYOUT_SHORTCUT_COUNT], shortcut_count;
     uint8_t controls[LAYOUT_CONTROL_COUNT], control_count;
     uint8_t actions[LAYOUT_ACTION_COUNT], action_count;
 };

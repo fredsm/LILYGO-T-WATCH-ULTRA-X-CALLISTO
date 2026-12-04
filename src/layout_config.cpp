@@ -65,14 +65,14 @@ int addon_ref(LayoutConfig& c,const char* ref){
     auto i=c.addon_count++;c.addon_offsets[i]=c.addon_used;
     memcpy(c.addon_pool+c.addon_used,ref,n);c.addon_used+=n;return i;
 }
-bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count,bool shortcuts=false){
-    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX+1]={};
+bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
+    count=0;bool seen[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX]={};
     if(!*value)return true;
     while(true){
         auto* comma=strchr(value,',');if(comma)*comma=0;
         auto* token=trim(value);
         if(!*token)return false;
-        int i=shortcuts&&!strcmp(token,"Add-on Manager")?int(LAYOUT_MANAGER_SHORTCUT):layout_tool_id(token);
+        int i=layout_tool_id(token);
         // Preserve well-formed dormant add-on references for future installs.
         // Unknown ordinary tool names are skipped, not special-cased.
         if(i<0&&twatch::addons::tool_reference(token)){
@@ -85,6 +85,26 @@ bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count,bool
     }
 }
 #endif
+// Feature references are recognized only here, not in tools.order/hide
+// or the fixed home navigation stacks.
+bool shortcut_list(char* value,LayoutConfig& c){
+    c.shortcut_count=0;bool seen[LAYOUT_SHORTCUT_COUNT]={};
+    if(!*value)return true;
+    while(true){
+        auto* comma=strchr(value,',');if(comma)*comma=0;
+        auto* token=trim(value);if(!*token)return false;
+        int id=layout_tool_id(token);
+        if(id<0){int feature=shortcut_feature_index(token);if(feature>=0)id=LAYOUT_FEATURE_BASE+feature;}
+#ifdef TWATCH_ADDON_SDK
+        if(id<0&&!strcmp(token,"Add-on Manager"))id=LAYOUT_MANAGER_SHORTCUT;
+        if(id<0&&twatch::addons::tool_reference(token)){
+            int a=addon_ref(c,token);if(a<0)return false;id=LAYOUT_TOOL_COUNT+a;
+        }
+#endif
+        if(id>=0){if(seen[id])return false;seen[id]=true;c.shortcuts[c.shortcut_count++]=uint8_t(id);}
+        if(!comma)return true;value=comma+1;
+    }
+}
 }
 // Registry order is only the append order for tools absent from configuration.
 // The complete standard layout is parsed from the embedded canonical file.
@@ -170,11 +190,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
             }else if(key==9){
                 if(!list(value,actions,c.actions,c.action_count))return false;
             }else if(key==12){
-#ifdef TWATCH_ADDON_SDK
-                if(!placement_list(value,c,c.shortcuts,c.shortcut_count,true))return false;
-#else
-                if(!list(value,tools,c.shortcuts,c.shortcut_count,true))return false;
-#endif
+                if(!shortcut_list(value,c))return false;
             }
             // The two inventory keys are informational only. They cannot
             // register screens or alter the compiled shortcut allowlist.

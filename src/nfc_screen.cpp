@@ -210,3 +210,5 @@ void nfc_screen_set_powered(bool on) {
     if(!on)nfc_reader_stop_all();else nfc_reader_set_powered(true);
     if(toggle_sw){nfc_powered=nfc_reader_powered();if(nfc_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);update_ui();}
 }
+
+void nfc_tools_prepare(){from_tools=true;}

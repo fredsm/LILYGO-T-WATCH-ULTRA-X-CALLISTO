@@ -19,7 +19,8 @@ home.power = gps
 tools.order = Layout Manager, Memory Details, SD Manager, Time, Wardriver, Analyze, Scanner, WiFi Audit, WiFi, Mouse, Pager, LoRa Radio, Evil Twin, Task Mgr, Pet, Pwn, Deauth, ARP MitM, BLE Audit, BLE Spoof, Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, WPA3 SAE
 tools.hide =
 
-# Favorite tool tiles, in page order (16 per page). Use exact Tools labels.
+# Favorite tiles (16 per page): exact Tools labels or stable feature:group/name IDs.
+# Example: feature:api/adsb, feature:gps/map, feature:wardriver/history.
 # Empty disables the favorite pages. SDK builds also accept addon:package/tool.
 shortcuts.tools = Layout Manager, Time, WiFi Audit, WiFi, Task Mgr, Scanner, SD Manager, Pager
 
