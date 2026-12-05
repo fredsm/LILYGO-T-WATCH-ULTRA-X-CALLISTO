@@ -86,7 +86,7 @@ LayoutRemoteResult download(char* buffer,size_t& size){
             else {
                 result=LayoutRemoteResult::Downloaded;
                 do {
-                    if(radio_manager_stats().suspended){result=LayoutRemoteResult::Cancelled;break;}
+                    if((radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi))){result=LayoutRemoteResult::Cancelled;break;}
                     if(esp_timer_get_time()>=deadline){result=LayoutRemoteResult::Timeout;break;}
                     // Read one extra byte to detect oversized chunked bodies.
                     const size_t remaining=LAYOUT_MAX_BYTES+1-size;
@@ -130,7 +130,7 @@ void run(){
                 size_t count=0;
                 request->result=download(bytes,count);
                 if(request->result==LayoutRemoteResult::Downloaded){
-                    if(radio_manager_stats().suspended)request->result=LayoutRemoteResult::Cancelled;
+                    if((radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))request->result=LayoutRemoteResult::Cancelled;
                     else {
                         request->stored=layout_store_download(bytes,count,request->activate,request->flash,request->parsed);
                         request->result=map(request->stored,request->activate);

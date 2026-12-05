@@ -132,9 +132,9 @@ static void fetch_task(void *arg)
     post(WifiUp,false);
     if(owned && a.ssid[0] && WiFi.mode(WIFI_STA)) WiFi.begin(a.ssid,a.pass);
     uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6000 && !radio_manager_stats().suspended)
+    while (WiFi.status() != WL_CONNECTED && millis() - t0 < 6000 && !(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))
         vTaskDelay(pdMS_TO_TICKS(120));
-    if (WiFi.status() != WL_CONNECTED || radio_manager_stats().suspended) {
+    if (WiFi.status() != WL_CONNECTED || (radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi))) {
         if(owned){WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
         radio_job_end(RadioJob::Weather);
         post(Timeout,true);

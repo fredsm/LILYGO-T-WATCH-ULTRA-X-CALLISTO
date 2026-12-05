@@ -12,6 +12,7 @@
 #include "json_session.h"
 #endif
 #include "radio_manager.h"
+#include "radio_control.h"
 #include "wifi_manager.h"
 #include <Arduino.h>
 #include <WiFi.h>
@@ -404,9 +405,8 @@ static void update_analog_clock(const struct tm *t)
 
 static void update_lora_indicator()
 {
-    // Green whenever the shared SX1262 radio is in use — by LoRa/meshtastic,
-    // the pager scanner or generic radio tools.
-    bool in_use = lora_screen_is_powered() || pager_is_running() || subghz_active();
+    // Green whenever the shared SX1262 rail is powered, including idle On.
+    bool in_use = sx1262_powered();
     lv_color_t color = in_use
         ? lv_color_make(0x00, 0xFF, 0x80)
         : lv_color_make(0x33, 0x33, 0x33);
@@ -1458,6 +1458,7 @@ void setup()
     encryption::init(); // Seed secure RNG before ADC/radio initialization.
     WiFi.persistent(false); // Do not store new station passwords in driver NVS.
     radio_manager_init();
+    radio_control_load();
     event_manager_init();
     ui_task_claim();
     i2c_bus_init();
@@ -1496,6 +1497,7 @@ void setup()
     // The vendor MSC setup exposes/formats FFat; keep internal layout
     // private. The SD-only USB reader is initialized separately below.
     instance.begin(NO_INIT_FATFS);
+    sx1262_power_boot_off();
     instance.powerControl(POWER_NFC, false); // ensure NFC is off on boot
     // GPS switch starts OFF; don't leave the boot-probed UART/rail powered.
     Serial1.end();
@@ -2023,12 +2025,13 @@ void setup()
 
     // Saved station access is brokered by WiFi Manager. Legacy /wifi.txt
     // is never automatically imported or allowed to override Vault policy.
-    if(!boot_recovery_active()){
+    radio_control_begin(boot_recovery_active());
+    if(!boot_recovery_active() && radio_mode_allows(RadioKind::Wifi)){
         boot_risk_set(BootRisk::AutoWifi);
         wifi_creds_autoconnect();
         boot_risk_set(BootRisk::None);
     }
-    else Serial.println("[boot] Recovery: automatic WiFi and add-on startup skipped; manual controls available");
+    else if(boot_recovery_active())Serial.println("[boot] Recovery: automatic WiFi and add-on startup skipped; manual controls available");
     power_note_activity(millis());
     gps_service_init();
     i2c_bus_runtime(true);
@@ -2051,6 +2054,7 @@ void loop()
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
     if (power_shutting_down()) { delay(5); return; }
     wifi_manager_tick();
+    radio_control_tick();
     mouse_hid_tick();
     layout_manager_screen_tick();
     assist_manager_tick();

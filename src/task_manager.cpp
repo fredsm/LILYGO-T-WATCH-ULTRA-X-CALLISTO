@@ -6,6 +6,7 @@
 #include "ble_spoof_screen.h"
 #include "rid_spoof_screen.h"
 #include "bluetooth_manager.h"
+#include "radio_control.h"
 #include "wifi_manager.h"
 #include "lora_screen.h"
 #include "lora_radio_screen.h"
@@ -40,12 +41,12 @@
 
 // ─── task table ──────────────────────────────────────────────────────────────
 static bool wifi_on()   { return wifi_manager_powered(); }
-static void wifi_off()  { wifi_manager_set_powered(false); }
+static void wifi_off()  { radio_control_set_mode(RadioKind::Wifi,RadioMode::Off); }
 static void mesh_off()  { lora_screen_set_powered(false); }
 static void stop_generic(){lora_radio_screen_stop();subghz_radio_screen_stop();band_scanner_screen_stop();}
 static bool audit_running(){return bpa_is_running()||drone_screen_is_active()||gatt_explorer_screen_is_active();}
 static void stop_audit(){bpa_stop();drone_screen_stop();gatt_explorer_screen_stop();}
-static void stop_bluetooth_manual(){bluetooth_manager_set_powered(false);}
+static void stop_bluetooth_manual(){radio_control_set_mode(RadioKind::Bluetooth,RadioMode::Off);}
 static void stop_ble_advertiser(){ble_spoof_screen_stop();rid_spoof_screen_stop();}
 static void espnow_off(){ esp_now_link_set_active(false); }
 
@@ -107,8 +108,9 @@ static void radios_off(lv_event_t *)
     for (int i = 0; i < NTASKS; i++)
         if (TASKS[i].running && TASKS[i].running() && TASKS[i].stop) TASKS[i].stop();
 
-    wifi_manager_set_powered(false);            // WiFi controller down after managed jobs drain
-    radio.standby();                            // SX1262 LoRa -> idle (recoverable)
+    radio_control_set_mode(RadioKind::Wifi,RadioMode::Off);
+    radio_control_set_mode(RadioKind::Bluetooth,RadioMode::Off);
+    radio_control_set_mode(RadioKind::LoRa,RadioMode::Off);
     nfc_reader_stop_all();
     // Stop UART ingestion before touching the GPS rail.
     gps_screen_power_off();

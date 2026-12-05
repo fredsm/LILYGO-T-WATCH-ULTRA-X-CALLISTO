@@ -467,9 +467,10 @@ bool pager_start(float freq_mhz, PagerMode mode)
     // SX1262::beginFSK args: (freq, br, freqDev, rxBw, power, preambleLen,
     // tcxoVoltage). power is irrelevant for RX but must be a valid SX1262
     // value (-9..+22 dBm). tcxoVoltage 1.6 V matches LilyGoLib's radio.begin().
+    if(!sx1262_power_acquire())return false;
     int16_t rc = radio.beginFSK(freq_mhz, bitrate, deviation, bw, 10, 32, 1.6f);
     s_last_error = rc;
-    if (rc != RADIOLIB_ERR_NONE) return false;
+    if (rc != RADIOLIB_ERR_NONE) {pager_stop();sx1262_power_release_if_idle();return false;}
 
     radio.setEncoding(RADIOLIB_ENCODING_NRZ);
     radio.setCRC(0);
@@ -477,7 +478,8 @@ bool pager_start(float freq_mhz, PagerMode mode)
     radio.fixedPacketLengthMode(BATCH_BYTES);
     s_rx_flag = false;
     radio.setPacketReceivedAction(on_rx_isr);
-    radio.startReceive();
+    rc=radio.startReceive();
+    if(rc!=RADIOLIB_ERR_NONE){s_last_error=rc;radio.clearPacketReceivedAction();pager_stop();sx1262_power_release_if_idle();return false;}
 
     s_running = true;
     return true;
@@ -491,6 +493,7 @@ void pager_stop()
     s_scan_all = false;     // single-freq stop also drops scanner mode
     radio.clearPacketReceivedAction();
     radio.standby();
+    sx1262_power_release_if_idle();
 }
 
 // Hop the radio to a different channel without re-running beginFSK(). All the
@@ -889,12 +892,14 @@ bool pager_transmit_pocsag(uint32_t capcode, PagerFunc func,
     uint8_t payload[BATCH_BYTES];
     pocsag_build_batch(capcode, (uint8_t)func, msg, msg_n, payload);
 
+    if(!sx1262_power_acquire())return false;
     RxResume saved = pause_rx_for_tx();
     // POCSAG preamble = 576 bits of alternating 0/1 (the radio synth itself
     // emits an alternating pattern when its preamble window is set).
     int16_t rc = pager_tx_one_packet(freq_mhz, mode, payload, BATCH_BYTES, 576);
     s_last_error = rc;
     resume_rx(saved);
+    sx1262_power_release_if_idle();
     return rc == RADIOLIB_ERR_NONE;
 }
 
@@ -940,6 +945,7 @@ bool pager_transmit_flex(uint32_t capcode, const char *text, float freq_mhz)
         payload[i*4 + 3] =  cws[i]        & 0xFF;
     }
 
+    if(!sx1262_power_acquire())return false;
     RxResume saved = pause_rx_for_tx();
     // FLEX preamble is shorter than POCSAG's — 128 bits is enough for the
     // SX1262 hardware sync detector at the lower 1.6 kbps rate.
@@ -947,5 +953,6 @@ bool pager_transmit_flex(uint32_t capcode, const char *text, float freq_mhz)
                                      payload, BATCH_BYTES, 128);
     s_last_error = rc;
     resume_rx(saved);
+    sx1262_power_release_if_idle();
     return rc == RADIOLIB_ERR_NONE;
 }

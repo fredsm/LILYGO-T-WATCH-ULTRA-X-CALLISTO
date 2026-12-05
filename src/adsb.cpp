@@ -245,7 +245,7 @@ static void adsb_task(void *)
     s_status=ADSB_WIFI;
 
     uint32_t wifi_since = millis();
-    while (s_run && !radio_manager_stats().suspended) {
+    while (s_run && !(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi))) {
         if (WiFi.status() != WL_CONNECTED) {
             s_status = ADSB_WIFI;
             if (millis() - wifi_since > ADSB_WIFI_TMO) {

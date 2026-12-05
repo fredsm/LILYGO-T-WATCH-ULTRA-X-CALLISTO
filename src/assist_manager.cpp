@@ -33,7 +33,7 @@ uint8_t* s_wav=nullptr;size_t s_wav_len=0;
 std::atomic<bool> s_upl_done{true},s_cancel{false};
 bool s_success=false;
 void set_status(const char* msg){strlcpy(status,msg,sizeof(status));}
-bool cancelled(){return s_cancel||radio_manager_stats().suspended;}
+bool cancelled(){return s_cancel||radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi);}
 void fail(const char* msg){data->transcript[0]=0;strlcpy(data->reply,msg,sizeof(data->reply));s_success=false;}
 static bool load_wav(const char* path);
 bool live(){return state==AssistState::Recording||state==AssistState::Saving||state==AssistState::Uploading||state==AssistState::Cancelling;}
@@ -206,6 +206,7 @@ static bool load_wav(const char* path){
 uint32_t assist_start(){
     admission_error="";
     if(!tool_policy_enabled("Assist")){admission_error="Assist disabled";return 0;}
+    if(!radio_mode_allows(RadioKind::Wifi)){admission_error="WiFi mode Off";return 0;}
     if(live()||!s_upl_done||mic_rec_is_recording()){admission_error="Audio busy - try again";return 0;}
     if(WiFi.getMode()!=WIFI_OFF || radio_job_busy()||radio_session_active()!=RadioSession::None||radio_manager_stats().suspended){admission_error="Turn WiFi off before speaking";return 0;}
     if(!data){auto* p=tw_memory::allocate(MemoryOwner::Voice,sizeof(AssistData));if(!p){admission_error="Not enough PSRAM";return 0;}data=new(p) AssistData{};}

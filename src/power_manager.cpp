@@ -45,6 +45,8 @@
 #include "usb_sd.h"
 #include <WiFi.h>
 #include "lora_screen.h"
+#include "meshtastic.h"
+#include "pager.h"
 #include "cpu_governor.h"
 #include "cpu_load_sampler.h"
 #include "diagnostics_manager.h"
@@ -77,7 +79,6 @@
 #include <esp_bt.h>
 #include <esp_bt_main.h>
 #include <esp_wifi.h>
-#include "pager.h"
 #include "onboarding.h"
 #include "mic_rec.h"
 #include "wake_word.h"
@@ -533,7 +534,7 @@ uint32_t idle_blockers(){
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running())blocked|=BlockUsb;
-    if(gps_screen_is_powered() || lora_screen_is_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
+    if(gps_screen_is_powered() || sx1262_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
     if(alarm_has_deadline() || timer_is_running() || stopwatch_is_running())blocked|=BlockDeadline;
 #ifdef TWATCH_SIMULATOR
     if(WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
@@ -758,6 +759,7 @@ void deepsleep(){
         mouse_hid_stop();
         bpa_stop();drone_screen_stop();gatt_explorer_screen_stop();ble_spoof_screen_stop();rid_spoof_screen_stop();
         subghz_radio_screen_stop();lora_radio_screen_stop();band_scanner_screen_stop();
+        meshtastic_set_active(false);pager_stop();
         nfc_write_screen_stop();
         nfc_reader_set_powered(false);
 #ifndef TWATCH_SIMULATOR
@@ -845,6 +847,8 @@ void deepsleep(){
             RadioTransition radio_guard;
             if(!radio_guard){lifecycle.advance(BlockRadio,millis());return;}
             if(!controllers_down()){lifecycle.advance(BlockDriver,millis());return;}
+            if(sx1262_powered())sx1262_power_boot_off();
+            if(sx1262_powered()){lifecycle.advance(BlockDriver,millis());return;}
             if(!spi_bus_lifecycle_begin()){lifecycle.advance(BlockSpi,millis());return;}
             // Recheck ownership after reserving SPI. I2C remains UI-owned;
             // no HAL barrier is held across Wire calls (lock-order inversion).

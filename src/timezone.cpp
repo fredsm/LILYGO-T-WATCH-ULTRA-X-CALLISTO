@@ -105,15 +105,15 @@ bool periodic(){return cfg.interval==TimeInterval::Hourly||cfg.interval==TimeInt
 struct Work {DateTimeConfig config;uint32_t generation;};
 Work work;
 bool query_ntp(const char* host,uint32_t gen,struct tm& utc){
-    if(!*host||gen!=generation.load()||WiFi.status()!=WL_CONNECTED||radio_manager_stats().suspended)return false;
+    if(!*host||gen!=generation.load()||WiFi.status()!=WL_CONNECTED||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))return false;
     IPAddress ip;if(!WiFi.hostByName(host,ip))return false;
-    if(gen!=generation.load()||radio_manager_stats().suspended)return false;
+    if(gen!=generation.load()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))return false;
     WiFiUDP udp;if(!udp.begin(0))return false;
     uint8_t request[48]={};request[0]=0x23; // NTP v4 client
     esp_fill_random(request+40,8); // nonce echoed in originate field
     if(!udp.beginPacket(ip,123)||udp.write(request,sizeof(request))!=sizeof(request)||!udp.endPacket())return false;
     const uint32_t start=millis();
-    while(uint32_t(millis()-start)<4000&&gen==generation.load()&&WiFi.status()==WL_CONNECTED&&!radio_manager_stats().suspended){
+    while(uint32_t(millis()-start)<4000&&gen==generation.load()&&WiFi.status()==WL_CONNECTED&&!(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi))){
         int n=udp.parsePacket();
         if(n>=48){
             uint8_t reply[48];int count=udp.read(reply,sizeof(reply));
@@ -282,7 +282,7 @@ void timezone_bg_tick(){
         attempt_ok=result.first&&valid_date(result.utc);
         if(attempt_ok)apply_utc(result.utc,TimeSource::Ntp);else status="NTP sync failed";
     }
-    if(cfg.source!=TimeSource::Ntp||!requested||!wifi||running.load()||radio_job_busy()||radio_manager_stats().suspended)return;
+    if(cfg.source!=TimeSource::Ntp||!requested||!wifi||running.load()||radio_job_busy()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))return;
     requested=false;attempted=true;attempt_ok=false;last_attempt=millis();status="Synchronizing NTP";
 #ifdef TWATCH_SIMULATOR
     // Deterministic fixture; no network access in the simulator.

@@ -1,3 +1,4 @@
+#include "radio_control_ui.h"
 #include "wifi_manager.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
@@ -263,8 +264,8 @@ static void on_btn2(lv_event_t *)   // DISCONNECT
 static void on_refresh(lv_timer_t *)
 {
     if(!wifi_screen_is_active())return;
-    if(wifi_manager_powered())lv_obj_add_state(power_sw,LV_STATE_CHECKED);else lv_obj_clear_state(power_sw,LV_STATE_CHECKED);
-    lv_label_set_text(radio_label,wifi_manager_powered()?"ON":"OFF");
+    radio_mode_refresh(power_sw,RadioKind::Wifi);
+    lv_label_set_text(radio_label,radio_control_status(RadioKind::Wifi));
     if(s_state!=WST_SCANNING&&s_state!=WST_PASSWORD&&wifi_manager_connection_state()==WifiConnectionState::Connecting)s_state=WST_CONNECTING;
     if(s_state==WST_IDLE&&wifi_manager_connected())s_state=WST_CONNECTED;
     switch (s_state) {
@@ -348,13 +349,10 @@ void wifi_screen_create()
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
     lv_label_set_text(title, "WiFi");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_36,0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, -30, 12);
-    power_sw=lv_switch_create(wifi_screen);lv_obj_set_size(power_sw,70,34);lv_obj_align(power_sw,LV_ALIGN_TOP_MID,100,13);
-    radio_label=lv_label_create(wifi_screen);lv_obj_set_style_text_font(radio_label,&lv_font_montserrat_14,0);lv_obj_align(radio_label,LV_ALIGN_TOP_MID,100,44);
-    lv_obj_add_event_cb(power_sw,[](lv_event_t*){
-        if(!wifi_manager_set_powered(lv_obj_has_state(power_sw,LV_STATE_CHECKED)))busy_notice();
-        on_refresh(nullptr);
-    },LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, -102, 12);
+    power_sw=radio_mode_selector(wifi_screen,RadioKind::Wifi);
+    lv_obj_set_size(power_sw,180,36);lv_obj_align(power_sw,LV_ALIGN_TOP_MID,84,9);
+    radio_label=lv_label_create(wifi_screen);lv_obj_set_style_text_font(radio_label,&lv_font_montserrat_14,0);lv_obj_align(radio_label,LV_ALIGN_TOP_MID,84,46);
 
     // AUTO-connect switch — bottom-centre (the corners are under the rounded
     // bezel and can't be tapped). "AUTO WiFi" label to the left of the switch.

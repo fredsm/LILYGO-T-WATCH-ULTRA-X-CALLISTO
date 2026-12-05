@@ -45,7 +45,7 @@ Result FirmwareFetch::get(std::string_view source,size_t limit,Bytes& out,const 
     if(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)<limit+32768)return Result::Limit;
     std::string url(source);
     const int64_t deadline=esp_timer_get_time()+30000000;
-    auto stopped=[&]{return cancel.load()||radio_manager_stats().suspended;};
+    auto stopped=[&]{return cancel.load()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi));};
     struct Headers{std::string location;bool bad=false;};
     for(unsigned hop=0;hop<=3;++hop){
         if(stopped())return Result::Cancelled;

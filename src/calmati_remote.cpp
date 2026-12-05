@@ -1,5 +1,6 @@
 #include "calmati_remote.h"
 #include "tool_policy.h"
+#include "radio_manager.h"
 #include "wifi_creds.h"
 #include "vault_manager.h"
 #include "encryption_manager.h"
@@ -17,7 +18,7 @@ bool calmati_is_connected() {
 }
 
 bool calmati_connect(uint32_t timeout_ms) {
-  if(!tool_policy_enabled("tool:api/dongle"))return false;
+  if(!tool_policy_enabled("tool:api/dongle")||!radio_mode_allows(RadioKind::Wifi))return false;
   if (calmati_is_connected()) return true;
 
   if(vault::configured())return false; // connect via WiFi Manager first

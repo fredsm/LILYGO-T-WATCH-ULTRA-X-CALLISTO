@@ -1,4 +1,5 @@
 #include "tool_policy.h"
+#include "../../radio_manager.h"
 // Synthetic observations shared by the original camera, wardriver, pet and tools UIs.
 #include "../../wifi_beacon_manager.h"
 #include "../../cam_audit.h"
@@ -21,10 +22,12 @@ namespace {
  bool flock=false,airtag=false,flipper=false,skimmer=false,twin=false,handshake=false;
 }
 bool wifi_beacon_add(wifi_beacon_cb_t cb){
+ if(!radio_mode_allows(RadioKind::Wifi))return false;
  if(std::find(consumers.begin(),consumers.end(),cb)==consumers.end())consumers.push_back(cb);
  WifiBeacon b={{2,0,0,0,0,1},"SIM camera","[WPA2-PSK][ESS]",-48,6};cb(&b);return true;
 }
 void wifi_beacon_remove(wifi_beacon_cb_t cb){consumers.erase(std::remove(consumers.begin(),consumers.end(),cb),consumers.end());}
+void wifi_beacon_stop_all(){consumers.clear();}
 bool wifi_beacon_active(){return !consumers.empty();}
 void wifi_beacon_set_data_capture(bool){}
 bool cam_audit_start(){

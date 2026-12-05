@@ -2,6 +2,9 @@
 #include "meshtastic_screen.h"
 #include "tool_policy.h"
 #include "meshtastic.h"
+#include "radio_manager.h"
+#include "lora_screen.h"
+#include "subghz_manager.h"
 #include "nodes_screen.h"
 #include "send_message_screen.h"
 #include <LilyGoLib.h>
@@ -14,6 +17,14 @@ void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *mesh_screen;
 static lv_obj_t *msg_list;
+static lv_obj_t *session_label;
+static void refresh_session(){
+    if(!session_label)return;
+    const char* name=meshtastic_is_active()?"Stop Meshtastic":
+        !radio_mode_allows(RadioKind::LoRa)?"Radio mode Off":
+        subghz_busy()?"Radio busy":"Start Meshtastic";
+    lv_label_set_text(session_label,name);
+}
 
 // "Clear All" link at the bottom of the screen. Hidden when there
 // are no messages so it doesn't tease a tap with nothing to clear;
@@ -276,9 +287,17 @@ void meshtastic_screen_create()
 
     // Message list — grown 5 px up + 10 px down vs prior 360x325@y=92,
     // so now 360x340 starting at y=87 and ending at y=427.
+    auto* session=lv_button_create(mesh_screen);
+    lv_obj_set_size(session,230,37);lv_obj_align(session,LV_ALIGN_TOP_MID,0,80);
+    session_label=lv_label_create(session);lv_obj_center(session_label);
+    lv_obj_add_event_cb(session,[](lv_event_t*){
+        lora_screen_set_powered(!meshtastic_is_active());refresh_session();
+    },LV_EVENT_CLICKED,nullptr);
+    refresh_session();
+    lv_timer_create([](lv_timer_t*){if(meshtastic_screen_is_active())refresh_session();},1000,nullptr);
     msg_list = lv_obj_create(mesh_screen);
-    lv_obj_set_size(msg_list, 360, 340);
-    lv_obj_align(msg_list, LV_ALIGN_TOP_MID, 0, 87);
+    lv_obj_set_size(msg_list, 360, 302);
+    lv_obj_align(msg_list, LV_ALIGN_TOP_MID, 0, 125);
     lv_obj_set_style_bg_color(msg_list, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(msg_list, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(msg_list, 1, LV_PART_MAIN);
@@ -387,6 +406,7 @@ void meshtastic_screen_show()
     main_loop_request_lvgl_priority(12);
     rebuild_list();
     lv_scr_load(mesh_screen);
+    refresh_session();
 }
 
 bool meshtastic_screen_is_active()

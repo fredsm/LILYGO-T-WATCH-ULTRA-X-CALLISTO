@@ -1,3 +1,4 @@
+#include "subghz_manager.h"
 #include "memory_manager.h"
 #include "memory_details_data.h"
 #include "tools_screen.h"
@@ -290,7 +291,7 @@ bool sample(Sample& out){
     out.uptime=d.uptime_ms;
     // Record control state for before/after tests; these are not driver bytes.
     out.controls=(wifi_radio_screen_is_powered()?1:0)|(bluetooth_screen_is_powered()?2:0)|
-        (gps_screen_is_powered()?4:0)|(lora_screen_is_powered()?8:0);
+        (gps_screen_is_powered()?4:0)|(sx1262_powered()?8:0);
 #ifndef TWATCH_SIMULATOR
     out.internal=heap_region(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
     out.external=heap_region(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);

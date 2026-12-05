@@ -4,6 +4,7 @@
 #include "ble_pair_audit.h"
 #include "ble_signatures.h"
 #include "bluetooth_manager.h"
+#include "radio_manager.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <string.h>
@@ -153,19 +154,13 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param) {
 
 // ---- public API -------------------------------------------------------------
 bool bpa_start() {
-    if(!tool_policy_enabled("tool:ble-audit/scanner"))return false;
+    if(!tool_policy_enabled("tool:ble-audit/scanner")||!radio_mode_allows(RadioKind::Bluetooth))return false;
+    if(WiFi.getMode()!=WIFI_OFF&&radio_mode(RadioKind::Wifi)==RadioMode::On)return false;
     if (s_running) return true;
     if (!ensure_psram_table(s_dev,BPA_MAX_DEVICES,MemoryOwner::BLEAudit) || !ensure_psram_table(s_sorted,BPA_MAX_DEVICES,MemoryOwner::BLEAudit))return false;
     if (!s_queue) {
         s_queue.open(24,MemoryOwner::BLEAudit);
         if (!s_queue) return false;
-    }
-    // Only tear WiFi down if it is actually up (ARP MitM may have left STA on);
-    // calling the teardown when WiFi is already off can itself stall.
-    if (WiFi.getMode() != WIFI_OFF) {
-        WiFi.disconnect(true);
-        WiFi.mode(WIFI_OFF);
-        delay(60);
     }
     if (!ble_scan_add(on_scan_result)) { s_queue.close(); return false; }
     s_running = true;

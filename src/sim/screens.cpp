@@ -37,6 +37,8 @@
 #include "../scan_screen.h"
 #include "../scan_engine.h"
 #include "../wifi_manager.h"
+#include "../radio_control.h"
+#include "../subghz_manager.h"
 #include "../scan_radio.h"
 #include "screens.hpp"
 #include "clock.hpp"
@@ -129,8 +131,8 @@ const sim::Screen registry[]={
 namespace sim {
 void initialize_filesystem();
 const Screen* screens(std::size_t& count){count=sizeof(registry)/sizeof(registry[0]);return registry;}
-void initialize_screens(lv_obj_t* home){event_manager_init();ui_task_claim();create_clock();home_screen=home;initialize_filesystem();storage_init(sim::hardware.sd_ready);vault::init();storage_bind_lvgl();tool_policy_load();layout_load();layout_remote_load();for(const auto& s:registry)if(s.create&&!lazy_boot(s.name))s.create();timezone_init();timezone_load_on_boot();initialize_navigation();lv_screen_load(home);install_edge_navigation();diagnostics_init();}
-void tick(){timezone_bg_tick();assist_manager_tick();audio_service();wifi_manager_tick();scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();nfc_screen_worker();nfc_write_screen_worker();nfc_memory_screen_worker();mifare_screen_worker();wardriver_bg_tick();threatradar_bg_tick();wardriver_screen_update();if(!sim::startup_active())pin_lock_enforce();
+void initialize_screens(lv_obj_t* home){event_manager_init();ui_task_claim();create_clock();home_screen=home;initialize_filesystem();storage_init(sim::hardware.sd_ready);vault::init();radio_control_load();sx1262_power_boot_off();storage_bind_lvgl();tool_policy_load();layout_load();layout_remote_load();for(const auto& s:registry)if(s.create&&!lazy_boot(s.name))s.create();timezone_init();timezone_load_on_boot();initialize_navigation();lv_screen_load(home);install_edge_navigation();diagnostics_init();radio_control_begin();}
+void tick(){timezone_bg_tick();assist_manager_tick();audio_service();wifi_manager_tick();radio_control_tick();scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();nfc_screen_worker();nfc_write_screen_worker();nfc_memory_screen_worker();mifare_screen_worker();wardriver_bg_tick();threatradar_bg_tick();wardriver_screen_update();if(!sim::startup_active())pin_lock_enforce();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_ui_tick();
 #endif

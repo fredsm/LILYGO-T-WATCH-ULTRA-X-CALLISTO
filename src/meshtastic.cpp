@@ -1603,7 +1603,8 @@ bool meshtastic_prepare(){
 void meshtastic_set_active(bool active)
 {
     if(active&&(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Meshtastic")||subghz_active()||pager_is_running()||!meshtastic_prepare()))return;
-    if(!active&&!s_active)return;
+    if(active==s_active)return;
+    if(active){if(!sx1262_power_acquire())return;instance.initLoRa();}
     s_active = active;
     if (active) {
         if (s_node_id == 0) s_node_id = derive_node_id();
@@ -1623,7 +1624,7 @@ void meshtastic_set_active(bool active)
         s_telemetry_last_ms=millis()-s_announce_interval;
         s_nodeinfo_last_ms = millis();
         radio.setPacketReceivedAction(on_pkt_isr);
-        radio.startReceive();
+        if(radio.startReceive()!=RADIOLIB_ERR_NONE){meshtastic_set_active(false);return;}
         s_pkt_flag = false;   // clear any IRQ that fired before startReceive
     } else {
         gps_manager_release(GpsClient::Mesh);
@@ -1633,6 +1634,7 @@ void meshtastic_set_active(bool active)
         s_rssi             = 0.0f;
         s_cad              = false;
         s_nodeinfo_pending = false;
+        sx1262_power_release_if_idle();
     }
 }
 

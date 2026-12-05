@@ -68,7 +68,10 @@ bool wifi_creds_autoconnect_enabled(){
 }
 void wifi_creds_set_autoconnect(bool on){
     Preferences p;if(p.begin(ns,false)){p.putBool("auto",on);p.end();}
-    if(!on&&!radio_job_busy())WiFi.disconnect(false);
+    if(!on&&!radio_job_busy()){
+        if(radio_mode(RadioKind::Wifi)==RadioMode::OnDemand&&radio_session_active()==RadioSession::None)wifi_manager_set_powered(false);
+        else WiFi.disconnect(false);
+    }
 }
 bool wifi_creds_autoconnect(){
     if(!wifi_creds_autoconnect_enabled())return false;

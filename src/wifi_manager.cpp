@@ -133,6 +133,7 @@ bool wifi_manager_set_powered(bool on){
         radio_note_failure(RadioFailure::Busy,"Wi-Fi power");return false;
     }
     if(on){
+        if(!radio_mode_allows(RadioKind::Wifi))return false;
         if(wifi_manager_powered())return true;
         return radio_action_allowed(RadioAction::WifiUp,false,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)&&WiFi.mode(WIFI_STA);
     }

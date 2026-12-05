@@ -55,6 +55,8 @@ bool scan_radio_start(wifi_beacon_cb_t w,ble_scan_cb_t b){
 }
 bool scan_radio_start(const RadioSelection& selection,wifi_beacon_cb_t w,ble_scan_cb_t b,ScanRadioClient owner,uint32_t requested_ms){
     if(running||!selection.any())return false;
+    if((selection.wifi&&!radio_mode_allows(RadioKind::Wifi))||(selection.ble&&!radio_mode_allows(RadioKind::Bluetooth))||
+       ((selection.lora||selection.fsk)&&!radio_mode_allows(RadioKind::LoRa)))return false;
     RadioTransition guard;
     if(!guard||radio_job_busy())return false;
     if((selection.wifi||selection.ble)&&(wifi_beacon_active()||ble_scan_active()||
@@ -103,6 +105,7 @@ void scan_radio_tick(){
 }
 bool scan_radio_wifi_phase(){return wifi;}
 bool scan_radio_running(){return running;}
+bool scan_radio_uses(RadioKind k){return running&&(k==RadioKind::Wifi?selected.wifi:k==RadioKind::Bluetooth?selected.ble:selected.lora||selected.fsk);}
 bool scan_radio_stopping(){return stopping;}
 bool scan_radio_owned(ScanRadioClient who){return running&&client==who;}
 RadioObservation scan_radio_observation(){auto r=observation;r.wifi=wifi_hits.load();r.ble=ble_hits.load();return r;}

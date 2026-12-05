@@ -1,9 +1,10 @@
 #include "tool_policy.h"
+#include "../../radio_manager.h"
 #include "../../mouse_hid.h"
 #include "../../webpanel.h"
 namespace { bool mouse=false,web=false; }
 bool mouse_hid_start(){
-    if(!tool_policy_enabled("Mouse"))return false;mouse=true;return true;}
+    if(!tool_policy_enabled("Mouse")||!radio_mode_allows(RadioKind::Bluetooth))return false;mouse=true;return true;}
 void mouse_hid_stop(){mouse=false;}
 void mouse_hid_tick(){}
 bool mouse_hid_is_starting(){return false;}

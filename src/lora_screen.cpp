@@ -1,3 +1,4 @@
+#include "radio_control_ui.h"
 #include "subghz_manager.h"
 #include "lora_screen.h"
 #include "tool_policy.h"
@@ -25,11 +26,11 @@ static lv_obj_t *val_packet_count;
 static lv_obj_t *boosted_switch;
 static bool      s_boosted_gain_enabled = true;
 
-static bool lora_powered = false;
+
 
 static void update_status()
 {
-    lv_label_set_text(status_label, lora_powered ? "Radio: ON" : "Radio: OFF");
+    lv_label_set_text_fmt(status_label,"%s\n%s",radio_control_status(RadioKind::LoRa),subghz_owner_name());
 }
 
 static void make_data_row(lv_obj_t *parent, const char *field, lv_obj_t **val_out)
@@ -69,7 +70,9 @@ static void on_lora_update(lv_timer_t *timer)
     // even on the clock face. The lvgl timer still fires; it just no-ops.
     if (!lora_screen_is_active()) return;
 
-    if (!lora_powered) {
+    radio_mode_refresh(toggle_sw,RadioKind::LoRa);
+    update_status();
+    if (!meshtastic_is_active()) {
         lv_label_set_text(val_node_id,      "--");
         lv_label_set_text(val_frequency,    "--");
         lv_label_set_text(val_bandwidth,    "--");
@@ -101,49 +104,13 @@ static void on_lora_update(lv_timer_t *timer)
     lv_label_set_text(val_packet_count, buf);
 }
 
-static void on_toggle(lv_event_t *e)
-{
-    const bool wanted=lv_obj_has_state(toggle_sw,LV_STATE_CHECKED);
-    if(!wanted && (pager_is_running() || subghz_active())){
-        // The mesh toggle is not permission to cut another consumer's rail.
-        if(lora_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
-        else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
-        update_status();return;
-    }
-    if(wanted&&!radio_mode_allows(RadioKind::LoRa)){lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);lv_label_set_text(status_label,"Radio mode Off");return;}
-    if(wanted&&!tool_policy_enabled("Meshtastic")){lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);lv_label_set_text(status_label,"Meshtastic disabled");return;}
-    if(wanted&&!meshtastic_prepare()){
-        lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
-        lv_label_set_text(status_label,"Memory unavailable");return;
-    }
-    if(wanted && subghz_active()){lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);lv_label_set_text(status_label,"Radio busy");return;}
-    lora_powered = wanted;
-    if (lora_powered) {
-        // The SX1262 is shared. Stop any FSK scanner before LoRa claims the
-        // radio, otherwise its background tick keeps polling and steals
-        // IRQs/packets from meshtastic.
-        pager_stop();
-    }
-    if (!lora_powered) meshtastic_set_active(false);
-    instance.powerControl(POWER_RADIO, lora_powered);
-    if (lora_powered) {
-        instance.initLoRa();
-        // Re-apply Boosted RX Gain after every init — initLoRa resets registers,
-        // and persist=true keeps it across the radio's internal RX↔standby cycles.
-        radio.setRxBoostedGainMode(s_boosted_gain_enabled, true);
-    }
-    if(lora_powered)meshtastic_set_active(true);
-    clock_screen_set_lora_active(lora_powered);
-    update_status();
-}
-
 static void on_boosted_changed(lv_event_t *e)
 {
     s_boosted_gain_enabled = lv_obj_has_state(boosted_switch, LV_STATE_CHECKED);
     // SX126x setRxBoostedGainMode is a register write — safe to call in any
     // radio mode. When LoRa is off the radio isn't initialised, so just record
     // the intent and apply it on the next power-on.
-    if (lora_powered)
+    if (meshtastic_is_active())
         radio.setRxBoostedGainMode(s_boosted_gain_enabled, true);
 }
 
@@ -158,23 +125,19 @@ void lora_screen_create()
     // Title
     lv_obj_t *title = lv_label_create(lora_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(title, "Mesh Radio");
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_36, LV_PART_MAIN);
+    lv_label_set_text(title, "SX1262 Radio");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
 
-    // Power toggle (left of center)
-    toggle_sw = lv_switch_create(lora_screen);
-    lv_obj_set_size(toggle_sw, 100, 50);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_event_cb(toggle_sw, on_toggle, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(toggle_sw, LV_ALIGN_TOP_MID, -90, 72);
+    toggle_sw=radio_mode_selector(lora_screen,RadioKind::LoRa);
+    lv_obj_set_size(toggle_sw,190,46);
+    lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
     // Status label (right of toggle)
     status_label = lv_label_create(lora_screen);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 60, 87);
+    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 98, 72);
     update_status();
 
     // Data panel — sized to fit the 7 rows exactly (7 * 36 = 252) so there's
@@ -230,6 +193,7 @@ void lora_screen_create()
 void lora_screen_show()
 {
     lv_scr_load(lora_screen);
+    on_lora_update(nullptr);
 }
 
 bool lora_screen_is_active()
@@ -244,11 +208,9 @@ bool lora_screen_is_powered()
 
 void lora_screen_set_powered(bool on)
 {
-    if (!toggle_sw) return;
-    // Do not cut power beneath another shared-radio consumer.
-    if (!on && (pager_is_running() || subghz_active())) return;
-    if (on && subghz_active()) return;
-    if (on) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
-    else lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-    on_toggle(nullptr);
+    // Compatibility helper operates the mesh session, not the global rail.
+    meshtastic_set_active(on);
+    if(on&&meshtastic_is_active())radio.setRxBoostedGainMode(s_boosted_gain_enabled,true);
+    clock_screen_set_lora_active(sx1262_powered());
+    if(status_label)update_status();
 }

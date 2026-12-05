@@ -170,7 +170,7 @@ tw_request_result FirmwareIo::https(const RequestJob& j,const std::atomic<bool>&
     esp_http_client_set_header(client,"Accept-Encoding","identity");
     if(s.body.length)esp_http_client_set_header(client,"Content-Type","application/json");
     const int64_t deadline=esp_timer_get_time()+15000000;
-    auto gate=[&](){return cancel.load()||radio_manager_stats().suspended;};
+    auto gate=[&](){return cancel.load()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi));};
     if(gate())return result(TW_CANCELLED);
     if(esp_http_client_open(client,s.body.length)!=ESP_OK)return result(TW_IO_ERROR);
     for(unsigned pos=0;pos<s.body.length;){

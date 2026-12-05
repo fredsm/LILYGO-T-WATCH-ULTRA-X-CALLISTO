@@ -45,8 +45,8 @@ RadioSession radio_session=RadioSession::None;
 Owner session_owner{};
 uint64_t job_started=0;
 }
-RadioMode radio_mode(RadioKind kind){Guard g;return modes[static_cast<unsigned>(kind)];}
-void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;modes[static_cast<unsigned>(kind)]=mode;}
+RadioMode radio_mode(RadioKind kind){Guard g;auto i=static_cast<unsigned>(kind);return i<3?modes[i]:RadioMode::Off;}
+void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;auto i=static_cast<unsigned>(kind);if(i<3&&static_cast<unsigned>(mode)<=static_cast<unsigned>(RadioMode::Off))modes[i]=mode;}
 bool radio_mode_allows(RadioKind kind){return radio_mode(kind)!=RadioMode::Off;}
 const char* radio_mode_name(RadioMode mode){
     switch(mode){case RadioMode::On:return "On";case RadioMode::Off:return "Off";default:return "On-Demand";}

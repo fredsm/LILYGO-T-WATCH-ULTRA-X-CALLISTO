@@ -4,6 +4,7 @@
 #include "../../ble_pair_audit.h"
 #include "../../ble_signatures.h"
 #include "../../bluetooth_manager.h"
+#include "../../radio_manager.h"
 #include "../../threat_radar.h"
 #include "../../phone_link.h"
 #include <lvgl.h>
@@ -37,7 +38,7 @@ uint16_t portscan_custom_lo(){return low;}
 uint16_t portscan_custom_hi(){return high;}
 void portscan_poll(){update_scan();}
 bool bpa_start(){
-    if(!tool_policy_enabled("tool:ble-audit/scanner")||ble_advertiser_active())return false;pairing=true;pair_count=2;return true;}
+    if(!tool_policy_enabled("tool:ble-audit/scanner")||ble_advertiser_active()||!radio_mode_allows(RadioKind::Bluetooth))return false;pairing=true;pair_count=2;return true;}
 void bpa_stop(){pairing=false;ble_signatures_stop();}
 bool bpa_is_running(){return pairing;}
 void bpa_clear(){pair_count=0;}

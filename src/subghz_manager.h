@@ -5,6 +5,11 @@
 // SX1262 operations are owned by the UI task. Existing mesh and Pager
 // consumers participate in admission; no consumer may retune another.
 enum class SubGhzOwner : uint8_t { None, LoRa, SubGhz, Scanner, Observation };
+// UI-owned physical rail, independent of modem session.
+void sx1262_power_boot_off();
+bool sx1262_powered();
+bool sx1262_power_acquire();
+void sx1262_power_release_if_idle();
 bool subghz_busy(SubGhzOwner requester=SubGhzOwner::None);
 bool subghz_active();
 const char* subghz_owner_name();

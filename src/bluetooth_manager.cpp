@@ -2,6 +2,7 @@
 #include "boot_recovery.h"
 #include "radio_manager.h"
 #include "bluetooth_manager.h"
+#include "wifi_beacon_manager.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_wifi.h"
@@ -28,7 +29,7 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
     if (event == ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT) {
         Serial.printf("[BLE] PARAM_SET_COMPLETE status=%d consumers=%d\n",
                       param->scan_param_cmpl.status, s_consumer_count);
-        if (s_consumer_count > 0) {
+        if (s_consumer_count > 0 && radio_mode_allows(RadioKind::Bluetooth)) {
             esp_err_t r = esp_ble_gap_start_scanning(0);
             Serial.printf("[BLE] start_scanning ret=%d\n", (int)r);
         }
@@ -39,7 +40,7 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
                       param->scan_start_cmpl.status);
         return;
     }
-    if (event != ESP_GAP_BLE_SCAN_RESULT_EVT) return;
+    if (event != ESP_GAP_BLE_SCAN_RESULT_EVT || !radio_mode_allows(RadioKind::Bluetooth)) return;
     if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT) return;
 
     static int s_rc = 0;
@@ -64,6 +65,9 @@ static bool stack_up()
     if(radio_job_busy()||radio_session_active()==RadioSession::ESPNow){radio_note_failure(RadioFailure::Busy,"BLE startup");return false;}
     if(radio_manager_stats().suspended){radio_note_failure(RadioFailure::Suspended,"BLE startup");return false;}
     const bool controller_was_idle=esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
+    if(WiFi.getMode()!=WIFI_OFF && (radio_mode(RadioKind::Wifi)==RadioMode::On||WiFi.status()==WL_CONNECTED||wifi_beacon_active())){
+        radio_note_failure(RadioFailure::OtherRadio,"WiFi owned");return false;
+    }
     // Keep the Wi-Fi/BLE exclusion. Prefer Arduino shutdown, which also
     // resets its cached initialization state; never deinit an idle driver.
     if (!WiFi.mode(WIFI_OFF)) {
@@ -183,6 +187,7 @@ static void tear_down_controller()
 // The stack stays up while anyone — scanner or GATT holder — still wants it.
 static int total_users() { return s_consumer_count + s_stack_holds + (s_manual_power?1:0); }
 
+bool bluetooth_manager_exclusive_active(){return s_exclusive;}
 bool bluetooth_manager_manual_powered(){return s_manual_power;}
 bool bluetooth_manager_powered(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 bool bluetooth_manager_set_powered(bool on){
@@ -291,6 +296,10 @@ bool ble_exclusive_acquire()
 {
     RadioTransition transition;
     if(!transition)return false;
+    if(!radio_mode_allows(RadioKind::Bluetooth))return false;
+    // Transfer an idle On claim to the exclusive consumer. Do not evict scanners.
+    if(!s_exclusive&&s_manual_power&&total_users()==1&&radio_mode(RadioKind::Bluetooth)==RadioMode::On)
+        bluetooth_manager_set_powered(false);
     if(s_exclusive || total_users()!=0 ||
        esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE ||
        esp_bluedroid_get_status()!=ESP_BLUEDROID_STATUS_UNINITIALIZED){
@@ -329,3 +338,14 @@ void ble_advertiser_release(){
     if(ble_exclusive_release())advertiser_owned=false;
 }
 bool ble_advertiser_active(){return advertiser_owned;}
+
+void bluetooth_manager_drain(){
+    RadioTransition lock;if(!lock)return;
+    if(radio_mode(RadioKind::Bluetooth)!=RadioMode::Off)return;
+    // Exclusive owners have their own asynchronous shutdown handshake.
+    if(s_exclusive)return;
+    s_manual_power=false;
+    s_consumer_count=0;s_stack_holds=0;s_gap_forward=nullptr;
+    for(auto& cb:s_consumers)cb=nullptr;
+    if(bluetooth_manager_powered())tear_down_controller();
+}

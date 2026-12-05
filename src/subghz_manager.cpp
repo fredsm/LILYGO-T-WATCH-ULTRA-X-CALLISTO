@@ -24,6 +24,19 @@ void clear() {
     irq=false;
 }
 }
+void sx1262_power_boot_off(){instance.powerControl(POWER_RADIO,false);}
+// The pinned LilyGoLib maps POWER_RADIO to AXP2101 ALDO3. Read the
+// actual PMU enable bit rather than a requested state or mesh ownership.
+bool sx1262_powered(){return instance.pmu.isEnableALDO3();}
+bool sx1262_power_acquire(){
+    if(!radio_mode_allows(RadioKind::LoRa)||radio_manager_stats().suspended)return false;
+    if(!sx1262_powered())instance.powerControl(POWER_RADIO,true);
+    return sx1262_powered();
+}
+void sx1262_power_release_if_idle(){
+    if(subghz_active()||meshtastic_is_active()||pager_is_running()||radio_mode(RadioKind::LoRa)==RadioMode::On)return;
+    if(sx1262_powered())instance.powerControl(POWER_RADIO,false);
+}
 bool subghz_owns(SubGhzOwner who){return who!=SubGhzOwner::None&&owner==who;}
 bool subghz_active(){return owner!=SubGhzOwner::None;}
 bool subghz_busy(SubGhzOwner who){
@@ -46,8 +59,8 @@ int16_t subghz_begin(SubGhzOwner who,bool lora,float freq,int sf,float bw,int cr
     if(!isfinite(freq)||freq<150||freq>960||power<0||power>10)return config_error;
     if(!spi_bus_ui_ready(SpiClient::LoRa))return busy_error;
     if(subghz_owns(who))subghz_release(who);
+    if(!sx1262_power_acquire())return busy_error;
     owner=who; is_lora=lora; tuned=freq; reading={};
-    instance.powerControl(POWER_RADIO,true);
     int16_t rc=lora?radio.begin(freq,bw,sf,cr,sync,power,8,1.6f)
                    :radio.beginFSK(freq,bitrate,deviation,rxBw,power,32,1.6f);
     if(!rc&&!lora)rc=radio.setDataShaping(gaussian?RADIOLIB_SHAPING_0_5:RADIOLIB_SHAPING_NONE);
@@ -61,8 +74,7 @@ int16_t subghz_begin(SubGhzOwner who,bool lora,float freq,int sf,float bw,int cr
 void subghz_release(SubGhzOwner who){
     if(!subghz_owns(who))return;
     clear();reading.transmitting=false;owner=SubGhzOwner::None;
-    // Existing Pager convention leaves the rail powered in standby. Mesh
-    // and subsequent owners always initialize their own modem parameters.
+    sx1262_power_release_if_idle();
 }
 int16_t subghz_start_tx(SubGhzOwner who,const uint8_t* data,size_t len){
     // Deliberate, single packet on our native US band only, with margin

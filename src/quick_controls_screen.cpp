@@ -6,7 +6,7 @@
 #include <esp_bt.h>
 #include <esp_wifi.h>
 #include <WiFi.h>
-#include "radio_manager.h"
+#include "radio_control.h"
 #include "pager.h"
 #include "band_scanner_screen.h"
 void clock_screen_show();
@@ -39,12 +39,12 @@ bool wifi_on(){return wifi_manager_powered();}
 void wifi_power(bool on){wifi_manager_set_powered(on);}
 bool bluetooth_on(){return bluetooth_manager_powered();}
 void bluetooth_power(bool on){bluetooth_manager_set_powered(on);}
-bool lora_on(){return lora_screen_is_powered() || pager_is_running() || subghz_active();}
+bool lora_on(){return sx1262_powered();}
 void gps_power(bool on){if(on)gps_screen_power_on();else gps_screen_power_off();}
 bool nfc_on(){return instance.pmu.isEnableDLDO1();}
 struct Control {
     const char* name;const char* icon;void (*set)(bool);bool (*on)();
-    lv_obj_t* tile=nullptr;lv_obj_t* value=nullptr;
+    lv_obj_t* tile=nullptr;lv_obj_t* value=nullptr;lv_obj_t* mode=nullptr;
     Control(const char* n,const char* i,void (*s)(bool),bool (*o)()):name(n),icon(i),set(s),on(o){}
 };
 Control controls[]={
@@ -56,6 +56,12 @@ Control controls[]={
 };
 void toggle(lv_event_t* e){
     auto* c=static_cast<Control*>(lv_event_get_user_data(e));
+    if(c==&controls[0]||c==&controls[1]||c==&controls[3]){
+        auto kind=c==&controls[0]?RadioKind::Wifi:c==&controls[1]?RadioKind::Bluetooth:RadioKind::LoRa;
+        if(!radio_control_set_mode(kind,radio_control_next(radio_mode(kind))))lv_label_set_text(notice,"Could not change radio mode");
+        else lv_label_set_text(notice,radio_control_status(kind));
+        quick_controls_screen_refresh();return;
+    }
     bool desired=!c->on();
     const bool managed=c==&controls[0] || c==&controls[1];
     if(managed)radio_clear_failure();
@@ -98,6 +104,10 @@ void quick_controls_screen_create(){
     auto* title=lv_label_create(quick);lv_label_set_text(title,"QUICK CONTROLS");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,32);
     for(int i=0;i<5;++i){auto& c=controls[i];c.tile=make_control(i,c.name,c.icon,&c.value);
+        if(i==0||i==1||i==3){
+            c.mode=lv_label_create(c.tile);lv_obj_set_style_text_font(c.mode,&lv_font_montserrat_14,0);
+            lv_obj_align(c.mode,LV_ALIGN_TOP_LEFT,4,4);lv_obj_clear_flag(c.mode,LV_OBJ_FLAG_CLICKABLE);
+        }
         lv_obj_add_event_cb(c.tile,toggle,LV_EVENT_CLICKED,&c);
     }
     auto* brightness=brightness_tile=make_control(5,"Brightness",LV_SYMBOL_EYE_OPEN,&brightness_value);
@@ -154,7 +164,12 @@ void quick_controls_screen_show(){if(!quick)quick_controls_screen_create();main_
 bool quick_controls_screen_is_active(){return quick&&lv_screen_active()==quick;}
 void quick_controls_screen_refresh(){
     if(!quick)return;
-    for(auto& c:controls){bool on=c.on();lv_label_set_text(c.value,on?"ON":"OFF");
+    for(auto& c:controls){bool on=c.on();
+        if(&c==&controls[0]||&c==&controls[1]||&c==&controls[3]){
+            auto k=&c==&controls[0]?RadioKind::Wifi:&c==&controls[1]?RadioKind::Bluetooth:RadioKind::LoRa;
+            lv_label_set_text(c.mode,radio_mode_name(radio_mode(k)));
+            lv_label_set_text(c.value,on?"ON":"OFF");
+        }else lv_label_set_text(c.value,on?"ON":"OFF");
         lv_obj_set_style_bg_color(c.tile,lv_color_hex(on?0x125348:0x172331),0);
         lv_obj_set_style_border_color(c.tile,lv_color_hex(on?0x3ce0b2:0x344657),0);
     }

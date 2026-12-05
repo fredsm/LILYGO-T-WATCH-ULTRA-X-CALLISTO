@@ -13,8 +13,8 @@
 namespace { bool p=false,scan=false,d=false,m=false; float freq=433.92f; PagerMode mode=PAGER_POCSAG_1200; uint32_t start=0,elapsed=0,seq=0; }
 
 bool pager_start(float f,PagerMode v){
-    if(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Pager")||subghz_active()||lora_screen_is_powered())return false;freq=f;mode=v;p=true;scan=false;return true;}
-void pager_stop(){p=scan=false;}
+    if(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Pager")||subghz_active()||lora_screen_is_powered())return false;if(!sx1262_power_acquire())return false;freq=f;mode=v;p=true;scan=false;return true;}
+void pager_stop(){p=scan=false;sx1262_power_release_if_idle();}
 bool pager_is_running(){return p;}
 float pager_get_freq(){return freq;}
 PagerMode pager_get_mode(){return mode;}

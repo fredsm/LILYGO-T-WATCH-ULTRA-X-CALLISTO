@@ -2,6 +2,7 @@
 #include "wifi_beacon_manager.h"
 #include "bluetooth_manager.h"
 #include "radio_observation.h"
+#include "radio_manager.h"
 enum class ScanRadioClient : uint8_t { Scanner, Survey, Analyze, Test };
 
 // Receive-only scheduler shared by Scanner, Wardriver, and Analyze.
@@ -35,6 +36,7 @@ void scan_radio_tick();
 // indicator ("scanning WiFi…" / "scanning BLE…").
 bool scan_radio_wifi_phase();
 bool scan_radio_running();
+bool scan_radio_uses(RadioKind kind);
 
 // True while waiting for the transition lock to release our callbacks.
 bool scan_radio_stopping();

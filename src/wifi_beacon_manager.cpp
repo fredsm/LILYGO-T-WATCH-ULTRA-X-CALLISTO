@@ -126,7 +126,7 @@ static void on_channel_hop(lv_timer_t *)
 
 static bool start_wifi()
 {
-    WiFi.mode(WIFI_STA);
+    if(!WiFi.mode(WIFI_STA))return false;
     WiFi.disconnect();
     if (esp_wifi_set_promiscuous(true) != ESP_OK) {
         WiFi.mode(WIFI_OFF);
@@ -156,7 +156,7 @@ static void stop_wifi()
 
 bool wifi_beacon_add(wifi_beacon_cb_t cb)
 {
-    if (!cb) return false;
+    if (!cb||!radio_mode_allows(RadioKind::Wifi)) return false;
     for (int i = 0; i < WBM_MAX_CONSUMERS; i++)
         if (s_consumers[i] == cb) return true;   // idempotent
 
@@ -184,6 +184,7 @@ void wifi_beacon_remove(wifi_beacon_cb_t cb)
 }
 
 bool wifi_beacon_active() { return s_count > 0; }
+void wifi_beacon_stop_all(){if(!s_count)return;for(auto& cb:s_consumers)cb=nullptr;s_count=0;stop_wifi();}
 
 // Toggle reception of DATA frames (for handshake/PMKID capture). Off by default,
 // so the survey path is unchanged unless a capture consumer asks for it. Updates

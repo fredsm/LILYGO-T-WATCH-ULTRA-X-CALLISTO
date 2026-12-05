@@ -1,3 +1,4 @@
+#include "radio_control_ui.h"
 #include "radio_manager.h"
 #include "bluetooth_screen.h"
 #include "bluetooth_manager.h"
@@ -36,7 +37,7 @@ static const char *bt_status_name()
 
 static void update_status()
 {
-    lv_label_set_text(status_label, !radio_is_on() ? "Radio: OFF" : bluetooth_manager_manual_powered() ? "Radio: ON" : "ON (tool in use)");
+    lv_label_set_text(status_label,radio_control_status(RadioKind::Bluetooth));
 }
 
 // Convert the ESP-IDF BLE TX power enum to dBm. Levels are 3 dBm apart;
@@ -88,11 +89,7 @@ static void on_bt_update(lv_timer_t *)
     // outside our toggle's knowledge — match the switch to the real state
     // so the UI never lies about what's running.
     bool on_now = radio_is_on();
-    bool checked = lv_obj_has_state(toggle_sw, LV_STATE_CHECKED);
-    if (on_now != checked) {
-        if (on_now) lv_obj_add_state(toggle_sw,   LV_STATE_CHECKED);
-        else        lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-    }
+    radio_mode_refresh(toggle_sw,RadioKind::Bluetooth);
     update_status();
 
     if (!on_now) {
@@ -145,12 +142,6 @@ static void on_bt_update(lv_timer_t *)
     lv_label_set_text(val_connections, phone_link_connected() ? "1" : "0");
 }
 
-static void on_toggle(lv_event_t *)
-{
-    radio_clear_failure();
-    bluetooth_screen_set_powered(lv_obj_has_state(toggle_sw, LV_STATE_CHECKED));
-}
-
 void bluetooth_screen_create()
 {
     bt_screen_root = lv_obj_create(NULL);
@@ -167,17 +158,14 @@ void bluetooth_screen_create()
     lv_label_set_text(title, "Bluetooth");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
 
-    toggle_sw = lv_switch_create(bt_screen_root);
-    lv_obj_set_size(toggle_sw, 100, 50);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_event_cb(toggle_sw, on_toggle, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(toggle_sw, LV_ALIGN_TOP_MID, -90, 72);
+    toggle_sw=radio_mode_selector(bt_screen_root,RadioKind::Bluetooth);
+    lv_obj_set_size(toggle_sw,190,46);
+    lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
     status_label = lv_label_create(bt_screen_root);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 60, 87);
+    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 98, 87);
     update_status();
 
     // Data panel — same dimensions and 7 rows as LoRa/WiFi so the table
@@ -207,7 +195,7 @@ void bluetooth_screen_create()
     // If the controller is already running (something else brought it
     // up before this screen was opened), reflect that on the toggle so
     // the very first frame doesn't show OFF over a live radio.
-    if (radio_is_on()) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
+    radio_mode_refresh(toggle_sw,RadioKind::Bluetooth);
 
     lv_timer_create(on_bt_update, 1000, NULL);
 }
@@ -232,8 +220,7 @@ void bluetooth_screen_set_powered(bool on)
 {
     bluetooth_manager_set_powered(on);
     if (!toggle_sw) return;
-    if (radio_is_on()) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
-    else lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
+    radio_mode_refresh(toggle_sw,RadioKind::Bluetooth);
     update_status();
     on_bt_update(nullptr);
 }

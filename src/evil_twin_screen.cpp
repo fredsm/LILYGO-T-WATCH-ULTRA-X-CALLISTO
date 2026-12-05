@@ -1,3 +1,4 @@
+#include "radio_manager.h"
 #include "wifi_audit_screen.h"
 #include "tool_policy.h"
 #include "evil_twin_screen.h"
@@ -308,7 +309,7 @@ static void update_buttons()
 // ─── flow ────────────────────────────────────────────────────────────────────
 static void start_scan()
 {
-    WiFi.mode(WIFI_STA);
+    if(!radio_mode_allows(RadioKind::Wifi)||!WiFi.mode(WIFI_STA))return;
     WiFi.scanDelete();
     WiFi.scanNetworks(true);
     s_state = EST_SCANNING;

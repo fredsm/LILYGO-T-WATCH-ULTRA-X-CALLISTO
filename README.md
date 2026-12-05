@@ -63,7 +63,7 @@
 **Navigation & Radios**
 - GPS — fix, satellites, offline location
 - Date & Time — offline RTC/GPS/manual or opt-in NTP, independent regional timezone rules ([guide](docs/date-time.md))
-- Per-radio status screens — WiFi · Bluetooth · LoRa · GPS · NFC; core Bluetooth tool shares the radio page and manual power with Quick Controls
+- Per-radio status screens — WiFi · Bluetooth · SX1262 · GPS · NFC; WiFi, Bluetooth and SX1262 share persisted [three-state modes](docs/radio-control-policy.md) with Quick Controls, separate from actual hardware status
 
 **NFC**
 - Read (ISO 14443 / 15693) · Write NDEF (text / URL / phone)

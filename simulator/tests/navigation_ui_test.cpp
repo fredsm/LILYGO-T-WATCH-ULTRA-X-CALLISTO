@@ -9,6 +9,8 @@
 #include "../../src/bluetooth_screen.h"
 #include "../../src/settings_screen.h"
 #include "../../src/bluetooth_manager.h"
+#include "../../src/radio_control.h"
+#include "../../src/subghz_manager.h"
 #include "../../src/sim/mock/esp_bt.h"
 #include "../../src/sim/mock/WiFi.h"
 #include "../../src/pager.h"
@@ -168,8 +170,8 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  sim::show_home();pump();if(!check(lv_screen_active()==home,"home after nested screen"))return 11;
  sim::show_quick_controls();pump();
  struct Toggle {const char* name;bool (*on)();};
- const Toggle toggles[]={{"Wi-Fi",wifi_radio_screen_is_powered},{"Bluetooth",bluetooth_screen_is_powered},
-     {"GPS",gps_screen_is_powered},{"LoRa",lora_screen_is_powered},{"NFC",[](){return instance.pmu.isEnableDLDO1();}}};
+ const Toggle toggles[]={{"Wi-Fi",wifi_radio_screen_is_powered},{"Bluetooth",bluetooth_manager_powered},
+     {"GPS",gps_screen_is_powered},{"LoRa",sx1262_powered},{"NFC",[](){return instance.pmu.isEnableDLDO1();}}};
  sim::show_home();pump();swipe(330,250,-240,0);swipe(330,250,-240,0);sim::back_button_click();pump();
  if(!check(tool_shortcuts_active(),"Time Back returns to favorite pages"))return 44;
  sim::back_button_click();pump();
@@ -245,29 +247,43 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
   auto* button=lv_obj_get_parent(name);
   if(!check(compact_control(name,label(button,toggle.on()?"ON":"OFF")),"radio status in upper-right of compact tile"))return 66;
   lv_area_t a;lv_obj_get_coords(button,&a);int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
-  for(int i=0;i<2;++i){bool before=toggle.on();sample(x,y,true);sample(x,y,false);pump();
-   if(!check(toggle.on()!=before,toggle.name)||!sim::quick_controls_active())return 25;
+  bool managed=!strcmp(toggle.name,"Wi-Fi")||!strcmp(toggle.name,"Bluetooth")||!strcmp(toggle.name,"LoRa");
+  auto kind=!strcmp(toggle.name,"Wi-Fi")?RadioKind::Wifi:!strcmp(toggle.name,"Bluetooth")?RadioKind::Bluetooth:RadioKind::LoRa;
+  for(int i=0;i<(managed?3:2);++i){
+   bool before=toggle.on();auto prior=radio_mode(kind);sample(x,y,true);sample(x,y,false);pump();
+   if(managed){
+    auto mode=radio_control_next(prior);
+    if(!check(radio_mode(kind)==mode&&label(button,radio_mode_name(mode)), "mode selector cycles independently"))return 25;
+    if(!check(toggle.on()==(mode==RadioMode::On),"physical radio follows mode when idle"))return 25;
+   }else if(!check(toggle.on()!=before,toggle.name))return 25;
+   if(!sim::quick_controls_active())return 25;
    sim::show_home();for(int j=0;j<4;++j)pump();
-   if(!check(highlighted(home,toggle.name,toggle.on()),"home icon follows toggle"))return 31;
-   sim::show_quick_controls();pump();}
-
+   if(!check(highlighted(home,toggle.name,toggle.on()),"home icon follows actual radio"))return 31;
+   sim::show_quick_controls();pump();
+  }
  }
- // Boot auto-connect and tools may start Wi-Fi without visiting its status page.
+ // Tools can acquire in On-Demand without changing the configured mode.
  WiFi.mode(WIFI_STA);pump();
  auto* wifi=label(lv_screen_active(),"Wi-Fi");
- if(!check(label(lv_obj_get_parent(wifi),"ON")!=nullptr,"Wi-Fi external enable reflected"))return 38;
+ if(!check(label(lv_obj_get_parent(wifi),"ON")&&label(lv_obj_get_parent(wifi),"On-Demand"),"Wi-Fi tool use reflected separately"))return 38;
  lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
- if(!check(WiFi.current==WIFI_MODE_NULL,"Wi-Fi shortcut disables external enable"))return 39;
+ lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(WiFi.current==WIFI_MODE_NULL&&radio_mode(RadioKind::Wifi)==RadioMode::Off,"Wi-Fi Off cuts active radio"))return 39;
+ lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
  ble_stack_acquire();
  auto* bt=label(lv_screen_active(),"Bluetooth");
  lv_obj_send_event(lv_obj_get_parent(bt),LV_EVENT_CLICKED,nullptr);pump();
- if(!check(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED && label(lv_screen_active(),"Radio still used by another tool"),"Bluetooth shared owner retained"))return 36;
- ble_stack_release();pump();
+ if(!check(bluetooth_manager_powered()&&radio_mode(RadioKind::Bluetooth)==RadioMode::On,"Bluetooth idle claim alongside existing owner"))return 36;
+ lv_obj_send_event(lv_obj_get_parent(bt),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(!bluetooth_manager_powered()&&!ble_stack_acquire(),"Bluetooth global Off drains existing owner"))return 36;
+ ble_stack_release();lv_obj_send_event(lv_obj_get_parent(bt),LV_EVENT_CLICKED,nullptr);pump();
  pager_start(433.92f,PAGER_POCSAG_1200);
  auto* lora=label(lv_screen_active(),"LoRa");
  lv_obj_send_event(lv_obj_get_parent(lora),LV_EVENT_CLICKED,nullptr);pump();
- if(!check(pager_is_running() && label(lv_screen_active(),"Radio still used by another tool"),"LoRa shared owner retained"))return 37;
- pager_stop();pump();
+ if(!check(pager_is_running()&&sx1262_powered(),"LoRa On retains current modem owner"))return 37;
+ lv_obj_send_event(lv_obj_get_parent(lora),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(!pager_is_running()&&!sx1262_powered(),"LoRa global Off stops owner"))return 37;
+ lv_obj_send_event(lv_obj_get_parent(lora),LV_EVENT_CLICKED,nullptr);pump();
  auto* brightness=label(lv_screen_active(),"Brightness");if(!brightness)return 26;
  auto* brightness_button=lv_obj_get_parent(brightness);
  auto* value=lv_obj_get_child(brightness_button,2);

@@ -7,6 +7,7 @@
 #include "../../wifi_creds.h"
 #include "../../wifi_manager.h"
 #include "../../bluetooth_manager.h"
+#include "../../radio_manager.h"
 #include "esp_bt.h"
 #include "WiFi.h"
 #include <cstring>
@@ -25,7 +26,7 @@ bool hostresolve_is_running(){return false;}
 void hostresolve_get_stats(HostResolveStats* p){*p={};}
 namespace { std::vector<ble_scan_cb_t> ble_consumers; int ble_holds=0; bool advertiser_owned=false,manual_power=false; }
 bool ble_scan_add(ble_scan_cb_t cb){
- if(advertiser_owned)return false;
+ if(advertiser_owned||!radio_mode_allows(RadioKind::Bluetooth))return false;
  if(std::find(ble_consumers.begin(),ble_consumers.end(),cb)==ble_consumers.end())ble_consumers.push_back(cb);
  sim_ble_active=true;
  esp_ble_gap_cb_param_t p{};
@@ -43,19 +44,21 @@ void clock_screen_set_motion_wake(bool){}
 void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}
 
-bool ble_stack_acquire(){if(advertiser_owned)return false;++ble_holds;sim_ble_active=true;return true;}
+bool ble_stack_acquire(){if(advertiser_owned||!radio_mode_allows(RadioKind::Bluetooth))return false;++ble_holds;sim_ble_active=true;return true;}
 void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;}
 void ble_gap_forward_set(ble_gap_forward_t){}
 
 
-bool ble_advertiser_acquire(){if(advertiser_owned||manual_power||ble_holds||!ble_consumers.empty()||bpa_is_running())return false;advertiser_owned=true;sim_ble_active=true;return true;}
+bool ble_advertiser_acquire(){if(!radio_mode_allows(RadioKind::Bluetooth))return false;if(manual_power&&radio_mode(RadioKind::Bluetooth)==RadioMode::On&&!ble_holds&&ble_consumers.empty())bluetooth_manager_set_powered(false);if(advertiser_owned||manual_power||ble_holds||!ble_consumers.empty()||bpa_is_running())return false;advertiser_owned=true;sim_ble_active=true;return true;}
 void ble_advertiser_release(){if(advertiser_owned){advertiser_owned=false;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;}}
 bool ble_advertiser_active(){return advertiser_owned;}
 
+bool bluetooth_manager_exclusive_active(){return advertiser_owned;}
+void bluetooth_manager_drain(){if(radio_mode(RadioKind::Bluetooth)==RadioMode::Off&&!advertiser_owned){manual_power=false;ble_holds=0;ble_consumers.clear();sim_ble_active=false;}}
 bool bluetooth_manager_manual_powered(){return manual_power;}
 bool bluetooth_manager_powered(){return sim_ble_active;}
 bool bluetooth_manager_set_powered(bool on){
-    if(on&&advertiser_owned)return false;
+    if(on&&(advertiser_owned||!radio_mode_allows(RadioKind::Bluetooth)||WiFi.getMode()!=WIFI_OFF))return false;
     manual_power=on;
     sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;
     return on?manual_power:!sim_ble_active;
