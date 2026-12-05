@@ -32,7 +32,7 @@ const EnowPeer* esp_now_link_peer_by_id(uint32_t id){return active&&id==peer.id?
 const EnowMessage* esp_now_link_msg(int){return nullptr;}
 void esp_now_link_mark_read(){}
 bool esp_now_link_send_text_to(const char*,uint32_t){return false;}
-bool calmati_connect(uint32_t){connected=true;return true;}
+bool calmati_connect(uint32_t){if(!tool_policy_enabled("tool:api/dongle"))return false;connected=true;return true;}
 bool calmati_is_connected(){return connected;}
 bool calmati_send(const char*,String& out){out="Disabled in simulator";return false;}
 bool calmati_status(String& out){out="{}";return true;}

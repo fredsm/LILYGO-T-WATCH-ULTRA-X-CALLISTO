@@ -8,6 +8,7 @@
 // haptic + the ringing screen when the time matches.
 
 void alarm_init();    // load /Settings/alarm.txt; call in setup()
+void alarm_policy_stop();
 void alarm_tick();    // check time + drive haptic while ringing; call in loop()
 
 int  alarm_get_hour();

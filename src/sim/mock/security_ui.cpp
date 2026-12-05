@@ -64,14 +64,14 @@ const char* evil_portal_ssid(){return portal_name;}
 int evil_portal_get_creds(EvilCred* out,int max){if(!portal||!out||max<1)return 0;*out={1,"12:00:00","192.0.2.20","SIM-ONLY-PASSWORD"};return 1;}
 EvilVerifyStatus evil_verify_status(int){return EV_VERIFY_OK;}
 void mifare_reader_start(){
-    if(!tool_policy_enabled("NFC")||!nfc_reader_acquire(NfcOwner::Mifare))return;card=true;}
+    if(!tool_policy_enabled("tool:nfc/mifare")||!nfc_reader_acquire(NfcOwner::Mifare))return;card=true;}
 void mifare_reader_stop(){card=false;dict=false;nfc_reader_release(NfcOwner::Mifare);}
 void mifare_reader_worker(){}
 bool mifare_have_card(){return card;}
 bool mifare_get_card(MifareCard* out){if(!card||!out)return false;*out={{2,0,0,1},4,8,{4,0},"SIM Classic 1K",16,true};return true;}
 void mifare_forget_card(){card=false;}
 bool mifare_dict_start(){
-    if(!tool_policy_enabled("NFC"))return false;if(!card||dict)return false;dict=true;dict_start=lv_tick_get();return true;}
+    if(!tool_policy_enabled("tool:nfc/mifare"))return false;if(!card||dict)return false;dict=true;dict_start=lv_tick_get();return true;}
 void mifare_dict_stop(){dict=false;}
 bool mifare_dict_running(){if(dict&&progress(dict_start)>=100)dict=false;return dict;}
 int mifare_dict_progress(){int p=progress(dict_start);return p>100?100:p;}

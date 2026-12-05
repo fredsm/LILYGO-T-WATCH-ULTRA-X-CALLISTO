@@ -27,6 +27,16 @@ void disable(){
 bool gps_manager_acquire(GpsClient c){
     const auto b=client_mask(c);
     if(!b||!tool_policy_enabled("GPS"))return false;
+    const char* child=nullptr;
+    switch(c){
+        case GpsClient::Car:child="tool:gps/car";break;
+        case GpsClient::Map:child="tool:gps/map";break;
+        case GpsClient::Waypoints:child="tool:gps/waypoints";break;
+        case GpsClient::Track:child="tool:gps/track";break;
+        case GpsClient::Adsb:child="tool:api/adsb";break;
+        default:break;
+    }
+    if(child&&!tool_policy_enabled(child))return false;
     if(owners&b)return true;
     const bool first=!owners;owners|=b;
     if(first)enable();

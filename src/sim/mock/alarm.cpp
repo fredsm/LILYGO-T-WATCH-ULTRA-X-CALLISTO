@@ -1,13 +1,15 @@
 #include "../../alarm.h"
+#include "tool_policy.h"
 namespace { int hour=7,minute=0,snooze=5; bool enabled=false,configured=false,vibrate=true,audio=true,ringing=false; uint8_t volume=100; }
 void alarm_init(){}
 void alarm_tick(){}
+void alarm_policy_stop(){ringing=false;}
 int alarm_get_hour(){return hour;}
 int alarm_get_minute(){return minute;}
-bool alarm_is_enabled(){return enabled;}
+bool alarm_is_enabled(){return enabled&&tool_policy_enabled("tool:time/alarm");}
 void alarm_set(int h,int m,bool e){hour=h;minute=m;enabled=e;configured=true;}
 bool alarm_is_ringing(){return ringing;}
-bool alarm_has_deadline(){return enabled || ringing;}
+bool alarm_has_deadline(){return tool_policy_enabled("tool:time/alarm")&&(enabled || ringing);}
 void alarm_dismiss(){ringing=false;}
 void alarm_snooze(int){ringing=false;}
 void alarm_get_next_fire_time(int* h,int* m){*h=hour;*m=minute;}

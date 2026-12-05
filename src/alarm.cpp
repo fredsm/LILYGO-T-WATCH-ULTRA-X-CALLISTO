@@ -1,6 +1,7 @@
 #include <atomic>
 #include "i2c_bus_manager.h"
 #include "alarm.h"
+#include "tool_policy.h"
 #include "usb_sd.h"
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -132,9 +133,9 @@ void alarm_init()
 
 int  alarm_get_hour()      { return s_hour; }
 int  alarm_get_minute()    { return s_minute; }
-bool alarm_is_enabled()    { return s_enabled; }
+bool alarm_is_enabled()    { return s_enabled&&tool_policy_enabled("tool:time/alarm"); }
 bool alarm_is_ringing()    { return s_ringing; }
-bool alarm_has_deadline(){return s_enabled || s_ringing || s_snooze_until_ms!=0;}
+bool alarm_has_deadline(){return tool_policy_enabled("tool:time/alarm")&&(s_enabled || s_ringing || s_snooze_until_ms!=0);}
 bool alarm_is_configured() { return s_configured; }
 
 bool    alarm_get_vibrate()         { return s_vibrate;        }
@@ -357,8 +358,13 @@ void alarm_snooze(int minutes)
     stop_chime();
 }
 
+void alarm_policy_stop(){
+    if(s_ringing)alarm_dismiss();
+    else s_snooze_until_ms=0;
+}
 void alarm_tick()
 {
+    if(!tool_policy_enabled("tool:time/alarm"))return;
     uint32_t now_ms = millis();
 
     // Snooze re-fire takes priority over the time-of-day match.

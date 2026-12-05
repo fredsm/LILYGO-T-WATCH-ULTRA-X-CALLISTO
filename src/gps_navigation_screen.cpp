@@ -80,6 +80,7 @@ void remove_point(){
     options();update();
 }
 void track_toggle(){
+    if(!tool_policy_enabled("tool:gps/track"))return;
     if(recording){gps_navigation_screen_stop();lv_label_set_text(track_status,"Stopped - CSV in SD Manager");return;}
     if(!storage_stats().accepting||!gps_manager_acquire(GpsClient::Track)){lv_label_set_text(track_status,"GPS or SD unavailable");return;}
     session_start=millis();last_sample=session_start-5000;samples=0;
@@ -93,7 +94,7 @@ lv_obj_t* button(lv_obj_t* p,const char* title,int x,int y,lv_event_cb_t cb){
 }
 lv_obj_t* text_label(lv_obj_t* p,const char* t,int y){auto* l=lv_label_create(p);lv_obj_set_width(l,360);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);return l;}
 void show(bool t){
-    if(!tool_policy_enabled("GPS"))return;
+    if(!tool_policy_enabled(t?"tool:gps/track":"tool:gps/waypoints"))return;
     if(!screen)gps_navigation_screen_create();gps_navigation_screen_stop();track_mode=t;
     if(t){lv_obj_add_flag(way,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(track,LV_OBJ_FLAG_HIDDEN);}
     else{gps_manager_acquire(GpsClient::Waypoints);load();options();lv_obj_add_flag(track,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(way,LV_OBJ_FLAG_HIDDEN);}

@@ -48,7 +48,7 @@ void stop(){
 }
 void start(lv_event_t*){
     if(owned){stop();lv_label_set_text(status,"Test stopped");lv_label_set_text(lv_obj_get_child(run,0),"START TEST");return;}
-    if(!tool_policy_enabled("BLE Spoof"))return;
+    if(!tool_policy_enabled("tool:ble-spoof/tests"))return;
     ble_test_profile_get(selected,active_profile);
     size_t bytes=ble_test_profile_payload(active_profile,payload,sizeof(payload));if(!bytes)return;
     if(!ble_advertiser_acquire()){lv_label_set_text(status,"BLE busy: stop other BLE tools");return;}
@@ -131,7 +131,7 @@ void ble_spoof_screen_create(){
     lv_obj_add_event_cb(screen,[](lv_event_t*){ble_spoof_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_timer_create(tick,200,nullptr);
 }
-void ble_spoof_screen_show(){if(!tool_policy_enabled("BLE Spoof"))return;idle_status();lv_scr_load(screen);}
+void ble_spoof_screen_show(){if(!tool_policy_enabled("tool:ble-spoof/tests"))return;idle_status();lv_scr_load(screen);}
 void ble_spoof_screen_stop(){stop();if(config)close_config();idle_status();if(run)lv_label_set_text(lv_obj_get_child(run,0),"START TEST");}
 bool ble_spoof_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool ble_spoof_test_running(){return owned;}

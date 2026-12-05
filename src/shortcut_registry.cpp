@@ -65,7 +65,7 @@ lv_obj_t* folder_status=nullptr;
 bool tool_catalog_available(unsigned index){
     auto* e=tool_catalog_entry(index);if(!e)return false;
     int root=layout_tool_id(e->parent?e->parent:e->reference);
-    return root>=0&&!layout_config().hidden[root]&&tool_policy_enabled(layout_tool_name(root));
+    return root>=0&&!layout_config().hidden[root]&&tool_policy_enabled(e->reference);
 }
 bool tool_catalog_open(unsigned index){
     if(!tool_catalog_available(index))return false;
@@ -75,7 +75,7 @@ bool tool_catalog_open(ToolId id){return tool_catalog_open(static_cast<unsigned>
 bool tool_catalog_open_from_folder(ToolId id){
     unsigned index=static_cast<unsigned>(id);
     const auto* entry=tool_catalog_entry(index);
-    if(!entry||!entry->parent||!tool_policy_enabled(entry->parent))return false;
+    if(!entry||!entry->parent||!tool_policy_enabled(entry->reference))return false;
     actions[index]();return true;
 }
 bool tool_folder_active(){return folder&&lv_screen_active()==folder;}
@@ -96,8 +96,10 @@ bool tool_folder_show(const char* parent){
     lv_obj_clean(folder);
     auto* title=lv_label_create(folder);lv_label_set_text(title,parent);
     lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_white(),0);
+    unsigned shown=0;
     for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
-        auto* e=tool_catalog_entry(i);if(strcmp(e->parent,parent))continue;
+        auto* e=tool_catalog_entry(i);if(strcmp(e->parent,parent)||!tool_policy_enabled(e->reference))continue;
+        ++shown;
         auto* b=lv_button_create(folder);lv_obj_set_size(b,350,60);
         auto* l=lv_label_create(b);lv_label_set_text(l,e->label);lv_obj_center(l);
         lv_obj_add_event_cb(b,[](lv_event_t* ev){
@@ -105,7 +107,7 @@ bool tool_folder_show(const char* parent){
             if(tool_folder_active()&&folder_status)lv_label_set_text(folder_status,"Tool busy or unavailable");
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
     }
-    folder_status=lv_label_create(folder);lv_label_set_text(folder_status,"");
+    folder_status=lv_label_create(folder);lv_label_set_text(folder_status,shown?"":"No enabled subtools");
     lv_obj_set_style_text_color(folder_status,lv_color_white(),0);
     lv_obj_scroll_to_y(folder,0,LV_ANIM_OFF);lv_screen_load(folder);return true;
 }

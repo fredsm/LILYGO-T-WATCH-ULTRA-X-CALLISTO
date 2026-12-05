@@ -1,4 +1,5 @@
 #include "stopwatch_screen.h"
+#include "tool_policy.h"
 #include <LilyGoLib.h>
 
 // Defined elsewhere.
@@ -266,6 +267,7 @@ void stopwatch_screen_create()
 
 void stopwatch_screen_show()
 {
+    if(!tool_policy_enabled("tool:time/stopwatch"))return;
     lv_scr_load(stopwatch_screen);
 }
 
@@ -273,6 +275,8 @@ bool stopwatch_screen_is_active()
 {
     return lv_screen_active() == stopwatch_screen;
 }
+
+void stopwatch_policy_stop(){if(s_running)on_start_stop(nullptr);}
 
 bool stopwatch_is_running()
 {

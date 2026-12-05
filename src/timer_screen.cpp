@@ -1,4 +1,5 @@
 #include "timer_screen.h"
+#include "tool_policy.h"
 #include "alarm.h"     // alarm_play_chime_loop / alarm_stop_chime_loop
 #include <LilyGoLib.h>
 #include <stdio.h>
@@ -603,6 +604,7 @@ void timer_screen_create()
 
 void timer_screen_show()
 {
+    if(!tool_policy_enabled("tool:time/timer"))return;
     // If a timer's already running, drop the user back into the running
     // view rather than the setting view (it'd be confusing to land on
     // the rollers while a timer is counting down behind them).
@@ -615,6 +617,8 @@ bool timer_screen_is_active()
 {
     return lv_screen_active() == timer_screen;
 }
+
+void timer_policy_stop(){if(s_state==TS_EXPIRED)on_dismiss(nullptr);else if(s_state!=TS_IDLE)on_reset_btn(nullptr);}
 
 bool timer_is_running()
 {

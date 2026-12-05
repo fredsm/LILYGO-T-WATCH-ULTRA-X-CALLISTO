@@ -291,7 +291,7 @@ void adsb_screen_create()
 
 void adsb_screen_show()
 {
-    if(!tool_policy_enabled("API Tools"))return;
+    if(!tool_policy_enabled("tool:api/adsb"))return;
     if (!s_screen) adsb_screen_create();
     s_active = true;
     s_prev_count = 0;

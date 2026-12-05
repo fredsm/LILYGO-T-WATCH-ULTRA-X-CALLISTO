@@ -10,3 +10,4 @@ bool timer_screen_is_active();
 // for the actively-running state to match the user's mental model of
 // "the timer is running."
 bool timer_is_running();
+void timer_policy_stop();

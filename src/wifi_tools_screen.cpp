@@ -15,10 +15,12 @@ lv_obj_t* screen=nullptr;
 lv_obj_t* arp=nullptr;
 lv_obj_t* arp_list=nullptr;
 bool diagnostics=false;
-void button(const char* text,int y,lv_event_cb_t cb){
+lv_obj_t* buttons[4];
+lv_obj_t* empty=nullptr;
+lv_obj_t* button(const char* text,int y,lv_event_cb_t cb){
     auto* b=lv_button_create(screen);lv_obj_set_size(b,350,66);lv_obj_align(b,LV_ALIGN_TOP_MID,0,y);
     auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);
-    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
 void arp_snapshot(){
     lv_obj_clean(arp_list);
@@ -45,10 +47,11 @@ void wifi_tools_screen_create(){
     screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"WiFi");lv_obj_align(title,LV_ALIGN_TOP_MID,0,30);
     lv_obj_set_style_text_color(title,lv_color_white(),0);
-    button("Networks / LAN",70,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Networks);});
-    button("Network Diagnostics",155,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Diagnostics);});
-    button("Camera Service Discovery",240,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Cameras);});
-    button("ARP Audit",325,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::ArpAudit);});
+    buttons[0]=button("Networks / LAN",70,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Networks);});
+    buttons[1]=button("Network Diagnostics",155,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Diagnostics);});
+    buttons[2]=button("Camera Service Discovery",240,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Cameras);});
+    buttons[3]=button("ARP Audit",325,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::ArpAudit);});
+    empty=lv_label_create(screen);lv_label_set_text(empty,"No enabled subtools");lv_obj_set_style_text_color(empty,lv_color_white(),0);lv_obj_align(empty,LV_ALIGN_TOP_MID,0,120);
     lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_tools_screen_back();},LV_EVENT_GESTURE,nullptr);
     arp=lv_obj_create(nullptr);lv_obj_set_style_bg_color(arp,lv_color_black(),0);
     lv_obj_set_style_pad_all(arp,24,0);lv_obj_set_flex_flow(arp,LV_FLEX_FLOW_COLUMN);
@@ -62,7 +65,16 @@ void wifi_tools_screen_create(){
 }
 void wifi_tools_screen_show(){
     if(!tool_policy_enabled("WiFi"))return;
-    wifi_tools_screen_create();diagnostics=false;lv_scr_load(screen);
+    wifi_tools_screen_create();diagnostics=false;const ToolId ids[]={ToolId::Networks,ToolId::Diagnostics,ToolId::Cameras,ToolId::ArpAudit};
+    unsigned shown=0;
+    for(unsigned i=0;i<sizeof(ids)/sizeof(*ids);++i){
+        if(tool_policy_enabled(tool_catalog_entry(static_cast<unsigned>(ids[i]))->reference)){
+            lv_obj_clear_flag(buttons[i],LV_OBJ_FLAG_HIDDEN);
+            lv_obj_align(buttons[i],LV_ALIGN_TOP_MID,0,70+85*shown);++shown;
+        }else lv_obj_add_flag(buttons[i],LV_OBJ_FLAG_HIDDEN);
+    }
+    if(shown)lv_obj_add_flag(empty,LV_OBJ_FLAG_HIDDEN);else lv_obj_clear_flag(empty,LV_OBJ_FLAG_HIDDEN);
+    lv_scr_load(screen);
 }
 bool wifi_tools_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool wifi_tools_screen_back(){
@@ -74,5 +86,5 @@ bool wifi_tools_screen_back(){
     return false;
 }
 
-void wifi_tools_show_diagnostics(){if(tool_policy_enabled("WiFi")){wifi_tools_screen_create();diagnostics=true;wifi_radio_screen_show();}}
-void wifi_tools_show_arp(){if(tool_policy_enabled("WiFi")){wifi_tools_screen_create();arp_snapshot();}}
+void wifi_tools_show_diagnostics(){if(tool_policy_enabled("tool:wifi/diagnostics")){wifi_tools_screen_create();diagnostics=true;wifi_radio_screen_show();}}
+void wifi_tools_show_arp(){if(tool_policy_enabled("tool:wifi/arp-audit")){wifi_tools_screen_create();arp_snapshot();}}

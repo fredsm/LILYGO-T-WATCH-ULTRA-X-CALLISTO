@@ -303,7 +303,7 @@ void gatt_explorer_screen_create()
 
 void gatt_explorer_screen_show()
 {
-    if(!tool_policy_enabled("BLE Audit")||ble_signatures_monitoring())return;
+    if(!tool_policy_enabled("tool:ble-audit/gatt")||ble_signatures_monitoring())return;
     s_dev_n = 0; s_view = VIEW_LIST;
     lv_scr_load(s_scr);
     s_pending_scan = true;

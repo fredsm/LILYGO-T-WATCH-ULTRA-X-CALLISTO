@@ -144,7 +144,7 @@ void rid_spoof_screen_create()
 
 void rid_spoof_screen_show()
 {
-    if(!tool_policy_enabled("BLE Spoof"))return;
+    if(!tool_policy_enabled("tool:ble-spoof/rid"))return;
     s_spoofing = false;
     set_btn(false);
     lv_scr_load(s_scr);

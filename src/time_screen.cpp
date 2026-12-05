@@ -1,6 +1,9 @@
 #include "shortcut_registry.h"
+#include "tool_policy.h"
 #include "edge_navigation.h"
 #include "time_screen.h"
+static lv_obj_t* time_tiles[4];
+static lv_obj_t* time_empty;
 #include "tools_screen.h"
 #include "tools_screen.h"
 #include "alarm_screen.h"
@@ -406,6 +409,7 @@ void time_screen_create()
     lv_obj_t *t_timer     = make_tile(grid, "Timer");
     lv_obj_t *t_calendar  = make_tile(grid, "Calendar");
 
+    time_tiles[0]=t_alarm;time_tiles[1]=t_stopwatch;time_tiles[2]=t_timer;time_tiles[3]=t_calendar;
     draw_alarm_icon(t_alarm);
     draw_stopwatch_icon(t_stopwatch);
     draw_timer_icon(t_timer);
@@ -428,10 +432,21 @@ void time_screen_create()
         }
     }
 
+    time_empty=lv_label_create(grid);lv_label_set_text(time_empty,"No enabled subtools");lv_obj_set_style_text_color(time_empty,lv_color_white(),0);
     lv_obj_add_event_cb(time_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 }
 
-void time_screen_show()       { lv_scr_load(time_screen); }
+void time_screen_show(){
+    const ToolId ids[]={ToolId::Alarm,ToolId::Stopwatch,ToolId::Timer,ToolId::Calendar};
+    unsigned shown=0;
+    for(unsigned i=0;i<4;++i){
+        if(tool_policy_enabled(tool_catalog_entry(static_cast<unsigned>(ids[i]))->reference)){
+            lv_obj_clear_flag(time_tiles[i],LV_OBJ_FLAG_HIDDEN);++shown;
+        }else lv_obj_add_flag(time_tiles[i],LV_OBJ_FLAG_HIDDEN);
+    }
+    if(shown)lv_obj_add_flag(time_empty,LV_OBJ_FLAG_HIDDEN);else lv_obj_clear_flag(time_empty,LV_OBJ_FLAG_HIDDEN);
+    lv_scr_load(time_screen);
+}
 bool time_screen_is_active()  { return lv_screen_active() == time_screen; }
 
 void time_screen_show_from_clock(){entered_from_clock=true;entered_from_shortcuts=false;time_screen_show();}

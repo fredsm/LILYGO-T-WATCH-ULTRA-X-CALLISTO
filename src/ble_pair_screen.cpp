@@ -309,7 +309,7 @@ void ble_pair_screen_create()
 
 void ble_pair_screen_show()
 {
-    if(!tool_policy_enabled("BLE Audit"))return;
+    if(!tool_policy_enabled("tool:ble-audit/scanner"))return;
     s_last_shown = -1;
     build_list();
     update_status();

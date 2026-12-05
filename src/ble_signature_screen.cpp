@@ -246,7 +246,7 @@ void ble_signature_screen_create(){
     lv_timer_create(tick,250,nullptr);
 }
 void ble_signature_screen_show(){
-    if(!tool_policy_enabled("BLE Audit"))return;
+    if(!tool_policy_enabled("tool:ble-audit/scanner"))return;
     ble_signatures_load();page=Page::Rules;confirm=Confirm::None;show_list();lv_scr_load(screen);
 }
 void ble_signature_screen_prefill(const char* name){ble_signature_screen_show();if(ble_signature_screen_is_active())edit(ble_signatures_count(),name);}

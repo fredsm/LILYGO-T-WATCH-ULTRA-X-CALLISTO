@@ -1,4 +1,5 @@
 #include "calmati_remote.h"
+#include "tool_policy.h"
 #include "wifi_creds.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -15,6 +16,7 @@ bool calmati_is_connected() {
 }
 
 bool calmati_connect(uint32_t timeout_ms) {
+  if(!tool_policy_enabled("tool:api/dongle"))return false;
   if (calmati_is_connected()) return true;
 
   char pass[64];

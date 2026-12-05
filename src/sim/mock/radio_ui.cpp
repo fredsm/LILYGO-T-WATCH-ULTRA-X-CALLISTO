@@ -32,7 +32,7 @@ int pager_scan_current_idx(){return 0;}
 bool pager_transmit_pocsag(uint32_t,PagerFunc,const char*,PagerMode,float){return false;}
 bool pager_transmit_flex(uint32_t,const char*,float){return false;}
 void adsb_start(){
-    if(!tool_policy_enabled("API Tools"))return;d=true;++seq;}
+    if(!tool_policy_enabled("tool:api/adsb"))return;d=true;++seq;}
 void adsb_stop(){d=false;++seq;}
 bool adsb_is_running(){return d;}
 int adsb_get(AdsbAircraft* out,int max){if(!d||max<1)return 0;*out={"SIM001","000001",0,0,12000,220,90,3,45,false};return 1;}

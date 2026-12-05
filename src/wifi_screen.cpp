@@ -612,7 +612,7 @@ void wifi_screen_create()
 
 void wifi_screen_show()
 {
-    if(!tool_policy_enabled("WiFi"))return;
+    if(!tool_policy_enabled("tool:wifi/networks"))return;
     exit_password_mode();
     s_net_count=wifi_discovery_count();
     if (wifi_discovery_state()==WifiDiscoveryState::Running){

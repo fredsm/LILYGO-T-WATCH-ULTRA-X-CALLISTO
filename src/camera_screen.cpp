@@ -45,7 +45,7 @@ void camera_screen_create(){
     lv_timer_create(update,500,nullptr);
 }
 void camera_screen_show(){
-    if(!tool_policy_enabled("WiFi"))return;
+    if(!tool_policy_enabled("tool:wifi/cameras"))return;
     camera_screen_stop();lv_obj_clean(list);
     lv_label_set_text(status,"Inspect services on networks you administer. No credential attempts.");
     lv_scr_load(screen);

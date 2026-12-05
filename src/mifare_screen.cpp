@@ -231,7 +231,7 @@ void mifare_screen_create()
 
 void mifare_screen_show()
 {
-    if(!tool_policy_enabled("NFC")||nfc_reader_owner()!=NfcOwner::None)return;
+    if(!tool_policy_enabled("tool:nfc/mifare")||nfc_reader_owner()!=NfcOwner::None)return;
     s_shown_card = false;
     s_dict_was_running = false;
     lv_label_set_text(info_label, "");

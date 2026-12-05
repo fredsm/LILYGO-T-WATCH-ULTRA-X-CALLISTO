@@ -10,6 +10,7 @@ void nfc_screen_worker(); // call from loop() — no-op when idle
 void nfc_screen_set_powered(bool on);
 
 void nfc_tools_show();
+void nfc_tools_stop();
 void nfc_tools_return();
 bool nfc_tools_back();
 

@@ -153,7 +153,7 @@ static void on_scan_result(esp_ble_gap_cb_param_t *param) {
 
 // ---- public API -------------------------------------------------------------
 bool bpa_start() {
-    if(!tool_policy_enabled("BLE Audit"))return false;
+    if(!tool_policy_enabled("tool:ble-audit/scanner"))return false;
     if (s_running) return true;
     if (!ensure_psram_table(s_dev,BPA_MAX_DEVICES,MemoryOwner::BLEAudit) || !ensure_psram_table(s_sorted,BPA_MAX_DEVICES,MemoryOwner::BLEAudit))return false;
     if (!s_queue) {

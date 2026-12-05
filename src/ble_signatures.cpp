@@ -1,4 +1,5 @@
 #include "ble_signatures.h"
+#include "tool_policy.h"
 #include <Preferences.h>
 #include "status_cache.h"
 #include <cstring>
@@ -209,6 +210,7 @@ bool ble_signatures_select_builtins(uint32_t mask){
 }
 bool ble_signatures_monitoring(){return monitoring;}
 bool ble_signatures_start(){
+    if(!tool_policy_enabled("tool:ble-audit/scanner"))return false;
     ble_signatures_load();if(monitoring)return true;
     bool any=selected_builtins!=0;for(unsigned i=0;i<count;++i)any|=rules[i].enabled;
     if(!any)return false;

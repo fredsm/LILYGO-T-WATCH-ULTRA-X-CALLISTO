@@ -1461,7 +1461,7 @@ void policy_choice(const char* ref,const char* name){
     }
     auto* box=lv_checkbox_create(policy_screen);
     lv_obj_set_width(box,350);lv_checkbox_set_text(box,name);style_checkbox(box);
-    if(tool_policy_enabled(ref))lv_obj_add_state(box,LV_STATE_CHECKED);
+    if(tool_policy_configured_enabled(ref))lv_obj_add_state(box,LV_STATE_CHECKED);
     unsigned index=policy_refs.size();policy_refs.emplace_back(ref);
     lv_obj_add_event_cb(box,[](lv_event_t* e){
         auto i=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
@@ -1494,9 +1494,18 @@ void tools_manager_show(){
     auto* title=policy_label("TOOLS MANAGER",lv_color_hex(0x00cc88));
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
     lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);
-    policy_status=policy_label("Checked = enabled. Changes save immediately. Disabled tools stop and disappear from Tools and shortcuts.",lv_color_hex(0xdce6ef));
+    policy_status=policy_label("Checked = enabled. Changes save immediately. A disabled folder blocks its subtools without changing their saved selections.",lv_color_hex(0xdce6ef));
     policy_label("BUILT-IN TOOLS",lv_color_hex(0x65caff));
-    for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)policy_choice(layout_tool_name(i),layout_tool_name(i));
+    for(unsigned i=0;i<TOOL_ROOT_COUNT;++i){
+        const auto* root=tool_catalog_entry(i);
+        policy_choice(root->reference,root->label);
+        for(unsigned j=TOOL_ROOT_COUNT;j<TOOL_CATALOG_COUNT;++j){
+            const auto* child=tool_catalog_entry(j);
+            if(strcmp(child->parent,root->reference))continue;
+            std::string label=std::string(root->label)+" / "+child->label;
+            policy_choice(child->reference,label.c_str());
+        }
+    }
     policy_label("Tools Manager (always enabled)",lv_color_hex(0x65ffb4));
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_enabled()){

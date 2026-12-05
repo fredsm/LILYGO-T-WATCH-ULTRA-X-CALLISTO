@@ -6,6 +6,18 @@
 #include "subghz_radio_screen.h"
 #include "tool_policy.h"
 #include "layout_config.h"
+#include "shortcut_registry.h"
+#include "car_screen.h"
+#include "map_screen.h"
+#include "gps_navigation_screen.h"
+#include "gps_manager.h"
+#include "nfc_screen.h"
+#include "nfc_write_screen.h"
+#include "nfc_memory_screen.h"
+#include "wifi_screen.h"
+#include "alarm.h"
+#include "timer_screen.h"
+#include "stopwatch_screen.h"
 #include "tools_screen.h"
 #include "cam_audit.h"
 #include <Preferences.h>
@@ -57,10 +69,11 @@
 #include "json_session.h"
 #endif
 namespace {
+static_assert(TOOL_CATALOG_COUNT<=64,"Expand policy bitmap for additional tools");
 std::atomic<uint32_t> low{0},high{0};
 std::vector<std::string> disabled; // UI owner only (add-on references)
 int builtin(const char* ref){
-    return layout_tool_id(ref);
+    return tool_catalog_index(ref);
 }
 bool known(const char* ref){
     if(builtin(ref)>=0)return true;
@@ -79,6 +92,26 @@ void publish(){
 }
 void stop(const char* ref){
     auto is=[&](const char* name){return !strcmp(ref,name);};
+    switch(static_cast<ToolId>(builtin(ref))){
+        case ToolId::Adsb: adsb_screen_stop();return;
+        case ToolId::Car: car_screen_stop();return;
+        case ToolId::Map: map_screen_stop();return;
+        case ToolId::Waypoints: gps_manager_release(GpsClient::Waypoints);return;
+        case ToolId::Track: gps_track_stop();return;
+        case ToolId::NfcReader: nfc_tools_stop();nfc_write_screen_stop();nfc_memory_screen_stop();return;
+        case ToolId::Mifare: mifare_screen_stop();return;
+        case ToolId::BleScanner: ble_signatures_stop();bpa_stop();ble_pair_screen_stop();return;
+        case ToolId::Drone: drone_screen_stop();return;
+        case ToolId::Gatt: gatt_explorer_screen_stop();return;
+        case ToolId::BleTests: ble_spoof_screen_stop();return;
+        case ToolId::Rid: rid_spoof_screen_stop();return;
+        case ToolId::Networks: if(wifi_screen_is_active())wifi_discovery_stop();if(!camera_screen_is_active())pingsweep_stop();portscan_stop();return;
+        case ToolId::Cameras: camera_screen_stop();return;
+        case ToolId::Alarm: alarm_policy_stop();return;
+        case ToolId::Stopwatch: stopwatch_policy_stop();return;
+        case ToolId::Timer: timer_policy_stop();return;
+        default: break;
+    }
     if(is("WiFi Audit"))wifi_audit_screen_stop();
     else if(is("Wardriver"))wardriver_screen_stop();
     else if(is("Analyze")){radio_analyze_screen_stop();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();}
@@ -112,7 +145,7 @@ bool tool_policy_protected(const char* ref){
     return ref&&(!strcmp(ref,"Time")||!strcmp(ref,"Task Mgr")||!strcmp(ref,"Layout Manager")||
                  !strcmp(ref,"Tools Manager")||!strcmp(ref,"Add-on Manager")||!strcmp(ref,"Memory Details"));
 }
-bool tool_policy_enabled(const char* ref){
+bool tool_policy_configured_enabled(const char* ref){
     if(!ref||tool_policy_protected(ref))return true;
     int i=builtin(ref);
     if(i>=0)return !(i<32?(low.load()&(uint32_t(1)<<i)):(high.load()&(uint32_t(1)<<(i-32))));
@@ -120,6 +153,12 @@ bool tool_policy_enabled(const char* ref){
     if(twatch::addons::tool_reference(ref))return std::find(disabled.begin(),disabled.end(),ref)==disabled.end();
 #endif
     return true;
+}
+bool tool_policy_enabled(const char* ref){
+    if(!tool_policy_configured_enabled(ref))return false;
+    int i=builtin(ref);
+    const auto* entry=i>=0?tool_catalog_entry(i):nullptr;
+    return !entry||!entry->parent||tool_policy_configured_enabled(entry->parent);
 }
 void tool_policy_load(){
     Preferences p;disabled.clear();
@@ -136,7 +175,7 @@ void tool_policy_load(){
 }
 bool tool_policy_set(const char* ref,bool enabled){
     if(!known(ref)||tool_policy_protected(ref))return false;
-    if(tool_policy_enabled(ref)==enabled)return true;
+    if(tool_policy_configured_enabled(ref)==enabled)return true;
     auto next=disabled;
     if(enabled)next.erase(std::remove(next.begin(),next.end(),ref),next.end());else next.push_back(ref);
     std::string data="\n";for(auto& entry:next)data+=entry+"\n";

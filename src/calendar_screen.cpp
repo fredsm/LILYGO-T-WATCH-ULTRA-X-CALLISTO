@@ -1,4 +1,5 @@
 #include "calendar_screen.h"
+#include "tool_policy.h"
 #include <LilyGoLib.h>
 #include <time.h>
 #include <stdio.h>
@@ -286,6 +287,7 @@ void calendar_screen_create()
 
 void calendar_screen_show()
 {
+    if(!tool_policy_enabled("tool:time/calendar"))return;
     // Always open on today's month — the prev/next chevrons can page from
     // there.
     struct tm now;

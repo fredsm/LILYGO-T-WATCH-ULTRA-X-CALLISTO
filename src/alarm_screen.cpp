@@ -1,4 +1,5 @@
 #include "alarm_screen.h"
+#include "tool_policy.h"
 #include "alarm.h"
 #include <LilyGoLib.h>
 #include <time.h>
@@ -549,6 +550,7 @@ void alarm_screen_create()
 
 void alarm_screen_show()
 {
+    if(!tool_policy_enabled("tool:time/alarm"))return;
     bool use_12h = clock_screen_uses_12h();
 
     // Refresh roller options for the current mode. lv_roller_set_options

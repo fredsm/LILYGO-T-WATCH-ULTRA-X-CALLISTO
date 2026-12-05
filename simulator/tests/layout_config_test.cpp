@@ -263,6 +263,48 @@ int main(){
     CHECK(tool_catalog_open(ToolId::BleAudit));CHECK(tool_folder_active());
     CHECK(label(lv_screen_active(),"Advertisement Audit")&&label(lv_screen_active(),"GATT Explorer"));
     CHECK(tool_folder_back());
+    // Individual child switches live in Tools Manager, not the top-level grid.
+    tools_manager_show();pump();
+    lv_obj_t* adsb_box=nullptr;
+    unsigned child_switches=0;
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* row=lv_obj_get_child(lv_screen_active(),i);
+        if(!lv_obj_check_type(row,&lv_checkbox_class))continue;
+        const char* text=lv_checkbox_get_text(row);
+        if(strstr(text," / "))++child_switches;
+        if(!strcmp(text,"API Tools / ADS-B Radar"))adsb_box=row;
+    }
+    CHECK(child_switches>=TOOL_CHILD_COUNT&&adsb_box&&lv_obj_has_state(adsb_box,LV_STATE_CHECKED));
+    lv_obj_clear_state(adsb_box,LV_STATE_CHECKED);lv_obj_send_event(adsb_box,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+    CHECK(!tool_policy_configured_enabled("tool:api/adsb")&&!tool_policy_enabled("tool:api/adsb"));
+    CHECK(tool_policy_enabled("tool:api/dongle")&&tool_policy_enabled("API Tools"));
+    tool_policy_load();CHECK(!tool_policy_enabled("tool:api/adsb"));
+    CHECK(!tool_catalog_open(ToolId::Adsb)&&!tool_catalog_open_from_folder(ToolId::Adsb));
+    CHECK(tool_catalog_open(ToolId::Api));pump();
+    auto* hidden_adsb=label(lv_screen_active(),"ADS-B Radar (Internet)");
+    CHECK(hidden_adsb&&lv_obj_has_flag(lv_obj_get_parent(hidden_adsb),LV_OBJ_FLAG_HIDDEN));
+    CHECK(!lv_obj_has_flag(lv_obj_get_parent(label(lv_screen_active(),"T-Dongle-C5 (LAN)")),LV_OBJ_FLAG_HIDDEN));
+    CHECK(tool_shortcuts_show_first()&&!label(lv_screen_active(),"ADS-B Radar"));
+    CHECK(tool_policy_set("API Tools",false));
+    CHECK(!tool_policy_enabled("tool:api/dongle")&&tool_policy_configured_enabled("tool:api/dongle"));
+    CHECK(tool_policy_set("tool:api/dongle",false));
+    CHECK(tool_policy_set("tool:api/adsb",true));
+    CHECK(!tool_policy_enabled("tool:api/adsb")&&tool_policy_configured_enabled("tool:api/adsb"));
+    tool_policy_load();
+    CHECK(tool_policy_set("API Tools",true));
+    CHECK(tool_policy_enabled("tool:api/adsb")&&!tool_policy_enabled("tool:api/dongle"));
+    CHECK(tool_policy_set("tool:api/dongle",true));
+    CHECK(tool_policy_set("tool:gps/car",false));
+    CHECK(tool_catalog_open(ToolId::Gps)&&!label(lv_screen_active(),"Car Finder"));
+    CHECK(label(lv_screen_active(),"Offline Map")&&!tool_catalog_open_from_folder(ToolId::Car));
+    CHECK(tool_policy_set("tool:gps/car",true));
+    CHECK(tool_policy_set("tool:time/timer",false));
+    CHECK(tool_catalog_open(ToolId::Time));
+    auto* hidden_timer=label(lv_screen_active(),"Timer");
+    CHECK(hidden_timer&&lv_obj_has_flag(lv_obj_get_parent(hidden_timer),LV_OBJ_FLAG_HIDDEN));
+    CHECK(!tool_catalog_open(ToolId::Timer)&&tool_policy_enabled("tool:time/alarm"));
+    sim::show_home();layout_open_home(HomeInput::Power);CHECK(lv_screen_active()==home);
+    CHECK(tool_policy_set("tool:time/timer",true));
     CHECK(tool_policy_set("API Tools",false));CHECK(!tool_catalog_open(adsb_feature));
     sim::show_home();pump();CHECK(tool_shortcuts_show_first());
     CHECK(!label(lv_screen_active(),"ADS-B Radar"));

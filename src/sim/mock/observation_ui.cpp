@@ -28,7 +28,7 @@ void wifi_beacon_remove(wifi_beacon_cb_t cb){consumers.erase(std::remove(consume
 bool wifi_beacon_active(){return !consumers.empty();}
 void wifi_beacon_set_data_capture(bool){}
 bool cam_audit_start(){
-    if(!tool_policy_enabled("WiFi"))return false;camera=true;cam_queued=true;return true;}
+    if(!tool_policy_enabled("tool:wifi/cameras"))return false;camera=true;cam_queued=true;return true;}
 void cam_audit_stop(){camera=false;cam_queued=false;}
 bool cam_audit_is_running(){return camera&&cam_queued;}
 CamAuditPhase cam_audit_phase(){return camera?(cam_queued?CA_PROBE:CA_DONE):CA_IDLE;}

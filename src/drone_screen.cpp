@@ -210,7 +210,7 @@ void drone_screen_create()
 
 void drone_screen_show()
 {
-    if(!tool_policy_enabled("BLE Audit"))return;
+    if(!tool_policy_enabled("tool:ble-audit/drone"))return;
     s_dr_n = 0;
     lv_scr_load(s_scr);
     s_pending_scan = true;

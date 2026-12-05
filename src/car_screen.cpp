@@ -239,7 +239,7 @@ static void car_screen_create()
 
 void car_screen_show()
 {
-    if(!tool_policy_enabled("GPS")||!gps_manager_acquire(GpsClient::Car))return;
+    if(!tool_policy_enabled("tool:gps/car")||!gps_manager_acquire(GpsClient::Car))return;
     if (!s_screen) car_screen_create();
     s_active = true;
     refresh();

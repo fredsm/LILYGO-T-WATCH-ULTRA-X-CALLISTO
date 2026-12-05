@@ -91,7 +91,7 @@ void nfc_memory_screen_create(){
     data=lv_label_create(panel);lv_obj_set_width(data,lv_pct(100));lv_label_set_long_mode(data,LV_LABEL_LONG_WRAP);lv_label_set_text(data,"Capture your own Type 2 tag.");
     lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_memory_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
 }
-void nfc_memory_screen_show(){if(!tool_policy_enabled("NFC"))return;lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
+void nfc_memory_screen_show(){if(!tool_policy_enabled("tool:nfc/reader"))return;lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
 bool nfc_memory_screen_is_active(){return lv_screen_active()==screen;}
 void nfc_memory_screen_stop(){if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}}
 void nfc_memory_screen_worker(){

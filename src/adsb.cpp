@@ -283,7 +283,7 @@ static void adsb_task(void *)
 
 void adsb_start()
 {
-    if(!tool_policy_enabled("API Tools"))return;
+    if(!tool_policy_enabled("tool:api/adsb"))return;
     if (!ensure_psram_table(s_ac,ADSB_MAX,MemoryOwner::ADSB)) return;
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     if (!s_mtx || s_worker_active.exchange(true)) return;

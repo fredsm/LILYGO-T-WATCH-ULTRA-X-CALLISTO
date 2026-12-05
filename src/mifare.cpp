@@ -79,7 +79,7 @@ static void read_active_device()
 
 void mifare_reader_start()
 {
-    if(!tool_policy_enabled("NFC"))return;
+    if(!tool_policy_enabled("tool:nfc/mifare"))return;
     s_have_card = false;
     s_card_ready = false;
     if(!nfc_reader_acquire(NfcOwner::Mifare))return;
@@ -280,7 +280,7 @@ static void dict_task(void *) {
 }
 
 bool mifare_dict_start() {
-    if(!tool_policy_enabled("NFC"))return false;
+    if(!tool_policy_enabled("tool:nfc/mifare"))return false;
     if (!s_dict_done.load()) return s_dict_running.load();
     if (!s_powered || !s_have_card || !s_card.is_classic) return false;
     s_dict_sector = 0; s_dict_found = 0; s_dict_total = s_card.sectors;

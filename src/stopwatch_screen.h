@@ -9,3 +9,4 @@ bool stopwatch_screen_is_active();
 // yet stopped). Paused stopwatches return false. Used by the clock
 // screen to show a green stopwatch icon next to the battery.
 bool stopwatch_is_running();
+void stopwatch_policy_stop();

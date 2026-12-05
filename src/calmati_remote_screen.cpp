@@ -248,7 +248,7 @@ static void build() {
 }
 
 void calmati_remote_screen_show() {
-    if(!tool_policy_enabled("API Tools"))return;
+    if(!tool_policy_enabled("tool:api/dongle"))return;
   if (!s_screen) build();
   s_active = true;
   set_status("Ready", C_MUTE());

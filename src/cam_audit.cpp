@@ -229,7 +229,7 @@ static void audit_task(void *)
 
 bool cam_audit_start()
 {
-    if(!tool_policy_enabled("WiFi"))return false;
+    if(!tool_policy_enabled("tool:wifi/cameras"))return false;
     if (s_run) return true;
     if(s_task)return false;
     if (WiFi.status() != WL_CONNECTED) return false;

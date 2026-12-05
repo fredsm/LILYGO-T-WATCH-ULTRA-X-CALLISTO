@@ -345,7 +345,7 @@ void nfc_write_screen_create()
 
 void nfc_write_screen_show()
 {
-    if(!tool_policy_enabled("NFC"))return;
+    if(!tool_policy_enabled("tool:nfc/reader"))return;
     stop_writing();
     lv_label_set_text(write_btn_label, "Write");
     lv_obj_set_style_bg_color(write_btn, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
