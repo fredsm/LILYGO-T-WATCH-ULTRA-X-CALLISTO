@@ -3,6 +3,10 @@
 #include <stdint.h>
 #include <atomic>
 #include <esp_heap_caps.h>
+#ifndef TWATCH_SIMULATOR
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
 // Ownership tags are stable, bounded and require no heap allocations.
 #define TW_MEMORY_OWNERS(X) \
@@ -16,16 +20,16 @@
  X(Addon,"Add-on buffers") X(Lua,"Lua VM") X(Storage,"Storage") X(CameraAudit,"Camera Audit") \
  X(Weather,"Weather") X(TimeSync,"Time sync") X(Voice,"Voice") X(Mic,"Mic recorder") \
  X(WakeWord,"Wake word") X(Layout,"Layout download") X(Catalog,"Add-on catalog") \
- X(Vault,"Vault working data") X(VaultUI,"Vault UI") X(VaultAudit,"Vault access history") X(Encryption,"Encryption")
+ X(Vault,"Vault working data") X(VaultUI,"Vault UI") X(VaultAudit,"Vault access history") X(Encryption,"Encryption") X(NFC,"NFC working data") X(Pet,"Pet animation") X(Keyboard,"Keyboard sessions") X(Diagnostics,"Diagnostics")
 enum class MemoryOwner : uint8_t {
 #define X(id,label) id,
  TW_MEMORY_OWNERS(X)
 #undef X
  Count
 };
-struct MemoryOwnerStats { uint32_t bytes, peak, failures, stack; };
+struct MemoryOwnerStats { uint32_t bytes, peak, failures, stack, min_stack_free; };
 namespace tw_memory {
-struct Counter { std::atomic<uint32_t> bytes{0}, peak{0}, failures{0}, stack{0}; };
+struct Counter { std::atomic<uint32_t> bytes{0}, peak{0}, failures{0}, stack{0}, min_stack_free{UINT32_MAX}; };
 inline Counter* counters(){ static Counter values[static_cast<unsigned>(MemoryOwner::Count)]; return values; }
 inline Counter& counter(MemoryOwner owner){ return counters()[static_cast<unsigned>(owner)]; }
 inline const char* name(MemoryOwner owner){
@@ -47,10 +51,20 @@ inline void change(MemoryOwner owner,size_t before,size_t after){
 // Task entry/exit accounting: reserved stack size, not measured high-water
 // usage. FreeRTOS reclaims a self-deleting task on its idle task afterward.
 inline void stack_enter(MemoryOwner owner,uint32_t bytes){counter(owner).stack.fetch_add(bytes);}
-inline void stack_leave(MemoryOwner owner,uint32_t bytes){counter(owner).stack.fetch_sub(bytes);}
+inline void record_stack_headroom(MemoryOwner owner,uint32_t free_bytes){
+    auto& value=counter(owner).min_stack_free;uint32_t prior=value.load();
+    while(free_bytes<prior&&!value.compare_exchange_weak(prior,free_bytes)){}
+}
+inline void stack_leave(MemoryOwner owner,uint32_t bytes){
+#ifndef TWATCH_SIMULATOR
+    // ESP-IDF reports unused stack bytes (not upstream FreeRTOS words).
+    record_stack_headroom(owner,uxTaskGetStackHighWaterMark(nullptr));
+#endif
+    counter(owner).stack.fetch_sub(bytes);
+}
 inline void failed(MemoryOwner owner){counter(owner).failures.fetch_add(1);}
 inline MemoryOwnerStats stats(MemoryOwner owner){
-    auto& c=counter(owner);return {c.bytes.load(),c.peak.load(),c.failures.load(),c.stack.load()};
+    auto& c=counter(owner);return {c.bytes.load(),c.peak.load(),c.failures.load(),c.stack.load(),c.min_stack_free.load()};
 }
 // PSRAM only: never silently fall back to the radio's internal heap.
 inline void* allocate(MemoryOwner owner,size_t bytes){

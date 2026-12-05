@@ -1,4 +1,6 @@
 #include "nfc_profiles.h"
+#include "memory_manager.h"
+#include <new>
 #include "tool_policy.h"
 #include <Preferences.h>
 #include <string>
@@ -6,7 +8,13 @@
 #include <cstdio>
 
 namespace {
-NfcProfile profiles[NFC_PROFILE_LIMIT];
+NfcProfile* profiles=nullptr;
+constexpr size_t profile_bytes=NFC_PROFILE_LIMIT*sizeof(NfcProfile);
+struct ProfileCopy {
+    NfcProfile* p=static_cast<NfcProfile*>(tw_memory::allocate(MemoryOwner::NFC,profile_bytes));
+    ProfileCopy(){if(p)for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)new(p+i) NfcProfile(profiles[i]);}
+    ~ProfileCopy(){if(p){memset(static_cast<void*>(p),0,profile_bytes);tw_memory::release(MemoryOwner::NFC,p,profile_bytes);}}
+};
 bool loaded=false,healthy=false;
 bool printable(const char* s,size_t max,bool multiline){
     size_t n=strnlen(s,max+1);if(!n||n>max)return false;
@@ -46,8 +54,14 @@ bool nfc_profile_valid(const NfcProfile& p){
     return true;
 }
 bool nfc_profiles_load(){
-    loaded=true;healthy=false;
-    for(auto& p:profiles)p=NfcProfile{};
+    healthy=false;
+    if(!profiles){
+        profiles=static_cast<NfcProfile*>(tw_memory::allocate(MemoryOwner::NFC,profile_bytes));
+        if(!profiles)return false;
+        for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)new(profiles+i) NfcProfile{};
+    }
+    loaded=true;
+    for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)profiles[i]=NfcProfile{};
     Preferences p;
     // A namespace may not exist at first boot; create it with a read/write
     // handle, but don't overwrite any existing invalid record.
@@ -75,13 +89,13 @@ int nfc_profile_save(int slot,const NfcProfile& profile){
     for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)if(int(i)!=slot&&profiles[i].name[0]&&!strcmp(profiles[i].name,profile.name))return -1;
     if(slot<0){for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)if(!profiles[i].name[0]){slot=i;break;}}
     if(slot<0)return -1;
-    NfcProfile next[NFC_PROFILE_LIMIT];for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)next[i]=profiles[i];next[slot]=profile;
-    return persist(next)?slot:-1;
+    ProfileCopy next;if(!next.p)return -1;next.p[slot]=profile;
+    return persist(next.p)?slot:-1;
 }
 bool nfc_profile_remove(unsigned slot){
     if(!tool_policy_enabled("tool:nfc/saved")||!ready()||slot>=NFC_PROFILE_LIMIT||!profiles[slot].name[0])return false;
-    NfcProfile next[NFC_PROFILE_LIMIT];for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)next[i]=profiles[i];next[slot]=NfcProfile{};
-    return persist(next);
+    ProfileCopy next;if(!next.p)return false;next.p[slot]=NfcProfile{};
+    return persist(next.p);
 }
 bool nfc_profile_from_read(const NfcReadResult& read,NfcProfile& profile){
     if(read.status!=NfcReadStatus::Ok||!read.payload_complete||!read.payload_length||read.payload_length>NFC_PROFILE_PAYLOAD_MAX||memchr(read.payload,0,read.payload_length))return false;

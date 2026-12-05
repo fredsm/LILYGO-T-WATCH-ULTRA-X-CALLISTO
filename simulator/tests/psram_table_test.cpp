@@ -22,6 +22,11 @@ int main(){
     q.close();CHECK(!q&&!q.receive(out)&&!q.send(e)&&tw_memory::stats(owner).bytes==0);
     CHECK(q.open(2,owner)&&!q.receive(out)&&q.send(e));
     q.reset();CHECK(!q.receive(out));q.close();
+    CHECK(tw_memory::stats(owner).min_stack_free==UINT32_MAX);
+    tw_memory::record_stack_headroom(owner,1500);
+    tw_memory::record_stack_headroom(owner,2000);
+    tw_memory::record_stack_headroom(owner,800);
+    CHECK(tw_memory::stats(owner).min_stack_free==800);
     memory_details::Region r{};r.free=45000;r.largest=11000;
     CHECK(memory_details::fragmentation(r)==75);
     r.largest=50000;CHECK(memory_details::fragmentation(r)==0);

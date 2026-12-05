@@ -90,11 +90,18 @@ static void on_gesture(lv_event_t *e)
 
 void mic_screen_create()
 {
+    if(s_screen)return;
     s_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    lv_obj_add_event_cb(s_screen,[](lv_event_t*){
+        s_active=false;
+        if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}
+        auto* old=s_screen;s_screen=nullptr;
+        lv_obj_delete_async(old);
+    },LV_EVENT_SCREEN_UNLOADED,nullptr);
 
     lv_obj_t *title = lv_label_create(s_screen);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, LV_PART_MAIN);

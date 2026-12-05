@@ -1,4 +1,5 @@
 #include "keyboard_manager.h"
+#include "memory_manager.h"
 #include "watch_display_geometry.h"
 #include <new>
 
@@ -52,7 +53,7 @@ void on_delete(lv_event_t* e){
     Session** link=&sessions;
     while(*link&&*link!=s)link=&(*link)->next;
     if(*link)*link=s->next;
-    delete s;
+    s->~Session();tw_memory::release(MemoryOwner::Keyboard,s,sizeof(Session));
 }
 void keep_field_visible(Session* s,lv_obj_t* field){
     if(!s||!field)return;
@@ -102,7 +103,8 @@ lv_obj_t* watch_keyboard_create(lv_obj_t* parent,KeyboardProfile profile){
     lv_obj_set_style_radius(kb,5,LV_PART_ITEMS);
     lv_keyboard_set_popovers(kb,false);
     lv_obj_add_flag(kb,LV_OBJ_FLAG_HIDDEN);
-    auto* s=new(std::nothrow) Session;
+    auto* mem=tw_memory::allocate(MemoryOwner::Keyboard,sizeof(Session));
+    auto* s=mem?new(mem) Session{}:nullptr;
     if(s){
         s->keyboard=kb;s->screen=lv_obj_get_screen(kb);
         s->next=sessions;sessions=s;

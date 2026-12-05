@@ -4,6 +4,7 @@
 #endif
 #include "internal_flash_gate.h"
 #include "layout_config.h"
+#include "memory_manager.h"
 #include "storage_manager.h"
 #include "power_manager.h"
 #include "pin_lock_screen.h"
@@ -39,6 +40,11 @@ constexpr const char* temp_path="/Settings/layout.tmp";
 LayoutConfig* current=nullptr; // UI-owned, allocated after hardware/PSRAM initialization
 LayoutStatus status{LayoutSource::Embedded,false,false};
 enum class ReadResult { Missing, Invalid, Loaded };
+struct LayoutScratch {
+    LayoutConfig* p=static_cast<LayoutConfig*>(tw_memory::allocate(MemoryOwner::Layout,sizeof(LayoutConfig)));
+    LayoutScratch(){if(p)new(p) LayoutConfig{};}
+    ~LayoutScratch(){tw_memory::release(MemoryOwner::Layout,p,sizeof(LayoutConfig));}
+};
 struct Text {
     char* data=nullptr;
     size_t size=0;
@@ -100,8 +106,8 @@ bool settings_dir(){
 }
 bool persist(const char* text,size_t size,LayoutStatus& state){
     if(!settings_dir()||!stage(FFat,temp_path,text,size))return false;
-    LayoutConfig previous;Text old;
-    const bool primary_valid=read_valid(FFat,LAYOUT_PATH,old,previous)==ReadResult::Loaded;
+    LayoutScratch previous;Text old;if(!previous.p)return false;
+    const bool primary_valid=read_valid(FFat,LAYOUT_PATH,old,*previous.p)==ReadResult::Loaded;
     if(state.source==LayoutSource::Internal&&!primary_valid)return false;
     if(primary_valid){
         // Preserve the last known good file across a failed rename or power loss.
@@ -139,7 +145,7 @@ bool export_file(const char* path,const char* temp,const char* backup,const char
 }
 bool layout_prepare(){
     if(current)return true;
-    auto* mem=storage_allocate(sizeof(LayoutConfig));
+    auto* mem=tw_memory::allocate(MemoryOwner::Layout,sizeof(LayoutConfig));
     if(!mem)return false;
     current=new(mem) LayoutConfig(layout_default_config());
     return true;
@@ -167,14 +173,15 @@ LayoutResult layout_save_text(const char* text,size_t length){
     auto* copy=static_cast<char*>(storage_allocate(length+1));
     if(!copy)return LayoutResult::WriteFailed;
     memcpy(copy,text,length);copy[length]=0;
-    LayoutConfig parsed;
-    const bool valid=layout_parse(copy,length,parsed);
+    LayoutScratch parsed;
+    if(!parsed.p){free(copy);return LayoutResult::WriteFailed;}
+    const bool valid=layout_parse(copy,length,*parsed.p);
     free(copy);
     if(!valid)return LayoutResult::InvalidFile;
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
     if(!layout_prepare()||!persist(text,length,status))return LayoutResult::WriteFailed;
-    *current=parsed;status={LayoutSource::Internal,true,false};apply();
+    *current=*parsed.p;status={LayoutSource::Internal,true,false};apply();
     return LayoutResult::Ok;
 }
 // Worker-only transaction. The caller reserves the layout manager until the
@@ -274,9 +281,9 @@ LayoutResult layout_export_sd(bool defaults){
     if(!defaults&&status.source!=LayoutSource::Embedded){
         InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
         if(!mount_flash(status))return LayoutResult::FlashUnavailable;
-        LayoutConfig parsed;
+        LayoutScratch parsed;if(!parsed.p)return LayoutResult::WriteFailed;
         const char* path=status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH;
-        if(read_valid(FFat,path,active,parsed)!=ReadResult::Loaded)return LayoutResult::InvalidFile;
+        if(read_valid(FFat,path,active,*parsed.p)!=ReadResult::Loaded)return LayoutResult::InvalidFile;
         data=active.data;len=active.size;
     }
     const bool ok=defaults?
@@ -318,8 +325,8 @@ LayoutResult layout_set_shortcuts(const char* list){
     Text active; size_t len=0; const char* data=layout_embedded_data(len);
     if(status.source!=LayoutSource::Embedded){
         InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
-        LayoutConfig parsed;
-        if(read_valid(FFat,status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH,active,parsed)!=ReadResult::Loaded)
+        LayoutScratch parsed;if(!parsed.p)return LayoutResult::WriteFailed;
+        if(read_valid(FFat,status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH,active,*parsed.p)!=ReadResult::Loaded)
             return LayoutResult::InvalidFile;
         data=active.data;len=active.size;
     }

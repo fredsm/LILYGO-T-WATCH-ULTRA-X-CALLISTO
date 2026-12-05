@@ -108,24 +108,28 @@ void refresh() {
     }
     lv_label_set_text(spi,bus_text);
     const auto wire=i2c_bus_stats();
-    static char wire_text[1024];
-    bytes=snprintf(wire_text,sizeof(wire_text),
+    constexpr size_t wire_capacity=1024;
+    auto* wire_text=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,wire_capacity));
+    if(wire_text){
+    bytes=snprintf(wire_text,wire_capacity,
         "%s | Failures: %lu\nRecovery: %s | Resumed: %lu\nAdmission timeouts: %lu | Active: %lu us",
         wire.cooling?"Cooldown":wire.active?i2c_client_name(i2c_client(wire.address)):"Idle",
         (unsigned long)wire.failures,wire.recovering?"Pending":"OK",(unsigned long)wire.recoveries,
         (unsigned long)wire.admission_timeouts,(unsigned long)wire.active_us);
     pos=bytes>0?size_t(bytes):0;
-    for(unsigned i=0;i<static_cast<unsigned>(I2cClient::Count) && pos<sizeof(wire_text);++i){
+    for(unsigned i=0;i<static_cast<unsigned>(I2cClient::Count) && pos<wire_capacity;++i){
         const auto& c=wire.clients[i];
-        const int n=snprintf(wire_text+pos,sizeof(wire_text)-pos,
+        const int n=snprintf(wire_text+pos,wire_capacity-pos,
             "\n%s: %lu tx | %lu NACK | %lu timeout\n%lu other err | %lu deferred\nMax wait: %lu us | Transfer: %lu us",
             i2c_client_name(static_cast<I2cClient>(i)),(unsigned long)c.transactions,
             (unsigned long)c.nacks,(unsigned long)c.timeouts,(unsigned long)c.errors,(unsigned long)c.deferred,
             (unsigned long)c.max_wait_us,(unsigned long)c.max_transfer_us);
-        if(n<0 || size_t(n)>=sizeof(wire_text)-pos)break;
+        if(n<0 || size_t(n)>=wire_capacity-pos)break;
         pos+=size_t(n);
     }
     lv_label_set_text(i2c,wire_text);
+    tw_memory::release(MemoryOwner::Diagnostics,wire_text,wire_capacity);
+    }else lv_label_set_text(i2c,"I2C detail unavailable: low PSRAM");
     const auto display=qspi_display_stats();
     lv_label_set_text_fmt(qspi,
         "%s | %s\nFlushes: %lu | Completed: %lu\nDropped: %lu | Commands: %lu\nTimeouts: %lu | Errors: %lu | Recovered: %lu\nActive: %lu us | Max wait: %lu us\nMax submit: %lu us | Queued-to-reap: %lu us\nPixel data: %lu KB | DMA staging: %u KB",
@@ -358,17 +362,19 @@ void refresh_details(){
         auto owner=static_cast<MemoryOwner>(i);const auto& m=live->owners[i];
         if(last_rows&&rendered_revision==baseline_revision&&lv_label_get_text(owner_rows[i])[0]){
             const auto& old=last_rows[i];
-            if(old.bytes==m.bytes&&old.peak==m.peak&&old.stack==m.stack&&old.failures==m.failures)continue;
+            if(old.bytes==m.bytes&&old.peak==m.peak&&old.stack==m.stack&&old.failures==m.failures&&old.min_stack_free==m.min_stack_free)continue;
         }
         if(last_rows)last_rows[i]=m;
+        char headroom[48]="Not measured";
+        if(m.min_stack_free!=UINT32_MAX)snprintf(headroom,sizeof(headroom),"%lu B",(unsigned long)m.min_stack_free);
         if(baseline_valid){
             const auto& b=baseline->owners[i];
-            lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu\nDelta PSRAM %+ld B | Stack %+ld B",
-                tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,
+            lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu\nMin worker headroom: %s\nDelta PSRAM %+ld B | Stack %+ld B",
+                tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,headroom,
                 (long)delta(m.bytes,b.bytes),(long)delta(m.stack,b.stack));
-        }else lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu%s",
+        }else lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu%s\nMin worker headroom: %s",
             tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,
-            m.stack?" | Worker active":m.bytes?" | Buffer present":" | No tracked allocation");
+            m.stack?" | Worker active":m.bytes?" | Buffer present":" | No tracked allocation",headroom);
     }
     rendered_revision=baseline_revision;
 }
@@ -411,7 +417,7 @@ void create_details(){
     comparison_label=detail_label("");
     detail_label("TASK STACKS",true);task_label=detail_label("");
     detail_label("TRACKED TOOL ALLOCATIONS",true);
-    detail_label("Stack bytes are active worker reservations, not high-water usage. A zero stack does not mean a tool is stopped. Buffers may be retained for history.");
+    detail_label("Stack bytes are active reservations; minimum headroom is sampled by workers at exit. A zero stack does not mean a tool is stopped. Buffers may be retained for history.");
     for(unsigned i=0;i<owner_count;++i)owner_rows[i]=detail_label("");
     lv_timer_create([](lv_timer_t*){if(memory_details_screen_is_active())refresh_details();},3000,nullptr);
 }

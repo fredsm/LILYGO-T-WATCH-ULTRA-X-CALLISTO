@@ -10,7 +10,9 @@
 #include <Arduino.h>
 #include <math.h>
 #include <stdio.h>
-#include "esp_heap_caps.h"
+#include "memory_manager.h"
+#include <src/misc/cache/instance/lv_image_cache.h>
+#include <new>
 
 // The pwnpet is a REAL goldfish (frames from a clip, RGB565 on the SD card at
 // /pwn/fish/NN.bin) that swims in a loop and physically GROWS with XP — baby at
@@ -18,7 +20,7 @@
 // the on-device font has no emoji). XP persists to /pwn/pet.txt. If the SD swim
 // pack is missing it falls back to the single baked still (fish_img).
 enum { PET_BORED = 0, PET_HAPPY, PET_EXCITED, PET_WARY };
-static const char *kSpeech[4] = {
+static const char *const kSpeech[4] = {
     "blub... blub...",
     "swimming the airwaves ~",
     "",                         // EXCITED filled with the peer name at refresh
@@ -44,8 +46,7 @@ static lv_timer_t *s_anim    = nullptr;   // ~12 Hz swim + bob
 static bool       s_active   = false;
 
 // Real swim frames loaded into PSRAM (loaded once, kept).
-static lv_image_dsc_t s_dsc[FISH_MAXF];
-static uint8_t       *s_buf[FISH_MAXF] = { nullptr };
+static lv_image_dsc_t* s_dsc=nullptr;
 static int            s_nframes = 0;
 static bool           s_loaded  = false;
 static int            s_fidx = 0, s_fdir = 1;
@@ -103,6 +104,17 @@ static void save_xp()
 
 // Pull the real swim frames off the SD card into PSRAM (once). Each NN.bin is a
 // raw little-endian RGB565 FISH_W x FISH_H frame; count.txt holds how many.
+static void release_fish_frames(){
+    if(s_fish)lv_image_set_src(s_fish,&fish_img);
+    if(s_dsc){
+        for(int i=0;i<s_nframes;++i){
+            lv_image_cache_drop(&s_dsc[i]);
+            tw_memory::release(MemoryOwner::Pet,const_cast<uint8_t*>(s_dsc[i].data),FISH_BYTES);
+        }
+        tw_memory::release(MemoryOwner::Pet,s_dsc,FISH_MAXF*sizeof(lv_image_dsc_t));s_dsc=nullptr;
+    }
+    s_nframes=0;s_loaded=false;
+}
 static void load_fish_frames()
 {
     StorageAccess sd_access;
@@ -116,17 +128,20 @@ static void load_fish_frames()
     if (cf) { char b[8] = {0}; int n = cf.readBytes(b, 7); cf.close();
               if (n > 0) { int c = atoi(b); if (c > 0 && c < FISH_MAXF) want = c; } }
 
+    s_dsc=static_cast<lv_image_dsc_t*>(tw_memory::allocate(MemoryOwner::Pet,FISH_MAXF*sizeof(lv_image_dsc_t)));
+    if(!s_dsc)return;
     for (int i = 0; i < want; i++) {
         char path[32];
         snprintf(path, sizeof(path), "/pwn/fish/%02d.bin", i);
         File f = SD.open(path, FILE_READ);
         if (!f) break;
         if (f.size() != FISH_BYTES) { f.close(); break; }
-        uint8_t *buf = (uint8_t *)heap_caps_malloc(FISH_BYTES, MALLOC_CAP_SPIRAM);
+        uint8_t *buf = static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::Pet,FISH_BYTES));
         if (!buf) { f.close(); break; }
-        f.read(buf, FISH_BYTES);
+        const size_t got=f.read(buf,FISH_BYTES);
         f.close();
-        s_buf[i] = buf;
+        if(got!=FISH_BYTES){tw_memory::release(MemoryOwner::Pet,buf,FISH_BYTES);break;}
+        new(s_dsc+i) lv_image_dsc_t{};
         s_dsc[i].header.magic  = LV_IMAGE_HEADER_MAGIC;
         s_dsc[i].header.cf     = LV_COLOR_FORMAT_RGB565;
         s_dsc[i].header.w      = FISH_W;
@@ -196,12 +211,21 @@ static void on_gesture(lv_event_t *e)
 
 void pet_screen_create()
 {
+    if(s_screen)return;
     s_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(s_screen, lv_color_make(0x04, 0x10, 0x1c), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){s_active=false;if(s_dirty)save_xp();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+
+    lv_obj_add_event_cb(s_screen,[](lv_event_t*){
+        release_fish_frames();
+        if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}
+        if(s_anim){lv_timer_delete(s_anim);s_anim=nullptr;}
+        auto* old=s_screen;s_screen=nullptr;s_fish=nullptr;
+        lv_obj_delete_async(old);
+    },LV_EVENT_SCREEN_UNLOADED,nullptr);
 
     // The fish — an image whose source is swapped each frame for the swim. Kept
     // in the TOP part of the screen (video-window style), stats below.

@@ -5,6 +5,7 @@
 #include "layout_default_embedded.h"
 #include "storage_manager.h"
 #include <new>
+#include <memory>
 #include <string.h>
 #include <stdlib.h>
 
@@ -133,7 +134,10 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
     // Caller supplies capacity length+1.
     text[length]=0;
     if(length>=3&&uint8_t(text[0])==0xef&&uint8_t(text[1])==0xbb&&uint8_t(text[2])==0xbf)text+=3;
-    LayoutConfig c=base;uint16_t seen=0;
+    // Keep the large add-on reference pool off the caller's stack.
+    auto* mem=storage_allocate(sizeof(LayoutConfig));if(!mem)return false;
+    std::unique_ptr<LayoutConfig,decltype(&free)> scratch(new(mem) LayoutConfig(base),&free);
+    LayoutConfig& c=*scratch;uint16_t seen=0;
     for(char* line=text;line;){
         char* next=strchr(line,'\n');if(next)*next++=0;
         char* hash=strchr(line,'#');if(hash)*hash=0;

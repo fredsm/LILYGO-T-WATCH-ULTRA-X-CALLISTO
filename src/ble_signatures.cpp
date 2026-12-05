@@ -1,4 +1,6 @@
 #include "ble_signatures.h"
+#include "memory_manager.h"
+#include <new>
 #include "tool_policy.h"
 #include <Preferences.h>
 #include "status_cache.h"
@@ -8,13 +10,13 @@
 #include <cctype>
 
 namespace {
-BleSignature rules[BLE_SIGNATURE_MAX]{};
+BleSignature* rules=nullptr;
 unsigned count=0;
 bool loaded=false,monitoring=false;
 uint32_t last[BLE_SIGNATURE_MAX+BLE_BUILTIN_COUNT]{};
 bool seen[BLE_SIGNATURE_MAX+BLE_BUILTIN_COUNT]{};
 uint32_t selected_builtins=0;
-BleSignatureAlert history[BLE_ALERT_MAX]{};
+BleSignatureAlert* history=nullptr;
 unsigned alerts=0,head=0;
 uint32_t revision=0;
 bool keep_history=false,vibrate=true,dirty=false,save_failed=false;
@@ -150,7 +152,14 @@ bool ble_signature_matches(const BleSignature& r,const uint8_t* p,size_t n,int r
     return name&&field;
 }
 void ble_signatures_load(){
-    if(loaded)return;loaded=true;
+    if(loaded)return;
+    rules=static_cast<BleSignature*>(tw_memory::allocate(MemoryOwner::BLEAudit,BLE_SIGNATURE_MAX*sizeof(BleSignature)));
+    if(!rules)return;
+    history=static_cast<BleSignatureAlert*>(tw_memory::allocate(MemoryOwner::BLEAudit,BLE_ALERT_MAX*sizeof(BleSignatureAlert)));
+    if(!history){tw_memory::release(MemoryOwner::BLEAudit,rules,BLE_SIGNATURE_MAX*sizeof(BleSignature));rules=nullptr;return;}
+    for(unsigned i=0;i<BLE_SIGNATURE_MAX;++i)new(rules+i) BleSignature{};
+    for(unsigned i=0;i<BLE_ALERT_MAX;++i)new(history+i) BleSignatureAlert{};
+    loaded=true;
     Preferences p;if(!p.begin("ble-signatures",true))return;
     auto raw=p.getString("rules","");
     selected_builtins=p.getUInt("builtins",0)&BLE_BUILTIN_ALL;
@@ -178,40 +187,40 @@ void ble_signatures_load(){
 unsigned ble_signatures_count(){ble_signatures_load();return count;}
 const BleSignature* ble_signatures_get(unsigned i){ble_signatures_load();return i<count?rules+i:nullptr;}
 bool ble_signatures_put(unsigned i,const BleSignature& value){
-    ble_signatures_load();if(i>count||i>=BLE_SIGNATURE_MAX||!ble_signature_valid(value)||monitoring)return false;
+    ble_signatures_load();if(!loaded||i>count||i>=BLE_SIGNATURE_MAX||!ble_signature_valid(value)||monitoring)return false;
     BleSignature copy[BLE_SIGNATURE_MAX];memcpy(copy,rules,sizeof(copy));copy[i]=value;
     unsigned n=i==count?count+1:count;
     if(!persist(copy,n))return false;memcpy(rules,copy,sizeof(copy));count=n;return true;
 }
 bool ble_signatures_remove(unsigned i){
-    ble_signatures_load();if(i>=count||monitoring)return false;
+    ble_signatures_load();if(!loaded||i>=count||monitoring)return false;
     BleSignature copy[BLE_SIGNATURE_MAX];memcpy(copy,rules,sizeof(copy));
     for(unsigned j=i;j+1<count;++j)copy[j]=copy[j+1];
     if(!persist(copy,count-1))return false;
     memcpy(rules,copy,sizeof(copy));--count;return true;
 }
 bool ble_signatures_select_all(bool enable){
-    ble_signatures_load();if(monitoring)return false;
+    ble_signatures_load();if(!loaded||monitoring)return false;
     BleSignature copy[BLE_SIGNATURE_MAX];memcpy(copy,rules,sizeof(copy));
     for(unsigned i=0;i<count;++i)copy[i].enabled=enable;
     if(!persist(copy,count))return false;memcpy(rules,copy,sizeof(copy));return true;
 }
 bool ble_signatures_replace(const BleSignature* items,unsigned n){
-    ble_signatures_load();if(monitoring||n>BLE_SIGNATURE_MAX||(n&&!items))return false;
+    ble_signatures_load();if(!loaded||monitoring||n>BLE_SIGNATURE_MAX||(n&&!items))return false;
     for(unsigned i=0;i<n;++i)if(!ble_signature_valid(items[i]))return false;
     if(!persist(items,n))return false;
     if(n)memmove(rules,items,n*sizeof(BleSignature));count=n;return true;
 }
 uint32_t ble_signatures_builtin_selection(){ble_signatures_load();return selected_builtins;}
 bool ble_signatures_select_builtins(uint32_t mask){
-    ble_signatures_load();if(monitoring||mask&~BLE_BUILTIN_ALL)return false;
+    ble_signatures_load();if(!loaded||monitoring||mask&~BLE_BUILTIN_ALL)return false;
     Preferences p;if(!p.begin("ble-signatures",false))return false;
     bool ok=p.putUInt("builtins",mask)==sizeof(uint32_t);p.end();if(ok)selected_builtins=mask;return ok;
 }
 bool ble_signatures_monitoring(){return monitoring;}
 bool ble_signatures_start(){
     if(!tool_policy_enabled("tool:ble-audit/scanner"))return false;
-    ble_signatures_load();if(monitoring)return true;
+    ble_signatures_load();if(!loaded)return false;if(monitoring)return true;
     bool any=selected_builtins!=0;for(unsigned i=0;i<count;++i)any|=rules[i].enabled;
     if(!any)return false;
     memset(seen,0,sizeof(seen));monitoring=true;return true;
@@ -247,7 +256,7 @@ unsigned ble_signatures_alert_count(){ble_signatures_load();return alerts;}
 const BleSignatureAlert* ble_signatures_alert(unsigned i){return i<alerts?&history[(head+BLE_ALERT_MAX-i)%BLE_ALERT_MAX]:nullptr;}
 uint32_t ble_signatures_alert_revision(){return revision;}
 bool ble_signatures_clear_alerts(){
-    ble_signatures_load();
+    ble_signatures_load();if(!loaded)return false;
     if(keep_history){
         Preferences p;if(!p.begin("ble-signatures",false))return false;
         p.remove("history");bool ok=!p.isKey("history");p.end();if(!ok)return false;
@@ -256,7 +265,7 @@ bool ble_signatures_clear_alerts(){
 }
 bool ble_signatures_keep_history(){ble_signatures_load();return keep_history;}
 bool ble_signatures_set_keep_history(bool on){
-    ble_signatures_load();if(on==keep_history)return true;
+    ble_signatures_load();if(!loaded)return false;if(on==keep_history)return true;
     Preferences p;if(!p.begin("ble-signatures",false))return false;
     // Remove the old snapshot before changing the preference, including on enable.
     p.remove("history");bool ok=!p.isKey("history")&&p.putBool("keep-history",on)>0;p.end();
@@ -265,7 +274,7 @@ bool ble_signatures_set_keep_history(bool on){
 }
 bool ble_signatures_vibrate(){ble_signatures_load();return vibrate;}
 bool ble_signatures_set_vibrate(bool on){
-    ble_signatures_load();Preferences p;if(!p.begin("ble-signatures",false))return false;
+    ble_signatures_load();if(!loaded)return false;Preferences p;if(!p.begin("ble-signatures",false))return false;
     bool ok=p.putBool("vibrate",on)>0;p.end();if(ok)vibrate=on;return ok;
 }
 void ble_signatures_service(uint32_t now){
@@ -274,6 +283,8 @@ void ble_signatures_service(uint32_t now){
 bool ble_signatures_history_save_failed(){return save_failed;}
 #ifdef TWATCH_SIMULATOR
 void ble_signatures_sim_reboot(){
+    tw_memory::release(MemoryOwner::BLEAudit,rules,BLE_SIGNATURE_MAX*sizeof(BleSignature));rules=nullptr;
+    tw_memory::release(MemoryOwner::BLEAudit,history,BLE_ALERT_MAX*sizeof(BleSignatureAlert));history=nullptr;
     loaded=monitoring=keep_history=dirty=save_failed=false;vibrate=true;count=alerts=head=revision=last_flush=selected_builtins=0;
     memset(seen,0,sizeof(seen));ble_signatures_load();
 }

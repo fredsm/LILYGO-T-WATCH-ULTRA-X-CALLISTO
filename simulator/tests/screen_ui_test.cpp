@@ -1,4 +1,8 @@
 #include "../../src/sim/screens.hpp"
+#include "../../src/memory_manager.h"
+#include <SD.h>
+#include <memory>
+#include <string>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -19,10 +23,19 @@ int main(int argc,char** argv){
  for(std::size_t i=0;i<count;++i){
   const auto& s=entries[i];if(std::strcmp(argv[1],"--all") && std::strcmp(argv[1],s.name))continue;
   std::printf("Opening %s\n",s.name);std::fflush(stdout);
+  const bool pet=!strcmp(s.name,"pet");
+  if(pet)sim_sd_files["/pwn/fish/00.bin"]=std::make_shared<std::string>(256*144*2,'\0');
   for(int pass=0;pass<2;++pass){
    unsigned before=flushes;s.show();pump();
    if(!s.active() || !lv_obj_get_child_count(lv_screen_active()) || flushes==before)return 2;
+   if(pet&&tw_memory::stats(MemoryOwner::Pet).bytes<256*144*2)return 6;
+   auto* opened=lv_screen_active();
    sim::show_home();pump();if(lv_screen_active()!=home)return 3;
+   if(pet&&tw_memory::stats(MemoryOwner::Pet).bytes!=0)return 7;
+   const char* reclaimed[]={"mic","webpanel","espnow","pet","task_manager"};
+   for(auto* name:reclaimed)if(!strcmp(s.name,name)&&lv_obj_is_valid(opened)){
+     std::fprintf(stderr,"Retained screen after unload: %s\n",name);return 5;
+   }
   }
   ++tested;
  }

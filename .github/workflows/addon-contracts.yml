@@ -76,13 +76,15 @@ jobs:
         run: |
           BUILD=.pio/build/twatch_ultra_addon_sdk
           OBJDUMP=$(find ~/.platformio/packages -name xtensa-esp32s3-elf-objdump | head -1)
-          python scripts/memory_report.py "$BUILD/firmware.elf" --objdump "$OBJDUMP" --map "$BUILD/firmware.map" --out "$BUILD/memory-report.md"
+          python scripts/memory_report.py "$BUILD/firmware.elf" --objdump "$OBJDUMP" --map "$BUILD/firmware.map" --out "$BUILD/memory-report.md" --profile twatch_ultra_addon_sdk
           cat "$BUILD/memory-report.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: memory-report-twatch_ultra_addon_sdk
           path: |
             .pio/build/twatch_ultra_addon_sdk/memory-report.md
+            .pio/build/twatch_ultra_addon_sdk/memory-report.json
             .pio/build/twatch_ultra_addon_sdk/firmware.map
           include-hidden-files: true
           if-no-files-found: error

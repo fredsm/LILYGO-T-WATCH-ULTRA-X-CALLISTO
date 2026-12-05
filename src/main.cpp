@@ -1896,12 +1896,12 @@ void setup()
     lv_obj_set_style_text_color(flock_count_label, lv_color_make(0xFF, 0x88, 0x00), LV_PART_MAIN);
     lv_label_set_text(flock_count_label, "0");
 
+    // Boot only navigation/service-coupled screens. Independent tools construct on first open.
     pin_lock_init(clock_screen);
     gps_screen_create();
     lora_screen_create();
     nfc_screen_create();
     nfc_write_screen_create();
-    nfc_memory_screen_create();
     meshtastic_screen_create();
     nodes_screen_create();
     send_message_screen_create();
@@ -1911,23 +1911,12 @@ void setup()
     settings_screen_create();
     layout_manager_screen_create();
     tools_screen_create();
-    espnow_screen_create();
-    threat_radar_screen_create();
-    adsb_screen_create();
-    mic_screen_create();
-    webpanel_screen_create();
-    pet_screen_create();
     pager_screen_create();
     mouse_screen_create();
-    usb_sd_screen_create();
-    sd_manager_screen_create();
     wifi_screen_create();
-    wifi_audit_screen_create();
-    wifi_arp_screen_create();wifi_lan_screen_create();wifi_diagnostics_screen_create();
     wifi_radio_screen_create();
     bluetooth_screen_create();
     portscan_screen_create();
-    radio_analyze_screen_create();
     analyze_screen_create();
     bt_analyze_screen_create();
     band_scanner_screen_create();

@@ -1,4 +1,5 @@
 #include "../../src/nfc_reader_manager.h"
+#include "../../src/memory_manager.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/tool_policy.h"
 #include <LilyGoLib.h>
@@ -20,8 +21,13 @@ int main(){
     sim::show_home();
     nfc_reader_stop_all();
     NfcReadResult r;
+    const auto baseline=tw_memory::stats(MemoryOwner::NFC).bytes;
+    sim_heap_mock::fail_psram=true;
+    CHECK(!nfc_reader_request(NfcReadMode::Ndef)&&!nfc_reader_powered());
+    sim_heap_mock::fail_psram=false;
     auto id=nfc_reader_request(NfcReadMode::Ndef);
     CHECK(id&&nfc_reader_status(id)==NfcReadStatus::Pending&&nfc_reader_powered());
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline+sizeof(NfcReadResult));
     CHECK(!nfc_reader_request(NfcReadMode::CardInfo));
     CHECK(!nfc_reader_acquire(NfcOwner::Writer));
     CHECK(!nfc_reader_acquire(NfcOwner::Mifare));
@@ -33,6 +39,7 @@ int main(){
     CHECK(nfc_reader_take(id,r)&&r.uid_length==4&&r.payload_kind==NfcPayloadKind::Text&&r.payload_complete);
     CHECK(r.payload_length==11&&!memcmp(r.payload,"SIM NFC tag",11));
     CHECK(!nfc_reader_take(id,r));
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     CHECK(nfc_reader_set_powered(true));
     CHECK(nfc_reader_acquire(NfcOwner::Writer));
     CHECK(!nfc_reader_set_powered(false));
@@ -63,7 +70,12 @@ int main(){
     NFCReader.fail_discovery=false;
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_stop_all();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled&&!nfc_reader_powered());
+    id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_cancel(id));
+    lv_tick_inc(30001);nfc_reader_tick();
+    CHECK(nfc_reader_status(id)==NfcReadStatus::Invalid);
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     CHECK(tool_policy_set("NFC",false));CHECK(!nfc_reader_request(NfcReadMode::Ndef));
     CHECK(!nfc_reader_set_powered(true));CHECK(tool_policy_set("NFC",true));
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     sim::show_home();lv_deinit();std::puts("Shared NFC reader manager verified");return 0;
 }

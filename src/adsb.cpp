@@ -44,11 +44,18 @@ static bool         s_have_center = false;
 
 static std::atomic<bool> s_run{false}, s_worker_active{false};
 static char s_ssid[33],s_pass[65];
-static char s_ca[4097];
+constexpr size_t ca_capacity=4097;
+static char* s_ca=nullptr;
+static void release_ca(){tw_memory::release(MemoryOwner::ADSB,s_ca,ca_capacity);s_ca=nullptr;}
+static void release_request(){
+    release_ca();
+    memset(s_ssid,0,sizeof(s_ssid));memset(s_pass,0,sizeof(s_pass));
+}
 static bool load_ca(){
     StorageAccess access;if(!access||!instance.isCardReady())return false;
     File f=SD.open("/adsb_ca.pem",FILE_READ);if(!f)return false;
-    size_t n=f.size();if(!n||n>=sizeof(s_ca)){f.close();return false;}
+    size_t n=f.size();if(!n||n>=ca_capacity){f.close();return false;}
+    s_ca=static_cast<char*>(tw_memory::allocate(MemoryOwner::ADSB,ca_capacity));if(!s_ca){f.close();return false;}
     size_t read=f.read((uint8_t*)s_ca,n);f.close();if(read!=n)return false;s_ca[n]=0;
     return strstr(s_ca,"-----BEGIN CERTIFICATE-----")&&strstr(s_ca,"-----END CERTIFICATE-----");
 }
@@ -223,7 +230,7 @@ static void adsb_task(void *)
 {
     tw_memory::stack_enter(MemoryOwner::ADSB,8192);
     if(!radio_job_begin(RadioJob::Adsb)){
-        s_status=ADSB_RADIO_BUSY;s_run=false;s_worker_active=false;
+        s_status=ADSB_RADIO_BUSY;s_run=false;release_request();s_worker_active=false;
         tw_memory::stack_leave(MemoryOwner::ADSB,8192);vTaskDelete(nullptr);return;
     }
     const bool owned=WiFi.getMode()==WIFI_OFF;
@@ -231,7 +238,7 @@ static void adsb_task(void *)
         || (!owned && WiFi.status()!=WL_CONNECTED)){
         if(owned)WiFi.mode(WIFI_OFF);
         radio_job_end(RadioJob::Adsb);
-        s_status=ADSB_ERR_WIFI;s_run=false;s_worker_active=false;
+        s_status=ADSB_ERR_WIFI;s_run=false;release_request();s_worker_active=false;
         tw_memory::stack_leave(MemoryOwner::ADSB,8192);vTaskDelete(nullptr);return;
     }
     if(owned)WiFi.begin(s_ssid,s_pass);
@@ -275,6 +282,7 @@ static void adsb_task(void *)
     radio_job_end(RadioJob::Adsb);
     s_status = ADSB_IDLE;
     s_run = false;
+    release_request();
     s_worker_active = false;
     tw_memory::stack_leave(MemoryOwner::ADSB,8192);vTaskDelete(nullptr);
 }
@@ -287,15 +295,15 @@ void adsb_start()
     if (!ensure_psram_table(s_ac,ADSB_MAX,MemoryOwner::ADSB)) return;
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     if (!s_mtx || s_worker_active.exchange(true)) return;
-    if(!load_ca()){s_status=ADSB_ERR_CA;s_worker_active=false;return;}
+    if(!load_ca()){s_status=ADSB_ERR_CA;release_request();s_worker_active=false;return;}
     s_ssid[0]=s_pass[0]=0;
     if(WiFi.status()!=WL_CONNECTED && !wifi_creds_get(s_ssid,sizeof(s_ssid),s_pass,sizeof(s_pass))){
-        s_status=ADSB_ERR_WIFI;s_worker_active=false;return;
+        s_status=ADSB_ERR_WIFI;release_request();s_worker_active=false;return;
     }
     s_run = true;
     s_status = ADSB_WIFI;
     if(watch_tasks::start_background(adsb_task, "adsb", 8192, nullptr)!=pdPASS){
-        s_status=ADSB_ERR_WIFI;s_run=false;s_worker_active=false;
+        s_status=ADSB_ERR_WIFI;s_run=false;release_request();s_worker_active=false;
     }
 }
 

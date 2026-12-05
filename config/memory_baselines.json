@@ -1,0 +1,7 @@
+{
+  "source_commit": "1eb1defe135ba1796977d89da60389ad7431cb32",
+  "profiles": {
+    "twatch_ultra": {"dram_bytes": 155072, "iram_bytes": 93239, "growth_budget_bytes": 2048},
+    "twatch_ultra_addon_sdk": {"dram_bytes": 155912, "iram_bytes": 93239, "growth_budget_bytes": 2048}
+  }
+}

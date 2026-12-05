@@ -106,3 +106,60 @@ itself. Radio controls are recorded for context, not exact driver attribution.
 The pinned Arduino runtime does not enable full RTOS task enumeration; the UI
 stack watermark and known task reservations are shown instead. Simulator
 heap figures are deliberately illustrative and marked simulated.
+
+## Five-phase memory review (December 2026)
+
+1. **Manager audit:** Keyboard session metadata, layout live/transaction
+   data, NFC reader results/profile cache and diagnostics text scratch are
+   allocated explicitly in PSRAM where appropriate. The reader's one-shot
+   result is released on take, expiration or acquisition failure. Capture
+   comparison data is retained in PSRAM until the explicit Clear RAM action.
+   Layout parsing still publishes atomically on success and retains prior
+   settings on failure. Task Manager retains no hidden screen or timer.
+   Diagnostics' fast stall monitor and lower-priority telemetry worker are
+   intentionally separate; merging them could mask stalls. Power governor,
+   GPS/SD services, driver queues, DMA staging and ISR state keep their
+   existing synchronization and stack contracts.
+2. **Static-data audit:** the real development linker report at
+   `1eb1def` lists NFC result (2,056 B), comparison slots (4,112 B),
+   profile table (1,976 B), ADS-B CA buffer (4,097 B), BLE rules and
+   history (2,512 B combined), Pet frame descriptors (1,792 B plus pointers)
+   and I2C diagnostic text (1,024 B). These now use PSRAM only when needed.
+   The ADS-B CA is freed after the worker finishes or fails to start;
+   certificate validation itself is unchanged. BLE built-in signatures are
+   constant flash data; user rules/history remain available in PSRAM after
+   the monitor stops. Allocation failure blocks operations rather than
+   allowing uncontrolled data writes. These are source/linker-based savings
+   estimates, not measured post-change heap availability.
+3. **UI lifecycle:** defer initial creation of 14 independent screens in
+   both firmware and simulator: ESP-NOW, Threat Radar, ADS-B, Mic, Panel,
+   Pet, USB SD, SD Manager, WiFi Audit, ARP audit view, LAN, WiFi Diagnostics,
+   Radio Analyze and NFC Memory. Mic, Panel, ESP-NOW, Pet and Task Manager
+   additionally destroy their screen and timer after unload; background
+   services retain their existing lifecycle. Pet returns animation buffers
+   and image cache entries on exit. Other screens with interdependent
+   navigation, running alarms/timers or global callbacks remain retained
+   until their individual lifetime contracts are verified; no blanket
+   screen deletion or tool disable behavior change.
+4. **Task lifecycle:** tracked worker owners retain their lowest measured
+   unused stack headroom at worker exit, visible in Memory Details. The
+   simulator leaves real headroom unmeasured. Core stacks, critical driver
+   tasks and task reservations are not reduced based on guesses; only
+   hardware high-water measurements can justify safe reductions.
+5. **CI and baselines:** development, firmware release and SDK firmware
+   workflows produce JSON and Markdown memory reports plus linker maps.
+   The fixed baseline comes from the successful `1eb1def` firmware artifacts:
+   155,072 B DRAM and 93,239 B IRAM for standard; 155,912 B DRAM and
+   93,239 B IRAM for SDK. Dummy linker reservations (overlapping aliases)
+   are reported separately rather than added into linked static memory.
+   Each variant independently fails the build on >2,048 B growth in either
+   DRAM or IRAM versus its baseline. This is a static regression budget,
+   not a RAM reservation nor a guarantee of runtime headroom. After
+   target verification update the reviewed baseline downward deliberately
+   rather than auto-increasing it on each build.
+
+Simulator regression coverage includes repeated screen open/close, freed
+NFC and Pet data, exhaustion handling, minimum worker headroom accounting,
+and separate DRAM/IRAM budget checks. On hardware use Memory Details to
+capture boot, Bluetooth on, WiFi on, post-tool-close and repeated cycle
+baselines; compare minimum heap and largest block as well as free bytes.

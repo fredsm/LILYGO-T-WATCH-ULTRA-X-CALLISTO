@@ -1,4 +1,5 @@
 #include "../../src/ble_signatures.h"
+#include "../../src/memory_manager.h"
 #include "../../src/ble_signature_files.h"
 #include "../../src/ble_test_profiles.h"
 #include "../../src/storage_manager.h"
@@ -18,6 +19,9 @@ int main(){
     r.ad_type=0xff;CHECK(ble_signature_parse_pattern("AA BB ?? CC",r));CHECK(ble_signature_matches(r,adv,sizeof(adv),-60));
     CHECK(!ble_signature_parse_pattern("AA X1",r));CHECK(ble_signature_parse_pattern("AA BB 99 CC",r));CHECK(!ble_signature_matches(r,adv,sizeof(adv),-60));
     CHECK(ble_signature_parse_pattern("AA BB ?? CC",r));CHECK(ble_signature_valid(r));
+    sim_heap_mock::fail_psram=true;
+    CHECK(!ble_signatures_put(0,r)&&!ble_signatures_start());
+    sim_heap_mock::fail_psram=false;
     ble_signatures_load();CHECK(ble_signatures_put(0,r));CHECK(ble_signatures_select_all(false));CHECK(!ble_signatures_start());
     CHECK(ble_signatures_select_all(true));CHECK(ble_signatures_start());
     ble_signatures_observe(adv,sizeof(adv),-60,100);CHECK(ble_signatures_alert_count()==1);
