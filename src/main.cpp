@@ -1363,7 +1363,7 @@ static void navigation_back_step(){
     } else if (scan_screen_is_active()) {
         scan_screen_stop();tools_screen_show();
     } else if (portscan_screen_is_active()) {
-        portscan_stop();if(tool_policy_enabled("WiFi Networks / LAN"))wifi_lan_screen_show();else tools_screen_show();
+        portscan_stop();if(tool_policy_enabled("tool:wifi-audit/networks"))wifi_lan_screen_show();else tools_screen_show();
     } else if (camera_screen_is_active()) {
         camera_screen_stop();wifi_audit_return();
     } else if (evil_twin_screen_is_active()) {

@@ -18,7 +18,7 @@ namespace {
  void update_scan(){if(scanning && lv_tick_get()-started>=600){scanning=false;finished=true;result_count=2;}}
 }
 bool portscan_start(uint32_t ip,PortScanTech tech,PortScanPreset pre,uint16_t lo,uint16_t hi){
-    if(!tool_policy_enabled("WiFi Networks / LAN"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/networks"))return false;
  if(scanning || !ip || !tech || (pre==PSPRE_CUSTOM && (!lo || lo>hi)))return false;
  target=ip;technique=tech;preset=pre;low=lo;high=hi;started=lv_tick_get();scanning=true;finished=false;result_count=0;return true;
 }

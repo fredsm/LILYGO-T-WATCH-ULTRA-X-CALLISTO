@@ -5,6 +5,8 @@
 #include "spi_bus_manager.h"
 #include "status_cache.h"
 #include "meshtastic.h"
+#include "tool_policy.h"
+#include "radio_manager.h"
 #include "tracker_rep.h"
 #include "usb_sd.h"
 #include "gps_screen.h"
@@ -1600,7 +1602,7 @@ bool meshtastic_prepare(){
 
 void meshtastic_set_active(bool active)
 {
-    if(active&&(subghz_active()||pager_is_running()||!meshtastic_prepare()))return;
+    if(active&&(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Meshtastic")||subghz_active()||pager_is_running()||!meshtastic_prepare()))return;
     if(!active&&!s_active)return;
     s_active = active;
     if (active) {

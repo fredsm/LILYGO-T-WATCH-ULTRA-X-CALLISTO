@@ -1014,7 +1014,7 @@ const char* compact_symbol(const char* name){
 const lv_image_dsc_t* compact_image(const char* name){
     struct Icon {const char* name;const lv_image_dsc_t* image;};
     static const Icon icons[]={
-        {"BLE Spoof",&ic_rid},{"LoRa Radio",&ic_lora},{"Sub-GHz Radio",&ic_sentinel},
+        {"BLE Spoof",&ic_rid},{"Meshtastic",&ic_lora},{"LoRa Radio",&ic_lora},{"SX1262 Sub-GHz Radio",&ic_sentinel},
         {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"NFC",&ic_mifare},
         {"Task Mgr",&ic_task}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
@@ -1037,7 +1037,7 @@ void compact_existing(lv_obj_t* tile){
     lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
     lv_obj_set_width(label,172);lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
     const char* text=lv_label_get_text(label);
-    if(!strcmp(text,"WiFi Networks / LAN")||!strcmp(text,"WiFi Network Diagnostics")){
+    if(!strcmp(text,"SX1262 Sub-GHz Radio")){
         lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
     }
@@ -1355,8 +1355,6 @@ void tools_screen_create()
         layout_tiles[id]=tile;
         switch(kind){
             case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
-            case ToolId::Networks:
-            case ToolId::Diagnostics:
             case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
             case ToolId::WifiAudit:
             case ToolId::Analyze: draw_analyzer_icon(art_canvas(tile));break;
@@ -1365,6 +1363,7 @@ void tools_screen_create()
             case ToolId::Sd: sd_manager_tile=tile;draw_microsd_icon(art_canvas(tile));break;
             case ToolId::Pager: draw_pager_icon(art_canvas(tile));break;
             case ToolId::BleSpoof: place_icon(art_canvas(tile),&ic_rid);break;
+            case ToolId::Meshtastic:
             case ToolId::Lora: place_icon(art_canvas(tile),&ic_lora);break;
             case ToolId::SubGhz: place_icon(art_canvas(tile),&ic_sentinel);break;
             case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;

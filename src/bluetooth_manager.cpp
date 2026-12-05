@@ -60,6 +60,7 @@ static bool stack_up()
 {
     RadioTransition transition;
     if(!transition)return false;
+    if(!radio_mode_allows(RadioKind::Bluetooth)){radio_note_failure(RadioFailure::Disabled,"BLE startup");return false;}
     if(radio_job_busy()||radio_session_active()==RadioSession::ESPNow){radio_note_failure(RadioFailure::Busy,"BLE startup");return false;}
     if(radio_manager_stats().suspended){radio_note_failure(RadioFailure::Suspended,"BLE startup");return false;}
     const bool controller_was_idle=esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE;
@@ -188,6 +189,7 @@ bool bluetooth_manager_set_powered(bool on){
     RadioTransition transition;
     if(!transition)return false;
     if(on){
+        if(!radio_mode_allows(RadioKind::Bluetooth)){radio_note_failure(RadioFailure::Disabled,"BLE manual power");return false;}
         if(s_manual_power)return true;
         if(s_exclusive){radio_note_failure(RadioFailure::Busy,"BLE exclusively owned");return false;}
         if(total_users()==0&&!stack_up())return false;
@@ -203,7 +205,7 @@ bool bluetooth_manager_set_powered(bool on){
 bool ble_scan_add(ble_scan_cb_t cb)
 {
     RadioTransition transition;
-    if (!transition || !cb) return false;
+    if (!transition || !cb || !radio_mode_allows(RadioKind::Bluetooth)) return false;
     if(s_exclusive){radio_note_failure(RadioFailure::Busy,"BLE mouse owns radio");return false;}
 
     // Idempotent: already-registered cbs aren't added twice.
@@ -250,7 +252,7 @@ void ble_scan_remove(ble_scan_cb_t cb)
 bool ble_stack_acquire()
 {
     RadioTransition transition;
-    if(!transition)return false;
+    if(!transition||!radio_mode_allows(RadioKind::Bluetooth))return false;
     if(s_exclusive){radio_note_failure(RadioFailure::Busy,"BLE mouse owns radio");return false;}
     if (total_users() == 0 && !stack_up())
         return false;

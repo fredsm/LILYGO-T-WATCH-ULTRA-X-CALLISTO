@@ -39,10 +39,17 @@ void give(){xSemaphoreGiveRecursive(transition);}
 bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 #endif
 RadioStats stats;
+RadioMode modes[3]={RadioMode::OnDemand,RadioMode::OnDemand,RadioMode::OnDemand};
 Owner owner{};
 RadioSession radio_session=RadioSession::None;
 Owner session_owner{};
 uint64_t job_started=0;
+}
+RadioMode radio_mode(RadioKind kind){Guard g;return modes[static_cast<unsigned>(kind)];}
+void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;modes[static_cast<unsigned>(kind)]=mode;}
+bool radio_mode_allows(RadioKind kind){return radio_mode(kind)!=RadioMode::Off;}
+const char* radio_mode_name(RadioMode mode){
+    switch(mode){case RadioMode::On:return "On";case RadioMode::Off:return "Off";default:return "On-Demand";}
 }
 void radio_manager_init(){
 #ifndef TWATCH_SIMULATOR
@@ -68,6 +75,10 @@ bool radio_action_allowed(RadioAction action,bool wifi,bool ble){
     if(action==RadioAction::BleUp && wifi)reason=RadioFailure::OtherRadio;
     if(action==RadioAction::BleUp && job_active)reason=RadioFailure::Busy;
     if(stats.suspended && !own && action!=RadioAction::WifiDown && action!=RadioAction::BleDown)reason=RadioFailure::Suspended;
+    // Off is a hard admission cutoff, not a request to release one lease.
+    if((action==RadioAction::WifiUp||action==RadioAction::WifiChange)&&modes[0]==RadioMode::Off)
+        reason=RadioFailure::Disabled;
+    if(action==RadioAction::BleUp&&modes[1]==RadioMode::Off)reason=RadioFailure::Disabled;
     if(reason!=RadioFailure::None)++stats.rejected;}
     if(reason!=RadioFailure::None)radio_note_failure(reason,"radio admission");
     return reason==RadioFailure::None;
@@ -85,7 +96,7 @@ bool radio_session_begin(RadioSession session){
     RadioTransition lock;
     if(!lock)return false;
     Guard g;
-    if(session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
+    if((session==RadioSession::ESPNow&&modes[0]==RadioMode::Off)||session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
         ++stats.rejected;return false;
     }
     radio_session=session;session_owner=current();return true;
@@ -102,7 +113,7 @@ bool radio_job_begin(RadioJob job){
     if(!lock)return false;
     bool bt=ble_live();
     Guard g;
-    if(job==RadioJob::None || stats.suspended || stats.job!=RadioJob::None || radio_session!=RadioSession::None || bt){
+    if(modes[0]==RadioMode::Off||job==RadioJob::None || stats.suspended || stats.job!=RadioJob::None || radio_session!=RadioSession::None || bt){
         ++stats.rejected;return false;
     }
     stats.job=job;owner=current();job_started=now();return true;
@@ -157,6 +168,7 @@ const char* radio_failure_name(RadioFailure reason){
         case RadioFailure::LockTimeout:return "Radio lock busy";
         case RadioFailure::Driver:return "Radio driver error";
         case RadioFailure::LowMemory:return "Low internal RAM";
+        case RadioFailure::Disabled:return "Radio mode Off";
         default:return "None";
     }
 }

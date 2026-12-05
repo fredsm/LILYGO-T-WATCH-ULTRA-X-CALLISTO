@@ -58,4 +58,28 @@ int main(){
     s=radio_manager_stats();
     CHECK(s.last_failure==RadioFailure::None && s.last_error==0 && s.failures==1);
 
+
+    CHECK(radio_mode(RadioKind::Wifi)==RadioMode::OnDemand);
+    CHECK(radio_mode(RadioKind::Bluetooth)==RadioMode::OnDemand);
+    CHECK(radio_mode(RadioKind::LoRa)==RadioMode::OnDemand);
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Off);
+    CHECK(!radio_job_begin(RadioJob::TimeSync));
+    CHECK(!radio_session_begin(RadioSession::ESPNow));
+    CHECK(!radio_action_allowed(RadioAction::WifiUp,false,false));
+    CHECK(!radio_action_allowed(RadioAction::WifiChange,true,false));
+    CHECK(radio_manager_stats().last_failure==RadioFailure::Disabled);
+    CHECK(radio_action_allowed(RadioAction::WifiDown,true,false));
+    CHECK(radio_action_allowed(RadioAction::BleUp,false,false));
+    radio_set_mode_policy(RadioKind::Bluetooth,RadioMode::Off);
+    CHECK(!radio_action_allowed(RadioAction::BleUp,false,false));
+    CHECK(radio_action_allowed(RadioAction::BleDown,false,true));
+    radio_set_mode_policy(RadioKind::LoRa,RadioMode::Off);
+    CHECK(!radio_mode_allows(RadioKind::LoRa));
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::OnDemand);
+    CHECK(radio_job_begin(RadioJob::TimeSync));
+    radio_job_end(RadioJob::TimeSync);
+    CHECK(radio_action_allowed(RadioAction::WifiUp,false,false));
+    radio_set_mode_policy(RadioKind::Bluetooth,RadioMode::On);
+    CHECK(radio_action_allowed(RadioAction::BleUp,false,false));
+    CHECK(!strcmp(radio_mode_name(RadioMode::OnDemand),"On-Demand"));
 }

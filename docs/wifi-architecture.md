@@ -8,11 +8,11 @@
   passive scans work with the radio off and release temporary station power.
   Connect is bounded to 15 seconds; successful manual connections retain the
   existing local credential behavior. Auto-connect remains opt-in.
-- **WiFi Networks / LAN** is a separate tool for the connected LAN's existing
+- **WiFi Networks / LAN** is an independently registered subtool of WiFi Audit for the connected LAN's existing
   host discovery, name resolution and Port Scan page. Connection is handled
   by core WiFi, not by this tool. Results from a different SSID/subnet are not
   offered as current LAN hosts.
-- **WiFi Network Diagnostics** is the separate read-only radio configuration
+- **WiFi Network Diagnostics** is the WiFi Audit read-only radio configuration
   screen (mode, MAC, channel, SSID, IP, RSSI and TX power).
 - **WiFi Audit** is the parent folder for the existing AP snapshots, signature
   library, security-mode review, camera service discovery, cached ARP audit,

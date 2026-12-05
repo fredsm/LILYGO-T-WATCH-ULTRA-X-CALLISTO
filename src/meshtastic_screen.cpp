@@ -1,5 +1,6 @@
 #include "edge_navigation.h"
 #include "meshtastic_screen.h"
+#include "tool_policy.h"
 #include "meshtastic.h"
 #include "nodes_screen.h"
 #include "send_message_screen.h"
@@ -382,6 +383,7 @@ void meshtastic_screen_create()
 
 void meshtastic_screen_show()
 {
+    if(!tool_policy_enabled("Meshtastic"))return;
     main_loop_request_lvgl_priority(12);
     rebuild_list();
     lv_scr_load(mesh_screen);

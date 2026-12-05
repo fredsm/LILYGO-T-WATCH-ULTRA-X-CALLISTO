@@ -379,7 +379,7 @@ void band_scanner_screen_create()
 
 void band_scanner_screen_show()
 {
-    if(!tool_policy_enabled("Sub-GHz Radio"))return;
+    if(!tool_policy_enabled("SX1262 Sub-GHz Radio"))return;
     start_analysis();    // failure leaves the screen up with a status hint
     update_status();
     update_legend();

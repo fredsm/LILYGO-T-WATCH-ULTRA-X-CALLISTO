@@ -1,4 +1,5 @@
 #include "../../subghz_manager.h"
+#include "../../radio_manager.h"
 #include "../../lora_screen.h"
 #include "tool_policy.h"
 #include "../../pager.h"
@@ -12,7 +13,7 @@
 namespace { bool p=false,scan=false,d=false,m=false; float freq=433.92f; PagerMode mode=PAGER_POCSAG_1200; uint32_t start=0,elapsed=0,seq=0; }
 
 bool pager_start(float f,PagerMode v){
-    if(!tool_policy_enabled("Pager")||subghz_active()||lora_screen_is_powered())return false;freq=f;mode=v;p=true;scan=false;return true;}
+    if(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Pager")||subghz_active()||lora_screen_is_powered())return false;freq=f;mode=v;p=true;scan=false;return true;}
 void pager_stop(){p=scan=false;}
 bool pager_is_running(){return p;}
 float pager_get_freq(){return freq;}

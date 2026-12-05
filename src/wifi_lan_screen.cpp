@@ -1,4 +1,5 @@
 #include "tool_policy.h"
+#include "wifi_audit_screen.h"
 #include "wifi_lan_screen.h"
 #include "portscan.h"
 #include "pingsweep.h"
@@ -75,7 +76,7 @@ static void show_devices()
         lv_obj_add_event_cb(card, [](lv_event_t *e) {
             lv_obj_t *t = (lv_obj_t *)lv_event_get_target(e);
             uint32_t ip = (uint32_t)(uintptr_t)lv_obj_get_user_data(t);
-            if (!ip||!pingsweep_results_match_current_network()||!tool_policy_enabled("WiFi Networks / LAN")) return;
+            if (!ip||!pingsweep_results_match_current_network()||!tool_policy_enabled("tool:wifi-audit/networks")) return;
             // Look up the current row's resolved name (if any) and pass
             // it to the port scanner so the title can read e.g.
             // "printer.local — TCP+UDP" instead of just the IP.
@@ -213,7 +214,7 @@ static void on_refresh(lv_timer_t*){
     update_status();
 }
 static void on_btn1(lv_event_t*){
-    if(WiFi.status()==WL_CONNECTED&&tool_policy_enabled("WiFi Networks / LAN")&&!pingsweep_is_running()){
+    if(WiFi.status()==WL_CONNECTED&&tool_policy_enabled("tool:wifi-audit/networks")&&!pingsweep_is_running()){
         pingsweep_start();s_shown_dev=-1;on_refresh(nullptr);
     }
 }
@@ -260,9 +261,9 @@ void wifi_lan_screen_create(){
     lv_timer_create(on_refresh,500,nullptr);
 }
 void wifi_lan_screen_show(){
-    if(!tool_policy_enabled("WiFi Networks / LAN"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/networks"))return;
     wifi_lan_screen_create();s_shown_dev=-1;lv_scr_load(wifi_screen);on_refresh(nullptr);
 }
 bool wifi_lan_screen_is_active(){return wifi_screen&&lv_screen_active()==wifi_screen;}
 void wifi_lan_screen_stop(){pingsweep_stop();portscan_stop();}
-bool wifi_lan_screen_back(){if(!wifi_lan_screen_is_active())return false;wifi_lan_screen_stop();tools_screen_show();return true;}
+bool wifi_lan_screen_back(){if(!wifi_lan_screen_is_active())return false;wifi_lan_screen_stop();wifi_audit_return();return true;}

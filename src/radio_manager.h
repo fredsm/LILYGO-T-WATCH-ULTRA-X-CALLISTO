@@ -1,10 +1,19 @@
 #pragma once
 #include <stdint.h>
 
+// Configured permission is independent from hardware activity. Managers
+// own power transitions and lease cleanup; this is the admission policy.
+enum class RadioKind : uint8_t { Wifi, Bluetooth, LoRa };
+enum class RadioMode : uint8_t { OnDemand, On, Off };
+RadioMode radio_mode(RadioKind kind);
+void radio_set_mode_policy(RadioKind kind, RadioMode mode);
+bool radio_mode_allows(RadioKind kind);
+const char* radio_mode_name(RadioMode mode);
+
 enum class RadioJob : uint8_t { None, Weather, TimeSync, Adsb, Voice, Layout, Addon, WifiDiscovery, WifiMonitor, WifiConnect };
 enum class RadioSession : uint8_t { None, Survey, ESPNow };
 enum class RadioAction : uint8_t { WifiUp, WifiChange, WifiDown, BleUp, BleDown };
-enum class RadioFailure : uint8_t { None, Busy, OtherRadio, Suspended, LockTimeout, Driver, LowMemory };
+enum class RadioFailure : uint8_t { None, Busy, OtherRadio, Suspended, LockTimeout, Driver, LowMemory, Disabled };
 struct RadioStats {
     RadioJob job = RadioJob::None;
     bool suspended = false;

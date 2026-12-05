@@ -7,7 +7,7 @@ utilities, not additional physical radios.
 * **LoRa Radio**: receive/monitor packets with RSSI, SNR and hex preview; manually
   transmit a single text/hex test payload (up to 32 bytes); configure frequency,
   spreading factor, bandwidth, coding rate and output power.
-* **Sub-GHz Radio**: FSK/GFSK packet receive and single-packet test transmit,
+* **SX1262 Sub-GHz Radio**: FSK/GFSK packet receive and single-packet test transmit,
   configurable bitrate/deviation/RX bandwidth/shaping, a fixed-frequency RSSI
   monitor with baseline, min/max/average, and a stepped RSSI band scanner.
   The scanner replaces the LoRa Analyzer; the monitor replaces Sentinel. RSSI

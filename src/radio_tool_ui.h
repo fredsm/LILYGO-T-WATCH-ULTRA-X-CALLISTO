@@ -22,7 +22,7 @@ private:
     float min_=0,max_=0,mean_=0,base_=0;
     bool sent_=false;
     SubGhzOwner owner() const {return lora_?SubGhzOwner::LoRa:SubGhzOwner::SubGhz;}
-    const char* name() const {return lora_?"LoRa Radio":"Sub-GHz Radio";}
+    const char* name() const {return lora_?"LoRa Radio":"SX1262 Sub-GHz Radio";}
     void open(Page);
     void run();
     void tick();

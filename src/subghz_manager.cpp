@@ -1,4 +1,5 @@
 #include "subghz_manager.h"
+#include "radio_manager.h"
 #include "lora_screen.h"
 #include "pager.h"
 #include "meshtastic.h"
@@ -33,7 +34,7 @@ const char* subghz_owner_name(){
     if(pager_is_running())return "Pager";
     switch(owner){
         case SubGhzOwner::LoRa:return "LoRa Radio";
-        case SubGhzOwner::SubGhz:return "Sub-GHz Radio";
+        case SubGhzOwner::SubGhz:return "SX1262 Sub-GHz Radio";
         case SubGhzOwner::Scanner:return "Band Scanner";
         case SubGhzOwner::Observation:return "Radio observation";
         default:return "Idle";
@@ -41,7 +42,7 @@ const char* subghz_owner_name(){
 }
 int16_t subghz_begin(SubGhzOwner who,bool lora,float freq,int sf,float bw,int cr,
                      float bitrate,float deviation,float rxBw,bool gaussian,int power,uint8_t sync){
-    if(who==SubGhzOwner::None||subghz_busy(who))return busy_error;
+    if(!radio_mode_allows(RadioKind::LoRa)||who==SubGhzOwner::None||subghz_busy(who))return busy_error;
     if(!isfinite(freq)||freq<150||freq>960||power<0||power>10)return config_error;
     if(!spi_bus_ui_ready(SpiClient::LoRa))return busy_error;
     if(subghz_owns(who))subghz_release(who);

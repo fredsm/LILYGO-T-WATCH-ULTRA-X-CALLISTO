@@ -192,7 +192,7 @@ static void write_log()
 
 void pingsweep_start()
 {
-    if(!tool_policy_enabled("WiFi Networks / LAN")&&!tool_policy_enabled("tool:wifi-audit/cameras"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/networks")&&!tool_policy_enabled("tool:wifi-audit/cameras"))return;
     if (s_running) return;
     if (WiFi.status() != WL_CONNECTED) return;
 

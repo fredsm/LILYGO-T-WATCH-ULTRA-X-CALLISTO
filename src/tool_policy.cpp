@@ -66,6 +66,7 @@
 #include "adsb.h"
 #include "mic_rec.h"
 #include "meshtastic.h"
+#include "lora_screen.h"
 #include "voice_screen.h"
 #include "webpanel.h"
 #include "wpa3_sae_screen.h"
@@ -129,8 +130,9 @@ void stop(const char* ref){
     else if(is("Encryption"))encryption_screen_stop();
     else if(is("SD Manager"))sd_manager_screen_stop();
     else if(is("Pager"))pager_stop();
+    else if(is("Meshtastic"))lora_screen_set_powered(false);
     else if(is("LoRa Radio"))lora_radio_screen_stop();
-    else if(is("Sub-GHz Radio")){subghz_radio_screen_stop();band_scanner_screen_stop();}
+    else if(is("SX1262 Sub-GHz Radio")){subghz_radio_screen_stop();band_scanner_screen_stop();}
     else if(is("tool:wifi-audit/evil-twin")){evil_twin_stop();evil_portal_stop();}
     else if(is("tool:wifi-audit/pwn"))handshake_stop();
     else if(is("tool:wifi-audit/deauth"))deauther_screen_stop();
@@ -178,8 +180,11 @@ void tool_policy_load(){
             auto ref=data.substr(pos,end-pos);
             // Migrate saved policy only: obsolete layout names remain ignored.
             const char* old_refs[]={"Evil Twin","Pwn","Deauth","ARP MitM","WPA3 SAE","tool:wifi/networks","tool:wifi/diagnostics","tool:wifi/cameras","tool:wifi/arp-audit"};
-            const char* new_refs[]={"tool:wifi-audit/evil-twin","tool:wifi-audit/pwn","tool:wifi-audit/deauth","tool:wifi-audit/arp-mitm","tool:wifi-audit/wpa3-sae","WiFi Networks / LAN","WiFi Network Diagnostics","tool:wifi-audit/cameras","tool:wifi-audit/arp-audit"};
+            const char* new_refs[]={"tool:wifi-audit/evil-twin","tool:wifi-audit/pwn","tool:wifi-audit/deauth","tool:wifi-audit/arp-mitm","tool:wifi-audit/wpa3-sae","tool:wifi-audit/networks","tool:wifi-audit/diagnostics","tool:wifi-audit/cameras","tool:wifi-audit/arp-audit"};
             for(unsigned i=0;i<sizeof(old_refs)/sizeof(*old_refs);++i)if(ref==old_refs[i]){ref=new_refs[i];break;}
+            if(ref=="WiFi Networks / LAN")ref="tool:wifi-audit/networks";
+            if(ref=="WiFi Network Diagnostics")ref="tool:wifi-audit/diagnostics";
+            if(ref=="Sub-GHz Radio")ref="SX1262 Sub-GHz Radio";
             auto add=[&](const std::string& r){if(known(r.c_str())&&!tool_policy_protected(r.c_str())&&std::find(disabled.begin(),disabled.end(),r)==disabled.end())disabled.push_back(r);};
             if(ref=="WiFi"){for(unsigned i=5;i<9;++i)add(new_refs[i]);}
             else add(ref);

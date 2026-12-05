@@ -482,7 +482,7 @@ void portscan_screen_create()
 
 void portscan_screen_show(uint32_t ip_host_order, const char *name)
 {
-    if(!tool_policy_enabled("WiFi Networks / LAN"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/networks"))return;
     s_target_ip = ip_host_order;
     if (name && *name) {
         strncpy(s_target_name, name, sizeof(s_target_name) - 1);

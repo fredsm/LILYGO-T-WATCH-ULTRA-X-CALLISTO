@@ -2,6 +2,7 @@
 #include "wifi_diagnostics_screen.h"
 #include "wifi_manager.h"
 #include "tool_policy.h"
+#include "wifi_audit_screen.h"
 #include "tools_screen.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
@@ -190,8 +191,8 @@ void wifi_diagnostics_screen_create()
 }
 
 void wifi_diagnostics_screen_show(){
-    if(!tool_policy_enabled("WiFi Network Diagnostics"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/diagnostics"))return;
     wifi_diagnostics_screen_create();lv_scr_load(wifi_screen_root);on_wifi_update(nullptr);
 }
 bool wifi_diagnostics_screen_is_active(){return wifi_screen_root&&lv_screen_active()==wifi_screen_root;}
-bool wifi_diagnostics_screen_back(){if(!wifi_diagnostics_screen_is_active())return false;tools_screen_show();return true;}
+bool wifi_diagnostics_screen_back(){if(!wifi_diagnostics_screen_is_active())return false;wifi_audit_return();return true;}

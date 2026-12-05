@@ -13,7 +13,7 @@
 namespace {int devices=0;String sweep_ssid="";}
 void tools_screen_show();
 void pingsweep_start(){
-    if(!tool_policy_enabled("WiFi Networks / LAN")&&!tool_policy_enabled("tool:wifi-audit/cameras"))return;devices=1;sweep_ssid=WiFi.SSID();}
+    if(!tool_policy_enabled("tool:wifi-audit/networks")&&!tool_policy_enabled("tool:wifi-audit/cameras"))return;devices=1;sweep_ssid=WiFi.SSID();}
 void pingsweep_stop(){}
 bool pingsweep_is_running(){return false;}
 int pingsweep_scanned(){return devices;}

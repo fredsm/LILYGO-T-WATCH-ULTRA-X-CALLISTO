@@ -1,5 +1,7 @@
 #include "subghz_manager.h"
 #include "lora_screen.h"
+#include "tool_policy.h"
+#include "radio_manager.h"
 #include "band_scanner_screen.h"
 #include "meshtastic.h"
 #include "pager.h"
@@ -108,6 +110,8 @@ static void on_toggle(lv_event_t *e)
         else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
         update_status();return;
     }
+    if(wanted&&!radio_mode_allows(RadioKind::LoRa)){lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);lv_label_set_text(status_label,"Radio mode Off");return;}
+    if(wanted&&!tool_policy_enabled("Meshtastic")){lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);lv_label_set_text(status_label,"Meshtastic disabled");return;}
     if(wanted&&!meshtastic_prepare()){
         lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
         lv_label_set_text(status_label,"Memory unavailable");return;

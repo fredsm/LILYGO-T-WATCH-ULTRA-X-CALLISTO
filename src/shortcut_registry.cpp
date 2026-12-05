@@ -2,6 +2,7 @@
 #include "layout_config.h"
 #include "tool_policy.h"
 #include "bluetooth_screen.h"
+#include "meshtastic_screen.h"
 #include "calmati_remote_screen.h"
 #include "adsb_screen.h"
 #include "gps_screen.h"
