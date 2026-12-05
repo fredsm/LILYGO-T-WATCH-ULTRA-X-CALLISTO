@@ -121,7 +121,8 @@ bool write_mem(void* v,const uint8_t* p,size_t n){auto& s=*static_cast<Output*>(
 bool init(){
 #if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
     std::lock_guard<std::mutex> lock(rng_lock);
-    if(attempted)return seeded;attempted=true;
+    if(attempted)return seeded;
+    attempted=true;
     mbedtls_ctr_drbg_init(&rng);
     bootloader_random_enable();boot_entropy=true;
     const unsigned char personalization[]="TWatch Encryption v1";
