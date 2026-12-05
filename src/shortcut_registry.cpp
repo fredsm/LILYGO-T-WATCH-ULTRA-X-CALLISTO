@@ -19,6 +19,7 @@
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
 #include "time_screen.h"
+#include "date_time_screen.h"
 #include "alarm_screen.h"
 #include "stopwatch_screen.h"
 #include "timer_screen.h"

@@ -32,7 +32,7 @@ int main(){
         {"calmati_remote","R:Stations","R:Staz"},{"calmati_remote","T-Dongle-C5",nullptr},
         {"calmati_targets","BACK","INDIETRO"},{"calmati_result","BACK","INDIETRO"},
         {"evil_twin","CLONE","CLONA"},{"wpa3_sae","FLOOD","RISCAN"},
-        {"ble_pair","GATT Explorer",nullptr}
+        {"ble_pair","Advertisement inspector",nullptr},{"date_time","DATE & TIME",nullptr}
     };
     std::size_t count=0;auto* entries=sim::screens(count);
     for(const auto& check:checks){

@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <string_view>
+// Isolated widget test; full simulator covers persisted admission policy.
+bool tool_policy_enabled(const char*){return true;}
 static std::array<uint16_t,502*32> buf{};
 static lv_obj_t* parent;
 void time_screen_show() { lv_screen_load(parent); }

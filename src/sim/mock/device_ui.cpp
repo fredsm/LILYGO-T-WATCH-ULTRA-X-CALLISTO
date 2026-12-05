@@ -43,10 +43,8 @@ bool ble_scan_active(){return !ble_consumers.empty();}
 int ble_scan_consumer_count(){return int(ble_consumers.size());}
 bool phone_link_connected(){return false;}
 void clock_screen_set_motion_wake(bool){}
-void clock_screen_set_manual_override(bool){}
 void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}
-void clock_screen_apply_manual_time(int,int,int,int,int){}
 
 bool ble_stack_acquire(){if(advertiser_owned)return false;++ble_holds;sim_ble_active=true;return true;}
 void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=ble_holds||!ble_consumers.empty();}

@@ -35,7 +35,7 @@
 void clock_screen_set_mesh_count(int count);
 void meshtastic_screen_refresh();
 void nodes_screen_refresh();
-int  clock_screen_get_utc_offset();
+#include "timezone.h"
 
 // Defined in configuration_screen.cpp — user-facing relay enable
 bool configuration_screen_get_rebroadcast_enabled();
@@ -1507,8 +1507,7 @@ static void process_packet(const uint8_t *buf, size_t len,
 
     struct tm t;
     status_cache_clock(&t);
-    int utc_off = clock_screen_get_utc_offset();
-    if (utc_off != 0) { t.tm_hour += utc_off; mktime(&t); }
+    timezone_localize(&t);
 
     // NodeInfo advertisement — record the node and stop here
     if (portnum == PORTNUM_NODEINFO) {

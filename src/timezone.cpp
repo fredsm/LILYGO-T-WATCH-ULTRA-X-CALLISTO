@@ -1,169 +1,297 @@
-#include "task_policy.h"
-#include "memory_manager.h"
 #include "timezone.h"
-#include "radio_manager.h"
-#include "event_manager.h"
+#include "gps_manager.h"
+#include "tool_policy.h"
 #include "status_cache.h"
+#include "event_manager.h"
+#include "radio_manager.h"
+#include "storage_manager.h"
 #include <Arduino.h>
 #include <LilyGoLib.h>
+#include <Preferences.h>
 #include <WiFi.h>
-#include <HTTPClient.h>
 #include <SD.h>
-#include "storage_text.h"
-#include <time.h>
-#include <limits.h>
 #include <atomic>
-#include "usb_sd.h"
+#include <initializer_list>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#ifndef TWATCH_SIMULATOR
+#include <WiFiUdp.h>
+#include <esp_system.h>
+#include <sys/time.h>
+#include "task_policy.h"
+#include "memory_manager.h"
+#endif
 
-// Implemented in main.cpp (clock screen). The RTC holds UTC; clock_utc_offset
-// shifts it to local for display.
-void clock_screen_set_utc_offset(int offset_hours);
-bool clock_screen_manual_time_active();
 void clock_screen_refresh();
-
-#define TZ_PATH "/Settings/timezone.txt"
-
-// ---- persistence -----------------------------------------------------------
-
-static int s_last_written = INT_MIN;   // avoid redundant SD writes
-
-void timezone_note_detected(int offset_hours)
-{
-    if (offset_hours == s_last_written) return;            // unchanged
-    if (offset_hours < -12 || offset_hours > 14) return;   // sanity
-    if (!storage_stats().accepting) return;
-
-    StorageText f;
-    f.printf("offset=%d\n", offset_hours);
-    if (!f.commit(TZ_PATH, StorageMode::Replace)) return;
-    s_last_written = offset_hours;
+namespace {
+DateTimeConfig cfg;
+bool legacy_manual=false, loaded=false, requested=false, gps_waiting=false, synced=false, attempted=false, attempt_ok=false;
+uint32_t gps_started=0, last_attempt=0;
+std::atomic<uint32_t> generation{1};
+// Logging and mesh workers can localize UTC without racing UI config edits.
+std::atomic<uint32_t> display_zone{uint32_t(TimeZoneMode::GpsEstimate)|(1u<<8)|(720u<<16)};
+void publish_zone(){
+    display_zone.store(unsigned(cfg.zone)|(uint32_t(cfg.daylight)<<8)|(uint32_t(cfg.offset_minutes+720)<<16),std::memory_order_release);
 }
-
-void timezone_load_on_boot()
-{
-    StorageAccess sd_access;
-    if (!sd_access) { return; }
-    // Manual Time wins — in that mode the RTC already holds local time directly.
-    if (clock_screen_manual_time_active()) return;
-    if (!instance.isCardReady() || usb_sd_is_running()) return;
-    if (!SD.exists(TZ_PATH)) return;
-
-    File f = SD.open(TZ_PATH, FILE_READ);
-    if (!f) return;
-    char buf[32] = {0};
-    int n = f.readBytesUntil('\n', (uint8_t *)buf, sizeof(buf) - 1);
-    f.close();
-    if (n <= 0) return;
-    buf[n] = '\0';
-
-    const char *p = strstr(buf, "offset=");
-    if (!p) return;
-    int off = atoi(p + 7);
-    if (off < -12 || off > 14) return;     // sanity
-
-    s_last_written = off;                  // already on disk; don't rewrite it
-    clock_screen_set_utc_offset(off);
-    clock_screen_refresh();
+std::atomic<bool> running{false}, wifi_event{false};
+bool previous_wifi=false, previous_gps=false;
+struct tm last_utc={};
+TimeSource last_source=TimeSource::Rtc;
+const char* status="Not synchronized";
+constexpr uint32_t GPS_WAIT_MS=120000;
+constexpr uint32_t RETRY_MS=60000;
+bool valid_date(const struct tm& t){
+    if(t.tm_year<120||t.tm_year>160||t.tm_mon<0||t.tm_mon>11||t.tm_mday<1||t.tm_mday>31||t.tm_hour<0||t.tm_hour>23||t.tm_min<0||t.tm_min>59||t.tm_sec<0||t.tm_sec>59)return false;
+    auto copy=t;auto seconds=mktime(&copy);
+    return seconds!=-1&&copy.tm_year==t.tm_year&&copy.tm_mon==t.tm_mon&&copy.tm_mday==t.tm_mday;
 }
-
-// ---- WiFi NTP + IP-geolocation background sync ------------------------------
-//
-// NTP and HTTP both block for seconds, so the network work runs on a dedicated
-// task; the results are applied back on the main loop (timezone_bg_tick) so the
-// RTC / clock / SD are only touched from one context.
-
-static std::atomic<bool> s_requested{false}, s_running{false};
-static uint32_t s_retry_at=0;
-
-// Query ip-api.com for the current UTC offset (seconds, DST-aware). Free tier
-// is plain HTTP. Returns true and fills *out_h on success.
-static bool http_get_offset(int *out_h)
-{
-    HTTPClient http;
-    http.setConnectTimeout(5000);
-    http.setTimeout(5000);
-    if (!http.begin("http://ip-api.com/json/?fields=status,offset")) return false;
-
-    bool ok = false;
-    if (http.GET() == 200) {
-        String body = http.getString();
-        if (body.indexOf("\"status\":\"success\"") >= 0) {
-            int i = body.indexOf("\"offset\":");
-            if (i >= 0) {
-                long secs = atol(body.c_str() + i + 9);
-                *out_h = (int)(secs / 3600);
-                ok = true;
+time_t epoch(struct tm t){t.tm_isdst=0;return mktime(&t);}
+void utc_breakdown(time_t stamp,struct tm& utc){
+#ifdef _WIN32
+    gmtime_s(&utc,&stamp);
+#else
+    gmtime_r(&stamp,&utc);
+#endif
+}
+int sunday(int year,int month,int nth){
+    struct tm t={};t.tm_year=year;t.tm_mon=month;t.tm_mday=1;
+    mktime(&t);return 1+(7-t.tm_wday)%7+7*(nth-1);
+}
+time_t boundary(int year,int month,int day,int hour,int offset){
+    struct tm t={};t.tm_year=year;t.tm_mon=month;t.tm_mday=day;t.tm_hour=hour;return epoch(t)-offset*60;
+}
+bool host_valid(const char* name,bool optional){
+    size_t n=strnlen(name,96);if(!n)return optional;if(n>=96)return false;
+    for(size_t i=0;i<n;++i){char c=name[i];if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='-'))return false;}
+    return true;
+}
+bool valid(const DateTimeConfig& c){
+    return unsigned(c.source)<=unsigned(TimeSource::Ntp)&&unsigned(c.interval)<=unsigned(TimeInterval::Daily)&&
+        unsigned(c.zone)<unsigned(TimeZoneMode::Count)&&c.offset_minutes>=-720&&c.offset_minutes<=840&&c.offset_minutes%15==0&&
+        host_valid(c.primary,true)&&host_valid(c.secondary,true)&&(c.source!=TimeSource::Ntp||c.primary[0]);
+}
+bool persist(const DateTimeConfig& c){
+    char buf[260];int n=snprintf(buf,sizeof(buf),"%u,%u,%u,%d,%u,%s,%s",unsigned(c.source),unsigned(c.interval),unsigned(c.zone),int(c.offset_minutes),unsigned(c.daylight),c.primary,c.secondary);
+    if(n<=0||size_t(n)>=sizeof(buf))return false;
+    Preferences p;if(!p.begin("date_time",false))return false;
+    bool ok=p.putString("config",buf)==size_t(n);p.end();return ok;
+}
+bool decode(const char* data,DateTimeConfig& c){
+    unsigned source,interval,zone,dst;int offset,used=0;
+    if(sscanf(data,"%u,%u,%u,%d,%u,%n",&source,&interval,&zone,&offset,&dst,&used)!=5||!used||
+        source>3||interval>3||zone>=unsigned(TimeZoneMode::Count)||offset< -720||offset>840||dst>1)return false;
+    const char* start=data+used;const char* split=strchr(start,',');
+    if(!split||size_t(split-start)>=sizeof(c.primary)||strlen(split+1)>=sizeof(c.secondary))return false;
+    c.source=TimeSource(source);c.interval=TimeInterval(interval);c.zone=TimeZoneMode(zone);c.offset_minutes=offset;c.daylight=dst;
+    memset(c.primary,0,sizeof(c.primary));memcpy(c.primary,start,split-start);strcpy(c.secondary,split+1);
+    return valid(c);
+}
+void cancel(){
+    generation.fetch_add(1);requested=false;gps_waiting=false;gps_manager_release(GpsClient::TimeSync);
+}
+void apply_utc(const struct tm& t,TimeSource source){
+    instance.rtc.setDateTime(t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec);
+    instance.rtc.hwClockRead();status_cache_sample_clock();
+#ifndef TWATCH_SIMULATOR
+    struct timeval tv={epoch(t),0};settimeofday(&tv,nullptr); // TLS and other UTC consumers
+#endif
+    last_utc=t;last_source=source;synced=true;status="Synchronized";clock_screen_refresh();
+}
+uint32_t cadence(){return cfg.interval==TimeInterval::Hourly?3600000u:86400000u;}
+bool periodic(){return cfg.interval==TimeInterval::Hourly||cfg.interval==TimeInterval::Daily;}
+#ifndef TWATCH_SIMULATOR
+struct Work {DateTimeConfig config;uint32_t generation;};
+Work work;
+bool query_ntp(const char* host,uint32_t gen,struct tm& utc){
+    if(!*host||gen!=generation.load()||WiFi.status()!=WL_CONNECTED||radio_manager_stats().suspended)return false;
+    IPAddress ip;if(!WiFi.hostByName(host,ip))return false;
+    if(gen!=generation.load()||radio_manager_stats().suspended)return false;
+    WiFiUDP udp;if(!udp.begin(0))return false;
+    uint8_t request[48]={};request[0]=0x23; // NTP v4 client
+    esp_fill_random(request+40,8); // nonce echoed in originate field
+    if(!udp.beginPacket(ip,123)||udp.write(request,sizeof(request))!=sizeof(request)||!udp.endPacket())return false;
+    const uint32_t start=millis();
+    while(uint32_t(millis()-start)<4000&&gen==generation.load()&&WiFi.status()==WL_CONNECTED&&!radio_manager_stats().suspended){
+        int n=udp.parsePacket();
+        if(n>=48){
+            uint8_t reply[48];int count=udp.read(reply,sizeof(reply));
+            if(count==48&&udp.remoteIP()==ip&&udp.remotePort()==123&&(reply[0]>>6)!=3&&(reply[0]&7)==4&&reply[1]>=1&&reply[1]<=15&&!memcmp(reply+24,request+40,8)){
+                uint32_t sec=(uint32_t(reply[40])<<24)|(uint32_t(reply[41])<<16)|(uint32_t(reply[42])<<8)|reply[43];
+                int64_t seconds=int64_t(sec)-2208988800LL;if(seconds<1577836800LL)seconds+=4294967296LL;
+                time_t stamp=time_t(seconds);utc_breakdown(stamp,utc);
+                if(valid_date(utc))return true;
             }
         }
+        delay(25);
     }
-    http.end();
-    return ok;
+    return false;
 }
-
-static void tz_worker(void *)
-{
+void worker(void*){
     tw_memory::stack_enter(MemoryOwner::TimeSync,8192);
-    if(WiFi.status()==WL_CONNECTED && radio_job_begin(RadioJob::TimeSync)){
-        if(WiFi.status()==WL_CONNECTED){
-            bool got_time=false, got_off=false;
-            int off_h=0;
-            struct tm tmutc={};
-
-            // NTP: configTime(0,0,...) keeps system time in UTC.
-            configTime(0,0,"pool.ntp.org","time.nist.gov");
-            if(getLocalTime(&tmutc,8000))got_time=true;
-
-            // IP geolocation -> current UTC offset.
-            if(!radio_manager_stats().suspended && http_get_offset(&off_h))got_off=true;
-            UiEvent result;
-            result.kind=UiEventKind::Timezone;
-            result.utc=tmutc;result.value=off_h;
-            result.first=got_time;result.second=got_off;
-            event_publish(result);
-        }
+    const Work w=work;UiEvent result;result.kind=UiEventKind::Timezone;result.generation=w.generation;
+    if(radio_job_begin(RadioJob::TimeSync)){
+        result.first=query_ntp(w.config.primary,w.generation,result.utc)||query_ntp(w.config.secondary,w.generation,result.utc);
         radio_job_end(RadioJob::TimeSync);
     }
-    s_running.store(false,std::memory_order_release);
-    tw_memory::stack_leave(MemoryOwner::TimeSync,8192);vTaskDelete(nullptr); // release the 8 KB internal task stack when idle
+    event_publish(result);running.store(false,std::memory_order_release);
+    tw_memory::stack_leave(MemoryOwner::TimeSync,8192);vTaskDelete(nullptr);
 }
-
-static void on_wifi_got_ip(arduino_event_id_t, arduino_event_info_t)
-{
-    s_requested.store(true,std::memory_order_release);
+void got_ip(arduino_event_id_t,arduino_event_info_t){wifi_event.store(true);}
+#endif
 }
-
-void timezone_init()
-{
-    WiFi.onEvent(on_wifi_got_ip, ARDUINO_EVENT_WIFI_STA_GOT_IP);
-}
-
-void timezone_bg_tick()
-{
-    if(!ui_task_is_owner())return;
-    if(s_requested.load(std::memory_order_acquire)&&!s_running.load(std::memory_order_acquire)&&
-       int32_t(millis()-s_retry_at)>=0&&!radio_job_busy()&&!radio_manager_stats().suspended){
-        if(s_requested.exchange(false)&&WiFi.status()==WL_CONNECTED){
-            s_running.store(true,std::memory_order_release);
-            if(watch_tasks::start_background(tz_worker,"tz_sync",8192,nullptr)!=pdPASS){
-                s_running.store(false,std::memory_order_release);
-                s_requested.store(true,std::memory_order_release);
-                s_retry_at=millis()+1000;
+const DateTimeConfig& timezone_config(){return cfg;}
+void timezone_legacy_manual(bool on){if(!loaded)legacy_manual=on;}
+void timezone_load_on_boot(){
+    cfg=DateTimeConfig{};Preferences p;bool restored=false;
+    if(p.begin("date_time",true)){auto data=p.getString("config","");p.end();restored=decode(data.c_str(),cfg);}
+    if(!restored){
+        cfg=DateTimeConfig{};
+        // Legacy manual RTC stored local wall time. Preserve it as UTC/fixed 0
+        // until the user selects their correct zone and re-enters manual time.
+        if(legacy_manual){cfg.source=TimeSource::Manual;cfg.zone=TimeZoneMode::Fixed;cfg.daylight=false;}
+        else {
+            StorageAccess access;if(access&&instance.isCardReady()){
+                File f=SD.open("/Settings/timezone.txt",FILE_READ);
+                if(f){char buf[32]={};f.readBytes(buf,sizeof(buf)-1);f.close();int off;
+                    if(sscanf(buf,"offset=%d",&off)==1&&off>=-12&&off<=14){cfg.offset_minutes=off*60;cfg.zone=TimeZoneMode::Fixed;cfg.daylight=false;}
+                }
             }
         }
+        persist(cfg);
     }
-    UiEvent result;
-    if(!event_take(UiEventKind::Timezone,result))return;
-    // Manual Time wins; apply RTC, SD and UI results in the existing owner.
-    if(clock_screen_manual_time_active())return;
-    if(result.first){
-        instance.rtc.setDateTime(result.utc.tm_year+1900,result.utc.tm_mon+1,
-            result.utc.tm_mday,result.utc.tm_hour,result.utc.tm_min,result.utc.tm_sec);
-        instance.rtc.hwClockRead();
-        status_cache_sample_clock();
-    }
-    if(result.second){
-        clock_screen_set_utc_offset(result.value);
-        timezone_note_detected(result.value);
-    }
+    publish_zone();loaded=true;cancel();synced=false;attempted=false;attempt_ok=false;previous_wifi=false;previous_gps=false;status="Not synchronized";
+#ifndef TWATCH_SIMULATOR
+    // Seed the system UTC clock from the battery-backed RTC even offline.
+    struct tm utc={};status_cache_clock(&utc);
+    if(valid_date(utc)){struct timeval tv={epoch(utc),0};settimeofday(&tv,nullptr);}
+#endif
     clock_screen_refresh();
 }
+void timezone_init(){
+    // Keep libc and all epoch calculations in UTC, regardless of display zone.
+#ifdef _WIN32
+    _putenv_s("TZ","UTC0");_tzset();
+#else
+    setenv("TZ","UTC0",1);tzset();
+#endif
+#ifndef TWATCH_SIMULATOR
+    WiFi.onEvent(got_ip,ARDUINO_EVENT_WIFI_STA_GOT_IP);
+#endif
+}
+bool timezone_save(const DateTimeConfig& c){
+    if(!valid(c))return false;
+    if(c.source==cfg.source&&c.interval==cfg.interval&&c.zone==cfg.zone&&
+       c.offset_minutes==cfg.offset_minutes&&c.daylight==cfg.daylight&&
+       !strcmp(c.primary,cfg.primary)&&!strcmp(c.secondary,cfg.secondary))return true;
+    if(!persist(c))return false;
+    bool changed=c.source!=cfg.source||c.interval!=cfg.interval||strcmp(c.primary,cfg.primary)||strcmp(c.secondary,cfg.secondary);
+    cfg=c;publish_zone();if(changed){cancel();attempted=false;attempt_ok=false;previous_wifi=false;previous_gps=false;}
+    if(!timezone_running())status="Settings saved";
+    clock_screen_refresh();return true;
+}
+int timezone_offset_minutes(const DateTimeConfig& c,const struct tm& utc){
+    int base=c.offset_minutes;bool us=false,eu=false;
+    switch(c.zone){
+        case TimeZoneMode::Eastern:base=-300;us=true;break;
+        case TimeZoneMode::Central:base=-360;us=true;break;
+        case TimeZoneMode::Mountain:base=-420;us=true;break;
+        case TimeZoneMode::Pacific:base=-480;us=true;break;
+        case TimeZoneMode::Alaska:base=-540;us=true;break;
+        case TimeZoneMode::Hawaii:base=-600;break;
+        case TimeZoneMode::London:base=0;eu=true;break;
+        case TimeZoneMode::CentralEurope:base=60;eu=true;break;
+        case TimeZoneMode::India:base=330;break;
+        case TimeZoneMode::Japan:base=540;break;
+        case TimeZoneMode::GpsEstimate:case TimeZoneMode::Fixed:break;
+        default:break;
+    }
+    if(!c.daylight||(!us&&!eu))return base;
+    int y=utc.tm_year;time_t now=epoch(utc),start,end;
+    if(us){
+        start=boundary(y,2,sunday(y,2,2),2,base);
+        end=boundary(y,10,sunday(y,10,1),2,base+60);
+    }else{
+        // EU/UK: last Sunday of March/October, 01:00 UTC.
+        struct tm march={};march.tm_year=y;march.tm_mon=2;march.tm_mday=31;mktime(&march);
+        struct tm oct=march;oct.tm_mon=9;oct.tm_mday=31;mktime(&oct);
+        start=boundary(y,2,31-march.tm_wday,1,0);end=boundary(y,9,31-oct.tm_wday,1,0);
+    }
+    return base+(now>=start&&now<end?60:0);
+}
+void timezone_localize(struct tm* utc){
+    if(!utc)return;
+    const uint32_t packed=display_zone.load(std::memory_order_acquire);
+    DateTimeConfig local;local.zone=TimeZoneMode(packed&255);local.daylight=(packed&(1u<<8))!=0;
+    local.offset_minutes=int(packed>>16)-720;
+    int offset=timezone_offset_minutes(local,*utc);
+    if(!offset)return;utc->tm_min+=offset;utc->tm_isdst=0;mktime(utc);
+}
+bool timezone_set_manual(const struct tm& local,const DateTimeConfig& settings){
+    if(!valid_date(local))return false;
+    DateTimeConfig c=settings;c.source=TimeSource::Manual;
+    if(!valid(c))return false;
+    // Try the standard and daylight offsets. Fall-back ambiguity selects
+    // standard time; the nonexistent spring-forward hour is rejected.
+    DateTimeConfig standard=c;standard.daylight=false;
+    time_t t=epoch(local);int base=timezone_offset_minutes(standard,local);
+    struct tm utc={};bool matched=false;
+    for(int offset:{base,base+60}){
+        time_t stamp=t-offset*60;utc_breakdown(stamp,utc);
+        if(timezone_offset_minutes(c,utc)==offset){matched=true;break;}
+    }
+    if(!matched||!valid_date(utc)||!timezone_save(c))return false;
+    apply_utc(utc,TimeSource::Manual);return true;
+}
+void timezone_gps_fix(const struct tm& utc,double lat,double lon){
+    if(!valid_date(utc)||!gps_manager_has_fix()||!std::isfinite(lat)||!std::isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
+    if(cfg.zone==TimeZoneMode::GpsEstimate){
+        int offset=int(std::floor((lon+7.5)/15.0))*60;
+        if(offset!=cfg.offset_minutes){auto next=cfg;next.offset_minutes=offset;if(persist(next)){cfg=next;publish_zone();clock_screen_refresh();}}
+    }
+    if(cfg.source!=TimeSource::Gps)return;
+    if(!requested&&!(cfg.interval==TimeInterval::OnConnection&&!attempted)&&!(periodic()&&(!attempted||uint32_t(millis()-last_attempt)>=cadence())))return;
+    requested=false;attempted=true;last_attempt=millis();gps_waiting=false;gps_manager_release(GpsClient::TimeSync);
+    apply_utc(utc,TimeSource::Gps);
+}
+bool timezone_sync_now(){
+    if(cfg.source==TimeSource::Gps){
+        if(!gps_manager_acquire(GpsClient::TimeSync)){status="GPS unavailable or disabled";return false;}
+        requested=true;gps_waiting=true;gps_started=millis();status="Waiting for GPS fix";return true;
+    }
+    if(cfg.source==TimeSource::Ntp){
+        if(WiFi.status()!=WL_CONNECTED){status="Connect Wi-Fi first";return false;}
+        if(running.load())return false;
+        requested=true;status="Waiting for network";return true;
+    }
+    status="Select GPS or NTP first";return false;
+}
+void timezone_bg_tick(){
+    if(!ui_task_is_owner())return;
+    bool gps=gps_manager_powered();if(gps&&!previous_gps&&cfg.interval==TimeInterval::OnConnection)attempted=false;previous_gps=gps;
+    if(gps_waiting&&(!gps_manager_has_owner(GpsClient::TimeSync)||uint32_t(millis()-gps_started)>=GPS_WAIT_MS)){
+        gps_manager_release(GpsClient::TimeSync);requested=false;gps_waiting=false;status="GPS sync cancelled or timed out";
+    }
+    bool wifi=WiFi.status()==WL_CONNECTED;
+    bool event=wifi_event.exchange(false);bool connected=wifi&&(!previous_wifi||event);previous_wifi=wifi;
+    if(cfg.source==TimeSource::Ntp&&cfg.interval==TimeInterval::OnConnection&&connected&&!running.load())requested=true;
+    if(cfg.source==TimeSource::Ntp&&periodic()&&wifi&&(!attempted||uint32_t(millis()-last_attempt)>=(attempt_ok?cadence():RETRY_MS)))requested=true;
+    UiEvent result;
+    if(event_take(UiEventKind::Timezone,result)&&result.generation==generation.load()&&cfg.source==TimeSource::Ntp){
+        attempt_ok=result.first&&valid_date(result.utc);
+        if(attempt_ok)apply_utc(result.utc,TimeSource::Ntp);else status="NTP sync failed";
+    }
+    if(cfg.source!=TimeSource::Ntp||!requested||!wifi||running.load()||radio_job_busy()||radio_manager_stats().suspended)return;
+    requested=false;attempted=true;attempt_ok=false;last_attempt=millis();status="Synchronizing NTP";
+#ifdef TWATCH_SIMULATOR
+    // Deterministic fixture; no network access in the simulator.
+    struct tm now={};status_cache_clock(&now);attempt_ok=true;apply_utc(now,TimeSource::Ntp);
+#else
+    work={cfg,generation.load()};running.store(true);
+    if(watch_tasks::start_background(worker,"tz_sync",8192,nullptr)!=pdPASS){running.store(false);status="NTP worker unavailable";}
+#endif
+}
+const char* timezone_status(){return status;}
+bool timezone_last_sync(struct tm* utc,TimeSource* source){if(!synced)return false;if(utc)*utc=last_utc;if(source)*source=last_source;return true;}
+bool timezone_running(){return running.load()||gps_waiting||requested;}

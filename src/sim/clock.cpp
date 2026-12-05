@@ -35,6 +35,7 @@
 #include "../diagnostics_screen.h"
 #include "../task_manager.h"
 #include "../status_cache.h"
+#include "../timezone.h"
 #include "../i2c_bus_manager.h"
 #include "../storage_manager.h"
 #include "../mic_rec.h"
@@ -50,7 +51,8 @@ void clock_screen_show();
 
 #include "original_clock.inc"
 
-void clock_screen_get_local_time(struct tm* out){status_cache_clock(out);}
+void clock_screen_get_local_time(struct tm* out){status_cache_clock(out);timezone_localize(out);}
+void clock_screen_refresh(){if(clock_screen)update_clock();}
 
 namespace sim {
 // Use the firmware renderers against host-only device state.

@@ -18,71 +18,6 @@
 // Defined in main.cpp
 void clock_screen_set_gps_active(bool active);
 void clock_screen_set_sat_count(uint32_t count);
-void clock_screen_set_utc_offset(int offset_hours);
-bool clock_screen_manual_time_active();
-
-// Lower-bound longitude (×10, integer degrees) for each UTC hour offset -12 … +12.
-// A longitude belongs to offset (i - 12) when lon×10 >= k_tz_lower[i].
-// Zone boundaries sit at every 7.5° — the midpoint between standard meridians.
-static const int16_t k_tz_lower[25] = {
-    -1800, -1725, -1575, -1425, -1275, -1125,  -975,  -825,
-     -675,  -525,  -375,  -225,   -75,    75,   225,   375,
-      525,   675,   825,   975,  1125,  1275,  1425,  1575,
-     1725
-};
-
-static int utc_offset_from_longitude(double lon)
-{
-    int16_t lon10 = (int16_t)(lon * 10.0);
-    int offset = -12;
-    for (int i = 0; i < 25; i++) {
-        if (lon10 < k_tz_lower[i]) break;
-        offset = i - 12;
-    }
-    return offset;
-}
-
-// Zeller's congruence for the Gregorian calendar. Returns 0 = Sunday,
-// 1 = Monday, ... 6 = Saturday. Year is the full 4-digit year, month
-// is 1..12, day is 1..31. Used by us_dst_active() to find the second
-// Sunday of March / first Sunday of November without a calendar table.
-static int day_of_week(int y, int m, int d)
-{
-    if (m < 3) { m += 12; y--; }
-    int K = y % 100;
-    int J = y / 100;
-    int h = (d + (13 * (m + 1)) / 5 + K + K / 4 + J / 4 + 5 * J) % 7;
-    // Zeller returns 0 = Saturday; shift so 0 = Sunday.
-    return (h + 6) % 7;
-}
-
-// US-style daylight saving: starts at 02:00 on the second Sunday of
-// March, ends at 02:00 on the first Sunday of November (post-2007
-// rules). Hour parameter is local *standard* time. Approximate for
-// the two transition days - we treat the whole transition day as DST
-// on/off rather than handling the 02:00 boundary precisely, which is
-// fine since the RTC is being seeded once at GPS-fix time and the
-// user can flip Manual Time if they need exact precision on a
-// transition Sunday.
-static bool us_dst_active(int year, int month, int day)
-{
-    if (month < 3 || month > 11) return false;
-    if (month > 3 && month < 11) return true;
-
-    if (month == 3) {
-        // DST starts second Sunday of March.
-        int march_first_dow = day_of_week(year, 3, 1);   // 0=Sun
-        int first_sunday    = (march_first_dow == 0) ? 1 : (8 - march_first_dow);
-        int second_sunday   = first_sunday + 7;
-        return day >= second_sunday;
-    }
-
-    // month == 11: DST ends first Sunday of November.
-    int nov_first_dow = day_of_week(year, 11, 1);
-    int first_sunday  = (nov_first_dow == 0) ? 1 : (8 - nov_first_dow);
-    return day < first_sunday;
-}
-
 static lv_obj_t *gps_screen;
 static lv_obj_t *toggle_sw;
 static lv_obj_t *status_label;
@@ -99,7 +34,6 @@ static lv_obj_t *val_fix_age;
 static bool gps_powered = false; // previous rail state for RTC sync
 static bool from_tools=false;
 static lv_obj_t* owners_label=nullptr;
-static bool rtc_synced  = false; // reset each GPS power cycle
 
 // TinyGPSPlus has no reset; after a power cycle it keeps the previous session's
 // values with isValid()==true until fresh NMEA overwrites them (a cold restart
@@ -116,7 +50,6 @@ static bool gps_fresh(const T &elem)
 
 static void update_status(){
     const bool on=gps_manager_powered();
-    if(gps_powered&&!on)rtc_synced=false;
     gps_powered=on;
     if(!toggle_sw)return;
     if(on)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
@@ -141,7 +74,7 @@ void gps_screen_power_off(){
     gps_track_stop();
     if(gps_manager_has_owner(GpsClient::Adsb))adsb_screen_stop();
     configuration_screen_stop_location_sharing();
-    gps_manager_force_off();rtc_synced=false;update_status();
+    gps_manager_force_off();update_status();
 }
 
 // Creates one key/value row in the scrollable data panel.
@@ -201,55 +134,15 @@ static void on_gps_update(lv_timer_t *timer)
         return;
     }
 
-    // Sync RTC + compute local UTC offset once per GPS power cycle.
-    // Require a quality lock: valid position, date, time, year sanity, and ≥4 satellites.
-    // Skipped entirely when the user has set the time by hand (manual override).
-    // Run this even when off-screen - the user may enable GPS, leave for
-    // home, and we still want the RTC to sync as soon as the fix lands.
-    if (!rtc_synced
-        && !clock_screen_manual_time_active()
-        && gps_fresh(instance.gps.location)
-        && gps_fresh(instance.gps.date)
-        && gps_fresh(instance.gps.time)
-        && instance.gps.date.year() > 2000
-        && gps_fresh(instance.gps.satellites)
+    // The time service owns sync policy and timezone selection.
+    if (gps_fresh(instance.gps.location) && gps_fresh(instance.gps.date)
+        && gps_fresh(instance.gps.time) && gps_fresh(instance.gps.satellites)
         && instance.gps.satellites.value() >= 4) {
-        instance.rtc.setDateTime(
-            instance.gps.date.year(),
-            instance.gps.date.month(),
-            instance.gps.date.day(),
-            instance.gps.time.hour(),
-            instance.gps.time.minute(),
-            instance.gps.time.second()
-        );
-        instance.rtc.hwClockRead();
-        status_cache_sample_clock();
-        // Base offset comes from longitude. North-American time zones
-        // (UTC-5 Eastern through UTC-8 Pacific) get a +1 added when the
-        // current date falls inside the US DST window. The check
-        // ignores Arizona/Hawaii (no DST) and non-US countries that
-        // happen to share those longitudes; users in those zones can
-        // flip Manual Time to override.
-        double gps_lat = instance.gps.location.lat();
-        double gps_lon = instance.gps.location.lng();
-        int base_off = utc_offset_from_longitude(gps_lon);
-        int dst_bump = 0;
-        if (base_off >= -8 && base_off <= -5
-            && us_dst_active(instance.gps.date.year(),
-                             instance.gps.date.month(),
-                             instance.gps.date.day())) {
-            // Arizona (UTC-7) does not observe DST. Suppress the bump when
-            // the fix falls inside Arizona's bounding box. Navajo Nation
-            // (NE corner of AZ) does observe DST but is a small area;
-            // those users can use Manual Time if precision matters.
-            bool in_arizona = (base_off == -7)
-                           && (gps_lat >= 31.3 && gps_lat <= 37.0)
-                           && (gps_lon >= -114.83 && gps_lon <= -109.05);
-            if (!in_arizona) dst_bump = 1;
-        }
-        clock_screen_set_utc_offset(base_off + dst_bump);
-        timezone_note_detected(base_off + dst_bump);   // persist across reboots
-        rtc_synced = true;
+        struct tm utc={};
+        utc.tm_year=instance.gps.date.year()-1900;utc.tm_mon=instance.gps.date.month()-1;
+        utc.tm_mday=instance.gps.date.day();utc.tm_hour=instance.gps.time.hour();
+        utc.tm_min=instance.gps.time.minute();utc.tm_sec=instance.gps.time.second();
+        timezone_gps_fix(utc,instance.gps.location.lat(),instance.gps.location.lng());
     }
 
     // Satellite count - push to the home-screen status indicator every

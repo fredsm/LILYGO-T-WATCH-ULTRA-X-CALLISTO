@@ -9,9 +9,6 @@
 #include <cstring>
 void tools_screen_show();
 void meshtastic_mark_read(){}
-void clock_screen_set_utc_offset(int){}
-bool clock_screen_manual_time_active(){return true;}
-void timezone_note_detected(int){}
 void main_loop_request_lvgl_priority(int){}
 
 

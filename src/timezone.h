@@ -1,19 +1,31 @@
 #pragma once
+#include <stdint.h>
+#include <time.h>
 
-// Persisted timezone offset.
-//
-// The RTC holds UTC; clock_utc_offset (in main.cpp / the clock screen) shifts it
-// to local time for display. That offset used to be RAM-only and reset to 0 on
-// every boot, so after a reboot the watch showed UTC until the next GPS fix.
-//
-// This module persists the detected offset to the SD card so the correct local
-// time survives reboots (the RTC is battery-backed and keeps UTC), and refreshes
-// it automatically in the background whenever WiFi connects — via NTP for the
-// time and an IP-geolocation lookup for the offset, mirroring how a GPS lock
-// sets both. Manual Time always wins: while it's on, none of this touches the
-// clock.
-
-void timezone_init();                            // register WiFi hook (worker created on demand)
-void timezone_load_on_boot();                    // restore saved offset (unless manual)
-void timezone_note_detected(int offset_hours);   // persist a freshly-detected offset
-void timezone_bg_tick();                         // main loop: apply background WiFi results
+// UTC RTC, independently configured local display, and opt-in time sources.
+enum class TimeSource : uint8_t { Rtc, Manual, Gps, Ntp };
+enum class TimeInterval : uint8_t { Manual, OnConnection, Hourly, Daily };
+enum class TimeZoneMode : uint8_t { Fixed, Eastern, Central, Mountain, Pacific, Alaska, Hawaii, London, CentralEurope, India, Japan, GpsEstimate, Count };
+struct DateTimeConfig {
+    TimeSource source=TimeSource::Gps;
+    TimeInterval interval=TimeInterval::OnConnection;
+    TimeZoneMode zone=TimeZoneMode::GpsEstimate;
+    int16_t offset_minutes=0; // fixed or last GPS estimate
+    bool daylight=true;
+    char primary[96]="pool.ntp.org";
+    char secondary[96]="";
+};
+const DateTimeConfig& timezone_config();
+bool timezone_save(const DateTimeConfig& config);
+void timezone_legacy_manual(bool enabled); // old SD settings once, before load
+void timezone_load_on_boot();
+void timezone_init();
+void timezone_bg_tick();
+void timezone_localize(struct tm* utc);
+int timezone_offset_minutes(const DateTimeConfig& config,const struct tm& utc);
+bool timezone_set_manual(const struct tm& local,const DateTimeConfig& settings);
+void timezone_gps_fix(const struct tm& utc,double latitude,double longitude);
+bool timezone_sync_now();
+const char* timezone_status();
+bool timezone_last_sync(struct tm* utc,TimeSource* source);
+bool timezone_running();

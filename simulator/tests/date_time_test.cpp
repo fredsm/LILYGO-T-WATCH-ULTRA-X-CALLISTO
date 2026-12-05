@@ -1,0 +1,90 @@
+#include "../../src/timezone.h"
+#include "../../src/date_time_screen.h"
+#include "../../src/settings_screen.h"
+#include "../../src/shortcut_registry.h"
+#include "../../src/tool_policy.h"
+#include "../../src/gps_manager.h"
+#include "../../src/status_cache.h"
+#include "../../src/sim/screens.hpp"
+#include "../../src/sim/clock.hpp"
+#include <lvgl.h>
+#include <WiFi.h>
+#include <LilyGoLib.h>
+#include <array>
+#include <cstring>
+#include <cstdio>
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}}while(0)
+static struct tm date(int year,int month,int day,int hour,int minute=0){
+    struct tm t={};t.tm_year=year-1900;t.tm_mon=month-1;t.tm_mday=day;t.tm_hour=hour;t.tm_min=minute;return t;
+}
+static lv_obj_t* find(lv_obj_t* root,const char* name){
+    if(lv_obj_check_type(root,&lv_label_class)&&!strcmp(lv_label_get_text(root),name))return root;
+    for(unsigned i=0;i<lv_obj_get_child_count(root);++i)if(auto* v=find(lv_obj_get_child(root,i),name))return v;
+    return nullptr;
+}
+int main(){
+    lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> b{};
+    lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(d,b.data(),nullptr,sizeof(b),LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
+    auto* home=sim::create_clock();sim::initialize_screens(home);
+    CHECK(timezone_config().source==TimeSource::Gps);
+    WiFi.begin("SIM");timezone_bg_tick();CHECK(!timezone_last_sync(nullptr,nullptr)); // no default internet time request
+    WiFi.disconnect();timezone_bg_tick();
+    DateTimeConfig c=timezone_config();c.zone=TimeZoneMode::Eastern;c.daylight=true;
+    CHECK(timezone_offset_minutes(c,date(2026,3,8,6,59))==-300);
+    CHECK(timezone_offset_minutes(c,date(2026,3,8,7))==-240);
+    CHECK(timezone_offset_minutes(c,date(2026,11,1,5,59))==-240);
+    CHECK(timezone_offset_minutes(c,date(2026,11,1,6))==-300);
+    c.zone=TimeZoneMode::London;
+    CHECK(timezone_offset_minutes(c,date(2026,3,29,0,59))==0);
+    CHECK(timezone_offset_minutes(c,date(2026,3,29,1))==60);
+    CHECK(timezone_offset_minutes(c,date(2026,10,25,1))==0);
+    c.zone=TimeZoneMode::India;CHECK(timezone_offset_minutes(c,date(2026,1,1,0))==330);
+    c.zone=TimeZoneMode::Fixed;c.offset_minutes=345;c.source=TimeSource::Manual;
+    CHECK(timezone_set_manual(date(2026,12,5,9,15),c));
+    struct tm utc={};status_cache_clock(&utc);CHECK(utc.tm_hour==3&&utc.tm_min==30);
+    timezone_localize(&utc);CHECK(utc.tm_hour==9&&utc.tm_min==15);
+    c.zone=TimeZoneMode::Eastern;
+    CHECK(!timezone_set_manual(date(2026,2,30,10),c)); // invalid calendar date
+    CHECK(!timezone_set_manual(date(2026,3,8,2,30),c)); // spring DST gap
+    CHECK(timezone_config().zone==TimeZoneMode::Fixed);
+    CHECK(timezone_set_manual(date(2026,11,1,1,30),c)); // ambiguous, standard wins
+    status_cache_clock(&utc);CHECK(utc.tm_hour==6&&utc.tm_min==30);
+    c=timezone_config();c.source=TimeSource::Ntp;c.interval=TimeInterval::Manual;
+    strcpy(c.primary,"192.168.4.1");c.secondary[0]=0;CHECK(timezone_save(c));
+    timezone_load_on_boot();CHECK(timezone_config().source==TimeSource::Ntp&&!strcmp(timezone_config().primary,"192.168.4.1"));
+    WiFi.disconnect();CHECK(!timezone_sync_now());
+    WiFi.begin("SIM");timezone_bg_tick();CHECK(!timezone_last_sync(nullptr,nullptr)); // manual interval
+    CHECK(timezone_sync_now());timezone_bg_tick();TimeSource s;CHECK(timezone_last_sync(&utc,&s)&&s==TimeSource::Ntp);
+    c=timezone_config();c.interval=TimeInterval::OnConnection;CHECK(timezone_save(c));timezone_load_on_boot();
+    timezone_bg_tick();CHECK(timezone_last_sync(nullptr,&s)&&s==TimeSource::Ntp);
+    c.interval=TimeInterval::Hourly;CHECK(timezone_save(c));timezone_load_on_boot();timezone_bg_tick();
+    CHECK(timezone_last_sync(nullptr,&s)&&s==TimeSource::Ntp);
+    // Invalid host and empty primary cannot enable NTP.
+    auto bad=c;bad.primary[0]=0;CHECK(!timezone_save(bad));
+    strcpy(bad.primary,"http://invalid");CHECK(!timezone_save(bad));
+    c=timezone_config();c.source=TimeSource::Rtc;CHECK(timezone_save(c));
+    CHECK(!timezone_sync_now());c.source=TimeSource::Gps;c.zone=TimeZoneMode::GpsEstimate;CHECK(timezone_save(c));
+    CHECK(gps_manager_acquire(GpsClient::Manual));
+    CHECK(timezone_sync_now()&&gps_manager_has_owner(GpsClient::TimeSync));
+    timezone_gps_fix(date(2026,12,5,14),35,-80);
+    CHECK(timezone_last_sync(&utc,&s)&&s==TimeSource::Gps);
+    CHECK(gps_manager_has_owner(GpsClient::Manual)&&!gps_manager_has_owner(GpsClient::TimeSync));
+    CHECK(timezone_config().offset_minutes==-300);
+    gps_manager_release(GpsClient::Manual);
+    CHECK(timezone_sync_now()&&gps_manager_has_owner(GpsClient::TimeSync));
+    gps_manager_force_off();timezone_bg_tick();CHECK(!timezone_running()&&!gps_manager_has_owner(GpsClient::TimeSync));
+    // Dedicated settings entry plus shared registry, preserving settings origin.
+    CHECK(tool_policy_protected("Date & Time"));
+    settings_screen_show();CHECK(!find(lv_screen_active(),"Manual Time"));
+    auto* title=find(lv_screen_active(),"Date & Time");CHECK(title);
+    auto* row=lv_obj_get_parent(title);auto* open=find(row,"Open");CHECK(open);
+    lv_obj_send_event(lv_obj_get_parent(open),LV_EVENT_CLICKED,nullptr);
+    CHECK(date_time_screen_is_active()&&find(lv_screen_active(),"Save settings"));
+    CHECK(date_time_screen_back()&&settings_screen_is_active());
+    CHECK(tool_catalog_open(ToolId::DateTime)&&date_time_screen_is_active());
+    CHECK(date_time_screen_back());
+    std::puts("Date & Time settings, DST, manual UTC, NTP fixture and GPS ownership passed");
+    return 0;
+}

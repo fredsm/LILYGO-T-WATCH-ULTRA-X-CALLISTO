@@ -1387,6 +1387,7 @@ void tools_screen_create()
             case ToolId::Deauth: draw_deauth_icon(art_canvas(tile));break;
             case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
             case ToolId::Gps:
+            case ToolId::DateTime:
             case ToolId::Api: compact_art(art_canvas(tile),entry->label,false);break;
             case ToolId::Mic: draw_mic_icon(art_canvas(tile));break;
             case ToolId::Panel: draw_panel_icon(art_canvas(tile));break;

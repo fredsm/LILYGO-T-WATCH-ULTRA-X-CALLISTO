@@ -61,7 +61,8 @@
 - Mesh radio status · LoRa Radio · ESP-NOW
 
 **Navigation & Radios**
-- GPS — fix, satellites, auto timezone (DST-aware)
+- GPS — fix, satellites, offline location
+- Date & Time — offline RTC/GPS/manual or opt-in NTP, independent regional timezone rules ([guide](docs/date-time.md))
 - Per-radio status screens — WiFi · Bluetooth · LoRa · GPS · NFC
 
 **NFC**

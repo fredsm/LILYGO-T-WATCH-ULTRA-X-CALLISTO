@@ -3,6 +3,8 @@
 #include "platform_hooks.h"
 #endif
 #include "settings_screen.h"
+#include "date_time_screen.h"
+#include "timezone.h"
 #include "layout_manager_screen.h"
 #include "pin_lock_screen.h"
 #include "usb_sd.h"
@@ -26,14 +28,6 @@ void clock_screen_set_show_ampm(bool show);
 void clock_screen_set_show_secs(bool show);
 void clock_screen_set_vibrate(bool enabled);
 void clock_screen_set_motion_wake(bool enabled);
-void clock_screen_set_manual_override(bool on);
-void clock_screen_apply_manual_time(int year, int mon, int day, int hour, int min);
-void clock_screen_get_local_time(struct tm *out);
-
-// Manual-time roller range: years selectable in the date picker.
-#define MANUAL_YEAR_BASE  2020
-#define MANUAL_YEAR_COUNT 41   // 2020 … 2060
-
 static lv_obj_t *settings_screen;
 static lv_obj_t *brightness_slider;
 static lv_obj_t *brightness_val_label;
@@ -62,8 +56,6 @@ static lv_obj_t *show_date_switch;
 static lv_obj_t *vibrate_switch;
 static lv_obj_t *motion_wake_switch;
 static lv_obj_t *motion_wake_val_label;
-static lv_obj_t *manual_time_switch;
-static lv_obj_t *manual_time_val_label;
 // Screenshot long-press toggle — bottom of the settings list. Disabled
 // (greyed + forced off) whenever SD isn't mounted, since there's nowhere
 // to write the capture without a card.
@@ -71,11 +63,6 @@ static lv_obj_t *screenshot_row;
 static lv_obj_t *screenshot_switch;
 static lv_obj_t *screenshot_val_label;
 static lv_obj_t *screenshot_hint;
-static lv_obj_t *year_roller;
-static lv_obj_t *month_roller;
-static lv_obj_t *day_roller;
-static lv_obj_t *hour_roller;
-static lv_obj_t *minute_roller;
 
 // Suppresses settings_save_to_sd() during settings_screen_load() so applying
 // loaded values via lv_obj_add_state / lv_dropdown_set_selected — which fire
@@ -91,16 +78,6 @@ static bool g_loading = false;
 // by 3 × 48 = 144 px so the rows below close the gap rather than leaving
 // blank space. Toggling back to digital re-applies the base Y.
 #define FACE_HIDDEN_SHIFT  (3 * 48)
-// Manual-time-only content (hint + 5 rollers + SET TIME button) spans
-// y=996..y=1202 in design coords. When the Manual Time switch is off the
-// rows below — the screenshot section separator + toggle + hint — close
-// the gap by shifting up this much, leaving a normal row-to-row gap below
-// manual_row (the switch row itself stays visible at y=948).
-#define MANUAL_HIDDEN_SHIFT (230)
-// First Y offset that belongs to the manual-time editor (the hint line).
-// register_shiftable entries with base_y >= this also pick up the
-// MANUAL_HIDDEN_SHIFT when the switch is off.
-#define MANUAL_SECTION_TOP  (996)
 #define MAX_SHIFTABLE      40
 
 struct ShiftableRow { lv_obj_t *obj; int base_x; int base_y; };
@@ -114,42 +91,9 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
         s_shiftable[s_shiftable_count++] = { obj, 0, base_y };
 }
 
-// Variant for objects that were aligned with a non-zero X offset (e.g.
-// the manual-time rollers, each pinned to its own column). Preserves the
-// X across the Y shift so they don't snap to centre on a reflow.
-static void register_shiftable_xy(lv_obj_t *obj, int base_x, int base_y)
-{
-    if (s_shiftable_count < MAX_SHIFTABLE)
-        s_shiftable[s_shiftable_count++] = { obj, base_x, base_y };
-}
-
-// ---- Manual-time-only registry --------------------------------------------
-//
-// The manual-time hint line, five rollers + their headers, and the SET TIME
-// button only make sense when the manual-time switch is on — they're the
-// editor for the override value. apply_layout() shows or hides them as a
-// group based on the switch state, and additionally shifts the rows below
-// up by MANUAL_HIDDEN_SHIFT so no empty space is left behind.
-#define MAX_MANUAL_TIME_OBJS 16
-static lv_obj_t *s_manual_objs[MAX_MANUAL_TIME_OBJS];
-static int       s_manual_count = 0;
-
-static void register_manual_obj(lv_obj_t *obj)
-{
-    if (s_manual_count < MAX_MANUAL_TIME_OBJS)
-        s_manual_objs[s_manual_count++] = obj;
-}
-
-// Single layout pass that owns both shifts: the face shift (analog hides
-// hour_format / ampm / show_secs rows above) and the manual-time shift
-// (off hides the editor controls below). Reads the live switch states so
-// callers don't have to pass them in. Hidden rows still get a position,
-// just one that's off-screen above their normal slot — harmless because
-// they're invisible.
 static void apply_layout()
 {
     bool analog    = lv_obj_has_state(face_switch,        LV_STATE_CHECKED);
-    bool manual_on = lv_obj_has_state(manual_time_switch, LV_STATE_CHECKED);
 
     if (analog) {
         lv_obj_add_flag(hour_format_row, LV_OBJ_FLAG_HIDDEN);
@@ -161,18 +105,12 @@ static void apply_layout()
         lv_obj_clear_flag(secs_row,        LV_OBJ_FLAG_HIDDEN);
     }
 
-    for (int i = 0; i < s_manual_count; i++) {
-        if (manual_on) lv_obj_clear_flag(s_manual_objs[i], LV_OBJ_FLAG_HIDDEN);
-        else           lv_obj_add_flag  (s_manual_objs[i], LV_OBJ_FLAG_HIDDEN);
-    }
-
     int face_offset = analog ? -FACE_HIDDEN_SHIFT : 0;
     for (int i = 0; i < s_shiftable_count; i++) {
         int base_y = s_shiftable[i].base_y;
         int offset = face_offset;
         if (base_y >= 826) offset += 48; // independent auto-lock row before CPU
-        if (!manual_on && base_y >= MANUAL_SECTION_TOP)
-            offset -= MANUAL_HIDDEN_SHIFT;
+        if (base_y >= 1226) offset -= 230; // removed manual-time editor
         lv_obj_align(s_shiftable[i].obj, LV_ALIGN_TOP_MID,
                      s_shiftable[i].base_x, base_y + offset);
     }
@@ -375,97 +313,6 @@ static void on_brightness_changed(lv_event_t *e)
     int pct = (int)s_brightness * 100 / (int)DEVICE_MAX_BRIGHTNESS_LEVEL;
     lv_label_set_text_fmt(brightness_val_label, "%d%%", pct);
     // Save deferred to LV_EVENT_RELEASED — see on_slider_released.
-}
-
-// Builds a newline-joined option string for a numeric roller, e.g. lo=0 hi=23
-// width=2 → "00\n01\n…\n23". The roller copies the string, so a temp buffer is
-// fine.
-static void build_num_opts(char *buf, size_t bufsz, int lo, int hi, int width)
-{
-    size_t pos = 0;
-    buf[0] = '\0';
-    for (int v = lo; v <= hi && pos < bufsz; v++) {
-        int n = snprintf(buf + pos, bufsz - pos, "%0*d", width, v);
-        if (n < 0) break;
-        pos += (size_t)n;
-        if (v < hi && pos < bufsz - 1) buf[pos++] = '\n';
-    }
-    buf[pos < bufsz ? pos : bufsz - 1] = '\0';
-}
-
-// Number of days in a given month, accounting for leap years.
-static int days_in_month(int month, int year)
-{
-    static const int dim[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-    if (month < 1 || month > 12) return 31;
-    if (month == 2) {
-        bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-        return leap ? 29 : 28;
-    }
-    return dim[month - 1];
-}
-
-// Creates a header label + roller pair as children of settings_screen, both
-// horizontally centred at x_off. Returns the roller. Both children are
-// registered as shiftable so the analog-face reflow moves them as a unit.
-static lv_obj_t *make_time_roller(const char *header, const char *opts,
-                                  lv_coord_t x_off, lv_coord_t y, lv_coord_t w)
-{
-    lv_obj_t *hl = lv_label_create(settings_screen);
-    lv_obj_set_style_text_color(hl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(hl, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_label_set_text(hl, header);
-    lv_obj_align(hl, LV_ALIGN_TOP_MID, x_off, y);
-    register_shiftable_xy(hl, x_off, y);
-    register_manual_obj(hl);
-
-    lv_obj_t *r = lv_roller_create(settings_screen);
-    lv_roller_set_options(r, opts, LV_ROLLER_MODE_NORMAL);
-    lv_roller_set_visible_row_count(r, 3);
-    lv_obj_set_width(r, w);
-    lv_obj_set_style_bg_color(r, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_text_color(r, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(r, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_border_color(r, lv_color_make(0x00, 0x55, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_border_width(r, 1, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(r, lv_color_make(0x00, 0x55, 0x33), LV_PART_SELECTED);
-    lv_obj_set_style_text_color(r, lv_color_make(0x00, 0xFF, 0x00), LV_PART_SELECTED);
-    lv_obj_align(r, LV_ALIGN_TOP_MID, x_off, y + 22);
-    register_shiftable_xy(r, x_off, y + 22);
-    register_manual_obj(r);
-    return r;
-}
-
-static void on_manual_time_changed(lv_event_t *e)
-{
-    bool on = lv_obj_has_state(manual_time_switch, LV_STATE_CHECKED);
-    lv_label_set_text(manual_time_val_label, on ? "On" : "Off");
-    clock_screen_set_manual_override(on);
-    // Hide the editor controls + collapse the gap so the screenshot
-    // section below sits flush against the manual-time switch.
-    apply_layout();
-    settings_save_to_sd();
-}
-
-// SET TIME: write the rollers to the RTC and switch the watch into manual mode.
-static void on_set_time_clicked(lv_event_t *e)
-{
-    int year   = MANUAL_YEAR_BASE + (int)lv_roller_get_selected(year_roller);
-    int month  = 1 + (int)lv_roller_get_selected(month_roller);
-    int day    = 1 + (int)lv_roller_get_selected(day_roller);
-    int hour   =     (int)lv_roller_get_selected(hour_roller);
-    int minute =     (int)lv_roller_get_selected(minute_roller);
-
-    // Clamp the day to the selected month so e.g. "Feb 31" can't be written.
-    int dim = days_in_month(month, year);
-    if (day > dim) day = dim;
-
-    clock_screen_apply_manual_time(year, month, day, hour, minute);
-
-    // Setting the time by hand switches the watch into manual mode.
-    lv_obj_add_state(manual_time_switch, LV_STATE_CHECKED);
-    lv_label_set_text(manual_time_val_label, "On");
-    settings_save_to_sd();
 }
 
 namespace {
@@ -946,7 +793,7 @@ void settings_screen_create()
     lv_obj_add_event_cb(cpu_dropdown, on_cpu_frequency_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(cpu_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // Motion-wake row — sits between the Dimmed slider and the Manual Time
+    // Motion-wake row — sits between the Dimmed slider and the Date & Time
     // section. When on, any wrist movement detected by the BHI260AP resets
     // the dim timer (same effect as a tap or button press).
     lv_obj_t *motion_row = lv_obj_create(settings_screen);
@@ -980,96 +827,8 @@ void settings_screen_create()
     lv_obj_add_event_cb(motion_wake_switch, on_motion_wake_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(motion_wake_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // ---- Manual Time section ------------------------------------------------
-    // Lets the user set the clock by hand; doing so overrides the automatic
-    // GPS time sync until the override switch is turned back off.
-
-    // Separator
-    lv_obj_t *sep3 = lv_obj_create(settings_screen);
-    lv_obj_set_size(sep3, 380, 1);
-    lv_obj_set_style_bg_color(sep3, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(sep3, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(sep3, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(sep3, 0, LV_PART_MAIN);
-    lv_obj_align(sep3, LV_ALIGN_TOP_MID, 0, 934);
-    register_shiftable(sep3, 934);
-
-    // Manual Time row: label left, state label + override toggle right
-    lv_obj_t *manual_row = lv_obj_create(settings_screen);
-    lv_obj_set_size(manual_row, 380, 40);
-    lv_obj_set_style_bg_opa(manual_row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(manual_row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(manual_row, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(manual_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(manual_row, LV_ALIGN_TOP_MID, 0, 948);
-    register_shiftable(manual_row, 948);
-
-    lv_obj_t *manual_lbl = lv_label_create(manual_row);
-    lv_obj_set_style_text_color(manual_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(manual_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(manual_lbl, "Manual Time");
-    lv_obj_align(manual_lbl, LV_ALIGN_LEFT_MID, 0, 0);
-
-    manual_time_val_label = lv_label_create(manual_row);
-    lv_obj_set_style_text_color(manual_time_val_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(manual_time_val_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(manual_time_val_label, "Off");
-    lv_obj_align(manual_time_val_label, LV_ALIGN_RIGHT_MID, -80, 0);
-
-    manual_time_switch = lv_switch_create(manual_row);
-    lv_obj_set_size(manual_time_switch, 70, 34);
-    lv_obj_set_style_bg_color(manual_time_switch, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(manual_time_switch, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    // default off — automatic GPS time sync stays in control until a manual set
-    lv_obj_add_event_cb(manual_time_switch, on_manual_time_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(manual_time_switch, LV_ALIGN_RIGHT_MID, 0, 0);
-
-    // Instruction line
-    lv_obj_t *manual_hint = lv_label_create(settings_screen);
-    lv_obj_set_style_text_color(manual_hint, lv_color_make(0x00, 0x77, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(manual_hint, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_label_set_text(manual_hint, "Set the date & time below, then press SET");
-    lv_obj_align(manual_hint, LV_ALIGN_TOP_MID, 0, 996);
-    register_shiftable(manual_hint, 996);
-    register_manual_obj(manual_hint);
-
-    // Date / time rollers — Year, Month, Day, Hour, Minute.
-    // Buffer sized for the largest list: 41 years × "YYYY\n" ≈ 205 bytes.
-    char opts[256];
-    build_num_opts(opts, sizeof(opts), MANUAL_YEAR_BASE,
-                   MANUAL_YEAR_BASE + MANUAL_YEAR_COUNT - 1, 4);
-    year_roller   = make_time_roller("Year",  opts, -148, 1020, 84);
-    build_num_opts(opts, sizeof(opts), 1, 12, 2);
-    month_roller  = make_time_roller("Month", opts,  -64, 1020, 64);
-    build_num_opts(opts, sizeof(opts), 1, 31, 2);
-    day_roller    = make_time_roller("Day",   opts,   10, 1020, 64);
-    build_num_opts(opts, sizeof(opts), 0, 23, 2);
-    hour_roller   = make_time_roller("Hour",  opts,   84, 1020, 64);
-    build_num_opts(opts, sizeof(opts), 0, 59, 2);
-    minute_roller = make_time_roller("Min",   opts,  158, 1020, 64);
-
-    // SET TIME button
-    lv_obj_t *set_btn = lv_obj_create(settings_screen);
-    lv_obj_set_size(set_btn, 200, 52);
-    lv_obj_set_style_radius(set_btn, 8, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(set_btn, lv_color_make(0x00, 0xAA, 0x44), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(set_btn, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(set_btn, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(set_btn, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(set_btn, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(set_btn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(set_btn, LV_ALIGN_TOP_MID, 0, 1150);
-    register_shiftable(set_btn, 1150);
-    register_manual_obj(set_btn);
-
-    lv_obj_t *set_lbl = lv_label_create(set_btn);
-    lv_label_set_text(set_lbl, "SET TIME");
-    // White: this button's bg is a solid green fill, so green text would
-    // vanish on it.
-    lv_obj_set_style_text_color(set_lbl, lv_color_white(), LV_PART_MAIN);
-    lv_obj_set_style_text_font(set_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_center(set_lbl);
-    lv_obj_add_event_cb(set_btn, on_set_time_clicked, LV_EVENT_CLICKED, NULL);
+    // Date & Time is a system tool, also reachable from Tools.
+    manager_row("Date & Time",948,[](lv_event_t*){date_time_screen_show_from_settings();});
 
     // ---- Screenshot section -------------------------------------------------
     // Long-press anywhere captures the active screen to /Screenshots on SD.
@@ -1133,7 +892,7 @@ void settings_screen_create()
     // later, but settings_screen_apply_sd_state() is also called from
     // main.cpp on every SD-state edge so the row stays in sync.
     create_manager_rows();
-    // Collapse hidden face/manual editor rows after all rows are registered.
+    // Collapse hidden face rows after all rows are registered.
     apply_layout();
     settings_screen_apply_sd_state();
 }
@@ -1152,22 +911,6 @@ void settings_screen_show()
     // Refresh percentage label to match current slider position
     int pct = (int)s_brightness * 100 / (int)DEVICE_MAX_BRIGHTNESS_LEVEL;
     lv_label_set_text_fmt(brightness_val_label, "%d%%", pct);
-
-    // Pre-fill the manual-time rollers with the current local time so the user
-    // adjusts from "now" rather than from an arbitrary default.
-    struct tm now;
-    clock_screen_get_local_time(&now);
-    int yr_idx  = now.tm_year + 1900 - MANUAL_YEAR_BASE;
-    if (yr_idx < 0)                     yr_idx = 0;
-    if (yr_idx > MANUAL_YEAR_COUNT - 1) yr_idx = MANUAL_YEAR_COUNT - 1;
-    int day_idx = now.tm_mday - 1;
-    if (day_idx < 0)  day_idx = 0;
-    if (day_idx > 30) day_idx = 30;
-    lv_roller_set_selected(year_roller,   (uint32_t)yr_idx,        LV_ANIM_OFF);
-    lv_roller_set_selected(month_roller,  (uint32_t)now.tm_mon,    LV_ANIM_OFF);
-    lv_roller_set_selected(day_roller,    (uint32_t)day_idx,       LV_ANIM_OFF);
-    lv_roller_set_selected(hour_roller,   (uint32_t)now.tm_hour,   LV_ANIM_OFF);
-    lv_roller_set_selected(minute_roller, (uint32_t)now.tm_min,    LV_ANIM_OFF);
 
     lv_scr_load(settings_screen);
 }
@@ -1198,7 +941,6 @@ static void settings_save_to_sd()
     f.printf("autolock_idle_secs=%lu\n",(unsigned long)(power_get_autolock_timeout()/1000));
     f.printf("dim_brightness=%d\n",  (int)s_dim_brightness);
     f.printf("motion_wake=%d\n",     lv_obj_has_state(motion_wake_switch, LV_STATE_CHECKED) ? 1 : 0);
-    f.printf("manual_time=%d\n",     lv_obj_has_state(manual_time_switch, LV_STATE_CHECKED) ? 1 : 0);
     f.printf("screenshot=%d\n",      lv_obj_has_state(screenshot_switch,  LV_STATE_CHECKED) ? 1 : 0);
     f.commit(SETTINGS_PATH, StorageMode::Replace);
 }
@@ -1308,12 +1050,7 @@ void settings_screen_load()
             lv_label_set_text(motion_wake_val_label, b ? "On" : "Off");
             clock_screen_set_motion_wake(b);
         } else if (key == "manual_time") {
-            apply_switch(manual_time_switch, b);
-            lv_label_set_text(manual_time_val_label, b ? "On" : "Off");
-            clock_screen_set_manual_override(b);
-            // Match the editor visibility + screenshot-section position
-            // to the loaded switch state.
-            apply_layout();
+            timezone_legacy_manual(b); // one-time migration only
         } else if (key == "screenshot") {
             apply_switch(screenshot_switch, b);
             lv_label_set_text(screenshot_val_label, b ? "On" : "Off");

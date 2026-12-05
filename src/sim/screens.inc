@@ -24,6 +24,7 @@ SIM_SCREEN(wifi_radio, wifi_radio_screen_create, wifi_radio_screen_show, wifi_ra
 SIM_SCREEN(calmati_remote, nullptr, calmati_remote_screen_show, calmati_remote_screen_is_active, nullptr)
 SIM_SCREEN(calmati_targets, nullptr, calmati_targets_screen_show, calmati_targets_screen_is_active, nullptr)
 SIM_SCREEN(calmati_result, nullptr, show_results, calmati_result_screen_is_active, nullptr)
+SIM_SCREEN(date_time, nullptr, date_time_screen_show, date_time_screen_is_active, nullptr)
 SIM_SCREEN(settings, settings_screen_create, settings_screen_show, settings_screen_is_active, nullptr)
 SIM_SCREEN(layout_manager, layout_manager_screen_create, layout_manager_screen_show, layout_manager_screen_is_active, nullptr)
 SIM_SCREEN(wifi_tools, wifi_tools_screen_create, wifi_tools_screen_show, wifi_tools_screen_is_active, nullptr)

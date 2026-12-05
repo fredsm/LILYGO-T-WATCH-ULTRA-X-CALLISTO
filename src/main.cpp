@@ -63,6 +63,7 @@
 #include "onboarding.h"
 #include "weather.h"
 #include "timezone.h"
+#include "date_time_screen.h"
 #include "pager_screen.h"
 #include "pager.h"
 #include "mouse_screen.h"
@@ -152,8 +153,6 @@ static lv_obj_t *defcon_vegas     = nullptr;   // "LAS VEGAS" line
 static lv_obj_t *defcon_countdown = nullptr;   // DEF CON 34 countdown line
 static bool      analog_face = false;
 static uint32_t last_update_ms   = 0;
-static int      clock_utc_offset = 0; // hours, set after GPS fix
-static bool     manual_time_override = false; // user-set time; blocks GPS sync
 static bool     clock_12h        = true;
 static bool     clock_show_day   = true;
 static bool     clock_show_date  = true;
@@ -767,7 +766,7 @@ void clock_screen_set_analog_face(bool analog)
         // Immediately drive hands to the current time
         struct tm t;
         status_cache_clock(&t);
-        if (clock_utc_offset != 0) { t.tm_hour += clock_utc_offset; mktime(&t); }
+        timezone_localize(&t);
         update_analog_clock(&t);
     } else {
         lv_obj_clear_flag(time_label, LV_OBJ_FLAG_HIDDEN);
@@ -1051,60 +1050,9 @@ static void motion_wake_poll()
     }
 }
 
-// Called by gps_screen after a quality fix to set the longitude-derived UTC offset
-void clock_screen_set_utc_offset(int offset_hours)
-{
-    clock_utc_offset = offset_hours;
-}
-
-int clock_screen_get_utc_offset()
-{
-    return clock_utc_offset;
-}
-
-// Public repaint hook for the timezone module after it restores/refreshes the
-// UTC offset (or re-syncs the RTC over WiFi).
-void clock_screen_refresh()
-{
-    update_clock();
-}
-
-// True while the user has set the clock by hand — GPS time sync defers to it.
-bool clock_screen_manual_time_active()
-{
-    return manual_time_override;
-}
-
-// Settings "Manual Time" switch: enable/disable the override without changing
-// the clock. Turning it off lets the next GPS lock re-sync the RTC.
-void clock_screen_set_manual_override(bool on)
-{
-    manual_time_override = on;
-}
-
-// Fill *out with the wall-clock local time currently shown on the face
-// (the RTC holds UTC; clock_utc_offset shifts it to local).
-void clock_screen_get_local_time(struct tm *out)
-{
-    status_cache_clock(out);
-    if (clock_utc_offset != 0) {
-        out->tm_hour += clock_utc_offset;
-        mktime(out);
-    }
-}
-
-// Apply a user-entered local date/time: write it straight to the RTC, drop the
-// GPS-derived UTC offset (the RTC now holds local time directly), enable the
-// manual override so GPS sync stops touching the clock, and refresh the face.
-void clock_screen_apply_manual_time(int year, int mon, int day, int hour, int min)
-{
-    instance.rtc.setDateTime(year, mon, day, hour, min, 0);
-    instance.rtc.hwClockRead();
-    status_cache_sample_clock();
-    clock_utc_offset     = 0;
-    manual_time_override = true;
-    update_clock();
-}
+// UTC RTC, local presentation handled by the Date & Time service.
+void clock_screen_refresh(){update_clock();}
+void clock_screen_get_local_time(struct tm *out){status_cache_clock(out);timezone_localize(out);}
 
 // Called by gps_screen each second with the current satellite count
 void clock_screen_set_sat_count(uint32_t count)
@@ -1245,12 +1193,7 @@ static void update_clock()
     struct tm t;
     status_cache_clock(&t); // RTC stores UTC
 
-    // Apply longitude-derived offset to get local time.
-    // mktime() normalises any hour/day/month overflow after the addition.
-    if (clock_utc_offset != 0) {
-        t.tm_hour += clock_utc_offset;
-        mktime(&t);
-    }
+    timezone_localize(&t);
 
     if (analog_face) {
         update_analog_clock(&t);
@@ -1374,7 +1317,7 @@ static void navigation_back_step(){
     if(addon_sdk_handle_back())return;
 #endif
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
-    if(tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
+    if(date_time_screen_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
@@ -2066,12 +2009,9 @@ void setup()
     // Called after the default setBrightness so a saved brightness wins.
     settings_screen_load();
 
-    // Timezone: restore the last GPS/WiFi-detected UTC offset so the face shows
-    // correct local time immediately (must run after settings_screen_load() so
-    // the Manual Time flag is known — Manual Time suppresses it). Then register
-    // the WiFi auto-sync hook + background worker.
-    timezone_load_on_boot();
+    // Restore Date & Time after the legacy SD settings have been read.
     timezone_init();
+    timezone_load_on_boot();
 
     // /wifi.txt sulla SD e' AUTORITATIVO: se c'e', sovrascrive la rete salvata
     // (cosi' basta lasciare il file per puntare il watch all'hotspot UDDA,

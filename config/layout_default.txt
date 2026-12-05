@@ -2,7 +2,7 @@
 # Export or copy named TXT layouts into SD /Layouts, then select one in Tools > Layout Manager (or Settings shortcut). Swipe directions describe finger motion.
 # Reference inventory only; these lists do not register or enable screens.
 # Includes internal screens reached through their existing menus and workflows.
-available-screens = adsb, api_tools, alarm, analyze, arp_mitm, badusb, ble_pair, ble_signature, ble_spoof, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, deauther, diagnostics, drone, espnow, evil_twin, gatt_explorer, gps, gps_navigation, home, layout_manager, lora, band_scanner, lora_radio, map, memory_details, meshtastic, mic, mifare, mouse, nfc, nfc_memory, nfc_write, nodes, onboarding, pager, pet, pin_lock, portscan, quick_controls, radio_analyze, rid_spoof, scan, sd_manager, send_message, settings, stopwatch, subghz_radio, task_manager, threat_radar, time, timer, tools, usb_sd, voice, wardriver, waterfall, webpanel, wifi, wifi_audit, wifi_tools, wifi_radio, wpa3_sae
+available-screens = adsb, api_tools, alarm, analyze, arp_mitm, badusb, ble_pair, ble_signature, ble_spoof, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, date_time, deauther, diagnostics, drone, espnow, evil_twin, gatt_explorer, gps, gps_navigation, home, layout_manager, lora, band_scanner, lora_radio, map, memory_details, meshtastic, mic, mifare, mouse, nfc, nfc_memory, nfc_write, nodes, onboarding, pager, pet, pin_lock, portscan, quick_controls, radio_analyze, rid_spoof, scan, sd_manager, send_message, settings, stopwatch, subghz_radio, task_manager, threat_radar, time, timer, tools, usb_sd, voice, wardriver, waterfall, webpanel, wifi, wifi_audit, wifi_tools, wifi_radio, wpa3_sae
 # Valid direct Home shortcut targets (none disables the shortcut).
 available-home-targets = none, time, meshtastic, tools, quick_controls, settings, gps, lora, wifi_radio, bluetooth, nfc, calendar, stopwatch, timer, alarm, diagnostics, task_manager
 # Keep at least one Home path to Settings.
@@ -16,7 +16,7 @@ home.power = gps
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Unknown tool names are ignored.
 # Hide only changes presentation.
-tools.order = Layout Manager, Memory Details, SD Manager, Time, Wardriver, Analyze, Scanner, WiFi Audit, WiFi, Mouse, Pager, LoRa Radio, Evil Twin, Task Mgr, Pet, Pwn, Deauth, ARP MitM, BLE Audit, BLE Spoof, Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, WPA3 SAE
+tools.order = Layout Manager, Memory Details, SD Manager, Time, Date & Time, Wardriver, Analyze, Scanner, WiFi Audit, WiFi, Mouse, Pager, LoRa Radio, Evil Twin, Task Mgr, Pet, Pwn, Deauth, ARP MitM, BLE Audit, BLE Spoof, Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, WPA3 SAE
 tools.hide =
 
 # Favorite tiles (16 per page): exact Tools labels or stable tool:group/name IDs.

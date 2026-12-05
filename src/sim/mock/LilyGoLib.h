@@ -25,10 +25,14 @@ struct SimGpsValue {
 };
 struct SimGps {SimGpsValue location,date,time,satellites,altitude,speed,course;};
 struct SimRtc {
- template<class... T> void setDateTime(T...){} void hwClockRead(){}
+ inline static std::time_t base=1795608000;inline static uint32_t base_at=0;
+ void setDateTime(int y,int m,int d,int h,int min,int sec){
+  struct tm t={};t.tm_year=y-1900;t.tm_mon=m-1;t.tm_mday=d;t.tm_hour=h;t.tm_min=min;t.tm_sec=sec;
+  base=std::mktime(&t);base_at=lv_tick_get();
+ } void hwClockRead(){}
  void getDateTime(struct tm* out) const {
   // A fixed simulated epoch advances with LVGL, not the computer's clock.
-  std::time_t value=1795608000 + lv_tick_get()/1000;
+  std::time_t value=base + uint32_t(lv_tick_get()-base_at)/1000;
   *out=*std::gmtime(&value);
  }
 };
