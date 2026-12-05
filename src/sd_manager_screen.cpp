@@ -13,6 +13,7 @@
 
 namespace {
 lv_obj_t *screen=nullptr,*editor=nullptr,*field=nullptr,*keyboard=nullptr,*error=nullptr;
+lv_timer_t* poll_timer=nullptr;
 std::string directory="/",selected,message,operation_message;
 uint32_t listing_generation=0,confirm_generation=0,requested_generation=0;
 unsigned page=0;
@@ -58,6 +59,7 @@ void start(SdAction a,const std::string& path="/",const std::string& name="",uns
     }
     awaiting_remount=false;waiting=true;action=a;requested_path=path;requested_page=p;requested_generation=generation;
     message="Working...";render();
+    if(poll_timer)lv_timer_ready(poll_timer);
 }
 void request_list(std::string path,unsigned p){
     mode=Mode::Browse;selected.clear();
@@ -96,6 +98,7 @@ void open_editor(Mode m){
         std::string path=mode==Mode::Rename?selected:directory;
         if(!sd_manager_start(a,path,name,0,listing_generation)){lv_label_set_text(error,"Invalid name, card unavailable or busy.");return;}
         editor_close();waiting=true;action=a;requested_path=path;mode=Mode::Browse;message="Working...";render();
+        if(poll_timer)lv_timer_ready(poll_timer);
     },LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){editor_close();mode=selected.empty()?Mode::Browse:Mode::Entry;render();},LV_EVENT_CANCEL,nullptr);
     watch_keyboard_show(keyboard,field);
@@ -210,7 +213,7 @@ void sd_manager_screen_create(){
     lv_obj_set_scrollbar_mode(screen,LV_SCROLLBAR_MODE_AUTO);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(screen,[](lv_event_t*){editor_close();if(!waiting)mode=Mode::Browse;},LV_EVENT_SCREEN_UNLOADED,nullptr);
-    lv_timer_create(tick,100,nullptr);
+    poll_timer=lv_timer_create(tick,100,nullptr);
 }
 void sd_manager_screen_show(){
     if(!tool_policy_enabled("SD Manager"))return;
