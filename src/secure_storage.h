@@ -1,0 +1,25 @@
+#pragma once
+#include "vault_manager.h"
+#include <string>
+
+// Opt-in bounded datasets. Plain reads never load the Vault or invoke crypto.
+// Each dataset has an independent persistent write policy; existing encrypted
+// data stays encrypted even when no default key was configured.
+namespace secure_storage {
+enum class Dataset : uint8_t { Waypoints, NfcBefore, NfcAfter, NfcProfiles, Count };
+const char* label(Dataset);
+const char* path(Dataset);
+// Display state without opening the Vault or file.
+const char* policy_status(Dataset);
+// Conservatively prevent deletion of configured Vault keys.
+bool key_in_use(const char* id);
+// Admin-only: assign a previously created Encryption Key (empty = disable
+// before first protected write). Existing plaintext is not migrated.
+vault::Result configure(Dataset,const char* key_id);
+vault::Result read(Dataset,std::string& out);
+vault::Result write(Dataset,const void* data,size_t size);
+// NFC saved profiles retain their existing NVS backend. The reader supplies
+// its actual identity (Saved Cards or Emulator); only Saved Cards may write.
+vault::Result read_profiles(ToolId caller,std::string& out);
+vault::Result write_profiles(const std::string& data);
+}

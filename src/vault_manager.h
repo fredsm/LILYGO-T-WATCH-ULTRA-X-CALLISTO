@@ -2,10 +2,11 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "shortcut_registry.h"
+#include "encryption_manager.h"
 
 namespace vault {
 enum class State:uint8_t { Locked, PermittedLock, Unlocked };
-enum class Kind:uint8_t { Note, Credential, Wifi, Api, Code, Custom, File };
+enum class Kind:uint8_t { Note, Credential, Wifi, Api, Code, Custom, File, Key };
 enum class Result:uint8_t { Ok, Locked, Denied, Invalid, Authentication, Io, Missing, Exists, Limit, Busy };
 constexpr unsigned max_records=24,max_grants=4;
 constexpr size_t id_size=33, ref_size=65;
@@ -49,6 +50,10 @@ Result get(ToolId caller,const char* id,Record&);
 using FileConsumer=bool(*)(void*,const uint8_t*,size_t);
 // Authenticates the whole file first; callback must not re-enter Vault.
 Result read_file(ToolId caller,const char* id,FileConsumer,void*);
+// Operate using a dedicated Vault key record without exporting raw key bytes.
+// The calling consumer must discard output unless the result is Ok.
+Result crypt_stream(ToolId caller,const char* id,bool encrypt,uint64_t size,
+    encryption::Read,void*,encryption::Write,void*);
 Result wifi_get(const char* ssid,Record&); // trusted WiFi service only
 Result wifi_save(const char* ssid,const char* password); // unlocked only
 size_t audit(Audit* out,size_t capacity);

@@ -66,7 +66,11 @@ authorized consumer has already received.
 
 Tools > Vault > Create Vault. Confirm the master passphrase. Select
 New record and a category: Secure Note, Credential, WiFi Network, API Secret,
-Access Code, Custom Record. Add secure files via Import secure file. Browse,
+Access Code, Custom Record, Encryption Key. An Encryption Key uses its random
+record key directly in the Vault-managed TENC v2 format; raw bytes are never
+returned to tools. Grant the actual consumer through Permitted tools.
+Assign protection to individual supported datasets from the key record. See
+[Encryption Manager](encryption-manager.md) for selective storage and recovery. Add secure files via Import secure file. Browse,
 search, edit, reveal/mask values, delete or manage permitted tools for each
 record. Editing and permission changes require Unlocked mode. A new WiFi
 record defaults to the WiFi grant; it can be revoked. All other records

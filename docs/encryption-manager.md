@@ -1,9 +1,10 @@
 # Encryption Manager (opt-in)
 
-The firmware exposes encryption independently of the Encryption tile, SD
-Manager, radio state, the lock PIN and add-on SDK configuration. Existing
-recordings, logs, layouts, maps, databases and other tool storage are unchanged.
-No tool is automatically migrated.
+Encryption is a shared, opt-in internal service. There is no standalone
+Encryption tool; manual conversion lives under SD Manager. Vault owns key
+records and enforces access. No unrelated tool or existing file is silently
+migrated. Plain reads take the normal storage branch with a small header
+check, not the Vault or cryptographic engine.
 
 ## Firmware consumers
 
@@ -46,8 +47,7 @@ takeover during conversion. The manual tool uses this path.
 
 ## Manual tool
 
-Open Tools > **Encryption** or choose a file in SD Manager > **Encrypt / decrypt
-copy** (when the Encryption tool is enabled). Encrypting creates
+Choose a file in SD Manager > **Encrypt / decrypt copy**. Encrypting creates
 `original.ext.tenc`; decrypting creates `original.ext.tenc.decrypted`. Enter
 a passphrase or a 32-hex-digit raw key; encryption requires confirmation.
 The original is never overwritten or deleted. There is no automatic secure
@@ -110,6 +110,56 @@ before normal hardware use. No radio activation, persistent key, recurring
 crypto job or dedicated worker is required. The DRBG fails closed if its
 initialization fails. Host builds use OpenSSL CSPRNG and AES-GCM.
 
+## Vault-managed TENC v2
+
+The version byte at offset 5 is 2. Raw-key mode only. The first 40 bytes
+retain the v1 layout and a 16-byte opaque Vault record ID follows at offset
+40. Each GCM record authenticates the entire 56-byte header plus record
+index. The size formula uses 56 instead of 40 bytes. No raw key is stored
+in a file. The key ID is a lookup hint until authentication succeeds.
+V1 APIs and the desktop utility remain unchanged; they cannot decrypt v2.
+The SD Manager **Decrypt Vault copy** action is an explicit plaintext export
+requiring a grant to SD Manager and confirmation. It verifies the entire
+file before writing any plaintext; original ciphertext remains.
+
+## Selective storage integration
+
+`secure_storage.h` provides bounded read/write operations with independent
+dataset policies. To integrate another bounded SD dataset, register its
+stable tool ID, file path, policy ID and size limit. Native tools that need
+custom streams can use `vault::crypt_stream` without receiving raw keys.
+Plain files are read directly (only a header probe and local NVS policy
+check). Encrypted files request Vault access for the actual calling tool.
+Malformed TENC, missing keys, denial, authentication failures and truncated
+files are errors, never fallback plaintext. Buffered output is discarded on
+any failure.
+
+1. In Vault, create an **Encryption Key** record (automatically generated).
+2. Grant its key to the desired tool(s) in **Permitted tools**.
+3. Reopen the key and select **Protect** on the desired dataset. GPS
+   waypoints, NFC before/after captures and NFC saved NDEF profiles can be selected independently. NFC profiles remain in NVS; grant Saved Cards for writes, and Emulator if it should read them.
+4. Existing plaintext stays readable until the next successful save. A new
+   save is encrypted directly, with no plaintext staging. Cancelling an
+   unused policy is possible under Data protection settings.
+5. After the first protected save, internal NVS remembers the required key
+   and refuses missing/plaintext/wrong-key replacements. Disabling or
+   reassigning a sealed policy is rejected rather than silently converting
+   existing data. Configured keys cannot be deleted.
+
+Replacement uses temporary and old recovery filenames. A power failure can
+leave `.secure-part` or `.secure-old` files; the original may still be
+plaintext following an interrupted first protected save. Inspect and recover
+manually; FAT does not guarantee secure erase. A separate Vault backup and
+copy of external encrypted files and protected NVS profiles are required for recovery; Vault's backup
+does not include tool-owned files or their device-local policies. On a new
+watch reapprove grants and reassign the policy to the existing v2 file.
+The header and policy are not an anti-rollback database.
+
+This integration is deliberately bounded; live append-only logs, audio,
+maps and SDK add-on storage do not automatically encrypt.
+Those need separate integration and, for live streams, a record/session
+format with power-loss recovery rather than staging a plaintext recording.
+
 ## Desktop interoperability
 
 Install on Windows/Linux/macOS with Python:
@@ -132,8 +182,8 @@ It does not make encrypted backups of old plaintext originals.
 2. Raw key, salted passphrase KDF, session key: implemented.
 3. Versioned container, memory and streaming SD interfaces: implemented.
 4. SDK raw-key payload APIs: implemented; larger files use firmware stream APIs.
-5. Optional Encryption tool and SD Manager action: implemented.
-6. Selective automatic tool integration: deliberately deferred.
+5. SD Manager contextual file action: implemented; standalone tile retired.
+6. Selective automatic integration: bounded GPS waypoints, separate NFC before/after captures and saved profiles implemented; other data stores opt in separately.
 7. Offline cross-platform utility: implemented.
 
 Hardware validation still required: boot entropy initialization, firmware

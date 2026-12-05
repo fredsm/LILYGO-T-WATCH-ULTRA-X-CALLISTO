@@ -1,5 +1,8 @@
 #include "encryption_sd.h"
 #include "storage_manager.h"
+#include "vault_manager.h"
+#include "task_policy.h"
+#include <cstdlib>
 #include <SD.h>
 #include <cstring>
 #include <string>
@@ -72,6 +75,32 @@ Result convert(const char* source,const char* dest,KeyView key,bool decrypt,uint
     if(rc==Result::Ok)rc=write_new(dest,gen,key,n,file_read,&reader,decrypt);
     in.close();return rc;
 }
+Result vault_decrypt(const char* source,const char* dest,uint32_t gen){
+    StorageAccess access;
+    if(!access||!current(gen)||!valid_path(source)||!valid_path(dest)||SD.exists(dest))return Result::Io;
+    auto in=SD.open(source,FILE_READ);if(!regular(in)){in.close();return Result::Io;}
+    uint8_t header[vault_header_bytes],id[16];
+    if(in.read(header,sizeof(header))!=sizeof(header)||!vault_key_id(header,sizeof(header),id)||!in.seek(0)){in.close();return Result::Invalid;}
+    char ref[33]{};constexpr char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<16;++i){ref[2*i]=hex[id[i]>>4];ref[2*i+1]=hex[id[i]&15];}
+    FileIo reader{&in,gen};auto discard=[](void*,const uint8_t*,size_t){return true;};
+    auto epoch=vault::session_epoch();
+    auto rc=vault::crypt_stream(ToolId::Sd,ref,false,in.size(),file_read,&reader,discard,nullptr);
+    auto convert_result=[](vault::Result r){return r==vault::Result::Authentication?Result::Authentication:
+        r==vault::Result::Locked||r==vault::Result::Denied||r==vault::Result::Missing?Result::Access:r==vault::Result::Limit?Result::NoMemory:Result::Io;};
+    if(rc!=vault::Result::Ok){in.close();return convert_result(rc);}
+    if(!current(gen)||epoch!=vault::session_epoch()||!in.seek(0)){in.close();return Result::Access;}
+    const std::string tmp=std::string(dest)+".part";
+    if(SD.exists(tmp.c_str())){in.close();return Result::Invalid;}
+    auto out=SD.open(tmp.c_str(),FILE_WRITE);if(!out){in.close();return Result::Io;}
+    FileIo writer{&out,gen};
+    rc=vault::crypt_stream(ToolId::Sd,ref,false,in.size(),file_read,&reader,file_write,&writer);
+    out.flush();out.close();in.close();
+    Result result=rc==vault::Result::Ok?Result::Ok:convert_result(rc);
+    if(result==Result::Ok&&(!current(gen)||epoch!=vault::session_epoch()||SD.exists(dest)||!SD.rename(tmp.c_str(),dest)))result=Result::Io;
+    if(result!=Result::Ok&&current(gen))SD.remove(tmp.c_str());
+    return result;
+}
 struct Job {char source[path_max+1],dest[path_max+1];uint8_t key[128];size_t length;KeyMode mode;bool decrypt;uint32_t gen;};
 bool pending=false;
 Result worker_result=Result::Io;
@@ -83,6 +112,14 @@ bool work(const char*,const void* v,size_t n){
     worker_result=convert(j.source,j.dest,{j.mode,j.key,j.length},j.decrypt,j.gen);
     return worker_result==Result::Ok;
 }
+void vault_work(void* v){
+    auto* j=static_cast<Job*>(v);worker_result=vault_decrypt(j->source,j->dest,j->gen);
+    clear(j,sizeof(Job));free(j);done.store(true,std::memory_order_release);
+#ifndef TWATCH_SIMULATOR
+    vTaskDelete(nullptr);
+#endif
+}
+
 }
 Result write_sd(const char* path,KeyView k,uint64_t n,Read r,void* v){StorageAccess access;if(!access)return Result::Io;return write_new(path,storage_stats().media_generation,k,n,r,v,false);}
 Result read_sd(const char* path,KeyView k,Write w,void* v){
@@ -103,6 +140,17 @@ bool start_sd_conversion(const char* a,const char* b,KeyView k,bool decrypt,uint
     j->length=k.size;j->mode=k.mode;j->decrypt=decrypt;j->gen=gen;worker_result=Result::Io;done.store(false,std::memory_order_relaxed);
     pending=storage_submit_sensitive_maintenance_owned(j,sizeof(Job),work,gen,completed);
     return pending;
+}
+bool start_sd_vault_decryption(const char* a,const char* b,uint32_t gen){
+    if(pending||!valid_path(a)||!valid_path(b)||!current(gen))return false;
+    storage_release_image_cache();
+    auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!j)return false;
+    *j=Job{};strcpy(j->source,a);strcpy(j->dest,b);j->gen=gen;
+    worker_result=Result::Io;done.store(false,std::memory_order_relaxed);pending=true;
+    if(watch_tasks::start_background(vault_work,"vault_export",8192,j)!=pdPASS){
+        clear(j,sizeof(Job));free(j);pending=false;return false;
+    }
+    return true;
 }
 bool sd_conversion_pending(){return pending;}
 bool poll_sd_conversion(Result& rc){

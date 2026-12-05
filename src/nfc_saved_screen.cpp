@@ -5,6 +5,7 @@
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
+#include "vault_manager.h"
 #include <lvgl.h>
 #include <string>
 #include <cstring>
@@ -16,7 +17,7 @@ int slots[NFC_PROFILE_LIMIT+1],selected_slot=-1;
 unsigned count=0;
 NfcRequest pending=0;
 int confirm_slot=-1;
-bool loading=false;
+bool loading=false;uint32_t view_epoch=0;
 lv_obj_t* label(const char* t){
     auto* l=lv_label_create(form);lv_obj_set_width(l,lv_pct(100));
     lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);return l;
@@ -28,12 +29,13 @@ void fill(const NfcProfile& p){
 }
 void select_slot(int slot){
     nfc_saved_screen_stop();selected_slot=slot;confirm_slot=-1;
-    NfcProfile p;if(slot<0||!nfc_profile_get(slot,p))p=NfcProfile{};
+    NfcProfile p;if(slot<0||!nfc_profile_get(slot,p,ToolId::NfcSaved))p=NfcProfile{};
     fill(p);set_status(slot<0?"Create a new profile":"Edit saved profile");
 }
 void reload(int select){
+    view_epoch=vault::session_epoch();
     count=1;slots[0]=-1;std::string opts="New profile";unsigned index=0;
-    for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i){NfcProfile p;if(!nfc_profile_get(i,p))continue;
+    for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i){NfcProfile p;if(!nfc_profile_get(i,p,ToolId::NfcSaved))continue;
         opts+="\n";opts+=p.name;slots[count]=i;if(int(i)==select)index=count;++count;
     }
     loading=true;lv_dropdown_set_options(choices,opts.c_str());lv_dropdown_set_selected(choices,index);loading=false;
@@ -66,6 +68,9 @@ void import(){
     set_status("Tap your NDEF tag (10s)");
 }
 void service(){
+    if(nfc_saved_screen_is_active()&&view_epoch!=vault::session_epoch()){
+        nfc_profiles_clear_cache();reload(-1);set_status("Vault access changed; reselect profile.");
+    }
     if(!pending)return;
     if(!nfc_saved_screen_is_active()||!tool_policy_enabled("tool:nfc/saved")){nfc_saved_screen_stop();return;}
     if(nfc_reader_status(pending)==NfcReadStatus::Pending)return;
@@ -114,7 +119,7 @@ void create(){
     keyboard=watch_keyboard_create(screen,KeyboardProfile::Compact);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_saved_screen_stop();watch_keyboard_hide(keyboard);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_saved_screen_stop();watch_keyboard_hide(keyboard);fill(NfcProfile{});loading=true;lv_dropdown_set_options(choices,"New profile");loading=false;nfc_profiles_clear_cache();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_timer_create([](lv_timer_t*){service();},100,nullptr);
 }
 }

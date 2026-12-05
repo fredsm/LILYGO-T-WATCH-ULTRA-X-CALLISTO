@@ -4,6 +4,7 @@
 #include "encryption_sd.h"
 #include "storage_manager.h"
 #include "tool_policy.h"
+#include "secure_storage.h"
 #include <SD.h>
 #include <Preferences.h>
 #include <Arduino.h>
@@ -84,8 +85,9 @@ bool terminated(const char* p,size_t n){return memchr(p,0,n)!=nullptr;}
 bool good_id(const char* p){return terminated(p,id_size)&&hex(p,32);}
 bool valid_record(const Record& r){
     for(const auto& f:r.fields)if(!terminated(f.name,sizeof(f.name))||!terminated(f.value,sizeof(f.value)))return false;
-    return uint8_t(r.kind)<=uint8_t(Kind::File)&&terminated(r.title,sizeof(r.title))&&r.title[0]&&
+    return uint8_t(r.kind)<=uint8_t(Kind::Key)&&terminated(r.title,sizeof(r.title))&&r.title[0]&&
         terminated(r.user,sizeof(r.user))&&terminated(r.secret,sizeof(r.secret))&&terminated(r.detail,sizeof(r.detail))&&r.preferred<=1&&
+        (r.kind!=Kind::Key||(!r.secret[0]&&!r.user[0]))&&
         (r.kind!=Kind::Wifi||(strlen(r.title)<=32&&strlen(r.secret)<=63));
 }
 bool allowed(const Grants& grants,const char* ref){
@@ -103,7 +105,7 @@ bool valid_grants(const Grants& grants,bool known=true){
 bool valid_index(const Index& idx){
     if(memcmp(idx.magic,"TVAULT1",8)||!good_id(idx.token)||idx.count>max_records)return false;
     for(unsigned i=0;i<idx.count;++i){const auto& x=idx.items[i];
-        if(!good_id(x.id)||!good_id(x.blob)||!terminated(x.file,id_size)||uint8_t(x.kind)>uint8_t(Kind::File)||
+        if(!good_id(x.id)||!good_id(x.blob)||!terminated(x.file,id_size)||uint8_t(x.kind)>uint8_t(Kind::Key)||
            (x.file[0]&&!good_id(x.file))||((x.kind==uint8_t(Kind::File))!=bool(x.file[0]))||!valid_grants(x.grants,false))return false;
         for(unsigned j=0;j<i;++j)if(!strcmp(x.id,idx.items[j].id))return false;
     }return true;
@@ -273,7 +275,7 @@ bool configured(){return exists.load();}
 State state(){return mode.load();}
 uint32_t session_epoch(){return epoch.load();}
 const char* text(Result r){switch(r){case Result::Ok:return "Completed";case Result::Locked:return "Vault locked";case Result::Denied:return "Access denied";case Result::Invalid:return "Invalid input";case Result::Authentication:return "Wrong passphrase or damaged Vault";case Result::Io:return "Storage unavailable or write failed";case Result::Missing:return "Vault or record missing";case Result::Exists:return "Already exists";case Result::Limit:return "Vault limit or memory unavailable";default:return "Busy";}}
-const char* kind_text(Kind k){switch(k){case Kind::Note:return "Secure Note";case Kind::Credential:return "Credential";case Kind::Wifi:return "WiFi Network";case Kind::Api:return "API Secret";case Kind::Code:return "Access Code";case Kind::Custom:return "Custom Record";case Kind::File:return "Secure File";default:return "Unknown";}}
+const char* kind_text(Kind k){switch(k){case Kind::Note:return "Secure Note";case Kind::Credential:return "Credential";case Kind::Wifi:return "WiFi Network";case Kind::Api:return "API Secret";case Kind::Code:return "Access Code";case Kind::Custom:return "Custom Record";case Kind::File:return "Secure File";case Kind::Key:return "Encryption Key";default:return "Unknown";}}
 void auto_lock(){
     State expected=State::Unlocked;
     // Cancel pending unlocks even when presently permitted/full locked.
@@ -368,6 +370,7 @@ Result remove(const char* id){
     Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();Heap<Index> idx;Secret device;if(!idx)return Result::Limit;
     auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);if(!item)return Result::Missing;
+    if(item->kind==uint8_t(Kind::Key)&&secure_storage::key_in_use(id))return Result::Denied;
     Item old=*item;*item=idx->items[--idx->count];idx->items[idx->count]=Item{};
     rc=unchanged(version)?commit(*idx,device,gen):Result::Locked;
     if(rc==Result::Ok&&media(gen)){SD.remove(blob_path(old.blob).c_str());if(old.file[0])SD.remove(blob_path(old.file).c_str());}return rc;
@@ -399,6 +402,33 @@ Result read_file(ToolId caller,const char* id,FileConsumer consume,void* context
         auto result=encryption::read_sd(blob_path(item->file).c_str(),key.view(),writer,&c);
         if(epoch.load()!=version||mode.load()==State::Locked||(use_master&&mode.load()!=State::Unlocked)||!media(gen))return Result::Locked;
         return result==encryption::Result::Ok?Result::Ok:Result::Authentication;
+    };
+    auto rc=execute();log_access(ref,id,rc);return rc;
+}
+Result crypt_stream(ToolId caller,const char* id,bool encrypt,uint64_t size,
+    encryption::Read read,void* ri,encryption::Write write,void* wi){
+    Guard guard;auto* e=tool_catalog_entry(static_cast<unsigned>(caller));const char* ref=e?e->reference:"unknown";
+    auto execute=[&]()->Result{
+        if(!e||!tool_policy_enabled(ref)||!hex(id,32)||!read||!write)return Result::Denied;
+        unsigned version=epoch.load();auto current=mode.load();if(current==State::Locked)return Result::Locked;
+        StorageAccess access;if(!access)return Result::Io;auto gen=storage_stats().media_generation;
+        Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
+        auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);
+        if(!item||item->kind!=uint8_t(Kind::Key))return Result::Missing;
+        bool use_master=current==State::Unlocked&&admin();
+        if(!use_master&&!allowed(item->grants,ref))return Result::Denied;
+        if(!record_key(*item,key,device,use_master))return Result::Authentication;
+        uint8_t binary[16];auto digit=[](char c){return c<='9'?c-'0':c-'a'+10;};
+        for(unsigned i=0;i<16;++i)binary[i]=uint8_t(digit(id[2*i])*16+digit(id[2*i+1]));
+        struct Context {encryption::Read read;void* ri;encryption::Write write;void* wi;unsigned epoch;uint32_t gen;};
+        Context c{read,ri,write,wi,version,gen};
+        auto r=[](void* v,uint8_t* p,size_t n){auto& c=*static_cast<Context*>(v);return epoch.load()==c.epoch&&media(c.gen)&&c.read(c.ri,p,n);};
+        auto w=[](void* v,const uint8_t* p,size_t n){auto& c=*static_cast<Context*>(v);return epoch.load()==c.epoch&&media(c.gen)&&c.write(c.wi,p,n);};
+        auto result=encrypt?encryption::encrypt_vault_stream(key.view(),binary,size,r,&c,w,&c):
+            encryption::decrypt_vault_stream(key.view(),binary,size,r,&c,w,&c);
+        if(epoch.load()!=version||mode.load()==State::Locked||!media(gen))return Result::Locked;
+        if(!tool_policy_enabled(ref))return Result::Denied;
+        switch(result){case encryption::Result::Ok:return Result::Ok;case encryption::Result::Authentication:return Result::Authentication;case encryption::Result::Invalid:return Result::Invalid;case encryption::Result::NoMemory:return Result::Limit;default:return Result::Io;}
     };
     auto rc=execute();log_access(ref,id,rc);return rc;
 }

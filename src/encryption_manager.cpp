@@ -83,21 +83,23 @@ struct Buffers {
     }}
 };
 uint64_t records(uint64_t n){return n?(n+chunk_bytes-1)/chunk_bytes:1;}
-Result transform(bool enc,KeyView k,uint64_t size,Read read,void* ri,Write write,void* wi){
+Result transform(bool enc,KeyView k,uint64_t size,Read read,void* ri,Write write,void* wi,const uint8_t* id=nullptr){
     if(!valid_key(k)||!read||(enc&&!write))return Result::Invalid;
-    uint8_t header[header_bytes]{};
+    uint8_t header[vault_header_bytes]{};
+    const size_t hlen=id?vault_header_bytes:header_bytes;
+    if(id&&k.mode!=KeyMode::Raw)return Result::Invalid;
     uint64_t plain=size;
     uint32_t rounds=k.mode==KeyMode::Raw?1:passphrase_rounds;
     if(enc){
         if(!encrypted_size(plain))return Result::Invalid;
-        memcpy(header,magic,8);header[8]=uint8_t(k.mode);put(header+12,rounds,4);
+        memcpy(header,magic,8);if(id){header[5]=2;memcpy(header+header_bytes,id,key_id_bytes);}header[8]=uint8_t(k.mode);put(header+12,rounds,4);
         if(!random_bytes(header+16,16))return Result::Crypto;
         put(header+32,plain,8);
     }else{
-        if(size<header_bytes+tag_bytes||!read(ri,header,sizeof(header)))return Result::Io;
-        if(!is_encrypted_header(header,sizeof(header))||header[8]!=uint8_t(k.mode))return Result::Invalid;
+        if(size<hlen+tag_bytes||!read(ri,header,hlen))return Result::Io;
+        if(!is_encrypted_header(header,hlen)||header[5]!=(id?2:1)||(id&&memcmp(header+header_bytes,id,key_id_bytes))||header[8]!=uint8_t(k.mode))return Result::Invalid;
         plain=get(header+32,8);
-        if(get(header+12,4)!=rounds||encrypted_size(plain)!=size)return Result::Invalid;
+        if(get(header+12,4)!=rounds||(id?vault_encrypted_size(plain):encrypted_size(plain))!=size)return Result::Invalid;
     }
     Secret secret;
     if(!derive(k,header+16,rounds,secret.key))return Result::Crypto;
@@ -106,15 +108,15 @@ Result transform(bool enc,KeyView k,uint64_t size,Read read,void* ri,Write write
     size_t capacity=static_cast<size_t>(std::min<uint64_t>(plain,chunk_bytes))+1;
     Buffers b(capacity*2);if(!b.p)return Result::NoMemory;
     uint8_t* in=b.p;uint8_t* out=b.p+capacity;
-    if(enc&&!write(wi,header,sizeof(header)))return Result::Io;
+    if(enc&&!write(wi,header,hlen))return Result::Io;
     uint64_t remains=plain;
     for(uint64_t i=0;i<records(plain);++i){
-        uint8_t nonce[12],aad[header_bytes+4],tag[tag_bytes];
+        uint8_t nonce[12],aad[vault_header_bytes+4],tag[tag_bytes];
         memcpy(nonce,header+16,8);put(nonce+8,i,4);
-        memcpy(aad,header,header_bytes);put(aad+header_bytes,i,4);
+        memcpy(aad,header,hlen);put(aad+hlen,i,4);
         size_t n=static_cast<size_t>(std::min<uint64_t>(remains,chunk_bytes));
         if((n&&!read(ri,in,n))||(!enc&&!read(ri,tag,sizeof(tag))))return Result::Io;
-        if(!gcm(enc,secret.key,nonce,aad,sizeof(aad),in,n,out,tag))return enc?Result::Crypto:Result::Authentication;
+        if(!gcm(enc,secret.key,nonce,aad,hlen+4,in,n,out,tag))return enc?Result::Crypto:Result::Authentication;
         if(write&&n&&!write(wi,out,n))return Result::Io;
         if(enc&&!write(wi,tag,sizeof(tag)))return Result::Io;
         remains-=n;
@@ -145,8 +147,19 @@ bool init(){
 }
 bool generate_key(uint8_t out[key_bytes]){if(!out)return false;if(random_bytes(out,key_bytes))return true;clear(out,key_bytes);return false;}
 uint64_t encrypted_size(uint64_t n){return n<=max_plain?header_bytes+n+records(n)*tag_bytes:0;}
-bool is_encrypted_header(const uint8_t* p,size_t n){return p&&n>=header_bytes&&!memcmp(p,magic,8)&&p[8]<=1&&!p[9]&&!p[10]&&!p[11];}
-const char* result_text(Result r){switch(r){case Result::Ok:return "Completed";case Result::Invalid:return "Invalid key, format or size";case Result::Authentication:return "Wrong key or damaged file";case Result::Io:return "Storage or stream error";case Result::NoMemory:return "Not enough memory";default:return "Cryptography unavailable";}}
+uint64_t vault_encrypted_size(uint64_t n){return n<=max_plain?vault_header_bytes+n+records(n)*tag_bytes:0;}
+bool has_encrypted_magic(const uint8_t* p,size_t n){return p&&n>=5&&!memcmp(p,magic,5);}
+bool is_encrypted_header(const uint8_t* p,size_t n){
+    return has_encrypted_magic(p,n)&&n>=header_bytes&&!p[6]&&!p[7]&&!p[9]&&!p[10]&&!p[11]&&
+        ((p[5]==1&&p[8]<=1)||(p[5]==2&&n>=vault_header_bytes&&p[8]==0));
+}
+bool vault_key_id(const uint8_t* p,size_t n,uint8_t* out){
+    if(!out||!is_encrypted_header(p,n)||p[5]!=2)return false;
+    memcpy(out,p+header_bytes,key_id_bytes);return true;
+}
+Result encrypt_vault_stream(KeyView k,const uint8_t* id,uint64_t n,Read r,void* a,Write w,void* b){return id?transform(true,k,n,r,a,w,b,id):Result::Invalid;}
+Result decrypt_vault_stream(KeyView k,const uint8_t* id,uint64_t n,Read r,void* a,Write w,void* b){return id?transform(false,k,n,r,a,w,b,id):Result::Invalid;}
+const char* result_text(Result r){switch(r){case Result::Ok:return "Completed";case Result::Invalid:return "Invalid key, format or size";case Result::Authentication:return "Wrong key or damaged file";case Result::Io:return "Storage or stream error";case Result::NoMemory:return "Not enough memory";case Result::Access:return "Vault locked, key missing or access denied";default:return "Cryptography unavailable";}}
 Result encrypt_stream(KeyView k,uint64_t n,Read r,void* a,Write w,void* b){return transform(true,k,n,r,a,w,b);}
 Result decrypt_stream(KeyView k,uint64_t n,Read r,void* a,Write w,void* b){return transform(false,k,n,r,a,w,b);}
 Result encrypt(KeyView k,const uint8_t* in,size_t n,uint8_t* out,size_t cap,size_t& written){
@@ -154,7 +167,7 @@ Result encrypt(KeyView k,const uint8_t* in,size_t n,uint8_t* out,size_t cap,size
     Input a{in,n};Output b{out,cap,0};auto rc=encrypt_stream(k,n,read_mem,&a,write_mem,&b);if(rc==Result::Ok)written=b.used;else clear(out,b.used);return rc;
 }
 Result decrypt(KeyView k,const uint8_t* in,size_t n,uint8_t* out,size_t cap,size_t& written){
-    written=0;if(!in||!out||!is_encrypted_header(in,n)||get(in+32,8)>cap)return Result::Invalid;
+    written=0;if(!in||!out||!is_encrypted_header(in,n)||in[5]!=1||get(in+32,8)>cap)return Result::Invalid;
     Input a{in,n};Output b{out,cap,0};auto rc=decrypt_stream(k,n,read_mem,&a,write_mem,&b);if(rc==Result::Ok)written=b.used;else clear(out,b.used);return rc;
 }
 }

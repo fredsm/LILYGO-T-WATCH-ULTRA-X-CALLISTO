@@ -6,6 +6,7 @@
 #include "car_finder.h"
 #include "keyboard_manager.h"
 #include "storage_manager.h"
+#include "secure_storage.h"
 #include "tool_policy.h"
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -19,25 +20,30 @@ struct Point {char name[25];double lat,lon;};
 Point points[MAX_POINTS];unsigned count=0,selected=0;
 lv_obj_t *screen,*way,*track,*menu,*name,*keyboard,*status,*track_status,*track_button,*track_label;
 bool track_mode=false,recording=false;uint32_t last_sample=0,session_start=0;unsigned samples=0;
-const char* point_path="/gps_waypoints.csv";
 const char* track_path="/gps_tracks.csv";
+bool points_ready=false;uint32_t points_epoch=0;
+vault::Result point_result=vault::Result::Missing;
 void load(){
-    count=0;selected=0;StorageAccess access;if(!access||!instance.isCardReady())return;
-    File f=SD.open(point_path,FILE_READ);if(!f)return;
+    count=0;selected=0;points_ready=false;points_epoch=vault::session_epoch();std::string data;
+    point_result=secure_storage::read(secure_storage::Dataset::Waypoints,data);
+    if(point_result==vault::Result::Missing){points_ready=true;return;}
+    if(point_result!=vault::Result::Ok)return;
     char line[100];unsigned n=0;bool overflow=false;
-    while(f.available()&&count<MAX_POINTS){
-        int c=f.read();if(c=='\r')continue;
-        if(c!='\n'&&c>=0){if(n<sizeof(line)-1)line[n++]=char(c);else overflow=true;continue;}
+    for(char c:data){
+        if(count>=MAX_POINTS)break;if(c=='\r')continue;
+        if(c!='\n'){if(n<sizeof(line)-1)line[n++]=c;else overflow=true;continue;}
         if(!overflow&&n){line[n]=0;Point p={};if(sscanf(line,"%24[^,],%lf,%lf",p.name,&p.lat,&p.lon)==3&&isfinite(p.lat)&&isfinite(p.lon)&&fabs(p.lat)<=90&&fabs(p.lon)<=180)points[count++]=p;}
         n=0;overflow=false;
     }
-    f.close();
+    if(!data.empty())encryption::clear(&data[0],data.size());points_ready=true;
 }
 bool save(){
-    StorageAccess access;if(!access||!instance.isCardReady())return false;
-    File f=SD.open(point_path,FILE_WRITE);if(!f)return false;
-    bool ok=true;for(unsigned i=0;i<count;i++)if(f.printf("%s,%.7f,%.7f\n",points[i].name,points[i].lat,points[i].lon)<=0)ok=false;
-    f.close();return ok;
+    if(!points_ready)return false;
+    std::string data;char line[100];
+    for(unsigned i=0;i<count;i++){int n=snprintf(line,sizeof(line),"%s,%.7f,%.7f\n",points[i].name,points[i].lat,points[i].lon);if(n<0||size_t(n)>=sizeof(line))return false;data.append(line,n);}
+    point_result=secure_storage::write(secure_storage::Dataset::Waypoints,data.data(),data.size());
+    if(!data.empty())encryption::clear(&data[0],data.size());
+    return point_result==vault::Result::Ok;
 }
 void options(){
     char buf[MAX_POINTS*26+1]={};size_t n=0;
@@ -58,6 +64,8 @@ void update(){
         }
         ++samples;lv_label_set_text_fmt(track_status,"%u points queued to SD",samples);return;
     }
+    if(points_epoch!=vault::session_epoch()){encryption::clear(points,sizeof(points));count=0;load();options();}
+    if(!points_ready){lv_label_set_text(status,vault::text(point_result));return;}
     if(!count){lv_label_set_text(status,gps_manager_has_fix()?"Fix ready - enter a name":"Acquiring GPS fix");return;}
     selected=lv_dropdown_get_selected(menu);if(selected>=count)return;
     if(!gps_manager_has_fix()){lv_label_set_text(status,"Waiting for current fix");return;}
@@ -65,10 +73,11 @@ void update(){
     char buf[80];snprintf(buf,sizeof(buf),"%.0f m | bearing %.0f deg",geo_distance_m(f.lat,f.lon,p.lat,p.lon),geo_bearing_deg(f.lat,f.lon,p.lat,p.lon));lv_label_set_text(status,buf);
 }
 void add(){
+    if(!points_ready){lv_label_set_text(status,vault::text(point_result));return;}
     const char* text=lv_textarea_get_text(name);if(!*text||strlen(text)>24||strpbrk(text,",\n\r")){lv_label_set_text(status,"Use a name without commas");return;}
     if(count>=MAX_POINTS||!gps_manager_has_fix()){lv_label_set_text(status,"Need a fix and free slot");return;}
     Point p={};strncpy(p.name,text,sizeof(p.name)-1);const auto f=gps_manager_fix();p.lat=f.lat;p.lon=f.lon;
-    points[count++]=p;if(!save()){--count;lv_label_set_text(status,"SD save failed");return;}
+    points[count++]=p;if(!save()){--count;lv_label_set_text(status,vault::text(point_result));return;}
     selected=count-1;options();watch_keyboard_hide(keyboard);update();
 }
 void remove_point(){
@@ -76,7 +85,7 @@ void remove_point(){
     // Explicit delete affects only the selected local waypoint.
     Point old=points[selected];unsigned ix=selected;
     for(unsigned i=ix+1;i<count;i++)points[i-1]=points[i];--count;
-    if(!save()){for(unsigned i=count;i>ix;i--)points[i]=points[i-1];points[ix]=old;++count;lv_label_set_text(status,"SD save failed");return;}
+    if(!save()){for(unsigned i=count;i>ix;i--)points[i]=points[i-1];points[ix]=old;++count;lv_label_set_text(status,vault::text(point_result));return;}
     options();update();
 }
 void track_toggle(){
@@ -124,6 +133,6 @@ void gps_navigation_screen_create(){
 void gps_waypoints_show(){show(false);}
 void gps_track_show(){show(true);}
 bool gps_navigation_screen_is_active(){return screen&&lv_screen_active()==screen;}
-void gps_navigation_screen_stop(){recording=false;gps_manager_release(GpsClient::Track);gps_manager_release(GpsClient::Waypoints);if(track_label)lv_label_set_text(track_label,"START");}
+void gps_navigation_screen_stop(){encryption::clear(points,sizeof(points));count=0;points_ready=false;if(menu)lv_dropdown_set_options(menu,"No waypoints");recording=false;gps_manager_release(GpsClient::Track);gps_manager_release(GpsClient::Waypoints);if(track_label)lv_label_set_text(track_label,"START");}
 
 void gps_track_stop(){if(recording){recording=false;gps_manager_release(GpsClient::Track);lv_label_set_text(track_label,"START");lv_label_set_text(track_status,"Stopped - screen off / GPS off");}}

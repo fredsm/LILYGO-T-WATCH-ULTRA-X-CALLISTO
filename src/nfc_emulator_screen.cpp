@@ -4,6 +4,7 @@
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
+#include "vault_manager.h"
 #include <lvgl.h>
 #include <string>
 #include <cstring>
@@ -11,7 +12,7 @@
 namespace {
 lv_obj_t *screen=nullptr,*choices,*preview,*status,*start_button,*start_label;
 int slots[NFC_PROFILE_LIMIT+1];
-unsigned count=0;
+unsigned count=0;uint32_t view_epoch=0;
 NfcProfile sample(){
     NfcProfile p;strcpy(p.name,"Built-in test text");strcpy(p.payload,"T-Watch Ultra NFC test");return p;
 }
@@ -32,6 +33,11 @@ lv_obj_t* button(const char* t,lv_event_cb_t cb){
 }
 void update(){
     if(!nfc_emulator_screen_is_active())return;
+    if(view_epoch!=vault::session_epoch()){
+        view_epoch=vault::session_epoch();nfc_emulator_stop();nfc_profiles_clear_cache();
+        count=1;slots[0]=-1;lv_dropdown_set_options(choices,"Built-in test text");
+        lv_label_set_text(preview,"Vault access changed; reopen to load profiles.");
+    }
     bool running=nfc_emulator_running();
     lv_label_set_text(status,nfc_emulator_status());
     lv_label_set_text(start_label,running?"STOP":"START (60s)");
@@ -58,14 +64,14 @@ void create(){
     });start_label=lv_obj_get_child(start_button,0);
     button("Saved Cards",[](lv_event_t*){nfc_emulator_stop();nfc_saved_screen_show();});
     label("Requires NFC-A listen and ISO-DEP support. The current pinned driver reports unsupported; Start checks capability.");
-    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_emulator_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_emulator_stop();nfc_profiles_clear_cache();lv_label_set_text(preview,"");lv_dropdown_set_options(choices,"Built-in test text");},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_timer_create([](lv_timer_t*){update();},250,nullptr);
 }
 }
 void nfc_emulator_screen_show_profile(int slot){
     if(!tool_policy_enabled("tool:nfc/emulator"))return;
     if(!screen)create();
-    nfc_emulator_stop();count=1;slots[0]=-1;unsigned selected_index=0;
+    nfc_emulator_stop();view_epoch=vault::session_epoch();count=1;slots[0]=-1;unsigned selected_index=0;
     std::string opts="Built-in test text";
     for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i){NfcProfile p;if(!nfc_profile_get(i,p))continue;
         opts+="\n";opts+=p.name;slots[count]=i;if(int(i)==slot)selected_index=count;++count;

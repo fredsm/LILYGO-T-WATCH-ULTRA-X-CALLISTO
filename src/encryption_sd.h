@@ -13,6 +13,8 @@ Result decrypt_file(const char* source,const char* destination,KeyView);
 // The input key is copied into a wipe-on-release job; poll before starting
 // another conversion. Original files are never removed automatically.
 bool start_sd_conversion(const char* source,const char* destination,KeyView,bool decrypt,uint32_t media_generation);
+// Explicit plaintext export of a Vault-managed v2 file, with SD Manager grant.
+bool start_sd_vault_decryption(const char* source,const char* destination,uint32_t media_generation);
 bool sd_conversion_pending();
 bool poll_sd_conversion(Result&);
 }

@@ -28,7 +28,6 @@ ROOT_TOOL(DateTime, "Date & Time", Tool, date_time_screen_show)
 ROOT_TOOL(Bluetooth, "Bluetooth", Tool, bluetooth_screen_show)
 ROOT_TOOL(Meshtastic, "Meshtastic", Tool, meshtastic_screen_show)
 
-ROOT_TOOL(Encryption, "Encryption", Tool, encryption_screen_show)
 ROOT_TOOL(Vault, "Vault", Tool, vault_screen_show)
 
 // Child tools are independently usable destinations, not operation buttons,

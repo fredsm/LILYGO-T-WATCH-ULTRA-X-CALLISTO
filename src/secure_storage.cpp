@@ -1,0 +1,221 @@
+#include "secure_storage.h"
+#include "storage_manager.h"
+#include "tool_policy.h"
+#include <SD.h>
+#include <Preferences.h>
+#include <mutex>
+#include <cstring>
+
+namespace secure_storage {
+namespace {
+using vault::Result;
+struct Spec {const char* label;const char* path;const char* pref;ToolId caller;size_t limit;};
+constexpr Spec specs[]={
+    {"GPS waypoints","/gps_waypoints.csv","waypoints",ToolId::Waypoints,2048},
+    {"NFC before capture","/nfc_before.txt","nfc_before",ToolId::NfcReader,8192},
+    {"NFC after capture","/nfc_after.txt","nfc_after",ToolId::NfcReader,8192},
+    {"NFC saved profiles","NVS:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999}
+};
+const Spec* spec(Dataset d){auto i=unsigned(d);return i<unsigned(Dataset::Count)?&specs[i]:nullptr;}
+std::mutex lock;
+struct Policy {char id[33]{};bool sealed=false;};
+bool valid_id(const char* id){if(!id||strlen(id)!=32)return false;for(;*id;++id)if(!((*id>='0'&&*id<='9')||(*id>='a'&&*id<='f')))return false;return true;}
+bool policy(const Spec& s,Policy& p){
+    // An absent namespace is the normal unconfigured state. Create the
+    // namespace before reading so that actual NVS failures are not ignored.
+    Preferences kv;if(!kv.begin("secure_data",false))return false;
+    bool ok=true;
+    if(kv.isKey(s.pref)){auto n=kv.getBytesLength(s.pref);char v[34]{};
+        ok=n==sizeof(v)&&kv.getBytes(s.pref,v,sizeof(v))==sizeof(v)&&v[33]==0&&(v[0]=='0'||v[0]=='1')&&valid_id(v+1);
+        if(ok){p.sealed=v[0]=='1';memcpy(p.id,v+1,33);}
+    }
+    kv.end();return ok;
+}
+bool persist(const Spec& s,const Policy& p){
+    Preferences kv;if(!kv.begin("secure_data",false))return false;
+    char v[34]{};v[0]=p.sealed?'1':'0';memcpy(v+1,p.id,33);
+    bool ok=p.id[0]?kv.putBytes(s.pref,v,sizeof(v))==sizeof(v):(!kv.isKey(s.pref)||kv.remove(s.pref));kv.end();return ok;
+}
+bool current(uint32_t gen){auto v=storage_stats();return v.media&&!v.usb_owned&&v.media_generation==gen;}
+bool authorized(const Spec& s){return tool_policy_enabled(tool_catalog_entry(unsigned(s.caller))->reference);}
+struct Source {const uint8_t* p;size_t left;};
+bool memory_read(void* v,uint8_t* p,size_t n){auto& s=*static_cast<Source*>(v);if(n>s.left)return false;if(n){memcpy(p,s.p,n);s.p+=n;s.left-=n;}return true;}
+bool file_read(void* v,uint8_t* p,size_t n){return static_cast<File*>(v)->read(p,n)==n;}
+bool file_write(void* v,const uint8_t* p,size_t n){return static_cast<File*>(v)->write(p,n)==n;}
+struct Output {std::string& data;size_t limit;};
+bool memory_write(void* v,const uint8_t* p,size_t n){auto& o=*static_cast<Output*>(v);if(n>o.limit-o.data.size())return false;o.data.append(reinterpret_cast<const char*>(p),n);return true;}
+void wipe(std::string& s){if(!s.empty())encryption::clear(&s[0],s.size());s.clear();}
+enum class Format { Missing, Plain, Protected, Invalid, Io };
+Format probe_file(File& f,char id[33]){
+    if(!f)return Format::Io;
+#ifndef TWATCH_SIMULATOR
+    if(f.isDirectory())return Format::Io;
+#endif
+    uint8_t h[encryption::vault_header_bytes]{};size_t len=f.size()<sizeof(h)?f.size():sizeof(h);
+    if(len&&f.read(h,len)!=len)return Format::Io;
+    if(!f.seek(0))return Format::Io;
+    // Cheap storage dispatch: no KDF, authentication, Vault lookup, or crypto
+    // working buffers for the normal plaintext branch.
+    if(len<5||memcmp(h,"TWENC",5))return Format::Plain;
+    uint8_t binary[16];if(!encryption::vault_key_id(h,len,binary))return Format::Invalid;
+    constexpr char hex[]="0123456789abcdef";for(unsigned i=0;i<16;++i){id[2*i]=hex[binary[i]>>4];id[2*i+1]=hex[binary[i]&15];}id[32]=0;
+    return Format::Protected;
+}
+Format probe(const Spec& s,char id[33]){
+    if(!SD.exists(s.path))return Format::Missing;
+    auto f=SD.open(s.path,FILE_READ);auto rc=probe_file(f,id);f.close();return rc;
+}
+// NVS profile data stays in NVS; the Vault key itself is still fetched
+// from the authenticated SD Vault. Legacy plaintext uses the original key.
+constexpr char profile_ns[]="nfc_profiles",plain_key[]="profiles",cipher_key[]="protected";
+bool profile_cipher(Preferences& p,std::string& data){
+    size_t n=p.getBytesLength(cipher_key);
+    if(n<encryption::vault_header_bytes+encryption::tag_bytes||n>encryption::vault_encrypted_size(3999))return false;
+    data.resize(n);return p.getBytes(cipher_key,&data[0],n)==n;
+}
+bool id_from(const std::string& cipher,char id[33]){
+    uint8_t binary[16];if(!encryption::vault_key_id(reinterpret_cast<const uint8_t*>(cipher.data()),cipher.size(),binary))return false;
+    const char* hex="0123456789abcdef";for(unsigned i=0;i<16;++i){id[2*i]=hex[binary[i]>>4];id[2*i+1]=hex[binary[i]&15];}id[32]=0;return true;
+}
+Result decrypt_profiles(ToolId caller,const std::string& cipher,const char* id,std::string& out){
+    Source src{reinterpret_cast<const uint8_t*>(cipher.data()),cipher.size()};Output dst{out,3999};
+    auto rc=vault::crypt_stream(caller,id,false,cipher.size(),memory_read,&src,memory_write,&dst);
+    if(rc!=Result::Ok)wipe(out);return rc;
+}
+Format profile_probe(char id[33]){
+    Preferences kv;if(!kv.begin(profile_ns,false))return Format::Io;
+    if(!kv.isKey(cipher_key)){bool plain=kv.isKey(plain_key);kv.end();return plain?Format::Plain:Format::Missing;}
+    std::string cipher;bool ok=profile_cipher(kv,cipher)&&id_from(cipher,id);kv.end();return ok?Format::Protected:Format::Invalid;
+}
+
+}
+const char* label(Dataset d){auto* s=spec(d);return s?s->label:"Unknown";}
+const char* path(Dataset d){auto* s=spec(d);return s?s->path:"";}
+const char* policy_status(Dataset d){
+    auto* s=spec(d);Policy p;if(!s||!policy(*s,p))return "Unavailable";
+    return p.sealed?"Protected":p.id[0]?"Protect on next save":"Off";
+}
+bool key_in_use(const char* id){
+    // Called within Vault's own guard: do not take the storage mutex here
+    // (storage -> Vault is the only supported lock order).
+    for(const auto& s:specs){Policy p;if(!policy(s,p)||!strcmp(p.id,id))return true;}
+    return false;
+}
+Result configure(Dataset d,const char* key){
+    auto* s=spec(d);if(!s||!key||(*key&&!valid_id(key)))return Result::Invalid;
+    std::lock_guard<std::mutex> guard(lock);
+    if(vault::state()!=vault::State::Unlocked)return Result::Locked;
+    auto e=vault::session_epoch();
+    StorageAccess access;if(!access)return Result::Io;
+    Policy p;if(!policy(*s,p))return Result::Io;
+    char id[33]{};auto f=d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
+    if(f==Format::Invalid||f==Format::Io)return Result::Invalid;
+    if((p.sealed&&strcmp(p.id,key))||(f==Format::Protected&&strcmp(id,key)))return Result::Denied;
+    if(*key){vault::Record r{};auto rc=vault::read_user(key,r);bool valid=r.kind==vault::Kind::Key;encryption::clear(&r,sizeof(r));if(rc!=Result::Ok)return rc;if(!valid)return Result::Invalid;}
+    if(vault::state()!=vault::State::Unlocked||vault::session_epoch()!=e)return Result::Locked;
+    strcpy(p.id,key);p.sealed=p.sealed||f==Format::Protected;
+    return persist(*s,p)?Result::Ok:Result::Io;
+}
+Result read(Dataset d,std::string& out){
+    if(d==Dataset::NfcProfiles)return read_profiles(ToolId::NfcSaved,out);
+    wipe(out);auto* s=spec(d);if(!s||!authorized(*s))return Result::Denied;
+    std::lock_guard<std::mutex> guard(lock);StorageAccess access;if(!access)return Result::Io;
+    const auto gen=storage_stats().media_generation;Policy p;if(!policy(*s,p))return Result::Io;
+    char id[33]{};auto f=SD.open(s->path,FILE_READ);auto format=f?probe_file(f,id):SD.exists(s->path)?Format::Io:Format::Missing;
+    if(format==Format::Missing)return p.sealed?Result::Authentication:Result::Missing;
+    if(format==Format::Invalid||(p.sealed&&format!=Format::Protected))return Result::Authentication;
+    if(format==Format::Io)return Result::Io;
+    if(format==Format::Protected&&p.id[0]&&strcmp(id,p.id))return Result::Authentication;
+    Result rc=Result::Io;
+    if(format==Format::Plain){
+        if(f.size()<=s->limit){out.resize(f.size());rc=(!out.size()||f.read(reinterpret_cast<uint8_t*>(&out[0]),out.size())==out.size())?Result::Ok:Result::Io;}
+        else rc=Result::Limit;
+    }else if(f.size()<=encryption::vault_encrypted_size(s->limit)){
+        Output dst{out,s->limit};rc=vault::crypt_stream(s->caller,id,false,f.size(),file_read,&f,memory_write,&dst);
+        if(rc==Result::Missing)rc=Result::Denied;
+    }else rc=Result::Limit;
+    f.close();if(!current(gen))rc=Result::Io;
+    if(rc!=Result::Ok)wipe(out);return rc;
+}
+Result write(Dataset d,const void* data,size_t size){
+    if(d==Dataset::NfcProfiles){if(!data||size>3999)return Result::Invalid;return write_profiles(std::string(static_cast<const char*>(data),size));}
+    auto* s=spec(d);if(!s||!authorized(*s))return Result::Denied;
+    if(size>s->limit||(size&&!data))return Result::Invalid;
+    std::lock_guard<std::mutex> guard(lock);StorageAccess access;if(!access)return Result::Io;
+    const auto gen=storage_stats().media_generation;Policy p;if(!policy(*s,p))return Result::Io;
+    char id[33]{};auto format=probe(*s,id);
+    if(format==Format::Invalid||format==Format::Io||(p.sealed&&format!=Format::Protected))return Result::Authentication;
+    if(format==Format::Protected&&p.id[0]&&strcmp(p.id,id))return Result::Authentication;
+    if(format!=Format::Protected)strcpy(id,p.id);
+    // Never overwrite an encrypted file without proving access to its current
+    // contents. No silent downgrade and no plaintext temporary file.
+    if(format==Format::Protected){
+        auto f=SD.open(s->path,FILE_READ);if(!f)return Result::Io;
+        auto discard=[](void*,const uint8_t*,size_t){return true;};
+        auto rc=vault::crypt_stream(s->caller,id,false,f.size(),file_read,&f,discard,nullptr);f.close();if(rc!=Result::Ok)return rc;
+    }
+    const std::string temp=std::string(s->path)+".secure-part",old=std::string(s->path)+".secure-old";
+    if(SD.exists(temp.c_str())||SD.exists(old.c_str()))return Result::Exists;
+    auto f=SD.open(temp.c_str(),FILE_WRITE);if(!f)return Result::Io;
+    auto epoch=vault::session_epoch();Result rc=Result::Io;
+    if(id[0]){Source src{static_cast<const uint8_t*>(data),size};rc=vault::crypt_stream(s->caller,id,true,size,memory_read,&src,file_write,&f);}
+    else rc=(!size||f.write(static_cast<const uint8_t*>(data),size)==size)?Result::Ok:Result::Io;
+    f.flush();f.close();
+    if(rc==Result::Ok){
+        auto check=SD.open(temp.c_str(),FILE_READ);
+        const uint64_t expected=id[0]?encryption::vault_encrypted_size(size):size;
+        if(!check||check.size()!=expected)rc=Result::Io;check.close();
+    }
+    if(!current(gen)||(id[0]&&epoch!=vault::session_epoch()))rc=Result::Io;
+    if(rc!=Result::Ok){if(current(gen))SD.remove(temp.c_str());return rc;}
+    // Publish only after complete write. FAT is not journaled: interrupted
+    // replacements leave recovery files instead of silently reverting.
+    bool had=format!=Format::Missing;
+    Policy prior=p;
+    if(id[0]){strcpy(p.id,id);p.sealed=true;if(!persist(*s,p)){SD.remove(temp.c_str());return Result::Io;}}
+    if(had&&!SD.rename(s->path,old.c_str())){if(id[0])persist(*s,prior);SD.remove(temp.c_str());return Result::Io;}
+    if(!SD.rename(temp.c_str(),s->path)){bool restored=!had||SD.rename(old.c_str(),s->path);if(restored&&id[0])persist(*s,prior);SD.remove(temp.c_str());return Result::Io;}
+    if(had&&!SD.remove(old.c_str()))return Result::Io;
+    return Result::Ok;
+}
+Result read_profiles(ToolId caller,std::string& out){
+    wipe(out);if(caller!=ToolId::NfcSaved&&caller!=ToolId::NfcEmulator)return Result::Denied;
+    std::lock_guard<std::mutex> guard(lock);const auto& s=*spec(Dataset::NfcProfiles);Policy p;if(!policy(s,p))return Result::Io;
+    Preferences kv;if(!kv.begin(profile_ns,false))return Result::Io;
+    if(!kv.isKey(cipher_key)){
+        if(p.sealed){kv.end();return Result::Authentication;}
+        out=kv.getString(plain_key,"v1\n").c_str();kv.end();
+        if(out.size()>s.limit){wipe(out);return Result::Limit;}return Result::Ok;
+    }
+    std::string cipher;char id[33]{};
+    bool ok=profile_cipher(kv,cipher)&&id_from(cipher,id);kv.end();
+    if(!ok||(p.id[0]&&strcmp(p.id,id)))return Result::Authentication;
+    return decrypt_profiles(caller,cipher,id,out);
+}
+Result write_profiles(const std::string& data){
+    const auto& s=*spec(Dataset::NfcProfiles);
+    if(!authorized(s)||data.size()>s.limit||data.find(char(0))!=std::string::npos)return Result::Invalid;
+    std::lock_guard<std::mutex> guard(lock);Policy p;if(!policy(s,p))return Result::Io;
+    Preferences kv;if(!kv.begin(profile_ns,false))return Result::Io;
+    char id[33]{};bool had=kv.isKey(cipher_key);
+    if(had){
+        std::string cipher,old;
+        if(!profile_cipher(kv,cipher)||!id_from(cipher,id)||(p.id[0]&&strcmp(p.id,id))){kv.end();return Result::Authentication;}
+        auto rc=decrypt_profiles(ToolId::NfcSaved,cipher,id,old);wipe(old);
+        if(rc!=Result::Ok){kv.end();return rc;}
+    }else if(p.sealed){kv.end();return Result::Authentication;}
+    else strcpy(id,p.id);
+    if(!id[0]){
+        bool ok=kv.putString(plain_key,data.c_str())==data.size();kv.end();return ok?Result::Ok:Result::Io;
+    }
+    Source src{reinterpret_cast<const uint8_t*>(data.data()),data.size()};std::string cipher;
+    Output dst{cipher,size_t(encryption::vault_encrypted_size(s.limit))};auto e=vault::session_epoch();
+    auto rc=vault::crypt_stream(ToolId::NfcSaved,id,true,data.size(),memory_read,&src,memory_write,&dst);
+    if(rc!=Result::Ok||e!=vault::session_epoch()){kv.end();return rc==Result::Ok?Result::Locked:rc;}
+    Policy prior=p;strcpy(p.id,id);p.sealed=true;
+    if(!persist(s,p)){kv.end();return Result::Io;}
+    if(kv.putBytes(cipher_key,cipher.data(),cipher.size())!=cipher.size()){persist(s,prior);kv.end();return Result::Io;}
+    bool ok=!kv.isKey(plain_key)||kv.remove(plain_key);kv.end();return ok?Result::Ok:Result::Io;
+}
+
+}

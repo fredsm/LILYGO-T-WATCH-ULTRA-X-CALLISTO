@@ -1384,8 +1384,7 @@ void tools_screen_create()
                 lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);
                 lv_obj_align(icon,LV_ALIGN_TOP_MID,0,20);break;
             }
-            case ToolId::Vault:
-            case ToolId::Encryption:{
+            case ToolId::Vault:{
                 auto* icon=lv_label_create(tile);lv_label_set_text(icon,LV_SYMBOL_EYE_CLOSE);
                 lv_obj_set_style_text_font(icon,&lv_font_montserrat_48,0);
                 lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);

@@ -39,6 +39,17 @@ int main(int argc,char** argv){
     size_t w=0;
     assert(encrypt(pass,b.data(),b.size(),c.data(),c.size(),w)==Result::Ok);
     assert(decrypt(pass,c.data(),c.size(),o.data(),o.size(),w)==Result::Ok&&b==o);
+    // V2 key ID is part of GCM AAD, not just a dispatch hint.
+    struct ReadBuffer {const std::vector<uint8_t>* data;size_t pos=0;};
+    auto read=[](void* v,uint8_t* out,size_t n){auto& r=*static_cast<ReadBuffer*>(v);if(n>r.data->size()-r.pos)return false;memcpy(out,r.data->data()+r.pos,n);r.pos+=n;return true;};
+    auto write=[](void* v,const uint8_t* in,size_t n){auto& output=*static_cast<std::vector<uint8_t>*>(v);output.insert(output.end(),in,in+n);return true;};
+    uint8_t id[16]={7},found[16]{};std::vector<uint8_t> v2;ReadBuffer rb{&b};
+    assert(encrypt_vault_stream(key,id,b.size(),read,&rb,write,&v2)==Result::Ok);
+    assert(v2.size()==vault_encrypted_size(b.size())&&vault_key_id(v2.data(),v2.size(),found)&&!memcmp(id,found,16));
+    ReadBuffer cr{&v2};std::vector<uint8_t> decoded;
+    assert(decrypt_vault_stream(key,id,v2.size(),read,&cr,write,&decoded)==Result::Ok&&decoded==b);
+    v2[40]^=1;id[0]^=1;cr.pos=0;decoded.clear();
+    assert(decrypt_vault_stream(key,id,v2.size(),read,&cr,write,&decoded)==Result::Authentication&&decoded.empty());
     // Optional desktop interoperability fixture: write C++ container, read
     // independently generated Python container.
     if(argc==3){

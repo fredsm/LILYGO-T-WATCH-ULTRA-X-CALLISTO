@@ -1,0 +1,105 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "secure_storage.h"
+#include "encryption_sd.h"
+#include "nfc_profiles.h"
+#include <Preferences.h>
+#include "storage_manager.h"
+#include "tool_policy.h"
+#include <SD.h>
+#include <lvgl.h>
+#include <cassert>
+#include <cstring>
+#include <string>
+
+int main(){
+    using namespace vault;
+    using namespace secure_storage;
+    lv_init();sim::hardware.sd_ready=true;storage_init(true);
+    assert(encryption::init());vault::init();
+    std::string out;const char* data="Private waypoint,35.1,-80.2\n";const char* ordinary="ordinary capture";
+    // A fully locked, unconfigured Vault cannot impede ordinary reads/writes.
+    assert(write(Dataset::Waypoints,data,strlen(data))==Result::Ok);
+    assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
+    assert(*sim_sd_files[path(Dataset::Waypoints)]==data);
+    assert(create("a test master passphrase")==Result::Ok);
+    Record key{};key.kind=Kind::Key;strcpy(key.title,"GPS data key");
+    Grants grants{};strcpy(grants.refs[0],"tool:gps/waypoints");strcpy(grants.refs[1],"SD Manager");
+    char id[id_size]{},second[id_size]{};assert(add(key,grants,id)==Result::Ok);
+    strcpy(key.title,"A second key");assert(add(key,grants,second)==Result::Ok);
+    assert(configure(Dataset::Waypoints,id)==Result::Ok);
+    assert(configure(Dataset::NfcBefore,id)==Result::Ok);
+    assert(configure(Dataset::NfcBefore,"")==Result::Ok);
+    assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data); // no migration
+    auto_lock();
+    assert(write(Dataset::Waypoints,data,strlen(data))==Result::Ok);
+    assert(write(Dataset::NfcAfter,ordinary,strlen(ordinary))==Result::Ok);
+    auto& protected_file=*sim_sd_files[path(Dataset::Waypoints)];
+    assert(protected_file.find(data)==std::string::npos);
+    assert(protected_file.compare(0,5,"TWENC")==0&&protected_file[5]==2);
+    assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
+    assert(*sim_sd_files[path(Dataset::NfcAfter)]==ordinary);
+    const std::string original=protected_file;
+    assert(set_locked()==Result::Ok);
+    assert(read(Dataset::Waypoints,out)==Result::Locked&&out.empty());
+    assert(read(Dataset::NfcAfter,out)==Result::Ok&&out==ordinary);
+    assert(write(Dataset::Waypoints,ordinary,strlen(ordinary))==Result::Locked);
+    assert(protected_file==original);
+    // Persistent state, header tamper, ciphertext tamper, downgrade attack.
+    vault::init();assert(read(Dataset::Waypoints,out)==Result::Locked);
+    assert(unlock("a test master passphrase")==Result::Ok);
+    assert(configure(Dataset::Waypoints,"")==Result::Denied);
+    assert(configure(Dataset::Waypoints,second)==Result::Denied);
+    assert(vault::remove(id)==Result::Denied);
+    protected_file[40]^=1;
+    assert(read(Dataset::Waypoints,out)==Result::Authentication&&out.empty());
+    protected_file=original;protected_file.back()^=1;
+    assert(read(Dataset::Waypoints,out)==Result::Authentication&&out.empty());
+    protected_file=ordinary;
+    assert(read(Dataset::Waypoints,out)==Result::Authentication&&out.empty());
+    assert(write(Dataset::Waypoints,ordinary,strlen(ordinary))==Result::Authentication);
+    protected_file=original;
+    Grants none{};assert(set_grants(id,none)==Result::Ok);auto_lock();
+    assert(read(Dataset::Waypoints,out)==Result::Denied&&out.empty());
+    assert(read(Dataset::NfcAfter,out)==Result::Ok&&out==ordinary);
+    assert(unlock("a test master passphrase")==Result::Ok);
+    assert(set_grants(id,grants)==Result::Ok);auto_lock();
+    assert(write(Dataset::Waypoints,ordinary,strlen(ordinary))==Result::Ok);
+    assert(read(Dataset::Waypoints,out)==Result::Ok&&out==ordinary);
+    encryption::Result exported;
+    assert(encryption::start_sd_vault_decryption(path(Dataset::Waypoints),"/exported.txt",storage_stats().media_generation));
+    assert(encryption::poll_sd_conversion(exported)&&exported==encryption::Result::Ok);
+    assert(*sim_sd_files["/exported.txt"]==ordinary);
+    assert(set_locked()==Result::Ok);
+    assert(encryption::start_sd_vault_decryption(path(Dataset::Waypoints),"/denied.txt",storage_stats().media_generation));
+    assert(encryption::poll_sd_conversion(exported)&&exported==encryption::Result::Access&&!SD.exists("/denied.txt"));
+    // NVS saved profiles retain their existing plaintext backend until
+    // selective protection is enabled; readers have independent grants.
+    assert(unlock("a test master passphrase")==Result::Ok);
+    NfcProfile profile{};strcpy(profile.name,"Private card");strcpy(profile.payload,"Private NFC text");
+    assert(nfc_profiles_load()&&nfc_profile_save(-1,profile)==0);
+    Preferences preferences;assert(preferences.begin("nfc_profiles",false));
+    assert(preferences.getString("profiles","").length()>0);
+    Grants nfc_grants{};strcpy(nfc_grants.refs[0],"tool:nfc/saved");
+    strcpy(key.title,"NFC storage key");char nfc_id[id_size]{};
+    assert(add(key,nfc_grants,nfc_id)==Result::Ok);
+    assert(configure(Dataset::NfcProfiles,nfc_id)==Result::Ok);
+    auto_lock();
+    assert(nfc_profile_save(0,profile)==0);
+    assert(preferences.isKey("protected")&&!preferences.isKey("profiles"));
+    assert(read_profiles(ToolId::NfcSaved,out)==Result::Ok&&out.find("v1\n")==0);
+    assert(read_profiles(ToolId::NfcEmulator,out)==Result::Denied&&out.empty());
+    assert(unlock("a test master passphrase")==Result::Ok);
+    strcpy(nfc_grants.refs[1],"tool:nfc/emulator");assert(set_grants(nfc_id,nfc_grants)==Result::Ok);
+    auto_lock();assert(nfc_profile_get(0,profile,ToolId::NfcEmulator)&&!strcmp(profile.payload,"Private NFC text"));
+    assert(set_locked()==Result::Ok);
+    assert(!nfc_profile_get(0,profile,ToolId::NfcEmulator));
+    assert(read_profiles(ToolId::NfcSaved,out)==Result::Locked&&out.empty());
+    preferences.remove("protected");preferences.putString("profiles","v1\n");preferences.end();
+    assert(read_profiles(ToolId::NfcSaved,out)==Result::Authentication&&out.empty());
+    // Manual v1 containers or unsupported version never fall through to plaintext.
+    auto f=SD.open(path(Dataset::NfcBefore),FILE_WRITE);f.print("TWENC");f.close();
+    assert(read(Dataset::NfcBefore,out)==Result::Authentication&&out.empty());
+    assert(tool_catalog_index("Encryption")==-1);
+}

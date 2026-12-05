@@ -127,8 +127,7 @@ void stop(const char* ref){
     else if(is("WiFi")){wifi_discovery_stop();pingsweep_stop();portscan_stop();camera_screen_stop();}
     else if(is("Mouse"))mouse_hid_stop();
     else if(is("Vault"))vault_screen_stop();
-    else if(is("Encryption"))encryption_screen_stop();
-    else if(is("SD Manager"))sd_manager_screen_stop();
+    else if(is("SD Manager")){encryption_screen_stop();sd_manager_screen_stop();}
     else if(is("Pager"))pager_stop();
     else if(is("Meshtastic"))lora_screen_set_powered(false);
     else if(is("LoRa Radio"))lora_radio_screen_stop();

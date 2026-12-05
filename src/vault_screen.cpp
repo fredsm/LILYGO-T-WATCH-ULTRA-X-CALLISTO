@@ -1,5 +1,6 @@
 #include "vault_screen.h"
 #include "vault_manager.h"
+#include "secure_storage.h"
 #include "encryption_manager.h"
 #include "storage_manager.h"
 #include "memory_manager.h"
@@ -18,8 +19,8 @@
 
 namespace {
 using namespace vault;
-enum class Page { Home, Unlock, Setup, List, Edit, Grants, Delete, Import, Export, Backup, Restore, History };
-enum class Op { Create, Unlock, List, Read, Add, Update, Grants, Delete, Import, Export, Backup, Restore, Migrate, FullLock, Permitted };
+enum class Page { Home, Unlock, Setup, List, Edit, Grants, Delete, Import, Export, Backup, Restore, History, Protection };
+enum class Op { Create, Unlock, List, Read, Add, Update, Grants, Delete, Import, Export, Backup, Restore, Migrate, FullLock, Permitted, Protect, Unprotect };
 struct Job {
     Op op;uint32_t epoch;
     char id[id_size]{},arg[241]{},phrase[129]{};
@@ -100,6 +101,8 @@ void work(void* data){
         case Op::Migrate:j.result=wifi_creds_migrate_to_vault()?Result::Ok:Result::Io;break;
         case Op::FullLock:j.result=set_locked();break;
         case Op::Permitted:j.result=set_permitted();break;
+        case Op::Protect:j.result=secure_storage::configure(secure_storage::Dataset(unsigned(j.arg[0])),j.id);break;
+        case Op::Unprotect:j.result=secure_storage::configure(secure_storage::Dataset(unsigned(j.arg[0])),"");break;
     }
     encryption::clear(j.phrase,sizeof(j.phrase));
     if(j.op!=Op::Read||j.result!=Result::Ok||j.epoch!=session_epoch())encryption::clear(&j.record,sizeof(j.record));
@@ -131,6 +134,7 @@ void fetch_list(){page=Page::List;auto* j=request(Op::List);if(j)submit(j);else 
 bool read_form(){
     Record r=ui->editing;
     bool ok=copy(r.title,value(0))&&copy(r.user,value(1))&&copy(r.secret,value(2))&&copy(r.detail,value(3));
+    if(r.kind==Kind::Key){encryption::clear(r.secret,sizeof(r.secret));encryption::clear(r.user,sizeof(r.user));}
     if(r.kind==Kind::Custom)for(unsigned i=0;i<3;++i)if(fields[4+2*i])ok=ok&&copy(r.fields[i].name,value(4+2*i))&&copy(r.fields[i].value,value(5+2*i));
     r.preferred=checkbox&&lv_obj_has_state(checkbox,LV_STATE_CHECKED)?1:0;
     if(ok)ui->editing=r;
@@ -172,6 +176,7 @@ void render(){
             label(state()==State::Unlocked?"UNLOCKED":state()==State::Locked?"LOCKED":"PERMITTED LOCK");
             if(state()==State::Unlocked){
                 button("Records / Search",[](lv_event_t*){fetch_list();});
+                button("Data protection settings",[](lv_event_t*){go(Page::Protection);});
                 button("New record",[](lv_event_t*){if(!ensure_ui()){show_error("Not enough PSRAM for Vault.");return;}ui->editing=Record{};ui->grants=Grants{};editing_existing=false;revealed=false;go(Page::Edit);});
                 button("Import secure file",[](lv_event_t*){go(Page::Import);});
                 button("Encrypted backup",[](lv_event_t*){go(Page::Backup);});
@@ -208,22 +213,22 @@ void render(){
         if(!ui->count)label("No records yet.");
     }else if(page==Page::Edit){
         if(!editing_existing){
-            drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,"Secure Note\nCredential\nWiFi Network\nAPI Secret\nAccess Code\nCustom Record");
-            lv_dropdown_set_selected(drop,unsigned(ui->editing.kind));
+            drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,"Secure Note\nCredential\nWiFi Network\nAPI Secret\nAccess Code\nCustom Record\nEncryption Key");
+            lv_dropdown_set_selected(drop,ui->editing.kind==Kind::Key?6:unsigned(ui->editing.kind));
             lv_obj_add_event_cb(drop,[](lv_event_t*){
-                if(read_form()){ui->editing.kind=Kind(lv_dropdown_get_selected(drop));render();}
+                if(read_form()){ui->editing.kind=(lv_dropdown_get_selected(drop)==6?Kind::Key:Kind(lv_dropdown_get_selected(drop)));render();}
             },LV_EVENT_VALUE_CHANGED,nullptr);
         }else label(kind_text(ui->editing.kind));
         input(0,"Title / SSID",ui->editing.title,false,64);
-        input(1,"Username / custom field",ui->editing.user,false,64);
-        input(2,"Secret / note text",ui->editing.secret,!revealed,512);
+        if(ui->editing.kind!=Kind::Key)input(1,"Username / custom field",ui->editing.user,false,64);
+        if(ui->editing.kind!=Kind::Key)input(2,"Secret / note text",ui->editing.secret,!revealed,512);
         input(3,"URL / detail / custom field",ui->editing.detail,false,128);
         if(ui->editing.kind==Kind::Custom)for(unsigned i=0;i<3;++i){input(4+2*i,"Custom field name",ui->editing.fields[i].name,false,32);input(5+2*i,"Custom field value",ui->editing.fields[i].value,!revealed,128);}
         checkbox=lv_checkbox_create(screen);lv_checkbox_set_text(checkbox,"Preferred WiFi network");
         if(ui->editing.preferred)lv_obj_add_state(checkbox,LV_STATE_CHECKED);
-        button(revealed?"Hide secret":"Reveal secret",[](lv_event_t*){if(drop)ui->editing.kind=Kind(lv_dropdown_get_selected(drop));if(read_form()){revealed=!revealed;lv_textarea_set_password_mode(fields[2],!revealed);for(unsigned i=0;i<3;++i)if(fields[5+2*i])lv_textarea_set_password_mode(fields[5+2*i],!revealed);}else show_error("Field too long.");});
+        if(ui->editing.kind!=Kind::Key)button(revealed?"Hide secret":"Reveal secret",[](lv_event_t*){if(drop)ui->editing.kind=(lv_dropdown_get_selected(drop)==6?Kind::Key:Kind(lv_dropdown_get_selected(drop)));if(read_form()){revealed=!revealed;lv_textarea_set_password_mode(fields[2],!revealed);for(unsigned i=0;i<3;++i)if(fields[5+2*i])lv_textarea_set_password_mode(fields[5+2*i],!revealed);}else show_error("Field too long.");});
         button("Save record",[](lv_event_t*){
-            if(drop)ui->editing.kind=Kind(lv_dropdown_get_selected(drop));if(!read_form()){show_error("Field too long.");return;}
+            if(drop)ui->editing.kind=(lv_dropdown_get_selected(drop)==6?Kind::Key:Kind(lv_dropdown_get_selected(drop)));if(!read_form()){show_error("Field too long.");return;}
             auto* j=request(editing_existing?Op::Update:Op::Add);if(!j)return;
             j->record=ui->editing;strcpy(j->id,selected);j->grants=ui->grants;
             if(!editing_existing&&ui->editing.kind==Kind::Wifi)strcpy(j->grants.refs[0],"WiFi");
@@ -231,8 +236,24 @@ void render(){
         });
         if(editing_existing){
             button("Permitted tools",[](lv_event_t*){go(Page::Grants);});
+            if(ui->editing.kind==Kind::Key){
+                label("Random key managed by Vault. Grant the dataset's tool first. Protection applies to the next save; existing plaintext is unchanged.");
+                for(unsigned i=0;i<unsigned(secure_storage::Dataset::Count);++i){
+                    auto title=std::string("Protect: ")+secure_storage::label(secure_storage::Dataset(i));
+                    label((std::string(secure_storage::label(secure_storage::Dataset(i)))+": "+secure_storage::policy_status(secure_storage::Dataset(i))).c_str());
+                    button(title.c_str(),[](lv_event_t* e){auto* j=request(Op::Protect);if(j){j->arg[0]=char(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));strcpy(j->id,selected);submit(j);}},i);
+                }
+                label("Do not delete this key while files use it.");
+            }
             if(ui->editing.kind==Kind::File)button("Export plaintext copy",[](lv_event_t*){go(Page::Export);});
             button("Delete record",[](lv_event_t*){go(Page::Delete);});
+        }
+    }else if(page==Page::Protection){
+        label("Cancel a pending protection policy before first encrypted save. Existing encrypted data is never converted to plaintext.");
+        for(unsigned i=0;i<unsigned(secure_storage::Dataset::Count);++i){
+            auto title=std::string("Cancel: ")+secure_storage::label(secure_storage::Dataset(i));
+            label((std::string(secure_storage::label(secure_storage::Dataset(i)))+": "+secure_storage::policy_status(secure_storage::Dataset(i))).c_str());
+            button(title.c_str(),[](lv_event_t* e){auto* j=request(Op::Unprotect);if(j){j->arg[0]=char(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));submit(j);}},i);
         }
     }else if(page==Page::Grants){
         label("Only these tools may access this record in Permitted Lock.");

@@ -15,7 +15,7 @@ lv_obj_t *screen=nullptr,*field=nullptr,*keyboard=nullptr,*status=nullptr;
 lv_timer_t* timer=nullptr;
 std::string source,destination,message;
 uint32_t generation=0;
-bool from_sd=false,decrypting=false,secret_entry=false,raw_mode=false,confirming=false;
+bool from_sd=false,decrypting=false,secret_entry=false,raw_mode=false,confirming=false,vault_confirm=false;
 encryption::SessionKey first_key;
 void render();
 void clear_field(){
@@ -77,10 +77,18 @@ void key_input(bool password){
 }
 void render(){
     field=nullptr;keyboard=nullptr;status=nullptr;lv_obj_clean(screen);lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
-    auto* title=label("ENCRYPTION");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
+    auto* title=label("FILE PROTECTION");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
     if(encryption::sd_conversion_pending()){label("Working. Do not remove the SD card.");return;}
     if(!message.empty())label(message.c_str());
-    if(secret_entry){
+    if(vault_confirm){
+        label("Export a PLAINTEXT copy using the file's Vault key. The SD Manager grant is required. Original remains encrypted.");
+        label(destination.c_str());
+        button("Confirm plaintext export",[](lv_event_t*){
+            vault_confirm=false;if(!encryption::start_sd_vault_decryption(source.c_str(),destination.c_str(),generation)){message="SD busy or unavailable.";render();return;}
+            message="Working. Do not remove the SD card.";render();
+        });
+        button("Cancel",[](lv_event_t*){vault_confirm=false;render();});
+    }else if(secret_entry){
         label(decrypting?"Decrypt a copy":"Encrypt a copy");label(destination.c_str());
         label("Keep your key safe. No recovery key is saved.");
         if(confirming)label("Confirm the same key again.");
@@ -93,11 +101,15 @@ void render(){
         key_input(false);status=label("");
         button("Encrypt file",[](lv_event_t*){begin(false);});
         button("Decrypt file",[](lv_event_t*){begin(true);});
+        button("Decrypt Vault copy",[](lv_event_t*){
+            source=lv_textarea_get_text(field);if(source.empty()||source[0]!='/'){lv_label_set_text(status,"Enter an absolute SD path.");return;}
+            destination=source+".decrypted";generation=from_sd?generation:storage_stats().media_generation;vault_confirm=true;render();
+        });
         if(tool_policy_enabled("SD Manager"))button("Browse SD files",[](lv_event_t*){sd_manager_screen_show();});
     }
 }
 void tick(lv_timer_t*){
-    if(secret_entry&&(power_screen_off()||power_screen_locked())){clear_field();first_key.reset();confirming=false;secret_entry=false;if(encryption_screen_is_active())render();}
+    if((secret_entry||vault_confirm)&&(power_screen_off()||power_screen_locked())){clear_field();first_key.reset();confirming=false;secret_entry=false;vault_confirm=false;if(encryption_screen_is_active())render();}
     encryption::Result result;
     if(encryption::poll_sd_conversion(result)){
         message=encryption::result_text(result);
@@ -112,23 +124,24 @@ void encryption_screen_create(){
     screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,55,0);lv_obj_set_style_pad_row(screen,10,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){clear_field();first_key.reset();confirming=false;secret_entry=false;if(!encryption::sd_conversion_pending())lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){clear_field();first_key.reset();confirming=false;secret_entry=false;vault_confirm=false;if(!encryption::sd_conversion_pending())lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create(tick,200,nullptr);lv_timer_pause(timer);
 }
 void encryption_screen_show(){
-    if(!tool_policy_enabled("Encryption"))return;
-    encryption_screen_create();if(!encryption::sd_conversion_pending()){source.clear();message.clear();from_sd=false;secret_entry=false;}
+    if(!tool_policy_enabled("SD Manager"))return;
+    encryption_screen_create();if(!encryption::sd_conversion_pending()){source.clear();message.clear();from_sd=false;secret_entry=false;vault_confirm=false;}
     render();lv_screen_load(screen);lv_timer_resume(timer);
 }
 void encryption_screen_show_file(const char* path,uint32_t gen){
-    if(!tool_policy_enabled("Encryption"))return;
+    if(!tool_policy_enabled("SD Manager"))return;
     encryption_screen_create();
-    if(!encryption::sd_conversion_pending()){source=path;generation=gen;from_sd=true;secret_entry=false;message.clear();}
+    if(!encryption::sd_conversion_pending()){source=path;generation=gen;from_sd=true;secret_entry=false;vault_confirm=false;message.clear();}
     render();lv_screen_load(screen);lv_timer_resume(timer);
 }
 bool encryption_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool encryption_screen_back(){
     if(!encryption_screen_is_active())return false;
+    if(vault_confirm){vault_confirm=false;render();return true;}
     if(secret_entry){clear_field();first_key.reset();confirming=false;secret_entry=false;render();return true;}
     if(from_sd&&tool_policy_enabled("SD Manager"))sd_manager_screen_show();else tools_screen_show();
     return true;

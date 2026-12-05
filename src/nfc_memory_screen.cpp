@@ -5,6 +5,7 @@
 #include "nfc_screen.h"
 #include "tool_policy.h"
 #include "storage_manager.h"
+#include "secure_storage.h"
 #include <lvgl.h>
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -16,6 +17,7 @@ namespace {
 lv_obj_t *screen,*status,*data;
 NfcRequest pending=0;
 unsigned target=0;
+bool showing_saved=false;uint32_t saved_epoch=0;
 NfcReadResult* slots=nullptr;
 constexpr size_t capture_bytes=2*sizeof(NfcReadResult);
 bool ensure_captures(){
@@ -28,6 +30,7 @@ bool ensure_captures(){
 void clear_captures(){if(slots){memset(static_cast<void*>(slots),0,capture_bytes);tw_memory::release(MemoryOwner::NFC,slots,capture_bytes);slots=nullptr;}}
 bool valid[2]={false,false};
 void show_memory(unsigned slot) {
+    showing_saved=false;
     target=slot;
     if(!valid[slot]){lv_label_set_text(data,"No capture");return;}
     auto& r=slots[slot];
@@ -40,6 +43,7 @@ void show_memory(unsigned slot) {
     lv_label_set_text(data,text.c_str());
 }
 void compare() {
+    showing_saved=false;
     if(!valid[0]||!valid[1]){lv_label_set_text(data,"Capture BEFORE and AFTER");return;}
     auto& a=slots[0];auto& b=slots[1];
     if(a.uid_length!=b.uid_length||memcmp(a.uid,b.uid,a.uid_length)||a.memory_length!=b.memory_length){
@@ -62,29 +66,29 @@ void save(){
     if(pending||!valid[target]){lv_label_set_text(status,"Capture a tag first");return;}
     auto& r=slots[target];
     // Explicit local save only; never automatically persist tag contents.
-    const char* path=target?"/nfc_after.txt":"/nfc_before.txt";
+    auto dataset=target?secure_storage::Dataset::NfcAfter:secure_storage::Dataset::NfcBefore;
     std::string text="Type 2 user memory\n";char line[64];
     for(unsigned i=0;i<r.memory_length;i+=4){
         snprintf(line,sizeof(line),"Page %u: %02X %02X %02X %02X\n",4+i/4,r.memory[i],r.memory[i+1],r.memory[i+2],r.memory[i+3]);text+=line;
     }
-    lv_label_set_text(status,storage_submit_write(path,text.data(),text.size(),StorageMode::Replace)?"Save queued (SD Manager)":"SD unavailable");
+    auto rc=secure_storage::write(dataset,text.data(),text.size());
+    if(!text.empty())encryption::clear(&text[0],text.size());
+    lv_label_set_text(status,rc==vault::Result::Ok?"Saved (SD Manager)":vault::text(rc));
 }
 void show_saved(){
     if(pending){lv_label_set_text(status,"Finish capture first");return;}
-    StorageAccess access;
-    if(!access){lv_label_set_text(status,"SD unavailable");return;}
-    const char* paths[]={"/nfc_before.txt","/nfc_after.txt"};
     std::string text;
     for(unsigned i=0;i<2;++i){
         text+=i?"\nAFTER (saved)\n":"BEFORE (saved)\n";
-        File f=SD.open(paths[i],FILE_READ);
-        if(!f){text+="No capture\n";continue;}
-        if(f.size()>8192){text+="Capture too large\n";f.close();continue;}
-        char chunk[128];size_t count,left=f.size();
-        while(left&&(count=f.read((uint8_t*)chunk,left<sizeof(chunk)?left:sizeof(chunk)))>0){text.append(chunk,count);left-=count;}
-        f.close();
+        std::string content;
+        auto rc=secure_storage::read(i?secure_storage::Dataset::NfcAfter:secure_storage::Dataset::NfcBefore,content);
+        if(rc==vault::Result::Ok)text+=content;
+        else if(rc==vault::Result::Missing)text+="No capture\n";
+        else{text+=vault::text(rc);text+='\n';}
+        if(!content.empty())encryption::clear(&content[0],content.size());
     }
-    lv_label_set_text(data,text.c_str());lv_label_set_text(status,"Saved captures (read-only)");
+    showing_saved=true;saved_epoch=vault::session_epoch();
+    lv_label_set_text(data,text.c_str());if(!text.empty())encryption::clear(&text[0],text.size());lv_label_set_text(status,"Saved captures (read-only)");
 }
 void button(const char* name,int x,int y,lv_event_cb_t cb){
     auto* b=lv_button_create(screen);lv_obj_set_size(b,174,46);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
@@ -102,12 +106,13 @@ void nfc_memory_screen_create(){
     status=lv_label_create(screen);lv_obj_align(status,LV_ALIGN_TOP_MID,0,263);
     auto* panel=lv_obj_create(screen);lv_obj_set_size(panel,400,174);lv_obj_align(panel,LV_ALIGN_TOP_MID,0,294);lv_obj_set_scroll_dir(panel,LV_DIR_VER);
     data=lv_label_create(panel);lv_obj_set_width(data,lv_pct(100));lv_label_set_long_mode(data,LV_LABEL_LONG_WRAP);lv_label_set_text(data,"Capture your own Type 2 tag.");
-    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_memory_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_memory_screen_stop();lv_label_set_text(data,"Capture your own Type 2 tag.");},LV_EVENT_SCREEN_UNLOADED,nullptr);
 }
 void nfc_memory_screen_show(){if(!tool_policy_enabled("tool:nfc/reader"))return;nfc_memory_screen_create();lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
 bool nfc_memory_screen_is_active(){return lv_screen_active()==screen;}
 void nfc_memory_screen_stop(){if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}}
 void nfc_memory_screen_worker(){
+    if(showing_saved&&saved_epoch!=vault::session_epoch()){showing_saved=false;lv_label_set_text(data,"Saved view cleared; reopen to authorize.");}
     if(!pending)return;
     if(!nfc_memory_screen_is_active()){nfc_memory_screen_stop();return;}
     if(nfc_reader_status(pending)==NfcReadStatus::Pending)return;
