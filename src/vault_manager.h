@@ -1,0 +1,59 @@
+#pragma once
+#include <stdint.h>
+#include <stddef.h>
+#include "shortcut_registry.h"
+
+namespace vault {
+enum class State:uint8_t { Locked, PermittedLock, Unlocked };
+enum class Kind:uint8_t { Note, Credential, Wifi, Api, Code, Custom, File };
+enum class Result:uint8_t { Ok, Locked, Denied, Invalid, Authentication, Io, Missing, Exists, Limit, Busy };
+constexpr unsigned max_records=24,max_grants=4;
+constexpr size_t id_size=33, ref_size=65;
+struct CustomField {char name[33]{};char value[129]{};};
+struct Record {
+    char title[65]{};
+    char user[65]{};
+    char secret[513]{};
+    char detail[129]{};
+    CustomField fields[3]{};
+    Kind kind=Kind::Note;
+    uint8_t preferred=0;
+};
+struct Entry {char id[id_size]{};char title[65]{};Kind kind=Kind::Note;};
+struct Grants {char refs[max_grants][ref_size]{};};
+struct Audit {uint32_t time_ms=0;char tool[ref_size]{},id[id_size]{};Result result=Result::Denied;};
+void init(); // read boot state and detect orphan index; never provisions keys without setup
+bool configured();
+State state();
+const char* text(Result);
+const char* kind_text(Kind);
+// Auto-lock never changes a persistent manual full lock. Immediately revokes
+// unlocked access even during a pending background operation.
+void auto_lock();
+Result set_locked(); // persistent full lock
+Result set_permitted(); // requires unlocked state
+uint32_t session_epoch();
+Result create(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
+Result unlock(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
+Result list(Entry* out,size_t capacity,size_t& count);
+Result read_user(const char* id,Record&);
+Result get_grants(const char* id,Grants&);
+Result set_grants(const char* id,const Grants&);
+Result add(const Record&,const Grants&,char out_id[id_size]);
+Result update(const char* id,const Record&);
+Result remove(const char* id);
+// For trusted built-in calling code only. ToolId is always resolved against
+// the live registry and enabled policy; do not expose enum/string as an
+// untrusted addon API. In Unlocked mode the allowlist is bypassed.
+Result get(ToolId caller,const char* id,Record&);
+using FileConsumer=bool(*)(void*,const uint8_t*,size_t);
+// Authenticates the whole file first; callback must not re-enter Vault.
+Result read_file(ToolId caller,const char* id,FileConsumer,void*);
+Result wifi_get(const char* ssid,Record&); // trusted WiFi service only
+Result wifi_save(const char* ssid,const char* password); // unlocked only
+size_t audit(Audit* out,size_t capacity);
+Result import_file(const char* path,const char* title,const Grants&,char out_id[id_size]);
+Result export_file(const char* id,const char* path);
+Result backup(const char* name);
+Result restore(const char* name,const char* phrase,uint32_t expected_epoch=UINT32_MAX); // new/unconfigured vault only
+}

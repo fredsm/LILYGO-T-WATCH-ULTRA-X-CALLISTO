@@ -1,6 +1,8 @@
 #include "wifi_manager.h"
 #include "radio_manager.h"
 #include "wifi_creds.h"
+#include "encryption_manager.h"
+#include "vault_manager.h"
 #include <esp_bt.h>
 #include "wifi_beacon_manager.h"
 #include "scan_radio.h"
@@ -115,7 +117,7 @@ WifiConnectionState connection=WifiConnectionState::Idle;
 uint32_t connect_started=0;
 char connect_ssid[33]={},connect_password[64]={};
 bool remember_connection=false;
-void erase_pending(){memset(connect_ssid,0,sizeof(connect_ssid));memset(connect_password,0,sizeof(connect_password));remember_connection=false;}
+void erase_pending(){memset(connect_ssid,0,sizeof(connect_ssid));encryption::clear(connect_password,sizeof(connect_password));remember_connection=false;}
 void finish_connect(WifiConnectionState next,bool disconnect){
     if(disconnect){WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
     erase_pending();connection=next;radio_job_end(RadioJob::WifiConnect);
@@ -165,6 +167,10 @@ WifiConnectionState wifi_manager_connection_state(){
     return connection==WifiConnectionState::Failed?connection:WifiConnectionState::Idle;
 }
 void wifi_manager_tick(){
+    static bool vault_was_locked=false;
+    const bool vault_locked=vault::configured()&&vault::state()==vault::State::Locked;
+    if(vault_locked&&!vault_was_locked)WiFi.setAutoReconnect(false);
+    vault_was_locked=vault_locked;
     wifi_discovery_tick();
     if(connection!=WifiConnectionState::Connecting)return;
     RadioTransition lock;if(!lock)return;

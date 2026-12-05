@@ -1,0 +1,281 @@
+#include "vault_screen.h"
+#include "vault_manager.h"
+#include "encryption_manager.h"
+#include "storage_manager.h"
+#include "wifi_creds.h"
+#include "tool_policy.h"
+#include "tools_screen.h"
+#include "keyboard_manager.h"
+#include "task_policy.h"
+#include "power_manager.h"
+#include <lvgl.h>
+#include <atomic>
+#include <cstring>
+#include <cstdio>
+#include <new>
+#include <string>
+
+namespace {
+using namespace vault;
+enum class Page { Home, Unlock, Setup, List, Edit, Grants, Delete, Import, Export, Backup, Restore, History };
+enum class Op { Create, Unlock, List, Read, Add, Update, Grants, Delete, Import, Export, Backup, Restore, Migrate, FullLock, Permitted };
+struct Job {
+    Op op;uint32_t epoch;
+    char id[id_size]{},arg[241]{},phrase[129]{};
+    Record record{};Grants grants{};
+    Entry entries[max_records]{};size_t count=0;
+    Result result=Result::Io;std::atomic<bool> done{false};
+};
+lv_obj_t *screen=nullptr,*keyboard=nullptr,*status=nullptr,*fields[10]{},*drop=nullptr,*checkbox=nullptr;
+lv_timer_t* timer=nullptr;
+Job* job=nullptr;
+Page page=Page::Home;
+Entry entries[max_records]{};size_t count=0;
+Record editing{};Grants grants{};
+char selected[id_size]{};
+std::string message;
+bool editing_existing=false,revealed=false,confirming=false;
+encryption::SessionKey confirm_key;
+uint32_t last_action=0;
+constexpr uint32_t idle_ms=60000;
+void render();
+void fetch_list();
+void touch(){last_action=lv_tick_get();}
+void scrub_fields(){for(auto* f:fields)if(f&&lv_obj_is_valid(f))lv_textarea_set_text(f,"");}
+void scrub_labels(lv_obj_t* node){if(!node)return;if(lv_obj_check_type(node,&lv_label_class))lv_label_set_text(node,"");for(unsigned i=0;i<lv_obj_get_child_count(node);++i)scrub_labels(lv_obj_get_child(node,i));}
+void scrub(){scrub_fields();encryption::clear(&editing,sizeof(editing));encryption::clear(entries,sizeof(entries));count=0;grants=Grants{};selected[0]=0;confirm_key.reset();confirming=false;revealed=false;editing_existing=false;}
+void go(Page p){scrub_fields();page=p;message.clear();touch();render();}
+lv_obj_t* label(const char* t){
+    auto* l=lv_label_create(screen);lv_obj_set_width(l,350);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);return l;
+}
+void button(const char* t,lv_event_cb_t cb,uintptr_t data=0){
+    auto* b=lv_button_create(screen);lv_obj_set_size(b,350,46);
+    auto* l=lv_label_create(b);lv_obj_set_width(l,330);lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_label_set_text(l,t);lv_obj_center(l);
+    lv_obj_add_event_cb(b,[](lv_event_t*){touch();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(data));
+}
+lv_obj_t* input(unsigned i,const char* hint,const char* current,bool secret,size_t limit){
+    auto* f=lv_textarea_create(screen);fields[i]=f;lv_obj_set_size(f,350,48);
+    lv_textarea_set_one_line(f,true);lv_textarea_set_max_length(f,limit);
+    lv_textarea_set_password_mode(f,secret);if(secret)lv_textarea_set_password_show_time(f,0);
+    lv_textarea_set_placeholder_text(f,hint);if(current)lv_textarea_set_text(f,current);
+    lv_obj_add_event_cb(f,[](lv_event_t* e){touch();watch_keyboard_show(keyboard,static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(f,[](lv_event_t*){touch();},LV_EVENT_VALUE_CHANGED,nullptr);
+    return f;
+}
+const char* value(unsigned i){return fields[i]?lv_textarea_get_text(fields[i]):"";}
+template<size_t N> bool copy(char (&dst)[N],const char* src){size_t n=strlen(src);if(n>=N)return false;memcpy(dst,src,n+1);return true;}
+void work(void* data){
+    auto& j=*static_cast<Job*>(data);
+    if(j.epoch!=session_epoch()&&j.op!=Op::FullLock)j.result=Result::Locked;
+    else switch(j.op){
+        case Op::Create:j.result=create(j.phrase,j.epoch);break;
+        case Op::Unlock:j.result=unlock(j.phrase,j.epoch);break;
+        case Op::List:j.result=list(j.entries,max_records,j.count);break;
+        case Op::Read:j.result=read_user(j.id,j.record);if(j.result==Result::Ok)j.result=get_grants(j.id,j.grants);break;
+        case Op::Add:j.result=add(j.record,j.grants,j.id);break;
+        case Op::Update:j.result=update(j.id,j.record);break;
+        case Op::Grants:j.result=set_grants(j.id,j.grants);break;
+        case Op::Delete:j.result=vault::remove(j.id);break;
+        case Op::Import:j.result=import_file(j.arg,j.record.title,j.grants,j.id);break;
+        case Op::Export:j.result=export_file(j.id,j.arg);break;
+        case Op::Backup:j.result=backup(j.arg);break;
+        case Op::Restore:j.result=restore(j.arg,j.phrase,j.epoch);break;
+        case Op::Migrate:j.result=wifi_creds_migrate_to_vault()?Result::Ok:Result::Io;break;
+        case Op::FullLock:j.result=set_locked();break;
+        case Op::Permitted:j.result=set_permitted();break;
+    }
+    encryption::clear(j.phrase,sizeof(j.phrase));
+    if(j.op!=Op::Read||j.result!=Result::Ok||j.epoch!=session_epoch())encryption::clear(&j.record,sizeof(j.record));
+    if(j.result!=Result::Ok||j.epoch!=session_epoch())encryption::clear(j.entries,sizeof(j.entries));
+    j.done.store(true,std::memory_order_release);
+#ifndef TWATCH_SIMULATOR
+    vTaskDelete(nullptr);
+#endif
+}
+Job* request(Op op){
+    if(job)return nullptr;
+    auto* p=storage_allocate(sizeof(Job));if(!p){message="Not enough memory.";render();return nullptr;}
+    auto* j=new(p) Job{};j->op=op;j->epoch=session_epoch();return j;
+}
+void release(Job* j){if(!j)return;j->~Job();encryption::clear(j,sizeof(Job));free(j);}
+void submit(Job* j){
+    if(!j)return;
+    scrub_fields();job=j;message.clear();touch();
+    if(watch_tasks::start_background(work,"vault_job",8192,j)!=pdPASS){job=nullptr;release(j);message="Worker unavailable.";}
+    render();lv_timer_resume(timer);
+}
+void fetch_list(){page=Page::List;auto* j=request(Op::List);if(j)submit(j);else render();}
+bool read_form(){
+    Record r=editing;
+    bool ok=copy(r.title,value(0))&&copy(r.user,value(1))&&copy(r.secret,value(2))&&copy(r.detail,value(3));
+    if(r.kind==Kind::Custom)for(unsigned i=0;i<3;++i)if(fields[4+2*i])ok=ok&&copy(r.fields[i].name,value(4+2*i))&&copy(r.fields[i].value,value(5+2*i));
+    r.preferred=checkbox&&lv_obj_has_state(checkbox,LV_STATE_CHECKED)?1:0;
+    if(ok)editing=r;
+    encryption::clear(&r,sizeof(r));return ok;
+}
+void show_error(const char* s){if(status)lv_label_set_text(status,s);else{message=s;render();}}
+void password_submit(){
+    const char* pass=value(0);size_t n=strlen(pass);
+    if(n<12||n>128){show_error("Use 12–128 bytes.");return;}
+    if(page==Page::Setup&&!confirming){
+        confirm_key.set({encryption::KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(pass),n});
+        confirming=true;scrub_fields();render();return;
+    }
+    if(page==Page::Setup){auto key=confirm_key.view();if(key.size!=n||memcmp(key.data,pass,n)){confirm_key.reset();confirming=false;scrub_fields();render();show_error("Passphrases did not match.");return;}}
+    auto* j=request(page==Page::Setup?Op::Create:page==Page::Restore?Op::Restore:Op::Unlock);
+    if(!j)return;if(!copy(j->phrase,pass)||(page==Page::Restore&&!copy(j->arg,value(1)))){release(j);show_error("Input too long.");return;}
+    confirm_key.reset();confirming=false;submit(j);
+}
+void render(){
+    if(!screen)return;
+    // Scrub ordinary and secret text (including filenames and titles) before
+    // freeing widget memory. LVGL itself is not secure-memory storage.
+    scrub_fields();for(auto& f:fields)f=nullptr;
+    keyboard=nullptr;status=nullptr;drop=nullptr;checkbox=nullptr;
+    lv_obj_clean(screen);lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
+    auto* title=label("VAULT");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
+    if(job){label("Working...");label("Keep the SD card inserted.");return;}
+    if(state()!=State::Unlocked&&page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore&&page!=Page::History)page=Page::Home;
+    if(!message.empty())label(message.c_str());status=label("");
+    if(page==Page::Home){
+        if(!configured()){
+            label("Create a Vault on SD. Your master passphrase is required for administration and backups.");
+            button("Create Vault",[](lv_event_t*){confirming=false;go(Page::Setup);});
+            button("Restore encrypted backup",[](lv_event_t*){go(Page::Restore);});
+        }else{
+            label(state()==State::Unlocked?"UNLOCKED":state()==State::Locked?"LOCKED":"PERMITTED LOCK");
+            if(state()==State::Unlocked){
+                button("Records / Search",[](lv_event_t*){fetch_list();});
+                button("New record",[](lv_event_t*){editing=Record{};grants=Grants{};editing_existing=false;revealed=false;go(Page::Edit);});
+                button("Import secure file",[](lv_event_t*){go(Page::Import);});
+                button("Encrypted backup",[](lv_event_t*){go(Page::Backup);});
+                if(wifi_creds_legacy_available())button("Migrate previous WiFi",[](lv_event_t*){submit(request(Op::Migrate));});
+                button("Permitted Lock",[](lv_event_t*){submit(request(Op::Permitted));});
+            }else button("Unlock Vault",[](lv_event_t*){go(Page::Unlock);});
+            if(state()!=State::Locked)button("Lock Completely",[](lv_event_t*){submit(request(Op::FullLock));});
+            button("Access History",[](lv_event_t*){go(Page::History);});
+        }
+        return;
+    }
+    if(page==Page::Setup||page==Page::Unlock||page==Page::Restore){
+        if(page==Page::Setup)label(confirming?"Confirm master passphrase":"Choose master passphrase (12+ bytes)");
+        else label(page==Page::Restore?"Restore to a new Vault":"Enter master passphrase");
+        input(0,"Master passphrase",nullptr,true,128);
+        if(page==Page::Restore)input(1,"Backup folder name",nullptr,false,48);
+        button(page==Page::Unlock?"Unlock":page==Page::Restore?"Restore":confirming?"Create":"Continue",[](lv_event_t*){password_submit();});
+    }else if(page==Page::List){
+        input(0,"Search record titles",nullptr,false,64);
+        button("Search",[](lv_event_t*){
+            std::string term=value(0);
+            // Hide nonmatching record buttons only, leaving navigation intact.
+            for(unsigned i=0;i<lv_obj_get_child_count(screen);++i){
+                auto* b=lv_obj_get_child(screen,i);
+                if(!lv_obj_check_type(b,&lv_button_class))continue;
+                auto* l=lv_obj_get_child(b,0);if(!l||!lv_obj_check_type(l,&lv_label_class))continue;
+                const char* t=lv_label_get_text(l);if(!strncmp(t,"[",1)){if(term.empty()||strstr(t,term.c_str()))lv_obj_clear_flag(b,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(b,LV_OBJ_FLAG_HIDDEN);}
+            }
+        });
+        for(unsigned i=0;i<count;++i){
+            std::string line="["+std::string(kind_text(entries[i].kind))+"] "+entries[i].title;
+            button(line.c_str(),[](lv_event_t* e){unsigned i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i>=count)return;auto* j=request(Op::Read);if(j){strcpy(j->id,entries[i].id);submit(j);}},i);
+        }
+        if(!count)label("No records yet.");
+    }else if(page==Page::Edit){
+        if(!editing_existing){
+            drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,"Secure Note\nCredential\nWiFi Network\nAPI Secret\nAccess Code\nCustom Record");
+            lv_dropdown_set_selected(drop,unsigned(editing.kind));
+            lv_obj_add_event_cb(drop,[](lv_event_t*){
+                if(read_form()){editing.kind=Kind(lv_dropdown_get_selected(drop));render();}
+            },LV_EVENT_VALUE_CHANGED,nullptr);
+        }else label(kind_text(editing.kind));
+        input(0,"Title / SSID",editing.title,false,64);
+        input(1,"Username / custom field",editing.user,false,64);
+        input(2,"Secret / note text",editing.secret,!revealed,512);
+        input(3,"URL / detail / custom field",editing.detail,false,128);
+        if(editing.kind==Kind::Custom)for(unsigned i=0;i<3;++i){input(4+2*i,"Custom field name",editing.fields[i].name,false,32);input(5+2*i,"Custom field value",editing.fields[i].value,!revealed,128);}
+        checkbox=lv_checkbox_create(screen);lv_checkbox_set_text(checkbox,"Preferred WiFi network");
+        if(editing.preferred)lv_obj_add_state(checkbox,LV_STATE_CHECKED);
+        button(revealed?"Hide secret":"Reveal secret",[](lv_event_t*){if(drop)editing.kind=Kind(lv_dropdown_get_selected(drop));if(read_form()){revealed=!revealed;lv_textarea_set_password_mode(fields[2],!revealed);for(unsigned i=0;i<3;++i)if(fields[5+2*i])lv_textarea_set_password_mode(fields[5+2*i],!revealed);}else show_error("Field too long.");});
+        button("Save record",[](lv_event_t*){
+            if(drop)editing.kind=Kind(lv_dropdown_get_selected(drop));if(!read_form()){show_error("Field too long.");return;}
+            auto* j=request(editing_existing?Op::Update:Op::Add);if(!j)return;
+            j->record=editing;strcpy(j->id,selected);j->grants=grants;
+            if(!editing_existing&&editing.kind==Kind::Wifi)strcpy(j->grants.refs[0],"WiFi");
+            submit(j);
+        });
+        if(editing_existing){
+            button("Permitted tools",[](lv_event_t*){go(Page::Grants);});
+            if(editing.kind==Kind::File)button("Export plaintext copy",[](lv_event_t*){go(Page::Export);});
+            button("Delete record",[](lv_event_t*){go(Page::Delete);});
+        }
+    }else if(page==Page::Grants){
+        label("Only these tools may access this record in Permitted Lock.");
+        for(unsigned g=0;g<max_grants;++g)if(grants.refs[g][0])button((std::string("Remove: ")+grants.refs[g]).c_str(),[](lv_event_t* e){unsigned g=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(g<max_grants){grants.refs[g][0]=0;render();}},g);
+        std::string opts;
+        for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){if(i)opts+='\n';opts+=tool_catalog_entry(i)->reference;}
+        drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,opts.c_str());
+        button("Add selected tool",[](lv_event_t*){
+            auto* e=tool_catalog_entry(lv_dropdown_get_selected(drop));if(!e)return;
+            for(auto& ref:grants.refs)if(!strcmp(ref,e->reference))return;
+            for(auto& ref:grants.refs)if(!ref[0]){snprintf(ref,sizeof(ref),"%s",e->reference);render();return;}
+            show_error("Maximum 4 permitted tools per record.");
+        });
+        button("Save permissions",[](lv_event_t*){auto* j=request(Op::Grants);if(j){strcpy(j->id,selected);j->grants=grants;submit(j);}});
+    }else if(page==Page::Delete){
+        label("Permanently delete the selected Vault record? Encrypted backups are unchanged.");
+        button("Confirm delete",[](lv_event_t*){auto* j=request(Op::Delete);if(j){strcpy(j->id,selected);submit(j);}});
+    }else if(page==Page::Import||page==Page::Export||page==Page::Backup){
+        label(page==Page::Import?"Import encrypted copy; original remains.":page==Page::Export?"Export decrypted copy. This creates a plaintext file.":"Create portable encrypted backup folder.");
+        input(0,page==Page::Backup?"Backup folder name":"/SD file path",nullptr,false,page==Page::Backup?48:240);
+        if(page==Page::Import)input(1,"Record title",nullptr,false,64);
+        button(page==Page::Import?"Import":page==Page::Export?"Export":"Backup",[](lv_event_t*){
+            auto* j=request(page==Page::Import?Op::Import:page==Page::Export?Op::Export:Op::Backup);if(!j)return;
+            if(!copy(j->arg,value(0))||(page==Page::Import&&!copy(j->record.title,value(1)))){release(j);show_error("Input too long.");return;}
+            strcpy(j->id,selected);submit(j);
+        });
+    }else if(page==Page::History){
+        label("Recent requests since boot (no secret values).");
+        Audit a[8];size_t n=audit(a,8);
+        for(size_t i=0;i<n;++i){char line[170];snprintf(line,sizeof(line),"%lu ms | %s\n%.8s | %s",(unsigned long)a[i].time_ms,a[i].tool,a[i].id,text(a[i].result));label(line);}
+    }
+    button("Return to Vault",[](lv_event_t*){scrub();go(Page::Home);});
+    bool has_input=false;for(auto* f:fields)if(f)has_input=true;
+    if(has_input){keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+        lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_READY,nullptr);
+        lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_CANCEL,nullptr);}
+}
+void tick(lv_timer_t*){
+    if(vault_screen_is_active()&&state()==State::Unlocked&&lv_tick_get()-last_action>=idle_ms){auto_lock();scrub();page=Page::Home;message="Vault idle timeout.";render();}
+    if(job&&job->done.load(std::memory_order_acquire)){
+        Job* j=job;job=nullptr;
+        if(vault_screen_is_active()&&!power_screen_off()&&!power_screen_locked()){
+            message=text(j->result);
+            if(j->result==Result::Ok&&state()==State::Unlocked){
+                if(j->op==Op::List){count=j->count;memcpy(entries,j->entries,count*sizeof(Entry));page=Page::List;}
+                else if(j->op==Op::Read){editing=j->record;grants=j->grants;strcpy(selected,j->id);editing_existing=true;revealed=false;page=Page::Edit;}
+                else{scrub();page=Page::Home;}
+            }else if(j->result==Result::Ok||state()!=State::Unlocked){
+                if(page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore){scrub();page=Page::Home;}
+                if(j->result==Result::Ok){scrub();page=Page::Home;}
+            }
+            touch();render();
+        }else if(vault_screen_is_active()){scrub();page=Page::Home;message.clear();render();}
+        release(j);
+    }
+    if(!vault_screen_is_active()&&!job)lv_timer_pause(timer);
+}
+}
+void vault_screen_create(){
+    if(screen)return;screen=lv_obj_create(nullptr);
+    lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_style_pad_row(screen,9,0);
+    lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){auto_lock();scrub();scrub_labels(screen);page=Page::Home;if(!job)lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    timer=lv_timer_create(tick,200,nullptr);lv_timer_pause(timer);
+}
+void vault_screen_show(){if(!tool_policy_enabled("Vault"))return;vault_screen_create();scrub();page=Page::Home;message.clear();touch();render();lv_screen_load(screen);lv_timer_resume(timer);}
+bool vault_screen_is_active(){return screen&&lv_screen_active()==screen;}
+bool vault_screen_back(){if(!vault_screen_is_active())return false;if(page!=Page::Home&&!job){scrub();go(Page::Home);return true;}tools_screen_show();return true;}
+void vault_screen_stop(){auto_lock();if(vault_screen_is_active()){scrub();tools_screen_show();}}
+void vault_screen_power_hidden(){if(vault_screen_is_active()){scrub();page=Page::Home;message.clear();render();}}

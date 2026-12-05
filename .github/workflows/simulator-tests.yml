@@ -20,12 +20,28 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - if: runner.os == 'Windows'
-        shell: pwsh
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-python
+            git
+      - if: runner.os == 'Windows'
+        shell: msys2 {0}
         run: |
-          if (Test-Path "C:\Program Files\OpenSSL-Win64") { "OPENSSL_ROOT_DIR=C:\Program Files\OpenSSL-Win64" >> $env:GITHUB_ENV }
-      - run: cmake -G Ninja -S simulator -B build/simulator -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build/simulator --config Release --parallel 2 -- -k 0
-      - run: ctest --test-dir build/simulator -C Release --output-on-failure
+          cmake -G Ninja -S simulator -B build/simulator -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/simulator --parallel 2 -- -k 0
+          ctest --test-dir build/simulator --output-on-failure
+      - if: runner.os == 'Linux'
+        run: |
+          cmake -G Ninja -S simulator -B build/simulator -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/simulator --parallel 2 -- -k 0
+          ctest --test-dir build/simulator -C Release --output-on-failure
       - if: runner.os == 'Linux'
         uses: actions/setup-python@v5
         with:

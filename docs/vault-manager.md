@@ -1,0 +1,134 @@
+# Vault Manager v1
+
+## Access model
+
+Vault is an independent top-level registered tool. Its shared manager is a
+core service and does not depend on whether the Vault UI tile is visible.
+
+| State | Tool requests | User administration | Persistence |
+|---|---|---|---|
+| Locked | Denied | Passphrase required | Across reboot |
+| Permitted Lock (default) | Only recognized, enabled tools on the record allowlist | Passphrase required | Across reboot |
+| Unlocked | Any recognized, enabled built-in tool (allowlist bypassed) | Allowed | RAM session only |
+
+Initial setup needs a 12–128-byte master passphrase. The watch returns to
+Permitted Lock when exiting Vault, screen locking, screen off, or after 60s
+of Vault inactivity. Explicit full lock is persistent and automatic lock
+events never turn it into Permitted Lock. An interrupted or stale UI unlock
+request is rejected. Access requests are audited in a 32-entry RAM ring
+with monotonic time, stable tool reference, opaque record ID and outcome;
+never password values or titles. The ring is not a persistent forensic log.
+
+The built-in API is for trusted firmware code, not a sandbox for arbitrary
+native code. Tool identities resolve via the shared catalog; callers must
+pass their actual identity, not a user-supplied label. SDK add-on access is
+not exposed yet: it needs owner-bound identities and permission negotiation,
+not an unchecked API accepting arbitrary ToolId values.
+
+## Storage and keys
+
+- Random 128-bit master key, wrapped by the passphrase using the existing
+  Encryption Manager (AES-128-GCM / TENC, PBKDF2-SHA256 for passphrases).
+- Random 128-bit unique device key stored in internal NVS namespace
+  `vault_v1`, **never on the SD card**, allowing permitted access after reboot.
+- Random unique record key per record. All record keys are wrapped by the
+  master; only explicitly granted records also have a device-wrapped key.
+- The authenticated, device-key-encrypted index contains opaque identifiers,
+  tool ACLs and key wrappers, not clear record titles, usernames or values.
+- `/Vault/index0.tenc`, `/Vault/index1.tenc`: alternating manifest slots.
+  Each commit writes and authenticates a new index then publishes its random
+  commit token and slot in NVS. Loading rejects an index whose token differs
+  from internal NVS. Record updates write a new random blob, so the previous
+  index remains valid until the new commit is published. Interrupted writes
+  may leave orphan ciphertext; never automatically fall back to old ACLs.
+- `/Vault/<random-blob-id>.tenc`: encrypted record payload or file data.
+  All metadata and content, including titles, are encrypted independently.
+- All SD operations take StorageAccess leases; long operations run on an
+  on-demand background task, not the LVGL owner. Key copies and manager
+  scratch buffers are wiped when released. UI text storage and caller-owned
+  results are not secure-memory enclaves.
+
+The initial device key backend uses ordinary internal NVS. This provides
+protection against removing the SD card, **not** a guarantee against physical
+flash extraction, malicious firmware, RAM inspection, or arbitrary trusted
+native code. No eFuse, secure-boot, flash-encryption or partition settings
+are changed. A hardware-backed key provider is future work. NVS loss makes
+the live Vault inaccessible; preserve a portable encrypted backup.
+
+The file format is v1 and bounded to 24 records, 4 allowed tools per record,
+a 64-byte title/username, 512-byte secret, 128-byte detail, and three
+32-byte-name/128-byte-value custom fields. WiFi SSID/password use existing
+32/63-byte limits. File contents use chunked TENC independently of record
+size. Grant revocation stops future access; it cannot recall values an
+authorized consumer has already received.
+
+## Use the Vault
+
+Tools > Vault > Create Vault. Confirm the master passphrase. Select
+New record and a category: Secure Note, Credential, WiFi Network, API Secret,
+Access Code, Custom Record. Add secure files via Import secure file. Browse,
+search, edit, reveal/mask values, delete or manage permitted tools for each
+record. Editing and permission changes require Unlocked mode. A new WiFi
+record defaults to the WiFi grant; it can be revoked. All other records
+default to no grants. No plaintext backup is generated.
+
+File import creates an encrypted copy and leaves the original in place.
+Export requires an explicit new plaintext destination and authenticates the
+entire ciphertext before output. Interrupted exports can leave a plaintext
+.part file after power loss or card removal; inspect and remove it manually.
+No secure erase is promised on FAT.
+
+Encrypted backup creates `/VaultBackups/<name>/` with encrypted blobs,
+passphrase-wrapped master and master-encrypted catalog. The catalog is
+published last. Copy the entire directory to a PC or spare card. Restore
+from that folder on a **new/unconfigured** Vault with the original
+passphrase. Restore does not overwrite an existing Vault or live index;
+it provisions a device key and clears old tool grants for reapproval.
+An interrupted setup/restore may leave orphan encrypted files; if an index
+exists without an internal anchor, do not overwrite it. Recover from a
+verified portable backup on a separate clean SD/installation.
+
+## WiFi
+
+Before Vault setup, existing legacy NVS credentials continue to work so the
+firmware update alone does not break connectivity. Plaintext /wifi.txt is
+no longer auto-imported or used to overwrite the stored network.
+Once Vault is configured, legacy NVS reads/writes are blocked for normal
+connection use, even if SD is missing. While Unlocked choose
+**Migrate previous WiFi** to transfer the previous saved network. Legacy
+keys are removed only after the new encrypted record/index is committed.
+Verify connectivity and retry migration if interrupted. This logically
+removes legacy NVS entries, not a forensic secure erase of flash.
+
+Add multiple WiFi records in Vault, title = SSID, secret = password.
+The WiFi grant allows use during Permitted Lock. Mark a preferred WiFi
+network for automatic connection; the existing global Auto-connect switch
+remains OFF by default. If several are preferred, the first authorized
+preferred record in index order is selected. Otherwise use the first
+authorized network. Scanning and entering a password manually still works
+in every state; after Vault setup manually entered network passwords are
+session-only. To remember a new network, save it explicitly in Vault.
+Fully Locked disables new automatic credential retrieval and driver
+auto-reconnect; an already connected network is not forcibly disconnected.
+New driver credential persistence is disabled at startup. Existing
+plaintext SD files and pre-existing driver NVS remnants must be handled
+separately, not assumed securely erased.
+
+Generic legacy credential retrieval by other tools is denied after Vault
+setup. Connect via WiFi Manager first for network tools such as T-Dongle-C5
+(no hardcoded fallback), weather or ADS-B; separate Assist/companion-specific
+configuration is not migrated automatically by this release.
+
+## Firmware API
+
+`vault::get(ToolId, record_id, Record&)` and
+`vault::read_file(ToolId, record_id, callback, context)` check the lock state,
+allowlist, effective tool policy and file authenticity. These APIs do not
+give untrusted add-ons access and must be called by trusted built-in code
+with the actual registry identity. File callbacks run with the manager lock
+held and must not re-enter Vault; callers must discard partial output on
+failure. Callers own output buffers and should wipe secrets after use.
+Administrative APIs create, unlock, list, read, add, update, remove, set
+grants, import/export, backup and restore. Use an appropriate background
+worker for storage/KDF operations. The physical watch still needs latency,
+heap, SD-removal, flash/reboot and radio integration testing.

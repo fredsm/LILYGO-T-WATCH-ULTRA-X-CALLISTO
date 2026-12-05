@@ -1,3 +1,4 @@
+#include "../../../../../src/encryption_manager.h"
 // Isolated target probe. Never flash over a production watch installation.
 #include "esp_backend.h"
 #include "esp_heap_caps.h"
@@ -68,5 +69,6 @@ void run(void*){
 }
 }
 extern "C" void app_main(){
+    encryption::init();
     if(xTaskCreatePinnedToCore(run,"native_probe",12*1024,nullptr,2,nullptr,0)!=pdPASS)printf("FAIL: task allocation\n");
 }

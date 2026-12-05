@@ -1,11 +1,12 @@
 #include "calmati_remote.h"
 #include "tool_policy.h"
 #include "wifi_creds.h"
+#include "vault_manager.h"
+#include "encryption_manager.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
 
 #define CALMATI_SSID     "CALMATI"
-#define CALMATI_PASS_DEF "c4lm4t1@root"   // fallback if not in wifi.txt/NVS
 #define CALMATI_HOST     "http://192.168.4.1"
 
 const char* calmati_ap_ssid() { return CALMATI_SSID; }
@@ -19,12 +20,13 @@ bool calmati_connect(uint32_t timeout_ms) {
   if(!tool_policy_enabled("tool:api/dongle"))return false;
   if (calmati_is_connected()) return true;
 
-  char pass[64];
-  if (!wifi_creds_pass_for(CALMATI_SSID, pass, sizeof(pass)) || pass[0] == '\0')
-    strncpy(pass, CALMATI_PASS_DEF, sizeof(pass));
+  if(vault::configured())return false; // connect via WiFi Manager first
+  char pass[64]{};
+  if (!wifi_creds_pass_for(CALMATI_SSID, pass, sizeof(pass)))return false;
 
   WiFi.mode(WIFI_STA);
   WiFi.begin((const char *)CALMATI_SSID, (const char *)pass);
+  encryption::clear(pass,sizeof(pass));
 
   uint32_t start = millis();
   while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeout_ms)

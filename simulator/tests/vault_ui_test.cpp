@@ -1,0 +1,35 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "../../src/vault_manager.h"
+#include "../../src/vault_screen.h"
+#include "../../src/sim/screens.hpp"
+#include "../../src/sim/clock.hpp"
+#include "../../src/power_manager.h"
+#include "../../src/shortcut_registry.h"
+#include <lvgl.h>
+#include <array>
+#include <cassert>
+#include <cstring>
+static lv_obj_t* label(lv_obj_t* o,const char* t){
+    if(lv_obj_check_type(o,&lv_label_class)&&!strcmp(lv_label_get_text(o),t))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* found=label(lv_obj_get_child(o,i),t))return found;
+    return nullptr;
+}
+static void pump(){for(unsigned i=0;i<20;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
+int main(){
+    lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
+    lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
+    lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
+    auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
+    assert(tool_catalog_open(ToolId::Vault));pump();assert(vault_screen_is_active()&&label(lv_screen_active(),"Create Vault"));
+    assert(vault::create("a strong test passphrase")==vault::Result::Ok);
+    vault_screen_show();pump();assert(label(lv_screen_active(),"UNLOCKED"));
+    assert(vault_screen_back());pump();assert(vault::state()==vault::State::PermittedLock);
+    assert(tool_catalog_open(ToolId::Vault));pump();assert(label(lv_screen_active(),"PERMITTED LOCK"));
+    assert(vault::unlock("a strong test passphrase")==vault::Result::Ok);
+    screenoff();assert(vault::state()==vault::State::PermittedLock);
+    screenon();assert(vault::set_locked()==vault::Result::Ok);
+    vault_screen_show();pump();assert(label(lv_screen_active(),"LOCKED"));
+}

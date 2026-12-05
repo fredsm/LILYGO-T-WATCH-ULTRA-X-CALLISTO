@@ -1,139 +1,76 @@
 #include "radio_manager.h"
 #include "wifi_manager.h"
 #include "wifi_creds.h"
+#include "vault_manager.h"
+#include "encryption_manager.h"
 #include <WiFi.h>
-#include <SD.h>
-#include "storage_manager.h"
 #include <Preferences.h>
-#include <string.h>
-#include <ctype.h>
+#include <cstring>
 
-#define WC_NS "wifinet"   // NVS namespace
-
-static void trim(char *s)
-{
-    int n = (int)strlen(s);
-    while (n > 0 && (s[n-1]=='\r' || s[n-1]=='\n' || s[n-1]==' ' || s[n-1]=='\t'))
-        s[--n] = '\0';
-    int i = 0;
-    while (s[i]==' ' || s[i]=='\t') i++;
-    if (i) memmove(s, s + i, strlen(s + i) + 1);
+namespace {
+constexpr char ns[]="wifinet";
+bool legacy_get(char* ssid,size_t ssid_sz,char* pass,size_t pass_sz){
+    if(!ssid||!pass||!ssid_sz||!pass_sz)return false;
+    ssid[0]=pass[0]=0;Preferences p;if(!p.begin(ns,true))return false;
+    String s=p.getString("ssid",""),pw=p.getString("pass","");p.end();
+    if(!s.length()||s.length()>=ssid_sz||pw.length()>=pass_sz)return false;
+    strcpy(ssid,s.c_str());strcpy(pass,pw.c_str());return true;
 }
-
-// Case-insensitive check that `s` starts with `key`.
-static bool starts_with_ci(const char *s, const char *key)
-{
-    while (*key) { if (tolower((unsigned char)*s) != *key) return false; s++; key++; }
-    return true;
-}
-
-bool wifi_creds_seed_from_sd()
-{
-    StorageAccess sd_access;
-    if (!sd_access) { return false; }
-    // Rete di default (casa): /wifi.txt. L'hotspot UDDA lo gestisce la tile
-    // Assist da sola (vedi voice_screen), non serve toccare i file.
-    if (!SD.exists("/wifi.txt")) return false;
-    File f = SD.open("/wifi.txt", FILE_READ);
-    if (!f) return false;
-
-    char ssid[33] = {0}, pass[64] = {0};
-    bool have_ssid = false, have_pass = false;
-    int positional = 0;
-
-    while (f.available()) {
-        String line = f.readStringUntil('\n');
-        char buf[160];
-        strncpy(buf, line.c_str(), sizeof(buf) - 1);
-        buf[sizeof(buf) - 1] = '\0';
-        trim(buf);
-        if (buf[0] == '\0' || buf[0] == '#') continue;
-
-        // "ssid: value" / "ssid=value" (and pass/password) — else positional.
-        char *sep = strpbrk(buf, ":=");
-        if (sep && (starts_with_ci(buf, "ssid") || starts_with_ci(buf, "pass"))) {
-            bool is_ssid = starts_with_ci(buf, "ssid");
-            char *val = sep + 1; trim(val);
-            if (is_ssid) { strncpy(ssid, val, sizeof(ssid)-1); have_ssid = true; }
-            else         { strncpy(pass, val, sizeof(pass)-1); have_pass = true; }
-        } else if (positional == 0) {
-            strncpy(ssid, buf, sizeof(ssid)-1); have_ssid = true; positional = 1;
-        } else if (positional == 1) {
-            strncpy(pass, buf, sizeof(pass)-1); have_pass = true; positional = 2;
-        }
+bool credential(const char* wanted,char* ssid,size_t ssid_sz,char* pass,size_t pass_sz){
+    if(!ssid||!pass||!ssid_sz||!pass_sz)return false;
+    ssid[0]=pass[0]=0;
+    if(!vault::configured()){
+        if(!legacy_get(ssid,ssid_sz,pass,pass_sz))return false;
+        if(wanted&&strcmp(wanted,ssid)){encryption::clear(pass,pass_sz);ssid[0]=0;return false;}
+        return true;
     }
-    f.close();
-
-    if (!have_ssid || ssid[0] == '\0') return false;
-    wifi_creds_save(ssid, have_pass ? pass : "");
-    return true;
+    vault::Record record{};auto rc=vault::wifi_get(wanted,record);
+    bool ok=rc==vault::Result::Ok&&strlen(record.title)<ssid_sz&&strlen(record.secret)<pass_sz;
+    if(ok){strcpy(ssid,record.title);strcpy(pass,record.secret);}
+    encryption::clear(&record,sizeof(record));return ok;
 }
-
-bool wifi_creds_get(char *ssid, size_t ssid_sz, char *pass, size_t pass_sz)
-{
-    Preferences p;
-    p.begin(WC_NS, true);
-    String s = p.getString("ssid", "");
-    String pw = p.getString("pass", "");
-    p.end();
-
-    if (s.length() == 0 && wifi_creds_seed_from_sd()) {   // empty NVS → try the SD file
-        p.begin(WC_NS, true);
-        s  = p.getString("ssid", "");
-        pw = p.getString("pass", "");
-        p.end();
-    }
-    if (s.length() == 0) return false;
-
-    strncpy(ssid, s.c_str(),  ssid_sz - 1); ssid[ssid_sz - 1] = '\0';
-    strncpy(pass, pw.c_str(), pass_sz - 1); pass[pass_sz - 1] = '\0';
-    return true;
 }
-
-void wifi_creds_save(const char *ssid, const char *pass)
-{
-    if (!ssid || !ssid[0]) return;
-    Preferences p;
-    p.begin(WC_NS, false);
-    p.putString("ssid", ssid);
-    p.putString("pass", pass ? pass : "");
-    p.end();
+bool wifi_creds_get(char* ssid,size_t ssid_sz,char* pass,size_t pass_sz){
+    if(vault::configured()){if(ssid&&ssid_sz)ssid[0]=0;if(pass&&pass_sz)encryption::clear(pass,pass_sz);return false;}
+    return legacy_get(ssid,ssid_sz,pass,pass_sz);
 }
-
-bool wifi_creds_pass_for(const char *ssid, char *pass, size_t pass_sz)
-{
-    char ss[33], pp[64];
-    if (!wifi_creds_get(ss, sizeof(ss), pp, sizeof(pp))) return false;
-    if (strcmp(ss, ssid) != 0) return false;
-    strncpy(pass, pp, pass_sz - 1); pass[pass_sz - 1] = '\0';
-    return true;
+void wifi_creds_save(const char* ssid,const char* pass){
+    if(!ssid||!ssid[0])return;
+    // New connections after Vault setup are session-only unless provisioned
+    // through the unlocked Vault UI. Never fall back to plaintext NVS.
+    if(vault::configured())return;
+    Preferences p;if(!p.begin(ns,false))return;
+    p.putString("ssid",ssid);p.putString("pass",pass?pass:"");p.end();
 }
-
-bool wifi_creds_autoconnect_enabled()
-{
-    Preferences p;
-    p.begin(WC_NS, true);
-    bool on = p.getBool("auto", false);   // default OFF (don't fight the scanners)
-    p.end();
-    return on;
+bool wifi_creds_pass_for(const char* ssid,char* pass,size_t pass_sz){
+    char name[33];return credential(ssid,name,sizeof(name),pass,pass_sz);
 }
-
-void wifi_creds_set_autoconnect(bool on)
-{
-    Preferences p;
-    p.begin(WC_NS, false);
-    p.putBool("auto", on);
-    p.end();
-    if (!on && !radio_job_busy()) WiFi.disconnect(false);       // dropping association frees the radio now
+bool wifi_creds_legacy_available(){
+    Preferences p;if(!p.begin(ns,true))return false;bool yes=p.isKey("ssid");p.end();return yes;
 }
-
-bool wifi_creds_autoconnect()
-{
-    if (!wifi_creds_autoconnect_enabled()) return false;
-    if (WiFi.status() == WL_CONNECTED) return true;
-    char ssid[33], pass[64];
-    if (!wifi_creds_get(ssid, sizeof(ssid), pass, sizeof(pass))) return false;
-    if(!wifi_manager_connect(ssid,pass,false))return false;
-    WiFi.setAutoReconnect(true);
-    return true;
+bool wifi_creds_migrate_to_vault(){
+    if(!vault::configured()||vault::state()!=vault::State::Unlocked)return false;
+    char name[33]{},pass[64]{};
+    if(!legacy_get(name,sizeof(name),pass,sizeof(pass)))return !wifi_creds_legacy_available();
+    auto rc=vault::wifi_save(name,pass);encryption::clear(pass,sizeof(pass));
+    if(rc!=vault::Result::Ok)return false;
+    // The manager has read back/authenticated the new index before publishing.
+    Preferences p;if(!p.begin(ns,false))return false;
+    bool ok=(!p.isKey("pass")||p.remove("pass"))&&(!p.isKey("ssid")||p.remove("ssid"));p.end();return ok;
+}
+bool wifi_creds_autoconnect_enabled(){
+    Preferences p;if(!p.begin(ns,true))return false;bool on=p.getBool("auto",false);p.end();return on;
+}
+void wifi_creds_set_autoconnect(bool on){
+    Preferences p;if(p.begin(ns,false)){p.putBool("auto",on);p.end();}
+    if(!on&&!radio_job_busy())WiFi.disconnect(false);
+}
+bool wifi_creds_autoconnect(){
+    if(!wifi_creds_autoconnect_enabled())return false;
+    if(vault::configured()&&vault::state()==vault::State::Locked)return false;
+    if(WiFi.status()==WL_CONNECTED)return true;
+    char ssid[33]{},pass[64]{};
+    bool ok=credential(nullptr,ssid,sizeof(ssid),pass,sizeof(pass))&&wifi_manager_connect(ssid,pass,false);
+    encryption::clear(pass,sizeof(pass));
+    if(ok)WiFi.setAutoReconnect(true);return ok;
 }

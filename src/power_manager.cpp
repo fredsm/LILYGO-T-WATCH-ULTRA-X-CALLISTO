@@ -1,3 +1,5 @@
+#include "vault_manager.h"
+#include "vault_screen.h"
 #include "assist_manager.h"
 #include "gps_manager.h"
 #include "gps_navigation_screen.h"
@@ -434,6 +436,7 @@ bool power_shutting_down() { return hold.armed() || requested || asleep; }
 
 void screenlock() {
     if (locked) return;
+    vault::auto_lock();vault_screen_power_hidden();
     locked = true;
     assist_cancel_all();
     nfc_emulator_stop();nfc_saved_screen_stop();
@@ -453,6 +456,7 @@ void screenunlock() {
 
 void screenoff() {
     if (off) return;
+    vault::auto_lock();vault_screen_power_hidden();
     assist_cancel_all();
     nfc_emulator_stop();nfc_saved_screen_stop();
     wifi_discovery_stop();wifi_manager_cancel_connect();
@@ -890,7 +894,7 @@ void sim_wake(uint32_t now) {
     if (cold_boot) {
         diagnostics_reset();
         governor.clear();
-        tool_policy_load();layout_load();layout_remote_load();tools_screen_apply_layout();quick_controls_screen_apply_layout();
+        vault::init();tool_policy_load();layout_load();layout_remote_load();tools_screen_apply_layout();quick_controls_screen_apply_layout();
         load_cpu_preference();
         pin_lock_restore();
         sim::show_home();

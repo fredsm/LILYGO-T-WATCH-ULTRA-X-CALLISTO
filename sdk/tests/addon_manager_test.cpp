@@ -70,7 +70,7 @@ int main(){
     Manager wrong(fs,untrusted);assert(wrong.recover()==Result::Untrusted);
     fs.free=0;assert(after.install("net.test.demo",two,true)==Result::Limit);
     // Signed metadata incompatible must never authorize an install.
-    auto ci=catalog(key,crypto,two,"1.1.0",3,"3");fs.free=4*1024*1024;
+    auto ci=catalog(key,crypto,two,"1.1.0",3,std::to_string(TW_SDK_MINOR+1));fs.free=4*1024*1024;
     assert(after.refresh(ci)==Result::Ok&&after.availability(*after.remote("net.test.demo"))==Availability::Incompatible);
     assert(after.install("net.test.demo",two,true)==Result::Incompatible);
     // Standalone first install must survive reboot without a catalog or replay state.

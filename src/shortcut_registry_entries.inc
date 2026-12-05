@@ -30,6 +30,7 @@ ROOT_TOOL(Networks, "WiFi Networks / LAN", Tool, wifi_lan_screen_show)
 ROOT_TOOL(Diagnostics, "WiFi Network Diagnostics", Tool, wifi_diagnostics_screen_show)
 
 ROOT_TOOL(Encryption, "Encryption", Tool, encryption_screen_show)
+ROOT_TOOL(Vault, "Vault", Tool, vault_screen_show)
 
 // Child tools are independently usable destinations, not operation buttons,
 // settings, report tabs, or modes of an owning tool.

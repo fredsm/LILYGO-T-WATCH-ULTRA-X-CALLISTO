@@ -58,6 +58,8 @@
 #include "../usb_sd_screen.h"
 #include "../sd_manager_screen.h"
 #include "../encryption_screen.h"
+#include "../vault_screen.h"
+#include "../vault_manager.h"
 #include "../storage_manager.h"
 #include "mock/hardware.hpp"
 #include "../mouse_screen.h"
@@ -119,7 +121,7 @@ const sim::Screen registry[]={
 namespace sim {
 void initialize_filesystem();
 const Screen* screens(std::size_t& count){count=sizeof(registry)/sizeof(registry[0]);return registry;}
-void initialize_screens(lv_obj_t* home){event_manager_init();ui_task_claim();create_clock();home_screen=home;initialize_filesystem();storage_init(sim::hardware.sd_ready);storage_bind_lvgl();tool_policy_load();layout_load();layout_remote_load();for(const auto& s:registry)if(s.create)s.create();timezone_init();timezone_load_on_boot();initialize_navigation();lv_screen_load(home);install_edge_navigation();diagnostics_init();}
+void initialize_screens(lv_obj_t* home){event_manager_init();ui_task_claim();create_clock();home_screen=home;initialize_filesystem();storage_init(sim::hardware.sd_ready);vault::init();storage_bind_lvgl();tool_policy_load();layout_load();layout_remote_load();for(const auto& s:registry)if(s.create)s.create();timezone_init();timezone_load_on_boot();initialize_navigation();lv_screen_load(home);install_edge_navigation();diagnostics_init();}
 void tick(){timezone_bg_tick();assist_manager_tick();audio_service();wifi_manager_tick();scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();nfc_screen_worker();nfc_write_screen_worker();nfc_memory_screen_worker();mifare_screen_worker();wardriver_bg_tick();threatradar_bg_tick();wardriver_screen_update();if(!sim::startup_active())pin_lock_enforce();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_ui_tick();

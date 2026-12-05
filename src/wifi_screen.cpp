@@ -4,6 +4,8 @@
 #include "radio_manager.h"
 #include "wifi_screen.h"
 #include "wifi_creds.h"
+#include "vault_manager.h"
+#include "encryption_manager.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
 #include <string.h>
@@ -119,7 +121,7 @@ static void update_status()
         snprintf(buf, sizeof(buf), "%d networks - tap one to connect", s_net_count);
         break;
     case WST_PASSWORD:
-        txt = "Enter the network password";
+        txt = vault::configured()?"Password (connect only; save in Vault)":"Enter the network password";
         col = lv_color_make(0xFF, 0xCC, 0x00);
         break;
     case WST_CONNECTING:
@@ -208,6 +210,7 @@ static void on_net_clicked(lv_event_t *e)
         s_state = WST_PASSWORD;
         enter_password_mode();
     }
+    encryption::clear(known_pass,sizeof(known_pass));
     update_status();
     update_buttons();
 }

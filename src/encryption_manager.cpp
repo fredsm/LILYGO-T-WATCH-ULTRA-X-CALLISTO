@@ -3,7 +3,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <climits>
-#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+#if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
 #include <esp_system.h>
 #include <esp_random.h>
 #include <esp_heap_caps.h>
@@ -28,7 +28,7 @@ constexpr uint8_t magic[8]={'T','W','E','N','C',1,0,0};
 constexpr uint64_t max_plain=UINT64_C(4096)*UINT32_MAX;
 void put(uint8_t* p,uint64_t x,size_t n){while(n){p[--n]=uint8_t(x);x>>=8;}}
 uint64_t get(const uint8_t* p,size_t n){uint64_t v=0;while(n--)v=(v<<8)|*p++;return v;}
-#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+#if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
 mbedtls_ctr_drbg_context rng;
 std::mutex rng_lock;
 bool seeded=false,boot_entropy=false,attempted=false;
@@ -65,7 +65,7 @@ struct Secret {uint8_t key[key_bytes]{};~Secret(){clear(key,sizeof(key));}};
 struct Buffers {
     size_t size; uint8_t* p;
     explicit Buffers(size_t n):size(n),p(nullptr){
-#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+#if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
         if(n>=1024)p=static_cast<uint8_t*>(heap_caps_malloc(n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
         else p=static_cast<uint8_t*>(malloc(n));
 #else
@@ -119,7 +119,7 @@ bool read_mem(void* v,uint8_t* p,size_t n){auto& s=*static_cast<Input*>(v);if(n>
 bool write_mem(void* v,const uint8_t* p,size_t n){auto& s=*static_cast<Output*>(v);if(n>s.n-s.used)return false;if(n)memcpy(s.p+s.used,p,n);s.used+=n;return true;}
 }
 bool init(){
-#if defined(ARDUINO) && !defined(TWATCH_SIMULATOR)
+#if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
     std::lock_guard<std::mutex> lock(rng_lock);
     if(attempted)return seeded;attempted=true;
     mbedtls_ctr_drbg_init(&rng);
