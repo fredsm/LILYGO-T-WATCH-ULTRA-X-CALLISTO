@@ -30,7 +30,7 @@ int arp_mitm_host_count(){return hosts;}
 bool arp_mitm_host(int i,uint8_t* ip,uint8_t mac[6],bool* gw){if(i<0||i>=hosts)return false;*ip=i?20:1;std::memset(mac,0,6);mac[0]=2;mac[5]=*ip;*gw=i==0;return true;}
 void arp_mitm_prefix(uint8_t out[3]){out[0]=192;out[1]=0;out[2]=2;}
 bool arp_mitm_start(int target){
-    if(!tool_policy_enabled("ARP MitM"))return false;if(target!=ARP_TARGET_ALL&&(target<0||target>=hosts))return false;arp=true;arp_start=lv_tick_get();return true;}
+    if(!tool_policy_enabled("tool:wifi-audit/arp-mitm"))return false;if(target!=ARP_TARGET_ALL&&(target<0||target>=hosts))return false;arp=true;arp_start=lv_tick_get();return true;}
 void arp_mitm_stop(){arp=false;}
 bool arp_mitm_is_running(){return arp;}
 uint32_t arp_mitm_cycles(){return arp?(lv_tick_get()-arp_start)/100:0;}
@@ -41,19 +41,19 @@ bool badusb_is_running(){if(usb&&progress(usb_start)>=100)usb=false;return usb;}
 int badusb_progress(){int p=progress(usb_start);return p>100?100:p;}
 void badusb_stop(){usb=false;}
 bool deauther_start(const uint8_t[6],uint8_t){
-    if(!tool_policy_enabled("Deauth"))return false;if(deauth)return false;deauth=true;deauth_start=lv_tick_get();return true;}
+    if(!tool_policy_enabled("tool:wifi-audit/deauth"))return false;if(deauth)return false;deauth=true;deauth_start=lv_tick_get();return true;}
 bool deauther_start_client(const uint8_t[6],const uint8_t b[6],uint8_t c){
-    if(!tool_policy_enabled("Deauth"))return false;return deauther_start(b,c);}
+    if(!tool_policy_enabled("tool:wifi-audit/deauth"))return false;return deauther_start(b,c);}
 void deauther_stop(){deauth=false;}
 bool deauther_is_running(){return deauth;}
 uint32_t deauther_frames_sent(){return deauth?(lv_tick_get()-deauth_start)/10:0;}
 bool wpa3_sae_start(const uint8_t[6],uint8_t){
-    if(!tool_policy_enabled("WPA3 SAE"))return false;if(sae)return false;sae=true;sae_start=lv_tick_get();return true;}
+    if(!tool_policy_enabled("tool:wifi-audit/wpa3-sae"))return false;if(sae)return false;sae=true;sae_start=lv_tick_get();return true;}
 void wpa3_sae_stop(){sae=false;}
 bool wpa3_sae_is_running(){return sae;}
 uint32_t wpa3_sae_frames_sent(){return sae?(lv_tick_get()-sae_start)/10:0;}
 bool evil_portal_start(const char* name,const uint8_t[6],uint8_t){
-    if(!tool_policy_enabled("Evil Twin"))return false;portal=true;std::snprintf(portal_name,sizeof(portal_name),"%s",name);return true;}
+    if(!tool_policy_enabled("tool:wifi-audit/evil-twin"))return false;portal=true;std::snprintf(portal_name,sizeof(portal_name),"%s",name);return true;}
 void evil_portal_stop(){portal=false;}
 bool evil_portal_running(){return portal;}
 void evil_portal_tick(){}

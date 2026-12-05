@@ -1,6 +1,6 @@
 #include "camera_screen.h"
 #include "cam_audit.h"
-#include "wifi_tools_screen.h"
+#include "wifi_audit_screen.h"
 #include "tool_policy.h"
 #include <WiFi.h>
 #include <lvgl.h>
@@ -41,11 +41,11 @@ void camera_screen_create(){
     list=lv_obj_create(screen);lv_obj_set_width(list,lv_pct(100));lv_obj_set_flex_grow(list,1);lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_bg_color(list,lv_color_black(),0);
     lv_obj_add_event_cb(screen,[](lv_event_t*){camera_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_tools_screen_show();},LV_EVENT_GESTURE,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_audit_return();},LV_EVENT_GESTURE,nullptr);
     lv_timer_create(update,500,nullptr);
 }
 void camera_screen_show(){
-    if(!tool_policy_enabled("tool:wifi/cameras"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/cameras"))return;
     camera_screen_stop();lv_obj_clean(list);
     lv_label_set_text(status,"Inspect services on networks you administer. No credential attempts.");
     lv_scr_load(screen);

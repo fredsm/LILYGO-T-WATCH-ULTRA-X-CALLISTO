@@ -1,5 +1,10 @@
 #include "../../src/map_screen.h"
 #include "../../src/bluetooth_screen.h"
+#include "../../src/wifi_screen.h"
+#include "../../src/wifi_radio_screen.h"
+#include "../../src/wifi_lan_screen.h"
+#include "../../src/wifi_diagnostics_screen.h"
+#include "../../src/wifi_audit_screen.h"
 #include "../../src/bluetooth_manager.h"
 #include "../../src/threat_radar_screen.h"
 #include "../../src/wardriver_screen.h"
@@ -89,7 +94,7 @@ int main(){
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==31&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==28&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
@@ -102,7 +107,7 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[5]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[6]),"Bluetooth"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Wardriver")); // unlisted tools follow ordered entries
-    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
+    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Panel"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
     CHECK(parse("shortcuts.tools=Time,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
@@ -133,7 +138,7 @@ int main(){
     CHECK(tool_catalog_shortcut_index("feature:wifi-audit/library")==-1);
     unsigned folders=0;
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i)if(tool_catalog_entry(i)->kind==ToolKind::Folder)++folders;
-    CHECK(folders==7&&TOOL_CHILD_COUNT==24);
+    CHECK(folders==7&&TOOL_CHILD_COUNT==27);
     CHECK(!parse("shortcuts.tools=tool:api/adsb,tool:api/adsb",new_tool));
     CHECK(parse("tools.order=tool:api/adsb,Time\ntools.hide=tool:api/adsb",new_tool));
     CHECK(new_tool.tool_count==LAYOUT_TOOL_COUNT&&new_tool.tools[0]==layout_tool_id("Time"));
@@ -201,6 +206,10 @@ int main(){
     CHECK(prefs.begin("tool_policy",true));
     CHECK(!std::strstr(prefs.getString("disabled","").c_str(),"Calmati"));
     CHECK(!std::strstr(prefs.getString("disabled","").c_str(),"Future Tool"));prefs.end();
+    CHECK(prefs.begin("tool_policy",false));
+    prefs.putString("disabled","\nDeauth\ntool:wifi/networks\n");prefs.end();tool_policy_load();
+    CHECK(!tool_policy_enabled("tool:wifi-audit/deauth")&&!tool_policy_enabled("WiFi Networks / LAN")&&tool_policy_enabled("WiFi"));
+    CHECK(tool_policy_set("tool:wifi-audit/deauth",true)&&tool_policy_set("WiFi Networks / LAN",true));
     // Policy is independent of profile and rejects starts even via service APIs.
     tools_screen_show();pump();
     auto* tm=label(lv_screen_active(),"Tools Manager");CHECK(tm);
@@ -265,6 +274,17 @@ int main(){
     bluetooth_screen_set_powered(true);CHECK(bluetooth_manager_manual_powered()&&!ble_scan_active());
     bluetooth_screen_set_powered(false);CHECK(!bluetooth_manager_powered());
     tools_screen_show();bluetooth_screen_show();CHECK(lv_screen_active()==bt_screen);
+    tools_screen_show();
+    CHECK(tool_policy_protected("WiFi")&&!tool_policy_set("WiFi",false));
+    CHECK(tool_catalog_open(ToolId::Wifi)&&wifi_screen_is_active());
+    auto* wifi_root=lv_screen_active();wifi_radio_screen_show();CHECK(lv_screen_active()==wifi_root);
+    CHECK(tool_catalog_open(ToolId::Networks)&&wifi_lan_screen_is_active()&&!wifi_radio_screen_is_active());
+    CHECK(wifi_lan_screen_back());CHECK(tool_catalog_open(ToolId::Diagnostics)&&wifi_diagnostics_screen_is_active());
+    CHECK(wifi_diagnostics_screen_back());CHECK(tool_catalog_open(ToolId::WifiAudit)&&wifi_audit_screen_is_active());
+    CHECK(label(lv_screen_active(),"Evil Twin")&&label(lv_screen_active(),"Pwn")&&label(lv_screen_active(),"Deauth")&&label(lv_screen_active(),"ARP MitM")&&label(lv_screen_active(),"WPA3 SAE"));
+    CHECK(tool_policy_set("tool:wifi-audit/deauth",false));CHECK(!tool_catalog_open(ToolId::Deauth));
+    CHECK(tool_policy_set("WiFi Audit",false)&&!tool_policy_enabled("tool:wifi-audit/pwn")&&tool_policy_enabled("WiFi"));
+    CHECK(tool_policy_set("WiFi Audit",true)&&!tool_policy_enabled("tool:wifi-audit/deauth"));CHECK(tool_policy_set("tool:wifi-audit/deauth",true));
     tools_screen_show();
     CHECK(tool_catalog_open(ToolId::Lora));CHECK(lora_radio_screen_is_active()&&!subghz_active());
     CHECK(label(lv_screen_active(),"LoRa TX"));CHECK(lora_radio_screen_back());

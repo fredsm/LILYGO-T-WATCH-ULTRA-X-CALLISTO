@@ -1,4 +1,4 @@
-#include "../../src/wifi_discovery_manager.h"
+#include "../../src/wifi_manager.h"
 #include "../../src/wifi_audit.h"
 #include "../../src/scan_radio.h"
 #include "../../src/esp_now_link.h"
@@ -100,4 +100,14 @@ int main(){
     CHECK(!wifi_discovery_start()&&!radio_job_begin(RadioJob::Weather));
     CHECK(esp_now_link_set_active(false));
     CHECK(radio_session_active()==RadioSession::None);
+    CHECK(wifi_manager_set_powered(true)&&wifi_manager_powered());
+    CHECK(!radio_job_busy()&&wifi_discovery_state()!=WifiDiscoveryState::Running);
+    CHECK(wifi_manager_connect("Lab network","test-pass",false));
+    CHECK(wifi_manager_connection_state()==WifiConnectionState::Connecting&&radio_job_busy());
+    wifi_manager_tick();CHECK(wifi_manager_connected()&&wifi_manager_connection_state()==WifiConnectionState::Connected&&!radio_job_busy());
+    CHECK(wifi_manager_set_powered(false)&&!wifi_manager_powered());
+    CHECK(wifi_manager_connect("Timeout",nullptr,false));WiFi.connected=false;
+    lv_tick_inc(15001);wifi_manager_tick();CHECK(wifi_manager_connection_state()==WifiConnectionState::Failed&&!wifi_manager_powered()&&!radio_job_busy());
+    CHECK(wifi_manager_connect("Cancel",nullptr,false));wifi_manager_cancel_connect();
+    CHECK(!wifi_manager_powered()&&!radio_job_busy());
 }

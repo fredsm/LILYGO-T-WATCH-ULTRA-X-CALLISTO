@@ -8,7 +8,7 @@
 #include <string.h>
 
 // Defined elsewhere.
-void wifi_screen_show();
+void wifi_lan_screen_show();
 
 // ---- state -----------------------------------------------------------------
 
@@ -301,7 +301,7 @@ static void on_gesture(lv_event_t *e)
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir == LV_DIR_RIGHT) {
         if (portscan_is_running()) portscan_stop();
-        wifi_screen_show();
+        wifi_lan_screen_show();
     }
 }
 
@@ -482,7 +482,7 @@ void portscan_screen_create()
 
 void portscan_screen_show(uint32_t ip_host_order, const char *name)
 {
-    if(!tool_policy_enabled("WiFi"))return;
+    if(!tool_policy_enabled("WiFi Networks / LAN"))return;
     s_target_ip = ip_host_order;
     if (name && *name) {
         strncpy(s_target_name, name, sizeof(s_target_name) - 1);

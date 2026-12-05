@@ -17,6 +17,7 @@
 #include "nfc_write_screen.h"
 #include "nfc_memory_screen.h"
 #include "wifi_screen.h"
+#include "wifi_lan_screen.h"
 #include "alarm.h"
 #include "timer_screen.h"
 #include "stopwatch_screen.h"
@@ -31,7 +32,7 @@
 #include "wardriver_screen.h"
 #include "scan_engine.h"
 #include "pingsweep.h"
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 #include "wifi_audit_screen.h"
 #include "portscan.h"
 #include "analyze_screen.h"
@@ -109,7 +110,7 @@ void stop(const char* ref){
         case ToolId::Gatt: gatt_explorer_screen_stop();return;
         case ToolId::BleTests: ble_spoof_screen_stop();return;
         case ToolId::Rid: rid_spoof_screen_stop();return;
-        case ToolId::Networks: if(wifi_screen_is_active())wifi_discovery_stop();if(!camera_screen_is_active())pingsweep_stop();portscan_stop();return;
+        case ToolId::Networks: if(!camera_screen_is_active())pingsweep_stop();portscan_stop();return;
         case ToolId::Cameras: camera_screen_stop();return;
         case ToolId::Alarm: alarm_policy_stop();return;
         case ToolId::Stopwatch: stopwatch_policy_stop();return;
@@ -126,10 +127,10 @@ void stop(const char* ref){
     else if(is("Pager"))pager_stop();
     else if(is("LoRa Radio"))lora_radio_screen_stop();
     else if(is("Sub-GHz Radio")){subghz_radio_screen_stop();band_scanner_screen_stop();}
-    else if(is("Evil Twin")){evil_twin_stop();evil_portal_stop();}
-    else if(is("Pwn"))handshake_stop();
-    else if(is("Deauth"))deauther_screen_stop();
-    else if(is("ARP MitM"))arp_mitm_screen_stop();
+    else if(is("tool:wifi-audit/evil-twin")){evil_twin_stop();evil_portal_stop();}
+    else if(is("tool:wifi-audit/pwn"))handshake_stop();
+    else if(is("tool:wifi-audit/deauth"))deauther_screen_stop();
+    else if(is("tool:wifi-audit/arp-mitm"))arp_mitm_screen_stop();
     else if(is("BLE Audit")){ble_signatures_stop();bpa_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();}
     else if(is("BLE Spoof")){ble_spoof_screen_stop();rid_spoof_screen_stop();}
     else if(is("NFC"))nfc_reader_stop_all();
@@ -139,14 +140,14 @@ void stop(const char* ref){
     else if(is("Mic Rec")){if(mic_rec_is_recording()&&!mic_rec_is_voice())mic_rec_stop();}
     else if(is("Assist")){assist_cancel_all();voice_screen_stop();}
     else if(is("Panel"))webpanel_stop();
-    else if(is("WPA3 SAE"))wpa3_sae_screen_stop();
+    else if(is("tool:wifi-audit/wpa3-sae"))wpa3_sae_screen_stop();
 #ifdef TWATCH_ADDON_SDK
     else if(twatch::addons::tool_reference(ref))json_tool_stop(ref);
 #endif
 }
 }
 bool tool_policy_protected(const char* ref){
-    return ref&&(!strcmp(ref,"Time")||!strcmp(ref,"Date & Time")||!strcmp(ref,"Bluetooth")||!strcmp(ref,"Task Mgr")||!strcmp(ref,"Layout Manager")||
+    return ref&&(!strcmp(ref,"Time")||!strcmp(ref,"Date & Time")||!strcmp(ref,"Bluetooth")||!strcmp(ref,"WiFi")||!strcmp(ref,"Task Mgr")||!strcmp(ref,"Layout Manager")||
                  !strcmp(ref,"Tools Manager")||!strcmp(ref,"Add-on Manager")||!strcmp(ref,"Memory Details"));
 }
 bool tool_policy_configured_enabled(const char* ref){
@@ -171,7 +172,13 @@ void tool_policy_load(){
         for(size_t pos=0;pos<data.size();){
             size_t end=data.find('\n',pos);if(end==data.npos)end=data.size();
             auto ref=data.substr(pos,end-pos);
-            if(known(ref.c_str())&&!tool_policy_protected(ref.c_str())&&std::find(disabled.begin(),disabled.end(),ref)==disabled.end())disabled.push_back(ref);
+            // Migrate saved policy only: obsolete layout names remain ignored.
+            const char* old_refs[]={"Evil Twin","Pwn","Deauth","ARP MitM","WPA3 SAE","tool:wifi/networks","tool:wifi/diagnostics","tool:wifi/cameras","tool:wifi/arp-audit"};
+            const char* new_refs[]={"tool:wifi-audit/evil-twin","tool:wifi-audit/pwn","tool:wifi-audit/deauth","tool:wifi-audit/arp-mitm","tool:wifi-audit/wpa3-sae","WiFi Networks / LAN","WiFi Network Diagnostics","tool:wifi-audit/cameras","tool:wifi-audit/arp-audit"};
+            for(unsigned i=0;i<sizeof(old_refs)/sizeof(*old_refs);++i)if(ref==old_refs[i]){ref=new_refs[i];break;}
+            auto add=[&](const std::string& r){if(known(r.c_str())&&!tool_policy_protected(r.c_str())&&std::find(disabled.begin(),disabled.end(),r)==disabled.end())disabled.push_back(r);};
+            if(ref=="WiFi"){for(unsigned i=5;i<9;++i)add(new_refs[i]);}
+            else add(ref);
             pos=end+1;
         }
     }
@@ -188,7 +195,12 @@ bool tool_policy_set(const char* ref,bool enabled){
     const bool ok=p.putString("disabled",data.c_str())==data.size();p.end();
     if(!ok)return false;
     disabled.swap(next);publish();
-    if(!enabled)stop(ref);
+    if(!enabled){
+        stop(ref);
+        if(!strcmp(ref,"WiFi Audit"))for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
+            auto* entry=tool_catalog_entry(i);if(entry->parent&&!strcmp(entry->parent,ref))stop(entry->reference);
+        }
+    }
     tools_screen_apply_layout();
     return true;
 }

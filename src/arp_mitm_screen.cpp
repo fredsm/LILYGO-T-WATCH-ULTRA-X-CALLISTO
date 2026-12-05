@@ -1,3 +1,4 @@
+#include "wifi_audit_screen.h"
 #include "tool_policy.h"
 #include "arp_mitm_screen.h"
 #include "arp_mitm.h"
@@ -6,7 +7,7 @@
 #include <stdio.h>
 
 // Defined in tools_screen.cpp
-void tools_screen_show();
+void wifi_audit_return();
 
 enum AState {
     AST_NET,        // connecting / needs WiFi
@@ -264,7 +265,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         arp_mitm_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     }
 }
 
@@ -355,7 +356,7 @@ void arp_mitm_screen_create()
 
 void arp_mitm_screen_show()
 {
-    if(!tool_policy_enabled("ARP MitM"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/arp-mitm"))return;
     s_sel = -1;
     lv_obj_clean(list_box);
     ArpNet n = arp_mitm_prepare();

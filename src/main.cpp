@@ -12,7 +12,7 @@
 #include "json_session.h"
 #endif
 #include "radio_manager.h"
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 #include <Arduino.h>
 #include <LilyGoLib.h>
 #include <LV_Helper.h>
@@ -72,7 +72,9 @@
 #include "sd_manager_screen.h"
 #include "wifi_screen.h"
 #include "wifi_audit_screen.h"
-#include "wifi_tools_screen.h"
+#include "wifi_arp_screen.h"
+#include "wifi_lan_screen.h"
+#include "wifi_diagnostics_screen.h"
 #include "wifi_radio_screen.h"
 #include "bluetooth_screen.h"
 #include "analyze_screen.h"
@@ -1292,7 +1294,7 @@ static void update_clock()
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||tool_folder_back())return;
-    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
+    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
@@ -1320,7 +1322,7 @@ static void navigation_back_step(){
 #endif
     if(pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(nfc_emulator_screen_back()||nfc_saved_screen_back()||date_time_screen_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
-    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_tools_screen_back()||radio_analyze_screen_back())return;
+    if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
@@ -1354,18 +1356,24 @@ static void navigation_back_step(){
         clock_screen_show();
     } else if (scan_screen_is_active()) {
         scan_screen_stop();tools_screen_show();
+    } else if (portscan_screen_is_active()) {
+        portscan_stop();if(tool_policy_enabled("WiFi Networks / LAN"))wifi_lan_screen_show();else tools_screen_show();
+    } else if (camera_screen_is_active()) {
+        camera_screen_stop();wifi_audit_return();
+    } else if (evil_twin_screen_is_active()) {
+        evil_twin_screen_stop();wifi_audit_return();
     } else if (deauther_screen_is_active()) {
         // Halt any in-progress deauth flood and tear the radio back down.
         deauther_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     } else if (wpa3_sae_screen_is_active()) {
         // Stop the SAE Commit flood + free the mbedTLS state.
         wpa3_sae_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     } else if (arp_mitm_screen_is_active()) {
         // Stop any poison loop, heal the ARP caches, restore the radio.
         arp_mitm_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     } else if(ble_signature_screen_is_active()){
         ble_signature_screen_stop();ble_pair_screen_show();
     } else if(ble_spoof_screen_is_active()){
@@ -1906,7 +1914,7 @@ void setup()
     sd_manager_screen_create();
     wifi_screen_create();
     wifi_audit_screen_create();
-    wifi_tools_screen_create();
+    wifi_arp_screen_create();wifi_lan_screen_create();wifi_diagnostics_screen_create();
     wifi_radio_screen_create();
     bluetooth_screen_create();
     portscan_screen_create();
@@ -2048,7 +2056,7 @@ void loop()
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
     if (power_shutting_down()) { delay(5); return; }
-    wifi_discovery_tick();
+    wifi_manager_tick();
     mouse_hid_tick();
     layout_manager_screen_tick();
     assist_manager_tick();

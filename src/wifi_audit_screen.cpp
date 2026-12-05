@@ -2,7 +2,10 @@
 #include "wifi_audit.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
+#include "shortcut_registry.h"
+#include "handshake.h"
 #include <cstdio>
+#include <cstring>
 #include <WiFi.h>
 #include <lvgl.h>
 
@@ -12,6 +15,7 @@ lv_obj_t* group_checks[WIFI_SIGNATURE_GROUP_COUNT]{};
 enum class Page {AccessPoints, Signatures, Security};
 Page page=Page::AccessPoints;
 bool waiting=false;
+lv_obj_t* child_buttons[TOOL_CHILD_COUNT]={};
 lv_obj_t* button(lv_obj_t* parent,const char* title,lv_event_cb_t callback){
     auto* b=lv_button_create(parent);lv_obj_set_size(b,lv_pct(100),48);
     auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_center(l);
@@ -88,6 +92,16 @@ void wifi_audit_screen_create(){
     button(home,"Signature Matches",[](lv_event_t*){wifi_audit_show_signatures();});
     button(home,"Signature Library",[](lv_event_t*){wifi_audit_show_library();});
     button(home,"Rogue AP Review",[](lv_event_t*){wifi_audit_show_security();});
+    for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
+        const auto* entry=tool_catalog_entry(i);if(strcmp(entry->parent,"WiFi Audit"))continue;
+        auto* text=button(home,entry->label,[](lv_event_t* ev){
+            auto* btn=static_cast<lv_obj_t*>(lv_event_get_target(ev));
+            unsigned id=unsigned(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(btn)));
+            tool_catalog_open_from_folder(static_cast<ToolId>(id));
+            if(id==unsigned(ToolId::Pwn))lv_label_set_text(lv_obj_get_child(btn,0),handshake_is_running()?"Pwn (running)":"Pwn");
+        });
+        auto* btn=lv_obj_get_parent(text);lv_obj_set_user_data(btn,reinterpret_cast<void*>(uintptr_t(i)));child_buttons[i-TOOL_ROOT_COUNT]=btn;
+    }
     lv_obj_add_event_cb(home,exit_gesture,LV_EVENT_GESTURE,nullptr);
     group_screen=root();label(group_screen,"Signature Library");
     group_summary=lv_label_create(group_screen);lv_label_set_text(group_summary,"Choose existing signature groups");
@@ -110,6 +124,7 @@ void wifi_audit_screen_create(){
     status=lv_label_create(detail);lv_obj_set_width(status,lv_pct(100));
     lv_label_set_long_mode(status,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_color(status,lv_color_white(),0);
     scan_label=button(detail,"SCAN",[](lv_event_t*){
+        if(!tool_policy_enabled("WiFi Audit"))return;
         if(waiting){wifi_discovery_stop();return;}
         if(!wifi_discovery_start()){lv_label_set_text(status,"Radio unavailable / busy");return;}
         waiting=true;lv_obj_clean(list);lv_label_set_text(status,"Listening...");lv_label_set_text(scan_label,"STOP SCAN");
@@ -122,8 +137,16 @@ void wifi_audit_screen_create(){
 }
 void wifi_audit_screen_show(){
     if(!tool_policy_enabled("WiFi Audit"))return;
-    wifi_audit_screen_create();lv_scr_load(home);
+    wifi_audit_screen_create();
+    for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
+        auto* btn=child_buttons[i-TOOL_ROOT_COUNT];if(!btn)continue;
+        if(tool_policy_enabled(tool_catalog_entry(i)->reference))lv_obj_clear_flag(btn,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(btn,LV_OBJ_FLAG_HIDDEN);
+        if(i==unsigned(ToolId::Pwn))lv_label_set_text(lv_obj_get_child(btn,0),handshake_is_running()?"Pwn (running)":"Pwn");
+    }
+    lv_scr_load(home);
 }
+void wifi_audit_return(){if(tool_policy_enabled("WiFi Audit"))wifi_audit_screen_show();else tools_screen_show();}
 void wifi_audit_screen_stop(){if(waiting){wifi_discovery_stop();waiting=false;}}
 bool wifi_audit_screen_is_active(){return home&&(lv_screen_active()==home||lv_screen_active()==detail||lv_screen_active()==group_screen);}
 bool wifi_audit_screen_back(){

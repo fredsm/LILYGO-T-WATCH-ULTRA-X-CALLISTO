@@ -1,11 +1,8 @@
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "radio_manager.h"
 #include "wifi_screen.h"
-#include "pingsweep.h"
-#include "hostresolve.h"
-#include "portscan_screen.h"
 #include "wifi_creds.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
@@ -14,8 +11,7 @@
 // Defined in tools_screen.cpp
 void tools_screen_show();
 
-// UI phases. "Connected, sweeping" is not a separate phase — it is WST_CONNECTED
-// with pingsweep_is_running() true.
+// Core WiFi connection UI phases; LAN discovery belongs to its own tool.
 enum WifiState {
     WST_IDLE,        // nothing scanned yet
     WST_SCANNING,    // async site survey running
@@ -33,15 +29,13 @@ static lv_obj_t *btn_row;
 static lv_obj_t *btn1, *btn1_label;
 static lv_obj_t *btn2, *btn2_label;
 static lv_obj_t *list_box;
-static lv_obj_t *keyboard;
+static lv_obj_t *keyboard,*power_sw,*radio_label;
 
 static WifiState s_state = WST_IDLE;
 static uint32_t s_radio_notice_at=0;
 static bool s_radio_notice=false;
 static int       s_net_count = 0;
 static int       s_pending   = -1;   // network index awaiting a password
-static uint32_t  s_connect_start = 0;
-static int       s_shown_dev = -1;   // device count last drawn into the list
 
 // ---- list rendering --------------------------------------------------------
 
@@ -105,83 +99,6 @@ static void show_networks()
     }
 }
 
-static void show_devices()
-{
-    lv_obj_clean(list_box);
-    int n = pingsweep_device_count();
-    if (n == 0) {
-        placeholder(pingsweep_is_running() ? "Sweeping..."
-                                           : "Press PING SWEEP to discover devices");
-        s_shown_dev = 0;
-        return;
-    }
-    for (int i = 0; i < n; i++) {
-        const PingDevice *d = pingsweep_device(i);
-        if (!d) continue;
-        lv_obj_t *card = make_card(true);   // clickable → opens port scanner
-        // Carry the host-order IP on the row as user_data so the click
-        // handler can pull it back out without re-indexing through
-        // pingsweep_device(i) (which can mutate during a sweep).
-        lv_obj_set_user_data(card, (void *)(uintptr_t)d->ip);
-        lv_obj_add_event_cb(card, [](lv_event_t *e) {
-            lv_obj_t *t = (lv_obj_t *)lv_event_get_target(e);
-            uint32_t ip = (uint32_t)(uintptr_t)lv_obj_get_user_data(t);
-            if (!ip) return;
-            // Look up the current row's resolved name (if any) and pass
-            // it to the port scanner so the title can read e.g.
-            // "printer.local — TCP+UDP" instead of just the IP.
-            const char *name = nullptr;
-            int dn = pingsweep_device_count();
-            for (int j = 0; j < dn; j++) {
-                const PingDevice *dd = pingsweep_device(j);
-                if (dd && dd->ip == ip &&
-                    dd->name_source != PNAME_NONE && dd->name[0])
-                {
-                    name = dd->name;
-                    break;
-                }
-            }
-            portscan_screen_show(ip, name);
-        }, LV_EVENT_CLICKED, NULL);
-
-        // Primary line — hostname when we have one, IP otherwise. Putting
-        // the resolved name first puts the most useful identifier where
-        // the user's eye lands.
-        char ip[20];
-        snprintf(ip, sizeof(ip), "%u.%u.%u.%u",
-                 (d->ip >> 24) & 0xFF, (d->ip >> 16) & 0xFF,
-                 (d->ip >> 8) & 0xFF, d->ip & 0xFF);
-        if (d->name_source != PNAME_NONE && d->name[0])
-            add_text(card, d->name, &lv_font_montserrat_20, lv_color_white());
-        else
-            add_text(card, ip, &lv_font_montserrat_20, lv_color_white());
-
-        // Secondary line — the IP (when we showed a name above) plus the
-        // RTT and MAC. The OUI vendor goes on this line too via the name
-        // tag if we want, but it's already shown as the primary in the
-        // OUI-only case.
-        char det[96];
-        const char *src_tag =
-            (d->name_source == PNAME_MDNS) ? " (mdns)"  :
-            (d->name_source == PNAME_NBNS) ? " (nbns)"  :
-            (d->name_source == PNAME_PTR)  ? " (dns)"   :
-            (d->name_source == PNAME_OUI)  ? " (oui)"   : "";
-        bool show_ip_on_line2 = (d->name_source != PNAME_NONE && d->name[0]);
-        if (d->has_mac) {
-            snprintf(det, sizeof(det),
-                "%s%s  %u ms  %02X:%02X:%02X:%02X:%02X:%02X",
-                show_ip_on_line2 ? ip : "", src_tag,
-                d->rtt_ms, d->mac[0], d->mac[1], d->mac[2],
-                d->mac[3], d->mac[4], d->mac[5]);
-        } else {
-            snprintf(det, sizeof(det), "%s%s  %u ms",
-                show_ip_on_line2 ? ip : "", src_tag, d->rtt_ms);
-        }
-        add_text(card, det, &lv_font_montserrat_14, lv_color_make(0x99, 0x99, 0x99));
-    }
-    s_shown_dev = n;
-}
-
 // ---- status / buttons ------------------------------------------------------
 
 static void update_status()
@@ -209,66 +126,11 @@ static void update_status()
         txt = "Connecting...";
         col = lv_color_make(0xFF, 0xCC, 0x00);
         break;
-    case WST_CONNECTED:
-        if (pingsweep_is_running()) {
-            snprintf(buf, sizeof(buf), "Sweeping %d/%d - %d found",
-                     pingsweep_scanned(), pingsweep_total(),
-                     pingsweep_device_count());
-            col = lv_color_make(0xFF, 0xCC, 0x00);
-        } else if (pingsweep_device_count() > 0) {
-            // Once the sweep ends the hostname resolver kicks off — show
-            // its pass + running totals so the user can see what's
-            // actually happening (and whether DNS / mDNS are producing
-            // any responses at all on this network).
-            HostResolveStats hs;
-            hostresolve_get_stats(&hs);
-            if (hostresolve_is_running()) {
-                if (hs.pass == HRPASS_MDNS) {
-                    snprintf(buf, sizeof(buf),
-                             "Resolving mDNS - sent %u, %u replies, %u named",
-                             hs.mdns_sent, hs.mdns_replies, hs.mdns_named);
-                } else if (hs.pass == HRPASS_NBNS) {
-                    snprintf(buf, sizeof(buf),
-                             "Resolving NetBIOS - sent %u, %u replies, %u named",
-                             hs.nbns_sent, hs.nbns_replies, hs.nbns_named);
-                } else if (hs.pass == HRPASS_DNS) {
-                    if (hs.dns_server_ip == 0) {
-                        snprintf(buf, sizeof(buf),
-                                 "Resolving DNS - no LAN resolver configured");
-                    } else {
-                        snprintf(buf, sizeof(buf),
-                                 "Resolving DNS %u.%u.%u.%u - sent %u, %u replies, %u named",
-                                 (hs.dns_server_ip >> 24) & 0xFF,
-                                 (hs.dns_server_ip >> 16) & 0xFF,
-                                 (hs.dns_server_ip >>  8) & 0xFF,
-                                  hs.dns_server_ip        & 0xFF,
-                                 hs.dns_sent, hs.dns_replies, hs.dns_named);
-                    }
-                } else {
-                    snprintf(buf, sizeof(buf), "Resolving OUI vendors...");
-                }
-                col = lv_color_make(0xFF, 0xCC, 0x00);
-            } else if (hs.pass == HRPASS_DONE) {
-                // Resolver just finished — show a breakdown so the user
-                // sees what each pass actually contributed.
-                snprintf(buf, sizeof(buf),
-                         "%d dev  mdns=%u nbns=%u dns=%u oui=%u",
-                         pingsweep_device_count(),
-                         hs.mdns_named, hs.nbns_named,
-                         hs.dns_named, hs.oui_named);
-                col = lv_color_make(0x00, 0xCC, 0x66);
-            } else {
-                snprintf(buf, sizeof(buf), "Sweep complete - %d devices",
-                         pingsweep_device_count());
-                col = lv_color_make(0x00, 0xCC, 0x66);
-            }
-        } else {
-            IPAddress ip = WiFi.localIP();
-            snprintf(buf, sizeof(buf), "%s   %u.%u.%u.%u",
-                     WiFi.SSID().c_str(), ip[0], ip[1], ip[2], ip[3]);
-            col = lv_color_make(0x00, 0xCC, 0x66);
-        }
-        break;
+    case WST_CONNECTED: {
+        IPAddress ip=WiFi.localIP();
+        snprintf(buf,sizeof(buf),"%s  %u.%u.%u.%u",WiFi.SSID().c_str(),ip[0],ip[1],ip[2],ip[3]);
+        col=lv_color_hex(0x00cc66);break;
+    }
     }
     if(s_radio_notice && uint32_t(millis()-s_radio_notice_at)<3000){
         txt="Radio busy - try again";col=lv_color_make(0xFF,0xCC,0x00);
@@ -285,13 +147,11 @@ static void update_buttons()
     }
     lv_obj_clear_flag(btn_row, LV_OBJ_FLAG_HIDDEN);
 
-    bool two = (s_state == WST_CONNECTED);
+    bool two = (s_state == WST_CONNECTED||s_state == WST_CONNECTING||wifi_manager_connected());
     if (two) {
-        lv_label_set_text(btn1_label,
-            pingsweep_is_running() ? "SWEEPING..." : "PING SWEEP");
+        lv_label_set_text(btn1_label,s_state==WST_SCANNING?"STOP SCAN":s_state==WST_CONNECTING?"CONNECTING...":"SCAN");
         lv_obj_set_style_bg_color(btn1,
-            pingsweep_is_running() ? lv_color_make(0x55, 0x55, 0x55)
-                                   : lv_color_make(0x00, 0x88, 0xCC), LV_PART_MAIN);
+            lv_color_make(0x00, 0x88, 0xCC), LV_PART_MAIN);
         lv_label_set_text(btn2_label, "DISCONNECT");
         lv_obj_clear_flag(btn2, LV_OBJ_FLAG_HIDDEN);
         lv_obj_align(btn1, LV_ALIGN_LEFT_MID,  6, 0);
@@ -328,31 +188,15 @@ static void exit_password_mode()
     lv_obj_clear_flag(list_box, LV_OBJ_FLAG_HIDDEN);
 }
 
-// Remember what we're connecting to so we can persist it once it succeeds.
-static char s_conn_ssid[33] = {0};
-static char s_conn_pass[64] = {0};
-
 static void busy_notice(){s_radio_notice=true;s_radio_notice_at=millis();}
-static void begin_connect(const char *ssid, const char *pass)
-{
-    RadioTransition transition;
-    if(!transition || radio_job_busy() || radio_session_active()!=RadioSession::None || !WiFi.mode(WIFI_STA)){
-        busy_notice();s_state=WST_LIST;return;
-    }
-    strncpy(s_conn_ssid, ssid ? ssid : "", sizeof(s_conn_ssid) - 1);
-    s_conn_ssid[sizeof(s_conn_ssid) - 1] = '\0';
-    strncpy(s_conn_pass, pass ? pass : "", sizeof(s_conn_pass) - 1);
-    s_conn_pass[sizeof(s_conn_pass) - 1] = '\0';
-
-    if (pass && pass[0]) WiFi.begin(ssid, pass);
-    else                 WiFi.begin(ssid);
-    s_connect_start = millis();
-    s_state = WST_CONNECTING;
+static void begin_connect(const char* ssid,const char* pass){
+    if(!wifi_manager_connect(ssid,pass)){busy_notice();s_state=WST_LIST;return;}
+    s_state=WST_CONNECTING;
 }
-
 static void on_net_clicked(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if(s_state!=WST_LIST)return;
     if (idx < 0 || idx >= s_net_count || !wifi_discovery_network(idx)) return;
     s_pending = idx;
     char known_pass[64];
@@ -376,7 +220,7 @@ static void on_kb_event(lv_event_t *e)
     } else {
         s_state = WST_LIST;   // cancelled
     }
-    exit_password_mode();
+    exit_password_mode();lv_textarea_set_text(pw_ta,"");
     update_status();
     update_buttons();
 }
@@ -394,26 +238,15 @@ static void start_scan()
 
 static void on_btn1(lv_event_t *)
 {
-    if (s_state == WST_CONNECTED) {
-        if (!pingsweep_is_running()) {
-            pingsweep_start();
-            s_shown_dev = -1;
-        }
-    } else if (s_state == WST_SCANNING) {
-        wifi_discovery_stop();
-    } else if (s_state == WST_IDLE || s_state == WST_LIST) {
-        start_scan();
-    }
+    if(s_state==WST_SCANNING)wifi_discovery_stop();
+    else if(s_state==WST_IDLE||s_state==WST_LIST||s_state==WST_CONNECTED)start_scan();
     update_status();
     update_buttons();
 }
 
 static void on_btn2(lv_event_t *)   // DISCONNECT
 {
-    RadioTransition transition;
-    if(!transition || radio_job_busy() || radio_session_active()!=RadioSession::None){busy_notice();update_status();return;}
-    pingsweep_stop();
-    WiFi.disconnect(true);
+    if(!wifi_manager_set_powered(false)){busy_notice();update_status();return;}
     s_state = (s_net_count > 0) ? WST_LIST : WST_IDLE;
     if (s_state == WST_LIST) show_networks();
     else { lv_obj_clean(list_box); placeholder("Tap SCAN to begin"); }
@@ -426,6 +259,11 @@ static void on_btn2(lv_event_t *)   // DISCONNECT
 
 static void on_refresh(lv_timer_t *)
 {
+    if(!wifi_screen_is_active())return;
+    if(wifi_manager_powered())lv_obj_add_state(power_sw,LV_STATE_CHECKED);else lv_obj_clear_state(power_sw,LV_STATE_CHECKED);
+    lv_label_set_text(radio_label,wifi_manager_powered()?"ON":"OFF");
+    if(s_state!=WST_SCANNING&&s_state!=WST_PASSWORD&&wifi_manager_connection_state()==WifiConnectionState::Connecting)s_state=WST_CONNECTING;
+    if(s_state==WST_IDLE&&wifi_manager_connected())s_state=WST_CONNECTED;
     switch (s_state) {
     case WST_SCANNING: {
         auto state=wifi_discovery_state();
@@ -441,34 +279,14 @@ static void on_refresh(lv_timer_t *)
         break;
     }
     case WST_CONNECTING:
-        if (WiFi.status() == WL_CONNECTED) {
-            s_state = WST_CONNECTED;
-            wifi_creds_save(s_conn_ssid, s_conn_pass);   // remember for one-tap next time
-            s_shown_dev = -1;
-            show_devices();
-        } else if (millis() - s_connect_start > 15000) {
-            WiFi.disconnect(true);
-            s_state = WST_LIST;
-            show_networks();
+        if(wifi_manager_connection_state()!=WifiConnectionState::Connecting){
+            s_state=wifi_manager_connected()?WST_CONNECTED:WST_LIST;
+            if(s_state==WST_CONNECTED){lv_obj_clean(list_box);placeholder("Connected. SCAN to change networks.");}
+            else show_networks();
         }
         break;
     case WST_CONNECTED:
-        if (WiFi.status() != WL_CONNECTED) {
-            s_state = (s_net_count > 0) ? WST_LIST : WST_IDLE;
-            if (s_state == WST_LIST) show_networks();
-        } else if (pingsweep_device_count() != s_shown_dev) {
-            show_devices();
-        } else {
-            // Resolver writes names in waves (mDNS → DNS → OUI). Repaint
-            // each refresh tick while it's working so newly-resolved
-            // names appear on the row as they arrive — and do one final
-            // repaint on the running → idle transition to catch the
-            // last batch.
-            static bool s_was_resolving = false;
-            bool now_resolving = hostresolve_is_running();
-            if (now_resolving || s_was_resolving) show_devices();
-            s_was_resolving = now_resolving;
-        }
+        if(!wifi_manager_connected()){s_state=s_net_count?WST_LIST:WST_IDLE;if(s_net_count)show_networks();else{lv_obj_clean(list_box);placeholder("Tap SCAN to begin");}}
         break;
     default:
         break;
@@ -513,7 +331,10 @@ static void on_auto_switch(lv_event_t *e)
 
 void wifi_screen_create()
 {
+    if(wifi_screen)return;
     wifi_screen = lv_obj_create(NULL);
+    extern void layout_radio_gesture(lv_event_t*);
+    lv_obj_add_event_cb(wifi_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(wifi_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wifi_screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(wifi_screen, LV_OBJ_FLAG_SCROLLABLE);
@@ -523,7 +344,14 @@ void wifi_screen_create()
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
     lv_label_set_text(title, "WiFi");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 10);
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_36,0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, -30, 12);
+    power_sw=lv_switch_create(wifi_screen);lv_obj_set_size(power_sw,70,34);lv_obj_align(power_sw,LV_ALIGN_TOP_MID,100,13);
+    radio_label=lv_label_create(wifi_screen);lv_obj_set_style_text_font(radio_label,&lv_font_montserrat_14,0);lv_obj_align(radio_label,LV_ALIGN_TOP_MID,100,44);
+    lv_obj_add_event_cb(power_sw,[](lv_event_t*){
+        if(!wifi_manager_set_powered(lv_obj_has_state(power_sw,LV_STATE_CHECKED)))busy_notice();
+        on_refresh(nullptr);
+    },LV_EVENT_VALUE_CHANGED,nullptr);
 
     // AUTO-connect switch — bottom-centre (the corners are under the rounded
     // bezel and can't be tapped). "AUTO WiFi" label to the left of the switch.
@@ -544,7 +372,7 @@ void wifi_screen_create()
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0x88, 0x00), LV_PART_MAIN);
     lv_label_set_text(status_label, "Tap SCAN to survey nearby networks");
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_set_width(status_label,370);lv_label_set_long_mode(status_label,LV_LABEL_LONG_DOT);lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_align(status_label, LV_ALIGN_TOP_MID, 0, 62);
 
     // Password field (hidden until a secured network is chosen)
     pw_label = lv_label_create(wifi_screen);
@@ -606,21 +434,20 @@ void wifi_screen_create()
     lv_obj_add_event_cb(keyboard, on_kb_event, LV_EVENT_READY,  NULL);
     lv_obj_add_event_cb(keyboard, on_kb_event, LV_EVENT_CANCEL, NULL);
 
-    lv_obj_add_event_cb(wifi_screen, [](lv_event_t*){wifi_discovery_stop();}, LV_EVENT_SCREEN_UNLOAD_START, nullptr);
+    lv_obj_add_event_cb(wifi_screen, [](lv_event_t*){if(s_state==WST_SCANNING)wifi_discovery_stop();exit_password_mode();lv_textarea_set_text(pw_ta,"");}, LV_EVENT_SCREEN_UNLOAD_START, nullptr);
     lv_timer_create(on_refresh, 1000, NULL);
 }
 
 void wifi_screen_show()
 {
-    if(!tool_policy_enabled("tool:wifi/networks"))return;
+    wifi_screen_create();
     exit_password_mode();
     s_net_count=wifi_discovery_count();
-    if (wifi_discovery_state()==WifiDiscoveryState::Running){
-        s_state=WST_SCANNING;
+    if (wifi_manager_connection_state()==WifiConnectionState::Connecting){
+        s_state=WST_CONNECTING;
     } else if (WiFi.status() == WL_CONNECTED) {
         s_state = WST_CONNECTED;
-        s_shown_dev = -1;
-        show_devices();
+        lv_obj_clean(list_box);placeholder("Connected. SCAN to change networks.");
     } else if (s_net_count > 0) {
         s_state = WST_LIST;
         show_networks();
@@ -631,10 +458,10 @@ void wifi_screen_show()
     }
     update_status();
     update_buttons();
-    lv_scr_load(wifi_screen);
+    lv_scr_load(wifi_screen);on_refresh(nullptr);
 }
 
 bool wifi_screen_is_active()
 {
-    return lv_screen_active() == wifi_screen;
+    return wifi_screen&&lv_screen_active() == wifi_screen;
 }

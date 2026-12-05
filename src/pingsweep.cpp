@@ -192,7 +192,7 @@ static void write_log()
 
 void pingsweep_start()
 {
-    if(!tool_policy_enabled("WiFi"))return;
+    if(!tool_policy_enabled("WiFi Networks / LAN")&&!tool_policy_enabled("tool:wifi-audit/cameras"))return;
     if (s_running) return;
     if (WiFi.status() != WL_CONNECTED) return;
 
@@ -243,6 +243,10 @@ void pingsweep_poll()
 int pingsweep_scanned()      { return s_scanned; }
 int pingsweep_total()        { return s_total; }
 int pingsweep_device_count() { return s_device_count; }
+bool pingsweep_results_match_current_network(){
+    if(WiFi.status()!=WL_CONNECTED||!s_ssid[0]||!(WiFi.SSID()==String(s_ssid)))return false;
+    auto ip=WiFi.localIP();return ip[0]==s_net_a&&ip[1]==s_net_b&&ip[2]==s_net_c;
+}
 
 const PingDevice *pingsweep_device(int idx)
 {

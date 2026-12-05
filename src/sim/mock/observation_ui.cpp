@@ -28,7 +28,7 @@ void wifi_beacon_remove(wifi_beacon_cb_t cb){consumers.erase(std::remove(consume
 bool wifi_beacon_active(){return !consumers.empty();}
 void wifi_beacon_set_data_capture(bool){}
 bool cam_audit_start(){
-    if(!tool_policy_enabled("tool:wifi/cameras"))return false;camera=true;cam_queued=true;return true;}
+    if(!tool_policy_enabled("tool:wifi-audit/cameras"))return false;camera=true;cam_queued=true;return true;}
 void cam_audit_stop(){camera=false;cam_queued=false;}
 bool cam_audit_is_running(){return camera&&cam_queued;}
 CamAuditPhase cam_audit_phase(){return camera?(cam_queued?CA_PROBE:CA_DONE):CA_IDLE;}
@@ -52,7 +52,7 @@ int skimmer_get_count(){return 0;} void skimmer_reset_count(){} void skimmer_bg_
 DETECTOR(evil_twin,twin,"Evil Twin")
 #undef DETECTOR
 bool handshake_start(){
-    if(!tool_policy_enabled("Pwn"))return false;handshake=true;return true;}
+    if(!tool_policy_enabled("tool:wifi-audit/pwn"))return false;handshake=true;return true;}
 void handshake_stop(){handshake=false;}
 bool handshake_is_running(){return handshake;}
 int handshake_pwnd_count(){return handshake?1:0;}

@@ -1,3 +1,4 @@
+#include "wifi_audit_screen.h"
 #include "tool_policy.h"
 #include "deauther_screen.h"
 #include "deauther.h"
@@ -6,7 +7,7 @@
 #include <string.h>
 
 // Defined in tools_screen.cpp
-void tools_screen_show();
+void wifi_audit_return();
 
 enum DState {
     DST_IDLE,       // nothing scanned yet
@@ -235,7 +236,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         deauther_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     }
 }
 
@@ -326,7 +327,7 @@ void deauther_screen_create()
 
 void deauther_screen_show()
 {
-    if(!tool_policy_enabled("Deauth"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/deauth"))return;
     if (s_ap_count > 0) {
         s_state = DST_LIST;
         show_aps();

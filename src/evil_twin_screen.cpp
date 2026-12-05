@@ -1,3 +1,4 @@
+#include "wifi_audit_screen.h"
 #include "tool_policy.h"
 #include "evil_twin_screen.h"
 #include "evil_portal.h"
@@ -387,7 +388,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         evil_twin_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     }
 }
 
@@ -488,7 +489,7 @@ void evil_twin_screen_create()
 
 void evil_twin_screen_show()
 {
-    if(!tool_policy_enabled("Evil Twin"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/evil-twin"))return;
     if (!screen) evil_twin_screen_create();
     if (s_ap_count > 0) { s_state = EST_LIST; show_aps(); }
     else                { s_state = EST_IDLE; lv_obj_clean(list_box); }

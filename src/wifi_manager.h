@@ -23,3 +23,14 @@ size_t wifi_discovery_count();
 const WifiDiscoveryNetwork* wifi_discovery_network(size_t index);
 
 uint32_t wifi_discovery_total_observations();
+
+// Global station power and bounded asynchronous connection. UI and other
+// ordinary station clients share RadioManager admission; no forced takeover.
+enum class WifiConnectionState : uint8_t { Idle, Connecting, Connected, Failed };
+bool wifi_manager_powered();
+bool wifi_manager_connected();
+bool wifi_manager_set_powered(bool on);
+bool wifi_manager_connect(const char* ssid,const char* password,bool remember=true);
+void wifi_manager_cancel_connect();
+void wifi_manager_tick();
+WifiConnectionState wifi_manager_connection_state();

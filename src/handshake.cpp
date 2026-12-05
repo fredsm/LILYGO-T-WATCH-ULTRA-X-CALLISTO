@@ -35,7 +35,7 @@ int  handshake_pwnd_count() { return s_pwnd; }
 
 bool handshake_start()
 {
-    if(!tool_policy_enabled("Pwn"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/pwn"))return false;
     if (s_running) return true;
     if (!s_queue) {
         s_queue = xQueueCreate(8, sizeof(HsFrame));

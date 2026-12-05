@@ -1,67 +1,34 @@
-# Wi-Fi consolidation
+# WiFi architecture
 
-Target: a small set of tools with shared radio lifecycle and observation services.
-Panel is explicitly outside this revision. Existing Deauth, ARP MitM, WPA3 SAE,
-Pwn and Evil Twin implementations and layout references are retained pending a
-separate review; no active testing changes are part of this phase.
+## Current organization
 
-## Phase 1 — discovery foundation
+- **WiFi** is a protected core hardware tool. Tools, Power/swipe navigation,
+  and Quick Controls share the WiFi Manager's global power state. The existing
+  scan/connect workflow is on the same screen as the power switch. Explicit
+  passive scans work with the radio off and release temporary station power.
+  Connect is bounded to 15 seconds; successful manual connections retain the
+  existing local credential behavior. Auto-connect remains opt-in.
+- **WiFi Networks / LAN** is a separate tool for the connected LAN's existing
+  host discovery, name resolution and Port Scan page. Connection is handled
+  by core WiFi, not by this tool. Results from a different SSID/subnet are not
+  offered as current LAN hosts.
+- **WiFi Network Diagnostics** is the separate read-only radio configuration
+  screen (mode, MAC, channel, SSID, IP, RSSI and TX power).
+- **WiFi Audit** is the parent folder for the existing AP snapshots, signature
+  library, security-mode review, camera service discovery, cached ARP audit,
+  Evil Twin, Pwn, Deauth, ARP MitM and WPA3 SAE. The latter tools retain their
+  existing implementations; no operations have been added or expanded.
+  Each registered child has independent policy and shortcut eligibility.
+  Disabling the folder stops its registered children without disabling core WiFi.
 
-- The existing WiFi network list now uses `wifi_discovery_manager`, a UI-owned,
-  asynchronous passive AP discovery service. The radio manager exposes its job
-  in diagnostics and excludes conflicting background network jobs.
-- Discovery refuses an existing promiscuous monitor, combined Scanner session,
-  ESP-NOW session or AP mode rather than taking over the radio.
-- If discovery brings up the radio, it turns it off after completion, stop,
-  failure or timeout. If a station was already up it leaves that station alone.
-- A 15-second deadline bounds the operation. Explicit stop, screen unload,
-  lock, screen-off, tool disable and shutdown cancel discovery. A contested
-  transition latches cancellation for the next UI tick.
-- A bounded PSRAM result table retains SSID, BSSID, RSSI, channel and open/secured
-  metadata, without storing credentials. The connection UI still manages
-  explicit connection and the existing saved network behavior.
+`wifi_manager.h/.cpp` replaces the discovery-only manager and exposes common
+station power, bounded discovery, asynchronous connection, cancellation and
+status APIs. It coordinates with the existing Radio Manager lease and
+WiFi/BLE exclusion policy. Ordinary station users can consume this manager;
+specialized radio sessions continue to use their existing radio arbitration.
+No network or radio session starts merely by visiting a screen.
 
-## Phases 2–7 — consolidated tool inventory
-
-- **WiFi** is a hub for Networks / Connect, LAN Devices (existing ping sweep
-  and per-host port scanner), Network Diagnostics, Camera Service Discovery,
-  and ARP Audit (read-only cached IP/MAC mappings).
-- **WiFi Audit** contains explicit passive access-point snapshots, signature
-  matches, persistent selection of the existing vendor/name signature groups,
-  security-mode conflict review, Channel Activity, Packet Activity Waterfall,
-  and Wireless Survey. The AP list reports WPA3 / transition mode when the
-  scan reports them. Security conflicts are hints, not proof of a rogue AP.
-  No new surveillance signatures, credential capture or automatic alerts
-  are introduced. The existing passive BLE list can show a vendor match
-  through the same pure classifier; BLE Activity is now a BLE Audit child.
-- **Wireless Survey** uses the shared GPS lease and the shared bounded
-  Scanner radio scheduler (WiFi default, optional BLE, alternating rather
-  than simultaneous). A session lasts at most 60 seconds, stops when the
-  screen closes or the device locks/sleeps, and writes WiGLE CSV to SD.
-  Samples without a fresh valid fix are discarded instead of writing 0,0.
-  GPS is acquired to establish a fix when the survey page opens and released
-  on exit/lock/screen-off. Existing manual GPS ownership is preserved.
-- **Scanner** retains its explicit bounded session and no longer stops other
-  tools automatically. It refuses a busy/connected radio. Survey and
-  ESP-NOW reserve the radio against background network jobs; packet monitors
-  acquire a radio job and refuse to disconnect a station. ESP-NOW remains
-  an explicit independent peer-communication tool.
-- **Pet** awards XP from ordinary discovery counts; it never requests a radio
-  or rewards authentication captures.
-- Camera LAN discovery requires a connected authorized LAN and explicit Start.
-  Credential attempts and targeted disruption were removed from the merged
-  camera workflow. The deferred standalone security tools were not removed
-  or expanded.
-- Retired top-level entries Wardriver, Analyze, Flock, Cameras and Waterfall
-  were removed from the tool registry, default order and shortcuts; merged
-  functionality stays under the new hubs. Unknown old layout names are
-  simply ignored by the existing parser, without aliases.
-
-## Remaining limits
-
-The access-point snapshot is bounded to 24 entries and does not expose PMF
-capabilities or passive deauth-rate counters. The signature selector is for
-the WiFi Audit view, not a background notification engine. ARP Audit shows
-cached mappings (including the gateway IP when present), not a live ARP
-spoofing detector. A full device validation, sustained survey testing, and
-firmware CI are required before relying on the new radio lifecycle on hardware.
+Wardriver, Scanner and Analyze are separate cross-radio tools. Panel remains
+deferred. The AP result table is bounded to 24 entries; signatures and cached
+ARP mappings are observations, not proof of a security issue. Physical watch
+validation is still required.

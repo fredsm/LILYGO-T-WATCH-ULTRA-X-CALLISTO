@@ -5,7 +5,7 @@
 #include "scan_screen.h"
 #include "scan_radio.h"
 #include "radio_analyze_screen.h"
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
 #include "waterfall_screen.h"
@@ -437,7 +437,7 @@ void screenlock() {
     locked = true;
     assist_cancel_all();
     nfc_emulator_stop();nfc_saved_screen_stop();
-    wifi_discovery_stop();
+    wifi_discovery_stop();wifi_manager_cancel_connect();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
 #ifdef TWATCH_ADDON_SDK
@@ -455,7 +455,7 @@ void screenoff() {
     if (off) return;
     assist_cancel_all();
     nfc_emulator_stop();nfc_saved_screen_stop();
-    wifi_discovery_stop();
+    wifi_discovery_stop();wifi_manager_cancel_connect();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
@@ -794,7 +794,7 @@ void deepsleep(){
             if(!addon_sdk_shutdown_poll())blocked|=BlockAddon;
 #endif
             mouse_hid_tick();
-            wifi_discovery_stop();
+            wifi_discovery_stop();wifi_manager_cancel_connect();
             if(esp_now_link_is_active())esp_now_link_set_active(false);
             if(scan_radio_running())scan_radio_stop();
             if(radio_job_busy() || mouse_hid_is_running() || scan_radio_running() || esp_now_link_is_active())blocked|=BlockRadio;

@@ -174,7 +174,7 @@ static void sae_task(void *)
 
 bool wpa3_sae_start(const uint8_t bssid[6], uint8_t channel)
 {
-    if(!tool_policy_enabled("WPA3 SAE"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/wpa3-sae"))return false;
     if (s_run) return true;
 
     memcpy(s_bssid, bssid, 6);

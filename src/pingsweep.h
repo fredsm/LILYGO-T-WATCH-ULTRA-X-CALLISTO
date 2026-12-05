@@ -37,6 +37,7 @@ void pingsweep_poll();           // writes results to SD once done; call from lo
 int  pingsweep_scanned();        // hosts probed so far
 int  pingsweep_total();          // total hosts in the sweep
 int  pingsweep_device_count();
+bool pingsweep_results_match_current_network();
 const PingDevice *pingsweep_device(int idx);
 bool pingsweep_just_finished();  // true exactly once after a sweep completes
 

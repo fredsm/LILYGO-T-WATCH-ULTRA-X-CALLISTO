@@ -70,7 +70,8 @@
 - NFC (Reader / Writer, MIFARE Audit, Saved Cards, Emulator profile workflow; RF listen support pending)
 
 **WiFi tools**
-- Scanner (unified, explicit 60-second sessions; Stop, leave screen or screen-off ends the session) · WiFi survey + ping sweep · Port Scanner
+- WiFi core power/scan/connect · WiFi Networks / LAN (ping sweep and Port Scanner) · WiFi Network Diagnostics · WiFi Audit (grouped security tools)
+- Scanner (unified, explicit 60-second sessions; Stop, leave screen or screen-off ends the session)
 - Wardriver (WiGLE CSV + GPS) · Evil Twin detector
 - Deauth · ARP MitM · Panel (web) · Auto
 

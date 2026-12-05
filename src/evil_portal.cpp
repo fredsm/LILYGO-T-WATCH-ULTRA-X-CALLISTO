@@ -146,7 +146,7 @@ static void handle_not_found()
 // ─── lifecycle ───────────────────────────────────────────────────────────────
 bool evil_portal_start(const char *ssid, const uint8_t bssid[6], uint8_t channel)
 {
-    if(!tool_policy_enabled("Evil Twin"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/evil-twin"))return false;
     if (s_running) evil_portal_stop();
     if (!ensure_psram_table(s_ring,EP_MAX_CREDS,MemoryOwner::EvilPortal)) return false;
 

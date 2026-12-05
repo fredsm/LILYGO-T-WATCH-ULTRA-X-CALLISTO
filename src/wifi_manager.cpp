@@ -1,5 +1,7 @@
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 #include "radio_manager.h"
+#include "wifi_creds.h"
+#include <esp_bt.h>
 #include "wifi_beacon_manager.h"
 #include "scan_radio.h"
 #include "esp_now_link.h"
@@ -107,3 +109,67 @@ size_t wifi_discovery_count(){return count;}
 const WifiDiscoveryNetwork* wifi_discovery_network(size_t i){return i<count?&results[i]:nullptr;}
 
 uint32_t wifi_discovery_total_observations(){return total_observations;}
+
+namespace {
+WifiConnectionState connection=WifiConnectionState::Idle;
+uint32_t connect_started=0;
+char connect_ssid[33]={},connect_password[64]={};
+bool remember_connection=false;
+void erase_pending(){memset(connect_ssid,0,sizeof(connect_ssid));memset(connect_password,0,sizeof(connect_password));remember_connection=false;}
+void finish_connect(WifiConnectionState next,bool disconnect){
+    if(disconnect){WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
+    erase_pending();connection=next;radio_job_end(RadioJob::WifiConnect);
+}
+}
+bool wifi_manager_powered(){return WiFi.getMode()!=WIFI_MODE_NULL;}
+bool wifi_manager_connected(){return WiFi.status()==WL_CONNECTED;}
+bool wifi_manager_set_powered(bool on){
+    RadioTransition lock;if(!lock)return false;
+    if(!on&&state==WifiDiscoveryState::Running)wifi_discovery_stop();
+    if(!on&&connection==WifiConnectionState::Connecting)wifi_manager_cancel_connect();
+    if(radio_job_busy()||radio_session_active()!=RadioSession::None){
+        radio_note_failure(RadioFailure::Busy,"Wi-Fi power");return false;
+    }
+    if(on){
+        if(wifi_manager_powered())return true;
+        return radio_action_allowed(RadioAction::WifiUp,false,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)&&WiFi.mode(WIFI_STA);
+    }
+    WiFi.disconnect(true,false);const bool ok=WiFi.mode(WIFI_OFF);connection=WifiConnectionState::Idle;return ok&&!wifi_manager_powered();
+}
+bool wifi_manager_connect(const char* ssid,const char* password,bool remember){
+    if(!ssid||!ssid[0]||strlen(ssid)>32||(password&&strlen(password)>63))return false;
+    RadioTransition lock;
+    if(!lock||connection==WifiConnectionState::Connecting||radio_job_busy()||radio_session_active()!=RadioSession::None)return false;
+    auto mode=WiFi.getMode();bool promiscuous=false;
+    if(mode!=WIFI_OFF)esp_wifi_get_promiscuous(&promiscuous);
+    if((mode!=WIFI_OFF&&mode!=WIFI_STA)||promiscuous||wifi_beacon_active()||scan_radio_running()||esp_now_link_is_active())return false;
+    if(!radio_job_begin(RadioJob::WifiConnect))return false;
+    if(!radio_action_allowed(RadioAction::WifiUp,mode!=WIFI_OFF,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)||!WiFi.mode(WIFI_STA)){
+        radio_job_end(RadioJob::WifiConnect);return false;
+    }
+    // A successful status for a previous network must not satisfy this request.
+    WiFi.disconnect(false,false);
+    strncpy(connect_ssid,ssid,sizeof(connect_ssid)-1);
+    if(password)strncpy(connect_password,password,sizeof(connect_password)-1);
+    remember_connection=remember;connect_started=millis();connection=WifiConnectionState::Connecting;
+    if(connect_password[0])WiFi.begin(connect_ssid,connect_password);else WiFi.begin(connect_ssid);
+    return true;
+}
+void wifi_manager_cancel_connect(){
+    if(connection!=WifiConnectionState::Connecting)return;
+    RadioTransition lock;if(lock)finish_connect(WifiConnectionState::Idle,true);
+}
+WifiConnectionState wifi_manager_connection_state(){
+    if(connection==WifiConnectionState::Connecting)return connection;
+    if(wifi_manager_connected())return WifiConnectionState::Connected;
+    return connection==WifiConnectionState::Failed?connection:WifiConnectionState::Idle;
+}
+void wifi_manager_tick(){
+    wifi_discovery_tick();
+    if(connection!=WifiConnectionState::Connecting)return;
+    RadioTransition lock;if(!lock)return;
+    if(wifi_manager_connected()&&WiFi.SSID()==String(connect_ssid)){
+        if(remember_connection)wifi_creds_save(connect_ssid,connect_password);
+        finish_connect(WifiConnectionState::Connected,false);
+    }else if(millis()-connect_started>=15000)finish_connect(WifiConnectionState::Failed,true);
+}

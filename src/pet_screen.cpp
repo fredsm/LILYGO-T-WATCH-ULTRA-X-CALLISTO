@@ -1,4 +1,4 @@
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 #include "tool_policy.h"
 #include "pet_screen.h"
 #include "tools_screen.h"

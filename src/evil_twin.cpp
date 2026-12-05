@@ -171,7 +171,7 @@ bool evil_twin_prepare(){
 
 bool evil_twin_start()
 {
-    if(!tool_policy_enabled("Evil Twin"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/evil-twin"))return false;
     if (s_et_running) return true;
     if (!evil_twin_prepare())return false;
     if (!wifi_beacon_add(et_beacon_cb)) return false;

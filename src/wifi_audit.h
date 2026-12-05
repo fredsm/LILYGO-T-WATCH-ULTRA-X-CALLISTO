@@ -1,5 +1,5 @@
 #pragma once
-#include "wifi_discovery_manager.h"
+#include "wifi_manager.h"
 // Pure observation helpers; matches are hints, not identification.
 const char* wifi_audit_signature(const WifiDiscoveryNetwork& network);
 bool wifi_audit_security_conflict(const WifiDiscoveryNetwork& a,const WifiDiscoveryNetwork& b);

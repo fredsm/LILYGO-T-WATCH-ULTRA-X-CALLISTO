@@ -5,25 +5,27 @@
 #include "../../pingsweep.h"
 #include "../../hostresolve.h"
 #include "../../wifi_creds.h"
+#include "../../wifi_manager.h"
 #include "../../bluetooth_manager.h"
 #include "esp_bt.h"
 #include "WiFi.h"
 #include <cstring>
-namespace {bool auto_connect=false;int devices=0;}
+namespace {bool auto_connect=false;int devices=0;String sweep_ssid="";}
 void tools_screen_show();
 void pingsweep_start(){
-    if(!tool_policy_enabled("WiFi"))return;devices=1;}
+    if(!tool_policy_enabled("WiFi Networks / LAN")&&!tool_policy_enabled("tool:wifi-audit/cameras"))return;devices=1;sweep_ssid=WiFi.SSID();}
 void pingsweep_stop(){}
 bool pingsweep_is_running(){return false;}
 int pingsweep_scanned(){return devices;}
 int pingsweep_total(){return 1;}
 int pingsweep_device_count(){return devices;}
+bool pingsweep_results_match_current_network(){return devices&&WiFi.status()==WL_CONNECTED&&WiFi.SSID()==sweep_ssid;}
 const PingDevice* pingsweep_device(int i){static PingDevice d={0xc000020a,2,{},false,"SIM host",PNAME_PTR};return i==0&&devices?&d:nullptr;}
 bool hostresolve_is_running(){return false;}
 void hostresolve_get_stats(HostResolveStats* p){*p={};}
 bool wifi_creds_pass_for(const char*,char*,size_t){return false;}
 void wifi_creds_save(const char*,const char*){}
-bool wifi_creds_autoconnect(){if(auto_connect)WiFi.begin("SIM");return auto_connect;}
+bool wifi_creds_autoconnect(){return auto_connect&&(wifi_manager_connected()||wifi_manager_connect("SIM",nullptr,false));}
 bool wifi_creds_autoconnect_enabled(){return auto_connect;}
 void wifi_creds_set_autoconnect(bool v){auto_connect=v;}
 namespace { std::vector<ble_scan_cb_t> ble_consumers; int ble_holds=0; bool advertiser_owned=false,manual_power=false; }

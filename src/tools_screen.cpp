@@ -35,7 +35,7 @@
 #include "diagnostics_screen.h"
 #include "wifi_screen.h"
 #include "wifi_audit_screen.h"
-#include "wifi_tools_screen.h"
+#include "wifi_lan_screen.h"
 #include "radio_analyze_screen.h"
 #include "adsb_screen.h"
 #include "mic_screen.h"
@@ -66,8 +66,6 @@ void clock_screen_show();
 void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *tools_screen;
-static lv_obj_t *t_eviltwin;  // opens the active Evil Twin panel (no colour swap)
-static lv_obj_t *t_handshake; // referenced by tools_toggle_handshake for colour swap
 static lv_obj_t *s_tools_grid = nullptr; // the scrollable tile grid, for on_gesture
 
 static void on_gesture(lv_event_t *e)
@@ -99,22 +97,9 @@ static void on_gesture(lv_event_t *e)
 
 
 // Passive WPA handshake / PMKID capture toggle. Green while capturing.
-static void set_handshake_tile_running(bool on)
-{
-    lv_obj_set_style_bg_color(t_handshake,
-        on ? lv_color_make(0x00, 0x55, 0x22) : lv_color_make(0x11, 0x11, 0x11),
-        LV_PART_MAIN);
-}
-
-void tools_toggle_handshake()
-{
-    if (handshake_is_running()) {
-        handshake_stop();
-        set_handshake_tile_running(false);
-    } else {
-        bool ok = handshake_start();
-        set_handshake_tile_running(ok);
-    }
+void tools_toggle_handshake(){
+    if(handshake_is_running())handshake_stop();
+    else handshake_start();
 }
 
 // Tile container — 180x180 button-like card with a label at the bottom.
@@ -1014,7 +999,7 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
-    if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"WiFi Audit"))return LV_SYMBOL_WIFI;
+    if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"WiFi Audit")||!strcmp(name,"WiFi Networks / LAN")||!strcmp(name,"WiFi Network Diagnostics"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
     if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"Bluetooth"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
@@ -1051,6 +1036,11 @@ void compact_existing(lv_obj_t* tile){
     lv_obj_set_size(tile,180,128);
     lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
     lv_obj_set_width(label,172);lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
+    const char* text=lv_label_get_text(label);
+    if(!strcmp(text,"WiFi Networks / LAN")||!strcmp(text,"WiFi Network Diagnostics")){
+        lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);
+        lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
+    }
     lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-11);
     if(lv_obj_get_child_count(tile)==1)compact_art(tile,lv_label_get_text(label),false);
@@ -1365,6 +1355,8 @@ void tools_screen_create()
         layout_tiles[id]=tile;
         switch(kind){
             case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
+            case ToolId::Networks:
+            case ToolId::Diagnostics:
             case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
             case ToolId::WifiAudit:
             case ToolId::Analyze: draw_analyzer_icon(art_canvas(tile));break;
@@ -1375,16 +1367,10 @@ void tools_screen_create()
             case ToolId::BleSpoof: place_icon(art_canvas(tile),&ic_rid);break;
             case ToolId::Lora: place_icon(art_canvas(tile),&ic_lora);break;
             case ToolId::SubGhz: place_icon(art_canvas(tile),&ic_sentinel);break;
-            case ToolId::ArpMitm: place_icon(art_canvas(tile),&ic_arp);break;
             case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
             case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
-            case ToolId::EvilTwin: t_eviltwin=tile;draw_eviltwin_icon(art_canvas(tile));break;
             case ToolId::TaskManager: place_icon(art_canvas(tile),&ic_task);break;
             case ToolId::Pet: draw_pet_icon(art_canvas(tile));break;
-            case ToolId::Pwn:
-                t_handshake=tile;draw_handshake_icon(art_canvas(tile));
-                set_handshake_tile_running(handshake_is_running());break;
-            case ToolId::Deauth: draw_deauth_icon(art_canvas(tile));break;
             case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
             case ToolId::Bluetooth:
             case ToolId::Gps:

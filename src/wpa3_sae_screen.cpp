@@ -1,3 +1,4 @@
+#include "wifi_audit_screen.h"
 #include "tool_policy.h"
 #include "wpa3_sae_screen.h"
 #include "wpa3_sae.h"
@@ -258,7 +259,7 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
         wpa3_sae_screen_stop();
-        tools_screen_show();
+        wifi_audit_return();
     }
 }
 
@@ -355,7 +356,7 @@ void wpa3_sae_screen_create()
 
 void wpa3_sae_screen_show()
 {
-    if(!tool_policy_enabled("WPA3 SAE"))return;
+    if(!tool_policy_enabled("tool:wifi-audit/wpa3-sae"))return;
     if (!screen) wpa3_sae_screen_create();
     if (s_ap_count > 0) { s_state = SST_LIST; show_aps(); }
     else                { s_state = SST_IDLE; lv_obj_clean(list_box); }

@@ -39,6 +39,9 @@
 #include "../i2c_bus_manager.h"
 #include "../storage_manager.h"
 #include "../mic_rec.h"
+#include "../portscan.h"
+#include "../tool_policy.h"
+#include "../evil_twin_screen.h"
 #include <ctime>
 #include <cstdio>
 

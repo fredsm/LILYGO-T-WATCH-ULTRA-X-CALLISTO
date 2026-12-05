@@ -279,7 +279,7 @@ void arp_mitm_prefix(uint8_t out3[3]) {
 }
 
 bool arp_mitm_start(int target) {
-    if(!tool_policy_enabled("ARP MitM"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/arp-mitm"))return false;
   if (!s_ctx_ok) return false;
   if (target >= 0) {
     ArpHost v;

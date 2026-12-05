@@ -95,14 +95,14 @@ static bool start_common(const uint8_t dst[6], const uint8_t bssid[6], uint8_t c
 
 bool deauther_start(const uint8_t bssid[6], uint8_t channel)
 {
-    if(!tool_policy_enabled("Deauth"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/deauth"))return false;
     static const uint8_t bcast[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
     return start_common(bcast, bssid, channel);
 }
 
 bool deauther_start_client(const uint8_t client[6], const uint8_t bssid[6], uint8_t channel)
 {
-    if(!tool_policy_enabled("Deauth"))return false;
+    if(!tool_policy_enabled("tool:wifi-audit/deauth"))return false;
     return start_common(client, bssid, channel);
 }
 

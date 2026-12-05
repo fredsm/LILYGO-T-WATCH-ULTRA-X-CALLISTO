@@ -1,4 +1,5 @@
 #include "radio_manager.h"
+#include "wifi_manager.h"
 #include "wifi_creds.h"
 #include <WiFi.h>
 #include <SD.h>
@@ -132,10 +133,7 @@ bool wifi_creds_autoconnect()
     if (WiFi.status() == WL_CONNECTED) return true;
     char ssid[33], pass[64];
     if (!wifi_creds_get(ssid, sizeof(ssid), pass, sizeof(pass))) return false;
-    RadioTransition transition;
-    if(!transition || radio_job_busy() || !WiFi.mode(WIFI_STA))return false;
+    if(!wifi_manager_connect(ssid,pass,false))return false;
     WiFi.setAutoReconnect(true);
-    if (pass[0]) WiFi.begin(ssid, pass);
-    else         WiFi.begin(ssid);
     return true;
 }

@@ -15,7 +15,7 @@ void main_loop_request_lvgl_priority(int);
 #include "time_screen.h"
 #include "gps_screen.h"
 #include "lora_screen.h"
-#include "wifi_radio_screen.h"
+#include "wifi_manager.h"
 #include "bluetooth_manager.h"
 #include "nfc_screen.h"
 #include "settings_screen.h"
@@ -35,7 +35,8 @@ void tile_icons_passthrough(lv_obj_t* obj){
         tile_icons_passthrough(child);
     }
 }
-bool wifi_on(){return WiFi.getMode()!=WIFI_MODE_NULL;}
+bool wifi_on(){return wifi_manager_powered();}
+void wifi_power(bool on){wifi_manager_set_powered(on);}
 bool bluetooth_on(){return bluetooth_manager_powered();}
 void bluetooth_power(bool on){bluetooth_manager_set_powered(on);}
 bool lora_on(){return lora_screen_is_powered() || pager_is_running() || subghz_active();}
@@ -47,7 +48,7 @@ struct Control {
     Control(const char* n,const char* i,void (*s)(bool),bool (*o)()):name(n),icon(i),set(s),on(o){}
 };
 Control controls[]={
-    {"Wi-Fi",LV_SYMBOL_WIFI,wifi_radio_screen_set_powered,wifi_on},
+    {"Wi-Fi",LV_SYMBOL_WIFI,wifi_power,wifi_on},
     {"Bluetooth",LV_SYMBOL_BLUETOOTH,bluetooth_power,bluetooth_on},
     {"GPS",LV_SYMBOL_GPS,gps_power,gps_screen_is_powered},
     {"LoRa",LV_SYMBOL_CALL,lora_screen_set_powered,lora_on},
