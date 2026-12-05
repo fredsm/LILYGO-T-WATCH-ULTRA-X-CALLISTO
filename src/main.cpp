@@ -113,6 +113,7 @@
 #include "flipper.h"
 #include "skimmer.h"
 #include "evil_twin.h"
+#include "evil_twin_screen.h"
 #include "flock.h"
 #include "threat_radar.h"
 #include "threat_radar_screen.h"
