@@ -1,5 +1,5 @@
 #include "tracker_ring.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include <Arduino.h>
 #include <string.h>
 #include "esp_gap_ble_api.h"

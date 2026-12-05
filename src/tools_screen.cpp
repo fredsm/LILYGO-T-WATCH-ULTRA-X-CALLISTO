@@ -1016,7 +1016,7 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
     if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"WiFi Audit"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"SD Manager"))return LV_SYMBOL_SD_CARD;
-    if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit"))return LV_SYMBOL_BLUETOOTH;
+    if(!strcmp(name,"Mouse")||!strcmp(name,"BLE Audit")||!strcmp(name,"Bluetooth"))return LV_SYMBOL_BLUETOOTH;
     if(!strcmp(name,"Mic Rec")||!strcmp(name,"Assist"))return LV_SYMBOL_AUDIO;
     if(!strcmp(name,"GPS"))return LV_SYMBOL_GPS;
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE"))return LV_SYMBOL_WARNING;
@@ -1386,6 +1386,7 @@ void tools_screen_create()
                 set_handshake_tile_running(handshake_is_running());break;
             case ToolId::Deauth: draw_deauth_icon(art_canvas(tile));break;
             case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
+            case ToolId::Bluetooth:
             case ToolId::Gps:
             case ToolId::DateTime:
             case ToolId::Api: compact_art(art_canvas(tile),entry->label,false);break;

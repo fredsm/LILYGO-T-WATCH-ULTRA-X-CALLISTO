@@ -4,7 +4,7 @@
 #include "scan_engine.h"
 #include "scan_radio.h"
 #include "wifi_beacon_manager.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "flock.h"
 #include "airtag.h"
 #include "ble_builtin_signatures.h"

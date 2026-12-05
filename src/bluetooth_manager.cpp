@@ -1,7 +1,7 @@
 #include "memory_manager.h"
 #include "boot_recovery.h"
 #include "radio_manager.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
 #include "esp_wifi.h"
@@ -13,6 +13,7 @@
 static ble_scan_cb_t     s_consumers[BLE_SCAN_MAX_CONSUMERS] = {};
 static int               s_consumer_count = 0;
 static bool              s_exclusive = false; // private GAP/GATTS owner
+static bool              s_manual_power = false;
 static int               s_stack_holds    = 0;   // ble_stack_acquire() refs
 static ble_gap_forward_t s_gap_forward    = nullptr;
 
@@ -179,7 +180,25 @@ static void tear_down_controller()
 }
 
 // The stack stays up while anyone — scanner or GATT holder — still wants it.
-static int total_users() { return s_consumer_count + s_stack_holds; }
+static int total_users() { return s_consumer_count + s_stack_holds + (s_manual_power?1:0); }
+
+bool bluetooth_manager_manual_powered(){return s_manual_power;}
+bool bluetooth_manager_powered(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
+bool bluetooth_manager_set_powered(bool on){
+    RadioTransition transition;
+    if(!transition)return false;
+    if(on){
+        if(s_manual_power)return true;
+        if(s_exclusive){radio_note_failure(RadioFailure::Busy,"BLE exclusively owned");return false;}
+        if(total_users()==0&&!stack_up())return false;
+        s_manual_power=true;
+        return true;
+    }
+    s_manual_power=false;
+    // Never tear down another tool's stack or private GAP/GATT callbacks.
+    if(!s_exclusive&&total_users()==0&&bluetooth_manager_powered())tear_down_controller();
+    return !bluetooth_manager_powered();
+}
 
 bool ble_scan_add(ble_scan_cb_t cb)
 {

@@ -3,7 +3,7 @@
 #include "tool_policy.h"
 #include "ble_pair_audit.h"
 #include "ble_signatures.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <string.h>

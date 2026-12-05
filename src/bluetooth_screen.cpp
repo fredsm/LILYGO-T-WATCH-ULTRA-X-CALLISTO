@@ -1,6 +1,6 @@
 #include "radio_manager.h"
 #include "bluetooth_screen.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "phone_link.h"
 #include <LilyGoLib.h>
 #include <esp_bt.h>
@@ -8,13 +8,8 @@
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
 
-// Status / power-control screen for the on-board Bluetooth (BLE) radio.
-// Layout mirrors the GPS / LoRa / WiFi radio screens: title + toggle +
-// status line + 7-row data table. The toggle hooks into the existing
-// ble_scan_manager via a no-op consumer, so flipping it ON acts like any
-// other scanner registering — the controller comes up if no-one else has
-// it on yet, and stays up while at least one other module is using it.
-
+// Core Bluetooth radio screen shared by Tools and the radio navigation stack.
+// The Bluetooth Manager owns manual power independently of scan consumers.
 static lv_obj_t *bt_screen_root;
 static lv_obj_t *toggle_sw;
 static lv_obj_t *status_label;
@@ -27,21 +22,7 @@ static lv_obj_t *val_scans;
 static lv_obj_t *val_scan_type;
 static lv_obj_t *val_connections;
 
-// This screen's claim on the BLE controller, expressed as a no-op scan
-// consumer. While registered, the controller is held up via the
-// reference count in ble_scan_manager; on removal the manager tears it
-// down if no other consumer still wants it.
-static void noop_scan_cb(esp_ble_gap_cb_param_t *) { /* intentionally empty */ }
-
-// Has the user asked the radio to be on via *this* screen? Distinct from
-// the actual controller state — other modules (wardriver, airtag, etc.)
-// can hold the controller up while our claim is off.
-static bool s_radio_wanted = false;
-
-static bool radio_is_on()
-{
-    return esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_IDLE;
-}
+static bool radio_is_on(){return bluetooth_manager_powered();}
 
 static const char *bt_status_name()
 {
@@ -55,7 +36,7 @@ static const char *bt_status_name()
 
 static void update_status()
 {
-    lv_label_set_text(status_label, radio_is_on() ? "Radio: ON" : "Radio: OFF");
+    lv_label_set_text(status_label, !radio_is_on() ? "Radio: OFF" : bluetooth_manager_manual_powered() ? "Radio: ON" : "ON (tool in use)");
 }
 
 // Convert the ESP-IDF BLE TX power enum to dBm. Levels are 3 dBm apart;
@@ -151,13 +132,11 @@ static void on_bt_update(lv_timer_t *)
     snprintf(buf, sizeof(buf), "%+d dBm", tx_power_dbm_from_level(lvl));
     lv_label_set_text(val_tx_power, buf);
 
-    // Active scan consumers — this includes the no-op claim we register
-    // when the toggle is on, plus whatever else (wardriver, airtag,
-    // skimmer, flock) is also scanning.
+    // Only actual scanning consumers, not the manual power claim.
     snprintf(buf, sizeof(buf), "%d", ble_scan_consumer_count());
     lv_label_set_text(val_scans, buf);
 
-    // The ble_scan_manager hard-codes passive scanning today; reflect
+    // The bluetooth_manager hard-codes passive scanning today; reflect
     // that here rather than reading a runtime value that doesn't exist.
     lv_label_set_text(val_scan_type, ble_scan_active() ? "Passive" : "--");
 
@@ -169,22 +148,7 @@ static void on_bt_update(lv_timer_t *)
 static void on_toggle(lv_event_t *)
 {
     radio_clear_failure();
-    bool checked = lv_obj_has_state(toggle_sw, LV_STATE_CHECKED);
-    if (checked && !s_radio_wanted) {
-        // First add brings the BT controller + Bluedroid stack up; the
-        // ref-counted manager handles the case where someone else already
-        // had it on.
-        if (ble_scan_add(noop_scan_cb))
-            s_radio_wanted = true;
-        else
-            // Controller refused to start — revert the switch so the UI
-            // doesn't lie about radio state.
-            lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-    } else if (!checked && s_radio_wanted) {
-        ble_scan_remove(noop_scan_cb);
-        s_radio_wanted = false;
-    }
-    update_status();
+    bluetooth_screen_set_powered(lv_obj_has_state(toggle_sw, LV_STATE_CHECKED));
 }
 
 void bluetooth_screen_create()
@@ -251,6 +215,7 @@ void bluetooth_screen_create()
 void bluetooth_screen_show()
 {
     lv_scr_load(bt_screen_root);
+    on_bt_update(nullptr);
 }
 
 bool bluetooth_screen_is_active()
@@ -260,13 +225,15 @@ bool bluetooth_screen_is_active()
 
 bool bluetooth_screen_is_powered()
 {
-    return s_radio_wanted;
+    return bluetooth_manager_manual_powered();
 }
 
 void bluetooth_screen_set_powered(bool on)
 {
+    bluetooth_manager_set_powered(on);
     if (!toggle_sw) return;
-    if (on) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
+    if (radio_is_on()) lv_obj_add_state(toggle_sw, LV_STATE_CHECKED);
     else lv_obj_clear_state(toggle_sw, LV_STATE_CHECKED);
-    on_toggle(nullptr);
+    update_status();
+    on_bt_update(nullptr);
 }

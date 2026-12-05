@@ -3,7 +3,7 @@
 #include "../../portscan.h"
 #include "../../ble_pair_audit.h"
 #include "../../ble_signatures.h"
-#include "../../ble_scan_manager.h"
+#include "../../bluetooth_manager.h"
 #include "../../threat_radar.h"
 #include "../../phone_link.h"
 #include <lvgl.h>

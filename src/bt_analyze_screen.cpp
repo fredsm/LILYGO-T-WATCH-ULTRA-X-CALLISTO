@@ -5,7 +5,7 @@
 #include "tool_policy.h"
 #include "bt_analyze_screen.h"
 #include "analyze_screen.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include <LilyGoLib.h>
 #include <string.h>
 

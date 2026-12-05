@@ -120,7 +120,7 @@ we do the "PoC build" first and validate before committing.
   Wi-Fi + BLE ([docs][coex]).
 - Our fork has a hard constraint documented in [[twatch-threat-radar]]:
   Bluedroid + Wi-Fi up together = freeze on the current build. Fix
-  lives in `ble_scan_manager.cpp` (`stack_up()` fully deinits WiFi
+  lives in `bluetooth_manager.cpp` (`stack_up()` fully deinits WiFi
   before bringing BLE up). **ESP-SR doesn't touch that path**, but the
   CPU budget on core 0 matters — see below.
 - CPU: WakeNet9 always-on is reported at ~15 % CPU on a dedicated
@@ -259,7 +259,7 @@ next attempt starts from real ground, not from the hopeful plan above.
    ship WITH NIMBLE ONLY. Setting `CONFIG_BT_BLUEDROID_ENABLED=y` in
    `sdkconfig.defaults` is a no-op because Kconfig is baked at
    pre-compile time, not per project build. This is the show-stopper:
-   the fork's `ble_scan_manager` plus ~10 downstream tiles (AirTag,
+   the fork's `bluetooth_manager` plus ~10 downstream tiles (AirTag,
    Flipper, Skimmer, Flock, BLE Audit, GATT explorer, Drone ID,
    Meta glasses, Evil-Twin verify, Phone Link) all speak the
    `esp_gap_ble_api.h` / `esp_gatts_api.h` Bluedroid dialect. A port

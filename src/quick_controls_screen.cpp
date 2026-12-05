@@ -16,7 +16,7 @@ void main_loop_request_lvgl_priority(int);
 #include "gps_screen.h"
 #include "lora_screen.h"
 #include "wifi_radio_screen.h"
-#include "bluetooth_screen.h"
+#include "bluetooth_manager.h"
 #include "nfc_screen.h"
 #include "settings_screen.h"
 #include <cstdint>
@@ -36,7 +36,8 @@ void tile_icons_passthrough(lv_obj_t* obj){
     }
 }
 bool wifi_on(){return WiFi.getMode()!=WIFI_MODE_NULL;}
-bool bluetooth_on(){return esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED;}
+bool bluetooth_on(){return bluetooth_manager_powered();}
+void bluetooth_power(bool on){bluetooth_manager_set_powered(on);}
 bool lora_on(){return lora_screen_is_powered() || pager_is_running() || subghz_active();}
 void gps_power(bool on){if(on)gps_screen_power_on();else gps_screen_power_off();}
 bool nfc_on(){return instance.pmu.isEnableDLDO1();}
@@ -47,7 +48,7 @@ struct Control {
 };
 Control controls[]={
     {"Wi-Fi",LV_SYMBOL_WIFI,wifi_radio_screen_set_powered,wifi_on},
-    {"Bluetooth",LV_SYMBOL_BLUETOOTH,bluetooth_screen_set_powered,bluetooth_on},
+    {"Bluetooth",LV_SYMBOL_BLUETOOTH,bluetooth_power,bluetooth_on},
     {"GPS",LV_SYMBOL_GPS,gps_power,gps_screen_is_powered},
     {"LoRa",LV_SYMBOL_CALL,lora_screen_set_powered,lora_on},
     {"NFC",LV_SYMBOL_CHARGE,nfc_screen_set_powered,nfc_on},

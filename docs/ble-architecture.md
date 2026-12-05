@@ -1,5 +1,19 @@
 # BLE architecture
 
+The core **Bluetooth** tool opens the existing radio-status screen (also used
+by the Power/swipe navigation). It is a protected system control, separate from
+BLE Audit, BLE Spoof and Mouse. Quick Controls and the screen share the manual
+power claim in `bluetooth_manager.h/.cpp` (renamed from the BLE Scan Manager).
+Manual ON initializes the controller/host without registering a scanner.
+Manual OFF releases that claim; a running tool may keep Bluetooth active,
+and the screen reports that status. The last owner releases the controller.
+Exclusive HID/advertiser admission continues to reject other active owners.
+Task Manager can stop the manual claim as well as the individual tools.
+
+Existing scan, stack and advertising APIs retain their names and ownership
+semantics; Bluetooth Manager is the common hardware access layer. Full GATT
+connection/owner centralization is a separate future revision.
+
 BLE Audit uses the shared passive scanner and its existing privacy/pairing heuristics. Nearby advertisements enter a bounded queue and the signature engine evaluates raw advertising fields on the UI task before the discovery table can discard hits.
 
 ## BLE Audit: signatures and monitoring

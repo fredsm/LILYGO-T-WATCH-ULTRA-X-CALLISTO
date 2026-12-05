@@ -16,7 +16,7 @@ home.power = gps
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Unknown tool names are ignored.
 # Hide only changes presentation.
-tools.order = Layout Manager, Memory Details, SD Manager, Time, Date & Time, Wardriver, Analyze, Scanner, WiFi Audit, WiFi, Mouse, Pager, LoRa Radio, Evil Twin, Task Mgr, Pet, Pwn, Deauth, ARP MitM, BLE Audit, BLE Spoof, Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, WPA3 SAE
+tools.order = Layout Manager, Memory Details, SD Manager, Time, Date & Time, Bluetooth, Wardriver, Analyze, Scanner, WiFi Audit, WiFi, Mouse, Pager, LoRa Radio, Evil Twin, Task Mgr, Pet, Pwn, Deauth, ARP MitM, BLE Audit, BLE Spoof, Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, WPA3 SAE
 tools.hide =
 
 # Favorite tiles (16 per page): exact Tools labels or stable tool:group/name IDs.

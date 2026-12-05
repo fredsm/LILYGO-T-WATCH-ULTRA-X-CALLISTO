@@ -4,7 +4,7 @@
 #include "rid_spoof_screen.h"
 #include "ble_spoof_screen.h"
 #include <LilyGoLib.h>
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include <string.h>
 #include <stdio.h>
 #include "esp_gap_ble_api.h"

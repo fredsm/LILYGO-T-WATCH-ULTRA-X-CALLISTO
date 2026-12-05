@@ -7,12 +7,12 @@
 //
 // Note: this is *not* the BT scan-chart screen — that's `bt_analyze_screen`
 // reached from the Tools menu. This screen only governs the radio's power
-// state (via the ble_scan_manager refcount) and surfaces live state.
+// state (via the bluetooth_manager refcount) and surfaces live state.
 
 void bluetooth_screen_create();
 void bluetooth_screen_show();
 bool bluetooth_screen_is_active();
 bool bluetooth_screen_is_powered();
 
-// Shared by the status screen and quick controls.
+// UI wrapper; the manual power claim lives in Bluetooth Manager.
 void bluetooth_screen_set_powered(bool on);

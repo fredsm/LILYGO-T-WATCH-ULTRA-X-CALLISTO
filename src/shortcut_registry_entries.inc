@@ -30,6 +30,7 @@ ROOT_TOOL(Memory, "Memory Details", Tool, memory_details_screen_show)
 ROOT_TOOL(Wardriver, "Wardriver", Tool, wardriver_screen_show)
 ROOT_TOOL(Analyze, "Analyze", Tool, radio_analyze_screen_show)
 ROOT_TOOL(DateTime, "Date & Time", Tool, date_time_screen_show)
+ROOT_TOOL(Bluetooth, "Bluetooth", Tool, bluetooth_screen_show)
 
 // Child tools are independently usable destinations, not operation buttons,
 // settings, report tabs, or modes of an owning tool.

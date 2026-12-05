@@ -1,7 +1,8 @@
 #pragma once
 #include "esp_gap_ble_api.h"
 
-// Multi-consumer wrapper around the ESP-IDF BLE scan API.
+// Core Bluetooth hardware manager: manual power, shared scan/stack users,
+// and exclusive peripheral/advertiser leases.
 //
 // The ESP32 BT controller exposes a single GAP callback slot — the last call
 // to esp_ble_gap_register_callback() wins. This module owns that single slot
@@ -13,6 +14,14 @@
 // torn down on the last remove (reference-counted). Consumers are only called
 // for actual inquiry-response scan results (ESP_GAP_SEARCH_INQ_RES_EVT) — the
 // manager handles the SCAN_PARAM_SET_COMPLETE → start_scanning hand-off.
+
+// Manual radio power is a single shared claim used by the Bluetooth screen,
+// Quick Controls and the task manager. ON does not start scanning. OFF
+// releases this claim; another legitimate tool owner may keep the radio up.
+// Returns whether the requested power state was achieved.
+bool bluetooth_manager_set_powered(bool on);
+bool bluetooth_manager_manual_powered();
+bool bluetooth_manager_powered();
 
 typedef void (*ble_scan_cb_t)(esp_ble_gap_cb_param_t *param);
 
@@ -38,8 +47,8 @@ typedef void (*ble_gap_forward_t)(esp_gap_ble_cb_event_t event,
                                   esp_ble_gap_cb_param_t *param);
 void ble_gap_forward_set(ble_gap_forward_t cb);
 
-// Unregister a consumer. The controller is torn down when the last consumer
-// is removed.
+// Unregister a consumer. The controller is torn down when all owners
+// (including non-scanning and manual power claims) have released it.
 void ble_scan_remove(ble_scan_cb_t cb);
 
 // True if at least one consumer is registered.

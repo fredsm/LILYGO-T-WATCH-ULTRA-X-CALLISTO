@@ -35,7 +35,7 @@
 #include "../../src/badusb_screen.h"
 #include "../../src/badusb.h"
 #include "../../src/mic_rec.h"
-#include "../../src/ble_scan_manager.h"
+#include "../../src/bluetooth_manager.h"
 #include "../../src/ble_spoof_screen.h"
 #include "../../src/ble_signatures.h"
 #include "esp_bt.h"
@@ -69,6 +69,14 @@ int main(){
  CHECK(ble_scan_consumer_count()==1);ble_scan_remove(scan);
  CHECK(!ble_scan_active());CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_ENABLED);
  ble_stack_release();CHECK(esp_bt_controller_get_status()==ESP_BT_CONTROLLER_STATUS_IDLE);
+ // Manual ON holds only controller power, not a dummy scan.
+ CHECK(bluetooth_manager_set_powered(true)&&bluetooth_manager_manual_powered()&&bluetooth_manager_powered());
+ CHECK(!ble_scan_active()&&ble_scan_consumer_count()==0);
+ CHECK(bluetooth_manager_set_powered(true)&&ble_scan_add(scan));
+ CHECK(!bluetooth_manager_set_powered(false)&&!bluetooth_manager_manual_powered()&&bluetooth_manager_powered());
+ ble_scan_remove(scan);CHECK(!bluetooth_manager_powered());
+ CHECK(bluetooth_manager_set_powered(true)&&bluetooth_manager_set_powered(false)&&!bluetooth_manager_powered());
+
  input=lv_indev_create();lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(input,read_touch);
  lv_indev_set_scroll_limit(input,35);lv_indev_set_mode(input,LV_INDEV_MODE_EVENT);
  sim::initialize_screens(lv_screen_active());

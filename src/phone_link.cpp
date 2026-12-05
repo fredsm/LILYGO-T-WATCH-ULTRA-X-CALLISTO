@@ -1,6 +1,6 @@
 #include "tool_policy.h"
 #include "phone_link.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "threat_radar.h"
 #include "gps_screen.h"
 #include <Arduino.h>
@@ -137,7 +137,7 @@ static void maybe_start_adv()
         esp_ble_gap_start_advertising(&s_adv_params);
 }
 
-// Fed every GAP event by ble_scan_manager's forward slot; we only care about
+// Fed every GAP event by bluetooth_manager's forward slot; we only care about
 // the advertising lifecycle, scan traffic falls through.
 static void pl_gap_event(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {

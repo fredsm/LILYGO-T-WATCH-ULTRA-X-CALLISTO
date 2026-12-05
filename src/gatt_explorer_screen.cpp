@@ -5,7 +5,7 @@
 #include "ble_signatures.h"
 #include "gatt_explorer_screen.h"
 #include <LilyGoLib.h>
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include <string.h>
 #include <stdio.h>
 #include "esp_gap_ble_api.h"

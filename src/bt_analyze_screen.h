@@ -17,7 +17,7 @@ void bt_analyze_screen_show();
 bool bt_analyze_screen_is_active();
 
 // Remove this screen's BLE scan consumer; if no other module is still
-// scanning the ble_scan_manager tears the controller down. Safe to call
+// scanning the bluetooth_manager tears the controller down. Safe to call
 // when the screen isn't active (no-op). Invoked from main.cpp's back-
 // button handler so leaving the analyzer via the boot button doesn't
 // leave BLE running for no one.

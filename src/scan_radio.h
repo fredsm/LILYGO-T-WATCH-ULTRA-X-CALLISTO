@@ -1,6 +1,6 @@
 #pragma once
 #include "wifi_beacon_manager.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "radio_observation.h"
 enum class ScanRadioClient : uint8_t { Scanner, Survey, Analyze, Test };
 

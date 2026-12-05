@@ -1,6 +1,6 @@
 #include "tool_policy.h"
 #include "mouse_hid.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 
 #include <Arduino.h>
 #include "radio_manager.h"

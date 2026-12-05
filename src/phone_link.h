@@ -26,7 +26,7 @@
 // threat-radar read API is main-task only); the BT task only sets flags.
 // ---------------------------------------------------------------------------
 
-// Bring the stack up (via ble_scan_manager's shared refcount), register the
+// Bring the stack up (via bluetooth_manager's shared refcount), register the
 // GATT service and start advertising. Returns false if the radio won't start.
 bool phone_link_start();
 

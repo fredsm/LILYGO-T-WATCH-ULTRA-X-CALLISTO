@@ -1,4 +1,6 @@
 #include "../../src/map_screen.h"
+#include "../../src/bluetooth_screen.h"
+#include "../../src/bluetooth_manager.h"
 #include "../../src/threat_radar_screen.h"
 #include "../../src/wardriver_screen.h"
 #include "../../src/lora_radio_screen.h"
@@ -87,7 +89,7 @@ int main(){
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==30&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==31&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
@@ -99,7 +101,7 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[6]),"Wardriver")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[6]),"Bluetooth"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Wardriver")); // unlisted tools follow ordered entries
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"WPA3 SAE"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
@@ -123,6 +125,8 @@ int main(){
     }
     CHECK(tool_catalog_entry(unsigned(ToolId::Api))->kind==ToolKind::Folder);
     CHECK(tool_catalog_entry(unsigned(ToolId::Wardriver))->kind==ToolKind::Tool);
+    CHECK(tool_catalog_entry(unsigned(ToolId::Bluetooth))->kind==ToolKind::Tool);
+    CHECK(parse("shortcuts.tools=Bluetooth",new_tool)&&new_tool.shortcuts[0]==layout_tool_id("Bluetooth"));
     CHECK(tool_catalog_index("tool:wardriver/history")==-1);
     CHECK(tool_catalog_shortcut_index("feature:sd/usb")==-1);
     CHECK(tool_catalog_shortcut_index("feature:ble-audit/signatures")==-1);
@@ -255,6 +259,13 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(status_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(gps_screen_is_active());sim::back_button_click();pump();CHECK(tool_folder_active());
     sim::back_button_click();pump();CHECK(tools_screen_is_active());
+    CHECK(tool_policy_protected("Bluetooth")&&!tool_policy_set("Bluetooth",false));
+    CHECK(tool_catalog_open(ToolId::Bluetooth)&&bluetooth_screen_is_active());
+    auto* bt_screen=lv_screen_active();
+    bluetooth_screen_set_powered(true);CHECK(bluetooth_manager_manual_powered()&&!ble_scan_active());
+    bluetooth_screen_set_powered(false);CHECK(!bluetooth_manager_powered());
+    tools_screen_show();bluetooth_screen_show();CHECK(lv_screen_active()==bt_screen);
+    tools_screen_show();
     CHECK(tool_catalog_open(ToolId::Lora));CHECK(lora_radio_screen_is_active()&&!subghz_active());
     CHECK(label(lv_screen_active(),"LoRa TX"));CHECK(lora_radio_screen_back());
     CHECK(tool_catalog_open(ToolId::Nfc));CHECK(tool_folder_active());

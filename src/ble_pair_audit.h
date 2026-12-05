@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------------------
 // BLE Pair Auditor ("Whisper") — passive.
 //
-// Rides the shared ble_scan_manager and, for every advertiser it hears,
+// Rides the shared bluetooth_manager and, for every advertiser it hears,
 // distills the pairing/privacy posture that is observable WITHOUT connecting:
 //
 //   * address privacy : public / static-random (both trackable) vs RPA (good)

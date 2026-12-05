@@ -5,7 +5,7 @@
 #include "../../pingsweep.h"
 #include "../../hostresolve.h"
 #include "../../wifi_creds.h"
-#include "../../ble_scan_manager.h"
+#include "../../bluetooth_manager.h"
 #include "esp_bt.h"
 #include "WiFi.h"
 #include <cstring>
@@ -26,7 +26,7 @@ void wifi_creds_save(const char*,const char*){}
 bool wifi_creds_autoconnect(){if(auto_connect)WiFi.begin("SIM");return auto_connect;}
 bool wifi_creds_autoconnect_enabled(){return auto_connect;}
 void wifi_creds_set_autoconnect(bool v){auto_connect=v;}
-namespace { std::vector<ble_scan_cb_t> ble_consumers; int ble_holds=0; bool advertiser_owned=false; }
+namespace { std::vector<ble_scan_cb_t> ble_consumers; int ble_holds=0; bool advertiser_owned=false,manual_power=false; }
 bool ble_scan_add(ble_scan_cb_t cb){
  if(advertiser_owned)return false;
  if(std::find(ble_consumers.begin(),ble_consumers.end(),cb)==ble_consumers.end())ble_consumers.push_back(cb);
@@ -38,7 +38,7 @@ bool ble_scan_add(ble_scan_cb_t cb){
  p.scan_rst.ble_adv[5]=2;p.scan_rst.ble_adv[6]=0x21;
  std::memcpy(p.scan_rst.ble_adv+7,"SIM-DRONE-0001",14);cb(&p);return true;
 }
-void ble_scan_remove(ble_scan_cb_t cb){ble_consumers.erase(std::remove(ble_consumers.begin(),ble_consumers.end(),cb),ble_consumers.end());sim_ble_active=ble_holds||!ble_consumers.empty();}
+void ble_scan_remove(ble_scan_cb_t cb){ble_consumers.erase(std::remove(ble_consumers.begin(),ble_consumers.end(),cb),ble_consumers.end());sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;}
 bool ble_scan_active(){return !ble_consumers.empty();}
 int ble_scan_consumer_count(){return int(ble_consumers.size());}
 bool phone_link_connected(){return false;}
@@ -47,10 +47,19 @@ void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}
 
 bool ble_stack_acquire(){if(advertiser_owned)return false;++ble_holds;sim_ble_active=true;return true;}
-void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=ble_holds||!ble_consumers.empty();}
+void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;}
 void ble_gap_forward_set(ble_gap_forward_t){}
 
 
-bool ble_advertiser_acquire(){if(advertiser_owned||ble_holds||!ble_consumers.empty()||bpa_is_running())return false;advertiser_owned=true;sim_ble_active=true;return true;}
-void ble_advertiser_release(){if(advertiser_owned){advertiser_owned=false;sim_ble_active=ble_holds||!ble_consumers.empty();}}
+bool ble_advertiser_acquire(){if(advertiser_owned||manual_power||ble_holds||!ble_consumers.empty()||bpa_is_running())return false;advertiser_owned=true;sim_ble_active=true;return true;}
+void ble_advertiser_release(){if(advertiser_owned){advertiser_owned=false;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;}}
 bool ble_advertiser_active(){return advertiser_owned;}
+
+bool bluetooth_manager_manual_powered(){return manual_power;}
+bool bluetooth_manager_powered(){return sim_ble_active;}
+bool bluetooth_manager_set_powered(bool on){
+    if(on&&advertiser_owned)return false;
+    manual_power=on;
+    sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;
+    return on?manual_power:!sim_ble_active;
+}

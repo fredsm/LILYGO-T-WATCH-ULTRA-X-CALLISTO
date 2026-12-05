@@ -1,7 +1,7 @@
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "ble_spoof_screen.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "rid_spoof_screen.h"
 #include "tool_policy.h"
 #include "tools_screen.h"

@@ -5,7 +5,7 @@
 #include "gatt_explorer_screen.h"
 #include "ble_spoof_screen.h"
 #include "rid_spoof_screen.h"
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "lora_screen.h"
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
@@ -44,6 +44,7 @@ static void mesh_off()  { lora_screen_set_powered(false); }
 static void stop_generic(){lora_radio_screen_stop();subghz_radio_screen_stop();band_scanner_screen_stop();}
 static bool audit_running(){return bpa_is_running()||drone_screen_is_active()||gatt_explorer_screen_is_active();}
 static void stop_audit(){bpa_stop();drone_screen_stop();gatt_explorer_screen_stop();}
+static void stop_bluetooth_manual(){bluetooth_manager_set_powered(false);}
 static void stop_ble_advertiser(){ble_spoof_screen_stop();rid_spoof_screen_stop();}
 static void espnow_off(){ esp_now_link_set_active(false); }
 
@@ -56,6 +57,7 @@ static const Task TASKS[] = {
     { "LoRa / Meshtastic",meshtastic_is_active,    mesh_off },
     { "ESP-NOW link",     esp_now_link_is_active,  espnow_off },
     { "Phone link (BLE)", phone_link_active,       phone_link_stop },
+    { "Bluetooth (manual)", bluetooth_manager_manual_powered, stop_bluetooth_manual },
     { "BLE Audit",         audit_running,           stop_audit },
     { "BLE test TX",       ble_advertiser_active,    stop_ble_advertiser },
     { "Scanner",          scan_engine_running,     scan_engine_stop },

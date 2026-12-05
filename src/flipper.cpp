@@ -1,7 +1,7 @@
 #include "flipper.h"
 
 void clock_screen_get_local_time(struct tm *out);
-#include "ble_scan_manager.h"
+#include "bluetooth_manager.h"
 #include "gps_screen.h"
 #include "usb_sd.h"
 #include <LilyGoLib.h>

@@ -8,7 +8,7 @@
 #include "../../src/wifi_radio_screen.h"
 #include "../../src/bluetooth_screen.h"
 #include "../../src/settings_screen.h"
-#include "../../src/ble_scan_manager.h"
+#include "../../src/bluetooth_manager.h"
 #include "../../src/sim/mock/esp_bt.h"
 #include "../../src/sim/mock/WiFi.h"
 #include "../../src/pager.h"
