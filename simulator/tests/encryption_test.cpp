@@ -1,0 +1,49 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "../../src/encryption_manager.h"
+#include <cassert>
+#include <cstring>
+#include <vector>
+#include <fstream>
+#include <iterator>
+#include <string>
+using namespace encryption;
+int main(int argc,char** argv){
+    uint8_t raw[16]={0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+    KeyView key{KeyMode::Raw,raw,16};
+    const uint8_t phrase[]="strong test passphrase";
+    KeyView pass{KeyMode::Passphrase,phrase,sizeof(phrase)-1};
+    assert(init());
+    uint8_t k1[16],k2[16];assert(generate_key(k1)&&generate_key(k2)&&memcmp(k1,k2,16));
+    SessionKey session;assert(session.set(key)&&session.view().size==16);
+    session.reset();assert(!valid_key(session.view()));
+    for(size_t n:{size_t(0),size_t(1),size_t(4096),size_t(4097),size_t(12345)}){
+        std::vector<uint8_t> input(n),cipher(encrypted_size(n)),second(cipher.size()),out(n+1);
+        for(size_t i=0;i<n;++i)input[i]=uint8_t(i);
+        size_t written=0;
+        assert(encrypt(key,input.data(),n,cipher.data(),cipher.size(),written)==Result::Ok&&written==cipher.size());
+        assert(encrypt(key,input.data(),n,second.data(),second.size(),written)==Result::Ok&&second!=cipher);
+        assert(decrypt(key,cipher.data(),cipher.size(),out.data(),out.size(),written)==Result::Ok&&written==n&&std::equal(input.begin(),input.end(),out.begin()));
+        assert(decrypt(key,cipher.data(),cipher.size()-1,out.data(),out.size(),written)!=Result::Ok&&written==0);
+        raw[0]^=1;
+        assert(decrypt(key,cipher.data(),cipher.size(),out.data(),out.size(),written)==Result::Authentication&&written==0);raw[0]^=1;
+        cipher.back()^=1;
+        assert(decrypt(key,cipher.data(),cipher.size(),out.data(),out.size(),written)==Result::Authentication&&written==0);
+        cipher.back()^=1;
+        cipher[16]^=1;
+        assert(decrypt(key,cipher.data(),cipher.size(),out.data(),out.size(),written)!=Result::Ok&&written==0);
+    }
+    std::vector<uint8_t> b(12345),c(encrypted_size(b.size())),o(b.size());
+    for(size_t i=0;i<b.size();++i)b[i]=uint8_t(i);
+    size_t w=0;
+    assert(encrypt(pass,b.data(),b.size(),c.data(),c.size(),w)==Result::Ok);
+    assert(decrypt(pass,c.data(),c.size(),o.data(),o.size(),w)==Result::Ok&&b==o);
+    // Optional desktop interoperability fixture: write C++ container, read
+    // independently generated Python container.
+    if(argc==3){
+        std::ofstream f(argv[1],std::ios::binary);f.write(reinterpret_cast<char*>(c.data()),c.size());f.close();
+        std::ifstream in(argv[2],std::ios::binary);std::vector<uint8_t> py((std::istreambuf_iterator<char>(in)),{});
+        assert(decrypt(pass,py.data(),py.size(),o.data(),o.size(),w)==Result::Ok&&w==b.size()&&b==o);
+    }
+}

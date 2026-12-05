@@ -42,6 +42,7 @@
 #include "../portscan.h"
 #include "../tool_policy.h"
 #include "../evil_twin_screen.h"
+#include "../encryption_screen.h"
 #include <ctime>
 #include <cstdio>
 

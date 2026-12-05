@@ -17,9 +17,23 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\Program Files\OpenSSL-Win64") { "OPENSSL_ROOT_DIR=C:\Program Files\OpenSSL-Win64" >> $env:GITHUB_ENV }
       - run: cmake -G Ninja -S simulator -B build/simulator -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build/simulator --config Release --parallel 2 -- -k 0
       - run: ctest --test-dir build/simulator -C Release --output-on-failure
+      - if: runner.os == 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: |
+          python3 -m pip install cryptography
+          python3 simulator/tests/test_tenc_interop.py build/simulator/encryption_test
   desktop:
     runs-on: ubuntu-latest
     timeout-minutes: 25

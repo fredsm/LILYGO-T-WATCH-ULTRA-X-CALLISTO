@@ -1,4 +1,5 @@
 #include "vm.h"
+#include "../host/encryption_service.h"
 #include <limits.h>
 // Xtensa GCC/newlib exposes long long in C++, but its limits.h can hide
 // C99 LLONG_* macros in C++ mode. Lua 5.4 uses LLONG_MAX as its feature
@@ -34,8 +35,8 @@ uint64_t micros_now(){
     using namespace std::chrono;
     return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
 }
-enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree };
-const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free"};
+enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree,Encrypt,Decrypt };
+const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free","encrypt_payload","decrypt_payload"};
 const char* kind(tw_event_kind k){
     switch(k){case TW_EVENT_CLICK:return "click";case TW_EVENT_CHANGE:return "change";case TW_EVENT_SUBMIT:return "submit";
       case TW_EVENT_TIMER:return "timer";case TW_EVENT_BATTERY:return "battery";case TW_EVENT_TIME:return "time";case TW_EVENT_GPS:return "gps";
@@ -171,6 +172,16 @@ int Vm::sdk_call(lua_State* L){
         return status(L,r.memory.write(o,handle(L,1),uint32_t(v),in));
     }
     case MemFree:return status(L,r.memory.free(o,handle(L,1)));
+    case Encrypt:case Decrypt:{
+        size_t kn=0,n=0;auto* key=luaL_checklstring(L,1,&kn);auto* data=luaL_checklstring(L,2,&n);
+        if(kn!=16||n>TW_PAYLOAD_MAX)return status(L,TW_INVALID);
+        tw_payload input{},output{};input.length=uint16_t(n);memcpy(input.bytes,data,n);
+        auto rc=sdk::crypto_payload(r.owners,o,op==Decrypt,reinterpret_cast<const uint8_t*>(key),input,output);
+        encryption::clear(input.bytes,sizeof(input.bytes));
+        lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;
+        lua_pushlstring(L,reinterpret_cast<const char*>(output.bytes),output.length);
+        encryption::clear(output.bytes,sizeof(output.bytes));return 2;
+    }
     case Diagnostics:{
         tw_diagnostics_snapshot d{};auto rc=r.snapshots.diagnostics(o,s.now_,5000,d);
         lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;

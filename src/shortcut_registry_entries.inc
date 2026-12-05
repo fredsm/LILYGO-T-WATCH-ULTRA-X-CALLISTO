@@ -29,6 +29,8 @@ ROOT_TOOL(Bluetooth, "Bluetooth", Tool, bluetooth_screen_show)
 ROOT_TOOL(Networks, "WiFi Networks / LAN", Tool, wifi_lan_screen_show)
 ROOT_TOOL(Diagnostics, "WiFi Network Diagnostics", Tool, wifi_diagnostics_screen_show)
 
+ROOT_TOOL(Encryption, "Encryption", Tool, encryption_screen_show)
+
 // Child tools are independently usable destinations, not operation buttons,
 // settings, report tabs, or modes of an owning tool.
 CHILD_TOOL(Dongle, "tool:api/dongle","API Tools","T-Dongle-C5",calmati_remote_screen_show)

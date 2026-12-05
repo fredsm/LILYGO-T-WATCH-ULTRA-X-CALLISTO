@@ -50,6 +50,7 @@
 #include "wpa3_sae_screen.h"
 #include "layout_manager_screen.h"
 #include "sd_manager_screen.h"
+#include "encryption_screen.h"
 #include "diagnostics_screen.h"
 #include "wardriver_screen.h"
 #include "radio_analyze_screen.h"

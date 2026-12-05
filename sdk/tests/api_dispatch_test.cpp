@@ -15,7 +15,7 @@ int main() {
     assert(api && !other.table());
     assert(tw_sdk_check_header(&api->header,sizeof(*api),1,0,TW_SDK_MEMBER_BYTES(diagnostics_read))==TW_OK);
     tw_owner a{},b{};
-    assert(r.owners.activate("example.test","app",TW_PERM_POWER_READ,TW_PERM_POWER_READ,a)==TW_OK);
+    assert(r.owners.activate("example.test","app",TW_PERM_POWER_READ|TW_PERM_STORAGE_PRIVATE,TW_PERM_POWER_READ|TW_PERM_STORAGE_PRIVATE,a)==TW_OK);
     assert(r.owners.activate("example.test","other",0,0,b)==TW_OK);
     assert(d.enter(a)==TW_DENIED);
     r.ui.available(true);
@@ -28,6 +28,11 @@ int main() {
     assert(api->background_detach(a)==TW_DENIED);
     assert(tw_sdk_check_header(&api->header,sizeof(*api),1,2,TW_SDK_MEMBER_BYTES(memory_free))==TW_OK);
     tw_handle buf{},other_buf{};tw_payload data{};
+    uint8_t key[16]={1};tw_payload secret{},cipher{},restored{};secret.length=4;secret.bytes[0]=42;
+    assert(api->encrypt_payload(a,key,&secret,&cipher)==TW_OK&&cipher.length==60);
+    assert(api->decrypt_payload(a,key,&cipher,&restored)==TW_OK&&restored.length==4&&restored.bytes[0]==42);
+    assert(api->decrypt_payload(b,key,&cipher,&restored)==TW_DENIED&&restored.length==0);
+    key[0]=2;assert(api->decrypt_payload(a,key,&cipher,&restored)==TW_DENIED&&restored.length==0);
     assert(api->memory_alloc(a,16384,&buf)==TW_OK);
     assert(api->memory_alloc(a,16384,&other_buf)==TW_OK);
     tw_handle rejected{};

@@ -24,6 +24,8 @@ bool storage_request_usage();
 // Exclusive maintenance jobs run on the storage worker, only when the
 // queue, USB host, and local file handles are idle. Ownership is consumed.
 struct StorageMaintenance {bool busy=false, success=false, exclusive=false;};
+using StorageCompletionFn=void(*)(bool);
+bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
 bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
 // Nonexclusive SD Manager directory/create jobs still use the FIFO and
 // generation guard, but do not require unrelated local files to be closed.

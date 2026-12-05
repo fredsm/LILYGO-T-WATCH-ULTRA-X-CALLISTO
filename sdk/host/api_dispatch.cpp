@@ -1,4 +1,5 @@
 #include "api_dispatch.h"
+#include "encryption_service.h"
 
 namespace twatch::sdk {
 ApiDispatch* ApiDispatch::bound_ = nullptr;
@@ -59,7 +60,9 @@ const tw_sdk_api ApiDispatch::api_ = {
     [](tw_owner o,uint32_t n,tw_handle* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.memory.allocate(o,n,*out); },
     [](tw_owner o,tw_handle h,uint32_t offset,uint16_t count,tw_payload* out)->tw_status { OUT(); CONTEXT(); return d->runtime_.memory.read(o,h,offset,count,*out); },
     [](tw_owner o,tw_handle h,uint32_t offset,const tw_payload* in)->tw_status { if(!in)return TW_INVALID; CONTEXT(); return d->runtime_.memory.write(o,h,offset,*in); },
-    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.memory.free(o,h); }
+    [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.memory.free(o,h); },
+    [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,false,key,*in,*out); },
+    [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,true,key,*in,*out); }
 };
 #undef OUT
 #undef CONTEXT

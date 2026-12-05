@@ -18,7 +18,7 @@ namespace {
 constexpr unsigned capacity=12;
 constexpr size_t budget=2*1024*1024;
 constexpr size_t preference_reserve=8192;
-struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; };
+struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; bool sensitive; StorageCompletionFn completion; };
 Job jobs[capacity]={};
 unsigned head=0, count=0, local_users=0, usb_io=0;
 bool media=true, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
@@ -43,6 +43,10 @@ void notify_worker(){
 #endif
 }
 bool usage_job(const char*,const void*,size_t);
+void release_payload(void* data,size_t bytes,bool sensitive){
+    if(sensitive&&data){volatile uint8_t* p=static_cast<volatile uint8_t*>(data);while(bytes--)*p++=0;}
+    free(data);
+}
 bool run_one(){
     Job job; bool execute;
     {
@@ -53,7 +57,7 @@ bool run_one(){
     }
     uint32_t start=millis();
     bool ok=execute && job.fn(job.path,job.data,job.bytes);
-    free(job.data);
+    release_payload(job.data,job.bytes,job.sensitive);
     {
         Guard guard(mux);
         active=false;in_flight_bytes-=job.bytes;
@@ -65,6 +69,7 @@ bool run_one(){
         uint32_t elapsed=millis()-start;
         if(elapsed>stats.max_job_ms)stats.max_job_ms=elapsed;
     }
+    if(job.completion)job.completion(execute&&ok);
     return true;
 }
 #ifndef TWATCH_SIMULATOR
@@ -206,7 +211,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.sensitive=false;j.completion=nullptr;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
@@ -220,7 +225,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
 #endif
     return true;
 }
-static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive){
+static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive,bool sensitive=false,StorageCompletionFn completion=nullptr){
     bool ok=false;
     {
         Guard guard(mux);
@@ -228,17 +233,20 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
            (exclusive?idle():(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
            stats.media_generation==expected_generation){
             maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
-            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;job.sensitive=sensitive;job.completion=completion;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }else ++stats.rejected;
     }
-    if(!ok){free(data);return false;}
+    if(!ok){release_payload(data,bytes,sensitive);return false;}
 #ifdef TWATCH_SIMULATOR
     if(!deferred)while(run_one()){}
 #else
     notify_worker();
 #endif
     return true;
+}
+bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
+    return submit_tracked_owned(data,bytes,fn,generation,true,true,completion);
 }
 bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
     return submit_tracked_owned(data,bytes,fn,expected_generation,true);

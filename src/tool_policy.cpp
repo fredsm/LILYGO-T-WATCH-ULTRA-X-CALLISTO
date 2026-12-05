@@ -42,6 +42,7 @@
 #include "mouse_hid.h"
 #include "usb_sd.h"
 #include "sd_manager_screen.h"
+#include "encryption_screen.h"
 #include "pager.h"
 #include "evil_twin.h"
 #include "evil_portal.h"
@@ -123,6 +124,7 @@ void stop(const char* ref){
     else if(is("Scanner"))scan_engine_stop();
     else if(is("WiFi")){wifi_discovery_stop();pingsweep_stop();portscan_stop();camera_screen_stop();}
     else if(is("Mouse"))mouse_hid_stop();
+    else if(is("Encryption"))encryption_screen_stop();
     else if(is("SD Manager"))sd_manager_screen_stop();
     else if(is("Pager"))pager_stop();
     else if(is("LoRa Radio"))lora_radio_screen_stop();

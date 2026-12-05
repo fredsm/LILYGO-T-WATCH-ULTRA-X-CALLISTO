@@ -18,3 +18,11 @@ See [service contracts and integration map](../docs/addon-sdk-services.md).
 Phase 5 adds the restricted Lua VM and SDK bindings. See the [Lua runtime](../docs/addon-lua-phase5.md).
 
 Phase 6 provides the [experimental native ABI, validator and isolated loader probe](../docs/addon-native-phase6.md). Native package admission remains disabled.
+
+### SDK 1.3 optional encryption
+
+The shared Encryption Manager adds bounded raw-key authenticated payload
+operations to the candidate C API and Lua `watch` table. Add-ons with private
+storage permission can encrypt a payload before using normal storage requests.
+See [Encryption Manager](../docs/encryption-manager.md) for the format, exact
+APIs, limits, key ownership and desktop interoperability.

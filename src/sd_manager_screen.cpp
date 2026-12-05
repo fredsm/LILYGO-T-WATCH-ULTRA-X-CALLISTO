@@ -1,4 +1,5 @@
 #include "sd_manager_screen.h"
+#include "encryption_screen.h"
 #include "sd_manager.h"
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
@@ -123,6 +124,7 @@ void render(){
     if(mode==Mode::Entry){
         label(selected.c_str(),0x65ffb4);
         if(selected_dir)button("Open folder",[](lv_event_t*){request_list(selected,0);});
+        else if(tool_policy_enabled("Encryption"))button("Encrypt / decrypt copy",[](lv_event_t*){encryption_screen_show_file(selected.c_str(),listing_generation);});
         button("Rename",[](lv_event_t*){open_editor(Mode::Rename);});
         button("Delete",[](lv_event_t*){mode=Mode::ConfirmDelete;render();},0,0x703030);
         button("Return to folder",[](lv_event_t*){mode=Mode::Browse;selected.clear();render();});return;

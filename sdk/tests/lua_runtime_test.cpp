@@ -63,6 +63,7 @@ function on_start()
     local rc,v=watch.battery()
     assert(rc==watch.DENIED and v==nil)
     assert(watch.https("GET","https://example.test/test")==watch.DENIED)
+    assert(watch.encrypt_payload("0123456789abcdef","secret")==watch.DENIED)
     assert(watch.set_text("result","Lua ready")==0)
 end
 function on_event(kind,id,value,text,token,status)
@@ -85,6 +86,11 @@ end
     s.start(R"(
 function on_start()
     assert(watch.storage_read("test.txt")==0)
+    local rc,cipher=watch.encrypt_payload("0123456789abcdef","secret")
+    assert(rc==0 and #cipher==62 and cipher~="secret")
+    local dc,clear=watch.decrypt_payload("0123456789abcdef",cipher)
+    assert(dc==0 and clear=="secret")
+    assert(watch.decrypt_payload("1123456789abcdef",cipher)==watch.DENIED)
     local rc,tid=watch.timer(50)
     assert(rc==0 and tid)
 end

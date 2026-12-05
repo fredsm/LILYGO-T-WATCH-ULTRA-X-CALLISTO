@@ -46,6 +46,11 @@ typedef struct {
     tw_status (*memory_read)(tw_owner, tw_handle, uint32_t offset, uint16_t count, tw_payload*);
     tw_status (*memory_write)(tw_owner, tw_handle, uint32_t offset, const tw_payload*);
     tw_status (*memory_free)(tw_owner, tw_handle);
+    /* SDK 1.3: opt-in authenticated payloads, caller-owned 16-byte key.
+     * Requires private storage permission, output is a portable TENC container.
+     * Input and output must be distinct. Maximum plaintext 968 bytes. */
+    tw_status (*encrypt_payload)(tw_owner, const uint8_t key[16], const tw_payload*, tw_payload*);
+    tw_status (*decrypt_payload)(tw_owner, const uint8_t key[16], const tw_payload*, tw_payload*);
 } tw_sdk_api;
 
 /* Use with tw_sdk_check_header on the trusted readable table extent before
