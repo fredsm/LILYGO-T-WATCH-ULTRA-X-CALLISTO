@@ -42,6 +42,8 @@ CHILD_TOOL(Waypoints, "tool:gps/waypoints","GPS","Waypoints",[]{gps_tools_prepar
 CHILD_TOOL(Track, "tool:gps/track","GPS","Track Logger",[]{gps_tools_prepare();gps_track_show();})
 CHILD_TOOL(NfcReader, "tool:nfc/reader","NFC","NFC Reader / Writer",nfc_tools_show)
 CHILD_TOOL(Mifare, "tool:nfc/mifare","NFC","MIFARE Audit",[]{nfc_tools_prepare();mifare_screen_show();})
+CHILD_TOOL(NfcEmulator, "tool:nfc/emulator","NFC","Emulator",nfc_emulator_screen_show)
+CHILD_TOOL(NfcSaved, "tool:nfc/saved","NFC","Saved Cards",nfc_saved_screen_show)
 CHILD_TOOL(BleScanner, "tool:ble-audit/scanner","BLE Audit","Advertisement Audit",ble_pair_screen_show)
 CHILD_TOOL(Drone, "tool:ble-audit/drone","BLE Audit","Drone ID",drone_screen_show)
 CHILD_TOOL(Gatt, "tool:ble-audit/gatt","BLE Audit","GATT Explorer",gatt_explorer_screen_show)

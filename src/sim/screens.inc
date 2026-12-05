@@ -57,6 +57,8 @@ SIM_SCREEN(gatt_explorer, gatt_explorer_screen_create, gatt_explorer_screen_show
 SIM_SCREEN(map, map_screen_create, map_screen_show, map_screen_is_active, map_screen_stop)
 SIM_SCREEN(nfc, nfc_screen_create, nfc_screen_show, nfc_screen_is_active, nullptr)
 SIM_SCREEN(nfc_write, nfc_write_screen_create, nfc_write_screen_show, nfc_write_screen_is_active, nullptr)
+SIM_SCREEN(nfc_emulator, nullptr, nfc_emulator_screen_show, nfc_emulator_screen_is_active, nfc_emulator_screen_stop)
+SIM_SCREEN(nfc_saved, nullptr, nfc_saved_screen_show, nfc_saved_screen_is_active, nfc_saved_screen_stop)
 SIM_SCREEN(nfc_memory, nfc_memory_screen_create, nfc_memory_screen_show, nfc_memory_screen_is_active, nullptr)
 SIM_SCREEN(pet, pet_screen_create, pet_screen_show, pet_screen_is_active, nullptr)
 SIM_SCREEN(voice, nullptr, show_voice, voice_active, nullptr)

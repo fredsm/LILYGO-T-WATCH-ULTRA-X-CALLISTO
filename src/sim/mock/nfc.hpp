@@ -5,17 +5,43 @@
 #include <algorithm>
 using ReturnCode=int;
 using rfalNfcState=int;
-constexpr int ST_ERR_NONE=0,RFAL_NFC_STATE_ACTIVATED=1,RFAL_NFC_POLL_TECH_A=1,RFAL_NFCDEP_GB_MAX_LEN=48;
-struct rfalNfcDiscoverParam {int devLimit,techs2Find,GBLen;void(*notifyCb)(rfalNfcState);unsigned totalDuration;bool wakeupEnabled;};
+constexpr int ST_ERR_NONE=0,ST_ERR_NOTSUPP=2,ST_ERR_BUSY=3;
+constexpr int RFAL_NFC_STATE_IDLE=1,RFAL_NFC_STATE_START_DISCOVERY=2,RFAL_NFC_STATE_ACTIVATED=30;
+constexpr int RFAL_NFC_POLL_TECH_A=1,RFAL_NFC_LISTEN_TECH_A=0x1000,RFAL_NFCDEP_GB_MAX_LEN=48;
+constexpr int RFAL_NFC_POLL_TYPE_NFCA=10,RFAL_NFC_INTERFACE_ISODEP=1,RFAL_COMPLIANCE_MODE_NFC=1,RFAL_LM_NFCID_LEN_04=4;
+constexpr uint32_t RFAL_FWT_NONE=0xffffffff;
+struct rfalNfcDiscoverParam {int devLimit,techs2Find,GBLen;void(*notifyCb)(rfalNfcState);unsigned totalDuration;bool wakeupEnabled;int compMode;struct{int nfcidLen;uint8_t nfcid[10],SENS_RES[2],SEL_RES;}lmConfigPA;};
 constexpr int RFAL_NFC_LISTEN_TYPE_NFCA=1;
-struct rfalNfcDevice {int type=RFAL_NFC_LISTEN_TYPE_NFCA; struct {struct {struct {uint8_t sak=0;} selRes;struct {uint8_t anticollisionInfo=4,platformInfo=0;} sensRes;} nfca;} dev;uint8_t nfcidLen=4,nfcid[10]={2,0,0,1};};
+struct rfalNfcDevice {int type=RFAL_NFC_LISTEN_TYPE_NFCA,rfInterface=0; struct {struct {struct {uint8_t sak=0;} selRes;struct {uint8_t anticollisionInfo=4,platformInfo=0;} sensRes;} nfca;} dev;uint8_t nfcidLen=4,nfcid[10]={2,0,0,1};};
 struct SimNfc {
  void(*notify)(rfalNfcState)=nullptr;bool pending=false,tag_present=true,fail_discovery=false,fail_memory=false;
- rfalNfcDevice device;
- int rfalNfcDiscover(rfalNfcDiscoverParam* p){if(fail_discovery)return 1;notify=p->notifyCb;pending=true;return 0;}
- void rfalNfcWorker(){if(pending&&notify&&tag_present){pending=false;notify(RFAL_NFC_STATE_ACTIVATED);}}
- int rfalNfcGetActiveDevice(rfalNfcDevice** p){*p=&device;return 0;}
- int rfalNfcDeactivate(bool){pending=false;return 0;}
+ rfalNfcDevice device,listener_peer;
+ bool listen_supported=false,listen=false,reader_present=false,command_ready=false;
+ int state=RFAL_NFC_STATE_IDLE;
+ uint8_t incoming[256]={},last_reply[256]={};uint16_t incoming_len=0,last_reply_len=0;
+ int rfalNfcDiscover(const rfalNfcDiscoverParam* p){
+    if(fail_discovery)return 1;
+    listen=p->techs2Find==RFAL_NFC_LISTEN_TECH_A;
+    if(listen&&!listen_supported){listen=false;return ST_ERR_NOTSUPP;}
+    notify=p->notifyCb;pending=true;state=RFAL_NFC_STATE_START_DISCOVERY;return 0;
+ }
+ void rfalNfcWorker(){
+    if(pending&&(listen?reader_present:tag_present)){
+        pending=false;state=RFAL_NFC_STATE_ACTIVATED;
+        if(listen){listener_peer.type=RFAL_NFC_POLL_TYPE_NFCA;listener_peer.rfInterface=RFAL_NFC_INTERFACE_ISODEP;}
+        if(notify)notify(RFAL_NFC_STATE_ACTIVATED);
+    }
+ }
+ int rfalNfcGetState(){return state;}
+ int rfalNfcGetActiveDevice(rfalNfcDevice** p){*p=listen?&listener_peer:&device;return 0;}
+ int rfalNfcDeactivate(bool){pending=false;listen=false;command_ready=false;state=RFAL_NFC_STATE_IDLE;return 0;}
+ int rfalNfcDataExchangeStart(uint8_t* tx,uint16_t len,uint8_t** rx,uint16_t** count,uint32_t){
+    if(!listen||len>sizeof(last_reply))return 1;
+    if(len){memcpy(last_reply,tx,len);last_reply_len=len;}
+    *rx=incoming;*count=&incoming_len;return 0;
+ }
+ int rfalNfcDataExchangeGetStatus(){if(!reader_present)return 1;if(!command_ready)return ST_ERR_BUSY;command_ready=false;return ST_ERR_NONE;}
+ void inject_apdu(const uint8_t* bytes,uint16_t len){if(len<=sizeof(incoming)){memcpy(incoming,bytes,len);incoming_len=len;command_ready=true;}}
  void rfalNfcaPollerSleep(){}
  int rfalT2TPollerRead(int page,uint8_t* out,int size,uint16_t* received){if(size<16||(fail_memory&&page>0))return 1;for(int i=0;i<16;++i)out[i]=uint8_t(page*4+i);if(page==0){out[12]=0xe1;out[13]=0x10;out[14]=6;out[15]=0;}*received=16;return 0;}
 };

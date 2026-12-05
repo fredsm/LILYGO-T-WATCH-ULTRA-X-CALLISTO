@@ -67,7 +67,7 @@
 
 **NFC**
 - Read (ISO 14443 / 15693) · Write NDEF (text / URL / phone)
-- NFC (Card Info, NDEF, Memory, MIFARE Audit)
+- NFC (Reader / Writer, MIFARE Audit, Saved Cards, Emulator profile workflow; RF listen support pending)
 
 **WiFi tools**
 - Scanner (unified, explicit 60-second sessions; Stop, leave screen or screen-off ends the session) · WiFi survey + ping sweep · Port Scanner
@@ -119,7 +119,7 @@ Technique ports (MIT):
 
 ## Unified NFC and reader manager
 
-The **NFC** tool combines Card Info, NDEF Read/Write, Memory and MIFARE Audit.
+The **NFC** folder contains Reader / Writer (Card Info, NDEF and Memory), MIFARE Audit, Saved Cards and Emulator. See [NFC architecture](docs/nfc-architecture.md) for local NDEF profiles, the read-only emulator and the current driver limitation.
 The NFC radio status screen provides the same controls; the power switch keeps
 the reader rail enabled when desired. A one-shot operation can temporarily power
 the rail and restores its previous off state when finished. No scans run in the

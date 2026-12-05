@@ -13,6 +13,8 @@
 #include "esp_now_link.h"
 #include "wardriver_screen.h"
 #include "nfc_reader_manager.h"
+#include "nfc_emulator.h"
+#include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
 #include "subghz_manager.h"
 #include "ble_pair_audit.h"
@@ -434,6 +436,7 @@ void screenlock() {
     if (locked) return;
     locked = true;
     assist_cancel_all();
+    nfc_emulator_stop();nfc_saved_screen_stop();
     wifi_discovery_stop();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
@@ -451,6 +454,7 @@ void screenunlock() {
 void screenoff() {
     if (off) return;
     assist_cancel_all();
+    nfc_emulator_stop();nfc_saved_screen_stop();
     wifi_discovery_stop();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     gps_track_stop();

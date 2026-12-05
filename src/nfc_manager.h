@@ -1,0 +1,39 @@
+#pragma once
+#include <stdint.h>
+
+// Shared NFC hardware manager: reader, writer, MIFARE and emulator.
+// Main-loop service. All public calls are from the UI/application task;
+// callers must not access RFAL directly or call this from an ISR.
+enum class NfcOwner : uint8_t { None, Reader, Writer, Mifare, Emulator };
+enum class NfcReadMode : uint8_t { CardInfo, Ndef, Type2Memory };
+enum class NfcReadStatus : uint8_t { Invalid, Pending, Ok, Timeout, Cancelled, Unsupported, Error };
+enum class NfcPayloadKind : uint8_t { None, Text, Uri };
+using NfcRequest = uint32_t;
+struct NfcReadResult {
+    NfcReadStatus status = NfcReadStatus::Invalid;
+    uint8_t uid[10] = {}, uid_length = 0, sak = 0, atqa[2] = {};
+    bool nfca = false;
+    // Untrusted tag content. Never execute a URL or treat a UID as authentication.
+    char text[512] = {}; // human-readable summary, may be truncated
+    NfcPayloadKind payload_kind = NfcPayloadKind::None;
+    uint16_t payload_length = 0;
+    uint8_t payload[512] = {}; // exact bytes of first supported record
+    bool payload_complete = false;
+    uint16_t memory_length = 0;
+    uint8_t memory[1008] = {}; // Type 2 user data only, starting at page 4
+};
+// Explicit one-shot read. 0 means busy/disabled/invalid. Bounded timeout,
+// no background polling unless requested. A result belongs to its request
+// ID and is consumed on take. Unclaimed results expire after 30 seconds;
+// until then, a second read is rejected rather than stealing the result.
+NfcRequest nfc_reader_request(NfcReadMode mode, uint32_t timeout_ms = 10000);
+NfcReadStatus nfc_reader_status(NfcRequest request);
+bool nfc_reader_take(NfcRequest request, NfcReadResult& result);
+bool nfc_reader_cancel(NfcRequest request);
+void nfc_reader_tick();
+bool nfc_reader_acquire(NfcOwner owner);
+void nfc_reader_release(NfcOwner owner);
+NfcOwner nfc_reader_owner();
+bool nfc_reader_powered();
+bool nfc_reader_set_powered(bool on); // off cancels read; refuses active writer/MIFARE
+void nfc_reader_stop_all(); // UI/policy/radios-off; stops all sessions before cutting power

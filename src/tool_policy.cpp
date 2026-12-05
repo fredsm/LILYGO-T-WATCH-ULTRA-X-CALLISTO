@@ -12,6 +12,8 @@
 #include "gps_navigation_screen.h"
 #include "gps_manager.h"
 #include "nfc_screen.h"
+#include "nfc_emulator_screen.h"
+#include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
 #include "nfc_memory_screen.h"
 #include "wifi_screen.h"
@@ -100,6 +102,8 @@ void stop(const char* ref){
         case ToolId::Track: gps_track_stop();return;
         case ToolId::NfcReader: nfc_tools_stop();nfc_write_screen_stop();nfc_memory_screen_stop();return;
         case ToolId::Mifare: mifare_screen_stop();return;
+        case ToolId::NfcEmulator: nfc_emulator_screen_stop();return;
+        case ToolId::NfcSaved: nfc_saved_screen_stop();return;
         case ToolId::BleScanner: ble_signatures_stop();bpa_stop();ble_pair_screen_stop();return;
         case ToolId::Drone: drone_screen_stop();return;
         case ToolId::Gatt: gatt_explorer_screen_stop();return;

@@ -8,6 +8,8 @@
 #include "map_screen.h"
 #include "gps_navigation_screen.h"
 #include "nfc_screen.h"
+#include "nfc_emulator_screen.h"
+#include "nfc_saved_screen.h"
 #include "mifare_screen.h"
 #include "drone_screen.h"
 #include "gatt_explorer_screen.h"

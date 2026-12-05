@@ -129,7 +129,7 @@ int main(){
     CHECK(tool_catalog_shortcut_index("feature:wifi-audit/library")==-1);
     unsigned folders=0;
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i)if(tool_catalog_entry(i)->kind==ToolKind::Folder)++folders;
-    CHECK(folders==7&&TOOL_CHILD_COUNT==22);
+    CHECK(folders==7&&TOOL_CHILD_COUNT==24);
     CHECK(!parse("shortcuts.tools=tool:api/adsb,tool:api/adsb",new_tool));
     CHECK(parse("tools.order=tool:api/adsb,Time\ntools.hide=tool:api/adsb",new_tool));
     CHECK(new_tool.tool_count==LAYOUT_TOOL_COUNT&&new_tool.tools[0]==layout_tool_id("Time"));
@@ -258,7 +258,7 @@ int main(){
     CHECK(tool_catalog_open(ToolId::Lora));CHECK(lora_radio_screen_is_active()&&!subghz_active());
     CHECK(label(lv_screen_active(),"LoRa TX"));CHECK(lora_radio_screen_back());
     CHECK(tool_catalog_open(ToolId::Nfc));CHECK(tool_folder_active());
-    CHECK(label(lv_screen_active(),"NFC Reader / Writer")&&label(lv_screen_active(),"MIFARE Audit"));
+    CHECK(label(lv_screen_active(),"NFC Reader / Writer")&&label(lv_screen_active(),"MIFARE Audit")&&label(lv_screen_active(),"Emulator")&&label(lv_screen_active(),"Saved Cards"));
     CHECK(tool_folder_back());
     CHECK(tool_catalog_open(ToolId::BleAudit));CHECK(tool_folder_active());
     CHECK(label(lv_screen_active(),"Advertisement Audit")&&label(lv_screen_active(),"GATT Explorer"));

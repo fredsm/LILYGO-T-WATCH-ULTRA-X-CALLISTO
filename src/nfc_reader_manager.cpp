@@ -1,4 +1,6 @@
-#include "nfc_reader_manager.h"
+#include "nfc_manager.h"
+#include "nfc_emulator.h"
+#include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
 #include "mifare_screen.h"
 #include "spi_bus_manager.h"
@@ -118,6 +120,7 @@ bool nfc_reader_powered() { return instance.pmu.isEnableDLDO1(); }
 NfcOwner nfc_reader_owner() { return owner; }
 bool nfc_reader_acquire(NfcOwner who) {
     if (who==NfcOwner::None || owner!=NfcOwner::None || !tool_policy_enabled("NFC") ||
+        (who==NfcOwner::Emulator&&!tool_policy_enabled("tool:nfc/emulator")) ||
         !spi_bus_ui_ready(SpiClient::Nfc)) return false;
     owner=who;
     power(true);
@@ -131,6 +134,7 @@ void nfc_reader_release(NfcOwner who) {
 }
 bool nfc_reader_set_powered(bool on) {
     if (on && !tool_policy_enabled("NFC")) return false;
+    if (!on && owner==NfcOwner::Emulator)nfc_emulator_stop();
     if (!on && owner==NfcOwner::Reader) finish(NfcReadStatus::Cancelled);
     if (!on && owner!=NfcOwner::None) return false;
     manual_power=on;
@@ -138,6 +142,8 @@ bool nfc_reader_set_powered(bool on) {
     return true;
 }
 void nfc_reader_stop_all() {
+    nfc_emulator_stop();
+    nfc_saved_screen_stop();
     nfc_write_screen_stop();
     mifare_screen_stop();
     nfc_reader_set_powered(false);
@@ -168,6 +174,7 @@ bool nfc_reader_cancel(NfcRequest id) {
     finish(NfcReadStatus::Cancelled); return true;
 }
 void nfc_reader_tick() {
+    if(owner==NfcOwner::Emulator){nfc_emulator_tick();return;}
     if (owner!=NfcOwner::Reader) {
         if(request&&millis()-finished>=30000){request=0;result=NfcReadResult{};}
         return;
