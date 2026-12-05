@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/vault_manager.h"
+#include "../../src/memory_manager.h"
 #include "../../src/vault_screen.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
@@ -26,6 +27,16 @@ int main(){
     assert(tool_catalog_open(ToolId::Vault));pump();assert(vault_screen_is_active()&&label(lv_screen_active(),"Create Vault"));
     assert(vault::create("a strong test passphrase")==vault::Result::Ok);
     vault_screen_show();pump();assert(label(lv_screen_active(),"UNLOCKED"));
+    assert(tw_memory::stats(MemoryOwner::VaultUI).bytes==0);
+    auto* add=label(lv_screen_active(),"New record");assert(add);
+    sim_heap_mock::fail_psram=true;
+    lv_obj_send_event(lv_obj_get_parent(add),LV_EVENT_CLICKED,nullptr);pump();
+    assert(label(lv_screen_active(),"Not enough PSRAM for Vault."));
+    assert(tw_memory::stats(MemoryOwner::VaultUI).bytes==0);
+    sim_heap_mock::fail_psram=false;
+    lv_obj_send_event(lv_obj_get_parent(add),LV_EVENT_CLICKED,nullptr);pump();
+    assert(tw_memory::stats(MemoryOwner::VaultUI).bytes>0);
+    assert(vault_screen_back());pump();assert(tw_memory::stats(MemoryOwner::VaultUI).bytes==0);
     assert(vault_screen_back());pump();assert(vault::state()==vault::State::PermittedLock);
     assert(tool_catalog_open(ToolId::Vault));pump();assert(label(lv_screen_active(),"PERMITTED LOCK"));
     assert(vault::unlock("a strong test passphrase")==vault::Result::Ok);

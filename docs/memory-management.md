@@ -38,6 +38,37 @@ globally override that policy or move DMA/ISR data into PSRAM.
   the linker map and a static section/symbol memory report; these exclude
   runtime allocation and must be compared with actual watch diagnostics.
 
+## Manager allocation standard
+- Synchronous manager calls share the caller's task stack. A manager is not a
+  task by default. Keep only resource ownership, synchronization and small
+  control state in SRAM. Immutable lookup tables belong in flash.
+- Allocate application-sized buffers in PSRAM explicitly; do not consume
+  internal radio heap on an external allocation failure. Use bounded,
+  owner-tracked buffers with clear ownership, release on stop or exit, and
+  handle allocation failure. Do not place ISR or DMA-specific buffers there
+  unless the driver explicitly supports it.
+- Vault UI editor/list/confirmation data and pending jobs are lazy PSRAM
+  allocations; sensitive memory is scrubbed on release. The access history
+  is a lazy 32-entry PSRAM ring retained until reboot. Vault SD operations
+  stream authenticated chunks directly; commit readback verifies against the
+  original index without a second index or a full ciphertext copy. Existing
+  on-card format, alternating slots, authentication and permissions remain.
+- Storage keeps its bounded FIFO descriptors in PSRAM; payloads >=1 KiB
+  never fall back to internal SRAM. The storage lease and queue lock stay
+  internal. Assist uses lazy PSRAM for its request/result data and tracks
+  its temporary audio upload buffer. WiFi credential fetches use a short-lived
+  scrubbed PSRAM record instead of placing the record on the caller's stack.
+- Vault keeps an on-demand 8 KiB worker stack rather than nesting a blocking
+  Vault operation inside the SD FIFO worker (which services writes and
+  maintenance under different lease rules). Its allocation and active stack
+  are visible in Memory Details. Do not reduce crypto/HTTP or hardware task
+  stack sizes without target high-water measurements.
+- Audio, GPS, radio, Bluetooth, SPI, I2C and NFC managers already keep small
+  control state and use their existing driver lifecycles. Preserve hardware
+  buffers, critical synchronization and existing long-lived workers.
+- Compare linked DRAM and live heap/contiguous-block readings with both
+  radios off and individually enabled before changing driver allocations.
+
 ## Shared SDK 1.2
 The function table is append-only. Existing 1.0/1.1 packages remain valid.
 A session can allocate zeroed PSRAM buffers through memory_alloc, memory_read,

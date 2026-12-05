@@ -13,20 +13,28 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 namespace {
 constexpr uint32_t REC_CAP_MS=8000;
-struct Config {char host[16]{};unsigned port=0;char ssid[40]{},pass[68]{};} config;
+struct Config {char host[16]{};unsigned port=0;char ssid[40]{},pass[68]{};};
+struct AssistData {
+    Config config{};
+    char upload_path[48]{},transcript[256]{},reply[600]{};
+};
+// The last result remains available to the caller until the next request,
+// but the whole data block is allocated only on first use, in PSRAM.
+AssistData* data=nullptr;
 AssistState state=AssistState::Idle;
 uint32_t token=0,serial=0,s_voice_session=0,s_upl_start=0;
-char s_upload_path[48]{},s_you_txt[256]{},s_reply_txt[600]{},status[96]{};
+char status[96]{};
 const char* admission_error="";
 uint8_t* s_wav=nullptr;size_t s_wav_len=0;
 std::atomic<bool> s_upl_done{true},s_cancel{false};
 bool s_success=false;
 void set_status(const char* msg){strlcpy(status,msg,sizeof(status));}
 bool cancelled(){return s_cancel||radio_manager_stats().suspended;}
-void fail(const char* msg){s_you_txt[0]=0;strlcpy(s_reply_txt,msg,sizeof(s_reply_txt));s_success=false;}
+void fail(const char* msg){data->transcript[0]=0;strlcpy(data->reply,msg,sizeof(data->reply));s_success=false;}
 static bool load_wav(const char* path);
 bool live(){return state==AssistState::Recording||state==AssistState::Saving||state==AssistState::Uploading||state==AssistState::Cancelling;}
 bool read_line(File& f,char* out,size_t cap){
@@ -41,7 +49,7 @@ bool read_line(File& f,char* out,size_t cap){
 // Explicit RFC1918 address only. No DNS, default hotspot, public internet,
 // implicit remote address, or redirect. The local server protocol is unchanged.
 bool load_config(){
-    config={};StorageAccess sd;
+    data->config={};StorageAccess sd;
     if(!sd){admission_error="SD unavailable";return false;}
     File server=SD.open("/assist.txt",FILE_READ);
     char endpoint[40]{};
@@ -53,24 +61,24 @@ bool load_config(){
        !(a==10||(a==172&&b>=16&&b<=31)||(a==192&&b==168))){
         admission_error="Use private IPv4:port in /assist.txt";return false;
     }
-    snprintf(config.host,sizeof(config.host),"%u.%u.%u.%u",a,b,c,d);config.port=port;
+    snprintf(data->config.host,sizeof(data->config.host),"%u.%u.%u.%u",a,b,c,d);data->config.port=port;
     File network=SD.open("/wifi2.txt",FILE_READ);
-    if(!network||network.size()>512||!read_line(network,config.ssid,sizeof(config.ssid))){
+    if(!network||network.size()>512||!read_line(network,data->config.ssid,sizeof(data->config.ssid))){
         admission_error="Set /wifi2.txt (SSID and password)";return false;
     }
     while(network.available()){
         String line=network.readStringUntil('\n');line.trim();
         if(!line.length()||line[0]=='#')continue;
-        if(line.length()>=sizeof(config.pass)){admission_error="WiFi password too long";return false;}
-        line.toCharArray(config.pass,sizeof(config.pass));break;
+        if(line.length()>=sizeof(data->config.pass)){admission_error="WiFi password too long";return false;}
+        line.toCharArray(data->config.pass,sizeof(data->config.pass));break;
     }
     network.close();return true;
 }
 static void run_upload()
 {
     if(cancelled()){fail("Upload cancelled");return;}
-    if(!load_wav(s_upload_path)){fail("Audio read error");return;}
-    const char* ssid=config.ssid;const char* pass=config.pass;
+    if(!load_wav(data->upload_path)){fail("Audio read error");return;}
+    const char* ssid=data->config.ssid;const char* pass=data->config.pass;
     if(cancelled()){fail("Upload cancelled");return;}
     if(!WiFi.mode(WIFI_STA)){fail("WiFi unavailable");return;}
     if(WiFi.status()!=WL_CONNECTED || !(WiFi.SSID()==String(ssid))){
@@ -98,15 +106,15 @@ static void run_upload()
     vTaskDelay(pdMS_TO_TICKS(800));    // margine per l'ARP del gateway
 
 
-    const char* host=config.host;
+    const char* host=data->config.host;
 
     // Sonda TCP grezza verso il servizio: apre e chiude una connessione a vuoto.
     // Sveglia il link e conferma la raggiungibilita' prima del POST da 180KB.
     for (int p = 1; p <= 5 && !cancelled(); p++) {
         WiFiClient probe;
         probe.setTimeout(4);
-        bool up = probe.connect(host, config.port, 4000);
-        Serial.printf("[VOICE] sonda %d connect(%s:%d)=%d\n", p, host, config.port, up);
+        bool up = probe.connect(host, data->config.port, 4000);
+        Serial.printf("[VOICE] sonda %d connect(%s:%d)=%d\n", p, host, data->config.port, up);
         probe.stop();
         if (up) break;
         vTaskDelay(pdMS_TO_TICKS(700));
@@ -114,9 +122,9 @@ static void run_upload()
 
     if(cancelled()){fail("Upload cancelled");return;}
     char url[96];
-    snprintf(url, sizeof(url), "http://%s:%d/api/voice?format=text", host, config.port);
+    snprintf(url, sizeof(url), "http://%s:%d/api/voice?format=text", host, data->config.port);
     Serial.printf("[VOICE] POST -> %s  (wav %u byte)\n", url, (unsigned)s_wav_len);
-    s_you_txt[0] = '\0'; s_reply_txt[0] = '\0';
+    data->transcript[0] = '\0'; data->reply[0] = '\0';
 
     bool ok = false;
     for (int attempt = 1; attempt <= 1 && !ok && !cancelled(); attempt++) {
@@ -127,7 +135,7 @@ static void run_upload()
         http.setReuse(false);
         if (!http.begin(cli, url)) {
             Serial.printf("[VOICE] tent.%d http.begin FALLITO\n", attempt);
-            snprintf(s_reply_txt, sizeof(s_reply_txt),
+            snprintf(data->reply, sizeof(data->reply),
                      "Cannot reach server %s (attempt %d)", host, attempt);
             vTaskDelay(pdMS_TO_TICKS(1200));
             continue;
@@ -140,14 +148,14 @@ static void run_upload()
             String body = http.getString();
             int sep = body.indexOf("\n---\n");
             if (sep >= 0) {
-                strlcpy(s_you_txt, body.substring(0, sep).c_str(), sizeof(s_you_txt));
-                strlcpy(s_reply_txt, body.substring(sep + 5).c_str(), sizeof(s_reply_txt));
+                strlcpy(data->transcript, body.substring(0, sep).c_str(), sizeof(data->transcript));
+                strlcpy(data->reply, body.substring(sep + 5).c_str(), sizeof(data->reply));
             } else {
-                strlcpy(s_reply_txt, body.c_str(), sizeof(s_reply_txt));
+                strlcpy(data->reply, body.c_str(), sizeof(data->reply));
             }
             ok = true;s_success=true;
         } else {
-            snprintf(s_reply_txt, sizeof(s_reply_txt),
+            snprintf(data->reply, sizeof(data->reply),
                      "HTTP error %d (attempt %d/1) server %s local %s",
                      code, attempt, host, WiFi.localIP().toString().c_str());
             vTaskDelay(pdMS_TO_TICKS(1200));
@@ -167,7 +175,7 @@ static void upload_task(void*){
         else{run_upload();WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
         radio_job_end(RadioJob::Voice);
     }
-    free(s_wav);s_wav=nullptr;s_wav_len=0;
+    tw_memory::release(MemoryOwner::Voice,s_wav,s_wav_len);s_wav=nullptr;s_wav_len=0;
     s_upl_done=true;
     tw_memory::stack_leave(MemoryOwner::Voice,16384);vTaskDelete(nullptr);
 }
@@ -179,7 +187,7 @@ static bool load_wav(const char* path){
     if(!f)return false;
     size_t sz=f.size();
     if(sz<45 || sz>2*1024*1024){f.close();return false;}
-    auto* buf=static_cast<uint8_t*>(heap_caps_malloc(sz,MALLOC_CAP_SPIRAM));
+    auto* buf=static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::Voice,sz));
     if(!buf){f.close();return false;}
     size_t pos=0;
     while(pos<sz && !cancelled() && storage_stats().media){
@@ -189,7 +197,7 @@ static bool load_wav(const char* path){
         pos+=n;vTaskDelay(1);
     }
     f.close();
-    if(pos!=sz){free(buf);return false;}
+    if(pos!=sz){tw_memory::release(MemoryOwner::Voice,buf,sz);return false;}
     s_wav=buf;s_wav_len=sz;return true;
 }
 
@@ -200,11 +208,12 @@ uint32_t assist_start(){
     if(!tool_policy_enabled("Assist")){admission_error="Assist disabled";return 0;}
     if(live()||!s_upl_done||mic_rec_is_recording()){admission_error="Audio busy - try again";return 0;}
     if(WiFi.getMode()!=WIFI_OFF || radio_job_busy()||radio_session_active()!=RadioSession::None||radio_manager_stats().suspended){admission_error="Turn WiFi off before speaking";return 0;}
-    if(!load_config()){memset(config.pass,0,sizeof(config.pass));return 0;}
-    if(!mic_rec_start_voice()){admission_error=mic_rec_status_text();memset(config.pass,0,sizeof(config.pass));return 0;}
+    if(!data){auto* p=tw_memory::allocate(MemoryOwner::Voice,sizeof(AssistData));if(!p){admission_error="Not enough PSRAM";return 0;}data=new(p) AssistData{};}
+    if(!load_config()){memset(data->config.pass,0,sizeof(data->config.pass));return 0;}
+    if(!mic_rec_start_voice()){admission_error=mic_rec_status_text();memset(data->config.pass,0,sizeof(data->config.pass));return 0;}
     if(++serial==0)++serial;token=serial;
     s_voice_session=mic_rec_session();s_cancel=false;s_success=false;
-    s_you_txt[0]=s_reply_txt[0]=0;
+    data->transcript[0]=data->reply[0]=0;
     state=AssistState::Recording;set_status("Recording");return token;
 }
 const char* assist_start_error(){return admission_error;}
@@ -227,8 +236,8 @@ bool assist_result(uint32_t t,AssistResult& out){
     strlcpy(out.status,status,sizeof(out.status));
     if(state==AssistState::Recording){out.elapsed_ms=mic_rec_elapsed_ms();out.level=mic_rec_level();}
     if(state==AssistState::Complete||state==AssistState::Failed){
-        strlcpy(out.transcript,s_you_txt,sizeof(out.transcript));
-        strlcpy(out.response,s_reply_txt,sizeof(out.response));
+        strlcpy(out.transcript,data->transcript,sizeof(out.transcript));
+        strlcpy(out.response,data->reply,sizeof(out.response));
     }
     return true;
 }
@@ -237,9 +246,9 @@ void assist_manager_tick(){
         if(mic_rec_session()!=s_voice_session||!mic_rec_is_recording()||mic_rec_elapsed_ms()>=REC_CAP_MS)assist_finish(token);
     }
     if(state==AssistState::Saving&&(mic_rec_session()!=s_voice_session||!mic_rec_is_recording())){
-        if(mic_rec_session()!=s_voice_session||!mic_rec_saved()||!mic_rec_copy_path(s_upload_path,sizeof(s_upload_path))){
+        if(mic_rec_session()!=s_voice_session||!mic_rec_saved()||!mic_rec_copy_path(data->upload_path,sizeof(data->upload_path))){
             fail(mic_rec_session()!=s_voice_session?"Recording changed":mic_rec_status_text());
-            state=AssistState::Failed;set_status("Recording failed");memset(config.pass,0,sizeof(config.pass));return;
+            state=AssistState::Failed;set_status("Recording failed");memset(data->config.pass,0,sizeof(data->config.pass));return;
         }
         s_upl_done=false;s_upl_start=millis();state=AssistState::Uploading;set_status("Waiting for assistant response...");
         if(watch_tasks::start_background(upload_task,"voice_up",16384,nullptr)!=pdPASS){
@@ -249,11 +258,11 @@ void assist_manager_tick(){
     if(state==AssistState::Uploading){
         if(s_upl_done){
             state=s_success?AssistState::Complete:AssistState::Failed;
-            set_status(s_success?"Ready":"Request failed");memset(config.pass,0,sizeof(config.pass));
+            set_status(s_success?"Ready":"Request failed");memset(data->config.pass,0,sizeof(data->config.pass));
         }else if(millis()-s_upl_start>100000){assist_cancel(token);set_status("Timeout - waiting for cleanup...");}
     }
     if(state==AssistState::Cancelling&&s_upl_done&&(!mic_rec_is_recording()||mic_rec_session()!=s_voice_session)){
-        memset(config.pass,0,sizeof(config.pass));s_you_txt[0]=s_reply_txt[0]=0;
+        memset(data->config.pass,0,sizeof(data->config.pass));data->transcript[0]=data->reply[0]=0;
         state=AssistState::Cancelled;set_status("Cancelled");
     }
 }

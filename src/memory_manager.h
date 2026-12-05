@@ -15,7 +15,8 @@
  X(Camera,"Cameras") X(PortScan,"Port Scanner") X(PingSweep,"Ping Sweep") \
  X(Addon,"Add-on buffers") X(Lua,"Lua VM") X(Storage,"Storage") X(CameraAudit,"Camera Audit") \
  X(Weather,"Weather") X(TimeSync,"Time sync") X(Voice,"Voice") X(Mic,"Mic recorder") \
- X(WakeWord,"Wake word") X(Layout,"Layout download") X(Catalog,"Add-on catalog")
+ X(WakeWord,"Wake word") X(Layout,"Layout download") X(Catalog,"Add-on catalog") \
+ X(Vault,"Vault working data") X(VaultUI,"Vault UI") X(VaultAudit,"Vault access history") X(Encryption,"Encryption")
 enum class MemoryOwner : uint8_t {
 #define X(id,label) id,
  TW_MEMORY_OWNERS(X)

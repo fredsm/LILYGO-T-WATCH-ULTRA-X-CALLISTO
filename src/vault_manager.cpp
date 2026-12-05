@@ -1,4 +1,5 @@
 #include "vault_manager.h"
+#include "memory_manager.h"
 #include "encryption_manager.h"
 #include "encryption_sd.h"
 #include "storage_manager.h"
@@ -27,8 +28,8 @@ struct Secret {
 };
 template<class T> struct Heap {
     T* p=nullptr;
-    Heap(){p=static_cast<T*>(storage_allocate(sizeof(T)));if(p){new(p) T{};}}
-    ~Heap(){if(p){encryption::clear(p,sizeof(T));free(p);}}
+    Heap(){p=static_cast<T*>(tw_memory::allocate(MemoryOwner::Vault,sizeof(T)));if(p){new(p) T{};}}
+    ~Heap(){if(p){encryption::clear(p,sizeof(T));tw_memory::release(MemoryOwner::Vault,p,sizeof(T));}}
     explicit operator bool()const{return p;}
     T& operator*(){return *p;}
     T* operator->(){return p;}
@@ -53,17 +54,24 @@ std::atomic<State> mode{State::Locked};
 std::atomic<bool> exists{false};
 std::atomic<unsigned> epoch{0};
 encryption::SessionKey master;
-Audit history[32]{};size_t head=0,used=0;
+constexpr size_t history_capacity=32;
+Audit* history=nullptr;size_t head=0,used=0;
 struct Guard {
     std::unique_lock<std::mutex> lock;
     Guard():lock(mutex){if(mode.load()!=State::Unlocked)master.reset();}
     ~Guard(){if(mode.load()!=State::Unlocked)master.reset();}
 };
 void log_access(const char* ref,const char* id,Result result){
+    // Keep the ring out of internal RAM and do not reserve it before first use.
+    if(!history){
+        history=static_cast<Audit*>(tw_memory::allocate(MemoryOwner::VaultAudit,history_capacity*sizeof(Audit)));
+        if(!history)return; // best-effort audit; never weakens the access decision
+        for(size_t i=0;i<history_capacity;++i)new(history+i) Audit{};
+    }
     auto& a=history[head];a=Audit{};a.time_ms=millis();a.result=result;
     if(ref)snprintf(a.tool,sizeof(a.tool),"%s",ref);
     if(id&&strlen(id)==32){bool valid=true;for(unsigned i=0;i<32;++i)if(!((id[i]>='0'&&id[i]<='9')||(id[i]>='a'&&id[i]<='f')))valid=false;if(valid)snprintf(a.id,sizeof(a.id),"%s",id);}
-    head=(head+1)%32;if(used<32)++used;
+    head=(head+1)%history_capacity;if(used<history_capacity)++used;
 }
 bool hex(const char* s,size_t n){
     if(!s||strlen(s)!=n)return false;
@@ -130,15 +138,47 @@ bool write_bytes(const std::string& path,const uint8_t* in,size_t n){
     if(!ok)return false;auto check=SD.open(path.c_str(),FILE_READ);
     ok=check&&check.size()==n;check.close();return ok;
 }
+// Callers already hold a StorageAccess lease. Stream directly between FAT
+// and the authenticated chunk engine; no full ciphertext allocation.
+struct Transfer {const uint8_t* source;uint8_t* dest;size_t left;bool compare;};
+bool read_transfer(void* v,uint8_t* p,size_t n){
+    auto& t=*static_cast<Transfer*>(v);if(n>t.left)return false;
+    memcpy(p,t.source,n);t.source+=n;t.left-=n;return true;
+}
+bool write_transfer(void* v,const uint8_t* p,size_t n){
+    auto& t=*static_cast<Transfer*>(v);if(n>t.left)return false;
+    if(t.compare){if(memcmp(t.source,p,n))return false;t.source+=n;}
+    else{memcpy(t.dest,p,n);t.dest+=n;}
+    t.left-=n;return true;
+}
+bool file_read(void* v,uint8_t* p,size_t n){return static_cast<File*>(v)->read(p,n)==n;}
+bool file_write(void* v,const uint8_t* p,size_t n){return static_cast<File*>(v)->write(p,n)==n;}
+Result decode_cipher(const std::string& path,KeyView key,Transfer& t,size_t n){
+    auto f=SD.open(path.c_str(),FILE_READ);
+    const auto cap=encryption::encrypted_size(n);
+    auto rc=f&&cap&&f.size()==cap?encryption::decrypt_stream(key,cap,file_read,&f,write_transfer,&t):encryption::Result::Io;
+    f.close();
+    return rc==encryption::Result::Ok&&!t.left?Result::Ok:rc==encryption::Result::Authentication?Result::Authentication:rc==encryption::Result::NoMemory?Result::Limit:Result::Io;
+}
 Result read_cipher(const std::string& path,KeyView key,void* out,size_t n){
-    size_t cap=size_t(encryption::encrypted_size(n));auto* b=static_cast<uint8_t*>(storage_allocate(cap));if(!b)return Result::Limit;
-    size_t written=0;bool ok=read_bytes(path,b,cap);auto rc=ok?encryption::decrypt(key,b,cap,static_cast<uint8_t*>(out),n,written):encryption::Result::Io;free(b);
-    return rc==encryption::Result::Ok&&written==n?Result::Ok:rc==encryption::Result::Authentication?Result::Authentication:Result::Io;
+    Transfer t{nullptr,static_cast<uint8_t*>(out),n,false};
+    auto rc=decode_cipher(path,key,t,n);
+    if(rc!=Result::Ok)encryption::clear(out,n);
+    return rc;
+}
+Result verify_cipher(const std::string& path,KeyView key,const void* expected,size_t n){
+    Transfer t{static_cast<const uint8_t*>(expected),nullptr,n,true};
+    return decode_cipher(path,key,t,n);
 }
 Result write_cipher(const std::string& path,KeyView key,const void* in,size_t n){
-    size_t cap=size_t(encryption::encrypted_size(n));auto* b=static_cast<uint8_t*>(storage_allocate(cap));if(!b)return Result::Limit;
-    size_t written=0;bool ok=encryption::encrypt(key,static_cast<const uint8_t*>(in),n,b,cap,written)==encryption::Result::Ok&&written==cap&&write_bytes(path,b,cap);
-    free(b);return ok?Result::Ok:Result::Io;
+    auto f=SD.open(path.c_str(),FILE_WRITE);
+    Transfer t{static_cast<const uint8_t*>(in),nullptr,n,false};
+    auto rc=f?encryption::encrypt_stream(key,n,read_transfer,&t,file_write,&f):encryption::Result::Io;
+    f.flush();f.close();
+    if(rc!=encryption::Result::Ok||t.left)return rc==encryption::Result::NoMemory?Result::Limit:Result::Io;
+    auto check=SD.open(path.c_str(),FILE_READ);
+    bool ok=check&&check.size()==encryption::encrypted_size(n);check.close();
+    return ok?Result::Ok:Result::Io;
 }
 Result load(Index& idx,Secret& device){
     char a[35];if(!exists.load()||!anchor(a)||!device_key(device))return Result::Missing;
@@ -151,9 +191,8 @@ Result commit(Index& idx,Secret& device,uint32_t gen){
     // anchor commits. Never accept a stale SD index with a different token.
     if(!random_id(idx.token)||!media(gen))return Result::Io;
     auto path=index_path(slot);auto rc=write_cipher(path,device.view(),&idx,sizeof(idx));
-    Heap<Index> verify;
-    if(rc!=Result::Ok||!verify||read_cipher(path,device.view(),verify.p,sizeof(idx))!=Result::Ok||
-       memcmp(verify.p,&idx,sizeof(idx))||!media(gen)||!store_anchor(idx.token,slot))return Result::Io;
+    if(rc!=Result::Ok||verify_cipher(path,device.view(),&idx,sizeof(idx))!=Result::Ok||
+       !media(gen)||!store_anchor(idx.token,slot))return Result::Io;
     exists.store(true);return Result::Ok;
 }
 Item* find(Index& idx,const char* id){
@@ -176,9 +215,7 @@ Result write_record(Item& item,const Record& record,Secret& key){
     if(!new_blob(item.blob))return Result::Io;
     auto rc=write_cipher(blob_path(item.blob),key.view(),data.p,sizeof(Content));
     if(rc!=Result::Ok)return rc;
-    Heap<Content> checked;
-    if(!checked||read_cipher(blob_path(item.blob),key.view(),checked.p,sizeof(Content))!=Result::Ok||
-       memcmp(checked.p,data.p,sizeof(Content)))return Result::Io;
+    if(verify_cipher(blob_path(item.blob),key.view(),data.p,sizeof(Content))!=Result::Ok)return Result::Io;
     return Result::Ok;
 }
 bool admin(){return mode.load()==State::Unlocked&&encryption::valid_key(master.view());}
@@ -214,13 +251,13 @@ Result add_locked(Index& idx,Secret& device,const Record& record,const Grants& g
 bool valid_name(const char* n){if(!n||!n[0]||strlen(n)>48)return false;for(;*n;++n)if(!((*n>='a'&&*n<='z')||(*n>='A'&&*n<='Z')||(*n>='0'&&*n<='9')||*n=='-'||*n=='_'))return false;return true;}
 bool copy_cipher(const std::string& src,const std::string& dest,uint32_t gen){
     if(SD.exists(dest.c_str()))return false;auto in=SD.open(src.c_str(),FILE_READ);if(!in)return false;auto out=SD.open(dest.c_str(),FILE_WRITE);
-    auto* buf=static_cast<uint8_t*>(storage_allocate(4096));bool ok=out&&buf;size_t left=in.size();
+    auto* buf=static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::Vault,4096));bool ok=out&&buf;size_t left=in.size();
     while(ok&&left){size_t n=std::min<size_t>(left,4096);ok=media(gen)&&in.read(buf,n)==n&&out.write(buf,n)==n;left-=n;
 #ifndef TWATCH_SIMULATOR
         delay(1);
 #endif
     }
-    out.flush();out.close();in.close();free(buf);if(!ok&&media(gen))SD.remove(dest.c_str());return ok;
+    out.flush();out.close();in.close();tw_memory::release(MemoryOwner::Vault,buf,4096);if(!ok&&media(gen))SD.remove(dest.c_str());return ok;
 }
 }
 void init(){
@@ -402,7 +439,7 @@ Result wifi_save(const char* ssid,const char* password){
         if(!found){char id[id_size];rc=add(r,grants,id);}}
     encryption::clear(&r,sizeof(r));return rc;
 }
-size_t audit(Audit* out,size_t capacity){Guard guard;size_t n=std::min(capacity,used);for(size_t i=0;i<n;++i)out[i]=history[(head+32-1-i)%32];return n;}
+size_t audit(Audit* out,size_t capacity){Guard guard;if(!out||!history)return 0;size_t n=std::min(capacity,used);for(size_t i=0;i<n;++i)out[i]=history[(head+history_capacity-1-i)%history_capacity];return n;}
 Result import_file(const char* path,const char* title,const Grants& grants,char* out_id){
     Guard guard;if(!admin())return Result::Locked;if(!path||!title||!title[0]||strlen(title)>64||!valid_grants(grants))return Result::Invalid;
     StorageAccess access;if(!access)return Result::Io;

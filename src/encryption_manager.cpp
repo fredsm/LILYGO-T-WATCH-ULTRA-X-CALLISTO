@@ -7,6 +7,7 @@
 #include <esp_system.h>
 #include <esp_random.h>
 #include <esp_heap_caps.h>
+#include "memory_manager.h"
 #include <bootloader_random.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/gcm.h>
@@ -66,13 +67,20 @@ struct Buffers {
     size_t size; uint8_t* p;
     explicit Buffers(size_t n):size(n),p(nullptr){
 #if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
-        if(n>=1024)p=static_cast<uint8_t*>(heap_caps_malloc(n,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+        if(n>=1024)p=static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::Encryption,n));
         else p=static_cast<uint8_t*>(malloc(n));
 #else
         p=static_cast<uint8_t*>(malloc(n));
 #endif
     }
-    ~Buffers(){if(p){clear(p,size);free(p);}}
+    ~Buffers(){if(p){clear(p,size);
+#if (defined(ARDUINO) || defined(ESP_PLATFORM)) && !defined(TWATCH_SIMULATOR)
+        if(size>=1024)tw_memory::release(MemoryOwner::Encryption,p,size);
+        else free(p);
+#else
+        free(p);
+#endif
+    }}
 };
 uint64_t records(uint64_t n){return n?(n+chunk_bytes-1)/chunk_bytes:1;}
 Result transform(bool enc,KeyView k,uint64_t size,Read read,void* ri,Write write,void* wi){

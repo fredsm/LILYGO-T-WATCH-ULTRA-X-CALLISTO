@@ -2,6 +2,7 @@
 #include "vault_manager.h"
 #include "encryption_manager.h"
 #include "storage_manager.h"
+#include "memory_manager.h"
 #include "wifi_creds.h"
 #include "tool_policy.h"
 #include "tools_screen.h"
@@ -30,20 +31,33 @@ lv_obj_t *screen=nullptr,*keyboard=nullptr,*status=nullptr,*fields[10]{},*drop=n
 lv_timer_t* timer=nullptr;
 Job* job=nullptr;
 Page page=Page::Home;
-Entry entries[max_records]{};size_t count=0;
-Record editing{};Grants grants{};
+struct UiData {
+    Entry entries[max_records]{};size_t count=0;
+    Record editing{};Grants grants{};encryption::SessionKey confirm_key;
+};
+UiData* ui=nullptr;
 char selected[id_size]{};
 std::string message;
 bool editing_existing=false,revealed=false,confirming=false;
-encryption::SessionKey confirm_key;
 uint32_t last_action=0;
 constexpr uint32_t idle_ms=60000;
 void render();
 void fetch_list();
+void show_error(const char*);
 void touch(){last_action=lv_tick_get();}
 void scrub_fields(){for(auto* f:fields)if(f&&lv_obj_is_valid(f))lv_textarea_set_text(f,"");}
 void scrub_labels(lv_obj_t* node){if(!node)return;if(lv_obj_check_type(node,&lv_label_class))lv_label_set_text(node,"");for(unsigned i=0;i<lv_obj_get_child_count(node);++i)scrub_labels(lv_obj_get_child(node,i));}
-void scrub(){scrub_fields();encryption::clear(&editing,sizeof(editing));encryption::clear(entries,sizeof(entries));count=0;grants=Grants{};selected[0]=0;confirm_key.reset();confirming=false;revealed=false;editing_existing=false;}
+bool ensure_ui(){
+    if(ui)return true;
+    auto* p=tw_memory::allocate(MemoryOwner::VaultUI,sizeof(UiData));
+    if(!p)return false;
+    ui=new(p) UiData{};return true;
+}
+void scrub(){
+    scrub_fields();
+    if(ui){ui->~UiData();encryption::clear(ui,sizeof(UiData));tw_memory::release(MemoryOwner::VaultUI,ui,sizeof(UiData));ui=nullptr;}
+    selected[0]=0;confirming=false;revealed=false;editing_existing=false;
+}
 void go(Page p){scrub_fields();page=p;message.clear();touch();render();}
 lv_obj_t* label(const char* t){
     auto* l=lv_label_create(screen);lv_obj_set_width(l,350);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
@@ -67,6 +81,7 @@ lv_obj_t* input(unsigned i,const char* hint,const char* current,bool secret,size
 const char* value(unsigned i){return fields[i]?lv_textarea_get_text(fields[i]):"";}
 template<size_t N> bool copy(char (&dst)[N],const char* src){size_t n=strlen(src);if(n>=N)return false;memcpy(dst,src,n+1);return true;}
 void work(void* data){
+    tw_memory::stack_enter(MemoryOwner::VaultUI,8192);
     auto& j=*static_cast<Job*>(data);
     if(j.epoch!=session_epoch()&&j.op!=Op::FullLock)j.result=Result::Locked;
     else switch(j.op){
@@ -89,6 +104,7 @@ void work(void* data){
     encryption::clear(j.phrase,sizeof(j.phrase));
     if(j.op!=Op::Read||j.result!=Result::Ok||j.epoch!=session_epoch())encryption::clear(&j.record,sizeof(j.record));
     if(j.result!=Result::Ok||j.epoch!=session_epoch())encryption::clear(j.entries,sizeof(j.entries));
+    tw_memory::stack_leave(MemoryOwner::VaultUI,8192);
     j.done.store(true,std::memory_order_release);
 #ifndef TWATCH_SIMULATOR
     vTaskDelete(nullptr);
@@ -96,23 +112,28 @@ void work(void* data){
 }
 Job* request(Op op){
     if(job)return nullptr;
-    auto* p=storage_allocate(sizeof(Job));if(!p){message="Not enough memory.";render();return nullptr;}
+    auto* p=tw_memory::allocate(MemoryOwner::VaultUI,sizeof(Job));if(!p){message="Not enough memory.";render();return nullptr;}
     auto* j=new(p) Job{};j->op=op;j->epoch=session_epoch();return j;
 }
-void release(Job* j){if(!j)return;j->~Job();encryption::clear(j,sizeof(Job));free(j);}
+void release(Job* j){if(!j)return;j->~Job();encryption::clear(j,sizeof(Job));tw_memory::release(MemoryOwner::VaultUI,j,sizeof(Job));}
 void submit(Job* j){
     if(!j)return;
+#ifndef TWATCH_SIMULATOR
+    if(tw_memory::largest_internal()<8192+1024){
+        release(j);show_error("Not enough internal RAM for Vault worker.");return;
+    }
+#endif
     scrub_fields();job=j;message.clear();touch();
     if(watch_tasks::start_background(work,"vault_job",8192,j)!=pdPASS){job=nullptr;release(j);message="Worker unavailable.";}
     render();lv_timer_resume(timer);
 }
 void fetch_list(){page=Page::List;auto* j=request(Op::List);if(j)submit(j);else render();}
 bool read_form(){
-    Record r=editing;
+    Record r=ui->editing;
     bool ok=copy(r.title,value(0))&&copy(r.user,value(1))&&copy(r.secret,value(2))&&copy(r.detail,value(3));
     if(r.kind==Kind::Custom)for(unsigned i=0;i<3;++i)if(fields[4+2*i])ok=ok&&copy(r.fields[i].name,value(4+2*i))&&copy(r.fields[i].value,value(5+2*i));
     r.preferred=checkbox&&lv_obj_has_state(checkbox,LV_STATE_CHECKED)?1:0;
-    if(ok)editing=r;
+    if(ok)ui->editing=r;
     encryption::clear(&r,sizeof(r));return ok;
 }
 void show_error(const char* s){if(status)lv_label_set_text(status,s);else{message=s;render();}}
@@ -120,13 +141,13 @@ void password_submit(){
     const char* pass=value(0);size_t n=strlen(pass);
     if(n<12||n>128){show_error("Use 12–128 bytes.");return;}
     if(page==Page::Setup&&!confirming){
-        confirm_key.set({encryption::KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(pass),n});
+        ui->confirm_key.set({encryption::KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(pass),n});
         confirming=true;scrub_fields();render();return;
     }
-    if(page==Page::Setup){auto key=confirm_key.view();if(key.size!=n||memcmp(key.data,pass,n)){confirm_key.reset();confirming=false;scrub_fields();render();show_error("Passphrases did not match.");return;}}
+    if(page==Page::Setup){auto key=ui->confirm_key.view();if(key.size!=n||memcmp(key.data,pass,n)){ui->confirm_key.reset();confirming=false;scrub_fields();render();show_error("Passphrases did not match.");return;}}
     auto* j=request(page==Page::Setup?Op::Create:page==Page::Restore?Op::Restore:Op::Unlock);
     if(!j)return;if(!copy(j->phrase,pass)||(page==Page::Restore&&!copy(j->arg,value(1)))){release(j);show_error("Input too long.");return;}
-    confirm_key.reset();confirming=false;submit(j);
+    ui->confirm_key.reset();confirming=false;submit(j);
 }
 void render(){
     if(!screen)return;
@@ -139,6 +160,9 @@ void render(){
     if(job){label("Working...");label("Keep the SD card inserted.");return;}
     if(state()!=State::Unlocked&&page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore&&page!=Page::History)page=Page::Home;
     if(!message.empty())label(message.c_str());status=label("");
+    if(page!=Page::Home&&page!=Page::History&&!ensure_ui()){
+        label("Not enough PSRAM for Vault.");button("Return to Vault",[](lv_event_t*){scrub();go(Page::Home);});return;
+    }
     if(page==Page::Home){
         if(!configured()){
             label("Create a Vault on SD. Your master passphrase is required for administration and backups.");
@@ -148,7 +172,7 @@ void render(){
             label(state()==State::Unlocked?"UNLOCKED":state()==State::Locked?"LOCKED":"PERMITTED LOCK");
             if(state()==State::Unlocked){
                 button("Records / Search",[](lv_event_t*){fetch_list();});
-                button("New record",[](lv_event_t*){editing=Record{};grants=Grants{};editing_existing=false;revealed=false;go(Page::Edit);});
+                button("New record",[](lv_event_t*){if(!ensure_ui()){show_error("Not enough PSRAM for Vault.");return;}ui->editing=Record{};ui->grants=Grants{};editing_existing=false;revealed=false;go(Page::Edit);});
                 button("Import secure file",[](lv_event_t*){go(Page::Import);});
                 button("Encrypted backup",[](lv_event_t*){go(Page::Backup);});
                 if(wifi_creds_legacy_available())button("Migrate previous WiFi",[](lv_event_t*){submit(request(Op::Migrate));});
@@ -177,52 +201,52 @@ void render(){
                 const char* t=lv_label_get_text(l);if(!strncmp(t,"[",1)){if(term.empty()||strstr(t,term.c_str()))lv_obj_clear_flag(b,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(b,LV_OBJ_FLAG_HIDDEN);}
             }
         });
-        for(unsigned i=0;i<count;++i){
-            std::string line="["+std::string(kind_text(entries[i].kind))+"] "+entries[i].title;
-            button(line.c_str(),[](lv_event_t* e){unsigned i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i>=count)return;auto* j=request(Op::Read);if(j){strcpy(j->id,entries[i].id);submit(j);}},i);
+        for(unsigned i=0;i<ui->count;++i){
+            std::string line="["+std::string(kind_text(ui->entries[i].kind))+"] "+ui->entries[i].title;
+            button(line.c_str(),[](lv_event_t* e){unsigned i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i>=ui->count)return;auto* j=request(Op::Read);if(j){strcpy(j->id,ui->entries[i].id);submit(j);}},i);
         }
-        if(!count)label("No records yet.");
+        if(!ui->count)label("No records yet.");
     }else if(page==Page::Edit){
         if(!editing_existing){
             drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,"Secure Note\nCredential\nWiFi Network\nAPI Secret\nAccess Code\nCustom Record");
-            lv_dropdown_set_selected(drop,unsigned(editing.kind));
+            lv_dropdown_set_selected(drop,unsigned(ui->editing.kind));
             lv_obj_add_event_cb(drop,[](lv_event_t*){
-                if(read_form()){editing.kind=Kind(lv_dropdown_get_selected(drop));render();}
+                if(read_form()){ui->editing.kind=Kind(lv_dropdown_get_selected(drop));render();}
             },LV_EVENT_VALUE_CHANGED,nullptr);
-        }else label(kind_text(editing.kind));
-        input(0,"Title / SSID",editing.title,false,64);
-        input(1,"Username / custom field",editing.user,false,64);
-        input(2,"Secret / note text",editing.secret,!revealed,512);
-        input(3,"URL / detail / custom field",editing.detail,false,128);
-        if(editing.kind==Kind::Custom)for(unsigned i=0;i<3;++i){input(4+2*i,"Custom field name",editing.fields[i].name,false,32);input(5+2*i,"Custom field value",editing.fields[i].value,!revealed,128);}
+        }else label(kind_text(ui->editing.kind));
+        input(0,"Title / SSID",ui->editing.title,false,64);
+        input(1,"Username / custom field",ui->editing.user,false,64);
+        input(2,"Secret / note text",ui->editing.secret,!revealed,512);
+        input(3,"URL / detail / custom field",ui->editing.detail,false,128);
+        if(ui->editing.kind==Kind::Custom)for(unsigned i=0;i<3;++i){input(4+2*i,"Custom field name",ui->editing.fields[i].name,false,32);input(5+2*i,"Custom field value",ui->editing.fields[i].value,!revealed,128);}
         checkbox=lv_checkbox_create(screen);lv_checkbox_set_text(checkbox,"Preferred WiFi network");
-        if(editing.preferred)lv_obj_add_state(checkbox,LV_STATE_CHECKED);
-        button(revealed?"Hide secret":"Reveal secret",[](lv_event_t*){if(drop)editing.kind=Kind(lv_dropdown_get_selected(drop));if(read_form()){revealed=!revealed;lv_textarea_set_password_mode(fields[2],!revealed);for(unsigned i=0;i<3;++i)if(fields[5+2*i])lv_textarea_set_password_mode(fields[5+2*i],!revealed);}else show_error("Field too long.");});
+        if(ui->editing.preferred)lv_obj_add_state(checkbox,LV_STATE_CHECKED);
+        button(revealed?"Hide secret":"Reveal secret",[](lv_event_t*){if(drop)ui->editing.kind=Kind(lv_dropdown_get_selected(drop));if(read_form()){revealed=!revealed;lv_textarea_set_password_mode(fields[2],!revealed);for(unsigned i=0;i<3;++i)if(fields[5+2*i])lv_textarea_set_password_mode(fields[5+2*i],!revealed);}else show_error("Field too long.");});
         button("Save record",[](lv_event_t*){
-            if(drop)editing.kind=Kind(lv_dropdown_get_selected(drop));if(!read_form()){show_error("Field too long.");return;}
+            if(drop)ui->editing.kind=Kind(lv_dropdown_get_selected(drop));if(!read_form()){show_error("Field too long.");return;}
             auto* j=request(editing_existing?Op::Update:Op::Add);if(!j)return;
-            j->record=editing;strcpy(j->id,selected);j->grants=grants;
-            if(!editing_existing&&editing.kind==Kind::Wifi)strcpy(j->grants.refs[0],"WiFi");
+            j->record=ui->editing;strcpy(j->id,selected);j->grants=ui->grants;
+            if(!editing_existing&&ui->editing.kind==Kind::Wifi)strcpy(j->grants.refs[0],"WiFi");
             submit(j);
         });
         if(editing_existing){
             button("Permitted tools",[](lv_event_t*){go(Page::Grants);});
-            if(editing.kind==Kind::File)button("Export plaintext copy",[](lv_event_t*){go(Page::Export);});
+            if(ui->editing.kind==Kind::File)button("Export plaintext copy",[](lv_event_t*){go(Page::Export);});
             button("Delete record",[](lv_event_t*){go(Page::Delete);});
         }
     }else if(page==Page::Grants){
         label("Only these tools may access this record in Permitted Lock.");
-        for(unsigned g=0;g<max_grants;++g)if(grants.refs[g][0])button((std::string("Remove: ")+grants.refs[g]).c_str(),[](lv_event_t* e){unsigned g=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(g<max_grants){grants.refs[g][0]=0;render();}},g);
+        for(unsigned g=0;g<max_grants;++g)if(ui->grants.refs[g][0])button((std::string("Remove: ")+ui->grants.refs[g]).c_str(),[](lv_event_t* e){unsigned g=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(g<max_grants){ui->grants.refs[g][0]=0;render();}},g);
         std::string opts;
         for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){if(i)opts+='\n';opts+=tool_catalog_entry(i)->reference;}
         drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,opts.c_str());
         button("Add selected tool",[](lv_event_t*){
             auto* e=tool_catalog_entry(lv_dropdown_get_selected(drop));if(!e)return;
-            for(auto& ref:grants.refs)if(!strcmp(ref,e->reference))return;
-            for(auto& ref:grants.refs)if(!ref[0]){snprintf(ref,sizeof(ref),"%s",e->reference);render();return;}
+            for(auto& ref:ui->grants.refs)if(!strcmp(ref,e->reference))return;
+            for(auto& ref:ui->grants.refs)if(!ref[0]){snprintf(ref,sizeof(ref),"%s",e->reference);render();return;}
             show_error("Maximum 4 permitted tools per record.");
         });
-        button("Save permissions",[](lv_event_t*){auto* j=request(Op::Grants);if(j){strcpy(j->id,selected);j->grants=grants;submit(j);}});
+        button("Save permissions",[](lv_event_t*){auto* j=request(Op::Grants);if(j){strcpy(j->id,selected);j->grants=ui->grants;submit(j);}});
     }else if(page==Page::Delete){
         label("Permanently delete the selected Vault record? Encrypted backups are unchanged.");
         button("Confirm delete",[](lv_event_t*){auto* j=request(Op::Delete);if(j){strcpy(j->id,selected);submit(j);}});
@@ -252,9 +276,10 @@ void tick(lv_timer_t*){
         Job* j=job;job=nullptr;
         if(vault_screen_is_active()&&!power_screen_off()&&!power_screen_locked()){
             message=text(j->result);
-            if(j->result==Result::Ok&&state()==State::Unlocked){
-                if(j->op==Op::List){count=j->count;memcpy(entries,j->entries,count*sizeof(Entry));page=Page::List;}
-                else if(j->op==Op::Read){editing=j->record;grants=j->grants;strcpy(selected,j->id);editing_existing=true;revealed=false;page=Page::Edit;}
+            if(j->result==Result::Ok&&state()==State::Unlocked&&j->epoch==session_epoch()){
+                if((j->op==Op::List||j->op==Op::Read)&&!ensure_ui()){scrub();page=Page::Home;message="Not enough PSRAM for Vault.";release(j);render();return;}
+                if(j->op==Op::List){ui->count=j->count;memcpy(ui->entries,j->entries,ui->count*sizeof(Entry));page=Page::List;}
+                else if(j->op==Op::Read){ui->editing=j->record;ui->grants=j->grants;strcpy(selected,j->id);editing_existing=true;revealed=false;page=Page::Edit;}
                 else{scrub();page=Page::Home;}
             }else if(j->result==Result::Ok||state()!=State::Unlocked){
                 if(page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore){scrub();page=Page::Home;}
@@ -272,6 +297,11 @@ void vault_screen_create(){
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_style_pad_row(screen,9,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(screen,[](lv_event_t*){auto_lock();scrub();scrub_labels(screen);page=Page::Home;if(!job)lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){
+        // Navigation retains the small screen shell but not its page widgets.
+        lv_obj_clean(screen);for(auto& f:fields)f=nullptr;
+        keyboard=status=drop=checkbox=nullptr;
+    },LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create(tick,200,nullptr);lv_timer_pause(timer);
 }
 void vault_screen_show(){if(!tool_policy_enabled("Vault"))return;vault_screen_create();scrub();page=Page::Home;message.clear();touch();render();lv_screen_load(screen);lv_timer_resume(timer);}

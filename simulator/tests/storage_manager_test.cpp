@@ -1,4 +1,5 @@
 #include "../../src/storage_manager.h"
+#include "../../src/memory_manager.h"
 #include "../../src/storage_text.h"
 #include "mock/SD.h"
 #include <cstdio>
@@ -9,6 +10,7 @@ namespace sim {void initialize_filesystem();}
 int main(){
     sim::hardware.sd_ready=true;
     storage_init(true);storage_sim_defer(true);
+    CHECK(tw_memory::stats(MemoryOwner::Storage).bytes>0);
     CHECK(SD.exists("/Layouts")&&SD.exists("/Settings")&&SD.exists("/Addons"));
     CHECK(SD.exists("/Meshtastic/Messages")&&SD.exists("/Screenshots")&&SD.exists("/Recordings"));
     CHECK(!SD.exists("/map")); // installed map data only

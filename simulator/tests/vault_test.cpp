@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/vault_manager.h"
+#include "../../src/memory_manager.h"
 #include "../../src/encryption_manager.h"
 #include "../../src/storage_manager.h"
 #include "../../src/wifi_creds.h"
@@ -21,6 +22,7 @@ static bool collect(void* dest,const uint8_t* p,size_t n){static_cast<std::strin
 int main(){
     lv_init();sim::hardware.sd_ready=true;storage_init(true);assert(encryption::init());
     reboot();assert(!configured());expect_state(State::PermittedLock);
+    assert(tw_memory::stats(MemoryOwner::Vault).bytes==0&&tw_memory::stats(MemoryOwner::VaultAudit).bytes==0);
     assert(create("short")==Result::Invalid);
     wifi_creds_save("legacy","old secret password");
     assert(wifi_creds_legacy_available());
@@ -34,6 +36,13 @@ int main(){
     assert(add(record,allow,permitted)==Result::Ok);
     Record out{};
     assert(get(ToolId::Mic,personal,out)==Result::Ok&&!strcmp(out.secret,"never plaintext secret"));
+    assert(tw_memory::stats(MemoryOwner::Vault).bytes==0);
+    assert(tw_memory::stats(MemoryOwner::VaultAudit).bytes==32*sizeof(Audit));
+    sim_heap_mock::fail_psram=true;
+    assert(get(ToolId::Mic,personal,out)==Result::Limit&&!out.secret[0]);
+    sim_heap_mock::fail_psram=false;
+    assert(get(ToolId::Mic,personal,out)==Result::Ok);
+    Audit latest{};assert(audit(&latest,1)==1&&!strcmp(latest.id,personal));
     assert(get(static_cast<ToolId>(999),personal,out)==Result::Denied&&!out.secret[0]);
     auto f=SD.open("/input.txt",FILE_WRITE);assert(f.print("file secret")==11);f.close();
     assert(import_file("/input.txt","Hidden file",allow,fileid)==Result::Ok);
@@ -75,6 +84,9 @@ int main(){
     std::string new_index=*sim_sd_files[new_path];*sim_sd_files[new_path]=old_index;
     assert(get(ToolId::Wifi,permitted,out)==Result::Authentication);*sim_sd_files[new_path]=new_index;
     assert(get(ToolId::Wifi,permitted,out)==Result::Denied);
+    (*sim_sd_files[new_path]).back()^=1;
+    assert(get(ToolId::Wifi,permitted,out)==Result::Authentication&&!out.secret[0]);
+    *sim_sd_files[new_path]=new_index;
     assert(unlock(phrase)==Result::Ok);
     Entry entries[max_records];size_t count=0;assert(list(entries,max_records,count)==Result::Ok&&count==4);
     assert(update(personal,record)==Result::Ok);assert(read_user(personal,out)==Result::Ok&&!strcmp(out.title,"Permitted Record"));
@@ -91,5 +103,8 @@ int main(){
     auto_lock();assert(get(ToolId::Wifi,permitted,out)==Result::Denied); // reapprove on new watch
     assert(unlock(phrase)==Result::Ok);assert(set_grants(permitted,allow)==Result::Ok);auto_lock();
     assert(get(ToolId::Wifi,permitted,out)==Result::Ok);
+    assert(tw_memory::stats(MemoryOwner::Vault).bytes==0);
+    // The index is loaded once; streamed readback never creates a second index.
+    assert(tw_memory::stats(MemoryOwner::Vault).peak<24000);
     puts("Vault storage, persistent states, grants, rollback, migration, files and portable restore: PASS");
 }

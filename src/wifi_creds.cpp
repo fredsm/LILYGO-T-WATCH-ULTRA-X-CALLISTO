@@ -2,6 +2,8 @@
 #include "wifi_manager.h"
 #include "wifi_creds.h"
 #include "vault_manager.h"
+#include "memory_manager.h"
+#include <new>
 #include "encryption_manager.h"
 #include <WiFi.h>
 #include <Preferences.h>
@@ -24,10 +26,13 @@ bool credential(const char* wanted,char* ssid,size_t ssid_sz,char* pass,size_t p
         if(wanted&&strcmp(wanted,ssid)){encryption::clear(pass,pass_sz);ssid[0]=0;return false;}
         return true;
     }
-    vault::Record record{};auto rc=vault::wifi_get(wanted,record);
-    bool ok=rc==vault::Result::Ok&&strlen(record.title)<ssid_sz&&strlen(record.secret)<pass_sz;
-    if(ok){strcpy(ssid,record.title);strcpy(pass,record.secret);}
-    encryption::clear(&record,sizeof(record));return ok;
+    auto* record=static_cast<vault::Record*>(tw_memory::allocate(MemoryOwner::Vault,sizeof(vault::Record)));
+    if(!record)return false;
+    new(record) vault::Record{};
+    auto rc=vault::wifi_get(wanted,*record);
+    bool ok=rc==vault::Result::Ok&&strlen(record->title)<ssid_sz&&strlen(record->secret)<pass_sz;
+    if(ok){strcpy(ssid,record->title);strcpy(pass,record->secret);}
+    encryption::clear(record,sizeof(*record));tw_memory::release(MemoryOwner::Vault,record,sizeof(*record));return ok;
 }
 }
 bool wifi_creds_get(char* ssid,size_t ssid_sz,char* pass,size_t pass_sz){

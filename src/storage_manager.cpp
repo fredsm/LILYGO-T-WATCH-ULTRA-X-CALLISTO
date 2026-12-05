@@ -1,5 +1,7 @@
 #include "task_policy.h"
 #include "storage_manager.h"
+#include "memory_manager.h"
+#include <new>
 #include <SD.h>
 #include <Arduino.h>
 #include <lvgl.h>
@@ -19,7 +21,8 @@ constexpr unsigned capacity=12;
 constexpr size_t budget=2*1024*1024;
 constexpr size_t preference_reserve=8192;
 struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; bool sensitive; StorageCompletionFn completion; };
-Job jobs[capacity]={};
+// Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
+Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
 bool media=true, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
 size_t in_flight_bytes=0;
@@ -171,10 +174,15 @@ lv_fs_res_t dir_close(lv_fs_drv_t* d,void* f){
 }
 
 void storage_init(bool present){
+    // Startup is single-owner; no allocator is called under the queue lock.
+    if(!jobs){
+        auto* p=tw_memory::allocate(MemoryOwner::Storage,capacity*sizeof(Job));
+        if(p){jobs=static_cast<Job*>(p);for(unsigned i=0;i<capacity;++i)new(jobs+i) Job{};}
+    }
     {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
     if(present)initialize_sd_folders();
 #ifndef TWATCH_SIMULATOR
-    if(!worker && watch_tasks::start_background(task,"sd_worker",4096,nullptr,&worker)!=pdPASS)worker=nullptr;
+    if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",4096,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
 }
 void* storage_allocate(size_t bytes){
@@ -184,7 +192,7 @@ void* storage_allocate(size_t bytes){
 #else
     if(bytes>=1024){
         void* p=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-        if(p || bytes>4096)return p;
+        return p; // do not consume the radio reserve on PSRAM exhaustion
     }
     return malloc(bytes);
 #endif
@@ -195,7 +203,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
     {
         Guard guard(mux);
         bool valid=path && path[0]=='/' && strlen(path)<sizeof(Job::path) && data && bytes && bytes<=budget &&
-                   fn && worker && local_allowed();
+                   fn && jobs && worker && local_allowed();
         // Keep two slots for settings, and merge pending replacements of
         // the same settings file (e.g. dragging the brightness slider).
         const bool preference=valid && fn==replace_file && strncmp(path,"/Settings/",10)==0;
@@ -229,7 +237,7 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
     bool ok=false;
     {
         Guard guard(mux);
-        if(data&&bytes&&bytes<=budget&&fn&&worker&&local_allowed()&&!maintenance.busy&&
+        if(data&&bytes&&bytes<=budget&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&
            (exclusive?idle():(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
            stats.media_generation==expected_generation){
             maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
@@ -270,7 +278,7 @@ bool storage_submit_write(const char* path,const void* data,size_t bytes,Storage
 StorageStats storage_stats(){
     Guard guard(mux);auto s=stats;
     s.pending=count;s.active=active;s.queued_bytes=in_flight_bytes;s.local_users=local_users;
-    s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=bool(worker);s.maintenance_busy=maintenance.exclusive;
+    s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=jobs&&bool(worker);s.maintenance_busy=maintenance.exclusive;
     return s;
 }
 bool storage_request_usage(){

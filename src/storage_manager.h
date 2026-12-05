@@ -13,7 +13,7 @@ struct StorageStats {
     bool active=false, media=false, usb_owned=false, accepting=false, worker=false, maintenance_busy=false;
 };
 void storage_init(bool media);
-void* storage_allocate(size_t bytes); // free() compatible (large buffers use PSRAM)
+void* storage_allocate(size_t bytes); // free() compatible (>=1 KiB: PSRAM only, may return null)
 bool storage_submit_owned(const char* path, void* data, size_t bytes, StorageJobFn fn);
 bool storage_submit_write(const char* path, const void* data, size_t bytes, StorageMode mode);
 bool storage_submit_owned_write(const char* path, void* data, size_t bytes, StorageMode mode);
