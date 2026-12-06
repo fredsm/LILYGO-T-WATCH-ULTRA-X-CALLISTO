@@ -41,6 +41,7 @@ bool wifi_creds_get(char* ssid,size_t ssid_sz,char* pass,size_t pass_sz){
     if(vault::configured()){if(ssid&&ssid_sz)ssid[0]=0;if(pass&&pass_sz)encryption::clear(pass,pass_sz);return false;}
     return legacy_get(ssid,ssid_sz,pass,pass_sz);
 }
+bool wifi_creds_preferred_for_manager(char* ssid,size_t ssid_sz,char* pass,size_t pass_sz){return credential(nullptr,ssid,ssid_sz,pass,pass_sz);}
 void wifi_creds_save(const char* ssid,const char* pass){
     if(!ssid||!ssid[0])return;
     // New connections after Vault setup are session-only unless provisioned

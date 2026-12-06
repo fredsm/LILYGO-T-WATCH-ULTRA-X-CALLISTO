@@ -179,9 +179,9 @@ static void cmd_weather(char **av, int ac, String &o)
         // Age in minutes for readability; more useful than millis on a
         // widget that says "how fresh is this?".
         uint32_t age_min = s.age_ms / 60000UL;
-        snprintf(b, sizeof(b), "weather: %.1f C  %d%%  %d hPa  %lu min ago\n",
-                 s.temp_c, s.humidity_pct, s.pressure_hpa,
-                 (unsigned long)age_min);
+        if(s.age_known)snprintf(b, sizeof(b), "weather: %.1f C  %d%%  %d hPa  %lu min ago\n",
+                 s.temp_c, s.humidity_pct, s.pressure_hpa,(unsigned long)age_min);
+        else snprintf(b,sizeof(b),"weather: %.1f C  %d%%  %d hPa  age unknown\n",s.temp_c,s.humidity_pct,s.pressure_hpa);
         o += b;
         o += "status: "; o += weather_last_status_text(); o += "\n";
         return;

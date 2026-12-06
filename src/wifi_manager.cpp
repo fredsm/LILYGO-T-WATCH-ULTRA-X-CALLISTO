@@ -3,6 +3,7 @@
 #include "wifi_creds.h"
 #include "encryption_manager.h"
 #include "vault_manager.h"
+#include "tool_policy.h"
 #include <esp_bt.h>
 #include "wifi_beacon_manager.h"
 #include "scan_radio.h"
@@ -176,4 +177,51 @@ void wifi_manager_tick(){
         if(remember_connection)wifi_creds_save(connect_ssid,connect_password);
         finish_connect(WifiConnectionState::Connected,false);
     }else if(millis()-connect_started>=15000)finish_connect(WifiConnectionState::Failed,true);
+}
+
+void wifi_manager_close_temporary(WifiTemporaryLease& lease){
+    if(lease.job==RadioJob::None)return;
+    if(lease.connected_here){WiFi.disconnect(false,false);}
+    if(lease.powered_here&&radio_mode(RadioKind::Wifi)!=RadioMode::On)WiFi.mode(WIFI_OFF);
+    radio_job_end(lease.job);lease=WifiTemporaryLease{};
+}
+WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease){
+    if(lease.job!=RadioJob::None)return WifiTemporaryResult::Busy;
+    if(!radio_mode_allows(RadioKind::Wifi)||!tool_policy_enabled("WiFi"))return WifiTemporaryResult::Disabled;
+    if(!radio_job_begin(job))return WifiTemporaryResult::Busy;
+    lease.job=job;
+    auto fail=[&](WifiTemporaryResult result){wifi_manager_close_temporary(lease);return result;};
+    auto mode=WiFi.getMode();bool promiscuous=false;
+    if(mode!=WIFI_OFF)esp_wifi_get_promiscuous(&promiscuous);
+    if((mode!=WIFI_OFF&&mode!=WIFI_STA)||promiscuous||wifi_beacon_active()||scan_radio_running()||esp_now_link_is_active())return fail(WifiTemporaryResult::Busy);
+    if(wifi_manager_connected()&&mode==WIFI_STA)return WifiTemporaryResult::Connected;
+    char ssid[33]{},password[64]{};
+    const bool have=wifi_creds_preferred_for_manager(ssid,sizeof(ssid),password,sizeof(password));
+    if(!have){encryption::clear(password,sizeof(password));return fail(WifiTemporaryResult::NoCredentials);}
+    bool started=false;
+    {
+        RadioTransition lock;
+        if(lock&&!radio_manager_stats().suspended&&radio_mode_allows(RadioKind::Wifi)&&
+           radio_action_allowed(RadioAction::WifiUp,mode!=WIFI_OFF,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)){
+            lease.powered_here=mode==WIFI_OFF;
+            if(WiFi.mode(WIFI_STA)){
+                lease.connected_here=true;WiFi.setAutoReconnect(false);
+                if(password[0])WiFi.begin(ssid,password);else WiFi.begin(ssid);
+                started=true;
+            }
+        }
+    }
+    encryption::clear(password,sizeof(password));
+    if(!started)return fail(WifiTemporaryResult::Disabled);
+    const uint32_t start=millis();
+    while(!wifi_manager_connected()&&!radio_manager_stats().suspended&&radio_mode_allows(RadioKind::Wifi)&&uint32_t(millis()-start)<6000){
+#ifdef TWATCH_SIMULATOR
+        break;
+#else
+        delay(120);
+#endif
+    }
+    if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)return fail(WifiTemporaryResult::Disabled);
+    if(!wifi_manager_connected()||!(WiFi.SSID()==String(ssid)))return fail(WifiTemporaryResult::Timeout);
+    return WifiTemporaryResult::Connected;
 }

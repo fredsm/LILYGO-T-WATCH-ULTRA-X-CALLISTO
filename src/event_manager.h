@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <time.h>
+#include "weather.h"
 
 // Value-only messages: no LVGL objects, borrowed buffers, or callbacks.
 enum class UiEventKind : uint8_t { Clock, Battery, GPS, Timezone, Weather, Count };
@@ -11,7 +12,7 @@ struct UiEvent {
     int value = 0;
     bool first = false, second = false;
     // Weather worker result (value-only; status is a module enum).
-    struct { float temp_c=0; int humidity=0, pressure=0, status=0;
+    struct { WeatherSample sample{}; int status=0;
              uint32_t saved_at=0, saved_epoch=0; bool done=false; } weather;
 
 };

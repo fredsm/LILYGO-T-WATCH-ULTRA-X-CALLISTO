@@ -51,7 +51,13 @@
 namespace { bool weather_valid=false; uint32_t weather_at=0; }
 bool weather_fetch_async(){weather_valid=true;weather_at=lv_tick_get();return true;}
 bool weather_is_fetching(){return false;}
-WeatherSample weather_get(){return {weather_valid,22.0f,55,1013,lv_tick_get()-weather_at};}
+WeatherSample weather_get(){
+    WeatherSample w;w.valid=weather_valid;w.temp_c=22.0f;w.humidity_pct=55;w.pressure_hpa=1013;
+    w.age_ms=lv_tick_get()-weather_at;w.age_known=weather_valid;w.forecast_valid=weather_valid;w.today_index=0;
+    for(auto& d:w.days){d.high_c=22;d.low_c=12;}
+    w.days[1].rain_mm=5;w.days[1].precip_pct=85;w.days[1].code=63;return w;
+}
+const char* weather_last_status_text(){return weather_valid?"OK":"Tap to refresh";}
 void clock_screen_show();
 
 #include "original_clock.inc"

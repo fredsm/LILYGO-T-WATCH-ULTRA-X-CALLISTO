@@ -160,7 +160,9 @@ static lv_obj_t *hand_hour;
 static lv_obj_t *hand_min;
 static lv_obj_t *hand_sec;
 static lv_obj_t *tech_logo      = nullptr;   // circuit emblem on the digital face
-static lv_obj_t *weather_label  = nullptr;   // weather line
+static lv_obj_t *weather_widget = nullptr;
+static lv_obj_t *weather_label  = nullptr;
+static lv_obj_t *weather_insight = nullptr;
 static bool      analog_face = false;
 static uint32_t last_update_ms   = 0;
 static bool     clock_12h        = true;
@@ -748,7 +750,7 @@ void clock_screen_set_analog_face(bool analog)
         lv_obj_clear_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
         // Circuit emblem and weather belong to the digital face — hide in analog.
         if (tech_logo)      lv_obj_add_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
-        if (weather_label)     lv_obj_add_flag(weather_label,     LV_OBJ_FLAG_HIDDEN);
+        if (weather_widget) lv_obj_add_flag(weather_widget, LV_OBJ_FLAG_HIDDEN);
         // Immediately drive hands to the current time
         struct tm t;
         status_cache_clock(&t);
@@ -758,7 +760,7 @@ void clock_screen_set_analog_face(bool analog)
         lv_obj_clear_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
         if (tech_logo)      lv_obj_clear_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
-        if (weather_label)     lv_obj_clear_flag(weather_label,     LV_OBJ_FLAG_HIDDEN);
+        if (weather_widget) lv_obj_clear_flag(weather_widget, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
@@ -1218,37 +1220,31 @@ static void update_clock()
     }
 
 
-    // Refresh the weather widget from whatever the cache last has. Text is
-    // "—" when nothing has been fetched yet; "fetching..." while a fetch is
-    // in flight; "22.4 C · 65% · 1013  15m ago" once a real sample landed.
+    // Cached current conditions and a single compact forecast insight.
     if (weather_label) {
-        char wbuf[64];
-        if (weather_is_fetching()) {
-            snprintf(wbuf, sizeof(wbuf), LV_SYMBOL_REFRESH "  weather...");
-        } else {
-            WeatherSample w = weather_get();
-            if (!w.valid) {
-                snprintf(wbuf, sizeof(wbuf), LV_SYMBOL_REFRESH "  weather -");
-            } else {
-                uint32_t age_min = w.age_ms / 60000UL;
-                const char *age_lbl =
-                    (age_min < 1)     ? "now" :
-                    (age_min < 60)    ? nullptr :
-                    (age_min < 24*60) ? nullptr : "stale";
-                if (age_lbl)
-                    snprintf(wbuf, sizeof(wbuf), "%.0fC  %d%%  %d hPa  %s",
-                             w.temp_c, w.humidity_pct, w.pressure_hpa, age_lbl);
-                else if (age_min < 60)
-                    snprintf(wbuf, sizeof(wbuf), "%.0fC  %d%%  %d hPa  %lum",
-                             w.temp_c, w.humidity_pct, w.pressure_hpa,
-                             (unsigned long)age_min);
-                else
-                    snprintf(wbuf, sizeof(wbuf), "%.0fC  %d%%  %d hPa  %luh",
-                             w.temp_c, w.humidity_pct, w.pressure_hpa,
-                             (unsigned long)(age_min / 60));
+        char line[64], insight[64];
+        const auto w=weather_get();
+        const char* state=weather_last_status_text();
+        if(weather_is_fetching()){
+            snprintf(line,sizeof(line),LV_SYMBOL_REFRESH "  weather...");
+            snprintf(insight,sizeof(insight),"%s",state);
+        }else{
+            if(!w.valid)snprintf(line,sizeof(line),LV_SYMBOL_REFRESH "  weather -");
+            else {
+                char age[16];
+                if(!w.age_known)snprintf(age,sizeof(age),"cached");
+                else if(w.age_ms>=86400000u)snprintf(age,sizeof(age),"stale");
+                else if(w.age_ms<60000u)snprintf(age,sizeof(age),"now");
+                else if(w.age_ms<3600000u)snprintf(age,sizeof(age),"%lum",(unsigned long)(w.age_ms/60000u));
+                else snprintf(age,sizeof(age),"%luh",(unsigned long)(w.age_ms/3600000u));
+                snprintf(line,sizeof(line),LV_SYMBOL_REFRESH " %.0fC  %d%%  %d hPa  %s",w.temp_c,w.humidity_pct,w.pressure_hpa,age);
             }
+            if(strcmp(state,"OK")&&strcmp(state,"Cached")&&strcmp(state,"Tap to refresh")&&strcmp(state,"Forecast unavailable"))
+                snprintf(insight,sizeof(insight),"%s",state);
+            else weather_format_insight(w,insight,sizeof(insight));
         }
-        lv_label_set_text(weather_label, wbuf);
+        lv_label_set_text(weather_label,line);
+        lv_label_set_text(weather_insight,insight);
     }
 
     char date_buf[64];
@@ -1634,21 +1630,44 @@ void setup()
     lv_obj_align(tech_logo, LV_ALIGN_TOP_MID, 0, 48);   // below the status-icon row
     lv_obj_clear_flag(tech_logo, LV_OBJ_FLAG_CLICKABLE);
 
-    // Weather row (real, on-demand from Open-Meteo). Replaces the old "LAS
-    // VEGAS" label so the space it took carries a genuinely useful reading
-    // — tap it to refresh (WiFi comes on for ~5 s only). Empty state is
-    // "—" so we never imply we have a live value we don't have.
-    weather_label = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(weather_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(weather_label, lv_color_make(0x00, 0xE8, 0xFF), LV_PART_MAIN);
-    lv_obj_set_style_text_letter_space(weather_label, 2, LV_PART_MAIN);
-    lv_label_set_text(weather_label, LV_SYMBOL_REFRESH "  weather");
-    lv_obj_align(weather_label, LV_ALIGN_CENTER, 0, 155);
-    lv_obj_add_flag(weather_label, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(weather_label, 5);   // generous tap zone
-    lv_obj_add_event_cb(weather_label, [](lv_event_t *) {
-        weather_fetch_async();   // no-op if already fetching / no GPS / no wifi
-    }, LV_EVENT_CLICKED, NULL);
+    // A transparent hit region covers both compact weather lines. The labels
+    // themselves remain small; an ordinary tap refreshes, a swipe navigates.
+    weather_widget=lv_obj_create(clock_screen);
+    lv_obj_remove_style_all(weather_widget);
+    lv_obj_set_size(weather_widget,350,64);
+    lv_obj_align(weather_widget,LV_ALIGN_CENTER,0,168);
+    lv_obj_clear_flag(weather_widget,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(weather_widget,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(weather_widget,LV_OBJ_FLAG_GESTURE_BUBBLE);
+    weather_label=lv_label_create(weather_widget);
+    lv_obj_set_width(weather_label,350);
+    lv_obj_set_style_text_font(weather_label,&lv_font_montserrat_20,LV_PART_MAIN);
+    lv_obj_set_style_text_color(weather_label,lv_color_make(0x00,0xE8,0xFF),LV_PART_MAIN);
+    lv_obj_set_style_text_align(weather_label,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
+    lv_label_set_long_mode(weather_label,LV_LABEL_LONG_CLIP);
+    lv_label_set_text(weather_label,LV_SYMBOL_REFRESH "  weather -");
+    lv_obj_align(weather_label,LV_ALIGN_TOP_MID,0,3);
+    lv_obj_clear_flag(weather_label,LV_OBJ_FLAG_CLICKABLE);
+    weather_insight=lv_label_create(weather_widget);
+    lv_obj_set_width(weather_insight,350);
+    lv_obj_set_style_text_font(weather_insight,&lv_font_montserrat_16,LV_PART_MAIN);
+    lv_obj_set_style_text_color(weather_insight,lv_color_make(0xBC,0xD1,0xD6),LV_PART_MAIN);
+    lv_obj_set_style_text_align(weather_insight,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
+    lv_label_set_long_mode(weather_insight,LV_LABEL_LONG_CLIP);
+    lv_label_set_text(weather_insight,"Tap to refresh");
+    lv_obj_align(weather_insight,LV_ALIGN_TOP_MID,0,33);
+    lv_obj_clear_flag(weather_insight,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(weather_widget,[](lv_event_t* e){
+        static lv_point_t origin{};
+        static bool moved=false;
+        auto code=lv_event_get_code(e);
+        if(code==LV_EVENT_PRESSED){moved=false;if(auto* indev=lv_event_get_indev(e))lv_indev_get_point(indev,&origin);}
+        else if(code==LV_EVENT_PRESSING){if(auto* indev=lv_event_get_indev(e)){lv_point_t p;lv_indev_get_point(indev,&p);if(abs(p.x-origin.x)>12||abs(p.y-origin.y)>12)moved=true;}}
+        else if(code==LV_EVENT_GESTURE||code==LV_EVENT_PRESS_LOST)moved=true;
+        else if(code==LV_EVENT_SHORT_CLICKED&&!moved&&!pin_lock_active()){
+            weather_fetch_async();
+        }
+    },LV_EVENT_ALL,nullptr);
 
     build_battery_widget(clock_screen);
 

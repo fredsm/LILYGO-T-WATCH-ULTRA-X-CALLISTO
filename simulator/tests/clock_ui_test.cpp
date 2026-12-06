@@ -1,6 +1,7 @@
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
 #include "../../src/settings_screen.h"
+#include "../../src/weather.h"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -43,6 +44,19 @@ int main(){
     if(lv_obj_get_width(child)==200&&lv_obj_get_height(child)==200&&lv_obj_get_child_count(child)>20){art=child;break;}
  }
  if(!art||lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN))return 8;
+ lv_obj_t* weather=nullptr;
+ for(unsigned i=0;i<lv_obj_get_child_count(home);++i){
+    auto* child=lv_obj_get_child(home,i);
+    if(lv_obj_get_width(child)==350&&lv_obj_get_height(child)==64&&label_contains(child,"weather")){weather=child;break;}
+ }
+ if(!weather||weather_get().valid||!lv_obj_has_flag(weather,LV_OBJ_FLAG_CLICKABLE))return 14;
+ lv_obj_send_event(weather,LV_EVENT_PRESSED,nullptr);
+ lv_obj_send_event(weather,LV_EVENT_GESTURE,nullptr);
+ lv_obj_send_event(weather,LV_EVENT_SHORT_CLICKED,nullptr);pump();
+ if(weather_get().valid)return 15;
+ lv_obj_send_event(weather,LV_EVENT_PRESSED,nullptr);
+ lv_obj_send_event(weather,LV_EVENT_SHORT_CLICKED,nullptr);pump();
+ if(!weather_get().valid||!label_contains(weather,"Rain likely tomorrow"))return 16;
  struct tm now{};clock_screen_get_local_time(&now);
  char both[64],day[32],date[32];
  std::strftime(both,sizeof(both),"%A, %b %d, %Y",&now);
@@ -57,9 +71,9 @@ int main(){
  if(!visible_label(home,date))return 13;
  clock_screen_set_show_day(true);pump();
  clock_screen_set_12h(false);pump();if(clock_screen_uses_12h())return 3;
- clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||!visible_label(home,both))return 4;
+ clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||!lv_obj_has_flag(weather,LV_OBJ_FLAG_HIDDEN)||!visible_label(home,both))return 4;
  clock_screen_set_analog_face(false);clock_screen_set_12h(true);pump();
- if(lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||label_contains(home,"DEF CON"))return 9;
+ if(lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||lv_obj_has_flag(weather,LV_OBJ_FLAG_HIDDEN)||label_contains(home,"DEF CON"))return 9;
  settings_screen_show();pump();if(lv_screen_active()==home)return 5;
  clock_screen_show();pump();if(lv_screen_active()!=home)return 6;
  if(sim::create_clock()!=home)return 7;

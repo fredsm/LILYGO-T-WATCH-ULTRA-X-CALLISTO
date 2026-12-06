@@ -1,51 +1,30 @@
 #pragma once
 #include <stdint.h>
-#include <stdbool.h>
+#include <stddef.h>
 
-// ---------------------------------------------------------------------------
-// Weather — on-demand ambient data.
-//
-// The T-Watch Ultra has no ambient sensor (only die-temps for the CPU and
-// the AXP2101 PMIC — see docs/esp-sr-plan.md notes on hardware). Rather
-// than fake numbers on the clock face, we fetch REAL weather from
-// Open-Meteo (free, no API key, HTTPS) on demand: the user taps the meteo
-// widget on the clock face and we bring WiFi up for ~5 s, hit the JSON
-// endpoint, save to NVS, and drop the radio again. Cache is timestamped
-// so the UI can always say "22 °C, 15 min ago" instead of implying live.
-//
-// If we've never fetched (or GPS has no fix / no WiFi credentials), we
-// show "—" — never a placeholder value. See [[no-fake-metrics]].
-// ---------------------------------------------------------------------------
-
-// One snapshot of ambient measurements. Any single field can be missing —
-// the caller checks `valid` before reading.
-struct WeatherSample {
-    bool     valid;                 // false = we've never had a real fetch
-    float    temp_c;                // ambient temperature in Celsius
-    int      humidity_pct;          // relative humidity 0..100
-    int      pressure_hpa;          // surface pressure in hPa
-    uint32_t age_ms;                // how long since the fetch, at read time
+constexpr unsigned WEATHER_DAYS=4; // today plus the next three calendar days
+struct WeatherDay {
+    float high_c=0,low_c=0,rain_mm=0,gust_kmh=0;
+    int16_t code=0,precip_pct=0;
 };
-
-// Load the last-known sample from NVS. Called once at boot from setup().
-// After this, weather_get() returns whatever we had persisted.
+struct WeatherSample {
+    bool valid=false;
+    float temp_c=0;
+    int humidity_pct=0,pressure_hpa=0;
+    uint32_t age_ms=0;
+    bool age_known=false,forecast_valid=false;
+    int32_t first_day=0,utc_offset=0; // local calendar day since Unix epoch
+    int today_index=-1;
+    WeatherDay days[WEATHER_DAYS]{};
+};
+// Shared, allocation-free parsing and compact forecast insights. No hourly data.
+bool weather_parse_response(const char* json,WeatherSample& out);
+void weather_set_age(WeatherSample& sample,uint32_t saved_epoch,uint32_t now_epoch,
+                     uint32_t elapsed_ms,bool same_boot);
+void weather_format_insight(const WeatherSample& sample,char* out,size_t capacity);
 void weather_init();
-// Apply the latest copied worker result on the UI owner.
 void weather_bg_tick();
-
-// Async fetch — non-blocking. Spawns a task on core 0 that turns WiFi on
-// briefly, calls Open-Meteo with the current GPS fix, updates NVS, and
-// tears the radio back down. Returns false if a fetch is already running
-// or if the prereqs aren't met (no GPS fix, no WiFi credentials on file).
-bool weather_fetch_async();
-
-// True while a fetch is in progress. UI can show a spinner.
+bool weather_fetch_async(); // manual only; may acquire a bounded GPS lease
 bool weather_is_fetching();
-
-// Latest snapshot. Age is computed against millis() at the moment of the
-// call, so the widget can render "1m ago" without holding a timer itself.
 WeatherSample weather_get();
-
-// Human-readable last outcome — "ok", "fetching...", "no gps", "no wifi
-// creds", "http XX", "json parse". For status commands / debugging.
-const char *weather_last_status_text();
+const char* weather_last_status_text();

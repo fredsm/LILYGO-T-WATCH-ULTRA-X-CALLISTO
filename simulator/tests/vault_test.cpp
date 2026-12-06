@@ -6,6 +6,8 @@
 #include "../../src/encryption_manager.h"
 #include "../../src/storage_manager.h"
 #include "../../src/wifi_creds.h"
+#include "../../src/wifi_manager.h"
+#include <WiFi.h>
 #include <SD.h>
 #include <Preferences.h>
 #include <lvgl.h>
@@ -105,10 +107,23 @@ int main(){
     std::string content;assert(read_file(ToolId::Wifi,"wifi-file-hidden",collect,&content)==Result::Ok&&content=="file secret");
     assert(read_file(ToolId::Mic,"wifi-file-hidden",collect,&content)==Result::Denied);
     char password[64]{};assert(wifi_creds_pass_for("legacy",password,sizeof(password))&&!strcmp(password,"old secret password"));
+    // Weather borrows the WiFi manager's preferred Vault credential, not
+    // the legacy generic password API; power is restored after the request.
+    WifiTemporaryLease lease;
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::OnDemand);
+    assert(!wifi_manager_powered());
+    assert(wifi_manager_open_temporary(RadioJob::Weather,lease)==WifiTemporaryResult::Connected);
+    assert(wifi_manager_connected()&&WiFi.SSID()==String("legacy"));
+    wifi_manager_close_temporary(lease);assert(!wifi_manager_powered()&&!radio_job_busy());
+    assert(WiFi.mode(WIFI_STA));WiFi.begin("manual","session");
+    assert(wifi_manager_open_temporary(RadioJob::Weather,lease)==WifiTemporaryResult::Connected);
+    wifi_manager_close_temporary(lease);assert(wifi_manager_connected()&&WiFi.SSID()==String("manual"));
+    WiFi.disconnect();WiFi.mode(WIFI_OFF);
     char ssid[33];assert(!wifi_creds_get(ssid,sizeof(ssid),password,sizeof(password))&&!password[0]);
     reboot();expect_state(State::PermittedLock);assert(get(ToolId::Wifi,permitted,out)==Result::Ok);
     assert(set_locked()==Result::Ok);expect_state(State::Locked);reboot();expect_state(State::Locked);
     assert(get(ToolId::Wifi,permitted,out)==Result::Locked);
+    assert(wifi_manager_open_temporary(RadioJob::Weather,lease)==WifiTemporaryResult::NoCredentials&&!wifi_manager_powered()&&!radio_job_busy());
     auto_lock();expect_state(State::Locked);
     assert(unlock("incorrect master phrase")==Result::Authentication);expect_state(State::Locked);
     assert(unlock(phrase)==Result::Ok);expect_state(State::Unlocked);

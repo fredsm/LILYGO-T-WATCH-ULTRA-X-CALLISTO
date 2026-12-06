@@ -50,9 +50,9 @@ int main(){
     CHECK(event_stats().back_coalesced==1);
     CHECK(event_take(UiEventKind::Clock,result));
     // Weather payload is copied, never a reference to the worker's data.
-    e.kind=UiEventKind::Weather;e.weather.temp_c=18.25f;e.weather.done=true;
-    CHECK(event_publish(e));e.weather.temp_c=99;
-    CHECK(event_take(UiEventKind::Weather,result)&&result.weather.temp_c==18.25f&&result.weather.done);
+    e.kind=UiEventKind::Weather;e.weather.sample.temp_c=18.25f;e.weather.done=true;
+    CHECK(event_publish(e));e.weather.sample.temp_c=99;
+    CHECK(event_take(UiEventKind::Weather,result)&&result.weather.sample.temp_c==18.25f&&result.weather.done);
     // A time budget may end a slice after one job; the next slice must
     // resume at the next job and may not starve the temporarily gated ones.
     UiScheduler scheduler;

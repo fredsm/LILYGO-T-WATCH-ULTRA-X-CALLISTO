@@ -32,3 +32,12 @@ bool wifi_manager_connect(const char* ssid,const char* password,bool remember=tr
 void wifi_manager_cancel_connect();
 void wifi_manager_tick();
 WifiConnectionState wifi_manager_connection_state();
+
+// Worker-owned, bounded temporary network lease. Reuses a connected station;
+// otherwise the WiFi service selects a permitted saved credential from Vault.
+// Always close on the same worker, even on network/HTTP failure.
+#include "radio_manager.h"
+enum class WifiTemporaryResult : uint8_t { Connected, Disabled, Busy, NoCredentials, Timeout };
+struct WifiTemporaryLease { RadioJob job=RadioJob::None; bool powered_here=false,connected_here=false; };
+WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease);
+void wifi_manager_close_temporary(WifiTemporaryLease& lease);
