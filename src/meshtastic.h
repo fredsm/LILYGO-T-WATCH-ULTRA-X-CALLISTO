@@ -120,13 +120,7 @@ void        meshtastic_set_short_name(const char *name);
 const char *meshtastic_get_long_name();
 const char *meshtastic_get_short_name();
 
-// Periodic NodeInfo announce control. When `on` is true the bg_tick()
-// blasts a NodeInfo (and a Telemetry broadcast on the same cadence)
-// every `interval_ms`. Defaults: on=true, interval_ms=600000 (10 min)
-// so a freshly booted watch shows up in nearby Meshtastic node lists
-// without the user having to flip anything. Toggling off->on while
-// the radio is active reseeds the timer to fire ~5 s later instead of
-// waiting up to a full interval.
+// Independent periodic NodeInfo, DeviceMetrics and GPS sharing. Default off.
 void     meshtastic_set_announce(bool on, uint32_t interval_ms);
 bool     meshtastic_announce_enabled();
 uint32_t meshtastic_announce_interval_ms();
@@ -245,5 +239,6 @@ const MeshDebugInfo *meshtastic_get_debug();
 
 void meshtastic_set_position_sharing(bool on,uint32_t interval);
 bool meshtastic_position_sharing_enabled();
-void meshtastic_set_telemetry(bool on);
+void meshtastic_set_telemetry(bool on,uint32_t interval_ms=0);
+uint32_t meshtastic_telemetry_interval_ms();
 bool meshtastic_telemetry_enabled();

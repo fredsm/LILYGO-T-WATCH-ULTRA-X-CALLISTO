@@ -40,11 +40,13 @@ void record(const char* tool,const char* dest,const char* protocol,bool local,bo
     }
     history[next]=e;next=(next+1)%NETWORK_ACTIVITY_CAPACITY;if(used<NETWORK_ACTIVITY_CAPACITY)++used;
 }
-bool admit(const char* tool,const char* host,const char* proto,bool local){bool allow=local||enabled.load();record(tool,host,proto,local,allow);return allow;}
+// Plain application protocols are local only, independent of Internet mode.
+bool local_application(const char* proto){return proto&&(!strcmp(proto,"HTTP")||!strcmp(proto,"RTSP"));}
+bool admit(const char* tool,const char* host,const char* proto,bool local){bool allow=local||(!local_application(proto)&&enabled.load());record(tool,host,proto,local,allow);return allow;}
 bool parse4(const char* s,uint32_t& val){
     if(!s||!*s)return false;val=0;
     for(unsigned i=0;i<4;++i){unsigned n=0,digits=0;while(*s>='0'&&*s<='9'){if(++digits>3)return false;n=n*10+unsigned(*s++-'0');if(n>255)return false;}
-        if(!digits)return false;val=(val<<8)|n;if(i<3){if(*s++!='.')return false;}else if(*s)return false;}
+        if(!digits||(digits>1&&s[-int(digits)]=='0'))return false;val=(val<<8)|n;if(i<3){if(*s++!='.')return false;}else if(*s)return false;}
     return true;
 }
 // Portable literal parser: the simulator and firmware apply the same IPv6 rule.
@@ -145,6 +147,9 @@ bool network_access_host(const char* tool,const char* host,const char* proto){
     uint32_t ip,own,mask;subnet(own,mask);
     if(parse4(host,ip))return admit(tool,host,proto,network_ipv4_local(ip,own,mask));
     if(strchr(host,':')){uint8_t v6[16];if(!parse6(host,v6))return false;return admit(tool,host,proto,network_ipv6_local(v6));}
+    // DNS names cannot authorize a plaintext connection: a second resolution
+    // could point it at a public address. Use numeric LAN IPs, or verified HTTPS.
+    if(local_application(proto))return admit(tool,host,proto,false);
     if(enabled.load())return admit(tool,host,proto,false);
     // Only use a local DNS resolver in restricted mode. The egress hook also
     // checks every DNS packet, including retries, and the eventual connection IP.
@@ -158,13 +163,27 @@ bool network_access_host(const char* tool,const char* host,const char* proto){
 }
 bool network_access_url(const char* tool,const char* url){
     if(!url)return false;
+    for(const char* q=url;*q;++q)if(static_cast<unsigned char>(*q)<=32||static_cast<unsigned char>(*q)>=127||*q=='\\'||*q=='#')return false;
     bool secure=!strncmp(url,"https://",8);const char* p=secure?url+8:!strncmp(url,"http://",7)?url+7:nullptr;
     if(!p)return false;const char* proto=secure?"HTTPS":"HTTP";
-    const char* end=p+strcspn(p,"/?#");if(end==p||memchr(p,'@',end-p))return false;
-    const char* first=p;const char* last=end;
-    if(*first=='['){++first;last=static_cast<const char*>(memchr(first,']',end-first));if(!last||(last+1!=end&&last[1]!=':'))return false;}
-    else {auto* colon=static_cast<const char*>(memchr(first,':',end-first));if(colon)last=colon;}
+    const char* end=p+strcspn(p,"/?");if(end==p||memchr(p,'@',end-p))return false;
+    const char* first=p;const char* last=end;const char* port=nullptr;
+    if(*first=='['){
+        ++first;last=static_cast<const char*>(memchr(first,']',end-first));
+        if(!last)return false;
+        if(last+1!=end){if(last[1]!=':')return false;port=last+2;}
+        uint8_t v6[16];char literal[64];size_t n=last-first;
+        if(!n||n>=sizeof(literal))return false;memcpy(literal,first,n);literal[n]=0;
+        if(!parse6(literal,v6))return false;
+    }else{
+        auto* colon=static_cast<const char*>(memchr(first,':',end-first));
+        if(colon){last=colon;port=colon+1;}
+    }
+    if(port){
+        unsigned value=0;unsigned digits=0;
+        for(auto* q=port;q<end;++q){if(*q<'0'||*q>'9'||++digits>5)return false;value=value*10+unsigned(*q-'0');}
+        if(!digits||value==0||value>65535)return false;
+    }
     char host[254];size_t n=last-first;if(!n||n>=sizeof(host))return false;memcpy(host,first,n);host[n]=0;
-    for(size_t i=0;i<n;++i)if(static_cast<unsigned char>(host[i])<=32||static_cast<unsigned char>(host[i])>=127||host[i]=='\\'||host[i]=='%')return false;
     return network_access_host(tool,host,proto);
 }

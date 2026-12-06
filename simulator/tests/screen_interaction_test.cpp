@@ -6,6 +6,9 @@
 #include "../../src/gps_navigation_screen.h"
 #include "../../src/adsb.h"
 #include "../../src/meshtastic.h"
+#include "../../src/mesh_privacy.h"
+#include "../../src/configuration_screen.h"
+#include "Preferences.h"
 #include "../../src/car_screen.h"
 #include "../../src/scan_engine.h"
 #include "../../src/scan_screen.h"
@@ -81,9 +84,43 @@ int main(){
 
  input=lv_indev_create();lv_indev_set_type(input,LV_INDEV_TYPE_POINTER);lv_indev_set_read_cb(input,read_touch);
  lv_indev_set_scroll_limit(input,35);lv_indev_set_mode(input,LV_INDEV_MODE_EVENT);
+ // Legacy SD settings must never opt in to sharing on upgrade.
+ SD.mkdir("/Meshtastic");
+ {auto f=SD.open("/Meshtastic/config.txt",FILE_WRITE);f.print("long_name=Legacy Mesh\nlocation_share=1\ntelemetry=1\nannounce=1\n");f.close();}
  sim::initialize_screens(lv_screen_active());
  // GPS leases are independent. Opening/closing tools cannot disable manual GPS.
- CHECK(!meshtastic_position_sharing_enabled()&&!meshtastic_telemetry_enabled());
+ CHECK(!meshtastic_position_sharing_enabled()&&!meshtastic_telemetry_enabled()&&!meshtastic_announce_enabled());
+ CHECK(!std::strcmp(meshtastic_get_long_name(),"Legacy Mesh"));
+ configuration_screen_show();
+ auto control=[](const char* name,const lv_obj_class_t* type)->lv_obj_t*{
+    auto* l=label(lv_screen_active(),name,true);if(!l)return nullptr;
+    auto* row=lv_obj_get_parent(l);
+    for(unsigned i=0;i<lv_obj_get_child_count(row);++i){auto* o=lv_obj_get_child(row,i);if(lv_obj_check_type(o,type))return o;}
+    return nullptr;
+ };
+ auto* identity=control("Announce Identity",&lv_switch_class);
+ auto* telemetry=control("Share device telemetry",&lv_switch_class);
+ auto* position=control("Share GPS Location",&lv_switch_class);
+ auto* cadence=control("Telemetry Interval",&lv_dropdown_class);
+ auto* gps_cadence=control("Broadcast Interval",&lv_dropdown_class);
+ CHECK(identity&&telemetry&&position&&cadence&&gps_cadence);
+ lv_obj_add_state(telemetry,LV_STATE_CHECKED);lv_obj_send_event(telemetry,LV_EVENT_VALUE_CHANGED,nullptr);
+ lv_dropdown_set_selected(cadence,0);lv_obj_send_event(cadence,LV_EVENT_VALUE_CHANGED,nullptr);
+ CHECK(meshtastic_telemetry_enabled()&&meshtastic_telemetry_interval_ms()==60000);
+ CHECK(!meshtastic_announce_enabled()&&meshtastic_announce_interval_ms()==600000&&!meshtastic_position_sharing_enabled());
+ auto privacy=mesh_privacy_load();CHECK(privacy.telemetry&&privacy.telemetry_interval==0&&!privacy.identity&&!privacy.position);
+ lv_obj_add_state(identity,LV_STATE_CHECKED);lv_obj_send_event(identity,LV_EVENT_VALUE_CHANGED,nullptr);
+ privacy=mesh_privacy_load();CHECK(privacy.identity&&privacy.telemetry&&!privacy.position);
+ lv_dropdown_set_selected(gps_cadence,0);lv_obj_send_event(gps_cadence,LV_EVENT_VALUE_CHANGED,nullptr);
+ lv_obj_add_state(position,LV_STATE_CHECKED);lv_obj_send_event(position,LV_EVENT_VALUE_CHANGED,nullptr);
+ CHECK(meshtastic_position_sharing_enabled());CHECK(!mesh_privacy_load().position);
+ lv_obj_clear_state(position,LV_STATE_CHECKED);lv_obj_send_event(position,LV_EVENT_VALUE_CHANGED,nullptr);
+ lv_obj_clear_state(identity,LV_STATE_CHECKED);lv_obj_send_event(identity,LV_EVENT_VALUE_CHANGED,nullptr);
+ lv_obj_clear_state(telemetry,LV_STATE_CHECKED);lv_obj_send_event(telemetry,LV_EVENT_VALUE_CHANGED,nullptr);
+ lv_dropdown_set_selected(gps_cadence,2);lv_obj_send_event(gps_cadence,LV_EVENT_VALUE_CHANGED,nullptr);
+ {Preferences p;CHECK(p.begin("mesh_privacy",false));uint8_t bad[]={1,1,1,1,99,0,2};CHECK(p.putBytes("sharing_v1",bad,sizeof(bad))==sizeof(bad));p.end();}
+ privacy=mesh_privacy_load();CHECK(!privacy.identity&&!privacy.telemetry&&!privacy.position);
+ sim::show_home();
  CHECK(gps_manager_acquire(GpsClient::Manual));CHECK(gps_manager_acquire(GpsClient::Car));
  gps_manager_release(GpsClient::Car);CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Manual));
  gps_manager_release(GpsClient::Manual);CHECK(!gps_manager_powered());

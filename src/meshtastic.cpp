@@ -76,16 +76,11 @@ static uint32_t      s_cad_last_ms      = 0;
 static uint32_t      s_node_id          = 0;
 static bool          s_nodeinfo_pending = false;
 static uint32_t      s_nodeinfo_last_ms = 0;
-// Periodic NodeInfo announce — gates the timer in bg_tick(). Defaults
-// match the P4 firmware: on, every 10 minutes. The Configuration screen
-// flips these and persists them to /Meshtastic/config.txt; if the file
-// is absent on boot the defaults take effect so the watch still shows
-// up in node lists out of the box.
-static bool          s_announce_on       = true;
-static uint32_t      s_announce_interval = 600000UL;   // 10 min
-// Position and device telemetry are independent, explicit opt-ins.
-static bool s_position_share=false, s_telemetry_on=false;
-static uint32_t s_pos_bcast_interval=120000UL, s_pos_bcast_last_ms=0, s_telemetry_last_ms=0;
+// Independent sharing choices. All automatic transmissions are OFF until
+// the user explicitly opts in through the on-device privacy controls.
+static bool s_announce_on=false,s_position_share=false,s_telemetry_on=false;
+static uint32_t s_announce_interval=600000UL,s_telemetry_interval=600000UL;
+static uint32_t s_pos_bcast_interval=120000UL,s_pos_bcast_last_ms=0,s_telemetry_last_ms=0;
 static bool          s_text_pending     = false;
 static char          s_pending_text[MESH_MAX_TEXT_LEN] = {0};
 // OTA dest for the next queued TEXT. 0xFFFFFFFF = broadcast (the
@@ -310,6 +305,7 @@ static size_t build_nodeinfo_payload(uint8_t *buf)
 
 static void send_nodeinfo()
 {
+    if(!s_active||!s_announce_on||!radio_mode_allows(RadioKind::LoRa))return;
     uint32_t nid    = s_node_id;
     uint32_t pkt_id = esp_random();
 
@@ -356,6 +352,7 @@ static void send_nodeinfo()
 // Wrapped in Data { 1=portnum=67, 2=payload }.
 static void send_telemetry_broadcast()
 {
+    if(!s_active||!s_telemetry_on||!radio_mode_allows(RadioKind::LoRa))return;
     uint32_t nid    = s_node_id;
     uint32_t pkt_id = esp_random();
 
@@ -539,6 +536,8 @@ static uint32_t do_send_traceroute(uint32_t dest_node)
 static void do_send_position(int32_t lat_i, int32_t lon_i, int32_t alt_m,
                              uint32_t dest_node)
 {
+    if(!s_active||!s_position_share||!radio_mode_allows(RadioKind::LoRa)||!radio_mode_allows(RadioKind::Gps)||
+       !gps_manager_has_owner(GpsClient::Mesh)||!gps_manager_has_fix()||(!s_pos_bcast_interval&&dest_node!=0xFFFFFFFFUL))return;
     // Inner Position protobuf - sfixed32 (wire type 5) for lat/lon,
     // varint for altitude. Same layout the P4 uses.
     uint8_t pos[32];
@@ -875,7 +874,7 @@ static void handle_position(uint32_t node_id, uint32_t ota_dest,
     // request when no fix (sending 0,0 would lie). Don't honour
     // broadcast requests - that would have every node spam-reply.
     if (plen == 0 && ota_dest == s_node_id) {
-        if (s_position_share && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()
+        if (s_position_share && s_pos_bcast_interval && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()
             && s_pos_reply_queue_count < 2) {
             s_pos_reply_queue[s_pos_reply_queue_count].dest = node_id;
             s_pos_reply_queue_count++;
@@ -1620,8 +1619,8 @@ void meshtastic_set_active(bool active)
         s_pkt_flag         = false;
         s_cad_last_ms      = millis();
         s_nodeinfo_pending = s_announce_on;
-        if(s_position_share) gps_manager_acquire(GpsClient::Mesh);
-        s_telemetry_last_ms=millis()-s_announce_interval;
+        if(s_position_share&&!gps_manager_acquire(GpsClient::Mesh))s_position_share=false;
+        s_telemetry_last_ms=millis()-s_telemetry_interval;
         s_nodeinfo_last_ms = millis();
         radio.setPacketReceivedAction(on_pkt_isr);
         if(radio.startReceive()!=RADIOLIB_ERR_NONE){meshtastic_set_active(false);return;}
@@ -1689,10 +1688,10 @@ void meshtastic_bg_tick()
         s_nodeinfo_pending=false; s_nodeinfo_last_ms=now; s_cad_last_ms=now;
         send_nodeinfo(); return;
     }
-    if(s_telemetry_on && now-s_telemetry_last_ms>=s_announce_interval){
+    if(s_telemetry_on && now-s_telemetry_last_ms>=s_telemetry_interval){
         s_telemetry_last_ms=now;s_cad_last_ms=now;send_telemetry_broadcast();return;
     }
-    if(s_position_share && gps_manager_has_owner(GpsClient::Mesh) &&
+    if(s_position_share && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) &&
         now-s_pos_bcast_last_ms>=s_pos_bcast_interval && gps_manager_has_fix()){
         auto f=gps_manager_fix();s_pos_bcast_last_ms=now;s_cad_last_ms=now;
         do_send_position((int32_t)lround(f.lat*1e7),(int32_t)lround(f.lon*1e7),
@@ -1774,7 +1773,7 @@ void meshtastic_bg_tick()
         for (uint8_t i = 1; i < s_pos_reply_queue_count; i++)
             s_pos_reply_queue[i - 1] = s_pos_reply_queue[i];
         s_pos_reply_queue_count--;
-        if (s_position_share && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()) {
+        if (s_position_share && s_pos_bcast_interval && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()) {
             auto f=gps_manager_fix();
             int32_t lat_i=(int32_t)lround(f.lat*1e7),lon_i=(int32_t)lround(f.lon*1e7);
             int32_t alt_m=f.altitude_valid?(int32_t)f.altitude_m:0;
@@ -1833,7 +1832,7 @@ void meshtastic_set_long_name(const char *name)
     if (!name) return;
     strncpy(s_long_name, name, sizeof(s_long_name) - 1);
     s_long_name[sizeof(s_long_name) - 1] = '\0';
-    if (s_active) s_nodeinfo_pending = true;   // re-announce with new name
+    if (s_active && s_announce_on) s_nodeinfo_pending = true;   // re-announce with new name
 }
 
 void meshtastic_set_short_name(const char *name)
@@ -1841,24 +1840,16 @@ void meshtastic_set_short_name(const char *name)
     if (!name) return;
     strncpy(s_short_name, name, sizeof(s_short_name) - 1);
     s_short_name[sizeof(s_short_name) - 1] = '\0';
-    if (s_active) s_nodeinfo_pending = true;
+    if (s_active && s_announce_on) s_nodeinfo_pending = true;
 }
 
 void meshtastic_set_announce(bool on, uint32_t interval_ms)
 {
-    s_announce_on       = on;
+    const bool newly_enabled=on&&!s_announce_on;
+    s_announce_on=on;
+    if(interval_ms>=60000)s_announce_interval=interval_ms;
     if(!on)s_nodeinfo_pending=false;
-    if (interval_ms > 0) s_announce_interval = interval_ms;
-    // Toggling off->on while the radio is up should fire a fresh
-    // announce quickly instead of waiting up to a full interval. Push
-    // s_nodeinfo_last_ms back by (interval - 5 s) so bg_tick's
-    // (now - last >= interval) check fires roughly 5 s from now.
-    if (on && s_active) {
-        uint32_t now = millis();
-        s_nodeinfo_last_ms = (now > s_announce_interval - 5000)
-                                 ? (now - s_announce_interval + 5000)
-                                 : 0;
-    }
+    else if(newly_enabled&&s_active)s_nodeinfo_pending=true;
 }
 
 bool     meshtastic_announce_enabled()      { return s_announce_on; }
@@ -2138,9 +2129,11 @@ const MeshDebugInfo *meshtastic_get_debug()
 void meshtastic_set_position_sharing(bool on,uint32_t interval){
     on=on&&radio_mode_allows(RadioKind::Gps);
     s_position_share=on;s_pos_bcast_interval=interval;s_pos_bcast_last_ms=millis()-interval;
+    if(!interval)s_pos_reply_queue_count=0;
     if(on&&s_active){if(!gps_manager_acquire(GpsClient::Mesh))s_position_share=false;}
     if(!s_position_share){gps_manager_release(GpsClient::Mesh);s_pos_reply_queue_count=0;}
 }
 bool meshtastic_position_sharing_enabled(){return s_position_share;}
-void meshtastic_set_telemetry(bool on){s_telemetry_on=on;s_telemetry_last_ms=millis()-s_announce_interval;}
+void meshtastic_set_telemetry(bool on,uint32_t interval){s_telemetry_on=on;if(interval>=60000)s_telemetry_interval=interval;s_telemetry_last_ms=millis()-s_telemetry_interval;}
+uint32_t meshtastic_telemetry_interval_ms(){return s_telemetry_interval;}
 bool meshtastic_telemetry_enabled(){return s_telemetry_on;}

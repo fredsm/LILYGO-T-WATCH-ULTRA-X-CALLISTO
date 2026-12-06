@@ -29,7 +29,8 @@ bool network_access_check_ip6(const char* tool,const uint8_t ip[16],const char* 
 bool network_access_check_packet(uint16_t ether_type,const uint8_t* header,size_t length,uint32_t own=0,uint32_t mask=0);
 // Known public services do not need to resolve any name while Internet is off.
 bool network_access_external(const char* tool,const char* host,const char* protocol);
-// Host or HTTP(S) URL preflight. Off resolves hostnames before admission;
+// Plain HTTP/RTSP require local numeric IPs even when Internet is On.
+// Other host/HTTPS URL preflight: Off resolves hostnames before admission;
 // every actual outgoing IPv4/IPv6 packet is checked independently on firmware.
 bool network_access_host(const char* tool,const char* host,const char* protocol);
 bool network_access_url(const char* tool,const char* url);

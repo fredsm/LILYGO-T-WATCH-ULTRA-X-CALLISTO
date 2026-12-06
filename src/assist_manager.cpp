@@ -108,7 +108,7 @@ static void run_upload()
 
 
     const char* host=data->config.host;
-    if(!network_access_host("Assist",host,"HTTP")){fail("Internet access disabled for this server");return;}
+    if(!network_access_host("Assist",host,"HTTP")){fail("HTTP requires a local numeric IP");return;}
 
     // Sonda TCP grezza verso il servizio: apre e chiude una connessione a vuoto.
     // Sveglia il link e conferma la raggiungibilita' prima del POST da 180KB.
@@ -130,12 +130,15 @@ static void run_upload()
 
     bool ok = false;
     for (int attempt = 1; attempt <= 1 && !ok && !cancelled(); attempt++) {
-        if(!network_access_host("Assist",host,"HTTP")){fail("Internet access disabled for this server");return;}
+        if(!network_access_host("Assist",host,"HTTP")){fail("HTTP requires a local numeric IP");return;}
         WiFiClient cli;
         HTTPClient http;
         http.setConnectTimeout(8000);
         http.setTimeout(60000); // Arduino HTTPClient timeout is uint16_t
         http.setReuse(false);
+#ifndef TWATCH_SIMULATOR
+        http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+#endif
         if (!http.begin(cli, url)) {
             Serial.printf("[VOICE] tent.%d http.begin FALLITO\n", attempt);
             snprintf(data->reply, sizeof(data->reply),

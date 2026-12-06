@@ -14,7 +14,7 @@ void main_loop_request_lvgl_priority(int){}
 
 
 
-namespace { bool saved=false; double lat=0,lon=0; char lname[40]="Sim Watch",sname[5]="SIM"; bool announce=true; uint32_t interval=600000; int channel=0; MeshChannel channels[4]={{"LongFast",{},1,0,true},{"Demo",{},0,0,false},{},{}}; std::vector<MeshOutgoing> outgoing; std::vector<MeshMessage> messages; MeshTraceroute trace{}; }
+namespace { bool saved=false; double lat=0,lon=0; char lname[40]="Sim Watch",sname[5]="SIM"; bool announce=false; uint32_t interval=600000; int channel=0; MeshChannel channels[4]={{"LongFast",{},1,0,true},{"Demo",{},0,0,false},{},{}}; std::vector<MeshOutgoing> outgoing; std::vector<MeshMessage> messages; MeshTraceroute trace{}; }
 bool car_finder_save(double a,double b){lat=a;lon=b;saved=true;return true;}
 bool car_finder_clear(){saved=false;return true;}
 bool car_finder_has(){return saved;}
@@ -51,5 +51,7 @@ uint32_t meshtastic_get_node_id(){return 1;}
 static bool position_share=false,telemetry=false;
 void meshtastic_set_position_sharing(bool on,uint32_t){position_share=on&&radio_mode_allows(RadioKind::Gps);if(position_share&&meshtastic_is_active())position_share=gps_manager_acquire(GpsClient::Mesh);if(!position_share)gps_manager_release(GpsClient::Mesh);}
 bool meshtastic_position_sharing_enabled(){return position_share;}
-void meshtastic_set_telemetry(bool on){telemetry=on;}
+static uint32_t telemetry_interval=600000;
+void meshtastic_set_telemetry(bool on,uint32_t ms){telemetry=on;if(ms>=60000)telemetry_interval=ms;}
+uint32_t meshtastic_telemetry_interval_ms(){return telemetry_interval;}
 bool meshtastic_telemetry_enabled(){return telemetry;}

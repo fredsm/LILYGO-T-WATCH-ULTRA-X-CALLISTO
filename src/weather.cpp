@@ -7,7 +7,8 @@
 #include "gps_manager.h"
 #include "network_access.h"
 #include <Arduino.h>
-#include <HTTPClient.h>
+#include "tls_policy.h"
+#include <esp_timer.h>
 #include <Preferences.h>
 #include <new>
 #include <ctime>
@@ -41,31 +42,48 @@ void persist(const WeatherSample& sample,uint32_t epoch){
     WeatherBlob b{};b.saved_epoch=epoch;b.sample=sample;
     p.putBytes("sample",&b,sizeof(b));p.end();
 }
-enum Status {Connecting, Requesting, WifiDisabled, WifiBusy, NoCredentials, WifiTimeout, InternetOff, HttpError, ParseError, Success};
+enum Status {Connecting, Requesting, WifiDisabled, WifiBusy, NoCredentials, WifiTimeout, InternetOff, HttpError, TlsHttpError, TlsUnavailable, ParseError, Success};
 void post(Status s,bool done){
     UiEvent e;e.kind=UiEventKind::Weather;e.weather.status=s;e.weather.done=done;event_publish(e);
 }
 struct Point {double lat,lon;};
-// A capped PSRAM sink for HTTPClient's decoded response, including chunked
-// replies. Never allocate an unbounded Arduino String on internal SRAM.
-class ResponseBuffer : public Stream {
-    static constexpr size_t capacity=8193;
-    char* data_=static_cast<char*>(tw_memory::allocate(MemoryOwner::Weather,capacity));
-    size_t used_=0;
-public:
-    ~ResponseBuffer(){tw_memory::release(MemoryOwner::Weather,data_,capacity);}
-    bool ready()const{return data_!=nullptr;}
-    const char* text(){if(!data_)return nullptr;data_[used_]=0;return data_;}
-    int available()override{return 0;}
-    int read()override{return -1;}
-    int peek()override{return -1;}
-    void flush()override{}
-    size_t write(uint8_t b)override{return write(&b,1);}
-    size_t write(const uint8_t* p,size_t n)override{
-        if(!data_||n>capacity-1-used_)return 0;
-        memcpy(data_+used_,p,n);used_+=n;return n;
+// Verified HTTPS, bounded PSRAM response, no redirects or insecure fallback.
+Status fetch_verified(const char* url,UiEvent& e){
+    esp_http_client_config_t cfg{};
+    cfg.url=url;cfg.timeout_ms=5000;cfg.buffer_size=1024;
+    if(!tls_configure_verified(cfg))return TlsUnavailable;
+    auto client=esp_http_client_init(&cfg);
+    if(!client)return HttpError;
+    struct ClientEnd{esp_http_client_handle_t h;~ClientEnd(){esp_http_client_cleanup(h);}} client_end{client};
+    constexpr size_t cap=8193;
+    char* body=static_cast<char*>(tw_memory::allocate(MemoryOwner::Weather,cap));
+    if(!body)return ParseError;
+    struct BufferEnd{char* p;~BufferEnd(){tw_memory::release(MemoryOwner::Weather,p,8193);}} body_end{body};
+    esp_http_client_set_header(client,"Accept-Encoding","identity");
+    const int64_t deadline=esp_timer_get_time()+20000000;
+    if(esp_http_client_open(client,0)!=ESP_OK){e.value=-1;return TlsHttpError;}
+    auto length=esp_http_client_fetch_headers(client);
+    const auto code=esp_http_client_get_status_code(client);
+    e.value=code;
+    if(code!=200)return HttpError;
+    bool chunked=esp_http_client_is_chunked_response(client);
+    if(length>8192||length<0||(!chunked&&length==0))return ParseError;
+    size_t used=0;
+    while(chunked||used<size_t(length)){
+        if(!network_access_enabled())return InternetOff;
+        if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)return WifiDisabled;
+        if(esp_timer_get_time()>=deadline)return HttpError;
+        const size_t room=cap-used;
+        const int n=esp_http_client_read(client,body+used,int(room<1024?room:1024));
+        if(n<=0){if(n==0&&esp_http_client_is_complete_data_received(client))break;return HttpError;}
+        used+=size_t(n);if(used>=cap)return ParseError;
     }
-};
+    if(!used||!esp_http_client_is_complete_data_received(client)||(!chunked&&used!=size_t(length)))return ParseError;
+    if(!network_access_enabled())return InternetOff;
+    if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)return WifiDisabled;
+    body[used]=0;
+    return weather_parse_response(body,e.weather.sample)?Success:ParseError;
+}
 void fetch_task(void* data){
     tw_memory::stack_enter(MemoryOwner::Weather,8192);
     Point point=*static_cast<Point*>(data);delete static_cast<Point*>(data);
@@ -86,21 +104,12 @@ void fetch_task(void* data){
                 "&current=temperature_2m,relative_humidity_2m,surface_pressure"
                 "&daily=temperature_2m_max,temperature_2m_min,rain_sum,showers_sum,precipitation_probability_max,wind_gusts_10m_max,weather_code"
                 "&timezone=auto&forecast_days=4",point.lat,point.lon);
-            HTTPClient http;http.setTimeout(8000);http.setConnectTimeout(4000);
-            int code=http.begin(url)?http.GET():-1;
-            if(code!=200){e.weather.status=HttpError;e.value=code;}
-            else if(http.getSize()>8192){e.weather.status=ParseError;}
-            else {
-                ResponseBuffer body;
-                if(!body.ready()||http.writeToStream(&body)<=0||!weather_parse_response(body.text(),e.weather.sample))e.weather.status=ParseError;
-                else if(!network_access_enabled())e.weather.status=InternetOff;
-                else if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)e.weather.status=WifiDisabled;
-                else {
-                    e.weather.status=Success;e.weather.saved_at=millis();e.weather.saved_epoch=epoch_now();
-                    persist(e.weather.sample,e.weather.saved_epoch);
-                }
+            e.weather.status=fetch_verified(url,e);
+            if(e.weather.status==Success){
+                e.weather.saved_at=millis();e.weather.saved_epoch=epoch_now();
+                persist(e.weather.sample,e.weather.saved_epoch);
             }
-            http.end();break;
+            break;
         }
     }
     wifi_manager_close_temporary(lease);
@@ -168,6 +177,8 @@ void weather_bg_tick(){
         case WifiTimeout:status="WiFi timed out";break;
         case InternetOff:status="Internet OFF";break;
         case HttpError:snprintf(http_status,sizeof(http_status),"Weather HTTP %d",e.value);status=http_status;break;
+        case TlsHttpError:status="HTTPS/TLS connection failed";break;
+        case TlsUnavailable:status="TLS trust unavailable";break;
         case ParseError:status="Invalid weather data";break;
         case Success:s_sample=e.weather.sample;saved_at=e.weather.saved_at;saved_epoch=e.weather.saved_epoch;same_boot=true;
             status=s_sample.forecast_valid?"OK":"Forecast unavailable";break;

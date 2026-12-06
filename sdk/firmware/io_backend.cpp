@@ -11,12 +11,8 @@
 #include <new>
 #include <algorithm>
 #ifndef TWATCH_SIMULATOR
-#include <esp_http_client.h>
+#include "tls_policy.h"
 #include <esp_timer.h>
-#include <sdkconfig.h>
-#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-extern "C" esp_err_t esp_crt_bundle_attach(void*);
-#endif
 #endif
 namespace twatch::sdk {
 namespace {
@@ -167,7 +163,7 @@ tw_request_result FirmwareIo::https(const RequestJob& j,const std::atomic<bool>&
     if(!network_access_url(tool,s.target))return result(TW_DENIED);
     esp_http_client_config_t cfg{};
     cfg.url=s.target;cfg.timeout_ms=3000;cfg.disable_auto_redirect=true;cfg.buffer_size=1024;
-    cfg.crt_bundle_attach=esp_crt_bundle_attach;
+    if(!tls_configure_verified(cfg))return result(TW_UNAVAILABLE);
     auto client=esp_http_client_init(&cfg);if(!client)return result(TW_IO_ERROR);
     struct Cleanup {esp_http_client_handle_t h;~Cleanup(){esp_http_client_cleanup(h);}} cleanup{client};
     const esp_http_client_method_t methods[]={HTTP_METHOD_GET,HTTP_METHOD_POST,HTTP_METHOD_PUT,HTTP_METHOD_PATCH,HTTP_METHOD_DELETE};

@@ -82,6 +82,18 @@ int main(){
     CHECK(network_access_enabled()&&find_label(lv_screen_active(),"Internet Access: ON")&&WiFi.status()==WL_CONNECTED);
     packet4[16]=8;packet4[17]=8;
     CHECK(network_access_check_packet(0x800,packet4,sizeof(packet4))&&network_access_external("SDK","example.com","HTTPS"));
+    CHECK(!network_access_url("Layout Manager","http://example.com/layout.txt"));
+    CHECK(!network_access_url("Layout Manager","http://8.8.8.8/layout.txt"));
+    CHECK(!network_access_url("Layout Manager","http://[2001:4860::8888]/"));
+    CHECK(!network_access_url("Layout Manager","http://192.168.004.1/"));
+    CHECK(!network_access_url("Layout Manager","http://192.168.4.1:99999/"));
+    CHECK(!network_access_url("Layout Manager","http://192.168.4.1:443@evil.example/"));
+    CHECK(!network_access_url("Layout Manager","http://192.168.4.1\\evil.example/"));
+    CHECK(!network_access_host("Assist","public.example","HTTP"));
+    CHECK(!network_access_external("Test","example.com","HTTP"));
+    CHECK(network_access_url("Layout Manager","https://example.com/layout.txt"));
+    CHECK(network_access_url("Assist","http://192.168.4.2:8082/api"));
+    CHECK(network_access_url("LAN IPv6","http://[fd00::1]:8080/"));
     network_access_load();CHECK(network_access_enabled());
     lv_obj_clear_state(internet,LV_STATE_CHECKED);lv_obj_send_event(internet,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(!network_access_enabled()&&WiFi.status()==WL_CONNECTED&&radio_mode(K::Wifi)==M::On);

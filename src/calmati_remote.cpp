@@ -58,8 +58,9 @@ static String url_encode(const char* s) {
 }
 
 static bool http_get(const String& url, String& out) {
-  if(!network_access_url("T-Dongle-C5",url.c_str())){out="Internet access disabled";return false;}
+  if(!network_access_url("T-Dongle-C5",url.c_str())){out="HTTP requires LAN IP";return false;}
   HTTPClient http;
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
   if (!http.begin(url)) return false;
   http.setConnectTimeout(4000);
   http.setTimeout(5000);

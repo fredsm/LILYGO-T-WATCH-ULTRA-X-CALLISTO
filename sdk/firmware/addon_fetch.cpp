@@ -6,14 +6,10 @@
 #include <algorithm>
 #include <cstring>
 #ifndef TWATCH_SIMULATOR
-#include <esp_http_client.h>
+#include "tls_policy.h"
 #include <esp_timer.h>
 #include <esp_heap_caps.h>
-#include <sdkconfig.h>
 #include <strings.h>
-#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-extern "C" esp_err_t esp_crt_bundle_attach(void*);
-#endif
 #endif
 namespace twatch::addons {
 bool repository_redirect(std::string_view from,std::string_view to){
@@ -56,7 +52,7 @@ Result FirmwareFetch::get(std::string_view source,size_t limit,Bytes& out,const 
         Headers h;
         esp_http_client_config_t cfg{};
         cfg.url=url.c_str();cfg.timeout_ms=3500;cfg.disable_auto_redirect=true;cfg.buffer_size=1024;
-        cfg.crt_bundle_attach=esp_crt_bundle_attach;cfg.user_data=&h;
+        if(!tls_configure_verified(cfg))return Result::Unavailable;cfg.user_data=&h;
         cfg.event_handler=[](esp_http_client_event_t* e)->esp_err_t{
             if(e->event_id==HTTP_EVENT_ON_HEADER&&e->header_key&&e->header_value&&!strcasecmp(e->header_key,"Location")){
                 auto& h=*static_cast<Headers*>(e->user_data);

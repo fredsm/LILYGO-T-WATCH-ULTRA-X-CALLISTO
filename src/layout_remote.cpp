@@ -14,14 +14,7 @@
 #include <cstdlib>
 #include <new>
 #ifndef TWATCH_SIMULATOR
-#include <esp_http_client.h>
-#include <sdkconfig.h>
-#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-// Arduino's WiFiClientSecure ships a different header with this same
-// name. Declare the SDK function using its ESP-IDF ABI to avoid selecting
-// the Arduino wrapper (which requires an externally supplied bundle).
-extern "C" esp_err_t esp_crt_bundle_attach(void* conf);
-#endif
+#include "tls_policy.h"
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -66,13 +59,7 @@ LayoutRemoteResult download(char* buffer,size_t& size){
     cfg.timeout_ms=5000; // connect/socket inactivity
     cfg.disable_auto_redirect=true; // direct URL only; never downgrade HTTPS
     cfg.buffer_size=1024;
-    if(https(request->url)){
-#if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
-        cfg.crt_bundle_attach=esp_crt_bundle_attach;
-#else
-        return LayoutRemoteResult::TlsUnavailable; // never use insecure TLS
-#endif
-    }
+    if(https(request->url)&&!tls_configure_verified(cfg))return LayoutRemoteResult::TlsUnavailable;
     auto client=esp_http_client_init(&cfg);
     if(!client)return LayoutRemoteResult::WorkerFailed;
     const int64_t deadline=esp_timer_get_time()+20000000;
@@ -229,7 +216,7 @@ const char* layout_remote_message(){
         case LayoutRemoteResult::Applied:return "Downloaded, imported and applied";
         case LayoutRemoteResult::InvalidUrl:return "Enter a valid HTTP or HTTPS URL";
         case LayoutRemoteResult::NoWifi:return "Connect to Wi-Fi first";
-        case LayoutRemoteResult::InternetBlocked:return "Destination blocked by Internet policy";
+        case LayoutRemoteResult::InternetBlocked:return "Internet blocked or HTTP requires LAN IP";
         case LayoutRemoteResult::RadioBusy:return "Radio busy; retry later";
         case LayoutRemoteResult::NoSd:return "SD unavailable or owned by USB";
         case LayoutRemoteResult::HttpError:return "HTTP/TLS request failed (direct URL, HTTP 200 required)";

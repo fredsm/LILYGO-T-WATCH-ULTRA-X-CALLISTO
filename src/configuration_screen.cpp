@@ -4,6 +4,7 @@ void clock_screen_show();
 #include "configuration_screen.h"
 #include "channels_screen.h"
 #include "meshtastic.h"
+#include "mesh_privacy.h"
 #include "gps_screen.h"
 #include "radio_manager.h"
 #include "map_screen.h"
@@ -29,6 +30,8 @@ static lv_obj_t *broadcast_row;
 static lv_obj_t *broadcast_switch;
 static bool      s_broadcast_enabled = false;
 static lv_obj_t *telemetry_switch;
+static lv_obj_t *telemetry_row,*telemetry_int_row,*telemetry_int_dropdown,*privacy_status;
+static bool s_privacy_loaded=false;
 static lv_obj_t *interval_row;
 static lv_obj_t *interval_dropdown;
 static lv_obj_t *rebroadcast_row;
@@ -43,36 +46,17 @@ static bool      s_vibrate_dm = true;
 static lv_obj_t *vib_bc_row;
 static lv_obj_t *vib_bc_switch;
 static bool      s_vibrate_broadcast = true;
-// Announce Node to the Mesh — toggle + interval dropdown. Default ON
-// at 10 minutes so a fresh boot shows up in nearby node lists.
+// Independent opt-in identity and device telemetry controls.
 static lv_obj_t *announce_row;
 static lv_obj_t *announce_switch;
 static lv_obj_t *announce_int_row;
 static lv_obj_t *announce_int_dropdown;
-static bool      s_announce_enabled = true;
+static bool      s_announce_enabled = false;
 
-// Indexed by dropdown selection. 0 ("Once") means broadcast a single position
-// then stop; non-zero values are the ms between repeated broadcasts.
-static const uint32_t BROADCAST_INTERVAL_MS[] = {
-    0,         // Once
-    30000,     // Every 30 seconds
-    120000,    // Every 2 minutes  (default)
-    300000,    // Every 5 minutes
-    600000,    // Every 10 minutes
-    1200000,   // Every 20 minutes
-    3600000,   // Every Hour
-};
-
-// NodeInfo announce intervals. Matches the P4's set: 1m / 5m / 10m / 15m.
-// Default is index 2 (10 minutes) - same as meshtastic.cpp's static
-// s_announce_interval initialiser.
-static const uint32_t ANNOUNCE_INTERVAL_MS[] = {
-    60000,     // 1 Minute
-    300000,    // 5 Minutes
-    600000,    // 10 Minutes (default)
-    900000,    // 15 Minutes
-};
-static const int ANNOUNCE_DEFAULT_IDX = 2;
+// Shared interval tables, indexed by dropdown selection.
+static const auto& BROADCAST_INTERVAL_MS=mesh_position_intervals;
+static const auto& ANNOUNCE_INTERVAL_MS=mesh_announce_intervals;
+static const int ANNOUNCE_DEFAULT_IDX=2;
 
 // Re-entry guard for the SD load path. Setting widget values from
 // load_config_from_sd() fires VALUE_CHANGED on the switches and the
@@ -90,8 +74,8 @@ void configuration_screen_commit()
     meshtastic_set_short_name(lv_textarea_get_text(short_ta));
 }
 
-// Persist every Meshtastic-config screen value (plus the long/short
-// name from the meshtastic backend) to /Meshtastic/config.txt as
+// Persist non-privacy Meshtastic config (identity names and preferences)
+// to /Meshtastic/config.txt as
 // human-readable key=value pairs. Called from every "value changed"
 // handler on this screen so a reboot loses nothing.
 static void save_config_to_sd()
@@ -104,16 +88,9 @@ static void save_config_to_sd()
     if (!f) return;
     f.printf("long_name=%s\n",  meshtastic_get_long_name());
     f.printf("short_name=%s\n", meshtastic_get_short_name());
-    f.printf("location_share=%d\n", meshtastic_position_sharing_enabled() && configuration_screen_get_broadcast_interval_ms()!=0);
-    f.printf("telemetry=%d\n",meshtastic_telemetry_enabled());
-    f.printf("interval_idx=%u\n",
-        (unsigned)lv_dropdown_get_selected(interval_dropdown));
     f.printf("rebroadcast=%d\n", s_rebroadcast_enabled ? 1 : 0);
     f.printf("vibrate_dm=%d\n",        s_vibrate_dm        ? 1 : 0);
     f.printf("vibrate_broadcast=%d\n", s_vibrate_broadcast ? 1 : 0);
-    f.printf("announce=%d\n", s_announce_enabled ? 1 : 0);
-    f.printf("announce_interval_idx=%u\n",
-        (unsigned)lv_dropdown_get_selected(announce_int_dropdown));
     f.close();
 }
 
@@ -128,21 +105,6 @@ static void apply_config_kv(const char *key, const char *val)
     } else if (strcmp(key, "short_name") == 0) {
         meshtastic_set_short_name(val);
         if (short_ta) lv_textarea_set_text(short_ta, val);
-    } else if (strcmp(key, "location_share") == 0) {
-        s_broadcast_enabled = (strtol(val, nullptr, 10) != 0);
-        if (broadcast_switch) {
-            if (s_broadcast_enabled) lv_obj_add_state   (broadcast_switch, LV_STATE_CHECKED);
-            else                     lv_obj_clear_state (broadcast_switch, LV_STATE_CHECKED);
-        }
-    } else if(strcmp(key,"telemetry")==0){
-        meshtastic_set_telemetry(strtol(val,nullptr,10)!=0);
-        if(meshtastic_telemetry_enabled())lv_obj_add_state(telemetry_switch,LV_STATE_CHECKED);
-    } else if (strcmp(key, "interval_idx") == 0) {
-        uint32_t idx = (uint32_t)strtoul(val, nullptr, 10);
-        if (idx < sizeof(BROADCAST_INTERVAL_MS) / sizeof(BROADCAST_INTERVAL_MS[0])
-            && interval_dropdown) {
-            lv_dropdown_set_selected(interval_dropdown, idx);
-        }
     } else if (strcmp(key, "rebroadcast") == 0) {
         s_rebroadcast_enabled = (strtol(val, nullptr, 10) != 0);
         if (rebroadcast_switch) {
@@ -161,24 +123,7 @@ static void apply_config_kv(const char *key, const char *val)
             if (s_vibrate_broadcast) lv_obj_add_state   (vib_bc_switch, LV_STATE_CHECKED);
             else                     lv_obj_clear_state (vib_bc_switch, LV_STATE_CHECKED);
         }
-    } else if (strcmp(key, "announce") == 0) {
-        s_announce_enabled = (strtol(val, nullptr, 10) != 0);
-        if (announce_switch) {
-            if (s_announce_enabled) lv_obj_add_state   (announce_switch, LV_STATE_CHECKED);
-            else                    lv_obj_clear_state (announce_switch, LV_STATE_CHECKED);
-        }
-        // Mirror the new state into meshtastic:: on the next pass; the
-        // interval may still be the old default until apply_config_kv
-        // sees announce_interval_idx, but commit_announce uses whatever
-        // is currently selected in the dropdown.
-        if (announce_int_dropdown) commit_announce();
-    } else if (strcmp(key, "announce_interval_idx") == 0) {
-        uint32_t idx = (uint32_t)strtoul(val, nullptr, 10);
-        if (idx < sizeof(ANNOUNCE_INTERVAL_MS) / sizeof(ANNOUNCE_INTERVAL_MS[0])
-            && announce_int_dropdown) {
-            lv_dropdown_set_selected(announce_int_dropdown, idx);
-            commit_announce();
-        }
+
     }
 }
 
@@ -211,7 +156,7 @@ static void load_config_from_sd()
     }
     f.close();
     s_loading = false;
-    meshtastic_set_position_sharing(s_broadcast_enabled && configuration_screen_get_broadcast_interval_ms()!=0,configuration_screen_get_broadcast_interval_ms());
+
 }
 
 static void show_keyboard(lv_obj_t *ta)
@@ -227,6 +172,8 @@ static void show_keyboard(lv_obj_t *ta)
     if (vib_bc_row) lv_obj_add_flag(vib_bc_row, LV_OBJ_FLAG_HIDDEN);
     if (announce_row)     lv_obj_add_flag(announce_row,     LV_OBJ_FLAG_HIDDEN);
     if (announce_int_row) lv_obj_add_flag(announce_int_row, LV_OBJ_FLAG_HIDDEN);
+    if(telemetry_row)lv_obj_add_flag(telemetry_row,LV_OBJ_FLAG_HIDDEN);
+    if(telemetry_int_row)lv_obj_add_flag(telemetry_int_row,LV_OBJ_FLAG_HIDDEN);
 }
 
 static void hide_keyboard()
@@ -240,6 +187,8 @@ static void hide_keyboard()
     if (vib_bc_row) lv_obj_clear_flag(vib_bc_row, LV_OBJ_FLAG_HIDDEN);
     if (announce_row)     lv_obj_clear_flag(announce_row,     LV_OBJ_FLAG_HIDDEN);
     if (announce_int_row) lv_obj_clear_flag(announce_int_row, LV_OBJ_FLAG_HIDDEN);
+    if(telemetry_row)lv_obj_clear_flag(telemetry_row,LV_OBJ_FLAG_HIDDEN);
+    if(telemetry_int_row)lv_obj_clear_flag(telemetry_int_row,LV_OBJ_FLAG_HIDDEN);
 }
 
 static void on_ta_event(lv_event_t *e)
@@ -267,6 +216,43 @@ static void on_kb_event(lv_event_t *e)
     }
 }
 
+static void toggle(lv_obj_t* sw,bool on){
+    if(on)lv_obj_add_state(sw,LV_STATE_CHECKED);else lv_obj_clear_state(sw,LV_STATE_CHECKED);
+}
+static void sync_sharing(){
+    s_broadcast_enabled=meshtastic_position_sharing_enabled();
+    s_announce_enabled=meshtastic_announce_enabled();
+    toggle(broadcast_switch,s_broadcast_enabled);
+    toggle(announce_switch,s_announce_enabled);
+    toggle(telemetry_switch,meshtastic_telemetry_enabled());
+}
+static void save_privacy(){
+    if(s_loading||!s_privacy_loaded)return;
+    MeshPrivacySettings s;
+    s.identity=meshtastic_announce_enabled();s.telemetry=meshtastic_telemetry_enabled();
+    s.position=meshtastic_position_sharing_enabled();
+    s.identity_interval=lv_dropdown_get_selected(announce_int_dropdown);
+    s.telemetry_interval=lv_dropdown_get_selected(telemetry_int_dropdown);
+    s.position_interval=lv_dropdown_get_selected(interval_dropdown);
+    if(!mesh_privacy_save(s)){
+        // Fail closed for this session; report if a prior NVS value could not
+        // be replaced so the user knows to retry before rebooting.
+        meshtastic_set_position_sharing(false,0);meshtastic_set_announce(false,0);meshtastic_set_telemetry(false);
+        sync_sharing();lv_label_set_text(privacy_status,"Save failed - sharing off; retry");
+    }else lv_label_set_text(privacy_status,"Sharing is opt-in");
+}
+static void load_privacy(){
+    auto s=mesh_privacy_load();s_loading=true;
+    lv_dropdown_set_selected(announce_int_dropdown,s.identity_interval);
+    lv_dropdown_set_selected(telemetry_int_dropdown,s.telemetry_interval);
+    lv_dropdown_set_selected(interval_dropdown,s.position_interval);
+    meshtastic_set_announce(s.identity,ANNOUNCE_INTERVAL_MS[s.identity_interval]);
+    meshtastic_set_telemetry(s.telemetry,ANNOUNCE_INTERVAL_MS[s.telemetry_interval]);
+    meshtastic_set_position_sharing(s.position,BROADCAST_INTERVAL_MS[s.position_interval]);
+    sync_sharing();s_loading=false;s_privacy_loaded=true;
+    if(s.position&&!meshtastic_position_sharing_enabled())save_privacy();
+}
+
 static void on_broadcast_changed(lv_event_t *e)
 {
     s_broadcast_enabled = lv_obj_has_state(broadcast_switch, LV_STATE_CHECKED);
@@ -275,7 +261,7 @@ static void on_broadcast_changed(lv_event_t *e)
         s_broadcast_enabled=meshtastic_position_sharing_enabled();
         if(!s_broadcast_enabled)lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);
     }
-    save_config_to_sd();
+    save_privacy();
 }
 
 static void on_rebroadcast_changed(lv_event_t *e)
@@ -286,8 +272,8 @@ static void on_rebroadcast_changed(lv_event_t *e)
 
 static void on_interval_changed(lv_event_t *)
 {
-    if(!s_loading)meshtastic_set_position_sharing(s_broadcast_enabled,configuration_screen_get_broadcast_interval_ms());
-    save_config_to_sd();
+    if(!s_loading)meshtastic_set_position_sharing(meshtastic_position_sharing_enabled(),configuration_screen_get_broadcast_interval_ms());
+    save_privacy();
 }
 
 static void on_vibrate_dm_changed(lv_event_t *)
@@ -302,9 +288,7 @@ static void on_vibrate_broadcast_changed(lv_event_t *)
     save_config_to_sd();
 }
 
-// Push the announce switch + interval dropdown state into meshtastic::.
-// Disables the dropdown while the toggle is off so it's visually obvious
-// the interval is moot.
+// Push identity sharing only. The interval can be preset while disabled.
 static void commit_announce()
 {
     bool on = lv_obj_has_state(announce_switch, LV_STATE_CHECKED);
@@ -313,21 +297,20 @@ static void commit_announce()
         idx = ANNOUNCE_DEFAULT_IDX;
     }
     meshtastic_set_announce(on, ANNOUNCE_INTERVAL_MS[idx]);
-    if (on)  lv_obj_clear_state (announce_int_dropdown, LV_STATE_DISABLED);
-    else     lv_obj_add_state   (announce_int_dropdown, LV_STATE_DISABLED);
+
 }
 
 static void on_announce_changed(lv_event_t *)
 {
     s_announce_enabled = lv_obj_has_state(announce_switch, LV_STATE_CHECKED);
-    commit_announce();
-    save_config_to_sd();
+    if(!s_loading)commit_announce();
+    save_privacy();
 }
 
 static void on_announce_interval_changed(lv_event_t *)
 {
-    commit_announce();
-    save_config_to_sd();
+    if(!s_loading)commit_announce();
+    save_privacy();
 }
 
 static void on_gesture(lv_event_t *e)
@@ -375,6 +358,7 @@ static lv_obj_t *make_field(const char *caption, int y, int max_len)
 
 void configuration_screen_create()
 {
+    s_privacy_loaded=false;
     cfg_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(cfg_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(cfg_screen, 0, LV_PART_MAIN);
@@ -549,10 +533,7 @@ void configuration_screen_create()
     lv_obj_add_event_cb(vib_bc_switch, on_vibrate_broadcast_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(vib_bc_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // Announce Node to the Mesh toggle. When enabled, bg_tick blasts
-    // a NodeInfo (and Telemetry) packet at the cadence selected below
-    // so other Meshtastic nodes can populate their node list with our
-    // friendly name instead of falling back to "!hexnodeid".
+    // NodeInfo identity only; telemetry has its own switch and interval.
     announce_row = lv_obj_create(cfg_screen);
     lv_obj_set_size(announce_row, 380, 55);
     lv_obj_set_style_bg_opa(announce_row, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -571,7 +552,6 @@ void configuration_screen_create()
     lv_obj_set_size(announce_switch, 80, 40);
     lv_obj_set_style_bg_color(announce_switch, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(announce_switch, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_state(announce_switch, LV_STATE_CHECKED);     // default ON
     lv_obj_add_event_cb(announce_switch, on_announce_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(announce_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
@@ -612,21 +592,42 @@ void configuration_screen_create()
     lv_obj_set_style_border_color(ai_list, lv_color_make(0x00, 0x55, 0x00), LV_PART_MAIN);
     lv_obj_align(announce_int_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    lv_obj_t *tr=lv_obj_create(cfg_screen);
-    lv_obj_set_size(tr,380,55);lv_obj_align(tr,LV_ALIGN_TOP_MID,0,735);
-    lv_obj_set_style_bg_opa(tr,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(tr,0,0);lv_obj_set_style_pad_all(tr,0,0);
-    lv_obj_clear_flag(tr,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *tl=lv_label_create(tr);lv_label_set_text(tl,"Share device telemetry");lv_obj_align(tl,LV_ALIGN_LEFT_MID,0,0);
+    telemetry_row=lv_obj_create(cfg_screen);
+    lv_obj_set_size(telemetry_row,380,55);lv_obj_align(telemetry_row,LV_ALIGN_TOP_MID,0,735);
+    lv_obj_set_style_bg_opa(telemetry_row,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(telemetry_row,0,0);lv_obj_set_style_pad_all(telemetry_row,0,0);
+    lv_obj_clear_flag(telemetry_row,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *tl=lv_label_create(telemetry_row);lv_label_set_text(tl,"Share device telemetry");lv_obj_align(tl,LV_ALIGN_LEFT_MID,0,0);
     lv_obj_set_style_text_color(tl,lv_color_white(),0);lv_obj_set_style_text_font(tl,&lv_font_montserrat_20,0);
-    telemetry_switch=lv_switch_create(tr);lv_obj_set_size(telemetry_switch,80,40);lv_obj_align(telemetry_switch,LV_ALIGN_RIGHT_MID,0,0);
-    lv_obj_add_event_cb(telemetry_switch,[](lv_event_t*){meshtastic_set_telemetry(lv_obj_has_state(telemetry_switch,LV_STATE_CHECKED));save_config_to_sd();},LV_EVENT_VALUE_CHANGED,nullptr);
+    telemetry_switch=lv_switch_create(telemetry_row);lv_obj_set_size(telemetry_switch,80,40);lv_obj_align(telemetry_switch,LV_ALIGN_RIGHT_MID,0,0);
+    telemetry_int_row=lv_obj_create(cfg_screen);
+    lv_obj_set_size(telemetry_int_row,380,55);lv_obj_align(telemetry_int_row,LV_ALIGN_TOP_MID,0,795);
+    lv_obj_set_style_bg_opa(telemetry_int_row,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(telemetry_int_row,0,0);
+    lv_obj_set_style_pad_all(telemetry_int_row,0,0);lv_obj_clear_flag(telemetry_int_row,LV_OBJ_FLAG_SCROLLABLE);
+    auto* ti=lv_label_create(telemetry_int_row);lv_label_set_text(ti,"Telemetry Interval");
+    lv_obj_set_style_text_font(ti,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(ti,lv_color_white(),0);lv_obj_align(ti,LV_ALIGN_LEFT_MID,0,0);
+    telemetry_int_dropdown=lv_dropdown_create(telemetry_int_row);
+    lv_dropdown_set_options(telemetry_int_dropdown,"1 Minute\n5 Minutes\n10 Minutes\n15 Minutes");
+    lv_obj_set_size(telemetry_int_dropdown,175,38);lv_obj_align(telemetry_int_dropdown,LV_ALIGN_RIGHT_MID,0,0);
+    lv_obj_set_style_text_font(telemetry_int_dropdown,&lv_font_montserrat_16,0);
+    lv_obj_set_style_bg_color(telemetry_int_dropdown,lv_color_black(),0);lv_obj_set_style_text_color(telemetry_int_dropdown,lv_color_white(),0);
+    lv_dropdown_set_selected(telemetry_int_dropdown,ANNOUNCE_DEFAULT_IDX);
+    auto telemetry_changed=[](lv_event_t*){
+        if(s_loading)return;
+        meshtastic_set_telemetry(lv_obj_has_state(telemetry_switch,LV_STATE_CHECKED),ANNOUNCE_INTERVAL_MS[lv_dropdown_get_selected(telemetry_int_dropdown)]);
+        save_privacy();
+    };
+    lv_obj_add_event_cb(telemetry_switch,telemetry_changed,LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_obj_add_event_cb(telemetry_int_dropdown,telemetry_changed,LV_EVENT_VALUE_CHANGED,nullptr);
+    privacy_status=lv_label_create(cfg_screen);lv_label_set_text(privacy_status,"Sharing is opt-in");
+    lv_obj_set_style_text_font(privacy_status,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(privacy_status,lv_color_white(),0);lv_obj_align(privacy_status,LV_ALIGN_TOP_MID,0,860);
     // "Channels >" link card - opens the channels sub-screen where
     // the user can enable / set-active the 4 channel slots. Sits
     // below the vibrate toggles in the scroll region; user flicks up
     // to reach it on the round 410-disc.
     lv_obj_t *ch_link = lv_obj_create(cfg_screen);
     lv_obj_set_size(ch_link, 380, 55);
-    lv_obj_align(ch_link, LV_ALIGN_TOP_MID, 0, 795);
+    lv_obj_align(ch_link, LV_ALIGN_TOP_MID, 0, 895);
     lv_obj_set_style_bg_color(ch_link, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ch_link, LV_OPA_70, LV_PART_MAIN);
     lv_obj_set_style_radius(ch_link, 10, LV_PART_MAIN);
@@ -652,11 +653,10 @@ void configuration_screen_create()
 
     // Invisible spacer below the Channels link to extend the scroll
     // range so the card stays reachable above the bottom bezel.
-    // Channels now lives at y=735 (after the two new Announce rows),
-    // so the pad moves down by the same 120 px (was y=830).
+    // Leave enough space below the independent sharing controls.
     lv_obj_t *scroll_pad = lv_obj_create(cfg_screen);
     lv_obj_set_size(scroll_pad, 1, 1);
-    lv_obj_align(scroll_pad, LV_ALIGN_TOP_MID, 0, 1010);
+    lv_obj_align(scroll_pad, LV_ALIGN_TOP_MID, 0, 1110);
     lv_obj_set_style_bg_opa(scroll_pad, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(scroll_pad, 0, LV_PART_MAIN);
     lv_obj_clear_flag(scroll_pad, LV_OBJ_FLAG_CLICKABLE);
@@ -669,6 +669,7 @@ void configuration_screen_create()
     // that would otherwise re-write the same values back as we apply
     // them. Safe to call when no card is mounted - the load just bails.
     load_config_from_sd();
+    load_privacy();
 }
 
 void configuration_screen_show()
@@ -695,7 +696,7 @@ void configuration_screen_update()
         lock ? lv_color_make(0x00, 0xCC, 0x44) : lv_color_make(0xFF, 0x33, 0x33),
         LV_PART_MAIN);
 
-    s_broadcast_enabled=meshtastic_position_sharing_enabled();
+    sync_sharing();
     if(radio_mode_allows(RadioKind::Gps))lv_obj_clear_state(broadcast_switch,LV_STATE_DISABLED);
     else lv_obj_add_state(broadcast_switch,LV_STATE_DISABLED);
     if(s_broadcast_enabled)lv_obj_add_state(broadcast_switch,LV_STATE_CHECKED);
@@ -724,7 +725,6 @@ bool configuration_screen_get_vibrate_dm()         { return s_vibrate_dm; }
 bool configuration_screen_get_vibrate_broadcast()  { return s_vibrate_broadcast; }
 
 void configuration_screen_stop_location_sharing(){
-    bool was_enabled=s_broadcast_enabled||meshtastic_position_sharing_enabled();
     meshtastic_set_position_sharing(false,0);s_broadcast_enabled=false;
-    if(broadcast_switch){lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);if(was_enabled)save_config_to_sd();}
+    if(broadcast_switch&&s_privacy_loaded){lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);save_privacy();}
 }

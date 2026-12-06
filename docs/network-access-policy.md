@@ -27,8 +27,9 @@ requests; this watch policy is not a firewall for the rest of the LAN.
 * Built-in remote requests check the destination before sending, including
   Assist, T-Dongle-C5, NTP, layout downloads, ADS-B, weather, camera probes,
   port scanning, reverse DNS and Panel responses. Public fixed services are
-  rejected before connecting. Local numeric addresses and local resolved names
-  work with Internet Off.
+  rejected before connecting. Local numeric addresses work with Internet Off.
+  Plain HTTP and RTSP require a local numeric IP (including when Internet is On);
+  hostnames are rejected for plaintext application traffic to avoid DNS rebinding.
 * SDK HTTPS requests still require their original grants and destination
   authorization; the global policy is an additional check. Package/catalog
   downloads check each permitted HTTPS redirect as well as the original URL.
@@ -44,6 +45,24 @@ requests; this watch policy is not a firewall for the rest of the LAN.
 * This is **outbound IP policy**, not a complete inbound firewall, a packet
   capture system, or a sandbox against arbitrary code that transmits raw WiFi
   frames outside lwIP. Actual hardware egress must be validated on the device.
+
+## TLS verification
+
+Internet HTTP application requests must use HTTPS with certificate-chain,
+hostname and validity verification. Weather, layout downloads and SDK HTTPS
+use the firmware platform trust bundle and fail closed if it is unavailable.
+ADS-B retains its explicit CA certificate from SD. No insecure TLS fallback
+is permitted. An accurate watch clock is needed for certificate validity.
+Automatic redirects are disabled; the SDK package downloader checks its
+explicitly approved HTTPS redirects individually.
+
+Local numeric-IP HTTP/RTSP is still available for LAN integrations such as
+Assist, T-Dongle-C5 and camera discovery. Plaintext Internet application
+endpoints are blocked even when Internet Access is On. Configure a local
+numeric IP rather than a LAN hostname for plaintext integrations. DNS, NTP
+and raw network diagnostics are not HTTPS protocols; they remain controlled by
+the destination policy rather than certificate verification. This does not
+make arbitrary native extensions or raw frames a TLS sandbox.
 
 ## Activity log
 
