@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
+#include "network_access.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -59,6 +60,7 @@ static void lower_copy(char *dst, const char *src, int n)
 // RTSP probe. Returns CL_RTSP_OPEN / CL_RTSP_AUTH, or 0 if not RTSP.
 static uint8_t probe_rtsp(IPAddress ip, uint16_t port)
 {
+    if(!network_access_host("Camera Discovery",ip.toString().c_str(),"RTSP"))return 0;
     WiFiClient c;
     if (!c.connect(ip, port, 700)) return 0;
     char ips[16], uri[48], req[160], resp[256];
@@ -85,6 +87,7 @@ static uint8_t probe_rtsp(IPAddress ip, uint16_t port)
 static int http_probe(IPAddress ip, uint16_t port, bool *needs_auth)
 {
     *needs_auth = false;
+    if(!network_access_host("Camera Discovery",ip.toString().c_str(),"HTTP"))return 0;
     WiFiClient c;
     if (!c.connect(ip, port, 600)) return 0;
     char ips[16], req[96], resp[768], low[768];

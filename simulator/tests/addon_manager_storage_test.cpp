@@ -1,3 +1,4 @@
+#include "../../src/network_access.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -46,7 +47,9 @@ int main(){
     // Direct HTTPS installs even before any signed repository exists.
     auto url=manager_view().url;
     Request direct{Action::InstallDirect};direct.value="https://example.test/demo.twp";
-    manager_fixture(direct.value,data);job(direct);
+    network_access_load();manager_fixture(direct.value,data);
+    assert(manager_start(direct)&&manager_poll()&&manager_view().result==Result::InternetBlocked);
+    assert(network_access_set_enabled(true));job(direct);
     assert(manager_view().installed.sequence==0&&manager_view().installed.packages.size()==1);
     job({Action::Load});assert(manager_view().installed.packages.size()==1);
     const auto gen=manager_view().installed.generation;

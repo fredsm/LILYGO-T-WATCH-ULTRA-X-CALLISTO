@@ -4,6 +4,7 @@
 #include "layout_config.h"
 #include "power_manager.h"
 #include "radio_manager.h"
+#include "network_access.h"
 #include "storage_manager.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -51,6 +52,7 @@ LayoutRemoteResult fixture_error=LayoutRemoteResult::Idle;
 #endif
 bool https(const char* url){return strncmp(url,"https://",8)==0;}
 LayoutRemoteResult download(char* buffer,size_t& size){
+    if(!network_access_url("Layout Manager",request->url))return LayoutRemoteResult::InternetBlocked;
 #ifdef TWATCH_SIMULATOR
     if(fixture_error!=LayoutRemoteResult::Idle)return fixture_error;
     if(fixture_status!=200)return LayoutRemoteResult::HttpError;
@@ -227,6 +229,7 @@ const char* layout_remote_message(){
         case LayoutRemoteResult::Applied:return "Downloaded, imported and applied";
         case LayoutRemoteResult::InvalidUrl:return "Enter a valid HTTP or HTTPS URL";
         case LayoutRemoteResult::NoWifi:return "Connect to Wi-Fi first";
+        case LayoutRemoteResult::InternetBlocked:return "Destination blocked by Internet policy";
         case LayoutRemoteResult::RadioBusy:return "Radio busy; retry later";
         case LayoutRemoteResult::NoSd:return "SD unavailable or owned by USB";
         case LayoutRemoteResult::HttpError:return "HTTP/TLS request failed (direct URL, HTTP 200 required)";

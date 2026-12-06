@@ -14,6 +14,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include "network_access.h"
 #include <math.h>
 #include <string.h>
 
@@ -204,6 +205,7 @@ static bool current_center(float *lat, float *lon)
 
 static bool do_fetch(float clat, float clon)
 {
+    if(!network_access_external("ADS-B Radar","opendata.adsb.fi","HTTPS"))return false;
     char url[128];
     snprintf(url, sizeof(url), ADSB_HOST_FMT, clat, clon, RANGES[s_range_idx]);
 
@@ -245,7 +247,7 @@ static void adsb_task(void *)
     s_status=ADSB_WIFI;
 
     uint32_t wifi_since = millis();
-    while (s_run && !(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi))) {
+    while (s_run && network_access_enabled() && !(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi))) {
         if (WiFi.status() != WL_CONNECTED) {
             s_status = ADSB_WIFI;
             if (millis() - wifi_since > ADSB_WIFI_TMO) {
@@ -274,13 +276,13 @@ static void adsb_task(void *)
         }
 
         // Poll interval, but stay responsive to stop().
-        for (int i = 0; i < ADSB_POLL_MS / 100 && s_run; i++)
+        for (int i = 0; i < ADSB_POLL_MS / 100 && s_run && network_access_enabled(); i++)
             vTaskDelay(pdMS_TO_TICKS(100));
     }
 
     if(owned){WiFi.disconnect(true);WiFi.mode(WIFI_OFF);}
     radio_job_end(RadioJob::Adsb);
-    s_status = ADSB_IDLE;
+    s_status = network_access_enabled()?ADSB_IDLE:ADSB_INTERNET_BLOCKED;
     s_run = false;
     release_request();
     s_worker_active = false;
@@ -292,6 +294,7 @@ static void adsb_task(void *)
 void adsb_start()
 {
     if(!tool_policy_enabled("tool:api/adsb"))return;
+    if(!network_access_external("ADS-B Radar","opendata.adsb.fi","HTTPS")){s_status=ADSB_INTERNET_BLOCKED;return;}
     if (!ensure_psram_table(s_ac,ADSB_MAX,MemoryOwner::ADSB)) return;
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     if (!s_mtx || s_worker_active.exchange(true)) return;
@@ -345,6 +348,7 @@ const char *adsb_status_text()
         case ADSB_ERR_WIFI: return "no WiFi (check /wifi.txt)";
         case ADSB_ERR_HTTP: return "API / TLS error";
         case ADSB_ERR_CA: return "SD: /adsb_ca.pem required";
+        case ADSB_INTERNET_BLOCKED:return "Internet access OFF";
         case ADSB_RADIO_BUSY:return "radio busy - try again";
         default:            return "idle";
     }

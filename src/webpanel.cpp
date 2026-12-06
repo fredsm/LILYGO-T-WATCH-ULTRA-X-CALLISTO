@@ -1,3 +1,4 @@
+#include "network_access.h"
 #include "tool_policy.h"
 #include "webpanel.h"
 #include "console.h"
@@ -63,10 +64,12 @@ static bool gps_ok()
     return instance.gps.location.isValid() && instance.gps.location.age() < 5000;
 }
 
-static void handle_root()   { s_web->send_P(200, "text/html", PAGE); }
+static bool panel_access(){return network_access_host("Panel",s_web->client().remoteIP().toString().c_str(),"HTTP");}
+static void handle_root()   { if(!panel_access())return; s_web->send_P(200, "text/html", PAGE); }
 
 static void handle_status()
 {
+    if(!panel_access())return;
     String o;
     o += "uptime  "; { uint32_t s = millis() / 1000; char b[24];
         snprintf(b, sizeof(b), "%02u:%02u:%02u", (unsigned)(s/3600),
@@ -91,6 +94,7 @@ static void handle_status()
 
 static void handle_cmd()
 {
+    if(!panel_access())return;
     if (!s_web->hasArg("c")) { s_web->send(400, "text/plain", "missing c"); return; }
     String out;
     console_exec(s_web->arg("c").c_str(), out);
@@ -100,6 +104,7 @@ static void handle_cmd()
 
 static void handle_recs()
 {
+    if(!panel_access())return;
     StorageAccess sd_access;
     if (!sd_access) { s_web->send(503,"text/plain","SD unavailable"); return; }
     String o;
@@ -123,6 +128,7 @@ static void handle_recs()
 
 static void handle_dl()
 {
+    if(!panel_access())return;
     StorageAccess sd_access;
     if (!sd_access) { s_web->send(503,"text/plain","SD unavailable"); return; }
     if (!s_web->hasArg("f")) { s_web->send(400, "text/plain", "missing f"); return; }

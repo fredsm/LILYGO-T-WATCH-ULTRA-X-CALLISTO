@@ -9,6 +9,7 @@
 #include <LilyGoLib.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include "network_access.h"
 #include <SD.h>
 #include <atomic>
 #include <initializer_list>
@@ -104,9 +105,11 @@ bool periodic(){return cfg.interval==TimeInterval::Hourly||cfg.interval==TimeInt
 #ifndef TWATCH_SIMULATOR
 struct Work {DateTimeConfig config;uint32_t generation;};
 Work work;
-bool query_ntp(const char* host,uint32_t gen,struct tm& utc){
+bool query_ntp(const char* host,uint32_t gen,struct tm& utc,int& blocked){
     if(!*host||gen!=generation.load()||WiFi.status()!=WL_CONNECTED||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))return false;
+    if(!network_access_host("Date & Time",host,"NTP")){blocked=1;return false;}
     IPAddress ip;if(!WiFi.hostByName(host,ip))return false;
+    if(!network_access_host("Date & Time",ip.toString().c_str(),"NTP")){blocked=1;return false;}
     if(gen!=generation.load()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))return false;
     WiFiUDP udp;if(!udp.begin(0))return false;
     uint8_t request[48]={};request[0]=0x23; // NTP v4 client
@@ -132,7 +135,7 @@ void worker(void*){
     tw_memory::stack_enter(MemoryOwner::TimeSync,8192);
     const Work w=work;UiEvent result;result.kind=UiEventKind::Timezone;result.generation=w.generation;
     if(radio_job_begin(RadioJob::TimeSync)){
-        result.first=query_ntp(w.config.primary,w.generation,result.utc)||query_ntp(w.config.secondary,w.generation,result.utc);
+        result.first=query_ntp(w.config.primary,w.generation,result.utc,result.value)||query_ntp(w.config.secondary,w.generation,result.utc,result.value);
         radio_job_end(RadioJob::TimeSync);
     }
     event_publish(result);running.store(false,std::memory_order_release);
@@ -280,13 +283,15 @@ void timezone_bg_tick(){
     UiEvent result;
     if(event_take(UiEventKind::Timezone,result)&&result.generation==generation.load()&&cfg.source==TimeSource::Ntp){
         attempt_ok=result.first&&valid_date(result.utc);
-        if(attempt_ok)apply_utc(result.utc,TimeSource::Ntp);else status="NTP sync failed";
+        if(attempt_ok)apply_utc(result.utc,TimeSource::Ntp);else status=result.value?"NTP blocked by Internet policy":"NTP sync failed";
     }
     if(cfg.source!=TimeSource::Ntp||!requested||!wifi||running.load()||radio_job_busy()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi)))return;
     requested=false;attempted=true;attempt_ok=false;last_attempt=millis();status="Synchronizing NTP";
 #ifdef TWATCH_SIMULATOR
     // Deterministic fixture; no network access in the simulator.
-    struct tm now={};status_cache_clock(&now);attempt_ok=true;apply_utc(now,TimeSource::Ntp);
+    if(network_access_host("Date & Time",cfg.primary,"NTP")||network_access_host("Date & Time",cfg.secondary,"NTP")){
+        struct tm now={};status_cache_clock(&now);attempt_ok=true;apply_utc(now,TimeSource::Ntp);
+    }else status="NTP blocked by Internet policy";
 #else
     work={cfg,generation.load()};running.store(true);
     if(watch_tasks::start_background(worker,"tz_sync",8192,nullptr)!=pdPASS){running.store(false);status="NTP worker unavailable";}

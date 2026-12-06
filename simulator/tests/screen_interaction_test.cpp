@@ -1,3 +1,4 @@
+#include "../../src/network_access.h"
 #include "../../src/sim/pointer.hpp"
 #include "../../src/map_screen.h"
 #include "../../src/gps_manager.h"
@@ -97,8 +98,9 @@ int main(){
  CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/gps_tracks.csv"));
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(!gps_manager_powered());
  CHECK(open("api_tools"));CHECK(click("ADS-B Radar"));CHECK(!adsb_is_running()&&!gps_manager_powered());
+ CHECK(click("START"));CHECK(!adsb_is_running());CHECK(network_access_set_enabled(true));
  CHECK(click("START"));CHECK(adsb_is_running()&&gps_manager_has_owner(GpsClient::Adsb));
- sim::show_home();CHECK(!adsb_is_running()&&!gps_manager_powered());
+ sim::show_home();CHECK(!adsb_is_running()&&!gps_manager_powered());CHECK(network_access_set_enabled(false));
  meshtastic_set_active(true);CHECK(!gps_manager_powered());
  meshtastic_set_telemetry(true);CHECK(meshtastic_telemetry_enabled()&&!gps_manager_powered());
  meshtastic_set_position_sharing(true,120000);CHECK(gps_manager_has_owner(GpsClient::Mesh));

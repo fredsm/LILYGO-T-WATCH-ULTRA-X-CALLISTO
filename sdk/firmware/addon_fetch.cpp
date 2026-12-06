@@ -1,3 +1,4 @@
+#include "network_access.h"
 #include "addon_fetch.h"
 #include "requests.h"
 #include "radio_manager.h"
@@ -32,6 +33,7 @@ Result FirmwareFetch::get(std::string_view source,size_t limit,Bytes& out,const 
     out.clear();if(!https_url(source)||!limit||limit>max_archive)return Result::Invalid;
     if(cancel.load())return Result::Cancelled;
 #ifdef TWATCH_SIMULATOR
+    if(!network_access_url("Add-on Manager",std::string(source).c_str()))return Result::InternetBlocked;
     if(source!=url_)return Result::Unavailable;
     if(data_.size()>limit)return Result::Limit;
     out=data_;return Result::Ok;
@@ -49,6 +51,7 @@ Result FirmwareFetch::get(std::string_view source,size_t limit,Bytes& out,const 
     struct Headers{std::string location;bool bad=false;};
     for(unsigned hop=0;hop<=3;++hop){
         if(stopped())return Result::Cancelled;
+        if(!network_access_url("Add-on Manager",url.c_str()))return Result::InternetBlocked;
         if(esp_timer_get_time()>=deadline)return Result::Io;
         Headers h;
         esp_http_client_config_t cfg{};

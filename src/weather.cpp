@@ -9,6 +9,7 @@
 #include <LilyGoLib.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "network_access.h"
 #include <Preferences.h>
 #include <new>
 #include <freertos/FreeRTOS.h>
@@ -141,6 +142,11 @@ static void fetch_task(void *arg)
         tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);return;
     }
 
+    if(!network_access_external("Weather","api.open-meteo.com","HTTPS")){
+        if(owned){WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
+        radio_job_end(RadioJob::Weather);post(HttpError,true);
+        tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);return;
+    }
     post(Fetching,false);
     UiEvent e;e.kind=UiEventKind::Weather;e.weather.done=true;
     {
@@ -208,6 +214,7 @@ bool weather_is_fetching() { return s_fetching; }
 bool weather_fetch_async()
 {
     if (s_fetching) return false;
+    if(!network_access_external("Weather","api.open-meteo.com","HTTPS")){s_status="Internet OFF";return false;}
     if(radio_job_busy()){s_status="radio busy";return false;}
     // Need a GPS fix so we can send lat/lon. The clock face taps the
     // widget; if the user has no fix yet, that's a clean "—" state.

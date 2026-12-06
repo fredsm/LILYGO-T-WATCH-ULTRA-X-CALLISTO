@@ -1,3 +1,4 @@
+#include "../../src/network_access.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -17,7 +18,7 @@ static RequestJob job(tw_request_kind kind,const char* key,const char* tool="app
     if(kind==TW_STORAGE_REPLACE){j.spec.body.length=3;std::memcpy(j.spec.body.bytes,"old",3);}
     return j;
 }
-static bool allowed(const tw_identity&,const Authority& a){return !std::strcmp(a.host,"example.test")&&a.port==443;}
+static bool allowed(const tw_identity&,const Authority& a){return (!std::strcmp(a.host,"example.test")||!std::strcmp(a.host,"192.168.4.20"))&&a.port==443;}
 int main(){
     FirmwareIo io(allowed);std::atomic<bool> cancel{false};
     const char* key="settings/prefs.json";
@@ -60,6 +61,11 @@ int main(){
     sim_ffat_available=false;assert(io.execute(w,cancel).status==TW_UNAVAILABLE);
     assert(!sim_ffat_available);sim_ffat_available=true;
     assert(io.execute(job(TW_NETWORK_HTTPS,"https://wrong.test"),cancel).status==TW_DENIED);
+    network_access_load();assert(!network_access_enabled());
+    assert(io.execute(job(TW_NETWORK_HTTPS,"https://example.test/api"),cancel).status==TW_DENIED);
+    assert(io.execute(job(TW_NETWORK_HTTPS,"https://192.168.4.20/api"),cancel).status==TW_UNAVAILABLE); // policy admits; fixture has no network
+    assert(network_access_set_enabled(true));
+    assert(io.execute(job(TW_NETWORK_HTTPS,"https://wrong.test"),cancel).status==TW_DENIED); // grant still required
     assert(io.execute(job(TW_NETWORK_HTTPS,"https://example.test/api"),cancel).status==TW_UNAVAILABLE);
     std::puts("FFat backend: isolation, quotas, failure recovery, cancellation and deny-by-default passed");
 }

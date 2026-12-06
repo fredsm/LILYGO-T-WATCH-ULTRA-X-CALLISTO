@@ -1,3 +1,4 @@
+#include "../../network_access.h"
 #include "tool_policy.h"
 // Host-only, deterministic fixtures. No real network, BLE, radio or phone I/O.
 #include "../../portscan.h"
@@ -21,6 +22,7 @@ namespace {
 bool portscan_start(uint32_t ip,PortScanTech tech,PortScanPreset pre,uint16_t lo,uint16_t hi){
     if(!tool_policy_enabled("tool:wifi-audit/networks"))return false;
  if(scanning || !ip || !tech || (pre==PSPRE_CUSTOM && (!lo || lo>hi)))return false;
+ if(!network_access_check_ip4("LAN Discovery",ip,"Port scan",0xc000020a,0xffffff00))return false;
  target=ip;technique=tech;preset=pre;low=lo;high=hi;started=lv_tick_get();scanning=true;finished=false;result_count=0;return true;
 }
 void portscan_stop(){scanning=false;}

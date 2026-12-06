@@ -8,6 +8,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "network_access.h"
 #include <SD.h>
 #include <esp_heap_caps.h>
 #include <atomic>
@@ -107,6 +108,7 @@ static void run_upload()
 
 
     const char* host=data->config.host;
+    if(!network_access_host("Assist",host,"HTTP")){fail("Internet access disabled for this server");return;}
 
     // Sonda TCP grezza verso il servizio: apre e chiude una connessione a vuoto.
     // Sveglia il link e conferma la raggiungibilita' prima del POST da 180KB.
@@ -128,6 +130,7 @@ static void run_upload()
 
     bool ok = false;
     for (int attempt = 1; attempt <= 1 && !ok && !cancelled(); attempt++) {
+        if(!network_access_host("Assist",host,"HTTP")){fail("Internet access disabled for this server");return;}
         WiFiClient cli;
         HTTPClient http;
         http.setConnectTimeout(8000);

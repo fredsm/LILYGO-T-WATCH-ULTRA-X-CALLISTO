@@ -1,3 +1,4 @@
+#include "../../src/network_access.h"
 #include "../../src/map_screen.h"
 #include "../../src/bluetooth_screen.h"
 #include "../../src/wifi_screen.h"
@@ -156,7 +157,7 @@ int main(){
     CHECK(tool_catalog_shortcut_index("feature:wifi-audit/library")==-1);
     unsigned folders=0;
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i)if(tool_catalog_entry(i)->kind==ToolKind::Folder)++folders;
-    CHECK(folders==7&&TOOL_CHILD_COUNT==29);
+    CHECK(folders==7&&TOOL_CHILD_COUNT==30);
     CHECK(layout_tool_id("WiFi Networks / LAN")==-1&&layout_tool_id("WiFi Network Diagnostics")==-1);
     CHECK(layout_tool_id("Meshtastic")>=0&&layout_tool_id("Sub-GHz Radio")==-1);
     CHECK(!strcmp(tool_catalog_entry(unsigned(ToolId::Networks))->parent,"WiFi Audit"));
@@ -623,6 +624,8 @@ int main(){
     CHECK(radio_job_begin(RadioJob::Weather));
     CHECK(!layout_remote_start(true)&&layout_remote_result()==LayoutRemoteResult::RadioBusy);
     radio_job_end(RadioJob::Weather);
+    CHECK(layout_remote_start(false));layout_remote_sim_pump();CHECK(layout_remote_poll()&&layout_remote_result()==LayoutRemoteResult::InternetBlocked);
+    CHECK(network_access_set_enabled(true));
     // The actual Layout Manager actions start a deferred worker. Only the UI poll
     // publishes the newly persisted layout.
     layout_manager_screen_show();pump();

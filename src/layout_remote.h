@@ -6,7 +6,7 @@ constexpr size_t LAYOUT_URL_MAX=512;
 enum class LayoutRemoteResult:uint8_t {
     Idle, Pending, Downloaded, Applied, InvalidUrl, SaveFailed, NoWifi,
     RadioBusy, NoSd, HttpError, TooLarge, Incomplete, Timeout, TlsUnavailable,
-    InvalidLayout, WriteFailed, FlashWriteFailed, FlashUnavailable, Cancelled, WorkerFailed
+    InvalidLayout, WriteFailed, FlashWriteFailed, FlashUnavailable, Cancelled, WorkerFailed, InternetBlocked
 };
 bool layout_remote_valid_url(const char* url);
 const char* layout_remote_url();

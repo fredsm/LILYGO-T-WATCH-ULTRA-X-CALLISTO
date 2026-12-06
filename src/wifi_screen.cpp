@@ -1,5 +1,6 @@
 #include "radio_control_ui.h"
 #include "wifi_manager.h"
+#include "network_access.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "radio_manager.h"
@@ -32,7 +33,7 @@ static lv_obj_t *btn_row;
 static lv_obj_t *btn1, *btn1_label;
 static lv_obj_t *btn2, *btn2_label;
 static lv_obj_t *list_box;
-static lv_obj_t *keyboard,*power_sw,*radio_label;
+static lv_obj_t *keyboard,*power_sw,*radio_label,*internet_sw,*internet_lbl;
 
 static WifiState s_state = WST_IDLE;
 static uint32_t s_radio_notice_at=0;
@@ -261,9 +262,15 @@ static void on_btn2(lv_event_t *)   // DISCONNECT
 
 // ---- periodic refresh ------------------------------------------------------
 
+static void refresh_internet(){
+    bool on=network_access_enabled();
+    if(on)lv_obj_add_state(internet_sw,LV_STATE_CHECKED);else lv_obj_clear_state(internet_sw,LV_STATE_CHECKED);
+    lv_label_set_text(internet_lbl,on?"Internet Access: ON":"Internet Access: OFF");
+}
 static void on_refresh(lv_timer_t *)
 {
     if(!wifi_screen_is_active())return;
+    refresh_internet();
     radio_mode_refresh(power_sw,RadioKind::Wifi);
     lv_label_set_text(radio_label,radio_control_status(RadioKind::Wifi));
     if(s_state!=WST_SCANNING&&s_state!=WST_PASSWORD&&wifi_manager_connection_state()==WifiConnectionState::Connecting)s_state=WST_CONNECTING;
@@ -369,6 +376,17 @@ void wifi_screen_create()
     if (wifi_creds_autoconnect_enabled()) lv_obj_add_state(auto_sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(auto_sw, on_auto_switch, LV_EVENT_VALUE_CHANGED, NULL);
 
+    internet_lbl=lv_label_create(wifi_screen);
+    lv_obj_set_style_text_font(internet_lbl,&lv_font_montserrat_16,0);
+    lv_obj_align(internet_lbl,LV_ALIGN_BOTTOM_MID,-36,-61);
+    internet_sw=lv_switch_create(wifi_screen);lv_obj_set_size(internet_sw,56,28);
+    lv_obj_align(internet_sw,LV_ALIGN_BOTTOM_MID,106,-58);
+    lv_obj_set_style_bg_color(internet_sw,lv_color_hex(0x00cc44),LV_PART_INDICATOR|LV_STATE_CHECKED);
+    lv_obj_add_event_cb(internet_sw,[](lv_event_t*){
+        const bool saved=network_access_set_enabled(lv_obj_has_state(internet_sw,LV_STATE_CHECKED));
+        refresh_internet();if(!saved)lv_label_set_text(internet_lbl,"Internet: save failed");
+    },LV_EVENT_VALUE_CHANGED,nullptr);
+    refresh_internet();
     status_label = lv_label_create(wifi_screen);
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0x88, 0x00), LV_PART_MAIN);
@@ -418,7 +436,7 @@ void wifi_screen_create()
 
     // Scrolling list — networks, then discovered devices
     list_box = lv_obj_create(wifi_screen);
-    lv_obj_set_size(list_box, 404, 300);   // shortened to clear the bottom AUTO switch
+    lv_obj_set_size(list_box, 404, 260);   // shortened to clear the bottom AUTO switch
     lv_obj_align(list_box, LV_ALIGN_TOP_MID, 0, 140);
     lv_obj_set_style_bg_color(list_box, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(list_box, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
@@ -442,6 +460,7 @@ void wifi_screen_create()
 void wifi_screen_show()
 {
     wifi_screen_create();
+    refresh_internet();
     exit_password_mode();
     s_net_count=wifi_discovery_count();
     if (wifi_manager_connection_state()==WifiConnectionState::Connecting){

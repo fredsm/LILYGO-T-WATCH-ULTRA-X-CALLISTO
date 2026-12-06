@@ -1,9 +1,11 @@
+#include "network_access.h"
 #include "io_backend.h"
 #include "internal_flash_gate.h"
 #include "radio_manager.h"
 #include <FFat.h>
 #include <WiFi.h>
 #include <cstring>
+#include <cstdio>
 #include <string>
 #include <memory>
 #include <new>
@@ -150,7 +152,9 @@ tw_request_result FirmwareIo::https(const RequestJob& j,const std::atomic<bool>&
     if(!https_authority({s.target,s.target_length},a)||s.method<TW_HTTP_GET||s.method>TW_HTTP_DELETE||!s.read_limit||s.read_limit>TW_PAYLOAD_MAX||s.offset||(s.method==TW_HTTP_GET&&s.body.length))return result(TW_INVALID);
     if(!policy_||!policy_(j.identity,a))return result(TW_DENIED);
     if(cancel.load())return result(TW_CANCELLED);
+    char tool[64];snprintf(tool,sizeof(tool),"%s/%s",j.identity.package_id,j.identity.tool_id);
 #ifdef TWATCH_SIMULATOR
+    if(!network_access_url(tool,s.target))return result(TW_DENIED);
     // No live networking in the simulator. Test transport with explicit fixtures.
     return result(TW_UNAVAILABLE);
 #else
@@ -160,6 +164,7 @@ tw_request_result FirmwareIo::https(const RequestJob& j,const std::atomic<bool>&
     if(!radio_job_begin(RadioJob::Addon))return result(TW_BUSY);
     struct End {~End(){radio_job_end(RadioJob::Addon);}} end;
     if(WiFi.status()!=WL_CONNECTED)return result(TW_UNAVAILABLE);
+    if(!network_access_url(tool,s.target))return result(TW_DENIED);
     esp_http_client_config_t cfg{};
     cfg.url=s.target;cfg.timeout_ms=3000;cfg.disable_auto_redirect=true;cfg.buffer_size=1024;
     cfg.crt_bundle_attach=esp_crt_bundle_attach;

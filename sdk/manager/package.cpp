@@ -103,7 +103,7 @@ Result frame(const Bytes& b,const char* magic,size_t max,const Crypto& c,std::st
 }
 }
 const char* message(Result r){
-    switch(r){case Result::Ok:return "Done";case Result::Invalid:return "Invalid package or catalog";case Result::Untrusted:return "Signature or trust check failed";case Result::Incompatible:return "Incompatible SDK / runtime ABI";case Result::Conflict:return "Version or repository conflict";case Result::Rollback:return "Older version / replay rejected";case Result::NotFound:return "Not found";case Result::Busy:return "Busy; retry after stop";case Result::Limit:return "Storage or resource limit";case Result::Io:return "Storage / download failed";case Result::Unavailable:return "Unavailable";case Result::Cancelled:return "Cancelled";}return "Unknown";
+    switch(r){case Result::Ok:return "Done";case Result::Invalid:return "Invalid package or catalog";case Result::Untrusted:return "Signature or trust check failed";case Result::Incompatible:return "Incompatible SDK / runtime ABI";case Result::Conflict:return "Version or repository conflict";case Result::Rollback:return "Older version / replay rejected";case Result::NotFound:return "Not found";case Result::Busy:return "Busy; retry after stop";case Result::Limit:return "Storage or resource limit";case Result::Io:return "Storage / download failed";case Result::Unavailable:return "Unavailable";case Result::Cancelled:return "Cancelled";case Result::InternetBlocked:return "Destination blocked by Internet policy";}return "Unknown";
 }
 bool Version::operator==(const Version& v)const{return major==v.major&&minor==v.minor&&patch==v.patch;}
 bool Version::operator<(const Version& v)const{if(major!=v.major)return major<v.major;if(minor!=v.minor)return minor<v.minor;return patch<v.patch;}

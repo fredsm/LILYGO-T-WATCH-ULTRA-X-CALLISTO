@@ -277,7 +277,7 @@ void adsb_screen_create()
     s_run_label=lv_label_create(start);lv_label_set_text(s_run_label,"START");lv_obj_center(s_run_label);
     lv_obj_add_event_cb(start,[](lv_event_t*){
         if(adsb_is_running()){adsb_screen_stop();s_active=true;lv_timer_resume(s_timer);return;}
-        if(gps_manager_acquire(GpsClient::Adsb)){adsb_start();if(adsb_is_running()){s_active=true;lv_timer_resume(s_timer);lv_label_set_text(s_run_label,"STOP");}else gps_manager_release(GpsClient::Adsb); }
+        if(gps_manager_acquire(GpsClient::Adsb)){adsb_start();if(adsb_is_running()){s_active=true;lv_timer_resume(s_timer);lv_label_set_text(s_run_label,"STOP");}else{gps_manager_release(GpsClient::Adsb);lv_label_set_text(s_status,adsb_status_text());} }
         refresh_status();
     },LV_EVENT_CLICKED,nullptr);
     lv_obj_set_size(rbtn,135,42);lv_obj_align(rbtn,LV_ALIGN_BOTTOM_MID,72,-24);

@@ -23,7 +23,8 @@ enum AdsbStatus {
     ADSB_ERR_WIFI,     // couldn't associate / no creds
     ADSB_ERR_HTTP,     // WiFi up but the API call failed
     ADSB_ERR_CA,
-    ADSB_RADIO_BUSY
+    ADSB_RADIO_BUSY,
+    ADSB_INTERNET_BLOCKED
 };
 
 struct AdsbAircraft {

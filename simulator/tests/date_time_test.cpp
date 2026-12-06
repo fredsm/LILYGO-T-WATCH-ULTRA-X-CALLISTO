@@ -61,6 +61,10 @@ int main(){
     timezone_bg_tick();CHECK(timezone_last_sync(nullptr,&s)&&s==TimeSource::Ntp);
     c.interval=TimeInterval::Hourly;CHECK(timezone_save(c));timezone_load_on_boot();timezone_bg_tick();
     CHECK(timezone_last_sync(nullptr,&s)&&s==TimeSource::Ntp);
+    // A public NTP target is denied while LAN NTP and WiFi remain usable.
+    strcpy(c.primary,"8.8.8.8");c.secondary[0]=0;c.interval=TimeInterval::Manual;CHECK(timezone_save(c));
+    CHECK(timezone_sync_now());timezone_bg_tick();CHECK(!strcmp(timezone_status(),"NTP blocked by Internet policy")&&WiFi.status()==WL_CONNECTED);
+    strcpy(c.primary,"192.168.4.1");CHECK(timezone_save(c));
     // Invalid host and empty primary cannot enable NTP.
     auto bad=c;bad.primary[0]=0;CHECK(!timezone_save(bad));
     strcpy(bad.primary,"http://invalid");CHECK(!timezone_save(bad));

@@ -1,3 +1,4 @@
+#include "network_access.h"
 #include "assist_manager.h"
 #include "gps_navigation_screen.h"
 #include "api_tools_screen.h"
@@ -1457,7 +1458,7 @@ void setup()
     encryption::init(); // Seed secure RNG before ADC/radio initialization.
     WiFi.persistent(false); // Do not store new station passwords in driver NVS.
     radio_manager_init();
-    radio_control_load();
+    network_access_load();radio_control_load();
     event_manager_init();
     ui_task_claim();
     i2c_bus_init();

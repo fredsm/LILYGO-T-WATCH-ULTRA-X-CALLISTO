@@ -61,6 +61,8 @@
 - Mesh radio status · LoRa Radio · ESP-NOW
 
 **Navigation & Radios**
+
+- [Internet Access policy and Network Activity Log](docs/network-access-policy.md): Internet Off by default; local networking remains available.
 - GPS — fix, satellites, offline location
 - Date & Time — offline RTC/GPS/manual or opt-in NTP, independent regional timezone rules ([guide](docs/date-time.md))
 - Per-radio status screens — WiFi · Bluetooth · SX1262 · GPS · NFC; All five share persisted [three-state modes](docs/radio-control-policy.md) with Quick Controls, separate from actual hardware status
@@ -70,7 +72,7 @@
 - NFC (Reader / Writer, MIFARE Audit, Saved Cards, Emulator profile workflow; RF listen support pending)
 
 **WiFi tools**
-- WiFi core power/scan/connect · WiFi Audit (LAN discovery, network diagnostics and grouped security tools)
+- WiFi core power/scan/connect and independent Internet Access switch · WiFi Audit (LAN discovery, network diagnostics, Network Activity Log and grouped security tools)
 - Scanner (unified, explicit 60-second sessions; Stop, leave screen or screen-off ends the session)
 - Wardriver (WiGLE CSV + GPS) · Evil Twin detector
 - Deauth · ARP MitM · Panel (web) · Auto

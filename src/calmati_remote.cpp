@@ -6,6 +6,7 @@
 #include "encryption_manager.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include "network_access.h"
 
 #define CALMATI_SSID     "CALMATI"
 #define CALMATI_HOST     "http://192.168.4.1"
@@ -57,6 +58,7 @@ static String url_encode(const char* s) {
 }
 
 static bool http_get(const String& url, String& out) {
+  if(!network_access_url("T-Dongle-C5",url.c_str())){out="Internet access disabled";return false;}
   HTTPClient http;
   if (!http.begin(url)) return false;
   http.setConnectTimeout(4000);

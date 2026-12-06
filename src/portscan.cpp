@@ -1,3 +1,4 @@
+#include "network_access.h"
 #include "memory_manager.h"
 #include "tool_policy.h"
 #include "portscan.h"
@@ -332,6 +333,8 @@ bool portscan_start(uint32_t ip_host_order, PortScanTech tech,
     if (s_running) return false;
     if (WiFi.status() != WL_CONNECTED) return false;
     if (ip_host_order == 0) return false;
+    char target_ip[16];snprintf(target_ip,sizeof(target_ip),"%u.%u.%u.%u",unsigned(ip_host_order>>24),unsigned((ip_host_order>>16)&255),unsigned((ip_host_order>>8)&255),unsigned(ip_host_order&255));
+    if(!network_access_host("LAN Discovery",target_ip,"Port scan"))return false;
     // Empty technique mask is meaningless — at least one of TCP / UDP /
     // BANNER must be set. The UI enforces this by refusing to deselect
     // the last button; this guard catches programmatic mis-calls too.

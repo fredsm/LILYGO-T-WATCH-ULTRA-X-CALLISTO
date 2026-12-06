@@ -1,3 +1,4 @@
+#include "../../src/network_access.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -27,7 +28,7 @@ int main(){
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d,buf,nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
-    auto* home=sim::create_clock();sim::initialize_screens(home);power_init();
+    auto* home=sim::create_clock();sim::initialize_screens(home);power_init();assert(network_access_set_enabled(true));
     SigningKey key;auto pub=key.pem();auto f=SD.open("/Settings/addons-publisher.pem",FILE_WRITE);
     assert(f.write(reinterpret_cast<const uint8_t*>(pub.data()),pub.size())==pub.size());f.close();
     job({Action::InspectKey});Request trust{Action::TrustKey};trust.value=manager_view().candidate;job(trust);

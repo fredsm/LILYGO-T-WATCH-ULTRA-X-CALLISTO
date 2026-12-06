@@ -1,0 +1,73 @@
+# Internet Access policy and Network Activity Log
+
+**Tools → WiFi → Internet Access** is independent of the WiFi radio mode,
+association, saved credentials and auto-connect. The setting is stored in NVS
+(`net_access/internet`) and defaults to **Off**, including upgrades without a
+saved preference. Turning it off does not disconnect the station or turn off
+WiFi, GPS, Bluetooth, LoRa or NFC.
+
+## Destination policy
+
+With Internet Off, local IPv4 destinations are permitted: RFC 1918 private
+ranges, link-local, loopback, broadcast, the currently connected subnet, and
+link-local/administratively scoped multicast (for discovery). IPv6 unique-local,
+link-local, loopback, link-local multicast and local IPv4-mapped addresses are
+permitted; other IPv6 addresses (including global IPv6 prefixes) are restricted.
+With Internet On, addressed IP destinations are permitted subject to other
+radio, tool, TLS and add-on permissions. Neither setting grants those permissions.
+
+For a configured hostname, restricted-Internet mode uses a local DNS resolver
+if available, then checks the address it returned. A public resolver is blocked.
+Public hostname lookups through an allowed local resolver may still be forwarded
+by that resolver. A local service or proxy can also make its own Internet
+requests; this watch policy is not a firewall for the rest of the LAN.
+
+## Enforcement
+
+* Built-in remote requests check the destination before sending, including
+  Assist, T-Dongle-C5, NTP, layout downloads, ADS-B, weather, camera probes,
+  port scanning, reverse DNS and Panel responses. Public fixed services are
+  rejected before connecting. Local numeric addresses and local resolved names
+  work with Internet Off.
+* SDK HTTPS requests still require their original grants and destination
+  authorization; the global policy is an additional check. Package/catalog
+  downloads check each permitted HTTPS redirect as well as the original URL.
+  SD imports and offline tools do not require Internet access.
+* On firmware builds the linker wraps lwIP `ethernet_output`. It independently
+  parses the actual IPv4/IPv6 destination in the packet before sending it over
+  Ethernet-format WiFi (STA/SoftAP). Thus a new resolution or redirect cannot
+  override the packet policy. A public connection already open loses outbound
+  IP traffic as soon as the switch is Off; its transport may report an error or
+  time out rather than being synchronously closed. Packets already transmitted
+  cannot be recalled. IPv4/IPv6 control traffic that is local remains available;
+  non-IP link-layer operations (ARP, WiFi management, ESP-NOW) are unaffected.
+* This is **outbound IP policy**, not a complete inbound firewall, a packet
+  capture system, or a sandbox against arbitrary code that transmits raw WiFi
+  frames outside lwIP. Actual hardware egress must be validated on the device.
+
+## Activity log
+
+Open **Tools → WiFi Audit → Network Activity Log**. Each entry records UTC time
+(or uptime before a valid clock is available), tool/service, destination host or
+IP, protocol, LAN/non-local classification, allowed/blocked decision, and a
+repeat count. Managed requests have tool attribution; packet-level events are
+labelled `IP stack` because lwIP does not preserve the initiating tool identity.
+Allowed means policy admission, not proof of successful delivery. A named
+request and its IP packets can both appear. With Internet On unresolved hostnames
+are marked non-local/unknown until a packet provides the actual address.
+
+The latest 48 records are retained in a bounded PSRAM ring; repeated identical
+events coalesce for ten seconds. Refresh loads the newest page; Prev/Next browse
+the ring; Clear empties it. No passwords, request bodies, URL paths, query
+strings or packet contents are stored. The log is volatile and resets on reboot.
+The policy remains enforced if PSRAM allocation for the history fails. Disabling
+the viewer in Tools Manager does not disable policy or logging. The stable tool
+reference for layouts/shortcuts is `tool:wifi-audit/network-activity`.
+
+## Validation
+
+The simulator covers the same policy and packet-header decision function, UI
+switch/navigation, persistence, classification and metadata ring. It does not
+send actual network packets. Validate the ESP32 firmware's linked wrapper on a
+physical watch using a local server and a public destination (TCP, UDP/DNS,
+IPv6 if available), including switching Off while a connection is active.

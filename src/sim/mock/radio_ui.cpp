@@ -1,3 +1,4 @@
+#include "../../network_access.h"
 #include "../../subghz_manager.h"
 #include "../../radio_manager.h"
 #include "../../lora_screen.h"
@@ -33,13 +34,13 @@ int pager_scan_current_idx(){return 0;}
 bool pager_transmit_pocsag(uint32_t,PagerFunc,const char*,PagerMode,float){return false;}
 bool pager_transmit_flex(uint32_t,const char*,float){return false;}
 void adsb_start(){
-    if(!tool_policy_enabled("tool:api/adsb"))return;d=true;++seq;}
+    if(!tool_policy_enabled("tool:api/adsb")||!network_access_external("ADS-B Radar","opendata.adsb.fi","HTTPS"))return;d=true;++seq;}
 void adsb_stop(){d=false;++seq;}
-bool adsb_is_running(){return d;}
+bool adsb_is_running(){if(d&&!network_access_enabled())d=false;return d;}
 int adsb_get(AdsbAircraft* out,int max){if(!d||max<1)return 0;*out={"SIM001","000001",0,0,12000,220,90,3,45,false};return 1;}
 int adsb_count(){return d?1:0;}
-AdsbStatus adsb_status(){return d?ADSB_OK:ADSB_IDLE;}
-const char* adsb_status_text(){return d?"Simulated traffic":"Idle";}
+AdsbStatus adsb_status(){return !network_access_enabled()?ADSB_INTERNET_BLOCKED:d?ADSB_OK:ADSB_IDLE;}
+const char* adsb_status_text(){return !network_access_enabled()?"Internet access OFF":d?"Simulated traffic":"Idle";}
 uint32_t adsb_age_ms(){return 0;}
 uint32_t adsb_seq(){return seq;}
 bool adsb_center(float* lat,float* lon){*lat=0;*lon=0;return d;}

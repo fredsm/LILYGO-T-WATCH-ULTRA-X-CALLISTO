@@ -1,3 +1,10 @@
+#include <WiFi.h>
+#include "../../src/network_access.h"
+#include "../../src/wifi_screen.h"
+#include "../../src/wifi_audit_screen.h"
+#include "../../src/shortcut_registry.h"
+#include "../../src/tool_policy.h"
+#include <cstring>
 #include "../../src/radio_control.h"
 #include "../../src/gps_manager.h"
 #include "../../src/nfc_manager.h"
@@ -21,6 +28,10 @@ std::array<uint16_t,410*32> buffer{};
 void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}
 void scan(esp_ble_gap_cb_param_t*){}
 void pump(){lv_tick_inc(600);sim::tick();}
+lv_obj_t* find_label(lv_obj_t* o,const char* text){
+    if(lv_obj_check_type(o,&lv_label_class)&&!strcmp(lv_label_get_text(o),text))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* l=find_label(lv_obj_get_child(o,i),text))return l;return nullptr;
+}
 }
 int main(){
     lv_init();auto* d=lv_display_create(410,502);
@@ -30,6 +41,56 @@ int main(){
     sim::initialize_screens(sim::create_clock());
     using K=RadioKind;using M=RadioMode;
     for(auto k:{K::Wifi,K::Bluetooth,K::LoRa,K::Gps,K::Nfc})CHECK(radio_mode(k)==M::OnDemand&&!radio_control_powered(k));
+    // Network policy: separate from radio policy, local addresses, wire headers,
+    // sanitized log metadata, bounded storage, and actual UI toggle/navigation.
+    CHECK(!network_access_enabled()&&network_access_log_available());
+    CHECK(network_ipv4_local(0x0a000001)&&network_ipv4_local(0xac1f0001)&&network_ipv4_local(0xc0a80401));
+    CHECK(!network_ipv4_local(0xac200001)&&!network_ipv4_local(0x08080808));
+    CHECK(network_ipv4_local(0xcb007102,0xcb007101,0xffffff00)&&!network_ipv4_local(0x08080808,0xcb007101,0xffffff00));
+    CHECK(!network_ipv4_local(0x08080808,0xcb007101,0));
+    CHECK(network_access_url("Assist","http://192.168.4.20:8082/api/voice?secret=never-log"));
+    CHECK(!network_access_url("SDK","https://example.com/private?key=never-log"));
+    CHECK(!network_access_url("SDK","https://user:pass@example.com/"));
+    NetworkActivity entry{};CHECK(network_activity_read(0,entry)&&!entry.allowed&&!strcmp(entry.destination,"example.com"));
+    CHECK(network_activity_read(1,entry)&&entry.allowed&&entry.local&&!strcmp(entry.destination,"192.168.4.20"));
+    CHECK(network_access_url("IPv6","http://[fd00::1]:8080/local"));
+    CHECK(network_access_url("IPv6","http://[::ffff:192.168.4.20]/"));
+    CHECK(!network_access_url("IPv6","http://[2001:4860::8888]/"));
+    CHECK(!network_access_url("IPv6","http://[fd00:::1]/"));
+    uint8_t packet4[20]={0x45};packet4[9]=17;packet4[16]=8;packet4[17]=8;packet4[18]=8;packet4[19]=8;
+    CHECK(!network_access_check_packet(0x800,packet4,sizeof(packet4))); // public DNS/UDP
+    packet4[16]=192;packet4[17]=168;CHECK(network_access_check_packet(0x800,packet4,sizeof(packet4)));
+    CHECK(!network_access_check_packet(0x800,packet4,19));
+    uint8_t packet6[40]={0x60};packet6[6]=6;packet6[24]=0x20;packet6[25]=1;
+    CHECK(!network_access_check_packet(0x86dd,packet6,sizeof(packet6)));
+    packet6[24]=0xfd;CHECK(network_access_check_packet(0x86dd,packet6,sizeof(packet6)));
+    packet6[24]=0xfe;packet6[25]=0x80;CHECK(network_access_check_packet(0x86dd,packet6,sizeof(packet6)));
+    CHECK(network_access_check_packet(0x806,nullptr,0)); // ARP
+    CHECK(radio_control_set_mode(K::Wifi,M::On));WiFi.begin("SIM");
+    wifi_screen_show();CHECK(find_label(lv_screen_active(),"Internet Access: OFF"));
+    lv_obj_t* internet=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_switch_class))internet=o;}
+    CHECK(internet);lv_obj_add_state(internet,LV_STATE_CHECKED);lv_obj_send_event(internet,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(network_access_enabled()&&find_label(lv_screen_active(),"Internet Access: ON")&&WiFi.status()==WL_CONNECTED);
+    packet4[16]=8;packet4[17]=8;
+    CHECK(network_access_check_packet(0x800,packet4,sizeof(packet4))&&network_access_external("SDK","example.com","HTTPS"));
+    network_access_load();CHECK(network_access_enabled());
+    lv_obj_clear_state(internet,LV_STATE_CHECKED);lv_obj_send_event(internet,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(!network_access_enabled()&&WiFi.status()==WL_CONNECTED&&radio_mode(K::Wifi)==M::On);
+    network_access_load();CHECK(!network_access_enabled());
+    packet4[16]=8;packet4[17]=8;CHECK(!network_access_check_packet(0x800,packet4,sizeof(packet4))); // existing connection loses egress
+    CHECK(network_access_check_ip4("test",0xc0a80401,"TCP"));CHECK(network_access_check_ip4("test",0xc0a80401,"TCP"));
+    CHECK(network_activity_read(0,entry)&&entry.count==2);
+    for(unsigned i=0;i<NETWORK_ACTIVITY_CAPACITY+8;++i)CHECK(network_access_check_ip4("test",0xc0a80500+i,"TCP"));
+    CHECK(network_activity_count()==NETWORK_ACTIVITY_CAPACITY);
+    CHECK(tool_catalog_open(ToolId::WifiAudit));auto* log=find_label(lv_screen_active(),"Network Activity Log");CHECK(log);
+    lv_obj_send_event(lv_obj_get_parent(log),LV_EVENT_CLICKED,nullptr);CHECK(find_label(lv_screen_active(),"Refresh"));
+    auto* clear=find_label(lv_screen_active(),"Clear");CHECK(clear);lv_obj_send_event(lv_obj_get_parent(clear),LV_EVENT_CLICKED,nullptr);
+    CHECK(network_activity_count()==0&&find_label(lv_screen_active(),"No activity recorded yet."));
+    CHECK(wifi_audit_screen_back()&&find_label(lv_screen_active(),"Network Activity Log"));
+    CHECK(tool_policy_set("tool:wifi-audit/network-activity",false)&&!tool_catalog_open(ToolId::NetworkActivity));
+    CHECK(tool_policy_set("tool:wifi-audit/network-activity",true));
+    CHECK(radio_control_set_mode(K::Wifi,M::Off));CHECK(!radio_control_powered(K::Wifi));
+    CHECK(radio_control_set_mode(K::Wifi,M::OnDemand));sim::show_home();
     // Old three-byte preference record is preserved; the new entries default.
     {Preferences p;CHECK(p.begin("radio_modes",false));uint8_t old[]={0,2,1};
      CHECK(p.putBytes("modes",old,sizeof(old))==sizeof(old));p.end();}

@@ -1,3 +1,4 @@
+#include "network_access.h"
 #include "hostresolve.h"
 #include "pingsweep.h"
 #include <Arduino.h>
@@ -635,6 +636,7 @@ static int dns_ptr_pass_run()
     if (n == 0) return 0;
 
     IPAddress dns_addr = WiFi.dnsIP(0);
+    if(!network_access_host("LAN Discovery",dns_addr.toString().c_str(),"DNS"))return 0;
     // Cache the DNS server IP in stats (host-byte order for display).
     // 0.0.0.0 means the LAN didn't hand us a resolver via DHCP — the
     // pass exits early in that case since there's nothing to query.
