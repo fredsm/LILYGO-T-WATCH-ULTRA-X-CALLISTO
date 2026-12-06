@@ -39,7 +39,6 @@
 #include "pager_screen.h"
 #include "evil_twin_screen.h"
 #include "task_manager.h"
-#include "pet_screen.h"
 #include "deauther_screen.h"
 #include "arp_mitm_screen.h"
 #include "ble_pair_screen.h"

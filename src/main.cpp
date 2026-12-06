@@ -132,7 +132,6 @@
 #include "phone_link.h"
 #include "mouse_hid.h"
 #include "boot_recovery.h"
-#include "pet_screen.h"
 #include "handshake.h"
 #include "matrix_bg.h"
 #include "nfc_icon.h"

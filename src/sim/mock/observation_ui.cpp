@@ -1,6 +1,6 @@
 #include "tool_policy.h"
 #include "../../radio_manager.h"
-// Synthetic observations shared by the original camera, wardriver, pet and tools UIs.
+// Synthetic observations shared by the original camera, wardriver and tools UIs.
 #include "../../wifi_beacon_manager.h"
 #include "../../cam_audit.h"
 #include "../../flock.h"
@@ -11,7 +11,6 @@
 #include "../../evil_twin.h"
 #include "../../handshake.h"
 #include "../../counter_tail.h"
-#include "../../pwnagotchi_peer.h"
 #include <vector>
 #include <algorithm>
 #include <cstring>
@@ -61,6 +60,3 @@ bool handshake_is_running(){return handshake;}
 int handshake_pwnd_count(){return handshake?1:0;}
 void counter_tail_observe_wifi(const uint8_t*,int8_t){}
 void counter_tail_observe_ble(const uint8_t*,int8_t){}
-int pwnagotchi_peer_count(){return 1;}
-const char* pwnagotchi_last_name(){return "SIM peer";}
-int pwnagotchi_last_pwnd(){return 1;}

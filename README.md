@@ -10,9 +10,9 @@
 
 ## Previews
 
-| Wardriver correlation (legacy screenshot) | pwnpet | pwnpet (live) |
-| :---: | :---: | :---: |
-| <img src="img/threat_radar.png" width="240" alt="Threat Radar"> | <img src="img/pwnpet.png" width="240" alt="pwnpet"> | <img src="img/pwnpet_loop.gif" width="240" alt="pwnpet swimming"> |
+**Wardriver correlation (legacy screenshot)**
+
+<img src="img/threat_radar.png" width="240" alt="Threat Radar">
 
 **Watch face & system**
 
@@ -86,9 +86,6 @@
 
 **Wardriver — prolonged moving analysis**
 - Select Wi-Fi, BLE, LoRa and/or FSK reception; run a bounded 1/15/30/60-minute survey. Local GPS-correlated Wi-Fi/BLE co-movement indicators (Possible → Likely → Sustained), offline receiver-location map, SD history, and opt-in haptics/screen-off continuation. Indicators are not proof of following; no automatic mesh reporting.
-
-**pwnpet**
-- Tamagotchi-style goldfish that meets Pwnagotchi units, reacts to tails, and eats captured WPA handshakes / PMKIDs (passive, authorized testing only).
 
 **System & misc**
 - Task Mgr · Layout Manager · SD Manager (includes USB mass storage)

@@ -23,7 +23,6 @@
 #include "../nfc_saved_screen.h"
 #include "../nfc_write_screen.h"
 #include "../nfc_memory_screen.h"
-#include "../pet_screen.h"
 #include "../voice_screen.h"
 #include "../wardriver_screen.h"
 #include "../arp_mitm_screen.h"
@@ -114,7 +113,7 @@ bool task_active(){return task_screen && lv_screen_active()==task_screen;}
 // Match the independent lazy tool screens in firmware setup. Keep the
 // registry create functions available for explicit screen tests.
 bool lazy_boot(const char* name){
-    static const char* const names[]={"espnow","threat_radar","adsb","mic","webpanel","pet","usb_sd","sd_manager","encryption","wifi_audit","wifi_arp","wifi_lan","wifi_diagnostics","radio_analyze","nfc_memory"};
+    static const char* const names[]={"espnow","threat_radar","adsb","mic","webpanel","usb_sd","sd_manager","encryption","wifi_audit","wifi_arp","wifi_lan","wifi_diagnostics","radio_analyze","nfc_memory"};
     for(const auto* n:names)if(!strcmp(n,name))return true;
     return false;
 }

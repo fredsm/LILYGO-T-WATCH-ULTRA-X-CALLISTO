@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-// Passive WPA handshake / PMKID capture — the "feeding" half of the pwnpet.
+// Passive WPA handshake / PMKID capture.
 //
 // OFF by default. When armed it widens the shared WiFi promiscuous filter to
 // also receive DATA frames, fishes out the EAPOL frames (the 4-way handshake +

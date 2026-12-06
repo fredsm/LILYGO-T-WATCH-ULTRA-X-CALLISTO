@@ -45,7 +45,6 @@
 #include "scan_screen.h"
 #include "car_screen.h"
 #include "task_manager.h"
-#include "pet_screen.h"
 #include "handshake.h"
 #include "camera_screen.h"
 #include "deauther_screen.h"
@@ -801,57 +800,6 @@ static void draw_radar_icon(lv_obj_t *tile)
     art_align(blip, LV_ALIGN_TOP_MID, 28, 44);
 }
 
-// Pwnpet — a Tamagotchi-ish handheld with a little face (two eyes + a smile).
-static void draw_pet_icon(lv_obj_t *tile)
-{
-    lv_color_t body = lv_color_make(0x1d, 0x6f, 0x42);
-    lv_color_t face = lv_color_make(0x0a, 0x12, 0x0a);
-    lv_color_t eye  = lv_color_make(0x33, 0xdd, 0x88);
-
-    lv_obj_t *b = lv_obj_create(tile);
-    art_size(b, 104, 116);
-    art_radius(b, 26, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(b, body, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(b, lv_color_make(0x2c, 0xa0, 0x60), LV_PART_MAIN);
-    art_border(b, 2, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(b, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(b, LV_ALIGN_TOP_MID, 0, 26);
-
-    lv_obj_t *f = lv_obj_create(tile);
-    art_size(f, 76, 64);
-    art_radius(f, 14, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(f, face, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(f, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(f, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(f, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(f, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(f, LV_ALIGN_TOP_MID, 0, 44);
-
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *e = lv_obj_create(tile);
-        art_size(e, 12, 16);
-        art_radius(e, 6, LV_PART_MAIN);
-        lv_obj_set_style_bg_color(e, eye, LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(e, LV_OPA_COVER, LV_PART_MAIN);
-        art_border(e, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(e, 0, LV_PART_MAIN);
-        lv_obj_clear_flag(e, LV_OBJ_FLAG_SCROLLABLE);
-        art_align(e, LV_ALIGN_TOP_MID, i == 0 ? -16 : 16, 58);
-    }
-
-    lv_obj_t *m = lv_obj_create(tile);
-    art_size(m, 28, 5);
-    art_radius(m, 2, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(m, eye, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, LV_PART_MAIN);
-    art_border(m, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(m, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(m, LV_OBJ_FLAG_SCROLLABLE);
-    art_align(m, LV_ALIGN_TOP_MID, 0, 84);
-}
-
 // Handshake capture — signal rings with a captured packet dropping out (orange).
 static void draw_handshake_icon(lv_obj_t *tile)
 {
@@ -1007,7 +955,7 @@ const char* compact_symbol(const char* name){
     if(!strcmp(name,"Pwn")||!strcmp(name,"Evil Twin")||!strcmp(name,"Deauth")||!strcmp(name,"WPA3 SAE"))return LV_SYMBOL_WARNING;
     if(!strcmp(name,"API Tools"))return LV_SYMBOL_WIFI;
     if(!strcmp(name,"ESP-NOW"))return LV_SYMBOL_REFRESH;
-    if(!strcmp(name,"Panel")||!strcmp(name,"Pet"))return LV_SYMBOL_SETTINGS;
+    if(!strcmp(name,"Panel"))return LV_SYMBOL_SETTINGS;
 
     return LV_SYMBOL_DIRECTORY;
 }
@@ -1369,7 +1317,6 @@ void tools_screen_create()
             case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
             case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
             case ToolId::TaskManager: place_icon(art_canvas(tile),&ic_task);break;
-            case ToolId::Pet: draw_pet_icon(art_canvas(tile));break;
             case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
             case ToolId::Bluetooth:
             case ToolId::Gps:

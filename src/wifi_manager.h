@@ -22,8 +22,6 @@ WifiDiscoveryState wifi_discovery_state();
 size_t wifi_discovery_count();
 const WifiDiscoveryNetwork* wifi_discovery_network(size_t index);
 
-uint32_t wifi_discovery_total_observations();
-
 // Global station power and bounded asynchronous connection. UI and other
 // ordinary station clients share RadioManager admission; no forced takeover.
 enum class WifiConnectionState : uint8_t { Idle, Connecting, Connected, Failed };

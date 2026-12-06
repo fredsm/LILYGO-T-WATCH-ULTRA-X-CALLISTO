@@ -20,7 +20,6 @@
 #include "../../src/threat_radar_screen.h"
 #include "../../src/radio_analyze_screen.h"
 #include "../../src/subghz_manager.h"
-#include "../../src/pet_screen.h"
 #include "../../src/radio_manager.h"
 #include "WiFi.h"
 #include "../../src/power_manager.h"
@@ -203,7 +202,7 @@ int main(){
  threatradar_end();threatradar_survey_observe(idle,'W',-40,TR_CAT_DEVICE,35.02,-80,lv_tick_get());
  CHECK(threatradar_get_threats(found,4)==1);threatradar_reset();
 
- CHECK(open("pet"));CHECK(!wifi_beacon_active()&&WiFi.getMode()==WIFI_OFF);
+ CHECK(!open("pet"));CHECK(!wifi_beacon_active()&&WiFi.getMode()==WIFI_OFF);
  CHECK(open("wifi_audit"));CHECK(click("ARP Audit"));CHECK(label(lv_screen_active(),"Cached LAN sweep mappings"));
  CHECK(wifi_arp_screen_back());CHECK(click("Camera Discovery"));CHECK(!wifi_beacon_active());
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));

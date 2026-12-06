@@ -94,7 +94,6 @@ card. A card must already use a supported, mountable filesystem.
 ├── meta/
 ├── frantic/
 └── pwn/
-    └── fish/
 ```
 
 Optional `/map` is not automatically created: it should only be present when

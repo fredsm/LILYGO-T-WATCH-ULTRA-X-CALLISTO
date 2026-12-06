@@ -60,7 +60,6 @@ or hardware validation. Navigation and Quick Controls now run in both firmware a
 | src/nodes_screen.cpp | Headless + SDL smoke verified |
 | src/quick_controls_screen.cpp | Headless + SDL smoke verified |
 | src/pager_screen.cpp | Headless + SDL smoke verified |
-| src/pet_screen.cpp | Headless + SDL smoke verified |
 | src/portscan_screen.cpp | Headless + SDL smoke verified |
 | src/rid_spoof_screen.cpp | Headless + SDL smoke verified |
 | src/scan_screen.cpp | Headless + SDL smoke verified |

@@ -123,21 +123,20 @@ heap figures are deliberately illustrative and marked simulated.
 2. **Static-data audit:** the real development linker report at
    `1eb1def` lists NFC result (2,056 B), comparison slots (4,112 B),
    profile table (1,976 B), ADS-B CA buffer (4,097 B), BLE rules and
-   history (2,512 B combined), Pet frame descriptors (1,792 B plus pointers)
-   and I2C diagnostic text (1,024 B). These now use PSRAM only when needed.
+   history (2,512 B combined), and I2C diagnostic text (1,024 B). These
+   now use PSRAM only when needed.
    The ADS-B CA is freed after the worker finishes or fails to start;
    certificate validation itself is unchanged. BLE built-in signatures are
    constant flash data; user rules/history remain available in PSRAM after
    the monitor stops. Allocation failure blocks operations rather than
    allowing uncontrolled data writes. These are source/linker-based savings
    estimates, not measured post-change heap availability.
-3. **UI lifecycle:** defer initial creation of 14 independent screens in
+3. **UI lifecycle:** defer initial creation of 13 independent screens in
    both firmware and simulator: ESP-NOW, Threat Radar, ADS-B, Mic, Panel,
-   Pet, USB SD, SD Manager, WiFi Audit, ARP audit view, LAN, WiFi Diagnostics,
-   Radio Analyze and NFC Memory. Mic, Panel, ESP-NOW, Pet and Task Manager
+   USB SD, SD Manager, WiFi Audit, ARP audit view, LAN, WiFi Diagnostics,
+   Radio Analyze and NFC Memory. Mic, Panel, ESP-NOW and Task Manager
    additionally destroy their screen and timer after unload; background
-   services retain their existing lifecycle. Pet returns animation buffers
-   and image cache entries on exit. Other screens with interdependent
+   services retain their existing lifecycle. Other screens with interdependent
    navigation, running alarms/timers or global callbacks remain retained
    until their individual lifetime contracts are verified; no blanket
    screen deletion or tool disable behavior change.
@@ -159,7 +158,7 @@ heap figures are deliberately illustrative and marked simulated.
    rather than auto-increasing it on each build.
 
 Simulator regression coverage includes repeated screen open/close, freed
-NFC and Pet data, exhaustion handling, minimum worker headroom accounting,
+NFC data, exhaustion handling, minimum worker headroom accounting,
 and separate DRAM/IRAM budget checks. On hardware use Memory Details to
 capture boot, Bluetooth on, WiFi on, post-tool-close and repeated cycle
 baselines; compare minimum heap and largest block as well as free bytes.

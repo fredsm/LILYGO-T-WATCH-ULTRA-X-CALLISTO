@@ -91,13 +91,13 @@ int main(){
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
     CHECK(c.shortcut_count==8);
     CHECK(layout_tool_id("LoRa Radio")>=0&&layout_tool_id("SX1262 Sub-GHz Radio")>=0);
-    for(auto* retired:{"Tesla CP","TPMS","Printer","LoRa APRS","Sentinel","Flock","Waterfall","Cameras"})CHECK(layout_tool_id(retired)==-1);
+    for(auto* retired:{"Tesla CP","TPMS","Printer","LoRa APRS","Sentinel","Flock","Waterfall","Cameras","Pet"})CHECK(layout_tool_id(retired)==-1);
     auto retired=c;
-    CHECK(parse("tools.order=Tesla CP,TPMS,Printer,LoRa APRS,Sentinel,LoRa Radio\ntools.hide=Printer\nshortcuts.tools=LoRa APRS,SX1262 Sub-GHz Radio",retired));
+    CHECK(parse("tools.order=Tesla CP,TPMS,Printer,LoRa APRS,Sentinel,Pet,LoRa Radio\ntools.hide=Printer,Pet\nshortcuts.tools=Pet,LoRa APRS,SX1262 Sub-GHz Radio",retired));
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("SX1262 Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==28&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==27&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
