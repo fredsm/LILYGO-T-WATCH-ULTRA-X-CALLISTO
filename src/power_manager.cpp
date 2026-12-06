@@ -278,6 +278,7 @@ void apply_idle_lock(uint32_t now) {
     if (lock_due(now)) pin_lock_activate();
 }
 bool consume_click = false;
+bool blank_on_release = false;
 bool locked = false, off = false, asleep = false, requested = false;
 bool light_asleep=false;
 PowerLifecycle lifecycle;
@@ -286,6 +287,7 @@ bool final_storage_started=false, final_storage_retried=false;
 void sync_input();
 #ifndef TWATCH_SIMULATOR
 bool panel_transition_pending=false;
+bool touch_wake_wait_release=false;
 uint32_t panel_last_attempt=0;
 void panel_transition(bool force=false) {
     if(!panel_transition_pending || !qspi_display_idle())return;
@@ -466,6 +468,12 @@ void screenoff() {
     if(adsb_screen_is_active())adsb_screen_stop();
     gps_manager_pause_foreground();
     off = true;
+#ifndef TWATCH_SIMULATOR
+    touch_wake_wait_release=false;
+    for(auto* input=lv_indev_get_next(nullptr);input;input=lv_indev_get_next(input))
+        if(lv_indev_get_type(input)==LV_INDEV_TYPE_POINTER &&
+           lv_indev_get_state(input)==LV_INDEV_STATE_PRESSED)touch_wake_wait_release=true;
+#endif
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(false);
 #endif
@@ -488,6 +496,7 @@ void screenoff() {
 void screenon() {
     if (!off || power_shutting_down()) return;
     off = false;
+    pin_lock_show_unlock();
     gps_manager_resume_foreground();
     lifecycle.screen(false,millis());
 #ifndef TWATCH_SIMULATOR
@@ -559,7 +568,7 @@ uint32_t idle_blockers(){
         if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
         if(i2c_bus_failures()!=before)blocked|=BlockI2c;
     }
-    if(digitalRead(PMU_INT)==LOW || digitalRead(0)==LOW)blocked|=BlockIrq;
+    if(digitalRead(PMU_INT)==LOW || digitalRead(0)==LOW || (pin_lock_active() && digitalRead(TP_INT)==LOW))blocked|=BlockIrq;
 #endif
     return blocked;
 }
@@ -581,15 +590,17 @@ void blank_bootloader_display(){
 #ifndef TWATCH_SIMULATOR
 constexpr uint64_t back_wake_mask = 1ULL << GPIO_NUM_0;
 constexpr uint64_t button_wake_mask = (1ULL << PMU_INT) | back_wake_mask;
-bool arm_power_wakeup(){
+bool arm_power_wakeup(bool touch=false){
     if(esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL)!=ESP_OK)return false;
     // GPIO0 is the active-low Back/BOOT button and is RTC-capable on S3.
     if(rtc_gpio_pullup_en(GPIO_NUM_0)!=ESP_OK || rtc_gpio_pulldown_dis(GPIO_NUM_0)!=ESP_OK)return false;
+    if(touch && (rtc_gpio_pullup_en(static_cast<gpio_num_t>(TP_INT))!=ESP_OK ||
+                 rtc_gpio_pulldown_dis(static_cast<gpio_num_t>(TP_INT))!=ESP_OK))return false;
     if(esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH,ESP_PD_OPTION_ON)!=ESP_OK)return false;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5,0,0)
-    return esp_sleep_enable_ext1_wakeup_io(button_wake_mask,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
+    return esp_sleep_enable_ext1_wakeup_io(button_wake_mask | (touch ? 1ULL << TP_INT : 0),ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
 #else
-    return esp_sleep_enable_ext1_wakeup(button_wake_mask,ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
+    return esp_sleep_enable_ext1_wakeup(button_wake_mask | (touch ? 1ULL << TP_INT : 0),ESP_EXT1_WAKEUP_ANY_LOW)==ESP_OK;
 #endif
 }
 // This is registered before the application's USB/device services. ESP-IDF
@@ -685,7 +696,7 @@ void lightsleep(){
     RadioTransition radio_guard;
     if(!radio_guard){resume_admission();lifecycle.idle_blocked(BlockRadio);return;}
     if(!spi_bus_lifecycle_begin()){resume_admission();lifecycle.idle_blocked(BlockSpi);return;}
-    if(!arm_power_wakeup()){
+    if(!arm_power_wakeup(pin_lock_active())){
         spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockDriver);return;
     }
     if(autolock_timeout && !pin_lock_active()){
@@ -700,11 +711,18 @@ void lightsleep(){
     diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
     lifecycle.light_enter(millis());light_asleep=true;
 #ifdef TWATCH_SIMULATOR
-    // Mock wake is delivered by the simulated power-key contact.
+    // Mock wake is delivered by the simulated touch or button contact.
 #else
     const auto result=esp_light_sleep_start();
-    const bool back_woke=result==ESP_OK && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1 &&
-        (esp_sleep_get_ext1_wakeup_status() & back_wake_mask);
+    const auto wake_pins=result==ESP_OK && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1
+        ? esp_sleep_get_ext1_wakeup_status():0ULL;
+    const bool back_woke=wake_pins & back_wake_mask;
+    const bool touch_woke=pin_lock_active() && (wake_pins & (1ULL << TP_INT));
+    if(pin_lock_active()){
+        rtc_gpio_hold_dis(static_cast<gpio_num_t>(TP_INT));
+        // Restore the digital pad without replacing the touch driver's ISR.
+        rtc_gpio_deinit(static_cast<gpio_num_t>(TP_INT));
+    }
     rtc_gpio_hold_dis(GPIO_NUM_0);
     rtc_gpio_deinit(GPIO_NUM_0);
     pinMode(0,INPUT_PULLUP);
@@ -717,10 +735,9 @@ void lightsleep(){
     if(back_woke){
         event_take_back(); // consume the wake edge, never navigate on it
         screenon();
-        pin_lock_handle_button();
-    }
+    }else if(touch_woke)screenon();
     // The latched PMU IRQ is serviced by instance.loop() on the next tick.
-    // Only an actual key edge lights the panel; charging IRQs merely wake CPU.
+    // Only an actual key or locked touch lights the panel; charging IRQs merely wake CPU.
     // No rail or bus was torn down, so no peripheral is spuriously restarted.
 #endif
 }
@@ -905,31 +922,44 @@ void sim_wake(uint32_t now) {
         sim::start_boot(false);
     } else {
         resume_cpu_governor();
-        pin_lock_handle_button();
     }
     diagnostics_resume();
 }
 }
 #endif
 
+bool power_touch_wake(uint32_t now){
+    if(!pin_lock_active() || !off || power_shutting_down())return false;
+#ifdef TWATCH_SIMULATOR
+    if(light_asleep){sim_wake(now);return true;}
+#endif
+    if(locked || power_is_asleep())return false;
+    screenon();
+    power_note_activity(now);
+    return true;
+}
 void power_button_down(uint32_t now) {
 #ifdef TWATCH_SIMULATOR
     if (asleep) { consume_click = true; wake_hold.press(now); return; }
     if (light_asleep) { sim_wake(now); return; }
 #endif
-    if (requested || hold.armed()) return;
+    if (requested || hold.armed() || hold.down()) return;
+    blank_on_release=false;
     if(off)apply_idle_lock(now);
     power_note_activity(now);
     if (off) {
         consume_click = true;
         screenon();
-        pin_lock_handle_button();
         power_note_activity(now);
         return;
     }
     consume_click = false;
     hold.press(now);
-    consume_click = pin_lock_handle_button();
+    consume_click = pin_lock_active();
+    if(consume_click){
+        blank_on_release=pin_lock_unlock_screen_active();
+        if(!blank_on_release)pin_lock_show_unlock();
+    }
 }
 bool power_back_button_down(uint32_t now){
 #ifdef TWATCH_SIMULATOR
@@ -937,11 +967,14 @@ bool power_back_button_down(uint32_t now){
     if(light_asleep){sim_wake(now);return true;}
 #endif
     if(power_shutting_down() || locked)return true;
-    if(!off)return false;
+    if(!off){
+        if(!pin_lock_active())return false;
+        power_note_activity(now);
+        return pin_lock_handle_back();
+    }
     apply_idle_lock(now);
     screenon();
     power_note_activity(now);
-    pin_lock_handle_button();
     return true;
 }
 void power_back_button_up(uint32_t now){
@@ -967,6 +1000,8 @@ void power_button_up(uint32_t now) {
     // A PIN-locked press is consumed for navigation, but still supports
     // the normal five-second shutdown hold. Wake presses have no active hold.
     if (hold.release(now)) requested = true;
+    else if(blank_on_release && pin_lock_unlock_screen_active())screenoff();
+    blank_on_release=false;
 }
 bool power_allow_click() {
     if (consume_click) { consume_click = false; return false; }
@@ -993,6 +1028,19 @@ void power_tick(uint32_t now, bool check_idle) {
         screenoff();lifecycle.screen(true,now);last_idle_attempt=now;
     }
     if(check_idle && !hold.down())apply_idle_lock(now);
+#ifndef TWATCH_SIMULATOR
+    // The display input device is disabled while blank. Sample the existing
+    // guarded touch driver at a bounded rate, only for the PIN-locked watch.
+    static uint32_t last_touch_poll=0;
+    if(check_idle && off && pin_lock_active() && !locked && !requested &&
+       uint32_t(now-last_touch_poll)>=40){
+        last_touch_poll=now;
+        int16_t x=0,y=0;
+        const bool touched=instance.getPoint(&x,&y,1)!=0;
+        if(touch_wake_wait_release){if(!touched)touch_wake_wait_release=false;}
+        else if(touched)power_touch_wake(now);
+    }
+#endif
     if(check_idle && off && screenoff_timeout && !hold.down() && lifecycle.idle_due(now) &&
        uint32_t(now-last_idle_attempt)>=PowerLifecycle::idle_grace_ms){
         last_idle_attempt=now;lightsleep();
@@ -1005,6 +1053,7 @@ void power_cancel_press() {
     if (hold.armed()) requested = true;
     else hold.reset();
     consume_click = false;
+    blank_on_release=false;
 }
 
 #ifndef TWATCH_SIMULATOR

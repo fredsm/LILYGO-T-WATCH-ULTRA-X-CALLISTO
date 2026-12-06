@@ -8,6 +8,8 @@ void screenlock();
 void screenunlock();
 void screenoff();
 void screenon();
+// Touch wake is available only for a PIN-locked, blank display (not power-off).
+bool power_touch_wake(uint32_t now);
 void lightsleep(); // retentive standby, only when peripherals and deadlines permit
 void poweroff();   // user-facing full power-off action
 void deepsleep();  // full power-off; Power or Back wakes with a five-second hold
@@ -25,7 +27,7 @@ constexpr uint32_t POWER_DEFAULT_SCREENOFF_MS = 60000;
 constexpr uint32_t POWER_DEFAULT_AUTOLOCK_MS = 300000;
 void power_set_autolock_timeout(uint32_t ms, uint32_t now);
 uint32_t power_get_autolock_timeout();
-// True when Back was consumed by wake rather than normal navigation.
+// True when Back was consumed by wake or PIN-locked navigation.
 bool power_back_button_down(uint32_t now);
 void power_back_button_up(uint32_t now);
 void power_back_cancel_press();

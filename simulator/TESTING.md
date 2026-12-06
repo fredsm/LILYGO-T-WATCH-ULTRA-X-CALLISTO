@@ -81,11 +81,11 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 - Settings > Screen Off Idle Timer: 60 secs (default), 300 secs, Never. Auto Lock Idle Timer: 300 secs (default), 3600 secs, Never.
   Both selections persist in internal NVS and are mirrored to writable SD settings.
 - Touch or button activity resets the independent inactivity timer. Motion still
-  resets only the dim timer. With the panel off, touch cannot navigate; Back or Power wakes without navigation.
+  resets only the dim timer. With the panel off, Back or Power wakes without navigation; touch wakes only when PIN-locked.
 - A short Power or Back press wakes the panel at the configured brightness, preserving
-  the active screen; the wake press is not also a navigation click.
+  the active screen when unlocked; when PIN-locked, the keypad opens directly. The wake press is not also a navigation click.
 - The screen-off timer does not suspend background services. The reusable
-  lightsleep() path also wakes on either physical button; a pending lock deadline wakes the MCU without lighting the display.
+  lightsleep() path also wakes on either physical button, or touch while PIN-locked; a pending lock deadline wakes the MCU without lighting the display.
 - Verify physical five-second wake qualification on battery and USB: the PMIC
   wakes the MCU on the press edge, but the screen stays dark until the hold
   qualifies. A short tap returns to deep sleep without normal boot.
@@ -101,7 +101,7 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 - After correct entry the watch returns to its clock with the gray indicator.
   PIN lock is separate from the temporary sleep input block.
 - The screen-off timer still runs while locked; it discards partial PIN digits.
-  Power wakes the keypad, and a five-second shutdown remains available.
+  The keypad shows live local time using the watch clock format. Back toggles between the keypad and protected watch face; leaving the keypad discards partial digits. Short Power blanks the keypad. Touch, Power or Back wakes directly to the keypad without entering a digit. A five-second shutdown remains available.
   Internal NVS retains the lock across a reboot (desktop NVS is session-only).
 - `pin_lock_authentication` and the SDL end-to-end test exercise these flows.
 

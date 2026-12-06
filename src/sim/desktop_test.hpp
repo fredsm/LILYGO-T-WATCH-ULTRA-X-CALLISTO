@@ -155,7 +155,12 @@ public:
         check(pin_lock_unlock_screen_active,"touch opens PIN screen");
         swipe(205,10,0,160);check(pin_lock_unlock_screen_active,"top edge cannot bypass PIN");
         swipe(205,491,0,-160);check(pin_lock_unlock_screen_active,"bottom edge cannot bypass PIN");
-        key(SDLK_F3,watch_id);check(pin_lock_unlock_screen_active,"Back cannot bypass PIN");
+        key(SDLK_F3,watch_id);check([home]{return pin_lock_active()&&home();},"Back returns to protected clock");
+        key(SDLK_F3,watch_id);check(pin_lock_unlock_screen_active,"Back reopens PIN");
+        key(SDLK_F2,watch_id);check([]{return power_screen_off()&&pin_lock_active();},"Power blanks locked keypad");
+        sample(watch_id,85,200,SDL_MOUSEBUTTONDOWN);sample(watch_id,85,200,SDL_MOUSEBUTTONUP);wait();
+        check(pin_lock_unlock_screen_active,"touch wakes directly to keypad");
+        check([]{return find(lv_screen_active(),&lv_label_class,"  O  O  O  O  ")!=nullptr;},"wake contact does not enter PIN digit");
         key(SDLK_F1,watch_id);check(pin_lock_unlock_screen_active,"catalog shortcut cannot bypass PIN");
         auto pin_key=[&](int x,int y){sample(watch_id,x,y,SDL_MOUSEBUTTONDOWN);sample(watch_id,x,y,SDL_MOUSEBUTTONUP);wait();};
         pin_key(325,353);pin_key(205,353);pin_key(85,353);pin_key(325,276);

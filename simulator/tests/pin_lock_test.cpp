@@ -13,6 +13,10 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+void clock_screen_get_local_time(struct tm*);
+bool clock_screen_uses_12h();
+void clock_screen_set_12h(bool);
 
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "failure line %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 namespace {
@@ -50,6 +54,13 @@ bool open_pin_settings(const char* action){
     lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);pump();
     return pin_settings_is_active();
 }
+bool shows_current_time(){
+    struct tm local{};
+    clock_screen_get_local_time(&local);
+    char time[24];
+    std::strftime(time,sizeof(time),clock_screen_uses_12h()?"%I:%M %p":"%H:%M",&local);
+    return find(lv_screen_active(),time)!=nullptr;
+}
 bool persisted_lock() {
     Preferences p;p.begin("watchlock",true);bool result=p.getBool("locked",false);p.end();return result;
 }
@@ -70,6 +81,12 @@ int main() {
     { Preferences p;p.begin("watchlock",false);p.putBool("locked",true);p.end(); }
     pin_lock_restore();CHECK(pin_lock_active());tap(205,250);
     CHECK(pin_lock_unlock_screen_active());
+    CHECK(shows_current_time());
+    screenoff();lightsleep();
+    CHECK(power_screen_off()&&power_is_asleep()&&pin_lock_active());
+    CHECK(power_touch_wake(lv_tick_get()));pump();
+    CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
+    CHECK(shows_current_time()&&find(lv_screen_active(),"  O  O  O  O  "));
     // Neither global edge can open an unauthenticated screen.
     sample(205,10,true);sample(205,110,true);sample(205,110,false);pump();
     CHECK(pin_lock_active()&&pin_lock_unlock_screen_active());
@@ -118,13 +135,34 @@ int main() {
     CHECK(tap_key("Clear"));
     CHECK(find(lv_screen_active(),"  O  O  O  O  "));
 
-    // Both physical buttons open/retain the keypad and never navigate.
-    sim::show_home();pump();
-    sim::back_button_click();pump();
-    CHECK(pin_lock_unlock_screen_active());
-    sim::show_home();pump();
+    // Back toggles the protected watch face, discarding partial PINs.
+    CHECK(tap_key("1") && tap_key("2"));
+    CHECK(power_back_button_down(lv_tick_get()));power_back_button_up(lv_tick_get());pump();
+    CHECK(pin_lock_active()&&lv_screen_active()==home&&persisted_lock());
+    CHECK(power_back_button_down(lv_tick_get()));power_back_button_up(lv_tick_get());pump();
+    CHECK(pin_lock_unlock_screen_active()&&shows_current_time());
+    CHECK(find(lv_screen_active(),"  O  O  O  O  "));
+    clock_screen_set_12h(false);lv_tick_inc(1100);pump();CHECK(shows_current_time());
+    clock_screen_set_12h(true);lv_tick_inc(1100);pump();CHECK(shows_current_time());
+    struct tm prior{};clock_screen_get_local_time(&prior);
+    lv_tick_inc(61000);pump();CHECK(shows_current_time());
+    struct tm later{};clock_screen_get_local_time(&later);
+    CHECK(prior.tm_min!=later.tm_min);
+    CHECK(power_back_button_down(lv_tick_get()));power_back_button_up(lv_tick_get());pump();
+    tap(85,200);CHECK(pin_lock_unlock_screen_active());
+    CHECK(find(lv_screen_active(),"  O  O  O  O  "));
+    // Power blanks the keypad without authenticating, then wakes to it.
+    CHECK(tap_key("1"));
     power_button_down(lv_tick_get());power_button_up(lv_tick_get());
-    CHECK(!power_allow_click() && pin_lock_unlock_screen_active());
+    CHECK(!power_allow_click()&&power_screen_off()&&pin_lock_active());
+    CHECK(power_touch_wake(lv_tick_get()));pump();
+    CHECK(!power_screen_off()&&pin_lock_unlock_screen_active()&&shows_current_time());
+    CHECK(find(lv_screen_active(),"  O  O  O  O  "));
+    power_button_down(lv_tick_get());power_button_up(lv_tick_get());
+    CHECK(!power_allow_click()&&power_screen_off());
+    power_button_down(lv_tick_get());power_button_up(lv_tick_get());
+    CHECK(!power_allow_click()&&!power_screen_off()&&pin_lock_unlock_screen_active());
+    CHECK(shows_current_time());
 
     // If an incidental background transition occurs, lock enforcement restores home.
     settings_screen_show();pin_lock_enforce();CHECK(lv_screen_active()==home);
@@ -147,6 +185,7 @@ int main() {
     power_tick(70000);CHECK(!power_screen_off()&&!pin_lock_active());
     power_tick(129979);CHECK(!power_screen_off());
     power_tick(129980);CHECK(power_screen_off()&&!pin_lock_active());
+    CHECK(!power_touch_wake(129981)&&power_screen_off());
     power_tick(134979);CHECK(!pin_lock_active());
     power_button_down(134979);power_button_up(134979);CHECK(!power_allow_click());
     CHECK(!pin_lock_active()&&!power_screen_off());
@@ -177,6 +216,7 @@ int main() {
     pin_lock_activate();CHECK(persisted_lock());
     power_button_down(1210000);power_tick(1215000);power_button_up(1215000);power_tick(1215000);
     CHECK(power_is_asleep() && pin_lock_active());
+    CHECK(!power_touch_wake(1215001)&&power_is_asleep());
     power_button_down(1216000);power_button_up(1216100);CHECK(power_is_asleep());
     power_button_down(1217000);power_tick(1222000);power_button_up(1222100);
     lv_tick_inc(1501);sim::tick_boot();pump();

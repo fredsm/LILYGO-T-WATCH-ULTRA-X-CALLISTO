@@ -72,7 +72,7 @@ void refresh_status_icons(){
 void home_gesture(lv_event_t* e){on_clock_gesture(e);}
 void power_button_click(){
     edge_navigation_cancel();
-    if(pin_lock_handle_button())return;
+    if(pin_lock_active())return;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
@@ -83,12 +83,12 @@ void back_button_click(){
     edge_navigation_cancel();
     static bool seen=false;static uint32_t last=0;
     const auto now=lv_tick_get();if(seen && now-last<250)return;
-    seen=true;last=now;if(pin_lock_handle_button())return;
+    seen=true;last=now;if(pin_lock_handle_back())return;
     navigation_back_step();
 }
 void back_button_hold(){
     edge_navigation_cancel();
-    if(pin_lock_handle_button())return;
+    if(pin_lock_handle_back())return;
     navigation_return_home();
 }
 lv_obj_t* create_clock(){

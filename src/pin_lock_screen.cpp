@@ -7,6 +7,8 @@
 #include "settings_screen.h"
 #include <Preferences.h>
 #include <cstring>
+#include <cstdio>
+#include <ctime>
 #ifdef TWATCH_SIMULATOR
 #include <cstdint>
 #else
@@ -16,6 +18,8 @@
 #endif
 
 void clock_screen_show();
+void clock_screen_get_local_time(struct tm* out);
+bool clock_screen_uses_12h();
 void main_loop_request_lvgl_priority(int cycles);
 
 namespace {
@@ -95,7 +99,8 @@ bool save_pin(const char* pin){
 }
 constexpr uint32_t GREEN = 0x00ff80;
 lv_obj_t *home = nullptr, *indicator = nullptr, *shield = nullptr;
-lv_obj_t *unlock_screen = nullptr, *dots = nullptr, *message = nullptr;
+lv_obj_t *unlock_screen = nullptr, *dots = nullptr, *message = nullptr, *unlock_time = nullptr;
+uint32_t unlock_time_at=0;
 bool active = false;
 char entered[PIN_LENGTH+1] = {};
 unsigned length = 0;
@@ -184,7 +189,13 @@ lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt
     lv_obj_set_style_border_width(screen, 0, 0);
     lv_obj_set_style_text_color(screen, lv_color_white(), 0);
     auto* icon = pin_lock_icon_create(screen, lv_color_hex(GREEN), 30);
-    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, 18);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, on_digit==digit_pressed?-105:0, 18);
+    if(on_digit==digit_pressed){
+        unlock_time=lv_label_create(screen);
+        lv_obj_set_style_text_font(unlock_time,&lv_font_montserrat_28,0);
+        lv_obj_set_style_text_color(unlock_time,lv_color_white(),0);
+        lv_obj_align(unlock_time,LV_ALIGN_TOP_MID,0,16);
+    }
     auto* title = lv_label_create(screen);
     lv_label_set_text(title,heading);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
@@ -279,11 +290,23 @@ void pin_digit_pressed(lv_event_t* event){
     }else pin_prompt_text(match?"Save failed - enter new PIN":"PINs differ - enter new PIN",true);
 }
 
+void refresh_unlock_time(bool force=false){
+    if(!unlock_time)return;
+    const uint32_t now=lv_tick_get();
+    if(!force && uint32_t(now-unlock_time_at)<1000)return;
+    unlock_time_at=now;
+    struct tm local{};
+    clock_screen_get_local_time(&local);
+    char value[24]={};
+    if(!std::strftime(value,sizeof(value),clock_screen_uses_12h()?"%I:%M %p":"%H:%M",&local))return;
+    if(std::strcmp(lv_label_get_text(unlock_time),value))lv_label_set_text(unlock_time,value);
+}
 void show_keypad() {
     if (!active || power_screen_off() || power_shutting_down() || power_is_asleep()) return;
     if (lv_screen_active() == unlock_screen) return;
     if(!unlock_screen)unlock_screen=build_pin_keypad("UNLOCK WATCH",dots,message,digit_pressed);
     clear_entry();
+    refresh_unlock_time(true);
     main_loop_request_lvgl_priority(8);
     lv_screen_load(unlock_screen);
 }
@@ -374,9 +397,13 @@ void pin_lock_activate() {
 }
 bool pin_lock_active() { return active; }
 bool pin_lock_unlock_screen_active() { return active && unlock_screen && lv_screen_active() == unlock_screen; }
-bool pin_lock_handle_button() {
+void pin_lock_show_unlock(){show_keypad();}
+bool pin_lock_handle_back() {
     if (!active) return false;
-    show_keypad();
+    if(pin_lock_unlock_screen_active()){
+        clear_entry();
+        clock_screen_show();
+    }else show_keypad();
     return true;
 }
 void pin_lock_on_screenoff() {
@@ -387,6 +414,7 @@ void pin_lock_on_screenoff() {
 }
 void pin_lock_enforce() {
     if (!active || !home) return;
+    if (pin_lock_unlock_screen_active() && !power_screen_off())refresh_unlock_time();
     if (lv_screen_active() != home && lv_screen_active() != unlock_screen) {
         clear_entry();
         lv_screen_load(home);

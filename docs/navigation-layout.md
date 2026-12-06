@@ -366,6 +366,14 @@ the next unlock and restored at boot. A four-digit PIN is intended for local
 casual-access protection, not protection against an attacker with flash access.
 The simulator uses its session-only Preferences mock and a mock verifier.
 
+While locked, the unlock keypad displays the current local time. Back toggles
+between the keypad and the protected watch face. Touch on the protected watch
+face returns to the keypad. A short Power press on the keypad blanks the panel;
+touch, Back or Power wakes directly to the keypad without entering a digit.
+Leaving the keypad clears partial PIN entry. Explicit five-second power-off
+and wake holds are unchanged, as are button navigation and wake policy when
+unlocked.
+
 ### SD Manager
 
 **Tools > SD Manager** is a built-in tool with a USB SD computer-access

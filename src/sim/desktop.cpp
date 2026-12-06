@@ -184,7 +184,7 @@ int main(int argc,char** argv) {
     auto back_down=[&](){
         if(back_contact||sim::startup_active())return;
         back_contact=true;back_at=lv_tick_get();
-        back_fired=power_back_button_down(back_at)||pin_lock_handle_button();
+        back_fired=power_back_button_down(back_at);
         if(!input_blocked())power_note_activity(back_at);
     };
     auto back_up=[&](bool clicked){
@@ -209,7 +209,10 @@ int main(int argc,char** argv) {
             return;
         }
         if(!contact && y>=H)return;
-        if(input_blocked()){pressed=false;if(!down)contact=false;return;}
+        if(input_blocked()){
+            if(down && power_touch_wake(lv_tick_get()))captured_button=-2; // consume through release
+            pressed=false;if(!down)contact=false;return;
+        }
         pointer.x=std::clamp(x,0,W-1);pointer.y=std::clamp(y,0,H-1);
         if(down || pressed)power_note_activity(lv_tick_get());
         pressed=down;dispatch_pointer();if(!down)contact=false;
@@ -267,7 +270,7 @@ int main(int argc,char** argv) {
                 if(key==SDLK_F3 || (!editing && (key==SDLK_b || key==SDLK_ESCAPE))){back_down();continue;}
                 if(input_blocked())continue;
                 power_note_activity(lv_tick_get());
-                if(pin_lock_handle_button())continue;
+                if(pin_lock_active())continue;
                 if(key==SDLK_F4)sim::show_home();
                 if(key==SDLK_F5)watch.set_display_on(!watch.display_on());
                 if(key==SDLK_F1) { sim::leave_screen(); lv_screen_load(screen_catalog); }

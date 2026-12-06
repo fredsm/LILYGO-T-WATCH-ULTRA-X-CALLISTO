@@ -2076,10 +2076,9 @@ void loop()
         edge_navigation_cancel();
         back_down=true;back_at=back_now;
         back_consumed=power_back_button_down(back_now)||onboarding_screen_is_active();
-        if(!back_consumed){
+        if(!back_consumed || (pin_lock_active()&&!power_screen_off())){
             power_note_activity(back_now);dim_reset_activity();
             if(clock_vibrate)instance.vibrator();
-            back_consumed=pin_lock_handle_button();
         }
     }
     if(back_down){
