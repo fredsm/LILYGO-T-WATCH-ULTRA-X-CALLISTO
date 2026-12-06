@@ -1,3 +1,5 @@
+#include "config_backup.h"
+#include "firmware_version.h"
 #ifdef TWATCH_ADDON_SDK
 #include "manager_screen.h"
 #include "platform_hooks.h"
@@ -392,6 +394,9 @@ void create_manager_rows(){
     restart_label=lv_obj_get_child(lv_obj_get_child(restart_row,1),0);
     auto* bootloader_row=manager_row("USB Bootloader",1584,[](lv_event_t*){confirm_restart(true);});
     bootloader_label=lv_obj_get_child(lv_obj_get_child(bootloader_row,1),0);
+    manager_row("Backup & Restore",1640,[](lv_event_t*){config_backup_screen_show();});
+    auto* version=lv_label_create(settings_screen);lv_label_set_text(version,"Firmware " TWATCH_FW_VERSION " (" TWATCH_FW_EDITION ")");
+    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1700);
     clear_restart_confirmation();
     lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_restart_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     refresh_manager_rows();
@@ -926,15 +931,7 @@ void settings_screen_show()
 // Rewrite /Settings/settings.txt with the current widget states. Called from
 // every on_*_changed callback. No-op if no SD is mounted or if a load is in
 // progress (so applying loaded values doesn't write the file we just read).
-static void settings_save_to_sd()
-{
-    if (g_loading) return;
-    if (!storage_stats().accepting) return;
-    if (usb_sd_is_running()) return;   // host owns the SD card while mounted
-
-
-    StorageText f;
-
+static void settings_text(StorageText& f){
     f.printf("brightness=%d\n",      (int)s_brightness);
     f.printf("analog_face=%d\n",     lv_obj_has_state(face_switch,        LV_STATE_CHECKED) ? 1 : 0);
     f.printf("format_12h=%d\n",      lv_obj_has_state(hour_format_switch, LV_STATE_CHECKED) ? 1 : 0);
@@ -950,7 +947,30 @@ static void settings_save_to_sd()
     f.printf("dim_brightness=%d\n",  (int)s_dim_brightness);
     f.printf("motion_wake=%d\n",     lv_obj_has_state(motion_wake_switch, LV_STATE_CHECKED) ? 1 : 0);
     f.printf("screenshot=%d\n",      lv_obj_has_state(screenshot_switch,  LV_STATE_CHECKED) ? 1 : 0);
-    f.commit(SETTINGS_PATH, StorageMode::Replace);
+}
+static void settings_save_to_sd()
+{
+    if(g_loading||!storage_stats().accepting||usb_sd_is_running())return;
+    StorageText f;settings_text(f);f.commit(SETTINGS_PATH,StorageMode::Replace);
+}
+void settings_backup_begin(){g_loading=true;}
+bool settings_backup_end(){
+    g_loading=false;
+    StorageText f;settings_text(f);
+    if(!f.data()||!f.size())return false;
+    StorageAccess lease;if(!lease)return false;
+    const char* tmp="/Settings/settings.restore.tmp";
+    const char* bak="/Settings/settings.restore.bak";
+    // Never overwrite a previous recovery file after an interrupted publish.
+    if(SD.exists(bak))return false;
+    SD.remove(tmp);auto file=SD.open(tmp,FILE_WRITE);
+    if(!file)return false;
+    bool ok=file.write(reinterpret_cast<const uint8_t*>(f.data()),f.size())==f.size();file.flush();file.close();
+    if(!ok){SD.remove(tmp);return false;}
+    bool had=SD.exists(SETTINGS_PATH);
+    if(had&&!SD.rename(SETTINGS_PATH,bak)){SD.remove(tmp);return false;}
+    if(!SD.rename(tmp,SETTINGS_PATH)){if(had)SD.rename(bak,SETTINGS_PATH);SD.remove(tmp);return false;}
+    if(had)SD.remove(bak);return true;
 }
 
 // Helpers for the load() switch/dropdown application
@@ -979,6 +999,9 @@ void settings_screen_load()
     StorageAccess sd_access;
     if (!sd_access) { return; }
     if (!instance.isCardReady()) return;
+    // Recover the previous complete settings file if power was interrupted
+    // between the two atomic directory renames during restore.
+    if(!SD.exists(SETTINGS_PATH)&&SD.exists("/Settings/settings.restore.bak"))SD.rename("/Settings/settings.restore.bak",SETTINGS_PATH);
     if (!SD.exists(SETTINGS_PATH)) return;
 
     File f = SD.open(SETTINGS_PATH, FILE_READ);

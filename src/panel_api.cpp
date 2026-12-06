@@ -1,3 +1,5 @@
+#include "config_backup.h"
+#include "firmware_version.h"
 #include "panel_api.h"
 #include "panel_data.h"
 #include "storage_manager.h"
@@ -64,6 +66,7 @@ bool numeric(const std::string& text,unsigned max,unsigned& out){
 PanelReply status(){
     PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();auto c=status_cache_snapshot();
     s="{\"panel\":";quote(s,webpanel_mode()==PanelMode::Lan?"LAN":"AP");
+    field(s,"firmware_version",TWATCH_FW_VERSION);field(s,"firmware_edition",TWATCH_FW_EDITION);field(s,"firmware_build",TWATCH_BUILD_ID);
     flag(s,"view_only",webpanel_access()==PanelAccess::ViewOnly);number(s,"session_ms",webpanel_session_remaining_ms());number(s,"idle_ms",webpanel_idle_remaining_ms());
     flag(s,"wifi_connected",wifi_manager_connected());field(s,"address",webpanel_address());flag(s,"sd_available",storage_stats().media);flag(s,"screen_off",power_screen_off());
     auto w=weather_get();char conditions[100]{},insight[96]{};weather_format_conditions(w,conditions,sizeof(conditions));weather_format_insight(w,insight,sizeof(insight));field(s,"weather",w.valid?conditions:weather_last_status_text());field(s,"forecast",w.valid?insight:"");
@@ -231,6 +234,17 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         if(!strcmp(path,"/api/network"))return activity();
         if(!strcmp(path,"/api/layout")){PanelReply r;r.type="text/plain";if(!layout_active_text(r.body))return reply(503,"Layout unavailable");return r;}
     }else{
+        if(!strcmp(path,"/api/backup/create")&&body.empty()){
+            std::string name,message;if(!config_backup_create(name,message))return reply(503,message.c_str());
+            PanelReply r;r.body="{\"name\":";quote(r.body,name.c_str());r.body+='}';return r;
+        }
+        if(!strcmp(path,"/api/backup/inspect")){
+            std::string message;bool ok=config_backup_inspect(body.c_str(),message);return reply(ok?200:409,message.c_str());
+        }
+        if(!strcmp(path,"/api/backup/restore")){
+            std::string message;if(!config_backup_inspect(body.c_str(),message))return reply(409,message.c_str());
+            return reply(config_backup_request_restore(body.c_str())?202:409,"Approve the restore on the watch using its PIN; Panel will disconnect");
+        }
         if(!strcmp(path,"/api/settings")){
             auto eq=body.find('=');unsigned value;
             if(eq==body.npos||!numeric(body.substr(eq+1),300000,value))return reply(400,"Invalid setting");

@@ -183,6 +183,7 @@ void timezone_init(){
     WiFi.onEvent(got_ip,ARDUINO_EVENT_WIFI_STA_GOT_IP);
 #endif
 }
+bool timezone_config_valid(const DateTimeConfig& c){return valid(c);}
 bool timezone_save(const DateTimeConfig& c){
     if(!valid(c))return false;
     if(c.source==cfg.source&&c.interval==cfg.interval&&c.zone==cfg.zone&&

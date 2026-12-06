@@ -132,6 +132,8 @@
 #include "mic_rec.h"
 #include "webpanel_screen.h"
 #include "webpanel.h"
+#include "firmware_version.h"
+#include "config_backup.h"
 #include "console.h"
 #include "phone_link.h"
 #include "mouse_hid.h"
@@ -1274,12 +1276,12 @@ static void update_clock()
 }
 
 // Firmware name + version surfaced in the boot banner so support tickets carry
-// a fixed anchor. Bump FW_VERSION on each cut.
+// a fixed anchor. Bump TWATCH_FW_VERSION in firmware_version.h on each cut.
 
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
-    if(pin_challenge_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||tool_folder_back())return;
+    if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
@@ -1306,7 +1308,7 @@ static void navigation_back_step(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
-    if(pin_challenge_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
+    if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(nfc_emulator_screen_back()||nfc_saved_screen_back()||date_time_screen_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
@@ -1443,8 +1445,7 @@ static bool navigation_edge_action(EdgeAction action){
     return true;
 }
 
-#define FW_NAME    "13:37"
-#define FW_VERSION "1.0.0"
+
 
 void setup()
 {
@@ -1461,7 +1462,8 @@ void setup()
     Serial.begin(115200);
     delay(50);   // let the USB-CDC link settle so the banner isn't truncated
     Serial.printf("\n%s firmware v%s  (T-Watch Ultra)  build %s %s\n",
-                  FW_NAME, FW_VERSION, __DATE__, __TIME__);
+                  TWATCH_FW_NAME, TWATCH_FW_VERSION, __DATE__, __TIME__);
+    Serial.printf("Edition %s, source build %s\n", TWATCH_FW_EDITION, TWATCH_BUILD_ID);
 
     // Why did we just boot? Reboots are otherwise "silent" — this names the last
     // reset cause so a tester's crash tells us WHAT to chase (BROWNOUT = weak
@@ -1521,7 +1523,7 @@ void setup()
     lv_obj_t *boot_logo = tech_boot_art_create(boot_splash);
     lv_obj_align(boot_logo, LV_ALIGN_CENTER, 0, -24);   // nudged up to leave room for the name
     lv_obj_t *boot_brand = lv_label_create(boot_splash);
-    lv_label_set_text(boot_brand, FW_NAME);
+    lv_label_set_text(boot_brand, TWATCH_FW_NAME);
     lv_obj_set_style_text_color(boot_brand, lv_color_white(), LV_PART_MAIN);
     lv_obj_align(boot_brand, LV_ALIGN_BOTTOM_MID, 0, -24);
     lv_scr_load(boot_splash);

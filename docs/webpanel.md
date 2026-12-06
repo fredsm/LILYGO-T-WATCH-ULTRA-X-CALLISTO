@@ -180,3 +180,10 @@ Real-device performance, TLS interoperability, and browser touch operation
 still require hardware/bench verification. Full configuration restore, SD
 overwrite/resume across sessions, API payload previews, remote GPS track
 management and a separate browser-native barcode generator are not implemented by this pass.
+
+## Versioned Backup & Restore
+
+The old non-restorable JSON configuration export is replaced by the common
+watch/Panel Backup & Restore feature. See [config-backup.md](config-backup.md)
+for coverage, strict same-build compatibility, on-watch PIN approval and
+recovery semantics.

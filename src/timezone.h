@@ -17,6 +17,7 @@ struct DateTimeConfig {
 };
 const DateTimeConfig& timezone_config();
 bool timezone_save(const DateTimeConfig& config);
+bool timezone_config_valid(const DateTimeConfig& config);
 void timezone_legacy_manual(bool enabled); // old SD settings once, before load
 void timezone_load_on_boot();
 void timezone_init();

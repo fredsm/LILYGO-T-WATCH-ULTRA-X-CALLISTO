@@ -94,6 +94,7 @@ jobs:
         with:
           name: development-addon-sdk-firmware
           path: |
+            .pio/build/twatch_ultra_addon_sdk/firmware-version.txt
             .pio/build/twatch_ultra_addon_sdk/firmware.bin
             .pio/build/twatch_ultra_addon_sdk/bootloader.bin
             .pio/build/twatch_ultra_addon_sdk/partitions.bin

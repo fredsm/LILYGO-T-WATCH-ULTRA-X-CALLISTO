@@ -1,3 +1,4 @@
+#include "config_backup.h"
 #include "panel_screen_share.h"
 #include "panel_api.h"
 #include "memory_manager.h"
@@ -56,7 +57,7 @@ bool visible_keyboard(lv_obj_t* obj){
 bool content_safe(){
     if(power_screen_off()||power_screen_locked()||power_shutting_down()||
        pin_lock_active()||pin_settings_is_active()||pin_challenge_is_active()||onboarding_screen_is_active())return false;
-    if(vault_screen_is_active()||(idwallet_screen_is_active()&&!idwallet_screen_capture_allowed())||webpanel_screen_is_active()||
+    if(config_backup_screen_is_active()||vault_screen_is_active()||(idwallet_screen_is_active()&&!idwallet_screen_capture_allowed())||webpanel_screen_is_active()||
        sd_manager_screen_is_active()||encryption_screen_is_active()||usb_sd_screen_is_active()||wifi_screen_is_active()||nfc_saved_screen_is_active()||nfc_emulator_screen_is_active()||
        nfc_memory_screen_is_active()||nfc_write_screen_is_active()||nfc_screen_is_active()||mifare_screen_is_active()||
        channels_screen_is_active()||evil_twin_screen_is_active()||deauther_screen_is_active()||

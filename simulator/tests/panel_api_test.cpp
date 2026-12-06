@@ -1,3 +1,5 @@
+#include "../../src/config_backup.h"
+#include "../../src/firmware_version.h"
 #include "../../src/panel_api.h"
 #include "../../src/memory_manager.h"
 #include "../../src/quick_controls_screen.h"
@@ -208,10 +210,44 @@ int main(){
     CHECK(api_client_history_count()>0);
     CHECK(panel_api_dispatch(false,"/api/profiles","").body.find("\"history\"")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/profile/remove","0").status==200);
-    webpanel_stop();CHECK(WiFi.status()==WL_CONNECTED);
+    // Strict same-build checks, corruption rejection, and actual restore with PIN.
+    CHECK(panel_api_dispatch(false,"/api/status","").body.find(TWATCH_FW_VERSION)!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
+    auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);
+    std::vector<std::string> backups;CHECK(config_backup_list(backups)&&backups.size()==1);
+    auto backup=backups[0];std::string why;
+    CHECK(config_backup_inspect(backup.c_str(),why));
+    auto source=*sim_sd_files["/Backups/"+backup];
+    auto incompatible=source;incompatible.replace(incompatible.find(TWATCH_FW_VERSION),strlen(TWATCH_FW_VERSION),"9.9.9");
+    sim_sd_files["/Backups/wrong-version.twb"]=std::make_shared<std::string>(incompatible);
+    CHECK(panel_api_dispatch(true,"/api/backup/restore","wrong-version.twb").status==409);
+    incompatible=source;auto version_end=incompatible.find('\n',incompatible.find('\n')+1);
+    auto edition_end=incompatible.find('\n',version_end+1);auto build_end=incompatible.find('\n',edition_end+1);
+    incompatible.replace(edition_end+1,build_end-edition_end-1,"another-build");
+    sim_sd_files["/Backups/wrong-build.twb"]=std::make_shared<std::string>(incompatible);
+    CHECK(!config_backup_inspect("wrong-build.twb",why)&&why=="Firmware build mismatch");
+    incompatible=source;incompatible.replace(version_end+1,edition_end-version_end-1,"other");
+    sim_sd_files["/Backups/wrong-edition.twb"]=std::make_shared<std::string>(incompatible);
+    CHECK(!config_backup_inspect("wrong-edition.twb",why)&&why=="Firmware edition mismatch");
+    incompatible=source;incompatible.back()^=1;
+    sim_sd_files["/Backups/corrupt.twb"]=std::make_shared<std::string>(incompatible);
+    CHECK(!config_backup_inspect("corrupt.twb",why));
+    CHECK(!config_backup_inspect("../bad.twb",why));
+    CHECK(panel_api_dispatch(true,"/api/brightness","140").status==200);
+    CHECK(panel_api_dispatch(true,"/api/backup/restore",backup).status==202);
+    CHECK(pin_challenge_is_active());
+    for(const char* key:{"0","7","3","2"}){
+        auto* label=find(lv_screen_active(),key);CHECK(label);lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);
+    }
+    CHECK(!webpanel_is_running()&&settings_get_brightness()==100);
+    CHECK(config_backup_screen_is_active());CHECK(config_backup_list(backups)&&backups.size()==6);
+    settings_set_brightness(140);sim_ffat_fail_publish=true;
+    CHECK(!config_backup_restore(backup.c_str(),why));CHECK(settings_get_brightness()==140&&why.find("previous configuration reapplied")!=std::string::npos);
+    sim::show_home();CHECK(WiFi.status()==WL_CONNECTED);
     CHECK(webpanel_start_mode(PanelMode::Lan,PanelAccess::ViewOnly));
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
+    CHECK(panel_api_dispatch(true,"/api/backup/create","").status==403);
     CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/input","1 h").status==403);
     pin_lock_activate();

@@ -35,3 +35,7 @@ void settings_addon_sdk_visibility_changed();
 // Bounded, named Panel preferences; never handles reset/bootloader/PIN.
 bool settings_panel_get(const char* key,uint32_t& value);
 bool settings_panel_set(const char* key,uint32_t value);
+
+// UI-owner batch: suppress intermediate SD writes, publish one complete file.
+void settings_backup_begin();
+bool settings_backup_end();

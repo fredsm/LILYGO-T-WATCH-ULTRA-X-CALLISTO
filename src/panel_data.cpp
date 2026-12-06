@@ -1,3 +1,4 @@
+#include "config_backup.h"
 #include "panel_data.h"
 #include "storage_manager.h"
 #include "idwallet.h"
@@ -62,11 +63,12 @@ bool segment(const std::string& s){
     for(unsigned char c:s)if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==' '))return false;
     return true;
 }
-const char* roots[]={"/Panel","/Addons","/Layouts","/Recordings","/Wardrive","/Pager","/PingSweeps"};
+const char* roots[]={"/Panel","/Addons","/Backups","/Layouts","/Recordings","/Wardrive","/Pager","/PingSweeps"};
 bool path_ok(const std::string& p,bool write,bool root_allowed=true){
     if(p.size()>240||p.empty()||p.front()!='/')return false;
     bool found=false;for(auto root:roots){size_t len=strlen(root);if(p==root||(p.size()>len&&p.compare(0,len,root)==0&&p[len]=='/')){
-        found=!write||!strcmp(root,"/Panel")||(!strcmp(root,"/Addons")&&p.find('/',len+1)==p.npos&&p.size()>len+4&&p.compare(p.size()-4,4,".twp")==0);if(!root_allowed&&p.size()==len)return false;break;
+        if(!strcmp(root,"/Backups")&&p.size()>len&&!config_backup_name_valid(p.c_str()+len+1))return false;
+        found=!write||!strcmp(root,"/Panel")||(!strcmp(root,"/Backups")&&p.size()>len+1&&config_backup_name_valid(p.c_str()+len+1))||(!strcmp(root,"/Addons")&&p.find('/',len+1)==p.npos&&p.size()>len+4&&p.compare(p.size()-4,4,".twp")==0);if(!root_allowed&&p.size()==len)return false;break;
     }}if(!found)return false;
     size_t pos=1;while(pos<p.size()){auto end=p.find('/',pos);if(end==p.npos)end=p.size();if(!segment(p.substr(pos,end-pos)))return false;pos=end+1;}return p.back()!='/';
 }
@@ -128,6 +130,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     }
     if(j.op==Op::UploadBegin&&a.size()==1){
         if(!directory("/Panel")&&!SD.mkdir("/Panel"))return response(503,"Create shared directory failed");
+        if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
         if(SD.exists(path.c_str())||!directory(path.substr(0,path.rfind('/'))))return response(409,"Destination exists or parent missing");
         SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
         if(!ok)return response(503,"Cannot stage file");upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;return response(200,"Upload started");
@@ -139,7 +142,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(j.op==Op::UploadChunk64)ok=base64url(a[2],buf,len);
         else if(a[2].size()%2||a[2].size()>chunk*2)ok=false;
         else{len=a[2].size()/2;for(size_t i=0;i<len;++i){int x=nibble(a[2][i*2]),y=nibble(a[2][i*2+1]);if(x<0||y<0){ok=false;break;}buf[i]=uint8_t(x*16+y);}}
-        if(ok&&len&&n+len<=max_upload&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
+        if(ok&&len&&n+len<=(path.compare(0,9,"/Backups/")==0?CONFIG_BACKUP_MAX:max_upload)&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
         else ok=false;
         encryption::clear(buf,chunk);free(buf);
         if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;return response(200,"Chunk saved");

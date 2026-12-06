@@ -97,7 +97,7 @@ bool initialize_sd_folders_impl(bool verify_existing){
         "/Meshtastic","/Meshtastic/Messages","/Meshtastic/Nodes","/Wardrive",
         "/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
         "/BLE","/Flock","/Flipper","/meta","/frantic",
-        "/pwn","/Panel","/IDWallet","/IDWallet/cards","/IDWallet/import"
+        "/pwn","/Panel","/Backups","/IDWallet","/IDWallet/cards","/IDWallet/import"
     };
     bool ok=true;
     for(const auto* dir:folders){

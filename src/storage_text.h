@@ -27,6 +27,8 @@ public:
     void print(const char* s){printf("%s",s);}
     void print(char c){printf("%c",c);}
     void println(const char* s){printf("%s\n",s);}
+    const char* data() const{return valid_?data_:nullptr;}
+    size_t size() const{return size_;}
     bool commit(const char* path,StorageMode mode){
         char* p=data_;data_=nullptr;
         if(!valid_){free(p);p=nullptr;}

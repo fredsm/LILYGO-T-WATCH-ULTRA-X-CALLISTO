@@ -73,7 +73,7 @@ jobs:
             0xe000 "$BOOT_APP0" \
             0x10000 "$BUILD/firmware.bin" \
             0x610000 "$SR_MODELS"
-          cp "$BUILD/firmware.bin" "$BUILD/bootloader.bin" "$BUILD/partitions.bin" .
+          cp "$BUILD/firmware.bin" "$BUILD/bootloader.bin" "$BUILD/partitions.bin" "$BUILD/firmware-version.txt" .
           cp "$SR_MODELS" srmodels.bin
           ls -la 1337-threat-radar-merged.bin firmware.bin srmodels.bin
 
@@ -84,6 +84,7 @@ jobs:
           path: |
             1337-threat-radar-merged.bin
             firmware.bin
+            firmware-version.txt
             bootloader.bin
             partitions.bin
             THIRD_PARTY_NOTICES.txt
@@ -110,6 +111,7 @@ jobs:
           files: |
             1337-threat-radar-merged.bin
             firmware.bin
+            firmware-version.txt
             bootloader.bin
             partitions.bin
             THIRD_PARTY_NOTICES.txt
@@ -121,6 +123,7 @@ jobs:
           files: |
             1337-threat-radar-merged.bin
             firmware.bin
+            firmware-version.txt
             bootloader.bin
             partitions.bin
             THIRD_PARTY_NOTICES.txt

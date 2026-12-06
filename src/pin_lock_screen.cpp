@@ -180,7 +180,7 @@ void digit_pressed(lv_event_t* event) {
     }
 }
 
-lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt,lv_event_cb_t on_digit) {
+lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt,lv_event_cb_t on_digit,lv_obj_t** title_out=nullptr) {
     auto* previous_display = lv_display_get_default();
     lv_display_set_default(lv_obj_get_display(home));
     auto* screen = lv_obj_create(nullptr);
@@ -199,7 +199,7 @@ lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt
         lv_obj_align(unlock_time,LV_ALIGN_TOP_MID,0,16);
     }
     auto* title = lv_label_create(screen);
-    lv_label_set_text(title,heading);
+    lv_label_set_text(title,heading);if(title_out)*title_out=title;
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 56);
     mask = lv_label_create(screen);
@@ -292,7 +292,7 @@ void pin_digit_pressed(lv_event_t* event){
     }else pin_prompt_text(match?"Save failed - enter new PIN":"PINs differ - enter new PIN",true);
 }
 
-lv_obj_t *challenge_screen=nullptr,*challenge_dots=nullptr,*challenge_prompt=nullptr;
+lv_obj_t *challenge_screen=nullptr,*challenge_dots=nullptr,*challenge_prompt=nullptr,*challenge_title=nullptr;
 void (*challenge_done)(bool)=nullptr;
 char challenge_pin[PIN_LENGTH+1]{};
 unsigned challenge_length=0,challenge_failures=0;
@@ -485,9 +485,10 @@ bool pin_settings_back(){
 bool pin_challenge_show(const char* heading,void (*complete)(bool)){
     if(active||!configured||!home||!complete||power_screen_off()||power_screen_locked()||power_is_asleep()||challenge_done)return false;
     if(!challenge_screen){
-        challenge_screen=build_pin_keypad(heading,challenge_dots,challenge_prompt,challenge_digit);
+        challenge_screen=build_pin_keypad(heading,challenge_dots,challenge_prompt,challenge_digit,&challenge_title);
         lv_obj_add_event_cb(challenge_screen,[](lv_event_t*){challenge_done=nullptr;challenge_clear();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     }
+    lv_label_set_text(challenge_title,heading);
     challenge_clear();challenge_done=complete;
     lv_label_set_text(challenge_prompt,"Enter watch PIN");
     lv_screen_load(challenge_screen);return true;
