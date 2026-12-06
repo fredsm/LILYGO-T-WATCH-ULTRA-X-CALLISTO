@@ -7,9 +7,10 @@
 #include "memory_manager.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
-#include "tls_policy.h"
 #include "task_policy.h"
+// Arduino/IPAddress must be declared before ESP-IDF HTTP/lwIP headers.
 #include <Arduino.h>
+#include "tls_policy.h"
 #include <FFat.h>
 #include "internal_flash_gate.h"
 #include <atomic>
@@ -105,7 +106,7 @@ bool read_locked(unsigned slot,ApiProfile& out){
     if(FFat.exists(bak))return false; // ambiguous interrupted write: no scheduled action
     auto f=FFat.open(path,FILE_READ);bool ok=f&&f.size()==sizeof(out)&&f.read(reinterpret_cast<uint8_t*>(&out),sizeof(out))==sizeof(out)&&valid(out);f.close();return ok;
 }
-void init(){
+void init_profiles(){
     if(initialized)return;InternalFlashLease gate;if(!gate||!mount())return;
     auto* p=alloc();if(!p)return;
     for(unsigned i=0;i<API_PROFILE_COUNT;++i)if(read_locked(i,*p)){interval[i]=p->interval_minutes;due[i]=millis()+interval[i]*60000;}
@@ -122,7 +123,7 @@ bool api_client_load(unsigned slot,ApiProfile& out){
 }
 bool api_client_save(unsigned slot,const ApiProfile& profile){
     if(slot>=API_PROFILE_COUNT||api_client_running()||!valid(profile))return false;
-    init();InternalFlashLease gate;if(!gate||!mount()||(!FFat.exists("/Settings")&&!FFat.mkdir("/Settings")))return false;
+    init_profiles();InternalFlashLease gate;if(!gate||!mount()||(!FFat.exists("/Settings")&&!FFat.mkdir("/Settings")))return false;
     char path[32],tmp[32],bak[32];key(slot,path);key(slot,tmp,".tmp");key(slot,bak,".bak");
     if(!remove_path(tmp))return false;
     auto f=FFat.open(tmp,FILE_WRITE);bool ok=f&&f.write(reinterpret_cast<const uint8_t*>(&profile),sizeof(profile))==sizeof(profile);f.flush();f.close();
@@ -137,7 +138,7 @@ bool api_client_save(unsigned slot,const ApiProfile& profile){
     interval[slot]=profile.interval_minutes;due[slot]=millis()+interval[slot]*60000;return true;
 }
 bool api_client_remove(unsigned slot){
-    if(slot>=API_PROFILE_COUNT||api_client_running())return false;init();
+    if(slot>=API_PROFILE_COUNT||api_client_running())return false;init_profiles();
     InternalFlashLease gate;if(!gate||!mount())return false;
     char path[32],tmp[32],bak[32];key(slot,path);key(slot,tmp,".tmp");key(slot,bak,".bak");
     if(!remove_path(path)||!remove_path(tmp)||!remove_path(bak))return false;
@@ -159,7 +160,7 @@ bool api_client_run(unsigned slot){
 }
 void api_client_tick(){
     static uint32_t last_attempt=0;
-    if(!initialized){auto now=millis();if(last_attempt&&now-last_attempt<5000)return;last_attempt=now?now:1;init();}if(!initialized||api_client_running()||pin_lock_active()||power_shutting_down()||!tool_policy_enabled("API Tools")||!radio_mode_allows(RadioKind::Wifi))return;
+    if(!initialized){auto now=millis();if(last_attempt&&now-last_attempt<5000)return;last_attempt=now?now:1;init_profiles();}if(!initialized||api_client_running()||pin_lock_active()||power_shutting_down()||!tool_policy_enabled("API Tools")||!radio_mode_allows(RadioKind::Wifi))return;
     auto now=millis();for(unsigned i=0;i<API_PROFILE_COUNT;++i)if(interval[i]&&int32_t(now-due[i])>=0){due[i]=now+interval[i]*60000;api_client_run(i);break;}
 }
 ApiClientStatus api_client_status(){
