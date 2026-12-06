@@ -14,6 +14,8 @@ struct Card {
     std::string category="Membership", number, barcode, type="NONE", note, expiry, encoding="UTF-8";
 };
 constexpr size_t max_cards=96;
+// Even when stable; odd while the index is being published.
+uint32_t index_revision();
 bool list(std::vector<Entry>& entries);
 bool read(const Entry& entry, Card& card, bool pin_verified);
 bool save(Card& card, bool pin_verified);

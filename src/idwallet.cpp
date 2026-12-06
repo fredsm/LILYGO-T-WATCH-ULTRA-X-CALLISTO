@@ -13,6 +13,7 @@ constexpr char root[]="/IDWallet";
 constexpr char index_path[]="/IDWallet/index.csv";
 constexpr size_t field_limit=2048;
 std::atomic<bool> import_cancelled{false};
+std::atomic<uint32_t> revision{0};
 std::atomic_flag card_busy=ATOMIC_FLAG_INIT;
 struct CardGuard {
     bool held=!card_busy.test_and_set(std::memory_order_acquire);
@@ -87,7 +88,10 @@ bool index_read(std::vector<Entry>& entries){
 bool index_write(const std::vector<Entry>& entries){
     std::string s="id,name,sensitive,favorite,color\n";
     for(auto& e:entries){char color[7];snprintf(color,sizeof(color),"%06lx",(unsigned long)e.color);s+=encode({e.id,e.name,e.sensitive?"1":"0",e.favorite?"1":"0",color});}
-    return replace(index_path,s);
+    revision.fetch_add(1);
+    bool ok=replace(index_path,s);
+    revision.fetch_add(1);
+    return ok;
 }
 auto find(std::vector<Entry>& entries,const Entry& e)->std::vector<Entry>::iterator{return std::find_if(entries.begin(),entries.end(),[&](const Entry& x){return x.id==e.id;});}
 bool detail_read(const Entry& e,Card& c){
@@ -143,6 +147,7 @@ bool import_image(const Entry& entry,const std::string& source,const char* side)
 int column(const Row& r,const char* name){for(size_t i=0;i<r.size();++i)if(r[i]==name)return int(i);return -1;}
 std::string get(const Row& r,int index){return index>=0&&size_t(index)<r.size()?r[index]:"";}
 }
+uint32_t index_revision(){return revision.load();}
 bool list(std::vector<Entry>& entries){CardGuard guard;if(!guard)return false;StorageAccess lease;return lease&&folders()&&index_read(entries);}
 bool read(const Entry& e,Card& c,bool verified){
     c={};CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!valid_id(e.id)||!index_read(entries))return false;

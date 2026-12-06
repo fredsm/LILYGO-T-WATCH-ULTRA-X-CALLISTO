@@ -27,7 +27,8 @@ Card card;
 Entry pending;
 std::vector<Entry> entries;
 bool verified=false,auth_pending=false,bright=false;
-uint32_t touched=0;
+uint32_t touched=0,visible_revision=0;
+bool index_valid=false;
 std::string notice,side;
 const char* types[]={"NONE","CODE_128","QR_CODE","EAN_13","EAN_8","UPC_A","CODE_39","ITF","UPC_E","CODABAR","CODE_93","DATA_MATRIX","PDF_417","AZTEC"};
 void render();
@@ -87,6 +88,7 @@ void open_entry(const Entry& e){
         auth_pending=true;
         if(!pin_challenge_show("SENSITIVE CARD",open)){auth_pending=false;pending=Entry{};home("PIN verification unavailable.");}
     }else{
+        visible_revision=index_revision();
         if(!read(e,card,false)){home("Card unavailable.");return;}
         pending=Entry{};go(Page::Detail);
     }
@@ -228,7 +230,7 @@ void render(){
         if(import_running()){text("Importing Catima cards and images...");return;}
         button("+ Add card",[](lv_event_t*){clear_card();go(Page::Edit);});
         button("Import Catima",[](lv_event_t*){go(Page::Import);});
-        entries.clear();if(!list(entries)){text("SD unavailable or index needs recovery.",0xffaa44);return;}
+        entries.clear();visible_revision=index_revision();index_valid=list(entries);if(!index_valid){text("SD unavailable or index needs recovery.",0xffaa44);return;}
         std::stable_sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.favorite&&!b.favorite;});
         if(entries.empty())text("No cards yet. Add one or import a Catima backup.",0x91abb9);
         for(size_t i=0;i<entries.size();++i){
@@ -303,6 +305,15 @@ void idwallet_screen_show(){
     if(!tool_policy_enabled("IDWallet"))return;idwallet_screen_create();pending=Entry{};auth_pending=false;home();touch();lv_screen_load(screen);
 }
 bool idwallet_screen_is_active(){return screen&&lv_screen_active()==screen;}
+bool idwallet_screen_capture_allowed(){
+    if(!idwallet_screen_is_active()||auth_pending)return false;
+    // Fail closed if a background edit has changed the sensitive flag.
+    if((visible_revision&1)||visible_revision!=index_revision())return false;
+    // The local list shows sensitive card titles; do not mirror those titles.
+    if(page==Page::List)return index_valid&&std::none_of(entries.begin(),entries.end(),[](const Entry& e){return e.sensitive;});
+    if(page!=Page::Detail&&page!=Page::Barcode&&page!=Page::Image)return false;
+    return !card.entry.id.empty()&&!card.entry.sensitive&&!verified;
+}
 bool idwallet_screen_back(){
     if(!idwallet_screen_is_active())return false;
     if(page==Page::List)tools_screen_show();

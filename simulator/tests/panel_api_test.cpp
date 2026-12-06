@@ -90,7 +90,7 @@ int main(){
     }
     CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" h").status==200);
     CHECK(lv_screen_active()==home);
-    idwallet_screen_show();CHECK(!panel_screen_content_safe());CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    idwallet_screen_show();CHECK(panel_screen_content_safe());
     sim::show_home();lv_tick_inc(91000);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
@@ -135,6 +135,42 @@ int main(){
     CHECK(job("card/save","\nNormal Card\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n0").status==200);
     CHECK(job("card/read","00000002").body.find("Normal Card")!=std::string::npos);
     CHECK(job("card/delete","00000001").status==403);
+    // Ordinary cards and their real barcode screen may be mirrored. The local
+    // list has sensitive titles and the PIN-verified private card stays blocked.
+    CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
+    idwallet_screen_show();CHECK(!panel_screen_content_safe());
+    auto* ordinary=find(lv_screen_active(),"Normal Card");CHECK(ordinary);
+    lv_obj_send_event(lv_obj_get_parent(ordinary),LV_EVENT_CLICKED,nullptr);
+    CHECK(panel_screen_content_safe());
+    auto* show_code=find(lv_screen_active(),"Show barcode");CHECK(show_code);
+    lv_obj_send_event(lv_obj_get_parent(show_code),LV_EVENT_CLICKED,nullptr);
+    CHECK(panel_screen_content_safe());
+    CHECK(find(lv_screen_active(),"SCAN CARD"));
+    lv_tick_inc(1000);
+    {auto frame=panel_api_dispatch(false,"/api/screen/frame","");CHECK(frame.status==200&&frame.frame&&frame.frame->width==410&&frame.frame->height==502);}
+    // A permission edit from the storage worker invalidates the open view.
+    idwallet::Entry normal_ref;normal_ref.id="00000002";idwallet::Card normal_card;
+    CHECK(idwallet::read(normal_ref,normal_card,false));
+    normal_card.entry.sensitive=true;CHECK(idwallet::save(normal_card,false));
+    CHECK(!panel_screen_content_safe());
+    CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    normal_card.entry.sensitive=false;CHECK(idwallet::save(normal_card,true));
+    CHECK(idwallet_screen_back());CHECK(idwallet_screen_back());
+    CHECK(!panel_screen_content_safe());
+    auto* private_card=find(lv_screen_active(),LV_SYMBOL_EYE_CLOSE " Membership");CHECK(private_card);
+    lv_obj_send_event(lv_obj_get_parent(private_card),LV_EVENT_CLICKED,nullptr);
+    CHECK(!panel_screen_content_safe());
+    for(const char* key:{"0","7","3","2"}){
+        auto* label=find(lv_screen_active(),key);CHECK(label);
+        lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);
+    }
+    CHECK(idwallet_screen_is_active()&&!panel_screen_content_safe());
+    show_code=find(lv_screen_active(),"Show barcode");CHECK(show_code);
+    lv_obj_send_event(lv_obj_get_parent(show_code),LV_EVENT_CLICKED,nullptr);
+    CHECK(!panel_screen_content_safe());
+    CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    sim::show_home();CHECK(panel_api_dispatch(true,"/api/screen/stop","").status==200);
+
     auto cards=job("cards","0");CHECK(cards.status==200&&cards.body.find("Sensitive card")!=std::string::npos&&cards.body.find("Membership")==std::string::npos);
     CHECK(job("vault/list","0").status==403);
     CHECK(vault::create("A long simulator passphrase")==vault::Result::Ok);

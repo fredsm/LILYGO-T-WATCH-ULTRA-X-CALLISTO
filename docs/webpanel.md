@@ -132,7 +132,7 @@ Auto-refresh does not extend the watch's screen-off or auto-lock timers.
 The virtual Power button can explicitly wake a dark but unlocked display; it
 cannot unlock the watch or trigger a shutdown hold.
 
-PIN screens, Vault, IDWallet, Panel setup, SD/encryption, NFC data, mesh
+PIN screens, Vault, sensitive IDWallet cards and editors, Panel setup, SD/encryption, NFC data, mesh
 channel keys, WiFi credential screens, active keyboards or overlays, and
 radio attack / HID control screens are
 not mirrored or remotely operated. Navigate away locally (except the
@@ -169,7 +169,7 @@ subnet restrictions and existing session expiry still apply.
 - API history keeps eight recent run metadata entries in RAM (HTTP status,
   byte count, duration); no response bodies or secret headers. Vault grant
   editing uses exact tool references. IDWallet non-sensitive cards have a
-  color preview; barcode display stays on the watch.
+  color preview; the actual watch barcode display is available via Screen Share. Sensitive card detail, image and barcode pages, and lists containing sensitive card titles, remain private. Full resolution is recommended for scanning.
 - Diagnostics include a 16-entry session action log (route, uptime and
   accepted/queued HTTP status, no request bodies), memory/heap details,
   filtered network activity and JSON export. Nonsecret configuration export
@@ -179,4 +179,4 @@ subnet restrictions and existing session expiry still apply.
 Real-device performance, TLS interoperability, and browser touch operation
 still require hardware/bench verification. Full configuration restore, SD
 overwrite/resume across sessions, API payload previews, remote GPS track
-management and browser barcode rendering are not implemented by this pass.
+management and a separate browser-native barcode generator are not implemented by this pass.

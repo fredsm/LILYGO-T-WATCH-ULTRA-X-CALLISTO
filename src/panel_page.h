@@ -101,7 +101,7 @@ function closeShare(){
 }
 function screenView(){
     closeShare();
-    view.append(node('p','Share the actual watch screen on demand. Remote gestures and short virtual buttons use the watch navigation. Protected screens and the sleeping display cannot be shared. Use Leave Panel setup if the watch is still showing the session token. Refresh does not prevent auto-lock.','muted'));
+    view.append(node('p','Share the actual watch screen on demand. Remote gestures and short virtual buttons use the watch navigation. Protected screens and the sleeping display cannot be shared. Use Leave Panel setup if the watch is still showing the session token. Refresh does not prevent auto-lock. For ordinary IDWallet barcodes, use full resolution; sensitive cards are never shared.','muted'));
     let canvas=node('canvas'),status=node('p','Not sharing'),controls=node('div'),id=0,origin=null;
     canvas.style.cssText='display:block;width:min(100%,410px);height:auto;aspect-ratio:410/502;background:#000;border-radius:20%;touch-action:none;user-select:none';
     canvas.width=410;canvas.height=502;
