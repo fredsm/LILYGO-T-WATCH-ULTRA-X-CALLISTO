@@ -29,7 +29,7 @@
 
 namespace {
 uint32_t session_ms=30*60*1000, idle_ms=5*60*1000;
-PanelAccess access=PanelAccess::Manage;
+PanelAccess session_access=PanelAccess::Manage;
 constexpr size_t max_body=8192,max_reply=16384;
 struct Session {
     char ssid[24]{},password[25]{},token[33]{},fingerprint[65]{},address[40]{};
@@ -166,7 +166,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     if(pin_lock_active()||!pin_settings_configured()||power_shutting_down()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){state="Unlock / configure PIN and allow WiFi";return false;}
     if(bluetooth_manager_powered()||radio_job_busy()||radio_session_active()!=RadioSession::None||wifi_beacon_active()||scan_radio_running()){state="WiFi busy";return false;}
     if((max_minutes!=30&&max_minutes!=60)||(idle_minutes!=5&&idle_minutes!=15))return false;
-    access=permission;session_ms=max_minutes*60000;idle_ms=idle_minutes*60000;
+    session_access=permission;session_ms=max_minutes*60000;idle_ms=idle_minutes*60000;
     mode=selected;
     IPAddress ip;
     if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
@@ -209,7 +209,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
 void webpanel_stop(){teardown();state="Stopped";}
 bool webpanel_is_running(){return active.load();}
 PanelMode webpanel_mode(){return mode;}
-PanelAccess webpanel_access(){return access;}
+PanelAccess webpanel_access(){return session_access;}
 uint32_t webpanel_session_remaining_ms(){if(!session||!active.load())return 0;uint32_t age=millis()-session->started;return age>=session_ms?0:session_ms-age;}
 uint32_t webpanel_idle_remaining_ms(){if(!session||!active.load())return 0;uint32_t age=millis()-session->last.load();return age>=idle_ms?0:idle_ms-age;}
 const char* webpanel_ssid(){return session?session->ssid:"";}
