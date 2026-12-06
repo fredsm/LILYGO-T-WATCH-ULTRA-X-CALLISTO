@@ -71,7 +71,7 @@ bool index_read(std::vector<Entry>& entries){
     while((state=row(f,r))==Csv::Row){
         if(r.size()!=5||entries.size()>=max_cards||(r[2]!="0"&&r[2]!="1")||(r[3]!="0"&&r[3]!="1")||r[4].size()!=6)return false;
         char* end=nullptr;unsigned long color=strtoul(r[4].c_str(),&end,16);if(*end||color>0xffffff)return false;
-        Entry e{r[0],r[1],r[2]=="1",r[3]=="1",uint32_t(color)};
+        Entry e; e.id=r[0]; e.name=r[1]; e.sensitive=r[2]=="1"; e.favorite=r[3]=="1"; e.color=uint32_t(color);
         if(!valid_entry(e)||std::any_of(entries.begin(),entries.end(),[&](const Entry& x){return x.id==e.id;}))return false;
         entries.push_back(e);
     }

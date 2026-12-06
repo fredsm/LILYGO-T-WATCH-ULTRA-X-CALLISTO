@@ -79,12 +79,17 @@ ZIP decompression on the watch and Web Panel management are not included.
 
 ## Barcodes
 
-The display presents QR, Code 128 (raw ASCII), Code 39, UPC-A, EAN-13, EAN-8,
-and ITF with black-on-white integral-pixel modules and quiet zones. Retail
-checksums and lengths are validated; unsupported, oversized, or invalid values
-are not converted into a different code. Catima formats not currently rendered
-(UPC-E, Codabar, Code 93, Data Matrix, PDF417 and Aztec) remain stored intact;
-front/back images can still be viewed. QR with non-ASCII data in an explicitly
+The display presents QR, Code 128 (raw ASCII), Code 39, Code 93 (full ASCII),
+Codabar, UPC-A, UPC-E, EAN-13, EAN-8, and ITF with black-on-white
+integral-pixel modules and quiet zones. Retail checksums and lengths are
+validated; UPC-E accepts seven digits and calculates the missing check digit,
+or verifies an eight-digit value. Code 93 adds both mandatory checksums.
+Codabar accepts standard guards or their aliases and adds A/A guards when
+none are supplied. Unsupported, oversized, or invalid values are not
+converted into a different code. Data Matrix, PDF417 and Aztec remain stored
+intact but are not generated natively: their more complex high-density symbols
+need additional encoder and physical scanner validation. Front/back images
+can still be viewed. QR with non-ASCII data in an explicitly
 unsupported character encoding is not rendered. The watch temporarily boosts
 the display brightness while showing a supported barcode and restores it on
 exit without modifying settings. Actual reader compatibility depends on scanner

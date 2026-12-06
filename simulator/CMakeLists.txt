@@ -336,3 +336,7 @@ endforeach()
 add_executable(idwallet_test tests/idwallet_test.cpp)
 target_link_libraries(idwallet_test PRIVATE simulator_ui)
 add_test(NAME idwallet_storage_pin_barcode COMMAND idwallet_test)
+
+add_executable(idwallet_barcode_test tests/idwallet_barcode_test.cpp ../src/idwallet_barcode.cpp)
+set_property(TARGET idwallet_barcode_test PROPERTY CXX_STANDARD 11)
+add_test(NAME idwallet_barcode_vectors COMMAND idwallet_barcode_test)
