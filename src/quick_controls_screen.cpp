@@ -89,12 +89,12 @@ lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** va
     auto* glyph=lv_label_create(tile);lv_label_set_text(glyph,icon);
     // Reserve a separate top row for the mode and physical status. Keep the
     // 28px glyph below that row, above the tool name.
-    lv_obj_set_style_text_font(glyph,&lv_font_montserrat_28,0);lv_obj_align(glyph,LV_ALIGN_CENTER,0,-5);
+    lv_obj_set_style_text_font(glyph,&lv_font_montserrat_28,0);lv_obj_align(glyph,LV_ALIGN_CENTER,0,-9);
     auto* label=lv_label_create(tile);lv_label_set_text(label,name);
     lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-3);
     *value=lv_label_create(tile);
     lv_obj_set_style_text_font(*value,&lv_font_montserrat_14,0);
-    lv_obj_align(*value,LV_ALIGN_TOP_RIGHT,2,0);
+    lv_obj_align(*value,LV_ALIGN_TOP_RIGHT,-2,-1);
     tile_icons_passthrough(tile);return tile;
 }
 
@@ -108,8 +108,8 @@ void quick_controls_screen_create(){
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,32);
     for(int i=0;i<5;++i){auto& c=controls[i];c.tile=make_control(i,c.name,c.icon,&c.value);
         if(i==0||i==1||i==3){
-            c.mode=lv_label_create(c.tile);lv_obj_set_style_text_font(c.mode,&lv_font_montserrat_12,0);
-            lv_obj_align(c.mode,LV_ALIGN_TOP_LEFT,-2,0);lv_obj_clear_flag(c.mode,LV_OBJ_FLAG_CLICKABLE);
+            c.mode=lv_label_create(c.tile);lv_obj_set_style_text_font(c.mode,&lv_font_montserrat_10,0);
+            lv_obj_align(c.mode,LV_ALIGN_TOP_LEFT,2,-1);lv_obj_clear_flag(c.mode,LV_OBJ_FLAG_CLICKABLE);
         }
         lv_obj_add_event_cb(c.tile,toggle,LV_EVENT_CLICKED,&c);
     }

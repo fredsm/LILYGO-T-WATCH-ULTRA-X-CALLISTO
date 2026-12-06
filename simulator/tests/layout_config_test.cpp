@@ -88,7 +88,7 @@ constexpr const char* custom=
 int main(){
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
-    CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::Gps);
+    CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::WifiRadio);
     CHECK(c.shortcut_count==8);
     CHECK(layout_tool_id("LoRa Radio")>=0&&layout_tool_id("SX1262 Sub-GHz Radio")>=0);
     for(auto* retired:{"Tesla CP","TPMS","Printer","LoRa APRS","Sentinel","Flock","Waterfall","Cameras","Pet"})CHECK(layout_tool_id(retired)==-1);
@@ -216,7 +216,7 @@ int main(){
     save(custom);
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
-    CHECK(layout_config().home[5]==HomeTarget::Gps);
+    CHECK(layout_config().home[5]==HomeTarget::WifiRadio);
     // Installed previous factory layout upgrades in place, retaining a backup.
     CHECK(FFat.mkdir("/Settings"));
     auto legacy=FFat.open(LAYOUT_PATH,FILE_WRITE);CHECK(legacy&&legacy.print(previous)==strlen(previous));legacy.close();
@@ -225,6 +225,18 @@ int main(){
     CHECK(sim_ffat_files[LAYOUT_PATH]->find("Tools Manager, Layout Manager, Add-on Manager, Task Manager")!=std::string::npos);
     CHECK(*sim_ffat_files["/Settings/layout.bak"]==previous);
     for(unsigned i=0;i<layout_config().tool_count;++i)CHECK(!strcmp(layout_tool_name(layout_config().tools[i]),expected[i]));
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
+    // Simulate an installed legacy profile on first boot after the Power reorder.
+    const char* old_power="# legacy profile\nhome.power = gps # previous default\nshortcuts.tools=Scanner,Pager\n";
+    Preferences migration;CHECK(migration.begin("layout_nav",false));migration.remove("power_v2");migration.end();
+    auto old_file=FFat.open(LAYOUT_PATH,FILE_WRITE);CHECK(old_file&&old_file.print(old_power)==strlen(old_power));old_file.close();
+    layout_load();CHECK(layout_config().home[5]==HomeTarget::WifiRadio);
+    CHECK(*sim_ffat_files["/Settings/layout.bak"]==old_power);
+    CHECK(*sim_ffat_files[LAYOUT_PATH]=="# legacy profile\nhome.power = wifi_radio # previous default\nshortcuts.tools=Scanner,Pager\n");
+    CHECK(layout_config().shortcut_count==2);
+    // New explicit selection of GPS is still supported and survives reload.
+    CHECK(layout_save_text("home.power=gps",strlen("home.power=gps"))==LayoutResult::Ok);
+    layout_load();CHECK(layout_config().home[5]==HomeTarget::Gps);
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
     // Removed tool names never disable an unrelated or newly renamed tool.
     Preferences prefs;CHECK(prefs.begin("tool_policy",false));
@@ -686,7 +698,7 @@ int main(){
     layout_load();CHECK(layout_status().source==LayoutSource::Backup&&layout_status().invalid_internal);
     CHECK(layout_config().home[5]==HomeTarget::Calendar);
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
-    layout_load();CHECK(layout_status().source==LayoutSource::Embedded&&layout_config().home[5]==HomeTarget::Gps);
+    layout_load();CHECK(layout_status().source==LayoutSource::Embedded&&layout_config().home[5]==HomeTarget::WifiRadio);
     CHECK(!FFat.exists(LAYOUT_PATH)&&!FFat.exists("/Settings/layout.bak"));
     // Mount failure is non-destructive. Only explicit initialize can format.
     sim_ffat_files["/keep.txt"]=std::make_shared<std::string>("preserve");

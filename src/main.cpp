@@ -1959,7 +1959,7 @@ void setup()
     edge_navigation_install(clock_screen,navigation_edge_action);
 
     // Power button short press cycles forward through screens:
-    //   - clock -> GPS -> LoRa -> WiFi -> Bluetooth -> NFC
+    //   - clock -> WiFi -> GPS -> LoRa -> Bluetooth -> NFC
     //   - NFC -> clock; swipe-RIGHT advances, swipe-LEFT goes back.
     //   - meshtastic -> nodes -> send_message -> map (when tiles exist)
     //     -> configuration -> clock (same chain as swipe-RIGHT)

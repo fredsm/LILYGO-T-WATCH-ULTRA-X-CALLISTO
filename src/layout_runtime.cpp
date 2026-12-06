@@ -26,6 +26,7 @@
 #include "diagnostics_screen.h"
 #include "task_manager.h"
 #include <FFat.h>
+#include <Preferences.h>
 #include <SD.h>
 #include <string.h>
 #include <stdlib.h>
@@ -122,6 +123,16 @@ bool persist(const char* text,size_t size,LayoutStatus& state){
     }
     return true;
 }
+// A one-time upgrade of the former GPS default on the installed profile.
+// Future explicit choices, including home.power=gps, are still valid.
+bool power_order_migrated(){
+    Preferences p;if(!p.begin("layout_nav",true))return false;
+    bool done=p.getBool("power_v2",false);p.end();return done;
+}
+void mark_power_order_migrated(){
+    if(power_order_migrated())return;
+    Preferences p;if(p.begin("layout_nav",false)){p.putBool("power_v2",true);p.end();}
+}
 void apply(){
     tools_screen_apply_layout();
     quick_controls_screen_apply_layout();
@@ -157,19 +168,38 @@ static void load_flash_locked(){
     if(!layout_prepare())return;
     *current=layout_default_config();
     if(!mount_flash(status))return;
+    const bool migrate_power=!power_order_migrated();
+    auto upgrade_loaded=[&](const Text& file){
+        std::string upgraded;bool factory=false;
+        if(layout_upgrade_text(file.data,file.size,upgraded,&factory,migrate_power)&&factory){
+            if(!persist(upgraded.data(),upgraded.size(),status))return;
+            status.source=LayoutSource::Internal;
+            // Only the old built-in GPS value is changed by this migration.
+            if(migrate_power&&current->home[static_cast<unsigned>(HomeInput::Power)]==HomeTarget::Gps)
+                current->home[static_cast<unsigned>(HomeInput::Power)]=HomeTarget::WifiRadio;
+        }
+        // Oversized legacy text cannot be expanded safely; leave the marker
+        // unset rather than claiming the Power target was migrated.
+        if(migrate_power&&current->home[static_cast<unsigned>(HomeInput::Power)]!=HomeTarget::Gps)
+            mark_power_order_migrated();
+    };
     Text primary;
     const auto result=read_valid(FFat,LAYOUT_PATH,primary,*current);
     if(result==ReadResult::Loaded){
         status.source=LayoutSource::Internal;
-        std::string upgraded;bool factory=false;
-        if(layout_upgrade_text(primary.data,primary.size,upgraded,&factory)&&factory)
-            persist(upgraded.data(),upgraded.size(),status);
+        upgrade_loaded(primary);
         return;
     }
     Text backup;
     const auto previous=read_valid(FFat,backup_path,backup,*current);
     status.invalid_internal=result==ReadResult::Invalid||previous==ReadResult::Invalid;
-    if(previous==ReadResult::Loaded)status.source=LayoutSource::Backup;
+    if(previous==ReadResult::Loaded){
+        status.source=LayoutSource::Backup;
+        if(migrate_power){
+            if(current->home[static_cast<unsigned>(HomeInput::Power)]==HomeTarget::Gps)upgrade_loaded(backup);
+            else mark_power_order_migrated();
+        }
+    }else if(migrate_power&&result==ReadResult::Missing&&previous==ReadResult::Missing)mark_power_order_migrated();
 }
 void layout_load(){
     InternalFlashLease lease;if(lease)load_flash_locked();
@@ -187,7 +217,7 @@ LayoutResult layout_save_text(const char* text,size_t length){
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
     if(!layout_prepare()||!persist(text,length,status))return LayoutResult::WriteFailed;
-    *current=*parsed.p;status={LayoutSource::Internal,true,false};apply();
+    *current=*parsed.p;status={LayoutSource::Internal,true,false};mark_power_order_migrated();apply();
     return LayoutResult::Ok;
 }
 // Worker-only transaction. The caller reserves the layout manager until the
@@ -217,7 +247,7 @@ void layout_finish_download(LayoutResult result,bool activate,const LayoutStatus
     // Remote start reserves the live snapshot before the worker can persist.
     if(!current)return;
     status=state;
-    if(result==LayoutResult::Ok){*current=parsed;apply();}
+    if(result==LayoutResult::Ok){*current=parsed;mark_power_order_migrated();apply();}
 }
 namespace {
 bool layout_filename(const std::string& name){
@@ -355,10 +385,10 @@ LayoutResult layout_set_shortcuts(const char* list){
 }
 bool layout_radio_step(bool forward){
     if(gps_tools_back())return true;
-    if(gps_screen_is_active()){if(forward)lora_screen_show();else clock_screen_show();}
-    else if(lora_screen_is_active()){if(forward)wifi_radio_screen_show();else gps_screen_show();}
-    else if(wifi_radio_screen_is_active()){if(forward)bluetooth_screen_show();else lora_screen_show();}
-    else if(bluetooth_screen_is_active()){if(forward)nfc_screen_show();else wifi_radio_screen_show();}
+    if(wifi_radio_screen_is_active()){if(forward)gps_screen_show();else clock_screen_show();}
+    else if(gps_screen_is_active()){if(forward)lora_screen_show();else wifi_radio_screen_show();}
+    else if(lora_screen_is_active()){if(forward)bluetooth_screen_show();else gps_screen_show();}
+    else if(bluetooth_screen_is_active()){if(forward)nfc_screen_show();else lora_screen_show();}
     else if(nfc_screen_is_active()){if(forward)clock_screen_show();else bluetooth_screen_show();}
     else return false;
     return true;

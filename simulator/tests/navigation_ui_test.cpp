@@ -78,7 +78,7 @@ bool compact_control(lv_obj_t* name,lv_obj_t* value){
  lv_obj_get_coords(name,&n);lv_obj_get_coords(lv_obj_get_child(tile,0),&g);
  return lv_obj_get_height(tile)==88 && v.x1>(t.x1+t.x2)/2 &&
     v.x2<t.x2 && v.y1>t.y1 && v.y2<(t.y1+t.y2)/2 &&
-    v.y2<g.y1 && n.y1>g.y2;
+    (v.y2<g.y1||v.x1>g.x2) && n.y1>g.y2;
 }
 bool mode_control(lv_obj_t* tile,RadioMode mode,bool on){
  char text[32];std::snprintf(text,sizeof(text),"Mode: %s",radio_mode_name(mode));
@@ -88,10 +88,10 @@ bool mode_control(lv_obj_t* tile,RadioMode mode,bool on){
  lv_area_t t,a,b,g;
  lv_obj_get_coords(tile,&t);lv_obj_get_coords(m,&a);lv_obj_get_coords(v,&b);
  lv_obj_get_coords(lv_obj_get_child(tile,0),&g);
- return lv_obj_get_style_text_font(m,LV_PART_MAIN)==&lv_font_montserrat_12 &&
+ return lv_obj_get_style_text_font(m,LV_PART_MAIN)==&lv_font_montserrat_10 &&
         lv_obj_get_style_text_font(v,LV_PART_MAIN)==&lv_font_montserrat_14 &&
         a.x1>t.x1 && a.x1<(t.x1+t.x2)/2 && a.x2+3<b.x1 &&
-        a.y1>t.y1 && a.y2<g.y1 && b.y2<g.y1 && b.x2<t.x2;
+        a.y1>t.y1 && a.y2<g.y1 && (b.y2<g.y1||b.x1>g.x2) && b.x2<t.x2;
 }
 bool check(bool condition,const char* name){
  std::printf("%s: %s\n",name,condition?"PASS":"FAIL");
@@ -207,16 +207,26 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe(55,12,300,0);if(map_screen_is_active())swipe(55,12,300,0);
  if(!check(configuration_screen_is_active(),"mesh configuration endpoint"))return 47;
  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"mesh forward wraps home"))return 48;
- sim::power_button_click();pump();
+ // Verify full forward/back physical button cycle, including the new first screen.
+ const struct {bool (*active)();const char* name;} radio_chain[]={
+     {wifi_radio_screen_is_active,"Wi-Fi"},{gps_screen_is_active,"GPS"},{lora_screen_is_active,"LoRa"},
+     {bluetooth_screen_is_active,"Bluetooth"},{nfc_screen_is_active,"NFC"}};
+ for(const auto& radio:radio_chain){sim::power_button_click();pump();if(!check(radio.active(),radio.name))return 79;}
+ for(int i=3;i>=0;--i){sim::back_button_click();pump();if(!check(radio_chain[i].active(),radio_chain[i].name))return 79;}
+ sim::back_button_click();pump();if(!check(lv_screen_active()==home,"Back from Wi-Fi returns home"))return 79;
+ for(const auto& radio:radio_chain){sim::power_button_click();pump();if(!check(radio.active(),radio.name))return 79;}
+ sim::power_button_click();pump();if(!check(lv_screen_active()==home,"Power wraps NFC to home"))return 79;
+ sim::power_button_click();pump();if(!check(wifi_radio_screen_is_active(),"Power opens Wi-Fi"))return 79;
+ swipe(55,12,300,0);if(!check(gps_screen_is_active(),"radio right swipe Wi-Fi -> GPS"))return 79;
  swipe(55,12,300,0);if(!check(lora_screen_is_active(),"radio right swipe GPS -> LoRa"))return 49;
  swipe(355,12,-300,0);if(!check(gps_screen_is_active(),"radio left swipe LoRa -> GPS"))return 49;
- swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);
+ swipe(55,12,300,0);swipe(55,12,300,0);swipe(55,12,300,0);
  if(!check(nfc_screen_is_active(),"radio swipe to NFC"))return 50;
  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"radio right swipe wraps home"))return 51;
  // A gesture that begins on a real control must neither toggle it nor
  // pass the remaining contact to the next screen. Test the same input path
  // as firmware (the simulator no longer cancels contacts separately).
- sim::power_button_click();pump();
+ sim::power_button_click();pump();sim::power_button_click();pump();
  if(!check(gps_screen_is_active(),"GPS before control-origin swipe"))return 67;
  lv_obj_t* gps_switch=nullptr;
  for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
@@ -244,7 +254,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe((shortcut.x1+shortcut.x2)/2,(shortcut.y1+shortcut.y2)/2,240,0);
  if(!check(lv_screen_active()==home,"swiping on a favorite tile returns home without launching it"))return 74;
  // Global edge gestures are independent of content scroll boundaries.
- sim::power_button_click();pump();if(!check(gps_screen_is_active(),"power still advances from home"))return 57;
+ sim::power_button_click();pump();if(!check(wifi_radio_screen_is_active(),"power still advances from home"))return 57;
  swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from a radio screen"))return 58;
  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge leaves Quick Controls"))return 59;
  swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"ordinary home up still opens Tools"))return 60;

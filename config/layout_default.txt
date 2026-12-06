@@ -11,7 +11,7 @@ home.swipe_right = meshtastic
 home.swipe_up = tools
 home.swipe_down = quick_controls
 home.back = settings
-home.power = gps
+home.power = wifi_radio
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Unknown tool names are ignored.

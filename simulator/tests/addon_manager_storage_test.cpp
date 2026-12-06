@@ -91,7 +91,7 @@ int main(){
     LayoutConfig cfg=layout_defaults();
     char txt[]="tools.order=Time,addon:net.test.demo/main,Mouse\nhome.power=addon:net.test.demo/main\ntools.hide=addon:net.test.demo/other";
     assert(layout_parse(txt,sizeof(txt)-1,cfg)&&cfg.addon_count==2&&cfg.addon_home[5]==1);
-    assert(cfg.home[5]==HomeTarget::Gps&&cfg.placements[1]==LAYOUT_TOOL_COUNT&&cfg.addon_hidden[1]);
+    assert(cfg.home[5]==HomeTarget::WifiRadio&&cfg.placements[1]==LAYOUT_TOOL_COUNT&&cfg.addon_hidden[1]);
     char bad[]="tools.order=addon:net.test.demo/main,addon:net.test.demo/main";
     assert(!layout_parse(bad,sizeof(bad)-1,cfg));
     std::puts("Mock FFat, trust enrollment, signed fixture downloads, registry and dormant layout passed");

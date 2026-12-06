@@ -138,7 +138,7 @@ home.swipe_right = meshtastic
 home.swipe_up = tools
 home.swipe_down = quick_controls
 home.back = settings
-home.power = gps
+home.power = wifi_radio
 tools.order = Time, Wardriver, Scanner
 tools.hide =
 quick.controls = wifi, bluetooth, gps, lora, nfc, brightness
@@ -193,7 +193,10 @@ home.back = diagnostics
 home.power = settings
 ```
 
-Home mappings remain configurable. The radio and Meshtastic chains wrap at
+Home mappings remain configurable. The default Power chain is Home → Wi-Fi →
+GPS → LoRa → Bluetooth → NFC → Home, with Back and left swipes stepping in reverse.
+The previously installed GPS start is migrated once; subsequent explicit Home
+mappings remain configurable. The radio and Meshtastic chains wrap at
 their forward endpoints; reverse navigation, tool exits, editing, and cleanup
 callbacks retain their existing behavior.
 Wake presses, PIN unlock, five-second shutdown/wake, and boot onboarding are

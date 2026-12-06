@@ -264,13 +264,13 @@ const EmbeddedLayout* embedded(){
     return result;
 }
 }
-bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed){
+bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed,bool migrate_power){
     if(factory_changed)*factory_changed=false;
     if(!text||length>LAYOUT_MAX_BYTES)return false;
     output.assign(text,length);
     bool changed=false;
-    // Operate on list tokens only, never comments, home targets or other
-    // strings such as add-on IDs. The normal parser still validates the input.
+    // Operate only on known list tokens and, during the one-time boot migration,
+    // the old default Power target. Never change comments or add-on IDs.
     for(size_t pos=0;pos<output.size();){
         size_t end=output.find('\n',pos);if(end==std::string::npos)end=output.size();
         size_t comment=output.find('#',pos);if(comment==std::string::npos||comment>end)comment=end;
@@ -280,7 +280,14 @@ bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool
             auto key=output.substr(key_start,eq-key_start);
             auto first=key.find_first_not_of(" \t\r");auto last=key.find_last_not_of(" \t\r");
             if(first!=std::string::npos)key=key.substr(first,last-first+1);
-            if(key=="tools.order"||key=="tools.hide"||key=="shortcuts.tools"){
+            if(migrate_power&&key=="home.power"){
+                size_t a=eq+1;while(a<comment&&(output[a]==' '||output[a]=='\t'))++a;
+                size_t b=comment;while(b>a&&(output[b-1]==' '||output[b-1]=='\t'||output[b-1]=='\r'))--b;
+                if(b-a==3&&output.compare(a,3,"gps")==0){
+                    output.replace(a,3,"wifi_radio");end+=7;changed=true;
+                    if(factory_changed)*factory_changed=true;
+                }
+            }else if(key=="tools.order"||key=="tools.hide"||key=="shortcuts.tools"){
                 uint8_t ids[LAYOUT_TOOL_COUNT]{};unsigned n=0;bool previous=key=="tools.order";
                 for(size_t start=eq+1;start<comment;){
                     size_t stop=output.find(',',start);if(stop==std::string::npos||stop>comment)stop=comment;

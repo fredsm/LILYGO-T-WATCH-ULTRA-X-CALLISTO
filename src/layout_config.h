@@ -59,7 +59,9 @@ bool layout_parse(char* text,size_t length,LayoutConfig& output);
 bool layout_parse_overlay(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output);
 // Canonicalize old tool names and the previous factory order for active
 // profile exports. Preserve user-defined order, unrelated keys and comments.
-bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed=nullptr);
+// Only the one-time installed-profile migration sets migrate_power.
+bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed=nullptr,
+                         bool migrate_power=false);
 bool layout_embedded_valid();
 const char* layout_embedded_data(size_t& size);
 const char* layout_tool_name(unsigned id);

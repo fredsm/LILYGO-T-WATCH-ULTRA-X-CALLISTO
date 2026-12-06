@@ -9,6 +9,7 @@
 #include "clock.hpp"
 #include "navigation.hpp"
 #include "../gps_screen.h"
+#include "../wifi_radio_screen.h"
 #include "../lora_screen.h"
 #include "../wardriver_screen.h"
 #include "../meshtastic_screen.h"
@@ -47,19 +48,20 @@ public:
     DesktopTest(SDL_Window* watch,HardwarePanel& p):watch_id(SDL_GetWindowID(watch)),panel(p){
         auto home=[](){return lv_screen_active()==create_clock();};
         check(home,"starts on original clock");check([]{return hardware.watch.brightness()==255;},"full brightness default");
-        key(SDLK_F2,watch_id);check(gps_screen_is_active,"F2 opens GPS");key(SDLK_F4,watch_id);check(home,"F4 returns home");
+        key(SDLK_F2,watch_id);check(wifi_radio_screen_is_active,"F2 opens Wi-Fi");key(SDLK_F4,watch_id);check(home,"F4 returns home");
         swipe(330,250,-240,0);check(tool_shortcuts_active,"left opens tool shortcuts");
         swipe(330,250,-240,0);check(time_screen_is_active,"favorites left opens Time");
         // The rounded AMOLED mask rejects a contact starting in a black corner.
         swipe(25,12,300,0);check(time_screen_is_active,"masked corner cannot start a swipe");
         swipe(55,12,300,0);check(tool_shortcuts_active,"Time returns to shortcuts");
         swipe(80,250,240,0);check(home,"shortcuts return home");
-        key(SDLK_F2,watch_id);check(gps_screen_is_active,"Power enters radio chain");
+        key(SDLK_F2,watch_id);check(wifi_radio_screen_is_active,"Power enters radio chain");
         steps.push_back([this]{SDL_Event e{};e.type=SDL_KEYDOWN;e.key.windowID=watch_id;e.key.keysym.sym=SDLK_F3;SDL_PushEvent(&e);});
         wait(80);check(home,"Back held 1.5s returns home");
         steps.push_back([this]{SDL_Event e{};e.type=SDL_KEYUP;e.key.windowID=watch_id;e.key.keysym.sym=SDLK_F3;SDL_PushEvent(&e);});
         wait();check(home,"release after long Back does not navigate");
-        key(SDLK_F2,watch_id);check(gps_screen_is_active,"Power enters GPS");
+        key(SDLK_F2,watch_id);check(wifi_radio_screen_is_active,"Power enters Wi-Fi");
+        key(SDLK_F2,watch_id);check(gps_screen_is_active,"Power advances to GPS");
         swipe(55,12,300,0);check(lora_screen_is_active,"radio right swipe advances");
         swipe(355,12,-300,0);check(gps_screen_is_active,"radio left swipe goes back");
         swipe(205,10,0,160);check(quick_controls_active,"top edge opens Quick Controls from GPS");
@@ -106,9 +108,9 @@ public:
         tap_panel(panel.gps);check([]{return !instance.gps.location.isValid();},"panel GPS loss reaches firmware");
         tap_panel(panel.sd);check([]{return !instance.isCardReady();},"panel SD removal reaches firmware");
         key(SDLK_F5,watch_id);check([]{return !hardware.watch.display_on();},"watch display off");
-        sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);sample(watch_id,90,530,SDL_MOUSEBUTTONUP);wait();check(gps_screen_is_active,"physical Power works with display off");
+        sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);sample(watch_id,90,530,SDL_MOUSEBUTTONUP);wait();check(wifi_radio_screen_is_active,"physical Power works with display off");
         tap_panel(panel.display_on);check([]{return hardware.watch.display_on();},"panel wakes watch");
-        key(SDLK_F2,panel.id());check(gps_screen_is_active,"panel keyboard isolated from watch");
+        key(SDLK_F2,panel.id());check(wifi_radio_screen_is_active,"panel keyboard isolated from watch");
         steps.push_back([this]{SDL_Event e{};e.type=SDL_WINDOWEVENT;e.window.windowID=panel.id();e.window.event=SDL_WINDOWEVENT_CLOSE;SDL_PushEvent(&e);});wait();
         check([this]{return (SDL_GetWindowFlags(panel.window)&SDL_WINDOW_HIDDEN)!=0;},"panel close hides only panel");
         key(SDLK_F6,watch_id);check([this]{return (SDL_GetWindowFlags(panel.window)&SDL_WINDOW_SHOWN)!=0;},"F6 reopens panel");
@@ -116,7 +118,7 @@ public:
         key(SDLK_F1,watch_id);check([]{return find(lv_screen_active(),&lv_label_class,"T-Watch Ultra | SIMULATED DATA")!=nullptr;},"F1 opens screen catalog");
         key(SDLK_F4,watch_id);
         for(auto type:{SDL_FINGERDOWN,SDL_FINGERUP})steps.push_back([this,type]{SDL_Event e{};e.type=type;e.tfinger.windowID=watch_id;e.tfinger.fingerId=7;e.tfinger.x=90.0f/409;e.tfinger.y=530.0f/561;SDL_PushEvent(&e);});
-        wait();check(gps_screen_is_active,"native finger taps physical Power");key(SDLK_F4,watch_id);
+        wait();check(wifi_radio_screen_is_active,"native finger taps physical Power");key(SDLK_F4,watch_id);
         steps.push_back([this]{send_message_screen_show();auto* label=find(lv_screen_active(),&lv_label_class,"+ Compose...");if(!label){ok=false;return;}lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);});wait();
         check(text_input_active,"original compose editor active");
         steps.push_back([this]{SDL_Event e{};e.type=SDL_TEXTINPUT;e.text.windowID=watch_id;std::strcpy(e.text.text,"pbM cafe");SDL_PushEvent(&e);});wait();
