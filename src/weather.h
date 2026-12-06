@@ -21,6 +21,8 @@ struct WeatherSample {
 bool weather_parse_response(const char* json,WeatherSample& out);
 void weather_set_age(WeatherSample& sample,uint32_t saved_epoch,uint32_t now_epoch,
                      uint32_t elapsed_ms,bool same_boot);
+// Compact home reading; daily low/high and max precipitation probability.
+void weather_format_conditions(const WeatherSample& sample,char* out,size_t capacity);
 void weather_format_insight(const WeatherSample& sample,char* out,size_t capacity);
 void weather_init();
 void weather_bg_tick();

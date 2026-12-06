@@ -54,7 +54,8 @@ bool weather_is_fetching(){return false;}
 WeatherSample weather_get(){
     WeatherSample w;w.valid=weather_valid;w.temp_c=22.0f;w.humidity_pct=55;w.pressure_hpa=1013;
     w.age_ms=lv_tick_get()-weather_at;w.age_known=weather_valid;w.forecast_valid=weather_valid;w.today_index=0;
-    for(auto& d:w.days){d.high_c=22;d.low_c=12;}
+    for(auto& d:w.days){d.high_c=27;d.low_c=15;}
+    w.days[0].precip_pct=20;
     w.days[1].rain_mm=5;w.days[1].precip_pct=85;w.days[1].code=63;return w;
 }
 const char* weather_last_status_text(){return weather_valid?"OK":"Tap to refresh";}

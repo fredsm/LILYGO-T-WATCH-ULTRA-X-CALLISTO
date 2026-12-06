@@ -25,6 +25,11 @@ sample age across reboot when UTC is available. A failed request preserves
 the cached reading and displays its failure reason. Old or unknown-age
 forecasts prompt a refresh instead of presenting a misleading advisory.
 
+The first line displays current temperature, today's forecast low/high,
+relative humidity, surface pressure in hPa and today's maximum precipitation
+probability (P %), e.g. `22C (L 15/H 27) 55% 1013hPa P 20%`. Unavailable or
+stale daily values display dashes rather than invented forecasts.
+
 The second line selects one forecast-derived hint, prioritized roughly as:
 storms, freezing rain/snow, strong gusts, freezing temperatures, high heat,
 rain, warm/cold trends, or a dry/stable outlook. These are **not official

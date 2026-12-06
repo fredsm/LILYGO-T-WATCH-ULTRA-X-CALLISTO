@@ -128,8 +128,6 @@
   },
   "original_clock.inc": {
     "  meteo...": "  weather...",
-    "  meteo -": "  weather -",
-    "ora": "now",
-    "vecchio": "stale"
+    "  meteo -": "  weather -"
   }
 }

@@ -88,6 +88,18 @@ void weather_set_age(WeatherSample& s,uint32_t saved,uint32_t now,uint32_t elaps
         if(day>=s.first_day&&day<s.first_day+int(WEATHER_DAYS))s.today_index=int(day-s.first_day);
     }
 }
+void weather_format_conditions(const WeatherSample& s,char* out,size_t capacity){
+    if(!out||!capacity)return;
+    if(!s.valid){snprintf(out,capacity,"weather -");return;}
+    // Only show today's forecast with a known, fresh cache and valid day index.
+    if(s.forecast_valid&&s.age_known&&s.age_ms<86400000u&&s.today_index>=0&&s.today_index<int(WEATHER_DAYS)){
+        const auto& d=s.days[s.today_index];
+        snprintf(out,capacity,"%.0fC (L %.0f/H %.0f) %d%% %dhPa P %d%%",s.temp_c,d.low_c,d.high_c,
+                 s.humidity_pct,s.pressure_hpa,d.precip_pct);
+    }else{
+        snprintf(out,capacity,"%.0fC (L --/H --) %d%% %dhPa P --",s.temp_c,s.humidity_pct,s.pressure_hpa);
+    }
+}
 void weather_format_insight(const WeatherSample& s,char* out,size_t capacity){
     if(!out||!capacity)return;
     auto show=[&](const char* str){snprintf(out,capacity,"%s",str);};
