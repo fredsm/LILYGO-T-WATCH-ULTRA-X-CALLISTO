@@ -86,7 +86,7 @@ def ic_mifare():  # Mifare: carta contactless (ambra)
     circle(d,18,26,2.5,fill=Y+(255,))
     for r in (7,12,17): arc(d,40,32,r,-60,60,Y+(255,),3)  # onde NFC
     return im,Y
-def ic_task():    # Task Mgr: barre attività (verde)
+def ic_task():    # Task Manager: barre attività (verde)
     im=new(); d=dr(im)
     xs=[14,26,38,50]; hs=[18,34,24,42]
     for x,h in zip(xs,hs):

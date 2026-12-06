@@ -140,20 +140,31 @@ int main(){
  sim::back_button_click();pump();if(!check(tools_screen_is_active(),"WiFi Audit Back returns Tools"))return 42;
  lv_obj_send_event(wd_tile,LV_EVENT_CLICKED,nullptr);pump();sim::back_button_click();pump();
  if(!check(tools_screen_is_active(),"WiFi Audit Back returns Tools"))return 43;
- auto* time=label(lv_screen_active(),"Time");if(!check(time!=nullptr,"Time tile exists"))return 20;
+ auto* time=label(lv_screen_active(),"Time Tools");if(!check(time!=nullptr,"Time tile exists"))return 20;
  auto* tile=lv_obj_get_parent(time);
  auto* layout=label(lv_screen_active(),"Layout Manager");
- if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==0,"Layout Manager is first"))return 21;
+ if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==1,"Layout Manager is second"))return 21;
 auto* manager=label(lv_screen_active(),"Tools Manager");
  auto* sd=label(lv_screen_active(),"SD Manager");
  auto* mem=label(lv_screen_active(),"Memory Details");
- if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==1&&sd&&mem,"Tools, memory and SD Managers exist"))return 21;
+ auto* task=label(lv_screen_active(),"Task Manager");auto* date=label(lv_screen_active(),"Date & Time");
+ if(!check(task&&date,"Task Manager and Date & Time exist"))return 21;
+ if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==0&&sd&&mem,"Tools, memory and SD Managers exist"))return 21;
 #ifdef TWATCH_ADDON_SDK
  auto* addon=label(lv_screen_active(),"Add-on Manager");
- if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==2&&lv_obj_get_index(lv_obj_get_parent(mem))==3&&lv_obj_get_index(lv_obj_get_parent(sd))==4&&lv_obj_get_index(tile)==5,"Managers precede Time"))return 21;
+ if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==2&&lv_obj_get_index(lv_obj_get_parent(task))==3&&lv_obj_get_index(lv_obj_get_parent(mem))==4&&lv_obj_get_index(lv_obj_get_parent(sd))==5&&lv_obj_get_index(lv_obj_get_parent(date))==6&&lv_obj_get_index(tile)==7,"Managers precede Time"))return 21;
 #else
- if(!check(lv_obj_get_index(lv_obj_get_parent(mem))==2&&lv_obj_get_index(lv_obj_get_parent(sd))==3&&lv_obj_get_index(tile)==4,"Managers precede Time"))return 21;
+ if(!check(lv_obj_get_index(lv_obj_get_parent(task))==2&&lv_obj_get_index(lv_obj_get_parent(mem))==3&&lv_obj_get_index(lv_obj_get_parent(sd))==4&&lv_obj_get_index(lv_obj_get_parent(date))==5&&lv_obj_get_index(tile)==6,"Managers precede Time"))return 21;
 #endif
+ const char* ordered[]={"Tools Manager","Layout Manager",
+#ifdef TWATCH_ADDON_SDK
+ "Add-on Manager",
+#endif
+ "Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","Panel"};
+ for(unsigned i=0;i<sizeof(ordered)/sizeof(ordered[0]);++i){
+    auto* l=label(lv_screen_active(),ordered[i]);
+    if(!check(l&&lv_obj_get_index(lv_obj_get_parent(l))==i,ordered[i]))return 21;
+ }
  lv_obj_send_event(lv_obj_get_parent(mem),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(label(lv_screen_active(),"MEMORY DETAILS")!=nullptr,"Memory Details opens"))return 21;
  sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Memory Details Back returns Tools"))return 21;
@@ -161,7 +172,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,true);sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,false);pump();
  if(!check(time_screen_is_active(),"tap Time tile"))return 22;
  swipe(5,80,0,300);if(!check(tools_screen_is_active(),"Time down returns to Tools"))return 23;
- time=label(lv_screen_active(),"Time");lv_obj_send_event(lv_obj_get_parent(time),LV_EVENT_CLICKED,nullptr);pump();
+ time=label(lv_screen_active(),"Time Tools");lv_obj_send_event(lv_obj_get_parent(time),LV_EVENT_CLICKED,nullptr);pump();
  auto* text=label(lv_screen_active(),"Stopwatch");if(!check(text!=nullptr,"original time tile exists"))return 9;
  lv_obj_scroll_to_view(text,LV_ANIM_OFF);pump();lv_area_t area;lv_obj_get_coords(text,&area);
  int x=(area.x1+area.x2)/2,y=(area.y1+area.y2)/2;

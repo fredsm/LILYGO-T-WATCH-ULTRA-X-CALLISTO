@@ -57,6 +57,9 @@ bool layout_prepare(); // UI owner: reserve live config before an apply transact
 bool layout_parse(char* text,size_t length,LayoutConfig& output);
 // Overlay a valid file on a previously validated base; otherwise leave output alone.
 bool layout_parse_overlay(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output);
+// Canonicalize old tool names and the previous factory order for active
+// profile exports. Preserve user-defined order, unrelated keys and comments.
+bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed=nullptr);
 bool layout_embedded_valid();
 const char* layout_embedded_data(size_t& size);
 const char* layout_tool_name(unsigned id);

@@ -82,19 +82,19 @@ public:
         check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return addon_sdk_enabled()&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK on restores manager");
 #endif
 
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Layout Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==0;},"Layout Manager first");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Tools Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==1;},"Tools Manager second");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Layout Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==1;},"Layout Manager second");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Tools Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==0;},"Tools Manager first");
 #ifdef TWATCH_ADDON_SDK
         check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==2;},"Add-on Manager third");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"Memory Details fourth");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"SD Manager fifth");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");return label&&lv_obj_get_index(lv_obj_get_parent(label))==5;},"Time follows management tools");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"Memory Details fifth");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==5;},"SD Manager sixth");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");return label&&lv_obj_get_index(lv_obj_get_parent(label))==7;},"Time Tools follows Date & Time");
 #else
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==2;},"Memory Details third without SDK");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"SD Manager fourth without SDK");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"Time follows management tools");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"Memory Details fourth without SDK");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"SD Manager fifth without SDK");
+        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");return label&&lv_obj_get_index(lv_obj_get_parent(label))==6;},"Time Tools follows Date & Time");
 #endif
-        steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
+        steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
         check(time_screen_is_active,"Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");
         swipe(5,80,0,300);check(home,"tools edge returns home");
         tap_panel(panel.battery);wait(60);

@@ -378,7 +378,7 @@ void time_screen_create()
     lv_obj_t *title = lv_label_create(time_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_28, LV_PART_MAIN);
-    lv_label_set_text(title, "TIME");
+    lv_label_set_text(title, "TIME TOOLS");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
     // Two-column flex grid — same geometry as the Tools grid so the two

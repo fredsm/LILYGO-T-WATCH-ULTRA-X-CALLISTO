@@ -152,7 +152,8 @@ void stop(const char* ref){
 }
 }
 bool tool_policy_protected(const char* ref){
-    return ref&&(!strcmp(ref,"Time")||!strcmp(ref,"Date & Time")||!strcmp(ref,"Bluetooth")||!strcmp(ref,"WiFi")||!strcmp(ref,"Task Mgr")||!strcmp(ref,"Layout Manager")||
+    ref=canonical_tool_reference(ref);
+    return ref&&(!strcmp(ref,"Time Tools")||!strcmp(ref,"Date & Time")||!strcmp(ref,"Bluetooth")||!strcmp(ref,"WiFi")||!strcmp(ref,"Task Manager")||!strcmp(ref,"Layout Manager")||
                  !strcmp(ref,"Tools Manager")||!strcmp(ref,"Add-on Manager")||!strcmp(ref,"Memory Details"));
 }
 bool tool_policy_configured_enabled(const char* ref){

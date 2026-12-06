@@ -88,7 +88,7 @@
 - Select Wi-Fi, BLE, LoRa and/or FSK reception; run a bounded 1/15/30/60-minute survey. Local GPS-correlated Wi-Fi/BLE co-movement indicators (Possible → Likely → Sustained), offline receiver-location map, SD history, and opt-in haptics/screen-off continuation. Indicators are not proof of following; no automatic mesh reporting.
 
 **System & misc**
-- Task Mgr · Layout Manager · SD Manager (includes USB mass storage)
+- Task Manager · Layout Manager · SD Manager (includes USB mass storage)
 - Firmware flashing: Settings > USB Bootloader (confirmation required). Wait for the ESP32-S3 ROM USB Serial/JTAG port to appear; select that port in PlatformIO if it differs from the normal watch CDC/MSC port.
 - Mic Rec · Assist · API Tools (T-Dongle-C5, ADS-B) · Cameras
 

@@ -924,6 +924,7 @@ static lv_obj_t* add_time_tile(lv_obj_t* grid,const char* name){
 static lv_obj_t* layout_tiles[LAYOUT_TOOL_COUNT]={};
 static lv_obj_t* layout_manager_tile=nullptr;
 static lv_obj_t* tools_manager_tile=nullptr;
+static lv_obj_t* task_manager_tile=nullptr;
 static lv_obj_t* sd_manager_tile=nullptr;
 static lv_obj_t* memory_details_tile=nullptr;
 #ifdef TWATCH_ADDON_SDK
@@ -943,8 +944,8 @@ std::vector<Favorite> visible_favorites;
 // Small shortcuts and tools without existing artwork use these fallback icons.
 // Built-in Tools tiles retain their original colored drawings and images.
 const char* compact_symbol(const char* name){
-    if(!strcmp(name,"Time")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
-    if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Mgr"))return LV_SYMBOL_SETTINGS;
+    if(!strcmp(name,"Time Tools")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
+    if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Manager"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
     if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"WiFi Audit")||!strcmp(name,"WiFi Networks / LAN")||!strcmp(name,"WiFi Network Diagnostics"))return LV_SYMBOL_WIFI;
@@ -964,7 +965,7 @@ const lv_image_dsc_t* compact_image(const char* name){
     static const Icon icons[]={
         {"BLE Spoof",&ic_rid},{"Meshtastic",&ic_lora},{"LoRa Radio",&ic_lora},{"SX1262 Sub-GHz Radio",&ic_sentinel},
         {"ARP MitM",&ic_arp},{"BLE Audit",&ic_bleaudit},{"NFC",&ic_mifare},
-        {"Task Mgr",&ic_task}};
+        {"Task Manager",&ic_task}};
     for(const auto& i:icons)if(!strcmp(name,i.name))return i.image;
     return nullptr;
 }
@@ -1244,11 +1245,12 @@ void tools_screen_apply_layout(){
     // Pin core management tools in a consistent order, even for older
     // imported profiles. Hidden/disabled tiles retain their visibility policy.
     unsigned manager_position=0;
-    if(layout_manager_tile)lv_obj_move_to_index(layout_manager_tile,manager_position++);
     if(tools_manager_tile)lv_obj_move_to_index(tools_manager_tile,manager_position++);
+    if(layout_manager_tile)lv_obj_move_to_index(layout_manager_tile,manager_position++);
 #ifdef TWATCH_ADDON_SDK
     if(manager_tile)lv_obj_move_to_index(manager_tile,manager_position++);
 #endif
+    if(task_manager_tile)lv_obj_move_to_index(task_manager_tile,manager_position++);
     if(memory_details_tile)lv_obj_move_to_index(memory_details_tile,manager_position++);
     if(sd_manager_tile)lv_obj_move_to_index(sd_manager_tile,manager_position++);
     lv_obj_update_layout(s_tools_grid);
@@ -1316,7 +1318,7 @@ void tools_screen_create()
             case ToolId::SubGhz: place_icon(art_canvas(tile),&ic_sentinel);break;
             case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
             case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
-            case ToolId::TaskManager: place_icon(art_canvas(tile),&ic_task);break;
+            case ToolId::TaskManager: task_manager_tile=tile;place_icon(art_canvas(tile),&ic_task);break;
             case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
             case ToolId::Bluetooth:
             case ToolId::Gps:

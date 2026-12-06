@@ -89,6 +89,7 @@ bool tool_catalog_open_from_folder(ToolId id){
 bool tool_folder_active(){return folder&&lv_screen_active()==folder;}
 bool tool_folder_back(){if(!tool_folder_active())return false;tools_screen_show();return true;}
 bool tool_folder_show(const char* parent){
+    parent=canonical_tool_reference(parent);
     int root=tool_catalog_index(parent);
     if(root<0||unsigned(root)>=TOOL_ROOT_COUNT||tool_catalog_entry(root)->kind!=ToolKind::Folder||
        !tool_catalog_available(root))return false;

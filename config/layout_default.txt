@@ -15,14 +15,15 @@ home.power = gps
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Unknown tool names are ignored.
+# Management prefix is pinned by the Tools UI; Add-on Manager is SDK-only.
 # Hide only changes presentation.
-tools.order = Layout Manager, Memory Details, SD Manager, Time, Date & Time, Bluetooth, Wardriver, Analyze, Scanner, WiFi, WiFi Audit, Mouse, Pager, Meshtastic, LoRa Radio, Task Mgr, BLE Audit, BLE Spoof, SX1262 Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, Vault
+tools.order = Tools Manager, Layout Manager, Add-on Manager, Task Manager, Memory Details, SD Manager, Date & Time, Time Tools, Scanner, Analyze, Wardriver, WiFi, WiFi Audit, Bluetooth, BLE Audit, BLE Spoof, Mouse, LoRa Radio, Meshtastic, SX1262 Sub-GHz Radio, Pager, NFC, API Tools, ESP-NOW, GPS, Mic Rec, Assist, Vault, Panel
 tools.hide =
 
 # Favorite tiles (16 per page): exact Tools labels or stable tool:group/name IDs.
 # Example: tool:api/adsb, tool:gps/map, tool:ble-audit/gatt.
 # Empty disables the favorite pages. SDK builds also accept addon:package/tool.
-shortcuts.tools = Layout Manager, Time, WiFi Audit, WiFi, Task Mgr, Scanner, SD Manager, Pager
+shortcuts.tools = Layout Manager, Time Tools, WiFi Audit, WiFi, Task Manager, Scanner, SD Manager, Pager
 
 # Exact order of visible controls and bottom action buttons.
 quick.controls = wifi, bluetooth, gps, lora, nfc, brightness

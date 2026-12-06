@@ -23,7 +23,7 @@ are **never** consulted on boot; external SD is only a transfer workspace.
 ### Tools > Layout Manager (or Settings > Layout Manager > Open)
 
 Layout Manager is a built-in tool in both standard and SDK-enabled firmware.
-It is pinned first in the Tools grid when visible, followed by Add-on Manager in SDK builds. It can still be hidden; the Settings shortcut
+It is pinned second in the Tools grid after Tools Manager, followed by Add-on Manager in SDK builds. It can still be hidden; the Settings shortcut
 remains available for recovery. The whole page scrolls vertically; physical Back returns to the screen that opened it.
 
 - **Export current layout to SD** writes the active internal layout (or the
@@ -216,7 +216,7 @@ Existing selections keep their order, and new selections append in displayed
 order. The same preference can be imported or exported as:
 
 ```ini
-shortcuts.tools = Layout Manager, Time, Wardriver, WiFi, Task Mgr, Scanner, SD Manager, Pager
+shortcuts.tools = Layout Manager, Time Tools, Wardriver, WiFi, Task Manager, Scanner, SD Manager, Pager
 ```
 
 Use exact built-in tile labels, stable child tool references, or an enabled SDK add-on's
@@ -327,8 +327,11 @@ physical-watch validation items.
 
 ### Tools Manager — execution policy
 
-The Tools grid pins Layout Manager, Tools Manager, Add-on Manager (when the
-SDK is enabled), and SD Manager, in that order, ahead of the remaining tools.
+The Tools grid pins Tools Manager, Layout Manager, Add-on Manager (when the
+SDK is enabled), Task Manager, Memory Details and SD Manager, in that order.
+The remaining tiles follow the active layout. Previous factory orders are
+upgraded automatically, while custom non-management orders are preserved.
+Old Time and Task Mgr references remain valid aliases for Time Tools and Task Manager.
 Imported profiles retain their order for the remaining tiles and the normal
 visibility policy still applies. Check a tool to enable it; uncheck it to stop its active work and
 prevent new launches. Disabled tools are omitted from the Tools grid and Home
@@ -342,7 +345,7 @@ approve a disabled package, or immediately restart a stopped task. Those operati
 remain separate in Add-on Manager. Native ELF availability remains subject to the
 existing experimental runtime restriction.
 
-Time, Task Manager, Layout Manager, Tools Manager and Add-on Manager are always
+Time Tools, Task Manager, Layout Manager, Tools Manager and Add-on Manager are always
 enabled as recovery/control surfaces. Shared drivers and essential OS services
 remain available; disabling a tool is not a firmware uninstall or radio kill
 switch. Stopping a worker uses its existing cooperative cleanup mechanism.

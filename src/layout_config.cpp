@@ -45,7 +45,7 @@ template<size_t N> bool list(char* s,const char* const(&names)[N],uint8_t* out,u
         char* comma=strchr(s,',');if(comma)*comma=0;
         auto* token=trim(s);
         if(!*token)return false; // malformed list, not an unavailable tool
-        const int id=find(token,names);
+        const int id=find(ignore_unknown?canonical_tool_reference(token):token,names);
         if(id<0){
             if(!ignore_unknown)return false;
         }else{
@@ -85,6 +85,20 @@ bool placement_list(char* value,LayoutConfig& c,uint8_t* out,uint8_t& count){
     }
 }
 #endif
+// Only the exact previous shipped layout is migrated. User-defined orders
+// (including interleaved add-ons) retain their chosen positions.
+constexpr ToolId previous_factory[]={
+    ToolId::Layout,ToolId::Memory,ToolId::Sd,ToolId::Time,ToolId::DateTime,
+    ToolId::Bluetooth,ToolId::Wardriver,ToolId::Analyze,ToolId::Scanner,ToolId::Wifi,
+    ToolId::WifiAudit,ToolId::Mouse,ToolId::Pager,ToolId::Meshtastic,ToolId::Lora,
+    ToolId::TaskManager,ToolId::BleAudit,ToolId::BleSpoof,ToolId::SubGhz,ToolId::Api,
+    ToolId::Nfc,ToolId::EspNow,ToolId::Gps,ToolId::Mic,ToolId::Assist,ToolId::Panel,ToolId::Vault
+};
+bool upgrade_factory_order(uint8_t* order,unsigned count){
+    if(count!=sizeof(previous_factory)/sizeof(*previous_factory)||count!=LAYOUT_TOOL_COUNT)return false;
+    for(unsigned i=0;i<count;++i)if(order[i]!=unsigned(previous_factory[i]))return false;
+    for(unsigned i=0;i<count;++i)order[i]=i;return true;
+}
 // Child tool references are recognized only here, not in tools.order/hide
 // or the fixed home navigation stacks.
 bool shortcut_list(char* value,LayoutConfig& c){
@@ -127,7 +141,7 @@ static LAYOUT_CONSTEXPR LayoutConfig inventory(){
 const char* layout_tool_name(unsigned id){return id<LAYOUT_TOOL_COUNT?tools[id]:nullptr;}
 int layout_tool_id(const char* name){
     if(!name)return -1;
-    return find(name,tools);
+    return find(canonical_tool_reference(name),tools);
 }
 static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output,bool complete){
     if(!text||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return false;
@@ -159,6 +173,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
 #ifdef TWATCH_ADDON_SDK
                 uint8_t order[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],count;
                 if(!placement_list(value,c,order,count))return false;
+                upgrade_factory_order(order,count);
                 bool used[LAYOUT_TOOL_COUNT]={};unsigned built=0;
                 c.placement_count=0;
                 for(unsigned i=0;i<count;++i){
@@ -171,6 +186,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
 #else
                 uint8_t order[LAYOUT_TOOL_COUNT],count;
                 if(!list(value,tools,order,count,true))return false;
+                upgrade_factory_order(order,count);
                 bool used[LAYOUT_TOOL_COUNT]={};
                 for(unsigned i=0;i<count;++i){c.tools[i]=order[i];used[order[i]]=true;}
                 for(unsigned i=0;i<base.tool_count;++i)if(!used[base.tools[i]])c.tools[count++]=base.tools[i];
@@ -247,6 +263,59 @@ const EmbeddedLayout* embedded(){
     }();
     return result;
 }
+}
+bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed){
+    if(factory_changed)*factory_changed=false;
+    if(!text||length>LAYOUT_MAX_BYTES)return false;
+    output.assign(text,length);
+    bool changed=false;
+    // Operate on list tokens only, never comments, home targets or other
+    // strings such as add-on IDs. The normal parser still validates the input.
+    for(size_t pos=0;pos<output.size();){
+        size_t end=output.find('\n',pos);if(end==std::string::npos)end=output.size();
+        size_t comment=output.find('#',pos);if(comment==std::string::npos||comment>end)comment=end;
+        size_t eq=output.find('=',pos);
+        if(eq<comment){
+            size_t key_start=pos==0&&output.compare(0,3,"\xef\xbb\xbf")==0?3:pos;
+            auto key=output.substr(key_start,eq-key_start);
+            auto first=key.find_first_not_of(" \t\r");auto last=key.find_last_not_of(" \t\r");
+            if(first!=std::string::npos)key=key.substr(first,last-first+1);
+            if(key=="tools.order"||key=="tools.hide"||key=="shortcuts.tools"){
+                uint8_t ids[LAYOUT_TOOL_COUNT]{};unsigned n=0;bool previous=key=="tools.order";
+                for(size_t start=eq+1;start<comment;){
+                    size_t stop=output.find(',',start);if(stop==std::string::npos||stop>comment)stop=comment;
+                    size_t a=output.find_first_not_of(" \t\r",start);
+                    size_t b=stop;while(b>start&&(output[b-1]==' '||output[b-1]=='\t'||output[b-1]=='\r'))--b;
+                    if(a<b){
+                        std::string token=output.substr(a,b-a);
+                        const auto* canonical=canonical_tool_reference(token.c_str());
+                        const int id=layout_tool_id(canonical);
+                        if(id>=0&&n<LAYOUT_TOOL_COUNT)ids[n++]=uint8_t(id);
+                        else if(token!="Tools Manager"&&token!="Add-on Manager"&&token!="Pet"&&token!="Encryption")previous=false;
+                        if(canonical!=token.c_str()){
+                            const auto before=b-a;const auto after=strlen(canonical);
+                            output.replace(a,before,canonical);end=end-before+after;comment=comment-before+after;stop=stop-before+after;changed=true;
+                        }
+                    }
+                    start=stop+1;
+                }
+                if(previous&&upgrade_factory_order(ids,n)){
+                    std::string order="Tools Manager, Layout Manager, Add-on Manager";
+                    for(unsigned i=1;i<LAYOUT_TOOL_COUNT;++i){order+=", ";order+=layout_tool_name(i);}
+                    size_t a=eq+1;while(a<comment&&(output[a]==' '||output[a]=='\t'))++a;
+                    size_t b=comment;while(b>a&&(output[b-1]==' '||output[b-1]=='\t'||output[b-1]=='\r'))--b;
+                    const auto before=b-a;const auto after=order.size();
+                    output.replace(a,before,order);end=end-before+after;changed=true;
+                    if(factory_changed)*factory_changed=true;
+                }
+            }
+        }
+        pos=end+1;
+    }
+    // Renames can expand a maximum-sized imported layout. Keep the original
+    // in that rare case; its legacy aliases are still accepted by the parser.
+    if(output.size()>LAYOUT_MAX_BYTES){output.assign(text,length);if(factory_changed)*factory_changed=false;return false;}
+    return changed;
 }
 bool layout_embedded_valid(){auto* e=embedded();return e&&e->valid;}
 const char* layout_embedded_data(size_t& size){size=sizeof(layout_embedded_text)-1;return layout_embedded_text;}

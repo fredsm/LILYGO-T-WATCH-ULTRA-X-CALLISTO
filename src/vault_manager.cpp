@@ -91,7 +91,7 @@ bool valid_record(const Record& r){
         (r.kind!=Kind::Wifi||(strlen(r.title)<=32&&strlen(r.secret)<=63));
 }
 bool allowed(const Grants& grants,const char* ref){
-    for(const auto& p:grants.refs)if(p[0]&&!strcmp(p,ref))return true;return false;
+    for(const auto& p:grants.refs)if(p[0]&&!strcmp(canonical_tool_reference(p),canonical_tool_reference(ref)))return true;return false;
 }
 bool has_grant(const Grants& grants){for(const auto& p:grants.refs)if(p[0])return true;return false;}
 bool valid_grants(const Grants& grants,bool known=true){
@@ -99,7 +99,7 @@ bool valid_grants(const Grants& grants,bool known=true){
         const auto& p=grants.refs[i];if(!terminated(p,sizeof(p)))return false;
         if(!p[0])continue;
         if(known&&tool_catalog_index(p)<0)return false;
-        for(unsigned j=0;j<i;++j)if(!strcmp(p,grants.refs[j]))return false;
+        for(unsigned j=0;j<i;++j)if(!strcmp(canonical_tool_reference(p),canonical_tool_reference(grants.refs[j])))return false;
     }return true;
 }
 bool valid_index(const Index& idx){
@@ -340,7 +340,8 @@ Result read_user(const char* id,Record& out){
 Result get_grants(const char* id,Grants& grants){
     grants=Grants{};Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
     Heap<Index> idx;Secret device;if(!idx)return Result::Limit;auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);if(!item)return Result::Missing;
-    if(!admin())return Result::Locked;grants=item->grants;return Result::Ok;
+    if(!admin())return Result::Locked;grants=item->grants;for(auto& ref:grants.refs){const char* name=canonical_tool_reference(ref);if(name!=ref)snprintf(ref,sizeof(ref),"%s",name);}
+    return Result::Ok;
 }
 Result set_grants(const char* id,const Grants& grants){
     Guard guard;if(!admin())return Result::Locked;if(!valid_grants(grants))return Result::Invalid;StorageAccess access;if(!access)return Result::Io;

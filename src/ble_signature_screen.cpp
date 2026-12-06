@@ -251,4 +251,4 @@ void ble_signature_screen_show(){
 }
 void ble_signature_screen_prefill(const char* name){ble_signature_screen_show();if(ble_signature_screen_is_active())edit(ble_signatures_count(),name);}
 bool ble_signature_screen_is_active(){return screen&&lv_screen_active()==screen;}
-void ble_signature_screen_stop(){if(keyboard)watch_keyboard_hide(keyboard);} // monitor is explicitly stopped by button, policy, or Task Mgr
+void ble_signature_screen_stop(){if(keyboard)watch_keyboard_hide(keyboard);} // monitor is explicitly stopped by button, policy, or Task Manager

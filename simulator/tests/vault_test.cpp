@@ -30,10 +30,11 @@ int main(){
     assert(wifi_creds_migrate_to_vault()&&!wifi_creds_legacy_available());
     Record record{};record.kind=Kind::Credential;strcpy(record.title,"Private Title");strcpy(record.secret,"never plaintext secret");
     char personal[id_size],permitted[id_size],fileid[id_size];
-    Grants none{},allow{};strcpy(allow.refs[0],"WiFi");
+    Grants none{},allow{};strcpy(allow.refs[0],"WiFi");strcpy(allow.refs[1],"Time");strcpy(allow.refs[2],"Task Mgr");
     assert(add(record,none,personal)==Result::Ok);
     strcpy(record.title,"Permitted Record");strcpy(record.secret,"permitted secret");
     assert(add(record,allow,permitted)==Result::Ok);
+    Grants renamed{};assert(get_grants(permitted,renamed)==Result::Ok&&!strcmp(renamed.refs[1],"Time Tools")&&!strcmp(renamed.refs[2],"Task Manager"));
     Record out{};
     assert(get(ToolId::Mic,personal,out)==Result::Ok&&!strcmp(out.secret,"never plaintext secret"));
     assert(tw_memory::stats(MemoryOwner::Vault).bytes==0);
@@ -59,6 +60,8 @@ int main(){
     }
     auto_lock();expect_state(State::PermittedLock);
     assert(get(ToolId::Wifi,permitted,out)==Result::Ok&&!strcmp(out.secret,"permitted secret"));
+    assert(get(ToolId::Time,permitted,out)==Result::Ok);
+    assert(get(ToolId::TaskManager,permitted,out)==Result::Ok);
     assert(get(ToolId::Mic,permitted,out)==Result::Denied&&!out.secret[0]);
     assert(get(ToolId::Wifi,personal,out)==Result::Denied&&!out.secret[0]);
     assert(read_user(permitted,out)==Result::Locked&&!out.secret[0]);

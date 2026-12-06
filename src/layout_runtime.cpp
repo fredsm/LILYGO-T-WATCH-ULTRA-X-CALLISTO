@@ -159,7 +159,13 @@ static void load_flash_locked(){
     if(!mount_flash(status))return;
     Text primary;
     const auto result=read_valid(FFat,LAYOUT_PATH,primary,*current);
-    if(result==ReadResult::Loaded){status.source=LayoutSource::Internal;return;}
+    if(result==ReadResult::Loaded){
+        status.source=LayoutSource::Internal;
+        std::string upgraded;bool factory=false;
+        if(layout_upgrade_text(primary.data,primary.size,upgraded,&factory)&&factory)
+            persist(upgraded.data(),upgraded.size(),status);
+        return;
+    }
     Text backup;
     const auto previous=read_valid(FFat,backup_path,backup,*current);
     status.invalid_internal=result==ReadResult::Invalid||previous==ReadResult::Invalid;
@@ -277,7 +283,7 @@ LayoutResult layout_export_sd(bool defaults){
     StorageAccess access;
     if(!access)return LayoutResult::NoSd;
     size_t len=0;const char* data=layout_embedded_data(len);
-    Text active;
+    Text active;std::string upgraded;
     if(!defaults&&status.source!=LayoutSource::Embedded){
         InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
         if(!mount_flash(status))return LayoutResult::FlashUnavailable;
@@ -285,6 +291,7 @@ LayoutResult layout_export_sd(bool defaults){
         const char* path=status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH;
         if(read_valid(FFat,path,active,*parsed.p)!=ReadResult::Loaded)return LayoutResult::InvalidFile;
         data=active.data;len=active.size;
+        if(layout_upgrade_text(data,len,upgraded)){data=upgraded.data();len=upgraded.size();}
     }
     const bool ok=defaults?
         export_file(LAYOUT_SD_DEFAULT_PATH,"/Layouts/layout_default.tmp","/Layouts/layout_default.bak",data,len):

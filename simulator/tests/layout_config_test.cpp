@@ -99,23 +99,38 @@ int main(){
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
     CHECK(c.tool_count==27&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Memory Details"));
-    CHECK(!strcmp(layout_tool_name(c.tools[2]),"SD Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Task Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"SD Manager"));
+    const char* expected[]={"Layout Manager","Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","Panel"};
+    for(unsigned i=0;i<c.tool_count;++i)CHECK(!strcmp(layout_tool_name(c.tools[i]),expected[i]));
+    CHECK(tool_catalog_index("Time")==tool_catalog_index("Time Tools")&&tool_catalog_index("Task Mgr")==tool_catalog_index("Task Manager"));
+    CHECK(!parse("tools.order=Time,Time Tools",retired));
+    CHECK(!parse("shortcuts.tools=Task Mgr,Task Manager",retired));
+    const char* previous="tools.order = Layout Manager, Memory Details, SD Manager, Time, Date & Time, Bluetooth, Wardriver, Analyze, Scanner, WiFi, WiFi Audit, Mouse, Pager, Meshtastic, LoRa Radio, Task Mgr, BLE Audit, BLE Spoof, SX1262 Sub-GHz Radio, API Tools, NFC, ESP-NOW, GPS, Mic Rec, Assist, Panel, Vault\nshortcuts.tools=Time,Task Mgr\n";
+    CHECK(parse(previous,retired));
+    for(unsigned i=0;i<retired.tool_count;++i)CHECK(!strcmp(layout_tool_name(retired.tools[i]),expected[i]));
+    std::string upgraded;bool factory=false;
+    CHECK(layout_upgrade_text(previous,strlen(previous),upgraded,&factory)&&factory);
+    CHECK(upgraded.find("Tools Manager, Layout Manager, Add-on Manager, Task Manager")!=std::string::npos);
+    CHECK(upgraded.find("shortcuts.tools=Time Tools,Task Manager")!=std::string::npos);
+    CHECK(layout_upgrade_text(custom,strlen(custom),upgraded,&factory)&&!factory);
+    CHECK(upgraded.find("tools.order=Task Manager,Duress,Download,Time Tools")!=std::string::npos);
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Radar")&&strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download")&&strcmp(layout_tool_name(i),"USB SD"));
     CHECK(parse(custom,c));
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
-    CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Mgr"));
-    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time"));
+    CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time Tools"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[6]),"Bluetooth"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Wardriver")); // unlisted tools follow ordered entries
-    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Vault"));
+    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[6]),"Scanner"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Analyze")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Panel"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
     CHECK(parse("shortcuts.tools=Time,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
     CHECK(parse("shortcuts.tools=Time,Download,Duress,USB SD,Layout Manager",new_tool)&&new_tool.shortcut_count==2);
-    CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[0]),"Time"));
+    CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[0]),"Time Tools"));
     CHECK(!strcmp(layout_tool_name(new_tool.shortcuts[1]),"Layout Manager"));
     CHECK(parse("tools.order=SD Manager,USB SD,Time\ntools.hide=USB SD",new_tool));
     CHECK(parse("shortcuts.tools=Download,Download",new_tool)&&new_tool.shortcut_count==0);
@@ -160,7 +175,7 @@ int main(){
     const int dongle_id=layout_tool_id("API Tools");
     CHECK(dongle_id>=0&&layout_tool_id("Calmati")==-1);
     CHECK(parse("tools.order=Calmati,Time,Future Tool,API Tools\ntools.hide=Calmati,Mouse\nshortcuts.tools=Calmati,API Tools,Future Tool",new_tool));
-    CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Time")&&new_tool.tools[1]==dongle_id);
+    CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Time Tools")&&new_tool.tools[1]==dongle_id);
     CHECK(!new_tool.hidden[dongle_id]&&new_tool.hidden[layout_tool_id("Mouse")]);
     CHECK(new_tool.shortcut_count==1&&new_tool.shortcuts[0]==dongle_id);
     CHECK(parse("tools.order=Future Tool,Future Tool\ntools.hide=Future Tool",new_tool));
@@ -202,6 +217,15 @@ int main(){
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(layout_status().source==LayoutSource::Embedded&&layout_status().flash_ready);
     CHECK(layout_config().home[5]==HomeTarget::Gps);
+    // Installed previous factory layout upgrades in place, retaining a backup.
+    CHECK(FFat.mkdir("/Settings"));
+    auto legacy=FFat.open(LAYOUT_PATH,FILE_WRITE);CHECK(legacy&&legacy.print(previous)==strlen(previous));legacy.close();
+    layout_load();tools_screen_apply_layout();
+    CHECK(layout_status().source==LayoutSource::Internal);
+    CHECK(sim_ffat_files[LAYOUT_PATH]->find("Tools Manager, Layout Manager, Add-on Manager, Task Manager")!=std::string::npos);
+    CHECK(*sim_ffat_files["/Settings/layout.bak"]==previous);
+    for(unsigned i=0;i<layout_config().tool_count;++i)CHECK(!strcmp(layout_tool_name(layout_config().tools[i]),expected[i]));
+    CHECK(layout_restore_defaults()==LayoutResult::Ok);
     // Removed tool names never disable an unrelated or newly renamed tool.
     Preferences prefs;CHECK(prefs.begin("tool_policy",false));
     prefs.putString("disabled","\nCalmati\nFuture Tool\nAPI Tools\n");prefs.end();
@@ -459,19 +483,19 @@ int main(){
     CHECK(!label(lv_screen_active(),"Duress"));
     CHECK(!label(lv_screen_active(),"Download"));
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");
-    CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==0);
+    CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==1);
 #ifdef TWATCH_ADDON_SDK
-    constexpr unsigned manager_count=5;
+    constexpr unsigned manager_count=6;
 #else
-    constexpr unsigned manager_count=4;
+    constexpr unsigned manager_count=5;
 #endif
-    auto* first=label(lv_screen_active(),"Task Mgr");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count);
-    auto* time=label(lv_screen_active(),"Time");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
+    auto* first=label(lv_screen_active(),"Task Manager");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count-3);
+    auto* time=label(lv_screen_active(),"Time Tools");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count);
     auto* mouse=label(lv_screen_active(),"Mouse");CHECK(mouse&&lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
     auto* tools_manager=label(lv_screen_active(),"Tools Manager");CHECK(tools_manager);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(tools_manager))==grid);
-    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==1);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==0);
     auto* memory_details=label(lv_screen_active(),"Memory Details");CHECK(memory_details);
     CHECK(lv_obj_get_index(lv_obj_get_parent(memory_details))==manager_count-2);
     auto* sd_manager=label(lv_screen_active(),"SD Manager");CHECK(sd_manager);
@@ -527,7 +551,7 @@ int main(){
     CHECK(layout_status().source==LayoutSource::Internal);
     CHECK(layout_config().home[5]==HomeTarget::Settings);
     CHECK(lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
-    CHECK(lv_obj_get_index(lv_obj_get_parent(time))==manager_count+1);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(time))==manager_count);
     CHECK(lv_obj_has_flag(lv_obj_get_parent(bluetooth),LV_OBJ_FLAG_HIDDEN));
 
     // A new validated file replaces internal storage, and retains previous good file.
@@ -544,7 +568,7 @@ int main(){
     layout_load();CHECK(layout_config().home[5]==HomeTarget::Timer);
     // Export current and canonical default independently. Preserve prior SD copy.
     CHECK(layout_export_sd(false)==LayoutResult::Ok);
-    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=timer\ntools.order=Time");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=timer\ntools.order=Time Tools");
     CHECK(*sim_sd_files["/Layouts/layout-power.txt"]==custom);
     CHECK(*sim_sd_files["/Layouts/layout_export.bak"]=="home.power=calendar");
     CHECK(layout_export_sd(true)==LayoutResult::Ok);

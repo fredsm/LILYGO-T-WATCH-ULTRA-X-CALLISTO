@@ -38,7 +38,15 @@ inline const ToolEntry* tool_catalog_entry(unsigned index){
     static_assert(sizeof(entries)/sizeof(*entries)==TOOL_CATALOG_COUNT,"Tool inventory mismatch");
     return index<TOOL_CATALOG_COUNT?&entries[index]:nullptr;
 }
+// Keep existing layouts, saved tool references and Vault ACLs compatible.
+inline const char* canonical_tool_reference(const char* ref){
+    if(!ref)return nullptr;
+    if(!strcmp(ref,"Time"))return "Time Tools";
+    if(!strcmp(ref,"Task Mgr"))return "Task Manager";
+    return ref;
+}
 inline int tool_catalog_index(const char* ref){
+    ref=canonical_tool_reference(ref);
     if(ref)for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i)
         if(!strcmp(ref,tool_catalog_entry(i)->reference))return int(i);
     return -1;

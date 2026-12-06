@@ -123,7 +123,7 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
   panel to exercise the same policy. Auto persists across reboot.
 
 ## System Diagnostics (Phase 1)
-- Open **Tools > Task Mgr > Diagnostics**; Back returns to Task Mgr.
+- Open **Tools > Task Manager > Diagnostics**; Back returns to Task Manager.
 - Monitor the current CPU frequency, both core occupancy estimates (including
   fixed 240 MHz), UI handler duration, largest UI service gap, recent stalls,
   slowest main-loop operations, internal free/minimum/largest heap, free
