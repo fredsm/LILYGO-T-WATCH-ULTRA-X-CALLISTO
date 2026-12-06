@@ -78,7 +78,20 @@ bool compact_control(lv_obj_t* name,lv_obj_t* value){
  lv_obj_get_coords(name,&n);lv_obj_get_coords(lv_obj_get_child(tile,0),&g);
  return lv_obj_get_height(tile)==88 && v.x1>(t.x1+t.x2)/2 &&
     v.x2<t.x2 && v.y1>t.y1 && v.y2<(t.y1+t.y2)/2 &&
-    v.x1>g.x2 && n.y1>g.y2;
+    v.y2<g.y1 && n.y1>g.y2;
+}
+bool mode_control(lv_obj_t* tile,RadioMode mode,bool on){
+ char text[32];std::snprintf(text,sizeof(text),"Mode: %s",radio_mode_name(mode));
+ auto* m=label(tile,text);auto* v=label(tile,on?"ON":"OFF");
+ if(!m||!v)return false;
+ lv_obj_update_layout(tile);
+ lv_area_t t,a,b,g;
+ lv_obj_get_coords(tile,&t);lv_obj_get_coords(m,&a);lv_obj_get_coords(v,&b);
+ lv_obj_get_coords(lv_obj_get_child(tile,0),&g);
+ return lv_obj_get_style_text_font(m,LV_PART_MAIN)==&lv_font_montserrat_12 &&
+        lv_obj_get_style_text_font(v,LV_PART_MAIN)==&lv_font_montserrat_14 &&
+        a.x1>t.x1 && a.x1<(t.x1+t.x2)/2 && a.x2+3<b.x1 &&
+        a.y1>t.y1 && a.y2<g.y1 && b.y2<g.y1 && b.x2<t.x2;
 }
 bool check(bool condition,const char* name){
  std::printf("%s: %s\n",name,condition?"PASS":"FAIL");
@@ -260,11 +273,12 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
   lv_area_t a;lv_obj_get_coords(button,&a);int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
   bool managed=!strcmp(toggle.name,"Wi-Fi")||!strcmp(toggle.name,"Bluetooth")||!strcmp(toggle.name,"LoRa");
   auto kind=!strcmp(toggle.name,"Wi-Fi")?RadioKind::Wifi:!strcmp(toggle.name,"Bluetooth")?RadioKind::Bluetooth:RadioKind::LoRa;
+  if(managed&&!check(mode_control(button,radio_mode(kind),toggle.on()),"mode and radio status fit above icon"))return 78;
   for(int i=0;i<(managed?3:2);++i){
    bool before=toggle.on();auto prior=radio_mode(kind);sample(x,y,true);sample(x,y,false);pump();
    if(managed){
     auto mode=radio_control_next(prior);
-    if(!check(radio_mode(kind)==mode&&label(button,radio_mode_name(mode)), "mode selector cycles independently"))return 25;
+    if(!check(radio_mode(kind)==mode&&mode_control(button,mode,toggle.on()), "mode selector cycles independently"))return 25;
     if(!check(toggle.on()==(mode==RadioMode::On),"physical radio follows mode when idle"))return 25;
    }else if(!check(toggle.on()!=before,toggle.name))return 25;
    if(!sim::quick_controls_active())return 25;
@@ -276,7 +290,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  // Tools can acquire in On-Demand without changing the configured mode.
  WiFi.mode(WIFI_STA);pump();
  auto* wifi=label(lv_screen_active(),"Wi-Fi");
- if(!check(label(lv_obj_get_parent(wifi),"ON")&&label(lv_obj_get_parent(wifi),"On-Demand"),"Wi-Fi tool use reflected separately"))return 38;
+ if(!check(mode_control(lv_obj_get_parent(wifi),RadioMode::OnDemand,true),"Wi-Fi tool use reflected separately"))return 38;
  lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
  lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(WiFi.current==WIFI_MODE_NULL&&radio_mode(RadioKind::Wifi)==RadioMode::Off,"Wi-Fi Off cuts active radio"))return 39;

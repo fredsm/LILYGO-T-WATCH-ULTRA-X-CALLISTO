@@ -12,6 +12,7 @@
 #       8 KB chunks fit in the SRAM left over. See README.
 #   * LV_USE_SNAPSHOT 0 -> 1 in lv_conf.h
 #       Required by screenshot.cpp (lv_snapshot_take); LilyGoLib ships it off.
+#   * LV_FONT_MONTSERRAT_12 1 for compact Quick Controls mode labels.
 Import("env")  # noqa: F821 (provided by the PlatformIO build environment)
 import os
 import re
@@ -24,6 +25,7 @@ src_dir = os.path.join(libdeps, pioenv, "LilyGoLib", "src")
 PATCHES = [
     ("LilyGoDispInterface.cpp", "SEND_BUF_SIZE",   "(4096)"),
     ("lv_conf.h",               "LV_USE_SNAPSHOT", "1"),
+    ("lv_conf.h",               "LV_FONT_MONTSERRAT_12", "1"),
 ]
 
 
