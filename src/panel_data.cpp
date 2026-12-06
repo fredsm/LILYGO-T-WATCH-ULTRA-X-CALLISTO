@@ -120,7 +120,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(!directory("/Panel")&&!SD.mkdir("/Panel"))return response(503,"Create shared directory failed");
         if(SD.exists(path.c_str())||!directory(path.substr(0,path.rfind('/'))))return response(409,"Destination exists or parent missing");
         SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
-        if(!ok)return response(503,"Cannot stage file");upload={j.epoch,j.generation,path,0};return response(200,"Upload started");
+        if(!ok)return response(503,"Cannot stage file");upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;return response(200,"Upload started");
     }
     if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
     if(j.op==Op::UploadChunk&&a.size()==3&&number(a[1],max_upload,n)&&n==upload.bytes&&a[2].size()%2==0&&a[2].size()<=chunk*2&&n+a[2].size()/2<=max_upload){

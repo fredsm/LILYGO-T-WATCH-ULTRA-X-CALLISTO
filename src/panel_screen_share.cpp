@@ -147,7 +147,7 @@ PanelReply panel_screen_dispatch(bool post,const char* path,const std::string& b
         if(*p++!=' '||!number(p,WATCH_DISPLAY_WIDTH-1,x)||*p++!=' '||!number(p,WATCH_DISPLAY_HEIGHT-1,y)||
            *p++!=' '||!number(p,WATCH_DISPLAY_WIDTH-1,x2)||*p++!=' '||!number(p,WATCH_DISPLAY_HEIGHT-1,y2)||*p||
            !watch_display_contains(x,y)||!watch_display_contains(x2,y2)||(action=='t'&&(x!=x2||y!=y2)))return response(400,"Invalid coordinates");
-        invalidate();last=millis();gesture={true,false,int(x),int(y),int(x2),int(y2),millis(),lv_screen_active()};power_note_activity(last);
+        invalidate();last=millis();gesture.active=true;gesture.pressed=false;gesture.x=int(x);gesture.y=int(y);gesture.x2=int(x2);gesture.y2=int(y2);gesture.start=last;gesture.screen=lv_screen_active();power_note_activity(last);
         return response(200,"Gesture accepted");
     }
     return response(404,"Unknown screen request");
