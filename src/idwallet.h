@@ -23,6 +23,7 @@ ImportResult import_catima(const char* path="/IDWallet/import/catima.csv");
 // Single exclusive, generation-guarded import on the SD worker.
 bool import_request();
 bool import_running();
+void import_cancel(); // stop after the current bounded SD transaction
 bool import_take_result(ImportResult& result);
 // Produce exact modules (1=dark), including quiet zones. Empty = invalid/unsupported.
 std::string linear_modules(const std::string& type,const std::string& value);

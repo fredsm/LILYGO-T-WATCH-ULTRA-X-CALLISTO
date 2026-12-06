@@ -12,6 +12,7 @@ namespace {
 constexpr char root[]="/IDWallet";
 constexpr char index_path[]="/IDWallet/index.csv";
 constexpr size_t field_limit=2048;
+std::atomic<bool> import_cancelled{false};
 using Row=std::vector<std::string>;
 // RFC 4180 including escaped quotes and multiline fields. Reject malformed
 // records instead of guessing at a sensitive flag or barcode value.
@@ -94,7 +95,7 @@ bool detail_write(const Card& c){
     return replace(data_path(c.entry),"category,number,barcode,type,note,expiry,encoding\n"+encode({c.category,c.number,c.barcode,c.type,c.note,c.expiry,c.encoding}));
 }
 bool card_valid(const Card& c){
-    return !c.entry.name.empty()&&c.entry.name.size()<=100&&c.entry.color<=0xffffff&&c.category.size()<=100&&c.number.size()<=(c.type=="PDF_417"?2048u:512u)&&c.barcode.size()<=(c.type=="PDF_417"?2048u:512u)&&c.type.size()<=32&&c.note.size()<=2048&&c.expiry.size()<=100&&c.encoding.size()<=40;
+    return !c.entry.name.empty()&&c.entry.name.size()<=100&&c.entry.color<=0xffffff&&c.category.size()<=100&&c.number.size()<=((c.type=="PDF_417"||c.type=="AZTEC"||c.type=="DATA_MATRIX")?2048u:512u)&&c.barcode.size()<=((c.type=="PDF_417"||c.type=="AZTEC"||c.type=="DATA_MATRIX")?2048u:512u)&&c.type.size()<=32&&c.note.size()<=2048&&c.expiry.size()<=100&&c.encoding.size()<=40;
 }
 bool unused_id(const Entry& e){
     auto p=data_path(e);if(SD.exists(p.c_str())||SD.exists((p+".bak").c_str())||SD.exists((p+".tmp").c_str()))return false;
@@ -171,19 +172,23 @@ std::string image_path(const Entry& e,const char* side,bool verified){
     }
     return {};
 }
-static ImportResult import_impl(const char* path){
+static ImportResult import_impl(const char* path,bool cancellable=false){
     ImportResult result;std::vector<Entry> entries;
+    auto cancelled=[&](){return cancellable&&import_cancelled.load(std::memory_order_acquire);};
+    if(cancelled())return result;
     if(!folders()||!index_read(entries))return result;
     auto f=SD.open(path,FILE_READ);if(!f||f.size()>512*1024)return result;
     Row header,r;Csv state;
     // Catima v2 has version, groups, then cards, then group associations.
     while((state=row(f,header))==Csv::Row){
+        if(cancelled())return result;
         if(!header.empty()&&header[0].compare(0,3,"\xef\xbb\xbf")==0)header[0].erase(0,3);
         if(column(header,"store")>=0&&column(header,"cardid")>=0)break;
     }
     if(state!=Csv::Row)return result;
     int name=column(header,"store"),number=column(header,"cardid"),barcode=column(header,"barcodeid"),type=column(header,"barcodetype"),note=column(header,"note"),color=column(header,"headercolor"),favorite=column(header,"starstatus"),expiry=column(header,"expiry"),encoding=column(header,"barcodeencoding"),source_id=column(header,"_id");
     while((state=row(f,r))==Csv::Row){
+        if(cancelled())return result;
         if(r.size()==1&&r[0].empty())break;
         Card c;c.entry.name=get(r,name);c.number=get(r,number);c.barcode=get(r,barcode);c.type=get(r,type);if(c.type.empty())c.type="NONE";
         if(c.barcode.empty()&&c.type!="NONE")c.barcode=c.number;
@@ -197,18 +202,18 @@ static ImportResult import_impl(const char* path){
             if(e.sensitive){duplicate=true;break;}Card existing;if(detail_read(e,existing)&&existing.number==c.number&&existing.barcode==c.barcode&&existing.type==c.type){duplicate=true;break;}
         }
         if(duplicate||entries.size()>=max_cards){++result.skipped;continue;}
-        if(!add(c,entries))return result;
+        if(cancelled()||!add(c,entries))return result;
         ++result.added;
         auto id=get(r,source_id);
         if(!id.empty()&&id.size()<=10&&std::all_of(id.begin(),id.end(),[](char ch){return ch>='0'&&ch<='9';})){
             std::string dir=path;auto slash=dir.rfind('/');dir=slash==dir.npos?"":dir.substr(0,slash+1);
-            for(unsigned i=0;i<3;++i){const char* catima_sides[]={"front","back","icon"};const char* wallet_sides[]={"front","back","logo"};
+            for(unsigned i=0;i<3;++i){if(cancelled())return result;const char* catima_sides[]={"front","back","icon"};const char* wallet_sides[]={"front","back","logo"};
                 auto source=dir+"card_"+id+"_"+catima_sides[i]+".png";
                 if(SD.exists(source.c_str())&&!import_image(c.entry,source,wallet_sides[i]))++result.images_skipped;
             }
         }
     }
-    result.ok=state!=Csv::Error;return result;
+    result.ok=state!=Csv::Error&&!cancelled();return result;
 }
 ImportResult import_catima(const char* path){
     StorageAccess lease;return lease?import_impl(path):ImportResult{};
@@ -217,7 +222,7 @@ namespace {
 std::atomic<unsigned> import_state{0}; // idle, queued/running, completed
 ImportResult last_import;
 bool import_job(const char*,const void*,size_t){
-    last_import=import_impl("/IDWallet/import/catima.csv");
+    last_import=import_impl("/IDWallet/import/catima.csv",true);
     return last_import.ok;
 }
 void import_complete(bool success){
@@ -228,7 +233,7 @@ void import_complete(bool success){
 bool import_request(){
     unsigned expected=0;
     if(!import_state.compare_exchange_strong(expected,1))return false;
-    last_import={};
+    last_import={};import_cancelled.store(false,std::memory_order_release);
     auto generation=storage_stats().media_generation;
     if(!storage_submit_sensitive_maintenance_owned(storage_allocate(1),1,import_job,generation,import_complete)){
         import_state.store(0);return false;
@@ -236,6 +241,7 @@ bool import_request(){
     return true;
 }
 bool import_running(){return import_state.load(std::memory_order_acquire)==1;}
+void import_cancel(){if(import_running())import_cancelled.store(true,std::memory_order_release);}
 bool import_take_result(ImportResult& r){
     if(import_state.load(std::memory_order_acquire)!=2)return false;
     r=last_import;import_state.store(0,std::memory_order_release);return true;

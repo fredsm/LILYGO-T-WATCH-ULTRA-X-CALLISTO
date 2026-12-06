@@ -7,6 +7,8 @@
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
 #include "../../src/power_manager.h"
+#include "../../src/storage_manager.h"
+#include "../../src/settings_screen.h"
 #include "../../src/shortcut_registry.h"
 #include <SD.h>
 #include <lvgl.h>
@@ -93,6 +95,28 @@ int main(){
     auto* row=static_cast<const uint8_t*>(lv_draw_buf_goto_xy(draw,0,draw->header.h/2));
     bool black=false;for(unsigned j=0;j<draw->header.stride;++j)black|=row[j]!=0;assert(black);
     screenoff();screenon();pump();assert(!canvas_find(lv_screen_active())&&label(lv_screen_active(),"IDWALLET"));
+    // Both new formats use a monochrome canvas and release it when backing
+    // out. The entire LVGL wallet screen and timer are reclaimed on exit.
+    settings_set_brightness(85);pump();assert(sim::hardware.watch.brightness()==85);
+    for(auto type:{"AZTEC","DATA_MATRIX"}){
+        Card matrix;matrix.entry.name=type;matrix.number="Reference";
+        matrix.type=type;matrix.barcode=original;assert(save(matrix,false));
+        idwallet_screen_show();pump();auto* root=lv_screen_active();
+        click(type);pump();click("Show barcode");pump();
+        auto* image=canvas_find(lv_screen_active());assert(image);
+        auto* buf=lv_canvas_get_draw_buf(image);
+        assert(buf&&buf->header.cf==LV_COLOR_FORMAT_I1&&buf->header.w==buf->header.h&&buf->header.w<=310);
+        assert(sim::hardware.watch.brightness()>85);
+        assert(idwallet_screen_back());pump();assert(!lv_obj_is_valid(image)&&sim::hardware.watch.brightness()==85);
+        assert(idwallet_screen_back());pump();assert(idwallet_screen_back());pump();
+        assert(!idwallet_screen_is_active()&&!lv_obj_is_valid(root));
+    }
+    // Leave while an import is queued: cancel before the next transaction.
+    idwallet_screen_show();pump();auto* root=lv_screen_active();
+    storage_sim_defer(true);assert(import_request());assert(import_running());
+    assert(idwallet_screen_back());pump();assert(!lv_obj_is_valid(root));
+    while(storage_sim_pump()){}storage_sim_defer(false);
+    assert(import_take_result(r)&&!r.ok&&r.added==0&&!import_running());
     // Corrupt/missing sensitive flag must fail closed.
     *sim_sd_files["/IDWallet/index.csv"]="id,name,sensitive,favorite,color\n00000001,Private card,,0,123456\n";
     assert(!read(forged,data,false)&&!list(entries));

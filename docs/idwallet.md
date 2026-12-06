@@ -74,20 +74,23 @@ display color, favorite, note, expiry and supported image files. Catima groups,
 balances, archive status and last-used history are not imported. Expiry is
 stored verbatim (Catima exports epoch timestamps). Import is limited to 96 total
 cards, 512 KiB CSV, 512 bytes each for card number and barcode (2048 bytes
-each for PDF417), and 2048 bytes for a note. Larger images/unsupported fields may need preparation. Native
+each for PDF417, Aztec and Data Matrix), and 2048 bytes for a note. Larger images/unsupported fields may need preparation. Native
 ZIP decompression on the watch and Web Panel management are not included.
 
 ## Barcodes
 
 The display presents QR, Code 128 (raw ASCII), Code 39, Code 93 (full ASCII),
-Codabar, UPC-A, UPC-E, EAN-13, EAN-8, ITF, and PDF417 with black-on-white
+Codabar, UPC-A, UPC-E, EAN-13, EAN-8, ITF, PDF417, Aztec and Data Matrix with black-on-white
 integral-pixel modules and quiet zones. Retail checksums and lengths are
 validated; UPC-E accepts seven digits and calculates the missing check digit,
 or verifies an eight-digit value. Code 93 adds both mandatory checksums.
 Codabar accepts standard guards or their aliases and adds A/A guards when
 none are supplied. Unsupported, oversized, or invalid values are not
-converted into a different code. Data Matrix and Aztec remain stored intact
-but are not generated natively. PDF417 uses standard text/byte compaction,
+converted into a different code. All 13 Catima barcode formats are now
+rendered natively. Aztec supports compact and full symbols with binary
+encoding, and Data Matrix supports square ECC200 symbols with ASCII and
+Base256 encoding. Both use Reed-Solomon error correction and packed
+monochrome matrices. PDF417 uses standard text/byte compaction,
 Reed-Solomon error correction, full row indicators, two-module quiet zones
 and three-module row heights. It fits the symbol at an integral pixel scale,
 including one pixel per module for dense payloads. Imported multiline and
@@ -102,7 +105,17 @@ the display brightness while showing a supported barcode and restores it on
 exit without modifying settings. Actual reader compatibility depends on scanner
 hardware and requires testing on the physical watch.
 
+Closing the barcode releases its canvas and restores the configured
+brightness. Leaving IDWallet destroys its UI, clears temporary card data,
+releases image cache entries and stops its refresh timer. Encoder scratch
+memory is scoped to symbol generation. IDWallet does not start radios or
+background services. Leaving or locking also cancels an outstanding import;
+the SD worker finishes the current safe card transaction, retains already
+committed cards and releases its temporary resources.
+
 Format reference: [Catima Android exporter](https://github.com/CatimaLoyalty/Android/blob/main/app/src/main/java/protect/card_locker/importexport/CatimaExporter.java)
 and [image filenames](https://github.com/CatimaLoyalty/Android/blob/main/app/src/main/java/protect/card_locker/Utils.java).
+
+Aztec/Data Matrix encoding reference: [ZXing](https://github.com/zxing/zxing), Apache-2.0.
 
 PDF417 symbol-pattern table: [Zint](https://github.com/zint/zint/blob/master/backend/pdf417_tabs.h), BSD-3-Clause. See [third-party notices](../THIRD_PARTY_NOTICES.txt).
