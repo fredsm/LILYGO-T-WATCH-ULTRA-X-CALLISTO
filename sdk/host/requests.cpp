@@ -79,6 +79,51 @@ bool https_authority(std::string_view url, Authority& out) {
     std::memcpy(out.host,host.data(),host.size());
     return true;
 }
+bool https_origin(std::string_view url,Authority& a){
+    if(!https_authority(url,a)||url.find_first_of("/?",8)!=url.npos)return false;
+    // One canonical spelling for default port; signed origin lists cannot alias.
+    return a.port!=443||url.find(':',8)==url.npos;
+}
+bool valid_http_header_value(std::string_view value){
+    if(value.size()>512)return false;
+    for(unsigned char c:value)if(c<32||c>=127)return false;
+    return true;
+}
+bool http_headers_parse(const tw_http_headers& block,std::array<HttpHeader,TW_HTTP_HEADER_COUNT>& out,size_t& count){
+    count=0;out={};
+    if(block.length>TW_HTTP_HEADER_BYTES)return false;
+    auto p=reinterpret_cast<const char*>(block.bytes),end=p+block.length;
+    auto lower=[](char c){return c>='A'&&c<='Z'?char(c+32):c;};
+    auto equal=[&](std::string_view a,std::string_view b){
+        if(a.size()!=b.size())return false;
+        for(size_t i=0;i<a.size();++i)if(lower(a[i])!=lower(b[i]))return false;return true;
+    };
+    while(p<end){
+        if(count==out.size())return false;
+        uint8_t source=uint8_t(*p++);
+        if(source!=TW_HTTP_HEADER_LITERAL&&source!=TW_HTTP_HEADER_VAULT)return false;
+        auto name=p;auto stop=static_cast<const char*>(memchr(p,0,end-p));
+        if(!stop||stop==name||stop-name>63)return false;
+        std::string_view key(name,stop-name);
+        for(char c:key)if(!alnum(lower(c))&&!strchr("!#$%&'*+-.^_`|~",c))return false;
+        // Transport and proxy routing are host-controlled. Content-Type and
+        // Authorization are application headers and may be supplied freely.
+        for(auto banned:{"host","content-length","transfer-encoding","connection","keep-alive",
+                        "upgrade","te","trailer","expect","accept-encoding","forwarded"})
+            if(equal(key,banned))return false;
+        if((key.size()>=6&&equal(key.substr(0,6),"proxy-"))||
+           (key.size()>=12&&equal(key.substr(0,12),"x-forwarded-")))return false;
+        for(size_t i=0;i<count;++i)if(equal(key,out[i].name))return false;
+        p=stop+1;auto value=p;stop=static_cast<const char*>(memchr(p,0,end-p));
+        if(!stop||!valid_http_header_value({value,size_t(stop-value)}))return false;
+        if(source==TW_HTTP_HEADER_VAULT){
+            std::string_view ref(value,stop-value);
+            if(ref.size()<=11||ref.size()>128||ref.substr(0,11)!="api-header-")return false;
+        }
+        out[count++]={source,name,value};p=stop+1;
+    }
+    return true;
+}
 const Requests::Entry* Requests::find(tw_owner owner, tw_handle h) const {
     for (const auto& e:entries_) if (e.state!=State::Free && same(e.owner,owner) && same(e.handle,h)) return &e;
     return nullptr;
@@ -93,11 +138,13 @@ void Requests::drop(Entry& e) {
     events_.clear_subject(e.owner,e.handle);
     e={};
 }
-tw_status Requests::submit(tw_owner owner, const tw_request_spec& s, tw_handle& out) {
+tw_status Requests::submit(tw_owner owner, const tw_request_spec& s, tw_handle& out,const tw_http_headers& headers) {
     out={};
     if (s.kind<TW_STORAGE_READ || s.kind>TW_NETWORK_HTTPS || s.flags&~TW_REQUEST_BACKGROUND ||
         !s.target_length || s.target_length>TW_URL_MAX || s.target[s.target_length]!=0 ||
         s.body.length>TW_PAYLOAD_MAX) return TW_INVALID;
+    std::array<HttpHeader,TW_HTTP_HEADER_COUNT> parsed{};size_t count=0;
+    if(!http_headers_parse(headers,parsed,count)||(count&&s.kind!=TW_NETWORK_HTTPS))return TW_INVALID;
     std::string_view target(s.target,s.target_length);
     auto rc=owners_.authorize(owner,required(s.kind,s.flags));
     if (rc!=TW_OK) return rc;
@@ -124,6 +171,7 @@ tw_status Requests::submit(tw_owner owner, const tw_request_spec& s, tw_handle& 
         // Copy only active fields (do not leak unrelated bytes from tail buffers).
         e.spec=s; std::memset(e.spec.target+s.target_length,0,sizeof(e.spec.target)-s.target_length);
         e.spec.body=sanitize(s.body);
+        e.headers={};e.headers.length=headers.length;memcpy(e.headers.bytes,headers.bytes,headers.length);
         return TW_OK;
     }
     return TW_BUSY;
@@ -143,11 +191,11 @@ tw_status Requests::next(bool available, tw_owner fg, uint64_t now, RequestJob& 
         Authority endpoint{};
         if (!https_authority({best->spec.target,best->spec.target_length},endpoint) ||
             !policy_ || !policy_(out.identity,endpoint)) {
-            best->result.status=TW_DENIED; best->completion_ms=now; best->state=State::Ready; notify(); out={}; return TW_DENIED;
+            best->headers={};best->result.status=TW_DENIED; best->completion_ms=now; best->state=State::Ready; notify(); out={}; return TW_DENIED;
         }
     }
     best->state=State::InFlight;
-    out.handle=best->handle; out.spec=best->spec;
+    out.handle=best->handle; out.spec=best->spec;out.headers=best->headers;best->headers={};
     return TW_OK;
 }
 tw_status Requests::complete(tw_owner owner, tw_handle h, const tw_request_result& result, uint64_t now) {
@@ -161,7 +209,7 @@ tw_status Requests::complete(tw_owner owner, tw_handle h, const tw_request_resul
         // Worker has ACKed; surface a bounded error, never strand the slot.
         e->result={}; e->result.status=TW_IO_ERROR;
     } else { e->result=result; e->result.body=sanitize(result.body); }
-    e->completion_ms=now; e->state=State::Ready; notify();
+    e->headers={};e->completion_ms=now; e->state=State::Ready; notify();
     return TW_OK;
 }
 tw_status Requests::cancel(tw_owner owner, tw_handle h) {

@@ -48,6 +48,11 @@ Result remove(const char* id);
 // untrusted addon API. In Unlocked mode the allowlist is bypassed.
 // Exact lookup by opaque ID or structured reference; references never grant access.
 Result get(ToolId caller,const char* id_or_reference,Record&);
+// Host-only SDK HTTP credential resolver; always requires explicit SDK HTTPS
+// grant, exact add-on identity, origin and header name, even while unlocked.
+constexpr char sdk_https_grant[]="SDK HTTPS";
+Result get_http_header(const char* package,const char* tool,const char* origin,
+                       const char* header,const char* reference,char (&out)[513]);
 // Build a case-sensitive reference with percent-encoded item bytes.
 bool make_reference(const char* tool,const char* feature,const char* item,char out[reference_size]);
 // Prefer the first authorized preferred record in a reference namespace;

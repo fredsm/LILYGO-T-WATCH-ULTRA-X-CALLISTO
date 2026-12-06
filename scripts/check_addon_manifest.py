@@ -69,6 +69,15 @@ def validate_manifest(raw):
         _validate_name(tool["name"])
         if "abi" in tool and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", tool["abi"]):
             raise ValueError("Invalid ABI tag")
+        if "https_origins" in tool:
+            if manifest["sdk"]["major"] != 1 or manifest["sdk"]["minor"] < 4 or "network.https" not in tool.get("permissions", []):
+                raise ValueError("HTTPS origins require SDK 1.4 and network.https")
+            for origin in tool["https_origins"]:
+                match = re.fullmatch(r"https://([a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?", origin)
+                if not match or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in match[1].split(".")):
+                    raise ValueError("Invalid HTTPS origin")
+                if match[2] and (int(match[2]) == 443 or int(match[2]) > 65535):
+                    raise ValueError("Invalid or noncanonical HTTPS origin port")
         for key in ("entry", "ui", "icon"):
             if key not in tool:
                 continue

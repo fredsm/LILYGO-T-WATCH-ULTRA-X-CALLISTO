@@ -62,7 +62,8 @@ const tw_sdk_api ApiDispatch::api_ = {
     [](tw_owner o,tw_handle h,uint32_t offset,const tw_payload* in)->tw_status { if(!in)return TW_INVALID; CONTEXT(); return d->runtime_.memory.write(o,h,offset,*in); },
     [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.memory.free(o,h); },
     [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,false,key,*in,*out); },
-    [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,true,key,*in,*out); }
+    [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,true,key,*in,*out); },
+    [](tw_owner o,const tw_request_spec* s,const tw_http_headers* h,tw_handle* out)->tw_status { OUT(); if(!s||!h)return TW_INVALID; CONTEXT(); return d->runtime_.submit_request(o,*s,d->clock_(),*out,*h); }
 };
 #undef OUT
 #undef CONTEXT

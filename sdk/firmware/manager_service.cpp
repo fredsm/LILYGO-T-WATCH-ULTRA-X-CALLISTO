@@ -133,7 +133,7 @@ Result open_json(Manager& mgr,const std::string& ref,std::unique_ptr<ui::Launch>
             launch->heap_kib=t.heap_kib;
         }
         if(cancel.load())return Result::Cancelled;
-        launch->package=pkg.manifest.id;launch->tool=t.id;launch->requested=t.requested;launch->granted=grants;
+        launch->package=pkg.manifest.id;launch->tool=t.id;launch->requested=t.requested;launch->granted=grants;launch->https_origins=t.https_origins;
         result=std::move(launch);return Result::Ok;
     }
     return Result::NotFound;

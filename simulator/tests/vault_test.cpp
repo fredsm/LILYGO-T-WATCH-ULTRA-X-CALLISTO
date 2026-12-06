@@ -57,6 +57,25 @@ int main(){
     assert(get_preferred(ToolId::Wifi,"wifi-ssid-",Kind::Wifi,check)==Result::Ok&&!strcmp(check.title,"legacy"));
     assert(wifi_creds_pass_for("Home WiFi% /",legacy_password,sizeof(legacy_password))&&!strcmp(legacy_password,"new password"));
     assert(unlock(phrase)==Result::Ok);assert(vault::remove(wifiid)==Result::Ok);
+    // SDK header grants are destination/identity/header bound, even when unlocked.
+    Record api{};api.kind=Kind::Api;strcpy(api.title,"CF-Access-Client-Secret");strcpy(api.user,"example.test/main");
+    strcpy(api.detail,"https://watch.webtoweb.net");strcpy(api.secret,"test-token");
+    Grants sdk_grant{};strcpy(sdk_grant.refs[0],sdk_https_grant);
+    char apiid[id_size],secret[513];assert(add(api,sdk_grant,apiid,"api-header-home-secret")==Result::Ok);
+    auto header=[&](const char* package,const char* tool,const char* origin,const char* name){
+        return get_http_header(package,tool,origin,name,"api-header-home-secret",secret);
+    };
+    assert(header("example.test","main","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Ok&&!strcmp(secret,"test-token"));
+    assert(header("example.test","other","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Denied&&!secret[0]);
+    assert(header("other.test","main","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Denied&&!secret[0]);
+    assert(header("example.test","main","https://watch.webtoweb.net:444","CF-Access-Client-Secret")==Result::Denied&&!secret[0]);
+    assert(header("example.test","main","https://evil.test","CF-Access-Client-Secret")==Result::Denied&&!secret[0]);
+    assert(header("example.test","main","https://watch.webtoweb.net","Authorization")==Result::Denied&&!secret[0]);
+    auto_lock();assert(header("example.test","main","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Ok);
+    assert(set_locked()==Result::Ok);assert(header("example.test","main","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Locked&&!secret[0]);
+    assert(unlock(phrase)==Result::Ok);assert(set_grants(apiid,Grants{})==Result::Ok);
+    assert(header("example.test","main","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Denied&&!secret[0]);
+    assert(vault::remove(apiid)==Result::Ok);
     Record record{};record.kind=Kind::Credential;strcpy(record.title,"Private Title");strcpy(record.secret,"never plaintext secret");
     char personal[id_size],permitted[id_size],fileid[id_size];
     Grants none{},allow{};strcpy(allow.refs[0],"WiFi");strcpy(allow.refs[1],"Time");strcpy(allow.refs[2],"Task Mgr");

@@ -1,6 +1,7 @@
 #ifndef TWATCH_SDK_SERVICES_H
 #define TWATCH_SDK_SERVICES_H
 #include <twatch/events.h>
+#include <string.h>
 
 #define TW_PATH_MAX 128u
 #define TW_URL_MAX 512u
@@ -27,8 +28,8 @@ typedef uint32_t tw_http_method;
 #define TW_REQUEST_BACKGROUND UINT32_C(1)
 
 /* target is a canonical relative private path (storage), or HTTPS URL.
- * The host derives the storage root and checks endpoint policy. No credentials,
- * arbitrary headers, raw sockets, filesystem mounts or transport pointers. */
+ * The host derives the storage root and checks endpoint policy. No credentials or headers in this legacy structure; no raw sockets, filesystem
+ * mounts or transport pointers. Use the separate SDK 1.4 header block. */
 typedef struct {
     tw_request_kind kind;
     uint32_t flags;
@@ -39,6 +40,29 @@ typedef struct {
     char target[TW_URL_MAX + 1u];
     tw_payload body;
 } tw_request_spec;
+
+/* SDK 1.4: separate, bounded header block; the original request ABI is unchanged.
+ * Each entry is source byte, NUL-terminated name, NUL-terminated value/reference.
+ * Use the helper below; the host independently validates the entire block. */
+#define TW_HTTP_HEADER_BYTES 1024u
+#define TW_HTTP_HEADER_COUNT 6u
+#define TW_HTTP_HEADER_LITERAL 1u
+#define TW_HTTP_HEADER_VAULT 2u
+typedef struct {
+    uint16_t length;
+    uint8_t bytes[TW_HTTP_HEADER_BYTES];
+} tw_http_headers;
+static inline tw_status tw_http_header_add(tw_http_headers* headers,uint8_t source,
+                                           const char* name,const char* value) {
+    if(!headers||!name||!value||(source!=TW_HTTP_HEADER_LITERAL&&source!=TW_HTTP_HEADER_VAULT)||
+       headers->length>TW_HTTP_HEADER_BYTES)return TW_INVALID;
+    size_t n=strlen(name),v=strlen(value);
+    if(!n||n>63||v>512)return TW_INVALID;
+    if(n+v+3>TW_HTTP_HEADER_BYTES-headers->length)return TW_LIMIT;
+    uint8_t* p=headers->bytes+headers->length;
+    *p++=source;memcpy(p,name,n+1);memcpy(p+n+1,value,v+1);
+    headers->length+=(uint16_t)(n+v+3);return TW_OK;
+}
 
 typedef struct {
     tw_status status;

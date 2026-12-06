@@ -51,6 +51,9 @@ typedef struct {
      * Input and output must be distinct. Maximum plaintext 968 bytes. */
     tw_status (*encrypt_payload)(tw_owner, const uint8_t key[16], const tw_payload*, tw_payload*);
     tw_status (*decrypt_payload)(tw_owner, const uint8_t key[16], const tw_payload*, tw_payload*);
+    /* SDK 1.4: HTTPS request with optional bounded custom headers. Vault
+     * references are resolved by the host only for the approved identity/origin. */
+    tw_status (*request_submit_headers)(tw_owner, const tw_request_spec*, const tw_http_headers*, tw_handle*);
 } tw_sdk_api;
 
 /* Use with tw_sdk_check_header on the trusted readable table extent before

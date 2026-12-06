@@ -2,6 +2,7 @@
 #include "io_backend.h"
 #include "internal_flash_gate.h"
 #include "radio_manager.h"
+#include "vault_manager.h"
 #include <FFat.h>
 #include <WiFi.h>
 #include <cstring>
@@ -78,6 +79,7 @@ tw_request_result FirmwareIo::execute(const RequestJob& j,const std::atomic<bool
     if(!valid_identity(j.identity)||!j.spec.target_length||j.spec.target_length>TW_URL_MAX||
        j.spec.target[j.spec.target_length]||j.spec.body.length>TW_PAYLOAD_MAX)return result(TW_INVALID);
     if(j.spec.flags&~TW_REQUEST_BACKGROUND)return result(TW_INVALID);
+    if(j.spec.kind!=TW_NETWORK_HTTPS&&j.headers.length)return result(TW_INVALID);
     if((j.spec.flags&TW_REQUEST_BACKGROUND)&&!(j.identity.granted&TW_PERM_BACKGROUND))return result(TW_DENIED);
     if(j.spec.kind==TW_NETWORK_HTTPS){
         if(!(j.identity.granted&TW_PERM_NETWORK_HTTPS))return result(TW_DENIED);
@@ -146,6 +148,8 @@ tw_request_result FirmwareIo::storage(const RequestJob& j,const std::atomic<bool
 tw_request_result FirmwareIo::https(const RequestJob& j,const std::atomic<bool>& cancel){
     const auto& s=j.spec;Authority a{};
     if(!https_authority({s.target,s.target_length},a)||s.method<TW_HTTP_GET||s.method>TW_HTTP_DELETE||!s.read_limit||s.read_limit>TW_PAYLOAD_MAX||s.offset||(s.method==TW_HTTP_GET&&s.body.length))return result(TW_INVALID);
+    std::array<HttpHeader,TW_HTTP_HEADER_COUNT> headers{};size_t header_count=0;
+    if(!http_headers_parse(j.headers,headers,header_count))return result(TW_INVALID);
     if(!policy_||!policy_(j.identity,a))return result(TW_DENIED);
     if(cancel.load())return result(TW_CANCELLED);
     char tool[64];snprintf(tool,sizeof(tool),"%s/%s",j.identity.package_id,j.identity.tool_id);
@@ -168,11 +172,32 @@ tw_request_result FirmwareIo::https(const RequestJob& j,const std::atomic<bool>&
     struct Cleanup {esp_http_client_handle_t h;~Cleanup(){esp_http_client_cleanup(h);}} cleanup{client};
     const esp_http_client_method_t methods[]={HTTP_METHOD_GET,HTTP_METHOD_POST,HTTP_METHOD_PUT,HTTP_METHOD_PATCH,HTTP_METHOD_DELETE};
     if(esp_http_client_set_method(client,methods[s.method-1])!=ESP_OK)return result(TW_IO_ERROR);
-    esp_http_client_set_header(client,"Accept-Encoding","identity");
-    if(s.body.length)esp_http_client_set_header(client,"Content-Type","application/json");
+    if(esp_http_client_set_header(client,"Accept-Encoding","identity")!=ESP_OK)return result(TW_IO_ERROR);
+    if(s.body.length&&esp_http_client_set_header(client,"Content-Type","application/json")!=ESP_OK)return result(TW_IO_ERROR);
+    // Resolve secrets only inside the firmware transport after endpoint
+    // authorization. Never return Vault values to Lua/native dispatch.
+    char origin[272];
+    if(a.port==443)snprintf(origin,sizeof(origin),"https://%s",a.host);
+    else snprintf(origin,sizeof(origin),"https://%s:%u",a.host,unsigned(a.port));
+    bool uses_vault=false;const auto vault_epoch=vault::session_epoch();
+    for(size_t i=0;i<header_count;++i){
+        const auto& h=headers[i];
+        struct Secret {char value[513]{};~Secret(){encryption::clear(value,sizeof(value));}} secret;
+        const char* value=h.value;
+        if(h.source==TW_HTTP_HEADER_VAULT){
+            uses_vault=true;
+            if(vault::get_http_header(j.identity.package_id,j.identity.tool_id,origin,h.name,h.value,secret.value)!=vault::Result::Ok)
+                return result(TW_DENIED);
+            value=secret.value;
+            if(!valid_http_header_value(value))return result(TW_INVALID);
+        }
+        if(esp_http_client_set_header(client,h.name,value)!=ESP_OK)return result(TW_IO_ERROR);
+    }
     const int64_t deadline=esp_timer_get_time()+15000000;
     auto gate=[&](){return cancel.load()||(radio_manager_stats().suspended||!radio_mode_allows(RadioKind::Wifi));};
     if(gate())return result(TW_CANCELLED);
+    if(uses_vault&&(vault::session_epoch()!=vault_epoch||vault::state()==vault::State::Locked))return result(TW_DENIED);
+    if(!network_access_enabled()&&!network_access_url(tool,s.target))return result(TW_DENIED);
     if(esp_http_client_open(client,s.body.length)!=ESP_OK)return result(TW_IO_ERROR);
     for(unsigned pos=0;pos<s.body.length;){
         if(gate())return result(TW_CANCELLED);

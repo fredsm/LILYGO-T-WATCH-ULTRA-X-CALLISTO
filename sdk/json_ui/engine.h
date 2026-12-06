@@ -10,6 +10,7 @@ struct Launch {
     tw_permissions requested=0,granted=0;
     std::string script; // empty for JSON-only tools
     uint16_t heap_kib=128;
+    std::vector<std::string> https_origins;
 };
 // Host-owned declarative interpreter with optional bounded Lua callbacks.
 // JSON-only tools have no script callbacks, filesystem or background jobs. Methods run

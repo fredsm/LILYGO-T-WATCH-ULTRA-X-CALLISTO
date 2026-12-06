@@ -31,11 +31,25 @@ struct RendererMock:Renderer {
 struct Io:IoBackend {
     unsigned count=0;
     tw_request_result execute(const RequestJob& j,const std::atomic<bool>& cancel)override{
-        ++count;assert(!cancel.load()&&j.spec.kind==TW_STORAGE_READ&&!strcmp(j.spec.target,"test.txt"));
+        ++count;assert(!cancel.load());
+        if(j.spec.kind==TW_NETWORK_HTTPS){
+            std::array<HttpHeader,TW_HTTP_HEADER_COUNT> headers{};size_t n=0;
+            assert(http_headers_parse(j.headers,headers,n)&&n==2);
+            bool literal=false,vault=false;
+            for(size_t i=0;i<n;++i){
+                auto& h=headers[i];
+                if(!strcmp(h.name,"X-Test"))literal=h.source==TW_HTTP_HEADER_LITERAL&&!strcmp(h.value,"value");
+                if(!strcmp(h.name,"CF-Access-Client-Secret"))vault=h.source==TW_HTTP_HEADER_VAULT&&!strcmp(h.value,"api-header-home-secret");
+            }
+            assert(literal&&vault&&!strcmp(j.spec.target,"https://example.test/test"));
+            tw_request_result r{};r.status=TW_OK;r.detail=200;r.body.length=2;memcpy(r.body.bytes,"ok",2);return r;
+        }
+        assert(j.spec.kind==TW_STORAGE_READ&&!strcmp(j.spec.target,"test.txt"));
         tw_request_result r{};r.status=TW_OK;r.body.length=5;memcpy(r.body.bytes,"saved",5);return r;
     }
 };
 struct Test {
+    explicit Test(NetworkPolicy policy=nullptr):transport(policy){}
     Transport transport;
     RendererMock renderer;
     Io io;
@@ -63,6 +77,10 @@ function on_start()
     local rc,v=watch.battery()
     assert(rc==watch.DENIED and v==nil)
     assert(watch.https("GET","https://example.test/test")==watch.DENIED)
+    assert(watch.https("GET","https://example.test/test",nil,false,{["X-Test"]="ok"})==watch.DENIED)
+    assert(watch.https("GET","https://example.test/test",nil,false,{["CF-Access-Client-Secret"]={vault="api-header-home-secret"}})==watch.DENIED)
+    assert(watch.https("GET","https://example.test/test",nil,false,{Host="evil.test"})==watch.INVALID)
+    assert(watch.https("GET","https://example.test/test",nil,false,{["X-Test"]="a\r\nb"})==watch.INVALID)
     assert(watch.encrypt_payload("0123456789abcdef","secret")==watch.DENIED)
     assert(watch.set_text("result","Lua ready")==0)
 end
@@ -81,6 +99,25 @@ end
     t.event(t.renderer.field,TW_EVENT_SUBMIT,"private");assert(t.engine.active());
     t.transport.ui_visibility(false);t.pump();assert(!t.transport.post_input({}));t.transport.ui_visibility(true);t.pump();
     t.exit();
+    // Approved request with both header sources reaches the mock worker.
+    Test net([](const tw_identity& id,const Authority& a){return !strcmp(id.package_id,"net.example.lua")&&!strcmp(a.host,"example.test")&&a.port==443;});
+    net.start(R"(
+function on_start()
+    local rc, token=watch.https("GET","https://example.test/test",nil,false,{
+        ["X-Test"]="value",
+        ["CF-Access-Client-Secret"]={vault="api-header-home-secret"}
+    })
+    assert(rc==0 and token)
+    assert(watch.https("GET","https://other.test/test")==watch.DENIED)
+end
+function on_event(kind,id,value,text,token,status)
+    if kind=="https" then
+        assert(status==0 and text=="ok")
+        watch.set_text("result","Headers passed")
+    end
+end
+)",TW_PERM_NETWORK_HTTPS);
+    assert(net.engine.active()&&net.io.count==1&&!strcmp(net.renderer.text(),"Headers passed"));net.exit();
     // Fresh VM, timers and asynchronous storage via the same SDK request broker.
     Test s;
     s.start(R"(

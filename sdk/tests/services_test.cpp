@@ -48,7 +48,27 @@ int main() {
     http.flags=TW_REQUEST_BACKGROUND;
     assert(r.requests.submit(a,http,req)==TW_DENIED);
     http.flags=0;
-    assert(r.requests.submit(a,http,req)==TW_OK);
+    tw_http_headers headers{};
+    assert(tw_http_header_add(&headers,TW_HTTP_HEADER_LITERAL,"Content-Type","application/json")==TW_OK);
+    assert(tw_http_header_add(&headers,TW_HTTP_HEADER_VAULT,"CF-Access-Client-Secret","api-header-home-secret")==TW_OK);
+    assert(tw_http_header_add(&headers,TW_HTTP_HEADER_LITERAL,"CF-Access-Client-Id","test-client")==TW_OK);
+    std::array<HttpHeader,TW_HTTP_HEADER_COUNT> parsed{};size_t count=0;
+    assert(http_headers_parse(headers,parsed,count)&&count==3);
+    assert(parsed[1].source==TW_HTTP_HEADER_VAULT&&!strcmp(parsed[1].value,"api-header-home-secret"));
+    for(const char* name:{"Host","content-LENGTH","Transfer-Encoding","Connection","Proxy-Authorization","X-Forwarded-Host","Accept-Encoding","Bad Name","X:Header"}){
+        tw_http_headers bad{};assert(tw_http_header_add(&bad,TW_HTTP_HEADER_LITERAL,name,"test")==TW_OK);
+        assert(r.requests.submit(a,http,req,bad)==TW_INVALID);
+    }
+    auto bad=headers;assert(tw_http_header_add(&bad,TW_HTTP_HEADER_LITERAL,"content-type","duplicate")==TW_OK);
+    assert(r.requests.submit(a,http,req,bad)==TW_INVALID);
+    bad={};assert(tw_http_header_add(&bad,TW_HTTP_HEADER_LITERAL,"X-Test","ok\r\nHost: evil")==TW_OK);
+    assert(r.requests.submit(a,http,req,bad)==TW_INVALID);
+    bad=headers;--bad.length;assert(r.requests.submit(a,http,req,bad)==TW_INVALID);
+    bad={};assert(tw_http_header_add(&bad,TW_HTTP_HEADER_VAULT,"Authorization","wifi-ssid-home")==TW_OK);
+    assert(r.requests.submit(a,http,req,bad)==TW_INVALID);
+    assert(r.requests.submit(a,spec(TW_STORAGE_READ,"data.json"),req,headers)==TW_INVALID);
+    assert(r.requests.submit(a,spec(TW_NETWORK_HTTPS,"https://other.example/api"),req,headers)==TW_DENIED);
+    assert(r.requests.submit(a,http,req,headers)==TW_OK);
     auto file=spec(TW_STORAGE_READ,"data.json");
     assert(r.requests.submit(a,file,read)==TW_OK);
     auto replace=spec(TW_STORAGE_REPLACE,"data.json"); replace.body.length=3;
@@ -58,6 +78,7 @@ int main() {
     assert(r.next_job(1,job)==TW_NOT_FOUND);
     r.ui.available(true); assert(r.next_job(1,job)==TW_OK && same(job.handle,req));
     assert(std::strcmp(job.identity.tool_id,"app")==0);
+    assert(http_headers_parse(job.headers,parsed,count)&&count==3&&!strcmp(parsed[2].value,"test-client"));
     assert(r.next_job(1,job)==TW_BUSY);
     tw_request_result reply{}; reply.status=TW_OK; reply.detail=200; reply.body.length=2;
     std::memcpy(reply.body.bytes,"ok",2);

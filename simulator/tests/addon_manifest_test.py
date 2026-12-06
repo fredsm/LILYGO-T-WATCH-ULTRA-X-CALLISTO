@@ -69,6 +69,18 @@ class ManifestContract(unittest.TestCase):
         self.manifest["tools"][0]["permissions"] = ["diagnostics.read"]
         self.check()
 
+    def test_https_origins(self):
+        self.manifest["sdk"] = {"major": 1, "minor": 4}
+        tool = self.manifest["tools"][0]
+        tool["permissions"] = ["network.https"]
+        tool["https_origins"] = ["https://watch.webtoweb.net", "https://other.test:444"]
+        self.check()
+        tool["https_origins"] = ["https://watch.webtoweb.net:443"]
+        self.invalid()
+        tool["https_origins"] = ["https://watch.webtoweb.net"]
+        tool["permissions"] = []
+        self.invalid()
+
     def test_permission_unknown(self):
         self.manifest["tools"][0]["permissions"] = ["hardware.raw"]
         self.invalid()

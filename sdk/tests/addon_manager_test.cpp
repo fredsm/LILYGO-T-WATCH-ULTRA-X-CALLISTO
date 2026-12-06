@@ -32,6 +32,23 @@ int main(){
     assert(parse_manifest(manifest("01.0.0"),m)==Result::Invalid);
     assert(parse_manifest(manifest("1.0.0","\"power.read\",\"power.read\""),m)==Result::Invalid);
     assert(!tool_reference("addon:net.test.demo/../x"));assert(tool_reference("addon:net.test.demo/main"));
+    // Signed origins must be canonical, explicitly requested and SDK 1.4.
+    auto network_manifest=[](const char* version,const char* origin){
+        return std::string("{\"manifest_version\":1,\"id\":\"net.test.demo\",\"name\":\"Demo\",\"version\":\"")+version+
+            "\",\"sdk\":{\"major\":1,\"minor\":4},\"tools\":[{\"id\":\"main\",\"name\":\"Demo\",\"runtime\":\"json\",\"ui\":\"ui/main.json\",\"permissions\":[\"network.https\"],\"https_origins\":[\""+origin+"\"]}]}";
+    };
+    assert(parse_manifest(network_manifest("1.0.0","https://watch.webtoweb.net"),m)==Result::Ok&&m.tools[0].https_origins.size()==1);
+    for(const char* invalid:{"http://watch.webtoweb.net","https://watch.webtoweb.net/","https://user@watch.webtoweb.net","https://watch.webtoweb.net:443","https://*.webtoweb.net"})
+        assert(parse_manifest(network_manifest("1.0.0",invalid),m)==Result::Invalid);
+    {
+        Memory net;Manager endpoints(net,crypto);assert(endpoints.recover()==Result::Ok);
+        assert(endpoints.install_direct(archive(key,network_manifest("1.0.0","https://watch.webtoweb.net")),true)==Result::Ok);
+        assert(endpoints.set_tool("net.test.demo","main",true,TW_PERM_NETWORK_HTTPS,true)==Result::Ok);
+        assert(endpoints.install_direct(archive(key,network_manifest("1.1.0","https://watch.webtoweb.net")),true)==Result::Ok);
+        assert(endpoints.eligible("addon:net.test.demo/main"));
+        assert(endpoints.install_direct(archive(key,network_manifest("1.2.0","https://other.webtoweb.net")),true)==Result::Ok);
+        assert(!endpoints.eligible("addon:net.test.demo/main")&&!(endpoints.find("net.test.demo")->choices[0].granted&TW_PERM_NETWORK_HTTPS));
+    }
     auto one=archive(key,manifest("1.0.0","\"power.read\""));
     auto two=archive(key,manifest("1.1.0","\"power.read\",\"time.read\"",",{\"id\":\"extra\",\"name\":\"Extra\",\"runtime\":\"json\",\"ui\":\"ui/main.json\"}"));
     auto a=archive(key,manifest("1.0.0"),"../bad");Package pkg;assert(verify_package(a,crypto,pkg)==Result::Invalid);

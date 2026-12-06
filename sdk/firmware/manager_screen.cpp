@@ -91,6 +91,12 @@ void rebuild(){
               confirm.action==Action::SetAutoStart?"Start this approved Lua tool automatically after watch boot, even if locked?":
               "Grant permissions: "+permission_names(confirm.grants)+"?");
         if(confirm.action==Action::ImportSdBatch)for(auto& f:confirm.files)label(f);
+        if(confirm.action==Action::SetTool&&(confirm.grants&TW_PERM_NETWORK_HTTPS)){
+            if(auto* p=installed(confirm.package))for(auto& t:p->manifest.tools)if(t.id==confirm.tool){
+                label(t.https_origins.empty()?"HTTPS: no approved origins (requests denied)":"Approve HTTPS origins:");
+                for(const auto& origin:t.https_origins)label(origin);
+            }
+        }
         button("Confirm",[](lv_event_t*){submit(confirm);});
         button("Cancel",[](lv_event_t*){confirm_pending=false;dirty=true;reset_scroll=true;});
         return;
@@ -139,6 +145,10 @@ void rebuild(){
                     button(t.runtime==Lua?"Open Lua tool":"Open JSON tool",[](lv_event_t* e){auto i=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(i<actions.size())addon_manager_launch(actions[i].value.c_str());},n);
                 }
                 label("Requested permissions: "+permission_names(t.requested)+"\nGranted: "+permission_names(c->granted));
+                if(t.requested&TW_PERM_NETWORK_HTTPS){
+                    label(t.https_origins.empty()?"HTTPS: no approved origins":"HTTPS origins:");
+                    for(const auto& origin:t.https_origins)label(origin);
+                }
                 if(globally_enabled&&c->enabled&&t.runtime==Lua&&(c->granted&TW_PERM_BACKGROUND)){
                     const std::string ref="addon:"+selection+"/"+t.id;
                     const bool running=json_background_running(ref.c_str()),pending=json_background_pending(ref.c_str());

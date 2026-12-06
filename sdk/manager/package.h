@@ -34,6 +34,7 @@ struct Tool {
     Runtime runtime=Json;
     tw_permissions requested=0;
     uint16_t heap_kib=128,image_kib=0;
+    std::vector<std::string> https_origins;
 };
 struct Manifest {
     std::string id,name;

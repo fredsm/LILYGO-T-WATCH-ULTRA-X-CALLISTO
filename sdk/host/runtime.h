@@ -38,15 +38,15 @@ public:
         if(!foreground(owner)&&!(spec.flags&TW_TIMER_BACKGROUND))return TW_DENIED;
         return timers.start(owner,spec,now,out);
     }
-    tw_status submit_request(tw_owner owner,const tw_request_spec& spec,uint64_t now,tw_handle& out) {
+    tw_status submit_request(tw_owner owner,const tw_request_spec& spec,uint64_t now,tw_handle& out,const tw_http_headers& headers={}) {
         out={};
         if(!foreground(owner)&&!(spec.flags&TW_REQUEST_BACKGROUND))return TW_DENIED;
-        if(!(spec.flags&TW_REQUEST_BACKGROUND))return requests.submit(owner,spec,out);
+        if(!(spec.flags&TW_REQUEST_BACKGROUND))return requests.submit(owner,spec,out,headers);
         auto auth=owners.authorize(owner,TW_PERM_BACKGROUND);
         if(auth!=TW_OK)return auth;
         auto& stamp=background_request_[owner.slot-1];
         if(same(stamp.owner,owner)&&(now<stamp.ms||now-stamp.ms<1000))return TW_BUSY;
-        auto rc=requests.submit(owner,spec,out);
+        auto rc=requests.submit(owner,spec,out,headers);
         if(rc==TW_OK)stamp={owner,now};
         return rc;
     }

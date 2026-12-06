@@ -61,7 +61,7 @@ end
 | `watch.storage_read(path[, background])` | asynchronous private read |
 | `watch.storage_write(path, text[, background])` | asynchronous private replace |
 | `watch.storage_remove(path[, background])` | asynchronous private remove |
-| `watch.https(method, url[, body[, background]])` | still requires host HTTPS allowlist (default deny) |
+| `watch.https(method, url[, body[, background[, headers]]])` | requires approved signed manifest HTTPS origins (default deny); SDK 1.4 adds [custom headers](sdk-https-headers.md) |
 | `watch.background()` | detach once; permission + foreground required |
 | `on_background_start()` | required Lua function for headless launch; no visible scene |
 | `watch.foreground()` | boolean, UI availability for this owner |

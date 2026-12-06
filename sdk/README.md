@@ -26,3 +26,13 @@ operations to the candidate C API and Lua `watch` table. Add-ons with private
 storage permission can encrypt a payload before using normal storage requests.
 See [Encryption Manager](../docs/encryption-manager.md) for the format, exact
 APIs, limits, key ownership and desktop interoperability.
+
+### SDK 1.4 HTTPS origins and custom headers
+
+Add-ons can declare up to four exact HTTPS origins in a signed manifest.
+The existing Add-on Manager permission review shows each origin before
+granting `network.https`. New origins on update or rollback require fresh
+approval. Legacy manifests with no declared origins remain network-denied.
+
+See [HTTPS headers and Cloudflare Access](../docs/sdk-https-headers.md) for
+Lua and native contract examples, Vault configuration and bounds.

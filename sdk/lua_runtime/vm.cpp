@@ -153,7 +153,30 @@ int Vm::sdk_call(lua_State* L){
         req.kind=TW_NETWORK_HTTPS;req.target_length=uint16_t(n);std::memcpy(req.target,p,n);req.read_limit=TW_PAYLOAD_MAX;
         if(!lua_isnoneornil(L,3)){p=luaL_checklstring(L,3,&n);if(n>TW_PAYLOAD_MAX)return number(L,TW_LIMIT,0);req.body.length=uint16_t(n);std::memcpy(req.body.bytes,p,n);}
         req.flags=lua_toboolean(L,4)?TW_REQUEST_BACKGROUND:0u;
-        tw_handle h{};auto rc=r.submit_request(o,req,s.now_,h);return number(L,rc,token(h));
+        tw_http_headers headers{};
+        if(!lua_isnoneornil(L,5)){
+            if(!lua_istable(L,5))return number(L,TW_INVALID,0);
+            lua_pushnil(L);
+            while(lua_next(L,5)){
+                if(lua_type(L,-2)!=LUA_TSTRING)return number(L,TW_INVALID,0);
+                size_t name_len=0,value_len=0;
+                const char* name=lua_tolstring(L,-2,&name_len);const char* value=nullptr;
+                uint8_t source=TW_HTTP_HEADER_LITERAL;
+                if(lua_type(L,-1)==LUA_TSTRING)value=lua_tolstring(L,-1,&value_len);
+                else if(lua_istable(L,-1)){
+                    source=TW_HTTP_HEADER_VAULT;
+                    lua_pushliteral(L,"vault");lua_rawget(L,-2);
+                    if(lua_type(L,-1)!=LUA_TSTRING)return number(L,TW_INVALID,0);
+                    value=lua_tolstring(L,-1,&value_len);
+                }
+                if(!value||strlen(name)!=name_len||strlen(value)!=value_len)return number(L,TW_INVALID,0);
+                auto rc=tw_http_header_add(&headers,source,name,value);
+                if(rc!=TW_OK)return number(L,rc,0);
+                if(source==TW_HTTP_HEADER_VAULT)lua_pop(L,1);
+                lua_pop(L,1);
+            }
+        }
+        tw_handle h{};auto rc=r.submit_request(o,req,s.now_,h,headers);return number(L,rc,token(h));
     }
     case MemAlloc:{
         if(!int_range(L,1,1,UINT32_MAX,v))return number(L,TW_INVALID,0);
@@ -203,6 +226,8 @@ int Vm::init(lua_State* L){
         lua_pushinteger(L,i);lua_pushcclosure(L,sdk_call,1);lua_setfield(L,-2,names[i]);
     }
     lua_pushinteger(L,TW_OK);lua_setfield(L,-2,"OK");
+    lua_pushinteger(L,TW_INVALID);lua_setfield(L,-2,"INVALID");
+    lua_pushinteger(L,TW_LIMIT);lua_setfield(L,-2,"LIMIT");
     lua_pushinteger(L,TW_DENIED);lua_setfield(L,-2,"DENIED");
     lua_pushinteger(L,TW_UNAVAILABLE);lua_setfield(L,-2,"UNAVAILABLE");
     lua_pushinteger(L,TW_BUSY);lua_setfield(L,-2,"BUSY");

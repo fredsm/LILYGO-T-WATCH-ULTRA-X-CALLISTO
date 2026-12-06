@@ -101,15 +101,16 @@ startup or callback error to the manager. It does not reboot the watch.
 | storage_read(path) | status, request token; asynchronous read up to 1024 bytes |
 | storage_write(path,bytes) | status, request token; asynchronous transactional replace |
 | storage_remove(path) | status, request token; asynchronous remove |
-| https(method,url[,body]) | status, request token; HTTPS permission **and host authority policy** |
+| https(method,url[,body[,background[,headers]]]) | status, request token; HTTPS permission **and host authority policy** |
 | cancel_request(token) | status; cooperative cancellation |
 
 Cached readings have a 5-second freshness limit. Missing permission or
 stale data is reported, never fabricated. Private storage is scoped by
 package and tool; the path is an SDK key, not an arbitrary filesystem
 path. HTTPS remains **default denied** even with the manifest grant:
-the production host authority allowlist UI/policy has not been added.
-No raw sockets, arbitrary headers, native FFI or radio control.
+SDK 1.4 requires exact signed manifest HTTPS origins approved in Add-on Manager.
+Bounded custom headers and Vault references are supported; see [HTTPS headers](sdk-https-headers.md).
+No raw sockets, native FFI or radio control.
 
 Allowed language primitives include basic Lua functions and math; no
 `io`, `os`, `debug`, `package`, `coroutine`, arbitrary dynamic code,

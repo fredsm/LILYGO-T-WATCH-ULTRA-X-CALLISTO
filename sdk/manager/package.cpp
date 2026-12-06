@@ -42,7 +42,7 @@ bool read_runtime(Reader& r,Runtime& rt){
     if(s=="json")rt=Json;else if(s=="lua")rt=Lua;else if(s=="elf")rt=Elf;else return false;return true;
 }
 bool read_tool(Reader& r,Tool& t){
-    const char*const keys[]={"id","name","runtime","entry","ui","icon","target","abi","permissions","resources"};
+    const char*const keys[]={"id","name","runtime","entry","ui","icon","target","abi","permissions","resources","https_origins"};
     uint32_t seen=0;bool image=false;
     bool ok=r.object(keys,7,[&](unsigned i){
         switch(i){
@@ -59,13 +59,19 @@ bool read_tool(Reader& r,Tool& t){
                 const tw_permissions masks[]={TW_PERM_POWER_READ,TW_PERM_TIME_READ,TW_PERM_SENSORS_READ,TW_PERM_GPS_READ,TW_PERM_STORAGE_PRIVATE,TW_PERM_NETWORK_HTTPS,TW_PERM_BLUETOOTH,TW_PERM_LORA,TW_PERM_AUDIO,TW_PERM_NOTIFICATIONS,TW_PERM_BACKGROUND,TW_PERM_DIAGNOSTICS};
                 return r.array(0,12,[&]{std::string s;if(!r.str(s,32))return false;for(unsigned k=0;k<12;++k)if(s==perms[k]){if(t.requested&masks[k])return false;t.requested|=masks[k];return true;}return false;});
             }
+            case 10:return r.array(1,4,[&]{
+                std::string origin;sdk::Authority a{};
+                if(!r.str(origin,128)||!sdk::https_origin(origin,a)||
+                   std::find(t.https_origins.begin(),t.https_origins.end(),origin)!=t.https_origins.end())return false;
+                t.https_origins.push_back(std::move(origin));return true;
+            });
             case 9:{
                 const char*const resource[]={"heap_kib","image_kib"};
                 return r.object(resource,0,[&](unsigned k){uint32_t v;if(!r.number(v,k?1:32,k?256:512))return false;if(k){t.image_kib=uint16_t(v);image=true;}else t.heap_kib=uint16_t(v);return true;});
             }
         }return false;
     },&seen);
-    if(!ok)return false;
+    if(!ok||(!t.https_origins.empty()&&!(t.requested&TW_PERM_NETWORK_HTTPS)))return false;
     if(t.runtime==Json)return (seen&(8|64|128))==0&&!t.ui.empty()&&!image;
     if(t.runtime==Lua)return (seen&(64|128))==0&&suffix(t.entry,".lua")&&!t.ui.empty()&&!image;
     if(!suffix(t.entry,".elf")||(seen&(64|128))!=(64|128))return false;
@@ -140,6 +146,7 @@ Result parse_manifest(std::string_view s,Manifest& out){
             case 5:return r.array(1,max_tools,[&]{Tool t;if(!read_tool(r,t))return false;for(auto& old:m.tools)if(old.id==t.id)return false;m.tools.push_back(std::move(t));return true;});
         }return false;
     })||!r.done())return Result::Invalid;
+    for(const auto& t:m.tools)if(!t.https_origins.empty()&&(m.major!=1||m.minor<4))return Result::Invalid;
     out=std::move(m);return Result::Ok;
 }
 Result verify_catalog(const Bytes& b,const Crypto& c,Catalog& out){

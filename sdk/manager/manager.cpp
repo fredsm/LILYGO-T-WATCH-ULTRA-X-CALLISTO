@@ -65,6 +65,10 @@ std::vector<Choice> preserve(const Installed* old,const Manifest& m){
                 c.granted=p->granted&t.requested;
                 // Newly requested permission or changed runtime needs a new approval.
                 c.enabled=p->enabled&&!(t.requested&~before->requested);
+                for(const auto& origin:t.https_origins)
+                    if(std::find(before->https_origins.begin(),before->https_origins.end(),origin)==before->https_origins.end()){
+                        c.granted&=~TW_PERM_NETWORK_HTTPS;c.enabled=false;break;
+                    }
             }
         }result.push_back(std::move(c));
     }return result;

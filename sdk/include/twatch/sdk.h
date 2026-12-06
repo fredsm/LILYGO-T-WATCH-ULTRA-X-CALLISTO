@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define TW_SDK_MAJOR 1u
-#define TW_SDK_MINOR 3u
+#define TW_SDK_MINOR 4u
 #define TW_PACKAGE_ID_MAX 96u
 #define TW_TOOL_ID_MAX 48u
 

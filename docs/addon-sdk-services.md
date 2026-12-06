@@ -131,6 +131,8 @@ owns File, TLS context, Wi-Fi/SD driver, or raw socket.
   no silent truncation. Host-approved credential alias and streaming/large
   payloads are later versioned extensions. Repository downloader has its
   own signed-catalog/redirect contract, not the general add-on HTTPS API.
+  SDK 1.4 implements bounded headers and origin-bound Vault references as a
+  separate API entry point; see [HTTPS headers](sdk-https-headers.md).
 - Completion retains its result if event queue is full; next event take or
   result release retries notification. Request result is retrieved once;
   handle retires, no duplicate completion. Queue-full submission has no

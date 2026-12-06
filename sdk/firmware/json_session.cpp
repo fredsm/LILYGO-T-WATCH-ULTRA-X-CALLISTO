@@ -33,11 +33,21 @@ struct Session {
     static void operator delete(void* p) noexcept {tw_memory::release(MemoryOwner::Addon,p,sizeof(Session));}
     static void operator delete(void* p,const std::nothrow_t&) noexcept {operator delete(p);}
 #endif
-    twatch::sdk::Transport transport;
+    std::string package,tool;
+    std::vector<std::string> https_origins;
+    bool endpoint(const tw_identity& id,const twatch::sdk::Authority& requested)const{
+        if(package!=id.package_id||tool!=id.tool_id)return false;
+        for(const auto& origin:https_origins){
+            twatch::sdk::Authority a{};
+            if(twatch::sdk::https_origin(origin,a)&&!strcmp(a.host,requested.host)&&a.port==requested.port)return true;
+        }
+        return false;
+    }
+    twatch::sdk::Transport transport{[this](const auto& id,const auto& a){return endpoint(id,a);}};
     twatch::sdk::LvglRenderer renderer{transport,clock_screen_show};
     ui::Engine engine{transport};
     lv_obj_t* start_screen=nullptr;
-    twatch::sdk::FirmwareIo io;
+    twatch::sdk::FirmwareIo io{[this](const auto& id,const auto& a){return endpoint(id,a);}};
     bool lua=false,needs_io=false;
     std::string reference;
     const char* error=nullptr;
@@ -159,6 +169,7 @@ void json_launch_completed(){
     auto s=std::unique_ptr<Session>(new(std::nothrow) Session);
     if(!s){report("Not enough memory for add-on",bg,ref);return;}
     if(!addon_sdk_attach(s->transport,s->renderer)){report("Another tool is active",bg,ref);return;}
+    s->package=launch->package;s->tool=launch->tool;s->https_origins=std::move(launch->https_origins);
     s->reference=ref;s->lua=!launch->script.empty();
     s->needs_io=s->lua&&(launch->granted&(TW_PERM_STORAGE_PRIVATE|TW_PERM_NETWORK_HTTPS));
     if(s->engine.start(std::move(*launch),bg)!=TW_OK){
