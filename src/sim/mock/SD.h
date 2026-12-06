@@ -9,6 +9,7 @@
 enum {FILE_READ,FILE_WRITE,FILE_APPEND};
 inline std::map<std::string,std::shared_ptr<std::string>> sim_sd_files;
 inline std::set<std::string> sim_sd_dirs;
+inline bool sim_sd_fail_upload_publish=false;
 class File {
  std::shared_ptr<std::string> bytes;size_t pos=0;bool writable=false;
  const bool* ready=&sim::hardware.sd_ready;
@@ -40,7 +41,7 @@ struct SimSD {
   auto& b=sim_sd_files[p];if(!b)b=std::make_shared<std::string>();if(mode==FILE_WRITE)b->clear();return File(b,true,mode==FILE_APPEND);
  }
  bool remove(const char* p){return sim::hardware.sd_ready&&sim_sd_files.erase(p)>0;}
- bool rename(const char* from,const char* to){if(!sim::hardware.sd_ready||sim_sd_files.count(to))return false;auto it=sim_sd_files.find(from);if(it==sim_sd_files.end())return false;sim_sd_files[to]=it->second;sim_sd_files.erase(it);return true;}
+ bool rename(const char* from,const char* to){if(sim_sd_fail_upload_publish&&std::string(from)=="/Panel/.upload.tmp"){sim_sd_fail_upload_publish=false;return false;}if(!sim::hardware.sd_ready||sim_sd_files.count(to))return false;auto it=sim_sd_files.find(from);if(it==sim_sd_files.end())return false;sim_sd_files[to]=it->second;sim_sd_files.erase(it);return true;}
  uint64_t totalBytes()const{return sim::hardware.sd_ready?32000000000ULL:0;}
  uint64_t usedBytes()const{if(!sim::hardware.sd_ready)return 0;uint64_t n=0;for(const auto& p:sim_sd_files)n+=p.second->size();return n;}
 };

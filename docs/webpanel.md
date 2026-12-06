@@ -17,7 +17,7 @@ command console. It uses the same firmware managers as the physical UI.
   certificates; there is no HTTP fallback.
 - All management routes require the token, held in browser memory only. Requests
   are restricted to the attached IPv4 subnet. No CORS or arbitrary console
-  commands. No remote PIN change, Vault unlock, sensitive record access, raw
+  commands. No remote PIN change, Vault unlock, sensitive record access, raw protected
   filesystem access, firmware flashing or radio attack execution.
 - Session closes on lock, shutdown, WiFi Off, Panel tool disabled, changed
   network address/disconnection, explicit stop, five minutes of authenticated
@@ -41,17 +41,10 @@ Measure actual TLS heap, largest free blocks, stack headroom, UI latency and
 display transfer load on real hardware before enabling screen capture.
 
 ## Phase 5: SD Card and IDWallet
-- Shared folders: `/Panel` for new files and folders, `/Addons` for signed
-  .twp package transfers, and read-only `/Layouts`,
-  `/Recordings`, `/Wardrive`, `/Pager`, `/PingSweeps`.
-- Paged directory listing, download/upload in bounded 3 KiB binary chunks
-  (binary download, base64url upload), up to 16 MiB per browser transfer. Uploads stage in
-  a hidden temporary file and publish only after the final byte count matches.
-  No overwrite; delete only files in writable shared paths, with browser
-  confirmation. Interrupted uploads stay hidden and are replaced on the next
-  upload. The SD card remains plain storage, not an encrypted Vault.
-- Traversal, ambiguous FAT aliases, private system files, the raw Vault and
-  IDWallet folders are not shared. Full SD access, USB and format stay local.
+- SD Card opens the root of the mounted SD card. Ordinary folders and files
+  can be browsed, created, edited (small UTF-8 text), renamed, moved, copied,
+  uploaded, downloaded and deleted; explicit recursive copy/delete is bounded.
+  See the SD management section below for protection and transfer limits.
 - List and create/edit/delete non-sensitive IDWallet cards. Mark a card as
   sensitive; subsequent details and mutations require the physical watch PIN.
   Sensitive card titles are redacted. Import a Catima CSV (and its adjacent
@@ -107,8 +100,8 @@ display transfer load on real hardware before enabling screen capture.
 - The ESP32 build validates the production TLS and API client code; actual
   hardware heap, TLS handshakes, storage throughput, power, and UI responsiveness
   need bench testing before enabling additional heavyweight functionality.
-- Remote firmware flashing, factory reset, format, raw secrets, and watch
-  emulation remain excluded; do not expose Panel directly to the Internet.
+- Remote firmware flashing, factory reset, raw secrets, and continuous watch
+  emulation remain excluded. SD format requires physical approval; do not expose Panel directly to the Internet.
 
 ## On-demand screen sharing
 
@@ -151,7 +144,7 @@ subnet restrictions and existing session expiry still apply.
   `/api/data/cancel` with that ID cancels pending work. Unclaimed results
   expire after 120 seconds. Cancellation cannot undo a durable operation
   that has already started. File transfer provides progress and cancellation;
-  no overwrite or cross-session resume.
+  explicit overwrite is supported; cross-session resume is not.
 - Screen Share offers native, half and quarter resolution with capture and
   transfer measurements. Reduced modes transmit approximately 402, 100.5
   and 25.3 KiB respectively; all still require the transient native capture
@@ -177,9 +170,8 @@ subnet restrictions and existing session expiry still apply.
   it is not a full restore image. The session log clears when Panel stops.
 
 Real-device performance, TLS interoperability, and browser touch operation
-still require hardware/bench verification. Full configuration restore, SD
-overwrite/resume across sessions, API payload previews, remote GPS track
-management and a separate browser-native barcode generator are not implemented by this pass.
+still require hardware/bench verification. SD transfer resume across sessions, API payload previews, remote GPS track
+management and a separate browser-native barcode generator remain excluded.
 
 ## Versioned Backup & Restore
 
@@ -187,3 +179,44 @@ The old non-restorable JSON configuration export is replaced by the common
 watch/Panel Backup & Restore feature. See [config-backup.md](config-backup.md)
 for coverage, strict same-build compatibility, on-watch PIN approval and
 recovery semantics.
+
+
+## Expanded SD card management
+
+Panel > SD Card supports the mounted card root, paged listings and search on
+the displayed page, empty-file and folder creation, multi-file upload, binary
+download, a 32 KiB UTF-8 text editor, explicit overwrite, cut/move, copy/paste
+and file/empty-folder or explicitly confirmed recursive deletion. The watch
+uses bounded 4.5 KiB upload and 8 KiB download chunks; FAT32 files can be up to
+4 GiB minus one byte, subject to session duration and actual throughput.
+Downloads above 64 MiB need browser streaming file-save support; use USB
+for very large transfers. Copy operations on the watch are limited to 16 MiB
+total, 2048 entries and eight levels per job. Recursive delete has the same
+entry/depth bounds and may be partially complete if interrupted. An ordinary
+file transfer does not resume across expired sessions.
+
+Overwrite is explicit. New bytes are staged and size-checked; the original is
+renamed to .panelbak before publishing the replacement. If publishing fails
+the original is restored, or the backup remains for recovery. Existing
+versioned .twb backups are not overwritten. Copy stages a .panelcopy tree,
+then publishes on success. Cancellation attempts to remove upload staging;
+an interrupted copy can leave a visible staging tree. File mutations that
+could conflict with active users use the exclusive storage worker. The browser
+cannot access the card while USB owns it.
+
+The SD status dashboard shows capacity, usage, worker counts, failures and
+latency. Initialize watch folders and read/write health check reuse native
+SD Manager maintenance; FAT32 format needs the typed ERASE SD CARD confirmation
+and physical watch PIN. USB mount also requires physical PIN; unmount requires
+safe ejection from the host. Approval expires after 60 seconds. Formatting
+erases **all** card contents, including protected Vault data and backups, and
+recreates the standard folder structure; backup off-card first.
+
+Private paths (Vault/VaultBackups, IDWallet, Settings, AddonData, legacy
+credentials, mesh channel keys, NFC captures, old Screenshots and sensitive
+audit captures) are not exposed through ordinary browser filesystem operations.
+FAT short aliases, traversal, hidden/ambiguous names and non-ASCII names are
+also refused. These protections apply to source and destination of every
+operation, not just the displayed list. Complete raw block access remains
+available using the explicitly authorized, exclusive USB storage handover.
+This is intentionally separate from Vault, IDWallet and SDK permission APIs.

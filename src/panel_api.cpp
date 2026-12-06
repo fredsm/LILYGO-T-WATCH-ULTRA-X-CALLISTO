@@ -1,3 +1,5 @@
+#include "sd_manager.h"
+#include "usb_sd.h"
 #include "config_backup.h"
 #include "firmware_version.h"
 #include "panel_api.h"
@@ -37,6 +39,7 @@
 #include <vector>
 #include <new>
 void clock_screen_get_local_time(struct tm*);
+void clock_screen_show();
 namespace {
 PanelReply reply(int code,const char* message){PanelReply r;r.status=code;r.body="{\"message\":\"";r.body+=message;r.body+="\"}";return r;}
 void quote(std::string& s,const char* p){
@@ -62,6 +65,50 @@ const char* names[]={"WiFi","Bluetooth","GPS","LoRa","NFC"};
 bool numeric(const std::string& text,unsigned max,unsigned& out){
     if(text.empty()||text.size()>10)return false;unsigned long n=0;
     for(char c:text){if(c<'0'||c>'9'||unsigned(c-'0')>max||n>(max-unsigned(c-'0'))/10ul)return false;n=n*10+unsigned(c-'0');if(n>max)return false;}out=unsigned(n);return true;
+}
+enum class SdApproval:uint8_t { None, Format, UsbMount };
+SdApproval sd_approval=SdApproval::None;
+uint32_t sd_approval_generation=0,sd_approval_at=0;
+bool sd_panel_job=false,sd_panel_format=false;
+const char* sd_panel_message="Ready";
+void sd_panel_tick(){
+    if(sd_approval!=SdApproval::None&&!pin_challenge_is_active()){sd_approval=SdApproval::None;sd_panel_message="Approval cancelled";}
+    if(sd_approval!=SdApproval::None&&millis()-sd_approval_at>=60000){sd_approval=SdApproval::None;pin_challenge_back();sd_panel_message="Approval expired";}
+    if(sd_panel_job){
+        sd_manager_poll();
+        if(!sd_manager_busy()){sd_panel_job=false;sd_panel_message=sd_manager_view().success?"Maintenance completed":"Maintenance failed";if(sd_panel_format){sd_panel_format=false;storage_request_usage();}}
+    }
+}
+bool sd_approval_request(SdApproval choice){
+    sd_panel_tick();
+    auto st=storage_stats();
+    if(sd_approval!=SdApproval::None||sd_manager_busy()||!pin_settings_configured()||!st.media||st.usb_owned||!st.accepting)return false;
+    sd_approval=choice;sd_approval_generation=st.media_generation;sd_approval_at=millis();
+    if(!pin_challenge_show(choice==SdApproval::Format?"ERASE SD CARD":"USB SD MOUNT",[](bool ok){
+        auto action=sd_approval;sd_approval=SdApproval::None;
+        if(!ok||action==SdApproval::None||!webpanel_is_running()||pin_lock_active()||power_screen_off()||!tool_policy_enabled("SD Manager")||sd_approval_generation!=storage_stats().media_generation){sd_panel_message="Approval cancelled or card/session changed";}
+        else if(action==SdApproval::Format){
+            // Revoke all unlocked Vault access before erasing its backing card.
+            if(vault::configured()&&vault::state()!=vault::State::Locked&&vault::set_locked()!=vault::Result::Ok)sd_panel_message="Could not lock Vault; format refused";
+            else{panel_data_close();sd_panel_job=sd_manager_start(SdAction::Format,"/","",0,sd_approval_generation);sd_panel_format=sd_panel_job;sd_panel_message=sd_panel_job?"Formatting card":"SD busy; stop SD users and retry";}
+        }else sd_panel_message=usb_sd_start()?"USB storage mounted":"USB mount failed; card busy";
+        if(!pin_lock_active()&&!power_screen_off())clock_screen_show();
+    })){sd_approval=SdApproval::None;return false;}
+    sd_panel_message="Awaiting physical watch PIN";return true;
+}
+PanelReply sd_status(){
+    sd_panel_tick();auto st=storage_stats();auto usage=storage_usage();
+    if(st.accepting&&!usage.valid&&!usage.pending&&!sd_manager_busy())storage_request_usage();
+    usage=storage_usage();
+    PanelReply r;auto& s=r.body;s="{\"status\":";quote(s,sd_panel_message);
+    flag(s,"media",st.media);flag(s,"usb",st.usb_owned);flag(s,"host_active",usb_sd_host_active());
+    flag(s,"accepting",st.accepting);flag(s,"remount",storage_needs_remount());
+    flag(s,"busy",sd_manager_busy()||st.maintenance_busy);flag(s,"approval",sd_approval!=SdApproval::None);
+    flag(s,"usage_valid",usage.valid);flag(s,"usage_pending",usage.pending);
+    s+=",\"total\":"+std::to_string(usage.total)+",\"used\":"+std::to_string(usage.used);
+    number(s,"generation",st.media_generation);number(s,"queued",st.pending);number(s,"local_users",st.local_users);
+    number(s,"completed",st.completed);number(s,"failed",st.failed);number(s,"rejected",st.rejected);number(s,"cancelled",st.cancelled);number(s,"max_job_ms",st.max_job_ms);
+    field(s,"maintenance_result",sd_manager_view().message.c_str());s+='}';return r;
 }
 PanelReply status(){
     PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();auto c=status_cache_snapshot();
@@ -222,6 +269,7 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
 #endif
     if(!post){
         if(!strcmp(path,"/api/status"))return status();
+        if(!strcmp(path,"/api/sd/status"))return tool_policy_enabled("SD Manager")?sd_status():reply(403,"SD Manager disabled");
         if(!strcmp(path,"/api/addons"))return addons();
         if(!strcmp(path,"/api/time"))return time_config();
         if(!strcmp(path,"/api/wifi"))return wifi_config();
@@ -234,6 +282,23 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         if(!strcmp(path,"/api/network"))return activity();
         if(!strcmp(path,"/api/layout")){PanelReply r;r.type="text/plain";if(!layout_active_text(r.body))return reply(503,"Layout unavailable");return r;}
     }else{
+        if(!strncmp(path,"/api/sd/",8)){
+            if(!tool_policy_enabled("SD Manager"))return reply(403,"SD Manager disabled");
+            if(!strcmp(path,"/api/sd/refresh")&&body.empty())return reply(storage_request_usage()?202:409,"Storage usage refresh");
+            if(!strcmp(path,"/api/sd/format")&&body=="ERASE SD CARD")return reply(sd_approval_request(SdApproval::Format)?202:409,"Confirm format with the physical Watch PIN");
+            if(!strcmp(path,"/api/sd/usb/mount")&&body.empty())return reply(sd_approval_request(SdApproval::UsbMount)?202:409,"Confirm USB mount with the physical Watch PIN");
+            if(!strcmp(path,"/api/sd/usb/unmount")&&body=="HOST EJECTED"){
+                if(usb_sd_host_active())return reply(409,"Host still accessing card; eject safely first");
+                usb_sd_stop();sd_panel_message="USB unmounted; waiting for remount";return reply(200,sd_panel_message);
+            }
+            if(body.empty()&&(!strcmp(path,"/api/sd/check")||!strcmp(path,"/api/sd/initialize"))){
+                if(sd_manager_busy()||sd_approval!=SdApproval::None)return reply(409,"SD maintenance or approval pending");
+                sd_panel_job=sd_manager_start(!strcmp(path,"/api/sd/check")?SdAction::Check:SdAction::Initialize);
+                if(sd_panel_job)sd_panel_message="Maintenance running";
+                return reply(sd_panel_job?202:409,sd_panel_job?"Maintenance queued":"SD busy; try again");
+            }
+            return reply(400,"Invalid SD operation");
+        }
         if(!strcmp(path,"/api/backup/create")&&body.empty()){
             std::string name,message;if(!config_backup_create(name,message))return reply(503,message.c_str());
             PanelReply r;r.body="{\"name\":";quote(r.body,name.c_str());r.body+='}';return r;
@@ -312,13 +377,13 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
 }
 
 void panel_api_tick(){
-    panel_screen_tick();
+    panel_screen_tick();sd_panel_tick();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&!manager_busy())panel_addon_job=false;
 #endif
 }
 void panel_api_close(){
-    audit_count=audit_next=0;
+    audit_count=audit_next=0;sd_approval=SdApproval::None;sd_panel_message="Ready";
     panel_screen_close();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&manager_busy())manager_cancel();

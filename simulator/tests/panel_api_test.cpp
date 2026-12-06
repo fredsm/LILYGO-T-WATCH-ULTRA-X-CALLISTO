@@ -132,6 +132,57 @@ int main(){
     CHECK(job("upload/end","/Panel/base64.bin\n4").status==200);
     CHECK(job("read","/Panel/base64.bin\n0").body=="000102ff");
     CHECK(job("upload/begin","/Panel/test.bin").status==409);
+    // General SD browser, including root files, arbitrary folders and tree operations.
+    CHECK(job("mkdir","/My Docs").status==200);
+    CHECK(job("create","/root.txt").status==200);
+    CHECK(job("upload/begin","/My Docs/large.bin").status==200);
+    CHECK(job("upload/chunk64",std::string("/My Docs/large.bin\n0\n")+std::string(6144,'A')).status==200);
+    CHECK(job("upload/chunk64",std::string("/My Docs/large.bin\n4608\n")+std::string(6144,'A')).status==200);
+    CHECK(job("upload/end","/My Docs/large.bin\n9216").status==200);
+    CHECK(job("read/binary","/My Docs/large.bin\n0").body.size()==8192);
+    CHECK(job("read/binary","/My Docs/large.bin\n8192").body.size()==1024);
+
+    CHECK(job("browse","/\n0").body.find("My Docs")!=std::string::npos);
+    CHECK(job("move","/root.txt\n/My Docs/test.txt").status==200);
+    CHECK(job("upload/begin","/My Docs/test.txt\noverwrite").status==200);
+    CHECK(job("upload/chunk64","/My Docs/test.txt\n0\nYWJj").status==200);
+    CHECK(job("upload/end","/My Docs/test.txt\n3").status==200);
+    CHECK(job("read","/My Docs/test.txt\n0").body=="616263");
+    CHECK(job("upload/begin","/My Docs/test.txt\noverwrite").status==200);
+    CHECK(job("upload/chunk64","/My Docs/test.txt\n0\nZA").status==200);
+    sim_sd_fail_upload_publish=true;
+    CHECK(job("upload/end","/My Docs/test.txt\n1").status==409);
+    CHECK(job("read","/My Docs/test.txt\n0").body=="616263");
+    CHECK(job("upload/abort","/My Docs/test.txt").status==200);
+    CHECK(!SD.exists("/Panel/.upload.tmp"));
+    CHECK(job("copy","/My Docs\n/Copy").status==200);
+    CHECK(job("read","/Copy/test.txt\n0").body=="616263");
+    CHECK(job("move","/Copy\n/Renamed").status==200);
+    CHECK(job("delete","/Renamed").status==409);
+    CHECK(job("delete/tree","/Renamed\nERASE").status==200);
+    CHECK(!SD.exists("/Renamed")&&!SD.exists("/Renamed/test.txt"));
+    CHECK(job("delete/tree","/My Docs\nERASE").status==200);
+    CHECK(job("browse","/VaUlT\n0").status==403);
+    CHECK(job("browse","/VAULTB~1\n0").status==403);
+    CHECK(job("browse","/IDWallet\n0").status==403);
+    CHECK(job("read","/Meshtastic/channels.txt\n0").status==403);
+    CHECK(job("move","/Meshtastic\n/Other").status==403);
+    CHECK(job("create","/Settings/unsafe.txt").status==403);
+    CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("total")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/sd/check","").status==202);
+    CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("verification passed")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/sd/format","").status==400);
+    CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==202);
+    CHECK(pin_challenge_is_active()&&pin_challenge_back());
+    CHECK(SD.exists("/Panel/test.bin"));
+    CHECK(panel_api_dispatch(true,"/api/sd/usb/mount","").status==202);
+    CHECK(pin_challenge_is_active());
+    for(const char* key:{"0","7","3","2"}){auto* label=find(lv_screen_active(),key);CHECK(label);lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);}
+    CHECK(storage_usb_owned());
+    CHECK(job("browse","/\n0").status==503);
+    CHECK(panel_api_dispatch(true,"/api/sd/usb/unmount","HOST EJECTED").status==200);
+    CHECK(!storage_usb_owned());
+
     CHECK(job("card/save","\nMembership\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n1").status==200);
     CHECK(job("card/read","00000001").status==403);
     CHECK(job("card/save","\nNormal Card\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n0").status==200);
@@ -250,6 +301,14 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/backup/create","").status==403);
     CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/input","1 h").status==403);
+    CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==403);
+    webpanel_stop();CHECK(webpanel_start_mode(PanelMode::Lan));
+    // Format only the simulated card, and only after physical PIN approval.
+    CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==202);
+    CHECK(SD.exists("/Panel/test.bin"));
+    for(const char* key:{"0","7","3","2"}){auto* label=find(lv_screen_active(),key);CHECK(label);lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);}
+    CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("FAT32 formatted")!=std::string::npos);
+    CHECK(!SD.exists("/Panel/test.bin")&&SD.exists("/Panel")&&SD.exists("/Backups"));
     pin_lock_activate();
     CHECK(!webpanel_is_running());
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);

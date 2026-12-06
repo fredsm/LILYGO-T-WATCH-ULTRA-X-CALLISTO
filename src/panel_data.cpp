@@ -21,7 +21,7 @@
 namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
-enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, Delete, Mkdir,
+enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree,
     Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultAdd, VaultSecret, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
 struct Job {Op op;uint32_t epoch,generation,vault_epoch;char body[8193];};
 std::atomic<uint32_t> epoch{1};
@@ -32,10 +32,11 @@ bool submitted_vault=false;
 uint32_t submitted_id=0,next_id=0,submitted_at=0;
 constexpr uint32_t job_deadline_ms=120000;
 PanelReply result;
-struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;};
+struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;bool overwrite=false;};
 Upload upload; // storage worker only
 constexpr char staging[]="/Panel/.upload.tmp";
-constexpr size_t chunk=3072, max_upload=16*1024*1024;
+constexpr size_t chunk=3072, upload_chunk=4608, binary_chunk=8192, max_upload=UINT32_MAX;
+constexpr size_t max_copy=16*1024*1024;
 PanelReply response(int code,const char* text){PanelReply r;r.status=code;r.type="text/plain";r.body=text;return r;}
 void wipe(std::string& s){if(!s.empty())encryption::clear(&s[0],s.size());std::string().swap(s);}
 void erase_result(){wipe(result.body);result=PanelReply{};}
@@ -59,22 +60,39 @@ bool fields(const char* input,std::vector<std::string>& out){
 }
 struct Fields {std::vector<std::string> v;~Fields(){for(auto& s:v)wipe(s);}};
 bool segment(const std::string& s){
-    if(s.empty()||s.size()>96||s.front()=='.'||s.back()=='.'||s.back()==' ')return false;
-    for(unsigned char c:s)if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==' '))return false;
+    if(s.empty()||s.size()>96||s.front()=='.'||s.front()==' '||s.back()=='.'||s.back()==' ')return false;
+    for(unsigned char c:s)if(c<32||c>=127||strchr("<>:\"/\\|?*~",c))return false;
     return true;
 }
-const char* roots[]={"/Panel","/Addons","/Backups","/Layouts","/Recordings","/Wardrive","/Pager","/PingSweeps"};
+std::string lower_ascii(std::string p){for(auto& c:p)if(c>='A'&&c<='Z')c=char(c+'a'-'A');return p;}
+bool under(const std::string& p,const char* root){size_t n=strlen(root);return p==root||(p.size()>n&&p.compare(0,n,root)==0&&p[n]=='/');}
+// Never bypass the per-tool security boundaries by raw SD access. FAT is
+// case-insensitive; ambiguous aliases and traversal components are rejected.
+bool protected_path(const std::string& p,bool write){
+    auto l=lower_ascii(p);
+    for(auto root:{"/vault","/vaultbackups","/idwallet","/addondata","/settings","/screenshots","/pwn","/eviltwin","/nfc"})
+        if(under(l,root))return true;
+    for(auto root:{"/wifi.txt","/wifi2.txt","/assist.txt","/nfc_before.txt","/nfc_after.txt","/meshtastic/channels.txt"})
+        if(l==root||(l.size()>strlen(root)&&l.compare(0,strlen(root),root)==0&&l[strlen(root)]=='.'))return true;
+    if(write&&(l=="/meshtastic"||l=="/backups"||l=="/addons"||l=="/panel"))return true;
+    return false;
+}
 bool path_ok(const std::string& p,bool write,bool root_allowed=true){
     if(p.size()>240||p.empty()||p.front()!='/')return false;
-    bool found=false;for(auto root:roots){size_t len=strlen(root);if(p==root||(p.size()>len&&p.compare(0,len,root)==0&&p[len]=='/')){
-        if(!strcmp(root,"/Backups")&&p.size()>len&&!config_backup_name_valid(p.c_str()+len+1))return false;
-        found=!write||!strcmp(root,"/Panel")||(!strcmp(root,"/Backups")&&p.size()>len+1&&config_backup_name_valid(p.c_str()+len+1))||(!strcmp(root,"/Addons")&&p.find('/',len+1)==p.npos&&p.size()>len+4&&p.compare(p.size()-4,4,".twp")==0);if(!root_allowed&&p.size()==len)return false;break;
-    }}if(!found)return false;
-    size_t pos=1;while(pos<p.size()){auto end=p.find('/',pos);if(end==p.npos)end=p.size();if(!segment(p.substr(pos,end-pos)))return false;pos=end+1;}return p.back()!='/';
+    if(p=="/")return root_allowed&&!write;
+    if(protected_path(p,write)||p.back()=='/')return false;
+    size_t pos=1;
+    while(pos<p.size()){auto end=p.find('/',pos);if(end==p.npos)end=p.size();if(!segment(p.substr(pos,end-pos)))return false;pos=end+1;}
+    auto l=lower_ascii(p);
+    if(under(l,"/backups")&&l!="/backups"&&!config_backup_name_valid(p.c_str()+9))return false;
+    return true;
 }
+std::string joined(const std::string& p,const std::string& name){return p=="/"?p+name:p+"/"+name;}
+std::string parent(const std::string& p){auto i=p.rfind('/');return i==0?"/":p.substr(0,i);}
+bool exclusive_op(Op op){return op==Op::Delete||op==Op::DeleteTree||op==Op::Move||op==Op::Copy||op==Op::UploadEnd||op==Op::UploadBegin||op==Op::UploadAbort;}
 bool directory(const std::string& p){
 #ifdef TWATCH_SIMULATOR
-    return sim_sd_dirs.count(p)>0;
+    return p=="/"||sim_sd_dirs.count(p)>0;
 #else
     auto f=SD.open(p.c_str(),FILE_READ);bool ok=f&&f.isDirectory();f.close();return ok;
 #endif
@@ -82,23 +100,23 @@ bool directory(const std::string& p){
 std::string basename(const std::string& p){auto pos=p.rfind('/');return pos==p.npos?p:p.substr(pos+1);}
 std::string hex(const uint8_t* p,size_t n){const char* chars="0123456789abcdef";std::string s;s.resize(n*2);for(size_t i=0;i<n;++i){s[i*2]=chars[p[i]>>4];s[i*2+1]=chars[p[i]&15];}return s;}
 bool base64url(const std::string& text,uint8_t* out,size_t& len){
-    len=0;uint32_t bits=0;unsigned count=0;if(text.size()%4==1||text.size()>chunk*4/3)return false;
+    len=0;uint32_t bits=0;unsigned count=0;if(text.size()%4==1||text.size()>upload_chunk*4/3)return false;
     for(char c:text){int v=c>='A'&&c<='Z'?c-'A':c>='a'&&c<='z'?c-'a'+26:c>='0'&&c<='9'?c-'0'+52:c=='-'?62:c=='_'?63:-1;if(v<0)return false;
-        bits=(bits<<6)|unsigned(v);count+=6;if(count>=8){count-=8;if(len>=chunk)return false;out[len++]=uint8_t(bits>>count);bits&=(1u<<count)-1;}}
+        bits=(bits<<6)|unsigned(v);count+=6;if(count>=8){count-=8;if(len>=upload_chunk)return false;out[len++]=uint8_t(bits>>count);bits&=(1u<<count)-1;}}
     return bits==0;
 }
 PanelReply browse(const std::string& p,size_t page){
     PanelReply r;auto& s=r.body;s="{\"entries\":[";size_t skip=page*32,count=0;bool more=false;
     auto add=[&](const std::string& name,bool dir,uint64_t size){
         if(!segment(name))return true;
+        auto full=joined(p,name);bool blocked=!path_ok(full,false);
         if(skip){--skip;return true;}if(count>=32){more=true;return false;}
-        if(count++)s+=',';s+="{\"name\":";quote(s,name);boolean(s,"directory",dir);num(s,"size",size);s+='}';return true;
+        if(count++)s+=',';s+="{\"name\":";quote(s,name);boolean(s,"directory",dir);boolean(s,"protected",blocked);boolean(s,"writable",path_ok(full,true,false));num(s,"size",blocked?0:size);s+='}';return true;
     };
-    if(p=="/"){for(auto root:roots)if(directory(root))add(root+1,true,0);}
-    else if(!path_ok(p,false)||!directory(p))return response(403,"Folder not shared or unavailable");
+    if(!path_ok(p,false)||!directory(p))return response(403,"Folder not shared or unavailable");
     else{
 #ifdef TWATCH_SIMULATOR
-        auto prefix=p+"/";
+        auto prefix=p=="/"?p:p+"/";
         for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.find('/',prefix.size())==d.npos)if(!add(basename(d),true,0))break;
         if(!more)for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0&&f.first.find('/',prefix.size())==f.first.npos)if(!add(basename(f.first),false,f.second->size()))break;
 #else
@@ -110,6 +128,97 @@ PanelReply browse(const std::string& p,size_t page){
     }
     s+=']';boolean(s,"more",more);s+='}';return r;
 }
+bool remove_empty(const std::string& path){
+    if(!directory(path))return SD.remove(path.c_str());
+#ifdef TWATCH_SIMULATOR
+    const auto prefix=path+"/";
+    for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0)return false;
+    for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)return false;
+    return sim_sd_dirs.erase(path)>0;
+#else
+    return SD.rmdir(path.c_str());
+#endif
+}
+bool move_entry(const std::string& from,const std::string& to){
+    if(!SD.exists(from.c_str())||SD.exists(to.c_str())||!directory(parent(to))||under(lower_ascii(to),lower_ascii(from).c_str()))return false;
+#ifdef TWATCH_SIMULATOR
+    if(directory(from)){
+        std::vector<std::string> dirs,files;auto prefix=from+"/";
+        for(auto& d:sim_sd_dirs)if(d==from||d.compare(0,prefix.size(),prefix)==0)dirs.push_back(d);
+        for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)files.push_back(f.first);
+        for(auto& d:dirs){sim_sd_dirs.erase(d);sim_sd_dirs.insert(to+d.substr(from.size()));}
+        for(auto& f:files){auto data=sim_sd_files[f];sim_sd_files.erase(f);sim_sd_files[to+f.substr(from.size())]=data;}
+        return true;
+    }
+#endif
+    return SD.rename(from.c_str(),to.c_str());
+}
+// Bounded tree walk: validate every path before deleting or moving a tree.
+// Refuse trees with private paths, hidden/ambiguous names or excessive depth.
+bool tree_walk(const Job& j,const std::string& path,bool erase,unsigned depth,unsigned& seen){
+    if(depth>8||++seen>2048||!live(j)||!path_ok(path,true,false))return false;
+    if(!directory(path))return SD.exists(path.c_str())&&(!erase||SD.remove(path.c_str()));
+#ifdef TWATCH_SIMULATOR
+    std::vector<std::string> children;auto prefix=path+"/";
+    for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.find('/',prefix.size())==d.npos)children.push_back(d);
+    for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0&&f.first.find('/',prefix.size())==f.first.npos)children.push_back(f.first);
+    for(auto& child:children)if(!tree_walk(j,child,erase,depth+1,seen))return false;
+#else
+    auto folder=SD.open(path.c_str(),FILE_READ);if(!folder)return false;
+    for(auto f=folder.openNextFile();f;f=folder.openNextFile()){
+        auto child=joined(path,basename(f.name()));f.close();
+        if(!tree_walk(j,child,erase,depth+1,seen)){folder.close();return false;}
+    }folder.close();
+#endif
+    return !erase||remove_empty(path);
+}
+bool copy_bytes(const Job& j,const std::string& from,const std::string& dest,size_t& budget){
+    auto source=SD.open(from.c_str(),FILE_READ);if(!source||source.size()>budget||SD.exists(dest.c_str()))return false;
+    auto out=SD.open(dest.c_str(),FILE_WRITE);if(!out){source.close();return false;}
+    auto* buf=static_cast<uint8_t*>(storage_allocate(binary_chunk));bool ok=buf!=nullptr;size_t remaining=source.size();budget-=remaining;
+    while(ok&&remaining&&live(j)){
+        size_t n=std::min(remaining,binary_chunk);ok=source.read(buf,n)==n&&out.write(buf,n)==n;remaining-=n;
+#ifndef TWATCH_SIMULATOR
+        vTaskDelay(1);
+#endif
+    }
+    out.flush();out.close();source.close();free(buf);
+    return ok&&!remaining&&live(j);
+}
+bool copy_tree(const Job& j,const std::string& from,const std::string& dest,unsigned depth,unsigned& seen,size_t& budget){
+    if(depth>8||++seen>2048||!live(j)||!path_ok(from,true,false)||dest.size()>240)return false;
+    if(!directory(from))return copy_bytes(j,from,dest,budget);
+    if(SD.exists(dest.c_str())||!SD.mkdir(dest.c_str()))return false;
+#ifdef TWATCH_SIMULATOR
+    std::vector<std::string> children;auto prefix=from+"/";
+    for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.find('/',prefix.size())==d.npos)children.push_back(d);
+    for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0&&f.first.find('/',prefix.size())==f.first.npos)children.push_back(f.first);
+    for(auto& child:children)if(!copy_tree(j,child,joined(dest,basename(child)),depth+1,seen,budget))return false;
+#else
+    auto folder=SD.open(from.c_str(),FILE_READ);if(!folder)return false;
+    for(auto f=folder.openNextFile();f;f=folder.openNextFile()){
+        auto name=basename(f.name());f.close();
+        if(!copy_tree(j,joined(from,name),joined(dest,name),depth+1,seen,budget)){folder.close();return false;}
+    }folder.close();
+#endif
+    return true;
+}
+PanelReply copy_entry(const Job& j,const std::string& from,const std::string& dest){
+    if(!directory(parent(dest))||SD.exists(dest.c_str()))return response(409,"Copy destination exists or invalid");
+    const auto tmp=dest+".panelcopy";
+    if(!path_ok(tmp,true,false)||SD.exists(tmp.c_str())||under(lower_ascii(tmp),lower_ascii(from).c_str()))return response(409,"Recovery file exists or destination is inside source");
+    unsigned seen=0;if(!tree_walk(j,from,false,0,seen))return response(409,"Source contains protected/unsupported entries or exceeds limits");
+    seen=0;size_t budget=max_copy;
+    bool ok=copy_tree(j,from,tmp,0,seen,budget)&&live(j)&&move_entry(tmp,dest);
+    if(!ok){
+        // A cancelled job may not touch the card again. Keep any partial
+        // staging tree visible for explicit recovery/deletion rather than
+        // deleting a path that could have been replaced after media change.
+        seen=0;if(live(j)&&SD.exists(tmp.c_str()))tree_walk(j,tmp,true,0,seen);
+        return response(409,"Copy failed (16 MiB/tree limit); .panelcopy may remain");
+    }
+    return response(200,"Copy completed");
+}
 PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     size_t n=0;
     if(j.op==Op::Browse&&a.size()==2&&number(a[1],10000,n))return browse(a[0],n);
@@ -118,37 +227,65 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     if((j.op==Op::Read||j.op==Op::ReadBinary)&&a.size()==2&&number(a[1],UINT32_MAX,n)){
         auto f=SD.open(path.c_str(),FILE_READ);
         if(!f||directory(path)||n>f.size()||!f.seek(n))return response(404,"File unavailable");
-        auto buf=static_cast<uint8_t*>(storage_allocate(chunk));if(!buf)return response(503,"Memory unavailable");
-        size_t length=std::min(size_t(f.size()-n),chunk),actual=f.read(buf,length);f.close();
+        size_t cap=j.op==Op::ReadBinary?binary_chunk:chunk;
+#ifndef TWATCH_SIMULATOR
+        if(tw_memory::largest_internal()<cap+2048)return response(503,"Low internal memory; stop other tools");
+#endif
+        auto buf=static_cast<uint8_t*>(storage_allocate(cap));if(!buf)return response(503,"Memory unavailable");
+        size_t length=std::min(size_t(f.size()-n),cap),actual=f.read(buf,length);f.close();
         PanelReply r;r.type="text/plain";if(actual==length){if(j.op==Op::ReadBinary){r.type="application/octet-stream";r.body.assign(reinterpret_cast<const char*>(buf),actual);}else r.body=hex(buf,actual);}else r=response(503,"Read failed");
         free(buf);return r;
     }
-    if(j.op==Op::Mkdir&&a.size()==1&&path.compare(0,7,"/Panel/")==0)return response(!SD.exists(path.c_str())&&SD.mkdir(path.c_str())?200:409,"Create folder");
-    if(j.op==Op::Delete&&a.size()==1){
-        if(directory(path))return response(403,"Delete files only; remove folders on watch");
-        return response(SD.remove(path.c_str())?200:409,"Delete file");
+    if(j.op==Op::Mkdir&&a.size()==1)return response(!under(lower_ascii(path),"/backups")&&directory(parent(path))&&!SD.exists(path.c_str())&&SD.mkdir(path.c_str())?200:409,"Create folder");
+    if(j.op==Op::CreateFile&&a.size()==1){
+        if(under(lower_ascii(path),"/backups")||!directory(parent(path))||SD.exists(path.c_str()))return response(409,"Destination exists or parent missing");
+        auto f=SD.open(path.c_str(),FILE_APPEND);bool ok=bool(f);f.close();return response(ok?200:503,"Create empty file");
     }
-    if(j.op==Op::UploadBegin&&a.size()==1){
+    if(j.op==Op::Delete&&a.size()==1)return response(remove_empty(path)?200:409,"Delete file or empty folder");
+    if(j.op==Op::DeleteTree&&a.size()==2&&a[1]=="ERASE"){
+        unsigned seen=0;if(!tree_walk(j,path,false,0,seen))return response(409,"Tree contains protected/unsupported entries or exceeds limits");
+        seen=0;return response(tree_walk(j,path,true,0,seen)?200:409,"Delete tree; may be incomplete if interrupted");
+    }
+    if((j.op==Op::Move||j.op==Op::Copy)&&a.size()==2&&path_ok(a[1],true,false)){
+        if(j.op==Op::Copy){if(under(lower_ascii(a[1]),"/backups"))return response(403,"Use versioned backup upload");return copy_entry(j,path,a[1]);}
+        unsigned seen=0;if(!tree_walk(j,path,false,0,seen))return response(409,"Source contains protected/unsupported entries or exceeds limits");
+        return response(move_entry(path,a[1])?200:409,"Rename or move");
+    }
+    if(j.op==Op::UploadBegin&&(a.size()==1||(a.size()==2&&a[1]=="overwrite"))){
         if(!directory("/Panel")&&!SD.mkdir("/Panel"))return response(503,"Create shared directory failed");
         if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
-        if(SD.exists(path.c_str())||!directory(path.substr(0,path.rfind('/'))))return response(409,"Destination exists or parent missing");
+        if((SD.exists(path.c_str())&&(a.size()==1||directory(path)))||!directory(parent(path)))return response(409,"Destination exists or parent missing");
         SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
-        if(!ok)return response(503,"Cannot stage file");upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;return response(200,"Upload started");
+        if(!ok)return response(503,"Cannot stage file");upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload.overwrite=a.size()==2;return response(200,"Upload started");
+    }
+    if(j.op==Op::UploadAbort&&a.size()==1){
+        if(upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
+        bool ok=!SD.exists(staging)||SD.remove(staging);if(ok)upload=Upload{};
+        return response(ok?200:409,"Upload staging removed");
     }
     if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
     if((j.op==Op::UploadChunk||j.op==Op::UploadChunk64)&&a.size()==3&&number(a[1],max_upload,n)&&n==upload.bytes){
-        auto buf=static_cast<uint8_t*>(storage_allocate(chunk));if(!buf)return response(503,"Memory unavailable");
+        auto buf=static_cast<uint8_t*>(storage_allocate(upload_chunk));if(!buf)return response(503,"Memory unavailable");
         size_t len=0;bool ok=true;
         if(j.op==Op::UploadChunk64)ok=base64url(a[2],buf,len);
         else if(a[2].size()%2||a[2].size()>chunk*2)ok=false;
         else{len=a[2].size()/2;for(size_t i=0;i<len;++i){int x=nibble(a[2][i*2]),y=nibble(a[2][i*2+1]);if(x<0||y<0){ok=false;break;}buf[i]=uint8_t(x*16+y);}}
-        if(ok&&len&&n+len<=(path.compare(0,9,"/Backups/")==0?CONFIG_BACKUP_MAX:max_upload)&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
+        size_t limit=under(lower_ascii(path),"/backups")?CONFIG_BACKUP_MAX:max_upload;
+        if(ok&&len&&n<=limit&&len<=limit-n&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
         else ok=false;
-        encryption::clear(buf,chunk);free(buf);
+        encryption::clear(buf,upload_chunk);free(buf);
         if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;return response(200,"Chunk saved");
     }
     if(j.op==Op::UploadEnd&&a.size()==2&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
-        bool ok=!SD.exists(path.c_str())&&SD.rename(staging,path.c_str());if(ok)upload=Upload{};
+        auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;staged.close();
+        if(!complete||!live(j))return response(409,"Staged file size changed");
+        auto backup=path+".panelbak";
+        bool had=SD.exists(path.c_str());
+        if(had&&(!upload.overwrite||!path_ok(backup,true,false)||directory(path)||SD.exists(backup.c_str())||under(lower_ascii(path),"/backups")))return response(409,"Overwrite not permitted or recovery file already exists");
+        if(had&&!SD.rename(path.c_str(),backup.c_str()))return response(409,"Cannot preserve original");
+        bool ok=SD.rename(staging,path.c_str());
+        if(!ok&&had&&!SD.rename(backup.c_str(),path.c_str()))return response(409,"Publish failed; original retained as .panelbak");
+        if(ok){upload=Upload{};if(had&&!SD.remove(backup.c_str()))return response(200,"Uploaded; original retained as .panelbak");}
         return response(ok?200:409,"Publish upload");
     }
     return response(400,"Invalid file operation");
@@ -225,6 +362,7 @@ bool run(const char*,const void* data,size_t size){
     Fields f;if(!fields(j.body,f.v)){result=response(400,"Invalid field encoding");return true;}
     if(vault_op(j.op))result=vault_data(j,f.v);
     else if(j.op>=Op::Cards)result=cards(j,f.v);
+    else if(exclusive_op(j.op))result=transfer(j,f.v);
     else {StorageAccess access;result=access?transfer(j,f.v):response(503,"SD unavailable");}
     if(!live(j)||(vault_op(j.op)&&!vault_live(j))){erase_result();return false;}
     return true;
@@ -238,7 +376,7 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_data_tick(){
     if(!pending)return;
@@ -277,7 +415,9 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
             {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
         }
 #endif
-        if(!storage_submit_sensitive_browser_owned(j,sizeof(Job),run,submitted_generation,completed)){pending=false;return response(503,"SD worker busy or unavailable");}
+        if(exclusive_op(route.op))storage_release_image_cache();
+        bool submitted=exclusive_op(route.op)?storage_submit_sensitive_maintenance_owned(j,sizeof(Job),run,submitted_generation,completed):storage_submit_sensitive_browser_owned(j,sizeof(Job),run,submitted_generation,completed);
+        if(!submitted){pending=false;return response(503,"SD worker busy or unavailable");}
         {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
     }
     return response(404,"Unknown data operation");
