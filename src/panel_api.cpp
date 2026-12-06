@@ -16,6 +16,11 @@
 #include "memory_manager.h"
 #include "vault_manager.h"
 #include "wifi_creds.h"
+#include "wifi_manager.h"
+#include "weather.h"
+#include "meshtastic.h"
+#include "mesh_privacy.h"
+#include <WiFi.h>
 #include "timezone.h"
 #include "api_client.h"
 #ifdef TWATCH_ADDON_SDK
@@ -39,6 +44,17 @@ void quote(std::string& s,const char* p){
 void field(std::string& s,const char* key,const char* value){s+=',';quote(s,key);s+=':';quote(s,value);}
 void number(std::string& s,const char* key,long v){s+=',';quote(s,key);s+=':';s+=std::to_string(v);}
 void flag(std::string& s,const char* key,bool v){s+=',';quote(s,key);s+=v?":true":":false";}
+// Session-local metadata only; never store request bodies, file paths or secrets.
+struct AuditEvent { uint32_t ms; int status; char operation[48]; };
+constexpr unsigned audit_capacity=16;
+AuditEvent audit[audit_capacity]{};
+unsigned audit_count=0,audit_next=0;
+void audit_append(const char* path,int status){
+    auto& e=audit[audit_next];e.ms=millis();e.status=status;
+    snprintf(e.operation,sizeof(e.operation),"%s",path);
+    audit_next=(audit_next+1)%audit_capacity;
+    if(audit_count<audit_capacity)++audit_count;
+}
 constexpr RadioKind radios[]={RadioKind::Wifi,RadioKind::Bluetooth,RadioKind::Gps,RadioKind::LoRa,RadioKind::Nfc};
 const char* names[]={"WiFi","Bluetooth","GPS","LoRa","NFC"};
 bool numeric(const std::string& text,unsigned max,unsigned& out){
@@ -48,6 +64,9 @@ bool numeric(const std::string& text,unsigned max,unsigned& out){
 PanelReply status(){
     PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();auto c=status_cache_snapshot();
     s="{\"panel\":";quote(s,webpanel_mode()==PanelMode::Lan?"LAN":"AP");
+    flag(s,"view_only",webpanel_access()==PanelAccess::ViewOnly);number(s,"session_ms",webpanel_session_remaining_ms());number(s,"idle_ms",webpanel_idle_remaining_ms());
+    flag(s,"wifi_connected",wifi_manager_connected());field(s,"address",webpanel_address());flag(s,"sd_available",storage_stats().media);flag(s,"screen_off",power_screen_off());
+    auto w=weather_get();char conditions[100]{},insight[96]{};weather_format_conditions(w,conditions,sizeof(conditions));weather_format_insight(w,insight,sizeof(insight));field(s,"weather",w.valid?conditions:weather_last_status_text());field(s,"forecast",w.valid?insight:"");
     number(s,"battery",c.battery_percent);flag(s,"charging",c.charging);number(s,"uptime_ms",d.uptime_ms);
     number(s,"heap",d.heap);number(s,"min_heap",d.min_heap);number(s,"largest",d.largest);number(s,"psram",d.psram);
     number(s,"core0",d.core0);number(s,"core1",d.core1);number(s,"cpu",d.cpu_mhz);
@@ -70,10 +89,24 @@ PanelReply tools(){
 PanelReply tasks(){PanelReply r;auto& s=r.body;s="[";for(unsigned i=0;i<task_manager_count();++i){if(i)s+=',';s+="{\"id\":"+std::to_string(i);field(s,"name",task_manager_name(i));flag(s,"running",task_manager_running(i));s+='}';}s+=']';return r;}
 PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{\"reset\":";quote(s,d.reset_reason);number(s,"max_ui_gap_ms",d.max_ui_gap_ms);number(s,"stalls",d.stalls);number(s,"slice_overruns",d.slice_overruns);number(s,"ui_stack",d.ui_stack);number(s,"max_slice_ms",d.max_slice_ms);auto sd=storage_stats();number(s,"sd_pending",sd.pending);number(s,"sd_failures",sd.failed);number(s,"sd_max_job_ms",sd.max_job_ms);flag(s,"sd_media",sd.media);flag(s,"sd_usb",sd.usb_owned);auto radio=radio_manager_stats();field(s,"radio_job",radio_job_name(radio.job));field(s,"radio_failure",radio_failure_name(radio.last_failure));field(s,"radio_stage",radio.last_stage);number(s,"radio_rejections",radio.rejected);number(s,"radio_lock_timeouts",radio.lock_timeouts);auto power=power_lifecycle_stats();field(s,"power_stage",power_stage_name(power.stage));number(s,"power_blockers",power.blockers);number(s,"light_entries",power.light_entries);number(s,"light_aborts",power.light_aborts);s+=",\"stages\":[";
     for(unsigned i=0;i<unsigned(DiagStage::Count);++i){if(i)s+=',';s+="{\"name\":";quote(s,diagnostics_stage_name(DiagStage(i)));number(s,"last_ms",d.timings[i].last);number(s,"max_ms",d.timings[i].maximum);number(s,"count",d.timings[i].count);s+='}';}
-    s+="]}";
+    s+="],\"panel_actions\":[";
+    for(unsigned i=0;i<audit_count;++i){const auto& e=audit[(audit_next+audit_capacity-audit_count+i)%audit_capacity];if(i)s+=',';s+="{\"operation\":";quote(s,e.operation);number(s,"uptime_ms",e.ms);number(s,"status",e.status);s+='}';}
+        s+="]}";
     return r;}
 PanelReply memory(){PanelReply r;auto& s=r.body;s="[";for(unsigned i=0;i<unsigned(MemoryOwner::Count);++i){if(i)s+=',';auto owner=MemoryOwner(i);auto d=tw_memory::stats(owner);s+="{\"name\":";quote(s,tw_memory::name(owner));number(s,"bytes",d.bytes);number(s,"peak",d.peak);number(s,"stack",d.stack);number(s,"failures",d.failures);s+='}';}s+=']';return r;}
-PanelReply activity(){PanelReply r;auto& s=r.body;s="[";for(size_t i=0;i<network_activity_count()&&i<24;++i){NetworkActivity e{};if(!network_activity_read(i,e))break;if(s.size()>1)s+=',';char t[40]{};network_activity_format_time(e,t,sizeof(t));s+="{\"time\":";quote(s,t);field(s,"tool",e.tool);field(s,"destination",e.destination);field(s,"protocol",e.protocol);flag(s,"allowed",e.allowed);number(s,"count",e.count);s+='}';}s+=']';return r;}
+PanelReply activity(){PanelReply r;auto& s=r.body;s="[";for(size_t i=0;i<network_activity_count()&&i<NETWORK_ACTIVITY_CAPACITY;++i){NetworkActivity e{};if(!network_activity_read(i,e))break;if(s.size()>1)s+=',';char t[40]{};network_activity_format_time(e,t,sizeof(t));s+="{\"time\":";quote(s,t);field(s,"tool",e.tool);field(s,"destination",e.destination);field(s,"protocol",e.protocol);flag(s,"allowed",e.allowed);flag(s,"local",e.local);number(s,"count",e.count);s+='}';}s+=']';return r;}
+PanelReply wifi_config(){
+    PanelReply r;auto& s=r.body;s="{\"connected\":";s+=wifi_manager_connected()?"true":"false";
+    field(s,"address",webpanel_address());flag(s,"ap",webpanel_mode()==PanelMode::AccessPoint);flag(s,"autoconnect",wifi_creds_autoconnect_enabled());
+    flag(s,"vault_unlocked",vault::state()==vault::State::Unlocked);flag(s,"legacy",wifi_creds_legacy_available());
+    if(wifi_manager_connected()){field(s,"ssid",WiFi.SSID().c_str());number(s,"rssi",WiFi.RSSI());auto ip=WiFi.localIP(),gw=WiFi.gatewayIP(),mask=WiFi.subnetMask();char b[24];
+        auto format=[&](const char* key,IPAddress addr){snprintf(b,sizeof(b),"%u.%u.%u.%u",addr[0],addr[1],addr[2],addr[3]);field(s,key,b);};format("ip",ip);format("gateway",gw);format("mask",mask);}
+    number(s,"scan",unsigned(wifi_discovery_state()));s+=",\"networks\":[";
+    for(size_t i=0;i<wifi_discovery_count();++i){auto* n=wifi_discovery_network(i);if(!n)continue;if(i)s+=',';s+="{\"ssid\":";quote(s,n->ssid);number(s,"rssi",n->rssi);number(s,"channel",n->channel);flag(s,"open",n->open);s+='}';}s+="]}";return r;
+}
+PanelReply mesh_config(){
+    auto m=mesh_privacy_load();PanelReply r;r.body="{\"identity\":";r.body+=meshtastic_announce_enabled()?"true":"false";flag(r.body,"telemetry",meshtastic_telemetry_enabled());flag(r.body,"position",meshtastic_position_sharing_enabled());number(r.body,"identity_interval",m.identity_interval);number(r.body,"telemetry_interval",m.telemetry_interval);number(r.body,"position_interval",m.position_interval);r.body+='}';return r;
+}
 PanelReply time_config(){
     auto c=timezone_config();PanelReply r;r.body="{\"source\":"+std::to_string(unsigned(c.source));number(r.body,"interval",unsigned(c.interval));number(r.body,"zone",unsigned(c.zone));number(r.body,"offset",c.offset_minutes);flag(r.body,"dst",c.daylight);field(r.body,"primary",c.primary);field(r.body,"secondary",c.secondary);field(r.body,"status",timezone_status());r.body+='}';return r;
 }
@@ -104,7 +137,9 @@ PanelReply api_profiles(){
     s+=",\"profiles\":[";ProfileHeap p;if(!p.p)return reply(503,"Memory unavailable");
     uint8_t mask=0;if(!api_client_inventory(mask))return reply(503,"Internal flash busy or unavailable");
     bool first=true;for(unsigned i=0;i<API_PROFILE_COUNT;++i){if(!first)s+=',';first=false;s+="{\"slot\":"+std::to_string(i);bool exists=(mask&(1u<<i))!=0;flag(s,"exists",exists);bool readable=exists&&api_client_load(i,*p.p);flag(s,"readable",readable);
-       if(readable){auto& v=*p.p;field(s,"name",v.name);number(s,"method",v.method);number(s,"interval",v.interval_minutes);}s+='}';}s+="]}";return r;
+       if(readable){auto& v=*p.p;field(s,"name",v.name);number(s,"method",v.method);number(s,"interval",v.interval_minutes);}s+='}';}s+="],\"history\":[";
+    for(unsigned i=0;i<api_client_history_count();++i){ApiClientHistory h;if(!api_client_history_get(i,h))break;if(i)s+=',';s+="{\"slot\":"+std::to_string(h.slot);number(s,"http",h.http);number(s,"bytes",h.bytes);number(s,"duration_ms",h.duration_ms);number(s,"finished_ms",h.finished_ms);field(s,"status",h.text);s+='}';}
+    s+="]}";return r;
 }
 PanelReply profile_action(const char* path,const std::string& body){
     if(!tool_policy_enabled("API Tools"))return reply(403,"API Tools disabled");
@@ -167,9 +202,14 @@ PanelReply addons(){PanelReply r;r.body="{\"available\":false}";return r;}
 #endif
 
 }
-PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body){
+static PanelReply dispatch_impl(bool post,const char* path,const std::string& body){
     if(pin_lock_active()||power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
+    if(webpanel_access()==PanelAccess::ViewOnly){
+        bool allowed=!post&&(!strcmp(path,"/api/status")||!strcmp(path,"/api/memory")||!strcmp(path,"/api/diagnostics")||!strcmp(path,"/api/network")||!strcmp(path,"/api/screen/frame")||!strcmp(path,"/api/screen/frame/2")||!strcmp(path,"/api/screen/frame/4"));
+        allowed=allowed||(post&&(!strcmp(path,"/api/screen/start")||!strcmp(path,"/api/screen/stop")));
+        if(!allowed)return reply(403,"View-only session");
+    }
     if(!strncmp(path,"/api/screen/",12))return panel_screen_dispatch(post,path,body);
     if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
@@ -181,6 +221,8 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
         if(!strcmp(path,"/api/status"))return status();
         if(!strcmp(path,"/api/addons"))return addons();
         if(!strcmp(path,"/api/time"))return time_config();
+        if(!strcmp(path,"/api/wifi"))return wifi_config();
+        if(!strcmp(path,"/api/mesh"))return mesh_config();
         if(!strcmp(path,"/api/profiles"))return api_profiles();
         if(!strcmp(path,"/api/tools"))return tools();
         if(!strcmp(path,"/api/tasks"))return tasks();
@@ -203,7 +245,15 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
             auto c=timezone_config();return reply(timezone_set_manual(local,c)?200:409,"Set time");
         }
         if(!strcmp(path,"/api/time/sync")&&body.empty())return reply(timezone_sync_now()?200:409,"Time sync request");
-        if(!strcmp(path,"/api/wifi/autoconnect")&&(body=="0"||body=="1")){wifi_creds_set_autoconnect(body=="1");return reply(200,"Updated auto-connect");}
+        if(!strcmp(path,"/api/wifi/autoconnect")&&(body=="0"||body=="1"))return reply(wifi_creds_set_autoconnect(body=="1",false)?200:503,"Auto-connect preference; current link unchanged");
+        if(!strcmp(path,"/api/wifi/scan")&&body.empty())return reply(webpanel_mode()==PanelMode::Lan&&wifi_discovery_start()?200:409,"Scan needs available LAN radio");
+        if(!strcmp(path,"/api/weather/refresh")&&body.empty())return reply(weather_fetch_async()?200:409,"Weather refresh requested");
+        if(!strcmp(path,"/api/mesh/disable")){
+            auto m=mesh_privacy_load();if(body=="identity")m.identity=false;else if(body=="telemetry")m.telemetry=false;else if(body=="position")m.position=false;else return reply(400,"Unknown sharing type");
+            if(!mesh_privacy_save(m))return reply(503,"Privacy persistence failed");
+            if(body=="identity")meshtastic_set_announce(false,0);else if(body=="telemetry")meshtastic_set_telemetry(false);else meshtastic_set_position_sharing(false,0);
+            return reply(200,"Sharing disabled");
+        }
         if(!strcmp(path,"/api/layout")){auto result=layout_save_text(body.data(),body.size());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));}
         if(!strcmp(path,"/api/shortcuts")){auto result=layout_set_shortcuts(body.c_str());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));}
         if(!strcmp(path,"/api/brightness")&&numeric(body,255,n)&&n>0){settings_set_brightness(n);return reply(200,"Updated");}
@@ -224,6 +274,10 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
                 return reply(tool_policy_set(t->reference,value=="1")?200:409,"Tool policy update");
             }
         }
+        if(!strcmp(path,"/api/task/stop-others")&&body.empty()){
+            for(unsigned i=0;i<task_manager_count();++i)if(task_manager_running(i)&&strcmp(task_manager_name(i),"WiFi (STA)")&&strcmp(task_manager_name(i),"Panel"))task_manager_stop(i);
+            return reply(200,"Stop requested for other active tasks");
+        }
         if(!strcmp(path,"/api/task/stop")&&numeric(body,task_manager_count(),n)&&n<task_manager_count()){
             if(!strcmp(task_manager_name(n),"WiFi (STA)")||!strcmp(task_manager_name(n),"Panel"))return reply(409,"Stop transport locally or use Stop Panel");
             return reply(task_manager_stop(n)?200:409,"Task stop requested");
@@ -233,6 +287,16 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
     return reply(404,"Unknown or invalid operation");
 }
 
+PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body){
+    auto r=dispatch_impl(post,path,body);
+    if(post&&path&&r.status>=200&&r.status<300&&strncmp(path,"/api/screen/",12)&&
+       strcmp(path,"/api/data/browse")&&strncmp(path,"/api/data/read",14)&&
+       strncmp(path,"/api/data/upload/chunk",22)&&strcmp(path,"/api/data/vault/list")&&
+       strcmp(path,"/api/data/cards")&&strcmp(path,"/api/data/card/read")&&strcmp(path,"/api/data/vault/get-grants"))
+        audit_append(path,r.status);
+    return r;
+}
+
 void panel_api_tick(){
     panel_screen_tick();
 #ifdef TWATCH_ADDON_SDK
@@ -240,6 +304,7 @@ void panel_api_tick(){
 #endif
 }
 void panel_api_close(){
+    audit_count=audit_next=0;
     panel_screen_close();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&manager_busy())manager_cancel();

@@ -484,10 +484,17 @@ static void update_wifi_indicator()
     wifi_mode_t mode = WIFI_MODE_NULL;
     esp_wifi_get_mode(&mode);
     bool on = (mode != WIFI_MODE_NULL);
-    lv_color_t color = on
-        ? lv_color_make(0x00, 0xFF, 0x80)  // green — radio active
-        : lv_color_make(0x33, 0x33, 0x33); // gray  — radio off
+    bool panel = webpanel_is_running();
+    lv_color_t color = panel
+        ? lv_color_make(0x00, 0xD8, 0xFF)  // cyan — Panel session active
+        : on ? lv_color_make(0x00, 0xFF, 0x80)
+             : lv_color_make(0x33, 0x33, 0x33);
     lv_obj_set_style_text_color(wifi_indicator, color, LV_PART_MAIN);
+    const char* label = panel ? LV_SYMBOL_WIFI " P" : LV_SYMBOL_WIFI;
+    if (strcmp(lv_label_get_text(wifi_indicator), label)) {
+        lv_label_set_text(wifi_indicator, label);
+        realign_status_icons();
+    }
 }
 
 // Tracks whether the SD was successfully mounted the last time we checked.

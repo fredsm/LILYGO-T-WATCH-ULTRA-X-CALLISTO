@@ -10,6 +10,6 @@ void wifi_creds_save(const char* ssid,const char* pass);
 bool wifi_creds_pass_for(const char* ssid,char* pass,size_t pass_sz); // WiFi tool/service
 bool wifi_creds_autoconnect();
 bool wifi_creds_autoconnect_enabled();
-void wifi_creds_set_autoconnect(bool on);
+bool wifi_creds_set_autoconnect(bool on,bool disconnect=true);
 bool wifi_creds_legacy_available();
 bool wifi_creds_migrate_to_vault(); // explicit unlocked migration, not boot

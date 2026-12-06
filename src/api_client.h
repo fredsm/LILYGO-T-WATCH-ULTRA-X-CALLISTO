@@ -17,3 +17,8 @@ bool api_client_running();
 void api_client_tick();
 struct ApiClientStatus {int slot=-1,http=0;uint32_t bytes=0;const char* text="Idle";bool running=false;};
 ApiClientStatus api_client_status();
+
+// RAM-only completion metadata, no headers, URL, body or response data.
+struct ApiClientHistory {int slot=-1,http=0;uint32_t bytes=0,duration_ms=0,finished_ms=0;const char* text="Idle";};
+unsigned api_client_history_count();
+bool api_client_history_get(unsigned newest,ApiClientHistory& out);

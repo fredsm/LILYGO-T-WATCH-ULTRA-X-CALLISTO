@@ -31,7 +31,7 @@ command console. It uses the same firmware managers as the physical UI.
   counters, diagnostics, network log and Vault state/lock. WiFi Off and
   disabling the transport are deliberately blocked in Panel; use the watch.
 
-## Watch face
+## Watch face (initial design, superseded by Screen Share below)
 The first preview renders the watch's current local clock and battery in HTML.
 No framebuffer is allocated for it. A full RGB565 frame at 410 x 502 pixels
 is 411,640 bytes (~402 KiB) before compression. A future explicitly requested
@@ -42,10 +42,10 @@ display transfer load on real hardware before enabling screen capture.
 
 ## Phase 5: SD Card and IDWallet
 - Shared folders: `/Panel` for new files and folders, `/Addons` for signed
-  .twp package transfers, and read-only `/Layouts`, `/Screenshots`,
+  .twp package transfers, and read-only `/Layouts`,
   `/Recordings`, `/Wardrive`, `/Pager`, `/PingSweeps`.
 - Paged directory listing, download/upload in bounded 3 KiB binary chunks
-  encoded on the wire, up to 16 MiB per browser transfer. Uploads stage in
+  (binary download, base64url upload), up to 16 MiB per browser transfer. Uploads stage in
   a hidden temporary file and publish only after the final byte count matches.
   No overwrite; delete only files in writable shared paths, with browser
   confirmation. Interrupted uploads stay hidden and are replaced on the next
@@ -138,3 +138,45 @@ radio attack / HID control screens are
 not mirrored or remotely operated. Navigate away locally (except the
 explicit Leave Panel setup action). Session authentication, HTTPS, local
 subnet restrictions and existing session expiry still apply.
+
+## Panel improvements
+
+- The physical authorization screen selects management or view-only access,
+  30/60-minute session duration and 5/15-minute idle expiry. The browser shows
+  a countdown. View-only permits status, diagnostics, network log and passive
+  screen capture, but no navigation or configuration. The home WiFi indicator
+  is cyan and marked P during an active Panel session.
+- Requests are serialized, with bounded timeouts. Storage jobs return a job ID
+  (HTTP 202), polled at `/api/data/result/<id>`; a POST to
+  `/api/data/cancel` with that ID cancels pending work. Unclaimed results
+  expire after 120 seconds. Cancellation cannot undo a durable operation
+  that has already started. File transfer provides progress and cancellation;
+  no overwrite or cross-session resume.
+- Screen Share offers native, half and quarter resolution with capture and
+  transfer measurements. Reduced modes transmit approximately 402, 100.5
+  and 25.3 KiB respectively; all still require the transient native capture
+  buffer. Physical screenshots use the same privacy policy as remote snapshots;
+  legacy Screenshots are no longer a shared SD folder. Add-on screens are
+  excluded from capture by default.
+- Responsive sidebar groups, tool search, visual layout order/visibility,
+  favorites, quick controls and home gestures; save via the existing validated
+  layout parser. The raw layout editor and layout download remain available.
+- WiFi shows LAN details and scan results and can provision Vault credentials
+  or migrate legacy credentials with confirmation; changing auto-connect
+  preserves the current link. Network switching remains physical. Mesh
+  identity, telemetry and position status are independent; Panel may revoke
+  sharing but cannot remotely opt in.
+- API history keeps eight recent run metadata entries in RAM (HTTP status,
+  byte count, duration); no response bodies or secret headers. Vault grant
+  editing uses exact tool references. IDWallet non-sensitive cards have a
+  color preview; barcode display stays on the watch.
+- Diagnostics include a 16-entry session action log (route, uptime and
+  accepted/queued HTTP status, no request bodies), memory/heap details,
+  filtered network activity and JSON export. Nonsecret configuration export
+  includes preferences, layout, tools, radio policies and time configuration;
+  it is not a full restore image. The session log clears when Panel stops.
+
+Real-device performance, TLS interoperability, and browser touch operation
+still require hardware/bench verification. Full configuration restore, SD
+overwrite/resume across sessions, API payload previews, remote GPS track
+management and browser barcode rendering are not implemented by this pass.

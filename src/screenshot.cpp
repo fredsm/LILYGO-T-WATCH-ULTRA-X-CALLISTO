@@ -1,4 +1,5 @@
 #include "screenshot.h"
+#include "panel_screen_share.h"
 #include "settings_screen.h"
 #include "usb_sd.h"
 #include <LilyGoLib.h>
@@ -101,7 +102,7 @@ bool screenshot_capture()
 {
     // Gate the same way the settings screen does — if USB-SD has the card,
     // or the card simply isn't there, we can't write anything.
-    if (!storage_stats().accepting) return false;
+    if (!storage_stats().accepting || !panel_screen_content_safe()) return false;
 
     lv_obj_t *scr = lv_screen_active();
     if (!scr) return false;

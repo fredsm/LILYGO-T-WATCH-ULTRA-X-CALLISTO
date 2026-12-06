@@ -32,6 +32,9 @@
 #include "watch_display_geometry.h"
 #include "webpanel.h"
 #include <Arduino.h>
+#ifdef TWATCH_ADDON_SDK
+#include "platform_hooks.h"
+#endif
 #include <cstdio>
 #include <cstring>
 #include <new>
@@ -50,8 +53,8 @@ bool visible_keyboard(lv_obj_t* obj){
     for(uint32_t i=0;i<lv_obj_get_child_count(obj);++i)if(visible_keyboard(lv_obj_get_child(obj,i)))return true;
     return false;
 }
-bool safe(){
-    if(!webpanel_is_running()||power_screen_off()||power_screen_locked()||power_shutting_down()||
+bool content_safe(){
+    if(power_screen_off()||power_screen_locked()||power_shutting_down()||
        pin_lock_active()||pin_settings_is_active()||pin_challenge_is_active()||onboarding_screen_is_active())return false;
     if(vault_screen_is_active()||idwallet_screen_is_active()||webpanel_screen_is_active()||
        sd_manager_screen_is_active()||encryption_screen_is_active()||usb_sd_screen_is_active()||wifi_screen_is_active()||nfc_saved_screen_is_active()||nfc_emulator_screen_is_active()||
@@ -60,10 +63,14 @@ bool safe(){
        wpa3_sae_screen_is_active()||arp_mitm_screen_is_active()||ble_spoof_screen_is_active()||
        rid_spoof_screen_is_active()||badusb_screen_is_active()||mouse_screen_is_active()||
        calmati_remote_screen_is_active()||calmati_targets_screen_is_active()||calmati_result_screen_is_active())return false;
+#ifdef TWATCH_ADDON_SDK
+    if(addon_sdk_foreground_screen_active())return false;
+#endif
     auto* screen=lv_screen_active();
     return screen&&!visible_keyboard(screen)&&!visible_keyboard(lv_layer_top())&&
         lv_obj_get_child_count(lv_layer_top())==0&&lv_obj_get_child_count(lv_layer_sys())==0;
 }
+bool safe(){return webpanel_is_running()&&content_safe();}
 void invalidate(){frame_screen=nullptr;}
 bool number(const char*& p,unsigned max,unsigned& out){
     out=0;if(*p<'0'||*p>'9')return false;
@@ -72,10 +79,13 @@ bool number(const char*& p,unsigned max,unsigned& out){
 }
 bool current(unsigned id){return frame_screen&&frame_screen==lv_screen_active()&&id==serial&&millis()-captured<frame_valid_ms;}
 void cancel_gesture(lv_indev_t* input){if(gesture.pressed&&input)lv_indev_wait_release(input);gesture={};}
-PanelReply capture(){
+PanelReply capture(unsigned scale){
     const uint32_t now=millis();
     if(physical_down||gesture.active)return response(409,"Input in progress");
     if(have_capture&&now-captured<min_frame_ms)return response(429,"Wait before refreshing");
+#ifndef TWATCH_SIMULATOR
+    if(tw_memory::largest_internal()<16*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<24*1024)return response(503,"Screen capture paused: low internal memory");
+#endif
     auto* screen=lv_screen_active();
     const unsigned w=WATCH_DISPLAY_WIDTH,h=WATCH_DISPLAY_HEIGHT;
     lv_obj_update_layout(screen);
@@ -92,11 +102,22 @@ PanelReply capture(){
        lv_snapshot_take_to_draw_buf(screen,LV_COLOR_FORMAT_RGB565,&draw)!=LV_RESULT_OK||
        draw.header.w!=w||draw.header.h!=h||draw.header.stride!=stride)return response(503,"Capture unavailable");
     frame->width=w;frame->height=h;frame->stride=stride;frame->bytes=size_t(stride)*h;
+    // In-place nearest-neighbor reduction: no additional framebuffer. The
+    // native snapshot still needs its temporary PSRAM allocation.
+    if(scale>1){unsigned dw=(w+scale-1)/scale,dh=(h+scale-1)/scale;
+        for(unsigned y=0;y<dh;++y)for(unsigned x=0;x<dw;++x){
+            size_t src=size_t(y*scale)*stride+x*scale*2,dst=(size_t(y)*dw+x)*2;
+            uint8_t lo=frame->pixels[src],hi=frame->pixels[src+1];frame->pixels[dst]=lo;frame->pixels[dst+1]=hi;
+        }
+        frame->width=dw;frame->height=dh;frame->stride=dw*2;frame->bytes=size_t(dw)*dh*2;
+    }
+    frame->capture_ms=millis()-now;
     if(++serial==0)++serial;
     frame->id=serial;frame_screen=screen;captured=millis();have_capture=true;last=captured;
     PanelReply r;r.type="application/octet-stream";r.frame=std::move(frame);return r;
 }
 }
+bool panel_screen_content_safe(){return content_safe();}
 void panel_screen_close(){enabled=false;invalidate();have_capture=false;if(!gesture.pressed)gesture={};}
 void panel_screen_tick(){
     if(enabled&&(!webpanel_is_running()||pin_lock_active()||power_shutting_down()||millis()-last>=idle_ms))panel_screen_close();
@@ -132,7 +153,11 @@ PanelReply panel_screen_dispatch(bool post,const char* path,const std::string& b
     }
     if(post&&!strcmp(path,"/api/screen/leave-setup")&&body.empty()&&webpanel_screen_is_active()&&!pin_lock_active()&&!power_screen_off()&&!power_screen_locked()&&!physical_down&&!gesture.active){invalidate();last=millis();panel_screen_button('h');return response(200,"Returned home");}
     if(!safe()){invalidate();return response(403,"Protected screen or display asleep; navigate locally");}
-    if(!post&&!strcmp(path,"/api/screen/frame")&&body.empty())return capture();
+    if(!post&&body.empty()){
+        if(!strcmp(path,"/api/screen/frame"))return capture(1);
+        if(!strcmp(path,"/api/screen/frame/2"))return capture(2);
+        if(!strcmp(path,"/api/screen/frame/4"))return capture(4);
+    }
     if(post&&!strcmp(path,"/api/screen/input")){
         unsigned id=0,x=0,y=0,x2=0,y2=0;
         const char* p=body.c_str();

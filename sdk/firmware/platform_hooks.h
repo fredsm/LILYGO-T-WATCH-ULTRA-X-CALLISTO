@@ -17,3 +17,5 @@ void addon_sdk_power_hidden(bool locked);
 bool addon_sdk_handle_back();
 bool addon_sdk_sleep_blocked();
 bool addon_sdk_shutdown_poll();
+
+bool addon_sdk_foreground_screen_active();

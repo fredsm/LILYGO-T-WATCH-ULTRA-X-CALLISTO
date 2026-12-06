@@ -11,7 +11,7 @@ struct PanelFrame {
     size_t allocated=0;
     uint8_t* pixels=nullptr;
     size_t bytes=0;
-    unsigned width=0,height=0,stride=0,id=0;
+    unsigned width=0,height=0,stride=0,id=0,capture_ms=0;
     ~PanelFrame();
     PanelFrame()=default;
     PanelFrame(const PanelFrame&)=delete;
@@ -24,3 +24,6 @@ void panel_screen_physical_input();
 // Called only from the existing watch pointer callback, before edge handling.
 void panel_screen_pointer(lv_indev_t* input,lv_indev_data_t* data);
 void panel_screen_button(char button); // same navigation handlers as hardware
+
+// Shared privacy policy for physical screenshots and remote snapshots.
+bool panel_screen_content_safe();

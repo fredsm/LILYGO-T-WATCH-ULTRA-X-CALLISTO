@@ -3,7 +3,11 @@
 #include <stdint.h>
 enum class PanelMode : uint8_t { AccessPoint, Lan };
 // Start only from explicit on-watch authorization. LAN uses an existing STA.
-bool webpanel_start_mode(PanelMode mode);
+enum class PanelAccess:uint8_t { Manage, ViewOnly };
+bool webpanel_start_mode(PanelMode mode,PanelAccess access=PanelAccess::Manage,uint32_t max_minutes=30,uint32_t idle_minutes=5);
+PanelAccess webpanel_access();
+uint32_t webpanel_session_remaining_ms();
+uint32_t webpanel_idle_remaining_ms();
 void webpanel_stop();
 bool webpanel_is_running();
 void webpanel_tick();

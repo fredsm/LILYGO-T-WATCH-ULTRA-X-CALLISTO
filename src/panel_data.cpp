@@ -2,10 +2,12 @@
 #include "storage_manager.h"
 #include "idwallet.h"
 #include "vault_manager.h"
+#include "wifi_creds.h"
 #include "tool_policy.h"
 #include "memory_manager.h"
 #include "encryption_manager.h"
 #include "task_policy.h"
+#include <Arduino.h>
 #include <SD.h>
 #include <algorithm>
 #include <atomic>
@@ -18,14 +20,16 @@
 namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
-enum class Op:uint8_t { Browse, Read, UploadBegin, UploadChunk, UploadEnd, Delete, Mkdir,
-    Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultAdd, VaultSecret, VaultDelete, VaultGrants, VaultGetGrants };
+enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, Delete, Mkdir,
+    Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultAdd, VaultSecret, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
 struct Job {Op op;uint32_t epoch,generation,vault_epoch;char body[8193];};
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
 uint32_t submitted_epoch=0,submitted_generation=0,submitted_vault_epoch=0;
 bool submitted_vault=false;
+uint32_t submitted_id=0,next_id=0,submitted_at=0;
+constexpr uint32_t job_deadline_ms=120000;
 PanelReply result;
 struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;};
 Upload upload; // storage worker only
@@ -58,7 +62,7 @@ bool segment(const std::string& s){
     for(unsigned char c:s)if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==' '))return false;
     return true;
 }
-const char* roots[]={"/Panel","/Addons","/Layouts","/Screenshots","/Recordings","/Wardrive","/Pager","/PingSweeps"};
+const char* roots[]={"/Panel","/Addons","/Layouts","/Recordings","/Wardrive","/Pager","/PingSweeps"};
 bool path_ok(const std::string& p,bool write,bool root_allowed=true){
     if(p.size()>240||p.empty()||p.front()!='/')return false;
     bool found=false;for(auto root:roots){size_t len=strlen(root);if(p==root||(p.size()>len&&p.compare(0,len,root)==0&&p[len]=='/')){
@@ -75,6 +79,12 @@ bool directory(const std::string& p){
 }
 std::string basename(const std::string& p){auto pos=p.rfind('/');return pos==p.npos?p:p.substr(pos+1);}
 std::string hex(const uint8_t* p,size_t n){const char* chars="0123456789abcdef";std::string s;s.resize(n*2);for(size_t i=0;i<n;++i){s[i*2]=chars[p[i]>>4];s[i*2+1]=chars[p[i]&15];}return s;}
+bool base64url(const std::string& text,uint8_t* out,size_t& len){
+    len=0;uint32_t bits=0;unsigned count=0;if(text.size()%4==1||text.size()>chunk*4/3)return false;
+    for(char c:text){int v=c>='A'&&c<='Z'?c-'A':c>='a'&&c<='z'?c-'a'+26:c>='0'&&c<='9'?c-'0'+52:c=='-'?62:c=='_'?63:-1;if(v<0)return false;
+        bits=(bits<<6)|unsigned(v);count+=6;if(count>=8){count-=8;if(len>=chunk)return false;out[len++]=uint8_t(bits>>count);bits&=(1u<<count)-1;}}
+    return bits==0;
+}
 PanelReply browse(const std::string& p,size_t page){
     PanelReply r;auto& s=r.body;s="{\"entries\":[";size_t skip=page*32,count=0;bool more=false;
     auto add=[&](const std::string& name,bool dir,uint64_t size){
@@ -101,14 +111,14 @@ PanelReply browse(const std::string& p,size_t page){
 PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     size_t n=0;
     if(j.op==Op::Browse&&a.size()==2&&number(a[1],10000,n))return browse(a[0],n);
-    if(a.empty()||!path_ok(a[0],j.op!=Op::Read,false))return response(403,"Path not shared");
+    if(a.empty()||!path_ok(a[0],j.op!=Op::Read&&j.op!=Op::ReadBinary,false))return response(403,"Path not shared");
     const auto& path=a[0];
-    if(j.op==Op::Read&&a.size()==2&&number(a[1],UINT32_MAX,n)){
+    if((j.op==Op::Read||j.op==Op::ReadBinary)&&a.size()==2&&number(a[1],UINT32_MAX,n)){
         auto f=SD.open(path.c_str(),FILE_READ);
         if(!f||directory(path)||n>f.size()||!f.seek(n))return response(404,"File unavailable");
         auto buf=static_cast<uint8_t*>(storage_allocate(chunk));if(!buf)return response(503,"Memory unavailable");
         size_t length=std::min(size_t(f.size()-n),chunk),actual=f.read(buf,length);f.close();
-        PanelReply r;r.type="text/plain";if(actual==length)r.body=hex(buf,actual);else r=response(503,"Read failed");
+        PanelReply r;r.type="text/plain";if(actual==length){if(j.op==Op::ReadBinary){r.type="application/octet-stream";r.body.assign(reinterpret_cast<const char*>(buf),actual);}else r.body=hex(buf,actual);}else r=response(503,"Read failed");
         free(buf);return r;
     }
     if(j.op==Op::Mkdir&&a.size()==1&&path.compare(0,7,"/Panel/")==0)return response(!SD.exists(path.c_str())&&SD.mkdir(path.c_str())?200:409,"Create folder");
@@ -123,11 +133,13 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(!ok)return response(503,"Cannot stage file");upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;return response(200,"Upload started");
     }
     if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
-    if(j.op==Op::UploadChunk&&a.size()==3&&number(a[1],max_upload,n)&&n==upload.bytes&&a[2].size()%2==0&&a[2].size()<=chunk*2&&n+a[2].size()/2<=max_upload){
+    if((j.op==Op::UploadChunk||j.op==Op::UploadChunk64)&&a.size()==3&&number(a[1],max_upload,n)&&n==upload.bytes){
         auto buf=static_cast<uint8_t*>(storage_allocate(chunk));if(!buf)return response(503,"Memory unavailable");
-        size_t len=a[2].size()/2;bool ok=true;
-        for(size_t i=0;i<len;++i){int x=nibble(a[2][i*2]),y=nibble(a[2][i*2+1]);if(x<0||y<0){ok=false;break;}buf[i]=uint8_t(x*16+y);}
-        if(ok&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
+        size_t len=0;bool ok=true;
+        if(j.op==Op::UploadChunk64)ok=base64url(a[2],buf,len);
+        else if(a[2].size()%2||a[2].size()>chunk*2)ok=false;
+        else{len=a[2].size()/2;for(size_t i=0;i<len;++i){int x=nibble(a[2][i*2]),y=nibble(a[2][i*2+1]);if(x<0||y<0){ok=false;break;}buf[i]=uint8_t(x*16+y);}}
+        if(ok&&len&&n+len<=max_upload&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
         else ok=false;
         encryption::clear(buf,chunk);free(buf);
         if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;return response(200,"Chunk saved");
@@ -169,6 +181,11 @@ PanelReply cards(const Job& j,const std::vector<std::string>& a){
 template<size_t N> bool copy(char (&out)[N],const std::string& s){if(s.size()>=N)return false;memcpy(out,s.c_str(),s.size()+1);return true;}
 PanelReply vault_data(const Job& j,const std::vector<std::string>& a){
     if(!vault_live(j))return response(403,"Unlock Vault on watch");
+    if(j.op==Op::WifiMigrate){if(!tool_policy_enabled("WiFi")||a.size()!=1||!a[0].empty())return response(400,"Invalid migration");return response(wifi_creds_migrate_to_vault()?200:409,"WiFi credential migration");}
+    if(j.op==Op::WifiSave){if(!tool_policy_enabled("WiFi"))return response(403,"WiFi tool disabled");
+        if(a.size()!=2||a[0].empty()||a[0].size()>32||a[1].size()>63)return response(400,"Invalid WiFi credential");
+        auto rc=vault::wifi_save(a[0].c_str(),a[1].c_str());return response(rc==vault::Result::Ok?200:409,vault::text(rc));
+    }
     if(j.op==Op::VaultList){
         size_t page=0;if(a.size()!=1||!number(a[0],2,page))return response(400,"Invalid Vault page");
         size_t bytes=sizeof(vault::Entry)*vault::max_records;
@@ -218,18 +235,27 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/end",Op::UploadEnd},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_data_tick(){
-    if(pending&&done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
+    if(!pending)return;
+    // Never reuse the worker-owned result until it has completed. A timed-out
+    // job is invalidated cooperatively and its result is discarded on completion.
+    if(submitted_epoch==epoch.load()&&millis()-submitted_at>=job_deadline_ms)++epoch;
+    if(done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
 }
 void panel_data_close(){++epoch;panel_data_tick();}
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
-    if(!strcmp(path,"/api/data/result")&&!post){
-        if(!pending)return response(404,"No current operation");
+    const char* result_prefix="/api/data/result/";
+    if(!post&&!strncmp(path,result_prefix,strlen(result_prefix))){
+        size_t id=0;if(!number(path+strlen(result_prefix),UINT32_MAX,id)||!pending||id!=submitted_id||submitted_epoch!=epoch.load())return response(404,"Operation expired or unknown");
         if(!done.load(std::memory_order_acquire))return response(202,"Working");
         pending=false;done.store(false);PanelReply r=std::move(result);result=PanelReply{};return r;
+    }
+    if(post&&!strcmp(path,"/api/data/cancel")){
+        size_t id=0;if(!number(body,UINT32_MAX,id)||!pending||id!=submitted_id||submitted_epoch!=epoch.load())return response(404,"Operation expired or unknown");
+        ++epoch;panel_data_tick();return response(200,"Cancellation requested");
     }
     if(!post)return response(404,"Unknown data operation");
     if(pending)return response(409,"Previous operation pending; retrieve result");
@@ -239,17 +265,17 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         if(vault_op(route.op)&&vault::state()!=vault::State::Unlocked)return response(403,"Unlock Vault on watch");
         auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!j)return response(503,"Memory unavailable");
         j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
-        memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;
+        memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
         if(submitted_vault){
             if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<20*1024||!tw_memory::optional_stack_ready(8192,false)||watch_tasks::start_background(vault_worker,"panel_vault",8192,j)!=pdPASS){
                 encryption::clear(j,sizeof(Job));free(j);pending=false;return response(503,"Vault worker unavailable");
             }
-            return response(202,"Queued");
+            {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
         }
 #endif
         if(!storage_submit_sensitive_browser_owned(j,sizeof(Job),run,submitted_generation,completed)){pending=false;return response(503,"SD worker busy or unavailable");}
-        return response(202,"Queued");
+        {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
     }
     return response(404,"Unknown data operation");
 }

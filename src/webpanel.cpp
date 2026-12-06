@@ -28,7 +28,8 @@
 #include <new>
 
 namespace {
-constexpr unsigned session_ms=30*60*1000, idle_ms=5*60*1000;
+uint32_t session_ms=30*60*1000, idle_ms=5*60*1000;
+PanelAccess access=PanelAccess::Manage;
 constexpr size_t max_body=8192,max_reply=16384;
 struct Session {
     char ssid[24]{},password[25]{},token[33]{},fingerprint[65]{},address[40]{};
@@ -118,7 +119,8 @@ esp_err_t api(httpd_req_t* r){
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
     request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);request->body.resize(r->content_len);
-    for(size_t offset=0;offset<r->content_len;){int n=httpd_req_recv(r,&request->body[offset],r->content_len-offset);if(n<=0){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());std::string().swap(request->body);return ESP_FAIL;}offset+=size_t(n);}
+    const uint32_t recv_start=millis();
+    for(size_t offset=0;offset<r->content_len;){int n=millis()-recv_start>6000?-1:httpd_req_recv(r,&request->body[offset],r->content_len-offset);if(n<=0){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());std::string().swap(request->body);return ESP_FAIL;}offset+=size_t(n);}
     if(request->post&&!strcmp(r->uri,"/api/stop")&&request->body.empty()){
         auto ret=error(r,200,"Panel stopping");request_stop.store(true);return ret;
     }
@@ -134,7 +136,7 @@ esp_err_t api(httpd_req_t* r){
     esp_err_t ret;
     if(result.frame){
         const auto& f=*result.frame;
-        char info[64];snprintf(info,sizeof(info),"%u %u %u %u",f.id,f.width,f.height,f.stride);
+        char info[64];snprintf(info,sizeof(info),"%u %u %u %u %u",f.id,f.width,f.height,f.stride,f.capture_ms);
         httpd_resp_set_hdr(r,"X-Panel-Frame",info);
         ret=send(r,result.status,result.type,reinterpret_cast<const char*>(f.pixels),f.bytes);
     }else ret=result.body.size()<=max_reply?send(r,result.status,result.type,result.body.c_str(),result.body.size()):error(r,503,"Response exceeds limit");
@@ -159,10 +161,12 @@ void teardown(){
 }
 bool fail(const char* reason){teardown();state=reason;return false;}
 }
-bool webpanel_start_mode(PanelMode selected){
+bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_minutes,uint32_t idle_minutes){
     if(active.load())return false;
     if(pin_lock_active()||!pin_settings_configured()||power_shutting_down()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){state="Unlock / configure PIN and allow WiFi";return false;}
     if(bluetooth_manager_powered()||radio_job_busy()||radio_session_active()!=RadioSession::None||wifi_beacon_active()||scan_radio_running()){state="WiFi busy";return false;}
+    if((max_minutes!=30&&max_minutes!=60)||(idle_minutes!=5&&idle_minutes!=15))return false;
+    access=permission;session_ms=max_minutes*60000;idle_ms=idle_minutes*60000;
     mode=selected;
     IPAddress ip;
     if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
@@ -205,6 +209,9 @@ bool webpanel_start_mode(PanelMode selected){
 void webpanel_stop(){teardown();state="Stopped";}
 bool webpanel_is_running(){return active.load();}
 PanelMode webpanel_mode(){return mode;}
+PanelAccess webpanel_access(){return access;}
+uint32_t webpanel_session_remaining_ms(){if(!session||!active.load())return 0;uint32_t age=millis()-session->started;return age>=session_ms?0:session_ms-age;}
+uint32_t webpanel_idle_remaining_ms(){if(!session||!active.load())return 0;uint32_t age=millis()-session->last.load();return age>=idle_ms?0:idle_ms-age;}
 const char* webpanel_ssid(){return session?session->ssid:"";}
 const char* webpanel_password(){return session?session->password:"";}
 const char* webpanel_token(){return session?session->token:"";}

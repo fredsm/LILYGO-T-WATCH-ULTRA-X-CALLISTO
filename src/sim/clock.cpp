@@ -1,3 +1,4 @@
+#include "../webpanel.h"
 #include "../panel_screen_share.h"
 #include "../subghz_manager.h"
 #include "../usb_sd_screen.h"

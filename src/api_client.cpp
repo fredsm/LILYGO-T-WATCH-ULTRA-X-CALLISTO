@@ -28,6 +28,14 @@ enum class Run:uint8_t { Idle,Working,Ok,Failed,Denied,Cancelled,Simulated };
 std::atomic<Run> state{Run::Idle};std::atomic<bool> cancel{false};
 std::atomic<int> last_slot{-1},last_http{0};std::atomic<uint32_t> last_bytes{0};
 uint32_t due[API_PROFILE_COUNT]{},interval[API_PROFILE_COUNT]{};
+constexpr unsigned history_capacity=8;
+ApiClientHistory history[history_capacity];unsigned history_head=0,history_used=0;
+bool history_pending=false;uint32_t run_started=0;
+void record_finished(){
+    if(!history_pending||state.load(std::memory_order_acquire)==Run::Working)return;
+    auto status=api_client_status();auto& h=history[history_head];h.slot=status.slot;h.http=status.http;h.bytes=status.bytes;h.text=status.text;h.finished_ms=millis();h.duration_ms=h.finished_ms-run_started;
+    history_head=(history_head+1)%history_capacity;if(history_used<history_capacity)++history_used;history_pending=false;
+}
 bool initialized=false;
 ApiProfile* alloc(){auto* p=tw_memory::allocate(owner,sizeof(ApiProfile));return p?new(p)ApiProfile:nullptr;}
 void release(ApiProfile* p){if(p){encryption::clear(p,sizeof(*p));tw_memory::release(owner,p,sizeof(*p));}}
@@ -147,9 +155,10 @@ bool api_client_remove(unsigned slot){
 bool api_client_running(){return state.load(std::memory_order_acquire)==Run::Working;}
 void api_client_stop(){cancel.store(true);}
 bool api_client_run(unsigned slot){
+    record_finished();
     if(api_client_running()||!tool_policy_enabled("API Tools")||!radio_mode_allows(RadioKind::Wifi)||radio_session_active()!=RadioSession::None||radio_job_busy()||pin_lock_active()||power_shutting_down())return false;
     auto* p=alloc();if(!p)return false;if(!api_client_load(slot,*p)){release(p);return false;}
-    cancel.store(false);last_slot.store(slot);last_http.store(0);last_bytes.store(0);
+    cancel.store(false);last_slot.store(slot);last_http.store(0);last_bytes.store(0);run_started=millis();history_pending=true;
 #ifdef TWATCH_SIMULATOR
     release(p);state.store(Run::Simulated);return true;
 #else
@@ -159,6 +168,7 @@ bool api_client_run(unsigned slot){
 #endif
 }
 void api_client_tick(){
+    record_finished();
     static uint32_t last_attempt=0;
     if(!initialized){auto now=millis();if(last_attempt&&now-last_attempt<5000)return;last_attempt=now?now:1;init_profiles();}if(!initialized||api_client_running()||pin_lock_active()||power_shutting_down()||!tool_policy_enabled("API Tools")||!radio_mode_allows(RadioKind::Wifi))return;
     auto now=millis();for(unsigned i=0;i<API_PROFILE_COUNT;++i)if(interval[i]&&int32_t(now-due[i])>=0){due[i]=now+interval[i]*60000;api_client_run(i);break;}
@@ -168,3 +178,6 @@ ApiClientStatus api_client_status(){
     switch(state.load()){case Run::Working:r.text="Running";break;case Run::Ok:r.text="Completed";break;case Run::Failed:r.text="Failed";break;case Run::Denied:r.text="Denied / unavailable";break;case Run::Cancelled:r.text="Cancelled";break;case Run::Simulated:r.text="Simulated only";break;default:break;}
     return r;
 }
+
+unsigned api_client_history_count(){record_finished();return history_used;}
+bool api_client_history_get(unsigned newest,ApiClientHistory& out){record_finished();if(newest>=history_used)return false;out=history[(history_head+history_capacity-1-newest)%history_capacity];return true;}

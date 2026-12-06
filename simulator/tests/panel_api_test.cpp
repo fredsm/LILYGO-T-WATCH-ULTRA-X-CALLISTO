@@ -90,10 +90,12 @@ int main(){
     }
     CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" h").status==200);
     CHECK(lv_screen_active()==home);
-    idwallet_screen_show();CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    idwallet_screen_show();CHECK(!panel_screen_content_safe());CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     sim::show_home();lv_tick_inc(91000);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
+    lv_tick_inc(1000);
+    {auto reduced=panel_api_dispatch(false,"/api/screen/frame/2","");CHECK(reduced.status==200&&reduced.frame&&reduced.frame->width==205&&reduced.frame->height==251&&reduced.frame->bytes==205*251*2);}
     CHECK(panel_api_dispatch(true,"/api/screen/stop","").status==200);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
@@ -103,22 +105,30 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/brightness","999").status!=200);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     CHECK(settings_get_brightness()==100);
+    CHECK(panel_api_dispatch(false,"/api/diagnostics","").body.find("/api/brightness")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/exec","reboot").status==404);
     CHECK(panel_api_dispatch(true,"/api/layout",std::string("a\0b",3)).status==400);
     auto job=[](const char* route,const std::string& body){
         std::string path="/api/data/";path+=route;
         auto r=panel_api_dispatch(true,path.c_str(),body);
         if(r.status!=202)return r;
-        return panel_api_dispatch(false,"/api/data/result","");
+        std::string result="/api/data/result/"+r.body;return panel_api_dispatch(false,result.c_str(),"");
     };
     CHECK(job("browse","/\n0").status==200);
     CHECK(job("browse","/Vault\n0").status==403);
+    CHECK(job("browse","/Screenshots\n0").status==403);
+    CHECK(panel_screen_content_safe());
     CHECK(job("read","/Panel/../Vault/index\n0").status==403);
     CHECK(job("upload/begin","/Panel/test.bin").status==200);
     CHECK(job("upload/chunk","/Panel/test.bin\n0\n000102ff").status==200);
     CHECK(job("upload/chunk","/Panel/test.bin\n1\n00").status!=200);
     CHECK(job("upload/end","/Panel/test.bin\n4").status==200);
     CHECK(job("read","/Panel/test.bin\n0").body=="000102ff");
+    {auto data=job("read/binary","/Panel/test.bin\n0");CHECK(data.status==200&&data.body==std::string("\0\1\2\377",4)&&!strcmp(data.type,"application/octet-stream"));}
+    CHECK(job("upload/begin","/Panel/base64.bin").status==200);
+    CHECK(job("upload/chunk64","/Panel/base64.bin\n0\nAAEC_w").status==200);
+    CHECK(job("upload/end","/Panel/base64.bin\n4").status==200);
+    CHECK(job("read","/Panel/base64.bin\n0").body=="000102ff");
     CHECK(job("upload/begin","/Panel/test.bin").status==409);
     CHECK(job("card/save","\nMembership\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n1").status==200);
     CHECK(job("card/read","00000001").status==403);
@@ -143,6 +153,11 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/profile/run","0").status==409); // AP owns radio
     CHECK(panel_api_dispatch(true,"/api/profile/save","1\nBad\n0\nhttp%3A%2F%2F192.168.4.2\n\n5\nAuthorization\napi-header-test\n\n").status!=200);
     storage_sim_defer(true);
+    auto canceled=panel_api_dispatch(true,"/api/data/delete","/Panel/test.bin");CHECK(canceled.status==202);
+    CHECK(panel_api_dispatch(false,"/api/data/result/0","").status==404);
+    CHECK(panel_api_dispatch(true,"/api/data/cancel",canceled.body).status==200);
+    CHECK(storage_sim_pump());storage_sim_defer(false);CHECK(SD.exists("/Panel/test.bin"));
+    storage_sim_defer(true);
     CHECK(panel_api_dispatch(true,"/api/data/delete","/Panel/test.bin").status==202);
     webpanel_stop();CHECK(storage_sim_pump());storage_sim_defer(false);
     CHECK(SD.exists("/Panel/test.bin")); // stopped session cancels queued mutation
@@ -154,9 +169,15 @@ int main(){
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"LAN\"")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/profile/run","0").status==200);
     CHECK(api_client_status().slot==0);
+    CHECK(api_client_history_count()>0);
+    CHECK(panel_api_dispatch(false,"/api/profiles","").body.find("\"history\"")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/profile/remove","0").status==200);
     webpanel_stop();CHECK(WiFi.status()==WL_CONNECTED);
-    CHECK(webpanel_start_mode(PanelMode::Lan));
+    CHECK(webpanel_start_mode(PanelMode::Lan,PanelAccess::ViewOnly));
+    CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
+    CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
+    CHECK(panel_api_dispatch(true,"/api/screen/input","1 h").status==403);
     pin_lock_activate();
     CHECK(!webpanel_is_running());
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);

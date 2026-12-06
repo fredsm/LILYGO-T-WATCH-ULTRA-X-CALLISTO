@@ -147,3 +147,5 @@ bool addon_sdk_shutdown_poll(){
     for(auto& a:hosts)if(a.host)a.host->ui_poll(*a.renderer);
     return !any_hosts();
 }
+
+bool addon_sdk_foreground_screen_active(){for(auto& a:hosts)if(a.host&&a.renderer->scene_active())return true;return false;}
