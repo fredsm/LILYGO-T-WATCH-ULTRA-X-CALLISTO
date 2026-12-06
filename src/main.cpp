@@ -160,8 +160,7 @@ static lv_obj_t *hand_hour;
 static lv_obj_t *hand_min;
 static lv_obj_t *hand_sec;
 static lv_obj_t *tech_logo      = nullptr;   // circuit emblem on the digital face
-static lv_obj_t *defcon_vegas     = nullptr;   // "LAS VEGAS" line
-static lv_obj_t *defcon_countdown = nullptr;   // DEF CON 34 countdown line
+static lv_obj_t *weather_label  = nullptr;   // weather line
 static bool      analog_face = false;
 static uint32_t last_update_ms   = 0;
 static bool     clock_12h        = true;
@@ -365,28 +364,6 @@ static void build_analog_clock(lv_obj_t *screen)
     lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-}
-
-// DEF CON 34 is over; count down to DEF CON 35 — Thu 5 Aug 2027 in Las Vegas
-// (~08:00 PDT ≈ 17:00 Italy). Target that local-time instant and count down from
-// the RTC; shows "IN CORSO" during the con (5-8 Aug), then just the name.
-static void update_defcon_countdown(const struct tm *now_in)
-{
-    if (!defcon_countdown) return;
-    struct tm now = *now_in;                 // local time (already offset-adjusted)
-    struct tm tgt = {};
-    tgt.tm_year = 2027 - 1900; tgt.tm_mon = 8 - 1; tgt.tm_mday = 5;
-    tgt.tm_hour = 17; tgt.tm_isdst = -1;
-    long diff = (long)(mktime(&tgt) - mktime(&now));
-    if (diff > 0) {
-        long d = diff / 86400, h = (diff % 86400) / 3600, m = (diff % 3600) / 60;
-        lv_label_set_text_fmt(defcon_countdown,
-            "DEF CON 35  " LV_SYMBOL_RIGHT "  %ldd %ldh %ldm", d, h, m);
-    } else if (diff > -4L * 86400) {         // during the con (5-8 Aug)
-        lv_label_set_text(defcon_countdown, LV_SYMBOL_WARNING "  DEF CON 35  " LV_SYMBOL_WARNING);
-    } else {
-        lv_label_set_text(defcon_countdown, "DEF CON 35");
-    }
 }
 
 static void update_analog_clock(const struct tm *t)
@@ -769,10 +746,9 @@ void clock_screen_set_analog_face(bool analog)
     if (analog) {
         lv_obj_add_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
-        // DEF CON logo/LAS VEGAS/countdown belong to the digital face — hide in analog.
+        // Circuit emblem and weather belong to the digital face — hide in analog.
         if (tech_logo)      lv_obj_add_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
-        if (defcon_vegas)     lv_obj_add_flag(defcon_vegas,     LV_OBJ_FLAG_HIDDEN);
-        if (defcon_countdown) lv_obj_add_flag(defcon_countdown, LV_OBJ_FLAG_HIDDEN);
+        if (weather_label)     lv_obj_add_flag(weather_label,     LV_OBJ_FLAG_HIDDEN);
         // Immediately drive hands to the current time
         struct tm t;
         status_cache_clock(&t);
@@ -782,8 +758,7 @@ void clock_screen_set_analog_face(bool analog)
         lv_obj_clear_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
         if (tech_logo)      lv_obj_clear_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
-        if (defcon_vegas)     lv_obj_clear_flag(defcon_vegas,     LV_OBJ_FLAG_HIDDEN);
-        if (defcon_countdown) lv_obj_clear_flag(defcon_countdown, LV_OBJ_FLAG_HIDDEN);
+        if (weather_label)     lv_obj_clear_flag(weather_label,     LV_OBJ_FLAG_HIDDEN);
     }
 }
 
@@ -1140,8 +1115,8 @@ static void resize_clock_text()
     // Hash the inputs that affect the natural width. Per-second seconds
     // tick doesn't change this hash, so we early-out without remeasuring.
     int screen_w = lv_obj_get_width(clock_screen);
-    // DEF CON face: keep the time smaller than full-width so the logo above +
-    // LAS VEGAS/countdown below all breathe (was full width → oversized).
+    // Digital face: keep the time smaller than full-width so the logo
+    // above and the date/weather below have space.
     int usable_w = (screen_w - 2 * CLOCK_TEXT_PAD_X) * 66 / 100;
     if (usable_w <= 0) return;
 
@@ -1242,12 +1217,11 @@ static void update_clock()
         resize_clock_text();
     }
 
-    update_defcon_countdown(&t);   // keep the DEF CON 34 countdown live
 
     // Refresh the weather widget from whatever the cache last has. Text is
     // "—" when nothing has been fetched yet; "fetching..." while a fetch is
     // in flight; "22.4 C · 65% · 1013  15m ago" once a real sample landed.
-    if (defcon_vegas) {
+    if (weather_label) {
         char wbuf[64];
         if (weather_is_fetching()) {
             snprintf(wbuf, sizeof(wbuf), LV_SYMBOL_REFRESH "  weather...");
@@ -1274,7 +1248,7 @@ static void update_clock()
                              (unsigned long)(age_min / 60));
             }
         }
-        lv_label_set_text(defcon_vegas, wbuf);
+        lv_label_set_text(weather_label, wbuf);
     }
 
     char date_buf[64];
@@ -1664,25 +1638,17 @@ void setup()
     // VEGAS" label so the space it took carries a genuinely useful reading
     // — tap it to refresh (WiFi comes on for ~5 s only). Empty state is
     // "—" so we never imply we have a live value we don't have.
-    defcon_vegas = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(defcon_vegas, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(defcon_vegas, lv_color_make(0x00, 0xE8, 0xFF), LV_PART_MAIN);
-    lv_obj_set_style_text_letter_space(defcon_vegas, 2, LV_PART_MAIN);
-    lv_label_set_text(defcon_vegas, LV_SYMBOL_REFRESH "  weather");
-    lv_obj_align(defcon_vegas, LV_ALIGN_CENTER, 0, 155);
-    lv_obj_add_flag(defcon_vegas, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(defcon_vegas, 5);   // generous tap zone
-    lv_obj_add_event_cb(defcon_vegas, [](lv_event_t *) {
+    weather_label = lv_label_create(clock_screen);
+    lv_obj_set_style_text_font(weather_label, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_color(weather_label, lv_color_make(0x00, 0xE8, 0xFF), LV_PART_MAIN);
+    lv_obj_set_style_text_letter_space(weather_label, 2, LV_PART_MAIN);
+    lv_label_set_text(weather_label, LV_SYMBOL_REFRESH "  weather");
+    lv_obj_align(weather_label, LV_ALIGN_CENTER, 0, 155);
+    lv_obj_add_flag(weather_label, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(weather_label, 5);   // generous tap zone
+    lv_obj_add_event_cb(weather_label, [](lv_event_t *) {
         weather_fetch_async();   // no-op if already fetching / no GPS / no wifi
     }, LV_EVENT_CLICKED, NULL);
-
-    // Countdown to DEF CON 34 opening, in fucsia, at the bottom.
-    defcon_countdown = lv_label_create(clock_screen);
-    lv_obj_set_style_text_font(defcon_countdown, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(defcon_countdown, lv_color_make(0xFF, 0x12, 0xB0), LV_PART_MAIN);
-    lv_obj_set_style_text_align(defcon_countdown, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_label_set_text(defcon_countdown, "DEF CON 34");
-    lv_obj_align(defcon_countdown, LV_ALIGN_CENTER, 0, 183);
 
     build_battery_widget(clock_screen);
 
