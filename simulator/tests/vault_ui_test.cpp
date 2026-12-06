@@ -17,6 +17,11 @@ static lv_obj_t* label(lv_obj_t* o,const char* t){
     for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* found=label(lv_obj_get_child(o,i),t))return found;
     return nullptr;
 }
+static lv_obj_t* field(lv_obj_t* o,const char* hint){
+    if(lv_obj_check_type(o,&lv_textarea_class)&&!strcmp(lv_textarea_get_placeholder_text(o),hint))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* found=field(lv_obj_get_child(o,i),hint))return found;
+    return nullptr;
+}
 static void pump(){for(unsigned i=0;i<20;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
 int main(){
     lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
@@ -36,6 +41,7 @@ int main(){
     sim_heap_mock::fail_psram=false;
     lv_obj_send_event(lv_obj_get_parent(add),LV_EVENT_CLICKED,nullptr);pump();
     assert(tw_memory::stats(MemoryOwner::VaultUI).bytes>0);
+    assert(field(lv_screen_active(),"Reference (optional: tool-feature-item)"));
     assert(vault_screen_back());pump();assert(tw_memory::stats(MemoryOwner::VaultUI).bytes==0);
     assert(vault_screen_back());pump();assert(vault::state()==vault::State::PermittedLock);
     assert(tool_catalog_open(ToolId::Vault));pump();assert(label(lv_screen_active(),"PERMITTED LOCK"));

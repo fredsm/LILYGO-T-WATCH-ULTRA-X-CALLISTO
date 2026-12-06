@@ -26,7 +26,7 @@ int main(){
     assert(create("a test master passphrase")==Result::Ok);
     Record key{};key.kind=Kind::Key;strcpy(key.title,"GPS data key");
     Grants grants{};strcpy(grants.refs[0],"tool:gps/waypoints");strcpy(grants.refs[1],"SD Manager");
-    char id[id_size]{},second[id_size]{};assert(add(key,grants,id)==Result::Ok);
+    char id[id_size]{},second[id_size]{};assert(add(key,grants,id,"gps-waypoints-main")==Result::Ok);
     strcpy(key.title,"A second key");assert(add(key,grants,second)==Result::Ok);
     assert(configure(Dataset::Waypoints,id)==Result::Ok);
     assert(configure(Dataset::NfcBefore,id)==Result::Ok);
@@ -40,6 +40,14 @@ int main(){
     assert(protected_file.compare(0,5,"TWENC")==0&&protected_file[5]==2);
     assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
     assert(*sim_sd_files[path(Dataset::NfcAfter)]==ordinary);
+    // The reference resolves to the same immutable key ID in the TENC header.
+    struct Reader {const std::string* value;size_t offset=0;};
+    auto reader=[](void* v,uint8_t* p,size_t n){auto& r=*static_cast<Reader*>(v);if(n>r.value->size()-r.offset)return false;memcpy(p,r.value->data()+r.offset,n);r.offset+=n;return true;};
+    auto writer=[](void* v,const uint8_t* p,size_t n){static_cast<std::string*>(v)->append(reinterpret_cast<const char*>(p),n);return true;};
+    Reader input{&protected_file};std::string decoded;
+    assert(crypt_stream(ToolId::Sd,"gps-waypoints-main",false,protected_file.size(),reader,&input,writer,&decoded)==Result::Ok&&decoded==data);
+    input.offset=0;decoded.clear();
+    assert(crypt_stream(ToolId::Mic,"gps-waypoints-main",false,protected_file.size(),reader,&input,writer,&decoded)==Result::Denied&&decoded.empty());
     const std::string original=protected_file;
     assert(set_locked()==Result::Ok);
     assert(read(Dataset::Waypoints,out)==Result::Locked&&out.empty());

@@ -9,7 +9,7 @@ enum class State:uint8_t { Locked, PermittedLock, Unlocked };
 enum class Kind:uint8_t { Note, Credential, Wifi, Api, Code, Custom, File, Key };
 enum class Result:uint8_t { Ok, Locked, Denied, Invalid, Authentication, Io, Missing, Exists, Limit, Busy };
 constexpr unsigned max_records=24,max_grants=4;
-constexpr size_t id_size=33, ref_size=65;
+constexpr size_t id_size=33, ref_size=65, reference_size=129;
 struct CustomField {char name[33]{};char value[129]{};};
 struct Record {
     char title[65]{};
@@ -20,7 +20,7 @@ struct Record {
     Kind kind=Kind::Note;
     uint8_t preferred=0;
 };
-struct Entry {char id[id_size]{};char title[65]{};Kind kind=Kind::Note;};
+struct Entry {char id[id_size]{};char title[65]{};Kind kind=Kind::Note;char reference[reference_size]{};};
 struct Grants {char refs[max_grants][ref_size]{};};
 struct Audit {uint32_t time_ms=0;char tool[ref_size]{},id[id_size]{};Result result=Result::Denied;};
 void init(); // read boot state and detect orphan index; never provisions keys without setup
@@ -37,16 +37,22 @@ uint32_t session_epoch();
 Result create(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
 Result unlock(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
 Result list(Entry* out,size_t capacity,size_t& count);
-Result read_user(const char* id,Record&);
+Result read_user(const char* id,Record&,char* reference=nullptr); // optional reference_size buffer
 Result get_grants(const char* id,Grants&);
 Result set_grants(const char* id,const Grants&);
-Result add(const Record&,const Grants&,char out_id[id_size]);
-Result update(const char* id,const Record&);
+Result add(const Record&,const Grants&,char out_id[id_size],const char* reference=nullptr);
+Result update(const char* id,const Record&,const char* reference=nullptr); // nullptr preserves existing reference
 Result remove(const char* id);
 // For trusted built-in calling code only. ToolId is always resolved against
 // the live registry and enabled policy; do not expose enum/string as an
 // untrusted addon API. In Unlocked mode the allowlist is bypassed.
-Result get(ToolId caller,const char* id,Record&);
+// Exact lookup by opaque ID or structured reference; references never grant access.
+Result get(ToolId caller,const char* id_or_reference,Record&);
+// Build a case-sensitive reference with percent-encoded item bytes.
+bool make_reference(const char* tool,const char* feature,const char* item,char out[reference_size]);
+// Prefer the first authorized preferred record in a reference namespace;
+// otherwise the first authorized match. Used for automatic WiFi connection.
+Result get_preferred(ToolId caller,const char* prefix,Kind kind,Record&);
 using FileConsumer=bool(*)(void*,const uint8_t*,size_t);
 // Authenticates the whole file first; callback must not re-enter Vault.
 Result read_file(ToolId caller,const char* id,FileConsumer,void*);
@@ -54,10 +60,9 @@ Result read_file(ToolId caller,const char* id,FileConsumer,void*);
 // The calling consumer must discard output unless the result is Ok.
 Result crypt_stream(ToolId caller,const char* id,bool encrypt,uint64_t size,
     encryption::Read,void*,encryption::Write,void*);
-Result wifi_get(const char* ssid,Record&); // trusted WiFi service only
 Result wifi_save(const char* ssid,const char* password); // unlocked only
 size_t audit(Audit* out,size_t capacity);
-Result import_file(const char* path,const char* title,const Grants&,char out_id[id_size]);
+Result import_file(const char* path,const char* title,const Grants&,char out_id[id_size],const char* reference=nullptr);
 Result export_file(const char* id,const char* path);
 Result backup(const char* name);
 Result restore(const char* name,const char* phrase,uint32_t expected_epoch=UINT32_MAX); // new/unconfigured vault only

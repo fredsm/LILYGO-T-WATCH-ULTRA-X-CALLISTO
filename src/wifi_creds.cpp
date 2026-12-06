@@ -29,8 +29,10 @@ bool credential(const char* wanted,char* ssid,size_t ssid_sz,char* pass,size_t p
     auto* record=static_cast<vault::Record*>(tw_memory::allocate(MemoryOwner::Vault,sizeof(vault::Record)));
     if(!record)return false;
     new(record) vault::Record{};
-    auto rc=vault::wifi_get(wanted,*record);
-    bool ok=rc==vault::Result::Ok&&strlen(record->title)<ssid_sz&&strlen(record->secret)<pass_sz;
+    char reference[vault::reference_size];
+    auto rc=wanted?(vault::make_reference("wifi","ssid",wanted,reference)?vault::get(ToolId::Wifi,reference,*record):vault::Result::Invalid):
+        vault::get_preferred(ToolId::Wifi,"wifi-ssid-",vault::Kind::Wifi,*record);
+    bool ok=rc==vault::Result::Ok&&record->kind==vault::Kind::Wifi&&(!wanted||!strcmp(wanted,record->title))&&strlen(record->title)<ssid_sz&&strlen(record->secret)<pass_sz;
     if(ok){strcpy(ssid,record->title);strcpy(pass,record->secret);}
     encryption::clear(record,sizeof(*record));tw_memory::release(MemoryOwner::Vault,record,sizeof(*record));return ok;
 }

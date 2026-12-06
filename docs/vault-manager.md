@@ -1,4 +1,4 @@
-# Vault Manager v1
+# Vault Manager
 
 ## Access model
 
@@ -34,7 +34,9 @@ not an unchecked API accepting arbitrary ToolId values.
 - Random unique record key per record. All record keys are wrapped by the
   master; only explicitly granted records also have a device-wrapped key.
 - The authenticated, device-key-encrypted index contains opaque identifiers,
-  tool ACLs and key wrappers, not clear record titles, usernames or values.
+  tool ACLs, key wrappers and optional structured references, not clear
+  usernames or secret values. WiFi references contain the SSID, but the
+  entire index is encrypted; references are never used as filenames.
 - `/Vault/index0.tenc`, `/Vault/index1.tenc`: alternating manifest slots.
   Each commit writes and authenticates a new index then publishes its random
   commit token and slot in NVS. Loading rejects an index whose token differs
@@ -55,7 +57,8 @@ native code. No eFuse, secure-boot, flash-encryption or partition settings
 are changed. A hardware-backed key provider is future work. NVS loss makes
 the live Vault inaccessible; preserve a portable encrypted backup.
 
-The file format is v1 and bounded to 24 records, 4 allowed tools per record,
+The index format is v2 (previous v1 indexes and backups remain readable).
+The record payload format is unchanged and bounded to 24 records, 4 allowed tools per record,
 a 64-byte title/username, 512-byte secret, 128-byte detail, and three
 32-byte-name/128-byte-value custom fields. WiFi SSID/password use existing
 32/63-byte limits. File contents use chunked TENC independently of record
@@ -92,6 +95,35 @@ An interrupted setup/restore may leave orphan encrypted files; if an index
 exists without an internal anchor, do not overwrite it. Recover from a
 verified portable backup on a separate clean SD/installation.
 
+## Structured record references
+
+Each record has an immutable, random 32-hex-character ID used internally
+for encryption and storage. It can also have a unique named reference:
+`tool-feature-item`, for example `wifi-ssid-HomeWiFi`,
+`assist-api-OpenAI`, or `nfc-key-card1`. The tool/feature naming convention
+does not grant permission; only the actual calling tool identity, its
+enabled policy and the record ACL determine permitted-lock access.
+
+WiFi references are generated automatically from the exact SSID, including
+case. Special bytes use uppercase percent escapes: `Home WiFi` becomes
+`wifi-ssid-Home%20WiFi`; a literal percent becomes `%25`. Non-WiFi records
+can have an optional user-assigned reference (up to 128 bytes); the
+`wifi-ssid-` namespace is reserved. Duplicate references are rejected.
+An SSID rename updates its reference; changing a non-WiFi reference does
+not change the underlying ID, encryption key, or permissions.
+
+Existing WiFi records are resolved even before their first admin unlock.
+On unlock the authenticated index is upgraded transactionally; legacy
+duplicate SSIDs retain their original IDs, with the first record assigned
+the named reference. Portable restore also derives missing WiFi references.
+No record payload re-encryption or new password migration is required.
+New backups preserve references, and the prior v1 backup format is accepted.
+Older firmware does not understand the new index; keep a pre-upgrade backup
+if rollback is needed.
+
+Only WiFi uses named lookup as a client in this release. Other tools
+can adopt references when their credential integrations are implemented.
+
 ## WiFi
 
 Before Vault setup, existing legacy NVS credentials continue to work so the
@@ -125,13 +157,17 @@ configuration is not migrated automatically by this release.
 
 ## Firmware API
 
-`vault::get(ToolId, record_id, Record&)` and
-`vault::read_file(ToolId, record_id, callback, context)` check the lock state,
+`vault::get(ToolId, id_or_reference, Record&)`,
+`vault::read_file(ToolId, id_or_reference, callback, context)` and
+`vault::crypt_stream` (ID or reference) check the lock state,
 allowlist, effective tool policy and file authenticity. These APIs do not
 give untrusted add-ons access and must be called by trusted built-in code
 with the actual registry identity. File callbacks run with the manager lock
 held and must not re-enter Vault; callers must discard partial output on
 failure. Callers own output buffers and should wipe secrets after use.
+Use `vault::make_reference("wifi", "ssid", ssid, ref)` to construct a
+reference and `vault::get_preferred` for preferred network selection.
+Audit entries retain the immutable opaque ID, not the named reference.
 Administrative APIs create, unlock, list, read, add, update, remove, set
 grants, import/export, backup and restore. Use an appropriate background
 worker for storage/KDF operations. The physical watch still needs latency,
