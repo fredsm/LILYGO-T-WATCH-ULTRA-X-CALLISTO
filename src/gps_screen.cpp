@@ -3,6 +3,7 @@
 #include "adsb_screen.h"
 #include "configuration_screen.h"
 #include "gps_manager.h"
+#include "radio_control_ui.h"
 #include "tool_policy.h"
 #include "car_screen.h"
 #include "map_screen.h"
@@ -52,8 +53,8 @@ static void update_status(){
     const bool on=gps_manager_powered();
     gps_powered=on;
     if(!toggle_sw)return;
-    if(on)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
-    lv_label_set_text(status_label,on?"Radio: ON":"Radio: OFF");
+    radio_mode_refresh(toggle_sw,RadioKind::Gps);
+    lv_label_set_text(status_label,radio_control_status(RadioKind::Gps));
     if(owners_label){
         char buf[120]="Owners: ";size_t n=strlen(buf);
         for(unsigned i=0;i<unsigned(GpsClient::Count);i++)if(gps_manager_has_owner(GpsClient(i))){
@@ -63,10 +64,6 @@ static void update_status(){
         if(n==8)strcpy(buf+n,"None");
         lv_label_set_text(owners_label,buf);
     }
-}
-static void on_toggle(lv_event_t*){
-    if(lv_obj_has_state(toggle_sw,LV_STATE_CHECKED))gps_screen_power_on();
-    else gps_screen_power_off();
 }
 void gps_screen_power_on(){gps_manager_acquire(GpsClient::Manual);update_status();}
 void gps_screen_power_off(){
@@ -224,19 +221,17 @@ void gps_screen_create()
     lv_label_set_text(title, "GPS");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
 
-    // Power toggle (left of center)
-    toggle_sw = lv_switch_create(gps_screen);
-    lv_obj_set_size(toggle_sw, 100, 50);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_event_cb(toggle_sw, on_toggle, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(toggle_sw, LV_ALIGN_TOP_MID, -90, 72);
+    toggle_sw=radio_mode_selector(gps_screen,RadioKind::Gps);
+    lv_obj_set_size(toggle_sw,190,42);
+    lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
-    // Status label (right of toggle, vertically centred with it)
-    status_label = lv_label_create(gps_screen);
-    lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 60, 87);
+    status_label=lv_label_create(gps_screen);
+    lv_obj_set_style_text_color(status_label,lv_color_make(0x00,0xAA,0x00),0);
+    lv_obj_set_style_text_font(status_label,&lv_font_montserrat_14,0);
+    lv_obj_set_width(status_label,168);
+    lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(status_label,LV_ALIGN_TOP_MID,98,75);
+    lv_obj_add_event_cb(toggle_sw,[](lv_event_t*){update_status();},LV_EVENT_VALUE_CHANGED,nullptr);
     update_status();
 
     // Scrollable data panel — occupies the bottom portion of the screen

@@ -2136,6 +2136,7 @@ const MeshDebugInfo *meshtastic_get_debug()
 }
 
 void meshtastic_set_position_sharing(bool on,uint32_t interval){
+    on=on&&radio_mode_allows(RadioKind::Gps);
     s_position_share=on;s_pos_bcast_interval=interval;s_pos_bcast_last_ms=millis()-interval;
     if(on&&s_active){if(!gps_manager_acquire(GpsClient::Mesh))s_position_share=false;}
     if(!s_position_share){gps_manager_release(GpsClient::Mesh);s_pos_reply_queue_count=0;}

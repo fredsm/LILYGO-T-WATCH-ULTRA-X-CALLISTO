@@ -42,6 +42,8 @@
 // ─── task table ──────────────────────────────────────────────────────────────
 static bool wifi_on()   { return wifi_manager_powered(); }
 static void wifi_off()  { radio_control_set_mode(RadioKind::Wifi,RadioMode::Off); }
+static void gps_off(){radio_control_set_mode(RadioKind::Gps,RadioMode::Off);}
+static void nfc_off(){radio_control_set_mode(RadioKind::Nfc,RadioMode::Off);}
 static void mesh_off()  { lora_screen_set_powered(false); }
 static void stop_generic(){lora_radio_screen_stop();subghz_radio_screen_stop();band_scanner_screen_stop();}
 static bool audit_running(){return bpa_is_running()||drone_screen_is_active()||gatt_explorer_screen_is_active();}
@@ -54,8 +56,8 @@ struct Task { const char *name; bool (*running)(); void (*stop)(); };
 
 static const Task TASKS[] = {
     { "WiFi (STA)",       wifi_on,                 wifi_off },
-    { "NFC reader",       nfc_reader_powered,     nfc_reader_stop_all },
-    { "GPS radio",        gps_screen_is_powered,   gps_screen_power_off },
+    { "NFC reader",       nfc_reader_powered,     nfc_off },
+    { "GPS radio",        gps_screen_is_powered,   gps_off },
     { "LoRa / Meshtastic",meshtastic_is_active,    mesh_off },
     { "ESP-NOW link",     esp_now_link_is_active,  espnow_off },
     { "Phone link (BLE)", phone_link_active,       phone_link_stop },
@@ -111,10 +113,8 @@ static void radios_off(lv_event_t *)
     radio_control_set_mode(RadioKind::Wifi,RadioMode::Off);
     radio_control_set_mode(RadioKind::Bluetooth,RadioMode::Off);
     radio_control_set_mode(RadioKind::LoRa,RadioMode::Off);
-    nfc_reader_stop_all();
-    // Stop UART ingestion before touching the GPS rail.
-    gps_screen_power_off();
-    instance.powerControl(POWER_GPS, false); // also enforce rail off if already marked off
+    radio_control_set_mode(RadioKind::Gps,RadioMode::Off);
+    radio_control_set_mode(RadioKind::Nfc,RadioMode::Off);
 
     refresh();
 }

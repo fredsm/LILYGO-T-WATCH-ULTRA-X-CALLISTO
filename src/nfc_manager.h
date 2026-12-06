@@ -36,4 +36,6 @@ void nfc_reader_release(NfcOwner owner);
 NfcOwner nfc_reader_owner();
 bool nfc_reader_powered();
 bool nfc_reader_set_powered(bool on); // off cancels read; refuses active writer/MIFARE
+bool nfc_reader_manual_powered();
+void nfc_reader_release_manual(); // idle claim only; never cancel a live owner
 void nfc_reader_stop_all(); // UI/policy/radios-off; stops all sessions before cutting power

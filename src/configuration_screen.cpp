@@ -5,6 +5,7 @@ void clock_screen_show();
 #include "channels_screen.h"
 #include "meshtastic.h"
 #include "gps_screen.h"
+#include "radio_manager.h"
 #include "map_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -269,7 +270,11 @@ static void on_kb_event(lv_event_t *e)
 static void on_broadcast_changed(lv_event_t *e)
 {
     s_broadcast_enabled = lv_obj_has_state(broadcast_switch, LV_STATE_CHECKED);
-    if(!s_loading)meshtastic_set_position_sharing(s_broadcast_enabled,configuration_screen_get_broadcast_interval_ms());
+    if(!s_loading){
+        meshtastic_set_position_sharing(s_broadcast_enabled,configuration_screen_get_broadcast_interval_ms());
+        s_broadcast_enabled=meshtastic_position_sharing_enabled();
+        if(!s_broadcast_enabled)lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);
+    }
     save_config_to_sd();
 }
 
@@ -691,7 +696,8 @@ void configuration_screen_update()
         LV_PART_MAIN);
 
     s_broadcast_enabled=meshtastic_position_sharing_enabled();
-    lv_obj_clear_state(broadcast_switch,LV_STATE_DISABLED);
+    if(radio_mode_allows(RadioKind::Gps))lv_obj_clear_state(broadcast_switch,LV_STATE_DISABLED);
+    else lv_obj_add_state(broadcast_switch,LV_STATE_DISABLED);
     if(s_broadcast_enabled)lv_obj_add_state(broadcast_switch,LV_STATE_CHECKED);
     else lv_obj_clear_state(broadcast_switch,LV_STATE_CHECKED);
 }

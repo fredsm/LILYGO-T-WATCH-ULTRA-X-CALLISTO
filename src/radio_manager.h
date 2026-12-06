@@ -3,7 +3,9 @@
 
 // Configured permission is independent from hardware activity. Managers
 // own power transitions and lease cleanup; this is the admission policy.
-enum class RadioKind : uint8_t { Wifi, Bluetooth, LoRa };
+// Keep the original three IDs stable for existing NVS records.
+enum class RadioKind : uint8_t { Wifi, Bluetooth, LoRa, Gps, Nfc, Count };
+constexpr unsigned RADIO_KIND_COUNT=static_cast<unsigned>(RadioKind::Count);
 enum class RadioMode : uint8_t { OnDemand, On, Off };
 RadioMode radio_mode(RadioKind kind);
 void radio_set_mode_policy(RadioKind kind, RadioMode mode);

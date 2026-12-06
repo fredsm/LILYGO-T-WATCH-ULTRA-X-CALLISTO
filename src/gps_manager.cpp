@@ -1,6 +1,7 @@
 #include "gps_manager.h"
 #include "gps_service.h"
 #include "tool_policy.h"
+#include "radio_manager.h"
 #include <LilyGoLib.h>
 #include <math.h>
 void clock_screen_set_gps_active(bool active);
@@ -26,7 +27,7 @@ void disable(){
 }
 bool gps_manager_acquire(GpsClient c){
     const auto b=client_mask(c);
-    if(!b||!tool_policy_enabled("GPS"))return false;
+    if(!b||!tool_policy_enabled("GPS")||!radio_mode_allows(RadioKind::Gps)||radio_manager_stats().suspended)return false;
     const char* child=nullptr;
     switch(c){
         case GpsClient::Car:child="tool:gps/car";break;
@@ -53,7 +54,7 @@ void gps_manager_pause_foreground(){
     paused=owners&mask;if(paused){owners&=~mask;if(!owners)disable();}
 }
 void gps_manager_resume_foreground(){
-    const auto mask=paused;paused=0;if(!mask||!tool_policy_enabled("GPS"))return;
+    const auto mask=paused;paused=0;if(!mask||!tool_policy_enabled("GPS")||!radio_mode_allows(RadioKind::Gps)||radio_manager_stats().suspended)return;
     const bool first=!owners;owners|=mask;if(first)enable();
 }
 bool gps_manager_powered(){return owners!=0;}

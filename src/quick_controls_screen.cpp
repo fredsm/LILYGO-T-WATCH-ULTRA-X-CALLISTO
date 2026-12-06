@@ -36,47 +36,22 @@ void tile_icons_passthrough(lv_obj_t* obj){
         tile_icons_passthrough(child);
     }
 }
-bool wifi_on(){return wifi_manager_powered();}
-void wifi_power(bool on){wifi_manager_set_powered(on);}
-bool bluetooth_on(){return bluetooth_manager_powered();}
-void bluetooth_power(bool on){bluetooth_manager_set_powered(on);}
-bool lora_on(){return sx1262_powered();}
-void gps_power(bool on){if(on)gps_screen_power_on();else gps_screen_power_off();}
-bool nfc_on(){return instance.pmu.isEnableDLDO1();}
 struct Control {
-    const char* name;const char* icon;void (*set)(bool);bool (*on)();
+    const char* name;const char* icon;RadioKind kind;
     lv_obj_t* tile=nullptr;lv_obj_t* value=nullptr;lv_obj_t* mode=nullptr;
-    Control(const char* n,const char* i,void (*s)(bool),bool (*o)()):name(n),icon(i),set(s),on(o){}
+    Control(const char* n,const char* i,RadioKind k):name(n),icon(i),kind(k){}
 };
 Control controls[]={
-    {"Wi-Fi",LV_SYMBOL_WIFI,wifi_power,wifi_on},
-    {"Bluetooth",LV_SYMBOL_BLUETOOTH,bluetooth_power,bluetooth_on},
-    {"GPS",LV_SYMBOL_GPS,gps_power,gps_screen_is_powered},
-    {"LoRa",LV_SYMBOL_CALL,lora_screen_set_powered,lora_on},
-    {"NFC",LV_SYMBOL_CHARGE,nfc_screen_set_powered,nfc_on},
+    {"Wi-Fi",LV_SYMBOL_WIFI,RadioKind::Wifi},
+    {"Bluetooth",LV_SYMBOL_BLUETOOTH,RadioKind::Bluetooth},
+    {"GPS",LV_SYMBOL_GPS,RadioKind::Gps},
+    {"LoRa",LV_SYMBOL_CALL,RadioKind::LoRa},
+    {"NFC",LV_SYMBOL_CHARGE,RadioKind::Nfc},
 };
 void toggle(lv_event_t* e){
     auto* c=static_cast<Control*>(lv_event_get_user_data(e));
-    if(c==&controls[0]||c==&controls[1]||c==&controls[3]){
-        auto kind=c==&controls[0]?RadioKind::Wifi:c==&controls[1]?RadioKind::Bluetooth:RadioKind::LoRa;
-        if(!radio_control_set_mode(kind,radio_control_next(radio_mode(kind))))lv_label_set_text(notice,"Could not change radio mode");
-        else lv_label_set_text(notice,radio_control_status(kind));
-        quick_controls_screen_refresh();return;
-    }
-    bool desired=!c->on();
-    const bool managed=c==&controls[0] || c==&controls[1];
-    if(managed)radio_clear_failure();
-    c->set(desired);
-    const auto r=radio_manager_stats();
-    if(desired!=c->on()){
-        if(managed && r.last_failure==RadioFailure::LowMemory)
-            lv_label_set_text_fmt(notice,"Low internal RAM (%lu KB block)",(unsigned long)(r.failure_largest/1024));
-        else if(managed && r.last_failure==RadioFailure::Driver)
-            lv_label_set_text_fmt(notice,"Radio error 0x%lx (see Diagnostics)",(unsigned long)r.last_error);
-        else if(managed && r.last_failure!=RadioFailure::None)
-            lv_label_set_text(notice,radio_failure_name(r.last_failure));
-        else lv_label_set_text(notice,desired?"Could not enable radio":"Radio still used by another tool");
-    }else lv_label_set_text(notice,"Swipe up to close");
+    if(!radio_control_set_mode(c->kind,radio_control_next(radio_mode(c->kind))))lv_label_set_text(notice,"Could not change radio mode");
+    else lv_label_set_text(notice,radio_control_status(c->kind));
     quick_controls_screen_refresh();
 }
 lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** value){
@@ -107,10 +82,8 @@ void quick_controls_screen_create(){
     auto* title=lv_label_create(quick);lv_label_set_text(title,"QUICK CONTROLS");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,32);
     for(int i=0;i<5;++i){auto& c=controls[i];c.tile=make_control(i,c.name,c.icon,&c.value);
-        if(i==0||i==1||i==3){
-            c.mode=lv_label_create(c.tile);lv_obj_set_style_text_font(c.mode,&lv_font_montserrat_10,0);
-            lv_obj_align(c.mode,LV_ALIGN_TOP_LEFT,2,-1);lv_obj_clear_flag(c.mode,LV_OBJ_FLAG_CLICKABLE);
-        }
+        c.mode=lv_label_create(c.tile);lv_obj_set_style_text_font(c.mode,&lv_font_montserrat_10,0);
+        lv_obj_align(c.mode,LV_ALIGN_TOP_LEFT,2,-1);lv_obj_clear_flag(c.mode,LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(c.tile,toggle,LV_EVENT_CLICKED,&c);
     }
     auto* brightness=brightness_tile=make_control(5,"Brightness",LV_SYMBOL_EYE_OPEN,&brightness_value);
@@ -167,14 +140,11 @@ void quick_controls_screen_show(){if(!quick)quick_controls_screen_create();main_
 bool quick_controls_screen_is_active(){return quick&&lv_screen_active()==quick;}
 void quick_controls_screen_refresh(){
     if(!quick)return;
-    for(auto& c:controls){bool on=c.on();
-        if(&c==&controls[0]||&c==&controls[1]||&c==&controls[3]){
-            auto k=&c==&controls[0]?RadioKind::Wifi:&c==&controls[1]?RadioKind::Bluetooth:RadioKind::LoRa;
-            const auto mode=radio_mode(k);
-            const char* text=mode==RadioMode::On?"Mode: On":mode==RadioMode::Off?"Mode: Off":"Mode: On-Demand";
-            if(std::strcmp(lv_label_get_text(c.mode),text))lv_label_set_text(c.mode,text);
-            lv_label_set_text(c.value,on?"ON":"OFF");
-        }else lv_label_set_text(c.value,on?"ON":"OFF");
+    for(auto& c:controls){bool on=radio_control_powered(c.kind);
+        const auto mode=radio_mode(c.kind);
+        const char* text=mode==RadioMode::On?"Mode: On":mode==RadioMode::Off?"Mode: Off":"Mode: On-Demand";
+        if(std::strcmp(lv_label_get_text(c.mode),text))lv_label_set_text(c.mode,text);
+        lv_label_set_text(c.value,on?"ON":"OFF");
         lv_obj_set_style_bg_color(c.tile,lv_color_hex(on?0x125348:0x172331),0);
         lv_obj_set_style_border_color(c.tile,lv_color_hex(on?0x3ce0b2:0x344657),0);
     }

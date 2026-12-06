@@ -1,7 +1,7 @@
 # Radio mode architecture
 
 The configured permission and actual hardware state are independent. Each of
-WiFi, Bluetooth and the SX1262 has three modes, persisted together in NVS
+WiFi, Bluetooth, the SX1262, GPS and NFC has three modes, persisted together in NVS
 namespace `radio_modes`:
 
 | Mode | Idle behavior | New consumers | Existing consumers |
@@ -43,6 +43,17 @@ connect to a network or start a scanner, mesh or advertisement.
   turns it off. Modem ownership still prevents competing tools from
   reconfiguring one another. Generic, Pager and mesh releases restore idle
   power policy. No RF capabilities or modulation limits are expanded.
+- GPS On holds a Manual lease alongside Car Finder, maps, track logging,
+  Meshtastic position sharing, ADS-B, surveys and time sync. On-Demand releases
+  only that idle lease; Off cancels active GPS ownership and position sharing,
+  clears paused leases, and blocks new GPS requests including time sync.
+- NFC On holds the idle rail claim without starting a read or emulation.
+  On-Demand relinquishes that claim while preserving an active exclusive
+  reader/writer/MIFARE/emulator owner. Off cancels sessions and drains any
+  MIFARE worker before powering down; new requests are immediately refused.
+  Neither GPS nor NFC competes for the WiFi/Bluetooth internal-SRAM allowance.
+- The original three-byte NVS record is accepted unchanged; GPS and NFC are
+  appended as On-Demand. All five modes persist on the next change.
 - A cross-radio survey is one coordinated session. Off for any selected
   radio stops that session; an unrelated single-radio session is not stopped.
   Survey admission retains the original idle-radio prerequisite, so turn an

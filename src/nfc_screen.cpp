@@ -4,6 +4,7 @@
 #include "nfc_screen.h"
 #include "nfc_write_screen.h"
 #include "nfc_reader_manager.h"
+#include "radio_control_ui.h"
 #include "nfc_memory_screen.h"
 #include "mifare_screen.h"
 #include "tool_policy.h"
@@ -49,7 +50,9 @@ static void set_read_btn_scanning(bool scanning)
 
 static void update_ui()
 {
-    lv_label_set_text(status_label, nfc_powered ? "NFC: ON" : "NFC: OFF");
+    nfc_powered=nfc_reader_powered();
+    radio_mode_refresh(toggle_sw,RadioKind::Nfc);
+    lv_label_set_text(status_label,radio_control_status(RadioKind::Nfc));
 
     lv_color_t bg  = lv_color_make(0x00, 0x88, 0x44);
     lv_color_t txt = lv_color_white();
@@ -62,16 +65,6 @@ static void update_ui()
     set_read_btn_scanning(read_request != 0);
 }
 
-static void on_toggle(lv_event_t *)
-{
-    bool on=lv_obj_has_state(toggle_sw,LV_STATE_CHECKED);
-    if (!on) cancel_read();
-    nfc_reader_set_powered(on);
-    nfc_powered=nfc_reader_powered();
-    if (nfc_powered) lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
-    else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
-    update_ui();
-}
 static void start_read(NfcReadMode mode) {
     if(!tool_policy_enabled("tool:nfc/reader"))return;
     if (read_request) {cancel_read(); update_ui(); return;}
@@ -119,19 +112,17 @@ void nfc_screen_create()
     lv_label_set_text(title, "NFC");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
 
-    // Power toggle
-    toggle_sw = lv_switch_create(nfc_screen);
-    lv_obj_set_size(toggle_sw, 100, 50);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(toggle_sw, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_event_cb(toggle_sw, on_toggle, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(toggle_sw, LV_ALIGN_TOP_MID, -90, 72);
+    toggle_sw=radio_mode_selector(nfc_screen,RadioKind::Nfc);
+    lv_obj_set_size(toggle_sw,190,46);
+    lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
-    // Status label (right of toggle)
-    status_label = lv_label_create(nfc_screen);
-    lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 60, 87);
+    status_label=lv_label_create(nfc_screen);
+    lv_obj_set_style_text_color(status_label,lv_color_make(0x00,0xAA,0x00),0);
+    lv_obj_set_style_text_font(status_label,&lv_font_montserrat_14,0);
+    lv_obj_set_width(status_label,168);
+    lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(status_label,LV_ALIGN_TOP_MID,98,78);
+    lv_obj_add_event_cb(toggle_sw,[](lv_event_t*){update_ui();},LV_EVENT_VALUE_CHANGED,nullptr);
 
     // Read / Write buttons — gray until NFC is on
     read_btn  = make_btn(nfc_screen, "Read",  -90, 132, &read_btn_label);
@@ -177,8 +168,6 @@ void nfc_screen_create()
 
 static void show_current() {
     nfc_powered=nfc_reader_powered();
-    if(nfc_powered) lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);
-    else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
     bool enabled=tool_policy_enabled("tool:nfc/reader");
     lv_obj_t* actions[]={read_btn,write_btn,info_btn,memory_btn};
     for(auto* action:actions)if(action){
@@ -196,11 +185,7 @@ void nfc_screen_worker() {
     nfc_reader_tick(); // independent of current screen, including automation reads
     if(!nfc_screen_is_active()){cancel_read();return;}
     bool power=nfc_reader_powered();
-    if(power!=nfc_powered){
-        nfc_powered=power;
-        if(power)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);
-        update_ui();
-    }
+    if(power!=nfc_powered||lv_dropdown_get_selected(toggle_sw)!=static_cast<unsigned>(radio_mode(RadioKind::Nfc)))update_ui();
     if(!read_request||nfc_reader_status(read_request)==NfcReadStatus::Pending)return;
     NfcReadResult r;
     bool ok=nfc_reader_take(read_request,r);read_request=0;
@@ -215,7 +200,7 @@ void nfc_screen_worker() {
 }
 void nfc_screen_set_powered(bool on) {
     if(!on)nfc_reader_stop_all();else nfc_reader_set_powered(true);
-    if(toggle_sw){nfc_powered=nfc_reader_powered();if(nfc_powered)lv_obj_add_state(toggle_sw,LV_STATE_CHECKED);else lv_obj_clear_state(toggle_sw,LV_STATE_CHECKED);update_ui();}
+    if(toggle_sw)update_ui();
 }
 
 void nfc_tools_prepare(){from_tools=true;}

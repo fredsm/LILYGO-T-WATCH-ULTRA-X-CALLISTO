@@ -1,5 +1,6 @@
 #include "nfc_reader_manager.h"
 #include "tool_policy.h"
+#include "radio_manager.h"
 #include "mifare.h"
 #include "spi_bus_manager.h"
 #include <atomic>
@@ -105,7 +106,7 @@ void mifare_reader_stop()
 void mifare_reader_worker()
 {
     if (!s_dict_done.load()) return; // worker still owns RFAL
-    if (!s_powered || !s_scanning) return;
+    if (!s_powered || !s_scanning || !radio_mode_allows(RadioKind::Nfc)) return;
     if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
     NFCReader.rfalNfcWorker();
 
@@ -132,7 +133,7 @@ bool mifare_get_card(MifareCard *out)
 void mifare_forget_card()
 {
     s_have_card = false;
-    if (s_powered && !s_scanning) start_discovery();
+    if (s_powered && !s_scanning && radio_mode_allows(RadioKind::Nfc)) start_discovery();
 }
 
 // ============================================================================
@@ -280,7 +281,7 @@ static void dict_task(void *) {
 }
 
 bool mifare_dict_start() {
-    if(!tool_policy_enabled("tool:nfc/mifare"))return false;
+    if(!tool_policy_enabled("tool:nfc/mifare")||!radio_mode_allows(RadioKind::Nfc))return false;
     if (!s_dict_done.load()) return s_dict_running.load();
     if (!s_powered || !s_have_card || !s_card.is_classic) return false;
     s_dict_sector = 0; s_dict_found = 0; s_dict_total = s_card.sectors;

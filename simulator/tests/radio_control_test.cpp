@@ -1,4 +1,9 @@
 #include "../../src/radio_control.h"
+#include "../../src/gps_manager.h"
+#include "../../src/nfc_manager.h"
+#include "../../src/spi_bus_manager.h"
+#include "../../src/timezone.h"
+#include <Preferences.h>
 #include "../../src/bluetooth_manager.h"
 #include "../../src/wifi_manager.h"
 #include "../../src/subghz_manager.h"
@@ -24,7 +29,48 @@ int main(){
     lv_display_set_flush_cb(d,flush);
     sim::initialize_screens(sim::create_clock());
     using K=RadioKind;using M=RadioMode;
-    for(auto k:{K::Wifi,K::Bluetooth,K::LoRa})CHECK(radio_mode(k)==M::OnDemand&&!radio_control_powered(k));
+    for(auto k:{K::Wifi,K::Bluetooth,K::LoRa,K::Gps,K::Nfc})CHECK(radio_mode(k)==M::OnDemand&&!radio_control_powered(k));
+    // Old three-byte preference record is preserved; the new entries default.
+    {Preferences p;CHECK(p.begin("radio_modes",false));uint8_t old[]={0,2,1};
+     CHECK(p.putBytes("modes",old,sizeof(old))==sizeof(old));p.end();}
+    radio_control_load();
+    CHECK(radio_mode(K::Wifi)==M::OnDemand&&radio_mode(K::Bluetooth)==M::Off&&radio_mode(K::LoRa)==M::On);
+    CHECK(radio_mode(K::Gps)==M::OnDemand&&radio_mode(K::Nfc)==M::OnDemand);
+    CHECK(radio_control_set_mode(K::LoRa,M::OnDemand));
+    CHECK(gps_manager_acquire(GpsClient::Car)&&gps_manager_acquire(GpsClient::Map));
+    CHECK(radio_control_set_mode(K::Gps,M::On)&&gps_manager_has_owner(GpsClient::Manual));
+    gps_manager_release(GpsClient::Car);CHECK(radio_control_set_mode(K::Gps,M::OnDemand));
+    CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Map)&&!gps_manager_has_owner(GpsClient::Manual));
+    gps_manager_pause_foreground();CHECK(!gps_manager_powered());
+    CHECK(radio_control_set_mode(K::Gps,M::Off));gps_manager_resume_foreground();
+    for(unsigned i=0;i<unsigned(GpsClient::Count);++i)CHECK(!gps_manager_acquire(GpsClient(i)));
+    CHECK(!gps_manager_powered()&&!timezone_sync_now());
+    meshtastic_set_position_sharing(true,60000);CHECK(!meshtastic_position_sharing_enabled());
+    CHECK(radio_control_set_mode(K::Gps,M::OnDemand));
+    CHECK(gps_manager_acquire(GpsClient::TimeSync)&&gps_manager_powered());
+    gps_manager_release(GpsClient::TimeSync);CHECK(!gps_manager_powered());
+    CHECK(radio_control_set_mode(K::Gps,M::On)&&gps_manager_powered());
+    CHECK(gps_manager_acquire(GpsClient::Survey));gps_manager_release(GpsClient::Survey);
+    CHECK(gps_manager_powered());
+    CHECK(spi_bus_lifecycle_begin());
+    CHECK(radio_control_set_mode(K::Nfc,M::On)&&!nfc_reader_powered());
+    spi_bus_lifecycle_end();pump();CHECK(nfc_reader_manual_powered());
+    auto id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_powered());
+    CHECK(radio_control_set_mode(K::Nfc,M::OnDemand));
+    CHECK(nfc_reader_status(id)==NfcReadStatus::Pending&&!nfc_reader_manual_powered()&&nfc_reader_powered());
+    nfc_reader_tick();NfcReadResult result;CHECK(nfc_reader_take(id,result)&&!nfc_reader_powered());
+    CHECK(nfc_reader_acquire(NfcOwner::Writer));CHECK(radio_control_set_mode(K::Nfc,M::On));
+    CHECK(nfc_reader_manual_powered());nfc_reader_release(NfcOwner::Writer);CHECK(nfc_reader_powered());
+    id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);
+    CHECK(radio_control_set_mode(K::Nfc,M::Off)&&!nfc_reader_powered());
+    CHECK(nfc_reader_take(id,result)&&result.status==NfcReadStatus::Cancelled);
+    for(auto owner:{NfcOwner::Reader,NfcOwner::Writer,NfcOwner::Mifare,NfcOwner::Emulator})CHECK(!nfc_reader_acquire(owner));
+    CHECK(!nfc_reader_request(NfcReadMode::CardInfo)&&!nfc_reader_set_powered(true));
+    CHECK(radio_control_set_mode(K::Nfc,M::OnDemand));
+    id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_powered());nfc_reader_tick();
+    CHECK(nfc_reader_take(id,result)&&!nfc_reader_powered());
+    // GPS and NFC do not participate in the WiFi/BLE SRAM conflict.
+    CHECK(radio_control_set_mode(K::Nfc,M::On)&&nfc_reader_powered()&&gps_manager_powered());
     CHECK(radio_control_set_mode(K::Bluetooth,M::On));
     CHECK(bluetooth_manager_powered()&&bluetooth_manager_manual_powered());
     CHECK(ble_scan_add(scan));ble_scan_remove(scan);CHECK(bluetooth_manager_powered());
@@ -60,7 +106,13 @@ int main(){
     // preserves the mode, yet does not power devices automatically.
     sx1262_power_boot_off();radio_set_mode_policy(K::LoRa,M::Off);radio_control_load();
     CHECK(radio_mode(K::LoRa)==M::On&&radio_mode(K::Wifi)==M::Off);
-    radio_control_begin(true);pump();CHECK(!sx1262_powered());
+    gps_manager_force_off();nfc_reader_stop_all();
+    CHECK(radio_mode(K::Gps)==M::On&&radio_mode(K::Nfc)==M::On);
+    radio_control_begin(true);pump();CHECK(!sx1262_powered()&&!gps_manager_powered()&&!nfc_reader_powered());
+    CHECK(radio_control_set_mode(K::Gps,M::On)&&gps_manager_powered());
+    CHECK(radio_control_set_mode(K::Nfc,M::On)&&nfc_reader_powered());
+    CHECK(radio_control_set_mode(K::Gps,M::OnDemand)&&!gps_manager_powered());
+    CHECK(radio_control_set_mode(K::Nfc,M::OnDemand)&&!nfc_reader_powered());
     CHECK(radio_control_set_mode(K::LoRa,M::On));CHECK(sx1262_powered());
     CHECK(radio_control_set_mode(K::LoRa,M::OnDemand));CHECK(!sx1262_powered());
     lv_deinit();return 0;

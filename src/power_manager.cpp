@@ -772,7 +772,7 @@ void deepsleep(){
         assist_cancel_all();
         scan_screen_stop();
         radio_manager_suspend(true);audio_suspend(true);
-        gps_service_session(false);
+        gps_manager_force_off(); // release session/rail without changing the saved mode
         mouse_hid_stop();
         bpa_stop();drone_screen_stop();gatt_explorer_screen_stop();ble_spoof_screen_stop();rid_spoof_screen_stop();
         subghz_radio_screen_stop();lora_radio_screen_stop();band_scanner_screen_stop();

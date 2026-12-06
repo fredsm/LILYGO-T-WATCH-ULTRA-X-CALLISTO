@@ -231,21 +231,22 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  lv_obj_t* gps_switch=nullptr;
  for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
   auto* child=lv_obj_get_child(lv_screen_active(),i);
-  if(lv_obj_check_type(child,&lv_switch_class)){gps_switch=child;break;}
+  if(lv_obj_check_type(child,&lv_dropdown_class)){gps_switch=child;break;}
  }
- if(!check(gps_switch!=nullptr,"GPS switch exists"))return 68;
+ if(!check(gps_switch!=nullptr,"GPS mode selector exists"))return 68;
  lv_area_t gps_bounds;lv_obj_get_coords(gps_switch,&gps_bounds);
  const int gx=(gps_bounds.x1+gps_bounds.x2)/2,gy=(gps_bounds.y1+gps_bounds.y2)/2;
  const bool gps_before=gps_screen_is_powered(),lora_before=lora_screen_is_powered();
+ const auto gps_mode_before=radio_mode(RadioKind::Gps);
  swipe(gx,gy,240,0);
- if(!check(lora_screen_is_active()&&gps_screen_is_powered()==gps_before&&lora_screen_is_powered()==lora_before,
-           "swipe over GPS switch navigates once without changing radios"))return 69;
+ if(!check(lora_screen_is_active()&&gps_screen_is_powered()==gps_before&&lora_screen_is_powered()==lora_before&&radio_mode(RadioKind::Gps)==gps_mode_before,
+           "swipe over GPS selector navigates once without changing radios"))return 69;
  swipe(355,12,-300,0);
  if(!check(gps_screen_is_active(),"swipe back to GPS"))return 70;
- sample(gx,gy,true);sample(gx,gy,false);pump();
- if(!check(gps_screen_is_powered()!=gps_before,"intentional GPS switch tap still works"))return 71;
- sample(gx,gy,true);sample(gx,gy,false);pump();
- if(!check(gps_screen_is_powered()==gps_before,"second tap restores GPS state"))return 72;
+ lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::On));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+ if(!check(gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::On,"GPS selector sets On"))return 71;
+ lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::OnDemand));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+ if(!check(!gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::OnDemand,"GPS selector restores On-Demand"))return 72;
  sim::show_home();pump();
  swipe(330,250,-240,0);
  auto* first_shortcut=label(lv_screen_active(),"Layout Manager");
@@ -281,16 +282,16 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
   auto* button=lv_obj_get_parent(name);
   if(!check(compact_control(name,label(button,toggle.on()?"ON":"OFF")),"radio status in upper-right of compact tile"))return 66;
   lv_area_t a;lv_obj_get_coords(button,&a);int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
-  bool managed=!strcmp(toggle.name,"Wi-Fi")||!strcmp(toggle.name,"Bluetooth")||!strcmp(toggle.name,"LoRa");
-  auto kind=!strcmp(toggle.name,"Wi-Fi")?RadioKind::Wifi:!strcmp(toggle.name,"Bluetooth")?RadioKind::Bluetooth:RadioKind::LoRa;
-  if(managed&&!check(mode_control(button,radio_mode(kind),toggle.on()),"mode and radio status fit above icon"))return 78;
-  for(int i=0;i<(managed?3:2);++i){
-   bool before=toggle.on();auto prior=radio_mode(kind);sample(x,y,true);sample(x,y,false);pump();
-   if(managed){
+  auto kind=!strcmp(toggle.name,"Wi-Fi")?RadioKind::Wifi:!strcmp(toggle.name,"Bluetooth")?RadioKind::Bluetooth:
+      !strcmp(toggle.name,"GPS")?RadioKind::Gps:!strcmp(toggle.name,"NFC")?RadioKind::Nfc:RadioKind::LoRa;
+  if(!check(mode_control(button,radio_mode(kind),toggle.on()),"mode and radio status fit above icon"))return 78;
+  for(int i=0;i<3;++i){
+   auto prior=radio_mode(kind);sample(x,y,true);sample(x,y,false);pump();
+   {
     auto mode=radio_control_next(prior);
     if(!check(radio_mode(kind)==mode&&mode_control(button,mode,toggle.on()), "mode selector cycles independently"))return 25;
     if(!check(toggle.on()==(mode==RadioMode::On),"physical radio follows mode when idle"))return 25;
-   }else if(!check(toggle.on()!=before,toggle.name))return 25;
+   }
    if(!sim::quick_controls_active())return 25;
    sim::show_home();for(int j=0;j<4;++j)pump();
    if(!check(highlighted(home,toggle.name,toggle.on()),"home icon follows actual radio"))return 31;

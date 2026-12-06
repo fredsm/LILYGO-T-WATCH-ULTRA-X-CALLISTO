@@ -39,14 +39,14 @@ void give(){xSemaphoreGiveRecursive(transition);}
 bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 #endif
 RadioStats stats;
-RadioMode modes[3]={RadioMode::OnDemand,RadioMode::OnDemand,RadioMode::OnDemand};
+RadioMode modes[RADIO_KIND_COUNT]={}; // zero is OnDemand
 Owner owner{};
 RadioSession radio_session=RadioSession::None;
 Owner session_owner{};
 uint64_t job_started=0;
 }
-RadioMode radio_mode(RadioKind kind){Guard g;auto i=static_cast<unsigned>(kind);return i<3?modes[i]:RadioMode::Off;}
-void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;auto i=static_cast<unsigned>(kind);if(i<3&&static_cast<unsigned>(mode)<=static_cast<unsigned>(RadioMode::Off))modes[i]=mode;}
+RadioMode radio_mode(RadioKind kind){Guard g;auto i=static_cast<unsigned>(kind);return i<RADIO_KIND_COUNT?modes[i]:RadioMode::Off;}
+void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;auto i=static_cast<unsigned>(kind);if(i<RADIO_KIND_COUNT&&static_cast<unsigned>(mode)<=static_cast<unsigned>(RadioMode::Off))modes[i]=mode;}
 bool radio_mode_allows(RadioKind kind){return radio_mode(kind)!=RadioMode::Off;}
 const char* radio_mode_name(RadioMode mode){
     switch(mode){case RadioMode::On:return "On";case RadioMode::Off:return "Off";default:return "On-Demand";}

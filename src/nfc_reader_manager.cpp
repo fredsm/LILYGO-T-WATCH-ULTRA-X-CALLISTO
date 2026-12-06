@@ -4,6 +4,8 @@
 #include "nfc_emulator.h"
 #include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
+#include "nfc_memory_screen.h"
+#include "radio_manager.h"
 #include "mifare_screen.h"
 #include "spi_bus_manager.h"
 #include "tool_policy.h"
@@ -126,10 +128,12 @@ bool nfc_reader_powered() { return instance.pmu.isEnableDLDO1(); }
 NfcOwner nfc_reader_owner() { return owner; }
 bool nfc_reader_acquire(NfcOwner who) {
     if (who==NfcOwner::None || owner!=NfcOwner::None || !tool_policy_enabled("NFC") ||
+        !radio_mode_allows(RadioKind::Nfc) || radio_manager_stats().suspended ||
         (who==NfcOwner::Emulator&&!tool_policy_enabled("tool:nfc/emulator")) ||
         !spi_bus_ui_ready(SpiClient::Nfc)) return false;
     owner=who;
     power(true);
+    if(!nfc_reader_powered()){owner=NfcOwner::None;return false;}
     return true;
 }
 void nfc_reader_release(NfcOwner who) {
@@ -139,22 +143,34 @@ void nfc_reader_release(NfcOwner who) {
     if (!manual_power) power(false);
 }
 bool nfc_reader_set_powered(bool on) {
-    if (on && !tool_policy_enabled("NFC")) return false;
+    if (on && (!tool_policy_enabled("NFC") || !radio_mode_allows(RadioKind::Nfc) ||
+               radio_manager_stats().suspended || (!nfc_reader_powered()&&!spi_bus_ui_ready(SpiClient::Nfc)))) return false;
     if (!on && owner==NfcOwner::Emulator)nfc_emulator_stop();
     if (!on && owner==NfcOwner::Reader) finish(NfcReadStatus::Cancelled);
     if (!on && owner!=NfcOwner::None) return false;
     manual_power=on;
     power(on);
-    return true;
+    if(on&&!nfc_reader_powered()){manual_power=false;return false;}
+    return nfc_reader_powered()==on;
+}
+bool nfc_reader_manual_powered(){return manual_power&&nfc_reader_powered();}
+void nfc_reader_release_manual(){
+    manual_power=false;
+    if(owner==NfcOwner::None)power(false);
 }
 void nfc_reader_stop_all() {
     nfc_emulator_stop();
     nfc_saved_screen_stop();
+    nfc_memory_screen_stop();
     nfc_write_screen_stop();
     mifare_screen_stop();
+    // All known writers/MIFARE workers are now stopped. A direct UI lease
+    // has no outstanding worker and can also be revoked globally.
+    if(owner==NfcOwner::Writer||owner==NfcOwner::Mifare)nfc_reader_release(owner);
     nfc_reader_set_powered(false);
 }
 NfcRequest nfc_reader_request(NfcReadMode requested, uint32_t timeout_ms) {
+    if(!radio_mode_allows(RadioKind::Nfc)||radio_manager_stats().suspended)return 0;
     if (requested!=NfcReadMode::CardInfo && requested!=NfcReadMode::Ndef && requested!=NfcReadMode::Type2Memory) return 0;
     if(request&&result->status!=NfcReadStatus::Pending&&millis()-finished>=30000){request=0;clear_result();}
     if(request)return 0;
@@ -189,7 +205,7 @@ void nfc_reader_tick() {
         return;
     }
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}
-    if (!tool_policy_enabled("NFC")) {finish(NfcReadStatus::Cancelled); return;}
+    if (!tool_policy_enabled("NFC")||!radio_mode_allows(RadioKind::Nfc)) {finish(NfcReadStatus::Cancelled); return;}
     if (millis()-started>=timeout) {finish(NfcReadStatus::Timeout); return;}
     if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
     if(memory_expected){memory_step();return;}

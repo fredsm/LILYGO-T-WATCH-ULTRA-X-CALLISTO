@@ -1,4 +1,5 @@
 #include "../../gps_manager.h"
+#include "../../radio_manager.h"
 #include "../../meshtastic.h"
 #include "../../esp_now_link.h"
 #include "../../car_finder.h"
@@ -48,7 +49,7 @@ bool meshtastic_delete_message(int i){if(i<0||i>=int(messages.size()))return fal
 uint32_t meshtastic_get_node_id(){return 1;}
 
 static bool position_share=false,telemetry=false;
-void meshtastic_set_position_sharing(bool on,uint32_t){position_share=on;if(!on)gps_manager_release(GpsClient::Mesh);else if(meshtastic_is_active())gps_manager_acquire(GpsClient::Mesh);}
+void meshtastic_set_position_sharing(bool on,uint32_t){position_share=on&&radio_mode_allows(RadioKind::Gps);if(position_share&&meshtastic_is_active())position_share=gps_manager_acquire(GpsClient::Mesh);if(!position_share)gps_manager_release(GpsClient::Mesh);}
 bool meshtastic_position_sharing_enabled(){return position_share;}
 void meshtastic_set_telemetry(bool on){telemetry=on;}
 bool meshtastic_telemetry_enabled(){return telemetry;}

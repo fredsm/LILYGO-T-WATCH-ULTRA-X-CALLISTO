@@ -1,5 +1,6 @@
 #include "../../scan_radio.h"
 #include "../../nfc_reader_manager.h"
+#include "../../radio_manager.h"
 #include "tool_policy.h"
 // These state machines only drive UI fixtures. They never transmit, connect,
 // capture credentials, inject input, or access a physical card.
@@ -71,7 +72,8 @@ bool mifare_have_card(){return card;}
 bool mifare_get_card(MifareCard* out){if(!card||!out)return false;*out={{2,0,0,1},4,8,{4,0},"SIM Classic 1K",16,true};return true;}
 void mifare_forget_card(){card=false;}
 bool mifare_dict_start(){
-    if(!tool_policy_enabled("tool:nfc/mifare"))return false;if(!card||dict)return false;dict=true;dict_start=lv_tick_get();return true;}
+    if(!tool_policy_enabled("tool:nfc/mifare")||!radio_mode_allows(RadioKind::Nfc))return false;if(!card||dict)return false;dict=true;dict_start=lv_tick_get();return true;}
+void mifare_dict_request_stop(){dict=false;}
 void mifare_dict_stop(){dict=false;}
 bool mifare_dict_running(){if(dict&&progress(dict_start)>=100)dict=false;return dict;}
 int mifare_dict_progress(){int p=progress(dict_start);return p>100?100:p;}
