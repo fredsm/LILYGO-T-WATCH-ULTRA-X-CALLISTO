@@ -95,6 +95,15 @@ bool network_access_log_available(){Guard g;return history!=nullptr;}
 size_t network_activity_count(){Guard g;return used;}
 bool network_activity_read(size_t i,NetworkActivity& e){Guard g;if(!history||i>=used)return false;e=history[(next+NETWORK_ACTIVITY_CAPACITY-1-i)%NETWORK_ACTIVITY_CAPACITY];return true;}
 void network_activity_clear(){Guard g;next=used=0;}
+void network_activity_format_time(const NetworkActivity& entry,char* out,size_t capacity){
+    if(!out||!capacity)return;
+    if(entry.epoch){
+        // Only time-of-day is displayed; UTC is independent of local timezone.
+        // Avoid gmtime_r/gmtime_s, whose availability differs across toolchains.
+        const uint32_t seconds=entry.epoch%86400u;
+        snprintf(out,capacity,"%02u:%02u:%02u UTC",unsigned(seconds/3600u),unsigned((seconds/60u)%60u),unsigned(seconds%60u));
+    }else snprintf(out,capacity,"+%lus",(unsigned long)(entry.uptime_ms/1000u));
+}
 bool network_ipv4_local(uint32_t ip,uint32_t own,uint32_t mask){
     if(ip==0)return false;
     if(ip==0xffffffffu||(ip&0xff000000u)==0x0a000000u||(ip&0xfff00000u)==0xac100000u||

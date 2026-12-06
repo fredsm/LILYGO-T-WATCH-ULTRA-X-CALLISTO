@@ -17,6 +17,8 @@ bool network_access_log_available();
 size_t network_activity_count();
 bool network_activity_read(size_t newest_index,NetworkActivity& entry);
 void network_activity_clear();
+// Format the historical UTC time, or uptime when the clock was not set.
+void network_activity_format_time(const NetworkActivity& entry,char* out,size_t capacity);
 // IPv4 addresses are in canonical numerical order (e.g. 192.168.1.1 = 0xc0a80101).
 bool network_ipv4_local(uint32_t ip,uint32_t own=0,uint32_t mask=0);
 bool network_ipv6_local(const uint8_t ip[16]);

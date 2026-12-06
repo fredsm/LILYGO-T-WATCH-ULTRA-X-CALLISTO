@@ -3,7 +3,6 @@
 #include "tools_screen.h"
 #include "tool_policy.h"
 #include "network_access.h"
-#include <ctime>
 #include "shortcut_registry.h"
 #include "handshake.h"
 #include <cstdio>
@@ -93,7 +92,7 @@ void activity_refresh(){
     if(!n){label(activity_list,"No activity recorded yet.");return;}
     for(size_t i=activity_page*activity_page_size;i<n&&i<(activity_page+1)*activity_page_size;++i){
         NetworkActivity e{};if(!network_activity_read(i,e))break;
-        char stamp[32];if(e.epoch){time_t when=e.epoch;struct tm t{};gmtime_r(&when,&t);strftime(stamp,sizeof(stamp),"%H:%M:%S UTC",&t);}else snprintf(stamp,sizeof(stamp),"+%lus",(unsigned long)(e.uptime_ms/1000));
+        char stamp[32];network_activity_format_time(e,stamp,sizeof(stamp));
         char row[260];snprintf(row,sizeof(row),"%s | %s %s x%lu\n%s | %s\n%s",stamp,e.allowed?"ALLOWED":"BLOCKED",e.local?"LAN":"Non-local",(unsigned long)e.count,e.tool,e.protocol,e.destination);
         label(activity_list,row);auto* l=lv_obj_get_child(activity_list,-1);lv_obj_set_style_text_font(l,&lv_font_montserrat_14,0);lv_obj_set_style_text_color(l,e.allowed?lv_color_hex(0xb7e4cf):lv_color_hex(0xff8888),0);
     }

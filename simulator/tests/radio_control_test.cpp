@@ -44,6 +44,15 @@ int main(){
     // Network policy: separate from radio policy, local addresses, wire headers,
     // sanitized log metadata, bounded storage, and actual UI toggle/navigation.
     CHECK(!network_access_enabled()&&network_access_log_available());
+    // UTC formatting must not depend on POSIX-only gmtime_r or local timezone.
+    NetworkActivity timestamp{};char stamp[32];timestamp.uptime_ms=12345;
+    network_activity_format_time(timestamp,stamp,sizeof(stamp));CHECK(!strcmp(stamp,"+12s"));
+    timestamp.epoch=1700000000u;
+    network_activity_format_time(timestamp,stamp,sizeof(stamp));CHECK(!strcmp(stamp,"22:13:20 UTC"));
+    timestamp.epoch=1700006399u;
+    network_activity_format_time(timestamp,stamp,sizeof(stamp));CHECK(!strcmp(stamp,"23:59:59 UTC"));
+    ++timestamp.epoch;
+    network_activity_format_time(timestamp,stamp,sizeof(stamp));CHECK(!strcmp(stamp,"00:00:00 UTC"));
     CHECK(network_ipv4_local(0x0a000001)&&network_ipv4_local(0xac1f0001)&&network_ipv4_local(0xc0a80401));
     CHECK(!network_ipv4_local(0xac200001)&&!network_ipv4_local(0x08080808));
     CHECK(network_ipv4_local(0xcb007102,0xcb007101,0xffffff00)&&!network_ipv4_local(0x08080808,0xcb007101,0xffffff00));
