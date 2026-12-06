@@ -29,6 +29,8 @@ bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJ
 bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
 // Nonexclusive SD Manager directory/create jobs still use the FIFO and
 // generation guard, but do not require unrelated local files to be closed.
+// Nonexclusive, generation-guarded job with zeroized payload and completion.
+bool storage_submit_sensitive_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
 bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
 StorageMaintenance storage_maintenance_status();
 bool storage_initialize_folders_exclusive(); // only from an exclusive job

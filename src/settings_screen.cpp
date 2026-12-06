@@ -1135,3 +1135,39 @@ void settings_addon_sdk_visibility_changed(){
     refresh_manager_rows();
 }
 #endif
+
+// Panel reuses the watch widgets and their existing persistence callbacks.
+namespace {
+struct PanelSetting {const char* key;lv_obj_t* widget;lv_event_cb_t change;};
+bool switch_pref(const char* key,PanelSetting& out){
+    const PanelSetting entries[]={
+        {"analog_face",face_switch,on_face_changed},{"format_12h",hour_format_switch,on_hour_format_changed},
+        {"show_ampm",ampm_switch,on_ampm_changed},{"show_secs",secs_switch,on_secs_changed},
+        {"matrix",matrix_switch,on_matrix_changed},{"show_day",show_day_switch,on_show_day_changed},
+        {"show_date",show_date_switch,on_show_date_changed},{"vibrate",vibrate_switch,on_vibrate_changed},
+        {"motion_wake",motion_wake_switch,on_motion_wake_changed},{"screenshot",screenshot_switch,on_screenshot_changed}
+    };
+    for(auto& p:entries)if(!strcmp(p.key,key)){out=p;return p.widget!=nullptr;}return false;
+}
+}
+bool settings_panel_get(const char* key,uint32_t& value){
+    PanelSetting p;if(switch_pref(key,p)){value=lv_obj_has_state(p.widget,LV_STATE_CHECKED);return true;}
+    if(!settings_screen)return false;
+    if(!strcmp(key,"dim_timeout")){value=DIM_TIMEOUT_MS[lv_dropdown_get_selected(dim_dropdown)];return true;}
+    if(!strcmp(key,"dim_brightness")){value=s_dim_brightness;return true;}
+    if(!strcmp(key,"cpu_preference")){value=getPreferredCpuFrequency();return true;}
+    return false;
+}
+bool settings_panel_set(const char* key,uint32_t value){
+    PanelSetting p;if(switch_pref(key,p)){
+        if(value>1||(value&&lv_obj_has_state(p.widget,LV_STATE_DISABLED)))return false;
+        apply_switch(p.widget,value!=0);p.change(nullptr);return true;
+    }
+    if(!settings_screen)return false;
+    if(!strcmp(key,"dim_timeout"))for(unsigned i=0;i<sizeof(DIM_TIMEOUT_MS)/sizeof(*DIM_TIMEOUT_MS);++i)if(value==DIM_TIMEOUT_MS[i]){
+        lv_dropdown_set_selected(dim_dropdown,i);on_dim_timeout_changed(nullptr);return true;
+    }
+    if(!strcmp(key,"dim_brightness")&&value>0&&value<=DEVICE_MAX_BRIGHTNESS_LEVEL){lv_slider_set_value(dim_brightness_slider,value,LV_ANIM_OFF);on_dim_brightness_changed(nullptr);settings_save_to_sd();return true;}
+    if(!strcmp(key,"cpu_preference")&&(value==0||value==80||value==160||value==240)){bool ok=setCpuFrequencyPreference(value);refresh_cpu_selection();return ok;}
+    return false;
+}

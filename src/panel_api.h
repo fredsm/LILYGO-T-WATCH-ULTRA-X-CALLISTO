@@ -8,3 +8,6 @@ struct PanelReply {
     std::string body;
 };
 PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body);
+
+void panel_api_tick();
+void panel_api_close();

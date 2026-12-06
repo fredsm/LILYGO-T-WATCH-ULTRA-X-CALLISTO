@@ -1,4 +1,6 @@
 #include "panel_api.h"
+#include "panel_data.h"
+#include "storage_manager.h"
 #include "webpanel.h"
 #include "radio_control.h"
 #include "network_access.h"
@@ -13,10 +15,20 @@
 #include "status_cache.h"
 #include "memory_manager.h"
 #include "vault_manager.h"
+#include "wifi_creds.h"
+#include "timezone.h"
+#include "api_client.h"
+#ifdef TWATCH_ADDON_SDK
+#include "manager_service.h"
+#include "platform_hooks.h"
+#include "json_session.h"
+#endif
 #include <Arduino.h>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <vector>
+#include <new>
 void clock_screen_get_local_time(struct tm*);
 namespace {
 PanelReply reply(int code,const char* message){PanelReply r;r.status=code;r.body="{\"message\":\"";r.body+=message;r.body+="\"}";return r;}
@@ -41,6 +53,8 @@ PanelReply status(){
     number(s,"core0",d.core0);number(s,"core1",d.core1);number(s,"cpu",d.cpu_mhz);
     number(s,"brightness",settings_get_brightness());number(s,"screenoff_ms",power_get_screenoff_timeout());
     number(s,"autolock_ms",power_get_autolock_timeout());flag(s,"internet",network_access_enabled());
+    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","matrix","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
+    flag(s,"wifi_autoconnect",wifi_creds_autoconnect_enabled());
     flag(s,"vault_configured",vault::configured());number(s,"vault_state",static_cast<int>(vault::state()));
     char clock[24]={};if(c.clock_valid){struct tm local{};clock_screen_get_local_time(&local);strftime(clock,sizeof(clock),"%Y-%m-%dT%H:%M:%S",&local);}
     field(s,"clock_local",clock);s+=",\"radios\":[";
@@ -54,19 +68,119 @@ PanelReply tools(){
     }s+=']';return r;
 }
 PanelReply tasks(){PanelReply r;auto& s=r.body;s="[";for(unsigned i=0;i<task_manager_count();++i){if(i)s+=',';s+="{\"id\":"+std::to_string(i);field(s,"name",task_manager_name(i));flag(s,"running",task_manager_running(i));s+='}';}s+=']';return r;}
-PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{\"reset\":";quote(s,d.reset_reason);number(s,"max_ui_gap_ms",d.max_ui_gap_ms);number(s,"stalls",d.stalls);number(s,"slice_overruns",d.slice_overruns);s+=",\"stages\":[";
+PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{\"reset\":";quote(s,d.reset_reason);number(s,"max_ui_gap_ms",d.max_ui_gap_ms);number(s,"stalls",d.stalls);number(s,"slice_overruns",d.slice_overruns);number(s,"ui_stack",d.ui_stack);number(s,"max_slice_ms",d.max_slice_ms);auto sd=storage_stats();number(s,"sd_pending",sd.pending);number(s,"sd_failures",sd.failed);number(s,"sd_max_job_ms",sd.max_job_ms);flag(s,"sd_media",sd.media);flag(s,"sd_usb",sd.usb_owned);auto radio=radio_manager_stats();field(s,"radio_job",radio_job_name(radio.job));field(s,"radio_failure",radio_failure_name(radio.last_failure));field(s,"radio_stage",radio.last_stage);number(s,"radio_rejections",radio.rejected);number(s,"radio_lock_timeouts",radio.lock_timeouts);auto power=power_lifecycle_stats();field(s,"power_stage",power_stage_name(power.stage));number(s,"power_blockers",power.blockers);number(s,"light_entries",power.light_entries);number(s,"light_aborts",power.light_aborts);s+=",\"stages\":[";
     for(unsigned i=0;i<unsigned(DiagStage::Count);++i){if(i)s+=',';s+="{\"name\":";quote(s,diagnostics_stage_name(DiagStage(i)));number(s,"last_ms",d.timings[i].last);number(s,"max_ms",d.timings[i].maximum);number(s,"count",d.timings[i].count);s+='}';}
     s+="]}";
     return r;}
 PanelReply memory(){PanelReply r;auto& s=r.body;s="[";for(unsigned i=0;i<unsigned(MemoryOwner::Count);++i){if(i)s+=',';auto owner=MemoryOwner(i);auto d=tw_memory::stats(owner);s+="{\"name\":";quote(s,tw_memory::name(owner));number(s,"bytes",d.bytes);number(s,"peak",d.peak);number(s,"stack",d.stack);number(s,"failures",d.failures);s+='}';}s+=']';return r;}
 PanelReply activity(){PanelReply r;auto& s=r.body;s="[";for(size_t i=0;i<network_activity_count()&&i<24;++i){NetworkActivity e{};if(!network_activity_read(i,e))break;if(s.size()>1)s+=',';char t[40]{};network_activity_format_time(e,t,sizeof(t));s+="{\"time\":";quote(s,t);field(s,"tool",e.tool);field(s,"destination",e.destination);field(s,"protocol",e.protocol);flag(s,"allowed",e.allowed);number(s,"count",e.count);s+='}';}s+=']';return r;}
+PanelReply time_config(){
+    auto c=timezone_config();PanelReply r;r.body="{\"source\":"+std::to_string(unsigned(c.source));number(r.body,"interval",unsigned(c.interval));number(r.body,"zone",unsigned(c.zone));number(r.body,"offset",c.offset_minutes);flag(r.body,"dst",c.daylight);field(r.body,"primary",c.primary);field(r.body,"secondary",c.secondary);field(r.body,"status",timezone_status());r.body+='}';return r;
+}
+bool tokens(const std::string& body,std::vector<std::string>& parts,size_t max){
+    size_t pos=0;while(true){if(parts.size()>=max)return false;auto end=body.find('\n',pos);parts.push_back(body.substr(pos,end==body.npos?body.npos:end-pos));if(end==body.npos)return true;pos=end+1;}
+}
+PanelReply save_time(const std::string& body){
+    std::vector<std::string> a;if(!tokens(body,a,7)||a.size()!=7)return reply(400,"Invalid timezone settings");
+    unsigned src,interval,zone,offset;
+    bool negative=!a[3].empty()&&a[3][0]=='-';
+    if(!numeric(a[0],3,src)||!numeric(a[1],3,interval)||!numeric(a[2],unsigned(TimeZoneMode::Count)-1,zone)||!numeric(negative?a[3].substr(1):a[3],840,offset)||(a[4]!="0"&&a[4]!="1")||a[5].size()>=96||a[6].size()>=96)return reply(400,"Invalid timezone settings");
+    DateTimeConfig c=timezone_config();c.source=TimeSource(src);c.interval=TimeInterval(interval);c.zone=TimeZoneMode(zone);c.offset_minutes=negative?-int(offset):int(offset);c.daylight=a[4]=="1";strcpy(c.primary,a[5].c_str());strcpy(c.secondary,a[6].c_str());
+    return reply(timezone_save(c)?200:400,"Date and time settings");
+}
+template<size_t N>bool copy_field(char (&dest)[N],const std::string& value){if(value.size()>=N)return false;memcpy(dest,value.c_str(),value.size()+1);return true;}
+bool decode_field(std::string& value){
+    std::string decoded;auto nib=[](char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:c>='A'&&c<='F'?c-'A'+10:-1;};
+    for(size_t i=0;i<value.size();++i){char c=value[i];if(c=='%'){if(i+2>=value.size())return false;int a=nib(value[i+1]),b=nib(value[i+2]);if(a<0||b<0)return false;c=char(a*16+b);i+=2;}if(!c)return false;decoded+=c;}
+    value.swap(decoded);return true;
+}
+struct ProfileHeap{
+    ApiProfile* p=static_cast<ApiProfile*>(tw_memory::allocate(MemoryOwner::Panel,sizeof(ApiProfile)));
+    ProfileHeap(){if(p)new(p)ApiProfile;}
+    ~ProfileHeap(){if(p){encryption::clear(p,sizeof(*p));tw_memory::release(MemoryOwner::Panel,p,sizeof(*p));}}
+};
+PanelReply api_profiles(){
+    PanelReply r;auto& s=r.body;auto a=api_client_status();s="{\"status\":";quote(s,a.text);flag(s,"running",a.running);number(s,"slot",a.slot);number(s,"http",a.http);number(s,"bytes",a.bytes);
+    s+=",\"profiles\":[";ProfileHeap p;if(!p.p)return reply(503,"Memory unavailable");
+    uint8_t mask=0;if(!api_client_inventory(mask))return reply(503,"Internal flash busy or unavailable");
+    bool first=true;for(unsigned i=0;i<API_PROFILE_COUNT;++i){if(!first)s+=',';first=false;s+="{\"slot\":"+std::to_string(i);bool exists=(mask&(1u<<i))!=0;flag(s,"exists",exists);bool readable=exists&&api_client_load(i,*p.p);flag(s,"readable",readable);
+       if(readable){auto& v=*p.p;field(s,"name",v.name);number(s,"method",v.method);number(s,"interval",v.interval_minutes);}s+='}';}s+="]}";return r;
+}
+PanelReply profile_action(const char* path,const std::string& body){
+    if(!tool_policy_enabled("API Tools"))return reply(403,"API Tools disabled");
+    if(!strcmp(path,"/api/profile/stop")&&body.empty()){api_client_stop();return reply(200,"Stop requested");}
+    unsigned i=0;
+    if(!strcmp(path,"/api/profile/details")&&numeric(body,API_PROFILE_COUNT-1,i)){
+        ProfileHeap p;if(!p.p||!api_client_load(i,*p.p))return reply(404,"Profile unavailable");
+        auto& v=*p.p;PanelReply r;auto& s=r.body;s="{\"slot\":"+std::to_string(i);field(s,"name",v.name);number(s,"method",v.method);field(s,"url",v.url);number(s,"interval",v.interval_minutes);field(s,"body",v.body);field(s,"header1",v.headers[0].name);field(s,"ref1",v.headers[0].reference);field(s,"header2",v.headers[1].name);field(s,"ref2",v.headers[1].reference);s+='}';return r;
+    }
+    if(!strcmp(path,"/api/profile/run")&&numeric(body,API_PROFILE_COUNT-1,i))return reply(api_client_run(i)?200:409,"API run requested (requires STA or permitted WiFi credentials)");
+    if(!strcmp(path,"/api/profile/remove")&&numeric(body,API_PROFILE_COUNT-1,i))return reply(api_client_remove(i)?200:409,"Remove profile");
+    if(!strcmp(path,"/api/profile/save")){
+        std::vector<std::string> a;unsigned method,interval;
+        if(!tokens(body,a,10)||a.size()!=10)return reply(400,"Invalid API profile");
+        for(auto& v:a)if(!decode_field(v))return reply(400,"Invalid profile encoding");
+        if(!numeric(a[0],API_PROFILE_COUNT-1,i)||!numeric(a[2],4,method)||!numeric(a[5],1440,interval))return reply(400,"Invalid profile values");
+        ProfileHeap p;if(!p.p)return reply(503,"Memory unavailable");auto& f=*p.p;f.method=method;f.interval_minutes=interval;
+        if(!copy_field(f.name,a[1])||!copy_field(f.url,a[3])||!copy_field(f.body,a[4])||!copy_field(f.headers[0].name,a[6])||!copy_field(f.headers[0].reference,a[7])||!copy_field(f.headers[1].name,a[8])||!copy_field(f.headers[1].reference,a[9]))return reply(400,"Field exceeds limit");
+        return reply(api_client_save(i,f)?200:409,"Save API profile");
+    }
+    return reply(404,"Unknown API profile operation");
+}
+
+#ifdef TWATCH_ADDON_SDK
+using namespace twatch::addons;
+bool panel_addon_job=false;
+PanelReply addons(){
+    PanelReply r;if(!addon_sdk_enabled()){r.body="{\"available\":false}";return r;}auto& s=r.body;const auto& v=manager_view();s="{\"available\":true";flag(s,"busy",manager_busy());flag(s,"ready",v.ready);flag(s,"trusted",v.trusted);field(s,"status",message(v.result));field(s,"source",v.url.c_str());field(s,"fingerprint",v.fingerprint.c_str());s+=",\"installed\":[";
+    bool first=true;for(auto& p:v.installed.packages){if(!first)s+=',';first=false;s+="{\"id\":";quote(s,p.id.c_str());field(s,"name",p.manifest.name.c_str());field(s,"version",p.active.ver.str().c_str());flag(s,"rollback",p.previous.present());s+='}';}
+    s+="],\"catalog\":[";first=true;for(auto& p:v.remote.packages){if(!first)s+=',';first=false;s+="{\"id\":";quote(s,p.id.c_str());field(s,"name",p.name.c_str());field(s,"version",p.ver.str().c_str());s+='}';}s+="]}";return r;
+}
+PanelReply addon_action(const char* path,const std::string& body){
+    if(!tool_policy_enabled("Add-on Manager"))return reply(403,"Add-on Manager disabled");
+    std::vector<std::string> a;if(!tokens(body,a,4))return reply(400,"Invalid add-on operation");
+    const auto& v=manager_view();Request r;
+    if(!strcmp(path,"/api/addon/details")&&a.size()==1){
+        for(auto& p:v.installed.packages)if(p.id==a[0]){PanelReply out;out.body="[";bool first=true;for(auto& c:p.choices){if(!first)out.body+=',';first=false;out.body+="{\"id\":";quote(out.body,c.id.c_str());flag(out.body,"enabled",c.enabled);flag(out.body,"auto_start",c.auto_start);number(out.body,"grants",c.granted);out.body+='}';}out.body+=']';return out;}
+        return reply(404,"Package not found");
+    }
+    if(manager_busy())return reply(409,"Add-on Manager busy");
+    if(!strcmp(path,"/api/addon/load")&&body.empty())r.action=Action::Load;
+    else if(!strcmp(path,"/api/addon/refresh")&&body.empty())r.action=Action::Refresh;
+    else if(!strcmp(path,"/api/addon/source")&&https_url(body)){r.action=Action::SetUrl;r.value=body;}
+    else if(!strcmp(path,"/api/addon/direct")&&https_url(body)){r.action=Action::InstallDirect;r.value=body;}
+    else if(!strcmp(path,"/api/addon/sd")&&body.size()<=96&&!body.empty()&&body.find_first_of("/\\:") == body.npos){r.action=Action::ImportSd;r.value=body;}
+    else if((!strcmp(path,"/api/addon/install")||!strcmp(path,"/api/addon/remove")||!strcmp(path,"/api/addon/rollback"))&&package_id(body)){
+        r.package=body;r.action=!strcmp(path,"/api/addon/install")?Action::Install:!strcmp(path,"/api/addon/remove")?Action::Remove:Action::Rollback;
+    }else if((!strcmp(path,"/api/addon/enable")||!strcmp(path,"/api/addon/autostart")||!strcmp(path,"/api/addon/stop"))&&a.size()==3&&package_id(a[0])&&tool_id(a[1])&&(a[2]=="0"||a[2]=="1")){
+        bool found=false;for(auto& p:v.installed.packages)if(p.id==a[0])for(auto& c:p.choices)if(c.id==a[1]){found=true;r.grants=c.granted;}
+        if(!found)return reply(404,"Unknown add-on tool");
+        r.package=a[0];r.tool=a[1];r.enabled=a[2]=="1";
+        if(!strcmp(path,"/api/addon/stop")){std::string ref="addon:"+r.package+"/"+r.tool;json_tool_stop(ref.c_str());return reply(200,"Stop requested");}
+        r.action=!strcmp(path,"/api/addon/enable")?Action::SetTool:Action::SetAutoStart;
+    }else return reply(400,"Invalid add-on operation");
+    if(!manager_start(std::move(r)))return reply(409,"Add-on manager unavailable or busy");
+    panel_addon_job=true;return reply(202,"Queued");
+}
+#else
+PanelReply addons(){PanelReply r;r.body="{\"available\":false}";return r;}
+#endif
+
 }
 PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body){
     if(pin_lock_active()||power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
+    if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
+    if(post&&!strncmp(path,"/api/profile/",13))return profile_action(path,body);
+#ifdef TWATCH_ADDON_SDK
+    if(post&&!strncmp(path,"/api/addon/",11))return addon_action(path,body);
+#endif
     if(!post){
         if(!strcmp(path,"/api/status"))return status();
+        if(!strcmp(path,"/api/addons"))return addons();
+        if(!strcmp(path,"/api/time"))return time_config();
+        if(!strcmp(path,"/api/profiles"))return api_profiles();
         if(!strcmp(path,"/api/tools"))return tools();
         if(!strcmp(path,"/api/tasks"))return tasks();
         if(!strcmp(path,"/api/memory"))return memory();
@@ -74,6 +188,21 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
         if(!strcmp(path,"/api/network"))return activity();
         if(!strcmp(path,"/api/layout")){PanelReply r;r.type="text/plain";if(!layout_active_text(r.body))return reply(503,"Layout unavailable");return r;}
     }else{
+        if(!strcmp(path,"/api/settings")){
+            auto eq=body.find('=');unsigned value;
+            if(eq==body.npos||!numeric(body.substr(eq+1),300000,value))return reply(400,"Invalid setting");
+            return reply(settings_panel_set(body.substr(0,eq).c_str(),value)?200:409,"Settings update");
+        }
+        if(!strcmp(path,"/api/time"))return save_time(body);
+        if(!strcmp(path,"/api/time/manual")){
+            int year,month,day,hour,minute,second;char rest=0;
+            if(sscanf(body.c_str(),"%d-%d-%dT%d:%d:%d%c",&year,&month,&day,&hour,&minute,&second,&rest)!=6||
+                year<2020||year>2099||month<1||month>12||day<1||day>31||hour<0||hour>23||minute<0||minute>59||second<0||second>59)return reply(400,"Invalid local time");
+            struct tm local{};local.tm_year=year-1900;local.tm_mon=month-1;local.tm_mday=day;local.tm_hour=hour;local.tm_min=minute;local.tm_sec=second;
+            auto c=timezone_config();return reply(timezone_set_manual(local,c)?200:409,"Set time");
+        }
+        if(!strcmp(path,"/api/time/sync")&&body.empty())return reply(timezone_sync_now()?200:409,"Time sync request");
+        if(!strcmp(path,"/api/wifi/autoconnect")&&(body=="0"||body=="1")){wifi_creds_set_autoconnect(body=="1");return reply(200,"Updated auto-connect");}
         if(!strcmp(path,"/api/layout")){auto result=layout_save_text(body.data(),body.size());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));}
         if(!strcmp(path,"/api/shortcuts")){auto result=layout_set_shortcuts(body.c_str());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));}
         if(!strcmp(path,"/api/brightness")&&numeric(body,255,n)&&n>0){settings_set_brightness(n);return reply(200,"Updated");}
@@ -101,4 +230,16 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
         if(!strcmp(path,"/api/vault/lock")&&body.empty())return reply(vault::set_locked()==vault::Result::Ok?200:409,"Vault lock requested");
     }
     return reply(404,"Unknown or invalid operation");
+}
+
+void panel_api_tick(){
+#ifdef TWATCH_ADDON_SDK
+    if(panel_addon_job&&!manager_busy())panel_addon_job=false;
+#endif
+}
+void panel_api_close(){
+#ifdef TWATCH_ADDON_SDK
+    if(panel_addon_job&&manager_busy())manager_cancel();
+    panel_addon_job=false;
+#endif
 }

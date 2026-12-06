@@ -40,12 +40,72 @@ second framebuffer. Full interactive mirroring is not part of this phase.
 Measure actual TLS heap, largest free blocks, stack headroom, UI latency and
 display transfer load on real hardware before enabling screen capture.
 
-## Remaining phases
-5. Scoped SD browser/file transfers and IDWallet management. Keep protected
-   files and sensitive cards inaccessible without explicit policy and physical
-   authorization. Avoid generic raw SD writes.
-6. API client configuration/endpoints, automation, connection profiles and
-   Vault metadata/record management with purpose-specific permission gates.
-7. Add-on management, expanded diagnostics and remaining settings.
-8. Hardware validation, certificate usability, resource profiling and
-   firmware maintenance. Never expose Panel directly to the Internet.
+## Phase 5: SD Card and IDWallet
+- Shared folders: `/Panel` for new files and folders, `/Addons` for signed
+  .twp package transfers, and read-only `/Layouts`, `/Screenshots`,
+  `/Recordings`, `/Wardrive`, `/Pager`, `/PingSweeps`.
+- Paged directory listing, download/upload in bounded 3 KiB binary chunks
+  encoded on the wire, up to 16 MiB per browser transfer. Uploads stage in
+  a hidden temporary file and publish only after the final byte count matches.
+  No overwrite; delete only files in writable shared paths, with browser
+  confirmation. Interrupted uploads stay hidden and are replaced on the next
+  upload. The SD card remains plain storage, not an encrypted Vault.
+- Traversal, ambiguous FAT aliases, private system files, the raw Vault and
+  IDWallet folders are not shared. Full SD access, USB and format stay local.
+- List and create/edit/delete non-sensitive IDWallet cards. Mark a card as
+  sensitive; subsequent details and mutations require the physical watch PIN.
+  Sensitive card titles are redacted. Import a Catima CSV (and its adjacent
+  image files) from /Panel, explicitly as non-sensitive. Mark private cards
+  sensitive on the watch. The original IDWallet remains the barcode display.
+- One generation-bound storage job at a time; asynchronous result polling
+  keeps SD/crypto work away from LVGL. Session close cancels queued work and
+  hides completed results. An already-started durable transaction may finish.
+
+## Phase 6: Vault, API profiles and automation
+- Vault metadata, create and delete records, write-only replacement secrets
+  and edit exact tool grants; Vault must already be unlocked on the watch.
+  No unlocking, master key changes, export of keys/secrets, or raw ciphertext
+  modification in Panel. Vault auto-lock and full lock continue to revoke access.
+  Vault operations use a temporary worker; SD generation and Vault session
+  epoch are checked before publishing results.
+- up to 8 API profiles in internal FFat (not the small NVS partition), with
+  URL, method, optional non-secret JSON body, and two custom secret-header
+  references, matching Cloudflare Access's client ID and secret header use.
+  For each secret, create an API Secret record: Username = header name,
+  Detail = exact HTTPS origin, Secret = actual header value; grant API Tools
+  for permitted-lock access. API execution checks both the Vault grant and
+  origin/header binding; HTTPS verifies certificates and disallows redirects.
+  Plain HTTP requires a numeric local-network address and cannot carry
+  Vault headers. Do not place secrets in URLs or bodies.
+- Manual runs from Panel or API Tools > API Profiles; optional interval
+  automation (5–1440 minutes), one worker, no catch-up bursts. Schedules only
+  run when awake/unlocked, WiFi is allowed and the radio job is available;
+  no wake alarms or cron/workflow engine. The WiFi temporary lease uses
+  authorized saved credentials when needed. AP mode can configure endpoints
+  but cannot itself initiate outbound requests. HTTP status and byte count
+  only, no response payload retention.
+- Existing WiFi auto-connect and date/time source, timezone, NTP, manual time
+  and interval settings can be managed in both modes. WiFi credentials are provisioned
+  through Vault using the existing WiFi record format.
+
+## Phase 7: SDK add-ons and diagnostics
+- SDK firmware: installed and catalog lists, refresh, HTTPS source and direct
+  signed package installation, SD package installation, update, remove,
+  rollback, selected tool enable/disable, auto-start and stop. Existing grants
+  may be retained but not expanded remotely; publisher trust remains physical.
+  Non-SDK firmware reports that the Add-on SDK is not included.
+- Full ordinary Settings preferences (face type, hours, date/seconds/day,
+  matrix, vibration, motion wake, dimming, screenshot gesture and CPU mode)
+  use the watch’s existing widget handlers and persistence.
+- Diagnostics now also show storage queue/latency, radio job/failure and power
+  lifecycle data and API client worker memory.
+
+## Phase 8: validation and deliberate boundaries
+- Simulator exercises the management dispatcher, actual PIN prompt, AP/LAN
+  lifecycle, SD traversal and chunk offsets, sensitive cards, Vault metadata
+  and lock, profile validation and transactional config persistence.
+- The ESP32 build validates the production TLS and API client code; actual
+  hardware heap, TLS handshakes, storage throughput, power, and UI responsiveness
+  need bench testing before enabling additional heavyweight functionality.
+- Remote firmware flashing, factory reset, format, raw secrets, and watch
+  emulation remain excluded; do not expose Panel directly to the Internet.

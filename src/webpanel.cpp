@@ -1,5 +1,6 @@
 #include "webpanel.h"
 #include "panel_api.h"
+#include "panel_data.h"
 #include "panel_page.h"
 #include "radio_manager.h"
 #include "wifi_manager.h"
@@ -89,7 +90,7 @@ void headers(httpd_req_t* r){
     httpd_resp_set_hdr(r,"Referrer-Policy","no-referrer");
     httpd_resp_set_hdr(r,"Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
-const char* status_line(int status){switch(status){case 200:return "200 OK";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
+const char* status_line(int status){switch(status){case 200:return "200 OK";case 202:return "202 Accepted";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
 esp_err_t send(httpd_req_t* r,int code,const char* type,const char* data,size_t size){headers(r);httpd_resp_set_status(r,status_line(code));httpd_resp_set_type(r,type);return httpd_resp_send(r,data,size);}
 esp_err_t error(httpd_req_t* r,int code,const char* message){return send(r,code,"text/plain",message,strlen(message));}
 bool local_peer(httpd_req_t* r){
@@ -115,8 +116,9 @@ esp_err_t api(httpd_req_t* r){
     if(!authorized(r))return error(r,401,"Invalid session token or temporarily blocked");
     if(r->content_len>max_body||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
+    if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
     request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);request->body.resize(r->content_len);
-    for(size_t offset=0;offset<r->content_len;){int n=httpd_req_recv(r,&request->body[offset],r->content_len-offset);if(n<=0){request->body.clear();return ESP_FAIL;}offset+=size_t(n);}
+    for(size_t offset=0;offset<r->content_len;){int n=httpd_req_recv(r,&request->body[offset],r->content_len-offset);if(n<=0){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());std::string().swap(request->body);return ESP_FAIL;}offset+=size_t(n);}
     if(request->post&&!strcmp(r->uri,"/api/stop")&&request->body.empty()){
         auto ret=error(r,200,"Panel stopping");request_stop.store(true);return ret;
     }
@@ -125,11 +127,13 @@ esp_err_t api(httpd_req_t* r){
     const uint32_t start=millis();
     while(mail.load(std::memory_order_acquire)!=Done){
         if(!alive())return ESP_FAIL;
-        if(millis()-start>3000){Mail expected=Pending;if(mail.compare_exchange_strong(expected,Idle))return error(r,503,"UI busy, request not executed");}
+        if(millis()-start>3000){Mail expected=Pending;if(mail.compare_exchange_strong(expected,Idle)){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());std::string().swap(request->body);return error(r,503,"UI busy, request not executed");}}
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     auto& result=request->reply;
     auto ret=result.body.size()<=max_reply?send(r,result.status,result.type,result.body.c_str(),result.body.size()):error(r,503,"Response exceeds limit");
+    if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
+    if(!result.body.empty())encryption::clear(&result.body[0],result.body.size());
     std::string().swap(request->body);result=PanelReply{};mail.store(Idle,std::memory_order_release);return ret;
 }
 void release_ap(){
@@ -140,7 +144,9 @@ void release_ap(){
 }
 void teardown(){
     active.store(false,std::memory_order_release);
+    panel_data_close();panel_api_close();
     if(server){httpd_ssl_stop(server);server=nullptr;}
+    if(request){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());if(!request->reply.body.empty())encryption::clear(&request->reply.body[0],request->reply.body.size());}
     delete request;request=nullptr;mail.store(Idle);
     if(session){session->~Session();encryption::clear(session,sizeof(Session));tw_memory::release(MemoryOwner::Panel,session,sizeof(Session));session=nullptr;}
     release_ap();request_stop.store(false);
@@ -200,6 +206,7 @@ const char* webpanel_address(){return session?session->address:"";}
 const char* webpanel_fingerprint(){return session?session->fingerprint:"";}
 const char* webpanel_status(){return state;}
 void webpanel_tick(){
+    panel_data_tick();panel_api_tick();
     if(!active.load()){if(ap_lease)release_ap();return;}
     const uint32_t now=millis();
     if(request_stop.load()||pin_lock_active()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)||

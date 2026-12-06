@@ -116,6 +116,7 @@
 #include "storage_manager.h"
 #include "diagnostics_screen.h"
 #include "task_manager.h"
+#include "api_client.h"
 #include "pin_lock_screen.h"
 #include "airtag.h"
 #include "flipper.h"
@@ -2043,7 +2044,7 @@ void loop()
     radio_control_tick();
     mouse_hid_tick();
     layout_manager_screen_tick();
-    assist_manager_tick();
+    assist_manager_tick();api_client_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
     edge_navigation_tick();

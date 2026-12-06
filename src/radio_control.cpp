@@ -24,6 +24,7 @@
 #include "wifi_audit_screen.h"
 #include "esp_now_link.h"
 #include "webpanel.h"
+#include "api_client.h"
 #include "camera_screen.h"
 #include "pingsweep.h"
 #include "portscan.h"
@@ -78,7 +79,7 @@ void stop_consumers(RadioKind k){
     }else if(k==RadioKind::Wifi){
         stop_observation(k);analyze_screen_stop();waterfall_screen_stop();
         wifi_discovery_stop();wifi_manager_cancel_connect();wifi_audit_screen_stop();
-        esp_now_link_set_active(false);webpanel_stop();camera_screen_stop();pingsweep_stop();portscan_stop();
+        esp_now_link_set_active(false);api_client_stop();webpanel_stop();camera_screen_stop();pingsweep_stop();portscan_stop();
         evil_twin_stop();evil_twin_screen_stop();handshake_stop();deauther_screen_stop();
         arp_mitm_screen_stop();wpa3_sae_screen_stop();adsb_stop();assist_cancel_all();wifi_beacon_stop_all();
     }else if(k==RadioKind::Gps){

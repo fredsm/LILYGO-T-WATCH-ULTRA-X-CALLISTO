@@ -33,6 +33,7 @@
 #endif
 #include "power_manager.h"
 #include "webpanel.h"
+#include "api_client.h"
 #include "power_hold.h"
 #include "power_lifecycle.h"
 #include "radio_manager.h"
@@ -541,7 +542,7 @@ uint32_t idle_blockers(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
 #endif
-    if(radio_job_busy() || scan_radio_running())blocked|=BlockRadio;
+    if(api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running())blocked|=BlockUsb;
@@ -757,7 +758,7 @@ void deepsleep(){
     const auto now=millis();
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
-        webpanel_stop();
+        webpanel_stop();api_client_stop();
         diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
         if(shutdown_target==ShutdownTarget::Bootloader){
 #ifndef TWATCH_SIMULATOR
@@ -823,7 +824,7 @@ void deepsleep(){
             wifi_discovery_stop();wifi_manager_cancel_connect();
             if(esp_now_link_is_active())esp_now_link_set_active(false);
             if(scan_radio_running())scan_radio_stop();
-            if(radio_job_busy() || mouse_hid_is_running() || scan_radio_running() || esp_now_link_is_active())blocked|=BlockRadio;
+            if(api_client_running()||radio_job_busy() || mouse_hid_is_running() || scan_radio_running() || esp_now_link_is_active())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
 #ifndef TWATCH_SIMULATOR
             alarm_service_audio();

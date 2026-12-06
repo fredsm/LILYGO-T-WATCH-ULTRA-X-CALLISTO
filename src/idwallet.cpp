@@ -13,6 +13,12 @@ constexpr char root[]="/IDWallet";
 constexpr char index_path[]="/IDWallet/index.csv";
 constexpr size_t field_limit=2048;
 std::atomic<bool> import_cancelled{false};
+std::atomic_flag card_busy=ATOMIC_FLAG_INIT;
+struct CardGuard {
+    bool held=!card_busy.test_and_set(std::memory_order_acquire);
+    ~CardGuard(){if(held)card_busy.clear(std::memory_order_release);}
+    explicit operator bool()const{return held;}
+};
 using Row=std::vector<std::string>;
 // RFC 4180 including escaped quotes and multiline fields. Reject malformed
 // records instead of guessing at a sensitive flag or barcode value.
@@ -137,14 +143,14 @@ bool import_image(const Entry& entry,const std::string& source,const char* side)
 int column(const Row& r,const char* name){for(size_t i=0;i<r.size();++i)if(r[i]==name)return int(i);return -1;}
 std::string get(const Row& r,int index){return index>=0&&size_t(index)<r.size()?r[index]:"";}
 }
-bool list(std::vector<Entry>& entries){StorageAccess lease;return lease&&folders()&&index_read(entries);}
+bool list(std::vector<Entry>& entries){CardGuard guard;if(!guard)return false;StorageAccess lease;return lease&&folders()&&index_read(entries);}
 bool read(const Entry& e,Card& c,bool verified){
-    c={};StorageAccess lease;std::vector<Entry> entries;if(!lease||!valid_id(e.id)||!index_read(entries))return false;
+    c={};CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!valid_id(e.id)||!index_read(entries))return false;
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return false;
     if(!detail_read(*it,c)){c={};return false;}return true;
 }
 bool save(Card& c,bool verified){
-    StorageAccess lease;std::vector<Entry> entries;if(!lease||!folders()||!index_read(entries)||!card_valid(c))return false;
+    CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!folders()||!index_read(entries)||!card_valid(c))return false;
     if(c.entry.id.empty())return add(c,entries);
     auto it=find(entries,c.entry);if(it==entries.end()||(it->sensitive&&!verified))return false;
     // Tighten permissions before writing new details. Relax only after writing
@@ -155,7 +161,7 @@ bool save(Card& c,bool verified){
     *it=c.entry;return index_write(entries);
 }
 bool remove(const Entry& e,bool verified){
-    StorageAccess lease;std::vector<Entry> entries;if(!lease||!index_read(entries))return false;
+    CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!index_read(entries))return false;
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return false;
     entries.erase(it);if(!index_write(entries))return false;
     SD.remove(data_path(e).c_str());
@@ -163,6 +169,7 @@ bool remove(const Entry& e,bool verified){
     return true;
 }
 std::string image_path(const Entry& e,const char* side,bool verified){
+    CardGuard guard;if(!guard)return {};
     if(strcmp(side,"front")&&strcmp(side,"back")&&strcmp(side,"logo"))return {};
     StorageAccess lease;std::vector<Entry> entries;if(!lease||!index_read(entries))return {};
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return {};
@@ -172,9 +179,9 @@ std::string image_path(const Entry& e,const char* side,bool verified){
     }
     return {};
 }
-static ImportResult import_impl(const char* path,bool cancellable=false){
-    ImportResult result;std::vector<Entry> entries;
-    auto cancelled=[&](){return cancellable&&import_cancelled.load(std::memory_order_acquire);};
+static ImportResult import_impl(const char* path,bool cancellable=false,bool (*cancel)(void*)=nullptr,void* context=nullptr){
+    CardGuard guard;ImportResult result;if(!guard)return result;std::vector<Entry> entries;
+    auto cancelled=[&](){return (cancellable&&import_cancelled.load(std::memory_order_acquire))||(cancel&&cancel(context));};
     if(cancelled())return result;
     if(!folders()||!index_read(entries))return result;
     auto f=SD.open(path,FILE_READ);if(!f||f.size()>512*1024)return result;
@@ -215,8 +222,8 @@ static ImportResult import_impl(const char* path,bool cancellable=false){
     }
     result.ok=state!=Csv::Error&&!cancelled();return result;
 }
-ImportResult import_catima(const char* path){
-    StorageAccess lease;return lease?import_impl(path):ImportResult{};
+ImportResult import_catima(const char* path,bool (*cancel)(void*),void* context){
+    StorageAccess lease;return lease?import_impl(path,false,cancel,context):ImportResult{};
 }
 namespace {
 std::atomic<unsigned> import_state{0}; // idle, queued/running, completed

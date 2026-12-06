@@ -97,7 +97,7 @@ bool initialize_sd_folders_impl(bool verify_existing){
         "/Meshtastic","/Meshtastic/Messages","/Meshtastic/Nodes","/Wardrive",
         "/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
         "/BLE","/Flock","/Flipper","/meta","/frantic",
-        "/pwn","/IDWallet","/IDWallet/cards","/IDWallet/import"
+        "/pwn","/Panel","/IDWallet","/IDWallet/cards","/IDWallet/import"
     };
     bool ok=true;
     for(const auto* dir:folders){
@@ -258,6 +258,9 @@ bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJ
 }
 bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
     return submit_tracked_owned(data,bytes,fn,expected_generation,true);
+}
+bool storage_submit_sensitive_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
+    return submit_tracked_owned(data,bytes,fn,generation,false,true,completion);
 }
 bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation){
     return submit_tracked_owned(data,bytes,fn,expected_generation,false);

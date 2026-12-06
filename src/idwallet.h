@@ -19,7 +19,7 @@ bool read(const Entry& entry, Card& card, bool pin_verified);
 bool save(Card& card, bool pin_verified);
 bool remove(const Entry& entry, bool pin_verified);
 struct ImportResult {unsigned added=0, skipped=0, images_skipped=0; bool ok=false;};
-ImportResult import_catima(const char* path="/IDWallet/import/catima.csv");
+ImportResult import_catima(const char* path="/IDWallet/import/catima.csv",bool (*cancel)(void*)=nullptr,void* context=nullptr);
 // Single exclusive, generation-guarded import on the SD worker.
 bool import_request();
 bool import_running();

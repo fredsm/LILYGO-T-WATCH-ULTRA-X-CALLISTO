@@ -96,7 +96,8 @@ bool http_headers_parse(const tw_http_headers& block,std::array<HttpHeader,TW_HT
     auto lower=[](char c){return c>='A'&&c<='Z'?char(c+32):c;};
     auto equal=[&](std::string_view a,std::string_view b){
         if(a.size()!=b.size())return false;
-        for(size_t i=0;i<a.size();++i)if(lower(a[i])!=lower(b[i]))return false;return true;
+        for(size_t i=0;i<a.size();++i){if(lower(a[i])!=lower(b[i]))return false;}
+        return true;
     };
     while(p<end){
         if(count==out.size())return false;

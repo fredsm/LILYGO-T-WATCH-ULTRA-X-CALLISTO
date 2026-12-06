@@ -3,6 +3,7 @@
 #endif
 #include "pin_lock_screen.h"
 #include "webpanel.h"
+#include "api_client.h"
 #include "watch_display_geometry.h"
 #include "power_manager.h"
 #include "settings_screen.h"
@@ -95,7 +96,7 @@ bool save_pin(const char* pin){
     if(!prefs.begin("watchlock",false))return false;
     bool ok=prefs.putString(RECORD_KEY,record)==RECORD_LENGTH;
     prefs.end();
-    if(ok){std::memcpy(credential,record,sizeof(credential));configured=true;}
+    if(ok){std::memcpy(credential,record,sizeof(credential));configured=true;webpanel_stop();}
     return ok;
 }
 constexpr uint32_t GREEN = 0x00ff80;
@@ -418,7 +419,7 @@ void pin_lock_restore() {
 void pin_lock_activate() {
     if (!home || active) return;
     active = true;
-    webpanel_stop();
+    webpanel_stop();api_client_stop();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
 #endif

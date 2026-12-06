@@ -31,3 +31,7 @@ bool settings_set_idle_timeout(bool autolock,uint32_t ms);
 #if defined(TWATCH_ADDON_SDK) && defined(TWATCH_SIMULATOR)
 void settings_addon_sdk_visibility_changed();
 #endif
+
+// Bounded, named Panel preferences; never handles reset/bootloader/PIN.
+bool settings_panel_get(const char* key,uint32_t& value);
+bool settings_panel_set(const char* key,uint32_t value);

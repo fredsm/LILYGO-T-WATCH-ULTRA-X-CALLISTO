@@ -143,6 +143,7 @@ const char* radio_job_name(RadioJob job){
         case RadioJob::WifiConnect:return "WiFi connect";
         case RadioJob::WifiDiscovery:return "WiFi discovery";
         case RadioJob::WifiMonitor:return "WiFi monitor";
+        case RadioJob::ApiClient:return "API client";
         default:return "Idle";
     }
 }

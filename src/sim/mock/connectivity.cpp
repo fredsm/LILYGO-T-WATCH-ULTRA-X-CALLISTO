@@ -2,6 +2,7 @@
 #include "../../radio_manager.h"
 #include "../../mouse_hid.h"
 #include "../../webpanel.h"
+#include "../../panel_data.h"
 #include "../../pin_lock_screen.h"
 #include "../../wifi_manager.h"
 #include <WiFi.h>
@@ -23,9 +24,9 @@ bool webpanel_start_mode(PanelMode mode){
     if(mode==PanelMode::AccessPoint&&(wifi_manager_connected()||!radio_session_begin(RadioSession::Panel))){panel_status="WiFi busy";return false;}
     if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_mode=mode;web=true;panel_status="Ready";return true;
 }
-void webpanel_stop(){if(web&&panel_mode==PanelMode::AccessPoint){WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);}web=false;panel_status="Stopped";}
+void webpanel_stop(){panel_data_close();panel_api_close();if(web&&panel_mode==PanelMode::AccessPoint){WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);}web=false;panel_status="Stopped";}
 bool webpanel_is_running(){return web;}
-void webpanel_tick(){}
+void webpanel_tick(){panel_data_tick();panel_api_tick();}
 PanelMode webpanel_mode(){return panel_mode;}
 const char* webpanel_ssid(){return "TWatch-SIM";}
 const char* webpanel_address(){return "https://192.168.4.1";}

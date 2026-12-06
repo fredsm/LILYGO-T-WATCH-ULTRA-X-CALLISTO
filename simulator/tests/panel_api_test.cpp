@@ -2,6 +2,12 @@
 #include "../../src/webpanel.h"
 #include "../../src/webpanel_screen.h"
 #include <WiFi.h>
+#include <SD.h>
+#include <FFat.h>
+#include "../../src/storage_manager.h"
+#include "../../src/vault_manager.h"
+#include "../../src/api_client.h"
+#include "../../src/idwallet.h"
 #include "../../src/radio_control.h"
 #include "../../src/pin_lock_screen.h"
 #include "../../src/power_manager.h"
@@ -59,13 +65,56 @@ int main(){
     CHECK(settings_get_brightness()==100);
     CHECK(panel_api_dispatch(true,"/api/exec","reboot").status==404);
     CHECK(panel_api_dispatch(true,"/api/layout",std::string("a\0b",3)).status==400);
-    webpanel_stop();
+    auto job=[](const char* route,const std::string& body){
+        std::string path="/api/data/";path+=route;
+        auto r=panel_api_dispatch(true,path.c_str(),body);
+        if(r.status!=202)return r;
+        return panel_api_dispatch(false,"/api/data/result","");
+    };
+    CHECK(job("browse","/\n0").status==200);
+    CHECK(job("browse","/Vault\n0").status==403);
+    CHECK(job("read","/Panel/../Vault/index\n0").status==403);
+    CHECK(job("upload/begin","/Panel/test.bin").status==200);
+    CHECK(job("upload/chunk","/Panel/test.bin\n0\n000102ff").status==200);
+    CHECK(job("upload/chunk","/Panel/test.bin\n1\n00").status!=200);
+    CHECK(job("upload/end","/Panel/test.bin\n4").status==200);
+    CHECK(job("read","/Panel/test.bin\n0").body=="000102ff");
+    CHECK(job("upload/begin","/Panel/test.bin").status==409);
+    CHECK(job("card/save","\nMembership\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n1").status==200);
+    CHECK(job("card/read","00000001").status==403);
+    CHECK(job("card/save","\nNormal Card\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n0").status==200);
+    CHECK(job("card/read","00000002").body.find("Normal Card")!=std::string::npos);
+    CHECK(job("card/delete","00000001").status==403);
+    auto cards=job("cards","0");CHECK(cards.status==200&&cards.body.find("Sensitive card")!=std::string::npos&&cards.body.find("Membership")==std::string::npos);
+    CHECK(job("vault/list","0").status==403);
+    CHECK(vault::create("A long simulator passphrase")==vault::Result::Ok);
+    CHECK(job("vault/add","3\nCloudflare\nCF-Access-Client-Secret\nmy-secret-value\napi-header-test\nhttps%3A%2F%2Fexample.com").status==200);
+    auto vl=job("vault/list","0");CHECK(vl.status==200&&vl.body.find("Cloudflare")!=std::string::npos&&vl.body.find("my-secret-value")==std::string::npos);
+    CHECK(vault::set_locked()==vault::Result::Ok);
+    CHECK(job("vault/list","0").status==403);
+    CHECK(panel_api_dispatch(true,"/api/profile/save","0\nTest\n0\nhttps%3A%2F%2Fexample.com\n\n5\nCF-Access-Client-Secret\napi-header-test\n\n").status==200);
+    CHECK(panel_api_dispatch(true,"/api/profile/details","0").body.find("api-header-test")!=std::string::npos);
+    sim_ffat_fail_publish=true;
+    CHECK(panel_api_dispatch(true,"/api/profile/save","0\nChanged\n0\nhttps%3A%2F%2Fexample.com\n\n0\n\n\n\n").status!=200);
+    CHECK(panel_api_dispatch(true,"/api/profile/details","0").body.find("Test")!=std::string::npos);
+    CHECK(panel_api_dispatch(false,"/api/time","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/time","3\n0\n99\n0\n0\nntp.local\n").status!=200);
+    CHECK(panel_api_dispatch(false,"/api/addons","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/profile/run","0").status==409); // AP owns radio
+    CHECK(panel_api_dispatch(true,"/api/profile/save","1\nBad\n0\nhttp%3A%2F%2F192.168.4.2\n\n5\nAuthorization\napi-header-test\n\n").status!=200);
+    storage_sim_defer(true);
+    CHECK(panel_api_dispatch(true,"/api/data/delete","/Panel/test.bin").status==202);
+    webpanel_stop();CHECK(storage_sim_pump());storage_sim_defer(false);
+    CHECK(SD.exists("/Panel/test.bin")); // stopped session cancels queued mutation
     CHECK(!webpanel_is_running()&&radio_session_active()==RadioSession::None);
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
     WiFi.mode(WIFI_STA);WiFi.begin("SIM");
     CHECK(webpanel_start_mode(PanelMode::Lan));
     CHECK(webpanel_mode()==PanelMode::Lan&&radio_session_active()==RadioSession::None);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"LAN\"")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/profile/run","0").status==200);
+    CHECK(api_client_status().slot==0);
+    CHECK(panel_api_dispatch(true,"/api/profile/remove","0").status==200);
     webpanel_stop();CHECK(WiFi.status()==WL_CONNECTED);
     CHECK(webpanel_start_mode(PanelMode::Lan));
     pin_lock_activate();
