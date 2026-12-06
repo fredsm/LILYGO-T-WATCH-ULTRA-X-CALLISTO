@@ -57,6 +57,8 @@ static bool      s_announce_enabled = false;
 static const auto& BROADCAST_INTERVAL_MS=mesh_position_intervals;
 static const auto& ANNOUNCE_INTERVAL_MS=mesh_announce_intervals;
 static const int ANNOUNCE_DEFAULT_IDX=2;
+// Shared inset keeps text and controls clear of the rounded display edges.
+static constexpr int CONFIG_ROW_WIDTH=360;
 
 // Re-entry guard for the SD load path. Setting widget values from
 // load_config_from_sd() fires VALUE_CHANGED on the switches and the
@@ -338,13 +340,15 @@ static lv_obj_t *make_field(const char *caption, int y, int max_len)
     lv_obj_set_style_text_color(lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(lbl, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_label_set_text(lbl, caption);
-    lv_obj_align(lbl, LV_ALIGN_TOP_MID, -185, y);
+    // Align the entire label column, not the center of its text.
+    lv_obj_set_width(lbl, CONFIG_ROW_WIDTH);
+    lv_obj_align(lbl, LV_ALIGN_TOP_MID, 0, y);
     lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
 
     lv_obj_t *ta = lv_textarea_create(cfg_screen);
     lv_textarea_set_one_line(ta, true);
     lv_textarea_set_max_length(ta, max_len);
-    lv_obj_set_size(ta, 380, 48);
+    lv_obj_set_size(ta, CONFIG_ROW_WIDTH, 48);
     lv_obj_align(ta, LV_ALIGN_TOP_MID, 0, y + 28);
     lv_obj_set_style_text_font(ta, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_bg_color(ta, lv_color_black(), LV_PART_MAIN);
@@ -362,6 +366,7 @@ void configuration_screen_create()
     cfg_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(cfg_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(cfg_screen, 0, LV_PART_MAIN);
+    lv_obj_set_scroll_dir(cfg_screen, LV_DIR_VER);
 
     // Title
     lv_obj_t *title = lv_label_create(cfg_screen);
@@ -380,7 +385,7 @@ void configuration_screen_create()
 
     // GPS status row — mirror the WARDRIVER screen's big-icon style
     gps_status_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(gps_status_row, 380, 60);
+    lv_obj_set_size(gps_status_row, CONFIG_ROW_WIDTH, 60);
     lv_obj_set_style_bg_opa(gps_status_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(gps_status_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(gps_status_row, 0, LV_PART_MAIN);
@@ -401,7 +406,7 @@ void configuration_screen_create()
 
     // Opt-in GPS sharing; the mesh owns GPS only while active.
     broadcast_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(broadcast_row, 380, 55);
+    lv_obj_set_size(broadcast_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(broadcast_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(broadcast_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(broadcast_row, 0, LV_PART_MAIN);
@@ -423,7 +428,7 @@ void configuration_screen_create()
 
     // Broadcast Interval dropdown — independent of GPS lock (user can preset)
     interval_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(interval_row, 380, 55);
+    lv_obj_set_size(interval_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(interval_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(interval_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(interval_row, 0, LV_PART_MAIN);
@@ -432,7 +437,7 @@ void configuration_screen_create()
 
     lv_obj_t *iv_lbl = lv_label_create(interval_row);
     lv_obj_set_style_text_color(iv_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(iv_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(iv_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_label_set_text(iv_lbl, "Broadcast Interval");
     lv_obj_align(iv_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
@@ -464,7 +469,7 @@ void configuration_screen_create()
 
     // Rebroadcast Packets toggle — relay other nodes' packets onto the mesh
     rebroadcast_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(rebroadcast_row, 380, 55);
+    lv_obj_set_size(rebroadcast_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(rebroadcast_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(rebroadcast_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(rebroadcast_row, 0, LV_PART_MAIN);
@@ -489,7 +494,7 @@ void configuration_screen_create()
     // watch is round and these last rows live below the visible disc;
     // the user scrolls the content to reach them. Default ON.
     vib_dm_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(vib_dm_row, 380, 55);
+    lv_obj_set_size(vib_dm_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(vib_dm_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(vib_dm_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(vib_dm_row, 0, LV_PART_MAIN);
@@ -512,7 +517,7 @@ void configuration_screen_create()
 
     // Vibrate on incoming broadcast - sits below the DM toggle.
     vib_bc_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(vib_bc_row, 380, 55);
+    lv_obj_set_size(vib_bc_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(vib_bc_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(vib_bc_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(vib_bc_row, 0, LV_PART_MAIN);
@@ -535,7 +540,7 @@ void configuration_screen_create()
 
     // NodeInfo identity only; telemetry has its own switch and interval.
     announce_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(announce_row, 380, 55);
+    lv_obj_set_size(announce_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(announce_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(announce_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(announce_row, 0, LV_PART_MAIN);
@@ -557,7 +562,7 @@ void configuration_screen_create()
 
     // Announce Interval dropdown — 1m / 5m / 10m / 15m, default 10m.
     announce_int_row = lv_obj_create(cfg_screen);
-    lv_obj_set_size(announce_int_row, 380, 55);
+    lv_obj_set_size(announce_int_row, CONFIG_ROW_WIDTH, 55);
     lv_obj_set_style_bg_opa(announce_int_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(announce_int_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(announce_int_row, 0, LV_PART_MAIN);
@@ -566,7 +571,7 @@ void configuration_screen_create()
 
     lv_obj_t *ai_lbl = lv_label_create(announce_int_row);
     lv_obj_set_style_text_color(ai_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(ai_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(ai_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_label_set_text(ai_lbl, "Announce Interval");
     lv_obj_align(ai_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
@@ -593,18 +598,18 @@ void configuration_screen_create()
     lv_obj_align(announce_int_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
     telemetry_row=lv_obj_create(cfg_screen);
-    lv_obj_set_size(telemetry_row,380,55);lv_obj_align(telemetry_row,LV_ALIGN_TOP_MID,0,735);
+    lv_obj_set_size(telemetry_row,CONFIG_ROW_WIDTH,55);lv_obj_align(telemetry_row,LV_ALIGN_TOP_MID,0,735);
     lv_obj_set_style_bg_opa(telemetry_row,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(telemetry_row,0,0);lv_obj_set_style_pad_all(telemetry_row,0,0);
     lv_obj_clear_flag(telemetry_row,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_t *tl=lv_label_create(telemetry_row);lv_label_set_text(tl,"Share device telemetry");lv_obj_align(tl,LV_ALIGN_LEFT_MID,0,0);
     lv_obj_set_style_text_color(tl,lv_color_white(),0);lv_obj_set_style_text_font(tl,&lv_font_montserrat_20,0);
     telemetry_switch=lv_switch_create(telemetry_row);lv_obj_set_size(telemetry_switch,80,40);lv_obj_align(telemetry_switch,LV_ALIGN_RIGHT_MID,0,0);
     telemetry_int_row=lv_obj_create(cfg_screen);
-    lv_obj_set_size(telemetry_int_row,380,55);lv_obj_align(telemetry_int_row,LV_ALIGN_TOP_MID,0,795);
+    lv_obj_set_size(telemetry_int_row,CONFIG_ROW_WIDTH,55);lv_obj_align(telemetry_int_row,LV_ALIGN_TOP_MID,0,795);
     lv_obj_set_style_bg_opa(telemetry_int_row,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(telemetry_int_row,0,0);
     lv_obj_set_style_pad_all(telemetry_int_row,0,0);lv_obj_clear_flag(telemetry_int_row,LV_OBJ_FLAG_SCROLLABLE);
     auto* ti=lv_label_create(telemetry_int_row);lv_label_set_text(ti,"Telemetry Interval");
-    lv_obj_set_style_text_font(ti,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(ti,lv_color_white(),0);lv_obj_align(ti,LV_ALIGN_LEFT_MID,0,0);
+    lv_obj_set_style_text_font(ti,&lv_font_montserrat_16,0);lv_obj_set_style_text_color(ti,lv_color_white(),0);lv_obj_align(ti,LV_ALIGN_LEFT_MID,0,0);
     telemetry_int_dropdown=lv_dropdown_create(telemetry_int_row);
     lv_dropdown_set_options(telemetry_int_dropdown,"1 Minute\n5 Minutes\n10 Minutes\n15 Minutes");
     lv_obj_set_size(telemetry_int_dropdown,175,38);lv_obj_align(telemetry_int_dropdown,LV_ALIGN_RIGHT_MID,0,0);
@@ -619,6 +624,8 @@ void configuration_screen_create()
     lv_obj_add_event_cb(telemetry_switch,telemetry_changed,LV_EVENT_VALUE_CHANGED,nullptr);
     lv_obj_add_event_cb(telemetry_int_dropdown,telemetry_changed,LV_EVENT_VALUE_CHANGED,nullptr);
     privacy_status=lv_label_create(cfg_screen);lv_label_set_text(privacy_status,"Sharing is opt-in");
+    lv_obj_set_width(privacy_status,CONFIG_ROW_WIDTH);
+    lv_obj_set_style_text_align(privacy_status,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_set_style_text_font(privacy_status,&lv_font_montserrat_16,0);
     lv_obj_set_style_text_color(privacy_status,lv_color_white(),0);lv_obj_align(privacy_status,LV_ALIGN_TOP_MID,0,860);
     // "Channels >" link card - opens the channels sub-screen where
@@ -626,7 +633,7 @@ void configuration_screen_create()
     // below the vibrate toggles in the scroll region; user flicks up
     // to reach it on the round 410-disc.
     lv_obj_t *ch_link = lv_obj_create(cfg_screen);
-    lv_obj_set_size(ch_link, 380, 55);
+    lv_obj_set_size(ch_link, CONFIG_ROW_WIDTH, 55);
     lv_obj_align(ch_link, LV_ALIGN_TOP_MID, 0, 895);
     lv_obj_set_style_bg_color(ch_link, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(ch_link, LV_OPA_70, LV_PART_MAIN);

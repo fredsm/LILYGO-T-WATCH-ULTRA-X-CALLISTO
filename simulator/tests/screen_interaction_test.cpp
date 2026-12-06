@@ -104,6 +104,31 @@ int main(){
  auto* cadence=control("Telemetry Interval",&lv_dropdown_class);
  auto* gps_cadence=control("Broadcast Interval",&lv_dropdown_class);
  CHECK(identity&&telemetry&&position&&cadence&&gps_cadence);
+ // The two name captions must use the same inset as their input fields.
+ auto* cfg=lv_screen_active();
+ lv_obj_update_layout(cfg);
+ CHECK(lv_obj_get_scroll_dir(cfg)==LV_DIR_VER);
+ for(const char* name:{"Long Name","Short Name"}){
+    auto* caption=label(cfg,name,true);CHECK(caption);
+    lv_area_t box;lv_obj_get_coords(caption,&box);
+    CHECK(box.x1>=20&&box.x2<=389);
+    auto* field=lv_obj_get_child(cfg,lv_obj_get_index(caption)+1);
+    CHECK(lv_obj_check_type(field,&lv_textarea_class));
+    lv_area_t input_box;lv_obj_get_coords(field,&input_box);
+    CHECK(box.x1==input_box.x1&&box.x2==input_box.x2);
+ }
+ // Check every switch and interval row, including the off-screen scroll content.
+ for(const char* name:{"Share GPS Location","Broadcast Interval","Rebroadcast Packets",
+                       "Vibrate on DM","Vibrate on Broadcast","Announce Identity",
+                       "Announce Interval","Share device telemetry","Telemetry Interval"}){
+    auto* caption=label(cfg,name,true);CHECK(caption);
+    auto* widget=control(name,&lv_switch_class);
+    if(!widget)widget=control(name,&lv_dropdown_class);CHECK(widget);
+    lv_area_t a,b;lv_obj_get_coords(caption,&a);lv_obj_get_coords(widget,&b);
+    CHECK(a.x1>=20&&b.x2<=389&&b.x1-a.x2>=8);
+ }
+ CHECK(lv_obj_get_scroll_bottom(cfg)>0);
+
  lv_obj_add_state(telemetry,LV_STATE_CHECKED);lv_obj_send_event(telemetry,LV_EVENT_VALUE_CHANGED,nullptr);
  lv_dropdown_set_selected(cadence,0);lv_obj_send_event(cadence,LV_EVENT_VALUE_CHANGED,nullptr);
  CHECK(meshtastic_telemetry_enabled()&&meshtastic_telemetry_interval_ms()==60000);
