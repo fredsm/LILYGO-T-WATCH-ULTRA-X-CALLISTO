@@ -496,3 +496,5 @@ bool pin_challenge_back(){
     if(!challenge_done||lv_screen_active()!=challenge_screen)return false;
     challenge_finish(false);return true;
 }
+
+bool pin_challenge_is_active(){return challenge_done&&lv_screen_active()==challenge_screen;}

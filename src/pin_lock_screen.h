@@ -24,3 +24,5 @@ bool pin_settings_back();
 // PIN. A user-configured PIN is required; the factory default is not accepted.
 bool pin_challenge_show(const char* heading, void (*complete)(bool));
 bool pin_challenge_back();
+
+bool pin_challenge_is_active();

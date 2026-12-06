@@ -10,7 +10,7 @@ static const char PANEL_PAGE[] = R"HTML(<!doctype html><html lang="en"><head><me
 'use strict';let token='',tab='Dashboard',busy=false,seq=0;
 const $=s=>document.getElementById(s),view=$('view'),msg=$('message');
 const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el};
-const tabs=['Dashboard','Settings','Date & Time','Radios','Tools','Tasks','Layout','Memory','Diagnostics','Network','SD Card','IDWallet','Vault','API & Automation','Add-ons'];
+const tabs=['Dashboard','Screen Share','Settings','Date & Time','Radios','Tools','Tasks','Layout','Memory','Diagnostics','Network','SD Card','IDWallet','Vault','API & Automation','Add-ons'];
 function button(text,fn){let b=node('button',text);b.onclick=fn;return b}
 function row(label,control){let d=node('div',undefined,'row');d.append(node('span',label),control);view.append(d)}
 function select(values,current,onchange){let s=node('select');for(let [v,t] of values){let o=node('option',t);o.value=v;s.append(o)}s.value=current;s.onchange=()=>onchange(s.value);return s}
@@ -39,14 +39,66 @@ function addonsView(data){if(!data.available){view.append(node('p','Add-on SDK n
 function profileEditor(p){view.replaceChildren(node('h2','API profile '+(p.slot+1)),node('p','Use Vault API records for secret headers: Username = exact header name; Detail = exact HTTPS origin (scheme, host and optional port); grant API Tools for permitted lock. Never put secrets in the URL or body.','muted'));let name=input('Name',p.name||''),url=input('URL',p.url||'https://'),method=select(['GET','POST','PUT','PATCH','DELETE'].map((x,i)=>[i,x]),p.method||0,()=>{});row('Method',method);let body=longInput('JSON body (non-secret)',p.body||''),interval=input('Run every N minutes (0=manual, 5–1440)',p.interval||0,'number'),h1=input('Header 1 name',p.header1||''),r1=input('Header 1 Vault reference',p.ref1||''),h2=input('Header 2 name',p.header2||''),r2=input('Header 2 Vault reference',p.ref2||'');view.append(button('Save',()=>{if(Number(interval.value)>0&&!confirm('Enable periodic requests while the watch is unlocked?'))return;action('profile/save',[p.slot,name.value,method.value,url.value,body.value,interval.value,h1.value,r1.value,h2.value,r2.value].map(x=>encodeURIComponent(String(x))).join('\n'))}),button('Cancel',render))}
 function profilesView(data){view.append(node('p','Manual or interval API calls, with verified HTTPS or local numeric-IP HTTP. AP mode can configure profiles, but cannot execute client requests. The watch only retains HTTP status and response byte count.','muted'),node('p',data.status+' · HTTP '+data.http+' · '+data.bytes+' bytes'),button('Refresh',render),button('Stop current',()=>action('profile/stop','')));table(['Profile','Schedule','Action'],data.profiles.map(p=>{let b=node('div');b.append(button(p.exists?(p.readable?'Edit':'Unavailable'):'Add',()=>p.exists?work(async()=>profileEditor(await api('profile/details',String(p.slot))),false):profileEditor(p)));if(p.exists){b.append(button('Run',()=>action('profile/run',String(p.slot))),button('Remove',()=>{if(confirm('Remove '+p.name+'?'))action('profile/remove',String(p.slot))}))}return[p.exists?(p.name||'Recovery required'):'Empty slot '+(p.slot+1),p.exists?(p.interval?p.interval+' min':'Manual'):'—',b]}))}
 
+// One in-flight capture, one canvas, no device-side encoder or stream.
+let share=null,refreshInterval=0,closingShare=Promise.resolve();
+function closeShare(){
+    let state=share;if(!state)return;
+    share=null;clearTimeout(state.timer);state.canvas.width=0;state.canvas.height=0;
+    if(token){let key=token;let stop=()=>fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':key,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{});closingShare=Promise.resolve(state.pending).catch(()=>{}).then(stop)}
+}
+function screenView(){
+    closeShare();
+    view.append(node('p','Share the actual watch screen on demand. Remote gestures and short virtual buttons use the watch navigation. Protected screens and the sleeping display cannot be shared. Use Leave Panel setup if the watch is still showing the session token. Refresh does not prevent auto-lock.','muted'));
+    let canvas=node('canvas'),status=node('p','Not sharing'),controls=node('div'),id=0,origin=null;
+    canvas.style.cssText='display:block;width:min(100%,410px);height:auto;aspect-ratio:410/502;background:#000;border-radius:20%;touch-action:none;user-select:none';
+    canvas.width=410;canvas.height=502;
+    let state={canvas,timer:0,pending:null,active:false};
+    const live=()=>share===state&&state.active&&tab==='Screen Share'&&!!token;
+    const clear=()=>{id=0;origin=null;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height)};
+    const schedule=(delay=refreshInterval)=>{clearTimeout(state.timer);if(live()&&delay&&!document.hidden)state.timer=setTimeout(capture,delay)};
+    async function run(fn){if(!live()||state.pending)return;let p=fn();state.pending=p;try{await p}catch(e){if(live()){clear();status.textContent=e.message}}finally{state.pending=null}}
+    async function capture(){
+        if(!live()||state.pending||document.hidden)return;
+        await run(async()=>{
+            let r=await fetch('/api/screen/frame',{headers:{'X-Panel-Token':token},cache:'no-store'});
+            if(!r.ok){if(r.status===401)logout();throw Error(await r.text())}
+            let [frame,w,h,stride]=(r.headers.get('X-Panel-Frame')||'').split(' ').map(Number);
+            let data=await r.arrayBuffer();
+            if(!live())return;
+            if(!frame||w!==410||h!==502||stride<w*2||stride*h!==data.byteLength)throw Error('Invalid frame');
+            let ctx=canvas.getContext('2d'),image=ctx.createImageData(w,h),pixels=new DataView(data),rgba=image.data;
+            for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=pixels.getUint16(y*stride+x*2,true),i=(y*w+x)*4;rgba[i]=((v>>11)&31)*255/31;rgba[i+1]=((v>>5)&63)*255/63;rgba[i+2]=(v&31)*255/31;rgba[i+3]=255}
+            ctx.putImageData(image,0,0);id=frame;status.textContent='Live snapshot · '+new Date().toLocaleTimeString();
+        });schedule();
+    }
+    async function sendInput(command){
+        if(!live()||!id||state.pending)return;
+        clearTimeout(state.timer);let frame=id;id=0;
+        await run(async()=>{await api('screen/input',frame+' '+command);if(live())status.textContent='Input accepted'});
+        schedule(1000);
+    }
+    function point(e){let r=canvas.getBoundingClientRect();return [Math.floor((e.clientX-r.left)*410/r.width),Math.floor((e.clientY-r.top)*502/r.height)]}
+    canvas.onpointerdown=e=>{if(!live()||!id||state.pending||!e.isPrimary)return;clearTimeout(state.timer);origin=point(e);canvas.setPointerCapture(e.pointerId)};
+    canvas.onpointerup=e=>{if(!origin||!e.isPrimary)return;let a=origin,b=point(e);origin=null;if(Math.hypot(a[0]-b[0],a[1]-b[1])<20){b=a;sendInput('t '+a.join(' ')+' '+b.join(' '))}else sendInput('s '+a.join(' ')+' '+b.join(' '))};
+    canvas.onpointercancel=()=>{origin=null;schedule()};
+    let start=button('Start sharing',async()=>{if(state.active||state.pending||!token)return;state.active=true;share=state;canvas.width=410;canvas.height=502;await closingShare;if(!live())return;let started=false;await run(async()=>{await api('screen/start','');started=true;status.textContent='Sharing started'});if(!started){state.active=false;return}await capture()});
+    let stop=button('Stop sharing',()=>{closeShare();state.active=false;status.textContent='Stopped';canvas.width=410;canvas.height=502});
+    let refresh=button('Refresh',capture);
+    let rate=select([[0,'Manual'],[1000,'1 second'],[2000,'2 seconds'],[5000,'5 seconds']],refreshInterval,v=>{refreshInterval=Number(v);if(live())schedule()});
+    controls.append(start,stop,refresh,button('Back',()=>sendInput('b')),button('Power (short)',async()=>{if(id){await sendInput('p');return}if(!live()||state.pending)return;await run(()=>api('screen/wake',''));schedule(1000)}),button('Home',()=>sendInput('h')),button('Leave Panel setup',async()=>{if(!live()||state.pending)return;await run(()=>api('screen/leave-setup',''));schedule(1000)}));
+    view.append(controls);row('Auto refresh',rate);view.append(status,canvas);
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&share){closeShare();if(tab==='Screen Share'&&token)render()}});
+window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{})});
 async function api(path,body){let r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body,cache:'no-store'});let text=await r.text();if(!r.ok){if(r.status===401)logout();throw Error(text||r.status)}return r.headers.get('content-type').includes('json')?JSON.parse(text):text}
 async function action(path,value){if(busy)return;busy=true;try{await api(path,value);msg.textContent='Updated';}catch(e){msg.textContent=e.message}finally{busy=false}await render()}
-function logout(){token='';seq++;$('token').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren()}
+function logout(){closeShare();token='';seq++;$('token').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren()}
 $('connect').onclick=async()=>{token=$('token').value.trim();try{await api('status');$('token').value='';$('login').hidden=true;$('app').hidden=false;$('stop').hidden=false;$('connection').textContent='Authenticated';render()}catch(e){msg.textContent=e.message}};
 $('stop').onclick=async()=>{if(confirm('Stop the web server and release its Wi-Fi lease?')){try{await api('stop','')}catch(e){}logout();msg.textContent='Panel stopped or disconnected'}};
-for(let name of tabs){let b=button(name,()=>{if(!busy){tab=name;render()}});b.dataset.tab=name;$('tabs').append(b)}
+for(let name of tabs){let b=button(name,()=>{if(!busy){if(tab!==name)closeShare();tab=name;render()}});b.dataset.tab=name;$('tabs').append(b)}
 async function render(){if(!token||busy)return;let stamp=++seq;let name=tab;try{
  if(name==='SD Card'||name==='IDWallet'){busy=true;try{view.replaceChildren(node('h2',name));for(let b of $('tabs').children)b.classList.toggle('active',b.dataset.tab===name);if(name==='SD Card')await filesView();else await cardsView()}finally{busy=false}return}
+ if(name==='Screen Share'){view.replaceChildren(node('h2',name));for(let b of $('tabs').children)b.classList.toggle('active',b.dataset.tab===name);screenView();return}
  let data=await api(({Dashboard:'status',Settings:'status','Date & Time':'time','API & Automation':'profiles',Radios:'status',Tools:'tools',Tasks:'tasks',Layout:'layout',Memory:'memory',Diagnostics:'diagnostics',Network:'network',Vault:'status','Add-ons':'addons'})[name]);if(stamp!==seq)return;view.replaceChildren(node('h2',name));for(let b of $('tabs').children)b.classList.toggle('active',b.dataset.tab===name);
  if(name==='Dashboard'){let g=node('div',undefined,'grid'),f=node('div',undefined,'face'),date=new Date(data.clock_local);f.append(node('p','T-WATCH ULTRA'),node('strong',isNaN(date)?'--:--':date.toLocaleTimeString()),node('span',isNaN(date)?'Clock unavailable':date.toLocaleDateString()),node('p',data.battery+'% battery'));g.append(f);let p=node('div');for(let k of ['panel','battery','charging','cpu','core0','core1','heap','largest','psram','uptime_ms'])p.append(node('p',k+': '+data[k]));g.append(p);view.append(g,node('p','Browser-rendered face preview · not a live screen capture.','muted'))}
  if(name==='Settings'){let b=node('input');b.type='range';b.min=1;b.max=255;b.value=data.brightness;b.onchange=()=>action('brightness',b.value);row('Brightness',b);row('Screen-off timer',select([['60000','1 min'],['300000','5 min'],['0','Never']],data.screenoff_ms,v=>action('screenoff',v)));row('Auto-lock',select([['300000','5 min'],['3600000','1 hour'],['0','Never']],data.autolock_ms,v=>action('autolock',v)));row('WiFi auto-connect',select([['0','Off'],['1','On']],data.wifi_autoconnect?'1':'0',v=>action('wifi/autoconnect',v)));row('Internet Access',select([['0','Off'],['1','On']],data.internet?'1':'0',v=>action('internet',v)))}

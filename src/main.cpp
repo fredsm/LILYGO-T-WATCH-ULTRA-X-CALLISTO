@@ -8,6 +8,7 @@
 #include "lora_radio_screen.h"
 #include "task_policy.h"
 #include "edge_navigation.h"
+#include "panel_screen_share.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
 #include "json_session.h"
@@ -1408,6 +1409,21 @@ static void navigation_return_home(){
     }
 }
 
+// Explicit short virtual controls never simulate a shutdown hold.
+void panel_screen_button(char button){
+    edge_navigation_cancel();
+    power_note_activity(millis());dim_reset_activity();
+    if(button=='h')navigation_return_home();
+    else if(button=='b')navigation_back_step();
+    else if(button=='p'){
+#ifdef TWATCH_ADDON_SDK
+        if(addon_sdk_handle_back())return;
+#endif
+        if(onboarding_screen_is_active()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
+        navigation_forward_step();
+    }
+}
+
 // A global edge gesture uses the same cleanup paths as a long Back press.
 static bool navigation_edge_action(EdgeAction action){
     if(quick_controls_screen_is_active()){
@@ -1956,6 +1972,7 @@ void setup()
     instance.onEvent([](DeviceEvent_t event, void *params, void *user_data) {
         const auto type = instance.getPMUEventType(params);
         if (type == PMU_EVENT_KEY_DOWN) {
+            panel_screen_physical_input();
             edge_navigation_cancel();
             power_button_down(millis());
             if (!power_screen_off()) dim_reset_activity();
@@ -2061,6 +2078,7 @@ void loop()
     const bool edge=event_take_back();
     const bool low=digitalRead(0)==LOW;
     if(!back_down&&edge&&(power_screen_off()||back_now-last_back_ms>=250)){
+        panel_screen_physical_input();
         edge_navigation_cancel();
         back_down=true;back_at=back_now;
         back_consumed=power_back_button_down(back_now)||onboarding_screen_is_active();

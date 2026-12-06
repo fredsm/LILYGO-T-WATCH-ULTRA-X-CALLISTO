@@ -1,4 +1,5 @@
 #include "edge_navigation.h"
+#include "panel_screen_share.h"
 #include "edge_gesture.h"
 #include "onboarding.h"
 #include "quick_controls_screen.h"
@@ -42,6 +43,7 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
         pending=EdgeAction::None;return;
     }
 #endif
+    panel_screen_pointer(input,data);
     auto* display=lv_indev_get_display(input);
     auto* active=lv_display_get_screen_active(display);
     const bool pressed=data->state==LV_INDEV_STATE_PRESSED;

@@ -6,6 +6,7 @@
 #define LV_USE_OS LV_OS_NONE
 #define LV_USE_SDL 0
 #define LV_USE_DRAW_SW 1
+#define LV_USE_SNAPSHOT 1
 #define LV_USE_LODEPNG 1
 #define LV_USE_QRCODE 1
 #define LV_USE_BARCODE 1

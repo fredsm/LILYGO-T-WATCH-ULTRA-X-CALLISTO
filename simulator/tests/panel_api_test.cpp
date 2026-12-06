@@ -1,4 +1,7 @@
 #include "../../src/panel_api.h"
+#include "../../src/memory_manager.h"
+#include "../../src/quick_controls_screen.h"
+#include "../../src/idwallet_screen.h"
 #include "../../src/webpanel.h"
 #include "../../src/webpanel_screen.h"
 #include <WiFi.h>
@@ -32,6 +35,8 @@ int main(){
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* disp,const lv_area_t*,uint8_t*){lv_display_flush_ready(disp);});
+    auto* pointer=lv_indev_create();lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);lv_indev_set_display(pointer,d);
+    lv_indev_set_read_cb(pointer,[](lv_indev_t*,lv_indev_data_t* data){data->state=LV_INDEV_STATE_RELEASED;});
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
     radio_control_set_mode(RadioKind::Wifi,RadioMode::OnDemand);
@@ -57,6 +62,41 @@ int main(){
         lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);
     }
     CHECK(webpanel_is_running()&&radio_session_active()==RadioSession::Panel);
+    CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
+    CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403); // setup token never mirrored
+    CHECK(panel_api_dispatch(true,"/api/screen/leave-setup","").status==200);
+    CHECK(lv_screen_active()==home);
+    unsigned frame_id=0;
+    const auto before=tw_memory::stats(MemoryOwner::Panel).bytes;
+    {
+        auto frame=panel_api_dispatch(false,"/api/screen/frame","");
+        CHECK(frame.status==200&&frame.frame&&frame.frame->width==410&&frame.frame->height==502);
+        CHECK(frame.frame->bytes==frame.frame->stride*502&&frame.frame->stride>=820);
+        CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before+frame.frame->allocated);
+        frame_id=frame.frame->id;
+        CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==429);
+    }
+    CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
+    CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" t -1 100 -1 100").status==400);
+    CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" s 205 1 205 300").status==200);
+    for(int i=0;i<22;++i){lv_tick_inc(20);lv_indev_read(pointer);sim::tick();lv_timer_handler();}
+    CHECK(quick_controls_screen_is_active());
+    CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" h").status==409);
+    lv_tick_inc(1000);
+    {
+        auto frame=panel_api_dispatch(false,"/api/screen/frame","");
+        CHECK(frame.status==200&&frame.frame);frame_id=frame.frame->id;
+    }
+    CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" h").status==200);
+    CHECK(lv_screen_active()==home);
+    idwallet_screen_show();CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    sim::show_home();lv_tick_inc(91000);
+    CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/screen/stop","").status==200);
+    CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
+    CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
     for(const char* path:{"/api/status","/api/tools","/api/tasks","/api/memory","/api/diagnostics","/api/network"})
         CHECK(panel_api_dispatch(false,path,"").status==200);
     CHECK(panel_api_dispatch(true,"/api/radio","0=Off").status==409);

@@ -1,0 +1,154 @@
+#include "panel_screen_share.h"
+#include "panel_api.h"
+#include "memory_manager.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
+#include "onboarding.h"
+#include "vault_screen.h"
+#include "idwallet_screen.h"
+#include "webpanel_screen.h"
+#include "sd_manager_screen.h"
+#include "encryption_screen.h"
+#include "usb_sd_screen.h"
+#include "wifi_screen.h"
+#include "nfc_saved_screen.h"
+#include "nfc_emulator_screen.h"
+#include "nfc_memory_screen.h"
+#include "nfc_write_screen.h"
+#include "nfc_screen.h"
+#include "mifare_screen.h"
+#include "channels_screen.h"
+#include "evil_twin_screen.h"
+#include "deauther_screen.h"
+#include "wpa3_sae_screen.h"
+#include "arp_mitm_screen.h"
+#include "ble_spoof_screen.h"
+#include "rid_spoof_screen.h"
+#include "badusb_screen.h"
+#include "mouse_screen.h"
+#include "calmati_remote_screen.h"
+#include "calmati_targets_screen.h"
+#include "calmati_result_screen.h"
+#include "watch_display_geometry.h"
+#include "webpanel.h"
+#include <Arduino.h>
+#include <cstdio>
+#include <cstring>
+#include <new>
+
+PanelFrame::~PanelFrame(){tw_memory::release(MemoryOwner::Panel,allocation,allocated);}
+namespace {
+constexpr uint32_t idle_ms=90000, min_frame_ms=850, frame_valid_ms=30000;
+bool enabled=false,have_capture=false,physical_down=false;
+uint32_t last=0,captured=0,serial=0;
+lv_obj_t* frame_screen=nullptr;
+struct Gesture {bool active=false,pressed=false;int x=0,y=0,x2=0,y2=0;uint32_t start=0;lv_obj_t* screen=nullptr;} gesture;
+PanelReply response(int status,const char* msg){PanelReply r;r.status=status;r.body="{\"message\":\"";r.body+=msg;r.body+="\"}";return r;}
+bool visible_keyboard(lv_obj_t* obj){
+    if(lv_obj_has_flag(obj,LV_OBJ_FLAG_HIDDEN))return false;
+    if(lv_obj_check_type(obj,&lv_keyboard_class))return true;
+    for(uint32_t i=0;i<lv_obj_get_child_count(obj);++i)if(visible_keyboard(lv_obj_get_child(obj,i)))return true;
+    return false;
+}
+bool safe(){
+    if(!webpanel_is_running()||power_screen_off()||power_screen_locked()||power_shutting_down()||
+       pin_lock_active()||pin_settings_is_active()||pin_challenge_is_active()||onboarding_screen_is_active())return false;
+    if(vault_screen_is_active()||idwallet_screen_is_active()||webpanel_screen_is_active()||
+       sd_manager_screen_is_active()||encryption_screen_is_active()||usb_sd_screen_is_active()||wifi_screen_is_active()||nfc_saved_screen_is_active()||nfc_emulator_screen_is_active()||
+       nfc_memory_screen_is_active()||nfc_write_screen_is_active()||nfc_screen_is_active()||mifare_screen_is_active()||
+       channels_screen_is_active()||evil_twin_screen_is_active()||deauther_screen_is_active()||
+       wpa3_sae_screen_is_active()||arp_mitm_screen_is_active()||ble_spoof_screen_is_active()||
+       rid_spoof_screen_is_active()||badusb_screen_is_active()||mouse_screen_is_active()||
+       calmati_remote_screen_is_active()||calmati_targets_screen_is_active()||calmati_result_screen_is_active())return false;
+    auto* screen=lv_screen_active();
+    return screen&&!visible_keyboard(screen)&&!visible_keyboard(lv_layer_top())&&
+        lv_obj_get_child_count(lv_layer_top())==0&&lv_obj_get_child_count(lv_layer_sys())==0;
+}
+void invalidate(){frame_screen=nullptr;}
+bool number(const char*& p,unsigned max,unsigned& out){
+    out=0;if(*p<'0'||*p>'9')return false;
+    do{unsigned digit=unsigned(*p++-'0');if(digit>max||out>(max-digit)/10)return false;out=out*10+digit;}while(*p>='0'&&*p<='9');
+    return true;
+}
+bool current(unsigned id){return frame_screen&&frame_screen==lv_screen_active()&&id==serial&&millis()-captured<frame_valid_ms;}
+void cancel_gesture(lv_indev_t* input){if(gesture.pressed&&input)lv_indev_wait_release(input);gesture={};}
+PanelReply capture(){
+    const uint32_t now=millis();
+    if(physical_down||gesture.active)return response(409,"Input in progress");
+    if(have_capture&&now-captured<min_frame_ms)return response(429,"Wait before refreshing");
+    auto* screen=lv_screen_active();
+    const unsigned w=WATCH_DISPLAY_WIDTH,h=WATCH_DISPLAY_HEIGHT;
+    lv_obj_update_layout(screen);
+    if(lv_obj_get_width(screen)!=int(w)||lv_obj_get_height(screen)!=int(h))return response(503,"Unsupported display geometry");
+    std::unique_ptr<PanelFrame> frame(new(std::nothrow)PanelFrame);
+    if(!frame)return response(503,"Not enough memory");
+    const unsigned stride=lv_draw_buf_width_to_stride(w,LV_COLOR_FORMAT_RGB565);
+    frame->allocated=size_t(stride)*h+LV_DRAW_BUF_ALIGN;
+    frame->allocation=tw_memory::allocate(MemoryOwner::Panel,frame->allocated);
+    if(!frame->allocation)return response(503,"Not enough PSRAM");
+    frame->pixels=static_cast<uint8_t*>(lv_draw_buf_align(frame->allocation,LV_COLOR_FORMAT_RGB565));
+    lv_draw_buf_t draw{};
+    if(lv_draw_buf_init(&draw,w,h,LV_COLOR_FORMAT_RGB565,stride,frame->pixels,stride*h)!=LV_RESULT_OK||
+       lv_snapshot_take_to_draw_buf(screen,LV_COLOR_FORMAT_RGB565,&draw)!=LV_RESULT_OK||
+       draw.header.w!=w||draw.header.h!=h||draw.header.stride!=stride)return response(503,"Capture unavailable");
+    frame->width=w;frame->height=h;frame->stride=stride;frame->bytes=size_t(stride)*h;
+    if(++serial==0)++serial;
+    frame->id=serial;frame_screen=screen;captured=millis();have_capture=true;last=captured;
+    PanelReply r;r.type="application/octet-stream";r.frame=std::move(frame);return r;
+}
+}
+void panel_screen_close(){enabled=false;invalidate();have_capture=false;if(!gesture.pressed)gesture={};}
+void panel_screen_tick(){
+    if(enabled&&(!webpanel_is_running()||pin_lock_active()||power_shutting_down()||millis()-last>=idle_ms))panel_screen_close();
+    if(frame_screen&&(frame_screen!=lv_screen_active()||millis()-captured>=frame_valid_ms||power_screen_off()||power_screen_locked()))invalidate();
+}
+void panel_screen_physical_input(){invalidate();if(gesture.active)enabled=false;}
+void panel_screen_pointer(lv_indev_t* input,lv_indev_data_t* data){
+    physical_down=data->state==LV_INDEV_STATE_PRESSED;
+    if(physical_down){invalidate();cancel_gesture(input);return;}
+    if(!gesture.active)return;
+    if(!enabled||!safe()||gesture.screen!=lv_screen_active()){cancel_gesture(input);return;}
+    const bool swipe=gesture.x!=gesture.x2||gesture.y!=gesture.y2;
+    const uint32_t elapsed=millis()-gesture.start;
+    const uint32_t duration=swipe?240:65;
+    if(elapsed>=duration&&gesture.pressed){data->point={gesture.x2,gesture.y2};data->state=LV_INDEV_STATE_RELEASED;gesture={};return;}
+    // Deliver at least one press even if the UI was briefly busy.
+    uint32_t t=gesture.pressed?elapsed:0;if(t>duration)t=duration;
+    data->point={gesture.x+(gesture.x2-gesture.x)*int(t)/int(duration),gesture.y+(gesture.y2-gesture.y)*int(t)/int(duration)};
+    data->state=LV_INDEV_STATE_PRESSED;gesture.pressed=true;
+}
+PanelReply panel_screen_dispatch(bool post,const char* path,const std::string& body){
+    panel_screen_tick();
+    if(post&&!strcmp(path,"/api/screen/stop")&&body.empty()){panel_screen_close();return response(200,"Sharing stopped");}
+    if(post&&!strcmp(path,"/api/screen/start")&&body.empty()){
+        if(pin_lock_active()||power_screen_locked())return response(403,"Unlock watch locally");
+        if(gesture.active)return response(409,"Wait for input release");
+        enabled=true;last=millis();invalidate();return response(200,"Sharing started");
+    }
+    if(!enabled)return response(403,"Start sharing first");
+    if(post&&!strcmp(path,"/api/screen/wake")&&body.empty()){
+        if(pin_lock_active()||power_screen_locked()||power_shutting_down()||!power_screen_off())return response(409,"Only a sleeping unlocked display can be woken");
+        invalidate();last=millis();screenon();return response(200,"Display woken");
+    }
+    if(post&&!strcmp(path,"/api/screen/leave-setup")&&body.empty()&&webpanel_screen_is_active()&&!pin_lock_active()&&!power_screen_off()&&!power_screen_locked()&&!physical_down&&!gesture.active){invalidate();last=millis();panel_screen_button('h');return response(200,"Returned home");}
+    if(!safe()){invalidate();return response(403,"Protected screen or display asleep; navigate locally");}
+    if(!post&&!strcmp(path,"/api/screen/frame")&&body.empty())return capture();
+    if(post&&!strcmp(path,"/api/screen/input")){
+        unsigned id=0,x=0,y=0,x2=0,y2=0;
+        const char* p=body.c_str();
+        if(body.size()>64||!number(p,UINT32_MAX,id)||*p++!=' '||!*p)return response(400,"Invalid input");
+        const char action=*p++;
+        if(!current(id)||physical_down||gesture.active)return response(409,"Refresh screen before input");
+        if(action=='b'||action=='p'||action=='h'){
+            if(*p)return response(400,"Invalid button");
+            invalidate();last=millis();panel_screen_button(action);return response(200,"Button accepted");
+        }
+        if(action!='t'&&action!='s')return response(400,"Invalid gesture");
+        if(*p++!=' '||!number(p,WATCH_DISPLAY_WIDTH-1,x)||*p++!=' '||!number(p,WATCH_DISPLAY_HEIGHT-1,y)||
+           *p++!=' '||!number(p,WATCH_DISPLAY_WIDTH-1,x2)||*p++!=' '||!number(p,WATCH_DISPLAY_HEIGHT-1,y2)||*p||
+           !watch_display_contains(x,y)||!watch_display_contains(x2,y2)||(action=='t'&&(x!=x2||y!=y2)))return response(400,"Invalid coordinates");
+        invalidate();last=millis();gesture={true,false,int(x),int(y),int(x2),int(y2),millis(),lv_screen_active()};power_note_activity(last);
+        return response(200,"Gesture accepted");
+    }
+    return response(404,"Unknown screen request");
+}

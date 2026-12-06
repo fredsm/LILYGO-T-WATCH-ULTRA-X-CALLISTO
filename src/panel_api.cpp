@@ -170,6 +170,7 @@ PanelReply addons(){PanelReply r;r.body="{\"available\":false}";return r;}
 PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body){
     if(pin_lock_active()||power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
+    if(!strncmp(path,"/api/screen/",12))return panel_screen_dispatch(post,path,body);
     if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
     if(post&&!strncmp(path,"/api/profile/",13))return profile_action(path,body);
@@ -233,11 +234,13 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
 }
 
 void panel_api_tick(){
+    panel_screen_tick();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&!manager_busy())panel_addon_job=false;
 #endif
 }
 void panel_api_close(){
+    panel_screen_close();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&manager_busy())manager_cancel();
     panel_addon_job=false;

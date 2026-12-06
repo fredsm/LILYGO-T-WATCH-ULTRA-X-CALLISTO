@@ -22,7 +22,7 @@ command console. It uses the same firmware managers as the physical UI.
 - Session closes on lock, shutdown, WiFi Off, Panel tool disabled, changed
   network address/disconnection, explicit stop, five minutes of authenticated
   inactivity or thirty minutes total. Dashboard polling counts as activity.
-- One TLS connection, bounded requests (8 KiB) and responses (16 KiB); UI-owner
+- One TLS connection, bounded requests (8 KiB) and responses (16 KiB except the bounded screen snapshot); UI-owner
   mailbox serializes management actions instead of invoking LVGL/storage
   managers from the HTTP worker. Free SRAM admission is conservative; if TLS
   cannot fit, Panel refuses to start rather than falling back to plaintext.
@@ -109,3 +109,32 @@ display transfer load on real hardware before enabling screen capture.
   need bench testing before enabling additional heavyweight functionality.
 - Remote firmware flashing, factory reset, format, raw secrets, and watch
   emulation remain excluded; do not expose Panel directly to the Internet.
+
+## On-demand screen sharing
+
+Open **Screen Share** in the existing authenticated AP or LAN Panel, then
+choose Start sharing. Manual refresh is the default; optional automatic refresh
+every 1, 2 or 5 seconds runs only while that tab is visible. Back, short Power
+and Home use ordinary watch navigation; touch and straight swipes go through
+the same LVGL pointer and edge-gesture handler as physical contacts. After an
+input the browser requests a fresh frame. A stale frame or concurrent physical
+input is rejected. The Leave Panel setup button returns to the home screen
+without exposing the setup token or AP password.
+
+Each frame is one native 410 × 502 RGB565 snapshot (about 402 KiB plus stride
+alignment), allocated only from PSRAM and released when the HTTPS reply is
+finished or fails. No permanent framebuffer, image encoder, SD writes or
+streaming task is added. The browser performs color conversion. Capture is
+rate-limited and there is only one request at a time. Sharing expires after
+90 seconds without a screen operation; Stop sharing, switching Panel tabs,
+hiding the browser page, stopping Panel or locking the watch ends sharing.
+Auto-refresh does not extend the watch's screen-off or auto-lock timers.
+The virtual Power button can explicitly wake a dark but unlocked display; it
+cannot unlock the watch or trigger a shutdown hold.
+
+PIN screens, Vault, IDWallet, Panel setup, SD/encryption, NFC data, mesh
+channel keys, WiFi credential screens, active keyboards or overlays, and
+radio attack / HID control screens are
+not mirrored or remotely operated. Navigate away locally (except the
+explicit Leave Panel setup action). Session authentication, HTTPS, local
+subnet restrictions and existing session expiry still apply.
