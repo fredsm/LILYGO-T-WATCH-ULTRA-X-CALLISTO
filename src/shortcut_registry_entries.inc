@@ -26,6 +26,7 @@ ROOT_TOOL(Gps, "GPS", Folder, []{tool_folder_show("GPS");})
 ROOT_TOOL(Mic, "Mic Rec", Tool, mic_screen_show)
 ROOT_TOOL(Assist, "Assist", Tool, voice_screen_show)
 ROOT_TOOL(Vault, "Vault", Tool, vault_screen_show)
+ROOT_TOOL(IdWallet, "IDWallet", Tool, idwallet_screen_show)
 ROOT_TOOL(Panel, "Panel", Tool, webpanel_screen_show)
 
 // Child tools are independently usable destinations, not operation buttons,

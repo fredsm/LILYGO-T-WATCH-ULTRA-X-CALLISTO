@@ -98,12 +98,12 @@ int main(){
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("SX1262 Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==27&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==28&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Task Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Memory Details"));
     CHECK(!strcmp(layout_tool_name(c.tools[3]),"SD Manager"));
-    const char* expected[]={"Layout Manager","Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","Panel"};
+    const char* expected[]={"Layout Manager","Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
     for(unsigned i=0;i<c.tool_count;++i)CHECK(!strcmp(layout_tool_name(c.tools[i]),expected[i]));
     CHECK(tool_catalog_index("Time")==tool_catalog_index("Time Tools")&&tool_catalog_index("Task Mgr")==tool_catalog_index("Task Manager"));
     CHECK(!parse("tools.order=Time,Time Tools",retired));

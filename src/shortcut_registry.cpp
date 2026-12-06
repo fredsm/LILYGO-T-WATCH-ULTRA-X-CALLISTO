@@ -52,6 +52,7 @@
 #include "sd_manager_screen.h"
 #include "encryption_screen.h"
 #include "vault_screen.h"
+#include "idwallet_screen.h"
 #include "diagnostics_screen.h"
 #include "wardriver_screen.h"
 #include "radio_analyze_screen.h"

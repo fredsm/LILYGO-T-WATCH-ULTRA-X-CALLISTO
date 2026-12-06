@@ -173,7 +173,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
 #ifdef TWATCH_ADDON_SDK
  "Add-on Manager",
 #endif
- "Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","Panel"};
+ "Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
  for(unsigned i=0;i<sizeof(ordered)/sizeof(ordered[0]);++i){
     auto* l=label(lv_screen_active(),ordered[i]);
     if(!check(l&&lv_obj_get_index(lv_obj_get_parent(l))==i,ordered[i]))return 21;

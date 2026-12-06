@@ -62,6 +62,7 @@
 #include "../sd_manager_screen.h"
 #include "../encryption_screen.h"
 #include "../vault_screen.h"
+#include "../idwallet_screen.h"
 #include "../vault_manager.h"
 #include "../storage_manager.h"
 #include "mock/hardware.hpp"
@@ -114,7 +115,7 @@ bool task_active(){return task_screen && lv_screen_active()==task_screen;}
 // Match the independent lazy tool screens in firmware setup. Keep the
 // registry create functions available for explicit screen tests.
 bool lazy_boot(const char* name){
-    static const char* const names[]={"espnow","threat_radar","adsb","mic","webpanel","usb_sd","sd_manager","encryption","wifi_audit","wifi_arp","wifi_lan","wifi_diagnostics","radio_analyze","nfc_memory"};
+    static const char* const names[]={"espnow","threat_radar","adsb","mic","webpanel","usb_sd","sd_manager","encryption","idwallet","wifi_audit","wifi_arp","wifi_lan","wifi_diagnostics","radio_analyze","nfc_memory"};
     for(const auto* n:names)if(!strcmp(n,name))return true;
     return false;
 }

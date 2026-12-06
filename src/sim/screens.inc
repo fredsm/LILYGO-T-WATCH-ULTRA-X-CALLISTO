@@ -5,6 +5,7 @@ SIM_SCREEN(timer, timer_screen_create, timer_screen_show, timer_screen_is_active
 SIM_SCREEN(alarm, alarm_screen_create, alarm_screen_show, alarm_screen_is_active, nullptr)
 SIM_SCREEN(time, time_screen_create, time_screen_show, time_screen_is_active, nullptr)
 SIM_SCREEN(vault, vault_screen_create, vault_screen_show, vault_screen_is_active, vault_screen_stop)
+SIM_SCREEN(idwallet, idwallet_screen_create, idwallet_screen_show, idwallet_screen_is_active, idwallet_screen_stop)
 SIM_SCREEN(encryption, encryption_screen_create, encryption_screen_show, encryption_screen_is_active, encryption_screen_stop)
 SIM_SCREEN(sd_manager, sd_manager_screen_create, sd_manager_screen_show, sd_manager_screen_is_active, sd_manager_screen_stop)
 SIM_SCREEN(usb_sd, usb_sd_screen_create, usb_sd_screen_show, usb_sd_screen_is_active, nullptr)

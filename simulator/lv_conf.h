@@ -7,6 +7,10 @@
 #define LV_USE_SDL 0
 #define LV_USE_DRAW_SW 1
 #define LV_USE_LODEPNG 1
+#define LV_USE_QRCODE 1
+#define LV_USE_BARCODE 1
+#define LV_USE_TJPGD 1
+#define LV_USE_BMP 1
 #define LV_FONT_MONTSERRAT_10 1
 #define LV_FONT_MONTSERRAT_14 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_14

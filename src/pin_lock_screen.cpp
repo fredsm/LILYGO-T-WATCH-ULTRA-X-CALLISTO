@@ -290,6 +290,39 @@ void pin_digit_pressed(lv_event_t* event){
     }else pin_prompt_text(match?"Save failed - enter new PIN":"PINs differ - enter new PIN",true);
 }
 
+lv_obj_t *challenge_screen=nullptr,*challenge_dots=nullptr,*challenge_prompt=nullptr;
+void (*challenge_done)(bool)=nullptr;
+char challenge_pin[PIN_LENGTH+1]{};
+unsigned challenge_length=0,challenge_failures=0;
+uint32_t challenge_blocked_at=0;
+void challenge_clear(){
+    wipe(challenge_pin,sizeof(challenge_pin));challenge_length=0;
+    if(challenge_dots)render_dots(challenge_dots,0);
+}
+void challenge_finish(bool ok){
+    auto done=challenge_done;challenge_done=nullptr;challenge_clear();
+    if(done)done(ok);
+}
+void challenge_digit(lv_event_t* event){
+    if(active||!challenge_done||lv_screen_active()!=challenge_screen||power_screen_off())return;
+    if(challenge_failures>=5&&uint32_t(lv_tick_get()-challenge_blocked_at)<30000){
+        lv_label_set_text(challenge_prompt,"Wait 30 seconds");return;
+    }
+    if(challenge_failures>=5)challenge_failures=0;
+    auto* button=static_cast<lv_obj_t*>(lv_event_get_target(event));
+    const char* text=lv_label_get_text(lv_obj_get_child(button,0));
+    if(text[0]=='C'){challenge_clear();return;}
+    if(std::strcmp(text,LV_SYMBOL_BACKSPACE)==0){
+        if(challenge_length)challenge_pin[--challenge_length]=0;
+        render_dots(challenge_dots,challenge_length);return;
+    }
+    if(challenge_length>=PIN_LENGTH||text[0]<'0'||text[0]>'9')return;
+    challenge_pin[challenge_length++]=text[0];render_dots(challenge_dots,challenge_length);
+    if(challenge_length!=PIN_LENGTH)return;
+    bool ok=verify_pin(challenge_pin);challenge_clear();
+    if(ok){challenge_failures=0;challenge_finish(true);}
+    else{++challenge_failures;challenge_blocked_at=lv_tick_get();lv_label_set_text(challenge_prompt,challenge_failures>=5?"Wait 30 seconds":"Incorrect PIN - try again");}
+}
 void refresh_unlock_time(bool force=false){
     if(!unlock_time)return;
     const uint32_t now=lv_tick_get();
@@ -408,6 +441,7 @@ bool pin_lock_handle_back() {
 }
 void pin_lock_on_screenoff() {
     if(pin_settings_is_active())pin_settings_back();
+    pin_challenge_back();
     if (!active || !home) return;
     clear_entry();
     if (lv_screen_active() != home) lv_screen_load(home);
@@ -442,4 +476,20 @@ void pin_settings_show(){
 bool pin_settings_back(){
     if(!pin_settings_is_active())return false;
     reset_pin_flow();settings_screen_show();return true;
+}
+
+
+bool pin_challenge_show(const char* heading,void (*complete)(bool)){
+    if(active||!configured||!home||!complete||power_screen_off()||power_screen_locked()||power_is_asleep()||challenge_done)return false;
+    if(!challenge_screen){
+        challenge_screen=build_pin_keypad(heading,challenge_dots,challenge_prompt,challenge_digit);
+        lv_obj_add_event_cb(challenge_screen,[](lv_event_t*){challenge_done=nullptr;challenge_clear();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    }
+    challenge_clear();challenge_done=complete;
+    lv_label_set_text(challenge_prompt,"Enter watch PIN");
+    lv_screen_load(challenge_screen);return true;
+}
+bool pin_challenge_back(){
+    if(!challenge_done||lv_screen_active()!=challenge_screen)return false;
+    challenge_finish(false);return true;
 }

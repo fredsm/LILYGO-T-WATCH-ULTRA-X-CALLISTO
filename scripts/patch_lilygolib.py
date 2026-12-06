@@ -26,6 +26,11 @@ PATCHES = [
     ("LilyGoDispInterface.cpp", "SEND_BUF_SIZE",   "(4096)"),
     ("lv_conf.h",               "LV_USE_SNAPSHOT", "1"),
     ("lv_conf.h",               "LV_FONT_MONTSERRAT_10", "1"),
+    ("lv_conf.h",               "LV_USE_QRCODE", "1"),
+    ("lv_conf.h",               "LV_USE_BARCODE", "1"),
+    ("lv_conf.h",               "LV_USE_LODEPNG", "1"),
+    ("lv_conf.h",               "LV_USE_TJPGD", "1"),
+    ("lv_conf.h",               "LV_USE_BMP", "1"),
 ]
 
 

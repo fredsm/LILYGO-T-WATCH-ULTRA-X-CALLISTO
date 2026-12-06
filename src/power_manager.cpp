@@ -1,5 +1,6 @@
 #include "vault_manager.h"
 #include "vault_screen.h"
+#include "idwallet_screen.h"
 #include "assist_manager.h"
 #include "gps_manager.h"
 #include "gps_navigation_screen.h"
@@ -439,7 +440,7 @@ bool power_shutting_down() { return hold.armed() || requested || asleep; }
 
 void screenlock() {
     if (locked) return;
-    vault::auto_lock();vault_screen_power_hidden();
+    vault::auto_lock();vault_screen_power_hidden();idwallet_screen_power_hidden();
     locked = true;
     assist_cancel_all();
     nfc_emulator_stop();nfc_saved_screen_stop();
@@ -459,7 +460,7 @@ void screenunlock() {
 
 void screenoff() {
     if (off) return;
-    vault::auto_lock();vault_screen_power_hidden();
+    vault::auto_lock();vault_screen_power_hidden();idwallet_screen_power_hidden();
     assist_cancel_all();
     nfc_emulator_stop();nfc_saved_screen_stop();
     wifi_discovery_stop();wifi_manager_cancel_connect();
@@ -1133,3 +1134,8 @@ void power_boot_gate() {
 #else
 void power_boot_gate() {}
 #endif
+
+void power_idwallet_brightness(bool enabled){
+    if(!power_screen_off()&&!power_is_asleep()&&!power_shutting_down())
+        instance.setBrightness(enabled?DEVICE_MAX_BRIGHTNESS_LEVEL:settings_get_brightness());
+}

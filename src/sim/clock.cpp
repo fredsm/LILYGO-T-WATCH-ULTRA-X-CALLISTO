@@ -44,6 +44,7 @@
 #include "../evil_twin_screen.h"
 #include "../encryption_screen.h"
 #include "../vault_screen.h"
+#include "../idwallet_screen.h"
 #include <ctime>
 #include <cstdio>
 

@@ -57,3 +57,5 @@ int getCpuLoad(unsigned core);
 
 // Per-boot automatic policy metrics; fixed modes never apply these decisions.
 CpuGovernorStats cpu_governor_stats();
+// Temporary scan-screen illumination; never changes saved brightness.
+void power_idwallet_brightness(bool enabled);

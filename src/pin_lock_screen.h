@@ -20,3 +20,7 @@ bool pin_settings_configured();
 bool pin_settings_is_active();
 void pin_settings_show();
 bool pin_settings_back();
+// Scoped UI challenge for sensitive local records. Uses the configured watch
+// PIN. A user-configured PIN is required; the factory default is not accepted.
+bool pin_challenge_show(const char* heading, void (*complete)(bool));
+bool pin_challenge_back();

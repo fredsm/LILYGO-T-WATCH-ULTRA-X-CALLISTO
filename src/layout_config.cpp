@@ -94,10 +94,17 @@ constexpr ToolId previous_factory[]={
     ToolId::TaskManager,ToolId::BleAudit,ToolId::BleSpoof,ToolId::SubGhz,ToolId::Api,
     ToolId::Nfc,ToolId::EspNow,ToolId::Gps,ToolId::Mic,ToolId::Assist,ToolId::Panel,ToolId::Vault
 };
-bool upgrade_factory_order(uint8_t* order,unsigned count){
-    if(count!=sizeof(previous_factory)/sizeof(*previous_factory)||count!=LAYOUT_TOOL_COUNT)return false;
-    for(unsigned i=0;i<count;++i)if(order[i]!=unsigned(previous_factory[i]))return false;
-    for(unsigned i=0;i<count;++i)order[i]=i;return true;
+template<class Count> bool upgrade_factory_order(uint8_t* order,Count& count){
+    if(count!=sizeof(previous_factory)/sizeof(*previous_factory)||count+1!=LAYOUT_TOOL_COUNT)return false;
+    bool legacy=true,recent=true;
+    for(unsigned i=0;i<count;++i){
+        legacy=legacy&&order[i]==unsigned(previous_factory[i]);
+        recent=recent&&order[i]==(i<unsigned(ToolId::IdWallet)?i:i+1);
+    }
+    if(!legacy&&!recent)return false;
+    ++count;
+    for(unsigned i=0;i<count;++i)order[i]=i;
+    return true;
 }
 // Child tool references are recognized only here, not in tools.order/hide
 // or the fixed home navigation stacks.
