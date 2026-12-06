@@ -12,7 +12,7 @@ constexpr unsigned max_packages=30, max_enabled=48, max_remote=32, max_tools=16,
 constexpr size_t store_budget=3*1024*1024;
 using Bytes=std::vector<uint8_t>;
 using Digest=std::array<uint8_t,32>;
-enum class Result:uint8_t { Ok, Invalid, Untrusted, Incompatible, Conflict, Rollback, NotFound, Busy, Limit, Io, Unavailable, Cancelled, InternetBlocked };
+enum class Result:uint8_t { Ok, Invalid, Untrusted, Incompatible, Conflict, Rollback, NotFound, Busy, Limit, Io, Unavailable, Cancelled, InternetBlocked, Authentication };
 const char* message(Result);
 struct Version {
     uint16_t major=0,minor=0,patch=0;

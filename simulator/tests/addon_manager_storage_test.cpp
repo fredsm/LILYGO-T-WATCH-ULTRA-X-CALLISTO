@@ -8,6 +8,7 @@
 #include "internal_flash_gate.h"
 #include "FFat.h"
 #include "SD.h"
+#include "Preferences.h"
 #include "storage_manager.h"
 #include "layout_config.h"
 #include "../../sdk/tests/signed_package_fixture.h"
@@ -37,11 +38,31 @@ int main(){
     assert(repository_redirect("https://github.com/a","https://release-assets.githubusercontent.com/x"));
     assert(!repository_redirect("https://github.com/a","http://release-assets.githubusercontent.com/x"));
     assert(!repository_redirect("https://github.com/a","https://github.com.evil.test/x"));
+    std::string repo,tag,asset,asset_url;
+    const std::string callisto="fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO";
+    assert(github_release_url("https://github.com/"+callisto+"/releases/download/addons-latest/repository.twc",repo,tag,asset));
+    assert(repo==callisto&&tag=="addons-latest"&&asset=="repository.twc");
+    assert(!github_release_url("https://github.com/"+callisto+"/releases/download/../repository.twc",repo,tag,asset));
+    assert(!github_release_url("https://github.com/"+callisto+"/releases/download/addons-latest/repository.twc?token=x",repo,tag,asset));
+    const auto api="https://api.github.com/repos/"+callisto;
+    assert(github_authenticated_path(api+"/releases/tags/addons-latest",callisto));
+    assert(github_authenticated_path(api+"/releases/assets/42949672960",callisto));
+    assert(!github_authenticated_path(api+"/releases/assets/1?x=y",callisto));
+    assert(!github_authenticated_path(api+"-OTHER/releases/assets/1",callisto));
+    assert(!github_authenticated_path("https://api.github.com.evil.test/repos/"+callisto+"/releases/assets/1",callisto));
+    assert(repository_redirect(api+"/releases/assets/1","https://release-assets.githubusercontent.com/x?sig=123"));
+    assert(!repository_redirect(api+"/releases/assets/1","https://evil.test/x"));
+    assert(github_asset_url(R"({"body":"release\nnotes","author":{"id":123,"active":true},"assets":[{"id":123,"name":"other.twp"},{"name":"repository.twc","id":42949672960,"url":"https://evil.test/ignore","size":1024}]})",callisto,"repository.twc",asset_url));
+    assert(asset_url==api+"/releases/assets/42949672960");
+    assert(!github_asset_url(R"({"assets":[{"id":1,"name":"repository.twc"},{"id":2,"name":"repository.twc"}]})",callisto,"repository.twc",asset_url));
+    assert(!github_asset_url(R"({"assets":[{"id":1,"name":"wrong.twc"}]})",callisto,"repository.twc",asset_url));
+    assert(!github_asset_url(R"({"assets":[{"id":1,"id":2,"name":"repository.twc"}]})",callisto,"repository.twc",asset_url));
     // UI mailbox, explicit trust enrollment, fixture-only downloads.
     storage_init(true);sim::hardware.sd_ready=true;
     auto pub=key.pem();auto f=SD.open("/Settings/addons-publisher.pem",FILE_WRITE);
     assert(f.write(reinterpret_cast<const uint8_t*>(pub.data()),pub.size())==pub.size());f.close();
-    job({Action::InspectKey});assert(!manager_view().trusted&&!manager_view().candidate.empty());
+    Preferences legacy;assert(legacy.begin("addon_mgr",false));legacy.putString("source","https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.twc");legacy.end();
+    job({Action::InspectKey});assert(manager_view().url=="https://github.com/"+callisto+"/releases/download/addons-latest/repository.twc");assert(!manager_view().trusted&&!manager_view().candidate.empty());
     Request trust{Action::TrustKey};trust.value=manager_view().candidate;job(trust);
     assert(manager_view().trusted&&manager_view().ready);
     // Direct HTTPS installs even before any signed repository exists.

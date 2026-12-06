@@ -57,11 +57,11 @@ There are ~30 total, incl. many Chinese phrases. Full list via
 `idf.py menuconfig` under `ESP Speech Recognition` after the component is
 pulled in.
 
-Custom wake words (e.g. "Hey Calmati"): Espressif's TTS Pipeline V3
+Custom wake words (e.g. "Hey Callisto"): Espressif's TTS Pipeline V3
 (Apr 2026) currently accepts Chinese, English, Japanese, French; the
 2026 roadmap adds Korean, Spanish, Portuguese, German, Russian, Arabic
 ([README][sr-repo]). **Italian is not on the list.** English pronunciation
-of "Hey Calmati" through the EN pipeline is the pragmatic workaround —
+of "Hey Callisto" through the EN pipeline is the pragmatic workaround —
 it costs one round with the portal but the result is a real custom
 wake word, not a hack.
 
@@ -191,7 +191,7 @@ Three viable paths, in order of my preference:
 1. **Ship "Hi ESP" (`wn9_hiesp`) for the first release.** Zero portal
    turnaround, we can build and test today. Cheeky but honest; the
    splash screen and settings label read "wake word: Hi ESP".
-2. **Custom "Hey Calmati" through the EN pipeline of Espressif's TTS
+2. **Custom "Hey Callisto" through the EN pipeline of Espressif's TTS
    Portal.** Best brand fit, needs one round with the portal (~days,
    free of charge as of Apr 2026). Only path that gives us our own
    wake word before Italian training arrives.

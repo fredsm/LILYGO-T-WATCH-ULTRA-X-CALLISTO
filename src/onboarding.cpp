@@ -17,7 +17,7 @@ static const char *DISCLAIMER =
 "By continuing you confirm you have read and understood this, are of legal age, "
 "and accept these terms and all applicable laws.\n\n"
 "Privacy: onboarding is local only. No contact information or install "
-"identifier is collected or sent.\n\nCALMATI";
+"identifier is collected or sent.\n\nCALLISTO";
 
 static lv_obj_t *screen, *cb, *hint;
 

@@ -51,6 +51,9 @@ Result get(ToolId caller,const char* id_or_reference,Record&);
 // Host-only SDK HTTP credential resolver; always requires explicit SDK HTTPS
 // grant, exact add-on identity, origin and header name, even while unlocked.
 constexpr char sdk_https_grant[]="SDK HTTPS";
+constexpr char addon_download_grant[]="Add-on Manager";
+// Dedicated host-only GitHub release token, scoped to an exact owner/repository.
+Result get_addon_token(const char* repository,char (&out)[513]);
 Result get_http_header(const char* package,const char* tool,const char* origin,
                        const char* header,const char* reference,char (&out)[513]);
 // Build a case-sensitive reference with percent-encoded item bytes.

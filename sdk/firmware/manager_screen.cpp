@@ -215,6 +215,7 @@ void rebuild(){
     }
     heading("Repository settings");
     label("Catalog source:\n"+v.url);
+    label("Private GitHub releases: create an API Secret in Vault with username Authorization, detail OWNER/REPO, reference addon-github-OWNER%2FREPO and grant Add-on Manager. No token in URLs.");
     if(!json_sessions_active())button("Change source URL",[](lv_event_t*){open_editor(Action::SetUrl);});
     action("Reload local state",{Action::Load});
 }

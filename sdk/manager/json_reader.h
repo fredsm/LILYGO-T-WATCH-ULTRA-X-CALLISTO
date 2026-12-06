@@ -73,6 +73,51 @@ public:
         if(value>uint32_t(INT32_MAX)+(neg?1u:0u))return false;
         n=neg?int32_t(-int64_t(value)):int32_t(value);return true;
     }
+    // Bounded metadata-only traversal for GitHub's extensible REST response.
+    // Signed catalog/manifest parsers continue to use the strict object() API.
+    template<class F>bool members(unsigned max,F f){
+        if(!literal('{'))return false;
+        unsigned n=0;
+        if(!literal('}'))while(true){
+            std::string key;
+            if(n++==max||!str(key,128)||!literal(':')||!f(key))return false;
+            if(literal('}'))break;
+            if(!literal(','))return false;
+        }return true;
+    }
+    bool decimal(std::string& out,size_t max){
+        ws();size_t start=p_;
+        while(p_<s_.size()&&digit(s_[p_]))++p_;
+        if(p_==start||p_-start>max||(p_-start>1&&s_[start]=='0'))return false;
+        out.assign(s_.data+start,p_-start);return true;
+    }
+    bool skip(unsigned depth=0){
+        ws();if(depth>12||p_==s_.size())return false;
+        char c=s_[p_];
+        if(c=='{')return members(256,[&](const std::string&){return skip(depth+1);});
+        if(c=='[')return array(0,256,[&]{return skip(depth+1);});
+        if(c=='"'){
+            ++p_;
+            while(p_<s_.size()){
+                unsigned char a=s_[p_++];if(a=='"')return true;if(a<32)return false;
+                if(a=='\\'){
+                    if(p_==s_.size())return false;char e=s_[p_++];
+                    if(e=='u'){uint32_t u;if(!hex4(u))return false;}
+                    else if(e!='"'&&e!='\\'&&e!='/'&&e!='b'&&e!='f'&&e!='n'&&e!='r'&&e!='t')return false;
+                }
+            }return false;
+        }
+        const char* word=c=='t'?"true":c=='f'?"false":c=='n'?"null":nullptr;
+        if(word){while(*word){if(p_==s_.size()||s_[p_++]!=*word++)return false;}return true;}
+        if(c=='-')++p_;
+        if(p_==s_.size()||!digit(s_[p_]))return false;
+        if(s_[p_]=='0')++p_;else while(p_<s_.size()&&digit(s_[p_]))++p_;
+        if(p_<s_.size()&&s_[p_]=='.'){++p_;size_t start=p_;while(p_<s_.size()&&digit(s_[p_]))++p_;if(start==p_)return false;}
+        if(p_<s_.size()&&(s_[p_]=='e'||s_[p_]=='E')){
+            ++p_;if(p_<s_.size()&&(s_[p_]=='+'||s_[p_]=='-'))++p_;
+            size_t start=p_;while(p_<s_.size()&&digit(s_[p_]))++p_;if(start==p_)return false;
+        }return true;
+    }
     template<size_t N,class F>bool object(const char*const(&keys)[N],uint32_t required,F f,uint32_t* seen_out=nullptr){
         if(!literal('{'))return false;
         uint32_t seen=0;

@@ -23,7 +23,7 @@ void main_loop_request_lvgl_priority(int cycles);
 // Cap at 8 so the scrollable list stays scannable on the 410-disc.
 #define MAX_CUSTOM      8
 #define CUSTOM_MAX_LEN  120
-static const char *PRESET_MSG = "CALMATI!!";
+static const char *PRESET_MSG = "CALLISTO!!";
 static const char *CUSTOM_FILE = "/Meshtastic/custom_messages.txt";
 
 static lv_obj_t *send_screen;

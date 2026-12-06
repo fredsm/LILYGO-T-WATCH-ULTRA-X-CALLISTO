@@ -22,7 +22,7 @@
 #endif
 namespace twatch::addons {
 namespace {
-constexpr char default_url[]="https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.twc";
+constexpr char default_url[]="https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/releases/download/addons-latest/repository.twc";
 enum class Phase { Idle, Working, Ready };
 std::atomic<Phase> phase{Phase::Idle};
 Request job;
@@ -145,6 +145,9 @@ void execute(){
     struct End{Preferences& p;~End(){p.end();}} end{prefs};
     std::string pem=prefs.getString("publisher","").c_str();
     next.url=prefs.getString("source",default_url).c_str();
+    // Migrate only the old built-in source, preserving user-selected sources.
+    constexpr char legacy_url[]="https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.twc";
+    if(next.url==legacy_url){next.url=default_url;if(prefs.putString("source",default_url)!=next.url.size()){next.result=Result::Io;return;}}
     if(!https_url(next.url))next.url=default_url;
     Result action=Result::Ok;
     if(job.action==Action::SetUrl){

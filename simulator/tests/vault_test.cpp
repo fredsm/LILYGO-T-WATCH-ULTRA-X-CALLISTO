@@ -76,6 +76,21 @@ int main(){
     assert(unlock(phrase)==Result::Ok);assert(set_grants(apiid,Grants{})==Result::Ok);
     assert(header("example.test","main","https://watch.webtoweb.net","CF-Access-Client-Secret")==Result::Denied&&!secret[0]);
     assert(vault::remove(apiid)==Result::Ok);
+    // Private release token is explicitly granted and repository-bound.
+    const char* repo="fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO";
+    char addon_ref[reference_size];assert(make_reference("addon","github",repo,addon_ref));
+    Record gh{};gh.kind=Kind::Api;strcpy(gh.title,"CALLISTO add-ons");strcpy(gh.user,"Authorization");strcpy(gh.detail,repo);strcpy(gh.secret,"github_pat_test");
+    Grants addon_grant{};strcpy(addon_grant.refs[0],addon_download_grant);char ghid[id_size];
+    assert(add(gh,addon_grant,ghid,addon_ref)==Result::Ok);
+    assert(get_addon_token(repo,secret)==Result::Ok&&!strcmp(secret,"github_pat_test"));
+    assert(get_addon_token("fredsm/OTHER",secret)==Result::Missing&&!secret[0]);
+    auto_lock();assert(get_addon_token(repo,secret)==Result::Ok);
+    assert(set_locked()==Result::Ok);assert(get_addon_token(repo,secret)==Result::Locked&&!secret[0]);
+    assert(unlock(phrase)==Result::Ok);assert(set_grants(ghid,Grants{})==Result::Ok);
+    assert(get_addon_token(repo,secret)==Result::Denied&&!secret[0]);
+    assert(set_grants(ghid,addon_grant)==Result::Ok);strcpy(gh.detail,"fredsm/OTHER");
+    assert(update(ghid,gh)==Result::Ok);assert(get_addon_token(repo,secret)==Result::Denied&&!secret[0]);
+    assert(vault::remove(ghid)==Result::Ok);
     Record record{};record.kind=Kind::Credential;strcpy(record.title,"Private Title");strcpy(record.secret,"never plaintext secret");
     char personal[id_size],permitted[id_size],fileid[id_size];
     Grants none{},allow{};strcpy(allow.refs[0],"WiFi");strcpy(allow.refs[1],"Time");strcpy(allow.refs[2],"Task Mgr");

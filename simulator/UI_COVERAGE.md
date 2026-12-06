@@ -3,11 +3,11 @@
 Inventory: **62** dedicated screen translation units; **62 integrated**, none pending. This includes the 61 original screens and the shared Quick Controls screen.
 
 Verified at commit `270d9f18119637d09249be68659b91b33ef42821`:
-[Simulator CI run](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764272).
+[Historical CALMATI simulator CI run](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764272).
 Linux and Windows native builds each pass **77/77** tests; Linux and Windows
 SDL desktop builds each pass **79/79**, including the real SDL render-path
-smoke test. The [ESP32 firmware validation build](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764256) also passes.
-[Download the firmware package](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764256/artifacts/15155653349).
+smoke test. The [historical CALMATI firmware validation build](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764256) also passes.
+[Historical firmware package](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764256/artifacts/15155653349).
 
 Every dedicated screen links the original firmware translation unit, opens,
 renders, returns to the launcher and reopens. The complete navigation cycle also
@@ -105,7 +105,7 @@ Exhaustive manual touchscreen/visual verification and real hardware behavior
 remain outside automated host coverage. See [acceptance checks](TESTING.md)
 for the included scripts and hands-on touchscreen checklist.
 
-[Windows package for this verified commit](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764272/artifacts/15155813609).
+[Historical Windows package for this verified commit](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/runs/45901764272/artifacts/15155813609).
 
 ## Simulator customization on dev
 
@@ -140,3 +140,5 @@ physical touch, radio operation and dim/wake still need on-watch testing.
 
 English conversion covers 24 source files. Regression checks verify all 218
 translated literals in the firmware, with unchanged non-string C++ code.
+
+Current CALLISTO builds: [GitHub Actions](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/actions). Historical run IDs above belong to CALMATI and are retained for provenance.

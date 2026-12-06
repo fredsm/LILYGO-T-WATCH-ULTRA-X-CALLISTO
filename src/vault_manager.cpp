@@ -114,7 +114,7 @@ bool valid_grants(const Grants& grants,bool known=true){
     for(unsigned i=0;i<max_grants;++i){
         const auto& p=grants.refs[i];if(!terminated(p,sizeof(p)))return false;
         if(!p[0])continue;
-        if(known&&tool_catalog_index(p)<0&&strcmp(p,sdk_https_grant))return false;
+        if(known&&tool_catalog_index(p)<0&&strcmp(p,sdk_https_grant)&&strcmp(p,addon_download_grant))return false;
         for(unsigned j=0;j<i;++j)if(!strcmp(canonical_tool_reference(p),canonical_tool_reference(grants.refs[j])))return false;
     }return true;
 }
@@ -486,6 +486,40 @@ Result get(ToolId caller,const char* id,Record& out){
     if(rc==Result::Ok&&!tool_policy_enabled(ref))rc=Result::Denied;
     if(rc!=Result::Ok)encryption::clear(&out,sizeof(out));
     log_access(ref,selected,rc);return rc;
+}
+Result get_addon_token(const char* repository,char (&out)[513]){
+    encryption::clear(out,sizeof(out));Guard guard;Result rc=Result::Denied;char selected[id_size]{};
+    const auto version=epoch.load();const auto gen=storage_stats().media_generation;
+    char reference[reference_size]{};
+    if(repository&&strlen(repository)<129&&make_reference("addon","github",repository,reference)&&tool_policy_enabled(addon_download_grant)){
+        if(!configured())rc=Result::Missing;
+        else if(mode.load()==State::Locked)rc=Result::Locked;
+        else{
+            StorageAccess access;Heap<Index> idx;Secret device;
+            if(!access)rc=Result::Io;
+            else if(!idx)rc=Result::Limit;
+            else if((rc=load(*idx,device))==Result::Ok){
+                auto* item=find_reference(*idx,reference);rc=Result::Missing;
+                if(item){
+                    strcpy(selected,item->id);rc=Result::Denied;
+                    if(item->kind==uint8_t(Kind::Api)&&allowed(item->grants,addon_download_grant)){
+                        Heap<Record> record;
+                        if(!record)rc=Result::Limit;
+                        else if((rc=get_record(*idx,device,addon_download_grant,item->id,*record))==Result::Ok){
+                            if(strcmp(record->user,"Authorization")||strcmp(record->detail,repository)||!record->secret[0])rc=Result::Denied;
+                            else{
+                                for(const unsigned char* c=reinterpret_cast<const unsigned char*>(record->secret);*c;++c)if(*c<=32||*c>=127){rc=Result::Denied;break;}
+                                if(rc==Result::Ok)strcpy(out,record->secret);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if(rc==Result::Ok&&(epoch.load()!=version||mode.load()==State::Locked||!media(gen)))rc=Result::Locked;
+    if(rc!=Result::Ok)encryption::clear(out,sizeof(out));
+    log_access(addon_download_grant,selected,rc);return rc;
 }
 Result get_http_header(const char* package,const char* tool,const char* origin,
                        const char* header,const char* reference,char (&out)[513]){

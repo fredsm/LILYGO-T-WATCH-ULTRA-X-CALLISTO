@@ -19,7 +19,7 @@ static char cell[MX_COLS][MX_ROWS]; // glyphs for this column (tiled MX_WORD)
 // Every column rains this word, tiled top-to-bottom, instead of random
 // glyphs. No '#' — it is the LVGL recolor escape character and would
 // corrupt parsing.
-static const char MX_WORD[] = "CALMATI";
+static const char MX_WORD[] = "CALLISTO";
 static const int  MX_WORD_LEN = sizeof(MX_WORD) - 1;
 
 static void col_reset(int c)

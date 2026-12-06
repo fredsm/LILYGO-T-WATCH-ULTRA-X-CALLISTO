@@ -223,6 +223,7 @@ void render(){
             },LV_EVENT_VALUE_CHANGED,nullptr);
         }else label(kind_text(ui->editing.kind));
         if(ui->editing.kind==Kind::Api)label("SDK header: title = header name, username = package/tool, detail = HTTPS origin, reference = api-header-name. Grant SDK HTTPS to authorize.");
+        if(ui->editing.kind==Kind::Api)label("Add-on GitHub: username = Authorization, detail = OWNER/REPO, reference = addon-github-OWNER%2FREPO, secret = token. Grant Add-on Manager.");
         input(0,"Title / SSID",ui->editing.title,false,64);
         if(ui->editing.kind!=Kind::Key)input(1,"Username / custom field",ui->editing.user,false,64);
         if(ui->editing.kind!=Kind::Key)input(2,"Secret / note text",ui->editing.secret,!revealed,512);
@@ -267,11 +268,11 @@ void render(){
         for(unsigned g=0;g<max_grants;++g)if(ui->grants.refs[g][0])button((std::string("Remove: ")+ui->grants.refs[g]).c_str(),[](lv_event_t* e){unsigned g=reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));if(g<max_grants){ui->grants.refs[g][0]=0;render();}},g);
         std::string opts;
         for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){if(i)opts+='\n';opts+=tool_catalog_entry(i)->reference;}
-        if(ui->editing.kind==Kind::Api){opts+='\n';opts+=sdk_https_grant;}
+        if(ui->editing.kind==Kind::Api){opts+='\n';opts+=sdk_https_grant;opts+='\n';opts+=addon_download_grant;}
         drop=lv_dropdown_create(screen);lv_obj_set_width(drop,350);lv_dropdown_set_options(drop,opts.c_str());
         button("Add selected tool",[](lv_event_t*){
             auto index=lv_dropdown_get_selected(drop);auto* e=tool_catalog_entry(index);
-            const char* grant=e?e->reference:(index==TOOL_CATALOG_COUNT&&ui->editing.kind==Kind::Api?sdk_https_grant:nullptr);
+            const char* grant=e?e->reference:(ui->editing.kind==Kind::Api?(index==TOOL_CATALOG_COUNT?sdk_https_grant:index==TOOL_CATALOG_COUNT+1?addon_download_grant:nullptr):nullptr);
             if(!grant)return;
             for(auto& ref:ui->grants.refs)if(!strcmp(ref,grant))return;
             for(auto& ref:ui->grants.refs)if(!ref[0]){snprintf(ref,sizeof(ref),"%s",grant);render();return;}

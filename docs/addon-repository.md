@@ -12,7 +12,7 @@ required on the watch.
 ## Proposed source tree
 
 ```
-LILYGO-T-WATCH-ULTRA-X-CALMATI/
+LILYGO-T-WATCH-ULTRA-X-CALLISTO/
   src/                        # core firmware and SDK service implementation
   sdk/                        # public versioned API, ABI and build contract
   addons/
@@ -94,7 +94,7 @@ repository has firmware releases as well, so do not use the repository-wide
 channel URL (not yet published):
 
 ```
-https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/releases/download/addons-latest/repository.twc
+https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/releases/download/addons-latest/repository.twc
 ```
 
 The rolling `addons-latest` release holds only the signed discovery catalog;
@@ -111,9 +111,34 @@ policy, validating destination, certificate and hostname for each hop and
 never forwarding credentials to another origin. Do not reuse the existing
 layout downloader's redirect-rejecting policy unchanged. No credentials
 or permanent access tokens should be embedded in firmware or published URLs.
-Private repositories would require a separately designed authenticated
-delivery mechanism; public artifact hosting does not require exposing the
-source repository.
+CALLISTO is private. Configure a fine-grained GitHub personal access token
+limited to CALLISTO with repository Contents: Read-only. Store the raw token
+in an unlocked Vault API Secret record (never in the URL, code, SD plaintext,
+or Preferences):
+
+| Field | Value |
+|---|---|
+| Title | CALLISTO add-ons |
+| Username | Authorization |
+| Secret | Your raw GitHub token (without Bearer) |
+| Detail | fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO |
+| Reference | addon-github-fredsm%2FLILYGO-T-WATCH-ULTRA-X-CALLISTO |
+| Grant | Add-on Manager |
+
+The grant is required even while Vault is unlocked. Permitted Lock allows
+downloads; Full Lock blocks private authentication. GitHub release download
+URLs resolve to the release by tag, locate the exact asset name (bounded
+128 KiB JSON / 64 assets) and fetch the numeric asset ID via the authenticated
+REST endpoint using Accept: application/octet-stream. The token goes only
+to the exact api.github.com repository endpoint; signed CDN redirects are
+followed without Authorization. Direct API asset URLs also work. Public
+HTTPS downloads and offline SD imports remain supported. TLS, Internet
+Access policy, catalog signatures, hashes and publisher trust remain enforced.
+
+Only the previous built-in CALMATI catalog source is migrated automatically;
+custom sources are retained. A new signed catalog and actual release assets
+must be published in CALLISTO before the default URL can succeed. Do not
+reuse a signed catalog with CALMATI package URLs; regenerate and sign it.
 
 ## Standalone and offline package delivery
 

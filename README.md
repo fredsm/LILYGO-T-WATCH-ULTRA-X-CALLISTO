@@ -1,10 +1,10 @@
-# LILYGO T-Watch Ultra × CALMATI
+# LILYGO T-Watch Ultra × CALLISTO
 
 **Custom firmware for the LilyGo T-Watch Ultra (ESP32-S3).** A smartwatch plus a full suite of RF, WiFi, BLE and NFC tools — reached from swipe gestures, the side buttons, and the on-screen **Tools** grid.
 
-[![build](https://github.com/ciccirix/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/workflows/build.yml/badge.svg)](https://github.com/ciccirix/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions/workflows/build.yml)
+[![Development validation](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/actions/workflows/validation.yml/badge.svg)](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/actions/workflows/validation.yml)
 
-⬇️ **[Download a current dev firmware artifact](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions)** — select a successful dev build and flash its merged `.bin` at offset `0x0` (esptool or ESP Web Tools / esptool-js). Older upstream builds do not include this fork's privacy changes.
+⬇️ **[Download a current dev firmware artifact](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/actions)** — select a successful dev build and flash its merged `.bin` at offset `0x0` (esptool or ESP Web Tools / esptool-js). Older upstream builds do not include CALLISTO's privacy changes.
 
 ---
 
@@ -104,7 +104,7 @@ the corresponding backend have been removed. On boot, firmware deletes legacy
 onboarding email, ID and ping-status keys without resetting existing acceptance,
 PIN or other settings. This is logical NVS deletion, not a forensic flash wipe.
 The legacy bundled web-flasher binary has been retired; use a current build from
-[this fork's dev branch](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALMATI/actions).
+[CALLISTO's dev branch](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/tree/dev).
 
 ## Credits & License
 
