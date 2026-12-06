@@ -19,7 +19,7 @@ enum class Csv { Row, End, Error };
 Csv row(File& f,Row& out){
     out.clear();std::string value;bool quoted=false,closed=false,started=false;size_t bytes=0;
     while(f.available()){
-        int c=f.read();if(c<0||c==0||++bytes>8192)return Csv::Error;
+        int c=f.read();if(c<0||c==0||++bytes>12288)return Csv::Error;
         if(quoted){
             if(c=='"'){quoted=false;closed=true;}else value+=char(c);
         }else if(closed&&c=='"'){value+='"';quoted=true;closed=false;}
@@ -94,7 +94,7 @@ bool detail_write(const Card& c){
     return replace(data_path(c.entry),"category,number,barcode,type,note,expiry,encoding\n"+encode({c.category,c.number,c.barcode,c.type,c.note,c.expiry,c.encoding}));
 }
 bool card_valid(const Card& c){
-    return !c.entry.name.empty()&&c.entry.name.size()<=100&&c.entry.color<=0xffffff&&c.category.size()<=100&&c.number.size()<=512&&c.barcode.size()<=512&&c.type.size()<=32&&c.note.size()<=2048&&c.expiry.size()<=100&&c.encoding.size()<=40;
+    return !c.entry.name.empty()&&c.entry.name.size()<=100&&c.entry.color<=0xffffff&&c.category.size()<=100&&c.number.size()<=(c.type=="PDF_417"?2048u:512u)&&c.barcode.size()<=(c.type=="PDF_417"?2048u:512u)&&c.type.size()<=32&&c.note.size()<=2048&&c.expiry.size()<=100&&c.encoding.size()<=40;
 }
 bool unused_id(const Entry& e){
     auto p=data_path(e);if(SD.exists(p.c_str())||SD.exists((p+".bak").c_str())||SD.exists((p+".tmp").c_str()))return false;

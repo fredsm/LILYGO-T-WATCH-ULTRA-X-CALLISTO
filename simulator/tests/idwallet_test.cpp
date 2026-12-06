@@ -19,6 +19,11 @@ static lv_obj_t* label(lv_obj_t* o,const char* t){
     for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* f=label(lv_obj_get_child(o,i),t))return f;
     return nullptr;
 }
+static lv_obj_t* canvas_find(lv_obj_t* o){
+    if(lv_obj_check_type(o,&lv_canvas_class))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* f=canvas_find(lv_obj_get_child(o,i)))return f;
+    return nullptr;
+}
 static void click(const char* t){auto* l=label(lv_screen_active(),t);assert(l);lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);}
 static void pump(){for(unsigned i=0;i<8;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
 static void pin(const char* p){for(;*p;++p){char n[]={*p,0};click(n);pump();}}
@@ -61,6 +66,33 @@ int main(){
     assert(linear_modules("EAN_8","12345671").empty());
     assert(!linear_modules("CODE_39","ABC-123").empty());
     assert(!linear_modules("ITF","123456").empty()&&linear_modules("ITF","123").empty());
+    // Catima can store the barcode payload in cardid when barcodeid is empty.
+    // Long multiline PDF417 data must survive CSV import and metadata edits.
+    std::string original="REFERENCE\r\n\x1e" "SAMPLE\x1d" "FIELD\n";
+    for(int i=0;i<20;++i)original+="REFERENCE SAMPLE FIELD 0123456789\r\n";
+    auto pdf=SD.open("/IDWallet/import/catima.csv",FILE_WRITE);
+    pdf.print("2\r\n\r\n_id\r\n_id,store,note,expiry,cardid,barcodeid,headercolor,barcodetype,starstatus,barcodeencoding\r\n");
+    std::string pdfrow="8,Reference PDF417,,,\""+original+"\",,,PDF_417,0,UTF-8\r\n";
+    pdf.print(pdfrow.c_str());pdf.close();
+    r=import_catima();assert(r.ok&&r.added==1);
+    assert(list(entries));Entry pdf_entry;
+    for(auto& e:entries)if(e.name=="Reference PDF417")pdf_entry=e;
+    assert(read(pdf_entry,data,false)&&data.number==original&&data.barcode==original);
+    data.entry.sensitive=true;assert(save(data,false));pdf_entry=data.entry;
+    idwallet_screen_show();pump();click(LV_SYMBOL_EYE_CLOSE " Reference PDF417");pump();
+    assert(label(lv_screen_active(),"SENSITIVE CARD")&&!canvas_find(lv_screen_active()));
+    pin("1234");assert(idwallet_screen_is_active());
+    // Save the metadata form without touching the barcode or card number.
+    click("Edit card");pump();click("Save");pump();
+    assert(list(entries));assert(read(pdf_entry,data,true)&&data.barcode==original&&data.number==original);
+    idwallet_screen_show();pump();click(LV_SYMBOL_EYE_CLOSE " Reference PDF417");pump();pin("1234");
+    click("Show barcode");pump();
+    auto* canvas=canvas_find(lv_screen_active());assert(canvas&&label(lv_screen_active(),"SCAN CARD"));
+    auto* draw=lv_canvas_get_draw_buf(canvas);assert(draw&&draw->header.cf==LV_COLOR_FORMAT_I1);
+    assert(draw->header.w<=336&&draw->header.h<=310);
+    auto* row=static_cast<const uint8_t*>(lv_draw_buf_goto_xy(draw,0,draw->header.h/2));
+    bool black=false;for(unsigned j=0;j<draw->header.stride;++j)black|=row[j]!=0;assert(black);
+    screenoff();screenon();pump();assert(!canvas_find(lv_screen_active())&&label(lv_screen_active(),"IDWALLET"));
     // Corrupt/missing sensitive flag must fail closed.
     *sim_sd_files["/IDWallet/index.csv"]="id,name,sensitive,favorite,color\n00000001,Private card,,0,123456\n";
     assert(!read(forged,data,false)&&!list(entries));

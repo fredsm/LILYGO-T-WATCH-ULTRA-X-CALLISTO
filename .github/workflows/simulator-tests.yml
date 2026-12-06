@@ -102,6 +102,7 @@ jobs:
           New-Item -ItemType Directory -Force build/portable | Out-Null
           Copy-Item build/desktop/twatch_desktop.exe build/portable/
           Copy-Item simulator/PORTABLE_README.txt build/portable/README.txt
+          Copy-Item THIRD_PARTY_NOTICES.txt build/portable/THIRD_PARTY_NOTICES.txt
           Copy-Item config/layout_default.txt build/portable/layout_default.txt
           Copy-Item simulator/smoke-test.cmd build/portable/
           Copy-Item simulator/interaction-test.cmd build/portable/

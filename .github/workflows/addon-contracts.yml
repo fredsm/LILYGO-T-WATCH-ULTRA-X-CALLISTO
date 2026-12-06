@@ -88,6 +88,8 @@ jobs:
             .pio/build/twatch_ultra_addon_sdk/firmware.map
           include-hidden-files: true
           if-no-files-found: error
+      - name: Include third-party notices
+        run: cp THIRD_PARTY_NOTICES.txt .pio/build/twatch_ultra_addon_sdk/THIRD_PARTY_NOTICES.txt
       - uses: actions/upload-artifact@v4
         with:
           name: development-addon-sdk-firmware
@@ -95,5 +97,6 @@ jobs:
             .pio/build/twatch_ultra_addon_sdk/firmware.bin
             .pio/build/twatch_ultra_addon_sdk/bootloader.bin
             .pio/build/twatch_ultra_addon_sdk/partitions.bin
+            .pio/build/twatch_ultra_addon_sdk/THIRD_PARTY_NOTICES.txt
           include-hidden-files: true
           if-no-files-found: error

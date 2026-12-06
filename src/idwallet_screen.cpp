@@ -1,5 +1,6 @@
 #include "idwallet_screen.h"
 #include "idwallet.h"
+#include "idwallet_pdf417.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
 #include "tool_policy.h"
@@ -17,6 +18,8 @@ using namespace idwallet;
 enum class Page { List, Detail, Edit, Barcode, Delete, Image, Import };
 lv_obj_t *screen=nullptr,*body=nullptr,*keyboard=nullptr,*fields[7]{},*type_drop=nullptr,*sensitive=nullptr,*favorite=nullptr;
 lv_timer_t* timer=nullptr;
+lv_draw_buf_t* pdf_buffer=nullptr;
+bool barcode_changed=false,number_changed=false;
 Page page=Page::List;
 Card card;
 Entry pending;
@@ -39,6 +42,12 @@ void clear_widgets(){
     if(body){lv_obj_delete(body);body=nullptr;}
     type_drop=sensitive=favorite=nullptr;
     storage_release_image_cache();
+    if(pdf_buffer){
+        // Sensitive symbols must not survive a card session.
+        volatile uint8_t* pixels=pdf_buffer->data;
+        for(uint32_t i=0;i<pdf_buffer->data_size;++i)pixels[i]=0;
+        lv_draw_buf_destroy(pdf_buffer);pdf_buffer=nullptr;
+    }
 }
 void home(const char* msg=""){clear_widgets();clear_card();page=Page::List;notice=msg;render();}
 void go(Page p){notice.clear();page=p;touch();render();}
@@ -87,7 +96,7 @@ void save_form(lv_event_t*){
     if(flag&&!pin_settings_configured()){notice="Set your own Watch PIN in Settings first.";text(notice.c_str(),0xffaa44);return;}
     char* end=nullptr;const char* str=field(6);unsigned long color=strtoul(str,&end,16);
     if(strlen(str)!=6||*end||color>0xffffff){text("Color must be six hex digits.",0xffaa44);return;}
-    card.entry.name=field(0);card.category=field(1);card.number=field(2);card.barcode=field(3);card.note=field(4);card.expiry=field(5);
+    card.entry.name=field(0);card.category=field(1);if(number_changed||card.entry.id.empty())card.number=field(2);if(barcode_changed||card.entry.id.empty())card.barcode=field(3);card.note=field(4);card.expiry=field(5);
     card.entry.color=uint32_t(color);card.entry.sensitive=flag;card.entry.favorite=lv_obj_has_state(favorite,LV_STATE_CHECKED);
     card.type=types[lv_dropdown_get_selected(type_drop)];
     if(!save(card,verified)){text("Save failed: check fields, SD and card limit.",0xffaa44);return;}
@@ -104,6 +113,33 @@ void show_photo(){
     lv_obj_set_size(image,std::min(330u,unsigned(info.w)*scale/256),std::min(330u,unsigned(info.h)*scale/256));
     lv_image_set_inner_align(image,LV_IMAGE_ALIGN_CONTAIN);
 }
+bool pdf417_canvas(lv_obj_t* white){
+    Pdf417Symbol symbol;
+    if(!pdf417_encode(card.barcode,card.encoding,336,310,symbol))return false;
+    const unsigned scale=symbol.scale,w=symbol.width()*scale,h=symbol.height()*scale;
+    pdf_buffer=lv_draw_buf_create(w,h,LV_COLOR_FORMAT_I1,LV_STRIDE_AUTO);
+    if(!pdf_buffer)return false;
+    std::memset(pdf_buffer->data,0,pdf_buffer->data_size);
+    auto* canvas=lv_canvas_create(white);lv_canvas_set_draw_buf(canvas,pdf_buffer);
+    lv_canvas_set_palette(canvas,0,lv_color_to_32(lv_color_white(),LV_OPA_COVER));
+    lv_canvas_set_palette(canvas,1,lv_color_to_32(lv_color_black(),LV_OPA_COVER));
+    // Draw directly into the one-bit canvas. No thousand-object LVGL tree,
+    // no fractional image scaling, and no full RGB565 image allocation.
+    for(unsigned y=0;y<symbol.rows;++y){
+        auto modules=pdf417_row(symbol,y);
+        unsigned py=(2+3*y)*scale;
+        auto* first=static_cast<uint8_t*>(lv_draw_buf_goto_xy(pdf_buffer,0,py));
+        for(unsigned x=0;x<modules.size();++x)if(modules[x]=='1')
+            for(unsigned dx=0;dx<scale;++dx){unsigned pixel=x*scale+dx;first[pixel/8]|=uint8_t(0x80u>>(pixel%8));}
+        for(unsigned dy=1;dy<3*scale;++dy){
+            auto* dest=static_cast<uint8_t*>(lv_draw_buf_goto_xy(pdf_buffer,0,py+dy));
+            std::memcpy(dest,first,pdf_buffer->header.stride);
+        }
+        wipe_string(modules);
+    }
+    lv_obj_center(canvas);lv_obj_invalidate(canvas);
+    return true;
+}
 void scan(){
     auto* white=lv_obj_create(body);lv_obj_remove_style_all(white);lv_obj_set_size(white,336,310);
     lv_obj_clear_flag(white,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_style_bg_color(white,lv_color_white(),0);lv_obj_set_style_bg_opa(white,LV_OPA_COVER,0);
@@ -114,6 +150,8 @@ void scan(){
         auto* q=lv_qrcode_create(white);lv_qrcode_set_size(q,288);lv_qrcode_set_dark_color(q,lv_color_black());lv_qrcode_set_light_color(q,lv_color_white());
         lv_qrcode_set_quiet_zone(q,true);ok=lv_qrcode_update(q,card.barcode.data(),card.barcode.size())==LV_RESULT_OK;lv_obj_center(q);
 #endif
+    }else if(card.type=="PDF_417"){
+        ok=pdf417_canvas(white);
     }else if(!card.barcode.empty()&&card.type=="CODE_128"){
 #if LV_USE_BARCODE
         // RAW preserves spaces, unlike the default GS1 encoder.
@@ -178,11 +216,18 @@ void render(){
         button("Edit card",[](lv_event_t*){go(Page::Edit);});button("Delete card",[](lv_event_t*){go(Page::Delete);},0,0x672b38);
         button("Back to cards",[](lv_event_t*){home();});
     }else if(page==Page::Edit){
-        input(0,"Name",card.entry.name,100);input(1,"Category",card.category,100);input(2,"Card number",card.number,512);
+        input(0,"Name",card.entry.name,100);input(1,"Category",card.category,100);input(2,"Card number",card.number,2048,card.type=="PDF_417");
+        number_changed=false;
+        lv_obj_add_event_cb(fields[2],[](lv_event_t*){number_changed=true;},LV_EVENT_VALUE_CHANGED,nullptr);
         text("Barcode type",0x91abb9);type_drop=lv_dropdown_create(body);lv_obj_set_width(type_drop,336);
         std::string choices;unsigned selected=0;for(unsigned i=0;i<sizeof(types)/sizeof(*types);++i){if(i)choices+='\n';choices+=types[i];if(card.type==types[i])selected=i;}
         lv_dropdown_set_options(type_drop,choices.c_str());lv_dropdown_set_selected(type_drop,selected);
-        input(3,"Exact barcode value",card.barcode,512);input(4,"Notes",card.note,2048,true);input(5,"Expiry",card.expiry,100);
+        input(3,"Exact barcode value",card.barcode,2048,true);
+        // Preserve a previously imported multiline/control-character payload
+        // byte-for-byte if the user is only editing card metadata.
+        barcode_changed=false;
+        lv_obj_add_event_cb(fields[3],[](lv_event_t*){barcode_changed=true;},LV_EVENT_VALUE_CHANGED,nullptr);
+        input(4,"Notes",card.note,2048,true);input(5,"Expiry",card.expiry,100);
         char color[7];snprintf(color,sizeof(color),"%06lx",(unsigned long)card.entry.color);input(6,"Card color (hex)",color,6);
         sensitive=lv_checkbox_create(body);lv_checkbox_set_text(sensitive,"Sensitive - require Watch PIN");if(card.entry.sensitive)lv_obj_add_state(sensitive,LV_STATE_CHECKED);
         favorite=lv_checkbox_create(body);lv_checkbox_set_text(favorite,"Favorite");if(card.entry.favorite)lv_obj_add_state(favorite,LV_STATE_CHECKED);
