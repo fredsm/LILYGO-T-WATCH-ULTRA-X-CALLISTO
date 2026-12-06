@@ -2,7 +2,10 @@
 #include "../../radio_manager.h"
 #include "../../mouse_hid.h"
 #include "../../webpanel.h"
-namespace { bool mouse=false,web=false; }
+#include "../../pin_lock_screen.h"
+#include "../../wifi_manager.h"
+#include <WiFi.h>
+namespace { bool mouse=false,web=false;PanelMode panel_mode=PanelMode::AccessPoint;const char* panel_status="Stopped"; }
 bool mouse_hid_start(){
     if(!tool_policy_enabled("Mouse")||!radio_mode_allows(RadioKind::Bluetooth))return false;mouse=true;return true;}
 void mouse_hid_stop(){mouse=false;}
@@ -14,9 +17,19 @@ bool mouse_hid_is_connected(){return mouse;}
 void mouse_hid_move(int,int){}
 void mouse_hid_click(uint8_t){}
 void mouse_hid_scroll(int){}
-void webpanel_start(){
-    if(!tool_policy_enabled("Panel"))return;web=true;}
-void webpanel_stop(){web=false;}
+bool webpanel_start_mode(PanelMode mode){
+    if(web||pin_lock_active()||!pin_settings_configured()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){panel_status="Unlock / configure PIN and allow WiFi";return false;}
+    if(mode==PanelMode::Lan&&!wifi_manager_connected()){panel_status="Connect WiFi first";return false;}
+    if(mode==PanelMode::AccessPoint&&(wifi_manager_connected()||!radio_session_begin(RadioSession::Panel))){panel_status="WiFi busy";return false;}
+    if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_mode=mode;web=true;panel_status="Ready";return true;
+}
+void webpanel_stop(){if(web&&panel_mode==PanelMode::AccessPoint){WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);}web=false;panel_status="Stopped";}
 bool webpanel_is_running(){return web;}
 void webpanel_tick(){}
+PanelMode webpanel_mode(){return panel_mode;}
 const char* webpanel_ssid(){return "TWatch-SIM";}
+const char* webpanel_address(){return "https://192.168.4.1";}
+const char* webpanel_password(){return "SIMULATED-PASSWORD";}
+const char* webpanel_token(){return "0123456789abcdef0123456789abcdef";}
+const char* webpanel_fingerprint(){return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";}
+const char* webpanel_status(){return panel_status;}

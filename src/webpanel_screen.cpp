@@ -1,121 +1,40 @@
-#include "tool_policy.h"
 #include "webpanel_screen.h"
 #include "webpanel.h"
+#include "tool_policy.h"
 #include "tools_screen.h"
+#include "pin_lock_screen.h"
+#include "power_manager.h"
 #include <lvgl.h>
-#include <WiFi.h>
-#include <stdio.h>
-
-static lv_obj_t *s_screen  = nullptr;
-static lv_obj_t *s_toggle  = nullptr;
-static lv_obj_t *s_tlbl    = nullptr;
-static lv_obj_t *s_info    = nullptr;
-static lv_timer_t *s_timer = nullptr;
-static bool s_active = false;
-
-static void refresh()
-{
-    bool on = webpanel_is_running();
-    lv_color_t c = on ? lv_color_make(0x00, 0xCC, 0x66) : lv_color_make(0x66, 0x66, 0x66);
-    lv_obj_set_style_border_color(s_toggle, c, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_tlbl, c, LV_PART_MAIN);
-    lv_label_set_text(s_tlbl, on ? LV_SYMBOL_WIFI "  AP ON" : LV_SYMBOL_POWER "  AP OFF");
-
-    if (on) {
-        lv_label_set_text_fmt(s_info,
-            "SSID:  %s\n"
-            "pass:  1337panel\n"
-            "open:  http://192.168.4.1\n\n"
-            "clients: %d\n\n"
-            "Dashboard: status, radar &\n"
-            "mic control, command box,\n"
-            "download recordings.",
-            webpanel_ssid(), (int)WiFi.softAPgetStationNum());
-    } else {
-        lv_label_set_text(s_info,
-            "Web control panel.\n\n"
-            "Turn on to broadcast a WiFi\n"
-            "AP; join it and browse to\n"
-            "192.168.4.1 for a live\n"
-            "dashboard + command console.\n\n"
-            "(Takes over WiFi while on.)");
-    }
+#include <cstdio>
+#include <initializer_list>
+static lv_obj_t *screen=nullptr,*info=nullptr,*ap=nullptr,*lan=nullptr,*stop=nullptr;
+static lv_timer_t* timer=nullptr;
+static PanelMode chosen=PanelMode::AccessPoint;
+static bool pending=false;
+static void refresh(){
+    if(!screen)return;
+    bool running=webpanel_is_running();
+    for(auto* b:{ap,lan}){if(running||pending)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_remove_state(b,LV_STATE_DISABLED);}
+    if(running){lv_obj_remove_state(stop,LV_STATE_DISABLED);
+        const char* fp=webpanel_fingerprint();
+        if(webpanel_mode()==PanelMode::AccessPoint)
+            lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nToken:\n%s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n30 min maximum / 5 min idle",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48);
+        else lv_label_set_text_fmt(info,"LAN: %s\nToken:\n%s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n30 min maximum / 5 min idle",webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48);
+    }else{lv_obj_add_state(stop,LV_STATE_DISABLED);lv_label_set_text_fmt(info,"%s\n\nAP: direct private WiFi\nLAN: existing WiFi connection\n\nHTTPS · verify fingerprint\nPIN required to start",webpanel_status());}
 }
-
-static void on_timer(lv_timer_t *) { if (s_active) refresh(); }
-
-static void on_toggle(lv_event_t *)
-{
-    if (webpanel_is_running()) webpanel_stop();
-    else                       webpanel_start();
-    refresh();
+static void verified(bool ok){pending=false;if(!tool_policy_enabled("Panel")||pin_lock_active()||power_screen_off()||power_shutting_down())return;if(ok)webpanel_start_mode(chosen);webpanel_screen_show();}
+static void start(lv_event_t* e){if(webpanel_is_running()||pending)return;chosen=lv_event_get_user_data(e)?PanelMode::Lan:PanelMode::AccessPoint;pending=true;if(!pin_challenge_show("Authorize Panel",verified)){pending=false;refresh();}}
+static lv_obj_t* button(lv_obj_t* parent,const char* text,lv_event_cb_t cb,void* data=nullptr){
+    auto* b=lv_button_create(parent);lv_obj_set_size(b,320,46);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,data);return b;}
+void webpanel_screen_create(){
+    if(screen)return;screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_text_color(screen,lv_color_white(),0);
+    lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_top(screen,26,0);lv_obj_set_style_pad_bottom(screen,40,0);lv_obj_set_style_pad_row(screen,8,0);lv_obj_set_scroll_dir(screen,LV_DIR_VER);
+    auto* title=lv_label_create(screen);lv_label_set_text(title,"WEB PANEL");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_hex(0x20d6b7),0);
+    info=lv_label_create(screen);lv_obj_set_width(info,340);lv_label_set_long_mode(info,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_font(info,&lv_font_montserrat_14,0);lv_obj_set_style_text_align(info,LV_TEXT_ALIGN_CENTER,0);
+    ap=button(screen,"Start direct AP",start);lan=button(screen,"Start LAN",start,reinterpret_cast<void*>(1));stop=button(screen,"Stop Panel",[](lv_event_t*){webpanel_stop();refresh();});
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}screen=info=ap=lan=stop=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    timer=lv_timer_create([](lv_timer_t*){refresh();},1000,nullptr);refresh();
 }
-
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        // Leave the AP running if it's on — it keeps serving in the background.
-        tools_screen_show();
-    }
-}
-
-void webpanel_screen_create()
-{
-    if(s_screen)return;
-    s_screen = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
-    lv_obj_add_event_cb(s_screen,[](lv_event_t*){
-        s_active=false;
-        if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}
-        auto* old=s_screen;s_screen=nullptr;
-        lv_obj_delete_async(old);
-    },LV_EVENT_SCREEN_UNLOADED,nullptr);
-
-    lv_obj_t *title = lv_label_create(s_screen);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_label_set_text(title, LV_SYMBOL_WIFI "  WEB PANEL");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 30);
-
-    s_info = lv_label_create(s_screen);
-    lv_obj_set_style_text_font(s_info, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_info, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
-    lv_obj_set_style_text_align(s_info, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_obj_align(s_info, LV_ALIGN_CENTER, 0, -10);
-
-    s_toggle = lv_obj_create(s_screen);
-    lv_obj_set_size(s_toggle, 200, 60);
-    lv_obj_set_style_radius(s_toggle, 30, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(s_toggle, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_toggle, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_toggle, 2, LV_PART_MAIN);
-    lv_obj_clear_flag(s_toggle, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_toggle, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(s_toggle, LV_ALIGN_BOTTOM_MID, 0, -40);
-    lv_obj_add_event_cb(s_toggle, on_toggle, LV_EVENT_CLICKED, NULL);
-    s_tlbl = lv_label_create(s_toggle);
-    lv_obj_set_style_text_font(s_tlbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_center(s_tlbl);
-    lv_obj_add_flag(s_tlbl, LV_OBJ_FLAG_EVENT_BUBBLE);
-
-    refresh();
-    s_timer = lv_timer_create(on_timer, 1000, nullptr);
-    lv_timer_pause(s_timer);
-}
-
-void webpanel_screen_show()
-{
-    if(!tool_policy_enabled("Panel"))return;
-    if (!s_screen) webpanel_screen_create();
-    s_active = true;
-    if (s_timer) lv_timer_resume(s_timer);
-    refresh();
-    lv_scr_load(s_screen);
-}
-
-bool webpanel_screen_is_active() { return s_active; }
+void webpanel_screen_show(){if(!tool_policy_enabled("Panel"))return;webpanel_screen_create();refresh();lv_screen_load(screen);}
+bool webpanel_screen_is_active(){return screen&&lv_screen_active()==screen;}

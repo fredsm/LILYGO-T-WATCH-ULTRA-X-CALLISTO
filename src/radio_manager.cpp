@@ -96,7 +96,7 @@ bool radio_session_begin(RadioSession session){
     RadioTransition lock;
     if(!lock)return false;
     Guard g;
-    if((session==RadioSession::ESPNow&&modes[0]==RadioMode::Off)||session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
+    if(((session==RadioSession::ESPNow||session==RadioSession::Panel)&&modes[0]==RadioMode::Off)||session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
         ++stats.rejected;return false;
     }
     radio_session=session;session_owner=current();return true;

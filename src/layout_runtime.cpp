@@ -356,6 +356,16 @@ const char* layout_result_message(LayoutResult result){
     }
     return "Unknown error";
 }
+bool layout_active_text(std::string& out){
+    Text active;size_t len=0;const char* data=layout_embedded_data(len);
+    if(status.source!=LayoutSource::Embedded){
+        InternalFlashLease lease;if(!lease)return false;
+        LayoutScratch parsed;if(!parsed.p)return false;
+        if(read_valid(FFat,status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH,active,*parsed.p)!=ReadResult::Loaded)return false;
+        data=active.data;len=active.size;
+    }
+    out.assign(data,len);return true;
+}
 // Update only the favorites key, keeping the rest of the active file intact.
 LayoutResult layout_set_shortcuts(const char* list){
     if(!list||strpbrk(list,"\r\n#="))return LayoutResult::InvalidFile;

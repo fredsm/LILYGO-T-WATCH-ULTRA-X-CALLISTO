@@ -83,5 +83,6 @@ const char* layout_result_message(LayoutResult result);
 LayoutResult layout_store_download(const char*,size_t,bool,LayoutStatus&,LayoutConfig&);
 void layout_finish_download(LayoutResult,bool,const LayoutStatus&,const LayoutConfig&);
 void layout_open_home(HomeInput input);
+bool layout_active_text(std::string& text);
 LayoutResult layout_set_shortcuts(const char* list);
 bool layout_radio_step(bool forward);

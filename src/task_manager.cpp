@@ -13,6 +13,9 @@
 #include "subghz_radio_screen.h"
 #include "band_scanner_screen.h"
 #include "task_manager.h"
+#include "webpanel.h"
+#include "mic_rec.h"
+#include "adsb.h"
 #include "diagnostics_screen.h"
 #include "status_cache.h"
 #include "tools_screen.h"
@@ -75,8 +78,15 @@ static const Task TASKS[] = {
     { "Cam LAN audit",    cam_audit_is_running,    cam_audit_stop },
     { "Ping sweep",       pingsweep_is_running,    pingsweep_stop },
     { "Mouse HID (BLE)",  mouse_hid_is_running,    mouse_hid_stop },
+    { "Panel", webpanel_is_running, webpanel_stop },
+    { "Mic Rec", mic_rec_is_recording, mic_rec_stop },
+    { "ADS-B Radar", adsb_is_running, adsb_stop },
 };
 #define NTASKS (int)(sizeof(TASKS) / sizeof(TASKS[0]))
+unsigned task_manager_count(){return NTASKS;}
+const char* task_manager_name(unsigned i){return i<NTASKS?TASKS[i].name:"";}
+bool task_manager_running(unsigned i){return i<NTASKS&&TASKS[i].running&&TASKS[i].running();}
+bool task_manager_stop(unsigned i){if(i>=NTASKS||!TASKS[i].stop)return false;TASKS[i].stop();return true;}
 
 // ─── widgets ─────────────────────────────────────────────────────────────────
 static lv_obj_t   *s_screen = nullptr;

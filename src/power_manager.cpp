@@ -32,6 +32,7 @@
 #include "platform_hooks.h"
 #endif
 #include "power_manager.h"
+#include "webpanel.h"
 #include "power_hold.h"
 #include "power_lifecycle.h"
 #include "radio_manager.h"
@@ -756,6 +757,7 @@ void deepsleep(){
     const auto now=millis();
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
+        webpanel_stop();
         diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
         if(shutdown_target==ShutdownTarget::Bootloader){
 #ifndef TWATCH_SIMULATOR

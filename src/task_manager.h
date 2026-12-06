@@ -6,3 +6,8 @@
 void task_manager_show();
 void task_manager_create();
 bool task_manager_is_active();
+
+unsigned task_manager_count();
+const char* task_manager_name(unsigned i);
+bool task_manager_running(unsigned i);
+bool task_manager_stop(unsigned i);

@@ -173,6 +173,14 @@ static void save_idle_preference(const char* key,uint32_t ms){
     Preferences p;
     if(p.begin("watchidle",false)){p.putUInt(key,ms);p.end();}
 }
+bool settings_set_idle_timeout(bool autolock,uint32_t ms){
+    const auto* values=autolock?AUTOLOCK_TIMEOUT_MS:SCREENOFF_TIMEOUT_MS;
+    if(ms!=values[0]&&ms!=values[1]&&ms!=values[2])return false;
+    Preferences p;if(!p.begin("watchidle",false))return false;
+    bool ok=p.putUInt(autolock?"autolock":"screenoff",ms)==sizeof(uint32_t);p.end();if(!ok)return false;
+    if(autolock)power_set_autolock_timeout(ms,millis());else power_set_screenoff_timeout(ms,millis());
+    if(screenoff_dropdown&&autolock_dropdown)refresh_idle_dropdowns();settings_save_to_sd();return true;
+}
 static void on_screenoff_timeout_changed(lv_event_t *) {
     uint32_t idx=lv_dropdown_get_selected(screenoff_dropdown);
     if(idx>=3)idx=0;

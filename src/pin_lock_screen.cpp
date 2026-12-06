@@ -2,6 +2,7 @@
 #include "platform_hooks.h"
 #endif
 #include "pin_lock_screen.h"
+#include "webpanel.h"
 #include "watch_display_geometry.h"
 #include "power_manager.h"
 #include "settings_screen.h"
@@ -417,6 +418,7 @@ void pin_lock_restore() {
 void pin_lock_activate() {
     if (!home || active) return;
     active = true;
+    webpanel_stop();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
 #endif

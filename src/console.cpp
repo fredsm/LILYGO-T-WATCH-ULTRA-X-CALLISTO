@@ -64,7 +64,7 @@ static void cmd_help(String &o)
          "  bright <0-255>       screen brightness\n"
          "  buzz                 test the haptic\n"
          "  ring                 scan + make nearest AirTag/keyfinder sound\n"
-         "  panel on|off         this web panel AP\n"
+         "  panel off            stop web panel\n"
          "  reboot               restart the watch\n";
 }
 
@@ -258,7 +258,7 @@ void console_exec(const char *line, String &out)
     else if (eq(av[0], "bright") && ac >= 2)    { instance.setBrightness(constrain(atoi(av[1]), 0, 255)); out += "ok\n"; }
     else if (eq(av[0], "buzz"))                 { instance.vibrator(); out += "buzz\n"; }
     else if (eq(av[0], "ring"))                   cmd_ring(out);
-    else if (eq(av[0], "panel") && ac >= 2)     { if (eq(av[1],"on")) webpanel_start(); else webpanel_stop(); out += "ok\n"; }
+    else if (eq(av[0], "panel") && ac >= 2)     { if (eq(av[1],"off")) { webpanel_stop(); out += "ok\n"; } else out += "Start Panel on watch with PIN\n"; }
     else if (eq(av[0], "reboot"))               { out += "rebooting...\n"; delay(200); ESP.restart(); }
     else                                        { out += "unknown: "; out += av[0]; out += "  (try 'help')\n"; }
 }

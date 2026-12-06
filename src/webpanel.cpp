@@ -1,186 +1,213 @@
-#include "network_access.h"
-#include "tool_policy.h"
 #include "webpanel.h"
-#include "console.h"
-#include "adsb.h"
-#include "mic_rec.h"
+#include "panel_api.h"
+#include "panel_page.h"
+#include "radio_manager.h"
+#include "wifi_manager.h"
+#include "bluetooth_manager.h"
+#include "wifi_beacon_manager.h"
+#include "scan_radio.h"
+#include "tool_policy.h"
+#include "pin_lock_screen.h"
+#include "power_manager.h"
+#include "network_access.h"
+#include "encryption_manager.h"
+#include "memory_manager.h"
 #include <Arduino.h>
-#include <LilyGoLib.h>
 #include <WiFi.h>
-#include <WebServer.h>
-#include <SD.h>
-#include "storage_manager.h"
+#include <esp_wifi.h>
+#include <esp_https_server.h>
+#include <esp_idf_version.h>
+#include <esp_system.h>
+#include <lwip/sockets.h>
+#include <mbedtls/pk.h>
+#include <mbedtls/x509_crt.h>
+#include <mbedtls/sha256.h>
+#include <atomic>
+#include <cstring>
+#include <new>
 
-#define AP_SSID  "13-37-PANEL"
-#define AP_PASS  "1337panel"          // WPA2, min 8 chars — keep the panel private
-
-static WebServer *s_web    = nullptr;
-static bool       s_running = false;
-
-// ---- dashboard page (self-contained, dark, polls /api/status) --------------
-
-static const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head>
-<meta name=viewport content="width=device-width,initial-scale=1">
-<title>13:37 panel</title><style>
-body{background:#000;color:#0f0;font-family:monospace;margin:0;padding:14px}
-h1{font-size:18px;color:#0f0;margin:0 0 10px}
-.card{border:1px solid #060;border-radius:8px;padding:10px;margin:8px 0}
-button{background:#000;color:#0c0;border:1px solid #0a0;border-radius:18px;
- padding:9px 14px;font-family:monospace;font-size:14px;margin:3px}
-button:active{background:#020}
-pre{white-space:pre-wrap;color:#0c0;margin:6px 0 0}
-a{color:#3cf}input{background:#010;color:#0f0;border:1px solid #060;
- border-radius:6px;padding:8px;font-family:monospace;width:60%}
-.k{color:#080}
-</style></head><body>
-<h1>13:37 &middot; control panel</h1>
-<div class=card id=stat><pre>loading...</pre></div>
-<div class=card>
- <button onclick="cmd('radar on')">radar on</button>
- <button onclick="cmd('radar off')">radar off</button>
- <button onclick="cmd('mic start')">mic start</button>
- <button onclick="cmd('mic stop')">mic stop</button>
- <button onclick="cmd('buzz')">buzz</button>
-</div>
-<div class=card>
- <input id=ci placeholder="type a command (help)" onkeydown="if(event.key=='Enter')run()">
- <button onclick="run()">run</button>
- <pre id=out></pre>
-</div>
-<div class=card><b>recordings</b><pre id=recs></pre></div>
-<script>
-function api(p){return fetch(p).then(r=>r.text())}
-function refresh(){api('/api/status').then(t=>{document.querySelector('#stat pre').textContent=t});
- api('/api/recs').then(t=>{document.getElementById('recs').innerHTML=t})}
-function cmd(c){api('/api/cmd?c='+encodeURIComponent(c)).then(t=>{document.getElementById('out').textContent=t;refresh()})}
-function run(){var c=document.getElementById('ci').value;if(c)cmd(c)}
-refresh();setInterval(refresh,2000);
-</script></body></html>)HTML";
-
-// ---- handlers --------------------------------------------------------------
-
-static bool gps_ok()
-{
-    return instance.gps.location.isValid() && instance.gps.location.age() < 5000;
+namespace {
+constexpr unsigned session_ms=30*60*1000, idle_ms=5*60*1000;
+constexpr size_t max_body=8192,max_reply=16384;
+struct Session {
+    char ssid[24]{},password[25]{},token[33]{},fingerprint[65]{},address[40]{};
+    uint8_t cert[1024]{},key[256]{};
+    size_t cert_len=0,key_len=0;
+    uint32_t ip=0,mask=0,started=0;
+    std::atomic<uint32_t> last{0};
+};
+Session* session=nullptr;
+httpd_handle_t server=nullptr;
+std::atomic<bool> active{false},request_stop{false};
+PanelMode mode=PanelMode::AccessPoint;
+bool ap_lease=false;
+const char* state="Stopped";
+enum Mail:uint8_t {Idle,Pending,Running,Done};
+std::atomic<Mail> mail{Idle};
+struct Request { bool post=false;char path[64]{};std::string body;PanelReply reply; };
+Request* request=nullptr;
+unsigned failures=0;uint32_t blocked_until=0;
+uint32_t ip_number(IPAddress ip){return (uint32_t(ip[0])<<24)|(uint32_t(ip[1])<<16)|(uint32_t(ip[2])<<8)|ip[3];}
+void hex(char* out,const uint8_t* data,size_t n){const char* chars="0123456789abcdef";for(size_t i=0;i<n;++i){out[2*i]=chars[data[i]>>4];out[2*i+1]=chars[data[i]&15];}out[2*n]=0;}
+int random_bytes(void*,unsigned char* out,size_t n){esp_fill_random(out,n);return 0;}
+bool make_identity(IPAddress ip){
+    uint8_t bytes[16]{};esp_fill_random(bytes,sizeof(bytes));hex(session->token,bytes,sizeof(bytes));
+    esp_fill_random(bytes,12);hex(session->password,bytes,12);encryption::clear(bytes,sizeof(bytes));
+    snprintf(session->ssid,sizeof(session->ssid),"TWatch-Panel-%04x",unsigned(ESP.getEfuseMac()&0xffff));
+    mbedtls_pk_context pk;mbedtls_pk_init(&pk);
+    mbedtls_x509write_cert crt;mbedtls_x509write_crt_init(&crt);
+    mbedtls_mpi serial;mbedtls_mpi_init(&serial);
+    bool ok=false;uint8_t serial_bytes[16];esp_fill_random(serial_bytes,sizeof(serial_bytes));serial_bytes[0]&=0x7f;serial_bytes[0]|=1;
+    do {
+        if(mbedtls_pk_setup(&pk,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY))||
+           mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1,mbedtls_pk_ec(pk),random_bytes,nullptr)||
+           mbedtls_mpi_read_binary(&serial,serial_bytes,sizeof(serial_bytes)))break;
+        mbedtls_x509write_crt_set_version(&crt,MBEDTLS_X509_CRT_VERSION_3);
+        mbedtls_x509write_crt_set_md_alg(&crt,MBEDTLS_MD_SHA256);
+        mbedtls_x509write_crt_set_subject_key(&crt,&pk);mbedtls_x509write_crt_set_issuer_key(&crt,&pk);
+        // IP subjectAltName DER: SEQUENCE { [7] IPv4 }.
+        const unsigned char san[]={0x30,0x06,0x87,0x04,ip[0],ip[1],ip[2],ip[3]};
+        char cn[48];snprintf(cn,sizeof(cn),"CN=%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);
+        if(mbedtls_x509write_crt_set_serial(&crt,&serial)||mbedtls_x509write_crt_set_subject_name(&crt,cn)||
+           mbedtls_x509write_crt_set_issuer_name(&crt,cn)||
+           mbedtls_x509write_crt_set_validity(&crt,"20200101000000","20491231235959")||
+           mbedtls_x509write_crt_set_basic_constraints(&crt,0,-1)||
+           mbedtls_x509write_crt_set_key_usage(&crt,MBEDTLS_X509_KU_DIGITAL_SIGNATURE)||
+           mbedtls_x509write_crt_set_extension(&crt,"\x55\x1d\x11",3,0,san,sizeof(san)))break;
+        int n=mbedtls_x509write_crt_der(&crt,session->cert,sizeof(session->cert),random_bytes,nullptr);if(n<=0)break;
+        memmove(session->cert,session->cert+sizeof(session->cert)-n,n);session->cert_len=n;
+        uint8_t digest[32];if(mbedtls_sha256_ret(session->cert,n,digest,0))break;hex(session->fingerprint,digest,sizeof(digest));
+        n=mbedtls_pk_write_key_der(&pk,session->key,sizeof(session->key));if(n<=0)break;
+        memmove(session->key,session->key+sizeof(session->key)-n,n);session->key_len=n;ok=true;
+    }while(false);
+    mbedtls_mpi_free(&serial);mbedtls_x509write_crt_free(&crt);mbedtls_pk_free(&pk);return ok;
 }
-
-static bool panel_access(){return network_access_host("Panel",s_web->client().remoteIP().toString().c_str(),"HTTP");}
-static void handle_root()   { if(!panel_access())return; s_web->send_P(200, "text/html", PAGE); }
-
-static void handle_status()
-{
-    if(!panel_access())return;
-    String o;
-    o += "uptime  "; { uint32_t s = millis() / 1000; char b[24];
-        snprintf(b, sizeof(b), "%02u:%02u:%02u", (unsigned)(s/3600),
-                 (unsigned)((s/60)%60), (unsigned)(s%60)); o += b; }
-    o += "\nheap    "; o += String(ESP.getFreeHeap() / 1024); o += " KB";
-    o += "\ntemp    "; o += String(temperatureRead(), 1); o += " C";
-    o += "\nsd      "; o += (instance.isCardReady() ? "ready" : "absent");
-    o += "\ngps     ";
-    if (gps_ok()) { char b[64]; snprintf(b, sizeof(b), "%.5f, %.5f  %u sats",
-        instance.gps.location.lat(), instance.gps.location.lng(),
-        (unsigned)instance.gps.satellites.value()); o += b; }
-    else o += "no fix";
-    o += "\nradar   "; o += (adsb_is_running() ? "on" : "off");
-    o += "  ["; o += adsb_status_text(); o += "]  ";
-    o += String(adsb_count()); o += " ac  "; o += String(adsb_range_nm()); o += "nm";
-    o += "\nmic     "; o += mic_rec_status_text();
-    if (mic_rec_is_recording()) { o += "  "; o += String(mic_rec_bytes()/1024); o += " KB"; }
-    o += "\nclients "; o += String(WiFi.softAPgetStationNum());
-    o += "\n";
-    s_web->send(200, "text/plain", o);
+void headers(httpd_req_t* r){
+    httpd_resp_set_hdr(r,"Cache-Control","no-store");
+    httpd_resp_set_hdr(r,"X-Content-Type-Options","nosniff");
+    httpd_resp_set_hdr(r,"X-Frame-Options","DENY");
+    httpd_resp_set_hdr(r,"Referrer-Policy","no-referrer");
+    httpd_resp_set_hdr(r,"Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
-
-static void handle_cmd()
-{
-    if(!panel_access())return;
-    if (!s_web->hasArg("c")) { s_web->send(400, "text/plain", "missing c"); return; }
-    String out;
-    console_exec(s_web->arg("c").c_str(), out);
-    if (out.length() == 0) out = "ok\n";
-    s_web->send(200, "text/plain", out);
+const char* status_line(int status){switch(status){case 200:return "200 OK";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
+esp_err_t send(httpd_req_t* r,int code,const char* type,const char* data,size_t size){headers(r);httpd_resp_set_status(r,status_line(code));httpd_resp_set_type(r,type);return httpd_resp_send(r,data,size);}
+esp_err_t error(httpd_req_t* r,int code,const char* message){return send(r,code,"text/plain",message,strlen(message));}
+bool local_peer(httpd_req_t* r){
+    sockaddr_storage addr{};socklen_t len=sizeof(addr);if(getpeername(httpd_req_to_sockfd(r),reinterpret_cast<sockaddr*>(&addr),&len))return false;
+    uint32_t remote=0;
+    if(addr.ss_family==AF_INET)remote=ntohl(reinterpret_cast<sockaddr_in*>(&addr)->sin_addr.s_addr);
+    else if(addr.ss_family==AF_INET6){const auto* p=reinterpret_cast<sockaddr_in6*>(&addr)->sin6_addr.s6_addr;for(unsigned i=0;i<10;++i)if(p[i])return false;if(p[10]!=255||p[11]!=255)return false;remote=(uint32_t(p[12])<<24)|(uint32_t(p[13])<<16)|(uint32_t(p[14])<<8)|p[15];}
+    else return false;
+    // Actual attached subnet only, even when global Internet Access is On.
+    return session->mask&&remote&&((remote&session->mask)==(session->ip&session->mask));
 }
-
-static void handle_recs()
-{
-    if(!panel_access())return;
-    StorageAccess sd_access;
-    if (!sd_access) { s_web->send(503,"text/plain","SD unavailable"); return; }
-    String o;
-    if (!instance.isCardReady()) { s_web->send(200, "text/html", "no SD"); return; }
-    File dir = SD.open("/Recordings");
-    if (dir) {
-        for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
-            // f.name() may be a full path or a bare name depending on core
-            // version; normalise to the basename for a clean /dl link.
-            String nm = f.name();
-            int sl = nm.lastIndexOf('/');
-            if (sl >= 0) nm = nm.substring(sl + 1);
-            o += "<a href='/dl?f=" + nm + "'>" + nm + "</a>  <span class=k>"
-               + String((uint32_t)f.size() / 1024) + " KB</span><br>";
-        }
-        dir.close();
+bool alive(){return active.load(std::memory_order_acquire)&&!request_stop.load();}
+bool authorized(httpd_req_t* r){
+    if(!alive()||!local_peer(r))return false;
+    if(blocked_until&&int32_t(millis()-blocked_until)<0)return false;
+    char token[33]{};bool present=httpd_req_get_hdr_value_str(r,"X-Panel-Token",token,sizeof(token))==ESP_OK;
+    uint8_t diff=0;for(size_t i=0;i<32;++i)diff|=uint8_t(token[i]^session->token[i]);encryption::clear(token,sizeof(token));
+    if(!present||diff){if(++failures>=5){blocked_until=millis()+30000;failures=0;}return false;}
+    failures=0;session->last.store(millis());return true;
+}
+esp_err_t root(httpd_req_t* r){if(!alive()||!local_peer(r))return error(r,403,"Local Panel only");return send(r,200,"text/html; charset=utf-8",PANEL_PAGE,sizeof(PANEL_PAGE)-1);}
+esp_err_t api(httpd_req_t* r){
+    if(!authorized(r))return error(r,401,"Invalid session token or temporarily blocked");
+    if(r->content_len>max_body||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
+    if(mail.load()!=Idle)return error(r,503,"Panel busy");
+    request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);request->body.resize(r->content_len);
+    for(size_t offset=0;offset<r->content_len;){int n=httpd_req_recv(r,&request->body[offset],r->content_len-offset);if(n<=0){request->body.clear();return ESP_FAIL;}offset+=size_t(n);}
+    if(request->post&&!strcmp(r->uri,"/api/stop")&&request->body.empty()){
+        auto ret=error(r,200,"Panel stopping");request_stop.store(true);return ret;
     }
-    if (o.length() == 0) o = "(none)";
-    s_web->send(200, "text/html", o);
-}
-
-static void handle_dl()
-{
-    if(!panel_access())return;
-    StorageAccess sd_access;
-    if (!sd_access) { s_web->send(503,"text/plain","SD unavailable"); return; }
-    if (!s_web->hasArg("f")) { s_web->send(400, "text/plain", "missing f"); return; }
-    String f = s_web->arg("f");
-    if (f.indexOf('/') >= 0 || f.indexOf("..") >= 0) {   // no path traversal
-        s_web->send(400, "text/plain", "bad name"); return;
+    if(!alive())return ESP_FAIL;
+    mail.store(Pending,std::memory_order_release);
+    const uint32_t start=millis();
+    while(mail.load(std::memory_order_acquire)!=Done){
+        if(!alive())return ESP_FAIL;
+        if(millis()-start>3000){Mail expected=Pending;if(mail.compare_exchange_strong(expected,Idle))return error(r,503,"UI busy, request not executed");}
+        vTaskDelay(pdMS_TO_TICKS(10));
     }
-    String path = "/Recordings/" + f;
-    if (!SD.exists(path)) { s_web->send(404, "text/plain", "not found"); return; }
-    File file = SD.open(path, FILE_READ);
-    if (!file) { s_web->send(500, "text/plain", "open failed"); return; }
-    s_web->sendHeader("Content-Disposition", "attachment; filename=" + f);
-    s_web->streamFile(file, "audio/wav");
-    file.close();
+    auto& result=request->reply;
+    auto ret=result.body.size()<=max_reply?send(r,result.status,result.type,result.body.c_str(),result.body.size()):error(r,503,"Response exceeds limit");
+    std::string().swap(request->body);result=PanelReply{};mail.store(Idle,std::memory_order_release);return ret;
 }
-
-// ---- lifecycle -------------------------------------------------------------
-
-void webpanel_start()
-{
-    if(!tool_policy_enabled("Panel"))return;
-    if (s_running) return;
-
-    WiFi.mode(WIFI_AP);
-    if (!WiFi.softAP(AP_SSID, AP_PASS)) return;
-
-    s_web = new WebServer(80);
-    s_web->on("/",           handle_root);
-    s_web->on("/api/status", handle_status);
-    s_web->on("/api/cmd",    handle_cmd);
-    s_web->on("/api/recs",   handle_recs);
-    s_web->on("/dl",         handle_dl);
-    s_web->onNotFound(handle_root);
-    s_web->begin();
-
-    s_running = true;
+void release_ap(){
+    if(!ap_lease)return;
+    RadioTransition guard;if(!guard)return;
+    WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);ap_lease=false;
+    if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);
 }
-
-void webpanel_stop()
-{
-    if (!s_running) return;
-    if (s_web) { s_web->stop(); delete s_web; s_web = nullptr; }
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
-    s_running = false;
+void teardown(){
+    active.store(false,std::memory_order_release);
+    if(server){httpd_ssl_stop(server);server=nullptr;}
+    delete request;request=nullptr;mail.store(Idle);
+    if(session){session->~Session();encryption::clear(session,sizeof(Session));tw_memory::release(MemoryOwner::Panel,session,sizeof(Session));session=nullptr;}
+    release_ap();request_stop.store(false);
 }
-
-bool webpanel_is_running() { return s_running; }
-
-void webpanel_tick()
-{
-    if (s_running && s_web) s_web->handleClient();
+bool fail(const char* reason){teardown();state=reason;return false;}
 }
-
-const char *webpanel_ssid() { return AP_SSID; }
+bool webpanel_start_mode(PanelMode selected){
+    if(active.load())return false;
+    if(pin_lock_active()||!pin_settings_configured()||power_shutting_down()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){state="Unlock / configure PIN and allow WiFi";return false;}
+    if(bluetooth_manager_powered()||radio_job_busy()||radio_session_active()!=RadioSession::None||wifi_beacon_active()||scan_radio_running()){state="WiFi busy";return false;}
+    mode=selected;
+    IPAddress ip;
+    if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
+    else {if(wifi_manager_connected()|| (WiFi.getMode()!=WIFI_OFF&&WiFi.getMode()!=WIFI_STA)){state="Disconnect WiFi first";return false;}ip=IPAddress(192,168,4,1);}
+    auto* memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Session));if(!memory){state="Not enough PSRAM";return false;}
+    session=new(memory)Session;request=new(std::nothrow)Request;if(!request)return fail("Not enough memory");
+    if(mode==PanelMode::AccessPoint){
+        RadioTransition guard;if(!guard||!radio_session_begin(RadioSession::Panel))return fail("WiFi busy / Bluetooth active");
+        ap_lease=true;
+        if(!WiFi.mode(WIFI_AP))return fail("AP start failed");
+        ip=WiFi.softAPIP();
+        // Arduino assigns default AP address on start; use explicit config below.
+        ip=IPAddress(192,168,4,1);
+        if(!WiFi.softAPConfig(ip,ip,IPAddress(255,255,255,0)))return fail("AP config failed");
+    }
+    if(!make_identity(ip))return fail("TLS identity generation failed");
+    if(mode==PanelMode::AccessPoint&&!WiFi.softAP(session->ssid,session->password,1,0,1))return fail("AP start failed");
+    session->ip=ip_number(ip);session->mask=mode==PanelMode::AccessPoint?0xffffff00:ip_number(WiFi.subnetMask());
+    if(!session->ip||!session->mask)return fail("No local IP");
+    snprintf(session->address,sizeof(session->address),"https://%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);
+    if(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<56*1024)return fail("Insufficient SRAM for TLS");
+    httpd_ssl_config_t cfg=HTTPD_SSL_CONFIG_DEFAULT();
+#if ESP_IDF_VERSION_MAJOR >= 5
+    cfg.servercert=session->cert;cfg.servercert_len=session->cert_len;
+#else
+    cfg.cacert_pem=session->cert;cfg.cacert_len=session->cert_len;
+#endif
+    cfg.prvtkey_pem=session->key;cfg.prvtkey_len=session->key_len;
+    cfg.httpd.max_open_sockets=1;cfg.httpd.backlog_conn=2;cfg.httpd.task_priority=1;
+    cfg.httpd.recv_wait_timeout=2;cfg.httpd.send_wait_timeout=2;cfg.httpd.uri_match_fn=httpd_uri_match_wildcard;
+    if(httpd_ssl_start(&server,&cfg)!=ESP_OK)return fail("HTTPS start failed");
+    httpd_uri_t h{};h.uri="/";h.method=HTTP_GET;h.handler=root;
+    if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
+    h.uri="/api/*";h.handler=api;
+    if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
+    h.method=HTTP_POST;if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
+    session->started=millis();session->last.store(millis());failures=0;blocked_until=0;request_stop.store(false);active.store(true,std::memory_order_release);
+    state="Ready";return true;
+}
+void webpanel_stop(){teardown();state="Stopped";}
+bool webpanel_is_running(){return active.load();}
+PanelMode webpanel_mode(){return mode;}
+const char* webpanel_ssid(){return session?session->ssid:"";}
+const char* webpanel_password(){return session?session->password:"";}
+const char* webpanel_token(){return session?session->token:"";}
+const char* webpanel_address(){return session?session->address:"";}
+const char* webpanel_fingerprint(){return session?session->fingerprint:"";}
+const char* webpanel_status(){return state;}
+void webpanel_tick(){
+    if(!active.load()){if(ap_lease)release_ap();return;}
+    const uint32_t now=millis();
+    if(request_stop.load()||pin_lock_active()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)||
+       now-session->started>=session_ms||now-session->last.load()>=idle_ms||
+       (mode==PanelMode::Lan&&(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA||ip_number(WiFi.localIP())!=session->ip))||
+       (mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)){webpanel_stop();return;}
+    Mail expected=Pending;if(mail.compare_exchange_strong(expected,Running)){
+        request->reply=panel_api_dispatch(request->post,request->path,request->body);
+        mail.store(Done,std::memory_order_release);
+    }
+}
