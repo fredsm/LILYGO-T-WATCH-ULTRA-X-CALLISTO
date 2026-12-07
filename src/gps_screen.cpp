@@ -275,8 +275,8 @@ void gps_screen_create()
 void gps_screen_show(){from_tools=false;update_status();lv_scr_load(gps_screen);}
 void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
 void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){from_tools=true;update_status();lv_scr_load(gps_screen);}}
-void gps_tools_return(){if(from_tools){if(!tool_folder_show("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
-bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_show("GPS"))tools_screen_show();return true;}
+void gps_tools_return(){if(from_tools){if(!tool_folder_return("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
+bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
 bool gps_screen_has_lock(){return gps_manager_has_fix();}

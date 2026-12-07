@@ -15,7 +15,7 @@ int main(){
     uint32_t at=uint32_t(int64_t(w.first_day)*86400-w.utc_offset+36000);
     weather_set_age(w,at,at+600,0,false);
     assert(w.age_known&&w.age_ms==600000&&w.today_index==0);
-    conditions(w,"10C (L 5/H 15) 65% 1013hPa P 0%");
+    conditions(w,"10C (5C/15C) H 65% 1013hPa P 0%");
     insight(w,"Rain likely tomorrow");
     w.days[3].code=95;insight(w,"Storms possible in 3 days");
     w.days[3].code=0;w.days[2].gust_kmh=70;insight(w,"Strong wind gusts in 2 days");
@@ -24,13 +24,13 @@ int main(){
     w.days[1].high_c=21;w.days[2].high_c=22;w.days[3].high_c=24;insight(w,"Warmer over next 3 days");
     w.days[1].high_c=21;w.days[2].high_c=15;w.days[3].high_c=15;insight(w,"Warmer tomorrow by 6C");
     // Crossing midnight must not keep yesterday's "tomorrow" label.
-    weather_set_age(w,at,at+18*3600,0,false);assert(w.today_index==1);conditions(w,"10C (L 3/H 21) 65% 1013hPa P 0%");insight(w,"Colder over next 2 days");
-    weather_set_age(w,at,at+86400,0,false);conditions(w,"10C (L --/H --) 65% 1013hPa P --");insight(w,"Refresh for fresh outlook");
+    weather_set_age(w,at,at+18*3600,0,false);assert(w.today_index==1);conditions(w,"10C (3C/21C) H 65% 1013hPa P 0%");insight(w,"Colder over next 2 days");
+    weather_set_age(w,at,at+86400,0,false);conditions(w,"10C (--/--) H 65% 1013hPa P --");insight(w,"Refresh for fresh outlook");
     weather_set_age(w,at,0,0,false);assert(!w.age_known);insight(w,"Refresh for fresh outlook");
     assert(!weather_parse_response("{\"current\":{\"temperature_2m\":null}}",w)&&!w.valid);
     std::string partial=json;auto pos=partial.find("[0,85,0,0]");partial.replace(pos,10,"[0,null,0,0]");
     assert(weather_parse_response(partial.c_str(),w)&&w.valid&&!w.forecast_valid);
-    conditions(w,"10C (L --/H --) 65% 1013hPa P --");
+    conditions(w,"10C (--/--) H 65% 1013hPa P --");
     conditions(WeatherSample{},"weather -");
     puts("Weather forecast, hazard priority, trends, calendar rollover, cache and invalid data passed");
 }

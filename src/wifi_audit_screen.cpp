@@ -163,7 +163,7 @@ void wifi_audit_screen_show(){
     }
     lv_scr_load(home);
 }
-void wifi_audit_return(){if(tool_policy_enabled("WiFi Audit"))wifi_audit_screen_show();else tools_screen_show();}
+void wifi_audit_return(){if(tool_launch_direct_child("WiFi Audit")){tool_launch_return_to_origin();return;}if(tool_policy_enabled("WiFi Audit"))wifi_audit_screen_show();else tools_screen_show();}
 void wifi_audit_screen_stop(){if(waiting){wifi_discovery_stop();waiting=false;}}
 bool wifi_audit_screen_is_active(){return home&&(lv_screen_active()==home||lv_screen_active()==detail||lv_screen_active()==group_screen||lv_screen_active()==activity_screen);}
 bool wifi_audit_screen_back(){

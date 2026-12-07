@@ -1039,6 +1039,7 @@ void render_favorites(unsigned page){
             }
         },LV_EVENT_GESTURE,nullptr);
     }
+    tool_launch_clear();
     favorite_page=page;
     lv_obj_clean(favorites_screen);
     unsigned first=page*16;
@@ -1063,7 +1064,7 @@ void render_favorites(unsigned page){
             if(entry.catalog>=0){tool_catalog_open(unsigned(entry.catalog));return;}
             auto* target=entry.tile;
             // Dispatch through the existing Tools tile, preserving its action and lifecycle.
-            if(target)lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);
+            if(target){tool_launch_set_origin(ToolLaunchOrigin::Shortcuts);lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);}
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
     }
     auto* dots=lv_label_create(favorites_screen);
@@ -1100,6 +1101,10 @@ void add_choice(const char* ref,const char* name,bool selected){
 bool tool_shortcuts_active(){return favorites_screen&&lv_screen_active()==favorites_screen;}
 bool tool_shortcuts_show_first(){refresh_favorites();if(visible_favorites.empty())return false;render_favorites(0);return true;}
 bool tool_shortcuts_show_last(){refresh_favorites();if(visible_favorites.empty())return false;render_favorites((visible_favorites.size()-1)/16);return true;}
+bool tool_shortcuts_resume(){
+    refresh_favorites();if(visible_favorites.empty())return false;
+    render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/16)));return true;
+}
 bool tool_shortcuts_step(bool forward){
     if(!tool_shortcuts_active())return false;
     refresh_favorites();
@@ -1375,6 +1380,7 @@ void tools_screen_create()
 
 void tools_screen_show()
 {
+    if(tool_launch_return_to_origin())return;
     tool_launch_clear();
     // Re-sync the switch-tile colours: the Scanner (and others) can stop these
     // detectors behind our back, so reflect the real running state on entry

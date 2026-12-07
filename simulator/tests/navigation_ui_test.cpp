@@ -27,6 +27,8 @@
 #include "../../src/time_screen.h"
 #include "../../src/stopwatch_screen.h"
 #include "../../src/watch_display_geometry.h"
+#include "../../src/layout_config.h"
+#include "../../src/shortcut_registry.h"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -226,6 +228,35 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(tool_shortcuts_active(),"Time Back returns to favorite pages"))return 44;
  sim::back_button_click();pump();
  if(!check(lv_screen_active()==home,"favorites Back returns home"))return 44;
+ // Favorites retain their launch page, including a direct child shortcut.
+ const char* saved_favorites="Layout Manager, Time Tools, WiFi Audit, WiFi, Task Manager, Scanner, SD Manager, Pager";
+ if(!check(layout_set_shortcuts("Layout Manager, Time Tools, WiFi, tool:time/stopwatch, tool:wifi-audit/networks")==LayoutResult::Ok,"configure shortcut origins"))return 82;
+ if(!check(tool_shortcuts_show_first(),"open favorites"))return 82;
+ for(const char* name:{"Layout Manager","WiFi","Stopwatch","WiFi Networks / LAN"}){
+    auto* item=label(lv_screen_active(),name);if(!check(item!=nullptr,name))return 83;
+    lv_obj_send_event(lv_obj_get_parent(item),LV_EVENT_CLICKED,nullptr);pump();
+    if(!check(!tool_shortcuts_active(),"favorite opens tool"))return 83;
+    sim::back_button_click();pump();
+    if(!check(tool_shortcuts_active(),"favorite returns to shortcuts"))return 84;
+ }
+ auto* time_favorite=label(lv_screen_active(),"Time Tools");
+ if(!check(time_favorite!=nullptr,"Time folder favorite"))return 85;
+ lv_obj_send_event(lv_obj_get_parent(time_favorite),LV_EVENT_CLICKED,nullptr);pump();
+ auto* nested_stopwatch=label(lv_screen_active(),"Stopwatch");
+ if(!check(nested_stopwatch!=nullptr,"Stopwatch in Time folder"))return 85;
+ lv_obj_send_event(lv_obj_get_parent(nested_stopwatch),LV_EVENT_CLICKED,nullptr);pump();
+ sim::back_button_click();pump();if(!check(time_screen_is_active(),"nested child returns to parent"))return 85;
+ sim::back_button_click();pump();if(!check(tool_shortcuts_active(),"favorite folder returns to shortcuts"))return 85;
+ sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"long Back from favorites returns home"))return 85;
+ if(!check(layout_set_shortcuts(saved_favorites)==LayoutResult::Ok,"restore default favorites"))return 85;
+ std::string previous_layout;
+ if(!check(layout_active_text(previous_layout),"save layout before home route test"))return 86;
+ const char* home_route="home.swipe_right = stopwatch\n";
+ if(!check(layout_save_text(home_route,strlen(home_route))==LayoutResult::Ok,"configure direct home tool"))return 86;
+ layout_open_home(HomeInput::SwipeRight);pump();
+ if(!check(stopwatch_screen_is_active(),"home opens Stopwatch directly"))return 86;
+ sim::back_button_click();pump();if(!check(lv_screen_active()==home,"direct home tool returns home"))return 86;
+ if(!check(layout_save_text(previous_layout.c_str(),previous_layout.size())==LayoutResult::Ok,"restore layout"))return 86;
  // Use actual horizontal gestures to traverse both rolling chains.
  swipe(80,250,240,0);swipe(55,12,300,0);
  if(!check(nodes_screen_is_active(),"mesh forward to nodes"))return 45;

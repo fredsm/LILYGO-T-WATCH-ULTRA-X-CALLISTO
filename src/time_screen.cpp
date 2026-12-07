@@ -437,6 +437,7 @@ void time_screen_create()
 }
 
 void time_screen_show(){
+    if(tool_launch_direct_child("Time Tools")||tool_launch_home_root()){tool_launch_return_to_origin();return;}
     const ToolId ids[]={ToolId::Alarm,ToolId::Stopwatch,ToolId::Timer,ToolId::Calendar};
     unsigned shown=0;
     for(unsigned i=0;i<4;++i){

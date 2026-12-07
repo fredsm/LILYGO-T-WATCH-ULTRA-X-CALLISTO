@@ -57,11 +57,11 @@ int main(){
  lv_obj_send_event(weather,LV_EVENT_PRESSED,nullptr);
  lv_obj_send_event(weather,LV_EVENT_SHORT_CLICKED,nullptr);pump();
  if(!weather_get().valid||!label_contains(weather,"Rain likely tomorrow")||
-    !label_contains(weather,"22C (L 15/H 27) 55% 1013hPa P 20%"))return 16;
+    !label_contains(weather,"22C (15C/27C) H 55% 1013hPa P 20%"))return 16;
  // Check the LVGL font width including refresh icon (worst case negative temperature).
  auto* reading=lv_obj_get_child(weather,0);
  const auto* font=lv_obj_get_style_text_font(reading,LV_PART_MAIN);
- const char* worst=LV_SYMBOL_REFRESH " -100C (L -100/H -100) 100% 1100hPa P 100%";
+ const char* worst=LV_SYMBOL_REFRESH " -100C (-100C/-100C) H 100% 1100hPa P 100%";
  lv_point_t size{};lv_text_get_size(&size,lv_label_get_text(reading),font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
  if(size.x>lv_obj_get_width(reading)||font!=&lv_font_montserrat_16)return 17;
  lv_text_get_size(&size,worst,&lv_font_montserrat_14,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);

@@ -132,4 +132,4 @@ bool nfc_saved_screen_is_active(){return screen&&lv_screen_active()==screen;}
 void nfc_saved_screen_stop(){
     if(pending){nfc_reader_cancel(pending);NfcReadResult discarded;nfc_reader_take(pending,discarded);pending=0;}
 }
-bool nfc_saved_screen_back(){if(!nfc_saved_screen_is_active())return false;nfc_saved_screen_stop();if(!tool_folder_show("NFC"))tools_screen_show();return true;}
+bool nfc_saved_screen_back(){if(!nfc_saved_screen_is_active())return false;nfc_saved_screen_stop();if(!tool_folder_return("NFC"))tools_screen_show();return true;}

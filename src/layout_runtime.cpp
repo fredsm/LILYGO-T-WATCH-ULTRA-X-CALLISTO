@@ -395,7 +395,7 @@ LayoutResult layout_set_shortcuts(const char* list){
 }
 bool layout_radio_step(bool forward){
     if(gps_tools_back())return true;
-    if(tool_launch_from_tools()&&(wifi_radio_screen_is_active()||gps_screen_is_active()||
+    if((tool_launch_from_tools()||tool_launch_home_root())&&(wifi_radio_screen_is_active()||gps_screen_is_active()||
        lora_screen_is_active()||bluetooth_screen_is_active()||nfc_screen_is_active())){
         if(!forward)tools_screen_show();
         return true;
@@ -424,7 +424,12 @@ void layout_open_home(HomeInput input){
 #ifdef TWATCH_ADDON_SDK
     if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
 #endif
-    switch(current.home[i]){
+    const auto target=current.home[i];
+    // Power's radio chain and the original horizontal Time/Mesh stacks remain intact.
+    const bool direct=target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
+        (input!=HomeInput::Power&&(target==HomeTarget::Gps||target==HomeTarget::LoRa||target==HomeTarget::WifiRadio||target==HomeTarget::Bluetooth||target==HomeTarget::Nfc));
+    if(direct)tool_launch_set_origin(ToolLaunchOrigin::Home);
+    switch(target){
         case HomeTarget::None:break;
         case HomeTarget::Time:if(input!=HomeInput::SwipeLeft||!tool_shortcuts_show_first())time_screen_show_from_clock();break;
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
@@ -443,4 +448,5 @@ void layout_open_home(HomeInput input){
         case HomeTarget::Diagnostics:diagnostics_screen_show();break;
         case HomeTarget::TaskManager:task_manager_show();break;
     }
+    if(direct)tool_launch_capture_root();
 }

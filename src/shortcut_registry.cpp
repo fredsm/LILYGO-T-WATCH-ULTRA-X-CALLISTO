@@ -70,31 +70,58 @@ const OpenAction actions[]={
 static_assert(sizeof(actions)/sizeof(*actions)==TOOL_CATALOG_COUNT,"Tool inventory mismatch");
 lv_obj_t* folder=nullptr;
 lv_obj_t* folder_status=nullptr;
-bool from_tools=false;
+ToolLaunchOrigin launch_origin=ToolLaunchOrigin::None;
+unsigned launch_id=TOOL_CATALOG_COUNT;
+lv_obj_t* launch_root=nullptr;
+bool time_child=false;
 }
 bool tool_catalog_available(unsigned index){
     auto* e=tool_catalog_entry(index);if(!e)return false;
     int root=layout_tool_id(e->parent?e->parent:e->reference);
     return root>=0&&!layout_config().hidden[root]&&tool_policy_enabled(e->reference);
 }
-bool tool_launch_from_tools(){return from_tools;}
-void tool_launch_clear(){from_tools=false;}
+void clock_screen_show();
+bool tool_launch_from_tools(){return launch_origin==ToolLaunchOrigin::Tools||launch_origin==ToolLaunchOrigin::Shortcuts;}
+void tool_launch_clear(){launch_origin=ToolLaunchOrigin::None;launch_id=TOOL_CATALOG_COUNT;launch_root=nullptr;time_child=false;}
+void tool_launch_set_origin(ToolLaunchOrigin origin){tool_launch_clear();launch_origin=origin;}
+void tool_launch_capture_root(){launch_root=lv_screen_active();}
+bool tool_launch_return_to_origin(){
+    const auto origin=launch_origin;
+    if(origin!=ToolLaunchOrigin::Shortcuts&&origin!=ToolLaunchOrigin::Home)return false;
+    tool_launch_clear();
+    if(origin==ToolLaunchOrigin::Shortcuts&&tool_shortcuts_resume())return true;
+    clock_screen_show();return true;
+}
+bool tool_launch_direct_child(const char* parent){
+    if(launch_origin!=ToolLaunchOrigin::Shortcuts||launch_root!=lv_screen_active())return false;
+    const auto* entry=tool_catalog_entry(launch_id);
+    return entry&&entry->parent&&!strcmp(entry->parent,parent);
+}
+bool tool_launch_home_root(){return launch_origin==ToolLaunchOrigin::Home&&launch_root==lv_screen_active();}
+bool tool_launch_time_child(){return time_child;}
 bool tool_catalog_open(unsigned index){
     if(!tool_catalog_available(index))return false;
-    // Favorites are home navigation, not a Tools-list entry.
-    if(tools_screen_is_active())from_tools=true;
-    else if(tool_shortcuts_active())from_tools=false;
-    actions[index]();return true;
+    const bool catalog=tools_screen_is_active(), shortcut=tool_shortcuts_active();
+    auto* before=lv_screen_active();
+    if(catalog||shortcut){tool_launch_set_origin(catalog?ToolLaunchOrigin::Tools:ToolLaunchOrigin::Shortcuts);launch_id=index;}
+    actions[index]();
+    if(catalog||shortcut){
+        if(lv_screen_active()!=before)tool_launch_capture_root();
+        else tool_launch_clear();
+    }
+    return true;
 }
 bool tool_catalog_open(ToolId id){return tool_catalog_open(static_cast<unsigned>(id));}
 bool tool_catalog_open_from_folder(ToolId id){
     unsigned index=static_cast<unsigned>(id);
     const auto* entry=tool_catalog_entry(index);
     if(!entry||!entry->parent||!tool_policy_enabled(entry->reference))return false;
+    if(!strcmp(entry->parent,"Time Tools"))time_child=true;
     actions[index]();return true;
 }
 bool tool_folder_active(){return folder&&lv_screen_active()==folder;}
 bool tool_folder_back(){if(!tool_folder_active())return false;tools_screen_show();return true;}
+bool tool_folder_return(const char* parent){if(tool_launch_direct_child(parent))return tool_launch_return_to_origin();return tool_folder_show(parent);}
 bool tool_folder_show(const char* parent){
     parent=canonical_tool_reference(parent);
     int root=tool_catalog_index(parent);

@@ -82,4 +82,4 @@ void nfc_emulator_screen_show_profile(int slot){
 void nfc_emulator_screen_show(){nfc_emulator_screen_show_profile(-1);}
 bool nfc_emulator_screen_is_active(){return screen&&lv_screen_active()==screen;}
 void nfc_emulator_screen_stop(){nfc_emulator_stop();}
-bool nfc_emulator_screen_back(){if(!nfc_emulator_screen_is_active())return false;nfc_emulator_stop();if(!tool_folder_show("NFC"))tools_screen_show();return true;}
+bool nfc_emulator_screen_back(){if(!nfc_emulator_screen_is_active())return false;nfc_emulator_stop();if(!tool_folder_return("NFC"))tools_screen_show();return true;}

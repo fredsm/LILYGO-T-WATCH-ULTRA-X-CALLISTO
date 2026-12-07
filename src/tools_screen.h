@@ -10,6 +10,7 @@ void tools_screen_apply_layout();
 // Title-free Home favorites, 16 tiles per page.
 bool tool_shortcuts_show_first();
 bool tool_shortcuts_show_last();
+bool tool_shortcuts_resume();
 bool tool_shortcuts_step(bool forward);
 bool tool_shortcuts_active();
 void tool_shortcuts_edit();

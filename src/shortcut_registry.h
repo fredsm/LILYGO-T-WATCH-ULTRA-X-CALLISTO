@@ -68,7 +68,15 @@ bool tool_catalog_open_from_folder(ToolId id);
 bool tool_folder_show(const char* parent);
 bool tool_folder_active();
 bool tool_folder_back();
+bool tool_folder_return(const char* parent);
 
-// The same screen may be reached from Home or the Tools catalog.
-bool tool_launch_from_tools();
+// The same screen can be opened from the catalog, favorites or Home.
+enum class ToolLaunchOrigin : unsigned char { None, Tools, Shortcuts, Home };
+bool tool_launch_from_tools(); // catalog OR favorite, for shared navigation paths
 void tool_launch_clear();
+void tool_launch_set_origin(ToolLaunchOrigin origin);
+void tool_launch_capture_root();
+bool tool_launch_return_to_origin();
+bool tool_launch_direct_child(const char* parent);
+bool tool_launch_home_root();
+bool tool_launch_time_child();

@@ -1314,7 +1314,7 @@ static void navigation_back_step(){
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (diagnostics_screen_is_active()) {
-        task_manager_show();
+        if(tool_launch_home_root())tool_launch_return_to_origin();else task_manager_show();
     } else if (settings_screen_is_active()) {
         clock_screen_show();
     } else if (time_screen_is_active()) {
@@ -1364,20 +1364,20 @@ static void navigation_back_step(){
     } else if(ble_signature_screen_is_active()){
         ble_signature_screen_stop();ble_pair_screen_show();
     } else if(ble_spoof_screen_is_active()){
-        ble_spoof_screen_stop();if(!tool_folder_show("BLE Spoof"))tools_screen_show();
+        ble_spoof_screen_stop();if(!tool_folder_return("BLE Spoof"))tools_screen_show();
     } else if (ble_pair_screen_is_active()) {
         // Detach the passive BLE scan consumer before leaving.
         ble_pair_screen_stop();
-        if(!tool_folder_show("BLE Audit"))tools_screen_show();
+        if(!tool_folder_return("BLE Audit"))tools_screen_show();
     } else if (drone_screen_is_active()) {
         drone_screen_stop();
-        if(!tool_folder_show("BLE Audit"))tools_screen_show();
+        if(!tool_folder_return("BLE Audit"))tools_screen_show();
     } else if (gatt_explorer_screen_is_active()) {
         gatt_explorer_screen_stop();
-        if(!tool_folder_show("BLE Audit"))tools_screen_show();
+        if(!tool_folder_return("BLE Audit"))tools_screen_show();
     } else if (rid_spoof_screen_is_active()) {
         rid_spoof_screen_stop();
-        if(!tool_folder_show("BLE Spoof"))tools_screen_show();
+        if(!tool_folder_return("BLE Spoof"))tools_screen_show();
     } else if (subghz_radio_screen_back() || lora_radio_screen_back()) {
         return;
     } else if (band_scanner_screen_is_active()) {
@@ -1386,7 +1386,7 @@ static void navigation_back_step(){
     } else if (mifare_screen_is_active()) {
         // Deactivate + power the NFC field down before leaving.
         mifare_screen_stop();
-        if(!tool_folder_show("NFC"))tools_screen_show();
+        if(!tool_folder_return("NFC"))tools_screen_show();
     } else if (badusb_screen_is_active()) {
         // Abort any in-progress keystroke injection before leaving.
         badusb_screen_stop();
@@ -1394,11 +1394,13 @@ static void navigation_back_step(){
     } else if (nfc_memory_screen_is_active()) {
         nfc_memory_screen_stop();
         nfc_tools_return();
-    } else if(tool_launch_from_tools()&&(alarm_screen_is_active()||stopwatch_screen_is_active()||timer_screen_is_active()||calendar_screen_is_active())){
-        time_screen_show();
+    } else if(alarm_screen_is_active()||stopwatch_screen_is_active()||timer_screen_is_active()||calendar_screen_is_active()){
+        if(tool_launch_direct_child("Time Tools")||tool_launch_home_root())tool_launch_return_to_origin();
+        else if(tool_launch_time_child()||tool_launch_from_tools())time_screen_show();
+        else clock_screen_show();
     } else if (lv_screen_active() == clock_screen) {
         layout_open_home(HomeInput::Back);
-    } else if(tool_launch_from_tools()){
+    } else if(tool_launch_from_tools()||tool_launch_home_root()){
         if(pager_screen_is_active())pager_stop();
         if(mouse_screen_is_active())mouse_hid_stop();
         tools_screen_show();

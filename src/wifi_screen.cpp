@@ -266,6 +266,8 @@ static void refresh_internet(){
     bool on=network_access_enabled();
     if(on)lv_obj_add_state(internet_sw,LV_STATE_CHECKED);else lv_obj_clear_state(internet_sw,LV_STATE_CHECKED);
     lv_label_set_text(internet_lbl,on?"Internet Access: ON":"Internet Access: OFF");
+    const auto color=lv_color_hex(on?0x00ff66:0xf0f4f8);
+    if(lv_color_to_u32(lv_obj_get_style_text_color(internet_lbl,LV_PART_MAIN))!=lv_color_to_u32(color))lv_obj_set_style_text_color(internet_lbl,color,LV_PART_MAIN);
 }
 static void on_refresh(lv_timer_t *)
 {
@@ -273,6 +275,8 @@ static void on_refresh(lv_timer_t *)
     refresh_internet();
     radio_mode_refresh(power_sw,RadioKind::Wifi);
     lv_label_set_text(radio_label,radio_control_status(RadioKind::Wifi));
+    const auto color=lv_color_hex(radio_control_pending(RadioKind::Wifi)?0xffcc44:radio_control_powered(RadioKind::Wifi)?0x00ff66:0xf0f4f8);
+    if(lv_color_to_u32(lv_obj_get_style_text_color(radio_label,LV_PART_MAIN))!=lv_color_to_u32(color))lv_obj_set_style_text_color(radio_label,color,LV_PART_MAIN);
     if(radio_control_driver_busy())return;
     if(s_state!=WST_SCANNING&&s_state!=WST_PASSWORD&&wifi_manager_connection_state()==WifiConnectionState::Connecting)s_state=WST_CONNECTING;
     if(s_state==WST_IDLE&&wifi_manager_connected())s_state=WST_CONNECTED;

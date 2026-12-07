@@ -60,4 +60,4 @@ void api_tools_screen_show(){if(!tool_policy_enabled("API Tools"))return;if(!scr
     lv_obj_align(profiles_button,LV_ALIGN_TOP_MID,0,118+90*shown);lv_obj_add_flag(empty,LV_OBJ_FLAG_HIDDEN);
     lv_scr_load(screen);}
 bool api_tools_screen_is_active(){return screen&&lv_screen_active()==screen;}
-bool api_tools_screen_back(){if(profiles_screen&&lv_screen_active()==profiles_screen){api_tools_screen_show();return true;}if(api_tools_screen_is_active()){tools_screen_show();return true;}if(adsb_screen_is_active()||calmati_remote_screen_is_active()){adsb_screen_stop();api_tools_screen_show();return true;}return false;}
+bool api_tools_screen_back(){if(profiles_screen&&lv_screen_active()==profiles_screen){api_tools_screen_show();return true;}if(api_tools_screen_is_active()){tools_screen_show();return true;}if(adsb_screen_is_active()||calmati_remote_screen_is_active()){adsb_screen_stop();if(tool_launch_direct_child("API Tools"))tool_launch_return_to_origin();else api_tools_screen_show();return true;}return false;}
