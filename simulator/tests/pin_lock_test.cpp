@@ -3,6 +3,7 @@
 #include "../../src/sim/mock/hardware.hpp"
 #include "../../src/watch_display_geometry.h"
 #include "../../src/power_manager.h"
+#include "../../src/status_cache.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/startup.hpp"
@@ -82,6 +83,22 @@ int main() {
     pin_lock_restore();CHECK(pin_lock_active());tap(205,250);
     CHECK(pin_lock_unlock_screen_active());
     CHECK(shows_current_time());
+    // The bottom battery mirrors the cached watch-face state, including
+    // charging, and does not overlap the keypad.
+    sim::hardware.watch.set_battery(42);sim::hardware.watch.set_charging(true);
+    status_cache_sample_battery();lv_tick_inc(1000);pin_lock_enforce();pump();
+    auto* battery=find(lv_screen_active(),"42% " LV_SYMBOL_CHARGE);CHECK(battery);
+    lv_obj_update_layout(lv_screen_active());
+    lv_area_t battery_bounds,key_bounds;
+    auto* battery_body=lv_obj_get_parent(battery);
+    lv_obj_get_coords(lv_obj_get_parent(battery_body),&battery_bounds);
+    lv_obj_get_coords(lv_obj_get_parent(find(lv_screen_active(),"0")),&key_bounds);
+    CHECK(battery_bounds.y1>key_bounds.y2&&battery_bounds.y2<502);
+    CHECK(watch_display_contains(battery_bounds.x1,battery_bounds.y2)&&watch_display_contains(battery_bounds.x2,battery_bounds.y2));
+    CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(battery_body,0),0))==lv_color_to_u32(lv_color_hex(0x997700)));
+    sim::hardware.watch.set_battery(75);sim::hardware.watch.set_charging(false);
+    status_cache_sample_battery();lv_tick_inc(1000);pin_lock_enforce();pump();
+    CHECK(find(lv_screen_active(),"75%"));
     screenoff();lightsleep();
     CHECK(power_screen_off()&&power_is_asleep()&&pin_lock_active());
     CHECK(power_touch_wake(lv_tick_get()));pump();
