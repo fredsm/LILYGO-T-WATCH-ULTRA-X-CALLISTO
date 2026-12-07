@@ -5,6 +5,9 @@ command console. It uses the same firmware managers as the physical UI.
 ## Phase 1–4: initial implementation
 - Open Panel on the unlocked watch, with a configured (non-default) watch PIN.
   Choose **Start direct AP** or **Start LAN**, and re-enter the watch PIN.
+  If no PIN has been set, Panel shows **Set watch PIN** and returns to Panel
+  when Back is pressed after configuring it. The status explains unmet radio
+  and connection prerequisites instead of silently ignoring the start tap.
 - Direct AP creates a private WPA2 WiFi network with a fresh random password.
   It is exclusive with other WiFi jobs; it does not bridge networks. Disconnect
   an existing STA connection first. LAN uses the watch's existing connected

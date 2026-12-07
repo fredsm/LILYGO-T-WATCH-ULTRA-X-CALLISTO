@@ -19,6 +19,7 @@ lv_obj_t* pin_lock_icon_create(lv_obj_t* parent, lv_color_t color, int size);
 bool pin_settings_configured();
 bool pin_settings_is_active();
 void pin_settings_show();
+void pin_settings_show_from(void (*return_to)());
 bool pin_settings_back();
 // Scoped UI challenge for sensitive local records. Uses the configured watch
 // PIN. A user-configured PIN is required; the factory default is not accepted.

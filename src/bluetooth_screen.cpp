@@ -155,24 +155,25 @@ void bluetooth_screen_create()
     // at the 48 pt size used by the rest of the radio screens.
     lv_obj_t *title = lv_label_create(bt_screen_root);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_36, LV_PART_MAIN);
     lv_label_set_text(title, "Bluetooth");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
 
     toggle_sw=radio_mode_selector(bt_screen_root,RadioKind::Bluetooth);
-    lv_obj_set_size(toggle_sw,190,46);
+    lv_obj_set_size(toggle_sw,132,46);
     lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
     status_label = lv_label_create(bt_screen_root);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 98, 87);
+    lv_obj_set_width(status_label,190);lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 70, 80);
     update_status();
 
     // Data panel — same dimensions and 7 rows as LoRa/WiFi so the table
     // bottom lands at the same y across all four radio screens.
     lv_obj_t *data_panel = lv_obj_create(bt_screen_root);
-    lv_obj_set_size(data_panel, 380, 252);
+    lv_obj_set_size(data_panel, 350, 252);
     lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 136);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);

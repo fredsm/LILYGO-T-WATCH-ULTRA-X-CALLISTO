@@ -68,3 +68,7 @@ bool tool_catalog_open_from_folder(ToolId id);
 bool tool_folder_show(const char* parent);
 bool tool_folder_active();
 bool tool_folder_back();
+
+// The same screen may be reached from Home or the Tools catalog.
+bool tool_launch_from_tools();
+void tool_launch_clear();

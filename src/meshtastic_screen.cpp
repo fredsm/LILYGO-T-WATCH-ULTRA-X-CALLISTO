@@ -1,3 +1,5 @@
+#include "shortcut_registry.h"
+#include "tools_screen.h"
 #include "edge_navigation.h"
 #include "meshtastic_screen.h"
 #include "tool_policy.h"
@@ -50,8 +52,9 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)edge_navigation_consume_gesture(e);
-    if (dir == LV_DIR_LEFT)
-        clock_screen_show();
+    if (dir == LV_DIR_LEFT){
+        if(tool_launch_from_tools())tools_screen_show();else clock_screen_show();
+    }
     else if (dir == LV_DIR_RIGHT)
         nodes_screen_show();
 }

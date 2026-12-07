@@ -234,6 +234,7 @@ lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt
 enum class PinStage { Current, New, Confirm, Saved, Idle };
 lv_obj_t *pin_screen=nullptr,*pin_dots=nullptr,*pin_prompt=nullptr;
 PinStage stage=PinStage::Idle;
+void (*pin_settings_return)()=nullptr;
 char pending[PIN_LENGTH+1]={},candidate[PIN_LENGTH+1]={};
 unsigned pending_length=0;
 void reset_pin_flow(){
@@ -460,12 +461,14 @@ void pin_lock_enforce() {
 
 bool pin_settings_configured(){return configured;}
 bool pin_settings_is_active(){return pin_screen&&lv_screen_active()==pin_screen;}
-void pin_settings_show(){
+void pin_settings_show(){pin_settings_show_from(nullptr);}
+void pin_settings_show_from(void (*return_to)()){
     if(active||!home||power_screen_off()||power_shutting_down()||power_is_asleep())return;
     if(!pin_screen){
         pin_screen=build_pin_keypad("WATCH PIN",pin_dots,pin_prompt,pin_digit_pressed);
         lv_obj_add_event_cb(pin_screen,[](lv_event_t*){reset_pin_flow();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     }
+    pin_settings_return=return_to;
     reset_pin_flow();
     stage=configured?PinStage::Current:PinStage::New;
     reset_pending();pin_prompt_text(stage_text());
@@ -478,7 +481,8 @@ void pin_settings_show(){
 }
 bool pin_settings_back(){
     if(!pin_settings_is_active())return false;
-    reset_pin_flow();settings_screen_show();return true;
+    auto done=pin_settings_return;pin_settings_return=nullptr;
+    reset_pin_flow();if(done)done();else settings_screen_show();return true;
 }
 
 

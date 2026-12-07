@@ -103,6 +103,11 @@ int main(){
     CHECK(safe("Wi-Fi password",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(lv_textarea_get_password_mode(field()));
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
+    CHECK(open("vault"));CHECK(click("Create Vault"));
+    auto* pass=field("Master passphrase");CHECK(pass);lv_obj_send_event(pass,LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(safe("Vault passphrase",LV_KEYBOARD_MODE_TEXT_LOWER));
+    CHECK(tap_key("q")&&tap_key("p")&&!strcmp(lv_textarea_get_text(pass),"qp"));
+    CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("configuration"));focus(field());CHECK(safe("Mesh configuration",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("nfc_write"));focus(field());CHECK(safe("NFC text",LV_KEYBOARD_MODE_TEXT_LOWER));

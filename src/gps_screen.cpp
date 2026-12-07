@@ -217,26 +217,26 @@ void gps_screen_create()
     // Title
     lv_obj_t *title = lv_label_create(gps_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_36, LV_PART_MAIN);
     lv_label_set_text(title, "GPS");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
 
     toggle_sw=radio_mode_selector(gps_screen,RadioKind::Gps);
-    lv_obj_set_size(toggle_sw,190,42);
+    lv_obj_set_size(toggle_sw,132,42);
     lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
     status_label=lv_label_create(gps_screen);
     lv_obj_set_style_text_color(status_label,lv_color_make(0x00,0xAA,0x00),0);
     lv_obj_set_style_text_font(status_label,&lv_font_montserrat_14,0);
-    lv_obj_set_width(status_label,168);
+    lv_obj_set_width(status_label,190);
     lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);
-    lv_obj_align(status_label,LV_ALIGN_TOP_MID,98,75);
+    lv_obj_align(status_label,LV_ALIGN_TOP_MID,70,80);
     lv_obj_add_event_cb(toggle_sw,[](lv_event_t*){update_status();},LV_EVENT_VALUE_CHANGED,nullptr);
     update_status();
 
     // Scrollable data panel — occupies the bottom portion of the screen
     lv_obj_t *data_panel = lv_obj_create(gps_screen);
-    lv_obj_set_size(data_panel, 380, 205);
+    lv_obj_set_size(data_panel, 350, 205);
     lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 135);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);

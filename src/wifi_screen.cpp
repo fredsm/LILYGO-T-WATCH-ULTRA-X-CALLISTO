@@ -357,10 +357,10 @@ void wifi_screen_create()
     lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
     lv_label_set_text(title, "WiFi");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_36,0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, -102, 12);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 18);
     power_sw=radio_mode_selector(wifi_screen,RadioKind::Wifi);
-    lv_obj_set_size(power_sw,180,36);lv_obj_align(power_sw,LV_ALIGN_TOP_MID,84,9);
-    radio_label=lv_label_create(wifi_screen);lv_obj_set_style_text_font(radio_label,&lv_font_montserrat_14,0);lv_obj_align(radio_label,LV_ALIGN_TOP_MID,84,46);
+    lv_obj_set_size(power_sw,132,40);lv_obj_align(power_sw,LV_ALIGN_TOP_MID,-90,65);
+    radio_label=lv_label_create(wifi_screen);lv_obj_set_style_text_font(radio_label,&lv_font_montserrat_14,0);lv_obj_set_width(radio_label,190);lv_obj_set_style_text_align(radio_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_align(radio_label,LV_ALIGN_TOP_MID,70,76);
 
     // AUTO-connect switch — bottom-centre (the corners are under the rounded
     // bezel and can't be tapped). "AUTO WiFi" label to the left of the switch.
@@ -368,11 +368,11 @@ void wifi_screen_create()
     lv_obj_set_style_text_font(auto_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(auto_lbl, lv_color_make(0xAA, 0xAA, 0xAA), LV_PART_MAIN);
     lv_label_set_text(auto_lbl, "AUTO WiFi");
-    lv_obj_align(auto_lbl, LV_ALIGN_BOTTOM_MID, -46, -20);
+    lv_obj_align(auto_lbl, LV_ALIGN_BOTTOM_MID, -46, -28);
 
     lv_obj_t *auto_sw = lv_switch_create(wifi_screen);
     lv_obj_set_size(auto_sw, 56, 28);
-    lv_obj_align(auto_sw, LV_ALIGN_BOTTOM_MID, 40, -18);
+    lv_obj_align(auto_sw, LV_ALIGN_BOTTOM_MID, 40, -26);
     lv_obj_set_style_bg_color(auto_sw, lv_color_make(0x00, 0xCC, 0x44), LV_PART_INDICATOR | LV_STATE_CHECKED);
     if (wifi_creds_autoconnect_enabled()) lv_obj_add_state(auto_sw, LV_STATE_CHECKED);
     lv_obj_add_event_cb(auto_sw, on_auto_switch, LV_EVENT_VALUE_CHANGED, NULL);
@@ -392,22 +392,22 @@ void wifi_screen_create()
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0x88, 0x00), LV_PART_MAIN);
     lv_label_set_text(status_label, "Tap SCAN to survey nearby networks");
-    lv_obj_set_width(status_label,370);lv_label_set_long_mode(status_label,LV_LABEL_LONG_DOT);lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_align(status_label, LV_ALIGN_TOP_MID, 0, 62);
+    lv_obj_set_width(status_label,350);lv_label_set_long_mode(status_label,LV_LABEL_LONG_DOT);lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_align(status_label, LV_ALIGN_TOP_MID, 0, 111);
 
     // Password field (hidden until a secured network is chosen)
     pw_label = lv_label_create(wifi_screen);
     lv_obj_set_style_text_font(pw_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(pw_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_label_set_text(pw_label, "Password");
-    lv_obj_align(pw_label, LV_ALIGN_TOP_MID, 0, 78);
+    lv_obj_align(pw_label, LV_ALIGN_TOP_MID, 0, 132);
     lv_obj_add_flag(pw_label, LV_OBJ_FLAG_HIDDEN);
 
     pw_ta = lv_textarea_create(wifi_screen);
     lv_textarea_set_one_line(pw_ta, true);
     lv_textarea_set_password_mode(pw_ta, true);
     lv_textarea_set_max_length(pw_ta, 63);
-    lv_obj_set_size(pw_ta, 376, 44);
-    lv_obj_align(pw_ta, LV_ALIGN_TOP_MID, 0, 100);
+    lv_obj_set_size(pw_ta, 350, 44);
+    lv_obj_align(pw_ta, LV_ALIGN_TOP_MID, 0, 154);
     lv_obj_set_style_text_font(pw_ta, &lv_font_montserrat_20, LV_PART_MAIN);
     lv_obj_set_style_bg_color(pw_ta, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_text_color(pw_ta, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
@@ -417,19 +417,19 @@ void wifi_screen_create()
 
     // Button row
     btn_row = lv_obj_create(wifi_screen);
-    lv_obj_set_size(btn_row, 404, 50);
+    lv_obj_set_size(btn_row, 350, 50);
     lv_obj_set_style_bg_opa(btn_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(btn_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(btn_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(btn_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(btn_row, LV_ALIGN_TOP_MID, 0, 80);
+    lv_obj_align(btn_row, LV_ALIGN_TOP_MID, 0, 134);
 
-    btn1 = make_button(btn_row, 196, 48, lv_color_make(0x00, 0x88, 0xCC), &btn1_label);
+    btn1 = make_button(btn_row, 166, 48, lv_color_make(0x00, 0x88, 0xCC), &btn1_label);
     lv_obj_align(btn1, LV_ALIGN_CENTER, 0, 0);
     lv_obj_add_event_cb(btn1, on_btn1, LV_EVENT_CLICKED, NULL);
     lv_label_set_text(btn1_label, "SCAN");
 
-    btn2 = make_button(btn_row, 196, 48, lv_color_make(0x88, 0x22, 0x22), &btn2_label);
+    btn2 = make_button(btn_row, 166, 48, lv_color_make(0x88, 0x22, 0x22), &btn2_label);
     lv_obj_align(btn2, LV_ALIGN_RIGHT_MID, -6, 0);
     lv_obj_add_event_cb(btn2, on_btn2, LV_EVENT_CLICKED, NULL);
     lv_label_set_text(btn2_label, "DISCONNECT");
@@ -437,8 +437,8 @@ void wifi_screen_create()
 
     // Scrolling list — networks, then discovered devices
     list_box = lv_obj_create(wifi_screen);
-    lv_obj_set_size(list_box, 404, 260);   // shortened to clear the bottom AUTO switch
-    lv_obj_align(list_box, LV_ALIGN_TOP_MID, 0, 140);
+    lv_obj_set_size(list_box, 350, 205);   // keep the list inside the curved display
+    lv_obj_align(list_box, LV_ALIGN_TOP_MID, 0, 190);
     lv_obj_set_style_bg_color(list_box, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(list_box, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(list_box, 1, LV_PART_MAIN);

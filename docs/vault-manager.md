@@ -12,10 +12,13 @@ core service and does not depend on whether the Vault UI tile is visible.
 | Unlocked | Any recognized, enabled built-in tool (allowlist bypassed) | Allowed | RAM session only |
 
 Initial setup needs a 12–128-byte master passphrase. The watch returns to
-Permitted Lock when exiting Vault, screen locking, screen off, or after 60s
-of Vault inactivity. Explicit full lock is persistent and automatic lock
+Permitted Lock when exiting Vault, screen locking, screen off, or after five minutes
+of Vault inactivity while the screen remains awake. Explicit full lock is persistent and automatic lock
 events never turn it into Permitted Lock. An interrupted or stale UI unlock
-request is rejected. Access requests are audited in a lazy 32-entry PSRAM ring
+request is rejected. Records / Search is visible in locked states, but opens
+the master passphrase prompt before showing any metadata. A successful unlock
+then opens the record list directly. The passphrase field has an explicit
+show/hide control. Access requests are audited in a lazy 32-entry PSRAM ring
 with monotonic time, stable tool reference, opaque record ID and outcome;
 never password values or titles. The ring is not a persistent forensic log; if PSRAM is exhausted, the audit entry is dropped and the allocation failure is counted without changing the access decision.
 

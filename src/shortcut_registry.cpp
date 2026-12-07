@@ -70,14 +70,20 @@ const OpenAction actions[]={
 static_assert(sizeof(actions)/sizeof(*actions)==TOOL_CATALOG_COUNT,"Tool inventory mismatch");
 lv_obj_t* folder=nullptr;
 lv_obj_t* folder_status=nullptr;
+bool from_tools=false;
 }
 bool tool_catalog_available(unsigned index){
     auto* e=tool_catalog_entry(index);if(!e)return false;
     int root=layout_tool_id(e->parent?e->parent:e->reference);
     return root>=0&&!layout_config().hidden[root]&&tool_policy_enabled(e->reference);
 }
+bool tool_launch_from_tools(){return from_tools;}
+void tool_launch_clear(){from_tools=false;}
 bool tool_catalog_open(unsigned index){
     if(!tool_catalog_available(index))return false;
+    // Favorites are home navigation, not a Tools-list entry.
+    if(tools_screen_is_active())from_tools=true;
+    else if(tool_shortcuts_active())from_tools=false;
     actions[index]();return true;
 }
 bool tool_catalog_open(ToolId id){return tool_catalog_open(static_cast<unsigned>(id));}

@@ -395,6 +395,11 @@ LayoutResult layout_set_shortcuts(const char* list){
 }
 bool layout_radio_step(bool forward){
     if(gps_tools_back())return true;
+    if(tool_launch_from_tools()&&(wifi_radio_screen_is_active()||gps_screen_is_active()||
+       lora_screen_is_active()||bluetooth_screen_is_active()||nfc_screen_is_active())){
+        if(!forward)tools_screen_show();
+        return true;
+    }
     if(wifi_radio_screen_is_active()){if(forward)gps_screen_show();else clock_screen_show();}
     else if(gps_screen_is_active()){if(forward)lora_screen_show();else wifi_radio_screen_show();}
     else if(lora_screen_is_active()){if(forward)bluetooth_screen_show();else gps_screen_show();}
@@ -414,6 +419,7 @@ void layout_open_home(HomeInput input){
     if(power_screen_off()||power_shutting_down()||pin_lock_active())return;
     const unsigned i=static_cast<unsigned>(input);
     if(i>=static_cast<unsigned>(HomeInput::Count))return;
+    tool_launch_clear();
     const auto& current=layout_config();
 #ifdef TWATCH_ADDON_SDK
     if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;

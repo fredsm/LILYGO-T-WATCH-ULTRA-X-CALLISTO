@@ -32,6 +32,7 @@ lv_obj_t *screen=nullptr,*keyboard=nullptr,*status=nullptr,*fields[11]{},*drop=n
 lv_timer_t* timer=nullptr;
 Job* job=nullptr;
 Page page=Page::Home;
+State rendered_state=State::PermittedLock;
 struct UiData {
     Entry entries[max_records]{};size_t count=0;
     Record editing{};char reference[reference_size]{};Grants grants{};encryption::SessionKey confirm_key;
@@ -39,9 +40,9 @@ struct UiData {
 UiData* ui=nullptr;
 char selected[id_size]{};
 std::string message;
-bool editing_existing=false,revealed=false,confirming=false;
+bool editing_existing=false,revealed=false,confirming=false,open_records_after_unlock=false;
 uint32_t last_action=0;
-constexpr uint32_t idle_ms=60000;
+constexpr uint32_t idle_ms=5*60*1000;
 void render();
 void fetch_list();
 void show_error(const char*);
@@ -156,6 +157,7 @@ void password_submit(){
 }
 void render(){
     if(!screen)return;
+    rendered_state=state();
     // Scrub ordinary and secret text (including filenames and titles) before
     // freeing widget memory. LVGL itself is not secure-memory storage.
     scrub_fields();for(auto& f:fields)f=nullptr;
@@ -183,7 +185,11 @@ void render(){
                 button("Encrypted backup",[](lv_event_t*){go(Page::Backup);});
                 if(wifi_creds_legacy_available())button("Migrate previous WiFi",[](lv_event_t*){submit(request(Op::Migrate));});
                 button("Permitted Lock",[](lv_event_t*){submit(request(Op::Permitted));});
-            }else button("Unlock Vault",[](lv_event_t*){go(Page::Unlock);});
+            }else{
+                label(state()==State::Locked?"All Vault access is blocked. Unlock to view or manage records.":"Permitted tools can access approved records. Viewing or editing records requires the master passphrase.");
+                button("Unlock Vault",[](lv_event_t*){open_records_after_unlock=false;go(Page::Unlock);});
+                button("Records / Search",[](lv_event_t*){open_records_after_unlock=true;go(Page::Unlock);});
+            }
             if(state()!=State::Locked)button("Lock Completely",[](lv_event_t*){submit(request(Op::FullLock));});
             button("Access History",[](lv_event_t*){go(Page::History);});
         }
@@ -193,6 +199,10 @@ void render(){
         if(page==Page::Setup)label(confirming?"Confirm master passphrase":"Choose master passphrase (12+ bytes)");
         else label(page==Page::Restore?"Restore to a new Vault":"Enter master passphrase");
         input(0,"Master passphrase",nullptr,true,128);
+        auto* show=lv_checkbox_create(screen);lv_checkbox_set_text(show,"Show passphrase");
+        lv_obj_add_event_cb(show,[](lv_event_t* e){
+            touch();if(fields[0])lv_textarea_set_password_mode(fields[0],!lv_obj_has_state(static_cast<lv_obj_t*>(lv_event_get_target(e)),LV_STATE_CHECKED));
+        },LV_EVENT_VALUE_CHANGED,nullptr);
         if(page==Page::Restore)input(1,"Backup folder name",nullptr,false,48);
         button(page==Page::Unlock?"Unlock":page==Page::Restore?"Restore":confirming?"Create":"Continue",[](lv_event_t*){password_submit();});
     }else if(page==Page::List){
@@ -298,12 +308,17 @@ void render(){
     }
     button("Return to Vault",[](lv_event_t*){scrub();go(Page::Home);});
     bool has_input=false;for(auto* f:fields)if(f)has_input=true;
-    if(has_input){keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+    if(has_input){keyboard=watch_keyboard_create(screen,(page==Page::Setup||page==Page::Unlock||page==Page::Restore)?KeyboardProfile::Passphrase:KeyboardProfile::Standard);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_READY,nullptr);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_CANCEL,nullptr);}
 }
 void tick(lv_timer_t*){
-    if(vault_screen_is_active()&&state()==State::Unlocked&&lv_tick_get()-last_action>=idle_ms){auto_lock();scrub();page=Page::Home;message="Vault idle timeout.";render();}
+    // A lock requested elsewhere (e.g. Panel) must immediately scrub the
+    // visible record list/editor rather than waiting for another local action.
+    if(vault_screen_is_active()&&!job&&rendered_state==State::Unlocked&&state()!=State::Unlocked){
+        open_records_after_unlock=false;scrub();page=Page::Home;message="Vault locked.";render();
+    }
+    if(vault_screen_is_active()&&!job&&state()==State::Unlocked&&lv_tick_get()-last_action>=idle_ms){auto_lock();scrub();page=Page::Home;message="Vault idle timeout.";render();}
     if(job&&job->done.load(std::memory_order_acquire)){
         Job* j=job;job=nullptr;
         if(vault_screen_is_active()&&!power_screen_off()&&!power_screen_locked()){
@@ -312,7 +327,9 @@ void tick(lv_timer_t*){
                 if((j->op==Op::List||j->op==Op::Read)&&!ensure_ui()){scrub();page=Page::Home;message="Not enough PSRAM for Vault.";release(j);render();return;}
                 if(j->op==Op::List){ui->count=j->count;memcpy(ui->entries,j->entries,ui->count*sizeof(Entry));page=Page::List;}
                 else if(j->op==Op::Read){ui->editing=j->record;strcpy(ui->reference,j->reference);ui->grants=j->grants;strcpy(selected,j->id);editing_existing=true;revealed=false;page=Page::Edit;}
-                else{scrub();page=Page::Home;}
+                else if(j->op==Op::Unlock&&open_records_after_unlock){
+                    open_records_after_unlock=false;release(j);touch();fetch_list();return;
+                }else{scrub();page=Page::Home;}
             }else if(j->result==Result::Ok||state()!=State::Unlocked){
                 if(page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore){scrub();page=Page::Home;}
                 if(j->result==Result::Ok){scrub();page=Page::Home;}
@@ -328,7 +345,8 @@ void vault_screen_create(){
     if(screen)return;screen=lv_obj_create(nullptr);
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_style_pad_row(screen,9,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){auto_lock();scrub();scrub_labels(screen);page=Page::Home;if(!job)lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){touch();},LV_EVENT_SCROLL,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){open_records_after_unlock=false;auto_lock();scrub();scrub_labels(screen);page=Page::Home;if(!job)lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_obj_add_event_cb(screen,[](lv_event_t*){
         // Navigation retains the small screen shell but not its page widgets.
         lv_obj_clean(screen);for(auto& f:fields)f=nullptr;
@@ -336,8 +354,8 @@ void vault_screen_create(){
     },LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create(tick,200,nullptr);lv_timer_pause(timer);
 }
-void vault_screen_show(){if(!tool_policy_enabled("Vault"))return;vault_screen_create();scrub();page=Page::Home;message.clear();touch();render();lv_screen_load(screen);lv_timer_resume(timer);}
+void vault_screen_show(){if(!tool_policy_enabled("Vault"))return;vault_screen_create();open_records_after_unlock=false;scrub();page=Page::Home;message.clear();touch();render();lv_screen_load(screen);lv_timer_resume(timer);}
 bool vault_screen_is_active(){return screen&&lv_screen_active()==screen;}
-bool vault_screen_back(){if(!vault_screen_is_active())return false;if(page!=Page::Home&&!job){scrub();go(Page::Home);return true;}tools_screen_show();return true;}
+bool vault_screen_back(){if(!vault_screen_is_active())return false;if(page!=Page::Home&&!job){open_records_after_unlock=false;scrub();go(Page::Home);return true;}tools_screen_show();return true;}
 void vault_screen_stop(){auto_lock();if(vault_screen_is_active()){scrub();tools_screen_show();}}
-void vault_screen_power_hidden(){if(vault_screen_is_active()){scrub();page=Page::Home;message.clear();render();}}
+void vault_screen_power_hidden(){if(vault_screen_is_active()){open_records_after_unlock=false;scrub();page=Page::Home;message.clear();render();}}

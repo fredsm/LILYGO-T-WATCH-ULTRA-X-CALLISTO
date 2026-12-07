@@ -11,6 +11,7 @@
 #include <FFat.h>
 #include "../../src/storage_manager.h"
 #include "../../src/vault_manager.h"
+#include "../../src/vault_screen.h"
 #include "../../src/api_client.h"
 #include "../../src/idwallet.h"
 #include "../../src/radio_control.h"
@@ -43,15 +44,25 @@ int main(){
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
     radio_control_set_mode(RadioKind::Wifi,RadioMode::Auto);radio_control_tick();radio_control_tick();
     CHECK(!webpanel_start_mode(PanelMode::AccessPoint)); // default PIN is not enough
-    pin_settings_show();
+    webpanel_screen_show();
+    auto* unconfigured=find(lv_screen_active(),"Start direct AP");CHECK(unconfigured);
+    lv_obj_send_event(lv_obj_get_parent(unconfigured),LV_EVENT_CLICKED,nullptr);
+    CHECK(webpanel_screen_is_active()&&!webpanel_is_running());
+    auto* setup=find(lv_screen_active(),"Set watch PIN");CHECK(setup&&!lv_obj_has_flag(lv_obj_get_parent(setup),LV_OBJ_FLAG_HIDDEN));
+    lv_obj_send_event(lv_obj_get_parent(setup),LV_EVENT_CLICKED,nullptr);
+    CHECK(pin_settings_is_active());
     for(const char* key:{"0","7","3","2","0","7","3","2"}){
         auto* label=find(lv_screen_active(),key);CHECK(label);
         lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);
     }
     CHECK(pin_settings_configured());
     pin_settings_back();
+    CHECK(webpanel_screen_is_active());
     CHECK(!webpanel_start_mode(PanelMode::Lan));
     webpanel_screen_show();
+    auto* lan_button=find(lv_screen_active(),"Start LAN");CHECK(lan_button);
+    lv_obj_send_event(lv_obj_get_parent(lan_button),LV_EVENT_CLICKED,nullptr);
+    CHECK(webpanel_screen_is_active()&&!webpanel_is_running()&&!pin_challenge_is_active());
     auto* launch=find(lv_screen_active(),"Start direct AP");CHECK(launch);
     lv_obj_send_event(lv_obj_get_parent(launch),LV_EVENT_CLICKED,nullptr);
     CHECK(!webpanel_is_running());
@@ -63,6 +74,8 @@ int main(){
         auto* label=find(lv_screen_active(),key);CHECK(label);
         lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);
     }
+    CHECK(webpanel_screen_is_active()&&!webpanel_is_running());
+    lv_tick_inc(200);lv_timer_handler();
     CHECK(webpanel_is_running()&&radio_session_active()==RadioSession::Panel);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
@@ -231,6 +244,26 @@ int main(){
     auto vl=job("vault/list","0");CHECK(vl.status==200&&vl.body.find("Cloudflare")!=std::string::npos&&vl.body.find("my-secret-value")==std::string::npos);
     CHECK(vault::set_locked()==vault::Result::Ok);
     CHECK(job("vault/list","0").status==403);
+    vault_screen_show();
+    CHECK(!panel_screen_content_safe());
+    auto* records=find(lv_screen_active(),"Records / Search");CHECK(records);
+    lv_obj_send_event(lv_obj_get_parent(records),LV_EVENT_CLICKED,nullptr);
+    CHECK(vault::state()==vault::State::Locked&&!find(lv_screen_active(),"[API Secret] Cloudflare | api-header-test"));
+    lv_obj_t* phrase_input=nullptr;
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* child=lv_obj_get_child(lv_screen_active(),i);
+        if(lv_obj_check_type(child,&lv_textarea_class)){phrase_input=child;break;}
+    }
+    CHECK(phrase_input);
+    lv_textarea_set_text(phrase_input,"A long simulator passphrase");
+    auto* unlock_button=find(lv_screen_active(),"Unlock");CHECK(unlock_button);
+    lv_obj_send_event(lv_obj_get_parent(unlock_button),LV_EVENT_CLICKED,nullptr);
+    for(int i=0;i<4;++i){lv_tick_inc(250);sim::tick();lv_timer_handler();}
+    CHECK(vault::state()==vault::State::Unlocked&&find(lv_screen_active(),"[API Secret] Cloudflare | api-header-test"));
+    CHECK(vault::set_locked()==vault::Result::Ok);
+    lv_tick_inc(250);lv_timer_handler();
+    CHECK(!find(lv_screen_active(),"[API Secret] Cloudflare | api-header-test")&&find(lv_screen_active(),"Unlock Vault"));
+    sim::show_home();
     CHECK(panel_api_dispatch(true,"/api/profile/save","0\nTest\n0\nhttps%3A%2F%2Fexample.com\n\n5\nCF-Access-Client-Secret\napi-header-test\n\n").status==200);
     CHECK(panel_api_dispatch(true,"/api/profile/details","0").body.find("api-header-test")!=std::string::npos);
     sim_ffat_fail_publish=true;

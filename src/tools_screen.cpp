@@ -1375,6 +1375,7 @@ void tools_screen_create()
 
 void tools_screen_show()
 {
+    tool_launch_clear();
     // Re-sync the switch-tile colours: the Scanner (and others) can stop these
     // detectors behind our back, so reflect the real running state on entry
     // instead of leaving a stale green tile.

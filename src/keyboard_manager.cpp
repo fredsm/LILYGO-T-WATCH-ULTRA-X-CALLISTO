@@ -10,7 +10,7 @@ struct Session {
     lv_obj_t* field=nullptr;
     lv_align_t align=LV_ALIGN_DEFAULT;
     int32_t x=0,y=0,w=0,h=0,index=0;
-    bool moved=false;
+    bool moved=false,was_floating=false;
     Session* next=nullptr;
 };
 Session* sessions=nullptr;
@@ -35,6 +35,7 @@ void restore(Session* s){
     if(!lv_obj_is_valid(field)){s->moved=false;return;}
     lv_obj_remove_event_cb_with_user_data(field,on_field_delete,s);
     if(s->moved){
+        if(!s->was_floating)lv_obj_clear_flag(field,LV_OBJ_FLAG_FLOATING);
         lv_obj_set_size(field,s->w,s->h);
         lv_obj_align(field,s->align,s->x,s->y);
         lv_obj_move_to_index(field,s->index);
@@ -81,16 +82,21 @@ void keep_field_visible(Session* s,lv_obj_t* field){
     s->h=lv_obj_get_style_height(field,LV_PART_MAIN);
     s->index=lv_obj_get_index(field);
     s->moved=true;
+    s->was_floating=lv_obj_has_flag(field,LV_OBJ_FLAG_FLOATING);
+    // A flex layout would otherwise put the textarea back under the keyboard.
+    // Float the original field temporarily; restore its layout/position on hide.
+    lv_obj_add_flag(field,LV_OBJ_FLAG_FLOATING);
     lv_obj_set_size(field,w,h);
-    lv_obj_align_to(field,s->screen,LV_ALIGN_TOP_LEFT,x,y);
+    lv_obj_align(field,LV_ALIGN_TOP_LEFT,x-parent.x1,y-parent.y1);
     lv_obj_move_foreground(field);
 }
 }
 lv_obj_t* watch_keyboard_create(lv_obj_t* parent,KeyboardProfile profile){
     auto* kb=lv_keyboard_create(parent);
-    const int height=profile==KeyboardProfile::Compose?300:profile==KeyboardProfile::Compact?200:220;
+    const int height=profile==KeyboardProfile::Compose?300:profile==KeyboardProfile::Passphrase?250:profile==KeyboardProfile::Compact?200:220;
     lv_obj_set_size(kb,WATCH_DISPLAY_WIDTH-2*WATCH_KEYBOARD_SIDE_INSET,height);
-    lv_obj_align(kb,LV_ALIGN_BOTTOM_MID,0,-WATCH_KEYBOARD_BOTTOM_INSET);
+    const int bottom=profile==KeyboardProfile::Passphrase?lv_obj_get_style_pad_bottom(parent,LV_PART_MAIN):0;
+    lv_obj_align(kb,LV_ALIGN_BOTTOM_MID,0,bottom-WATCH_KEYBOARD_BOTTOM_INSET);
     lv_obj_add_flag(kb,LV_OBJ_FLAG_FLOATING);
     lv_obj_clear_flag(kb,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(kb,4,LV_PART_MAIN);

@@ -127,23 +127,24 @@ void lora_screen_create()
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_36, LV_PART_MAIN);
     lv_label_set_text(title, "SX1262 Radio");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 5);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
 
     toggle_sw=radio_mode_selector(lora_screen,RadioKind::LoRa);
-    lv_obj_set_size(toggle_sw,190,46);
+    lv_obj_set_size(toggle_sw,132,46);
     lv_obj_align(toggle_sw,LV_ALIGN_TOP_MID,-90,72);
 
     // Status label (right of toggle)
     status_label = lv_label_create(lora_screen);
     lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(status_label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 98, 72);
+    lv_obj_set_width(status_label,190);lv_obj_set_style_text_align(status_label,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 70, 80);
     update_status();
 
     // Data panel — sized to fit the 7 rows exactly (7 * 36 = 252) so there's
     // no slack space at the bottom that renders as an empty row.
     lv_obj_t *data_panel = lv_obj_create(lora_screen);
-    lv_obj_set_size(data_panel, 380, 252);
+    lv_obj_set_size(data_panel, 350, 252);
     lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 136);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
@@ -166,7 +167,7 @@ void lora_screen_create()
 
     // Boosted RX Gain toggle (SX1262 ~+2 dB sensitivity, costs ~+2 mA in RX)
     lv_obj_t *boost_row = lv_obj_create(lora_screen);
-    lv_obj_set_size(boost_row, 380, 55);
+    lv_obj_set_size(boost_row, 330, 55);
     lv_obj_set_style_bg_opa(boost_row, LV_OPA_TRANSP, LV_PART_MAIN);
     lv_obj_set_style_border_width(boost_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(boost_row, 0, LV_PART_MAIN);

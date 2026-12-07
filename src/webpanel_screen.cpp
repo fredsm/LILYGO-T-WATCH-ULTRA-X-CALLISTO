@@ -4,28 +4,77 @@
 #include "tools_screen.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
+#include "wifi_manager.h"
+#include "radio_control.h"
+#include "bluetooth_manager.h"
 #include <lvgl.h>
 #include <cstdio>
 #include <initializer_list>
-static lv_obj_t *screen=nullptr,*info=nullptr,*ap=nullptr,*lan=nullptr,*stop=nullptr,*permission=nullptr,*duration=nullptr,*idle=nullptr;
-static lv_timer_t* timer=nullptr;
+static lv_obj_t *screen=nullptr,*info=nullptr,*ap=nullptr,*lan=nullptr,*stop=nullptr,*permission=nullptr,*duration=nullptr,*idle=nullptr,*pin_setup=nullptr;
+static lv_timer_t *timer=nullptr,*start_timer=nullptr;
 static PanelMode chosen=PanelMode::AccessPoint;
-static bool pending=false;
+static bool pending=false,starting=false;
+static const char* notice=nullptr;
 static PanelAccess chosen_access=PanelAccess::Manage;
 static unsigned chosen_duration=30,chosen_idle=5;
 static void refresh(){
     if(!screen)return;
     bool running=webpanel_is_running();
-    for(auto* b:{ap,lan,permission,duration,idle}){if(running||pending)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_remove_state(b,LV_STATE_DISABLED);}
+    if(pin_settings_configured()||running)lv_obj_add_flag(pin_setup,LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(pin_setup,LV_OBJ_FLAG_HIDDEN);
+    for(auto* b:{ap,lan,permission,duration,idle}){if(running||pending||starting)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_remove_state(b,LV_STATE_DISABLED);}
     if(running){lv_obj_remove_state(stop,LV_STATE_DISABLED);
         const char* fp=webpanel_fingerprint();
         if(webpanel_mode()==PanelMode::AccessPoint)
             lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nToken:\n%s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
         else lv_label_set_text_fmt(info,"LAN: %s\nToken:\n%s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
-    }else{lv_obj_add_state(stop,LV_STATE_DISABLED);lv_label_set_text_fmt(info,"%s\n\nAP: direct private WiFi\nLAN: existing WiFi connection\n\nHTTPS · verify fingerprint\nPIN required to start",webpanel_status());}
+    }else{
+        lv_obj_add_state(stop,LV_STATE_DISABLED);
+        const char* detail=notice?notice:!pin_settings_configured()?"Set a watch PIN before starting.":webpanel_status();
+        lv_label_set_text_fmt(info,"%s\n\nAP: direct private WiFi\nLAN: connect to WiFi first\nHTTPS · watch PIN required",detail);
+    }
 }
-static void verified(bool ok){pending=false;if(!tool_policy_enabled("Panel")||pin_lock_active()||power_screen_off()||power_shutting_down())return;if(ok)webpanel_start_mode(chosen,chosen_access,chosen_duration,chosen_idle);webpanel_screen_show();}
-static void start(lv_event_t* e){if(webpanel_is_running()||pending)return;chosen=lv_event_get_user_data(e)?PanelMode::Lan:PanelMode::AccessPoint;chosen_access=lv_dropdown_get_selected(permission)?PanelAccess::ViewOnly:PanelAccess::Manage;chosen_duration=lv_dropdown_get_selected(duration)?60:30;chosen_idle=lv_dropdown_get_selected(idle)?15:5;pending=true;if(!pin_challenge_show("Authorize Panel",verified)){pending=false;refresh();}}
+static void verified(bool ok){
+    pending=false;
+    if(!tool_policy_enabled("Panel")||pin_lock_active()||power_screen_off()||power_shutting_down())return;
+    notice=ok?"Starting secure Panel...":"Authorization cancelled.";
+    starting=ok;webpanel_screen_show();
+    if(!ok)return;
+    // Let the watch draw the startup status before WiFi/TLS initialization.
+    // This is still UI-owned; no concurrent Panel lifecycle or LVGL work.
+    start_timer=lv_timer_create([](lv_timer_t*){
+        start_timer=nullptr;starting=false;notice=nullptr;
+        if(!webpanel_screen_is_active()||pin_lock_active()||power_screen_off()||power_shutting_down())return;
+        if(radio_control_driver_busy()||radio_control_pending(RadioKind::Wifi))notice="Radio switching. Try again shortly.";
+        else webpanel_start_mode(chosen,chosen_access,chosen_duration,chosen_idle);
+        refresh();
+    },150,nullptr);
+    if(start_timer)lv_timer_set_repeat_count(start_timer,1);
+    else{starting=false;notice="Not enough memory to schedule Panel startup.";refresh();}
+}
+
+static void start(lv_event_t* e){
+    if(webpanel_is_running()||pending||starting)return;
+    chosen=lv_event_get_user_data(e)?PanelMode::Lan:PanelMode::AccessPoint;
+    // Do not silently reject a tap. Keep a local explanation independent of
+    // the backend status, and preserve the mandatory configured PIN.
+    if(!pin_settings_configured())notice="Set a watch PIN below, then start Panel.";
+    else if(!radio_mode_allows(RadioKind::Wifi))notice="WiFi is OFF. Select Auto or ON in WiFi.";
+    else if(radio_control_pending(RadioKind::Wifi)||radio_control_driver_busy())notice="Radio switching. Try again shortly.";
+    else if(bluetooth_manager_powered())notice="Bluetooth is active. Turn Bluetooth off first.";
+    else if(chosen==PanelMode::Lan&&!wifi_manager_connected())notice="LAN: connect the watch to WiFi first.";
+    else if(chosen==PanelMode::AccessPoint&&wifi_manager_connected())notice="Direct AP: disconnect WiFi first.";
+    else{
+        notice=nullptr;
+        chosen_access=lv_dropdown_get_selected(permission)?PanelAccess::ViewOnly:PanelAccess::Manage;
+        chosen_duration=lv_dropdown_get_selected(duration)?60:30;
+        chosen_idle=lv_dropdown_get_selected(idle)?15:5;
+        pending=true;
+        if(pin_challenge_show("Authorize Panel",verified))return;
+        pending=false;notice="Cannot show PIN authorization. Unlock the watch and retry.";
+    }
+    refresh();lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
+}
 static lv_obj_t* button(lv_obj_t* parent,const char* text,lv_event_cb_t cb,void* data=nullptr){
     auto* b=lv_button_create(parent);lv_obj_set_size(b,320,46);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,data);return b;}
 void webpanel_screen_create(){
@@ -34,12 +83,14 @@ void webpanel_screen_create(){
     lv_obj_set_style_pad_top(screen,26,0);lv_obj_set_style_pad_bottom(screen,40,0);lv_obj_set_style_pad_row(screen,8,0);lv_obj_set_scroll_dir(screen,LV_DIR_VER);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"WEB PANEL");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_hex(0x20d6b7),0);
     info=lv_label_create(screen);lv_obj_set_width(info,340);lv_label_set_long_mode(info,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_font(info,&lv_font_montserrat_14,0);lv_obj_set_style_text_align(info,LV_TEXT_ALIGN_CENTER,0);
+    pin_setup=button(screen,"Set watch PIN",[](lv_event_t*){notice=nullptr;pin_settings_show_from(webpanel_screen_show);});
+    ap=button(screen,"Start direct AP",start);lan=button(screen,"Start LAN",start,reinterpret_cast<void*>(1));
     permission=lv_dropdown_create(screen);lv_dropdown_set_options(permission,"Management\nView only");lv_obj_set_width(permission,320);
     duration=lv_dropdown_create(screen);lv_dropdown_set_options(duration,"Session: 30 min\nSession: 60 min");lv_obj_set_width(duration,320);
     idle=lv_dropdown_create(screen);lv_dropdown_set_options(idle,"Idle: 5 min\nIdle: 15 min");lv_obj_set_width(idle,320);
-    ap=button(screen,"Start direct AP",start);lan=button(screen,"Start LAN",start,reinterpret_cast<void*>(1));stop=button(screen,"Stop Panel",[](lv_event_t*){webpanel_stop();refresh();});
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}screen=info=ap=lan=stop=permission=duration=idle=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    stop=button(screen,"Stop Panel",[](lv_event_t*){notice=nullptr;webpanel_stop();refresh();});
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;screen=info=ap=lan=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create([](lv_timer_t*){refresh();},1000,nullptr);refresh();
 }
-void webpanel_screen_show(){if(!tool_policy_enabled("Panel"))return;webpanel_screen_create();refresh();lv_screen_load(screen);}
+void webpanel_screen_show(){if(!tool_policy_enabled("Panel"))return;if(pending&&!pin_challenge_is_active())pending=false;webpanel_screen_create();refresh();lv_screen_load(screen);}
 bool webpanel_screen_is_active(){return screen&&lv_screen_active()==screen;}

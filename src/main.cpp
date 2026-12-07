@@ -1072,6 +1072,7 @@ void main_loop_request_lvgl_priority(int cycles) {
 
 void clock_screen_show()
 {
+    tool_launch_clear();
     // Pause matrix-rain so the synchronous refresh below doesn't have to
     // re-render 22 recolored labels every refresh tick. The main loop
     // also pauses during the priority window, but pausing here covers
@@ -1339,7 +1340,7 @@ static void navigation_back_step(){
     } else if (nodes_screen_is_active()) {
         meshtastic_screen_show();
     } else if (meshtastic_screen_is_active()) {
-        clock_screen_show();
+        if(tool_launch_from_tools())tools_screen_show();else clock_screen_show();
     } else if (scan_screen_is_active()) {
         scan_screen_stop();tools_screen_show();
     } else if (portscan_screen_is_active()) {
@@ -1393,8 +1394,14 @@ static void navigation_back_step(){
     } else if (nfc_memory_screen_is_active()) {
         nfc_memory_screen_stop();
         nfc_tools_return();
+    } else if(tool_launch_from_tools()&&(alarm_screen_is_active()||stopwatch_screen_is_active()||timer_screen_is_active()||calendar_screen_is_active())){
+        time_screen_show();
     } else if (lv_screen_active() == clock_screen) {
         layout_open_home(HomeInput::Back);
+    } else if(tool_launch_from_tools()){
+        if(pager_screen_is_active())pager_stop();
+        if(mouse_screen_is_active())mouse_hid_stop();
+        tools_screen_show();
     } else {
         clock_screen_show();
     }

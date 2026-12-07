@@ -26,6 +26,7 @@
 #include "../../src/tools_screen.h"
 #include "../../src/time_screen.h"
 #include "../../src/stopwatch_screen.h"
+#include "../../src/watch_display_geometry.h"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -92,6 +93,23 @@ bool mode_control(lv_obj_t* tile,RadioMode mode,bool on){
         lv_obj_get_style_text_font(v,LV_PART_MAIN)==&lv_font_montserrat_14 &&
         a.x1>t.x1 && a.x1<(t.x1+t.x2)/2 && a.x2+3<b.x1 &&
         a.y1>t.y1 && a.y2<g.y1 && (b.y2<g.y1||b.x1>g.x2) && b.x2<t.x2;
+}
+bool safe_bounds(lv_obj_t* o){
+ lv_area_t a;lv_obj_get_coords(o,&a);
+ return watch_display_contains(a.x1,a.y1)&&watch_display_contains(a.x2,a.y1)&&
+        watch_display_contains(a.x1,a.y2)&&watch_display_contains(a.x2,a.y2);
+}
+bool radio_geometry(){
+ auto* root=lv_screen_active();lv_obj_update_layout(root);bool found=false;
+ for(unsigned i=0;i<lv_obj_get_child_count(root);++i){
+  auto* o=lv_obj_get_child(root,i);
+  if(lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))continue;
+  if(lv_obj_check_type(o,&lv_dropdown_class)){
+    if(std::strcmp(lv_dropdown_get_options(o),"Auto\nON\nOFF")||!safe_bounds(o))return false;found=true;
+  }
+  if(lv_obj_check_type(o,&lv_label_class)&&!safe_bounds(o))return false;
+ }
+ return found;
 }
 bool check(bool condition,const char* name){
  std::printf("%s: %s\n",name,condition?"PASS":"FAIL");
@@ -191,6 +209,14 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  int x=(area.x1+area.x2)/2,y=(area.y1+area.y2)/2;
  sample(x,y,true);sample(x,y,false);pump();
  if(!check(stopwatch_screen_is_active(),"tap original stopwatch tile"))return 10;
+ sim::back_button_click();pump();if(!check(time_screen_is_active(),"Stopwatch Back returns Time Tools"))return 11;
+ sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Time Tools Back returns Tools"))return 11;
+ for(const char* name:{"WiFi","Bluetooth","Meshtastic","Panel","Vault","Mouse","Pager","Mic Rec","Assist","ESP-NOW"}){
+  auto* l=label(lv_screen_active(),name);if(!check(l!=nullptr,name))return 80;
+  lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);pump();
+  if(!check(!tools_screen_is_active(),"Tool opens from catalog"))return 80;
+  sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Tool Back returns Tools"))return 81;
+ }
  sim::show_home();pump();if(!check(lv_screen_active()==home,"home after nested screen"))return 11;
  sim::show_quick_controls();pump();
  struct Toggle {const char* name;bool (*on)();};
@@ -211,7 +237,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  const struct {bool (*active)();const char* name;} radio_chain[]={
      {wifi_radio_screen_is_active,"Wi-Fi"},{gps_screen_is_active,"GPS"},{lora_screen_is_active,"LoRa"},
      {bluetooth_screen_is_active,"Bluetooth"},{nfc_screen_is_active,"NFC"}};
- for(const auto& radio:radio_chain){sim::power_button_click();pump();if(!check(radio.active(),radio.name))return 79;}
+ for(const auto& radio:radio_chain){sim::power_button_click();pump();if(!check(radio.active(),radio.name)||!check(radio_geometry(),"radio header fits curved display"))return 79;}
  for(int i=3;i>=0;--i){sim::back_button_click();pump();if(!check(radio_chain[i].active(),radio_chain[i].name))return 79;}
  sim::back_button_click();pump();if(!check(lv_screen_active()==home,"Back from Wi-Fi returns home"))return 79;
  for(const auto& radio:radio_chain){sim::power_button_click();pump();if(!check(radio.active(),radio.name))return 79;}
