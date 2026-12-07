@@ -95,7 +95,7 @@ int main() {
     lv_obj_get_coords(lv_obj_get_parent(find(lv_screen_active(),"0")),&key_bounds);
     CHECK(battery_bounds.y1>key_bounds.y2&&battery_bounds.y2<502);
     CHECK(watch_display_contains(battery_bounds.x1,battery_bounds.y2)&&watch_display_contains(battery_bounds.x2,battery_bounds.y2));
-    CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(battery_body,0),0))==lv_color_to_u32(lv_color_hex(0x997700)));
+    CHECK(lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(battery_body,0),LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0x997700)));
     sim::hardware.watch.set_battery(75);sim::hardware.watch.set_charging(false);
     status_cache_sample_battery();lv_tick_inc(1000);pin_lock_enforce();pump();
     CHECK(find(lv_screen_active(),"75%"));
