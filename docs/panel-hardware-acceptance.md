@@ -23,13 +23,13 @@ destructive tests.**
   on the watch, including when the Panel tab is closed. Check alarm time, alert
   settings, Calendar and GPS status. Start and release only the manual GPS lease;
   verify other GPS owners remain active. GET status must not start the receiver.
-- Screen Share: test full/half/quarter resolution, manual/1/2/5/10-second refresh,
+- Screen Share: test full/half resolution, manual/1/2/5/10-second refresh,
   100 refreshes of an unchanged screen and 100 of a changing screen. Static frames
   should report unchanged when pixels match. Check physical gestures, remote
   gestures, screen switching, lock, sleep, protected screens, session expiry,
-  hidden browser tab and stop/restart. Verify no leaked Panel frame allocation.
+  hidden browser tab and stop/restart. Check Power/Back on the preview's left and Home below. Verify no leaked Panel frame allocation.
 - Run 30 minutes of half-resolution sharing at 2 seconds while navigating;
-  repeat at quarter resolution. Compare Memory/Diagnostics before and after.
+  repeat at full resolution. Half resolution should use lossless packed frames when smaller; compare transfer size and latency on the same screen. Compare Memory/Diagnostics before and after.
   Perform a longer two-hour mixed-use soak and record reboots, failed requests,
   idle/active heap, largest free internal block, and capture/transfer latency.
 

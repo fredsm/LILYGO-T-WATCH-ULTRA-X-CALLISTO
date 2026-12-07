@@ -205,7 +205,7 @@ esp_err_t api(httpd_req_t* r){
     esp_err_t ret;
     if(result.frame){
         const auto& f=*result.frame;
-        char info[64];snprintf(info,sizeof(info),"%u %u %u %u %u",f.id,f.width,f.height,f.stride,f.capture_ms);
+        char info[64];snprintf(info,sizeof(info),"%u %u %u %u %u %s",f.id,f.width,f.height,f.stride,f.capture_ms,f.packed?"rle565":"raw");
         httpd_resp_set_hdr(r,"X-Panel-Frame",info);
         ret=send(r,result.status,result.type,reinterpret_cast<const char*>(f.pixels),f.bytes);
     }else ret=result.body.size()<=max_reply?send(r,result.status,result.type,result.body.c_str(),result.body.size()):error(r,503,"Response exceeds limit");

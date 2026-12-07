@@ -67,7 +67,7 @@ desktop viewport. Login, open/close the drawer (including Escape/backdrop),
 scroll its groups, reach Time Tools, test table filtering, SD operations,
 Vault approvals and screen-share gestures. The main page should not require
 horizontal scrolling, and sensitive data must still require watch PIN
-approval. Use half or quarter resolution for normal phone screen sharing.
+approval. Use half resolution for normal phone screen sharing; it automatically uses lossless RGB565 packing when this reduces wire bytes. Full resolution is available for fine details. Power and Back sit on the left of the preview, Home below it.
 
 For actual proxy testing, repeat at least 20 connect/load/logout/reload cycles
 with Nginx, then alternate direct/browser and proxy access; check the watch

@@ -28,6 +28,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
  #screen-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}#screen-controls button{margin:0}#view textarea{min-height:220px}
 }
 @media(max-width:360px){.grid{grid-template-columns:minmax(0,1fr)}#view{padding:10px}header h1{font-size:15px}}
+/* Remote controls follow the watch's physical button positions. */
+.watch-stage{display:grid;grid-template-columns:clamp(42px,12vw,60px) minmax(0,410px);grid-template-rows:auto auto;gap:6px 8px;max-width:478px;width:100%;margin:10px auto;align-items:center}
+.watch-side{align-self:stretch;display:flex;flex-direction:column;justify-content:space-between;padding:20% 0 35%;gap:6px}
+.watch-stage button{margin:0;min-height:44px;padding:7px 2px;font-size:12px;font-weight:650;white-space:normal;background:#172937;border-color:#40576b}
+.watch-stage .watch-home{grid-column:2;justify-self:center;min-width:100px;padding:8px 20px}
+#view .watch-stage canvas{width:100%;height:auto;aspect-ratio:410/502;margin:0;background:#000;border-radius:20%;touch-action:none;user-select:none}
+@media(max-width:480px){.watch-stage{gap:5px;grid-template-columns:44px minmax(0,1fr)}.watch-stage button{font-size:11px}}
 </style></head><body><header><h1>T-Watch Ultra · Panel</h1><span id="connection" class="muted">Not connected</span><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
 <main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
@@ -197,51 +204,103 @@ function layoutView(raw,tools){
 let share=null,refreshInterval=0,quality=2,closingShare=Promise.resolve();
 function closeShare(){
     let state=share;if(!state)return;
-    share=null;clearTimeout(state.timer);state.canvas.width=0;state.canvas.height=0;
+    share=null;clearTimeout(state.timer);state.image=null;state.canvas.width=0;state.canvas.height=0;
     if(token){let key=token;let stop=()=>panelFetch('screen/stop','',key).catch(()=>{});closingShare=Promise.resolve(state.pending).catch(()=>{}).then(stop)}
+}
+// Decode directly to the browser's reusable RGBA image. Reject malformed
+// lengths or packets before displaying/accepting input from a frame.
+function decodeScreen(data,w,h,stride,encoding,rgba){
+    let src=new Uint8Array(data),count=w*h,out=0;
+    function color(lo,hi){let v=lo|(hi<<8);rgba[out++]=((v>>11)&31)*255/31;rgba[out++]=((v>>5)&63)*255/63;rgba[out++]=(v&31)*255/31;rgba[out++]=255}
+    if(encoding==='raw'){
+        if(stride<w*2||stride*h!==src.length)throw Error('Invalid raw frame');
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){let i=y*stride+x*2;color(src[i],src[i+1])}
+    }else if(encoding==='rle565'){
+        if(stride!==w*2||!src.length||src.length>=count*2)throw Error('Invalid compressed frame');
+        for(let i=0;i<src.length;){
+            let tag=src[i++],n=(tag&127)+1;
+            if(out+n*4>rgba.length)throw Error('Invalid compressed frame');
+            if(tag&128){if(i+2>src.length)throw Error('Truncated frame');let lo=src[i++],hi=src[i++];for(let j=0;j<n;j++)color(lo,hi)}
+            else{if(i+n*2>src.length)throw Error('Truncated frame');for(let j=0;j<n;j++)color(src[i++],src[i++])}
+        }
+        if(out!==rgba.length)throw Error('Incomplete compressed frame');
+    }else throw Error('Unknown frame encoding');
 }
 function screenView(){
     closeShare();
-    view.append(node('p','Share the actual watch screen on demand. Remote gestures and short virtual buttons use the watch navigation. Protected screens and the sleeping display cannot be shared. Use Leave Panel setup if the watch is still showing the session token. Refresh does not prevent auto-lock. For ordinary IDWallet barcodes, use full resolution; sensitive cards are never shared.','muted'));
-    let canvas=node('canvas'),status=node('p','Not sharing'),controls=node('div'),id=0,origin=null;controls.id='screen-controls';
-    canvas.style.cssText='display:block;width:min(100%,410px);height:auto;aspect-ratio:410/502;background:#000;border-radius:20%;touch-action:none;user-select:none';
+    view.append(node('p','Half resolution is recommended. Tap or swipe on the preview; Power and Back are on the left, Home below. Protected screens and the sleeping display cannot be shared. Refresh does not prevent auto-lock. Use full resolution for ordinary IDWallet barcodes.','muted'));
+    let canvas=node('canvas'),status=node('p','Not sharing','muted'),controls=node('div'),stage=node('div',undefined,'watch-stage'),side=node('div',undefined,'watch-side'),id=0,origin=null;controls.id='screen-controls';status.setAttribute('role','status');canvas.setAttribute('aria-label','Watch screen preview');
     canvas.width=410;canvas.height=502;
-    let state={canvas,timer:0,pending:null,active:false};
+    let state={canvas,timer:0,pending:null,active:false,image:null},retryCount=0;
     const live=()=>share===state&&state.active&&tab==='Screen Share'&&!!token;
     const clear=()=>{id=0;origin=null;canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height)};
     const schedule=(delay=refreshInterval)=>{clearTimeout(state.timer);if(live()&&delay&&!document.hidden)state.timer=setTimeout(capture,delay)};
-    async function run(fn){if(!live()||state.pending)return;let p=fn();state.pending=p;try{await p}catch(e){if(live()){clear();status.textContent=e.message}}finally{state.pending=null}}
+    async function run(fn){if(!live()||state.pending)return false;let p=fn();state.pending=p;try{await p;return true}catch(e){if(live()){clear();status.textContent=e.message}return false}finally{state.pending=null}}
     async function capture(){
-        if(!live()||state.pending||document.hidden)return;
-        await run(async()=>{
-            let begun=performance.now(),resolution=quality;let r=await panelFetch('screen/frame'+(id?'/'+resolution+'/'+id:resolution===1?'':'/'+resolution),undefined,token,20000);
-            if(!r.ok){if(r.status===401)logout();throw Error(proxyError(r)||await r.text())}
-            if(r.status===204){if(live())status.textContent='Unchanged · '+new Date().toLocaleTimeString()+' · no image transferred · '+Math.round(performance.now()-begun)+' ms';return}
-            let [frame,w,h,stride,captureMs]=(r.headers.get('X-Panel-Frame')||'').split(' ').map(Number);
-            let data=await r.arrayBuffer();
+        if(!live()||state.pending||document.hidden||origin)return;
+        clearTimeout(state.timer);
+        let next=refreshInterval;
+        const ok=await run(async()=>{
+            let begun=performance.now(),resolution=quality;
+            status.textContent='Capturing…';
+            // Half resolution negotiates lossless packing; the watch falls
+            // back to raw when compression does not save enough bandwidth.
+            let path=resolution===2?'screen/frame/2/'+id+'/rle':'screen/frame'+(id?'/1/'+id:'');
+            let r=await panelFetch(path,undefined,token,20000);
             if(!live())return;
-            if(!frame||w!==Math.ceil(410/resolution)||h!==Math.ceil(502/resolution)||stride<w*2||stride*h!==data.byteLength)throw Error('Invalid frame');
-            canvas.width=w;canvas.height=h;let ctx=canvas.getContext('2d'),image=ctx.createImageData(w,h),pixels=new DataView(data),rgba=image.data;
-            for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=pixels.getUint16(y*stride+x*2,true),i=(y*w+x)*4;rgba[i]=((v>>11)&31)*255/31;rgba[i+1]=((v>>5)&63)*255/63;rgba[i+2]=(v&31)*255/31;rgba[i+3]=255}
-            ctx.putImageData(image,0,0);id=frame;status.textContent='Snapshot · '+new Date().toLocaleTimeString()+' · '+w+'×'+h+' · '+(data.byteLength/1024).toFixed(1)+' KiB · capture '+captureMs+' ms · total '+Math.round(performance.now()-begun)+' ms';
-        });schedule();
+            if(r.status===409||r.status===429){
+                if(r.status===409){id=0;origin=null}
+                status.textContent='Watch busy · waiting for refresh';
+                next=++retryCount<=2?(r.status===429?900:400):refreshInterval?Math.max(2000,refreshInterval):0;
+                return;
+            }
+            retryCount=0;
+            if(!r.ok){
+                if(r.status===401){logout();return}
+                let reason=proxyError(r)||await r.text();
+                try{reason=JSON.parse(reason).message||reason}catch(_){}
+                // Protected/locked screens never stay visible or get polled.
+                if(r.status===403){next=0;if(reason==='Start sharing first'){clear();status.textContent=reason;state.active=false;return}}
+                else next=refreshInterval?Math.max(5000,refreshInterval):0;
+                throw Error(reason);
+            }
+            if(r.status===204){status.textContent='Unchanged · '+Math.round(performance.now()-begun)+' ms';return}
+            let parts=(r.headers.get('X-Panel-Frame')||'').split(' '),[frame,w,h,stride,captureMs]=parts.slice(0,5).map(Number),encoding=parts[5]||'raw',data=await r.arrayBuffer();
+            if(!live())return;
+            if(resolution!==quality){id=0;next=100;return}
+            if(!frame||w!==Math.ceil(410/resolution)||h!==Math.ceil(502/resolution)||!Number.isInteger(stride)||stride<w*2)throw Error('Invalid frame');
+            if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;state.image=null}
+            let ctx=canvas.getContext('2d');if(!state.image)state.image=ctx.createImageData(w,h);
+            decodeScreen(data,w,h,stride,encoding,state.image.data);
+            ctx.putImageData(state.image,0,0);id=frame;
+            status.textContent=w+'×'+h+' · '+(data.byteLength/1024).toFixed(1)+' KiB'+(encoding==='rle565'?' packed':'')+' · capture '+captureMs+' ms · total '+Math.round(performance.now()-begun)+' ms';
+        });if(!ok&&next)next=Math.max(5000,next);schedule(next);
     }
     async function sendInput(command){
         if(viewOnly||!live()||!id||state.pending)return;
-        clearTimeout(state.timer);let frame=id;id=0;
+        clearTimeout(state.timer);let frame=id;id=0;retryCount=0;
+        status.textContent='Sending input…';
         await run(async()=>{await api('screen/input',frame+' '+command);if(live())status.textContent='Input accepted'});
-        schedule(1000);
+        // One fresh frame after the accepted input; the firmware still
+        // refuses capture while the touch gesture is in progress.
+        schedule(command.startsWith('s ')?350:160);
     }
     function point(e){let r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(409,Math.floor((e.clientX-r.left)*410/r.width))),Math.max(0,Math.min(501,Math.floor((e.clientY-r.top)*502/r.height)))]}
     canvas.onpointerdown=e=>{if(viewOnly||!live()||!id||state.pending||!e.isPrimary)return;clearTimeout(state.timer);origin=point(e);canvas.setPointerCapture(e.pointerId)};
     canvas.onpointerup=e=>{if(!origin||!e.isPrimary)return;let a=origin,b=point(e);origin=null;if(Math.hypot(a[0]-b[0],a[1]-b[1])<20){b=a;sendInput('t '+a.join(' ')+' '+b.join(' '))}else sendInput('s '+a.join(' ')+' '+b.join(' '))};
     canvas.onpointercancel=()=>{origin=null;schedule()};
-    let start=button('Start sharing',async()=>{if(state.active||state.pending||!token)return;state.active=true;share=state;canvas.width=410;canvas.height=502;await closingShare;if(!live())return;let started=false;await run(async()=>{await api('screen/start','');started=true;status.textContent='Sharing started'});if(!started){state.active=false;return}await capture()});
+    let start=button('Start sharing',async()=>{if(state.active||state.pending||!token)return;state.active=true;share=state;canvas.width=410;canvas.height=502;state.image=null;id=0;retryCount=0;await closingShare;if(!live())return;let started=false;await run(async()=>{await api('screen/start','');started=true;status.textContent='Sharing started'});if(!started){state.active=false;return}await capture()});
     let stop=button('Stop sharing',()=>{closeShare();state.active=false;status.textContent='Stopped';canvas.width=410;canvas.height=502});
-    let refresh=button('Refresh',capture);
+    let refresh=button('Refresh',()=>{retryCount=0;capture()});
     let rate=select([[0,'Manual'],[1000,'1 second'],[2000,'2 seconds'],[5000,'5 seconds'],[10000,'10 seconds']],refreshInterval,v=>{refreshInterval=Number(v);if(live())schedule()});
-    controls.append(start,stop,refresh,button('Back',()=>sendInput('b')),button('Power (short)',async()=>{if(id){await sendInput('p');return}if(!live()||state.pending)return;await run(()=>api('screen/wake',''));schedule(1000)}),button('Home',()=>sendInput('h')),button('Leave Panel setup',async()=>{if(!live()||state.pending)return;await run(()=>api('screen/leave-setup',''));schedule(1000)}));
-    if(viewOnly)for(let b of Array.from(controls.children).slice(3))b.disabled=true;view.append(controls);row('Auto refresh',rate);row('Resolution',select([[1,'Full'],[2,'Half'],[4,'Quarter']],quality,v=>{quality=Number(v);id=0;capture()}));view.append(status,canvas);
+    let power=button('Power',async()=>{if(id){await sendInput('p');return}if(!live()||state.pending)return;await run(()=>api('screen/wake',''));schedule(350)}),back=button('Back',()=>sendInput('b')),home=button('Home',()=>sendInput('h'));
+    power.setAttribute('aria-label','Power (short press)');home.className='watch-home';side.append(power,back);stage.append(side,canvas,home);
+    let leave=button('Leave Panel setup',async()=>{if(!live()||state.pending)return;await run(()=>api('screen/leave-setup',''));schedule(250)});
+    if(viewOnly)for(let b of [power,back,home,leave])b.disabled=true;
+    controls.append(start,stop,refresh,leave);
+    view.append(controls,status,stage);
+    row('Auto refresh',rate);
+    row('Resolution',select([[1,'Full'],[2,'Half']],quality,v=>{quality=Number(v);id=0;retryCount=0;if(live()){if(!state.pending)capture();else schedule(250)}}));
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&share){closeShare();if(tab==='Screen Share'&&token)render()}});
 window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{})});

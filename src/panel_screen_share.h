@@ -12,6 +12,7 @@ struct PanelFrame {
     uint8_t* pixels=nullptr;
     size_t bytes=0;
     unsigned width=0,height=0,stride=0,id=0,capture_ms=0;
+    bool packed=false; // lossless RGB565 packets in spare native allocation
     ~PanelFrame();
     PanelFrame()=default;
     PanelFrame(const PanelFrame&)=delete;

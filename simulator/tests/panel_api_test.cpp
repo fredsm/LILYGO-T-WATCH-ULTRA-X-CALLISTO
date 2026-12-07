@@ -23,6 +23,7 @@
 #include "../../src/settings_screen.h"
 #include <lvgl.h>
 #include <array>
+#include <vector>
 #include <cstdio>
 #include <cstring>
 #define CHECK(e) do{if(!(e)){std::fprintf(stderr,"failure line %d: %s\n",__LINE__,#e);return 1;}}while(0)
@@ -111,7 +112,7 @@ int main(){
     for(int i=0;i<22;++i){lv_tick_inc(20);lv_indev_read(pointer);sim::tick();lv_timer_handler();}
     CHECK(quick_controls_screen_is_active());
     CHECK(panel_api_dispatch(true,"/api/screen/input",std::to_string(frame_id)+" h").status==409);
-    lv_tick_inc(1000);
+    // A completed remote gesture gets one early refresh without the usual 850 ms delay.
     {
         auto frame=panel_api_dispatch(false,"/api/screen/frame","");
         CHECK(frame.status==200&&frame.frame);frame_id=frame.frame->id;
@@ -126,13 +127,28 @@ int main(){
     {auto reduced=panel_api_dispatch(false,"/api/screen/frame/2","");CHECK(reduced.status==200&&reduced.frame&&reduced.frame->width==205&&reduced.frame->height==251&&reduced.frame->bytes==205*251*2);}
     // Stable screen: an unchanged conditional refresh returns no framebuffer.
     auto* still=lv_obj_create(nullptr);lv_scr_load(still);lv_tick_inc(1000);
-    unsigned unchanged_id=0;
-    {auto frame=panel_api_dispatch(false,"/api/screen/frame/4","");CHECK(frame.status==200&&frame.frame);unchanged_id=frame.frame->id;}
+    CHECK(panel_api_dispatch(false,"/api/screen/frame/4","").status==400);
+    std::vector<uint8_t> original;
+    {auto frame=panel_api_dispatch(false,"/api/screen/frame/2","");CHECK(frame.status==200&&frame.frame&&!frame.frame->packed);original.assign(frame.frame->pixels,frame.frame->pixels+frame.frame->bytes);}
     lv_tick_inc(1000);
-    {auto frame=panel_api_dispatch(false,("/api/screen/frame/4/"+std::to_string(unchanged_id)).c_str(),"");CHECK(frame.status==204&&!frame.frame);}
+    unsigned unchanged_id=0;
+    {auto frame=panel_api_dispatch(false,"/api/screen/frame/2/0/rle","");CHECK(frame.status==200&&frame.frame&&frame.frame->packed);
+        auto& f=*frame.frame;CHECK(f.bytes<original.size()&&f.width==205&&f.height==251);
+        CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before+f.allocated);
+        std::vector<uint8_t> decoded;decoded.reserve(original.size());
+        for(size_t i=0;i<f.bytes;){
+            uint8_t tag=f.pixels[i++];size_t n=(tag&127)+1;
+            CHECK(decoded.size()+2*n<=original.size());
+            if(tag&128){CHECK(i+2<=f.bytes);uint8_t lo=f.pixels[i++],hi=f.pixels[i++];while(n--){decoded.push_back(lo);decoded.push_back(hi);}}
+            else{CHECK(i+2*n<=f.bytes);decoded.insert(decoded.end(),f.pixels+i,f.pixels+i+2*n);i+=2*n;}
+        }
+        CHECK(decoded==original);unchanged_id=f.id;
+    }
+    lv_tick_inc(1000);
+    {auto frame=panel_api_dispatch(false,("/api/screen/frame/2/"+std::to_string(unchanged_id)+"/rle").c_str(),"");CHECK(frame.status==204&&!frame.frame);}
     CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
     lv_obj_set_style_bg_color(still,lv_color_hex(0x772233),LV_PART_MAIN);lv_tick_inc(1000);
-    {auto frame=panel_api_dispatch(false,("/api/screen/frame/4/"+std::to_string(unchanged_id)).c_str(),"");CHECK(frame.status==200&&frame.frame&&frame.frame->id!=unchanged_id);}
+    {auto frame=panel_api_dispatch(false,("/api/screen/frame/2/"+std::to_string(unchanged_id)+"/rle").c_str(),"");CHECK(frame.status==200&&frame.frame&&frame.frame->id!=unchanged_id);}
     sim::show_home();lv_obj_delete(still);
     CHECK(panel_api_dispatch(true,"/api/screen/stop","").status==200);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);

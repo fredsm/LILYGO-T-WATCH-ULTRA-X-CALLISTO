@@ -43,7 +43,7 @@
 PanelFrame::~PanelFrame(){tw_memory::release(MemoryOwner::Panel,allocation,allocated);}
 namespace {
 constexpr uint32_t idle_ms=90000, min_frame_ms=850, frame_valid_ms=30000;
-bool enabled=false,have_capture=false,physical_down=false;
+bool enabled=false,have_capture=false,physical_down=false,refresh_after_input=false;
 uint32_t last=0,captured=0,serial=0,frame_hash=0;
 unsigned frame_scale=0;
 lv_obj_t* frame_screen=nullptr;
@@ -81,10 +81,38 @@ bool number(const char*& p,unsigned max,unsigned& out){
 }
 bool current(unsigned id){return frame_screen&&frame_screen==lv_screen_active()&&id==serial&&millis()-captured<frame_valid_ms;}
 void cancel_gesture(lv_indev_t* input){if(gesture.pressed&&input)lv_indev_wait_release(input);gesture={};}
-PanelReply capture(unsigned scale,unsigned known=0){
+// PackBits-style RGB565 pixels. Run packets: high bit + (count-1), one
+// two-byte pixel. Literal packets: (count-1), count two-byte pixels.
+// A half-resolution snapshot fits in the first quarter of the native
+// allocation; encode into unused tail space, never allocating another buffer.
+// Abort when compression cannot save at least 12.5% of the wire bytes.
+size_t pack565(const uint8_t* src,size_t pixels,uint8_t* dst,size_t limit){
+    auto equal=[&](size_t a,size_t b){return src[2*a]==src[2*b]&&src[2*a+1]==src[2*b+1];};
+    size_t i=0,out=0;
+    while(i<pixels){
+        size_t run=1;
+        while(run<128&&i+run<pixels&&equal(i,i+run))++run;
+        if(run>=3){
+            if(limit-out<3)return 0;
+            dst[out++]=uint8_t(0x80|(run-1));dst[out++]=src[2*i];dst[out++]=src[2*i+1];i+=run;
+        }else{
+            const size_t begin=i;i+=run;
+            while(i<pixels&&i-begin<128){
+                if(i+2<pixels&&equal(i,i+1)&&equal(i,i+2))break;
+                ++i;
+            }
+            const size_t count=i-begin,bytes=count*2;
+            if(limit-out<1+bytes)return 0;
+            dst[out++]=uint8_t(count-1);memcpy(dst+out,src+2*begin,bytes);out+=bytes;
+        }
+    }
+    return out;
+}
+PanelReply capture(unsigned scale,unsigned known=0,bool packed=false){
     const uint32_t now=millis();
     if(physical_down||gesture.active)return response(409,"Input in progress");
-    if(have_capture&&now-captured<min_frame_ms)return response(429,"Wait before refreshing");
+    if(have_capture&&now-captured<min_frame_ms&&!refresh_after_input)return response(429,"Wait before refreshing");
+    refresh_after_input=false;
 #ifndef TWATCH_SIMULATOR
     if(tw_memory::largest_internal()<16*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<24*1024)return response(503,"Screen capture paused: low internal memory");
 #endif
@@ -105,30 +133,46 @@ PanelReply capture(unsigned scale,unsigned known=0){
        draw.header.w!=w||draw.header.h!=h||draw.header.stride!=stride)return response(503,"Capture unavailable");
     if(!content_safe())return response(403,"Screen privacy changed during capture");
     frame->width=w;frame->height=h;frame->stride=stride;frame->bytes=size_t(stride)*h;
-    // In-place nearest-neighbor reduction: no additional framebuffer. The
-    // native snapshot still needs its temporary PSRAM allocation.
-    if(scale>1){unsigned dw=(w+scale-1)/scale,dh=(h+scale-1)/scale;
-        for(unsigned y=0;y<dh;++y)for(unsigned x=0;x<dw;++x){
-            size_t src=size_t(y*scale)*stride+x*scale*2,dst=(size_t(y)*dw+x)*2;
-            uint8_t lo=frame->pixels[src],hi=frame->pixels[src+1];frame->pixels[dst]=lo;frame->pixels[dst+1]=hi;
+    // Hash RGB565 words while reducing, avoiding a second PSRAM pass over
+    // the reduced image. Full-resolution rows may have alignment padding.
+    uint32_t hash=2166136261u;
+    if(scale==2){const unsigned dw=(w+1)/2,dh=(h+1)/2;
+        for(unsigned y=0;y<dh;++y){
+            const uint8_t* src=frame->pixels+size_t(y*2)*stride;
+            uint8_t* dst=frame->pixels+size_t(y)*dw*2;
+            for(unsigned x=0;x<dw;++x){
+                const uint8_t lo=src[x*4],hi=src[x*4+1];
+                dst[x*2]=lo;dst[x*2+1]=hi;
+                hash=(hash^(uint32_t(lo)|(uint32_t(hi)<<8)))*16777619u;
+            }
         }
         frame->width=dw;frame->height=dh;frame->stride=dw*2;frame->bytes=size_t(dw)*dh*2;
+    }else{
+        for(unsigned y=0;y<h;++y){
+            const uint8_t* row=frame->pixels+size_t(y)*stride;
+            for(unsigned x=0;x<w;++x)hash=(hash^(uint32_t(row[2*x])|(uint32_t(row[2*x+1])<<8)))*16777619u;
+        }
     }
-    frame->capture_ms=millis()-now;
-    // A conditional refresh saves TLS bandwidth without retaining another framebuffer.
-    uint32_t hash=2166136261u;
-    for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width*2;++x)
-        hash=(hash^frame->pixels[size_t(y)*frame->stride+x])*16777619u;
     const bool unchanged=known&&known==serial&&frame_screen==screen&&frame_scale==scale&&frame_hash==hash;
     frame_hash=hash;frame_scale=scale;
     if(unchanged){captured=millis();last=captured;have_capture=true;PanelReply r;r.status=204;r.type="text/plain";return r;}
+    if(packed&&scale==2){
+        const size_t raw=frame->bytes,capacity=size_t(stride)*h;
+        const size_t max_packed=raw-raw/8;
+        if(capacity>=raw+max_packed){
+            uint8_t* output=frame->pixels+raw;
+            const size_t bytes=pack565(frame->pixels,raw/2,output,max_packed);
+            if(bytes){frame->pixels=output;frame->bytes=bytes;frame->packed=true;}
+        }
+    }
+    frame->capture_ms=millis()-now;
     if(++serial==0)++serial;
     frame->id=serial;frame_screen=screen;captured=millis();have_capture=true;last=captured;
     PanelReply r;r.type="application/octet-stream";r.frame=std::move(frame);return r;
 }
 }
 bool panel_screen_content_safe(){return content_safe();}
-void panel_screen_close(){enabled=false;invalidate();have_capture=false;if(!gesture.pressed)gesture={};}
+void panel_screen_close(){enabled=false;invalidate();have_capture=false;refresh_after_input=false;if(!gesture.pressed)gesture={};}
 void panel_screen_tick(){
     if(enabled&&(!webpanel_is_running()||pin_lock_active()||power_shutting_down()||millis()-last>=idle_ms))panel_screen_close();
     if(frame_screen&&(frame_screen!=lv_screen_active()||millis()-captured>=frame_valid_ms||power_screen_off()||power_screen_locked()))invalidate();
@@ -154,22 +198,24 @@ PanelReply panel_screen_dispatch(bool post,const char* path,const std::string& b
     if(post&&!strcmp(path,"/api/screen/start")&&body.empty()){
         if(pin_lock_active()||power_screen_locked())return response(403,"Unlock watch locally");
         if(gesture.active)return response(409,"Wait for input release");
-        enabled=true;last=millis();invalidate();return response(200,"Sharing started");
+        enabled=true;last=millis();invalidate();refresh_after_input=false;return response(200,"Sharing started");
     }
     if(!enabled)return response(403,"Start sharing first");
     if(post&&!strcmp(path,"/api/screen/wake")&&body.empty()){
         if(pin_lock_active()||power_screen_locked()||power_shutting_down()||!power_screen_off())return response(409,"Only a sleeping unlocked display can be woken");
-        invalidate();last=millis();screenon();return response(200,"Display woken");
+        invalidate();last=millis();screenon();refresh_after_input=true;return response(200,"Display woken");
     }
-    if(post&&!strcmp(path,"/api/screen/leave-setup")&&body.empty()&&webpanel_screen_is_active()&&!pin_lock_active()&&!power_screen_off()&&!power_screen_locked()&&!physical_down&&!gesture.active){invalidate();last=millis();panel_screen_button('h');return response(200,"Returned home");}
+    if(post&&!strcmp(path,"/api/screen/leave-setup")&&body.empty()&&webpanel_screen_is_active()&&!pin_lock_active()&&!power_screen_off()&&!power_screen_locked()&&!physical_down&&!gesture.active){invalidate();last=millis();panel_screen_button('h');refresh_after_input=true;return response(200,"Returned home");}
     if(!safe()){invalidate();return response(403,"Protected screen or display asleep; navigate locally");}
     if(!post&&body.empty()){
         if(!strcmp(path,"/api/screen/frame"))return capture(1);
         if(!strcmp(path,"/api/screen/frame/2"))return capture(2);
-        if(!strcmp(path,"/api/screen/frame/4"))return capture(4);
         if(!strncmp(path,"/api/screen/frame/",18)){
             const char* p=path+18;unsigned scale=0,known=0;
-            if(number(p,4,scale)&&(scale==1||scale==2||scale==4)&&*p=='/'&&number(++p,UINT32_MAX,known)&&known&&!*p)return capture(scale,known);
+            if(number(p,2,scale)&&(scale==1||scale==2)&&*p=='/'&&number(++p,UINT32_MAX,known)){
+                if(!*p&&known)return capture(scale,known);
+                if(scale==2&&!strcmp(p,"/rle"))return capture(scale,known,true);
+            }
             return response(400,"Invalid frame request");
         }
     }
@@ -181,13 +227,13 @@ PanelReply panel_screen_dispatch(bool post,const char* path,const std::string& b
         if(!current(id)||physical_down||gesture.active)return response(409,"Refresh screen before input");
         if(action=='b'||action=='p'||action=='h'){
             if(*p)return response(400,"Invalid button");
-            invalidate();last=millis();panel_screen_button(action);return response(200,"Button accepted");
+            invalidate();last=millis();panel_screen_button(action);refresh_after_input=true;return response(200,"Button accepted");
         }
         if(action!='t'&&action!='s')return response(400,"Invalid gesture");
         if(*p++!=' '||!number(p,WATCH_DISPLAY_WIDTH-1,x)||*p++!=' '||!number(p,WATCH_DISPLAY_HEIGHT-1,y)||
            *p++!=' '||!number(p,WATCH_DISPLAY_WIDTH-1,x2)||*p++!=' '||!number(p,WATCH_DISPLAY_HEIGHT-1,y2)||*p||
            !watch_display_contains(x,y)||!watch_display_contains(x2,y2)||(action=='t'&&(x!=x2||y!=y2)))return response(400,"Invalid coordinates");
-        invalidate();last=millis();gesture.active=true;gesture.pressed=false;gesture.x=int(x);gesture.y=int(y);gesture.x2=int(x2);gesture.y2=int(y2);gesture.start=last;gesture.screen=lv_screen_active();power_note_activity(last);
+        invalidate();last=millis();gesture.active=true;gesture.pressed=false;gesture.x=int(x);gesture.y=int(y);gesture.x2=int(x2);gesture.y2=int(y2);gesture.start=last;gesture.screen=lv_screen_active();refresh_after_input=true;power_note_activity(last);
         return response(200,"Gesture accepted");
     }
     return response(404,"Unknown screen request");
