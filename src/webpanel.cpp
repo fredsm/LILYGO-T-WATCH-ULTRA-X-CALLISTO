@@ -26,6 +26,7 @@
 #include <mbedtls/sha256.h>
 #include <atomic>
 #include <cstring>
+#include <strings.h>
 #include <new>
 
 namespace {
@@ -93,10 +94,33 @@ void headers(httpd_req_t* r){
     httpd_resp_set_hdr(r,"X-Content-Type-Options","nosniff");
     httpd_resp_set_hdr(r,"X-Frame-Options","DENY");
     httpd_resp_set_hdr(r,"Referrer-Policy","no-referrer");
-    httpd_resp_set_hdr(r,"Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    httpd_resp_set_hdr(r,"Content-Security-Policy","default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
 const char* status_line(int status){switch(status){case 200:return "200 OK";case 202:return "202 Accepted";case 204:return "204 No Content";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
-esp_err_t send(httpd_req_t* r,int code,const char* type,const char* data,size_t size){headers(r);httpd_resp_set_status(r,status_line(code));httpd_resp_set_type(r,type);return httpd_resp_send(r,data,size);}
+// Nginx can explicitly request a non-persistent upstream connection.
+// Read the header before httpd_resp_send purges request headers. Returning
+// ESP_FAIL after sending the complete response closes this session immediately
+// (ESP-IDF URI handler contract); normal direct clients retain TLS keep-alive.
+bool connection_close(httpd_req_t* r){
+    char header[64]{};
+    if(httpd_req_get_hdr_value_str(r,"Connection",header,sizeof(header))!=ESP_OK)return false;
+    const char* p=header;
+    while(*p){
+        while(*p==' '||*p=='\t'||*p==',')++p;
+        const char* end=p;while(*end&&*end!=',')++end;
+        const char* tail=end;while(tail>p&&(tail[-1]==' '||tail[-1]=='\t'))--tail;
+        if(tail-p==5&&!strncasecmp(p,"close",5))return true;
+        p=end;
+    }
+    return false;
+}
+esp_err_t send(httpd_req_t* r,int code,const char* type,const char* data,size_t size){
+    const bool close=connection_close(r);
+    headers(r);httpd_resp_set_status(r,status_line(code));httpd_resp_set_type(r,type);
+    if(close)httpd_resp_set_hdr(r,"Connection","close");
+    const auto ret=httpd_resp_send(r,data,size);
+    return close&&ret==ESP_OK?ESP_FAIL:ret;
+}
 esp_err_t error(httpd_req_t* r,int code,const char* message){return send(r,code,"text/plain",message,strlen(message));}
 bool local_peer(httpd_req_t* r){
     sockaddr_storage addr{};socklen_t len=sizeof(addr);if(getpeername(httpd_req_to_sockfd(r),reinterpret_cast<sockaddr*>(&addr),&len))return false;
@@ -242,7 +266,9 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     cfg.cacert_pem=session->cert;cfg.cacert_len=session->cert_len;
 #endif
     cfg.prvtkey_pem=session->key;cfg.prvtkey_len=session->key_len;
-    cfg.httpd.max_open_sockets=1;cfg.httpd.backlog_conn=2;cfg.httpd.task_priority=1;
+    // Keep the single TLS socket SRAM budget. Allow a new client to reclaim
+    // an idle keep-alive socket (e.g. browser preconnect or reverse proxy pool).
+    cfg.httpd.max_open_sockets=1;cfg.httpd.lru_purge_enable=true;cfg.httpd.backlog_conn=2;cfg.httpd.task_priority=1;
     cfg.httpd.recv_wait_timeout=2;cfg.httpd.send_wait_timeout=2;cfg.httpd.uri_match_fn=httpd_uri_match_wildcard;
     if(httpd_ssl_start(&server,&cfg)!=ESP_OK)return fail("HTTPS start failed");
     httpd_uri_t h{};h.uri="/";h.method=HTTP_GET;h.handler=root;
@@ -276,10 +302,17 @@ void webpanel_tick(){
     panel_data_tick();panel_api_tick();
     if(!active.load()){if(ap_lease)release_ap();return;}
     const uint32_t now=millis();
-    if(request_stop.load()||pin_lock_active()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)||
-       now-session->started>=session_ms||now-session->last.load()>=idle_ms||
-       (mode==PanelMode::Lan&&(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA||ip_number(WiFi.localIP())!=session->ip))||
-       (mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)){webpanel_stop();return;}
+    // Report why the listening socket disappeared rather than just "Stopped".
+    const char* reason=nullptr;
+    if(request_stop.load())reason="Stopped by request";
+    else if(pin_lock_active())reason="Stopped: watch locked";
+    else if(!tool_policy_enabled("Panel"))reason="Stopped: Panel disabled";
+    else if(!radio_mode_allows(RadioKind::Wifi))reason="Stopped: WiFi disabled";
+    else if(now-session->started>=session_ms)reason="Stopped: session expired";
+    else if(now-session->last.load()>=idle_ms)reason="Stopped: idle timeout";
+    else if(mode==PanelMode::Lan&&(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA||ip_number(WiFi.localIP())!=session->ip))reason="Stopped: WiFi/IP changed";
+    else if(mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)reason="Stopped: AP disconnected";
+    if(reason){webpanel_stop();state=reason;return;}
     Mail expected=Pending;if(mail.compare_exchange_strong(expected,Running)){
         if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024){
             request->reply.status=503;request->reply.type="text/plain";request->reply.body="Panel paused: low internal memory";
