@@ -24,6 +24,9 @@ void weather_set_age(WeatherSample& sample,uint32_t saved_epoch,uint32_t now_epo
 // Compact home reading; daily low/high and max precipitation probability.
 void weather_format_conditions(const WeatherSample& sample,char* out,size_t capacity);
 void weather_format_insight(const WeatherSample& sample,char* out,size_t capacity);
+void weather_format_reading_age(const WeatherSample& sample,char* out,size_t capacity);
+// Short GPS acquisition status; empty when no acquisition is underway/recent.
+const char* weather_gps_status_text();
 void weather_init();
 void weather_bg_tick();
 bool weather_fetch_async(); // manual only; may acquire a bounded GPS lease

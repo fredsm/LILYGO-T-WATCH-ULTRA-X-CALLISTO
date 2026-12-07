@@ -70,6 +70,7 @@ WeatherSample weather_get(){
     w.days[1].rain_mm=5;w.days[1].precip_pct=85;w.days[1].code=63;return w;
 }
 const char* weather_last_status_text(){return weather_valid?"OK":"Tap to refresh";}
+const char* weather_gps_status_text(){return "";}
 void clock_screen_show();
 
 #include "original_clock.inc"

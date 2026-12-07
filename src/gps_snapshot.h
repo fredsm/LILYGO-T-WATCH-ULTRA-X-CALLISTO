@@ -12,3 +12,6 @@ struct GpsSnapshot {
 void gps_snapshot_session(uint32_t generation,bool enabled);
 bool gps_snapshot_publish(uint32_t generation,const GpsSnapshot& fix);
 GpsSnapshot gps_snapshot();
+
+// Last valid location in this boot, even when the receiver is off. Not a live fix.
+GpsSnapshot gps_snapshot_last_known();

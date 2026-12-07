@@ -47,9 +47,9 @@ int main(){
  lv_obj_t* weather=nullptr;
  for(unsigned i=0;i<lv_obj_get_child_count(home);++i){
     auto* child=lv_obj_get_child(home,i);
-    if(lv_obj_get_width(child)==350&&lv_obj_get_height(child)==64&&label_contains(child,"weather")){weather=child;break;}
+    if(lv_obj_get_width(child)==350&&lv_obj_get_height(child)==76&&label_contains(child,"weather")){weather=child;break;}
  }
- if(!weather||weather_get().valid||!lv_obj_has_flag(weather,LV_OBJ_FLAG_CLICKABLE))return 14;
+ if(!weather||weather_get().valid||!lv_obj_has_flag(weather,LV_OBJ_FLAG_CLICKABLE)||!label_contains(weather,"Read: --"))return 14;
  lv_obj_send_event(weather,LV_EVENT_PRESSED,nullptr);
  lv_obj_send_event(weather,LV_EVENT_GESTURE,nullptr);
  lv_obj_send_event(weather,LV_EVENT_SHORT_CLICKED,nullptr);pump();
@@ -57,7 +57,7 @@ int main(){
  lv_obj_send_event(weather,LV_EVENT_PRESSED,nullptr);
  lv_obj_send_event(weather,LV_EVENT_SHORT_CLICKED,nullptr);pump();
  if(!weather_get().valid||!label_contains(weather,"Rain likely tomorrow")||
-    !label_contains(weather,"22C (15C/27C) H 55% 1013hPa P 20%"))return 16;
+    !label_contains(weather,"22C (15C/27C) H 55% 1013hPa P 20%")||!label_contains(weather,"Read: just now")||label_contains(weather,"GPS seeking"))return 16;
  // Check the LVGL font width including refresh icon (worst case negative temperature).
  auto* reading=lv_obj_get_child(weather,0);
  const auto* font=lv_obj_get_style_text_font(reading,LV_PART_MAIN);

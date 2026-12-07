@@ -168,6 +168,7 @@ static lv_obj_t *tech_logo      = nullptr;   // circuit emblem on the digital fa
 static lv_obj_t *weather_widget = nullptr;
 static lv_obj_t *weather_label  = nullptr;
 static lv_obj_t *weather_insight = nullptr;
+static lv_obj_t *weather_reading = nullptr;
 static bool      analog_face = false;
 static uint32_t last_update_ms   = 0;
 static bool     clock_12h        = true;
@@ -754,7 +755,8 @@ static void on_clock_gesture(lv_event_t *e)
 void clock_screen_set_analog_face(bool analog)
 {
     analog_face = analog;
-    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, analog ? 181 : 113);
+    lv_obj_set_style_text_font(date_label, analog?&lv_font_montserrat_20:&lv_font_montserrat_24, LV_PART_MAIN);
+    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, analog ? 181 : 99);
     if (analog) {
         lv_obj_add_flag(time_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
@@ -1130,7 +1132,7 @@ static void resize_clock_text()
     int screen_w = lv_obj_get_width(clock_screen);
     // Digital face: keep the time smaller than full-width so the logo
     // above and the date/weather below have space.
-    int usable_w = (screen_w - 2 * CLOCK_TEXT_PAD_X) * 66 / 100;
+    int usable_w = (screen_w - 2 * CLOCK_TEXT_PAD_X) * 74 / 100;
     if (usable_w <= 0) return;
 
     uint32_t key = ((uint32_t)usable_w << 3)
@@ -1231,31 +1233,31 @@ static void update_clock()
     }
 
 
-    // Cached current conditions and a single compact forecast insight.
+    // Keep the last successful conditions and outlook visible during a
+    // refresh. The third line shows reading age and actual GPS acquisition.
     if (weather_label) {
-        char line[80], insight[64];
+        char line[80], insight[64],age[32],reading[80],conditions[64];
         const auto w=weather_get();
         const char* state=weather_last_status_text();
-        if(weather_is_fetching()){
-            snprintf(line,sizeof(line),LV_SYMBOL_REFRESH "  weather...");
+        const char* gps=weather_gps_status_text();
+        weather_format_conditions(w,conditions,sizeof(conditions));
+        snprintf(line,sizeof(line),LV_SYMBOL_REFRESH " %s",conditions);
+        if(!w.valid&&strcmp(state,"OK")&&strcmp(state,"Cached")&&strcmp(state,"Tap to refresh")&&strcmp(state,"Forecast unavailable"))
             snprintf(insight,sizeof(insight),"%s",state);
-        }else{
-            char conditions[64];
-            weather_format_conditions(w,conditions,sizeof(conditions));
-            snprintf(line,sizeof(line),LV_SYMBOL_REFRESH " %s",conditions);
-            if(strcmp(state,"OK")&&strcmp(state,"Cached")&&strcmp(state,"Tap to refresh")&&strcmp(state,"Forecast unavailable"))
-                snprintf(insight,sizeof(insight),"%s",state);
-            else weather_format_insight(w,insight,sizeof(insight));
-        }
-        // Use the slightly smaller font only when unusually long readings
-        // would otherwise clip. Keep the entire refresh hit area unchanged.
+        else weather_format_insight(w,insight,sizeof(insight));
+        weather_format_reading_age(w,age,sizeof(age));
+        if(gps&&*gps)snprintf(reading,sizeof(reading),"%s | %s",gps,age);
+        else snprintf(reading,sizeof(reading),"%s",age);
+        // Only update changed labels; avoid invalidating the weather region
+        // on every clock tick when neither age nor content has changed.
         lv_point_t text_size{};
         lv_text_get_size(&text_size,line,&lv_font_montserrat_16,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
         const lv_font_t* font=text_size.x>350?&lv_font_montserrat_14:&lv_font_montserrat_16;
         if(lv_obj_get_style_text_font(weather_label,LV_PART_MAIN)!=font)
             lv_obj_set_style_text_font(weather_label,font,LV_PART_MAIN);
-        lv_label_set_text(weather_label,line);
-        lv_label_set_text(weather_insight,insight);
+        if(strcmp(lv_label_get_text(weather_label),line))lv_label_set_text(weather_label,line);
+        if(strcmp(lv_label_get_text(weather_insight),insight))lv_label_set_text(weather_insight,insight);
+        if(strcmp(lv_label_get_text(weather_reading),reading))lv_label_set_text(weather_reading,reading);
     }
 
     char date_buf[64];
@@ -1640,7 +1642,7 @@ void setup()
     lv_spangroup_set_align(time_label, LV_TEXT_ALIGN_CENTER);
     lv_spangroup_set_mode(time_label, LV_SPAN_MODE_FIXED);
     lv_obj_set_width(time_label, lv_pct(100));
-    lv_obj_align(time_label, LV_ALIGN_CENTER, 0, 50);   // lowered to make room for the circuit emblem on top
+    lv_obj_align(time_label, LV_ALIGN_CENTER, 0, 40);   // keep clear of the circuit emblem
 
     s_span_hours = lv_spangroup_new_span(time_label);
     lv_span_set_text(s_span_hours, "00");
@@ -1653,10 +1655,10 @@ void setup()
 
     date_label = lv_label_create(clock_screen);
     lv_obj_set_style_text_color(date_label, lv_color_make(0xAA, 0xAA, 0xAA), LV_PART_MAIN);
-    lv_obj_set_style_text_font(date_label, &lv_font_montserrat_20, LV_PART_MAIN);
+    lv_obj_set_style_text_font(date_label, &lv_font_montserrat_24, LV_PART_MAIN);
     lv_obj_set_style_text_align(date_label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(date_label, "");
-    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, 113);
+    lv_obj_align(date_label, LV_ALIGN_CENTER, 0, 99);
     // Visibility is driven by Show Day / Show Date in update_clock().
 
     // Original circuit emblem below the status icons, above the big time.
@@ -1664,12 +1666,12 @@ void setup()
     lv_obj_align(tech_logo, LV_ALIGN_TOP_MID, 0, 48);   // below the status-icon row
     lv_obj_clear_flag(tech_logo, LV_OBJ_FLAG_CLICKABLE);
 
-    // A transparent hit region covers both compact weather lines. The labels
+    // A transparent hit region covers all three compact weather lines. The labels
     // themselves remain small; an ordinary tap refreshes, a swipe navigates.
     weather_widget=lv_obj_create(clock_screen);
     lv_obj_remove_style_all(weather_widget);
-    lv_obj_set_size(weather_widget,350,64);
-    lv_obj_align(weather_widget,LV_ALIGN_CENTER,0,160);
+    lv_obj_set_size(weather_widget,350,76);
+    lv_obj_align(weather_widget,LV_ALIGN_CENTER,0,157);
     lv_obj_clear_flag(weather_widget,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(weather_widget,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(weather_widget,LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -1689,8 +1691,17 @@ void setup()
     lv_obj_set_style_text_align(weather_insight,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
     lv_label_set_long_mode(weather_insight,LV_LABEL_LONG_CLIP);
     lv_label_set_text(weather_insight,"Tap to refresh");
-    lv_obj_align(weather_insight,LV_ALIGN_TOP_MID,0,29);
+    lv_obj_align(weather_insight,LV_ALIGN_TOP_MID,0,27);
     lv_obj_clear_flag(weather_insight,LV_OBJ_FLAG_CLICKABLE);
+    weather_reading=lv_label_create(weather_widget);
+    lv_obj_set_width(weather_reading,350);
+    lv_obj_set_style_text_font(weather_reading,&lv_font_montserrat_14,LV_PART_MAIN);
+    lv_obj_set_style_text_color(weather_reading,lv_color_make(0x9B,0xAA,0xB8),LV_PART_MAIN);
+    lv_obj_set_style_text_align(weather_reading,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
+    lv_label_set_long_mode(weather_reading,LV_LABEL_LONG_CLIP);
+    lv_label_set_text(weather_reading,"Read: --");
+    lv_obj_align(weather_reading,LV_ALIGN_TOP_MID,0,49);
+    lv_obj_clear_flag(weather_reading,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(weather_widget,[](lv_event_t* e){
         static lv_point_t origin{};
         static bool moved=false;

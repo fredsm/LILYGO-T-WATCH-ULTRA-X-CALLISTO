@@ -63,9 +63,13 @@ int main(){
     CHECK(gps_snapshot().fresh(10,32) && !gps_snapshot().fresh(10,31));
     gps_snapshot_session(2,false);
     CHECK(!gps_snapshot().valid && !gps_snapshot_publish(1,f));
+    CHECK(gps_snapshot_last_known().valid&&gps_snapshot_last_known().lat==35.5&&gps_snapshot_last_known().lon==-80.5);
     gps_snapshot_session(3,true);
     CHECK(!gps_snapshot_publish(1,f) && !gps_snapshot().valid);
     CHECK(gps_snapshot_publish(3,f) && gps_snapshot().lat==35.5);
+    GpsSnapshot invalid;CHECK(gps_snapshot_publish(3,invalid));CHECK(!gps_snapshot().valid&&gps_snapshot_last_known().lat==35.5);
+    invalid.valid=true;invalid.lat=100;CHECK(gps_snapshot_publish(3,invalid));CHECK(gps_snapshot_last_known().lat==35.5);
+    CHECK(gps_snapshot_publish(3,f));
     std::thread reader([]{for(int i=0;i<1000;++i){auto v=gps_snapshot();CHECK(!v.valid || (v.lat==35.5 && v.lon==-80.5));}});
     for(int i=0;i<1000;++i){gps_snapshot_session(3,true);CHECK(gps_snapshot_publish(3,f));}
     reader.join();

@@ -13,6 +13,7 @@
 #include <new>
 #include <ctime>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -20,11 +21,15 @@
 namespace {
 WeatherSample s_sample{};
 uint32_t saved_at=0,saved_epoch=0,gps_started=0;
-bool same_boot=false,fetching=false,waiting_gps=false;
+bool same_boot=false,worker_running=false,waiting_gps=false,deferred_fresh=false;
+bool attempted=false,last_attempt_success=false;
 const char* status="Tap to refresh";
 char http_status[24];
 constexpr const char* host="api.open-meteo.com";
-constexpr uint32_t gps_timeout_ms=60000;
+constexpr uint32_t gps_timeout_ms=5*60*1000;
+constexpr uint32_t gps_notice_ms=30000;
+const char* gps_notice="";uint32_t gps_notice_at=0;
+char gps_progress[32];
 struct __attribute__((packed)) LegacyBlob {
     uint32_t magic,saved_epoch; float temp_c;
     int16_t humidity_pct,pressure_hpa;uint8_t valid,reserved[3];
@@ -46,7 +51,27 @@ enum Status {Connecting, Requesting, WifiDisabled, WifiBusy, NoCredentials, Wifi
 void post(Status s,bool done){
     UiEvent e;e.kind=UiEventKind::Weather;e.weather.status=s;e.weather.done=done;event_publish(e);
 }
-struct Point {double lat,lon;};
+struct Point {double lat=0,lon=0;};
+struct LocationBlob {uint32_t magic=0x57574c01;int32_t lat_e4=0,lon_e4=0;};
+Point last_location,last_attempt,deferred_point;
+bool have_location=false,have_stored_location=false;
+LocationBlob stored_location;
+bool valid_location(double lat,double lon){return std::isfinite(lat)&&std::isfinite(lon)&&fabs(lat)<=90&&fabs(lon)<=180;}
+Point from_fix(const GpsSnapshot& f){return {std::round(f.lat*10000)/10000,std::round(f.lon*10000)/10000};}
+bool materially_different(const Point& a,const Point& b){return fabs(a.lat-b.lat)>=0.01||fabs(a.lon-b.lon)>=0.01;}
+void remember(Point p){
+    if(!valid_location(p.lat,p.lon))return;
+    last_location=p;have_location=true;
+    LocationBlob b;b.lat_e4=int32_t(std::lround(p.lat*10000));b.lon_e4=int32_t(std::lround(p.lon*10000));
+    // Weather-only cache: round to request precision, avoid flash writes
+    // for tiny GPS jitter. Store locally on an explicit weather refresh.
+    if(have_stored_location&&std::abs(b.lat_e4-stored_location.lat_e4)<10&&std::abs(b.lon_e4-stored_location.lon_e4)<10)return;
+    Preferences prefs;if(!prefs.begin("weather",false))return;
+    if(prefs.putBytes("location",&b,sizeof(b))==sizeof(b)){stored_location=b;have_stored_location=true;}
+    prefs.end();
+}
+void gps_note(const char* text){gps_notice=text;gps_notice_at=millis();}
+bool lookup_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 // Verified HTTPS, bounded PSRAM response, no redirects or insecure fallback.
 Status fetch_verified(const char* url,UiEvent& e){
     esp_http_client_config_t cfg{};
@@ -116,21 +141,38 @@ void fetch_task(void* data){
     event_publish(e);
     tw_memory::stack_leave(MemoryOwner::Weather,8192);vTaskDelete(nullptr);
 }
-bool launch(const GpsSnapshot& fix){
-    auto* point=new(std::nothrow) Point{fix.lat,fix.lon};
-    if(!point){status="Out of memory";fetching=false;return false;}
+bool launch(Point location){
+    if(worker_running)return false;
+    auto* point=new(std::nothrow) Point(location);
+    if(!point){status="Out of memory";return false;}
     status="Connecting WiFi";
     if(watch_tasks::start_background(fetch_task,"weather",8192,point)!=pdPASS){
-        delete point;status="Worker unavailable";fetching=false;return false;
+        delete point;status="Worker unavailable";return false;
     }
+    worker_running=true;attempted=true;last_attempt=location;last_attempt_success=false;
     return true;
 }
 bool ready(GpsSnapshot& fix){
     fix=gps_manager_fix();
-    return gps_manager_powered()&&fix.fresh(millis(),5000)&&fix.satellites>=4&&std::isfinite(fix.lat)&&std::isfinite(fix.lon)&&fabs(fix.lat)<=90&&fabs(fix.lon)<=180;
+    // A fresh valid RMC/GGA position is enough for regional weather.
+    // Satellite count comes in a separate sentence and may be unavailable.
+    return gps_manager_powered()&&fix.fresh(millis(),5000)&&valid_location(fix.lat,fix.lon);
 }
-void stop_wait(const char* reason){
-    gps_manager_release(GpsClient::Weather);waiting_gps=false;fetching=false;status=reason;
+void stop_wait(const char* note,const char* reason){
+    gps_manager_release(GpsClient::Weather);waiting_gps=false;gps_note(note);
+    if(!worker_running&&!attempted)status=reason;
+}
+void got_fix(const GpsSnapshot& fix){
+    const auto point=from_fix(fix);
+    gps_manager_release(GpsClient::Weather);waiting_gps=false;gps_note("GPS fixed");
+    remember(point);
+    // Don't make the user wait for the fix to see cached-location weather;
+    // refetch at the new position only if it moved materially (about 1 km)
+    // or there was no successful prior lookup. Never overlap HTTP workers.
+    if(!attempted||materially_different(last_attempt,point)||(!worker_running&&!last_attempt_success)){
+        if(worker_running){deferred_point=point;deferred_fresh=true;}
+        else if(lookup_allowed())launch(point);
+    }
 }
 }
 void weather_init(){
@@ -143,29 +185,43 @@ void weather_init(){
             s_sample.valid=true;s_sample.temp_c=b.temp_c;s_sample.humidity_pct=b.humidity_pct;s_sample.pressure_hpa=b.pressure_hpa;saved_epoch=b.saved_epoch;
         }
     }
+    LocationBlob b{};
+    if(p.getBytesLength("location")==sizeof(b)&&p.getBytes("location",&b,sizeof(b))==sizeof(b)&&b.magic==0x57574c01&&valid_location(b.lat_e4/10000.0,b.lon_e4/10000.0)){
+        stored_location=b;have_stored_location=have_location=true;last_location={b.lat_e4/10000.0,b.lon_e4/10000.0};
+    }
     p.end();same_boot=false;if(s_sample.valid)status="Cached";
 }
 bool weather_fetch_async(){
-    if(fetching)return false;
+    if(worker_running||waiting_gps||deferred_fresh)return false;
+    gps_notice="";attempted=false;last_attempt_success=false;
     if(!network_access_enabled()){network_access_external("Weather",host,"HTTPS");status="Internet OFF";return false;}
     if(!radio_mode_allows(RadioKind::Wifi)){status="WiFi OFF";return false;}
-    if(!radio_mode_allows(RadioKind::Gps)){status="GPS OFF";return false;}
     if(radio_job_busy()||radio_manager_stats().suspended){status="Radio busy";return false;}
-    GpsSnapshot fix;fetching=true;
-    if(ready(fix))return launch(fix);
-    if(!gps_manager_acquire(GpsClient::Weather)){status="GPS unavailable";fetching=false;return false;}
-    waiting_gps=true;gps_started=millis();status="Acquiring GPS";
-    return true;
+    GpsSnapshot fix;
+    if(ready(fix)){auto point=from_fix(fix);remember(point);return launch(point);}
+    // Prefer the newest previously valid fix from any GPS consumer, falling
+    // back to the last weather location persisted across reboots.
+    auto previous=gps_snapshot_last_known();
+    if(previous.valid&&valid_location(previous.lat,previous.lon))remember(from_fix(previous));
+    bool started=have_location&&launch(last_location);
+    if(radio_mode_allows(RadioKind::Gps)&&gps_manager_acquire(GpsClient::Weather)){
+        waiting_gps=true;gps_started=millis();if(!started)status="Acquiring GPS";
+        return true;
+    }
+    // Explicit GPS OFF or unavailable does not prevent a cached lookup.
+    if(!started&&!have_location)status=radio_mode_allows(RadioKind::Gps)?"GPS unavailable":"GPS OFF";
+    return started;
 }
 void weather_bg_tick(){
     if(!ui_task_is_owner())return;
     if(waiting_gps){
-        if(!network_access_enabled()){stop_wait("Internet OFF");return;}
-        if(!radio_mode_allows(RadioKind::Wifi)||!radio_mode_allows(RadioKind::Gps)||radio_manager_stats().suspended||
-           !gps_manager_has_owner(GpsClient::Weather)){stop_wait("Refresh cancelled");return;}
-        GpsSnapshot fix;
-        if(ready(fix)){gps_manager_release(GpsClient::Weather);waiting_gps=false;launch(fix);}
-        else if(uint32_t(millis()-gps_started)>=gps_timeout_ms)stop_wait("GPS fix timed out");
+        if(!lookup_allowed()||!radio_mode_allows(RadioKind::Gps)||!gps_manager_has_owner(GpsClient::Weather))
+            stop_wait("GPS cancelled","Refresh cancelled");
+        else{
+            GpsSnapshot fix;
+            if(ready(fix))got_fix(fix);
+            else if(uint32_t(millis()-gps_started)>=gps_timeout_ms)stop_wait("GPS timeout","GPS fix timed out");
+        }
     }
     UiEvent e;if(!event_take(UiEventKind::Weather,e))return;
     switch(e.weather.status){
@@ -183,9 +239,16 @@ void weather_bg_tick(){
         case Success:s_sample=e.weather.sample;saved_at=e.weather.saved_at;saved_epoch=e.weather.saved_epoch;same_boot=true;
             status=s_sample.forecast_valid?"OK":"Forecast unavailable";break;
     }
-    if(e.weather.done)fetching=false;
+    if(e.weather.done){
+        worker_running=false;last_attempt_success=e.weather.status==Success;
+        if(deferred_fresh){deferred_fresh=false;if(lookup_allowed())launch(deferred_point);}
+    }
 }
-bool weather_is_fetching(){return fetching;}
+bool weather_is_fetching(){return worker_running||waiting_gps||deferred_fresh;}
+const char* weather_gps_status_text(){
+    if(waiting_gps){unsigned elapsed=uint32_t(millis()-gps_started)/1000;snprintf(gps_progress,sizeof(gps_progress),"GPS seeking %u:%02u",elapsed/60,elapsed%60);return gps_progress;}
+    return uint32_t(millis()-gps_notice_at)<gps_notice_ms?gps_notice:"";
+}
 WeatherSample weather_get(){
     auto sample=s_sample;weather_set_age(sample,saved_epoch,epoch_now(),uint32_t(millis()-saved_at),same_boot);return sample;
 }

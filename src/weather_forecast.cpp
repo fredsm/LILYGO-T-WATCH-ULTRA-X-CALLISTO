@@ -128,3 +128,14 @@ void weather_format_insight(const WeatherSample& s,char* out,size_t capacity){
     bool dry=true;for(unsigned i=1;i<=n;++i)if(s.days[today+i].precip_pct>=30||s.days[today+i].rain_mm>=0.1f)dry=false;
     if(dry)snprintf(out,capacity,"Dry outlook next %u day%s",n,n==1?"":"s");else show("Little temperature change");
 }
+
+void weather_format_reading_age(const WeatherSample& s,char* out,size_t capacity){
+    if(!out||!capacity)return;
+    if(!s.valid){snprintf(out,capacity,"Read: --");return;}
+    if(!s.age_known){snprintf(out,capacity,"Read: age unknown");return;}
+    const unsigned minutes=s.age_ms/60000u;
+    if(!minutes)snprintf(out,capacity,"Read: just now");
+    else if(minutes<60)snprintf(out,capacity,"Read: %u min%s ago",minutes,minutes==1?"":"s");
+    else if(minutes<1440){const unsigned h=minutes/60;snprintf(out,capacity,"Read: %u hour%s ago",h,h==1?"":"s");}
+    else{const unsigned d=minutes/1440;snprintf(out,capacity,"Read: %u day%s ago",d,d==1?"":"s");}
+}
