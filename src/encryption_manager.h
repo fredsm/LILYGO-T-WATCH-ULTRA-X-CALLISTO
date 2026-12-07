@@ -11,7 +11,16 @@ enum class Result : uint8_t { Ok, Invalid, Authentication, Io, Crypto, NoMemory,
 enum class KeyMode : uint8_t { Raw=0, Passphrase=1 };
 // Vault master phrases may be shorter; this policy flag is not serialized.
 // All other passphrase encryption retains its existing 12-byte minimum.
-struct KeyView { KeyMode mode; const uint8_t* data; size_t size; bool vault_master=false; };
+struct KeyView {
+    KeyMode mode;
+    const uint8_t* data;
+    size_t size;
+    bool vault_master;
+    // Explicit constructors keep brace initialization compatible with C++11
+    // firmware builds as well as the simulator's newer language standard.
+    constexpr KeyView(KeyMode m=KeyMode::Raw,const uint8_t* d=nullptr,size_t n=0,bool vault=false)
+        :mode(m),data(d),size(n),vault_master(vault){}
+};
 void clear(void* p,size_t n);
 class SessionKey {
     uint8_t bytes_[128]{};

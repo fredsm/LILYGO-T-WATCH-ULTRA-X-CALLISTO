@@ -24,11 +24,16 @@ static const char* const digit_map[]={
     "7","8","9","#+=","\n",
     LV_SYMBOL_KEYBOARD,"0",LV_SYMBOL_OK,""
 };
+// LVGL 9.5 declares the packed width/flags value as an enum, so C++
+// requires an explicit conversion (the upstream map is compiled as C).
+constexpr lv_buttonmatrix_ctrl_t key_ctrl(unsigned value){
+    return static_cast<lv_buttonmatrix_ctrl_t>(value);
+}
 static const lv_buttonmatrix_ctrl_t digit_ctrl[]={
-    1,1,1,LV_BUTTONMATRIX_CTRL_CHECKED|1,
-    1,1,1,LV_KEYBOARD_CTRL_BUTTON_FLAGS|1,
-    1,1,1,LV_KEYBOARD_CTRL_BUTTON_FLAGS|1,
-    LV_KEYBOARD_CTRL_BUTTON_FLAGS|1,2,LV_KEYBOARD_CTRL_BUTTON_FLAGS|1
+    key_ctrl(1),key_ctrl(1),key_ctrl(1),key_ctrl(LV_BUTTONMATRIX_CTRL_CHECKED|1),
+    key_ctrl(1),key_ctrl(1),key_ctrl(1),key_ctrl(LV_KEYBOARD_CTRL_BUTTON_FLAGS|1),
+    key_ctrl(1),key_ctrl(1),key_ctrl(1),key_ctrl(LV_KEYBOARD_CTRL_BUTTON_FLAGS|1),
+    key_ctrl(LV_KEYBOARD_CTRL_BUTTON_FLAGS|1),key_ctrl(2),key_ctrl(LV_KEYBOARD_CTRL_BUTTON_FLAGS|1)
 };
 Session* sessions=nullptr;
 Session* find(lv_obj_t* kb){
