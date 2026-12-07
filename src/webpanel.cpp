@@ -95,7 +95,7 @@ void headers(httpd_req_t* r){
     httpd_resp_set_hdr(r,"Referrer-Policy","no-referrer");
     httpd_resp_set_hdr(r,"Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
-const char* status_line(int status){switch(status){case 200:return "200 OK";case 202:return "202 Accepted";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
+const char* status_line(int status){switch(status){case 200:return "200 OK";case 202:return "202 Accepted";case 204:return "204 No Content";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
 esp_err_t send(httpd_req_t* r,int code,const char* type,const char* data,size_t size){headers(r);httpd_resp_set_status(r,status_line(code));httpd_resp_set_type(r,type);return httpd_resp_send(r,data,size);}
 esp_err_t error(httpd_req_t* r,int code,const char* message){return send(r,code,"text/plain",message,strlen(message));}
 bool local_peer(httpd_req_t* r){

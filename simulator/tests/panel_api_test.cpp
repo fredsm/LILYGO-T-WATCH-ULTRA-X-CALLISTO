@@ -111,11 +111,35 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
     lv_tick_inc(1000);
     {auto reduced=panel_api_dispatch(false,"/api/screen/frame/2","");CHECK(reduced.status==200&&reduced.frame&&reduced.frame->width==205&&reduced.frame->height==251&&reduced.frame->bytes==205*251*2);}
+    // Stable screen: an unchanged conditional refresh returns no framebuffer.
+    auto* still=lv_obj_create(nullptr);lv_scr_load(still);lv_tick_inc(1000);
+    unsigned unchanged_id=0;
+    {auto frame=panel_api_dispatch(false,"/api/screen/frame/4","");CHECK(frame.status==200&&frame.frame);unchanged_id=frame.frame->id;}
+    lv_tick_inc(1000);
+    {auto frame=panel_api_dispatch(false,("/api/screen/frame/4/"+std::to_string(unchanged_id)).c_str(),"");CHECK(frame.status==204&&!frame.frame);}
+    CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
+    lv_obj_set_style_bg_color(still,lv_color_hex(0x772233),LV_PART_MAIN);lv_tick_inc(1000);
+    {auto frame=panel_api_dispatch(false,("/api/screen/frame/4/"+std::to_string(unchanged_id)).c_str(),"");CHECK(frame.status==200&&frame.frame&&frame.frame->id!=unchanged_id);}
+    sim::show_home();lv_obj_delete(still);
     CHECK(panel_api_dispatch(true,"/api/screen/stop","").status==200);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
     for(const char* path:{"/api/status","/api/tools","/api/tasks","/api/memory","/api/diagnostics","/api/network"})
         CHECK(panel_api_dispatch(false,path,"").status==200);
+    CHECK(panel_api_dispatch(false,"/api/time-tools","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/alarm","24\n00\n1").status==400);
+    CHECK(panel_api_dispatch(true,"/api/alarm","7\n25\n0").status==200);
+    CHECK(panel_api_dispatch(true,"/api/timer/start","86400").status==400);
+    CHECK(panel_api_dispatch(true,"/api/timer/start","120").status==200);
+    CHECK(panel_api_dispatch(true,"/api/timer/start","60").status==409);
+    CHECK(panel_api_dispatch(true,"/api/timer/pause","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/timer/resume","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/timer/reset","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/stopwatch/start","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/stopwatch/lap","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/stopwatch/pause","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/stopwatch/reset","").status==200);
+    CHECK(panel_api_dispatch(false,"/api/gps/status","").status==200);
     const auto mic=std::to_string(unsigned(ToolId::Mic));
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=0").status==200);
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("Mic Rec")!=std::string::npos);
@@ -228,6 +252,9 @@ int main(){
     CHECK(job("card/save","\nNormal Card\nMembership\n1234\n1234\nQR_CODE\nNote\n\nUTF-8\n12345\n0\n0").status==200);
     CHECK(job("card/read","00000002").body.find("Normal Card")!=std::string::npos);
     CHECK(job("card/delete","00000001").status==403);
+    CHECK(approve("card\n00000001"));
+    CHECK(job("card/read","00000001").body.find("\"sensitive\":true")!=std::string::npos);
+    CHECK(job("card/read","00000001").status==403);
     // Ordinary cards and their real barcode screen may be mirrored. The local
     // list has sensitive titles and the PIN-verified private card stays blocked.
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
@@ -275,6 +302,8 @@ int main(){
     CHECK(approve(("vault\n"+record_id).c_str()));
     auto revealed=job("vault/read",record_id);CHECK(revealed.status==200&&revealed.body.find("my-secret-value")!=std::string::npos);
     CHECK(job("vault/read",record_id).status==403);
+    CHECK(job("vault/secret",record_id+"\nnew-secret").status==403);
+    CHECK(job("vault/delete",record_id).status==403);
     CHECK(vault::set_locked()==vault::Result::Ok);
     CHECK(job("vault/list","0").status==403);
     vault_screen_show();

@@ -26,7 +26,7 @@ namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
 enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
-    Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
+    Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultUpdate, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
 struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;char body[8193];};
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
@@ -346,15 +346,15 @@ PanelReply cards(const Job& j,const std::vector<std::string>& a){
         PanelReply r;r.body="{\"added\":"+std::to_string(imported.added)+",\"skipped\":"+std::to_string(imported.skipped)+",\"images_skipped\":"+std::to_string(imported.images_skipped)+"}";return r;
     }
     idwallet::Entry entry;entry.id=a[0];
-    if(j.op==Op::CardRead&&a.size()==1){idwallet::Card c;if(!idwallet::read(entry,c,false))return response(403,"Card unavailable or sensitive");
-        PanelReply r;auto& s=r.body;s="{\"id\":";quote(s,c.entry.id);field(s,"name",c.entry.name);field(s,"category",c.category);field(s,"number",c.number);field(s,"barcode",c.barcode);field(s,"type",c.type);field(s,"note",c.note);field(s,"expiry",c.expiry);field(s,"encoding",c.encoding);num(s,"color",c.entry.color);boolean(s,"favorite",c.entry.favorite);s+='}';return r;
+    if(j.op==Op::CardRead&&a.size()==1){idwallet::Card c;if(!idwallet::read(entry,c,j.approved&&millis()-j.approved_at<approval_lifetime))return response(403,"Card unavailable or sensitive");
+        PanelReply r;auto& s=r.body;s="{\"id\":";quote(s,c.entry.id);field(s,"name",c.entry.name);field(s,"category",c.category);field(s,"number",c.number);field(s,"barcode",c.barcode);field(s,"type",c.type);field(s,"note",c.note);field(s,"expiry",c.expiry);field(s,"encoding",c.encoding);num(s,"color",c.entry.color);boolean(s,"favorite",c.entry.favorite);boolean(s,"sensitive",c.entry.sensitive);s+='}';return r;
     }
     if(j.op==Op::CardDelete&&a.size()==1)return response(live(j)&&idwallet::remove(entry,false)?200:403,"Delete non-sensitive card");
     if(j.op==Op::CardSave&&a.size()==12){
         idwallet::Card c;c.entry.id=a[0];c.entry.name=a[1];c.category=a[2];c.number=a[3];c.barcode=a[4];c.type=a[5];c.note=a[6];c.expiry=a[7];c.encoding=a[8];size_t color=0;
         if(!number(a[9],0xffffff,color)||(a[10]!="0"&&a[10]!="1")||(a[11]!="0"&&a[11]!="1"))return response(400,"Invalid card");
         c.entry.color=color;c.entry.favorite=a[10]=="1";c.entry.sensitive=a[11]=="1";
-        if(!live(j)||!idwallet::save(c,false))return response(403,"Card save failed or requires watch PIN");
+        if(!live(j)||!idwallet::save(c,j.approved&&millis()-j.approved_at<approval_lifetime))return response(403,"Card save failed or requires watch PIN");
         return response(200,c.entry.id.c_str());
     }
     return response(400,"Invalid IDWallet operation");
@@ -390,20 +390,21 @@ PanelReply vault_data(const Job& j,const std::vector<std::string>& a){
         vault::Grants g;auto rc=vault::get_grants(a[0].c_str(),g);if(rc!=vault::Result::Ok)return response(409,vault::text(rc));
         PanelReply r;r.body="[";bool first=true;for(auto& ref:g.refs)if(ref[0]){if(!first)r.body+=',';first=false;quote(r.body,ref);}r.body+=']';return r;
     }
+    if((j.op==Op::VaultSecret||j.op==Op::VaultUpdate||j.op==Op::VaultDelete||j.op==Op::VaultGrants)&&(!j.approved||millis()-j.approved_at>=approval_lifetime))return response(403,"Physical PIN approval required");
     vault::Result rc=vault::Result::Invalid;
     if(j.op==Op::VaultDelete&&a.size()==1)rc=vault::remove(a[0].c_str());
     if(j.op==Op::VaultGrants&&a.size()>=1&&a.size()<=vault::max_grants+1){
         vault::Grants grants;for(size_t i=1;i<a.size();++i)if(!copy(grants.refs[i-1],a[i]))return response(400,"Invalid grant");
         rc=vault::set_grants(a[0].c_str(),grants);
     }
-    if((j.op==Op::VaultAdd&&a.size()==6)||(j.op==Op::VaultSecret&&a.size()==2)){
+    if((j.op==Op::VaultAdd&&a.size()==6)||(j.op==Op::VaultSecret&&a.size()==2)||(j.op==Op::VaultUpdate&&a.size()==5)){
         auto* record=static_cast<vault::Record*>(tw_memory::allocate(MemoryOwner::Panel,sizeof(vault::Record)));if(!record)return response(503,"Memory unavailable");
         new(record)vault::Record;
         if(j.op==Op::VaultAdd){size_t k=0;char id[vault::id_size]{};
             if(number(a[0],unsigned(vault::Kind::Key),k)&&k!=unsigned(vault::Kind::File)&&copy(record->title,a[1])&&copy(record->user,a[2])&&copy(record->secret,a[3])&&copy(record->detail,a[5])&&vault_live(j)){
                 record->kind=vault::Kind(k);vault::Grants g;rc=vault::add(*record,g,id,a[4].empty()?nullptr:a[4].c_str());
             }
-        }else{rc=vault::read_user(a[0].c_str(),*record);if(rc==vault::Result::Ok){if(record->kind==vault::Kind::File||!copy(record->secret,a[1]))rc=vault::Result::Invalid;else if(vault_live(j))rc=vault::update(a[0].c_str(),*record);else rc=vault::Result::Locked;}}
+        }else{rc=vault::read_user(a[0].c_str(),*record);if(rc==vault::Result::Ok){if(record->kind==vault::Kind::File||record->kind==vault::Kind::Key)rc=vault::Result::Invalid;else if(j.op==Op::VaultUpdate&&(!copy(record->title,a[1])||!copy(record->user,a[2])||!copy(record->secret,a[3])||!copy(record->detail,a[4])))rc=vault::Result::Invalid;else if(j.op==Op::VaultSecret&&!copy(record->secret,a[1]))rc=vault::Result::Invalid;else if(vault_live(j))rc=vault::update(a[0].c_str(),*record);else rc=vault::Result::Locked;}}
         encryption::clear(record,sizeof(*record));tw_memory::release(MemoryOwner::Panel,record,sizeof(*record));
     }
     return response(rc==vault::Result::Ok?200:409,vault::text(rc));
@@ -427,7 +428,7 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_data_tick(){
     if(approval==Approval::Pending&&!pin_challenge_is_active())approval=Approval::Denied;
@@ -456,10 +457,12 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         else if(kind=="vault"){
             if(!tool_policy_enabled("Vault")||vault::state()!=vault::State::Unlocked||target.empty()||target.size()>=vault::id_size||
                target.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=std::string::npos)return response(403,"Unlock Vault on watch first");
+        }else if(kind=="card"){
+            if(!tool_policy_enabled("IDWallet")||target.size()!=8||target.find_first_not_of("0123456789abcdef")!=std::string::npos)return response(403,"Invalid card approval");
         }else return response(400,"Unknown approval");
         approval=Approval::Pending;approval_kind=kind;approval_target=target;approval_at=millis();
         approval_epoch=epoch.load();approval_generation=storage_stats().media_generation;approval_vault_epoch=vault::session_epoch();
-        char title[80];if(kind=="file")snprintf(title,sizeof(title),"Panel: edit settings.txt");else snprintf(title,sizeof(title),"Panel: reveal %.32s",target.c_str());
+        char title[80];if(kind=="file")snprintf(title,sizeof(title),"Panel: edit settings.txt");else snprintf(title,sizeof(title),kind=="card"?"Panel: card %.8s":"Panel: Vault %.32s",target.c_str());
         if(!pin_challenge_show(title,[](bool ok){
             bool valid=approval==Approval::Pending&&ok&&webpanel_is_running()&&!pin_lock_active()&&!power_screen_off()&&
                 approval_epoch==epoch.load()&&approval_generation==storage_stats().media_generation&&
@@ -486,16 +489,18 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         if(!tool_policy_enabled(tool))return response(403,"Tool disabled");
         if(vault_op(route.op)&&vault::state()!=vault::State::Unlocked)return response(403,"Unlock Vault on watch");
         bool approved=false;
-        if(route.op==Op::VaultRead||approved_file_op(route.op)){
+        const bool vault_pin=route.op==Op::VaultRead||route.op==Op::VaultSecret||route.op==Op::VaultUpdate||route.op==Op::VaultDelete||route.op==Op::VaultGrants;
+        const bool card_pin=route.op==Op::CardRead||route.op==Op::CardSave;
+        if(vault_pin||card_pin||approved_file_op(route.op)){
             Fields f;const auto first=body.substr(0,body.find('\n'));if(!fields(first.c_str(),f.v)||f.v.empty())return response(400,"Invalid operation");
-            if(route.op==Op::VaultRead||sensitive_file(f.v[0])){
-                approved=approval==Approval::Granted&&approval_target==f.v[0]&&approval_kind==(route.op==Op::VaultRead?"vault":"file");
-                if(!approved)return response(403,"Physical watch PIN approval required");
+            if(vault_pin||card_pin||sensitive_file(f.v[0])){
+                approved=approval==Approval::Granted&&approval_target==f.v[0]&&approval_kind==(vault_pin?"vault":card_pin?"card":"file");
+                if(!approved&&!card_pin)return response(403,"Physical watch PIN approval required");
             }
         }
         auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!j)return response(503,"Memory unavailable");
         j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
-        if(route.op==Op::VaultRead|| (approved&&route.op==Op::UploadEnd))approval=Approval::None;
+        if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
         memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
         if(submitted_vault){

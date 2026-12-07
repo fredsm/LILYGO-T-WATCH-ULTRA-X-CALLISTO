@@ -11,3 +11,8 @@ bool timer_screen_is_active();
 // "the timer is running."
 bool timer_is_running();
 void timer_policy_stop();
+
+// UI-owner only; no screen navigation or new timers.
+struct TimerPanelState { unsigned state; uint32_t remaining_ms,total_ms; };
+TimerPanelState timer_panel_state();
+bool timer_panel_action(const char* action,uint32_t seconds=0);

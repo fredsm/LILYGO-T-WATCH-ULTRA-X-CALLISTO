@@ -1,3 +1,7 @@
+#include "alarm.h"
+#include "timer_screen.h"
+#include "stopwatch_screen.h"
+#include "gps_manager.h"
 #include "sd_manager.h"
 #include "usb_sd.h"
 #include "config_backup.h"
@@ -65,6 +69,50 @@ const char* names[]={"WiFi","Bluetooth","GPS","LoRa","NFC"};
 bool numeric(const std::string& text,unsigned max,unsigned& out){
     if(text.empty()||text.size()>10)return false;unsigned long n=0;
     for(char c:text){if(c<'0'||c>'9'||unsigned(c-'0')>max||n>(max-unsigned(c-'0'))/10ul)return false;n=n*10+unsigned(c-'0');if(n>max)return false;}out=unsigned(n);return true;
+}
+PanelReply time_tools(){
+    const auto t=timer_panel_state();const auto w=stopwatch_panel_state();
+    PanelReply r;auto& s=r.body;s="{\"alarm_hour\":"+std::to_string(alarm_get_hour());
+    number(s,"alarm_minute",alarm_get_minute());flag(s,"alarm_enabled",alarm_is_enabled());
+    flag(s,"alarm_available",tool_policy_enabled("tool:time/alarm"));flag(s,"alarm_ringing",alarm_is_ringing());
+    flag(s,"alarm_vibrate",alarm_get_vibrate());flag(s,"alarm_audio",alarm_get_audio());number(s,"alarm_volume",alarm_get_volume());number(s,"alarm_snooze",alarm_get_snooze_minutes());
+    flag(s,"timer_available",tool_policy_enabled("tool:time/timer"));number(s,"timer_state",t.state);number(s,"timer_remaining_ms",t.remaining_ms);number(s,"timer_total_ms",t.total_ms);
+    flag(s,"stopwatch_available",tool_policy_enabled("tool:time/stopwatch"));flag(s,"stopwatch_running",w.running);number(s,"stopwatch_elapsed_ms",w.elapsed_ms);number(s,"stopwatch_laps",w.laps);s+='}';return r;
+}
+PanelReply gps_status(){
+    if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
+    const auto fix=gps_manager_fix();PanelReply r;auto& s=r.body;s="{\"powered\":";s+=gps_manager_powered()?"true":"false";
+    flag(s,"fix",fix.valid);number(s,"satellites",fix.satellites);number(s,"fix_age_ms",fix.valid?long(uint32_t(millis()-fix.fix_ms)):-1);
+    s+=",\"owners\":[";bool first=true;for(unsigned i=0;i<unsigned(GpsClient::Count);++i){auto client=GpsClient(i);if(!gps_manager_has_owner(client))continue;if(!first)s+=',';first=false;quote(s,gps_manager_client_name(client));}s+="]}";return r;
+}
+PanelReply time_tool_action(const char* path,const std::string& body){
+    if(!strncmp(path,"/api/timer/",11)){
+        const char* action=path+11;unsigned seconds=0;
+        if(!strcmp(action,"start")){if(!numeric(body,86399,seconds)||!seconds)return reply(400,"Invalid duration");}
+        else if(!body.empty())return reply(400,"Unexpected body");
+        return reply(timer_panel_action(action,seconds)?200:409,"Timer action");
+    }
+    if(!strncmp(path,"/api/stopwatch/",15)){
+        if(!body.empty())return reply(400,"Unexpected body");
+        return reply(stopwatch_panel_action(path+15)?200:409,"Stopwatch action");
+    }
+    if(!tool_policy_enabled("tool:time/alarm"))return reply(403,"Alarm disabled");
+    if(!strcmp(path,"/api/alarm")){
+        unsigned values[3]{};size_t start=0;
+        for(unsigned i=0;i<3;++i){auto end=body.find('\n',start);if((i<2&&end==std::string::npos)||(i==2&&end!=std::string::npos)||!numeric(body.substr(start,end==std::string::npos?end:end-start),i==0?23:i==1?59:1,values[i]))return reply(400,"Invalid alarm");start=end+1;}
+        alarm_set(values[0],values[1],values[2]!=0);return reply(200,"Alarm updated");
+    }
+    if(!strcmp(path,"/api/alarm/alerts")){
+        unsigned v[4]{};size_t start=0;
+        for(unsigned i=0;i<4;++i){auto end=body.find('\n',start);if((i<3&&end==std::string::npos)||(i==3&&end!=std::string::npos)||!numeric(body.substr(start,end==std::string::npos?end:end-start),i<2?1:i==2?100:20,v[i]))return reply(400,"Invalid alert settings");start=end+1;}
+        if(v[3]!=5&&v[3]!=10&&v[3]!=20)return reply(400,"Invalid snooze duration");
+        alarm_set_vibrate(v[0]!=0);alarm_set_audio(v[1]!=0);alarm_set_volume(v[2]);alarm_set_snooze_minutes(v[3]);return reply(200,"Alert settings updated");
+    }
+    if(!body.empty())return reply(400,"Unexpected body");
+    if(!alarm_is_ringing())return reply(409,"Alarm is not ringing");
+    if(!strcmp(path,"/api/alarm/dismiss")){alarm_dismiss();return reply(200,"Alarm dismissed");}
+    if(!strcmp(path,"/api/alarm/snooze")){alarm_snooze(alarm_get_snooze_minutes());return reply(200,"Alarm snoozed");}
+    return reply(404,"Unknown time tool action");
 }
 enum class SdApproval:uint8_t { None, Format, UsbMount };
 SdApproval sd_approval=SdApproval::None;
@@ -256,19 +304,22 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
     if(pin_lock_active()||power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
     if(webpanel_access()==PanelAccess::ViewOnly){
-        bool allowed=!post&&(!strcmp(path,"/api/status")||!strcmp(path,"/api/memory")||!strcmp(path,"/api/diagnostics")||!strcmp(path,"/api/network")||!strcmp(path,"/api/screen/frame")||!strcmp(path,"/api/screen/frame/2")||!strcmp(path,"/api/screen/frame/4"));
+        bool allowed=!post&&(!strcmp(path,"/api/status")||!strcmp(path,"/api/memory")||!strcmp(path,"/api/diagnostics")||!strcmp(path,"/api/network")||!strcmp(path,"/api/screen/frame")||!strncmp(path,"/api/screen/frame/",18));
         allowed=allowed||(post&&(!strcmp(path,"/api/screen/start")||!strcmp(path,"/api/screen/stop")));
         if(!allowed)return reply(403,"View-only session");
     }
     if(!strncmp(path,"/api/screen/",12))return panel_screen_dispatch(post,path,body);
     if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
+    if(post&&(!strcmp(path,"/api/alarm")||!strncmp(path,"/api/alarm/",11)||!strncmp(path,"/api/timer/",11)||!strncmp(path,"/api/stopwatch/",15)))return time_tool_action(path,body);
     if(post&&!strncmp(path,"/api/profile/",13))return profile_action(path,body);
 #ifdef TWATCH_ADDON_SDK
     if(post&&!strncmp(path,"/api/addon/",11))return addon_action(path,body);
 #endif
     if(!post){
         if(!strcmp(path,"/api/status"))return status();
+        if(!strcmp(path,"/api/time-tools"))return time_tools();
+        if(!strcmp(path,"/api/gps/status"))return gps_status();
         if(!strcmp(path,"/api/sd/status"))return tool_policy_enabled("SD Manager")?sd_status():reply(403,"SD Manager disabled");
         if(!strcmp(path,"/api/addons"))return addons();
         if(!strcmp(path,"/api/time"))return time_config();

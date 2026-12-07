@@ -1,3 +1,4 @@
+#include <cstring>
 #include "timer_screen.h"
 #include "tool_policy.h"
 #include "alarm.h"     // alarm_play_chime_loop / alarm_stop_chime_loop
@@ -302,7 +303,7 @@ static void on_tick(lv_timer_t *)
             alarm_play_chime_loop(100);
             instance.vibrator();
             s_last_expired_buzz_ms = millis();
-        } else {
+        } else if (lv_screen_active()==timer_screen) {
             update_running_ui();
         }
     } else if (s_state == TS_EXPIRED) {
@@ -623,4 +624,13 @@ void timer_policy_stop(){if(s_state==TS_EXPIRED)on_dismiss(nullptr);else if(s_st
 bool timer_is_running()
 {
     return s_state == TS_RUNNING;
+}
+
+TimerPanelState timer_panel_state(){return {unsigned(s_state),current_remaining(),s_total_ms};}
+bool timer_panel_action(const char* action,uint32_t seconds){
+    if(!timer_screen||!tool_policy_enabled("tool:time/timer"))return false;
+    if(!strcmp(action,"start")&&s_state==TS_IDLE&&seconds>0&&seconds<86400){set_rollers_from_ms(seconds*1000);on_start_btn(nullptr);return true;}
+    if((!strcmp(action,"pause")&&s_state==TS_RUNNING)||(!strcmp(action,"resume")&&s_state==TS_PAUSED)){on_start_btn(nullptr);return true;}
+    if(!strcmp(action,"reset")){if(s_state==TS_EXPIRED)on_dismiss(nullptr);else on_reset_btn(nullptr);return true;}
+    return false;
 }

@@ -44,7 +44,8 @@ PanelFrame::~PanelFrame(){tw_memory::release(MemoryOwner::Panel,allocation,alloc
 namespace {
 constexpr uint32_t idle_ms=90000, min_frame_ms=850, frame_valid_ms=30000;
 bool enabled=false,have_capture=false,physical_down=false;
-uint32_t last=0,captured=0,serial=0;
+uint32_t last=0,captured=0,serial=0,frame_hash=0;
+unsigned frame_scale=0;
 lv_obj_t* frame_screen=nullptr;
 struct Gesture {bool active=false,pressed=false;int x=0,y=0,x2=0,y2=0;uint32_t start=0;lv_obj_t* screen=nullptr;} gesture;
 PanelReply response(int status,const char* msg){PanelReply r;r.status=status;r.body="{\"message\":\"";r.body+=msg;r.body+="\"}";return r;}
@@ -80,7 +81,7 @@ bool number(const char*& p,unsigned max,unsigned& out){
 }
 bool current(unsigned id){return frame_screen&&frame_screen==lv_screen_active()&&id==serial&&millis()-captured<frame_valid_ms;}
 void cancel_gesture(lv_indev_t* input){if(gesture.pressed&&input)lv_indev_wait_release(input);gesture={};}
-PanelReply capture(unsigned scale){
+PanelReply capture(unsigned scale,unsigned known=0){
     const uint32_t now=millis();
     if(physical_down||gesture.active)return response(409,"Input in progress");
     if(have_capture&&now-captured<min_frame_ms)return response(429,"Wait before refreshing");
@@ -114,6 +115,13 @@ PanelReply capture(unsigned scale){
         frame->width=dw;frame->height=dh;frame->stride=dw*2;frame->bytes=size_t(dw)*dh*2;
     }
     frame->capture_ms=millis()-now;
+    // A conditional refresh saves TLS bandwidth without retaining another framebuffer.
+    uint32_t hash=2166136261u;
+    for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width*2;++x)
+        hash=(hash^frame->pixels[size_t(y)*frame->stride+x])*16777619u;
+    const bool unchanged=known&&known==serial&&frame_screen==screen&&frame_scale==scale&&frame_hash==hash;
+    frame_hash=hash;frame_scale=scale;
+    if(unchanged){captured=millis();last=captured;have_capture=true;PanelReply r;r.status=204;r.type="text/plain";return r;}
     if(++serial==0)++serial;
     frame->id=serial;frame_screen=screen;captured=millis();have_capture=true;last=captured;
     PanelReply r;r.type="application/octet-stream";r.frame=std::move(frame);return r;
@@ -159,6 +167,11 @@ PanelReply panel_screen_dispatch(bool post,const char* path,const std::string& b
         if(!strcmp(path,"/api/screen/frame"))return capture(1);
         if(!strcmp(path,"/api/screen/frame/2"))return capture(2);
         if(!strcmp(path,"/api/screen/frame/4"))return capture(4);
+        if(!strncmp(path,"/api/screen/frame/",18)){
+            const char* p=path+18;unsigned scale=0,known=0;
+            if(number(p,4,scale)&&(scale==1||scale==2||scale==4)&&*p=='/'&&number(++p,UINT32_MAX,known)&&known&&!*p)return capture(scale,known);
+            return response(400,"Invalid frame request");
+        }
     }
     if(post&&!strcmp(path,"/api/screen/input")){
         unsigned id=0,x=0,y=0,x2=0,y2=0;

@@ -1,3 +1,4 @@
+#include <cstring>
 #include "stopwatch_screen.h"
 #include "tool_policy.h"
 #include <LilyGoLib.h>
@@ -87,7 +88,7 @@ static void update_buttons()
 
 static void on_timer(lv_timer_t *)
 {
-    update_display();
+    if(s_running&&lv_screen_active()==stopwatch_screen)update_display();
 }
 
 static void on_start_stop(lv_event_t *)
@@ -108,7 +109,7 @@ static void on_start_stop(lv_event_t *)
 
 static void on_lap(lv_event_t *)
 {
-    if (!s_running) return;
+    if (!s_running || s_lap_count>=MAX_LAPS) return;
 
     uint32_t now = millis();
     uint32_t lap_ms = now - s_lap_start;
@@ -268,6 +269,7 @@ void stopwatch_screen_create()
 void stopwatch_screen_show()
 {
     if(!tool_policy_enabled("tool:time/stopwatch"))return;
+    update_display();
     lv_scr_load(stopwatch_screen);
 }
 
@@ -281,4 +283,13 @@ void stopwatch_policy_stop(){if(s_running)on_start_stop(nullptr);}
 bool stopwatch_is_running()
 {
     return s_running;
+}
+
+StopwatchPanelState stopwatch_panel_state(){return {s_running,current_elapsed(),s_lap_count};}
+bool stopwatch_panel_action(const char* action){
+    if(!stopwatch_screen||!tool_policy_enabled("tool:time/stopwatch"))return false;
+    if((!strcmp(action,"start")&&!s_running)||(!strcmp(action,"pause")&&s_running)){on_start_stop(nullptr);return true;}
+    if(!strcmp(action,"lap")&&s_running&&s_lap_count<MAX_LAPS){on_lap(nullptr);return true;}
+    if(!strcmp(action,"reset")){on_reset(nullptr);return true;}
+    return false;
 }
