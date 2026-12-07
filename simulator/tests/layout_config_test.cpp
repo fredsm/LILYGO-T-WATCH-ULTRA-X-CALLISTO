@@ -298,10 +298,20 @@ int main(){
     auto* adsb_tile=label(lv_screen_active(),"ADS-B Radar");CHECK(adsb_tile);
     lv_obj_send_event(lv_obj_get_parent(adsb_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(adsb_screen_is_active()&&!adsb_is_running()&&!gps_manager_has_owner(GpsClient::Adsb));
-    CHECK(api_tools_screen_back()&&api_tools_screen_is_active());
-    CHECK(tool_shortcuts_show_first());auto* map_tile=label(lv_screen_active(),"Offline Map");CHECK(map_tile);
+    CHECK(api_tools_screen_back()&&tool_shortcuts_active());pump();
+    auto* map_tile=label(lv_screen_active(),"Offline Map");CHECK(map_tile);
     lv_obj_send_event(lv_obj_get_parent(map_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(map_screen_is_active()&&gps_manager_has_owner(GpsClient::Map));
+    CHECK(map_screen_gps_back()&&tool_shortcuts_active());CHECK(!gps_manager_has_owner(GpsClient::Map));
+    // The same child destinations opened inside a folder still return to their parent.
+    sim::show_home();pump();tools_screen_show();pump();
+    CHECK(tool_catalog_open(ToolId::Api)&&api_tools_screen_is_active());
+    CHECK(tool_catalog_open_from_folder(ToolId::Adsb)&&adsb_screen_is_active());
+    CHECK(api_tools_screen_back()&&api_tools_screen_is_active());
+    CHECK(api_tools_screen_back()&&tools_screen_is_active());
+    CHECK(tool_catalog_open(ToolId::Gps)&&tool_folder_active());
+    CHECK(tool_catalog_open_from_folder(ToolId::Map)&&map_screen_is_active());pump();
+    CHECK(gps_manager_has_owner(GpsClient::Map));
     CHECK(map_screen_gps_back()&&tool_folder_active());CHECK(!gps_manager_has_owner(GpsClient::Map));
     CHECK(tool_folder_back()&&tools_screen_is_active());
     tools_screen_show();pump();
