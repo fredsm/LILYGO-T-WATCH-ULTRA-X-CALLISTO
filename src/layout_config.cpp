@@ -25,7 +25,8 @@ const char* const targets[]={"none","time","meshtastic","tools","quick_controls"
     "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager"};
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
-    "available-screens","available-home-targets","shortcuts.tools"};
+    "available-screens","available-home-targets","shortcuts.tools",
+    "home.swipe_left.stack","home.swipe_right.stack","home.power.stack"};
 char* trim(char* s){
     while(*s==' '||*s=='\t'||*s=='\r')++s;
     char* end=s+strlen(s);
@@ -217,6 +218,15 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
                 if(!list(value,actions,c.actions,c.action_count))return false;
             }else if(key==12){
                 if(!shortcut_list(value,c))return false;
+            }else if(key>=13){
+                auto& stack=c.stacks[key-13];
+                stack={};stack.configured=true;
+                uint8_t ids[sizeof(targets)/sizeof(*targets)],count=0;
+                if(!list(value,targets,ids,count)||count>LAYOUT_STACK_MAX)return false;
+                for(unsigned i=0;i<count;++i){
+                    if(ids[i]==0)return false;
+                    stack.targets[stack.count++]=ids[i];
+                }
             }
             // The two inventory keys are informational only. They cannot
             // register screens or alter the compiled shortcut allowlist.
@@ -227,7 +237,14 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
     // Never strand the user without access to Settings.
     bool quick_settings=false, reachable=false;
     for(unsigned i=0;i<c.action_count;++i)if(c.actions[i]==0)quick_settings=true;
-    for(auto t:c.home)if(t==HomeTarget::Settings||(t==HomeTarget::QuickControls&&quick_settings))reachable=true;
+    auto check=[&](HomeTarget t){if(t==HomeTarget::Settings||(t==HomeTarget::QuickControls&&quick_settings))reachable=true;};
+    for(unsigned i=0;i<static_cast<unsigned>(HomeInput::Count);++i){
+        int index=layout_stack_index(static_cast<HomeInput>(i));
+        if(index>=0&&c.stacks[index].configured){
+            const auto& stack=c.stacks[index];
+            for(unsigned j=0;j<stack.count;++j)check(static_cast<HomeTarget>(stack.targets[j]));
+        }else check(c.home[i]);
+    }
     if(!reachable)return false;
     output=c;return true;
 }

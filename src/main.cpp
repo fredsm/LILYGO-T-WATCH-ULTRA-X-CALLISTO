@@ -1074,6 +1074,7 @@ void main_loop_request_lvgl_priority(int cycles) {
 
 void clock_screen_show()
 {
+    layout_stack_reset();
     tool_launch_clear();
     // Pause matrix-rain so the synchronous refresh below doesn't have to
     // re-render 22 recolored labels every refresh tick. The main loop
@@ -1282,6 +1283,7 @@ static void update_clock()
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
+    if(layout_stack_step(true))return;
     if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
@@ -1306,6 +1308,7 @@ static void navigation_forward_step(){
 }
 static void navigation_back_step(){
     if(onboarding_screen_is_active())return;
+    if(layout_stack_step(false))return;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif

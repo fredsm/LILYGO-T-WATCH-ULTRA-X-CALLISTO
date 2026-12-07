@@ -196,6 +196,11 @@ int main(){
     CHECK(panel_api_dispatch(false,"/api/diagnostics","").body.find("/api/brightness")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/exec","reboot").status==404);
     CHECK(panel_api_dispatch(true,"/api/layout",std::string("a\0b",3)).status==400);
+    CHECK(panel_api_dispatch(false,"/api/layout/status","").status==200);
+    CHECK(panel_api_dispatch(false,"/api/layout/default","").body.find("home.power")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/layout/sd/import","../secret.txt").status==400);
+    CHECK(panel_api_dispatch(true,"/api/layout/url","file:///secret").status==400);
+    CHECK(panel_api_dispatch(true,"/api/layout/download","invalid").status==404);
     auto job=[](const char* route,const std::string& body){
         std::string path="/api/data/";path+=route;
         auto r=panel_api_dispatch(true,path.c_str(),body);

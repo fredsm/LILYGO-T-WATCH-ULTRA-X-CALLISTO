@@ -90,6 +90,19 @@ int main(){
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::WifiRadio);
+    CHECK(!c.stacks[0].configured&&!c.stacks[1].configured&&!c.stacks[2].configured);
+    auto stacks=c;
+    CHECK(parse("home.swipe_left.stack=calendar,stopwatch,settings\nhome.swipe_right.stack=tools\nhome.power.stack=gps,wifi_radio",stacks));
+    CHECK(stacks.stacks[0].configured&&stacks.stacks[0].count==3);
+    CHECK(stacks.stacks[0].targets[0]==unsigned(HomeTarget::Calendar)&&stacks.stacks[0].targets[2]==unsigned(HomeTarget::Settings));
+    CHECK(stacks.stacks[2].targets[0]==unsigned(HomeTarget::Gps));
+    CHECK(!parse("home.power.stack=gps,gps",stacks));
+    CHECK(!parse("home.power.stack=none",stacks));
+    CHECK(!parse("home.power.stack=unknown",stacks));
+    CHECK(!parse("home.power.stack=gps\nhome.power.stack=tools",stacks));
+    CHECK(stacks.stacks[2].count==2);
+    CHECK(!parse("home.back=none\nhome.swipe_down=none\nhome.power=settings\nhome.power.stack=gps",stacks));
+    CHECK(parse("home.power.stack=",stacks)&&stacks.stacks[2].configured&&stacks.stacks[2].count==0);
     CHECK(c.shortcut_count==8);
     CHECK(layout_tool_id("LoRa Radio")>=0&&layout_tool_id("SX1262 Sub-GHz Radio")>=0);
     for(auto* retired:{"Tesla CP","TPMS","Printer","LoRa APRS","Sentinel","Flock","Waterfall","Cameras","Pet"})CHECK(layout_tool_id(retired)==-1);
@@ -585,6 +598,19 @@ int main(){
     sim::show_home();pump();swipe(205,100,0,240);CHECK(gps_screen_is_active());
     sim::show_home();pump();sim::back_button_click();CHECK(calendar_screen_is_active());
     sim::show_home();pump();sim::power_button_click();CHECK(settings_screen_is_active());
+    // Custom stacks can advance/reverse and return Home at each endpoint.
+    std::string original_layout;CHECK(layout_active_text(original_layout));
+    const char* stack_profile="home.power.stack=calendar,tools,settings\nhome.swipe_left.stack=tools,calendar";
+    CHECK(layout_save_text(stack_profile,strlen(stack_profile))==LayoutResult::Ok);
+    sim::show_home();pump();sim::power_button_click();pump();CHECK(calendar_screen_is_active()&&layout_stack_active());
+    sim::power_button_click();pump();CHECK(tools_screen_is_active()&&layout_stack_active());
+    sim::back_button_click();pump();CHECK(calendar_screen_is_active());
+    sim::back_button_click();pump();CHECK(lv_screen_active()==home&&!layout_stack_active());
+    layout_open_home(HomeInput::SwipeLeft);pump();CHECK(tools_screen_is_active());
+    swipe(390,250,-200,0);CHECK(calendar_screen_is_active());
+    swipe(20,250,200,0);CHECK(tools_screen_is_active());
+    CHECK(layout_save_text(original_layout.data(),original_layout.size())==LayoutResult::Ok);
+    sim::show_home();pump();
     // Editing SD after import cannot change the active layout or boot.
     save("home.power=bad");CHECK(layout_status().source==LayoutSource::Internal);
     CHECK(layout_import_sd()==LayoutResult::InvalidFile);

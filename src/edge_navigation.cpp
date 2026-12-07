@@ -1,6 +1,7 @@
 #include "edge_navigation.h"
 #include "panel_screen_share.h"
 #include "edge_gesture.h"
+#include "layout_config.h"
 #include "onboarding.h"
 #include "quick_controls_screen.h"
 #include "pin_lock_screen.h"
@@ -21,6 +22,8 @@ bool (*navigate_action)(EdgeAction)=nullptr;
 EdgeGesture gesture;
 EdgeAction pending=EdgeAction::None;
 bool down=false, dispatched=false;
+bool stack_candidate=false,stack_swipe=false,stack_left=false,stack_pending=false;
+lv_point_t stack_start{};
 uint32_t pending_at=0,retry_at=0;
 
 bool allowed(){
@@ -40,7 +43,7 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
         // Treat an I2C failure as a cancelled contact, never a tap.
         if(down)lv_indev_wait_release(input);
         gesture.reset();contact_screen=nullptr;pressed_screen=nullptr;down=false;
-        pending=EdgeAction::None;return;
+        pending=EdgeAction::None;stack_pending=false;stack_candidate=false;stack_swipe=false;return;
     }
 #endif
     panel_screen_pointer(input,data);
@@ -55,24 +58,38 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
     if(down&&active!=pressed_screen)lv_indev_wait_release(input);
     if(pressed&&!down){
         pressed_screen=active;
-        pending=EdgeAction::None;
+        pending=EdgeAction::None;stack_pending=false;stack_swipe=false;
         contact_screen=allowed()?active:nullptr;
         gesture.reset();
+        // Edge-start horizontal swipes avoid stealing slider or list touches.
+        const int width=lv_display_get_horizontal_resolution(display);
+        stack_candidate=contact_screen&&layout_stack_active()&&(point.x<=45||point.x>=width-45);
+        stack_start=point;
         if(contact_screen&&quick_controls_screen_is_active())
             gesture.begin_panel(point.x,point.y);
         else if(contact_screen)
             gesture.begin(point.x,point.y,lv_display_get_horizontal_resolution(display),
                 lv_display_get_vertical_resolution(display));
     }else if(pressed){
-        if(!allowed()||active!=contact_screen)gesture.reset();
-        else if(gesture.move(point.x,point.y)){
+        if(!allowed()||active!=contact_screen){gesture.reset();stack_candidate=false;stack_swipe=false;}
+        else if(stack_candidate){
+            int dx=point.x-stack_start.x,dy=point.y-stack_start.y;
+            int ax=dx<0?-dx:dx,ay=dy<0?-dy:dy;
+            if(!stack_swipe&&ay>24&&ay>=ax){stack_candidate=false;}
+            else if(!stack_swipe&&ax>=25&&ax>ay*2){
+                stack_swipe=true;stack_left=dx<0;gesture.reset();lv_indev_wait_release(input);
+            }
+        }
+        if(!stack_swipe&&allowed()&&active==contact_screen&&gesture.move(point.x,point.y)){
             // This happens before the normal 35 px scroll threshold. LVGL
             // cancels its existing press on release, without firing CLICKED.
             lv_indev_wait_release(input);
         }
     }else if(down){
         const auto direction=gesture.finish();
-        if(allowed()&&active==contact_screen&&direction!=EdgeGesture::Direction::None){
+        if(allowed()&&active==contact_screen&&stack_swipe&&layout_stack_active()){
+            stack_pending=true;pending_screen=active;
+        }else if(allowed()&&active==contact_screen&&direction!=EdgeGesture::Direction::None){
             pending=direction==EdgeGesture::Direction::Up?EdgeAction::Home:EdgeAction::QuickControls;
             pending_screen=active;
             pending_at=retry_at=lv_tick_get();dispatched=false;
@@ -101,11 +118,15 @@ void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
 }
 
 void edge_navigation_cancel(){
-    pending=EdgeAction::None;
+    pending=EdgeAction::None;stack_pending=false;stack_candidate=false;stack_swipe=false;
     gesture.reset();contact_screen=nullptr;
 }
 
 void edge_navigation_tick(){
+    if(stack_pending){
+        stack_pending=false;
+        if(allowed()&&lv_screen_active()==pending_screen)layout_stack_swipe(stack_left);
+    }
     if(pending==EdgeAction::None)return;
     const uint32_t now=lv_tick_get();
     // Act after input processing, only if the same screen still owns the

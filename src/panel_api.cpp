@@ -19,6 +19,7 @@
 #include "shortcut_registry.h"
 #include "task_manager.h"
 #include "layout_config.h"
+#include "layout_remote.h"
 #include "diagnostics_manager.h"
 #include "status_cache.h"
 #include "memory_manager.h"
@@ -353,6 +354,26 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         if(!strcmp(path,"/api/memory"))return memory();
         if(!strcmp(path,"/api/diagnostics"))return diag();
         if(!strcmp(path,"/api/network"))return activity();
+        if(!strcmp(path,"/api/layout/default")){
+            size_t size=0;const char* data=layout_embedded_data(size);PanelReply r;r.type="text/plain";r.body.assign(data,size);return r;
+        }
+        if(!strcmp(path,"/api/layout/status")){
+            auto state=layout_status();auto result=layout_remote_result();
+            PanelReply r;auto& s=r.body;s="{\"source\":";
+            quote(s,state.source==LayoutSource::Internal?"Internal":state.source==LayoutSource::Backup?"Backup":"Embedded");
+            flag(s,"flash_ready",state.flash_ready);flag(s,"invalid_internal",state.invalid_internal);
+            field(s,"url",layout_remote_url());flag(s,"busy",layout_remote_busy());
+            flag(s,"success",result==LayoutRemoteResult::Applied||result==LayoutRemoteResult::Downloaded);
+            field(s,"message",layout_remote_message());s+='}';return r;
+        }
+        if(!strcmp(path,"/api/layout/sd")){
+            if(layout_remote_busy())return reply(409,"Layout download running");
+            std::vector<std::string> files;auto result=layout_list_sd(files);
+            if(result!=LayoutResult::Ok)return reply(409,layout_result_message(result));
+            PanelReply r;r.body="[";bool first=true;
+            for(const auto& file:files){if(!first)r.body+=',';first=false;quote(r.body,file.c_str());}
+            r.body+=']';return r;
+        }
         if(!strcmp(path,"/api/layout")){PanelReply r;r.type="text/plain";if(!layout_active_text(r.body))return reply(503,"Layout unavailable");return r;}
     }else{
         if(!strncmp(path,"/api/sd/",8)){
@@ -410,6 +431,22 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
             if(!mesh_privacy_save(m))return reply(503,"Privacy persistence failed");
             if(body=="identity")meshtastic_set_announce(false,0);else if(body=="telemetry")meshtastic_set_telemetry(false);else meshtastic_set_position_sharing(false,0);
             return reply(200,"Sharing disabled");
+        }
+        if((!strcmp(path,"/api/layout")||!strncmp(path,"/api/layout/",12)||!strcmp(path,"/api/shortcuts"))&&layout_remote_busy())
+            return reply(409,"Layout download running");
+        if(!strcmp(path,"/api/layout/sd/import")){
+            auto result=layout_import_sd(body.c_str());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));
+        }
+        if(!strcmp(path,"/api/layout/sd/export")&&(body=="current"||body=="default")){
+            auto result=layout_export_sd(body=="default");return reply(result==LayoutResult::Ok?200:409,layout_result_message(result));
+        }
+        if(!strcmp(path,"/api/layout/url")){
+            if(body.size()>LAYOUT_URL_MAX||(!body.empty()&&!layout_remote_valid_url(body.c_str())))return reply(400,"Invalid source URL");
+            return reply(layout_remote_set_url(body.c_str())?200:409,"Layout source URL");
+        }
+        if(!strcmp(path,"/api/layout/download")&&(body=="sd"||body=="apply")){
+            if(webpanel_mode()!=PanelMode::Lan)return reply(409,"URL download needs LAN mode");
+            bool ok=layout_remote_start(body=="apply");return reply(ok?202:409,layout_remote_message());
         }
         if(!strcmp(path,"/api/layout")){auto result=layout_save_text(body.data(),body.size());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));}
         if(!strcmp(path,"/api/shortcuts")){auto result=layout_set_shortcuts(body.c_str());return reply(result==LayoutResult::Ok?200:400,layout_result_message(result));}

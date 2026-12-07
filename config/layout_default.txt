@@ -12,6 +12,11 @@ home.swipe_up = tools
 home.swipe_down = quick_controls
 home.back = settings
 home.power = wifi_radio
+# Optional ordered stacks override the corresponding single target (empty disables).
+# Select up to 16 distinct direct Home targets; omit these keys for legacy behavior.
+# home.swipe_left.stack = time, calendar, stopwatch
+# home.swipe_right.stack = meshtastic, tools
+# home.power.stack = wifi_radio, gps, lora, bluetooth, nfc
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the
 # front, remaining tiles retain factory order. Unknown tool names are ignored.

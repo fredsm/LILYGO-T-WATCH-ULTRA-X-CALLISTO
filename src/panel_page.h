@@ -52,6 +52,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #view .tool-policy th button{margin:0;padding:4px 7px;text-align:left;font-weight:650}
 #view .tool-policy td input[type=checkbox]{accent-color:var(--accent);width:20px;height:20px;vertical-align:middle}
 @media(max-width:820px){#view .tool-policy td input[type=checkbox]{width:24px;height:24px}}
+
+/* Compact layout editor, with tap-sized controls and no horizontal overflow. */
+.layout-editor{max-width:620px}.layout-editor h3{margin-top:22px}.layout-editor .layout-item{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-bottom:1px solid #30404f;padding:3px 0;max-width:500px}.layout-item label{display:flex;align-items:center;gap:6px;min-width:0;max-width:260px;flex:1 1 150px;margin:0;overflow-wrap:anywhere}.layout-item input[type=checkbox],.layout-stack input[type=checkbox]{width:22px;height:22px;min-height:22px;flex:none;accent-color:var(--accent)}.layout-item button{padding:7px 10px;margin:2px;min-width:38px}.layout-field,.layout-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0;max-width:100%}.layout-field label{margin:0;min-width:110px}.layout-field input,.layout-actions select{flex:1;min-width:0;max-width:100%}.layout-stack{max-width:520px;border:1px solid #30404f;border-radius:8px;padding:9px;margin:7px 0}.layout-stack summary{cursor:pointer;font-weight:600}.layout-primary{background:#194d40;border-color:var(--accent);font-weight:650;color:#e6edf4}.layout-primary:hover{background:#226b57}.layout-actions>.layout-primary:only-child{width:min(100%,300px)}.layout-actions button{margin:2px}.layout-editor textarea{max-width:100%}
+@media(max-width:700px){.layout-item label{flex-basis:125px}.layout-item button{min-height:44px}.layout-field input{flex-basis:100%}.layout-actions select{flex-basis:100%}}
 </style></head><body><header><h1>T-Watch Ultra · Panel</h1><span id="connection" class="muted">Not connected</span><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
 <main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
@@ -269,28 +273,100 @@ function meshView(data){
     table(['Sharing','State','Control'],[['identity','Identity'],['telemetry','Telemetry'],['position','GPS position']].map(([key,label])=>{let b=button('Disable',()=>action('mesh/disable',key));b.disabled=!data[key];return[label,data[key]?'Enabled':'Disabled',b]}));
 }
 function saveDownload(name,text){let url=URL.createObjectURL(new Blob([text],{type:'text/plain'})),a=node('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-function layoutView(raw,tools){
-    let values=new Map();for(let line of raw.split(/\r?\n/)){let m=line.match(/^\s*([^#=]+?)\s*=\s*(.*)$/);if(m)values.set(m[1].trim(),m[2].trim())}
-    let split=k=>(values.get(k)||'').split(',').map(s=>s.trim()).filter(Boolean);
-    let root=tools.filter(t=>!t.parent).map(t=>t.reference),order=[...new Set([...split('tools.order'),...root])],hidden=new Set(split('tools.hide')),fav=split('shortcuts.tools'),control=split('quick.controls'),actions=split('quick.actions');
-    let target=split('available-home-targets');if(!target.length)target=['none','time','meshtastic','tools','quick_controls','settings','gps','lora','wifi_radio','bluetooth','nfc','calendar','stopwatch','timer','alarm','diagnostics','task_manager'];
-    view.append(node('p','Drag to reorder, or use the arrows. The watch validates the complete layout before committing it. Protected management tools may remain pinned.','muted'));
-    let fields={};for(let key of ['swipe_left','swipe_right','swipe_up','swipe_down','back','power']){let value=values.get('home.'+key)||'none',opts=[...new Set([...target,value])];let el=select(opts.map(x=>[x,x]),value,()=>{});fields['home.'+key]=el;row(key.replaceAll('_',' '),el)}
-    function listEditor(title,list,hide){view.append(node('h3',title));let box=node('div'),drag=null;
-        function redraw(){box.replaceChildren();list.forEach((name,i)=>{let line=node('div',undefined,'order-row');line.draggable=true;line.ondragstart=e=>{drag=i;e.dataTransfer.setData('text/plain',String(i))};line.ondragover=e=>e.preventDefault();line.ondrop=e=>{e.preventDefault();if(drag!==null){list.splice(i,0,list.splice(drag,1)[0]);drag=null;redraw()}};line.append(node('span',name));
-            if(hide){let c=node('input');c.type='checkbox';c.checked=!hidden.has(name);c.title='Visible';c.onchange=()=>c.checked?hidden.delete(name):hidden.add(name);line.append(c)}
-            for(let d of [-1,1]){let b=button(d<0?'↑':'↓',()=>{let j=i+d;if(j>=0&&j<list.length){[list[i],list[j]]=[list[j],list[i]];redraw()}});b.disabled=i+d<0||i+d>=list.length;line.append(b)}
-            if(!hide)line.append(button('Remove',()=>{list.splice(i,1);redraw()}));box.append(line)});}
-        view.append(box);redraw();return redraw;
+function layoutView(raw,tools,status,defaults){
+    const values=new Map(),keyOf=line=>line.replace(/^\uFEFF/,'').match(/^\s*([^#=]+?)\s*=/)?.[1].trim();
+    for(let line of (defaults+"\n"+raw).split(/\r?\n/)){let k=keyOf(line);if(k)values.set(k,line.slice(line.indexOf('=')+1).split('#')[0].trim())}
+    const split=k=>(values.get(k)||'').split(',').map(s=>s.trim()).filter(Boolean);
+    const root=tools.filter(t=>!t.parent).map(t=>t.reference),order=[...new Set([...split('tools.order'),...root])],hidden=new Set(split('tools.hide')),fav=split('shortcuts.tools'),control=split('quick.controls'),actions=split('quick.actions');
+    const targets=['none','time','meshtastic','tools','quick_controls','settings','gps','lora','wifi_radio','bluetooth','nfc','calendar','stopwatch','timer','alarm','diagnostics','task_manager'];
+    const human=x=>x.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+    const area=node('div',undefined,'layout-editor');view.append(area);
+    area.append(node('p','Active layout: '+status.source+(status.flash_ready?'':' • Internal flash unavailable')+(status.invalid_internal?' • Invalid internal profile':'')+'. Changes are staged until applied.','muted'));
+    const fields={},stacks={};
+    const primary=(name,fn)=>{let b=button(name,fn);b.className='layout-primary';return b};
+    const actionsRow=(...items)=>{let d=node('div',undefined,'layout-actions');d.append(...items);area.append(d);return d};
+    function item(label,el){let d=node('div',undefined,'layout-field'),l=node('label',label);if(!el.id)el.id='field-'+(++fieldId);l.htmlFor=el.id;d.append(l,el);area.append(d)}
+    function arrows(line,list,i,redraw){for(let d of [-1,1]){let b=button(d<0?'↑':'↓',()=>{let j=i+d;[list[i],list[j]]=[list[j],list[i]];redraw()});b.disabled=i<0||i+d<0||i+d>=list.length;b.title=d<0?'Move up':'Move down';line.append(b)}}
+    area.append(node('h3','Home navigation'));
+    area.append(node('p','Enable a custom stack to choose screens in order. On the watch, Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Unchecked keeps the original navigation behavior.','muted'));
+    for(let key of ['swipe_left','swipe_right','swipe_up','swipe_down','back','power']){
+        let k='home.'+key,value=values.get(k)||'none',opts=[...new Set([...targets,value])],el=select(opts.map(x=>[x,human(x)]),value,()=>{});fields[k]=el;
+        if(!['swipe_left','swipe_right','power'].includes(key)){item(human(key),el);continue}
+        let sk=k+'.stack',details=node('details',undefined,'layout-stack'),summary=node('summary',human(key)),toggle=node('input'),label=node('label'),box=node('div'),list=split(sk);
+        if(!values.has(sk)&&targets.includes(value)&&value!=='none'){
+            const radios=['wifi_radio','gps','lora','bluetooth','nfc'];
+            list=key==='power'&&radios.includes(value)?radios.slice(radios.indexOf(value)):[value];
+        }
+        toggle.type='checkbox';toggle.checked=values.has(sk);label.append(toggle,document.createTextNode(' Use custom stack'));
+        const legacy=node('div',undefined,'layout-field');legacy.append(node('span','Legacy target'),el);
+        details.append(summary,label,legacy,box);area.append(details);stacks[sk]={toggle,list};
+        function redraw(){
+            box.hidden=!toggle.checked;legacy.hidden=toggle.checked;
+            summary.textContent=human(key)+' · '+(toggle.checked?list.length+' selected':'Legacy: '+human(el.value));
+            box.replaceChildren();
+            for(let name of [...list,...targets.filter(x=>x!=='none'&&!list.includes(x))]){
+                let i=list.indexOf(name),line=node('div',undefined,'layout-item'),c=node('input'),l=node('label');
+                c.type='checkbox';c.checked=i>=0;c.onchange=()=>{if(c.checked)list.push(name);else list.splice(i,1);redraw()};
+                l.append(c,document.createTextNode((i>=0?(i+1)+'. ':'')+human(name)));line.append(l);if(i>=0)arrows(line,list,i,redraw);box.append(line);
+            }
+        }
+        toggle.onchange=redraw;el.onchange=redraw;redraw();
+    }
+    function listEditor(title,list,hide){
+        area.append(node('h3',title));let box=node('div'),drag=null;
+        function redraw(){box.replaceChildren();list.forEach((name,i)=>{
+            let line=node('div',undefined,'layout-item');line.draggable=true;
+            line.ondragstart=e=>{drag=i;e.dataTransfer.setData('text/plain',String(i))};line.ondragover=e=>e.preventDefault();line.ondrop=e=>{e.preventDefault();if(drag!==null){list.splice(i,0,list.splice(drag,1)[0]);drag=null;redraw()}};line.ondragend=()=>drag=null;
+            let l=node('label');if(hide){let c=node('input');c.type='checkbox';c.checked=!hidden.has(name);c.title='Visible';c.onchange=()=>c.checked?hidden.delete(name):hidden.add(name);l.append(c)}l.append(document.createTextNode(name));line.append(l);arrows(line,list,i,redraw);
+            if(!hide)line.append(button('Remove',()=>{list.splice(i,1);redraw()}));box.append(line);
+        })}
+        area.append(box);redraw();return redraw;
     }
     listEditor('Tools order and visibility',order,true);
-    let redrawFav=listEditor('Favorite shortcuts',fav,false),pick=select(tools.map(t=>[t.reference,t.parent?t.parent+' / '+t.name:t.name]),tools[0]?.reference||'',()=>{});view.append(pick,button('Add shortcut',()=>{if(pick.value&&!fav.includes(pick.value)){fav.push(pick.value);redrawFav()}}));
-    let redrawControls=listEditor('Quick controls',control,false),cp=select(['wifi','bluetooth','gps','lora','nfc','brightness'].map(x=>[x,x]),'wifi',()=>{});view.append(cp,button('Add control',()=>{if(!control.includes(cp.value)){control.push(cp.value);redrawControls()}}));
-    let redrawActions=listEditor('Quick actions',actions,false),ap=select(['settings','lock'].map(x=>[x,x]),'settings',()=>{});view.append(ap,button('Add action',()=>{if(!actions.includes(ap.value)){actions.push(ap.value);redrawActions()}}));
-    function generated(){let updates={'tools.order':order.join(', '),'tools.hide':[...hidden].join(', '),'shortcuts.tools':fav.join(', '),'quick.controls':control.join(', '),'quick.actions':actions.join(', ')};for(let [k,v] of Object.entries(fields))updates[k]=v.value;
-        let lines=raw.split(/\r?\n/).map(line=>{let m=line.match(/^\s*([^#=]+?)\s*=/);if(m&&Object.hasOwn(updates,m[1].trim())){let k=m[1].trim(),v=updates[k];delete updates[k];return k+' = '+v}return line});for(let [k,v] of Object.entries(updates))lines.push(k+' = '+v);return lines.join('\n')}
-    view.append(button('Apply visual layout',()=>{if(confirm('Apply the layout to the watch?'))action('layout',generated())}),button('Download layout',()=>saveDownload('layout.txt',generated())));
-    let details=node('details'),summary=node('summary','Advanced text editor'),editor=node('textarea');editor.value=raw;editor.maxLength=8192;details.append(summary,editor,button('Validate and save text',()=>{if(confirm('Apply this layout?'))action('layout',editor.value)}));view.append(details);
+    let redrawFav=listEditor('Favorite shortcuts',fav,false),pick=select(tools.map(t=>[t.reference,t.parent?t.parent+' / '+t.name:t.name]),tools[0]?.reference||'',()=>{});
+    actionsRow(pick,button('Add shortcut',()=>{if(pick.value&&!fav.includes(pick.value)){fav.push(pick.value);redrawFav()}}));
+    let redrawActions=listEditor('Quick actions',actions,false),ap=select(['settings','lock'].map(x=>[x,human(x)]),'settings',()=>{});
+    actionsRow(ap,button('Add action',()=>{if(!actions.includes(ap.value)){actions.push(ap.value);redrawActions()}}));
+    let redrawControls=listEditor('Quick controls',control,false),cp=select(['wifi','bluetooth','gps','lora','nfc','brightness'].map(x=>[x,human(x)]),'wifi',()=>{});
+    actionsRow(cp,button('Add control',()=>{if(!control.includes(cp.value)){control.push(cp.value);redrawControls()}}));
+    function generated(){
+        let updates={'tools.order':order.join(', '),'tools.hide':[...hidden].join(', '),'shortcuts.tools':fav.join(', '),'quick.controls':control.join(', '),'quick.actions':actions.join(', ')};
+        for(let [k,v] of Object.entries(fields))updates[k]=v.value;
+        for(let [k,v] of Object.entries(stacks))updates[k]=v.toggle.checked?v.list.join(', '):null;
+        let lines=[];for(let line of raw.split(/\r?\n/)){let k=keyOf(line);if(k&&Object.hasOwn(updates,k)){let v=updates[k];delete updates[k];if(v!==null){let hash=line.indexOf('#');lines.push(k+' = '+v+(hash>=0?' '+line.slice(hash):''))}}else lines.push(line)}
+        for(let [k,v] of Object.entries(updates))if(v!==null)lines.push(k+' = '+v);return lines.join('\n');
+    }
+    // Preserve an invalid draft so it can be corrected rather than losing edits.
+    async function applyLayout(path,body){
+        if(busy)return;busy=true;
+        try{await api(path,body);msg.textContent='Layout applied'}catch(e){msg.textContent=e.message;return}finally{busy=false}
+        await render();
+    }
+    actionsRow(primary('Apply layout',()=>{if(confirm('Apply the layout to the watch?'))applyLayout('layout',generated())}));
+    actionsRow(primary('Download layout',()=>saveDownload('layout.txt',generated())));
+    let details=node('details'),summary=node('summary','Advanced text editor'),editor=node('textarea');editor.value=raw;editor.maxLength=8192;
+    details.append(summary,editor,button('Load visual draft into editor',()=>editor.value=generated()),primary('Validate and save text',()=>{if(confirm('Apply this text layout?'))applyLayout('layout',editor.value)}));area.append(details);
+    area.append(node('h3','SD layouts'),node('p','Import a profile from /Layouts or export the active/default profile to the watch SD card. Exports do not include unapplied edits.','muted'));
+    let sd=select([], '',()=>{}),imp=primary('Import & apply',()=>{if(sd.value&&confirm('Import and apply '+sd.value+'? Unapplied edits will be discarded.'))applyLayout('layout/sd/import',sd.value)});imp.disabled=true;
+    async function refreshSd(){let files=await api('layout/sd');sd.replaceChildren();for(let f of files){let o=node('option',f);o.value=f;sd.append(o)}imp.disabled=!files.length}
+    actionsRow(sd,button('List / refresh SD',()=>work(refreshSd,false)),imp);
+    actionsRow(button('Export current to SD',()=>{if(confirm('Export active layout to /Layouts/layout.txt?'))work(async()=>{await api('layout/sd/export','current');await refreshSd()},false)}),button('Export default to SD',()=>{if(confirm('Export factory layout to /Layouts/layout_default.txt?'))work(async()=>{await api('layout/sd/export','default');await refreshSd()},false)}));
+    area.append(node('h3','Layout source URL'),node('p','The watch downloads and validates the file over its Wi-Fi connection. HTTPS is recommended. Download to SD leaves the active layout unchanged.','muted'));
+    let url=node('input');url.type='url';url.value=status.url;url.maxLength=512;url.placeholder='https://example.com/layout.txt';item('Source URL',url);
+    let remoteStatus=node('p',status.message,'muted');area.append(remoteStatus);
+    async function download(mode){
+        if(busy)return;busy=true;let applied=false;
+        try{
+            await api('layout/url',url.value.trim());await api('layout/download',mode);
+            for(let i=0;i<90;i++){
+                await new Promise(r=>setTimeout(r,1000));let st=await api('layout/status');remoteStatus.textContent=st.message;
+                if(!st.busy){if(!st.success)throw Error(st.message);msg.textContent=st.message;applied=mode==='apply';return}
+            }
+            throw Error('Download still running; check status again.');
+        }catch(e){msg.textContent=e.message}finally{busy=false;if(applied)await render()}
+    }
+    actionsRow(button('Save source URL',()=>work(()=>api('layout/url',url.value.trim()),false)),button('Check status',()=>work(async()=>{let st=await api('layout/status');remoteStatus.textContent=st.message},false)));
+    actionsRow(button('Download to SD',()=>{if(confirm('Download and replace /Layouts/layout.txt?'))download('sd')}),primary('Download & apply',()=>{if(confirm('Download and apply layout? Unapplied edits will be discarded.'))download('apply')}));
 }
 // One in-flight capture, one canvas, no device-side encoder or stream.
 let share=null,refreshInterval=0,quality=2,closingShare=Promise.resolve();
@@ -538,7 +614,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  }
  if(name==='Tools Manager')toolsManagerView(data);
  if(name==='Task Manager'){view.append(button('Stop other active tasks',()=>{if(confirm('Stop all running tasks except WiFi and Panel?'))action('task/stop-others','')}));table(['Task','State','Action'],data.map(t=>{let b=button('Stop',()=>{if(confirm('Stop '+t.name+'?'))action('task/stop',String(t.id))});b.disabled=!t.running||t.name==='Panel'||t.name==='WiFi (STA)';return[t.name,t.running?'Running':'Idle',b]}))}
- if(name==='Layout Manager'){let tools=await api('tools');if(stamp===seq)layoutView(data,tools)}
+ if(name==='Layout Manager'){let tools=await api('tools'),status=await api('layout/status'),defaults=await api('layout/default');if(stamp===seq)layoutView(data,tools,status,defaults)}
  if(name==='Time Tools')timeToolsView(data);
  if(name==='GPS'){try{let gps=await api('gps/status');if(stamp===seq)gpsStatusView(gps)}catch(e){view.append(node('p',e.message,'muted'))}}
  if(name==='WiFi')wifiView(data);

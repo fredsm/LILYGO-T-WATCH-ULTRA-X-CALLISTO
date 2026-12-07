@@ -142,6 +142,6 @@ void tick(){webpanel_tick();api_client_tick();timezone_bg_tick();assist_manager_
 #endif
 }
 void leave_screen(){for(const auto& s:registry)if(s.active()&&s.stop)s.stop();}
-void show_home(){tool_launch_clear();leave_screen();lv_screen_load(home_screen);}
+void show_home(){layout_stack_reset();tool_launch_clear();leave_screen();lv_screen_load(home_screen);}
 }
 void clock_screen_show(){sim::show_home();}

@@ -34,7 +34,13 @@ constexpr unsigned LAYOUT_CHILD_BASE=LAYOUT_MANAGER_SHORTCUT+1;
 constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_CHILD_BASE+TOOL_CHILD_COUNT;
 static_assert(LAYOUT_SHORTCUT_COUNT<=255,"Shortcut IDs must fit in uint8_t");
 inline bool layout_is_child(unsigned id){return id>=LAYOUT_CHILD_BASE&&id<LAYOUT_SHORTCUT_COUNT;}
+constexpr unsigned LAYOUT_STACK_MAX=16;
+struct HomeStack { bool configured; uint8_t count; uint8_t targets[LAYOUT_STACK_MAX]; };
+inline int layout_stack_index(HomeInput input){
+    return input==HomeInput::SwipeLeft?0:input==HomeInput::SwipeRight?1:input==HomeInput::Power?2:-1;
+}
 struct LayoutConfig {
+    HomeStack stacks[3];
     HomeTarget home[static_cast<unsigned>(HomeInput::Count)];
     uint8_t tools[LAYOUT_TOOL_COUNT], tool_count;
     bool hidden[LAYOUT_TOOL_COUNT];
@@ -86,3 +92,8 @@ void layout_open_home(HomeInput input);
 bool layout_active_text(std::string& text);
 LayoutResult layout_set_shortcuts(const char* list);
 bool layout_radio_step(bool forward);
+
+void layout_stack_reset();
+bool layout_stack_active();
+bool layout_stack_step(bool forward);
+bool layout_stack_swipe(bool left);

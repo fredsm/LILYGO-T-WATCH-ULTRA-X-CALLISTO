@@ -134,6 +134,7 @@ void mark_power_order_migrated(){
     Preferences p;if(p.begin("layout_nav",false)){p.putBool("power_v2",true);p.end();}
 }
 void apply(){
+    layout_stack_reset();
     tools_screen_apply_layout();
     quick_controls_screen_apply_layout();
 }
@@ -394,6 +395,7 @@ LayoutResult layout_set_shortcuts(const char* list){
     return layout_save_text(text.c_str(),text.size());
 }
 bool layout_radio_step(bool forward){
+    if(layout_stack_step(forward))return true;
     if(gps_tools_back())return true;
     if((tool_launch_from_tools()||tool_launch_home_root())&&(wifi_radio_screen_is_active()||gps_screen_is_active()||
        lora_screen_is_active()||bluetooth_screen_is_active()||nfc_screen_is_active())){
@@ -412,26 +414,20 @@ void layout_radio_gesture(lv_event_t* e){
     auto* input=lv_event_get_indev(e);if(!input)return;
     auto dir=lv_indev_get_gesture_dir(input);
     if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT){
-        edge_navigation_consume_gesture(e);layout_radio_step(dir==LV_DIR_RIGHT);
+        edge_navigation_consume_gesture(e);if(!layout_stack_swipe(dir==LV_DIR_LEFT))layout_radio_step(dir==LV_DIR_RIGHT);
     }
 }
-void layout_open_home(HomeInput input){
-    if(power_screen_off()||power_shutting_down()||pin_lock_active())return;
-    const unsigned i=static_cast<unsigned>(input);
-    if(i>=static_cast<unsigned>(HomeInput::Count))return;
-    tool_launch_clear();
-    const auto& current=layout_config();
-#ifdef TWATCH_ADDON_SDK
-    if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
-#endif
-    const auto target=current.home[i];
+namespace {
+int stack_index=-1,stack_pos=-1;
+lv_obj_t* stack_root=nullptr;
+void open_target(HomeTarget target,HomeInput input,bool custom){
     // Power's radio chain and the original horizontal Time/Mesh stacks remain intact.
-    const bool direct=target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
+    const bool direct=custom||target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
         (input!=HomeInput::Power&&(target==HomeTarget::Gps||target==HomeTarget::LoRa||target==HomeTarget::WifiRadio||target==HomeTarget::Bluetooth||target==HomeTarget::Nfc));
     if(direct)tool_launch_set_origin(ToolLaunchOrigin::Home);
     switch(target){
         case HomeTarget::None:break;
-        case HomeTarget::Time:if(input!=HomeInput::SwipeLeft||!tool_shortcuts_show_first())time_screen_show_from_clock();break;
+        case HomeTarget::Time:if(custom||input!=HomeInput::SwipeLeft||!tool_shortcuts_show_first())time_screen_show_from_clock();break;
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
         case HomeTarget::Tools:tools_screen_show();break;
         case HomeTarget::QuickControls:quick_controls_screen_show();break;
@@ -449,4 +445,51 @@ void layout_open_home(HomeInput input){
         case HomeTarget::TaskManager:task_manager_show();break;
     }
     if(direct)tool_launch_capture_root();
+}
+
+}
+void layout_stack_reset(){stack_index=-1;stack_pos=-1;stack_root=nullptr;}
+bool layout_stack_active(){return stack_index>=0&&stack_root&&lv_screen_active()==stack_root;}
+namespace {
+bool open_stack(int index,int position,int direction){
+    const auto& stack=layout_config().stacks[index];
+    for(;position>=0&&position<stack.count;position+=direction){
+        auto* previous=lv_screen_active();
+        tool_launch_clear();
+        open_target(static_cast<HomeTarget>(stack.targets[position]),HomeInput::Power,true);
+        auto* active=lv_screen_active();
+        if(active!=previous){
+            stack_index=index;stack_pos=position;stack_root=active;
+            return true;
+        }
+    }
+    layout_stack_reset();clock_screen_show();return true;
+}
+}
+bool layout_stack_step(bool forward){
+    if(!layout_stack_active()||power_screen_off()||power_shutting_down()||pin_lock_active())return false;
+    return open_stack(stack_index,stack_pos+(forward?1:-1),forward?1:-1);
+}
+bool layout_stack_swipe(bool left){
+    if(!layout_stack_active())return false;
+    // Left/right stacks advance in their initiating direction; power follows
+    // the existing radio convention (right advances).
+    return layout_stack_step(left==(stack_index==0));
+}
+void layout_open_home(HomeInput input){
+    if(power_screen_off()||power_shutting_down()||pin_lock_active())return;
+    const unsigned i=static_cast<unsigned>(input);
+    if(i>=static_cast<unsigned>(HomeInput::Count))return;
+    layout_stack_reset();
+    tool_launch_clear();
+    const auto& current=layout_config();
+    int index=layout_stack_index(input);
+    if(index>=0&&current.stacks[index].configured){
+        if(current.stacks[index].count)open_stack(index,0,1);
+        return;
+    }
+#ifdef TWATCH_ADDON_SDK
+    if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
+#endif
+    open_target(current.home[i],input,false);
 }
