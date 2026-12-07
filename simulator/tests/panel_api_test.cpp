@@ -1,5 +1,7 @@
 #include "../../src/config_backup.h"
 #include "../../src/timezone.h"
+#include "../../src/tool_policy.h"
+#include "../../src/shortcut_registry.h"
 #include "../../src/firmware_version.h"
 #include "../../src/panel_api.h"
 #include "../../src/memory_manager.h"
@@ -176,6 +178,17 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=0").status==200);
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("Mic Rec")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=1").status==200);
+    const auto pager=std::to_string(unsigned(ToolId::Pager)),panel_id=std::to_string(unsigned(ToolId::Panel));
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0\n"+panel_id+"=1,0").status==403);
+    CHECK(tool_policy_configured_enabled("Mic Rec"));
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0\n"+mic+"=1,0").status==400);
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=0,1\n"+pager+"=1,0").status==409);
+    CHECK(tool_policy_configured_enabled("Mic Rec")&&tool_policy_configured_enabled("Pager"));
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0\n"+pager+"=1,0").status==200);
+    CHECK(!tool_policy_configured_enabled("Mic Rec")&&!tool_policy_configured_enabled("Pager"));
+    tool_policy_load();CHECK(!tool_policy_configured_enabled("Mic Rec")&&!tool_policy_configured_enabled("Pager"));
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=0,1\n"+pager+"=0,1").status==200);
+
     CHECK(panel_api_dispatch(true,"/api/radio","0=Off").status==409);
     CHECK(panel_api_dispatch(true,"/api/brightness","999").status!=200);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
@@ -448,6 +461,7 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/timer/start","60").status==403);
     CHECK(panel_api_dispatch(true,"/api/backup/create","").status==403);
     CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/input","1 h").status==403);
     CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==403);
     webpanel_stop();CHECK(webpanel_start_mode(PanelMode::Lan));

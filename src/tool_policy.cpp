@@ -196,23 +196,48 @@ void tool_policy_load(){
     }
     publish();
 }
-bool tool_policy_set(const char* ref,bool enabled){
-    if(!known(ref)||tool_policy_protected(ref))return false;
-    if(tool_policy_configured_enabled(ref)==enabled)return true;
+ToolPolicyApplyResult tool_policy_apply(const ToolPolicyChange* changes,size_t count){
+    if((count&&!changes)||count>128)return ToolPolicyApplyResult::Invalid;
+    bool changed=false;
+    for(size_t i=0;i<count;++i){
+        const auto& c=changes[i];
+        if(!c.reference||!known(c.reference)||tool_policy_protected(c.reference))return ToolPolicyApplyResult::Invalid;
+        for(size_t j=0;j<i;++j)if(!strcmp(c.reference,changes[j].reference))return ToolPolicyApplyResult::Invalid;
+        if(tool_policy_configured_enabled(c.reference)!=c.expected)return ToolPolicyApplyResult::Conflict;
+        changed|=c.enabled!=c.expected;
+    }
+    if(!changed)return ToolPolicyApplyResult::Ok;
     auto next=disabled;
-    if(enabled)next.erase(std::remove(next.begin(),next.end(),ref),next.end());else next.push_back(ref);
+    for(size_t i=0;i<count;++i){
+        const auto& c=changes[i];if(c.enabled==c.expected)continue;
+        if(c.enabled)next.erase(std::remove(next.begin(),next.end(),c.reference),next.end());
+        else next.push_back(c.reference);
+    }
     std::string data="\n";for(auto& entry:next)data+=entry+"\n";
-    if(data.size()>3500)return false;
-    Preferences p;if(!p.begin("tool_policy",false))return false;
+    if(data.size()>3500)return ToolPolicyApplyResult::SaveFailed;
+    Preferences p;if(!p.begin("tool_policy",false))return ToolPolicyApplyResult::SaveFailed;
     const bool ok=p.putString("disabled",data.c_str())==data.size();p.end();
-    if(!ok)return false;
+    if(!ok)return ToolPolicyApplyResult::SaveFailed;
     disabled.swap(next);publish();
-    if(!enabled){
-        stop(ref);
-        if(!strcmp(ref,"WiFi Audit"))for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
-            auto* entry=tool_catalog_entry(i);if(entry->parent&&!strcmp(entry->parent,ref))stop(entry->reference);
+    // Publish the final policy before stopping any affected running tools.
+    // A disabled WiFi Audit folder already stops every child, so do not
+    // stop an explicitly disabled child twice in the same transaction.
+    bool wifi_audit_disabled=false;
+    for(size_t i=0;i<count;++i)if(changes[i].expected&&!changes[i].enabled&&!strcmp(changes[i].reference,"WiFi Audit"))wifi_audit_disabled=true;
+    for(size_t i=0;i<count;++i){
+        const auto& c=changes[i];if(!c.expected||c.enabled)continue;
+        int id=builtin(c.reference);auto* entry=id>=0?tool_catalog_entry(id):nullptr;
+        if(wifi_audit_disabled&&entry&&entry->parent&&!strcmp(entry->parent,"WiFi Audit"))continue;
+        stop(c.reference);
+        if(!strcmp(c.reference,"WiFi Audit"))for(unsigned j=TOOL_ROOT_COUNT;j<TOOL_CATALOG_COUNT;++j){
+            auto* child=tool_catalog_entry(j);if(child->parent&&!strcmp(child->parent,c.reference))stop(child->reference);
         }
     }
     tools_screen_apply_layout();
-    return true;
+    return ToolPolicyApplyResult::Ok;
+}
+bool tool_policy_set(const char* ref,bool enabled){
+    if(!ref||!known(ref)||tool_policy_protected(ref))return false;
+    const ToolPolicyChange change{ref,tool_policy_configured_enabled(ref),enabled};
+    return tool_policy_apply(&change,1)==ToolPolicyApplyResult::Ok;
 }

@@ -1398,38 +1398,62 @@ bool tools_screen_is_active() { return lv_screen_active() == tools_screen; }
 
 namespace {
 lv_obj_t* policy_screen=nullptr;
+lv_obj_t* policy_list=nullptr;
 lv_obj_t* policy_status=nullptr;
-std::vector<std::string> policy_refs;
-lv_obj_t* policy_label(const char* text,lv_color_t color){
-    auto* label=lv_label_create(policy_screen);
+lv_obj_t* policy_apply_button=nullptr;
+struct PolicyChoice {std::string ref;lv_obj_t* box;bool saved;};
+std::vector<PolicyChoice> policy_choices;
+lv_obj_t* policy_label(lv_obj_t* parent,const char* text,lv_color_t color){
+    auto* label=lv_label_create(parent);
     lv_obj_set_width(label,350);
     lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(label,color,0);
     lv_label_set_text(label,text);
     return label;
 }
+bool checked(const PolicyChoice& c){return lv_obj_has_state(c.box,LV_STATE_CHECKED);}
+unsigned pending_choices(){
+    unsigned count=0;for(const auto& c:policy_choices)if(checked(c)!=c.saved)++count;return count;
+}
+void policy_pending(const char* message=nullptr){
+    unsigned count=pending_choices();
+    if(count)lv_obj_clear_state(policy_apply_button,LV_STATE_DISABLED);else lv_obj_add_state(policy_apply_button,LV_STATE_DISABLED);
+    if(message)lv_label_set_text(policy_status,message);
+    else if(count)lv_label_set_text_fmt(policy_status,"%u pending change%s",count,count==1?"":"s");
+    else lv_label_set_text(policy_status,"No pending changes");
+}
+void policy_apply(){
+    std::vector<ToolPolicyChange> changes;changes.reserve(pending_choices());
+    for(const auto& c:policy_choices)if(checked(c)!=c.saved)changes.push_back({c.ref.c_str(),c.saved,checked(c)});
+    if(changes.empty())return;
+    auto result=tool_policy_apply(changes.data(),changes.size());
+    if(result==ToolPolicyApplyResult::Ok){
+        for(auto& c:policy_choices){c.saved=tool_policy_configured_enabled(c.ref.c_str());if(c.saved)lv_obj_add_state(c.box,LV_STATE_CHECKED);else lv_obj_clear_state(c.box,LV_STATE_CHECKED);}
+        policy_pending("Changes applied");
+    }else if(result==ToolPolicyApplyResult::Conflict)policy_pending("Changed elsewhere. Refresh first.");
+    else policy_pending("Could not apply. Nothing saved.");
+}
 void policy_choice(const char* ref,const char* name){
     if(tool_policy_protected(ref)){
         std::string text=std::string(name)+" (always enabled)";
-        policy_label(text.c_str(),lv_color_hex(0x65ffb4));
+        policy_label(policy_list,text.c_str(),lv_color_hex(0x65ffb4));
         return;
     }
-    auto* box=lv_checkbox_create(policy_screen);
+    auto* box=lv_checkbox_create(policy_list);
     lv_obj_set_width(box,350);lv_checkbox_set_text(box,name);style_checkbox(box);
-    if(tool_policy_configured_enabled(ref))lv_obj_add_state(box,LV_STATE_CHECKED);
-    unsigned index=policy_refs.size();policy_refs.emplace_back(ref);
-    lv_obj_add_event_cb(box,[](lv_event_t* e){
-        auto i=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
-        if(i>=policy_refs.size())return;
-        auto* target=static_cast<lv_obj_t*>(lv_event_get_target(e));
-        bool enabled=lv_obj_has_state(target,LV_STATE_CHECKED);
-        if(tool_policy_set(policy_refs[i].c_str(),enabled)){
-            lv_label_set_text(policy_status,enabled?"Enabled. Saved.":"Disabled. Stopping active work.");
-        }else{
-            if(enabled)lv_obj_clear_state(target,LV_STATE_CHECKED);else lv_obj_add_state(target,LV_STATE_CHECKED);
-            lv_label_set_text(policy_status,"Could not save. No change applied.");
-        }
-    },LV_EVENT_VALUE_CHANGED,reinterpret_cast<void*>(uintptr_t(index)));
+    // Larger indicator and touch row, without increasing the text size.
+    lv_obj_set_style_pad_all(box,5,LV_PART_INDICATOR);
+    lv_obj_set_style_width(box,28,LV_PART_INDICATOR);lv_obj_set_style_height(box,28,LV_PART_INDICATOR);
+    lv_obj_set_style_min_height(box,34,LV_PART_MAIN);
+    bool saved=tool_policy_configured_enabled(ref);
+    if(saved)lv_obj_add_state(box,LV_STATE_CHECKED);
+    policy_choices.push_back({ref,box,saved});
+    lv_obj_add_event_cb(box,[](lv_event_t*){policy_pending();},LV_EVENT_VALUE_CHANGED,nullptr);
+}
+lv_obj_t* policy_button(lv_obj_t* parent,const char* text,lv_event_cb_t cb){
+    auto* b=lv_button_create(parent);lv_obj_set_size(b,164,46);
+    auto* label=lv_label_create(b);lv_label_set_text(label,text);lv_obj_center(label);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
 }
 void tools_manager_show(){
@@ -1437,53 +1461,57 @@ void tools_manager_show(){
         policy_screen=lv_obj_create(nullptr);
         lv_obj_set_style_bg_color(policy_screen,lv_color_black(),0);
         lv_obj_set_style_pad_all(policy_screen,0,0);
-        lv_obj_set_style_pad_top(policy_screen,32,0);
-        lv_obj_set_style_pad_bottom(policy_screen,64,0);
-        lv_obj_set_style_pad_row(policy_screen,12,0);
-        lv_obj_set_scroll_dir(policy_screen,LV_DIR_VER);
-        lv_obj_set_scrollbar_mode(policy_screen,LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_set_style_pad_top(policy_screen,30,0);lv_obj_set_style_pad_bottom(policy_screen,36,0);
+        lv_obj_set_style_pad_row(policy_screen,6,0);
+        lv_obj_clear_flag(policy_screen,LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_flex_flow(policy_screen,LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(policy_screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        policy_list=lv_obj_create(policy_screen);lv_obj_set_width(policy_list,lv_pct(100));lv_obj_set_height(policy_list,0);lv_obj_set_flex_grow(policy_list,1);
+        lv_obj_set_style_bg_opa(policy_list,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(policy_list,0,0);
+        lv_obj_set_style_pad_all(policy_list,0,0);lv_obj_set_style_pad_bottom(policy_list,12,0);lv_obj_set_style_pad_row(policy_list,15,0);
+        lv_obj_set_scroll_dir(policy_list,LV_DIR_VER);lv_obj_set_scrollbar_mode(policy_list,LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_set_flex_flow(policy_list,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(policy_list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        policy_status=policy_label(policy_screen,"No pending changes",lv_color_hex(0xdce6ef));
+        lv_obj_set_style_text_align(policy_status,LV_TEXT_ALIGN_CENTER,0);
+        auto* footer=lv_obj_create(policy_screen);lv_obj_set_size(footer,350,50);
+        lv_obj_set_style_bg_opa(footer,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(footer,0,0);lv_obj_set_style_pad_all(footer,0,0);lv_obj_set_style_pad_column(footer,10,0);
+        lv_obj_clear_flag(footer,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_flex_flow(footer,LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(footer,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        policy_apply_button=policy_button(footer,"Apply",[](lv_event_t*){policy_apply();});
+        policy_button(footer,"Refresh",[](lv_event_t*){tools_manager_show();});
     }
-    lv_obj_clean(policy_screen);policy_refs.clear();
-    auto* title=policy_label("TOOLS MANAGER",lv_color_hex(0x00cc88));
-    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
-    lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);
-    policy_status=policy_label("Checked = enabled. Changes save immediately. A disabled folder blocks its subtools without changing their saved selections.",lv_color_hex(0xdce6ef));
-    policy_label("BUILT-IN TOOLS",lv_color_hex(0x65caff));
+    lv_obj_clean(policy_list);policy_choices.clear();
+    auto* title=policy_label(policy_list,"TOOLS MANAGER",lv_color_hex(0x00cc88));
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);
+    policy_label(policy_list,"Checked = enabled. Apply to save. Refresh or Back discards unsaved changes. Disabled folders block their subtools.",lv_color_hex(0xdce6ef));
+    policy_label(policy_list,"BUILT-IN TOOLS",lv_color_hex(0x65caff));
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i){
-        const auto* root=tool_catalog_entry(i);
-        policy_choice(root->reference,root->label);
+        const auto* root=tool_catalog_entry(i);policy_choice(root->reference,root->label);
         for(unsigned j=TOOL_ROOT_COUNT;j<TOOL_CATALOG_COUNT;++j){
-            const auto* child=tool_catalog_entry(j);
-            if(strcmp(child->parent,root->reference))continue;
-            std::string label=std::string(root->label)+" / "+child->label;
-            policy_choice(child->reference,label.c_str());
+            const auto* child=tool_catalog_entry(j);if(strcmp(child->parent,root->reference))continue;
+            std::string label=std::string(root->label)+" / "+child->label;policy_choice(child->reference,label.c_str());
         }
     }
-    policy_label("Tools Manager (always enabled)",lv_color_hex(0x65ffb4));
+    policy_label(policy_list,"Tools Manager (always enabled)",lv_color_hex(0x65ffb4));
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_enabled()){
         using namespace twatch::addons;
-        policy_label("ADD-ON TOOLS",lv_color_hex(0x65caff));
-        policy_label("Add-on Manager (always enabled)",lv_color_hex(0x65ffb4));
+        policy_label(policy_list,"ADD-ON TOOLS",lv_color_hex(0x65caff));
+        policy_label(policy_list,"Add-on Manager (always enabled)",lv_color_hex(0x65ffb4));
         const auto& view=manager_view();
-        if(!view.ready)policy_label("Registry loading. Refresh to see installed tools.",lv_color_hex(0xdce6ef));
+        if(!view.ready)policy_label(policy_list,"Registry loading. Refresh to see installed tools.",lv_color_hex(0xdce6ef));
         for(const auto& p:view.installed.packages)if(p.valid)
             for(const auto& t:p.manifest.tools){
-                std::string ref="addon:"+p.id+"/"+t.id;
-                bool approved=false;
+                std::string ref="addon:"+p.id+"/"+t.id;bool approved=false;
                 for(const auto& choice:p.choices)if(choice.id==t.id&&choice.enabled)approved=true;
-                policy_label((p.id+(approved?"":" (package disabled)")).c_str(),lv_color_hex(0xa0b8c8));
+                policy_label(policy_list,(p.id+(approved?"":" (package disabled)")).c_str(),lv_color_hex(0xa0b8c8));
                 policy_choice(ref.c_str(),t.name.c_str());
             }
-        policy_label("Add-on permissions and package approval remain in Add-on Manager.",lv_color_hex(0xdce6ef));
-        auto* refresh=lv_button_create(policy_screen);lv_obj_set_size(refresh,350,48);
-        auto* label=lv_label_create(refresh);lv_label_set_text(label,"Refresh list");lv_obj_center(label);
-        lv_obj_add_event_cb(refresh,[](lv_event_t*){tools_manager_show();},LV_EVENT_CLICKED,nullptr);
+        policy_label(policy_list,"Add-on permissions and package approval remain in Add-on Manager.",lv_color_hex(0xdce6ef));
     }
 #endif
-    lv_obj_scroll_to_y(policy_screen,0,LV_ANIM_OFF);lv_screen_load(policy_screen);
+    policy_pending();lv_obj_scroll_to_y(policy_list,0,LV_ANIM_OFF);lv_screen_load(policy_screen);
 }
 bool tools_manager_is_active(){return policy_screen&&lv_screen_active()==policy_screen;}
 bool tools_manager_back(){if(!tools_manager_is_active())return false;tools_screen_show();return true;}

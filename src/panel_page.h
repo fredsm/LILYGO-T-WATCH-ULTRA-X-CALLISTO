@@ -48,6 +48,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 #view .section-note{max-width:660px;color:var(--muted)}
 @media(max-width:820px){#tabs{flex:1;min-height:0;max-height:none}#view .row{grid-template-columns:minmax(92px,42%) minmax(0,1fr);gap:8px}#view .row>label{font-size:14px}#view .row>textarea{grid-column:1/-1}#view .row>input[type=file]{grid-column:1/-1}}
 @media(max-width:360px){#view .row{grid-template-columns:minmax(82px,40%) minmax(0,1fr);gap:6px}#view .row>select{font-size:14px;padding:6px}}
+/* Tools Manager sort header and draft indicators. */
+#view .tool-policy th button{margin:0;padding:4px 7px;text-align:left;font-weight:650}
+#view .tool-policy td input[type=checkbox]{accent-color:var(--accent);width:20px;height:20px;vertical-align:middle}
+@media(max-width:820px){#view .tool-policy td input[type=checkbox]{width:24px;height:24px}}
 </style></head><body><header><h1>T-Watch Ultra · Panel</h1><span id="connection" class="muted">Not connected</span><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
 <main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
@@ -61,7 +65,7 @@ let fieldId=0;
 function row(label,control){let d=node('div',undefined,'row'),l=node('label',label);if(!control.id)control.id='field-'+(++fieldId);l.htmlFor=control.id;d.append(l,control);view.append(d);return d}
 function valueRow(label,value){let d=node('div',undefined,'row');d.append(node('span',label,'muted'),node('strong',String(value)));view.append(d)}
 function select(values,current,onchange){let s=node('select');for(let [v,t] of values){let o=node('option',t);o.value=v;s.append(o)}s.value=current;s.onchange=()=>onchange(s.value);return s}
-function table(cols,rows,target=view){let t=node('table',undefined,'responsive'),head=node('thead'),h=node('tr'),body=node('tbody');for(let x of cols){let th=node('th',x);th.scope='col';h.append(th)}head.append(h);t.append(head,body);for(let r of rows){let tr=node('tr');r.forEach((v,i)=>{let d=node('td'),value=node('div',undefined,'cell-value');d.dataset.label=cols[i]||'';if(v instanceof Node){value.append(v);if(v instanceof Element&&(v.matches('button')||v.querySelector('button')))d.classList.add('actions')}else value.textContent=v;d.append(value);tr.append(d)});body.append(tr)}target.append(t)}
+function table(cols,rows,target=view){let t=node('table',undefined,'responsive'),head=node('thead'),h=node('tr'),body=node('tbody');for(let x of cols){let th=node('th',x);th.scope='col';h.append(th)}head.append(h);t.append(head,body);for(let r of rows){let tr=node('tr');r.forEach((v,i)=>{let d=node('td'),value=node('div',undefined,'cell-value');d.dataset.label=cols[i]||'';if(v instanceof Node){value.append(v);if(v instanceof Element&&(v.matches('button')||v.querySelector('button')))d.classList.add('actions')}else value.textContent=v;d.append(value);tr.append(d)});body.append(tr)}target.append(t);return t}
 let folder='/',filePage=0,cardPage=0,vaultPage=0;
 function input(label,value='',type='text'){let x=node('input');x.type=type;x.value=value;x.autocomplete='off';row(label,x);return x}
 function longInput(label,value=''){let x=node('textarea');x.style.minHeight='70px';x.value=value;row(label,x);return x}
@@ -394,7 +398,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&share){clo
 window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{})});
 async function api(path,body){return (await request(path,body)).value}
 async function action(path,value){if(busy)return;busy=true;try{await api(path,value);msg.textContent='Updated';}catch(e){msg.textContent=e.message}finally{busy=false}await render()}
-function logout(){dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
+function logout(){toolsDraft=null;toolsSortMode='default';toolsSearch='';dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
 $('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disabled=true;try{
     let username=$('username').value,password=$('password').value,code=$('token').value.trim();
     if(!username||!password||!/^[0-9]{6}$/.test(code)||/[\r\n]/.test(username+password))throw Error('Enter username, password and six-digit code');
@@ -410,7 +414,7 @@ const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Se
 const allowedViewOnly=new Set(['Dashboard','Screen Share','Memory Details','Diagnostics','Network Activity Log']);
 const direct={'Layout Manager':'Layout Manager','Task Manager':'Task Manager','Memory Details':'Memory Details','SD Manager':'SD Manager','Date & Time':'Date & Time','Time Tools':'Time Tools','WiFi':'WiFi','Vault':'Vault','IDWallet':'IDWallet','API Tools':'API Tools','Meshtastic':'Meshtastic','GPS':'GPS','tool:gps/status':'GPS','tool:time/alarm':'Time Tools','tool:time/timer':'Time Tools','tool:time/stopwatch':'Time Tools','tool:time/calendar':'Time Tools','tool:wifi-audit/network-activity':'Network Activity Log','LoRa Radio':'LoRa','Bluetooth':'Bluetooth','NFC':'NFC'};
 const restricted=new Set(['Panel','NFC','tool:nfc/reader','tool:nfc/mifare','tool:nfc/emulator','tool:nfc/saved','tool:api/dongle','BLE Spoof','tool:ble-spoof/tests','tool:ble-spoof/rid','Mouse','tool:wifi-audit/evil-twin','tool:wifi-audit/pwn','tool:wifi-audit/deauth','tool:wifi-audit/arp-mitm','tool:wifi-audit/wpa3-sae']);
-function navigate(name){if(busy)return;if(name!=='Date & Time')dateTimeLive=null;if(tab!==name){closeShare();seq++;tab=name}setMenu(false);if(mobileMenu.matches)window.scrollTo(0,0);render()}
+function navigate(name){if(busy)return;if(tab==='Tools Manager'&&toolsDraft?.pending()&&!confirm('Discard unapplied tool changes?'))return;if(name!=='Date & Time')dateTimeLive=null;if(tab!==name){closeShare();seq++;tab=name}setMenu(false);if(mobileMenu.matches)window.scrollTo(0,0);render()}
 for(let [heading,items] of Object.entries(groups)){
  let group=node('details');group.open=true;group.append(node('summary',heading));
  for(let name of items){let b=button(name,()=>navigate(name));b.dataset.tab=name;group.append(b)}$('tabs').append(group)
@@ -448,8 +452,61 @@ function installedToolsView(data){
     table(['Tool','Enabled','Auto-start','Action'],rows.map(c=>{let e=node('input'),a=node('input');e.type=a.type='checkbox';e.checked=c.enabled;a.checked=c.auto_start;e.onchange=()=>addonWork('enable',[p.id,c.id,e.checked?1:0].join('\n'));a.onchange=()=>addonWork('autostart',[p.id,c.id,a.checked?1:0].join('\n'));let b=node('div');b.append(button('Stop',()=>addonWork('stop',[p.id,c.id,0].join('\n'))),button('Screen Share',()=>navigate('Screen Share')));return[c.id,e,a,b]}));
  },false)));
 }
+// Tools Manager edits are a browser-local draft until one atomic Apply.
+let toolsDraft=null,toolsSortMode='default',toolsSearch='';
+function toolsManagerView(data){
+ const draft=new Map(),locked=t=>t.protected||t.reference==='Panel'||t.reference==='WiFi';
+ const query=node('input');query.value=toolsSearch;query.placeholder='Search tools or folders';query.setAttribute('aria-label','Search tools or folders');
+ const box=node('div'),status=node('p','No pending changes','muted');
+ let sort=toolsSortMode;
+ const order=select([['default','Watch order'],['enabled','Enabled first'],['disabled','Disabled first']],sort,v=>{sort=toolsSortMode=v;draw()});
+ order.setAttribute('aria-label','Sort by enabled selection');
+ let applying=false;
+ const apply=button('Apply changes',async()=>{
+   if(busy||applying||!draft.size)return;
+   applying=busy=true;view.inert=true;update();
+   try{
+     let body=data.filter(t=>draft.has(t.id)).map(t=>t.id+'='+(t.enabled?'1':'0')+','+(draft.get(t.id)?'1':'0')).join('\n');
+     await api('tools/apply',body);
+     // Update baseline only after the server acknowledges the transaction.
+     for(let t of data)if(draft.has(t.id))t.enabled=draft.get(t.id);
+     draft.clear();for(let t of data){let parent=data.find(p=>p.reference===t.parent);t.effective=t.enabled&&(!parent||parent.enabled)}draw();msg.textContent='Tool changes applied';
+     applying=busy=false;view.inert=false;await render();
+   }catch(e){msg.textContent=e.message}
+   finally{applying=busy=false;view.inert=false;if(toolsDraft===state)update()}
+ });
+ const refresh=button('Refresh',()=>{if(!draft.size||confirm('Discard pending changes and reload saved tools?'))render()});
+ const addon=button('Add-on Manager',()=>navigate('Add-on Manager'));
+ let controls=node('div',undefined,'subnav');controls.append(apply,refresh,addon);
+ view.append(node('p','Select tools, then Apply to save all changes. Effective shows the saved live state. Installed extensions are managed in Add-on Manager.','section-note'),controls,status);
+ view.append(query,order,box);
+ const state={pending:()=>draft.size};
+ toolsDraft=state;
+ const enabled=t=>draft.has(t.id)?draft.get(t.id):!!t.enabled;
+ function update(){
+    status.textContent=draft.size?draft.size+' pending change'+(draft.size===1?'':'s')+' · Apply to save':'No pending changes';
+    apply.disabled=!draft.size||applying;refresh.disabled=applying;apply.textContent=draft.size?'Apply ('+draft.size+')':'Apply changes';
+ }
+ function draw(){
+   let q=query.value.toLowerCase(),rows=data.filter(t=>[t.name,t.parent,t.effective?'Enabled':'Disabled'].join(' ').toLowerCase().includes(q));
+   if(sort!=='default')rows.sort((a,b)=>(sort==='enabled'?Number(enabled(b))-Number(enabled(a)):Number(enabled(a))-Number(enabled(b))));
+   box.replaceChildren();
+   let t=table(['Tool','Parent','Effective','Enabled','Management'],rows.map(tool=>{
+      let c=node('input');c.type='checkbox';c.checked=enabled(tool);c.disabled=locked(tool);c.setAttribute('aria-label','Enable '+tool.name);
+      let cell=node('div'),tag=node('span',draft.has(tool.id)?'Pending':'','muted');cell.append(c,tag);
+      c.onchange=()=>{if(c.checked===!!tool.enabled)draft.delete(tool.id);else draft.set(tool.id,c.checked);tag.textContent=draft.has(tool.id)?'Pending':'';update()};
+      let dest=direct[tool.reference]||tool.parent||tool.name,b=restricted.has(tool.reference)&&!direct[tool.reference]?node('span','Local only','muted'):button('Open',()=>navigate(dest));
+      return [tool.name,tool.parent,tool.effective?'Enabled':'Disabled',cell,b];
+   }),box);
+   t.classList.add('tool-policy');let header=t.querySelectorAll('th')[3];header.replaceChildren(button('Enabled '+(sort==='enabled'?'↓':sort==='disabled'?'↑':'↕'),()=>{
+     sort=toolsSortMode=sort==='enabled'?'disabled':'enabled';order.value=sort;draw();
+   }));header.setAttribute('aria-sort',sort==='enabled'?'descending':sort==='disabled'?'ascending':'none');
+   update();
+ }
+ query.oninput=()=>{toolsSearch=query.value;draw()};draw();
+}
 async function render(){if(!token||busy)return;if(rendering){rerender=true;return}rendering=true;view.inert=true;try{do{rerender=false;await closingShare;if(!token)break;await renderPage()}while(rerender&&token&&!busy)}finally{rendering=false;view.inert=false}}
-async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;if(name!=='Date & Time')dateTimeLive=null;try{
+async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;if(name!=='Date & Time')dateTimeLive=null;if(name!=='Tools Manager')toolsDraft=null;try{
  if(name==='Backup & Restore'){view.replaceChildren(node('h2',name));highlight('Settings');$('menu-toggle').textContent='☰ Backup & Restore';backupsView();return}
  if(name==='SD Manager'||name==='IDWallet'){busy=true;try{view.replaceChildren(node('h2',name));highlight(name);if(name==='SD Manager')await filesView();else await cardsView()}finally{busy=false}return}
  if(name==='Screen Share'){view.replaceChildren(node('h2',name));highlight(name);screenView();return}
@@ -479,7 +536,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
     toggle('motion_wake','Motion brightens screen');view.append(button('Date & Time',()=>navigate('Date & Time')));toggle('screenshot','Screenshot long press');
     view.append(node('h3','Management'),button('Backup & Restore',()=>navigate('Backup & Restore')));
  }
- if(name==='Tools Manager'){let query=node('input');query.placeholder='Search tools or folders';view.append(node('p','Enable or disable built-in tools as on the watch. Manage installed extensions in Add-on Manager.','muted'),query,button('Add-on Manager',()=>navigate('Add-on Manager')));table(['Tool','Parent','Effective','Enabled','Management'],data.map(t=>{let c=node('input');c.type='checkbox';c.checked=t.enabled;c.disabled=t.protected||t.reference==='Panel'||t.reference==='WiFi';c.onchange=()=>action('tool',t.id+'='+(c.checked?'1':'0'));let dest=direct[t.reference]||t.parent||t.name,b=restricted.has(t.reference)&&!direct[t.reference]?node('span','Local only','muted'):button('Open',()=>navigate(dest));return[t.name,t.parent,t.effective?'Enabled':'Disabled',c,b]}));let rows=view.querySelectorAll('tr');query.oninput=()=>{for(let r of Array.from(rows).slice(1))r.hidden=!r.textContent.toLowerCase().includes(query.value.toLowerCase())}}
+ if(name==='Tools Manager')toolsManagerView(data);
  if(name==='Task Manager'){view.append(button('Stop other active tasks',()=>{if(confirm('Stop all running tasks except WiFi and Panel?'))action('task/stop-others','')}));table(['Task','State','Action'],data.map(t=>{let b=button('Stop',()=>{if(confirm('Stop '+t.name+'?'))action('task/stop',String(t.id))});b.disabled=!t.running||t.name==='Panel'||t.name==='WiFi (STA)';return[t.name,t.running?'Running':'Idle',b]}))}
  if(name==='Layout Manager'){let tools=await api('tools');if(stamp===seq)layoutView(data,tools)}
  if(name==='Time Tools')timeToolsView(data);

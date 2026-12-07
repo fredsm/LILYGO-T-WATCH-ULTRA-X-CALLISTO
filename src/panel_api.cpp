@@ -417,6 +417,30 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         if(!strcmp(path,"/api/internet")&&(body=="0"||body=="1"))return reply(network_access_set_enabled(body=="1")?200:503,"Internet policy update");
         if(!strcmp(path,"/api/screenoff")&&numeric(body,300000,n)&&(n==0||n==60000||n==300000))return reply(settings_set_idle_timeout(false,n)?200:503,"Screen-off preference");
         if(!strcmp(path,"/api/autolock")&&numeric(body,3600000,n)&&(n==0||n==300000||n==3600000))return reply(settings_set_idle_timeout(true,n)?200:503,"Auto-lock preference");
+        if(!strcmp(path,"/api/tools/apply")){
+            // id=expected,desired, one line per changed built-in tool.
+            if(body.empty()||body.size()>1024)return reply(400,"Invalid tool draft");
+            std::vector<std::string> rows;
+            if(!tokens(body,rows,TOOL_CATALOG_COUNT))return reply(400,"Too many tool changes");
+            std::vector<ToolPolicyChange> changes;changes.reserve(rows.size());
+            uint64_t seen=0;
+            for(const auto& row:rows){
+                auto eq=row.find('=');unsigned id=0;
+                if(eq==row.npos||row.size()!=eq+4||!numeric(row.substr(0,eq),TOOL_CATALOG_COUNT-1,id)||
+                   row[eq+2]!=','||(row[eq+1]!='0'&&row[eq+1]!='1')||(row[eq+3]!='0'&&row[eq+3]!='1')||
+                   (seen&(uint64_t(1)<<id)))return reply(400,"Invalid tool draft");
+                seen|=uint64_t(1)<<id;
+                auto* t=tool_catalog_entry(id);
+                if(!t||tool_policy_protected(t->reference)||!strcmp(t->reference,"Panel")||!strcmp(t->reference,"WiFi"))return reply(403,"Protected tool");
+                changes.push_back({t->reference,row[eq+1]=='1',row[eq+3]=='1'});
+            }
+            switch(tool_policy_apply(changes.data(),changes.size())){
+                case ToolPolicyApplyResult::Ok:return reply(200,"Tool changes applied");
+                case ToolPolicyApplyResult::Conflict:return reply(409,"Tools changed elsewhere. Refresh before applying.");
+                case ToolPolicyApplyResult::SaveFailed:return reply(503,"Could not save tool policy. Nothing applied.");
+                default:return reply(400,"Invalid tool draft");
+            }
+        }
         auto eq=body.find('=');unsigned id=0;
         if(eq!=std::string::npos&&numeric(body.substr(0,eq),TOOL_CATALOG_COUNT,id)){
             auto value=body.substr(eq+1);

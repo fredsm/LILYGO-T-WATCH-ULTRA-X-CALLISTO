@@ -254,6 +254,11 @@ int main(){
     prefs.putString("disabled","\nDeauth\ntool:wifi/networks\n");prefs.end();tool_policy_load();
     CHECK(!tool_policy_enabled("tool:wifi-audit/deauth")&&!tool_policy_enabled("tool:wifi-audit/networks")&&tool_policy_enabled("WiFi"));
     CHECK(tool_policy_set("tool:wifi-audit/deauth",true)&&tool_policy_set("tool:wifi-audit/networks",true));
+    const ToolPolicyChange invalid[]={{"Mic Rec",true,false},{"Tools Manager",true,false}};
+    CHECK(tool_policy_apply(invalid,2)==ToolPolicyApplyResult::Invalid&&tool_policy_configured_enabled("Mic Rec"));
+    const ToolPolicyChange stale[]={{"Mic Rec",false,true},{"Pager",true,false}};
+    CHECK(tool_policy_apply(stale,2)==ToolPolicyApplyResult::Conflict&&tool_policy_configured_enabled("Pager"));
+
     // Policy is independent of profile and rejects starts even via service APIs.
     tools_screen_show();pump();
     auto* tm=label(lv_screen_active(),"Tools Manager");CHECK(tm);
@@ -261,12 +266,26 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(tm),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(tools_manager_is_active());
     lv_obj_t* air=nullptr;
-    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
-        auto* row=lv_obj_get_child(lv_screen_active(),i);
+    auto* policy_list=lv_obj_get_child(lv_screen_active(),0);
+    for(unsigned i=0;i<lv_obj_get_child_count(policy_list);++i){
+        auto* row=lv_obj_get_child(policy_list,i);
         if(lv_obj_check_type(row,&lv_checkbox_class)&&!strcmp(lv_checkbox_get_text(row),"BLE Audit"))air=row;
     }
     CHECK(air&&lv_obj_has_state(air,LV_STATE_CHECKED));
     lv_obj_clear_state(air,LV_STATE_CHECKED);lv_obj_send_event(air,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+    CHECK(tool_policy_enabled("BLE Audit")&&bpa_is_running()); // draft only
+    auto* refresh=label(lv_screen_active(),"Refresh");CHECK(refresh);
+    lv_obj_send_event(lv_obj_get_parent(refresh),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(tool_policy_enabled("BLE Audit")&&bpa_is_running());
+    air=nullptr;policy_list=lv_obj_get_child(lv_screen_active(),0);
+    for(unsigned i=0;i<lv_obj_get_child_count(policy_list);++i){
+        auto* row=lv_obj_get_child(policy_list,i);
+        if(lv_obj_check_type(row,&lv_checkbox_class)&&!strcmp(lv_checkbox_get_text(row),"BLE Audit"))air=row;
+    }
+    CHECK(air&&lv_obj_has_state(air,LV_STATE_CHECKED));
+    lv_obj_clear_state(air,LV_STATE_CHECKED);lv_obj_send_event(air,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+    auto* policy_apply_label=label(lv_screen_active(),"Apply");CHECK(policy_apply_label);
+    lv_obj_send_event(lv_obj_get_parent(policy_apply_label),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(!tool_policy_enabled("BLE Audit")&&!bpa_is_running()&&!bpa_start());
     tool_policy_load();CHECK(!tool_policy_enabled("BLE Audit"));
     CHECK(!tool_policy_set("Tools Manager",false));
@@ -361,8 +380,9 @@ int main(){
     tools_manager_show();pump();
     lv_obj_t* adsb_box=nullptr;
     unsigned child_switches=0;
-    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
-        auto* row=lv_obj_get_child(lv_screen_active(),i);
+    policy_list=lv_obj_get_child(lv_screen_active(),0);
+    for(unsigned i=0;i<lv_obj_get_child_count(policy_list);++i){
+        auto* row=lv_obj_get_child(policy_list,i);
         if(!lv_obj_check_type(row,&lv_checkbox_class))continue;
         const char* text=lv_checkbox_get_text(row);
         if(strstr(text," / "))++child_switches;
@@ -370,6 +390,8 @@ int main(){
     }
     CHECK(child_switches>=TOOL_CHILD_COUNT&&adsb_box&&lv_obj_has_state(adsb_box,LV_STATE_CHECKED));
     lv_obj_clear_state(adsb_box,LV_STATE_CHECKED);lv_obj_send_event(adsb_box,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+    CHECK(tool_policy_configured_enabled("tool:api/adsb"));
+    policy_apply_label=label(lv_screen_active(),"Apply");CHECK(policy_apply_label);lv_obj_send_event(lv_obj_get_parent(policy_apply_label),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(!tool_policy_configured_enabled("tool:api/adsb")&&!tool_policy_enabled("tool:api/adsb"));
     CHECK(tool_policy_enabled("tool:api/dongle")&&tool_policy_enabled("API Tools"));
     tool_policy_load();CHECK(!tool_policy_enabled("tool:api/adsb"));
