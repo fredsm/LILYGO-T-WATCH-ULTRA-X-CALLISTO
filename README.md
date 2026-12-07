@@ -106,6 +106,21 @@ PIN or other settings. This is logical NVS deletion, not a forensic flash wipe.
 The legacy bundled web-flasher binary has been retired; use a current build from
 [CALLISTO's dev branch](https://github.com/fredsm/LILYGO-T-WATCH-ULTRA-X-CALLISTO/tree/dev).
 
+## Web Panel (dev)
+To start Panel, configure the watch PIN and create a **Credential** in Vault with reference
+`panel-auth-login`, your chosen username and a password of at least eight characters.
+Grant **Panel** access to that record. Vault must be unlocked or in Permitted Lock
+with the grant; Full Lock refuses startup. Start AP or LAN from the watch, approve its PIN
+challenge and verify the displayed HTTPS certificate fingerprint in the browser.
+Sign in with the Vault username/password and the displayed six-digit pairing code.
+The browser receives an independent high-entropy session credential; the pairing code
+cannot directly access the API. Stop/restart Panel after changing the credential.
+
+Ordinary SD files can be managed remotely. Reading an individual Vault secret or editing
+`/Settings/settings.txt` additionally requires physical watch PIN approval. The settings
+file is validated before replacement; use the Settings page for live changes.
+Private Vault/key databases, raw credentials and protected-path deletion remain local-only.
+
 ## Credits & License
 
 Fork of **[r3dfish/13-37](https://github.com/r3dfish/13-37)** — MIT. See [LICENSE](LICENSE) and third-party notices in-tree.

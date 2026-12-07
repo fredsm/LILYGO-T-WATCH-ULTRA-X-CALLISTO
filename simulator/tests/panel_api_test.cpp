@@ -116,6 +116,10 @@ int main(){
     CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
     for(const char* path:{"/api/status","/api/tools","/api/tasks","/api/memory","/api/diagnostics","/api/network"})
         CHECK(panel_api_dispatch(false,path,"").status==200);
+    const auto mic=std::to_string(unsigned(ToolId::Mic));
+    CHECK(panel_api_dispatch(true,"/api/tool",mic+"=0").status==200);
+    CHECK(panel_api_dispatch(false,"/api/tools","").body.find("Mic Rec")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/tool",mic+"=1").status==200);
     CHECK(panel_api_dispatch(true,"/api/radio","0=Off").status==409);
     CHECK(panel_api_dispatch(true,"/api/brightness","999").status!=200);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);

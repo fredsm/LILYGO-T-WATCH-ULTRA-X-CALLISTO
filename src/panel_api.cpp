@@ -131,7 +131,7 @@ PanelReply status(){
 }
 PanelReply tools(){
     PanelReply r;auto& s=r.body;s="[";
-    for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){auto* t=tool_catalog_entry(i);if(!tool_catalog_available(i))continue;if(s.size()>1)s+=',';
+    for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){auto* t=tool_catalog_entry(i);if(!t)continue;if(s.size()>1)s+=',';
         s+="{\"id\":"+std::to_string(i);field(s,"name",t->label);field(s,"reference",t->reference);field(s,"parent",t->parent?t->parent:"");
         flag(s,"enabled",tool_policy_configured_enabled(t->reference));flag(s,"effective",tool_policy_enabled(t->reference));flag(s,"protected",tool_policy_protected(t->reference));s+='}';
     }s+=']';return r;
@@ -349,7 +349,7 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
                 return reply(radio_control_set_mode(radios[id],m)?200:409,"Radio policy update");
             }
             if(!strcmp(path,"/api/tool")&&id<TOOL_CATALOG_COUNT&&(value=="0"||value=="1")){
-                auto* t=tool_catalog_entry(id);if(!tool_catalog_available(id)||tool_policy_protected(t->reference)||!strcmp(t->reference,"Panel")||!strcmp(t->reference,"WiFi"))return reply(403,"Protected tool");
+                auto* t=tool_catalog_entry(id);if(!t||tool_policy_protected(t->reference)||!strcmp(t->reference,"Panel")||!strcmp(t->reference,"WiFi"))return reply(403,"Protected tool");
                 return reply(tool_policy_set(t->reference,value=="1")?200:409,"Tool policy update");
             }
         }
