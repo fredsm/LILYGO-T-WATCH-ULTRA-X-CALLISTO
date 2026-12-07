@@ -8,6 +8,10 @@
 #include "memory_manager.h"
 #include "encryption_manager.h"
 #include "task_policy.h"
+#include "pin_lock_screen.h"
+#include "power_manager.h"
+#include "webpanel.h"
+void clock_screen_show();
 #include <Arduino.h>
 #include <SD.h>
 #include <algorithm>
@@ -21,9 +25,9 @@
 namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
-enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree,
-    Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultAdd, VaultSecret, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
-struct Job {Op op;uint32_t epoch,generation,vault_epoch;char body[8193];};
+enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
+    Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
+struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;char body[8193];};
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
@@ -32,6 +36,11 @@ bool submitted_vault=false;
 uint32_t submitted_id=0,next_id=0,submitted_at=0;
 constexpr uint32_t job_deadline_ms=120000;
 PanelReply result;
+enum class Approval:uint8_t { None, Pending, Granted, Denied };
+Approval approval=Approval::None;
+std::string approval_kind,approval_target;
+uint32_t approval_at=0,approval_epoch=0,approval_generation=0,approval_vault_epoch=0;
+constexpr uint32_t approval_lifetime=120000;
 struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;bool overwrite=false;};
 Upload upload; // storage worker only
 constexpr char staging[]="/Panel/.upload.tmp";
@@ -77,6 +86,7 @@ bool protected_path(const std::string& p,bool write){
     if(write&&(l=="/meshtastic"||l=="/backups"||l=="/addons"||l=="/panel"))return true;
     return false;
 }
+bool sensitive_file(const std::string& p){return p=="/Settings/settings.txt";}
 bool path_ok(const std::string& p,bool write,bool root_allowed=true){
     if(p.size()>240||p.empty()||p.front()!='/')return false;
     if(p=="/")return root_allowed&&!write;
@@ -90,6 +100,11 @@ bool path_ok(const std::string& p,bool write,bool root_allowed=true){
 std::string joined(const std::string& p,const std::string& name){return p=="/"?p+name:p+"/"+name;}
 std::string parent(const std::string& p){auto i=p.rfind('/');return i==0?"/":p.substr(0,i);}
 bool exclusive_op(Op op){return op==Op::Delete||op==Op::DeleteTree||op==Op::Move||op==Op::Copy||op==Op::UploadEnd||op==Op::UploadBegin||op==Op::UploadAbort;}
+bool approved_file_op(Op op){return op==Op::Stat||op==Op::Read||op==Op::ReadBinary||op==Op::UploadBegin||
+    op==Op::UploadChunk||op==Op::UploadChunk64||op==Op::UploadEnd||op==Op::UploadAbort;}
+bool approved_file(const Job& j,const std::string& path){
+    return j.approved&&sensitive_file(path)&&approved_file_op(j.op)&&millis()-j.approved_at<approval_lifetime;
+}
 bool directory(const std::string& p){
 #ifdef TWATCH_SIMULATOR
     return p=="/"||sim_sd_dirs.count(p)>0;
@@ -219,11 +234,35 @@ PanelReply copy_entry(const Job& j,const std::string& from,const std::string& de
     }
     return response(200,"Copy completed");
 }
+bool settings_file_valid(File& f,size_t size){
+    if(!size||size>4096)return false;
+    char line[96]{};size_t used=0;unsigned seen=0;
+    constexpr const char* keys[]={"brightness","analog_face","format_12h","show_ampm","show_secs","matrix","show_day","show_date","vibrate",
+        "dim_timeout_idx","screenoff_idle_secs","autolock_idle_secs","dim_brightness","motion_wake","screenshot"};
+    auto validate=[&](){
+        if(used&&line[used-1]=='\r')--used;
+        line[used]=0;if(!used)return true;
+        char* eq=strchr(line,'=');if(!eq)return false;*eq++=0;
+        unsigned k=0;while(k<sizeof(keys)/sizeof(*keys)&&strcmp(line,keys[k]))++k;
+        if(k>=sizeof(keys)/sizeof(*keys)||(seen&(1u<<k)))return false;
+        size_t n=0;if(!number(eq,3600,n))return false;
+        if(k==0||k==12){if(n<1||n>255)return false;}
+        else if(k==9){if(n>4)return false;}
+        else if(k==10){if(n!=0&&n!=60&&n!=300)return false;}
+        else if(k==11){if(n!=0&&n!=300&&n!=3600)return false;}
+        else if(n>1)return false;
+        seen|=1u<<k;return true;
+    };
+    for(size_t i=0;i<size;++i){uint8_t b;if(f.read(&b,1)!=1||b==0)return false;
+        if(b=='\n'){if(!validate())return false;used=0;}else{if(used>=sizeof(line)-1)return false;line[used++]=char(b);}}
+    return (!used||validate())&&seen!=0;
+}
 PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     size_t n=0;
     if(j.op==Op::Browse&&a.size()==2&&number(a[1],10000,n))return browse(a[0],n);
-    if(a.empty()||!path_ok(a[0],j.op!=Op::Read&&j.op!=Op::ReadBinary,false))return response(403,"Path not shared");
+    if(a.empty()||(!approved_file(j,a[0])&&!path_ok(a[0],j.op!=Op::Read&&j.op!=Op::ReadBinary,false)))return response(403,"Path not shared");
     const auto& path=a[0];
+    if(j.op==Op::Stat&&a.size()==1){auto f=SD.open(path.c_str(),FILE_READ);if(!f||f.isDirectory())return response(404,"File unavailable");PanelReply r;r.body=std::to_string(f.size());f.close();return r;}
     if((j.op==Op::Read||j.op==Op::ReadBinary)&&a.size()==2&&number(a[1],UINT32_MAX,n)){
         auto f=SD.open(path.c_str(),FILE_READ);
         if(!f||directory(path)||n>f.size()||!f.seek(n))return response(404,"File unavailable");
@@ -252,6 +291,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         return response(move_entry(path,a[1])?200:409,"Rename or move");
     }
     if(j.op==Op::UploadBegin&&(a.size()==1||(a.size()==2&&a[1]=="overwrite"))){
+        if(sensitive_file(path)&&(a.size()!=2||!SD.exists(path.c_str())))return response(403,"Protected file must already exist");
         if(!directory("/Panel")&&!SD.mkdir("/Panel"))return response(503,"Create shared directory failed");
         if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
         if((SD.exists(path.c_str())&&(a.size()==1||directory(path)))||!directory(parent(path)))return response(409,"Destination exists or parent missing");
@@ -270,18 +310,19 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(j.op==Op::UploadChunk64)ok=base64url(a[2],buf,len);
         else if(a[2].size()%2||a[2].size()>chunk*2)ok=false;
         else{len=a[2].size()/2;for(size_t i=0;i<len;++i){int x=nibble(a[2][i*2]),y=nibble(a[2][i*2+1]);if(x<0||y<0){ok=false;break;}buf[i]=uint8_t(x*16+y);}}
-        size_t limit=under(lower_ascii(path),"/backups")?CONFIG_BACKUP_MAX:max_upload;
+        size_t limit=sensitive_file(path)?4096:under(lower_ascii(path),"/backups")?CONFIG_BACKUP_MAX:max_upload;
         if(ok&&len&&n<=limit&&len<=limit-n&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
         else ok=false;
         encryption::clear(buf,upload_chunk);free(buf);
         if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;return response(200,"Chunk saved");
     }
     if(j.op==Op::UploadEnd&&a.size()==2&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
-        auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;staged.close();
+        auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;
+        if(complete&&sensitive_file(path))complete=settings_file_valid(staged,n);staged.close();
         if(!complete||!live(j))return response(409,"Staged file size changed");
-        auto backup=path+".panelbak";
+        auto backup=sensitive_file(path)?std::string("/Settings/settings.restore.bak"):path+".panelbak";
         bool had=SD.exists(path.c_str());
-        if(had&&(!upload.overwrite||!path_ok(backup,true,false)||directory(path)||SD.exists(backup.c_str())||under(lower_ascii(path),"/backups")))return response(409,"Overwrite not permitted or recovery file already exists");
+        if(had&&(!upload.overwrite||(!approved_file(j,path)&&!path_ok(backup,true,false))||directory(path)||SD.exists(backup.c_str())||under(lower_ascii(path),"/backups")))return response(409,"Overwrite not permitted or recovery file already exists");
         if(had&&!SD.rename(path.c_str(),backup.c_str()))return response(409,"Cannot preserve original");
         bool ok=SD.rename(staging,path.c_str());
         if(!ok&&had&&!SD.rename(backup.c_str(),path.c_str()))return response(409,"Publish failed; original retained as .panelbak");
@@ -335,6 +376,16 @@ PanelReply vault_data(const Job& j,const std::vector<std::string>& a){
         else r=response(403,vault::text(rc));
         encryption::clear(entries,bytes);tw_memory::release(MemoryOwner::Panel,entries,bytes);return r;
     }
+    if(j.op==Op::VaultRead&&a.size()==1){
+        if(!j.approved||millis()-j.approved_at>=approval_lifetime)return response(403,"Physical PIN approval required");
+        auto* record=static_cast<vault::Record*>(tw_memory::allocate(MemoryOwner::Panel,sizeof(vault::Record)));if(!record)return response(503,"Memory unavailable");
+        new(record)vault::Record;auto rc=vault::read_user(a[0].c_str(),*record);
+        PanelReply r;
+        if(rc==vault::Result::Ok&&vault_live(j)&&record->kind!=vault::Kind::File&&record->kind!=vault::Kind::Key){
+            r.body="{\"title\":";quote(r.body,record->title);field(r.body,"user",record->user);field(r.body,"secret",record->secret);field(r.body,"detail",record->detail);r.body+='}';
+        }else r=response(403,"Record unavailable or protected key/file");
+        encryption::clear(record,sizeof(*record));tw_memory::release(MemoryOwner::Panel,record,sizeof(*record));return r;
+    }
     if(j.op==Op::VaultGetGrants&&a.size()==1){
         vault::Grants g;auto rc=vault::get_grants(a[0].c_str(),g);if(rc!=vault::Result::Ok)return response(409,vault::text(rc));
         PanelReply r;r.body="[";bool first=true;for(auto& ref:g.refs)if(ref[0]){if(!first)r.body+=',';first=false;quote(r.body,ref);}r.body+=']';return r;
@@ -376,18 +427,48 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_data_tick(){
+    if(approval==Approval::Pending&&!pin_challenge_is_active())approval=Approval::Denied;
+    if((approval==Approval::Pending||approval==Approval::Granted)&&
+       (millis()-approval_at>=approval_lifetime||approval_epoch!=epoch.load()||approval_generation!=storage_stats().media_generation||
+        (approval_kind=="vault"&&(vault::state()!=vault::State::Unlocked||vault::session_epoch()!=approval_vault_epoch)))){
+        bool cancel=approval==Approval::Pending;approval=Approval::Denied;if(cancel&&pin_challenge_is_active())pin_challenge_back();
+    }
     if(!pending)return;
     // Never reuse the worker-owned result until it has completed. A timed-out
     // job is invalidated cooperatively and its result is discarded on completion.
     if(submitted_epoch==epoch.load()&&millis()-submitted_at>=job_deadline_ms)++epoch;
     if(done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
 }
-void panel_data_close(){++epoch;panel_data_tick();}
+void panel_data_close(){++epoch;panel_data_tick();approval=Approval::None;wipe(approval_target);wipe(approval_kind);}
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
+    if(!post&&!strcmp(path,"/api/data/approval")){
+        return response(200,approval==Approval::Pending?"pending":approval==Approval::Granted?"granted":"denied");
+    }
+    if(post&&!strcmp(path,"/api/data/authorize")){
+        if(pending||approval==Approval::Pending||pin_challenge_is_active()||!pin_settings_configured())return response(409,"Approval unavailable");
+        Fields f;if(!fields(body.c_str(),f.v)||f.v.size()!=2)return response(400,"Invalid approval");
+        const auto& kind=f.v[0];const auto& target=f.v[1];
+        if(kind=="file"){if(!sensitive_file(target)||!tool_policy_enabled("SD Manager"))return response(403,"Protected path cannot be shared");}
+        else if(kind=="vault"){
+            if(!tool_policy_enabled("Vault")||vault::state()!=vault::State::Unlocked||target.empty()||target.size()>=vault::id_size||
+               target.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=std::string::npos)return response(403,"Unlock Vault on watch first");
+        }else return response(400,"Unknown approval");
+        approval=Approval::Pending;approval_kind=kind;approval_target=target;approval_at=millis();
+        approval_epoch=epoch.load();approval_generation=storage_stats().media_generation;approval_vault_epoch=vault::session_epoch();
+        char title[80];if(kind=="file")snprintf(title,sizeof(title),"Panel: edit settings.txt");else snprintf(title,sizeof(title),"Panel: reveal %.32s",target.c_str());
+        if(!pin_challenge_show(title,[](bool ok){
+            bool valid=approval==Approval::Pending&&ok&&webpanel_is_running()&&!pin_lock_active()&&!power_screen_off()&&
+                approval_epoch==epoch.load()&&approval_generation==storage_stats().media_generation&&
+                (approval_kind!="vault"||(vault::state()==vault::State::Unlocked&&vault::session_epoch()==approval_vault_epoch));
+            approval=valid?Approval::Granted:Approval::Denied;approval_at=millis();
+            if(!pin_lock_active()&&!power_screen_off())clock_screen_show();
+        })){approval=Approval::Denied;return response(409,"Watch PIN unavailable");}
+        return response(202,"Confirm on watch");
+    }
     const char* result_prefix="/api/data/result/";
     if(!post&&!strncmp(path,result_prefix,strlen(result_prefix))){
         size_t id=0;if(!number(path+strlen(result_prefix),UINT32_MAX,id)||!pending||id!=submitted_id||submitted_epoch!=epoch.load())return response(404,"Operation expired or unknown");
@@ -404,8 +485,17 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         const char* tool=vault_op(route.op)?"Vault":route.op>=Op::Cards?"IDWallet":"SD Manager";
         if(!tool_policy_enabled(tool))return response(403,"Tool disabled");
         if(vault_op(route.op)&&vault::state()!=vault::State::Unlocked)return response(403,"Unlock Vault on watch");
+        bool approved=false;
+        if(route.op==Op::VaultRead||approved_file_op(route.op)){
+            Fields f;const auto first=body.substr(0,body.find('\n'));if(!fields(first.c_str(),f.v)||f.v.empty())return response(400,"Invalid operation");
+            if(route.op==Op::VaultRead||sensitive_file(f.v[0])){
+                approved=approval==Approval::Granted&&approval_target==f.v[0]&&approval_kind==(route.op==Op::VaultRead?"vault":"file");
+                if(!approved)return response(403,"Physical watch PIN approval required");
+            }
+        }
         auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!j)return response(503,"Memory unavailable");
-        j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
+        j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
+        if(route.op==Op::VaultRead|| (approved&&route.op==Op::UploadEnd))approval=Approval::None;
         memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
         if(submitted_vault){

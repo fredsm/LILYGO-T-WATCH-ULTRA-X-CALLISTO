@@ -13,6 +13,7 @@
 #include "network_access.h"
 #include "encryption_manager.h"
 #include "memory_manager.h"
+#include "vault_manager.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
@@ -32,7 +33,9 @@ uint32_t session_ms=30*60*1000, idle_ms=5*60*1000;
 PanelAccess session_access=PanelAccess::Manage;
 constexpr size_t max_body=8192,max_reply=16384;
 struct Session {
-    char ssid[24]{},password[25]{},token[33]{},fingerprint[65]{},address[40]{};
+    char ssid[24]{},password[25]{},token[7]{},bearer[33]{},fingerprint[65]{},address[40]{},username[65]{};
+    uint8_t salt[16]{},password_hash[32]{};
+    bool authenticated=false;
     uint8_t cert[1024]{},key[256]{};
     size_t cert_len=0,key_len=0;
     uint32_t ip=0,mask=0,started=0;
@@ -53,7 +56,8 @@ uint32_t ip_number(IPAddress ip){return (uint32_t(ip[0])<<24)|(uint32_t(ip[1])<<
 void hex(char* out,const uint8_t* data,size_t n){const char* chars="0123456789abcdef";for(size_t i=0;i<n;++i){out[2*i]=chars[data[i]>>4];out[2*i+1]=chars[data[i]&15];}out[2*n]=0;}
 int random_bytes(void*,unsigned char* out,size_t n){esp_fill_random(out,n);return 0;}
 bool make_identity(IPAddress ip){
-    uint8_t bytes[16]{};esp_fill_random(bytes,sizeof(bytes));hex(session->token,bytes,sizeof(bytes));
+    uint8_t bytes[16]{};esp_fill_random(bytes,sizeof(bytes));hex(session->bearer,bytes,sizeof(bytes));
+    uint32_t code;do{code=esp_random();}while(code>=4294000000u);snprintf(session->token,sizeof(session->token),"%06u",unsigned(code%1000000u));
     esp_fill_random(bytes,12);hex(session->password,bytes,12);encryption::clear(bytes,sizeof(bytes));
     snprintf(session->ssid,sizeof(session->ssid),"TWatch-Panel-%04x",unsigned(ESP.getEfuseMac()&0xffff));
     mbedtls_pk_context pk;mbedtls_pk_init(&pk);
@@ -104,17 +108,58 @@ bool local_peer(httpd_req_t* r){
     return session->mask&&remote&&((remote&session->mask)==(session->ip&session->mask));
 }
 bool alive(){return active.load(std::memory_order_acquire)&&!request_stop.load();}
+bool digest_password(const uint8_t* salt,const char* password,uint8_t* out){
+    mbedtls_sha256_context ctx;mbedtls_sha256_init(&ctx);
+    bool ok=!mbedtls_sha256_starts_ret(&ctx,0)&&!mbedtls_sha256_update_ret(&ctx,salt,16)&&
+       !mbedtls_sha256_update_ret(&ctx,reinterpret_cast<const uint8_t*>(password),strlen(password))&&!mbedtls_sha256_finish_ret(&ctx,out);
+    mbedtls_sha256_free(&ctx);return ok;
+}
+bool load_credentials(){
+    auto* record=static_cast<vault::Record*>(tw_memory::allocate(MemoryOwner::Panel,sizeof(vault::Record)));
+    if(!record)return false;
+    new(record)vault::Record;
+    bool ok=vault::get(ToolId::Panel,"panel-auth-login",*record)==vault::Result::Ok&&record->kind==vault::Kind::Credential&&
+        record->user[0]&&strlen(record->secret)>=8&&!strpbrk(record->user,"\r\n")&&!strpbrk(record->secret,"\r\n");
+    if(ok){strcpy(session->username,record->user);esp_fill_random(session->salt,sizeof(session->salt));ok=digest_password(session->salt,record->secret,session->password_hash);}
+    encryption::clear(record,sizeof(*record));tw_memory::release(MemoryOwner::Panel,record,sizeof(*record));return ok;
+}
+bool rate_blocked(){return blocked_until&&int32_t(millis()-blocked_until)<0;}
+void failed_auth(){if(++failures>=5){blocked_until=millis()+30000;failures=0;}}
+esp_err_t login(httpd_req_t* r){
+    if(!alive()||!local_peer(r))return error(r,403,"Local Panel only");
+    if(rate_blocked())return error(r,429,"Wait 30 seconds before retrying");
+    char body[590]{};
+    if(!r->content_len||r->content_len>=sizeof(body))return error(r,400,"Invalid login");
+    size_t offset=0;const auto start=millis();
+    while(offset<r->content_len){int n=millis()-start>6000?-1:httpd_req_recv(r,body+offset,r->content_len-offset);
+        if(n<=0){encryption::clear(body,sizeof(body));return ESP_FAIL;}offset+=size_t(n);}
+    bool ok=false;uint8_t hash[32]{};
+    if(strlen(body)==offset){
+        char* password=strchr(body,'\n');char* code=password?strchr(password+1,'\n'):nullptr;
+        if(password&&code){*password++=0;*code++=0;
+            if(strlen(body)<=64&&strlen(password)<=512&&strlen(code)==6&&digest_password(session->salt,password,hash)){
+                uint8_t diff=0;for(size_t i=0;i<32;++i)diff|=hash[i]^session->password_hash[i];
+                for(size_t i=0;i<6;++i)diff|=uint8_t(code[i]^session->token[i]);
+                ok=!diff&&!strcmp(body,session->username);
+            }
+        }
+    }
+    encryption::clear(hash,sizeof(hash));encryption::clear(body,sizeof(body));
+    if(!ok){failed_auth();return error(r,401,"Invalid username, password or pairing code");}
+    failures=0;session->authenticated=true;session->last.store(millis());
+    return send(r,200,"text/plain",session->bearer,32);
+}
 bool authorized(httpd_req_t* r){
-    if(!alive()||!local_peer(r))return false;
-    if(blocked_until&&int32_t(millis()-blocked_until)<0)return false;
+    if(!alive()||!local_peer(r)||!session->authenticated||rate_blocked())return false;
     char token[33]{};bool present=httpd_req_get_hdr_value_str(r,"X-Panel-Token",token,sizeof(token))==ESP_OK;
-    uint8_t diff=0;for(size_t i=0;i<32;++i)diff|=uint8_t(token[i]^session->token[i]);encryption::clear(token,sizeof(token));
-    if(!present||diff){if(++failures>=5){blocked_until=millis()+30000;failures=0;}return false;}
+    uint8_t diff=0;for(size_t i=0;i<32;++i)diff|=uint8_t(token[i]^session->bearer[i]);encryption::clear(token,sizeof(token));
+    if(!present||diff){failed_auth();return false;}
     failures=0;session->last.store(millis());return true;
 }
 esp_err_t root(httpd_req_t* r){if(!alive()||!local_peer(r))return error(r,403,"Local Panel only");return send(r,200,"text/html; charset=utf-8",PANEL_PAGE,sizeof(PANEL_PAGE)-1);}
 esp_err_t api(httpd_req_t* r){
-    if(!authorized(r))return error(r,401,"Invalid session token or temporarily blocked");
+    if(!authorized(r))return error(r,401,"Invalid session or temporarily blocked");
+    if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024)return error(r,503,"Panel paused: low internal memory");
     if(r->content_len>max_body||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
@@ -174,6 +219,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     else {if(wifi_manager_connected()|| (WiFi.getMode()!=WIFI_OFF&&WiFi.getMode()!=WIFI_STA)){state="Disconnect WiFi first";return false;}ip=IPAddress(192,168,4,1);}
     auto* memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Session));if(!memory){state="Not enough PSRAM";return false;}
     session=new(memory)Session;request=new(std::nothrow)Request;if(!request)return fail("Not enough memory");
+    if(!load_credentials())return fail("Vault: add panel-auth-login credential, grant Panel");
     if(mode==PanelMode::AccessPoint){
         RadioTransition guard;if(!guard||!radio_session_begin(RadioSession::Panel))return fail("WiFi busy / Bluetooth active");
         ap_lease=true;
@@ -201,13 +247,20 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     if(httpd_ssl_start(&server,&cfg)!=ESP_OK)return fail("HTTPS start failed");
     httpd_uri_t h{};h.uri="/";h.method=HTTP_GET;h.handler=root;
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
-    h.uri="/api/*";h.handler=api;
+    h.uri="/api/login";h.method=HTTP_POST;h.handler=login;
+    if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS login route failed");
+    h.uri="/api/*";h.method=HTTP_GET;h.handler=api;
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     h.method=HTTP_POST;if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     session->started=millis();session->last.store(millis());failures=0;blocked_until=0;request_stop.store(false);active.store(true,std::memory_order_release);
     state="Ready";return true;
 }
-void webpanel_stop(){teardown();state="Stopped";}
+void webpanel_stop(){
+    // An API operation may indirectly stop Panel. Its reply still belongs to
+    // webpanel_tick until dispatch returns; never free the active mailbox here.
+    if(mail.load(std::memory_order_acquire)==Running){request_stop.store(true);return;}
+    teardown();state="Stopped";
+}
 bool webpanel_is_running(){return active.load();}
 PanelMode webpanel_mode(){return mode;}
 PanelAccess webpanel_access(){return session_access;}
@@ -228,7 +281,9 @@ void webpanel_tick(){
        (mode==PanelMode::Lan&&(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA||ip_number(WiFi.localIP())!=session->ip))||
        (mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)){webpanel_stop();return;}
     Mail expected=Pending;if(mail.compare_exchange_strong(expected,Running)){
-        request->reply=panel_api_dispatch(request->post,request->path,request->body);
+        if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024){
+            request->reply.status=503;request->reply.type="text/plain";request->reply.body="Panel paused: low internal memory";
+        }else request->reply=panel_api_dispatch(request->post,request->path,request->body);
         mail.store(Done,std::memory_order_release);
     }
 }

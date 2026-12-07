@@ -181,6 +181,29 @@ int main(){
     CHECK(job("read","/Meshtastic/channels.txt\n0").status==403);
     CHECK(job("move","/Meshtastic\n/Other").status==403);
     CHECK(job("create","/Settings/unsafe.txt").status==403);
+    auto approve=[](const char* body){
+        if(panel_api_dispatch(true,"/api/data/authorize",body).status!=202||!pin_challenge_is_active())return false;
+        for(const char* key:{"0","7","3","2"}){
+            auto* label=find(lv_screen_active(),key);if(!label)return false;
+            lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);
+        }
+        return panel_api_dispatch(false,"/api/data/approval","").body=="granted";
+    };
+    CHECK(job("stat","/Settings/settings.txt").status==403);
+    CHECK(panel_api_dispatch(true,"/api/data/authorize","file\n/Vault/index").status==403);
+    CHECK(panel_api_dispatch(true,"/api/data/authorize","file\n/Settings/settings.txt").status==202);
+    CHECK(pin_challenge_back());
+    CHECK(panel_api_dispatch(false,"/api/data/approval","").body=="denied");
+    CHECK(job("stat","/Settings/settings.txt").status==403);
+    if(!SD.exists("/Settings"))SD.mkdir("/Settings");
+    SD.remove("/Settings/settings.txt");{auto f=SD.open("/Settings/settings.txt",FILE_WRITE);CHECK(f);f.print("brightness=100\n");f.close();}
+    CHECK(approve("file\n/Settings/settings.txt"));
+    CHECK(job("stat","/Settings/settings.txt").status==200);
+    CHECK(job("delete","/Settings/settings.txt").status==403);
+    CHECK(job("upload/begin","/Settings/settings.txt\noverwrite").status==200);
+    CHECK(job("upload/chunk","/Settings/settings.txt\n0\n6272696768746e6573733d3130300a").status==200);
+    CHECK(job("upload/end","/Settings/settings.txt\n15").status==200);
+    CHECK(job("stat","/Settings/settings.txt").status==403);
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("total")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/sd/check","").status==202);
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("verification passed")!=std::string::npos);
@@ -242,6 +265,12 @@ int main(){
     CHECK(vault::create("A long simulator passphrase")==vault::Result::Ok);
     CHECK(job("vault/add","3\nCloudflare\nCF-Access-Client-Secret\nmy-secret-value\napi-header-test\nhttps%3A%2F%2Fexample.com").status==200);
     auto vl=job("vault/list","0");CHECK(vl.status==200&&vl.body.find("Cloudflare")!=std::string::npos&&vl.body.find("my-secret-value")==std::string::npos);
+    auto id_start=vl.body.find("\"id\":\"");CHECK(id_start!=std::string::npos);id_start+=6;
+    auto record_id=vl.body.substr(id_start,vl.body.find('"',id_start)-id_start);CHECK(!record_id.empty());
+    CHECK(job("vault/read",record_id).status==403);
+    CHECK(approve(("vault\n"+record_id).c_str()));
+    auto revealed=job("vault/read",record_id);CHECK(revealed.status==200&&revealed.body.find("my-secret-value")!=std::string::npos);
+    CHECK(job("vault/read",record_id).status==403);
     CHECK(vault::set_locked()==vault::Result::Ok);
     CHECK(job("vault/list","0").status==403);
     vault_screen_show();

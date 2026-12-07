@@ -34,6 +34,6 @@ uint32_t webpanel_idle_remaining_ms(){return web?idle_ms:0;}
 const char* webpanel_ssid(){return "TWatch-SIM";}
 const char* webpanel_address(){return "https://192.168.4.1";}
 const char* webpanel_password(){return "SIMULATED-PASSWORD";}
-const char* webpanel_token(){return "0123456789abcdef0123456789abcdef";}
+const char* webpanel_token(){return "012345";}
 const char* webpanel_fingerprint(){return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";}
 const char* webpanel_status(){return panel_status;}

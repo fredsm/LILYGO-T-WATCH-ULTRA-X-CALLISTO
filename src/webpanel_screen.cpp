@@ -26,12 +26,12 @@ static void refresh(){
     if(running){lv_obj_remove_state(stop,LV_STATE_DISABLED);
         const char* fp=webpanel_fingerprint();
         if(webpanel_mode()==PanelMode::AccessPoint)
-            lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nToken:\n%s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
-        else lv_label_set_text_fmt(info,"LAN: %s\nToken:\n%s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
+            lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nPairing code: %s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
+        else lv_label_set_text_fmt(info,"LAN: %s\nPairing code: %s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
     }else{
         lv_obj_add_state(stop,LV_STATE_DISABLED);
         const char* detail=notice?notice:!pin_settings_configured()?"Set a watch PIN before starting.":webpanel_status();
-        lv_label_set_text_fmt(info,"%s\n\nAP: direct private WiFi\nLAN: connect to WiFi first\nHTTPS · watch PIN required",detail);
+        lv_label_set_text_fmt(info,"%s\n\nAP: direct private WiFi\nLAN: connect to WiFi first\nHTTPS · watch PIN required\nVault credential: panel-auth-login\nCredential record + Panel grant",detail);
     }
 }
 static void verified(bool ok){
