@@ -38,7 +38,8 @@ requests automatically.
 
 The watch generates a new self-signed TLS certificate on each Panel start.
 A proxy configured to verify the upstream must trust the new certificate and
-match the watch IP, verifying its fingerprint on the watch; a browser-facing
+match the watch IP, verifying its full fingerprint on the watch (tap the short
+SHA256 line to expand all 64 hexadecimal characters); a browser-facing
 certificate alone does not verify the upstream. An unverified upstream is
 vulnerable to interception; use only on a trusted isolated LAN if you accept
 that tradeoff. Do not weaken the watch's local-peer, PIN or Vault requirements.

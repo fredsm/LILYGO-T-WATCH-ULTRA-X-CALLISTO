@@ -31,6 +31,11 @@ static lv_obj_t* find(lv_obj_t* root,const char* text){
     for(unsigned i=0;i<lv_obj_get_child_count(root);++i)if(auto* o=find(lv_obj_get_child(root,i),text))return o;
     return nullptr;
 }
+static lv_obj_t* find_contains(lv_obj_t* root,const char* text){
+    if(lv_obj_check_type(root,&lv_label_class)&&strstr(lv_label_get_text(root),text))return root;
+    for(unsigned i=0;i<lv_obj_get_child_count(root);++i)if(auto* o=find_contains(lv_obj_get_child(root,i),text))return o;
+    return nullptr;
+}
 int main(){
     lv_init();
     auto* d=lv_display_create(410,502);
@@ -77,6 +82,14 @@ int main(){
     CHECK(webpanel_screen_is_active()&&!webpanel_is_running());
     lv_tick_inc(200);lv_timer_handler();
     CHECK(webpanel_is_running()&&radio_session_active()==RadioSession::Panel);
+    const char* fp=webpanel_fingerprint();CHECK(strlen(fp)==64);
+    std::string fingerprint_suffix="SHA256: ..."+std::string(fp+54)+" (tap for full)";
+    auto* fp_label=find_contains(lv_screen_active(),fingerprint_suffix.c_str());CHECK(fp_label);
+    CHECK(!strstr(lv_label_get_text(fp_label),"SHA256 certificate:"));
+    lv_obj_send_event(fp_label,LV_EVENT_CLICKED,nullptr);
+    CHECK(strstr(lv_label_get_text(fp_label),"SHA256 certificate:")&&strstr(lv_label_get_text(fp_label),"Tap to shorten"));
+    lv_obj_send_event(fp_label,LV_EVENT_CLICKED,nullptr);
+    CHECK(strstr(lv_label_get_text(fp_label),fingerprint_suffix.c_str()));
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403); // setup token never mirrored

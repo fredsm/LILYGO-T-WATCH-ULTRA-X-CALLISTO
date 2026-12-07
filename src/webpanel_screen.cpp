@@ -9,11 +9,12 @@
 #include "bluetooth_manager.h"
 #include <lvgl.h>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 static lv_obj_t *screen=nullptr,*info=nullptr,*ap=nullptr,*lan=nullptr,*stop=nullptr,*permission=nullptr,*duration=nullptr,*idle=nullptr,*pin_setup=nullptr;
 static lv_timer_t *timer=nullptr,*start_timer=nullptr;
 static PanelMode chosen=PanelMode::AccessPoint;
-static bool pending=false,starting=false;
+static bool pending=false,starting=false,full_fingerprint=false;
 static const char* notice=nullptr;
 static PanelAccess chosen_access=PanelAccess::Manage;
 static unsigned chosen_duration=30,chosen_idle=5;
@@ -25,10 +26,18 @@ static void refresh(){
     for(auto* b:{ap,lan,permission,duration,idle}){if(running||pending||starting)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_remove_state(b,LV_STATE_DISABLED);}
     if(running){lv_obj_remove_state(stop,LV_STATE_DISABLED);
         const char* fp=webpanel_fingerprint();
+        const size_t len=std::strlen(fp);
+        const char* suffix=fp+(len>10?len-10:0);
+        char fingerprint[112];
+        if(full_fingerprint&&len==64)
+            snprintf(fingerprint,sizeof(fingerprint),"SHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\nTap to shorten",fp,fp+16,fp+32,fp+48);
+        else snprintf(fingerprint,sizeof(fingerprint),"SHA256: ...%s (tap for full)",suffix);
+        lv_obj_add_flag(info,LV_OBJ_FLAG_CLICKABLE);
         if(webpanel_mode()==PanelMode::AccessPoint)
-            lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nPairing code: %s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
-        else lv_label_set_text_fmt(info,"LAN: %s\nPairing code: %s\nSHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\n%s · %u min remaining",webpanel_address(),webpanel_token(),fp,fp+16,fp+32,fp+48,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
+            lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nPairing code: %s\n%s\n%s · %u min remaining",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fingerprint,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
+        else lv_label_set_text_fmt(info,"LAN: %s\nPairing code: %s\n%s\n%s · %u min remaining",webpanel_address(),webpanel_token(),fingerprint,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
     }else{
+        full_fingerprint=false;lv_obj_clear_flag(info,LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_state(stop,LV_STATE_DISABLED);
         const char* detail=notice?notice:!pin_settings_configured()?"Set a watch PIN before starting.":webpanel_status();
         lv_label_set_text_fmt(info,"%s\n\nAP: direct private WiFi\nLAN: connect to WiFi first\nHTTPS · watch PIN required\nVault credential: panel-auth-login\nCredential record + Panel grant",detail);
@@ -83,13 +92,14 @@ void webpanel_screen_create(){
     lv_obj_set_style_pad_top(screen,26,0);lv_obj_set_style_pad_bottom(screen,40,0);lv_obj_set_style_pad_row(screen,8,0);lv_obj_set_scroll_dir(screen,LV_DIR_VER);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"WEB PANEL");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_hex(0x20d6b7),0);
     info=lv_label_create(screen);lv_obj_set_width(info,340);lv_label_set_long_mode(info,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_font(info,&lv_font_montserrat_14,0);lv_obj_set_style_text_align(info,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_add_event_cb(info,[](lv_event_t*){if(webpanel_is_running()){full_fingerprint=!full_fingerprint;refresh();}},LV_EVENT_CLICKED,nullptr);
     pin_setup=button(screen,"Set watch PIN",[](lv_event_t*){notice=nullptr;pin_settings_show_from(webpanel_screen_show);});
     ap=button(screen,"Start direct AP",start);lan=button(screen,"Start LAN",start,reinterpret_cast<void*>(1));
     permission=lv_dropdown_create(screen);lv_dropdown_set_options(permission,"Management\nView only");lv_obj_set_width(permission,320);
     duration=lv_dropdown_create(screen);lv_dropdown_set_options(duration,"Session: 30 min\nSession: 60 min");lv_obj_set_width(duration,320);
     idle=lv_dropdown_create(screen);lv_dropdown_set_options(idle,"Idle: 5 min\nIdle: 15 min");lv_obj_set_width(idle,320);
     stop=button(screen,"Stop Panel",[](lv_event_t*){notice=nullptr;webpanel_stop();refresh();});
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;screen=info=ap=lan=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;full_fingerprint=false;screen=info=ap=lan=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create([](lv_timer_t*){refresh();},1000,nullptr);refresh();
 }
 void webpanel_screen_show(){if(!tool_policy_enabled("Panel"))return;if(pending&&!pin_challenge_is_active())pending=false;webpanel_screen_create();refresh();lv_screen_load(screen);}
