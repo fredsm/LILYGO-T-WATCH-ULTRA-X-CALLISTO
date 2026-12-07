@@ -34,7 +34,7 @@ std::array<uint16_t,410*32> buffer{};
 lv_indev_t* input=nullptr;lv_point_t point{};bool pressed=false;
 void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}
 void read(lv_indev_t*,lv_indev_data_t* d){d->point=point;d->state=pressed?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;}
-void pump(){for(int i=0;i<15;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
+void pump(){for(int i=0;i<30;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
 void sample(int x,int y,bool down){point={x,y};pressed=down;lv_tick_inc(20);sim::dispatch_pointer(input,pressed);lv_timer_handler();}
 void swipe(int x,int y,int dx,int dy){
  sample(x,y,true);
@@ -245,8 +245,8 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(gps_screen_is_active(),"swipe back to GPS"))return 70;
  lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::On));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
  if(!check(gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::On,"GPS selector sets On"))return 71;
- lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::OnDemand));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
- if(!check(!gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::OnDemand,"GPS selector restores On-Demand"))return 72;
+ lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::Auto));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
+ if(!check(!gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::Auto,"GPS selector restores Auto"))return 72;
  sim::show_home();pump();
  swipe(330,250,-240,0);
  auto* first_shortcut=label(lv_screen_active(),"Layout Manager");
@@ -298,10 +298,10 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
    sim::show_quick_controls();pump();
   }
  }
- // Tools can acquire in On-Demand without changing the configured mode.
+ // Tools can acquire in Auto without changing the configured mode.
  WiFi.mode(WIFI_STA);pump();
  auto* wifi=label(lv_screen_active(),"Wi-Fi");
- if(!check(mode_control(lv_obj_get_parent(wifi),RadioMode::OnDemand,true),"Wi-Fi tool use reflected separately"))return 38;
+ if(!check(mode_control(lv_obj_get_parent(wifi),RadioMode::Auto,true),"Wi-Fi tool use reflected separately"))return 38;
  lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
  lv_obj_send_event(lv_obj_get_parent(wifi),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(WiFi.current==WIFI_MODE_NULL&&radio_mode(RadioKind::Wifi)==RadioMode::Off,"Wi-Fi Off cuts active radio"))return 39;

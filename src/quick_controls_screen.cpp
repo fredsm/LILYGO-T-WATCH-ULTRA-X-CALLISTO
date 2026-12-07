@@ -21,6 +21,7 @@ void main_loop_request_lvgl_priority(int);
 #include "settings_screen.h"
 #include <cstdint>
 #include <cstring>
+#include <cstdio>
 namespace {
 constexpr int tile_width=160, tile_height=88, tile_row_pitch=100;
 constexpr int tile_left=35, tile_column_pitch=180, tile_top=76;
@@ -28,6 +29,7 @@ constexpr int action_top=380, action_height=60;
 lv_obj_t* quick=nullptr;
 lv_obj_t* notice=nullptr;
 lv_obj_t* brightness_value=nullptr;
+RadioKind notice_kind=RadioKind::Count;
 lv_obj_t* brightness_tile=nullptr;
 lv_obj_t* action_tiles[LAYOUT_ACTION_COUNT]={};
 void tile_icons_passthrough(lv_obj_t* obj){
@@ -50,7 +52,9 @@ Control controls[]={
 };
 void toggle(lv_event_t* e){
     auto* c=static_cast<Control*>(lv_event_get_user_data(e));
-    if(!radio_control_set_mode(c->kind,radio_control_next(radio_mode(c->kind))))lv_label_set_text(notice,"Could not change radio mode");
+    notice_kind=c->kind;
+    if(radio_control_pending(c->kind))lv_label_set_text(notice,"Radio change in progress");
+    else if(!radio_control_set_mode(c->kind,radio_control_next(radio_mode(c->kind)))){notice_kind=RadioKind::Count;lv_label_set_text(notice,"Could not change radio mode");}
     else lv_label_set_text(notice,radio_control_status(c->kind));
     quick_controls_screen_refresh();
 }
@@ -136,17 +140,25 @@ void quick_controls_screen_apply_layout(){
         lv_obj_clear_flag(tile,LV_OBJ_FLAG_HIDDEN);
     }
 }
-void quick_controls_screen_show(){if(!quick)quick_controls_screen_create();main_loop_request_lvgl_priority(8);quick_controls_screen_refresh();lv_screen_load(quick);}
+void quick_controls_screen_show(){if(!quick)quick_controls_screen_create();notice_kind=RadioKind::Count;lv_label_set_text(notice,"Swipe up to close");main_loop_request_lvgl_priority(8);quick_controls_screen_refresh();lv_screen_load(quick);}
 bool quick_controls_screen_is_active(){return quick&&lv_screen_active()==quick;}
 void quick_controls_screen_refresh(){
     if(!quick)return;
     for(auto& c:controls){bool on=radio_control_powered(c.kind);
         const auto mode=radio_mode(c.kind);
-        const char* text=mode==RadioMode::On?"Mode: On":mode==RadioMode::Off?"Mode: Off":"Mode: On-Demand";
+        const char* text=mode==RadioMode::On?"Mode: On":mode==RadioMode::Off?"Mode: Off":"Mode: Auto";
         if(std::strcmp(lv_label_get_text(c.mode),text))lv_label_set_text(c.mode,text);
-        lv_label_set_text(c.value,on?"ON":"OFF");
-        lv_obj_set_style_bg_color(c.tile,lv_color_hex(on?0x125348:0x172331),0);
-        lv_obj_set_style_border_color(c.tile,lv_color_hex(on?0x3ce0b2:0x344657),0);
+        const char* state=on?"ON":"OFF";
+        if(std::strcmp(lv_label_get_text(c.value),state)){
+            lv_label_set_text(c.value,state);
+            lv_obj_set_style_bg_color(c.tile,lv_color_hex(on?0x125348:0x172331),0);
+            lv_obj_set_style_border_color(c.tile,lv_color_hex(on?0x3ce0b2:0x344657),0);
+        }
     }
-    lv_label_set_text_fmt(brightness_value,"%d%%",settings_get_brightness()*100/DEVICE_MAX_BRIGHTNESS_LEVEL);
+    if(notice_kind!=RadioKind::Count){
+        const char* status=radio_control_status(notice_kind);
+        if(strcmp(lv_label_get_text(notice),status))lv_label_set_text(notice,status);
+    }
+    char brightness[12];snprintf(brightness,sizeof(brightness),"%d%%",settings_get_brightness()*100/DEVICE_MAX_BRIGHTNESS_LEVEL);
+    if(strcmp(lv_label_get_text(brightness_value),brightness))lv_label_set_text(brightness_value,brightness);
 }

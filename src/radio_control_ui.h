@@ -4,7 +4,7 @@
 
 inline lv_obj_t* radio_mode_selector(lv_obj_t* parent,RadioKind kind){
     auto* obj=lv_dropdown_create(parent);
-    lv_dropdown_set_options(obj,"Mode: On-Demand\nMode: On\nMode: Off");
+    lv_dropdown_set_options(obj,"Mode: Auto\nMode: On\nMode: Off");
     lv_dropdown_set_selected(obj,static_cast<unsigned>(radio_mode(kind)));
     lv_obj_set_style_text_font(obj,&lv_font_montserrat_16,0);
     lv_obj_add_event_cb(obj,[](lv_event_t* e){
@@ -16,6 +16,9 @@ inline lv_obj_t* radio_mode_selector(lv_obj_t* parent,RadioKind kind){
     return obj;
 }
 inline void radio_mode_refresh(lv_obj_t* obj,RadioKind kind){
-    if(obj&&lv_dropdown_get_selected(obj)!=static_cast<unsigned>(radio_mode(kind)))
+    if(!obj)return;
+    if(lv_dropdown_get_selected(obj)!=static_cast<unsigned>(radio_mode(kind)))
         lv_dropdown_set_selected(obj,static_cast<unsigned>(radio_mode(kind)));
+    if(radio_control_pending(kind))lv_obj_add_state(obj,LV_STATE_DISABLED);
+    else lv_obj_clear_state(obj,LV_STATE_DISABLED);
 }

@@ -8,14 +8,15 @@
 #include "esp_wifi.h"
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <atomic>
 
 #define BLE_SCAN_MAX_CONSUMERS 4
 
 static ble_scan_cb_t     s_consumers[BLE_SCAN_MAX_CONSUMERS] = {};
-static int               s_consumer_count = 0;
-static bool              s_exclusive = false; // private GAP/GATTS owner
-static bool              s_manual_power = false;
-static int               s_stack_holds    = 0;   // ble_stack_acquire() refs
+static std::atomic<int>  s_consumer_count{0};
+static std::atomic<bool> s_exclusive{false}; // private GAP/GATTS owner
+static std::atomic<bool> s_manual_power{false};
+static std::atomic<int>  s_stack_holds{0};   // ble_stack_acquire() refs
 static ble_gap_forward_t s_gap_forward    = nullptr;
 
 static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
@@ -28,7 +29,7 @@ static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
     // consumer left during the brief async window, do nothing.
     if (event == ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT) {
         Serial.printf("[BLE] PARAM_SET_COMPLETE status=%d consumers=%d\n",
-                      param->scan_param_cmpl.status, s_consumer_count);
+                      param->scan_param_cmpl.status, s_consumer_count.load());
         if (s_consumer_count > 0 && radio_mode_allows(RadioKind::Bluetooth)) {
             esp_err_t r = esp_ble_gap_start_scanning(0);
             Serial.printf("[BLE] start_scanning ret=%d\n", (int)r);
@@ -70,7 +71,7 @@ static bool stack_up()
     }
     // Keep the Wi-Fi/BLE exclusion. Prefer Arduino shutdown, which also
     // resets its cached initialization state; never deinit an idle driver.
-    if (!WiFi.mode(WIFI_OFF)) {
+    if (WiFi.getMode()!=WIFI_OFF && !WiFi.mode(WIFI_OFF)) {
         if(radio_manager_stats().last_failure==RadioFailure::None)
             radio_note_failure(RadioFailure::Driver,"WiFi.mode(OFF)");
         return false;
@@ -207,6 +208,12 @@ bool bluetooth_manager_set_powered(bool on){
     return !bluetooth_manager_powered();
 }
 
+bool bluetooth_manager_release_manual(){
+    RadioTransition lock;if(!lock)return false;
+    bluetooth_manager_set_powered(false);
+    return !s_manual_power&&(s_exclusive||total_users()>0||!bluetooth_manager_powered());
+}
+
 bool ble_scan_add(ble_scan_cb_t cb)
 {
     RadioTransition transition;
@@ -243,7 +250,7 @@ void ble_scan_remove(ble_scan_cb_t cb)
                 s_consumers[j] = s_consumers[j + 1];
             s_consumers[--s_consumer_count] = nullptr;
             if (s_consumer_count == 0) {
-                if (total_users() == 0)
+                if (total_users() == 0&&radio_mode_allows(RadioKind::Bluetooth))
                     tear_down_controller();
                 else
                     // A GATT holder still needs the stack — just go quiet.
@@ -271,7 +278,7 @@ void ble_stack_release()
     if(!transition)return;
     if (s_stack_holds <= 0) return;
     s_stack_holds--;
-    if (total_users() == 0)
+    if (total_users() == 0&&radio_mode_allows(RadioKind::Bluetooth))
         tear_down_controller();
 }
 

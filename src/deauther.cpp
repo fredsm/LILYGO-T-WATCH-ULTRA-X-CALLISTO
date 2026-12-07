@@ -1,3 +1,4 @@
+#include "radio_manager.h"
 #include "tool_policy.h"
 #include "deauther.h"
 #include <WiFi.h>
@@ -108,6 +109,8 @@ bool deauther_start_client(const uint8_t client[6], const uint8_t bssid[6], uint
 
 void deauther_stop()
 {
+    // No driver ownership before start, or after a previous stop.
+    if (!s_run && !s_task) return;
     if (s_run) {
         s_run = false;
         // Let the task observe the flag and self-delete (max ~100 ms).
@@ -118,13 +121,10 @@ void deauther_stop()
 
     // Return the radio to how we found it, matching analyze_screen's teardown so
     // the clock-face WiFi indicator reflects reality.
-    if (s_prev_mode == WIFI_MODE_NULL) {
-        WiFi.mode(WIFI_OFF);
-        esp_wifi_stop();
-        esp_wifi_deinit();
-    } else {
+    // Global Off owns the final driver shutdown. Otherwise restore the
+    // previous interface once, through Arduino's lifecycle API.
+    if (radio_mode(RadioKind::Wifi) != RadioMode::Off)
         WiFi.mode(s_prev_mode);
-    }
     s_prev_mode = WIFI_MODE_NULL;
 }
 

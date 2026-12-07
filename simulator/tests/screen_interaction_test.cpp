@@ -283,7 +283,7 @@ int main(){
  CHECK(click("START TEST"));pump(1000);CHECK(ble_spoof_test_running());CHECK(click("STOP TEST"));pump();CHECK(!ble_spoof_test_running());
  CHECK(open("badusb"));CHECK(click("Type test line"));CHECK(click("RUN"));CHECK(badusb_is_running());pump(2500);CHECK(!badusb_is_running());CHECK(badusb_progress()==100);
  CHECK(open("nfc"));lv_obj_t* sw=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_dropdown_class))sw=o;}
- CHECK(sw);lv_dropdown_set_selected(sw,static_cast<unsigned>(RadioMode::OnDemand));lv_obj_send_event(sw,LV_EVENT_VALUE_CHANGED,nullptr);
+ CHECK(sw);lv_dropdown_set_selected(sw,static_cast<unsigned>(RadioMode::Auto));lv_obj_send_event(sw,LV_EVENT_VALUE_CHANGED,nullptr);
  CHECK(click("Read"));pump();CHECK(label(lv_screen_active(),"SIM NFC tag"));
  nfc_write_screen_show();lv_obj_t* value=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_textarea_class))value=o;}
  CHECK(value);lv_textarea_set_text(value,"SIM round trip");CHECK(click("Write"));pump();CHECK(label(lv_screen_active(),"Written successfully"));

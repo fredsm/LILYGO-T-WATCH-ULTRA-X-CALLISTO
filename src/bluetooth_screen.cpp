@@ -23,7 +23,7 @@ static lv_obj_t *val_scans;
 static lv_obj_t *val_scan_type;
 static lv_obj_t *val_connections;
 
-static bool radio_is_on(){return bluetooth_manager_powered();}
+static bool radio_is_on(){return radio_control_powered(RadioKind::Bluetooth);}
 
 static const char *bt_status_name()
 {
@@ -91,6 +91,7 @@ static void on_bt_update(lv_timer_t *)
     bool on_now = radio_is_on();
     radio_mode_refresh(toggle_sw,RadioKind::Bluetooth);
     update_status();
+    if(radio_control_driver_busy()){lv_label_set_text(val_status,"Switching");return;}
 
     if (!on_now) {
         lv_label_set_text(val_mode,        "OFF");

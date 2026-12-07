@@ -26,7 +26,7 @@ bool powered_here=false, cancel_requested=false;
 void finish(WifiDiscoveryState next, bool cancel){
     if(cancel)esp_wifi_scan_stop();
     WiFi.scanDelete();
-    if(powered_here && !WiFi.mode(WIFI_OFF)){
+    if(powered_here && radio_mode(RadioKind::Wifi)!=RadioMode::Off && !WiFi.mode(WIFI_OFF)){
         radio_note_failure(RadioFailure::Driver,"Discovery radio release");
         next=WifiDiscoveryState::Failed;
     }
@@ -117,16 +117,16 @@ char connect_ssid[33]={},connect_password[64]={};
 bool remember_connection=false;
 void erase_pending(){memset(connect_ssid,0,sizeof(connect_ssid));encryption::clear(connect_password,sizeof(connect_password));remember_connection=false;}
 void finish_connect(WifiConnectionState next,bool disconnect){
-    if(disconnect){WiFi.disconnect(true,false);WiFi.mode(WIFI_OFF);}
+    if(disconnect&&radio_mode(RadioKind::Wifi)!=RadioMode::Off){WiFi.disconnect(false,false);WiFi.mode(WIFI_OFF);}
     erase_pending();connection=next;radio_job_end(RadioJob::WifiConnect);
 }
 }
 bool wifi_manager_powered(){return WiFi.getMode()!=WIFI_MODE_NULL;}
 bool wifi_manager_connected(){return WiFi.status()==WL_CONNECTED;}
-bool wifi_manager_set_powered(bool on){
+// Driver-only lifecycle path. The UI owner cancels discovery/connection
+// jobs before dispatch; no LVGL objects or UI-owned job state are changed here.
+bool wifi_manager_apply_idle_power(bool on){
     RadioTransition lock;if(!lock)return false;
-    if(!on&&state==WifiDiscoveryState::Running)wifi_discovery_stop();
-    if(!on&&connection==WifiConnectionState::Connecting)wifi_manager_cancel_connect();
     if(radio_job_busy()||radio_session_active()!=RadioSession::None){
         radio_note_failure(RadioFailure::Busy,"Wi-Fi power");return false;
     }
@@ -135,7 +135,18 @@ bool wifi_manager_set_powered(bool on){
         if(wifi_manager_powered())return true;
         return radio_action_allowed(RadioAction::WifiUp,false,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)&&WiFi.mode(WIFI_STA);
     }
-    WiFi.disconnect(true,false);const bool ok=WiFi.mode(WIFI_OFF);connection=WifiConnectionState::Idle;return ok&&!wifi_manager_powered();
+    if(!wifi_manager_powered())return true;
+    // disconnect(true) already changes interface mode in Arduino; issuing
+    // another OFF immediately can re-enter its teardown. One mode change.
+    WiFi.setAutoReconnect(false);
+    return WiFi.mode(WIFI_OFF)&&!wifi_manager_powered();
+}
+bool wifi_manager_set_powered(bool on){
+    if(!on&&state==WifiDiscoveryState::Running)wifi_discovery_stop();
+    if(!on&&connection==WifiConnectionState::Connecting)wifi_manager_cancel_connect();
+    bool ok=wifi_manager_apply_idle_power(on);
+    if(!on&&ok)connection=WifiConnectionState::Idle;
+    return ok;
 }
 bool wifi_manager_connect(const char* ssid,const char* password,bool remember){
     if(!ssid||!ssid[0]||strlen(ssid)>32||(password&&strlen(password)>63))return false;

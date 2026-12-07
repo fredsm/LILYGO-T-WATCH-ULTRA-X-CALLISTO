@@ -131,7 +131,9 @@ static void stop_wifi()
 {
     esp_wifi_set_promiscuous_rx_cb(nullptr);
     esp_wifi_set_promiscuous(false);
-    if (s_prev_mode == WIFI_MODE_NULL) {
+    if (radio_mode(RadioKind::Wifi)==RadioMode::Off) {
+        // The mode worker owns controller teardown.
+    } else if (s_prev_mode == WIFI_MODE_NULL) {
         WiFi.mode(WIFI_OFF);
         esp_wifi_stop();
         esp_wifi_deinit();

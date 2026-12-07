@@ -271,6 +271,7 @@ static void update_status()
 
 static void update_view()
 {
+    if (!screen || !lv_obj_is_valid(screen)) return;
     bool running = (s_state == EST_RUNNING);
     if (running) { lv_obj_add_flag(list_box, LV_OBJ_FLAG_HIDDEN);
                    lv_obj_clear_flag(live_box, LV_OBJ_FLAG_HIDDEN); }

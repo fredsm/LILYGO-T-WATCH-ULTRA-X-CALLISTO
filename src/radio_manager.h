@@ -6,7 +6,7 @@
 // Keep the original three IDs stable for existing NVS records.
 enum class RadioKind : uint8_t { Wifi, Bluetooth, LoRa, Gps, Nfc, Count };
 constexpr unsigned RADIO_KIND_COUNT=static_cast<unsigned>(RadioKind::Count);
-enum class RadioMode : uint8_t { OnDemand, On, Off };
+enum class RadioMode : uint8_t { Auto, On, Off };
 RadioMode radio_mode(RadioKind kind);
 void radio_set_mode_policy(RadioKind kind, RadioMode mode);
 bool radio_mode_allows(RadioKind kind);

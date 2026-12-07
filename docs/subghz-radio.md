@@ -17,7 +17,7 @@ Both tools admit a session only when the SX1262 is free. Stop Meshtastic or
 Pager yourself first; an unsuccessful request does not interrupt the current
 owner. Closing the tool, disabling it or shutting down releases the session.
 Mesh, Pager and generic sessions always initialize their own modem parameters.
-Idle On-Demand mode turns off the physical rail; On retains rail power without starting a modem consumer. See [radio policy](radio-control-policy.md).
+Idle Auto mode turns off the physical rail; On retains rail power without starting a modem consumer. See [radio policy](radio-control-policy.md).
 
 Tuning is exposed within the SX1262's 150–960 MHz range; the actual watch's
 matching network and antenna are designed for its installed 915 MHz module.

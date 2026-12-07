@@ -452,13 +452,8 @@ bool esp_now_link_set_active(bool on)
 
     // Restore the radio exactly like the WiFi tools do, so the clock-face WiFi
     // indicator reflects reality.
-    if (s_prev_mode == WIFI_MODE_NULL) {
-        WiFi.mode(WIFI_OFF);
-        esp_wifi_stop();
-        esp_wifi_deinit();
-    } else {
+    if (radio_mode(RadioKind::Wifi) != RadioMode::Off)
         WiFi.mode(s_prev_mode);
-    }
     s_prev_mode = WIFI_MODE_NULL;
     s_active = false;
     radio_session_end(RadioSession::ESPNow);

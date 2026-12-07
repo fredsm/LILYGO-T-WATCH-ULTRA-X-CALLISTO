@@ -108,7 +108,9 @@ static void stop_analysis()
     esp_wifi_set_promiscuous_rx_cb(nullptr);
     esp_wifi_set_promiscuous(false);
 
-    if (s_prev_wifi_mode == WIFI_MODE_NULL) {
+    if (radio_mode(RadioKind::Wifi)==RadioMode::Off) {
+        // The mode worker owns controller teardown.
+    } else if (s_prev_wifi_mode == WIFI_MODE_NULL) {
         // WiFi was off before — make sure the IDF state is fully torn down so
         // esp_wifi_get_mode() returns ESP_ERR_WIFI_NOT_INIT and the clock-face
         // WiFi indicator goes back to gray. WiFi.mode(WIFI_OFF) alone is

@@ -144,7 +144,7 @@ int main(){
     // Weather borrows the WiFi manager's preferred Vault credential, not
     // the legacy generic password API; power is restored after the request.
     WifiTemporaryLease lease;
-    radio_set_mode_policy(RadioKind::Wifi,RadioMode::OnDemand);
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Auto);
     assert(!wifi_manager_powered());
     assert(wifi_manager_open_temporary(RadioJob::Weather,lease)==WifiTemporaryResult::Connected);
     assert(wifi_manager_connected()&&WiFi.SSID()==String("legacy"));

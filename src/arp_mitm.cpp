@@ -1,3 +1,4 @@
+#include "radio_manager.h"
 #include "tool_policy.h"
 #include "arp_mitm.h"
 #include "wifi_creds.h"
@@ -38,6 +39,7 @@ static uint8_t  s_ourmac[6];
 static uint8_t  s_ourip[4];
 static uint8_t  s_gwip4    = 0;
 static bool     s_ctx_ok   = false;
+static bool     s_prepared = false;
 
 static volatile bool s_sniff   = false;   // rxcb records only while true
 static bool          s_rxcb_on = false;
@@ -221,10 +223,11 @@ static void heal_now() {
 // ---- public API -------------------------------------------------------------
 ArpNet arp_mitm_prepare() {
   s_sweep_done = false;
-  if (WiFi.status() == WL_CONNECTED) { load_ctx(); return ARP_NET_CONNECTED; }
+  if (WiFi.status() == WL_CONNECTED) { s_prepared = true; load_ctx(); return ARP_NET_CONNECTED; }
 
   char ssid[33], pass[65];
   if (!wifi_creds_get(ssid, sizeof(ssid), pass, sizeof(pass))) return ARP_NET_NONE;
+  s_prepared = true;
   WiFi.mode(WIFI_STA);
   if (pass[0]) WiFi.begin(ssid, pass);
   else         WiFi.begin(ssid);
@@ -300,6 +303,8 @@ bool arp_mitm_start(int target) {
 }
 
 void arp_mitm_stop() {
+  if (!s_prepared && !s_ctx_ok && !s_run && !s_task && !s_rxcb_on) return;
+  s_prepared = false;
   s_poison = false;
 
   // Kill the worker first so heal_now() has the table to itself (no races).
@@ -315,8 +320,7 @@ void arp_mitm_stop() {
   // time (see scan_radio.cpp), so we must NOT leave STA up for the next (BLE)
   // tool or its controller bring-up hard-freezes the UI. Re-entering ARP MitM
   // re-joins the network via arp_mitm_prepare().
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
+  if (radio_mode(RadioKind::Wifi) != RadioMode::Off) WiFi.mode(WIFI_OFF);
 
   s_ctx_ok = false;
   s_sweep_done = false;

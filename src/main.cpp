@@ -474,7 +474,7 @@ static void realign_status_icons()
 
 static void update_bt_indicator()
 {
-    bool on = btStarted();
+    bool on = radio_control_powered(RadioKind::Bluetooth);
     lv_color_t color = on
         ? lv_color_make(0x00, 0xFF, 0x80)  // green — BT active
         : lv_color_make(0x33, 0x33, 0x33); // gray  — BT off
@@ -483,9 +483,7 @@ static void update_bt_indicator()
 
 static void update_wifi_indicator()
 {
-    wifi_mode_t mode = WIFI_MODE_NULL;
-    esp_wifi_get_mode(&mode);
-    bool on = (mode != WIFI_MODE_NULL);
+    bool on = radio_control_powered(RadioKind::Wifi);
     bool panel = webpanel_is_running();
     lv_color_t color = panel
         ? lv_color_make(0x00, 0xD8, 0xFF)  // cyan — Panel session active

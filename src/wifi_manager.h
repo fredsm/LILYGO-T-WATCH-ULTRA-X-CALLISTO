@@ -28,6 +28,8 @@ enum class WifiConnectionState : uint8_t { Idle, Connecting, Connected, Failed }
 bool wifi_manager_powered();
 bool wifi_manager_connected();
 bool wifi_manager_set_powered(bool on);
+// Idle driver transition only; safe for the radio lifecycle worker.
+bool wifi_manager_apply_idle_power(bool on);
 bool wifi_manager_connect(const char* ssid,const char* password,bool remember=true);
 void wifi_manager_cancel_connect();
 void wifi_manager_tick();

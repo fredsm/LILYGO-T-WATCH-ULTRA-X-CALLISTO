@@ -28,6 +28,13 @@ std::array<uint16_t,410*32> buffer{};
 void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}
 void scan(esp_ble_gap_cb_param_t*){}
 void pump(){lv_tick_inc(600);sim::tick();}
+bool set_mode(RadioKind k,RadioMode m){
+    if(!radio_control_set_mode(k,m))return false;
+    // The click only changes policy; the deferred simulator worker runs
+    // during subsequent loop passes.
+    for(int i=0;i<4;++i)radio_control_tick();
+    return true;
+}
 lv_obj_t* find_label(lv_obj_t* o,const char* text){
     if(lv_obj_check_type(o,&lv_label_class)&&!strcmp(lv_label_get_text(o),text))return o;
     for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* l=find_label(lv_obj_get_child(o,i),text))return l;return nullptr;
@@ -40,7 +47,21 @@ int main(){
     lv_display_set_flush_cb(d,flush);
     sim::initialize_screens(sim::create_clock());
     using K=RadioKind;using M=RadioMode;
-    for(auto k:{K::Wifi,K::Bluetooth,K::LoRa,K::Gps,K::Nfc})CHECK(radio_mode(k)==M::OnDemand&&!radio_control_powered(k));
+    for(auto k:{K::Wifi,K::Bluetooth,K::LoRa,K::Gps,K::Nfc})CHECK(radio_mode(k)==M::Auto&&!radio_control_powered(k));
+    // The requested policy is immediate, actual power is deferred. Repeated
+    // taps cannot interrupt driver transactions or restart a stopping radio.
+    CHECK(radio_control_set_mode(K::Wifi,M::On));
+    CHECK(radio_mode(K::Wifi)==M::On&&radio_control_pending(K::Wifi)&&!radio_control_powered(K::Wifi));
+    CHECK(!radio_control_set_mode(K::Wifi,M::Off));
+    pump();CHECK(radio_control_driver_busy()&&!radio_control_powered(K::Wifi));
+    pump();CHECK(!radio_control_pending(K::Wifi)&&radio_control_powered(K::Wifi));
+    CHECK(radio_control_set_mode(K::Wifi,M::Off));
+    CHECK(!radio_mode_allows(K::Wifi)&&radio_control_powered(K::Wifi));
+    CHECK(!radio_control_set_mode(K::Wifi,M::Auto));
+    pump();CHECK(radio_control_driver_busy());pump();
+    CHECK(!radio_control_pending(K::Wifi)&&!radio_control_powered(K::Wifi));
+    CHECK(set_mode(K::Wifi,M::Auto));
+    CHECK(!strcmp(radio_mode_name(M::Auto),"Auto"));
     // Network policy: separate from radio policy, local addresses, wire headers,
     // sanitized log metadata, bounded storage, and actual UI toggle/navigation.
     CHECK(!network_access_enabled()&&network_access_log_available());
@@ -75,7 +96,7 @@ int main(){
     packet6[24]=0xfd;CHECK(network_access_check_packet(0x86dd,packet6,sizeof(packet6)));
     packet6[24]=0xfe;packet6[25]=0x80;CHECK(network_access_check_packet(0x86dd,packet6,sizeof(packet6)));
     CHECK(network_access_check_packet(0x806,nullptr,0)); // ARP
-    CHECK(radio_control_set_mode(K::Wifi,M::On));WiFi.begin("SIM");
+    CHECK(set_mode(K::Wifi,M::On));WiFi.begin("SIM");
     wifi_screen_show();CHECK(find_label(lv_screen_active(),"Internet Access: OFF"));
     lv_obj_t* internet=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_switch_class))internet=o;}
     CHECK(internet);lv_obj_add_state(internet,LV_STATE_CHECKED);lv_obj_send_event(internet,LV_EVENT_VALUE_CHANGED,nullptr);
@@ -110,80 +131,80 @@ int main(){
     CHECK(wifi_audit_screen_back()&&find_label(lv_screen_active(),"Network Activity Log"));
     CHECK(tool_policy_set("tool:wifi-audit/network-activity",false)&&!tool_catalog_open(ToolId::NetworkActivity));
     CHECK(tool_policy_set("tool:wifi-audit/network-activity",true));
-    CHECK(radio_control_set_mode(K::Wifi,M::Off));CHECK(!radio_control_powered(K::Wifi));
-    CHECK(radio_control_set_mode(K::Wifi,M::OnDemand));sim::show_home();
+    CHECK(set_mode(K::Wifi,M::Off));CHECK(!radio_control_powered(K::Wifi));
+    CHECK(set_mode(K::Wifi,M::Auto));sim::show_home();
     // Old three-byte preference record is preserved; the new entries default.
     {Preferences p;CHECK(p.begin("radio_modes",false));uint8_t old[]={0,2,1};
      CHECK(p.putBytes("modes",old,sizeof(old))==sizeof(old));p.end();}
     radio_control_load();
-    CHECK(radio_mode(K::Wifi)==M::OnDemand&&radio_mode(K::Bluetooth)==M::Off&&radio_mode(K::LoRa)==M::On);
-    CHECK(radio_mode(K::Gps)==M::OnDemand&&radio_mode(K::Nfc)==M::OnDemand);
-    CHECK(radio_control_set_mode(K::LoRa,M::OnDemand));
+    CHECK(radio_mode(K::Wifi)==M::Auto&&radio_mode(K::Bluetooth)==M::Off&&radio_mode(K::LoRa)==M::On);
+    CHECK(radio_mode(K::Gps)==M::Auto&&radio_mode(K::Nfc)==M::Auto);
+    CHECK(set_mode(K::LoRa,M::Auto));
     CHECK(gps_manager_acquire(GpsClient::Car)&&gps_manager_acquire(GpsClient::Map));
-    CHECK(radio_control_set_mode(K::Gps,M::On)&&gps_manager_has_owner(GpsClient::Manual));
-    gps_manager_release(GpsClient::Car);CHECK(radio_control_set_mode(K::Gps,M::OnDemand));
+    CHECK(set_mode(K::Gps,M::On)&&gps_manager_has_owner(GpsClient::Manual));
+    gps_manager_release(GpsClient::Car);CHECK(set_mode(K::Gps,M::Auto));
     CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Map)&&!gps_manager_has_owner(GpsClient::Manual));
     gps_manager_pause_foreground();CHECK(!gps_manager_powered());
-    CHECK(radio_control_set_mode(K::Gps,M::Off));gps_manager_resume_foreground();
+    CHECK(set_mode(K::Gps,M::Off));gps_manager_resume_foreground();
     for(unsigned i=0;i<unsigned(GpsClient::Count);++i)CHECK(!gps_manager_acquire(GpsClient(i)));
     CHECK(!gps_manager_powered()&&!timezone_sync_now());
     meshtastic_set_position_sharing(true,60000);CHECK(!meshtastic_position_sharing_enabled());
-    CHECK(radio_control_set_mode(K::Gps,M::OnDemand));
+    CHECK(set_mode(K::Gps,M::Auto));
     CHECK(gps_manager_acquire(GpsClient::TimeSync)&&gps_manager_powered());
     gps_manager_release(GpsClient::TimeSync);CHECK(!gps_manager_powered());
-    CHECK(radio_control_set_mode(K::Gps,M::On)&&gps_manager_powered());
+    CHECK(set_mode(K::Gps,M::On)&&gps_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Survey));gps_manager_release(GpsClient::Survey);
     CHECK(gps_manager_powered());
     CHECK(spi_bus_lifecycle_begin());
-    CHECK(radio_control_set_mode(K::Nfc,M::On)&&!nfc_reader_powered());
+    CHECK(set_mode(K::Nfc,M::On)&&!nfc_reader_powered());
     spi_bus_lifecycle_end();pump();CHECK(nfc_reader_manual_powered());
     auto id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_powered());
-    CHECK(radio_control_set_mode(K::Nfc,M::OnDemand));
+    CHECK(set_mode(K::Nfc,M::Auto));
     CHECK(nfc_reader_status(id)==NfcReadStatus::Pending&&!nfc_reader_manual_powered()&&nfc_reader_powered());
     nfc_reader_tick();NfcReadResult result;CHECK(nfc_reader_take(id,result)&&!nfc_reader_powered());
-    CHECK(nfc_reader_acquire(NfcOwner::Writer));CHECK(radio_control_set_mode(K::Nfc,M::On));
+    CHECK(nfc_reader_acquire(NfcOwner::Writer));CHECK(set_mode(K::Nfc,M::On));
     CHECK(nfc_reader_manual_powered());nfc_reader_release(NfcOwner::Writer);CHECK(nfc_reader_powered());
     id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);
-    CHECK(radio_control_set_mode(K::Nfc,M::Off)&&!nfc_reader_powered());
+    CHECK(set_mode(K::Nfc,M::Off)&&!nfc_reader_powered());
     CHECK(nfc_reader_take(id,result)&&result.status==NfcReadStatus::Cancelled);
     for(auto owner:{NfcOwner::Reader,NfcOwner::Writer,NfcOwner::Mifare,NfcOwner::Emulator})CHECK(!nfc_reader_acquire(owner));
     CHECK(!nfc_reader_request(NfcReadMode::CardInfo)&&!nfc_reader_set_powered(true));
-    CHECK(radio_control_set_mode(K::Nfc,M::OnDemand));
+    CHECK(set_mode(K::Nfc,M::Auto));
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_powered());nfc_reader_tick();
     CHECK(nfc_reader_take(id,result)&&!nfc_reader_powered());
     // GPS and NFC do not participate in the WiFi/BLE SRAM conflict.
-    CHECK(radio_control_set_mode(K::Nfc,M::On)&&nfc_reader_powered()&&gps_manager_powered());
-    CHECK(radio_control_set_mode(K::Bluetooth,M::On));
+    CHECK(set_mode(K::Nfc,M::On)&&nfc_reader_powered()&&gps_manager_powered());
+    CHECK(set_mode(K::Bluetooth,M::On));
     CHECK(bluetooth_manager_powered()&&bluetooth_manager_manual_powered());
     CHECK(ble_scan_add(scan));ble_scan_remove(scan);CHECK(bluetooth_manager_powered());
-    CHECK(ble_scan_add(scan));CHECK(radio_control_set_mode(K::Bluetooth,M::OnDemand));
+    CHECK(ble_scan_add(scan));CHECK(set_mode(K::Bluetooth,M::Auto));
     CHECK(bluetooth_manager_powered()&&!bluetooth_manager_manual_powered());ble_scan_remove(scan);
     CHECK(!bluetooth_manager_powered());
-    CHECK(ble_scan_add(scan));CHECK(radio_control_set_mode(K::Bluetooth,M::Off));
+    CHECK(ble_scan_add(scan));CHECK(set_mode(K::Bluetooth,M::Off));
     CHECK(!bluetooth_manager_powered()&&!ble_scan_active()&&!ble_scan_add(scan)&&!ble_stack_acquire());
-    CHECK(radio_control_set_mode(K::Wifi,M::On));CHECK(wifi_manager_powered());
-    CHECK(radio_control_set_mode(K::Bluetooth,M::On));CHECK(!bluetooth_manager_powered());
+    CHECK(set_mode(K::Wifi,M::On));CHECK(wifi_manager_powered());
+    CHECK(set_mode(K::Bluetooth,M::On));CHECK(!bluetooth_manager_powered());
     CHECK(radio_mode(K::Bluetooth)==M::On);
-    CHECK(radio_control_set_mode(K::Wifi,M::Off));pump();
+    CHECK(set_mode(K::Wifi,M::Off));pump();
     CHECK(!wifi_manager_powered()&&bluetooth_manager_powered());
     CHECK(!wifi_discovery_start()&&!wifi_manager_set_powered(true));
-    CHECK(radio_control_set_mode(K::Bluetooth,M::OnDemand));CHECK(!bluetooth_manager_powered());
-    CHECK(radio_control_set_mode(K::Wifi,M::OnDemand));
+    CHECK(set_mode(K::Bluetooth,M::Auto));CHECK(!bluetooth_manager_powered());
+    CHECK(set_mode(K::Wifi,M::Auto));
     CHECK(wifi_discovery_start());CHECK(wifi_manager_powered());
-    CHECK(radio_control_set_mode(K::Wifi,M::Off));CHECK(!wifi_manager_powered());
+    CHECK(set_mode(K::Wifi,M::Off));CHECK(!wifi_manager_powered());
     CHECK(wifi_discovery_state()==WifiDiscoveryState::Cancelled);
-    CHECK(radio_control_set_mode(K::LoRa,M::On));
+    CHECK(set_mode(K::LoRa,M::On));
     CHECK(sx1262_powered()&&!meshtastic_is_active()&&!subghz_active());
     meshtastic_set_active(true);CHECK(meshtastic_is_active()&&sx1262_powered());
     meshtastic_set_active(false);CHECK(sx1262_powered());
-    CHECK(radio_control_set_mode(K::LoRa,M::OnDemand));CHECK(!sx1262_powered());
+    CHECK(set_mode(K::LoRa,M::Auto));CHECK(!sx1262_powered());
     CHECK(pager_start(915,PAGER_POCSAG_1200));CHECK(sx1262_powered());
-    CHECK(radio_control_set_mode(K::LoRa,M::Off));CHECK(!pager_is_running()&&!sx1262_powered());
+    CHECK(set_mode(K::LoRa,M::Off));CHECK(!pager_is_running()&&!sx1262_powered());
     meshtastic_set_active(true);CHECK(!meshtastic_is_active());
-    CHECK(radio_control_set_mode(K::LoRa,M::OnDemand));meshtastic_set_active(true);
+    CHECK(set_mode(K::LoRa,M::Auto));meshtastic_set_active(true);
     CHECK(sx1262_powered()&&meshtastic_is_active());
     meshtastic_set_active(false);CHECK(!sx1262_powered());
-    CHECK(radio_control_set_mode(K::LoRa,M::On));CHECK(sx1262_powered());
+    CHECK(set_mode(K::LoRa,M::On));CHECK(sx1262_powered());
     // Simulate a boot after rail reset. Load stored preferences; recovery
     // preserves the mode, yet does not power devices automatically.
     sx1262_power_boot_off();radio_set_mode_policy(K::LoRa,M::Off);radio_control_load();
@@ -191,11 +212,11 @@ int main(){
     gps_manager_force_off();nfc_reader_stop_all();
     CHECK(radio_mode(K::Gps)==M::On&&radio_mode(K::Nfc)==M::On);
     radio_control_begin(true);pump();CHECK(!sx1262_powered()&&!gps_manager_powered()&&!nfc_reader_powered());
-    CHECK(radio_control_set_mode(K::Gps,M::On)&&gps_manager_powered());
-    CHECK(radio_control_set_mode(K::Nfc,M::On)&&nfc_reader_powered());
-    CHECK(radio_control_set_mode(K::Gps,M::OnDemand)&&!gps_manager_powered());
-    CHECK(radio_control_set_mode(K::Nfc,M::OnDemand)&&!nfc_reader_powered());
-    CHECK(radio_control_set_mode(K::LoRa,M::On));CHECK(sx1262_powered());
-    CHECK(radio_control_set_mode(K::LoRa,M::OnDemand));CHECK(!sx1262_powered());
+    CHECK(set_mode(K::Gps,M::On)&&gps_manager_powered());
+    CHECK(set_mode(K::Nfc,M::On)&&nfc_reader_powered());
+    CHECK(set_mode(K::Gps,M::Auto)&&!gps_manager_powered());
+    CHECK(set_mode(K::Nfc,M::Auto)&&!nfc_reader_powered());
+    CHECK(set_mode(K::LoRa,M::On));CHECK(sx1262_powered());
+    CHECK(set_mode(K::LoRa,M::Auto));CHECK(!sx1262_powered());
     lv_deinit();return 0;
 }

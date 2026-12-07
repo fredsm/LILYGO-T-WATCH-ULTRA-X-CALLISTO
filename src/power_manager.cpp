@@ -9,6 +9,7 @@
 #include "scan_radio.h"
 #include "radio_analyze_screen.h"
 #include "wifi_manager.h"
+#include "radio_control.h"
 #include "analyze_screen.h"
 #include "bt_analyze_screen.h"
 #include "waterfall_screen.h"
@@ -542,7 +543,7 @@ uint32_t idle_blockers(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
 #endif
-    if(api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio;
+    if(radio_control_driver_busy()||api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running())blocked|=BlockUsb;
@@ -557,7 +558,7 @@ uint32_t idle_blockers(){
     if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
 #ifndef TWATCH_SIMULATOR
     wifi_mode_t mode;
-    if(esp_wifi_get_mode(&mode)==ESP_OK || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)blocked|=BlockRadio;
+    if(radio_control_driver_busy()||esp_wifi_get_mode(&mode)==ESP_OK || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)blocked|=BlockRadio;
     if(wardriver_is_running() || wardriver_storage_pending() ||
        pager_is_running() || subghz_active() ||
        mifare_dict_running() || onboarding_needed())blocked|=BlockPeripheral;
@@ -754,7 +755,7 @@ void power_request_restart(bool bootloader){
 }
 void poweroff(){deepsleep();}
 void deepsleep(){
-    if(asleep)return;
+    if(asleep||radio_control_driver_busy())return;
     const auto now=millis();
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
@@ -824,7 +825,7 @@ void deepsleep(){
             wifi_discovery_stop();wifi_manager_cancel_connect();
             if(esp_now_link_is_active())esp_now_link_set_active(false);
             if(scan_radio_running())scan_radio_stop();
-            if(api_client_running()||radio_job_busy() || mouse_hid_is_running() || scan_radio_running() || esp_now_link_is_active())blocked|=BlockRadio;
+            if(radio_control_driver_busy()||api_client_running()||radio_job_busy() || mouse_hid_is_running() || scan_radio_running() || esp_now_link_is_active())blocked|=BlockRadio;
             if(!audio_idle())blocked|=BlockAudio;
 #ifndef TWATCH_SIMULATOR
             alarm_service_audio();

@@ -1,3 +1,4 @@
+#include "radio_manager.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "evil_portal.h"
@@ -199,8 +200,7 @@ void evil_portal_stop()
     // Reset the verify state machine so it doesn't try to poke the radio
     // after we've torn softAP down.
     evil_verify_reset();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
+    if (radio_mode(RadioKind::Wifi) != RadioMode::Off) WiFi.mode(WIFI_STA);
     s_running = false;
     s_verify_enabled = false;
 }

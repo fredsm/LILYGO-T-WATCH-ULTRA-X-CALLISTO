@@ -273,6 +273,7 @@ static void on_refresh(lv_timer_t *)
     refresh_internet();
     radio_mode_refresh(power_sw,RadioKind::Wifi);
     lv_label_set_text(radio_label,radio_control_status(RadioKind::Wifi));
+    if(radio_control_driver_busy())return;
     if(s_state!=WST_SCANNING&&s_state!=WST_PASSWORD&&wifi_manager_connection_state()==WifiConnectionState::Connecting)s_state=WST_CONNECTING;
     if(s_state==WST_IDLE&&wifi_manager_connected())s_state=WST_CONNECTED;
     switch (s_state) {

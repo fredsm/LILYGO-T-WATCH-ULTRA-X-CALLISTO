@@ -41,7 +41,7 @@ int main(){
     lv_indev_set_read_cb(pointer,[](lv_indev_t*,lv_indev_data_t* data){data->state=LV_INDEV_STATE_RELEASED;});
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
-    radio_control_set_mode(RadioKind::Wifi,RadioMode::OnDemand);
+    radio_control_set_mode(RadioKind::Wifi,RadioMode::Auto);radio_control_tick();radio_control_tick();
     CHECK(!webpanel_start_mode(PanelMode::AccessPoint)); // default PIN is not enough
     pin_settings_show();
     for(const char* key:{"0","7","3","2","0","7","3","2"}){

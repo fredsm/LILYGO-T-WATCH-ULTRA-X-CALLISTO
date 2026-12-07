@@ -63,3 +63,5 @@ bool bluetooth_manager_set_powered(bool on){
     sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||advertiser_owned;
     return on?manual_power:!sim_ble_active;
 }
+
+bool bluetooth_manager_release_manual(){bluetooth_manager_set_powered(false);return !manual_power;}

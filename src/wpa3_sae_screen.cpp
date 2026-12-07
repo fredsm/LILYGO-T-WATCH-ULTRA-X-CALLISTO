@@ -158,6 +158,7 @@ static void update_buttons()
 
 static void update_view()
 {
+    if (!screen || !lv_obj_is_valid(screen)) return;
     bool running = (s_state == SST_RUNNING);
     if (running) {
         lv_obj_add_flag(list_box, LV_OBJ_FLAG_HIDDEN);

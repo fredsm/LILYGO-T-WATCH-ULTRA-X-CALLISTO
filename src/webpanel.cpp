@@ -147,7 +147,8 @@ esp_err_t api(httpd_req_t* r){
 void release_ap(){
     if(!ap_lease)return;
     RadioTransition guard;if(!guard)return;
-    WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);ap_lease=false;
+    if(radio_mode(RadioKind::Wifi)!=RadioMode::Off)WiFi.softAPdisconnect(true);
+    radio_session_end(RadioSession::Panel);ap_lease=false;
     if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);
 }
 void teardown(){

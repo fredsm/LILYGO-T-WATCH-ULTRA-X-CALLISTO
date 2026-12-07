@@ -39,7 +39,7 @@ void give(){xSemaphoreGiveRecursive(transition);}
 bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 #endif
 RadioStats stats;
-RadioMode modes[RADIO_KIND_COUNT]={}; // zero is OnDemand
+RadioMode modes[RADIO_KIND_COUNT]={}; // zero is Auto
 Owner owner{};
 RadioSession radio_session=RadioSession::None;
 Owner session_owner{};
@@ -49,7 +49,7 @@ RadioMode radio_mode(RadioKind kind){Guard g;auto i=static_cast<unsigned>(kind);
 void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;auto i=static_cast<unsigned>(kind);if(i<RADIO_KIND_COUNT&&static_cast<unsigned>(mode)<=static_cast<unsigned>(RadioMode::Off))modes[i]=mode;}
 bool radio_mode_allows(RadioKind kind){return radio_mode(kind)!=RadioMode::Off;}
 const char* radio_mode_name(RadioMode mode){
-    switch(mode){case RadioMode::On:return "On";case RadioMode::Off:return "Off";default:return "On-Demand";}
+    switch(mode){case RadioMode::On:return "On";case RadioMode::Off:return "Off";default:return "Auto";}
 }
 void radio_manager_init(){
 #ifndef TWATCH_SIMULATOR

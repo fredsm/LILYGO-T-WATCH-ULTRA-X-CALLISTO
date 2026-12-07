@@ -45,6 +45,10 @@
 #include "nfc_manager.h"
 #include "mifare.h"
 #include "spi_bus_manager.h"
+#include "i2c_bus_manager.h"
+#include "task_policy.h"
+#include "memory_manager.h"
+#include <atomic>
 #include <Arduino.h>
 #include <Preferences.h>
 
@@ -54,6 +58,53 @@ static_assert(sizeof(kinds)/sizeof(*kinds)==RADIO_KIND_COUNT,"mode inventory");
 bool started=false;
 bool recovery_hold[RADIO_KIND_COUNT]={};
 bool draining[RADIO_KIND_COUNT]={};
+bool queued[RADIO_KIND_COUNT]={},stop_pending[RADIO_KIND_COUNT]={};
+bool release_peripheral[RADIO_KIND_COUNT]={};
+bool booting=false;
+// One transient worker, no persistent stack or queue. Only controller
+// lifecycle calls run here; screen/consumer cleanup remains on the UI owner.
+enum class DriverOp:uint8_t { WifiOn,WifiOff,BleOn,BleOff,BleAuto };
+enum class DriverState:uint8_t { Idle,Working,Ready };
+std::atomic<DriverState> driver_state{DriverState::Idle};
+DriverOp driver_op=DriverOp::WifiOff;
+bool driver_ok=false;
+bool wifi_before=false,ble_before=false;
+RadioKind driver_kind=RadioKind::Wifi;
+constexpr uint32_t driver_stack=6144;
+bool execute_driver(DriverOp op){
+    switch(op){
+        case DriverOp::WifiOn:return wifi_manager_apply_idle_power(true);
+        case DriverOp::WifiOff:return wifi_manager_apply_idle_power(false);
+        case DriverOp::BleOn:return bluetooth_manager_set_powered(true);
+        case DriverOp::BleAuto:return bluetooth_manager_release_manual();
+        case DriverOp::BleOff:bluetooth_manager_drain();return !bluetooth_manager_powered();
+    }
+    return false;
+}
+#ifndef TWATCH_SIMULATOR
+void driver_task(void*){
+    tw_memory::stack_enter(MemoryOwner::Other,driver_stack);
+    driver_ok=execute_driver(driver_op);
+    tw_memory::stack_leave(MemoryOwner::Other,driver_stack);
+    driver_state.store(DriverState::Ready,std::memory_order_release);
+    vTaskDelete(nullptr);
+}
+#endif
+bool dispatch_driver(RadioKind kind,DriverOp op){
+    if(booting)return execute_driver(op);
+    if(driver_state.load(std::memory_order_acquire)!=DriverState::Idle)return false;
+    wifi_before=wifi_manager_powered();ble_before=bluetooth_manager_powered();
+    driver_op=op;driver_kind=kind;
+    driver_state.store(DriverState::Working,std::memory_order_release);
+#ifndef TWATCH_SIMULATOR
+    if(watch_tasks::start_background(driver_task,"radio_mode",driver_stack,nullptr)!=pdPASS){
+        driver_state.store(DriverState::Idle,std::memory_order_release);
+        radio_note_failure(RadioFailure::LowMemory,"radio transition worker");
+        return false;
+    }
+#endif
+    return true;
+}
 bool attempted[RADIO_KIND_COUNT]={};
 bool blocked[RADIO_KIND_COUNT]={};
 bool release_wifi_idle=false,release_ble_idle=false;
@@ -73,13 +124,13 @@ void stop_observation(RadioKind k){
 void stop_consumers(RadioKind k){
     if(k==RadioKind::Bluetooth){
         stop_observation(k);bt_analyze_screen_stop();camera_screen_stop();
-        ble_signatures_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();
+        if(ble_signatures_monitoring())ble_signatures_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();
         ble_spoof_screen_stop();rid_spoof_screen_stop();flipper_stop();
         phone_link_stop();mouse_hid_stop();
     }else if(k==RadioKind::Wifi){
         stop_observation(k);analyze_screen_stop();waterfall_screen_stop();
         wifi_discovery_stop();wifi_manager_cancel_connect();wifi_audit_screen_stop();
-        esp_now_link_set_active(false);api_client_stop();webpanel_stop();camera_screen_stop();pingsweep_stop();portscan_stop();
+        esp_now_link_set_active(false);api_client_stop();if(webpanel_is_running())webpanel_stop();camera_screen_stop();pingsweep_stop();portscan_stop();
         evil_twin_stop();evil_twin_screen_stop();handshake_stop();deauther_screen_stop();
         arp_mitm_screen_stop();wpa3_sae_screen_stop();adsb_stop();assist_cancel_all();wifi_beacon_stop_all();
     }else if(k==RadioKind::Gps){
@@ -106,14 +157,22 @@ bool idle_conflict(RadioKind k){
 }
 void reconcile(RadioKind k){
     auto i=idx(k);auto mode=radio_mode(k);
+    if((k==RadioKind::LoRa||k==RadioKind::Nfc||k==RadioKind::Gps)&&!i2c_bus_ready(0x34))return;
     if(mode==RadioMode::Off){
         if(!draining[i])return;
+        // Never enter an RFAL/SX1262 lifecycle call while another SPI user
+        // owns the shared bus. Retry on a later UI pass instead.
+        if(k==RadioKind::Nfc&&mifare_dict_running()){mifare_dict_request_stop();return;}
+        if((k==RadioKind::LoRa&&!spi_bus_ui_ready(SpiClient::LoRa))||
+           (k==RadioKind::Nfc&&!spi_bus_ui_ready(SpiClient::Nfc)))return;
+        if(stop_pending[i]){stop_pending[i]=false;stop_consumers(k);}
         if(k==RadioKind::Wifi){
             // Workers own their job lease until bounded cleanup completes.
             if(radio_job_busy()||radio_session_active()!=RadioSession::None)return;
-            wifi_manager_set_powered(false);
+            if(wifi_manager_powered()){dispatch_driver(k,DriverOp::WifiOff);if(!booting)return;}
         }else if(k==RadioKind::Bluetooth){
-            bluetooth_manager_drain();
+            if(bluetooth_manager_exclusive_active())return;
+            if(bluetooth_manager_powered()){dispatch_driver(k,DriverOp::BleOff);if(!booting)return;}
         }else if(k==RadioKind::LoRa)sx1262_power_release_if_idle();
         else if(k==RadioKind::Gps){if(gps_manager_powered())gps_screen_power_off();}
         else if(k==RadioKind::Nfc){
@@ -124,13 +183,16 @@ void reconcile(RadioKind k){
         return;
     }
     if(recovery_hold[i])return;
-    if(mode==RadioMode::OnDemand){
+    if(mode==RadioMode::Auto){
         if(k==RadioKind::Bluetooth&&release_ble_idle){
-            bluetooth_manager_set_powered(false);release_ble_idle=bluetooth_manager_manual_powered();
+            if(dispatch_driver(k,DriverOp::BleAuto)&&booting)release_ble_idle=bluetooth_manager_manual_powered();
         }
-        if(k==RadioKind::LoRa)sx1262_power_release_if_idle();
+        if(k==RadioKind::LoRa&&spi_bus_ui_ready(SpiClient::LoRa))sx1262_power_release_if_idle();
+        if(k==RadioKind::Gps&&release_peripheral[i]){gps_manager_release(GpsClient::Manual);release_peripheral[i]=false;}
+        if(k==RadioKind::Nfc&&release_peripheral[i]&&spi_bus_ui_ready(SpiClient::Nfc)){nfc_reader_release_manual();release_peripheral[i]=false;}
         if(k==RadioKind::Wifi&&release_wifi_idle&&!radio_job_busy()&&radio_session_active()==RadioSession::None&&!wifi_beacon_active()){
-            if(wifi_manager_connected()||!wifi_manager_powered()||wifi_manager_set_powered(false))release_wifi_idle=false;
+            if(wifi_manager_connected()||!wifi_manager_powered())release_wifi_idle=false;
+            else if(dispatch_driver(k,DriverOp::WifiOff)&&booting)release_wifi_idle=false;
         }
         return;
     }
@@ -147,63 +209,102 @@ void reconcile(RadioKind k){
     attempted[i]=true;
     bool ok=false;
     switch(k){
-        case RadioKind::Wifi:ok=wifi_manager_set_powered(true);break;
-        case RadioKind::Bluetooth:ok=bluetooth_manager_set_powered(true);break;
+        case RadioKind::Wifi:ok=dispatch_driver(k,DriverOp::WifiOn);break;
+        case RadioKind::Bluetooth:ok=dispatch_driver(k,DriverOp::BleOn);break;
         case RadioKind::LoRa:ok=sx1262_power_acquire();break;
         case RadioKind::Gps:ok=gps_manager_acquire(GpsClient::Manual);break;
         case RadioKind::Nfc:ok=nfc_reader_set_powered(true);break;
         default:break;
     }
-    if(ok)attempted[i]=false;
+    if(ok&&(booting||(k!=RadioKind::Wifi&&k!=RadioKind::Bluetooth)))attempted[i]=false;
 }
 }
 void radio_control_load(){
     Preferences p;uint8_t data[RADIO_KIND_COUNT]={};
     if(p.begin("radio_modes",true)){
         // Legacy records contain exactly three modes. New peripherals default
-        // to On-Demand without altering the saved WiFi/BLE/SX1262 preferences.
+        // to Auto without altering the saved WiFi/BLE/SX1262 preferences.
         size_t size=p.getBytesLength("modes");
         if(size==3||size==sizeof(data))p.getBytes("modes",data,size);
         p.end();
     }
-    for(auto k:kinds){auto v=data[idx(k)];radio_set_mode_policy(k,v<=static_cast<uint8_t>(RadioMode::Off)?static_cast<RadioMode>(v):RadioMode::OnDemand);}
+    for(auto k:kinds){auto v=data[idx(k)];radio_set_mode_policy(k,v<=static_cast<uint8_t>(RadioMode::Off)?static_cast<RadioMode>(v):RadioMode::Auto);}
 }
 void radio_control_begin(bool recovery){
-    started=true;
+    started=true;booting=true;release_wifi_idle=release_ble_idle=false;last_tick=millis();
     for(auto k:kinds){
         auto i=idx(k);recovery_hold[i]=recovery;attempted[i]=blocked[i]=false;
-        draining[i]=radio_mode(k)==RadioMode::Off;
+        draining[i]=radio_mode(k)==RadioMode::Off;queued[i]=stop_pending[i]=release_peripheral[i]=false;
         // No consumers have started when called at boot.
         reconcile(k);
     }
+    booting=false;
 }
 bool radio_control_set_mode(RadioKind k,RadioMode mode){
     if(idx(k)>=RADIO_KIND_COUNT||static_cast<unsigned>(mode)>static_cast<unsigned>(RadioMode::Off)||radio_manager_stats().suspended)return false;
     auto i=idx(k);
-    if(draining[i]&&mode!=RadioMode::Off&&radio_control_powered(k))return false;
+    if(queued[i]||stop_pending[i]||draining[i]||release_peripheral[i]||
+       (driver_state.load(std::memory_order_acquire)!=DriverState::Idle&&driver_kind==k))return false;
     auto old=radio_mode(k);
     // Commit the preference, then perform hardware work. Roll back on NVS failure.
     radio_set_mode_policy(k,mode);
     if(!persist()){radio_set_mode_policy(k,old);return false;}
     recovery_hold[i]=attempted[i]=blocked[i]=false;
-    draining[i]=mode==RadioMode::Off;
-    if(k==RadioKind::Wifi)release_wifi_idle=mode==RadioMode::OnDemand&&old==RadioMode::On;
-    if(k==RadioKind::Bluetooth)release_ble_idle=mode==RadioMode::OnDemand&&old==RadioMode::On;
-    if(mode==RadioMode::Off)stop_consumers(k);
-    if(mode==RadioMode::OnDemand){
-        if(k==RadioKind::Gps)gps_manager_release(GpsClient::Manual);
-        if(k==RadioKind::Nfc)nfc_reader_release_manual();
-    }
-
-    reconcile(k);return true;
+    draining[i]=stop_pending[i]=mode==RadioMode::Off;
+    queued[i]=true;
+    if(k==RadioKind::Wifi)release_wifi_idle=mode==RadioMode::Auto&&old==RadioMode::On;
+    if(k==RadioKind::Bluetooth)release_ble_idle=mode==RadioMode::Auto&&old==RadioMode::On;
+    release_peripheral[i]=mode==RadioMode::Auto&&(k==RadioKind::Gps||k==RadioKind::Nfc);
+    // Admission is already updated and persisted. No hardware calls in
+    // LVGL callbacks (or Panel request dispatch).
+    return true;
+}
+bool radio_control_driver_busy(){return driver_state.load(std::memory_order_acquire)==DriverState::Working;}
+bool radio_control_pending(RadioKind k){
+    auto i=idx(k);if(i>=RADIO_KIND_COUNT)return false;
+    return queued[i]||draining[i]||release_peripheral[i]||
+        (driver_state.load(std::memory_order_acquire)!=DriverState::Idle&&driver_kind==k);
 }
 void radio_control_tick(){
     if(!started||radio_manager_stats().suspended)return;
-    if(millis()-last_tick<500)return;
+#ifdef TWATCH_SIMULATOR
+    // Run at the same deferred boundary, not in the click/selection handler.
+    if(driver_state.load(std::memory_order_acquire)==DriverState::Working){
+        driver_ok=execute_driver(driver_op);
+        driver_state.store(DriverState::Ready,std::memory_order_release);
+    }
+#endif
+    const auto state=driver_state.load(std::memory_order_acquire);
+    if(state==DriverState::Working)return;
+    bool completed=state==DriverState::Ready;
+    if(completed){
+        auto i=idx(driver_kind);
+        if(driver_ok){
+            if(driver_op==DriverOp::BleAuto)release_ble_idle=false;
+            if(driver_op==DriverOp::WifiOff)release_wifi_idle=false;
+            if(radio_mode(driver_kind)==RadioMode::Off)draining[i]=radio_control_powered(driver_kind);
+            attempted[i]=false;
+        }
+        driver_state.store(DriverState::Idle,std::memory_order_release);
+    }
+    bool changed=false;for(auto k:kinds)changed|=queued[idx(k)];
+    if(!changed&&!completed&&millis()-last_tick<500)return;
+    // A failed driver call gets a bounded retry interval, not a tight loop.
+    if(completed&&!driver_ok&&!changed&&millis()-last_tick<500)return;
     last_tick=millis();
-    for(auto k:kinds)reconcile(k);
+    for(auto k:kinds){
+        queued[idx(k)]=false;
+        reconcile(k);
+        if(driver_state.load(std::memory_order_acquire)!=DriverState::Idle)break;
+    }
 }
 bool radio_control_powered(RadioKind k){
+    // Never query a controller while the worker is inside its driver locks.
+    // Display the last confirmed hardware status until the result arrives.
+    if(radio_control_driver_busy()){
+        if(k==RadioKind::Wifi)return wifi_before;
+        if(k==RadioKind::Bluetooth)return ble_before;
+    }
     switch(k){
         case RadioKind::Wifi:return wifi_manager_powered();
         case RadioKind::Bluetooth:return bluetooth_manager_powered();
@@ -214,9 +315,10 @@ bool radio_control_powered(RadioKind k){
     }return false;
 }
 const char* radio_control_status(RadioKind k){
+    if(radio_control_pending(k))return radio_control_powered(k)?"Radio: ON (switching)":"Radio: OFF (switching)";
     if(radio_control_powered(k))return radio_mode(k)==RadioMode::Off?"Radio: ON (stopping)":"Radio: ON";
     return radio_mode(k)==RadioMode::On?"Radio: OFF (unavailable)":"Radio: OFF";
 }
 RadioMode radio_control_next(RadioMode m){
-    switch(m){case RadioMode::OnDemand:return RadioMode::On;case RadioMode::On:return RadioMode::Off;default:return RadioMode::OnDemand;}
+    switch(m){case RadioMode::Auto:return RadioMode::On;case RadioMode::On:return RadioMode::Off;default:return RadioMode::Auto;}
 }

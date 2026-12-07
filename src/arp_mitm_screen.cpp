@@ -370,8 +370,7 @@ void arp_mitm_screen_show()
 
 void arp_mitm_screen_stop()
 {
-    if (arp_mitm_is_running() || s_state == AST_LIST || s_state == AST_SWEEPING)
-        arp_mitm_stop();
+    arp_mitm_stop(); // idempotent, also handles an unfinished connection
     s_sel = -1;
     s_state = AST_NET;
 }

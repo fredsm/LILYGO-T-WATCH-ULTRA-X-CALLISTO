@@ -21,6 +21,8 @@
 // Returns whether the requested power state was achieved.
 bool bluetooth_manager_set_powered(bool on);
 bool bluetooth_manager_manual_powered();
+// Auto releases only the manual claim; success includes a live tool lease.
+bool bluetooth_manager_release_manual();
 bool bluetooth_manager_powered();
 bool bluetooth_manager_exclusive_active();
 void bluetooth_manager_drain();

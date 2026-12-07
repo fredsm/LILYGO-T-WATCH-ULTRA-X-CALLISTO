@@ -129,7 +129,7 @@ static void stop_wifi()
     if (s_hop_timer) { lv_timer_del(s_hop_timer); s_hop_timer = nullptr; }
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(nullptr);
-    WiFi.mode(WIFI_OFF);
+    if(radio_mode(RadioKind::Wifi)!=RadioMode::Off)WiFi.mode(WIFI_OFF);
 }
 
 bool wifi_beacon_add(wifi_beacon_cb_t cb)

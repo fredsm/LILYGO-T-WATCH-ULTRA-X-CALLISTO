@@ -72,7 +72,7 @@ bool wifi_creds_autoconnect_enabled(){
 bool wifi_creds_set_autoconnect(bool on,bool disconnect){
     Preferences p;if(!p.begin(ns,false))return false;bool ok=p.putBool("auto",on)!=0;p.end();if(!ok)return false;
     if(disconnect&&!on&&!radio_job_busy()){
-        if(radio_mode(RadioKind::Wifi)==RadioMode::OnDemand&&radio_session_active()==RadioSession::None)wifi_manager_set_powered(false);
+        if(radio_mode(RadioKind::Wifi)==RadioMode::Auto&&radio_session_active()==RadioSession::None)wifi_manager_set_powered(false);
         else WiFi.disconnect(false);
     }
     return true;

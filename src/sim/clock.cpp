@@ -1,3 +1,4 @@
+#include "radio_control.h"
 #include "../config_backup.h"
 #include "../webpanel.h"
 #include "../panel_screen_share.h"

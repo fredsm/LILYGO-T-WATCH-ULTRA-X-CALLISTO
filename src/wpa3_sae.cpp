@@ -1,3 +1,4 @@
+#include "radio_manager.h"
 #include "tool_policy.h"
 #include "wpa3_sae.h"
 #include <WiFi.h>
@@ -196,6 +197,8 @@ bool wpa3_sae_start(const uint8_t bssid[6], uint8_t channel)
 
 void wpa3_sae_stop()
 {
+    // No driver ownership before start, or after a previous stop.
+    if (!s_run && !s_task) return;
     if (s_run) {
         s_run = false;
         for (int i = 0; i < 40 && s_task; i++) vTaskDelay(pdMS_TO_TICKS(5));
@@ -206,13 +209,10 @@ void wpa3_sae_stop()
     // Match the deauther's teardown so the clock-face WiFi indicator reflects
     // reality after we leave — either back to whatever mode was up, or fully
     // down if nothing had the radio to begin with.
-    if (s_prev_mode == WIFI_MODE_NULL) {
-        WiFi.mode(WIFI_OFF);
-        esp_wifi_stop();
-        esp_wifi_deinit();
-    } else {
+    // Global Off owns the final driver shutdown. Otherwise restore the
+    // previous interface once, through Arduino's lifecycle API.
+    if (radio_mode(RadioKind::Wifi) != RadioMode::Off)
         WiFi.mode(s_prev_mode);
-    }
     s_prev_mode = WIFI_MODE_NULL;
 }
 

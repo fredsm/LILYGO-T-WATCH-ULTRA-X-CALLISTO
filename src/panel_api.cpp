@@ -127,7 +127,7 @@ PanelReply status(){
     flag(s,"vault_configured",vault::configured());number(s,"vault_state",static_cast<int>(vault::state()));
     char clock[24]={};if(c.clock_valid){struct tm local{};clock_screen_get_local_time(&local);strftime(clock,sizeof(clock),"%Y-%m-%dT%H:%M:%S",&local);}
     field(s,"clock_local",clock);s+=",\"radios\":[";
-    for(unsigned i=0;i<5;++i){if(i)s+=',';s+="{\"name\":";quote(s,names[i]);field(s,"mode",radio_mode_name(radio_mode(radios[i])));flag(s,"powered",radio_control_powered(radios[i]));s+='}';}s+="]}";return r;
+    for(unsigned i=0;i<5;++i){if(i)s+=',';s+="{\"name\":";quote(s,names[i]);field(s,"mode",radio_mode_name(radio_mode(radios[i])));flag(s,"powered",radio_control_powered(radios[i]));flag(s,"pending",radio_control_pending(radios[i]));s+='}';}s+="]}";return r;
 }
 PanelReply tools(){
     PanelReply r;auto& s=r.body;s="[";
@@ -342,10 +342,10 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         auto eq=body.find('=');unsigned id=0;
         if(eq!=std::string::npos&&numeric(body.substr(0,eq),TOOL_CATALOG_COUNT,id)){
             auto value=body.substr(eq+1);
-            if(!strcmp(path,"/api/radio")&&id<5&&(value=="On"||value=="Off"||value=="On-Demand")){
+            if(!strcmp(path,"/api/radio")&&id<5&&(value=="On"||value=="Off"||value=="Auto"||value=="On-Demand")){
                 // Never destroy the live management transport inside a request.
                 if(id==0&&value=="Off")return reply(409,"Turn WiFi off on watch after stopping Panel");
-                auto m=value=="On"?RadioMode::On:value=="Off"?RadioMode::Off:RadioMode::OnDemand;
+                auto m=value=="On"?RadioMode::On:value=="Off"?RadioMode::Off:RadioMode::Auto;
                 return reply(radio_control_set_mode(radios[id],m)?200:409,"Radio policy update");
             }
             if(!strcmp(path,"/api/tool")&&id<TOOL_CATALOG_COUNT&&(value=="0"||value=="1")){
