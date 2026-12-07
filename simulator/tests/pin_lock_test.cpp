@@ -55,12 +55,21 @@ bool open_pin_settings(const char* action){
     lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);pump();
     return pin_settings_is_active();
 }
-bool shows_current_time(){
+lv_obj_t* current_time_label(){
     struct tm local{};
     clock_screen_get_local_time(&local);
     char time[24];
     std::strftime(time,sizeof(time),clock_screen_uses_12h()?"%I:%M %p":"%H:%M",&local);
-    return find(lv_screen_active(),time)!=nullptr;
+    return find(lv_screen_active(),time);
+}
+bool shows_current_time(){return current_time_label()!=nullptr;}
+bool large_time_fits(){
+    auto* time=current_time_label();auto* title=find(lv_screen_active(),"UNLOCK WATCH");
+    if(!time||!title||lv_obj_get_style_text_font(time,LV_PART_MAIN)!=&lv_font_montserrat_48)return false;
+    lv_obj_update_layout(lv_screen_active());
+    lv_area_t a,b;lv_obj_get_coords(time,&a);lv_obj_get_coords(title,&b);
+    return a.y2<b.y1&&watch_display_contains(a.x1,a.y1)&&watch_display_contains(a.x2,a.y1)&&
+        watch_display_contains(a.x1,a.y2)&&watch_display_contains(a.x2,a.y2);
 }
 bool persisted_lock() {
     Preferences p;p.begin("watchlock",true);bool result=p.getBool("locked",false);p.end();return result;
@@ -82,7 +91,8 @@ int main() {
     { Preferences p;p.begin("watchlock",false);p.putBool("locked",true);p.end(); }
     pin_lock_restore();CHECK(pin_lock_active());tap(205,250);
     CHECK(pin_lock_unlock_screen_active());
-    CHECK(shows_current_time());
+    CHECK(shows_current_time()&&large_time_fits());
+    CHECK(!find(lv_screen_active(),"Enter 4-digit PIN"));
     // The bottom battery mirrors the cached watch-face state, including
     // charging, and does not overlap the keypad.
     sim::hardware.watch.set_battery(42);sim::hardware.watch.set_charging(true);
@@ -159,8 +169,8 @@ int main() {
     CHECK(power_back_button_down(lv_tick_get()));power_back_button_up(lv_tick_get());pump();
     CHECK(pin_lock_unlock_screen_active()&&shows_current_time());
     CHECK(find(lv_screen_active(),"  O  O  O  O  "));
-    clock_screen_set_12h(false);lv_tick_inc(1100);pump();CHECK(shows_current_time());
-    clock_screen_set_12h(true);lv_tick_inc(1100);pump();CHECK(shows_current_time());
+    clock_screen_set_12h(false);lv_tick_inc(1100);pump();CHECK(shows_current_time()&&large_time_fits());
+    clock_screen_set_12h(true);lv_tick_inc(1100);pump();CHECK(shows_current_time()&&large_time_fits());
     struct tm prior{};clock_screen_get_local_time(&prior);
     lv_tick_inc(61000);pump();CHECK(shows_current_time());
     struct tm later{};clock_screen_get_local_time(&later);

@@ -149,7 +149,7 @@ void clear_entry() {
     length = 0;
     if (dots) update_dots();
     if (message) {
-        lv_label_set_text(message, "Enter 4-digit PIN");
+        lv_label_set_text(message, "");
         lv_obj_set_style_text_color(message, lv_color_hex(0x9baab8), 0);
     }
 }
@@ -249,25 +249,26 @@ lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt
     lv_obj_set_style_pad_all(screen, 0, 0);
     lv_obj_set_style_border_width(screen, 0, 0);
     lv_obj_set_style_text_color(screen, lv_color_white(), 0);
+    const bool unlocking=on_digit==digit_pressed;
     auto* icon = pin_lock_icon_create(screen, lv_color_hex(GREEN), 30);
-    lv_obj_align(icon, LV_ALIGN_TOP_MID, on_digit==digit_pressed?-105:0, 18);
-    if(on_digit==digit_pressed){
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, unlocking?-118:0, unlocking?74:18);
+    if(unlocking){
         unlock_time=lv_label_create(screen);
-        lv_obj_set_style_text_font(unlock_time,&lv_font_montserrat_28,0);
+        lv_obj_set_style_text_font(unlock_time,&lv_font_montserrat_48,0);
         lv_obj_set_style_text_color(unlock_time,lv_color_white(),0);
-        lv_obj_align(unlock_time,LV_ALIGN_TOP_MID,0,16);
+        lv_obj_align(unlock_time,LV_ALIGN_TOP_MID,0,14);
     }
     auto* title = lv_label_create(screen);
     lv_label_set_text(title,heading);if(title_out)*title_out=title;
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, unlocking?77:56);
     mask = lv_label_create(screen);
     lv_obj_set_style_text_font(mask, &lv_font_montserrat_28, 0);
     lv_obj_set_style_text_color(mask, lv_color_hex(GREEN), 0);
-    lv_obj_align(mask, LV_ALIGN_TOP_MID, 0, 92);
+    lv_obj_align(mask, LV_ALIGN_TOP_MID, 0, unlocking?108:92);
     prompt = lv_label_create(screen);
     lv_obj_set_style_text_font(prompt, &lv_font_montserrat_16, 0);
-    lv_obj_align(prompt, LV_ALIGN_TOP_MID, 0, 135);
+    lv_obj_align(prompt, LV_ALIGN_TOP_MID, 0, unlocking?144:135);
 
     const char* keys[] = {"1","2","3","4","5","6","7","8","9","Clear","0",LV_SYMBOL_BACKSPACE};
     for (unsigned i = 0; i < 12; ++i) {
@@ -286,7 +287,7 @@ lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(button, on_digit, LV_EVENT_CLICKED, nullptr);
     }
-    if(on_digit==digit_pressed)build_unlock_battery(screen);
+    if(unlocking)build_unlock_battery(screen);
     return screen;
 }
 
