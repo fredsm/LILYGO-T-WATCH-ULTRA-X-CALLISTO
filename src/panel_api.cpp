@@ -77,12 +77,13 @@ PanelReply time_tools(){
     flag(s,"alarm_available",tool_policy_enabled("tool:time/alarm"));flag(s,"alarm_ringing",alarm_is_ringing());
     flag(s,"alarm_vibrate",alarm_get_vibrate());flag(s,"alarm_audio",alarm_get_audio());number(s,"alarm_volume",alarm_get_volume());number(s,"alarm_snooze",alarm_get_snooze_minutes());
     flag(s,"timer_available",tool_policy_enabled("tool:time/timer"));number(s,"timer_state",t.state);number(s,"timer_remaining_ms",t.remaining_ms);number(s,"timer_total_ms",t.total_ms);
+    struct tm local{};clock_screen_get_local_time(&local);flag(s,"calendar_available",tool_policy_enabled("tool:time/calendar"));number(s,"year",local.tm_year+1900);number(s,"month",local.tm_mon+1);number(s,"day",local.tm_mday);
     flag(s,"stopwatch_available",tool_policy_enabled("tool:time/stopwatch"));flag(s,"stopwatch_running",w.running);number(s,"stopwatch_elapsed_ms",w.elapsed_ms);number(s,"stopwatch_laps",w.laps);s+='}';return r;
 }
 PanelReply gps_status(){
     if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
     const auto fix=gps_manager_fix();PanelReply r;auto& s=r.body;s="{\"powered\":";s+=gps_manager_powered()?"true":"false";
-    flag(s,"fix",fix.valid);number(s,"satellites",fix.satellites);number(s,"fix_age_ms",fix.valid?long(uint32_t(millis()-fix.fix_ms)):-1);
+    flag(s,"manual",gps_manager_has_owner(GpsClient::Manual));flag(s,"fix",fix.valid);number(s,"satellites",fix.satellites);number(s,"fix_age_ms",fix.valid?long(uint32_t(millis()-fix.fix_ms)):-1);
     s+=",\"owners\":[";bool first=true;for(unsigned i=0;i<unsigned(GpsClient::Count);++i){auto client=GpsClient(i);if(!gps_manager_has_owner(client))continue;if(!first)s+=',';first=false;quote(s,gps_manager_client_name(client));}s+="]}";return r;
 }
 PanelReply time_tool_action(const char* path,const std::string& body){
@@ -311,6 +312,12 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
     if(!strncmp(path,"/api/screen/",12))return panel_screen_dispatch(post,path,body);
     if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
+    if(post&&!strcmp(path,"/api/gps/manual")){
+        if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
+        if(body=="1")return reply(gps_manager_acquire(GpsClient::Manual)?200:409,"Manual GPS lease");
+        if(body=="0"){gps_manager_release(GpsClient::Manual);return reply(200,"Manual GPS released; other owners unchanged");}
+        return reply(400,"Invalid GPS request");
+    }
     if(post&&(!strcmp(path,"/api/alarm")||!strncmp(path,"/api/alarm/",11)||!strncmp(path,"/api/timer/",11)||!strncmp(path,"/api/stopwatch/",15)))return time_tool_action(path,body);
     if(post&&!strncmp(path,"/api/profile/",13))return profile_action(path,body);
 #ifdef TWATCH_ADDON_SDK

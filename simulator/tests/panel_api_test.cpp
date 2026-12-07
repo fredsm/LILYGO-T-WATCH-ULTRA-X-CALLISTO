@@ -140,6 +140,8 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/stopwatch/pause","").status==200);
     CHECK(panel_api_dispatch(true,"/api/stopwatch/reset","").status==200);
     CHECK(panel_api_dispatch(false,"/api/gps/status","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/gps/manual","2").status==400);
+    CHECK(panel_api_dispatch(true,"/api/gps/manual","0").status==200);
     const auto mic=std::to_string(unsigned(ToolId::Mic));
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=0").status==200);
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("Mic Rec")!=std::string::npos);
@@ -393,6 +395,8 @@ int main(){
     CHECK(webpanel_start_mode(PanelMode::Lan,PanelAccess::ViewOnly));
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
+    CHECK(panel_api_dispatch(true,"/api/gps/manual","1").status==403);
+    CHECK(panel_api_dispatch(true,"/api/timer/start","60").status==403);
     CHECK(panel_api_dispatch(true,"/api/backup/create","").status==403);
     CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/input","1 h").status==403);

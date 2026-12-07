@@ -21,7 +21,8 @@ destructive tests.**
   or edit. Sensitive card deletion remains local; keys/files are not revealed.
 - Start/pause/resume/reset a countdown and stopwatch; confirm state and alerts
   on the watch, including when the Panel tab is closed. Check alarm time, alert
-  settings and GPS status without starting an unrelated receiver lease.
+  settings, Calendar and GPS status. Start and release only the manual GPS lease;
+  verify other GPS owners remain active. GET status must not start the receiver.
 - Screen Share: test full/half/quarter resolution, manual/1/2/5/10-second refresh,
   100 refreshes of an unchanged screen and 100 of a changing screen. Static frames
   should report unchanged when pixels match. Check physical gestures, remote
