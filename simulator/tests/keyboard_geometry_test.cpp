@@ -60,6 +60,8 @@ bool safe(const char* name,lv_keyboard_mode_t mode){
     auto* matrix=reinterpret_cast<lv_buttonmatrix_t*>(kb);
     for(unsigned i=0;i<matrix->btn_cnt;++i){
         auto b=matrix->button_areas[i];b.x1+=k.x1;b.x2+=k.x1;b.y1+=k.y1;b.y2+=k.y1;
+        const char* key=lv_buttonmatrix_get_button_text(kb,i);
+        if(mode==LV_KEYBOARD_MODE_USER_1&&key&&strlen(key)==1&&key[0]>='0'&&key[0]<='9'&&lv_area_get_width(&b)<60)return false;
         if(!inside(b)||lv_area_get_width(&b)<20||lv_area_get_height(&b)<35){
             std::fprintf(stderr,"%s: clipped or tiny key %s\n",name,lv_buttonmatrix_get_button_text(kb,i));return false;
         }
@@ -96,7 +98,12 @@ int main(){
     CHECK(tap_key(LV_SYMBOL_BACKSPACE));CHECK(!strcmp(lv_textarea_get_text(field()),"q"));
     CHECK(tap_key("ABC"));CHECK(safe("Uppercase",LV_KEYBOARD_MODE_TEXT_UPPER));
     CHECK(tap_key("A"));
-    CHECK(tap_key("1#"));CHECK(safe("Symbols",LV_KEYBOARD_MODE_SPECIAL));
+    CHECK(tap_key("1#"));CHECK(safe("Large numeric keypad",LV_KEYBOARD_MODE_USER_1));
+    CHECK(tap_key("1")&&tap_key("0")&&tap_key(LV_SYMBOL_BACKSPACE));
+    CHECK(!strcmp(lv_textarea_get_text(field()),"qA1"));
+    CHECK(tap_key("ABC"));CHECK(safe("Return to uppercase",LV_KEYBOARD_MODE_TEXT_UPPER));
+    CHECK(tap_key(LV_SYMBOL_BACKSPACE));
+    CHECK(tap_key("1#")&&tap_key("#+="));CHECK(safe("Symbols",LV_KEYBOARD_MODE_SPECIAL));
     CHECK(tap_key("/")&&tap_key("@"));CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@"));
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
     CHECK(open("wifi"));CHECK(click("SCAN"));pump(1200);CHECK(click("SIM"));
@@ -106,7 +113,10 @@ int main(){
     CHECK(open("vault"));CHECK(click("Create Vault"));
     auto* pass=field("Master passphrase");CHECK(pass);lv_obj_send_event(pass,LV_EVENT_CLICKED,nullptr);pump();
     CHECK(safe("Vault passphrase",LV_KEYBOARD_MODE_TEXT_LOWER));
-    CHECK(tap_key("q")&&tap_key("p")&&!strcmp(lv_textarea_get_text(pass),"qp"));
+    CHECK(tap_key("1#"));CHECK(safe("Vault numeric keypad",LV_KEYBOARD_MODE_USER_1));
+    for(const char* digit:{"0","7","3","2","5","1"})CHECK(tap_key(digit));
+    CHECK(!strcmp(lv_textarea_get_text(pass),"073251"));
+    CHECK(tap_key("ABC"));CHECK(safe("Vault return to letters",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("configuration"));focus(field());CHECK(safe("Mesh configuration",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());

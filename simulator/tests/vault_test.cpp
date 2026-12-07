@@ -207,5 +207,20 @@ int main(){
     assert(tw_memory::stats(MemoryOwner::Vault).bytes==0);
     // The index is loaded once; streamed readback never creates a second index.
     assert(tw_memory::stats(MemoryOwner::Vault).peak<24000);
+    // A new Vault may use six numeric characters, including leading zeroes.
+    // The older long-phrase archives above still use their original format.
+    assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
+    for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+    reboot();assert(!configured());
+    assert(create("12345")==Result::Invalid);
+    assert(create("073251")==Result::Ok);
+    auto_lock();assert(unlock("07325")==Result::Invalid);
+    assert(unlock("073252")==Result::Authentication);
+    assert(unlock("073251")==Result::Ok);expect_state(State::Unlocked);
+    assert(backup("numeric-six")==Result::Ok);
+    assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
+    for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+    reboot();assert(!configured());assert(restore("numeric-six","073251")==Result::Ok);
+    expect_state(State::Unlocked);
     puts("Vault storage, persistent states, grants, rollback, migration, files and portable restore: PASS");
 }

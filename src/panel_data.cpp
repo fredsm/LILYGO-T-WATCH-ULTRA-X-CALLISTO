@@ -262,7 +262,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     if(j.op==Op::Browse&&a.size()==2&&number(a[1],10000,n))return browse(a[0],n);
     if(a.empty()||(!approved_file(j,a[0])&&!path_ok(a[0],j.op!=Op::Read&&j.op!=Op::ReadBinary,false)))return response(403,"Path not shared");
     const auto& path=a[0];
-    if(j.op==Op::Stat&&a.size()==1){auto f=SD.open(path.c_str(),FILE_READ);if(!f||f.isDirectory())return response(404,"File unavailable");PanelReply r;r.body=std::to_string(f.size());f.close();return r;}
+    if(j.op==Op::Stat&&a.size()==1){auto f=SD.open(path.c_str(),FILE_READ);if(!f||directory(path))return response(404,"File unavailable");PanelReply r;r.body=std::to_string(f.size());f.close();return r;}
     if((j.op==Op::Read||j.op==Op::ReadBinary)&&a.size()==2&&number(a[1],UINT32_MAX,n)){
         auto f=SD.open(path.c_str(),FILE_READ);
         if(!f||directory(path)||n>f.size()||!f.seek(n))return response(404,"File unavailable");

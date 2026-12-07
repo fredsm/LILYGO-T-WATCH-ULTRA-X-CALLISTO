@@ -2,6 +2,7 @@
 #include "memory_manager.h"
 #include "watch_display_geometry.h"
 #include <new>
+#include <cstring>
 
 namespace {
 struct Session {
@@ -11,12 +12,54 @@ struct Session {
     lv_align_t align=LV_ALIGN_DEFAULT;
     int32_t x=0,y=0,w=0,h=0,index=0;
     bool moved=false,was_floating=false;
+    lv_keyboard_mode_t text_mode=LV_KEYBOARD_MODE_TEXT_LOWER;
     Session* next=nullptr;
+};
+// User mode is dedicated to a large, digit-only keypad. Keep LVGL's
+// native numeric mode for fields requiring a decimal point or sign.
+constexpr auto digit_mode=LV_KEYBOARD_MODE_USER_1;
+static const char* const digit_map[]={
+    "1","2","3",LV_SYMBOL_BACKSPACE,"\n",
+    "4","5","6","ABC","\n",
+    "7","8","9","#+=","\n",
+    LV_SYMBOL_KEYBOARD,"0",LV_SYMBOL_OK,""
+};
+static const lv_buttonmatrix_ctrl_t digit_ctrl[]={
+    1,1,1,LV_BUTTONMATRIX_CTRL_CHECKED|1,
+    1,1,1,LV_KEYBOARD_CTRL_BUTTON_FLAGS|1,
+    1,1,1,LV_KEYBOARD_CTRL_BUTTON_FLAGS|1,
+    LV_KEYBOARD_CTRL_BUTTON_FLAGS|1,2,LV_KEYBOARD_CTRL_BUTTON_FLAGS|1
 };
 Session* sessions=nullptr;
 Session* find(lv_obj_t* kb){
     for(auto* s=sessions;s;s=s->next)if(s->keyboard==kb)return s;
     return nullptr;
+}
+void set_mode(lv_obj_t* kb,lv_keyboard_mode_t mode){
+    lv_keyboard_set_mode(kb,mode);
+    lv_obj_set_style_text_font(kb,mode==digit_mode?&lv_font_montserrat_24:&lv_font_montserrat_16,LV_PART_ITEMS);
+}
+void reset_digit_mode(lv_obj_t* kb){
+    if(lv_keyboard_get_mode(kb)==digit_mode){auto* s=find(kb);set_mode(kb,s?s->text_mode:LV_KEYBOARD_MODE_TEXT_LOWER);}
+}
+void keyboard_value(lv_event_t* e){
+    auto* kb=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
+    const auto id=lv_keyboard_get_selected_button(kb);
+    if(id==LV_BUTTONMATRIX_BUTTON_NONE)return;
+    const char* key=lv_keyboard_get_button_text(kb,id);
+    if(!key)return;
+    const auto mode=lv_keyboard_get_mode(kb);
+    auto* s=find(kb);
+    if(!strcmp(key,"1#")&&(mode==LV_KEYBOARD_MODE_TEXT_LOWER||mode==LV_KEYBOARD_MODE_TEXT_UPPER)){
+        if(s)s->text_mode=mode;set_mode(kb,digit_mode);return;
+    }
+    if(mode==digit_mode){
+        if(!strcmp(key,"ABC")){reset_digit_mode(kb);return;}
+        if(!strcmp(key,"#+=")){set_mode(kb,LV_KEYBOARD_MODE_SPECIAL);return;}
+    }
+    // Preserve ordinary character insertion, cursor movement, ready/cancel
+    // and the native number/decimal input behavior.
+    lv_keyboard_def_event_cb(e);
 }
 int32_t clamp(int32_t value,int32_t lo,int32_t hi){
     return value<lo?lo:value>hi?hi:value;
@@ -27,6 +70,7 @@ void on_field_delete(lv_event_t* e){
     s->field=nullptr;s->moved=false;
     lv_obj_add_flag(s->keyboard,LV_OBJ_FLAG_HIDDEN);
     lv_keyboard_set_textarea(s->keyboard,nullptr);
+    reset_digit_mode(s->keyboard);
 }
 void restore(Session* s){
     if(!s||!s->field)return;
@@ -108,6 +152,9 @@ lv_obj_t* watch_keyboard_create(lv_obj_t* parent,KeyboardProfile profile){
     lv_obj_set_style_pad_all(kb,1,LV_PART_ITEMS);
     lv_obj_set_style_radius(kb,5,LV_PART_ITEMS);
     lv_keyboard_set_popovers(kb,false);
+    lv_keyboard_set_map(kb,digit_mode,digit_map,digit_ctrl);
+    lv_obj_remove_event_cb_with_user_data(kb,lv_keyboard_def_event_cb,nullptr);
+    lv_obj_add_event_cb(kb,keyboard_value,LV_EVENT_VALUE_CHANGED,nullptr);
     lv_obj_add_flag(kb,LV_OBJ_FLAG_HIDDEN);
     auto* mem=tw_memory::allocate(MemoryOwner::Keyboard,sizeof(Session));
     auto* s=mem?new(mem) Session{}:nullptr;
@@ -138,5 +185,6 @@ void watch_keyboard_hide(lv_obj_t* kb){
     if(!kb)return;
     lv_obj_add_flag(kb,LV_OBJ_FLAG_HIDDEN);
     lv_keyboard_set_textarea(kb,nullptr);
+    reset_digit_mode(kb);
     restore(find(kb));
 }

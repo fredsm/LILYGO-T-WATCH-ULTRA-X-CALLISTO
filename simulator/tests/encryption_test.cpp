@@ -14,7 +14,15 @@ int main(int argc,char** argv){
     KeyView key{KeyMode::Raw,raw,16};
     const uint8_t phrase[]="strong test passphrase";
     KeyView pass{KeyMode::Passphrase,phrase,sizeof(phrase)-1};
+    const uint8_t numeric[]="073251";
+    assert(!valid_key({KeyMode::Passphrase,numeric,6}));
+    assert(valid_key({KeyMode::Passphrase,numeric,6,true}));
+    assert(!valid_key({KeyMode::Passphrase,numeric,5,true}));
     assert(init());
+    {KeyView master{KeyMode::Passphrase,numeric,6,true};uint8_t cleartext[3]={1,2,3},out[3]{};std::vector<uint8_t> cipher(encrypted_size(3));size_t n=0;
+     assert(encrypt(master,cleartext,3,cipher.data(),cipher.size(),n)==Result::Ok);
+     assert(cipher[8]==uint8_t(KeyMode::Passphrase));
+     assert(decrypt(master,cipher.data(),cipher.size(),out,sizeof(out),n)==Result::Ok&&n==3&&!memcmp(cleartext,out,3));}
     uint8_t k1[16],k2[16];assert(generate_key(k1)&&generate_key(k2)&&memcmp(k1,k2,16));
     SessionKey session;assert(session.set(key)&&session.view().size==16);
     session.reset();assert(!valid_key(session.view()));

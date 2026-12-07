@@ -145,9 +145,9 @@ bool read_form(){
 void show_error(const char* s){if(status)lv_label_set_text(status,s);else{message=s;render();}}
 void password_submit(){
     const char* pass=value(0);size_t n=strlen(pass);
-    if(n<12||n>128){show_error("Use 12–128 bytes.");return;}
+    if(n<6||n>128){show_error("Use 6–128 bytes.");return;}
     if(page==Page::Setup&&!confirming){
-        ui->confirm_key.set({encryption::KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(pass),n});
+        ui->confirm_key.set({encryption::KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(pass),n,true});
         confirming=true;scrub_fields();render();return;
     }
     if(page==Page::Setup){auto key=ui->confirm_key.view();if(key.size!=n||memcmp(key.data,pass,n)){ui->confirm_key.reset();confirming=false;scrub_fields();render();show_error("Passphrases did not match.");return;}}
@@ -196,7 +196,7 @@ void render(){
         return;
     }
     if(page==Page::Setup||page==Page::Unlock||page==Page::Restore){
-        if(page==Page::Setup)label(confirming?"Confirm master passphrase":"Choose master passphrase (12+ bytes)");
+        if(page==Page::Setup)label(confirming?"Confirm master passphrase":"Choose master passphrase (6+ chars)");
         else label(page==Page::Restore?"Restore to a new Vault":"Enter master passphrase");
         input(0,"Master passphrase",nullptr,true,128);
         auto* show=lv_checkbox_create(screen);lv_checkbox_set_text(show,"Show passphrase");

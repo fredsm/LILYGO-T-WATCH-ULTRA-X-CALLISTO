@@ -21,9 +21,9 @@
 
 namespace encryption {
 void clear(void* p,size_t n){volatile uint8_t* a=static_cast<volatile uint8_t*>(p);while(n--)*a++=0;}
-bool valid_key(KeyView k){return k.data&&((k.mode==KeyMode::Raw&&k.size==key_bytes)||(k.mode==KeyMode::Passphrase&&k.size>=12&&k.size<=128));}
-bool SessionKey::set(KeyView k){if(!valid_key(k))return false;uint8_t copy[128];memcpy(copy,k.data,k.size);reset();memcpy(bytes_,copy,k.size);size_=k.size;mode_=k.mode;clear(copy,sizeof(copy));return true;}
-void SessionKey::reset(){clear(bytes_,sizeof(bytes_));size_=0;}
+bool valid_key(KeyView k){return k.data&&((k.mode==KeyMode::Raw&&k.size==key_bytes)||(k.mode==KeyMode::Passphrase&&k.size>=(k.vault_master?6u:12u)&&k.size<=128));}
+bool SessionKey::set(KeyView k){if(!valid_key(k))return false;uint8_t copy[128];memcpy(copy,k.data,k.size);reset();memcpy(bytes_,copy,k.size);size_=k.size;mode_=k.mode;vault_master_=k.vault_master;clear(copy,sizeof(copy));return true;}
+void SessionKey::reset(){clear(bytes_,sizeof(bytes_));size_=0;vault_master_=false;}
 namespace {
 constexpr uint8_t magic[8]={'T','W','E','N','C',1,0,0};
 constexpr uint64_t max_plain=UINT64_C(4096)*UINT32_MAX;

@@ -279,7 +279,7 @@ Result write_record(Item& item,const Record& record,Secret& key){
 }
 bool admin(){return mode.load()==State::Unlocked&&encryption::valid_key(master.view());}
 bool unchanged(unsigned e){return epoch.load()==e&&mode.load()==State::Unlocked;}
-KeyView phrase(const char* s){return {KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(s),s?strlen(s):0};}
+KeyView phrase(const char* s){return {KeyMode::Passphrase,reinterpret_cast<const uint8_t*>(s),s?strlen(s):0,true};}
 Result get_record(Index& idx,Secret& device,const char* caller,const char* id,Record& out){
     unsigned version=epoch.load();uint32_t gen=storage_stats().media_generation;auto current=mode.load();if(current==State::Locked)return Result::Locked;
     auto* item=find(idx,id);if(!item)return Result::Missing;

@@ -9,12 +9,15 @@ constexpr size_t key_bytes=16, header_bytes=40, tag_bytes=16, chunk_bytes=4096, 
 constexpr uint32_t passphrase_rounds=120000;
 enum class Result : uint8_t { Ok, Invalid, Authentication, Io, Crypto, NoMemory, Access };
 enum class KeyMode : uint8_t { Raw=0, Passphrase=1 };
-struct KeyView { KeyMode mode; const uint8_t* data; size_t size; };
+// Vault master phrases may be shorter; this policy flag is not serialized.
+// All other passphrase encryption retains its existing 12-byte minimum.
+struct KeyView { KeyMode mode; const uint8_t* data; size_t size; bool vault_master=false; };
 void clear(void* p,size_t n);
 class SessionKey {
     uint8_t bytes_[128]{};
     size_t size_=0;
     KeyMode mode_=KeyMode::Raw;
+    bool vault_master_=false;
 public:
     SessionKey()=default;
     ~SessionKey(){reset();}
@@ -22,7 +25,7 @@ public:
     SessionKey& operator=(const SessionKey&)=delete;
     bool set(KeyView);
     void reset();
-    KeyView view() const{return {mode_,bytes_,size_};}
+    KeyView view() const{return {mode_,bytes_,size_,vault_master_};}
 };
 // Seed the device DRBG once, before ADC or WiFi/Bluetooth initialization.
 // Host uses the operating system CSPRNG; no startup action is needed.
