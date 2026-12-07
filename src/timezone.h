@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include <time.h>
 
 // UTC RTC, independently configured local display, and opt-in time sources.
@@ -30,3 +31,10 @@ bool timezone_sync_now();
 const char* timezone_status();
 bool timezone_last_sync(struct tm* utc,TimeSource* source);
 bool timezone_running();
+// Seconds since this boot's last successful clock update; -1 if none.
+int32_t timezone_last_sync_age_seconds();
+void timezone_format_sync_age(char* out,size_t size);
+constexpr uint32_t TIMEZONE_GPS_WAIT_MS=5u*60u*1000u;
+// -1 when an explicit GPS acquisition is not in progress.
+int32_t timezone_gps_elapsed_seconds();
+

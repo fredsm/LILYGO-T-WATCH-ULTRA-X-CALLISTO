@@ -11,7 +11,7 @@
 #include <initializer_list>
 
 namespace {
-lv_obj_t *screen=nullptr,*form=nullptr,*source,*interval,*zone,*offset,*dst,*primary,*secondary,*manual_panel,*ntp_panel,*keyboard,*status,*last,*now_label,*interval_panel,*offset_panel,*zone_hint;
+lv_obj_t *screen=nullptr,*form=nullptr,*source,*interval,*zone,*offset,*dst,*primary,*secondary,*manual_panel,*ntp_panel,*keyboard,*status,*last,*now_label,*interval_panel,*offset_panel,*zone_hint,*sync_button,*interval_hint;
 lv_obj_t* rollers[5];
 bool settings_origin=false;
 bool dirty=false;
@@ -35,6 +35,11 @@ void update_visibility(){
     show(ntp_panel,selected==TimeSource::Ntp);
     show(interval_panel,selected==TimeSource::Ntp||selected==TimeSource::Gps);
     show(offset_panel,z==TimeZoneMode::Fixed);
+    show(dst,(z>=TimeZoneMode::Eastern&&z<=TimeZoneMode::Alaska)||z==TimeZoneMode::London||z==TimeZoneMode::CentralEurope);
+    show(sync_button,selected==TimeSource::Gps||selected==TimeSource::Ntp);
+    if(dirty||!timezone_running())lv_obj_clear_state(sync_button,LV_STATE_DISABLED);else lv_obj_add_state(sync_button,LV_STATE_DISABLED);
+    lv_label_set_text(interval_hint,selected==TimeSource::Gps?"Automatic sync reuses GPS fixes. Sync now waits up to 5 min.":"Requires connected WiFi. Sync now uses the configured NTP servers.");
+    if(selected!=TimeSource::Ntp)watch_keyboard_hide(keyboard);
     lv_label_set_text(zone_hint,z==TimeZoneMode::GpsEstimate?"GPS estimates longitude only; select a region for exact DST.": "Regional DST rules apply only to supported regions.");
 }
 void change(lv_event_t*){dirty=true;lv_label_set_text(status,"Unsaved changes");update_visibility();}
@@ -46,28 +51,32 @@ lv_obj_t* field(lv_obj_t* p,const char* title){
     label(p,title);auto* t=lv_textarea_create(p);lv_textarea_set_one_line(t,true);lv_textarea_set_max_length(t,95);lv_obj_set_width(t,lv_pct(100));
     lv_textarea_set_accepted_chars(t,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-");
     lv_obj_add_event_cb(t,[](lv_event_t* e){auto* t=static_cast<lv_obj_t*>(lv_event_get_target(e));lv_obj_update_layout(form);lv_area_t a;lv_obj_get_coords(t,&a);lv_obj_scroll_to_y(form,lv_obj_get_scroll_y(form)+a.y1-90,LV_ANIM_OFF);watch_keyboard_show(keyboard,t);},LV_EVENT_FOCUSED,nullptr);
-    lv_obj_add_event_cb(t,[](lv_event_t*){dirty=true;},LV_EVENT_VALUE_CHANGED,nullptr);return t;
+    lv_obj_add_event_cb(t,[](lv_event_t*){dirty=true;lv_label_set_text(status,"Unsaved changes");},LV_EVENT_VALUE_CHANGED,nullptr);return t;
 }
 const char* source_name(TimeSource s){switch(s){case TimeSource::Manual:return "Manual";case TimeSource::Gps:return "GPS";case TimeSource::Ntp:return "NTP";default:return "RTC";}}
 void refresh(){
     if(!date_time_screen_is_active())return;
-    struct tm t={};status_cache_clock(&t);int off=timezone_offset_minutes(timezone_config(),t);timezone_localize(&t);char b[80];
+    struct tm t={};status_cache_clock(&t);int off=timezone_offset_minutes(timezone_config(),t);timezone_localize(&t);char b[112];
     char local[32];strftime(local,sizeof(local),"%Y-%m-%d %H:%M:%S",&t);
     int magnitude=off<0?-off:off;
-    snprintf(b,sizeof(b),"%s\nUTC%c%02d:%02d",local,off<0?'-':'+',magnitude/60,magnitude%60);lv_label_set_text(now_label,b);
+    snprintf(b,sizeof(b),"%s\nUTC%c%02d:%02d",local,off<0?'-':'+',magnitude/60,magnitude%60);lv_label_set_text(now_label,status_cache_snapshot().clock_valid?b:"Clock unavailable");
     struct tm previous={};TimeSource s;
     if(timezone_last_sync(&previous,&s)){
         char stamp[40];strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M:%S UTC",&previous);
-        snprintf(b,sizeof(b),"Last sync: %s\n%s",source_name(s),stamp);lv_label_set_text(last,b);
+        char age[28];timezone_format_sync_age(age,sizeof(age));
+        snprintf(b,sizeof(b),"Last sync: %s · %s\n%s",source_name(s),age,stamp);lv_label_set_text(last,b);
     }else lv_label_set_text(last,"Last sync: none this boot");
     if(!dirty)lv_label_set_text(status,timezone_status());
+    if(dirty||!timezone_running())lv_obj_clear_state(sync_button,LV_STATE_DISABLED);else lv_obj_add_state(sync_button,LV_STATE_DISABLED);
 }
 DateTimeConfig read_config(){
     DateTimeConfig c=timezone_config();c.source=TimeSource(lv_dropdown_get_selected(source));
-    c.interval=TimeInterval(lv_dropdown_get_selected(interval));c.zone=TimeZoneMode(lv_dropdown_get_selected(zone));
+    if(c.source==TimeSource::Gps||c.source==TimeSource::Ntp)c.interval=TimeInterval(lv_dropdown_get_selected(interval));c.zone=TimeZoneMode(lv_dropdown_get_selected(zone));
     if(c.zone==TimeZoneMode::Fixed)c.offset_minutes=int(lv_dropdown_get_selected(offset))*15-720;
-    c.daylight=lv_obj_has_state(dst,LV_STATE_CHECKED);
-    snprintf(c.primary,sizeof(c.primary),"%s",lv_textarea_get_text(primary));snprintf(c.secondary,sizeof(c.secondary),"%s",lv_textarea_get_text(secondary));return c;
+    if((c.zone>=TimeZoneMode::Eastern&&c.zone<=TimeZoneMode::Alaska)||c.zone==TimeZoneMode::London||c.zone==TimeZoneMode::CentralEurope)c.daylight=lv_obj_has_state(dst,LV_STATE_CHECKED);
+    if(c.source==TimeSource::Ntp){
+        snprintf(c.primary,sizeof(c.primary),"%s",lv_textarea_get_text(primary));snprintf(c.secondary,sizeof(c.secondary),"%s",lv_textarea_get_text(secondary));
+    }return c;
 }
 bool save(){
     if(!timezone_save(read_config())){dirty=true;lv_label_set_text(status,"Invalid settings or flash write failed");return false;}
@@ -89,7 +98,7 @@ void create(){
     now_label=label(form,"");last=label(form,"");status=label(form,"");
     source=dropdown(form,"Time source","RTC only\nManual\nGPS (offline)\nNTP (Wi-Fi)");
     interval_panel=panel(form);interval=dropdown(interval_panel,"Sync interval","Manual only\nOn connection / GPS fix\nHourly\nDaily");
-    label(interval_panel,"GPS uses existing fixes automatically; Sync Now may power GPS briefly.");
+    interval_hint=label(interval_panel,"");
     ntp_panel=panel(form);primary=field(ntp_panel,"Primary NTP server");secondary=field(ntp_panel,"Secondary NTP server (optional)");
     label(ntp_panel,"Use a LAN hostname or IP for local-only sync. No IP geolocation.");
     zone=dropdown(form,"Timezone","Fixed UTC offset\nAmerica/New_York\nAmerica/Chicago\nAmerica/Denver\nAmerica/Los_Angeles\nAmerica/Anchorage\nPacific/Honolulu\nEurope/London\nCentral Europe\nAsia/Kolkata\nAsia/Tokyo\nGPS estimate");
@@ -113,7 +122,7 @@ void create(){
         dirty=false;refresh();
     });
     button(form,"Save settings",[](lv_event_t*){if(save())refresh();});
-    button(form,"Sync now",[](lv_event_t*){if(save()){timezone_sync_now();refresh();}});
+    sync_button=button(form,"Sync now",[](lv_event_t*){if(save()){timezone_sync_now();refresh();}});
     for(auto* p:{source,interval,zone,offset,dst})lv_obj_add_event_cb(p,change,LV_EVENT_VALUE_CHANGED,nullptr);
     keyboard=watch_keyboard_create(screen,KeyboardProfile::Compact);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
@@ -125,7 +134,7 @@ void open(bool from_settings){
     if(!screen)create();settings_origin=from_settings;
     auto c=timezone_config();lv_dropdown_set_selected(source,unsigned(c.source));lv_dropdown_set_selected(interval,unsigned(c.interval));lv_dropdown_set_selected(zone,unsigned(c.zone));lv_dropdown_set_selected(offset,(c.offset_minutes+720)/15);
     if(c.daylight)lv_obj_add_state(dst,LV_STATE_CHECKED);else lv_obj_clear_state(dst,LV_STATE_CHECKED);
-    lv_textarea_set_text(primary,c.primary);lv_textarea_set_text(secondary,c.secondary);load_manual();update_visibility();dirty=false;lv_obj_scroll_to_y(form,0,LV_ANIM_OFF);lv_scr_load(screen);refresh();
+    lv_textarea_set_text(primary,c.primary);lv_textarea_set_text(secondary,c.secondary);load_manual();dirty=false;update_visibility();lv_obj_scroll_to_y(form,0,LV_ANIM_OFF);lv_scr_load(screen);refresh();
 }
 }
 bool date_time_screen_is_active(){return screen&&lv_screen_active()==screen;}

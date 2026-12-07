@@ -1,4 +1,5 @@
 #include "../../src/config_backup.h"
+#include "../../src/timezone.h"
 #include "../../src/firmware_version.h"
 #include "../../src/panel_api.h"
 #include "../../src/memory_manager.h"
@@ -390,6 +391,19 @@ int main(){
     CHECK(api_client_history_count()>0);
     CHECK(panel_api_dispatch(false,"/api/profiles","").body.find("\"history\"")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/profile/remove","0").status==200);
+    // Date & Time reports current watch clock, offset, age and GPS progress.
+    {
+        auto old=timezone_config();
+        auto time=panel_api_dispatch(false,"/api/time","");CHECK(time.status==200);
+        CHECK(time.body.find("\"clock_local\"")!=std::string::npos&&time.body.find("\"gps_timeout_s\":300")!=std::string::npos);
+        CHECK(panel_api_dispatch(true,"/api/time/manual","2026-03-08T02:30:00\n1\n0\n1\n0\n1\npool.ntp.org\n").status==409);
+        CHECK(timezone_config().zone==old.zone&&timezone_config().source==old.source);
+        CHECK(panel_api_dispatch(true,"/api/time/manual","2026-12-07T10:30:00\n1\n0\n1\n0\n1\npool.ntp.org\n").status==200);
+        time=panel_api_dispatch(false,"/api/time","");
+        CHECK(time.body.find("\"last_sync_source\":1")!=std::string::npos&&time.body.find("\"utc_offset\":-300")!=std::string::npos);
+        CHECK(time.body.find("2026-12-07T10:30:00")!=std::string::npos);
+        CHECK(timezone_save(old));
+    }
     // Strict same-build checks, corruption rejection, and actual restore with PIN.
     CHECK(panel_api_dispatch(false,"/api/status","").body.find(TWATCH_FW_VERSION)!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);

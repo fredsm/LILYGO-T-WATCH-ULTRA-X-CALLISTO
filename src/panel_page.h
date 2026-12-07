@@ -58,7 +58,7 @@ const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undef
 let sessionInfo=null;
 function button(text,fn){let b=node('button',text);b.onclick=fn;return b}
 let fieldId=0;
-function row(label,control){let d=node('div',undefined,'row'),l=node('label',label);if(!control.id)control.id='field-'+(++fieldId);l.htmlFor=control.id;d.append(l,control);view.append(d)}
+function row(label,control){let d=node('div',undefined,'row'),l=node('label',label);if(!control.id)control.id='field-'+(++fieldId);l.htmlFor=control.id;d.append(l,control);view.append(d);return d}
 function valueRow(label,value){let d=node('div',undefined,'row');d.append(node('span',label,'muted'),node('strong',String(value)));view.append(d)}
 function select(values,current,onchange){let s=node('select');for(let [v,t] of values){let o=node('option',t);o.value=v;s.append(o)}s.value=current;s.onchange=()=>onchange(s.value);return s}
 function table(cols,rows,target=view){let t=node('table',undefined,'responsive'),head=node('thead'),h=node('tr'),body=node('tbody');for(let x of cols){let th=node('th',x);th.scope='col';h.append(th)}head.append(h);t.append(head,body);for(let r of rows){let tr=node('tr');r.forEach((v,i)=>{let d=node('td'),value=node('div',undefined,'cell-value');d.dataset.label=cols[i]||'';if(v instanceof Node){value.append(v);if(v instanceof Element&&(v.matches('button')||v.querySelector('button')))d.classList.add('actions')}else value.textContent=v;d.append(value);tr.append(d)});body.append(tr)}target.append(t)}
@@ -177,7 +177,74 @@ function timeToolsView(data){
  if(data.calendar_available){view.append(node('h3','Calendar'));let body=node('div'),month=new Date(data.year,data.month-1,1);function draw(){body.replaceChildren(node('strong',month.toLocaleDateString(undefined,{month:'long',year:'numeric'})));let g=node('div');g.style.cssText='display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;max-width:460px;margin:10px 0';for(let d of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])g.append(node('span',d,'muted'));for(let i=0;i<month.getDay();i++)g.append(node('span',''));for(let d=1;d<=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();d++){let cell=node('span',String(d));cell.style.padding='7px';if(month.getFullYear()===data.year&&month.getMonth()+1===data.month&&d===data.day)cell.style.cssText+=';background:#12483e;border-radius:6px;color:var(--accent)';g.append(cell)}body.append(g)}view.append(button('Previous month',()=>{month.setMonth(month.getMonth()-1);draw()}),button('Today',()=>{month=new Date(data.year,data.month-1,1);draw()}),button('Next month',()=>{month.setMonth(month.getMonth()+1);draw()}),body);draw()}
 }
 function gpsStatusView(data){let g=node('div',undefined,'grid');g.append(metric('GPS radio',data.powered?'On':'Off'),metric('Fix',data.fix?'Available':'No fix'),metric('Satellites',data.satellites),metric('Fix age',data.fix_age_ms<0?'—':Math.round(data.fix_age_ms/1000)+' s'));view.append(g,node('p','GPS owners: '+(data.owners.join(', ')||'None')),node('p','Manual GPS control changes only the manual lease. Other tools retain their GPS leases. Precise location is not exposed.','muted'),button(data.manual?'Release manual GPS':'Start manual GPS',()=>action('gps/manual',data.manual?'0':'1')),button('Refresh',render))}
-function timeView(data){let source=select(['RTC','Manual','GPS','NTP'].map((x,i)=>[i,x]),data.source,()=>{}),interval=select(['Manual','On connection','Hourly','Daily'].map((x,i)=>[i,x]),data.interval,()=>{}),zone=select(['Fixed','Eastern','Central','Mountain','Pacific','Alaska','Hawaii','London','Central Europe','India','Japan','GPS estimated'].map((x,i)=>[i,x]),data.zone,()=>{});row('Time source',source);row('Refresh interval',interval);row('Time zone',zone);let offset=input('Fixed offset (minutes)',data.offset,'number'),dst=node('input');dst.type='checkbox';dst.checked=data.dst;row('Daylight saving',dst);let primary=input('Primary NTP',data.primary),secondary=input('Secondary NTP',data.secondary);view.append(node('p',data.status),button('Save',()=>action('time',[source.value,interval.value,zone.value,offset.value,dst.checked?1:0,primary.value,secondary.value].join('\n'))),button('Sync now',()=>action('time/sync','')));let manual=input('Manual local time','','datetime-local');manual.step=1;view.append(button('Set manual time',()=>{let t=manual.value;if(t.length===16)t+=':00';if(t&&confirm('Set the watch clock?'))action('time/manual',t)}))}
+// Date & Time: the display is extrapolated from the watch, never the phone's
+// timezone. Poll only while a sync is active; preserve unsaved form inputs.
+let dateTimeLive=null;
+function timeView(data){
+ const sourceNames=['RTC only','Manual','GPS (offline)','NTP (Wi-Fi)'],zones=['Fixed UTC offset','America/New_York','America/Chicago','America/Denver','America/Los_Angeles','America/Anchorage','Pacific/Honolulu','Europe/London','Central Europe','Asia/Kolkata','Asia/Tokyo','GPS estimate'];
+ const clock=node('strong'),utc=node('span'),last=node('span'),state=node('span');
+ const summary=node('div');summary.className='metric';summary.append(node('span','Watch local time','muted'),clock,utc);view.append(summary);
+ const statusRow=node('p');statusRow.append(node('strong','Status: '),state);const lastRow=node('p');lastRow.append(node('strong','Last sync: '),last);view.append(statusRow,lastRow);
+ const source=select(sourceNames.map((x,i)=>[i,x]),data.source,changed);
+ const interval=select(['Manual only','On connection / GPS fix','Hourly','Daily'].map((x,i)=>[i,x]),data.interval,changed);
+ const zone=select(zones.map((x,i)=>[i,x]),data.zone,changed);
+ row('Time source',source);
+ const intervalRow=row('Sync interval',interval),hint=node('p','','section-note');view.append(hint);
+ const primary=input('Primary NTP server',data.primary),secondary=input('Secondary NTP server (optional)',data.secondary);
+ primary.maxLength=secondary.maxLength=95;
+ const ntpHint=node('p','Use a LAN hostname or IP for local-only synchronization.','section-note');view.append(ntpHint);
+ row('Timezone',zone);
+ const offsetText=m=>{let a=Math.abs(m);return 'UTC'+(m<0?'-':'+')+String(Math.floor(a/60)).padStart(2,'0')+':'+String(a%60).padStart(2,'0')};
+ let offsets=[];for(let m=-720;m<=840;m+=15)offsets.push([m,offsetText(m)]);
+ const offset=select(offsets,data.offset,changed),offsetRow=row('UTC offset',offset),dst=node('input');dst.type='checkbox';dst.checked=data.dst;dst.onchange=changed;
+ const dstRow=row('Regional daylight saving',dst),zoneHint=node('p','','section-note');view.append(zoneHint);
+ const manual=input('Local date and time',data.clock_local||'','datetime-local');manual.step=1;manual.min='2020-01-01T00:00';manual.max='2060-12-31T23:59:59';
+ const manualButton=button('Set local time',()=>{let t=manual.value;if(t.length===16)t+=':00';if(!t||!manual.checkValidity()){msg.textContent='Enter valid local date and time';return}if(confirm('Set the watch clock?'))work(()=>api('time/manual',t+'\n'+payload()))});
+ const saveButton=button('Save settings',()=>action('time',payload()));
+ const syncButton=button('Sync now',()=>work(async()=>{await api('time',payload());await api('time/sync','')}));
+ const refreshButton=button('Refresh status',()=>work(async()=>{const next=await api('time');if(dateTimeLive===live)update(next)},false));
+ view.append(manualButton,saveButton,syncButton,refreshButton);
+ let dirty=false;
+ function dstSupported(){let z=Number(zone.value);return (z>=1&&z<=5)||z===7||z===8}
+ function payload(){let src=Number(source.value);return [source.value,src>=2?interval.value:data.interval,zone.value,Number(zone.value)===0?offset.value:data.offset,dstSupported()?(dst.checked?1:0):(data.dst?1:0),src===3?primary.value.trim():data.primary,src===3?secondary.value.trim():data.secondary].join('\n')}
+ function visibility(){
+   let src=Number(source.value),z=Number(zone.value);
+   intervalRow.hidden=hint.hidden=src<2;
+   primary.parentElement.hidden=secondary.parentElement.hidden=ntpHint.hidden=src!==3;
+   offsetRow.hidden=z!==0;dstRow.hidden=!dstSupported();
+   manual.parentElement.hidden=manualButton.hidden=src!==1;syncButton.hidden=src<2;
+   hint.textContent=src===2?'Automatic sync reuses GPS fixes. Sync now waits up to 5 min.':'Requires connected WiFi. Sync now uses the configured NTP servers.';
+   zoneHint.textContent=z===11?'GPS estimates longitude only; select a region for exact DST.':'Regional DST rules apply only to supported regions.';
+   syncButton.disabled=!!live.running&&!dirty;
+ }
+ function changed(){dirty=true;visibility()}
+ primary.oninput=secondary.oninput=changed;
+ const duration=s=>s<60?s+' sec ago':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' hr ago':Math.floor(s/86400)+' d ago';
+ const live={stamp:seq,received:0,clockMs:NaN,running:false,pollAt:0,polling:false,update,tick};
+ dateTimeLive=live;
+ function update(next){
+   live.received=performance.now();live.pollAt=live.received;live.clockMs=next.clock_local?Date.parse(next.clock_local+'Z'):NaN;
+   live.running=!!next.running;live.info=next;utc.textContent=next.clock_local?' '+offsetText(Number(next.utc_offset)):'';
+   state.textContent=next.status||'—';syncButton.disabled=live.running&&!dirty;tick();
+ }
+ function tick(){
+   syncButton.disabled=live.running&&!dirty;
+   let elapsed=Math.max(0,Math.floor((performance.now()-live.received)/1000)),info=live.info;
+   clock.textContent=Number.isFinite(live.clockMs)?new Date(live.clockMs+elapsed*1000).toISOString().slice(0,19).replace('T',' '):'Clock unavailable';
+   last.textContent=info.last_sync_valid?(sourceNames[info.last_sync_source]||'Unknown')+' · '+duration(Math.max(0,info.last_sync_age_s)+elapsed)+' · '+info.last_sync_utc:'None this boot';
+   if(info.gps_elapsed_s>=0&&live.running){let total=info.gps_timeout_s||300,n=Math.min(total,info.gps_elapsed_s+elapsed);state.textContent='GPS seeking '+Math.floor(n/60)+':'+String(n%60).padStart(2,'0')+' / '+Math.floor(total/60)+':'+String(total%60).padStart(2,'0')}
+ }
+ update(data);visibility();
+}
+setInterval(async()=>{
+ const live=dateTimeLive;if(!live||tab!=='Date & Time'||live.stamp!==seq||!token||document.hidden)return;
+ live.tick();
+ if(!live.running||live.polling||busy||rendering||performance.now()-live.pollAt<2500)return;
+ live.polling=true;live.pollAt=performance.now();
+ try{let next=await api('time');if(dateTimeLive===live&&live.stamp===seq&&tab==='Date & Time')live.update(next)}
+ catch(e){if(dateTimeLive===live&&live.stamp===seq){msg.textContent=e.message;live.running=false;live.tick()}}
+ finally{live.polling=false}
+},1000);
 async function addonWork(path,value){await work(async()=>{let r=await request('addon/'+path,value);if(r.code===202){for(let i=0;i<300;i++){let a=await api('addons');if(!a.busy){msg.textContent=a.status;if(a.status!=='OK'&&a.status!=='Ok'&&a.status!=='Ready')alert(a.status);return}await new Promise(resolve=>setTimeout(resolve,500))}throw Error('Add-on operation still running')}})}
 function addonsView(data){if(!data.available){view.append(node('p','Add-on SDK not included in this firmware.'));return}view.append(node('p',data.busy?'Working…':data.status),node('p',data.trusted?'Publisher: '+data.fingerprint:'Trust the publisher on the watch before installing packages.','muted'),button('Load',()=>addonWork('load','')),button('Refresh catalog',()=>addonWork('refresh','')),button('Install from HTTPS URL',()=>{let url=prompt('Signed package URL');if(url)addonWork('direct',url)}),button('Install SD package',()=>{let name=prompt('Signed .twp filename in /Addons');if(name)addonWork('sd',name)}));let src=input('Catalog URL',data.source);view.append(button('Save source',()=>addonWork('source',src.value)));table(['Installed','Version','Action'],data.installed.map(p=>{let b=node('div');b.append(button('Tools',()=>work(async()=>{let rows=await api('addon/details',p.id);view.replaceChildren(node('h2',p.name||p.id));table(['Tool','Enabled','Auto-start','Grants','Action'],rows.map(c=>{let e=node('input'),a=node('input');e.type=a.type='checkbox';e.checked=c.enabled;a.checked=c.auto_start;e.onchange=()=>addonWork('enable',[p.id,c.id,e.checked?1:0].join('\n'));a.onchange=()=>addonWork('autostart',[p.id,c.id,a.checked?1:0].join('\n'));return[c.id,e,a,c.grants,button('Stop',()=>addonWork('stop',[p.id,c.id,0].join('\n')))]}));view.append(button('Back',render))},false)),button('Remove',()=>{if(confirm('Remove '+p.id+'?'))addonWork('remove',p.id)}));if(p.rollback)b.append(button('Rollback',()=>{if(confirm('Rollback '+p.id+'?'))addonWork('rollback',p.id)}));return[p.name||p.id,p.version,b]}));table(['Catalog package','Version','Action'],data.catalog.map(p=>[p.name||p.id,p.version,button('Install / update',()=>addonWork('install',p.id))]))}
 function profileEditor(p){view.replaceChildren(node('h2','API profile '+(p.slot+1)),node('p','Use Vault API records for secret headers: Username = exact header name; Detail = exact HTTPS origin (scheme, host and optional port); grant API Tools for permitted lock. Never put secrets in the URL or body.','muted'));let name=input('Name',p.name||''),url=input('URL',p.url||'https://'),method=select(['GET','POST','PUT','PATCH','DELETE'].map((x,i)=>[i,x]),p.method||0,()=>{});row('Method',method);let body=longInput('JSON body (non-secret)',p.body||''),interval=input('Run every N minutes (0=manual, 5–1440)',p.interval||0,'number'),h1=input('Header 1 name',p.header1||''),r1=input('Header 1 Vault reference',p.ref1||''),h2=input('Header 2 name',p.header2||''),r2=input('Header 2 Vault reference',p.ref2||'');view.append(button('Save',()=>{if(Number(interval.value)>0&&!confirm('Enable periodic requests while the watch is unlocked?'))return;action('profile/save',[p.slot,name.value,method.value,url.value,body.value,interval.value,h1.value,r1.value,h2.value,r2.value].map(x=>encodeURIComponent(String(x))).join('\n'))}),button('Cancel',render))}
@@ -327,7 +394,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&share){clo
 window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{})});
 async function api(path,body){return (await request(path,body)).value}
 async function action(path,value){if(busy)return;busy=true;try{await api(path,value);msg.textContent='Updated';}catch(e){msg.textContent=e.message}finally{busy=false}await render()}
-function logout(){setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
+function logout(){dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
 $('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disabled=true;try{
     let username=$('username').value,password=$('password').value,code=$('token').value.trim();
     if(!username||!password||!/^[0-9]{6}$/.test(code)||/[\r\n]/.test(username+password))throw Error('Enter username, password and six-digit code');
@@ -343,7 +410,7 @@ const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Se
 const allowedViewOnly=new Set(['Dashboard','Screen Share','Memory Details','Diagnostics','Network Activity Log']);
 const direct={'Layout Manager':'Layout Manager','Task Manager':'Task Manager','Memory Details':'Memory Details','SD Manager':'SD Manager','Date & Time':'Date & Time','Time Tools':'Time Tools','WiFi':'WiFi','Vault':'Vault','IDWallet':'IDWallet','API Tools':'API Tools','Meshtastic':'Meshtastic','GPS':'GPS','tool:gps/status':'GPS','tool:time/alarm':'Time Tools','tool:time/timer':'Time Tools','tool:time/stopwatch':'Time Tools','tool:time/calendar':'Time Tools','tool:wifi-audit/network-activity':'Network Activity Log','LoRa Radio':'LoRa','Bluetooth':'Bluetooth','NFC':'NFC'};
 const restricted=new Set(['Panel','NFC','tool:nfc/reader','tool:nfc/mifare','tool:nfc/emulator','tool:nfc/saved','tool:api/dongle','BLE Spoof','tool:ble-spoof/tests','tool:ble-spoof/rid','Mouse','tool:wifi-audit/evil-twin','tool:wifi-audit/pwn','tool:wifi-audit/deauth','tool:wifi-audit/arp-mitm','tool:wifi-audit/wpa3-sae']);
-function navigate(name){if(busy)return;if(tab!==name){closeShare();seq++;tab=name}setMenu(false);if(mobileMenu.matches)window.scrollTo(0,0);render()}
+function navigate(name){if(busy)return;if(name!=='Date & Time')dateTimeLive=null;if(tab!==name){closeShare();seq++;tab=name}setMenu(false);if(mobileMenu.matches)window.scrollTo(0,0);render()}
 for(let [heading,items] of Object.entries(groups)){
  let group=node('details');group.open=true;group.append(node('summary',heading));
  for(let name of items){let b=button(name,()=>navigate(name));b.dataset.tab=name;group.append(b)}$('tabs').append(group)
@@ -382,7 +449,7 @@ function installedToolsView(data){
  },false)));
 }
 async function render(){if(!token||busy)return;if(rendering){rerender=true;return}rendering=true;view.inert=true;try{do{rerender=false;await closingShare;if(!token)break;await renderPage()}while(rerender&&token&&!busy)}finally{rendering=false;view.inert=false}}
-async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;try{
+async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;if(name!=='Date & Time')dateTimeLive=null;try{
  if(name==='Backup & Restore'){view.replaceChildren(node('h2',name));highlight('Settings');$('menu-toggle').textContent='☰ Backup & Restore';backupsView();return}
  if(name==='SD Manager'||name==='IDWallet'){busy=true;try{view.replaceChildren(node('h2',name));highlight(name);if(name==='SD Manager')await filesView();else await cardsView()}finally{busy=false}return}
  if(name==='Screen Share'){view.replaceChildren(node('h2',name));highlight(name);screenView();return}

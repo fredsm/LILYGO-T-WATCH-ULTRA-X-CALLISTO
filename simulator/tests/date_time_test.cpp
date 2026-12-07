@@ -76,7 +76,23 @@ int main(){
     CHECK(timezone_last_sync(&utc,&s)&&s==TimeSource::Gps);
     CHECK(gps_manager_has_owner(GpsClient::Manual)&&!gps_manager_has_owner(GpsClient::TimeSync));
     CHECK(timezone_config().offset_minutes==-300);
+    CHECK(timezone_last_sync_age_seconds()>=0);
+    lv_tick_inc(60000);CHECK(timezone_last_sync_age_seconds()>=60);
+    char age[32];timezone_format_sync_age(age,sizeof(age));CHECK(strstr(age,"min ago"));
+    // Automatic sync never powers the receiver, and a manual request reuses
+    // the existing lease without resetting its five-minute acquisition window.
+    CHECK(timezone_sync_now());lv_tick_inc(120000);timezone_bg_tick();
+    CHECK(timezone_running()&&timezone_gps_elapsed_seconds()==120);
+    CHECK(strstr(timezone_status(),"2:00 / 5:00"));
+    CHECK(timezone_sync_now());lv_tick_inc(179000);timezone_bg_tick();
+    CHECK(timezone_running()&&timezone_gps_elapsed_seconds()==299);
+    lv_tick_inc(1000);timezone_bg_tick();
+    CHECK(!timezone_running()&&timezone_gps_elapsed_seconds()==-1);
+    CHECK(!strcmp(timezone_status(),"GPS sync timed out"));
+    CHECK(gps_manager_has_owner(GpsClient::Manual)&&!gps_manager_has_owner(GpsClient::TimeSync));
+    struct tm last{};CHECK(timezone_last_sync(&last,&s)&&s==TimeSource::Gps&&last.tm_hour==14);
     gps_manager_release(GpsClient::Manual);
+    timezone_bg_tick();CHECK(!gps_manager_powered());
     CHECK(timezone_sync_now()&&gps_manager_has_owner(GpsClient::TimeSync));
     gps_manager_force_off();timezone_bg_tick();CHECK(!timezone_running()&&!gps_manager_has_owner(GpsClient::TimeSync));
     // Dedicated settings entry plus shared registry, preserving settings origin.
@@ -86,6 +102,14 @@ int main(){
     auto* row=lv_obj_get_parent(title);auto* open=find(row,"Open");CHECK(open);
     lv_obj_send_event(lv_obj_get_parent(open),LV_EVENT_CLICKED,nullptr);
     CHECK(date_time_screen_is_active()&&find(lv_screen_active(),"Save settings"));
+    auto* primary=find(lv_screen_active(),"Primary NTP server");CHECK(primary);
+    CHECK(lv_obj_has_flag(lv_obj_get_parent(primary),LV_OBJ_FLAG_HIDDEN));
+    auto* source_label=find(lv_screen_active(),"Time source");CHECK(source_label);
+    auto* source_dd=lv_obj_get_child(lv_obj_get_parent(source_label),lv_obj_get_index(source_label)+1);
+    lv_dropdown_set_selected(source_dd,unsigned(TimeSource::Ntp));lv_obj_send_event(source_dd,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(!lv_obj_has_flag(lv_obj_get_parent(primary),LV_OBJ_FLAG_HIDDEN));
+    lv_dropdown_set_selected(source_dd,unsigned(TimeSource::Rtc));lv_obj_send_event(source_dd,LV_EVENT_VALUE_CHANGED,nullptr);
+    auto* sync=find(lv_screen_active(),"Sync now");CHECK(sync&&lv_obj_has_flag(lv_obj_get_parent(sync),LV_OBJ_FLAG_HIDDEN));
     CHECK(date_time_screen_back()&&settings_screen_is_active());
     CHECK(tool_catalog_open(ToolId::DateTime)&&date_time_screen_is_active());
     CHECK(date_time_screen_back());

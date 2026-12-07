@@ -207,17 +207,32 @@ PanelReply mesh_config(){
     auto m=mesh_privacy_load();PanelReply r;r.body="{\"identity\":";r.body+=meshtastic_announce_enabled()?"true":"false";flag(r.body,"telemetry",meshtastic_telemetry_enabled());flag(r.body,"position",meshtastic_position_sharing_enabled());number(r.body,"identity_interval",m.identity_interval);number(r.body,"telemetry_interval",m.telemetry_interval);number(r.body,"position_interval",m.position_interval);r.body+='}';return r;
 }
 PanelReply time_config(){
-    auto c=timezone_config();PanelReply r;r.body="{\"source\":"+std::to_string(unsigned(c.source));number(r.body,"interval",unsigned(c.interval));number(r.body,"zone",unsigned(c.zone));number(r.body,"offset",c.offset_minutes);flag(r.body,"dst",c.daylight);field(r.body,"primary",c.primary);field(r.body,"secondary",c.secondary);field(r.body,"status",timezone_status());r.body+='}';return r;
+    const auto& c=timezone_config();PanelReply r;auto& b=r.body;b="{\"source\":"+std::to_string(unsigned(c.source));
+    number(b,"interval",unsigned(c.interval));number(b,"zone",unsigned(c.zone));number(b,"offset",c.offset_minutes);flag(b,"dst",c.daylight);
+    field(b,"primary",c.primary);field(b,"secondary",c.secondary);field(b,"status",timezone_status());flag(b,"running",timezone_running());
+    number(b,"gps_elapsed_s",timezone_gps_elapsed_seconds());number(b,"gps_timeout_s",TIMEZONE_GPS_WAIT_MS/1000u);
+    struct tm utc{};status_cache_clock(&utc);char local[24]={};
+    if(status_cache_snapshot().clock_valid){number(b,"utc_offset",timezone_offset_minutes(c,utc));timezone_localize(&utc);strftime(local,sizeof(local),"%Y-%m-%dT%H:%M:%S",&utc);}
+    else number(b,"utc_offset",c.offset_minutes);
+    field(b,"clock_local",local);
+    struct tm last{};TimeSource last_source=TimeSource::Rtc;char stamp[32]={};
+    bool synced=timezone_last_sync(&last,&last_source);
+    if(synced)strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M:%S UTC",&last);
+    flag(b,"last_sync_valid",synced);field(b,"last_sync_utc",stamp);number(b,"last_sync_source",unsigned(last_source));number(b,"last_sync_age_s",timezone_last_sync_age_seconds());b+='}';return r;
 }
 bool tokens(const std::string& body,std::vector<std::string>& parts,size_t max){
     size_t pos=0;while(true){if(parts.size()>=max)return false;auto end=body.find('\n',pos);parts.push_back(body.substr(pos,end==body.npos?body.npos:end-pos));if(end==body.npos)return true;pos=end+1;}
 }
-PanelReply save_time(const std::string& body){
-    std::vector<std::string> a;if(!tokens(body,a,7)||a.size()!=7)return reply(400,"Invalid timezone settings");
+bool parse_time_config(const std::string& body,DateTimeConfig& c){
+    std::vector<std::string> a;if(!tokens(body,a,7)||a.size()!=7)return false;
     unsigned src,interval,zone,offset;
     bool negative=!a[3].empty()&&a[3][0]=='-';
-    if(!numeric(a[0],3,src)||!numeric(a[1],3,interval)||!numeric(a[2],unsigned(TimeZoneMode::Count)-1,zone)||!numeric(negative?a[3].substr(1):a[3],840,offset)||(a[4]!="0"&&a[4]!="1")||a[5].size()>=96||a[6].size()>=96)return reply(400,"Invalid timezone settings");
-    DateTimeConfig c=timezone_config();c.source=TimeSource(src);c.interval=TimeInterval(interval);c.zone=TimeZoneMode(zone);c.offset_minutes=negative?-int(offset):int(offset);c.daylight=a[4]=="1";strcpy(c.primary,a[5].c_str());strcpy(c.secondary,a[6].c_str());
+    if(!numeric(a[0],3,src)||!numeric(a[1],3,interval)||!numeric(a[2],unsigned(TimeZoneMode::Count)-1,zone)||!numeric(negative?a[3].substr(1):a[3],840,offset)||(a[4]!="0"&&a[4]!="1")||a[5].size()>=96||a[6].size()>=96)return false;
+    c=timezone_config();c.source=TimeSource(src);c.interval=TimeInterval(interval);c.zone=TimeZoneMode(zone);c.offset_minutes=negative?-int(offset):int(offset);c.daylight=a[4]=="1";strcpy(c.primary,a[5].c_str());strcpy(c.secondary,a[6].c_str());
+    return timezone_config_valid(c);
+}
+PanelReply save_time(const std::string& body){
+    DateTimeConfig c;if(!parse_time_config(body,c))return reply(400,"Invalid timezone settings");
     return reply(timezone_save(c)?200:400,"Date and time settings");
 }
 template<size_t N>bool copy_field(char (&dest)[N],const std::string& value){if(value.size()>=N)return false;memcpy(dest,value.c_str(),value.size()+1);return true;}
@@ -376,13 +391,17 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         }
         if(!strcmp(path,"/api/time"))return save_time(body);
         if(!strcmp(path,"/api/time/manual")){
+            const auto split=body.find('\n');
+            const auto stamp=body.substr(0,split);
             int year,month,day,hour,minute,second;char rest=0;
-            if(sscanf(body.c_str(),"%d-%d-%dT%d:%d:%d%c",&year,&month,&day,&hour,&minute,&second,&rest)!=6||
-                year<2020||year>2099||month<1||month>12||day<1||day>31||hour<0||hour>23||minute<0||minute>59||second<0||second>59)return reply(400,"Invalid local time");
+            if(sscanf(stamp.c_str(),"%d-%d-%dT%d:%d:%d%c",&year,&month,&day,&hour,&minute,&second,&rest)!=6||
+                year<2020||year>2060||month<1||month>12||day<1||day>31||hour<0||hour>23||minute<0||minute>59||second<0||second>59)return reply(400,"Invalid local time");
             struct tm local{};local.tm_year=year-1900;local.tm_mon=month-1;local.tm_mday=day;local.tm_hour=hour;local.tm_min=minute;local.tm_sec=second;
-            auto c=timezone_config();return reply(timezone_set_manual(local,c)?200:409,"Set time");
+            auto c=timezone_config();
+            if(split!=body.npos&&(!parse_time_config(body.substr(split+1),c)||c.source!=TimeSource::Manual))return reply(400,"Invalid manual time settings");
+            return reply(timezone_set_manual(local,c)?200:409,"Set time");
         }
-        if(!strcmp(path,"/api/time/sync")&&body.empty())return reply(timezone_sync_now()?200:409,"Time sync request");
+        if(!strcmp(path,"/api/time/sync")&&body.empty()){bool ok=timezone_sync_now();return reply(ok?200:409,timezone_status());}
         if(!strcmp(path,"/api/wifi/autoconnect")&&(body=="0"||body=="1"))return reply(wifi_creds_set_autoconnect(body=="1",false)?200:503,"Auto-connect preference; current link unchanged");
         if(!strcmp(path,"/api/wifi/scan")&&body.empty())return reply(webpanel_mode()==PanelMode::Lan&&wifi_discovery_start()?200:409,"Scan needs available LAN radio");
         if(!strcmp(path,"/api/weather/refresh")&&body.empty())return reply(weather_fetch_async()?200:409,"Weather refresh requested");

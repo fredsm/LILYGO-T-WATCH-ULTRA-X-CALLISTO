@@ -29,7 +29,7 @@ void clock_screen_refresh();
 namespace {
 DateTimeConfig cfg;
 bool legacy_manual=false, loaded=false, requested=false, gps_waiting=false, synced=false, attempted=false, attempt_ok=false;
-uint32_t gps_started=0, last_attempt=0;
+uint32_t gps_started=0, last_attempt=0, last_sync_at=0;
 std::atomic<uint32_t> generation{1};
 // Logging and mesh workers can localize UTC without racing UI config edits.
 std::atomic<uint32_t> display_zone{uint32_t(TimeZoneMode::GpsEstimate)|(1u<<8)|(720u<<16)};
@@ -41,7 +41,7 @@ bool previous_wifi=false, previous_gps=false;
 struct tm last_utc={};
 TimeSource last_source=TimeSource::Rtc;
 const char* status="Not synchronized";
-constexpr uint32_t GPS_WAIT_MS=120000;
+char gps_progress[48];
 constexpr uint32_t RETRY_MS=60000;
 bool valid_date(const struct tm& t){
     if(t.tm_year<120||t.tm_year>160||t.tm_mon<0||t.tm_mon>11||t.tm_mday<1||t.tm_mday>31||t.tm_hour<0||t.tm_hour>23||t.tm_min<0||t.tm_min>59||t.tm_sec<0||t.tm_sec>59)return false;
@@ -98,7 +98,7 @@ void apply_utc(const struct tm& t,TimeSource source){
 #ifndef TWATCH_SIMULATOR
     struct timeval tv={epoch(t),0};settimeofday(&tv,nullptr); // TLS and other UTC consumers
 #endif
-    last_utc=t;last_source=source;synced=true;status="Synchronized";clock_screen_refresh();
+    last_utc=t;last_source=source;last_sync_at=millis();synced=true;status="Synchronized";clock_screen_refresh();
 }
 uint32_t cadence(){return cfg.interval==TimeInterval::Hourly?3600000u:86400000u;}
 bool periodic(){return cfg.interval==TimeInterval::Hourly||cfg.interval==TimeInterval::Daily;}
@@ -255,18 +255,22 @@ void timezone_gps_fix(const struct tm& utc,double lat,double lon){
         if(offset!=cfg.offset_minutes){auto next=cfg;next.offset_minutes=offset;if(persist(next)){cfg=next;publish_zone();clock_screen_refresh();}}
     }
     if(cfg.source!=TimeSource::Gps)return;
+    if(!previous_gps&&cfg.interval==TimeInterval::OnConnection)attempted=false;
+    previous_gps=true;
     if(!requested&&!(cfg.interval==TimeInterval::OnConnection&&!attempted)&&!(periodic()&&(!attempted||uint32_t(millis()-last_attempt)>=cadence())))return;
     requested=false;attempted=true;last_attempt=millis();gps_waiting=false;gps_manager_release(GpsClient::TimeSync);
     apply_utc(utc,TimeSource::Gps);
 }
 bool timezone_sync_now(){
     if(cfg.source==TimeSource::Gps){
+        // An existing lease already protects the fix in progress; do not extend the deadline.
+        if(gps_waiting&&gps_manager_has_owner(GpsClient::TimeSync))return true;
         if(!gps_manager_acquire(GpsClient::TimeSync)){status="GPS unavailable or disabled";return false;}
         requested=true;gps_waiting=true;gps_started=millis();status="Waiting for GPS fix";return true;
     }
     if(cfg.source==TimeSource::Ntp){
         if(WiFi.status()!=WL_CONNECTED){status="Connect Wi-Fi first";return false;}
-        if(running.load())return false;
+        if(requested||running.load())return true;
         requested=true;status="Waiting for network";return true;
     }
     status="Select GPS or NTP first";return false;
@@ -274,11 +278,17 @@ bool timezone_sync_now(){
 void timezone_bg_tick(){
     if(!ui_task_is_owner())return;
     bool gps=gps_manager_powered();if(gps&&!previous_gps&&cfg.interval==TimeInterval::OnConnection)attempted=false;previous_gps=gps;
-    if(gps_waiting&&(!gps_manager_has_owner(GpsClient::TimeSync)||uint32_t(millis()-gps_started)>=GPS_WAIT_MS)){
-        gps_manager_release(GpsClient::TimeSync);requested=false;gps_waiting=false;status="GPS sync cancelled or timed out";
+    if(gps_waiting){
+        const bool cancelled=!gps_manager_has_owner(GpsClient::TimeSync)||!radio_mode_allows(RadioKind::Gps);
+        if(cancelled||uint32_t(millis()-gps_started)>=TIMEZONE_GPS_WAIT_MS){
+            gps_manager_release(GpsClient::TimeSync);requested=false;gps_waiting=false;
+            status=cancelled?"GPS sync cancelled":"GPS sync timed out";
+        }
     }
     bool wifi=WiFi.status()==WL_CONNECTED;
     bool event=wifi_event.exchange(false);bool connected=wifi&&(!previous_wifi||event);previous_wifi=wifi;
+    // A queued NTP request must not keep the status page polling after WiFi is lost.
+    if(cfg.source==TimeSource::Ntp&&requested&&(!wifi||!radio_mode_allows(RadioKind::Wifi))){requested=false;status="NTP cancelled: WiFi unavailable";}
     if(cfg.source==TimeSource::Ntp&&cfg.interval==TimeInterval::OnConnection&&connected&&!running.load())requested=true;
     if(cfg.source==TimeSource::Ntp&&periodic()&&wifi&&(!attempted||uint32_t(millis()-last_attempt)>=(attempt_ok?cadence():RETRY_MS)))requested=true;
     UiEvent result;
@@ -298,6 +308,38 @@ void timezone_bg_tick(){
     if(watch_tasks::start_background(worker,"tz_sync",8192,nullptr)!=pdPASS){running.store(false);status="NTP worker unavailable";}
 #endif
 }
-const char* timezone_status(){return status;}
+int32_t timezone_gps_elapsed_seconds(){
+    if(!gps_waiting)return -1;
+    const uint32_t elapsed=uint32_t(millis()-gps_started)/1000u;
+    return elapsed>TIMEZONE_GPS_WAIT_MS/1000u?TIMEZONE_GPS_WAIT_MS/1000u:elapsed;
+}
+const char* timezone_status(){
+    int32_t elapsed=timezone_gps_elapsed_seconds();
+    if(elapsed>=0){
+        snprintf(gps_progress,sizeof(gps_progress),"GPS seeking %ld:%02ld / 5:00",(long)elapsed/60,(long)elapsed%60);
+        return gps_progress;
+    }
+    return status;
+}
 bool timezone_last_sync(struct tm* utc,TimeSource* source){if(!synced)return false;if(utc)*utc=last_utc;if(source)*source=last_source;return true;}
 bool timezone_running(){return running.load()||gps_waiting||requested;}
+
+int32_t timezone_last_sync_age_seconds(){
+    if(!synced)return -1;
+    // Use UTC to handle even very long uptimes without millis wrap. If the
+    // cache is unavailable or inconsistent, keep the in-boot monotonic age.
+    struct tm now={};status_cache_clock(&now);
+    if(valid_date(now)){
+        const int64_t age=int64_t(epoch(now))-int64_t(epoch(last_utc));
+        if(age>=0&&age<=INT32_MAX)return int32_t(age);
+    }
+    return int32_t(uint32_t(millis()-last_sync_at)/1000u);
+}
+void timezone_format_sync_age(char* out,size_t size){
+    const int32_t age=timezone_last_sync_age_seconds();
+    if(age<0)snprintf(out,size,"--");
+    else if(age<60)snprintf(out,size,"%ld sec ago",(long)age);
+    else if(age<3600)snprintf(out,size,"%ld min ago",(long)age/60);
+    else if(age<86400)snprintf(out,size,"%ld hr ago",(long)age/3600);
+    else snprintf(out,size,"%ld d ago",(long)age/86400);
+}

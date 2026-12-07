@@ -17,7 +17,7 @@ used. Settings are stored as a single validated NVS record, independent of SD.
   repeated fall-back hour is interpreted as standard time.
 * **GPS (offline)** (default): use a fresh quality GPS fix if GPS is already
   powered for another purpose. Sync Now obtains a separate GPS lease, for
-  at most two minutes, and releases only that lease after success/timeout.
+  at most five minutes, and releases only that lease after success/timeout.
   Automatic GPS sync never turns on GPS.
 * **NTP (Wi-Fi)**: explicitly choose this source to allow UDP time requests.
   The primary and optional secondary host accept a DNS name or IPv4 address
@@ -32,7 +32,17 @@ RTC wake alarm. Sync Now overrides the interval. NTP uses a bounded worker,
 checks the response against the requested server and request nonce, and tries
 the secondary only if the primary fails. Changing the selected source,
 interval or servers invalidates old results. Status and the last sync
-timestamp/source are displayed for this boot. No HTTP request is made.
+timestamp/source and age are displayed for this boot. The RTC is not changed
+on a failed sync. Repeated Sync Now requests do not extend the GPS deadline.
+The GPS receiver is not restarted when another consumer has a lease.
+No HTTP request is made by the watch to synchronize time.
+
+The Panel Date & Time form mirrors the watch: NTP hosts appear only with
+NTP, interval and Sync Now with GPS/NTP, local time entry with Manual, fixed
+offset only with Fixed UTC offset, and DST only for supported regions. The
+Panel displays the watch's local time and UTC offset (not browser timezone),
+and updates GPS progress with bounded status polling only during active sync.
+Manual time entry applies the form's selected timezone and time together.
 
 ## Timezone
 
