@@ -189,6 +189,9 @@ int main(){
         std::string result="/api/data/result/"+r.body;return panel_api_dispatch(false,result.c_str(),"");
     };
     CHECK(job("browse","/\n0").status==200);
+    CHECK(job("browse","/Backups\n0").status==200);
+    CHECK(job("browse","/Backups\ninvalid").status==400);
+    CHECK(job("browse","/Backups\n0\nextra").status==400);
     CHECK(job("browse","/Vault\n0").status==403);
     CHECK(job("browse","/Screenshots\n0").status==403);
     CHECK(panel_screen_content_safe());
@@ -393,6 +396,9 @@ int main(){
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);
     std::vector<std::string> backups;CHECK(config_backup_list(backups)&&backups.size()==1);
     auto backup=backups[0];std::string why;
+    auto listed=job("browse","/Backups\n0");
+    CHECK(listed.status==200&&listed.body.find(backup)!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/data/browse",std::string(8193,'x')).status==400);
     CHECK(config_backup_inspect(backup.c_str(),why));
     auto source=*sim_sd_files["/Backups/"+backup];
     auto incompatible=source;incompatible.replace(incompatible.find(TWATCH_FW_VERSION),strlen(TWATCH_FW_VERSION),"9.9.9");

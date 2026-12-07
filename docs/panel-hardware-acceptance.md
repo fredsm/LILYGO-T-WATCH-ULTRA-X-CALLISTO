@@ -33,6 +33,9 @@ destructive tests.**
   Perform a longer two-hour mixed-use soak and record reboots, failed requests,
   idle/active heap, largest free internal block, and capture/transfer latency.
 
+- Check sidebar order and vertical scrolling on desktop and phone; open each radio page and use the available watch-style controls.
+- Open Settings → Backup & Restore repeatedly: opening the page must not submit an SD job. Select List backups / Refresh separately and check the empty and populated cases. Create a configuration backup, inspect it, download it, then restore the same-build backup with physical PIN approval on a test SD. Repeat with low available SRAM and confirm the panel reports memory/storage busy rather than resetting. Record reset reason and stack high-water marks if a reset occurs.
+
 ## Recording results
 
 | Build / mode | Duration | Resets | Largest SRAM before/after | PSRAM before/after | Notes |

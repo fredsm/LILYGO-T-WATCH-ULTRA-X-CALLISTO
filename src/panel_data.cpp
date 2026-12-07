@@ -120,7 +120,7 @@ bool base64url(const std::string& text,uint8_t* out,size_t& len){
         bits=(bits<<6)|unsigned(v);count+=6;if(count>=8){count-=8;if(len>=upload_chunk)return false;out[len++]=uint8_t(bits>>count);bits&=(1u<<count)-1;}}
     return bits==0;
 }
-PanelReply browse(const std::string& p,size_t page){
+__attribute__((noinline)) PanelReply browse(const std::string& p,size_t page){
     PanelReply r;auto& s=r.body;s="{\"entries\":[";size_t skip=page*32,count=0;bool more=false;
     auto add=[&](const std::string& name,bool dir,uint64_t size){
         if(!segment(name))return true;
@@ -128,6 +128,7 @@ PanelReply browse(const std::string& p,size_t page){
         if(skip){--skip;return true;}if(count>=32){more=true;return false;}
         if(count++)s+=',';s+="{\"name\":";quote(s,name);boolean(s,"directory",dir);boolean(s,"protected",blocked);boolean(s,"writable",path_ok(full,true,false));num(s,"size",blocked?0:size);s+='}';return true;
     };
+    if(p=="/Backups"&&!SD.exists(p.c_str())){s+="]";boolean(s,"more",false);s+='}';return r;}
     if(!path_ok(p,false)||!directory(p))return response(403,"Folder not shared or unavailable");
     else{
 #ifdef TWATCH_SIMULATOR
@@ -257,9 +258,8 @@ bool settings_file_valid(File& f,size_t size){
         if(b=='\n'){if(!validate())return false;used=0;}else{if(used>=sizeof(line)-1)return false;line[used++]=char(b);}}
     return (!used||validate())&&seen!=0;
 }
-PanelReply transfer(const Job& j,const std::vector<std::string>& a){
+__attribute__((noinline)) PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     size_t n=0;
-    if(j.op==Op::Browse&&a.size()==2&&number(a[1],10000,n))return browse(a[0],n);
     if(a.empty()||(!approved_file(j,a[0])&&!path_ok(a[0],j.op!=Op::Read&&j.op!=Op::ReadBinary,false)))return response(403,"Path not shared");
     const auto& path=a[0];
     if(j.op==Op::Stat&&a.size()==1){auto f=SD.open(path.c_str(),FILE_READ);if(!f||directory(path))return response(404,"File unavailable");PanelReply r;r.body=std::to_string(f.size());f.close();return r;}
@@ -331,7 +331,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     }
     return response(400,"Invalid file operation");
 }
-PanelReply cards(const Job& j,const std::vector<std::string>& a){
+__attribute__((noinline)) PanelReply cards(const Job& j,const std::vector<std::string>& a){
     if(j.op==Op::Cards&&a.size()==1){
         size_t page=0;if(!number(a[0],3,page))return response(400,"Invalid page");
         std::vector<idwallet::Entry> all;if(!idwallet::list(all))return response(503,"IDWallet unavailable");
@@ -360,7 +360,7 @@ PanelReply cards(const Job& j,const std::vector<std::string>& a){
     return response(400,"Invalid IDWallet operation");
 }
 template<size_t N> bool copy(char (&out)[N],const std::string& s){if(s.size()>=N)return false;memcpy(out,s.c_str(),s.size()+1);return true;}
-PanelReply vault_data(const Job& j,const std::vector<std::string>& a){
+__attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<std::string>& a){
     if(!vault_live(j))return response(403,"Unlock Vault on watch");
     if(j.op==Op::WifiMigrate){if(!tool_policy_enabled("WiFi")||a.size()!=1||!a[0].empty())return response(400,"Invalid migration");return response(wifi_creds_migrate_to_vault()?200:409,"WiFi credential migration");}
     if(j.op==Op::WifiSave){if(!tool_policy_enabled("WiFi"))return response(403,"WiFi tool disabled");
@@ -412,7 +412,12 @@ PanelReply vault_data(const Job& j,const std::vector<std::string>& a){
 bool run(const char*,const void* data,size_t size){
     if(size!=sizeof(Job))return false;auto& j=*static_cast<const Job*>(data);if(!live(j))return false;
     Fields f;if(!fields(j.body,f.v)){result=response(400,"Invalid field encoding");return true;}
-    if(vault_op(j.op))result=vault_data(j,f.v);
+    if(j.op==Op::Browse){
+        size_t page=0;
+        if(f.v.size()!=2||!number(f.v[1],10000,page))result=response(400,"Invalid browse page");
+        else {StorageAccess access;result=access?browse(f.v[0],page):response(503,"SD unavailable");}
+    }
+    else if(vault_op(j.op))result=vault_data(j,f.v);
     else if(j.op>=Op::Cards)result=cards(j,f.v);
     else if(exclusive_op(j.op))result=transfer(j,f.v);
     else {StorageAccess access;result=access?transfer(j,f.v):response(503,"SD unavailable");}
@@ -484,6 +489,14 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
     }
     if(!post)return response(404,"Unknown data operation");
     if(pending)return response(409,"Previous operation pending; retrieve result");
+    if(body.size()>8192)return response(400,"Operation too large");
+#ifndef TWATCH_SIMULATOR
+    // Directory enumeration constructs strings and FAT file handles while the
+    // HTTPS peer is live. Do not attempt it with an exhausted internal heap.
+    if(!strcmp(path,"/api/data/browse")&&(tw_memory::largest_internal()<8192||
+       heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<20*1024))
+        return response(503,"Not enough memory to browse SD; stop other tools and retry");
+#endif
     for(auto& route:routes)if(!strcmp(path+10,route.name)){
         const char* tool=vault_op(route.op)?"Vault":route.op>=Op::Cards?"IDWallet":"SD Manager";
         if(!tool_policy_enabled(tool))return response(403,"Tool disabled");

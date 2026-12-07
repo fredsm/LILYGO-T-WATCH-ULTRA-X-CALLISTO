@@ -48,10 +48,12 @@ void config_backup_screen_show(){
 }
 bool config_backup_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool config_backup_screen_back(){if(!config_backup_screen_is_active())return false;settings_screen_show();return true;}
-bool config_backup_request_restore(const char* name){
+bool config_backup_request_restore(const char* name,std::string* reason){
     if(!pending.empty()&&!pin_challenge_is_active())pending.clear();
-    if(!pending.empty()||!pin_settings_configured()||pin_lock_active()||power_screen_off())return false;
-    if(!config_backup_inspect(name,notice))return false;
+    if(!pending.empty()||!pin_settings_configured()||pin_lock_active()||power_screen_off()){
+        if(reason)*reason="Watch PIN approval unavailable";return false;
+    }
+    if(!config_backup_inspect(name,notice)){if(reason)*reason=notice;return false;}
     pending=name;
     if(!pin_challenge_show("RESTORE BACKUP",[](bool ok){
         auto file=pending;pending.clear();
@@ -60,6 +62,6 @@ bool config_backup_request_restore(const char* name){
             config_backup_restore(file.c_str(),notice);
         }else notice="Restore cancelled";
         if(!pin_lock_active()&&!power_screen_off())config_backup_screen_show();
-    })){pending.clear();return false;}
+    })){pending.clear();if(reason)*reason="Watch PIN approval unavailable";return false;}
     return true;
 }

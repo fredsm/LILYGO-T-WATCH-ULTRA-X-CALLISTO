@@ -365,8 +365,9 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
             std::string message;bool ok=config_backup_inspect(body.c_str(),message);return reply(ok?200:409,message.c_str());
         }
         if(!strcmp(path,"/api/backup/restore")){
-            std::string message;if(!config_backup_inspect(body.c_str(),message))return reply(409,message.c_str());
-            return reply(config_backup_request_restore(body.c_str())?202:409,"Approve the restore on the watch using its PIN; Panel will disconnect");
+            std::string message;
+            if(!config_backup_request_restore(body.c_str(),&message))return reply(409,message.c_str());
+            return reply(202,"Approve the restore on the watch using its PIN; Panel will disconnect");
         }
         if(!strcmp(path,"/api/settings")){
             auto eq=body.find('=');unsigned value;

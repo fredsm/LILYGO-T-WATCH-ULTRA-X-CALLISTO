@@ -106,7 +106,8 @@ bool decode(const std::string& f,Snapshot& s,std::string& why){
     if(!next(f,p,v,95))return false;snprintf(s.time.secondary,sizeof(s.time.secondary),"%s",v.c_str());
     if(!timezone_config_valid(s.time))return false;
     s.layout=f.substr(p);if(s.layout.empty()||s.layout.size()>LAYOUT_MAX_BYTES)return false;
-    auto cfg=std::unique_ptr<LayoutConfig>(new(std::nothrow)LayoutConfig);if(!cfg){why="Not enough memory";return false;}
+    auto* cfg_mem=storage_allocate(sizeof(LayoutConfig));if(!cfg_mem){why="Not enough memory";return false;}
+    auto cfg=std::unique_ptr<LayoutConfig,decltype(&free)>(new(cfg_mem) LayoutConfig,&free);
     auto* text=static_cast<char*>(storage_allocate(s.layout.size()+1));if(!text){why="Not enough memory";return false;}
     memcpy(text,s.layout.c_str(),s.layout.size()+1);bool valid=layout_parse(text,s.layout.size(),*cfg);free(text);
     if(!valid){why="Invalid layout";return false;}
@@ -180,6 +181,7 @@ bool config_backup_list(std::vector<std::string>& names,unsigned page,bool* more
     std::sort(names.begin(),names.end());return true;
 }
 bool config_backup_create(std::string& name,std::string& why){
+    if(!storage_idle()){why="SD busy; try again";return false;}
     if(!memory_ok(false,why))return false;
     Snapshot s;if(!capture(s)){why="Configuration unavailable";return false;}return write_file(s,name,false,why);
 }
