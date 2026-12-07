@@ -51,7 +51,10 @@ enum Status {Connecting, Requesting, WifiDisabled, WifiBusy, NoCredentials, Wifi
 void post(Status s,bool done){
     UiEvent e;e.kind=UiEventKind::Weather;e.weather.status=s;e.weather.done=done;event_publish(e);
 }
-struct Point {double lat=0,lon=0;};
+struct Point {
+    double lat,lon;
+    Point(double latitude=0,double longitude=0):lat(latitude),lon(longitude){}
+};
 struct LocationBlob {uint32_t magic=0x57574c01;int32_t lat_e4=0,lon_e4=0;};
 Point last_location,last_attempt,deferred_point;
 bool have_location=false,have_stored_location=false;
