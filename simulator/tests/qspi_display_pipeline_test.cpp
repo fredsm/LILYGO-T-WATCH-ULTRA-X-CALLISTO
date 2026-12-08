@@ -5,7 +5,7 @@
 #define CHECK(x) do{if(!(x))std::abort();}while(0)
 struct Fake {
     uint64_t now=0;
-    bool pending=false, stuck=false, reject=false, error=false, stall_command=false;
+    bool pending=false, stuck=false, reject=false, error=false, stall_command=false, stall_pixel=false;
     unsigned queues=0, waits=0;
     struct Tx{bool pixels;uint8_t command;std::vector<uint8_t> bytes;};
     std::vector<Tx> history;
@@ -18,7 +18,7 @@ struct Fake {
         if(n)t.bytes.assign(data,data+n);
         if(swap)for(size_t i=0;i<n;i+=2)std::swap(t.bytes[i],t.bytes[i+1]);
         f.history.push_back(t);
-        if(f.stall_command && !pixels)f.stuck=true;
+        if((f.stall_command && !pixels)||(f.stall_pixel&&pixels))f.stuck=true;
         return true;
     }
     static QspiReap reap(void* c,uint32_t ms){
@@ -67,4 +67,31 @@ int main(){
     CHECK(!p.service() && p.stats().quarantined);
     f.stuck=false;CHECK(!p.service());f.now+=100001;CHECK(p.service());
     CHECK(!p.flush(0,0,500,500,pixels));CHECK(!p.stats().pending);
+    // A larger PSRAM render strip is tiled into bounded, contiguous DMA bands.
+    Fake g;QspiPipeline big({&g,Fake::queue,Fake::reap,Fake::time});big.enable();
+    constexpr uint16_t w=410,h=38;
+    std::vector<uint8_t> region(size_t(w)*h*2);
+    for(size_t i=0;i<region.size();++i)region[i]=uint8_t(i%251);
+    CHECK(big.flush_region(0,20,w,h,region.data()));
+    CHECK(g.pending&&big.stats().flushes==5&&big.stats().completed==4);
+    size_t at=0;unsigned y=20;
+    for(size_t i=0;i<g.history.size();i+=4){
+        CHECK(g.history[i].command==0x2a&&g.history[i].bytes==std::vector<uint8_t>({0,0,1,153}));
+        const auto& pixels=g.history[i+3].bytes;
+        auto rows=pixels.size()/(2*w);
+        CHECK(pixels.size()<=QspiPipeline::capacity&&rows>0);
+        const auto end=y+rows-1;
+        CHECK(g.history[i+1].command==0x2b&&g.history[i+1].bytes==std::vector<uint8_t>({uint8_t(y>>8),uint8_t(y),uint8_t(end>>8),uint8_t(end)}));
+        for(size_t j=0;j<pixels.size();++j)CHECK(pixels[j]==region[at+(j^1)]);
+        at+=pixels.size();y+=rows;
+    }
+    CHECK(at==region.size()&&y==20+h&&big.wait()&&big.stats().completed==5);
+    // Failure on an intermediate band must not send subsequent commands.
+    g.stall_pixel=true;auto prior=g.queues;
+    CHECK(!big.flush_region(0,20,w,h,region.data())&&g.queues==prior+4);
+    CHECK(big.stats().quarantined&&big.stats().pending);
+    CHECK(!big.flush_region(0,20,w,h,region.data())&&g.queues==prior+4);
+    g.stall_pixel=false;g.stuck=false;CHECK(!big.service());g.now+=100001;CHECK(big.service());
+    CHECK(!big.flush_region(0,0,410,502,region.data())&&!big.stats().pending);
+
 }

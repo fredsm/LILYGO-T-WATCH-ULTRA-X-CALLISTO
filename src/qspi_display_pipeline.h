@@ -19,12 +19,16 @@ struct QspiStats {
 };
 class QspiPipeline {
 public:
-    static constexpr size_t capacity=8192;
+    static constexpr size_t capacity=8192; // fixed internal DMA staging
+    static constexpr size_t render_capacity=32768; // external PSRAM render strip
     static constexpr uint32_t wait_ms=20;
     explicit QspiPipeline(QspiTransport transport): io_(transport) {}
     void enable();
     void pause(bool paused);
     bool flush(uint16_t x,uint16_t y,uint16_t w,uint16_t h,const uint8_t* data,bool swap=true);
+    // Larger, tightly packed LVGL regions are split into DMA-sized row bands.
+    // Only the final band may remain in flight; no DMA reads PSRAM directly.
+    bool flush_region(uint16_t x,uint16_t y,uint16_t w,uint16_t h,const uint8_t* data,bool swap=true);
     // LVGL can release its render buffer even on failure: DMA only owns a copy.
     bool wait();
     bool idle(); // zero-time poll, no wait

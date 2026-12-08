@@ -59,7 +59,7 @@ uint64_t clock_us(void*){return esp_timer_get_time();}
 QspiPipeline pipeline({nullptr,queue,reap,clock_us});
 bool started=false, panel_sleeping=false, panel_state_known=true;
 void flush_cb(lv_display_t* disp,const lv_area_t* area,uint8_t* data){
-    if(!pipeline.flush(area->x1+offset_x,area->y1+offset_y,
+    if(!pipeline.flush_region(area->x1+offset_x,area->y1+offset_y,
                         lv_area_get_width(area),lv_area_get_height(area),data))
         lv_display_flush_ready(disp);
     // With two render buffers LVGL can render the next part while DMA runs.

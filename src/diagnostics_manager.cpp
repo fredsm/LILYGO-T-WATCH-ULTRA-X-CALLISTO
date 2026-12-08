@@ -37,7 +37,7 @@ uint32_t boot_ms = 0, last_ui = 0, stage_since = 0;
 DiagToken flush_token{DiagStage::Idle, 0};
 bool in_flush = false;
 bool interaction_active=false, rendered=false, frame_seen=false;
-uint32_t previous_frame_ms=0;
+uint32_t previous_frame_ms=0, render_start_ms=0;
 DiagStage longest_stage = DiagStage::Idle;
 uint32_t longest_stage_ms = 0, stall_culprit_ms = 0;
 #ifdef TWATCH_SIMULATOR
@@ -54,7 +54,7 @@ uint32_t now_ms() { return uint32_t(esp_timer_get_time() / 1000); }
 #endif
 
 void render_event(lv_event_t* e){
-    if(lv_event_get_code(e)==LV_EVENT_RENDER_START){rendered=true;return;}
+    if(lv_event_get_code(e)==LV_EVENT_RENDER_START){rendered=true;render_start_ms=now_ms();return;}
     if(!rendered)return; // refresh timer can run with no dirty pixels
     rendered=false;
     if(!interaction_active)return;
@@ -62,6 +62,8 @@ void render_event(lv_event_t* e){
     Guard lock;
     if(!state.ready||state.paused)return;
     ++state.scroll_frames;
+    state.scroll_render_ms=now-render_start_ms;
+    if(state.scroll_render_ms>state.scroll_max_render_ms)state.scroll_max_render_ms=state.scroll_render_ms;
     if(frame_seen){
         const auto gap=now-previous_frame_ms;
         state.scroll_gap_ms=gap;

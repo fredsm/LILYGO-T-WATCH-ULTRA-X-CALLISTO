@@ -234,15 +234,37 @@ replace_once(qspi,
              '    _brightness = level;\n    writeCommand(DISP_CMD_BRIGHTNESS, &level, 1);')
 # PSRAM rendering is double-buffered but partial; separate static DMA staging
 # is allocated in firmware. The second buffer is optional under heap pressure.
-replace_once(os.path.join(src_dir, "LV_Helper_v9.cpp"),
-             '        log_d("Using Not DMA pushColors..");\n        buf = (lv_color16_t *)ps_malloc(lv_buffer_size);\n        assert(buf);\n        buf1 = (lv_color16_t *)ps_malloc(lv_buffer_size);\n        assert(buf1);',
-             '        log_d("Using Not DMA pushColors..");\n'
-             '#if defined(ARDUINO_T_WATCH_S3_ULTRA) && TWATCH_QSPI_ASYNC\n'
-             '        lv_buffer_size = 8192; // matches the dedicated DMA staging capacity\n'
-             '#endif\n'
-             '        buf = (lv_color16_t *)ps_malloc(lv_buffer_size);\n        assert(buf);\n'
-             '        buf1 = (lv_color16_t *)ps_malloc(lv_buffer_size);\n'
-             '#if !defined(ARDUINO_T_WATCH_S3_ULTRA) || !TWATCH_QSPI_ASYNC\n        assert(buf1);\n#endif')
+# Handle fresh and previously patched dependencies, with an 8 KiB fallback.
+helper = os.path.join(src_dir, "LV_Helper_v9.cpp")
+pristine = ('        log_d("Using Not DMA pushColors..");\n'
+            '        buf = (lv_color16_t *)ps_malloc(lv_buffer_size);\n'
+            '        assert(buf);\n'
+            '        buf1 = (lv_color16_t *)ps_malloc(lv_buffer_size);\n'
+            '        assert(buf1);')
+previous = ('        log_d("Using Not DMA pushColors..");\n'
+            '#if defined(ARDUINO_T_WATCH_S3_ULTRA) && TWATCH_QSPI_ASYNC\n'
+            '        lv_buffer_size = 8192; // matches the dedicated DMA staging capacity\n'
+            '#endif\n'
+            '        buf = (lv_color16_t *)ps_malloc(lv_buffer_size);\n'
+            '        assert(buf);\n'
+            '        buf1 = (lv_color16_t *)ps_malloc(lv_buffer_size);\n'
+            '#if !defined(ARDUINO_T_WATCH_S3_ULTRA) || !TWATCH_QSPI_ASYNC\n        assert(buf1);\n#endif')
+desired = previous.replace(
+    "lv_buffer_size = 8192; // matches the dedicated DMA staging capacity",
+    "lv_buffer_size = 32768; // larger PSRAM strip, fixed 8 KiB DMA staging"
+).replace(
+    '        assert(buf);',
+    '#if defined(ARDUINO_T_WATCH_S3_ULTRA) && TWATCH_QSPI_ASYNC\n'
+    '        if (!buf) {\n'
+    '            lv_buffer_size = 8192;\n'
+    '            buf = (lv_color16_t *)ps_malloc(lv_buffer_size);\n'
+    '        }\n'
+    '#endif\n'
+    '        assert(buf);'
+)
+with open(helper, encoding="utf-8") as f:
+    cached_helper = f.read()
+replace_once(helper, previous if previous in cached_helper else pristine, desired)
 
 replace_once(os.path.join(src_dir, "LV_Helper_v9.cpp"),
              '    bool useDMA = board.useDMA();',

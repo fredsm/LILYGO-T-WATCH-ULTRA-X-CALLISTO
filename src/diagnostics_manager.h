@@ -28,6 +28,7 @@ struct DiagSnapshot {
     uint32_t psram_capacity = 0, psram_used = 0, psram_largest = 0, psram_min = 0;
     // Only redraws during interaction; not an estimate of AMOLED scanout FPS.
     uint32_t scroll_frames = 0, scroll_gap_ms = 0, scroll_max_gap_ms = 0, scroll_slow_gaps = 0;
+    uint32_t scroll_render_ms = 0, scroll_max_render_ms = 0;
     const char* reset_reason = "Unknown";
     DiagTiming timings[static_cast<unsigned>(DiagStage::Count)] = {};
     DiagStall history[DIAG_HISTORY] = {};
