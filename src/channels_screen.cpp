@@ -128,6 +128,7 @@ static void rebuild_list()
 
 void channels_screen_create()
 {
+    if (ch_screen) return;
     ch_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(ch_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(ch_screen, 0, LV_PART_MAIN);
@@ -174,6 +175,7 @@ void channels_screen_create()
 
 void channels_screen_show()
 {
+    if (!ch_screen) channels_screen_create();
     rebuild_list();
     lv_scr_load(ch_screen);
 }

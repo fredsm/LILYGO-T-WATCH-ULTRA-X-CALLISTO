@@ -1968,28 +1968,18 @@ void setup()
     gps_screen_create();
     lora_screen_create();
     nfc_screen_create();
-    nfc_write_screen_create();
     meshtastic_screen_create();
-    nodes_screen_create();
     send_message_screen_create();
     map_screen_create();
     configuration_screen_create();
-    channels_screen_create();
     settings_screen_create();
     layout_manager_screen_create();
     tools_screen_create();
-    pager_screen_create();
-    mouse_screen_create();
     wifi_screen_create();
     wifi_radio_screen_create();
     bluetooth_screen_create();
-    portscan_screen_create();
-    analyze_screen_create();
-    bt_analyze_screen_create();
-    band_scanner_screen_create();
     lora_radio_screen_create();
     subghz_radio_screen_create();
-    camera_screen_create();
     deauther_screen_create();
     arp_mitm_screen_create();
     ble_pair_screen_create();
@@ -1998,17 +1988,12 @@ void setup()
     drone_screen_create();
     gatt_explorer_screen_create();
     rid_spoof_screen_create();
-    mifare_screen_create();
     badusb_screen_create();
-    waterfall_screen_create();
-    wpa3_sae_screen_create();
     onboarding_init();
     onboarding_screen_create();
     stopwatch_screen_create();
     timer_screen_create();
     alarm_screen_create();
-    calendar_screen_create();
-    time_screen_create();
     quick_controls_screen_create();
     wardriver_screen_create();
     lv_obj_add_event_cb(clock_screen, on_clock_gesture, LV_EVENT_GESTURE, NULL);
@@ -2346,6 +2331,6 @@ void loop()
     diagnostics_ui_handler();
     // Block rather than spin/yield at the higher UI priority: low-priority
     // workers and idle cleanup need real scheduling opportunities.
-    const auto pause = pdMS_TO_TICKS(2);
+    const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : 2);
     vTaskDelay(pause ? pause : 1);
 }

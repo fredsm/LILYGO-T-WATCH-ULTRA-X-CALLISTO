@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "mouse_screen.h"
 #include "mouse_hid.h"
@@ -180,6 +181,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
 
 void mouse_screen_create()
 {
+    if (mouse_screen) return;
     mouse_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(mouse_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(mouse_screen, 0, LV_PART_MAIN);
@@ -244,12 +246,13 @@ void mouse_screen_create()
     lv_obj_align(right_btn, LV_ALIGN_BOTTOM_MID,  83, -30);
     lv_obj_add_event_cb(right_btn, on_right_click, LV_EVENT_CLICKED, NULL);
 
-    lv_timer_create(on_refresh, 500, NULL);
+    ui_screen_timer(mouse_screen, on_refresh, 500);
 }
 
 void mouse_screen_show()
 {
     if(!tool_policy_enabled("Mouse"))return;
+    if (!mouse_screen) mouse_screen_create();
     s_ble_busy = false;
     update_start_button();
     update_status();

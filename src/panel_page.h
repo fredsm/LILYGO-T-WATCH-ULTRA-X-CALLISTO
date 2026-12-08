@@ -454,6 +454,8 @@ function screenView(){
             let ctx=canvas.getContext('2d');if(!state.image)state.image=ctx.createImageData(w,h);
             decodeScreen(data,w,h,stride,encoding,state.image.data);
             ctx.putImageData(state.image,0,0);id=frame;
+            // Cap snapshot CPU duty cycle when the watch is rendering slowly.
+            if(next&&Number.isFinite(captureMs))next=Math.max(next,Math.min(5000,Math.ceil(captureMs*3)));
             status.textContent=w+'×'+h+' · '+(data.byteLength/1024).toFixed(1)+' KiB'+(encoding==='rle565'?' packed':'')+' · capture '+captureMs+' ms · total '+Math.round(performance.now()-begun)+' ms';
         });if(!ok&&next)next=Math.max(5000,next);schedule(next);
     }

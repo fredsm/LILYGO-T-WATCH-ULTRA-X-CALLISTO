@@ -228,7 +228,7 @@ void teardown(){
     panel_data_close();panel_api_close();
     if(server){httpd_ssl_stop(server);server=nullptr;}
     if(request){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());if(!request->reply.body.empty())encryption::clear(&request->reply.body[0],request->reply.body.size());}
-    delete request;request=nullptr;mail.store(Idle);after_reply=PanelAfterReply::None;
+    if(request){request->~Request();tw_memory::release(MemoryOwner::Panel,request,sizeof(Request));request=nullptr;}mail.store(Idle);after_reply=PanelAfterReply::None;
     if(session){session->~Session();encryption::clear(session,sizeof(Session));tw_memory::release(MemoryOwner::Panel,session,sizeof(Session));session=nullptr;}
     release_ap();request_stop.store(false);
 }
@@ -245,7 +245,10 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
     else {if(wifi_manager_connected()|| (WiFi.getMode()!=WIFI_OFF&&WiFi.getMode()!=WIFI_STA)){state="Disconnect WiFi first";return false;}ip=IPAddress(192,168,4,1);}
     auto* memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Session));if(!memory){state="Not enough PSRAM";return false;}
-    session=new(memory)Session;request=new(std::nothrow)Request;if(!request)return fail("Not enough memory");
+    session=new(memory)Session;
+    auto* request_memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Request));
+    if(!request_memory)return fail("Not enough PSRAM for Panel request");
+    request=new(request_memory)Request;
     if(!load_credentials())return fail("Vault: add panel-auth-login credential, grant Panel");
     if(mode==PanelMode::AccessPoint){
         RadioTransition guard;if(!guard||!radio_session_begin(RadioSession::Panel))return fail("WiFi busy / Bluetooth active");
@@ -303,6 +306,12 @@ const char* webpanel_address(){return session?session->address:"";}
 const char* webpanel_fingerprint(){return session?session->fingerprint:"";}
 const char* webpanel_status(){return state;}
 void webpanel_tick(){
+    // Pending mailbox requests still run immediately; idle maintenance need
+    // not poll hundreds of times per second on the UI task.
+    static uint32_t last_tick=0;
+    const uint32_t tick_now=millis();
+    if(mail.load(std::memory_order_acquire)!=Pending&&uint32_t(tick_now-last_tick)<20)return;
+    last_tick=tick_now;
     panel_data_tick();panel_api_tick();
     if(!active.load()){if(ap_lease)release_ap();return;}
     if(after_reply!=PanelAfterReply::None){

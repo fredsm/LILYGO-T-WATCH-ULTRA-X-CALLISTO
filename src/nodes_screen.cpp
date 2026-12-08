@@ -376,6 +376,7 @@ static void rebuild_list()
 
 void nodes_screen_create()
 {
+    if (nodes_screen) return;
     nodes_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(nodes_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(nodes_screen, 0, LV_PART_MAIN);
@@ -535,6 +536,7 @@ void nodes_screen_create()
 
 void nodes_screen_show()
 {
+    if (!nodes_screen) nodes_screen_create();
     main_loop_request_lvgl_priority(12);
     rebuild_list();
     lv_scr_load(nodes_screen);

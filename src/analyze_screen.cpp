@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "radio_analyze_screen.h"
 #include "radio_manager.h"
@@ -236,6 +237,7 @@ static void on_gesture(lv_event_t *e)
 
 void analyze_screen_create()
 {
+    if (screen) return;
     screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
@@ -301,12 +303,13 @@ void analyze_screen_create()
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(screen,[](lv_event_t*){analyze_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    lv_timer_create(on_timer, 100, NULL);
+    ui_screen_timer(screen, on_timer, 100);
 }
 
 void analyze_screen_show()
 {
     if(!tool_policy_enabled("Analyze"))return;
+    if (!screen) analyze_screen_create();
     start_analysis();
     lv_label_set_text(title_label,s_running?"Channel Activity":"Radio busy");
     refresh();

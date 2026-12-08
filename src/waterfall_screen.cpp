@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "psram_table.h"
 #include "tool_policy.h"
 #include "radio_analyze_screen.h"
@@ -202,7 +203,7 @@ static void do_frame()
 
 static void on_timer(lv_timer_t *)
 {
-    if (!s_active || lv_screen_active() != screen) return;
+    if (!s_active || !fb || lv_screen_active() != screen) return;
     do_frame();
     if (millis() - s_lastShow > 500) {
         lv_label_set_text_fmt(info_lbl, "Ch %d (2.4)   pkt %lu   tap = channel",
@@ -237,6 +238,7 @@ static void on_gesture(lv_event_t *e)
 // ---- layout -----------------------------------------------------------------
 void waterfall_screen_create()
 {
+    if (screen) return;
     wf_buildPalette();
 
     screen = lv_obj_create(NULL);
@@ -258,25 +260,35 @@ void waterfall_screen_create()
     lv_label_set_text(info_lbl, "tap = channel   swipe up = exit");
     lv_obj_align(info_lbl, LV_ALIGN_TOP_MID, 0, 36);
 
-    // buffer canvas in PSRAM (355 KB), scritto direttamente come un framebuffer
-    if (!fb) fb = (uint16_t *)heap_caps_malloc((size_t)CV_W * CV_H * 2, MALLOC_CAP_SPIRAM);
-
-    canvas = lv_canvas_create(screen);
-    if (fb) {
-        memset(fb, 0, (size_t)CV_W * CV_H * 2);
-        lv_canvas_set_buffer(canvas, fb, CV_W, CV_H, LV_COLOR_FORMAT_RGB565);
-    }
-    lv_obj_align(canvas, LV_ALIGN_TOP_MID, 0, CV_SY);
-    lv_obj_add_flag(canvas, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(canvas, on_canvas_click, LV_EVENT_CLICKED, NULL);
-
-    s_timer = lv_timer_create(on_timer, 30, NULL);
+    s_timer = ui_screen_timer(screen, on_timer, 100);
+    lv_obj_add_event_cb(screen, [](lv_event_t*) {
+        // Delete the canvas before releasing its externally owned pixels.
+        if (canvas) { lv_obj_delete(canvas); canvas = nullptr; }
+        if (fb) {
+            tw_memory::release(MemoryOwner::Waterfall, fb, size_t(CV_W)*CV_H*2);
+            fb = nullptr;
+        }
+    }, LV_EVENT_SCREEN_UNLOADED, nullptr);
 }
 
 void waterfall_screen_show()
 {
     if(!tool_policy_enabled("Analyze"))return;
-    if (fb) memset(fb, 0, (size_t)CV_W * CV_H * 2);
+    if (!screen) waterfall_screen_create();
+    if (!fb) {
+        fb = static_cast<uint16_t*>(tw_memory::allocate(MemoryOwner::Waterfall, size_t(CV_W)*CV_H*2));
+        if (!fb) {
+            lv_label_set_text(info_lbl, "Not enough PSRAM for waterfall");
+            lv_scr_load(screen);
+            return;
+        }
+        canvas = lv_canvas_create(screen);
+        lv_canvas_set_buffer(canvas, fb, CV_W, CV_H, LV_COLOR_FORMAT_RGB565);
+        lv_obj_align(canvas, LV_ALIGN_TOP_MID, 0, CV_SY);
+        lv_obj_add_flag(canvas, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(canvas, on_canvas_click, LV_EVENT_CLICKED, nullptr);
+    }
+    memset(fb, 0, size_t(CV_W)*CV_H*2);
     s_epoch = 0;
     s_lastPkt = 0;
     s_lastShow = millis();

@@ -1327,12 +1327,16 @@ bool tool_shortcuts_step(bool forward){
 }
 bool tool_shortcuts_editor_back(){
     if(!favorites_editor||lv_screen_active()!=favorites_editor)return false;
-    layout_manager_screen_return_from_shortcuts();return true;
+    layout_manager_screen_return_from_shortcuts();
+    return true;
 }
 void tool_shortcuts_edit(){
     if(layout_remote_busy())return;
     if(!favorites_editor){
         favorites_editor=lv_obj_create(nullptr);
+        lv_obj_add_event_cb(favorites_editor,[](lv_event_t*){
+            lv_obj_clean(favorites_editor);std::vector<EditChoice>().swap(choices);edit_status=nullptr;
+        },LV_EVENT_SCREEN_UNLOADED,nullptr);
         lv_obj_set_style_bg_color(favorites_editor,lv_color_black(),0);
         lv_obj_set_style_pad_all(favorites_editor,0,0);
         lv_obj_set_style_pad_top(favorites_editor,32,0);
@@ -1633,6 +1637,9 @@ lv_obj_t* policy_button(lv_obj_t* parent,const char* text,lv_event_cb_t cb){
 void tools_manager_show(){
     if(!policy_screen){
         policy_screen=lv_obj_create(nullptr);
+        lv_obj_add_event_cb(policy_screen,[](lv_event_t*){
+            lv_obj_clean(policy_list);std::vector<PolicyChoice>().swap(policy_choices);
+        },LV_EVENT_SCREEN_UNLOADED,nullptr);
         lv_obj_set_style_bg_color(policy_screen,lv_color_black(),0);
         lv_obj_set_style_pad_all(policy_screen,0,0);
         lv_obj_set_style_pad_top(policy_screen,30,0);lv_obj_set_style_pad_bottom(policy_screen,36,0);

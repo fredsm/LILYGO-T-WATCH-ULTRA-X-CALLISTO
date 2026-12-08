@@ -256,6 +256,7 @@ static void style_textarea(lv_obj_t *ta)
 
 void nfc_write_screen_create()
 {
+    if (wr_screen) return;
     wr_screen = lv_obj_create(NULL);
     lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_set_style_bg_color(wr_screen, lv_color_black(), LV_PART_MAIN);
@@ -346,6 +347,7 @@ void nfc_write_screen_create()
 void nfc_write_screen_show()
 {
     if(!tool_policy_enabled("tool:nfc/reader"))return;
+    if (!wr_screen) nfc_write_screen_create();
     stop_writing();
     lv_label_set_text(write_btn_label, "Write");
     lv_obj_set_style_bg_color(write_btn, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);

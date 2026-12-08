@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "portscan_screen.h"
@@ -349,6 +350,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int idx,
 
 void portscan_screen_create()
 {
+    if (portscan_screen) return;
     portscan_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(portscan_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(portscan_screen, 0, LV_PART_MAIN);
@@ -477,12 +479,13 @@ void portscan_screen_create()
     paint_preset_btns((int)s_preset);
     apply_range_visibility();
 
-    lv_timer_create(on_tick, 400, NULL);
+    ui_screen_timer(portscan_screen, on_tick, 400);
 }
 
 void portscan_screen_show(uint32_t ip_host_order, const char *name)
 {
     if(!tool_policy_enabled("tool:wifi-audit/networks"))return;
+    if (!portscan_screen) portscan_screen_create();
     s_target_ip = ip_host_order;
     if (name && *name) {
         strncpy(s_target_name, name, sizeof(s_target_name) - 1);

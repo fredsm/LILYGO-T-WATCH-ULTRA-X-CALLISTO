@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "spi_bus_manager.h"
 #include "band_scanner_screen.h"
@@ -303,6 +304,7 @@ static lv_obj_t *make_band_btn()
 
 void band_scanner_screen_create()
 {
+    if (screen) return;
     screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
@@ -374,12 +376,13 @@ void band_scanner_screen_create()
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(screen, [](lv_event_t*){stop_analysis();}, LV_EVENT_SCREEN_UNLOADED, nullptr);
-    lv_timer_create(on_timer, HOP_MS, NULL);
+    ui_screen_timer(screen, on_timer, HOP_MS);
 }
 
 void band_scanner_screen_show()
 {
     if(!tool_policy_enabled("SX1262 Sub-GHz Radio"))return;
+    if (!screen) band_scanner_screen_create();
     start_analysis();    // failure leaves the screen up with a status hint
     update_status();
     update_legend();

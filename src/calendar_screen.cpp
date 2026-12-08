@@ -221,6 +221,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
 
 void calendar_screen_create()
 {
+    if (calendar_screen) return;
     calendar_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(calendar_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(calendar_screen, 0, LV_PART_MAIN);
@@ -288,6 +289,7 @@ void calendar_screen_create()
 void calendar_screen_show()
 {
     if(!tool_policy_enabled("tool:time/calendar"))return;
+    if (!calendar_screen) calendar_screen_create();
     // Always open on today's month — the prev/next chevrons can page from
     // there.
     struct tm now;

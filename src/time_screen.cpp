@@ -375,6 +375,7 @@ static void draw_calendar_icon(lv_obj_t *tile)
 
 void time_screen_create()
 {
+    if (time_screen) return;
     time_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(time_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(time_screen, 0, LV_PART_MAIN);
@@ -442,6 +443,7 @@ void time_screen_create()
 
 void time_screen_show(){
     if(tool_launch_direct_child("Time Tools")||tool_launch_home_root()){tool_launch_return_to_origin();return;}
+    if (!time_screen) time_screen_create();
     const ToolId ids[]={ToolId::Alarm,ToolId::Stopwatch,ToolId::Timer,ToolId::Calendar};
     unsigned shown=0;
     for(unsigned i=0;i<4;++i){

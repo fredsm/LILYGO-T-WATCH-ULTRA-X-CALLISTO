@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "nfc_screen.h"
@@ -178,6 +179,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, lv_color_t bg, lv_obj_t **label_out)
 
 void mifare_screen_create()
 {
+    if (screen) return;
     screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
@@ -226,12 +228,13 @@ void mifare_screen_create()
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(screen,[](lv_event_t*){mifare_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
-    lv_timer_create(on_refresh, 300, NULL);
+    ui_screen_timer(screen, on_refresh, 300);
 }
 
 void mifare_screen_show()
 {
     if(!tool_policy_enabled("tool:nfc/mifare")||nfc_reader_owner()!=NfcOwner::None)return;
+    if (!screen) mifare_screen_create();
     s_shown_card = false;
     s_dict_was_running = false;
     lv_label_set_text(info_label, "");

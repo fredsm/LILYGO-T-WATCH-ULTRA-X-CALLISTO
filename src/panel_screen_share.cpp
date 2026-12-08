@@ -44,7 +44,9 @@ PanelFrame::~PanelFrame(){tw_memory::release(MemoryOwner::Panel,allocation,alloc
 namespace {
 constexpr uint32_t idle_ms=90000, min_frame_ms=850, frame_valid_ms=30000;
 bool enabled=false,have_capture=false,physical_down=false,refresh_after_input=false;
-uint32_t last=0,captured=0,serial=0,frame_hash=0;
+uint32_t last=0,captured=0,serial=0,frame_hash=0,last_physical=0;
+bool physical_seen=false;
+uint32_t frame_interval_ms=min_frame_ms;
 unsigned frame_scale=0;
 lv_obj_t* frame_screen=nullptr;
 struct Gesture {bool active=false,pressed=false;int x=0,y=0,x2=0,y2=0;uint32_t start=0;lv_obj_t* screen=nullptr;} gesture;
@@ -111,7 +113,8 @@ size_t pack565(const uint8_t* src,size_t pixels,uint8_t* dst,size_t limit){
 PanelReply capture(unsigned scale,unsigned known=0,bool packed=false){
     const uint32_t now=millis();
     if(physical_down||gesture.active)return response(409,"Input in progress");
-    if(have_capture&&now-captured<min_frame_ms&&!refresh_after_input)return response(429,"Wait before refreshing");
+    if(physical_seen&&uint32_t(millis()-last_physical)<500)return response(429,"Waiting for local scrolling");
+    if(have_capture&&now-captured<frame_interval_ms&&!refresh_after_input)return response(429,"Wait before refreshing");
     refresh_after_input=false;
 #ifndef TWATCH_SIMULATOR
     if(tw_memory::largest_internal()<16*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<24*1024)return response(503,"Screen capture paused: low internal memory");
@@ -155,7 +158,7 @@ PanelReply capture(unsigned scale,unsigned known=0,bool packed=false){
     }
     const bool unchanged=known&&known==serial&&frame_screen==screen&&frame_scale==scale&&frame_hash==hash;
     frame_hash=hash;frame_scale=scale;
-    if(unchanged){captured=millis();last=captured;have_capture=true;PanelReply r;r.status=204;r.type="text/plain";return r;}
+    if(unchanged){const uint32_t elapsed=millis()-now;frame_interval_ms=elapsed>1666?5000:(elapsed*3>min_frame_ms?elapsed*3:min_frame_ms);captured=millis();last=captured;have_capture=true;PanelReply r;r.status=204;r.type="text/plain";return r;}
     if(packed&&scale==2){
         const size_t raw=frame->bytes,capacity=size_t(stride)*h;
         const size_t max_packed=raw-raw/8;
@@ -166,20 +169,23 @@ PanelReply capture(unsigned scale,unsigned known=0,bool packed=false){
         }
     }
     frame->capture_ms=millis()-now;
+    frame_interval_ms=frame->capture_ms>1666?5000:(frame->capture_ms*3>min_frame_ms?frame->capture_ms*3:min_frame_ms);
     if(++serial==0)++serial;
     frame->id=serial;frame_screen=screen;captured=millis();have_capture=true;last=captured;
     PanelReply r;r.type="application/octet-stream";r.frame=std::move(frame);return r;
 }
 }
 bool panel_screen_content_safe(){return content_safe();}
-void panel_screen_close(){enabled=false;invalidate();have_capture=false;refresh_after_input=false;if(!gesture.pressed)gesture={};}
+void panel_screen_close(){enabled=false;invalidate();have_capture=false;frame_interval_ms=min_frame_ms;refresh_after_input=false;if(!gesture.pressed)gesture={};}
 void panel_screen_tick(){
     if(enabled&&(!webpanel_is_running()||pin_lock_active()||power_shutting_down()||millis()-last>=idle_ms))panel_screen_close();
     if(frame_screen&&(frame_screen!=lv_screen_active()||millis()-captured>=frame_valid_ms||power_screen_off()||power_screen_locked()))invalidate();
 }
-void panel_screen_physical_input(){invalidate();if(gesture.active)enabled=false;}
+void panel_screen_physical_input(){physical_seen=true;last_physical=millis();invalidate();if(gesture.active)enabled=false;}
 void panel_screen_pointer(lv_indev_t* input,lv_indev_data_t* data){
+    const bool was_down=physical_down;
     physical_down=data->state==LV_INDEV_STATE_PRESSED;
+    if(physical_down||was_down){physical_seen=true;last_physical=millis();}
     if(physical_down){invalidate();cancel_gesture(input);return;}
     if(!gesture.active)return;
     if(!enabled||!safe()||gesture.screen!=lv_screen_active()){cancel_gesture(input);return;}

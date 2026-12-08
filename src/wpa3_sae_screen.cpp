@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "radio_manager.h"
 #include "wifi_audit_screen.h"
 #include "tool_policy.h"
@@ -287,6 +288,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
 
 void wpa3_sae_screen_create()
 {
+    if (screen) return;
     screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
@@ -353,7 +355,7 @@ void wpa3_sae_screen_create()
     lv_obj_add_flag(live_lbl, LV_OBJ_FLAG_HIDDEN);
 
     lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
-    lv_timer_create(on_refresh, 400, NULL);
+    ui_screen_timer(screen, on_refresh, 400);
 }
 
 void wpa3_sae_screen_show()
@@ -372,7 +374,7 @@ void wpa3_sae_screen_stop()
 {
     wpa3_sae_stop();
     s_state = (s_ap_count > 0) ? SST_LIST : SST_IDLE;
-    update_view();
+    if (screen) update_view();
 }
 
 bool wpa3_sae_screen_is_active() { return screen && lv_screen_active() == screen; }

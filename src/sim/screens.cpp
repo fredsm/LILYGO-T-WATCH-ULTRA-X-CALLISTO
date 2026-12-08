@@ -118,7 +118,7 @@ bool task_active(){return task_screen && lv_screen_active()==task_screen;}
 // Match the independent lazy tool screens in firmware setup. Keep the
 // registry create functions available for explicit screen tests.
 bool lazy_boot(const char* name){
-    static const char* const names[]={"espnow","threat_radar","adsb","mic","webpanel","usb_sd","sd_manager","encryption","idwallet","wifi_audit","wifi_arp","wifi_lan","wifi_diagnostics","radio_analyze","nfc_memory"};
+    static const char* const names[]={"espnow","threat_radar","adsb","mic","webpanel","usb_sd","sd_manager","encryption","idwallet","wifi_audit","wifi_arp","wifi_lan","wifi_diagnostics","radio_analyze","nfc_memory","pager","mouse","portscan","calendar","time","channels","nodes","camera","analyze","bt_analyze","band_scanner","waterfall","nfc_write","mifare","wpa3_sae"};
     for(const auto* n:names)if(!strcmp(n,name))return true;
     return false;
 }

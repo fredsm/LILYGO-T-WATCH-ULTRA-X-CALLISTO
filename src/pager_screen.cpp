@@ -1,3 +1,4 @@
+#include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "pager_screen.h"
@@ -551,6 +552,7 @@ static lv_obj_t *make_mode_btn(lv_obj_t *parent, const char *text, int idx,
 
 void pager_screen_create()
 {
+    if (pager_screen) return;
     pager_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(pager_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(pager_screen, 0, LV_PART_MAIN);
@@ -882,12 +884,13 @@ void pager_screen_create()
 
     // 500 ms instead of 2 s — during multi-freq scanning the channel hops
     // every ~300 ms and a 2 s status refresh feels noticeably stale.
-    lv_timer_create(on_update, 500, NULL);
+    ui_screen_timer(pager_screen, on_update, 500);
 }
 
 void pager_screen_show()
 {
     if(!tool_policy_enabled("Pager"))return;
+    if (!pager_screen) pager_screen_create();
     s_start_error = false;
     // The scanner may have been stopped elsewhere (e.g. LoRa claimed the
     // shared radio) — sync the switch to the real state rather than trusting

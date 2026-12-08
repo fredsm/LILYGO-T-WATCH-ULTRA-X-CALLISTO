@@ -27,7 +27,10 @@ int main(int argc,char** argv){
    unsigned before=flushes;s.show();pump();
    if(!s.active() || !lv_obj_get_child_count(lv_screen_active()) || flushes==before)return 2;
    auto* opened=lv_screen_active();
+   const bool waterfall=!strcmp(s.name,"waterfall");
+   if(waterfall&&tw_memory::stats(MemoryOwner::Waterfall).bytes<410u*434u*2u)return 6;
    sim::show_home();pump();if(lv_screen_active()!=home)return 3;
+   if(waterfall&&tw_memory::stats(MemoryOwner::Waterfall).bytes!=0)return 7;
    const char* reclaimed[]={"mic","webpanel","espnow","task_manager"};
    for(auto* name:reclaimed)if(!strcmp(s.name,name)&&lv_obj_is_valid(opened)){
      std::fprintf(stderr,"Retained screen after unload: %s\n",name);return 5;
