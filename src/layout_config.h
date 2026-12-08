@@ -31,9 +31,11 @@ constexpr unsigned LAYOUT_ADDON_MAX=16;
 constexpr unsigned LAYOUT_ADDON_POOL=1536;
 constexpr unsigned LAYOUT_MANAGER_SHORTCUT=LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX;
 constexpr unsigned LAYOUT_CHILD_BASE=LAYOUT_MANAGER_SHORTCUT+1;
-constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_CHILD_BASE+TOOL_CHILD_COUNT;
+// Pinned Tools Manager is not a policy-controlled catalog root.
+constexpr unsigned LAYOUT_TOOLS_MANAGER_SHORTCUT=LAYOUT_CHILD_BASE+TOOL_CHILD_COUNT;
+constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_TOOLS_MANAGER_SHORTCUT+1;
 static_assert(LAYOUT_SHORTCUT_COUNT<=255,"Shortcut IDs must fit in uint8_t");
-inline bool layout_is_child(unsigned id){return id>=LAYOUT_CHILD_BASE&&id<LAYOUT_SHORTCUT_COUNT;}
+inline bool layout_is_child(unsigned id){return id>=LAYOUT_CHILD_BASE&&id<LAYOUT_TOOLS_MANAGER_SHORTCUT;}
 constexpr unsigned LAYOUT_STACK_MAX=16;
 constexpr unsigned LAYOUT_STACK_ADDON_BASE=unsigned(HomeTarget::Shortcuts)+1;
 struct HomeStack { bool configured; uint8_t count; uint8_t targets[LAYOUT_STACK_MAX]; };

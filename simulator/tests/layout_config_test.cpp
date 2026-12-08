@@ -170,6 +170,9 @@ int main(){
     CHECK(tool_catalog_entry(unsigned(ToolId::Wardriver))->kind==ToolKind::Tool);
     CHECK(tool_catalog_entry(unsigned(ToolId::Bluetooth))->kind==ToolKind::Tool);
     CHECK(parse("shortcuts.tools=Bluetooth",new_tool)&&new_tool.shortcuts[0]==layout_tool_id("Bluetooth"));
+    CHECK(parse("shortcuts.tools=Tools Manager,Layout Manager",new_tool)&&new_tool.shortcut_count==2&&new_tool.shortcuts[0]==LAYOUT_TOOLS_MANAGER_SHORTCUT);
+    CHECK(!layout_is_child(LAYOUT_TOOLS_MANAGER_SHORTCUT));
+    CHECK(!parse("shortcuts.tools=Tools Manager,Tools Manager",new_tool));
     CHECK(tool_catalog_index("tool:wardriver/history")==-1);
     CHECK(tool_catalog_shortcut_index("feature:sd/usb")==-1);
     CHECK(tool_catalog_shortcut_index("feature:ble-audit/signatures")==-1);
@@ -398,6 +401,13 @@ int main(){
     sim::show_home();pump();swipe(330,250,-240,0);CHECK(calendar_screen_is_active()&&layout_stack_active());
     CHECK(layout_stack_step(false)&&lv_screen_active()==home);pump();
     CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
+    CHECK(layout_set_shortcuts("Tools Manager, Layout Manager")==LayoutResult::Ok);
+    layout_load();CHECK(layout_config().shortcuts[0]==LAYOUT_TOOLS_MANAGER_SHORTCUT);
+    sim::show_home();pump();CHECK(tool_shortcuts_show_first());
+    auto* manager_shortcut=label(lv_screen_active(),"Tools Manager");CHECK(manager_shortcut);
+    lv_obj_send_event(lv_obj_get_parent(manager_shortcut),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(tools_manager_is_active());
+    CHECK(tools_manager_back()&&tool_shortcuts_active());pump();
     CHECK(layout_set_shortcuts("tool:api/adsb, tool:gps/map, tool:gps/car")==LayoutResult::Ok);
     layout_load();CHECK(layout_config().shortcut_count==3);
     sim::show_home();pump();CHECK(tool_shortcuts_show_first());

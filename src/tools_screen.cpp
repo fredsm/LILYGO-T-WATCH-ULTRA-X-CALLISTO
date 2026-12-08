@@ -998,6 +998,7 @@ void compact_existing(lv_obj_t* tile){
 }
 const char* shortcut_ref(unsigned id){
     if(id<LAYOUT_TOOL_COUNT)return layout_tool_name(id);
+    if(id==LAYOUT_TOOLS_MANAGER_SHORTCUT)return "Tools Manager";
     if(layout_is_child(id))return tool_catalog_entry(TOOL_ROOT_COUNT+id-LAYOUT_CHILD_BASE)->reference;
 #ifdef TWATCH_ADDON_SDK
     if(id==LAYOUT_MANAGER_SHORTCUT)return "Add-on Manager";
@@ -1013,6 +1014,8 @@ void refresh_favorites(){
         unsigned id=c.shortcuts[i];
         if(id<LAYOUT_TOOL_COUNT){
             if(layout_tiles[id]&&!c.hidden[id]&&tool_policy_enabled(layout_tool_name(id)))visible_favorites.push_back({layout_tiles[id],layout_tool_name(id),int(id)});
+        }else if(id==LAYOUT_TOOLS_MANAGER_SHORTCUT){
+            if(tools_manager_tile)visible_favorites.push_back({tools_manager_tile,"Tools Manager"});
         }else if(layout_is_child(id)){
             unsigned child=TOOL_ROOT_COUNT+id-LAYOUT_CHILD_BASE;
             if(tool_catalog_available(child))visible_favorites.push_back({nullptr,tool_catalog_entry(child)->label,int(child)});
@@ -1187,6 +1190,7 @@ void tool_shortcuts_edit(){
 #endif
         add_choice(ref,name,true);
     }
+    if(!selected[LAYOUT_TOOLS_MANAGER_SHORTCUT])add_choice("Tools Manager","Tools Manager",false);
     for(unsigned i=0;i<c.tool_count;++i){
         auto id=c.tools[i];const char* parent=layout_tool_name(id);
         if(!selected[id])add_choice(parent,parent,false);

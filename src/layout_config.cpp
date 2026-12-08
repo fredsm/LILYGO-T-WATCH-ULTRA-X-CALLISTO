@@ -116,7 +116,7 @@ bool shortcut_list(char* value,LayoutConfig& c){
     while(true){
         auto* comma=strchr(value,',');if(comma)*comma=0;
         auto* token=trim(value);if(!*token)return false;
-        int id=layout_tool_id(token);
+        int id=!strcmp(token,"Tools Manager")?int(LAYOUT_TOOLS_MANAGER_SHORTCUT):layout_tool_id(token);
         if(id<0){int child=tool_catalog_shortcut_index(token);if(child>=int(TOOL_ROOT_COUNT))id=LAYOUT_CHILD_BASE+child-TOOL_ROOT_COUNT;}
 #ifdef TWATCH_ADDON_SDK
         if(id<0&&!strcmp(token,"Add-on Manager"))id=LAYOUT_MANAGER_SHORTCUT;

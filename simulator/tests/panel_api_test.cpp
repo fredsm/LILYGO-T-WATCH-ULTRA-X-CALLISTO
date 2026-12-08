@@ -178,6 +178,13 @@ int main(){
     const auto mic=std::to_string(unsigned(ToolId::Mic));
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=0").status==200);
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("Mic Rec")!=std::string::npos);
+    const auto layout_catalog=panel_api_dispatch(false,"/api/layout/tools","");
+    CHECK(layout_catalog.status==200&&layout_catalog.body.find("\"reference\":\"Tools Manager\"")!=std::string::npos);
+    for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){
+        const auto* entry=tool_catalog_entry(i);
+        CHECK(layout_catalog.body.find(std::string("\"reference\":\"")+entry->reference+"\"")!=std::string::npos);
+    }
+    CHECK(panel_api_dispatch(false,"/api/tools","").body.find("\"reference\":\"Tools Manager\"")==std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=1").status==200);
     const auto pager=std::to_string(unsigned(ToolId::Pager)),panel_id=std::to_string(unsigned(ToolId::Panel));
     CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0\n"+panel_id+"=1,0").status==403);

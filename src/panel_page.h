@@ -279,7 +279,7 @@ function layoutView(raw,tools,status,defaults){
     const values=new Map(),keyOf=line=>line.replace(/^\uFEFF/,'').match(/^\s*([^#=]+?)\s*=/)?.[1].trim();
     for(let line of (defaults+"\n"+raw).split(/\r?\n/)){let k=keyOf(line);if(k)values.set(k,line.slice(line.indexOf('=')+1).split('#')[0].trim())}
     const split=k=>(values.get(k)||'').split(',').map(s=>s.trim()).filter(Boolean);
-    const root=tools.filter(t=>!t.parent).map(t=>t.reference),order=[...new Set([...split('tools.order'),...root])],hidden=new Set(split('tools.hide')),fav=split('shortcuts.tools'),control=split('quick.controls'),actions=split('quick.actions');
+    const root=tools.filter(t=>!t.parent&&!t.shortcut_only).map(t=>t.reference),order=[...new Set([...split('tools.order'),...root])],hidden=new Set(split('tools.hide')),fav=[...new Set(split('shortcuts.tools').map(ref=>ref==='Time'?'Time Tools':ref==='Task Mgr'?'Task Manager':ref.startsWith('feature:')&&tools.some(t=>t.reference==='tool:'+ref.slice(8))?'tool:'+ref.slice(8):ref))],control=split('quick.controls'),actions=split('quick.actions');
     const targets=['none','time','meshtastic','tools','quick_controls','settings','gps','lora','wifi_radio','bluetooth','nfc','calendar','stopwatch','timer','alarm','diagnostics','task_manager','shortcuts'];
     const human=x=>x.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
     const area=node('div',undefined,'layout-editor');view.append(area);
@@ -315,19 +315,28 @@ function layoutView(raw,tools,status,defaults){
         }
         redraw();
     }
-    function listEditor(title,list,hide){
+    function listEditor(title,list,hide,afterChange=()=>{}){
         area.append(node('h3',title));let box=node('div'),drag=null;
         function redraw(){box.replaceChildren();list.forEach((name,i)=>{
             let line=node('div',undefined,'layout-item');line.draggable=true;
             line.ondragstart=e=>{drag=i;e.dataTransfer.setData('text/plain',String(i))};line.ondragover=e=>e.preventDefault();line.ondrop=e=>{e.preventDefault();if(drag!==null){list.splice(i,0,list.splice(drag,1)[0]);drag=null;redraw()}};line.ondragend=()=>drag=null;
             let l=node('label');if(hide){let c=node('input');c.type='checkbox';c.checked=!hidden.has(name);c.title='Visible';c.onchange=()=>c.checked?hidden.delete(name):hidden.add(name);l.append(c)}l.append(document.createTextNode(name));line.append(l);arrows(line,list,i,redraw);
             if(!hide)line.append(button('Remove',()=>{list.splice(i,1);redraw()}));box.append(line);
-        })}
+        });afterChange()}
         area.append(box);redraw();return redraw;
     }
     listEditor('Tools order and visibility',order,true);
-    let redrawFav=listEditor('Favorite shortcuts',fav,false),pick=select(tools.map(t=>[t.reference,t.parent?t.parent+' / '+t.name:t.name]),tools[0]?.reference||'',()=>{});
-    actionsRow(pick,button('Add shortcut',()=>{if(pick.value&&!fav.includes(pick.value)){fav.push(pick.value);redrawFav()}}));
+    let pick=select([],'',()=>{}),addFavorite=button('Add shortcut',()=>{if(pick.value&&!fav.includes(pick.value)){fav.push(pick.value);redrawFav()}});
+    function refreshFavoriteChoices(){
+        const current=pick.value,remaining=tools.filter(t=>!fav.includes(t.reference));
+        pick.replaceChildren();
+        for(let t of remaining){let o=node('option',t.parent?t.parent+' / '+t.name:t.name);o.value=t.reference;pick.append(o)}
+        if(!remaining.length){let o=node('option','All available tools added');o.value='';pick.append(o)}
+        pick.value=remaining.some(t=>t.reference===current)?current:remaining[0]?.reference||'';
+        pick.disabled=addFavorite.disabled=!remaining.length;
+    }
+    let redrawFav=listEditor('Favorite shortcuts',fav,false,refreshFavoriteChoices);
+    actionsRow(pick,addFavorite);
     let redrawActions=listEditor('Quick actions',actions,false),ap=select(['settings','lock'].map(x=>[x,human(x)]),'settings',()=>{});
     actionsRow(ap,button('Add action',()=>{if(!actions.includes(ap.value)){actions.push(ap.value);redrawActions()}}));
     let redrawControls=listEditor('Quick controls',control,false),cp=select(['wifi','bluetooth','gps','lora','nfc','brightness'].map(x=>[x,human(x)]),'wifi',()=>{});
@@ -659,7 +668,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  }
  if(name==='Tools Manager')toolsManagerView(data);
  if(name==='Task Manager')taskManagerView(data);
- if(name==='Layout Manager'){let tools=await api('tools'),status=await api('layout/status'),defaults=await api('layout/default');if(stamp===seq)layoutView(data,tools,status,defaults)}
+ if(name==='Layout Manager'){let tools=await api('layout/tools'),status=await api('layout/status'),defaults=await api('layout/default');if(stamp===seq)layoutView(data,tools,status,defaults)}
  if(name==='Time Tools')timeToolsView(data);
  if(name==='GPS'){try{let gps=await api('gps/status');if(stamp===seq)gpsStatusView(gps)}catch(e){view.append(node('p',e.message,'muted'))}}
  if(name==='WiFi')wifiView(data);

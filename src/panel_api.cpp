@@ -186,6 +186,33 @@ PanelReply tools(){
         flag(s,"enabled",tool_policy_configured_enabled(t->reference));flag(s,"effective",tool_policy_enabled(t->reference));flag(s,"protected",tool_policy_protected(t->reference));s+='}';
     }s+=']';return r;
 }
+// Layout catalog includes pinned management tiles and SDK launchable tools;
+// the policy catalog above deliberately retains its original IDs and scope.
+PanelReply layout_tools(){
+    PanelReply r;auto& s=r.body;s="[";
+    auto append=[&](const char* ref,const char* name,const char* parent,bool shortcut_only){
+        if(s.size()>1)s+=',';
+        s+="{\"reference\":";quote(s,ref);field(s,"name",name);field(s,"parent",parent?parent:"");
+        if(shortcut_only)flag(s,"shortcut_only",true);
+        s+='}';
+    };
+    append("Tools Manager","Tools Manager",nullptr,true);
+    for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){
+        const auto* t=tool_catalog_entry(i);if(t)append(t->reference,t->label,t->parent,false);
+    }
+#ifdef TWATCH_ADDON_SDK
+    if(addon_sdk_enabled()){
+        append("Add-on Manager","Add-on Manager",nullptr,true);
+        using namespace twatch::addons;
+        for(const auto& p:manager_view().installed.packages)if(p.valid&&compatible(p.manifest,Compatibility{}))
+            for(const auto& choice:p.choices)if(choice.enabled)
+                for(const auto& t:p.manifest.tools)if(t.id==choice.id&&(t.runtime==Json||t.runtime==Lua)){
+                    std::string ref="addon:"+p.id+"/"+t.id;append(ref.c_str(),t.name.c_str(),nullptr,true);
+                }
+    }
+#endif
+    s+=']';return r;
+}
 PanelReply tasks(){PanelReply r;auto& s=r.body;s="[";for(unsigned i=0;i<task_manager_count();++i){if(i)s+=',';s+="{\"id\":"+std::to_string(i);field(s,"name",task_manager_name(i));flag(s,"running",task_manager_running(i));flag(s,"disconnects",task_manager_disconnects_panel(i));s+='}';}s+=']';return r;}
 PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{\"reset\":";quote(s,d.reset_reason);number(s,"max_ui_gap_ms",d.max_ui_gap_ms);number(s,"stalls",d.stalls);number(s,"slice_overruns",d.slice_overruns);number(s,"ui_stack",d.ui_stack);number(s,"max_slice_ms",d.max_slice_ms);auto sd=storage_stats();number(s,"sd_pending",sd.pending);number(s,"sd_failures",sd.failed);number(s,"sd_max_job_ms",sd.max_job_ms);flag(s,"sd_media",sd.media);flag(s,"sd_usb",sd.usb_owned);auto radio=radio_manager_stats();field(s,"radio_job",radio_job_name(radio.job));field(s,"radio_failure",radio_failure_name(radio.last_failure));field(s,"radio_stage",radio.last_stage);number(s,"radio_rejections",radio.rejected);number(s,"radio_lock_timeouts",radio.lock_timeouts);auto power=power_lifecycle_stats();field(s,"power_stage",power_stage_name(power.stage));number(s,"power_blockers",power.blockers);number(s,"light_entries",power.light_entries);number(s,"light_aborts",power.light_aborts);s+=",\"stages\":[";
     for(unsigned i=0;i<unsigned(DiagStage::Count);++i){if(i)s+=',';s+="{\"name\":";quote(s,diagnostics_stage_name(DiagStage(i)));number(s,"last_ms",d.timings[i].last);number(s,"max_ms",d.timings[i].maximum);number(s,"count",d.timings[i].count);s+='}';}
@@ -350,6 +377,7 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         if(!strcmp(path,"/api/mesh"))return mesh_config();
         if(!strcmp(path,"/api/profiles"))return api_profiles();
         if(!strcmp(path,"/api/tools"))return tools();
+        if(!strcmp(path,"/api/layout/tools"))return layout_tools();
         if(!strcmp(path,"/api/tasks"))return tasks();
         if(!strcmp(path,"/api/memory"))return memory();
         if(!strcmp(path,"/api/diagnostics"))return diag();
