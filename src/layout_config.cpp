@@ -97,17 +97,23 @@ constexpr ToolId previous_factory[]={
     ToolId::Nfc,ToolId::EspNow,ToolId::Gps,ToolId::Mic,ToolId::Assist,ToolId::Panel,ToolId::Vault
 };
 template<class Count> bool upgrade_factory_order(uint8_t* order,Count& count){
-    // Recognize only shipped orders from before IDWallet/Recent Tools.
+    // Recognize only shipped orders from before IDWallet/Recent Tools/Diagnostics.
     bool legacy=count==sizeof(previous_factory)/sizeof(*previous_factory),recent=legacy;
-    bool previous=count+1==LAYOUT_TOOL_COUNT;
+    bool previous=count==unsigned(ToolId::Recent);
+    bool before_diagnostics=count==unsigned(ToolId::SystemDiagnostics);
     for(unsigned i=0;i<count;++i){
         if(legacy)legacy=order[i]==unsigned(previous_factory[i]);
         recent=recent&&order[i]==(i<unsigned(ToolId::IdWallet)?i:i+1);
         previous=previous&&order[i]==i;
+        before_diagnostics=before_diagnostics&&order[i]==(i==0?unsigned(ToolId::Recent):i-1);
     }
-    if(!legacy&&!recent&&!previous)return false;
-    count=LAYOUT_TOOL_COUNT;order[0]=unsigned(ToolId::Recent);
-    for(unsigned i=1;i<count;++i)order[i]=i-1;
+    if(!legacy&&!recent&&!previous&&!before_diagnostics)return false;
+    count=0;order[count++]=unsigned(ToolId::Recent);
+    for(unsigned i=0;i<TOOL_ROOT_COUNT;++i){
+        if(i==unsigned(ToolId::Recent)||i==unsigned(ToolId::SystemDiagnostics))continue;
+        order[count++]=i;
+        if(i==unsigned(ToolId::TaskManager))order[count++]=unsigned(ToolId::SystemDiagnostics);
+    }
     return true;
 }
 // Child tool references are recognized only here, not in tools.order/hide
@@ -394,7 +400,7 @@ bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool
                 }
                 if(previous&&upgrade_factory_order(ids,n)){
                     std::string order="Recent Tools, Tools Manager, Layout Manager, Add-on Manager";
-                    for(unsigned i=1;i<unsigned(ToolId::Recent);++i){order+=", ";order+=layout_tool_name(i);}
+                    for(unsigned i=2;i<n;++i){order+=", ";order+=layout_tool_name(ids[i]);}
                     size_t a=eq+1;while(a<comment&&(output[a]==' '||output[a]=='\t'))++a;
                     size_t b=comment;while(b>a&&(output[b-1]==' '||output[b-1]=='\t'||output[b-1]=='\r'))--b;
                     const auto before=b-a;const auto after=order.size();

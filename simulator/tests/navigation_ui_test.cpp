@@ -229,24 +229,27 @@ int main(){
 auto* manager=label(lv_screen_active(),"Tools Manager");
  auto* sd=label(lv_screen_active(),"SD Manager");
  auto* mem=label(lv_screen_active(),"Memory Details");
- auto* task=label(lv_screen_active(),"Task Manager");auto* date=label(lv_screen_active(),"Date & Time");
- if(!check(task&&date,"Task Manager and Date & Time exist"))return 21;
+ auto* task=label(lv_screen_active(),"Task Manager");auto* diag=label(lv_screen_active(),"Diagnostics");auto* date=label(lv_screen_active(),"Date & Time");
+ if(!check(task&&diag&&date,"Task Manager, Diagnostics and Date & Time exist"))return 21;
  if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==1&&sd&&mem,"Tools, memory and SD Managers exist"))return 21;
 #ifdef TWATCH_ADDON_SDK
  auto* addon=label(lv_screen_active(),"Add-on Manager");
- if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==3&&lv_obj_get_index(lv_obj_get_parent(task))==4&&lv_obj_get_index(lv_obj_get_parent(mem))==5&&lv_obj_get_index(lv_obj_get_parent(sd))==6&&lv_obj_get_index(lv_obj_get_parent(date))==7&&lv_obj_get_index(tile)==8,"Managers precede Time"))return 21;
+ if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==3&&lv_obj_get_index(lv_obj_get_parent(task))==4&&lv_obj_get_index(lv_obj_get_parent(diag))==5&&lv_obj_get_index(lv_obj_get_parent(mem))==6&&lv_obj_get_index(lv_obj_get_parent(sd))==7&&lv_obj_get_index(lv_obj_get_parent(date))==8&&lv_obj_get_index(tile)==9,"Managers precede Time"))return 21;
 #else
- if(!check(lv_obj_get_index(lv_obj_get_parent(task))==3&&lv_obj_get_index(lv_obj_get_parent(mem))==4&&lv_obj_get_index(lv_obj_get_parent(sd))==5&&lv_obj_get_index(lv_obj_get_parent(date))==6&&lv_obj_get_index(tile)==7,"Managers precede Time"))return 21;
+ if(!check(lv_obj_get_index(lv_obj_get_parent(task))==3&&lv_obj_get_index(lv_obj_get_parent(diag))==4&&lv_obj_get_index(lv_obj_get_parent(mem))==5&&lv_obj_get_index(lv_obj_get_parent(sd))==6&&lv_obj_get_index(lv_obj_get_parent(date))==7&&lv_obj_get_index(tile)==8,"Managers precede Time"))return 21;
 #endif
  const char* ordered[]={"Recent Tools","Tools Manager","Layout Manager",
 #ifdef TWATCH_ADDON_SDK
  "Add-on Manager",
 #endif
- "Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
+ "Task Manager","Diagnostics","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
  for(unsigned i=0;i<sizeof(ordered)/sizeof(ordered[0]);++i){
     auto* l=label(lv_screen_active(),ordered[i]);
     if(!check(l&&lv_obj_get_index(lv_obj_get_parent(l))==i,ordered[i]))return 21;
  }
+ lv_obj_send_event(lv_obj_get_parent(diag),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(label(lv_screen_active(),"SYSTEM DIAGNOSTICS")!=nullptr,"Diagnostics opens independently"))return 21;
+ sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Diagnostics Back returns Tools"))return 21;
  lv_obj_send_event(lv_obj_get_parent(mem),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(label(lv_screen_active(),"MEMORY DETAILS")!=nullptr,"Memory Details opens"))return 21;
  sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Memory Details Back returns Tools"))return 21;

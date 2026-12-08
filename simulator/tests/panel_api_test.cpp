@@ -201,6 +201,10 @@ int main(){
     const auto mic=std::to_string(unsigned(ToolId::Mic));
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=0").status==200);
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("Mic Rec")!=std::string::npos);
+    CHECK(panel_api_dispatch(false,"/api/tools","").body.find("\"reference\":\"Diagnostics\"")!=std::string::npos);
+    const auto diagnostics_id=std::to_string(unsigned(ToolId::SystemDiagnostics));
+    CHECK(panel_api_dispatch(true,"/api/tools/apply",diagnostics_id+"=1,0").status==403);
+    CHECK(tool_policy_configured_enabled("Diagnostics"));
     const auto layout_catalog=panel_api_dispatch(false,"/api/layout/tools","");
     CHECK(layout_catalog.status==200&&layout_catalog.body.find("\"reference\":\"Tools Manager\"")!=std::string::npos);
     for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){

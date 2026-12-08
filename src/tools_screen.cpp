@@ -937,6 +937,7 @@ static lv_obj_t* recent_tools_tile=nullptr;
 static lv_obj_t* layout_manager_tile=nullptr;
 static lv_obj_t* tools_manager_tile=nullptr;
 static lv_obj_t* task_manager_tile=nullptr;
+static lv_obj_t* diagnostics_tile=nullptr;
 static lv_obj_t* sd_manager_tile=nullptr;
 static lv_obj_t* memory_details_tile=nullptr;
 #ifdef TWATCH_ADDON_SDK
@@ -1165,6 +1166,7 @@ void tool_art(lv_obj_t* tile,const char* name,bool small){
         case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
         case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
         case ToolId::TaskManager: place_icon(art_canvas(tile),&ic_task);break;
+        case ToolId::SystemDiagnostics: green_symbol=LV_SYMBOL_LIST;break;
         case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
         case ToolId::Bluetooth:
         case ToolId::Gps:
@@ -1543,6 +1545,7 @@ void tools_screen_apply_layout(){
     if(manager_tile)lv_obj_move_to_index(manager_tile,manager_position++);
 #endif
     if(task_manager_tile)lv_obj_move_to_index(task_manager_tile,manager_position++);
+    if(diagnostics_tile)lv_obj_move_to_index(diagnostics_tile,manager_position++);
     if(memory_details_tile)lv_obj_move_to_index(memory_details_tile,manager_position++);
     if(sd_manager_tile)lv_obj_move_to_index(sd_manager_tile,manager_position++);
     // Every standard tile has the same size. Use fixed two-column positions
@@ -1602,6 +1605,7 @@ void tools_screen_create()
             case ToolId::Recent: recent_tools_tile=tile;break;
             case ToolId::Sd: sd_manager_tile=tile;break;
             case ToolId::TaskManager: task_manager_tile=tile;break;
+            case ToolId::SystemDiagnostics: diagnostics_tile=tile;break;
             case ToolId::Layout: layout_manager_tile=tile;break;
             case ToolId::Memory: memory_details_tile=tile;break;
             default: break;

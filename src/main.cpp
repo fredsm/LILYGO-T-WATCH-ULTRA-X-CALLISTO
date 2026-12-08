@@ -1327,9 +1327,8 @@ static void navigation_back_step(){
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
-    if (diagnostics_screen_is_active()) {
-        if(tool_launch_home_root())tool_launch_return_to_origin();else task_manager_show();
-    } else if (settings_screen_is_active()) {
+    if (diagnostics_screen_back()) return;
+    if (settings_screen_is_active()) {
         clock_screen_show();
     } else if (time_screen_is_active()) {
         time_screen_back();

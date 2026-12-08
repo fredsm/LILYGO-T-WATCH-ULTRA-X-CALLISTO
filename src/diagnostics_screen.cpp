@@ -19,7 +19,6 @@
 #include "radio_manager.h"
 #include "boot_recovery.h"
 #include "audio_manager.h"
-#include "task_manager.h"
 #include "ui_scroll_busy.h"
 #include <lvgl.h>
 #include <stdio.h>
@@ -253,19 +252,19 @@ void refresh() {
     }
     report_text(history,used?text:"No stalls >= 100 ms");
 }
-void back(lv_event_t*) { task_manager_show(); }
+void back(lv_event_t*) { diagnostics_screen_back(); }
 void create() {
     screen=lv_obj_create(nullptr);
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
-    auto* button=lv_button_create(screen); lv_obj_set_size(button,58,38); lv_obj_set_pos(button,10,10);
+    auto* button=lv_button_create(screen); lv_obj_set_size(button,48,38); lv_obj_set_pos(button,56,24);
     auto* arrow=lv_label_create(button); lv_label_set_text(arrow,LV_SYMBOL_LEFT); lv_obj_center(arrow);
     lv_obj_add_event_cb(button,back,LV_EVENT_CLICKED,nullptr);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"SYSTEM DIAGNOSTICS");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(title,lv_color_white(),0);
-    lv_obj_align(title,LV_ALIGN_TOP_MID,25,20);
+    lv_obj_align(title,LV_ALIGN_TOP_MID,25,30);
     auto* body=lv_obj_create(screen);lv_obj_set_size(body,lv_pct(100),lv_pct(100));
-    lv_obj_set_height(body,445);lv_obj_align(body,LV_ALIGN_BOTTOM_MID,0,0);
+    lv_obj_set_height(body,435);lv_obj_align(body,LV_ALIGN_BOTTOM_MID,0,0);
     lv_obj_set_style_border_width(body,0,0);lv_obj_set_style_bg_opa(body,LV_OPA_TRANSP,0);
     lv_obj_set_style_pad_all(body,16,0);lv_obj_set_style_pad_row(body,10,0);
     lv_obj_set_flex_flow(body,LV_FLEX_FLOW_COLUMN);
@@ -292,6 +291,7 @@ void create() {
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
 bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;}
+bool diagnostics_screen_back(){if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
 
 namespace {
 using namespace memory_details;

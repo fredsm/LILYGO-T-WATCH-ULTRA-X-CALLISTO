@@ -331,7 +331,7 @@ physical-watch validation items.
 ### Tools Manager — execution policy
 
 The Tools grid pins Tools Manager, Layout Manager, Add-on Manager (when the
-SDK is enabled), Task Manager, Memory Details and SD Manager, in that order.
+SDK is enabled), Task Manager, Diagnostics, Memory Details and SD Manager, in that order.
 The remaining tiles follow the active layout. Previous factory orders are
 upgraded automatically, while custom non-management orders are preserved.
 Old Time and Task Mgr references remain valid aliases for Time Tools and Task Manager.
@@ -348,7 +348,7 @@ approve a disabled package, or immediately restart a stopped task. Those operati
 remain separate in Add-on Manager. Native ELF availability remains subject to the
 existing experimental runtime restriction.
 
-Time Tools, Task Manager, Layout Manager, Tools Manager and Add-on Manager are always
+Time Tools, Task Manager, Diagnostics, Layout Manager, Tools Manager and Add-on Manager are always
 enabled as recovery/control surfaces. Shared drivers and essential OS services
 remain available; disabling a tool is not a firmware uninstall or radio kill
 switch. Stopping a worker uses its existing cooperative cleanup mechanism.

@@ -8,7 +8,7 @@ arbitration, LVGL rendering mode, or the CPU governor's three-tier policy.
 1. Use Settings > CPU Frequency > 240 MHz for initial testing.
 2. Connect USB serial at 115200 baud if available; keep the host reading.
 3. Reproduce the freeze (note tool, SD installed, and active radios).
-4. Open Tools > Task Manager > Diagnostics after recovery. Record the recent stall,
+4. Open Tools > Diagnostics after recovery. Record the recent stall,
    slowest operations, and memory headroom. A typical report is
    `[diag] UI recovered 30000ms | Wardriver / SD`.
 5. Repeat with the SD card removed (power off first), or with each radio enabled

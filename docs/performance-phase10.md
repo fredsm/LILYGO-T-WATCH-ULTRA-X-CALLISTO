@@ -57,7 +57,7 @@ governor operation for background work.
 
 ## 10D — Diagnostics
 
-Tools > Task Manager > Diagnostics CPU shows the current frequency/mode,
+Tools > Diagnostics CPU shows the current frequency/mode,
 per-core utilization, raw and safe targets, downshift dwell, valid and
 invalid windows, guarded windows, successful up/down transitions,
 consecutive invalid samples, rejected clock changes and maximum automatic

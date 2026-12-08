@@ -17,7 +17,6 @@
 #include "api_client.h"
 #include "mic_rec.h"
 #include "adsb.h"
-#include "diagnostics_screen.h"
 #include "tools_screen.h"
 #include "watch_display_geometry.h"
 #include <LilyGoLib.h>
@@ -240,20 +239,18 @@ void task_manager_create(){
     lv_obj_align(stop,LV_ALIGN_TOP_MID,-90,66);
     auto* radio=make_button(s_screen,168,46,lv_color_make(0x1D,0x7A,0x50),"RADIO OFF",on_radios_off);
     lv_obj_align(radio,LV_ALIGN_TOP_MID,90,66);
-    auto* diag=make_button(s_screen,260,46,lv_color_make(0x2D,0x4F,0x65),"Diagnostics",[](lv_event_t*){s_active=false;diagnostics_screen_show();});
-    lv_obj_align(diag,LV_ALIGN_TOP_MID,0,120);
     s_status=lv_label_create(s_screen);lv_label_set_text(s_status,"Active tasks");
     lv_obj_set_style_text_font(s_status,&lv_font_montserrat_16,0);
     lv_obj_set_width(s_status,350);lv_obj_set_style_text_align(s_status,LV_TEXT_ALIGN_CENTER,0);
-    lv_obj_align(s_status,LV_ALIGN_TOP_MID,0,175);
+    lv_obj_align(s_status,LV_ALIGN_TOP_MID,0,120);
     s_list=lv_obj_create(s_screen);
-    lv_obj_set_size(s_list,370,WATCH_DISPLAY_HEIGHT-205-44);
+    lv_obj_set_size(s_list,370,WATCH_DISPLAY_HEIGHT-150-44);
     lv_obj_set_style_bg_opa(s_list,LV_OPA_TRANSP,0);
     lv_obj_set_style_border_width(s_list,0,0);lv_obj_set_style_pad_all(s_list,4,0);
     lv_obj_set_style_pad_row(s_list,8,0);lv_obj_set_scroll_dir(s_list,LV_DIR_VER);
     lv_obj_set_flex_flow(s_list,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-    lv_obj_align(s_list,LV_ALIGN_TOP_MID,0,205);
+    lv_obj_align(s_list,LV_ALIGN_TOP_MID,0,150);
     last_mask=UINT32_MAX;
     s_timer=lv_timer_create(on_timer,800,nullptr);
 }

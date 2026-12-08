@@ -29,6 +29,7 @@ ROOT_TOOL(Vault, "Vault", Tool, vault_screen_show)
 ROOT_TOOL(IdWallet, "IDWallet", Tool, idwallet_screen_show)
 ROOT_TOOL(Panel, "Panel", Tool, webpanel_screen_show)
 ROOT_TOOL(Recent, "Recent Tools", Tool, recent_tools_show)
+ROOT_TOOL(SystemDiagnostics, "Diagnostics", Tool, diagnostics_screen_show)
 
 // Child tools are independently usable destinations, not operation buttons,
 // settings, report tabs, or modes of an owning tool.

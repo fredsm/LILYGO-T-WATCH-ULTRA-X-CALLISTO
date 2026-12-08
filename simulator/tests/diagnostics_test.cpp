@@ -2,6 +2,9 @@
 #include "../../src/diagnostics_screen.h"
 #include "../../src/memory_manager.h"
 #include "../../src/task_manager.h"
+#include "../../src/tools_screen.h"
+#include "../../src/shortcut_registry.h"
+#include "../../src/tool_policy.h"
 #include "../../src/power_manager.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/mock/hardware.hpp"
@@ -79,10 +82,19 @@ int main(){
     CHECK(snap.history[0].stage==DiagStage::QspiFlush&&snap.history[0].duration==30000);
     for(unsigned i=0;i<20;++i)diagnostics_simulate_stall(DiagStage::NFC,100+i);
     CHECK(diagnostics_snapshot().history_count==DIAG_HISTORY);
-    task_manager_show();auto* l=find_label(lv_screen_active(),"Diagnostics");CHECK(l);
-    lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);
+    task_manager_show();CHECK(!find_label(lv_screen_active(),"Diagnostics"));
+    CHECK(tool_policy_protected("Diagnostics")&&!tool_policy_set("Diagnostics",false));
+    tools_screen_show();CHECK(tool_catalog_open(ToolId::SystemDiagnostics));
     CHECK(diagnostics_screen_is_active());
-    CHECK(find_label(lv_screen_active(),"SYSTEM DIAGNOSTICS"));
+    auto* title=find_label(lv_screen_active(),"SYSTEM DIAGNOSTICS");CHECK(title);
+    auto* arrow=find_label(lv_screen_active(),LV_SYMBOL_LEFT);CHECK(arrow);
+    auto* back_button=lv_obj_get_parent(arrow);lv_obj_update_layout(lv_screen_active());
+    lv_area_t button_area{},title_area{};lv_obj_get_coords(back_button,&button_area);lv_obj_get_coords(title,&title_area);
+    // Both header controls must fit the 90 px rounded upper corners.
+    auto safe=[](int x,int y){int dx=x<90?90-x:(x>319?x-319:0);int dy=y<90?90-y:0;return dx*dx+dy*dy<=90*90;};
+    CHECK(safe(button_area.x1,button_area.y1)&&safe(button_area.x2,button_area.y1));
+    CHECK(safe(title_area.x1,title_area.y1)&&safe(title_area.x2,title_area.y1));
+    CHECK(button_area.x2<title_area.x1);
     CHECK(find_label(lv_screen_active(),"Core 0: 22%"));
     CHECK(find_label(lv_screen_active(),"Auto sampled time"));
     CHECK(find_label(lv_screen_active(),"Fixed frequency"));
@@ -98,6 +110,7 @@ int main(){
     CHECK(find_label(lv_screen_active(),"Baseline at"));
     auto* data=tw_memory::allocate(MemoryOwner::Scanner,1024);CHECK(data);
     CHECK(memory_details_screen_back()&&diagnostics_screen_is_active());
+    lv_obj_send_event(back_button,LV_EVENT_CLICKED,nullptr);CHECK(tools_screen_is_active());
     memory_details_screen_show();
     CHECK(find_label(lv_screen_active(),"Delta PSRAM +1024 B"));
     tw_memory::release(MemoryOwner::Scanner,data,1024);

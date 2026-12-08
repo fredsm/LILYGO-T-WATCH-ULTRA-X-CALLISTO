@@ -131,13 +131,14 @@ int main(){
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("SX1262 Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==29&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(c.tool_count==30&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Recent Tools"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Layout Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Task Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
-    CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
-    const char* expected[]={"Recent Tools","Layout Manager","Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Diagnostics"));
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[5]),"SD Manager"));
+    const char* expected[]={"Recent Tools","Layout Manager","Task Manager","Diagnostics","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
     for(unsigned i=0;i<c.tool_count;++i)CHECK(!strcmp(layout_tool_name(c.tools[i]),expected[i]));
     CHECK(tool_catalog_index("Time")==tool_catalog_index("Time Tools")&&tool_catalog_index("Task Mgr")==tool_catalog_index("Task Manager"));
     CHECK(!parse("tools.order=Time,Time Tools",retired));
@@ -149,6 +150,13 @@ int main(){
     CHECK(layout_upgrade_text(previous,strlen(previous),upgraded,&factory)&&factory);
     CHECK(upgraded.find("Tools Manager, Layout Manager, Add-on Manager, Task Manager")!=std::string::npos);
     CHECK(upgraded.find("shortcuts.tools=Time Tools,Task Manager")!=std::string::npos);
+    std::string before_diagnostics="tools.order = ";
+    for(auto* name:expected)if(strcmp(name,"Diagnostics")){if(before_diagnostics.back()!=' ')before_diagnostics+=", ";before_diagnostics+=name;}
+    CHECK(layout_upgrade_text(before_diagnostics.c_str(),before_diagnostics.size(),upgraded,&factory)&&factory);
+    CHECK(upgraded.find("Task Manager, Diagnostics, Memory Details")!=std::string::npos);
+    CHECK(parse(before_diagnostics.c_str(),retired));
+    for(unsigned i=0;i<retired.tool_count;++i)CHECK(!strcmp(layout_tool_name(retired.tools[i]),expected[i]));
+    CHECK(parse("shortcuts.tools=Diagnostics,tool:wifi-audit/diagnostics",retired)&&retired.shortcut_count==2&&retired.shortcuts[0]==layout_tool_id("Diagnostics")&&retired.shortcuts[0]!=retired.shortcuts[1]);
     CHECK(layout_upgrade_text(custom,strlen(custom),upgraded,&factory)&&!factory);
     CHECK(upgraded.find("tools.order=Task Manager,Duress,Download,Time Tools")!=std::string::npos);
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i)CHECK(strcmp(layout_tool_name(i),"Radar")&&strcmp(layout_tool_name(i),"Duress")&&strcmp(layout_tool_name(i),"Download")&&strcmp(layout_tool_name(i),"USB SD"));
@@ -158,9 +166,10 @@ int main(){
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time Tools"));
     CHECK(!strcmp(layout_tool_name(c.tools[2]),"Recent Tools"));
     CHECK(!strcmp(layout_tool_name(c.tools[3]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Memory Details"));
-    CHECK(!strcmp(layout_tool_name(c.tools[5]),"SD Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[6]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Scanner"));CHECK(!strcmp(layout_tool_name(c.tools[8]),"Analyze")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Diagnostics"));
+    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[6]),"SD Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[7]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[8]),"Scanner"));CHECK(!strcmp(layout_tool_name(c.tools[9]),"Analyze")); // unlisted tools follow ordered entries
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Panel"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
