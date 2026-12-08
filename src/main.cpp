@@ -516,13 +516,23 @@ static bool mount_sd_once(bool initial,bool retry=false,bool reopen=false){
         if(initial)storage_init(false);
         return false;
     }
+    bool power_ok=true;
 #ifndef TWATCH_SIMULATOR
+    const auto power_before=i2c_bus_failures();
+    // The guard must be durable before SD.end(), not only SD.begin().
+    // Reopen only after host eject and raw I/O leases have drained.
+    if(reopen){
+        instance.uninstallSD();
+        instance.powerControl(POWER_SD_CARD,false);
+        delay(100);
+    }
     instance.powerControl(POWER_SD_CARD,true);
-    delay(30);
-#endif
-    // The guard must be durable before SD.end(), not only before SD.begin().
+    delay(100);
+    power_ok=i2c_bus_failures()==power_before;
+#else
     if(reopen)instance.uninstallSD();
-    bool ok=instance.installSD();
+#endif
+    bool ok=power_ok&&instance.installSD();
     if(initial)storage_init(ok);
     else if(ok)storage_media_inserted();
     else storage_media_removed();
@@ -2264,6 +2274,7 @@ void loop()
             int job = scheduler.next(JobCount, [&](unsigned i) {
                 if (visited & (1UL << i)) return false;
                 if (i >= AirTag && i <= Handshake && usb_sd_is_running()) return false;
+                if (radio_usb_spi_paused() && (i==Mesh||i==Pager||i==Nfc||i==NfcWrite||i==NfcMemory||i==Mifare)) return false;
                 if (i == Screenshot && pin_lock_active()) return false;
                 if (i == Wardriver && millis() - wardriver_at < 1000) return false;
                 return true;

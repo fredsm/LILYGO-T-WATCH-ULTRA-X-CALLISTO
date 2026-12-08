@@ -7,6 +7,8 @@ void radio_control_load();
 void radio_control_begin(bool recovery = false);
 bool radio_control_set_mode(RadioKind kind, RadioMode mode);
 void radio_control_tick();
+bool radio_control_usb_pause(); // refuse active SPI consumers, preserve idle power state
+void radio_control_usb_resume();
 bool radio_control_pending(RadioKind kind);
 bool radio_control_driver_busy();
 bool radio_control_powered(RadioKind kind);

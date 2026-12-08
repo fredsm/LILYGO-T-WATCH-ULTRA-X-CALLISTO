@@ -178,7 +178,9 @@ static void refresh()
     update_start_button();
     const auto io=usb_sd_diagnostics();
     lv_label_set_text_fmt(io_label,"USB R:%lu  W:%lu  Err:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors);
-    if(io.last_failed_sector!=UINT32_MAX)
+    if(io.fault_latched)
+        lv_label_set_text_fmt(retry_label,"Eject required - LBA:%lu",(unsigned long)io.last_failed_sector);
+    else if(io.last_failed_sector!=UINT32_MAX)
         lv_label_set_text_fmt(retry_label,"Retry:%lu  LBA:%lu  %lu MHz",(unsigned long)io.retries,(unsigned long)io.last_failed_sector,(unsigned long)(io.clock_hz/1000000));
     else if(io.boot_lba!=UINT32_MAX)lv_label_set_text_fmt(retry_label,"Check LBA:%lu  %lu MHz",(unsigned long)io.boot_lba,(unsigned long)(io.clock_hz/1000000));
     else lv_label_set_text_fmt(retry_label,"Retry:%lu  SPI limit:%lu MHz",(unsigned long)io.retries,(unsigned long)(io.clock_hz/1000000));
@@ -325,7 +327,7 @@ void usb_sd_screen_create()
     lv_obj_set_width(note, 360);
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(note,
-        "MOUNT exposes the SD card to your computer. Watch SD access pauses.\n\n"
+        "MOUNT pauses watch SD, LoRa and NFC access. Stop active radio tools first.\n\n"
         "Safely eject on the computer first. If still mounted, tap UNMOUNT, then CONFIRM. Wait for Ready.\n\n"
         "If not detected, reconnect the USB cable.");
     lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 300);

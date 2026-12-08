@@ -10,6 +10,8 @@ enum class RadioMode : uint8_t { Auto, On, Off };
 RadioMode radio_mode(RadioKind kind);
 void radio_set_mode_policy(RadioKind kind, RadioMode mode);
 bool radio_mode_allows(RadioKind kind);
+void radio_set_usb_spi_paused(bool paused);
+bool radio_usb_spi_paused();
 const char* radio_mode_name(RadioMode mode);
 
 enum class RadioJob : uint8_t { None, Weather, TimeSync, Adsb, Voice, Layout, Addon, WifiDiscovery, WifiMonitor, WifiConnect, ApiClient };

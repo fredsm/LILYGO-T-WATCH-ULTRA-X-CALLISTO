@@ -82,4 +82,17 @@ int main(){
     radio_set_mode_policy(RadioKind::Bluetooth,RadioMode::On);
     CHECK(radio_action_allowed(RadioAction::BleUp,false,false));
     CHECK(!strcmp(radio_mode_name(RadioMode::Auto),"Auto"));
+    radio_set_mode_policy(RadioKind::LoRa,RadioMode::On);
+    radio_set_mode_policy(RadioKind::Nfc,RadioMode::Auto);
+    radio_set_usb_spi_paused(true);
+    CHECK(radio_usb_spi_paused());
+    CHECK(!radio_mode_allows(RadioKind::LoRa));
+    CHECK(!radio_mode_allows(RadioKind::Nfc));
+    CHECK(radio_mode_allows(RadioKind::Wifi));
+    CHECK(radio_mode_allows(RadioKind::Bluetooth));
+    CHECK(radio_mode_allows(RadioKind::Gps));
+    CHECK(radio_mode(RadioKind::LoRa)==RadioMode::On);
+    radio_set_usb_spi_paused(false);
+    CHECK(radio_mode_allows(RadioKind::LoRa));
+    CHECK(radio_mode_allows(RadioKind::Nfc));
 }

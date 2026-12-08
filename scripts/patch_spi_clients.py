@@ -71,6 +71,98 @@ bool sdSelectCard"""),
         src = src.replace(old, new, 1)
     path.write_text(src, encoding="utf-8")
 
+
+def patch_sd_raw_api(root):
+    """Raw-only SD session: never register a FAT/VFS mount for USB."""
+    def replace(path, old, new):
+        p = root / path
+        src = p.read_text(encoding="utf-8")
+        if new in src:
+            return
+        if src.count(old) != 1:
+            raise RuntimeError(f"Unexpected SD raw API anchor in {p}")
+        p.write_text(src.replace(old, new, 1), encoding="utf-8")
+
+    replace("SD.h", "    void end();", """    void end();
+    bool beginRAW(uint8_t ssPin, SPIClass &spi, uint32_t frequency);
+    bool syncRAW();
+    uint8_t rawError();""")
+    replace("sd_diskio.h", "uint8_t sdcard_unmount(uint8_t pdrv);", """uint8_t sdcard_unmount(uint8_t pdrv);
+bool sdcard_initialize_raw(uint8_t pdrv);
+bool sdcard_sync_raw(uint8_t pdrv);
+uint8_t sdcard_raw_error();""")
+    replace("SD.cpp", "void SDFS::end()", """bool SDFS::beginRAW(uint8_t ssPin, SPIClass &spi, uint32_t frequency)
+{
+    if (_pdrv != 0xFF) return false; // caller must close FAT first
+    spi.begin();
+    _pdrv = sdcard_init(ssPin, &spi, frequency);
+    if (_pdrv == 0xFF) return false;
+    if (!sdcard_initialize_raw(_pdrv)) {
+        sdcard_uninit(_pdrv);
+        _pdrv = 0xFF;
+        return false;
+    }
+    return true;
+}
+
+bool SDFS::syncRAW() { return sdcard_sync_raw(_pdrv); }
+uint8_t SDFS::rawError() { return sdcard_raw_error(); }
+
+void SDFS::end()""")
+    replace("sd_diskio.cpp", "static ardu_sdcard_t* s_cards[FF_VOLUMES] = { NULL };",
+            """static ardu_sdcard_t* s_cards[FF_VOLUMES] = { NULL };
+// Read by the same raw I/O worker after an operation; no logging from SPI.
+static uint8_t twatch_sd_fault = 0;
+uint8_t sdcard_raw_error() { return twatch_sd_fault; }""")
+    replace("sd_diskio.cpp", '        log_w("Wait Failed");',
+            '        twatch_sd_fault = 1; // busy timeout\n        log_w("Wait Failed");')
+    replace("sd_diskio.cpp", '            log_w("no token received");',
+            '            twatch_sd_fault = 2; // command timeout\n            log_w("no token received");')
+    replace("sd_diskio.cpp", '            log_w("crc error");',
+            '            twatch_sd_fault = 3; // command CRC\n            log_w("crc error");')
+    replace("sd_diskio.cpp", '            log_w("token error [%u] 0x%x", cmd, token);',
+            '            twatch_sd_fault = 4; // command rejected\n            log_w("token error [%u] 0x%x", cmd, token);')
+    replace("sd_diskio.cpp", "    if (token != 0xFE) {\n        return false;",
+            "    if (token != 0xFE) {\n        twatch_sd_fault = 5; // read data token\n        return false;")
+    replace("sd_diskio.cpp", "    return (!card->supports_crc || crc == CRC16(buffer, length));",
+            """    const bool ok = !card->supports_crc || crc == CRC16(buffer, length);
+    if (!ok) twatch_sd_fault = 6; // data CRC
+    return ok;""")
+    # SPI data response is masked to five bits; only 0x05 means accepted.
+    # Do not acknowledge a rejected or ambiguous write.
+    replace("sd_diskio.cpp", """            if (token == 0x0A) {
+                continue;
+            } else if (token == 0x0C) {
+                return false;
+            }""",
+            """            if (token != 0x05) {
+                twatch_sd_fault = 7; // write data response rejected
+                return false;
+            }""")
+    replace("sd_diskio.cpp", "bool sd_read_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)\n{",
+            """bool sdcard_initialize_raw(uint8_t pdrv)
+{
+    twatch_sd_fault = 0;
+    if (pdrv >= FF_VOLUMES || !s_cards[pdrv]) return false;
+    return !(ff_sd_initialize(pdrv) & STA_NOINIT) &&
+           s_cards[pdrv]->sectors != 0;
+}
+bool sdcard_sync_raw(uint8_t pdrv)
+{
+    twatch_sd_fault = 0;
+    if (pdrv >= FF_VOLUMES || !s_cards[pdrv] ||
+        (s_cards[pdrv]->status & STA_NOINIT)) return false;
+    return ff_sd_ioctl(pdrv, CTRL_SYNC, nullptr) == RES_OK;
+}
+
+bool sd_read_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)
+{
+    twatch_sd_fault = 0;""")
+    replace("sd_diskio.cpp", "    return ff_sd_write(pdrv, buffer, sector, 1) == ESP_OK;",
+            """    twatch_sd_fault = 0;
+    if (pdrv >= FF_VOLUMES || !s_cards[pdrv]) return false;
+    return ff_sd_write(pdrv, buffer, sector, 1) == ESP_OK;""")
+
 try:
     Import("env")
 except NameError:
@@ -80,4 +172,6 @@ else:
     framework = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
     if not framework:
         raise RuntimeError("Arduino framework package unavailable for SD patch")
-    patch_sd_driver(Path(framework) / "libraries/SD/src/sd_diskio.cpp")
+    sd_root = Path(framework) / "libraries/SD/src"
+    patch_sd_driver(sd_root / "sd_diskio.cpp")
+    patch_sd_raw_api(sd_root)

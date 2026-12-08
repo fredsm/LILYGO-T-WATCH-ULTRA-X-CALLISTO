@@ -61,6 +61,7 @@ bool draining[RADIO_KIND_COUNT]={};
 bool queued[RADIO_KIND_COUNT]={},stop_pending[RADIO_KIND_COUNT]={};
 bool release_peripheral[RADIO_KIND_COUNT]={};
 bool booting=false;
+bool usb_lora_was_on=false,usb_nfc_was_manual=false;
 // One transient worker, no persistent stack or queue. Only controller
 // lifecycle calls run here; screen/consumer cleanup remains on the UI owner.
 enum class DriverOp:uint8_t { WifiOn,WifiOff,BleOn,BleOff,BleAuto };
@@ -157,6 +158,7 @@ bool idle_conflict(RadioKind k){
 }
 void reconcile(RadioKind k){
     auto i=idx(k);auto mode=radio_mode(k);
+    if(radio_usb_spi_paused()&&(k==RadioKind::LoRa||k==RadioKind::Nfc))return;
     if((k==RadioKind::LoRa||k==RadioKind::Nfc||k==RadioKind::Gps)&&!i2c_bus_ready(0x34))return;
     if(mode==RadioMode::Off){
         if(!draining[i])return;
@@ -259,6 +261,32 @@ bool radio_control_set_mode(RadioKind k,RadioMode mode){
     // LVGL callbacks (or Panel request dispatch).
     return true;
 }
+bool radio_control_usb_pause(){
+    if(radio_usb_spi_paused())return false;
+    // Never interrupt a transmitting/receiving owner or a live NFC writer.
+    if(subghz_busy()||scan_radio_uses(RadioKind::LoRa)||
+       nfc_reader_owner()!=NfcOwner::None||mifare_dict_running()||
+       radio_control_pending(RadioKind::LoRa)||radio_control_pending(RadioKind::Nfc)||
+       !spi_bus_ui_ready(SpiClient::LoRa)||!i2c_bus_ready(0x34))return false;
+    usb_lora_was_on=sx1262_powered();
+    usb_nfc_was_manual=nfc_reader_manual_powered();
+    if(nfc_reader_powered()&&!nfc_reader_set_powered(false))return false;
+    if(usb_lora_was_on)sx1262_power_boot_off();
+    if(sx1262_powered()){
+        if(usb_nfc_was_manual)nfc_reader_set_powered(true);
+        return false;
+    }
+    radio_set_usb_spi_paused(true);
+    return true;
+}
+void radio_control_usb_resume(){
+    if(!radio_usb_spi_paused())return;
+    radio_set_usb_spi_paused(false);
+    attempted[idx(RadioKind::LoRa)]=attempted[idx(RadioKind::Nfc)]=false;
+    if(usb_lora_was_on&&radio_mode_allows(RadioKind::LoRa))sx1262_power_acquire();
+    if(usb_nfc_was_manual&&radio_mode_allows(RadioKind::Nfc))nfc_reader_set_powered(true);
+    usb_lora_was_on=usb_nfc_was_manual=false;
+}
 bool radio_control_driver_busy(){return driver_state.load(std::memory_order_acquire)==DriverState::Working;}
 bool radio_control_pending(RadioKind k){
     auto i=idx(k);if(i>=RADIO_KIND_COUNT)return false;
@@ -315,6 +343,7 @@ bool radio_control_powered(RadioKind k){
     }return false;
 }
 const char* radio_control_status(RadioKind k){
+    if(radio_usb_spi_paused()&&(k==RadioKind::LoRa||k==RadioKind::Nfc))return "Radio: USB SD paused";
     if(radio_control_pending(k))return radio_control_powered(k)?"Radio: ON (switching)":"Radio: OFF (switching)";
     if(radio_control_powered(k))return radio_mode(k)==RadioMode::Off?"Radio: ON (stopping)":"Radio: ON";
     return radio_mode(k)==RadioMode::On?"Radio: OFF (unavailable)":"Radio: OFF";

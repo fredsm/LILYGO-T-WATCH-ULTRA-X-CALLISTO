@@ -39,6 +39,7 @@ void give(){xSemaphoreGiveRecursive(transition);}
 bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 #endif
 RadioStats stats;
+bool usb_spi_paused=false;
 RadioMode modes[RADIO_KIND_COUNT]={}; // zero is Auto
 Owner owner{};
 RadioSession radio_session=RadioSession::None;
@@ -47,7 +48,13 @@ uint64_t job_started=0;
 }
 RadioMode radio_mode(RadioKind kind){Guard g;auto i=static_cast<unsigned>(kind);return i<RADIO_KIND_COUNT?modes[i]:RadioMode::Off;}
 void radio_set_mode_policy(RadioKind kind,RadioMode mode){Guard g;auto i=static_cast<unsigned>(kind);if(i<RADIO_KIND_COUNT&&static_cast<unsigned>(mode)<=static_cast<unsigned>(RadioMode::Off))modes[i]=mode;}
-bool radio_mode_allows(RadioKind kind){return radio_mode(kind)!=RadioMode::Off;}
+bool radio_mode_allows(RadioKind kind){
+    Guard g;const auto i=static_cast<unsigned>(kind);
+    return i<RADIO_KIND_COUNT&&modes[i]!=RadioMode::Off&&
+        !(usb_spi_paused&&(kind==RadioKind::LoRa||kind==RadioKind::Nfc));
+}
+void radio_set_usb_spi_paused(bool paused){Guard g;usb_spi_paused=paused;}
+bool radio_usb_spi_paused(){Guard g;return usb_spi_paused;}
 const char* radio_mode_name(RadioMode mode){
     switch(mode){case RadioMode::On:return "On";case RadioMode::Off:return "Off";default:return "Auto";}
 }

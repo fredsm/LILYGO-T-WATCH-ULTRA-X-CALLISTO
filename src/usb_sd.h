@@ -35,6 +35,7 @@ struct UsbSdDiagnostics {
     uint32_t reads,writes,errors;
     const char* fault;
     uint32_t retries,last_failed_sector,clock_hz,boot_lba;
+    bool fault_latched;
 };
 uint32_t usb_sd_spi_limit_hz();
 UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access
