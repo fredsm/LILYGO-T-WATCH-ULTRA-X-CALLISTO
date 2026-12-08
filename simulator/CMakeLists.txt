@@ -124,6 +124,10 @@ if(TWATCH_ADDON_SDK)
     add_test(NAME addon_json_ui COMMAND addon_json_ui_test)
 endif()
 
+add_executable(scroll_momentum_test tests/scroll_momentum_test.cpp)
+target_link_libraries(scroll_momentum_test PRIVATE lvgl)
+add_test(NAME scroll_momentum_tuning COMMAND scroll_momentum_test)
+
 add_executable(lvgl_profile_test tests/lvgl_profile_test.cpp)
 add_test(NAME lvgl_profile_bounds COMMAND lvgl_profile_test)
 add_executable(tool_art_cache_test tests/tool_art_cache_test.cpp)

@@ -1,4 +1,5 @@
 #include "edge_navigation.h"
+#include "ui_scroll_tuning.h"
 #include "panel_screen_share.h"
 #include "edge_gesture.h"
 #include "layout_config.h"
@@ -111,6 +112,7 @@ void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
         if(cb==read_pointer)return;
         if(!cb)continue;
         pointer=input;original_read=cb;
+        watch_scroll_tune(pointer);
         down=false;pressed_screen=nullptr;gesture.reset();pending=EdgeAction::None;
         lv_indev_set_read_cb(pointer,read_pointer);
         return;
