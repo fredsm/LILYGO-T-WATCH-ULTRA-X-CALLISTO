@@ -1,4 +1,6 @@
 #include "../../src/storage_manager.h"
+#include "../../src/usb_sd_host_access.h"
+#include "../../src/usb_sd_transfer.h"
 #include "../../src/memory_manager.h"
 #include "../../src/storage_text.h"
 #include "mock/SD.h"
@@ -56,10 +58,33 @@ int main(){
     CHECK(storage_try_usb_claim());
     CHECK(!storage_local_acquire()&&!storage_submit_write("/Test/a","x",1,StorageMode::Append));
     CHECK(lv_fs_open(&file,"A:/Test/a",LV_FS_MODE_RD)!=LV_FS_RES_OK);
-    CHECK(storage_usb_acquire());
-    storage_usb_release();
-    CHECK(storage_usb_owned()&&!storage_idle()&&!storage_usb_acquire());
-    storage_usb_io_release();
+    std::atomic<bool> visible{true};
+    {
+        UsbSdHostAccess in_flight(visible);
+        CHECK(in_flight.admission()==UsbSdAdmission::Accepted);
+        uint8_t output[1024]{};
+        unsigned sectors_read=0;
+        bool safe_handover=false;
+        auto read=[&](uint8_t* data,uint32_t sector){
+            if(sector==0){
+                // Eject between the two sectors of one already accepted
+                // READ10. No new host command or FAT mount may enter.
+                visible.store(false);
+                UsbSdHostAccess late(visible);
+                storage_usb_release();
+                safe_handover=late.admission()==UsbSdAdmission::Hidden &&
+                    storage_usb_owned()&&!storage_idle()&&!storage_usb_acquire()&&!storage_local_acquire();
+            }
+            ++sectors_read;
+            if(!storage_usb_owned())return false;
+            memset(data,sector+1,512);
+            return true;
+        };
+        auto write=[](uint8_t*,uint32_t){return false;};
+        CHECK(usb_sd_transfer(2,0,0,output,sizeof(output),false,read,write)==UsbSdTransferResult::Ok);
+        CHECK(safe_handover&&sectors_read==2&&output[0]==1&&output[512]==2);
+        CHECK(storage_usb_owned()&&!storage_idle());
+    } // lease drains only after the accepted transfer finishes
     CHECK(!storage_usb_owned()&&storage_idle()&&storage_needs_remount());
     CHECK(!storage_local_acquire()&&!storage_try_usb_claim());
     sim_sd_dirs.erase("/Layouts");

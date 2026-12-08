@@ -177,7 +177,7 @@ static void refresh()
     update_usage_label();   // paints the cached value; no FAT scan here
     update_start_button();
     const auto io=usb_sd_diagnostics();
-    lv_label_set_text_fmt(io_label,"USB R:%lu  W:%lu  Err:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors);
+    lv_label_set_text_fmt(io_label,"R:%lu W:%lu Err:%lu Late:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors,(unsigned long)io.late_io);
     if(io.fault_latched)
         lv_label_set_text_fmt(retry_label,"Eject required - LBA:%lu",(unsigned long)io.last_failed_sector);
     else if(io.last_failed_sector!=UINT32_MAX)

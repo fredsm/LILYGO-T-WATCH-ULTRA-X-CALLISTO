@@ -1,6 +1,7 @@
 #include "tool_policy.h"
 #include "usb_sd.h"
 #include "usb_sd_transfer.h"
+#include "usb_sd_host_access.h"
 #include "task_policy.h"
 #include "memory_manager.h"
 #include <cstdlib>
@@ -28,7 +29,8 @@ static bool s_inited=false;
 static std::atomic<bool> s_running{false},s_stop_requested{false},s_host_seen{false},s_release_pending{false};
 static std::atomic<uint32_t> s_release_at{0};
 static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
-static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0};
+static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0},s_late_io{0};
+static std::atomic<bool> s_ejected{false};
 static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{4000000};
 static std::atomic<bool> s_empty_probed{false},s_media_changed{false},s_preparing{false};
 static std::atomic<bool> s_reconnecting{false};
@@ -83,7 +85,9 @@ static int32_t fail_io(Fault fault,uint8_t sense,uint8_t asc)
     return -1;
 }
 static bool read_physical(uint8_t* data,uint32_t sector,bool probe=false){
-    if(!storage_stats().media||(!s_running.load()&&!s_preparing.load())||(probe&&s_stop_requested.load()))return false;
+    // The caller holds an SD lease for the whole command. A host command
+    // admitted before eject must finish, even when the medium is now hidden.
+    if(!storage_stats().media||(probe&&s_stop_requested.load()))return false;
     // During preflight try 4, 2 and 1 MHz. During a host command allow
     // only one retry; the subsequent command inherits the reduced clock.
     unsigned retries=probe?2:1;
@@ -93,13 +97,12 @@ static bool read_physical(uint8_t* data,uint32_t sector,bool probe=false){
         s_failed_sector.store(sector);
         auto clock=s_clock_limit.load();
         if(clock>1000000)s_clock_limit.store(clock/2);
-        if(!retries--||!storage_stats().media||(!s_running.load()&&!s_preparing.load())||
-           (probe&&s_stop_requested.load()))return false;
+        if(!retries--||!storage_stats().media||(probe&&s_stop_requested.load()))return false;
         ++s_retries;
     }while(true);
 }
 static bool raw_request(uint8_t* data,uint32_t sector,RawOp op){
-    if(!s_worker_alive.load()||!s_running.load())return false;
+    if(!s_worker_alive.load()||!storage_usb_owned())return false;
     s_raw={data,sector,op,false};
     xSemaphoreGive(s_request);
     // The worker owns the request until completion. A timed-out caller
@@ -108,7 +111,7 @@ static bool raw_request(uint8_t* data,uint32_t sector,RawOp op){
     return s_raw.ok;
 }
 static bool read_cached(uint8_t* data,uint32_t sector){
-    if(!s_running.load()||!storage_stats().media)return false;
+    if(!storage_stats().media)return false;
     if(s_cache&&s_cache->valid){
         if(sector==0){memcpy(data,s_cache->bytes[0],USB_SD_SECTOR_SIZE);return true;}
         if(s_cache->partition&&sector==s_cache->partition){
@@ -182,7 +185,7 @@ static void preflight(void*){
             xSemaphoreTake(s_request,portMAX_DELAY);
             if(s_worker_stop.load())break;
             s_raw.ok=false;
-            if(s_running.load()&&storage_stats().media&&!s_latched.load()){
+            if(storage_usb_owned()&&storage_stats().media&&!s_latched.load()){
                 if(s_raw.op==RawOp::Read)s_raw.ok=read_physical(s_raw.data,s_raw.sector);
                 else if(s_raw.op==RawOp::Write){
                     // A successful WRITE10 must mean the card accepted and
@@ -205,21 +208,23 @@ static void preflight(void*){
 }
 static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t size,bool writing)
 {
-    if(!s_running.load()){
-        // Expected after eject, including stale Windows directory requests.
+    UsbSdHostAccess access(s_running);
+    if(access.admission()==UsbSdAdmission::Hidden){
+        // Late host reads/writes are normal for an empty removable LUN.
+        // Reject them without touching SD or counting a transport failure.
+        if(s_ejected.load())++s_late_io;
         tud_msc_set_sense(0,SCSI_SENSE_NOT_READY,0x3a,0);return -1;
     }
+    if(access.admission()==UsbSdAdmission::Unavailable)
+        return fail_io(Fault::Busy,SCSI_SENSE_NOT_READY,0x3a);
     if(s_latched.load()){
         tud_msc_set_sense(0,SCSI_SENSE_NOT_READY,0x04,0);return -1;
     }
     s_host_seen.store(true);
-    UsbAccess access;
-    if(!access.held||!s_running.load())
-        return fail_io(Fault::Busy,SCSI_SENSE_NOT_READY,0x3a);
     // Any host write invalidates the startup cache, even on failure.
     auto write=[](uint8_t* data,uint32_t sector){
         if(s_cache)s_cache->valid=false;
-        if(!s_running.load()||!storage_stats().media)return false;
+        if(!storage_stats().media)return false;
         return raw_request(data,sector,RawOp::Write);
     };
     const auto result=usb_sd_transfer(s_sectors.load(),lba,offset,buffer,size,writing,
@@ -284,8 +289,11 @@ extern "C" int32_t __wrap_tud_msc_scsi_cb(uint8_t lun,const uint8_t cmd[16],void
     // The raw SD driver completes writes synchronously, and TinyUSB
     // serializes WRITE10 and SYNCHRONIZE CACHE in its command task.
     if(cmd[0]==0x35||cmd[0]==0x91){
-        UsbAccess access;
-        if(!access.held||s_latched.load()||!raw_request(nullptr,0,RawOp::Sync))
+        UsbSdHostAccess access(s_running);
+        if(access.admission()==UsbSdAdmission::Hidden){
+            tud_msc_set_sense(0,SCSI_SENSE_NOT_READY,0x3a,0);return -1;
+        }
+        if(access.admission()!=UsbSdAdmission::Accepted||s_latched.load()||!raw_request(nullptr,0,RawOp::Sync))
             return fail_io(Fault::Sync,SCSI_SENSE_MEDIUM_ERROR,0x0c);
         return 0;
     }
@@ -294,6 +302,7 @@ extern "C" int32_t __wrap_tud_msc_scsi_cb(uint8_t lun,const uint8_t cmd[16],void
 
 static void hide_medium(){
     if(!s_running.exchange(false))return;
+    s_ejected.store(true);
     s_msc.mediaPresent(false);
     s_media_changed.store(false);
     s_release_at.store(millis());
@@ -337,7 +346,7 @@ bool usb_sd_start()
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount()||s_worker_alive.load())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_latched.store(false);s_consecutive_failures=0;s_raw_fault.store(0);
-    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
+    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
     storage_release_image_cache();
     if(!storage_idle()||!storage_stats().accepting){s_fault.store(Fault::Busy);return false;}
     if(!radio_control_usb_pause()){s_fault.store(Fault::RadioBusy);return false;}
@@ -525,5 +534,5 @@ UsbSdDiagnostics usb_sd_diagnostics()
             case 7:hint="SD write rejected";break;
         }
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load()};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load()};
 }

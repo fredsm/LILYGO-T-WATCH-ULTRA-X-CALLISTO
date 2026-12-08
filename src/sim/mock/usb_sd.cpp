@@ -23,4 +23,4 @@ bool usb_sd_is_running(){return storage_usb_owned();}
 bool usb_sd_host_active(){return false;}
 uint64_t usb_sd_card_bytes(){return storage_stats().media?32000000000ULL:0;}
 uint32_t usb_sd_spi_limit_hz(){return 4000000;}
-UsbSdDiagnostics usb_sd_diagnostics(){return {0,0,0,nullptr,0,UINT32_MAX,4000000,UINT32_MAX,false};}
+UsbSdDiagnostics usb_sd_diagnostics(){return {0,0,0,nullptr,0,UINT32_MAX,4000000,UINT32_MAX,false,0};}
