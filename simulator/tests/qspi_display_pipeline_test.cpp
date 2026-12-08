@@ -79,13 +79,14 @@ int main(){
         CHECK(g.history[i].command==0x2a&&g.history[i].bytes==std::vector<uint8_t>({0,0,1,153}));
         const auto& pixels=g.history[i+3].bytes;
         auto rows=pixels.size()/(2*w);
-        CHECK(pixels.size()<=QspiPipeline::capacity&&rows>0);
+        CHECK(pixels.size()<=QspiPipeline::capacity&&rows>0&&!(rows&1)&&!(y&1));
         const auto end=y+rows-1;
         CHECK(g.history[i+1].command==0x2b&&g.history[i+1].bytes==std::vector<uint8_t>({uint8_t(y>>8),uint8_t(y),uint8_t(end>>8),uint8_t(end)}));
         for(size_t j=0;j<pixels.size();++j)CHECK(pixels[j]==region[at+(j^1)]);
         at+=pixels.size();y+=rows;
     }
     CHECK(at==region.size()&&y==20+h&&big.wait()&&big.stats().completed==5);
+    CHECK(g.history[3].bytes.size()==size_t(w)*8*2); // 9 rows fit, but violate panel alignment
     // Failure on an intermediate band must not send subsequent commands.
     g.stall_pixel=true;auto prior=g.queues;
     CHECK(!big.flush_region(0,20,w,h,region.data())&&g.queues==prior+4);
@@ -93,5 +94,28 @@ int main(){
     CHECK(!big.flush_region(0,20,w,h,region.data())&&g.queues==prior+4);
     g.stall_pixel=false;g.stuck=false;CHECK(!big.service());g.now+=100001;CHECK(big.service());
     CHECK(!big.flush_region(0,0,410,502,region.data())&&!big.stats().pending);
+
+    // All bands must satisfy the Ultra's row rounder, including odd-width
+    // dirty rectangles (x1=1) and rotated 502-pixel-wide areas.
+    for(uint16_t width: {uint16_t(2),uint16_t(127),uint16_t(400),uint16_t(409),uint16_t(410),uint16_t(502)}){
+        Fake geom;QspiPipeline aligned({&geom,Fake::queue,Fake::reap,Fake::time});aligned.enable();
+        const uint16_t height=(QspiPipeline::render_capacity/(size_t(width)*2))&~1u;
+        std::vector<uint8_t> source(size_t(width)*height*2,0xab);
+        CHECK(aligned.flush_region(width&1,22,width,height,source.data(),false));
+        CHECK(aligned.wait());
+        size_t sent=0;unsigned next=22;
+        for(size_t j=0;j<geom.history.size();j+=4){
+            const auto& window=geom.history[j+1].bytes;
+            const unsigned first=(unsigned(window[0])<<8)|window[1];
+            const unsigned last=(unsigned(window[2])<<8)|window[3];
+            CHECK(first==next&&!(first&1)&&(last&1)&&last>=first);
+            CHECK(geom.history[j+3].bytes.size()==size_t(last-first+1)*width*2);
+            sent+=geom.history[j+3].bytes.size();next=last+1;
+        }
+        CHECK(sent==source.size()&&next==22u+height);
+    }
+    Fake bad;QspiPipeline invalid({&bad,Fake::queue,Fake::reap,Fake::time});invalid.enable();
+    CHECK(!invalid.flush_region(0,21,410,38,region.data())&&bad.queues==0);
+    CHECK(!invalid.flush_region(0,20,410,37,region.data())&&bad.queues==0);
 
 }

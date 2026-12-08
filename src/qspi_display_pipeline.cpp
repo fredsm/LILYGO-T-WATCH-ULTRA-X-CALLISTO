@@ -67,11 +67,17 @@ bool QspiPipeline::flush(uint16_t x,uint16_t y,uint16_t w,uint16_t h,const uint8
 }
 bool QspiPipeline::flush_region(uint16_t x,uint16_t y,uint16_t w,uint16_t h,const uint8_t* data,bool swap){
     const uint32_t pixels=uint32_t(w)*h;
-    if(!data || !w || !h || (w&1) || pixels>render_capacity/2 ||
-       uint32_t(w)*2>capacity || uint32_t(x)+w>65536u || uint32_t(y)+h>65536u){
+    // LilyGo's Ultra LVGL rounder requires an even first scanline and an
+    // odd last scanline. Preserve that contract at EVERY hardware window,
+    // not just the outer render strip. At 410px wide, 9 rows fit in DMA,
+    // but only 8 are legal; 9-row bands leave alternating stale scanlines.
+    // The vendor also permits x1=1, so odd widths with an even height are
+    // valid for RGB565 DMA (two rows always contain a multiple of 4 bytes).
+    if(!data || !w || !h || ((y|h)&1) || pixels>render_capacity/2 ||
+       uint32_t(w)*4>capacity || uint32_t(x)+w>65536u || uint32_t(y)+h>65536u){
         ++s_.dropped;fault(false);return false;
     }
-    const uint16_t rows=capacity/(uint32_t(w)*2);
+    const uint16_t rows=(capacity/(uint32_t(w)*2))&~1u;
     while(h){
         const uint16_t n=h<rows?h:rows;
         if(!flush(x,y,w,n,data,swap))return false;
