@@ -35,6 +35,7 @@ constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_CHILD_BASE+TOOL_CHILD_COUNT;
 static_assert(LAYOUT_SHORTCUT_COUNT<=255,"Shortcut IDs must fit in uint8_t");
 inline bool layout_is_child(unsigned id){return id>=LAYOUT_CHILD_BASE&&id<LAYOUT_SHORTCUT_COUNT;}
 constexpr unsigned LAYOUT_STACK_MAX=16;
+constexpr unsigned LAYOUT_STACK_ADDON_BASE=unsigned(HomeTarget::Shortcuts)+1;
 struct HomeStack { bool configured; uint8_t count; uint8_t targets[LAYOUT_STACK_MAX]; };
 inline int layout_stack_index(HomeInput input){
     return input==HomeInput::SwipeLeft?0:input==HomeInput::SwipeRight?1:input==HomeInput::Power?2:-1;
@@ -68,8 +69,9 @@ bool layout_parse_overlay(char* text,size_t length,const LayoutConfig& base,Layo
 // Only the one-time installed-profile migration sets migrate_power.
 bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed=nullptr,
                          bool migrate_power=false);
-// Remove obsolete informational Home target inventory in-place; preserve all other text.
-size_t layout_strip_home_inventory(char* text,size_t length);
+// Serialize validated profiles using explicit stacks, omitting retired inventories.
+// Preserve unrelated text; return false if expansion would exceed the layout limit.
+bool layout_canonical_text(const char* text,size_t length,const LayoutConfig& parsed,std::string& output);
 bool layout_embedded_valid();
 const char* layout_embedded_data(size_t& size);
 const char* layout_tool_name(unsigned id);

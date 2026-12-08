@@ -89,8 +89,9 @@ constexpr const char* custom=
 int main(){
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
-    CHECK(c.home[0]==HomeTarget::Time&&c.home[5]==HomeTarget::WifiRadio);
-    CHECK(!c.stacks[0].configured&&!c.stacks[1].configured&&!c.stacks[2].configured);
+    CHECK(c.home[0]==HomeTarget::Shortcuts&&c.home[5]==HomeTarget::WifiRadio);
+    CHECK(c.stacks[0].configured&&c.stacks[0].count==2&&c.stacks[0].targets[0]==unsigned(HomeTarget::Shortcuts)&&c.stacks[0].targets[1]==unsigned(HomeTarget::Time));
+    CHECK(c.stacks[1].configured&&c.stacks[1].count==1&&c.stacks[2].configured&&c.stacks[2].count==5);
     auto stacks=c;
     CHECK(parse("home.swipe_left.stack=calendar,stopwatch,settings\nhome.swipe_right.stack=tools\nhome.power.stack=gps,wifi_radio",stacks));
     CHECK(stacks.stacks[0].configured&&stacks.stacks[0].count==3);
@@ -215,16 +216,35 @@ int main(){
         "bad=key","home.back=none\nhome.swipe_down=none","home.back=none\nquick.actions=lock"}){
         CHECK(!parse(bad,c));CHECK(c.home[5]==HomeTarget::Settings);
     }
-    // Old imports remain valid; the obsolete inventory disappears from saved/exported layouts.
-    std::string retired_inventory="\xef\xbb\xbf# Valid direct Home shortcut targets (none disables the shortcut).\r\n"
+    // Legacy imports are canonicalized with prior navigation intact.
+    std::string legacy_text="\xef\xbb\xbf# Valid direct Home shortcut targets (none disables the shortcut).\r\n"
         "  available-home-targets = none,time # old inventory\r\n"
-        "available-screens=home,time\r\nhome.power=none\r\n# keep available-home-targets in unrelated comment";
-    retired_inventory.resize(layout_strip_home_inventory(retired_inventory.data(),retired_inventory.size()));
-    CHECK(retired_inventory=="\xef\xbb\xbf" "available-screens=home,time\r\nhome.power=none\r\n# keep available-home-targets in unrelated comment");
-    // Inventory keys are informational and do not grant access to an unknown target.
+        "available-screens=home,time\r\nhome.swipe_left=time\r\nhome.power=wifi_radio\r\n"
+        "home.swipe_right=meshtastic\r\nhome.swipe_right.stack=calendar\r\n# unrelated comment";
+    auto legacy_config=c;CHECK(parse(legacy_text.c_str(),legacy_config));
+    std::string canonical_text;
+    CHECK(layout_canonical_text(legacy_text.data(),legacy_text.size(),legacy_config,canonical_text));
+    CHECK(canonical_text=="\xef\xbb\xbf" "home.swipe_left.stack = shortcuts, time\r\n"
+        "home.power.stack = wifi_radio, gps, lora, bluetooth, nfc\r\n"
+        "home.swipe_right.stack=calendar\r\n# unrelated comment");
+    auto reloaded=c;CHECK(parse(canonical_text.c_str(),reloaded));
+    for(unsigned i=0;i<3;++i){CHECK(legacy_config.stacks[i].count==reloaded.stacks[i].count);
+        CHECK(!memcmp(legacy_config.stacks[i].targets,reloaded.stacks[i].targets,reloaded.stacks[i].count));}
+    CHECK(parse("home.power.stack=timer\nhome.power=gps",reloaded)&&reloaded.home[5]==HomeTarget::Timer&&reloaded.stacks[2].count==1);
+    CHECK(parse("home.power=gps",reloaded)&&reloaded.stacks[2].count==4);
     CHECK(parse("available-screens=home,time\navailable-home-targets=none,time\nhome.power=none\nquick.controls=\n",c));
     CHECK(!parse("available-home-targets=unregistered\nhome.power=unregistered",c));
-    CHECK(c.home[5]==HomeTarget::None&&c.control_count==0&&c.home[0]==HomeTarget::Time);
+    CHECK(c.home[5]==HomeTarget::None&&c.stacks[2].configured&&c.stacks[2].count==0&&c.control_count==0&&c.home[0]==HomeTarget::Shortcuts);
+#ifdef TWATCH_ADDON_SDK
+    CHECK(parse("home.power=addon:net.example.demo/main",reloaded));
+    CHECK(reloaded.stacks[2].count==1&&reloaded.stacks[2].targets[0]>=LAYOUT_STACK_ADDON_BASE);
+    const char* addon_legacy="home.power=addon:net.example.demo/main";
+    CHECK(layout_canonical_text(addon_legacy,strlen(addon_legacy),reloaded,canonical_text));
+    CHECK(canonical_text=="home.power.stack = addon:net.example.demo/main");
+    CHECK(parse(canonical_text.c_str(),reloaded));
+    CHECK(!parse("home.power.stack=addon:net.example.demo/main,time",reloaded));
+    CHECK(!parse("home.power.stack=time,addon:net.example.demo/main",reloaded));
+#endif
     std::string huge(LAYOUT_MAX_BYTES+2,'#');CHECK(!layout_parse(huge.data(),huge.size()-1,c));
     char nul[]={'a',0,'b',0};CHECK(!layout_parse(nul,3,c));
 
@@ -257,7 +277,7 @@ int main(){
     auto old_file=FFat.open(LAYOUT_PATH,FILE_WRITE);CHECK(old_file&&old_file.print(old_power)==strlen(old_power));old_file.close();
     layout_load();CHECK(layout_config().home[5]==HomeTarget::WifiRadio);
     CHECK(*sim_ffat_files["/Settings/layout.bak"]==old_power);
-    CHECK(*sim_ffat_files[LAYOUT_PATH]=="# legacy profile\nhome.power = wifi_radio # previous default\nshortcuts.tools=Scanner,Pager\n");
+    CHECK(*sim_ffat_files[LAYOUT_PATH]=="# legacy profile\nhome.power.stack = wifi_radio, gps, lora, bluetooth, nfc # previous default\nshortcuts.tools=Scanner,Pager\n");
     CHECK(layout_config().shortcut_count==2);
     // New explicit selection of GPS is still supported and survives reload.
     CHECK(layout_save_text("home.power=gps",strlen("home.power=gps"))==LayoutResult::Ok);
@@ -325,7 +345,7 @@ int main(){
     const char* custom_power="home.power=timer\nshortcuts.tools=Time\navailable-home-targets=none,time";
     CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
     std::string cleaned_layout;CHECK(layout_active_text(cleaned_layout));
-    CHECK(cleaned_layout=="home.power=timer\nshortcuts.tools=Time\n");
+    CHECK(cleaned_layout=="home.power.stack = timer\nshortcuts.tools=Time\n");
     std::string favorites;
     for(unsigned i=0;i<17;++i){if(i)favorites+=", ";favorites+=layout_tool_name(i);}
     CHECK(layout_set_shortcuts(favorites.c_str())==LayoutResult::Ok);
@@ -361,7 +381,7 @@ int main(){
 
     shortcut_profile="home.swipe_left=shortcuts\nshortcuts.tools="+paged;
     CHECK(layout_save_text(shortcut_profile.c_str(),shortcut_profile.size())==LayoutResult::Ok);
-    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&!layout_stack_active());
+    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&layout_stack_active());
     swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&label(lv_screen_active(),"2 / 2"));
     swipe(330,250,-240,0);CHECK(lv_screen_active()==home);
 
@@ -693,7 +713,7 @@ int main(){
     layout_load();CHECK(layout_config().home[5]==HomeTarget::Timer);
     // Export current and canonical default independently. Preserve prior SD copy.
     CHECK(layout_export_sd(false)==LayoutResult::Ok);
-    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=timer\ntools.order=Time Tools");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power.stack = timer\ntools.order=Time Tools");
     CHECK(*sim_sd_files["/Layouts/layout-power.txt"]==custom);
     CHECK(*sim_sd_files["/Layouts/layout_export.bak"]=="home.power=calendar");
     CHECK(layout_export_sd(true)==LayoutResult::Ok);
@@ -753,7 +773,7 @@ int main(){
     layout_manager_screen_show();pump();
     CHECK(!lv_obj_has_state(lv_obj_get_parent(apply),LV_STATE_DISABLED));
     CHECK(layout_remote_result()==LayoutRemoteResult::Downloaded);
-    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=alarm");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power.stack = alarm");
     CHECK(layout_config().home[5]==HomeTarget::Timer);
     layout_remote_sim_response("home.power=stopwatch");
     lv_obj_send_event(lv_obj_get_parent(apply),LV_EVENT_CLICKED,nullptr);
@@ -771,7 +791,7 @@ int main(){
         pump();
         return layout_remote_result()==expect &&
             layout_config().home[5]==HomeTarget::Stopwatch &&
-            *sim_sd_files[LAYOUT_SD_PATH]=="home.power=stopwatch";
+            *sim_sd_files[LAYOUT_SD_PATH]=="home.power.stack = stopwatch";
     };
     CHECK(remote_fail("home.power=alarm",302,true,LayoutRemoteResult::HttpError));
     CHECK(remote_fail("home.power=alarm",200,false,LayoutRemoteResult::Incomplete));
@@ -797,7 +817,7 @@ int main(){
     CHECK(layout_remote_start(true));pump();
     CHECK(layout_remote_result()==LayoutRemoteResult::FlashWriteFailed);
     CHECK(layout_config().home[5]==HomeTarget::Stopwatch);
-    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power=alarm");
+    CHECK(*sim_sd_files[LAYOUT_SD_PATH]=="home.power.stack = alarm");
     // A failed internal write leaves the validated download on SD for retry.
     CHECK(layout_import_sd()==LayoutResult::Ok&&layout_config().home[5]==HomeTarget::Alarm);
     deepsleep();CHECK(power_is_asleep());power_button_down(20000);

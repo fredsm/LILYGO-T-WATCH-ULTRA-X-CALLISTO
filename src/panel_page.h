@@ -290,34 +290,30 @@ function layoutView(raw,tools,status,defaults){
     function item(label,el){let d=node('div',undefined,'layout-field'),l=node('label',label);if(!el.id)el.id='field-'+(++fieldId);l.htmlFor=el.id;d.append(l,el);area.append(d)}
     function arrows(line,list,i,redraw){for(let d of [-1,1]){let b=button(d<0?'↑':'↓',()=>{let j=i+d;[list[i],list[j]]=[list[j],list[i]];redraw()});b.disabled=i<0||i+d<0||i+d>=list.length;b.title=d<0?'Move up':'Move down';line.append(b)}}
     area.append(node('h3','Home navigation'));
-    area.append(node('p','Enable a custom stack to choose screens in order. On the watch, Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Shortcuts expands to all favorite pages (16 tiles per page). Unchecked keeps the original navigation behavior.','muted'));
+    area.append(node('p','Choose screens in order for each stack. An empty stack disables that action. Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Shortcuts expands to all favorite pages (16 tiles per page). An add-on, if selected, is a standalone destination.','muted'));
     for(let key of ['swipe_left','swipe_right','swipe_up','swipe_down','back','power']){
-        let k='home.'+key,value=values.get(k)||'none',opts=[...new Set([...targets,value])],el=select(opts.map(x=>[x,human(x)]),value,()=>{});fields[k]=el;
-        if(!['swipe_left','swipe_right','power'].includes(key)){item(human(key),el);continue}
-        let sk=k+'.stack',details=node('details',undefined,'layout-stack'),summary=node('summary',human(key)),toggle=node('input'),label=node('label'),box=node('div'),list=split(sk);
-        function legacyStack(target){
-            if(!targets.includes(target)||target==='none')return [];
-            const radios=['wifi_radio','gps','lora','bluetooth','nfc'];
-            return key==='swipe_left'&&target==='time'?['shortcuts','time']:key==='power'&&radios.includes(target)?radios.slice(radios.indexOf(target)):[target];
+        let k='home.'+key;
+        if(!['swipe_left','swipe_right','power'].includes(key)){
+            let value=values.get(k)||'none',opts=[...new Set([...targets,value])],el=select(opts.map(x=>[x,human(x)]),value,()=>{});
+            fields[k]=el;item(human(key),el);continue;
         }
-        if(!values.has(sk))list=legacyStack(value);
-        toggle.type='checkbox';toggle.checked=values.has(sk);label.append(toggle,document.createTextNode(' Use custom stack'));
-        const legacy=node('div',undefined,'layout-field');legacy.append(node('span','Legacy target'),el);
-        details.append(summary,label,legacy,box);area.append(details);stacks[sk]={toggle,list};
+        let sk=k+'.stack',details=node('details',undefined,'layout-stack'),summary=node('summary',human(key)),box=node('div'),list=split(sk);
+        const addonTargets=tools.filter(t=>!t.parent&&t.reference.startsWith('addon:')).map(t=>t.reference);
+        const choices=[...targets.filter(x=>x!=='none'),...addonTargets];
+        details.append(summary,box);area.append(details);stacks[sk]=list;
         function redraw(){
-            box.hidden=!toggle.checked;legacy.hidden=toggle.checked;
-            const sequence=toggle.checked?list:legacyStack(el.value);
-            const name=x=>({wifi_radio:'WiFi',gps:'GPS',lora:'LoRa',nfc:'NFC'}[x]||human(x));
-            const chain=sequence.map(name).join(' → ');
-            summary.textContent=human(key)+' · '+(toggle.checked?(key==='power'&&chain?'Custom: '+chain:list.length+' selected'):'Legacy: '+(chain||name(el.value)));
+            const name=x=>({wifi_radio:'WiFi',gps:'GPS',lora:'LoRa',nfc:'NFC'}[x]||tools.find(t=>t.reference===x)?.name||human(x));
+            const chain=list.map(name).join(' → ');
+            summary.textContent=human(key)+' · '+(chain||'Disabled');
             box.replaceChildren();
-            for(let name of [...list,...targets.filter(x=>x!=='none'&&!list.includes(x))]){
-                let i=list.indexOf(name),line=node('div',undefined,'layout-item'),c=node('input'),l=node('label');
-                c.type='checkbox';c.checked=i>=0;c.onchange=()=>{if(c.checked)list.push(name);else list.splice(i,1);redraw()};
-                l.append(c,document.createTextNode((i>=0?(i+1)+'. ':'')+human(name)));line.append(l);if(i>=0)arrows(line,list,i,redraw);box.append(line);
+            for(let target of [...list,...choices.filter(x=>!list.includes(x))]){
+                let i=list.indexOf(target),line=node('div',undefined,'layout-item'),c=node('input'),l=node('label');
+                c.type='checkbox';c.checked=i>=0;c.disabled=i<0&&(list.length>=16||(target.startsWith('addon:')?list.length>0:list.some(x=>x.startsWith('addon:'))));
+                c.onchange=()=>{if(c.checked)list.push(target);else list.splice(i,1);redraw()};
+                l.append(c,document.createTextNode((i>=0?(i+1)+'. ':'')+name(target)));line.append(l);if(i>=0)arrows(line,list,i,redraw);box.append(line);
             }
         }
-        toggle.onchange=redraw;el.onchange=()=>{if(!toggle.checked)list.splice(0,list.length,...legacyStack(el.value));redraw()};redraw();
+        redraw();
     }
     function listEditor(title,list,hide){
         area.append(node('h3',title));let box=node('div'),drag=null;
@@ -339,7 +335,8 @@ function layoutView(raw,tools,status,defaults){
     function generated(){
         let updates={'tools.order':order.join(', '),'tools.hide':[...hidden].join(', '),'shortcuts.tools':fav.join(', '),'quick.controls':control.join(', '),'quick.actions':actions.join(', ')};
         for(let [k,v] of Object.entries(fields))updates[k]=v.value;
-        for(let [k,v] of Object.entries(stacks))updates[k]=v.toggle.checked?v.list.join(', '):null;
+        for(let [k,v] of Object.entries(stacks))updates[k]=v.join(', ');
+        for(let k of ['home.swipe_left','home.swipe_right','home.power','available-home-targets','available-screens'])updates[k]=null;
         let lines=[];for(let line of raw.split(/\r?\n/)){let k=keyOf(line);if(k&&Object.hasOwn(updates,k)){let v=updates[k];delete updates[k];if(v!==null){let hash=line.indexOf('#');lines.push(k+' = '+v+(hash>=0?' '+line.slice(hash):''))}}else lines.push(line)}
         for(let [k,v] of Object.entries(updates))if(v!==null)lines.push(k+' = '+v);return lines.join('\n');
     }

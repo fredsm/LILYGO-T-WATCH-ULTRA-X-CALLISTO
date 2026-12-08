@@ -1,6 +1,7 @@
 #include "shortcut_registry.h"
 #include "tool_policy.h"
 #include "edge_navigation.h"
+#include "layout_config.h"
 #include "time_screen.h"
 static lv_obj_t* time_tiles[4];
 static lv_obj_t* time_empty;
@@ -25,6 +26,9 @@ static void on_gesture(lv_event_t *e)
     lv_indev_t *indev = lv_event_get_indev(e);
     if (!indev) return;
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if((dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)&&layout_stack_active()){
+        edge_navigation_consume_gesture(e);layout_stack_swipe(dir==LV_DIR_LEFT);return;
+    }
     if((dir==LV_DIR_LEFT&&entered_from_clock)||dir==LV_DIR_BOTTOM||dir==LV_DIR_RIGHT)
         edge_navigation_consume_gesture(e);
     if(dir==LV_DIR_LEFT&&entered_from_clock)clock_screen_show();

@@ -173,11 +173,14 @@ static void load_flash_locked(){
     auto upgrade_loaded=[&](const Text& file){
         std::string upgraded;bool factory=false;
         if(layout_upgrade_text(file.data,file.size,upgraded,&factory,migrate_power)&&factory){
-            if(!persist(upgraded.data(),upgraded.size(),status))return;
-            status.source=LayoutSource::Internal;
-            // Only the old built-in GPS value is changed by this migration.
-            if(migrate_power&&current->home[static_cast<unsigned>(HomeInput::Power)]==HomeTarget::Gps)
-                current->home[static_cast<unsigned>(HomeInput::Power)]=HomeTarget::WifiRadio;
+            Text copy;copy.data=static_cast<char*>(storage_allocate(upgraded.size()+1));
+            if(!copy.data)return;
+            memcpy(copy.data,upgraded.c_str(),upgraded.size()+1);
+            LayoutScratch migrated;if(!migrated.p||!layout_parse(copy.data,upgraded.size(),*migrated.p))return;
+            std::string canonical;
+            if(!layout_canonical_text(upgraded.data(),upgraded.size(),*migrated.p,canonical))return;
+            if(!persist(canonical.data(),canonical.size(),status))return;
+            *current=*migrated.p;status.source=LayoutSource::Internal;
         }
         // Oversized legacy text cannot be expanded safely; leave the marker
         // unset rather than claiming the Power target was migrated.
@@ -213,11 +216,12 @@ LayoutResult layout_save_text(const char* text,size_t length){
     LayoutScratch parsed;
     if(!parsed.p)return LayoutResult::WriteFailed;
     if(!layout_parse(clean.data,length,*parsed.p))return LayoutResult::InvalidFile;
-    memcpy(clean.data,text,length);clean.data[length]=0;
-    clean.size=layout_strip_home_inventory(clean.data,length);
+    free(clean.data);clean.data=nullptr;
+    std::string canonical;
+    if(!layout_canonical_text(text,length,*parsed.p,canonical))return LayoutResult::InvalidFile;
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
-    if(!layout_prepare()||!persist(clean.data,clean.size,status))return LayoutResult::WriteFailed;
+    if(!layout_prepare()||!persist(canonical.data(),canonical.size(),status))return LayoutResult::WriteFailed;
     *current=*parsed.p;status={LayoutSource::Internal,true,false};mark_power_order_migrated();apply();
     return LayoutResult::Ok;
 }
@@ -230,16 +234,17 @@ LayoutResult layout_store_download(const char* text,size_t length,bool activate,
     if(!clean.data)return LayoutResult::WriteFailed;
     memcpy(clean.data,text,length);clean.data[length]=0;
     if(!layout_parse(clean.data,length,parsed))return LayoutResult::InvalidFile;
-    memcpy(clean.data,text,length);clean.data[length]=0;
-    clean.size=layout_strip_home_inventory(clean.data,length);
+    free(clean.data);clean.data=nullptr;
+    std::string canonical;
+    if(!layout_canonical_text(text,length,parsed,canonical))return LayoutResult::InvalidFile;
     StorageAccess access;
     if(!access)return LayoutResult::NoSd;
-    if(!export_file(LAYOUT_SD_PATH,"/Layouts/layout_export.tmp","/Layouts/layout_export.bak",clean.data,clean.size))
+    if(!export_file(LAYOUT_SD_PATH,"/Layouts/layout_export.tmp","/Layouts/layout_export.bak",canonical.data(),canonical.size()))
         return LayoutResult::WriteFailed;
     if(!activate)return LayoutResult::Ok;
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(state))return LayoutResult::FlashUnavailable;
-    if(!persist(clean.data,clean.size,state))return LayoutResult::FlashWriteFailed;
+    if(!persist(canonical.data(),canonical.size(),state))return LayoutResult::FlashWriteFailed;
     state={LayoutSource::Internal,true,false};
     return LayoutResult::Ok;
 }
@@ -314,14 +319,15 @@ LayoutResult layout_export_sd(bool defaults){
     StorageAccess access;
     if(!access)return LayoutResult::NoSd;
     size_t len=0;const char* data=layout_embedded_data(len);
-    Text active;std::string upgraded;
+    Text active;std::string canonical,upgraded;
     if(!defaults&&status.source!=LayoutSource::Embedded){
         InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
         if(!mount_flash(status))return LayoutResult::FlashUnavailable;
         LayoutScratch parsed;if(!parsed.p)return LayoutResult::WriteFailed;
         const char* path=status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH;
         if(read_valid(FFat,path,active,*parsed.p)!=ReadResult::Loaded)return LayoutResult::InvalidFile;
-        data=active.data;len=layout_strip_home_inventory(active.data,active.size);
+        if(!layout_canonical_text(active.data,active.size,*parsed.p,canonical))return LayoutResult::InvalidFile;
+        data=canonical.data();len=canonical.size();
         if(layout_upgrade_text(data,len,upgraded)){data=upgraded.data();len=upgraded.size();}
     }
     const bool ok=defaults?
@@ -363,7 +369,7 @@ bool layout_active_text(std::string& out){
         InternalFlashLease lease;if(!lease)return false;
         LayoutScratch parsed;if(!parsed.p)return false;
         if(read_valid(FFat,status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH,active,*parsed.p)!=ReadResult::Loaded)return false;
-        data=active.data;len=layout_strip_home_inventory(active.data,active.size);
+        return layout_canonical_text(active.data,active.size,*parsed.p,out);
     }
     out.assign(data,len);return true;
 }
@@ -460,11 +466,19 @@ bool open_stack(int index,int position,int direction){
     for(;position>=0&&position<stack.count;position+=direction){
         auto* previous=lv_screen_active();
         tool_launch_clear();
-        const auto target=static_cast<HomeTarget>(stack.targets[position]);
-        if(target==HomeTarget::Shortcuts){
+        const unsigned id=stack.targets[position];
+#ifdef TWATCH_ADDON_SDK
+        if(id>=LAYOUT_STACK_ADDON_BASE){
+            const auto& cfg=layout_config();const unsigned a=id-LAYOUT_STACK_ADDON_BASE;
+            if(a>=cfg.addon_count||!addon_manager_launch(cfg.addon_pool+cfg.addon_offsets[a]))continue;
+            // Do not traverse away from an active SDK session before its own cleanup.
+            layout_stack_reset();return true;
+        }else
+#endif
+        if(static_cast<HomeTarget>(id)==HomeTarget::Shortcuts){
             // One logical entry expands to all visible pages; reverse entry starts at the end.
             if(!tool_shortcuts_show_explicit(direction<0,index==0))continue;
-        }else open_target(target,HomeInput::Power,true);
+        }else open_target(static_cast<HomeTarget>(id),HomeInput::Power,true);
         auto* active=lv_screen_active();
         if(active!=previous){
             stack_index=index;stack_pos=position;stack_root=active;

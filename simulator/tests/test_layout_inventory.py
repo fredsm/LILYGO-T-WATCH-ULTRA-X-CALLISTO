@@ -1,4 +1,4 @@
-"""Keep the default layout reference inventory aligned with built-in screens."""
+"""The layout is configuration, not a duplicate screen registry."""
 import re
 from pathlib import Path
 import unittest
@@ -11,21 +11,20 @@ class LayoutInventoryTests(unittest.TestCase):
         lines = (ROOT / "config/layout_default.txt").read_text().splitlines()
         fields = dict(tuple(part.strip() for part in line.split("=", 1))
                       for line in lines if line.strip() and not line.startswith("#"))
-        screens = [name.strip() for name in fields["available-screens"].split(",")]
-        expected = {path.stem.removesuffix("_screen")
-                    for path in (ROOT / "src").glob("*_screen.h")}
-        # Memory Details and Shortcuts share diagnostics_screen.cpp and tools_screen.cpp.
-        expected |= {"home", "onboarding", "task_manager", "memory_details", "shortcuts"}
-        self.assertEqual(len(screens), len(set(screens)), "Duplicate screen identifiers")
-        self.assertEqual(set(screens), expected)
         self.assertNotIn("available-home-targets", fields)
+        self.assertNotIn("available-screens", fields)
         source = (ROOT / "src/layout_config.cpp").read_text()
         compiled = re.search(r"const char\* const targets\[\]=\{(.*?)\};", source, re.S)
         self.assertIsNotNone(compiled)
         targets = re.findall(r'"([^"]+)"', compiled.group(1))
-        self.assertIn("shortcuts", targets)
         self.assertEqual(len(targets), len(set(targets)))
-        self.assertTrue(set(targets) - {"none"} <= set(screens))
+        for key in ("home.swipe_left", "home.swipe_right", "home.power"):
+            self.assertNotIn(key, fields)
+            stack = [name.strip() for name in fields[key + ".stack"].split(",")]
+            self.assertTrue(0 < len(stack) <= 16 and len(stack) == len(set(stack)))
+            self.assertTrue(set(stack) <= set(targets) - {"none"})
+        self.assertEqual(fields["home.swipe_left.stack"], "shortcuts, time")
+        self.assertEqual(fields["home.power.stack"], "wifi_radio, gps, lora, bluetooth, nfc")
 
 
 if __name__ == "__main__":

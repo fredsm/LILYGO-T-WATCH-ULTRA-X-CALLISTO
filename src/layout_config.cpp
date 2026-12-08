@@ -23,6 +23,7 @@ const char* const controls[]={"wifi","bluetooth","gps","lora","nfc","brightness"
 const char* const actions[]={"settings","lock"};
 const char* const targets[]={"none","time","meshtastic","tools","quick_controls","settings","gps","lora",
     "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager","shortcuts"};
+static_assert(sizeof(targets)/sizeof(*targets)==LAYOUT_STACK_ADDON_BASE,"Home target inventory mismatch");
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
     "available-screens","available-home-targets","shortcuts.tools", // legacy inventory accepted for imports
@@ -151,6 +152,58 @@ int layout_tool_id(const char* name){
     if(!name)return -1;
     return find(canonical_tool_reference(name),tools);
 }
+namespace {
+constexpr unsigned stack_inputs[]={0,1,5};
+// Older single-target profiles expand to the same favorite/radio sequences
+// previously implied by their entry point.
+void legacy_home_stack(LayoutConfig& c,unsigned index){
+    const auto input=stack_inputs[index];
+    auto& stack=c.stacks[index];stack={};stack.configured=true;
+#ifdef TWATCH_ADDON_SDK
+    if(c.addon_home[input]){stack.targets[stack.count++]=LAYOUT_STACK_ADDON_BASE+c.addon_home[input]-1;return;}
+#endif
+    const auto target=c.home[input];
+    if(target==HomeTarget::None)return;
+    if(index==0&&target==HomeTarget::Time)stack.targets[stack.count++]=unsigned(HomeTarget::Shortcuts);
+    if(index==2){
+        const HomeTarget radios[]={HomeTarget::WifiRadio,HomeTarget::Gps,HomeTarget::LoRa,HomeTarget::Bluetooth,HomeTarget::Nfc};
+        for(unsigned i=0;i<sizeof(radios)/sizeof(*radios);++i)if(target==radios[i]){
+            for(;i<sizeof(radios)/sizeof(*radios);++i)stack.targets[stack.count++]=unsigned(radios[i]);
+            return;
+        }
+    }
+    stack.targets[stack.count++]=unsigned(target);
+}
+bool home_stack_list(char* value,LayoutConfig& c,HomeStack& stack){
+    (void)c;
+    stack={};stack.configured=true;
+    if(!*value)return true;
+    while(true){
+        auto* comma=strchr(value,',');if(comma)*comma=0;
+        auto* token=trim(value);if(!*token)return false;
+        int id=find(token,targets);
+#ifdef TWATCH_ADDON_SDK
+        if(id<0){int a=addon_ref(c,token);if(a<0)return false;id=LAYOUT_STACK_ADDON_BASE+a;}
+#endif
+        if(id<=0||stack.count>=LAYOUT_STACK_MAX)return false;
+        // Legacy add-on launches are standalone; their SDK owns the exit lifecycle.
+        if((unsigned(id)>=LAYOUT_STACK_ADDON_BASE&&(stack.count||comma))||
+           (stack.count&&stack.targets[0]>=LAYOUT_STACK_ADDON_BASE))return false;
+        for(unsigned i=0;i<stack.count;++i)if(stack.targets[i]==id)return false;
+        stack.targets[stack.count++]=uint8_t(id);
+        if(!comma)return true;
+        value=comma+1;
+    }
+}
+const char* stack_target_name(const LayoutConfig& c,unsigned id){
+    (void)c;
+    if(id<LAYOUT_STACK_ADDON_BASE)return targets[id];
+#ifdef TWATCH_ADDON_SDK
+    if(id-LAYOUT_STACK_ADDON_BASE<c.addon_count)return c.addon_pool+c.addon_offsets[id-LAYOUT_STACK_ADDON_BASE];
+#endif
+    return nullptr;
+}
+}
 static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output,bool complete){
     if(!text||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return false;
     // Caller supplies capacity length+1.
@@ -219,21 +272,28 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
             }else if(key==12){
                 if(!shortcut_list(value,c))return false;
             }else if(key>=13){
-                auto& stack=c.stacks[key-13];
-                stack={};stack.configured=true;
-                uint8_t ids[sizeof(targets)/sizeof(*targets)],count=0;
-                if(!list(value,targets,ids,count)||count>LAYOUT_STACK_MAX)return false;
-                for(unsigned i=0;i<count;++i){
-                    if(ids[i]==0)return false;
-                    stack.targets[stack.count++]=ids[i];
-                }
+                if(!home_stack_list(value,c,c.stacks[key-13]))return false;
             }
             // The two inventory keys are informational only. They cannot
             // register screens or alter the compiled shortcut allowlist.
         }
         line=next;
     }
-    if(complete && (seen&((1u<<10)-1))!=((1u<<10)-1))return false;
+    constexpr unsigned required=(0x3ffu&~((1u<<0)|(1u<<1)|(1u<<5)))|(7u<<13);
+    if(complete&&(seen&required)!=required)return false;
+    for(unsigned index=0;index<3;++index){
+        const auto input=stack_inputs[index];
+        // Explicit stacks win regardless of file order. A legacy single
+        // target overrides an inherited stack only when no stack was supplied.
+        if(!(seen&(1u<<(13+index)))&&(seen&(1u<<input)))legacy_home_stack(c,index);
+        auto& stack=c.stacks[index];
+        if(!stack.configured)continue;
+        const unsigned first=stack.count?stack.targets[0]:0;
+        c.home[input]=first<LAYOUT_STACK_ADDON_BASE?static_cast<HomeTarget>(first):HomeTarget::None;
+#ifdef TWATCH_ADDON_SDK
+        c.addon_home[input]=first>=LAYOUT_STACK_ADDON_BASE?uint8_t(first-LAYOUT_STACK_ADDON_BASE+1):0;
+#endif
+    }
     // Never strand the user without access to Settings.
     bool quick_settings=false, reachable=false;
     for(unsigned i=0;i<c.action_count;++i)if(c.actions[i]==0)quick_settings=true;
@@ -242,7 +302,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
         int index=layout_stack_index(static_cast<HomeInput>(i));
         if(index>=0&&c.stacks[index].configured){
             const auto& stack=c.stacks[index];
-            for(unsigned j=0;j<stack.count;++j)check(static_cast<HomeTarget>(stack.targets[j]));
+            for(unsigned j=0;j<stack.count;++j)if(stack.targets[j]<LAYOUT_STACK_ADDON_BASE)check(static_cast<HomeTarget>(stack.targets[j]));
         }else check(c.home[i]);
     }
     if(!reachable)return false;
@@ -348,26 +408,61 @@ bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool
     if(output.size()>LAYOUT_MAX_BYTES){output.assign(text,length);if(factory_changed)*factory_changed=false;return false;}
     return changed;
 }
-size_t layout_strip_home_inventory(char* text,size_t length){
-    // Preserve a UTF-8 BOM, line endings and all unrelated content. Only the
-    // retired key and its original explanatory comment are removed.
-    size_t read=0,write=0;
-    if(length>=3&&memcmp(text,"\xef\xbb\xbf",3)==0)read=write=3;
-    constexpr char key[]="available-home-targets";
-    constexpr char note[]="# Valid direct Home shortcut targets (none disables the shortcut).";
-    while(read<length){
-        size_t end=read;while(end<length&&text[end]!='\n')++end;
-        size_t first=read;while(first<end&&(text[first]==' '||text[first]=='\t'||text[first]=='\r'))++first;
-        size_t last=end;while(last>first&&(text[last-1]==' '||text[last-1]=='\t'||text[last-1]=='\r'))--last;
-        size_t eq=first;while(eq<last&&text[eq]!='='&&text[eq]!='#')++eq;
-        size_t key_end=eq;while(key_end>first&&(text[key_end-1]==' '||text[key_end-1]=='\t'||text[key_end-1]=='\r'))--key_end;
-        const bool obsolete=eq<last&&text[eq]=='='&&key_end-first==sizeof(key)-1&&memcmp(text+first,key,sizeof(key)-1)==0;
-        const bool old_note=last-first==sizeof(note)-1&&memcmp(text+first,note,sizeof(note)-1)==0;
-        const size_t next=end<length?end+1:end;
-        if(!obsolete&&!old_note){memmove(text+write,text+read,next-read);write+=next-read;}
-        read=next;
+bool layout_canonical_text(const char* text,size_t length,const LayoutConfig& parsed,std::string& output){
+    if(!text||length>LAYOUT_MAX_BYTES)return false;
+    // Scan exact keys only, preserving BOM, unrelated comments and line endings.
+    const size_t start=length>=3&&memcmp(text,"\xef\xbb\xbf",3)==0?3:0;
+    auto field=[&](size_t first,size_t end)->int{
+        while(first<end&&(text[first]==' '||text[first]=='\t'||text[first]=='\r'))++first;
+        size_t eq=first;while(eq<end&&text[eq]!='='&&text[eq]!='#')++eq;
+        if(eq==end||text[eq]!='=')return -1;
+        size_t last=eq;while(last>first&&(text[last-1]==' '||text[last-1]=='\t'||text[last-1]=='\r'))--last;
+        for(unsigned i=0;i<sizeof(keys)/sizeof(*keys);++i)if(strlen(keys[i])==last-first&&memcmp(text+first,keys[i],last-first)==0)return int(i);
+        return -1;
+    };
+    unsigned explicit_stacks=0;
+    for(size_t pos=start;pos<length;){
+        size_t end=pos;while(end<length&&text[end]!='\n')++end;
+        int key=field(pos,end);if(key>=13)explicit_stacks|=1u<<(key-13);
+        pos=end<length?end+1:end;
     }
-    text[write]=0;return write;
+    output.assign(text,start);output.reserve(length);
+    for(size_t pos=start;pos<length;){
+        size_t end=pos;while(end<length&&text[end]!='\n')++end;
+        const size_t next=end<length?end+1:end;
+        int key=field(pos,end);
+        int index=key==0?0:key==1?1:key==5?2:-1;
+        size_t first=pos,last=end;
+        while(first<last&&(text[first]==' '||text[first]=='\t'||text[first]=='\r'))++first;
+        while(last>first&&(text[last-1]==' '||text[last-1]=='\t'||text[last-1]=='\r'))--last;
+        auto note=[&](const char* value){return strlen(value)==last-first&&memcmp(text+first,value,last-first)==0;};
+        const bool retired=key==10||key==11||note("# Valid direct Home shortcut targets (none disables the shortcut).")||
+            note("# Reference inventory only; these lists do not register or enable screens.")||
+            note("# Reference inventory only; this list does not register or enable screens.")||
+            note("# Includes internal screens reached through their existing menus and workflows.")||
+            note("# Optional ordered stacks override the corresponding single target (empty disables).")||
+            note("# Select up to 16 distinct direct Home targets; omit these keys for legacy behavior.")||
+            note("# Legacy left swipe to Time includes favorites automatically. In custom stacks,")||
+            note("# include shortcuts explicitly (all visible pages, 16 tiles/page; skipped if empty).")||
+            note("# Use home.swipe_left = shortcuts for favorites only.");
+        if(!retired){
+            if(index<0)output.append(text+pos,next-pos);
+            else if(!(explicit_stacks&(1u<<index))){
+                output+=keys[13+index];output+=" = ";
+                const auto& stack=parsed.stacks[index];
+                for(unsigned j=0;j<stack.count;++j){
+                    const char* name=stack_target_name(parsed,stack.targets[j]);if(!name)return false;
+                    if(j)output+=", ";
+                    output+=name;
+                }
+                size_t comment=first;while(comment<last&&text[comment]!='#')++comment;
+                if(comment<last){output+=' ';output.append(text+comment,last-comment);}
+                output.append(text+last,next-last); // original trailing whitespace and newline
+            }
+        }
+        pos=next;
+    }
+    return output.size()<=LAYOUT_MAX_BYTES;
 }
 bool layout_embedded_valid(){auto* e=embedded();return e&&e->valid;}
 const char* layout_embedded_data(size_t& size){size=sizeof(layout_embedded_text)-1;return layout_embedded_text;}
