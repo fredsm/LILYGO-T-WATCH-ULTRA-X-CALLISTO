@@ -422,7 +422,10 @@ int stack_index=-1,stack_pos=-1;
 lv_obj_t* stack_root=nullptr;
 void open_target(HomeTarget target,HomeInput input,bool custom){
     // Power's radio chain and the original horizontal Time/Mesh stacks remain intact.
-    const bool direct=custom||target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
+    // Tools is a launcher, not a launched child. Its show routine consumes
+    // Home/Shortcuts origins as a return request, so setting Home before
+    // entering it would jump straight back to the watch face.
+    const bool direct=(custom&&target!=HomeTarget::Tools)||target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
         (input!=HomeInput::Power&&(target==HomeTarget::Gps||target==HomeTarget::LoRa||target==HomeTarget::WifiRadio||target==HomeTarget::Bluetooth||target==HomeTarget::Nfc));
     if(direct)tool_launch_set_origin(ToolLaunchOrigin::Home);
     switch(target){
