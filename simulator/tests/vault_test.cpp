@@ -222,5 +222,51 @@ int main(){
     for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
     reboot();assert(!configured());assert(restore("numeric-six","073251")==Result::Ok);
     expect_state(State::Unlocked);
-    puts("Vault storage, persistent states, grants, rollback, migration, files and portable restore: PASS");
+    // Rotation changes only the passphrase-wrapped master, not record IDs,
+    // grants, ciphertext or the existing portable backups.
+    {
+        Record sample{};sample.kind=Kind::Credential;strcpy(sample.title,"Rotation record");strcpy(sample.secret,"keep this secret");
+        Grants grant{};strcpy(grant.refs[0],"WiFi");char id[id_size];
+        assert(add(sample,grant,id,"wifi-rotation-test")==Result::Ok);
+        assert(backup("before-rotation")==Result::Ok);
+        const auto saved_backup=*sim_sd_files["/VaultBackups/before-rotation/master.tenc"];
+        std::vector<std::pair<std::string,std::string>> blobs;
+        for(const auto& f:sim_sd_files)if(f.first.compare(0,7,"/Vault/")==0&&f.first!="/Vault/index0.tenc"&&f.first!="/Vault/index1.tenc")
+            blobs.emplace_back(f.first,*f.second);
+        auto read_anchor=[&](){assert(pref.begin("vault_v1",true));std::string a=pref.getString("anchor","").c_str();pref.end();return a;};
+        const auto original_anchor=read_anchor();
+        assert(change_passphrase("073250","008124")==Result::Authentication);
+        assert(change_passphrase("073251","12345")==Result::Invalid);
+        assert(change_passphrase("073251","073251")==Result::Invalid);
+        assert(read_anchor()==original_anchor);
+        const auto stale=session_epoch();auto_lock();
+        assert(change_passphrase("073251","008124",stale)==Result::Locked);
+        assert(unlock("073251")==Result::Ok);
+        sim_sd_fail_vault_index_write=true;
+        assert(change_passphrase("073251","008124")==Result::Io);
+        assert(read_anchor()==original_anchor);
+        reboot();assert(unlock("008124")==Result::Authentication);assert(unlock("073251")==Result::Ok);
+        sim_preferences_fail_vault_anchor=true;
+        assert(change_passphrase("073251","008124")==Result::Io);
+        assert(read_anchor()==original_anchor);
+        reboot();assert(unlock("008124")==Result::Authentication);assert(unlock("073251")==Result::Ok);
+        assert(change_passphrase("073251","008124")==Result::Ok);
+        assert(read_anchor()!=original_anchor);
+        assert(*sim_sd_files["/VaultBackups/before-rotation/master.tenc"]==saved_backup);
+        for(const auto& f:blobs)assert(*sim_sd_files[f.first]==f.second);
+        assert(read_user(id,out)==Result::Ok&&!strcmp(out.secret,"keep this secret"));
+        assert(backup("after-rotation")==Result::Ok);
+        reboot();assert(get(ToolId::Wifi,id,out)==Result::Ok&&!strcmp(out.secret,"keep this secret"));
+        assert(unlock("073251")==Result::Authentication);
+        assert(unlock("008124")==Result::Ok);
+        Grants restored_grant{};assert(get_grants(id,restored_grant)==Result::Ok&&!strcmp(restored_grant.refs[0],"WiFi"));
+        assert(read_user(id,out,ref)==Result::Ok&&!strcmp(ref,"wifi-rotation-test"));
+        // A backup made after rotation uses the new passphrase.
+        assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
+        for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+        reboot();assert(restore("after-rotation","073251")==Result::Authentication);
+        assert(restore("after-rotation","008124")==Result::Ok);
+        assert(read_user(id,out,ref)==Result::Ok&&!strcmp(ref,"wifi-rotation-test")&&!strcmp(out.secret,"keep this secret"));
+    }
+    puts("Vault storage, persistent states, grants, rollback, migration, files, portable restore and passphrase change: PASS");
 }

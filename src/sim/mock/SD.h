@@ -10,6 +10,7 @@ enum {FILE_READ,FILE_WRITE,FILE_APPEND};
 inline std::map<std::string,std::shared_ptr<std::string>> sim_sd_files;
 inline std::set<std::string> sim_sd_dirs;
 inline bool sim_sd_fail_upload_publish=false;
+inline bool sim_sd_fail_vault_index_write=false;
 class File {
  std::shared_ptr<std::string> bytes;size_t pos=0;bool writable=false;
  const bool* ready=&sim::hardware.sd_ready;
@@ -38,7 +39,9 @@ struct SimSD {
  File open(const char* p,int mode=FILE_READ){
   if(!sim::hardware.sd_ready)return {};
   auto it=sim_sd_files.find(p);if(mode==FILE_READ)return it==sim_sd_files.end()?File():File(it->second,false);
-  auto& b=sim_sd_files[p];if(!b)b=std::make_shared<std::string>();if(mode==FILE_WRITE)b->clear();return File(b,true,mode==FILE_APPEND);
+  auto& b=sim_sd_files[p];if(!b)b=std::make_shared<std::string>();if(mode==FILE_WRITE)b->clear();
+  if(sim_sd_fail_vault_index_write&&mode==FILE_WRITE&&(std::string(p)=="/Vault/index0.tenc"||std::string(p)=="/Vault/index1.tenc")){sim_sd_fail_vault_index_write=false;return {};}
+  return File(b,true,mode==FILE_APPEND);
  }
  bool remove(const char* p){return sim::hardware.sd_ready&&sim_sd_files.erase(p)>0;}
  bool rename(const char* from,const char* to){if(sim_sd_fail_upload_publish&&std::string(from)=="/Panel/.upload.tmp"){sim_sd_fail_upload_publish=false;return false;}if(!sim::hardware.sd_ready||sim_sd_files.count(to))return false;auto it=sim_sd_files.find(from);if(it==sim_sd_files.end())return false;sim_sd_files[to]=it->second;sim_sd_files.erase(it);return true;}

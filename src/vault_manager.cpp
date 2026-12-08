@@ -214,7 +214,8 @@ Result load(Index& idx,Secret& device){
     auto rc=read_index(index_path(a[0]),device.view(),idx);
     if(rc!=Result::Ok)return rc;return valid_index(idx)&&!strcmp(idx.token,a+1)?Result::Ok:Result::Authentication;
 }
-Result commit(Index& idx,Secret& device,uint32_t gen){
+Result commit(Index& idx,Secret& device,uint32_t gen,uint32_t expected=UINT32_MAX){
+    if(expected!=UINT32_MAX&&(epoch.load()!=expected||mode.load()!=State::Unlocked))return Result::Locked;
     char a[35];bool have=anchor(a);char slot=have&&a[0]=='0'?'1':'0';
     // The previous active slot and record contents survive until the NVS
     // anchor commits. Never accept a stale SD index with a different token.
@@ -222,7 +223,11 @@ Result commit(Index& idx,Secret& device,uint32_t gen){
     memcpy(idx.magic,"TVAULT2",8);
     auto path=index_path(slot);auto rc=write_cipher(path,device.view(),&idx,sizeof(idx));
     if(rc!=Result::Ok||verify_cipher(path,device.view(),&idx,sizeof(idx))!=Result::Ok||
-       !media(gen)||!store_anchor(idx.token,slot))return Result::Io;
+       !media(gen))return Result::Io;
+    // A lock during an expensive passphrase change must not publish an
+    // uncommitted index. The old anchored slot stays authoritative.
+    if(expected!=UINT32_MAX&&(epoch.load()!=expected||mode.load()!=State::Unlocked))return Result::Locked;
+    if(!store_anchor(idx.token,slot))return Result::Io;
     exists.store(true);return Result::Ok;
 }
 Item* find(Index& idx,const char* id){
@@ -394,6 +399,33 @@ Result unlock(const char* passphrase,uint32_t expected){
     // previous anchored index readable; retry on a later unlock.
     if(populate_wifi(*idx,key.view())&&unchanged(version)&&media(gen))commit(*idx,device,gen);
     return unchanged(version)?Result::Ok:Result::Locked;
+}
+Result change_passphrase(const char* current,const char* replacement,uint32_t expected){
+    Guard guard;
+    if(!admin()||(expected!=UINT32_MAX&&epoch.load()!=expected))return Result::Locked;
+    if(!encryption::valid_key(phrase(current))||!encryption::valid_key(phrase(replacement))||
+       !strcmp(current,replacement))return Result::Invalid;
+    StorageAccess access;if(!access)return Result::Io;
+    const unsigned version=epoch.load();const auto gen=storage_stats().media_generation;
+    Heap<Index> idx;Secret device,key,check;if(!idx)return Result::Limit;
+    auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;
+    if(!unwrap(phrase(current),idx->master,key))return Result::Authentication;
+    if(!unchanged(version))return Result::Locked;
+    // Authenticate against the existing session as well as the anchored
+    // index. The random master and all record/device key wrappers stay intact.
+    const auto active=master.view();
+    uint8_t diff=0;
+    if(active.size!=sizeof(key.data))return Result::Authentication;
+    for(size_t i=0;i<sizeof(key.data);++i)diff|=active.data[i]^key.data[i];
+    if(diff)return Result::Authentication;
+    if(!wrap(phrase(replacement),key,idx->master)||
+       !unwrap(phrase(replacement),idx->master,check))return Result::Io;
+    diff=0;for(size_t i=0;i<sizeof(key.data);++i)diff|=key.data[i]^check.data[i];
+    if(diff)return Result::Io;
+    // Commit writes and authenticates the alternate slot before switching
+    // the NVS anchor. A failed write never replaces the old passphrase.
+    if(!unchanged(version))return Result::Locked;
+    return commit(*idx,device,gen,version);
 }
 Result list(Entry* out,size_t capacity,size_t& count){
     count=0;Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;

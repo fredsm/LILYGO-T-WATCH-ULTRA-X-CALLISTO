@@ -36,6 +36,9 @@ Result set_permitted(); // requires unlocked state
 uint32_t session_epoch();
 Result create(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
 Result unlock(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
+// Reauthenticate an unlocked Vault and rewrap its existing master key.
+// Historical backups retain their original passphrases.
+Result change_passphrase(const char* current,const char* replacement,uint32_t expected_epoch=UINT32_MAX);
 Result list(Entry* out,size_t capacity,size_t& count);
 Result read_user(const char* id,Record&,char* reference=nullptr); // optional reference_size buffer
 Result get_grants(const char* id,Grants&);

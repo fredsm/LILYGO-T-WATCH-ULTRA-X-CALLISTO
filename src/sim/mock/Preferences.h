@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdlib>
 // Session-only NVS for firmware settings. Never writes user data to disk.
+inline bool sim_preferences_fail_vault_anchor=false;
 class Preferences {
     std::string ns;
     bool readonly=true;
@@ -33,6 +34,8 @@ public:
     }
     size_t putBool(const char* key,bool value){return putString(key,value?"1":"0");}
     size_t putString(const char* key,const char* value){
-        if(readonly||ns.empty())return 0;values[ns+"/"+key]=value;return std::strlen(value);
+        if(readonly||ns.empty())return 0;
+        if(sim_preferences_fail_vault_anchor&&ns=="vault_v1"&&!strcmp(key,"anchor")){sim_preferences_fail_vault_anchor=false;return 0;}
+        values[ns+"/"+key]=value;return std::strlen(value);
     }
 };

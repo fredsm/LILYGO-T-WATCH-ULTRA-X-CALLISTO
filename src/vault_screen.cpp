@@ -19,11 +19,11 @@
 
 namespace {
 using namespace vault;
-enum class Page { Home, Unlock, Setup, List, Edit, Grants, Delete, Import, Export, Backup, Restore, History, Protection };
-enum class Op { Create, Unlock, List, Read, Add, Update, Grants, Delete, Import, Export, Backup, Restore, Migrate, FullLock, Permitted, Protect, Unprotect };
+enum class Page { Home, Unlock, Setup, List, Edit, Grants, Delete, Import, Export, Backup, Restore, History, Protection, ChangePassphrase };
+enum class Op { Create, Unlock, List, Read, Add, Update, Grants, Delete, Import, Export, Backup, Restore, Migrate, FullLock, Permitted, Protect, Unprotect, ChangePassphrase };
 struct Job {
     Op op;uint32_t epoch;
-    char id[id_size]{},arg[241]{},phrase[129]{},reference[reference_size]{};
+    char id[id_size]{},arg[241]{},phrase[129]{},new_phrase[129]{},reference[reference_size]{};
     Record record{};Grants grants{};
     Entry entries[max_records]{};size_t count=0;
     Result result=Result::Io;std::atomic<bool> done{false};
@@ -89,6 +89,7 @@ void work(void* data){
     else switch(j.op){
         case Op::Create:j.result=create(j.phrase,j.epoch);break;
         case Op::Unlock:j.result=unlock(j.phrase,j.epoch);break;
+        case Op::ChangePassphrase:j.result=change_passphrase(j.phrase,j.new_phrase,j.epoch);break;
         case Op::List:j.result=list(j.entries,max_records,j.count);break;
         case Op::Read:j.result=read_user(j.id,j.record,j.reference);if(j.result==Result::Ok)j.result=get_grants(j.id,j.grants);break;
         case Op::Add:j.result=add(j.record,j.grants,j.id,j.reference);break;
@@ -106,6 +107,7 @@ void work(void* data){
         case Op::Unprotect:j.result=secure_storage::configure(secure_storage::Dataset(unsigned(j.arg[0])),"");break;
     }
     encryption::clear(j.phrase,sizeof(j.phrase));
+    encryption::clear(j.new_phrase,sizeof(j.new_phrase));
     if(j.op!=Op::Read||j.result!=Result::Ok||j.epoch!=session_epoch()){encryption::clear(&j.record,sizeof(j.record));encryption::clear(j.reference,sizeof(j.reference));}
     if(j.result!=Result::Ok||j.epoch!=session_epoch())encryption::clear(j.entries,sizeof(j.entries));
     tw_memory::stack_leave(MemoryOwner::VaultUI,8192);
@@ -155,6 +157,18 @@ void password_submit(){
     if(!j)return;if(!copy(j->phrase,pass)||(page==Page::Restore&&!copy(j->arg,value(1)))){release(j);show_error("Input too long.");return;}
     ui->confirm_key.reset();confirming=false;submit(j);
 }
+void change_password_submit(){
+    const char* current=value(0);const char* replacement=value(1);const char* confirm=value(2);
+    const size_t old_n=strlen(current),new_n=strlen(replacement);
+    if(old_n<6||old_n>128||new_n<6||new_n>128){show_error("Use 6–128 bytes.");return;}
+    if(strcmp(replacement,confirm)){show_error("Passphrases did not match.");return;}
+    if(!strcmp(current,replacement)){show_error("Choose a different passphrase.");return;}
+    auto* j=request(Op::ChangePassphrase);if(!j)return;
+    if(!copy(j->phrase,current)||!copy(j->new_phrase,replacement)){
+        release(j);show_error("Input too long.");return;
+    }
+    submit(j);
+}
 void render(){
     if(!screen)return;
     rendered_state=state();
@@ -183,6 +197,7 @@ void render(){
                 button("New record",[](lv_event_t*){if(!ensure_ui()){show_error("Not enough PSRAM for Vault.");return;}ui->editing=Record{};ui->reference[0]=0;ui->grants=Grants{};editing_existing=false;revealed=false;go(Page::Edit);});
                 button("Import secure file",[](lv_event_t*){go(Page::Import);});
                 button("Encrypted backup",[](lv_event_t*){go(Page::Backup);});
+                button("Change master passphrase",[](lv_event_t*){go(Page::ChangePassphrase);});
                 if(wifi_creds_legacy_available())button("Migrate previous WiFi",[](lv_event_t*){submit(request(Op::Migrate));});
                 button("Permitted Lock",[](lv_event_t*){submit(request(Op::Permitted));});
             }else{
@@ -205,6 +220,18 @@ void render(){
         },LV_EVENT_VALUE_CHANGED,nullptr);
         if(page==Page::Restore)input(1,"Backup folder name",nullptr,false,48);
         button(page==Page::Unlock?"Unlock":page==Page::Restore?"Restore":confirming?"Create":"Continue",[](lv_event_t*){password_submit();});
+    }else if(page==Page::ChangePassphrase){
+        label("Change master passphrase");
+        label("Use 6+ characters. Existing backups keep their original passphrase.");
+        input(0,"Current master passphrase",nullptr,true,128);
+        input(1,"New master passphrase",nullptr,true,128);
+        input(2,"Confirm new passphrase",nullptr,true,128);
+        auto* show=lv_checkbox_create(screen);lv_checkbox_set_text(show,"Show passphrases");
+        lv_obj_add_event_cb(show,[](lv_event_t* e){
+            touch();const bool hide=!lv_obj_has_state(static_cast<lv_obj_t*>(lv_event_get_target(e)),LV_STATE_CHECKED);
+            for(unsigned i=0;i<3;++i)if(fields[i])lv_textarea_set_password_mode(fields[i],hide);
+        },LV_EVENT_VALUE_CHANGED,nullptr);
+        button("Save new passphrase",[](lv_event_t*){change_password_submit();});
     }else if(page==Page::List){
         input(0,"Search titles / references",nullptr,false,128);
         button("Search",[](lv_event_t*){
@@ -308,7 +335,7 @@ void render(){
     }
     button("Return to Vault",[](lv_event_t*){scrub();go(Page::Home);});
     bool has_input=false;for(auto* f:fields)if(f)has_input=true;
-    if(has_input){keyboard=watch_keyboard_create(screen,(page==Page::Setup||page==Page::Unlock||page==Page::Restore)?KeyboardProfile::Passphrase:KeyboardProfile::Standard);
+    if(has_input){keyboard=watch_keyboard_create(screen,(page==Page::Setup||page==Page::Unlock||page==Page::Restore||page==Page::ChangePassphrase)?KeyboardProfile::Passphrase:KeyboardProfile::Standard);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_READY,nullptr);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_CANCEL,nullptr);}
 }
@@ -322,7 +349,7 @@ void tick(lv_timer_t*){
     if(job&&job->done.load(std::memory_order_acquire)){
         Job* j=job;job=nullptr;
         if(vault_screen_is_active()&&!power_screen_off()&&!power_screen_locked()){
-            message=text(j->result);
+            message=j->op==Op::ChangePassphrase&&j->result==Result::Ok?"Master passphrase changed.":text(j->result);
             if(j->result==Result::Ok&&state()==State::Unlocked&&j->epoch==session_epoch()){
                 if((j->op==Op::List||j->op==Op::Read)&&!ensure_ui()){scrub();page=Page::Home;message="Not enough PSRAM for Vault.";release(j);render();return;}
                 if(j->op==Op::List){ui->count=j->count;memcpy(ui->entries,j->entries,ui->count*sizeof(Entry));page=Page::List;}
