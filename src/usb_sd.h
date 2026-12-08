@@ -30,5 +30,7 @@ uint64_t usb_sd_card_bytes(); // SD card capacity in bytes (0 if no card)
 struct UsbSdDiagnostics {
     uint32_t reads,writes,errors;
     const char* fault;
+    uint32_t retries,last_failed_sector,clock_hz;
 };
+uint32_t usb_sd_spi_limit_hz();
 UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access

@@ -19,14 +19,20 @@ UsbSdTransferResult usb_sd_transfer(uint32_t sectors,uint32_t lba,uint32_t offse
         return UsbSdTransferResult::Range;
     uint32_t sector=uint32_t(start/USB_SD_SECTOR_SIZE);
     uint32_t pos=uint32_t(start%USB_SD_SECTOR_SIZE);
-    // Only necessary for partial sectors; no heap allocation in the USB task.
+    // Use word-aligned staging even for full sectors: USB packet buffers
+    // need not meet SPI buffer alignment requirements. No heap allocation.
     alignas(4) uint8_t scratch[USB_SD_SECTOR_SIZE];
     while(size){
         const uint32_t remaining=USB_SD_SECTOR_SIZE-pos;
         const uint32_t chunk=size<remaining?size:remaining;
         if(!pos&&chunk==USB_SD_SECTOR_SIZE){
-            if(writing){if(!write(data,sector))return UsbSdTransferResult::Write;}
-            else if(!read(data,sector))return UsbSdTransferResult::Read;
+            if(writing){
+                memcpy(scratch,data,chunk);
+                if(!write(scratch,sector))return UsbSdTransferResult::Write;
+            }else{
+                if(!read(scratch,sector))return UsbSdTransferResult::Read;
+                memcpy(data,scratch,chunk);
+            }
         }else{
             if(!read(scratch,sector))return UsbSdTransferResult::Read;
             if(writing){

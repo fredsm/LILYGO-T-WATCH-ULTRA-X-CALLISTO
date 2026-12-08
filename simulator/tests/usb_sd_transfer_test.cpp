@@ -8,8 +8,8 @@ int main(){
     std::array<uint8_t,1536> card{};
     for(size_t i=0;i<card.size();++i)card[i]=uint8_t(i/256+i);
     unsigned reads=0,writes=0;bool fail_read=false,fail_write=false;
-    auto read=[&](uint8_t* data,uint32_t lba){++reads;if(fail_read||lba>=3)return false;memcpy(data,card.data()+lba*512,512);return true;};
-    auto write=[&](uint8_t* data,uint32_t lba){++writes;if(fail_write||lba>=3)return false;memcpy(card.data()+lba*512,data,512);return true;};
+    auto read=[&](uint8_t* data,uint32_t lba){++reads;if(reinterpret_cast<uintptr_t>(data)%4)return false;if(fail_read||lba>=3)return false;memcpy(data,card.data()+lba*512,512);return true;};
+    auto write=[&](uint8_t* data,uint32_t lba){++writes;if(reinterpret_cast<uintptr_t>(data)%4)return false;if(fail_write||lba>=3)return false;memcpy(card.data()+lba*512,data,512);return true;};
     std::array<uint8_t,1024> buf{};
     CHECK(usb_sd_transfer(3,1,0,buf.data(),1024,false,read,write)==R::Ok);
     CHECK(reads==2&&writes==0&&std::equal(buf.begin(),buf.end(),card.begin()+512));
@@ -17,6 +17,11 @@ int main(){
     CHECK(std::equal(buf.begin(),buf.begin()+20,card.begin()+510));
     CHECK(usb_sd_transfer(3,0,520,buf.data(),20,false,read,write)==R::Ok);
     CHECK(std::equal(buf.begin(),buf.begin()+20,card.begin()+520));
+    // Full-block host buffers can also be unaligned.
+    alignas(4) std::array<uint8_t,513> unaligned{};
+    CHECK(usb_sd_transfer(3,1,0,unaligned.data()+1,512,false,read,write)==R::Ok);
+    CHECK(std::equal(unaligned.begin()+1,unaligned.end(),card.begin()+512));
+    CHECK(usb_sd_transfer(3,1,0,unaligned.data()+1,512,true,read,write)==R::Ok);
     auto original=card;buf.fill(0xa5);
     CHECK(usb_sd_transfer(3,0,510,buf.data(),20,true,read,write)==R::Ok);
     CHECK(std::equal(card.begin(),card.begin()+510,original.begin()));

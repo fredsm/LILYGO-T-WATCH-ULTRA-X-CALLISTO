@@ -22,7 +22,11 @@ static bool s_inited=false;
 static std::atomic<bool> s_running{false},s_stop_requested{false},s_host_seen{false},s_release_pending{false};
 static std::atomic<uint32_t> s_release_at{0};
 static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
-static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0};
+static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0};
+static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{4000000};
+static std::atomic<bool> s_empty_probed{false},s_media_changed{false};
+uint32_t usb_sd_spi_limit_hz(){return s_clock_limit.load();}
+
 enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write };
 static std::atomic<Fault> s_fault{Fault::None};
 
@@ -47,9 +51,21 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
     UsbAccess access;
     if(!access.held||!s_running.load())
         return fail_io(Fault::Busy,SCSI_SENSE_NOT_READY,0x3a);
+    // Retry a failed read once at a conservative SPI clock. Never blindly
+    // retry a failed raw write.
+    auto read=[](uint8_t* data,uint32_t sector){
+        if(SD.readRAW(data,sector))return true;
+        s_failed_sector.store(sector);s_clock_limit.store(2000000);
+        if(!s_running.load()||!storage_stats().media)return false;
+        ++s_retries;
+        return SD.readRAW(data,sector);
+    };
+    auto write=[](uint8_t* data,uint32_t sector){
+        if(SD.writeRAW(data,sector))return true;
+        s_failed_sector.store(sector);s_clock_limit.store(2000000);return false;
+    };
     const auto result=usb_sd_transfer(s_sectors.load(),lba,offset,buffer,size,writing,
-        [](uint8_t* data,uint32_t sector){return SD.readRAW(data,sector);},
-        [](uint8_t* data,uint32_t sector){return SD.writeRAW(data,sector);});
+        read,write);
     switch(result){
         case UsbSdTransferResult::Range:return fail_io(Fault::Range,SCSI_SENSE_ILLEGAL_REQUEST,0x21);
         case UsbSdTransferResult::Read:return fail_io(Fault::Read,SCSI_SENSE_MEDIUM_ERROR,0x11);
@@ -57,6 +73,7 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
         default:break;
     }
     if(writing)++s_writes;else ++s_reads;
+    s_media_changed.store(false);
     s_last_io_ms.store(millis());
     return int32_t(size);
 }
@@ -79,9 +96,42 @@ extern "C" int32_t __wrap_tud_msc_write10_cb(uint8_t lun,uint32_t lba,uint32_t o
     return lun==0?on_write(lba,offset,buffer,size):-1;
 }
 
+// Arduino 2.x does not signal a medium change after an empty LUN was
+// probed. Report one UNIT ATTENTION so hosts can refresh the geometry.
+extern "C" bool __wrap_tud_msc_test_unit_ready_cb(uint8_t lun){
+    if(lun!=0||!s_running.load()){
+        if(lun==0)s_empty_probed.store(true);
+        tud_msc_set_sense(lun,SCSI_SENSE_NOT_READY,0x3a,0);return false;
+    }
+    s_host_seen.store(true);
+    if(s_media_changed.exchange(false)){
+        tud_msc_set_sense(lun,0x06,0x28,0);
+        return false;
+    }
+    return true;
+}
+extern "C" void __wrap_tud_msc_capacity_cb(uint8_t lun,uint32_t* blocks,uint16_t* size){
+    const bool ready=lun==0&&s_running.load();
+    *blocks=ready?s_sectors.load():0;
+    *size=ready?USB_SD_SECTOR_SIZE:0;
+    if(ready){s_host_seen.store(true);s_media_changed.store(false);}
+    else {if(lun==0)s_empty_probed.store(true);tud_msc_set_sense(lun,SCSI_SENSE_NOT_READY,0x3a,0);}
+}
+extern "C" int32_t __real_tud_msc_scsi_cb(uint8_t lun,const uint8_t cmd[16],void* buffer,uint16_t size);
+extern "C" int32_t __wrap_tud_msc_scsi_cb(uint8_t lun,const uint8_t cmd[16],void* buffer,uint16_t size){
+    if(lun!=0||!s_running.load()){
+        tud_msc_set_sense(lun,SCSI_SENSE_NOT_READY,0x3a,0);return -1;
+    }
+    // The raw SD driver completes writes synchronously, and TinyUSB
+    // serializes WRITE10 and SYNCHRONIZE CACHE in its command task.
+    if(cmd[0]==0x35||cmd[0]==0x91)return 0;
+    return __real_tud_msc_scsi_cb(lun,cmd,buffer,size);
+}
+
 static void hide_medium(){
     if(!s_running.exchange(false))return;
     s_msc.mediaPresent(false);
+    s_media_changed.store(false);
     s_release_at.store(millis());
     s_release_pending.store(true);
 }
@@ -92,6 +142,9 @@ static bool on_start_stop(uint8_t power_condition,bool start,bool load_eject)
     // Host eject is authoritative. Hide the medium now; the UI task releases
     // ownership after the current BOT command has had time to finish.
     if(load_eject&&!start)hide_medium();
+    else if(start&&load_eject&&!s_running.load()){
+        tud_msc_set_sense(0,SCSI_SENSE_NOT_READY,0x3a,0);return false;
+    }
     return true;
 }
 
@@ -100,7 +153,7 @@ void usb_sd_init()
     if(s_inited)return;
     s_msc.vendorID("LilyGo");
     s_msc.productID("T-Watch SD");
-    s_msc.productRevision("1.3");
+    s_msc.productRevision("1.4");
     s_msc.onRead(on_read);
     s_msc.onWrite(on_write);
     s_msc.onStartStop(on_start_stop);
@@ -117,8 +170,8 @@ bool usb_sd_start()
     if(!tool_policy_enabled("SD Manager"))return false;
     if(!s_inited){s_fault.store(Fault::Init);return false;}
     if(s_running.load())return !s_stop_requested.load();
-    if(storage_usb_owned()||storage_needs_remount())return false;
-    s_reads=0;s_writes=0;s_errors=0;s_fault.store(Fault::None);
+    if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount())return false;
+    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
     storage_release_image_cache();
     // Keep this NVS marker armed from export admission until after the
     // guarded FAT remount. No NVS writes are made in the TinyUSB task.
@@ -141,6 +194,7 @@ bool usb_sd_start()
     // If a host stopped polling the empty drive, physically reconnect once.
     s_sectors.store(uint32_t(sectors));s_last_io_ms.store(0);
     s_stop_requested.store(false);s_host_seen.store(false);
+    s_media_changed.store(s_empty_probed.exchange(false)&&tud_mounted());
     s_running.store(true);
     s_msc.mediaPresent(true);
     return true;
@@ -203,5 +257,5 @@ UsbSdDiagnostics usb_sd_diagnostics()
         case Fault::Write:hint="USB sector write failed";break;
         default:break;
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load()};
 }
