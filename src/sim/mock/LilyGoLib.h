@@ -65,8 +65,8 @@ struct SimRadio {
 struct SimPmu {int getBatteryPercent()const{return sim::hardware.watch.battery();} bool isCharging()const{return sim::hardware.watch.charging();} bool nfc=false,radio_rail=false;bool isEnableDLDO1()const{return nfc;}bool isEnableALDO3()const{return radio_rail;}};
 // Card-detect and mount adapters read only the simulation control panel.
 constexpr int EXPANDS_SD_DET=10;
-constexpr int HIGH=1;
-struct SimIo { int digitalRead(int)const{return sim::hardware.sd_ready?0:HIGH;} };
+constexpr int LOW=0,HIGH=1;
+struct SimIo { int digitalRead(int)const{return sim::hardware.sd_ready?LOW:HIGH;} };
 struct SimLilyGo { SimIo io; bool installSD(){return sim::hardware.sd_ready;} void uninstallSD(){} SimPmu pmu; void initNFC(){}  SimGps gps; SimRtc rtc; void powerControl(int power,bool on){if(power==POWER_NFC)pmu.nfc=on;else if(power==POWER_RADIO)pmu.radio_rail=on;} void initLoRa(){} void setBrightness(uint8_t v){sim::hardware.watch.set_brightness(v);} void vibrator() {} bool isCardReady() const { return sim::hardware.sd_ready; } };
 inline SimLilyGo instance;
 
