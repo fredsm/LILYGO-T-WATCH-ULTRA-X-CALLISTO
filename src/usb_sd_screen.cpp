@@ -140,7 +140,7 @@ static void update_status()
         lv_obj_set_style_text_color(status_label,
             lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
     } else {
-        lv_label_set_text(status_label, "Mounted - open the drive on your PC");
+        lv_label_set_text(status_label, io.reads||io.writes ? "Mounted - open the drive" : "Mounted - connect or reconnect USB");
         lv_obj_set_style_text_color(status_label,
             lv_color_make(0xFF, 0xCC, 0x00), LV_PART_MAIN);
     }
@@ -279,7 +279,7 @@ void usb_sd_screen_create()
     lv_label_set_text(note,
         "While mounted, the microSD card appears as a USB drive on a "
         "computer connected to the USB-C port.\n\n"
-        "USB may reconnect once on mount. Watch SD access is paused while mounted.\n\n"
+        "If the drive is not detected, reconnect USB after mounting. Watch SD access is paused while mounted.\n\n"
         "Press UNMOUNT (or eject from the computer) before unplugging.");
     lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 284);
 

@@ -9,8 +9,8 @@
 // The MSC interface has to be registered with the TinyUSB stack before that
 // stack starts, so a USBMSC object is constructed at static-init time and
 // usb_sd_init() finishes wiring it up during setup(). At runtime the card is
-// presented to / hidden from the host by toggling media presence. On mount
-// an already connected host is briefly re-enumerated to refresh capacity.
+// presented to / hidden from the host by toggling media presence. If the
+// host stopped polling empty media, reconnect the cable after mounting.
 //
 // Requires the build to be in USB-OTG mode (ARDUINO_USB_MODE=0); this is set
 // in boards/lilygo-t-watch-ultra.json.

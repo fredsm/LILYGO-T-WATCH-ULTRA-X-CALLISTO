@@ -255,3 +255,15 @@ replace_once(os.path.join(src_dir, "LV_Helper_v9.cpp"),
 replace_once(ultra,
              "    pmu.setALDO1Voltage(3300);  // SD Card\n    pmu.enableALDO1();",
              "    pmu.setALDO1Voltage(3300);  // SD Card\n    pmu.disableALDO1(); // TWATCH: guarded mount controls the rail")
+
+# LilyGoLib also constructs a USBMSC object at static initialization, even
+# when NO_INIT_FATFS skips setupMSC(). That allocates an empty LUN before
+# our SD export and exposes two drives to the host. Suppress both vendor
+# MSC sections for Ultra only; leave its non-USB filesystem code untouched.
+vendor_msc = os.path.join(src_dir, "USB_MSC.cpp")
+replace_once(vendor_msc,
+             "#if !ARDUINO_USB_MODE\n",
+             "#if !ARDUINO_USB_MODE && !defined(ARDUINO_T_WATCH_S3_ULTRA) // TWATCH: firmware owns MSC\n")
+replace_once(vendor_msc,
+             "#if !ARDUINO_USB_MODE && defined(CONFIG_IDF_TARGET_ESP32S3)\n",
+             "#if !ARDUINO_USB_MODE && defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(ARDUINO_T_WATCH_S3_ULTRA) // TWATCH: firmware owns MSC\n")
