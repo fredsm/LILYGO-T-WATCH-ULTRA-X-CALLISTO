@@ -352,7 +352,7 @@ foreach(bundle IN ITEMS 0 1)
 endforeach()
 add_executable(record_mirror_test tests/record_mirror_test.cpp)
 target_link_libraries(record_mirror_test PRIVATE simulator_ui)
-add_test(NAME record_mirror_migration COMMAND record_mirror_test)
+add_test(NAME record_mirror_storage COMMAND record_mirror_test)
 
 add_executable(idwallet_test tests/idwallet_test.cpp)
 target_link_libraries(idwallet_test PRIVATE simulator_ui)

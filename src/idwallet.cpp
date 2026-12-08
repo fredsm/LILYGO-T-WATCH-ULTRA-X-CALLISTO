@@ -2,6 +2,7 @@
 #include "storage_manager.h"
 #include "record_mirror.h"
 #include <SD.h>
+#include <Preferences.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -56,7 +57,7 @@ bool valid_id(const std::string& id){return id.size()==8&&std::all_of(id.begin()
 bool valid_entry(const Entry& e){return valid_id(e.id)&&!e.name.empty()&&e.name.size()<=100&&e.color<=0xffffff;}
 std::string prefix(const Entry& e){return std::string(root)+"/cards/"+e.id;}
 std::string data_path(const Entry& e){return prefix(e)+".csv";}
-bool folders(){return (store().exists(root)||store().mkdir(root))&&(store().exists("/IDWallet/cards")||store().mkdir("/IDWallet/cards"))&&(store().primary()||SD.exists("/IDWallet/import")||SD.mkdir("/IDWallet/import"));}
+bool folders(){return (store().exists(root)||store().mkdir(root))&&(store().exists("/IDWallet/cards")||store().mkdir("/IDWallet/cards"));}
 bool replace(const std::string& path,const std::string& data){
     std::string tmp=path+".tmp",bak=path+".bak";
     // An interrupted transaction must be inspected, not silently recovered
@@ -74,7 +75,23 @@ bool replace(const std::string& path,const std::string& data){
 bool index_read(std::vector<Entry>& entries){
     entries.clear();
     if(store().exists("/IDWallet/index.csv.bak"))return false;
-    if(!store().exists(index_path))return !store().primary();
+    // Reuse the durable initialization flag on existing watches. A missing
+    // initialized index is damage, not permission to recreate it from SD.
+    static bool initialized=false;
+    if(!initialized){
+        Preferences p;if(!p.begin("record_store",false))return false;
+        initialized=p.getBool("wallet",false);p.end();
+        if(!initialized){
+            if(!store().exists(index_path)){
+                if(!folders()||!replace(index_path,"id,name,sensitive,favorite,color\n"))return false;
+                store().changed();
+            }
+            if(!p.begin("record_store",false))return false;
+            initialized=p.putBool("wallet",true)!=0;p.end();
+            if(!initialized)return false;
+        }
+    }
+    if(!store().exists(index_path))return false;
     auto f=store().open(index_path,FILE_READ);Row r;
     if(!f||row(f,r)!=Csv::Row||r!=Row{"id","name","sensitive","favorite","color"})return false;
     Csv state;
@@ -139,7 +156,7 @@ bool png_header(File& f){
 bool import_image(const Entry& entry,const std::string& source,const char* side){
     auto f=SD.open(source.c_str(),FILE_READ);
     if(!f||f.size()>512*1024||!png_header(f))return false;
-    if(store().primary()){auto total=FFat.totalBytes(),used=FFat.usedBytes();if(total<used||total-used<f.size()+256*1024)return false;}
+    {auto total=FFat.totalBytes(),used=FFat.usedBytes();if(total<used||total-used<f.size()+256*1024)return false;}
     auto dest=prefix(entry)+"-"+side+".png",tmp=dest+".tmp";
     if(store().exists(dest.c_str()))return true;
     auto out=store().open(tmp.c_str(),FILE_WRITE);if(!out)return false;
@@ -210,7 +227,7 @@ std::string image_path(const Entry& e,const char* side,bool verified){
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return {};
     for(auto ext:{".png",".jpg",".bmp"}){
         auto p=prefix(e)+"-"+side+ext;auto f=store().open(p.c_str(),FILE_READ);
-        if(f&&f.size()>0&&f.size()<=512*1024)return std::string(store().primary()?"I:":"A:")+p;
+        if(f&&f.size()>0&&f.size()<=512*1024)return std::string("I:")+p;
     }
     return {};
 }
@@ -264,7 +281,7 @@ namespace {
 std::atomic<unsigned> import_state{0}; // idle, queued/running, completed
 ImportResult last_import;
 bool import_job(const char*,const void*,size_t){
-    InternalFlashLease lease;if(!lease||(store().primary()&&!store().mount()))return false;
+    InternalFlashLease lease;if(!lease||!store().mount())return false;
     last_import=import_impl("/IDWallet/import/catima.csv",true);
     return last_import.ok;
 }

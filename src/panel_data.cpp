@@ -517,14 +517,14 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
         memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
-        if(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport&&record_mirror::wallet_store().primary())){
+        if(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport)){
             if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<20*1024||!tw_memory::optional_stack_ready(8192,false)||watch_tasks::start_background(vault_worker,"panel_vault",8192,j)!=pdPASS){
                 encryption::clear(j,sizeof(Job));free(j);pending=false;return response(503,"Record worker unavailable");
             }
             {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
         }
 #else
-        if(!storage_stats().media&&(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport&&record_mirror::wallet_store().primary()))){
+        if(!storage_stats().accepting&&(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport))){
             bool ok=run("/",j,sizeof(Job));encryption::clear(j,sizeof(Job));free(j);completed(ok);
             PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;
         }

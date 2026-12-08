@@ -40,7 +40,6 @@ public:
 class Store {
     const char* const key_;
     const char* const root_;
-    std::atomic<int> primary_{-1};
     std::atomic<bool> dirty_{true}, running_{false};
     std::atomic<uint32_t> revision_{0};
     std::atomic<uint32_t> synced_generation_{0}, last_sync_{0};
@@ -48,8 +47,6 @@ class Store {
     std::atomic<uint32_t> attempted_at_{0}, attempted_generation_{0};
 public:
     Store(const char* key,const char* root):key_(key),root_(root){}
-    bool primary();
-    bool known()const{return primary_.load()>=0;}
     bool mount() const {return FFat.begin(false,"/fs");}
     bool owns(const char* p) const;
     bool exists(const char* p);
@@ -57,7 +54,6 @@ public:
     File open(const char* p,FileMode mode=FILE_READ);
     bool remove(const char* p);
     bool rename(const char* from,const char* to);
-    bool current(uint32_t generation);
     void changed(){revision_.fetch_add(1);dirty_.store(true);}
     bool request(bool force=false);
     bool run();
@@ -72,18 +68,18 @@ public:
 Store& vault_store();
 Store& wallet_store();
 bool sd_current(uint32_t generation);
-// All application operations serialize with migration and snapshot publication.
+// Fail closed on unavailable metadata before any explicit flash format.
+bool flash_contains_records();
+// All application operations serialize with snapshot publication.
 // External imports/exports take an additional SD lifecycle lease.
 class Access {
     InternalFlashLease flash_;
-    Store& store_;
-    bool primary_;
     StorageAccess sd_;
     bool ok_;
 public:
     explicit Access(Store& store,bool external=false)
-        :store_(store),primary_(store.primary()),sd_(bool(flash_)&&(!primary_||external)),
-         ok_(bool(flash_)&&store.known()&&(primary_?store.mount():bool(sd_))&&(!external||bool(sd_))){}
+        :sd_(bool(flash_)&&external),
+         ok_(bool(flash_)&&store.mount()&&(!external||bool(sd_))){}
     explicit operator bool()const{return ok_;}
 };
 struct FlashUsage {uint32_t total,used;};

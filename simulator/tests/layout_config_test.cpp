@@ -883,7 +883,7 @@ int main(){
     CHECK(!layout_status().flash_ready&&layout_status().source==LayoutSource::Embedded);
     CHECK(sim_ffat_files.count("/keep.txt"));
     CHECK(layout_save_text(custom,strlen(custom))==LayoutResult::FlashUnavailable);
-    if(record_mirror::vault_store().primary()||record_mirror::wallet_store().primary()){
+    if(record_mirror::flash_contains_records()){
         CHECK(!layout_initialize_flash()&&sim_ffat_files.count("/keep.txt"));
         sim_ffat_available=true;layout_load();CHECK(layout_status().flash_ready);
     }else{

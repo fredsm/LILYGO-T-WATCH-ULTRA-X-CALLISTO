@@ -11,25 +11,23 @@
 #include <cstdio>
 #include <lvgl.h>
 int main(){
-    lv_init();sim::hardware.sd_ready=true;storage_init(true);assert(encryption::init());
+    lv_init();sim::hardware.sd_ready=false;storage_init(false);assert(encryption::init());
     vault::init();idwallet::init_storage();
-    assert(!record_mirror::vault_store().primary()&&!record_mirror::wallet_store().primary());
     assert(vault::create("123456")==vault::Result::Ok);
     vault::Record r{};r.kind=vault::Kind::Credential;strcpy(r.title,"test");strcpy(r.secret,"secret");
     vault::Grants g{};strcpy(g.refs[0],"WiFi");char id[vault::id_size]{};
     assert(vault::add(r,g,id,"wifi-test-credential")==vault::Result::Ok);
-    auto secret=SD.open("/test.txt",FILE_WRITE);assert(secret.print("attachment")==10);secret.close();
-    char fileid[vault::id_size]{};assert(vault::import_file("/test.txt","file",g,fileid)==vault::Result::Ok);
     idwallet::Card card;card.entry.name="Test card";card.entry.sensitive=true;card.number="12345678";
     assert(idwallet::save(card,false));auto card_id=card.entry.id;
     const auto cardfile="/IDWallet/cards/"+card_id+".csv";
-    // An incomplete migration does not switch authority.
-    sim_ffat_fail_write=true;assert(record_mirror::vault_store().request());assert(!record_mirror::vault_store().primary());
-    assert(vault::read_user(id,r)==vault::Result::Ok&&!strcmp(r.secret,"secret"));
-    assert(record_mirror::vault_store().request(true));assert(record_mirror::vault_store().primary());
-    assert(record_mirror::wallet_store().request());assert(record_mirror::wallet_store().primary());
-    assert(*sim_ffat_files.at(cardfile)==*sim_sd_files.at(cardfile));
+    assert(sim_ffat_files.count(cardfile)&&!sim_sd_files.count(cardfile));
+    assert(record_mirror::flash_contains_records());
+    // Attach SD only after both databases are created.
+    sim::hardware.sd_ready=true;storage_media_inserted();
+    auto secret=SD.open("/test.txt",FILE_WRITE);assert(secret.print("attachment")==10);secret.close();
+    char fileid[vault::id_size]{};assert(vault::import_file("/test.txt","file",g,fileid)==vault::Result::Ok);
     assert(record_mirror::vault_store().request());assert(record_mirror::wallet_store().request());
+    assert(*sim_ffat_files.at(cardfile)==*sim_sd_files.at(cardfile));
     // Reboot and remove SD. Permitted credentials and both CRUD paths still work.
     sim::hardware.sd_ready=false;storage_media_removed();vault::init();
     assert(vault::get(ToolId::Wifi,id,r)==vault::Result::Ok&&!strcmp(r.secret,"secret"));
@@ -54,5 +52,11 @@ int main(){
     sim_sd_files.clear();sim_sd_dirs.clear();sim_sd_files["/IDWallet/index.csv"]=std::make_shared<std::string>("other wallet");
     storage_media_removed();storage_media_inserted();
     assert(record_mirror::wallet_store().request());assert(*sim_sd_files.at("/IDWallet/index.csv")=="other wallet");
-    puts("Vault and wallet migration, offline CRUD, replacement SD, and conflict checks passed");
+    // An initialized, missing index must not be rebuilt or restored from SD.
+    sim_ffat_files.erase("/IDWallet/index.csv");
+    std::vector<idwallet::Entry> list;assert(!idwallet::list(list));
+    assert(record_mirror::wallet_store().request(true));
+    assert(!sim_ffat_files.count("/IDWallet/index.csv"));
+    assert(*sim_sd_files.at("/IDWallet/index.csv")=="other wallet");
+    puts("Flash-only Vault and wallet, offline CRUD, SD mirrors, and conflict checks passed");
 }

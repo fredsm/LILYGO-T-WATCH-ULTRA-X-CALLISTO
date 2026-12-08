@@ -3,17 +3,12 @@
 The existing 9.375 MiB FFat partition is shared with settings and API profiles.
 Firmware does not repartition or automatically format internal flash.
 
-## Migration
-On the first boot with a usable SD card, the existing storage worker migrates
-Vault and IDWallet separately. The Vault manifest is the authenticated
-NVS-anchored index plus its referenced encrypted records/attachments. Wallet
-copies its validated index, card details and supported photos. Import source
-files and historical portable Vault backups remain on SD. Each file is copied
-and verified before the NVS primary marker is published. Failed migration leaves
-the legacy SD store authoritative; the worker retries when the card is available.
-Do not remove SD until both tools report internal flash.
+## Authoritative local storage
+The one-time legacy SD-primary upgrade has been retired. This firmware assumes
+existing records have already been transferred by the previous firmware.
+Fresh setups create their records directly in FFat without an SD card.
+Existing initialization markers and mirror ownership IDs remain intact.
 
-## After migration
 Internal flash is authoritative. Normal Vault access (including permitted
 credentials) and Wallet record CRUD do not need the SD. Secure file imports,
 explicit exports, Catima imports and portable backups still need their source
@@ -33,10 +28,10 @@ be retried. USB ownership pauses synchronization, not primary storage access.
 The SD mirror uses the current device-bound encrypted Vault index. Keep using
 Vault's existing portable encrypted backup operation for recovery following NVS
 loss or on another watch. The NVS anchor and device key are never exported.
-There is no automatic SD-to-flash fallback after migration, to prevent stale
+There is no automatic SD-to-flash fallback to prevent stale
 records or permissions from being restored inadvertently. For Wallet retain
 the SD mirror and original Catima export for disaster recovery.
 
-If internal flash cannot mount after migration, Layout Manager will refuse to
+If internal flash cannot mount with initialized records, Layout Manager will refuse to
 format it. A full firmware erase may destroy both internal records and NVS;
 use a non-erasing firmware update and export portable backups first.

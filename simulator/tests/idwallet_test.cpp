@@ -35,7 +35,7 @@ int main(){
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
     auto* h=sim::create_clock();sim::initialize_screens(h);power_init();pump();
-    record_mirror::wallet_store().request(true);assert(record_mirror::wallet_store().primary());
+    record_mirror::wallet_store().request(true);
     Card c;c.entry.name="Private card";c.entry.sensitive=true;c.number="786543210";c.type="CODE_128";c.barcode="00123 ABC";
     assert(save(c,false));std::vector<Entry> entries;assert(list(entries)&&entries.size()==1&&entries[0].sensitive);
     assert(sim_ffat_files["/IDWallet/index.csv"]->find("786543210")==std::string::npos);

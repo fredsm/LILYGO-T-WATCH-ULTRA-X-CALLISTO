@@ -349,8 +349,7 @@ LayoutResult layout_restore_defaults(){
 bool layout_initialize_flash(){
     InternalFlashLease lease;if(!lease)return false;
     if(!mount_flash(status)){
-        auto& v=record_mirror::vault_store();auto& w=record_mirror::wallet_store();
-        if(v.primary()||w.primary()||!v.known()||!w.known())return false;
+        if(record_mirror::flash_contains_records())return false;
         if(!mount_flash(status,true))return false;
     }
     load_flash_locked();apply();return status.flash_ready;

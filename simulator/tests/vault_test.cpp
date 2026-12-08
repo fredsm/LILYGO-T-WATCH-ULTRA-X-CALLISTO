@@ -9,6 +9,7 @@
 #include "../../src/wifi_manager.h"
 #include <WiFi.h>
 #include <SD.h>
+#include <FFat.h>
 #include <Preferences.h>
 #include <lvgl.h>
 #include <cassert>
@@ -24,7 +25,7 @@ static void expect_state(State s){assert(state()==s);}
 static bool collect(void* dest,const uint8_t* p,size_t n){static_cast<std::string*>(dest)->append(reinterpret_cast<const char*>(p),n);return true;}
 // Simulate the exact pre-reference on-disk format using authenticated data.
 static void downgrade_index(const std::string& path,encryption::KeyView key){
-    auto& cipher=*sim_sd_files[path];std::vector<uint8_t> plain(12210+max_records*reference_size);size_t n=0;
+    auto& cipher=*(path.compare(0,7,"/Vault/")==0?sim_ffat_files:sim_sd_files)[path];std::vector<uint8_t> plain(12210+max_records*reference_size);size_t n=0;
     assert(encryption::decrypt(key,reinterpret_cast<const uint8_t*>(cipher.data()),cipher.size(),plain.data(),plain.size(),n)==encryption::Result::Ok&&n==plain.size());
     memcpy(plain.data(),"TVAULT1",8);plain.resize(12210);
     std::vector<uint8_t> encrypted(encryption::encrypted_size(plain.size()));
@@ -123,7 +124,7 @@ int main(){
     assert(export_file(fileid,"/export.txt")==Result::Ok);
     assert(*sim_sd_files["/export.txt"]=="file secret");
     // No record titles or secrets in Vault ciphertext, index or backup.
-    for(auto& file:sim_sd_files)if(file.first.compare(0,6,"/Vault")==0){
+    for(auto* fs:{&sim_sd_files,&sim_ffat_files})for(auto& file:*fs)if(file.first.compare(0,6,"/Vault")==0){
         assert(file.second->find("Private Title")==std::string::npos);
         assert(file.second->find("never plaintext secret")==std::string::npos);
         assert(file.second->find("file secret")==std::string::npos);
@@ -165,17 +166,17 @@ int main(){
     // Revocation and authenticated rollback protection.
     Preferences pref;assert(pref.begin("vault_v1",true));std::string old_anchor=pref.getString("anchor","").c_str();pref.end();
     auto old_path=std::string("/Vault/index")+old_anchor[0]+".tenc";
-    std::string old_index=*sim_sd_files[old_path];
+    std::string old_index=*sim_ffat_files[old_path];
     assert(set_grants(permitted,none)==Result::Ok);auto_lock();
     assert(get(ToolId::Wifi,"wifi-api-test",out)==Result::Denied);
     assert(pref.begin("vault_v1",true));std::string new_anchor=pref.getString("anchor","").c_str();pref.end();
     auto new_path=std::string("/Vault/index")+new_anchor[0]+".tenc";
-    std::string new_index=*sim_sd_files[new_path];*sim_sd_files[new_path]=old_index;
-    assert(get(ToolId::Wifi,permitted,out)==Result::Authentication);*sim_sd_files[new_path]=new_index;
+    std::string new_index=*sim_ffat_files[new_path];*sim_ffat_files[new_path]=old_index;
+    assert(get(ToolId::Wifi,permitted,out)==Result::Authentication);*sim_ffat_files[new_path]=new_index;
     assert(get(ToolId::Wifi,"wifi-api-test",out)==Result::Denied);
-    (*sim_sd_files[new_path]).back()^=1;
+    (*sim_ffat_files[new_path]).back()^=1;
     assert(get(ToolId::Wifi,permitted,out)==Result::Authentication&&!out.secret[0]);
-    *sim_sd_files[new_path]=new_index;
+    *sim_ffat_files[new_path]=new_index;
     assert(unlock(phrase)==Result::Ok);
     Entry entries[max_records];size_t count=0;assert(list(entries,max_records,count)==Result::Ok&&count==4);
     assert(update(personal,record)==Result::Ok);assert(read_user(personal,out)==Result::Ok&&!strcmp(out.title,"Permitted Record"));
@@ -184,12 +185,12 @@ int main(){
     assert(get(ToolId::Mic,"mic-profile-personal",out)==Result::Missing);
     assert(get(ToolId::Mic,"mic-profile-renamed",out)==Result::Ok&&get(ToolId::Mic,personal,out)==Result::Ok);
     assert(vault::remove(personal)==Result::Ok);assert(read_user(personal,out)==Result::Missing);
-    // Missing media must never expose credentials or silently fall back.
-    storage_media_removed();assert(get(ToolId::Wifi,fileid,out)==Result::Io);storage_media_inserted();
+    // Flash records remain accessible with no SD; external exports do not.
+    storage_media_removed();assert(get(ToolId::Wifi,fileid,out)==Result::Ok);storage_media_inserted();
     const auto old_epoch=session_epoch();auto_lock();assert(unlock(phrase,old_epoch)==Result::Locked);
     // Simulate a NEW watch with portable backup, not destructive live restore.
     assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
-    for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+    for(auto it=sim_ffat_files.begin();it!=sim_ffat_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_ffat_files.erase(it);else ++it;
     reboot();assert(!configured());assert(restore("portable","wrong master phrase")==Result::Authentication);
     assert(restore("portable",phrase)==Result::Ok);expect_state(State::Unlocked);
     assert(read_user(personal,out,ref)==Result::Ok&&!strcmp(out.secret,"never plaintext secret")&&!strcmp(ref,"mic-profile-personal"));
@@ -199,7 +200,7 @@ int main(){
     assert(get(ToolId::Wifi,permitted,out)==Result::Ok);
     // Restore a v1 portable catalog: derive WiFi names without changing IDs.
     assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
-    for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+    for(auto it=sim_ffat_files.begin();it!=sim_ffat_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_ffat_files.erase(it);else ++it;
     reboot();assert(!configured());assert(restore("legacy-format",phrase)==Result::Ok);
     assert(get(ToolId::Wifi,"wifi-ssid-legacy",out)==Result::Ok&&!strcmp(out.secret,"old secret password"));
     assert(get(ToolId::Mic,personal,out)==Result::Ok);
@@ -210,7 +211,7 @@ int main(){
     // A new Vault may use six numeric characters, including leading zeroes.
     // The older long-phrase archives above still use their original format.
     assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
-    for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+    for(auto it=sim_ffat_files.begin();it!=sim_ffat_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_ffat_files.erase(it);else ++it;
     reboot();assert(!configured());
     assert(create("12345")==Result::Invalid);
     assert(create("073251")==Result::Ok);
@@ -219,7 +220,7 @@ int main(){
     assert(unlock("073251")==Result::Ok);expect_state(State::Unlocked);
     assert(backup("numeric-six")==Result::Ok);
     assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
-    for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+    for(auto it=sim_ffat_files.begin();it!=sim_ffat_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_ffat_files.erase(it);else ++it;
     reboot();assert(!configured());assert(restore("numeric-six","073251")==Result::Ok);
     expect_state(State::Unlocked);
     // Rotation changes only the passphrase-wrapped master, not record IDs,
@@ -231,7 +232,7 @@ int main(){
         assert(backup("before-rotation")==Result::Ok);
         const auto saved_backup=*sim_sd_files["/VaultBackups/before-rotation/master.tenc"];
         std::vector<std::pair<std::string,std::string>> blobs;
-        for(const auto& f:sim_sd_files)if(f.first.compare(0,7,"/Vault/")==0&&f.first!="/Vault/index0.tenc"&&f.first!="/Vault/index1.tenc")
+        for(const auto& f:sim_ffat_files)if(f.first.compare(0,7,"/Vault/")==0&&f.first!="/Vault/index0.tenc"&&f.first!="/Vault/index1.tenc")
             blobs.emplace_back(f.first,*f.second);
         auto read_anchor=[&](){assert(pref.begin("vault_v1",true));std::string a=pref.getString("anchor","").c_str();pref.end();return a;};
         const auto original_anchor=read_anchor();
@@ -242,7 +243,7 @@ int main(){
         const auto stale=session_epoch();auto_lock();
         assert(change_passphrase("073251","008124",stale)==Result::Locked);
         assert(unlock("073251")==Result::Ok);
-        sim_sd_fail_vault_index_write=true;
+        sim_ffat_fail_write=true;
         assert(change_passphrase("073251","008124")==Result::Io);
         assert(read_anchor()==original_anchor);
         reboot();assert(unlock("008124")==Result::Authentication);assert(unlock("073251")==Result::Ok);
@@ -253,7 +254,7 @@ int main(){
         assert(change_passphrase("073251","008124")==Result::Ok);
         assert(read_anchor()!=original_anchor);
         assert(*sim_sd_files["/VaultBackups/before-rotation/master.tenc"]==saved_backup);
-        for(const auto& f:blobs)assert(*sim_sd_files[f.first]==f.second);
+        for(const auto& f:blobs)assert(*sim_ffat_files[f.first]==f.second);
         assert(read_user(id,out)==Result::Ok&&!strcmp(out.secret,"keep this secret"));
         assert(backup("after-rotation")==Result::Ok);
         reboot();assert(get(ToolId::Wifi,id,out)==Result::Ok&&!strcmp(out.secret,"keep this secret"));
@@ -263,10 +264,11 @@ int main(){
         assert(read_user(id,out,ref)==Result::Ok&&!strcmp(ref,"wifi-rotation-test"));
         // A backup made after rotation uses the new passphrase.
         assert(pref.begin("vault_v1",false));pref.remove("anchor");pref.remove("device");pref.remove("full");pref.end();
-        for(auto it=sim_sd_files.begin();it!=sim_sd_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_sd_files.erase(it);else ++it;
+        for(auto it=sim_ffat_files.begin();it!=sim_ffat_files.end();)if(it->first.compare(0,7,"/Vault/")==0)it=sim_ffat_files.erase(it);else ++it;
         reboot();assert(restore("after-rotation","073251")==Result::Authentication);
         assert(restore("after-rotation","008124")==Result::Ok);
         assert(read_user(id,out,ref)==Result::Ok&&!strcmp(ref,"wifi-rotation-test")&&!strcmp(out.secret,"keep this secret"));
     }
     puts("Vault storage, persistent states, grants, rollback, migration, files, portable restore and passphrase change: PASS");
 }
+
