@@ -99,6 +99,19 @@ int main(){
     storage_recovery_begin(false);CHECK(storage_recovery_blocked());
     CHECK(storage_recovery_start(StorageRisk::Mount,true));storage_recovery_finish(true);
     storage_recovery_begin(false);CHECK(!storage_recovery_blocked());
+    // Persist USB export from ownership through teardown and remount.
+    CHECK(storage_recovery_start(StorageRisk::UsbExport));
+    CHECK(storage_recovery_start_remount());
+    storage_recovery_begin(false);CHECK(storage_recovery_blocked());
+    CHECK(strstr(storage_recovery_reason(),"USB SD")!=nullptr);
+    CHECK(storage_recovery_start(StorageRisk::Mount,true));storage_recovery_finish(true);
+    CHECK(storage_recovery_start(StorageRisk::UsbExport));
+    CHECK(storage_recovery_start_remount());storage_recovery_finish(false);
+    storage_recovery_begin(false);CHECK(storage_recovery_blocked());
+    CHECK(storage_recovery_start(StorageRisk::Mount,true));storage_recovery_finish(true);
+    CHECK(storage_recovery_start(StorageRisk::UsbExport));
+    CHECK(storage_recovery_start_remount());storage_recovery_finish(true);
+    storage_recovery_begin(false);CHECK(!storage_recovery_blocked());
     // An ordinary I/O failure returned to the caller must not quarantine.
     CHECK(storage_recovery_start(StorageRisk::BackupRestore));storage_recovery_finish();
     storage_recovery_begin(false);CHECK(!storage_recovery_blocked());

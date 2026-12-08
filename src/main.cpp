@@ -504,13 +504,14 @@ static bool sd_was_ready = false;
 
 // A single guarded mount attempt. Do not repeatedly power/mount a failed
 // card; an explicit Retry from SD Manager is the only recovery admission.
-static bool mount_sd_once(bool initial,bool retry=false){
+static bool mount_sd_once(bool initial,bool retry=false,bool reopen=false){
     const auto before=i2c_bus_failures();
 #ifndef TWATCH_SIMULATOR
     instance.io.pinMode(EXPANDS_SD_DET,INPUT);
 #endif
     const bool inserted=instance.io.digitalRead(EXPANDS_SD_DET)==LOW;
-    if(!inserted||i2c_bus_failures()!=before||!storage_recovery_start(StorageRisk::Mount,retry)){
+    if(!inserted||i2c_bus_failures()!=before||
+       !(reopen&&!retry?storage_recovery_start_remount():storage_recovery_start(StorageRisk::Mount,retry))){
         if(initial)storage_init(false);
         return false;
     }
@@ -518,6 +519,8 @@ static bool mount_sd_once(bool initial,bool retry=false){
     instance.powerControl(POWER_SD_CARD,true);
     delay(30);
 #endif
+    // The guard must be durable before SD.end(), not only before SD.begin().
+    if(reopen)instance.uninstallSD();
     bool ok=instance.installSD();
     if(initial)storage_init(ok);
     else if(ok)storage_media_inserted();
@@ -538,12 +541,13 @@ static void update_sd_indicator()
 {
     static bool prev_usable = false;
     const bool prev_ready=sd_was_ready;
+    usb_sd_service();
     if (!i2c_bus_ready(0x20)) return;
     if(storage_recovery_blocked()){
         // Quarantine is persisted across reboot, including a failed retry.
         // Never implicitly remount from a periodic status refresh.
         if(storage_idle()&&storage_recovery_take_retry())
-            sd_was_ready=mount_sd_once(false,true);
+            sd_was_ready=mount_sd_once(false,true,storage_needs_remount());
     }else if(sd_was_ready){
         const auto before=i2c_bus_failures();
         const bool removed=!storage_stats().media||instance.io.digitalRead(EXPANDS_SD_DET)==HIGH;
@@ -551,18 +555,18 @@ static void update_sd_indicator()
         if(removed){
             storage_media_removed();usb_sd_stop();wardriver_stop();mic_rec_stop();
             storage_release_image_cache();
-            if(storage_idle()){
+            if(storage_idle()&&storage_recovery_start_remount()){
                 instance.uninstallSD();
 #ifndef TWATCH_SIMULATOR
                 instance.powerControl(POWER_SD_CARD,false);
 #endif
-                sd_was_ready=false;
+                sd_was_ready=false;storage_recovery_finish(true);
             }
         }else if(storage_needs_remount()&&storage_idle()){
-            instance.uninstallSD();sd_was_ready=mount_sd_once(false);
+            sd_was_ready=mount_sd_once(false,false,true);
         }
     }else if(storage_idle()){
-        sd_was_ready=mount_sd_once(false);
+        sd_was_ready=mount_sd_once(false,false,storage_needs_remount());
     }
     lv_color_t color=storage_recovery_blocked()?lv_color_make(0xFF,0x66,0x33):
         sd_was_ready&&storage_stats().media?lv_color_make(0x00,0xFF,0x80):lv_color_make(0x33,0x33,0x33);

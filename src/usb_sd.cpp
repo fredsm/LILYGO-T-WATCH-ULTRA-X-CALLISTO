@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <SD.h>
 #include "storage_manager.h"
+#include "i2c_bus_manager.h"
 #include <atomic>
 #include <LilyGoLib.h>
 #include "USB.h"
@@ -18,7 +19,8 @@
 // Register before the Arduino USB CDC stack starts.
 static USBMSC s_msc;
 static bool s_inited=false;
-static std::atomic<bool> s_running{false};
+static std::atomic<bool> s_running{false},s_stop_requested{false},s_host_seen{false},s_release_pending{false};
+static std::atomic<uint32_t> s_release_at{0};
 static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
 static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0};
 enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write };
@@ -37,6 +39,11 @@ static int32_t fail_io(Fault fault,uint8_t sense,uint8_t asc)
 }
 static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t size,bool writing)
 {
+    if(!s_running.load()){
+        // Expected after eject, including stale Windows directory requests.
+        tud_msc_set_sense(0,SCSI_SENSE_NOT_READY,0x3a,0);return -1;
+    }
+    s_host_seen.store(true);
     UsbAccess access;
     if(!access.held||!s_running.load())
         return fail_io(Fault::Busy,SCSI_SENSE_NOT_READY,0x3a);
@@ -62,14 +69,29 @@ static int32_t on_write(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
     return transfer(lba,offset,buffer,size,true);
 }
 
+// The Arduino 2.x MSC callback returns zero when mediaPresent is false.
+// TinyUSB treats zero as "retry", not an error. Override that path for our
+// single LUN: late host reads/writes are rejected without touching SD.
+extern "C" int32_t __wrap_tud_msc_read10_cb(uint8_t lun,uint32_t lba,uint32_t offset,void* buffer,uint32_t size){
+    return lun==0?on_read(lba,offset,buffer,size):-1;
+}
+extern "C" int32_t __wrap_tud_msc_write10_cb(uint8_t lun,uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t size){
+    return lun==0?on_write(lba,offset,buffer,size):-1;
+}
+
+static void hide_medium(){
+    if(!s_running.exchange(false))return;
+    s_msc.mediaPresent(false);
+    s_release_at.store(millis());
+    s_release_pending.store(true);
+}
+
 static bool on_start_stop(uint8_t power_condition,bool start,bool load_eject)
 {
     (void)power_condition;
-    // Ignore eject commands for an empty LUN or a previous USB session.
-    if(load_eject&&!start&&s_running.exchange(false)){
-        s_msc.mediaPresent(false);
-        storage_usb_release();
-    }
+    // Host eject is authoritative. Hide the medium now; the UI task releases
+    // ownership after the current BOT command has had time to finish.
+    if(load_eject&&!start)hide_medium();
     return true;
 }
 
@@ -78,7 +100,7 @@ void usb_sd_init()
     if(s_inited)return;
     s_msc.vendorID("LilyGo");
     s_msc.productID("T-Watch SD");
-    s_msc.productRevision("1.2");
+    s_msc.productRevision("1.3");
     s_msc.onRead(on_read);
     s_msc.onWrite(on_write);
     s_msc.onStartStop(on_start_stop);
@@ -94,10 +116,18 @@ bool usb_sd_start()
 {
     if(!tool_policy_enabled("SD Manager"))return false;
     if(!s_inited){s_fault.store(Fault::Init);return false;}
-    if(s_running.load())return true;
+    if(s_running.load())return !s_stop_requested.load();
+    if(storage_usb_owned()||storage_needs_remount())return false;
     s_reads=0;s_writes=0;s_errors=0;s_fault.store(Fault::None);
     storage_release_image_cache();
-    if(!storage_try_usb_claim()){s_fault.store(Fault::Busy);return false;}
+    // Keep this NVS marker armed from export admission until after the
+    // guarded FAT remount. No NVS writes are made in the TinyUSB task.
+    if(!storage_recovery_start(StorageRisk::UsbExport)){
+        s_fault.store(Fault::Busy);return false;
+    }
+    if(!storage_try_usb_claim()){
+        s_fault.store(Fault::Busy);storage_recovery_finish(true);return false;
+    }
     const uint64_t sectors=SD.numSectors();
     const auto secsize=SD.sectorSize();
     if(!instance.isCardReady()||!sectors||sectors>UINT32_MAX||secsize!=USB_SD_SECTOR_SIZE){
@@ -110,6 +140,7 @@ bool usb_sd_start()
     // device (some hosts repeatedly reset the bus after a soft reconnect).
     // If a host stopped polling the empty drive, physically reconnect once.
     s_sectors.store(uint32_t(sectors));s_last_io_ms.store(0);
+    s_stop_requested.store(false);s_host_seen.store(false);
     s_running.store(true);
     s_msc.mediaPresent(true);
     return true;
@@ -117,9 +148,35 @@ bool usb_sd_start()
 
 void usb_sd_stop()
 {
-    if(!s_running.exchange(false))return;
-    s_msc.mediaPresent(false);
-    storage_usb_release();
+    if(!s_running.load())return;
+    s_stop_requested.store(true);
+    if(!storage_stats().media)hide_medium(); // physically removed SD
+    // A never-connected export can be stopped immediately.
+    else if(!s_host_seen.load()&&!tud_connected()&&!tud_mounted())hide_medium();
+}
+
+bool usb_sd_stop_pending(){return s_stop_requested.load()||s_release_pending.load();}
+void usb_sd_service()
+{
+    if(s_running.load()){
+        if(tud_connected()||tud_mounted())s_host_seen.store(true);
+        if(s_stop_requested.load()){
+            if(!storage_stats().media)hide_medium();
+            else if(i2c_bus_ready(0x34)){
+                // ESP32-S3 can retain its USB configured flag when unplugged.
+                // The PMU is the physical cable/VBUS authority.
+                const auto before=i2c_bus_failures();
+                const bool cable=instance.pmu.isVbusIn();
+                if(i2c_bus_failures()==before&&!cable)hide_medium();
+            }
+        }
+    }
+    if(s_release_pending.load()&&uint32_t(millis()-s_release_at.load())>=350){
+        if(s_release_pending.exchange(false)){
+            storage_usb_release();
+            s_stop_requested.store(false);
+        }
+    }
 }
 
 bool usb_sd_is_running(){return storage_usb_owned();}

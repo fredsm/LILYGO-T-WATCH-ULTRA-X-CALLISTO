@@ -200,7 +200,7 @@ lv_fs_res_t dir_close(lv_fs_drv_t* d,void* f){
 void storage_recovery_begin(bool abnormal_reset){
     Preferences p;uint32_t saved=0;
     if(p.begin("sd_recovery",true)){saved=p.getUInt("risk",0);p.end();}
-    auto risk=saved<=unsigned(StorageRisk::BackupRestore)?StorageRisk(saved):StorageRisk::UnknownReset;
+    auto risk=saved<=unsigned(StorageRisk::UsbExport)?StorageRisk(saved):StorageRisk::UnknownReset;
     if(abnormal_reset&&risk==StorageRisk::None){
         risk=StorageRisk::UnknownReset;save_risk(risk);
     }
@@ -216,6 +216,7 @@ const char* storage_recovery_reason(){
         case StorageRisk::BackupCreate:return "Backup creation interrupted";
         case StorageRisk::BackupInspect:return "Backup inspection interrupted";
         case StorageRisk::BackupRestore:return "Configuration restore interrupted";
+        case StorageRisk::UsbExport:return "USB SD session or remount interrupted";
         case StorageRisk::UnknownReset:return "Unexpected reset; SD isolated as a precaution";
         default:return "SD recovery inactive";
     }
@@ -230,10 +231,14 @@ bool storage_recovery_start(StorageRisk risk,bool retry){
     if(risk==StorageRisk::Mount){recovery_previous.store(risk);recovery_blocked.store(true);}
     return false; // Never begin a risky operation without a durable guard.
 }
+bool storage_recovery_start_remount(){
+    if(recovery_inflight.load()==StorageRisk::UsbExport)return true;
+    return storage_recovery_start(StorageRisk::Mount);
+}
 void storage_recovery_finish(bool mount_ok){
     auto risk=recovery_inflight.exchange(StorageRisk::None);
     if(risk==StorageRisk::None)return;
-    if(risk==StorageRisk::Mount&&!mount_ok){
+    if((risk==StorageRisk::Mount||risk==StorageRisk::UsbExport)&&!mount_ok){
         recovery_previous.store(risk);recovery_blocked.store(true);return;
     }
     // A normal return, even an ordinary I/O error, is not an interrupted job.
@@ -405,8 +410,11 @@ void storage_media_removed(){
     notify_worker();
 }
 void storage_media_inserted(){
-    {Guard guard(mux);media=true;remount=false;++stats.media_generation;}
-    initialize_sd_folders();
+    // The caller completed the hardware mount. Do not admit other tasks
+    // until the folder initialization and all FAT startup work are done.
+    {Guard guard(mux);media=false;remount=true;++stats.media_generation;}
+    initialize_sd_folders_impl(false);
+    {Guard guard(mux);media=true;remount=false;}
 }
 bool storage_exclusive_acquire(){
     Guard guard(mux);if(!local_allowed()||!idle())return false;

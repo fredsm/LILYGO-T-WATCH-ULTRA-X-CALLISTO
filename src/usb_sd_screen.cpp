@@ -112,7 +112,7 @@ static void recompute_usage()
 static void update_start_button()
 {
     bool running = usb_sd_is_running();
-    lv_label_set_text(start_label, running ? "UNMOUNT" : "MOUNT");
+    lv_label_set_text(start_label, usb_sd_stop_pending() ? "WAITING" : running ? "UNMOUNT" : "MOUNT");
     lv_obj_set_style_bg_color(start_btn,
         running ? lv_color_make(0xCC, 0x00, 0x00)
                 : lv_color_make(0x00, 0xAA, 0x44),
@@ -122,7 +122,13 @@ static void update_start_button()
 static void update_status()
 {
     const auto io=usb_sd_diagnostics();
-    if (io.fault) {
+    if (usb_sd_stop_pending()) {
+        lv_label_set_text(status_label,"Eject on PC, then disconnect USB");
+        lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
+    } else if (storage_needs_remount()) {
+        lv_label_set_text(status_label,"Waiting for SD remount");
+        lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
+    } else if (io.fault) {
         lv_label_set_text(status_label,io.fault);
         lv_obj_set_style_text_color(status_label,lv_color_make(0xff,0x77,0x55),LV_PART_MAIN);
     } else if (!usb_sd_is_running()) {
@@ -280,7 +286,7 @@ void usb_sd_screen_create()
         "While mounted, the microSD card appears as a USB drive on a "
         "computer connected to the USB-C port.\n\n"
         "If the drive is not detected, reconnect USB after mounting. Watch SD access is paused while mounted.\n\n"
-        "Press UNMOUNT (or eject from the computer) before unplugging.");
+        "Safely eject on the computer, then UNMOUNT. Wait until ready before browsing the SD on the watch.");
     lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 284);
 
     lv_timer_create(on_refresh, 500, NULL);

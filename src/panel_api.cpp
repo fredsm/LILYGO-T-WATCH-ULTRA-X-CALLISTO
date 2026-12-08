@@ -383,7 +383,7 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
             if(!strcmp(path,"/api/sd/usb/mount")&&body.empty())return reply(sd_approval_request(SdApproval::UsbMount)?202:409,"Confirm USB mount with the physical Watch PIN");
             if(!strcmp(path,"/api/sd/usb/unmount")&&body=="HOST EJECTED"){
                 if(usb_sd_host_active())return reply(409,"Host still accessing card; eject safely first");
-                usb_sd_stop();sd_panel_message="USB unmounted; waiting for remount";return reply(200,sd_panel_message);
+                usb_sd_stop();sd_panel_message="USB unmount requested; safely eject on computer and wait for remount";return reply(200,sd_panel_message);
             }
             if(body.empty()&&(!strcmp(path,"/api/sd/check")||!strcmp(path,"/api/sd/initialize"))){
                 if(sd_manager_busy()||sd_approval!=SdApproval::None)return reply(409,"SD maintenance or approval pending");

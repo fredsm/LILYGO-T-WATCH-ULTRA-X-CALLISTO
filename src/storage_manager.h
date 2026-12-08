@@ -14,11 +14,13 @@ struct StorageStats {
 };
 // Crash guard stored in internal NVS, never on the SD card. The guard is
 // armed before explicit maintenance/backup/mount and cleared only on return.
-enum class StorageRisk:uint8_t { None, UnknownReset, Mount, HealthCheck, Maintenance, BackupCreate, BackupInspect, BackupRestore };
+enum class StorageRisk:uint8_t { None, UnknownReset, Mount, HealthCheck, Maintenance, BackupCreate, BackupInspect, BackupRestore, UsbExport };
 void storage_recovery_begin(bool abnormal_reset);
 bool storage_recovery_blocked();
 const char* storage_recovery_reason();
 bool storage_recovery_start(StorageRisk risk,bool explicit_mount_retry=false);
+// Reuse the durable USB export marker during the teardown/remount handoff.
+bool storage_recovery_start_remount();
 void storage_recovery_finish(bool mount_ok=true);
 bool storage_recovery_request_retry();
 bool storage_recovery_take_retry();
