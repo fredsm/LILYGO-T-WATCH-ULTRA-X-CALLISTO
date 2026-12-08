@@ -14,15 +14,17 @@ class LayoutInventoryTests(unittest.TestCase):
         screens = [name.strip() for name in fields["available-screens"].split(",")]
         expected = {path.stem.removesuffix("_screen")
                     for path in (ROOT / "src").glob("*_screen.h")}
-        # Memory Details is implemented in diagnostics_screen.cpp, not its own header.
-        expected |= {"home", "onboarding", "task_manager", "memory_details"}
+        # Memory Details and Shortcuts share diagnostics_screen.cpp and tools_screen.cpp.
+        expected |= {"home", "onboarding", "task_manager", "memory_details", "shortcuts"}
         self.assertEqual(len(screens), len(set(screens)), "Duplicate screen identifiers")
         self.assertEqual(set(screens), expected)
-        targets = [name.strip() for name in fields["available-home-targets"].split(",")]
+        self.assertNotIn("available-home-targets", fields)
         source = (ROOT / "src/layout_config.cpp").read_text()
         compiled = re.search(r"const char\* const targets\[\]=\{(.*?)\};", source, re.S)
         self.assertIsNotNone(compiled)
-        self.assertEqual(targets, re.findall(r'"([^"]+)"', compiled.group(1)))
+        targets = re.findall(r'"([^"]+)"', compiled.group(1))
+        self.assertIn("shortcuts", targets)
+        self.assertEqual(len(targets), len(set(targets)))
         self.assertTrue(set(targets) - {"none"} <= set(screens))
 
 
