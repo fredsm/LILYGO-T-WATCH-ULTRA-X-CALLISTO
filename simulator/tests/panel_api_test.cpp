@@ -454,6 +454,12 @@ int main(){
     }
     // Strict same-build checks, corruption rejection, and actual restore with PIN.
     CHECK(panel_api_dispatch(false,"/api/status","").body.find(TWATCH_FW_VERSION)!=std::string::npos);
+    auto memory_status=panel_api_dispatch(false,"/api/status","").body;
+    for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
+        CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
+    auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
+    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps"})
+        CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);
     std::vector<std::string> backups;CHECK(config_backup_list(backups)&&backups.size()==1);

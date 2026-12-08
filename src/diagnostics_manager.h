@@ -23,6 +23,11 @@ struct DiagSnapshot {
     uint32_t max_slice_ms = 0, slice_overruns = 0, slices = 0;
     int core0 = -1, core1 = -1;
     uint32_t cpu_mhz = 0, heap = 0, min_heap = 0, largest = 0, psram = 0, ui_stack = 0;
+    // Actual heap regions, sampled by the existing low-priority telemetry task.
+    uint32_t heap_capacity = 0, heap_used = 0, heap_free_blocks = 0;
+    uint32_t psram_capacity = 0, psram_used = 0, psram_largest = 0, psram_min = 0;
+    // Only redraws during interaction; not an estimate of AMOLED scanout FPS.
+    uint32_t scroll_frames = 0, scroll_gap_ms = 0, scroll_max_gap_ms = 0, scroll_slow_gaps = 0;
     const char* reset_reason = "Unknown";
     DiagTiming timings[static_cast<unsigned>(DiagStage::Count)] = {};
     DiagStall history[DIAG_HISTORY] = {};
@@ -37,6 +42,7 @@ struct DiagToken { DiagStage previous; uint32_t since; };
 DiagToken diagnostics_enter(DiagStage stage);
 void diagnostics_exit(DiagToken token);
 void diagnostics_scheduler_slice(uint32_t elapsed_ms);
+void diagnostics_set_interacting(bool active); // UI owner only
 void diagnostics_ui_handler(); // replaces lv_task_handler at main-loop boundaries
 #ifdef TWATCH_SIMULATOR
 void diagnostics_sim_tick();

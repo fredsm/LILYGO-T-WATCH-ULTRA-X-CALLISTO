@@ -61,7 +61,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
 <script>
-'use strict';let token='',tab='Dashboard',busy=false,seq=0,viewOnly=false,expiry=0,requestTail=Promise.resolve(),queued=0,rendering=false,rerender=false;
+'use strict';let memoryBaseline=null;let token='',tab='Dashboard',busy=false,seq=0,viewOnly=false,expiry=0,requestTail=Promise.resolve(),queued=0,rendering=false,rerender=false;
 const $=s=>document.getElementById(s),view=$('view'),msg=$('message');
 const node=(tag,text,cls)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el};
 let sessionInfo=null;
@@ -686,9 +686,32 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  if(name==='GPS'){try{let gps=await api('gps/status');if(stamp===seq)gpsStatusView(gps)}catch(e){view.append(node('p',e.message,'muted'))}}
  if(name==='WiFi')wifiView(data);
  if(name==='Meshtastic')meshView(data);
- if(name==='Memory Details'){let stats=await api('status');if(stamp!==seq)return;let g=node('div',undefined,'grid');for(let [label,v] of [['Free internal SRAM',stats.heap],['Largest internal block',stats.largest],['Lowest free SRAM',stats.min_heap],['Free PSRAM',stats.psram]])g.append(metric(label,(v/1024).toFixed(1)+' KiB'));view.append(g);if(stats.largest<40960)view.append(node('p','Low contiguous internal SRAM; some radio operations may be unavailable.','danger'))}
- if(name==='Memory Details')table(['Owner','Bytes','Peak','Stack','Failures'],data.map(x=>[x.name,x.bytes,x.peak,x.stack,x.failures]));
- if(name==='Diagnostics'){view.append(button('Download diagnostics',()=>saveDownload('watch-diagnostics.json',JSON.stringify(data,null,2))),node('p','Reset: '+data.reset+' · Maximum UI gap: '+data.max_ui_gap_ms+' ms · Stalls: '+data.stalls));for(let k of ['ui_stack','max_slice_ms','sd_pending','sd_failures','sd_max_job_ms','sd_media','sd_usb','radio_job','radio_failure','radio_stage','radio_rejections','radio_lock_timeouts','power_stage','power_blockers','light_entries','light_aborts'])view.append(node('p',k+': '+data[k]));table(['Stage','Last','Max','Count'],data.stages.map(x=>[x.name,x.last_ms,x.max_ms,x.count]));view.append(node('h3','Panel session actions'),node('p','Accepted requests only; 202 means queued, not completed. No payloads or secrets are recorded.'));table(['Operation','Uptime ms','HTTP'],(data.panel_actions||[]).map(x=>[x.operation,x.uptime_ms,x.status]))}
+ if(name==='Memory Details'){
+   let stats=await api('status');if(stamp!==seq)return;
+   const kib=v=>Number.isFinite(v)?(v/1024).toFixed(1)+' KiB':'Unavailable';
+   const tracked=data.reduce((n,x)=>n+x.bytes,0),stacks=data.reduce((n,x)=>n+x.stack,0);
+   const dispersion=stats.heap?Math.round(100*(1-stats.largest/stats.heap)):0;
+   view.append(node('p',stats.memory_simulated?'Simulated values':'SRAM and PSRAM heap regions sampled by diagnostics; owner bytes are PSRAM payloads only.'));
+   let g=node('div',undefined,'grid');
+   for(let [label,v] of [['Internal heap capacity',stats.heap_capacity],['Used internal heap',stats.heap_used],['Free internal SRAM',stats.heap],['Largest internal block',stats.largest],['Lowest free SRAM',stats.min_heap],['PSRAM heap capacity',stats.psram_capacity],['Used PSRAM',stats.psram_used],['Free PSRAM',stats.psram],['Largest PSRAM block',stats.psram_largest],['Lowest free PSRAM',stats.psram_min],['Tracked PSRAM payload',tracked],['Unattributed PSRAM (est.)',Math.max(0,stats.psram_used-tracked)],['Tracked task stacks',stacks],['UI stack headroom',stats.ui_stack]])g.append(metric(label,kib(v)));
+   g.append(metric('Internal free blocks',stats.heap_free_blocks??'Unavailable'),metric('Free-block dispersion',dispersion+'%'));view.append(g);
+   if(!stats.heap_capacity)view.append(node('p','Waiting for the first memory sample. Refresh in a moment.','muted'));
+   else if(stats.largest<40960)view.append(node('p','Low contiguous internal SRAM; BLE requires a 40 KiB block after Wi-Fi is released.','danger'));
+   view.append(node('p','Untracked heap includes system, radio/TLS, LVGL, driver and application allocations. Heap capacity excludes fixed memory outside the heap.'));
+   const comparison=node('div');
+   function compare(){
+     comparison.replaceChildren();
+     if(!memoryBaseline){comparison.append(node('p','No baseline captured. Capture before testing and refresh afterward.'));return}
+     if(stats.uptime_ms<memoryBaseline.uptime_ms||stats.firmware_build!==memoryBaseline.firmware_build){comparison.append(node('p','Baseline belongs to an earlier boot/build. Capture a new baseline.'));return}
+     const delta=v=>(v>=0?'+':'')+kib(v);
+     comparison.append(node('p','Baseline at '+Math.floor(memoryBaseline.uptime_ms/1000)+' s uptime; current '+Math.floor(stats.uptime_ms/1000)+' s.'));
+     table(['Metric','Change'],[['Free internal SRAM',delta(stats.heap-memoryBaseline.heap)],['Largest internal block',delta(stats.largest-memoryBaseline.largest)],['Used internal heap',delta(stats.heap_used-memoryBaseline.heap_used)],['Free PSRAM',delta(stats.psram-memoryBaseline.psram)],['Tracked PSRAM',delta(tracked-memoryBaseline.tracked)]],comparison);
+   }
+   view.append(button('Capture baseline',()=>{memoryBaseline={uptime_ms:stats.uptime_ms,firmware_build:stats.firmware_build,heap:stats.heap,largest:stats.largest,heap_used:stats.heap_used,psram:stats.psram,tracked};compare()}),button('Refresh / compare',()=>render()),button('Clear baseline',()=>{memoryBaseline=null;compare()}),comparison);compare();
+   view.append(node('h3','Tracked tool allocations'),node('p','Bytes and peak are explicitly tracked PSRAM. Stack is reserved worker stack, not total application SRAM.'));
+   table(['Owner','PSRAM bytes','Peak PSRAM','Stack bytes','Failures'],data.map(x=>[x.name,x.bytes,x.peak,x.stack,x.failures]));
+ }
+ if(name==='Diagnostics'){view.append(button('Download diagnostics',()=>saveDownload('watch-diagnostics.json',JSON.stringify(data,null,2))),node('p','Reset: '+data.reset+' · Maximum UI gap: '+data.max_ui_gap_ms+' ms · Stalls: '+data.stalls));for(let k of ['scroll_frames','scroll_gap_ms','scroll_max_gap_ms','scroll_slow_gaps','ui_stack','max_slice_ms','sd_pending','sd_failures','sd_max_job_ms','sd_media','sd_usb','radio_job','radio_failure','radio_stage','radio_rejections','radio_lock_timeouts','power_stage','power_blockers','light_entries','light_aborts'])view.append(node('p',k+': '+data[k]));table(['Stage','Last','Max','Count'],data.stages.map(x=>[x.name,x.last_ms,x.max_ms,x.count]));view.append(node('h3','Panel session actions'),node('p','Accepted requests only; 202 means queued, not completed. No payloads or secrets are recorded.'));table(['Operation','Uptime ms','HTTP'],(data.panel_actions||[]).map(x=>[x.operation,x.uptime_ms,x.status]))}
  if(name==='Network Activity Log'){let filter=node('input');filter.placeholder='Filter by tool, host or protocol';let state=select([['all','All'],['yes','Allowed'],['no','Denied']],'all',()=>draw());view.append(filter,state);let box=node('div');view.append(box);function draw(){let q=filter.value.toLowerCase(),rows=data.filter(x=>([x.tool,x.destination,x.protocol].join(' ').toLowerCase().includes(q))&&(state.value==='all'||x.allowed===(state.value==='yes')));box.replaceChildren();table(['Time','Tool','Destination','Protocol','Allowed','Count'],rows.map(x=>[x.time,x.tool,x.destination,x.protocol,x.allowed?'Yes':'No',x.count]),box)}filter.oninput=draw;draw()}
  if(name==='Vault'){busy=true;try{await vaultView(data)}finally{busy=false}}
  if(name==='Add-on Manager')addonsView(data);

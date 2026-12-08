@@ -27,6 +27,24 @@ int main(){
     lv_display_set_flush_cb(d,[](lv_display_t* disp,const lv_area_t*,uint8_t*){lv_display_flush_ready(disp);});
     sim::initialize_screens(lv_screen_active());power_init();finish();
     auto snap=diagnostics_snapshot();CHECK(snap.ready&&snap.simulated&&snap.stalls==0);
+    CHECK(snap.heap_capacity>snap.heap&&snap.heap_used==snap.heap_capacity-snap.heap);
+    CHECK(snap.psram_capacity>snap.psram&&snap.psram_used==snap.psram_capacity-snap.psram);
+    // Count real redraw events during interaction, not idle timer firings.
+    diagnostics_set_interacting(true);
+    lv_display_send_event(d,LV_EVENT_RENDER_START,nullptr);
+    lv_display_send_event(d,LV_EVENT_REFR_READY,nullptr);
+    step(60);
+    lv_display_send_event(d,LV_EVENT_REFR_READY,nullptr);
+    CHECK(diagnostics_snapshot().scroll_frames==1);
+    lv_display_send_event(d,LV_EVENT_RENDER_START,nullptr);
+    lv_display_send_event(d,LV_EVENT_REFR_READY,nullptr);
+    snap=diagnostics_snapshot();
+    CHECK(snap.scroll_frames==2&&snap.scroll_gap_ms==60&&snap.scroll_slow_gaps==1);
+    diagnostics_set_interacting(false);
+    lv_display_send_event(d,LV_EVENT_RENDER_START,nullptr);
+    lv_display_send_event(d,LV_EVENT_REFR_READY,nullptr);
+    CHECK(diagnostics_snapshot().scroll_frames==2);
+    finish();
     sim::hardware.core_load[0]=22;sim::hardware.core_load[1]=87;
     CHECK(setCpuFrequencyPreference(240));step(20);finish();
     snap=diagnostics_snapshot();

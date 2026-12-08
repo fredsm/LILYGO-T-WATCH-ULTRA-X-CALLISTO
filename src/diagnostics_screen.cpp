@@ -86,8 +86,9 @@ void refresh() {
         (unsigned long)gov.valid_windows,(unsigned long)gov.invalid_windows,(unsigned long)gov.guarded_windows,
         (unsigned long)gov.failed_changes,(unsigned long)gov.max_change_ms,
         (unsigned long)(gov.sampled_ms[0]/1000),(unsigned long)(gov.sampled_ms[1]/1000),(unsigned long)(gov.sampled_ms[2]/1000));
-    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
+    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
         (unsigned long)d.last_ui_ms,(unsigned long)d.max_ui_gap_ms,(unsigned long)d.stalls,
+        (unsigned long)d.scroll_frames,(unsigned long)d.scroll_slow_gaps,(unsigned long)d.scroll_gap_ms,(unsigned long)d.scroll_max_gap_ms,
         diagnostics_stage_name(d.active),events.pending,(unsigned long)events.replaced,
         (unsigned long)events.back_coalesced,(unsigned long)gps_service_backlog(),
         (unsigned long)d.max_slice_ms,(unsigned long)d.slice_overruns,sd.pending,

@@ -36,6 +36,8 @@ DiagSnapshot state;
 uint32_t boot_ms = 0, last_ui = 0, stage_since = 0;
 DiagToken flush_token{DiagStage::Idle, 0};
 bool in_flush = false;
+bool interaction_active=false, rendered=false, frame_seen=false;
+uint32_t previous_frame_ms=0;
 DiagStage longest_stage = DiagStage::Idle;
 uint32_t longest_stage_ms = 0, stall_culprit_ms = 0;
 #ifdef TWATCH_SIMULATOR
@@ -50,6 +52,24 @@ struct Guard {
 TaskHandle_t monitor = nullptr, ui_task = nullptr;
 uint32_t now_ms() { return uint32_t(esp_timer_get_time() / 1000); }
 #endif
+
+void render_event(lv_event_t* e){
+    if(lv_event_get_code(e)==LV_EVENT_RENDER_START){rendered=true;return;}
+    if(!rendered)return; // refresh timer can run with no dirty pixels
+    rendered=false;
+    if(!interaction_active)return;
+    const auto now=now_ms();
+    Guard lock;
+    if(!state.ready||state.paused)return;
+    ++state.scroll_frames;
+    if(frame_seen){
+        const auto gap=now-previous_frame_ms;
+        state.scroll_gap_ms=gap;
+        if(gap>state.scroll_max_gap_ms)state.scroll_max_gap_ms=gap;
+        if(gap>50)++state.scroll_slow_gaps;
+    }
+    previous_frame_ms=now;frame_seen=true;
+}
 
 void timing(DiagStage stage, uint32_t duration) {
     auto& t = state.timings[static_cast<unsigned>(stage)];
@@ -174,6 +194,8 @@ void monitor_task(void*) {
     }
 }
 void telemetry_task(void*) {
+    const auto heap_capacity=heap_caps_get_total_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+    const auto psram_capacity=heap_caps_get_total_size(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     uint32_t heap_at=now_ms(), logged=0, logged_duration=0;
     bool logged_recovery=false;
     for (;;) {
@@ -197,14 +219,17 @@ void telemetry_task(void*) {
         if (emit) report(event,event.recovered);
         if (now-heap_at>=1000) {
             heap_at=now;
-            uint32_t heap=heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-            uint32_t min_heap=heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-            uint32_t largest=heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-            uint32_t psram=heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+            multi_heap_info_t internal{},external{};
+            heap_caps_get_info(&internal,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+            heap_caps_get_info(&external,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
             uint32_t stack=ui_task ? uxTaskGetStackHighWaterMark(ui_task) : 0;
             Guard lock;
-            state.heap=heap; state.min_heap=min_heap; state.largest=largest;
-            state.psram=psram; state.ui_stack=stack;
+            state.heap=internal.total_free_bytes;state.min_heap=internal.minimum_free_bytes;
+            state.largest=internal.largest_free_block;state.heap_used=internal.total_allocated_bytes;
+            state.heap_capacity=heap_capacity;state.heap_free_blocks=internal.free_blocks;
+            state.psram=external.total_free_bytes;state.psram_used=external.total_allocated_bytes;
+            state.psram_capacity=psram_capacity;state.psram_largest=external.largest_free_block;
+            state.psram_min=external.minimum_free_bytes;state.ui_stack=stack;
             state.memory_sample_ms=now-boot_ms;
         }
     }
@@ -215,6 +240,9 @@ void mock_metrics() {
     state.cpu_mhz = sim::hardware.watch.cpu_frequency();
     state.heap=108*1024; state.min_heap=92*1024; state.largest=78*1024;
     state.psram=6*1024*1024; state.ui_stack=4096;
+    state.heap_capacity=320*1024;state.heap_used=state.heap_capacity-state.heap;state.heap_free_blocks=3;
+    state.psram_capacity=8*1024*1024;state.psram_used=state.psram_capacity-state.psram;
+    state.psram_largest=state.psram;state.psram_min=state.psram;
     state.memory_sample_ms=now_ms()-boot_ms;
 }
 #endif
@@ -246,6 +274,8 @@ void diagnostics_init() {
 #endif
     auto* display=lv_display_get_default();
     if (display) {
+        lv_display_add_event_cb(display,render_event,LV_EVENT_RENDER_START,nullptr);
+        lv_display_add_event_cb(display,render_event,LV_EVENT_REFR_READY,nullptr);
         lv_display_add_event_cb(display,flush_event,LV_EVENT_FLUSH_START,nullptr);
         lv_display_add_event_cb(display,flush_event,LV_EVENT_FLUSH_FINISH,nullptr);
         lv_display_add_event_cb(display,flush_event,LV_EVENT_FLUSH_WAIT_START,nullptr);
@@ -272,6 +302,10 @@ void diagnostics_scheduler_slice(uint32_t elapsed_ms) {
     ++state.slices;
     if(elapsed_ms>state.max_slice_ms)state.max_slice_ms=elapsed_ms;
     if(elapsed_ms>4)++state.slice_overruns;
+}
+void diagnostics_set_interacting(bool active){
+    if(active==interaction_active)return;
+    interaction_active=active;frame_seen=false;
 }
 void diagnostics_ui_handler() {
     if(!ui_task_is_owner())return;
@@ -303,6 +337,7 @@ void diagnostics_reset() {
     const bool ready=state.ready, sim=state.simulated, cpu=state.cpu_sampling;
     const char* reason=state.reset_reason;
     state=DiagSnapshot{};
+    interaction_active=rendered=frame_seen=false;
     state.ready=ready; state.simulated=sim; state.cpu_sampling=cpu; state.reset_reason=reason;
     boot_ms=last_ui=stage_since=now;
     longest_stage_ms=stall_culprit_ms=0; longest_stage=DiagStage::Idle;

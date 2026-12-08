@@ -1099,6 +1099,16 @@ void clock_screen_show()
     bool paused_matrix = matrix_bg_is_enabled();
     if (paused_matrix) matrix_bg_set_paused(true);
 
+    // Refresh the pure watch-face widgets once when returning from a tool.
+    // Hardware/status services continue independently of face rendering.
+    update_clock();
+    update_battery();
+    layout_battery_indicators();
+    update_lora_indicator();
+    update_bt_indicator();
+    update_wifi_indicator();
+    update_scan_indicators();
+    update_wardriver_indicator();
     lv_scr_load(clock_screen);
     lv_obj_invalidate(clock_screen);
     // Synchronous full refresh. lv_scr_load defers rendering to the next
@@ -2207,7 +2217,20 @@ void loop()
     // Protect continuous drags and the brief post-release animation window.
     // Give background work a bounded service opportunity during long drags.
     const bool interacting = !power_screen_off() &&
-        (touch_held || touch_scrolling || display_idle_ms < 250);
+        (touch_held || touch_scrolling || display_idle_ms < 500);
+    // Increase the opportunity to render dirty regions during drag/momentum,
+    // without allocating a larger framebuffer or forcing full-screen redraws.
+    // Preserve an already faster configured cadence and restore it at idle.
+    static bool fast_refresh = false;
+    const bool want_fast = !power_screen_off() && (transition || interacting);
+    if (want_fast != fast_refresh) {
+        if (auto* timer=lv_display_get_refr_timer(lv_display_get_default())) {
+            lv_timer_set_period(timer,want_fast && LV_DEF_REFR_PERIOD>20 ? 20 : LV_DEF_REFR_PERIOD);
+            if(want_fast)lv_timer_ready(timer);
+        }
+        fast_refresh=want_fast;
+    }
+    diagnostics_set_interacting(interacting);
     static uint32_t last_status_pass = 0, last_job_pass = 0;
     const uint32_t ui_now = millis();
     const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=1500;
@@ -2238,21 +2261,25 @@ void loop()
         last_status_pass = millis();
         last_update_ms = millis();
         DIAG_RUN(RTC, status_cache_poll_clock());
-        update_clock();
-        layout_battery_indicators();
         static uint32_t last_battery_ms=0;
         if(!last_battery_ms || uint32_t(millis()-last_battery_ms)>=5000){
             last_battery_ms=millis();
             DIAG_RUN(Battery, status_cache_sample_battery());
         }
-        update_battery();
-        DIAG_RUN(Indicators, update_lora_indicator());
-        DIAG_RUN(Indicators, update_bt_indicator());
-        DIAG_RUN(Indicators, update_wifi_indicator());
+        // SD recovery/removal is a service, not merely decoration; keep it
+        // running regardless of the screen. RTC and battery caches also stay live.
         DIAG_RUN(SDDetect, update_sd_indicator());
-        DIAG_RUN(Indicators, update_nfc_indicator());
-        DIAG_RUN(Indicators, update_scan_indicators());
-        DIAG_RUN(Indicators, update_wardriver_indicator());
+        if(lv_screen_active()==clock_screen&&!power_screen_off()) {
+            update_clock();
+            layout_battery_indicators();
+            update_battery();
+            DIAG_RUN(Indicators, update_lora_indicator());
+            DIAG_RUN(Indicators, update_bt_indicator());
+            DIAG_RUN(Indicators, update_wifi_indicator());
+            DIAG_RUN(Indicators, update_nfc_indicator());
+            DIAG_RUN(Indicators, update_scan_indicators());
+            DIAG_RUN(Indicators, update_wardriver_indicator());
+        }
         if (configuration_screen_is_active())
             DIAG_RUN(Indicators, configuration_screen_update());
     }
