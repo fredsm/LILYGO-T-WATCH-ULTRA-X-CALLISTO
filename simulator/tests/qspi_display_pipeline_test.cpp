@@ -1,11 +1,12 @@
 #include "../../src/qspi_display_pipeline.h"
+#include "../../src/qspi_rgb565.h"
 #include <cstdlib>
 #include <algorithm>
 #include <vector>
 #define CHECK(x) do{if(!(x))std::abort();}while(0)
 struct Fake {
     uint64_t now=0;
-    bool pending=false, stuck=false, reject=false, error=false, stall_command=false, stall_pixel=false;
+    bool pending=false, pending_poll=false, stuck=false, reject=false, error=false, stall_command=false, stall_pixel=false;
     unsigned queues=0, waits=0;
     struct Tx{bool pixels;uint8_t command;std::vector<uint8_t> bytes;};
     std::vector<Tx> history;
@@ -25,6 +26,7 @@ struct Fake {
         auto& f=*static_cast<Fake*>(c);CHECK(f.pending);
         if(ms)++f.waits;
         if(f.error)return QspiReap::Error;
+        if(f.pending_poll&&!ms)return QspiReap::Pending;
         if(f.stuck){f.now+=uint64_t(ms)*1000;return QspiReap::Pending;}
         f.now+=100;f.pending=false;return QspiReap::Complete;
     }
@@ -43,6 +45,10 @@ int main(){
     pixels[0]=0; // LVGL may reuse its source independently of the DMA copy
     CHECK(f.history[3].bytes[1]==0x12);
     CHECK(p.wait() && p.stats().completed==1 && p.stats().bytes==4);
+    // A not-yet-reaped final band must not discard the following dirty rectangle.
+    CHECK(p.flush(22,4,2,1,pixels));f.pending_poll=true;
+    CHECK(p.flush(22,6,2,1,pixels)&&p.stats().dropped==0);f.pending_poll=false;
+    CHECK(p.wait());
     // A stuck pixel transfer does not release the DMA descriptor or allow commands.
     CHECK(p.flush(22,4,2,1,pixels)); f.stuck=true;
     CHECK(!p.wait());auto s=p.stats();CHECK(s.pending && s.quarantined && s.timeouts==1);
@@ -52,11 +58,11 @@ int main(){
     // Late completion reaps the old buffer; cooldown ends before repaint.
     f.stuck=false;CHECK(!p.service());CHECK(p.stats().recoveries==1);
     f.now+=100001;CHECK(p.service());CHECK(!p.service());
-    p.pause(true);CHECK(!p.flush(22,4,2,1,pixels));CHECK(p.command(0x10,nullptr,0));
+    p.pause(true);CHECK(!p.flush(22,4,2,1,pixels));CHECK(p.stats().dropped_paused==1);CHECK(p.command(0x10,nullptr,0));
     p.pause(false);CHECK(p.command(0x11,nullptr,0));
     // Queue rejection is distinct from timeout; no phantom in-flight descriptor.
     f.reject=true;CHECK(!p.flush(22,4,2,1,pixels));CHECK(!p.stats().pending);
-    CHECK(p.stats().errors==1);f.reject=false;f.now+=100001;CHECK(p.service());
+    CHECK(p.stats().errors==1&&p.stats().dropped_failed==1);f.reject=false;f.now+=100001;CHECK(p.service());
     // Abandoning a window command must never send pixels to a stale window.
     f.stall_command=true;queues=f.queues;CHECK(!p.flush(22,4,2,1,pixels));
     CHECK(f.queues==queues+1 && p.stats().quarantined);
@@ -120,5 +126,15 @@ int main(){
     Fake bad;QspiPipeline invalid({&bad,Fake::queue,Fake::reap,Fake::time});invalid.enable();
     CHECK(!invalid.flush_region(0,21,410,38,region.data())&&bad.queues==0);
     CHECK(!invalid.flush_region(0,20,410,37,region.data())&&bad.queues==0);
+    CHECK(invalid.stats().dropped_invalid==2);
+    // Word copy is byte-exact for aligned and unaligned PSRAM source/destinations.
+    std::vector<uint8_t> input(8200),dest(8200,0xee);
+    for(size_t i=0;i<input.size();++i)input[i]=uint8_t(i*37);
+    for(size_t offset=0;offset<4;++offset)for(size_t len:{size_t(2),size_t(6),size_t(8192)}){
+        qspi_copy_rgb565(dest.data()+offset,input.data()+offset,len,true);
+        for(size_t i=0;i<len;++i)CHECK(dest[offset+i]==input[offset+(i^1)]);
+        qspi_copy_rgb565(dest.data()+offset,input.data()+offset,len,false);
+        for(size_t i=0;i<len;++i)CHECK(dest[offset+i]==input[offset+i]);
+    }
 
 }

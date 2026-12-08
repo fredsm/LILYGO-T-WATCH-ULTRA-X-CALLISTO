@@ -29,6 +29,14 @@ struct DiagSnapshot {
     // Only redraws during interaction; not an estimate of AMOLED scanout FPS.
     uint32_t scroll_frames = 0, scroll_gap_ms = 0, scroll_max_gap_ms = 0, scroll_slow_gaps = 0;
     uint32_t scroll_render_ms = 0, scroll_max_render_ms = 0;
+    // Per redraw: full refresh vs layout/pre-render vs display callbacks.
+    uint32_t scroll_refresh_ms=0, scroll_max_refresh_ms=0;
+    uint32_t scroll_layout_ms=0, scroll_max_layout_ms=0;
+    uint32_t scroll_display_ms=0, scroll_max_display_ms=0;
+    uint32_t scroll_other_ms=0, scroll_max_other_ms=0;
+    uint32_t scroll_gap_samples=0;
+    uint32_t handler_refresh_ms=0, handler_max_refresh_ms=0;
+    uint32_t handler_other_ms=0, handler_max_other_ms=0;
     const char* reset_reason = "Unknown";
     DiagTiming timings[static_cast<unsigned>(DiagStage::Count)] = {};
     DiagStall history[DIAG_HISTORY] = {};

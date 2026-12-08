@@ -86,10 +86,13 @@ void refresh() {
         (unsigned long)gov.valid_windows,(unsigned long)gov.invalid_windows,(unsigned long)gov.guarded_windows,
         (unsigned long)gov.failed_changes,(unsigned long)gov.max_change_ms,
         (unsigned long)(gov.sampled_ms[0]/1000),(unsigned long)(gov.sampled_ms[1]/1000),(unsigned long)(gov.sampled_ms[2]/1000));
-    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
+    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nRefresh last / max: %lu / %lu ms\nPre-render layout last: %lu ms\nDisplay callbacks last: %lu ms\nOther refresh work last: %lu ms\nHandler refresh / other max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
         (unsigned long)d.last_ui_ms,(unsigned long)d.max_ui_gap_ms,(unsigned long)d.stalls,
         (unsigned long)d.scroll_frames,(unsigned long)d.scroll_slow_gaps,(unsigned long)d.scroll_gap_ms,(unsigned long)d.scroll_max_gap_ms,
         (unsigned long)d.scroll_render_ms,(unsigned long)d.scroll_max_render_ms,
+        (unsigned long)d.scroll_refresh_ms,(unsigned long)d.scroll_max_refresh_ms,
+        (unsigned long)d.scroll_layout_ms,(unsigned long)d.scroll_display_ms,(unsigned long)d.scroll_other_ms,
+        (unsigned long)d.handler_max_refresh_ms,(unsigned long)d.handler_max_other_ms,
         diagnostics_stage_name(d.active),events.pending,(unsigned long)events.replaced,
         (unsigned long)events.back_coalesced,(unsigned long)gps_service_backlog(),
         (unsigned long)d.max_slice_ms,(unsigned long)d.slice_overruns,sd.pending,
@@ -135,10 +138,12 @@ void refresh() {
     }else lv_label_set_text(i2c,"I2C detail unavailable: low PSRAM");
     const auto display=qspi_display_stats();
     lv_label_set_text_fmt(qspi,
-        "%s | %s\nFlushes: %lu | Completed: %lu\nDropped: %lu | Commands: %lu\nTimeouts: %lu | Errors: %lu | Recovered: %lu\nActive: %lu us | Max wait: %lu us\nMax submit: %lu us | Queued-to-reap: %lu us\nPixel data: %lu KB | DMA staging: %u KB",
+        "%s | %s\nFlushes: %lu | Completed: %lu\nDropped: %lu | Commands: %lu\nPaused: %lu | Busy: %lu\nInvalid: %lu | Failed: %lu\nTimeouts: %lu | Errors: %lu | Recovered: %lu\nActive: %lu us | Max wait: %lu us\nMax submit: %lu us | Queued-to-reap: %lu us\nPixel data: %lu KB | DMA staging: %u KB",
         display.enabled?"Async DMA":"Synchronous / simulated",
         display.quarantined?"QUARANTINED":display.pending?"In flight":display.paused?"Paused":display.cooling?"Cooldown":"Idle",
         (unsigned long)display.flushes,(unsigned long)display.completed,(unsigned long)display.dropped,(unsigned long)display.commands,
+        (unsigned long)display.dropped_paused,(unsigned long)display.dropped_unavailable,
+        (unsigned long)display.dropped_invalid,(unsigned long)display.dropped_failed,
         (unsigned long)display.timeouts,(unsigned long)display.errors,(unsigned long)display.recoveries,
         (unsigned long)display.active_us,(unsigned long)display.max_wait_us,(unsigned long)display.max_submit_us,
         (unsigned long)display.max_transfer_us,(unsigned long)(display.bytes/1024),unsigned(QspiPipeline::capacity/1024));

@@ -33,7 +33,12 @@ bool QspiPipeline::reap(uint32_t ms){
 }
 bool QspiPipeline::wait(){return reap(wait_ms);}
 bool QspiPipeline::idle(){return reap(0);}
-bool QspiPipeline::available(){return idle() && now()>=retry_at_;}
+bool QspiPipeline::available(){
+    // A normal in-flight final band is not a reason to discard the next
+    // dirty rectangle. Poll first, then use the existing bounded wait.
+    if(!idle() && (s_.quarantined || !wait()))return false;
+    return now()>=retry_at_;
+}
 bool QspiPipeline::submit(bool pixels,uint8_t cmd,const uint8_t* data,size_t len,bool swap){
     if(s_.pending || len>capacity || (len && !data)){fault(false);return false;}
     if(!io_.queue(io_.context,pixels,cmd,data,len,swap)){fault(false);return false;}
@@ -50,18 +55,19 @@ bool QspiPipeline::command(uint8_t cmd,const uint8_t* data,size_t len){
 bool QspiPipeline::flush(uint16_t x,uint16_t y,uint16_t w,uint16_t h,const uint8_t* data,bool swap){
     ++s_.flushes;
     const auto start=now();
-    auto drop=[&](){++s_.dropped;highwater(s_.max_submit_us,duration(start,now()));return false;};
-    if(!s_.enabled || s_.paused || !available())return drop();
+    auto drop=[&](uint32_t& reason){++reason;++s_.dropped;highwater(s_.max_submit_us,duration(start,now()));return false;};
+    if(!s_.enabled || s_.paused)return drop(s_.dropped_paused);
+    if(!available())return drop(s_.dropped_unavailable);
     const uint32_t pixels=uint32_t(w)*h;
     // A legal Ultra partial area has even width, permitting aligned DMA.
     if(!w || !h || pixels>capacity/2 || (pixels&1) || !data ||
-        uint32_t(x)+w>65536u || uint32_t(y)+h>65536u){fault(false);return drop();}
+        uint32_t(x)+w>65536u || uint32_t(y)+h>65536u){fault(false);return drop(s_.dropped_invalid);}
     uint16_t xe=x+w-1,ye=y+h-1;
     uint8_t col[]={uint8_t(x>>8),uint8_t(x),uint8_t(xe>>8),uint8_t(xe)};
     uint8_t row[]={uint8_t(y>>8),uint8_t(y),uint8_t(ye>>8),uint8_t(ye)};
     // Keep the panel's original three command windows and separate pixel CS.
     if(!command(0x2A,col,4)||!command(0x2B,row,4)||!command(0x2C,nullptr,0)
-       ||!submit(true,0x2C,data,pixels*2,swap))return drop();
+       ||!submit(true,0x2C,data,pixels*2,swap))return drop(s_.dropped_failed);
     highwater(s_.max_submit_us,duration(start,now()));
     return true;
 }
@@ -75,7 +81,7 @@ bool QspiPipeline::flush_region(uint16_t x,uint16_t y,uint16_t w,uint16_t h,cons
     // valid for RGB565 DMA (two rows always contain a multiple of 4 bytes).
     if(!data || !w || !h || ((y|h)&1) || pixels>render_capacity/2 ||
        uint32_t(w)*4>capacity || uint32_t(x)+w>65536u || uint32_t(y)+h>65536u){
-        ++s_.dropped;fault(false);return false;
+        ++s_.dropped;++s_.dropped_invalid;fault(false);return false;
     }
     const uint16_t rows=(capacity/(uint32_t(w)*2))&~1u;
     while(h){

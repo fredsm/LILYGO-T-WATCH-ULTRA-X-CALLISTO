@@ -37,12 +37,16 @@ uint32_t boot_ms = 0, last_ui = 0, stage_since = 0;
 DiagToken flush_token{DiagStage::Idle, 0};
 bool in_flush = false;
 bool interaction_active=false, rendered=false, frame_seen=false;
-uint32_t previous_frame_ms=0, render_start_ms=0;
+uint32_t previous_frame_ms=0, render_start_ms=0, refresh_start_ms=0;
+uint64_t flush_start_us=0, frame_display_us=0;
+bool refresh_seen=false;
+uint32_t handler_refresh_ms=0;
 DiagStage longest_stage = DiagStage::Idle;
 uint32_t longest_stage_ms = 0, stall_culprit_ms = 0;
 #ifdef TWATCH_SIMULATOR
 struct Guard {};
 uint32_t now_ms() { return lv_tick_get(); }
+uint64_t now_us() { return uint64_t(lv_tick_get())*1000; }
 #else
 portMUX_TYPE state_mux = portMUX_INITIALIZER_UNLOCKED;
 struct Guard {
@@ -51,21 +55,36 @@ struct Guard {
 };
 TaskHandle_t monitor = nullptr, ui_task = nullptr;
 uint32_t now_ms() { return uint32_t(esp_timer_get_time() / 1000); }
+uint64_t now_us() { return esp_timer_get_time(); }
 #endif
 
 void render_event(lv_event_t* e){
-    if(lv_event_get_code(e)==LV_EVENT_RENDER_START){rendered=true;render_start_ms=now_ms();return;}
-    if(!rendered)return; // refresh timer can run with no dirty pixels
+    const auto code=lv_event_get_code(e);
+    if(code==LV_EVENT_REFR_START){refresh_seen=true;refresh_start_ms=now_ms();frame_display_us=0;rendered=false;return;}
+    if(code==LV_EVENT_RENDER_START){rendered=true;render_start_ms=now_ms();return;}
+    const auto now=now_ms();
+    const bool had_refresh=refresh_seen;refresh_seen=false;
+    if(had_refresh)handler_refresh_ms+=now-refresh_start_ms;
+    if(!rendered)return; // no dirty pixels
     rendered=false;
     if(!interaction_active)return;
-    const auto now=now_ms();
     Guard lock;
     if(!state.ready||state.paused)return;
     ++state.scroll_frames;
     state.scroll_render_ms=now-render_start_ms;
     if(state.scroll_render_ms>state.scroll_max_render_ms)state.scroll_max_render_ms=state.scroll_render_ms;
+    state.scroll_refresh_ms=had_refresh?now-refresh_start_ms:state.scroll_render_ms;
+    state.scroll_layout_ms=had_refresh?render_start_ms-refresh_start_ms:0;
+    state.scroll_display_ms=uint32_t(frame_display_us/1000);
+    const uint32_t accounted=state.scroll_layout_ms+state.scroll_display_ms;
+    state.scroll_other_ms=state.scroll_refresh_ms>accounted?state.scroll_refresh_ms-accounted:0;
+    if(state.scroll_refresh_ms>state.scroll_max_refresh_ms)state.scroll_max_refresh_ms=state.scroll_refresh_ms;
+    if(state.scroll_layout_ms>state.scroll_max_layout_ms)state.scroll_max_layout_ms=state.scroll_layout_ms;
+    if(state.scroll_display_ms>state.scroll_max_display_ms)state.scroll_max_display_ms=state.scroll_display_ms;
+    if(state.scroll_other_ms>state.scroll_max_other_ms)state.scroll_max_other_ms=state.scroll_other_ms;
     if(frame_seen){
         const auto gap=now-previous_frame_ms;
+        ++state.scroll_gap_samples;
         state.scroll_gap_ms=gap;
         if(gap>state.scroll_max_gap_ms)state.scroll_max_gap_ms=gap;
         if(gap>50)++state.scroll_slow_gaps;
@@ -131,8 +150,9 @@ void observe(uint32_t now, bool completed) {
 void flush_event(lv_event_t* e) {
     if (lv_event_get_code(e) == LV_EVENT_FLUSH_START ||
         lv_event_get_code(e) == LV_EVENT_FLUSH_WAIT_START) {
-        if (!in_flush) { flush_token = diagnostics_enter(DiagStage::QspiFlush); in_flush = true; }
+        if (!in_flush) { flush_start_us=now_us();flush_token = diagnostics_enter(DiagStage::QspiFlush); in_flush = true; }
     } else if (in_flush) {
+        if(refresh_seen)frame_display_us+=now_us()-flush_start_us;
         diagnostics_exit(flush_token);
         in_flush = false;
     }
@@ -276,6 +296,7 @@ void diagnostics_init() {
 #endif
     auto* display=lv_display_get_default();
     if (display) {
+        lv_display_add_event_cb(display,render_event,LV_EVENT_REFR_START,nullptr);
         lv_display_add_event_cb(display,render_event,LV_EVENT_RENDER_START,nullptr);
         lv_display_add_event_cb(display,render_event,LV_EVENT_REFR_READY,nullptr);
         lv_display_add_event_cb(display,flush_event,LV_EVENT_FLUSH_START,nullptr);
@@ -312,11 +333,16 @@ void diagnostics_set_interacting(bool active){
 void diagnostics_ui_handler() {
     if(!ui_task_is_owner())return;
     uint32_t start=now_ms();
+    handler_refresh_ms=0;
     { DiagScope scope(DiagStage::LVGL); lv_timer_handler(); }
     uint32_t now=now_ms();
     Guard lock;
     if (!state.ready || state.paused) return;
     state.last_ui_ms=now-start;
+    state.handler_refresh_ms=handler_refresh_ms>state.last_ui_ms?state.last_ui_ms:handler_refresh_ms;
+    state.handler_other_ms=state.last_ui_ms-state.handler_refresh_ms;
+    if(state.handler_refresh_ms>state.handler_max_refresh_ms)state.handler_max_refresh_ms=state.handler_refresh_ms;
+    if(state.handler_other_ms>state.handler_max_other_ms)state.handler_max_other_ms=state.handler_other_ms;
     observe(now,true);
 }
 void diagnostics_pause() {
@@ -339,7 +365,7 @@ void diagnostics_reset() {
     const bool ready=state.ready, sim=state.simulated, cpu=state.cpu_sampling;
     const char* reason=state.reset_reason;
     state=DiagSnapshot{};
-    interaction_active=rendered=frame_seen=false;
+    interaction_active=rendered=frame_seen=refresh_seen=false;
     state.ready=ready; state.simulated=sim; state.cpu_sampling=cpu; state.reset_reason=reason;
     boot_ms=last_ui=stage_since=now;
     longest_stage_ms=stall_culprit_ms=0; longest_stage=DiagStage::Idle;

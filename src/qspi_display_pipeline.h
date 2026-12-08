@@ -14,6 +14,7 @@ struct QspiTransport {
 struct QspiStats {
     bool enabled=false, paused=false, pending=false, quarantined=false, cooling=false;
     uint32_t flushes=0, completed=0, dropped=0, commands=0, errors=0, timeouts=0, recoveries=0;
+    uint32_t dropped_paused=0, dropped_unavailable=0, dropped_invalid=0, dropped_failed=0;
     uint32_t max_wait_us=0, max_transfer_us=0, max_submit_us=0, active_us=0;
     uint64_t bytes=0;
 };

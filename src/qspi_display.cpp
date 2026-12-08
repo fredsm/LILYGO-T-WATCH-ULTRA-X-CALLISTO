@@ -1,4 +1,5 @@
 #include "qspi_display.h"
+#include "qspi_rgb565.h"
 #ifdef TWATCH_SIMULATOR
 void qspi_display_init(){}
 void qspi_display_pause(bool){}
@@ -36,9 +37,7 @@ bool queue(void*,bool pixels,uint8_t cmd,const uint8_t* data,size_t size,bool sw
         memcpy(transaction.tx_data,data,size);
     }else if(size){
         auto* dst=reinterpret_cast<uint8_t*>(staging);
-        if(swap){
-            for(size_t i=0;i<size;i+=2){dst[i]=data[i+1];dst[i+1]=data[i];}
-        }else memcpy(dst,data,size);
+        qspi_copy_rgb565(dst,data,size,swap);
         transaction.tx_buffer=staging;
     }
     digitalWrite(chip_select,LOW);
