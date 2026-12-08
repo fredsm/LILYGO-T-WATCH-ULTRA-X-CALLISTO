@@ -50,6 +50,7 @@ bool ap_lease=false;
 const char* state="Stopped";
 enum Mail:uint8_t {Idle,Pending,Running,Done};
 std::atomic<Mail> mail{Idle};
+PanelAfterReply after_reply=PanelAfterReply::None; // UI owner only
 struct Request { bool post=false;char path[64]{};std::string body;PanelReply reply; };
 Request* request=nullptr;
 unsigned failures=0;uint32_t blocked_until=0;
@@ -209,6 +210,8 @@ esp_err_t api(httpd_req_t* r){
         httpd_resp_set_hdr(r,"X-Panel-Frame",info);
         ret=send(r,result.status,result.type,reinterpret_cast<const char*>(f.pixels),f.bytes);
     }else ret=result.body.size()<=max_reply?send(r,result.status,result.type,result.body.c_str(),result.body.size()):error(r,503,"Response exceeds limit");
+    // Close admission after sending, before publishing Idle to the UI.
+    if(result.after_reply!=PanelAfterReply::None)request_stop.store(true,std::memory_order_release);
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
     if(!result.body.empty())encryption::clear(&result.body[0],result.body.size());
     std::string().swap(request->body);result=PanelReply{};mail.store(Idle,std::memory_order_release);return ret;
@@ -225,7 +228,7 @@ void teardown(){
     panel_data_close();panel_api_close();
     if(server){httpd_ssl_stop(server);server=nullptr;}
     if(request){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());if(!request->reply.body.empty())encryption::clear(&request->reply.body[0],request->reply.body.size());}
-    delete request;request=nullptr;mail.store(Idle);
+    delete request;request=nullptr;mail.store(Idle);after_reply=PanelAfterReply::None;
     if(session){session->~Session();encryption::clear(session,sizeof(Session));tw_memory::release(MemoryOwner::Panel,session,sizeof(Session));session=nullptr;}
     release_ap();request_stop.store(false);
 }
@@ -284,7 +287,8 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
 void webpanel_stop(){
     // An API operation may indirectly stop Panel. Its reply still belongs to
     // webpanel_tick until dispatch returns; never free the active mailbox here.
-    if(mail.load(std::memory_order_acquire)==Running){request_stop.store(true);return;}
+    const auto mailbox=mail.load(std::memory_order_acquire);
+    if(mailbox==Running||mailbox==Done){request_stop.store(true);return;}
     teardown();state="Stopped";
 }
 bool webpanel_is_running(){return active.load();}
@@ -301,6 +305,13 @@ const char* webpanel_status(){return state;}
 void webpanel_tick(){
     panel_data_tick();panel_api_tick();
     if(!active.load()){if(ap_lease)release_ap();return;}
+    if(after_reply!=PanelAfterReply::None){
+        // The server owns the reply until it publishes Idle after send().
+        // No new request can enter because request_stop is already set.
+        if(mail.load(std::memory_order_acquire)!=Idle)return;
+        auto action=after_reply;after_reply=PanelAfterReply::None;
+        webpanel_stop();panel_api_complete_action(action);return;
+    }
     const uint32_t now=millis();
     // Report why the listening socket disappeared rather than just "Stopped".
     const char* reason=nullptr;
@@ -317,6 +328,7 @@ void webpanel_tick(){
         if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024){
             request->reply.status=503;request->reply.type="text/plain";request->reply.body="Panel paused: low internal memory";
         }else request->reply=panel_api_dispatch(request->post,request->path,request->body);
+        after_reply=request->reply.after_reply;
         mail.store(Done,std::memory_order_release);
     }
 }

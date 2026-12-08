@@ -4,6 +4,7 @@
 #include "../../src/shortcut_registry.h"
 #include "../../src/firmware_version.h"
 #include "../../src/panel_api.h"
+#include "../../src/task_manager.h"
 #include "../../src/memory_manager.h"
 #include "../../src/quick_controls_screen.h"
 #include "../../src/idwallet_screen.h"
@@ -189,6 +190,26 @@ int main(){
     tool_policy_load();CHECK(!tool_policy_configured_enabled("Mic Rec")&&!tool_policy_configured_enabled("Pager"));
     CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=0,1\n"+pager+"=0,1").status==200);
 
+    // Transport stops remain available but are deferred until the response drains.
+    unsigned panel_task=task_manager_count(),wifi_task=panel_task,idle_task=panel_task;
+    for(unsigned i=0;i<task_manager_count();++i){
+        if(!strcmp(task_manager_name(i),"Panel"))panel_task=i;
+        if(!strcmp(task_manager_name(i),"WiFi (STA)"))wifi_task=i;
+        if(!task_manager_running(i)&&!task_manager_disconnects_panel(i))idle_task=i;
+    }
+    CHECK(panel_task<task_manager_count()&&wifi_task<task_manager_count()&&idle_task<task_manager_count());
+    CHECK(panel_api_dispatch(false,"/api/tasks","").body.find("\"disconnects\":true")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/task/stop",std::to_string(idle_task)).status==409);
+    auto panel_stop=panel_api_dispatch(true,"/api/task/stop",std::to_string(panel_task));
+    CHECK(panel_stop.status==202&&panel_stop.after_reply==PanelAfterReply::StopPanel&&webpanel_is_running());
+    if(task_manager_running(wifi_task)){
+        auto wifi_stop=panel_api_dispatch(true,"/api/task/stop",std::to_string(wifi_task));
+        CHECK(wifi_stop.status==202&&wifi_stop.after_reply==PanelAfterReply::StopWifi&&webpanel_is_running());
+    }
+    auto stop_all=panel_api_dispatch(true,"/api/task/stop-all","");
+    CHECK(stop_all.status==202&&stop_all.after_reply==PanelAfterReply::StopAll&&webpanel_is_running());
+    auto radio_off=panel_api_dispatch(true,"/api/task/radio-off","");
+    CHECK(radio_off.status==202&&radio_off.after_reply==PanelAfterReply::RadioOff&&webpanel_is_running());
     CHECK(panel_api_dispatch(true,"/api/radio","0=Off").status==409);
     CHECK(panel_api_dispatch(true,"/api/brightness","999").status!=200);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
@@ -463,6 +484,8 @@ int main(){
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","1").status==403);
+    CHECK(panel_api_dispatch(true,"/api/task/radio-off","").status==403);
+    CHECK(panel_api_dispatch(true,"/api/task/stop-all","").status==403);
     CHECK(panel_api_dispatch(true,"/api/timer/start","60").status==403);
     CHECK(panel_api_dispatch(true,"/api/backup/create","").status==403);
     CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
@@ -476,6 +499,23 @@ int main(){
     for(const char* key:{"0","7","3","2"}){auto* label=find(lv_screen_active(),key);CHECK(label);lv_obj_send_event(lv_obj_get_parent(label),LV_EVENT_CLICKED,nullptr);}
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("FAT32 formatted")!=std::string::npos);
     CHECK(!SD.exists("/Panel/test.bin")&&SD.exists("/Panel")&&SD.exists("/Backups"));
+    // The on-watch stop controls must not act until Confirm is tapped.
+    task_manager_show();CHECK(task_manager_is_active());
+    auto click_label=[](const char* text){
+        auto* l=find(lv_screen_active(),text);
+        if(!l)return false;
+        lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);return true;
+    };
+    CHECK(click_label("STOP ALL")&&find(lv_screen_active(),"Confirm")&&webpanel_is_running());
+    CHECK(task_manager_cancel_confirmation()&&webpanel_is_running());
+    lv_timer_handler();
+    CHECK(click_label("RADIO OFF")&&find(lv_screen_active(),"Confirm")&&webpanel_is_running());
+    CHECK(click_label("Cancel")&&webpanel_is_running());
+    lv_timer_handler();
+    CHECK(click_label("Panel")&&find(lv_screen_active(),"Confirm")&&webpanel_is_running());
+    CHECK(click_label("Confirm")&&!webpanel_is_running());
+    lv_timer_handler();
+    sim::show_home();CHECK(webpanel_start_mode(PanelMode::Lan));
     pin_lock_activate();
     CHECK(!webpanel_is_running());
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);

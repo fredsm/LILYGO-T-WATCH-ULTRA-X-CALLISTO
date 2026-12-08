@@ -1283,6 +1283,7 @@ static void update_clock()
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
+    if(task_manager_cancel_confirmation())return;
     if(layout_stack_step(true))return;
     if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
@@ -1307,6 +1308,7 @@ static void navigation_forward_step(){
         clock_screen_show();
 }
 static void navigation_back_step(){
+    if(task_manager_cancel_confirmation())return;
     if(onboarding_screen_is_active())return;
     if(layout_stack_step(false))return;
 #ifdef TWATCH_ADDON_SDK

@@ -56,6 +56,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 /* Compact layout editor, with tap-sized controls and no horizontal overflow. */
 .layout-editor{max-width:620px}.layout-editor h3{margin-top:22px}.layout-editor .layout-item{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-bottom:1px solid #30404f;padding:3px 0;max-width:500px}.layout-item label{display:flex;align-items:center;gap:6px;min-width:0;max-width:260px;flex:1 1 150px;margin:0;overflow-wrap:anywhere}.layout-item input[type=checkbox],.layout-stack input[type=checkbox]{width:22px;height:22px;min-height:22px;flex:none;accent-color:var(--accent)}.layout-item button{padding:7px 10px;margin:2px;min-width:38px}.layout-field,.layout-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0;max-width:100%}.layout-field label{margin:0;min-width:110px}.layout-field input,.layout-actions select{flex:1;min-width:0;max-width:100%}.layout-stack{max-width:520px;border:1px solid #30404f;border-radius:8px;padding:9px;margin:7px 0}.layout-stack summary{cursor:pointer;font-weight:600}.layout-primary{background:#194d40;border-color:var(--accent);font-weight:650;color:#e6edf4}.layout-primary:hover{background:#226b57}.layout-actions>.layout-primary:only-child{width:min(100%,300px)}.layout-actions button{margin:2px}.layout-editor textarea{max-width:100%}
 @media(max-width:700px){.layout-item label{flex-basis:125px}.layout-item button{min-height:44px}.layout-field input{flex-basis:100%}.layout-actions select{flex-basis:100%}}
+.task-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:8px}.task-actions label{display:flex;align-items:center;gap:6px;margin:0}.task-running{color:#58dec4;font-weight:650}.task-actions button{margin:2px}@media(max-width:700px){.task-actions button{min-height:44px}}
 </style></head><body><header><h1>T-Watch Ultra · Panel</h1><span id="connection" class="muted">Not connected</span><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
 <main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
@@ -474,7 +475,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&share){clo
 window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{})});
 async function api(path,body){return (await request(path,body)).value}
 async function action(path,value){if(busy)return;busy=true;try{await api(path,value);msg.textContent='Updated';}catch(e){msg.textContent=e.message}finally{busy=false}await render()}
-function logout(){toolsDraft=null;toolsSortMode='default';toolsSearch='';dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
+function logout(){taskSortMode='running';taskShowInactive=false;toolsDraft=null;toolsSortMode='default';toolsSearch='';dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
 $('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disabled=true;try{
     let username=$('username').value,password=$('password').value,code=$('token').value.trim();
     if(!username||!password||!/^[0-9]{6}$/.test(code)||/[\r\n]/.test(username+password))throw Error('Enter username, password and six-digit code');
@@ -530,6 +531,47 @@ function installedToolsView(data){
 }
 // Tools Manager edits are a browser-local draft until one atomic Apply.
 let toolsDraft=null,toolsSortMode='default',toolsSearch='';
+let taskSortMode='running',taskShowInactive=false;
+function taskManagerView(data){
+    const controls=node('div',undefined,'task-actions'),summary=node('p',undefined,'muted'),results=node('div');
+    const stopAll=button('Stop all',()=>{if(confirm('Stop every active task, including Panel and WiFi? This will disconnect the current session.'))stop('task/stop-all','',true)});
+    const radioOff=button('Radio off',()=>{if(confirm('Stop active tasks and set WiFi, Bluetooth, GPS, LoRa and NFC to Off? Panel will disconnect.'))stop('task/radio-off','',true)});
+    const stopOthers=button('Stop other tasks',()=>{if(confirm('Stop active tasks other than WiFi and Panel?'))stop('task/stop-others','',false)});
+    const refresh=button('Refresh',()=>render());
+    controls.append(stopAll,radioOff,stopOthers,refresh);view.append(controls);
+    view.append(node('p','WiFi and Panel can be stopped remotely, but doing so disconnects this session. Radio off also changes radio policy to Off.','muted'));
+    let filter=node('label'),check=node('input');check.type='checkbox';check.checked=taskShowInactive;
+    filter.append(check,document.createTextNode(' Show inactive inventory'));
+    const order=select([['running','Running first'],['inactive','Inactive first']],taskSortMode,v=>{taskSortMode=v;draw()});
+    let filters=node('div',undefined,'task-actions');filters.append(filter,order);view.append(summary,filters,results);
+    check.onchange=()=>{taskShowInactive=check.checked;draw()};
+    async function stop(path,body,disconnect){
+        if(busy)return;busy=true;
+        try{
+            let r=await api(path,body);
+            if(disconnect){logout();msg.textContent=r.message||'Stop requested; Panel disconnected';return}
+            msg.textContent=r.message||'Stop requested';
+        }catch(e){msg.textContent=e.message;return}finally{busy=false}
+        await render();
+    }
+    function draw(){
+        let count=data.filter(t=>t.running).length;
+        summary.textContent=count+' active '+(count===1?'task':'tasks')+(taskShowInactive?' · '+(data.length-count)+' inactive subsystems':'');
+        stopOthers.disabled=!data.some(t=>t.running&&!t.disconnects);stopAll.disabled=!count;
+        results.replaceChildren();
+        let visible=data.filter(t=>t.running||taskShowInactive).sort((a,b)=>taskSortMode==='running'?Number(b.running)-Number(a.running):Number(a.running)-Number(b.running));
+        if(!visible.length){results.append(node('p','No active tasks.','muted'));return}
+        let t=table(['Task','State','Action'],visible.map(t=>{
+            let b=button('Stop',()=>{if(confirm('Stop '+t.name+'?'+(t.disconnects?' Panel will disconnect.':'')))stop('task/stop',String(t.id),t.disconnects)});
+            b.disabled=!t.running;
+            return[t.name,node('span',t.running?'Running':'Inactive',t.running?'task-running':'muted'),b];
+        }),results);
+        let th=t.querySelector('thead th:nth-child(2)');
+        th.setAttribute('aria-sort',taskSortMode==='running'?'descending':'ascending');
+        th.replaceChildren(button('State '+(taskSortMode==='running'?'↓':'↑'),()=>{taskSortMode=taskSortMode==='running'?'inactive':'running';order.value=taskSortMode;draw()}));
+    }
+    draw();
+}
 function toolsManagerView(data){
  const draft=new Map(),locked=t=>t.protected||t.reference==='Panel'||t.reference==='WiFi';
  const query=node('input');query.value=toolsSearch;query.placeholder='Search tools or folders';query.setAttribute('aria-label','Search tools or folders');
@@ -613,7 +655,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
     view.append(node('h3','Management'),button('Backup & Restore',()=>navigate('Backup & Restore')));
  }
  if(name==='Tools Manager')toolsManagerView(data);
- if(name==='Task Manager'){view.append(button('Stop other active tasks',()=>{if(confirm('Stop all running tasks except WiFi and Panel?'))action('task/stop-others','')}));table(['Task','State','Action'],data.map(t=>{let b=button('Stop',()=>{if(confirm('Stop '+t.name+'?'))action('task/stop',String(t.id))});b.disabled=!t.running||t.name==='Panel'||t.name==='WiFi (STA)';return[t.name,t.running?'Running':'Idle',b]}))}
+ if(name==='Task Manager')taskManagerView(data);
  if(name==='Layout Manager'){let tools=await api('tools'),status=await api('layout/status'),defaults=await api('layout/default');if(stamp===seq)layoutView(data,tools,status,defaults)}
  if(name==='Time Tools')timeToolsView(data);
  if(name==='GPS'){try{let gps=await api('gps/status');if(stamp===seq)gpsStatusView(gps)}catch(e){view.append(node('p',e.message,'muted'))}}

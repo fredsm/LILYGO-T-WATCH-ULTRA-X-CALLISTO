@@ -18,13 +18,14 @@
 #include "mic_rec.h"
 #include "adsb.h"
 #include "diagnostics_screen.h"
-#include "status_cache.h"
 #include "tools_screen.h"
+#include "watch_display_geometry.h"
 #include <LilyGoLib.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <lvgl.h>
 #include <stdio.h>
+#include <initializer_list>
 
 // Every subsystem we can report + kill. Each has an is-running probe and a stop.
 #include "meshtastic.h"
@@ -88,193 +89,176 @@ static const Task TASKS[] = {
 unsigned task_manager_count(){return NTASKS;}
 const char* task_manager_name(unsigned i){return i<NTASKS?TASKS[i].name:"";}
 bool task_manager_running(unsigned i){return i<NTASKS&&TASKS[i].running&&TASKS[i].running();}
-bool task_manager_stop(unsigned i){if(i>=NTASKS||!TASKS[i].stop)return false;TASKS[i].stop();return true;}
+bool task_manager_stop(unsigned i){
+    if(!task_manager_running(i)||!TASKS[i].stop)return false;
+    TASKS[i].stop();return true;
+}
+bool task_manager_disconnects_panel(unsigned i){
+    return i<NTASKS&&(TASKS[i].stop==wifi_off||TASKS[i].stop==webpanel_stop);
+}
+void task_manager_stop_all(bool preserve_transport){
+    for(unsigned i=0;i<NTASKS;++i)
+        if(!preserve_transport||!task_manager_disconnects_panel(i))task_manager_stop(i);
+}
+bool task_manager_radios_off(){
+    task_manager_stop_all(false);
+    bool ok=true;
+    for(auto radio:{RadioKind::Wifi,RadioKind::Bluetooth,RadioKind::LoRa,RadioKind::Gps,RadioKind::Nfc})
+        if(radio_mode(radio)!=RadioMode::Off&&!radio_control_set_mode(radio,RadioMode::Off))ok=false;
+    return ok;
+}
 
-// ─── widgets ─────────────────────────────────────────────────────────────────
-static lv_obj_t   *s_screen = nullptr;
-static lv_obj_t   *s_batt   = nullptr;
-static lv_obj_t   *s_list   = nullptr;
-static lv_timer_t *s_timer  = nullptr;
-static bool        s_active = false;
+// Single UI-owner screen; rebuild only when the active inventory changes.
+static lv_obj_t *s_screen=nullptr,*s_list=nullptr,*s_status=nullptr,*s_confirm=nullptr;
+static lv_timer_t *s_timer=nullptr;
+static bool s_active=false;
+static uint32_t last_mask=UINT32_MAX;
+static int requested=-1;
+constexpr int stop_all_id=NTASKS,radio_off_id=NTASKS+1;
+static_assert(NTASKS<32,"Task inventory mask must fit in 32 bits");
 
 static void refresh();
-
-static void on_kill(lv_event_t *e)
-{
-    int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    if (idx >= 0 && idx < NTASKS && TASKS[idx].stop) TASKS[idx].stop();
-    refresh();
+bool task_manager_cancel_confirmation(){
+    if(!s_confirm||!task_manager_is_active())return false;
+    lv_obj_t* old=s_confirm;s_confirm=nullptr;requested=-1;
+    lv_obj_delete(old);return true;
 }
-
-static void on_kill_all(lv_event_t *)
-{
-    for (int i = 0; i < NTASKS; i++)
-        if (TASKS[i].running && TASKS[i].running() && TASKS[i].stop) TASKS[i].stop();
-    refresh();
-}
-
-// Battery saver: stop every task, then hard-off the radios/rails that the
-// per-task stops don't fully cut (NFC rail left on by the reader screens,
-// WiFi controller, LoRa idle, GPS rail). BLE tears itself down once the last
-// consumer/holder is stopped above (refcount in ble_stack_release()).
-static void radios_off(lv_event_t *)
-{
-    for (int i = 0; i < NTASKS; i++)
-        if (TASKS[i].running && TASKS[i].running() && TASKS[i].stop) TASKS[i].stop();
-
-    radio_control_set_mode(RadioKind::Wifi,RadioMode::Off);
-    radio_control_set_mode(RadioKind::Bluetooth,RadioMode::Off);
-    radio_control_set_mode(RadioKind::LoRa,RadioMode::Off);
-    radio_control_set_mode(RadioKind::Gps,RadioMode::Off);
-    radio_control_set_mode(RadioKind::Nfc,RadioMode::Off);
-
-    refresh();
-}
-
-static lv_obj_t *make_action_btn(lv_obj_t *parent, int xo, lv_color_t col,
-                                 const char *txt, lv_event_cb_t cb)
-{
-    lv_obj_t *b = lv_obj_create(parent);
-    lv_obj_set_size(b, 190, 46);
-    lv_obj_set_style_radius(b, 23, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(b, col, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_width(b, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_align(b, LV_ALIGN_BOTTOM_MID, xo, -14);
-    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *l = lv_label_create(b);
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_18, LV_PART_MAIN);
-    lv_obj_set_style_text_color(l, lv_color_white(), LV_PART_MAIN);
-    lv_label_set_text(l, txt);
-    lv_obj_center(l);
-    lv_obj_add_flag(l, LV_OBJ_FLAG_EVENT_BUBBLE);
+static lv_obj_t* make_button(lv_obj_t* parent,int width,int height,lv_color_t color,const char* text,lv_event_cb_t callback,void* data=nullptr){
+    auto* b=lv_button_create(parent);
+    lv_obj_set_size(b,width,height);
+    lv_obj_set_style_radius(b,12,0);
+    lv_obj_set_style_bg_color(b,color,0);
+    lv_obj_set_style_pad_all(b,4,0);
+    auto* l=lv_label_create(b);
+    lv_obj_set_style_text_font(l,&lv_font_montserrat_18,0);
+    lv_obj_set_style_text_color(l,lv_color_white(),0);
+    lv_label_set_text(l,text);lv_obj_center(l);
+    lv_obj_add_event_cb(b,callback,LV_EVENT_CLICKED,data);
     return b;
 }
-
-static void add_row(int idx)
-{
-    lv_obj_t *row = lv_obj_create(s_list);
-    lv_obj_set_size(row, 384, 52);
-    lv_obj_set_style_bg_color(row, lv_color_make(0x12, 0x0A, 0x0A), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(row, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_radius(row, 12, LV_PART_MAIN);
-    lv_obj_set_style_border_color(row, lv_color_make(0xCC, 0x44, 0x33), LV_PART_MAIN);
-    lv_obj_set_style_border_width(row, 1, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(row, 8, LV_PART_MAIN);
-    lv_obj_set_style_pad_left(row, 14, LV_PART_MAIN);
-    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(row, on_kill, LV_EVENT_CLICKED, (void *)(intptr_t)idx);
-
-    lv_obj_t *nm = lv_label_create(row);
-    lv_obj_set_style_text_font(nm, &lv_font_montserrat_18, LV_PART_MAIN);
-    lv_obj_set_style_text_color(nm, lv_color_make(0xFF, 0xAA, 0x66), LV_PART_MAIN);
-    lv_label_set_text(nm, TASKS[idx].name);
-    lv_obj_align(nm, LV_ALIGN_LEFT_MID, 4, 0);
-
-    lv_obj_t *k = lv_label_create(row);
-    lv_obj_set_style_text_font(k, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(k, lv_color_make(0xFF, 0x44, 0x44), LV_PART_MAIN);
-    lv_label_set_text(k, LV_SYMBOL_CLOSE "  STOP");
-    lv_obj_align(k, LV_ALIGN_RIGHT_MID, -6, 0);
-    lv_obj_add_flag(k, LV_OBJ_FLAG_EVENT_BUBBLE);
+static void confirm_action(int action){
+    if(s_confirm||!task_manager_is_active())return;
+    if(action<0||action>radio_off_id||(action<NTASKS&&!task_manager_running(action)))return;
+    requested=action;
+    s_confirm=lv_obj_create(s_screen);lv_obj_set_size(s_confirm,lv_pct(100),lv_pct(100));lv_obj_center(s_confirm);
+    lv_obj_set_style_bg_color(s_confirm,lv_color_black(),0);lv_obj_set_style_bg_opa(s_confirm,LV_OPA_80,0);
+    lv_obj_set_style_border_width(s_confirm,0,0);lv_obj_set_style_pad_all(s_confirm,0,0);
+    lv_obj_clear_flag(s_confirm,LV_OBJ_FLAG_SCROLLABLE);lv_obj_add_flag(s_confirm,LV_OBJ_FLAG_CLICKABLE);
+    auto* card=lv_obj_create(s_confirm);lv_obj_set_size(card,340,232);lv_obj_center(card);
+    lv_obj_set_style_radius(card,18,0);lv_obj_set_style_bg_color(card,lv_color_make(0x20,0x24,0x2B),0);
+    lv_obj_set_style_border_width(card,0,0);lv_obj_set_style_pad_all(card,10,0);lv_obj_clear_flag(card,LV_OBJ_FLAG_SCROLLABLE);
+    auto* title=lv_label_create(card);lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
+    lv_label_set_text(title,action==radio_off_id?"RADIO OFF":action==stop_all_id?"STOP ALL":"STOP TASK");
+    lv_obj_align(title,LV_ALIGN_TOP_MID,0,5);
+    auto* message=lv_label_create(card);lv_obj_set_width(message,300);
+    lv_obj_set_style_text_align(message,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_font(message,&lv_font_montserrat_18,0);
+    lv_label_set_long_mode(message,LV_LABEL_LONG_WRAP);
+    if(action==radio_off_id)lv_label_set_text(message,"Stop active tasks and turn all radios off? Panel will disconnect.");
+    else if(action==stop_all_id)lv_label_set_text(message,"Stop all active tasks? Panel will disconnect.");
+    else lv_label_set_text_fmt(message,"Stop %s?%s",TASKS[action].name,task_manager_disconnects_panel(action)?"\nPanel may disconnect.":"");
+    lv_obj_align(message,LV_ALIGN_TOP_MID,0,48);
+    auto* cancel=make_button(card,142,46,lv_color_make(0x40,0x4D,0x59),"Cancel",[](lv_event_t*){task_manager_cancel_confirmation();});
+    lv_obj_align(cancel,LV_ALIGN_BOTTOM_MID,-77,-5);
+    auto* yes=make_button(card,142,46,lv_color_make(0x99,0x32,0x32),"Confirm",[](lv_event_t*){
+        const int selected=requested;
+        if(!task_manager_cancel_confirmation())return;
+        bool ok=true;
+        if(selected==stop_all_id)task_manager_stop_all(false);
+        else if(selected==radio_off_id)ok=task_manager_radios_off();
+        else if(selected>=0&&selected<NTASKS)ok=task_manager_stop(selected);
+        if(task_manager_is_active()){
+            lv_label_set_text(s_status,ok?"Stop requested":"Busy / no longer running. Retry.");
+            refresh();
+        }
+    });
+    lv_obj_align(yes,LV_ALIGN_BOTTOM_MID,77,-5);
 }
+static void on_kill(lv_event_t* e){confirm_action(int(intptr_t(lv_event_get_user_data(e))));}
+static void on_kill_all(lv_event_t*){confirm_action(stop_all_id);}
+static void on_radios_off(lv_event_t*){confirm_action(radio_off_id);}
 
-static void refresh()
-{
-    int pct = status_cache_battery_percent();
-    lv_label_set_text_fmt(s_batt, LV_SYMBOL_BATTERY_FULL "  %d%%%s",
-                          pct, status_cache_charging() ? "  " LV_SYMBOL_CHARGE : "");
-
+static void add_row(unsigned idx){
+    auto* row=lv_obj_create(s_list);
+    lv_obj_set_size(row,350,54);
+    lv_obj_set_style_bg_color(row,lv_color_make(0x22,0x12,0x12),0);
+    lv_obj_set_style_bg_opa(row,LV_OPA_COVER,0);
+    lv_obj_set_style_radius(row,12,0);
+    lv_obj_set_style_border_color(row,lv_color_make(0xCC,0x44,0x33),0);
+    lv_obj_set_style_border_width(row,1,0);
+    lv_obj_set_style_pad_all(row,8,0);
+    lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);lv_obj_add_flag(row,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(row,on_kill,LV_EVENT_CLICKED,(void*)(intptr_t)idx);
+    auto* nm=lv_label_create(row);lv_obj_set_width(nm,238);
+    lv_obj_set_style_text_font(nm,&lv_font_montserrat_18,0);
+    lv_obj_set_style_text_color(nm,lv_color_make(0xFF,0xAA,0x66),0);
+    lv_label_set_text(nm,TASKS[idx].name);
+    lv_obj_align(nm,LV_ALIGN_LEFT_MID,2,0);
+    auto* k=lv_label_create(row);lv_obj_set_style_text_font(k,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(k,lv_color_make(0xFF,0x77,0x77),0);
+    lv_label_set_text(k,LV_SYMBOL_CLOSE " STOP");lv_obj_align(k,LV_ALIGN_RIGHT_MID,-2,0);
+}
+static void refresh(){
+    if(!s_list)return;
+    uint32_t mask=0;
+    for(unsigned i=0;i<NTASKS;++i)if(task_manager_running(i))mask|=uint32_t(1)<<i;
+    if(mask==last_mask)return;
+    last_mask=mask;
     lv_obj_clean(s_list);
-    int active = 0;
-    for (int i = 0; i < NTASKS; i++)
-        if (TASKS[i].running && TASKS[i].running()) { add_row(i); active++; }
-
-    if (active == 0) {
-        lv_obj_t *e = lv_label_create(s_list);
-        lv_obj_set_style_text_font(e, &lv_font_montserrat_16, LV_PART_MAIN);
-        lv_obj_set_style_text_color(e, lv_color_make(0x00, 0x99, 0x55), LV_PART_MAIN);
-        lv_label_set_text(e, LV_SYMBOL_OK "  Everything is off.\n\nNo active radios or scans:\nsaving battery.");
-        lv_obj_set_style_text_align(e, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+    for(unsigned i=0;i<NTASKS;++i)if(mask&(uint32_t(1)<<i))add_row(i);
+    if(!mask){
+        auto* e=lv_label_create(s_list);
+        lv_obj_set_style_text_font(e,&lv_font_montserrat_18,0);
+        lv_obj_set_style_text_color(e,lv_color_make(0x44,0xCC,0x88),0);
+        lv_label_set_text(e,LV_SYMBOL_OK " No active tasks");
+        lv_obj_set_style_text_align(e,LV_TEXT_ALIGN_CENTER,0);
     }
 }
-
-static void on_timer(lv_timer_t *) { if (task_manager_is_active()) refresh(); }
-
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        tools_screen_show();
+static void on_timer(lv_timer_t*){if(task_manager_is_active()&&!s_confirm)refresh();}
+static void on_gesture(lv_event_t* e){
+    auto* indev=lv_event_get_indev(e);
+    if(!s_confirm&&indev&&lv_indev_get_gesture_dir(indev)==LV_DIR_TOP){
+        s_active=false;tools_screen_show();
     }
 }
-
-void task_manager_create()
-{
+void task_manager_create(){
     if(s_screen)return;
-    s_screen = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+    s_screen=lv_obj_create(nullptr);
+    lv_obj_set_style_bg_color(s_screen,lv_color_black(),0);
+    lv_obj_set_style_bg_opa(s_screen,LV_OPA_COVER,0);
+    lv_obj_clear_flag(s_screen,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(s_screen,on_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){
-        s_active=false;
+        s_active=false;s_confirm=nullptr;s_list=nullptr;s_status=nullptr;requested=-1;
         if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}
-        auto* old=s_screen;s_screen=nullptr;
-        lv_obj_delete_async(old);
+        auto* old=s_screen;s_screen=nullptr;lv_obj_delete_async(old);
     },LV_EVENT_SCREEN_UNLOADED,nullptr);
-
-    lv_obj_t *title = lv_label_create(s_screen);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_28, LV_PART_MAIN);
-    lv_obj_set_style_text_color(title, lv_color_make(0xFF, 0x9A, 0x33), LV_PART_MAIN);
-    lv_label_set_text(title, "TASK MANAGER");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 16);   // centred (was TOP_LEFT → clipped)
-
-    s_batt = lv_label_create(s_screen);
-    lv_obj_set_style_text_font(s_batt, &lv_font_montserrat_18, LV_PART_MAIN);
-    lv_obj_set_style_text_color(s_batt, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
-    lv_label_set_text(s_batt, "");
-    lv_obj_align(s_batt, LV_ALIGN_TOP_LEFT, 18, 52);
-    auto* diag = lv_button_create(s_screen);
-    lv_obj_set_size(diag, 154, 32);
-    lv_obj_align(diag, LV_ALIGN_TOP_RIGHT, -12, 48);
-    auto* diag_label = lv_label_create(diag);
-    lv_label_set_text(diag_label, "Diagnostics");
-    lv_obj_center(diag_label);
-    lv_obj_add_event_cb(diag, [](lv_event_t*) { s_active=false; diagnostics_screen_show(); }, LV_EVENT_CLICKED, nullptr);
-
-    s_list = lv_obj_create(s_screen);
-    lv_obj_set_size(s_list, 404, 340);
-    lv_obj_set_style_bg_opa(s_list, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s_list, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(s_list, 4, LV_PART_MAIN);
-    lv_obj_set_style_pad_row(s_list, 8, LV_PART_MAIN);
-    lv_obj_set_flex_flow(s_list, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_list, LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_align(s_list, LV_ALIGN_TOP_MID, 0, 84);
-
-    // Due azioni in fondo: STOP ALL (ferma i task) e RADIO OFF (taglia le radio
-    // + rail per la batteria).
-    make_action_btn(s_screen, -100, lv_color_make(0x88, 0x22, 0x22),
-                    LV_SYMBOL_POWER "  STOP ALL", on_kill_all);
-    make_action_btn(s_screen, +100, lv_color_make(0x1D, 0x7A, 0x50),
-                    LV_SYMBOL_BATTERY_FULL "  RADIO OFF", radios_off);
-
-    s_timer = lv_timer_create(on_timer, 800, NULL);
+    auto* title=lv_label_create(s_screen);
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);
+    lv_obj_set_style_text_color(title,lv_color_make(0xFF,0x9A,0x33),0);
+    lv_label_set_text(title,"TASK MANAGER");lv_obj_align(title,LV_ALIGN_TOP_MID,0,20);
+    auto* stop=make_button(s_screen,168,46,lv_color_make(0x88,0x22,0x22),"STOP ALL",on_kill_all);
+    lv_obj_align(stop,LV_ALIGN_TOP_MID,-90,66);
+    auto* radio=make_button(s_screen,168,46,lv_color_make(0x1D,0x7A,0x50),"RADIO OFF",on_radios_off);
+    lv_obj_align(radio,LV_ALIGN_TOP_MID,90,66);
+    auto* diag=make_button(s_screen,260,46,lv_color_make(0x2D,0x4F,0x65),"Diagnostics",[](lv_event_t*){s_active=false;diagnostics_screen_show();});
+    lv_obj_align(diag,LV_ALIGN_TOP_MID,0,120);
+    s_status=lv_label_create(s_screen);lv_label_set_text(s_status,"Active tasks");
+    lv_obj_set_style_text_font(s_status,&lv_font_montserrat_16,0);
+    lv_obj_set_width(s_status,350);lv_obj_set_style_text_align(s_status,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(s_status,LV_ALIGN_TOP_MID,0,175);
+    s_list=lv_obj_create(s_screen);
+    lv_obj_set_size(s_list,370,WATCH_DISPLAY_HEIGHT-205-44);
+    lv_obj_set_style_bg_opa(s_list,LV_OPA_TRANSP,0);
+    lv_obj_set_style_border_width(s_list,0,0);lv_obj_set_style_pad_all(s_list,4,0);
+    lv_obj_set_style_pad_row(s_list,8,0);lv_obj_set_scroll_dir(s_list,LV_DIR_VER);
+    lv_obj_set_flex_flow(s_list,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_list,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_align(s_list,LV_ALIGN_TOP_MID,0,205);
+    last_mask=UINT32_MAX;
+    s_timer=lv_timer_create(on_timer,800,nullptr);
 }
-
-void task_manager_show()
-{
-    if (!s_screen) task_manager_create();
-    s_active = true;
-    refresh();
-    lv_scr_load(s_screen);
+void task_manager_show(){
+    if(!s_screen)task_manager_create();
+    s_active=true;refresh();lv_scr_load(s_screen);
 }
-
-bool task_manager_is_active() { return s_active && lv_screen_active()==s_screen; }
+bool task_manager_is_active(){return s_active&&lv_screen_active()==s_screen;}
