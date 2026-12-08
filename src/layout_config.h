@@ -22,7 +22,7 @@ enum class LayoutResult:uint8_t { Ok, NoSd, MissingFile, InvalidFile, FlashUnava
 
 enum class HomeTarget:uint8_t {
     None, Time, Meshtastic, Tools, QuickControls, Settings, Gps, LoRa,
-    WifiRadio, Bluetooth, Nfc, Calendar, Stopwatch, Timer, Alarm, Diagnostics, TaskManager
+    WifiRadio, Bluetooth, Nfc, Calendar, Stopwatch, Timer, Alarm, Diagnostics, TaskManager, Shortcuts
 };
 constexpr unsigned LAYOUT_TOOL_COUNT=TOOL_ROOT_COUNT;
 constexpr unsigned LAYOUT_CONTROL_COUNT=6;

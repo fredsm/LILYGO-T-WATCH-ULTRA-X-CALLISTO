@@ -103,6 +103,11 @@ int main(){
     CHECK(stacks.stacks[2].count==2);
     CHECK(!parse("home.back=none\nhome.swipe_down=none\nhome.power=settings\nhome.power.stack=gps",stacks));
     CHECK(parse("home.power.stack=",stacks)&&stacks.stacks[2].configured&&stacks.stacks[2].count==0);
+    auto shortcut_stack=c;
+    CHECK(parse("home.swipe_left.stack=shortcuts,time\nhome.swipe_right=shortcuts\nhome.power.stack=shortcuts,calendar",shortcut_stack));
+    CHECK(shortcut_stack.stacks[0].count==2&&shortcut_stack.stacks[0].targets[0]==unsigned(HomeTarget::Shortcuts));
+    CHECK(shortcut_stack.home[1]==HomeTarget::Shortcuts&&shortcut_stack.stacks[2].targets[0]==unsigned(HomeTarget::Shortcuts));
+    CHECK(!parse("home.swipe_left.stack=shortcuts,shortcuts",shortcut_stack));
     CHECK(c.shortcut_count==8);
     CHECK(layout_tool_id("LoRa Radio")>=0&&layout_tool_id("SX1262 Sub-GHz Radio")>=0);
     for(auto* retired:{"Tesla CP","TPMS","Printer","LoRa APRS","Sentinel","Flock","Waterfall","Cameras","Pet"})CHECK(layout_tool_id(retired)==-1);
@@ -324,6 +329,47 @@ int main(){
     CHECK(lv_obj_get_child_count(lv_screen_active())==2); // final tile + page indicator
     swipe(330,250,-240,0);CHECK(time_screen_is_active());
     sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    // Explicit shortcuts expand to every page in either direction, including
+    // return from a child launched on the last page.
+    std::string paged;
+    for(unsigned i=0;i<16;++i){if(i)paged+=", ";paged+=layout_tool_name(i);}
+    paged+=", tool:api/adsb";
+    std::string shortcut_profile="home.power=timer\nhome.swipe_left.stack=shortcuts,time,calendar\nshortcuts.tools="+paged;
+    CHECK(layout_save_text(shortcut_profile.c_str(),shortcut_profile.size())==LayoutResult::Ok);
+    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&layout_stack_active());
+    CHECK(lv_obj_get_child_count(lv_screen_active())==17);
+    swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&label(lv_screen_active(),"2 / 2"));
+    auto* last_page_adsb=label(lv_screen_active(),"ADS-B Radar");CHECK(last_page_adsb);
+    lv_obj_send_event(lv_obj_get_parent(last_page_adsb),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(adsb_screen_is_active()&&!layout_stack_active());
+    CHECK(api_tools_screen_back()&&tool_shortcuts_active()&&layout_stack_active());pump();
+    CHECK(label(lv_screen_active(),"2 / 2"));
+    swipe(330,250,-240,0);CHECK(time_screen_is_active()&&layout_stack_active());
+    CHECK(layout_stack_step(true)&&calendar_screen_is_active());pump();
+    CHECK(layout_stack_step(false)&&time_screen_is_active());pump();
+    CHECK(layout_stack_step(false)&&tool_shortcuts_active()&&label(lv_screen_active(),"2 / 2"));pump();
+    CHECK(layout_stack_step(false)&&tool_shortcuts_active()&&label(lv_screen_active(),"1 / 2"));pump();
+    CHECK(layout_stack_step(false)&&lv_screen_active()==home);pump();
+
+    shortcut_profile="home.swipe_left=shortcuts\nshortcuts.tools="+paged;
+    CHECK(layout_save_text(shortcut_profile.c_str(),shortcut_profile.size())==LayoutResult::Ok);
+    sim::show_home();pump();swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&!layout_stack_active());
+    swipe(330,250,-240,0);CHECK(tool_shortcuts_active()&&label(lv_screen_active(),"2 / 2"));
+    swipe(330,250,-240,0);CHECK(lv_screen_active()==home);
+
+    shortcut_profile="home.swipe_right.stack=shortcuts,calendar\nshortcuts.tools="+paged;
+    CHECK(layout_save_text(shortcut_profile.c_str(),shortcut_profile.size())==LayoutResult::Ok);
+    sim::show_home();pump();swipe(90,250,240,0);CHECK(tool_shortcuts_active()&&label(lv_screen_active(),"1 / 2"));
+    swipe(90,250,240,0);CHECK(tool_shortcuts_active()&&label(lv_screen_active(),"2 / 2"));
+    swipe(90,250,240,0);CHECK(calendar_screen_is_active());
+    CHECK(layout_stack_step(false)&&tool_shortcuts_active()&&label(lv_screen_active(),"2 / 2"));pump();
+    sim::show_home();pump();
+
+    const char* empty_shortcuts="home.swipe_left.stack=shortcuts,calendar\nshortcuts.tools=";
+    CHECK(layout_save_text(empty_shortcuts,strlen(empty_shortcuts))==LayoutResult::Ok);
+    sim::show_home();pump();swipe(330,250,-240,0);CHECK(calendar_screen_is_active()&&layout_stack_active());
+    CHECK(layout_stack_step(false)&&lv_screen_active()==home);pump();
+    CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
     CHECK(layout_set_shortcuts("tool:api/adsb, tool:gps/map, tool:gps/car")==LayoutResult::Ok);
     layout_load();CHECK(layout_config().shortcut_count==3);
     sim::show_home();pump();CHECK(tool_shortcuts_show_first());

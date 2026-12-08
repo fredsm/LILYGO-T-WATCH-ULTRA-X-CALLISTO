@@ -425,7 +425,7 @@ void open_target(HomeTarget target,HomeInput input,bool custom){
     // Tools is a launcher, not a launched child. Its show routine consumes
     // Home/Shortcuts origins as a return request, so setting Home before
     // entering it would jump straight back to the watch face.
-    const bool direct=(custom&&target!=HomeTarget::Tools)||target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
+    const bool direct=(custom&&target!=HomeTarget::Tools&&target!=HomeTarget::Shortcuts)||target==HomeTarget::Calendar||target==HomeTarget::Stopwatch||target==HomeTarget::Timer||target==HomeTarget::Alarm||target==HomeTarget::Diagnostics||target==HomeTarget::TaskManager||
         (input!=HomeInput::Power&&(target==HomeTarget::Gps||target==HomeTarget::LoRa||target==HomeTarget::WifiRadio||target==HomeTarget::Bluetooth||target==HomeTarget::Nfc));
     if(direct)tool_launch_set_origin(ToolLaunchOrigin::Home);
     switch(target){
@@ -446,6 +446,7 @@ void open_target(HomeTarget target,HomeInput input,bool custom){
         case HomeTarget::Alarm:alarm_screen_show();break;
         case HomeTarget::Diagnostics:diagnostics_screen_show();break;
         case HomeTarget::TaskManager:task_manager_show();break;
+        case HomeTarget::Shortcuts:tool_shortcuts_show_explicit(false,input!=HomeInput::SwipeRight&&input!=HomeInput::Power);break;
     }
     if(direct)tool_launch_capture_root();
 }
@@ -459,7 +460,11 @@ bool open_stack(int index,int position,int direction){
     for(;position>=0&&position<stack.count;position+=direction){
         auto* previous=lv_screen_active();
         tool_launch_clear();
-        open_target(static_cast<HomeTarget>(stack.targets[position]),HomeInput::Power,true);
+        const auto target=static_cast<HomeTarget>(stack.targets[position]);
+        if(target==HomeTarget::Shortcuts){
+            // One logical entry expands to all visible pages; reverse entry starts at the end.
+            if(!tool_shortcuts_show_explicit(direction<0,index==0))continue;
+        }else open_target(target,HomeInput::Power,true);
         auto* active=lv_screen_active();
         if(active!=previous){
             stack_index=index;stack_pos=position;stack_root=active;
@@ -471,6 +476,7 @@ bool open_stack(int index,int position,int direction){
 }
 bool layout_stack_step(bool forward){
     if(!layout_stack_active()||power_screen_off()||power_shutting_down()||pin_lock_active())return false;
+    if(tool_shortcuts_active()&&tool_shortcuts_page_step(forward))return true;
     return open_stack(stack_index,stack_pos+(forward?1:-1),forward?1:-1);
 }
 bool layout_stack_swipe(bool left){

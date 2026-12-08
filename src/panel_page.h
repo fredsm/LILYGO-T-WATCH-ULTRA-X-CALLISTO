@@ -280,7 +280,7 @@ function layoutView(raw,tools,status,defaults){
     for(let line of (defaults+"\n"+raw).split(/\r?\n/)){let k=keyOf(line);if(k)values.set(k,line.slice(line.indexOf('=')+1).split('#')[0].trim())}
     const split=k=>(values.get(k)||'').split(',').map(s=>s.trim()).filter(Boolean);
     const root=tools.filter(t=>!t.parent).map(t=>t.reference),order=[...new Set([...split('tools.order'),...root])],hidden=new Set(split('tools.hide')),fav=split('shortcuts.tools'),control=split('quick.controls'),actions=split('quick.actions');
-    const targets=['none','time','meshtastic','tools','quick_controls','settings','gps','lora','wifi_radio','bluetooth','nfc','calendar','stopwatch','timer','alarm','diagnostics','task_manager'];
+    const targets=['none','time','meshtastic','tools','quick_controls','settings','gps','lora','wifi_radio','bluetooth','nfc','calendar','stopwatch','timer','alarm','diagnostics','task_manager','shortcuts'];
     const human=x=>x.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
     const area=node('div',undefined,'layout-editor');view.append(area);
     area.append(node('p','Active layout: '+status.source+(status.flash_ready?'':' • Internal flash unavailable')+(status.invalid_internal?' • Invalid internal profile':'')+'. Changes are staged until applied.','muted'));
@@ -290,21 +290,23 @@ function layoutView(raw,tools,status,defaults){
     function item(label,el){let d=node('div',undefined,'layout-field'),l=node('label',label);if(!el.id)el.id='field-'+(++fieldId);l.htmlFor=el.id;d.append(l,el);area.append(d)}
     function arrows(line,list,i,redraw){for(let d of [-1,1]){let b=button(d<0?'↑':'↓',()=>{let j=i+d;[list[i],list[j]]=[list[j],list[i]];redraw()});b.disabled=i<0||i+d<0||i+d>=list.length;b.title=d<0?'Move up':'Move down';line.append(b)}}
     area.append(node('h3','Home navigation'));
-    area.append(node('p','Enable a custom stack to choose screens in order. On the watch, Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Unchecked keeps the original navigation behavior.','muted'));
+    area.append(node('p','Enable a custom stack to choose screens in order. On the watch, Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Shortcuts expands to all favorite pages (16 tiles per page). Unchecked keeps the original navigation behavior.','muted'));
     for(let key of ['swipe_left','swipe_right','swipe_up','swipe_down','back','power']){
         let k='home.'+key,value=values.get(k)||'none',opts=[...new Set([...targets,value])],el=select(opts.map(x=>[x,human(x)]),value,()=>{});fields[k]=el;
         if(!['swipe_left','swipe_right','power'].includes(key)){item(human(key),el);continue}
         let sk=k+'.stack',details=node('details',undefined,'layout-stack'),summary=node('summary',human(key)),toggle=node('input'),label=node('label'),box=node('div'),list=split(sk);
-        if(!values.has(sk)&&targets.includes(value)&&value!=='none'){
+        function legacyStack(target){
+            if(!targets.includes(target)||target==='none')return [];
             const radios=['wifi_radio','gps','lora','bluetooth','nfc'];
-            list=key==='power'&&radios.includes(value)?radios.slice(radios.indexOf(value)):[value];
+            return key==='swipe_left'&&target==='time'?['shortcuts','time']:key==='power'&&radios.includes(target)?radios.slice(radios.indexOf(target)):[target];
         }
+        if(!values.has(sk))list=legacyStack(value);
         toggle.type='checkbox';toggle.checked=values.has(sk);label.append(toggle,document.createTextNode(' Use custom stack'));
         const legacy=node('div',undefined,'layout-field');legacy.append(node('span','Legacy target'),el);
         details.append(summary,label,legacy,box);area.append(details);stacks[sk]={toggle,list};
         function redraw(){
             box.hidden=!toggle.checked;legacy.hidden=toggle.checked;
-            summary.textContent=human(key)+' · '+(toggle.checked?list.length+' selected':'Legacy: '+human(el.value));
+            summary.textContent=human(key)+' · '+(toggle.checked?list.length+' selected':'Legacy: '+(key==='swipe_left'&&el.value==='time'?'Shortcuts → Time':human(el.value)));
             box.replaceChildren();
             for(let name of [...list,...targets.filter(x=>x!=='none'&&!list.includes(x))]){
                 let i=list.indexOf(name),line=node('div',undefined,'layout-item'),c=node('input'),l=node('label');
@@ -312,7 +314,7 @@ function layoutView(raw,tools,status,defaults){
                 l.append(c,document.createTextNode((i>=0?(i+1)+'. ':'')+human(name)));line.append(l);if(i>=0)arrows(line,list,i,redraw);box.append(line);
             }
         }
-        toggle.onchange=redraw;el.onchange=redraw;redraw();
+        toggle.onchange=redraw;el.onchange=()=>{if(!toggle.checked)list.splice(0,list.length,...legacyStack(el.value));redraw()};redraw();
     }
     function listEditor(title,list,hide){
         area.append(node('h3',title));let box=node('div'),drag=null;

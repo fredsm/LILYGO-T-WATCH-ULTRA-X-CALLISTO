@@ -10,6 +10,10 @@ void tools_screen_apply_layout();
 // Title-free Home favorites, 16 tiles per page.
 bool tool_shortcuts_show_first();
 bool tool_shortcuts_show_last();
+// Explicit target: enter from the first/last page, using the chosen gesture direction.
+bool tool_shortcuts_show_explicit(bool last,bool forward_left);
+// Move within the grid only; false at a boundary (or when empty).
+bool tool_shortcuts_page_step(bool forward);
 bool tool_shortcuts_resume();
 bool tool_shortcuts_step(bool forward);
 bool tool_shortcuts_active();

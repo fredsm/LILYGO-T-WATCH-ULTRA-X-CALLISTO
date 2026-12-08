@@ -938,6 +938,7 @@ namespace {
 lv_obj_t* favorites_screen=nullptr;
 lv_obj_t* favorites_editor=nullptr;
 unsigned favorite_page=0;
+bool favorite_legacy=true, favorite_forward_left=true;
 struct Favorite {lv_obj_t* tile;const char* name;int catalog;Favorite(lv_obj_t* t,const char* n,int id=-1):tile(t),name(n),catalog(id){}};
 std::vector<Favorite> visible_favorites;
 
@@ -1035,7 +1036,8 @@ void render_favorites(unsigned page){
             auto* in=lv_event_get_indev(e);if(!in)return;
             auto dir=lv_indev_get_gesture_dir(in);
             if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT){
-                edge_navigation_consume_gesture(e);tool_shortcuts_step(dir==LV_DIR_LEFT);
+                edge_navigation_consume_gesture(e);
+                if(!layout_stack_swipe(dir==LV_DIR_LEFT))tool_shortcuts_step((dir==LV_DIR_LEFT)==favorite_forward_left);
             }
         },LV_EVENT_GESTURE,nullptr);
     }
@@ -1099,19 +1101,37 @@ void add_choice(const char* ref,const char* name,bool selected){
 }
 }
 bool tool_shortcuts_active(){return favorites_screen&&lv_screen_active()==favorites_screen;}
-bool tool_shortcuts_show_first(){refresh_favorites();if(visible_favorites.empty())return false;render_favorites(0);return true;}
-bool tool_shortcuts_show_last(){refresh_favorites();if(visible_favorites.empty())return false;render_favorites((visible_favorites.size()-1)/16);return true;}
+bool tool_shortcuts_show_first(){
+    refresh_favorites();if(visible_favorites.empty())return false;
+    favorite_legacy=true;favorite_forward_left=true;render_favorites(0);return true;
+}
+bool tool_shortcuts_show_last(){
+    refresh_favorites();if(visible_favorites.empty())return false;
+    favorite_legacy=true;favorite_forward_left=true;render_favorites((visible_favorites.size()-1)/16);return true;
+}
+bool tool_shortcuts_show_explicit(bool last,bool forward_left){
+    refresh_favorites();if(visible_favorites.empty())return false;
+    favorite_legacy=false;favorite_forward_left=forward_left;
+    render_favorites(last?(visible_favorites.size()-1)/16:0);return true;
+}
 bool tool_shortcuts_resume(){
     refresh_favorites();if(visible_favorites.empty())return false;
     render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/16)));return true;
 }
+bool tool_shortcuts_page_step(bool forward){
+    if(!tool_shortcuts_active())return false;
+    refresh_favorites();if(visible_favorites.empty())return false;
+    const unsigned last=(visible_favorites.size()-1)/16;
+    if(favorite_page>last){render_favorites(last);return true;}
+    if(forward&&favorite_page<last){render_favorites(favorite_page+1);return true;}
+    if(!forward&&favorite_page){render_favorites(favorite_page-1);return true;}
+    return false;
+}
 bool tool_shortcuts_step(bool forward){
     if(!tool_shortcuts_active())return false;
-    refresh_favorites();
-    if(forward){
-        if((favorite_page+1)*16<visible_favorites.size())render_favorites(favorite_page+1);
-        else time_screen_show_from_shortcuts();
-    }else if(favorite_page&&favorite_page*16<=visible_favorites.size())render_favorites(favorite_page-1);
+    if(layout_stack_active())return layout_stack_step(forward);
+    if(tool_shortcuts_page_step(forward))return true;
+    if(favorite_legacy&&forward&&!visible_favorites.empty())time_screen_show_from_shortcuts();
     else clock_screen_show();
     return true;
 }

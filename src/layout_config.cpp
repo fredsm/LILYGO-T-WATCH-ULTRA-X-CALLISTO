@@ -22,7 +22,7 @@ static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory 
 const char* const controls[]={"wifi","bluetooth","gps","lora","nfc","brightness"};
 const char* const actions[]={"settings","lock"};
 const char* const targets[]={"none","time","meshtastic","tools","quick_controls","settings","gps","lora",
-    "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager"};
+    "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager","shortcuts"};
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
     "available-screens","available-home-targets","shortcuts.tools",
