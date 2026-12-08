@@ -15,6 +15,7 @@
 #include "layout_remote.h"
 #include "recent_tools_usage.h"
 #include "tool_art_cache.h"
+#include "ui_scroll_busy.h"
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -1123,23 +1124,24 @@ bool try_cached_art(lv_obj_t* tile,unsigned id,bool small){
     if(!entry)return false;
     tool_art_cache::image(tile,entry);return true;
 }
-void cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
+bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
     if(id>=TOOL_ROOT_COUNT||!cacheable_art(id)||lv_obj_get_child_count(tile)!=2||
-       lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))return;
+       lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))return false;
     auto* canvas=lv_obj_get_child(tile,1);
-    if(!canvas||!lv_obj_get_child_count(canvas))return;
+    if(!canvas||!lv_obj_get_child_count(canvas))return false;
     const unsigned size=small?1:0;
     auto*& entry=art_cache[id][size];
     if(!entry){
-        if(art_attempted[id][size])return;
+        if(art_attempted[id][size])return false;
         art_attempted[id][size]=true;
         entry=tool_art_cache::capture(canvas,art_cache_budget-art_cache_bytes);
-        if(!entry)return;
+        if(!entry)return true; // one attempted capture; never batch the next one
         art_cache_bytes+=entry->bytes;
     }
     // The label and tile click handler stay live; only decorations change.
     tool_art_cache::image(tile,entry);
     lv_obj_delete(canvas);
+    return true;
 }
 void tool_art(lv_obj_t* tile,const char* name,bool small){
     const unsigned id=unsigned(layout_tool_id(name));
@@ -1185,7 +1187,12 @@ void tool_art(lv_obj_t* tile,const char* name,bool small){
         lv_obj_align(icon,LV_ALIGN_TOP_MID,0,small?10:20);
     }
     tile_icons_passthrough(tile);
-    if(small)cache_tile_art(tile,id,true);
+    // Mark only original immutable vector canvases. A later idle pass
+    // replaces at most one, outside the LVGL input/navigation callback.
+    if(id<TOOL_ROOT_COUNT&&cacheable_art(id)&&lv_obj_get_child_count(tile)==2){
+        auto* canvas=lv_obj_get_child(tile,1);
+        if(canvas&&lv_obj_get_child_count(canvas))lv_obj_set_user_data(canvas,reinterpret_cast<void*>(uintptr_t(id+1)));
+    }
 }
 void compact_existing(lv_obj_t* tile){
     auto* label=lv_obj_get_child(tile,0);if(!label)return;
@@ -1308,6 +1315,26 @@ void add_choice(const char* ref,const char* name,bool selected){
     if(selected)lv_obj_add_state(box,LV_STATE_CHECKED);
     choices.push_back({ref,box});
 }
+}
+void tools_artwork_tick(){
+    auto* active=lv_screen_active();
+    lv_obj_t* parent=nullptr;
+    bool small=false;
+    if(active==tools_screen)parent=s_tools_grid;
+    else if(active==favorites_screen||active==recent_screen){parent=active;small=true;}
+    if(!parent||ui_scroll_busy())return;
+    static uint32_t last=0;
+    const auto now=lv_tick_get();
+    if(uint32_t(now-last)<120)return;
+    last=now;
+    for(unsigned i=0;i<lv_obj_get_child_count(parent);++i){
+        auto* tile=lv_obj_get_child(parent,i);
+        if(lv_obj_get_child_count(tile)!=2||lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))continue;
+        auto* canvas=lv_obj_get_child(tile,1);
+        if(!canvas||!lv_obj_get_child_count(canvas))continue;
+        const auto key=reinterpret_cast<uintptr_t>(lv_obj_get_user_data(canvas));
+        if(key&&key<=TOOL_ROOT_COUNT&&cache_tile_art(tile,unsigned(key-1),small))break;
+    }
 }
 void recent_tools_note(unsigned id){
     if(id<TOOL_CATALOG_COUNT&&id!=unsigned(ToolId::Recent))recent_usage.record(id);
@@ -1518,6 +1545,14 @@ void tools_screen_apply_layout(){
     if(task_manager_tile)lv_obj_move_to_index(task_manager_tile,manager_position++);
     if(memory_details_tile)lv_obj_move_to_index(memory_details_tile,manager_position++);
     if(sd_manager_tile)lv_obj_move_to_index(sd_manager_tile,manager_position++);
+    // Every standard tile has the same size. Use fixed two-column positions
+    // after order/visibility changes rather than a repeated flex solver.
+    unsigned visible=0;
+    for(unsigned i=0;i<lv_obj_get_child_count(s_tools_grid);++i){
+        auto* tile=lv_obj_get_child(s_tools_grid,i);
+        if(lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))continue;
+        lv_obj_set_pos(tile,4+(visible%2)*196,(visible/2)*136);++visible;
+    }
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
     if(tool_shortcuts_active()){
@@ -1540,9 +1575,8 @@ void tools_screen_create()
     lv_label_set_text(title, "TOOLS");
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 8);
 
-    // Two-column flex grid. ROW_WRAP gives us 2 tiles per row (since each
-    // 180px tile + the 12px column gap exceeds half the 384px inner width),
-    // and the container scrolls vertically when future tiles overflow.
+    // Fixed two-column grid, repositioned only when the tool layout changes.
+    // The container still scrolls vertically as more tiles are added.
     lv_obj_t *grid = lv_obj_create(tools_screen);
     s_tools_grid = grid;   // remembered so on_gesture can query the scroll edges
     lv_obj_set_size(grid, 400, 432);
@@ -1554,12 +1588,8 @@ void tools_screen_create()
     lv_obj_set_style_pad_column(grid, 12, LV_PART_MAIN);
     lv_obj_set_scroll_dir(grid, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(grid, LV_SCROLLBAR_MODE_AUTO);
-    lv_obj_set_layout(grid, LV_LAYOUT_FLEX);
-    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_flex_align(grid,
-        LV_FLEX_ALIGN_SPACE_EVENLY,
-        LV_FLEX_ALIGN_START,
-        LV_FLEX_ALIGN_START);
+    // Fixed-size tiles need no flex layout pass on every invalidation.
+    lv_obj_set_layout(grid, LV_LAYOUT_NONE);
 
     // The catalog creates every root tile and provides its launch action.
     // Artwork is optional: future entries automatically get compact fallback art.
@@ -1609,10 +1639,6 @@ void tools_screen_show()
 
     main_loop_request_lvgl_priority(12);
     lv_scr_load(tools_screen);
-    // One-time per visible built-in tile, only after the first Tools visit.
-    // Subsequent scrolls need a single image draw instead of many primitives.
-    for(unsigned id=0;id<TOOL_ROOT_COUNT;++id)
-        if(layout_tiles[id]&&cacheable_art(id))cache_tile_art(layout_tiles[id],id,false);
 #ifdef TWATCH_ADDON_SDK
     // First Tools visit restores local registry only, never network.
     static bool loaded=false;

@@ -6,6 +6,7 @@ void tools_screen_show();
 bool tools_screen_is_active();
 
 void tools_screen_apply_layout();
+void tools_artwork_tick(); // one idle capture at most, UI owner
 
 // Title-free Home favorites, 16 tiles per page.
 bool tool_shortcuts_show_first();

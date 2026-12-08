@@ -302,3 +302,18 @@ replace_once(vendor_msc,
 replace_once(vendor_msc,
              "#if !ARDUINO_USB_MODE && defined(CONFIG_IDF_TARGET_ESP32S3)\n",
              "#if !ARDUINO_USB_MODE && defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(ARDUINO_T_WATCH_S3_ULTRA) // TWATCH: firmware owns MSC\n")
+
+# LVGL 9.5.0: observe timer callback duration without altering scheduling,
+# callback ordering, self-delete semantics, or the number of draw workers.
+lvgl_timer = os.path.join(libdeps, pioenv, "lvgl", "src", "misc", "lv_timer.c")
+replace_once(lvgl_timer,
+             '#include "lv_timer_private.h"',
+             '#include "lv_timer_private.h"\n'
+             'extern uint32_t twatch_lvgl_timer_begin(void);\n'
+             'extern void twatch_lvgl_timer_end(lv_timer_t *, lv_timer_cb_t, uint32_t);')
+replace_once(lvgl_timer,
+             '            timer->timer_cb(timer);',
+             '            lv_timer_cb_t twatch_cb = timer->timer_cb;\n'
+             '            uint32_t twatch_started = twatch_lvgl_timer_begin();\n'
+             '            twatch_cb(timer);\n'
+             '            twatch_lvgl_timer_end(timer, twatch_cb, twatch_started);')

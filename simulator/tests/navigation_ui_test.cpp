@@ -49,6 +49,23 @@ lv_obj_t* label(lv_obj_t* parent,const char* text){
  for(unsigned i=0;i<lv_obj_get_child_count(parent);++i)if(auto* result=label(lv_obj_get_child(parent,i),text))return result;
  return nullptr;
 }
+// Artwork may be a live vector canvas or its exact ARGB8888 snapshot.
+bool cached_art(lv_obj_t* art){
+ if(!art||!lv_obj_check_type(art,&lv_image_class))return false;
+ auto* src=static_cast<const lv_draw_buf_t*>(lv_image_get_src(art));
+ return src&&src->header.cf==LV_COLOR_FORMAT_ARGB8888&&src->header.w==unsigned(lv_obj_get_width(art))&&src->header.h==unsigned(lv_obj_get_height(art));
+}
+bool analyzer_yellow(lv_obj_t* art){
+ if(cached_art(art)){
+  auto* src=static_cast<const lv_draw_buf_t*>(lv_image_get_src(art));
+  for(unsigned y=0;y<src->header.h;++y)for(unsigned x=0;x<src->header.w;++x){
+   auto* p=src->data+y*src->header.stride+x*4;
+   if(p[0]<10&&p[1]>190&&p[1]<220&&p[2]>245&&p[3]>240)return true;
+  }
+  return false;
+ }
+ return lv_obj_get_child_count(art)==8&&lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(art,4),LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0xFFCC00));
+}
 lv_obj_t* status_icon(lv_obj_t* obj,const char* name){
  const char* symbol=nullptr;
  if(!std::strcmp(name,"Wi-Fi"))symbol=LV_SYMBOL_WIFI;
@@ -132,9 +149,9 @@ int main(){
   swipe(330,250,-240,0);if(!check(tool_shortcuts_active(),"clock left -> favorite tools"))return 1;
   auto* favorite_audit=label(lv_screen_active(),"WiFi Audit");
   auto* favorite_art=favorite_audit?lv_obj_get_child(lv_obj_get_parent(favorite_audit),1):nullptr;
-  if(!check(favorite_art&&lv_obj_get_child_count(favorite_art)==8&&lv_obj_get_width(favorite_art)<100,
+  if(!check(favorite_art&&(cached_art(favorite_art)||lv_obj_get_child_count(favorite_art)==8)&&lv_obj_get_width(favorite_art)<100,
             "favorite retains scaled analyzer artwork"))return 53;
-  if(!check(lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(favorite_art,4),LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0xFFCC00)),
+  if(!check(analyzer_yellow(favorite_art),
             "favorite retains analyzer colors"))return 54;
   swipe(330,250,-240,0);if(!check(time_screen_is_active(),"favorites left -> Time"))return 1;
   swipe(55,12,300,0);if(!check(tool_shortcuts_active(),"Time right -> favorites"))return 2;
@@ -159,9 +176,9 @@ int main(){
  // Compaction must keep the original colored artwork, not generic symbols.
  auto* analyze_title=label(lv_screen_active(),"WiFi Audit");
  auto* analyzer_art=analyze_title?lv_obj_get_child(lv_obj_get_parent(analyze_title),1):nullptr;
- if(!check(analyzer_art&&lv_obj_get_child_count(analyzer_art)==8,"original analyzer artwork retained"))return 53;
- auto* analyzer_bar=lv_obj_get_child(analyzer_art,4);
- if(!check(lv_color_to_u32(lv_obj_get_style_bg_color(analyzer_bar,LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0xFFCC00)),"analyzer retains multicolor bars"))return 54;
+ if(!check(analyzer_art&&(cached_art(analyzer_art)||lv_obj_get_child_count(analyzer_art)==8),"original analyzer artwork retained"))return 53;
+ auto* analyzer_bar=cached_art(analyzer_art)?analyzer_art:lv_obj_get_child(analyzer_art,4);
+ if(!check(analyzer_yellow(analyzer_art),"analyzer retains multicolor bars"))return 54;
  lv_area_t art_bounds,label_bounds;lv_obj_get_coords(analyzer_bar,&art_bounds);lv_obj_get_coords(analyze_title,&label_bounds);
  if(!check(art_bounds.y2<label_bounds.y1,"analyzer fits above tile caption"))return 55;
  auto* drone_title=label(lv_screen_active(),"BLE Audit");
@@ -232,8 +249,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
     if(!check(strcmp(history.recent[i].reference,history.frequent[j].reference)!=0,"recent/frequent disjoint"))return 87;
  auto* esp_root=label(lv_screen_active(),"ESP-NOW");
  auto* esp_art=esp_root?lv_obj_get_child(lv_obj_get_parent(esp_root),1):nullptr;
- if(!check(esp_art&&lv_obj_get_child_count(esp_art)>1,"original ESP-NOW artwork"))return 87;
- const auto esp_parts=lv_obj_get_child_count(esp_art);
+ if(!check(esp_art&&(cached_art(esp_art)||lv_obj_get_child_count(esp_art)>1),"original ESP-NOW artwork"))return 87;
  const auto esp_width=lv_obj_get_width(esp_art);
  auto* recent=label(lv_screen_active(),"Recent Tools");
  if(!check(recent&&lv_obj_get_index(lv_obj_get_parent(recent))==0,"Recent Tools pinned first"))return 87;
@@ -242,7 +258,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  auto* recent_esp=label(lv_screen_active(),"ESP-NOW");
  if(!check(recent_esp&&lv_obj_get_width(lv_obj_get_parent(recent_esp))==112&&lv_obj_get_height(lv_obj_get_parent(recent_esp))==86,"compact three-column tile"))return 87;
  auto* recent_art=lv_obj_get_child(lv_obj_get_parent(recent_esp),1);
- if(!check(recent_art&&lv_obj_get_child_count(recent_art)==esp_parts&&lv_obj_get_width(recent_art)<esp_width,
+ if(!check(recent_art&&(cached_art(recent_art)||lv_obj_get_child_count(recent_art)>1)&&lv_obj_get_width(recent_art)<esp_width,
            "recent retains scaled original ESP-NOW artwork"))return 87;
  lv_obj_send_event(lv_obj_get_parent(recent_esp),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(!recent_tools_active(),"recent tile opens tool"))return 87;

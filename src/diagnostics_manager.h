@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include "lvgl_profile_data.h"
 
 // Main-loop operation boundaries, not raw bus transaction timings.
 enum class DiagStage : uint8_t {
@@ -8,7 +9,7 @@ enum class DiagStage : uint8_t {
     Buttons, GPS, Meshtastic, DetectorSD, Phone, EspNow, LVGL, QspiFlush,
     Pager, ScanResultsSD, NFC, TouchHaptic, RTC, Alarm,
     Battery, SDDetect, Indicators, WardriverSD, ScreenshotSD, CaptivePortal, AirTagSD, FlipperSD, SkimmerSD, EvilTwinSD,
-    FlockSD, ThreatRadarSD, HandshakeSD, NFCWrite, NFCMemory, MIFARE, Count
+    FlockSD, ThreatRadarSD, HandshakeSD, NFCWrite, NFCMemory, MIFARE, Artwork, Count
 };
 const char* diagnostics_stage_name(DiagStage stage);
 struct DiagTiming { uint32_t last = 0, maximum = 0, count = 0; };
@@ -43,6 +44,9 @@ struct DiagSnapshot {
     unsigned history_count = 0;
 };
 void diagnostics_init();
+void diagnostics_set_home(const void* home);
+const LvglProfile* diagnostics_lvgl_profile(); // UI owner only; bounded PSRAM table
+bool diagnostics_lvgl_timer_trace_available();
 void diagnostics_pause();
 void diagnostics_resume();
 void diagnostics_reset();

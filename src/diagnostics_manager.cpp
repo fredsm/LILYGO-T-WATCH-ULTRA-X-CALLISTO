@@ -2,6 +2,11 @@
 #include "diagnostics_manager.h"
 #include "cpu_load_sampler.h"
 #include "event_manager.h"
+#include "memory_manager.h"
+#include "tools_screen.h"
+#include "settings_screen.h"
+#include "diagnostics_screen.h"
+#include <new>
 #include <lvgl.h>
 #include <stdio.h>
 #include <string.h>
@@ -29,10 +34,24 @@ const char* const names[] = {
     "NFC / SPI", "Touch / haptic", "RTC / I2C", "Alarm", "Battery / I2C",
     "SD detect / mount", "Status indicators", "Wardriver / SD", "Screenshot / SD",
     "Captive portal", "AirTag / SD", "Flipper / SD", "Skimmer / SD", "Evil Twin / SD",
-    "Flock / SD", "Threat Radar / SD", "Handshake / SD", "NFC write / SPI", "NFC memory / SPI", "MIFARE / SPI"
+    "Flock / SD", "Threat Radar / SD", "Handshake / SD", "NFC write / SPI", "NFC memory / SPI", "MIFARE / SPI", "Artwork cache"
 };
 static_assert(sizeof(names)/sizeof(names[0]) == stages, "stage names");
 DiagSnapshot state;
+LvglProfile* lvgl_profile=nullptr;
+const void* home_root=nullptr;
+LvglScreenTag previous_profile_screen=LvglScreenTag::Other;
+LvglScreenTag active_profile_screen(){
+    if(home_root&&lv_screen_active()==home_root)return LvglScreenTag::Home;
+    if(tools_screen_is_active())return LvglScreenTag::Tools;
+    if(tool_shortcuts_active())return LvglScreenTag::Shortcuts;
+    if(recent_tools_active())return LvglScreenTag::Recent;
+    if(settings_screen_is_active())return LvglScreenTag::Settings;
+    if(memory_details_screen_is_active())return LvglScreenTag::Memory;
+    if(diagnostics_screen_is_active())return LvglScreenTag::Diagnostics;
+    if(tools_manager_is_active())return LvglScreenTag::ToolsManager;
+    return LvglScreenTag::Other;
+}
 uint32_t boot_ms = 0, last_ui = 0, stage_since = 0;
 DiagToken flush_token{DiagStage::Idle, 0};
 bool in_flush = false;
@@ -68,6 +87,7 @@ void render_event(lv_event_t* e){
     if(!rendered)return; // no dirty pixels
     rendered=false;
     if(!interaction_active)return;
+    const auto tag=active_profile_screen();
     Guard lock;
     if(!state.ready||state.paused)return;
     ++state.scroll_frames;
@@ -88,6 +108,11 @@ void render_event(lv_event_t* e){
         state.scroll_gap_ms=gap;
         if(gap>state.scroll_max_gap_ms)state.scroll_max_gap_ms=gap;
         if(gap>50)++state.scroll_slow_gaps;
+    }
+    if(lvgl_profile){
+        lvgl_profile->frame(tag,state.scroll_refresh_ms,state.scroll_layout_ms,state.scroll_display_ms,state.scroll_other_ms,
+                            frame_seen&&tag==previous_profile_screen,now-previous_frame_ms);
+        previous_profile_screen=tag;
     }
     previous_frame_ms=now;frame_seen=true;
 }
@@ -274,6 +299,29 @@ const char* diagnostics_stage_name(DiagStage stage) {
     unsigned i=static_cast<unsigned>(stage);
     return i<stages?names[i]:"Unknown";
 }
+void diagnostics_set_home(const void* home){home_root=home;}
+const LvglProfile* diagnostics_lvgl_profile(){return lvgl_profile;}
+bool diagnostics_lvgl_timer_trace_available(){
+#ifdef TWATCH_SIMULATOR
+    return false;
+#else
+    return lvgl_profile!=nullptr;
+#endif
+}
+// The pinned LVGL timer hook captures the callback before it runs, since
+// a self-deleting timer must never be dereferenced after its callback.
+extern "C" uint32_t twatch_lvgl_timer_begin(){return now_ms();}
+extern "C" void twatch_lvgl_timer_end(lv_timer_t* timer,lv_timer_cb_t callback,uint32_t started){
+    const uint32_t elapsed=now_ms()-started;
+    if(!lvgl_profile||elapsed<LvglProfile::slow_ms)return;
+    auto kind=LvglTimerKind::Application;
+    auto* display=lv_display_get_default();
+    if(display&&timer==lv_display_get_refr_timer(display))kind=LvglTimerKind::Refresh;
+    else if(timer==lv_anim_get_timer())kind=LvglTimerKind::Animation;
+    else for(auto* input=lv_indev_get_next(nullptr);input;input=lv_indev_get_next(input))
+        if(timer==lv_indev_get_read_timer(input)){kind=LvglTimerKind::Input;break;}
+    lvgl_profile->timer(active_profile_screen(),kind,reinterpret_cast<uintptr_t>(callback),elapsed);
+}
 void diagnostics_init() {
     if (state.ready) return;
     const uint32_t now=now_ms();
@@ -294,6 +342,7 @@ void diagnostics_init() {
     // remain unavailable. No fatal error during boot.
     watch_tasks::start_background(telemetry_task,"diag_telemetry",3072,nullptr);
 #endif
+    if(!lvgl_profile){auto* mem=tw_memory::allocate(MemoryOwner::Diagnostics,sizeof(LvglProfile));if(mem)lvgl_profile=new(mem)LvglProfile{};}
     auto* display=lv_display_get_default();
     if (display) {
         lv_display_add_event_cb(display,render_event,LV_EVENT_REFR_START,nullptr);
@@ -365,6 +414,7 @@ void diagnostics_reset() {
     const bool ready=state.ready, sim=state.simulated, cpu=state.cpu_sampling;
     const char* reason=state.reset_reason;
     state=DiagSnapshot{};
+    if(lvgl_profile)*lvgl_profile=LvglProfile{};
     interaction_active=rendered=frame_seen=refresh_seen=false;
     state.ready=ready; state.simulated=sim; state.cpu_sampling=cpu; state.reset_reason=reason;
     boot_ms=last_ui=stage_since=now;

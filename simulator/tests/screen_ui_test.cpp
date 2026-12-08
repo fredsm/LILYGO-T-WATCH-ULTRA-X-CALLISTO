@@ -32,6 +32,17 @@ int main(int argc,char** argv){
      const auto bytes=tw_memory::stats(MemoryOwner::ToolArt).bytes;
      if(!bytes||bytes>768u*1024u||(pass&&bytes!=cached_art))return 8;
      cached_art=bytes;
+     auto* grid=lv_obj_get_child(opened,1);
+     if(!grid||lv_obj_get_scroll_bottom(grid)<=0)return 9;
+     lv_obj_t* first[4]{};unsigned n=0;
+     for(unsigned k=0;k<lv_obj_get_child_count(grid)&&n<4;++k){
+       auto* tile=lv_obj_get_child(grid,k);
+       if(!lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))first[n++]=tile;
+     }
+     if(n!=4||lv_obj_get_x(first[1])-lv_obj_get_x(first[0])!=196||
+        lv_obj_get_y(first[2])-lv_obj_get_y(first[0])!=136||
+        lv_obj_get_x(first[2])!=lv_obj_get_x(first[0])||
+        lv_obj_get_width(first[0])!=180||lv_obj_get_height(first[0])!=128)return 9;
    }
    const bool waterfall=!strcmp(s.name,"waterfall");
    if(waterfall&&tw_memory::stats(MemoryOwner::Waterfall).bytes<410u*434u*2u)return 6;

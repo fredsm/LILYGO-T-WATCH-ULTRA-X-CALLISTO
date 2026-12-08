@@ -60,6 +60,8 @@ static void render_col(int c)
 
 static void mx_tick(lv_timer_t *)
 {
+    // A hidden Home screen must not keep allocating/reflowing 22 labels.
+    if(!mx_cont||lv_screen_active()!=lv_obj_get_screen(mx_cont)||lv_obj_has_flag(mx_cont,LV_OBJ_FLAG_HIDDEN))return;
     for (int c = 0; c < MX_COLS; c++) {
         head[c]++;
         if (head[c] - tlen[c] > MX_ROWS)

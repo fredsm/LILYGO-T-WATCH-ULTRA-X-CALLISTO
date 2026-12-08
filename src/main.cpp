@@ -2087,6 +2087,7 @@ void setup()
     gps_service_init();
     i2c_bus_runtime(true);
     diagnostics_init();
+    diagnostics_set_home(clock_screen);
 #ifdef TWATCH_ADDON_SDK
     if(!boot_recovery_active())json_autostart_begin();
 #endif
@@ -2216,12 +2217,13 @@ void loop()
         fast_refresh=want_fast;
     }
     diagnostics_set_interacting(interacting);
+    if(!transition&&!interacting&&!power_screen_off()) DIAG_RUN(Artwork, tools_artwork_tick());
     static uint32_t last_status_pass = 0, last_job_pass = 0;
     const uint32_t ui_now = millis();
     const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=1500;
     const bool jobs_due = !interacting || uint32_t(ui_now-last_job_pass)>=40;
     static bool matrix_paused = false;
-    const bool pause_matrix = transition || interacting;
+    const bool pause_matrix = transition || interacting || power_screen_off();
     if (pause_matrix != matrix_paused) {
         matrix_bg_set_paused(pause_matrix);
         matrix_paused = pause_matrix;
