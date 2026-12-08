@@ -249,3 +249,9 @@ replace_once(os.path.join(src_dir, "LV_Helper_v9.cpp"),
              '    bool useDMA = board.useDMA();\n'
              '#if defined(ARDUINO_T_WATCH_S3_ULTRA) && TWATCH_QSPI_ASYNC\n'
              '    useDMA = false; // LVGL buffers are PSRAM; firmware owns DMA staging\n#endif')
+
+# The watch owns SD startup so it can persist a recovery marker before
+# powering a suspect card. Never energize the SD rail implicitly in initPMU().
+replace_once(ultra,
+             "    pmu.setALDO1Voltage(3300);  // SD Card\n    pmu.enableALDO1();",
+             "    pmu.setALDO1Voltage(3300);  // SD Card\n    pmu.disableALDO1(); // TWATCH: guarded mount controls the rail")

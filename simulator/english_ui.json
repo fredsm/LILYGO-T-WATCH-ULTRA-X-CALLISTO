@@ -124,7 +124,7 @@
     "SAE Overflow attivo - swipe su per fermare": "SAE Overflow active - swipe up to stop"
   },
   "task_manager.cpp": {
-    "  Tutto spento.\\n\\nNessuna radio o scansione attiva:\\nbatteria al sicuro.": "  Everything is off.\\n\\nNo active radios or scans:\\nsaving battery."
+    "  Tutto spento.\\n\\nNessuna radio o scansione attiva:\\nbatteria al sicuro.": " No active tasks"
   },
   "original_clock.inc": {
     "  meteo -": "  weather -"

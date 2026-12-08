@@ -86,13 +86,13 @@ void refresh() {
         (unsigned long)gov.valid_windows,(unsigned long)gov.invalid_windows,(unsigned long)gov.guarded_windows,
         (unsigned long)gov.failed_changes,(unsigned long)gov.max_change_ms,
         (unsigned long)(gov.sampled_ms[0]/1000),(unsigned long)(gov.sampled_ms[1]/1000),(unsigned long)(gov.sampled_ms[2]/1000));
-    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms",
+    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
         (unsigned long)d.last_ui_ms,(unsigned long)d.max_ui_gap_ms,(unsigned long)d.stalls,
         diagnostics_stage_name(d.active),events.pending,(unsigned long)events.replaced,
         (unsigned long)events.back_coalesced,(unsigned long)gps_service_backlog(),
         (unsigned long)d.max_slice_ms,(unsigned long)d.slice_overruns,sd.pending,
         (unsigned long)(sd.queued_bytes/1024),sd.active?" (working)":"",
-        (unsigned long)sd.completed,(unsigned long)sd.failed,(unsigned long)sd.rejected,(unsigned long)sd.cancelled,(unsigned long)sd.coalesced,(unsigned long)sd.max_job_ms);
+        (unsigned long)sd.completed,(unsigned long)sd.failed,(unsigned long)sd.rejected,(unsigned long)sd.cancelled,(unsigned long)sd.coalesced,(unsigned long)sd.max_job_ms,(unsigned long)sd.min_stack_bytes,storage_recovery_reason());
     const auto bus=spi_bus_stats();
     char bus_text[480];
     int bytes=snprintf(bus_text,sizeof(bus_text),"Owner: %s | Waiting: %lu\nActive: %lu us",
@@ -333,7 +333,7 @@ void refresh_details(){
     lv_label_set_text_fmt(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB",
         kb(ex.capacity),kb(ex.used),kb(ex.free),kb(ex.largest),kb(ex.minimum));
 #endif
-    const uint32_t core_stacks=8192+(storage_stats().worker?4096:0)+(gps_service_stats().worker?3072:0);
+    const uint32_t core_stacks=8192+(storage_stats().worker?8192:0)+(gps_service_stats().worker?3072:0);
 #ifndef TWATCH_SIMULATOR
     const auto dram=linked_size(_data_start,_data_end)+linked_size(_bss_start,_bss_end);
     const auto iram=linked_size(_iram_start,_iram_end);
@@ -347,7 +347,7 @@ void refresh_details(){
         kb(accounted_psram),kb(remainder(ex.used,accounted_psram)));
 #endif
     lv_label_set_text_fmt(task_label,
-        "UI / Arduino loop: 8 KiB, core 1\nUI minimum unused: %lu B\nSD worker: %s (4 KiB, core 0)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: two 3 KiB tasks, core 0\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
+        "UI / Arduino loop: 8 KiB, core 1\nUI minimum unused: %lu B\nSD worker: %s (8 KiB, background)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: two 3 KiB tasks, core 0\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
         (unsigned long)d.ui_stack,storage_stats().worker?"present":"not reported",gps_service_stats().worker?"present":"not reported");
     if(baseline_valid){
         lv_label_set_text_fmt(comparison_label,

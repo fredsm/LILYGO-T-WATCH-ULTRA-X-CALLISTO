@@ -148,16 +148,16 @@ bool sd_approval_request(SdApproval choice){
 }
 PanelReply sd_status(){
     sd_panel_tick();auto st=storage_stats();auto usage=storage_usage();
-    if(st.accepting&&!usage.valid&&!usage.pending&&!sd_manager_busy())storage_request_usage();
-    usage=storage_usage();
+    // Full FAT usage scans are explicit, not triggered by polling the Panel.
     PanelReply r;auto& s=r.body;s="{\"status\":";quote(s,sd_panel_message);
+    flag(s,"recovery",storage_recovery_blocked());field(s,"recovery_reason",storage_recovery_reason());
     flag(s,"media",st.media);flag(s,"usb",st.usb_owned);flag(s,"host_active",usb_sd_host_active());
     flag(s,"accepting",st.accepting);flag(s,"remount",storage_needs_remount());
     flag(s,"busy",sd_manager_busy()||st.maintenance_busy);flag(s,"approval",sd_approval!=SdApproval::None);
     flag(s,"usage_valid",usage.valid);flag(s,"usage_pending",usage.pending);
     s+=",\"total\":"+std::to_string(usage.total)+",\"used\":"+std::to_string(usage.used);
     number(s,"generation",st.media_generation);number(s,"queued",st.pending);number(s,"local_users",st.local_users);
-    number(s,"completed",st.completed);number(s,"failed",st.failed);number(s,"rejected",st.rejected);number(s,"cancelled",st.cancelled);number(s,"max_job_ms",st.max_job_ms);
+    number(s,"completed",st.completed);number(s,"failed",st.failed);number(s,"rejected",st.rejected);number(s,"cancelled",st.cancelled);number(s,"max_job_ms",st.max_job_ms);number(s,"min_stack_bytes",st.min_stack_bytes);
     field(s,"maintenance_result",sd_manager_view().message.c_str());s+='}';return r;
 }
 PanelReply status(){

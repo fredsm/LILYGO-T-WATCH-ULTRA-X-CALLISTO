@@ -58,6 +58,11 @@ int main(){
     CHECK(run(SdAction::Delete,"/Moved/renamed.txt")&&run(SdAction::Delete,"/Moved"));
     CHECK(!SD.exists("/Moved"));
     CHECK(run(SdAction::Check)&&!SD.exists("/.twatch-sd-check.tmp"));
+    auto test_file=SD.open("/.twatch-sd-check.tmp",FILE_WRITE);test_file.print("preserve");test_file.close();
+    CHECK(!run(SdAction::Check)&&SD.exists("/.twatch-sd-check.tmp"));
+    CHECK(*sim_sd_files["/.twatch-sd-check.tmp"]=="preserve");
+    CHECK(SD.remove("/.twatch-sd-check.tmp"));
+    CHECK(!storage_recovery_blocked());
     // Pagination and non-overwrite.
     CHECK(run(SdAction::CreateFolder,"/","Many"));
     for(unsigned i=0;i<SD_MANAGER_PAGE_SIZE+1;++i){char name[20];snprintf(name,sizeof(name),"item%03u",i);CHECK(run(SdAction::CreateFile,"/Many",name));}

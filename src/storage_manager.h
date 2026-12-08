@@ -8,10 +8,20 @@ enum class StorageMode : uint8_t { Replace, Append };
 using StorageJobFn = bool (*)(const char* path, const void* data, size_t bytes);
 struct StorageStats {
     uint32_t accepted=0, completed=0, failed=0, rejected=0, cancelled=0, coalesced=0;
-    uint32_t max_job_ms=0, queued_bytes=0, media_generation=0;
+    uint32_t max_job_ms=0, queued_bytes=0, media_generation=0, min_stack_bytes=0;
     unsigned pending=0, local_users=0;
     bool active=false, media=false, usb_owned=false, accepting=false, worker=false, maintenance_busy=false;
 };
+// Crash guard stored in internal NVS, never on the SD card. The guard is
+// armed before explicit maintenance/backup/mount and cleared only on return.
+enum class StorageRisk:uint8_t { None, UnknownReset, Mount, HealthCheck, Maintenance, BackupCreate, BackupInspect, BackupRestore };
+void storage_recovery_begin(bool abnormal_reset);
+bool storage_recovery_blocked();
+const char* storage_recovery_reason();
+bool storage_recovery_start(StorageRisk risk,bool explicit_mount_retry=false);
+void storage_recovery_finish(bool mount_ok=true);
+bool storage_recovery_request_retry();
+bool storage_recovery_take_retry();
 void storage_init(bool media);
 void* storage_allocate(size_t bytes); // free() compatible (>=1 KiB: PSRAM only, may return null)
 bool storage_submit_owned(const char* path, void* data, size_t bytes, StorageJobFn fn);
@@ -59,6 +69,20 @@ bool storage_usb_owned();
 bool storage_needs_remount(); // host may have modified FAT; local gate stays closed
 void storage_media_removed(); // stop accepting; queued jobs are cancelled
 void storage_media_inserted();
+// An exclusive synchronous lease is for configuration backup/restore only.
+// Nested StorageAccess on the owning task is permitted, but other callers
+// and the FIFO cannot open files or claim USB during the transaction.
+bool storage_exclusive_acquire();
+void storage_exclusive_release();
+class StorageExclusiveAccess {
+    bool held_;
+public:
+    StorageExclusiveAccess():held_(storage_exclusive_acquire()){}
+    ~StorageExclusiveAccess(){if(held_)storage_exclusive_release();}
+    explicit operator bool() const{return held_;}
+    StorageExclusiveAccess(const StorageExclusiveAccess&)=delete;
+    StorageExclusiveAccess& operator=(const StorageExclusiveAccess&)=delete;
+};
 bool storage_idle();
 void storage_suspend();       // stop accepting; drain accepted jobs
 void storage_resume();

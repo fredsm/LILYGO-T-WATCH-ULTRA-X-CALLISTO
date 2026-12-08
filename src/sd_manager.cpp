@@ -15,7 +15,7 @@ namespace {
 constexpr unsigned max_path=255,max_name=96;
 struct Request {SdAction action;char path[max_path+1],name[max_name+1];unsigned page;};
 SdView worker_view,view;
-bool pending=false;
+bool pending=false,guarded=false;
 bool valid_name(const std::string& name){
     if(name.empty()||name.size()>max_name||name=="."||name==".."||name.back()=='.'||name.back()==' ')return false;
     for(unsigned char c:name)if(c<32||c==127||strchr("<>:\"/\\|?*",c))return false;
@@ -123,11 +123,17 @@ bool format_card(){
 bool health_check(){
     constexpr char path[]="/.twatch-sd-check.tmp";
     if(SD.exists(path)){worker_view.message="Test file already exists; remove it manually first.";return false;}
-    uint8_t expected[512],actual[512];
-    for(unsigned i=0;i<sizeof(expected);++i)expected[i]=uint8_t(i^0xa5);
+    // FAT + SPI already require substantial stack. Keep the two sectors
+    // in PSRAM rather than adding a kilobyte to the SD worker's stack.
+    constexpr size_t sector=512;
+    auto* buffer=static_cast<uint8_t*>(storage_allocate(sector*2));
+    if(!buffer){worker_view.message="Not enough memory for read/write test.";return false;}
+    auto* expected=buffer;auto* actual=buffer+sector;
+    for(unsigned i=0;i<sector;++i)expected[i]=uint8_t(i^0xa5);
     auto f=SD.open(path,FILE_WRITE);
-    bool ok=f&&f.write(expected,sizeof(expected))==sizeof(expected);f.close();
-    if(ok){f=SD.open(path,FILE_READ);ok=f&&f.read(actual,sizeof(actual))==sizeof(actual)&&memcmp(actual,expected,sizeof(actual))==0;f.close();}
+    bool ok=f&&f.write(expected,sector)==sector;if(f)f.flush();f.close();
+    if(ok){f=SD.open(path,FILE_READ);ok=f&&f.read(actual,sector)==sector&&memcmp(actual,expected,sector)==0;f.close();}
+    free(buffer);
     if(SD.exists(path)&&!SD.remove(path))ok=false;
     worker_view.message=ok?"Read/write verification passed.":"Read/write verification failed.";
     return ok;
@@ -158,7 +164,10 @@ bool execute(const char*,const void* data,size_t bytes){
             break;
         case SdAction::Check:ok=health_check();break;
     }
-    if(storage_stats().media){worker_view.total=SD.totalBytes();worker_view.used=SD.usedBytes();}
+    // Never scan the FAT allocation table as an implicit part of a write
+    // test, rename, delete, or directory listing. Usage is a separate job.
+    const auto usage=storage_usage();
+    if(usage.valid){worker_view.total=usage.total;worker_view.used=usage.used;}
     worker_view.success=ok;
     if(worker_view.message.empty())worker_view.message=ok?"Completed.":"Operation failed (missing, exists, or not empty).";
     return ok;
@@ -175,16 +184,23 @@ bool sd_manager_start(SdAction action,const std::string& path,const std::string&
     if(!browser)storage_release_image_cache();
     auto* req=static_cast<Request*>(storage_allocate(sizeof(Request)));if(!req)return false;
     *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;
+    const bool mutation=action!=SdAction::List;
+    if(mutation&&!storage_recovery_start(action==SdAction::Check?StorageRisk::HealthCheck:StorageRisk::Maintenance)){
+        free(req);return false;
+    }
+    guarded=mutation;
     worker_view=SdView{};
     pending=browser?storage_submit_browser_owned(req,sizeof(Request),execute,expected_generation):
         storage_submit_maintenance_owned(req,sizeof(Request),execute,expected_generation);
+    if(!pending&&guarded){storage_recovery_finish();guarded=false;}
     return pending;
 }
 bool sd_manager_busy(){return pending;}
 bool sd_manager_poll(){
     if(!pending)return false;
     auto state=storage_maintenance_status();if(state.busy)return false;
-    pending=false;view=std::move(worker_view);
+    pending=false;if(guarded){storage_recovery_finish();guarded=false;}
+    view=std::move(worker_view);
     if(!state.success&&view.success)view.message="Card removed or operation cancelled.";
     view.success=state.success;
     if(view.message.empty())view.message="Card removed or operation cancelled.";

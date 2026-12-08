@@ -88,6 +88,31 @@ int main(){
     overflow.print(big);
     CHECK(!overflow.commit("/Test/overflow",StorageMode::Replace));
     CHECK(!SD.exists("/Test/overflow"));
+    // An interrupted explicit maintenance operation survives a simulated
+    // restart; even a normal reset cannot re-enable automatic SD mounting.
+    CHECK(storage_recovery_start(StorageRisk::HealthCheck));
+    storage_recovery_begin(false);CHECK(storage_recovery_blocked());
+    CHECK(strstr(storage_recovery_reason(),"read/write")!=nullptr);
+    CHECK(!storage_recovery_start(StorageRisk::Mount));
+    CHECK(storage_recovery_request_retry()&&storage_recovery_take_retry()&&!storage_recovery_take_retry());
+    CHECK(storage_recovery_start(StorageRisk::Mount,true));storage_recovery_finish(false);
+    storage_recovery_begin(false);CHECK(storage_recovery_blocked());
+    CHECK(storage_recovery_start(StorageRisk::Mount,true));storage_recovery_finish(true);
+    storage_recovery_begin(false);CHECK(!storage_recovery_blocked());
+    // An ordinary I/O failure returned to the caller must not quarantine.
+    CHECK(storage_recovery_start(StorageRisk::BackupRestore));storage_recovery_finish();
+    storage_recovery_begin(false);CHECK(!storage_recovery_blocked());
+    storage_recovery_begin(true);CHECK(storage_recovery_blocked());
+    CHECK(storage_recovery_start(StorageRisk::Mount,true));storage_recovery_finish(true);
+    {
+        StorageExclusiveAccess backup;CHECK(bool(backup)&&!storage_idle());
+        StorageAccess nested;CHECK(bool(nested));
+        CHECK(!storage_try_usb_claim()&&!storage_submit_write("/Test/a","x",1,StorageMode::Append));
+    }
+    CHECK(storage_idle());
+    CHECK(storage_submit_write("/Test/a","stale",5,StorageMode::Append));
+    storage_media_removed();storage_media_inserted();
+    CHECK(storage_sim_pump()&&*sim_sd_files["/Test/a"]=="onetwo");
     auto s=storage_stats();
     CHECK(s.accepted==s.completed+s.failed+s.cancelled+s.coalesced);
     return 0;

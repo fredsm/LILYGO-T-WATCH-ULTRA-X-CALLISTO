@@ -48,6 +48,7 @@ void start(SdAction a,const std::string& path="/",const std::string& name="",uns
             awaiting_remount=true;
             message=state.usb_owned?"USB drive is mounted. Open USB SD to unmount.":"Waiting for SD card to remount...";
         }
+        else if(storage_recovery_blocked())message=storage_recovery_reason();
         else if(!state.media)message="No mounted SD card.";
         else if(!state.worker)message="Storage worker unavailable.";
         else if(generation!=state.media_generation)message=directory=="/"?"Card changed. Refresh folder.":"Card changed. Reopen the folder from its parent.";
@@ -107,11 +108,22 @@ void render(){
     if(!screen)return;
     editor_close();lv_obj_clean(screen);lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
     auto* title=label("SD MANAGER",0x00cc88);lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);
-    auto st=storage_stats();const auto& view=sd_manager_view();
-    const char* state=st.usb_owned?"USB owns card":st.media?"Card mounted":"No mounted SD card";
+    auto st=storage_stats();const auto& view=sd_manager_view();const auto usage=storage_usage();
+    const char* state=storage_recovery_blocked()?"SD RECOVERY - card isolated":st.usb_owned?"USB owns card":st.media?"Card mounted":"No mounted SD card";
     char info[160];snprintf(info,sizeof(info),"%s\n%.2f GB total | %.2f GB used | %.2f GB free",state,
-        double(view.total)/1e9,double(view.used)/1e9,double(view.total>=view.used?view.total-view.used:0)/1e9);
-    label(st.media&&!st.usb_owned?info:state,0x65caff);
+        double(usage.total)/1e9,double(usage.used)/1e9,double(usage.total>=usage.used?usage.total-usage.used:0)/1e9);
+    label(st.media&&!st.usb_owned&&usage.valid?info:state,0x65caff);
+    if(storage_recovery_blocked()){
+        label(storage_recovery_reason(),0xffaa66);
+        label("Automatic mounting is paused to prevent a reboot loop. Check the card, then retry once. No format is performed.");
+        button("Retry SD mount",[](lv_event_t*){
+            if(storage_recovery_request_retry()){message="Single mount attempt requested. If it fails, recovery stays enabled.";awaiting_remount=true;}
+            render();
+        });
+        if(!message.empty())label(message.c_str());
+        return;
+    }
+    if(st.media&&!usage.valid&&!st.usb_owned)label(usage.pending?"Measuring card usage...":"Capacity not measured; refresh in Storage health.");
     if(!message.empty())label(message.c_str());
     if(waiting){label("Please wait. Do not remove the card.",0xffcc66);return;}
     if(mode==Mode::ConfirmFormat){
@@ -145,7 +157,7 @@ void render(){
             st.worker?"ready":"unavailable",st.pending,st.local_users,(unsigned long)st.completed,(unsigned long)st.failed,(unsigned long)st.rejected,(unsigned long)st.cancelled,(unsigned long)st.max_job_ms);
         label(detail);label("Read/write test uses a temporary file; does not measure card wear.");
         button("Run read/write test",[](lv_event_t*){start(SdAction::Check);});
-        button("Refresh status",[](lv_event_t*){render();});
+        button("Refresh usage / status",[](lv_event_t*){message=storage_request_usage()?"Usage refresh requested.":"Usage refresh unavailable.";render();});
         button("Return to files",[](lv_event_t*){request_list(directory,page);});return;
     }
     label(("Folder: "+directory).c_str(),0x65ffb4);
@@ -177,12 +189,16 @@ void render(){
     }
 }
 void tick(lv_timer_t*){
-    if(!sd_manager_poll()){
+    static bool was_usage_pending=false;
+    const bool usage_pending=storage_usage().pending;
+    const bool usage_finished=was_usage_pending&&!usage_pending;was_usage_pending=usage_pending;
+    if(!waiting||!sd_manager_poll()){
         if(sd_manager_screen_is_active()&&!waiting&&!editor){
             auto state=storage_stats();
             if(awaiting_remount&&mode==Mode::Browse&&state.accepting){
                 awaiting_remount=false;request_list(directory,page);return;
             }
+            if(usage_finished&&mode==Mode::Health){render();return;}
             if(loaded&&listing_generation!=state.media_generation){loaded=false;mode=Mode::Browse;message=directory=="/"?"Card changed. Refresh folder.":"Card changed. Reopen the folder from its parent.";render();}
         }
         return;
@@ -221,9 +237,9 @@ void sd_manager_screen_show(){
     if(sd_manager_busy()){render();return;}
     waiting=false;operation_message.clear();
     const auto state=storage_stats();
-    awaiting_remount=state.usb_owned||storage_needs_remount();
+    awaiting_remount=state.usb_owned||storage_needs_remount()||storage_recovery_blocked();
     if(awaiting_remount){
-        loaded=false;message=state.usb_owned?"USB drive mounted. Unmount before browsing.":"Waiting for SD card to remount...";
+        loaded=false;message=storage_recovery_blocked()?storage_recovery_reason():state.usb_owned?"USB drive mounted. Unmount before browsing.":"Waiting for SD card to remount...";
         render();return;
     }
     request_list(directory,page);

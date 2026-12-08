@@ -22,10 +22,21 @@
 #include <new>
 namespace {
 constexpr const char* dir="/Backups";
+struct BackupGuard {
+    bool armed;
+    explicit BackupGuard(StorageRisk risk):armed(storage_recovery_start(risk)){}
+    ~BackupGuard(){if(armed)storage_recovery_finish();}
+    explicit operator bool()const{return armed;}
+};
+bool acquire_message(const StorageExclusiveAccess& lease,std::string& why){
+    if(lease)return true;
+    why=storage_recovery_blocked()?storage_recovery_reason():"SD busy/unavailable; try again";
+    return false;
+}
 bool memory_ok(bool restore,std::string& why){
 #ifndef TWATCH_SIMULATOR
-    if(tw_memory::largest_internal()<CONFIG_BACKUP_MAX+1024||
-       heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<(restore?40:24)*1024){
+    if(tw_memory::largest_internal()<CONFIG_BACKUP_MAX+4096||
+       heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<(restore?56:40)*1024){
         why="Not enough free memory; stop other tools and retry";return false;
     }
 #endif
@@ -119,7 +130,15 @@ bool read_file(const char* name,std::string& f,std::string& why){
     StorageAccess lease;if(!lease){why="SD unavailable";return false;}
     auto file=SD.open(path(name).c_str(),FILE_READ);
     if(!file||!file.size()||file.size()>CONFIG_BACKUP_MAX){why="Backup missing or too large";return false;}
-    f.resize(file.size());bool ok=file.read(reinterpret_cast<uint8_t*>(&f[0]),f.size())==f.size();file.close();
+    f.resize(file.size());bool ok=true;
+    for(size_t i=0;ok&&i<f.size();i+=512){
+        size_t n=std::min(size_t(512),f.size()-i);
+        ok=file.read(reinterpret_cast<uint8_t*>(&f[i]),n)==n;
+#ifndef TWATCH_SIMULATOR
+        delay(1);
+#endif
+    }
+    file.close();
     if(!ok)why="Backup read failed";return ok;
 }
 bool write_file(const Snapshot& s,std::string& name,bool recovery,std::string& why){
@@ -132,7 +151,15 @@ bool write_file(const Snapshot& s,std::string& name,bool recovery,std::string& w
     auto dest=path(n);std::string tmp=dest+".tmp";
     SD.remove(tmp.c_str());auto file=SD.open(tmp.c_str(),FILE_WRITE);
     if(!file){why="Backup write failed";return false;}
-    bool ok=file.write(reinterpret_cast<const uint8_t*>(data.data()),data.size())==data.size();file.flush();file.close();
+    bool ok=true;
+    for(size_t i=0;ok&&i<data.size();i+=512){
+        size_t n=std::min(size_t(512),data.size()-i);
+        ok=file.write(reinterpret_cast<const uint8_t*>(data.data()+i),n)==n;
+#ifndef TWATCH_SIMULATOR
+        delay(1);
+#endif
+    }
+    if(ok)file.flush();file.close();
     if(ok){
         auto read=SD.open(tmp.c_str(),FILE_READ);ok=read&&read.size()==data.size();
         uint8_t buf[256];for(size_t i=0;ok&&i<data.size();i+=sizeof(buf)){size_t n=std::min(sizeof(buf),data.size()-i);ok=read.read(buf,n)==n&&!memcmp(buf,data.data()+i,n);}
@@ -181,18 +208,22 @@ bool config_backup_list(std::vector<std::string>& names,unsigned page,bool* more
     std::sort(names.begin(),names.end());return true;
 }
 bool config_backup_create(std::string& name,std::string& why){
-    if(!storage_idle()){why="SD busy; try again";return false;}
     if(!memory_ok(false,why))return false;
+    StorageExclusiveAccess lease;if(!acquire_message(lease,why))return false;
+    BackupGuard guard(StorageRisk::BackupCreate);if(!guard){why="Cannot arm SD recovery guard";return false;}
     Snapshot s;if(!capture(s)){why="Configuration unavailable";return false;}return write_file(s,name,false,why);
 }
 bool config_backup_inspect(const char* name,std::string& why){
     if(!memory_ok(false,why))return false;
+    StorageExclusiveAccess lease;if(!acquire_message(lease,why))return false;
+    BackupGuard guard(StorageRisk::BackupInspect);if(!guard){why="Cannot arm SD recovery guard";return false;}
     std::string data;Snapshot s;return read_file(name,data,why)&&decode(data,s,why);
 }
 bool config_backup_restore(const char* name,std::string& why){
     if(webpanel_is_running()){why="Stop Panel before restoring";return false;}
-    if(!storage_idle()){why="SD busy; try again";return false;}
     if(!memory_ok(true,why))return false;
+    StorageExclusiveAccess lease;if(!acquire_message(lease,why))return false;
+    BackupGuard guard(StorageRisk::BackupRestore);if(!guard){why="Cannot arm SD recovery guard";return false;}
     std::string data;Snapshot desired,previous;
     if(!read_file(name,data,why)||!decode(data,desired,why))return false;
     std::string().swap(data);

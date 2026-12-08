@@ -13,7 +13,7 @@ FUNCTIONS = (
     'update_analog_clock', 'build_lora_indicator',
     'realign_status_icons', 'update_battery', 'layout_battery_indicators',
     'update_lora_indicator', 'update_bt_indicator', 'update_wifi_indicator',
-    'update_sd_indicator', 'update_nfc_indicator', 'update_wardriver_indicator',
+    'mount_sd_once', 'update_sd_indicator', 'update_nfc_indicator', 'update_wardriver_indicator',
     'clock_screen_set_lora_active', 'clock_screen_set_gps_active',
     'clock_screen_set_sat_count',
     'build_clock_icon', 'resize_clock_text', 'update_clock',

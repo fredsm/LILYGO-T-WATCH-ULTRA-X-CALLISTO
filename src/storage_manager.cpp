@@ -4,12 +4,15 @@
 #include <new>
 #include <SD.h>
 #include <Arduino.h>
+#include <Preferences.h>
+#include <atomic>
 #include <lvgl.h>
 #include <src/misc/cache/instance/lv_image_cache.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef TWATCH_SIMULATOR
 #include <mutex>
+#include <thread>
 #else
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
@@ -24,11 +27,26 @@ struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool main
 // Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
 Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
-bool media=true, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
+bool media=false, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
 size_t in_flight_bytes=0;
 StorageStats stats;
 StorageUsage usage;
 StorageMaintenance maintenance;
+std::atomic<bool> recovery_blocked{false},recovery_retry{false};
+std::atomic<StorageRisk> recovery_previous{StorageRisk::None},recovery_inflight{StorageRisk::None};
+#ifdef TWATCH_SIMULATOR
+using Owner=std::thread::id;
+Owner caller(){return std::this_thread::get_id();}
+#else
+using Owner=TaskHandle_t;
+Owner caller(){return xTaskGetCurrentTaskHandle();}
+#endif
+Owner exclusive_owner{};
+bool sync_exclusive=false;
+bool save_risk(StorageRisk risk){
+    Preferences p;if(!p.begin("sd_recovery",false))return false;
+    bool ok=p.putUInt("risk",static_cast<uint32_t>(risk))==sizeof(uint32_t);p.end();return ok;
+}
 #ifdef TWATCH_SIMULATOR
 std::mutex mux;
 using Guard=std::lock_guard<std::mutex>;
@@ -38,8 +56,8 @@ portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~Guard(){portEXIT_CRITICAL(&m_);} portMUX_TYPE& m_; };
 TaskHandle_t worker=nullptr;
 #endif
-bool local_allowed(){return media && !suspended && !usb && !remount && !maintenance.exclusive;}
-bool idle(){return !count && !active && !local_users && !usb_io && !usb;}
+bool local_allowed(){return media && !suspended && !usb && !remount && !maintenance.exclusive&&!sync_exclusive;}
+bool idle(){return !count && !active && !local_users && !usb_io && !usb && !sync_exclusive;}
 void notify_worker(){
 #ifndef TWATCH_SIMULATOR
     if(worker)xTaskNotifyGive(worker);
@@ -56,11 +74,14 @@ bool run_one(){
         Guard guard(mux);
         if(!count || active)return false;
         job=jobs[head];head=(head+1)%capacity;--count;active=true;
-        execute=media && !usb && (!job.maintenance||job.generation==stats.media_generation);
+        execute=media && !usb && job.generation==stats.media_generation;
     }
     uint32_t start=millis();
     bool ok=execute && job.fn(job.path,job.data,job.bytes);
     release_payload(job.data,job.bytes,job.sensitive);
+#ifndef TWATCH_SIMULATOR
+    const uint32_t stack_bytes=uxTaskGetStackHighWaterMark(nullptr);
+#endif
     {
         Guard guard(mux);
         active=false;in_flight_bytes-=job.bytes;
@@ -71,6 +92,9 @@ bool run_one(){
         else ++stats.failed;
         uint32_t elapsed=millis()-start;
         if(elapsed>stats.max_job_ms)stats.max_job_ms=elapsed;
+#ifndef TWATCH_SIMULATOR
+        if(!stats.min_stack_bytes||stack_bytes<stats.min_stack_bytes)stats.min_stack_bytes=stack_bytes;
+#endif
     }
     if(job.completion)job.completion(execute&&ok);
     return true;
@@ -173,6 +197,60 @@ lv_fs_res_t dir_close(lv_fs_drv_t* d,void* f){
 }
 }
 
+void storage_recovery_begin(bool abnormal_reset){
+    Preferences p;uint32_t saved=0;
+    if(p.begin("sd_recovery",true)){saved=p.getUInt("risk",0);p.end();}
+    auto risk=saved<=unsigned(StorageRisk::BackupRestore)?StorageRisk(saved):StorageRisk::UnknownReset;
+    if(abnormal_reset&&risk==StorageRisk::None){
+        risk=StorageRisk::UnknownReset;save_risk(risk);
+    }
+    recovery_previous.store(risk);recovery_blocked.store(risk!=StorageRisk::None);
+    recovery_inflight.store(StorageRisk::None);recovery_retry.store(false);
+}
+bool storage_recovery_blocked(){return recovery_blocked.load();}
+const char* storage_recovery_reason(){
+    switch(recovery_previous.load()){
+        case StorageRisk::Mount:return "SD mount interrupted or failed";
+        case StorageRisk::HealthCheck:return "SD read/write test interrupted";
+        case StorageRisk::Maintenance:return "SD maintenance interrupted";
+        case StorageRisk::BackupCreate:return "Backup creation interrupted";
+        case StorageRisk::BackupInspect:return "Backup inspection interrupted";
+        case StorageRisk::BackupRestore:return "Configuration restore interrupted";
+        case StorageRisk::UnknownReset:return "Unexpected reset; SD isolated as a precaution";
+        default:return "SD recovery inactive";
+    }
+}
+bool storage_recovery_start(StorageRisk risk,bool retry){
+    if(risk==StorageRisk::None||risk==StorageRisk::UnknownReset||
+       (storage_recovery_blocked()&&!(retry&&risk==StorageRisk::Mount)))return false;
+    StorageRisk expected=StorageRisk::None;
+    if(!recovery_inflight.compare_exchange_strong(expected,risk))return false;
+    if(save_risk(risk))return true;
+    recovery_inflight.store(StorageRisk::None);
+    if(risk==StorageRisk::Mount){recovery_previous.store(risk);recovery_blocked.store(true);}
+    return false; // Never begin a risky operation without a durable guard.
+}
+void storage_recovery_finish(bool mount_ok){
+    auto risk=recovery_inflight.exchange(StorageRisk::None);
+    if(risk==StorageRisk::None)return;
+    if(risk==StorageRisk::Mount&&!mount_ok){
+        recovery_previous.store(risk);recovery_blocked.store(true);return;
+    }
+    // A normal return, even an ordinary I/O error, is not an interrupted job.
+    // If NVS cannot clear the marker, the next boot remains conservative.
+    if(save_risk(StorageRisk::None)){
+        recovery_previous.store(StorageRisk::None);recovery_blocked.store(false);
+    }else if(risk==StorageRisk::Mount){
+        recovery_previous.store(risk); // still mounted for this session
+        recovery_blocked.store(false);
+    }
+}
+bool storage_recovery_request_retry(){
+    if(!storage_recovery_blocked()||recovery_inflight.load()!=StorageRisk::None)return false;
+    recovery_retry.store(true);return true;
+}
+bool storage_recovery_take_retry(){return recovery_retry.exchange(false);}
+
 void storage_init(bool present){
     // Startup is single-owner; no allocator is called under the queue lock.
     if(!jobs){
@@ -182,7 +260,7 @@ void storage_init(bool present){
     {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
     if(present)initialize_sd_folders();
 #ifndef TWATCH_SIMULATOR
-    if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",4096,nullptr,&worker)!=pdPASS)worker=nullptr;
+    if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",8192,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
 }
 void* storage_allocate(size_t bytes){
@@ -210,7 +288,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
         if(preference){
             for(unsigned i=0;i<count;++i){
                 Job& j=jobs[(head+i)%capacity];
-                if(j.fn==fn && strcmp(j.path,path)==0 && bytes<=budget-in_flight_bytes+j.bytes){
+                if(j.fn==fn && j.generation==stats.media_generation && strcmp(j.path,path)==0 && bytes<=budget-in_flight_bytes+j.bytes){
                     superseded=j.data;in_flight_bytes=in_flight_bytes-j.bytes+bytes;
                     j.data=data;j.bytes=bytes;++stats.accepted;++stats.coalesced;ok=true;break;
                 }
@@ -219,7 +297,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.sensitive=false;j.completion=nullptr;
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=nullptr;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
@@ -298,7 +376,9 @@ bool storage_request_usage(){
 }
 StorageUsage storage_usage(){Guard guard(mux);return usage;}
 bool storage_local_acquire(){
-    Guard guard(mux);if(!local_allowed())return false;++local_users;return true;
+    Guard guard(mux);
+    const bool owned=sync_exclusive&&exclusive_owner==caller()&&media&&!suspended&&!usb&&!remount;
+    if(!local_allowed()&&!owned)return false;++local_users;return true;
 }
 void storage_local_release(){Guard guard(mux);if(local_users)--local_users;}
 bool storage_try_usb_claim(){
@@ -321,12 +401,19 @@ void storage_usb_io_release(){
 bool storage_usb_owned(){Guard guard(mux);return usb;}
 bool storage_needs_remount(){Guard guard(mux);return remount;}
 void storage_media_removed(){
-    {Guard guard(mux);media=false;usage.valid=false;++stats.media_generation;}
+    {Guard guard(mux);if(media)++stats.media_generation;media=false;usage.valid=false;}
     notify_worker();
 }
 void storage_media_inserted(){
     {Guard guard(mux);media=true;remount=false;++stats.media_generation;}
     initialize_sd_folders();
+}
+bool storage_exclusive_acquire(){
+    Guard guard(mux);if(!local_allowed()||!idle())return false;
+    exclusive_owner=caller();sync_exclusive=true;return true;
+}
+void storage_exclusive_release(){
+    Guard guard(mux);if(sync_exclusive&&exclusive_owner==caller()){sync_exclusive=false;exclusive_owner=Owner{};usage.valid=false;}
 }
 bool storage_idle(){Guard guard(mux);return idle();}
 void storage_suspend(){Guard guard(mux);suspended=true;}

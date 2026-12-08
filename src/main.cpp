@@ -502,63 +502,75 @@ static void update_wifi_indicator()
 // Initialized in setup() to match the state after instance.begin().
 static bool sd_was_ready = false;
 
+// A single guarded mount attempt. Do not repeatedly power/mount a failed
+// card; an explicit Retry from SD Manager is the only recovery admission.
+static bool mount_sd_once(bool initial,bool retry=false){
+    const auto before=i2c_bus_failures();
+#ifndef TWATCH_SIMULATOR
+    instance.io.pinMode(EXPANDS_SD_DET,INPUT);
+#endif
+    const bool inserted=instance.io.digitalRead(EXPANDS_SD_DET)==LOW;
+    if(!inserted||i2c_bus_failures()!=before||!storage_recovery_start(StorageRisk::Mount,retry)){
+        if(initial)storage_init(false);
+        return false;
+    }
+#ifndef TWATCH_SIMULATOR
+    instance.powerControl(POWER_SD_CARD,true);
+    delay(30);
+#endif
+    bool ok=instance.installSD();
+    if(initial)storage_init(ok);
+    else if(ok)storage_media_inserted();
+    else storage_media_removed();
+    if(!ok){instance.uninstallSD();
+#ifndef TWATCH_SIMULATOR
+        instance.powerControl(POWER_SD_CARD,false);
+#endif
+    }
+    storage_recovery_finish(ok);
+#ifndef TWATCH_SIMULATOR
+    Serial.printf("[sd] guarded mount: %s\n",ok?"ready":storage_recovery_reason());
+#endif
+    return ok;
+}
+
 static void update_sd_indicator()
 {
-    // Combined "is the SD writable by us?" — both insertion and USB-SD
-    // claim state matter. Tracked here (rather than just sd_was_ready)
-    // so the settings nudge below also fires when the host computer
-    // mounts/unmounts the card over USB-MSC.
     static bool prev_usable = false;
-    bool prev_ready  = sd_was_ready;
+    const bool prev_ready=sd_was_ready;
     if (!i2c_bus_ready(0x20)) return;
-    if (sd_was_ready) {
-        // Use the physical card-detect pin on XL9555 IO10 (active-LOW) for removal.
-        // This is a live I2C read, unlike SD.sectorSize() which is cached at mount time.
-        const auto before = i2c_bus_failures();
-        const bool removed = !storage_stats().media || instance.io.digitalRead(EXPANDS_SD_DET) == HIGH;
-        if (i2c_bus_failures() != before) return; // unknown, not removed
-        if (removed) {
-            storage_media_removed();
-            usb_sd_stop();
-            wardriver_stop();
-            mic_rec_stop();
+    if(storage_recovery_blocked()){
+        // Quarantine is persisted across reboot, including a failed retry.
+        // Never implicitly remount from a periodic status refresh.
+        if(storage_idle()&&storage_recovery_take_retry())
+            sd_was_ready=mount_sd_once(false,true);
+    }else if(sd_was_ready){
+        const auto before=i2c_bus_failures();
+        const bool removed=!storage_stats().media||instance.io.digitalRead(EXPANDS_SD_DET)==HIGH;
+        if(i2c_bus_failures()!=before)return;
+        if(removed){
+            storage_media_removed();usb_sd_stop();wardriver_stop();mic_rec_stop();
             storage_release_image_cache();
-            // Never tear down the card driver underneath an in-flight write,
-            // open LVGL file, or TinyUSB raw sector callback.
-            if (storage_idle()) {
+            if(storage_idle()){
                 instance.uninstallSD();
-                sd_was_ready = false;
+#ifndef TWATCH_SIMULATOR
+                instance.powerControl(POWER_SD_CARD,false);
+#endif
+                sd_was_ready=false;
             }
-        } else if (storage_needs_remount() && storage_idle()) {
-            // Host raw writes bypass the FAT cache. Refresh the filesystem
-            // before allowing any new local file or background job.
-            instance.uninstallSD();
-            sd_was_ready=instance.installSD();
-            if(sd_was_ready)storage_media_inserted();
-            else storage_media_removed();
+        }else if(storage_needs_remount()&&storage_idle()){
+            instance.uninstallSD();sd_was_ready=mount_sd_once(false);
         }
-    } else {
-        // Poll for insertion: installSD() reads the physical card-detect pin on
-        // XL9555 IO10 before attempting SD.begin(), so it returns false fast
-        // when no card is present without stressing the SPI bus.
-        if (instance.installSD()) {
-            sd_was_ready = true;
-            storage_media_inserted();
-        }
+    }else if(storage_idle()){
+        sd_was_ready=mount_sd_once(false);
     }
-    lv_color_t color = sd_was_ready && storage_stats().media
-        ? lv_color_make(0x00, 0xFF, 0x80)  // green — card mounted
-        : lv_color_make(0x33, 0x33, 0x33); // gray  — no card
-    lv_obj_set_style_text_color(sd_indicator, color, LV_PART_MAIN);
-
-    // On any SD-usability state edge (card insert/eject *or* USB-SD
-    // claim/release), nudge the settings screen so it can grey out /
-    // re-enable the "Screenshot long press" toggle accordingly.
-    const auto state = storage_stats();
-    bool now_usable = state.accepting || (state.maintenance_busy && state.media && !state.usb_owned);
-    if (now_usable != prev_usable || sd_was_ready != prev_ready)
-        settings_screen_apply_sd_state();
-    prev_usable = now_usable;
+    lv_color_t color=storage_recovery_blocked()?lv_color_make(0xFF,0x66,0x33):
+        sd_was_ready&&storage_stats().media?lv_color_make(0x00,0xFF,0x80):lv_color_make(0x33,0x33,0x33);
+    lv_obj_set_style_text_color(sd_indicator,color,LV_PART_MAIN);
+    const auto state=storage_stats();
+    bool now_usable=state.accepting||(state.maintenance_busy&&state.media&&!state.usb_owned);
+    if(now_usable!=prev_usable||sd_was_ready!=prev_ready)settings_screen_apply_sd_state();
+    prev_usable=now_usable;
 }
 
 static void update_nfc_indicator()
@@ -1465,6 +1477,7 @@ void setup()
 {
     boot_recovery_begin();
     boot_risk_capture();
+    storage_recovery_begin(boot_recovery_active());
     encryption::init(); // Seed secure RNG before ADC/radio initialization.
     WiFi.persistent(false); // Do not store new station passwords in driver NVS.
     radio_manager_init();
@@ -1507,7 +1520,7 @@ void setup()
     spi_bus_init();
     // The vendor MSC setup exposes/formats FFat; keep internal layout
     // private. The SD-only USB reader is initialized separately below.
-    instance.begin(NO_INIT_FATFS);
+    instance.begin(NO_INIT_FATFS | NO_HW_SD); // SD rail/mount owned by guarded mount below
     sx1262_power_boot_off();
     instance.powerControl(POWER_NFC, false); // ensure NFC is off on boot
     // GPS switch starts OFF; don't leave the boot-probed UART/rail powered.
@@ -1547,7 +1560,10 @@ void setup()
     // Register the USB Mass Storage interface and start the USB stack. Must run
     // after instance.begin() mounts the SD card; the card stays hidden from the
     // host until the USB SD screen mounts it.
-    storage_init(instance.isCardReady());
+    if(storage_recovery_blocked()){
+        storage_init(false);
+        Serial.printf("[sd] recovery quarantine: %s\n",storage_recovery_reason());
+    }else sd_was_ready=mount_sd_once(true);
     vault::init();
     storage_bind_lvgl();
     tool_policy_load();
@@ -2026,7 +2042,7 @@ void setup()
     pinMode(0, INPUT_PULLUP);
     attachInterrupt(0, on_back_btn_isr, FALLING);
 
-    sd_was_ready = instance.isCardReady(); // sync with whatever instance.begin() mounted
+    // sd_was_ready is tracked solely by the guarded mount lifecycle.
     // Pull persisted meshtastic channel state off the SD card now
     // that it's mounted. Safe before LoRa is enabled - channels are
     // just data; meshtastic_set_active() reads from s_channels when
