@@ -306,7 +306,10 @@ function layoutView(raw,tools,status,defaults){
         details.append(summary,label,legacy,box);area.append(details);stacks[sk]={toggle,list};
         function redraw(){
             box.hidden=!toggle.checked;legacy.hidden=toggle.checked;
-            summary.textContent=human(key)+' · '+(toggle.checked?list.length+' selected':'Legacy: '+(key==='swipe_left'&&el.value==='time'?'Shortcuts → Time':human(el.value)));
+            const sequence=toggle.checked?list:legacyStack(el.value);
+            const name=x=>({wifi_radio:'WiFi',gps:'GPS',lora:'LoRa',nfc:'NFC'}[x]||human(x));
+            const chain=sequence.map(name).join(' → ');
+            summary.textContent=human(key)+' · '+(toggle.checked?(key==='power'&&chain?'Custom: '+chain:list.length+' selected'):'Legacy: '+(chain||name(el.value)));
             box.replaceChildren();
             for(let name of [...list,...targets.filter(x=>x!=='none'&&!list.includes(x))]){
                 let i=list.indexOf(name),line=node('div',undefined,'layout-item'),c=node('input'),l=node('label');
