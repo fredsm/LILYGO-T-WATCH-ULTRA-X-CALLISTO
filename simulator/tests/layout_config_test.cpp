@@ -659,11 +659,12 @@ int main(){
     CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==2);
     auto* recent_tile=label(lv_screen_active(),"Recent Tools");CHECK(recent_tile&&lv_obj_get_index(lv_obj_get_parent(recent_tile))==0);
 #ifdef TWATCH_ADDON_SDK
-    constexpr unsigned manager_count=7;
+    constexpr unsigned manager_count=8;
 #else
-    constexpr unsigned manager_count=6;
+    constexpr unsigned manager_count=7;
 #endif
-    auto* first=label(lv_screen_active(),"Task Manager");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count-3);
+    auto* first=label(lv_screen_active(),"Task Manager");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count-4);
+    auto* diagnostics=label(lv_screen_active(),"Diagnostics");CHECK(diagnostics&&lv_obj_get_index(lv_obj_get_parent(diagnostics))==manager_count-3);
     auto* time=label(lv_screen_active(),"Time Tools");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count);
     auto* mouse=label(lv_screen_active(),"Mouse");CHECK(mouse&&lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
