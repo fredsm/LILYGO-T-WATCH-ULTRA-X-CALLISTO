@@ -1097,14 +1097,10 @@ void clock_screen_show()
     update_wardriver_indicator();
     lv_scr_load(clock_screen);
     lv_obj_invalidate(clock_screen);
-    // Synchronous full refresh. lv_scr_load defers rendering to the next
-    // lv_task_handler, and in partial mode with a full-screen buffer the
-    // *buffer* only gets the dirty pixels written - non-dirty areas keep
-    // whatever was rendered last, which is the previous screen's content.
-    // Calling lv_refr_now after the invalidate guarantees the entire
-    // screen's background + widgets land in the buffer in one shot
-    // before we return to the busy main loop.
-    lv_refr_now(NULL);
+    // Keep the complete invalidation, but service it on the normal LVGL
+    // handler rather than rendering inside the input/navigation callback.
+    if(auto* d=lv_display_get_default())
+        if(auto* timer=lv_display_get_refr_timer(d))lv_timer_ready(timer);
 
     main_loop_request_lvgl_priority(12);
 }

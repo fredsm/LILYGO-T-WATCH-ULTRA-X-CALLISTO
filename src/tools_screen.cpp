@@ -1134,7 +1134,7 @@ bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
     if(!entry){
         if(art_attempted[id][size])return false;
         art_attempted[id][size]=true;
-        entry=tool_art_cache::capture(canvas,art_cache_budget-art_cache_bytes);
+        entry=tool_art_cache::capture(canvas,art_cache_budget-art_cache_bytes,true);
         if(!entry)return true; // one attempted capture; never batch the next one
         art_cache_bytes+=entry->bytes;
     }

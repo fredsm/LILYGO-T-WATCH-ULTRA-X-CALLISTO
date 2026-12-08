@@ -50,21 +50,46 @@ lv_obj_t* label(lv_obj_t* parent,const char* text){
  return nullptr;
 }
 // Artwork may be a live vector canvas or its exact ARGB8888 snapshot.
+lv_obj_t* tile_art(lv_obj_t* caption){
+ if(!caption)return nullptr;
+ auto* tile=lv_obj_get_parent(caption);
+ lv_obj_update_layout(tile);
+ if(lv_obj_get_child_count(tile)!=2)return nullptr;
+ auto* first=lv_obj_get_child(tile,0);
+ return first==caption?lv_obj_get_child(tile,1):first;
+}
 bool cached_art(lv_obj_t* art){
  if(!art||!lv_obj_check_type(art,&lv_image_class))return false;
  auto* src=static_cast<const lv_draw_buf_t*>(lv_image_get_src(art));
- return src&&src->header.cf==LV_COLOR_FORMAT_ARGB8888&&src->header.w==unsigned(lv_obj_get_width(art))&&src->header.h==unsigned(lv_obj_get_height(art));
+ return src&&(src->header.cf==LV_COLOR_FORMAT_ARGB8888||src->header.cf==LV_COLOR_FORMAT_RGB565)
+       &&src->header.w==unsigned(lv_obj_get_width(art))&&src->header.h==unsigned(lv_obj_get_height(art));
 }
 bool analyzer_yellow(lv_obj_t* art){
  if(cached_art(art)){
   auto* src=static_cast<const lv_draw_buf_t*>(lv_image_get_src(art));
   for(unsigned y=0;y<src->header.h;++y)for(unsigned x=0;x<src->header.w;++x){
-   auto* p=src->data+y*src->header.stride+x*4;
-   if(p[0]<10&&p[1]>190&&p[1]<220&&p[2]>245&&p[3]>240)return true;
+   if(src->header.cf==LV_COLOR_FORMAT_RGB565){
+    auto* p=src->data+y*src->header.stride+x*2;
+    const unsigned px=unsigned(p[0])|(unsigned(p[1])<<8);
+    if((px>>11)>=30&&((px>>5)&63)>=47&&((px>>5)&63)<=55&&(px&31)<=1)return true;
+   }else{
+    auto* p=src->data+y*src->header.stride+x*4;
+    if(p[0]<10&&p[1]>190&&p[1]<220&&p[2]>245&&p[3]>240)return true;
+   }
   }
   return false;
  }
  return lv_obj_get_child_count(art)==8&&lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(art,4),LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0xFFCC00));
+}
+int artwork_bottom(lv_obj_t* art){
+ lv_area_t a;lv_obj_get_coords(art,&a);
+ if(!cached_art(art))return a.y2;
+ auto* src=static_cast<const lv_draw_buf_t*>(lv_image_get_src(art));
+ for(int y=src->header.h-1;y>=0;--y)for(unsigned x=0;x<src->header.w;++x){
+  auto* p=src->data+y*src->header.stride+x*(src->header.cf==LV_COLOR_FORMAT_RGB565?2:4);
+  if(src->header.cf==LV_COLOR_FORMAT_RGB565?(p[0]||p[1]):p[3]!=0)return a.y1+y;
+ }
+ return a.y1;
 }
 lv_obj_t* status_icon(lv_obj_t* obj,const char* name){
  const char* symbol=nullptr;
@@ -149,9 +174,7 @@ int main(){
   swipe(330,250,-240,0);if(!check(tool_shortcuts_active(),"clock left -> favorite tools"))return 1;
   lv_obj_update_layout(lv_screen_active());
   auto* favorite_audit=label(lv_screen_active(),"WiFi Audit");
-  auto* favorite_art=favorite_audit?lv_obj_get_child(lv_obj_get_parent(favorite_audit),1):nullptr;
-  if(!favorite_audit)std::puts("WiFi Audit caption missing");
-  else if(favorite_art)std::printf("WiFi Audit art: children=%u width=%d image=%d\n",unsigned(lv_obj_get_child_count(favorite_art)),int(lv_obj_get_width(favorite_art)),int(cached_art(favorite_art)));
+  auto* favorite_art=tile_art(favorite_audit);
   if(!check(favorite_art&&(cached_art(favorite_art)||lv_obj_get_child_count(favorite_art)==8)&&lv_obj_get_width(favorite_art)<100,
             "favorite retains scaled analyzer artwork"))return 53;
   if(!check(analyzer_yellow(favorite_art),
@@ -178,14 +201,14 @@ int main(){
  if(!check(lv_obj_get_height(lv_obj_get_child(grid,0))==128,"compact tools tiles"))return 52;
  // Compaction must keep the original colored artwork, not generic symbols.
  auto* analyze_title=label(lv_screen_active(),"WiFi Audit");
- auto* analyzer_art=analyze_title?lv_obj_get_child(lv_obj_get_parent(analyze_title),1):nullptr;
+ auto* analyzer_art=tile_art(analyze_title);
  if(!check(analyzer_art&&(cached_art(analyzer_art)||lv_obj_get_child_count(analyzer_art)==8),"original analyzer artwork retained"))return 53;
  auto* analyzer_bar=cached_art(analyzer_art)?analyzer_art:lv_obj_get_child(analyzer_art,4);
  if(!check(analyzer_yellow(analyzer_art),"analyzer retains multicolor bars"))return 54;
  lv_area_t art_bounds,label_bounds;lv_obj_get_coords(analyzer_bar,&art_bounds);lv_obj_get_coords(analyze_title,&label_bounds);
- if(!check(art_bounds.y2<label_bounds.y1,"analyzer fits above tile caption"))return 55;
+ if(!check(artwork_bottom(analyzer_bar)<label_bounds.y1,"analyzer fits above tile caption"))return 55;
  auto* drone_title=label(lv_screen_active(),"BLE Audit");
- auto* drone_art=drone_title?lv_obj_get_child(lv_obj_get_parent(drone_title),1):nullptr;
+ auto* drone_art=tile_art(drone_title);
  if(!check(drone_art&&lv_obj_get_child_count(drone_art)==1&&lv_obj_check_type(lv_obj_get_child(drone_art,0),&lv_image_class),"original BLE Audit image retained"))return 56;
 
  swipe(205,400,0,-240);
@@ -251,7 +274,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  for(unsigned i=0;i<history.recent_count;++i)for(unsigned j=0;j<history.frequent_count;++j)
     if(!check(strcmp(history.recent[i].reference,history.frequent[j].reference)!=0,"recent/frequent disjoint"))return 87;
  auto* esp_root=label(lv_screen_active(),"ESP-NOW");
- auto* esp_art=esp_root?lv_obj_get_child(lv_obj_get_parent(esp_root),1):nullptr;
+ auto* esp_art=tile_art(esp_root);
  if(!check(esp_art&&(cached_art(esp_art)||lv_obj_get_child_count(esp_art)>1),"original ESP-NOW artwork"))return 87;
  const auto esp_width=lv_obj_get_width(esp_art);
  auto* recent=label(lv_screen_active(),"Recent Tools");
@@ -260,7 +283,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(recent_tools_active()&&label(lv_screen_active(),"LAST OPENED")&&label(lv_screen_active(),"MOST OPENED"),"recent tool sections"))return 87;
  auto* recent_esp=label(lv_screen_active(),"ESP-NOW");
  if(!check(recent_esp&&lv_obj_get_width(lv_obj_get_parent(recent_esp))==112&&lv_obj_get_height(lv_obj_get_parent(recent_esp))==86,"compact three-column tile"))return 87;
- auto* recent_art=lv_obj_get_child(lv_obj_get_parent(recent_esp),1);
+ auto* recent_art=tile_art(recent_esp);
  if(!check(recent_art&&(cached_art(recent_art)||lv_obj_get_child_count(recent_art)>1)&&lv_obj_get_width(recent_art)<esp_width,
            "recent retains scaled original ESP-NOW artwork"))return 87;
  lv_obj_send_event(lv_obj_get_parent(recent_esp),LV_EVENT_CLICKED,nullptr);pump();

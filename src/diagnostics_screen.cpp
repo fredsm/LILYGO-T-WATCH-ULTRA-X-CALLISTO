@@ -23,6 +23,8 @@
 #include "ui_scroll_busy.h"
 #include <lvgl.h>
 #include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
 #include <new>
 #ifndef TWATCH_SIMULATOR
 #include <freertos/FreeRTOS.h>
@@ -64,13 +66,35 @@ void power_blocks(char* out,size_t size,uint32_t mask){
 // not mutate long labels / flex geometry while a finger or momentum is
 // moving the page. Explicit baseline/compare buttons still refresh at once.
 bool report_update_allowed(){return !ui_scroll_busy();}
+bool visible_only=false;
+bool report_label_due(lv_obj_t* obj){return !visible_only||lv_obj_is_visible(obj);}
+void report_text(lv_obj_t* obj,const char* text){
+    if(report_label_due(obj)&&strcmp(lv_label_get_text(obj),text))lv_label_set_text(obj,text);
+}
+void report_format(lv_obj_t* obj,const char* fmt,...){
+    if(!report_label_due(obj))return;
+    // One reusable PSRAM scratch buffer rather than formatting unchanged
+    // values into fresh LVGL text allocations every sampling interval.
+    constexpr size_t capacity=1024;
+    static auto* scratch=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,capacity));
+    va_list args;va_start(args,fmt);
+    if(scratch){
+        va_list copy;va_copy(copy,args);
+        const int n=vsnprintf(scratch,capacity,fmt,copy);va_end(copy);
+        if(n>=0&&size_t(n)<capacity){report_text(obj,scratch);va_end(args);return;}
+    }
+    lv_label_set_text_vfmt(obj,fmt,args);va_end(args);
+}
+void refresh_visible(void (*refresh)()){
+    visible_only=true;refresh();visible_only=false;
+}
 void refresh() {
     const auto d=diagnostics_snapshot();
     const auto events=event_stats();
     const auto sd=storage_stats();
     const auto layout_state=layout_status();
     const char* layout=layout_state.source==LayoutSource::Internal?"Internal flash":layout_state.source==LayoutSource::Backup?"Internal backup":"Embedded defaults";
-    lv_label_set_text_fmt(status,"%s%s | Uptime %lu s\nReset: %s\nLayout: %s%s%s",
+    report_format(status,"%s%s | Uptime %lu s\nReset: %s\nLayout: %s%s%s",
         d.simulated?"SIMULATED | ":"",!d.ready?"Monitor unavailable":d.paused?"Paused":d.stalled?"STALLED":"Monitoring",
         (unsigned long)(d.uptime_ms/1000),d.reset_reason,layout,layout_state.flash_ready?"":" | FFat unavailable",layout_state.invalid_internal?" | Invalid internal file":"");
     char a[12],b[12];
@@ -85,13 +109,13 @@ void refresh() {
     else if(!gov.raw_target) snprintf(decision,sizeof(decision),"Awaiting fresh samples");
     else snprintf(decision,sizeof(decision),"Raw %lu | Safe %lu MHz\nDownshift dwell: %lu / %lu ms",
         (unsigned long)gov.raw_target,(unsigned long)gov.safe_target,(unsigned long)gov.lower_ms,(unsigned long)CpuGovernor::downshift_ms);
-    lv_label_set_text_fmt(cpu,"Frequency: %lu MHz | %s\nCore 0: %s   Core 1: %s\n%s\nAuto up/down: %lu / %lu\nValid/invalid: %lu / %lu | Guarded: %lu\nClock errors: %lu | Max change: %lu ms\nAuto sampled time (s): 80:%lu 160:%lu 240:%lu",
+    report_format(cpu,"Frequency: %lu MHz | %s\nCore 0: %s   Core 1: %s\n%s\nAuto up/down: %lu / %lu\nValid/invalid: %lu / %lu | Guarded: %lu\nClock errors: %lu | Max change: %lu ms\nAuto sampled time (s): 80:%lu 160:%lu 240:%lu",
         (unsigned long)d.cpu_mhz,cpuAutomaticEnabled()?"Auto":"Manual",a,b,decision,
         (unsigned long)gov.upshifts,(unsigned long)gov.downshifts,
         (unsigned long)gov.valid_windows,(unsigned long)gov.invalid_windows,(unsigned long)gov.guarded_windows,
         (unsigned long)gov.failed_changes,(unsigned long)gov.max_change_ms,
         (unsigned long)(gov.sampled_ms[0]/1000),(unsigned long)(gov.sampled_ms[1]/1000),(unsigned long)(gov.sampled_ms[2]/1000));
-    lv_label_set_text_fmt(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nRefresh last / max: %lu / %lu ms\nPre-render layout last: %lu ms\nDisplay callbacks last: %lu ms\nOther refresh work last: %lu ms\nHandler refresh / other max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
+    report_format(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nRefresh last / max: %lu / %lu ms\nPre-render layout last: %lu ms\nDisplay callbacks last: %lu ms\nOther refresh work last: %lu ms\nHandler refresh / other max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD recovery: %s",
         (unsigned long)d.last_ui_ms,(unsigned long)d.max_ui_gap_ms,(unsigned long)d.stalls,
         (unsigned long)d.scroll_frames,(unsigned long)d.scroll_slow_gaps,(unsigned long)d.scroll_gap_ms,(unsigned long)d.scroll_max_gap_ms,
         (unsigned long)d.scroll_render_ms,(unsigned long)d.scroll_max_render_ms,
@@ -117,7 +141,7 @@ void refresh() {
         if(n<0 || size_t(n)>=sizeof(bus_text)-pos)break;
         pos+=size_t(n);
     }
-    lv_label_set_text(spi,bus_text);
+    report_text(spi,bus_text);
     const auto wire=i2c_bus_stats();
     constexpr size_t wire_capacity=1024;
     auto* wire_text=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,wire_capacity));
@@ -138,11 +162,11 @@ void refresh() {
         if(n<0 || size_t(n)>=wire_capacity-pos)break;
         pos+=size_t(n);
     }
-    lv_label_set_text(i2c,wire_text);
+    report_text(i2c,wire_text);
     tw_memory::release(MemoryOwner::Diagnostics,wire_text,wire_capacity);
-    }else lv_label_set_text(i2c,"I2C detail unavailable: low PSRAM");
+    }else report_text(i2c,"I2C detail unavailable: low PSRAM");
     const auto display=qspi_display_stats();
-    lv_label_set_text_fmt(qspi,
+    report_format(qspi,
         "%s | %s\nFlushes: %lu | Completed: %lu\nDropped: %lu | Commands: %lu\nPaused: %lu | Busy: %lu\nInvalid: %lu | Failed: %lu\nTimeouts: %lu | Errors: %lu | Recovered: %lu\nActive: %lu us | Max wait: %lu us\nMax submit: %lu us | Queued-to-reap: %lu us\nPixel data: %lu KB | DMA staging: %u KB",
         display.enabled?"Async DMA":"Synchronous / simulated",
         display.quarantined?"QUARANTINED":display.pending?"In flight":display.paused?"Paused":display.cooling?"Cooldown":"Idle",
@@ -153,7 +177,7 @@ void refresh() {
         (unsigned long)display.active_us,(unsigned long)display.max_wait_us,(unsigned long)display.max_submit_us,
         (unsigned long)display.max_transfer_us,(unsigned long)(display.bytes/1024),unsigned(QspiPipeline::capacity/1024));
     const auto r=radio_manager_stats();
-    lv_label_set_text_fmt(radio,"Job: %s | %lu ms%s\nCompleted: %lu | Rejected: %lu\nLock timeouts: %lu | Driver errors: %lu\nWiFi calls: %lu | Max: %lu us\nBLE calls: %lu | Max: %lu us\nLast failure: %s\nStage: %s (0x%lx)\nFailure RAM: %lu KB free / %lu KB block\n%s\nPrevious startup: %s",
+    report_format(radio,"Job: %s | %lu ms%s\nCompleted: %lu | Rejected: %lu\nLock timeouts: %lu | Driver errors: %lu\nWiFi calls: %lu | Max: %lu us\nBLE calls: %lu | Max: %lu us\nLast failure: %s\nStage: %s (0x%lx)\nFailure RAM: %lu KB free / %lu KB block\n%s\nPrevious startup: %s",
         radio_job_name(r.job),(unsigned long)r.job_ms,r.suspended?" (draining)":"",
         (unsigned long)r.completed,(unsigned long)r.rejected,(unsigned long)r.lock_timeouts,
         (unsigned long)r.failures,(unsigned long)r.wifi_calls,(unsigned long)r.wifi_max_us,
@@ -161,11 +185,11 @@ void refresh() {
         radio_failure_name(r.last_failure),r.last_stage,(unsigned long)r.last_error,
         (unsigned long)(r.failure_free/1024),(unsigned long)(r.failure_largest/1024),boot_recovery_description(),boot_risk_previous());
     const auto g=gps_service_stats();
-    lv_label_set_text_fmt(gps,"Parser: %s\nBytes: %lu | Sentences: %lu\nBacklog peak: %lu B | Full reads: %lu",
+    report_format(gps,"Parser: %s\nBytes: %lu | Sentences: %lu\nBacklog peak: %lu B | Full reads: %lu",
         g.worker?"Worker":"Fallback / simulated",(unsigned long)g.bytes,(unsigned long)g.sentences,
         (unsigned long)g.backlog_peak,(unsigned long)g.saturated_reads);
     const auto au=audio_stats();
-    lv_label_set_text_fmt(audio,"Mic: %s | Speaker: %s%s\nSessions: %lu | Done: %lu | Busy: %lu\nRead/write errors: %lu / %lu\nMax read/write: %lu / %lu us\nBuffer peak: %lu B | Dropped: %lu B\nMax SD write: %lu us",
+    report_format(audio,"Mic: %s | Speaker: %s%s\nSessions: %lu | Done: %lu | Busy: %lu\nRead/write errors: %lu / %lu\nMax read/write: %lu / %lu us\nBuffer peak: %lu B | Dropped: %lu B\nMax SD write: %lu us",
         audio_client_name(au.mic),audio_client_name(au.speaker),au.suspended?" (draining)":"",
         (unsigned long)au.sessions,(unsigned long)au.completed,(unsigned long)au.rejected,
         (unsigned long)au.read_errors,(unsigned long)au.write_errors,
@@ -175,11 +199,11 @@ void refresh() {
     char idle[128],drain[128];
     power_blocks(idle,sizeof(idle),p.blockers|p.last_idle_blockers);
     power_blocks(drain,sizeof(drain),p.last_shutdown_blockers);
-    lv_label_set_text_fmt(power,"%s\nIdle blockers: %s\nLight sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast light sleep: %lu ms\nLast shutdown drain: %lu ms\nShutdown waited for: %s",
+    report_format(power,"%s\nIdle blockers: %s\nLight sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast light sleep: %lu ms\nLast shutdown drain: %lu ms\nShutdown waited for: %s",
         power_stage_name(p.stage),idle,(unsigned long)p.light_entries,(unsigned long)p.light_wakes,
         (unsigned long)p.light_aborts,(unsigned long)p.last_light_ms,(unsigned long)p.last_shutdown_ms,drain);
-    if (!d.ready || !d.memory_sample_ms) lv_label_set_text(memory,"Memory sample pending");
-    else lv_label_set_text_fmt(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nUI stack headroom: %lu B\nMemory sample age: %lu s",
+    if (!d.ready || !d.memory_sample_ms) report_text(memory,"Memory sample pending");
+    else report_format(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nUI stack headroom: %lu B\nMemory sample age: %lu s",
         (unsigned long)(d.heap/1024),(unsigned long)(d.min_heap/1024),
         (unsigned long)(d.largest/1024),(unsigned long)(d.psram/1024),(unsigned long)d.ui_stack,
         (unsigned long)(d.uptime_ms>=d.memory_sample_ms?(d.uptime_ms-d.memory_sample_ms)/1000:0));
@@ -201,8 +225,8 @@ void refresh() {
         if(written<0||size_t(written)>=tracked_capacity-at)break;
         at+=size_t(written);
     }
-    lv_label_set_text(memory_tools,tracked);
-    }else lv_label_set_text(memory_tools,"Tracked memory view unavailable");
+    report_text(memory_tools,tracked);
+    }else report_text(memory_tools,"Tracked memory view unavailable");
     // A compact ranking, excluding idle and not-yet-run operations.
     char text[640]=""; size_t used=0;
     bool picked[static_cast<unsigned>(DiagStage::Count)]={};
@@ -217,7 +241,7 @@ void refresh() {
         if(n<0 || size_t(n)>=sizeof(text)-used)break;
         used+=size_t(n);
     }
-    lv_label_set_text(timings,used?text:"No samples yet");
+    report_text(timings,used?text:"No samples yet");
     used=0; text[0]=0;
     for(unsigned i=0;i<d.history_count && i<5;++i){
         const auto& r=d.history[i];
@@ -227,7 +251,7 @@ void refresh() {
         if(n<0 || size_t(n)>=sizeof(text)-used)break;
         used+=size_t(n);
     }
-    lv_label_set_text(history,used?text:"No stalls >= 100 ms");
+    report_text(history,used?text:"No stalls >= 100 ms");
 }
 void back(lv_event_t*) { task_manager_show(); }
 void create() {
@@ -263,7 +287,7 @@ void create() {
     label(body,"SLOWEST OPERATIONS",true);timings=label(body,"");
     label(body,"RECENT UI STALLS",true);history=label(body,"");
     label(body,"Operation timings include driver calls and waiting, not raw bus transactions. SPI timings cover bus transactions only. History is held in RAM.");
-    timer=lv_timer_create([](lv_timer_t*){if(diagnostics_screen_is_active()&&report_update_allowed())refresh();},1000,nullptr);
+    timer=lv_timer_create([](lv_timer_t*){if(diagnostics_screen_is_active()&&report_update_allowed())refresh_visible(refresh);},1000,nullptr);
 }
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
@@ -329,40 +353,40 @@ void refresh_details(){
     if(!live)live=alloc_sample();
     if(!last_rows)last_rows=static_cast<MemoryOwnerStats*>(tw_memory::allocate(MemoryOwner::Other,sizeof(MemoryOwnerStats)*owner_count));
     if(!live||!sample(*live)){
-        lv_label_set_text(internal_label,"Memory sample unavailable");return;
+        report_text(internal_label,"Memory sample unavailable");return;
     }
     const auto& in=live->internal;const auto& ex=live->external;
     const auto d=diagnostics_snapshot();
     const uint32_t accounted_stack=tracked_stack(*live),accounted_psram=tracked_psram(*live);
-    lv_label_set_text_fmt(internal_label,
+    report_format(internal_label,
         "%sPhysical SRAM: 512 KiB\nData heap capacity: %u KiB\nUsed heap: %u KiB\nFree heap: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB\nFree-block dispersion: %u%%\nOutside data heap (approx): %u KiB\nBLE 40 KiB target: %s",
         d.simulated?"SIMULATED DEMO\n":"",kb(in.capacity),kb(in.used),kb(in.free),kb(in.largest),kb(in.minimum),
         fragmentation(in),kb(remainder(physical_sram,in.capacity)),in.largest>=tw_memory::radio_block?"available":"low");
 #ifdef TWATCH_SIMULATOR
-    lv_label_set_text_fmt(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest/minimum: simulated unavailable",
+    report_format(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest/minimum: simulated unavailable",
         kb(ex.capacity),kb(ex.used),kb(ex.free));
 #else
-    lv_label_set_text_fmt(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB",
+    report_format(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB",
         kb(ex.capacity),kb(ex.used),kb(ex.free),kb(ex.largest),kb(ex.minimum));
 #endif
     const uint32_t core_stacks=8192+(storage_stats().worker?8192:0)+(gps_service_stats().worker?3072:0);
 #ifndef TWATCH_SIMULATOR
     const auto dram=linked_size(_data_start,_data_end)+linked_size(_bss_start,_bss_end);
     const auto iram=linked_size(_iram_start,_iram_end);
-    lv_label_set_text_fmt(component_label,
+    report_format(component_label,
         "Linked DRAM data + BSS: %u KiB\nLinked IRAM span: %u KiB\nDisplay DMA staging: 8 KiB (static)\nUI/SD/GPS stack subtotal: %u KiB\nTracked tool stacks: %u KiB\nUnattributed internal heap (est.): %u KiB\nTracked PSRAM payload: %u KiB\nUnattributed PSRAM heap: %u KiB",
         kb(dram),kb(iram),kb(core_stacks),kb(accounted_stack),kb(remainder(in.used,accounted_stack+core_stacks)),
         kb(accounted_psram),kb(remainder(ex.used,accounted_psram)));
 #else
-    lv_label_set_text_fmt(component_label,"Linked DRAM / IRAM: hardware only\nDisplay DMA staging: 8 KiB (firmware)\nUI/SD/GPS stack subtotal: %u KiB\nTracked tool stacks: %u KiB\nUnattributed internal heap (est.): %u KiB\nTracked PSRAM payload: %u KiB\nUnattributed PSRAM heap: %u KiB",
+    report_format(component_label,"Linked DRAM / IRAM: hardware only\nDisplay DMA staging: 8 KiB (firmware)\nUI/SD/GPS stack subtotal: %u KiB\nTracked tool stacks: %u KiB\nUnattributed internal heap (est.): %u KiB\nTracked PSRAM payload: %u KiB\nUnattributed PSRAM heap: %u KiB",
         kb(core_stacks),kb(accounted_stack),kb(remainder(in.used,accounted_stack+core_stacks)),
         kb(accounted_psram),kb(remainder(ex.used,accounted_psram)));
 #endif
-    lv_label_set_text_fmt(task_label,
+    report_format(task_label,
         "UI / Arduino loop: 8 KiB, core 1\nUI minimum unused: %lu B\nSD worker: %s (8 KiB, background)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: two 3 KiB tasks, core 0\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
         (unsigned long)d.ui_stack,storage_stats().worker?"present":"not reported",gps_service_stats().worker?"present":"not reported");
     if(baseline_valid){
-        lv_label_set_text_fmt(comparison_label,
+        report_format(comparison_label,
             "Baseline at %lu s | Now %lu s\nWiFi %s -> %s | BLE %s -> %s\nGPS %s -> %s | LoRa %s -> %s\nInternal used: %+ld B\nInternal free: %+ld B\nLargest internal block: %+ld B\nPSRAM used: %+ld B\nTracked stack: %+ld B\nTracked PSRAM: %+ld B",
             (unsigned long)(baseline->uptime/1000),(unsigned long)(live->uptime/1000),
             on(baseline->controls,1),on(live->controls,1),on(baseline->controls,2),on(live->controls,2),
@@ -370,8 +394,9 @@ void refresh_details(){
             (long)delta(in.used,baseline->internal.used),(long)delta(in.free,baseline->internal.free),
             (long)delta(in.largest,baseline->internal.largest),(long)delta(ex.used,baseline->external.used),
             (long)delta(accounted_stack,tracked_stack(*baseline)),(long)delta(accounted_psram,tracked_psram(*baseline)));
-    }else lv_label_set_text(comparison_label,"No baseline captured. Capture one, leave this screen to run a tool or radio, then return to compare.");
+    }else report_text(comparison_label,"No baseline captured. Capture one, leave this screen to run a tool or radio, then return to compare.");
     for(unsigned i=0;i<owner_count;++i){
+        if(!report_label_due(owner_rows[i]))continue;
         auto owner=static_cast<MemoryOwner>(i);const auto& m=live->owners[i];
         if(last_rows&&rendered_revision==baseline_revision&&lv_label_get_text(owner_rows[i])[0]){
             const auto& old=last_rows[i];
@@ -382,10 +407,10 @@ void refresh_details(){
         if(m.min_stack_free!=UINT32_MAX)snprintf(headroom,sizeof(headroom),"%lu B",(unsigned long)m.min_stack_free);
         if(baseline_valid){
             const auto& b=baseline->owners[i];
-            lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu\nMin worker headroom: %s\nDelta PSRAM %+ld B | Stack %+ld B",
+            report_format(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu\nMin worker headroom: %s\nDelta PSRAM %+ld B | Stack %+ld B",
                 tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,headroom,
                 (long)delta(m.bytes,b.bytes),(long)delta(m.stack,b.stack));
-        }else lv_label_set_text_fmt(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu%s\nMin worker headroom: %s",
+        }else report_format(owner_rows[i],"%s\nPSRAM %lu B | Peak %lu B\nStack %lu B | Failures %lu%s\nMin worker headroom: %s",
             tw_memory::name(owner),(unsigned long)m.bytes,(unsigned long)m.peak,(unsigned long)m.stack,(unsigned long)m.failures,
             m.stack?" | Worker active":m.bytes?" | Buffer present":" | No tracked allocation",headroom);
     }
@@ -432,7 +457,7 @@ void create_details(){
     detail_label("TRACKED TOOL ALLOCATIONS",true);
     detail_label("Stack bytes are active reservations; minimum headroom is sampled by workers at exit. A zero stack does not mean a tool is stopped. Buffers may be retained for history.");
     for(unsigned i=0;i<owner_count;++i)owner_rows[i]=detail_label("");
-    lv_timer_create([](lv_timer_t*){if(memory_details_screen_is_active()&&report_update_allowed())refresh_details();},3000,nullptr);
+    lv_timer_create([](lv_timer_t*){if(memory_details_screen_is_active()&&report_update_allowed())refresh_visible(refresh_details);},3000,nullptr);
 }
 void show_memory_details(bool from_diag){
     from_diagnostics=from_diag;
