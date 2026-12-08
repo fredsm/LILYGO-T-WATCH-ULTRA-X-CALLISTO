@@ -20,7 +20,7 @@ struct QspiStats {
 class QspiPipeline {
 public:
     static constexpr size_t capacity=8192; // fixed internal DMA staging
-    static constexpr size_t render_capacity=32768; // external PSRAM render strip
+    static constexpr size_t render_capacity=65536; // external PSRAM render strip
     static constexpr uint32_t wait_ms=20;
     explicit QspiPipeline(QspiTransport transport): io_(transport) {}
     void enable();

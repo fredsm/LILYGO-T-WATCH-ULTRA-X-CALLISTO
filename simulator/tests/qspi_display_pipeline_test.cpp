@@ -95,6 +95,9 @@ int main(){
     g.stall_pixel=false;g.stuck=false;CHECK(!big.service());g.now+=100001;CHECK(big.service());
     CHECK(!big.flush_region(0,0,410,502,region.data())&&!big.stats().pending);
 
+    // The 64 KiB configuration must exercise more than one former 32 KiB
+    // region while keeping every individual DMA transaction <= 8 KiB.
+    CHECK(QspiPipeline::render_capacity==65536&&QspiPipeline::capacity==8192);
     // All bands must satisfy the Ultra's row rounder, including odd-width
     // dirty rectangles (x1=1) and rotated 502-pixel-wide areas.
     for(uint16_t width: {uint16_t(2),uint16_t(127),uint16_t(400),uint16_t(409),uint16_t(410),uint16_t(502)}){
