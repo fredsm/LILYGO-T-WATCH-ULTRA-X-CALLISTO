@@ -2,7 +2,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
-// Local SD, not Vault. Index metadata never contains an ID or barcode value.
+// Local flash with SD mirror, not Vault. Index metadata never contains an ID or barcode value.
 namespace idwallet {
 struct Entry {
     std::string id, name;
@@ -15,6 +15,7 @@ struct Card {
 };
 constexpr size_t max_cards=96;
 // Even when stable; odd while the index is being published.
+void init_storage();
 uint32_t index_revision();
 bool list(std::vector<Entry>& entries);
 bool read(const Entry& entry, Card& card, bool pin_verified);
@@ -31,3 +32,4 @@ bool import_take_result(ImportResult& result);
 std::string linear_modules(const std::string& type,const std::string& value);
 std::string image_path(const Entry& entry,const char* side,bool pin_verified);
 }
+

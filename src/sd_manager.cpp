@@ -1,5 +1,6 @@
 #include "sd_manager.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include "tool_policy.h"
 #include <SD.h>
 #include <algorithm>
@@ -159,7 +160,7 @@ bool execute(const char*,const void* data,size_t bytes){
         case SdAction::Initialize:ok=storage_initialize_folders_exclusive();break;
         case SdAction::Format:
             ok=format_card();
-            if(ok){ok=storage_initialize_folders_exclusive();worker_view.message=ok?"FAT32 formatted; watch folders initialized.":"Formatted, but folder initialization failed.";}
+            if(ok){record_mirror::vault_store().changed();record_mirror::wallet_store().changed();ok=storage_initialize_folders_exclusive();worker_view.message=ok?"FAT32 formatted; watch folders initialized.":"Formatted, but folder initialization failed.";}
             else worker_view.message="Format failed. Check card and mount status.";
             break;
         case SdAction::Check:ok=health_check();break;
@@ -207,3 +208,4 @@ bool sd_manager_poll(){
     return true;
 }
 const SdView& sd_manager_view(){return view;}
+

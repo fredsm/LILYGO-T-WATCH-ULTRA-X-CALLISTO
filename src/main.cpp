@@ -115,6 +115,8 @@
 #include "gps_service.h"
 #include "status_cache.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
+#include "idwallet.h"
 #include "diagnostics_screen.h"
 #include "task_manager.h"
 #include "api_client.h"
@@ -1558,8 +1560,8 @@ void setup()
         storage_init(false);
         Serial.printf("[sd] recovery quarantine: %s\n",storage_recovery_reason());
     }else sd_was_ready=mount_sd_once(true);
-    vault::init();
-    storage_bind_lvgl();
+    vault::init();idwallet::init_storage();
+    storage_bind_lvgl();record_mirror::bind_images();
     tool_policy_load();
     layout_load();
     layout_remote_load();
@@ -2086,6 +2088,7 @@ void loop()
     radio_control_tick();
     mouse_hid_tick();
     layout_manager_screen_tick();
+    record_mirror::tick();
     assist_manager_tick();api_client_tick();
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
@@ -2307,3 +2310,4 @@ void loop()
     const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : 2);
     vTaskDelay(pause ? pause : 1);
 }
+

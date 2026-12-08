@@ -57,7 +57,7 @@ void storage_local_release();
 class StorageAccess {
     bool held_;
 public:
-    StorageAccess():held_(storage_local_acquire()){}
+    explicit StorageAccess(bool acquire=true):held_(acquire&&storage_local_acquire()){}
     ~StorageAccess(){if(held_)storage_local_release();}
     explicit operator bool() const{return held_;}
     StorageAccess(const StorageAccess&)=delete;
@@ -96,3 +96,4 @@ void storage_bind_lvgl();     // gate POSIX LVGL file/dir lifetimes on drive A
 void storage_sim_defer(bool defer);
 bool storage_sim_pump();
 #endif
+

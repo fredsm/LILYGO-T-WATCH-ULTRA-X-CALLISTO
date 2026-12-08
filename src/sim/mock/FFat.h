@@ -21,6 +21,8 @@ struct SimFFat {
     auto& b=sim_ffat_files[p];if(!b)b=std::make_shared<std::string>();
     if(mode==FILE_WRITE)b->clear();return File(b,true,mode==FILE_APPEND,&sim_ffat_mounted);
  }
+ uint64_t totalBytes()const{return sim_ffat_mounted?0x960000:0;}
+ uint64_t usedBytes()const{uint64_t n=0;for(const auto& f:sim_ffat_files)n+=f.second->size();return n;}
  bool remove(const char* p){return sim_ffat_mounted&&sim_ffat_files.erase(p)>0;}
  bool rename(const char* from,const char* to){
     if(sim_ffat_fail_publish&&std::string(from).find(".tmp")!=std::string::npos){sim_ffat_fail_publish=false;return false;}
@@ -30,3 +32,4 @@ struct SimFFat {
  }
 };
 inline SimFFat FFat;
+

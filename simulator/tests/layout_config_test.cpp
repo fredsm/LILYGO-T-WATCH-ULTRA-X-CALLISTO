@@ -21,6 +21,7 @@
 #include "../../src/scan_radio.h"
 #include "../../src/adsb.h"
 #include "../../src/layout_config.h"
+#include "../../src/record_mirror.h"
 #include "../../src/tool_policy.h"
 #include "../../src/ble_pair_audit.h"
 #include "../../src/layout_remote.h"
@@ -882,7 +883,13 @@ int main(){
     CHECK(!layout_status().flash_ready&&layout_status().source==LayoutSource::Embedded);
     CHECK(sim_ffat_files.count("/keep.txt"));
     CHECK(layout_save_text(custom,strlen(custom))==LayoutResult::FlashUnavailable);
-    CHECK(layout_initialize_flash()&&layout_status().flash_ready);
-    CHECK(!sim_ffat_files.count("/keep.txt"));
+    if(record_mirror::vault_store().primary()||record_mirror::wallet_store().primary()){
+        CHECK(!layout_initialize_flash()&&sim_ffat_files.count("/keep.txt"));
+        sim_ffat_available=true;layout_load();CHECK(layout_status().flash_ready);
+    }else{
+        CHECK(layout_initialize_flash()&&layout_status().flash_ready);
+        CHECK(!sim_ffat_files.count("/keep.txt"));
+    }
     return 0;
 }
+

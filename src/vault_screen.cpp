@@ -3,6 +3,7 @@
 #include "secure_storage.h"
 #include "encryption_manager.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include "memory_manager.h"
 #include "wifi_creds.h"
 #include "tool_policy.h"
@@ -28,7 +29,7 @@ struct Job {
     Entry entries[max_records]{};size_t count=0;
     Result result=Result::Io;std::atomic<bool> done{false};
 };
-lv_obj_t *screen=nullptr,*keyboard=nullptr,*status=nullptr,*fields[11]{},*drop=nullptr,*checkbox=nullptr;
+lv_obj_t *screen=nullptr,*keyboard=nullptr,*status=nullptr,*fields[11]{},*drop=nullptr,*checkbox=nullptr,*mirror_status=nullptr;
 lv_timer_t* timer=nullptr;
 Job* job=nullptr;
 Page page=Page::Home;
@@ -175,18 +176,20 @@ void render(){
     // Scrub ordinary and secret text (including filenames and titles) before
     // freeing widget memory. LVGL itself is not secure-memory storage.
     scrub_fields();for(auto& f:fields)f=nullptr;
-    keyboard=nullptr;status=nullptr;drop=nullptr;checkbox=nullptr;
+    keyboard=nullptr;status=nullptr;drop=nullptr;checkbox=nullptr;mirror_status=nullptr;
     lv_obj_clean(screen);lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
     auto* title=label("VAULT");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
-    if(job){label("Working...");label("Keep the SD card inserted.");return;}
+    if(job){label("Working...");label("Please wait. Keep SD inserted for imports and backups.");return;}
     if(state()!=State::Unlocked&&page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore&&page!=Page::History)page=Page::Home;
     if(!message.empty())label(message.c_str());status=label("");
     if(page!=Page::Home&&page!=Page::History&&!ensure_ui()){
         label("Not enough PSRAM for Vault.");button("Return to Vault",[](lv_event_t*){scrub();go(Page::Home);});return;
     }
     if(page==Page::Home){
+        mirror_status=label(record_mirror::vault_store().status());
+        button("Sync to SD",[](lv_event_t*){record_mirror::vault_store().request(true);if(mirror_status)lv_label_set_text(mirror_status,record_mirror::vault_store().status());});
         if(!configured()){
-            label("Create a Vault on SD. Your master passphrase is required for administration and backups.");
+            label("Create your Vault. Your master passphrase is required for administration and backups.");
             button("Create Vault",[](lv_event_t*){confirming=false;go(Page::Setup);});
             button("Restore encrypted backup",[](lv_event_t*){go(Page::Restore);});
         }else{
@@ -340,6 +343,7 @@ void render(){
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);touch();},LV_EVENT_CANCEL,nullptr);}
 }
 void tick(lv_timer_t*){
+    if(vault_screen_is_active()&&mirror_status){const auto* s=record_mirror::vault_store().status();if(strcmp(lv_label_get_text(mirror_status),s))lv_label_set_text(mirror_status,s);}
     // A lock requested elsewhere (e.g. Panel) must immediately scrub the
     // visible record list/editor rather than waiting for another local action.
     if(vault_screen_is_active()&&!job&&rendered_state==State::Unlocked&&state()!=State::Unlocked){
@@ -377,7 +381,7 @@ void vault_screen_create(){
     lv_obj_add_event_cb(screen,[](lv_event_t*){
         // Navigation retains the small screen shell but not its page widgets.
         lv_obj_clean(screen);for(auto& f:fields)f=nullptr;
-        keyboard=status=drop=checkbox=nullptr;
+        keyboard=status=drop=checkbox=mirror_status=nullptr;
     },LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create(tick,200,nullptr);lv_timer_pause(timer);
 }
@@ -386,3 +390,4 @@ bool vault_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool vault_screen_back(){if(!vault_screen_is_active())return false;if(page!=Page::Home&&!job){open_records_after_unlock=false;scrub();go(Page::Home);return true;}tools_screen_show();return true;}
 void vault_screen_stop(){auto_lock();if(vault_screen_is_active()){scrub();tools_screen_show();}}
 void vault_screen_power_hidden(){if(vault_screen_is_active()){open_records_after_unlock=false;scrub();page=Page::Home;message.clear();render();}}
+

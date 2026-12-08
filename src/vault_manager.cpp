@@ -3,6 +3,7 @@
 #include "encryption_manager.h"
 #include "encryption_sd.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include "tool_policy.h"
 #include "secure_storage.h"
 #include <SD.h>
@@ -22,6 +23,7 @@ namespace {
 using encryption::KeyMode;using encryption::KeyView;
 constexpr char ns[]="vault_v1",root[]="/Vault",backups[]="/VaultBackups";
 constexpr size_t wrap_size=72;
+record_mirror::Store& store(){return record_mirror::vault_store();}
 struct Secret {
     uint8_t data[16]{};
     ~Secret(){encryption::clear(data,sizeof(data));}
@@ -149,13 +151,13 @@ bool store_anchor(const char* token,char slot){
 bool persist_lock(bool locked){Preferences p;if(!p.begin(ns,false))return false;bool ok=p.putBool("full",locked)!=0;p.end();return ok;}
 std::string index_path(char slot){return std::string(root)+"/index"+slot+".tenc";}
 std::string blob_path(const char* id,const char* dir=root){return std::string(dir)+"/"+id+".tenc";}
-bool media(uint32_t gen){auto s=storage_stats();return s.media&&!s.usb_owned&&s.media_generation==gen;}
+bool media(uint32_t gen){return store().current(gen);}
 bool read_bytes(const std::string& path,uint8_t* out,size_t n){
-    auto f=SD.open(path.c_str(),FILE_READ);bool ok=f&&f.size()==n&&f.read(out,n)==n;f.close();return ok;
+    auto f=store().open(path.c_str(),FILE_READ);bool ok=f&&f.size()==n&&f.read(out,n)==n;f.close();return ok;
 }
 bool write_bytes(const std::string& path,const uint8_t* in,size_t n){
-    auto f=SD.open(path.c_str(),FILE_WRITE);bool ok=f&&f.write(in,n)==n;f.flush();f.close();
-    if(!ok)return false;auto check=SD.open(path.c_str(),FILE_READ);
+    auto f=store().open(path.c_str(),FILE_WRITE);bool ok=f&&f.write(in,n)==n;f.flush();f.close();
+    if(!ok)return false;auto check=store().open(path.c_str(),FILE_READ);
     ok=check&&check.size()==n;check.close();return ok;
 }
 // Callers already hold a StorageAccess lease. Stream directly between FAT
@@ -174,7 +176,7 @@ bool write_transfer(void* v,const uint8_t* p,size_t n){
 bool file_read(void* v,uint8_t* p,size_t n){return static_cast<File*>(v)->read(p,n)==n;}
 bool file_write(void* v,const uint8_t* p,size_t n){return static_cast<File*>(v)->write(p,n)==n;}
 Result decode_cipher(const std::string& path,KeyView key,Transfer& t,size_t n){
-    auto f=SD.open(path.c_str(),FILE_READ);
+    auto f=store().open(path.c_str(),FILE_READ);
     const auto cap=encryption::encrypted_size(n);
     auto rc=f&&cap&&f.size()==cap?encryption::decrypt_stream(key,cap,file_read,&f,write_transfer,&t):encryption::Result::Io;
     f.close();
@@ -191,18 +193,18 @@ Result verify_cipher(const std::string& path,KeyView key,const void* expected,si
     return decode_cipher(path,key,t,n);
 }
 Result write_cipher(const std::string& path,KeyView key,const void* in,size_t n){
-    auto f=SD.open(path.c_str(),FILE_WRITE);
+    auto f=store().open(path.c_str(),FILE_WRITE);
     Transfer t{static_cast<const uint8_t*>(in),nullptr,n,false};
     auto rc=f?encryption::encrypt_stream(key,n,read_transfer,&t,file_write,&f):encryption::Result::Io;
     f.flush();f.close();
     if(rc!=encryption::Result::Ok||t.left)return rc==encryption::Result::NoMemory?Result::Limit:Result::Io;
-    auto check=SD.open(path.c_str(),FILE_READ);
+    auto check=store().open(path.c_str(),FILE_READ);
     bool ok=check&&check.size()==encryption::encrypted_size(n);check.close();
     return ok?Result::Ok:Result::Io;
 }
 // Decode only the exact authenticated format present, never a stale slot.
 Result read_index(const std::string& path,KeyView key,Index& idx){
-    auto f=SD.open(path.c_str(),FILE_READ);if(!f)return Result::Io;auto size=f.size();f.close();
+    auto f=store().open(path.c_str(),FILE_READ);if(!f)return Result::Io;auto size=f.size();f.close();
     size_t plain=size==encryption::encrypted_size(sizeof(Index))?sizeof(Index):size==encryption::encrypted_size(legacy_index_size)?legacy_index_size:0;
     if(!plain)return Result::Authentication;
     memset(&idx,0,sizeof(idx));auto rc=read_cipher(path,key,&idx,plain);if(rc!=Result::Ok)return rc;
@@ -228,7 +230,7 @@ Result commit(Index& idx,Secret& device,uint32_t gen,uint32_t expected=UINT32_MA
     // uncommitted index. The old anchored slot stays authoritative.
     if(expected!=UINT32_MAX&&(epoch.load()!=expected||mode.load()!=State::Unlocked))return Result::Locked;
     if(!store_anchor(idx.token,slot))return Result::Io;
-    exists.store(true);return Result::Ok;
+    exists.store(true);store().changed();return Result::Ok;
 }
 Item* find(Index& idx,const char* id){
     if(!id)return nullptr;for(unsigned i=0;i<idx.count;++i)if(!strcmp(id,idx.items[i].id))return &idx.items[i];return nullptr;
@@ -247,7 +249,7 @@ Result assign_reference(Index& idx,Item* item,const Record& record,const char* r
     auto* existing=out[0]?find_reference(idx,out):nullptr;
     return existing&&existing!=item?Result::Exists:Result::Ok;
 }
-bool new_blob(char* id){for(int i=0;i<4;i++)if(random_id(id)&&!SD.exists(blob_path(id).c_str()))return true;return false;}
+bool new_blob(char* id){for(int i=0;i<4;i++)if(random_id(id)&&!store().exists(blob_path(id).c_str()))return true;return false;}
 bool record_key(const Item& item,Secret& value,Secret& device,bool admin){
     return admin?unwrap(master.view(),item.master,value):unwrap(device.view(),item.device,value);
 }
@@ -296,6 +298,34 @@ Result get_record(Index& idx,Secret& device,const char* caller,const char* id,Re
     if(epoch.load()!=version||mode.load()==State::Locked||(use_master&&mode.load()!=State::Unlocked)||!media(gen)){encryption::clear(&out,sizeof(out));return Result::Locked;}
     return rc;
 }
+encryption::Result read_attachment(const std::string& path,KeyView key,encryption::Write writer=nullptr,void* ctx=nullptr){
+    auto f=store().open(path.c_str(),FILE_READ);if(!f)return encryption::Result::Io;
+    auto rc=encryption::decrypt_stream(key,f.size(),file_read,&f,nullptr,nullptr);
+    if(rc==encryption::Result::Ok&&writer)rc=f.seek(0)?encryption::decrypt_stream(key,f.size(),file_read,&f,writer,ctx):encryption::Result::Io;
+    f.close();return rc;
+}
+bool import_attachment(const char* source,const std::string& dest,KeyView key,uint32_t gen){
+    if(!source||store().owns(source)||!record_mirror::sd_current(gen))return false;
+    auto in=SD.open(source,FILE_READ);if(!in)return false;
+#ifndef TWATCH_SIMULATOR
+    if(in.isDirectory())return false;
+#endif
+    auto bytes=encryption::encrypted_size(in.size());
+    if(!bytes||bytes>UINT32_MAX)return false;
+    if(store().primary()){
+        auto total=FFat.totalBytes(),used=FFat.usedBytes();
+        if(total<used||total-used<bytes+256*1024)return false;
+    }
+    auto out=store().open(dest.c_str(),FILE_WRITE);
+    struct Io{File* f;uint32_t gen;};
+    Io reader{&in,gen},writer{&out,gen};
+    auto read=[](void* p,uint8_t* data,size_t n){auto& io=*static_cast<Io*>(p);return record_mirror::sd_current(io.gen)&&io.f->read(data,n)==n;};
+    auto write=[](void* p,const uint8_t* data,size_t n){auto& io=*static_cast<Io*>(p);return record_mirror::sd_current(io.gen)&&io.f->write(data,n)==n;};
+    bool ok=out&&encryption::encrypt_stream(key,in.size(),read,&reader,write,&writer)==encryption::Result::Ok;
+    out.flush();out.close();in.close();
+    if(ok)ok=record_mirror::sd_current(gen)&&read_attachment(dest,key)==encryption::Result::Ok;
+    if(!ok)store().remove(dest.c_str());return ok;
+}
 Result add_locked(Index& idx,Secret& device,const Record& record,const Grants& grants,const char* file,char* out_id,uint32_t gen,unsigned version,const char* requested){
     if(idx.count>=max_records)return Result::Limit;
     populate_wifi(idx,master.view());
@@ -306,25 +336,45 @@ Result add_locked(Index& idx,Secret& device,const Record& record,const Grants& g
     if(has_grant(grants)&&!wrap(device.view(),key,item.device))return Result::Io;
     if(file){
         if(!new_blob(item.file))return Result::Io;
-        if(encryption::encrypt_file(file,blob_path(item.file).c_str(),key.view())!=encryption::Result::Ok)return Result::Io;
+        if(!import_attachment(file,blob_path(item.file),key.view(),gen))return Result::Io;
     }
     auto rc=write_record(item,record,key);
     if(rc==Result::Ok&&unchanged(version)){strcpy(idx.references[idx.count],reference);idx.items[idx.count++]=item;rc=commit(idx,device,gen);}else if(rc==Result::Ok)rc=Result::Locked;
-    if(rc!=Result::Ok&&media(gen)){if(item.blob[0])SD.remove(blob_path(item.blob).c_str());if(item.file[0])SD.remove(blob_path(item.file).c_str());}
+    if(rc!=Result::Ok&&media(gen)){if(item.blob[0])store().remove(blob_path(item.blob).c_str());if(item.file[0])store().remove(blob_path(item.file).c_str());}
     if(rc==Result::Ok&&out_id)strcpy(out_id,item.id);
     return rc;
 }
 bool valid_name(const char* n){if(!n||!n[0]||strlen(n)>48)return false;for(;*n;++n)if(!((*n>='a'&&*n<='z')||(*n>='A'&&*n<='Z')||(*n>='0'&&*n<='9')||*n=='-'||*n=='_'))return false;return true;}
 bool copy_cipher(const std::string& src,const std::string& dest,uint32_t gen){
-    if(SD.exists(dest.c_str()))return false;auto in=SD.open(src.c_str(),FILE_READ);if(!in)return false;auto out=SD.open(dest.c_str(),FILE_WRITE);
+    if(store().exists(dest.c_str()))return false;auto in=store().open(src.c_str(),FILE_READ);if(!in)return false;
+    if(store().primary()&&store().owns(dest.c_str())){auto total=FFat.totalBytes(),used=FFat.usedBytes();if(total<used||total-used<in.size()+256*1024)return false;}
+    auto out=store().open(dest.c_str(),FILE_WRITE);
     auto* buf=static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::Vault,4096));bool ok=out&&buf;size_t left=in.size();
-    while(ok&&left){size_t n=std::min<size_t>(left,4096);ok=media(gen)&&in.read(buf,n)==n&&out.write(buf,n)==n;left-=n;
+    while(ok&&left){size_t n=std::min<size_t>(left,4096);ok=record_mirror::sd_current(gen)&&in.read(buf,n)==n&&out.write(buf,n)==n;left-=n;
 #ifndef TWATCH_SIMULATOR
         delay(1);
 #endif
     }
-    out.flush();out.close();in.close();tw_memory::release(MemoryOwner::Vault,buf,4096);if(!ok&&media(gen))SD.remove(dest.c_str());return ok;
+    out.flush();out.close();in.close();tw_memory::release(MemoryOwner::Vault,buf,4096);if(!ok&&record_mirror::sd_current(gen))store().remove(dest.c_str());return ok;
 }
+bool managed_path(const std::string& p){
+    if(p==index_path('0')||p==index_path('1'))return true;
+    return p.size()==7+32+5&&p.compare(0,7,"/Vault/")==0&&p.compare(p.size()-5,5,".tenc")==0&&hex(p.substr(7,32).c_str(),32);
+}
+bool describe_store(record_mirror::Store&,record_mirror::Paths& paths){
+    char a[35];if(!anchor(a)){
+        return !store().exists(index_path('0').c_str())&&!store().exists(index_path('1').c_str());
+    }
+    Secret device;Heap<Index> idx;if(!idx||!device_key(device))return false;
+    auto index=index_path(a[0]);
+    if(read_index(index,device.view(),*idx)!=Result::Ok||strcmp(idx->token,a+1))return false;
+    for(unsigned i=0;i<idx->count;++i){
+        auto& item=idx->items[i];paths.push_back(blob_path(item.blob));
+        if(item.file[0])paths.push_back(blob_path(item.file));
+    }
+    paths.push_back(index);return true;
+}
+
 }
 bool make_reference(const char* tool,const char* feature,const char* item,char out[reference_size]){
     if(!out)return false;out[0]=0;
@@ -339,11 +389,12 @@ bool make_reference(const char* tool,const char* feature,const char* item,char o
     out[n]=0;return true;
 }
 void init(){
+    store().describe=describe_store;store().managed=managed_path;
     Guard guard;master.reset();++epoch;Preferences p;
     if(!p.begin(ns,false)){exists.store(true);mode.store(State::Locked);return;}
     bool saved=p.isKey("anchor"),full=p.getBool("full",false);p.end();
-    StorageAccess access;
-    bool orphan=access&&!saved&&(SD.exists(index_path('0').c_str())||SD.exists(index_path('1').c_str()));
+    record_mirror::Access access(store());
+    bool orphan=access&&!saved&&(store().exists(index_path('0').c_str())||store().exists(index_path('1').c_str()));
     exists.store(saved||orphan);
     mode.store(full||orphan?State::Locked:State::PermittedLock);
 }
@@ -368,13 +419,13 @@ Result set_permitted(){
 }
 Result create(const char* passphrase,uint32_t expected){
     Guard guard;if(expected!=UINT32_MAX&&epoch.load()!=expected)return Result::Locked;if(exists.load())return Result::Exists;if(!encryption::valid_key(phrase(passphrase)))return Result::Invalid;
-    StorageAccess access;if(!access)return Result::Io;
-    if(SD.exists(index_path('0').c_str())||SD.exists(index_path('1').c_str()))return Result::Exists;
+    record_mirror::Access access(store());if(!access)return Result::Io;
+    if(store().exists(index_path('0').c_str())||store().exists(index_path('1').c_str()))return Result::Exists;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();
     Secret device,key;Heap<Index> idx;if(!idx)return Result::Limit;
     if(!device_key(device,true)||!encryption::generate_key(key.data)||!wrap(phrase(passphrase),key,idx->master))return Result::Io;
     if(epoch.load()!=version)return Result::Locked;
-    memcpy(idx->magic,"TVAULT2",8);if(!SD.exists(root)&&!SD.mkdir(root))return Result::Io;
+    memcpy(idx->magic,"TVAULT2",8);if(!store().exists(root)&&!store().mkdir(root))return Result::Io;
     auto rc=commit(*idx,device,gen);if(rc!=Result::Ok)return rc;
     if(!persist_lock(false))return Result::Io;
     if(epoch.load()==version){master.set(key.view());mode.store(State::Unlocked);if(epoch.load()!=version){if(mode.load()!=State::Locked)mode.store(State::PermittedLock);master.reset();}}
@@ -382,7 +433,7 @@ Result create(const char* passphrase,uint32_t expected){
 }
 Result unlock(const char* passphrase,uint32_t expected){
     Guard guard;if(expected!=UINT32_MAX&&epoch.load()!=expected)return Result::Locked;if(!encryption::valid_key(phrase(passphrase)))return Result::Invalid;
-    StorageAccess access;if(!access)return Result::Io;Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
+    record_mirror::Access access(store());if(!access)return Result::Io;Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
     unsigned version=epoch.load();auto gen=storage_stats().media_generation;State prior=mode.load();auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;
     if(!unwrap(phrase(passphrase),idx->master,key))return Result::Authentication;
     // Reload after interrupted power transition; never leave a master key
@@ -405,7 +456,7 @@ Result change_passphrase(const char* current,const char* replacement,uint32_t ex
     if(!admin()||(expected!=UINT32_MAX&&epoch.load()!=expected))return Result::Locked;
     if(!encryption::valid_key(phrase(current))||!encryption::valid_key(phrase(replacement))||
        !strcmp(current,replacement))return Result::Invalid;
-    StorageAccess access;if(!access)return Result::Io;
+    record_mirror::Access access(store());if(!access)return Result::Io;
     const unsigned version=epoch.load();const auto gen=storage_stats().media_generation;
     Heap<Index> idx;Secret device,key,check;if(!idx)return Result::Limit;
     auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;
@@ -428,7 +479,7 @@ Result change_passphrase(const char* current,const char* replacement,uint32_t ex
     return commit(*idx,device,gen,version);
 }
 Result list(Entry* out,size_t capacity,size_t& count){
-    count=0;Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
+    count=0;Guard guard;if(!admin())return Result::Locked;record_mirror::Access access(store());if(!access)return Result::Io;
     Heap<Index> idx;Secret device;if(!idx)return Result::Limit;auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;
     unsigned version=epoch.load();populate_wifi(*idx,master.view());if(!out||capacity<idx->count)return Result::Limit;
     for(unsigned i=0;i<idx->count;++i){Secret key;Heap<Record> record;auto& item=idx->items[i];
@@ -439,20 +490,20 @@ Result list(Entry* out,size_t capacity,size_t& count){
 }
 Result read_user(const char* id,Record& out,char* reference){
     if(reference)reference[0]=0;
-    encryption::clear(&out,sizeof(out));Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
+    encryption::clear(&out,sizeof(out));Guard guard;if(!admin())return Result::Locked;record_mirror::Access access(store());if(!access)return Result::Io;
     Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);
     if(!item)return Result::Missing;unsigned version=epoch.load();if(!record_key(*item,key,device,true))return Result::Authentication;
     rc=read_record(*item,key,out);if(reference)populate_wifi(*idx,master.view());if(!unchanged(version)){encryption::clear(&out,sizeof(out));return Result::Locked;}
     if(rc==Result::Ok&&reference)strcpy(reference,reference_for(*idx,*item));return rc;
 }
 Result get_grants(const char* id,Grants& grants){
-    grants=Grants{};Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
+    grants=Grants{};Guard guard;if(!admin())return Result::Locked;record_mirror::Access access(store());if(!access)return Result::Io;
     Heap<Index> idx;Secret device;if(!idx)return Result::Limit;auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);if(!item)return Result::Missing;
     if(!admin())return Result::Locked;grants=item->grants;for(auto& ref:grants.refs){const char* name=canonical_tool_reference(ref);if(name!=ref)snprintf(ref,sizeof(ref),"%s",name);}
     return Result::Ok;
 }
 Result set_grants(const char* id,const Grants& grants){
-    Guard guard;if(!admin())return Result::Locked;if(!valid_grants(grants))return Result::Invalid;StorageAccess access;if(!access)return Result::Io;
+    Guard guard;if(!admin())return Result::Locked;if(!valid_grants(grants))return Result::Invalid;record_mirror::Access access(store());if(!access)return Result::Io;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
     auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);if(!item)return Result::Missing;
     if(!record_key(*item,key,device,true))return Result::Authentication;
@@ -462,11 +513,11 @@ Result set_grants(const char* id,const Grants& grants){
 }
 Result add(const Record& record,const Grants& grants,char* out_id,const char* reference){
     Guard guard;if(!admin())return Result::Locked;if(!valid_record(record)||record.kind==Kind::File||!valid_grants(grants))return Result::Invalid;
-    StorageAccess access;if(!access)return Result::Io;Heap<Index> idx;Secret device;if(!idx)return Result::Limit;
+    record_mirror::Access access(store());if(!access)return Result::Io;Heap<Index> idx;Secret device;if(!idx)return Result::Limit;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();auto rc=load(*idx,device);return rc==Result::Ok?add_locked(*idx,device,record,grants,nullptr,out_id,gen,version,reference):rc;
 }
 Result update(const char* id,const Record& record,const char* requested){
-    Guard guard;if(!admin())return Result::Locked;if(!valid_record(record))return Result::Invalid;StorageAccess access;if(!access)return Result::Io;
+    Guard guard;if(!admin())return Result::Locked;if(!valid_record(record))return Result::Invalid;record_mirror::Access access(store());if(!access)return Result::Io;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
     auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);if(!item)return Result::Missing;
     if(item->kind!=uint8_t(record.kind)||!record_key(*item,key,device,true))return Result::Invalid;
@@ -475,11 +526,11 @@ Result update(const char* id,const Record& record,const char* requested){
     strcpy(reference_for(*idx,*item),reference);
     char old[id_size];strcpy(old,item->blob);rc=write_record(*item,record,key);
     if(rc==Result::Ok)rc=unchanged(version)?commit(*idx,device,gen):Result::Locked;
-    if(rc==Result::Ok&&media(gen))SD.remove(blob_path(old).c_str());else if(media(gen)&&strcmp(old,item->blob))SD.remove(blob_path(item->blob).c_str());
+    if(rc==Result::Ok&&media(gen))store().remove(blob_path(old).c_str());else if(media(gen)&&strcmp(old,item->blob))store().remove(blob_path(item->blob).c_str());
     return rc;
 }
 Result remove(const char* id){
-    Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
+    Guard guard;if(!admin())return Result::Locked;record_mirror::Access access(store());if(!access)return Result::Io;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();Heap<Index> idx;Secret device;if(!idx)return Result::Limit;
     auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=find(*idx,id);if(!item)return Result::Missing;
     if(item->kind==uint8_t(Kind::Key)&&secure_storage::key_in_use(id))return Result::Denied;
@@ -487,7 +538,7 @@ Result remove(const char* id){
     if(index!=idx->count)strcpy(idx->references[index],idx->references[idx->count]);
     memset(idx->references[idx->count],0,reference_size);
     rc=unchanged(version)?commit(*idx,device,gen):Result::Locked;
-    if(rc==Result::Ok&&media(gen)){SD.remove(blob_path(old.blob).c_str());if(old.file[0])SD.remove(blob_path(old.file).c_str());}return rc;
+    if(rc==Result::Ok&&media(gen)){store().remove(blob_path(old.blob).c_str());if(old.file[0])store().remove(blob_path(old.file).c_str());}return rc;
 }
 Result get(ToolId caller,const char* id,Record& out){
     encryption::clear(&out,sizeof(out));Guard guard;auto* e=tool_catalog_entry(static_cast<unsigned>(caller));const char* ref=e?e->reference:"unknown";
@@ -496,7 +547,7 @@ Result get(ToolId caller,const char* id,Record& out){
     Result rc=Result::Denied;
     if(e&&caller!=ToolId::Vault&&tool_policy_enabled(ref)){
         if(mode.load()==State::Locked)rc=Result::Locked;
-        else{StorageAccess access;Heap<Index> idx;Secret device;if(!access)rc=Result::Io;else if(!idx)rc=Result::Limit;else if((rc=load(*idx,device))==Result::Ok){
+        else{record_mirror::Access access(store());Heap<Index> idx;Secret device;if(!access)rc=Result::Io;else if(!idx)rc=Result::Limit;else if((rc=load(*idx,device))==Result::Ok){
             auto* item=resolve(*idx,id);rc=Result::Missing;
             if(item){strcpy(selected,item->id);rc=get_record(*idx,device,ref,item->id,out);}
             else if(wifi_reference(id)&&valid_reference(id)){
@@ -527,7 +578,7 @@ Result get_addon_token(const char* repository,char (&out)[513]){
         if(!configured())rc=Result::Missing;
         else if(mode.load()==State::Locked)rc=Result::Locked;
         else{
-            StorageAccess access;Heap<Index> idx;Secret device;
+            record_mirror::Access access(store());Heap<Index> idx;Secret device;
             if(!access)rc=Result::Io;
             else if(!idx)rc=Result::Limit;
             else if((rc=load(*idx,device))==Result::Ok){
@@ -563,7 +614,7 @@ Result get_http_header(const char* package,const char* tool,const char* origin,
        !strncmp(reference,"api-header-",11)&&valid_reference(reference)){
         if(mode.load()==State::Locked)rc=Result::Locked;
         else{
-            StorageAccess access;Heap<Index> idx;Secret device;
+            record_mirror::Access access(store());Heap<Index> idx;Secret device;
             if(!access)rc=Result::Io;
             else if(!idx)rc=Result::Limit;
             else if((rc=load(*idx,device))==Result::Ok){
@@ -595,7 +646,7 @@ Result read_file(ToolId caller,const char* id,FileConsumer consume,void* context
     auto execute=[&]()->Result{
         if(!e||!tool_policy_enabled(ref)||!consume)return Result::Denied;
         unsigned version=epoch.load();auto current=mode.load();if(current==State::Locked)return Result::Locked;
-        StorageAccess access;if(!access)return Result::Io;uint32_t gen=storage_stats().media_generation;
+        record_mirror::Access access(store());if(!access)return Result::Io;uint32_t gen=storage_stats().media_generation;
         Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
         auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=resolve(*idx,id);if(item)strcpy(selected,item->id);
         if(!item||!item->file[0])return Result::Missing;
@@ -605,7 +656,7 @@ Result read_file(ToolId caller,const char* id,FileConsumer consume,void* context
         struct Context {FileConsumer consume;void* data;unsigned version;uint32_t gen;bool master;};
         Context c{consume,context,version,gen,use_master};
         auto writer=[](void* v,const uint8_t* data,size_t n){auto& c=*static_cast<Context*>(v);return epoch.load()==c.version&&mode.load()!=State::Locked&&(!c.master||mode.load()==State::Unlocked)&&media(c.gen)&&c.consume(c.data,data,n);};
-        auto result=encryption::read_sd(blob_path(item->file).c_str(),key.view(),writer,&c);
+        auto result=read_attachment(blob_path(item->file),key.view(),writer,&c);
         if(epoch.load()!=version||mode.load()==State::Locked||(use_master&&mode.load()!=State::Unlocked)||!media(gen))return Result::Locked;
         return result==encryption::Result::Ok?Result::Ok:Result::Authentication;
     };
@@ -618,7 +669,7 @@ Result crypt_stream(ToolId caller,const char* id,bool encrypt,uint64_t size,
     auto execute=[&]()->Result{
         if(!e||!tool_policy_enabled(ref)||(!hex(id,32)&&!valid_reference(id))||!read||!write)return Result::Denied;
         unsigned version=epoch.load();auto current=mode.load();if(current==State::Locked)return Result::Locked;
-        StorageAccess access;if(!access)return Result::Io;auto gen=storage_stats().media_generation;
+        record_mirror::Access access(store());if(!access)return Result::Io;auto gen=storage_stats().media_generation;
         Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;
         auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;auto* item=resolve(*idx,id);if(item)strcpy(selected,item->id);
         if(!item||item->kind!=uint8_t(Kind::Key))return Result::Missing;
@@ -649,7 +700,7 @@ Result get_preferred(ToolId caller,const char* prefix,Kind kind,Record& out){
     if(e&&caller!=ToolId::Vault&&tool_policy_enabled(ref)){
         if(mode.load()==State::Locked)rc=Result::Locked;
         else{
-            StorageAccess access;Heap<Index> idx;Secret device;
+            record_mirror::Access access(store());Heap<Index> idx;Secret device;
             if(!access)rc=Result::Io;else if(!idx)rc=Result::Limit;else if((rc=load(*idx,device))==Result::Ok){
                 rc=Result::Missing;Heap<Record> candidate;
                 if(!candidate)rc=Result::Limit;
@@ -685,47 +736,47 @@ Result wifi_save(const char* ssid,const char* password){
 size_t audit(Audit* out,size_t capacity){Guard guard;if(!out||!history)return 0;size_t n=std::min(capacity,used);for(size_t i=0;i<n;++i)out[i]=history[(head+history_capacity-1-i)%history_capacity];return n;}
 Result import_file(const char* path,const char* title,const Grants& grants,char* out_id,const char* reference){
     Guard guard;if(!admin())return Result::Locked;if(!path||!title||!title[0]||strlen(title)>64||!valid_grants(grants))return Result::Invalid;
-    StorageAccess access;if(!access)return Result::Io;
+    record_mirror::Access access(store(),true);if(!access)return Result::Io;
     Heap<Index> idx;Secret device;if(!idx)return Result::Limit;uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();
     Record record{};record.kind=Kind::File;strcpy(record.title,title);
     auto rc=load(*idx,device);return rc==Result::Ok?add_locked(*idx,device,record,grants,path,out_id,gen,version,reference):rc;
 }
 Result export_file(const char* id,const char* path){
-    Guard guard;if(!admin())return Result::Locked;StorageAccess access;if(!access)return Result::Io;
+    Guard guard;if(!admin())return Result::Locked;record_mirror::Access access(store(),true);if(!access)return Result::Io;
     if(!path||path[0]!='/'||!path[1]||strlen(path)>240||strstr(path,"..")||strchr(path,'\\')||
-       !strncmp(path,root,strlen(root))||SD.exists(path))return Result::Invalid;
+       !strncmp(path,root,strlen(root))||store().exists(path))return Result::Invalid;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();
     Heap<Index> idx;Secret device,key;if(!idx)return Result::Limit;auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;
     auto* item=find(*idx,id);if(!item||!item->file[0])return Result::Missing;
     if(!record_key(*item,key,device,true)||!unchanged(version))return Result::Locked;
     auto source=blob_path(item->file);std::string temp=std::string(path)+".part";
-    if(SD.exists(temp.c_str()))return Result::Exists;
+    if(store().exists(temp.c_str()))return Result::Exists;
     // Full verification before creating any plaintext file. Second pass
     // verifies each record again and cancels when the Vault is locked.
-    if(encryption::read_sd(source.c_str(),key.view(),nullptr,nullptr)!=encryption::Result::Ok)return Result::Authentication;
-    if(!unchanged(version)||!media(gen))return Result::Locked;
-    auto in=SD.open(source.c_str(),FILE_READ);auto out=SD.open(temp.c_str(),FILE_WRITE);
+    if(read_attachment(source,key.view())!=encryption::Result::Ok)return Result::Authentication;
+    if(!unchanged(version)||!record_mirror::sd_current(gen))return Result::Locked;
+    auto in=store().open(source.c_str(),FILE_READ);auto out=store().open(temp.c_str(),FILE_WRITE);
     struct Context {File* file;uint32_t gen;unsigned version;};
     Context reader{&in,gen,version},writer{&out,gen,version};
-    auto read=[](void* v,uint8_t* p,size_t n){auto& c=*static_cast<Context*>(v);return unchanged(c.version)&&media(c.gen)&&c.file->read(p,n)==n;};
-    auto write=[](void* v,const uint8_t* p,size_t n){auto& c=*static_cast<Context*>(v);return unchanged(c.version)&&media(c.gen)&&c.file->write(p,n)==n;};
+    auto read=[](void* v,uint8_t* p,size_t n){auto& c=*static_cast<Context*>(v);return unchanged(c.version)&&record_mirror::sd_current(c.gen)&&c.file->read(p,n)==n;};
+    auto write=[](void* v,const uint8_t* p,size_t n){auto& c=*static_cast<Context*>(v);return unchanged(c.version)&&record_mirror::sd_current(c.gen)&&c.file->write(p,n)==n;};
     bool ok=in&&out&&encryption::decrypt_stream(key.view(),in.size(),read,&reader,write,&writer)==encryption::Result::Ok;
     out.flush();out.close();in.close();
-    if(ok&&unchanged(version)&&media(gen)&&!SD.exists(path))ok=SD.rename(temp.c_str(),path);else ok=false;
-    if(!ok&&media(gen))SD.remove(temp.c_str());
+    if(ok&&unchanged(version)&&record_mirror::sd_current(gen)&&!store().exists(path))ok=store().rename(temp.c_str(),path);else ok=false;
+    if(!ok&&record_mirror::sd_current(gen))store().remove(temp.c_str());
     return ok?Result::Ok:unchanged(version)?Result::Io:Result::Locked;
 }
 Result backup(const char* name){
-    Guard guard;if(!admin())return Result::Locked;if(!valid_name(name))return Result::Invalid;StorageAccess access;if(!access)return Result::Io;
+    Guard guard;if(!admin())return Result::Locked;if(!valid_name(name))return Result::Invalid;record_mirror::Access access(store(),true);if(!access)return Result::Io;
     uint32_t gen=storage_stats().media_generation;unsigned version=epoch.load();Heap<Index> idx;Secret device;if(!idx)return Result::Limit;auto rc=load(*idx,device);if(rc!=Result::Ok)return rc;
-    std::string dir=std::string(backups)+"/"+name;if(SD.exists(dir.c_str()))return Result::Exists;
-    if((!SD.exists(backups)&&!SD.mkdir(backups))||!SD.mkdir(dir.c_str()))return Result::Io;
+    std::string dir=std::string(backups)+"/"+name;if(store().exists(dir.c_str()))return Result::Exists;
+    if((!store().exists(backups)&&!store().mkdir(backups))||!store().mkdir(dir.c_str()))return Result::Io;
     // Portable backup contains only master-wrapped record keys, encrypted
     // ciphertext, and the original passphrase-wrapped master. Publish last.
     for(unsigned i=0;i<idx->count;++i){auto& item=idx->items[i];Secret key;Heap<Record> r;
         if(!unchanged(version)||!r||!record_key(item,key,device,true)||read_record(item,key,*r)!=Result::Ok||
            !copy_cipher(blob_path(item.blob),blob_path(item.blob,dir.c_str()),gen))return Result::Io;
-        if(item.file[0]&&(encryption::read_sd(blob_path(item.file).c_str(),key.view(),nullptr,nullptr)!=encryption::Result::Ok||
+        if(item.file[0]&&(read_attachment(blob_path(item.file),key.view())!=encryption::Result::Ok||
            !copy_cipher(blob_path(item.file),blob_path(item.file,dir.c_str()),gen)))return Result::Io;
         derive_wifi(*idx,item,*r);encryption::clear(item.device,sizeof(item.device));
     }
@@ -735,18 +786,18 @@ Result backup(const char* name){
 }
 Result restore(const char* name,const char* passphrase,uint32_t expected){
     Guard guard;if(expected!=UINT32_MAX&&epoch.load()!=expected)return Result::Locked;if(exists.load())return Result::Exists;if(!valid_name(name)||!encryption::valid_key(phrase(passphrase)))return Result::Invalid;
-    StorageAccess access;if(!access)return Result::Io;unsigned version=epoch.load();uint32_t gen=storage_stats().media_generation;
+    record_mirror::Access access(store(),true);if(!access)return Result::Io;unsigned version=epoch.load();uint32_t gen=storage_stats().media_generation;
     std::string dir=std::string(backups)+"/"+name;Secret key,device;Heap<Index> idx;if(!idx)return Result::Limit;
     uint8_t wrapped[wrap_size];if(!read_bytes(dir+"/master.tenc",wrapped,sizeof(wrapped)))return Result::Missing;
     if(!unwrap(phrase(passphrase),wrapped,key))return Result::Authentication;
     auto rc=read_index(dir+"/catalog.tenc",key.view(),*idx);
     if(rc!=Result::Ok||!valid_index(*idx)||memcmp(wrapped,idx->master,wrap_size))return Result::Authentication;
-    if(SD.exists(index_path('0').c_str())||SD.exists(index_path('1').c_str()))return Result::Exists;
-    if(!device_key(device,true)||(!SD.exists(root)&&!SD.mkdir(root)))return Result::Io;
+    if(store().exists(index_path('0').c_str())||store().exists(index_path('1').c_str()))return Result::Exists;
+    if(!device_key(device,true)||(!store().exists(root)&&!store().mkdir(root)))return Result::Io;
     for(unsigned i=0;i<idx->count;++i){auto& item=idx->items[i];Secret rk;Heap<Record> r;if(!r||!unwrap(key.view(),item.master,rk)||read_record(item,rk,*r,dir.c_str())!=Result::Ok)return Result::Authentication;
         derive_wifi(*idx,item,*r);
         auto src=blob_path(item.blob,dir.c_str());if(!new_blob(item.blob)||!copy_cipher(src,blob_path(item.blob),gen))return Result::Io;
-        if(item.file[0]){auto source=blob_path(item.file,dir.c_str());if(encryption::read_sd(source.c_str(),rk.view(),nullptr,nullptr)!=encryption::Result::Ok||!new_blob(item.file)||!copy_cipher(source,blob_path(item.file),gen))return Result::Io;}
+        if(item.file[0]){auto source=blob_path(item.file,dir.c_str());if(read_attachment(source,rk.view())!=encryption::Result::Ok||!new_blob(item.file)||!copy_cipher(source,blob_path(item.file),gen))return Result::Io;}
         // Do not reinstate stale or unknown tool permissions from another device.
         item.grants=Grants{};encryption::clear(item.device,sizeof(item.device));
     }
@@ -755,3 +806,4 @@ Result restore(const char* name,const char* passphrase,uint32_t expected){
     if(!persist_lock(false))return Result::Io;if(epoch.load()==version){master.set(key.view());mode.store(State::Unlocked);if(epoch.load()!=version){if(mode.load()!=State::Locked)mode.store(State::PermittedLock);master.reset();}}return Result::Ok;
 }
 }
+

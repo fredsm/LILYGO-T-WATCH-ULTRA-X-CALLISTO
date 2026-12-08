@@ -3,6 +3,7 @@
 #include "manager_screen.h"
 #endif
 #include "internal_flash_gate.h"
+#include "record_mirror.h"
 #include "layout_config.h"
 #include "memory_manager.h"
 #include "storage_manager.h"
@@ -347,7 +348,11 @@ LayoutResult layout_restore_defaults(){
 }
 bool layout_initialize_flash(){
     InternalFlashLease lease;if(!lease)return false;
-    if(!mount_flash(status)&&!mount_flash(status,true))return false;
+    if(!mount_flash(status)){
+        auto& v=record_mirror::vault_store();auto& w=record_mirror::wallet_store();
+        if(v.primary()||w.primary()||!v.known()||!w.known())return false;
+        if(!mount_flash(status,true))return false;
+    }
     load_flash_locked();apply();return status.flash_ready;
 }
 const char* layout_result_message(LayoutResult result){
@@ -533,3 +538,4 @@ void layout_open_home(HomeInput input){
     open_target(current.home[i],input,false);
     if(lv_screen_active()!=before&&!tool_shortcuts_active())note_home_tool(current.home[i]);
 }
+

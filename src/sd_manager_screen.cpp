@@ -4,6 +4,7 @@
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
@@ -113,6 +114,7 @@ void render(){
     char info[160];snprintf(info,sizeof(info),"%s\n%.2f GB total | %.2f GB used | %.2f GB free",state,
         double(usage.total)/1e9,double(usage.used)/1e9,double(usage.total>=usage.used?usage.total-usage.used:0)/1e9);
     label(st.media&&!st.usb_owned&&usage.valid?info:state,0x65caff);
+    auto flash=record_mirror::flash_usage();if(flash.total){snprintf(info,sizeof(info),"Internal flash (last measured): %.2f / %.2f MiB",double(flash.used)/1048576,double(flash.total)/1048576);label(info,0x65caff);}
     if(storage_recovery_blocked()){
         label(storage_recovery_reason(),0xffaa66);
         label("Automatic mounting is paused to prevent a reboot loop. Check the card, then retry once. No format is performed.");
@@ -258,3 +260,4 @@ void sd_manager_screen_stop(){
         editor_close();mode=Mode::Browse;tools_screen_show();
     }
 }
+

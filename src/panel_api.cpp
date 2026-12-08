@@ -9,6 +9,7 @@
 #include "panel_api.h"
 #include "panel_data.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include "webpanel.h"
 #include "radio_control.h"
 #include "network_access.h"
@@ -158,6 +159,7 @@ PanelReply sd_status(){
     flag(s,"busy",sd_manager_busy()||st.maintenance_busy);flag(s,"approval",sd_approval!=SdApproval::None);
     flag(s,"usage_valid",usage.valid);flag(s,"usage_pending",usage.pending);
     s+=",\"total\":"+std::to_string(usage.total)+",\"used\":"+std::to_string(usage.used);
+    auto flash=record_mirror::flash_usage();number(s,"flash_total",flash.total);number(s,"flash_used",flash.used);
     number(s,"generation",st.media_generation);number(s,"queued",st.pending);number(s,"local_users",st.local_users);
     number(s,"completed",st.completed);number(s,"failed",st.failed);number(s,"rejected",st.rejected);number(s,"cancelled",st.cancelled);number(s,"max_job_ms",st.max_job_ms);number(s,"min_stack_bytes",st.min_stack_bytes);
     field(s,"maintenance_result",sd_manager_view().message.c_str());s+='}';return r;
@@ -179,6 +181,9 @@ PanelReply status(){
     number(s,"autolock_ms",power_get_autolock_timeout());flag(s,"internet",network_access_enabled());
     for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
     flag(s,"wifi_autoconnect",wifi_creds_autoconnect_enabled());
+    field(s,"vault_storage",record_mirror::vault_store().status());field(s,"idwallet_storage",record_mirror::wallet_store().status());
+    auto vs=record_mirror::vault_store().last_sync(),ws=record_mirror::wallet_store().last_sync();
+    number(s,"vault_sync_age_s",vs?(millis()-vs)/1000:UINT32_MAX);number(s,"idwallet_sync_age_s",ws?(millis()-ws)/1000:UINT32_MAX);
     flag(s,"vault_configured",vault::configured());number(s,"vault_state",static_cast<int>(vault::state()));
     char clock[24]={};if(c.clock_valid){struct tm local{};clock_screen_get_local_time(&local);strftime(clock,sizeof(clock),"%Y-%m-%dT%H:%M:%S",&local);}
     field(s,"clock_local",clock);s+=",\"radios\":[";
@@ -574,6 +579,8 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
             }
             return reply(task_manager_stop(n)?200:409,"Task stop requested");
         }
+        if(!strcmp(path,"/api/vault/sync")&&body.empty())return reply(record_mirror::vault_store().request(true)?202:409,record_mirror::vault_store().status());
+        if(!strcmp(path,"/api/idwallet/sync")&&body.empty())return reply(record_mirror::wallet_store().request(true)?202:409,record_mirror::wallet_store().status());
         if(!strcmp(path,"/api/vault/lock")&&body.empty())return reply(vault::set_locked()==vault::Result::Ok?200:409,"Vault lock requested");
     }
     return reply(404,"Unknown or invalid operation");
@@ -614,3 +621,4 @@ void panel_api_close(){
     panel_addon_job=false;
 #endif
 }
+

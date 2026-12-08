@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/idwallet.h"
+#include "../../src/record_mirror.h"
 #include "../../src/idwallet_screen.h"
 #include "../../src/pin_lock_screen.h"
 #include "../../src/sim/screens.hpp"
@@ -34,9 +35,10 @@ int main(){
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
     auto* h=sim::create_clock();sim::initialize_screens(h);power_init();pump();
+    record_mirror::wallet_store().request(true);assert(record_mirror::wallet_store().primary());
     Card c;c.entry.name="Private card";c.entry.sensitive=true;c.number="786543210";c.type="CODE_128";c.barcode="00123 ABC";
     assert(save(c,false));std::vector<Entry> entries;assert(list(entries)&&entries.size()==1&&entries[0].sensitive);
-    assert(sim_sd_files["/IDWallet/index.csv"]->find("786543210")==std::string::npos);
+    assert(sim_ffat_files["/IDWallet/index.csv"]->find("786543210")==std::string::npos);
     Entry forged=c.entry;forged.sensitive=false;Card data;
     assert(!read(forged,data,false)&&data.number.empty());assert(!remove(forged,false));c.entry.sensitive=false;assert(!save(c,false));
     assert(read(forged,data,true)&&data.barcode=="00123 ABC");
@@ -61,7 +63,7 @@ int main(){
     assert(import_request());ImportResult r;assert(import_take_result(r)&&r.ok&&r.added==1&&r.skipped==0&&r.images_skipped==0);
     r=import_catima();assert(r.ok&&r.added==0&&r.skipped==1);
     assert(list(entries)&&entries.size()==2);
-    for(auto& e:entries)if(e.name=="Store, Inc"){assert(e.favorite&&e.color==0x00ff00&&!e.sensitive);assert(read(e,data,false)&&data.number=="00042"&&data.barcode=="12345670"&&data.note=="line 1\nline 2");assert(image_path(e,"front",false)=="A:/IDWallet/cards/"+e.id+"-front.png");}
+    for(auto& e:entries)if(e.name=="Store, Inc"){assert(e.favorite&&e.color==0x00ff00&&!e.sensitive);assert(read(e,data,false)&&data.number=="00042"&&data.barcode=="12345670"&&data.note=="line 1\nline 2");assert(image_path(e,"front",false)=="I:/IDWallet/cards/"+e.id+"-front.png");}
     assert(linear_modules("EAN_8","12345670").size()==89);
     assert(linear_modules("EAN_13","4006381333931").size()==117);
     assert(linear_modules("UPC_A","036000291452").size()==117);
@@ -118,6 +120,7 @@ int main(){
     while(storage_sim_pump()){}storage_sim_defer(false);
     assert(import_take_result(r)&&!r.ok&&r.added==0&&!import_running());
     // Corrupt/missing sensitive flag must fail closed.
-    *sim_sd_files["/IDWallet/index.csv"]="id,name,sensitive,favorite,color\n00000001,Private card,,0,123456\n";
+    *sim_ffat_files["/IDWallet/index.csv"]="id,name,sensitive,favorite,color\n00000001,Private card,,0,123456\n";
     assert(!read(forged,data,false)&&!list(entries));
 }
+

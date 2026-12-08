@@ -1,5 +1,6 @@
 #include "idwallet.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include <SD.h>
 #include <algorithm>
 #include <atomic>
@@ -12,6 +13,7 @@ namespace {
 constexpr char root[]="/IDWallet";
 constexpr char index_path[]="/IDWallet/index.csv";
 constexpr size_t field_limit=2048;
+record_mirror::Store& store(){return record_mirror::wallet_store();}
 std::atomic<bool> import_cancelled{false};
 std::atomic<uint32_t> revision{0};
 std::atomic_flag card_busy=ATOMIC_FLAG_INIT;
@@ -54,26 +56,26 @@ bool valid_id(const std::string& id){return id.size()==8&&std::all_of(id.begin()
 bool valid_entry(const Entry& e){return valid_id(e.id)&&!e.name.empty()&&e.name.size()<=100&&e.color<=0xffffff;}
 std::string prefix(const Entry& e){return std::string(root)+"/cards/"+e.id;}
 std::string data_path(const Entry& e){return prefix(e)+".csv";}
-bool folders(){return (SD.exists(root)||SD.mkdir(root))&&(SD.exists("/IDWallet/cards")||SD.mkdir("/IDWallet/cards"))&&(SD.exists("/IDWallet/import")||SD.mkdir("/IDWallet/import"));}
+bool folders(){return (store().exists(root)||store().mkdir(root))&&(store().exists("/IDWallet/cards")||store().mkdir("/IDWallet/cards"))&&(store().primary()||SD.exists("/IDWallet/import")||SD.mkdir("/IDWallet/import"));}
 bool replace(const std::string& path,const std::string& data){
     std::string tmp=path+".tmp",bak=path+".bak";
     // An interrupted transaction must be inspected, not silently recovered
     // from a potentially less restrictive old index.
-    if(SD.exists(bak.c_str()))return false;
-    SD.remove(tmp.c_str());
-    auto f=SD.open(tmp.c_str(),FILE_WRITE);
+    if(store().exists(bak.c_str()))return false;
+    store().remove(tmp.c_str());
+    auto f=store().open(tmp.c_str(),FILE_WRITE);
     bool ok=f&&f.write(reinterpret_cast<const uint8_t*>(data.data()),data.size())==data.size();f.flush();f.close();
-    if(!ok){SD.remove(tmp.c_str());return false;}
-    bool had=SD.exists(path.c_str());
-    if(had&&!SD.rename(path.c_str(),bak.c_str())){SD.remove(tmp.c_str());return false;}
-    if(!SD.rename(tmp.c_str(),path.c_str())){if(had)SD.rename(bak.c_str(),path.c_str());return false;}
-    if(had)SD.remove(bak.c_str());return true;
+    if(!ok){store().remove(tmp.c_str());return false;}
+    bool had=store().exists(path.c_str());
+    if(had&&!store().rename(path.c_str(),bak.c_str())){store().remove(tmp.c_str());return false;}
+    if(!store().rename(tmp.c_str(),path.c_str())){if(had)store().rename(bak.c_str(),path.c_str());return false;}
+    if(had)store().remove(bak.c_str());return true;
 }
 bool index_read(std::vector<Entry>& entries){
     entries.clear();
-    if(SD.exists("/IDWallet/index.csv.bak"))return false;
-    if(!SD.exists(index_path))return true;
-    auto f=SD.open(index_path,FILE_READ);Row r;
+    if(store().exists("/IDWallet/index.csv.bak"))return false;
+    if(!store().exists(index_path))return !store().primary();
+    auto f=store().open(index_path,FILE_READ);Row r;
     if(!f||row(f,r)!=Csv::Row||r!=Row{"id","name","sensitive","favorite","color"})return false;
     Csv state;
     while((state=row(f,r))==Csv::Row){
@@ -90,28 +92,29 @@ bool index_write(const std::vector<Entry>& entries){
     for(auto& e:entries){char color[7];snprintf(color,sizeof(color),"%06lx",(unsigned long)e.color);s+=encode({e.id,e.name,e.sensitive?"1":"0",e.favorite?"1":"0",color});}
     revision.fetch_add(1);
     bool ok=replace(index_path,s);
+    if(ok)store().changed();
     revision.fetch_add(1);
     return ok;
 }
 auto find(std::vector<Entry>& entries,const Entry& e)->std::vector<Entry>::iterator{return std::find_if(entries.begin(),entries.end(),[&](const Entry& x){return x.id==e.id;});}
 bool detail_read(const Entry& e,Card& c){
-    auto path=data_path(e);if(SD.exists((path+".bak").c_str()))return false;
-    auto f=SD.open(path.c_str(),FILE_READ);Row r;
+    auto path=data_path(e);if(store().exists((path+".bak").c_str()))return false;
+    auto f=store().open(path.c_str(),FILE_READ);Row r;
     if(!f||row(f,r)!=Csv::Row||r!=Row{"category","number","barcode","type","note","expiry","encoding"}||row(f,r)!=Csv::Row||r.size()!=7)return false;
     c={};c.entry=e;c.category=r[0];c.number=r[1];c.barcode=r[2];c.type=r[3];c.note=r[4];c.expiry=r[5];c.encoding=r[6];
     return row(f,r)==Csv::End;
 }
 bool detail_write(const Card& c){
-    return replace(data_path(c.entry),"category,number,barcode,type,note,expiry,encoding\n"+encode({c.category,c.number,c.barcode,c.type,c.note,c.expiry,c.encoding}));
+    store().changed();return replace(data_path(c.entry),"category,number,barcode,type,note,expiry,encoding\n"+encode({c.category,c.number,c.barcode,c.type,c.note,c.expiry,c.encoding}));
 }
 bool card_valid(const Card& c){
     return !c.entry.name.empty()&&c.entry.name.size()<=100&&c.entry.color<=0xffffff&&c.category.size()<=100&&c.number.size()<=((c.type=="PDF_417"||c.type=="AZTEC"||c.type=="DATA_MATRIX")?2048u:512u)&&c.barcode.size()<=((c.type=="PDF_417"||c.type=="AZTEC"||c.type=="DATA_MATRIX")?2048u:512u)&&c.type.size()<=32&&c.note.size()<=2048&&c.expiry.size()<=100&&c.encoding.size()<=40;
 }
 bool unused_id(const Entry& e){
-    auto p=data_path(e);if(SD.exists(p.c_str())||SD.exists((p+".bak").c_str())||SD.exists((p+".tmp").c_str()))return false;
+    auto p=data_path(e);if(store().exists(p.c_str())||store().exists((p+".bak").c_str())||store().exists((p+".tmp").c_str()))return false;
     for(auto side:{"front","back","logo"})for(auto ext:{".png",".jpg",".bmp"}){
         auto image=prefix(e)+"-"+side+ext;
-        if(SD.exists(image.c_str())||SD.exists((image+".tmp").c_str()))return false;
+        if(store().exists(image.c_str())||store().exists((image+".tmp").c_str()))return false;
     }
     return true;
 }
@@ -124,7 +127,7 @@ bool add(Card& card,std::vector<Entry>& entries){
     }
     if(card.entry.id.empty()||!detail_write(card))return false;
     entries.push_back(card.entry);
-    if(!index_write(entries)){entries.pop_back();SD.remove(data_path(card.entry).c_str());return false;}
+    if(!index_write(entries)){entries.pop_back();store().remove(data_path(card.entry).c_str());return false;}
     return true;
 }
 bool png_header(File& f){
@@ -136,26 +139,53 @@ bool png_header(File& f){
 bool import_image(const Entry& entry,const std::string& source,const char* side){
     auto f=SD.open(source.c_str(),FILE_READ);
     if(!f||f.size()>512*1024||!png_header(f))return false;
+    if(store().primary()){auto total=FFat.totalBytes(),used=FFat.usedBytes();if(total<used||total-used<f.size()+256*1024)return false;}
     auto dest=prefix(entry)+"-"+side+".png",tmp=dest+".tmp";
-    if(SD.exists(dest.c_str()))return true;
-    auto out=SD.open(tmp.c_str(),FILE_WRITE);if(!out)return false;
+    if(store().exists(dest.c_str()))return true;
+    auto out=store().open(tmp.c_str(),FILE_WRITE);if(!out)return false;
     uint8_t buf[512];size_t remain=f.size();bool ok=true;
     while(remain){size_t n=std::min(remain,sizeof(buf));if(f.read(buf,n)!=n||out.write(buf,n)!=n){ok=false;break;}remain-=n;}
     out.flush();out.close();f.close();
-    if(ok)ok=SD.rename(tmp.c_str(),dest.c_str());if(!ok)SD.remove(tmp.c_str());return ok;
+    if(ok)ok=store().rename(tmp.c_str(),dest.c_str());if(!ok)store().remove(tmp.c_str());else store().changed();return ok;
 }
 int column(const Row& r,const char* name){for(size_t i=0;i<r.size();++i)if(r[i]==name)return int(i);return -1;}
 std::string get(const Row& r,int index){return index>=0&&size_t(index)<r.size()?r[index]:"";}
+bool managed_path(const std::string& p){
+    if(p==index_path)return true;
+    constexpr char pre[]="/IDWallet/cards/";
+    if(p.compare(0,sizeof(pre)-1,pre)||p.size()<sizeof(pre)-1+8+4)return false;
+    if(!valid_id(p.substr(sizeof(pre)-1,8)))return false;
+    const auto rest=p.substr(sizeof(pre)-1+8);
+    if(rest==".csv")return true;
+    for(auto side:{"front","back","logo"})for(auto ext:{".png",".jpg",".bmp"})
+        if(rest==std::string("-")+side+ext)return true;
+    return false;
 }
+bool describe_store(record_mirror::Store&,record_mirror::Paths& paths){
+    std::vector<Entry> entries;if(!index_read(entries))return false;
+    for(const auto& e:entries){
+        Card c;if(!detail_read(e,c)||!card_valid(c))return false;
+        paths.push_back(data_path(e));
+        for(auto side:{"front","back","logo"})for(auto ext:{".png",".jpg",".bmp"}){
+            auto path=prefix(e)+"-"+side+ext;
+            if(store().exists(path.c_str()))paths.push_back(path);
+        }
+    }
+    if(store().exists(index_path))paths.push_back(index_path);
+    return true;
+}
+
+}
+void init_storage(){store().describe=describe_store;store().managed=managed_path;}
 uint32_t index_revision(){return revision.load();}
-bool list(std::vector<Entry>& entries){CardGuard guard;if(!guard)return false;StorageAccess lease;return lease&&folders()&&index_read(entries);}
+bool list(std::vector<Entry>& entries){CardGuard guard;if(!guard)return false;record_mirror::Access lease(store());return lease&&folders()&&index_read(entries);}
 bool read(const Entry& e,Card& c,bool verified){
-    c={};CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!valid_id(e.id)||!index_read(entries))return false;
+    c={};CardGuard guard;if(!guard)return false;record_mirror::Access lease(store());std::vector<Entry> entries;if(!lease||!valid_id(e.id)||!index_read(entries))return false;
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return false;
     if(!detail_read(*it,c)){c={};return false;}return true;
 }
 bool save(Card& c,bool verified){
-    CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!folders()||!index_read(entries)||!card_valid(c))return false;
+    CardGuard guard;if(!guard)return false;record_mirror::Access lease(store());std::vector<Entry> entries;if(!lease||!folders()||!index_read(entries)||!card_valid(c))return false;
     if(c.entry.id.empty())return add(c,entries);
     auto it=find(entries,c.entry);if(it==entries.end()||(it->sensitive&&!verified))return false;
     // Tighten permissions before writing new details. Relax only after writing
@@ -166,21 +196,21 @@ bool save(Card& c,bool verified){
     *it=c.entry;return index_write(entries);
 }
 bool remove(const Entry& e,bool verified){
-    CardGuard guard;if(!guard)return false;StorageAccess lease;std::vector<Entry> entries;if(!lease||!index_read(entries))return false;
+    CardGuard guard;if(!guard)return false;record_mirror::Access lease(store());std::vector<Entry> entries;if(!lease||!index_read(entries))return false;
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return false;
     entries.erase(it);if(!index_write(entries))return false;
-    SD.remove(data_path(e).c_str());
-    for(auto side:{"front","back","logo"})for(auto ext:{".png",".jpg",".bmp"})SD.remove((prefix(e)+"-"+side+ext).c_str());
+    store().remove(data_path(e).c_str());
+    for(auto side:{"front","back","logo"})for(auto ext:{".png",".jpg",".bmp"})store().remove((prefix(e)+"-"+side+ext).c_str());
     return true;
 }
 std::string image_path(const Entry& e,const char* side,bool verified){
     CardGuard guard;if(!guard)return {};
     if(strcmp(side,"front")&&strcmp(side,"back")&&strcmp(side,"logo"))return {};
-    StorageAccess lease;std::vector<Entry> entries;if(!lease||!index_read(entries))return {};
+    record_mirror::Access lease(store());std::vector<Entry> entries;if(!lease||!index_read(entries))return {};
     auto it=find(entries,e);if(it==entries.end()||(it->sensitive&&!verified))return {};
     for(auto ext:{".png",".jpg",".bmp"}){
-        auto p=prefix(e)+"-"+side+ext;auto f=SD.open(p.c_str(),FILE_READ);
-        if(f&&f.size()>0&&f.size()<=512*1024)return "A:"+p;
+        auto p=prefix(e)+"-"+side+ext;auto f=store().open(p.c_str(),FILE_READ);
+        if(f&&f.size()>0&&f.size()<=512*1024)return std::string(store().primary()?"I:":"A:")+p;
     }
     return {};
 }
@@ -228,12 +258,13 @@ static ImportResult import_impl(const char* path,bool cancellable=false,bool (*c
     result.ok=state!=Csv::Error&&!cancelled();return result;
 }
 ImportResult import_catima(const char* path,bool (*cancel)(void*),void* context){
-    StorageAccess lease;return lease?import_impl(path,false,cancel,context):ImportResult{};
+    record_mirror::Access lease(store(),true);return lease?import_impl(path,false,cancel,context):ImportResult{};
 }
 namespace {
 std::atomic<unsigned> import_state{0}; // idle, queued/running, completed
 ImportResult last_import;
 bool import_job(const char*,const void*,size_t){
+    InternalFlashLease lease;if(!lease||(store().primary()&&!store().mount()))return false;
     last_import=import_impl("/IDWallet/import/catima.csv",true);
     return last_import.ok;
 }
@@ -259,3 +290,4 @@ bool import_take_result(ImportResult& r){
     r=last_import;import_state.store(0,std::memory_order_release);return true;
 }
 }
+

@@ -8,6 +8,7 @@
 #include "tools_screen.h"
 #include "keyboard_manager.h"
 #include "storage_manager.h"
+#include "record_mirror.h"
 #include <lvgl.h>
 #include <algorithm>
 #include <cstdlib>
@@ -17,7 +18,7 @@
 namespace {
 using namespace idwallet;
 enum class Page { List, Detail, Edit, Barcode, Delete, Image, Import };
-lv_obj_t *screen=nullptr,*body=nullptr,*keyboard=nullptr,*fields[7]{},*type_drop=nullptr,*sensitive=nullptr,*favorite=nullptr;
+lv_obj_t *screen=nullptr,*body=nullptr,*keyboard=nullptr,*fields[7]{},*type_drop=nullptr,*sensitive=nullptr,*favorite=nullptr,*mirror_status=nullptr;
 lv_timer_t* timer=nullptr;
 lv_draw_buf_t* scan_buffer=nullptr;
 lv_obj_t* managed_canvas=nullptr;
@@ -40,6 +41,7 @@ void clear_card(){
     card=Card{};verified=false;side.clear();scan_brightness(false);
 }
 void clear_widgets(){
+    record_mirror::authorize_image("");mirror_status=nullptr;
     if(keyboard){watch_keyboard_hide(keyboard);lv_obj_delete(keyboard);keyboard=nullptr;}
     for(auto*& f:fields){if(f&&lv_obj_is_valid(f))lv_textarea_set_text(f,"");f=nullptr;}
     // QR and Code128 own their buffers; zero them before their destructors.
@@ -109,11 +111,12 @@ void save_form(lv_event_t*){
     card.entry.name=field(0);card.category=field(1);if(number_changed||card.entry.id.empty())card.number=field(2);if(barcode_changed||card.entry.id.empty())card.barcode=field(3);card.note=field(4);card.expiry=field(5);
     card.entry.color=uint32_t(color);card.entry.sensitive=flag;card.entry.favorite=lv_obj_has_state(favorite,LV_STATE_CHECKED);
     card.type=types[lv_dropdown_get_selected(type_drop)];
-    if(!save(card,verified)){text("Save failed: check fields, SD and card limit.",0xffaa44);return;}
+    if(!save(card,verified)){text("Save failed: check fields, storage and card limit.",0xffaa44);return;}
     home("Card saved.");
 }
 void show_photo(){
     auto path=image_path(card.entry,side.c_str(),verified);
+    record_mirror::authorize_image(path);
     lv_image_header_t info{};
     if(path.empty()||lv_image_decoder_get_info(path.c_str(),&info)!=LV_RESULT_OK||!info.w||!info.h||info.w>1600||info.h>1600||uint32_t(info.w)*info.h>900000){
         text("No compatible image. See SD import instructions.",0xffaa44);return;
@@ -228,9 +231,11 @@ void render(){
     if(!notice.empty())text(notice.c_str(),0xffcc77);
     if(page==Page::List){
         if(import_running()){text("Importing Catima cards and images...");return;}
+        mirror_status=text(record_mirror::wallet_store().status(),0x91abb9);
+        button("Sync to SD",[](lv_event_t*){record_mirror::wallet_store().request(true);if(mirror_status)lv_label_set_text(mirror_status,record_mirror::wallet_store().status());});
         button("+ Add card",[](lv_event_t*){clear_card();go(Page::Edit);});
         button("Import Catima",[](lv_event_t*){go(Page::Import);});
-        entries.clear();visible_revision=index_revision();index_valid=list(entries);if(!index_valid){text("SD unavailable or index needs recovery.",0xffaa44);return;}
+        entries.clear();visible_revision=index_revision();index_valid=list(entries);if(!index_valid){text("Storage busy, unavailable or index needs recovery.",0xffaa44);return;}
         std::stable_sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b){return a.favorite&&!b.favorite;});
         if(entries.empty())text("No cards yet. Add one or import a Catima backup.",0x91abb9);
         for(size_t i=0;i<entries.size();++i){
@@ -294,6 +299,7 @@ void idwallet_screen_create(){
     },LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create([](lv_timer_t*){
         if(!idwallet_screen_is_active())return;
+        if(mirror_status){const auto* s=record_mirror::wallet_store().status();if(strcmp(lv_label_get_text(mirror_status),s))lv_label_set_text(mirror_status,s);}
         ImportResult r;
         if(import_take_result(r)){
             char msg[120];snprintf(msg,sizeof(msg),"%s: %u added, %u skipped; %u images skipped.",r.ok?"Import complete":"Import stopped",r.added,r.skipped,r.images_skipped);
@@ -322,3 +328,4 @@ bool idwallet_screen_back(){
 }
 void idwallet_screen_stop(){if(idwallet_screen_is_active())tools_screen_show();if(auth_pending){auth_pending=false;pending=Entry{};pin_challenge_back();}}
 void idwallet_screen_power_hidden(){import_cancel();if(idwallet_screen_is_active()){clear_widgets();clear_card();page=Page::List;notice.clear();render();}if(auth_pending){auth_pending=false;pending=Entry{};pin_challenge_back();}}
+
