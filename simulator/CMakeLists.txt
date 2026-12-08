@@ -124,6 +124,10 @@ if(TWATCH_ADDON_SDK)
     add_test(NAME addon_json_ui COMMAND addon_json_ui_test)
 endif()
 
+add_executable(tool_art_cache_test tests/tool_art_cache_test.cpp)
+target_link_libraries(tool_art_cache_test PRIVATE simulator_ui)
+add_test(NAME tool_art_cache COMMAND tool_art_cache_test)
+
 add_executable(screen_ui_test tests/screen_ui_test.cpp)
 target_link_libraries(screen_ui_test PRIVATE simulator_ui)
 foreach(screen IN LISTS SCREEN_NAMES)

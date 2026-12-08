@@ -138,4 +138,17 @@ void refresh_clock(){
 }
 }
 
-void panel_screen_button(char button){if(button=='h')sim::back_button_hold();else if(button=='b')sim::back_button_click();else if(button=='p')sim::power_button_click();}
+// Remote controls follow firmware navigation without invoking the physical
+// input path (which deliberately invalidates sharing and applies cooldown).
+void panel_screen_button(char button){
+    edge_navigation_cancel();
+    if(button=='h')navigation_return_home();
+    else if(button=='b')navigation_back_step();
+    else if(button=='p'){
+#ifdef TWATCH_ADDON_SDK
+        if(addon_sdk_handle_back())return;
+#endif
+        if(onboarding_screen_is_active()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
+        navigation_forward_step();
+    }
+}

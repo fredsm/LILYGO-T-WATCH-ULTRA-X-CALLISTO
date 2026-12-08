@@ -23,10 +23,16 @@ int main(int argc,char** argv){
  for(std::size_t i=0;i<count;++i){
   const auto& s=entries[i];if(std::strcmp(argv[1],"--all") && std::strcmp(argv[1],s.name))continue;
   std::printf("Opening %s\n",s.name);std::fflush(stdout);
+  uint32_t cached_art=0;
   for(int pass=0;pass<2;++pass){
    unsigned before=flushes;s.show();pump();
    if(!s.active() || !lv_obj_get_child_count(lv_screen_active()) || flushes==before)return 2;
    auto* opened=lv_screen_active();
+   if(!strcmp(s.name,"tools")){
+     const auto bytes=tw_memory::stats(MemoryOwner::ToolArt).bytes;
+     if(!bytes||bytes>768u*1024u||(pass&&bytes!=cached_art))return 8;
+     cached_art=bytes;
+   }
    const bool waterfall=!strcmp(s.name,"waterfall");
    if(waterfall&&tw_memory::stats(MemoryOwner::Waterfall).bytes<410u*434u*2u)return 6;
    sim::show_home();pump();if(lv_screen_active()!=home)return 3;

@@ -128,6 +128,10 @@ int main(){
     CHECK(panel_api_dispatch(false,"/api/screen/frame","").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/start","").status==200);
     lv_tick_inc(1000);
+    // A real local input delays capture; remote navigation above does not.
+    panel_screen_physical_input();
+    CHECK(panel_api_dispatch(false,"/api/screen/frame/2","").status==429);
+    lv_tick_inc(500);
     {auto reduced=panel_api_dispatch(false,"/api/screen/frame/2","");CHECK(reduced.status==200&&reduced.frame&&reduced.frame->width==205&&reduced.frame->height==251&&reduced.frame->bytes==205*251*2);}
     // Stable screen: an unchanged conditional refresh returns no framebuffer.
     auto* still=lv_obj_create(nullptr);lv_scr_load(still);lv_tick_inc(1000);

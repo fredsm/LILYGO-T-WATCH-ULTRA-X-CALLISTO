@@ -20,6 +20,7 @@
 #include "boot_recovery.h"
 #include "audio_manager.h"
 #include "task_manager.h"
+#include "ui_scroll_busy.h"
 #include <lvgl.h>
 #include <stdio.h>
 #include <new>
@@ -59,6 +60,10 @@ void power_blocks(char* out,size_t size,uint32_t mask){
     }
     if(!used)snprintf(out,size,"None");
 }
+// These are display-only reports. Live sampling runs independently; do
+// not mutate long labels / flex geometry while a finger or momentum is
+// moving the page. Explicit baseline/compare buttons still refresh at once.
+bool report_update_allowed(){return !ui_scroll_busy();}
 void refresh() {
     const auto d=diagnostics_snapshot();
     const auto events=event_stats();
@@ -258,7 +263,7 @@ void create() {
     label(body,"SLOWEST OPERATIONS",true);timings=label(body,"");
     label(body,"RECENT UI STALLS",true);history=label(body,"");
     label(body,"Operation timings include driver calls and waiting, not raw bus transactions. SPI timings cover bus transactions only. History is held in RAM.");
-    timer=lv_timer_create([](lv_timer_t*){if(diagnostics_screen_is_active())refresh();},1000,nullptr);
+    timer=lv_timer_create([](lv_timer_t*){if(diagnostics_screen_is_active()&&report_update_allowed())refresh();},1000,nullptr);
 }
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
@@ -427,7 +432,7 @@ void create_details(){
     detail_label("TRACKED TOOL ALLOCATIONS",true);
     detail_label("Stack bytes are active reservations; minimum headroom is sampled by workers at exit. A zero stack does not mean a tool is stopped. Buffers may be retained for history.");
     for(unsigned i=0;i<owner_count;++i)owner_rows[i]=detail_label("");
-    lv_timer_create([](lv_timer_t*){if(memory_details_screen_is_active())refresh_details();},3000,nullptr);
+    lv_timer_create([](lv_timer_t*){if(memory_details_screen_is_active()&&report_update_allowed())refresh_details();},3000,nullptr);
 }
 void show_memory_details(bool from_diag){
     from_diagnostics=from_diag;

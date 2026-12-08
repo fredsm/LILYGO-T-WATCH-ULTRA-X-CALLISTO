@@ -14,6 +14,7 @@
 #include "layout_manager_screen.h"
 #include "layout_remote.h"
 #include "recent_tools_usage.h"
+#include "tool_art_cache.h"
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -1101,10 +1102,51 @@ void compact_art(lv_obj_t* tile,const char* name,bool small){
 }
 // One artwork catalog for Tools, Favorites and Recent Tools. Child tools
 // inherit their parent tool's artwork since they have no separate root tile.
+// A shared, bounded cache: only complex immutable root art, two native
+// sizes. No transformed bitmap, no network/SD data, no internal heap pixels.
+constexpr size_t art_cache_budget=768*1024;
+tool_art_cache::Entry* art_cache[TOOL_ROOT_COUNT][2]{};
+bool art_attempted[TOOL_ROOT_COUNT][2]{};
+size_t art_cache_bytes=0;
+bool cacheable_art(unsigned id){
+    switch(static_cast<ToolId>(id)){
+        case ToolId::Time:case ToolId::Scanner:case ToolId::WifiAudit:
+        case ToolId::Analyze:case ToolId::Wardriver:case ToolId::Mouse:
+        case ToolId::Sd:case ToolId::Pager:case ToolId::EspNow:
+        case ToolId::Mic:case ToolId::Panel:return true;
+        default:return false;
+    }
+}
+bool try_cached_art(lv_obj_t* tile,unsigned id,bool small){
+    if(id>=TOOL_ROOT_COUNT||!cacheable_art(id))return false;
+    auto* entry=art_cache[id][small?1:0];
+    if(!entry)return false;
+    tool_art_cache::image(tile,entry);return true;
+}
+void cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
+    if(id>=TOOL_ROOT_COUNT||!cacheable_art(id)||lv_obj_get_child_count(tile)!=2||
+       lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))return;
+    auto* canvas=lv_obj_get_child(tile,1);
+    if(!canvas||!lv_obj_get_child_count(canvas))return;
+    const unsigned size=small?1:0;
+    auto*& entry=art_cache[id][size];
+    if(!entry){
+        if(art_attempted[id][size])return;
+        art_attempted[id][size]=true;
+        entry=tool_art_cache::capture(canvas,art_cache_budget-art_cache_bytes);
+        if(!entry)return;
+        art_cache_bytes+=entry->bytes;
+    }
+    // The label and tile click handler stay live; only decorations change.
+    tool_art_cache::image(tile,entry);
+    lv_obj_delete(canvas);
+}
 void tool_art(lv_obj_t* tile,const char* name,bool small){
+    const unsigned id=unsigned(layout_tool_id(name));
+    if(try_cached_art(tile,id,small))return;
     ArtScaleScope scale(small);
     const char* green_symbol=nullptr;
-    switch(static_cast<ToolId>(layout_tool_id(name))){
+    switch(static_cast<ToolId>(id)){
         case ToolId::Time: draw_time_icon(art_canvas(tile));break;
         case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
         case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
@@ -1143,6 +1185,7 @@ void tool_art(lv_obj_t* tile,const char* name,bool small){
         lv_obj_align(icon,LV_ALIGN_TOP_MID,0,small?10:20);
     }
     tile_icons_passthrough(tile);
+    if(small)cache_tile_art(tile,id,true);
 }
 void compact_existing(lv_obj_t* tile){
     auto* label=lv_obj_get_child(tile,0);if(!label)return;
@@ -1566,6 +1609,10 @@ void tools_screen_show()
 
     main_loop_request_lvgl_priority(12);
     lv_scr_load(tools_screen);
+    // One-time per visible built-in tile, only after the first Tools visit.
+    // Subsequent scrolls need a single image draw instead of many primitives.
+    for(unsigned id=0;id<TOOL_ROOT_COUNT;++id)
+        if(layout_tiles[id]&&cacheable_art(id))cache_tile_art(layout_tiles[id],id,false);
 #ifdef TWATCH_ADDON_SDK
     // First Tools visit restores local registry only, never network.
     static bool loaded=false;

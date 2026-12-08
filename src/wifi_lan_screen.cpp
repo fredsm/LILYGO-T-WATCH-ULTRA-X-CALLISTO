@@ -1,4 +1,5 @@
 #include "tool_policy.h"
+#include "ui_scroll_busy.h"
 #include "wifi_audit_screen.h"
 #include "wifi_lan_screen.h"
 #include "portscan.h"
@@ -14,6 +15,7 @@ void tools_screen_show();
 
 static lv_obj_t *wifi_screen,*status_label,*btn1,*btn1_label,*list_box;
 static int s_shown_dev=-1;
+static bool s_resolving=false, s_showing_sweep=false;
 
 // ---- list rendering --------------------------------------------------------
 
@@ -36,12 +38,11 @@ static lv_obj_t *make_card(bool clickable)
     return card;
 }
 
-static void add_text(lv_obj_t *card, const char *txt, const lv_font_t *font, lv_color_t col)
-{
-    lv_obj_t *l = lv_label_create(card);
-    lv_obj_set_style_text_font(l, font, LV_PART_MAIN);
-    lv_obj_set_style_text_color(l, col, LV_PART_MAIN);
-    lv_label_set_text(l, txt);
+static void set_text(lv_obj_t* label,const char* text){if(strcmp(lv_label_get_text(label),text))lv_label_set_text(label,text);}
+static void row_text(lv_obj_t *card,unsigned index,const char *txt,const lv_font_t *font,lv_color_t col){
+    auto* label=lv_obj_get_child(card,index);
+    if(!label){label=lv_label_create(card);lv_obj_set_style_text_font(label,font,0);lv_obj_set_style_text_color(label,col,0);}
+    set_text(label,txt);
 }
 
 static void placeholder(const char *txt)
@@ -57,23 +58,29 @@ static void placeholder(const char *txt)
 
 static void show_devices()
 {
-    lv_obj_clean(list_box);
     int n = pingsweep_results_match_current_network()?pingsweep_device_count():0;
     if (n == 0) {
-        placeholder(pingsweep_is_running() ? "Sweeping..."
-                                           : "Press PING SWEEP to discover devices");
-        s_shown_dev = 0;
+        const bool sweeping=pingsweep_is_running();
+        if(s_shown_dev!=0||s_showing_sweep!=sweeping){
+            lv_obj_clean(list_box);
+            placeholder(sweeping?"Sweeping...":"Press PING SWEEP to discover devices");
+        }
+        s_showing_sweep=sweeping;s_shown_dev=0;
         return;
     }
+    if(s_shown_dev<=0)lv_obj_clean(list_box);
+    unsigned row=0;
     for (int i = 0; i < n; i++) {
         const PingDevice *d = pingsweep_device(i);
         if (!d) continue;
-        lv_obj_t *card = make_card(true);   // clickable → opens port scanner
+        lv_obj_t* card=lv_obj_get_child(list_box,row++);
+        const bool new_card=!card;
+        if(new_card)card=make_card(true); // clickable → opens port scanner
         // Carry the host-order IP on the row as user_data so the click
         // handler can pull it back out without re-indexing through
         // pingsweep_device(i) (which can mutate during a sweep).
         lv_obj_set_user_data(card, (void *)(uintptr_t)d->ip);
-        lv_obj_add_event_cb(card, [](lv_event_t *e) {
+        if(new_card)lv_obj_add_event_cb(card, [](lv_event_t *e) {
             lv_obj_t *t = (lv_obj_t *)lv_event_get_target(e);
             uint32_t ip = (uint32_t)(uintptr_t)lv_obj_get_user_data(t);
             if (!ip||!pingsweep_results_match_current_network()||!tool_policy_enabled("tool:wifi-audit/networks")) return;
@@ -102,9 +109,9 @@ static void show_devices()
                  (d->ip >> 24) & 0xFF, (d->ip >> 16) & 0xFF,
                  (d->ip >> 8) & 0xFF, d->ip & 0xFF);
         if (d->name_source != PNAME_NONE && d->name[0])
-            add_text(card, d->name, &lv_font_montserrat_20, lv_color_white());
+            row_text(card,0,d->name, &lv_font_montserrat_20, lv_color_white());
         else
-            add_text(card, ip, &lv_font_montserrat_20, lv_color_white());
+            row_text(card,0,ip, &lv_font_montserrat_20, lv_color_white());
 
         // Secondary line — the IP (when we showed a name above) plus the
         // RTT and MAC. The OUI vendor goes on this line too via the name
@@ -127,9 +134,10 @@ static void show_devices()
             snprintf(det, sizeof(det), "%s%s  %u ms",
                 show_ip_on_line2 ? ip : "", src_tag, d->rtt_ms);
         }
-        add_text(card, det, &lv_font_montserrat_14, lv_color_make(0x99, 0x99, 0x99));
+        row_text(card,1,det, &lv_font_montserrat_14, lv_color_make(0x99, 0x99, 0x99));
     }
-    s_shown_dev = n;
+    while(lv_obj_get_child_count(list_box)>row)lv_obj_delete(lv_obj_get_child(list_box,-1));
+    s_shown_dev=n;
 }
 
 // ---- status / buttons ------------------------------------------------------
@@ -201,16 +209,22 @@ static void update_status()
             col = lv_color_make(0x00, 0xCC, 0x66);
         }
     }
-    lv_label_set_text(status_label,txt);lv_obj_set_style_text_color(status_label,col,0);
+    set_text(status_label,txt);
+    if(!lv_color_eq(lv_obj_get_style_text_color(status_label,LV_PART_MAIN),col))lv_obj_set_style_text_color(status_label,col,0);
 }
 
-static void on_refresh(lv_timer_t*){
+static void on_refresh(lv_timer_t* timer){
     if(!wifi_lan_screen_is_active())return;
     if(WiFi.status()!=WL_CONNECTED){
         if(pingsweep_is_running())pingsweep_stop();
         if(s_shown_dev!=-2){lv_obj_clean(list_box);placeholder("Connect using WiFi first");s_shown_dev=-2;}
-    } else if((pingsweep_results_match_current_network()?pingsweep_device_count():0)!=s_shown_dev||hostresolve_is_running())show_devices();
-    lv_label_set_text(btn1_label,pingsweep_is_running()?"SWEEPING...":"PING SWEEP");
+    } else {
+        const bool resolving=hostresolve_is_running();
+        if((!timer||!ui_scroll_busy())&&((pingsweep_results_match_current_network()?pingsweep_device_count():0)!=s_shown_dev||resolving||s_resolving||pingsweep_is_running()!=s_showing_sweep)){
+            show_devices();s_resolving=resolving;s_showing_sweep=pingsweep_is_running();
+        }
+    }
+    set_text(btn1_label,pingsweep_is_running()?"SWEEPING...":"PING SWEEP");
     update_status();
 }
 static void on_btn1(lv_event_t*){
