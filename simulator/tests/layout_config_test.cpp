@@ -215,6 +215,12 @@ int main(){
         "bad=key","home.back=none\nhome.swipe_down=none","home.back=none\nquick.actions=lock"}){
         CHECK(!parse(bad,c));CHECK(c.home[5]==HomeTarget::Settings);
     }
+    // Old imports remain valid; the obsolete inventory disappears from saved/exported layouts.
+    std::string retired_inventory="\xef\xbb\xbf# Valid direct Home shortcut targets (none disables the shortcut).\r\n"
+        "  available-home-targets = none,time # old inventory\r\n"
+        "available-screens=home,time\r\nhome.power=none\r\n# keep available-home-targets in unrelated comment";
+    retired_inventory.resize(layout_strip_home_inventory(retired_inventory.data(),retired_inventory.size()));
+    CHECK(retired_inventory=="\xef\xbb\xbf" "available-screens=home,time\r\nhome.power=none\r\n# keep available-home-targets in unrelated comment");
     // Inventory keys are informational and do not grant access to an unknown target.
     CHECK(parse("available-screens=home,time\navailable-home-targets=none,time\nhome.power=none\nquick.controls=\n",c));
     CHECK(!parse("available-home-targets=unregistered\nhome.power=unregistered",c));
@@ -316,8 +322,10 @@ int main(){
     sim::show_home();pump();
 
     // On-watch editor selection is persistent without overwriting other layout keys.
-    const char* custom_power="home.power=timer\nshortcuts.tools=Time";
+    const char* custom_power="home.power=timer\nshortcuts.tools=Time\navailable-home-targets=none,time";
     CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
+    std::string cleaned_layout;CHECK(layout_active_text(cleaned_layout));
+    CHECK(cleaned_layout=="home.power=timer\nshortcuts.tools=Time\n");
     std::string favorites;
     for(unsigned i=0;i<17;++i){if(i)favorites+=", ";favorites+=layout_tool_name(i);}
     CHECK(layout_set_shortcuts(favorites.c_str())==LayoutResult::Ok);
@@ -672,7 +680,7 @@ int main(){
     CHECK(lv_obj_has_flag(lv_obj_get_parent(bluetooth),LV_OBJ_FLAG_HIDDEN));
 
     // A new validated file replaces internal storage, and retains previous good file.
-    save("home.power=timer\ntools.order=Time");
+    save("available-home-targets=none,time\nhome.power=timer\ntools.order=Time");
     CHECK(layout_import_sd()==LayoutResult::Ok);
     CHECK(layout_config().home[5]==HomeTarget::Timer&&FFat.exists("/Settings/layout.bak"));
     CHECK(!lv_obj_has_flag(lv_obj_get_parent(mouse),LV_OBJ_FLAG_HIDDEN));

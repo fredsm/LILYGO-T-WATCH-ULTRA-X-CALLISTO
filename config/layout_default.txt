@@ -1,10 +1,8 @@
 # T-Watch Ultra built-in navigation layout; embedded in firmware at build time.
 # Export or copy named TXT layouts into SD /Layouts, then select one in Tools > Layout Manager (or Settings shortcut). Swipe directions describe finger motion.
-# Reference inventory only; these lists do not register or enable screens.
+# Reference inventory only; this list does not register or enable screens.
 # Includes internal screens reached through their existing menus and workflows.
 available-screens = adsb, api_tools, alarm, analyze, arp_mitm, badusb, ble_pair, ble_signature, ble_spoof, bluetooth, bt_analyze, calendar, calmati_remote, calmati_result, calmati_targets, camera, car, channels, configuration, date_time, deauther, diagnostics, drone, encryption, espnow, evil_twin, gatt_explorer, gps, gps_navigation, home, idwallet, layout_manager, lora, band_scanner, lora_radio, map, memory_details, meshtastic, mic, mifare, mouse, nfc, nfc_emulator, nfc_memory, nfc_saved, nfc_write, nodes, onboarding, pager, pin_lock, portscan, quick_controls, radio_analyze, rid_spoof, scan, sd_manager, send_message, settings, shortcuts, stopwatch, subghz_radio, task_manager, threat_radar, time, timer, tools, usb_sd, vault, voice, wardriver, waterfall, webpanel, wifi, wifi_arp, wifi_audit, wifi_diagnostics, wifi_lan, wifi_radio, wpa3_sae
-# Valid direct Home shortcut targets (none disables the shortcut).
-available-home-targets = none, time, meshtastic, tools, quick_controls, settings, gps, lora, wifi_radio, bluetooth, nfc, calendar, stopwatch, timer, alarm, diagnostics, task_manager, shortcuts
 # Keep at least one Home path to Settings.
 home.swipe_left = time
 home.swipe_right = meshtastic

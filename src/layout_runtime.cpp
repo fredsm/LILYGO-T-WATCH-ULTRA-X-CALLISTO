@@ -207,17 +207,17 @@ void layout_load(){
 }
 LayoutResult layout_save_text(const char* text,size_t length){
     if(!text||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return LayoutResult::InvalidFile;
-    auto* copy=static_cast<char*>(storage_allocate(length+1));
-    if(!copy)return LayoutResult::WriteFailed;
-    memcpy(copy,text,length);copy[length]=0;
+    Text clean;clean.data=static_cast<char*>(storage_allocate(length+1));
+    if(!clean.data)return LayoutResult::WriteFailed;
+    memcpy(clean.data,text,length);clean.data[length]=0;
     LayoutScratch parsed;
-    if(!parsed.p){free(copy);return LayoutResult::WriteFailed;}
-    const bool valid=layout_parse(copy,length,*parsed.p);
-    free(copy);
-    if(!valid)return LayoutResult::InvalidFile;
+    if(!parsed.p)return LayoutResult::WriteFailed;
+    if(!layout_parse(clean.data,length,*parsed.p))return LayoutResult::InvalidFile;
+    memcpy(clean.data,text,length);clean.data[length]=0;
+    clean.size=layout_strip_home_inventory(clean.data,length);
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(status))return LayoutResult::FlashUnavailable;
-    if(!layout_prepare()||!persist(text,length,status))return LayoutResult::WriteFailed;
+    if(!layout_prepare()||!persist(clean.data,clean.size,status))return LayoutResult::WriteFailed;
     *current=*parsed.p;status={LayoutSource::Internal,true,false};mark_power_order_migrated();apply();
     return LayoutResult::Ok;
 }
@@ -226,20 +226,20 @@ LayoutResult layout_save_text(const char* text,size_t length){
 LayoutResult layout_store_download(const char* text,size_t length,bool activate,
                                    LayoutStatus& state,LayoutConfig& parsed){
     if(!text||!length||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return LayoutResult::InvalidFile;
-    auto* copy=static_cast<char*>(storage_allocate(length+1));
-    if(!copy)return LayoutResult::WriteFailed;
-    memcpy(copy,text,length);copy[length]=0;
-    const bool valid=layout_parse(copy,length,parsed);
-    free(copy);
-    if(!valid)return LayoutResult::InvalidFile;
+    Text clean;clean.data=static_cast<char*>(storage_allocate(length+1));
+    if(!clean.data)return LayoutResult::WriteFailed;
+    memcpy(clean.data,text,length);clean.data[length]=0;
+    if(!layout_parse(clean.data,length,parsed))return LayoutResult::InvalidFile;
+    memcpy(clean.data,text,length);clean.data[length]=0;
+    clean.size=layout_strip_home_inventory(clean.data,length);
     StorageAccess access;
     if(!access)return LayoutResult::NoSd;
-    if(!export_file(LAYOUT_SD_PATH,"/Layouts/layout_export.tmp","/Layouts/layout_export.bak",text,length))
+    if(!export_file(LAYOUT_SD_PATH,"/Layouts/layout_export.tmp","/Layouts/layout_export.bak",clean.data,clean.size))
         return LayoutResult::WriteFailed;
     if(!activate)return LayoutResult::Ok;
     InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
     if(!mount_flash(state))return LayoutResult::FlashUnavailable;
-    if(!persist(text,length,state))return LayoutResult::FlashWriteFailed;
+    if(!persist(clean.data,clean.size,state))return LayoutResult::FlashWriteFailed;
     state={LayoutSource::Internal,true,false};
     return LayoutResult::Ok;
 }
@@ -321,7 +321,7 @@ LayoutResult layout_export_sd(bool defaults){
         LayoutScratch parsed;if(!parsed.p)return LayoutResult::WriteFailed;
         const char* path=status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH;
         if(read_valid(FFat,path,active,*parsed.p)!=ReadResult::Loaded)return LayoutResult::InvalidFile;
-        data=active.data;len=active.size;
+        data=active.data;len=layout_strip_home_inventory(active.data,active.size);
         if(layout_upgrade_text(data,len,upgraded)){data=upgraded.data();len=upgraded.size();}
     }
     const bool ok=defaults?
@@ -363,7 +363,7 @@ bool layout_active_text(std::string& out){
         InternalFlashLease lease;if(!lease)return false;
         LayoutScratch parsed;if(!parsed.p)return false;
         if(read_valid(FFat,status.source==LayoutSource::Backup?backup_path:LAYOUT_PATH,active,*parsed.p)!=ReadResult::Loaded)return false;
-        data=active.data;len=active.size;
+        data=active.data;len=layout_strip_home_inventory(active.data,active.size);
     }
     out.assign(data,len);return true;
 }

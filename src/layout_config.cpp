@@ -25,7 +25,7 @@ const char* const targets[]={"none","time","meshtastic","tools","quick_controls"
     "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager","shortcuts"};
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
-    "available-screens","available-home-targets","shortcuts.tools",
+    "available-screens","available-home-targets","shortcuts.tools", // legacy inventory accepted for imports
     "home.swipe_left.stack","home.swipe_right.stack","home.power.stack"};
 char* trim(char* s){
     while(*s==' '||*s=='\t'||*s=='\r')++s;
@@ -347,6 +347,27 @@ bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool
     // in that rare case; its legacy aliases are still accepted by the parser.
     if(output.size()>LAYOUT_MAX_BYTES){output.assign(text,length);if(factory_changed)*factory_changed=false;return false;}
     return changed;
+}
+size_t layout_strip_home_inventory(char* text,size_t length){
+    // Preserve a UTF-8 BOM, line endings and all unrelated content. Only the
+    // retired key and its original explanatory comment are removed.
+    size_t read=0,write=0;
+    if(length>=3&&memcmp(text,"\xef\xbb\xbf",3)==0)read=write=3;
+    constexpr char key[]="available-home-targets";
+    constexpr char note[]="# Valid direct Home shortcut targets (none disables the shortcut).";
+    while(read<length){
+        size_t end=read;while(end<length&&text[end]!='\n')++end;
+        size_t first=read;while(first<end&&(text[first]==' '||text[first]=='\t'||text[first]=='\r'))++first;
+        size_t last=end;while(last>first&&(text[last-1]==' '||text[last-1]=='\t'||text[last-1]=='\r'))--last;
+        size_t eq=first;while(eq<last&&text[eq]!='='&&text[eq]!='#')++eq;
+        size_t key_end=eq;while(key_end>first&&(text[key_end-1]==' '||text[key_end-1]=='\t'||text[key_end-1]=='\r'))--key_end;
+        const bool obsolete=eq<last&&text[eq]=='='&&key_end-first==sizeof(key)-1&&memcmp(text+first,key,sizeof(key)-1)==0;
+        const bool old_note=last-first==sizeof(note)-1&&memcmp(text+first,note,sizeof(note)-1)==0;
+        const size_t next=end<length?end+1:end;
+        if(!obsolete&&!old_note){memmove(text+write,text+read,next-read);write+=next-read;}
+        read=next;
+    }
+    text[write]=0;return write;
 }
 bool layout_embedded_valid(){auto* e=embedded();return e&&e->valid;}
 const char* layout_embedded_data(size_t& size){size=sizeof(layout_embedded_text)-1;return layout_embedded_text;}

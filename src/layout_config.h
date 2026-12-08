@@ -68,6 +68,8 @@ bool layout_parse_overlay(char* text,size_t length,const LayoutConfig& base,Layo
 // Only the one-time installed-profile migration sets migrate_power.
 bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool* factory_changed=nullptr,
                          bool migrate_power=false);
+// Remove obsolete informational Home target inventory in-place; preserve all other text.
+size_t layout_strip_home_inventory(char* text,size_t length);
 bool layout_embedded_valid();
 const char* layout_embedded_data(size_t& size);
 const char* layout_tool_name(unsigned id);
