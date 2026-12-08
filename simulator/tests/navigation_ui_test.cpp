@@ -147,8 +147,11 @@ int main(){
  auto* home=sim::create_clock();sim::initialize_screens(home);pump();
  for(int pass=0;pass<2;++pass){
   swipe(330,250,-240,0);if(!check(tool_shortcuts_active(),"clock left -> favorite tools"))return 1;
+  lv_obj_update_layout(lv_screen_active());
   auto* favorite_audit=label(lv_screen_active(),"WiFi Audit");
   auto* favorite_art=favorite_audit?lv_obj_get_child(lv_obj_get_parent(favorite_audit),1):nullptr;
+  if(!favorite_audit)std::puts("WiFi Audit caption missing");
+  else if(favorite_art)std::printf("WiFi Audit art: children=%u width=%d image=%d\n",unsigned(lv_obj_get_child_count(favorite_art)),int(lv_obj_get_width(favorite_art)),int(cached_art(favorite_art)));
   if(!check(favorite_art&&(cached_art(favorite_art)||lv_obj_get_child_count(favorite_art)==8)&&lv_obj_get_width(favorite_art)<100,
             "favorite retains scaled analyzer artwork"))return 53;
   if(!check(analyzer_yellow(favorite_art),

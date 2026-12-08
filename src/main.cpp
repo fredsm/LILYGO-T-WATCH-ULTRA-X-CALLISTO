@@ -139,7 +139,6 @@
 #include "mouse_hid.h"
 #include "boot_recovery.h"
 #include "handshake.h"
-#include "matrix_bg.h"
 #include "nfc_icon.h"
 
 static lv_obj_t *clock_screen;
@@ -960,12 +959,6 @@ void clock_screen_set_vibrate(bool enabled)
     clock_vibrate = enabled;
 }
 
-// Called by settings screen to enable/disable the Matrix rain background
-void clock_screen_set_matrix(bool enabled)
-{
-    matrix_bg_set_enabled(enabled);
-}
-
 // Dim timer state — updated by settings screen callbacks
 static uint32_t s_dim_timeout_ms   = 0;   // 0 = disabled
 static uint8_t  s_dim_brightness   = DEVICE_MAX_BRIGHTNESS_LEVEL / 4;
@@ -1092,13 +1085,6 @@ void clock_screen_show()
 {
     layout_stack_reset();
     tool_launch_clear();
-    // Pause matrix-rain so the synchronous refresh below doesn't have to
-    // re-render 22 recolored labels every refresh tick. The main loop
-    // also pauses during the priority window, but pausing here covers
-    // the window in between (load + refresh + return).
-    bool paused_matrix = matrix_bg_is_enabled();
-    if (paused_matrix) matrix_bg_set_paused(true);
-
     // Refresh the pure watch-face widgets once when returning from a tool.
     // Hardware/status services continue independently of face rendering.
     update_clock();
@@ -1120,7 +1106,6 @@ void clock_screen_show()
     // before we return to the busy main loop.
     lv_refr_now(NULL);
 
-    if (paused_matrix) matrix_bg_set_paused(false);
     main_loop_request_lvgl_priority(12);
 }
 
@@ -1594,9 +1579,6 @@ void setup()
     clock_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(clock_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(clock_screen, 0, LV_PART_MAIN);
-
-    // First child → renders behind every other widget on the clock screen
-    matrix_bg_create(clock_screen);
 
     // GPS indicator — anchored to top-right; others chain off it via realign_status_icons()
     gps_indicator = lv_label_create(clock_screen);
@@ -2222,12 +2204,6 @@ void loop()
     const uint32_t ui_now = millis();
     const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=1500;
     const bool jobs_due = !interacting || uint32_t(ui_now-last_job_pass)>=40;
-    static bool matrix_paused = false;
-    const bool pause_matrix = transition || interacting || power_screen_off();
-    if (pause_matrix != matrix_paused) {
-        matrix_bg_set_paused(pause_matrix);
-        matrix_paused = pause_matrix;
-    }
     if (s_lvgl_priority_cycles > 0) --s_lvgl_priority_cycles;
     pin_lock_enforce();
     diagnostics_ui_handler();

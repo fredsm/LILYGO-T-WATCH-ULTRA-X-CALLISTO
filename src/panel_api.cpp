@@ -177,7 +177,7 @@ PanelReply status(){
     number(s,"core0",d.core0);number(s,"core1",d.core1);number(s,"cpu",d.cpu_mhz);
     number(s,"brightness",settings_get_brightness());number(s,"screenoff_ms",power_get_screenoff_timeout());
     number(s,"autolock_ms",power_get_autolock_timeout());flag(s,"internet",network_access_enabled());
-    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","matrix","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
+    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
     flag(s,"wifi_autoconnect",wifi_creds_autoconnect_enabled());
     flag(s,"vault_configured",vault::configured());number(s,"vault_state",static_cast<int>(vault::state()));
     char clock[24]={};if(c.clock_valid){struct tm local{};clock_screen_get_local_time(&local);strftime(clock,sizeof(clock),"%Y-%m-%dT%H:%M:%S",&local);}

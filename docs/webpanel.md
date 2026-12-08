@@ -91,7 +91,7 @@ display transfer load on real hardware before enabling screen capture.
   may be retained but not expanded remotely; publisher trust remains physical.
   Non-SDK firmware reports that the Add-on SDK is not included.
 - Full ordinary Settings preferences (face type, hours, date/seconds/day,
-  matrix, vibration, motion wake, dimming, screenshot gesture and CPU mode)
+  vibration, motion wake, dimming, screenshot gesture and CPU mode)
   use the watch’s existing widget handlers and persistence.
 - Diagnostics now also show storage queue/latency, radio job/failure and power
   lifecycle data and API client worker memory.

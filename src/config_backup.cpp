@@ -42,7 +42,7 @@ bool memory_ok(bool restore,std::string& why){
 #endif
     return true;
 }
-const char* keys[]={"analog_face","format_12h","show_ampm","show_secs","matrix","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference"};
+const char* keys[]={"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference"};
 constexpr unsigned count=sizeof(keys)/sizeof(*keys);
 struct Snapshot{
     uint32_t preferences[count]{},brightness=0,screenoff=0,autolock=0,internet=0,autoconnect=0;
@@ -71,7 +71,7 @@ std::string encode(const Snapshot& s){
     for(auto n:s.tools)p+=n?'1':'0';p+='\n';
     line(p,unsigned(s.time.source));line(p,unsigned(s.time.interval));line(p,unsigned(s.time.zone));line(p,s.time.offset_minutes);line(p,s.time.daylight);
     p+=s.time.primary;p+='\n';p+=s.time.secondary;p+='\n';p+=s.layout;
-    std::string out="TWATCH-BACKUP 1\n" TWATCH_FW_VERSION "\n" TWATCH_FW_EDITION "\n" TWATCH_BUILD_ID "\n";
+    std::string out="TWATCH-BACKUP 2\n" TWATCH_FW_VERSION "\n" TWATCH_FW_EDITION "\n" TWATCH_BUILD_ID "\n";
     line(out,p.size());out+=std::to_string(crc(p));out+='\n';out+=p;return out;
 }
 bool next(const std::string& f,size_t& pos,std::string& s,size_t max){
@@ -86,7 +86,7 @@ bool one_of(uint32_t n,std::initializer_list<uint32_t> allowed){for(auto x:allow
 bool decode(const std::string& f,Snapshot& s,std::string& why){
     size_t p=0;std::string v;uint32_t n=0,bytes=0,checksum=0;
     why="Invalid backup format";
-    if(f.empty()||f.size()>CONFIG_BACKUP_MAX||f.find('\0')!=f.npos||!next(f,p,v,32)||v!="TWATCH-BACKUP 1")return false;
+    if(f.empty()||f.size()>CONFIG_BACKUP_MAX||f.find('\0')!=f.npos||!next(f,p,v,32)||v!="TWATCH-BACKUP 2")return false;
     if(!next(f,p,v,32)||v!=TWATCH_FW_VERSION){why="Firmware version mismatch";return false;}
     if(!next(f,p,v,16)||v!=TWATCH_FW_EDITION){why="Firmware edition mismatch";return false;}
     if(!next(f,p,v,64)||v!=TWATCH_BUILD_ID){why="Firmware build mismatch";return false;}
@@ -99,8 +99,8 @@ bool decode(const std::string& f,Snapshot& s,std::string& why){
        !num(f,p,300000,s.screenoff)||!one_of(s.screenoff,{0,60000,300000})||
        !num(f,p,3600000,s.autolock)||!one_of(s.autolock,{0,300000,3600000})||
        !num(f,p,1,s.internet)||!num(f,p,1,s.autoconnect))return false;
-    for(unsigned i=0;i<count;++i)if(!num(f,p,i<10?1:i==10?300000:i==11?DEVICE_MAX_BRIGHTNESS_LEVEL:240,s.preferences[i]))return false;
-    if(!one_of(s.preferences[10],{0,5000,30000,60000,300000})||!s.preferences[11]||!one_of(s.preferences[12],{0,80,160,240}))return false;
+    for(unsigned i=0;i<count;++i)if(!num(f,p,i<9?1:i==9?300000:i==10?DEVICE_MAX_BRIGHTNESS_LEVEL:240,s.preferences[i]))return false;
+    if(!one_of(s.preferences[9],{0,5000,30000,60000,300000})||!s.preferences[10]||!one_of(s.preferences[11],{0,80,160,240}))return false;
     for(auto& r:s.radios){if(!num(f,p,unsigned(RadioMode::Off),n))return false;r=uint8_t(n);}
     if(!next(f,p,v,TOOL_CATALOG_COUNT)||v.size()!=TOOL_CATALOG_COUNT)return false;
     for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){

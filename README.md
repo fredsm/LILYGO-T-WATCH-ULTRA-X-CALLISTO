@@ -48,7 +48,6 @@
 
 **Smartwatch**
 - Clock — analog / digital face, battery, live LoRa · BT · WiFi · SD · NFC status, detector badges
-- Matrix animated wallpaper
 - Settings — brightness, faces, 12/24h, dim, haptics, motion-wake, manual time
 - TIME hub — Alarm · Stopwatch · Timer · Calendar
 - Screenshot — long-press capture to SD

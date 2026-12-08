@@ -31,7 +31,6 @@
 #include "../usb_sd.h"
 #include "../tech_art.h"
 #include "../nfc_icon.h"
-#include "../matrix_bg.h"
 #include "../weather.h"
 #include "../alarm.h"
 #include "../stopwatch_screen.h"

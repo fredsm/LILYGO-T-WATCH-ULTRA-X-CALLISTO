@@ -671,7 +671,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
     function toggle(key,label,choices=[['0','Off'],['1','On']]){if(key in data)row(label,select(choices,data[key],v=>action('settings',key+'='+v)))}
     slider('Brightness','brightness',data.brightness);
     toggle('analog_face','Watch Face',[['0','Digital'],['1','Analog']]);toggle('format_12h','Time Format',[['0','24h'],['1','12h']]);
-    for(let [k,label] of [['show_ampm','Display AM/PM'],['show_secs','Display Seconds'],['matrix','Matrix BG'],['show_day','Show Day'],['show_date','Show Date'],['vibrate','Vibrate']])toggle(k,label);
+    for(let [k,label] of [['show_ampm','Display AM/PM'],['show_secs','Display Seconds'],['show_day','Show Day'],['show_date','Show Date'],['vibrate','Vibrate']])toggle(k,label);
     if('dim_timeout' in data)row('Dim Timer',select([[0,'Never'],[5000,'5 sec'],[30000,'30 sec'],[60000,'60 sec'],[300000,'5 min']],data.dim_timeout,v=>action('settings','dim_timeout='+v)));
     if('dim_brightness' in data)slider('Dimmed','dim_brightness',data.dim_brightness);
     row('Screen Off Idle Timer',select([['60000','1 min'],['300000','5 min'],['0','Never']],data.screenoff_ms,v=>action('screenoff',v)));

@@ -21,7 +21,6 @@
 void main_loop_request_lvgl_priority(int cycles);
 void clock_screen_set_analog_face(bool analog);
 void clock_screen_set_12h(bool use_12h);
-void clock_screen_set_matrix(bool enabled);
 void clock_screen_set_dim_timeout(uint32_t ms);
 void clock_screen_set_dim_brightness(uint8_t level);
 void clock_screen_set_show_day(bool show);
@@ -39,8 +38,6 @@ static lv_obj_t *face_val_label;
 static lv_obj_t *hour_format_row;
 static lv_obj_t *hour_format_switch;
 static lv_obj_t *hour_format_val_label;
-static lv_obj_t *matrix_switch;
-static lv_obj_t *matrix_val_label;
 static lv_obj_t *dim_dropdown;
 static lv_obj_t *screenoff_dropdown;
 static lv_obj_t *autolock_dropdown;
@@ -111,8 +108,8 @@ static void apply_layout()
     for (int i = 0; i < s_shiftable_count; i++) {
         int base_y = s_shiftable[i].base_y;
         int offset = face_offset;
-        if (base_y >= 826) offset += 48; // independent auto-lock row before CPU
-        if (base_y >= 1226) offset -= 230; // removed manual-time editor
+        if (base_y >= 778) offset += 48; // independent auto-lock row before CPU
+        if (base_y >= 1178) offset -= 230; // removed manual-time editor
         lv_obj_align(s_shiftable[i].obj, LV_ALIGN_TOP_MID,
                      s_shiftable[i].base_x, base_y + offset);
     }
@@ -140,14 +137,6 @@ static void on_hour_format_changed(lv_event_t *e)
     bool use_12h = lv_obj_has_state(hour_format_switch, LV_STATE_CHECKED);
     lv_label_set_text(hour_format_val_label, use_12h ? "12h" : "24h");
     clock_screen_set_12h(use_12h);
-    settings_save_to_sd();
-}
-
-static void on_matrix_changed(lv_event_t *e)
-{
-    bool on = lv_obj_has_state(matrix_switch, LV_STATE_CHECKED);
-    lv_label_set_text(matrix_val_label, on ? "On" : "Off");
-    clock_screen_set_matrix(on);
     settings_save_to_sd();
 }
 
@@ -384,19 +373,19 @@ void confirm_restart(bool bootloader){
     lv_timer_set_repeat_count(restart_confirmation,1);
 }
 void create_manager_rows(){
-    auto* pin_row=manager_row("Watch PIN",1360,[](lv_event_t*){pin_settings_show();});
+    auto* pin_row=manager_row("Watch PIN",1312,[](lv_event_t*){pin_settings_show();});
     pin_action_label=lv_obj_get_child(lv_obj_get_child(pin_row,1),0);
-    manager_row("Layout Manager",1416,[](lv_event_t*){layout_manager_screen_show_from_settings();});
+    manager_row("Layout Manager",1368,[](lv_event_t*){layout_manager_screen_show_from_settings();});
 #ifdef TWATCH_ADDON_SDK
-    addon_manager_row=manager_row("Add-on Manager",1472,[](lv_event_t*){addon_manager_screen_show(true);});
+    addon_manager_row=manager_row("Add-on Manager",1424,[](lv_event_t*){addon_manager_screen_show(true);});
 #endif
-    auto* restart_row=manager_row("Restart Watch",1528,[](lv_event_t*){confirm_restart(false);});
+    auto* restart_row=manager_row("Restart Watch",1480,[](lv_event_t*){confirm_restart(false);});
     restart_label=lv_obj_get_child(lv_obj_get_child(restart_row,1),0);
-    auto* bootloader_row=manager_row("USB Bootloader",1584,[](lv_event_t*){confirm_restart(true);});
+    auto* bootloader_row=manager_row("USB Bootloader",1536,[](lv_event_t*){confirm_restart(true);});
     bootloader_label=lv_obj_get_child(lv_obj_get_child(bootloader_row,1),0);
-    manager_row("Backup & Restore",1640,[](lv_event_t*){config_backup_screen_show();});
+    manager_row("Backup & Restore",1592,[](lv_event_t*){config_backup_screen_show();});
     auto* version=lv_label_create(settings_screen);lv_label_set_text(version,"Firmware " TWATCH_FW_VERSION " (" TWATCH_FW_EDITION ")");
-    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1700);
+    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1652);
     clear_restart_confirmation();
     lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_restart_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     refresh_manager_rows();
@@ -579,35 +568,6 @@ void settings_screen_create()
     lv_obj_add_event_cb(secs_switch, on_secs_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(secs_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // Matrix background row — always visible, independent of watch face
-    lv_obj_t *matrix_row = lv_obj_create(settings_screen);
-    lv_obj_set_size(matrix_row, 380, 40);
-    lv_obj_set_style_bg_opa(matrix_row, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_border_width(matrix_row, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(matrix_row, 0, LV_PART_MAIN);
-    lv_obj_clear_flag(matrix_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(matrix_row, LV_ALIGN_TOP_MID, 0, 424);
-    register_shiftable(matrix_row, 424);
-
-    lv_obj_t *mx_lbl = lv_label_create(matrix_row);
-    lv_obj_set_style_text_color(mx_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(mx_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(mx_lbl, "Matrix BG");
-    lv_obj_align(mx_lbl, LV_ALIGN_LEFT_MID, 0, 0);
-
-    matrix_val_label = lv_label_create(matrix_row);
-    lv_obj_set_style_text_color(matrix_val_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(matrix_val_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(matrix_val_label, "Off");
-    lv_obj_align(matrix_val_label, LV_ALIGN_RIGHT_MID, -80, 0);
-
-    matrix_switch = lv_switch_create(matrix_row);
-    lv_obj_set_size(matrix_switch, 70, 34);
-    lv_obj_set_style_bg_color(matrix_switch, lv_color_make(0x00, 0x44, 0x00), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(matrix_switch, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN | LV_STATE_CHECKED);
-    lv_obj_add_event_cb(matrix_switch, on_matrix_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_align(matrix_switch, LV_ALIGN_RIGHT_MID, 0, 0);
-
     // Show Day row
     lv_obj_t *show_day_row = lv_obj_create(settings_screen);
     lv_obj_set_size(show_day_row, 380, 40);
@@ -615,8 +575,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(show_day_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(show_day_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(show_day_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(show_day_row, LV_ALIGN_TOP_MID, 0, 472);
-    register_shiftable(show_day_row, 472);
+    lv_obj_align(show_day_row, LV_ALIGN_TOP_MID, 0, 424);
+    register_shiftable(show_day_row, 424);
 
     lv_obj_t *show_day_lbl = lv_label_create(show_day_row);
     lv_obj_set_style_text_color(show_day_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -639,8 +599,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(show_date_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(show_date_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(show_date_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(show_date_row, LV_ALIGN_TOP_MID, 0, 520);
-    register_shiftable(show_date_row, 520);
+    lv_obj_align(show_date_row, LV_ALIGN_TOP_MID, 0, 472);
+    register_shiftable(show_date_row, 472);
 
     lv_obj_t *show_date_lbl = lv_label_create(show_date_row);
     lv_obj_set_style_text_color(show_date_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -663,8 +623,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(vibrate_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(vibrate_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(vibrate_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(vibrate_row, LV_ALIGN_TOP_MID, 0, 568);
-    register_shiftable(vibrate_row, 568);
+    lv_obj_align(vibrate_row, LV_ALIGN_TOP_MID, 0, 520);
+    register_shiftable(vibrate_row, 520);
 
     lv_obj_t *vibrate_lbl = lv_label_create(vibrate_row);
     lv_obj_set_style_text_color(vibrate_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -687,8 +647,8 @@ void settings_screen_create()
     lv_obj_set_style_bg_opa(sep2, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(sep2, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(sep2, 0, LV_PART_MAIN);
-    lv_obj_align(sep2, LV_ALIGN_TOP_MID, 0, 616);
-    register_shiftable(sep2, 616);
+    lv_obj_align(sep2, LV_ALIGN_TOP_MID, 0, 568);
+    register_shiftable(sep2, 568);
 
     // Dim Timer row: label on left, dropdown on right
     lv_obj_t *dim_row = lv_obj_create(settings_screen);
@@ -697,8 +657,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(dim_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(dim_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(dim_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(dim_row, LV_ALIGN_TOP_MID, 0, 626);
-    register_shiftable(dim_row, 626);
+    lv_obj_align(dim_row, LV_ALIGN_TOP_MID, 0, 578);
+    register_shiftable(dim_row, 578);
 
     lv_obj_t *dim_lbl = lv_label_create(dim_row);
     lv_obj_set_style_text_color(dim_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -731,8 +691,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(dbr_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(dbr_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(dbr_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(dbr_row, LV_ALIGN_TOP_MID, 0, 678);
-    register_shiftable(dbr_row, 678);
+    lv_obj_align(dbr_row, LV_ALIGN_TOP_MID, 0, 630);
+    register_shiftable(dbr_row, 630);
 
     lv_obj_t *dbr_lbl = lv_label_create(dbr_row);
     lv_obj_set_style_text_color(dbr_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -750,8 +710,8 @@ void settings_screen_create()
     // Dimmed Brightness slider
     dim_brightness_slider = lv_slider_create(settings_screen);
     lv_obj_set_size(dim_brightness_slider, 320, 50);
-    lv_obj_align(dim_brightness_slider, LV_ALIGN_TOP_MID, 0, 720);
-    register_shiftable(dim_brightness_slider, 720);
+    lv_obj_align(dim_brightness_slider, LV_ALIGN_TOP_MID, 0, 672);
+    register_shiftable(dim_brightness_slider, 672);
     lv_slider_set_range(dim_brightness_slider, 1, DEVICE_MAX_BRIGHTNESS_LEVEL);
     lv_slider_set_value(dim_brightness_slider, s_dim_brightness, LV_ANIM_OFF);
 
@@ -768,8 +728,8 @@ void settings_screen_create()
     lv_obj_add_event_cb(dim_brightness_slider, on_dim_brightness_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(dim_brightness_slider, on_slider_released,         LV_EVENT_RELEASED,      NULL);
 
-    screenoff_dropdown=idle_row("Screen Off Idle Timer","60 secs\n300 secs\nNever",778,on_screenoff_timeout_changed);
-    autolock_dropdown=idle_row("Auto Lock Idle Timer","300 secs\n3600 secs\nNever",825,on_autolock_timeout_changed);
+    screenoff_dropdown=idle_row("Screen Off Idle Timer","60 secs\n300 secs\nNever",730,on_screenoff_timeout_changed);
+    autolock_dropdown=idle_row("Auto Lock Idle Timer","300 secs\n3600 secs\nNever",777,on_autolock_timeout_changed);
     refresh_idle_dropdowns();
 
     // CPU Frequency row: label on left, dropdown on right
@@ -779,8 +739,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(cpu_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(cpu_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(cpu_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(cpu_row, LV_ALIGN_TOP_MID, 0, 826);
-    register_shiftable(cpu_row, 826);
+    lv_obj_align(cpu_row, LV_ALIGN_TOP_MID, 0, 778);
+    register_shiftable(cpu_row, 778);
 
     cpu_lbl = lv_label_create(cpu_row);
     lv_obj_set_style_text_color(cpu_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -815,8 +775,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(motion_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(motion_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(motion_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(motion_row, LV_ALIGN_TOP_MID, 0, 874);
-    register_shiftable(motion_row, 874);
+    lv_obj_align(motion_row, LV_ALIGN_TOP_MID, 0, 826);
+    register_shiftable(motion_row, 826);
 
     lv_obj_t *motion_lbl = lv_label_create(motion_row);
     lv_obj_set_style_text_color(motion_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -841,7 +801,7 @@ void settings_screen_create()
     lv_obj_align(motion_wake_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
     // Date & Time is a system tool, also reachable from Tools.
-    manager_row("Date & Time",948,[](lv_event_t*){date_time_screen_show_from_settings();});
+    manager_row("Date & Time",900,[](lv_event_t*){date_time_screen_show_from_settings();});
 
     // ---- Screenshot section -------------------------------------------------
     // Long-press anywhere captures the active screen to /Screenshots on SD.
@@ -856,8 +816,8 @@ void settings_screen_create()
     lv_obj_set_style_bg_opa(sep_ss, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_border_width(sep_ss, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(sep_ss, 0, LV_PART_MAIN);
-    lv_obj_align(sep_ss, LV_ALIGN_TOP_MID, 0, 1226);
-    register_shiftable(sep_ss, 1226);
+    lv_obj_align(sep_ss, LV_ALIGN_TOP_MID, 0, 1178);
+    register_shiftable(sep_ss, 1178);
 
     screenshot_row = lv_obj_create(settings_screen);
     lv_obj_set_size(screenshot_row, 380, 40);
@@ -865,8 +825,8 @@ void settings_screen_create()
     lv_obj_set_style_border_width(screenshot_row, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(screenshot_row, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screenshot_row, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(screenshot_row, LV_ALIGN_TOP_MID, 0, 1240);
-    register_shiftable(screenshot_row, 1240);
+    lv_obj_align(screenshot_row, LV_ALIGN_TOP_MID, 0, 1192);
+    register_shiftable(screenshot_row, 1192);
 
     lv_obj_t *ss_lbl = lv_label_create(screenshot_row);
     lv_obj_set_style_text_color(ss_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
@@ -897,8 +857,8 @@ void settings_screen_create()
     lv_label_set_text(screenshot_hint,
         "Hold any point for 3 seconds to save a screenshot to "
         "/Screenshots on the SD card. Requires a mounted SD.");
-    lv_obj_align(screenshot_hint, LV_ALIGN_TOP_MID, 0, 1286);
-    register_shiftable(screenshot_hint, 1286);
+    lv_obj_align(screenshot_hint, LV_ALIGN_TOP_MID, 0, 1238);
+    register_shiftable(screenshot_hint, 1238);
 
     // Reflect the current SD state in the row's interactability + checked
     // state. Boot order matters here — instance.isCardReady() may flip
@@ -937,7 +897,6 @@ static void settings_text(StorageText& f){
     f.printf("format_12h=%d\n",      lv_obj_has_state(hour_format_switch, LV_STATE_CHECKED) ? 1 : 0);
     f.printf("show_ampm=%d\n",       lv_obj_has_state(ampm_switch,        LV_STATE_CHECKED) ? 1 : 0);
     f.printf("show_secs=%d\n",       lv_obj_has_state(secs_switch,        LV_STATE_CHECKED) ? 1 : 0);
-    f.printf("matrix=%d\n",          lv_obj_has_state(matrix_switch,      LV_STATE_CHECKED) ? 1 : 0);
     f.printf("show_day=%d\n",        lv_obj_has_state(show_day_switch,    LV_STATE_CHECKED) ? 1 : 0);
     f.printf("show_date=%d\n",       lv_obj_has_state(show_date_switch,   LV_STATE_CHECKED) ? 1 : 0);
     f.printf("vibrate=%d\n",         lv_obj_has_state(vibrate_switch,     LV_STATE_CHECKED) ? 1 : 0);
@@ -1043,10 +1002,6 @@ void settings_screen_load()
         } else if (key == "show_secs") {
             apply_switch(secs_switch, b);
             clock_screen_set_show_secs(b);
-        } else if (key == "matrix") {
-            apply_switch(matrix_switch, b);
-            lv_label_set_text(matrix_val_label, b ? "On" : "Off");
-            clock_screen_set_matrix(b);
         } else if (key == "show_day") {
             apply_switch(show_day_switch, b);
             clock_screen_set_show_day(b);
@@ -1166,7 +1121,7 @@ bool switch_pref(const char* key,PanelSetting& out){
     const PanelSetting entries[]={
         {"analog_face",face_switch,on_face_changed},{"format_12h",hour_format_switch,on_hour_format_changed},
         {"show_ampm",ampm_switch,on_ampm_changed},{"show_secs",secs_switch,on_secs_changed},
-        {"matrix",matrix_switch,on_matrix_changed},{"show_day",show_day_switch,on_show_day_changed},
+        {"show_day",show_day_switch,on_show_day_changed},
         {"show_date",show_date_switch,on_show_date_changed},{"vibrate",vibrate_switch,on_vibrate_changed},
         {"motion_wake",motion_wake_switch,on_motion_wake_changed},{"screenshot",screenshot_switch,on_screenshot_changed}
     };

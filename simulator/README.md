@@ -11,7 +11,7 @@ tapping the original weather label; the RTC advances from a fixed test epoch.
 `extract_clock.py` selects the original layout and 22 drawing/formatting/navigation
 functions verbatim from `src/main.cpp` during the host build. Missing or
 ambiguous source boundaries fail the build. The production file is unchanged.
-The original DEF CON image, clock font and Matrix background are compiled too.
+The clock font and original watch-face artwork are compiled too.
 
 Clock swipes reuse the original handler: left to favorite tools then Time, right to Meshtastic,
 up to Tools, down to Quick Controls. Layout Manager is first; Add-on Manager is next when SDK-enabled, followed by Time. Original destination-screen gestures and tile

@@ -51,6 +51,25 @@ int main(){
     auto* pointer=lv_indev_create();lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);lv_indev_set_display(pointer,d);
     lv_indev_set_read_cb(pointer,[](lv_indev_t*,lv_indev_data_t* data){data->state=LV_INDEV_STATE_RELEASED;});
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();
+    // Legacy settings may still contain the retired animation preference.
+    SD.remove("/Settings/settings.txt");
+    {auto f=SD.open("/Settings/settings.txt",FILE_WRITE);CHECK(f);f.print("matrix=1\nshow_day=0\nshow_date=1\n");f.close();}
+    settings_screen_load();
+    uint32_t pref=0;
+    CHECK(!settings_panel_get("matrix",pref)&&!settings_panel_set("matrix",1));
+    CHECK(settings_panel_get("show_day",pref)&&pref==0);
+    CHECK(settings_panel_get("show_date",pref)&&pref==1);
+    settings_backup_begin();CHECK(settings_panel_set("show_day",1));
+    CHECK(settings_backup_end());
+    {auto f=SD.open("/Settings/settings.txt",FILE_READ);CHECK(f);std::string contents;
+     while(f.available()){contents+=char(f.read());}
+     f.close();CHECK(contents.find("matrix=")==std::string::npos);}
+    settings_screen_show();lv_obj_update_layout(lv_screen_active());
+    CHECK(!find(lv_screen_active(),"Matrix BG"));
+    auto* seconds=find(lv_screen_active(),"Display Seconds");
+    auto* day=find(lv_screen_active(),"Show Day");
+    CHECK(seconds&&day&&lv_obj_get_y(lv_obj_get_parent(day))-lv_obj_get_y(lv_obj_get_parent(seconds))==48);
+    sim::show_home();
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
     radio_control_set_mode(RadioKind::Wifi,RadioMode::Auto);radio_control_tick();radio_control_tick();
     CHECK(!webpanel_start_mode(PanelMode::AccessPoint)); // default PIN is not enough
@@ -227,6 +246,8 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/brightness","999").status!=200);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     CHECK(settings_get_brightness()==100);
+    CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"matrix\"")==std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/settings","matrix=1").status==409);
     CHECK(panel_api_dispatch(false,"/api/diagnostics","").body.find("/api/brightness")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/exec","reboot").status==404);
     CHECK(panel_api_dispatch(true,"/api/layout",std::string("a\0b",3)).status==400);
