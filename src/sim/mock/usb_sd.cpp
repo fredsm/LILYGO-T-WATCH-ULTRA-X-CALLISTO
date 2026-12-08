@@ -6,6 +6,9 @@ void usb_sd_init(){}
 bool usb_sd_start(){
     if(!tool_policy_enabled("SD Manager"))return false;if(storage_usb_owned())return true;storage_release_image_cache();if(!storage_recovery_start(StorageRisk::UsbExport))return false;if(!storage_try_usb_claim()){storage_recovery_finish(true);return false;}return true;}
 void usb_sd_stop(){storage_usb_release();if(storage_needs_remount()&&storage_idle()&&storage_recovery_start_remount()){storage_media_inserted();storage_recovery_finish(true);}}
+void usb_sd_confirm_ejected(){usb_sd_stop();}
+bool usb_sd_media_present(){return storage_usb_owned();}
+bool usb_sd_reconnecting(){return false;}
 void usb_sd_service(){}
 bool usb_sd_stop_pending(){return false;}
 bool usb_sd_preparing(){return false;}

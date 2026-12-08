@@ -18,6 +18,12 @@ static lv_obj_t *io_label;
 static lv_obj_t *retry_label;
 static lv_obj_t *start_btn;
 static lv_obj_t *start_label;
+static bool s_confirm_eject=false;
+static uint32_t s_confirm_tick=0;
+static bool confirm_pending(){
+    if(!usb_sd_media_present()||lv_tick_elaps(s_confirm_tick)>=15000)s_confirm_eject=false;
+    return s_confirm_eject;
+}
 
 // Used-bytes is the only expensive read here — it walks the entire FAT to
 // count occupied clusters (~30–100 ms on FAT32, faster on exFAT). We cache
@@ -113,7 +119,10 @@ static void recompute_usage()
 static void update_start_button()
 {
     bool running = usb_sd_is_running();
-    lv_label_set_text(start_label, usb_sd_stop_pending() ? "WAITING" : usb_sd_preparing() ? "CANCEL" : running ? "UNMOUNT" : "MOUNT");
+    lv_label_set_text(start_label, confirm_pending() ? "CONFIRM" :
+        usb_sd_preparing() ? (usb_sd_stop_pending() ? "WAITING" : "CANCEL") :
+        usb_sd_media_present() ? "UNMOUNT" :
+        (running || storage_needs_remount() || usb_sd_stop_pending()) ? "WAITING" : "MOUNT");
     lv_obj_set_style_bg_color(start_btn,
         running ? lv_color_make(0xCC, 0x00, 0x00)
                 : lv_color_make(0x00, 0xAA, 0x44),
@@ -123,8 +132,14 @@ static void update_start_button()
 static void update_status()
 {
     const auto io=usb_sd_diagnostics();
-    if (usb_sd_stop_pending()) {
-        lv_label_set_text(status_label,"Eject on PC, then disconnect USB");
+    if (confirm_pending()) {
+        lv_label_set_text(status_label,"Ejected safely on PC? CONFIRM");
+        lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
+    } else if (usb_sd_reconnecting()) {
+        lv_label_set_text(status_label,usb_sd_stop_pending()?"Cancelling USB mount...":"Reconnecting USB...");
+        lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
+    } else if (usb_sd_stop_pending()) {
+        lv_label_set_text(status_label,usb_sd_media_present()?"Eject on PC, then UNMOUNT":"Returning SD to watch...");
         lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
     } else if (usb_sd_preparing()) {
         lv_label_set_text(status_label,"Checking SD boot sectors...");
@@ -185,9 +200,23 @@ static void on_refresh(lv_timer_t *)
 static void on_start_stop(lv_event_t *)
 {
     bool was_running = usb_sd_is_running();
-    if (was_running)
+    if (usb_sd_preparing()) {
         usb_sd_stop();
-    else if (!usb_sd_start()) {
+    } else if (usb_sd_media_present()) {
+        if (confirm_pending()) {
+            s_confirm_eject=false;
+            usb_sd_confirm_ejected();
+        } else {
+            usb_sd_stop();
+            // If the host only unmounted the filesystem, it may keep polling
+            // this LUN. Require a second tap after safe eject on the computer.
+            if(usb_sd_media_present()){
+                s_confirm_tick=lv_tick_get();s_confirm_eject=true;
+            }
+        }
+    } else if (was_running || storage_needs_remount() || usb_sd_stop_pending()) {
+        refresh();return;
+    } else if (!usb_sd_start()) {
         refresh();
         if (!usb_sd_diagnostics().fault && usb_sd_card_bytes()) lv_label_set_text(status_label,"SD busy - retry once writes finish");
         return;
@@ -296,10 +325,9 @@ void usb_sd_screen_create()
     lv_obj_set_width(note, 360);
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(note,
-        "While mounted, the microSD card appears as a USB drive on a "
-        "computer connected to the USB-C port.\n\n"
-        "If the drive is not detected, unplug and reconnect USB after MOUNT. Watch SD access is paused.\n\n"
-        "Safely eject on the computer. Wait for Ready before browsing on the watch.");
+        "MOUNT exposes the SD card to your computer. Watch SD access pauses.\n\n"
+        "Safely eject on the computer first. If still mounted, tap UNMOUNT, then CONFIRM. Wait for Ready.\n\n"
+        "If not detected, reconnect the USB cable.");
     lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 300);
 
     lv_timer_create(on_refresh, 500, NULL);
@@ -309,6 +337,7 @@ void usb_sd_screen_show()
 {
     if(!tool_policy_enabled("SD Manager"))return;
     usb_sd_screen_create();
+    s_confirm_eject=false;
     // One FAT scan per screen-open — the user is actively looking at this
     // info, so it's worth paying ~50 ms once to give them a fresh value.
     recompute_usage();
@@ -323,6 +352,7 @@ bool usb_sd_screen_is_active()
 
 bool usb_sd_screen_back(){
     if(!usb_sd_screen_is_active())return false;
+    s_confirm_eject=false;
     if(tool_policy_enabled("SD Manager"))sd_manager_screen_show();
     else tools_screen_show();
     return true;

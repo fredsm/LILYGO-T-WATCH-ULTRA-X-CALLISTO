@@ -28,6 +28,11 @@ static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
 static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0};
 static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{4000000};
 static std::atomic<bool> s_empty_probed{false},s_media_changed{false},s_preparing{false};
+static std::atomic<bool> s_reconnecting{false};
+// UI task only: a new export after a previous one gets a fresh USB session.
+static bool s_exported_once=false;
+static uint32_t s_disconnect_at=0;
+static constexpr uint32_t reconnect_delay_ms=1500;
 // The background preflight owns this short-lived PSRAM cache until it
 // publishes success. Thereafter only TinyUSB accesses it; release waits
 // for the raw I/O leases to drain before freeing it.
@@ -42,7 +47,7 @@ enum class Probe { Idle, Running, Passed, Failed, Cancelled };
 static std::atomic<Probe> s_probe{Probe::Idle};
 uint32_t usb_sd_spi_limit_hz(){return s_clock_limit.load();}
 
-enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write, ProbeRead, ProbeMismatch, ProbeMemory };
+enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write, ProbeRead, ProbeMismatch, ProbeMemory, Connect };
 static std::atomic<Fault> s_fault{Fault::None};
 
 struct UsbAccess {
@@ -237,7 +242,7 @@ bool usb_sd_start()
 {
     if(!tool_policy_enabled("SD Manager"))return false;
     if(!s_inited){s_fault.store(Fault::Init);return false;}
-    if(s_running.load()||s_preparing.load())return !s_stop_requested.load();
+    if(s_running.load()||usb_sd_preparing())return !s_stop_requested.load();
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
@@ -277,7 +282,7 @@ bool usb_sd_start()
 
 void usb_sd_stop()
 {
-    if(s_preparing.load()){s_stop_requested.store(true);return;}
+    if(usb_sd_preparing()){s_stop_requested.store(true);return;}
     if(!s_running.load())return;
     s_stop_requested.store(true);
     if(!storage_stats().media)hide_medium(); // physically removed SD
@@ -285,7 +290,29 @@ void usb_sd_stop()
     else if(!s_host_seen.load()&&!tud_connected()&&!tud_mounted())hide_medium();
 }
 
-bool usb_sd_preparing(){return s_preparing.load();}
+// Only an explicit watch-side confirmation after safe host eject may
+// substitute for START STOP UNIT. Never infer eject from an idle/read counter.
+void usb_sd_confirm_ejected(){
+    if(usb_sd_preparing()){usb_sd_stop();return;}
+    if(!s_running.load())return;
+    s_stop_requested.store(true);
+    hide_medium();
+}
+bool usb_sd_media_present(){return s_running.load();}
+bool usb_sd_reconnecting(){return s_reconnecting.load();}
+bool usb_sd_preparing(){return s_preparing.load()||s_reconnecting.load();}
+static void publish_medium(bool notify_change){
+    const bool probed=s_empty_probed.exchange(false);
+    s_media_changed.store(notify_change&&probed&&tud_mounted());
+    s_running.store(true);s_msc.mediaPresent(true);
+    s_exported_once=true;
+}
+static bool physically_unplugged(){
+    if(!i2c_bus_ready(0x34))return false;
+    const auto before=i2c_bus_failures();
+    const bool cable=instance.pmu.isVbusIn();
+    return i2c_bus_failures()==before&&!cable;
+}
 bool usb_sd_stop_pending(){return s_stop_requested.load()||s_release_pending.load();}
 void usb_sd_service()
 {
@@ -294,24 +321,40 @@ void usb_sd_service()
         if(result!=Probe::Running){
             s_preparing.store(false);
             if(result==Probe::Passed&&!s_stop_requested.load()&&storage_stats().media){
-                s_media_changed.store(s_empty_probed.exchange(false)&&tud_mounted());
-                s_running.store(true);s_msc.mediaPresent(true);
+                // Some hosts keep the empty LUN cached after eject. On repeat
+                // exports only, disconnect once after verification, then publish
+                // the medium BEFORE reconnecting. Never reset the watch or
+                // disconnect repeatedly while waiting for host I/O.
+                if(s_exported_once&&(tud_connected()||tud_mounted())&&!physically_unplugged()){
+                    if(tud_disconnect()){
+                        s_disconnect_at=millis();s_reconnecting.store(true);
+                    }else{
+                        s_fault.store(Fault::Connect);
+                        publish_medium(true);
+                    }
+                }else publish_medium(true);
             }else{
                 storage_usb_release();s_stop_requested.store(false);
             }
         }
     }
+    if(s_reconnecting.load()&&uint32_t(millis()-s_disconnect_at)>=reconnect_delay_ms){
+        // Restore CDC even if MOUNT was cancelled during the disconnect.
+        const bool publish=!s_stop_requested.load()&&storage_stats().media;
+        if(publish)publish_medium(false);
+        if(!tud_connect()){
+            s_fault.store(Fault::Connect);
+            if(publish)hide_medium();
+        }
+        s_reconnecting.store(false);
+        if(!publish){storage_usb_release();s_stop_requested.store(false);}
+    }
     if(s_running.load()){
         if(tud_connected()||tud_mounted())s_host_seen.store(true);
         if(s_stop_requested.load()){
             if(!storage_stats().media)hide_medium();
-            else if(i2c_bus_ready(0x34)){
-                // ESP32-S3 can retain its USB configured flag when unplugged.
-                // The PMU is the physical cable/VBUS authority.
-                const auto before=i2c_bus_failures();
-                const bool cable=instance.pmu.isVbusIn();
-                if(i2c_bus_failures()==before&&!cable)hide_medium();
-            }
+            // ESP32-S3 can retain its configured flag when unplugged.
+            else if(physically_unplugged())hide_medium();
         }
     }
     if(s_release_pending.load()&&uint32_t(millis()-s_release_at.load())>=350){
@@ -348,6 +391,7 @@ UsbSdDiagnostics usb_sd_diagnostics()
         case Fault::ProbeRead:hint="Boot sector read failed";break;
         case Fault::ProbeMismatch:hint="Boot sector reads differ";break;
         case Fault::ProbeMemory:hint="Not enough memory - retry";break;
+        case Fault::Connect:hint="USB reconnect failed";break;
         default:break;
     }
     return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load()};
