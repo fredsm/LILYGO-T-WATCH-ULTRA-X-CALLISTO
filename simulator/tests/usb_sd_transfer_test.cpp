@@ -5,6 +5,15 @@
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(){
     using R=UsbSdTransferResult;
+    std::array<uint8_t,512> mbr{};
+    CHECK(usb_sd_partition_start(mbr.data(),61071360)==0);
+    mbr[510]=0x55;mbr[511]=0xaa;mbr[446+4]=0x0c;
+    mbr[446+9]=8; // little-endian LBA 2048
+    mbr[446+12]=0x01;mbr[446+14]=0x10;
+    CHECK(usb_sd_partition_start(mbr.data(),61071360)==2048);
+    CHECK(usb_sd_partition_start(mbr.data(),2048)==0);
+    CHECK(usb_sd_partition_start(mbr.data(),3000)==0);
+    mbr[446]=0x32;CHECK(usb_sd_partition_start(mbr.data(),61071360)==0);
     std::array<uint8_t,1536> card{};
     for(size_t i=0;i<card.size();++i)card[i]=uint8_t(i/256+i);
     unsigned reads=0,writes=0;bool fail_read=false,fail_write=false;

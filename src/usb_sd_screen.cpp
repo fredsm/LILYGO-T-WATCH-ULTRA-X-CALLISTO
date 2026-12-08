@@ -113,7 +113,7 @@ static void recompute_usage()
 static void update_start_button()
 {
     bool running = usb_sd_is_running();
-    lv_label_set_text(start_label, usb_sd_stop_pending() ? "WAITING" : running ? "UNMOUNT" : "MOUNT");
+    lv_label_set_text(start_label, usb_sd_stop_pending() ? "WAITING" : usb_sd_preparing() ? "CANCEL" : running ? "UNMOUNT" : "MOUNT");
     lv_obj_set_style_bg_color(start_btn,
         running ? lv_color_make(0xCC, 0x00, 0x00)
                 : lv_color_make(0x00, 0xAA, 0x44),
@@ -125,6 +125,9 @@ static void update_status()
     const auto io=usb_sd_diagnostics();
     if (usb_sd_stop_pending()) {
         lv_label_set_text(status_label,"Eject on PC, then disconnect USB");
+        lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
+    } else if (usb_sd_preparing()) {
+        lv_label_set_text(status_label,"Checking SD boot sectors...");
         lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
     } else if (storage_needs_remount()) {
         lv_label_set_text(status_label,"Waiting for SD remount");
@@ -162,6 +165,7 @@ static void refresh()
     lv_label_set_text_fmt(io_label,"USB R:%lu  W:%lu  Err:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors);
     if(io.last_failed_sector!=UINT32_MAX)
         lv_label_set_text_fmt(retry_label,"Retry:%lu  LBA:%lu  %lu MHz",(unsigned long)io.retries,(unsigned long)io.last_failed_sector,(unsigned long)(io.clock_hz/1000000));
+    else if(io.boot_lba!=UINT32_MAX)lv_label_set_text_fmt(retry_label,"Boot LBA:%lu  %lu MHz",(unsigned long)io.boot_lba,(unsigned long)(io.clock_hz/1000000));
     else lv_label_set_text_fmt(retry_label,"Retry:%lu  SPI limit:%lu MHz",(unsigned long)io.retries,(unsigned long)(io.clock_hz/1000000));
     update_status();
 }

@@ -9,6 +9,20 @@
 enum class UsbSdTransferResult { Ok, Range, Read, Write };
 constexpr uint32_t USB_SD_SECTOR_SIZE=512;
 
+// Read the first usable primary partition's start from a conventional MBR.
+// Superfloppy/blank/unknown layouts may have no partition table; sector 0
+// is still tested. Do not assume an arbitrary sector such as 2048.
+inline uint32_t usb_sd_partition_start(const uint8_t* mbr,uint32_t sectors){
+    if(mbr[510]!=0x55||mbr[511]!=0xaa)return 0;
+    auto le32=[](const uint8_t* p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);};
+    for(unsigned i=0;i<4;++i){
+        const uint8_t* e=mbr+446+16*i;
+        if((e[0]!=0&&e[0]!=0x80)||!e[4])continue;
+        uint32_t start=le32(e+8),count=le32(e+12);
+        if(start&&start<sectors&&count&&count<=sectors-start)return start;
+    }
+    return 0;
+}
 template<class Read, class Write>
 UsbSdTransferResult usb_sd_transfer(uint32_t sectors,uint32_t lba,uint32_t offset,
     uint8_t* data,uint32_t size,bool writing,Read read,Write write)

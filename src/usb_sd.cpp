@@ -1,6 +1,9 @@
 #include "tool_policy.h"
 #include "usb_sd.h"
 #include "usb_sd_transfer.h"
+#include "task_policy.h"
+#include "memory_manager.h"
+#include <cstdlib>
 #include <Arduino.h>
 #include <SD.h>
 #include "storage_manager.h"
@@ -24,10 +27,22 @@ static std::atomic<uint32_t> s_release_at{0};
 static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
 static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0};
 static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{4000000};
-static std::atomic<bool> s_empty_probed{false},s_media_changed{false};
+static std::atomic<bool> s_empty_probed{false},s_media_changed{false},s_preparing{false};
+// The background preflight owns this short-lived PSRAM cache until it
+// publishes success. Thereafter only TinyUSB accesses it; release waits
+// for the raw I/O leases to drain before freeing it.
+struct BootCache {
+    uint8_t bytes[2][USB_SD_SECTOR_SIZE];
+    uint32_t partition;
+    bool valid;
+};
+static BootCache* s_cache=nullptr;
+static std::atomic<uint32_t> s_boot_lba{UINT32_MAX};
+enum class Probe { Idle, Running, Passed, Failed, Cancelled };
+static std::atomic<Probe> s_probe{Probe::Idle};
 uint32_t usb_sd_spi_limit_hz(){return s_clock_limit.load();}
 
-enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write };
+enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write, ProbeRead, ProbeMismatch, ProbeMemory };
 static std::atomic<Fault> s_fault{Fault::None};
 
 struct UsbAccess {
@@ -41,6 +56,63 @@ static int32_t fail_io(Fault fault,uint8_t sense,uint8_t asc)
     tud_msc_set_sense(0,sense,asc,0);
     return -1;
 }
+static bool read_physical(uint8_t* data,uint32_t sector,bool probe=false){
+    if(!storage_stats().media||(!s_running.load()&&!s_preparing.load())||(probe&&s_stop_requested.load()))return false;
+    // During preflight try 4, 2 and 1 MHz. During a host command allow
+    // only one retry; the subsequent command inherits the reduced clock.
+    unsigned retries=probe?2:1;
+    do{
+        if(SD.readRAW(data,sector))return true;
+        s_failed_sector.store(sector);
+        auto clock=s_clock_limit.load();
+        if(clock>1000000)s_clock_limit.store(clock/2);
+        if(!retries--||!storage_stats().media||(!s_running.load()&&!s_preparing.load())||
+           (probe&&s_stop_requested.load()))return false;
+        ++s_retries;
+    }while(true);
+}
+static bool read_cached(uint8_t* data,uint32_t sector){
+    if(!s_running.load()||!storage_stats().media)return false;
+    if(s_cache&&s_cache->valid){
+        if(sector==0){memcpy(data,s_cache->bytes[0],USB_SD_SECTOR_SIZE);return true;}
+        if(s_cache->partition&&sector==s_cache->partition){
+            memcpy(data,s_cache->bytes[1],USB_SD_SECTOR_SIZE);return true;
+        }
+    }
+    return read_physical(data,sector);
+}
+static void preflight(void*){
+    constexpr uint32_t stack=8192;
+    tw_memory::stack_enter(MemoryOwner::Storage,stack);
+    Probe result=Probe::Failed;
+    {
+        UsbAccess access;
+        if(access.held&&s_cache&&!s_stop_requested.load()){
+            alignas(4) uint8_t scratch[USB_SD_SECTOR_SIZE];
+            auto verify=[&](uint32_t lba,unsigned slot){
+                s_boot_lba.store(lba);
+                if(!read_physical(scratch,lba,true)){s_fault.store(Fault::ProbeRead);return false;}
+                memcpy(s_cache->bytes[slot],scratch,sizeof(scratch));
+                if(!read_physical(scratch,lba,true)){s_fault.store(Fault::ProbeRead);return false;}
+                if(memcmp(s_cache->bytes[slot],scratch,sizeof(scratch))){
+                    s_failed_sector.store(lba);s_fault.store(Fault::ProbeMismatch);return false;
+                }
+                return true;
+            };
+            if(verify(0,0)&&!s_stop_requested.load()){
+                s_cache->partition=usb_sd_partition_start(s_cache->bytes[0],s_sectors.load());
+                if(!s_cache->partition||verify(s_cache->partition,1)){
+                    s_cache->valid=true;result=Probe::Passed;
+                }
+            }
+        }else s_fault.store(Fault::ProbeRead);
+        if(s_stop_requested.load())result=Probe::Cancelled;
+        if(result==Probe::Failed)++s_errors;
+    } // all I/O leases released before handing completion to the UI
+    tw_memory::stack_leave(MemoryOwner::Storage,stack);
+    s_probe.store(result);
+    vTaskDelete(nullptr);
+}
 static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t size,bool writing)
 {
     if(!s_running.load()){
@@ -51,21 +123,17 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
     UsbAccess access;
     if(!access.held||!s_running.load())
         return fail_io(Fault::Busy,SCSI_SENSE_NOT_READY,0x3a);
-    // Retry a failed read once at a conservative SPI clock. Never blindly
-    // retry a failed raw write.
-    auto read=[](uint8_t* data,uint32_t sector){
-        if(SD.readRAW(data,sector))return true;
-        s_failed_sector.store(sector);s_clock_limit.store(2000000);
-        if(!s_running.load()||!storage_stats().media)return false;
-        ++s_retries;
-        return SD.readRAW(data,sector);
-    };
+    // Any host write invalidates the startup cache, even on failure.
     auto write=[](uint8_t* data,uint32_t sector){
+        if(s_cache)s_cache->valid=false;
+        if(!s_running.load()||!storage_stats().media)return false;
         if(SD.writeRAW(data,sector))return true;
-        s_failed_sector.store(sector);s_clock_limit.store(2000000);return false;
+        s_failed_sector.store(sector);
+        auto clock=s_clock_limit.load();if(clock>1000000)s_clock_limit.store(clock/2);
+        return false;
     };
     const auto result=usb_sd_transfer(s_sectors.load(),lba,offset,buffer,size,writing,
-        read,write);
+        read_cached,write);
     switch(result){
         case UsbSdTransferResult::Range:return fail_io(Fault::Range,SCSI_SENSE_ILLEGAL_REQUEST,0x21);
         case UsbSdTransferResult::Read:return fail_io(Fault::Read,SCSI_SENSE_MEDIUM_ERROR,0x11);
@@ -169,8 +237,9 @@ bool usb_sd_start()
 {
     if(!tool_policy_enabled("SD Manager"))return false;
     if(!s_inited){s_fault.store(Fault::Init);return false;}
-    if(s_running.load())return !s_stop_requested.load();
+    if(s_running.load()||s_preparing.load())return !s_stop_requested.load();
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount())return false;
+    free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
     storage_release_image_cache();
     // Keep this NVS marker armed from export admission until after the
@@ -189,19 +258,26 @@ bool usb_sd_start()
     if(!s_msc.begin(uint32_t(sectors),USB_SD_SECTOR_SIZE)){
         s_fault.store(Fault::Setup);storage_usb_release();return false;
     }
-    // Present the medium without software-disconnecting the composite USB
-    // device (some hosts repeatedly reset the bus after a soft reconnect).
-    // If a host stopped polling the empty drive, physically reconnect once.
+    // Verify the MBR and partition boot sector before announcing the drive.
+    // Do not block the UI or USB task on a slow/failed card read.
     s_sectors.store(uint32_t(sectors));s_last_io_ms.store(0);
     s_stop_requested.store(false);s_host_seen.store(false);
-    s_media_changed.store(s_empty_probed.exchange(false)&&tud_mounted());
-    s_running.store(true);
-    s_msc.mediaPresent(true);
+    s_cache=static_cast<BootCache*>(storage_allocate(sizeof(BootCache)));
+    if(!s_cache||!tw_memory::optional_stack_ready(8192,false)){
+        free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
+    }
+    s_cache->partition=0;s_cache->valid=false;
+    s_probe.store(Probe::Running);s_preparing.store(true);
+    if(watch_tasks::start_background(preflight,"usb_sd_probe",8192,nullptr)!=pdPASS){
+        s_preparing.store(false);s_probe.store(Probe::Idle);
+        free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
+    }
     return true;
 }
 
 void usb_sd_stop()
 {
+    if(s_preparing.load()){s_stop_requested.store(true);return;}
     if(!s_running.load())return;
     s_stop_requested.store(true);
     if(!storage_stats().media)hide_medium(); // physically removed SD
@@ -209,9 +285,22 @@ void usb_sd_stop()
     else if(!s_host_seen.load()&&!tud_connected()&&!tud_mounted())hide_medium();
 }
 
+bool usb_sd_preparing(){return s_preparing.load();}
 bool usb_sd_stop_pending(){return s_stop_requested.load()||s_release_pending.load();}
 void usb_sd_service()
 {
+    if(s_preparing.load()){
+        auto result=s_probe.load();
+        if(result!=Probe::Running){
+            s_preparing.store(false);
+            if(result==Probe::Passed&&!s_stop_requested.load()&&storage_stats().media){
+                s_media_changed.store(s_empty_probed.exchange(false)&&tud_mounted());
+                s_running.store(true);s_msc.mediaPresent(true);
+            }else{
+                storage_usb_release();s_stop_requested.store(false);
+            }
+        }
+    }
     if(s_running.load()){
         if(tud_connected()||tud_mounted())s_host_seen.store(true);
         if(s_stop_requested.load()){
@@ -231,6 +320,7 @@ void usb_sd_service()
             s_stop_requested.store(false);
         }
     }
+    if(s_cache&&!storage_usb_owned()&&!s_preparing.load()){free(s_cache);s_cache=nullptr;}
 }
 
 bool usb_sd_is_running(){return storage_usb_owned();}
@@ -255,7 +345,10 @@ UsbSdDiagnostics usb_sd_diagnostics()
         case Fault::Range:hint="USB sector out of range";break;
         case Fault::Read:hint="USB sector read failed";break;
         case Fault::Write:hint="USB sector write failed";break;
+        case Fault::ProbeRead:hint="Boot sector read failed";break;
+        case Fault::ProbeMismatch:hint="Boot sector reads differ";break;
+        case Fault::ProbeMemory:hint="Not enough memory - retry";break;
         default:break;
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load()};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load()};
 }

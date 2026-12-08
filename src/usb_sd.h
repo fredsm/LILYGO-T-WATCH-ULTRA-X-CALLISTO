@@ -21,6 +21,7 @@ bool usb_sd_start();          // present the card to the host; false if no card
 void usb_sd_stop();           // request safe eject; release only after host detaches/ejects
 void usb_sd_service();        // UI task: finalize handoff once host is gone and I/O drained
 bool usb_sd_stop_pending();
+bool usb_sd_preparing(); // read-only boot-sector verification in progress
 
 bool usb_sd_is_running();     // true while the card is exposed to the host
 bool usb_sd_host_active();    // true if the host read/wrote within the last ~2 s
@@ -30,7 +31,7 @@ uint64_t usb_sd_card_bytes(); // SD card capacity in bytes (0 if no card)
 struct UsbSdDiagnostics {
     uint32_t reads,writes,errors;
     const char* fault;
-    uint32_t retries,last_failed_sector,clock_hz;
+    uint32_t retries,last_failed_sector,clock_hz,boot_lba;
 };
 uint32_t usb_sd_spi_limit_hz();
 UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access
