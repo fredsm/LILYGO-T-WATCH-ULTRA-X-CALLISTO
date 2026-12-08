@@ -9,6 +9,7 @@
 #include "storage_manager.h"
 #include "i2c_bus_manager.h"
 #include <atomic>
+#include <freertos/semphr.h>
 #include <LilyGoLib.h>
 #include "USB.h"
 #include "USBMSC.h"
@@ -34,7 +35,7 @@ static bool s_exported_once=false;
 static uint32_t s_disconnect_at=0;
 static constexpr uint32_t reconnect_delay_ms=1500;
 // The background preflight owns this short-lived PSRAM cache until it
-// publishes success. Thereafter only TinyUSB accesses it; release waits
+// publishes success. Thereafter only the serialized MSC callback accesses it; release waits
 // for the raw I/O leases to drain before freeing it.
 struct BootCache {
     uint8_t bytes[2][USB_SD_SECTOR_SIZE];
@@ -45,6 +46,18 @@ static BootCache* s_cache=nullptr;
 static std::atomic<uint32_t> s_boot_lba{UINT32_MAX};
 enum class Probe { Idle, Running, Passed, Failed, Cancelled };
 static std::atomic<Probe> s_probe{Probe::Idle};
+// Keep the preflight worker for the export session. TinyUSB owns the
+// request buffer until the worker returns; it never performs SPI itself.
+// One request at a time (TinyUSB serializes MSC commands).
+static StaticSemaphore_t s_request_mem,s_done_mem;
+static SemaphoreHandle_t s_request=nullptr,s_done=nullptr;
+static std::atomic<bool> s_worker_alive{false},s_worker_stop{false};
+struct RawRequest {
+    uint8_t* data;
+    uint32_t sector;
+    bool writing,ok;
+};
+static RawRequest s_raw{};
 uint32_t usb_sd_spi_limit_hz(){return s_clock_limit.load();}
 
 enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write, ProbeRead, ProbeMismatch, ProbeMemory, Connect };
@@ -76,6 +89,15 @@ static bool read_physical(uint8_t* data,uint32_t sector,bool probe=false){
         ++s_retries;
     }while(true);
 }
+static bool raw_request(uint8_t* data,uint32_t sector,bool writing){
+    if(!s_worker_alive.load()||!s_running.load())return false;
+    s_raw={data,sector,writing,false};
+    xSemaphoreGive(s_request);
+    // The worker owns the request until completion. A timed-out caller
+    // must not return its stack buffer while SPI could still write to it.
+    xSemaphoreTake(s_done,portMAX_DELAY);
+    return s_raw.ok;
+}
 static bool read_cached(uint8_t* data,uint32_t sector){
     if(!s_running.load()||!storage_stats().media)return false;
     if(s_cache&&s_cache->valid){
@@ -84,7 +106,7 @@ static bool read_cached(uint8_t* data,uint32_t sector){
             memcpy(data,s_cache->bytes[1],USB_SD_SECTOR_SIZE);return true;
         }
     }
-    return read_physical(data,sector);
+    return raw_request(data,sector,false);
 }
 static void preflight(void*){
     constexpr uint32_t stack=8192;
@@ -107,15 +129,44 @@ static void preflight(void*){
             if(verify(0,0)&&!s_stop_requested.load()){
                 s_cache->partition=usb_sd_partition_start(s_cache->bytes[0],s_sectors.load());
                 if(!s_cache->partition||verify(s_cache->partition,1)){
-                    s_cache->valid=true;result=Probe::Passed;
+                    // Read beyond the boot cache, including the FAT32 FSInfo
+                    // sector. Do not advertise media that fails ordinary reads.
+                    bool readable=true;
+                    const uint32_t base=s_cache->partition;
+                    for(uint32_t i=1;i<=8&&i<s_sectors.load()-base;++i){
+                        s_boot_lba.store(base+i);
+                        if(!read_physical(scratch,base+i,true)){
+                            s_fault.store(Fault::ProbeRead);readable=false;break;
+                        }
+                    }
+                    if(readable){s_cache->valid=true;result=Probe::Passed;}
                 }
             }
         }else s_fault.store(Fault::ProbeRead);
         if(s_stop_requested.load())result=Probe::Cancelled;
         if(result==Probe::Failed)++s_errors;
     } // all I/O leases released before handing completion to the UI
-    tw_memory::stack_leave(MemoryOwner::Storage,stack);
     s_probe.store(result);
+    if(result==Probe::Passed){
+        for(;;){
+            xSemaphoreTake(s_request,portMAX_DELAY);
+            if(s_worker_stop.load())break;
+            s_raw.ok=false;
+            if(s_running.load()&&storage_stats().media){
+                if(!s_raw.writing)s_raw.ok=read_physical(s_raw.data,s_raw.sector);
+                else{
+                    s_raw.ok=SD.writeRAW(s_raw.data,s_raw.sector);
+                    if(!s_raw.ok){
+                        s_failed_sector.store(s_raw.sector);
+                        auto clock=s_clock_limit.load();if(clock>1000000)s_clock_limit.store(clock/2);
+                    }
+                }
+            }
+            xSemaphoreGive(s_done);
+        }
+    }
+    tw_memory::stack_leave(MemoryOwner::Storage,stack);
+    s_worker_alive.store(false);
     vTaskDelete(nullptr);
 }
 static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t size,bool writing)
@@ -132,10 +183,7 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
     auto write=[](uint8_t* data,uint32_t sector){
         if(s_cache)s_cache->valid=false;
         if(!s_running.load()||!storage_stats().media)return false;
-        if(SD.writeRAW(data,sector))return true;
-        s_failed_sector.store(sector);
-        auto clock=s_clock_limit.load();if(clock>1000000)s_clock_limit.store(clock/2);
-        return false;
+        return raw_request(data,sector,true);
     };
     const auto result=usb_sd_transfer(s_sectors.load(),lba,offset,buffer,size,writing,
         read_cached,write);
@@ -243,7 +291,7 @@ bool usb_sd_start()
     if(!tool_policy_enabled("SD Manager"))return false;
     if(!s_inited){s_fault.store(Fault::Init);return false;}
     if(s_running.load()||usb_sd_preparing())return !s_stop_requested.load();
-    if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount())return false;
+    if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount()||s_worker_alive.load())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
     storage_release_image_cache();
@@ -272,8 +320,17 @@ bool usb_sd_start()
         free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
     }
     s_cache->partition=0;s_cache->valid=false;
+    if(!s_request)s_request=xSemaphoreCreateBinaryStatic(&s_request_mem);
+    if(!s_done)s_done=xSemaphoreCreateBinaryStatic(&s_done_mem);
+    if(!s_request||!s_done){
+        free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
+    }
+    // Drain stale notification from the previous session, if any.
+    xSemaphoreTake(s_request,0);xSemaphoreTake(s_done,0);
+    s_worker_stop.store(false);s_worker_alive.store(true);
     s_probe.store(Probe::Running);s_preparing.store(true);
-    if(watch_tasks::start_background(preflight,"usb_sd_probe",8192,nullptr)!=pdPASS){
+    if(watch_tasks::start_background(preflight,"usb_sd_io",8192,nullptr)!=pdPASS){
+        s_worker_alive.store(false);
         s_preparing.store(false);s_probe.store(Probe::Idle);
         free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
     }
@@ -363,7 +420,12 @@ void usb_sd_service()
             s_stop_requested.store(false);
         }
     }
-    if(s_cache&&!storage_usb_owned()&&!s_preparing.load()){free(s_cache);s_cache=nullptr;}
+    if(!storage_usb_owned()&&!usb_sd_preparing()){
+        // All callbacks hold a USB lease while awaiting their worker request.
+        // No pending transfer can remain once the ownership gate is released.
+        if(s_worker_alive.load()&&!s_worker_stop.exchange(true))xSemaphoreGive(s_request);
+        if(s_cache&&!s_worker_alive.load()){free(s_cache);s_cache=nullptr;}
+    }
 }
 
 bool usb_sd_is_running(){return storage_usb_owned();}

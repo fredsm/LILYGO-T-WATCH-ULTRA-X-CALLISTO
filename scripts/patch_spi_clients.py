@@ -32,9 +32,52 @@ def patch_clients(root):
         ("dev_spi->endTransaction();", "twatch_spi_end_tagged(dev_spi);", 11),
     ])
 
+
+def patch_sd_driver(path):
+    """Restore SPI deselect clocks and allow raw reads to recover a lost card state."""
+    src = path.read_text(encoding="utf-8")
+    replacements = [
+        ("""    digitalWrite(card->ssPin, HIGH);
+}
+
+bool sdSelectCard""",
+         """    digitalWrite(card->ssPin, HIGH);
+    // SD SPI requires clocks after releasing CS, including between retries.
+    card->spi->transfer(0xFF);
+}
+
+bool sdSelectCard"""),
+        ("""    return ff_sd_read(pdrv, buffer, sector, 1) == ESP_OK;""",
+         """    // A command timeout sets STA_NOINIT. Raw reads bypass FAT's
+    // initialization path, so retries would otherwise fail forever.
+    if (pdrv >= FF_VOLUMES || !s_cards[pdrv]) return false;
+    if (s_cards[pdrv]->status & STA_NOINIT) {
+        const auto sectors = s_cards[pdrv]->sectors;
+        if (ff_sd_initialize(pdrv) & STA_NOINIT) return false;
+        // Never serve a different geometry under the host's existing mount.
+        if (s_cards[pdrv]->sectors != sectors) {
+            s_cards[pdrv]->sectors = sectors;
+            s_cards[pdrv]->status |= STA_NOINIT;
+            return false;
+        }
+    }
+    return ff_sd_read(pdrv, buffer, sector, 1) == ESP_OK;"""),
+    ]
+    for old, new in replacements:
+        if new in src:
+            continue
+        if src.count(old) != 1:
+            raise RuntimeError(f"Unexpected SD driver anchor in {path}")
+        src = src.replace(old, new, 1)
+    path.write_text(src, encoding="utf-8")
+
 try:
     Import("env")
 except NameError:
     pass
 else:
     patch_clients(Path(env.subst("$PROJECT_LIBDEPS_DIR")) / env.subst("$PIOENV"))
+    framework = env.PioPlatform().get_package_dir("framework-arduinoespressif32")
+    if not framework:
+        raise RuntimeError("Arduino framework package unavailable for SD patch")
+    patch_sd_driver(Path(framework) / "libraries/SD/src/sd_diskio.cpp")

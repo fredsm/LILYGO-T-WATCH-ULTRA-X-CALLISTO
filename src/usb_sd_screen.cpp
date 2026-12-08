@@ -142,7 +142,7 @@ static void update_status()
         lv_label_set_text(status_label,usb_sd_media_present()?"Eject on PC, then UNMOUNT":"Returning SD to watch...");
         lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
     } else if (usb_sd_preparing()) {
-        lv_label_set_text(status_label,"Checking SD boot sectors...");
+        lv_label_set_text(status_label,"Checking SD sectors...");
         lv_obj_set_style_text_color(status_label,lv_color_hex(0xffcc00),LV_PART_MAIN);
     } else if (storage_needs_remount()) {
         lv_label_set_text(status_label,"Waiting for SD remount");
@@ -180,7 +180,7 @@ static void refresh()
     lv_label_set_text_fmt(io_label,"USB R:%lu  W:%lu  Err:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors);
     if(io.last_failed_sector!=UINT32_MAX)
         lv_label_set_text_fmt(retry_label,"Retry:%lu  LBA:%lu  %lu MHz",(unsigned long)io.retries,(unsigned long)io.last_failed_sector,(unsigned long)(io.clock_hz/1000000));
-    else if(io.boot_lba!=UINT32_MAX)lv_label_set_text_fmt(retry_label,"Boot LBA:%lu  %lu MHz",(unsigned long)io.boot_lba,(unsigned long)(io.clock_hz/1000000));
+    else if(io.boot_lba!=UINT32_MAX)lv_label_set_text_fmt(retry_label,"Check LBA:%lu  %lu MHz",(unsigned long)io.boot_lba,(unsigned long)(io.clock_hz/1000000));
     else lv_label_set_text_fmt(retry_label,"Retry:%lu  SPI limit:%lu MHz",(unsigned long)io.retries,(unsigned long)(io.clock_hz/1000000));
     update_status();
 }
