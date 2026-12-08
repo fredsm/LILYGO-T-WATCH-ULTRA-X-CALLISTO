@@ -9,9 +9,8 @@
 // The MSC interface has to be registered with the TinyUSB stack before that
 // stack starts, so a USBMSC object is constructed at static-init time and
 // usb_sd_init() finishes wiring it up during setup(). At runtime the card is
-// presented to / hidden from the host by toggling "media present" — exactly
-// how a USB card reader behaves when a card is inserted or removed, so no USB
-// re-enumeration is needed.
+// presented to / hidden from the host by toggling media presence. On mount
+// an already connected host is briefly re-enumerated to refresh capacity.
 //
 // Requires the build to be in USB-OTG mode (ARDUINO_USB_MODE=0); this is set
 // in boards/lilygo-t-watch-ultra.json.
@@ -25,3 +24,9 @@ bool usb_sd_is_running();     // true while the card is exposed to the host
 bool usb_sd_host_active();    // true if the host read/wrote within the last ~2 s
 
 uint64_t usb_sd_card_bytes(); // SD card capacity in bytes (0 if no card)
+
+struct UsbSdDiagnostics {
+    uint32_t reads,writes,errors;
+    const char* fault;
+};
+UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access

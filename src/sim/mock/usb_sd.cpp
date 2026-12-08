@@ -9,3 +9,4 @@ void usb_sd_stop(){storage_usb_release();if(storage_needs_remount()&&storage_idl
 bool usb_sd_is_running(){return storage_usb_owned();}
 bool usb_sd_host_active(){return false;}
 uint64_t usb_sd_card_bytes(){return storage_stats().media?32000000000ULL:0;}
+UsbSdDiagnostics usb_sd_diagnostics(){return {0,0,0,nullptr};}

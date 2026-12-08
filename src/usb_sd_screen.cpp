@@ -14,6 +14,7 @@ static lv_obj_t *usb_sd_screen;
 static lv_obj_t *status_label;
 static lv_obj_t *card_label;
 static lv_obj_t *usage_label;
+static lv_obj_t *io_label;
 static lv_obj_t *start_btn;
 static lv_obj_t *start_label;
 
@@ -120,7 +121,11 @@ static void update_start_button()
 
 static void update_status()
 {
-    if (!usb_sd_is_running()) {
+    const auto io=usb_sd_diagnostics();
+    if (io.fault) {
+        lv_label_set_text(status_label,io.fault);
+        lv_obj_set_style_text_color(status_label,lv_color_make(0xff,0x77,0x55),LV_PART_MAIN);
+    } else if (!usb_sd_is_running()) {
         if (usb_sd_card_bytes() == 0) {
             lv_label_set_text(status_label, "No SD card inserted");
             lv_obj_set_style_text_color(status_label,
@@ -146,6 +151,8 @@ static void refresh()
     update_card_label();
     update_usage_label();   // paints the cached value; no FAT scan here
     update_start_button();
+    const auto io=usb_sd_diagnostics();
+    lv_label_set_text_fmt(io_label,"USB R:%lu  W:%lu  Err:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors);
     update_status();
 }
 
@@ -168,7 +175,7 @@ static void on_start_stop(lv_event_t *)
         usb_sd_stop();
     else if (!usb_sd_start()) {
         refresh();
-        if (usb_sd_card_bytes()) lv_label_set_text(status_label,"SD busy - retry once writes finish");
+        if (!usb_sd_diagnostics().fault && usb_sd_card_bytes()) lv_label_set_text(status_label,"SD busy - retry once writes finish");
         return;
     }
 
@@ -250,10 +257,15 @@ void usb_sd_screen_create()
     lv_label_set_text(usage_label, "Usage: --");
     lv_obj_align(usage_label, LV_ALIGN_TOP_MID, 0, 144);
 
-    // Mount / Unmount button (shifted down to make room for the usage row)
+    io_label=lv_label_create(usb_sd_screen);
+    lv_obj_set_style_text_font(io_label,&lv_font_montserrat_16,LV_PART_MAIN);
+    lv_obj_set_style_text_color(io_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
+    lv_obj_align(io_label,LV_ALIGN_TOP_MID,0,174);
+
+    // Mount / Unmount button
     start_btn = make_button(usb_sd_screen, "MOUNT", 220, 64,
                             lv_color_make(0x00, 0xAA, 0x44));
-    lv_obj_align(start_btn, LV_ALIGN_TOP_MID, 0, 188);
+    lv_obj_align(start_btn, LV_ALIGN_TOP_MID, 0, 202);
     start_label = lv_obj_get_child(start_btn, 0);
     lv_obj_add_event_cb(start_btn, on_start_stop, LV_EVENT_CLICKED, NULL);
 
@@ -267,10 +279,9 @@ void usb_sd_screen_create()
     lv_label_set_text(note,
         "While mounted, the microSD card appears as a USB drive on a "
         "computer connected to the USB-C port.\n\n"
-        "SD-card logging (wardriver, AirTag, Flock) is paused while mounted "
-        "to keep the filesystem consistent.\n\n"
+        "USB may reconnect once on mount. Watch SD access is paused while mounted.\n\n"
         "Press UNMOUNT (or eject from the computer) before unplugging.");
-    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 278);
+    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 284);
 
     lv_timer_create(on_refresh, 500, NULL);
 }

@@ -266,6 +266,9 @@ add_executable(sd_manager_test tests/sd_manager_test.cpp)
 target_link_libraries(sd_manager_test PRIVATE simulator_ui)
 add_test(NAME sd_manager_maintenance COMMAND sd_manager_test)
 
+add_executable(usb_sd_transfer_test tests/usb_sd_transfer_test.cpp)
+add_test(NAME usb_sd_transfer_geometry COMMAND usb_sd_transfer_test)
+
 add_executable(edge_gesture_test tests/edge_gesture_test.cpp)
 add_test(NAME edge_gesture_classification COMMAND edge_gesture_test)
 
