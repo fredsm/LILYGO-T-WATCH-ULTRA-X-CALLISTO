@@ -499,7 +499,7 @@ $('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disable
     $('token').value='';$('login').hidden=true;$('app').hidden=false;$('menu-toggle').hidden=false;$('stop').hidden=false;$('connection').textContent=viewOnly?'View only':'Management';msg.textContent='';render()
 }catch(e){logout();msg.textContent=e.message}finally{$('password').value='';b.disabled=false}};
 $('stop').onclick=async()=>{if(confirm('Stop the web server and release its Wi-Fi lease?')){try{await api('stop','')}catch(e){}logout();msg.textContent='Panel stopped or disconnected'}};
-const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Settings','Date & Time','Tools Manager','Layout Manager','Add-on Manager','Task Manager','SD Manager'],'View':['Memory Details','Diagnostics','Network Activity Log'],'Radio':['WiFi','GPS','Bluetooth','LoRa','NFC'],'Tools':['Time Tools','Scanner','Analyze','Wardriver','WiFi Audit','BLE Audit','BLE Spoof','Mouse','Meshtastic','SX1262 Sub-GHz Radio','Pager','API Tools','ESP-NOW','Mic Rec','Assist','Vault','IDWallet','Panel','Installed add-on tools']};
+const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Settings','Date & Time','Tools Manager','Layout Manager','Add-on Manager','Task Manager','SD Manager'],'View':['Memory Details','Diagnostics','Network Activity Log'],'Radio':['WiFi','GPS','Bluetooth','LoRa','NFC'],'Tools':['Recent Tools','Time Tools','Scanner','Analyze','Wardriver','WiFi Audit','BLE Audit','BLE Spoof','Mouse','Meshtastic','SX1262 Sub-GHz Radio','Pager','API Tools','ESP-NOW','Mic Rec','Assist','Vault','IDWallet','Panel','Installed add-on tools']};
 const allowedViewOnly=new Set(['Dashboard','Screen Share','Memory Details','Diagnostics','Network Activity Log']);
 const direct={'Layout Manager':'Layout Manager','Task Manager':'Task Manager','Memory Details':'Memory Details','SD Manager':'SD Manager','Date & Time':'Date & Time','Time Tools':'Time Tools','WiFi':'WiFi','Vault':'Vault','IDWallet':'IDWallet','API Tools':'API Tools','Meshtastic':'Meshtastic','GPS':'GPS','tool:gps/status':'GPS','tool:time/alarm':'Time Tools','tool:time/timer':'Time Tools','tool:time/stopwatch':'Time Tools','tool:time/calendar':'Time Tools','tool:wifi-audit/network-activity':'Network Activity Log','LoRa Radio':'LoRa','Bluetooth':'Bluetooth','NFC':'NFC'};
 const restricted=new Set(['Panel','NFC','tool:nfc/reader','tool:nfc/mifare','tool:nfc/emulator','tool:nfc/saved','tool:api/dongle','BLE Spoof','tool:ble-spoof/tests','tool:ble-spoof/rid','Mouse','tool:wifi-audit/evil-twin','tool:wifi-audit/pwn','tool:wifi-audit/deauth','tool:wifi-audit/arp-mitm','tool:wifi-audit/wpa3-sae']);
@@ -524,6 +524,18 @@ function radioView(name,status){
  if(name==='WiFi'){row('Internet Access',select([[0,'Off'],[1,'On']],status.internet?1:0,v=>action('internet',v)));view.append(node('p','To turn WiFi off, stop Panel and use the watch.','muted'))}
  if(name==='LoRa')view.append(button('Meshtastic',()=>navigate('Meshtastic')));
  if(name==='Bluetooth'||name==='LoRa')view.append(button('Open Screen Share',()=>navigate('Screen Share')));
+}
+function recentToolsView(data){
+    view.append(node('p','Tool openings on this watch since boot. Background operations do not count.','muted'),button('Refresh',render));
+    function section(title,items){
+        view.append(node('h3',title));if(!items.length){view.append(node('p','No tools yet.','muted'));return}
+        table(['Tool','Opens','Action'],items.map(t=>{
+            const ref=t.reference,dest=direct[ref]||direct[t.parent]||(ref.startsWith('addon:')?'Installed add-on tools':t.parent||ref);
+            const canOpen=Object.values(groups).flat().includes(dest)&&!restricted.has(ref);
+            return[t.parent?t.parent+' / '+t.name:t.name,t.count,canOpen?button('Open',()=>navigate(dest)):'Watch only'];
+        }));
+    }
+    section('Last opened',data.recent);section('Most opened',data.frequent);
 }
 function toolLinks(name,catalog,childrenOnly=false){
  const root=catalog.find(t=>t.reference===name&&!t.parent),children=catalog.filter(t=>t.parent===name);
@@ -640,7 +652,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  if(name==='Backup & Restore'){view.replaceChildren(node('h2',name));highlight('Settings');$('menu-toggle').textContent='☰ Backup & Restore';backupsView();return}
  if(name==='SD Manager'||name==='IDWallet'){busy=true;try{view.replaceChildren(node('h2',name));highlight(name);if(name==='SD Manager')await filesView();else await cardsView()}finally{busy=false}return}
  if(name==='Screen Share'){view.replaceChildren(node('h2',name));highlight(name);screenView();return}
- const endpoints={Dashboard:'status',Settings:'status','Date & Time':'time','Tools Manager':'tools','Layout Manager':'layout','Add-on Manager':'addons','Task Manager':'tasks','Memory Details':'memory',Diagnostics:'diagnostics','Network Activity Log':'network',WiFi:'wifi',GPS:'status',Bluetooth:'status',LoRa:'status',NFC:'status','Time Tools':'time-tools',Meshtastic:'mesh','API Tools':'profiles',Vault:'status','Installed add-on tools':'addons'};
+ const endpoints={Dashboard:'status',Settings:'status','Date & Time':'time','Tools Manager':'tools','Layout Manager':'layout','Add-on Manager':'addons','Task Manager':'tasks','Memory Details':'memory',Diagnostics:'diagnostics','Network Activity Log':'network',WiFi:'wifi',GPS:'status',Bluetooth:'status',LoRa:'status',NFC:'status','Recent Tools':'recent-tools','Time Tools':'time-tools',Meshtastic:'mesh','API Tools':'profiles',Vault:'status','Installed add-on tools':'addons'};
  let data=await api(endpoints[name]||'tools');if(stamp!==seq)return;view.replaceChildren(node('h2',name));highlight(name);
  if(['WiFi','GPS','Bluetooth','LoRa','NFC'].includes(name)){
     let status=endpoints[name]==='status'?data:await api('status');if(stamp!==seq)return;
@@ -669,6 +681,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  if(name==='Tools Manager')toolsManagerView(data);
  if(name==='Task Manager')taskManagerView(data);
  if(name==='Layout Manager'){let tools=await api('layout/tools'),status=await api('layout/status'),defaults=await api('layout/default');if(stamp===seq)layoutView(data,tools,status,defaults)}
+ if(name==='Recent Tools')recentToolsView(data);
  if(name==='Time Tools')timeToolsView(data);
  if(name==='GPS'){try{let gps=await api('gps/status');if(stamp===seq)gpsStatusView(gps)}catch(e){view.append(node('p',e.message,'muted'))}}
  if(name==='WiFi')wifiView(data);

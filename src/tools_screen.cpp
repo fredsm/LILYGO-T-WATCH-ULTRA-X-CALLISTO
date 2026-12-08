@@ -13,6 +13,7 @@
 #include "tool_policy.h"
 #include "layout_manager_screen.h"
 #include "layout_remote.h"
+#include "recent_tools_usage.h"
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -922,6 +923,7 @@ static lv_obj_t* add_time_tile(lv_obj_t* grid,const char* name){
 // Cache existing tile objects by stable config label; moving/hiding preserves
 // every original event handler, icon and service lifecycle.
 static lv_obj_t* layout_tiles[LAYOUT_TOOL_COUNT]={};
+static lv_obj_t* recent_tools_tile=nullptr;
 static lv_obj_t* layout_manager_tile=nullptr;
 static lv_obj_t* tools_manager_tile=nullptr;
 static lv_obj_t* task_manager_tile=nullptr;
@@ -935,6 +937,114 @@ lv_obj_t* manager_tile=nullptr;
 }
 #endif
 namespace {
+// Only user-opened tools are counted. Keep counts and recency on the UI
+// owner; no timers, background task, SD/NVS writes or persisted numeric IDs.
+constexpr unsigned usage_tools_manager=TOOL_CATALOG_COUNT;
+constexpr unsigned usage_addon_manager=TOOL_CATALOG_COUNT+1;
+constexpr unsigned usage_addon_base=TOOL_CATALOG_COUNT+2;
+#ifdef TWATCH_ADDON_SDK
+constexpr unsigned usage_capacity=usage_addon_base+LAYOUT_ADDON_MAX;
+std::vector<std::string> recent_addons; // actual references only; bounded
+#else
+constexpr unsigned usage_capacity=usage_addon_base;
+#endif
+RecentToolsUsage<usage_capacity> recent_usage;
+lv_obj_t* recent_screen=nullptr;
+bool recent_return_shortcuts=false;
+
+bool recent_item(unsigned id,RecentToolItem& out){
+    if(id<TOOL_CATALOG_COUNT){
+        if(id==unsigned(ToolId::Recent)||!tool_catalog_available(id))return false;
+        auto* e=tool_catalog_entry(id);
+        out={id,e->reference,e->label,e->parent,recent_usage.count(id)};return true;
+    }
+    if(id==usage_tools_manager&&tools_manager_tile){
+        out={id,"Tools Manager","Tools Manager",nullptr,recent_usage.count(id)};return true;
+    }
+#ifdef TWATCH_ADDON_SDK
+    if(id==usage_addon_manager&&manager_tile&&addon_sdk_enabled()){
+        out={id,"Add-on Manager","Add-on Manager",nullptr,recent_usage.count(id)};return true;
+    }
+    if(id>=usage_addon_base&&id-usage_addon_base<recent_addons.size()){
+        const auto& ref=recent_addons[id-usage_addon_base];
+        for(auto& t:addon_tiles)if(t.ref==ref&&t.tile&&t.runnable&&tool_policy_enabled(t.ref.c_str())){
+            out={id,t.ref.c_str(),t.name.c_str(),nullptr,recent_usage.count(id)};return true;
+        }
+    }
+#endif
+    return false;
+}
+#ifdef TWATCH_ADDON_SDK
+void recent_note_addon(const std::string& ref){
+    unsigned slot=0;
+    for(;slot<recent_addons.size();++slot)if(recent_addons[slot]==ref)break;
+    if(slot==recent_addons.size()){
+        if(slot<LAYOUT_ADDON_MAX)recent_addons.push_back(ref);
+        else{
+            slot=0;
+            for(unsigned i=1;i<recent_addons.size();++i)
+                if(recent_usage.stamp(usage_addon_base+i)<recent_usage.stamp(usage_addon_base+slot))slot=i;
+            recent_usage.clear(usage_addon_base+slot);recent_addons[slot]=ref;
+        }
+    }
+    recent_usage.record(usage_addon_base+slot);
+}
+#endif
+void recent_open(unsigned id){
+    RecentToolItem item{};if(!recent_item(id,item))return;
+    if(id<TOOL_CATALOG_COUNT){tool_catalog_open(id);return;}
+    lv_obj_t* target=id==usage_tools_manager?tools_manager_tile:nullptr;
+#ifdef TWATCH_ADDON_SDK
+    if(id==usage_addon_manager)target=manager_tile;
+    else if(id>=usage_addon_base)
+        for(auto& t:addon_tiles)if(t.ref==item.reference){target=t.tile;break;}
+#endif
+    if(target){
+        tool_launch_set_origin(ToolLaunchOrigin::Recent);
+        lv_obj_send_event(target,LV_EVENT_CLICKED,nullptr);
+        if(lv_screen_active()==recent_screen)tool_launch_clear();
+    }
+}
+void compact_art(lv_obj_t* tile,const char* name,bool small);
+void render_recent(){
+    if(!recent_screen){
+        recent_screen=lv_obj_create(nullptr);
+        lv_obj_set_style_bg_color(recent_screen,lv_color_black(),0);
+        lv_obj_set_style_border_width(recent_screen,0,0);
+        lv_obj_set_style_pad_all(recent_screen,0,0);
+        lv_obj_clear_flag(recent_screen,LV_OBJ_FLAG_SCROLLABLE);
+    }
+    lv_obj_clean(recent_screen);
+    auto title=[&](const char* text,int y,const lv_font_t* font,lv_color_t color){
+        auto* label=lv_label_create(recent_screen);lv_label_set_text(label,text);
+        lv_obj_set_style_text_font(label,font,0);lv_obj_set_style_text_color(label,color,0);
+        lv_obj_align(label,LV_ALIGN_TOP_MID,0,y);
+    };
+    title("RECENT TOOLS",18,&lv_font_montserrat_20,lv_color_hex(0x00cc88));
+    const auto view=recent_tools_view();
+    auto section=[&](const char* text,const RecentToolItem* entries,unsigned count,int y){
+        title(text,y,&lv_font_montserrat_16,lv_color_hex(0x65caff));
+        if(!count){title("No tools yet",y+55,&lv_font_montserrat_16,lv_color_hex(0x999999));return;}
+        for(unsigned i=0;i<count;++i){
+            const auto& item=entries[i];auto* tile=make_tile(recent_screen,item.label);
+            // 112 x 86 vs the normal 180 x 128 tile. Safe 3-column rectangle.
+            lv_obj_set_size(tile,112,86);lv_obj_set_style_radius(tile,9,0);
+            lv_obj_set_pos(tile,29+(i%3)*120,y+24+(i/3)*92);
+            auto* label=lv_obj_get_child(tile,0);lv_obj_set_width(label,108);
+            lv_obj_set_style_text_font(label,&lv_font_montserrat_14,0);
+            lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
+            lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+            lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
+            compact_art(tile,item.parent?item.parent:item.label,true);tile_icons_passthrough(tile);
+            lv_obj_add_event_cb(tile,[](lv_event_t* e){
+                recent_open(unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
+            },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(item.id)));
+        }
+    };
+    section("LAST OPENED",view.recent,view.recent_count,48);
+    section("MOST OPENED",view.frequent,view.frequent_count,252);
+    lv_screen_load(recent_screen);
+}
 lv_obj_t* favorites_screen=nullptr;
 lv_obj_t* favorites_editor=nullptr;
 unsigned favorite_page=0;
@@ -946,6 +1056,7 @@ std::vector<Favorite> visible_favorites;
 // Built-in Tools tiles retain their original colored drawings and images.
 const char* compact_symbol(const char* name){
     if(!strcmp(name,"Time Tools")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
+    if(!strcmp(name,"Recent Tools"))return LV_SYMBOL_REFRESH;
     if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Manager"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
@@ -1103,6 +1214,30 @@ void add_choice(const char* ref,const char* name,bool selected){
     choices.push_back({ref,box});
 }
 }
+void recent_tools_note(unsigned id){
+    if(id<TOOL_CATALOG_COUNT&&id!=unsigned(ToolId::Recent))recent_usage.record(id);
+}
+RecentToolsView recent_tools_view(){
+    RecentToolsView out{};
+    const auto selected=recent_usage.select([](unsigned id){RecentToolItem item{};return recent_item(id,item);});
+    for(unsigned i=0;i<selected.recent_count;++i)
+        if(recent_item(selected.recent[i],out.recent[out.recent_count]))++out.recent_count;
+    for(unsigned i=0;i<selected.frequent_count;++i)
+        if(recent_item(selected.frequent[i],out.frequent[out.frequent_count]))++out.frequent_count;
+    return out;
+}
+bool recent_tools_active(){return recent_screen&&lv_screen_active()==recent_screen;}
+void recent_tools_show(){recent_return_shortcuts=tool_shortcuts_active();render_recent();}
+void recent_tools_resume(){render_recent();}
+bool recent_tools_back(){
+    if(!recent_tools_active())return false;
+    const bool from_shortcuts=recent_return_shortcuts;
+    tool_launch_clear();
+    if(!from_shortcuts||!tool_shortcuts_resume())tools_screen_show();
+    // Release the small grid while elsewhere; next open reconstructs it.
+    lv_obj_clean(recent_screen);
+    return true;
+}
 bool tool_shortcuts_active(){return favorites_screen&&lv_screen_active()==favorites_screen;}
 bool tool_shortcuts_show_first(){
     refresh_favorites();if(visible_favorites.empty())return false;
@@ -1236,7 +1371,8 @@ void tools_screen_apply_layout(){
         if(!t.runnable){auto* pending=lv_label_create(t.tile);lv_label_set_text(pending,"Runtime pending");lv_obj_align(pending,LV_ALIGN_TOP_MID,0,66);tile_icons_passthrough(t.tile);}
         lv_obj_add_event_cb(t.tile,[](lv_event_t* e){
             auto* t=static_cast<AddonTile*>(lv_event_get_user_data(e));
-            if(!addon_manager_launch(t->ref.c_str()))addon_manager_screen_show();
+            if(addon_manager_launch(t->ref.c_str()))recent_note_addon(t->ref);
+            else addon_manager_screen_show();
         },LV_EVENT_CLICKED,&t);
     }
     unsigned position=0;
@@ -1274,6 +1410,7 @@ void tools_screen_apply_layout(){
     // Pin core management tools in a consistent order, even for older
     // imported profiles. Hidden/disabled tiles retain their visibility policy.
     unsigned manager_position=0;
+    if(recent_tools_tile)lv_obj_move_to_index(recent_tools_tile,manager_position++);
     if(tools_manager_tile)lv_obj_move_to_index(tools_manager_tile,manager_position++);
     if(layout_manager_tile)lv_obj_move_to_index(layout_manager_tile,manager_position++);
 #ifdef TWATCH_ADDON_SDK
@@ -1333,6 +1470,7 @@ void tools_screen_create()
         auto* tile=kind==ToolId::Time?add_time_tile(grid,entry->label):make_tile(grid,entry->label);
         layout_tiles[id]=tile;
         switch(kind){
+            case ToolId::Recent: recent_tools_tile=tile;break;
             case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
             case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
             case ToolId::WifiAudit:
@@ -1392,11 +1530,13 @@ void tools_screen_create()
     lv_label_set_text(addon_icon,LV_SYMBOL_DIRECTORY);
     lv_obj_set_style_text_font(addon_icon,&lv_font_montserrat_48,0);
     lv_obj_set_style_text_color(addon_icon,lv_color_hex(0x00cc88),0);lv_obj_align(addon_icon,LV_ALIGN_TOP_MID,0,20);
-    lv_obj_add_event_cb(addons,[](lv_event_t*){addon_manager_screen_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(addons,[](lv_event_t*){auto* before=lv_screen_active();addon_manager_screen_show();
+        if(lv_screen_active()!=before)recent_usage.record(usage_addon_manager);},LV_EVENT_CLICKED,nullptr);
     tile_icons_passthrough(addons);
 #endif
     tools_manager_tile=make_tile(grid,"Tools Manager");
-    lv_obj_add_event_cb(tools_manager_tile,[](lv_event_t*){tools_manager_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(tools_manager_tile,[](lv_event_t*){auto* before=lv_screen_active();tools_manager_show();
+        if(lv_screen_active()!=before)recent_usage.record(usage_tools_manager);},LV_EVENT_CLICKED,nullptr);
     for(unsigned i=0;i<lv_obj_get_child_count(grid);++i)compact_existing(lv_obj_get_child(grid,i));
     tools_screen_apply_layout();
     lv_obj_add_event_cb(tools_screen, on_gesture, LV_EVENT_GESTURE, NULL);

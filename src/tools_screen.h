@@ -25,3 +25,22 @@ bool tools_manager_is_active();
 bool tools_manager_back();
 
 void tools_toggle_handshake();
+
+// Lightweight, session-only usage history and launcher.
+struct RecentToolItem {
+    unsigned id;
+    const char* reference;
+    const char* label;
+    const char* parent;
+    unsigned count;
+};
+struct RecentToolsView {
+    RecentToolItem recent[6],frequent[6];
+    unsigned recent_count,frequent_count;
+};
+void recent_tools_note(unsigned catalog_id);
+RecentToolsView recent_tools_view();
+void recent_tools_show();
+void recent_tools_resume();
+bool recent_tools_active();
+bool recent_tools_back();

@@ -1331,7 +1331,7 @@ static void navigation_back_step(){
     if(addon_sdk_handle_back())return;
 #endif
     if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
-    if(nfc_emulator_screen_back()||nfc_saved_screen_back()||date_time_screen_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
+    if(nfc_emulator_screen_back()||nfc_saved_screen_back()||date_time_screen_back()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
     if(gps_tools_back()||map_screen_gps_back()||api_tools_screen_back()||wifi_audit_screen_back()||wifi_lan_screen_back()||wifi_diagnostics_screen_back()||wifi_arp_screen_back()||radio_analyze_screen_back())return;
     if(threat_radar_screen_is_active()){wardriver_screen_show();return;}
     if(wardriver_screen_is_active()){wardriver_screen_stop();tools_screen_show();return;}
@@ -1458,7 +1458,7 @@ void panel_screen_button(char button){
 #ifdef TWATCH_ADDON_SDK
         if(addon_sdk_handle_back())return;
 #endif
-        if(onboarding_screen_is_active()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
+        if(onboarding_screen_is_active()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
         navigation_forward_step();
     }
 }
@@ -2037,7 +2037,7 @@ void setup()
 #ifdef TWATCH_ADDON_SDK
             if (addon_sdk_handle_back()) return;
 #endif
-            if (onboarding_screen_is_active()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back()) return;
+            if (onboarding_screen_is_active()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back()) return;
             navigation_forward_step();
         }
     }, POWER_EVENT, NULL);

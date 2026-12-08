@@ -185,6 +185,8 @@ int main(){
         CHECK(layout_catalog.body.find(std::string("\"reference\":\"")+entry->reference+"\"")!=std::string::npos);
     }
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("\"reference\":\"Tools Manager\"")==std::string::npos);
+    const auto recent=panel_api_dispatch(false,"/api/recent-tools","");
+    CHECK(recent.status==200&&recent.body.find("\"recent\":[")!=std::string::npos&&recent.body.find("\"frequent\":[")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/tool",mic+"=1").status==200);
     const auto pager=std::to_string(unsigned(ToolId::Pager)),panel_id=std::to_string(unsigned(ToolId::Panel));
     CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0\n"+panel_id+"=1,0").status==403);

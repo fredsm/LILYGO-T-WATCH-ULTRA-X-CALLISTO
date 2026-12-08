@@ -96,7 +96,7 @@ void power_button_click(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
-    if(onboarding_screen_is_active()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
+    if(onboarding_screen_is_active()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||layout_manager_screen_back())return;
     navigation_forward_step();
 }
 void back_button_click(){

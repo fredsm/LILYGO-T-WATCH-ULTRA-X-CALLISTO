@@ -176,20 +176,20 @@ int main(){
  auto* time=label(lv_screen_active(),"Time Tools");if(!check(time!=nullptr,"Time tile exists"))return 20;
  auto* tile=lv_obj_get_parent(time);
  auto* layout=label(lv_screen_active(),"Layout Manager");
- if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==1,"Layout Manager is second"))return 21;
+ if(!check(layout&&lv_obj_get_index(lv_obj_get_parent(layout))==2,"Layout Manager follows Recent and Tools Manager"))return 21;
 auto* manager=label(lv_screen_active(),"Tools Manager");
  auto* sd=label(lv_screen_active(),"SD Manager");
  auto* mem=label(lv_screen_active(),"Memory Details");
  auto* task=label(lv_screen_active(),"Task Manager");auto* date=label(lv_screen_active(),"Date & Time");
  if(!check(task&&date,"Task Manager and Date & Time exist"))return 21;
- if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==0&&sd&&mem,"Tools, memory and SD Managers exist"))return 21;
+ if(!check(manager&&lv_obj_get_index(lv_obj_get_parent(manager))==1&&sd&&mem,"Tools, memory and SD Managers exist"))return 21;
 #ifdef TWATCH_ADDON_SDK
  auto* addon=label(lv_screen_active(),"Add-on Manager");
- if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==2&&lv_obj_get_index(lv_obj_get_parent(task))==3&&lv_obj_get_index(lv_obj_get_parent(mem))==4&&lv_obj_get_index(lv_obj_get_parent(sd))==5&&lv_obj_get_index(lv_obj_get_parent(date))==6&&lv_obj_get_index(tile)==7,"Managers precede Time"))return 21;
+ if(!check(addon&&lv_obj_get_index(lv_obj_get_parent(addon))==3&&lv_obj_get_index(lv_obj_get_parent(task))==4&&lv_obj_get_index(lv_obj_get_parent(mem))==5&&lv_obj_get_index(lv_obj_get_parent(sd))==6&&lv_obj_get_index(lv_obj_get_parent(date))==7&&lv_obj_get_index(tile)==8,"Managers precede Time"))return 21;
 #else
- if(!check(lv_obj_get_index(lv_obj_get_parent(task))==2&&lv_obj_get_index(lv_obj_get_parent(mem))==3&&lv_obj_get_index(lv_obj_get_parent(sd))==4&&lv_obj_get_index(lv_obj_get_parent(date))==5&&lv_obj_get_index(tile)==6,"Managers precede Time"))return 21;
+ if(!check(lv_obj_get_index(lv_obj_get_parent(task))==3&&lv_obj_get_index(lv_obj_get_parent(mem))==4&&lv_obj_get_index(lv_obj_get_parent(sd))==5&&lv_obj_get_index(lv_obj_get_parent(date))==6&&lv_obj_get_index(tile)==7,"Managers precede Time"))return 21;
 #endif
- const char* ordered[]={"Tools Manager","Layout Manager",
+ const char* ordered[]={"Recent Tools","Tools Manager","Layout Manager",
 #ifdef TWATCH_ADDON_SDK
  "Add-on Manager",
 #endif
@@ -219,6 +219,23 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
   if(!check(!tools_screen_is_active(),"Tool opens from catalog"))return 80;
   sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Tool Back returns Tools"))return 81;
  }
+ // Actual tool launches populate history. Opening Recent Tools itself never counts.
+ auto history=recent_tools_view();
+ if(!check(history.recent_count==6&&history.frequent_count>0&&!strcmp(history.recent[0].reference,"ESP-NOW"),"recent launches ranked"))return 87;
+ for(unsigned i=0;i<history.recent_count;++i)for(unsigned j=0;j<history.frequent_count;++j)
+    if(!check(strcmp(history.recent[i].reference,history.frequent[j].reference)!=0,"recent/frequent disjoint"))return 87;
+ auto* recent=label(lv_screen_active(),"Recent Tools");
+ if(!check(recent&&lv_obj_get_index(lv_obj_get_parent(recent))==0,"Recent Tools pinned first"))return 87;
+ lv_obj_send_event(lv_obj_get_parent(recent),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(recent_tools_active()&&label(lv_screen_active(),"LAST OPENED")&&label(lv_screen_active(),"MOST OPENED"),"recent tool sections"))return 87;
+ auto* recent_esp=label(lv_screen_active(),"ESP-NOW");
+ if(!check(recent_esp&&lv_obj_get_width(lv_obj_get_parent(recent_esp))==112&&lv_obj_get_height(lv_obj_get_parent(recent_esp))==86,"compact three-column tile"))return 87;
+ lv_obj_send_event(lv_obj_get_parent(recent_esp),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(!recent_tools_active(),"recent tile opens tool"))return 87;
+ sim::back_button_click();pump();if(!check(recent_tools_active(),"Back returns to Recent Tools"))return 87;
+ auto updated=recent_tools_view();
+ if(!check(updated.recent[0].count==history.recent[0].count+1,"recent reopen increments count"))return 87;
+ sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Recent Back returns Tools"))return 87;
  sim::show_home();pump();if(!check(lv_screen_active()==home,"home after nested screen"))return 11;
  sim::show_quick_controls();pump();
  struct Toggle {const char* name;bool (*on)();};

@@ -97,15 +97,17 @@ constexpr ToolId previous_factory[]={
     ToolId::Nfc,ToolId::EspNow,ToolId::Gps,ToolId::Mic,ToolId::Assist,ToolId::Panel,ToolId::Vault
 };
 template<class Count> bool upgrade_factory_order(uint8_t* order,Count& count){
-    if(count!=sizeof(previous_factory)/sizeof(*previous_factory)||count+1!=LAYOUT_TOOL_COUNT)return false;
-    bool legacy=true,recent=true;
+    // Recognize only shipped orders from before IDWallet/Recent Tools.
+    bool legacy=count==sizeof(previous_factory)/sizeof(*previous_factory),recent=legacy;
+    bool previous=count+1==LAYOUT_TOOL_COUNT;
     for(unsigned i=0;i<count;++i){
-        legacy=legacy&&order[i]==unsigned(previous_factory[i]);
+        if(legacy)legacy=order[i]==unsigned(previous_factory[i]);
         recent=recent&&order[i]==(i<unsigned(ToolId::IdWallet)?i:i+1);
+        previous=previous&&order[i]==i;
     }
-    if(!legacy&&!recent)return false;
-    ++count;
-    for(unsigned i=0;i<count;++i)order[i]=i;
+    if(!legacy&&!recent&&!previous)return false;
+    count=LAYOUT_TOOL_COUNT;order[0]=unsigned(ToolId::Recent);
+    for(unsigned i=1;i<count;++i)order[i]=i-1;
     return true;
 }
 // Child tool references are recognized only here, not in tools.order/hide
@@ -391,8 +393,8 @@ bool layout_upgrade_text(const char* text,size_t length,std::string& output,bool
                     start=stop+1;
                 }
                 if(previous&&upgrade_factory_order(ids,n)){
-                    std::string order="Tools Manager, Layout Manager, Add-on Manager";
-                    for(unsigned i=1;i<LAYOUT_TOOL_COUNT;++i){order+=", ";order+=layout_tool_name(i);}
+                    std::string order="Recent Tools, Tools Manager, Layout Manager, Add-on Manager";
+                    for(unsigned i=1;i<unsigned(ToolId::Recent);++i){order+=", ";order+=layout_tool_name(i);}
                     size_t a=eq+1;while(a<comment&&(output[a]==' '||output[a]=='\t'))++a;
                     size_t b=comment;while(b>a&&(output[b-1]==' '||output[b-1]=='\t'||output[b-1]=='\r'))--b;
                     const auto before=b-a;const auto after=order.size();

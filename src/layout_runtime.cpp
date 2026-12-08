@@ -426,6 +426,20 @@ void layout_radio_gesture(lv_event_t* e){
 namespace {
 int stack_index=-1,stack_pos=-1;
 lv_obj_t* stack_root=nullptr;
+// Only actual registered tool destinations count; generic radio/status pages
+// and moving backward through a Home stack are not new tool launches.
+void note_home_tool(HomeTarget target){
+    switch(target){
+        case HomeTarget::Time:recent_tools_note(unsigned(ToolId::Time));break;
+        case HomeTarget::Meshtastic:recent_tools_note(unsigned(ToolId::Meshtastic));break;
+        case HomeTarget::Calendar:recent_tools_note(unsigned(ToolId::Calendar));break;
+        case HomeTarget::Stopwatch:recent_tools_note(unsigned(ToolId::Stopwatch));break;
+        case HomeTarget::Timer:recent_tools_note(unsigned(ToolId::Timer));break;
+        case HomeTarget::Alarm:recent_tools_note(unsigned(ToolId::Alarm));break;
+        case HomeTarget::TaskManager:recent_tools_note(unsigned(ToolId::TaskManager));break;
+        default:break;
+    }
+}
 void open_target(HomeTarget target,HomeInput input,bool custom){
     // Power's radio chain and the original horizontal Time/Mesh stacks remain intact.
     // Tools is a launcher, not a launched child. Its show routine consumes
@@ -481,6 +495,7 @@ bool open_stack(int index,int position,int direction){
         }else open_target(static_cast<HomeTarget>(id),HomeInput::Power,true);
         auto* active=lv_screen_active();
         if(active!=previous){
+            if(direction>0)note_home_tool(static_cast<HomeTarget>(id));
             stack_index=index;stack_pos=position;stack_root=active;
             return true;
         }
@@ -514,5 +529,7 @@ void layout_open_home(HomeInput input){
 #ifdef TWATCH_ADDON_SDK
     if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
 #endif
+    auto* before=lv_screen_active();
     open_target(current.home[i],input,false);
+    if(lv_screen_active()!=before&&!tool_shortcuts_active())note_home_tool(current.home[i]);
 }

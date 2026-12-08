@@ -35,6 +35,7 @@
 #include "../../src/storage_manager.h"
 #include "../../src/quick_controls_screen.h"
 #include "../../src/tools_screen.h"
+#include "../../src/recent_tools_usage.h"
 #include "../../src/settings_screen.h"
 #include "../../src/layout_manager_screen.h"
 #ifdef TWATCH_ADDON_SDK
@@ -87,6 +88,19 @@ constexpr const char* custom=
     "quick.actions=lock,settings\n";
 }
 int main(){
+    // Ranking is deterministic, unique, bounded, and ignores unavailable tools.
+    RecentToolsUsage<14> history;
+    for(unsigned i=0;i<14;++i)history.record(i);
+    for(unsigned i=0;i<5;++i)history.record(0);
+    for(unsigned i=0;i<3;++i)history.record(1);
+    auto ranking=history.select([](unsigned id){return id!=13;});
+    CHECK(ranking.recent_count==6&&ranking.frequent_count==6);
+    CHECK(ranking.recent[0]==1&&ranking.recent[1]==0&&ranking.recent[2]==12);
+    CHECK(ranking.frequent[0]==8&&ranking.frequent[5]==3);
+    for(unsigned i=0;i<ranking.recent_count;++i)for(unsigned j=0;j<ranking.frequent_count;++j)CHECK(ranking.recent[i]!=ranking.frequent[j]);
+    for(unsigned i=0;i<20;++i)history.record(3);
+    for(unsigned i=4;i<10;++i)history.record(i);
+    CHECK(history.select([](unsigned){return true;}).frequent[0]==3);
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Shortcuts&&c.home[5]==HomeTarget::WifiRadio);
@@ -117,12 +131,13 @@ int main(){
     CHECK(retired.tools[0]==layout_tool_id("LoRa Radio")&&retired.shortcut_count==1&&retired.shortcuts[0]==layout_tool_id("SX1262 Sub-GHz Radio"));
     CHECK(layout_tool_id("BLE Spoof")>=0&&layout_tool_id("RID Spoof")==-1);
     CHECK(layout_tool_id("Wardriver")>=0&&layout_tool_id("Analyze")>=0&&layout_tool_id("Scanner")>=0);
-    CHECK(c.tool_count==28&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
-    CHECK(!strcmp(layout_tool_name(c.tools[0]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Task Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Memory Details"));
-    CHECK(!strcmp(layout_tool_name(c.tools[3]),"SD Manager"));
-    const char* expected[]={"Layout Manager","Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
+    CHECK(c.tool_count==29&&c.tool_count==LAYOUT_TOOL_COUNT&&c.control_count==6&&c.action_count==2);
+    CHECK(!strcmp(layout_tool_name(c.tools[0]),"Recent Tools"));
+    CHECK(!strcmp(layout_tool_name(c.tools[1]),"Layout Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Task Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
+    const char* expected[]={"Recent Tools","Layout Manager","Task Manager","Memory Details","SD Manager","Date & Time","Time Tools","Scanner","Analyze","Wardriver","WiFi","WiFi Audit","Bluetooth","BLE Audit","BLE Spoof","Mouse","LoRa Radio","Meshtastic","SX1262 Sub-GHz Radio","Pager","NFC","API Tools","ESP-NOW","GPS","Mic Rec","Assist","Vault","IDWallet","Panel"};
     for(unsigned i=0;i<c.tool_count;++i)CHECK(!strcmp(layout_tool_name(c.tools[i]),expected[i]));
     CHECK(tool_catalog_index("Time")==tool_catalog_index("Time Tools")&&tool_catalog_index("Task Mgr")==tool_catalog_index("Task Manager"));
     CHECK(!parse("tools.order=Time,Time Tools",retired));
@@ -141,10 +156,11 @@ int main(){
     CHECK(c.home[0]==HomeTarget::Tools&&c.home[5]==HomeTarget::Settings);
     CHECK(!strcmp(layout_tool_name(c.tools[0]),"Task Manager"));
     CHECK(!strcmp(layout_tool_name(c.tools[1]),"Time Tools"));
-    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Layout Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Memory Details"));
-    CHECK(!strcmp(layout_tool_name(c.tools[4]),"SD Manager"));
-    CHECK(!strcmp(layout_tool_name(c.tools[5]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[6]),"Scanner"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Analyze")); // unlisted tools follow ordered entries
+    CHECK(!strcmp(layout_tool_name(c.tools[2]),"Recent Tools"));
+    CHECK(!strcmp(layout_tool_name(c.tools[3]),"Layout Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[4]),"Memory Details"));
+    CHECK(!strcmp(layout_tool_name(c.tools[5]),"SD Manager"));
+    CHECK(!strcmp(layout_tool_name(c.tools[6]),"Date & Time"));CHECK(!strcmp(layout_tool_name(c.tools[7]),"Scanner"));CHECK(!strcmp(layout_tool_name(c.tools[8]),"Analyze")); // unlisted tools follow ordered entries
     CHECK(!strcmp(layout_tool_name(c.tools[c.tool_count-1]),"Panel"));
     CHECK(c.controls[0]==5&&c.control_count==3&&c.actions[0]==1);
     auto new_tool=c;
@@ -401,6 +417,11 @@ int main(){
     sim::show_home();pump();swipe(330,250,-240,0);CHECK(calendar_screen_is_active()&&layout_stack_active());
     CHECK(layout_stack_step(false)&&lv_screen_active()==home);pump();
     CHECK(layout_save_text(custom_power,strlen(custom_power))==LayoutResult::Ok);
+    CHECK(layout_set_shortcuts("Recent Tools")==LayoutResult::Ok);
+    sim::show_home();pump();CHECK(tool_shortcuts_show_first());
+    auto* recent_shortcut=label(lv_screen_active(),"Recent Tools");CHECK(recent_shortcut);
+    lv_obj_send_event(lv_obj_get_parent(recent_shortcut),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(recent_tools_active()&&recent_tools_back()&&tool_shortcuts_active());pump();
     CHECK(layout_set_shortcuts("Tools Manager, Layout Manager")==LayoutResult::Ok);
     layout_load();CHECK(layout_config().shortcuts[0]==LAYOUT_TOOLS_MANAGER_SHORTCUT);
     sim::show_home();pump();CHECK(tool_shortcuts_show_first());
@@ -532,7 +553,7 @@ int main(){
     swipe(330,250,-240,0);CHECK(time_screen_is_active());
     sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
-    std::string everything=all_features;
+    std::string everything=all_features+", Tools Manager";
     for(unsigned i=0;i<LAYOUT_TOOL_COUNT;++i){everything+=", ";everything+=layout_tool_name(i);}
 #ifdef TWATCH_ADDON_SDK
     everything+=", Add-on Manager";
@@ -545,7 +566,7 @@ int main(){
 #ifdef TWATCH_ADDON_SDK
     CHECK(layout_config().shortcut_count==LAYOUT_SHORTCUT_COUNT);
 #else
-    CHECK(layout_config().shortcut_count==LAYOUT_TOOL_COUNT+TOOL_CHILD_COUNT);
+    CHECK(layout_config().shortcut_count==LAYOUT_TOOL_COUNT+TOOL_CHILD_COUNT+1);
 #endif
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
     layout_manager_screen_show();pump();
@@ -625,11 +646,12 @@ int main(){
     CHECK(!label(lv_screen_active(),"Duress"));
     CHECK(!label(lv_screen_active(),"Download"));
     auto* layout_tile=label(lv_screen_active(),"Layout Manager");
-    CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==1);
+    CHECK(layout_tile&&lv_obj_get_index(lv_obj_get_parent(layout_tile))==2);
+    auto* recent_tile=label(lv_screen_active(),"Recent Tools");CHECK(recent_tile&&lv_obj_get_index(lv_obj_get_parent(recent_tile))==0);
 #ifdef TWATCH_ADDON_SDK
-    constexpr unsigned manager_count=6;
+    constexpr unsigned manager_count=7;
 #else
-    constexpr unsigned manager_count=5;
+    constexpr unsigned manager_count=6;
 #endif
     auto* first=label(lv_screen_active(),"Task Manager");CHECK(first&&lv_obj_get_index(lv_obj_get_parent(first))==manager_count-3);
     auto* time=label(lv_screen_active(),"Time Tools");CHECK(time&&lv_obj_get_index(lv_obj_get_parent(time))==manager_count);
@@ -637,7 +659,7 @@ int main(){
     auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
     auto* tools_manager=label(lv_screen_active(),"Tools Manager");CHECK(tools_manager);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(tools_manager))==grid);
-    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==0);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(tools_manager))==1);
     auto* memory_details=label(lv_screen_active(),"Memory Details");CHECK(memory_details);
     CHECK(lv_obj_get_index(lv_obj_get_parent(memory_details))==manager_count-2);
     auto* sd_manager=label(lv_screen_active(),"SD Manager");CHECK(sd_manager);
@@ -648,7 +670,7 @@ int main(){
     // Empty add-on registry: layout inventory plus Tools and Add-on Managers.
     auto* addons=label(lv_screen_active(),"Add-on Manager");CHECK(addons);
     CHECK(lv_obj_get_parent(lv_obj_get_parent(addons))==grid);
-    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==2);
+    CHECK(lv_obj_get_index(lv_obj_get_parent(addons))==3);
     CHECK(lv_obj_get_child_count(grid)==LAYOUT_TOOL_COUNT+2);
     lv_obj_send_event(lv_obj_get_parent(addons),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(label(lv_screen_active(),"ADD-ON MANAGER"));

@@ -71,7 +71,7 @@ bool tool_folder_back();
 bool tool_folder_return(const char* parent);
 
 // The same screen can be opened from the catalog, favorites or Home.
-enum class ToolLaunchOrigin : unsigned char { None, Tools, Shortcuts, Home };
+enum class ToolLaunchOrigin : unsigned char { None, Tools, Shortcuts, Home, Recent };
 bool tool_launch_from_tools(); // catalog OR favorite, for shared navigation paths
 void tool_launch_clear();
 void tool_launch_set_origin(ToolLaunchOrigin origin);
