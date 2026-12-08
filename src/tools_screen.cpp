@@ -143,8 +143,19 @@ static void tile_icons_passthrough(lv_obj_t *obj)
 // The original icon artwork uses a 180px design coordinate system. Keep
 // the individual colored LVGL shapes, but build them at 5/8 scale, inside a
 // transparent canvas. This avoids full-tile transform layers and image copies.
-constexpr int ART_IMAGE_SCALE=160; // LVGL 256 = 1x
-static int art_px(int value){return value>=0?(value*5+4)/8:-((-value*5+4)/8);}
+constexpr int ART_FULL_SCALE=160, ART_SMALL_SCALE=80; // LVGL 256 = 1x
+static int art_scale=ART_FULL_SCALE;
+static constexpr int art_px_at(int value,int scale){
+    return value>=0?(value*scale+128)/256:-((-value*scale+128)/256);
+}
+static int art_px(int value){return art_px_at(value,art_scale);}
+// All tile construction happens on the LVGL owner thread. Restore the
+// design scale after each icon; no transformed containers or extra bitmaps.
+struct ArtScaleScope {
+    int saved;
+    explicit ArtScaleScope(bool small):saved(art_scale){art_scale=small?ART_SMALL_SCALE:ART_FULL_SCALE;}
+    ~ArtScaleScope(){art_scale=saved;}
+};
 static int art_thickness(int value){return value>0?std::max(1,art_px(value)):value;}
 static void art_size(lv_obj_t* o,int w,int h){
     lv_obj_set_size(o,art_thickness(w),art_thickness(h));
@@ -175,7 +186,7 @@ static void draw_wifi_icon(lv_obj_t *tile)
 {
     lv_obj_t *wifi = lv_label_create(tile);
     lv_obj_set_style_text_color(wifi, lv_color_make(0x33, 0xBB, 0xFF), LV_PART_MAIN);
-    lv_obj_set_style_text_font(wifi, &lv_font_montserrat_28, LV_PART_MAIN);
+    lv_obj_set_style_text_font(wifi, art_scale==ART_FULL_SCALE?&lv_font_montserrat_28:&lv_font_montserrat_14, LV_PART_MAIN);
     lv_label_set_text(wifi, LV_SYMBOL_WIFI);
     art_align(wifi, LV_ALIGN_TOP_MID, 0, 44);
 }
@@ -258,7 +269,7 @@ static lv_obj_t *icon_rect(lv_obj_t *tile, int w, int h, int rad, lv_color_t col
 static void place_icon(lv_obj_t *tile, const lv_image_dsc_t *dsc) {
     lv_obj_t *img = lv_image_create(tile);
     lv_image_set_src(img, dsc);
-    lv_image_set_scale(img, ART_IMAGE_SCALE);
+    lv_image_set_scale(img, art_scale);
     // LVGL's default image pivot is its center; center the scaled image at
     // the scaled original top offset rather than the unscaled bounds.
     lv_obj_align(img, LV_ALIGN_TOP_MID, 0, art_px(26) - (int(dsc->header.h)-art_px(dsc->header.h))/2);
@@ -841,7 +852,7 @@ static void draw_deauth_icon(lv_obj_t *tile)
 
     lv_obj_t *w = lv_label_create(tile);
     lv_obj_set_style_text_color(w, red, LV_PART_MAIN);
-    lv_obj_set_style_text_font(w, &lv_font_montserrat_28, LV_PART_MAIN);
+    lv_obj_set_style_text_font(w, art_scale==ART_FULL_SCALE?&lv_font_montserrat_28:&lv_font_montserrat_14, LV_PART_MAIN);
     lv_label_set_text(w, LV_SYMBOL_WIFI);
     art_align(w, LV_ALIGN_TOP_MID, 0, 40);
 
@@ -899,25 +910,22 @@ static void draw_espnow_icon(lv_obj_t *tile)
 // other tiles.
 
 
-static lv_obj_t* add_time_tile(lv_obj_t* grid,const char* name){
-    auto* time_tile=lv_obj_create(grid);lv_obj_set_size(time_tile,180,180);
-    lv_obj_set_style_bg_color(time_tile,lv_color_black(),0);lv_obj_set_style_bg_opa(time_tile,LV_OPA_COVER,0);
-    lv_obj_set_style_radius(time_tile,14,0);lv_obj_set_style_pad_all(time_tile,0,0);
-    lv_obj_set_style_border_width(time_tile,1,0);lv_obj_set_style_border_color(time_tile,lv_color_hex(0x004400),0);
-    lv_obj_clear_flag(time_tile,LV_OBJ_FLAG_SCROLLABLE);
-    auto* label=lv_label_create(time_tile);lv_label_set_text(label,name);
-    lv_obj_set_style_text_font(label,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(label,lv_color_hex(0x00cc00),0);
-    lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-12);
-    auto* face=lv_obj_create(art_canvas(time_tile));art_size(face,88,88);art_align(face,LV_ALIGN_TOP_MID,0,24);
+static void draw_time_icon(lv_obj_t* canvas){
+    auto* face=lv_obj_create(canvas);art_size(face,88,88);art_align(face,LV_ALIGN_TOP_MID,0,24);
     lv_obj_set_style_radius(face,LV_RADIUS_CIRCLE,0);lv_obj_set_style_bg_color(face,lv_color_hex(0x101b25),0);
     lv_obj_set_style_border_color(face,lv_color_hex(0x65caff),0);art_border(face,3,0);
     lv_obj_set_style_pad_all(face,0,0);lv_obj_clear_flag(face,LV_OBJ_FLAG_SCROLLABLE);
-    static const lv_point_precise_t hands[]={{art_px(41),art_px(16)},{art_px(41),art_px(41)},{art_px(62),art_px(53)}};
-    auto* hand=lv_line_create(face);lv_line_set_points(hand,hands,3);lv_obj_set_style_line_color(hand,lv_color_white(),0);
+    // LVGL retains the points pointer, so each scale has immutable storage.
+    static const lv_point_precise_t full_hands[]={
+        {art_px_at(41,ART_FULL_SCALE),art_px_at(16,ART_FULL_SCALE)},
+        {art_px_at(41,ART_FULL_SCALE),art_px_at(41,ART_FULL_SCALE)},
+        {art_px_at(62,ART_FULL_SCALE),art_px_at(53,ART_FULL_SCALE)}};
+    static const lv_point_precise_t small_hands[]={
+        {art_px_at(41,ART_SMALL_SCALE),art_px_at(16,ART_SMALL_SCALE)},
+        {art_px_at(41,ART_SMALL_SCALE),art_px_at(41,ART_SMALL_SCALE)},
+        {art_px_at(62,ART_SMALL_SCALE),art_px_at(53,ART_SMALL_SCALE)}};
+    auto* hand=lv_line_create(face);lv_line_set_points(hand,art_scale==ART_FULL_SCALE?full_hands:small_hands,3);lv_obj_set_style_line_color(hand,lv_color_white(),0);
     lv_obj_set_style_line_width(hand,art_thickness(4),0);lv_obj_set_style_line_rounded(hand,true,0);
-    tile_icons_passthrough(time_tile);
-
-    return time_tile;
 }
 
 // Cache existing tile objects by stable config label; moving/hiding preserves
@@ -1005,7 +1013,7 @@ void recent_open(unsigned id){
         if(lv_screen_active()==recent_screen)tool_launch_clear();
     }
 }
-void compact_art(lv_obj_t* tile,const char* name,bool small);
+void tool_art(lv_obj_t* tile,const char* name,bool small);
 void render_recent(){
     if(!recent_screen){
         recent_screen=lv_obj_create(nullptr);
@@ -1035,7 +1043,7 @@ void render_recent(){
             lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
             lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
             lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-            compact_art(tile,item.parent?item.parent:item.label,true);tile_icons_passthrough(tile);
+            tool_art(tile,item.parent?item.parent:item.label,true);
             lv_obj_add_event_cb(tile,[](lv_event_t* e){
                 recent_open(unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
             },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(item.id)));
@@ -1052,8 +1060,7 @@ bool favorite_legacy=true, favorite_forward_left=true;
 struct Favorite {lv_obj_t* tile;const char* name;int catalog;Favorite(lv_obj_t* t,const char* n,int id=-1):tile(t),name(n),catalog(id){}};
 std::vector<Favorite> visible_favorites;
 
-// Small shortcuts and tools without existing artwork use these fallback icons.
-// Built-in Tools tiles retain their original colored drawings and images.
+// Fallback glyphs for roots without dedicated artwork and installed add-ons.
 const char* compact_symbol(const char* name){
     if(!strcmp(name,"Time Tools")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
     if(!strcmp(name,"Recent Tools"))return LV_SYMBOL_REFRESH;
@@ -1092,6 +1099,51 @@ void compact_art(lv_obj_t* tile,const char* name,bool small){
         lv_obj_align(icon,LV_ALIGN_TOP_MID,0,small?9:11);
     }
 }
+// One artwork catalog for Tools, Favorites and Recent Tools. Child tools
+// inherit their parent tool's artwork since they have no separate root tile.
+void tool_art(lv_obj_t* tile,const char* name,bool small){
+    ArtScaleScope scale(small);
+    const char* green_symbol=nullptr;
+    switch(static_cast<ToolId>(layout_tool_id(name))){
+        case ToolId::Time: draw_time_icon(art_canvas(tile));break;
+        case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
+        case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
+        case ToolId::WifiAudit:
+        case ToolId::Analyze: draw_analyzer_icon(art_canvas(tile));break;
+        case ToolId::Wardriver: draw_radar_icon(art_canvas(tile));break;
+        case ToolId::Mouse: draw_mouse_icon(art_canvas(tile));break;
+        case ToolId::Sd: draw_microsd_icon(art_canvas(tile));break;
+        case ToolId::Pager: draw_pager_icon(art_canvas(tile));break;
+        case ToolId::BleSpoof: place_icon(art_canvas(tile),&ic_rid);break;
+        case ToolId::Meshtastic:
+        case ToolId::Lora: place_icon(art_canvas(tile),&ic_lora);break;
+        case ToolId::SubGhz: place_icon(art_canvas(tile),&ic_sentinel);break;
+        case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
+        case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
+        case ToolId::TaskManager: place_icon(art_canvas(tile),&ic_task);break;
+        case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
+        case ToolId::Bluetooth:
+        case ToolId::Gps:
+        case ToolId::DateTime:
+        case ToolId::Api: compact_art(art_canvas(tile),name,small);break;
+        case ToolId::Mic: draw_mic_icon(art_canvas(tile));break;
+        case ToolId::Panel: draw_panel_icon(art_canvas(tile));break;
+        case ToolId::Layout: green_symbol=LV_SYMBOL_SETTINGS;break;
+        case ToolId::IdWallet: green_symbol=LV_SYMBOL_IMAGE;break;
+        case ToolId::Vault: green_symbol=LV_SYMBOL_EYE_CLOSE;break;
+        default:
+            if(!strcmp(name,"Add-on Manager"))green_symbol=LV_SYMBOL_DIRECTORY;
+            else compact_art(tile,name,small);
+            break;
+    }
+    if(green_symbol){
+        auto* icon=lv_label_create(tile);lv_label_set_text(icon,green_symbol);
+        lv_obj_set_style_text_font(icon,small?&lv_font_montserrat_24:&lv_font_montserrat_48,0);
+        lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);
+        lv_obj_align(icon,LV_ALIGN_TOP_MID,0,small?10:20);
+    }
+    tile_icons_passthrough(tile);
+}
 void compact_existing(lv_obj_t* tile){
     auto* label=lv_obj_get_child(tile,0);if(!label)return;
     lv_obj_set_size(tile,180,128);
@@ -1104,7 +1156,7 @@ void compact_existing(lv_obj_t* tile){
     }
     lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-11);
-    if(lv_obj_get_child_count(tile)==1)compact_art(tile,lv_label_get_text(label),false);
+    if(lv_obj_get_child_count(tile)==1)tool_art(tile,lv_label_get_text(label),false);
     tile_icons_passthrough(tile);
 }
 const char* shortcut_ref(unsigned id){
@@ -1172,7 +1224,7 @@ void render_favorites(unsigned page){
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-        compact_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,true);tile_icons_passthrough(tile);
+        tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,true);
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index>=visible_favorites.size())return;
@@ -1467,51 +1519,13 @@ void tools_screen_create()
     for(unsigned id=0;id<TOOL_ROOT_COUNT;++id){
         auto* entry=tool_catalog_entry(id);
         const auto kind=static_cast<ToolId>(id);
-        auto* tile=kind==ToolId::Time?add_time_tile(grid,entry->label):make_tile(grid,entry->label);
+        auto* tile=make_tile(grid,entry->label);
         layout_tiles[id]=tile;
         switch(kind){
             case ToolId::Recent: recent_tools_tile=tile;break;
-            case ToolId::Scanner: draw_scanner_icon(art_canvas(tile));break;
-            case ToolId::Wifi: draw_wifi_icon(art_canvas(tile));break;
-            case ToolId::WifiAudit:
-            case ToolId::Analyze: draw_analyzer_icon(art_canvas(tile));break;
-            case ToolId::Wardriver: draw_radar_icon(art_canvas(tile));break;
-            case ToolId::Mouse: draw_mouse_icon(art_canvas(tile));break;
-            case ToolId::Sd: sd_manager_tile=tile;draw_microsd_icon(art_canvas(tile));break;
-            case ToolId::Pager: draw_pager_icon(art_canvas(tile));break;
-            case ToolId::BleSpoof: place_icon(art_canvas(tile),&ic_rid);break;
-            case ToolId::Meshtastic:
-            case ToolId::Lora: place_icon(art_canvas(tile),&ic_lora);break;
-            case ToolId::SubGhz: place_icon(art_canvas(tile),&ic_sentinel);break;
-            case ToolId::BleAudit: place_icon(art_canvas(tile),&ic_bleaudit);break;
-            case ToolId::Nfc: place_icon(art_canvas(tile),&ic_mifare);break;
-            case ToolId::TaskManager: task_manager_tile=tile;place_icon(art_canvas(tile),&ic_task);break;
-            case ToolId::EspNow: draw_espnow_icon(art_canvas(tile));break;
-            case ToolId::Bluetooth:
-            case ToolId::Gps:
-            case ToolId::DateTime:
-            case ToolId::Api: compact_art(art_canvas(tile),entry->label,false);break;
-            case ToolId::Mic: draw_mic_icon(art_canvas(tile));break;
-            case ToolId::Panel: draw_panel_icon(art_canvas(tile));break;
-            case ToolId::Layout:{
-                layout_manager_tile=tile;
-                auto* icon=lv_label_create(tile);lv_label_set_text(icon,LV_SYMBOL_SETTINGS);
-                lv_obj_set_style_text_font(icon,&lv_font_montserrat_48,0);
-                lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);
-                lv_obj_align(icon,LV_ALIGN_TOP_MID,0,20);break;
-            }
-            case ToolId::IdWallet:{
-                auto* icon=lv_label_create(tile);lv_label_set_text(icon,LV_SYMBOL_IMAGE);
-                lv_obj_set_style_text_font(icon,&lv_font_montserrat_48,0);
-                lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);
-                lv_obj_align(icon,LV_ALIGN_TOP_MID,0,20);break;
-            }
-            case ToolId::Vault:{
-                auto* icon=lv_label_create(tile);lv_label_set_text(icon,LV_SYMBOL_EYE_CLOSE);
-                lv_obj_set_style_text_font(icon,&lv_font_montserrat_48,0);
-                lv_obj_set_style_text_color(icon,lv_color_hex(0x00cc88),0);
-                lv_obj_align(icon,LV_ALIGN_TOP_MID,0,20);break;
-            }
+            case ToolId::Sd: sd_manager_tile=tile;break;
+            case ToolId::TaskManager: task_manager_tile=tile;break;
+            case ToolId::Layout: layout_manager_tile=tile;break;
             case ToolId::Memory: memory_details_tile=tile;break;
             default: break;
         }
@@ -1526,10 +1540,6 @@ void tools_screen_create()
     auto* addons=manager_tile=make_tile(grid,"Add-on Manager");
     // Match other built-in tiles and ensure the longer title fits.
     lv_obj_set_style_text_font(lv_obj_get_child(addons,0),&lv_font_montserrat_16,0);
-    auto* addon_icon=lv_label_create(addons);
-    lv_label_set_text(addon_icon,LV_SYMBOL_DIRECTORY);
-    lv_obj_set_style_text_font(addon_icon,&lv_font_montserrat_48,0);
-    lv_obj_set_style_text_color(addon_icon,lv_color_hex(0x00cc88),0);lv_obj_align(addon_icon,LV_ALIGN_TOP_MID,0,20);
     lv_obj_add_event_cb(addons,[](lv_event_t*){auto* before=lv_screen_active();addon_manager_screen_show();
         if(lv_screen_active()!=before)recent_usage.record(usage_addon_manager);},LV_EVENT_CLICKED,nullptr);
     tile_icons_passthrough(addons);

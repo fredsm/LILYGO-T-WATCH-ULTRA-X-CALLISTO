@@ -130,6 +130,12 @@ int main(){
  auto* home=sim::create_clock();sim::initialize_screens(home);pump();
  for(int pass=0;pass<2;++pass){
   swipe(330,250,-240,0);if(!check(tool_shortcuts_active(),"clock left -> favorite tools"))return 1;
+  auto* favorite_audit=label(lv_screen_active(),"WiFi Audit");
+  auto* favorite_art=favorite_audit?lv_obj_get_child(lv_obj_get_parent(favorite_audit),1):nullptr;
+  if(!check(favorite_art&&lv_obj_get_child_count(favorite_art)==8&&lv_obj_get_width(favorite_art)<100,
+            "favorite retains scaled analyzer artwork"))return 53;
+  if(!check(lv_color_to_u32(lv_obj_get_style_bg_color(lv_obj_get_child(favorite_art,4),LV_PART_MAIN))==lv_color_to_u32(lv_color_hex(0xFFCC00)),
+            "favorite retains analyzer colors"))return 54;
   swipe(330,250,-240,0);if(!check(time_screen_is_active(),"favorites left -> Time"))return 1;
   swipe(55,12,300,0);if(!check(tool_shortcuts_active(),"Time right -> favorites"))return 2;
   swipe(80,250,240,0);if(!check(lv_screen_active()==home,"favorites right -> clock"))return 2;
@@ -224,12 +230,20 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(history.recent_count==6&&history.frequent_count>0&&!strcmp(history.recent[0].reference,"ESP-NOW"),"recent launches ranked"))return 87;
  for(unsigned i=0;i<history.recent_count;++i)for(unsigned j=0;j<history.frequent_count;++j)
     if(!check(strcmp(history.recent[i].reference,history.frequent[j].reference)!=0,"recent/frequent disjoint"))return 87;
+ auto* esp_root=label(lv_screen_active(),"ESP-NOW");
+ auto* esp_art=esp_root?lv_obj_get_child(lv_obj_get_parent(esp_root),1):nullptr;
+ if(!check(esp_art&&lv_obj_get_child_count(esp_art)>1,"original ESP-NOW artwork"))return 87;
+ const auto esp_parts=lv_obj_get_child_count(esp_art);
+ const auto esp_width=lv_obj_get_width(esp_art);
  auto* recent=label(lv_screen_active(),"Recent Tools");
  if(!check(recent&&lv_obj_get_index(lv_obj_get_parent(recent))==0,"Recent Tools pinned first"))return 87;
  lv_obj_send_event(lv_obj_get_parent(recent),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(recent_tools_active()&&label(lv_screen_active(),"LAST OPENED")&&label(lv_screen_active(),"MOST OPENED"),"recent tool sections"))return 87;
  auto* recent_esp=label(lv_screen_active(),"ESP-NOW");
  if(!check(recent_esp&&lv_obj_get_width(lv_obj_get_parent(recent_esp))==112&&lv_obj_get_height(lv_obj_get_parent(recent_esp))==86,"compact three-column tile"))return 87;
+ auto* recent_art=lv_obj_get_child(lv_obj_get_parent(recent_esp),1);
+ if(!check(recent_art&&lv_obj_get_child_count(recent_art)==esp_parts&&lv_obj_get_width(recent_art)<esp_width,
+           "recent retains scaled original ESP-NOW artwork"))return 87;
  lv_obj_send_event(lv_obj_get_parent(recent_esp),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(!recent_tools_active(),"recent tile opens tool"))return 87;
  sim::back_button_click();pump();if(!check(recent_tools_active(),"Back returns to Recent Tools"))return 87;
