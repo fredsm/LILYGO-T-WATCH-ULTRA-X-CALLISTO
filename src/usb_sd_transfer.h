@@ -10,6 +10,10 @@ enum class UsbSdTransferResult { Ok, Range, Read, Write };
 constexpr uint32_t USB_SD_SECTOR_SIZE=512;
 constexpr uint32_t USB_SD_START_CLOCK_HZ=8000000;
 constexpr uint32_t USB_SD_MIN_CLOCK_HZ=1000000;
+constexpr uint32_t USB_SD_WRITE_MAX_CLOCK_HZ=4000000;
+constexpr uint32_t usb_sd_operation_clock(uint32_t read_limit,bool writing){
+    return writing&&read_limit>USB_SD_WRITE_MAX_CLOCK_HZ?USB_SD_WRITE_MAX_CLOCK_HZ:read_limit;
+}
 constexpr uint32_t usb_sd_slower_clock(uint32_t hz){
     return hz>USB_SD_MIN_CLOCK_HZ?hz/2:USB_SD_MIN_CLOCK_HZ;
 }

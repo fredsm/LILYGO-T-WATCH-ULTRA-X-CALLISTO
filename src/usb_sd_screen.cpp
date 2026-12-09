@@ -1,6 +1,7 @@
 #include "tool_policy.h"
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
+#include "usb_sd_transfer.h"
 #include "sd_manager_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -187,7 +188,7 @@ static void refresh()
     else if(io.last_failed_sector!=UINT32_MAX)
         lv_label_set_text_fmt(retry_label,"Retry:%lu  LBA:%lu  %lu MHz",(unsigned long)io.retries,(unsigned long)io.last_failed_sector,(unsigned long)(io.clock_hz/1000000));
     else if(io.boot_lba!=UINT32_MAX)lv_label_set_text_fmt(retry_label,"Check LBA:%lu  %lu MHz",(unsigned long)io.boot_lba,(unsigned long)(io.clock_hz/1000000));
-    else lv_label_set_text_fmt(retry_label,"Retry:%lu  SPI limit:%lu MHz",(unsigned long)io.retries,(unsigned long)(io.clock_hz/1000000));
+    else lv_label_set_text_fmt(retry_label,"Retry:%lu  R/W:%lu/%lu MHz",(unsigned long)io.retries,(unsigned long)(io.clock_hz/1000000),(unsigned long)(usb_sd_operation_clock(io.clock_hz,true)/1000000));
     char ready[20]="--",first[20]="--";
     if(io.ready_ms!=UINT32_MAX)snprintf(ready,sizeof(ready),"%lu ms",(unsigned long)io.ready_ms);
     if(io.first_read_ms!=UINT32_MAX)snprintf(first,sizeof(first),"%lu ms",(unsigned long)io.first_read_ms);

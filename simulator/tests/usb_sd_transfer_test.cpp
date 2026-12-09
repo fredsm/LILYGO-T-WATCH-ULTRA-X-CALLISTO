@@ -49,6 +49,11 @@ int main(){
     CHECK(usb_sd_transfer(3,0,1,buf.data(),10,true,read,write)==R::Read&&writes==nw);
     fail_read=false;fail_write=true;
     CHECK(usb_sd_transfer(3,0,0,buf.data(),512,true,read,write)==R::Write);
+    CHECK(usb_sd_operation_clock(8000000,false)==8000000);
+    CHECK(usb_sd_operation_clock(8000000,true)==4000000);
+    CHECK(usb_sd_operation_clock(4000000,true)==4000000);
+    CHECK(usb_sd_operation_clock(2000000,true)==2000000);
+    CHECK(usb_sd_operation_clock(1000000,true)==1000000);
     CHECK(usb_sd_slower_clock(USB_SD_START_CLOCK_HZ)==4000000);
     CHECK(usb_sd_slower_clock(4000000)==2000000);
     CHECK(usb_sd_slower_clock(2000000)==1000000);

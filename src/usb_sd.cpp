@@ -74,6 +74,9 @@ static std::atomic<bool> s_worker_alive{false},s_worker_stop{false};
 static std::atomic<bool> s_latched{false};
 static std::atomic<uint8_t> s_raw_fault{0},s_write_token{0xff};
 static std::atomic<uint32_t> s_write_clock{0};
+// Only the serialized raw worker switches this policy, across complete
+// write/sync operations including every nested SPI transaction.
+static std::atomic<bool> s_write_phase{false};
 static unsigned s_consecutive_failures=0; // worker only
 static bool s_radio_paused=false; // UI only; retained until FAT remount
 enum class RawOp : uint8_t { Read, ReadMany, Write, Sync };
@@ -84,7 +87,7 @@ struct RawRequest {
     bool ok;
 };
 static RawRequest s_raw{};
-uint32_t usb_sd_spi_limit_hz(){return s_clock_limit.load();}
+uint32_t usb_sd_spi_limit_hz(){return usb_sd_operation_clock(s_clock_limit.load(),s_write_phase.load());}
 
 enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write, ProbeRead, ProbeMismatch, ProbeMemory, Connect, RadioBusy, RawInit, Power, Sync };
 static std::atomic<Fault> s_fault{Fault::None};
@@ -226,12 +229,18 @@ static void preflight(void*){
                 else if(s_raw.op==RawOp::Write){
                     // A successful WRITE10 must mean the card accepted and
                     // completed programming; no retry of ambiguous writes.
-                    s_write_clock.store(s_clock_limit.load());
+                    s_write_phase.store(true);
+                    s_write_clock.store(usb_sd_spi_limit_hz());
                     s_raw.ok=SD.writeRAW(s_raw.data,s_raw.sector);
                     s_write_token.store(SD.rawWriteToken());
                     if(s_raw.ok)s_raw.ok=SD.syncRAW();
+                    s_write_phase.store(false);
                     if(!s_raw.ok)s_failed_sector.store(s_raw.sector);
-                }else s_raw.ok=SD.syncRAW();
+                }else {
+                    s_write_phase.store(true);
+                    s_raw.ok=SD.syncRAW();
+                    s_write_phase.store(false);
+                }
                 if(s_raw.ok)s_consecutive_failures=0;
                 else if(s_raw.op!=RawOp::ReadMany){
                     if(s_raw.op!=RawOp::Read)s_raw_fault.store(SD.rawError());
@@ -392,7 +401,7 @@ bool usb_sd_start()
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount()||s_worker_alive.load())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_latched.store(false);s_consecutive_failures=0;s_raw_fault.store(0);s_write_token=0xff;s_write_clock=0;
-    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
+    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=USB_SD_START_CLOCK_HZ;s_write_phase=false;s_fault.store(Fault::None);
     s_mount_start=millis();s_ready_ms=UINT32_MAX;s_first_read_ms=UINT32_MAX;
     s_read_kib_s=0;s_write_kib_s=0;s_cache_hits=0;s_batch_reads=0;s_batch_fallbacks=0;
     s_read_meter=TransferMeter{};s_write_meter=TransferMeter{};
@@ -426,7 +435,6 @@ bool usb_sd_start()
         free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
     }
     new(s_cache) BootCache{};
-    s_cache->window.batch_enabled=false; // isolate sustained writes
     if(!s_request)s_request=xSemaphoreCreateBinaryStatic(&s_request_mem);
     if(!s_done)s_done=xSemaphoreCreateBinaryStatic(&s_done_mem);
     if(!s_request||!s_done){
