@@ -1,0 +1,64 @@
+#include "map_tile_loader.h"
+#include "map_png_decoder.h"
+#include "storage_manager.h"
+#include <atomic>
+#include <cstdlib>
+#include <new>
+namespace maps {
+namespace {
+struct Request {TileKey key;uint32_t generation,epoch;};
+std::atomic<uint32_t> epoch{1};
+std::atomic<bool> done{false};
+bool pending=false;
+uint32_t submitted_epoch=0;
+TileResult result;
+bool load(const char*,const void* payload,size_t bytes){
+    if(bytes!=sizeof(Request))return false;
+    const auto& job=*static_cast<const Request*>(payload);
+    if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
+    uint8_t* data=nullptr;size_t size=0;
+    {
+        StorageAccess lease;
+        result.status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
+    }
+    if(result.status==TileStatus::Ready){
+        if(job.epoch==epoch.load(std::memory_order_acquire))
+            result.status=decode_png(data,size,result.pixels);
+        else result.status=TileStatus::Cancelled;
+    }
+    std::free(data);
+    return true; // missing/invalid tiles are not SD transport failures
+}
+void complete(bool ok){
+    if(!ok)result.status=TileStatus::Cancelled;
+    done.store(true,std::memory_order_release);
+}
+}
+bool request_tile(TileKey key,uint32_t generation){
+    if(pending)return false;
+    auto* job=static_cast<Request*>(storage_allocate(sizeof(Request)));
+    if(!job)return false;
+    submitted_epoch=epoch.load(std::memory_order_relaxed);
+    new(job) Request{key,generation,submitted_epoch};
+    result=TileResult{};result.key=key;result.generation=generation;
+    pending=true;done.store(false,std::memory_order_relaxed);
+    if(!storage_submit_owned_completion("/map",job,sizeof(Request),load,generation,complete)){
+        pending=false;return false;
+    }
+    return true;
+}
+bool poll_tile(TileResult& out){
+    if(!pending||!done.load(std::memory_order_acquire))return false;
+    pending=false;
+    if(submitted_epoch!=epoch.load(std::memory_order_relaxed)){
+        std::free(result.pixels);result=TileResult{};return false;
+    }
+    out=result;result=TileResult{};return true;
+}
+bool tile_pending(){return pending;}
+void cancel_tiles(){
+    epoch.fetch_add(1,std::memory_order_acq_rel);
+    TileResult discard;
+    if(poll_tile(discard))std::free(discard.pixels);
+}
+}

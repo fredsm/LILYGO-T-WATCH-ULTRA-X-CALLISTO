@@ -1,5 +1,7 @@
 #include "map_provider.h"
 #include <SD.h>
+#include "storage_manager.h"
+#include <cstdlib>
 #include <cmath>
 namespace maps {
 namespace {
@@ -27,6 +29,24 @@ public:
     }
     bool tile_path(TileKey key,char* out,size_t size) override {
         return png_path(key,out,size);
+    }
+    TileStatus read_tile(TileKey key,uint8_t*& data,size_t& bytes) override {
+        data=nullptr;bytes=0;
+        char path[80];if(!png_path(key,path,sizeof(path)))return TileStatus::Invalid;
+        auto file=SD.open(path+2,FILE_READ);
+        if(!file)return TileStatus::Missing;
+        const size_t size=file.size();
+        if(size<33||size>max_png_bytes){file.close();return TileStatus::Invalid;}
+        auto* buf=static_cast<uint8_t*>(storage_allocate(size<1024?1024:size));
+        if(!buf){file.close();return TileStatus::Retry;}
+        size_t offset=0;
+        while(offset<size){
+            const size_t step=size-offset>4096?4096:size-offset;
+            const size_t got=file.read(buf+offset,step);
+            if(got==0||got>step){file.close();free(buf);return TileStatus::Retry;}
+            offset+=got;
+        }
+        file.close();data=buf;bytes=size;return TileStatus::Ready;
     }
     bool tile_exists(const char* path) override {
         return path&&path[0]=='A'&&path[1]==':'&&SD.exists(path+2);

@@ -37,6 +37,9 @@ bool storage_request_usage();
 // queue, USB host, and local file handles are idle. Ownership is consumed.
 struct StorageMaintenance {bool busy=false, success=false, exclusive=false;};
 using StorageCompletionFn=void(*)(bool);
+// Ordinary generation-checked FIFO job with completion (including cancellation).
+// Consumes data even on rejection; callback is invoked only for accepted jobs.
+bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
 bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
 bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
 // Nonexclusive SD Manager directory/create jobs still use the FIFO and

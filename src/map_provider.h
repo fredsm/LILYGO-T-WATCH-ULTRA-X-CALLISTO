@@ -7,6 +7,10 @@
 namespace maps {
 constexpr int max_zoom=18;
 struct TileKey { int z,x,y; };
+inline bool operator==(TileKey a,TileKey b){return a.z==b.z&&a.x==b.x&&a.y==b.y;}
+inline bool operator!=(TileKey a,TileKey b){return !(a==b);}
+constexpr size_t max_png_bytes=512*1024;
+enum class TileStatus : uint8_t { Ready, Missing, Invalid, Retry, Cancelled };
 struct Metadata {
     uint32_t zoom_levels=0;
     int min_zoom=0,max_zoom=maps::max_zoom;
@@ -32,6 +36,8 @@ public:
     virtual Metadata metadata()=0;
     virtual bool tile_path(TileKey key,char* out,size_t size)=0;
     virtual bool tile_exists(const char* path)=0;
+    // Caller owns returned compressed bytes (free-compatible).
+    virtual TileStatus read_tile(TileKey key,uint8_t*& data,size_t& bytes)=0;
 };
 Provider& legacy_png_provider();
 }

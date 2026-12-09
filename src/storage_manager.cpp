@@ -280,16 +280,16 @@ void* storage_allocate(size_t bytes){
     return malloc(bytes);
 #endif
 }
-bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn){
+static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn,bool checked,uint32_t generation,StorageCompletionFn completion){
     bool ok=false;
     void* superseded=nullptr;
     {
         Guard guard(mux);
         bool valid=path && path[0]=='/' && strlen(path)<sizeof(Job::path) && data && bytes && bytes<=budget &&
-                   fn && jobs && worker && local_allowed();
+                   fn && jobs && worker && local_allowed() && (!checked||stats.media_generation==generation);
         // Keep two slots for settings, and merge pending replacements of
         // the same settings file (e.g. dragging the brightness slider).
-        const bool preference=valid && fn==replace_file && strncmp(path,"/Settings/",10)==0;
+        const bool preference=valid && !completion && fn==replace_file && strncmp(path,"/Settings/",10)==0;
         if(preference){
             for(unsigned i=0;i<count;++i){
                 Job& j=jobs[(head+i)%capacity];
@@ -302,7 +302,7 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=nullptr;
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=completion;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
@@ -315,6 +315,12 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
     notify_worker();
 #endif
     return true;
+}
+bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn){
+    return submit_owned(path,data,bytes,fn,false,0,nullptr);
+}
+bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
+    return submit_owned(path,data,bytes,fn,true,generation,completion);
 }
 static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive,bool sensitive=false,StorageCompletionFn completion=nullptr){
     bool ok=false;
