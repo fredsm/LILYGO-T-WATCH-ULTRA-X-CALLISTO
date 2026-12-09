@@ -1,6 +1,7 @@
 #pragma once
 #include "map_geometry.h"
 #include <cstdint>
+#include <cstddef>
 #include <cstdio>
 
 namespace maps {
@@ -27,6 +28,7 @@ inline bool png_path(TileKey key,char* out,size_t size){
 class Provider {
 public:
     virtual ~Provider()=default;
+    virtual bool available()=0;
     virtual Metadata metadata()=0;
     virtual bool tile_path(TileKey key,char* out,size_t size)=0;
     virtual bool tile_exists(const char* path)=0;

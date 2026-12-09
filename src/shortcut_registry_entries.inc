@@ -37,7 +37,7 @@ CHILD_TOOL(Dongle, "tool:api/dongle","API Tools","T-Dongle-C5",calmati_remote_sc
 CHILD_TOOL(Adsb, "tool:api/adsb","API Tools","ADS-B Radar",adsb_screen_show)
 CHILD_TOOL(GpsStatus, "tool:gps/status","GPS","GPS Status",gps_status_tool_show)
 CHILD_TOOL(Car, "tool:gps/car","GPS","Car Finder",[]{gps_tools_prepare();car_screen_show();})
-CHILD_TOOL(Map, "tool:gps/map","GPS","Offline Map",[]{gps_tools_prepare();map_screen_show_gps();})
+CHILD_TOOL(Map, "tool:gps/map","GPS","Maps",[]{gps_tools_prepare();map_screen_show_gps();})
 CHILD_TOOL(Waypoints, "tool:gps/waypoints","GPS","Waypoints",[]{gps_tools_prepare();gps_waypoints_show();})
 CHILD_TOOL(Track, "tool:gps/track","GPS","Track Logger",[]{gps_tools_prepare();gps_track_show();})
 CHILD_TOOL(NfcReader, "tool:nfc/reader","NFC","NFC Reader / Writer",nfc_tools_show)

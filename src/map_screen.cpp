@@ -288,11 +288,9 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
 static void refresh(bool force)
 {
     // Three-source fallback chain for the map centre:
-    //   1) live GPS fix - preferred; also stamped to SD for next run
-    //   2) last-known fix loaded from SD - we've been here before,
-    //      we just don't have a current lock
-    //   3) (0,0) world view at min zoom - cold start, no live fix
-    //      and nothing on disk; user drags from here.
+    //   1) fresh live GPS fix
+    //   2) cached snapshot or persistent GPS history
+    //   3) installed region centre, otherwise (0,0).
     // Manual-pan always wins regardless of which source seeded the
     // pre-pan centre.
     auto stats=storage_stats();
@@ -617,7 +615,7 @@ void map_screen_create()
     info_label = lv_label_create(info_badge);
     lv_obj_set_style_text_color(info_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(info_label, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_label_set_text(info_label, "MAP");
+    lv_label_set_text(info_label, "MAPS");
     lv_obj_center(info_label);
 
     // Status overlay shown when there is no GPS fix.
@@ -657,7 +655,7 @@ void map_screen_create()
     lv_obj_add_event_cb(map_screen,[](lv_event_t*){dragged=false;drag_distance=0;},LV_EVENT_PRESSED,nullptr);
     lv_obj_add_event_cb(map_screen,on_map_tap,LV_EVENT_SHORT_CLICKED,nullptr);
     lv_obj_add_event_cb(map_screen, on_gesture, LV_EVENT_GESTURE, NULL);
-    lv_obj_add_event_cb(map_screen,[](lv_event_t*){map_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(map_screen,[](lv_event_t*){map_screen_stop();hide_tiles();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     // Press-and-drag panning runs alongside swipe-nav. Fast directional
     // flicks still fire LV_EVENT_GESTURE for nav; slow drags accumulate
     // in on_pan via the indev vector.
@@ -671,9 +669,7 @@ static void show_map()
     hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;
-    // Pull the persisted last-known fix once (no-op on subsequent
-    // entries). Lets the map open at the place we last had a position
-    // even if GPS is currently off or unlocked.
+    // Refresh from the central GPS snapshot/history even without a live fix.
     refresh(true);
     lv_scr_load(map_screen);
 }
@@ -710,7 +706,7 @@ bool map_screen_available()
     StorageAccess sd_access;
     if (!sd_access) { return false; }
     if (!instance.isCardReady()) return false;
-    return SD.exists("/map");
+    return maps::legacy_png_provider().available();
 }
 
 void map_screen_observation(double lat,double lon){

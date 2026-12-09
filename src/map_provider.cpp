@@ -5,6 +5,7 @@ namespace maps {
 namespace {
 class LegacyPngProvider final : public Provider {
 public:
+    bool available() override {return SD.exists("/map");}
     Metadata metadata() override {
         Metadata meta;
     for(int z=0;z<=18;z++){
@@ -20,7 +21,7 @@ public:
         char buf[64];size_t n=0;
         while(f.available()&&n<sizeof(buf)-1){int c=f.read();if(c<0||c=='\n')break;buf[n++]=char(c);}
         buf[n]=0;f.close();double lat,lon;
-        if(sscanf(buf,"%lf,%lf",&lat,&lon)==2&&isfinite(lat)&&isfinite(lon)&&fabs(lat)<=map_geometry::max_lat&&fabs(lon)<=180){meta.region={lat,lon};meta.has_region=true;}
+        if(sscanf(buf,"%lf,%lf",&lat,&lon)==2&&std::isfinite(lat)&&std::isfinite(lon)&&std::fabs(lat)<=map_geometry::max_lat&&std::fabs(lon)<=180){meta.region={lat,lon};meta.has_region=true;}
     }
         return meta;
     }

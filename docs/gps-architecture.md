@@ -68,3 +68,6 @@ Specify `--center LAT LON` if the archive lacks a useful center. It accepts
 PNG raster MBTiles only, not vector or JPEG packages. Obtain map data from a
 provider or generator that permits offline use; keep its required attribution
 and license with the map. No map data is bundled or downloaded automatically.
+
+### Maps provider foundation (Phase 1)
+The legacy PNG provider owns directory discovery, region metadata, validated XYZ paths and tile existence checks. The UI retains viewport, markers, LVGL image validation and navigation. Provider calls are synchronous and require a caller-held StorageAccess; no new worker, cache or network access is introduced in this phase. Screen unload detaches tile sources; the shared storage manager retains ownership of the LVGL image cache and USB handoff. The stable catalog reference remains `tool:gps/map`.
