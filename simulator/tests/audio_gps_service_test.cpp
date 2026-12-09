@@ -1,5 +1,7 @@
 #include "../../src/audio_manager.h"
 #include "../../src/gps_snapshot.h"
+#include "../../src/gps_nmea_diagnostics.h"
+#include <cstdio>
 #include "../../src/pcm_wav.h"
 #include <cstdlib>
 #include <thread>
@@ -57,6 +59,45 @@ int main(){
     CHECK(!audio_idle()&&!audio_acquire(AudioClient::Chime));
     audio_service();CHECK(audio_idle());
 
+    GpsNmeaDiagnostics diag;
+    diag.reset(100);
+    auto nmea=[&](const char* text,uint32_t now){
+        uint8_t sum=0;diag.feed('
+    GpsSnapshot f;f.valid=true;f.lat=35.5;f.lon=-80.5;f.fix_ms=UINT32_MAX-20;
+    CHECK(gps_snapshot_publish(1,f));
+    CHECK(gps_snapshot().fresh(10,32) && !gps_snapshot().fresh(10,31));
+    gps_snapshot_session(2,false);
+    CHECK(!gps_snapshot().valid && !gps_snapshot_publish(1,f));
+    CHECK(gps_snapshot_last_known().valid&&gps_snapshot_last_known().lat==35.5&&gps_snapshot_last_known().lon==-80.5);
+    gps_snapshot_session(3,true);
+    CHECK(!gps_snapshot_publish(1,f) && !gps_snapshot().valid);
+    CHECK(gps_snapshot_publish(3,f) && gps_snapshot().lat==35.5);
+    GpsSnapshot invalid;CHECK(gps_snapshot_publish(3,invalid));CHECK(!gps_snapshot().valid&&gps_snapshot_last_known().lat==35.5);
+    invalid.valid=true;invalid.lat=100;CHECK(gps_snapshot_publish(3,invalid));CHECK(gps_snapshot_last_known().lat==35.5);
+    CHECK(gps_snapshot_publish(3,f));
+    std::thread reader([]{for(int i=0;i<1000;++i){auto v=gps_snapshot();CHECK(!v.valid || (v.lat==35.5 && v.lon==-80.5));}});
+    for(int i=0;i<1000;++i){gps_snapshot_session(3,true);CHECK(gps_snapshot_publish(3,f));}
+    reader.join();
+}
+,now);
+        for(const char* p=text;*p;++p){sum^=uint8_t(*p);diag.feed(*p,now);}
+        char end[8];snprintf(end,sizeof(end),"*%02X\r\n",unsigned(sum));
+        for(const char* p=end;*p;++p)diag.feed(*p,now);
+    };
+    nmea("GPGGA,120000,3500.0,N,08000.0,W,1,08,0.9,100.0,M,0,M,,",1100);
+    nmea("GPGSA,A,3,01,02,03,04,,,,,,,,,1.1,0.9,0.8",1100);
+    nmea("GPGSV,2,1,05,01,30,100,40,02,20,200,35,03,10,300,20,04,50,030,45",1100);
+    CHECK(!diag.details(1100).visible_valid);
+    nmea("GPGSV,2,2,05,05,10,050,25",1100);
+    auto gd=diag.details(1100);
+    CHECK(gd.visible_valid&&gd.visible==5&&gd.signal_count==5&&gd.signals[0].prn==4);
+    CHECK(gd.fix_known&&gd.quality==1&&gd.used==8&&gd.ttff_ms==1000&&gd.hdop_valid);
+    nmea("GPGST,120000,1,1,1,0,3,4,5",1200);
+    CHECK(diag.details(1200).accuracy_valid&&diag.details(1200).accuracy_m==5);
+    nmea("GPGSV,1,1,01,01,30,100,42,1",1200);
+    CHECK(diag.details(1200).visible==5);
+    CHECK(!diag.details(12000).fix_known&&!diag.details(12000).visible_valid);
+    diag.reset(13000);CHECK(diag.details(13000).ttff_ms==UINT32_MAX&&!diag.details(13000).visible_valid);
     gps_snapshot_session(1,true);
     GpsSnapshot f;f.valid=true;f.lat=35.5;f.lon=-80.5;f.fix_ms=UINT32_MAX-20;
     CHECK(gps_snapshot_publish(1,f));

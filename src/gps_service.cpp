@@ -10,7 +10,7 @@
 
 namespace {
 constexpr unsigned chunk_size=256;
-struct Chunk { uint32_t generation; uint16_t len; char data[chunk_size]; };
+struct Chunk { uint32_t generation,started; uint16_t len; char data[chunk_size]; };
 struct Fix {
     uint32_t generation=0;
     decltype(instance.gps.location) location;
@@ -27,6 +27,16 @@ SemaphoreHandle_t uart_guard=nullptr;
 TaskHandle_t worker=nullptr;
 portMUX_TYPE fix_mux=portMUX_INITIALIZER_UNLOCKED;
 Fix latest;
+GpsDetails latest_details;
+uint32_t details_generation=0,details_at=0;
+static GpsNmeaDiagnostics worker_diagnostics,fallback_diagnostics;
+static uint32_t session_started=0;
+void publish_details(const GpsNmeaDiagnostics& parser,uint32_t gen,uint32_t now){
+    auto d=parser.details(now);
+    portENTER_CRITICAL(&fix_mux);
+    if(details_generation==gen){latest_details=d;details_at=now;}
+    portEXIT_CRITICAL(&fix_mux);
+}
 uint32_t generation=0;
 std::atomic<uint32_t> backlog_peak{0}, bytes_read{0}, sentences{0}, saturated_reads{0};
 bool enabled=false;
@@ -55,13 +65,13 @@ void publish(TinyGPSPlus& parser,uint32_t gen){
 // never parsing, an LVGL call, a power-rail change or a wait on serial data.
 void parser_task(void*){
     TinyGPSPlus parser;
-    uint32_t current=0;
+    uint32_t current=0,last_details=0;
     for(;;){
         Chunk chunk{};
         xSemaphoreTake(uart_guard,portMAX_DELAY);
         const bool active=enabled;
         if(active){
-            chunk.generation=generation;
+            chunk.generation=generation;chunk.started=session_started;
             int available=Serial1.available();
             if(available>0 && uint32_t(available)>backlog_peak.load())backlog_peak=available;
             if(available>=int(chunk_size))++saturated_reads;
@@ -77,10 +87,16 @@ void parser_task(void*){
         }
         if(current!=chunk.generation){
             parser=TinyGPSPlus();current=chunk.generation;
+            worker_diagnostics.reset(chunk.started);last_details=millis()-1000;
         }
         bytes_read+=chunk.len;
         bool complete=false;
-        for(unsigned i=0;i<chunk.len;++i)if(parser.encode(chunk.data[i])){complete=true;++sentences;}
+        const uint32_t now=millis();
+        for(unsigned i=0;i<chunk.len;++i){
+            worker_diagnostics.feed(chunk.data[i],now);
+            if(parser.encode(chunk.data[i])){complete=true;++sentences;}
+        }
+        if(uint32_t(now-last_details)>=1000){publish_details(worker_diagnostics,current,now);last_details=now;}
         if(complete)publish(parser,current);
         // UART 38400 baud: a 10ms interval delivers ~38 bytes. Block
         // between bounded reads so this task does not spin on an empty FIFO.
@@ -105,7 +121,12 @@ void gps_service_session(bool on){
     if(!ui_task_is_owner())return;
     if(uart_guard)xSemaphoreTake(uart_guard,portMAX_DELAY);
     const bool changed=enabled!=on;
-    if(changed){enabled=on;++generation;gps_snapshot_session(generation,on);}
+    if(changed){
+        enabled=on;++generation;session_started=millis();gps_snapshot_session(generation,on);
+        portENTER_CRITICAL(&fix_mux);details_generation=generation;latest_details=GpsDetails{};
+        latest_details.active=on;details_at=session_started;portEXIT_CRITICAL(&fix_mux);
+        if(!worker)fallback_diagnostics.reset(session_started);
+    }
     if(uart_guard)xSemaphoreGive(uart_guard);
     if(!changed)return;
     UiEvent ignored;event_take(UiEventKind::GPS,ignored);
@@ -123,7 +144,9 @@ void gps_service_tick(){
         size_t n=available>0?Serial1.read(buf,available>int(chunk_size)?chunk_size:unsigned(available)):0;
         bytes_read+=n;
         bool complete=false;
-        for(size_t i=0;i<n;++i)if(instance.gps.encode(char(buf[i]))){++sentences;complete=true;}
+        const uint32_t now=millis();
+        for(size_t i=0;i<n;++i){fallback_diagnostics.feed(char(buf[i]),now);if(instance.gps.encode(char(buf[i]))){++sentences;complete=true;}}
+        if(uint32_t(now-details_at)>=1000)publish_details(fallback_diagnostics,generation,now);
         if(complete)snapshot(instance.gps,generation);
     }
     UiEvent e;
@@ -138,6 +161,11 @@ void gps_service_tick(){
         }
     }
 }
+GpsDetails gps_service_details(){
+    portENTER_CRITICAL(&fix_mux);auto d=latest_details;const auto at=details_at;portEXIT_CRITICAL(&fix_mux);
+    if(d.active&&uint32_t(millis()-at)>3000){d.fix_known=false;d.hdop_valid=false;d.accuracy_valid=false;d.visible_valid=false;d.signal_count=0;}
+    return d;
+}
 uint32_t gps_service_backlog(){return backlog_peak.load();}
 GpsServiceStats gps_service_stats(){
     GpsServiceStats s;s.bytes=bytes_read;s.sentences=sentences;s.backlog_peak=backlog_peak;
@@ -149,4 +177,5 @@ void gps_service_session(bool){}
 void gps_service_tick(){}
 uint32_t gps_service_backlog(){return 0;}
 GpsServiceStats gps_service_stats(){return {};}
+GpsDetails gps_service_details(){return {};}
 #endif

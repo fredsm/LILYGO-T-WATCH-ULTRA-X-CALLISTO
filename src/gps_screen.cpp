@@ -30,7 +30,9 @@ static lv_obj_t *val_date;
 static lv_obj_t *val_gps_time;
 static lv_obj_t *val_altitude;
 static lv_obj_t *val_speed;
-static lv_obj_t *val_fix_age;
+static lv_obj_t *val_fix_age,*val_fix,*val_hdop,*val_accuracy,*val_course,*val_ttff;
+static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr;
+static lv_obj_t *signal_rows[GpsDetails::max_signals]{},*signal_labels[GpsDetails::max_signals]{},*signal_bars[GpsDetails::max_signals]{};
 
 static bool gps_powered = false; // previous rail state for RTC sync
 static bool from_tools=false;
@@ -105,11 +107,70 @@ static void make_data_row(lv_obj_t *parent, const char *field, lv_obj_t **val_ou
     *val_out = val;
 }
 
+static const char* fix_text(const GpsDetails& d,bool location){
+    if(!gps_manager_powered())return "Off";
+    if(d.fix_known&&!d.quality)return "No fix";
+    if(d.fix_known&&d.quality&&d.fix_type==3)return location?"3D fix":"Acquiring";
+    if(d.fix_known&&d.quality&&d.fix_type==2)return location?"2D fix":"Acquiring";
+    return location?"Fix (type unknown)":"Acquiring";
+}
+static void refresh_details(){
+    if(!details_screen||lv_screen_active()!=details_screen)return;
+    const auto d=gps_service_details();const auto stats=gps_service_stats();
+    char visible[12]="--",used[12]="--",ttff[24]="--",hdop[16]="--",accuracy[20]="--";
+    if(d.visible_valid)snprintf(visible,sizeof(visible),"%u",unsigned(d.visible));
+    if(d.fix_known)snprintf(used,sizeof(used),"%u",unsigned(d.used));
+    if(d.ttff_ms!=UINT32_MAX)snprintf(ttff,sizeof(ttff),"%.1f s",d.ttff_ms/1000.0);
+    if(d.hdop_valid)snprintf(hdop,sizeof(hdop),"%.2f",double(d.hdop));
+    if(d.accuracy_valid)snprintf(accuracy,sizeof(accuracy),"%.1f m",double(d.accuracy_m));
+    lv_label_set_text_fmt(details_summary,"%s | Visible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,gps_fresh(instance.gps.location)),visible,used,ttff,hdop,accuracy);
+    lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nAssistance / firmware: not queried",
+        (unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
+        (unsigned long)stats.backlog_peak,(unsigned long)stats.saturated_reads,(unsigned long)d.checksum_errors,stats.worker?"Worker":"UI fallback");
+    for(unsigned i=0;i<GpsDetails::max_signals;++i){
+        if(!gps_manager_powered()||i>=d.signal_count){lv_obj_add_flag(signal_rows[i],LV_OBJ_FLAG_HIDDEN);continue;}
+        const auto& s=d.signals[i];lv_obj_clear_flag(signal_rows[i],LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text_fmt(signal_labels[i],"%s%u  %u",s.talker,unsigned(s.prn),unsigned(s.cn0));
+        lv_obj_set_style_bg_color(signal_bars[i],lv_color_hex(s.cn0>=30?0x00cc55:s.cn0>=20?0xeab308:0x64748b),LV_PART_INDICATOR);
+        lv_bar_set_value(signal_bars[i],s.cn0,LV_ANIM_OFF);
+    }
+}
+static void show_details(){
+    if(!details_screen){
+        details_screen=lv_obj_create(nullptr);
+        lv_obj_set_style_bg_color(details_screen,lv_color_black(),0);
+        lv_obj_set_style_text_color(details_screen,lv_color_white(),0);
+        lv_obj_set_style_pad_all(details_screen,20,0);
+        lv_obj_set_style_pad_row(details_screen,7,0);
+        lv_obj_set_flex_flow(details_screen,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_scroll_dir(details_screen,LV_DIR_VER);
+        auto* heading=lv_label_create(details_screen);lv_label_set_text(heading,"GPS Details");
+        lv_obj_set_style_text_font(heading,&lv_font_montserrat_28,0);
+        details_summary=lv_label_create(details_screen);lv_obj_set_width(details_summary,lv_pct(100));
+        auto* note=lv_label_create(details_screen);lv_obj_set_width(note,lv_pct(100));
+        lv_label_set_text(note,"Signal strength (dB-Hz)\nStrongest 16 reported signals; -- if unavailable");
+        lv_obj_set_style_text_font(note,&lv_font_montserrat_14,0);
+        for(unsigned i=0;i<GpsDetails::max_signals;++i){
+            auto* row=lv_obj_create(details_screen);signal_rows[i]=row;
+            lv_obj_set_size(row,lv_pct(100),24);lv_obj_set_style_pad_all(row,0,0);
+            lv_obj_set_style_bg_opa(row,LV_OPA_TRANSP,0);lv_obj_set_style_border_width(row,0,0);
+            lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+            auto* label=lv_label_create(row);signal_labels[i]=label;lv_obj_align(label,LV_ALIGN_LEFT_MID,0,0);
+            lv_obj_set_style_text_font(label,&lv_font_montserrat_14,0);
+            auto* bar=lv_bar_create(row);signal_bars[i]=bar;lv_obj_set_size(bar,220,12);
+            lv_obj_align(bar,LV_ALIGN_RIGHT_MID,0,0);lv_bar_set_range(bar,0,60);
+        }
+        details_stats=lv_label_create(details_screen);lv_obj_set_width(details_stats,lv_pct(100));
+        lv_obj_set_style_text_font(details_stats,&lv_font_montserrat_16,0);
+    }
+    lv_scr_load(details_screen);refresh_details();
+}
 // Fires every second via lv_timer; reads TinyGPSPlus fields and updates labels.
 static void on_gps_update(lv_timer_t *timer)
 {
     char buf[32];
     bool screen_active = gps_screen_is_active();
+    refresh_details();
     if(screen_active||gps_powered!=gps_manager_powered())update_status();
 
     // GPS off path. Push 0 sats to the home indicator so the badge clears
@@ -127,6 +188,7 @@ static void on_gps_update(lv_timer_t *timer)
             lv_label_set_text(val_altitude,   "--");
             lv_label_set_text(val_speed,      "--");
             lv_label_set_text(val_fix_age,    "--");
+            lv_label_set_text(val_fix,"Off");lv_label_set_text(val_hdop,"--");lv_label_set_text(val_accuracy,"--");lv_label_set_text(val_course,"--");lv_label_set_text(val_ttff,"--");
         }
         return;
     }
@@ -159,7 +221,14 @@ static void on_gps_update(lv_timer_t *timer)
     // isn't looking at this screen.
     if (!screen_active) return;
 
+    const auto d=gps_service_details();
+    if(d.visible_valid)snprintf(buf,sizeof(buf),"%lu / %u",(unsigned long)sat_count,unsigned(d.visible));
     lv_label_set_text(val_satellites, buf);
+    lv_label_set_text(val_fix,fix_text(d,gps_fresh(instance.gps.location)));
+    if(d.hdop_valid)snprintf(buf,sizeof(buf),"%.2f",double(d.hdop));else strcpy(buf,"--");lv_label_set_text(val_hdop,buf);
+    if(d.accuracy_valid)snprintf(buf,sizeof(buf),"%.1f m",double(d.accuracy_m));else strcpy(buf,"--");lv_label_set_text(val_accuracy,buf);
+    if(d.ttff_ms!=UINT32_MAX)snprintf(buf,sizeof(buf),"%.1f s",d.ttff_ms/1000.0);else strcpy(buf,"--");lv_label_set_text(val_ttff,buf);
+    if(gps_fresh(instance.gps.course))snprintf(buf,sizeof(buf),"%.1f deg",instance.gps.course.deg());else strcpy(buf,"--");lv_label_set_text(val_course,buf);
 
     // Location-derived fields (lat, lng, fix age share the same validity flag)
     if (gps_fresh(instance.gps.location)) {
@@ -250,13 +319,18 @@ void gps_screen_create()
     lv_obj_set_flex_flow(data_panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(data_panel, 0, LV_PART_MAIN);
 
-    make_data_row(data_panel, "Satellites", &val_satellites);
+    make_data_row(data_panel, "Fix", &val_fix);
+    make_data_row(data_panel, "Used / Visible", &val_satellites);
+    make_data_row(data_panel, "HDOP", &val_hdop);
+    make_data_row(data_panel, "Horiz. std dev", &val_accuracy);
+    make_data_row(data_panel, "First fix", &val_ttff);
     make_data_row(data_panel, "Latitude",   &val_latitude);
     make_data_row(data_panel, "Longitude",  &val_longitude);
     make_data_row(data_panel, "Date",       &val_date);
     make_data_row(data_panel, "Time",       &val_gps_time);
     make_data_row(data_panel, "Altitude",   &val_altitude);
     make_data_row(data_panel, "Speed",      &val_speed);
+    make_data_row(data_panel, "Course",     &val_course);
     make_data_row(data_panel, "Fix Age",    &val_fix_age);
 
     owners_label=lv_label_create(gps_screen);lv_obj_set_width(owners_label,350);
@@ -267,7 +341,8 @@ void gps_screen_create()
         auto* b=lv_button_create(gps_screen);lv_obj_set_size(b,175,45);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);
         auto* l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
     };
-    button("GPS Tools",0,380,[](lv_event_t*){gps_tools_show();});
+    button("GPS Tools",-90,380,[](lv_event_t*){gps_tools_show();});
+    button("GPS Details",90,380,[](lv_event_t*){show_details();});
     update_status();
     lv_timer_create(on_gps_update, 1000, NULL);
 }
@@ -276,7 +351,7 @@ void gps_screen_show(){from_tools=false;update_status();lv_scr_load(gps_screen);
 void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
 void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){from_tools=true;update_status();lv_scr_load(gps_screen);}}
 void gps_tools_return(){if(from_tools){if(!tool_folder_return("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
-bool gps_tools_back(){if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
+bool gps_tools_back(){if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
 bool gps_screen_has_lock(){return gps_manager_has_fix();}

@@ -5,6 +5,9 @@ The GPS radio page and Tools > GPS are the same dashboard. The Tools entry repla
 ## GPS ownership
 The main-task GPS manager holds independent leases for Manual, Car Finder, Map, Waypoints, Track Logger, Meshtastic location sharing, and ADS-B. The first lease starts the rail and UART; the last release powers them down. Native consumers use generation-checked snapshots and fresh fixes (under 5 seconds, at least four satellites). GPS OFF (including Quick Controls or Task Manager) stops all leases and revokes mesh position sharing. Screen-off pauses foreground navigation leases until wake and stops track and ADS-B sessions; explicit Manual and opted-in Mesh leases remain active. The add-on SDK continues to read cached samples without acquiring the hardware.
 
+## GPS diagnostics
+GPS Status and the radio page share the same UI. GPS Details is a secondary scrollable screen with checksum-validated GGA/GSA/GSV/GST diagnostics, reported visible/used satellites, strongest 16 C/N0 values, HDOP, first GGA fix time and UART counters. Horizontal standard deviation is derived from GST only; unavailable fields are not estimated. This is passive NMEA monitoring; no receiver configuration, assistance, power policy, or network changes. Back returns to the original GPS page. Signal reports are deduplicated within a talker; mixed GN reports can overlap other talkers.
+
 ## GPS tools
 * Car Finder saves a parking position and displays distance and direction.
 * Offline Map uses local SD tiles at /map/z/x/y.png and cached location when no live fix exists.
