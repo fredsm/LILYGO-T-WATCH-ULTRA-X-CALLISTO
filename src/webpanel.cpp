@@ -69,7 +69,8 @@ bool load_ap_password(){
     if(prefs.isKey("password")){
         char saved[length+1]{};
         const size_t n=prefs.getString("password",saved,sizeof(saved));
-        ok=n==length;
+        // Preferences::getString includes the terminating NUL in its count.
+        ok=n==sizeof(saved)&&saved[length]=='\0';
         for(size_t i=0;ok&&i<length;++i)ok=saved[i]&&strchr(alphabet,saved[i])!=nullptr;
         if(ok)memcpy(session->password,saved,sizeof(saved));
         encryption::clear(saved,sizeof(saved));
@@ -84,7 +85,7 @@ bool load_ap_password(){
         ok=prefs.putString("password",session->password)==length;
         if(ok){
             char saved[length+1]{};
-            ok=prefs.getString("password",saved,sizeof(saved))==length&&
+            ok=prefs.getString("password",saved,sizeof(saved))==sizeof(saved)&&
                 memcmp(saved,session->password,length+1)==0;
             encryption::clear(saved,sizeof(saved));
         }
