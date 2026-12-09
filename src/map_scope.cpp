@@ -73,6 +73,9 @@ bool valid_folder(const char* path){
     while(*p){++p;const char* end=std::strchr(p,'/');size_t len=end?size_t(end-p):std::strlen(p);if(!segment(p,len))return false;p+=len;}
     return true;
 }
+bool valid_archive_path(const char* path){
+    return valid_folder(path)&&std::strncmp(path,"/map/",5)==0&&ends(path,".pmtiles")&&std::strlen(std::strrchr(path,'/')+1)>8;
+}
 bool in_folder(const char* path,const char* folder){if(!path||!folder)return false;size_t n=std::strlen(folder);return !std::strncmp(path,folder,n)&&(path[n]==0||path[n]=='/');}
 bool valid_scope(const Scope& s){
     if(s.version!=1||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::None)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;

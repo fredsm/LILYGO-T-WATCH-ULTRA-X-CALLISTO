@@ -109,3 +109,6 @@ A persisted versioned scope contains one primary `/map` folder, up to seven addi
 
 ### Folder manager UI
 Tap the Maps coordinate badge or long-press Region to open Map Manager. Browse folders using paged child listings and Parent folder; choose primary and additional folders, inspect discovered layers and cycle basemap/overlap preferences. Apply persists the draft; Back discards unapplied edits. All directory listing and recursive discovery runs on the storage worker. The scoped tile provider is not yet connected; existing archive loading remains unchanged until that integration.
+
+### Scoped spatial index
+Nested archive paths are validated under `/map`. Header bounds, including wrapped antimeridian bounds, and zoom ranges filter candidate tiles. Unknown/invalid bounds remain eligible rather than incorrectly hiding tiles. Candidates rank by preferred format, configured overlap ordering, priority, primary membership, coverage area and deterministic path. Spatial indexing is a worker-side foundation; tile-worker integration and user-assigned per-layer priorities follow. Root XYZ is eligible only when `/map` is in scope and raster is allowed.

@@ -20,7 +20,7 @@ bool decimal(const char*& p,uint64_t& v){
 void Archive::close(){file_.close();size_=part_size_=0;count_=current_=0;split_=false;}
 bool Archive::open_part(unsigned index){
     if(index>=count_)return false;
-    char path[112];if(!part_path(base_,index,path,sizeof(path)))return false;
+    char path[scope_path_capacity+16];if(!part_path(base_,index,path,sizeof(path)))return false;
     file_.close();file_=SD.open(path,FILE_READ);
     const uint64_t expected=index+1==count_?size_-uint64_t(index)*part_size_:part_size_;
     if(!file_||uint64_t(file_.size())!=expected){file_.close();return false;}
@@ -30,15 +30,20 @@ bool Archive::open(ArchiveValidation* validation){
     return open_named("region.pmtiles",validation);
 }
 bool Archive::open_named(const char* name,ArchiveValidation* validation){
-    close();if(!valid_map_name(name))return false;
-    std::snprintf(base_,sizeof(base_),"/map/%s",name);
+    if(!valid_map_name(name))return false;
+    char path[scope_path_capacity];std::snprintf(path,sizeof(path),"/map/%s",name);
+    return open_path(path,validation);
+}
+bool Archive::open_path(const char* path,ArchiveValidation* validation){
+    close();if(!valid_archive_path(path))return false;
+    std::snprintf(base_,sizeof(base_),"%s",path);
     if(SD.exists(base_)){
         file_=SD.open(base_,FILE_READ);
         if(!file_)return false;
         size_=file_.size();if(size_<127||size_>UINT32_MAX){close();return false;}
         return true;
     }
-    char manifest_path[112];std::snprintf(manifest_path,sizeof(manifest_path),"%s.parts",base_);
+    char manifest_path[scope_path_capacity+16];std::snprintf(manifest_path,sizeof(manifest_path),"%s.parts",base_);
     auto manifest=SD.open(manifest_path,FILE_READ);
     if(!manifest)return false;
     char buf[96];const size_t len=manifest.size();
@@ -54,13 +59,13 @@ bool Archive::open_named(const char* name,ArchiveValidation* validation){
     split_=true;size_=total;part_size_=part;count_=unsigned(count);
     // Validate every part once per immutable worker session. Subsequent
     // opens recheck manifest identity and every part actually accessed.
-    const bool already=validation&&validation->valid&&validation->part_size==part&&validation->total==total&&!std::strcmp(validation->name,name);
+    const bool already=validation&&validation->valid&&validation->part_size==part&&validation->total==total&&!std::strcmp(validation->name,path);
     if(!already){
         if(validation)validation->valid=false;
         for(unsigned i=0;i<count_;++i)if(!open_part(i)){close();return false;}
     }
     if(!open_part(0)){if(validation)validation->valid=false;close();return false;}
-    if(validation){*validation={part,total,true};std::snprintf(validation->name,sizeof(validation->name),"%s",name);}
+    if(validation){*validation={part,total,true};std::snprintf(validation->name,sizeof(validation->name),"%s",path);}
     return true;
 }
 bool Archive::read(uint64_t offset,uint8_t* dest,size_t bytes){

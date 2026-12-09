@@ -1,4 +1,6 @@
 #include "../../src/map_scope.h"
+#include "../../src/map_spatial_index.h"
+#include "../../src/map_archive.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include <cstdio>
@@ -21,5 +23,16 @@ int main(){
     unsigned primary=0,archives=0;for(unsigned i=0;i<cat.count;++i){primary+=cat.layers[i].primary;archives+=cat.layers[i].kind==LayerKind::Archive;}
     CHECK(primary==4&&archives==3);
     std::strcpy(copy.primary,"/map/USA");copy.count=0;CHECK(scan_scope(copy,cat)&&cat.count==5);}
+    CHECK(valid_archive_path("/map/USA/NC/a.pmtiles")&&!valid_archive_path("/map/../bad.pmtiles"));
+    static SpatialIndex index;index.count=3;
+    auto& a=index.packs[0];std::strcpy(a.path,"/map/USA/raster.pmtiles");a.tile_type=2;a.min_zoom=0;a.max_zoom=18;a.primary=true;a.area=100;
+    auto& b=index.packs[1];std::strcpy(b.path,"/map/USA/vector.pmtiles");b.tile_type=1;b.min_zoom=0;b.max_zoom=18;b.area=1000;
+    auto& c=index.packs[2];std::strcpy(c.path,"/map/USA/local.pmtiles");c.tile_type=1;c.min_zoom=0;c.max_zoom=18;c.area=10;c.primary=true;
+    unsigned order[3];CHECK(rank_candidates(index,s,{2,1,1},order,3)==3&&order[0]==2&&order[1]==1);
+    s.basemap=BasemapPreference::Raster;CHECK(rank_candidates(index,s,{2,1,1},order,3)==3&&order[0]==0);
+    s.basemap=BasemapPreference::VectorOnly;CHECK(rank_candidates(index,s,{2,1,1},order,3)==2);
+    c.bounded=true;c.west=170;c.east=-170;c.south=-80;c.north=80;
+    CHECK(intersects_tile(c,{2,0,1})&&intersects_tile(c,{2,3,1})&&!intersects_tile(c,{2,1,1}));
+    s.basemap=BasemapPreference::None;CHECK(rank_candidates(index,s,{2,1,1},order,3)==0);
     return 0;
 }

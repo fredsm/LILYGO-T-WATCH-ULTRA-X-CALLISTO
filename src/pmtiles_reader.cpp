@@ -24,6 +24,9 @@ bool parse_header(const uint8_t* p,size_t n,uint64_t size,Header& out){
         if(ranges[i].length&&ranges[j].length&&ranges[i].offset<ranges[j].offset+ranges[j].length&&ranges[j].offset<ranges[i].offset+ranges[i].length)return false;
     h.internal_compression=p[97];h.tile_compression=p[98];h.tile_type=p[99];
     h.min_zoom=p[100];h.max_zoom=p[101];h.center_zoom=p[118];
+    h.west=signed32(p+102)/1e7;h.south=signed32(p+106)/1e7;
+    h.east=signed32(p+110)/1e7;h.north=signed32(p+114)/1e7;
+    h.has_bounds=h.west>=-180&&h.west<=180&&h.east>=-180&&h.east<=180&&h.south>=-90&&h.north<=90&&h.south<h.north&&h.west!=h.east;
     h.center_lon=signed32(p+119)/1e7;h.center_lat=signed32(p+123)/1e7;
     if(h.min_zoom>h.max_zoom||h.max_zoom>31)return false;
     out=h;return true;

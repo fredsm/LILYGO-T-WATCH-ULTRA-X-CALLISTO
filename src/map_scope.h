@@ -18,6 +18,8 @@ struct ScopedLayer {char path[scope_path_capacity]{};LayerKind kind=LayerKind::A
 struct ScopedCatalog {ScopedLayer layers[scoped_limit];unsigned count=0;bool truncated=false,missing=false;};
 struct FolderPage {char names[folder_page_limit][80]{};unsigned count=0;bool more=false;};
 bool valid_folder(const char* path);
+// A full /map-relative archive path, including .pmtiles.
+bool valid_archive_path(const char* path);
 bool in_folder(const char* path,const char* folder);
 bool valid_scope(const Scope& scope);
 // UI only; missing setting means the existing single-archive mode remains active.
