@@ -8,7 +8,11 @@ command console. It uses the same firmware managers as the physical UI.
   If no PIN has been set, Panel shows **Set watch PIN** and returns to Panel
   when Back is pressed after configuring it. The status explains unmet radio
   and connection prerequisites instead of silently ignoring the start tap.
-- Direct AP creates a private WPA2 WiFi network with a fresh random password.
+- Direct AP creates a private WPA2 WiFi network at `https://192.168.16.1`
+  (gateway `192.168.16.1`, subnet `/24`). Its 10-character alphanumeric
+  password is randomly generated once per device and stored in NVS, so phones
+  can reconnect using saved WiFi credentials. Erasing NVS resets the password.
+  The six-digit pairing code and TLS identity remain fresh per session.
   It is exclusive with other WiFi jobs; it does not bridge networks. Disconnect
   an existing STA connection first. LAN uses the watch's existing connected
   STA and leaves the connection intact when Panel stops.

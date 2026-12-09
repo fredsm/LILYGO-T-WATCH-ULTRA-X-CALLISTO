@@ -16,6 +16,7 @@
 #include "vault_manager.h"
 #include <Arduino.h>
 #include <WiFi.h>
+#include <Preferences.h>
 #include <esp_wifi.h>
 #include <esp_https_server.h>
 #include <esp_idf_version.h>
@@ -57,10 +58,46 @@ unsigned failures=0;uint32_t blocked_until=0;
 uint32_t ip_number(IPAddress ip){return (uint32_t(ip[0])<<24)|(uint32_t(ip[1])<<16)|(uint32_t(ip[2])<<8)|ip[3];}
 void hex(char* out,const uint8_t* data,size_t n){const char* chars="0123456789abcdef";for(size_t i=0;i<n;++i){out[2*i]=chars[data[i]>>4];out[2*i+1]=chars[data[i]&15];}out[2*n]=0;}
 int random_bytes(void*,unsigned char* out,size_t n){esp_fill_random(out,n);return 0;}
+// A per-device AP credential survives normal restarts and firmware updates.
+// Never advertise an ephemeral password if persistent storage is unavailable.
+bool load_ap_password(){
+    Preferences prefs;
+    if(!prefs.begin("panel-ap",false))return false;
+    constexpr char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    constexpr size_t length=10;
+    bool ok=false;
+    if(prefs.isKey("password")){
+        char saved[length+1]{};
+        const size_t n=prefs.getString("password",saved,sizeof(saved));
+        ok=n==length;
+        for(size_t i=0;ok&&i<length;++i)ok=saved[i]&&strchr(alphabet,saved[i])!=nullptr;
+        if(ok)memcpy(session->password,saved,sizeof(saved));
+        encryption::clear(saved,sizeof(saved));
+    }else{
+        // Rejection sampling avoids modulo bias (248 is divisible by 62).
+        for(size_t i=0;i<length;++i){
+            uint8_t value;
+            do{esp_fill_random(&value,1);}while(value>=248);
+            session->password[i]=alphabet[value%62];
+        }
+        session->password[length]=0;
+        ok=prefs.putString("password",session->password)==length;
+        if(ok){
+            char saved[length+1]{};
+            ok=prefs.getString("password",saved,sizeof(saved))==length&&
+                memcmp(saved,session->password,length+1)==0;
+            encryption::clear(saved,sizeof(saved));
+        }
+    }
+    prefs.end();
+    if(!ok)encryption::clear(session->password,sizeof(session->password));
+    return ok;
+}
+IPAddress panel_ap_ip(){return IPAddress(192,168,16,1);}
 bool make_identity(IPAddress ip){
     uint8_t bytes[16]{};esp_fill_random(bytes,sizeof(bytes));hex(session->bearer,bytes,sizeof(bytes));
     uint32_t code;do{code=esp_random();}while(code>=4294000000u);snprintf(session->token,sizeof(session->token),"%06u",unsigned(code%1000000u));
-    esp_fill_random(bytes,12);hex(session->password,bytes,12);encryption::clear(bytes,sizeof(bytes));
+    encryption::clear(bytes,sizeof(bytes));
     snprintf(session->ssid,sizeof(session->ssid),"TWatch-Panel-%04x",unsigned(ESP.getEfuseMac()&0xffff));
     mbedtls_pk_context pk;mbedtls_pk_init(&pk);
     mbedtls_x509write_cert crt;mbedtls_x509write_crt_init(&crt);
@@ -243,7 +280,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     mode=selected;
     IPAddress ip;
     if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
-    else {if(wifi_manager_connected()|| (WiFi.getMode()!=WIFI_OFF&&WiFi.getMode()!=WIFI_STA)){state="Disconnect WiFi first";return false;}ip=IPAddress(192,168,4,1);}
+    else {if(wifi_manager_connected()|| (WiFi.getMode()!=WIFI_OFF&&WiFi.getMode()!=WIFI_STA)){state="Disconnect WiFi first";return false;}ip=panel_ap_ip();}
     auto* memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Session));if(!memory){state="Not enough PSRAM";return false;}
     session=new(memory)Session;
     auto* request_memory=tw_memory::allocate(MemoryOwner::Panel,sizeof(Request));
@@ -254,13 +291,16 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
         RadioTransition guard;if(!guard||!radio_session_begin(RadioSession::Panel))return fail("WiFi busy / Bluetooth active");
         ap_lease=true;
         if(!WiFi.mode(WIFI_AP))return fail("AP start failed");
-        ip=WiFi.softAPIP();
-        // Arduino assigns default AP address on start; use explicit config below.
-        ip=IPAddress(192,168,4,1);
+        // Explicit gateway and DHCP subnet, separate from the home LAN.
+        ip=panel_ap_ip();
+        if(!load_ap_password())return fail("AP password storage failed");
         if(!WiFi.softAPConfig(ip,ip,IPAddress(255,255,255,0)))return fail("AP config failed");
     }
     if(!make_identity(ip))return fail("TLS identity generation failed");
-    if(mode==PanelMode::AccessPoint&&!WiFi.softAP(session->ssid,session->password,1,0,1))return fail("AP start failed");
+    if(mode==PanelMode::AccessPoint){
+        if(!WiFi.softAP(session->ssid,session->password,1,0,1))return fail("AP start failed");
+        if(WiFi.softAPIP()!=ip)return fail("AP address mismatch");
+    }
     session->ip=ip_number(ip);session->mask=mode==PanelMode::AccessPoint?0xffffff00:ip_number(WiFi.subnetMask());
     if(!session->ip||!session->mask)return fail("No local IP");
     snprintf(session->address,sizeof(session->address),"https://%u.%u.%u.%u",ip[0],ip[1],ip[2],ip[3]);

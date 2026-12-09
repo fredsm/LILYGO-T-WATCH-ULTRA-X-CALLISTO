@@ -7,6 +7,12 @@ destructive tests.**
 
 ## Acceptance checks
 
+- Start AP; verify HTTPS at `192.168.16.1`, DHCP in `192.168.16.0/24`, and a
+  ten-character alphanumeric password. Save the WiFi network on a phone, stop
+  and restart Panel, then reboot the watch and repeat. Verify the same SSID and
+  password reconnect, but a new pairing code and TLS certificate are generated.
+  Verify LAN mode still uses the connected network address.
+
 - Pair using the six-digit code and Vault Panel credentials. Wrong credentials or
   code must fail. View-only sessions cannot change tools, files, or PIN approvals.
 - Switch between every sidebar group 30 times; include SD, Vault, Layout, API,
