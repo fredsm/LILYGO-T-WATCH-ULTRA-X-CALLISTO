@@ -1,5 +1,6 @@
 #include "../../src/map_pmtiles_provider.h"
 #include "../../src/map_archive.h"
+#include "../../src/map_attribution.h"
 #include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
 #include "../../src/map_tile_loader.h"
@@ -122,5 +123,13 @@ int main(){
     CHECK(write("/map/1/1/1.png",Bytes(png,png+sizeof(png))));
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
-    storage_sim_defer(false);return 0;
+    cancel_tiles();
+    const char json[]="{\"nested\":{\"attribution\":\"ignore\"},\"attribution\":\"<a href=\\\"https://example.org\\\">Map data</a> \\u00a9 Test\"}";
+    char credit[192];CHECK(extract_attribution(reinterpret_cast<const uint8_t*>(json),sizeof(json)-1,credit,sizeof(credit)));
+    CHECK(!std::strcmp(credit,"Map data (c) Test"));
+    const char text[]="name: test\nattribution: Legacy source\n";
+    CHECK(write("/map/attribution.txt",Bytes(text,text+sizeof(text)-1)));
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels&&!std::strcmp(result.attribution,"Legacy source"));std::free(result.pixels);
+    cancel_tiles();storage_sim_defer(false);return 0;
 }

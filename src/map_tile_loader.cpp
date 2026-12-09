@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <cstring>
 namespace maps {
 namespace {
 struct Request {TileKey key;uint32_t generation,epoch;};
@@ -15,6 +16,9 @@ bool pending=false;
 uint32_t submitted_epoch=0;
 TileKey submitted_key{};
 TileResult result;
+uint32_t credit_generation=0,credit_epoch=0;
+bool credit_valid=false;
+char credit[384]{};
 bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     const auto& job=*static_cast<const Request*>(payload);
@@ -24,6 +28,10 @@ bool load(const char*,const void* payload,size_t bytes){
     {
         StorageAccess lease;
         result.status=lease?read_offline_tile(job.key,data,size,&encoding):TileStatus::Retry;
+        if(lease&&(!credit_valid||credit_generation!=job.generation||credit_epoch!=job.epoch)){
+            read_map_attribution(credit,sizeof(credit));credit_generation=job.generation;credit_epoch=job.epoch;credit_valid=true;
+        }
+        if(lease)std::memcpy(result.attribution,credit,sizeof(credit));
     }
     if(result.status==TileStatus::Ready){
         if(job.epoch==epoch.load(std::memory_order_acquire))

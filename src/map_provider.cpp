@@ -3,6 +3,7 @@
 #include "storage_manager.h"
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
 namespace maps {
 namespace {
 class LegacyPngProvider final : public Provider {
@@ -25,6 +26,14 @@ public:
         buf[n]=0;f.close();double lat,lon;
         if(sscanf(buf,"%lf,%lf",&lat,&lon)==2&&std::isfinite(lat)&&std::isfinite(lon)&&std::fabs(lat)<=map_geometry::max_lat&&std::fabs(lon)<=180){meta.region={lat,lon};meta.has_region=true;}
     }
+        auto credit=SD.open("/map/attribution.txt",FILE_READ);
+        if(credit){
+            char line[256];unsigned lines=0;
+            while(credit.available()&&lines++<64){
+                size_t n=0;while(credit.available()){int c=credit.read();if(c<0||c=='\n')break;if(n<sizeof(line)-1)line[n++]=char(c);}
+                line[n]=0;if(!std::strncmp(line,"attribution: ",13)){std::snprintf(meta.attribution,sizeof(meta.attribution),"%s",line+13);break;}
+            }credit.close();
+        }
         return meta;
     }
     bool tile_path(TileKey key,char* out,size_t size) override {

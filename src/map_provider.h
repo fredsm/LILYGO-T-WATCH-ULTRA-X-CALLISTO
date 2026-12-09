@@ -16,6 +16,7 @@ struct Metadata {
     int min_zoom=0,max_zoom=maps::max_zoom;
     bool has_region=false;
     map_geometry::Coordinate region{};
+    char attribution[192]{};
 };
 inline bool png_path(TileKey key,char* out,size_t size){
     if(!out||!size)return false;

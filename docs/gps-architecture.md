@@ -94,3 +94,6 @@ Split-file validation now scans all parts once per worker cache session; later r
 
 ### Vector rendering efficiency
 The renderer parses and classifies a tile once, then draws the collected feature spans in stable style order instead of reparsing protobuf for each paint pass. The temporary PSRAM draw list is bounded to 16,384 recognized features and sized from the encoded input. Spans borrow the input tile until rendering completes. Over-limit tiles are rejected without publishing partial pixels.
+
+### Map credits
+The worker reads top-level PMTiles JSON attribution (including gzip) and legacy `/map/attribution.txt` attribution lines. Credits are combined and displayed in a small scrolling label; HTML tags are stripped, copyright normalized, and output bounded. Credits are cached for a request session and cleared on map close. Other non-ASCII characters and long attributions may be shortened; preserve the complete original metadata and license alongside map packs. No arbitrary HTML rendering or network requests.

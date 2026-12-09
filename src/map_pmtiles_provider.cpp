@@ -1,6 +1,8 @@
 #include "map_pmtiles_provider.h"
 #include "pmtiles_reader.h"
 #include "map_archive.h"
+#include "map_attribution.h"
+#include <cstring>
 #include "map_png_decoder.h"
 #include "storage_manager.h"
 #include <SD.h>
@@ -94,6 +96,22 @@ void begin_pmtiles_cache(uint32_t generation,uint32_t epoch){
     if(!cache_enabled||cache_generation!=generation||cache_epoch!=epoch){reset_cache();cache_generation=generation;cache_epoch=epoch;cache_enabled=true;}
 }
 DirectoryCacheStats pmtiles_cache_stats(){return stats;}
+void read_map_attribution(char* out,size_t capacity){
+    if(!out||!capacity)return;out[0]=0;
+    Archive file;Header h;
+    if(file.open(cache_enabled?&validation:nullptr)&&header(file,h)&&supported(h)){
+        uint8_t* data=nullptr;size_t bytes=0;
+        if(read_section(file,h.metadata,h.internal_compression,max_directory_bytes,data,bytes)==TileStatus::Ready){
+            extract_attribution(data,bytes,out,capacity);std::free(data);
+        }
+    }
+    file.close();
+    const auto legacy=legacy_png_provider().metadata();
+    if(legacy.attribution[0]&&std::strcmp(out,legacy.attribution)){
+        const size_t n=std::strlen(out);
+        if(n<capacity-1)std::snprintf(out+n,capacity-n,"%s%s",n?" | ":"",legacy.attribution);
+    }
+}
 Metadata pmtiles_metadata(){
     Metadata meta;
     Archive file;if(!file.open())return meta;

@@ -49,6 +49,7 @@ static lv_obj_t *marker;
 static lv_obj_t *info_badge;
 static lv_obj_t *info_label;
 static lv_obj_t *status_label;
+static lv_obj_t *credit_label;
 static lv_obj_t *zoom_in_btn, *zoom_out_btn, *recentre_btn;
 static lv_obj_t *pin_dot,*pin_label,*route_line,*nav_badge,*nav_label,*pin_center_btn,*pick_btn,*pick_label,*region_btn,*crosshair,*nav_arrow;
 static lv_point_precise_t line_points[2],arrow_points[5];
@@ -122,6 +123,10 @@ static void accept_tile(maps::TileResult& result){
     if(result.generation!=media_generation||!media_available||!wanted(result.key)||result.status==maps::TileStatus::Cancelled){
         free(result.pixels);return;
     }
+    if(credit_label&&result.attribution[0]){
+        if(std::strcmp(lv_label_get_text(credit_label),result.attribution))lv_label_set_text(credit_label,result.attribution);
+        lv_obj_clear_flag(credit_label,LV_OBJ_FLAG_HIDDEN);
+    }
     int index=find_tile(result.key);
     if(index>=0){free(result.pixels);return;}
     maps::CacheRecord records[CACHE_TILES];
@@ -194,6 +199,7 @@ static double s_view_lon   = 0;
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(){
     maps::cancel_tiles();
+    if(credit_label){lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);}
     for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
     for(unsigned i=0;i<CACHE_TILES;++i)erase_cache(i);
     loaded_tiles=0;waiting_tiles=false;retry_waiting=false;submit_retry_at=0;
@@ -739,6 +745,14 @@ void map_screen_create()
     lv_obj_set_style_text_font(info_label, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_label_set_text(info_label, "MAPS");
     lv_obj_center(info_label);
+
+    credit_label=lv_label_create(map_screen);
+    lv_obj_set_width(credit_label,270);lv_label_set_long_mode(credit_label,LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_text_font(credit_label,&lv_font_montserrat_14,0);
+    lv_obj_set_style_text_color(credit_label,lv_color_white(),0);
+    lv_obj_set_style_bg_color(credit_label,lv_color_black(),0);lv_obj_set_style_bg_opa(credit_label,LV_OPA_80,0);
+    lv_obj_align(credit_label,LV_ALIGN_CENTER,0,110);lv_obj_clear_flag(credit_label,LV_OBJ_FLAG_CLICKABLE);
+    lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);
 
     // Status overlay shown when there is no GPS fix.
     status_label = lv_label_create(map_screen);
