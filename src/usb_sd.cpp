@@ -2,6 +2,8 @@
 #include "usb_sd.h"
 #include "usb_sd_transfer.h"
 #include "usb_sd_host_access.h"
+#include "usb_sd_read_window.h"
+#include <new>
 #include "task_policy.h"
 #include "memory_manager.h"
 #include <cstdlib>
@@ -31,7 +33,19 @@ static std::atomic<uint32_t> s_release_at{0};
 static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
 static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0},s_late_io{0};
 static std::atomic<bool> s_ejected{false};
-static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{4000000};
+static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{USB_SD_START_CLOCK_HZ};
+static std::atomic<uint32_t> s_mount_start{0},s_ready_ms{UINT32_MAX},s_first_read_ms{UINT32_MAX};
+static std::atomic<uint32_t> s_read_kib_s{0},s_write_kib_s{0},s_cache_hits{0},s_batch_reads{0},s_batch_fallbacks{0};
+// Only the serialized MSC task updates these totals; the UI resets them
+// before publishing a new medium, after the preceding leases have drained.
+struct TransferMeter {
+    uint64_t bytes=0,us=0;
+    uint32_t sample(uint32_t size,uint32_t elapsed){
+        bytes+=size;us+=elapsed?elapsed:1;
+        return uint32_t((bytes*1000000)/us/1024);
+    }
+};
+static TransferMeter s_read_meter,s_write_meter;
 static std::atomic<bool> s_empty_probed{false},s_media_changed{false},s_preparing{false};
 static std::atomic<bool> s_reconnecting{false};
 // UI task only: a new export after a previous one gets a fresh USB session.
@@ -45,6 +59,7 @@ struct BootCache {
     uint8_t bytes[2][USB_SD_SECTOR_SIZE];
     uint32_t partition;
     bool valid;
+    UsbSdReadWindow window;
 };
 static BootCache* s_cache=nullptr;
 static std::atomic<uint32_t> s_boot_lba{UINT32_MAX};
@@ -60,10 +75,10 @@ static std::atomic<bool> s_latched{false};
 static std::atomic<uint8_t> s_raw_fault{0};
 static unsigned s_consecutive_failures=0; // worker only
 static bool s_radio_paused=false; // UI only; retained until FAT remount
-enum class RawOp : uint8_t { Read, Write, Sync };
+enum class RawOp : uint8_t { Read, ReadMany, Write, Sync };
 struct RawRequest {
     uint8_t* data;
-    uint32_t sector;
+    uint32_t sector,count;
     RawOp op;
     bool ok;
 };
@@ -88,22 +103,22 @@ static bool read_physical(uint8_t* data,uint32_t sector,bool probe=false){
     // The caller holds an SD lease for the whole command. A host command
     // admitted before eject must finish, even when the medium is now hidden.
     if(!storage_stats().media||(probe&&s_stop_requested.load()))return false;
-    // During preflight try 4, 2 and 1 MHz. During a host command allow
-    // only one retry; the subsequent command inherits the reduced clock.
-    unsigned retries=probe?2:1;
+    // During preflight try 8, 4, 2 and 1 MHz. During a host command allow
+    // only one retry; subsequent commands inherit the reduced clock.
+    unsigned retries=probe?3:1;
     do{
         if(SD.readRAW(data,sector))return true;
         s_raw_fault.store(SD.rawError());
         s_failed_sector.store(sector);
         auto clock=s_clock_limit.load();
-        if(clock>1000000)s_clock_limit.store(clock/2);
+        if(clock>USB_SD_MIN_CLOCK_HZ)s_clock_limit.store(usb_sd_slower_clock(clock));
         if(!retries--||!storage_stats().media||(probe&&s_stop_requested.load()))return false;
         ++s_retries;
     }while(true);
 }
-static bool raw_request(uint8_t* data,uint32_t sector,RawOp op){
+static bool raw_request(uint8_t* data,uint32_t sector,RawOp op,uint32_t count=1){
     if(!s_worker_alive.load()||!storage_usb_owned())return false;
-    s_raw={data,sector,op,false};
+    s_raw={data,sector,count,op,false};
     xSemaphoreGive(s_request);
     // The worker owns the request until completion. A timed-out caller
     // must not return its stack buffer while SPI could still write to it.
@@ -113,12 +128,21 @@ static bool raw_request(uint8_t* data,uint32_t sector,RawOp op){
 static bool read_cached(uint8_t* data,uint32_t sector){
     if(!storage_stats().media)return false;
     if(s_cache&&s_cache->valid){
-        if(sector==0){memcpy(data,s_cache->bytes[0],USB_SD_SECTOR_SIZE);return true;}
+        if(sector==0){memcpy(data,s_cache->bytes[0],USB_SD_SECTOR_SIZE);++s_cache_hits;return true;}
         if(s_cache->partition&&sector==s_cache->partition){
-            memcpy(data,s_cache->bytes[1],USB_SD_SECTOR_SIZE);return true;
+            memcpy(data,s_cache->bytes[1],USB_SD_SECTOR_SIZE);++s_cache_hits;return true;
         }
     }
-    return raw_request(data,sector,RawOp::Read);
+    auto one=[](uint8_t* out,uint32_t lba){return raw_request(out,lba,RawOp::Read);};
+    auto many=[](uint8_t* out,uint32_t lba,uint32_t n){
+        if(raw_request(out,lba,RawOp::ReadMany,n)){++s_batch_reads;return true;}
+        ++s_batch_fallbacks;
+        return false;
+    };
+    if(!s_cache)return one(data,sector);
+    const auto source=s_cache->window.read(data,sector,s_sectors.load(),one,many);
+    if(source==UsbSdReadSource::Cache)++s_cache_hits;
+    return source!=UsbSdReadSource::Failed;
 }
 static bool prepare_raw(){
     if(s_stop_requested.load()||!storage_stats().media)return false;
@@ -151,13 +175,18 @@ static void preflight(void*){
             alignas(4) uint8_t scratch[USB_SD_SECTOR_SIZE];
             auto verify=[&](uint32_t lba,unsigned slot){
                 s_boot_lba.store(lba);
-                if(!read_physical(scratch,lba,true)){s_fault.store(Fault::ProbeRead);return false;}
-                memcpy(s_cache->bytes[slot],scratch,sizeof(scratch));
-                if(!read_physical(scratch,lba,true)){s_fault.store(Fault::ProbeRead);return false;}
-                if(memcmp(s_cache->bytes[slot],scratch,sizeof(scratch))){
-                    s_failed_sector.store(lba);s_fault.store(Fault::ProbeMismatch);return false;
+                for(;;){
+                    if(!read_physical(scratch,lba,true)){s_fault.store(Fault::ProbeRead);return false;}
+                    memcpy(s_cache->bytes[slot],scratch,sizeof(scratch));
+                    if(!read_physical(scratch,lba,true)){s_fault.store(Fault::ProbeRead);return false;}
+                    if(!memcmp(s_cache->bytes[slot],scratch,sizeof(scratch)))return true;
+                    s_failed_sector.store(lba);
+                    auto clock=s_clock_limit.load();
+                    if(clock<=USB_SD_MIN_CLOCK_HZ||s_stop_requested.load()){
+                        s_fault.store(Fault::ProbeMismatch);return false;
+                    }
+                    s_clock_limit.store(usb_sd_slower_clock(clock));++s_retries;
                 }
-                return true;
             };
             if(verify(0,0)&&!s_stop_requested.load()){
                 s_cache->partition=usb_sd_partition_start(s_cache->bytes[0],s_sectors.load());
@@ -186,7 +215,13 @@ static void preflight(void*){
             if(s_worker_stop.load())break;
             s_raw.ok=false;
             if(storage_usb_owned()&&storage_stats().media&&!s_latched.load()){
-                if(s_raw.op==RawOp::Read)s_raw.ok=read_physical(s_raw.data,s_raw.sector);
+                if(s_raw.op==RawOp::ReadMany){
+                    // Speculative CMD18 is optional. The framework marks an
+                    // unsuccessful multi-read uninitialized; the demand read
+                    // below can recover with the original single-sector path.
+                    s_raw.ok=SD.readRAWBlocks(s_raw.data,s_raw.sector,s_raw.count);
+                    if(!s_raw.ok&&s_clock_limit.load()>4000000)s_clock_limit.store(4000000);
+                }else if(s_raw.op==RawOp::Read)s_raw.ok=read_physical(s_raw.data,s_raw.sector);
                 else if(s_raw.op==RawOp::Write){
                     // A successful WRITE10 must mean the card accepted and
                     // completed programming; no retry of ambiguous writes.
@@ -194,7 +229,7 @@ static void preflight(void*){
                     if(!s_raw.ok)s_failed_sector.store(s_raw.sector);
                 }else s_raw.ok=SD.syncRAW();
                 if(s_raw.ok)s_consecutive_failures=0;
-                else{
+                else if(s_raw.op!=RawOp::ReadMany){
                     if(s_raw.op!=RawOp::Read)s_raw_fault.store(SD.rawError());
                     if(++s_consecutive_failures>=3||s_raw.op!=RawOp::Read)s_latched.store(true);
                 }
@@ -221,9 +256,10 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
         tud_msc_set_sense(0,SCSI_SENSE_NOT_READY,0x04,0);return -1;
     }
     s_host_seen.store(true);
+    const uint32_t io_start=micros();
     // Any host write invalidates the startup cache, even on failure.
     auto write=[](uint8_t* data,uint32_t sector){
-        if(s_cache)s_cache->valid=false;
+        if(s_cache){s_cache->valid=false;s_cache->window.invalidate();}
         if(!storage_stats().media)return false;
         return raw_request(data,sector,RawOp::Write);
     };
@@ -235,7 +271,13 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
         case UsbSdTransferResult::Write:return fail_io(Fault::Write,SCSI_SENSE_MEDIUM_ERROR,0x0c);
         default:break;
     }
-    if(writing)++s_writes;else ++s_reads;
+    const uint32_t elapsed=uint32_t(micros()-io_start);
+    if(writing){++s_writes;s_write_kib_s.store(s_write_meter.sample(size,elapsed));}
+    else{
+        ++s_reads;s_read_kib_s.store(s_read_meter.sample(size,elapsed));
+        uint32_t unset=UINT32_MAX;
+        s_first_read_ms.compare_exchange_strong(unset,uint32_t(millis()-s_mount_start.load()));
+    }
     s_media_changed.store(false);
     s_last_io_ms.store(millis());
     return int32_t(size);
@@ -346,7 +388,10 @@ bool usb_sd_start()
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount()||s_worker_alive.load())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_latched.store(false);s_consecutive_failures=0;s_raw_fault.store(0);
-    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
+    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=USB_SD_START_CLOCK_HZ;s_fault.store(Fault::None);
+    s_mount_start=millis();s_ready_ms=UINT32_MAX;s_first_read_ms=UINT32_MAX;
+    s_read_kib_s=0;s_write_kib_s=0;s_cache_hits=0;s_batch_reads=0;s_batch_fallbacks=0;
+    s_read_meter=TransferMeter{};s_write_meter=TransferMeter{};
     storage_release_image_cache();
     if(!storage_idle()||!storage_stats().accepting){s_fault.store(Fault::Busy);return false;}
     if(!radio_control_usb_pause()){s_fault.store(Fault::RadioBusy);return false;}
@@ -376,7 +421,7 @@ bool usb_sd_start()
     if(!s_cache||!tw_memory::optional_stack_ready(8192,false)){
         free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
     }
-    s_cache->partition=0;s_cache->valid=false;
+    new(s_cache) BootCache{};
     if(!s_request)s_request=xSemaphoreCreateBinaryStatic(&s_request_mem);
     if(!s_done)s_done=xSemaphoreCreateBinaryStatic(&s_done_mem);
     if(!s_request||!s_done){
@@ -418,6 +463,7 @@ bool usb_sd_preparing(){return s_preparing.load()||s_reconnecting.load();}
 static void publish_medium(bool notify_change){
     const bool probed=s_empty_probed.exchange(false);
     s_media_changed.store(notify_change&&probed&&tud_mounted());
+    s_ready_ms.store(uint32_t(millis()-s_mount_start.load()));
     s_running.store(true);s_msc.mediaPresent(true);
     s_exported_once=true;
 }
@@ -534,5 +580,5 @@ UsbSdDiagnostics usb_sd_diagnostics()
             case 7:hint="SD write rejected";break;
         }
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load()};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load()};
 }

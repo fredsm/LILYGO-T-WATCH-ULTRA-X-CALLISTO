@@ -5,9 +5,14 @@
 #include <limits.h>
 
 // TinyUSB offsets are byte offsets within the starting logical block.
-// The SPI SD driver exposes exactly one 512-byte sector at a time.
+// The SPI SD driver uses 512-byte logical sectors.
 enum class UsbSdTransferResult { Ok, Range, Read, Write };
 constexpr uint32_t USB_SD_SECTOR_SIZE=512;
+constexpr uint32_t USB_SD_START_CLOCK_HZ=8000000;
+constexpr uint32_t USB_SD_MIN_CLOCK_HZ=1000000;
+constexpr uint32_t usb_sd_slower_clock(uint32_t hz){
+    return hz>USB_SD_MIN_CLOCK_HZ?hz/2:USB_SD_MIN_CLOCK_HZ;
+}
 
 // Read the first usable primary partition's start from a conventional MBR.
 // Superfloppy/blank/unknown layouts may have no partition table; sector 0

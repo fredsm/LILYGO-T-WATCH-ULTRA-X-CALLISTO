@@ -1,4 +1,5 @@
 #include "../../src/usb_sd_transfer.h"
+#include "../../src/usb_sd_read_window.h"
 #include <array>
 #include <cstdio>
 #include <algorithm>
@@ -48,5 +49,44 @@ int main(){
     CHECK(usb_sd_transfer(3,0,1,buf.data(),10,true,read,write)==R::Read&&writes==nw);
     fail_read=false;fail_write=true;
     CHECK(usb_sd_transfer(3,0,0,buf.data(),512,true,read,write)==R::Write);
+    CHECK(usb_sd_slower_clock(USB_SD_START_CLOCK_HZ)==4000000);
+    CHECK(usb_sd_slower_clock(4000000)==2000000);
+    CHECK(usb_sd_slower_clock(2000000)==1000000);
+    CHECK(usb_sd_slower_clock(1000000)==1000000);
+    UsbSdReadWindow window{};
+    unsigned singles=0,batches=0;
+    bool fail_batch=false,fail_single=false;
+    uint32_t batch_size=0;
+    auto one=[&](uint8_t* p,uint32_t lba){
+        ++singles;if(fail_single)return false;memset(p,uint8_t(lba),512);return true;
+    };
+    auto many=[&](uint8_t* p,uint32_t lba,uint32_t count){
+        ++batches;batch_size=count;
+        if(reinterpret_cast<uintptr_t>(p)%4||count<2||count>4||lba+count>12)return false;
+        for(uint32_t i=0;i<count;++i)memset(p+i*512,uint8_t(lba+i),512);
+        return !fail_batch;
+    };
+    using S=UsbSdReadSource;
+    CHECK(window.read(buf.data(),0,12,one,many)==S::Single);
+    CHECK(window.read(buf.data(),1,12,one,many)==S::Batch&&batch_size==4);
+    CHECK(window.read(buf.data(),2,12,one,many)==S::Cache&&buf[0]==2);
+    CHECK(window.read(buf.data(),4,12,one,many)==S::Cache&&buf[511]==4);
+    CHECK(window.read(buf.data(),5,12,one,many)==S::Batch&&buf[0]==5);
+    CHECK(singles==1&&batches==2);
+    window.invalidate(); // after a write, the old prefetched bytes are unavailable
+    CHECK(window.read(buf.data(),6,12,one,many)==S::Single&&singles==2);
+    fail_batch=true;
+    CHECK(window.read(buf.data(),7,12,one,many)==S::Single&&buf[0]==7);
+    CHECK(!window.batch_enabled&&batches==3);
+    CHECK(window.read(buf.data(),8,12,one,many)==S::Single&&batches==3);
+    window.invalidate();
+    CHECK(!window.batch_enabled&&window.read(buf.data(),9,12,one,many)==S::Single);
+    fail_single=true;
+    CHECK(window.read(buf.data(),10,12,one,many)==S::Failed);
+    CHECK(window.read(buf.data(),12,12,one,many)==S::Failed);
+    window=UsbSdReadWindow{};fail_single=false;fail_batch=false;
+    CHECK(window.read(buf.data(),9,12,one,many)==S::Single);
+    CHECK(window.read(buf.data(),10,12,one,many)==S::Batch&&batch_size==2);
+    CHECK(window.read(buf.data(),11,12,one,many)==S::Cache&&buf[0]==11);
     return 0;
 }

@@ -163,6 +163,51 @@ bool sd_read_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)
     if (pdrv >= FF_VOLUMES || !s_cards[pdrv]) return false;
     return ff_sd_write(pdrv, buffer, sector, 1) == ESP_OK;""")
 
+def patch_sd_bulk_api(root):
+    """Expose small raw-only CMD18 reads; failed batches force card recovery."""
+    def replace(path, old, new):
+        p = root / path
+        src = p.read_text(encoding="utf-8")
+        if new in src:
+            return
+        if src.count(old) != 1:
+            raise RuntimeError(f"Unexpected SD bulk API anchor in {p}")
+        p.write_text(src.replace(old, new, 1), encoding="utf-8")
+
+    replace("SD.h", "    bool readRAW(uint8_t* buffer, uint32_t sector);",
+            """    bool readRAW(uint8_t* buffer, uint32_t sector);
+    bool readRAWBlocks(uint8_t* buffer, uint32_t sector, uint32_t count);""")
+    replace("sd_diskio.h", "bool sd_read_raw(uint8_t pdrv, uint8_t* buffer, uint32_t sector);",
+            """bool sd_read_raw(uint8_t pdrv, uint8_t* buffer, uint32_t sector);
+bool sd_read_raw_blocks(uint8_t pdrv, uint8_t* buffer, uint32_t sector, uint32_t count);""")
+    replace("SD.cpp", "bool SDFS::writeRAW(uint8_t* buffer, uint32_t sector)",
+            """bool SDFS::readRAWBlocks(uint8_t* buffer, uint32_t sector, uint32_t count)
+{
+    return sd_read_raw_blocks(_pdrv, buffer, sector, count);
+}
+
+bool SDFS::writeRAW(uint8_t* buffer, uint32_t sector)""")
+    replace("sd_diskio.cpp", "bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)",
+            """bool sd_read_raw_blocks(uint8_t pdrv, uint8_t* buffer, uint32_t sector, uint32_t count)
+{
+    twatch_sd_fault = 0;
+    if (pdrv >= FF_VOLUMES || !s_cards[pdrv] || !buffer ||
+        (reinterpret_cast<uintptr_t>(buffer) & 3) || count < 2 || count > 4) return false;
+    auto* card = s_cards[pdrv];
+    // USB read-ahead is raw-only and CRC-checked. Never batch a FAT/VFS
+    // operation or publish speculative data without the driver's CRC.
+    if (card->base_path || !card->supports_crc || (card->status & STA_NOINIT) ||
+        sector >= card->sectors || count > card->sectors - sector) return false;
+    if (ff_sd_read(pdrv, buffer, sector, count) == RES_OK) return true;
+    // A failed CMD18/STOP can leave the command state unknown. The existing
+    // sd_read_raw recovery path reinitializes and checks unchanged geometry.
+    card->status |= STA_NOINIT;
+    return false;
+}
+
+bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)""")
+
+
 try:
     Import("env")
 except NameError:
@@ -175,3 +220,4 @@ else:
     sd_root = Path(framework) / "libraries/SD/src"
     patch_sd_driver(sd_root / "sd_diskio.cpp")
     patch_sd_raw_api(sd_root)
+    patch_sd_bulk_api(sd_root)

@@ -30,5 +30,24 @@ class PatchTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 patch.patch_clients(root)
 
+    def test_raw_bulk_api_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = {
+                "SD.h": "    bool readRAW(uint8_t* buffer, uint32_t sector);\n",
+                "sd_diskio.h": "bool sd_read_raw(uint8_t pdrv, uint8_t* buffer, uint32_t sector);\n",
+                "SD.cpp": "bool SDFS::writeRAW(uint8_t* buffer, uint32_t sector)\n",
+                "sd_diskio.cpp": "bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)\n",
+            }
+            for name, content in sources.items():
+                (root / name).write_text(content)
+            patch.patch_sd_bulk_api(root)
+            first = {name: (root / name).read_text() for name in sources}
+            patch.patch_sd_bulk_api(root)
+            self.assertEqual(first, {name: (root / name).read_text() for name in sources})
+            self.assertIn("count > 4", first["sd_diskio.cpp"])
+            self.assertIn("card->base_path || !card->supports_crc", first["sd_diskio.cpp"])
+            self.assertIn("card->status |= STA_NOINIT", first["sd_diskio.cpp"])
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,8 @@ static lv_obj_t *card_label;
 static lv_obj_t *usage_label;
 static lv_obj_t *io_label;
 static lv_obj_t *retry_label;
+static lv_obj_t *timing_label;
+static lv_obj_t *rate_label;
 static lv_obj_t *start_btn;
 static lv_obj_t *start_label;
 static bool s_confirm_eject=false;
@@ -184,6 +186,13 @@ static void refresh()
         lv_label_set_text_fmt(retry_label,"Retry:%lu  LBA:%lu  %lu MHz",(unsigned long)io.retries,(unsigned long)io.last_failed_sector,(unsigned long)(io.clock_hz/1000000));
     else if(io.boot_lba!=UINT32_MAX)lv_label_set_text_fmt(retry_label,"Check LBA:%lu  %lu MHz",(unsigned long)io.boot_lba,(unsigned long)(io.clock_hz/1000000));
     else lv_label_set_text_fmt(retry_label,"Retry:%lu  SPI limit:%lu MHz",(unsigned long)io.retries,(unsigned long)(io.clock_hz/1000000));
+    char ready[20]="--",first[20]="--";
+    if(io.ready_ms!=UINT32_MAX)snprintf(ready,sizeof(ready),"%lu ms",(unsigned long)io.ready_ms);
+    if(io.first_read_ms!=UINT32_MAX)snprintf(first,sizeof(first),"%lu ms",(unsigned long)io.first_read_ms);
+    lv_label_set_text_fmt(timing_label,"Ready: %s  First read: %s",ready,first);
+    lv_label_set_text_fmt(rate_label,"R/W: %lu/%lu KiB/s  C:%lu B:%lu%s",
+        (unsigned long)io.read_kib_s,(unsigned long)io.write_kib_s,
+        (unsigned long)io.cache_hits,(unsigned long)io.batch_reads,io.batch_fallbacks?" (off)":"");
     update_status();
 }
 
@@ -312,10 +321,20 @@ void usb_sd_screen_create()
     lv_obj_set_style_text_color(retry_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
     lv_obj_align(retry_label,LV_ALIGN_TOP_MID,0,194);
 
+    timing_label=lv_label_create(usb_sd_screen);
+    lv_obj_set_style_text_font(timing_label,&lv_font_montserrat_14,LV_PART_MAIN);
+    lv_obj_set_style_text_color(timing_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
+    lv_obj_align(timing_label,LV_ALIGN_TOP_MID,0,214);
+
+    rate_label=lv_label_create(usb_sd_screen);
+    lv_obj_set_style_text_font(rate_label,&lv_font_montserrat_14,LV_PART_MAIN);
+    lv_obj_set_style_text_color(rate_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
+    lv_obj_align(rate_label,LV_ALIGN_TOP_MID,0,232);
+
     // Mount / Unmount button
     start_btn = make_button(usb_sd_screen, "MOUNT", 220, 64,
                             lv_color_make(0x00, 0xAA, 0x44));
-    lv_obj_align(start_btn, LV_ALIGN_TOP_MID, 0, 224);
+    lv_obj_align(start_btn, LV_ALIGN_TOP_MID, 0, 258);
     start_label = lv_obj_get_child(start_btn, 0);
     lv_obj_add_event_cb(start_btn, on_start_stop, LV_EVENT_CLICKED, NULL);
 
@@ -329,8 +348,8 @@ void usb_sd_screen_create()
     lv_label_set_text(note,
         "MOUNT pauses watch SD, LoRa and NFC access. Stop active radio tools first.\n\n"
         "Safely eject on the computer first. If still mounted, tap UNMOUNT, then CONFIRM. Wait for Ready.\n\n"
-        "If not detected, reconnect the USB cable.");
-    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 300);
+        "C: cache hits. B: bulk reads (off = fallback).\nIf not detected, reconnect the USB cable.");
+    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 330);
 
     lv_timer_create(on_refresh, 500, NULL);
 }

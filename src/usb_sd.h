@@ -37,6 +37,9 @@ struct UsbSdDiagnostics {
     uint32_t retries,last_failed_sector,clock_hz,boot_lba;
     bool fault_latched;
     uint32_t late_io; // READ/WRITE rejected after eject; not transport errors
+    uint32_t ready_ms,first_read_ms; // elapsed since MOUNT, UINT32_MAX until measured
+    uint32_t read_kib_s,write_kib_s; // payload / callback service time, not host wall time
+    uint32_t cache_hits,batch_reads,batch_fallbacks;
 };
 uint32_t usb_sd_spi_limit_hz();
 UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access
