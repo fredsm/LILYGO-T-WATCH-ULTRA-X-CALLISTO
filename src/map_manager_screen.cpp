@@ -1,0 +1,145 @@
+#include "map_manager_screen.h"
+#include "map_scope.h"
+#include "map_screen.h"
+#include "storage_manager.h"
+#include "edge_navigation.h"
+#include <lvgl.h>
+#include <atomic>
+#include <cstring>
+#include <cstdio>
+#include <new>
+namespace {
+using namespace maps;
+lv_obj_t* screen=nullptr;
+Scope draft;
+char folder[scope_path_capacity]="/map";
+unsigned page=0;
+FolderPage listing;
+ScopedCatalog* catalog=nullptr;
+enum class View:uint8_t{Folders,Layers};
+View view=View::Folders;
+struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;};
+std::atomic<bool> done{false};
+bool busy=false,ok=false,loaded=false,dirty=false;
+uint32_t generation=0;
+const char* message="";
+void render();
+void request();
+bool work(const char*,const void* data,size_t size){
+    if(size!=sizeof(Job))return false;
+    const auto& job=*static_cast<const Job*>(data);StorageAccess access;
+    if(!access)return false;
+    if(job.view==View::Folders)return list_folders(job.folder,job.page,listing);
+    if(!catalog)return false;
+    return scan_scope(job.scope,*catalog);
+}
+void complete(bool success){ok=success;done.store(true,std::memory_order_release);}
+void release_catalog(){if(catalog){catalog->~ScopedCatalog();free(catalog);catalog=nullptr;}}
+void request(){
+    if(busy)return;loaded=false;
+    if(view==View::Layers&&!catalog){
+        auto* mem=storage_allocate(sizeof(ScopedCatalog));
+        if(!mem){message="Not enough memory for layer list.";render();return;}
+        catalog=new(mem) ScopedCatalog{};
+    }
+    auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));
+    if(!job){message="Not enough memory. Retry.";render();return;}
+    new(job) Job{};job->scope=draft;std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=view;
+    generation=storage_stats().media_generation;done.store(false,std::memory_order_relaxed);busy=true;
+    if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,generation,complete)){
+        busy=false;message="SD unavailable or busy. Retry.";
+    }else message="Reading SD...";
+    render();
+}
+lv_obj_t* label(const char* text,uint32_t color=0xe0e8eb){
+    auto* l=lv_label_create(screen);lv_obj_set_width(l,350);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(l,lv_color_hex(color),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_14,0);lv_label_set_text(l,text);return l;
+}
+void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){
+    auto* b=lv_button_create(screen);lv_obj_set_size(b,350,44);
+    lv_obj_set_style_bg_color(b,lv_color_hex(0x174035),0);
+    auto* l=lv_label_create(b);lv_obj_set_width(l,330);lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_label_set_text(l,text);lv_obj_center(l);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(arg));
+    if(busy)lv_obj_add_state(b,LV_STATE_DISABLED);
+}
+unsigned extra_index(const char* p){for(unsigned i=0;i<draft.count;++i)if(!std::strcmp(p,draft.additional[i]))return i;return additional_limit;}
+void remove_extra(unsigned i){if(i>=draft.count)return;for(unsigned j=i+1;j<draft.count;++j)std::memcpy(draft.additional[j-1],draft.additional[j],scope_path_capacity);--draft.count;draft.additional[draft.count][0]=0;}
+void set_primary(lv_event_t*){remove_extra(extra_index(folder));std::snprintf(draft.primary,sizeof(draft.primary),"%s",folder);dirty=true;render();}
+void toggle_extra(lv_event_t*){
+    unsigned i=extra_index(folder);
+    if(i<draft.count)remove_extra(i);
+    else if(std::strcmp(folder,draft.primary)&&draft.count<additional_limit)std::snprintf(draft.additional[draft.count++],scope_path_capacity,"%s",folder);
+    else {message="Primary folder or additional folder limit.";render();return;}
+    dirty=true;render();
+}
+void parent(lv_event_t*){if(std::strcmp(folder,"/map")){*std::strrchr(folder,'/')=0;page=0;request();}}
+void child(lv_event_t* e){
+    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(i>=listing.count)return;
+    char next[scope_path_capacity];int n=std::snprintf(next,sizeof(next),"%s/%s",folder,listing.names[i]);
+    if(n<0||size_t(n)>=sizeof(next)){message="Folder path too long.";render();return;}
+    std::snprintf(folder,sizeof(folder),"%s",next);page=0;request();
+}
+void apply(lv_event_t*){
+    if(!save_scope(draft)){message="Cannot save map settings.";render();return;}
+    dirty=false;release_catalog();map_screen_manager_return(true);
+}
+void render(){
+    if(!screen)return;lv_obj_clean(screen);
+    label("Map Manager",0x55ddff);
+    label(draft.primary,0x55ddff);
+    for(unsigned i=0;i<draft.count;++i)label(draft.additional[i]);
+    if(*message)label(message,0xffda45);
+    if(busy)return;
+    button("Apply folder settings",apply);
+    button("Basemap preference",[](lv_event_t*){draft.basemap=BasemapPreference((unsigned(draft.basemap)+1)%5);dirty=true;render();});
+    const char* prefs[]={"Vector (default)","Raster","Vector only","Raster only","None"};label(prefs[unsigned(draft.basemap)]);
+    button("Overlap preference",[](lv_event_t*){draft.overlap=OverlapPreference((unsigned(draft.overlap)+1)%3);dirty=true;render();});
+    const char* overlaps[]={"Map priority","Primary folder first","Most specific coverage"};label(overlaps[unsigned(draft.overlap)]);
+    if(view==View::Layers){
+        button("Browse folders",[](lv_event_t*){view=View::Folders;release_catalog();request();});
+        if(loaded&&catalog){
+            char summary[80];std::snprintf(summary,sizeof(summary),"%u discovered layers%s",catalog->count,catalog->truncated?" (limit reached)":"");label(summary);
+            const char* kinds[]={"PMTiles","GPX (Phase 6)","GeoJSON (Phase 6)","KML (Phase 6)"};
+            for(unsigned i=0;i<catalog->count;++i){auto& item=catalog->layers[i];label(kinds[unsigned(item.kind)],0x55ddff);label(item.path);}
+        }
+        return;
+    }
+    button("View discovered layers",[](lv_event_t*){view=View::Layers;request();});
+    label(folder,0x55ddff);
+    button("Use this as primary",set_primary);
+    if(std::strcmp(folder,draft.primary))button(extra_index(folder)<draft.count?"Remove additional folder":"Include additional folder",toggle_extra);
+    if(std::strcmp(folder,"/map"))button("Parent folder",parent);
+    button("Refresh folders",[](lv_event_t*){request();});
+    if(loaded){
+        for(unsigned i=0;i<listing.count;++i)button(listing.names[i],child,i);
+        if(page)button("Previous page",[](lv_event_t*){--page;request();});
+        if(listing.more)button("Next page",[](lv_event_t*){++page;request();});
+    }
+}
+void poll(lv_timer_t*){
+    if(!busy||!done.load(std::memory_order_acquire))return;
+    busy=false;
+    loaded=ok&&generation==storage_stats().media_generation;
+    message=loaded?"":"Unable to read selected folders. Refresh.";
+    if(lv_screen_active()==screen)render();else release_catalog();
+}
+}
+void map_manager_show(){
+    if(busy)return;
+    load_scope(draft);dirty=false;view=View::Folders;page=0;message="";
+    std::snprintf(folder,sizeof(folder),"%s",draft.primary);
+    if(!screen){
+        screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+        lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);
+        lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* input=lv_event_get_indev(e);if(input&&lv_indev_get_gesture_dir(input)==LV_DIR_TOP){edge_navigation_consume_gesture(e);map_manager_back();}},LV_EVENT_GESTURE,nullptr);
+        lv_timer_create(poll,100,nullptr);
+    }
+    lv_scr_load(screen);request();
+}
+bool map_manager_back(){
+    if(!screen||lv_screen_active()!=screen)return false;
+    if(!busy)release_catalog();map_screen_manager_return(false);return true;
+}

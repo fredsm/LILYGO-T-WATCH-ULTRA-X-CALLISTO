@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdlib>
 #include "map_screen.h"
+#include "map_manager_screen.h"
 #include "map_geometry.h"
 #include "map_provider.h"
 #include "map_pmtiles_provider.h"
@@ -786,6 +787,9 @@ void map_screen_create()
     nav_arrow=lv_line_create(nav_badge);lv_obj_set_size(nav_arrow,50,50);lv_obj_align(nav_arrow,LV_ALIGN_LEFT_MID,0,0);
     lv_obj_set_style_line_color(nav_arrow,lv_color_hex(0xFFDA45),0);lv_obj_set_style_line_width(nav_arrow,3,0);lv_obj_clear_flag(nav_arrow,LV_OBJ_FLAG_CLICKABLE);show_obj(nav_arrow,false);
     region_btn=map_button("Region",-105,on_region);
+    lv_obj_add_event_cb(region_btn,[](lv_event_t*){map_manager_show();},LV_EVENT_LONG_PRESSED,nullptr);
+    lv_obj_add_event_cb(info_badge,[](lv_event_t*){map_manager_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_flag(info_badge,LV_OBJ_FLAG_CLICKABLE);
     pin_center_btn=map_button("Pin center",0,on_pin_center);
     pick_btn=map_button("Pick point",105,on_pick,&pick_label);
     lv_obj_add_event_cb(map_screen,[](lv_event_t*){dragged=false;drag_distance=0;},LV_EVENT_PRESSED,nullptr);
@@ -819,7 +823,7 @@ bool map_screen_is_active()
 
 void map_screen_show(){history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
 void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(!map_screen_is_active())return false;if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
+bool map_screen_gps_back(){if(map_manager_back())return true;if(!map_screen_is_active())return false;if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
 void map_screen_stop(){picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
@@ -860,4 +864,10 @@ void map_screen_observation(double lat,double lon){
 void map_screen_history(double lat,double lon){
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
     map_screen_focus(lat,lon);history_origin=true;
+}
+
+void map_screen_manager_return(bool applied){
+    if(gps_origin)gps_manager_acquire(GpsClient::Map);
+    if(applied){s_manual_pan=false;}
+    show_map();
 }

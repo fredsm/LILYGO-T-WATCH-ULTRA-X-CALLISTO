@@ -106,3 +106,6 @@ The offline provider uses the persisted named archive; XYZ is the fallback for m
 
 ### Folder-based scope (revised Phase 4C-D foundation)
 A persisted versioned scope contains one primary `/map` folder, up to seven additional folders, a default Vector basemap preference and configurable overlap ordering. Discovery is bounded to 128 supported file identities, eight nested levels and 2,048 visited folders; split parts are deduplicated by manifest basename. GPX, GeoJSON and KML are discovered as overlay identities only. Root XYZ zoom directories are excluded from folder browsing. Parent/child selection is deduplicated, primary membership retained, and unavailable folders reported. The existing single-archive mode remains active until scoped provider/UI integration is complete. Scan and folder listing APIs require a storage lease and are intended for the worker.
+
+### Folder manager UI
+Tap the Maps coordinate badge or long-press Region to open Map Manager. Browse folders using paged child listings and Parent folder; choose primary and additional folders, inspect discovered layers and cycle basemap/overlap preferences. Apply persists the draft; Back discards unapplied edits. All directory listing and recursive discovery runs on the storage worker. The scoped tile provider is not yet connected; existing archive loading remains unchanged until that integration.

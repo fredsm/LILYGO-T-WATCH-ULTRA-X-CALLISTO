@@ -26,3 +26,6 @@ void map_screen_stop();
 void map_screen_observation(double lat,double lon);
 
 void map_screen_history(double lat,double lon);
+
+// Return from manager without changing the original GPS/history navigation context.
+void map_screen_manager_return(bool applied);
