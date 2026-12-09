@@ -1,0 +1,61 @@
+#include "../../src/map_png_decoder.h"
+#include "../../src/map_tile_loader.h"
+#include "../../src/map_tile_cache_policy.h"
+#include "../../src/storage_manager.h"
+#include "SD.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+#define CHECK(e) do{if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
+static const uint8_t png[]={
+#include "../../src/sim/mock/map_tile.inc"
+};
+int main(){
+    using namespace maps;
+    uint16_t* pixels=nullptr;
+    CHECK(decode_png(png,sizeof(png),pixels)==TileStatus::Ready&&pixels);
+    uint16_t first=pixels[0];bool different=false;
+    for(size_t i=1;i<tile_pixels;++i)if(pixels[i]!=first){different=true;break;}
+    CHECK(different);std::free(pixels);
+    CHECK(decode_png(png,sizeof(png)-1,pixels)==TileStatus::Invalid&&!pixels);
+    std::vector<uint8_t> broken(png,png+sizeof(png));broken[50]^=1;
+    CHECK(decode_png(broken.data(),broken.size(),pixels)==TileStatus::Invalid&&!pixels);
+    broken.assign(png,png+sizeof(png));broken[18]=2;
+    CHECK(decode_png(broken.data(),broken.size(),pixels)==TileStatus::Invalid&&!pixels);
+    // Visible tiles cannot be evicted; free slots first, then oldest unpinned.
+    CacheRecord records[]={{true,1,1},{true,0,2},{true,0,4},{}};
+    CHECK(eviction_candidate(records,4,5)==3);
+    records[3]={true,1,0};CHECK(eviction_candidate(records,4,5)==1);
+    records[1].pins=1;CHECK(eviction_candidate(records,4,5)==2);
+    records[2].pins=1;CHECK(eviction_candidate(records,4,5)==-1);
+    records[1]={true,0,UINT32_MAX-3};records[2]={true,0,1};
+    CHECK(eviction_candidate(records,4,3)==1);
+    // Exercise the actual storage FIFO, not a synchronous fake tile loader.
+    sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
+    const TileKey key{2,1,1}, missing{2,0,0};
+    auto file=SD.open("/map/2/1/1.png",FILE_WRITE);CHECK(bool(file));
+    CHECK(file.write(png,sizeof(png))==sizeof(png));file.close();
+    uint32_t gen=storage_stats().media_generation;
+    TileResult result;TileKey in_flight;
+    CHECK(!request_tile(key,gen-1));
+    CHECK(request_tile(key,gen)&&tile_pending());
+    CHECK(pending_tile_key(in_flight)&&in_flight==key);
+    CHECK(!request_tile(missing,gen)&&!poll_tile(result));
+    CHECK(!storage_try_usb_claim());
+    CHECK(storage_sim_pump());CHECK(poll_tile(result)&&!tile_pending());
+    CHECK(result.key==key&&result.generation==gen&&result.status==TileStatus::Ready&&result.pixels);
+    std::free(result.pixels);
+    CHECK(request_tile(missing,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Missing&&!result.pixels);
+    CHECK(request_tile(key,gen));cancel_tiles();CHECK(!pending_tile_key(in_flight));
+    CHECK(storage_sim_pump());CHECK(!poll_tile(result)&&!tile_pending());
+    CHECK(request_tile(key,gen));storage_media_removed();
+    CHECK(storage_sim_pump()&&poll_tile(result));CHECK(result.status==TileStatus::Cancelled&&!result.pixels);
+    storage_media_inserted();gen=storage_stats().media_generation;
+    CHECK(storage_try_usb_claim());CHECK(!request_tile(key,gen));storage_usb_release();
+    CHECK(!request_tile(key,gen));storage_media_inserted();gen=storage_stats().media_generation;
+    CHECK(request_tile(key,gen)&&storage_sim_pump());cancel_tiles();CHECK(!tile_pending());
+    storage_sim_defer(false);
+    return 0;
+}

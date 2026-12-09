@@ -4620,18 +4620,24 @@ STBIDEF char *stbi_zlib_decode_malloc(char const *buffer, int len, int *outlen)
 
 STBIDEF char *stbi_zlib_decode_malloc_guesssize_headerflag(const char *buffer, int len, int initial_size, int *outlen, int parse_header)
 {
-   stbi__zbuf a;
-   char *p = (char *) stbi__malloc(initial_size);
-   if (p == NULL) return NULL;
-   a.zbuffer = (stbi_uc *) buffer;
-   a.zbuffer_end = (stbi_uc *) buffer + len;
-   if (stbi__do_zlib(&a, p, initial_size, 1, parse_header)) {
-      if (outlen) *outlen = (int) (a.zout - a.zout_start);
-      return a.zout_start;
+   // CALLISTO: allocate the large Huffman state through the bounded PSRAM
+   // allocator instead of consuming most of the shared storage worker stack.
+   stbi__zbuf *a = (stbi__zbuf *) stbi__malloc(sizeof(*a));
+   char *p;
+   char *result = NULL;
+   if (a == NULL) return NULL;
+   p = (char *) stbi__malloc(initial_size);
+   if (p == NULL) { STBI_FREE(a); return NULL; }
+   a->zbuffer = (stbi_uc *) buffer;
+   a->zbuffer_end = (stbi_uc *) buffer + len;
+   if (stbi__do_zlib(a, p, initial_size, 1, parse_header)) {
+      if (outlen) *outlen = (int) (a->zout - a->zout_start);
+      result = a->zout_start;
    } else {
-      STBI_FREE(a.zout_start);
-      return NULL;
+      STBI_FREE(a->zout_start);
    }
+   STBI_FREE(a);
+   return result;
 }
 
 STBIDEF int stbi_zlib_decode_buffer(char *obuffer, int olen, char const *ibuffer, int ilen)

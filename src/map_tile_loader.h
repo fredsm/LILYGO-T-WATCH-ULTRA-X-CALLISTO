@@ -8,5 +8,6 @@ struct TileResult { TileKey key{};uint32_t generation=0;TileStatus status=TileSt
 bool request_tile(TileKey key,uint32_t generation);
 bool poll_tile(TileResult& result);
 bool tile_pending();
+bool pending_tile_key(TileKey& key);
 void cancel_tiles();
 }

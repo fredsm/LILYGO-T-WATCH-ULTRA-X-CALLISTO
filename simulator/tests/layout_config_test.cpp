@@ -446,7 +446,7 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(adsb_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(adsb_screen_is_active()&&!adsb_is_running()&&!gps_manager_has_owner(GpsClient::Adsb));
     CHECK(api_tools_screen_back()&&tool_shortcuts_active());pump();
-    auto* map_tile=label(lv_screen_active(),"Offline Map");CHECK(map_tile);
+    auto* map_tile=label(lv_screen_active(),"Maps");CHECK(map_tile);
     lv_obj_send_event(lv_obj_get_parent(map_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(map_screen_is_active()&&gps_manager_has_owner(GpsClient::Map));
     CHECK(map_screen_gps_back()&&tool_shortcuts_active());CHECK(!gps_manager_has_owner(GpsClient::Map));
@@ -540,7 +540,7 @@ int main(){
     CHECK(tool_policy_set("tool:api/dongle",true));
     CHECK(tool_policy_set("tool:gps/car",false));
     CHECK(tool_catalog_open(ToolId::Gps)&&!label(lv_screen_active(),"Car Finder"));
-    CHECK(label(lv_screen_active(),"Offline Map")&&!tool_catalog_open_from_folder(ToolId::Car));
+    CHECK(label(lv_screen_active(),"Maps")&&!tool_catalog_open_from_folder(ToolId::Car));
     CHECK(tool_policy_set("tool:gps/car",true));
     CHECK(tool_policy_set("tool:time/timer",false));
     CHECK(tool_catalog_open(ToolId::Time));

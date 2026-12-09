@@ -11,6 +11,7 @@ std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
 uint32_t submitted_epoch=0;
+TileKey submitted_key{};
 TileResult result;
 bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
@@ -39,6 +40,7 @@ bool request_tile(TileKey key,uint32_t generation){
     auto* job=static_cast<Request*>(storage_allocate(sizeof(Request)));
     if(!job)return false;
     submitted_epoch=epoch.load(std::memory_order_relaxed);
+    submitted_key=key;
     new(job) Request{key,generation,submitted_epoch};
     result=TileResult{};result.key=key;result.generation=generation;
     pending=true;done.store(false,std::memory_order_relaxed);
@@ -56,6 +58,10 @@ bool poll_tile(TileResult& out){
     out=result;result=TileResult{};return true;
 }
 bool tile_pending(){return pending;}
+bool pending_tile_key(TileKey& key){
+    if(!pending||submitted_epoch!=epoch.load(std::memory_order_relaxed))return false;
+    key=submitted_key;return true;
+}
 void cancel_tiles(){
     epoch.fetch_add(1,std::memory_order_acq_rel);
     TileResult discard;

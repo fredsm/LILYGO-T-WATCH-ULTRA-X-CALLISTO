@@ -157,7 +157,8 @@ static void update_tiles(){
             auto& e=cache[index];e.record.last_used=++use_clock;
             if(e.status==maps::TileStatus::Ready&&e.pixels){
                 if(v.cache!=index){detach(i);v.cache=index;++e.record.pins;lv_image_set_src(tile_imgs[i],&e.image);}
-                lv_obj_set_pos(tile_imgs[i],v.x,v.y);lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
+                if(lv_obj_get_x(tile_imgs[i])!=v.x||lv_obj_get_y(tile_imgs[i])!=v.y)lv_obj_set_pos(tile_imgs[i],v.x,v.y);
+                if(lv_obj_has_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN))lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
             }else if(e.status==maps::TileStatus::Retry)retry_waiting=true;
         }else{
             waiting_tiles=true;
@@ -226,14 +227,18 @@ static void rebuild_tiles(double lat,double lon,int z){
         if(!valid||!v.valid||v.key!=key)detach(idx);
         v.valid=valid;v.key=key;v.x=sx;v.y=sy;
     }
+    maps::TileKey pending_key;
+    if(maps::pending_tile_key(pending_key)&&!wanted(pending_key))maps::cancel_tiles();
     update_tiles();
 }
 static void update_tile_status(){
-    if(!media_available)lv_label_set_text(status_label,"SD unavailable");
-    else if(!zoom_levels)lv_label_set_text(status_label,"No maps on SD\\nImport /map/z/x/y.png");
-    else if(waiting_tiles)lv_label_set_text(status_label,"Loading map tiles...");
-    else if(retry_waiting)lv_label_set_text(status_label,"Map tile unavailable\\nRetrying...");
-    else if(!loaded_tiles)lv_label_set_text(status_label,"No tiles for this view\\nPan, zoom, or open Region");
+    const char* message=nullptr;
+    if(!media_available)message="SD unavailable";
+    else if(!zoom_levels)message="No maps on SD\nImport /map/z/x/y.png";
+    else if(waiting_tiles)message="Loading map tiles...";
+    else if(retry_waiting)message="Map tile unavailable\nRetrying...";
+    else if(!loaded_tiles)message="No tiles for this view\nPan, zoom, or open Region";
+    if(message&&strcmp(lv_label_get_text(status_label),message))lv_label_set_text(status_label,message);
     if(loaded_tiles)lv_obj_add_flag(status_label,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(status_label,LV_OBJ_FLAG_HIDDEN);
 }
@@ -549,7 +554,8 @@ static void on_recentre(lv_event_t *)
 static void on_tile_timer(lv_timer_t *)
 {
     if(lv_screen_active()!=map_screen||power_screen_off()){
-        if(loaded_tiles||waiting_tiles||retry_waiting)hide_tiles();
+        bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
+        if(has_view||loaded_tiles||waiting_tiles||retry_waiting)hide_tiles();
         maps::TileResult discard;if(maps::poll_tile(discard))free(discard.pixels);
         return;
     }
@@ -557,6 +563,7 @@ static void on_tile_timer(lv_timer_t *)
     if(stats.media_generation!=media_generation||!stats.accepting||!instance.isCardReady()||!media_available){
         // Metadata discovery stays on the slow GPS refresh timer.
         if(media_available){hide_tiles();media_available=false;update_tile_status();}
+        maps::TileResult discard;if(maps::poll_tile(discard))free(discard.pixels);
         return;
     }
     if(s_last_zoom<0)return;

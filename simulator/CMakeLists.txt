@@ -308,6 +308,9 @@ add_test(NAME nfc_emulator_profiles COMMAND nfc_emulator_test)
 
 add_executable(map_geometry_test tests/map_geometry_test.cpp)
 add_test(NAME map_geometry_and_direction COMMAND map_geometry_test)
+add_executable(map_raster_test tests/map_raster_test.cpp)
+target_link_libraries(map_raster_test PRIVATE simulator_ui)
+add_test(NAME map_raster_decode_and_cancellation COMMAND map_raster_test)
 add_test(NAME offline_map_import COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_offline_map.py")
 
 add_executable(wifi_discovery_test tests/wifi_discovery_test.cpp)

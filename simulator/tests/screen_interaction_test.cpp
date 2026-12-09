@@ -188,7 +188,7 @@ int main(){
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));
  CHECK(click("Clear pin"));sim::show_home();CHECK(!gps_manager_powered());
  // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
- SD.mkdir("/map/4");map_screen_show_gps();pump();CHECK(click("+"));CHECK(label(lv_screen_active(),"z4"));CHECK(label(lv_screen_active(),"No tiles for this view"));
+ SD.mkdir("/map/4");map_screen_show_gps();pump();CHECK(click("+"));CHECK(label(lv_screen_active(),"z4"));pump(1000);CHECK(label(lv_screen_active(),"No tiles for this view"));
  CHECK(click("-"));CHECK(label(lv_screen_active(),"z2"));sim::show_home();CHECK(!gps_manager_powered());
  // Opening Scanner must not activate either radio. Each explicit scan is
  // stoppable in both phases, on screen unload/idle, and at the time limit.
