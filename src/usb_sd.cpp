@@ -72,7 +72,8 @@ static StaticSemaphore_t s_request_mem,s_done_mem;
 static SemaphoreHandle_t s_request=nullptr,s_done=nullptr;
 static std::atomic<bool> s_worker_alive{false},s_worker_stop{false};
 static std::atomic<bool> s_latched{false};
-static std::atomic<uint8_t> s_raw_fault{0};
+static std::atomic<uint8_t> s_raw_fault{0},s_write_token{0xff};
+static std::atomic<uint32_t> s_write_clock{0};
 static unsigned s_consecutive_failures=0; // worker only
 static bool s_radio_paused=false; // UI only; retained until FAT remount
 enum class RawOp : uint8_t { Read, ReadMany, Write, Sync };
@@ -225,7 +226,10 @@ static void preflight(void*){
                 else if(s_raw.op==RawOp::Write){
                     // A successful WRITE10 must mean the card accepted and
                     // completed programming; no retry of ambiguous writes.
-                    s_raw.ok=SD.writeRAW(s_raw.data,s_raw.sector)&&SD.syncRAW();
+                    s_write_clock.store(s_clock_limit.load());
+                    s_raw.ok=SD.writeRAW(s_raw.data,s_raw.sector);
+                    s_write_token.store(SD.rawWriteToken());
+                    if(s_raw.ok)s_raw.ok=SD.syncRAW();
                     if(!s_raw.ok)s_failed_sector.store(s_raw.sector);
                 }else s_raw.ok=SD.syncRAW();
                 if(s_raw.ok)s_consecutive_failures=0;
@@ -387,8 +391,8 @@ bool usb_sd_start()
     if(s_running.load()||usb_sd_preparing())return !s_stop_requested.load();
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount()||s_worker_alive.load())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
-    s_latched.store(false);s_consecutive_failures=0;s_raw_fault.store(0);
-    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=USB_SD_START_CLOCK_HZ;s_fault.store(Fault::None);
+    s_latched.store(false);s_consecutive_failures=0;s_raw_fault.store(0);s_write_token=0xff;s_write_clock=0;
+    s_reads=0;s_writes=0;s_errors=0;s_retries=0;s_late_io=0;s_ejected=false;s_failed_sector=UINT32_MAX;s_clock_limit=4000000;s_fault.store(Fault::None);
     s_mount_start=millis();s_ready_ms=UINT32_MAX;s_first_read_ms=UINT32_MAX;
     s_read_kib_s=0;s_write_kib_s=0;s_cache_hits=0;s_batch_reads=0;s_batch_fallbacks=0;
     s_read_meter=TransferMeter{};s_write_meter=TransferMeter{};
@@ -422,6 +426,7 @@ bool usb_sd_start()
         free(s_cache);s_cache=nullptr;s_fault.store(Fault::ProbeMemory);storage_usb_release();return false;
     }
     new(s_cache) BootCache{};
+    s_cache->window.batch_enabled=false; // isolate sustained writes
     if(!s_request)s_request=xSemaphoreCreateBinaryStatic(&s_request_mem);
     if(!s_done)s_done=xSemaphoreCreateBinaryStatic(&s_done_mem);
     if(!s_request||!s_done){
@@ -578,7 +583,11 @@ UsbSdDiagnostics usb_sd_diagnostics()
             case 5:hint="SD data token timeout";break;
             case 6:hint="SD data CRC error";break;
             case 7:hint="SD write rejected";break;
+            case 8:hint="SD write CRC rejected";break;
+            case 9:hint="SD write response timeout";break;
+            case 10:hint="SD programming timeout";break;
+            case 11:hint="SD write status error";break;
         }
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load()};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load(),s_write_token.load(),s_write_clock.load()};
 }

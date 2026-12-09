@@ -180,7 +180,9 @@ static void refresh()
     update_start_button();
     const auto io=usb_sd_diagnostics();
     lv_label_set_text_fmt(io_label,"R:%lu W:%lu Err:%lu Late:%lu",(unsigned long)io.reads,(unsigned long)io.writes,(unsigned long)io.errors,(unsigned long)io.late_io);
-    if(io.fault_latched)
+    if(io.fault_latched&&io.write_clock_hz)
+        lv_label_set_text_fmt(retry_label,"LBA:%lu T:%02X %lu MHz",(unsigned long)io.last_failed_sector,(unsigned)io.write_token,(unsigned long)(io.write_clock_hz/1000000));
+    else if(io.fault_latched)
         lv_label_set_text_fmt(retry_label,"Eject required - LBA:%lu",(unsigned long)io.last_failed_sector);
     else if(io.last_failed_sector!=UINT32_MAX)
         lv_label_set_text_fmt(retry_label,"Retry:%lu  LBA:%lu  %lu MHz",(unsigned long)io.retries,(unsigned long)io.last_failed_sector,(unsigned long)(io.clock_hz/1000000));

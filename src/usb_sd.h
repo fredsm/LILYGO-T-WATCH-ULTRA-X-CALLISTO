@@ -40,6 +40,8 @@ struct UsbSdDiagnostics {
     uint32_t ready_ms,first_read_ms; // elapsed since MOUNT, UINT32_MAX until measured
     uint32_t read_kib_s,write_kib_s; // payload / callback service time, not host wall time
     uint32_t cache_hits,batch_reads,batch_fallbacks;
+    uint8_t write_token;
+    uint32_t write_clock_hz;
 };
 uint32_t usb_sd_spi_limit_hz();
 UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access

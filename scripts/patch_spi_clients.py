@@ -79,6 +79,8 @@ def patch_sd_raw_api(root):
         src = p.read_text(encoding="utf-8")
         if new in src:
             return
+        if old.startswith('            if (token == 0x0A)') and 'preserve specific failure' in src:
+            return
         if src.count(old) != 1:
             raise RuntimeError(f"Unexpected SD raw API anchor in {p}")
         p.write_text(src.replace(old, new, 1), encoding="utf-8")
@@ -208,6 +210,66 @@ bool SDFS::writeRAW(uint8_t* buffer, uint32_t sector)""")
 bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)""")
 
 
+
+def patch_sd_write_protocol(root):
+    """Bound response polling and programming completion for raw single writes."""
+    def replace(name, old, new):
+        p = root / name
+        src = p.read_text(encoding="utf-8")
+        if new in src:
+            return
+        if src.count(old) != 1:
+            raise RuntimeError(f"Unexpected SD write anchor in {p}")
+        p.write_text(src.replace(old, new, 1), encoding="utf-8")
+    replace("SD.h", "    uint8_t rawError();", """    uint8_t rawError();
+    uint8_t rawWriteToken();""")
+    replace("sd_diskio.h", "uint8_t sdcard_raw_error();", """uint8_t sdcard_raw_error();
+uint8_t sdcard_raw_write_token();""")
+    replace("SD.cpp", "uint8_t SDFS::rawError() { return sdcard_raw_error(); }", """uint8_t SDFS::rawError() { return sdcard_raw_error(); }
+uint8_t SDFS::rawWriteToken() { return sdcard_raw_write_token(); }""")
+    replace("sd_diskio.cpp", "static uint8_t twatch_sd_fault = 0;", """static uint8_t twatch_sd_fault = 0;
+static uint8_t twatch_sd_write_token = 0xff;
+uint8_t sdcard_raw_write_token() { return twatch_sd_write_token; }""")
+    # A raw-only CMD24 must keep CS asserted through the response and busy period.
+    # Leave the normal FAT and multi-write paths on their existing implementation.
+    replace("sd_diskio.cpp", "    return (card->spi->transfer(0xFF) & 0x1F);", """    if (!card->base_path && token == 0xFE) {
+        const uint32_t started = millis();
+        uint8_t response = 0xff;
+        do {
+            response = uint8_t(card->spi->transfer(0xff));
+        } while (response == 0xff && uint32_t(millis() - started) < 100);
+        twatch_sd_write_token = response & 0x1f;
+        if (response == 0xff) { twatch_sd_fault = 9; return 0x1f; }
+        if (twatch_sd_write_token != 0x05) {
+            twatch_sd_fault = twatch_sd_write_token == 0x0b ? 8 : 7;
+            return twatch_sd_write_token;
+        }
+        // Wait for the card to release busy while CS is still asserted.
+        const uint32_t programming = millis();
+        do {
+            if (uint8_t(card->spi->transfer(0xff)) == 0xff) return 0x05;
+        } while (uint32_t(millis() - programming) < 1000);
+        twatch_sd_fault = 10;
+        return 0;
+    }
+    return (card->spi->transfer(0xFF) & 0x1F);""")
+    replace("sd_diskio.cpp", "                twatch_sd_fault = 7; // write data response rejected", """                if (!twatch_sd_fault) twatch_sd_fault = 7; // preserve specific failure""")
+    replace("sd_diskio.cpp", """            if (sdTransaction(pdrv, SEND_STATUS, 0, &resp) || resp) {
+                return false;
+            }
+            return true;""", """            if (sdTransaction(pdrv, SEND_STATUS, 0, &resp) || resp) {
+                if (!s_cards[pdrv]->base_path) twatch_sd_fault = 11;
+                return false;
+            }
+            return true;""")
+    replace("sd_diskio.cpp", """bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)
+{
+    twatch_sd_fault = 0;""", """bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)
+{
+    twatch_sd_fault = 0;
+    twatch_sd_write_token = 0xff;""")
+
+
 try:
     Import("env")
 except NameError:
@@ -221,3 +283,4 @@ else:
     patch_sd_driver(sd_root / "sd_diskio.cpp")
     patch_sd_raw_api(sd_root)
     patch_sd_bulk_api(sd_root)
+    patch_sd_write_protocol(sd_root)
