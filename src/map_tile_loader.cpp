@@ -1,6 +1,7 @@
 #include "map_tile_loader.h"
 #include "map_png_decoder.h"
 #include "map_pmtiles_provider.h"
+#include "map_vector_renderer.h"
 #include "storage_manager.h"
 #include <atomic>
 #include <cstdlib>
@@ -18,14 +19,14 @@ bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     const auto& job=*static_cast<const Request*>(payload);
     if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
-    uint8_t* data=nullptr;size_t size=0;
+    uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
     {
         StorageAccess lease;
-        result.status=lease?read_offline_tile(job.key,data,size):TileStatus::Retry;
+        result.status=lease?read_offline_tile(job.key,data,size,&encoding):TileStatus::Retry;
     }
     if(result.status==TileStatus::Ready){
         if(job.epoch==epoch.load(std::memory_order_acquire))
-            result.status=decode_png(data,size,result.pixels);
+            result.status=encoding==TileEncoding::MVT?render_vector(data,size,job.key.z,result.pixels):decode_png(data,size,result.pixels);
         else result.status=TileStatus::Cancelled;
     }
     std::free(data);
