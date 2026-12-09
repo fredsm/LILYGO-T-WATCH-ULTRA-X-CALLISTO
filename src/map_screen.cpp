@@ -10,6 +10,11 @@
 #include "map_screen.h"
 #include "map_geometry.h"
 #include "map_provider.h"
+#include "map_tile_loader.h"
+#include "map_png_decoder.h"
+#include "map_tile_cache_policy.h"
+#include <src/misc/cache/instance/lv_image_cache.h>
+#include <src/misc/cache/instance/lv_image_header_cache.h>
 #include "meshtastic.h"
 #include "car_finder.h"
 #include <LilyGoLib.h>
@@ -56,7 +61,7 @@ static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
 static bool media_available=false;
 static unsigned loaded_tiles=0;
-static bool tile_present[TILES]={};
+
 
 // Peer-node markers - one dot + short_name label per node slot. Pool
 // is sized to MESH_MAX_NODES (20) and lives for the lifetime of the
@@ -70,8 +75,102 @@ static lv_obj_t *node_labels[MESH_MAX_NODES];
 static lv_obj_t *car_dot;
 static lv_obj_t *car_label;
 
-// Per-tile path buffers — kept alive while LVGL uses them as the image source.
-static char  s_paths[TILES][80];
+// UI-owned cache descriptors never move while LVGL references them.
+constexpr unsigned CACHE_TILES=12;
+struct CacheTile {
+    maps::CacheRecord record{};
+    maps::TileKey key{};
+    lv_image_dsc_t image{};
+    uint16_t* pixels=nullptr;
+    maps::TileStatus status=maps::TileStatus::Missing;
+    uint32_t retry_at=0;
+};
+struct ViewTile {maps::TileKey key{};bool valid=false;int x=0,y=0,cache=-1;};
+static CacheTile cache[CACHE_TILES];
+static ViewTile view[TILES];
+static uint32_t use_clock=0;
+static uint32_t submit_retry_at=0;
+static bool waiting_tiles=false;
+static bool retry_waiting=false;
+static bool before_deadline(uint32_t now,uint32_t deadline){return int32_t(now-deadline)<0;}
+static void detach(unsigned i){
+    if(view[i].cache>=0){
+        auto& entry=cache[view[i].cache];if(entry.record.pins)--entry.record.pins;
+    }
+    view[i].cache=-1;
+    if(tile_imgs[i]){lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);lv_image_set_src(tile_imgs[i],nullptr);}
+}
+static void erase_cache(unsigned i){
+    auto& e=cache[i];
+    if(e.pixels){
+        lv_image_cache_drop(&e.image);
+        lv_image_header_cache_drop(&e.image);
+        free(e.pixels);
+    }
+    e=CacheTile{};
+}
+static int find_tile(maps::TileKey key){
+    for(unsigned i=0;i<CACHE_TILES;++i)if(cache[i].record.used&&cache[i].key==key)return int(i);
+    return -1;
+}
+static bool wanted(maps::TileKey key){
+    for(auto& v:view)if(v.valid&&v.key==key)return true;
+    return false;
+}
+static void accept_tile(maps::TileResult& result){
+    if(result.generation!=media_generation||!media_available||!wanted(result.key)||result.status==maps::TileStatus::Cancelled){
+        free(result.pixels);return;
+    }
+    int index=find_tile(result.key);
+    if(index>=0){free(result.pixels);return;}
+    maps::CacheRecord records[CACHE_TILES];
+    for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
+    index=maps::eviction_candidate(records,CACHE_TILES,use_clock);
+    if(index<0){free(result.pixels);return;}
+    erase_cache(unsigned(index));
+    auto& e=cache[index];e.record.used=true;e.record.last_used=++use_clock;
+    e.key=result.key;e.status=result.status;e.pixels=result.pixels;
+    if(e.status==maps::TileStatus::Ready&&e.pixels){
+        e.image.header.magic=LV_IMAGE_HEADER_MAGIC;
+        e.image.header.cf=LV_COLOR_FORMAT_RGB565;
+        e.image.header.w=TILE_PX;e.image.header.h=TILE_PX;
+        e.image.header.stride=TILE_PX*2;
+        e.image.data_size=maps::tile_bytes;
+        e.image.data=reinterpret_cast<const uint8_t*>(e.pixels);
+    }else if(e.status==maps::TileStatus::Ready)e.status=maps::TileStatus::Retry;
+    if(e.status==maps::TileStatus::Retry)e.retry_at=millis()+2000;
+}
+static void update_tiles(){
+    maps::TileResult result;
+    if(maps::poll_tile(result))accept_tile(result);
+    loaded_tiles=0;waiting_tiles=false;retry_waiting=false;
+    if(!media_available)return;
+    const uint32_t now=millis();
+    int next=-1;int best_distance=0;
+    for(unsigned i=0;i<TILES;++i){
+        auto& v=view[i];if(!v.valid)continue;
+        int index=find_tile(v.key);
+        if(index>=0&&cache[index].status==maps::TileStatus::Retry&&!before_deadline(now,cache[index].retry_at)){
+            erase_cache(unsigned(index));index=-1;
+        }
+        if(index>=0){
+            auto& e=cache[index];e.record.last_used=++use_clock;
+            if(e.status==maps::TileStatus::Ready&&e.pixels){
+                if(v.cache!=index){detach(i);v.cache=index;++e.record.pins;lv_image_set_src(tile_imgs[i],&e.image);}
+                lv_obj_set_pos(tile_imgs[i],v.x,v.y);lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
+            }else if(e.status==maps::TileStatus::Retry)retry_waiting=true;
+        }else{
+            waiting_tiles=true;
+            const int dx=v.x+TILE_PX/2-MAP_W/2,dy=v.y+TILE_PX/2-MAP_H/2;
+            const int distance=dx*dx+dy*dy;
+            if(next<0||distance<best_distance){next=int(i);best_distance=distance;}
+        }
+    }
+    if(next>=0&&!maps::tile_pending()&&(!submit_retry_at||!before_deadline(now,submit_retry_at))){
+        if(maps::request_tile(view[next].key,media_generation))submit_retry_at=0;
+        else submit_retry_at=now+250;
+    }
+}
 
 static int    s_zoom        = 6;
 static int    s_zoom_min    = 1;
@@ -92,11 +191,10 @@ static double s_view_lon   = 0;
 // Last-known GPS fix is provided by the central GPS history service.
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(){
-    loaded_tiles=0;
-    for(int i=0;i<TILES;i++){
-        lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);
-        lv_image_set_src(tile_imgs[i],nullptr);s_paths[i][0]=0;tile_present[i]=false;
-    }
+    maps::cancel_tiles();
+    for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
+    for(unsigned i=0;i<CACHE_TILES;++i)erase_cache(i);
+    loaded_tiles=0;waiting_tiles=false;retry_waiting=false;submit_retry_at=0;
 }
 static bool detect_zooms(){
     StorageAccess access;
@@ -112,32 +210,32 @@ static bool detect_zooms(){
     return zoom_levels!=0;
 }
 static void rebuild_tiles(double lat,double lon,int z){
-    if(!media_available||!(zoom_levels&(1u<<z))){if(loaded_tiles)hide_tiles();return;}
-    StorageAccess access;
-    if(!access||!instance.isCardReady()){hide_tiles();return;}
-    auto p=map_geometry::project({lat,lon},z);
-    int n=1<<z,cx=int(floor(p.x/TILE_PX)),cy=int(floor(p.y/TILE_PX));
-    int px=int(p.x-cx*TILE_PX),py=int(p.y-cy*TILE_PX);
-    loaded_tiles=0;int idx=0;
-    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++,idx++){
-        int tx=(cx+dx+n)%n,ty=cy+dy;
-        const int sx=MAP_W/2-px+dx*TILE_PX,sy=MAP_H/2-py+dy*TILE_PX;
-        char path[80]={};
-        if(ty>=0&&ty<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0)maps::legacy_png_provider().tile_path({z,tx,ty},path,sizeof(path));
-        if(strcmp(s_paths[idx],path)!=0){
-            lv_image_set_src(tile_imgs[idx],nullptr);
-            snprintf(s_paths[idx],sizeof(s_paths[idx]),"%s",path);
-            tile_present[idx]=path[0]&&maps::legacy_png_provider().tile_exists(path);
-            if(tile_present[idx]){
-                lv_image_header_t header{};
-                tile_present[idx]=lv_image_decoder_get_info(path,&header)==LV_RESULT_OK&&header.w==TILE_PX&&header.h==TILE_PX;
-                if(tile_present[idx])lv_image_set_src(tile_imgs[idx],s_paths[idx]);
-            }
-        }
-        if(!tile_present[idx]){lv_obj_add_flag(tile_imgs[idx],LV_OBJ_FLAG_HIDDEN);continue;}
-        lv_obj_set_pos(tile_imgs[idx],sx,sy);
-        lv_obj_clear_flag(tile_imgs[idx],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
+    if(!media_available||!(zoom_levels&(1u<<z))){
+        for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
+        loaded_tiles=0;waiting_tiles=false;return;
     }
+    const auto p=map_geometry::project({lat,lon},z);
+    const int n=1<<z,cx=int(floor(p.x/TILE_PX)),cy=int(floor(p.y/TILE_PX));
+    const int px=int(p.x-cx*TILE_PX),py=int(p.y-cy*TILE_PX);
+    unsigned idx=0;
+    for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx,++idx){
+        const maps::TileKey key{z,(cx+dx+n)%n,cy+dy};
+        const int sx=MAP_W/2-px+dx*TILE_PX,sy=MAP_H/2-py+dy*TILE_PX;
+        const bool valid=key.y>=0&&key.y<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0;
+        auto& v=view[idx];
+        if(!valid||!v.valid||v.key!=key)detach(idx);
+        v.valid=valid;v.key=key;v.x=sx;v.y=sy;
+    }
+    update_tiles();
+}
+static void update_tile_status(){
+    if(!media_available)lv_label_set_text(status_label,"SD unavailable");
+    else if(!zoom_levels)lv_label_set_text(status_label,"No maps on SD\\nImport /map/z/x/y.png");
+    else if(waiting_tiles)lv_label_set_text(status_label,"Loading map tiles...");
+    else if(retry_waiting)lv_label_set_text(status_label,"Map tile unavailable\\nRetrying...");
+    else if(!loaded_tiles)lv_label_set_text(status_label,"No tiles for this view\\nPan, zoom, or open Region");
+    if(loaded_tiles)lv_obj_add_flag(status_label,LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(status_label,LV_OBJ_FLAG_HIDDEN);
 }
 
 // Project each known peer node's lat/lon onto the screen and either
@@ -294,7 +392,7 @@ static void refresh(bool force)
     // Manual-pan always wins regardless of which source seeded the
     // pre-pan centre.
     auto stats=storage_stats();
-    bool ready=stats.media&&!stats.usb_owned&&instance.isCardReady();
+    bool ready=stats.accepting&&stats.media&&!stats.usb_owned&&instance.isCardReady();
     if(stats.media_generation!=media_generation||ready!=media_available){
         media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
     }
@@ -334,10 +432,7 @@ static void refresh(bool force)
         s_last_zoom = s_zoom;
         rebuild_tiles(lat, lon, s_zoom);
     }
-    if(!media_available)lv_label_set_text(status_label,"SD unavailable");
-    else if(!zoom_levels)lv_label_set_text(status_label,"No maps on SD\nImport /map/z/x/y.png");
-    else if(!loaded_tiles)lv_label_set_text(status_label,"No tiles for this view\nPan, zoom, or open Region");
-    show_obj(status_label,!loaded_tiles);
+    update_tile_status();
 
     // GPS marker means "you are here right now". Only show it when
     // the source is LIVE - saved-fix mode gives us a view centre but
@@ -451,6 +546,26 @@ static void on_recentre(lv_event_t *)
     refresh(true);
 }
 
+static void on_tile_timer(lv_timer_t *)
+{
+    if(lv_screen_active()!=map_screen||power_screen_off()){
+        if(loaded_tiles||waiting_tiles||retry_waiting)hide_tiles();
+        maps::TileResult discard;if(maps::poll_tile(discard))free(discard.pixels);
+        return;
+    }
+    auto stats=storage_stats();
+    if(stats.media_generation!=media_generation||!stats.accepting||!instance.isCardReady()||!media_available){
+        // Metadata discovery stays on the slow GPS refresh timer.
+        if(media_available){hide_tiles();media_available=false;update_tile_status();}
+        return;
+    }
+    if(s_last_zoom<0)return;
+    // Screen-off may have cleared the cache while the viewport is unchanged.
+    bool valid=false;for(auto& v:view)if(v.valid){valid=true;break;}
+    if(!valid&&zoom_levels){rebuild_tiles(s_last_lat,s_last_lon,s_zoom);}
+    else update_tiles();
+    if(!loaded_tiles)update_tile_status();else lv_obj_add_flag(status_label,LV_OBJ_FLAG_HIDDEN);
+}
 static void on_timer(lv_timer_t *)
 {
     if (lv_screen_active() != map_screen||power_screen_off()) return;
@@ -521,7 +636,6 @@ void map_screen_create()
         lv_obj_set_size(tile_imgs[i], TILE_PX, TILE_PX);
         lv_obj_add_flag(tile_imgs[i], LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_CLICKABLE);
-        s_paths[i][0] = '\0';
     }
 
     route_line=lv_line_create(map_screen);lv_obj_set_pos(route_line,0,0);lv_obj_set_size(route_line,MAP_W,MAP_H);
@@ -661,10 +775,12 @@ void map_screen_create()
     // in on_pan via the indev vector.
     lv_obj_add_event_cb(map_screen, on_pan, LV_EVENT_PRESSING, NULL);
     lv_timer_create(on_timer, 1000, NULL);
+    lv_timer_create(on_tile_timer, 50, NULL);
 }
 
 static void show_map()
 {
+    if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
