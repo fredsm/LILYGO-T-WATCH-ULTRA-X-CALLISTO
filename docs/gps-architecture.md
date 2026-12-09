@@ -80,3 +80,6 @@ Install a standard PMTiles v3 archive at `/map/region.pmtiles`. The watch suppor
 
 ### Split PMTiles archives (Phase 3D)
 Run `python scripts/split_pmtiles.py region.pmtiles /path/to/SD/map` to split a standard archive into 1 GiB parts. Transfer `region.pmtiles.parts` and all numbered `region.pmtiles.000` etc. files together; remove any old unsplit `region.pmtiles` first (the normal file takes priority). The manifest contains `PMTSPLIT1`, the part size and total logical size, one per line. Up to 128 parts are supported. The reader validates lengths and transparently crosses part boundaries using 64-bit logical offsets and FAT32-safe physical seeks. The format does not alter PMTiles bytes. Missing parts cause archive rejection and XYZ fallback. No on-watch splitting or multi-region selection yet.
+
+### Vector tile foundation (Phase 3E, initial)
+`map_vector_tile` is a bounded, allocation-free MVT protobuf visitor with borrowed layer/feature spans and validated point, line and polygon command streams. It validates packed tag indexes, coordinate bounds, command counts and polygon closure. It does not yet render vector tiles, resolve style attributes, or enable MVT archives in the Maps provider. Those are separate integration steps.

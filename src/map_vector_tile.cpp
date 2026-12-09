@@ -1,0 +1,91 @@
+#include "map_vector_tile.h"
+namespace maps { namespace mvt {
+namespace {
+constexpr size_t max_bytes=512*1024;
+constexpr unsigned max_layers=128,max_features=32768,max_commands=65536;
+struct Reader{
+    const uint8_t* p;size_t left;
+    bool var(uint64_t& v){v=0;for(unsigned s=0;s<=63;s+=7){if(!left)return false;uint8_t b=*p++;--left;if(s==63&&(b&0xfe))return false;v|=uint64_t(b&127)<<s;if(!(b&128))return true;}return false;}
+    bool take(size_t n,Span& out){if(n>left)return false;out={p,n};p+=n;left-=n;return true;}
+    bool field(uint32_t& field,uint8_t& wire){uint64_t key;if(!var(key)||!key||key>>3>0x1fffffff)return false;field=uint32_t(key>>3);wire=uint8_t(key&7);return field!=0;}
+    bool span(Span& out){uint64_t n;return var(n)&&n<=left&&take(size_t(n),out);}
+    bool skip(uint8_t w){uint64_t v;Span s;switch(w){case 0:return var(v);case 1:return take(8,s);case 2:return span(s);case 5:return take(4,s);default:return false;}}
+};
+bool feature(Span data,Feature& f,uint32_t keys,uint32_t values){
+    Reader r{data.data,data.size};bool seen_geometry=false,seen_tags=false,seen_type=false;
+    while(r.left){uint32_t n;uint8_t w;uint64_t v;if(!r.field(n,w))return false;
+        switch(n){
+        case 1:if(w!=0||!r.var(f.id))return false;break;
+        case 2:if(w!=2||seen_tags||!r.span(f.tags))return false;seen_tags=true;break;
+        case 3:if(w!=0||seen_type||!r.var(v)||v>3)return false;f.type=Type(v);seen_type=true;break;
+        case 4:if(w!=2||seen_geometry||!r.span(f.geometry))return false;seen_geometry=true;break;
+        default:if(!r.skip(w))return false;
+        }
+    }
+    Reader tags{f.tags.data,f.tags.size};while(tags.left){uint64_t k,v;if(!tags.var(k)||!tags.var(v)||k>=keys||v>=values)return false;}
+    return seen_geometry&&seen_type&&f.type!=Type::Unknown&&geometry(f,nullptr,nullptr);
+}
+bool geom_pass(const Feature& f,GeometryVisitor visitor,void* context){
+    if(!f.geometry.data||!f.geometry.size||f.geometry.size>max_bytes)return false;
+    Reader r{f.geometry.data,f.geometry.size};int64_t x=0,y=0;unsigned total=0,segments=0;bool open=false;
+    while(r.left){uint64_t cmd;if(!r.var(cmd)||cmd>UINT32_MAX)return false;
+        unsigned op=unsigned(cmd&7),count=unsigned(cmd>>3);
+        if(!count||count>max_commands-total)return false;total+=count;
+        if(op==1){
+            if(f.type!=Type::Point&&count!=1)return false;
+            if(f.type==Type::Polygon&&open)return false;
+            if(f.type==Type::Line&&open&&!segments)return false;
+            open=true;segments=0;
+        }else if(op==2){
+            if(!open||f.type==Type::Point)return false;segments+=count;
+        }else if(op==7){
+            if(f.type!=Type::Polygon||!open||segments<2||count!=1)return false;
+            if(visitor&&!visitor(Command::Close,int32_t(x),int32_t(y),context))return false;
+            open=false;continue;
+        }else return false;
+        for(unsigned i=0;i<count;++i){
+            uint64_t a,b;if(!r.var(a)||!r.var(b)||a>UINT32_MAX||b>UINT32_MAX)return false;
+            auto zig=[](uint64_t v){return int64_t(v>>1)-int64_t(v&1)*int64_t((v>>1)*2+1);};
+            x+=zig(a);y+=zig(b);
+            // Permit buffered geometry but reject unreasonable coordinates.
+            constexpr int64_t limit=1LL<<24;
+            if(x < -limit||x>limit||y < -limit||y>limit)return false;
+            if(visitor&&!visitor(Command(op),int32_t(x),int32_t(y),context))return false;
+        }
+    }
+    if(!total)return false;
+    if(f.type==Type::Polygon)return !open;
+    if(f.type==Type::Line)return open&&segments>0;
+    return f.type==Type::Point&&open;
+}
+bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget){
+    Reader r{data.data,data.size};Layer l;uint32_t keys=0,values=0;bool name=false,version=false,extent=false;
+    while(r.left){uint32_t n;uint8_t w;uint64_t v;Span s;if(!r.field(n,w))return false;
+        if(n==1){if(w!=2||name||!r.span(l.name)||!l.name.size||l.name.size>256)return false;name=true;}
+        else if(n==3||n==4){if(w!=2||!r.span(s))return false;if(n==3)++keys;else ++values;}
+        else if(n==5){if(w!=0||extent||!r.var(v)||!v||v>65536)return false;l.extent=uint32_t(v);extent=true;}
+        else if(n==15){if(w!=0||version||!r.var(v)||(v!=1&&v!=2))return false;l.version=uint32_t(v);version=true;}
+        else if(!r.skip(w))return false;
+    }
+    if(!name||!version)return false;
+    r={data.data,data.size};
+    while(r.left){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return false;
+        if(n==2){if(w!=2||!r.span(s)||!budget)return false;--budget;Feature f;if(!feature(s,f,keys,values))return false;if(visitor&&!visitor(l,f,context))return false;}
+        else if(!r.skip(w))return false;
+    }
+    return true;
+}
+}
+bool geometry(const Feature& f,GeometryVisitor visitor,void* context){
+    if(!geom_pass(f,nullptr,nullptr))return false;return !visitor||geom_pass(f,visitor,context);
+}
+bool visit(Span tile,FeatureVisitor visitor,void* context){
+    if(!tile.data||!tile.size||tile.size>max_bytes)return false;
+    Reader r{tile.data,tile.size};unsigned layers=0,budget=max_features;
+    while(r.left){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return false;
+        if(n==3){if(w!=2||!r.span(s)||++layers>max_layers||!layer(s,visitor,context,budget))return false;}
+        else if(!r.skip(w))return false;
+    }
+    return layers>0;
+}
+}}
