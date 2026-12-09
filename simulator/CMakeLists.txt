@@ -308,6 +308,8 @@ add_test(NAME nfc_emulator_profiles COMMAND nfc_emulator_test)
 
 add_executable(map_geometry_test tests/map_geometry_test.cpp)
 add_test(NAME map_geometry_and_direction COMMAND map_geometry_test)
+add_executable(pmtiles_reader_test tests/pmtiles_reader_test.cpp ../src/pmtiles_reader.cpp)
+add_test(NAME pmtiles_v3_reader COMMAND pmtiles_reader_test)
 add_executable(map_raster_test tests/map_raster_test.cpp)
 target_link_libraries(map_raster_test PRIVATE simulator_ui)
 add_test(NAME map_raster_decode_and_cancellation COMMAND map_raster_test)
