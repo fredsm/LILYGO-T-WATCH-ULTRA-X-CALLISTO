@@ -80,6 +80,18 @@ class PatchTest(unittest.TestCase):
                     continue
                 if old not in sources.get(name, ""):
                     sources[name] = sources.get(name, "") + old + "\n"
+            # The signature and return statement are separate literal anchors,
+            # but the pristine vendor source contains a complete function.
+            # Reconstruct it before applying the patches so the later write
+            # protocol patch can match the signature, brace and fault reset.
+            signature = "bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)"
+            ret = "    return ff_sd_write(pdrv, buffer, sector, 1) == ESP_OK;"
+            disk = sources["sd_diskio.cpp"]
+            self.assertEqual(disk.count(signature), 1)
+            self.assertEqual(disk.count(ret), 1)
+            disk = disk.replace(ret + "\n", "", 1)
+            disk = disk.replace(signature + "\n", signature + "\n{\n" + ret + "\n}\n", 1)
+            sources["sd_diskio.cpp"] = disk
             for name, content in sources.items():
                 (root / name).write_text(content)
             patch.patch_sd_raw_api(root)
