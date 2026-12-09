@@ -39,6 +39,10 @@ class PatchTest(unittest.TestCase):
                 "SD.cpp": "bool SDFS::writeRAW(uint8_t* buffer, uint32_t sector)\n",
                 "sd_diskio.cpp": "bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)\n",
             }
+            name = "sd_diskio.cpp"
+            signature = "bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)"
+            ret = "    return ff_sd_write(pdrv, buffer, sector, 1) == ESP_OK;"
+            sources[name] = sources[name].replace(ret + "\n", "").replace(signature + "\n", signature + "\n{\n" + ret + "\n}\n")
             for name, content in sources.items():
                 (root / name).write_text(content)
             patch.patch_sd_bulk_api(root)
@@ -48,6 +52,55 @@ class PatchTest(unittest.TestCase):
             self.assertIn("count > 4", first["sd_diskio.cpp"])
             self.assertIn("card->base_path || !card->supports_crc", first["sd_diskio.cpp"])
             self.assertIn("card->status |= STA_NOINIT", first["sd_diskio.cpp"])
+
+
+    def test_raw_write_upgrade_and_repeat(self):
+        # Construct the pinned-source anchors from the literal patch calls.
+        # Exercise both a pristine package and a package patched by older builds.
+        import ast
+        tree = ast.parse(Path(patch.__file__).read_text())
+        def calls(fn):
+            node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn)
+            return [tuple(ast.literal_eval(a) for a in n.value.args)
+                    for n in node.body if isinstance(n, ast.Expr)
+                    and isinstance(n.value, ast.Call)
+                    and isinstance(n.value.func, ast.Name) and n.value.func.id == "replace"]
+        raw = calls("patch_sd_raw_api")
+        bulk = calls("patch_sd_bulk_api")
+        write = calls("patch_sd_write_protocol")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = {}
+            for name, old, new in raw + bulk + write:
+                # Skip anchors introduced by an earlier patch.
+                if old.startswith("bool sd_write_raw") and "\n" in old:
+                    continue
+                if any(n == name and old in replacement for n, _, replacement in raw + bulk
+                       if replacement != new):
+                    continue
+                if old not in sources.get(name, ""):
+                    sources[name] = sources.get(name, "") + old + "\n"
+            for name, content in sources.items():
+                (root / name).write_text(content)
+            patch.patch_sd_raw_api(root)
+            patch.patch_sd_bulk_api(root)
+            patch.patch_sd_write_protocol(root)
+            first = {name: (root / name).read_text() for name in sources}
+            for _ in range(3):
+                patch.patch_sd_raw_api(root)
+                patch.patch_sd_bulk_api(root)
+                patch.patch_sd_write_protocol(root)
+                self.assertEqual(first, {name: (root / name).read_text() for name in sources})
+            # Reproduce the previous script's two duplicate insertions.
+            for name, old, new in raw:
+                if old in ("void SDFS::end()", "static ardu_sdcard_t* s_cards[FF_VOLUMES] = { NULL };"):
+                    (root / name).write_text(first[name].replace(old, new, 1))
+            patch.patch_sd_raw_api(root)
+            patch.patch_sd_bulk_api(root)
+            patch.patch_sd_write_protocol(root)
+            self.assertEqual(first, {name: (root / name).read_text() for name in sources})
+            self.assertEqual(first["sd_diskio.cpp"].count("static uint8_t twatch_sd_fault = 0;"), 1)
+            self.assertEqual(first["SD.cpp"].count("bool SDFS::beginRAW("), 1)
 
 if __name__ == "__main__":
     unittest.main()

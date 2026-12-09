@@ -77,6 +77,27 @@ def patch_sd_raw_api(root):
     def replace(path, old, new):
         p = root / path
         src = p.read_text(encoding="utf-8")
+        # Later patches extend these blocks. Detect the upgraded form rather
+        # than reinserting the old block when its exact text has changed.
+        upgraded = {
+            "void SDFS::end()": "uint8_t SDFS::rawWriteToken()",
+            "static ardu_sdcard_t* s_cards[FF_VOLUMES] = { NULL };":
+                "uint8_t sdcard_raw_write_token() {",
+        }
+        marker = upgraded.get(old)
+        if marker and marker in src:
+            # Recover caches already damaged by the previous repeat-build bug:
+            # the old complete block was inserted next to the upgraded block.
+            if path == "SD.cpp":
+                duplicate = new[:-len(old)]
+                if duplicate in src:
+                    src = src.replace(duplicate, "", 1)
+            else:
+                duplicate = new[len(old):]
+                if duplicate in src:
+                    src = src.replace(duplicate, "", 1)
+            p.write_text(src, encoding="utf-8")
+            return
         if new in src:
             return
         if old.startswith('            if (token == 0x0A)') and 'preserve specific failure' in src:
