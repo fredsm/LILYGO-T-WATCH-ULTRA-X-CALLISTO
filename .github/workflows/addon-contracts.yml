@@ -13,6 +13,7 @@ on:
       - 'scripts/check_addon_manifest.py'
       - 'scripts/check_addon_ui.py'
       - 'scripts/fetch_lua.py'
+      - 'scripts/patch_spi_clients.py'
       - 'addons/**'
       - '.github/workflows/addon-contracts.yml'
   pull_request:
@@ -28,6 +29,7 @@ on:
       - 'scripts/check_addon_manifest.py'
       - 'scripts/check_addon_ui.py'
       - 'scripts/fetch_lua.py'
+      - 'scripts/patch_spi_clients.py'
       - 'addons/**'
       - '.github/workflows/addon-contracts.yml'
   workflow_dispatch:
