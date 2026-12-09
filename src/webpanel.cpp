@@ -93,7 +93,7 @@ bool load_ap_password(){
     if(!ok)encryption::clear(session->password,sizeof(session->password));
     return ok;
 }
-IPAddress panel_ap_ip(){return IPAddress(192,168,16,1);}
+IPAddress panel_ap_ip(){return IPAddress(192,168,4,142);}
 bool make_identity(IPAddress ip){
     uint8_t bytes[16]{};esp_fill_random(bytes,sizeof(bytes));hex(session->bearer,bytes,sizeof(bytes));
     uint32_t code;do{code=esp_random();}while(code>=4294000000u);snprintf(session->token,sizeof(session->token),"%06u",unsigned(code%1000000u));
@@ -291,7 +291,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
         RadioTransition guard;if(!guard||!radio_session_begin(RadioSession::Panel))return fail("WiFi busy / Bluetooth active");
         ap_lease=true;
         if(!WiFi.mode(WIFI_AP))return fail("AP start failed");
-        // Explicit gateway and DHCP subnet, separate from the home LAN.
+        // Explicit AP gateway and DHCP subnet; AP is isolated from STA.
         ip=panel_ap_ip();
         if(!load_ap_password())return fail("AP password storage failed");
         if(!WiFi.softAPConfig(ip,ip,IPAddress(255,255,255,0)))return fail("AP config failed");

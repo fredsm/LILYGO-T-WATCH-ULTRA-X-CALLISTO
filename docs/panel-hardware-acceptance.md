@@ -7,7 +7,7 @@ destructive tests.**
 
 ## Acceptance checks
 
-- Start AP; verify HTTPS at `192.168.16.1`, DHCP in `192.168.16.0/24`, and a
+- Start AP; verify HTTPS at `192.168.4.142`, DHCP in `192.168.4.0/24`, and a
   ten-character alphanumeric password. Save the WiFi network on a phone, stop
   and restart Panel, then reboot the watch and repeat. Verify the same SSID and
   password reconnect, but a new pairing code and TLS certificate are generated.
