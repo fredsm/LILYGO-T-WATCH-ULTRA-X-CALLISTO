@@ -40,6 +40,12 @@ bool tile_id(int z,int x,int y,uint64_t& out){
     }
     out=((1ULL<<(2*z))-1)/3+d;return true;
 }
+bool directory_count(const uint8_t* data,size_t n,size_t& count){
+    count=0;if(!data||!n||n>max_directory_bytes)return false;
+    const uint8_t* p=data;uint64_t num=0;
+    if(!varint(p,data+n,num)||!num||num>max_entries||num>(n-1)/4)return false;
+    count=size_t(num);return true;
+}
 bool decode_directory(const uint8_t* data,size_t n,Entry* entries,size_t capacity,size_t& count){
     count=0;if(!data||!entries||!n||n>max_directory_bytes)return false;
     const uint8_t* p=data;const uint8_t* end=data+n;uint64_t num=0,v=0;

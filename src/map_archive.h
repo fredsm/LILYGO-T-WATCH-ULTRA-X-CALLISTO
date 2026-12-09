@@ -6,6 +6,10 @@ namespace maps {
 // A logical read-only archive over a normal file or a manifest of equal-size
 // numbered parts. Caller holds StorageAccess throughout the object's lifetime.
 constexpr const char* split_manifest="/map/region.pmtiles.parts";
+struct ArchiveValidation {
+    uint64_t part_size=0,total=0;
+    bool valid=false;
+};
 class Archive {
     File file_;
     uint64_t size_=0,part_size_=0;
@@ -17,7 +21,7 @@ public:
     ~Archive(){close();}
     Archive(const Archive&)=delete;
     Archive& operator=(const Archive&)=delete;
-    bool open();
+    bool open(ArchiveValidation* validation=nullptr);
     void close();
     uint64_t size() const{return size_;}
     bool read(uint64_t offset,uint8_t* dest,size_t bytes);

@@ -47,6 +47,7 @@ bool load(const char*,const void* payload,size_t bytes){
 }
 void complete(bool ok){
     if(!ok)result.status=TileStatus::Cancelled;
+    if(submitted_epoch!=epoch.load(std::memory_order_acquire))clear_pmtiles_cache();
     done.store(true,std::memory_order_release);
 }
 }

@@ -80,6 +80,8 @@ int main(){
     Bytes across(31);CHECK(split.read(120,across.data(),across.size()));
     CHECK(!std::memcmp(across.data(),pack.data()+120,across.size()));
     CHECK(!split.read(pack.size()-1,across.data(),2));
+    ArchiveValidation validation;Archive verified;CHECK(verified.open(&validation)&&validation.valid);
+    verified.close();CHECK(verified.open(&validation)&&verified.read(120,across.data(),across.size()));
     CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Ready&&bytes==sizeof(png));std::free(data);}
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);

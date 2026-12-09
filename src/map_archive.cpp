@@ -25,7 +25,7 @@ bool Archive::open_part(unsigned index){
     if(!file_||uint64_t(file_.size())!=expected){file_.close();return false;}
     current_=index;return true;
 }
-bool Archive::open(){
+bool Archive::open(ArchiveValidation* validation){
     close();
     if(SD.exists(pmtiles_path)){
         file_=SD.open(pmtiles_path,FILE_READ);
@@ -46,10 +46,16 @@ bool Archive::open(){
     const uint64_t count=1+(total-1)/part;
     if(count>max_parts)return false;
     split_=true;size_=total;part_size_=part;count_=unsigned(count);
-    // Verify every part on open. Missing or truncated files never look like
-    // missing map tiles. No dynamic allocation or file handles kept per part.
-    for(unsigned i=0;i<count_;++i)if(!open_part(i)){close();return false;}
-    if(!open_part(0)){close();return false;}return true;
+    // Validate every part once per immutable worker session. Subsequent
+    // opens recheck manifest identity and every part actually accessed.
+    const bool already=validation&&validation->valid&&validation->part_size==part&&validation->total==total;
+    if(!already){
+        if(validation)validation->valid=false;
+        for(unsigned i=0;i<count_;++i)if(!open_part(i)){close();return false;}
+    }
+    if(!open_part(0)){if(validation)validation->valid=false;close();return false;}
+    if(validation)*validation={part,total,true};
+    return true;
 }
 bool Archive::read(uint64_t offset,uint8_t* dest,size_t bytes){
     if(!file_||(!dest&&bytes)||offset>size_||uint64_t(bytes)>size_-offset)return false;
@@ -57,7 +63,7 @@ bool Archive::read(uint64_t offset,uint8_t* dest,size_t bytes){
         const unsigned index=split_?unsigned(offset/part_size_):0;
         const uint64_t local=split_?offset%part_size_:offset;
         if(split_&&index!=current_&&!open_part(index))return false;
-        if(local>UINT32_MAX||!file_.seek(uint32_t(local)))return false;
+        if(local>UINT32_MAX||local>uint64_t(file_.size())||!file_.seek(uint32_t(local)))return false;
         uint64_t remaining=uint64_t(file_.size())-local;
         size_t chunk=bytes>4096?4096:bytes;
         if(remaining<chunk)chunk=size_t(remaining);

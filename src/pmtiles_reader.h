@@ -15,6 +15,7 @@ struct Entry {uint64_t id=0,offset=0,length=0,run=0;};
 enum class Status {Ok,Missing,Invalid,Unsupported,Retry};
 bool parse_header(const uint8_t* data,size_t n,uint64_t archive_size,Header& out);
 bool tile_id(int z,int x,int y,uint64_t& out);
+bool directory_count(const uint8_t* data,size_t n,size_t& count);
 bool decode_directory(const uint8_t* data,size_t n,Entry* entries,size_t capacity,size_t& count);
 const Entry* find_entry(const Entry* entries,size_t count,uint64_t id);
 bool within(Range range,uint64_t offset,uint64_t length,Range& out);

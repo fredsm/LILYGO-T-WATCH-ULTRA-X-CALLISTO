@@ -15,8 +15,9 @@ CachedDirectory dirs[2];
 uint32_t cache_generation=0,cache_epoch=0,clock=0;
 bool cache_enabled=false;
 DirectoryCacheStats stats;
+ArchiveValidation validation;
 void evict(CachedDirectory& d){if(d.entries){std::free(d.entries);stats.bytes-=d.bytes;}d=CachedDirectory{};}
-void reset_cache(){for(auto& d:dirs)evict(d);stats=DirectoryCacheStats{};clock=0;cache_enabled=false;}
+void reset_cache(){for(auto& d:dirs)evict(d);stats=DirectoryCacheStats{};clock=0;cache_enabled=false;validation=ArchiveValidation{};}
 CachedDirectory* cached(Range range){if(cache_enabled)for(auto& d:dirs)if(d.entries&&d.range.offset==range.offset&&d.range.length==range.length){d.age=++clock;++stats.hits;return &d;}return nullptr;}
 void retain(Range range,Entry* entries,size_t count,size_t bytes){
     if(!cache_enabled||bytes>cache_budget){std::free(entries);return;}
@@ -63,8 +64,8 @@ TileStatus lookup(Archive& file,const Header& h,uint64_t id,Range& tile){
             uint8_t* data=nullptr;size_t bytes=0;
             auto status=read_section(file,dir,h.internal_compression,max_directory_bytes,data,bytes);
             if(status!=TileStatus::Ready)return status;
-            const size_t capacity=(bytes-1)/4<max_entries?(bytes-1)/4:max_entries;
-            if(!capacity){std::free(data);return TileStatus::Invalid;}
+            size_t capacity=0;
+            if(!directory_count(data,bytes,capacity)){std::free(data);return TileStatus::Invalid;}
             const size_t alloc=capacity*sizeof(Entry);
             const size_t actual=alloc<1024?1024:alloc;
             auto* entries=static_cast<Entry*>(storage_allocate(actual));
@@ -108,7 +109,7 @@ TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncodi
     data=nullptr;bytes=0;
     uint64_t id=0;if(!tile_id(key.z,key.x,key.y,id))return TileStatus::Invalid;
     Archive file;
-    if(!file.open())return SD.exists(pmtiles_path)||SD.exists(split_manifest)?TileStatus::Invalid:TileStatus::Missing;
+    if(!file.open(cache_enabled?&validation:nullptr))return SD.exists(pmtiles_path)||SD.exists(split_manifest)?TileStatus::Invalid:TileStatus::Missing;
     Header h;
     if(!header(file,h)||!supported(h)||(!encoding&&h.tile_type!=2)){file.close();return TileStatus::Invalid;}
     if(key.z<h.min_zoom||key.z>h.max_zoom){file.close();return TileStatus::Missing;}
