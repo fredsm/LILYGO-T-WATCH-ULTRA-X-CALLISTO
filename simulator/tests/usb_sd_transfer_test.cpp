@@ -84,8 +84,10 @@ int main(){
     CHECK(window.read(buf.data(),7,44,one,many)==S::Single&&buf[0]==7);
     CHECK(window.cooldown!=0&&batches==3);
     CHECK(window.read(buf.data(),8,44,one,many)==S::Single&&batches==3);
+    const unsigned cooldown_before=window.cooldown,failures_before=window.failures;
     window.invalidate();
-    CHECK(!window.batch_enabled&&window.read(buf.data(),9,44,one,many)==S::Single);
+    CHECK(window.cooldown==cooldown_before&&window.failures==failures_before);
+    CHECK(window.read(buf.data(),9,44,one,many)==S::Single&&batches==3);
     fail_single=true;
     CHECK(window.read(buf.data(),10,44,one,many)==S::Failed);
     CHECK(window.read(buf.data(),44,44,one,many)==S::Failed);
