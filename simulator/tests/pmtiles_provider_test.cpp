@@ -1,4 +1,5 @@
 #include "../../src/map_pmtiles_provider.h"
+#include "../../src/map_archive.h"
 #include "../../src/map_png_decoder.h"
 #include "../../src/map_tile_loader.h"
 #include "../../src/storage_manager.h"
@@ -63,6 +64,28 @@ int main(){
     pack[99]=1;CHECK(write(pmtiles_path,pack));
     {StorageAccess access;CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Invalid);
     CHECK(read_offline_tile(missing,data,bytes)==TileStatus::Ready);std::free(data);}
+    CHECK(SD.remove(pmtiles_path));
+    pack=archive(true,true);
+    const size_t part_size=127;
+    const std::string manifest="PMTSPLIT1\n127\n"+std::to_string(pack.size())+"\n";
+    CHECK(write(split_manifest,Bytes(manifest.begin(),manifest.end())));
+    const unsigned parts=(pack.size()+part_size-1)/part_size;
+    for(unsigned i=0;i<parts;++i){
+        char path[64];std::snprintf(path,sizeof(path),"%s.%03u",pmtiles_path,i);
+        size_t start=i*part_size,end=start+part_size;if(end>pack.size())end=pack.size();
+        CHECK(write(path,Bytes(pack.begin()+start,pack.begin()+end)));
+    }
+    {StorageAccess access;CHECK(bool(access));Archive split;CHECK(split.open()&&split.size()==pack.size());
+    Bytes across(31);CHECK(split.read(120,across.data(),across.size()));
+    CHECK(!std::memcmp(across.data(),pack.data()+120,across.size()));
+    CHECK(!split.read(pack.size()-1,across.data(),2));
+    CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Ready&&bytes==sizeof(png));std::free(data);}
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    CHECK(SD.remove("/map/region.pmtiles.001"));
+    {StorageAccess access;CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Invalid);
+    CHECK(read_offline_tile(missing,data,bytes)==TileStatus::Ready);std::free(data);}
+    CHECK(SD.remove(split_manifest));
     auto gz=gzip(Bytes{1,2,3});CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Ready&&bytes==3);
     std::free(data);gz[gz.size()-8]^=1;
     CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Invalid&&!data);

@@ -1,5 +1,6 @@
 #include "map_pmtiles_provider.h"
 #include "pmtiles_reader.h"
+#include "map_archive.h"
 #include "map_png_decoder.h"
 #include "storage_manager.h"
 #include <SD.h>
@@ -8,32 +9,24 @@
 namespace maps {
 namespace {
 using namespace pmtiles;
-bool read_exact(File& f,uint64_t offset,uint8_t* dest,size_t bytes){
-    if(offset>UINT32_MAX||uint64_t(bytes)>uint64_t(UINT32_MAX)-offset||!f.seek(uint32_t(offset)))return false;
-    while(bytes){
-        const size_t n=bytes>4096?4096:bytes;
-        const size_t got=f.read(dest,n);
-        if(!got||got>n)return false;dest+=got;bytes-=got;
-    }return true;
-}
-bool header(File& file,Header& h){
+bool header(Archive& file,Header& h){
     uint8_t buf[header_bytes];
-    return read_exact(file,0,buf,sizeof(buf))&&parse_header(buf,sizeof(buf),file.size(),h);
+    return file.read(0,buf,sizeof(buf))&&parse_header(buf,sizeof(buf),file.size(),h);
 }
 bool supported(const Header& h){
     return h.tile_type==2&&(h.tile_compression==1||h.tile_compression==2)&&
            (h.internal_compression==1||h.internal_compression==2)&&h.min_zoom<=max_zoom;
 }
-TileStatus read_blob(File& file,Range range,size_t limit,uint8_t*& data,size_t& bytes){
+TileStatus read_blob(Archive& file,Range range,size_t limit,uint8_t*& data,size_t& bytes){
     data=nullptr;bytes=0;
     if(!range.length||range.length>limit)return TileStatus::Invalid;
     const size_t n=size_t(range.length);
     auto* buf=static_cast<uint8_t*>(storage_allocate(n<1024?1024:n));
     if(!buf)return TileStatus::Retry;
-    if(!read_exact(file,range.offset,buf,n)){std::free(buf);return TileStatus::Retry;}
+    if(!file.read(range.offset,buf,n)){std::free(buf);return TileStatus::Retry;}
     data=buf;bytes=n;return TileStatus::Ready;
 }
-TileStatus read_section(File& file,Range range,uint8_t compression,size_t limit,uint8_t*& data,size_t& bytes){
+TileStatus read_section(Archive& file,Range range,uint8_t compression,size_t limit,uint8_t*& data,size_t& bytes){
     auto status=read_blob(file,range,limit,data,bytes);
     if(status!=TileStatus::Ready||compression==1)return status;
     if(compression!=2){std::free(data);data=nullptr;bytes=0;return TileStatus::Invalid;}
@@ -41,7 +34,7 @@ TileStatus read_section(File& file,Range range,uint8_t compression,size_t limit,
     status=inflate_gzip(data,bytes,limit,inflated,size);
     std::free(data);data=inflated;bytes=size;return status;
 }
-TileStatus lookup(File& file,const Header& h,uint64_t id,Range& tile){
+TileStatus lookup(Archive& file,const Header& h,uint64_t id,Range& tile){
     Range dir=h.root;
     for(unsigned depth=0;depth<4;++depth){
         uint8_t* data=nullptr;size_t bytes=0;
@@ -75,7 +68,7 @@ TileStatus lookup(File& file,const Header& h,uint64_t id,Range& tile){
 }
 Metadata pmtiles_metadata(){
     Metadata meta;
-    auto file=SD.open(pmtiles_path,FILE_READ);if(!file)return meta;
+    Archive file;if(!file.open())return meta;
     Header h;const bool ok=header(file,h)&&supported(h);file.close();if(!ok)return meta;
     meta.min_zoom=h.min_zoom;meta.max_zoom=h.max_zoom>max_zoom?max_zoom:h.max_zoom;
     for(int z=meta.min_zoom;z<=meta.max_zoom;++z)meta.zoom_levels|=1u<<z;
@@ -87,8 +80,8 @@ Metadata pmtiles_metadata(){
 TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes){
     data=nullptr;bytes=0;
     uint64_t id=0;if(!tile_id(key.z,key.x,key.y,id))return TileStatus::Invalid;
-    auto file=SD.open(pmtiles_path,FILE_READ);
-    if(!file)return TileStatus::Missing;
+    Archive file;
+    if(!file.open())return SD.exists(pmtiles_path)||SD.exists(split_manifest)?TileStatus::Invalid:TileStatus::Missing;
     Header h;
     if(!header(file,h)||!supported(h)){file.close();return TileStatus::Invalid;}
     if(key.z<h.min_zoom||key.z>h.max_zoom){file.close();return TileStatus::Missing;}
@@ -109,7 +102,7 @@ Metadata offline_metadata(){
 }
 bool offline_available(){return pmtiles_metadata().zoom_levels||legacy_png_provider().available();}
 TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes){
-    if(SD.exists(pmtiles_path)){
+    if(SD.exists(pmtiles_path)||SD.exists(split_manifest)){
         const auto result=read_pmtiles_tile(key,data,bytes);
         if(result==TileStatus::Ready||result==TileStatus::Retry)return result;
         // Missing, invalid or unsupported archives must not hide legacy tiles.

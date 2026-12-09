@@ -1,0 +1,25 @@
+#pragma once
+#include <SD.h>
+#include <cstdint>
+#include <cstddef>
+namespace maps {
+// A logical read-only archive over a normal file or a manifest of equal-size
+// numbered parts. Caller holds StorageAccess throughout the object's lifetime.
+constexpr const char* split_manifest="/map/region.pmtiles.parts";
+class Archive {
+    File file_;
+    uint64_t size_=0,part_size_=0;
+    unsigned count_=0,current_=0;
+    bool split_=false;
+    bool open_part(unsigned index);
+public:
+    Archive()=default;
+    ~Archive(){close();}
+    Archive(const Archive&)=delete;
+    Archive& operator=(const Archive&)=delete;
+    bool open();
+    void close();
+    uint64_t size() const{return size_;}
+    bool read(uint64_t offset,uint8_t* dest,size_t bytes);
+};
+}
