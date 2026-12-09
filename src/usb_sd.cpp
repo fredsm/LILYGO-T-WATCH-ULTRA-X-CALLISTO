@@ -34,6 +34,10 @@ static std::atomic<uint32_t> s_last_io_ms{0},s_sectors{0};
 static std::atomic<uint32_t> s_reads{0},s_writes{0},s_errors{0},s_retries{0},s_late_io{0};
 static std::atomic<bool> s_ejected{false};
 static std::atomic<uint32_t> s_failed_sector{UINT32_MAX},s_clock_limit{USB_SD_START_CLOCK_HZ};
+static std::atomic<uint32_t> s_batch_clock{USB_SD_START_CLOCK_HZ},s_batch_lba{UINT32_MAX};
+static std::atomic<uint8_t> s_batch_fault{0},s_single_fault{0};
+static std::atomic<bool> s_batch_phase{false},s_batch_paused{false};
+static UsbSdClockRecovery s_single_recovery; // worker only
 static std::atomic<uint32_t> s_mount_start{0},s_ready_ms{UINT32_MAX},s_first_read_ms{UINT32_MAX};
 static std::atomic<uint32_t> s_read_kib_s{0},s_write_kib_s{0},s_cache_hits{0},s_batch_reads{0},s_batch_fallbacks{0};
 // Only the serialized MSC task updates these totals; the UI resets them
@@ -87,7 +91,7 @@ struct RawRequest {
     bool ok;
 };
 static RawRequest s_raw{};
-uint32_t usb_sd_spi_limit_hz(){return usb_sd_operation_clock(s_clock_limit.load(),s_write_phase.load());}
+uint32_t usb_sd_spi_limit_hz(){return s_batch_phase.load()?s_batch_clock.load():usb_sd_operation_clock(s_clock_limit.load(),s_write_phase.load());}
 
 enum class Fault { None, Init, Geometry, Setup, Busy, Range, Read, Write, ProbeRead, ProbeMismatch, ProbeMemory, Connect, RadioBusy, RawInit, Power, Sync };
 static std::atomic<Fault> s_fault{Fault::None};
@@ -111,7 +115,12 @@ static bool read_physical(uint8_t* data,uint32_t sector,bool probe=false){
     // only one retry; subsequent commands inherit the reduced clock.
     unsigned retries=probe?3:1;
     do{
-        if(SD.readRAW(data,sector))return true;
+        if(SD.readRAW(data,sector)){
+            if(!probe)s_clock_limit.store(s_single_recovery.success(s_clock_limit.load(),sector,s_sectors.load()));
+            return true;
+        }
+        s_single_recovery.failure();
+        s_single_fault.store(SD.rawError());
         s_raw_fault.store(SD.rawError());
         s_failed_sector.store(sector);
         auto clock=s_clock_limit.load();
@@ -145,6 +154,7 @@ static bool read_cached(uint8_t* data,uint32_t sector){
     };
     if(!s_cache)return one(data,sector);
     const auto source=s_cache->window.read(data,sector,s_sectors.load(),one,many);
+    s_batch_paused.store(s_cache->window.cooldown!=0||s_cache->window.failures>=3);
     if(source==UsbSdReadSource::Cache)++s_cache_hits;
     return source!=UsbSdReadSource::Failed;
 }
@@ -223,8 +233,14 @@ static void preflight(void*){
                     // Speculative CMD18 is optional. The framework marks an
                     // unsuccessful multi-read uninitialized; the demand read
                     // below can recover with the original single-sector path.
+                    s_batch_phase.store(true);
                     s_raw.ok=SD.readRAWBlocks(s_raw.data,s_raw.sector,s_raw.count);
-                    if(!s_raw.ok&&s_clock_limit.load()>4000000)s_clock_limit.store(4000000);
+                    s_batch_phase.store(false);
+                    if(!s_raw.ok){
+                        s_batch_fault.store(SD.rawError());s_batch_lba.store(s_raw.sector);
+                        s_batch_clock.store(usb_sd_slower_clock(s_batch_clock.load()));
+                        // Do not penalize single reads before their own recovery attempt.
+                    }
                 }else if(s_raw.op==RawOp::Read)s_raw.ok=read_physical(s_raw.data,s_raw.sector);
                 else if(s_raw.op==RawOp::Write){
                     // A successful WRITE10 must mean the card accepted and
@@ -405,6 +421,8 @@ bool usb_sd_start()
     s_mount_start=millis();s_ready_ms=UINT32_MAX;s_first_read_ms=UINT32_MAX;
     s_read_kib_s=0;s_write_kib_s=0;s_cache_hits=0;s_batch_reads=0;s_batch_fallbacks=0;
     s_read_meter=TransferMeter{};s_write_meter=TransferMeter{};
+    s_batch_clock=USB_SD_START_CLOCK_HZ;s_batch_lba=UINT32_MAX;s_batch_fault=0;s_single_fault=0;
+    s_batch_phase=false;s_batch_paused=false;s_single_recovery=UsbSdClockRecovery{};
     storage_release_image_cache();
     if(!storage_idle()||!storage_stats().accepting){s_fault.store(Fault::Busy);return false;}
     if(!radio_control_usb_pause()){s_fault.store(Fault::RadioBusy);return false;}
@@ -597,5 +615,5 @@ UsbSdDiagnostics usb_sd_diagnostics()
             case 11:hint="SD write status error";break;
         }
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load(),s_write_token.load(),s_write_clock.load()};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load(),s_write_token.load(),s_write_clock.load(),s_batch_clock.load(),s_batch_lba.load(),s_batch_fault.load(),s_single_fault.load(),s_batch_paused.load()};
 }

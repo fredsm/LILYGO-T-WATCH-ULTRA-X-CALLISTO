@@ -10,7 +10,8 @@ struct UsbSdReadWindow {
     static constexpr uint32_t max_blocks=4;
     alignas(4) uint8_t bytes[max_blocks*USB_SD_SECTOR_SIZE];
     uint32_t start=0,count=0,last=UINT32_MAX;
-    bool batch_enabled=true;
+    unsigned cooldown=0,failures=0;
+    static constexpr unsigned cooldown_reads=128;
 
     void invalidate(){count=0;last=UINT32_MAX;} // retain fallback state
 
@@ -25,16 +26,19 @@ struct UsbSdReadWindow {
         }
         // Never expose partial or stale data if a block read fails.
         count=0;
-        if(batch_enabled&&last!=UINT32_MAX&&lba==last+1&&sectors-lba>=2){
-            const uint32_t n=sectors-lba<max_blocks?sectors-lba:max_blocks;
+        if(!cooldown&&failures<3&&last!=UINT32_MAX&&lba==last+1&&
+           !usb_sd_near_tail(lba,sectors)&&sectors-lba-USB_SD_TAIL_GUARD>=2){
+            const uint32_t available=sectors-lba-USB_SD_TAIL_GUARD;
+            const uint32_t n=available<max_blocks?available:max_blocks;
             if(read_many(bytes,lba,n)){
                 start=lba;count=n;last=lba;
                 memcpy(out,bytes,USB_SD_SECTOR_SIZE);
                 return UsbSdReadSource::Batch;
             }
-            batch_enabled=false;
+            ++failures;cooldown=cooldown_reads;
         }
         if(!read_one(out,lba)){last=UINT32_MAX;return UsbSdReadSource::Failed;}
+        if(cooldown)--cooldown;
         last=lba;
         return UsbSdReadSource::Single;
     }
