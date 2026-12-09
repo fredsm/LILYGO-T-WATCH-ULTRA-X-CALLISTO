@@ -14,6 +14,8 @@
 #include <LilyGoLib.h>
 #include "timezone.h"
 #include "gps_service.h"
+#include "gps_history.h"
+#include <time.h>
 #include "status_cache.h"
 
 // Defined in main.cpp
@@ -32,6 +34,8 @@ static lv_obj_t *val_altitude;
 static lv_obj_t *val_speed;
 static lv_obj_t *val_fix_age,*val_fix,*val_hdop,*val_accuracy,*val_course,*val_ttff;
 static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr;
+static lv_obj_t *history_screen=nullptr,*history_list=nullptr,*history_state=nullptr,*history_toggle=nullptr,*history_clear=nullptr;
+static GpsHistoryData displayed_history;
 static lv_obj_t *signal_rows[GpsDetails::max_signals]{},*signal_labels[GpsDetails::max_signals]{},*signal_bars[GpsDetails::max_signals]{};
 
 static bool gps_powered = false; // previous rail state for RTC sync
@@ -135,6 +139,63 @@ static void refresh_details(){
         lv_bar_set_value(signal_bars[i],s.cn0,LV_ANIM_OFF);
     }
 }
+static void refresh_history(){
+    if(!history_screen)return;
+    displayed_history=gps_history_data();
+    const auto& data=displayed_history;
+    lv_label_set_text_fmt(history_state,"%s | %u / 10 records\nLocal storage only; not a live fix",gps_history_status(),unsigned(data.count));
+    lv_label_set_text(lv_obj_get_child(history_toggle,0),data.enabled?"Disable & clear":"Enable history");
+    lv_label_set_text(lv_obj_get_child(history_clear,0),"Clear history");
+    lv_obj_clean(history_list);
+    for(unsigned i=0;i<data.count;++i){
+        const auto& r=data.records[i];
+        auto* label=lv_label_create(history_list);lv_obj_set_width(label,lv_pct(100));
+        char stamp[32]="UTC unavailable",quality[64]="";
+        const time_t t=static_cast<time_t>(r.utc);
+        if(int64_t(t)==r.utc){const auto* tm=gmtime(&t);if(tm)strftime(stamp,sizeof(stamp),"%Y-%m-%d %H:%M UTC",tm);}
+        if(r.flags&HistoryAccuracy)snprintf(quality,sizeof(quality)," | %.1f m std dev",double(r.accuracy));
+        lv_label_set_text_fmt(label,"%s\n%.6f, %.6f\n%s | %u sats%s",i?"Saved location":"Last known location",r.lat,r.lon,stamp,unsigned(r.satellites),quality);
+        auto* b=lv_button_create(history_list);lv_obj_set_width(b,lv_pct(100));
+        auto* l=lv_label_create(b);lv_label_set_text(l,"Open on Offline Map");lv_obj_center(l);
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            unsigned index=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+            if(index<displayed_history.count)map_screen_history(displayed_history.records[index].lat,displayed_history.records[index].lon);
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
+    }
+}
+void gps_history_screen_return(){if(history_screen){lv_scr_load(history_screen);refresh_history();}}
+static void show_history(){
+    if(!history_screen){
+        history_screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(history_screen,lv_color_black(),0);
+        lv_obj_set_style_text_color(history_screen,lv_color_white(),0);
+        lv_obj_set_style_pad_all(history_screen,20,0);lv_obj_set_style_pad_row(history_screen,8,0);
+        lv_obj_set_flex_flow(history_screen,LV_FLEX_FLOW_COLUMN);
+        auto* title=lv_label_create(history_screen);lv_label_set_text(title,"Location History");
+        lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);
+        history_state=lv_label_create(history_screen);lv_obj_set_width(history_state,lv_pct(100));
+        auto button=[](const char* name,lv_event_cb_t cb){
+            auto* b=lv_button_create(history_screen);lv_obj_set_width(b,lv_pct(100));
+            auto* l=lv_label_create(b);lv_label_set_text(l,name);lv_obj_center(l);
+            lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
+        };
+        history_toggle=button("Toggle history",[](lv_event_t*){
+            if(!gps_history_data().enabled){gps_history_set_enabled(true);refresh_history();return;}
+            auto* l=lv_obj_get_child(history_toggle,0);
+            if(strcmp(lv_label_get_text(l),"Confirm disable & clear")){lv_label_set_text(l,"Confirm disable & clear");return;}
+            gps_history_set_enabled(false);refresh_history();
+        });
+        history_clear=button("Clear history",[](lv_event_t*){
+            auto* l=lv_obj_get_child(history_clear,0);
+            if(strcmp(lv_label_get_text(l),"Confirm clear history")){lv_label_set_text(l,"Confirm clear history");return;}
+            gps_history_clear();refresh_history();
+        });
+        button("Refresh",[](lv_event_t*){refresh_history();});
+        history_list=lv_obj_create(history_screen);lv_obj_set_width(history_list,lv_pct(100));lv_obj_set_flex_grow(history_list,1);
+        lv_obj_set_style_bg_color(history_list,lv_color_black(),0);lv_obj_set_style_text_color(history_list,lv_color_white(),0);
+        lv_obj_set_flex_flow(history_list,LV_FLEX_FLOW_COLUMN);lv_obj_set_scroll_dir(history_list,LV_DIR_VER);
+    }
+    gps_history_screen_return();
+}
 static void show_details(){
     if(!details_screen){
         details_screen=lv_obj_create(nullptr);
@@ -146,6 +207,9 @@ static void show_details(){
         lv_obj_set_scroll_dir(details_screen,LV_DIR_VER);
         auto* heading=lv_label_create(details_screen);lv_label_set_text(heading,"GPS Details");
         lv_obj_set_style_text_font(heading,&lv_font_montserrat_28,0);
+        auto* history=lv_button_create(details_screen);lv_obj_set_width(history,lv_pct(100));
+        auto* history_label=lv_label_create(history);lv_label_set_text(history_label,"Location History");lv_obj_center(history_label);
+        lv_obj_add_event_cb(history,[](lv_event_t*){show_history();},LV_EVENT_CLICKED,nullptr);
         details_summary=lv_label_create(details_screen);lv_obj_set_width(details_summary,lv_pct(100));
         auto* note=lv_label_create(details_screen);lv_obj_set_width(note,lv_pct(100));
         lv_label_set_text(note,"Signal strength (dB-Hz)\nStrongest 16 reported signals; -- if unavailable");
@@ -171,6 +235,7 @@ static void on_gps_update(lv_timer_t *timer)
     char buf[32];
     bool screen_active = gps_screen_is_active();
     refresh_details();
+    if(gps_manager_powered())gps_history_tick();
     if(screen_active||gps_powered!=gps_manager_powered())update_status();
 
     // GPS off path. Push 0 sats to the home indicator so the badge clears
@@ -351,7 +416,7 @@ void gps_screen_show(){from_tools=false;update_status();lv_scr_load(gps_screen);
 void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
 void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){from_tools=true;update_status();lv_scr_load(gps_screen);}}
 void gps_tools_return(){if(from_tools){if(!tool_folder_return("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
-bool gps_tools_back(){if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
+bool gps_tools_back(){if(history_screen&&lv_screen_active()==history_screen){lv_scr_load(details_screen);refresh_details();return true;}if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
 bool gps_screen_has_lock(){return gps_manager_has_fix();}

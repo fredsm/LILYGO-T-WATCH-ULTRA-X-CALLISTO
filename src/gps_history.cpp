@@ -1,0 +1,76 @@
+#include "gps_history.h"
+#include "gps_manager.h"
+#include "gps_service.h"
+#include <LilyGoLib.h>
+#include <Preferences.h>
+namespace {
+GpsHistoryData data;
+GpsHistoryPolicy policy;
+bool loaded=false,healthy=true,suppress_session=false;
+uint32_t checked=0,last_attempt=0;
+bool attempted=false;
+bool save(const GpsHistoryData& next){
+    Preferences p;if(!p.begin("gps-history",false)){healthy=false;return false;}
+    const bool ok=p.putBytes("state",&next,sizeof(next))==sizeof(next);
+    p.end();healthy=ok;if(ok)data=next;return ok;
+}
+void load(){
+    if(loaded)return;loaded=true;
+    Preferences p;if(!p.begin("gps-history",false)){healthy=false;data.enabled=0;return;}
+    if(p.isKey("state")){
+        GpsHistoryData read;
+        bool ok=p.getBytesLength("state")==sizeof(read)&&p.getBytes("state",&read,sizeof(read))==sizeof(read)&&
+            read.version==1&&read.enabled<=1&&read.count<=10;
+        for(unsigned i=0;ok&&i<read.count;++i)ok=gps_history_record_valid(read.records[i])&&(!i||read.records[i].utc<read.records[i-1].utc);
+        if(ok)data=read;else{healthy=false;data.enabled=0;}
+    }
+    p.end();
+}
+int64_t utc_seconds(int y,int m,int d,int h,int min,int sec){
+    if(y<2020||y>2099||m<1||m>12||d<1||h<0||h>23||min<0||min>59||sec<0||sec>59)return 0;
+    const int days[]={31,28,31,30,31,30,31,31,30,31,30,31};
+    if(d>days[m-1]+(m==2&&y%4==0))return 0;
+    int64_t total=0;for(int i=1970;i<y;++i)total+=365+(i%4==0&&(i%100!=0||i%400==0));
+    for(int i=1;i<m;++i)total+=days[i-1]+(i==2&&y%4==0);
+    return ((total+d-1)*24+h)*3600+min*60+sec;
+}
+template<class T> bool fresh(const T& x){return x.isValid()&&x.age()<5000;}
+}
+const GpsHistoryData& gps_history_data(){load();return data;}
+const char* gps_history_status(){load();return healthy?(data.enabled?"Enabled":"Disabled"):"Storage error";}
+bool gps_history_last(GpsHistoryRecord& out){load();if(!data.enabled||!data.count)return false;out=data.records[0];return true;}
+bool gps_history_set_enabled(bool enabled){
+    load();auto next=data;next.enabled=enabled;
+    if(!enabled){next.count=0;for(auto& r:next.records)r=GpsHistoryRecord{};}
+    if(!save(next))return false;suppress_session=false;policy.begin();return true;
+}
+bool gps_history_clear(){
+    load();auto next=data;next.count=0;for(auto& r:next.records)r=GpsHistoryRecord{};
+    if(!save(next))return false;suppress_session=true;return true;
+}
+void gps_history_begin(){load();suppress_session=false;policy.begin();}
+void gps_history_tick(bool shutdown){
+    load();if(suppress_session||!data.enabled||(!shutdown&&!gps_manager_powered()))return;
+    const uint32_t now=millis();
+    if(!shutdown&&uint32_t(now-checked)<1000)return;checked=now;
+    if(attempted&&uint32_t(now-last_attempt)<60000)return;
+    const auto f=shutdown?gps_snapshot():gps_manager_fix();const auto diag=gps_service_details();
+    if(!f.fresh(now,5000)||f.satellites<4||!fresh(instance.gps.date)||!fresh(instance.gps.time))return;
+#ifndef TWATCH_SIMULATOR
+    // Require a receiver-reported valid fix and acceptable geometry. GSA
+    // fix dimension is optional; reject known 2D/no-fix, not missing GSA.
+    if(!diag.fix_known||!diag.quality||(diag.fix_type&&diag.fix_type!=3)||!diag.hdop_valid||diag.hdop<=0||diag.hdop>5)return;
+#endif
+    GpsHistoryRecord r;r.lat=f.lat;r.lon=f.lon;r.satellites=uint16_t(f.satellites);r.fix_type=diag.fix_type;
+    r.utc=utc_seconds(instance.gps.date.year(),instance.gps.date.month(),instance.gps.date.day(),instance.gps.time.hour(),instance.gps.time.minute(),instance.gps.time.second());
+    if(f.altitude_valid&&isfinite(f.altitude_m)){r.flags|=HistoryAltitude;r.altitude=f.altitude_m;}
+    if(f.speed_valid&&isfinite(f.speed_kmph)){r.flags|=HistorySpeed;r.speed=f.speed_kmph;}
+    if(f.course_valid&&isfinite(f.course_deg)){r.flags|=HistoryCourse;r.course=f.course_deg;}
+    if(diag.hdop_valid){r.flags|=HistoryHdop;r.hdop=diag.hdop;}
+    if(diag.accuracy_valid){r.flags|=HistoryAccuracy;r.accuracy=diag.accuracy_m;}
+    GpsHistoryData next;
+    if(policy.propose(data,r,now,shutdown,next)){
+        attempted=true;last_attempt=now;
+        if(save(next)){attempted=false;policy.committed(now);}
+    }
+}

@@ -1,5 +1,6 @@
 #include "threat_radar_screen.h"
 #include "gps_manager.h"
+#include "gps_history.h"
 #include "gps_screen.h"
 #include "tool_policy.h"
 #include "edge_navigation.h"
@@ -49,6 +50,7 @@ static int drag_distance=0;
 static bool observation_origin=false;
 static map_geometry::Coordinate observation_point{};
 static bool gps_origin=false,has_target=false,picking=false,dragged=false,has_region=false;
+static bool history_origin=false;
 static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
 static bool media_available=false;
@@ -91,63 +93,6 @@ static double s_view_lon   = 0;
 // or hasn't relocked. Loaded once on first map_screen_show(); written
 // from refresh() whenever a fresh live fix is observed, rate-limited
 // to once a minute so the SD doesn't get hammered.
-static bool     s_have_saved_fix = false;
-static double   s_saved_lat      = 0;
-static double   s_saved_lon      = 0;
-static bool     s_saved_loaded   = false;
-static uint32_t s_last_save_ms   = 0;
-static const uint32_t kSaveIntervalMs = 60000;
-static const char    *kLastFixPath    = "/Meshtastic/last_fix.txt";
-
-static void save_last_fix(double lat, double lon)
-{
-    StorageAccess sd_access;
-    if (!sd_access) { return; }
-    uint32_t now = millis();
-    if (s_last_save_ms != 0 && now - s_last_save_ms < kSaveIntervalMs) return;
-    if (!instance.isCardReady()) return;
-    if (!SD.exists("/Meshtastic")) SD.mkdir("/Meshtastic");
-    File f = SD.open(kLastFixPath, FILE_WRITE);
-    if (!f) return;
-    f.printf("%.7f,%.7f\n", lat, lon);
-    f.close();
-    s_last_save_ms   = now;
-    s_have_saved_fix = true;
-    s_saved_lat      = lat;
-    s_saved_lon      = lon;
-}
-
-// Read the persisted fix once. File format is "lat,lon\n". Missing
-// or malformed -> s_have_saved_fix stays false and the cold-start
-// (0,0 world view) path takes over.
-static void load_last_fix()
-{
-    StorageAccess sd_access;
-    if (!sd_access) { return; }
-    if (s_saved_loaded) return;
-    s_saved_loaded = true;
-    if (!instance.isCardReady()) return;
-    if (!SD.exists(kLastFixPath)) return;
-    File f = SD.open(kLastFixPath, FILE_READ);
-    if (!f) return;
-    char buf[64];
-    size_t n = 0;
-    while (f.available() && n < sizeof(buf) - 1) {
-        int c = f.read();
-        if (c < 0 || c == '\n') break;
-        if (c == '\r') continue;
-        buf[n++] = (char)c;
-    }
-    buf[n] = '\0';
-    f.close();
-    double lat, lon;
-    if (sscanf(buf, "%lf,%lf", &lat, &lon) == 2 && isfinite(lat) && isfinite(lon) && fabs(lat)<=90 && fabs(lon)<=180) {
-        s_have_saved_fix = true;
-        s_saved_lat      = lat;
-        s_saved_lon      = lon;
-    }
-}
-
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(){
     loaded_tiles=0;
@@ -380,11 +325,10 @@ static void refresh(bool force)
         gps_lat = fix.lat;
         gps_lon = fix.lon;
         src     = Source::LIVE;
-        save_last_fix(gps_lat, gps_lon);   // rate-limited internally
-    } else if (s_have_saved_fix) {
-        gps_lat = s_saved_lat;
-        gps_lon = s_saved_lon;
-        src     = Source::SAVED;
+    } else {
+        const auto cached=gps_snapshot_last_known();GpsHistoryRecord saved;
+        if(cached.valid){gps_lat=cached.lat;gps_lon=cached.lon;src=Source::SAVED;}
+        else if(gps_history_last(saved)){gps_lat=saved.lat;gps_lon=saved.lon;src=Source::SAVED;}
     }
 
     double lat, lon;
@@ -747,7 +691,6 @@ static void show_map()
     // Pull the persisted last-known fix once (no-op on subsequent
     // entries). Lets the map open at the place we last had a position
     // even if GPS is currently off or unlocked.
-    load_last_fix();
     refresh(true);
     lv_scr_load(map_screen);
 }
@@ -757,13 +700,13 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(!map_screen_is_active())return false;if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
+void map_screen_show(){history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
+bool map_screen_gps_back(){if(!map_screen_is_active())return false;if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
 void map_screen_stop(){picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
-    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
+    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
@@ -789,10 +732,15 @@ bool map_screen_available()
 
 void map_screen_observation(double lat,double lon){
     if(!tool_policy_enabled("GPS")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
-    observation_origin=true;observation_point={lat,lon};gps_origin=false;picking=false;
+    history_origin=false;observation_origin=true;observation_point={lat,lon};gps_origin=false;picking=false;
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
     s_zoom=s_zoom_max;s_manual_pan=true;s_view_lat=lat;s_view_lon=lon;
     refresh(true);lv_scr_load(map_screen);
+}
+
+void map_screen_history(double lat,double lon){
+    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
+    map_screen_focus(lat,lon);history_origin=true;
 }

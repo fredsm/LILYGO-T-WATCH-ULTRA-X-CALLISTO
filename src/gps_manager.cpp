@@ -1,5 +1,6 @@
 #include "gps_manager.h"
 #include "gps_service.h"
+#include "gps_history.h"
 #include "tool_policy.h"
 #include "radio_manager.h"
 #include <LilyGoLib.h>
@@ -16,9 +17,11 @@ void enable(){
 #endif
     instance.powerControl(POWER_GPS,true);
     gps_service_session(true);
+    gps_history_begin();
     clock_screen_set_gps_active(true);
 }
 void disable(){
+    gps_history_tick(true);
     gps_service_session(false);
     instance.powerControl(POWER_GPS,false);
     Serial1.end();

@@ -1,5 +1,6 @@
 #include "../../src/audio_manager.h"
 #include "../../src/gps_snapshot.h"
+#include "../../src/gps_history_policy.h"
 #include "../../src/gps_nmea_diagnostics.h"
 #include <cstdio>
 #include "../../src/pcm_wav.h"
@@ -98,6 +99,17 @@ int main(){
     CHECK(diag.details(1200).visible==5);
     CHECK(!diag.details(12000).fix_known&&!diag.details(12000).visible_valid);
     diag.reset(13000);CHECK(diag.details(13000).ttff_ms==UINT32_MAX&&!diag.details(13000).visible_valid);
+    GpsHistoryData history,next;GpsHistoryPolicy hp;GpsHistoryRecord hr;
+    hr.lat=35;hr.lon=-80;hr.utc=1800000000;hr.satellites=8;
+    CHECK(hp.propose(history,hr,1000,false,next)&&next.count==1);history=next;hp.committed(1000);
+    CHECK(!hp.propose(history,hr,62000,false,next));
+    hr.utc+=60;hr.lat+=0.002;
+    CHECK(!hp.propose(history,hr,2000,false,next));
+    CHECK(hp.propose(history,hr,62000,false,next)&&next.count==2);history=next;hp.committed(62000);
+    hr.utc+=300;CHECK(hp.propose(history,hr,362000,false,next)&&next.count==2);history=next;hp.committed(362000);
+    for(unsigned i=0;i<12;++i){hr.utc+=60;hr.lat+=0.002;CHECK(hp.propose(history,hr,422000+i*60000,false,next));history=next;hp.committed(422000+i*60000);}
+    CHECK(history.count==10&&history.records[0].lat==hr.lat);
+    history.enabled=0;hr.utc+=60;CHECK(!hp.propose(history,hr,1500000,true,next));
     gps_snapshot_session(1,true);
     GpsSnapshot f;f.valid=true;f.lat=35.5;f.lon=-80.5;f.fix_ms=UINT32_MAX-20;
     CHECK(gps_snapshot_publish(1,f));

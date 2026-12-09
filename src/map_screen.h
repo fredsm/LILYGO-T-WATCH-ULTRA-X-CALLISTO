@@ -24,3 +24,5 @@ void map_screen_stop();
 
 // Read-only offline map centered on the receiver location.
 void map_screen_observation(double lat,double lon);
+
+void map_screen_history(double lat,double lon);
