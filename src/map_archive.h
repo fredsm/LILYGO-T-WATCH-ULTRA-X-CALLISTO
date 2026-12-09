@@ -9,9 +9,11 @@ constexpr const char* split_manifest="/map/region.pmtiles.parts";
 struct ArchiveValidation {
     uint64_t part_size=0,total=0;
     bool valid=false;
+    char name[80]{};
 };
 class Archive {
     File file_;
+    char base_[96]{};
     uint64_t size_=0,part_size_=0;
     unsigned count_=0,current_=0;
     bool split_=false;
@@ -22,6 +24,8 @@ public:
     Archive(const Archive&)=delete;
     Archive& operator=(const Archive&)=delete;
     bool open(ArchiveValidation* validation=nullptr);
+    bool open_named(const char* name,ArchiveValidation* validation=nullptr);
+    bool is_split() const{return split_;}
     void close();
     uint64_t size() const{return size_;}
     bool read(uint64_t offset,uint8_t* dest,size_t bytes);

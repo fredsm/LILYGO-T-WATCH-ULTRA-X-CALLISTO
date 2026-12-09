@@ -1,13 +1,14 @@
 #include "map_archive.h"
 #include "map_pmtiles_provider.h"
+#include "map_catalog.h"
 #include <cstdio>
 #include <cstring>
 namespace maps {
 namespace {
 constexpr unsigned max_parts=128;
 constexpr uint64_t max_part=0xffff0000ULL;
-bool part_path(unsigned index,char* out,size_t size){
-    const int n=snprintf(out,size,"%s.%03u",pmtiles_path,index);
+bool part_path(const char* base,unsigned index,char* out,size_t size){
+    const int n=snprintf(out,size,"%s.%03u",base,index);
     return n>0&&size_t(n)<size;
 }
 bool decimal(const char*& p,uint64_t& v){
@@ -19,21 +20,26 @@ bool decimal(const char*& p,uint64_t& v){
 void Archive::close(){file_.close();size_=part_size_=0;count_=current_=0;split_=false;}
 bool Archive::open_part(unsigned index){
     if(index>=count_)return false;
-    char path[64];if(!part_path(index,path,sizeof(path)))return false;
+    char path[112];if(!part_path(base_,index,path,sizeof(path)))return false;
     file_.close();file_=SD.open(path,FILE_READ);
     const uint64_t expected=index+1==count_?size_-uint64_t(index)*part_size_:part_size_;
     if(!file_||uint64_t(file_.size())!=expected){file_.close();return false;}
     current_=index;return true;
 }
 bool Archive::open(ArchiveValidation* validation){
-    close();
-    if(SD.exists(pmtiles_path)){
-        file_=SD.open(pmtiles_path,FILE_READ);
+    return open_named("region.pmtiles",validation);
+}
+bool Archive::open_named(const char* name,ArchiveValidation* validation){
+    close();if(!valid_map_name(name))return false;
+    std::snprintf(base_,sizeof(base_),"/map/%s",name);
+    if(SD.exists(base_)){
+        file_=SD.open(base_,FILE_READ);
         if(!file_)return false;
         size_=file_.size();if(size_<127||size_>UINT32_MAX){close();return false;}
         return true;
     }
-    auto manifest=SD.open(split_manifest,FILE_READ);
+    char manifest_path[112];std::snprintf(manifest_path,sizeof(manifest_path),"%s.parts",base_);
+    auto manifest=SD.open(manifest_path,FILE_READ);
     if(!manifest)return false;
     char buf[96];const size_t len=manifest.size();
     if(!len||len>=sizeof(buf)||manifest.read(reinterpret_cast<uint8_t*>(buf),len)!=len){manifest.close();return false;}
@@ -48,13 +54,13 @@ bool Archive::open(ArchiveValidation* validation){
     split_=true;size_=total;part_size_=part;count_=unsigned(count);
     // Validate every part once per immutable worker session. Subsequent
     // opens recheck manifest identity and every part actually accessed.
-    const bool already=validation&&validation->valid&&validation->part_size==part&&validation->total==total;
+    const bool already=validation&&validation->valid&&validation->part_size==part&&validation->total==total&&!std::strcmp(validation->name,name);
     if(!already){
         if(validation)validation->valid=false;
         for(unsigned i=0;i<count_;++i)if(!open_part(i)){close();return false;}
     }
     if(!open_part(0)){if(validation)validation->valid=false;close();return false;}
-    if(validation)*validation={part,total,true};
+    if(validation){*validation={part,total,true};std::snprintf(validation->name,sizeof(validation->name),"%s",name);}
     return true;
 }
 bool Archive::read(uint64_t offset,uint8_t* dest,size_t bytes){

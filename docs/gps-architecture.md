@@ -97,3 +97,6 @@ The renderer parses and classifies a tile once, then draws the collected feature
 
 ### Map credits
 The worker reads top-level PMTiles JSON attribution (including gzip) and legacy `/map/attribution.txt` attribution lines. Credits are combined and displayed in a small scrolling label; HTML tags are stripped, copyright normalized, and output bounded. Credits are cached for a request session and cleared on map close. Other non-ASCII characters and long attributions may be shortened; preserve the complete original metadata and license alongside map packs. No arbitrary HTML rendering or network requests.
+
+### Map catalog (Phase 4A)
+The catalog enumerates named `.pmtiles` and `.pmtiles.parts` archives directly under `/map`, deduplicates split manifests and normal files, and records archive size, type, zoom, center and structural header compatibility. The bounded catalog lists up to 32 entries. Archive names are safe basenames, not arbitrary paths. The selection is stored in the `map-catalog` NVS namespace, with `region.pmtiles` as the backward-compatible default and an empty selection reserved for XYZ-only. Catalog scanning is intended for the storage worker; UI and active provider wiring follow in Phase 4B-C.
