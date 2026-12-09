@@ -58,10 +58,11 @@ TileStatus lookup(File& file,const Header& h,uint64_t id,Range& tile){
         const bool decoded=decode_directory(data,bytes,entries,capacity,count);
         std::free(data);
         const Entry* match=decoded?find_entry(entries,count,id):nullptr;
-        Entry entry{};if(match)entry=*match;
+        const bool found=match!=nullptr;
+        Entry entry{};if(found)entry=*match;
         std::free(entries);
         if(!decoded)return TileStatus::Invalid;
-        if(!match)return TileStatus::Missing;
+        if(!found)return TileStatus::Missing;
         Range next;
         if(!within(entry.run?h.tiles:h.leaves,entry.offset,entry.length,next))return TileStatus::Invalid;
         if(entry.run){tile=next;return TileStatus::Ready;}

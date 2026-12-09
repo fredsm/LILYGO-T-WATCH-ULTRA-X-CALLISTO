@@ -1,0 +1,71 @@
+#include "../../src/map_pmtiles_provider.h"
+#include "../../src/map_png_decoder.h"
+#include "../../src/map_tile_loader.h"
+#include "../../src/storage_manager.h"
+#include "SD.h"
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#define CHECK(e) do{if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
+using namespace maps;
+static const uint8_t png[]={
+#include "../../src/sim/mock/map_tile.inc"
+};
+using Bytes=std::vector<uint8_t>;
+static void put64(Bytes& b,size_t p,uint64_t v){for(unsigned i=0;i<8;++i)b[p+i]=uint8_t(v>>(8*i));}
+static void var(Bytes& b,uint64_t v){while(v>=128){b.push_back(uint8_t(v)|128);v>>=7;}b.push_back(uint8_t(v));}
+static uint32_t crc(const Bytes& b){uint32_t c=~0u;for(auto v:b){c^=v;for(int i=0;i<8;++i)c=(c>>1)^(0xedb88320u&(0u-(c&1)));}return ~c;}
+static Bytes gzip(const Bytes& raw){
+    // Independent RFC1952 fixture with an uncompressed DEFLATE block.
+    Bytes b={31,139,8,0,0,0,0,0,0,255,1};
+    unsigned n=raw.size();b.push_back(uint8_t(n));b.push_back(uint8_t(n>>8));
+    b.push_back(uint8_t(~n));b.push_back(uint8_t((~n)>>8));b.insert(b.end(),raw.begin(),raw.end());
+    uint32_t sum=crc(raw);for(unsigned i=0;i<4;++i)b.push_back(uint8_t(sum>>(8*i)));
+    for(unsigned i=0;i<4;++i)b.push_back(uint8_t(n>>(8*i)));return b;
+}
+static Bytes directory(uint64_t id,uint64_t run,size_t length){
+    Bytes b;var(b,1);var(b,id);var(b,run);var(b,length);var(b,1);return b;
+}
+static Bytes archive(bool compressed,bool leaf){
+    Bytes tile(png,png+sizeof(png));if(compressed)tile=gzip(tile);
+    Bytes entry=directory(3,1,tile.size());if(compressed)entry=gzip(entry);
+    Bytes root=leaf?directory(3,0,entry.size()):directory(3,1,tile.size());
+    if(compressed)root=gzip(root);
+    Bytes b(127,0);std::memcpy(b.data(),"PMTiles",7);b[7]=3;
+    put64(b,8,127);put64(b,16,root.size());
+    put64(b,24,127+root.size());put64(b,32,2);
+    put64(b,40,129+root.size());put64(b,48,leaf?entry.size():0);
+    put64(b,56,129+root.size()+(leaf?entry.size():0));put64(b,64,tile.size());
+    b[97]=compressed?2:1;b[98]=compressed?2:1;b[99]=2;b[100]=1;b[101]=1;b[118]=1;
+    b.insert(b.end(),root.begin(),root.end());b.push_back('{');b.push_back('}');
+    if(leaf)b.insert(b.end(),entry.begin(),entry.end());b.insert(b.end(),tile.begin(),tile.end());return b;
+}
+static bool write(const char* p,const Bytes& data){auto f=SD.open(p,FILE_WRITE);if(!f)return false;bool ok=f.write(data.data(),data.size())==data.size();f.close();return ok;}
+int main(){
+    sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
+    uint8_t* data=nullptr;size_t bytes=0;const TileKey key{1,1,1},missing{1,0,0};
+    for(unsigned i=0;i<4;++i){
+        auto pack=archive(i&1,i&2);CHECK(write(pmtiles_path,pack));
+        StorageAccess access;CHECK(bool(access));
+        auto meta=offline_metadata();CHECK(meta.zoom_levels==(1u<<1)&&meta.has_region);
+        CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Ready&&bytes==sizeof(png));
+        CHECK(!std::memcmp(data,png,bytes));std::free(data);
+        CHECK(read_pmtiles_tile(missing,data,bytes)==TileStatus::Missing&&!data);
+    }
+    auto pack=archive(true,true);CHECK(write(pmtiles_path,pack));
+    const uint32_t gen=storage_stats().media_generation;TileResult result;
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    CHECK(write("/map/1/0/0.png",Bytes(png,png+sizeof(png))));
+    CHECK(request_tile(missing,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    pack[99]=1;CHECK(write(pmtiles_path,pack));
+    {StorageAccess access;CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Invalid);
+    CHECK(read_offline_tile(missing,data,bytes)==TileStatus::Ready);std::free(data);}
+    auto gz=gzip(Bytes{1,2,3});CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Ready&&bytes==3);
+    std::free(data);gz[gz.size()-8]^=1;
+    CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Invalid&&!data);
+    CHECK(inflate_gzip(gz.data(),gz.size(),2,data,bytes)==TileStatus::Invalid&&!data);
+    storage_sim_defer(false);return 0;
+}
