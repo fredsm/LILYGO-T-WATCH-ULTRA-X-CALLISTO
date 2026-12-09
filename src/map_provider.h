@@ -1,0 +1,35 @@
+#pragma once
+#include "map_geometry.h"
+#include <cstdint>
+#include <cstdio>
+
+namespace maps {
+constexpr int max_zoom=18;
+struct TileKey { int z,x,y; };
+struct Metadata {
+    uint32_t zoom_levels=0;
+    int min_zoom=0,max_zoom=maps::max_zoom;
+    bool has_region=false;
+    map_geometry::Coordinate region{};
+};
+inline bool png_path(TileKey key,char* out,size_t size){
+    if(!out||!size)return false;
+    out[0]=0;
+    if(key.z<0||key.z>max_zoom)return false;
+    const int n=1<<key.z;
+    if(key.x<0||key.x>=n||key.y<0||key.y>=n)return false;
+    const int len=std::snprintf(out,size,"A:/map/%d/%d/%d.png",key.z,key.x,key.y);
+    if(len<0||size_t(len)>=size){out[0]=0;return false;}
+    return true;
+}
+// Synchronous legacy interface. Calls must hold StorageAccess.
+// A future asynchronous byte-provider interface will not depend on LVGL paths.
+class Provider {
+public:
+    virtual ~Provider()=default;
+    virtual Metadata metadata()=0;
+    virtual bool tile_path(TileKey key,char* out,size_t size)=0;
+    virtual bool tile_exists(const char* path)=0;
+};
+Provider& legacy_png_provider();
+}

@@ -1,4 +1,5 @@
 #include "../../src/map_geometry.h"
+#include "../../src/map_provider.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -26,5 +27,13 @@ int main(){
     a=screen_point({0,179.9},{0,0},10,410,502);b=screen_point({0,-179.9},{0,0},10,410,502);
     CHECK(!clip_wrapped(a,b,10,410,502));
     CHECK(!std::strcmp(cardinal(0),"N")&&!std::strcmp(cardinal(135),"SE")&&!std::strcmp(cardinal(359),"N"));
+    char path[80];
+    CHECK(maps::png_path({18,262143,262143},path,sizeof(path)));
+    CHECK(!std::strcmp(path,"A:/map/18/262143/262143.png"));
+    CHECK(maps::png_path({0,0,0},path,sizeof(path)));
+    CHECK(!maps::png_path({19,0,0},path,sizeof(path))&&!path[0]);
+    CHECK(!maps::png_path({2,-1,0},path,sizeof(path)));
+    CHECK(!maps::png_path({2,0,4},path,sizeof(path)));
+    CHECK(!maps::png_path({0,0,0},path,4)&&!path[0]);
     return 0;
 }

@@ -156,7 +156,7 @@ static void refresh_history(){
         if(r.flags&HistoryAccuracy)snprintf(quality,sizeof(quality)," | %.1f m std dev",double(r.accuracy));
         lv_label_set_text_fmt(label,"%s\n%.6f, %.6f\n%s | %u sats%s",i?"Saved location":"Last known location",r.lat,r.lon,stamp,unsigned(r.satellites),quality);
         auto* b=lv_button_create(history_list);lv_obj_set_width(b,lv_pct(100));
-        auto* l=lv_label_create(b);lv_label_set_text(l,"Open on Offline Map");lv_obj_center(l);
+        auto* l=lv_label_create(b);lv_label_set_text(l,"Open on Maps");lv_obj_center(l);
         lv_obj_add_event_cb(b,[](lv_event_t* e){
             unsigned index=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index<displayed_history.count)map_screen_history(displayed_history.records[index].lat,displayed_history.records[index].lon);

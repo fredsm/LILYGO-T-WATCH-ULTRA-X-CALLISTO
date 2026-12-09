@@ -83,7 +83,7 @@
 
 **Sub-GHz / RF**
 - Pager (POCSAG / FLEX) · SX1262 Sub-GHz Radio · Meshtastic · LoRa Radio
-- Waterfall · Analyze (WiFi/BT spectrum) · GPS (Car Finder, Offline Map, Waypoints, Track Logger)
+- Waterfall · Analyze (WiFi/BT spectrum) · GPS (Car Finder, Maps, Waypoints, Track Logger)
 
 **Wardriver — prolonged moving analysis**
 - Select Wi-Fi, BLE, LoRa and/or FSK reception; run a bounded 1/15/30/60-minute survey. Local GPS-correlated Wi-Fi/BLE co-movement indicators (Possible → Likely → Sustained), offline receiver-location map, SD history, and opt-in haptics/screen-off continuation. Indicators are not proof of following; no automatic mesh reporting.

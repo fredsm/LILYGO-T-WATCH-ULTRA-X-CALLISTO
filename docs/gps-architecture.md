@@ -9,11 +9,11 @@ The main-task GPS manager holds independent leases for Manual, Car Finder, Map, 
 GPS Status and the radio page share the same UI. GPS Details is a secondary scrollable screen with checksum-validated GGA/GSA/GSV/GST diagnostics, reported visible/used satellites, strongest 16 C/N0 values, HDOP, first GGA fix time and UART counters. Horizontal standard deviation is derived from GST only; unavailable fields are not estimated. This is passive NMEA monitoring; no receiver configuration, assistance, power policy, or network changes. Back returns to the original GPS page. Signal reports are deduplicated within a talker; mixed GN reports can overlap other talkers.
 
 ## Persistent location history
-The central UI-owned service stores at most ten reliable timestamped locations in a single versioned NVS blob, independent of the SD track logger. The first qualifying fix in each session is saved; movement of at least 100 m and a minimum 60 s write interval add a record; five minutes stationary refreshes the latest record. Shutdown can save a changed reliable fix. Requires fresh coordinates/time, at least four satellites, HDOP <= 5 and no reported 2D/no-fix on hardware. GPS Details > Location History lists records and opens them in Offline Map. Disable clears persistent records; Clear suppresses writes until the next GPS session. Existing legacy /Meshtastic/last_fix.txt is no longer read or written; it is not automatically deleted or imported. NVS is local, not encrypted by this feature, and does not change the live fix policy. No assistance injection or automatic network sharing.
+The central UI-owned service stores at most ten reliable timestamped locations in a single versioned NVS blob, independent of the SD track logger. The first qualifying fix in each session is saved; movement of at least 100 m and a minimum 60 s write interval add a record; five minutes stationary refreshes the latest record. Shutdown can save a changed reliable fix. Requires fresh coordinates/time, at least four satellites, HDOP <= 5 and no reported 2D/no-fix on hardware. GPS Details > Location History lists records and opens them in Maps. Disable clears persistent records; Clear suppresses writes until the next GPS session. Existing legacy /Meshtastic/last_fix.txt is no longer read or written; it is not automatically deleted or imported. NVS is local, not encrypted by this feature, and does not change the live fix policy. No assistance injection or automatic network sharing.
 
 ## GPS tools
 * Car Finder saves a parking position and displays distance and direction.
-* Offline Map uses local SD tiles at /map/z/x/y.png and cached location when no live fix exists.
+* Maps uses local SD tiles at /map/z/x/y.png and cached location when no live fix exists.
 * Waypoints holds up to 12 named positions in /gps_waypoints.csv; save, select, see distance/bearing, open on map, or delete. Names can contain at most 24 characters, excluding commas and line breaks.
 * Track Logger starts only on request. It appends a session marker and a fresh GPS sample every five seconds to /gps_tracks.csv; each row contains session-start uptime, elapsed milliseconds, latitude, longitude. Recording stops on exit, screen off, explicit GPS OFF or SD queue failure. Accepted writes drain through the managed SD queue. Files are local; no networking is performed by these GPS tools.
 
@@ -23,7 +23,7 @@ Meshtastic Configuration separates identity announcements (default on), device t
 API Tools groups the existing T-Dongle-C5 LAN client and ADS-B Radar. ADS-B does not start on opening the page: START authorizes the request to opendata.adsb.fi containing the current GPS location. STOP, screen exit, or screen-off stops further polling; an in-flight HTTPS request may finish during cleanup. ADS-B requires a trusted PEM CA certificate (or chain, maximum 4096 bytes) at /adsb_ca.pem on the SD card, a valid clock, and Wi-Fi. The server certificate and hostname must verify; no insecure fallback or redirects. Obtain the appropriate trusted CA from its official source, not from an unverified server response. No certificate is bundled, and live TLS connectivity has not been tested on the watch.
 
 ## Offline map packs and direct navigation
-Open Tools > GPS > Offline Map. All images are read directly from SD; there
+Open Tools > GPS > Maps. All images are read directly from SD; there
 are no downloads, Wi-Fi requests, or external routing services on the watch.
 
 * The map is north-up. Drag to pan in any direction; +/- selects an installed

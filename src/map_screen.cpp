@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include "map_screen.h"
 #include "map_geometry.h"
+#include "map_provider.h"
 #include "meshtastic.h"
 #include "car_finder.h"
 #include <LilyGoLib.h>
@@ -88,11 +89,7 @@ static bool   s_manual_pan = false;
 static double s_view_lat   = 0;
 static double s_view_lon   = 0;
 
-// Last-known GPS fix persisted to /Meshtastic/last_fix.txt so the map
-// can open centred where we last had a position - even if GPS is off
-// or hasn't relocked. Loaded once on first map_screen_show(); written
-// from refresh() whenever a fresh live fix is observed, rate-limited
-// to once a minute so the SD doesn't get hammered.
+// Last-known GPS fix is provided by the central GPS history service.
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(){
     loaded_tiles=0;
@@ -104,23 +101,9 @@ static void hide_tiles(){
 static bool detect_zooms(){
     StorageAccess access;
     media_available=bool(access)&&instance.isCardReady();
-    zoom_levels=0;has_region=false;
-    if(!media_available){s_zoom_min=0;s_zoom_max=18;return false;}
-    for(int z=0;z<=18;z++){
-        char path[24];snprintf(path,sizeof(path),"/map/%d",z);
-        if(SD.exists(path))zoom_levels|=1u<<z;
-    }
-    if(zoom_levels){
-        for(int z=0;z<=18;z++)if(zoom_levels&(1u<<z)){s_zoom_min=z;break;}
-        for(int z=18;z>=0;z--)if(zoom_levels&(1u<<z)){s_zoom_max=z;break;}
-    }else{s_zoom_min=0;s_zoom_max=18;}
-    auto f=SD.open("/map/center.txt",FILE_READ);
-    if(f){
-        char buf[64];size_t n=0;
-        while(f.available()&&n<sizeof(buf)-1){int c=f.read();if(c<0||c=='\n')break;buf[n++]=char(c);}
-        buf[n]=0;f.close();double lat,lon;
-        if(sscanf(buf,"%lf,%lf",&lat,&lon)==2&&isfinite(lat)&&isfinite(lon)&&fabs(lat)<=map_geometry::max_lat&&fabs(lon)<=180){region={lat,lon};has_region=true;}
-    }
+    const auto meta=media_available?maps::legacy_png_provider().metadata():maps::Metadata{};
+    zoom_levels=meta.zoom_levels;has_region=meta.has_region;region=meta.region;
+    s_zoom_min=meta.min_zoom;s_zoom_max=meta.max_zoom;
     if(zoom_levels&&!(zoom_levels&(1u<<s_zoom))){
         int best=s_zoom_min;
         for(int z=s_zoom_min;z<=s_zoom_max;z++)if((zoom_levels&(1u<<z))&&abs(z-s_zoom)<abs(best-s_zoom))best=z;
@@ -140,11 +123,11 @@ static void rebuild_tiles(double lat,double lon,int z){
         int tx=(cx+dx+n)%n,ty=cy+dy;
         const int sx=MAP_W/2-px+dx*TILE_PX,sy=MAP_H/2-py+dy*TILE_PX;
         char path[80]={};
-        if(ty>=0&&ty<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0)snprintf(path,sizeof(path),"A:/map/%d/%d/%d.png",z,tx,ty);
+        if(ty>=0&&ty<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0)maps::legacy_png_provider().tile_path({z,tx,ty},path,sizeof(path));
         if(strcmp(s_paths[idx],path)!=0){
             lv_image_set_src(tile_imgs[idx],nullptr);
             snprintf(s_paths[idx],sizeof(s_paths[idx]),"%s",path);
-            tile_present[idx]=path[0]&&SD.exists(path+2);
+            tile_present[idx]=path[0]&&maps::legacy_png_provider().tile_exists(path);
             if(tile_present[idx]){
                 lv_image_header_t header{};
                 tile_present[idx]=lv_image_decoder_get_info(path,&header)==LV_RESULT_OK&&header.w==TILE_PX&&header.h==TILE_PX;
