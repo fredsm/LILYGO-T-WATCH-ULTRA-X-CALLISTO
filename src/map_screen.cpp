@@ -10,6 +10,7 @@
 #include "map_screen.h"
 #include "map_geometry.h"
 #include "map_provider.h"
+#include "map_pmtiles_provider.h"
 #include "map_tile_loader.h"
 #include "map_png_decoder.h"
 #include "map_tile_cache_policy.h"
@@ -200,7 +201,7 @@ static void hide_tiles(){
 static bool detect_zooms(){
     StorageAccess access;
     media_available=bool(access)&&instance.isCardReady();
-    const auto meta=media_available?maps::legacy_png_provider().metadata():maps::Metadata{};
+    const auto meta=media_available?maps::offline_metadata():maps::Metadata{};
     zoom_levels=meta.zoom_levels;has_region=meta.has_region;region=meta.region;
     s_zoom_min=meta.min_zoom;s_zoom_max=meta.max_zoom;
     if(zoom_levels&&!(zoom_levels&(1u<<s_zoom))){
@@ -234,7 +235,7 @@ static void rebuild_tiles(double lat,double lon,int z){
 static void update_tile_status(){
     const char* message=nullptr;
     if(!media_available)message="SD unavailable";
-    else if(!zoom_levels)message="No maps on SD\nImport /map/z/x/y.png";
+    else if(!zoom_levels)message="No maps on SD\nImport region.pmtiles or XYZ PNG";
     else if(waiting_tiles)message="Loading map tiles...";
     else if(retry_waiting)message="Map tile unavailable\nRetrying...";
     else if(!loaded_tiles)message="No tiles for this view\nPan, zoom, or open Region";
@@ -829,7 +830,7 @@ bool map_screen_available()
     StorageAccess sd_access;
     if (!sd_access) { return false; }
     if (!instance.isCardReady()) return false;
-    return maps::legacy_png_provider().available();
+    return maps::offline_available();
 }
 
 void map_screen_observation(double lat,double lon){

@@ -1,5 +1,6 @@
 #include "map_tile_loader.h"
 #include "map_png_decoder.h"
+#include "map_pmtiles_provider.h"
 #include "storage_manager.h"
 #include <atomic>
 #include <cstdlib>
@@ -20,7 +21,7 @@ bool load(const char*,const void* payload,size_t bytes){
     uint8_t* data=nullptr;size_t size=0;
     {
         StorageAccess lease;
-        result.status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
+        result.status=lease?read_offline_tile(job.key,data,size):TileStatus::Retry;
     }
     if(result.status==TileStatus::Ready){
         if(job.epoch==epoch.load(std::memory_order_acquire))

@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstddef>
+#include "storage_manager.h"
 #ifndef TWATCH_SIMULATOR
 #include <esp_heap_caps.h>
 #endif
@@ -73,6 +74,40 @@ bool valid_png(const uint8_t* p,size_t n){
 #include "third_party/stb_image.h"
 
 namespace maps {
+TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& out,size_t& bytes){
+    out=nullptr;bytes=0;
+    if(!data||size<18||size>max_png_bytes||limit>max_png_bytes||
+       data[0]!=0x1f||data[1]!=0x8b||data[2]!=8||(data[3]&0xe0))return TileStatus::Invalid;
+    const size_t end=size-8;size_t pos=10;const unsigned flags=data[3];
+    auto le32=[](const uint8_t* p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);};
+    if(flags&4){
+        if(end-pos<2)return TileStatus::Invalid;
+        size_t n=unsigned(data[pos])|(unsigned(data[pos+1])<<8);pos+=2;
+        if(n>end-pos)return TileStatus::Invalid;pos+=n;
+    }
+    for(unsigned flag=8;flag<=16;flag*=2)if(flags&flag){
+        while(pos<end&&data[pos])++pos;if(pos==end)return TileStatus::Invalid;++pos;
+    }
+    if(flags&2){
+        if(end-pos<2)return TileStatus::Invalid;
+        const uint32_t expected=unsigned(data[pos])|(unsigned(data[pos+1])<<8);
+        if((crc32(data,pos)&0xffffu)!=expected)return TileStatus::Invalid;pos+=2;
+    }
+    const size_t expected=le32(data+end+4);
+    if(pos>=end||!expected||expected>limit)return TileStatus::Invalid;
+    auto* buffer=static_cast<uint8_t*>(storage_allocate(expected<1024?1024:expected));
+    if(!buffer)return TileStatus::Retry;
+    // Use the same bounded PSRAM allocator as PNG, including Huffman state.
+    allocation_failed=false;
+    auto* state=static_cast<stbi__zbuf*>(png_alloc(sizeof(stbi__zbuf)));
+    if(!state){std::free(buffer);return TileStatus::Retry;}
+    state->zbuffer=const_cast<uint8_t*>(data+pos);state->zbuffer_end=const_cast<uint8_t*>(data+end);
+    const bool ok=stbi__do_zlib(state,reinterpret_cast<char*>(buffer),int(expected),0,0)!=0;
+    const bool exact=ok&&size_t(state->zout-state->zout_start)==expected;
+    png_free(state);
+    if(!exact||crc32(buffer,expected)!=le32(data+end)){std::free(buffer);return allocation_failed?TileStatus::Retry:TileStatus::Invalid;}
+    out=buffer;bytes=expected;return TileStatus::Ready;
+}
 TileStatus decode_png(const uint8_t* data,size_t size,uint16_t*& pixels){
     pixels=nullptr;
     if(!valid_png(data,size))return TileStatus::Invalid;
