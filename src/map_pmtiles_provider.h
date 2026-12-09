@@ -5,6 +5,12 @@ namespace maps {
 // All calls require a StorageAccess lease. read_pmtiles_tile is worker-only.
 constexpr const char* pmtiles_path="/map/region.pmtiles";
 enum class TileEncoding:uint8_t {PNG,MVT};
+// Worker session cache, valid only for the same mounted media and map view.
+// Clear only after the outstanding job has finished, or on the worker.
+void begin_pmtiles_cache(uint32_t generation,uint32_t epoch);
+void clear_pmtiles_cache();
+struct DirectoryCacheStats {uint32_t hits=0,misses=0;size_t bytes=0;};
+DirectoryCacheStats pmtiles_cache_stats();
 Metadata pmtiles_metadata();
 TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr);
 Metadata offline_metadata();

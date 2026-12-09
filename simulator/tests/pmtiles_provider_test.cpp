@@ -48,24 +48,24 @@ int main(){
     sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
     uint8_t* data=nullptr;size_t bytes=0;const TileKey key{1,1,1},missing{1,0,0};
     for(unsigned i=0;i<4;++i){
-        auto pack=archive(i&1,i&2);CHECK(write(pmtiles_path,pack));
+        auto pack=archive(i&1,i&2);cancel_tiles();CHECK(write(pmtiles_path,pack));
         StorageAccess access;CHECK(bool(access));
         auto meta=offline_metadata();CHECK(meta.zoom_levels==(1u<<1)&&meta.has_region);
         CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Ready&&bytes==sizeof(png));
         CHECK(!std::memcmp(data,png,bytes));std::free(data);
         CHECK(read_pmtiles_tile(missing,data,bytes)==TileStatus::Missing&&!data);
     }
-    auto pack=archive(true,true);CHECK(write(pmtiles_path,pack));
+    auto pack=archive(true,true);cancel_tiles();CHECK(write(pmtiles_path,pack));
     const uint32_t gen=storage_stats().media_generation;TileResult result;
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
     CHECK(write("/map/1/0/0.png",Bytes(png,png+sizeof(png))));
     CHECK(request_tile(missing,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
-    pack[99]=1;CHECK(write(pmtiles_path,pack));
+    pack[99]=1;cancel_tiles();CHECK(write(pmtiles_path,pack));
     {StorageAccess access;CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Invalid);
     CHECK(read_offline_tile(missing,data,bytes)==TileStatus::Ready);std::free(data);}
-    CHECK(SD.remove(pmtiles_path));
+    cancel_tiles();CHECK(SD.remove(pmtiles_path));
     pack=archive(true,true);
     const size_t part_size=127;
     const std::string manifest="PMTSPLIT1\n127\n"+std::to_string(pack.size())+"\n";
@@ -83,10 +83,10 @@ int main(){
     CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Ready&&bytes==sizeof(png));std::free(data);}
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
-    CHECK(SD.remove("/map/region.pmtiles.001"));
+    cancel_tiles();CHECK(SD.remove("/map/region.pmtiles.001"));
     {StorageAccess access;CHECK(read_pmtiles_tile(key,data,bytes)==TileStatus::Invalid);
     CHECK(read_offline_tile(missing,data,bytes)==TileStatus::Ready);std::free(data);}
-    CHECK(SD.remove(split_manifest));
+    cancel_tiles();CHECK(SD.remove(split_manifest));
     auto gz=gzip(Bytes{1,2,3});CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Ready&&bytes==3);
     std::free(data);gz[gz.size()-8]^=1;
     CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Invalid&&!data);
@@ -105,13 +105,18 @@ int main(){
     const uint16_t trail=uint16_t((157>>3)<<11|(100>>2)<<5|(57>>3));
     CHECK(pixels[128*256+128]==trail&&pixels[0]!=trail);std::free(pixels);
     CHECK(render_vector(mvt.data(),mvt.size()-1,14,pixels)==TileStatus::Invalid&&!pixels);
-    pack=archive(true,true,&mvt);CHECK(write(pmtiles_path,pack));
+    pack=archive(true,true,&mvt);cancel_tiles();CHECK(write(pmtiles_path,pack));
     {StorageAccess access;CHECK(bool(access));TileEncoding encoding=TileEncoding::PNG;
     CHECK(read_pmtiles_tile(key,data,bytes,&encoding)==TileStatus::Ready&&encoding==TileEncoding::MVT&&bytes==mvt.size());std::free(data);}
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels&&result.pixels[128*256+128]==trail);std::free(result.pixels);
+    auto before=pmtiles_cache_stats();CHECK(before.misses>=2&&before.bytes<=512*1024);
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    auto after=pmtiles_cache_stats();CHECK(after.hits>=before.hits+2&&after.misses==before.misses);
+    cancel_tiles();CHECK(pmtiles_cache_stats().bytes==0);
     // Malformed MVT payload falls back to a valid legacy tile after decode.
-    Bytes invalid{255};pack=archive(false,false,&invalid);CHECK(write(pmtiles_path,pack));
+    Bytes invalid{255};pack=archive(false,false,&invalid);cancel_tiles();CHECK(write(pmtiles_path,pack));
     CHECK(write("/map/1/1/1.png",Bytes(png,png+sizeof(png))));
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);

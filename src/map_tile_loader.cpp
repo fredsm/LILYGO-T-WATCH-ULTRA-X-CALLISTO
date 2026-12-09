@@ -19,6 +19,7 @@ bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     const auto& job=*static_cast<const Request*>(payload);
     if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
+    begin_pmtiles_cache(job.generation,job.epoch);
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
     {
         StorageAccess lease;
@@ -67,7 +68,7 @@ bool poll_tile(TileResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;
     if(submitted_epoch!=epoch.load(std::memory_order_relaxed)){
-        std::free(result.pixels);result=TileResult{};return false;
+        std::free(result.pixels);result=TileResult{};clear_pmtiles_cache();return false;
     }
     out=result;result=TileResult{};return true;
 }
@@ -80,5 +81,6 @@ void cancel_tiles(){
     epoch.fetch_add(1,std::memory_order_acq_rel);
     TileResult discard;
     if(poll_tile(discard))std::free(discard.pixels);
+    if(!pending)clear_pmtiles_cache();
 }
 }

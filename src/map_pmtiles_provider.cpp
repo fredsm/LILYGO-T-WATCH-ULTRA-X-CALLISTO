@@ -9,6 +9,24 @@
 namespace maps {
 namespace {
 using namespace pmtiles;
+struct CachedDirectory {Range range{};Entry* entries=nullptr;size_t count=0,bytes=0;uint32_t age=0;};
+constexpr size_t cache_budget=512*1024;
+CachedDirectory dirs[2];
+uint32_t cache_generation=0,cache_epoch=0,clock=0;
+bool cache_enabled=false;
+DirectoryCacheStats stats;
+void evict(CachedDirectory& d){if(d.entries){std::free(d.entries);stats.bytes-=d.bytes;}d=CachedDirectory{};}
+void reset_cache(){for(auto& d:dirs)evict(d);stats=DirectoryCacheStats{};clock=0;cache_enabled=false;}
+CachedDirectory* cached(Range range){if(cache_enabled)for(auto& d:dirs)if(d.entries&&d.range.offset==range.offset&&d.range.length==range.length){d.age=++clock;++stats.hits;return &d;}return nullptr;}
+void retain(Range range,Entry* entries,size_t count,size_t bytes){
+    if(!cache_enabled||bytes>cache_budget){std::free(entries);return;}
+    CachedDirectory* slot=nullptr;
+    for(auto& d:dirs)if(!d.entries){slot=&d;break;}
+    if(!slot)slot=dirs[0].age<=dirs[1].age?&dirs[0]:&dirs[1];
+    evict(*slot);
+    if(bytes>cache_budget-stats.bytes)for(auto& d:dirs)if(&d!=slot)evict(d);
+    *slot={range,entries,count,bytes,++clock};stats.bytes+=bytes;
+}
 bool header(Archive& file,Header& h){
     uint8_t buf[header_bytes];
     return file.read(0,buf,sizeof(buf))&&parse_header(buf,sizeof(buf),file.size(),h);
@@ -37,24 +55,28 @@ TileStatus read_section(Archive& file,Range range,uint8_t compression,size_t lim
 TileStatus lookup(Archive& file,const Header& h,uint64_t id,Range& tile){
     Range dir=h.root;
     for(unsigned depth=0;depth<4;++depth){
-        uint8_t* data=nullptr;size_t bytes=0;
-        auto status=read_section(file,dir,h.internal_compression,max_directory_bytes,data,bytes);
-        if(status!=TileStatus::Ready)return status;
-        // Four varints per entry minimum, so no need to allocate for more.
-        const size_t capacity=(bytes-1)/4<max_entries?(bytes-1)/4:max_entries;
-        if(!capacity){std::free(data);return TileStatus::Invalid;}
-        const size_t alloc=capacity*sizeof(Entry);
-        auto* entries=static_cast<Entry*>(storage_allocate(alloc<1024?1024:alloc));
-        if(!entries){std::free(data);return TileStatus::Retry;}
-        for(size_t i=0;i<capacity;++i)new(entries+i) Entry{};
-        size_t count=0;
-        const bool decoded=decode_directory(data,bytes,entries,capacity,count);
-        std::free(data);
-        const Entry* match=decoded?find_entry(entries,count,id):nullptr;
-        const bool found=match!=nullptr;
-        Entry entry{};if(found)entry=*match;
-        std::free(entries);
-        if(!decoded)return TileStatus::Invalid;
+        Entry entry{};bool found=false;
+        if(auto* hit=cached(dir)){
+            if(const auto* match=find_entry(hit->entries,hit->count,id)){entry=*match;found=true;}
+        }else{
+            if(cache_enabled)++stats.misses;
+            uint8_t* data=nullptr;size_t bytes=0;
+            auto status=read_section(file,dir,h.internal_compression,max_directory_bytes,data,bytes);
+            if(status!=TileStatus::Ready)return status;
+            const size_t capacity=(bytes-1)/4<max_entries?(bytes-1)/4:max_entries;
+            if(!capacity){std::free(data);return TileStatus::Invalid;}
+            const size_t alloc=capacity*sizeof(Entry);
+            const size_t actual=alloc<1024?1024:alloc;
+            auto* entries=static_cast<Entry*>(storage_allocate(actual));
+            if(!entries){std::free(data);return TileStatus::Retry;}
+            for(size_t i=0;i<capacity;++i)new(entries+i) Entry{};
+            size_t count=0;
+            const bool decoded=decode_directory(data,bytes,entries,capacity,count);
+            std::free(data);
+            if(!decoded){std::free(entries);return TileStatus::Invalid;}
+            if(const auto* match=find_entry(entries,count,id)){entry=*match;found=true;}
+            retain(dir,entries,count,actual);
+        }
         if(!found)return TileStatus::Missing;
         Range next;
         if(!within(entry.run?h.tiles:h.leaves,entry.offset,entry.length,next))return TileStatus::Invalid;
@@ -66,6 +88,11 @@ TileStatus lookup(Archive& file,const Header& h,uint64_t id,Range& tile){
     return TileStatus::Invalid;
 }
 }
+void clear_pmtiles_cache(){reset_cache();}
+void begin_pmtiles_cache(uint32_t generation,uint32_t epoch){
+    if(!cache_enabled||cache_generation!=generation||cache_epoch!=epoch){reset_cache();cache_generation=generation;cache_epoch=epoch;cache_enabled=true;}
+}
+DirectoryCacheStats pmtiles_cache_stats(){return stats;}
 Metadata pmtiles_metadata(){
     Metadata meta;
     Archive file;if(!file.open())return meta;
