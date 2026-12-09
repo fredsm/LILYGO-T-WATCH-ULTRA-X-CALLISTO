@@ -100,6 +100,14 @@ def patch_sd_raw_api(root):
             return
         if new in src:
             return
+        # The write-protocol upgrade inserts a token reset between the
+        # original fault reset and the bounds check. Do not reapply the
+        # older raw-write patch over the upgraded return statement.
+        if old == "    return ff_sd_write(pdrv, buffer, sector, 1) == ESP_OK;" and (
+            "    twatch_sd_fault = 0;\n    twatch_sd_write_token = 0xff;\n"
+            "    if (pdrv >= FF_VOLUMES || !s_cards[pdrv]) return false;\n" + old
+        ) in src:
+            return
         if old.startswith('            if (token == 0x0A)') and 'preserve specific failure' in src:
             return
         if src.count(old) != 1:
