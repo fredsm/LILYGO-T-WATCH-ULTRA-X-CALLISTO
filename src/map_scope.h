@@ -1,0 +1,29 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+namespace maps {
+constexpr size_t scope_path_capacity=192;
+constexpr unsigned additional_limit=7, scoped_limit=128, folder_page_limit=24;
+enum class BasemapPreference:uint8_t {Vector,Raster,VectorOnly,RasterOnly,None};
+enum class OverlapPreference:uint8_t {Priority,Primary,Coverage};
+enum class LayerKind:uint8_t {Archive,GPX,GeoJSON,KML};
+struct Scope {
+    uint8_t version=1,count=0;
+    BasemapPreference basemap=BasemapPreference::Vector;
+    OverlapPreference overlap=OverlapPreference::Priority;
+    char primary[scope_path_capacity]="/map";
+    char additional[additional_limit][scope_path_capacity]{};
+};
+struct ScopedLayer {char path[scope_path_capacity]{};LayerKind kind=LayerKind::Archive;bool primary=false;};
+struct ScopedCatalog {ScopedLayer layers[scoped_limit];unsigned count=0;bool truncated=false,missing=false;};
+struct FolderPage {char names[folder_page_limit][80]{};unsigned count=0;bool more=false;};
+bool valid_folder(const char* path);
+bool in_folder(const char* path,const char* folder);
+bool valid_scope(const Scope& scope);
+// UI only; missing setting means the existing single-archive mode remains active.
+bool load_scope(Scope& scope);
+bool save_scope(const Scope& scope);
+// Worker only, caller holds StorageAccess. Root paths include /map.
+bool list_folders(const char* folder,unsigned page,FolderPage& out);
+bool scan_scope(const Scope& scope,ScopedCatalog& out);
+}

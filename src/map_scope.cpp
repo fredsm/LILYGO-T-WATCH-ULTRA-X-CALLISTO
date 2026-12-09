@@ -1,0 +1,114 @@
+#include "map_scope.h"
+#include <SD.h>
+#include <Preferences.h>
+#include <cstring>
+#include <cstdio>
+#include <algorithm>
+#include <string>
+namespace maps {
+namespace {
+bool segment(const char* p,size_t n){
+    if(!n||n>=80||(n==1&&p[0]=='.')||(n==2&&p[0]=='.'&&p[1]=='.'))return false;
+    for(size_t i=0;i<n;++i){unsigned c=static_cast<unsigned char>(p[i]);if(c<32||c==127||c=='\\'||c==':'||c=='*'||c=='?'||c=='"'||c=='<'||c=='>'||c=='|')return false;}
+    return p[n-1]!='.'&&p[n-1]!=' ';
+}
+bool ends(const char* p,const char* s){size_t n=std::strlen(p),m=std::strlen(s);return n>=m&&!std::strcmp(p+n-m,s);}
+bool numeric_zoom(const char* name){if(!*name)return false;unsigned z=0;for(;*name;++name){if(*name<'0'||*name>'9')return false;z=z*10+unsigned(*name-'0');if(z>18)return false;}return true;}
+bool join(const char* parent,const char* name,char* out){const int n=std::snprintf(out,scope_path_capacity,"%s/%s",parent,name);return n>0&&size_t(n)<scope_path_capacity;}
+template<typename F> bool children(const char* folder,F fn){
+#ifdef TWATCH_SIMULATOR
+    if(!sim::hardware.sd_ready)return false;
+    std::string prefix=std::string(folder)+"/";
+    bool found=std::strcmp(folder,"/map")==0||sim_sd_dirs.count(folder);
+    // Mock files do not require explicit parent directories. Discover immediate
+    // child names without building a recursive host-side directory tree.
+    std::set<std::string> seen;
+    auto add=[&](const std::string& p,bool directory){
+        if(p.compare(0,prefix.size(),prefix)||p.size()<=prefix.size())return;
+        found=true;auto rest=p.substr(prefix.size());auto slash=rest.find('/');
+        if(slash!=rest.npos){rest.resize(slash);directory=true;}
+        if(seen.insert(rest).second)fn(rest.c_str(),directory);
+    };
+    for(const auto& d:sim_sd_dirs)add(d,true);
+    for(const auto& f:sim_sd_files)add(f.first,false);
+    return found;
+#else
+    auto dir=SD.open(folder,FILE_READ);if(!dir||!dir.isDirectory())return false;
+    for(auto f=dir.openNextFile();f;f=dir.openNextFile()){
+        const char* n=f.name();const char* slash=std::strrchr(n,'/');
+        fn(slash?slash+1:n,f.isDirectory());f.close();
+    }dir.close();return true;
+#endif
+}
+void add_layer(ScopedCatalog& out,const char* path,bool primary){
+    char normalized[scope_path_capacity];size_t n=std::strlen(path);LayerKind kind;
+    if(ends(path,".pmtiles.parts")){n-=6;kind=LayerKind::Archive;}
+    else if(ends(path,".pmtiles"))kind=LayerKind::Archive;
+    else if(ends(path,".gpx"))kind=LayerKind::GPX;
+    else if(ends(path,".geojson"))kind=LayerKind::GeoJSON;
+    else if(ends(path,".kml"))kind=LayerKind::KML;
+    else return;
+    std::memcpy(normalized,path,n);normalized[n]=0;
+    for(unsigned i=0;i<out.count;++i)if(!std::strcmp(out.layers[i].path,normalized)){out.layers[i].primary|=primary;return;}
+    if(out.count==scoped_limit){out.truncated=true;return;}
+    auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=kind;item.primary=primary;
+}
+void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited){
+    if(depth>8||visited>=2048){out.truncated=true;return;}++visited;
+    if(!children(folder,[&](const char* name,bool dir){
+        if(!segment(name,std::strlen(name)))return;
+        char path[scope_path_capacity];if(!join(folder,name,path)){out.truncated=true;return;}
+        if(dir){
+            // The existing root XYZ tree is not a set of map folders.
+            if(!std::strcmp(folder,"/map")&&numeric_zoom(name))return;
+            walk(path,primary,depth+1,out,visited);
+        }else add_layer(out,path,primary);
+    }))out.missing=true;
+}
+}
+bool valid_folder(const char* path){
+    if(!path)return false;size_t n=std::strlen(path);
+    if(n>=scope_path_capacity||std::strncmp(path,"/map",4)||(path[4]&&path[4]!='/'))return false;
+    const char* p=path+4;
+    while(*p){++p;const char* end=std::strchr(p,'/');size_t len=end?size_t(end-p):std::strlen(p);if(!segment(p,len))return false;p+=len;}
+    return true;
+}
+bool in_folder(const char* path,const char* folder){if(!path||!folder)return false;size_t n=std::strlen(folder);return !std::strncmp(path,folder,n)&&(path[n]==0||path[n]=='/');}
+bool valid_scope(const Scope& s){
+    if(s.version!=1||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::None)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;
+    if(!std::memchr(s.primary,0,sizeof(s.primary))||!valid_folder(s.primary))return false;
+    for(unsigned i=0;i<s.count;++i){
+        if(!std::memchr(s.additional[i],0,sizeof(s.additional[i]))||!valid_folder(s.additional[i])||!std::strcmp(s.primary,s.additional[i]))return false;
+        for(unsigned j=0;j<i;++j)if(!std::strcmp(s.additional[i],s.additional[j]))return false;
+    }return true;
+}
+bool load_scope(Scope& s){
+    s=Scope{};Preferences p;if(!p.begin("map-catalog",true))return false;
+    bool ok=p.getBytesLength("scope")==sizeof(s)&&p.getBytes("scope",&s,sizeof(s))==sizeof(s)&&valid_scope(s);
+    p.end();if(!ok)s=Scope{};return ok;
+}
+bool save_scope(const Scope& s){
+    if(!valid_scope(s))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
+    bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);p.end();return ok;
+}
+bool list_folders(const char* folder,unsigned page,FolderPage& out){
+    out=FolderPage{};if(!valid_folder(folder)||page>1024)return false;
+    unsigned skip=page*folder_page_limit;
+    return children(folder,[&](const char* name,bool dir){
+        if(!dir||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&numeric_zoom(name)))return;
+        if(skip){--skip;return;}if(out.count==folder_page_limit){out.more=true;return;}
+        std::snprintf(out.names[out.count++],80,"%s",name);
+    });
+}
+bool scan_scope(const Scope& scope,ScopedCatalog& out){
+    out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
+    unsigned visited=0;walk(scope.primary,true,0,out,visited);
+    for(unsigned i=0;i<scope.count;++i){
+        if(in_folder(scope.additional[i],scope.primary))continue;
+        bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j]))covered=true;
+        if(!covered)walk(scope.additional[i],false,0,out,visited);
+    }
+    std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
+    return !out.missing;
+}
+}
