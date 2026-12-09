@@ -1,6 +1,7 @@
 #include "map_pmtiles_provider.h"
 #include "pmtiles_reader.h"
 #include "map_archive.h"
+#include "map_catalog.h"
 #include "map_attribution.h"
 #include <cstring>
 #include "map_png_decoder.h"
@@ -18,8 +19,11 @@ uint32_t cache_generation=0,cache_epoch=0,clock=0;
 bool cache_enabled=false;
 DirectoryCacheStats stats;
 ArchiveValidation validation;
+char cache_name[map_name_capacity]{};
+const char* resolve(const char* name,char* buf){if(name)return name;selected_map(buf,map_name_capacity);return buf;}
+bool exists_named(const char* name){if(!valid_map_name(name))return false;char path[112];std::snprintf(path,sizeof(path),"/map/%s",name);if(SD.exists(path))return true;std::snprintf(path,sizeof(path),"/map/%s.parts",name);return SD.exists(path);}
 void evict(CachedDirectory& d){if(d.entries){std::free(d.entries);stats.bytes-=d.bytes;}d=CachedDirectory{};}
-void reset_cache(){for(auto& d:dirs)evict(d);stats=DirectoryCacheStats{};clock=0;cache_enabled=false;validation=ArchiveValidation{};}
+void reset_cache(){for(auto& d:dirs)evict(d);stats=DirectoryCacheStats{};clock=0;cache_enabled=false;validation=ArchiveValidation{};cache_name[0]=0;}
 CachedDirectory* cached(Range range){if(cache_enabled)for(auto& d:dirs)if(d.entries&&d.range.offset==range.offset&&d.range.length==range.length){d.age=++clock;++stats.hits;return &d;}return nullptr;}
 void retain(Range range,Entry* entries,size_t count,size_t bytes){
     if(!cache_enabled||bytes>cache_budget){std::free(entries);return;}
@@ -29,6 +33,13 @@ void retain(Range range,Entry* entries,size_t count,size_t bytes){
     evict(*slot);
     if(bytes>cache_budget-stats.bytes)for(auto& d:dirs)if(&d!=slot)evict(d);
     *slot={range,entries,count,bytes,++clock};stats.bytes+=bytes;
+}
+void ensure_identity(const char* name){
+    if(cache_enabled&&std::strcmp(cache_name,name)){
+        for(auto& d:dirs)evict(d);
+        stats=DirectoryCacheStats{};clock=0;validation=ArchiveValidation{};
+        std::snprintf(cache_name,sizeof(cache_name),"%s",name);
+    }
 }
 bool header(Archive& file,Header& h){
     uint8_t buf[header_bytes];
@@ -96,10 +107,11 @@ void begin_pmtiles_cache(uint32_t generation,uint32_t epoch){
     if(!cache_enabled||cache_generation!=generation||cache_epoch!=epoch){reset_cache();cache_generation=generation;cache_epoch=epoch;cache_enabled=true;}
 }
 DirectoryCacheStats pmtiles_cache_stats(){return stats;}
-void read_map_attribution(char* out,size_t capacity){
+void read_map_attribution(char* out,size_t capacity,const char* requested){
+    char buf[map_name_capacity];const char* name=resolve(requested,buf);ensure_identity(name);
     if(!out||!capacity)return;out[0]=0;
     Archive file;Header h;
-    if(file.open(cache_enabled?&validation:nullptr)&&header(file,h)&&supported(h)){
+    if(file.open_named(name,cache_enabled?&validation:nullptr)&&header(file,h)&&supported(h)){
         uint8_t* data=nullptr;size_t bytes=0;
         if(read_section(file,h.metadata,h.internal_compression,max_directory_bytes,data,bytes)==TileStatus::Ready){
             extract_attribution(data,bytes,out,capacity);std::free(data);
@@ -112,9 +124,10 @@ void read_map_attribution(char* out,size_t capacity){
         if(n<capacity-1)std::snprintf(out+n,capacity-n,"%s%s",n?" | ":"",legacy.attribution);
     }
 }
-Metadata pmtiles_metadata(){
+Metadata pmtiles_metadata(const char* requested){
+    char buf[map_name_capacity];const char* name=resolve(requested,buf);
     Metadata meta;
-    Archive file;if(!file.open())return meta;
+    Archive file;if(!file.open_named(name))return meta;
     Header h;const bool ok=header(file,h)&&supported(h);file.close();if(!ok)return meta;
     meta.min_zoom=h.min_zoom;meta.max_zoom=h.max_zoom>max_zoom?max_zoom:h.max_zoom;
     for(int z=meta.min_zoom;z<=meta.max_zoom;++z)meta.zoom_levels|=1u<<z;
@@ -123,11 +136,14 @@ Metadata pmtiles_metadata(){
     }
     return meta;
 }
-TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding){
+TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding,const char* requested){
+    char buf[map_name_capacity];const char* name=resolve(requested,buf);
     data=nullptr;bytes=0;
     uint64_t id=0;if(!tile_id(key.z,key.x,key.y,id))return TileStatus::Invalid;
     Archive file;
-    if(!file.open(cache_enabled?&validation:nullptr))return SD.exists(pmtiles_path)||SD.exists(split_manifest)?TileStatus::Invalid:TileStatus::Missing;
+    if(!valid_map_name(name))return TileStatus::Missing;
+    ensure_identity(name);
+    if(!file.open_named(name,cache_enabled?&validation:nullptr))return exists_named(name)?TileStatus::Invalid:TileStatus::Missing;
     Header h;
     if(!header(file,h)||!supported(h)||(!encoding&&h.tile_type!=2)){file.close();return TileStatus::Invalid;}
     if(key.z<h.min_zoom||key.z>h.max_zoom){file.close();return TileStatus::Missing;}
@@ -148,10 +164,11 @@ Metadata offline_metadata(){
     return legacy;
 }
 bool offline_available(){return pmtiles_metadata().zoom_levels||legacy_png_provider().available();}
-TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding){
+TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding,const char* requested){
+    char buf[map_name_capacity];const char* name=resolve(requested,buf);
     if(encoding)*encoding=TileEncoding::PNG;
-    if(SD.exists(pmtiles_path)||SD.exists(split_manifest)){
-        const auto result=read_pmtiles_tile(key,data,bytes,encoding);
+    if(exists_named(name)){
+        const auto result=read_pmtiles_tile(key,data,bytes,encoding,name);
         if(result==TileStatus::Ready||result==TileStatus::Retry)return result;
         // Missing, invalid or unsupported archives must not hide legacy tiles.
     }

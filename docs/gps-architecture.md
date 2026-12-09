@@ -100,3 +100,6 @@ The worker reads top-level PMTiles JSON attribution (including gzip) and legacy 
 
 ### Map catalog (Phase 4A)
 The catalog enumerates named `.pmtiles` and `.pmtiles.parts` archives directly under `/map`, deduplicates split manifests and normal files, and records archive size, type, zoom, center and structural header compatibility. The bounded catalog lists up to 32 entries. Archive names are safe basenames, not arbitrary paths. The selection is stored in the `map-catalog` NVS namespace, with `region.pmtiles` as the backward-compatible default and an empty selection reserved for XYZ-only. Catalog scanning is intended for the storage worker; UI and active provider wiring follow in Phase 4B-C.
+
+### Active archive selection (Phase 4B)
+The offline provider uses the persisted named archive; XYZ is the fallback for missing tiles and the sole source when selection is empty. Each async request snapshots the archive basename at submission. A completion for an old selection is discarded; directory and attribution caches include archive identity. A UI selection change must clear the decoded viewport cache before refreshing. Missing or unsupported selected packs do not silently choose a different region. Existing default `region.pmtiles` remains supported.

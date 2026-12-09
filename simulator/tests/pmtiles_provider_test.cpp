@@ -1,5 +1,6 @@
 #include "../../src/map_pmtiles_provider.h"
 #include "../../src/map_archive.h"
+#include "../../src/map_catalog.h"
 #include "../../src/map_attribution.h"
 #include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
@@ -131,5 +132,23 @@ int main(){
     CHECK(write("/map/attribution.txt",Bytes(text,text+sizeof(text)-1)));
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels&&!std::strcmp(result.attribution,"Legacy source"));std::free(result.pixels);
-    cancel_tiles();storage_sim_defer(false);return 0;
+    cancel_tiles();
+    // Two archives can have identical directory offsets but different payloads.
+    CHECK(write("/map/Trail.pmtiles",archive(true,true,&mvt)));
+    CHECK(write("/map/Raster.pmtiles",archive(true,true)));
+    CHECK(write("/map/Broken.pmtiles",Bytes{1,2,3}));
+    static Catalog catalog;
+    {StorageAccess access;CHECK(scan_catalog(catalog));CHECK(catalog.count==4);
+    CHECK(!std::strcmp(catalog.packs[0].name,"Broken.pmtiles")&&catalog.packs[0].state==PackState::Invalid);}
+    CHECK(!select_map("../escape.pmtiles"));CHECK(select_map("Trail.pmtiles"));
+    char active[map_name_capacity];selected_map(active,sizeof(active));CHECK(!std::strcmp(active,"Trail.pmtiles"));
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]==trail);std::free(result.pixels);
+    CHECK(request_tile(key,gen));CHECK(select_map("Raster.pmtiles"));
+    CHECK(storage_sim_pump()&&!poll_tile(result)); // old selection cannot publish
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]!=trail);std::free(result.pixels);
+    CHECK(select_map(""));CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    CHECK(select_map("region.pmtiles"));cancel_tiles();storage_sim_defer(false);return 0;
 }
