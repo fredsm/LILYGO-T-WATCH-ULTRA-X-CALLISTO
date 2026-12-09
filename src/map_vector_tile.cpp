@@ -1,4 +1,5 @@
 #include "map_vector_tile.h"
+#include <cstring>
 namespace maps { namespace mvt {
 namespace {
 constexpr size_t max_bytes=512*1024;
@@ -59,7 +60,7 @@ bool geom_pass(const Feature& f,GeometryVisitor visitor,void* context){
     return f.type==Type::Point&&open;
 }
 bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget){
-    Reader r{data.data,data.size};Layer l;uint32_t keys=0,values=0;bool name=false,version=false,extent=false;
+    Reader r{data.data,data.size};Layer l;l.fields=data;uint32_t keys=0,values=0;bool name=false,version=false,extent=false;
     while(r.left){uint32_t n;uint8_t w;uint64_t v;Span s;if(!r.field(n,w))return false;
         if(n==1){if(w!=2||name||!r.span(l.name)||!l.name.size||l.name.size>256)return false;name=true;}
         else if(n==3||n==4){if(w!=2||!r.span(s))return false;if(n==3)++keys;else ++values;}
@@ -78,6 +79,26 @@ bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget){
 }
 bool geometry(const Feature& f,GeometryVisitor visitor,void* context){
     if(!geom_pass(f,nullptr,nullptr))return false;return !visitor||geom_pass(f,visitor,context);
+}
+Span attribute(const Layer& l,const Feature& f,const char* key){
+    if(!key||!l.fields.data||!f.tags.data||f.tags.size>512)return {};
+    const size_t len=std::strlen(key);Reader r{l.fields.data,l.fields.size};
+    uint32_t index=0,target=UINT32_MAX;unsigned fields=0;
+    while(r.left&&++fields<=8192){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return {};
+        if(n==3){if(w!=2||!r.span(s))return {};if(s.size==len&&!std::memcmp(s.data,key,len)){target=index;break;}++index;}
+        else if(!r.skip(w))return {};
+    }
+    if(target==UINT32_MAX)return {};
+    Reader tags{f.tags.data,f.tags.size};uint64_t value=UINT64_MAX;
+    while(tags.left){uint64_t k,v;if(!tags.var(k)||!tags.var(v))return {};if(k==target){value=v;break;}}
+    if(value==UINT64_MAX)return {};
+    r={l.fields.data,l.fields.size};index=0;fields=0;
+    while(r.left&&++fields<=8192){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return {};
+        if(n==4){if(w!=2||!r.span(s))return {};if(index++==value){
+            Reader v{s.data,s.size};while(v.left){if(!v.field(n,w))return {};if(n==1){if(w!=2||!v.span(s))return {};return s;}if(!v.skip(w))return {};}return {};
+        }}else if(!r.skip(w))return {};
+    }
+    return {};
 }
 bool visit(Span tile,FeatureVisitor visitor,void* context){
     if(!tile.data||!tile.size||tile.size>max_bytes)return false;

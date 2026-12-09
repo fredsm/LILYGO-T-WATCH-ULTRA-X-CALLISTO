@@ -83,3 +83,6 @@ Run `python scripts/split_pmtiles.py region.pmtiles /path/to/SD/map` to split a 
 
 ### Vector tile foundation (Phase 3E, initial)
 `map_vector_tile` is a bounded, allocation-free MVT protobuf visitor with borrowed layer/feature spans and validated point, line and polygon command streams. It validates packed tag indexes, coordinate bounds, command counts and polygon closure. It does not yet render vector tiles, resolve style attributes, or enable MVT archives in the Maps provider. Those are separate integration steps.
+
+### Built-in MVT rendering (Phase 3E)
+MVT type-1 PMTiles with none/gzip compression now load through the same worker as PNG. A bounded software renderer fills polygon rings with even-odd holes, clips lines before rasterizing, and draws POI markers into a 256×256 RGB565 buffer. The built-in style recognizes common OpenMapTiles layer names and road class/highway attributes (including paths). Malformed tile payloads fall back to legacy PNG. Rendering uses fixed scratch allocations and a per-tile work limit. No custom styles, font labels, tile-wide collision resolution, JPEG/WebP or arbitrary vector schema styling yet. Directory caching, attribution extraction, physical-device performance and broader real-world archive compatibility remain to validate.

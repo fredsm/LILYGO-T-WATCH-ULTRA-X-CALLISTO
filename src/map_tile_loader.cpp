@@ -30,6 +30,18 @@ bool load(const char*,const void* payload,size_t bytes){
         else result.status=TileStatus::Cancelled;
     }
     std::free(data);
+    // A valid archive index can still reference malformed image/geometry.
+    // Recover using the legacy tile, but never retry a cancelled request.
+    if(result.status==TileStatus::Invalid&&job.epoch==epoch.load(std::memory_order_acquire)){
+        data=nullptr;size=0;
+        {
+            StorageAccess lease;
+            result.status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
+        }
+        if(result.status==TileStatus::Ready)
+            result.status=job.epoch==epoch.load(std::memory_order_acquire)?decode_png(data,size,result.pixels):TileStatus::Cancelled;
+        std::free(data);
+    }
     return true; // missing/invalid tiles are not SD transport failures
 }
 void complete(bool ok){

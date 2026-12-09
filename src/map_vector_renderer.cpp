@@ -23,7 +23,13 @@ Style style(const Layer& l,const Feature& f,int z){
     }
     if(f.type==Type::Line){
         if(name(n,"waterway")||name(n,"water"))return {3,rgb(115,165,207),1};
-        if(name(n,"transportation")||name(n,"road")||name(n,"roads")||name(n,"transportation_name"))return {4,rgb(254,252,240),z>=14?3:2};
+        if(name(n,"transportation")||name(n,"road")||name(n,"roads")){
+            auto cls=attribute(l,f,"class");
+            if(!cls.size)cls=attribute(l,f,"highway");
+            if(name(cls,"path")||name(cls,"footway")||name(cls,"track")||name(cls,"cycleway")||name(cls,"steps")||name(cls,"bridleway"))return {5,rgb(157,100,57),2};
+            if(name(cls,"motorway")||name(cls,"trunk")||name(cls,"primary"))return {4,rgb(238,186,116),z>=14?4:3};
+            return {4,rgb(254,252,240),z>=14?3:2};
+        }
         if(name(n,"trail")||name(n,"path")||name(n,"paths"))return {5,rgb(157,100,57),2};
         if(name(n,"boundary"))return {3,rgb(155,150,164),1};
         return {-1,0,0};
@@ -94,7 +100,9 @@ bool command(Command cmd,int32_t x,int32_t y,void* context){
     c.x=a;c.y=b;return ok;
 }
 bool feature(const Layer& l,const Feature& f,void* context){
-    auto& c=*static_cast<Canvas*>(context);c.paint=style(l,f,c.zoom);
+    auto& c=*static_cast<Canvas*>(context);
+    if((f.type==Type::Polygon&&c.pass>2)||(f.type==Type::Line&&(c.pass<3||c.pass>5))||(f.type==Type::Point&&c.pass!=6))return true;
+    c.paint=style(l,f,c.zoom);
     if(c.paint.pass!=c.pass)return true;
     c.count=0;c.extent=l.extent;
     if(!geometry(f,command,&c))return false;

@@ -1,5 +1,6 @@
 #include "../../src/map_pmtiles_provider.h"
 #include "../../src/map_archive.h"
+#include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
 #include "../../src/map_tile_loader.h"
 #include "../../src/storage_manager.h"
@@ -28,8 +29,8 @@ static Bytes gzip(const Bytes& raw){
 static Bytes directory(uint64_t id,uint64_t run,size_t length){
     Bytes b;var(b,1);var(b,id);var(b,run);var(b,length);var(b,1);return b;
 }
-static Bytes archive(bool compressed,bool leaf){
-    Bytes tile(png,png+sizeof(png));if(compressed)tile=gzip(tile);
+static Bytes archive(bool compressed,bool leaf,const Bytes* vector=nullptr){
+    Bytes tile=vector?*vector:Bytes(png,png+sizeof(png));if(compressed)tile=gzip(tile);
     Bytes entry=directory(3,1,tile.size());if(compressed)entry=gzip(entry);
     Bytes root=leaf?directory(3,0,entry.size()):directory(3,1,tile.size());
     if(compressed)root=gzip(root);
@@ -38,7 +39,7 @@ static Bytes archive(bool compressed,bool leaf){
     put64(b,24,127+root.size());put64(b,32,2);
     put64(b,40,129+root.size());put64(b,48,leaf?entry.size():0);
     put64(b,56,129+root.size()+(leaf?entry.size():0));put64(b,64,tile.size());
-    b[97]=compressed?2:1;b[98]=compressed?2:1;b[99]=2;b[100]=1;b[101]=1;b[118]=1;
+    b[97]=compressed?2:1;b[98]=compressed?2:1;b[99]=vector?1:2;b[100]=1;b[101]=1;b[118]=1;
     b.insert(b.end(),root.begin(),root.end());b.push_back('{');b.push_back('}');
     if(leaf)b.insert(b.end(),entry.begin(),entry.end());b.insert(b.end(),tile.begin(),tile.end());return b;
 }
@@ -90,5 +91,29 @@ int main(){
     std::free(data);gz[gz.size()-8]^=1;
     CHECK(inflate_gzip(gz.data(),gz.size(),100,data,bytes)==TileStatus::Invalid&&!data);
     CHECK(inflate_gzip(gz.data(),gz.size(),2,data,bytes)==TileStatus::Invalid&&!data);
+    // Independent protobuf fixture: transportation layer, class=path,
+    // line from (0,2048) to (4096,2048), extent 4096.
+    Bytes geom;var(geom,9);var(geom,0);var(geom,4096);var(geom,10);var(geom,8192);var(geom,0);
+    auto field=[](Bytes& b,unsigned number,const Bytes& payload){var(b,(number<<3)|2);var(b,payload.size());b.insert(b.end(),payload.begin(),payload.end());};
+    Bytes feature;field(feature,2,Bytes{0,0});var(feature,24);var(feature,2);field(feature,4,geom);
+    Bytes layer;field(layer,1,Bytes{'t','r','a','n','s','p','o','r','t','a','t','i','o','n'});field(layer,2,feature);
+    field(layer,3,Bytes{'c','l','a','s','s'});Bytes value;field(value,1,Bytes{'p','a','t','h'});field(layer,4,value);
+    var(layer,40);var(layer,4096);var(layer,120);var(layer,2);
+    Bytes mvt;field(mvt,3,layer);
+    uint16_t* pixels=nullptr;
+    CHECK(render_vector(mvt.data(),mvt.size(),14,pixels)==TileStatus::Ready&&pixels);
+    const uint16_t trail=uint16_t((157>>3)<<11|(100>>2)<<5|(57>>3));
+    CHECK(pixels[128*256+128]==trail&&pixels[0]!=trail);std::free(pixels);
+    CHECK(render_vector(mvt.data(),mvt.size()-1,14,pixels)==TileStatus::Invalid&&!pixels);
+    pack=archive(true,true,&mvt);CHECK(write(pmtiles_path,pack));
+    {StorageAccess access;CHECK(bool(access));TileEncoding encoding=TileEncoding::PNG;
+    CHECK(read_pmtiles_tile(key,data,bytes,&encoding)==TileStatus::Ready&&encoding==TileEncoding::MVT&&bytes==mvt.size());std::free(data);}
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels&&result.pixels[128*256+128]==trail);std::free(result.pixels);
+    // Malformed MVT payload falls back to a valid legacy tile after decode.
+    Bytes invalid{255};pack=archive(false,false,&invalid);CHECK(write(pmtiles_path,pack));
+    CHECK(write("/map/1/1/1.png",Bytes(png,png+sizeof(png))));
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
     storage_sim_defer(false);return 0;
 }
