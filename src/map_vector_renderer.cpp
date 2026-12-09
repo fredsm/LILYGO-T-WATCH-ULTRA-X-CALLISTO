@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <new>
 namespace maps {
 namespace {
 using namespace mvt;
@@ -36,6 +37,17 @@ Style style(const Layer& l,const Feature& f,int z){
     }
     if(f.type==Type::Point&&(name(n,"poi")||name(n,"place")||name(n,"mountain_peak")||name(n,"peak")))return {6,rgb(91,81,130),3};
     return {-1,0,0};
+}
+struct DrawItem {Feature feature;Style paint;uint32_t extent;};
+constexpr unsigned max_items=16384;
+struct DrawList {DrawItem* items;unsigned count=0;int zoom;unsigned capacity;};
+bool collect(const Layer& l,const Feature& f,void* context){
+    auto& list=*static_cast<DrawList*>(context);
+    const Style paint=style(l,f,list.zoom);
+    if(paint.pass<0)return true;
+    if(list.count==list.capacity)return false;
+    new(list.items+list.count++) DrawItem{f,paint,l.extent};
+    return true;
 }
 struct Edge {int x0,y0,x1,y1;};
 constexpr unsigned max_edges=4096;
@@ -99,26 +111,29 @@ bool command(Command cmd,int32_t x,int32_t y,void* context){
     bool ok=c.pass<=2?c.edge(c.x,c.y,a,b):c.line(c.x,c.y,a,b);
     c.x=a;c.y=b;return ok;
 }
-bool feature(const Layer& l,const Feature& f,void* context){
-    auto& c=*static_cast<Canvas*>(context);
-    if((f.type==Type::Polygon&&c.pass>2)||(f.type==Type::Line&&(c.pass<3||c.pass>5))||(f.type==Type::Point&&c.pass!=6))return true;
-    c.paint=style(l,f,c.zoom);
-    if(c.paint.pass!=c.pass)return true;
-    c.count=0;c.extent=l.extent;
-    if(!geometry(f,command,&c))return false;
-    return f.type!=Type::Polygon||c.fill();
+bool draw(const DrawItem& item,Canvas& c){
+    c.paint=item.paint;c.pass=item.paint.pass;c.count=0;c.extent=item.extent;
+    if(!geometry(item.feature,command,&c))return false;
+    return item.feature.type!=Type::Polygon||c.fill();
 }
 }
 TileStatus render_vector(const uint8_t* data,size_t size,int zoom,uint16_t*& pixels){
     pixels=nullptr;
-    if(!data||!size||size>max_png_bytes||zoom<0||zoom>max_zoom||!mvt::visit({data,size},nullptr,nullptr))return TileStatus::Invalid;
+    if(!data||!size||size>max_png_bytes||zoom<0||zoom>max_zoom)return TileStatus::Invalid;
     auto* out=static_cast<uint16_t*>(storage_allocate(tile_bytes));
     auto* edges=static_cast<Edge*>(storage_allocate(max_edges*sizeof(Edge)));
     auto* crossings=static_cast<int*>(storage_allocate(max_edges*sizeof(int)));
     if(!out||!edges||!crossings){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
+    // Parse and classify once; borrowed spans remain valid until render returns.
+    const unsigned capacity=unsigned(std::min<size_t>(max_items,size/6+1));
+    auto* items=static_cast<DrawItem*>(storage_allocate(std::max<size_t>(1024,capacity*sizeof(DrawItem))));
+    if(!items){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
+    DrawList list{items,0,zoom,capacity};
+    bool ok=mvt::visit({data,size},collect,&list);
     std::fill(out,out+tile_pixels,background);
     Canvas c{out,edges,crossings,zoom,0};
-    bool ok=true;for(int pass=0;pass<=6&&ok;++pass){c.pass=pass;ok=mvt::visit({data,size},feature,&c);}
+    for(int pass=0;pass<=6&&ok;++pass)for(unsigned i=0;i<list.count&&ok;++i)if(items[i].paint.pass==pass)ok=draw(items[i],c);
+    std::free(items);
     std::free(edges);std::free(crossings);
     if(!ok){std::free(out);return TileStatus::Invalid;}
     pixels=out;return TileStatus::Ready;
