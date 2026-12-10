@@ -1,6 +1,7 @@
 #include "../../src/map_pmtiles_provider.h"
 #include "../../src/map_archive.h"
 #include "../../src/map_catalog.h"
+#include "../../src/map_scope.h"
 #include "../../src/map_attribution.h"
 #include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
@@ -150,5 +151,28 @@ int main(){
     CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]!=trail);std::free(result.pixels);
     CHECK(select_map(""));CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
-    CHECK(select_map("region.pmtiles"));cancel_tiles();storage_sim_defer(false);return 0;
+    CHECK(select_map("region.pmtiles"));cancel_tiles();
+    // Scoped vector-first, strict modes, malformed preferred tile fallback.
+    CHECK(write("/map/USA/NC/Trail.pmtiles",archive(true,true,&mvt)));
+    CHECK(write("/map/USA/NC/Raster.pmtiles",archive(true,true)));
+    CHECK(write("/map/USA/NC/Broken.pmtiles",archive(false,false,&invalid)));
+    Scope scope;std::strcpy(scope.primary,"/map/USA/NC");CHECK(save_scope(scope));
+    static LayerRules rules;auto rule=layer_rule(rules,"/map/USA/NC/Broken.pmtiles");rule.priority=100;CHECK(set_layer_rule(rules,rule)&&save_layer_rules(rules));
+    invalidate_scope_index();CHECK(request_scope_index(gen)&&storage_sim_pump());
+    Metadata meta;CHECK(scope_index_metadata(meta,gen)&&meta.zoom_levels);
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]==trail);std::free(result.pixels);
+    auto hits=pmtiles_cache_stats().hits;
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]==trail);std::free(result.pixels);
+    CHECK(pmtiles_cache_stats().hits>hits&&pmtiles_cache_stats().bytes<=512*1024);
+    scope.basemap=BasemapPreference::RasterOnly;CHECK(save_scope(scope));invalidate_scope_index();
+    CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]!=trail);std::free(result.pixels);
+    rule=layer_rule(rules,"/map/USA/NC/Raster.pmtiles");rule.enabled=false;CHECK(set_layer_rule(rules,rule)&&save_layer_rules(rules));
+    invalidate_scope_index();CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
+    CHECK(!meta.zoom_levels);CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Missing&&!result.pixels);
+    cancel_tiles();storage_sim_defer(false);return 0;
 }

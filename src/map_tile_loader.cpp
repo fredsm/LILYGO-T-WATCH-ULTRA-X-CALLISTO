@@ -78,7 +78,7 @@ TileStatus scoped_tile(const Request& job){
         std::free(data);
         if(status==TileStatus::Ready){
             if(job.epoch!=epoch.load())return TileStatus::Cancelled;
-            StorageAccess lease;if(lease)read_map_attribution(result.attribution,sizeof(result.attribution),p.path);
+            StorageAccess lease;if(lease)read_map_attribution(result.attribution,sizeof(result.attribution),p.path,false);
             return status;
         }
         retry|=status==TileStatus::Retry;

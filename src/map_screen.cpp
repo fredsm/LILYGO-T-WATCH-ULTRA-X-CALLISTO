@@ -89,6 +89,7 @@ struct CacheTile {
     uint16_t* pixels=nullptr;
     maps::TileStatus status=maps::TileStatus::Missing;
     uint32_t retry_at=0;
+    char* attribution=nullptr;
 };
 struct ViewTile {maps::TileKey key{};bool valid=false;int x=0,y=0,cache=-1;};
 static CacheTile cache[CACHE_TILES];
@@ -112,7 +113,7 @@ static void erase_cache(unsigned i){
         lv_image_header_cache_drop(&e.image);
         free(e.pixels);
     }
-    e=CacheTile{};
+    free(e.attribution);e=CacheTile{};
 }
 static int find_tile(maps::TileKey key){
     for(unsigned i=0;i<CACHE_TILES;++i)if(cache[i].record.used&&cache[i].key==key)return int(i);
@@ -126,10 +127,6 @@ static void accept_tile(maps::TileResult& result){
     if(result.generation!=media_generation||!media_available||!wanted(result.key)||result.status==maps::TileStatus::Cancelled){
         free(result.pixels);return;
     }
-    if(credit_label&&result.attribution[0]){
-        if(std::strcmp(lv_label_get_text(credit_label),result.attribution))lv_label_set_text(credit_label,result.attribution);
-        lv_obj_clear_flag(credit_label,LV_OBJ_FLAG_HIDDEN);
-    }
     int index=find_tile(result.key);
     if(index>=0){free(result.pixels);return;}
     maps::CacheRecord records[CACHE_TILES];
@@ -139,6 +136,7 @@ static void accept_tile(maps::TileResult& result){
     erase_cache(unsigned(index));
     auto& e=cache[index];e.record.used=true;e.record.last_used=++use_clock;
     e.key=result.key;e.status=result.status;e.pixels=result.pixels;
+    if(result.attribution[0]){size_t n=std::strlen(result.attribution)+1;e.attribution=static_cast<char*>(storage_allocate(n<1024?1024:n));if(e.attribution)std::memcpy(e.attribution,result.attribution,n);}
     if(e.status==maps::TileStatus::Ready&&e.pixels){
         e.image.header.magic=LV_IMAGE_HEADER_MAGIC;
         e.image.header.cf=LV_COLOR_FORMAT_RGB565;
@@ -148,6 +146,21 @@ static void accept_tile(maps::TileResult& result){
         e.image.data=reinterpret_cast<const uint8_t*>(e.pixels);
     }else if(e.status==maps::TileStatus::Ready)e.status=maps::TileStatus::Retry;
     if(e.status==maps::TileStatus::Retry)e.retry_at=millis()+2000;
+}
+static void update_visible_credits(){
+    if(!credit_label)return;
+    constexpr size_t capacity=9*384+32;
+    static char* combined=nullptr;if(!combined)combined=static_cast<char*>(storage_allocate(capacity));if(!combined)return;combined[0]=0;size_t used=0;
+    const char* seen[TILES]{};unsigned count=0;
+    for(const auto& v:view){
+        if(v.cache<0)continue;const auto& e=cache[v.cache];if(!e.attribution||!e.attribution[0])continue;
+        bool duplicate=false;for(unsigned j=0;j<count;++j)if(!std::strcmp(seen[j],e.attribution))duplicate=true;
+        if(duplicate)continue;seen[count++]=e.attribution;
+        int n=std::snprintf(combined+used,capacity-used,"%s%s",used?" | ":"",e.attribution);
+        if(n<0||size_t(n)>=capacity-used)break;used+=size_t(n);
+    }
+    if(std::strcmp(lv_label_get_text(credit_label),combined))lv_label_set_text(credit_label,combined);
+    if(used)lv_obj_clear_flag(credit_label,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);
 }
 static void update_tiles(){
     maps::TileResult result;
@@ -176,6 +189,7 @@ static void update_tiles(){
             if(next<0||distance<best_distance){next=int(i);best_distance=distance;}
         }
     }
+    update_visible_credits();
     if(next>=0&&!maps::tile_pending()&&(!submit_retry_at||!before_deadline(now,submit_retry_at))){
         if(maps::request_tile(view[next].key,media_generation))submit_retry_at=0;
         else submit_retry_at=now+250;

@@ -12,9 +12,10 @@
 namespace maps {
 namespace {
 using namespace pmtiles;
-struct CachedDirectory {Range range{};Entry* entries=nullptr;size_t count=0,bytes=0;uint32_t age=0;};
+struct CachedDirectory {Range range{};Entry* entries=nullptr;size_t count=0,bytes=0;uint32_t age=0;char name[scope_path_capacity]{};};
 constexpr size_t cache_budget=512*1024;
-CachedDirectory dirs[2];
+CachedDirectory* dirs=nullptr;
+constexpr unsigned dir_slots=6;
 uint32_t cache_generation=0,cache_epoch=0,clock=0;
 bool cache_enabled=false;
 DirectoryCacheStats stats;
@@ -23,21 +24,27 @@ char cache_name[scope_path_capacity]{};
 const char* resolve(const char* name,char* buf){if(name)return name;selected_map(buf,map_name_capacity);return buf;}
 bool exists_named(const char* name){if(!valid_map_name(name))return false;char path[112];std::snprintf(path,sizeof(path),"/map/%s",name);if(SD.exists(path))return true;std::snprintf(path,sizeof(path),"/map/%s.parts",name);return SD.exists(path);}
 void evict(CachedDirectory& d){if(d.entries){std::free(d.entries);stats.bytes-=d.bytes;}d=CachedDirectory{};}
-void reset_cache(){for(auto& d:dirs)evict(d);stats=DirectoryCacheStats{};clock=0;cache_enabled=false;validation=ArchiveValidation{};cache_name[0]=0;}
-CachedDirectory* cached(Range range){if(cache_enabled)for(auto& d:dirs)if(d.entries&&d.range.offset==range.offset&&d.range.length==range.length){d.age=++clock;++stats.hits;return &d;}return nullptr;}
+void reset_cache(){if(dirs){for(unsigned i=0;i<dir_slots;++i)evict(dirs[i]);std::free(dirs);dirs=nullptr;}stats=DirectoryCacheStats{};clock=0;cache_enabled=false;validation=ArchiveValidation{};cache_name[0]=0;}
+CachedDirectory* cached(Range range){if(cache_enabled&&dirs)for(unsigned i=0;i<dir_slots;++i){auto& d=dirs[i];if(d.entries&&!std::strcmp(d.name,cache_name)&&d.range.offset==range.offset&&d.range.length==range.length){d.age=++clock;++stats.hits;return &d;}}return nullptr;}
 void retain(Range range,Entry* entries,size_t count,size_t bytes){
     if(!cache_enabled||bytes>cache_budget){std::free(entries);return;}
+    if(!dirs){auto* mem=storage_allocate(dir_slots*sizeof(CachedDirectory));if(!mem){std::free(entries);return;}dirs=static_cast<CachedDirectory*>(mem);for(unsigned i=0;i<dir_slots;++i)new(dirs+i) CachedDirectory{};}
+    auto oldest=[]()->CachedDirectory*{
+        CachedDirectory* result=nullptr;
+        for(unsigned i=0;i<dir_slots;++i)if(dirs[i].entries&&(!result||dirs[i].age<result->age))result=&dirs[i];
+        return result;
+    };
+    while(bytes>cache_budget-stats.bytes){auto* d=oldest();if(!d)break;evict(*d);}
     CachedDirectory* slot=nullptr;
-    for(auto& d:dirs)if(!d.entries){slot=&d;break;}
-    if(!slot)slot=dirs[0].age<=dirs[1].age?&dirs[0]:&dirs[1];
+    for(unsigned i=0;i<dir_slots;++i)if(!dirs[i].entries){slot=&dirs[i];break;}
+    if(!slot)slot=oldest();
+    if(!slot){std::free(entries);return;}
     evict(*slot);
-    if(bytes>cache_budget-stats.bytes)for(auto& d:dirs)if(&d!=slot)evict(d);
-    *slot={range,entries,count,bytes,++clock};stats.bytes+=bytes;
+    *slot={range,entries,count,bytes,++clock};std::snprintf(slot->name,sizeof(slot->name),"%s",cache_name);stats.bytes+=bytes;
 }
 void ensure_identity(const char* name){
     if(cache_enabled&&std::strcmp(cache_name,name)){
-        for(auto& d:dirs)evict(d);
-        stats=DirectoryCacheStats{};clock=0;validation=ArchiveValidation{};
+        validation=ArchiveValidation{};
         std::snprintf(cache_name,sizeof(cache_name),"%s",name);
     }
 }
@@ -107,7 +114,7 @@ void begin_pmtiles_cache(uint32_t generation,uint32_t epoch){
     if(!cache_enabled||cache_generation!=generation||cache_epoch!=epoch){reset_cache();cache_generation=generation;cache_epoch=epoch;cache_enabled=true;}
 }
 DirectoryCacheStats pmtiles_cache_stats(){return stats;}
-void read_map_attribution(char* out,size_t capacity,const char* requested){
+void read_map_attribution(char* out,size_t capacity,const char* requested,bool include_legacy){
     char buf[map_name_capacity];const char* name=resolve(requested,buf);ensure_identity(name);
     if(!out||!capacity)return;out[0]=0;
     Archive file;Header h;
@@ -118,6 +125,7 @@ void read_map_attribution(char* out,size_t capacity,const char* requested){
         }
     }
     file.close();
+    if(!include_legacy)return;
     const auto legacy=legacy_png_provider().metadata();
     if(legacy.attribution[0]&&std::strcmp(out,legacy.attribution)){
         const size_t n=std::strlen(out);
