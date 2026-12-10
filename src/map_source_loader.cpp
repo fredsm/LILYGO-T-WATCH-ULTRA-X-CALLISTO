@@ -13,7 +13,7 @@
 namespace maps {
 namespace {
 OnlineConfig* config=nullptr;
-bool raster=true,active=false,local_available=false,remote_available=false,attempted_fallback=false,cancelled=false;
+bool raster=true,active=false,local_available=false,remote_available=false,cancelled=false;
 TileSource current=TileSource::None;
 TileKey key{};
 uint32_t generation=0,revision=1,network_retry_at=0;
@@ -37,7 +37,7 @@ bool read_cache(const char*,const void* payload,size_t size){
 }
 void cache_complete(bool ok){if(!ok)cache_result.status=TileStatus::Cancelled;cache_done.store(true,std::memory_order_release);}
 bool start_cache(){
-    if(cache_tried||!config||!config->cache_enabled||!raster||!storage_stats().accepting)return false;
+    if(cache_tried||!config||!config->cache_enabled||!config->url[0]||!raster||key.z<config->min_zoom||key.z>config->max_zoom||!storage_stats().accepting)return false;
     cache_tried=true;
     auto* p=storage_allocate(1024);if(!p)return false;
     auto* job=new(p) CacheRead{*config,key,generation};
@@ -100,7 +100,7 @@ void source_configure(const OnlineConfig& c,bool allow_raster){
 bool source_request(TileKey k,uint32_t gen,bool local){
     if(active)return false;
     drain();if(tile_pending()||online_pending()||cache_pending)return false;
-    key=k;generation=gen;local_available=local;attempted_fallback=false;cancelled=false;previous=TileStatus::Missing;
+    key=k;generation=gen;local_available=local;cancelled=false;previous=TileStatus::Missing;
     cache_tried=online_tried=offline_tried=false;
     remote_available=config&&online_eligible(*config,k,raster)&&network_allowed();
     const auto mode=config?config->mode:Connectivity::Offline;
@@ -109,7 +109,8 @@ bool source_request(TileKey k,uint32_t gen,bool local){
     if(remote_available&&start(TileSource::Online)){active=true;return true;}
     if(remote_available){previous=TileStatus::Retry;if(!network_retry_at||int32_t(millis()-network_retry_at)>=0)network_retry_at=millis()+5000;}
     if(local&&!offline_tried&&start(TileSource::Offline)){active=true;return true;}
-    current=TileSource::None;return false;
+    // No eligible source is a completed miss, not an endlessly rejected submission.
+    current=TileSource::None;active=true;return true;
 }
 bool source_poll(TileResult& out){
     if(!active){drain();return false;}
@@ -130,7 +131,7 @@ bool source_poll(TileResult& out){
         if(next.status==TileStatus::Ready&&online.revision==revision&&!cancelled)enqueue_cache(online);
         std::free(online.data);
         if(next.status==TileStatus::Retry||online.http==429)network_retry_at=millis()+(online.http==429?60000:5000);
-    }else next.status=TileStatus::Cancelled;
+    }else next.status=previous;
     if(cancelled||next.generation!=generation){dispose(next);active=false;return false;}
     if(next.status==TileStatus::Ready&&next.pixels){out=next;active=false;return true;}
     dispose(next);

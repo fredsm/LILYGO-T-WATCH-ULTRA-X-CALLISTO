@@ -3,6 +3,10 @@
 #include <initializer_list>
 #include "../../src/map_online_worker.h"
 #include "../../src/map_source_loader.h"
+#include "../../src/map_online_cache.h"
+#include "../../src/storage_manager.h"
+#include "SD.h"
+#include <cstdlib>
 #include <cstring>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
@@ -39,5 +43,29 @@ int main(){
     CHECK(!online_zoom_mask(copy,true));
     copy.mode=Connectivity::Auto;CHECK(online_zoom_mask(copy,true)==((1u<<19)-1));
     CHECK(!online_zoom_mask(copy,false));
-    return 0;
+    sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
+    static const uint8_t png[]={
+#include "../../src/sim/mock/map_tile.inc"
+    };
+    TileKey k{1,0,0};uint8_t* data=nullptr;size_t bytes=0;
+    CHECK(!online_cache_write(copy,k,png,sizeof(png)));
+    copy.cache_enabled=1;CHECK(save_online_config(copy));OnlineConfig restored;CHECK(load_online_config(restored)&&restored.cache_enabled);
+    {StorageAccess lease;CHECK(bool(lease));
+    CHECK(online_cache_write(copy,k,png,sizeof(png)));
+    CHECK(online_cache_read(copy,k,data,bytes)==TileStatus::Ready&&bytes==sizeof(png)&&!std::memcmp(data,png,bytes));std::free(data);
+    auto other=copy;std::strcpy(other.url,"https://other.example.org/{z}/{x}/{y}.png");
+    CHECK(online_cache_read(other,k,data,bytes)==TileStatus::Missing&&!data);
+    other=copy;std::strcpy(other.attribution,"Different attribution");
+    CHECK(online_cache_read(other,k,data,bytes)==TileStatus::Missing);
+    CHECK(online_cache_read(copy,{1,1,0},data,bytes)==TileStatus::Missing);
+    CHECK(!online_cache_write(copy,k,png,max_png_bytes+1));
+    }
+    copy.mode=Connectivity::Offline;source_configure(copy,true);
+    const auto gen=storage_stats().media_generation;TileResult tile;
+    CHECK(source_request(k,gen,false)&&storage_sim_pump()&&source_poll(tile));
+    CHECK(tile.status==TileStatus::Ready&&tile.pixels&&!std::strcmp(tile.attribution,copy.attribution));std::free(tile.pixels);
+    source_configure(copy,false);CHECK(source_request(k,gen,false)&&source_poll(tile)&&tile.status==TileStatus::Missing&&!tile.pixels);
+    source_configure(copy,true);CHECK(source_request(k,gen,false));source_cancel();CHECK(storage_sim_pump());CHECK(!source_poll(tile)&&!source_pending());
+    {StorageAccess lease;CHECK(bool(lease));CHECK(online_cache_clear());CHECK(online_cache_read(copy,k,data,bytes)==TileStatus::Missing);}
+    storage_sim_defer(false);return 0;
 }

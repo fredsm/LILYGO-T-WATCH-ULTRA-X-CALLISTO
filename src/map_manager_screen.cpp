@@ -29,6 +29,7 @@ unsigned layer_page=0;
 enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity};
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0;
+bool cache_clear_busy=false,cache_clear_confirm=false;
 PackOperation* operation=nullptr;
 PackOutcome* outcome=nullptr;
 bool pack_busy=false,pack_edit=false,pack_confirm=false,pack_changed=false;
@@ -144,6 +145,15 @@ void open_pack(lv_event_t* e){
 void pack_back(){
     pack_edit=false;pack_confirm=false;view=View::Layers;layer_page=0;request();
 }
+bool clear_cache_work(const char*,const void*,size_t){return online_cache_clear();}
+void clear_cache_request(){
+    if(busy)return;
+    auto* token=storage_allocate(1);if(!token){message="Not enough memory.";render();return;}
+    generation=storage_stats().media_generation;done.store(false,std::memory_order_relaxed);busy=true;cache_clear_busy=true;cache_clear_confirm=false;
+    if(!storage_submit_sensitive_maintenance_owned(token,1,clear_cache_work,generation,complete)){busy=false;cache_clear_busy=false;message="SD busy or unavailable.";}
+    else message="Clearing downloaded tiles...";
+    render();
+}
 void render(){
     if(!screen)return;
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
@@ -194,6 +204,11 @@ void render(){
     }
     if(view==View::Connectivity){
         label("Map connectivity",0x55ddff);
+        if(cache_clear_confirm){
+            label("Delete all downloaded cache tiles? Installed map packs are not affected.",0xff8888);
+            button("Confirm clear cache",[](lv_event_t*){clear_cache_request();});
+            button("Cancel",[](lv_event_t*){cache_clear_confirm=false;render();});return;
+        }
         label(connectivity_name(online_draft->mode));
         button("Change mode",[](lv_event_t*){online_draft->mode=Connectivity((unsigned(online_draft->mode)+1)%3);render();});
         label(online_draft->url[0]?online_draft->url:"No online provider configured");
@@ -221,6 +236,7 @@ void render(){
         button("Change maximum zoom",[](lv_event_t*){online_draft->max_zoom=online_draft->max_zoom>=18?online_draft->min_zoom:online_draft->max_zoom+1;render();});
         button(online_draft->cache_enabled?"Disk cache: ON (tap to disable)":"Disk cache: OFF (tap to enable)",[](lv_event_t*){online_draft->cache_enabled=!online_draft->cache_enabled;render();});
         label("Enable only if your provider permits persistent caching.");
+        button("Clear downloaded tile cache",[](lv_event_t*){cache_clear_confirm=true;render();});
         button("Save connectivity",[](lv_event_t*){
             if(!save_online_config(*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
             message="Connectivity saved.";view=View::Folders;request();
@@ -230,7 +246,7 @@ void render(){
     button("Apply folder settings",apply);
     button("Map connectivity",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
-        load_online_config(*online_draft);online_edit=0;view=View::Connectivity;release_catalog();render();
+        load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
     });
     if(view==View::Profiles){
         button("Browse folders",[](lv_event_t*){profile_edit=false;view=View::Folders;request();});
@@ -312,6 +328,7 @@ void render(){
 void poll(lv_timer_t*){
     if(!busy||!done.load(std::memory_order_acquire))return;
     busy=false;
+    if(cache_clear_busy){cache_clear_busy=false;message=ok&&generation==storage_stats().media_generation?"Downloaded cache cleared.":"Cache clear failed or card changed.";if(lv_screen_active()==screen)render();return;}
     if(pack_busy){
         pack_busy=false;
         bool current=generation==storage_stats().media_generation;
@@ -356,7 +373,7 @@ bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
-    if(view==View::Connectivity){if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}
+    if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}
     if(profile_edit){profile_edit=false;render();return true;}
     if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;
 }
