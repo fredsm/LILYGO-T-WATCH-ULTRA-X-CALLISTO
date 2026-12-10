@@ -35,7 +35,7 @@ bool work(const char*,const void* payload,size_t size){
             if(!remaining){staging->truncated=true;continue;}
             data->points=staging->points+staging->count;data->capacity=remaining<route_point_limit?remaining:route_point_limit;
             auto status=load_overlay(l.path,*data);
-            if(status!=GpxStatus::Ready){++staging->failed;continue;}
+            if(status!=GpxStatus::Ready){++staging->failed;if(status==GpxStatus::Limit)staging->truncated=true;continue;}
             if(data->line_count>overlay_line_budget-staging->line_count||data->waypoint_count>overlay_waypoint_budget-staging->waypoint_count){staging->truncated=true;continue;}
             for(unsigned j=0;j<data->line_count;++j){auto entry=data->lines[j];entry.first+=staging->count;staging->lines[staging->line_count++]=entry;}
             for(unsigned j=0;j<data->waypoint_count;++j)staging->waypoints[staging->waypoint_count++]=data->waypoints[j];

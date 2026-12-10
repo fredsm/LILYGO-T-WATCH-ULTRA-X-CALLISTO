@@ -84,6 +84,7 @@ static maps::Guidance* guidance=nullptr;
 static lv_obj_t* trails_btn=nullptr;
 static lv_obj_t* route_picker=nullptr;
 static uint32_t last_guidance_ms=0;
+static uint32_t overlay_retry_at=0;
 
 
 // Peer-node markers - one dot + short_name label per node slot. Pool
@@ -484,13 +485,17 @@ static bool route_select(unsigned index){
     new(guidance) maps::Guidance{};selected_route=int(index);return true;
 }
 static void overlay_tick(){
-    if(maps::overlay_poll()&&overlay_layer)lv_obj_invalidate(overlay_layer);
+    if(maps::overlay_pending()){
+        bool ready=maps::overlay_poll();
+        if(ready&&overlay_layer)lv_obj_invalidate(overlay_layer);
+        if(!ready&&!maps::overlay_pending()){overlay_requested=false;overlay_retry_at=millis()+2000;}
+    }
     auto stats=storage_stats();
     if(overlay_generation!=stats.media_generation||(!stats.accepting&&overlay_requested)){
         route_reset();maps::overlay_cancel();overlay_requested=false;overlay_generation=stats.media_generation;if(overlay_layer)lv_obj_invalidate(overlay_layer);
     }
-    if(!overlay_requested&&!maps::overlay_pending()&&stats.accepting){
-        overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);
+    if(!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
+        overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);if(!overlay_requested)overlay_retry_at=millis()+2000;
     }
 }
 static void refresh(bool force)
@@ -586,7 +591,7 @@ static void refresh(bool force)
     if(selected_route>=0&&scene&&guidance&&route_cumulative&&gps_origin){
         const auto& l=scene->lines[selected_route];
         show_obj(nav_badge,true);show_obj(nav_arrow,false);
-        if(!has_live)lv_label_set_text(nav_label,"Route selected | Waiting for fresh GPS");
+        if(!has_live){last_guidance_ms=0;guidance->off_samples=guidance->on_samples=0;lv_label_set_text(nav_label,"Route selected | Waiting for fresh GPS");}
         else{
             uint32_t now=millis();
             if(!last_guidance_ms||uint32_t(now-last_guidance_ms)>=1000){
