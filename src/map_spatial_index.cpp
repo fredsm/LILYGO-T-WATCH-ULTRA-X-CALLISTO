@@ -32,7 +32,7 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
     bool indexed=false;
     if(memory){
         auto* library=new(memory) LibraryIndex{};
-        // Refresh currently validates all headers. Phase 7E adds incremental reuse.
+        // Rescan names and bounded identities, reusing unchanged metadata.
         indexed=refresh_library_index(*library)&&!library->truncated&&load_active_index(scope,rules,*library,out);
         std::free(library);
     }

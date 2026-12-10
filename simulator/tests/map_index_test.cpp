@@ -28,5 +28,14 @@ int main(){
     auto overlay=SD.open("/maps/mapsdata/NC/trail.gpx",FILE_WRITE);CHECK(overlay);const char* text="<gpx/>";overlay.write(reinterpret_cast<const uint8_t*>(text),std::strlen(text));overlay.close();
     CHECK(refresh_library_index(lib)&&lib.count==1&&lib.entries[0].status==LibraryStatus::Overlay);
     CHECK(read_library_index(restored)&&restored.count==1);
+    LibraryRefreshStats stats;
+    CHECK(refresh_library_index(lib,false,&stats)&&stats.cache_read&&stats.reused==1&&stats.inspected==0&&!stats.cache_written);
+    overlay=SD.open("/maps/mapsdata/NC/trail.gpx",FILE_WRITE);CHECK(overlay);overlay.print("<gpx>changed</gpx>");overlay.close();
+    CHECK(refresh_library_index(lib,false,&stats)&&stats.inspected==1&&stats.cache_written);
+    CHECK(refresh_library_index(lib,true,&stats)&&stats.inspected==1&&stats.cache_written);
+    CHECK(SD.rename("/maps/mapsdata/NC/trail.gpx","/maps/mapsdata/NC/new.gpx"));
+    CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&stats.inspected==1);
+    CHECK(SD.remove("/maps/mapsdata/NC/new.gpx"));
+    CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&lib.count==0);
     return 0;
 }

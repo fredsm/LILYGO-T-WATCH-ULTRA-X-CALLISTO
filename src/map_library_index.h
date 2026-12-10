@@ -7,6 +7,7 @@ struct LibraryEntry {
     SpatialPack pack;
     uint64_t bytes=0;
     uint32_t fingerprint=0;
+    uint32_t identity=0;
     uint16_t parts=0;
     LayerKind kind=LayerKind::Archive;
     LibraryStatus status=LibraryStatus::Unreadable;
@@ -18,10 +19,15 @@ struct LibraryIndex {
     bool truncated=false;
     uint32_t fingerprint=0;
 };
+struct LibraryRefreshStats {
+    unsigned reused=0,inspected=0,removed=0;
+    uint32_t duration_ms=0;
+    bool cache_read=false,cache_written=false;
+};
 constexpr char library_index_path[]="/maps/index/catalog.bin";
 // Worker only, caller holds StorageAccess. Cache is disposable.
 bool read_library_index(LibraryIndex& out);
 bool write_library_index(const LibraryIndex& index);
-bool refresh_library_index(LibraryIndex& out);
+bool refresh_library_index(LibraryIndex& out,bool force=false,LibraryRefreshStats* stats=nullptr);
 uint32_t library_fingerprint(const LibraryIndex& index);
 }

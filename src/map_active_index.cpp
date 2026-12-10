@@ -32,7 +32,7 @@ uint32_t active_fingerprint(const Scope& s,const LayerRules* rules,const Library
     for(unsigned i=0;i<library.count;++i){
         const auto& e=library.entries[i];if(!selected(s,e.pack.path))continue;
         h=hash(h,e.pack.path,std::strlen(e.pack.path)+1);h=hash(h,&e.fingerprint,sizeof(e.fingerprint));h=hash(h,&e.status,sizeof(e.status));h=hash(h,&e.kind,sizeof(e.kind));
-        h=hash(h,&e.bytes,sizeof(e.bytes));h=hash(h,&e.parts,sizeof(e.parts));
+        h=hash(h,&e.identity,sizeof(e.identity));h=hash(h,&e.bytes,sizeof(e.bytes));h=hash(h,&e.parts,sizeof(e.parts));
         if(rules){auto rule=layer_rule(*rules,e.pack.path);h=hash(h,&rule.enabled,sizeof(rule.enabled));h=hash(h,&rule.priority,sizeof(rule.priority));}
     }
     return h;

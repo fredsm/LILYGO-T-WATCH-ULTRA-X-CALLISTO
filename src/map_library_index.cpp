@@ -12,7 +12,7 @@
 #include <initializer_list>
 namespace maps {
 namespace {
-constexpr uint32_t magic=0x4d4c4331,version=1;
+constexpr uint32_t magic=0x4d4c4331,version=2;
 struct Header{uint32_t magic,version,record_size,count,flags,checksum;};
 uint32_t hash(uint32_t h,const void* data,size_t size){
     auto* p=static_cast<const uint8_t*>(data);while(size--)h=(h^*p++)*16777619u;return h;
@@ -24,6 +24,19 @@ bool valid(const LibraryEntry& e){
     if(e.kind==LayerKind::Archive&&!valid_archive_path(p.path))return false;
     if(e.status==LibraryStatus::Compatible&&(e.kind!=LayerKind::Archive||(p.tile_type!=1&&p.tile_type!=2)||p.min_zoom>p.max_zoom||p.max_zoom>max_zoom))return false;
     return std::isfinite(p.west)&&std::isfinite(p.east)&&std::isfinite(p.south)&&std::isfinite(p.north)&&std::isfinite(p.area)&&std::isfinite(p.center_lat)&&std::isfinite(p.center_lon);
+}
+// Ordinary file identity uses length and small head/tail samples. A changed
+// PMTiles header always invalidates metadata. This is not a full content hash.
+bool file_identity(const char* path,uint32_t& identity){
+    auto f=SD.open(path,FILE_READ);if(!f)return false;
+    uint64_t size=f.size();uint8_t sample[128];size_t n=size<sizeof(sample)?size:sizeof(sample);
+    uint32_t h=hash(2166136261u,&size,sizeof(size));
+    if(f.read(sample,n)!=n){f.close();return false;}h=hash(h,sample,n);
+    if(size>n){if(!f.seek(size-n)||f.read(sample,n)!=n){f.close();return false;}h=hash(h,sample,n);}
+#ifndef TWATCH_SIMULATOR
+    auto modified=f.getLastWrite();h=hash(h,&modified,sizeof(modified));
+#endif
+    f.close();identity=h;return true;
 }
 void inspect(const ScopedLayer& layer,LibraryEntry& e){
     e=LibraryEntry{};std::snprintf(e.pack.path,sizeof(e.pack.path),"%s",layer.path);e.kind=layer.kind;
@@ -73,22 +86,44 @@ bool write_library_index(const LibraryIndex& index){
     if(SD.exists(library_index_path)&&!SD.remove(library_index_path)){SD.remove(temp);return false;}
     return SD.rename(temp,library_index_path);
 }
-bool refresh_library_index(LibraryIndex& out){
+bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* stats){
+    const uint32_t start=millis();LibraryRefreshStats result{};
+    auto* previous_mem=storage_allocate(sizeof(LibraryIndex));
+    auto* previous=previous_mem?new(previous_mem) LibraryIndex{}:nullptr;
+    result.cache_read=previous&&read_library_index(*previous);
+    if(!result.cache_read&&previous)previous->count=0;
     out.count=0;out.truncated=false;out.fingerprint=0;
-    auto* mem=storage_allocate(sizeof(ScopedCatalog));if(!mem)return false;auto* scan=new(mem) ScopedCatalog{};
+    auto* mem=storage_allocate(sizeof(ScopedCatalog));if(!mem){std::free(previous);return false;}auto* scan=new(mem) ScopedCatalog{};
     // Each root has its own bounded discovery budget. No tile directories read.
     for(const char* root:{map_data_root,legacy_map_root}){
         Scope scope;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);
         scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
         for(unsigned i=0;i<scan->count;++i){
             if(out.count==library_limit){out.truncated=true;break;}
-            inspect(scan->layers[i],out.entries[out.count++]);
+            const auto& layer=scan->layers[i];auto& e=out.entries[out.count++];
+            uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
+            const LibraryEntry* old=nullptr;
+            if(previous&&result.cache_read){
+                auto* end=previous->entries+previous->count;
+                auto* it=std::lower_bound(previous->entries,end,layer.path,[](const LibraryEntry& a,const char* p){return std::strcmp(a.pack.path,p)<0;});
+                if(it!=end&&!std::strcmp(it->pack.path,layer.path))old=it;
+            }
+            if(!force&&ordinary&&old&&old->identity==identity&&old->kind==layer.kind&&old->status!=LibraryStatus::Unreadable&&old->parts<=1){
+                e=*old;++result.reused;
+            }else{inspect(layer,e);e.identity=ordinary?identity:0;++result.inspected;}
         }
     }
     std::free(scan);
     std::sort(out.entries,out.entries+out.count,[](const LibraryEntry& a,const LibraryEntry& b){return std::strcmp(a.pack.path,b.pack.path)<0;});
     out.fingerprint=library_fingerprint(out);
-    // A read-only card must still be usable; persistence is best effort.
-    write_library_index(out);return true;
+    if(previous&&result.cache_read){
+        for(unsigned i=0;i<previous->count;++i){
+            auto* end=out.entries+out.count;auto* found=std::lower_bound(out.entries,end,previous->entries[i].pack.path,[](const LibraryEntry& a,const char* p){return std::strcmp(a.pack.path,p)<0;});
+            if(found==end||std::strcmp(found->pack.path,previous->entries[i].pack.path))++result.removed;
+        }
+    }
+    // Skip writes for unchanged catalogs. A missing or damaged cache is rebuilt.
+    if(force||!result.cache_read||previous->fingerprint!=out.fingerprint)result.cache_written=write_library_index(out);
+    std::free(previous);result.duration_ms=millis()-start;if(stats)*stats=result;return true;
 }
 }
