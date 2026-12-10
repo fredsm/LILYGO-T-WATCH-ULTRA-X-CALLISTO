@@ -60,6 +60,9 @@ void inspect(const ScopedLayer& layer,LibraryEntry& e){
     e.status=(h.tile_type==1||h.tile_type==2)&&(h.internal_compression==1||h.internal_compression==2)&&(h.tile_compression==1||h.tile_compression==2)&&h.min_zoom<=max_zoom?LibraryStatus::Compatible:LibraryStatus::Unsupported;
 }
 }
+bool possible_duplicate(const LibraryEntry& a,const LibraryEntry& b){
+    return a.kind==LayerKind::Archive&&b.kind==LayerKind::Archive&&a.status==LibraryStatus::Compatible&&b.status==LibraryStatus::Compatible&&a.bytes==b.bytes&&a.fingerprint&&a.fingerprint==b.fingerprint&&a.pack.tile_type==b.pack.tile_type;
+}
 uint32_t library_fingerprint(const LibraryIndex& i){
     uint32_t h=hash(2166136261u,&i.count,sizeof(i.count));h=hash(h,&i.truncated,sizeof(i.truncated));
     for(unsigned j=0;j<i.count&&j<library_limit;++j)h=hash(h,&i.entries[j],sizeof(LibraryEntry));return h;

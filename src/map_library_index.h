@@ -29,5 +29,7 @@ constexpr char library_index_path[]="/maps/index/catalog.bin";
 bool read_library_index(LibraryIndex& out);
 bool write_library_index(const LibraryIndex& index);
 bool refresh_library_index(LibraryIndex& out,bool force=false,LibraryRefreshStats* stats=nullptr);
+// Candidate duplicate only: never suppress based on partial fingerprints.
+bool possible_duplicate(const LibraryEntry& a,const LibraryEntry& b);
 uint32_t library_fingerprint(const LibraryIndex& index);
 }

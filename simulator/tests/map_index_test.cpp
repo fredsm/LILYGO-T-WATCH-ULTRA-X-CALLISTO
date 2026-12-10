@@ -44,5 +44,7 @@ int main(){
     prepare_zoom_buckets(active);CHECK(zoom_candidate_count(active,6)==2&&zoom_candidate_count(active,18)==1);
     CHECK(rank_candidates(active,s,{6,1,1},fast,3)==n&&n==2&&fast[0]==slow[0]&&fast[1]==slow[1]);
     CHECK(rank_candidates(active,s,{19,0,0},fast,3)==0&&rank_candidates(active,s,{6,64,0},fast,3)==0);
+    LibraryEntry one{},two{};one.kind=two.kind=LayerKind::Archive;one.status=two.status=LibraryStatus::Compatible;one.bytes=two.bytes=128;one.fingerprint=two.fingerprint=7;one.pack.tile_type=two.pack.tile_type=1;
+    CHECK(possible_duplicate(one,two));two.fingerprint=8;CHECK(!possible_duplicate(one,two));two.fingerprint=7;two.pack.tile_type=2;CHECK(!possible_duplicate(one,two));
     return 0;
 }

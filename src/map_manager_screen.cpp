@@ -3,6 +3,8 @@
 #include "map_online_config.h"
 #include "map_online_cache.h"
 #include "map_pack_manager.h"
+#include "map_active_index.h"
+#include <SD.h>
 #include "map_tile_loader.h"
 #include "map_screen.h"
 #include "storage_manager.h"
@@ -26,7 +28,7 @@ FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes};
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0;
 bool cache_clear_busy=false,cache_clear_confirm=false;
@@ -42,11 +44,22 @@ bool profile_edit=false;
 lv_obj_t* profile_field=nullptr;
 lv_obj_t* profile_keyboard=nullptr;
 View view=View::Folders;
-struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;};
+struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false;};
 std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false;
 uint32_t generation=0;
 const char* message="";
+struct IndexReport{
+    LibraryIndex library;
+    LibraryRefreshStats refresh;
+    unsigned active=0,invalid=0,overlays=0,duplicates=0,zoom_counts[max_zoom+1]{};
+    uint32_t active_ms=0,catalog_bytes=0,active_bytes=0,lookup_us=0;
+    bool active_saved=false,truncated=false;
+};
+IndexReport* index_report=nullptr;
+unsigned index_page=0;
+bool force_index=false;
+void release_index(){std::free(index_report);index_report=nullptr;}
 
 void render();
 void request();
@@ -57,6 +70,36 @@ bool work(const char*,const void* data,size_t size){
     const auto& job=*static_cast<const Job*>(data);StorageAccess access;
     if(!access)return false;
     if(job.view==View::Folders)return list_folders(job.folder,job.page,listing);
+    if(job.view==View::Indexes){
+        if(!index_report||!rules)return false;
+        auto& report=*index_report;
+        if(!refresh_library_index(report.library,job.force,&report.refresh))return false;
+        auto* memory=storage_allocate(sizeof(SpatialIndex));if(!memory)return false;
+        auto* active=new(memory) SpatialIndex{};
+        uint32_t start=millis();auto fingerprint=active_fingerprint(job.scope,rules,report.library);
+        bool good=job.force?build_active_index(job.scope,rules,report.library,*active):load_active_index(job.scope,rules,report.library,*active);
+        if(good&&job.force)write_active_index(fingerprint,*active);
+        report.active_ms=millis()-start;
+        if(good){
+            report.active=active->count;report.truncated=active->truncated;
+            for(int z=0;z<=max_zoom;++z)report.zoom_counts[z]=zoom_candidate_count(*active,z);
+            // Representative lookup benchmark, not an on-device rendering FPS claim.
+            unsigned order[scoped_limit];uint32_t begin=micros();
+            for(int i=0;i<64;++i)rank_candidates(*active,job.scope,{8,i*4,128},order,scoped_limit);
+            report.lookup_us=(micros()-begin)/64;
+            report.active_saved=read_active_index(fingerprint,*active);
+        }
+        std::free(active);
+        for(unsigned i=0;i<report.library.count;++i){
+            const auto& e=report.library.entries[i];
+            report.invalid+=e.status==LibraryStatus::Unreadable||e.status==LibraryStatus::Unsupported;
+            report.overlays+=e.status==LibraryStatus::Overlay;
+            for(unsigned j=0;j<i;++j)if(possible_duplicate(e,report.library.entries[j])){++report.duplicates;break;}
+        }
+        auto file=SD.open(library_index_path,FILE_READ);if(file){report.catalog_bytes=file.size();file.close();}
+        file=SD.open(active_index_path,FILE_READ);if(file){report.active_bytes=file.size();file.close();}
+        return good;
+    }
     if(!catalog)return false;
     return scan_scope(job.scope,*catalog);
 }
@@ -64,6 +107,7 @@ void complete(bool success){ok=success;done.store(true,std::memory_order_release
 void release_catalog(){if(catalog){catalog->~ScopedCatalog();std::free(catalog);catalog=nullptr;}}
 void request(){
     if(busy)return;loaded=false;
+    if(view==View::Indexes){release_index();auto* mem=storage_allocate(sizeof(IndexReport));if(!mem){message="Not enough memory for index report.";render();return;}index_report=new(mem) IndexReport{};}
     if(view==View::Layers&&!catalog){
         auto* mem=storage_allocate(sizeof(ScopedCatalog));
         if(!mem){message="Not enough memory for layer list.";render();return;}
@@ -71,7 +115,7 @@ void request(){
     }
     auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));
     if(!job){message="Not enough memory. Retry.";render();return;}
-    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=view;
+    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=view;job->force=force_index;force_index=false;
     generation=storage_stats().media_generation;done.store(false,std::memory_order_relaxed);busy=true;
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,generation,complete)){
         busy=false;message="SD unavailable or busy. Retry.";
@@ -125,7 +169,7 @@ void child(lv_event_t* e){
 }
 void apply(lv_event_t*){
     if(!rules||!save_map_settings(draft,*rules)){message="Cannot save map settings.";render();return;}
-    dirty=false;release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);
+    dirty=false;release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);
 }
 bool pack_work(const char*,const void* payload,size_t size){
     if(size!=sizeof(PackOperation)||!outcome)return false;
@@ -178,6 +222,32 @@ void render(){
     char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");label(selection,0x55ddff);
     if(*message)label(message,0xffda45);
     if(busy)return;
+    if(view==View::Indexes){
+        label("Index Manager",0x55ddff);
+        button("Back to collections",[](lv_event_t*){release_index();view=View::Folders;request();});
+        button("Refresh indexes",[](lv_event_t*){index_page=0;request();});
+        button("Force rebuild indexes",[](lv_event_t*){force_index=true;index_page=0;request();});
+        label("Indexes are disposable. Rebuild does not change map files.");
+        if(!loaded||!index_report)return;
+        const auto& r=*index_report;char info[224];
+        std::snprintf(info,sizeof(info),"Library: %u files | Active: %u archives\nOverlays: %u | Invalid/unsupported: %u\nPossible duplicate archives: %u%s",r.library.count,r.active,r.overlays,r.invalid,r.duplicates,r.truncated?" | Limit reached":"");label(info);
+        std::snprintf(info,sizeof(info),"Reused %u | Inspected %u | Removed %u\nCatalog refresh: %lu ms\nActive build/load: %lu ms\nSample lookup: %lu us",r.refresh.reused,r.refresh.inspected,r.refresh.removed,(unsigned long)r.refresh.duration_ms,(unsigned long)r.active_ms,(unsigned long)r.lookup_us);label(info);
+        std::snprintf(info,sizeof(info),"Catalog: %lu bytes (%s)\nActive: %lu bytes (%s)",(unsigned long)r.catalog_bytes,r.refresh.cache_written?"written":r.refresh.cache_read?"reused":"not saved",(unsigned long)r.active_bytes,r.active_saved?"verified":"memory only");label(info);
+        label("Archive candidates by zoom:");
+        for(int z=0;z<=max_zoom;z+=5){char line[100]{};size_t used=0;for(int j=z;j<z+5&&j<=max_zoom;++j){int n=std::snprintf(line+used,sizeof(line)-used,"z%d:%u  ",j,r.zoom_counts[j]);if(n<0||size_t(n)>=sizeof(line)-used)break;used+=n;}label(line);}
+        label("Library files (header compatibility, not full verification)",0x55ddff);
+        unsigned end=std::min(r.library.count,(index_page+1)*5);
+        for(unsigned i=index_page*5;i<end;++i){
+            const auto& e=r.library.entries[i];label(e.pack.path);
+            const char* status=e.status==LibraryStatus::Compatible?"Compatible":e.status==LibraryStatus::Overlay?"Overlay discovered":e.status==LibraryStatus::Unsupported?"Unsupported":"Unreadable / invalid";
+            std::snprintf(info,sizeof(info),"%s | %llu bytes",status,(unsigned long long)e.bytes);label(info,e.status==LibraryStatus::Unreadable||e.status==LibraryStatus::Unsupported?0xff8888:0xe0e8eb);
+            if(e.kind==LayerKind::Archive){std::snprintf(info,sizeof(info),"%s | z%u-%u | %u part(s)",e.pack.tile_type==1?"Vector":e.pack.tile_type==2?"Raster":"Unknown",unsigned(e.pack.min_zoom),unsigned(e.pack.max_zoom),unsigned(e.parts));label(info);}
+            for(unsigned j=0;j<i;++j)if(possible_duplicate(e,r.library.entries[j])){label("Possible duplicate (not automatically removed)",0xffda45);break;}
+        }
+        if(index_page)button("Previous files",[](lv_event_t*){--index_page;render();});
+        if(end<r.library.count)button("Next files",[](lv_event_t*){++index_page;render();});
+        return;
+    }
     if(view==View::Pack){
         label(selected_pack,0x55ddff);button("Back to layers",[](lv_event_t*){pack_back();});
         if(pack_edit){
@@ -259,6 +329,7 @@ void render(){
         button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
     }
     button("Apply collection settings",apply);
+    button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     button("Map connectivity",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
         load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
@@ -376,8 +447,9 @@ void poll(lv_timer_t*){
     }
     loaded=ok&&generation==storage_stats().media_generation;
     if(loaded&&view==View::Layers)layer_generation=generation;
+    if(view==View::Indexes){if(loaded){pack_changed=true;maps::invalidate_scope_index();}else release_index();}
     message=loaded?(pack_changed?"Map files changed. Apply to save updated layer preferences.":""):"Unable to read selected folders. Refresh.";
-    if(lv_screen_active()==screen)render();else release_catalog();
+    if(lv_screen_active()==screen)render();else{release_index();release_catalog();}
 }
 }
 void map_manager_show(){
@@ -400,8 +472,9 @@ void map_manager_show(){
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
+    if(view==View::Indexes){release_index();view=View::Folders;request();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
     if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}
     if(profile_edit){profile_edit=false;render();return true;}
-    if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;
+    release_index();if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;
 }
