@@ -399,7 +399,7 @@ static void show_obj(lv_obj_t* o,bool visible){
 }
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
     show_obj(nav_badge,gps_origin||observation_origin);
-    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin);
+    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);show_obj(trails_btn,gps_origin);
     show_obj(crosshair,gps_origin);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
@@ -946,7 +946,8 @@ void map_screen_create()
     lv_obj_set_style_text_color(nav_label,lv_color_hex(0xFFDA45),0);lv_obj_set_style_text_font(nav_label,&lv_font_montserrat_16,0);lv_obj_set_style_text_align(nav_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_center(nav_label);
     nav_arrow=lv_line_create(nav_badge);lv_obj_set_size(nav_arrow,50,50);lv_obj_align(nav_arrow,LV_ALIGN_LEFT_MID,0,0);
     lv_obj_set_style_line_color(nav_arrow,lv_color_hex(0xFFDA45),0);lv_obj_set_style_line_width(nav_arrow,3,0);lv_obj_clear_flag(nav_arrow,LV_OBJ_FLAG_CLICKABLE);show_obj(nav_arrow,false);
-    region_btn=map_button("Trails",-105,on_trails);
+    region_btn=map_button("Region",-105,on_region);
+    trails_btn=map_button("Trails",0,on_trails);lv_obj_align(trails_btn,LV_ALIGN_CENTER,0,-115);
     lv_obj_add_event_cb(region_btn,[](lv_event_t*){map_manager_show();},LV_EVENT_LONG_PRESSED,nullptr);
     lv_obj_add_event_cb(info_badge,[](lv_event_t*){map_manager_show();},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_flag(info_badge,LV_OBJ_FLAG_CLICKABLE);
