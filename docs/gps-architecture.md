@@ -192,3 +192,6 @@ Two persistent provider slots, selected flags, XYZ PNG/MVT or remote PMTiles HTT
 
 ### Phase 7L — remote PMTiles range reads
 Bounded remote reader reuses PMTiles header/directory parsing, gzip decoding and Hilbert lookup. HTTPS transport demands exact 206 Content-Range, content length, identity encoding and consistent strong ETag/total with If-Match; a server returning 200 is rejected before reading body. Maximum four directory levels and bounded per-section allocations. No remote directory cache yet; repeated tiles may repeat range requests. Server must provide strong ETags and support Range. Simulator tests exercise range grammar, hardware transport pending CI/device validation.
+
+### Phase 7M — multi-provider retrieval
+Source coordinator loads two slots, uses slot 1 connectivity as global mode, tries selected eligible providers in slot order, and falls back to local maps. XYZ MVT raw/gzip decoding and remote PMTiles use existing renderer. PNG cache remains format/URL/attribution isolated; MVT/PMTiles caching is deferred pending freshness/identity design. Online sources remain alternative basemaps, not hybrid overlays. PMTiles with unknown remote type requires both raster/vector allowed. No remote credentials or automatic provider probing.

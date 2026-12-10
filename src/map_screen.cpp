@@ -241,8 +241,8 @@ static void hide_tiles(){
     loaded_tiles=0;waiting_tiles=false;retry_waiting=false;submit_retry_at=0;
 }
 static void configure_sources(){
-    maps::OnlineConfig online;maps::load_online_config(online);maps::Scope scope;maps::load_scope(scope);
-    maps::source_configure(online,scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None);
+    maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);maps::Scope scope;maps::load_scope(scope);
+    maps::source_configure_providers(online,second,scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None);
 }
 static bool online_allowed_now(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 static bool detect_zooms(){
@@ -258,7 +258,7 @@ static bool detect_zooms(){
     }
     maps::OnlineConfig online;maps::load_online_config(online);
     maps::load_scope(scope);bool raster=scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None;
-    uint32_t remote=maps::online_zoom_mask(online,raster);
+    uint32_t remote=maps::providers_zoom_mask(online,second,raster,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None);
     if(media_available&&raster&&online.cache_enabled&&online.url[0]){for(unsigned z=online.min_zoom;z<=online.max_zoom;++z)meta.zoom_levels|=1u<<z;}
     online_configured=remote!=0;online_policy_ready=online_allowed_now();
     source_available=media_available||online_configured;
@@ -1007,7 +1007,7 @@ void map_screen_focus(double lat, double lon)
 bool map_screen_available()
 {
     maps::OnlineConfig online;maps::load_online_config(online);maps::Scope selected;maps::load_scope(selected);
-    if(maps::online_zoom_mask(online,selected.basemap!=maps::BasemapPreference::VectorOnly&&selected.basemap!=maps::BasemapPreference::None))return true;
+    if(maps::providers_zoom_mask(online,second,selected.basemap!=maps::BasemapPreference::VectorOnly&&selected.basemap!=maps::BasemapPreference::None,selected.basemap!=maps::BasemapPreference::RasterOnly&&selected.basemap!=maps::BasemapPreference::None))return true;
     StorageAccess sd_access;
     if (!sd_access) { return false; }
     if (!instance.isCardReady()) return false;

@@ -15,7 +15,7 @@ struct Header {
     char attribution[128]{};
 };
 bool eligible(const OnlineConfig& c,TileKey k){
-    if(!c.cache_enabled||!c.url[0]||!valid_online_config(c))return false;
+    if(!c.selected||c.type!=OnlineType::PNG||!c.cache_enabled||!c.url[0]||!valid_online_config(c))return false;
     if(k.z<c.min_zoom||k.z>c.max_zoom)return false;
     const int n=1<<k.z;return k.x>=0&&k.x<n&&k.y>=0&&k.y<n;
 }

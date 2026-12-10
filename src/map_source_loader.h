@@ -7,6 +7,8 @@ enum class TileSource:uint8_t {None,Offline,Online,Cache};
 TileSource first_source(Connectivity mode,bool local,bool remote);
 TileSource fallback_source(TileSource first,bool local,bool remote);
 void source_configure(const OnlineConfig& config,bool raster_allowed);
+void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool raster_allowed,bool vector_allowed);
+uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& second,bool raster_allowed,bool vector_allowed);
 bool source_request(TileKey key,uint32_t generation,bool local);
 bool source_poll(TileResult& result);
 bool source_pending();

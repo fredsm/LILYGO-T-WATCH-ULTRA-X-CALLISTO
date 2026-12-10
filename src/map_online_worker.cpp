@@ -115,7 +115,7 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     const int64_t length=esp_http_client_fetch_headers(client);
     result.http=esp_http_client_get_status_code(client);
     if(!allowed())return TileStatus::Cancelled;
-    auto status=online_http_status(result.http,length);
+    auto status=job.config.type==OnlineType::MVT&&result.http==200&&length>0&&uint64_t(length)<=max_png_bytes?TileStatus::Ready:online_http_status(result.http,length);
     if(status!=TileStatus::Ready)return status;
     // Initial provider contract requires a known positive content length.
     // No unbounded chunked response allocation.
@@ -135,6 +135,7 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     const uint8_t png[]={137,80,78,71,13,10,26,10};
     if(job.config.type==OnlineType::PNG&&(size<45||std::memcmp(buffer,png,sizeof(png)))){std::free(buffer);return TileStatus::Invalid;}
     if(!allowed()||esp_timer_get_time()>=deadline){std::free(buffer);return TileStatus::Cancelled;}
+    if(job.config.type==OnlineType::MVT&&size>=2&&buffer[0]==0x1f&&buffer[1]==0x8b){uint8_t* decoded=nullptr;size_t bytes=0;auto st=inflate_gzip(buffer,size,max_png_bytes,decoded,bytes);std::free(buffer);if(st!=TileStatus::Ready)return st;result.data=decoded;result.bytes=bytes;return TileStatus::Ready;}
     result.data=buffer;result.bytes=size;return TileStatus::Ready;
 }
 void worker(void*){
@@ -161,7 +162,7 @@ void worker(void*){
             else{
                 if(!connected)connected=wifi_manager_open_temporary(RadioJob::Maps,lease)==WifiTemporaryResult::Connected;
                 result.status=connected?fetch(*job,client):TileStatus::Retry;
-                if(result.status!=TileStatus::Ready)close();
+                if(result.status!=TileStatus::Ready)close();else if(client)esp_http_client_close(client);
                 if(job->decode&&result.status==TileStatus::Ready){
                     result.status=allowed()?(result_encoding==TileEncoding::MVT?render_vector(result.data,result.bytes,job->key.z,result.pixels):decode_png(result.data,result.bytes,result.pixels)):TileStatus::Cancelled;
                     if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
