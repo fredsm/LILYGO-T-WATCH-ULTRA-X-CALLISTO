@@ -26,7 +26,7 @@ bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=fals
 std::atomic<bool> cache_done{false};
 TileResult cache_result;
 struct CacheRead {OnlineConfig config;TileKey key;uint32_t generation;};
-struct CacheWrite {OnlineConfig config;TileKey key;size_t bytes;};
+struct CacheWrite {OnlineConfig config;TileKey key;size_t bytes;uint32_t ttl,stored;};
 bool read_cache(const char*,const void* payload,size_t size){
     if(size!=sizeof(CacheRead))return false;
     const auto& job=*static_cast<const CacheRead*>(payload);StorageAccess lease;
@@ -34,14 +34,14 @@ bool read_cache(const char*,const void* payload,size_t size){
     uint8_t* bytes=nullptr;size_t count=0;
     cache_result.status=online_cache_read(job.config,job.key,bytes,count);
     if(cache_result.status==TileStatus::Ready){
-        cache_result.status=decode_png(bytes,count,cache_result.pixels);
+        cache_result.status=job.config.type==OnlineType::MVT?decode_online_vector(bytes,count,job.key.z,cache_result.pixels):decode_png(bytes,count,cache_result.pixels);
         if(cache_result.status==TileStatus::Ready)std::snprintf(cache_result.attribution,sizeof(cache_result.attribution),"%s",job.config.attribution);
     }
     std::free(bytes);return true;
 }
 void cache_complete(bool ok){if(!ok)cache_result.status=TileStatus::Cancelled;cache_done.store(true,std::memory_order_release);}
 bool start_cache(){
-    if(cache_tried||!config||!provider_allowed(*config)||config->type!=OnlineType::PNG||!config->cache_enabled||!config->url[0]||!raster||key.z<config->min_zoom||key.z>config->max_zoom||!storage_stats().accepting)return false;
+    if(cache_tried||!config||!provider_allowed(*config)||config->type==OnlineType::PMTiles||!config->cache_enabled||!config->url[0]||key.z<config->min_zoom||key.z>config->max_zoom||!storage_stats().accepting)return false;
     cache_tried=true;
     auto* p=storage_allocate(1024);if(!p)return false;
     auto* job=new(p) CacheRead{*config,key,generation};
@@ -55,13 +55,13 @@ bool write_cache(const char*,const void* payload,size_t size){
     const auto& job=*static_cast<const CacheWrite*>(payload);
     if(job.bytes!=size-sizeof(CacheWrite))return false;StorageAccess lease;
     if(!lease)return false;
-    return online_cache_write(job.config,job.key,static_cast<const uint8_t*>(payload)+sizeof(CacheWrite),job.bytes);
+    return online_cache_write(job.config,job.key,static_cast<const uint8_t*>(payload)+sizeof(CacheWrite),job.bytes,job.ttl,job.stored);
 }
 void enqueue_cache(const OnlineResult& online){
     if(!config||!config->cache_enabled||!online.cacheable||!online.data||!online.bytes||online.bytes>max_png_bytes||!storage_stats().accepting)return;
     const size_t size=sizeof(CacheWrite)+online.bytes;
     auto* p=storage_allocate(size);if(!p)return;
-    new(p) CacheWrite{*config,key,online.bytes};std::memcpy(static_cast<uint8_t*>(p)+sizeof(CacheWrite),online.data,online.bytes);
+    new(p) CacheWrite{*config,key,online.bytes,online.cache_ttl,online.cache_stored};std::memcpy(static_cast<uint8_t*>(p)+sizeof(CacheWrite),online.data,online.bytes);
     storage_submit_owned_completion("/map-cache",p,size,write_cache,generation,nullptr);
 }
 bool network_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}

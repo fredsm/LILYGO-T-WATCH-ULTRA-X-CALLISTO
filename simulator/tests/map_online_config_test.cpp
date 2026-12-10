@@ -22,6 +22,10 @@ int main(){
     std::strcpy(request.destination,"/maps/inbox/nc.pmtiles");CHECK(!valid_download_request(request));
     CHECK(parse_map_content_range("bytes 4294967296-4294967422/8589934592",4294967296ULL,127,total)&&total==8589934592ULL);
     CHECK(!parse_map_content_range("bytes 0-126/127",UINT64_MAX,127,total));
+    CacheFreshness fresh;cache_control(fresh,"Cache-Control","public, max-age=3600");cache_control(fresh,"Age","120");CHECK(cache_remaining(fresh)==3480);
+    cache_control(fresh,"Cache-Control","no-store");CHECK(!cache_remaining(fresh));
+    fresh=CacheFreshness{};cache_control(fresh,"Cache-Control","max-age=0");CHECK(!cache_remaining(fresh));
+    CHECK(cache_fresh(1000,60,1059)&&!cache_fresh(1000,60,1060)&&!cache_fresh(1000,60,999)&&!cache_fresh(0,60,1059));
     OnlineConfig c;CHECK(!load_online_config(c)&&c.mode==Connectivity::Offline);
     c.mode=Connectivity::Auto;CHECK(!valid_online_config(c));
     std::strcpy(c.url,"https://maps.example.org/tiles/{z}/{x}/{y}.png");
@@ -69,6 +73,12 @@ int main(){
     copy.cache_enabled=1;CHECK(save_online_config(copy));OnlineConfig restored;CHECK(load_online_config(restored)&&restored.cache_enabled);
     {StorageAccess lease;CHECK(bool(lease));
     CHECK(online_cache_write(copy,k,png,sizeof(png)));
+    auto vector=copy;vector.type=OnlineType::MVT;
+    const uint8_t mvt[]={0x1a,23,0x0a,4,'r','o','a','d',0x12,10,0x18,2,0x22,6,9,20,40,10,6,3,0x28,0x80,0x20,0x78,2};
+    CHECK(online_cache_write(vector,k,mvt,sizeof(mvt)));
+    CHECK(online_cache_read(vector,k,data,bytes)==TileStatus::Ready&&bytes==sizeof(mvt)&&!std::memcmp(data,mvt,bytes));
+    uint16_t* rendered=nullptr;CHECK(decode_online_vector(data,bytes,k.z,rendered)==TileStatus::Ready&&rendered);std::free(rendered);std::free(data);
+    CHECK(!online_cache_write(vector,k,mvt,sizeof(mvt),0));
     CHECK(online_cache_read(copy,k,data,bytes)==TileStatus::Ready&&bytes==sizeof(png)&&!std::memcmp(data,png,bytes));std::free(data);
     auto other=copy;std::strcpy(other.url,"https://other.example.org/{z}/{x}/{y}.png");
     CHECK(online_cache_read(other,k,data,bytes)==TileStatus::Missing&&!data);

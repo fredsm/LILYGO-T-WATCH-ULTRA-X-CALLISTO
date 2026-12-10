@@ -1,5 +1,6 @@
 #include "map_online_worker.h"
 #include "map_png_decoder.h"
+#include "map_online_cache.h"
 #include "map_remote_archive.h"
 #include "map_vector_renderer.h"
 #include "network_access.h"
@@ -41,6 +42,7 @@ bool allowed(){
 #ifndef TWATCH_SIMULATOR
 struct RangeHeaders {char range[96]{},etag[128]{};bool bad_encoding=false;};
 RangeHeaders* range_headers=nullptr;
+CacheFreshness freshness;
 // Cache only explicit opt-in responses without restrictive Cache-Control.
 esp_err_t header_event(esp_http_client_event_t* event){
     if(event->event_id==HTTP_EVENT_ON_HEADER&&event->header_key&&event->header_value){
@@ -49,11 +51,7 @@ esp_err_t header_event(esp_http_client_event_t* event){
             if(!strcasecmp(event->header_key,"ETag")){if(std::strlen(event->header_value)<sizeof(range_headers->etag))std::snprintf(range_headers->etag,sizeof(range_headers->etag),"%s",event->header_value);}
             if(!strcasecmp(event->header_key,"Content-Encoding")&&strcasecmp(event->header_value,"identity"))range_headers->bad_encoding=true;
         }
-        if(!strcasecmp(event->header_key,"Cache-Control")||!strcasecmp(event->header_key,"Pragma")||!strcasecmp(event->header_key,"Expires")||!strcasecmp(event->header_key,"Vary")){
-            // Conservative initial policy: any explicit cache metadata requires
-            // freshness/revalidation support, deferred to a later revision.
-            result.cacheable=false;
-        }
+        cache_control(freshness,event->header_key,event->header_value);
     }
     return ESP_OK;
 }
@@ -90,7 +88,8 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     if(!allowed()||!network_access_url("Maps",url))return TileStatus::Cancelled;
     if(!client&&(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024))return TileStatus::Retry;
     esp_http_client_config_t cfg{};
-    result.cacheable=job.config.cache_enabled!=0&&job.config.type==OnlineType::PNG;
+    freshness=CacheFreshness{};
+    result.cacheable=job.config.cache_enabled!=0&&job.config.type!=OnlineType::PMTiles;
     result_encoding=job.config.type==OnlineType::MVT?TileEncoding::MVT:TileEncoding::PNG;
     cfg.event_handler=header_event;
     cfg.url=url;cfg.timeout_ms=3000;cfg.buffer_size=1024;cfg.disable_auto_redirect=true;
@@ -120,6 +119,7 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     // Initial provider contract requires a known positive content length.
     // No unbounded chunked response allocation.
     if(esp_http_client_is_chunked_response(client))return TileStatus::Invalid;
+    result.cache_ttl=cache_remaining(freshness);result.cache_stored=cache_epoch_now();result.cacheable=result.cacheable&&result.cache_ttl&&result.cache_stored;
     const size_t size=size_t(length);
     auto* buffer=static_cast<uint8_t*>(storage_allocate(size<1024?1024:size));
     if(!buffer)return TileStatus::Retry;
@@ -135,7 +135,6 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     const uint8_t png[]={137,80,78,71,13,10,26,10};
     if(job.config.type==OnlineType::PNG&&(size<45||std::memcmp(buffer,png,sizeof(png)))){std::free(buffer);return TileStatus::Invalid;}
     if(!allowed()||esp_timer_get_time()>=deadline){std::free(buffer);return TileStatus::Cancelled;}
-    if(job.config.type==OnlineType::MVT&&size>=2&&buffer[0]==0x1f&&buffer[1]==0x8b){uint8_t* decoded=nullptr;size_t bytes=0;auto st=inflate_gzip(buffer,size,max_png_bytes,decoded,bytes);std::free(buffer);if(st!=TileStatus::Ready)return st;result.data=decoded;result.bytes=bytes;return TileStatus::Ready;}
     result.data=buffer;result.bytes=size;return TileStatus::Ready;
 }
 void worker(void*){
@@ -164,7 +163,7 @@ void worker(void*){
                 result.status=connected?fetch(*job,client):TileStatus::Retry;
                 if(result.status!=TileStatus::Ready)close();else if(client)esp_http_client_close(client);
                 if(job->decode&&result.status==TileStatus::Ready){
-                    result.status=allowed()?(result_encoding==TileEncoding::MVT?render_vector(result.data,result.bytes,job->key.z,result.pixels):decode_png(result.data,result.bytes,result.pixels)):TileStatus::Cancelled;
+                    result.status=allowed()?(result_encoding==TileEncoding::MVT?decode_online_vector(result.data,result.bytes,job->key.z,result.pixels):decode_png(result.data,result.bytes,result.pixels)):TileStatus::Cancelled;
                     if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
                 }
             }
@@ -195,18 +194,18 @@ bool online_session_expired(uint32_t now,uint32_t started,uint32_t last,unsigned
     return served>=online_session_tiles||uint32_t(now-started)>=online_session_ms||uint32_t(now-last)>=online_idle_ms;
 }
 #ifdef TWATCH_SIMULATOR
-namespace {bool sim_deferred=false,sim_decode=false,sim_cache=false;}
+namespace {bool sim_deferred=false,sim_decode=false,sim_cache=false;OnlineType sim_type=OnlineType::PNG;}
 void online_sim_defer(bool defer){sim_deferred=defer;}
 bool online_sim_complete(TileStatus status,const uint8_t* data,size_t bytes,int http){
     if(!pending||done.load())return false;
     result.status=status;result.http=http;
     if(status==TileStatus::Ready){
-        if(!data||bytes<45||bytes>max_png_bytes)result.status=TileStatus::Invalid;
+        if(!data||bytes<(sim_type==OnlineType::MVT?1u:45u)||bytes>max_png_bytes)result.status=TileStatus::Invalid;
         else if(sim_decode){
-            result.status=decode_png(data,bytes,result.pixels);
+            result.status=sim_type==OnlineType::MVT?decode_online_vector(data,bytes,result.key.z,result.pixels):decode_png(data,bytes,result.pixels);
             if(result.status==TileStatus::Ready&&sim_cache){
                 result.data=static_cast<uint8_t*>(storage_allocate(bytes<1024?1024:bytes));
-                if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;result.cacheable=true;}
+                if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;result.cacheable=true;result.cache_ttl=online_cache_default_ttl;result.cache_stored=cache_epoch_now();}
             }
         }else{
             result.data=static_cast<uint8_t*>(storage_allocate(bytes<1024?1024:bytes));
@@ -226,7 +225,7 @@ bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,boo
     if(pending||!online_eligible(config,key,raster_allowed)||!policy_allowed())return false;
 #ifdef TWATCH_SIMULATOR
     result=OnlineResult{};result.key=key;result.revision=revision;
-    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=config.cache_enabled;pending=true;
+    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=config.cache_enabled&&config.type!=OnlineType::PMTiles;sim_type=config.type;pending=true;
     if(!sim_deferred)online_sim_complete(TileStatus::Retry);return true;
 #else
     if(admission.test_and_set(std::memory_order_acquire))return false;
