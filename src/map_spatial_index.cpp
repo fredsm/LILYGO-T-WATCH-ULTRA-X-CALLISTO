@@ -1,5 +1,6 @@
 #include "map_spatial_index.h"
 #include "map_archive.h"
+#include "map_active_index.h"
 #include "pmtiles_reader.h"
 #include "storage_manager.h"
 #include <algorithm>
@@ -27,6 +28,17 @@ bool intersects_tile(const SpatialPack& p,TileKey key){
 }
 bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules){
     out.count=0;out.metadata=Metadata{};out.truncated=false;out.missing=false;
+    auto* memory=storage_allocate(sizeof(LibraryIndex));
+    bool indexed=false;
+    if(memory){
+        auto* library=new(memory) LibraryIndex{};
+        // Refresh currently validates all headers. Phase 7E adds incremental reuse.
+        indexed=refresh_library_index(*library)&&!library->truncated&&load_active_index(scope,rules,*library,out);
+        std::free(library);
+    }
+    // Preserve scoped discovery when the full library exceeds its budget,
+    // or persistent index allocation fails.
+    if(!indexed){
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
     if(!catalog)return false;new(catalog) ScopedCatalog{};
     scan_scope(scope,*catalog);
@@ -53,6 +65,7 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
         }
     }
     catalog->~ScopedCatalog();std::free(catalog);
+    }
     // Legacy XYZ is eligible only if the root was included and raster allowed.
     bool root=!std::strcmp(scope.primary,"/map");
     for(unsigned i=0;i<scope.count;++i)root|=!std::strcmp(scope.additional[i],"/map");

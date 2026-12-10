@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <new>
+#include <initializer_list>
 namespace maps {
 namespace {
 constexpr uint32_t magic=0x4d4c4331,version=1;

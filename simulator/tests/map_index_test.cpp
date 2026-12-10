@@ -1,0 +1,32 @@
+#include "../../src/map_active_index.h"
+#include "../../src/storage_manager.h"
+#include "SD.h"
+#include <cstdio>
+#include <cstring>
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
+using namespace maps;
+int main(){
+    sim::hardware.sd_ready=true;storage_init(true);StorageAccess lease;CHECK(bool(lease));
+    static LibraryIndex lib,restored;static SpatialIndex active;static LayerRules rules;
+    lib.count=3;
+    for(unsigned i=0;i<3;++i){auto& e=lib.entries[i];e.status=LibraryStatus::Compatible;e.pack.tile_type=1;e.pack.max_zoom=18;e.bytes=1024;e.fingerprint=i+1;}
+    std::strcpy(lib.entries[0].pack.path,"/maps/mapsdata/NC/a.pmtiles");
+    std::strcpy(lib.entries[1].pack.path,"/maps/mapsdata/NC/b.pmtiles");
+    std::strcpy(lib.entries[2].pack.path,"/maps/mapsdata/World/c.pmtiles");
+    CHECK(write_library_index(lib)&&read_library_index(restored)&&restored.count==3);
+    Scope s;clear_collections(s);CHECK(set_collection(s,"/maps/mapsdata/NC",true));
+    CHECK(load_active_index(s,&rules,restored,active)&&active.count==2);
+    auto first=active_fingerprint(s,&rules,restored);CHECK(read_active_index(first,active)&&active.count==2);
+    auto rule=layer_rule(rules,lib.entries[0].pack.path);rule.enabled=false;CHECK(set_layer_rule(rules,rule));
+    auto next=active_fingerprint(s,&rules,restored);CHECK(next!=first&&!read_active_index(next,active));
+    CHECK(load_active_index(s,&rules,restored,active)&&active.count==1);
+    CHECK(set_collection(s,"/maps/mapsdata/World",true));CHECK(load_active_index(s,&rules,restored,active)&&active.count==2);
+    clear_collections(s);CHECK(load_active_index(s,&rules,restored,active)&&!active.count);
+    auto f=SD.open(active_index_path,FILE_WRITE);CHECK(f);uint8_t broken=0;f.write(&broken,1);f.close();
+    CHECK(!read_active_index(active_fingerprint(s,&rules,restored),active));CHECK(load_active_index(s,&rules,restored,active));
+    CHECK(SD.remove(library_index_path));CHECK(!read_library_index(restored));
+    auto overlay=SD.open("/maps/mapsdata/NC/trail.gpx",FILE_WRITE);CHECK(overlay);const char* text="<gpx/>";overlay.write(reinterpret_cast<const uint8_t*>(text),std::strlen(text));overlay.close();
+    CHECK(refresh_library_index(lib)&&lib.count==1&&lib.entries[0].status==LibraryStatus::Overlay);
+    CHECK(read_library_index(restored)&&restored.count==1);
+    return 0;
+}
