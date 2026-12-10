@@ -30,7 +30,7 @@ LayerRules* rules=nullptr;
 unsigned layer_page=0;
 enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes};
 OnlineConfig* online_draft=nullptr;
-unsigned online_edit=0;
+unsigned online_edit=0,online_slot=0;
 bool cache_clear_busy=false,cache_clear_confirm=false;
 PackOperation* operation=nullptr;
 PackOutcome* outcome=nullptr;
@@ -288,7 +288,10 @@ void render(){
         button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
     }
     if(view==View::Connectivity){
-        label("Map connectivity",0x55ddff);
+        label("Online collection / providers",0x55ddff);
+        button(online_slot?"Provider 2 (tap for 1)":"Provider 1 (tap for 2)",[](lv_event_t*){online_slot=1-online_slot;load_online_provider(online_slot,*online_draft);online_edit=0;render();});
+        button(online_draft->selected?"Provider selected":"Provider disabled",[](lv_event_t*){online_draft->selected=!online_draft->selected;render();});
+        const char* types[]={"XYZ PNG","XYZ MVT","Remote PMTiles"};button(types[unsigned(online_draft->type)],[](lv_event_t*){online_draft->type=OnlineType((unsigned(online_draft->type)+1)%3);render();});
         if(cache_clear_confirm){
             label("Delete all downloaded cache tiles? Installed map packs are not affected.",0xff8888);
             button("Confirm clear cache",[](lv_event_t*){clear_cache_request();});
@@ -298,7 +301,7 @@ void render(){
         button("Change mode",[](lv_event_t*){online_draft->mode=Connectivity((unsigned(online_draft->mode)+1)%3);render();});
         label(online_draft->url[0]?online_draft->url:"No online provider configured");
         label(online_draft->attribution[0]?online_draft->attribution:"Provider attribution required");
-        label("Online uses HTTPS PNG XYZ tiles. Configure a provider that permits your use. Offline is the default.");
+        label("HTTPS tile templates or PMTiles archive URLs. Save each provider before switching. Offline is the default.");
         label("Online requests reveal the viewed map area to your provider.");
         if(online_edit){
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);
@@ -314,7 +317,7 @@ void render(){
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){online_edit=0;render();},LV_EVENT_CANCEL,nullptr);
             watch_keyboard_show(profile_keyboard,profile_field);return;
         }
-        button("Edit HTTPS XYZ template",[](lv_event_t*){online_edit=1;render();});
+        button("Edit HTTPS URL",[](lv_event_t*){online_edit=1;render();});
         button("Edit attribution",[](lv_event_t*){online_edit=2;render();});
         char range[48];std::snprintf(range,sizeof(range),"Online zoom: %u-%u",unsigned(online_draft->min_zoom),unsigned(online_draft->max_zoom));label(range);
         button("Change minimum zoom",[](lv_event_t*){online_draft->min_zoom=(online_draft->min_zoom+1)%(online_draft->max_zoom+1);render();});
@@ -323,7 +326,7 @@ void render(){
         label("Enable only if your provider permits persistent caching.");
         button("Clear downloaded tile cache",[](lv_event_t*){cache_clear_confirm=true;render();});
         button("Save connectivity",[](lv_event_t*){
-            if(!save_online_config(*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
+            if(!save_online_provider(online_slot,*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
             message="Connectivity saved.";view=View::Folders;request();
         });
         button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
@@ -332,7 +335,7 @@ void render(){
     button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     button("Map connectivity",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
-        load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
+        online_slot=0;load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
     });
     if(view==View::Profiles){
         button("Browse folders",[](lv_event_t*){profile_edit=false;view=View::Folders;request();});
