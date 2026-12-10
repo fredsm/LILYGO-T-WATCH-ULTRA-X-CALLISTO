@@ -1,3 +1,4 @@
+#include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
 #include "../../src/map_tile_loader.h"
 #include "../../src/map_tile_cache_policy.h"
@@ -57,5 +58,7 @@ int main(){
     CHECK(!request_tile(key,gen));storage_media_inserted();gen=storage_stats().media_generation;
     CHECK(request_tile(key,gen)&&storage_sim_pump());cancel_tiles();CHECK(!tile_pending());
     storage_sim_defer(false);
+    uint16_t a565=0,b565=0xffff;maps::blend_rgb565(&a565,&b565,1,50);CHECK(a565==0x8410);
+    maps::blend_rgb565(&a565,&b565,1,100);CHECK(a565==0xffff);
     return 0;
 }

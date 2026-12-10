@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <new>
 #include <cstring>
+#include <algorithm>
+#include <initializer_list>
 namespace maps {
 namespace {
 struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;};
@@ -61,36 +63,67 @@ uint32_t credit_generation=0,credit_epoch=0;
 bool credit_valid=false;
 char credit[384]{};
 char credit_name[map_name_capacity]{};
+void append_credit(const char* path){
+    char text[384]{};{StorageAccess lease;if(lease)read_map_attribution(text,sizeof(text),path,false);}
+    if(!*text||std::strstr(result.attribution,text))return;
+    size_t used=std::strlen(result.attribution);if(used&&used+3<sizeof(result.attribution)){std::memcpy(result.attribution+used," | ",3);used+=3;}
+    if(used<sizeof(result.attribution)-1)std::snprintf(result.attribution+used,sizeof(result.attribution)-used,"%s",text);
+}
+TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
+    if(job.epoch!=epoch.load())return TileStatus::Cancelled;
+    uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;TileStatus status;
+    {StorageAccess lease;status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path):TileStatus::Retry;}
+    if(status==TileStatus::Ready){
+        if(job.epoch!=epoch.load()){std::free(data);return TileStatus::Cancelled;}
+        if(!overlay)status=encoding==TileEncoding::MVT?render_vector(data,size,job.key.z,result.pixels):decode_png(data,size,result.pixels);
+        else if(encoding==TileEncoding::MVT)status=composite_vector(data,size,job.key.z,result.pixels,p.opacity);
+        else{uint16_t* pixels=nullptr;status=decode_png(data,size,pixels);if(status==TileStatus::Ready)blend_rgb565(result.pixels,pixels,tile_pixels,p.opacity);std::free(pixels);}
+    }
+    std::free(data);if(status==TileStatus::Ready)append_credit(p.path);return status;
+}
 TileStatus scoped_tile(const Request& job){
     if(!spatial||!active_scope||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
     unsigned candidates[scoped_limit];unsigned count=rank_candidates(*spatial,*active_scope,job.key,candidates,scoped_limit);
-    bool retry=false;
+    bool retry=false,base=false;int base_index=-1;
     for(unsigned i=0;i<count;++i){
-        if(job.epoch!=epoch.load())return TileStatus::Cancelled;
-        const auto& p=spatial->packs[candidates[i]];
-        uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
-        TileStatus status;
-        {StorageAccess lease;status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path):TileStatus::Retry;}
-        if(status==TileStatus::Ready){
-            if(job.epoch!=epoch.load()){std::free(data);return TileStatus::Cancelled;}
-            status=encoding==TileEncoding::MVT?render_vector(data,size,job.key.z,result.pixels):decode_png(data,size,result.pixels);
-        }
-        std::free(data);
-        if(status==TileStatus::Ready){
-            if(job.epoch!=epoch.load())return TileStatus::Cancelled;
-            StorageAccess lease;if(lease)read_map_attribution(result.attribution,sizeof(result.attribution),p.path,false);
-            return status;
-        }
-        retry|=status==TileStatus::Retry;
+        auto status=read_source(job,spatial->packs[candidates[i]],false);
+        if(status==TileStatus::Cancelled)return status;
+        if(status==TileStatus::Ready){base=true;base_index=int(candidates[i]);break;}retry|=status==TileStatus::Retry;
     }
-    if(root_xyz(*active_scope)&&job.epoch==epoch.load()){
+    if(!base&&root_xyz(*active_scope)&&job.epoch==epoch.load()){
         uint8_t* data=nullptr;size_t size=0;TileStatus status;
         {StorageAccess lease;status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
         if(lease&&status==TileStatus::Ready){auto m=legacy_png_provider().metadata();std::snprintf(result.attribution,sizeof(result.attribution),"%s",m.attribution);}}
         if(status==TileStatus::Ready)status=decode_png(data,size,result.pixels);
-        std::free(data);if(status==TileStatus::Ready)return status;retry|=status==TileStatus::Retry;
+        std::free(data);base=status==TileStatus::Ready;retry|=status==TileStatus::Retry;
     }
-    return retry?TileStatus::Retry:TileStatus::Missing;
+    if(job.epoch!=epoch.load())return TileStatus::Cancelled;
+    // Hybrid automatically adds the best vector basemap over a raster base.
+    if(base&&active_scope->basemap==BasemapPreference::Hybrid&&(base_index<0||spatial->packs[base_index].tile_type==2)){
+        for(unsigned i=0;i<count;++i){auto p=spatial->packs[candidates[i]];if(p.tile_type!=1)continue;
+            auto status=read_source(job,p,true);if(status==TileStatus::Cancelled)return status;if(status==TileStatus::Ready)break;retry|=status==TileStatus::Retry;}
+    }
+    // Bounded local compositor: one final RGB565 tile and at most one temporary
+    // decoded tile. Raster overlays first, then vector features, order within role.
+    constexpr unsigned layer_budget=8;unsigned rendered=0;
+    for(auto role:{SourceRole::RasterOverlay,SourceRole::VectorOverlay}){
+        unsigned ranked[scoped_limit];unsigned n=rank_candidates(*spatial,*active_scope,job.key,ranked,scoped_limit,role);
+        // Stable order sort preserves priority order inside equal order.
+        for(unsigned i=1;i<n;++i){unsigned v=ranked[i],j=i;while(j&&spatial->packs[ranked[j-1]].order>spatial->packs[v].order){ranked[j]=ranked[j-1];--j;}ranked[j]=v;}
+        bool groups[5]{};
+        for(unsigned i=0;i<n&&rendered<layer_budget;++i){
+            const auto& p=spatial->packs[ranked[i]];
+            if(p.group&&groups[p.group])continue;
+            if(!base){result.pixels=static_cast<uint16_t*>(storage_allocate(tile_bytes));if(!result.pixels)return TileStatus::Retry;std::fill(result.pixels,result.pixels+tile_pixels,uint16_t(0));}
+            auto status=read_source(job,p,true);
+            if(status==TileStatus::Cancelled)return status;
+            if(status==TileStatus::Ready){base=true;++rendered;if(p.group)groups[p.group]=true;}
+            else if(!base){std::free(result.pixels);result.pixels=nullptr;}
+            retry|=status==TileStatus::Retry;
+        }
+    }
+    if(job.epoch!=epoch.load())return TileStatus::Cancelled;
+    return base?TileStatus::Ready:retry?TileStatus::Retry:TileStatus::Missing;
 }
 bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;

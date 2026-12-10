@@ -1033,6 +1033,7 @@ void map_screen_history(double lat,double lon){
 
 void map_screen_manager_return(bool applied){
     if(gps_origin)gps_manager_acquire(GpsClient::Map);
+    route_reset();maps::overlay_cancel();overlay_requested=false;
     maps::invalidate_scope_index(); // returning from manager always refreshes filesystem metadata
     if(applied){s_manual_pan=false;}
     show_map();

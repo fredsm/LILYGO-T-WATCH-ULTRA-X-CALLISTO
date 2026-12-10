@@ -53,15 +53,20 @@ struct Edge {int x0,y0,x1,y1;};
 constexpr unsigned max_edges=4096;
 // Bound total raster work per tile. Geometry parser separately bounds commands.
 constexpr uint32_t work_limit=12000000;
+uint16_t blend(uint16_t a,uint16_t b,unsigned opacity){
+    if(opacity>=100)return b;if(!opacity)return a;
+    unsigned inv=100-opacity;
+    return uint16_t(((((a>>11)*inv+(b>>11)*opacity+50)/100)<<11)|(((((a>>5)&63)*inv+((b>>5)&63)*opacity+50)/100)<<5)|(((a&31)*inv+(b&31)*opacity+50)/100));
+}
 struct Canvas {
     uint16_t* pixels;Edge* edges;int* crossings;int zoom,pass;
     unsigned count=0;uint32_t work=0;bool exhausted=false;
-    Style paint{};uint32_t extent=4096;int x=0,y=0,sx=0,sy=0;
+    uint8_t opacity=100;Style paint{};uint32_t extent=4096;int x=0,y=0,sx=0,sy=0;
     bool spend(unsigned n){if(n>work_limit-work){exhausted=true;return false;}work+=n;return true;}
     void dot(int x,int y,int width,uint16_t c){
         int lo=-(width/2),hi=lo+width;
         for(int dy=lo;dy<hi;++dy)for(int dx=lo;dx<hi;++dx)
-            if(x+dx>=0&&x+dx<256&&y+dy>=0&&y+dy<256)pixels[(y+dy)*256+x+dx]=c;
+            if(x+dx>=0&&x+dx<256&&y+dy>=0&&y+dy<256){auto& p=pixels[(y+dy)*256+x+dx];p=blend(p,c,opacity);}
     }
     bool line(int ax,int ay,int bx,int by){
         // Liang-Barsky clipping before Bresenham: bounded to tile plus stroke margin.
@@ -99,7 +104,7 @@ struct Canvas {
             if(!spend(n*16))return false;
             std::sort(crossings,crossings+n);
             // Even-odd fill across all rings of one feature, including holes.
-            for(unsigned i=0;i+1<n;i+=2){int a=std::max(0,crossings[i]),b=std::min(256,crossings[i+1]);if(b>a){if(!spend(unsigned(b-a)))return false;std::fill(pixels+row*256+a,pixels+row*256+b,paint.color);}}
+            for(unsigned i=0;i+1<n;i+=2){int a=std::max(0,crossings[i]),b=std::min(256,crossings[i+1]);if(b>a){if(!spend(unsigned(b-a)))return false;if(opacity==100)std::fill(pixels+row*256+a,pixels+row*256+b,paint.color);else for(int x=a;x<b;++x){auto& p=pixels[row*256+x];p=blend(p,paint.color,opacity);}}}
         }return true;
     }
 };
@@ -117,7 +122,7 @@ bool draw(const DrawItem& item,Canvas& c){
     return item.feature.type!=Type::Polygon||c.fill();
 }
 }
-TileStatus render_vector(const uint8_t* data,size_t size,int zoom,uint16_t*& pixels){
+static TileStatus render(const uint8_t* data,size_t size,int zoom,uint16_t*& pixels,const uint16_t* base,uint8_t opacity){
     pixels=nullptr;
     if(!data||!size||size>max_png_bytes||zoom<0||zoom>max_zoom)return TileStatus::Invalid;
     auto* out=static_cast<uint16_t*>(storage_allocate(tile_bytes));
@@ -130,12 +135,18 @@ TileStatus render_vector(const uint8_t* data,size_t size,int zoom,uint16_t*& pix
     if(!items){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
     DrawList list{items,0,zoom,capacity};
     bool ok=mvt::visit({data,size},collect,&list);
-    std::fill(out,out+tile_pixels,background);
-    Canvas c{out,edges,crossings,zoom,0};
-    for(int pass=0;pass<=6&&ok;++pass)for(unsigned i=0;i<list.count&&ok;++i)if(items[i].paint.pass==pass)ok=draw(items[i],c);
+    if(base)std::memcpy(out,base,tile_bytes);else std::fill(out,out+tile_pixels,background);
+    Canvas c{out,edges,crossings,zoom,0};c.opacity=opacity;
+    for(int pass=base?3:0;pass<=6&&ok;++pass)for(unsigned i=0;i<list.count&&ok;++i)if(items[i].paint.pass==pass)ok=draw(items[i],c);
     std::free(items);
     std::free(edges);std::free(crossings);
     if(!ok){std::free(out);return TileStatus::Invalid;}
     pixels=out;return TileStatus::Ready;
 }
+TileStatus render_vector(const uint8_t* data,size_t size,int zoom,uint16_t*& pixels){return render(data,size,zoom,pixels,nullptr,100);}
+TileStatus composite_vector(const uint8_t* data,size_t size,int zoom,uint16_t* base,uint8_t opacity){
+    if(!base||opacity>100)return TileStatus::Invalid;if(!opacity)return TileStatus::Ready;
+    uint16_t* staged=nullptr;auto status=render(data,size,zoom,staged,base,opacity);if(status==TileStatus::Ready)std::memcpy(base,staged,tile_bytes);std::free(staged);return status;
+}
+void blend_rgb565(uint16_t* base,const uint16_t* overlay,size_t count,uint8_t opacity){if(!base||!overlay)return;for(size_t i=0;i<count;++i)base[i]=blend(base[i],overlay[i],opacity);}
 }
