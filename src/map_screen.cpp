@@ -256,7 +256,7 @@ static bool detect_zooms(){
             if(!maps::scope_index_metadata(meta,media_generation)){scoped_metadata_wait=true;maps::request_scope_index(media_generation);}
         }else meta=maps::offline_metadata();
     }
-    maps::OnlineConfig online;maps::load_online_config(online);
+    maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);
     maps::load_scope(scope);bool raster=scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None;
     uint32_t remote=maps::providers_zoom_mask(online,second,raster,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None);
     if(media_available&&raster&&online.cache_enabled&&online.url[0]){for(unsigned z=online.min_zoom;z<=online.max_zoom;++z)meta.zoom_levels|=1u<<z;}
@@ -1006,7 +1006,7 @@ void map_screen_focus(double lat, double lon)
 
 bool map_screen_available()
 {
-    maps::OnlineConfig online;maps::load_online_config(online);maps::Scope selected;maps::load_scope(selected);
+    maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);maps::Scope selected;maps::load_scope(selected);
     if(maps::providers_zoom_mask(online,second,selected.basemap!=maps::BasemapPreference::VectorOnly&&selected.basemap!=maps::BasemapPreference::None,selected.basemap!=maps::BasemapPreference::RasterOnly&&selected.basemap!=maps::BasemapPreference::None))return true;
     StorageAccess sd_access;
     if (!sd_access) { return false; }
