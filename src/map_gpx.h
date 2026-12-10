@@ -4,7 +4,7 @@
 namespace maps {
 constexpr unsigned gpx_route_limit=32,gpx_waypoint_limit=128;
 constexpr size_t gpx_file_limit=8*1024*1024;
-struct GpxLine {unsigned first=0,count=0;bool track=false;char name[64]{};};
+struct GpxLine {unsigned first=0,count=0;bool track=false;bool boundary=false;char name[64]{};};
 struct GpxWaypoint {RoutePoint point;char name[64]{};};
 struct GpxData {
     RoutePoint* points=nullptr;unsigned capacity=0,count=0;
