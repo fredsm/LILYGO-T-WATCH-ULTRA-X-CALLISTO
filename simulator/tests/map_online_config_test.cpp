@@ -1,3 +1,4 @@
+#include "../../src/map_remote_archive.h"
 #include "../../src/map_online_config.h"
 #include <cstdio>
 #include <initializer_list>
@@ -13,6 +14,8 @@
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
 int main(){
+    uint64_t total=0;CHECK(parse_map_content_range("bytes 0-126/999",0,127,total)&&total==999);
+    CHECK(!parse_map_content_range("bytes 0-127/999",0,127,total));CHECK(!parse_map_content_range("bytes 0-126/*",0,127,total));
     OnlineConfig c;CHECK(!load_online_config(c)&&c.mode==Connectivity::Offline);
     c.mode=Connectivity::Auto;CHECK(!valid_online_config(c));
     std::strcpy(c.url,"https://maps.example.org/tiles/{z}/{x}/{y}.png");

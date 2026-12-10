@@ -189,3 +189,6 @@ Local scoped tile worker chooses one base source, prefers raster in Hybrid and a
 
 ### Phase 7K — online provider configuration
 Two persistent provider slots, selected flags, XYZ PNG/MVT or remote PMTiles HTTPS URLs, attribution and zoom range. Slot 1 legacy configuration migrates without requiring re-entry. Provider 2 initially disabled. No URL credentials or redirects. Network access remains opt-in through connectivity policy. Runtime multi-provider fallback and remote transport follow in 7L–7M.
+
+### Phase 7L — remote PMTiles range reads
+Bounded remote reader reuses PMTiles header/directory parsing, gzip decoding and Hilbert lookup. HTTPS transport demands exact 206 Content-Range, content length, identity encoding and consistent strong ETag/total with If-Match; a server returning 200 is rejected before reading body. Maximum four directory levels and bounded per-section allocations. No remote directory cache yet; repeated tiles may repeat range requests. Server must provide strong ETags and support Range. Simulator tests exercise range grammar, hardware transport pending CI/device validation.

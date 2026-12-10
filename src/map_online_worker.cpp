@@ -1,5 +1,7 @@
 #include "map_online_worker.h"
 #include "map_png_decoder.h"
+#include "map_remote_archive.h"
+#include "map_vector_renderer.h"
 #include "network_access.h"
 #include "radio_manager.h"
 #include "wifi_manager.h"
@@ -13,6 +15,7 @@
 #include <strings.h>
 #include <cstdlib>
 #include <new>
+#include <algorithm>
 #include "power_manager.h"
 #ifndef TWATCH_SIMULATOR
 #include <esp_timer.h>
@@ -28,6 +31,7 @@ std::atomic<Job*> queued{nullptr};
 std::atomic_flag admission=ATOMIC_FLAG_INIT;
 
 OnlineResult result;
+TileEncoding result_encoding=TileEncoding::PNG;
 bool policy_allowed(){
     return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;
 }
@@ -35,9 +39,16 @@ bool allowed(){
     return !cancelled.load(std::memory_order_acquire)&&!session_stop.load(std::memory_order_acquire)&&policy_allowed();
 }
 #ifndef TWATCH_SIMULATOR
+struct RangeHeaders {char range[96]{},etag[128]{};bool bad_encoding=false;};
+RangeHeaders* range_headers=nullptr;
 // Cache only explicit opt-in responses without restrictive Cache-Control.
 esp_err_t header_event(esp_http_client_event_t* event){
     if(event->event_id==HTTP_EVENT_ON_HEADER&&event->header_key&&event->header_value){
+        if(range_headers){
+            if(!strcasecmp(event->header_key,"Content-Range")){if(std::strlen(event->header_value)<sizeof(range_headers->range))std::snprintf(range_headers->range,sizeof(range_headers->range),"%s",event->header_value);}
+            if(!strcasecmp(event->header_key,"ETag")){if(std::strlen(event->header_value)<sizeof(range_headers->etag))std::snprintf(range_headers->etag,sizeof(range_headers->etag),"%s",event->header_value);}
+            if(!strcasecmp(event->header_key,"Content-Encoding")&&strcasecmp(event->header_value,"identity"))range_headers->bad_encoding=true;
+        }
         if(!strcasecmp(event->header_key,"Cache-Control")||!strcasecmp(event->header_key,"Pragma")||!strcasecmp(event->header_key,"Expires")||!strcasecmp(event->header_key,"Vary")){
             // Conservative initial policy: any explicit cache metadata requires
             // freshness/revalidation support, deferred to a later revision.
@@ -46,13 +57,41 @@ esp_err_t header_event(esp_http_client_event_t* event){
     }
     return ESP_OK;
 }
+struct RangeContext {esp_http_client_handle_t client;int64_t deadline;char etag[128]{};uint64_t total=0;};
+TileStatus range_read(void* ptr,uint64_t offset,size_t length,uint8_t*& data,uint64_t& total){
+    auto& c=*static_cast<RangeContext*>(ptr);data=nullptr;total=0;
+    if(!allowed()||esp_timer_get_time()>=c.deadline)return TileStatus::Cancelled;
+    if(!length||length>max_png_bytes||offset>UINT64_MAX-(length-1))return TileStatus::Invalid;
+    char value[96];std::snprintf(value,sizeof(value),"bytes=%llu-%llu",(unsigned long long)offset,(unsigned long long)(offset+length-1));
+    if(esp_http_client_set_header(c.client,"Range",value)!=ESP_OK)return TileStatus::Retry;
+    if(c.etag[0]&&esp_http_client_set_header(c.client,"If-Match",c.etag)!=ESP_OK)return TileStatus::Retry;
+    RangeHeaders headers;range_headers=&headers;
+    struct Cleanup{esp_http_client_handle_t client;~Cleanup(){range_headers=nullptr;esp_http_client_close(client);}} cleanup{c.client};
+    if(esp_http_client_open(c.client,0)!=ESP_OK)return TileStatus::Retry;
+    int64_t n=esp_http_client_fetch_headers(c.client);result.http=esp_http_client_get_status_code(c.client);
+    if(result.http==429||result.http>=500)return TileStatus::Retry;
+    if(result.http==404||result.http==410)return TileStatus::Missing;
+    // Reject 200 before reading any body. Never download an entire archive here.
+    if(result.http!=206||n!=int64_t(length)||headers.bad_encoding||esp_http_client_is_chunked_response(c.client)||!parse_map_content_range(headers.range,offset,length,total))return TileStatus::Invalid;
+    size_t taglen=std::strlen(headers.etag);if(taglen<2||headers.etag[0]!='"'||headers.etag[taglen-1]!='"')return TileStatus::Invalid;
+    if(c.etag[0]&&(std::strcmp(c.etag,headers.etag)||c.total!=total))return TileStatus::Invalid;
+    std::snprintf(c.etag,sizeof(c.etag),"%s",headers.etag);c.total=total;
+    auto* buf=static_cast<uint8_t*>(storage_allocate(length<1024?1024:length));if(!buf)return TileStatus::Retry;
+    size_t used=0;while(used<length){
+        if(!allowed()||esp_timer_get_time()>=c.deadline){std::free(buf);return TileStatus::Cancelled;}
+        int got=esp_http_client_read(c.client,reinterpret_cast<char*>(buf+used),int(std::min<size_t>(4096,length-used)));
+        if(got<=0||size_t(got)>length-used){std::free(buf);return TileStatus::Retry;}used+=got;
+    }
+    if(!esp_http_client_is_complete_data_received(c.client)){std::free(buf);return TileStatus::Invalid;}data=buf;return TileStatus::Ready;
+}
 TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     char url[320];if(!online_tile_url(job.config,job.key,url,sizeof(url)))return TileStatus::Invalid;
     if(!allowed())return TileStatus::Cancelled;
     if(!allowed()||!network_access_url("Maps",url))return TileStatus::Cancelled;
     if(!client&&(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024))return TileStatus::Retry;
     esp_http_client_config_t cfg{};
-    result.cacheable=job.config.cache_enabled!=0;
+    result.cacheable=job.config.cache_enabled!=0&&job.config.type==OnlineType::PNG;
+    result_encoding=job.config.type==OnlineType::MVT?TileEncoding::MVT:TileEncoding::PNG;
     cfg.event_handler=header_event;
     cfg.url=url;cfg.timeout_ms=3000;cfg.buffer_size=1024;cfg.disable_auto_redirect=true;
     if(!tls_configure_verified(cfg))return TileStatus::Retry;
@@ -61,9 +100,15 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     if(!client)return TileStatus::Retry;
     if(esp_http_client_set_method(client,HTTP_METHOD_GET)!=ESP_OK||
        esp_http_client_set_header(client,"Accept-Encoding","identity")!=ESP_OK||
-       esp_http_client_set_header(client,"Accept","image/png")!=ESP_OK||
+       esp_http_client_set_header(client,"Accept",job.config.type==OnlineType::PNG?"image/png":"application/octet-stream")!=ESP_OK||
        esp_http_client_set_header(client,"User-Agent","Callisto-TWatch-Maps/1.0")!=ESP_OK)return TileStatus::Retry;
     const int64_t deadline=esp_timer_get_time()+15000000;
+    if(job.config.type==OnlineType::PMTiles){
+        esp_http_client_delete_header(client,"If-Match");
+        RangeContext ctx{client,deadline};auto st=remote_archive_tile(range_read,&ctx,job.key,result.data,result.bytes,result_encoding);
+        esp_http_client_cleanup(client);client=nullptr;return st;
+    }
+    esp_http_client_delete_header(client,"Range");esp_http_client_delete_header(client,"If-Match");
     if(!allowed())return TileStatus::Cancelled;
     if(esp_http_client_open(client,0)!=ESP_OK)return TileStatus::Retry;
     if(!allowed()||esp_timer_get_time()>=deadline)return TileStatus::Cancelled;
@@ -88,7 +133,7 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     }
     if(!esp_http_client_is_complete_data_received(client)){std::free(buffer);return TileStatus::Invalid;}
     const uint8_t png[]={137,80,78,71,13,10,26,10};
-    if(size<45||std::memcmp(buffer,png,sizeof(png))){std::free(buffer);return TileStatus::Invalid;}
+    if(job.config.type==OnlineType::PNG&&(size<45||std::memcmp(buffer,png,sizeof(png)))){std::free(buffer);return TileStatus::Invalid;}
     if(!allowed()||esp_timer_get_time()>=deadline){std::free(buffer);return TileStatus::Cancelled;}
     result.data=buffer;result.bytes=size;return TileStatus::Ready;
 }
@@ -118,7 +163,7 @@ void worker(void*){
                 result.status=connected?fetch(*job,client):TileStatus::Retry;
                 if(result.status!=TileStatus::Ready)close();
                 if(job->decode&&result.status==TileStatus::Ready){
-                    result.status=allowed()?decode_png(result.data,result.bytes,result.pixels):TileStatus::Cancelled;
+                    result.status=allowed()?(result_encoding==TileEncoding::MVT?render_vector(result.data,result.bytes,job->key.z,result.pixels):decode_png(result.data,result.bytes,result.pixels)):TileStatus::Cancelled;
                     if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
                 }
             }
