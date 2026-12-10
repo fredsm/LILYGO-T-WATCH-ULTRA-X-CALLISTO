@@ -103,6 +103,8 @@ bool online_cache_write(const OnlineConfig& c,TileKey k,const uint8_t* data,size
 }
 bool online_cache_clear(){
     bool ok=remove_if_present("/map-cache/pending.tmp");
+    if(!remove_if_present("/map-cache/range.tmp"))ok=false;
+    for(unsigned i=0;i<64;++i){char p[48];std::snprintf(p,sizeof(p),"/map-cache/r%02u.bin",i);if(!remove_if_present(p))ok=false;}
     for(unsigned i=0;i<online_cache_slots;++i){char p[48];std::snprintf(p,sizeof(p),"%s/%03u.tile",directory,i);if(!remove_if_present(p))ok=false;}
     return ok;
 }
