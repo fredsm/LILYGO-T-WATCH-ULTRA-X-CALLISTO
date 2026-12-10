@@ -20,7 +20,7 @@ using namespace maps;
 lv_obj_t* screen=nullptr;
 Scope* draft_ptr=nullptr;
 #define draft (*draft_ptr)
-char folder[scope_path_capacity]="/map";
+char folder[scope_path_capacity]="/maps/mapsdata";
 unsigned page=0;
 FolderPage listing;
 ScopedCatalog* catalog=nullptr;
@@ -70,7 +70,7 @@ void request(){
     }
     auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));
     if(!job){message="Not enough memory. Retry.";render();return;}
-    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=view;
+    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=view;
     generation=storage_stats().media_generation;done.store(false,std::memory_order_relaxed);busy=true;
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,generation,complete)){
         busy=false;message="SD unavailable or busy. Retry.";
@@ -91,16 +91,16 @@ void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){
 }
 unsigned extra_index(const char* p){for(unsigned i=0;i<draft.count;++i)if(!std::strcmp(p,draft.additional[i]))return i;return additional_limit;}
 void remove_extra(unsigned i){if(i>=draft.count)return;for(unsigned j=i+1;j<draft.count;++j)std::memcpy(draft.additional[j-1],draft.additional[j],scope_path_capacity);--draft.count;draft.additional[draft.count][0]=0;}
-void set_primary(lv_event_t*){if(in_folder(folder,"/map/inbox")){message="Inbox is for staged imports only.";render();return;}remove_extra(extra_index(folder));std::snprintf(draft.primary,sizeof(draft.primary),"%s",folder);dirty=true;render();}
+void set_primary(lv_event_t*){if(map_inbox_path(folder)){message="Inbox is for staged imports only.";render();return;}remove_extra(extra_index(folder));std::snprintf(draft.primary,sizeof(draft.primary),"%s",folder);dirty=true;render();}
 void toggle_extra(lv_event_t*){
-    if(in_folder(folder,"/map/inbox")){message="Inbox is for staged imports only.";render();return;}
+    if(map_inbox_path(folder)){message="Inbox is for staged imports only.";render();return;}
     unsigned i=extra_index(folder);
     if(i<draft.count)remove_extra(i);
     else if(std::strcmp(folder,draft.primary)&&draft.count<additional_limit)std::snprintf(draft.additional[draft.count++],scope_path_capacity,"%s",folder);
     else {message="Primary folder or additional folder limit.";render();return;}
     dirty=true;render();
 }
-void parent(lv_event_t*){if(std::strcmp(folder,"/map")){*std::strrchr(folder,'/')=0;page=0;request();}}
+void parent(lv_event_t*){const char* root=map_folder_root(folder);if(root&&std::strcmp(folder,root)){*std::strrchr(folder,'/')=0;page=0;request();}}
 void child(lv_event_t* e){
     unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(i>=listing.count)return;
     char next[scope_path_capacity];int n=std::snprintf(next,sizeof(next),"%s/%s",folder,listing.names[i]);
@@ -313,11 +313,13 @@ void render(){
         return;
     }
     button("View discovered layers",[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
-    button("Import from /map/inbox",[](lv_event_t*){inbox=true;view=View::Layers;layer_page=0;request();});
+    button("Import from inbox",[](lv_event_t*){inbox=true;view=View::Layers;layer_page=0;request();});
     label(folder,0x55ddff);
     button("Use this as primary",set_primary);
     if(std::strcmp(folder,draft.primary))button(extra_index(folder)<draft.count?"Remove additional folder":"Include additional folder",toggle_extra);
-    if(std::strcmp(folder,"/map"))button("Parent folder",parent);
+    if(map_folder_root(folder)&&std::strcmp(folder,map_folder_root(folder)))button("Parent folder",parent);
+    button("Map collections (/maps/mapsdata)",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",map_data_root);page=0;request();});
+    button("Legacy maps (/map)",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",legacy_map_root);page=0;request();});
     button("Refresh folders",[](lv_event_t*){request();});
     if(loaded){
         for(unsigned i=0;i<listing.count;++i)button(listing.names[i],child,i);
@@ -358,7 +360,7 @@ void map_manager_show(){
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
     load_map_settings(draft,*rules);profile_edit=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=false;view=View::Folders;page=0;message="";
-    std::snprintf(folder,sizeof(folder),"%s",draft.primary);
+    std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
         screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
         lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);

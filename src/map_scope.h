@@ -32,6 +32,14 @@ bool set_layer_rule(LayerRules& rules,const LayerRule& rule);
 struct ScopedLayer {char path[scope_path_capacity]{};LayerKind kind=LayerKind::Archive;bool primary=false;uint8_t tile_type=0;};
 struct ScopedCatalog {ScopedLayer layers[scoped_limit];unsigned count=0;bool truncated=false,missing=false;};
 struct FolderPage {char names[folder_page_limit][80]{};unsigned count=0;bool more=false;};
+constexpr char map_data_root[]="/maps/mapsdata";
+constexpr char legacy_map_root[]="/map";
+constexpr char map_index_root[]="/maps/index";
+constexpr char map_inbox_root[]="/maps/inbox";
+constexpr char map_cache_root[]="/maps/cache";
+bool map_data_path(const char* path);
+bool map_inbox_path(const char* path);
+const char* map_folder_root(const char* path);
 bool valid_folder(const char* path);
 // A full /map-relative archive path, including .pmtiles.
 bool valid_archive_path(const char* path);
