@@ -234,6 +234,7 @@ void render(){
         std::snprintf(info,sizeof(info),"%s | %llu / %llu bytes",states[unsigned(p.state)],(unsigned long long)p.received,(unsigned long long)p.total);label(info);
         if(map_download_busy()){button("Pause download",[](lv_event_t*){map_download_pause();});return;}
         label(download_draft->url[0]?download_draft->url:"Enter HTTPS URL");label(download_draft->destination[0]?download_draft->destination:"Enter destination under /maps/mapsdata");
+        if(download_edit==3){label("Discard staged download bytes? Installed maps are not affected.");button("Confirm discard",[](lv_event_t*){download_edit=0;message=map_download_discard()?"Pending transfer discarded.":"Cannot discard pending transfer.";render();});button("Cancel",[](lv_event_t*){download_edit=0;render();});return;}
         if(download_edit){
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,download_edit==1?255:scope_path_capacity-1);
             lv_textarea_set_text(profile_field,download_edit==1?download_draft->url:download_draft->destination);
@@ -243,7 +244,7 @@ void render(){
         }
         button("Edit download URL",[](lv_event_t*){download_edit=1;render();});button("Edit destination path",[](lv_event_t*){download_edit=2;render();});
         button("Start / resume download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
-        button("Discard pending download",[](lv_event_t*){message=map_download_discard()?"Pending transfer discarded.":"Cannot discard pending transfer.";render();});
+        button("Discard pending download",[](lv_event_t*){download_edit=3;render();});
         label("Resume requires the same URL, destination and strong ETag. No overwrite.");return;
     }
     if(view==View::Indexes){

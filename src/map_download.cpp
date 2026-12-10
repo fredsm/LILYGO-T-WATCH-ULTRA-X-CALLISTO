@@ -27,7 +27,7 @@ namespace {
 constexpr unsigned stack_size=8192;
 constexpr char staging[]="/maps/downloads/pending.tmp";
 constexpr char journal[]="/maps/downloads/pending.meta";
-constexpr char split_base[]="/maps/inbox/download.pmtiles";
+constexpr char split_base[]="/maps/inbox/.map-download/download.pmtiles";
 constexpr uint64_t part_size=1024ULL*1024*1024;
 constexpr unsigned part_limit=128;
 std::atomic<bool> busy{false},pause_requested{false};
@@ -44,15 +44,16 @@ bool write_resume(const Resume& m){auto f=SD.open(journal,FILE_WRITE);if(!f)retu
 bool split_transfer(uint64_t size){return size>part_size;}
 bool staged_count(const Resume& m,uint64_t& count){count=0;if(!split_transfer(m.total)){auto f=SD.open(staging,FILE_READ);if(f){count=f.size();f.close();}return count<=m.total;}
     bool gap=false;char path[scope_path_capacity];for(unsigned i=0;i<part_limit;++i){part_path(i,path,sizeof(path));auto f=SD.open(path,FILE_READ);if(!f){gap=true;continue;}uint64_t n=f.size();f.close();if(gap||count>=m.total||n>part_size||n>m.total-count)return false;count+=n;if(n<part_size)gap=true;}return true;}
-bool clear_staging(){bool ok=true;for(const char* p:{staging,journal,"/maps/inbox/download.pmtiles.parts"})if(SD.exists(p)&&!SD.remove(p))ok=false;char path[scope_path_capacity];for(unsigned i=0;i<part_limit;++i){part_path(i,path,sizeof(path));if(SD.exists(path)&&!SD.remove(path))ok=false;}return ok;}
+bool clear_staging(){bool ok=true;for(const char* p:{staging,journal,"/maps/inbox/.map-download/download.pmtiles.parts"})if(SD.exists(p)&&!SD.remove(p))ok=false;char path[scope_path_capacity];for(unsigned i=0;i<part_limit;++i){part_path(i,path,sizeof(path));if(SD.exists(path)&&!SD.remove(path))ok=false;}return ok;}
 bool suffix(const char* p,const char* ext){size_t a=std::strlen(p),b=std::strlen(ext);return a>=b&&!std::strcmp(p+a-b,ext);}
 bool policy(){return !pause_requested.load()&&network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended&&!power_shutting_down();}
 bool dirs(const char* p){return SD.exists(p)||SD.mkdir(p);}
+bool destination_clear(const char* destination){if(SD.exists(destination))return false;char path[scope_path_capacity+16];std::snprintf(path,sizeof(path),"%s.parts",destination);if(SD.exists(path))return false;for(unsigned i=0;i<part_limit;++i){std::snprintf(path,sizeof(path),"%s.%03u",destination,i);if(SD.exists(path))return false;}return true;}
 bool prepare(const char* destination){
     if(!dirs("/maps")||!dirs(map_data_root)||!dirs("/maps/downloads"))return false;
     char parent[scope_path_capacity];std::snprintf(parent,sizeof(parent),"%s",destination);*std::strrchr(parent,'/')=0;
     for(char* p=parent+std::strlen(map_data_root);*p;++p)if(*p=='/'){*p=0;bool ok=dirs(parent);*p='/';if(!ok)return false;}
-    return dirs(parent)&&!SD.exists(destination);
+    return dirs(parent)&&destination_clear(destination);
 }
 #ifndef TWATCH_SIMULATOR
 struct DownloadHeaders{char etag[128]{},range[96]{};bool encoded=false;};
@@ -75,8 +76,8 @@ void worker(void* payload){
     do{
         if(!current()||!network_access_url("Maps download",req->url))break;
         Resume meta{};uint64_t count=0;
-        {StorageAccess lease;if(!lease||!prepare(req->destination)||!dirs(map_inbox_root))break;
-         if(read_resume(meta)){if(!same_request(meta,*req)||!staged_count(meta,count))break;}else{meta=Resume{};meta.request=*req;if(SD.exists(staging)||SD.exists(journal)||SD.exists("/maps/inbox/download.pmtiles.000"))break;}}
+        {StorageAccess lease;if(!lease||!prepare(req->destination)||!dirs(map_inbox_root)||!dirs("/maps/inbox/.map-download"))break;
+         if(read_resume(meta)){if(!same_request(meta,*req)||!staged_count(meta,count))break;}else{meta=Resume{};meta.request=*req;if(SD.exists(staging)||SD.exists(journal)||SD.exists("/maps/inbox/.map-download/download.pmtiles.000"))break;}}
         bool resuming=count>0;
         if(wifi_manager_open_temporary(RadioJob::Maps,wifi)!=WifiTemporaryResult::Connected)break;
         if(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024)break;
@@ -111,17 +112,18 @@ void worker(void* payload){
             if(count!=meta.total||!current()||!esp_http_client_is_complete_data_received(client))break;
         }
         if(!current())break;progress(count,meta.total);
+        if(client){esp_http_client_cleanup(client);client=nullptr;}if(wifi.job!=RadioJob::None)wifi_manager_close_temporary(wifi);
         state.store(DownloadState::Validating);
         // Use a managed inbox name for format validation; never publish unvalidated data.
         {StorageAccess lease;if(!lease||!current()||!dirs(map_inbox_root))break;
-         char candidate[scope_path_capacity];const char* ext=std::strrchr(req->destination,'.');int n=std::snprintf(candidate,sizeof(candidate),"/maps/inbox/download%s",ext);
+         char candidate[scope_path_capacity];const char* ext=std::strrchr(req->destination,'.');int n=std::snprintf(candidate,sizeof(candidate),"/maps/inbox/.map-download/download%s",ext);
          if(n<0||size_t(n)>=sizeof(candidate)||SD.exists(candidate)||SD.exists(req->destination))break;
          if(split_transfer(meta.total)){
              if(!suffix(candidate,".pmtiles"))break;
-             const char* manifest="/maps/inbox/download.pmtiles.parts";
+             const char* manifest="/maps/inbox/.map-download/download.pmtiles.parts";
              if(!SD.exists(manifest)){auto file=SD.open(manifest,FILE_WRITE);if(!file)break;char text[96];int len=std::snprintf(text,sizeof(text),"PMTSPLIT1\n%llu\n%llu\n",(unsigned long long)part_size,(unsigned long long)meta.total);bool ok=len>0&&size_t(len)<sizeof(text)&&file.write(reinterpret_cast<const uint8_t*>(text),len)==size_t(len);file.flush();file.close();if(!ok){SD.remove(manifest);break;}}
              PackOperation op;op.action=PackAction::Import;std::snprintf(op.source,sizeof(op.source),"%s",candidate);std::snprintf(op.destination,sizeof(op.destination),"%s",req->destination);PackOutcome out;
-             if(!current()||!manage_pack(op,out)||!out.success)break;
+             if(!policy()||!manage_pack(op,out)||!out.success)break;
          }else{
              if(!SD.rename(staging,candidate))break;
          bool valid=false;
@@ -139,7 +141,7 @@ void worker(void* payload){
                  }std::free(data);std::free(points);std::free(memory);
              }
          }
-         if(!valid||!current()||!SD.rename(candidate,req->destination)){SD.rename(candidate,staging);break;}
+         if(!valid||!policy()||!destination_clear(req->destination)||!SD.rename(candidate,req->destination)){SD.rename(candidate,staging);break;}
          }
          SD.remove(journal);
          auto* memory=storage_allocate(sizeof(LibraryIndex));if(memory){auto* lib=new(memory) LibraryIndex{};refresh_library_index(*lib);std::free(lib);}
@@ -168,7 +170,7 @@ bool map_download_start(const DownloadRequest& request){
     if(watch_tasks::start_background(worker,"map_download",stack_size,job)!=pdPASS){std::free(job);busy.store(false);state.store(DownloadState::Failed);return false;}return true;
 #endif
 }
-bool map_download_discard(){if(busy.load())return false;StorageAccess lease;if(!lease)return false;bool ok=clear_staging();if(ok){progress(0,0);state.store(DownloadState::Idle);}return ok;}
+bool map_download_discard(){if(busy.load())return false;StorageExclusiveAccess lease;if(!lease)return false;bool ok=clear_staging();if(ok){progress(0,0);state.store(DownloadState::Idle);}return ok;}
 void map_download_pause(){pause_requested.store(true);}
 bool map_download_busy(){return busy.load();}
 DownloadProgress map_download_progress(){DownloadProgress p;p.state=state.load();for(unsigned i=0;i<3;++i){auto seq=progress_seq.load();if(seq&1)continue;uint64_t n=(uint64_t(received_hi.load())<<32)|received_lo.load(),t=(uint64_t(total_hi.load())<<32)|total_lo.load();if(seq==progress_seq.load()){p.received=n;p.total=t;break;}}return p;}

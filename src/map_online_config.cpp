@@ -36,7 +36,7 @@ bool valid_online_config(const OnlineConfig& c){
     if(c.version!=1||c.cache_enabled>1||c.selected>1||unsigned(c.type)>unsigned(OnlineType::PMTiles)||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
        !std::memchr(c.url,0,sizeof(c.url))||!std::memchr(c.attribution,0,sizeof(c.attribution)))return false;
     for(const char* p=c.attribution;*p;++p)if(static_cast<unsigned char>(*p)<32||static_cast<unsigned char>(*p)==127)return false;
-    if(!c.url[0])return c.mode==Connectivity::Offline;
+    if(!c.url[0])return c.mode==Connectivity::Offline||!c.selected;
     return (c.type==OnlineType::PMTiles?valid_https_map_url(c.url):template_valid(c.url))&&c.attribution[0];
 }
 bool load_online_provider(unsigned slot,OnlineConfig& c){

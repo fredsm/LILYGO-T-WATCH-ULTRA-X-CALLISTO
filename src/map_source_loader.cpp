@@ -20,7 +20,7 @@ bool raster=true,active=false,local_available=false,remote_available=false,cance
 bool provider_allowed(const OnlineConfig& c){return c.selected&&c.url[0]&&(c.type==OnlineType::PNG?raster:c.type==OnlineType::MVT?vector_allowed:raster&&vector_allowed);}
 TileSource current=TileSource::None;
 TileKey key{};
-uint32_t generation=0,revision=1,network_retry_at=0;
+uint32_t generation=0,revision=1,network_retry_at[online_provider_count]{};
 TileStatus previous=TileStatus::Missing;
 bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=false;
 std::atomic<bool> cache_done{false};
@@ -70,7 +70,7 @@ bool start(TileSource s){
     if(s==TileSource::Offline){offline_tried=true;bool ok=request_tile(key,generation);if(!ok)previous=TileStatus::Retry;return ok;}
     if(s==TileSource::Online){
         online_tried=true;
-        if(network_retry_at&&int32_t(millis()-network_retry_at)<0)return false;
+        if(network_retry_at[provider_slot]&&int32_t(millis()-network_retry_at[provider_slot])<0)return false;
         return config&&online_request(*config,key,revision,raster,true);
     }
     return false;
@@ -104,7 +104,7 @@ uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& secon
 void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector){
     source_cancel();raster=allow_raster;vector_allowed=allow_vector;
     if(!providers){auto* p=storage_allocate(1024);if(p){providers=static_cast<OnlineConfig*>(p);new(providers) OnlineConfig{};new(providers+1) OnlineConfig{};}}
-    if(providers){providers[0]=first;providers[1]=second;providers[1].mode=first.mode;config=providers;}network_retry_at=0;
+    if(providers){providers[0]=first;providers[1]=second;providers[1].mode=first.mode;config=providers;}for(auto& deadline:network_retry_at)deadline=0;
 }
 void source_configure(const OnlineConfig& c,bool allow_raster){OnlineConfig disabled;disabled.selected=0;source_configure_providers(c,disabled,allow_raster,allow_raster);}
 bool select_provider(unsigned from){
@@ -117,12 +117,12 @@ bool source_request(TileKey k,uint32_t gen,bool local){
     drain();if(tile_pending()||online_pending()||cache_pending)return false;
     key=k;generation=gen;local_available=local;cancelled=false;previous=TileStatus::Missing;
     cache_tried=online_tried=offline_tried=false;
-    provider_slot=0;config=providers;remote_available=false;select_provider(0);
+    provider_slot=0;config=nullptr;remote_available=false;select_provider(0);
     const auto mode=providers?providers[0].mode:Connectivity::Offline;
     if(mode!=Connectivity::Online&&local&&start(TileSource::Offline)){active=true;return true;}
     if(start_cache()){active=true;return true;}
     if(remote_available&&start(TileSource::Online)){active=true;return true;}
-    if(remote_available){previous=TileStatus::Retry;if(!network_retry_at||int32_t(millis()-network_retry_at)>=0)network_retry_at=millis()+5000;}
+    if(remote_available){previous=TileStatus::Retry;if(!network_retry_at[provider_slot]||int32_t(millis()-network_retry_at[provider_slot])>=0)network_retry_at[provider_slot]=millis()+5000;}
     if(local&&!offline_tried&&start(TileSource::Offline)){active=true;return true;}
     // No eligible source is a completed miss, not an endlessly rejected submission.
     current=TileSource::None;active=true;return true;
@@ -145,7 +145,7 @@ bool source_poll(TileResult& out){
         if(next.status==TileStatus::Ready&&config)std::snprintf(next.attribution,sizeof(next.attribution),"%s",config->attribution);
         if(next.status==TileStatus::Ready&&online.revision==revision&&!cancelled&&storage_stats().media_generation==generation)enqueue_cache(online);
         std::free(online.data);
-        if(next.status==TileStatus::Retry||online.http==429)network_retry_at=millis()+(online.http==429?60000:5000);
+        if(next.status==TileStatus::Retry||online.http==429)network_retry_at[provider_slot]=millis()+(online.http==429?60000:5000);
     }else next.status=previous;
     if(cancelled||next.generation!=generation||storage_stats().media_generation!=generation){dispose(next);active=false;return false;}
     if(next.status==TileStatus::Ready&&next.pixels){out=next;active=false;return true;}
@@ -156,7 +156,7 @@ bool source_poll(TileResult& out){
         if(start(TileSource::Online))return false;
         previous=TileStatus::Retry;
     }
-    if(select_provider(provider_slot+1)){
+    if(config&&select_provider(provider_slot+1)){
         if(start_cache())return false;
         if(remote_available&&start(TileSource::Online))return false;
     }

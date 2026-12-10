@@ -1,3 +1,4 @@
+#include "../../src/map_download.h"
 #include "../../src/map_remote_archive.h"
 #include "../../src/map_online_config.h"
 #include <cstdio>
@@ -16,6 +17,11 @@ using namespace maps;
 int main(){
     uint64_t total=0;CHECK(parse_map_content_range("bytes 0-126/999",0,127,total)&&total==999);
     CHECK(!parse_map_content_range("bytes 0-127/999",0,127,total));CHECK(!parse_map_content_range("bytes 0-126/*",0,127,total));
+    DownloadRequest request;std::strcpy(request.url,"https://maps.example.org/nc.pmtiles");std::strcpy(request.destination,"/maps/mapsdata/NC/nc.pmtiles");
+    CHECK(valid_download_request(request));std::strcpy(request.destination,"/maps/mapsdata/../nc.pmtiles");CHECK(!valid_download_request(request));
+    std::strcpy(request.destination,"/maps/inbox/nc.pmtiles");CHECK(!valid_download_request(request));
+    CHECK(parse_map_content_range("bytes 4294967296-4294967422/8589934592",4294967296ULL,127,total)&&total==8589934592ULL);
+    CHECK(!parse_map_content_range("bytes 0-126/127",UINT64_MAX,127,total));
     OnlineConfig c;CHECK(!load_online_config(c)&&c.mode==Connectivity::Offline);
     c.mode=Connectivity::Auto;CHECK(!valid_online_config(c));
     std::strcpy(c.url,"https://maps.example.org/tiles/{z}/{x}/{y}.png");
@@ -48,6 +54,12 @@ int main(){
     CHECK(!online_zoom_mask(copy,true));
     copy.mode=Connectivity::Auto;CHECK(online_zoom_mask(copy,true)==((1u<<19)-1));
     CHECK(!online_zoom_mask(copy,false));
+    OnlineConfig second=copy;second.type=OnlineType::MVT;second.min_zoom=10;second.max_zoom=12;
+    std::strcpy(second.url,"https://maps.example.org/vector/{z}/{x}/{y}.pbf");
+    CHECK(save_online_provider(1,second));OnlineConfig saved_second;CHECK(load_online_provider(1,saved_second)&&saved_second.type==OnlineType::MVT);
+    CHECK(providers_zoom_mask(copy,saved_second,false,true)==((1u<<10)|(1u<<11)|(1u<<12)));
+    second.type=OnlineType::PMTiles;std::strcpy(second.url,"https://maps.example.org/world.pmtiles");CHECK(valid_online_config(second));
+    CHECK(online_tile_url(second,{10,1,1},url,sizeof(url))&&!std::strcmp(url,second.url));
     sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
     static const uint8_t png[]={
 #include "../../src/sim/mock/map_tile.inc"
