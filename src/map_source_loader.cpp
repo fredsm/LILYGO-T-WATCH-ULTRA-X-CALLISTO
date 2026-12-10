@@ -43,7 +43,7 @@ bool start_cache(){
     auto* job=new(p) CacheRead{*config,key,generation};
     cache_result=TileResult{};cache_result.key=key;cache_result.generation=generation;
     cache_done.store(false,std::memory_order_relaxed);cache_pending=true;
-    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete)){cache_pending=false;return false;}
+    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete)){cache_pending=false;previous=TileStatus::Retry;return false;}
     current=TileSource::Cache;return true;
 }
 bool write_cache(const char*,const void* payload,size_t size){
@@ -63,7 +63,7 @@ void enqueue_cache(const OnlineResult& online){
 bool network_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 bool start(TileSource s){
     current=s;
-    if(s==TileSource::Offline){offline_tried=true;return request_tile(key,generation);}
+    if(s==TileSource::Offline){offline_tried=true;bool ok=request_tile(key,generation);if(!ok)previous=TileStatus::Retry;return ok;}
     if(s==TileSource::Online){
         online_tried=true;
         if(network_retry_at&&int32_t(millis()-network_retry_at)<0)return false;
@@ -128,11 +128,11 @@ bool source_poll(TileResult& out){
         next.status=online.status;next.pixels=online.pixels;
         if(online.revision!=revision||online.key!=key)next.status=TileStatus::Cancelled;
         if(next.status==TileStatus::Ready&&config)std::snprintf(next.attribution,sizeof(next.attribution),"%s",config->attribution);
-        if(next.status==TileStatus::Ready&&online.revision==revision&&!cancelled)enqueue_cache(online);
+        if(next.status==TileStatus::Ready&&online.revision==revision&&!cancelled&&storage_stats().media_generation==generation)enqueue_cache(online);
         std::free(online.data);
         if(next.status==TileStatus::Retry||online.http==429)network_retry_at=millis()+(online.http==429?60000:5000);
     }else next.status=previous;
-    if(cancelled||next.generation!=generation){dispose(next);active=false;return false;}
+    if(cancelled||next.generation!=generation||storage_stats().media_generation!=generation){dispose(next);active=false;return false;}
     if(next.status==TileStatus::Ready&&next.pixels){out=next;active=false;return true;}
     dispose(next);
     if(next.status==TileStatus::Retry||next.status==TileStatus::Cancelled)previous=TileStatus::Retry;

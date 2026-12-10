@@ -26,8 +26,7 @@ bool pending=false;
 std::atomic<bool> session_running{false},session_stop{false};
 std::atomic<Job*> queued{nullptr};
 std::atomic_flag admission=ATOMIC_FLAG_INIT;
-constexpr uint32_t idle_ms=2500,session_ms=45000;
-constexpr unsigned session_tiles=12;
+
 OnlineResult result;
 bool policy_allowed(){
     return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;
@@ -51,7 +50,7 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     char url[320];if(!online_tile_url(job.config,job.key,url,sizeof(url)))return TileStatus::Invalid;
     if(!allowed())return TileStatus::Cancelled;
     if(!allowed()||!network_access_url("Maps",url))return TileStatus::Cancelled;
-    if(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024)return TileStatus::Retry;
+    if(!client&&(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024))return TileStatus::Retry;
     esp_http_client_config_t cfg{};
     result.cacheable=job.config.cache_enabled!=0;
     cfg.event_handler=header_event;
@@ -108,6 +107,9 @@ void worker(void*){
     // The same task owns the radio lease and TLS handle throughout.
     // UI publishes at most one job and does not touch either resource.
     for(;;){
+        // Test expiry before taking another job, not only after processing it.
+        if(session_stop.load(std::memory_order_acquire)||!policy_allowed()||
+           online_session_expired(millis(),started,last,served))session_stop.store(true,std::memory_order_release);
         auto* job=queued.exchange(nullptr,std::memory_order_acq_rel);
         if(job){
             if(!allowed())result.status=TileStatus::Cancelled;
@@ -124,8 +126,7 @@ void worker(void*){
             done.store(true,std::memory_order_release);
         }
         if(session_stop.load(std::memory_order_acquire)||!policy_allowed()||
-            served>=session_tiles||uint32_t(millis()-started)>=session_ms||
-            uint32_t(millis()-last)>=idle_ms){
+            online_session_expired(millis(),started,last,served)){
             // Close admission before draining a request racing with expiry.
             // The UI never publishes while session_stop is set.
             session_stop.store(true,std::memory_order_release);
@@ -144,6 +145,31 @@ void worker(void*){
 }
 #endif
 }
+bool online_session_expired(uint32_t now,uint32_t started,uint32_t last,unsigned served){
+    return served>=online_session_tiles||uint32_t(now-started)>=online_session_ms||uint32_t(now-last)>=online_idle_ms;
+}
+#ifdef TWATCH_SIMULATOR
+namespace {bool sim_deferred=false,sim_decode=false,sim_cache=false;}
+void online_sim_defer(bool defer){sim_deferred=defer;}
+bool online_sim_complete(TileStatus status,const uint8_t* data,size_t bytes,int http){
+    if(!pending||done.load())return false;
+    result.status=status;result.http=http;
+    if(status==TileStatus::Ready){
+        if(!data||bytes<45||bytes>max_png_bytes)result.status=TileStatus::Invalid;
+        else if(sim_decode){
+            result.status=decode_png(data,bytes,result.pixels);
+            if(result.status==TileStatus::Ready&&sim_cache){
+                result.data=static_cast<uint8_t*>(storage_allocate(bytes<1024?1024:bytes));
+                if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;result.cacheable=true;}
+            }
+        }else{
+            result.data=static_cast<uint8_t*>(storage_allocate(bytes<1024?1024:bytes));
+            if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;}else result.status=TileStatus::Retry;
+        }
+    }
+    done.store(true,std::memory_order_release);return true;
+}
+#endif
 TileStatus online_http_status(int code,int64_t length){
     if(code==404||code==410)return TileStatus::Missing;
     if(code==429||code>=500||code<=0)return TileStatus::Retry;
@@ -154,7 +180,8 @@ bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,boo
     if(pending||!online_eligible(config,key,raster_allowed)||!policy_allowed())return false;
 #ifdef TWATCH_SIMULATOR
     result=OnlineResult{};result.key=key;result.revision=revision;
-    cancelled.store(false);session_stop.store(false);done.store(true);result.status=TileStatus::Retry;pending=true;return true;
+    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=config.cache_enabled;pending=true;
+    if(!sim_deferred)online_sim_complete(TileStatus::Retry);return true;
 #else
     if(admission.test_and_set(std::memory_order_acquire))return false;
     struct Gate{~Gate(){admission.clear(std::memory_order_release);}} gate;

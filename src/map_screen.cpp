@@ -604,7 +604,7 @@ static void on_tile_timer(lv_timer_t *)
 {
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
         bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
-        if(has_view||loaded_tiles||waiting_tiles||retry_waiting)hide_tiles();
+        if(has_view||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
         return;
     }

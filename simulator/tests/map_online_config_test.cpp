@@ -6,6 +6,8 @@
 #include "../../src/map_online_cache.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
+#include "../../src/network_access.h"
+#include "../../src/radio_manager.h"
 #include <cstdlib>
 #include <cstring>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
@@ -67,5 +69,38 @@ int main(){
     source_configure(copy,false);CHECK(source_request(k,gen,false)&&source_poll(tile)&&tile.status==TileStatus::Missing&&!tile.pixels);
     source_configure(copy,true);CHECK(source_request(k,gen,false));source_cancel();CHECK(storage_sim_pump());CHECK(!source_poll(tile)&&!source_pending());
     {StorageAccess lease;CHECK(bool(lease));CHECK(online_cache_clear());CHECK(online_cache_read(copy,k,data,bytes)==TileStatus::Missing);}
-    storage_sim_defer(false);return 0;
+    CHECK(!online_session_expired(2499,0,0,1));
+    CHECK(online_session_expired(2500,0,0,1));
+    CHECK(online_session_expired(45000,0,44999,1));
+    CHECK(online_session_expired(100,0,99,12));
+    CHECK(!online_session_expired(10,UINT32_MAX-100,UINT32_MAX-100,1));
+    CHECK(online_session_expired(2500,UINT32_MAX-100,UINT32_MAX-100,1));
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Auto);
+    CHECK(network_access_set_enabled(true));
+    copy.mode=Connectivity::Online;copy.cache_enabled=0;
+    online_sim_defer(true);source_configure(copy,true);
+    CHECK(source_request(k,gen,false)&&online_pending());
+    CHECK(!source_request({1,1,1},gen,false));
+    CHECK(online_sim_complete(TileStatus::Ready,png,sizeof(png),200));
+    CHECK(source_poll(tile)&&tile.status==TileStatus::Ready&&tile.pixels);std::free(tile.pixels);
+    CHECK(source_request(k,gen,false));source_cancel(false);
+    CHECK(online_sim_complete(TileStatus::Ready,png,sizeof(png),200));CHECK(!source_poll(tile)&&!source_pending());
+    CHECK(source_request(k,gen,false));CHECK(network_access_set_enabled(false));
+    CHECK(online_sim_complete(TileStatus::Ready,png,sizeof(png),200));
+    CHECK(source_poll(tile)&&tile.status==TileStatus::Retry&&!tile.pixels);
+    CHECK(!online_request(copy,k,10,true));
+    CHECK(network_access_set_enabled(true));
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Off);
+    CHECK(!online_request(copy,k,11,true));
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Auto);
+    source_configure(copy,true);
+    CHECK(source_request(k,gen,false)&&online_pending());
+    storage_media_removed();
+    CHECK(online_sim_complete(TileStatus::Ready,png,sizeof(png),200));
+    CHECK(!source_poll(tile)&&!source_pending());
+    const auto no_sd_gen=storage_stats().media_generation;
+    CHECK(source_request(k,no_sd_gen,false)&&online_pending());
+    CHECK(online_sim_complete(TileStatus::Ready,png,sizeof(png),200));
+    CHECK(source_poll(tile)&&tile.status==TileStatus::Ready&&tile.pixels);std::free(tile.pixels);
+    source_cancel();online_sim_defer(false);storage_sim_defer(false);return 0;
 }
