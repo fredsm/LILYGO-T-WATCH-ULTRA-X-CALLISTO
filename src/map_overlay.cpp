@@ -218,7 +218,7 @@ GpxStatus parse_kml(const char* data,size_t size,GpxData& out){
     if(!ok){reset(out);return sink.limit?GpxStatus::Limit:GpxStatus::Invalid;}return GpxStatus::Ready;
 }
 GpxStatus load_overlay(const char* path,GpxData& out){
-    reset(out);if(!valid_folder(path)||!in_folder(path,"/map")||in_folder(path,"/map/inbox"))return GpxStatus::Invalid;
+    reset(out);if(!map_data_path(path))return GpxStatus::Invalid;
     const char* ext=std::strrchr(path,'.');if(!ext)return GpxStatus::Invalid;
     if(!std::strcmp(ext,".gpx"))return load_gpx(path,out);
     bool json=!std::strcmp(ext,".geojson");if(!json&&std::strcmp(ext,".kml"))return GpxStatus::Invalid;

@@ -43,5 +43,12 @@ int main(){
     CHECK(map_profile_name(0,name,sizeof(name))&&!std::strcmp(name,"Home"));
     CHECK(load_map_profile(0,name,restored_scope,restored)&&restored.items[0].priority==70);
     CHECK(delete_map_profile(0)&&!map_profile_name(0,name,sizeof(name)));
+    CHECK(valid_folder("/maps/mapsdata/World")&&valid_archive_path("/maps/mapsdata/World/world.pmtiles"));
+    CHECK(!valid_folder("/maps/index")&&!valid_folder("/maps/cache")&&!valid_folder("/maps/mapsdata/../index"));
+    CHECK(!map_data_path("/maps/inbox/a.gpx")&&map_inbox_path("/maps/inbox/a.gpx"));
+    auto file=SD.open("/maps/mapsdata/World/world.pmtiles",FILE_WRITE);CHECK(bool(file));file.close();
+    Scope mixed;std::strcpy(mixed.primary,"/maps/mapsdata");mixed.count=1;std::strcpy(mixed.additional[0],"/map/India");
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(mixed,cat)&&cat.count==2);}
+    CHECK(save_map_settings(mixed,rules)&&load_map_settings(restored_scope,restored)&&!std::strcmp(restored_scope.primary,mixed.primary));
     return 0;
 }

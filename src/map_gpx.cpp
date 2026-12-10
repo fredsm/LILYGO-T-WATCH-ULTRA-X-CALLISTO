@@ -128,7 +128,7 @@ GpxStatus parse_gpx(GpxRead read,void* ctx,GpxData& out){
     if(!ok){reset(out);return limit?GpxStatus::Limit:GpxStatus::Invalid;}return GpxStatus::Ready;
 }
 GpxStatus load_gpx(const char* path,GpxData& out){
-    reset(out);if(!valid_folder(path)||!in_folder(path,"/map")||in_folder(path,"/map/inbox"))return GpxStatus::Invalid;
+    reset(out);if(!map_data_path(path))return GpxStatus::Invalid;
     size_t n=std::strlen(path);if(n<4||std::strcmp(path+n-4,".gpx"))return GpxStatus::Invalid;
     StorageAccess lease;if(!lease)return GpxStatus::Unavailable;
     auto file=SD.open(path,FILE_READ);if(!file)return GpxStatus::Unavailable;

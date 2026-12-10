@@ -72,15 +72,22 @@ void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsi
     }))out.missing=true;
 }
 }
+const char* map_folder_root(const char* path){
+    if(in_folder(path,map_data_root))return map_data_root;
+    if(in_folder(path,map_inbox_root))return map_inbox_root;
+    if(in_folder(path,legacy_map_root))return legacy_map_root;
+    return nullptr;
+}
+bool map_inbox_path(const char* path){return in_folder(path,map_inbox_root)||in_folder(path,"/map/inbox");}
+bool map_data_path(const char* path){return valid_folder(path)&&!map_inbox_path(path);}
 bool valid_folder(const char* path){
-    if(!path)return false;size_t n=std::strlen(path);
-    if(n>=scope_path_capacity||std::strncmp(path,"/map",4)||(path[4]&&path[4]!='/'))return false;
-    const char* p=path+4;
+    const char* root=map_folder_root(path);if(!root||std::strlen(path)>=scope_path_capacity)return false;
+    const char* p=path+std::strlen(root);
     while(*p){++p;const char* end=std::strchr(p,'/');size_t len=end?size_t(end-p):std::strlen(p);if(!segment(p,len))return false;p+=len;}
     return true;
 }
 bool valid_archive_path(const char* path){
-    return valid_folder(path)&&std::strncmp(path,"/map/",5)==0&&ends(path,".pmtiles")&&std::strlen(std::strrchr(path,'/')+1)>8;
+    return valid_folder(path)&&std::strcmp(path,map_folder_root(path))&&ends(path,".pmtiles")&&std::strlen(std::strrchr(path,'/')+1)>8;
 }
 bool in_folder(const char* path,const char* folder){if(!path||!folder)return false;size_t n=std::strlen(folder);return !std::strncmp(path,folder,n)&&(path[n]==0||path[n]=='/');}
 bool valid_scope(const Scope& s){
@@ -108,7 +115,7 @@ bool save_scope(const Scope& s){
     bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);p.end();return ok;
 }
 namespace {
-bool valid_rule(const LayerRule& r){return std::memchr(r.path,0,sizeof(r.path))&&valid_folder(r.path)&&std::strncmp(r.path,"/map/",5)==0&&r.priority<=100;}
+bool valid_rule(const LayerRule& r){return std::memchr(r.path,0,sizeof(r.path))&&map_data_path(r.path)&&std::strcmp(r.path,map_folder_root(r.path))&&r.priority<=100;}
 bool valid_rules(const LayerRules& r){if(r.version!=1||r.count>scoped_limit)return false;for(unsigned i=0;i<r.count;++i){if(!valid_rule(r.items[i]))return false;for(unsigned j=0;j<i;++j)if(!std::strcmp(r.items[i].path,r.items[j].path))return false;}return true;}
 }
 bool load_layer_rules(LayerRules& r){

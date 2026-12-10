@@ -92,7 +92,7 @@ bool manage_pack(const PackOperation& op,PackOutcome& out){
     if(!std::memchr(dst,0,sizeof(op.destination))||!valid_archive_path(dst)||!std::strcmp(src,dst))return result(out,false,"Invalid destination.");
     if(op.action==PackAction::Rename&&!same_parent(src,dst))return result(out,false,"Rename must stay in the same folder.");
     if(op.action==PackAction::Import){
-        if(!in_folder(src,"/map/inbox")||in_folder(dst,"/map/inbox"))return result(out,false,"Import requires a source in /map/inbox.");
+        if(!map_inbox_path(src)||map_inbox_path(dst))return result(out,false,"Import requires a staged inbox source.");
         if(!inspect(src,out.details)||!out.details.compatible||!out.details.root_valid)return result(out,false,"Import requires a compatible verified header and root.");
     }
     char parent[scope_path_capacity];std::snprintf(parent,sizeof(parent),"%s",dst);*std::strrchr(parent,'/')=0;
