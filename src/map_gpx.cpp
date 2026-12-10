@@ -1,0 +1,141 @@
+#include "map_gpx.h"
+#include "map_scope.h"
+#include "storage_manager.h"
+#include <SD.h>
+#include <cstring>
+#include <cstdlib>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <new>
+namespace maps {
+namespace {
+struct Reader {
+    GpxRead read;void* ctx;uint8_t buf[1024];size_t pos=0,len=0,total=0;bool limit=false,bad=false;
+    int next(){
+        if(pos==len){len=read(ctx,buf,sizeof(buf));pos=0;if(len>sizeof(buf)){bad=true;return -1;}if(!len)return -1;
+            total+=len;if(total>gpx_file_limit){limit=true;return -1;}}
+        int c=buf[pos++];if(!c){bad=true;return -1;}return c;
+    }
+};
+bool space(int c){return c==' '||c=='\t'||c=='\r'||c=='\n';}
+bool namechar(int c){return c>0&&(std::isalnum(static_cast<unsigned char>(c))||c=='_'||c=='-'||c==':'||c=='.');}
+const char* local(const char* s){const char* p=std::strrchr(s,':');return p?p+1:s;}
+bool number(const char* s,double& out){
+    if(!*s)return false;const char* p=s;if(*p=='-'||*p=='+')++p;
+    bool digit=false;while(*p>='0'&&*p<='9'){digit=true;++p;}if(*p=='.'){++p;while(*p>='0'&&*p<='9'){digit=true;++p;}}
+    if(!digit||*p)return false;char* end=nullptr;out=std::strtod(s,&end);return end&&!*end&&std::isfinite(out);
+}
+enum class Kind:uint8_t{Other,Root,Track,Route,Segment,TrackPoint,RoutePoint,Waypoint,Name};
+struct Frame {char tag[48]{};Kind kind=Kind::Other;};
+struct Parser {
+    Reader in;GpxData& out;Frame stack[24];unsigned depth=0;bool root=false,closed=false,break_next=true;
+    int line=-1,waypoint=-1;char* text=nullptr;unsigned text_len=0;bool limited=false;
+    bool skip_until(const char* suffix){
+        unsigned n=std::strlen(suffix),match=0;int c;
+        while((c=in.next())>=0){if(c==suffix[match]){if(++match==n)return true;}else match=c==suffix[0]?1:0;}return false;
+    }
+    bool start(const char* tag,bool has_lat,bool has_lon,double lat,double lon,bool self){
+        if(depth>=24){limited=true;return false;}
+        Kind parent=depth?stack[depth-1].kind:Kind::Other,k=Kind::Other;
+        const char* n=local(tag);
+        if(!depth){if(root||closed||std::strcmp(n,"gpx"))return false;root=true;k=Kind::Root;}
+        else if(parent==Kind::Root&&(!std::strcmp(n,"trk")||!std::strcmp(n,"rte"))){
+            if(out.line_count>=gpx_route_limit){limited=true;return false;}
+            k=!std::strcmp(n,"trk")?Kind::Track:Kind::Route;line=int(out.line_count++);
+            auto& l=out.lines[line];l=GpxLine{};l.first=out.count;l.track=k==Kind::Track;break_next=true;
+        }else if(parent==Kind::Track&&!std::strcmp(n,"trkseg")){k=Kind::Segment;break_next=true;}
+        else if(parent==Kind::Segment&&!std::strcmp(n,"trkpt"))k=Kind::TrackPoint;
+        else if(parent==Kind::Route&&!std::strcmp(n,"rtept"))k=Kind::RoutePoint;
+        else if(parent==Kind::Root&&!std::strcmp(n,"wpt"))k=Kind::Waypoint;
+        if(k==Kind::TrackPoint||k==Kind::RoutePoint||k==Kind::Waypoint){
+            RoutePoint p;if(!has_lat||!has_lon||!route_point(lat,lon,p))return false;
+            if(k==Kind::Waypoint){
+                if(out.waypoint_count>=gpx_waypoint_limit){limited=true;return false;}
+                waypoint=int(out.waypoint_count++);out.waypoints[waypoint]=GpxWaypoint{};out.waypoints[waypoint].point=p;
+            }else{
+                if(line<0||out.count>=out.capacity||out.count>=route_point_limit){limited=true;return false;}
+                p.starts_segment=break_next;break_next=false;out.points[out.count++]=p;++out.lines[line].count;
+            }
+        }
+        if(!std::strcmp(n,"name")){
+            if((parent==Kind::Track||parent==Kind::Route)&&line>=0)text=out.lines[line].name;
+            else if(parent==Kind::Waypoint&&waypoint>=0)text=out.waypoints[waypoint].name;
+            if(text){k=Kind::Name;text_len=0;text[0]=0;}
+        }
+        auto& f=stack[depth++];std::snprintf(f.tag,sizeof(f.tag),"%s",tag);f.kind=k;
+        return !self||end(tag);
+    }
+    bool end(const char* tag){
+        if(!depth||std::strcmp(stack[depth-1].tag,tag))return false;
+        Kind k=stack[--depth].kind;
+        if(k==Kind::Name){if(text){while(text_len&&space(text[text_len-1]))--text_len;text[text_len]=0;}text=nullptr;}
+        if(k==Kind::Track||k==Kind::Route){if(line>=0&&!out.lines[line].count)--out.line_count;line=-1;}
+        if(k==Kind::Waypoint)waypoint=-1;
+        if(k==Kind::Root)closed=true;
+        return true;
+    }
+    bool tag(){
+        int c=in.next();if(c<0)return false;
+        if(c=='?')return skip_until("?>");
+        if(c=='!'){
+            // No DTD, external entities or CDATA. Only bounded comments.
+            if(in.next()!='-'||in.next()!='-')return false;return skip_until("-->");
+        }
+        bool closing=c=='/';if(closing)c=in.next();
+        char tag[48];unsigned n=0;while(namechar(c)){if(n+1>=sizeof(tag)){limited=true;return false;}tag[n++]=char(c);c=in.next();}tag[n]=0;if(!n)return false;
+        while(space(c))c=in.next();
+        if(closing)return c=='>'&&end(tag);
+        bool lat=false,lon=false;double a=0,b=0;
+        while(c!='>'&&c!='/'){
+            char attr[48];n=0;while(namechar(c)){if(n+1>=sizeof(attr)){limited=true;return false;}attr[n++]=char(c);c=in.next();}attr[n]=0;if(!n)return false;
+            while(space(c))c=in.next();if(c!='=')return false;c=in.next();while(space(c))c=in.next();
+            if(c!='\''&&c!='"')return false;int quote=c;char value[64];unsigned used=0;bool overflow=false;
+            while((c=in.next())>=0&&c!=quote){if(c=='<')return false;if(used+1<sizeof(value))value[used++]=char(c);else overflow=true;}
+            if(c!=quote)return false;value[used]=0;
+            if(!std::strcmp(attr,"lat")){if(lat||overflow||!number(value,a))return false;lat=true;}
+            if(!std::strcmp(attr,"lon")){if(lon||overflow||!number(value,b))return false;lon=true;}
+            c=in.next();if(c!='>'&&c!='/'&&!space(c))return false;while(space(c))c=in.next();
+        }
+        bool self=c=='/';if(self&&in.next()!='>')return false;
+        return start(tag,lat,lon,a,b,self);
+    }
+    bool run(){
+        int c=in.next();if(c==0xef){if(in.next()!=0xbb||in.next()!=0xbf)return false;c=in.next();}
+        for(;c>=0;c=in.next()){
+            if(c=='<'){if(!tag())return false;}
+            else if(!depth){if(!space(c))return false;}
+            else if(text&&depth&&stack[depth-1].kind==Kind::Name){
+                if(c=='&'){
+                    char e[8];unsigned n=0;while((c=in.next())>=0&&c!=';'&&n<sizeof(e)-1)e[n++]=char(c);e[n]=0;
+                    if(c!=';')return false;
+                    if(!std::strcmp(e,"amp"))c='&';else if(!std::strcmp(e,"lt"))c='<';else if(!std::strcmp(e,"gt"))c='>';else if(!std::strcmp(e,"quot"))c='"';else if(!std::strcmp(e,"apos"))c='\'';else c='?';
+                }
+                if(c>=32&&c<127&&text_len<63&&(!space(c)||text_len)){text[text_len++]=char(c);text[text_len]=0;}
+            }
+        }
+        return root&&closed&&!depth&&!in.bad&&!in.limit;
+    }
+};
+void reset(GpxData& out){out.count=out.line_count=out.waypoint_count=0;}
+size_t file_read(void* context,uint8_t* data,size_t n){return static_cast<File*>(context)->read(data,n);}
+}
+GpxStatus parse_gpx(GpxRead read,void* ctx,GpxData& out){
+    reset(out);if(!read||!out.points||!out.capacity||out.capacity>route_point_limit)return GpxStatus::Invalid;
+    // Allocate parser state in PSRAM rather than consuming the storage task stack.
+    auto* mem=storage_allocate(sizeof(Parser));if(!mem)return GpxStatus::Unavailable;
+    auto* p=new(mem) Parser{{read,ctx},out};bool ok=p->run();bool limit=p->limited||p->in.limit;p->~Parser();std::free(mem);
+    if(!ok){reset(out);return limit?GpxStatus::Limit:GpxStatus::Invalid;}return GpxStatus::Ready;
+}
+GpxStatus load_gpx(const char* path,GpxData& out){
+    reset(out);if(!valid_folder(path)||!in_folder(path,"/map")||in_folder(path,"/map/inbox"))return GpxStatus::Invalid;
+    size_t n=std::strlen(path);if(n<4||std::strcmp(path+n-4,".gpx"))return GpxStatus::Invalid;
+    StorageAccess lease;if(!lease)return GpxStatus::Unavailable;
+    auto file=SD.open(path,FILE_READ);if(!file)return GpxStatus::Unavailable;
+    if(file.size()>gpx_file_limit){file.close();return GpxStatus::Limit;}
+    const auto expected=file.size();auto status=parse_gpx(file_read,&file,out);
+    // File::read can report an early EOF; require full byte consumption.
+    if(status==GpxStatus::Ready&&file.position()!=expected){reset(out);status=GpxStatus::Invalid;}
+    file.close();return status;
+}
+}
