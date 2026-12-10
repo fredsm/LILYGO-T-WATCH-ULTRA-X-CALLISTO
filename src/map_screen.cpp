@@ -10,6 +10,7 @@
 #include <new>
 #include "map_screen.h"
 #include "map_saved_places_screen.h"
+#include "map_search_screen.h"
 #include "map_manager_screen.h"
 #include "map_scope.h"
 #include "map_overlay_loader.h"
@@ -87,6 +88,7 @@ static float* route_cumulative=nullptr;
 static maps::Guidance* guidance=nullptr;
 static lv_obj_t* trails_btn=nullptr;
 static lv_obj_t* places_btn=nullptr;
+static lv_obj_t* search_btn=nullptr;
 static lv_obj_t* route_picker=nullptr;
 static uint32_t last_guidance_ms=0;
 static uint32_t overlay_retry_at=0;
@@ -405,7 +407,7 @@ static void show_obj(lv_obj_t* o,bool visible){
 }
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
     show_obj(nav_badge,gps_origin||observation_origin);
-    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);show_obj(trails_btn,gps_origin);show_obj(places_btn,gps_origin&&tool_policy_enabled("tool:gps/savedplaces"));
+    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);show_obj(trails_btn,gps_origin);show_obj(places_btn,gps_origin&&tool_policy_enabled("tool:gps/savedplaces"));show_obj(search_btn,gps_origin);
     show_obj(crosshair,gps_origin);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
@@ -958,6 +960,7 @@ void map_screen_create()
     lv_obj_add_event_cb(region_btn,[](lv_event_t*){map_manager_show();},LV_EVENT_LONG_PRESSED,nullptr);
     lv_obj_add_event_cb(info_badge,[](lv_event_t*){map_manager_show();},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_flag(info_badge,LV_OBJ_FLAG_CLICKABLE);
+    search_btn=map_button("Search",-110,[](lv_event_t*){map_search_show();});lv_obj_align(search_btn,LV_ALIGN_CENTER,-110,-115);
     places_btn=map_button("Places",110,[](lv_event_t*){saved_places_show_from_map();});lv_obj_align(places_btn,LV_ALIGN_CENTER,110,-115);
     pin_center_btn=map_button("Pin center",0,on_pin_center);
     lv_obj_add_event_cb(pin_center_btn,[](lv_event_t*){if(gps_origin)saved_places_save_coordinate(has_target?target.lat:s_last_lat,has_target?target.lon:s_last_lon);},LV_EVENT_LONG_PRESSED,nullptr);
@@ -993,7 +996,7 @@ bool map_screen_is_active()
 
 void map_screen_show(){history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
 void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(map_manager_back())return true;if(!map_screen_is_active())return false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
+bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
 void map_screen_stop(){route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {

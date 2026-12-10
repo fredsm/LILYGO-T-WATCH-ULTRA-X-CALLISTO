@@ -1,8 +1,11 @@
 #include "../../src/map_search_index.h"
+#include "../../src/map_search.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <new>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
 static void u32(uint8_t* p,uint32_t n){for(unsigned i=0;i<4;++i)p[i]=uint8_t(n>>(8*i));}
@@ -18,5 +21,10 @@ int main(){
     count=0;SearchReport cancelled;CHECK(!search_index_file(path,"Trail",nullptr,hits,2,count,cancelled,[](void*){return true;}));CHECK(cancelled.cancelled&&!count);
     records[1][12]='X';f=SD.open(path,FILE_WRITE);CHECK(f.write(header,sizeof(header))==sizeof(header));CHECK(f.write(&records[0][0],sizeof(records))==sizeof(records));f.close();
     count=0;SearchReport bad;CHECK(!search_index_file(path,"Trail",nullptr,hits,2,count,bad)&&!count&&bad.invalid==1);
+    auto* mem=storage_allocate(sizeof(SearchResults));CHECK(mem);auto* result=new(mem) SearchResults{};
+    SearchRequest req;std::strcpy(req.query,"Trail");GeographicLocation loc;loc.source=LocationSource::Saved;std::strcpy(loc.name,"Trail");
+    CHECK(search_add_location(req,*result,loc));loc.source=LocationSource::Map;CHECK(search_add_location(req,*result,loc));CHECK(result->count==2&&result->hits[0].location.source==LocationSource::Saved);
+    req.filter=SearchFilter::Personal;loc.source=LocationSource::Imported;CHECK(!search_add_location(req,*result,loc));
+    CHECK(search_coordinate("35.5, -80.8",loc)&&loc.point.lat_e7==355000000&&loc.point.lon_e7==-808000000);CHECK(!search_coordinate("91,0",loc));std::free(mem);
     return 0;
 }
