@@ -19,6 +19,7 @@
 #include "map_pmtiles_provider.h"
 #include "map_tile_loader.h"
 #include "map_source_loader.h"
+#include "vault_manager.h"
 #include "network_access.h"
 #include "radio_manager.h"
 #include "map_png_decoder.h"
@@ -71,6 +72,8 @@ static bool history_origin=false;
 static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
 static bool media_available=false;
+static uint32_t map_vault_epoch=0;
+static bool map_auth_configured=false;
 static bool source_available=false,online_configured=false,online_policy_ready=false;
 static bool scoped_metadata_wait=false;
 static unsigned loaded_tiles=0;
@@ -242,6 +245,7 @@ static void hide_tiles(){
 }
 static void configure_sources(){
     maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);maps::Scope scope;maps::load_scope(scope);
+    map_auth_configured=(online.selected&&maps::map_auth_active(online.auth))||(second.selected&&maps::map_auth_active(second.auth));map_vault_epoch=vault::session_epoch();
     maps::source_configure_providers(online,second,scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap==maps::BasemapPreference::Hybrid);
 }
 static bool online_allowed_now(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
@@ -690,6 +694,7 @@ static void on_recentre(lv_event_t *)
 
 static void on_tile_timer(lv_timer_t *)
 {
+    if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
         bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
         if(has_view||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();

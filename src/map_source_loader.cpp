@@ -173,6 +173,7 @@ bool source_poll(TileResult& out){
         if(next.pixels){composed.pixels=next.pixels;next.pixels=nullptr;}
         if(next.status==TileStatus::Ready)add_credit(next.attribution);
         if(current==TileSource::Cache&&next.status!=TileStatus::Ready&&remote_available&&!online_tried&&start(TileSource::Online))return false;
+        if(!composed.pixels){composed.status=TileStatus::Retry;out=composed;composed=TileResult{};active=composing=false;return true;}
         if(next_overlay())return false;
         out=composed;composed=TileResult{};active=composing=false;return true;
     }

@@ -15,6 +15,15 @@
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
 int main(){
+    MapAuth auth;CHECK(valid_map_auth(auth)&&!map_auth_active(auth));
+    std::strcpy(auth.reference,"maps-provider-homeserver");CHECK(valid_map_auth(auth)&&map_auth_active(auth));
+    MapAuth other_auth=auth;CHECK(map_auth_equal(auth,other_auth));std::strcpy(other_auth.reference,"bad reference");CHECK(!valid_map_auth(other_auth)&&!map_auth_equal(auth,other_auth));
+    char origin[129];CHECK(map_auth_origin("https://maps.example.org/tiles/1/0/0.png",origin,sizeof(origin))&&!std::strcmp(origin,"https://maps.example.org"));
+    CHECK(!map_auth_origin("https://maps.example.org@evil.example.org/tile",origin,sizeof(origin)));
+    CHECK(!map_auth_origin("http://maps.example.org/tile",origin,sizeof(origin)));
+    CHECK(map_auth_header_name("Authorization")&&map_auth_header_name("X-API-Key"));
+    for(const char* name:{"hOsT","Range","IF-MATCH","Cookie","Content-Length","Transfer-Encoding","Accept-Encoding","X Bad","X\r\nInjected"})CHECK(!map_auth_header_name(name));
+    CHECK(map_auth_header_value("Bearer sample-token")&&!map_auth_header_value("value\r\nX: injected"));
     uint64_t total=0;CHECK(parse_map_content_range("bytes 0-126/999",0,127,total)&&total==999);
     CHECK(!parse_map_content_range("bytes 0-127/999",0,127,total));CHECK(!parse_map_content_range("bytes 0-126/*",0,127,total));
     DownloadRequest request;std::strcpy(request.url,"https://maps.example.org/nc.pmtiles");std::strcpy(request.destination,"/maps/mapsdata/NC/nc.pmtiles");
@@ -34,6 +43,7 @@ int main(){
     CHECK(!std::strcmp(url,"https://maps.example.org/tiles/12/500/600.png"));
     CHECK(!online_eligible(c,{12,500,600},false));CHECK(!online_tile_url(c,{12,4096,0},url,sizeof(url)));
     CHECK(!online_tile_url(c,{12,500,600},url,8));
+    c.auth=auth;CHECK(save_online_config(c));OnlineConfig auth_copy;CHECK(load_online_config(auth_copy)&&map_auth_equal(auth_copy.auth,auth));c.auth=MapAuth{};
     CHECK(save_online_config(c));OnlineConfig copy;CHECK(load_online_config(copy)&&copy.mode==Connectivity::Auto);
     for(const char* invalid:{"http://example.org/{z}/{x}/{y}","https://user@example.org/{z}/{x}/{y}","https://example.org/{z}/{x}/{x}","https://example.org/{z}/{x}/{y}?token=secret","https://example.org/{z}/{x}/{y}/{a}"}){
         std::strcpy(c.url,invalid);CHECK(!valid_online_config(c));
@@ -77,6 +87,7 @@ int main(){
     copy.cache_enabled=1;CHECK(save_online_config(copy));OnlineConfig restored;CHECK(load_online_config(restored)&&restored.cache_enabled);
     {StorageAccess lease;CHECK(bool(lease));
     CHECK(online_cache_write(copy,k,png,sizeof(png)));
+    auto private_config=copy;private_config.auth=auth;CHECK(!online_cache_write(private_config,k,png,sizeof(png)));CHECK(online_cache_read(private_config,k,data,bytes)==TileStatus::Missing&&!data);
     auto vector=copy;vector.type=OnlineType::MVT;
     const uint8_t mvt[]={0x1a,23,0x0a,4,'r','o','a','d',0x12,10,0x18,2,0x22,6,9,20,40,10,6,3,0x28,0x80,0x20,0x78,2};
     CHECK(online_cache_write(vector,k,mvt,sizeof(mvt)));

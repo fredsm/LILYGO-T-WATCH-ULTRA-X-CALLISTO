@@ -41,7 +41,7 @@ bool map_auth_apply(esp_http_client_handle_t client,const MapAuth& auth,const ch
     auto* memory=storage_allocate(sizeof(vault::Record));if(!memory)return false;auto* record=new(memory) vault::Record{};
     struct Cleanup{vault::Record* record;~Cleanup(){encryption::clear(record,sizeof(*record));std::free(record);}} cleanup{record};
     if(vault::get(ToolId::Map,auth.reference,*record)!=vault::Result::Ok||!map_auth_current(auth,epoch))return false;
-    if(record->kind!=vault::Kind::Api||std::strcmp(record->user,"maps")||std::strcmp(record->detail,origin))return false;
+    if(!std::memchr(record->user,0,sizeof(record->user))||!std::memchr(record->detail,0,sizeof(record->detail))||record->kind!=vault::Kind::Api||std::strcmp(record->user,"maps")||std::strcmp(record->detail,origin))return false;
     bool any=false;
     if(record->secret[0]){
         if(!std::memchr(record->secret,0,sizeof(record->secret))||!map_auth_header_value(record->secret)||
