@@ -13,6 +13,12 @@ static const uint8_t png[]={
 #include "../../src/sim/mock/map_tile.inc"
 };
 int main(){
+    CHECK(blend_png_pixel(0xf800,0,255,0,0,100)==0xf800);
+    CHECK(blend_png_pixel(0xf800,0,255,0,255,0)==0xf800);
+    CHECK(blend_png_pixel(0xf800,0,255,0,255,100)==0x07e0);
+    CHECK(blend_png_pixel(0x0000,255,255,255,128,100)==0x8410);
+    CHECK(blend_png_pixel(0x0000,255,255,255,255,50)==0x8410);
+    CHECK(blend_png_pixel(0x0000,255,255,255,128,50)==0x4208);
     using namespace maps;
     uint16_t* pixels=nullptr;
     CHECK(decode_png(png,sizeof(png),pixels)==TileStatus::Ready&&pixels);

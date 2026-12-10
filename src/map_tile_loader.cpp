@@ -77,7 +77,7 @@ TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
         if(job.epoch!=epoch.load()){std::free(data);return TileStatus::Cancelled;}
         if(!overlay)status=encoding==TileEncoding::MVT?render_vector(data,size,job.key.z,result.pixels):decode_png(data,size,result.pixels);
         else if(encoding==TileEncoding::MVT)status=composite_vector(data,size,job.key.z,result.pixels,p.opacity);
-        else{uint16_t* pixels=nullptr;status=decode_png(data,size,pixels);if(status==TileStatus::Ready)blend_rgb565(result.pixels,pixels,tile_pixels,p.opacity);std::free(pixels);}
+        else status=composite_png(data,size,result.pixels,p.opacity);
     }
     std::free(data);if(status==TileStatus::Ready)append_credit(p.path);return status;
 }

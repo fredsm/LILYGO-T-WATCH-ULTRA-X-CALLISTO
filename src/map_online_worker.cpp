@@ -197,7 +197,7 @@ void worker(void*){
                 if(result.status!=TileStatus::Ready)close();else if(client)esp_http_client_close(client);
                 if(job->base&&result.status==TileStatus::Ready){
                     if(result_encoding==TileEncoding::MVT){uint8_t* raw=nullptr;size_t n=0;const uint8_t* data=result.data;size_t bytes=result.bytes;if(bytes>=2&&data[0]==0x1f&&data[1]==0x8b){result.status=inflate_gzip(data,bytes,max_png_bytes,raw,n);data=raw;bytes=n;}if(result.status==TileStatus::Ready)result.status=composite_vector(data,bytes,job->key.z,job->base,job->config.opacity);std::free(raw);}
-                    else{uint16_t* pixels=nullptr;result.status=decode_png(result.data,result.bytes,pixels);if(result.status==TileStatus::Ready)blend_rgb565(job->base,pixels,tile_pixels,job->config.opacity);std::free(pixels);}
+                    else result.status=composite_png(result.data,result.bytes,job->base,job->config.opacity);
                     if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
                 }else if(job->decode&&result.status==TileStatus::Ready){
                     result.status=allowed()?(result_encoding==TileEncoding::MVT?decode_online_vector(result.data,result.bytes,job->key.z,result.pixels):decode_png(result.data,result.bytes,result.pixels)):TileStatus::Cancelled;
@@ -239,7 +239,10 @@ bool online_sim_complete(TileStatus status,const uint8_t* data,size_t bytes,int 
     if(status==TileStatus::Ready){
         if(!data||bytes<(sim_type==OnlineType::MVT?1u:45u)||bytes>max_png_bytes)result.status=TileStatus::Invalid;
         else if(sim_decode){
-            result.status=sim_type==OnlineType::MVT?decode_online_vector(data,bytes,result.key.z,result.pixels):decode_png(data,bytes,result.pixels);
+            if(sim_base){
+                if(sim_type==OnlineType::MVT){uint8_t* raw=nullptr;size_t n=0;const uint8_t* payload=data;size_t count=bytes;if(bytes>=2&&data[0]==0x1f&&data[1]==0x8b){result.status=inflate_gzip(data,bytes,max_png_bytes,raw,n);payload=raw;count=n;}if(result.status==TileStatus::Ready)result.status=composite_vector(payload,count,result.key.z,sim_base,sim_opacity);std::free(raw);}
+                else result.status=composite_png(data,bytes,sim_base,sim_opacity);
+            }else result.status=sim_type==OnlineType::MVT?decode_online_vector(data,bytes,result.key.z,result.pixels):decode_png(data,bytes,result.pixels);
             if(result.status==TileStatus::Ready&&sim_cache){
                 result.data=static_cast<uint8_t*>(storage_allocate(bytes<1024?1024:bytes));
                 if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;result.cacheable=true;result.cache_ttl=online_cache_default_ttl;result.cache_stored=cache_epoch_now();}
@@ -249,7 +252,7 @@ bool online_sim_complete(TileStatus status,const uint8_t* data,size_t bytes,int 
             if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;}else result.status=TileStatus::Retry;
         }
     }
-    if(sim_base){if(result.status==TileStatus::Ready&&result.pixels)blend_rgb565(sim_base,result.pixels,tile_pixels,sim_opacity);std::free(result.pixels);result.pixels=sim_base;sim_base=nullptr;}
+    if(sim_base){std::free(result.pixels);result.pixels=sim_base;sim_base=nullptr;}
     done.store(true,std::memory_order_release);return true;
 }
 #endif

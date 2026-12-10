@@ -216,3 +216,6 @@ Online slots use the same SourceRole and group/priority/opacity/order semantics 
 
 ### Phase 7T — cross-source composition
 Coordinator transfers ownership of one decoded base to existing storage or network worker for overlay passes. Remote explicit overlays can augment local/remote basemaps; scoped local overlays can augment remote basemap, and Hybrid can add local vector features to remote PNG or remote MVT features to local base. Cache misses fall back to network when permitted. No LVGL work in workers. Composition is sequential per tile; no progressive partial publication, no global cross-source group/ordering arbitration yet. Hardware/CI unverified. Alpha correction follows 7U.
+
+### Phase 7U — alpha-aware raster overlays
+Shared PNG compositor validates and decodes full RGBA in existing bounded PSRAM scratch, then blends straight RGB with per-pixel alpha multiplied by layer opacity into RGB565 destination. Transparent pixels preserve underlying tile exactly; no intermediate RGB565 overlay allocation. Local PMTiles, network and cached PNG overlays use identical path; simulator overlay completion uses same compositor. Opaque basemap decode retains existing black-background behavior. Regression includes transparent/opaque/partial alpha and layer opacity pixel cases. CI pending.

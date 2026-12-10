@@ -42,7 +42,7 @@ bool read_cache(const char*,const void* payload,size_t size){
     if(cache_result.status==TileStatus::Ready){
         if(job.base){
             if(job.config.type==OnlineType::MVT){uint8_t* raw=nullptr;size_t n=0;const uint8_t* data=bytes;size_t len=count;if(count>=2&&bytes[0]==0x1f&&bytes[1]==0x8b){cache_result.status=inflate_gzip(bytes,count,max_png_bytes,raw,n);data=raw;len=n;}if(cache_result.status==TileStatus::Ready)cache_result.status=composite_vector(data,len,job.key.z,job.base,job.config.opacity);std::free(raw);}
-            else{uint16_t* pixels=nullptr;cache_result.status=decode_png(bytes,count,pixels);if(cache_result.status==TileStatus::Ready)blend_rgb565(job.base,pixels,tile_pixels,job.config.opacity);std::free(pixels);}
+            else cache_result.status=composite_png(bytes,count,job.base,job.config.opacity);
         }else cache_result.status=job.config.type==OnlineType::MVT?decode_online_vector(bytes,count,job.key.z,cache_result.pixels):decode_png(bytes,count,cache_result.pixels);
         if(cache_result.status==TileStatus::Ready)std::snprintf(cache_result.attribution,sizeof(cache_result.attribution),"%s",job.config.attribution);
     }
@@ -106,7 +106,7 @@ uint32_t online_zoom_mask(const OnlineConfig& c,bool raster_allowed){
     uint32_t mask=0;for(unsigned z=c.min_zoom;z<=c.max_zoom;++z)mask|=1u<<z;return mask;
 }
 uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector){
-    if(first.mode==Connectivity::Offline)return 0;
+    if(first.mode==Connectivity::Offline){uint32_t mask=0;for(const auto& c:{first,second})if(c.cache_enabled&&c.type!=OnlineType::PMTiles&&online_source_allowed(c,allow_raster,allow_vector))for(unsigned z=c.min_zoom;z<=c.max_zoom;++z)mask|=1u<<z;return mask;}
     uint32_t mask=0;for(auto c:{first,second}){c.mode=first.mode;if(!online_source_allowed(c,allow_raster,allow_vector))continue;mask|=online_zoom_mask(c,allow_raster);}
     return mask;
 }

@@ -112,6 +112,30 @@ TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& o
     if(!exact||crc32(buffer,expected)!=le32(data+end)){std::free(buffer);return allocation_failed?TileStatus::Retry:TileStatus::Invalid;}
     out=buffer;bytes=expected;return TileStatus::Ready;
 }
+uint16_t blend_png_pixel(uint16_t base,uint8_t r,uint8_t g,uint8_t b,uint8_t alpha,uint8_t opacity){
+    unsigned a=(unsigned(alpha)*unsigned(opacity>100?100:opacity)+50)/100;
+    if(!a)return base;
+    if(a==255)return uint16_t((r>>3)<<11|(g>>2)<<5|(b>>3));
+    unsigned br=(base>>11)&31,bg=(base>>5)&63,bb=base&31;
+    br=(br<<3)|(br>>2);bg=(bg<<2)|(bg>>4);bb=(bb<<3)|(bb>>2);
+    unsigned rr=(unsigned(r)*a+br*(255-a)+127)/255;
+    unsigned gg=(unsigned(g)*a+bg*(255-a)+127)/255;
+    unsigned bl=(unsigned(b)*a+bb*(255-a)+127)/255;
+    return uint16_t((rr>>3)<<11|(gg>>2)<<5|(bl>>3));
+}
+TileStatus composite_png(const uint8_t* data,size_t size,uint16_t* base,uint8_t opacity){
+    if(!base||opacity>100)return TileStatus::Invalid;
+    if(!opacity)return TileStatus::Ready;
+    DecoderLease lease;if(!lease.held)return TileStatus::Retry;
+    if(!valid_png(data,size))return TileStatus::Invalid;
+    allocation_failed=false;int w=0,h=0,channels=0;
+    auto* rgba=stbi_load_from_memory(data,int(size),&w,&h,&channels,4);
+    if(!rgba)return allocation_failed?TileStatus::Retry:TileStatus::Invalid;
+    if(w!=256||h!=256){stbi_image_free(rgba);return TileStatus::Invalid;}
+    // Entire PNG is validated and decoded before touching destination.
+    for(size_t i=0;i<tile_pixels;++i)base[i]=blend_png_pixel(base[i],rgba[4*i],rgba[4*i+1],rgba[4*i+2],rgba[4*i+3],opacity);
+    stbi_image_free(rgba);return TileStatus::Ready;
+}
 TileStatus decode_png(const uint8_t* data,size_t size,uint16_t*& pixels){
     pixels=nullptr;
     DecoderLease lease;if(!lease.held)return TileStatus::Retry;
