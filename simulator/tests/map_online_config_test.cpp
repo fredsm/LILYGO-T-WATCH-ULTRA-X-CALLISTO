@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <initializer_list>
 #include "../../src/map_online_worker.h"
+#include "../../src/map_source_loader.h"
 #include <cstring>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
@@ -27,5 +28,16 @@ int main(){
     CHECK(online_http_status(429,0)==TileStatus::Retry);
     CHECK(online_http_status(503,0)==TileStatus::Retry);
     CHECK(!online_request(copy,{1,0,0},1,true));
+    CHECK(first_source(Connectivity::Offline,true,true)==TileSource::Offline);
+    CHECK(first_source(Connectivity::Offline,false,true)==TileSource::None);
+    CHECK(first_source(Connectivity::Auto,true,true)==TileSource::Offline);
+    CHECK(first_source(Connectivity::Auto,false,true)==TileSource::Online);
+    CHECK(first_source(Connectivity::Online,true,true)==TileSource::Online);
+    CHECK(first_source(Connectivity::Online,true,false)==TileSource::Offline);
+    CHECK(fallback_source(TileSource::Online,true,true)==TileSource::Offline);
+    CHECK(fallback_source(TileSource::Offline,true,true)==TileSource::Online);
+    CHECK(!online_zoom_mask(copy,true));
+    copy.mode=Connectivity::Auto;CHECK(online_zoom_mask(copy,true)==((1u<<19)-1));
+    CHECK(!online_zoom_mask(copy,false));
     return 0;
 }

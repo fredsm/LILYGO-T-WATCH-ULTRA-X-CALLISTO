@@ -8,10 +8,11 @@ struct OnlineResult {
     uint8_t* data=nullptr;
     size_t bytes=0;
     int http=0;
+    uint16_t* pixels=nullptr;
 };
 // UI task only. One request outstanding; poll transfers compressed bytes.
-// No SD or decoder calls from the network worker.
-bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed);
+// Optional decoded result uses the shared nonblocking decoder lease; no SD calls.
+bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode=false);
 bool online_poll(OnlineResult& result);
 bool online_pending();
 void online_cancel();

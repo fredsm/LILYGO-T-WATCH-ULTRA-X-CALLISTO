@@ -5,6 +5,7 @@ struct TileResult { TileKey key{};uint32_t generation=0;TileStatus status=TileSt
 // UI task only; at most one shared-storage-worker job is outstanding.
 // poll transfers ownership of pixels to caller. cancel discards old results
 // without blocking the UI; an already running SD operation may finish.
+// Offline-only primitives (also used by the source coordinator).
 bool request_tile(TileKey key,uint32_t generation);
 bool poll_tile(TileResult& result);
 bool tile_pending();

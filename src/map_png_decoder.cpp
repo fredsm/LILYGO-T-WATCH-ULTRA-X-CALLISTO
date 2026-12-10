@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstddef>
+#include <atomic>
 #include "storage_manager.h"
 #ifndef TWATCH_SIMULATOR
 #include <esp_heap_caps.h>
@@ -13,6 +14,8 @@ constexpr size_t scratch_limit=2*1024*1024;
 union Allocation { size_t size; std::max_align_t align; };
 size_t scratch_used=0;
 bool allocation_failed=false;
+std::atomic_flag decoder_busy=ATOMIC_FLAG_INIT;
+struct DecoderLease{bool held=!decoder_busy.test_and_set(std::memory_order_acquire);~DecoderLease(){if(held)decoder_busy.clear(std::memory_order_release);}};
 void* png_alloc(size_t n){
     if(n>scratch_limit-sizeof(Allocation)||n+sizeof(Allocation)>scratch_limit-scratch_used){allocation_failed=true;return nullptr;}
     const size_t total=n+sizeof(Allocation);
@@ -76,6 +79,7 @@ bool valid_png(const uint8_t* p,size_t n){
 namespace maps {
 TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& out,size_t& bytes){
     out=nullptr;bytes=0;
+    DecoderLease lease;if(!lease.held)return TileStatus::Retry;
     if(!data||size<18||size>max_png_bytes||limit>max_png_bytes||
        data[0]!=0x1f||data[1]!=0x8b||data[2]!=8||(data[3]&0xe0))return TileStatus::Invalid;
     const size_t end=size-8;size_t pos=10;const unsigned flags=data[3];
@@ -110,6 +114,7 @@ TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& o
 }
 TileStatus decode_png(const uint8_t* data,size_t size,uint16_t*& pixels){
     pixels=nullptr;
+    DecoderLease lease;if(!lease.held)return TileStatus::Retry;
     if(!valid_png(data,size))return TileStatus::Invalid;
     allocation_failed=false;
     int w=0,h=0,channels=0;

@@ -1,4 +1,5 @@
 #include "map_online_worker.h"
+#include "map_png_decoder.h"
 #include "network_access.h"
 #include "radio_manager.h"
 #include "wifi_manager.h"
@@ -17,7 +18,7 @@
 namespace maps {
 namespace {
 constexpr unsigned stack_bytes=8192;
-struct Job {OnlineConfig config;TileKey key;uint32_t revision;};
+struct Job {OnlineConfig config;TileKey key;uint32_t revision;bool decode;}
 std::atomic<bool> cancelled{false},done{false};
 bool pending=false;
 OnlineResult result;
@@ -76,6 +77,10 @@ void worker(void* arg){
     tw_memory::stack_enter(MemoryOwner::Maps,stack_bytes);
     auto* job=static_cast<Job*>(arg);
     result.status=fetch(*job);
+    if(job->decode&&result.status==TileStatus::Ready){
+        result.status=allowed()?decode_png(result.data,result.bytes,result.pixels):TileStatus::Cancelled;
+        std::free(result.data);result.data=nullptr;result.bytes=0;
+    }
     std::free(job);
     tw_memory::stack_leave(MemoryOwner::Maps,stack_bytes);
     done.store(true,std::memory_order_release);
@@ -89,7 +94,7 @@ TileStatus online_http_status(int code,int64_t length){
     if(code!=200||length<45||uint64_t(length)>max_png_bytes)return TileStatus::Invalid;
     return TileStatus::Ready;
 }
-bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed){
+bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode){
     if(pending||!online_eligible(config,key,raster_allowed))return false;
     if(!network_access_enabled()||!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)return false;
     if(radio_job_busy()||radio_session_active()!=RadioSession::None)return false;
@@ -101,7 +106,7 @@ bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,boo
 #else
     if(!tw_memory::optional_stack_ready(stack_bytes,!wifi_manager_powered()))return false;
     auto* mem=storage_allocate(1024);if(!mem)return false;
-    auto* job=new(mem) Job{config,key,revision};
+    auto* job=new(mem) Job{config,key,revision,decode};
     pending=true;
     if(watch_tasks::start_background(worker,"map_https",stack_bytes,job)!=pdPASS){
         pending=false;std::free(job);return false;
@@ -113,7 +118,7 @@ bool online_poll(OnlineResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;
     if(!allowed()){
-        std::free(result.data);result.data=nullptr;result.bytes=0;result.status=TileStatus::Cancelled;
+        std::free(result.data);std::free(result.pixels);result.pixels=nullptr;result.data=nullptr;result.bytes=0;result.status=TileStatus::Cancelled;
     }
     out=result;result=OnlineResult{};return true;
 }
