@@ -45,7 +45,7 @@ template<typename F> bool children(const char* folder,F fn){
     }dir.close();return true;
 #endif
 }
-void add_layer(ScopedCatalog& out,const char* path,bool primary){
+void add_layer(ScopedCatalog& out,const char* path,bool primary,bool inspect_headers){
     char normalized[scope_path_capacity];size_t n=std::strlen(path);LayerKind kind;
     if(ends(path,".pmtiles.parts")){n-=6;kind=LayerKind::Archive;}
     else if(ends(path,".pmtiles"))kind=LayerKind::Archive;
@@ -57,9 +57,9 @@ void add_layer(ScopedCatalog& out,const char* path,bool primary){
     for(unsigned i=0;i<out.count;++i)if(!std::strcmp(out.layers[i].path,normalized)){out.layers[i].primary|=primary;return;}
     if(out.count==scoped_limit){out.truncated=true;return;}
     auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=kind;item.primary=primary;
-    if(kind==LayerKind::Archive){Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;if(a.open_path(normalized)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;}
+    if(inspect_headers&&kind==LayerKind::Archive){Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;if(a.open_path(normalized)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;}
 }
-void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited){
+void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited,bool inspect_headers){
     if(depth>8||visited>=2048){out.truncated=true;return;}++visited;
     if(!children(folder,[&](const char* name,bool dir){
         if(!segment(name,std::strlen(name)))return;
@@ -67,8 +67,8 @@ void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsi
         if(dir){
             // The existing root XYZ tree is not a set of map folders.
             if(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return;
-            walk(path,primary,depth+1,out,visited);
-        }else add_layer(out,path,primary);
+            walk(path,primary,depth+1,out,visited,inspect_headers);
+        }else add_layer(out,path,primary,inspect_headers);
     }))out.missing=true;
 }
 }
@@ -224,13 +224,13 @@ bool list_folders(const char* folder,unsigned page,FolderPage& out){
         std::snprintf(out.names[out.count++],80,"%s",name);
     });
 }
-bool scan_scope(const Scope& scope,ScopedCatalog& out){
+bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
-    unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited);
+    unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited,inspect_headers);
     for(unsigned i=0;i<scope.count;++i){
         if(scope.primary[0]&&in_folder(scope.additional[i],scope.primary))continue;
         bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j]))covered=true;
-        if(!covered)walk(scope.additional[i],false,0,out,visited);
+        if(!covered)walk(scope.additional[i],false,0,out,visited,inspect_headers);
     }
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
     return !out.missing;

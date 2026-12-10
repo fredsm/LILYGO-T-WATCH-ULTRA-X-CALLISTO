@@ -1,0 +1,93 @@
+#include "map_library_index.h"
+#include "map_archive.h"
+#include "pmtiles_reader.h"
+#include "storage_manager.h"
+#include <SD.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <new>
+namespace maps {
+namespace {
+constexpr uint32_t magic=0x4d4c4331,version=1;
+struct Header{uint32_t magic,version,record_size,count,flags,checksum;};
+uint32_t hash(uint32_t h,const void* data,size_t size){
+    auto* p=static_cast<const uint8_t*>(data);while(size--)h=(h^*p++)*16777619u;return h;
+}
+bool directory(const char* p){if(SD.exists(p))return true;return SD.mkdir(p);}
+bool valid(const LibraryEntry& e){
+    const auto& p=e.pack;
+    if(!std::memchr(p.path,0,sizeof(p.path))||!map_data_path(p.path)||unsigned(e.kind)>unsigned(LayerKind::KML)||unsigned(e.status)>unsigned(LibraryStatus::Overlay))return false;
+    if(e.kind==LayerKind::Archive&&!valid_archive_path(p.path))return false;
+    if(e.status==LibraryStatus::Compatible&&(e.kind!=LayerKind::Archive||(p.tile_type!=1&&p.tile_type!=2)||p.min_zoom>p.max_zoom||p.max_zoom>max_zoom))return false;
+    return std::isfinite(p.west)&&std::isfinite(p.east)&&std::isfinite(p.south)&&std::isfinite(p.north)&&std::isfinite(p.area)&&std::isfinite(p.center_lat)&&std::isfinite(p.center_lon);
+}
+void inspect(const ScopedLayer& layer,LibraryEntry& e){
+    e=LibraryEntry{};std::snprintf(e.pack.path,sizeof(e.pack.path),"%s",layer.path);e.kind=layer.kind;
+    if(layer.kind!=LayerKind::Archive){
+        auto f=SD.open(layer.path,FILE_READ);if(!f)return;
+        e.bytes=f.size();uint8_t sample[128];auto n=f.read(sample,sizeof(sample));f.close();
+        e.fingerprint=hash(hash(2166136261u,&e.bytes,sizeof(e.bytes)),sample,n>sizeof(sample)?0:n);
+        e.status=LibraryStatus::Overlay;return;
+    }
+    Archive a;if(!a.open_path(layer.path))return;
+    e.bytes=a.size();e.parts=a.part_count();uint8_t raw[pmtiles::header_bytes];pmtiles::Header h;
+    if(!a.read(0,raw,sizeof(raw)))return;
+    e.fingerprint=hash(hash(2166136261u,&e.bytes,sizeof(e.bytes)),raw,sizeof(raw));
+    if(!pmtiles::parse_header(raw,sizeof(raw),a.size(),h))return;
+    auto& p=e.pack;p.tile_type=h.tile_type;p.min_zoom=h.min_zoom;p.max_zoom=std::min<int>(h.max_zoom,max_zoom);
+    e.internal_compression=h.internal_compression;e.tile_compression=h.tile_compression;
+    p.west=h.west;p.east=h.east;p.south=h.south;p.north=h.north;p.bounded=h.has_bounds;
+    p.area=h.has_bounds?(h.north-h.south)*(h.east>=h.west?h.east-h.west:360+h.east-h.west):64801;
+    p.center_lat=h.center_lat;p.center_lon=h.center_lon;
+    p.has_center=h.center_lat>=-map_geometry::max_lat&&h.center_lat<=map_geometry::max_lat&&h.center_lon>=-180&&h.center_lon<=180;
+    e.status=(h.tile_type==1||h.tile_type==2)&&(h.internal_compression==1||h.internal_compression==2)&&(h.tile_compression==1||h.tile_compression==2)&&h.min_zoom<=max_zoom?LibraryStatus::Compatible:LibraryStatus::Unsupported;
+}
+}
+uint32_t library_fingerprint(const LibraryIndex& i){
+    uint32_t h=hash(2166136261u,&i.count,sizeof(i.count));h=hash(h,&i.truncated,sizeof(i.truncated));
+    for(unsigned j=0;j<i.count&&j<library_limit;++j)h=hash(h,&i.entries[j],sizeof(LibraryEntry));return h;
+}
+bool read_library_index(LibraryIndex& out){
+    out.count=0;out.truncated=false;out.fingerprint=0;
+    auto f=SD.open(library_index_path,FILE_READ);if(!f)return false;
+    Header h{};bool ok=f.read(reinterpret_cast<uint8_t*>(&h),sizeof(h))==sizeof(h)&&h.magic==magic&&h.version==version&&h.record_size==sizeof(LibraryEntry)&&h.count<=library_limit&&h.flags<=1&&f.size()==sizeof(h)+size_t(h.count)*sizeof(LibraryEntry);
+    uint32_t sum=2166136261u;
+    for(unsigned i=0;ok&&i<h.count;++i){auto& e=out.entries[i];ok=f.read(reinterpret_cast<uint8_t*>(&e),sizeof(e))==sizeof(e)&&valid(e);if(ok){sum=hash(sum,&e,sizeof(e));if(i&&std::strcmp(out.entries[i-1].pack.path,e.pack.path)>=0)ok=false;}}
+    f.close();if(!ok||sum!=h.checksum)return false;
+    out.count=h.count;out.truncated=h.flags;out.fingerprint=library_fingerprint(out);return true;
+}
+bool write_library_index(const LibraryIndex& index){
+    if(index.count>library_limit||!directory("/maps")||!directory(map_index_root))return false;
+    constexpr char temp[]="/maps/index/catalog.tmp";if(SD.exists(temp)&&!SD.remove(temp))return false;
+    Header h{magic,version,sizeof(LibraryEntry),index.count,index.truncated?1u:0u,2166136261u};
+    for(unsigned i=0;i<index.count;++i){if(!valid(index.entries[i]))return false;h.checksum=hash(h.checksum,&index.entries[i],sizeof(LibraryEntry));}
+    auto f=SD.open(temp,FILE_WRITE);if(!f)return false;
+    bool ok=f.write(reinterpret_cast<const uint8_t*>(&h),sizeof(h))==sizeof(h);
+    for(unsigned i=0;ok&&i<index.count;++i)ok=f.write(reinterpret_cast<const uint8_t*>(&index.entries[i]),sizeof(LibraryEntry))==sizeof(LibraryEntry);
+    f.flush();ok=ok&&f.size()==sizeof(h)+size_t(index.count)*sizeof(LibraryEntry);f.close();
+    if(!ok){SD.remove(temp);return false;}
+    if(SD.exists(library_index_path)&&!SD.remove(library_index_path)){SD.remove(temp);return false;}
+    return SD.rename(temp,library_index_path);
+}
+bool refresh_library_index(LibraryIndex& out){
+    out.count=0;out.truncated=false;out.fingerprint=0;
+    auto* mem=storage_allocate(sizeof(ScopedCatalog));if(!mem)return false;auto* scan=new(mem) ScopedCatalog{};
+    // Each root has its own bounded discovery budget. No tile directories read.
+    for(const char* root:{map_data_root,legacy_map_root}){
+        Scope scope;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);
+        scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
+        for(unsigned i=0;i<scan->count;++i){
+            if(out.count==library_limit){out.truncated=true;break;}
+            inspect(scan->layers[i],out.entries[out.count++]);
+        }
+    }
+    std::free(scan);
+    std::sort(out.entries,out.entries+out.count,[](const LibraryEntry& a,const LibraryEntry& b){return std::strcmp(a.pack.path,b.pack.path)<0;});
+    out.fingerprint=library_fingerprint(out);
+    // A read-only card must still be usable; persistence is best effort.
+    write_library_index(out);return true;
+}
+}
