@@ -18,7 +18,7 @@
 namespace maps {
 namespace {
 constexpr unsigned stack_bytes=8192;
-struct Job {OnlineConfig config;TileKey key;uint32_t revision;bool decode;}
+struct Job {OnlineConfig config;TileKey key;uint32_t revision;bool decode;};
 std::atomic<bool> cancelled{false},done{false};
 bool pending=false;
 OnlineResult result;
