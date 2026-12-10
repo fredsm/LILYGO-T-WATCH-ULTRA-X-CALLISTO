@@ -38,7 +38,7 @@ uint32_t active_fingerprint(const Scope& s,const LayerRules* rules,const Library
     return h;
 }
 bool build_active_index(const Scope& s,const LayerRules* rules,const LibraryIndex& library,SpatialIndex& out){
-    out.count=0;out.truncated=library.truncated;out.missing=false;out.metadata=Metadata{};
+    out.count=0;out.buckets_ready=false;out.truncated=library.truncated;out.missing=false;out.metadata=Metadata{};
     if(!valid_scope(s)||library.count>library_limit)return false;
     for(unsigned i=0;i<library.count;++i){
         const auto& e=library.entries[i];if(!selected(s,e.pack.path)||e.kind!=LayerKind::Archive||e.status!=LibraryStatus::Compatible||!allowed_type(s.basemap,e.pack.tile_type))continue;
@@ -46,15 +46,15 @@ bool build_active_index(const Scope& s,const LayerRules* rules,const LibraryInde
         if(out.count==scoped_limit){out.truncated=true;break;}
         auto& p=out.packs[out.count++];p=e.pack;p.priority=rule.priority;p.primary=s.version==1&&in_folder(p.path,s.primary);
     }
-    metadata(out);return true;
+    metadata(out);prepare_zoom_buckets(out);return true;
 }
 bool read_active_index(uint32_t fingerprint,SpatialIndex& out){
-    out.count=0;out.truncated=false;out.missing=false;out.metadata=Metadata{};
+    out.count=0;out.buckets_ready=false;out.truncated=false;out.missing=false;out.metadata=Metadata{};
     auto f=SD.open(active_index_path,FILE_READ);if(!f)return false;Header h{};
     bool ok=f.read(reinterpret_cast<uint8_t*>(&h),sizeof(h))==sizeof(h)&&h.magic==magic&&h.version==version&&h.record_size==sizeof(SpatialPack)&&h.fingerprint==fingerprint&&h.count<=scoped_limit&&h.flags<=1&&f.size()==sizeof(h)+size_t(h.count)*sizeof(SpatialPack);
     uint32_t sum=2166136261u;
     for(unsigned i=0;ok&&i<h.count;++i){auto& p=out.packs[i];ok=f.read(reinterpret_cast<uint8_t*>(&p),sizeof(p))==sizeof(p)&&valid(p);if(ok)sum=hash(sum,&p,sizeof(p));}
-    f.close();if(!ok||sum!=h.checksum)return false;out.count=h.count;out.truncated=h.flags;metadata(out);return true;
+    f.close();if(!ok||sum!=h.checksum)return false;out.count=h.count;out.truncated=h.flags;metadata(out);prepare_zoom_buckets(out);return true;
 }
 bool write_active_index(uint32_t fingerprint,const SpatialIndex& index){
     if(index.count>scoped_limit)return false;

@@ -8,7 +8,12 @@ struct SpatialPack {
     uint8_t min_zoom=0,max_zoom=0,tile_type=0,priority=0;
     bool primary=false,bounded=false,has_center=false;
 };
-struct SpatialIndex {SpatialPack packs[scoped_limit];unsigned count=0;bool truncated=false,missing=false;Metadata metadata{};};
+struct SpatialIndex {SpatialPack packs[scoped_limit];unsigned count=0;bool truncated=false,missing=false;Metadata metadata{};
+    uint32_t zoom_bits[max_zoom+1][(scoped_limit+31)/32]{};
+    bool buckets_ready=false;
+};
+void prepare_zoom_buckets(SpatialIndex& index);
+unsigned zoom_candidate_count(const SpatialIndex& index,int zoom);
 bool allowed_type(BasemapPreference preference,uint8_t tile_type);
 bool intersects_tile(const SpatialPack& pack,TileKey key);
 // Caller holds SD lease. Temporary discovery allocated in PSRAM.

@@ -171,3 +171,6 @@ Versioned bounded catalog `/maps/index/catalog.bin` includes local PMTiles and g
 
 ### Phase 7E — incremental discovery
 Catalog v2 refresh rescans bounded directory names and checks ordinary file size, first/last 128 bytes and FAT modification timestamp (hardware). Unchanged metadata is reused, additions/replacements are inspected, removed paths disappear, unchanged catalogs are not rewritten. Split archives are fully rechecked for part presence and size on refresh. Force refresh bypasses metadata reuse. Sample fingerprint is not a cryptographic full-file identity: same-size internal changes with preserved timestamps/samples may require force refresh; map session/media generation still invalidates tile caches. No archive files are modified. Stats report reused/inspected/removed and elapsed time.
+
+### Phase 7F — zoom buckets and geographic lookup
+Runtime spatial index derives 19 zoom bitsets (304 bytes for 128 sources), iterates only set candidate bits and computes tile bounds once per request. Geographic and antimeridian filtering, type preference, priority, specificity and fallback order are unchanged. Buckets are rebuilt from persisted active records, never stored as authoritative state. Existing direct ranking callers remain supported without buckets. Regression compares bucketed and linear results and invalid tile coordinates.

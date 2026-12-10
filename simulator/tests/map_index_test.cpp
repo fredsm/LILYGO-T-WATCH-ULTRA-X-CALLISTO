@@ -37,5 +37,12 @@ int main(){
     CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&stats.inspected==1);
     CHECK(SD.remove("/maps/mapsdata/NC/new.gpx"));
     CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&lib.count==0);
+    active.count=3;
+    for(unsigned i=0;i<3;++i){active.packs[i]=SpatialPack{};active.packs[i].tile_type=1;active.packs[i].min_zoom=i*5;active.packs[i].max_zoom=i*5+8;}
+    s.basemap=BasemapPreference::Vector;active.buckets_ready=false;
+    unsigned slow[3],fast[3];auto n=rank_candidates(active,s,{6,1,1},slow,3);
+    prepare_zoom_buckets(active);CHECK(zoom_candidate_count(active,6)==2&&zoom_candidate_count(active,18)==1);
+    CHECK(rank_candidates(active,s,{6,1,1},fast,3)==n&&n==2&&fast[0]==slow[0]&&fast[1]==slow[1]);
+    CHECK(rank_candidates(active,s,{19,0,0},fast,3)==0&&rank_candidates(active,s,{6,64,0},fast,3)==0);
     return 0;
 }

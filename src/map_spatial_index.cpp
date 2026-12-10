@@ -15,19 +15,40 @@ bool allowed_type(BasemapPreference pref,uint8_t type){
     if(pref==BasemapPreference::RasterOnly)return type==2;
     return true;
 }
-bool intersects_tile(const SpatialPack& p,TileKey key){
-    if(key.z<0||key.z>max_zoom||key.z<p.min_zoom||key.z>p.max_zoom)return false;
+namespace {
+struct TileBounds {double west,east,south,north;};
+bool tile_bounds(TileKey key,TileBounds& b){
+    if(key.z<0||key.z>max_zoom)return false;
     const int n=1<<key.z;if(key.x<0||key.x>=n||key.y<0||key.y>=n)return false;
+    b={360.0*key.x/n-180,360.0*(key.x+1)/n-180,map_geometry::unproject({0,double(key.y+1)*256},key.z).lat,map_geometry::unproject({0,double(key.y)*256},key.z).lat};
+    return true;
+}
+bool intersects(const SpatialPack& p,int z,const TileBounds& b){
+    if(z<p.min_zoom||z>p.max_zoom)return false;
     if(!p.bounded)return true;
-    const double west=360.0*key.x/n-180,east=360.0*(key.x+1)/n-180;
-    const double north=map_geometry::unproject({0,double(key.y)*256},key.z).lat;
-    const double south=map_geometry::unproject({0,double(key.y+1)*256},key.z).lat;
-    if(south>p.north||north<p.south)return false;
-    if(p.west<=p.east)return west<=p.east&&east>=p.west;
-    return east>=p.west||west<=p.east;
+    if(b.south>p.north||b.north<p.south)return false;
+    if(p.west<=p.east)return b.west<=p.east&&b.east>=p.west;
+    return b.east>=p.west||b.west<=p.east;
+}
+}
+void prepare_zoom_buckets(SpatialIndex& index){
+    std::memset(index.zoom_bits,0,sizeof(index.zoom_bits));
+    for(unsigned i=0;i<index.count&&i<scoped_limit;++i){
+        const auto& p=index.packs[i];
+        for(int z=p.min_zoom;z<=p.max_zoom&&z<=max_zoom;++z)index.zoom_bits[z][i/32]|=uint32_t(1)<<(i%32);
+    }index.buckets_ready=true;
+}
+unsigned zoom_candidate_count(const SpatialIndex& index,int zoom){
+    if(zoom<0||zoom>max_zoom)return 0;
+    unsigned n=0;if(index.buckets_ready){for(auto word:index.zoom_bits[zoom])n+=__builtin_popcount(word);}
+    else for(unsigned i=0;i<index.count&&i<scoped_limit;++i)n+=zoom>=index.packs[i].min_zoom&&zoom<=index.packs[i].max_zoom;
+    return n;
+}
+bool intersects_tile(const SpatialPack& p,TileKey key){
+    TileBounds bounds{};return tile_bounds(key,bounds)&&intersects(p,key.z,bounds);
 }
 bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules){
-    out.count=0;out.metadata=Metadata{};out.truncated=false;out.missing=false;
+    out.count=0;out.buckets_ready=false;out.metadata=Metadata{};out.truncated=false;out.missing=false;
     auto* memory=storage_allocate(sizeof(LibraryIndex));
     bool indexed=false;
     if(memory){
@@ -75,10 +96,10 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
     }
     for(int z=0;z<=max_zoom;++z)if(out.metadata.zoom_levels&(1u<<z)){out.metadata.min_zoom=z;break;}
     for(int z=max_zoom;z>=0;--z)if(out.metadata.zoom_levels&(1u<<z)){out.metadata.max_zoom=z;break;}
-    return true;
+    prepare_zoom_buckets(out);return true;
 }
 unsigned rank_candidates(const SpatialIndex& index,const Scope& scope,TileKey key,unsigned* out,unsigned cap){
-    if(!out||!cap)return 0;
+    TileBounds bounds{};if(!out||!cap||!tile_bounds(key,bounds))return 0;
     auto better=[&](unsigned i,unsigned j){
         const auto& a=index.packs[i];const auto& b=index.packs[j];
         const uint8_t preferred=scope.basemap==BasemapPreference::Raster||scope.basemap==BasemapPreference::RasterOnly?2:1;
@@ -91,12 +112,16 @@ unsigned rank_candidates(const SpatialIndex& index,const Scope& scope,TileKey ke
         return std::strcmp(a.path,b.path)<0;
     };
     unsigned count=0;
-    for(unsigned i=0;i<index.count;++i){
-        if(!allowed_type(scope.basemap,index.packs[i].tile_type)||!intersects_tile(index.packs[i],key))continue;
+    auto consider=[&](unsigned i){
+        if(i>=index.count||i>=scoped_limit||!allowed_type(scope.basemap,index.packs[i].tile_type)||!intersects(index.packs[i],key.z,bounds))return;
         unsigned pos=0;while(pos<count&&!better(i,out[pos]))++pos;
-        if(pos>=cap)continue;
+        if(pos>=cap)return;
         if(count<cap)++count;
         for(unsigned j=count-1;j>pos;--j)out[j]=out[j-1];out[pos]=i;
-    }return count;
+    };
+    if(index.buckets_ready){
+        for(unsigned word=0;word<(scoped_limit+31)/32;++word){uint32_t bits=index.zoom_bits[key.z][word];while(bits){unsigned bit=__builtin_ctz(bits);bits&=bits-1;consider(word*32+bit);}}
+    }else for(unsigned i=0;i<index.count&&i<scoped_limit;++i)consider(i);
+    return count;
 }
 }
