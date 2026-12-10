@@ -219,3 +219,6 @@ Coordinator transfers ownership of one decoded base to existing storage or netwo
 
 ### Phase 7U — alpha-aware raster overlays
 Shared PNG compositor validates and decodes full RGBA in existing bounded PSRAM scratch, then blends straight RGB with per-pixel alpha multiplied by layer opacity into RGB565 destination. Transparent pixels preserve underlying tile exactly; no intermediate RGB565 overlay allocation. Local PMTiles, network and cached PNG overlays use identical path; simulator overlay completion uses same compositor. Opaque basemap decode retains existing black-background behavior. Regression includes transparent/opaque/partial alpha and layer opacity pixel cases. CI pending.
+
+### Phase 7V — Vault reference configuration
+Providers and download requests carry only a nonsecret Vault reference (opaque ID or structured reference). API record user is `maps`, detail is exact HTTPS origin, secret holds the full Authorization value (Basic or Bearer), and up to three custom fields hold additional HTTP header names/values. No inline secret UI. Reference validation and managed-header denylist shared. Provider records migrate by prefix; old pending download journals require discard/restart due to record layout change. Auth transport follows 7W. Authenticated caches will be disabled initially to prevent credential-scope mixing. CI pending.

@@ -38,7 +38,7 @@ void progress(uint64_t n,uint64_t t){progress_seq.fetch_add(1);received_lo.store
 struct Resume {uint32_t magic=0x4d444c31;DownloadRequest request;char etag[128]{};uint64_t total=0;};
 void part_path(unsigned i,char* out,size_t cap){std::snprintf(out,cap,"%s.%03u",split_base,i);}
 bool strong_tag(const char* tag){size_t n=std::strlen(tag);return n>=2&&tag[0]=='"'&&tag[n-1]=='"';}
-bool same_request(const Resume& m,const DownloadRequest& r){return m.magic==0x4d444c31&&std::memchr(m.request.url,0,sizeof(m.request.url))&&std::memchr(m.request.destination,0,sizeof(m.request.destination))&&std::memchr(m.etag,0,sizeof(m.etag))&&!std::strcmp(m.request.url,r.url)&&!std::strcmp(m.request.destination,r.destination)&&strong_tag(m.etag)&&m.total&&m.total<=part_limit*part_size;}
+bool same_request(const Resume& m,const DownloadRequest& r){return m.magic==0x4d444c31&&map_auth_equal(m.request.auth,r.auth)&&std::memchr(m.request.url,0,sizeof(m.request.url))&&std::memchr(m.request.destination,0,sizeof(m.request.destination))&&std::memchr(m.etag,0,sizeof(m.etag))&&!std::strcmp(m.request.url,r.url)&&!std::strcmp(m.request.destination,r.destination)&&strong_tag(m.etag)&&m.total&&m.total<=part_limit*part_size;}
 bool read_resume(Resume& m){auto f=SD.open(journal,FILE_READ);bool ok=f&&f.size()==sizeof(m)&&f.read(reinterpret_cast<uint8_t*>(&m),sizeof(m))==sizeof(m);f.close();return ok;}
 bool write_resume(const Resume& m){auto f=SD.open(journal,FILE_WRITE);if(!f)return false;bool ok=f.write(reinterpret_cast<const uint8_t*>(&m),sizeof(m))==sizeof(m);f.flush();f.close();return ok;}
 bool split_transfer(uint64_t size){return size>part_size;}
@@ -155,7 +155,7 @@ void worker(void* payload){
 #endif
 }
 bool valid_download_request(const DownloadRequest& r){
-    if(!std::memchr(r.url,0,sizeof(r.url))||!std::memchr(r.destination,0,sizeof(r.destination))||!valid_https_map_url(r.url)||!map_data_path(r.destination)||!in_folder(r.destination,map_data_root))return false;
+    if(!valid_map_auth(r.auth)||!std::memchr(r.url,0,sizeof(r.url))||!std::memchr(r.destination,0,sizeof(r.destination))||!valid_https_map_url(r.url)||!map_data_path(r.destination)||!in_folder(r.destination,map_data_root))return false;
     const char* path=r.destination+std::strlen(map_data_root);if(*path!='/'||!std::strchr(path+1,'/'))return false;
     return valid_archive_path(r.destination)||suffix(r.destination,".gpx")||suffix(r.destination,".geojson")||suffix(r.destination,".kml");
 }

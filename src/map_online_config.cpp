@@ -54,7 +54,7 @@ bool online_source_precedes(const OnlineConfig& a,unsigned ai,const OnlineConfig
     return ai<bi;
 }
 bool valid_online_config(const OnlineConfig& c){
-    if(c.version!=1||c.cache_enabled>1||c.selected>1||unsigned(c.role)>unsigned(SourceRole::RasterOverlay)||c.priority>100||c.group>4||c.opacity>100||c.order>7||unsigned(c.type)>unsigned(OnlineType::PMTiles)||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
+    if(!valid_map_auth(c.auth)||c.version!=1||c.cache_enabled>1||c.selected>1||unsigned(c.role)>unsigned(SourceRole::RasterOverlay)||c.priority>100||c.group>4||c.opacity>100||c.order>7||unsigned(c.type)>unsigned(OnlineType::PMTiles)||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
        !std::memchr(c.url,0,sizeof(c.url))||!std::memchr(c.attribution,0,sizeof(c.attribution)))return false;
     if((c.type==OnlineType::PNG&&c.role==SourceRole::VectorOverlay)||(c.type==OnlineType::MVT&&c.role==SourceRole::RasterOverlay))return false;
     for(const char* p=c.attribution;*p;++p)if(static_cast<unsigned char>(*p)<32||static_cast<unsigned char>(*p)==127)return false;
@@ -65,7 +65,7 @@ bool load_online_provider(unsigned slot,OnlineConfig& c){
     c=OnlineConfig{};if(slot>=online_provider_count)return false;if(slot)c.selected=0;
     Preferences p;if(!p.begin("map-online",true))return false;
     const char* key=slot?"provider2":"config";const size_t n=p.getBytesLength(key);
-    const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,role)||n==offsetof(OnlineConfig,type)||n==offsetof(OnlineConfig,cache_enabled);
+    const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,auth)||n==offsetof(OnlineConfig,role)||n==offsetof(OnlineConfig,type)||n==offsetof(OnlineConfig,cache_enabled);
     bool ok=known&&p.getBytes(key,&c,n)==n&&valid_online_config(c);
     p.end();if(!ok){c=OnlineConfig{};if(slot)c.selected=0;}return ok;
 }

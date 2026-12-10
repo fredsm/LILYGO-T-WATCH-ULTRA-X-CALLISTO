@@ -112,7 +112,7 @@ uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& secon
 }
 void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector,bool use_hybrid){
     source_cancel();hybrid=use_hybrid;raster=allow_raster;vector_allowed=allow_vector;
-    if(!providers){auto* p=storage_allocate(1024);if(p){providers=static_cast<OnlineConfig*>(p);new(providers) OnlineConfig{};new(providers+1) OnlineConfig{};}}
+    if(!providers){auto* p=storage_allocate(std::max<size_t>(1024,2*sizeof(OnlineConfig)));if(p){providers=static_cast<OnlineConfig*>(p);new(providers) OnlineConfig{};new(providers+1) OnlineConfig{};}}
     if(providers){providers[0]=first;providers[1]=second;providers[1].mode=first.mode;config=providers;provider_order[0]=0;provider_order[1]=1;if(online_source_precedes(providers[1],1,providers[0],0,SourceRole::Base)){provider_order[0]=1;provider_order[1]=0;}}for(auto& deadline:network_retry_at)deadline=0;
 }
 void source_configure(const OnlineConfig& c,bool allow_raster){OnlineConfig disabled;disabled.selected=0;source_configure_providers(c,disabled,allow_raster,allow_raster);}

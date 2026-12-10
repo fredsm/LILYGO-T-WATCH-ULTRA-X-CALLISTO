@@ -236,13 +236,14 @@ void render(){
         label(download_draft->url[0]?download_draft->url:"Enter HTTPS URL");label(download_draft->destination[0]?download_draft->destination:"Enter destination under /maps/mapsdata");
         if(download_edit==3){label("Discard staged download bytes? Installed maps are not affected.");button("Confirm discard",[](lv_event_t*){download_edit=0;message=map_download_discard()?"Pending transfer discarded.":"Cannot discard pending transfer.";render();});button("Cancel",[](lv_event_t*){download_edit=0;render();});return;}
         if(download_edit){
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,download_edit==1?255:scope_path_capacity-1);
-            lv_textarea_set_text(profile_field,download_edit==1?download_draft->url:download_draft->destination);
+            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,download_edit==1?255:download_edit==4?128:scope_path_capacity-1);
+            lv_textarea_set_text(profile_field,download_edit==1?download_draft->url:download_edit==4?download_draft->auth.reference:download_draft->destination);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
-            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(download_edit==1)std::snprintf(download_draft->url,sizeof(download_draft->url),"%s",t);else std::snprintf(download_draft->destination,sizeof(download_draft->destination),"%s",t);download_edit=0;render();},LV_EVENT_READY,nullptr);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(download_edit==1)std::snprintf(download_draft->url,sizeof(download_draft->url),"%s",t);else if(download_edit==4)std::snprintf(download_draft->auth.reference,sizeof(download_draft->auth.reference),"%s",t);else std::snprintf(download_draft->destination,sizeof(download_draft->destination),"%s",t);download_edit=0;render();},LV_EVENT_READY,nullptr);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){download_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
         }
         button("Edit download URL",[](lv_event_t*){download_edit=1;render();});button("Edit destination path",[](lv_event_t*){download_edit=2;render();});
+        label(download_draft->auth.reference[0]?download_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){download_edit=4;render();});
         button("Start / resume download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
         button("Discard pending download",[](lv_event_t*){download_edit=3;render();});
         label("Resume requires the same URL, destination and strong ETag. No overwrite.");return;
@@ -329,12 +330,13 @@ void render(){
         label("Online requests reveal the viewed map area to your provider.");
         if(online_edit){
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);
-            lv_textarea_set_max_length(profile_field,online_edit==1?255:127);
-            lv_textarea_set_text(profile_field,online_edit==1?online_draft->url:online_draft->attribution);
+            lv_textarea_set_max_length(profile_field,online_edit==1?255:online_edit==3?128:127);
+            lv_textarea_set_text(profile_field,online_edit==1?online_draft->url:online_edit==3?online_draft->auth.reference:online_draft->attribution);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
                 const char* t=lv_textarea_get_text(profile_field);
                 if(online_edit==1)std::snprintf(online_draft->url,sizeof(online_draft->url),"%s",t);
+                else if(online_edit==3)std::snprintf(online_draft->auth.reference,sizeof(online_draft->auth.reference),"%s",t);
                 else std::snprintf(online_draft->attribution,sizeof(online_draft->attribution),"%s",t);
                 online_edit=0;render();
             },LV_EVENT_READY,nullptr);
@@ -343,6 +345,8 @@ void render(){
         }
         button("Edit HTTPS URL",[](lv_event_t*){online_edit=1;render();});
         button("Edit attribution",[](lv_event_t*){online_edit=2;render();});
+        label(online_draft->auth.reference[0]?online_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){online_edit=3;render();});
+        label("Vault API record: user maps, detail exact HTTPS origin, secret complete Authorization value; custom fields are headers. Empty reference = none.");
         char layer_setting[72];std::snprintf(layer_setting,sizeof(layer_setting),"Role: %s",source_role_name(online_draft->role));
         button(layer_setting,[](lv_event_t*){for(unsigned i=0;i<4;++i){online_draft->role=SourceRole((unsigned(online_draft->role)+1)%4);if(!(online_draft->type==OnlineType::PNG&&online_draft->role==SourceRole::VectorOverlay)&&!(online_draft->type==OnlineType::MVT&&online_draft->role==SourceRole::RasterOverlay))break;}render();});
         std::snprintf(layer_setting,sizeof(layer_setting),"Priority: %u",unsigned(online_draft->priority));

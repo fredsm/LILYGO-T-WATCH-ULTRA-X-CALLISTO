@@ -1,6 +1,7 @@
 #pragma once
 #include "map_provider.h"
 #include "map_scope.h"
+#include "map_auth.h"
 #include <cstdint>
 namespace maps {
 enum class Connectivity:uint8_t {Offline,Auto,Online};
@@ -16,6 +17,7 @@ struct OnlineConfig {
     uint8_t selected=1;
     SourceRole role=SourceRole::Auto;
     uint8_t priority=0,group=0,opacity=100,order=0;
+    MapAuth auth;
     // PMTiles encoding may be unknown until its header is read; explicit
     // overlay role constrains the accepted actual tile encoding.
 };
