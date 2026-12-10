@@ -28,6 +28,7 @@ public:
     bool open_named(const char* name,ArchiveValidation* validation=nullptr);
     bool open_path(const char* path,ArchiveValidation* validation=nullptr);
     bool is_split() const{return split_;}
+    unsigned part_count() const{return split_?count_:1;}
     void close();
     uint64_t size() const{return size_;}
     bool read(uint64_t offset,uint8_t* dest,size_t bytes);

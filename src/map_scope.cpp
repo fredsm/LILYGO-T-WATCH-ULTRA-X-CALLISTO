@@ -66,7 +66,7 @@ void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsi
         char path[scope_path_capacity];if(!join(folder,name,path)){out.truncated=true;return;}
         if(dir){
             // The existing root XYZ tree is not a set of map folders.
-            if(!std::strcmp(folder,"/map")&&numeric_zoom(name))return;
+            if(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return;
             walk(path,primary,depth+1,out,visited);
         }else add_layer(out,path,primary);
     }))out.missing=true;
