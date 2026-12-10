@@ -1,5 +1,6 @@
 #include "map_saved_places_screen.h"
 #include "map_saved_places.h"
+#include "map_places_io.h"
 #include "map_screen.h"
 #include "gps_screen.h"
 #include "gps_manager.h"
@@ -19,18 +20,18 @@ using namespace maps;
 lv_obj_t *screen=nullptr,*field=nullptr,*keyboard=nullptr;
 SavedPlaces* db=nullptr;
 SavedPlace* draft=nullptr;
-enum class View:uint8_t{List,Detail,Edit,Field,Confirm};
-enum class Action:uint8_t{Load,Save,Delete};
+enum class View:uint8_t{List,Detail,Edit,Field,Confirm,Transfer};
+enum class Action:uint8_t{Load,Save,Delete,Import,Export};
 View view=View::List;
 bool from_map=false,busy=false,loaded=false,seeded=false;
 double seed_lat=0,seed_lon=0;
 uint32_t generation=0,selected=0;
-unsigned page=0,editing=0;
+unsigned page=0,editing=0;PlacesFormat transfer_format=PlacesFormat::CSV;
 char query[64]{};
 const char* message="";
 std::atomic<bool> done{false};
 PlacesStatus outcome=PlacesStatus::Unavailable;
-struct Job{Action action;uint32_t revision,id;SavedPlace place;};
+struct Job{Action action;uint32_t revision,id;SavedPlace place;PlacesFormat format;};
 void render();
 void release(){std::free(db);db=nullptr;std::free(draft);draft=nullptr;loaded=false;}
 bool work(const char*,const void* data,size_t n){
@@ -41,6 +42,8 @@ bool work(const char*,const void* data,size_t n){
     if(j.action==Action::Load)return true;
     if(outcome!=PlacesStatus::Ready&&outcome!=PlacesStatus::Empty&&outcome!=PlacesStatus::Recovered)return true;
     if(db->revision!=j.revision){outcome=PlacesStatus::Conflict;return true;}
+    if(j.action==Action::Import){unsigned added=0;outcome=import_saved_places(*db,j.format,added);return true;}
+    if(j.action==Action::Export){outcome=export_saved_places(*db,j.format);return true;}
     if(j.action==Action::Delete){if(!remove_saved_place(*db,j.id)){outcome=PlacesStatus::Invalid;return true;}}
     else{auto p=j.place;outcome=put_saved_place(*db,p);if(outcome!=PlacesStatus::Ready)return true;}
     outcome=save_saved_places(*db);return true;
@@ -49,7 +52,7 @@ void complete(bool ok){if(!ok)outcome=PlacesStatus::Unavailable;done.store(true,
 void submit(Action a){
     if(busy||!db)return;
     auto* mem=storage_allocate(1024);if(!mem){message="Not enough memory.";render();return;}
-    auto* j=new(mem) Job{};j->action=a;j->revision=db->revision;j->id=selected;if(draft)j->place=*draft;
+    auto* j=new(mem) Job{};j->action=a;j->format=transfer_format;j->revision=db->revision;j->id=selected;if(draft)j->place=*draft;
     generation=storage_stats().media_generation;done.store(false);busy=true;loaded=false;
     if(!storage_submit_owned_completion(saved_places_root,j,sizeof(Job),work,generation,complete)){busy=false;message="SD unavailable. Refresh.";render();return;}
     render();
@@ -100,6 +103,13 @@ void render(){
         button("Save place",[](lv_event_t*){auto p=*draft;if(!p.id)p.id=1;if(!valid_saved_place(p)){message="Name and valid coordinates required.";render();return;}submit(Action::Save);});
         button("Cancel",[](lv_event_t*){view=View::List;render();});return;
     }
+    if(view==View::Transfer){
+        label("Copy places.<format> into /maps/savedplaces/import. Exports are written to /maps/savedplaces/export. Existing exports are not overwritten.");
+        button(places_format_name(transfer_format),[](lv_event_t*){transfer_format=PlacesFormat((unsigned(transfer_format)+1)%5);render();});
+        button("Import (append unique places)",[](lv_event_t*){submit(Action::Import);});
+        button("Export all saved places",[](lv_event_t*){submit(Action::Export);});
+        button("Back",[](lv_event_t*){view=View::List;render();});return;
+    }
     if(view==View::Confirm){label("Delete this saved place?");button("Confirm delete",[](lv_event_t*){submit(Action::Delete);});button("Cancel",[](lv_event_t*){view=View::Detail;render();});return;}
     if(view==View::Detail){auto* p=find_saved_place(*db,selected);if(p){label(p->name);label(p->address);label(p->category);label(p->tags);label(p->notes);char line[80];std::snprintf(line,sizeof(line),"%.7f, %.7f",p->lat_e7/1e7,p->lon_e7/1e7);label(line);
         button("Show map / navigate",[](lv_event_t*){auto* p=find_saved_place(*db,selected);if(p&&tool_policy_enabled("tool:gps/map")){double lat=p->lat_e7/1e7,lon=p->lon_e7/1e7;map_screen_focus(lat,lon);}});
@@ -107,6 +117,7 @@ void render(){
         button("Delete",[](lv_event_t*){view=View::Confirm;render();});button("Back to list",[](lv_event_t*){view=View::List;render();});return;}view=View::List;}
     char line[100];std::snprintf(line,sizeof(line),"Search: %s",query);button(line,[](lv_event_t*){editing=0;view=View::Field;render();});
     button("Add saved place",[](lv_event_t*){edit_new();});
+    button("Import / Export",[](lv_event_t*){view=View::Transfer;render();});
     auto* ids=static_cast<uint32_t*>(storage_allocate(saved_place_limit*sizeof(uint32_t)));if(!ids){label("Not enough memory.");return;}
     unsigned n=search_saved_places(*db,query,ids,saved_place_limit);if(page*8>=n)page=0;
     std::snprintf(line,sizeof(line),"%u matches / %u places",n,db->count);label(line);

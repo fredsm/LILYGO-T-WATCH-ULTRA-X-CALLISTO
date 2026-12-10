@@ -1,4 +1,5 @@
 #include "../../src/map_saved_places.h"
+#include "../../src/map_places_io.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include <cstdio>
@@ -31,6 +32,18 @@ int main(){
     CHECK(load_saved_places(*copy)==PlacesStatus::Recovered&&copy->revision==2&&copy->count==2);
     CHECK(save_saved_places(*copy)==PlacesStatus::Ready&&copy->revision==3);
     CHECK(load_saved_places(*db)==PlacesStatus::Ready&&db->count==2);
+    CHECK(export_saved_places(*db,PlacesFormat::CSV)==PlacesStatus::Ready);
+    CHECK(export_saved_places(*db,PlacesFormat::CSV)==PlacesStatus::Conflict);
+    CHECK(export_saved_places(*db,PlacesFormat::JSON)==PlacesStatus::Ready);
+    CHECK(export_saved_places(*db,PlacesFormat::GPX)==PlacesStatus::Ready);
+    CHECK(export_saved_places(*db,PlacesFormat::GeoJSON)==PlacesStatus::Ready);
+    CHECK(export_saved_places(*db,PlacesFormat::KML)==PlacesStatus::Ready);
+    CHECK(SD.rename("/maps/savedplaces/export/places.csv","/maps/savedplaces/import/places.csv"));
+    unsigned added=99;CHECK(import_saved_places(*db,PlacesFormat::CSV,added)==PlacesStatus::Ready&&added==0);
+    CHECK(SD.rename("/maps/savedplaces/export/places.json","/maps/savedplaces/import/places.json"));
+    CHECK(import_saved_places(*db,PlacesFormat::JSON,added)==PlacesStatus::Ready&&added==0);
+    CHECK(SD.rename("/maps/savedplaces/export/places.gpx","/maps/savedplaces/import/places.gpx"));
+    CHECK(import_saved_places(*db,PlacesFormat::GPX,added)==PlacesStatus::Ready&&added==0);
     CHECK(SD.remove(saved_places_path)&&SD.remove(saved_places_backup));
     std::free(db);std::free(copy);return 0;
 }

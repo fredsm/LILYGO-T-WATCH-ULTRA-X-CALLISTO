@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <new>
 #include "map_screen.h"
+#include "map_saved_places_screen.h"
 #include "map_manager_screen.h"
 #include "map_scope.h"
 #include "map_overlay_loader.h"
@@ -85,6 +86,7 @@ static bool reverse_route=false;
 static float* route_cumulative=nullptr;
 static maps::Guidance* guidance=nullptr;
 static lv_obj_t* trails_btn=nullptr;
+static lv_obj_t* places_btn=nullptr;
 static lv_obj_t* route_picker=nullptr;
 static uint32_t last_guidance_ms=0;
 static uint32_t overlay_retry_at=0;
@@ -403,7 +405,7 @@ static void show_obj(lv_obj_t* o,bool visible){
 }
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
     show_obj(nav_badge,gps_origin||observation_origin);
-    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);show_obj(trails_btn,gps_origin);
+    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);show_obj(trails_btn,gps_origin);show_obj(places_btn,gps_origin&&tool_policy_enabled("tool:gps/savedplaces"));
     show_obj(crosshair,gps_origin);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
@@ -956,7 +958,9 @@ void map_screen_create()
     lv_obj_add_event_cb(region_btn,[](lv_event_t*){map_manager_show();},LV_EVENT_LONG_PRESSED,nullptr);
     lv_obj_add_event_cb(info_badge,[](lv_event_t*){map_manager_show();},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_flag(info_badge,LV_OBJ_FLAG_CLICKABLE);
+    places_btn=map_button("Places",110,[](lv_event_t*){saved_places_show_from_map();});lv_obj_align(places_btn,LV_ALIGN_CENTER,110,-115);
     pin_center_btn=map_button("Pin center",0,on_pin_center);
+    lv_obj_add_event_cb(pin_center_btn,[](lv_event_t*){if(gps_origin)saved_places_save_coordinate(has_target?target.lat:s_last_lat,has_target?target.lon:s_last_lon);},LV_EVENT_LONG_PRESSED,nullptr);
     pick_btn=map_button("Pick point",105,on_pick,&pick_label);
     lv_obj_add_event_cb(map_screen,[](lv_event_t*){dragged=false;drag_distance=0;},LV_EVENT_PRESSED,nullptr);
     lv_obj_add_event_cb(map_screen,on_map_tap,LV_EVENT_SHORT_CLICKED,nullptr);

@@ -234,3 +234,6 @@ Reviewed credential scope, private cache read/write exclusion (including raw PMT
 
 ### 8B — Saved Places manager
 GPS child tool `tool:gps/savedplaces`; paginated ranked search, add/edit/delete with confirmation, name/address/category/tags/notes/coordinates/favorite, current fresh GPS capture (does not independently power GPS), map focus/direct guidance. SD work uses generation-checked FIFO; UI never holds a file handle. PSRAM snapshots freed on exit after outstanding job drains. CI pending 8C. Registry/layout inventory and simulator navigation need validation.
+
+### 8C — Saved Places exchange and Maps entry points
+Maps Places opens the shared manager; long press Pin center saves selected target or map center. Fixed files `/maps/savedplaces/import/places.<format>` and `/maps/savedplaces/export/places.<format>` support CSV, versioned JSON, GPX, GeoJSON, KML. CSV/JSON preserve descriptive fields and coordinates; GPX/GeoJSON/KML exchange names and points only. Imports use bounded 1 MiB inputs and append unique name/coordinate pairs in a staged snapshot; invalid input does not commit. Existing exports are never overwritten. Existing parser limits apply (128 geographic points per file). No file picker yet; SD Manager/USB can rename files. CI pending.
