@@ -13,7 +13,8 @@
 namespace {
 using namespace maps;
 lv_obj_t* screen=nullptr;
-Scope draft;
+Scope* draft_ptr=nullptr;
+#define draft (*draft_ptr)
 char folder[scope_path_capacity]="/map";
 unsigned page=0;
 FolderPage listing;
@@ -149,6 +150,7 @@ void poll(lv_timer_t*){
 }
 void map_manager_show(){
     if(busy)return;
+    if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
     load_layer_rules(*rules);
     load_scope(draft);dirty=false;view=View::Folders;page=0;message="";

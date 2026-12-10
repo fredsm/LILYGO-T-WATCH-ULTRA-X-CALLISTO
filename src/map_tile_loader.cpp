@@ -14,7 +14,7 @@ namespace {
 struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;};
 struct IndexJob {Scope scope;uint32_t generation,revision;};
 SpatialIndex* spatial=nullptr;
-Scope active_scope;
+Scope* active_scope=nullptr;
 std::atomic<uint32_t> scope_revision{1};
 uint32_t index_revision=0,index_generation=0;
 std::atomic<bool> index_done{false};
@@ -32,10 +32,11 @@ bool index_work(const char*,const void* payload,size_t bytes){
     const auto& job=*static_cast<const IndexJob*>(payload);
     StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
     if(!spatial){auto* p=storage_allocate(sizeof(SpatialIndex));if(!p)return false;spatial=new(p) SpatialIndex{};}
+    if(!active_scope){auto* p=storage_allocate(sizeof(Scope));if(!p)return false;active_scope=new(p) Scope{};}
     auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!rules)return false;
     new(rules) LayerRules{};load_layer_rules(*rules);
     bool ok=build_spatial_index(job.scope,*spatial,rules);std::free(rules);
-    if(ok){active_scope=job.scope;index_generation=job.generation;index_revision=job.revision;}
+    if(ok){*active_scope=job.scope;index_generation=job.generation;index_revision=job.revision;}
     return ok;
 }
 void index_complete(bool ok){index_ok=ok;index_done.store(true,std::memory_order_release);}
@@ -61,8 +62,8 @@ bool credit_valid=false;
 char credit[384]{};
 char credit_name[map_name_capacity]{};
 TileStatus scoped_tile(const Request& job){
-    if(!spatial||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
-    unsigned candidates[scoped_limit];unsigned count=rank_candidates(*spatial,active_scope,job.key,candidates,scoped_limit);
+    if(!spatial||!active_scope||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
+    unsigned candidates[scoped_limit];unsigned count=rank_candidates(*spatial,*active_scope,job.key,candidates,scoped_limit);
     bool retry=false;
     for(unsigned i=0;i<count;++i){
         if(job.epoch!=epoch.load())return TileStatus::Cancelled;
@@ -82,7 +83,7 @@ TileStatus scoped_tile(const Request& job){
         }
         retry|=status==TileStatus::Retry;
     }
-    if(root_xyz(active_scope)&&job.epoch==epoch.load()){
+    if(root_xyz(*active_scope)&&job.epoch==epoch.load()){
         uint8_t* data=nullptr;size_t size=0;TileStatus status;
         {StorageAccess lease;status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
         if(lease&&status==TileStatus::Ready){auto m=legacy_png_provider().metadata();std::snprintf(result.attribution,sizeof(result.attribution),"%s",m.attribution);}}
