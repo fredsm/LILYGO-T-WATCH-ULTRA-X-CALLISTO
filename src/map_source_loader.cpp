@@ -2,6 +2,8 @@
 #include "map_online_worker.h"
 #include "map_online_cache.h"
 #include "map_png_decoder.h"
+#include "map_vector_renderer.h"
+#include <algorithm>
 #include <atomic>
 #include "network_access.h"
 #include "radio_manager.h"
@@ -17,6 +19,9 @@ OnlineConfig* config=nullptr;
 OnlineConfig* providers=nullptr;
 unsigned provider_slot=0,provider_cursor=0;
 unsigned provider_order[online_provider_count]{0,1};bool vector_allowed=true;
+bool hybrid=false,composing=false,local_composing=false,base_remote=false;
+unsigned base_slot=online_provider_count,overlay_cursor=0,overlay_order[online_provider_count]{0,1};
+TileResult composed;
 bool raster=true,active=false,local_available=false,remote_available=false,cancelled=false;
 bool provider_allowed(const OnlineConfig& c){return online_source_allowed(c,raster,vector_allowed);}
 TileSource current=TileSource::None;
@@ -26,7 +31,7 @@ TileStatus previous=TileStatus::Missing;
 bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=false;
 std::atomic<bool> cache_done{false};
 TileResult cache_result;
-struct CacheRead {OnlineConfig config;TileKey key;uint32_t generation;};
+struct CacheRead {OnlineConfig config;TileKey key;uint32_t generation;uint16_t* base;};
 struct CacheWrite {OnlineConfig config;TileKey key;size_t bytes;uint32_t ttl,stored;};
 bool read_cache(const char*,const void* payload,size_t size){
     if(size!=sizeof(CacheRead))return false;
@@ -35,7 +40,10 @@ bool read_cache(const char*,const void* payload,size_t size){
     uint8_t* bytes=nullptr;size_t count=0;
     cache_result.status=online_cache_read(job.config,job.key,bytes,count);
     if(cache_result.status==TileStatus::Ready){
-        cache_result.status=job.config.type==OnlineType::MVT?decode_online_vector(bytes,count,job.key.z,cache_result.pixels):decode_png(bytes,count,cache_result.pixels);
+        if(job.base){
+            if(job.config.type==OnlineType::MVT){uint8_t* raw=nullptr;size_t n=0;const uint8_t* data=bytes;size_t len=count;if(count>=2&&bytes[0]==0x1f&&bytes[1]==0x8b){cache_result.status=inflate_gzip(bytes,count,max_png_bytes,raw,n);data=raw;len=n;}if(cache_result.status==TileStatus::Ready)cache_result.status=composite_vector(data,len,job.key.z,job.base,job.config.opacity);std::free(raw);}
+            else{uint16_t* pixels=nullptr;cache_result.status=decode_png(bytes,count,pixels);if(cache_result.status==TileStatus::Ready)blend_rgb565(job.base,pixels,tile_pixels,job.config.opacity);std::free(pixels);}
+        }else cache_result.status=job.config.type==OnlineType::MVT?decode_online_vector(bytes,count,job.key.z,cache_result.pixels):decode_png(bytes,count,cache_result.pixels);
         if(cache_result.status==TileStatus::Ready)std::snprintf(cache_result.attribution,sizeof(cache_result.attribution),"%s",job.config.attribution);
     }
     std::free(bytes);return true;
@@ -45,11 +53,11 @@ bool start_cache(){
     if(cache_tried||!config||!provider_allowed(*config)||config->type==OnlineType::PMTiles||!config->cache_enabled||!config->url[0]||key.z<config->min_zoom||key.z>config->max_zoom||!storage_stats().accepting)return false;
     cache_tried=true;
     auto* p=storage_allocate(1024);if(!p)return false;
-    auto* job=new(p) CacheRead{*config,key,generation};
-    cache_result=TileResult{};cache_result.key=key;cache_result.generation=generation;
+    auto* job=new(p) CacheRead{*config,key,generation,composing?composed.pixels:nullptr};
+    cache_result=TileResult{};cache_result.key=key;cache_result.generation=generation;cache_result.pixels=composing?composed.pixels:nullptr;
     cache_done.store(false,std::memory_order_relaxed);cache_pending=true;
-    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete)){cache_pending=false;previous=TileStatus::Retry;return false;}
-    current=TileSource::Cache;return true;
+    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete)){cache_pending=false;cache_result.pixels=nullptr;previous=TileStatus::Retry;return false;}
+    if(composing)composed.pixels=nullptr;current=TileSource::Cache;return true;
 }
 bool write_cache(const char*,const void* payload,size_t size){
     if(size<sizeof(CacheWrite))return false;
@@ -72,7 +80,7 @@ bool start(TileSource s){
     if(s==TileSource::Online){
         online_tried=true;
         if(network_retry_at[provider_slot]&&int32_t(millis()-network_retry_at[provider_slot])<0)return false;
-        return config&&online_request(*config,key,revision,raster,true);
+        bool ok=config&&online_request(*config,key,revision,raster,true,composing?composed.pixels:nullptr);if(ok&&composing)composed.pixels=nullptr;return ok;
     }
     return false;
 }
@@ -102,8 +110,8 @@ uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& secon
     uint32_t mask=0;for(auto c:{first,second}){c.mode=first.mode;if(!online_source_allowed(c,allow_raster,allow_vector))continue;mask|=online_zoom_mask(c,allow_raster);}
     return mask;
 }
-void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector){
-    source_cancel();raster=allow_raster;vector_allowed=allow_vector;
+void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector,bool use_hybrid){
+    source_cancel();hybrid=use_hybrid;raster=allow_raster;vector_allowed=allow_vector;
     if(!providers){auto* p=storage_allocate(1024);if(p){providers=static_cast<OnlineConfig*>(p);new(providers) OnlineConfig{};new(providers+1) OnlineConfig{};}}
     if(providers){providers[0]=first;providers[1]=second;providers[1].mode=first.mode;config=providers;provider_order[0]=0;provider_order[1]=1;if(online_source_precedes(providers[1],1,providers[0],0,SourceRole::Base)){provider_order[0]=1;provider_order[1]=0;}}for(auto& deadline:network_retry_at)deadline=0;
 }
@@ -116,7 +124,7 @@ bool select_provider(unsigned from){
 bool source_request(TileKey k,uint32_t gen,bool local){
     if(active)return false;
     drain();if(tile_pending()||online_pending()||cache_pending)return false;
-    key=k;generation=gen;local_available=local;cancelled=false;previous=TileStatus::Missing;
+    key=k;generation=gen;composing=false;local_composing=false;base_remote=false;base_slot=online_provider_count;overlay_cursor=0;local_available=local;cancelled=false;previous=TileStatus::Missing;
     cache_tried=online_tried=offline_tried=false;
     provider_slot=0;provider_cursor=0;config=nullptr;remote_available=false;select_provider(0);
     const auto mode=providers?providers[0].mode:Connectivity::Offline;
@@ -127,6 +135,17 @@ bool source_request(TileKey k,uint32_t gen,bool local){
     if(local&&!offline_tried&&start(TileSource::Offline)){active=true;return true;}
     // No eligible source is a completed miss, not an endlessly rejected submission.
     current=TileSource::None;active=true;return true;
+}
+void add_credit(const char* credit){if(!credit||!*credit||std::strstr(composed.attribution,credit))return;size_t n=std::strlen(composed.attribution);if(n<sizeof(composed.attribution)-1)std::snprintf(composed.attribution+n,sizeof(composed.attribution)-n,"%s%s",n?" | ":"",credit);}
+bool next_overlay(){
+    if(!providers||!composed.pixels)return false;
+    while(overlay_cursor<online_provider_count){
+        unsigned i=overlay_order[overlay_cursor++];auto& c=providers[i];auto role=online_source_role(c);
+        if(i==base_slot||!online_source_covers(c,key,raster,vector_allowed))continue;
+        if(role==SourceRole::Base&&!(hybrid&&c.type==OnlineType::MVT&&!base_remote))continue;
+        provider_slot=i;config=&c;cache_tried=online_tried=false;remote_available=online_eligible(c,key,raster)&&network_allowed();
+        if(start_cache())return true;if(remote_available&&start(TileSource::Online))return true;
+    }return false;
 }
 bool source_poll(TileResult& out){
     if(!active){drain();return false;}
@@ -148,8 +167,22 @@ bool source_poll(TileResult& out){
         std::free(online.data);
         if(next.status==TileStatus::Retry||online.http==429)network_retry_at[provider_slot]=millis()+(online.http==429?60000:5000);
     }else next.status=previous;
-    if(cancelled||next.generation!=generation||storage_stats().media_generation!=generation){dispose(next);active=false;return false;}
-    if(next.status==TileStatus::Ready&&next.pixels){out=next;active=false;return true;}
+    if(cancelled||next.generation!=generation||storage_stats().media_generation!=generation){dispose(next);dispose(composed);active=composing=local_composing=false;return false;}
+    if(local_composing){local_composing=false;if(next.pixels){composed.pixels=next.pixels;next.pixels=nullptr;add_credit(next.attribution);}if(next_overlay())return false;out=composed;composed=TileResult{};active=composing=false;return true;}
+    if(composing){
+        if(next.pixels){composed.pixels=next.pixels;next.pixels=nullptr;}
+        if(next.status==TileStatus::Ready)add_credit(next.attribution);
+        if(current==TileSource::Cache&&next.status!=TileStatus::Ready&&remote_available&&!online_tried&&start(TileSource::Online))return false;
+        if(next_overlay())return false;
+        out=composed;composed=TileResult{};active=composing=false;return true;
+    }
+    if(next.status==TileStatus::Ready&&next.pixels){
+        base_remote=current!=TileSource::Offline;base_slot=base_remote?provider_slot:online_provider_count;
+        composed=next;composing=true;overlay_cursor=0;overlay_order[0]=0;overlay_order[1]=1;
+        if(providers){auto a=online_source_role(providers[0]),b=online_source_role(providers[1]);if((b==SourceRole::RasterOverlay&&a!=SourceRole::RasterOverlay)||(a==b&&online_source_precedes(providers[1],1,providers[0],0,a))) {overlay_order[0]=1;overlay_order[1]=0;}}
+        if(base_remote&&local_available&&request_local_overlays(key,generation,composed.pixels,hybrid&&config&&config->type==OnlineType::PNG)){composed.pixels=nullptr;local_composing=true;current=TileSource::Offline;return false;}
+        if(next_overlay())return false;out=composed;composed=TileResult{};active=composing=false;return true;
+    }
     dispose(next);
     if(next.status==TileStatus::Retry||next.status==TileStatus::Cancelled)previous=TileStatus::Retry;
     if(!cache_tried&&start_cache())return false;
@@ -171,7 +204,7 @@ bool source_poll(TileResult& out){
 bool source_pending(){return active||tile_pending()||online_pending()||cache_pending;}
 bool source_pending_key(TileKey& out){if(!active)return false;out=key;return true;}
 void source_cancel(bool full){
-    ++revision;cancelled=true;active=false;if(full)online_close_session();else online_cancel();
+    ++revision;cancelled=true;active=false;composing=local_composing=false;dispose(composed);if(full)online_close_session();else online_cancel();
     if(full)cancel_tiles();else supersede_tile();
     drain();
 }

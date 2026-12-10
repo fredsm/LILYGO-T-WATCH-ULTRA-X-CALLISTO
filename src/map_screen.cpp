@@ -242,7 +242,7 @@ static void hide_tiles(){
 }
 static void configure_sources(){
     maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);maps::Scope scope;maps::load_scope(scope);
-    maps::source_configure_providers(online,second,scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None);
+    maps::source_configure_providers(online,second,scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap==maps::BasemapPreference::Hybrid);
 }
 static bool online_allowed_now(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 static bool detect_zooms(){

@@ -13,7 +13,7 @@
 #include <initializer_list>
 namespace maps {
 namespace {
-struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;};
+struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;bool overlays_only=false,vector_basemap=false;};
 struct IndexJob {Scope scope;uint32_t generation,revision;};
 SpatialIndex* spatial=nullptr;
 Scope* active_scope=nullptr;
@@ -84,8 +84,8 @@ TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
 TileStatus scoped_tile(const Request& job){
     if(!spatial||!active_scope||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
     unsigned candidates[scoped_limit];unsigned count=rank_candidates(*spatial,*active_scope,job.key,candidates,scoped_limit);
-    bool retry=false,base=false;int base_index=-1;
-    for(unsigned i=0;i<count;++i){
+    bool retry=false,base=job.overlays_only&&result.pixels;int base_index=-1;
+    for(unsigned i=0;!job.overlays_only&&i<count;++i){
         auto status=read_source(job,spatial->packs[candidates[i]],false);
         if(status==TileStatus::Cancelled)return status;
         if(status==TileStatus::Ready){base=true;base_index=int(candidates[i]);break;}retry|=status==TileStatus::Retry;
@@ -99,7 +99,7 @@ TileStatus scoped_tile(const Request& job){
     }
     if(job.epoch!=epoch.load())return TileStatus::Cancelled;
     // Hybrid automatically adds the best vector basemap over a raster base.
-    if(base&&active_scope->basemap==BasemapPreference::Hybrid&&(base_index<0||spatial->packs[base_index].tile_type==2)){
+    if(base&&((job.overlays_only&&job.vector_basemap)||(!job.overlays_only&&active_scope->basemap==BasemapPreference::Hybrid&&(base_index<0||spatial->packs[base_index].tile_type==2)))){
         for(unsigned i=0;i<count;++i){auto p=spatial->packs[candidates[i]];if(p.tile_type!=1)continue;
             auto status=read_source(job,p,true);if(status==TileStatus::Cancelled)return status;if(status==TileStatus::Ready)break;retry|=status==TileStatus::Retry;}
     }
@@ -166,26 +166,29 @@ void complete(bool ok){
     done.store(true,std::memory_order_release);
 }
 }
-bool request_tile(TileKey key,uint32_t generation){
+static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vector_basemap){
     if(pending)return false;
     collect_index();
     // The active scope is loaded during metadata discovery; avoid NVS reads per tile.
     const bool scoped=index_ready&&published_revision==scope_revision.load()&&published_generation==generation;
+    if(base&&!scoped)return false;
     Scope scope;if(!scoped&&load_scope(scope))return false;
     if(scoped&&(!index_ready||published_generation!=generation||published_revision!=scope_revision.load()))return false;
     auto* job=static_cast<Request*>(storage_allocate(sizeof(Request)));
     if(!job)return false;
     submitted_epoch=epoch.load(std::memory_order_relaxed);
     submitted_key=key;submitted_session=cache_session.load();submitted_scoped=scoped;submitted_revision=scope_revision.load();
-    new(job) Request{key,generation,submitted_epoch};job->scoped=scoped;
+    new(job) Request{key,generation,submitted_epoch};job->scoped=scoped;job->overlays_only=base!=nullptr;job->vector_basemap=vector_basemap;
     selected_map(job->name,sizeof(job->name));std::memcpy(submitted_name,job->name,sizeof(submitted_name));
-    result=TileResult{};result.key=key;result.generation=generation;
+    result=TileResult{};result.key=key;result.generation=generation;result.pixels=base;
     pending=true;done.store(false,std::memory_order_relaxed);
     if(!storage_submit_owned_completion("/map",job,sizeof(Request),load,generation,complete)){
-        pending=false;return false;
+        pending=false;result.pixels=nullptr;return false;
     }
     return true;
 }
+bool request_tile(TileKey key,uint32_t generation){return request_impl(key,generation,nullptr,false);}
+bool request_local_overlays(TileKey key,uint32_t generation,uint16_t* base,bool vector_basemap){return base&&request_impl(key,generation,base,vector_basemap);}
 bool poll_tile(TileResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;

@@ -14,7 +14,7 @@ struct OnlineResult {
 };
 // UI task only. One request outstanding; poll transfers compressed bytes.
 // Optional decoded result uses the shared nonblocking decoder lease; no SD calls.
-bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode=false);
+bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode=false,uint16_t* overlay_base=nullptr);
 bool online_poll(OnlineResult& result);
 bool online_pending();
 void online_cancel();

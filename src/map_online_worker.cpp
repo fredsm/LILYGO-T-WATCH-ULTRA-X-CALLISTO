@@ -25,7 +25,7 @@
 namespace maps {
 namespace {
 constexpr unsigned stack_bytes=8192;
-struct Job {OnlineConfig config;TileKey key;uint32_t revision;bool decode;};
+struct Job {OnlineConfig config;TileKey key;uint32_t revision;bool decode;uint16_t* base;};
 std::atomic<bool> cancelled{false},done{false};
 bool pending=false;
 std::atomic<bool> session_running{false},session_stop{false};
@@ -195,12 +195,16 @@ void worker(void*){
                 if(!connected)connected=wifi_manager_open_temporary(RadioJob::Maps,lease)==WifiTemporaryResult::Connected;
                 result.status=connected?fetch(*job,client):TileStatus::Retry;
                 if(result.status!=TileStatus::Ready)close();else if(client)esp_http_client_close(client);
-                if(job->decode&&result.status==TileStatus::Ready){
+                if(job->base&&result.status==TileStatus::Ready){
+                    if(result_encoding==TileEncoding::MVT){uint8_t* raw=nullptr;size_t n=0;const uint8_t* data=result.data;size_t bytes=result.bytes;if(bytes>=2&&data[0]==0x1f&&data[1]==0x8b){result.status=inflate_gzip(data,bytes,max_png_bytes,raw,n);data=raw;bytes=n;}if(result.status==TileStatus::Ready)result.status=composite_vector(data,bytes,job->key.z,job->base,job->config.opacity);std::free(raw);}
+                    else{uint16_t* pixels=nullptr;result.status=decode_png(result.data,result.bytes,pixels);if(result.status==TileStatus::Ready)blend_rgb565(job->base,pixels,tile_pixels,job->config.opacity);std::free(pixels);}
+                    if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
+                }else if(job->decode&&result.status==TileStatus::Ready){
                     result.status=allowed()?(result_encoding==TileEncoding::MVT?decode_online_vector(result.data,result.bytes,job->key.z,result.pixels):decode_png(result.data,result.bytes,result.pixels)):TileStatus::Cancelled;
                     if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
                 }
             }
-            std::free(job);++served;last=millis();
+            if(job->base){std::free(result.pixels);result.pixels=job->base;job->base=nullptr;}std::free(job);++served;last=millis();
             done.store(true,std::memory_order_release);
         }
         if(session_stop.load(std::memory_order_acquire)||!policy_allowed()||
@@ -212,7 +216,7 @@ void worker(void*){
             // Admission and shutdown are serialized by the atomic gate below.
             while(admission.test_and_set(std::memory_order_acquire))vTaskDelay(1);
             auto* tail=queued.exchange(nullptr,std::memory_order_acq_rel);
-            if(tail){std::free(tail);result.status=TileStatus::Retry;done.store(true,std::memory_order_release);}
+            if(tail){result.pixels=tail->base;std::free(tail);result.status=TileStatus::Retry;done.store(true,std::memory_order_release);}
             tw_memory::stack_leave(MemoryOwner::Maps,stack_bytes);
             session_running.store(false,std::memory_order_release);
             admission.clear(std::memory_order_release);
@@ -227,7 +231,7 @@ bool online_session_expired(uint32_t now,uint32_t started,uint32_t last,unsigned
     return served>=online_session_tiles||uint32_t(now-started)>=online_session_ms||uint32_t(now-last)>=online_idle_ms;
 }
 #ifdef TWATCH_SIMULATOR
-namespace {bool sim_deferred=false,sim_decode=false,sim_cache=false;OnlineType sim_type=OnlineType::PNG;}
+namespace {bool sim_deferred=false,sim_decode=false,sim_cache=false;OnlineType sim_type=OnlineType::PNG;uint16_t* sim_base=nullptr;uint8_t sim_opacity=100;}
 void online_sim_defer(bool defer){sim_deferred=defer;}
 bool online_sim_complete(TileStatus status,const uint8_t* data,size_t bytes,int http){
     if(!pending||done.load())return false;
@@ -245,6 +249,7 @@ bool online_sim_complete(TileStatus status,const uint8_t* data,size_t bytes,int 
             if(result.data){std::memcpy(result.data,data,bytes);result.bytes=bytes;}else result.status=TileStatus::Retry;
         }
     }
+    if(sim_base){if(result.status==TileStatus::Ready&&result.pixels)blend_rgb565(sim_base,result.pixels,tile_pixels,sim_opacity);std::free(result.pixels);result.pixels=sim_base;sim_base=nullptr;}
     done.store(true,std::memory_order_release);return true;
 }
 #endif
@@ -254,11 +259,11 @@ TileStatus online_http_status(int code,int64_t length){
     if(code!=200||length<45||uint64_t(length)>max_png_bytes)return TileStatus::Invalid;
     return TileStatus::Ready;
 }
-bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode){
+bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode,uint16_t* overlay_base){
     if(pending||!online_eligible(config,key,raster_allowed)||!policy_allowed())return false;
 #ifdef TWATCH_SIMULATOR
     result=OnlineResult{};result.key=key;result.revision=revision;
-    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=config.cache_enabled&&config.type!=OnlineType::PMTiles;sim_type=config.type;pending=true;
+    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=config.cache_enabled&&config.type!=OnlineType::PMTiles;sim_type=config.type;sim_base=overlay_base;sim_opacity=config.opacity;pending=true;
     if(!sim_deferred)online_sim_complete(TileStatus::Retry);return true;
 #else
     if(admission.test_and_set(std::memory_order_acquire))return false;
@@ -268,7 +273,7 @@ bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,boo
     if(!running&&(radio_job_busy()||radio_session_active()!=RadioSession::None||
        !tw_memory::optional_stack_ready(stack_bytes,!wifi_manager_powered())))return false;
     auto* mem=storage_allocate(1024);if(!mem)return false;
-    auto* job=new(mem) Job{config,key,revision,decode};
+    auto* job=new(mem) Job{config,key,revision,decode,overlay_base};
     result=OnlineResult{};result.key=key;result.revision=revision;
     cancelled.store(false,std::memory_order_release);done.store(false,std::memory_order_relaxed);
     pending=true;

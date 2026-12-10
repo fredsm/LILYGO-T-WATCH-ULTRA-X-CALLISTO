@@ -7,6 +7,8 @@ struct TileResult { TileKey key{};uint32_t generation=0;TileStatus status=TileSt
 // without blocking the UI; an already running SD operation may finish.
 // Offline-only primitives (also used by the source coordinator).
 bool request_tile(TileKey key,uint32_t generation);
+// On successful submission consumes base pixels; returns them in poll result.
+bool request_local_overlays(TileKey key,uint32_t generation,uint16_t* base,bool vector_basemap);
 bool poll_tile(TileResult& result);
 bool tile_pending();
 bool pending_tile_key(TileKey& key);
