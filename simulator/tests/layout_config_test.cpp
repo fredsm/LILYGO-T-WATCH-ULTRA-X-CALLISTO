@@ -205,7 +205,13 @@ int main(){
     CHECK(tool_catalog_shortcut_index("feature:wifi-audit/library")==-1);
     unsigned folders=0;
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i)if(tool_catalog_entry(i)->kind==ToolKind::Folder)++folders;
-    CHECK(folders==7&&TOOL_CHILD_COUNT==30);
+    CHECK(folders==7&&TOOL_CHILD_COUNT==31);
+    const int saved_places=tool_catalog_index("tool:gps/savedplaces");
+    CHECK(saved_places==int(ToolId::SavedPlaces));
+    CHECK(saved_places>=0&&!strcmp(tool_catalog_entry(saved_places)->parent,"GPS"));
+    CHECK(!strcmp(tool_catalog_entry(saved_places)->label,"Saved Places"));
+    CHECK(parse("shortcuts.tools=tool:gps/savedplaces",new_tool)&&new_tool.shortcut_count==1);
+    CHECK(new_tool.shortcuts[0]==LAYOUT_CHILD_BASE+saved_places-TOOL_ROOT_COUNT);
     CHECK(layout_tool_id("WiFi Networks / LAN")==-1&&layout_tool_id("WiFi Network Diagnostics")==-1);
     CHECK(layout_tool_id("Meshtastic")>=0&&layout_tool_id("Sub-GHz Radio")==-1);
     CHECK(!strcmp(tool_catalog_entry(unsigned(ToolId::Networks))->parent,"WiFi Audit"));
