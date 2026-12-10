@@ -8,6 +8,7 @@
 #include "gps_screen.h"
 #include "car_screen.h"
 #include "map_screen.h"
+#include "map_saved_places_screen.h"
 #include "gps_navigation_screen.h"
 #include "nfc_screen.h"
 #include "nfc_emulator_screen.h"

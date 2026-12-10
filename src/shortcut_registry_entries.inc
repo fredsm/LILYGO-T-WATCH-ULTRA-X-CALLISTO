@@ -40,6 +40,7 @@ CHILD_TOOL(Car, "tool:gps/car","GPS","Car Finder",[]{gps_tools_prepare();car_scr
 CHILD_TOOL(Map, "tool:gps/map","GPS","Maps",[]{gps_tools_prepare();map_screen_show_gps();})
 CHILD_TOOL(Waypoints, "tool:gps/waypoints","GPS","Waypoints",[]{gps_tools_prepare();gps_waypoints_show();})
 CHILD_TOOL(Track, "tool:gps/track","GPS","Track Logger",[]{gps_tools_prepare();gps_track_show();})
+CHILD_TOOL(SavedPlaces, "tool:gps/savedplaces","GPS","Saved Places",[]{gps_tools_prepare();saved_places_show();})
 CHILD_TOOL(NfcReader, "tool:nfc/reader","NFC","NFC Reader / Writer",nfc_tools_show)
 CHILD_TOOL(Mifare, "tool:nfc/mifare","NFC","MIFARE Audit",[]{nfc_tools_prepare();mifare_screen_show();})
 CHILD_TOOL(NfcEmulator, "tool:nfc/emulator","NFC","Emulator",nfc_emulator_screen_show)
