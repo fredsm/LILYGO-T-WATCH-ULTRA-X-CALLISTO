@@ -7,11 +7,13 @@
 #include "power_manager.h"
 #include <cstring>
 #include <cstdlib>
+#include <new>
 #include "map_screen.h"
 #include "map_manager_screen.h"
 #include "map_scope.h"
 #include "map_overlay_loader.h"
 #include "map_overlay_view.h"
+#include "map_guidance.h"
 #include "map_geometry.h"
 #include "map_provider.h"
 #include "map_pmtiles_provider.h"
@@ -75,6 +77,13 @@ static unsigned loaded_tiles=0;
 static lv_obj_t* overlay_layer=nullptr;
 static bool overlay_requested=false;
 static uint32_t overlay_generation=0;
+static int selected_route=-1;
+static bool reverse_route=false;
+static float* route_cumulative=nullptr;
+static maps::Guidance* guidance=nullptr;
+static lv_obj_t* trails_btn=nullptr;
+static lv_obj_t* route_picker=nullptr;
+static uint32_t last_guidance_ms=0;
 
 
 // Peer-node markers - one dot + short_name label per node slot. Pool
@@ -389,7 +398,7 @@ static void show_obj(lv_obj_t* o,bool visible){
 }
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
     show_obj(nav_badge,gps_origin||observation_origin);
-    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);
+    show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin);
     show_obj(crosshair,gps_origin);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
@@ -449,10 +458,10 @@ static void overlay_draw(lv_event_t* e){
     auto* layer=lv_event_get_layer(e);if(!layer)return;
     maps::overlay_segments(*scene,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,2048,
         [](const maps::OverlaySegment& seg,void* context){
-            lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=seg.boundary?2:3;d.color=lv_color_hex(seg.boundary?0x66DD88:0x55DDFF);
+            lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=int(seg.line)==selected_route?5:seg.boundary?2:3;d.color=lv_color_hex(int(seg.line)==selected_route?0xFFDA45:seg.boundary?0x66DD88:0x55DDFF);
             d.p1={float(seg.a.x),float(seg.a.y)};d.p2={float(seg.b.x),float(seg.b.y)};
             lv_draw_line(static_cast<lv_layer_t*>(context),&d);
-        },layer);
+        },layer,selected_route);
     for(unsigned i=0;i<scene->waypoint_count;++i){
         auto p=map_geometry::screen_point(maps::route_coordinate(scene->waypoints[i].point),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
         if(p.x<4||p.y<4||p.x>=MAP_W-4||p.y>=MAP_H-4)continue;
@@ -460,11 +469,25 @@ static void overlay_draw(lv_event_t* e){
         lv_area_t a{int(p.x)-4,int(p.y)-4,int(p.x)+4,int(p.y)+4};lv_draw_rect(layer,&d,&a);
     }
 }
+static void route_reset(){
+    selected_route=-1;reverse_route=false;free(route_cumulative);route_cumulative=nullptr;
+    free(guidance);guidance=nullptr;last_guidance_ms=0;
+    if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}
+}
+static bool route_select(unsigned index){
+    const auto* scene=maps::overlay_scene();if(!scene||index>=scene->line_count)return false;
+    const auto& l=scene->lines[index];if(l.boundary||l.count<2||l.count>maps::route_point_limit)return false;
+    route_reset();
+    route_cumulative=static_cast<float*>(storage_allocate(l.count*sizeof(float)<1024?1024:l.count*sizeof(float)));
+    guidance=static_cast<maps::Guidance*>(storage_allocate(sizeof(maps::Guidance)));
+    if(!route_cumulative||!guidance||!maps::route_distances(scene->points+l.first,l.count,route_cumulative)){route_reset();return false;}
+    new(guidance) maps::Guidance{};selected_route=int(index);return true;
+}
 static void overlay_tick(){
     if(maps::overlay_poll()&&overlay_layer)lv_obj_invalidate(overlay_layer);
     auto stats=storage_stats();
     if(overlay_generation!=stats.media_generation||(!stats.accepting&&overlay_requested)){
-        maps::overlay_cancel();overlay_requested=false;overlay_generation=stats.media_generation;if(overlay_layer)lv_obj_invalidate(overlay_layer);
+        route_reset();maps::overlay_cancel();overlay_requested=false;overlay_generation=stats.media_generation;if(overlay_layer)lv_obj_invalidate(overlay_layer);
     }
     if(!overlay_requested&&!maps::overlay_pending()&&stats.accepting){
         overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);
@@ -559,6 +582,31 @@ static void refresh(bool force)
     render_peer_nodes(lat, lon);
     render_car(lat, lon);
     render_navigation({lat,lon},fix,has_live);
+    const auto* scene=maps::overlay_scene();
+    if(selected_route>=0&&scene&&guidance&&route_cumulative&&gps_origin){
+        const auto& l=scene->lines[selected_route];
+        show_obj(nav_badge,true);show_obj(nav_arrow,false);
+        if(!has_live)lv_label_set_text(nav_label,"Route selected | Waiting for fresh GPS");
+        else{
+            uint32_t now=millis();
+            if(!last_guidance_ms||uint32_t(now-last_guidance_ms)>=1000){
+                maps::update_guidance(*guidance,scene->points+l.first,route_cumulative,l.count,{fix.lat,fix.lon},reverse_route);last_guidance_ms=now;
+            }
+            const auto& g=*guidance;const auto& p=g.progress;
+            if(p.valid){
+                char buf[160];std::snprintf(buf,sizeof(buf),"%s%s | %.2f km left\n%s %.0f m | %03u deg %s",
+                    reverse_route?"Reverse: ":"",l.name[0]?l.name:"Trail",p.remaining_m/1000,
+                    g.arrived?"Arrived":g.off_route?"Off trail":g.disconnected?"Segmented":"On route",p.off_route_m,unsigned(p.bearing)%360,map_geometry::cardinal(p.bearing));
+                lv_label_set_text(nav_label,buf);
+                auto a=map_geometry::screen_point({fix.lat,fix.lon},{lat,lon},s_zoom,MAP_W,MAP_H);
+                auto b=map_geometry::screen_point(p.ahead,{lat,lon},s_zoom,MAP_W,MAP_H);
+                if(map_geometry::clip_wrapped(a,b,s_zoom,MAP_W,MAP_H)){
+                    line_points[0]={lv_value_precise_t(a.x),lv_value_precise_t(a.y)};line_points[1]={lv_value_precise_t(b.x),lv_value_precise_t(b.y)};
+                    lv_line_set_points(route_line,line_points,2);show_obj(route_line,true);
+                }
+            }
+        }
+    }
 }
 
 // ---- events ----------------------------------------------------------------
@@ -641,7 +689,7 @@ static void on_tile_timer(lv_timer_t *)
         bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
         if(has_view||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
-        if(overlay_requested){maps::overlay_cancel();overlay_requested=false;}maps::overlay_poll();
+        if(overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}maps::overlay_poll();
         return;
     }
     auto stats=storage_stats();
@@ -699,6 +747,33 @@ static void on_pin_center(lv_event_t*){if(map_screen_is_active())set_target({s_l
 static void on_pick(lv_event_t*){
     if(picking)picking=false;else if(has_target)has_target=false;else picking=true;
     refresh(false);
+}
+static void on_trails(lv_event_t*){
+    if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return;}
+    route_picker=lv_obj_create(map_screen);lv_obj_set_size(route_picker,350,330);lv_obj_center(route_picker);
+    lv_obj_set_style_bg_color(route_picker,lv_color_black(),0);lv_obj_set_style_bg_opa(route_picker,LV_OPA_COVER,0);
+    lv_obj_set_flex_flow(route_picker,LV_FLEX_FLOW_COLUMN);
+    auto button=[](const char* label,lv_event_cb_t cb,void* data){
+        auto* b=lv_button_create(route_picker);lv_obj_set_width(b,300);auto* l=lv_label_create(b);lv_label_set_text(l,label);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_width(l,280);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,data);
+    };
+    button("Close",[](lv_event_t*){lv_obj_delete(route_picker);route_picker=nullptr;},nullptr);
+    if(selected_route>=0){
+        button(reverse_route?"Follow forward":"Follow reverse",[](lv_event_t*){reverse_route=!reverse_route;*guidance=maps::Guidance{};last_guidance_ms=0;lv_obj_delete(route_picker);route_picker=nullptr;refresh(true);},nullptr);
+        button("Stop route",[](lv_event_t*){route_reset();refresh(true);},nullptr);
+    }
+    auto* scene=maps::overlay_scene();
+    if(!scene){auto* l=lv_label_create(route_picker);lv_label_set_text(l,"No loaded overlays yet");return;}
+    for(unsigned i=0;i<scene->line_count;++i){
+        const auto& line=scene->lines[i];if(line.boundary||line.count<2)continue;
+        char title[96];std::snprintf(title,sizeof(title),"%u. %s (%u points)",i+1,line.name[0]?line.name:"Unnamed route",line.count);
+        button(title,[](lv_event_t* e){
+            unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+            if(!route_select(i))return;
+            auto* scene=maps::overlay_scene();auto c=maps::route_coordinate(scene->points[scene->lines[i].first]);
+            has_target=false;picking=false;s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;s_zoom=s_zoom_max<14?s_zoom_max:14;refresh(true);
+        },reinterpret_cast<void*>(uintptr_t(i)));
+    }
+    if(scene->truncated||scene->failed){auto* l=lv_label_create(route_picker);lv_label_set_text(l,"Some overlays unavailable or over budget");}
 }
 static void on_region(lv_event_t*){
     if(!has_region)return;s_manual_pan=true;s_view_lat=region.lat;s_view_lon=region.lon;refresh(true);
@@ -866,7 +941,7 @@ void map_screen_create()
     lv_obj_set_style_text_color(nav_label,lv_color_hex(0xFFDA45),0);lv_obj_set_style_text_font(nav_label,&lv_font_montserrat_16,0);lv_obj_set_style_text_align(nav_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_center(nav_label);
     nav_arrow=lv_line_create(nav_badge);lv_obj_set_size(nav_arrow,50,50);lv_obj_align(nav_arrow,LV_ALIGN_LEFT_MID,0,0);
     lv_obj_set_style_line_color(nav_arrow,lv_color_hex(0xFFDA45),0);lv_obj_set_style_line_width(nav_arrow,3,0);lv_obj_clear_flag(nav_arrow,LV_OBJ_FLAG_CLICKABLE);show_obj(nav_arrow,false);
-    region_btn=map_button("Region",-105,on_region);
+    region_btn=map_button("Trails",-105,on_trails);
     lv_obj_add_event_cb(region_btn,[](lv_event_t*){map_manager_show();},LV_EVENT_LONG_PRESSED,nullptr);
     lv_obj_add_event_cb(info_badge,[](lv_event_t*){map_manager_show();},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_flag(info_badge,LV_OBJ_FLAG_CLICKABLE);
@@ -903,8 +978,8 @@ bool map_screen_is_active()
 
 void map_screen_show(){history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
 void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(map_manager_back())return true;if(!map_screen_is_active())return false;if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
+bool map_screen_gps_back(){if(map_manager_back())return true;if(!map_screen_is_active())return false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
+void map_screen_stop(){route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
