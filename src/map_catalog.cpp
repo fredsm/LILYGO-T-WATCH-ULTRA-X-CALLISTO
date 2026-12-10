@@ -29,7 +29,7 @@ void add(Catalog& out,const char* filename){
     std::memcpy(name,filename,n);name[n]=0;if(!valid_map_name(name))return;
     for(unsigned i=0;i<out.count;++i)if(!std::strcmp(out.packs[i].name,name))return;
     if(out.count==catalog_limit){out.truncated=true;return;}
-    auto& p=out.packs[out.count++];std::snprintf(p.name,sizeof(p.name),"%s",name);inspect(p);
+    auto& p=out.packs[out.count++];p=Pack{};std::snprintf(p.name,sizeof(p.name),"%s",name);inspect(p);
 }
 }
 bool valid_map_name(const char* name){

@@ -874,6 +874,8 @@ bool map_screen_available()
     StorageAccess sd_access;
     if (!sd_access) { return false; }
     if (!instance.isCardReady()) return false;
+    maps::Scope scope;
+    if(maps::load_scope(scope))return true;
     return maps::offline_available();
 }
 
@@ -894,6 +896,7 @@ void map_screen_history(double lat,double lon){
 
 void map_screen_manager_return(bool applied){
     if(gps_origin)gps_manager_acquire(GpsClient::Map);
-    if(applied){maps::invalidate_scope_index();s_manual_pan=false;}
+    maps::invalidate_scope_index(); // returning from manager always refreshes filesystem metadata
+    if(applied){s_manual_pan=false;}
     show_map();
 }
