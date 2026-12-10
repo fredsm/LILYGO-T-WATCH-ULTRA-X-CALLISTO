@@ -43,7 +43,6 @@ void prepare_zoom_buckets(SpatialIndex& index){
     std::memset(index.zoom_bits,0,sizeof(index.zoom_bits));
     for(unsigned i=0;i<index.count&&i<scoped_limit;++i){
         const auto& p=index.packs[i];
-        if(!configure_pack(p,rule,scope.basemap))continue;++out.count;
         for(int z=p.min_zoom;z<=p.max_zoom&&z<=max_zoom;++z)index.zoom_bits[z][i/32]|=uint32_t(1)<<(i%32);
     }index.buckets_ready=true;
 }
@@ -89,6 +88,8 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
         p.area=h.has_bounds?(h.north-h.south)*(h.east>=h.west?h.east-h.west:360+h.east-h.west):64801;
         p.center_lat=h.center_lat;p.center_lon=h.center_lon;
         p.has_center=h.center_lat>=-map_geometry::max_lat&&h.center_lat<=map_geometry::max_lat&&h.center_lon>=-180&&h.center_lon<=180;
+        if(!configure_pack(p,rule,scope.basemap))continue;
+        ++out.count;
         for(int z=p.min_zoom;z<=p.max_zoom;++z)out.metadata.zoom_levels|=1u<<z;
         if(p.has_center&&(!out.metadata.has_region||(p.primary&&!center_primary))){
             out.metadata.has_region=true;out.metadata.region={p.center_lat,p.center_lon};center_primary=p.primary;
