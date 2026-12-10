@@ -15,9 +15,10 @@ namespace maps {
 namespace {
 OnlineConfig* config=nullptr;
 OnlineConfig* providers=nullptr;
-unsigned provider_slot=0;bool vector_allowed=true;
+unsigned provider_slot=0,provider_cursor=0;
+unsigned provider_order[online_provider_count]{0,1};bool vector_allowed=true;
 bool raster=true,active=false,local_available=false,remote_available=false,cancelled=false;
-bool provider_allowed(const OnlineConfig& c){return c.selected&&c.url[0]&&(c.type==OnlineType::PNG?raster:c.type==OnlineType::MVT?vector_allowed:raster&&vector_allowed);}
+bool provider_allowed(const OnlineConfig& c){return online_source_allowed(c,raster,vector_allowed);}
 TileSource current=TileSource::None;
 TileKey key{};
 uint32_t generation=0,revision=1,network_retry_at[online_provider_count]{};
@@ -93,23 +94,23 @@ TileSource fallback_source(TileSource first,bool local,bool remote){
     return TileSource::None;
 }
 uint32_t online_zoom_mask(const OnlineConfig& c,bool raster_allowed){
-    if(!c.selected||!c.url[0]||(!raster_allowed&&c.type==OnlineType::PNG)||c.mode==Connectivity::Offline||!valid_online_config(c))return 0;
+    if(!online_source_allowed(c,raster_allowed,true)||c.mode==Connectivity::Offline)return 0;
     uint32_t mask=0;for(unsigned z=c.min_zoom;z<=c.max_zoom;++z)mask|=1u<<z;return mask;
 }
 uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector){
     if(first.mode==Connectivity::Offline)return 0;
-    uint32_t mask=0;for(auto c:{first,second}){c.mode=first.mode;if(c.type==OnlineType::PNG&&!allow_raster)continue;if(c.type==OnlineType::MVT&&!allow_vector)continue;if(c.type==OnlineType::PMTiles&&(!allow_raster||!allow_vector))continue;mask|=online_zoom_mask(c,allow_raster);}
+    uint32_t mask=0;for(auto c:{first,second}){c.mode=first.mode;if(!online_source_allowed(c,allow_raster,allow_vector))continue;mask|=online_zoom_mask(c,allow_raster);}
     return mask;
 }
 void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector){
     source_cancel();raster=allow_raster;vector_allowed=allow_vector;
     if(!providers){auto* p=storage_allocate(1024);if(p){providers=static_cast<OnlineConfig*>(p);new(providers) OnlineConfig{};new(providers+1) OnlineConfig{};}}
-    if(providers){providers[0]=first;providers[1]=second;providers[1].mode=first.mode;config=providers;}for(auto& deadline:network_retry_at)deadline=0;
+    if(providers){providers[0]=first;providers[1]=second;providers[1].mode=first.mode;config=providers;provider_order[0]=0;provider_order[1]=1;if(online_source_precedes(providers[1],1,providers[0],0,SourceRole::Base)){provider_order[0]=1;provider_order[1]=0;}}for(auto& deadline:network_retry_at)deadline=0;
 }
 void source_configure(const OnlineConfig& c,bool allow_raster){OnlineConfig disabled;disabled.selected=0;source_configure_providers(c,disabled,allow_raster,allow_raster);}
 bool select_provider(unsigned from){
     if(!providers)return false;
-    for(unsigned i=from;i<online_provider_count;++i){if(provider_allowed(providers[i])&&key.z>=providers[i].min_zoom&&key.z<=providers[i].max_zoom){provider_slot=i;config=providers+i;cache_tried=online_tried=false;remote_available=online_eligible(*config,key,raster)&&network_allowed();return true;}}
+    for(unsigned pos=from;pos<online_provider_count;++pos){unsigned i=provider_order[pos];if(online_source_role(providers[i])==SourceRole::Base&&online_source_covers(providers[i],key,raster,vector_allowed)){provider_cursor=pos;provider_slot=i;config=providers+i;cache_tried=online_tried=false;remote_available=online_eligible(*config,key,raster)&&network_allowed();return true;}}
     return false;
 }
 bool source_request(TileKey k,uint32_t gen,bool local){
@@ -117,7 +118,7 @@ bool source_request(TileKey k,uint32_t gen,bool local){
     drain();if(tile_pending()||online_pending()||cache_pending)return false;
     key=k;generation=gen;local_available=local;cancelled=false;previous=TileStatus::Missing;
     cache_tried=online_tried=offline_tried=false;
-    provider_slot=0;config=nullptr;remote_available=false;select_provider(0);
+    provider_slot=0;provider_cursor=0;config=nullptr;remote_available=false;select_provider(0);
     const auto mode=providers?providers[0].mode:Connectivity::Offline;
     if(mode!=Connectivity::Online&&local&&start(TileSource::Offline)){active=true;return true;}
     if(start_cache()){active=true;return true;}
@@ -156,7 +157,7 @@ bool source_poll(TileResult& out){
         if(start(TileSource::Online))return false;
         previous=TileStatus::Retry;
     }
-    if(config&&select_provider(provider_slot+1)){
+    if(config&&select_provider(provider_cursor+1)){
         if(start_cache())return false;
         if(remote_available&&start(TileSource::Online))return false;
     }

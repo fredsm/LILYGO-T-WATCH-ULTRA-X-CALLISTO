@@ -137,7 +137,8 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     if(job.config.type==OnlineType::PMTiles){
         esp_http_client_delete_header(client,"If-Match");
         RangeContext ctx{client,deadline,&job.config};auto st=remote_archive_tile(range_read,&ctx,job.key,result.data,result.bytes,result_encoding);
-        esp_http_client_cleanup(client);client=nullptr;return st;
+        esp_http_client_cleanup(client);client=nullptr;
+        if(st==TileStatus::Ready&&((job.config.role==SourceRole::RasterOverlay&&result_encoding!=TileEncoding::PNG)||(job.config.role==SourceRole::VectorOverlay&&result_encoding!=TileEncoding::MVT))){std::free(result.data);result.data=nullptr;result.bytes=0;return TileStatus::Invalid;}return st;
     }
     esp_http_client_delete_header(client,"Range");esp_http_client_delete_header(client,"If-Match");
     if(!allowed())return TileStatus::Cancelled;

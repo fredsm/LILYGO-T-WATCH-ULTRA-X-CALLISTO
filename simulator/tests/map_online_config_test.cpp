@@ -60,7 +60,11 @@ int main(){
     CHECK(!online_zoom_mask(copy,false));
     OnlineConfig second=copy;second.type=OnlineType::MVT;second.min_zoom=10;second.max_zoom=12;
     std::strcpy(second.url,"https://maps.example.org/vector/{z}/{x}/{y}.pbf");
-    CHECK(save_online_provider(1,second));OnlineConfig saved_second;CHECK(load_online_provider(1,saved_second)&&saved_second.type==OnlineType::MVT);
+    second.role=SourceRole::VectorOverlay;second.priority=80;second.group=2;second.opacity=60;second.order=3;
+    CHECK(online_source_role(second)==SourceRole::VectorOverlay&&online_source_allowed(second,false,true)&&!online_source_allowed(second,true,false));
+    CHECK(online_source_precedes(second,1,copy,0,SourceRole::Base));
+    auto bad_role=second;bad_role.role=SourceRole::RasterOverlay;CHECK(!valid_online_config(bad_role));
+    CHECK(save_online_provider(1,second));OnlineConfig saved_second;CHECK(load_online_provider(1,saved_second)&&saved_second.type==OnlineType::MVT&&saved_second.role==SourceRole::VectorOverlay&&saved_second.group==2&&saved_second.opacity==60&&saved_second.priority==80&&saved_second.order==3);
     CHECK(providers_zoom_mask(copy,saved_second,false,true)==((1u<<10)|(1u<<11)|(1u<<12)));
     second.type=OnlineType::PMTiles;std::strcpy(second.url,"https://maps.example.org/world.pmtiles");CHECK(valid_online_config(second));
     CHECK(online_tile_url(second,{10,1,1},url,sizeof(url))&&!std::strcmp(url,second.url));

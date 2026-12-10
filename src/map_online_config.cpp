@@ -32,9 +32,31 @@ bool valid_https_map_url(const char* url){
     for(const char* p=end;*p;++p){unsigned char c=*p;if(c<=32||c>=127||c=='#'||c=='\\'||c=='@'||c=='?'||c=='%'||c=='{'||c=='}')return false;}
     return true;
 }
+SourceRole online_source_role(const OnlineConfig& c){
+    if(c.role==SourceRole::VectorOverlay||c.role==SourceRole::RasterOverlay)return c.role;
+    return SourceRole::Base;
+}
+bool online_source_allowed(const OnlineConfig& c,bool allow_raster,bool allow_vector){
+    if(!valid_online_config(c)||!c.selected||!c.url[0]||!c.opacity)return false;
+    if(c.type==OnlineType::PNG||c.role==SourceRole::RasterOverlay)return allow_raster;
+    if(c.type==OnlineType::MVT||c.role==SourceRole::VectorOverlay)return allow_vector;
+    return allow_raster&&allow_vector; // unknown archive encoding
+}
+bool online_source_covers(const OnlineConfig& c,TileKey k,bool allow_raster,bool allow_vector){
+    if(!online_source_allowed(c,allow_raster,allow_vector)||k.z<c.min_zoom||k.z>c.max_zoom)return false;
+    const int n=1<<k.z;return k.x>=0&&k.x<n&&k.y>=0&&k.y<n;
+}
+bool online_source_precedes(const OnlineConfig& a,unsigned ai,const OnlineConfig& b,unsigned bi,SourceRole role){
+    // Exclusive groups use priority; additive overlay layers use display order.
+    if(role!=SourceRole::Base&&a.group!=b.group&&a.order!=b.order)return a.order<b.order;
+    if(a.priority!=b.priority)return a.priority>b.priority;
+    if(role!=SourceRole::Base&&a.order!=b.order)return a.order<b.order;
+    return ai<bi;
+}
 bool valid_online_config(const OnlineConfig& c){
-    if(c.version!=1||c.cache_enabled>1||c.selected>1||unsigned(c.type)>unsigned(OnlineType::PMTiles)||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
+    if(c.version!=1||c.cache_enabled>1||c.selected>1||unsigned(c.role)>unsigned(SourceRole::RasterOverlay)||c.priority>100||c.group>4||c.opacity>100||c.order>7||unsigned(c.type)>unsigned(OnlineType::PMTiles)||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
        !std::memchr(c.url,0,sizeof(c.url))||!std::memchr(c.attribution,0,sizeof(c.attribution)))return false;
+    if((c.type==OnlineType::PNG&&c.role==SourceRole::VectorOverlay)||(c.type==OnlineType::MVT&&c.role==SourceRole::RasterOverlay))return false;
     for(const char* p=c.attribution;*p;++p)if(static_cast<unsigned char>(*p)<32||static_cast<unsigned char>(*p)==127)return false;
     if(!c.url[0])return c.mode==Connectivity::Offline||!c.selected;
     return (c.type==OnlineType::PMTiles?valid_https_map_url(c.url):template_valid(c.url))&&c.attribution[0];
@@ -43,7 +65,7 @@ bool load_online_provider(unsigned slot,OnlineConfig& c){
     c=OnlineConfig{};if(slot>=online_provider_count)return false;if(slot)c.selected=0;
     Preferences p;if(!p.begin("map-online",true))return false;
     const char* key=slot?"provider2":"config";const size_t n=p.getBytesLength(key);
-    const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,type)||n==offsetof(OnlineConfig,cache_enabled);
+    const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,role)||n==offsetof(OnlineConfig,type)||n==offsetof(OnlineConfig,cache_enabled);
     bool ok=known&&p.getBytes(key,&c,n)==n&&valid_online_config(c);
     p.end();if(!ok){c=OnlineConfig{};if(slot)c.selected=0;}return ok;
 }
@@ -54,8 +76,7 @@ bool save_online_provider(unsigned slot,const OnlineConfig& c){
 bool load_online_config(OnlineConfig& c){return load_online_provider(0,c);}
 bool save_online_config(const OnlineConfig& c){return save_online_provider(0,c);}
 bool online_eligible(const OnlineConfig& c,TileKey k,bool raster_allowed){
-    if(!c.selected||(!raster_allowed&&c.type==OnlineType::PNG)||c.mode==Connectivity::Offline||!valid_online_config(c)||k.z<c.min_zoom||k.z>c.max_zoom)return false;
-    int n=1<<k.z;return k.x>=0&&k.x<n&&k.y>=0&&k.y<n;
+    return c.mode!=Connectivity::Offline&&online_source_covers(c,k,raster_allowed,true);
 }
 bool online_tile_url(const OnlineConfig& c,TileKey key,char* out,size_t cap){
     if(!out||!cap)return false;out[0]=0;

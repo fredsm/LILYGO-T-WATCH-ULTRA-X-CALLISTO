@@ -316,14 +316,13 @@ void render(){
         label("Online collection / providers",0x55ddff);
         button(online_slot?"Provider 2 (tap for 1)":"Provider 1 (tap for 2)",[](lv_event_t*){online_slot=1-online_slot;load_online_provider(online_slot,*online_draft);online_edit=0;render();});
         button(online_draft->selected?"Provider selected":"Provider disabled",[](lv_event_t*){online_draft->selected=!online_draft->selected;render();});
-        const char* types[]={"XYZ PNG","XYZ MVT","Remote PMTiles"};button(types[unsigned(online_draft->type)],[](lv_event_t*){online_draft->type=OnlineType((unsigned(online_draft->type)+1)%3);render();});
+        const char* types[]={"XYZ PNG","XYZ MVT","Remote PMTiles"};button(types[unsigned(online_draft->type)],[](lv_event_t*){online_draft->type=OnlineType((unsigned(online_draft->type)+1)%3);online_draft->role=SourceRole::Auto;render();});
         if(cache_clear_confirm){
             label("Delete all downloaded cache tiles? Installed map packs are not affected.",0xff8888);
             button("Confirm clear cache",[](lv_event_t*){clear_cache_request();});
             button("Cancel",[](lv_event_t*){cache_clear_confirm=false;render();});return;
         }
-        label(connectivity_name(online_draft->mode));
-        button("Change mode",[](lv_event_t*){online_draft->mode=Connectivity((unsigned(online_draft->mode)+1)%3);render();});
+        if(!online_slot){label(connectivity_name(online_draft->mode));button("Change mode",[](lv_event_t*){online_draft->mode=Connectivity((unsigned(online_draft->mode)+1)%3);render();});}else label("Connectivity mode inherited from Provider 1.");
         label(online_draft->url[0]?online_draft->url:"No online provider configured");
         label(online_draft->attribution[0]?online_draft->attribution:"Provider attribution required");
         label("HTTPS tile templates or PMTiles archive URLs. Save each provider before switching. Offline is the default.");
@@ -344,6 +343,18 @@ void render(){
         }
         button("Edit HTTPS URL",[](lv_event_t*){online_edit=1;render();});
         button("Edit attribution",[](lv_event_t*){online_edit=2;render();});
+        char layer_setting[72];std::snprintf(layer_setting,sizeof(layer_setting),"Role: %s",source_role_name(online_draft->role));
+        button(layer_setting,[](lv_event_t*){for(unsigned i=0;i<4;++i){online_draft->role=SourceRole((unsigned(online_draft->role)+1)%4);if(!(online_draft->type==OnlineType::PNG&&online_draft->role==SourceRole::VectorOverlay)&&!(online_draft->type==OnlineType::MVT&&online_draft->role==SourceRole::RasterOverlay))break;}render();});
+        std::snprintf(layer_setting,sizeof(layer_setting),"Priority: %u",unsigned(online_draft->priority));
+        button(layer_setting,[](lv_event_t*){online_draft->priority=(online_draft->priority+10)%110;render();});
+        if(online_source_role(*online_draft)!=SourceRole::Base){
+            std::snprintf(layer_setting,sizeof(layer_setting),"Group: %u (%s)",unsigned(online_draft->group),online_draft->group?"exclusive":"additive");
+            button(layer_setting,[](lv_event_t*){online_draft->group=(online_draft->group+1)%5;render();});
+            std::snprintf(layer_setting,sizeof(layer_setting),"Opacity: %u%%",unsigned(online_draft->opacity));
+            button(layer_setting,[](lv_event_t*){online_draft->opacity=(online_draft->opacity+20)%120;render();});
+            std::snprintf(layer_setting,sizeof(layer_setting),"Layer order: %u",unsigned(online_draft->order));
+            button(layer_setting,[](lv_event_t*){online_draft->order=(online_draft->order+1)%8;render();});
+        }
         char range[48];std::snprintf(range,sizeof(range),"Online zoom: %u-%u",unsigned(online_draft->min_zoom),unsigned(online_draft->max_zoom));label(range);
         button("Change minimum zoom",[](lv_event_t*){online_draft->min_zoom=(online_draft->min_zoom+1)%(online_draft->max_zoom+1);render();});
         button("Change maximum zoom",[](lv_event_t*){online_draft->max_zoom=online_draft->max_zoom>=18?online_draft->min_zoom:online_draft->max_zoom+1;render();});
