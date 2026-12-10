@@ -8,6 +8,14 @@
 #include <cstdlib>
 #include <new>
 namespace maps {
+bool configure_pack(SpatialPack& p,const LayerRule& rule,BasemapPreference pref){
+    if(!rule.enabled)return false;
+    p.role=effective_role(rule.role,p.tile_type);p.group=rule.group;p.opacity=rule.opacity;p.order=rule.order;p.priority=rule.priority;
+    if(!p.opacity||pref==BasemapPreference::None)return false;
+    if(p.role==SourceRole::Base&&!allowed_type(pref,p.tile_type))return false;
+    if(p.role!=SourceRole::Base&&((pref==BasemapPreference::VectorOnly&&p.tile_type!=1)||(pref==BasemapPreference::RasterOnly&&p.tile_type!=2)))return false;
+    p.min_zoom=std::max(p.min_zoom,rule.min_zoom);p.max_zoom=std::min(p.max_zoom,rule.max_zoom);return p.min_zoom<=p.max_zoom;
+}
 bool allowed_type(BasemapPreference pref,uint8_t type){
     if(type!=1&&type!=2)return false;
     if(pref==BasemapPreference::None)return false;
@@ -35,6 +43,7 @@ void prepare_zoom_buckets(SpatialIndex& index){
     std::memset(index.zoom_bits,0,sizeof(index.zoom_bits));
     for(unsigned i=0;i<index.count&&i<scoped_limit;++i){
         const auto& p=index.packs[i];
+        if(!configure_pack(p,rule,scope.basemap))continue;++out.count;
         for(int z=p.min_zoom;z<=p.max_zoom&&z<=max_zoom;++z)index.zoom_bits[z][i/32]|=uint32_t(1)<<(i%32);
     }index.buckets_ready=true;
 }
@@ -71,9 +80,9 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
         Archive a;if(!a.open_path(layer.path))continue;
         uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;
         if(!a.read(0,bytes,sizeof(bytes))||!pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))continue;
-        if(!allowed_type(scope.basemap,h.tile_type)||h.min_zoom>max_zoom||
+        if((h.tile_type!=1&&h.tile_type!=2)||h.min_zoom>max_zoom||
           (h.internal_compression!=1&&h.internal_compression!=2)||(h.tile_compression!=1&&h.tile_compression!=2))continue;
-        auto& p=out.packs[out.count++];p=SpatialPack{};
+        auto& p=out.packs[out.count];p=SpatialPack{};
         std::memcpy(p.path,layer.path,sizeof(p.path));p.primary=layer.primary;p.priority=rule.priority;
         p.min_zoom=h.min_zoom;p.max_zoom=std::min<int>(h.max_zoom,max_zoom);p.tile_type=h.tile_type;
         p.west=h.west;p.east=h.east;p.south=h.south;p.north=h.north;p.bounded=h.has_bounds;
@@ -98,11 +107,11 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
     for(int z=max_zoom;z>=0;--z)if(out.metadata.zoom_levels&(1u<<z)){out.metadata.max_zoom=z;break;}
     prepare_zoom_buckets(out);return true;
 }
-unsigned rank_candidates(const SpatialIndex& index,const Scope& scope,TileKey key,unsigned* out,unsigned cap){
+unsigned rank_candidates(const SpatialIndex& index,const Scope& scope,TileKey key,unsigned* out,unsigned cap,SourceRole role,uint8_t group){
     TileBounds bounds{};if(!out||!cap||!tile_bounds(key,bounds))return 0;
     auto better=[&](unsigned i,unsigned j){
         const auto& a=index.packs[i];const auto& b=index.packs[j];
-        const uint8_t preferred=scope.basemap==BasemapPreference::Raster||scope.basemap==BasemapPreference::RasterOnly?2:1;
+        const uint8_t preferred=scope.basemap==BasemapPreference::Raster||scope.basemap==BasemapPreference::RasterOnly||scope.basemap==BasemapPreference::Hybrid?2:1;
         if((a.tile_type==preferred)!=(b.tile_type==preferred))return a.tile_type==preferred;
         if(scope.overlap==OverlapPreference::Coverage&&a.area!=b.area)return a.area<b.area;
         if(scope.overlap==OverlapPreference::Primary&&a.primary!=b.primary)return a.primary;
@@ -113,7 +122,7 @@ unsigned rank_candidates(const SpatialIndex& index,const Scope& scope,TileKey ke
     };
     unsigned count=0;
     auto consider=[&](unsigned i){
-        if(i>=index.count||i>=scoped_limit||!allowed_type(scope.basemap,index.packs[i].tile_type)||!intersects(index.packs[i],key.z,bounds))return;
+        if(i>=index.count||i>=scoped_limit||index.packs[i].role!=role||(group!=255&&index.packs[i].group!=group)||!allowed_type(scope.basemap,index.packs[i].tile_type)||!intersects(index.packs[i],key.z,bounds))return;
         unsigned pos=0;while(pos<count&&!better(i,out[pos]))++pos;
         if(pos>=cap)return;
         if(count<cap)++count;

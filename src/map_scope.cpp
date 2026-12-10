@@ -91,7 +91,7 @@ bool valid_archive_path(const char* path){
 }
 bool in_folder(const char* path,const char* folder){if(!path||!folder)return false;size_t n=std::strlen(folder);return !std::strncmp(path,folder,n)&&(path[n]==0||path[n]=='/');}
 bool valid_scope(const Scope& s){
-    if((s.version!=1&&s.version!=2)||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::None)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;
+    if((s.version!=1&&s.version!=2)||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::Hybrid)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;
     if(!std::memchr(s.primary,0,sizeof(s.primary)))return false;
     if(s.version==2&&!s.primary[0])return s.count==0;
     if(!valid_folder(s.primary)||(s.version==2&&!map_data_path(s.primary)))return false;
@@ -134,16 +134,30 @@ bool save_scope(const Scope& s){
     bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);p.end();return ok;
 }
 namespace {
-bool valid_rule(const LayerRule& r){return std::memchr(r.path,0,sizeof(r.path))&&map_data_path(r.path)&&std::strcmp(r.path,map_folder_root(r.path))&&r.priority<=100;}
-bool valid_rules(const LayerRules& r){if(r.version!=1||r.count>scoped_limit)return false;for(unsigned i=0;i<r.count;++i){if(!valid_rule(r.items[i]))return false;for(unsigned j=0;j<i;++j)if(!std::strcmp(r.items[i].path,r.items[j].path))return false;}return true;}
+struct LegacyRule {char path[scope_path_capacity];uint8_t priority;bool enabled;};
+bool valid_rule(const LayerRule& r){return std::memchr(r.path,0,sizeof(r.path))&&map_data_path(r.path)&&std::strcmp(r.path,map_folder_root(r.path))&&r.priority<=100&&unsigned(r.role)<=unsigned(SourceRole::RasterOverlay)&&r.group<=4&&r.opacity<=100&&r.min_zoom<=r.max_zoom&&r.max_zoom<=18;}
+bool valid_rules(const LayerRules& r){if(r.version!=2||r.count>scoped_limit)return false;for(unsigned i=0;i<r.count;++i){if(!valid_rule(r.items[i]))return false;for(unsigned j=0;j<i;++j)if(!std::strcmp(r.items[i].path,r.items[j].path))return false;}return true;}
+bool decode_rules(const uint8_t* bytes,size_t n,LayerRules* out){
+    if(n<2||bytes[1]>scoped_limit)return false;
+    const unsigned count=bytes[1];const bool old=bytes[0]==1;
+    if((!old&&bytes[0]!=2)||n!=2+count*(old?sizeof(LegacyRule):sizeof(LayerRule)))return false;
+    for(unsigned i=0;i<count;++i){
+        LayerRule rule{};
+        if(old){LegacyRule legacy{};std::memcpy(&legacy,bytes+2+i*sizeof(legacy),sizeof(legacy));std::memcpy(rule.path,legacy.path,sizeof(rule.path));rule.priority=legacy.priority;rule.enabled=legacy.enabled;}
+        else std::memcpy(&rule,bytes+2+i*sizeof(rule),sizeof(rule));
+        if(!valid_rule(rule))return false;
+        for(unsigned j=0;j<i;++j){const auto* prev=bytes+2+j*(old?sizeof(LegacyRule):sizeof(LayerRule));if(!std::strcmp(reinterpret_cast<const char*>(prev),rule.path))return false;}
+        if(out)out->items[i]=rule;
+    }
+    if(out){out->version=2;out->count=count;}return true;
+}
 }
 bool load_layer_rules(LayerRules& r){
     if(read_record("settings",nullptr,&r,nullptr,0))return true;
-    r.count=0;r.version=1;Preferences p;if(!p.begin("map-catalog",true))return false;
-    // Persist only populated records, not the whole maximum-size array.
-    const size_t n=p.getBytesLength("rules");
-    bool ok=n>=2&&n<=sizeof(r)&&p.getBytes("rules",&r,n)==n&&n==offsetof(LayerRules,items)+size_t(r.count)*sizeof(LayerRule)&&valid_rules(r);
-    p.end();if(!ok){r.count=0;r.version=1;}return ok;
+    r.count=0;r.version=2;Preferences p;if(!p.begin("map-catalog",true))return false;
+    const size_t n=p.getBytesLength("rules");auto* buf=n>=2&&n<=sizeof(r)?static_cast<uint8_t*>(storage_allocate(n)):nullptr;
+    bool ok=buf&&p.getBytes("rules",buf,n)==n&&decode_rules(buf,n,&r);
+    std::free(buf);p.end();if(!ok)r.count=0;return ok;
 }
 bool save_layer_rules(const LayerRules& r){
     if(!valid_rules(r))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
@@ -164,14 +178,14 @@ bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_
     auto* buf=static_cast<uint8_t*>(storage_allocate(n));if(!buf){p.end();return false;}
     bool ok=p.getBytes(key,buf,n)==n;p.end();
     auto* h=reinterpret_cast<SettingsHeader*>(buf);
-    auto* r=reinterpret_cast<LayerRules*>(buf+sizeof(SettingsHeader));
+    auto* r=buf+sizeof(SettingsHeader);
     if(ok){
         const uint32_t expected=h->checksum;h->checksum=0;
         ok=h->magic==0x4d415031&&h->size==n&&checksum(buf,n)==expected&&valid_scope(h->scope)&&
-            r->count<=scoped_limit&&n==min+size_t(r->count)*sizeof(LayerRule)&&valid_rules(*r)&&
+            decode_rules(r,n-sizeof(SettingsHeader),nullptr)&&
             std::memchr(h->name,0,sizeof(h->name));
     }
-    if(ok){if(scope)*scope=h->scope;if(rules){rules->version=r->version;rules->count=r->count;for(unsigned i=0;i<r->count;++i)rules->items[i]=r->items[i];}
+    if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,n-sizeof(SettingsHeader),rules);
         if(name&&cap)std::snprintf(name,cap,"%s",h->name);}
     std::free(buf);return ok;
 }
@@ -205,6 +219,13 @@ bool map_profile_name(unsigned slot,char* name,size_t capacity){
 bool delete_map_profile(unsigned slot){
     if(slot>=profile_limit)return false;char key[12];profile_key(slot,key);Preferences p;if(!p.begin("map-catalog",false))return false;bool ok=p.remove(key);p.end();return ok;
 }
+const char* source_role_name(SourceRole role){switch(role){case SourceRole::Base:return "Basemap";case SourceRole::VectorOverlay:return "Vector overlay";case SourceRole::RasterOverlay:return "Raster overlay";default:return "Automatic";}}
+SourceRole effective_role(SourceRole role,uint8_t tile_type){
+    if(role==SourceRole::VectorOverlay&&tile_type==1)return role;
+    if(role==SourceRole::RasterOverlay&&tile_type==2)return role;
+    return SourceRole::Base;
+}
+bool default_layer_rule(const LayerRule& r){return r.enabled&&!r.priority&&r.role==SourceRole::Auto&&!r.group&&r.opacity==100&&!r.order&&!r.min_zoom&&r.max_zoom==18;}
 LayerRule layer_rule(const LayerRules& r,const char* path){
     for(unsigned i=0;i<r.count;++i)if(!std::strcmp(r.items[i].path,path))return r.items[i];
     LayerRule result;std::snprintf(result.path,sizeof(result.path),"%s",path);return result;
@@ -212,7 +233,7 @@ LayerRule layer_rule(const LayerRules& r,const char* path){
 bool set_layer_rule(LayerRules& r,const LayerRule& rule){
     if(!valid_rule(rule))return false;
     unsigned i=0;while(i<r.count&&std::strcmp(r.items[i].path,rule.path))++i;
-    if(rule.enabled&&!rule.priority){if(i<r.count){for(unsigned j=i+1;j<r.count;++j)r.items[j-1]=r.items[j];--r.count;}return true;}
+    if(default_layer_rule(rule)){if(i<r.count){for(unsigned j=i+1;j<r.count;++j)r.items[j-1]=r.items[j];--r.count;}return true;}
     if(i==r.count){if(r.count==scoped_limit)return false;++r.count;}r.items[i]=rule;return true;
 }
 bool list_folders(const char* folder,unsigned page,FolderPage& out){

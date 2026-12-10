@@ -46,5 +46,11 @@ int main(){
     CHECK(rank_candidates(active,s,{19,0,0},fast,3)==0&&rank_candidates(active,s,{6,64,0},fast,3)==0);
     LibraryEntry one{},two{};one.kind=two.kind=LayerKind::Archive;one.status=two.status=LibraryStatus::Compatible;one.bytes=two.bytes=128;one.fingerprint=two.fingerprint=7;one.pack.tile_type=two.pack.tile_type=1;
     CHECK(possible_duplicate(one,two));two.fingerprint=8;CHECK(!possible_duplicate(one,two));two.fingerprint=7;two.pack.tile_type=2;CHECK(!possible_duplicate(one,two));
+    SpatialPack pack{};pack.tile_type=1;pack.max_zoom=18;LayerRule layer{};layer.role=SourceRole::VectorOverlay;layer.group=2;layer.opacity=60;layer.min_zoom=8;
+    CHECK(configure_pack(pack,layer,BasemapPreference::Hybrid)&&pack.role==SourceRole::VectorOverlay&&pack.min_zoom==8&&pack.opacity==60);
+    CHECK(!configure_pack(pack,layer,BasemapPreference::RasterOnly));
+    active.count=1;active.packs[0]=pack;prepare_zoom_buckets(active);s.basemap=BasemapPreference::Hybrid;
+    CHECK(rank_candidates(active,s,{10,1,1},fast,3)==0);
+    CHECK(rank_candidates(active,s,{10,1,1},fast,3,SourceRole::VectorOverlay,2)==1);
     return 0;
 }

@@ -5,14 +5,14 @@
 #include <algorithm>
 namespace maps {
 namespace {
-constexpr uint32_t magic=0x4d414932,version=1;
+constexpr uint32_t magic=0x4d414932,version=2;
 struct Header{uint32_t magic,version,record_size,fingerprint,count,flags,checksum;};
 uint32_t hash(uint32_t h,const void* data,size_t n){auto* p=static_cast<const uint8_t*>(data);while(n--)h=(h^*p++)*16777619u;return h;}
 bool selected(const Scope& s,const char* path){
     for(unsigned i=0;i<collection_count(s);++i)if(in_folder(path,collection_path(s,i)))return true;return false;
 }
 bool valid(const SpatialPack& p){
-    return std::memchr(p.path,0,sizeof(p.path))&&valid_archive_path(p.path)&&map_data_path(p.path)&&p.min_zoom<=p.max_zoom&&p.max_zoom<=max_zoom&&(p.tile_type==1||p.tile_type==2)&&p.priority<=100&&std::isfinite(p.area)&&std::isfinite(p.west)&&std::isfinite(p.east)&&std::isfinite(p.south)&&std::isfinite(p.north)&&std::isfinite(p.center_lat)&&std::isfinite(p.center_lon);
+    return std::memchr(p.path,0,sizeof(p.path))&&valid_archive_path(p.path)&&map_data_path(p.path)&&p.min_zoom<=p.max_zoom&&p.max_zoom<=max_zoom&&(p.tile_type==1||p.tile_type==2)&&p.priority<=100&&unsigned(p.role)<=unsigned(SourceRole::RasterOverlay)&&p.group<=4&&p.opacity<=100&&std::isfinite(p.area)&&std::isfinite(p.west)&&std::isfinite(p.east)&&std::isfinite(p.south)&&std::isfinite(p.north)&&std::isfinite(p.center_lat)&&std::isfinite(p.center_lon);
 }
 void metadata(SpatialIndex& out){
     out.metadata=Metadata{};bool primary=false;
@@ -33,7 +33,7 @@ uint32_t active_fingerprint(const Scope& s,const LayerRules* rules,const Library
         const auto& e=library.entries[i];if(!selected(s,e.pack.path))continue;
         h=hash(h,e.pack.path,std::strlen(e.pack.path)+1);h=hash(h,&e.fingerprint,sizeof(e.fingerprint));h=hash(h,&e.status,sizeof(e.status));h=hash(h,&e.kind,sizeof(e.kind));
         h=hash(h,&e.identity,sizeof(e.identity));h=hash(h,&e.bytes,sizeof(e.bytes));h=hash(h,&e.parts,sizeof(e.parts));
-        if(rules){auto rule=layer_rule(*rules,e.pack.path);h=hash(h,&rule.enabled,sizeof(rule.enabled));h=hash(h,&rule.priority,sizeof(rule.priority));}
+        if(rules){auto rule=layer_rule(*rules,e.pack.path);h=hash(h,&rule.enabled,sizeof(rule.enabled));h=hash(h,&rule.priority,sizeof(rule.priority));h=hash(h,&rule.role,sizeof(rule.role));h=hash(h,&rule.group,sizeof(rule.group));h=hash(h,&rule.opacity,sizeof(rule.opacity));h=hash(h,&rule.order,sizeof(rule.order));h=hash(h,&rule.min_zoom,sizeof(rule.min_zoom));h=hash(h,&rule.max_zoom,sizeof(rule.max_zoom));}
     }
     return h;
 }
@@ -41,10 +41,10 @@ bool build_active_index(const Scope& s,const LayerRules* rules,const LibraryInde
     out.count=0;out.buckets_ready=false;out.truncated=library.truncated;out.missing=false;out.metadata=Metadata{};
     if(!valid_scope(s)||library.count>library_limit)return false;
     for(unsigned i=0;i<library.count;++i){
-        const auto& e=library.entries[i];if(!selected(s,e.pack.path)||e.kind!=LayerKind::Archive||e.status!=LibraryStatus::Compatible||!allowed_type(s.basemap,e.pack.tile_type))continue;
+        const auto& e=library.entries[i];if(!selected(s,e.pack.path)||e.kind!=LayerKind::Archive||e.status!=LibraryStatus::Compatible)continue;
         auto rule=rules?layer_rule(*rules,e.pack.path):LayerRule{};if(!rule.enabled)continue;
         if(out.count==scoped_limit){out.truncated=true;break;}
-        auto& p=out.packs[out.count++];p=e.pack;p.priority=rule.priority;p.primary=s.version==1&&in_folder(p.path,s.primary);
+        auto& p=out.packs[out.count];p=e.pack;p.primary=s.version==1&&in_folder(p.path,s.primary);if(configure_pack(p,rule,s.basemap))++out.count;
     }
     metadata(out);prepare_zoom_buckets(out);return true;
 }

@@ -12,7 +12,7 @@
 #include <initializer_list>
 namespace maps {
 namespace {
-constexpr uint32_t magic=0x4d4c4331,version=2;
+constexpr uint32_t magic=0x4d4c4331,version=3;
 struct Header{uint32_t magic,version,record_size,count,flags,checksum;};
 uint32_t hash(uint32_t h,const void* data,size_t size){
     auto* p=static_cast<const uint8_t*>(data);while(size--)h=(h^*p++)*16777619u;return h;

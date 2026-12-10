@@ -4,7 +4,7 @@
 namespace maps {
 constexpr size_t scope_path_capacity=192;
 constexpr unsigned additional_limit=7, scoped_limit=128, folder_page_limit=24;
-enum class BasemapPreference:uint8_t {Vector,Raster,VectorOnly,RasterOnly,None};
+enum class BasemapPreference:uint8_t {Vector,Raster,VectorOnly,RasterOnly,None,Hybrid};
 enum class OverlapPreference:uint8_t {Priority,Primary,Coverage};
 enum class LayerKind:uint8_t {Archive,GPX,GeoJSON,KML};
 struct Scope {
@@ -14,8 +14,14 @@ struct Scope {
     char primary[scope_path_capacity]="/map";
     char additional[additional_limit][scope_path_capacity]{};
 };
-struct LayerRule {char path[scope_path_capacity]{};uint8_t priority=0;bool enabled=true;};
-struct LayerRules {uint8_t version=1,count=0;LayerRule items[scoped_limit];};
+enum class SourceRole:uint8_t {Auto,Base,VectorOverlay,RasterOverlay};
+struct LayerRule {char path[scope_path_capacity]{};uint8_t priority=0;bool enabled=true;
+    SourceRole role=SourceRole::Auto;uint8_t group=0,opacity=100,order=0,min_zoom=0,max_zoom=18;
+};
+const char* source_role_name(SourceRole role);
+SourceRole effective_role(SourceRole role,uint8_t tile_type);
+bool default_layer_rule(const LayerRule& rule);
+struct LayerRules {uint8_t version=2,count=0;LayerRule items[scoped_limit];};
 // Atomic combined settings record; legacy independent keys remain readable.
 bool load_map_settings(Scope& scope,LayerRules& rules);
 bool save_map_settings(const Scope& scope,const LayerRules& rules);
