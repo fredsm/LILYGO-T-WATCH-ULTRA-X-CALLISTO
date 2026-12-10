@@ -136,7 +136,9 @@ void complete(bool ok){
 bool request_tile(TileKey key,uint32_t generation){
     if(pending)return false;
     collect_index();
-    Scope scope;const bool scoped=load_scope(scope);
+    // The active scope is loaded during metadata discovery; avoid NVS reads per tile.
+    const bool scoped=index_ready&&published_revision==scope_revision.load()&&published_generation==generation;
+    Scope scope;if(!scoped&&load_scope(scope))return false;
     if(scoped&&(!index_ready||published_generation!=generation||published_revision!=scope_revision.load()))return false;
     auto* job=static_cast<Request*>(storage_allocate(sizeof(Request)));
     if(!job)return false;

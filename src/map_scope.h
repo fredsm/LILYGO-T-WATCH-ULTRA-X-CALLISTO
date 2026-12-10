@@ -16,6 +16,15 @@ struct Scope {
 };
 struct LayerRule {char path[scope_path_capacity]{};uint8_t priority=0;bool enabled=true;};
 struct LayerRules {uint8_t version=1,count=0;LayerRule items[scoped_limit];};
+// Atomic combined settings record; legacy independent keys remain readable.
+bool load_map_settings(Scope& scope,LayerRules& rules);
+bool save_map_settings(const Scope& scope,const LayerRules& rules);
+constexpr unsigned profile_limit=4;
+constexpr size_t profile_name_capacity=32;
+bool load_map_profile(unsigned slot,char* name,Scope& scope,LayerRules& rules);
+bool save_map_profile(unsigned slot,const char* name,const Scope& scope,const LayerRules& rules);
+bool map_profile_name(unsigned slot,char* name,size_t capacity);
+bool delete_map_profile(unsigned slot);
 bool load_layer_rules(LayerRules& rules);
 bool save_layer_rules(const LayerRules& rules);
 LayerRule layer_rule(const LayerRules& rules,const char* path);

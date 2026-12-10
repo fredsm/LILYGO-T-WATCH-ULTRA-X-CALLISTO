@@ -3,6 +3,7 @@
 #include "map_screen.h"
 #include "storage_manager.h"
 #include "edge_navigation.h"
+#include "keyboard_manager.h"
 #include <lvgl.h>
 #include <atomic>
 #include <cstring>
@@ -21,7 +22,11 @@ FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
-enum class View:uint8_t{Folders,Layers};
+enum class View:uint8_t{Folders,Layers,Profiles};
+unsigned profile_slot=0;
+bool profile_edit=false;
+lv_obj_t* profile_field=nullptr;
+lv_obj_t* profile_keyboard=nullptr;
 View view=View::Folders;
 struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;};
 std::atomic<bool> done{false};
@@ -86,17 +91,48 @@ void child(lv_event_t* e){
     std::snprintf(folder,sizeof(folder),"%s",next);page=0;request();
 }
 void apply(lv_event_t*){
-    if(!rules||!save_layer_rules(*rules)||!save_scope(draft)){message="Cannot save map settings.";render();return;}
+    if(!rules||!save_map_settings(draft,*rules)){message="Cannot save map settings.";render();return;}
     dirty=false;release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);
 }
 void render(){
-    if(!screen)return;lv_obj_clean(screen);
+    if(!screen)return;
+    if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
+    lv_obj_clean(screen);
     label("Map Manager",0x55ddff);
     label(draft.primary,0x55ddff);
     for(unsigned i=0;i<draft.count;++i)label(draft.additional[i]);
     if(*message)label(message,0xffda45);
     if(busy)return;
     button("Apply folder settings",apply);
+    if(view==View::Profiles){
+        button("Browse folders",[](lv_event_t*){profile_edit=false;view=View::Folders;request();});
+        if(profile_edit){
+            label("Save draft as profile");
+            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,profile_name_capacity-1);
+            char name[profile_name_capacity]{};if(map_profile_name(profile_slot,name,sizeof(name)))lv_textarea_set_text(profile_field,name);
+            profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
+                if(!save_map_profile(profile_slot,lv_textarea_get_text(profile_field),draft,*rules)){message="Profile save failed.";return;}
+                profile_edit=false;message="Profile saved.";render();
+            },LV_EVENT_READY,nullptr);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){profile_edit=false;render();},LV_EVENT_CANCEL,nullptr);
+            watch_keyboard_show(profile_keyboard,profile_field);
+            return;
+        }
+        for(unsigned i=0;i<profile_limit;++i){
+            char name[profile_name_capacity]{},title[64];bool exists=map_profile_name(i,name,sizeof(name));
+            std::snprintf(title,sizeof(title),"%u: %s",i+1,exists?name:"Empty");label(title,0x55ddff);
+            if(exists)button("Load into draft",[](lv_event_t* e){
+                unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));char name[profile_name_capacity]{};
+                if(load_map_profile(i,name,draft,*rules)){dirty=true;std::snprintf(folder,sizeof(folder),"%s",draft.primary);message="Profile loaded. Apply to activate.";}
+                else message="Cannot load profile.";render();
+            },i);
+            button(exists?"Replace with current draft":"Save current draft",[](lv_event_t* e){profile_slot=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));profile_edit=true;render();},i);
+            if(exists)button("Delete profile",[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(delete_map_profile(i))message="Profile deleted.";else message="Delete failed.";render();},i);
+        }
+        return;
+    }
+    button("Map profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;release_catalog();render();});
     button("Basemap preference",[](lv_event_t*){draft.basemap=BasemapPreference((unsigned(draft.basemap)+1)%5);dirty=true;render();});
     const char* prefs[]={"Vector (default)","Raster","Vector only","Raster only","None"};label(prefs[unsigned(draft.basemap)]);
     button("Overlap preference",[](lv_event_t*){draft.overlap=OverlapPreference((unsigned(draft.overlap)+1)%3);dirty=true;render();});
@@ -152,8 +188,7 @@ void map_manager_show(){
     if(busy)return;
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
-    load_layer_rules(*rules);
-    load_scope(draft);dirty=false;view=View::Folders;page=0;message="";
+    load_map_settings(draft,*rules);profile_edit=false;dirty=false;view=View::Folders;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",draft.primary);
     if(!screen){
         screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
@@ -167,5 +202,6 @@ void map_manager_show(){
 }
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
+    if(profile_edit){profile_edit=false;render();return true;}
     if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(false);return true;
 }

@@ -34,5 +34,14 @@ int main(){
     c.bounded=true;c.west=170;c.east=-170;c.south=-80;c.north=80;
     CHECK(intersects_tile(c,{2,0,1})&&intersects_tile(c,{2,3,1})&&!intersects_tile(c,{2,1,1}));
     s.basemap=BasemapPreference::None;CHECK(rank_candidates(index,s,{2,1,1},order,3)==0);
+    static LayerRules rules,restored;
+    auto rule=layer_rule(rules,"/map/USA/NC/a.pmtiles");rule.priority=70;rule.enabled=false;
+    CHECK(set_layer_rule(rules,rule));s.basemap=BasemapPreference::Vector;
+    CHECK(save_map_settings(s,rules));Scope restored_scope;
+    CHECK(load_map_settings(restored_scope,restored)&&restored.count==1&&restored.items[0].priority==70&&!restored.items[0].enabled);
+    CHECK(save_map_profile(0,"Home",s,rules));char name[profile_name_capacity]{};
+    CHECK(map_profile_name(0,name,sizeof(name))&&!std::strcmp(name,"Home"));
+    CHECK(load_map_profile(0,name,restored_scope,restored)&&restored.items[0].priority==70);
+    CHECK(delete_map_profile(0)&&!map_profile_name(0,name,sizeof(name)));
     return 0;
 }
