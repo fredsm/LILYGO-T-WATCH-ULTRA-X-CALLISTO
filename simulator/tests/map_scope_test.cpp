@@ -60,5 +60,11 @@ int main(){
     CHECK(save_map_settings(peers,rules)&&load_map_settings(restored_scope,restored)&&collection_count(restored_scope)==0&&restored_scope.version==2);
     CHECK(!set_collection(peers,"/maps/inbox",true));
     CHECK(set_collection(mixed,"/maps/mapsdata/World",true)&&mixed.version==2&&collection_count(mixed)==3);
+    auto layer=layer_rule(rules,"/maps/mapsdata/World/world.pmtiles");layer.role=SourceRole::VectorOverlay;layer.opacity=60;layer.group=2;layer.order=3;layer.min_zoom=6;layer.max_zoom=16;
+    CHECK(set_layer_rule(rules,layer));mixed.basemap=BasemapPreference::Hybrid;
+    CHECK(save_map_settings(mixed,rules)&&load_map_settings(restored_scope,restored));
+    auto saved=layer_rule(restored,layer.path);CHECK(saved.role==layer.role&&saved.opacity==60&&saved.group==2&&saved.order==3&&saved.min_zoom==6&&saved.max_zoom==16&&restored_scope.basemap==BasemapPreference::Hybrid);
+    CHECK(save_map_profile(1,"Hybrid",mixed,rules)&&load_map_profile(1,name,restored_scope,restored));
+    CHECK(layer_rule(restored,layer.path).opacity==60);
     return 0;
 }

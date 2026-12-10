@@ -180,3 +180,6 @@ Map Manager exposes a worker-backed Index Manager showing library and active dra
 
 ### Phase 7H — source rules and layer-aware index
 Persistent v2 source rules add role (automatic/basemap/vector overlay/raster overlay), group 0 additive for overlays or 1–4 exclusive, opacity, order and display zoom limits. Legacy rule records migrate in memory; profiles retain their original selection. Active and catalog caches version-bump and rebuild. Alternative basemaps still choose one candidate per tile; matching bounds or partial fingerprints never prove duplicate content. Role-specific ranking allows complementary sources without duplicating basemap rendering. Hybrid preference is added for the next compositor stage.
+
+### Phase 7I — map layer settings
+Map Layers retains per-file enable controls for all supported formats. Tiled sources expose role, priority, overlay group (0 additive, 1–4 exclusive), opacity steps, order and display zoom limits. Hybrid is available as a basemap preset. Changes remain draft until Apply, persist with collection/profile settings, and invalidate active index and tile cache through the existing manager return. Geographic files retain independent visibility; per-feature styles and opacity are not implemented for GPX/GeoJSON/KML in this stage.
