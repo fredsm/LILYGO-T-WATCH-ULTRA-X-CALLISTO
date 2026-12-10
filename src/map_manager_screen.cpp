@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <new>
 namespace {
 using namespace maps;
@@ -34,7 +35,7 @@ bool work(const char*,const void* data,size_t size){
     return scan_scope(job.scope,*catalog);
 }
 void complete(bool success){ok=success;done.store(true,std::memory_order_release);}
-void release_catalog(){if(catalog){catalog->~ScopedCatalog();free(catalog);catalog=nullptr;}}
+void release_catalog(){if(catalog){catalog->~ScopedCatalog();std::free(catalog);catalog=nullptr;}}
 void request(){
     if(busy)return;loaded=false;
     if(view==View::Layers&&!catalog){
