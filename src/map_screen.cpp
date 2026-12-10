@@ -602,7 +602,7 @@ static void on_recentre(lv_event_t *)
 
 static void on_tile_timer(lv_timer_t *)
 {
-    if(lv_screen_active()!=map_screen||power_screen_off()){
+    if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
         bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
         if(has_view||loaded_tiles||waiting_tiles||retry_waiting)hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
@@ -625,7 +625,7 @@ static void on_tile_timer(lv_timer_t *)
 }
 static void on_timer(lv_timer_t *)
 {
-    if (lv_screen_active() != map_screen||power_screen_off()) return;
+    if (lv_screen_active() != map_screen||power_screen_off()||power_screen_locked()) return;
     if(scoped_metadata_wait){detect_zooms();refresh(true);}else refresh(false);
 }
 
@@ -866,7 +866,7 @@ bool map_screen_is_active()
 void map_screen_show(){history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
 void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
 bool map_screen_gps_back(){if(map_manager_back())return true;if(!map_screen_is_active())return false;if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);

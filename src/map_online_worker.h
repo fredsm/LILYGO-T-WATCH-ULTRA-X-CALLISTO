@@ -17,6 +17,9 @@ bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,boo
 bool online_poll(OnlineResult& result);
 bool online_pending();
 void online_cancel();
+// Full lifecycle stop, distinct from cancellation of an obsolete tile.
+void online_close_session();
+bool online_session_active();
 // Transport policy helpers, also exercised in simulator tests.
 TileStatus online_http_status(int code,int64_t content_length);
 }

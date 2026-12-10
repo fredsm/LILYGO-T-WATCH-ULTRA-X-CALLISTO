@@ -13,6 +13,7 @@
 #include <strings.h>
 #include <cstdlib>
 #include <new>
+#include "power_manager.h"
 #ifndef TWATCH_SIMULATOR
 #include <esp_timer.h>
 #endif
@@ -22,10 +23,17 @@ constexpr unsigned stack_bytes=8192;
 struct Job {OnlineConfig config;TileKey key;uint32_t revision;bool decode;};
 std::atomic<bool> cancelled{false},done{false};
 bool pending=false;
+std::atomic<bool> session_running{false},session_stop{false};
+std::atomic<Job*> queued{nullptr};
+std::atomic_flag admission=ATOMIC_FLAG_INIT;
+constexpr uint32_t idle_ms=2500,session_ms=45000;
+constexpr unsigned session_tiles=12;
 OnlineResult result;
+bool policy_allowed(){
+    return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;
+}
 bool allowed(){
-    return !cancelled.load(std::memory_order_acquire)&&network_access_enabled()&&
-        radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;
+    return !cancelled.load(std::memory_order_acquire)&&!session_stop.load(std::memory_order_acquire)&&policy_allowed();
 }
 #ifndef TWATCH_SIMULATOR
 // Cache only explicit opt-in responses without restrictive Cache-Control.
@@ -39,12 +47,9 @@ esp_err_t header_event(esp_http_client_event_t* event){
     }
     return ESP_OK;
 }
-TileStatus fetch(const Job& job){
+TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     char url[320];if(!online_tile_url(job.config,job.key,url,sizeof(url)))return TileStatus::Invalid;
     if(!allowed())return TileStatus::Cancelled;
-    WifiTemporaryLease lease;
-    if(wifi_manager_open_temporary(RadioJob::Maps,lease)!=WifiTemporaryResult::Connected)return TileStatus::Retry;
-    struct WifiEnd{WifiTemporaryLease& lease;~WifiEnd(){wifi_manager_close_temporary(lease);}} wifi_end{lease};
     if(!allowed()||!network_access_url("Maps",url))return TileStatus::Cancelled;
     if(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024)return TileStatus::Retry;
     esp_http_client_config_t cfg{};
@@ -52,8 +57,9 @@ TileStatus fetch(const Job& job){
     cfg.event_handler=header_event;
     cfg.url=url;cfg.timeout_ms=3000;cfg.buffer_size=1024;cfg.disable_auto_redirect=true;
     if(!tls_configure_verified(cfg))return TileStatus::Retry;
-    auto client=esp_http_client_init(&cfg);if(!client)return TileStatus::Retry;
-    struct ClientEnd{esp_http_client_handle_t h;~ClientEnd(){esp_http_client_cleanup(h);}} client_end{client};
+    if(!client)client=esp_http_client_init(&cfg);
+    else if(esp_http_client_set_url(client,url)!=ESP_OK)return TileStatus::Retry;
+    if(!client)return TileStatus::Retry;
     if(esp_http_client_set_method(client,HTTP_METHOD_GET)!=ESP_OK||
        esp_http_client_set_header(client,"Accept-Encoding","identity")!=ESP_OK||
        esp_http_client_set_header(client,"Accept","image/png")!=ESP_OK||
@@ -87,18 +93,54 @@ TileStatus fetch(const Job& job){
     if(!allowed()||esp_timer_get_time()>=deadline){std::free(buffer);return TileStatus::Cancelled;}
     result.data=buffer;result.bytes=size;return TileStatus::Ready;
 }
-void worker(void* arg){
+void worker(void*){
     tw_memory::stack_enter(MemoryOwner::Maps,stack_bytes);
-    auto* job=static_cast<Job*>(arg);
-    result.status=fetch(*job);
-    if(job->decode&&result.status==TileStatus::Ready){
-        result.status=allowed()?decode_png(result.data,result.bytes,result.pixels):TileStatus::Cancelled;
-        if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
+    WifiTemporaryLease lease;
+    esp_http_client_handle_t client=nullptr;
+    bool connected=false;
+    unsigned served=0;
+    uint32_t started=millis(),last=started;
+    auto close=[&](){
+        if(client){esp_http_client_cleanup(client);client=nullptr;}
+        if(lease.job!=RadioJob::None)wifi_manager_close_temporary(lease);
+        connected=false;
+    };
+    // The same task owns the radio lease and TLS handle throughout.
+    // UI publishes at most one job and does not touch either resource.
+    for(;;){
+        auto* job=queued.exchange(nullptr,std::memory_order_acq_rel);
+        if(job){
+            if(!allowed())result.status=TileStatus::Cancelled;
+            else{
+                if(!connected)connected=wifi_manager_open_temporary(RadioJob::Maps,lease)==WifiTemporaryResult::Connected;
+                result.status=connected?fetch(*job,client):TileStatus::Retry;
+                if(result.status!=TileStatus::Ready)close();
+                if(job->decode&&result.status==TileStatus::Ready){
+                    result.status=allowed()?decode_png(result.data,result.bytes,result.pixels):TileStatus::Cancelled;
+                    if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
+                }
+            }
+            std::free(job);++served;last=millis();
+            done.store(true,std::memory_order_release);
+        }
+        if(session_stop.load(std::memory_order_acquire)||!policy_allowed()||
+            served>=session_tiles||uint32_t(millis()-started)>=session_ms||
+            uint32_t(millis()-last)>=idle_ms){
+            // Close admission before draining a request racing with expiry.
+            // The UI never publishes while session_stop is set.
+            session_stop.store(true,std::memory_order_release);
+            close();
+            // Admission and shutdown are serialized by the atomic gate below.
+            while(admission.test_and_set(std::memory_order_acquire))vTaskDelay(1);
+            auto* tail=queued.exchange(nullptr,std::memory_order_acq_rel);
+            if(tail){std::free(tail);result.status=TileStatus::Retry;done.store(true,std::memory_order_release);}
+            tw_memory::stack_leave(MemoryOwner::Maps,stack_bytes);
+            session_running.store(false,std::memory_order_release);
+            admission.clear(std::memory_order_release);
+            vTaskDelete(nullptr);return;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20)?pdMS_TO_TICKS(20):1);
     }
-    std::free(job);
-    tw_memory::stack_leave(MemoryOwner::Maps,stack_bytes);
-    done.store(true,std::memory_order_release);
-    vTaskDelete(nullptr);
 }
 #endif
 }
@@ -109,21 +151,29 @@ TileStatus online_http_status(int code,int64_t length){
     return TileStatus::Ready;
 }
 bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode){
-    if(pending||!online_eligible(config,key,raster_allowed))return false;
-    if(!network_access_enabled()||!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)return false;
-    if(radio_job_busy()||radio_session_active()!=RadioSession::None)return false;
-    result=OnlineResult{};result.key=key;result.revision=revision;
-    cancelled.store(false,std::memory_order_release);done.store(false,std::memory_order_relaxed);
+    if(pending||!online_eligible(config,key,raster_allowed)||!policy_allowed())return false;
 #ifdef TWATCH_SIMULATOR
-    // No real external network traffic in simulator builds.
-    result.status=TileStatus::Retry;pending=true;done.store(true,std::memory_order_release);return true;
+    result=OnlineResult{};result.key=key;result.revision=revision;
+    cancelled.store(false);session_stop.store(false);done.store(true);result.status=TileStatus::Retry;pending=true;return true;
 #else
-    if(!tw_memory::optional_stack_ready(stack_bytes,!wifi_manager_powered()))return false;
+    if(admission.test_and_set(std::memory_order_acquire))return false;
+    struct Gate{~Gate(){admission.clear(std::memory_order_release);}} gate;
+    bool running=session_running.load(std::memory_order_acquire);
+    if(running&&session_stop.load(std::memory_order_acquire))return false;
+    if(!running&&(radio_job_busy()||radio_session_active()!=RadioSession::None||
+       !tw_memory::optional_stack_ready(stack_bytes,!wifi_manager_powered())))return false;
     auto* mem=storage_allocate(1024);if(!mem)return false;
     auto* job=new(mem) Job{config,key,revision,decode};
+    result=OnlineResult{};result.key=key;result.revision=revision;
+    cancelled.store(false,std::memory_order_release);done.store(false,std::memory_order_relaxed);
     pending=true;
-    if(watch_tasks::start_background(worker,"map_https",stack_bytes,job)!=pdPASS){
-        pending=false;std::free(job);return false;
+    if(!running){
+        session_stop.store(false,std::memory_order_release);
+        session_running.store(true,std::memory_order_release);
+    }
+    queued.store(job,std::memory_order_release);
+    if(!running&&watch_tasks::start_background(worker,"map_https",stack_bytes,nullptr)!=pdPASS){
+        queued.store(nullptr);session_running.store(false);pending=false;std::free(job);return false;
     }
     return true;
 #endif
@@ -131,11 +181,13 @@ bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,boo
 bool online_poll(OnlineResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;
-    if(!allowed()){
+    if(cancelled.load(std::memory_order_acquire)||!policy_allowed()){
         std::free(result.data);std::free(result.pixels);result.pixels=nullptr;result.data=nullptr;result.bytes=0;result.status=TileStatus::Cancelled;
     }
     out=result;result=OnlineResult{};return true;
 }
 bool online_pending(){return pending;}
 void online_cancel(){cancelled.store(true,std::memory_order_release);}
+void online_close_session(){online_cancel();session_stop.store(true,std::memory_order_release);}
+bool online_session_active(){return session_running.load(std::memory_order_acquire);}
 }

@@ -151,7 +151,7 @@ bool source_poll(TileResult& out){
 bool source_pending(){return active||tile_pending()||online_pending()||cache_pending;}
 bool source_pending_key(TileKey& out){if(!active)return false;out=key;return true;}
 void source_cancel(bool full){
-    ++revision;cancelled=true;active=false;online_cancel();
+    ++revision;cancelled=true;active=false;if(full)online_close_session();else online_cancel();
     if(full)cancel_tiles();else supersede_tile();
     drain();
 }
