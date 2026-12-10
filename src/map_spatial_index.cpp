@@ -25,7 +25,7 @@ bool intersects_tile(const SpatialPack& p,TileKey key){
     if(p.west<=p.east)return west<=p.east&&east>=p.west;
     return east>=p.west||west<=p.east;
 }
-bool build_spatial_index(const Scope& scope,SpatialIndex& out){
+bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules){
     out.count=0;out.metadata=Metadata{};out.truncated=false;out.missing=false;
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
     if(!catalog)return false;new(catalog) ScopedCatalog{};
@@ -34,13 +34,14 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out){
     bool center_primary=false;
     for(unsigned i=0;i<catalog->count;++i){
         const auto& layer=catalog->layers[i];if(layer.kind!=LayerKind::Archive)continue;
+        const auto rule=rules?layer_rule(*rules,layer.path):LayerRule{};if(!rule.enabled)continue;
         Archive a;if(!a.open_path(layer.path))continue;
         uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;
         if(!a.read(0,bytes,sizeof(bytes))||!pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))continue;
         if(!allowed_type(scope.basemap,h.tile_type)||h.min_zoom>max_zoom||
           (h.internal_compression!=1&&h.internal_compression!=2)||(h.tile_compression!=1&&h.tile_compression!=2))continue;
         auto& p=out.packs[out.count++];p=SpatialPack{};
-        std::memcpy(p.path,layer.path,sizeof(p.path));p.primary=layer.primary;
+        std::memcpy(p.path,layer.path,sizeof(p.path));p.primary=layer.primary;p.priority=rule.priority;
         p.min_zoom=h.min_zoom;p.max_zoom=std::min<int>(h.max_zoom,max_zoom);p.tile_type=h.tile_type;
         p.west=h.west;p.east=h.east;p.south=h.south;p.north=h.north;p.bounded=h.has_bounds;
         p.area=h.has_bounds?(h.north-h.south)*(h.east>=h.west?h.east-h.west:360+h.east-h.west):64801;

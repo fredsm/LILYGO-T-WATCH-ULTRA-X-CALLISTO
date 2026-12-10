@@ -1,4 +1,6 @@
 #include "map_scope.h"
+#include "map_archive.h"
+#include "pmtiles_reader.h"
 #include <SD.h>
 #include <Preferences.h>
 #include <cstring>
@@ -52,6 +54,7 @@ void add_layer(ScopedCatalog& out,const char* path,bool primary){
     for(unsigned i=0;i<out.count;++i)if(!std::strcmp(out.layers[i].path,normalized)){out.layers[i].primary|=primary;return;}
     if(out.count==scoped_limit){out.truncated=true;return;}
     auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=kind;item.primary=primary;
+    if(kind==LayerKind::Archive){Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;if(a.open_path(normalized)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;}
 }
 void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited){
     if(depth>8||visited>=2048){out.truncated=true;return;}++visited;
@@ -93,6 +96,32 @@ bool load_scope(Scope& s){
 bool save_scope(const Scope& s){
     if(!valid_scope(s))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
     bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);p.end();return ok;
+}
+namespace {
+bool valid_rule(const LayerRule& r){return std::memchr(r.path,0,sizeof(r.path))&&valid_folder(r.path)&&std::strncmp(r.path,"/map/",5)==0&&r.priority<=100;}
+bool valid_rules(const LayerRules& r){if(r.version!=1||r.count>scoped_limit)return false;for(unsigned i=0;i<r.count;++i){if(!valid_rule(r.items[i]))return false;for(unsigned j=0;j<i;++j)if(!std::strcmp(r.items[i].path,r.items[j].path))return false;}return true;}
+}
+bool load_layer_rules(LayerRules& r){
+    r.count=0;r.version=1;Preferences p;if(!p.begin("map-catalog",true))return false;
+    // Persist only populated records, not the whole maximum-size array.
+    const size_t n=p.getBytesLength("rules");
+    bool ok=n>=2&&n<=sizeof(r)&&p.getBytes("rules",&r,n)==n&&n==offsetof(LayerRules,items)+size_t(r.count)*sizeof(LayerRule)&&valid_rules(r);
+    p.end();if(!ok){r.count=0;r.version=1;}return ok;
+}
+bool save_layer_rules(const LayerRules& r){
+    if(!valid_rules(r))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
+    size_t n=offsetof(LayerRules,items)+size_t(r.count)*sizeof(LayerRule);
+    bool ok=p.putBytes("rules",&r,n)==n;p.end();return ok;
+}
+LayerRule layer_rule(const LayerRules& r,const char* path){
+    for(unsigned i=0;i<r.count;++i)if(!std::strcmp(r.items[i].path,path))return r.items[i];
+    LayerRule result;std::snprintf(result.path,sizeof(result.path),"%s",path);return result;
+}
+bool set_layer_rule(LayerRules& r,const LayerRule& rule){
+    if(!valid_rule(rule))return false;
+    unsigned i=0;while(i<r.count&&std::strcmp(r.items[i].path,rule.path))++i;
+    if(rule.enabled&&!rule.priority){if(i<r.count){for(unsigned j=i+1;j<r.count;++j)r.items[j-1]=r.items[j];--r.count;}return true;}
+    if(i==r.count){if(r.count==scoped_limit)return false;++r.count;}r.items[i]=rule;return true;
 }
 bool list_folders(const char* folder,unsigned page,FolderPage& out){
     out=FolderPage{};if(!valid_folder(folder)||page>1024)return false;

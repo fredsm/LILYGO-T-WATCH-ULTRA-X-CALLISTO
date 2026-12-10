@@ -12,7 +12,7 @@ struct SpatialIndex {SpatialPack packs[scoped_limit];unsigned count=0;bool trunc
 bool allowed_type(BasemapPreference preference,uint8_t tile_type);
 bool intersects_tile(const SpatialPack& pack,TileKey key);
 // Caller holds SD lease. Temporary discovery allocated in PSRAM.
-bool build_spatial_index(const Scope& scope,SpatialIndex& out);
+bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules=nullptr);
 // Output contains indices into index, best first. No I/O or dynamic allocation.
 unsigned rank_candidates(const SpatialIndex& index,const Scope& scope,TileKey key,unsigned* output,unsigned capacity);
 }

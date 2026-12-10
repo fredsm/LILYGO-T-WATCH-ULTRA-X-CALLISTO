@@ -112,3 +112,6 @@ Tap the Maps coordinate badge or long-press Region to open Map Manager. Browse f
 
 ### Scoped spatial index
 Nested archive paths are validated under `/map`. Header bounds, including wrapped antimeridian bounds, and zoom ranges filter candidate tiles. Unknown/invalid bounds remain eligible rather than incorrectly hiding tiles. Candidates rank by preferred format, configured overlap ordering, priority, primary membership, coverage area and deterministic path. Spatial indexing is a worker-side foundation; tile-worker integration and user-assigned per-layer priorities follow. Root XYZ is eligible only when `/map` is in scope and raster is allowed.
+
+### Per-layer settings (4E)
+Layer identities use validated full paths. Sparse NVS rules default to enabled and priority zero; up to 128 overrides are persisted. Manager lists vector/raster archive type from header, and overlay format; lists are paged eight at a time to bound LVGL allocations. Toggle and priority edits are draft settings until Apply. GPX/GeoJSON/KML rendering is deferred to Phase 6. Scope and rule persistence are separate NVS writes; a failed second write may leave rules saved, which should be made transactional in subsequent profile work.

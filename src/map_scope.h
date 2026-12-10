@@ -14,7 +14,13 @@ struct Scope {
     char primary[scope_path_capacity]="/map";
     char additional[additional_limit][scope_path_capacity]{};
 };
-struct ScopedLayer {char path[scope_path_capacity]{};LayerKind kind=LayerKind::Archive;bool primary=false;};
+struct LayerRule {char path[scope_path_capacity]{};uint8_t priority=0;bool enabled=true;};
+struct LayerRules {uint8_t version=1,count=0;LayerRule items[scoped_limit];};
+bool load_layer_rules(LayerRules& rules);
+bool save_layer_rules(const LayerRules& rules);
+LayerRule layer_rule(const LayerRules& rules,const char* path);
+bool set_layer_rule(LayerRules& rules,const LayerRule& rule);
+struct ScopedLayer {char path[scope_path_capacity]{};LayerKind kind=LayerKind::Archive;bool primary=false;uint8_t tile_type=0;};
 struct ScopedCatalog {ScopedLayer layers[scoped_limit];unsigned count=0;bool truncated=false,missing=false;};
 struct FolderPage {char names[folder_page_limit][80]{};unsigned count=0;bool more=false;};
 bool valid_folder(const char* path);

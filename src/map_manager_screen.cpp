@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <algorithm>
 namespace {
 using namespace maps;
 lv_obj_t* screen=nullptr;
@@ -17,6 +18,8 @@ char folder[scope_path_capacity]="/map";
 unsigned page=0;
 FolderPage listing;
 ScopedCatalog* catalog=nullptr;
+LayerRules* rules=nullptr;
+unsigned layer_page=0;
 enum class View:uint8_t{Folders,Layers};
 View view=View::Folders;
 struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;};
@@ -82,8 +85,8 @@ void child(lv_event_t* e){
     std::snprintf(folder,sizeof(folder),"%s",next);page=0;request();
 }
 void apply(lv_event_t*){
-    if(!save_scope(draft)){message="Cannot save map settings.";render();return;}
-    dirty=false;release_catalog();map_screen_manager_return(true);
+    if(!rules||!save_layer_rules(*rules)||!save_scope(draft)){message="Cannot save map settings.";render();return;}
+    dirty=false;release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);
 }
 void render(){
     if(!screen)return;lv_obj_clean(screen);
@@ -102,11 +105,29 @@ void render(){
         if(loaded&&catalog){
             char summary[80];std::snprintf(summary,sizeof(summary),"%u discovered layers%s",catalog->count,catalog->truncated?" (limit reached)":"");label(summary);
             const char* kinds[]={"PMTiles","GPX (Phase 6)","GeoJSON (Phase 6)","KML (Phase 6)"};
-            for(unsigned i=0;i<catalog->count;++i){auto& item=catalog->layers[i];label(kinds[unsigned(item.kind)],0x55ddff);label(item.path);}
+            const unsigned end=std::min(catalog->count,(layer_page+1)*8);
+            for(unsigned i=layer_page*8;i<end;++i){
+                auto& item=catalog->layers[i];auto rule=layer_rule(*rules,item.path);
+                const char* kind=item.kind==LayerKind::Archive?(item.tile_type==1?"Vector PMTiles":item.tile_type==2?"Raster PMTiles":"Unsupported / invalid PMTiles"):kinds[unsigned(item.kind)];
+                label(kind,0x55ddff);label(item.path);
+                button(rule.enabled?"Enabled - tap to disable":"Disabled - tap to enable",[](lv_event_t* e){
+                    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.enabled=!r.enabled;
+                    if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();
+                },i);
+                if(item.kind==LayerKind::Archive){
+                    char priority[48];std::snprintf(priority,sizeof(priority),"Priority %u (tap to change)",unsigned(rule.priority));
+                    button(priority,[](lv_event_t* e){
+                        unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.priority=(r.priority+10)%110;
+                        if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();
+                    },i);
+                }
+            }
+            if(layer_page)button("Previous layers",[](lv_event_t*){--layer_page;render();});
+            if(end<catalog->count)button("Next layers",[](lv_event_t*){++layer_page;render();});
         }
         return;
     }
-    button("View discovered layers",[](lv_event_t*){view=View::Layers;request();});
+    button("View discovered layers",[](lv_event_t*){view=View::Layers;layer_page=0;request();});
     label(folder,0x55ddff);
     button("Use this as primary",set_primary);
     if(std::strcmp(folder,draft.primary))button(extra_index(folder)<draft.count?"Remove additional folder":"Include additional folder",toggle_extra);
@@ -128,6 +149,8 @@ void poll(lv_timer_t*){
 }
 void map_manager_show(){
     if(busy)return;
+    if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
+    load_layer_rules(*rules);
     load_scope(draft);dirty=false;view=View::Folders;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",draft.primary);
     if(!screen){
@@ -142,5 +165,5 @@ void map_manager_show(){
 }
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
-    if(!busy)release_catalog();map_screen_manager_return(false);return true;
+    if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(false);return true;
 }
