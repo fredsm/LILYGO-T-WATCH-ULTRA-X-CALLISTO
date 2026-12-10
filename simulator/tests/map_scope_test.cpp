@@ -50,5 +50,15 @@ int main(){
     Scope mixed;std::strcpy(mixed.primary,"/maps/mapsdata");mixed.count=1;std::strcpy(mixed.additional[0],"/map/India");
     {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(mixed,cat)&&cat.count==2);}
     CHECK(save_map_settings(mixed,rules)&&load_map_settings(restored_scope,restored)&&!std::strcmp(restored_scope.primary,mixed.primary));
+    Scope peers;clear_collections(peers);CHECK(valid_scope(peers)&&collection_count(peers)==0);
+    CHECK(set_collection(peers,"/maps/mapsdata/World",true)&&set_collection(peers,"/map/India",true));
+    CHECK(peers.version==2&&collection_count(peers)==2&&collection_selected(peers,"/map/India"));
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(peers,cat)&&cat.count==2);CHECK(!cat.layers[0].primary&&!cat.layers[1].primary);}
+    CHECK(set_collection(peers,"/maps/mapsdata/World",false)&&collection_count(peers)==1&&collection_selected(peers,"/map/India"));
+    CHECK(set_collection(peers,"/map/India",false)&&collection_count(peers)==0&&valid_scope(peers));
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(peers,cat)&&cat.count==0);}
+    CHECK(save_map_settings(peers,rules)&&load_map_settings(restored_scope,restored)&&collection_count(restored_scope)==0&&restored_scope.version==2);
+    CHECK(!set_collection(peers,"/maps/inbox",true));
+    CHECK(set_collection(mixed,"/maps/mapsdata/World",true)&&mixed.version==2&&collection_count(mixed)==3);
     return 0;
 }

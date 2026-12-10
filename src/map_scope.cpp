@@ -91,12 +91,31 @@ bool valid_archive_path(const char* path){
 }
 bool in_folder(const char* path,const char* folder){if(!path||!folder)return false;size_t n=std::strlen(folder);return !std::strncmp(path,folder,n)&&(path[n]==0||path[n]=='/');}
 bool valid_scope(const Scope& s){
-    if(s.version!=1||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::None)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;
-    if(!std::memchr(s.primary,0,sizeof(s.primary))||!valid_folder(s.primary))return false;
+    if((s.version!=1&&s.version!=2)||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::None)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;
+    if(!std::memchr(s.primary,0,sizeof(s.primary)))return false;
+    if(s.version==2&&!s.primary[0])return s.count==0;
+    if(!valid_folder(s.primary)||(s.version==2&&!map_data_path(s.primary)))return false;
     for(unsigned i=0;i<s.count;++i){
-        if(!std::memchr(s.additional[i],0,sizeof(s.additional[i]))||!valid_folder(s.additional[i])||!std::strcmp(s.primary,s.additional[i]))return false;
+        if(!std::memchr(s.additional[i],0,sizeof(s.additional[i]))||!valid_folder(s.additional[i])||(s.version==2&&!map_data_path(s.additional[i]))||!std::strcmp(s.primary,s.additional[i]))return false;
         for(unsigned j=0;j<i;++j)if(!std::strcmp(s.additional[i],s.additional[j]))return false;
     }return true;
+}
+unsigned collection_count(const Scope& s){return s.primary[0]?1+s.count:0;}
+const char* collection_path(const Scope& s,unsigned i){return i<collection_count(s)?(i?s.additional[i-1]:s.primary):nullptr;}
+bool collection_selected(const Scope& s,const char* path){
+    if(!path)return false;for(unsigned i=0;i<collection_count(s);++i)if(!std::strcmp(collection_path(s,i),path))return true;return false;
+}
+void clear_collections(Scope& s){s.version=2;s.count=0;std::memset(s.primary,0,sizeof(s.primary));std::memset(s.additional,0,sizeof(s.additional));if(s.overlap==OverlapPreference::Primary)s.overlap=OverlapPreference::Coverage;}
+bool set_collection(Scope& s,const char* path,bool enabled){
+    if(!map_data_path(path)||!valid_scope(s))return false;
+    unsigned n=collection_count(s),i=0;while(i<n&&std::strcmp(collection_path(s,i),path))++i;
+    if(enabled&&i==n&&n>=collection_limit)return false;
+    if(s.version==1){for(unsigned j=0;j<n;++j)if(!map_data_path(collection_path(s,j)))return false;s.version=2;if(s.overlap==OverlapPreference::Primary)s.overlap=OverlapPreference::Coverage;}
+    if(enabled){if(i==n){if(!n)std::snprintf(s.primary,sizeof(s.primary),"%s",path);else std::snprintf(s.additional[s.count++],scope_path_capacity,"%s",path);}return true;}
+    if(i==n)return true;
+    if(!i){if(s.count)std::memcpy(s.primary,s.additional[0],scope_path_capacity);else{s.primary[0]=0;return true;}}
+    if(s.count){unsigned j=i?i-1:0;for(;j+1<s.count;++j)std::memcpy(s.additional[j],s.additional[j+1],scope_path_capacity);std::memset(s.additional[--s.count],0,scope_path_capacity);}
+    return true;
 }
 namespace {
 struct SettingsHeader {uint32_t magic=0x4d415031;uint32_t size=0;uint32_t checksum=0;Scope scope;char name[profile_name_capacity]{};};
@@ -200,16 +219,16 @@ bool list_folders(const char* folder,unsigned page,FolderPage& out){
     out=FolderPage{};if(!valid_folder(folder)||page>1024)return false;
     unsigned skip=page*folder_page_limit;
     return children(folder,[&](const char* name,bool dir){
-        if(!dir||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&numeric_zoom(name)))return;
+        if(!dir||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return;
         if(skip){--skip;return;}if(out.count==folder_page_limit){out.more=true;return;}
         std::snprintf(out.names[out.count++],80,"%s",name);
     });
 }
 bool scan_scope(const Scope& scope,ScopedCatalog& out){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
-    unsigned visited=0;walk(scope.primary,true,0,out,visited);
+    unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited);
     for(unsigned i=0;i<scope.count;++i){
-        if(in_folder(scope.additional[i],scope.primary))continue;
+        if(scope.primary[0]&&in_folder(scope.additional[i],scope.primary))continue;
         bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j]))covered=true;
         if(!covered)walk(scope.additional[i],false,0,out,visited);
     }

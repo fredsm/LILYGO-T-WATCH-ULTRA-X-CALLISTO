@@ -45,6 +45,14 @@ bool valid_folder(const char* path);
 bool valid_archive_path(const char* path);
 bool in_folder(const char* path,const char* folder);
 bool valid_scope(const Scope& scope);
+// Version 2 reuses the exact persisted layout. All nonempty paths are peers;
+// an empty primary with zero additional entries is a valid empty selection.
+constexpr unsigned collection_limit=additional_limit+1;
+unsigned collection_count(const Scope& scope);
+const char* collection_path(const Scope& scope,unsigned index);
+bool collection_selected(const Scope& scope,const char* path);
+bool set_collection(Scope& scope,const char* path,bool enabled);
+void clear_collections(Scope& scope);
 // UI only; missing setting means the existing single-archive mode remains active.
 bool load_scope(Scope& scope);
 bool save_scope(const Scope& scope);

@@ -47,6 +47,7 @@ std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false;
 uint32_t generation=0;
 const char* message="";
+
 void render();
 void request();
 void pack_request(PackAction action,const char* destination=nullptr);
@@ -99,6 +100,21 @@ void toggle_extra(lv_event_t*){
     else if(std::strcmp(folder,draft.primary)&&draft.count<additional_limit)std::snprintf(draft.additional[draft.count++],scope_path_capacity,"%s",folder);
     else {message="Primary folder or additional folder limit.";render();return;}
     dirty=true;render();
+}
+void toggle_collection_path(const char* path){
+    bool selected=collection_selected(draft,path);
+    if(!set_collection(draft,path,!selected)){message="Collection limit reached or invalid folder.";render();return;}
+    dirty=true;message="";render();
+}
+void toggle_current(lv_event_t*){toggle_collection_path(folder);}
+void toggle_listed(lv_event_t* e){
+    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(i>=listing.count)return;
+    char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing.names[i]);
+    if(n<0||size_t(n)>=sizeof(path)){message="Collection path too long.";render();return;}toggle_collection_path(path);
+}
+void remove_selected(lv_event_t* e){
+    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));const char* p=collection_path(draft,i);if(!p)return;
+    char path[scope_path_capacity];std::snprintf(path,sizeof(path),"%s",p);toggle_collection_path(path);
 }
 void parent(lv_event_t*){const char* root=map_folder_root(folder);if(root&&std::strcmp(folder,root)){*std::strrchr(folder,'/')=0;page=0;request();}}
 void child(lv_event_t* e){
@@ -159,8 +175,7 @@ void render(){
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
     label("Map Manager",0x55ddff);
-    label(draft.primary,0x55ddff);
-    for(unsigned i=0;i<draft.count;++i)label(draft.additional[i]);
+    char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");label(selection,0x55ddff);
     if(*message)label(message,0xffda45);
     if(busy)return;
     if(view==View::Pack){
@@ -195,7 +210,7 @@ void render(){
             if(d.bounds){std::snprintf(info,sizeof(info),"Bounds %.4f, %.4f to %.4f, %.4f",d.west,d.south,d.east,d.north);label(info);}
         }
         button("Validate again",[](lv_event_t*){pack_request(PackAction::Inspect);});
-        if(inbox)button("Import into primary folder",[](lv_event_t*){
+        if(inbox&&collection_count(draft)==1)button("Import into selected collection",[](lv_event_t*){
             char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",draft.primary,std::strrchr(selected_pack,'/')+1);
             if(n<0||size_t(n)>=sizeof(path)){message="Destination path too long.";render();return;}pack_request(PackAction::Import,path);
         });
@@ -243,7 +258,7 @@ void render(){
         });
         button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
     }
-    button("Apply folder settings",apply);
+    button("Apply collection settings",apply);
     button("Map connectivity",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
         load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
@@ -268,7 +283,7 @@ void render(){
             std::snprintf(title,sizeof(title),"%u: %s",i+1,exists?name:"Empty");label(title,0x55ddff);
             if(exists)button("Load into draft",[](lv_event_t* e){
                 unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));char name[profile_name_capacity]{};
-                if(load_map_profile(i,name,draft,*rules)){dirty=true;std::snprintf(folder,sizeof(folder),"%s",draft.primary);message="Profile loaded. Apply to activate.";}
+                if(load_map_profile(i,name,draft,*rules)){dirty=true;std::snprintf(folder,sizeof(folder),"%s",map_data_root);message="Profile loaded. Apply to activate.";}
                 else message="Cannot load profile.";render();
             },i);
             button(exists?"Replace with current draft":"Save current draft",[](lv_event_t* e){profile_slot=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));profile_edit=true;render();},i);
@@ -279,15 +294,15 @@ void render(){
     button("Map profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;release_catalog();render();});
     button("Basemap preference",[](lv_event_t*){draft.basemap=BasemapPreference((unsigned(draft.basemap)+1)%5);dirty=true;render();});
     const char* prefs[]={"Vector (default)","Raster","Vector only","Raster only","None"};label(prefs[unsigned(draft.basemap)]);
-    button("Overlap preference",[](lv_event_t*){draft.overlap=OverlapPreference((unsigned(draft.overlap)+1)%3);dirty=true;render();});
+    button("Overlap preference",[](lv_event_t*){draft.overlap=draft.overlap==OverlapPreference::Coverage?OverlapPreference::Priority:OverlapPreference::Coverage;dirty=true;render();});
     const char* overlaps[]={"Map priority","Primary folder first","Most specific coverage"};label(overlaps[unsigned(draft.overlap)]);
     if(view==View::Layers){
         button("Browse folders",[](lv_event_t*){inbox=false;view=View::Folders;release_catalog();request();});
         button("Refresh layers",[](lv_event_t*){layer_page=0;request();});
         if(loaded&&catalog){
-            if(inbox)label("Import inbox - destination: primary folder",0x55ddff);
+            if(inbox)label(collection_count(draft)==1?"Import inbox - destination: selected collection":"Select exactly one collection to import an archive.",0x55ddff);
             char summary[80];std::snprintf(summary,sizeof(summary),"%u discovered layers%s",catalog->count,catalog->truncated?" (limit reached)":"");label(summary);
-            const char* kinds[]={"PMTiles","GPX (Phase 6)","GeoJSON (Phase 6)","KML (Phase 6)"};
+            const char* kinds[]={"PMTiles","GPX","GeoJSON","KML"};
             const unsigned end=std::min(catalog->count,(layer_page+1)*8);
             for(unsigned i=layer_page*8;i<end;++i){
                 auto& item=catalog->layers[i];auto rule=layer_rule(*rules,item.path);
@@ -314,15 +329,25 @@ void render(){
     }
     button("View discovered layers",[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
     button("Import from inbox",[](lv_event_t*){inbox=true;view=View::Layers;layer_page=0;request();});
+    label("Map Collections",0x55ddff);
+    if(collection_count(draft)){
+        for(unsigned i=0;i<collection_count(draft);++i){
+            char title[scope_path_capacity+16];std::snprintf(title,sizeof(title),"Remove: %s",collection_path(draft,i));button(title,remove_selected,i);
+        }
+        button("Clear all selections",[](lv_event_t*){clear_collections(draft);dirty=true;render();});
+    }
     label(folder,0x55ddff);
-    button("Use this as primary",set_primary);
-    if(std::strcmp(folder,draft.primary))button(extra_index(folder)<draft.count?"Remove additional folder":"Include additional folder",toggle_extra);
+    button(collection_selected(draft,folder)?"Deselect this folder":"Select entire folder",toggle_current);
     if(map_folder_root(folder)&&std::strcmp(folder,map_folder_root(folder)))button("Parent folder",parent);
     button("Map collections (/maps/mapsdata)",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",map_data_root);page=0;request();});
     button("Legacy maps (/map)",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",legacy_map_root);page=0;request();});
     button("Refresh folders",[](lv_event_t*){request();});
     if(loaded){
-        for(unsigned i=0;i<listing.count;++i)button(listing.names[i],child,i);
+        for(unsigned i=0;i<listing.count;++i){
+            char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing.names[i]);if(n<0||size_t(n)>=sizeof(path))continue;
+            char title[104];std::snprintf(title,sizeof(title),"%s %s",collection_selected(draft,path)?"[x]":"[ ]",listing.names[i]);button(title,toggle_listed,i);
+            std::snprintf(title,sizeof(title),"Browse: %s",listing.names[i]);button(title,child,i);
+        }
         if(page)button("Previous page",[](lv_event_t*){--page;request();});
         if(listing.more)button("Next page",[](lv_event_t*){++page;request();});
     }
@@ -359,7 +384,8 @@ void map_manager_show(){
     if(busy)return;
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
-    load_map_settings(draft,*rules);profile_edit=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=false;view=View::Folders;page=0;message="";
+    if(!load_map_settings(draft,*rules)){draft=Scope{};clear_collections(draft);if(set_collection(draft,map_data_root,true))set_collection(draft,legacy_map_root,true);}
+    profile_edit=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=false;view=View::Folders;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
         screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
