@@ -2,6 +2,7 @@
 #include "map_png_decoder.h"
 #include "map_pmtiles_provider.h"
 #include "map_catalog.h"
+#include "map_spatial_index.h"
 #include "map_vector_renderer.h"
 #include "storage_manager.h"
 #include <atomic>
@@ -10,11 +11,48 @@
 #include <cstring>
 namespace maps {
 namespace {
-struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};};
+struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;};
+struct IndexJob {Scope scope;uint32_t generation,revision;};
+SpatialIndex* spatial=nullptr;
+Scope active_scope;
+std::atomic<uint32_t> scope_revision{1};
+uint32_t index_revision=0,index_generation=0;
+std::atomic<bool> index_done{false};
+bool index_pending=false,index_ok=false,index_ready=false;
+Metadata published_metadata;
+uint32_t published_generation=0,published_revision=0;
+bool root_xyz(const Scope& scope){
+    if(!allowed_type(scope.basemap,2))return false;
+    if(!std::strcmp(scope.primary,"/map"))return true;
+    for(unsigned i=0;i<scope.count;++i)if(!std::strcmp(scope.additional[i],"/map"))return true;
+    return false;
+}
+bool index_work(const char*,const void* payload,size_t bytes){
+    if(bytes!=sizeof(IndexJob))return false;
+    const auto& job=*static_cast<const IndexJob*>(payload);
+    StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
+    if(!spatial){auto* p=storage_allocate(sizeof(SpatialIndex));if(!p)return false;spatial=new(p) SpatialIndex{};}
+    auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!rules)return false;
+    new(rules) LayerRules{};load_layer_rules(*rules);
+    bool ok=build_spatial_index(job.scope,*spatial,rules);std::free(rules);
+    if(ok){active_scope=job.scope;index_generation=job.generation;index_revision=job.revision;}
+    return ok;
+}
+void index_complete(bool ok){index_ok=ok;index_done.store(true,std::memory_order_release);}
+void collect_index(){
+    if(!index_pending||!index_done.load(std::memory_order_acquire))return;
+    index_pending=false;index_ready=index_ok&&index_revision==scope_revision.load()&&index_generation==storage_stats().media_generation;
+    if(index_ready){published_metadata=spatial->metadata;published_generation=index_generation;published_revision=index_revision;}
+}
+
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
 uint32_t submitted_epoch=0;
+bool submitted_scoped=false;
+uint32_t submitted_revision=0;
+std::atomic<uint32_t> cache_session{1};
+uint32_t submitted_session=0;
 TileKey submitted_key{};
 char submitted_name[map_name_capacity]{};
 TileResult result;
@@ -22,11 +60,43 @@ uint32_t credit_generation=0,credit_epoch=0;
 bool credit_valid=false;
 char credit[384]{};
 char credit_name[map_name_capacity]{};
+TileStatus scoped_tile(const Request& job){
+    if(!spatial||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
+    unsigned candidates[scoped_limit];unsigned count=rank_candidates(*spatial,active_scope,job.key,candidates,scoped_limit);
+    bool retry=false;
+    for(unsigned i=0;i<count;++i){
+        if(job.epoch!=epoch.load())return TileStatus::Cancelled;
+        const auto& p=spatial->packs[candidates[i]];
+        uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
+        TileStatus status;
+        {StorageAccess lease;status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path):TileStatus::Retry;}
+        if(status==TileStatus::Ready){
+            if(job.epoch!=epoch.load()){std::free(data);return TileStatus::Cancelled;}
+            status=encoding==TileEncoding::MVT?render_vector(data,size,job.key.z,result.pixels):decode_png(data,size,result.pixels);
+        }
+        std::free(data);
+        if(status==TileStatus::Ready){
+            if(job.epoch!=epoch.load())return TileStatus::Cancelled;
+            StorageAccess lease;if(lease)read_map_attribution(result.attribution,sizeof(result.attribution),p.path);
+            return status;
+        }
+        retry|=status==TileStatus::Retry;
+    }
+    if(root_xyz(active_scope)&&job.epoch==epoch.load()){
+        uint8_t* data=nullptr;size_t size=0;TileStatus status;
+        {StorageAccess lease;status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
+        if(lease&&status==TileStatus::Ready){auto m=legacy_png_provider().metadata();std::snprintf(result.attribution,sizeof(result.attribution),"%s",m.attribution);}}
+        if(status==TileStatus::Ready)status=decode_png(data,size,result.pixels);
+        std::free(data);if(status==TileStatus::Ready)return status;retry|=status==TileStatus::Retry;
+    }
+    return retry?TileStatus::Retry:TileStatus::Missing;
+}
 bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     const auto& job=*static_cast<const Request*>(payload);
     if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
-    begin_pmtiles_cache(job.generation,job.epoch);
+    begin_pmtiles_cache(job.generation,submitted_session);
+    if(job.scoped){result.status=scoped_tile(job);return true;}
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
     {
         StorageAccess lease;
@@ -58,17 +128,20 @@ bool load(const char*,const void* payload,size_t bytes){
 }
 void complete(bool ok){
     if(!ok)result.status=TileStatus::Cancelled;
-    if(submitted_epoch!=epoch.load(std::memory_order_acquire))clear_pmtiles_cache();
+    if(submitted_session!=cache_session.load(std::memory_order_acquire))clear_pmtiles_cache();
     done.store(true,std::memory_order_release);
 }
 }
 bool request_tile(TileKey key,uint32_t generation){
     if(pending)return false;
+    collect_index();
+    Scope scope;const bool scoped=load_scope(scope);
+    if(scoped&&(!index_ready||published_generation!=generation||published_revision!=scope_revision.load()))return false;
     auto* job=static_cast<Request*>(storage_allocate(sizeof(Request)));
     if(!job)return false;
     submitted_epoch=epoch.load(std::memory_order_relaxed);
-    submitted_key=key;
-    new(job) Request{key,generation,submitted_epoch};
+    submitted_key=key;submitted_session=cache_session.load();submitted_scoped=scoped;submitted_revision=scope_revision.load();
+    new(job) Request{key,generation,submitted_epoch};job->scoped=scoped;
     selected_map(job->name,sizeof(job->name));std::memcpy(submitted_name,job->name,sizeof(submitted_name));
     result=TileResult{};result.key=key;result.generation=generation;
     pending=true;done.store(false,std::memory_order_relaxed);
@@ -81,8 +154,8 @@ bool poll_tile(TileResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;
     char active[map_name_capacity];selected_map(active,sizeof(active));
-    if(submitted_epoch!=epoch.load(std::memory_order_relaxed)||std::strcmp(active,submitted_name)){
-        std::free(result.pixels);result=TileResult{};clear_pmtiles_cache();return false;
+    if(submitted_epoch!=epoch.load(std::memory_order_relaxed)||(submitted_scoped?submitted_revision!=scope_revision.load():std::strcmp(active,submitted_name)!=0)){
+        std::free(result.pixels);result=TileResult{};if(submitted_session!=cache_session.load()||!submitted_scoped)clear_pmtiles_cache();return false;
     }
     out=result;result=TileResult{};return true;
 }
@@ -92,9 +165,33 @@ bool pending_tile_key(TileKey& key){
     key=submitted_key;return true;
 }
 void cancel_tiles(){
+    cache_session.fetch_add(1,std::memory_order_acq_rel);
     epoch.fetch_add(1,std::memory_order_acq_rel);
     TileResult discard;
     if(poll_tile(discard))std::free(discard.pixels);
     if(!pending)clear_pmtiles_cache();
+}
+void supersede_tile(){
+    epoch.fetch_add(1,std::memory_order_acq_rel);
+    TileResult discard;if(poll_tile(discard))std::free(discard.pixels);
+}
+bool request_scope_index(uint32_t generation){
+    collect_index();
+    if(index_pending||pending)return false;
+    Scope scope;if(!load_scope(scope))return false;
+    if(index_ready&&published_generation==generation&&published_revision==scope_revision.load())return true;
+    auto* job=static_cast<IndexJob*>(storage_allocate(sizeof(IndexJob)));if(!job)return false;
+    new(job) IndexJob{scope,generation,scope_revision.load()};
+    index_pending=true;index_ready=false;index_done.store(false,std::memory_order_relaxed);
+    if(!storage_submit_owned_completion("/map",job,sizeof(IndexJob),index_work,generation,index_complete)){index_pending=false;return false;}
+    return true;
+}
+bool scope_index_metadata(Metadata& out,uint32_t generation){
+    collect_index();if(!index_ready||published_generation!=generation||published_revision!=scope_revision.load())return false;
+    out=published_metadata;return true;
+}
+bool scope_index_pending(){collect_index();return index_pending;}
+void invalidate_scope_index(){
+    scope_revision.fetch_add(1,std::memory_order_acq_rel);index_ready=false;cancel_tiles();
 }
 }

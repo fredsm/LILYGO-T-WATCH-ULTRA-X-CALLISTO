@@ -19,7 +19,7 @@ uint32_t cache_generation=0,cache_epoch=0,clock=0;
 bool cache_enabled=false;
 DirectoryCacheStats stats;
 ArchiveValidation validation;
-char cache_name[map_name_capacity]{};
+char cache_name[scope_path_capacity]{};
 const char* resolve(const char* name,char* buf){if(name)return name;selected_map(buf,map_name_capacity);return buf;}
 bool exists_named(const char* name){if(!valid_map_name(name))return false;char path[112];std::snprintf(path,sizeof(path),"/map/%s",name);if(SD.exists(path))return true;std::snprintf(path,sizeof(path),"/map/%s.parts",name);return SD.exists(path);}
 void evict(CachedDirectory& d){if(d.entries){std::free(d.entries);stats.bytes-=d.bytes;}d=CachedDirectory{};}
@@ -111,7 +111,7 @@ void read_map_attribution(char* out,size_t capacity,const char* requested){
     char buf[map_name_capacity];const char* name=resolve(requested,buf);ensure_identity(name);
     if(!out||!capacity)return;out[0]=0;
     Archive file;Header h;
-    if(file.open_named(name,cache_enabled?&validation:nullptr)&&header(file,h)&&supported(h)){
+    if((valid_archive_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr))&&header(file,h)&&supported(h)){
         uint8_t* data=nullptr;size_t bytes=0;
         if(read_section(file,h.metadata,h.internal_compression,max_directory_bytes,data,bytes)==TileStatus::Ready){
             extract_attribution(data,bytes,out,capacity);std::free(data);
@@ -141,9 +141,9 @@ TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncodi
     data=nullptr;bytes=0;
     uint64_t id=0;if(!tile_id(key.z,key.x,key.y,id))return TileStatus::Invalid;
     Archive file;
-    if(!valid_map_name(name))return TileStatus::Missing;
+    if(!valid_map_name(name)&&!valid_archive_path(name))return TileStatus::Missing;
     ensure_identity(name);
-    if(!file.open_named(name,cache_enabled?&validation:nullptr))return exists_named(name)?TileStatus::Invalid:TileStatus::Missing;
+    if(!(valid_archive_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr)))return (valid_archive_path(name)||exists_named(name))?TileStatus::Invalid:TileStatus::Missing;
     Header h;
     if(!header(file,h)||!supported(h)||(!encoding&&h.tile_type!=2)){file.close();return TileStatus::Invalid;}
     if(key.z<h.min_zoom||key.z>h.max_zoom){file.close();return TileStatus::Missing;}

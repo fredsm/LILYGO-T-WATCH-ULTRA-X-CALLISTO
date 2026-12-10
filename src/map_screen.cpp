@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include "map_screen.h"
 #include "map_manager_screen.h"
+#include "map_scope.h"
 #include "map_geometry.h"
 #include "map_provider.h"
 #include "map_pmtiles_provider.h"
@@ -63,6 +64,7 @@ static bool history_origin=false;
 static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
 static bool media_available=false;
+static bool scoped_metadata_wait=false;
 static unsigned loaded_tiles=0;
 
 
@@ -208,7 +210,14 @@ static void hide_tiles(){
 static bool detect_zooms(){
     StorageAccess access;
     media_available=bool(access)&&instance.isCardReady();
-    const auto meta=media_available?maps::offline_metadata():maps::Metadata{};
+    maps::Metadata meta;
+    maps::Scope scope;
+    scoped_metadata_wait=false;
+    if(media_available){
+        if(maps::load_scope(scope)){
+            if(!maps::scope_index_metadata(meta,media_generation)){scoped_metadata_wait=true;maps::request_scope_index(media_generation);}
+        }else meta=maps::offline_metadata();
+    }
     zoom_levels=meta.zoom_levels;has_region=meta.has_region;region=meta.region;
     s_zoom_min=meta.min_zoom;s_zoom_max=meta.max_zoom;
     if(zoom_levels&&!(zoom_levels&(1u<<s_zoom))){
@@ -236,7 +245,7 @@ static void rebuild_tiles(double lat,double lon,int z){
         v.valid=valid;v.key=key;v.x=sx;v.y=sy;
     }
     maps::TileKey pending_key;
-    if(maps::pending_tile_key(pending_key)&&!wanted(pending_key))maps::cancel_tiles();
+    if(maps::pending_tile_key(pending_key)&&!wanted(pending_key))maps::supersede_tile();
     update_tiles();
 }
 static void update_tile_status(){
@@ -574,6 +583,9 @@ static void on_tile_timer(lv_timer_t *)
         maps::TileResult discard;if(maps::poll_tile(discard))free(discard.pixels);
         return;
     }
+    if(scoped_metadata_wait){
+        maps::Metadata meta;if(maps::scope_index_metadata(meta,media_generation)){detect_zooms();refresh(true);}return;
+    }
     if(s_last_zoom<0)return;
     // Screen-off may have cleared the cache while the viewport is unchanged.
     bool valid=false;for(auto& v:view)if(v.valid){valid=true;break;}
@@ -584,7 +596,7 @@ static void on_tile_timer(lv_timer_t *)
 static void on_timer(lv_timer_t *)
 {
     if (lv_screen_active() != map_screen||power_screen_off()) return;
-    refresh(false);
+    if(scoped_metadata_wait){detect_zooms();refresh(true);}else refresh(false);
 }
 
 // ---- layout ----------------------------------------------------------------
@@ -868,6 +880,6 @@ void map_screen_history(double lat,double lon){
 
 void map_screen_manager_return(bool applied){
     if(gps_origin)gps_manager_acquire(GpsClient::Map);
-    if(applied){s_manual_pan=false;}
+    if(applied){maps::invalidate_scope_index();s_manual_pan=false;}
     show_map();
 }
