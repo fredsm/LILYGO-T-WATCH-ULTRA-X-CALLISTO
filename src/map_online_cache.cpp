@@ -22,7 +22,7 @@ struct Header {
     OnlineType type=OnlineType::PNG;
 };
 bool eligible(const OnlineConfig& c,TileKey k){
-    if(!c.selected||c.type==OnlineType::PMTiles||!c.cache_enabled||!c.url[0]||!valid_online_config(c))return false;
+    if(map_auth_active(c.auth)||!c.selected||c.type==OnlineType::PMTiles||!c.cache_enabled||!c.url[0]||!valid_online_config(c))return false;
     if(k.z<c.min_zoom||k.z>c.max_zoom)return false;
     const int n=1<<k.z;return k.x>=0&&k.x<n&&k.y>=0&&k.y<n;
 }

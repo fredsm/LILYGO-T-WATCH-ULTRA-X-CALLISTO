@@ -72,7 +72,8 @@ void worker(void* payload){
     DownloadState final=DownloadState::Failed;
     uint8_t* buffer=nullptr;
     const uint32_t generation=storage_stats().media_generation;
-    auto current=[&](){return policy()&&storage_stats().media_generation==generation&&storage_stats().accepting;};
+    uint32_t auth_epoch=0;bool auth_resolved=false;
+    auto current=[&](){return (!auth_resolved||map_auth_current(req->auth,auth_epoch))&&policy()&&storage_stats().media_generation==generation&&storage_stats().accepting;};
     do{
         if(!current()||!network_access_url("Maps download",req->url))break;
         Resume meta{};uint64_t count=0;
@@ -84,9 +85,10 @@ void worker(void* payload){
         DownloadHeaders headers;esp_http_client_config_t cfg{};cfg.event_handler=download_header;cfg.user_data=&headers;cfg.url=req->url;cfg.timeout_ms=5000;cfg.buffer_size=1024;cfg.disable_auto_redirect=true;
         if(!tls_configure_verified(cfg))break;client=esp_http_client_init(&cfg);if(!client)break;
         esp_http_client_set_header(client,"Accept-Encoding","identity");
+        if(!map_auth_apply(client,req->auth,req->url,auth_epoch))break;auth_resolved=true;if(!current())break;
         if(!resuming||count<meta.total){
             if(resuming){char range[64];std::snprintf(range,sizeof(range),"bytes=%llu-",(unsigned long long)count);esp_http_client_set_header(client,"Range",range);esp_http_client_set_header(client,"If-Match",meta.etag);}
-            if(esp_http_client_open(client,0)!=ESP_OK)break;
+            if(!current()||esp_http_client_open(client,0)!=ESP_OK)break;
             int64_t length=esp_http_client_fetch_headers(client);
             int code=esp_http_client_get_status_code(client);
             if(headers.encoded||esp_http_client_is_chunked_response(client)||length<=0)break;

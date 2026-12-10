@@ -1,6 +1,7 @@
 #include "map_online_worker.h"
 #include "map_png_decoder.h"
 #include "map_online_cache.h"
+#include "vault_manager.h"
 #include <SD.h>
 #include "map_remote_archive.h"
 #include "map_vector_renderer.h"
@@ -58,7 +59,7 @@ esp_err_t header_event(esp_http_client_event_t* event){
 }
 // One worker owns this bounded cache. The first range is always fetched
 // from origin to establish the current strong ETag before using any cached bytes.
-struct RangeContext {esp_http_client_handle_t client;int64_t deadline;const OnlineConfig* config;char etag[128]{};uint64_t total=0;};
+struct RangeContext {esp_http_client_handle_t client;int64_t deadline;const OnlineConfig* config;uint32_t auth_epoch;char etag[128]{};uint64_t total=0;};
 struct RangeRecord {uint32_t magic=0x524e4731,stored=0,ttl=0,checksum=0;uint64_t offset=0,total=0;uint32_t length=0;char url[256]{},etag[128]{};};
 constexpr unsigned range_slots=64;
 constexpr size_t range_memory_limit=512*1024;
@@ -69,7 +70,7 @@ void range_path(const RangeContext& c,uint64_t offset,size_t length,char* out,si
 bool range_matches(const RangeRecord& h,const RangeContext& c,uint64_t offset,size_t length){return h.magic==0x524e4731&&h.offset==offset&&h.length==length&&h.total==c.total&&std::memchr(h.url,0,sizeof(h.url))&&std::memchr(h.etag,0,sizeof(h.etag))&&!std::strcmp(h.url,c.config->url)&&!std::strcmp(h.etag,c.etag)&&cache_fresh(h.stored,h.ttl,cache_epoch_now());}
 void drop_range_memory(){if(memory_range){std::free(memory_range->data);std::free(memory_range);memory_range=nullptr;}}
 bool read_cached_range(const RangeContext& c,uint64_t offset,size_t length,uint8_t*& data){
-    if(!c.config->cache_enabled||!c.etag[0]||!offset)return false;
+    if(map_auth_active(c.config->auth)||!c.config->cache_enabled||!c.etag[0]||!offset)return false;
     if(memory_range&&range_matches(memory_range->record,c,offset,length)){data=static_cast<uint8_t*>(storage_allocate(length<1024?1024:length));if(data){std::memcpy(data,memory_range->data,length);return true;}}
     StorageAccess lease;if(!lease)return false;char path[48];range_path(c,offset,length,path,sizeof(path));auto file=SD.open(path,FILE_READ);if(!file)return false;
     RangeRecord h;bool ok=file.size()==sizeof(h)+length&&file.read(reinterpret_cast<uint8_t*>(&h),sizeof(h))==sizeof(h)&&range_matches(h,c,offset,length);
@@ -88,7 +89,7 @@ void store_cached_range(const RangeContext& c,uint64_t offset,size_t length,cons
 }
 TileStatus range_read(void* ptr,uint64_t offset,size_t length,uint8_t*& data,uint64_t& total){
     auto& c=*static_cast<RangeContext*>(ptr);data=nullptr;total=0;
-    if(!allowed()||esp_timer_get_time()>=c.deadline)return TileStatus::Cancelled;
+    if(!allowed()||!map_auth_current(c.config->auth,c.auth_epoch)||esp_timer_get_time()>=c.deadline)return TileStatus::Cancelled;
     if(!length||length>max_png_bytes||offset>UINT64_MAX-(length-1))return TileStatus::Invalid;
     if(read_cached_range(c,offset,length,data)){total=c.total;return TileStatus::Ready;}
     freshness=CacheFreshness{};
@@ -121,11 +122,13 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
     if(!client&&(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024))return TileStatus::Retry;
     esp_http_client_config_t cfg{};
     freshness=CacheFreshness{};
-    result.cacheable=job.config.cache_enabled!=0&&job.config.type!=OnlineType::PMTiles;
+    result.cacheable=!map_auth_active(job.config.auth)&&job.config.cache_enabled!=0&&job.config.type!=OnlineType::PMTiles;
     result_encoding=job.config.type==OnlineType::MVT?TileEncoding::MVT:TileEncoding::PNG;
     cfg.event_handler=header_event;
     cfg.url=url;cfg.timeout_ms=3000;cfg.buffer_size=1024;cfg.disable_auto_redirect=true;
     if(!tls_configure_verified(cfg))return TileStatus::Retry;
+    // Never reuse a client across authenticated requests or origins.
+    if(client){esp_http_client_cleanup(client);client=nullptr;}
     if(!client)client=esp_http_client_init(&cfg);
     else if(esp_http_client_set_url(client,url)!=ESP_OK)return TileStatus::Retry;
     if(!client)return TileStatus::Retry;
@@ -133,17 +136,18 @@ TileStatus fetch(const Job& job,esp_http_client_handle_t& client){
        esp_http_client_set_header(client,"Accept-Encoding","identity")!=ESP_OK||
        esp_http_client_set_header(client,"Accept",job.config.type==OnlineType::PNG?"image/png":"application/octet-stream")!=ESP_OK||
        esp_http_client_set_header(client,"User-Agent","Callisto-TWatch-Maps/1.0")!=ESP_OK)return TileStatus::Retry;
+    uint32_t auth_epoch=0;if(!map_auth_apply(client,job.config.auth,url,auth_epoch))return TileStatus::Cancelled;
     const int64_t deadline=esp_timer_get_time()+15000000;
     if(job.config.type==OnlineType::PMTiles){
         esp_http_client_delete_header(client,"If-Match");
-        RangeContext ctx{client,deadline,&job.config};auto st=remote_archive_tile(range_read,&ctx,job.key,result.data,result.bytes,result_encoding);
+        RangeContext ctx{client,deadline,&job.config,auth_epoch};auto st=remote_archive_tile(range_read,&ctx,job.key,result.data,result.bytes,result_encoding);
         esp_http_client_cleanup(client);client=nullptr;
         if(st==TileStatus::Ready&&((job.config.role==SourceRole::RasterOverlay&&result_encoding!=TileEncoding::PNG)||(job.config.role==SourceRole::VectorOverlay&&result_encoding!=TileEncoding::MVT))){std::free(result.data);result.data=nullptr;result.bytes=0;return TileStatus::Invalid;}return st;
     }
     esp_http_client_delete_header(client,"Range");esp_http_client_delete_header(client,"If-Match");
-    if(!allowed())return TileStatus::Cancelled;
+    if(!allowed()||!map_auth_current(job.config.auth,auth_epoch))return TileStatus::Cancelled;
     if(esp_http_client_open(client,0)!=ESP_OK)return TileStatus::Retry;
-    if(!allowed()||esp_timer_get_time()>=deadline)return TileStatus::Cancelled;
+    if(!allowed()||!map_auth_current(job.config.auth,auth_epoch)||esp_timer_get_time()>=deadline)return TileStatus::Cancelled;
     const int64_t length=esp_http_client_fetch_headers(client);
     result.http=esp_http_client_get_status_code(client);
     if(!allowed())return TileStatus::Cancelled;
@@ -194,7 +198,7 @@ void worker(void*){
             else{
                 if(!connected)connected=wifi_manager_open_temporary(RadioJob::Maps,lease)==WifiTemporaryResult::Connected;
                 result.status=connected?fetch(*job,client):TileStatus::Retry;
-                if(result.status!=TileStatus::Ready)close();else if(client)esp_http_client_close(client);
+                if(result.status!=TileStatus::Ready)close();else if(client){esp_http_client_cleanup(client);client=nullptr;}
                 if(job->base&&result.status==TileStatus::Ready){
                     if(result_encoding==TileEncoding::MVT){uint8_t* raw=nullptr;size_t n=0;const uint8_t* data=result.data;size_t bytes=result.bytes;if(bytes>=2&&data[0]==0x1f&&data[1]==0x8b){result.status=inflate_gzip(data,bytes,max_png_bytes,raw,n);data=raw;bytes=n;}if(result.status==TileStatus::Ready)result.status=composite_vector(data,bytes,job->key.z,job->base,job->config.opacity);std::free(raw);}
                     else result.status=composite_png(result.data,result.bytes,job->base,job->config.opacity);
@@ -263,10 +267,10 @@ TileStatus online_http_status(int code,int64_t length){
     return TileStatus::Ready;
 }
 bool online_request(const OnlineConfig& config,TileKey key,uint32_t revision,bool raster_allowed,bool decode,uint16_t* overlay_base){
-    if(pending||!online_eligible(config,key,raster_allowed)||!policy_allowed())return false;
+    if(pending||(map_auth_active(config.auth)&&vault::state()==vault::State::Locked)||!online_eligible(config,key,raster_allowed)||!policy_allowed())return false;
 #ifdef TWATCH_SIMULATOR
     result=OnlineResult{};result.key=key;result.revision=revision;
-    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=config.cache_enabled&&config.type!=OnlineType::PMTiles;sim_type=config.type;sim_base=overlay_base;sim_opacity=config.opacity;pending=true;
+    cancelled.store(false);session_stop.store(false);done.store(false);sim_decode=decode;sim_cache=!map_auth_active(config.auth)&&config.cache_enabled&&config.type!=OnlineType::PMTiles;sim_type=config.type;sim_base=overlay_base;sim_opacity=config.opacity;pending=true;
     if(!sim_deferred)online_sim_complete(TileStatus::Retry);return true;
 #else
     if(admission.test_and_set(std::memory_order_acquire))return false;

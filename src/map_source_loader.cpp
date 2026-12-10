@@ -50,7 +50,7 @@ bool read_cache(const char*,const void* payload,size_t size){
 }
 void cache_complete(bool ok){if(!ok)cache_result.status=TileStatus::Cancelled;cache_done.store(true,std::memory_order_release);}
 bool start_cache(){
-    if(cache_tried||!config||!provider_allowed(*config)||config->type==OnlineType::PMTiles||!config->cache_enabled||!config->url[0]||key.z<config->min_zoom||key.z>config->max_zoom||!storage_stats().accepting)return false;
+    if(cache_tried||!config||!provider_allowed(*config)||config->type==OnlineType::PMTiles||map_auth_active(config->auth)||!config->cache_enabled||!config->url[0]||key.z<config->min_zoom||key.z>config->max_zoom||!storage_stats().accepting)return false;
     cache_tried=true;
     auto* p=storage_allocate(1024);if(!p)return false;
     auto* job=new(p) CacheRead{*config,key,generation,composing?composed.pixels:nullptr};
@@ -67,7 +67,7 @@ bool write_cache(const char*,const void* payload,size_t size){
     return online_cache_write(job.config,job.key,static_cast<const uint8_t*>(payload)+sizeof(CacheWrite),job.bytes,job.ttl,job.stored);
 }
 void enqueue_cache(const OnlineResult& online){
-    if(!config||!config->cache_enabled||!online.cacheable||!online.data||!online.bytes||online.bytes>max_png_bytes||!storage_stats().accepting)return;
+    if(!config||map_auth_active(config->auth)||!config->cache_enabled||!online.cacheable||!online.data||!online.bytes||online.bytes>max_png_bytes||!storage_stats().accepting)return;
     const size_t size=sizeof(CacheWrite)+online.bytes;
     auto* p=storage_allocate(size);if(!p)return;
     new(p) CacheWrite{*config,key,online.bytes,online.cache_ttl,online.cache_stored};std::memcpy(static_cast<uint8_t*>(p)+sizeof(CacheWrite),online.data,online.bytes);
@@ -106,7 +106,7 @@ uint32_t online_zoom_mask(const OnlineConfig& c,bool raster_allowed){
     uint32_t mask=0;for(unsigned z=c.min_zoom;z<=c.max_zoom;++z)mask|=1u<<z;return mask;
 }
 uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& second,bool allow_raster,bool allow_vector){
-    if(first.mode==Connectivity::Offline){uint32_t mask=0;for(const auto& c:{first,second})if(c.cache_enabled&&c.type!=OnlineType::PMTiles&&online_source_allowed(c,allow_raster,allow_vector))for(unsigned z=c.min_zoom;z<=c.max_zoom;++z)mask|=1u<<z;return mask;}
+    if(first.mode==Connectivity::Offline){uint32_t mask=0;for(const auto& c:{first,second})if(c.cache_enabled&&!map_auth_active(c.auth)&&c.type!=OnlineType::PMTiles&&online_source_allowed(c,allow_raster,allow_vector))for(unsigned z=c.min_zoom;z<=c.max_zoom;++z)mask|=1u<<z;return mask;}
     uint32_t mask=0;for(auto c:{first,second}){c.mode=first.mode;if(!online_source_allowed(c,allow_raster,allow_vector))continue;mask|=online_zoom_mask(c,allow_raster);}
     return mask;
 }

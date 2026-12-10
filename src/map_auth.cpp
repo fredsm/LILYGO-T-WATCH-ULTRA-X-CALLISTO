@@ -1,4 +1,9 @@
 #include "map_auth.h"
+#include "vault_manager.h"
+#include "storage_manager.h"
+#include "encryption_manager.h"
+#include <cstdlib>
+#include <new>
 #include <cstring>
 #include <strings.h>
 namespace maps {
@@ -28,4 +33,36 @@ bool map_auth_header_name(const char* n){
 bool map_auth_header_value(const char* v){
     if(!v||!*v)return false;for(const unsigned char* p=reinterpret_cast<const unsigned char*>(v);*p;++p)if(*p<32||*p>=127)return false;return true;
 }
+bool map_auth_current(const MapAuth& auth,uint32_t epoch){return !map_auth_active(auth)||(vault::state()!=vault::State::Locked&&vault::session_epoch()==epoch);}
+#ifndef TWATCH_SIMULATOR
+bool map_auth_apply(esp_http_client_handle_t client,const MapAuth& auth,const char* url,uint32_t& epoch){
+    epoch=vault::session_epoch();if(!valid_map_auth(auth)||!client)return false;if(!map_auth_active(auth))return true;
+    char origin[129];if(!map_auth_origin(url,origin,sizeof(origin)))return false;
+    auto* memory=storage_allocate(sizeof(vault::Record));if(!memory)return false;auto* record=new(memory) vault::Record{};
+    struct Cleanup{vault::Record* record;~Cleanup(){encryption::clear(record,sizeof(*record));std::free(record);}} cleanup{record};
+    if(vault::get(ToolId::Map,auth.reference,*record)!=vault::Result::Ok||!map_auth_current(auth,epoch))return false;
+    if(record->kind!=vault::Kind::Api||std::strcmp(record->user,"maps")||std::strcmp(record->detail,origin))return false;
+    bool any=false;
+    if(record->secret[0]){
+        if(!std::memchr(record->secret,0,sizeof(record->secret))||!map_auth_header_value(record->secret)||
+           (std::strncmp(record->secret,"Bearer ",7)&&std::strncmp(record->secret,"Basic ",6)))return false;
+        any=true;
+    }
+    // Validate everything before applying headers. Authorization may be supplied
+    // as a custom field only if the dedicated field is empty.
+    for(unsigned i=0;i<3;++i){
+        const auto& field=record->fields[i];
+        if(!std::memchr(field.name,0,sizeof(field.name))||!std::memchr(field.value,0,sizeof(field.value)))return false;
+        if(!field.name[0]&&!field.value[0])continue;
+        if(!map_auth_header_name(field.name)||!map_auth_header_value(field.value))return false;
+        if(record->secret[0]&&!strcasecmp(field.name,"Authorization"))return false;
+        for(unsigned j=0;j<i;++j)if(!strcasecmp(field.name,record->fields[j].name))return false;
+        any=true;
+    }
+    if(!any||!map_auth_current(auth,epoch))return false;
+    if(record->secret[0]&&esp_http_client_set_header(client,"Authorization",record->secret)!=ESP_OK)return false;
+    for(const auto& field:record->fields)if(field.name[0]&&esp_http_client_set_header(client,field.name,field.value)!=ESP_OK)return false;
+    return map_auth_current(auth,epoch);
+}
+#endif
 }
