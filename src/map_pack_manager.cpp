@@ -79,6 +79,7 @@ bool manage_pack(const PackOperation& op,PackOutcome& out){
     if(split){
         Archive a;if(!a.open_path(src)||!a.is_split())return result(out,false,"Incomplete split pack; use SD Manager.");
         parts=a.part_count();
+        char part[component_capacity];for(unsigned i=0;i<parts;++i){component(src,int(i),part);if(is_directory(part))return result(out,false,"Split component is a directory.");}
     }
     if(op.action==PackAction::Delete){
         // Remove manifest first so partially removed packs cannot be opened.

@@ -86,8 +86,9 @@ void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){
 }
 unsigned extra_index(const char* p){for(unsigned i=0;i<draft.count;++i)if(!std::strcmp(p,draft.additional[i]))return i;return additional_limit;}
 void remove_extra(unsigned i){if(i>=draft.count)return;for(unsigned j=i+1;j<draft.count;++j)std::memcpy(draft.additional[j-1],draft.additional[j],scope_path_capacity);--draft.count;draft.additional[draft.count][0]=0;}
-void set_primary(lv_event_t*){remove_extra(extra_index(folder));std::snprintf(draft.primary,sizeof(draft.primary),"%s",folder);dirty=true;render();}
+void set_primary(lv_event_t*){if(in_folder(folder,"/map/inbox")){message="Inbox is for staged imports only.";render();return;}remove_extra(extra_index(folder));std::snprintf(draft.primary,sizeof(draft.primary),"%s",folder);dirty=true;render();}
 void toggle_extra(lv_event_t*){
+    if(in_folder(folder,"/map/inbox")){message="Inbox is for staged imports only.";render();return;}
     unsigned i=extra_index(folder);
     if(i<draft.count)remove_extra(i);
     else if(std::strcmp(folder,draft.primary)&&draft.count<additional_limit)std::snprintf(draft.additional[draft.count++],scope_path_capacity,"%s",folder);
@@ -271,7 +272,7 @@ void poll(lv_timer_t*){
     if(pack_busy){
         pack_busy=false;
         bool current=generation==storage_stats().media_generation;
-        if(outcome&&outcome->changed){
+        if(ok&&current&&outcome&&outcome->changed){
             pack_changed=true;maps::invalidate_scope_index();
             if(rules&&operation&&outcome->success){
                 auto rule=layer_rule(*rules,operation->source);
@@ -288,7 +289,7 @@ void poll(lv_timer_t*){
     }
     loaded=ok&&generation==storage_stats().media_generation;
     if(loaded&&view==View::Layers)layer_generation=generation;
-    message=loaded?"":"Unable to read selected folders. Refresh.";
+    message=loaded?(pack_changed?"Map files changed. Apply to save updated layer preferences.":""):"Unable to read selected folders. Refresh.";
     if(lv_screen_active()==screen)render();else release_catalog();
 }
 }
@@ -310,7 +311,7 @@ void map_manager_show(){
 }
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
-    if(pack_busy)return true;
+    if(busy)return true;
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
     if(profile_edit){profile_edit=false;render();return true;}
     if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;

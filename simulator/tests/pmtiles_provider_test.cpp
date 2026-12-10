@@ -2,6 +2,8 @@
 #include "../../src/map_archive.h"
 #include "../../src/map_catalog.h"
 #include "../../src/map_scope.h"
+#include "../../src/map_pack_manager.h"
+#include <algorithm>
 #include "../../src/map_attribution.h"
 #include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
@@ -174,5 +176,28 @@ int main(){
     invalidate_scope_index();CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
     CHECK(!meta.zoom_levels);CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Missing&&!result.pixels);
-    cancel_tiles();storage_sim_defer(false);return 0;
+    cancel_tiles();
+    SD.mkdir("/map/inbox");SD.mkdir("/map/Imported");
+    CHECK(write("/map/inbox/Test.pmtiles",archive(false,true)));
+    PackOperation op;PackOutcome outcome;std::strcpy(op.source,"/map/inbox/Test.pmtiles");
+    CHECK(manage_pack(op,outcome)&&outcome.details.compatible&&outcome.details.root_valid);
+    op.action=PackAction::Import;std::strcpy(op.destination,"/map/Imported/Test.pmtiles");
+    CHECK(manage_pack(op,outcome)&&outcome.changed&&!SD.exists(op.source)&&SD.exists(op.destination));
+    CHECK(write(op.source,archive(false,true)));CHECK(!manage_pack(op,outcome)&&SD.exists(op.source));
+    op.action=PackAction::Rename;std::strcpy(op.source,"/map/Imported/Test.pmtiles");std::strcpy(op.destination,"/map/Imported/Renamed.pmtiles");
+    CHECK(manage_pack(op,outcome)&&SD.exists(op.destination));
+    op.action=PackAction::Delete;std::strcpy(op.source,op.destination);
+    CHECK(manage_pack(op,outcome)&&!SD.exists(op.source));
+    const auto split=archive(false,true);const std::string split_base="/map/inbox/Split.pmtiles";
+    std::string mf="PMTSPLIT1\n127\n"+std::to_string(split.size())+"\n";
+    CHECK(write((split_base+".parts").c_str(),Bytes(mf.begin(),mf.end())));
+    for(unsigned i=0;i<(split.size()+126)/127;++i){
+        char suffix[8];std::snprintf(suffix,sizeof(suffix),".%03u",i);size_t start=i*127,end=std::min(split.size(),start+127);
+        CHECK(write((split_base+suffix).c_str(),Bytes(split.begin()+start,split.begin()+end)));
+    }
+    op.action=PackAction::Import;std::strcpy(op.source,split_base.c_str());std::strcpy(op.destination,"/map/Imported/Split.pmtiles");
+    CHECK(manage_pack(op,outcome)&&outcome.changed);
+    op.action=PackAction::Inspect;std::strcpy(op.source,op.destination);CHECK(manage_pack(op,outcome)&&outcome.details.split&&outcome.details.root_valid);
+    op.action=PackAction::Delete;CHECK(manage_pack(op,outcome)&&!SD.exists("/map/Imported/Split.pmtiles.parts"));
+    storage_sim_defer(false);return 0;
 }
