@@ -242,8 +242,9 @@ void render(){
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){download_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
         }
         button("Edit download URL",[](lv_event_t*){download_edit=1;render();});button("Edit destination path",[](lv_event_t*){download_edit=2;render();});
-        button("Start download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
-        label("No overwrite. Downloads publish only after validation.");return;
+        button("Start / resume download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
+        button("Discard pending download",[](lv_event_t*){message=map_download_discard()?"Pending transfer discarded.":"Cannot discard pending transfer.";render();});
+        label("Resume requires the same URL, destination and strong ETag. No overwrite.");return;
     }
     if(view==View::Indexes){
         label("Index Manager",0x55ddff);

@@ -198,3 +198,6 @@ Source coordinator loads two slots, uses slot 1 connectivity as global mode, tri
 
 ### Phase 7N — map downloads
 Background HTTPS worker downloads to a managed temporary file in 4 KiB chunks, checks free space, global Internet/Wi-Fi policy and media generation, rejects redirects/chunked/unknown length, validates PMTiles header/root or bounded overlay parser before publishing into a user-selected collection path. No overwrite. UI shows progress and supports pausing. Initial single-file limit 2 GiB; resumable transfer and split publication follow. Simulator does not open network connections.
+
+### Phase 7O — resumable transfers and split archives
+One managed pending transfer persists URL/destination/strong ETag/total in a sidecar. Resume derives offset from staged lengths, requires exact 206 range and matching ETag, and refuses changed or mismatched requests without discarding data. Files above 1 GiB stream directly into 1 GiB PMTiles parts (max 128), validated and moved by existing manifest-last pack import. Complete publication refreshes the library catalog; runtime index refresh follows on manager return. Progress uses 64-bit values via bounded atomic snapshots. Discard clears managed staging only. No automatic recovery of a power loss during final multi-file rename; manual SD recovery may be necessary. No history or credential headers yet.

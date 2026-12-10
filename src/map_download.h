@@ -8,6 +8,8 @@ struct DownloadProgress {DownloadState state=DownloadState::Idle;uint64_t receiv
 bool valid_download_request(const DownloadRequest& request);
 bool map_download_start(const DownloadRequest& request);
 void map_download_pause();
+// Discard only the managed pending transfer, not installed maps.
+bool map_download_discard();
 DownloadProgress map_download_progress();
 bool map_download_busy();
 }
