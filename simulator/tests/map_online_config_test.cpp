@@ -1,5 +1,7 @@
 #include "../../src/map_online_config.h"
 #include <cstdio>
+#include <initializer_list>
+#include "../../src/map_online_worker.h"
 #include <cstring>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
@@ -17,5 +19,13 @@ int main(){
         std::strcpy(c.url,invalid);CHECK(!valid_online_config(c));
     }
     copy.mode=Connectivity::Offline;CHECK(!online_tile_url(copy,{1,0,0},url,sizeof(url)));
+    CHECK(online_http_status(200,128)==TileStatus::Ready);
+    CHECK(online_http_status(200,0)==TileStatus::Invalid);
+    CHECK(online_http_status(200,512*1024+1)==TileStatus::Invalid);
+    CHECK(online_http_status(302,128)==TileStatus::Invalid);
+    CHECK(online_http_status(404,0)==TileStatus::Missing);
+    CHECK(online_http_status(429,0)==TileStatus::Retry);
+    CHECK(online_http_status(503,0)==TileStatus::Retry);
+    CHECK(!online_request(copy,{1,0,0},1,true));
     return 0;
 }
