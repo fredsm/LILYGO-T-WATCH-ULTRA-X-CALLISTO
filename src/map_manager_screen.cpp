@@ -4,6 +4,7 @@
 #include "map_online_cache.h"
 #include "map_pack_manager.h"
 #include "map_active_index.h"
+#include "map_download.h"
 #include <SD.h>
 #include "map_tile_loader.h"
 #include "map_screen.h"
@@ -28,7 +29,7 @@ FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download};
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0,online_slot=0;
 bool cache_clear_busy=false,cache_clear_confirm=false;
@@ -59,6 +60,9 @@ struct IndexReport{
 IndexReport* index_report=nullptr;
 unsigned index_page=0;
 bool force_index=false;
+DownloadRequest* download_draft=nullptr;
+unsigned download_edit=0;
+DownloadState last_download_state=DownloadState::Idle;
 void release_index(){std::free(index_report);index_report=nullptr;}
 
 void render();
@@ -222,6 +226,25 @@ void render(){
     char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");label(selection,0x55ddff);
     if(*message)label(message,0xffda45);
     if(busy)return;
+    if(view==View::Download){
+        label("Download Map Data",0x55ddff);
+        button("Back to collections",[](lv_event_t*){download_edit=0;view=View::Folders;request();});
+        if(!download_draft)return;
+        auto p=map_download_progress();char info[128];const char* states[]={"Idle","Connecting","Downloading","Validating","Complete","Paused","Failed"};
+        std::snprintf(info,sizeof(info),"%s | %llu / %llu bytes",states[unsigned(p.state)],(unsigned long long)p.received,(unsigned long long)p.total);label(info);
+        if(map_download_busy()){button("Pause download",[](lv_event_t*){map_download_pause();});return;}
+        label(download_draft->url[0]?download_draft->url:"Enter HTTPS URL");label(download_draft->destination[0]?download_draft->destination:"Enter destination under /maps/mapsdata");
+        if(download_edit){
+            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,download_edit==1?255:scope_path_capacity-1);
+            lv_textarea_set_text(profile_field,download_edit==1?download_draft->url:download_draft->destination);
+            profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(download_edit==1)std::snprintf(download_draft->url,sizeof(download_draft->url),"%s",t);else std::snprintf(download_draft->destination,sizeof(download_draft->destination),"%s",t);download_edit=0;render();},LV_EVENT_READY,nullptr);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){download_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
+        }
+        button("Edit download URL",[](lv_event_t*){download_edit=1;render();});button("Edit destination path",[](lv_event_t*){download_edit=2;render();});
+        button("Start download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
+        label("No overwrite. Downloads publish only after validation.");return;
+    }
     if(view==View::Indexes){
         label("Index Manager",0x55ddff);
         button("Back to collections",[](lv_event_t*){release_index();view=View::Folders;request();});
@@ -332,6 +355,7 @@ void render(){
         button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
     }
     button("Apply collection settings",apply);
+    button("Download Map Data",[](lv_event_t*){if(!download_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}download_draft=new(p) DownloadRequest{};}download_edit=0;view=View::Download;release_catalog();render();});
     button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     button("Map connectivity",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
@@ -446,6 +470,9 @@ void render(){
     }
 }
 void poll(lv_timer_t*){
+    auto download=map_download_progress();
+    if(download.state!=last_download_state){last_download_state=download.state;if(download.state==DownloadState::Complete){pack_changed=true;maps::invalidate_scope_index();}if(view==View::Download&&lv_screen_active()==screen&&!download_edit)render();}
+    if(view==View::Download&&lv_screen_active()==screen&&map_download_busy()){static uint32_t last=0;if(millis()-last>=1000){last=millis();render();}}
     if(!busy||!done.load(std::memory_order_acquire))return;
     busy=false;
     if(cache_clear_busy){cache_clear_busy=false;message=ok&&generation==storage_stats().media_generation?"Downloaded cache cleared.":"Cache clear failed or card changed.";if(lv_screen_active()==screen)render();return;}
@@ -494,6 +521,7 @@ void map_manager_show(){
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
+    if(view==View::Download){download_edit=0;view=View::Folders;request();return true;}
     if(view==View::Indexes){release_index();view=View::Folders;request();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
     if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}

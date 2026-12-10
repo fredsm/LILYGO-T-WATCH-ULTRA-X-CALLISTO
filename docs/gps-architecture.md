@@ -195,3 +195,6 @@ Bounded remote reader reuses PMTiles header/directory parsing, gzip decoding and
 
 ### Phase 7M — multi-provider retrieval
 Source coordinator loads two slots, uses slot 1 connectivity as global mode, tries selected eligible providers in slot order, and falls back to local maps. XYZ MVT raw/gzip decoding and remote PMTiles use existing renderer. PNG cache remains format/URL/attribution isolated; MVT/PMTiles caching is deferred pending freshness/identity design. Online sources remain alternative basemaps, not hybrid overlays. PMTiles with unknown remote type requires both raster/vector allowed. No remote credentials or automatic provider probing.
+
+### Phase 7N — map downloads
+Background HTTPS worker downloads to a managed temporary file in 4 KiB chunks, checks free space, global Internet/Wi-Fi policy and media generation, rejects redirects/chunked/unknown length, validates PMTiles header/root or bounded overlay parser before publishing into a user-selected collection path. No overwrite. UI shows progress and supports pausing. Initial single-file limit 2 GiB; resumable transfer and split publication follow. Simulator does not open network connections.
