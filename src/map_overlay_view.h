@@ -1,0 +1,7 @@
+#pragma once
+#include "map_overlay_loader.h"
+namespace maps {
+struct OverlaySegment {map_geometry::Point a,b;bool boundary=false;unsigned line=0;};
+using SegmentSink=void(*)(const OverlaySegment&,void*);
+unsigned overlay_segments(const OverlayScene& scene,map_geometry::Coordinate center,int zoom,int width,int height,unsigned limit,SegmentSink sink,void* context,int selected=-1);
+}

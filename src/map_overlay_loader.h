@@ -1,0 +1,18 @@
+#pragma once
+#include "map_overlay.h"
+#include <cstdint>
+namespace maps {
+constexpr unsigned overlay_point_budget=16384,overlay_line_budget=64,overlay_waypoint_budget=256;
+struct OverlayScene {
+    RoutePoint points[overlay_point_budget];
+    GpxLine lines[overlay_line_budget];
+    GpxWaypoint waypoints[overlay_waypoint_budget];
+    unsigned count=0,line_count=0,waypoint_count=0,files=0,failed=0;
+    bool truncated=false;
+};
+bool overlay_request(uint32_t generation);
+bool overlay_poll();
+void overlay_cancel();
+const OverlayScene* overlay_scene();
+bool overlay_pending();
+}
