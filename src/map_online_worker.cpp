@@ -10,6 +10,7 @@
 #include "tls_policy.h"
 #include <atomic>
 #include <cstring>
+#include <strings.h>
 #include <cstdlib>
 #include <new>
 #ifndef TWATCH_SIMULATOR
@@ -27,6 +28,17 @@ bool allowed(){
         radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;
 }
 #ifndef TWATCH_SIMULATOR
+// Cache only explicit opt-in responses without restrictive Cache-Control.
+esp_err_t header_event(esp_http_client_event_t* event){
+    if(event->event_id==HTTP_EVENT_ON_HEADER&&event->header_key&&event->header_value){
+        if(!strcasecmp(event->header_key,"Cache-Control")||!strcasecmp(event->header_key,"Pragma")||!strcasecmp(event->header_key,"Expires")||!strcasecmp(event->header_key,"Vary")){
+            // Conservative initial policy: any explicit cache metadata requires
+            // freshness/revalidation support, deferred to a later revision.
+            result.cacheable=false;
+        }
+    }
+    return ESP_OK;
+}
 TileStatus fetch(const Job& job){
     char url[320];if(!online_tile_url(job.config,job.key,url,sizeof(url)))return TileStatus::Invalid;
     if(!allowed())return TileStatus::Cancelled;
@@ -36,6 +48,8 @@ TileStatus fetch(const Job& job){
     if(!allowed()||!network_access_url("Maps",url))return TileStatus::Cancelled;
     if(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024)return TileStatus::Retry;
     esp_http_client_config_t cfg{};
+    result.cacheable=job.config.cache_enabled!=0;
+    cfg.event_handler=header_event;
     cfg.url=url;cfg.timeout_ms=3000;cfg.buffer_size=1024;cfg.disable_auto_redirect=true;
     if(!tls_configure_verified(cfg))return TileStatus::Retry;
     auto client=esp_http_client_init(&cfg);if(!client)return TileStatus::Retry;
@@ -79,7 +93,7 @@ void worker(void* arg){
     result.status=fetch(*job);
     if(job->decode&&result.status==TileStatus::Ready){
         result.status=allowed()?decode_png(result.data,result.bytes,result.pixels):TileStatus::Cancelled;
-        std::free(result.data);result.data=nullptr;result.bytes=0;
+        if(result.status!=TileStatus::Ready||!result.cacheable){std::free(result.data);result.data=nullptr;result.bytes=0;}
     }
     std::free(job);
     tw_memory::stack_leave(MemoryOwner::Maps,stack_bytes);

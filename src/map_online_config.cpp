@@ -26,7 +26,7 @@ bool template_valid(const char* url){
 }
 }
 bool valid_online_config(const OnlineConfig& c){
-    if(c.version!=1||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
+    if(c.version!=1||c.cache_enabled>1||unsigned(c.mode)>unsigned(Connectivity::Online)||c.min_zoom>c.max_zoom||c.max_zoom>max_zoom||
        !std::memchr(c.url,0,sizeof(c.url))||!std::memchr(c.attribution,0,sizeof(c.attribution)))return false;
     for(const char* p=c.attribution;*p;++p)if(static_cast<unsigned char>(*p)<32||static_cast<unsigned char>(*p)==127)return false;
     if(!c.url[0])return c.mode==Connectivity::Offline;
@@ -34,7 +34,9 @@ bool valid_online_config(const OnlineConfig& c){
 }
 bool load_online_config(OnlineConfig& c){
     c=OnlineConfig{};Preferences p;if(!p.begin("map-online",true))return false;
-    bool ok=p.getBytesLength("config")==sizeof(c)&&p.getBytes("config",&c,sizeof(c))==sizeof(c)&&valid_online_config(c);
+    const size_t n=p.getBytesLength("config");
+    const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,cache_enabled);
+    bool ok=known&&p.getBytes("config",&c,n)==n&&valid_online_config(c);
     p.end();if(!ok)c=OnlineConfig{};return ok;
 }
 bool save_online_config(const OnlineConfig& c){

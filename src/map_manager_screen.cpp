@@ -1,6 +1,7 @@
 #include "map_manager_screen.h"
 #include "map_scope.h"
 #include "map_online_config.h"
+#include "map_online_cache.h"
 #include "map_pack_manager.h"
 #include "map_tile_loader.h"
 #include "map_screen.h"
@@ -218,6 +219,8 @@ void render(){
         char range[48];std::snprintf(range,sizeof(range),"Online zoom: %u-%u",unsigned(online_draft->min_zoom),unsigned(online_draft->max_zoom));label(range);
         button("Change minimum zoom",[](lv_event_t*){online_draft->min_zoom=(online_draft->min_zoom+1)%(online_draft->max_zoom+1);render();});
         button("Change maximum zoom",[](lv_event_t*){online_draft->max_zoom=online_draft->max_zoom>=18?online_draft->min_zoom:online_draft->max_zoom+1;render();});
+        button(online_draft->cache_enabled?"Disk cache: ON (tap to disable)":"Disk cache: OFF (tap to enable)",[](lv_event_t*){online_draft->cache_enabled=!online_draft->cache_enabled;render();});
+        label("Enable only if your provider permits persistent caching.");
         button("Save connectivity",[](lv_event_t*){
             if(!save_online_config(*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
             message="Connectivity saved.";view=View::Folders;request();

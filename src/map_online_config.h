@@ -9,6 +9,7 @@ struct OnlineConfig {
     uint8_t min_zoom=0,max_zoom=18;
     char url[256]{}; // explicit HTTPS XYZ PNG template; no default external service
     char attribution[128]{};
+    uint8_t cache_enabled=0; // explicit provider permission; default off
 };
 bool valid_online_config(const OnlineConfig& config);
 bool load_online_config(OnlineConfig& config);

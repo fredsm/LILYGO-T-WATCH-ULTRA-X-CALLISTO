@@ -1,5 +1,8 @@
 #include "map_source_loader.h"
 #include "map_online_worker.h"
+#include "map_online_cache.h"
+#include "map_png_decoder.h"
+#include <atomic>
 #include "network_access.h"
 #include "radio_manager.h"
 #include "storage_manager.h"
@@ -15,11 +18,54 @@ TileSource current=TileSource::None;
 TileKey key{};
 uint32_t generation=0,revision=1,network_retry_at=0;
 TileStatus previous=TileStatus::Missing;
+bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=false;
+std::atomic<bool> cache_done{false};
+TileResult cache_result;
+struct CacheRead {OnlineConfig config;TileKey key;uint32_t generation;};
+struct CacheWrite {OnlineConfig config;TileKey key;size_t bytes;};
+bool read_cache(const char*,const void* payload,size_t size){
+    if(size!=sizeof(CacheRead))return false;
+    const auto& job=*static_cast<const CacheRead*>(payload);StorageAccess lease;
+    if(!lease)return false;
+    uint8_t* bytes=nullptr;size_t count=0;
+    cache_result.status=online_cache_read(job.config,job.key,bytes,count);
+    if(cache_result.status==TileStatus::Ready){
+        cache_result.status=decode_png(bytes,count,cache_result.pixels);
+        if(cache_result.status==TileStatus::Ready)std::snprintf(cache_result.attribution,sizeof(cache_result.attribution),"%s",job.config.attribution);
+    }
+    std::free(bytes);return true;
+}
+void cache_complete(bool ok){if(!ok)cache_result.status=TileStatus::Cancelled;cache_done.store(true,std::memory_order_release);}
+bool start_cache(){
+    if(cache_tried||!config||!config->cache_enabled||!raster||!storage_stats().accepting)return false;
+    cache_tried=true;
+    auto* p=storage_allocate(1024);if(!p)return false;
+    auto* job=new(p) CacheRead{*config,key,generation};
+    cache_result=TileResult{};cache_result.key=key;cache_result.generation=generation;
+    cache_done.store(false,std::memory_order_relaxed);cache_pending=true;
+    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete)){cache_pending=false;return false;}
+    current=TileSource::Cache;return true;
+}
+bool write_cache(const char*,const void* payload,size_t size){
+    if(size<sizeof(CacheWrite))return false;
+    const auto& job=*static_cast<const CacheWrite*>(payload);
+    if(job.bytes!=size-sizeof(CacheWrite))return false;StorageAccess lease;
+    if(!lease)return false;
+    return online_cache_write(job.config,job.key,static_cast<const uint8_t*>(payload)+sizeof(CacheWrite),job.bytes);
+}
+void enqueue_cache(const OnlineResult& online){
+    if(!config||!config->cache_enabled||!online.cacheable||!online.data||!online.bytes||online.bytes>max_png_bytes||!storage_stats().accepting)return;
+    const size_t size=sizeof(CacheWrite)+online.bytes;
+    auto* p=storage_allocate(size);if(!p)return;
+    new(p) CacheWrite{*config,key,online.bytes};std::memcpy(static_cast<uint8_t*>(p)+sizeof(CacheWrite),online.data,online.bytes);
+    storage_submit_owned_completion("/map-cache",p,size,write_cache,generation,nullptr);
+}
 bool network_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 bool start(TileSource s){
     current=s;
-    if(s==TileSource::Offline)return request_tile(key,generation);
+    if(s==TileSource::Offline){offline_tried=true;return request_tile(key,generation);}
     if(s==TileSource::Online){
+        online_tried=true;
         if(network_retry_at&&int32_t(millis()-network_retry_at)<0)return false;
         return config&&online_request(*config,key,revision,raster,true);
     }
@@ -27,6 +73,7 @@ bool start(TileSource s){
 }
 void dispose(TileResult& r){std::free(r.pixels);r.pixels=nullptr;}
 void drain(){
+    if(cache_pending&&cache_done.load(std::memory_order_acquire)){dispose(cache_result);cache_pending=false;}
     TileResult local;if(poll_tile(local))dispose(local);
     OnlineResult online;if(online_poll(online)){std::free(online.data);std::free(online.pixels);}
 }
@@ -52,13 +99,16 @@ void source_configure(const OnlineConfig& c,bool allow_raster){
 }
 bool source_request(TileKey k,uint32_t gen,bool local){
     if(active)return false;
-    drain();if(tile_pending()||online_pending())return false;
+    drain();if(tile_pending()||online_pending()||cache_pending)return false;
     key=k;generation=gen;local_available=local;attempted_fallback=false;cancelled=false;previous=TileStatus::Missing;
+    cache_tried=online_tried=offline_tried=false;
     remote_available=config&&online_eligible(*config,k,raster)&&network_allowed();
-    auto first=first_source(config?config->mode:Connectivity::Offline,local,remote_available);
-    if(start(first)){active=true;return true;}
-    if(first==TileSource::Online){network_retry_at=millis()+5000;attempted_fallback=true;previous=TileStatus::Retry;
-        if(start(fallback_source(first,local,false))){active=true;return true;}}
+    const auto mode=config?config->mode:Connectivity::Offline;
+    if(mode!=Connectivity::Online&&local&&start(TileSource::Offline)){active=true;return true;}
+    if(start_cache()){active=true;return true;}
+    if(remote_available&&start(TileSource::Online)){active=true;return true;}
+    if(remote_available){previous=TileStatus::Retry;if(!network_retry_at||int32_t(millis()-network_retry_at)>=0)network_retry_at=millis()+5000;}
+    if(local&&!offline_tried&&start(TileSource::Offline)){active=true;return true;}
     current=TileSource::None;return false;
 }
 bool source_poll(TileResult& out){
@@ -69,27 +119,35 @@ bool source_poll(TileResult& out){
             if(tile_pending())return false;
             next.status=TileStatus::Cancelled;
         }
+    }else if(current==TileSource::Cache){
+        if(!cache_done.load(std::memory_order_acquire))return false;
+        cache_pending=false;next=cache_result;cache_result=TileResult{};
     }else if(current==TileSource::Online){
         OnlineResult online;if(!online_poll(online))return false;
-        std::free(online.data);next.status=online.status;next.pixels=online.pixels;
+        next.status=online.status;next.pixels=online.pixels;
         if(online.revision!=revision||online.key!=key)next.status=TileStatus::Cancelled;
         if(next.status==TileStatus::Ready&&config)std::snprintf(next.attribution,sizeof(next.attribution),"%s",config->attribution);
+        if(next.status==TileStatus::Ready&&online.revision==revision&&!cancelled)enqueue_cache(online);
+        std::free(online.data);
         if(next.status==TileStatus::Retry||online.http==429)network_retry_at=millis()+(online.http==429?60000:5000);
     }else next.status=TileStatus::Cancelled;
     if(cancelled||next.generation!=generation){dispose(next);active=false;return false;}
     if(next.status==TileStatus::Ready&&next.pixels){out=next;active=false;return true;}
     dispose(next);
-    if(!attempted_fallback){
-        attempted_fallback=true;previous=next.status;
-        auto fallback=fallback_source(current,local_available,remote_available&&network_allowed());
-        if(start(fallback))return false;
-        if(fallback!=TileSource::None)next.status=TileStatus::Retry;
+    if(next.status==TileStatus::Retry||next.status==TileStatus::Cancelled)previous=TileStatus::Retry;
+    if(!cache_tried&&start_cache())return false;
+    if(!online_tried&&remote_available&&network_allowed()){
+        if(start(TileSource::Online))return false;
+        previous=TileStatus::Retry;
     }
-    // Transient network failure should not become a permanent missing tile.
-    if(previous==TileStatus::Retry||next.status==TileStatus::Cancelled)next.status=TileStatus::Retry;
+    if(!offline_tried&&local_available){
+        if(start(TileSource::Offline))return false;
+        previous=TileStatus::Retry;
+    }
+    if(previous==TileStatus::Retry)next.status=TileStatus::Retry;
     out=next;active=false;return true;
 }
-bool source_pending(){return active||tile_pending()||online_pending();}
+bool source_pending(){return active||tile_pending()||online_pending()||cache_pending;}
 bool source_pending_key(TileKey& out){if(!active)return false;out=key;return true;}
 void source_cancel(bool full){
     ++revision;cancelled=true;active=false;online_cancel();

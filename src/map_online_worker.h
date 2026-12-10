@@ -9,6 +9,7 @@ struct OnlineResult {
     size_t bytes=0;
     int http=0;
     uint16_t* pixels=nullptr;
+    bool cacheable=false;
 };
 // UI task only. One request outstanding; poll transfers compressed bytes.
 // Optional decoded result uses the shared nonblocking decoder lease; no SD calls.

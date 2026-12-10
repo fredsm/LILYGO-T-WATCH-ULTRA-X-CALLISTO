@@ -2,7 +2,7 @@
 #include "map_tile_loader.h"
 #include "map_online_config.h"
 namespace maps {
-enum class TileSource:uint8_t {None,Offline,Online};
+enum class TileSource:uint8_t {None,Offline,Online,Cache};
 // Pure source ordering. A permitted online provider is always raster.
 TileSource first_source(Connectivity mode,bool local,bool remote);
 TileSource fallback_source(TileSource first,bool local,bool remote);

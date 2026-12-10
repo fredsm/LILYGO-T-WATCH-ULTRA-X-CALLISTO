@@ -244,6 +244,7 @@ static bool detect_zooms(){
     maps::OnlineConfig online;maps::load_online_config(online);
     maps::load_scope(scope);bool raster=scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None;
     uint32_t remote=maps::online_zoom_mask(online,raster);
+    if(media_available&&raster&&online.cache_enabled&&online.url[0]){for(unsigned z=online.min_zoom;z<=online.max_zoom;++z)meta.zoom_levels|=1u<<z;}
     online_configured=remote!=0;online_policy_ready=online_allowed_now();
     source_available=media_available||online_configured;
     zoom_levels=meta.zoom_levels|remote;has_region=meta.has_region;region=meta.region;
@@ -871,7 +872,7 @@ void map_screen_focus(double lat, double lon)
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
-    hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
+    hide_tiles();configure_sources();media_generation=storage_stats().media_generation;detect_zooms();
     // Finding a parked car needs street-level detail, not a country view:
     // jump straight to the closest zoom the SD actually has tiles for.
     s_zoom = s_zoom_max;
