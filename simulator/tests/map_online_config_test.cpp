@@ -1,0 +1,21 @@
+#include "../../src/map_online_config.h"
+#include <cstdio>
+#include <cstring>
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
+using namespace maps;
+int main(){
+    OnlineConfig c;CHECK(!load_online_config(c)&&c.mode==Connectivity::Offline);
+    c.mode=Connectivity::Auto;CHECK(!valid_online_config(c));
+    std::strcpy(c.url,"https://maps.example.org/tiles/{z}/{x}/{y}.png");
+    std::strcpy(c.attribution,"Example map data");CHECK(valid_online_config(c));
+    char url[320];CHECK(online_tile_url(c,{12,500,600},url,sizeof(url)));
+    CHECK(!std::strcmp(url,"https://maps.example.org/tiles/12/500/600.png"));
+    CHECK(!online_eligible(c,{12,500,600},false));CHECK(!online_tile_url(c,{12,4096,0},url,sizeof(url)));
+    CHECK(!online_tile_url(c,{12,500,600},url,8));
+    CHECK(save_online_config(c));OnlineConfig copy;CHECK(load_online_config(copy)&&copy.mode==Connectivity::Auto);
+    for(const char* invalid:{"http://example.org/{z}/{x}/{y}","https://user@example.org/{z}/{x}/{y}","https://example.org/{z}/{x}/{x}","https://example.org/{z}/{x}/{y}?token=secret","https://example.org/{z}/{x}/{y}/{a}"}){
+        std::strcpy(c.url,invalid);CHECK(!valid_online_config(c));
+    }
+    copy.mode=Connectivity::Offline;CHECK(!online_tile_url(copy,{1,0,0},url,sizeof(url)));
+    return 0;
+}

@@ -1,5 +1,6 @@
 #include "map_manager_screen.h"
 #include "map_scope.h"
+#include "map_online_config.h"
 #include "map_pack_manager.h"
 #include "map_tile_loader.h"
 #include "map_screen.h"
@@ -24,7 +25,9 @@ FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity};
+OnlineConfig* online_draft=nullptr;
+unsigned online_edit=0;
 PackOperation* operation=nullptr;
 PackOutcome* outcome=nullptr;
 bool pack_busy=false,pack_edit=false,pack_confirm=false,pack_changed=false;
@@ -188,7 +191,44 @@ void render(){
         else button("Rename archive",[](lv_event_t*){pack_edit=true;render();});
         button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
     }
+    if(view==View::Connectivity){
+        label("Map connectivity",0x55ddff);
+        label(connectivity_name(online_draft->mode));
+        button("Change mode",[](lv_event_t*){online_draft->mode=Connectivity((unsigned(online_draft->mode)+1)%3);render();});
+        label(online_draft->url[0]?online_draft->url:"No online provider configured");
+        label(online_draft->attribution[0]?online_draft->attribution:"Provider attribution required");
+        label("Online uses HTTPS PNG XYZ tiles. Configure a provider that permits your use. Offline is the default.");
+        label("Online requests reveal the viewed map area to your provider.");
+        if(online_edit){
+            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);
+            lv_textarea_set_max_length(profile_field,online_edit==1?255:127);
+            lv_textarea_set_text(profile_field,online_edit==1?online_draft->url:online_draft->attribution);
+            profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
+                const char* t=lv_textarea_get_text(profile_field);
+                if(online_edit==1)std::snprintf(online_draft->url,sizeof(online_draft->url),"%s",t);
+                else std::snprintf(online_draft->attribution,sizeof(online_draft->attribution),"%s",t);
+                online_edit=0;render();
+            },LV_EVENT_READY,nullptr);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){online_edit=0;render();},LV_EVENT_CANCEL,nullptr);
+            watch_keyboard_show(profile_keyboard,profile_field);return;
+        }
+        button("Edit HTTPS XYZ template",[](lv_event_t*){online_edit=1;render();});
+        button("Edit attribution",[](lv_event_t*){online_edit=2;render();});
+        char range[48];std::snprintf(range,sizeof(range),"Online zoom: %u-%u",unsigned(online_draft->min_zoom),unsigned(online_draft->max_zoom));label(range);
+        button("Change minimum zoom",[](lv_event_t*){online_draft->min_zoom=(online_draft->min_zoom+1)%(online_draft->max_zoom+1);render();});
+        button("Change maximum zoom",[](lv_event_t*){online_draft->max_zoom=online_draft->max_zoom>=18?online_draft->min_zoom:online_draft->max_zoom+1;render();});
+        button("Save connectivity",[](lv_event_t*){
+            if(!save_online_config(*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
+            message="Connectivity saved.";view=View::Folders;request();
+        });
+        button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
+    }
     button("Apply folder settings",apply);
+    button("Map connectivity",[](lv_event_t*){
+        if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
+        load_online_config(*online_draft);online_edit=0;view=View::Connectivity;release_catalog();render();
+    });
     if(view==View::Profiles){
         button("Browse folders",[](lv_event_t*){profile_edit=false;view=View::Folders;request();});
         if(profile_edit){
@@ -313,6 +353,7 @@ bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
+    if(view==View::Connectivity){if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}
     if(profile_edit){profile_edit=false;render();return true;}
     if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;
 }
