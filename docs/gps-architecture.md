@@ -279,3 +279,6 @@ Version 1 internal C++ MapLaunchRequest with Open, ShowLocation, Navigate intent
 
 ### 9B — caller-aware presentation
 Trusted UI callers submit validated Open/ShowLocation/Navigate requests to the existing screen. Car Finder, Waypoints and standalone Saved Places now launch through the service; Back returns to the corresponding tool. Search and Places opened from Maps preserve the existing navigation context. ShowLocation uses a supplied-location pin without acquiring a Map GPS lease; normal configured basemap policy still applies. Service entry denies locked/off/shutting-down state and disabled Maps, and rejects concurrent route work. Vault epoch changes invalidate the session. No arbitrary callbacks or external caller identities. CI pending.
+
+### 9C — transient external presentation
+MapPresentation accepts up to 32 markers and 2048 polyline points (including segment breaks), validates coordinates, bounded labels and pointer/count pairs, copies to PSRAM and renders as a separate green overlay independent of installed/imported layers. No caller-owned pointers retained, no SD writes. Session layer cleared on map unload, replacement, lock/off, and Vault epoch change. Markers currently render dots only; labels are validated but not drawn; GPX/GeoJSON callers must supply decoded geometry. CI pending.

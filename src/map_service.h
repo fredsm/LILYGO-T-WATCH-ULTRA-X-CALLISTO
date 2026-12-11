@@ -14,6 +14,16 @@ struct MapLaunchRequest {
 };
 bool valid_map_launch(const MapLaunchRequest&);
 const char* map_service_status_name(MapServiceStatus);
+constexpr unsigned service_marker_limit=32,service_line_limit=2048;
+struct MapServiceMarker {RoutePoint point{};char label[32]{};};
+struct MapPresentation {
+    const MapServiceMarker* markers=nullptr;unsigned marker_count=0;
+    const RoutePoint* line=nullptr;unsigned line_count=0;
+};
+bool valid_map_presentation(const MapPresentation&);
+// Copies supplied data before returning. One temporary layer, no file writes.
+// The caller retains ownership of input buffers.
+MapServiceStatus maps_present(const MapLaunchRequest&,const MapPresentation&);
 // Implemented by the presentation adapter; trusted built-in callers only.
 MapServiceStatus maps_open(const MapLaunchRequest&);
 }

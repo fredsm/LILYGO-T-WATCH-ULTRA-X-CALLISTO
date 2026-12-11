@@ -9,5 +9,11 @@ int main(){
     q.location.lat_e7=0;q.location.starts_segment=true;CHECK(!valid_map_launch(q));
     q.location.starts_segment=false;q.caller=MapCaller(255);CHECK(!valid_map_launch(q));
     q.caller=MapCaller::GpsTools;q.intent=MapIntent(255);CHECK(!valid_map_launch(q));
+    MapPresentation p;CHECK(valid_map_presentation(p));
+    MapServiceMarker m;CHECK(route_point(35,-80,m.point));p.markers=&m;p.marker_count=1;CHECK(valid_map_presentation(p));
+    p.marker_count=service_marker_limit+1;CHECK(!valid_map_presentation(p));p.marker_count=1;
+    m.label[0]='\n';CHECK(!valid_map_presentation(p));m.label[0]=0;
+    RoutePoint line[2]{};p.line=line;p.line_count=2;CHECK(valid_map_presentation(p));p.line_count=1;CHECK(!valid_map_presentation(p));
+    p.line_count=2;line[1].lon_e7=1800000001;CHECK(!valid_map_presentation(p));
     return 0;
 }

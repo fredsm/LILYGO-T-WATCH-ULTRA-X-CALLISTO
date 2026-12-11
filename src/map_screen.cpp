@@ -81,6 +81,13 @@ static bool history_origin=false;
 static bool service_session=false,service_view_only=false;
 static maps::MapCaller service_caller=maps::MapCaller::GpsTools;
 static uint32_t service_epoch=0;
+static maps::MapServiceMarker* service_markers=nullptr;
+static maps::RoutePoint* service_line=nullptr;
+static unsigned service_marker_count=0,service_line_count=0;
+static void service_clear(){
+    std::free(service_markers);std::free(service_line);
+    service_markers=nullptr;service_line=nullptr;service_marker_count=service_line_count=0;
+}
 static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
 static bool media_available=false;
@@ -539,6 +546,22 @@ static void overlay_draw(lv_event_t* e){
         lv_area_t a{int(p.x)-4,int(p.y)-4,int(p.x)+4,int(p.y)+4};lv_draw_rect(layer,&d,&a);
     }
     }
+    if(service_session&&service_epoch==vault::session_epoch()){
+        for(unsigned i=1;i<service_line_count;++i){
+            if(service_line[i].starts_segment)continue;
+            auto a=map_geometry::screen_point(maps::route_coordinate(service_line[i-1]),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+            auto b=map_geometry::screen_point(maps::route_coordinate(service_line[i]),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+            if(!map_geometry::clip_wrapped(a,b,s_zoom,MAP_W,MAP_H))continue;
+            lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=3;d.color=lv_color_hex(0x76E6B2);
+            d.p1={float(a.x),float(a.y)};d.p2={float(b.x),float(b.y)};lv_draw_line(layer,&d);
+        }
+        for(unsigned i=0;i<service_marker_count;++i){
+            auto p=map_geometry::screen_point(maps::route_coordinate(service_markers[i].point),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+            if(p.x<5||p.y<5||p.x>=MAP_W-5||p.y>=MAP_H-5)continue;
+            lv_draw_rect_dsc_t d;lv_draw_rect_dsc_init(&d);d.bg_color=lv_color_hex(0x76E6B2);d.bg_opa=LV_OPA_COVER;d.radius=LV_RADIUS_CIRCLE;
+            lv_area_t a{int(p.x)-5,int(p.y)-5,int(p.x)+5,int(p.y)+5};lv_draw_rect(layer,&d,&a);
+        }
+    }
     if(calculated&&gps_origin){
         // Calculated geometry is independent of the imported overlay scene.
         for(unsigned i=1;i<calculated->count;++i){
@@ -804,6 +827,7 @@ static void on_tile_timer(lv_timer_t *)
         service_session=service_view_only=false;has_target=false;observation_origin=false;history_origin=false;
         if(map_screen_is_active()){map_screen_stop();gps_tools_return();return;}
     }
+    if(power_screen_locked()||power_screen_off()||!map_screen_is_active()){if(service_marker_count||service_line_count){service_clear();if(overlay_layer)lv_obj_invalidate(overlay_layer);}}
     calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&gps_origin);
     if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
@@ -1190,7 +1214,7 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;calculate_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
@@ -1248,7 +1272,7 @@ maps::MapServiceStatus maps::maps_open(const MapLaunchRequest& q){
     if(!valid_map_launch(q))return MapServiceStatus::Invalid;
     if(!tool_policy_enabled("tool:gps/map")||power_screen_locked()||power_screen_off()||power_shutting_down())return MapServiceStatus::Denied;
     if(route_job_pending())return MapServiceStatus::Busy;
-    calculate_reset();route_reset();
+    service_clear();calculate_reset();route_reset();
     if(q.intent==MapIntent::Open){has_target=false;map_screen_show_gps();}
     else{
         auto c=route_coordinate(q.location);
@@ -1261,5 +1285,19 @@ maps::MapServiceStatus maps::maps_open(const MapLaunchRequest& q){
         }
     }
     service_session=true;service_caller=q.caller;service_epoch=vault::session_epoch();
+    return MapServiceStatus::Ready;
+}
+
+maps::MapServiceStatus maps::maps_present(const MapLaunchRequest& q,const MapPresentation& p){
+    if(!valid_map_launch(q)||!valid_map_presentation(p))return MapServiceStatus::Invalid;
+    auto* markers=p.marker_count?static_cast<MapServiceMarker*>(storage_allocate(p.marker_count*sizeof(MapServiceMarker)<1024?1024:p.marker_count*sizeof(MapServiceMarker))):nullptr;
+    auto* line=p.line_count?static_cast<RoutePoint*>(storage_allocate(p.line_count*sizeof(RoutePoint)<1024?1024:p.line_count*sizeof(RoutePoint))):nullptr;
+    if((p.marker_count&&!markers)||(p.line_count&&!line)){std::free(markers);std::free(line);return MapServiceStatus::Unavailable;}
+    for(unsigned i=0;i<p.marker_count;++i)new(markers+i) MapServiceMarker(p.markers[i]);
+    for(unsigned i=0;i<p.line_count;++i)new(line+i) RoutePoint(p.line[i]);
+    auto status=maps_open(q);
+    if(status!=MapServiceStatus::Ready){std::free(markers);std::free(line);return status;}
+    service_markers=markers;service_line=line;service_marker_count=p.marker_count;service_line_count=p.line_count;
+    if(overlay_layer)lv_obj_invalidate(overlay_layer);
     return MapServiceStatus::Ready;
 }
