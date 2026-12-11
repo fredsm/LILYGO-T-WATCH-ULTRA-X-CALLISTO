@@ -26,6 +26,14 @@ int main() {
     assert(api->identity(b,&id)==TW_DENIED && empty(id.owner));
     assert(api->identity(a,nullptr)==TW_INVALID);
     assert(api->background_detach(a)==TW_DENIED);
+    assert(tw_sdk_check_header(&api->header,sizeof(*api),1,5,TW_SDK_MEMBER_BYTES(maps_query_cancel))==TW_OK);
+    tw_map_launch ml{};tw_map_query mq{};uint32_t mt=42;tw_payload mp{};
+    tw_map_point ma{0,0},mb{0,10000000};tw_map_measurement mm{};
+    assert(api->maps_open(a,&ml)==TW_DENIED);
+    assert(api->maps_measure(a,&ma,&mb,&mm)==TW_DENIED);
+    assert(api->maps_query_start(a,&mq,&mt)==TW_DENIED&&mt==0);
+    assert(api->maps_query_poll(a,1,&mp)==TW_DENIED&&mp.length==0);
+    assert(api->maps_query_cancel(b,1)==TW_DENIED);
     assert(tw_sdk_check_header(&api->header,sizeof(*api),1,2,TW_SDK_MEMBER_BYTES(memory_free))==TW_OK);
     tw_handle buf{},other_buf{};tw_payload data{};
     uint8_t key[16]={1};tw_payload secret{},cipher{},restored{};secret.length=4;secret.bytes[0]=42;

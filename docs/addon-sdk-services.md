@@ -222,3 +222,7 @@ sdk/CMakeLists.txt. Host model tests are not the 60-screen simulator or
 ESP32-S3 firmware build, and do not establish real-time latency or target ABI.
 
 See [Phase 2 adapter integration](addon-sdk-integration.md) for precise build and validation status.
+
+## SDK 1.5 Maps
+Manifest permissions: maps.open (presentation), maps.read (measure/map data), maps.personal.read (additional grant for personal queries). Lua: watch.maps_open(), watch.maps_show_location(lat,lon), watch.maps_navigate(lat,lon,"walking",true), watch.maps_measure(lat1,lon1,lat2,lon2). Coordinates in degrees for Lua, E7 native. Native members appended to SDK table. Open returns queue admission, not display completion. Back restores a live foreground scene; lock retires it.
+Lua watch.maps_query(kind,arg,...) returns status,ticket; kind 0 map search(query), 1 personal search(query), 2 saved place(id), 3 sources(), 4 coverage(lat,lon,zoom). watch.maps_poll(ticket) returns TW_BUSY while pending or TW_OK, JSON string on completion. watch.maps_cancel(ticket) cancels. Results bounded to 1024 bytes, partial flag indicates truncation or incomplete sources. No full route geometry extraction or overlay-array SDK binding yet. Native probe hosts without firmware bridge return unavailable. No implicit GPS/network use. Session owns ticket and cancels on foreground loss, lock, stop or permission/policy change.

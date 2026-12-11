@@ -9,6 +9,7 @@
 #include "pin_lock_screen.h"
 #include "event_manager.h"
 #include "io_backend.h"
+#include "maps_query_bridge.h"
 #include <atomic>
 #include <array>
 #include <algorithm>
@@ -45,6 +46,7 @@ struct Session {
     }
     twatch::sdk::Transport transport{[this](const auto& id,const auto& a){return endpoint(id,a);}};
     twatch::sdk::LvglRenderer renderer{transport,clock_screen_show};
+    twatch::sdk::MapsQueryBridge maps_queries{transport.runtime};
     ui::Engine engine{transport};
     lv_obj_t* start_screen=nullptr;
     twatch::sdk::FirmwareIo io{[this](const auto& id,const auto& a){return endpoint(id,a);}};
@@ -217,6 +219,7 @@ void json_session_dispatch(uint64_t now){
         const bool bg=s->transport.background_active();
         if(!tool_policy_enabled(s->reference.c_str()))s->transport.request_exit();
         if(s->transport.foreground_active()&&!s->transport.runtime.ui.detaching(s->engine.owner())&&!s->renderer.has_scene()&&lv_screen_active()!=s->start_screen)s->transport.request_exit();
+        s->maps_queries.tick(visible()&&s->renderer.scene_active()&&!s->transport.host_exit_requested()&&!s->transport.shutdown_requested());
         s->engine.tick(now);s->io_tick();
         if(bg!=s->transport.background_active())++revision;
         if(!s->engine.active()&&s->transport.quiescent()&&s->join_worker()&&addon_sdk_detach(s->transport)){

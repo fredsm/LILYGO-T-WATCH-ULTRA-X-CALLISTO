@@ -291,3 +291,6 @@ Trusted UI/main-task callers can retrieve fresh or last-in-boot GPS snapshot wit
 
 ### 9F.1 — SDK 1.5 permissions
 Append-only permission bits 12–14 for maps.open, maps.read, maps.personal.read. Existing bit assignments preserved. Manifest checker and firmware package parser require SDK 1.5 for these grants; manager approval displays all three. No Maps capability exposed yet. CI pending.
+
+### 9F.2–9F.4b — add-on SDK presentation and extraction
+Append-only SDK 1.5 native table and Lua bindings, owner/foreground authorization, copied presentation command, Maps handoff and Back restoration. Firmware JSON/Lua sessions install an owner-bound MapsQueryBridge using 9E's single worker query, bounded JSON result (1024 bytes), separate personal permission, cancellation on visibility loss/session stop and stale-ticket rejection. Native portable dispatch supports the same hooks; production native loading remains unchanged and requires a composition root to install a bridge. Extraction is limited to map/personal search, saved place lookup, sources and coverage; full calculated route and external overlay arrays not exposed by SDK yet. Tests cover missing grants and table version; runtime and physical tests pending CI.
