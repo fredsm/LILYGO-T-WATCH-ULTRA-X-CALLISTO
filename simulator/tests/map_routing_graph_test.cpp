@@ -1,5 +1,6 @@
 #include "../../src/map_routing_graph.h"
 #include "../../src/map_native_route.h"
+#include "../../src/map_route_job.h"
 #include <cstdlib>
 #include <utility>
 #include "../../src/storage_manager.h"
@@ -36,6 +37,9 @@ int main(){
     q.prefer_trails=true;CHECK(calculate_native_route(choices,q,*route)==RoutingStatus::Ready&&route->count==3&&route->distance_m==2600);
     q.max_points=2;CHECK(calculate_native_route(choices,q,*route)==RoutingStatus::Limit&&!route->count);q.max_points=routing_point_limit;
     std::free(route);
+    CHECK(route_job_start_native(path,q));CHECK(route_job_pending());CHECK(!route_job_start_native(path,q));
+    RoutingStatus status;CalculatedRoute* result=nullptr;CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);std::free(result);
+    storage_sim_defer(true);CHECK(route_job_start_native(path,q));route_job_cancel();CHECK(storage_sim_pump());CHECK(route_job_poll(status,result)&&status==RoutingStatus::Cancelled&&!result);storage_sim_defer(false);
     CHECK(load_routing_graph(path,graph,[](void*){return true;})==GraphStatus::Cancelled&&!graph.nodes);
     data[28]^=1;CHECK(write(false));CHECK(load_routing_graph(path,graph)==GraphStatus::Invalid&&!graph.nodes);
     put(data+24,2);CHECK(write(true));CHECK(load_routing_graph(path,graph)==GraphStatus::Invalid&&!graph.edges);
