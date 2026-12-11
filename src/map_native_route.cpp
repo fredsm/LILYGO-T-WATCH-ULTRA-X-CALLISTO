@@ -1,4 +1,5 @@
 #include "map_native_route.h"
+#include "map_native_maneuvers.h"
 #include "storage_manager.h"
 #include <algorithm>
 #include <cmath>
@@ -137,6 +138,7 @@ RoutingStatus calculate_native_route(const RoutingGraph& g,const RoutingRequest&
     uint64_t duration=(total+speed_cm_s(q.profile)-1)/speed_cm_s(q.profile);
     if(duration>UINT32_MAX)return fail(RoutingStatus::Limit);
     r.request_id=q.id;r.distance_m=uint32_t(total/100);r.duration_s=uint32_t(duration);
+    if(!generate_native_maneuvers(r,cancel,ctx))return fail(stopped(cancel,ctx)?RoutingStatus::Cancelled:RoutingStatus::Invalid);
     return valid_calculated_route(q,r)?RoutingStatus::Ready:fail(RoutingStatus::Invalid);
 }
 RoutingStatus calculate_native_route_file(const char* path,const RoutingRequest& q,CalculatedRoute& r,RoutingCancel cancel,void* ctx){

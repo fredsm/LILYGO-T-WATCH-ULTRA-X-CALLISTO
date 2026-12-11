@@ -24,6 +24,7 @@ int main(){
     auto* route=allocate_calculated_route();CHECK(route);
     RoutingRequest q;q.id=1;CHECK(route_point(0,0,q.origin.point)&&route_point(0.02,0,q.destination.point));
     CHECK(calculate_native_route(graph,q,*route)==RoutingStatus::Ready&&route->count==2&&route->distance_m==2300&&route->duration_s==2073);
+    CHECK(route->maneuver_count==2&&route->maneuvers[0].type==ManeuverType::Start&&route->maneuvers[1].type==ManeuverType::Arrive);
     std::swap(q.origin,q.destination);CHECK(calculate_native_route(graph,q,*route)==RoutingStatus::NoRoute&&!route->count);
     std::swap(q.origin,q.destination);CHECK(calculate_native_route(graph,q,*route,[](void*){return true;})==RoutingStatus::Cancelled&&!route->count);
     q.profile=TravelProfile::Cycling;CHECK(calculate_native_route(graph,q,*route)==RoutingStatus::NoRoute&&!route->count);
@@ -43,7 +44,7 @@ int main(){
     storage_sim_defer(true);CHECK(route_job_start_native(path,q));route_job_cancel();CHECK(storage_sim_pump());CHECK(route_job_poll(status,result)&&status==RoutingStatus::Cancelled&&!result);storage_sim_defer(false);
     storage_sim_defer(true);CHECK(route_job_start_auto(q,false));CHECK(route_job_pending());CHECK(storage_sim_pump());CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);storage_sim_defer(false);
     CHECK(save_last_route(*result));std::free(result);
-    CHECK(route_job_start_store(RouteStoreAction::Load));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result&&result->distance_m==2300);
+    CHECK(route_job_start_store(RouteStoreAction::Load));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result&&result->distance_m==2300&&result->maneuver_count==2&&result->maneuvers[1].type==ManeuverType::Arrive);
     CHECK(route_job_start_store(RouteStoreAction::Save,result));std::free(result);CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&!result);
     CHECK(route_job_start_store(RouteStoreAction::Delete));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&!result);
     CHECK(route_job_start_store(RouteStoreAction::Load));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Unavailable&&!result);
