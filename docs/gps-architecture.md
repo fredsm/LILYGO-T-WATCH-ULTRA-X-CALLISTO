@@ -270,3 +270,9 @@ Route panel defaults to Auto, tries up to eight lexically ordered valid regional
 
 ### 8M CI correction
 Run 48802736883: Auto discovery submitted an empty queue path, rejected by StorageManager's absolute-path contract. The queue now receives the routing root for discovery while the worker payload retains its empty discovery sentinel. The static fallback RoutingRequest is replaced by an optional PSRAM-owned request allocated only for explicit delegated fallback, zeroized and freed on cancellation, rejection or completion. No static RAM budget or workflow changes. Deferred simulator discovery regression exercises queue admission and completion. CI revalidation pending.
+
+## Phase 9 — Maps integration and extensibility
+Single Maps screen owns visualization/navigation; callers primarily submit intent and geographic data, secondary bounded extraction APIs later. 9A shared contract; 9B caller-aware presentation; 9C transient overlays; 9D navigation requests; 9E extraction/source queries; 9F Lua/native SDK; 9G Panel HTTP; 9H lifecycle/security/regression. Phase 10 reserved for lightweight maneuvers, rerouting and named saved routes.
+
+### 9A — internal presentation request contract
+Version 1 internal C++ MapLaunchRequest with Open, ShowLocation, Navigate intent, trusted built-in caller enum, E7 coordinate, validation and explicit status. No ABI exposure to add-ons/HTTP yet; adapters must authenticate and derive caller identity rather than trust supplied identity. No radio or storage work in contract validator. Simulator regression for enum/coordinate/segment rejection. Presentation implementation follows 9B. CI pending.
