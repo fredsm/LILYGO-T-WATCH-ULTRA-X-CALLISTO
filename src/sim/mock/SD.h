@@ -133,7 +133,7 @@ public:
  File(const std::filesystem::path& path,int mode=FILE_READ){
   namespace fs=std::filesystem;
   std::error_code ec;
-  if(mode!=FILE_READ&&!fs::exists(path,ec)){std::ofstream create(path,std::ios::binary);if(!create)return;}
+  if(mode!=FILE_READ&&!fs::exists(path,ec)){if(ec)return;std::ofstream create(path,std::ios::binary);if(!create)return;}
   if(ec)return;
   auto flags=std::ios::binary|std::ios::in;
   if(mode!=FILE_READ)flags|=std::ios::out;
@@ -181,7 +181,8 @@ struct SimSD {
   if(!sim_sd_root.empty()&&sim_sd_map_key(p)){
    auto path=sim_sd_generated_path(p,true);if(path.empty())return {};
    File file(path,mode);if(!file)return {};
-   sim_sd_generated.insert(p);sim_sd_host_files[p]=path;sim_sd_files[p]=nullptr;return file;
+   sim_sd_generated.insert(p);sim_sd_host_files[p]=path;sim_sd_files[p]=nullptr;
+   auto parent=std::filesystem::path(p).parent_path();while(parent!="/"&&!parent.empty()){sim_sd_dirs.insert(parent.generic_string());parent=parent.parent_path();}return file;
   }
   auto& b=sim_sd_files[p];if(!b)b=std::make_shared<std::string>();if(mode==FILE_WRITE)b->clear();
   if(sim_sd_fail_vault_index_write&&mode==FILE_WRITE&&(std::string(p)=="/Vault/index0.tenc"||std::string(p)=="/Vault/index1.tenc")){sim_sd_fail_vault_index_write=false;return {};}

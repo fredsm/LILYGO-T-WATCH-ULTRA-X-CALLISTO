@@ -451,3 +451,11 @@ add_test(NAME map_named_route_regression COMMAND map_named_route_regression_test
 add_executable(map_host_sd_test tests/map_host_sd_test.cpp)
 target_link_libraries(map_host_sd_test PRIVATE simulator_ui)
 add_test(NAME map_host_sd_structure COMMAND map_host_sd_test)
+
+add_executable(map_simulation_test tests/map_simulation_test.cpp)
+target_link_libraries(map_simulation_test PRIVATE simulator_ui)
+add_test(NAME map_simulation_navigation COMMAND map_simulation_test)
+if(TWATCH_DESKTOP)
+    add_test(NAME sdl_maps_demo COMMAND twatch_desktop --smoke --maps-demo)
+    set_tests_properties(sdl_maps_demo PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 90)
+endif()

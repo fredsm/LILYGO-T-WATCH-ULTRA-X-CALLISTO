@@ -61,6 +61,7 @@ bool HardwarePanel::open(lv_display_t* watch_display){
     auto* stall=lv_button_create(root);lv_label_set_text(lv_label_create(stall),"Simulate 30s SD stall");
     lv_obj_add_event_cb(stall,[](lv_event_t*){diagnostics_simulate_stall(DiagStage::WardriverSD,30000);},LV_EVENT_CLICKED,nullptr);
     lv_label_set_text(lv_label_create(root),"MAPS GPS CONTROLS");
+    map_position=lv_label_create(root);
     auto move=[&](const char* title,int direction){
         auto* b=lv_button_create(root);lv_label_set_text(lv_label_create(b),title);
         lv_obj_add_event_cb(b,[](lv_event_t* event){int dir=int(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));move_gps(dir==1?25:dir==2?-25:0,dir==3?25:dir==4?-25:0);},LV_EVENT_CLICKED,reinterpret_cast<void*>(intptr_t(direction)));
@@ -104,7 +105,9 @@ void HardwarePanel::sync(){
 #ifdef TWATCH_ADDON_SDK
     check(sdk,addon_sdk_enabled());
 #endif
-    char info[240];std::snprintf(info,sizeof(info),"Battery %d%% | Brightness %d%%\nGPS %s | %d satellites\nCPU %lu MHz (%s)\n%.6f, %.6f | GPX %s",hardware.watch.battery(),hardware.watch.brightness()*100/255,hardware.gps_fix?"fix":"no fix",hardware.satellites,(unsigned long)getCpuFrequency(),cpuAutomaticEnabled()?"Auto, simulated":"simulated",hardware.gps_lat,hardware.gps_lon,map_playback.running()?"playing":map_playback.ready()?"paused":"none");
+    char info[240];std::snprintf(info,sizeof(info),"Battery %d%% | Brightness %d%%\nGPS %s | %d satellites\nCPU %lu MHz (%s)",hardware.watch.battery(),hardware.watch.brightness()*100/255,hardware.gps_fix?"fix":"no fix",hardware.satellites,(unsigned long)getCpuFrequency(),cpuAutomaticEnabled()?"Auto, simulated":"simulated");
+    char position[120];std::snprintf(position,sizeof(position),"%.6f, %.6f | GPX %s",hardware.gps_lat,hardware.gps_lon,map_playback.running()?"playing":map_playback.ready()?"paused":"none");
+    if(std::strcmp(lv_label_get_text(map_position),position))lv_label_set_text(map_position,position);
     if(std::strcmp(lv_label_get_text(summary),info))lv_label_set_text(summary,info);
 }
 bool HardwarePanel::event(const SDL_Event& e){

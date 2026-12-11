@@ -10,7 +10,7 @@ public:
     static constexpr int width=420,height=780;
     SDL_Window* window=nullptr;
     lv_obj_t *battery=nullptr,*brightness=nullptr,*charging=nullptr,*display_on=nullptr;
-    lv_obj_t *sdk=nullptr;
+    lv_obj_t *sdk=nullptr,*map_position=nullptr;
     lv_obj_t *gps=nullptr,*satellites=nullptr,*sd=nullptr,*summary=nullptr,*core0=nullptr,*core1=nullptr;
     bool open(lv_display_t* watch_display);
     void close();
