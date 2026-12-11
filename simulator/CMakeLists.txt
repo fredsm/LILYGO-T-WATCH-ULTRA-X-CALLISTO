@@ -459,3 +459,7 @@ if(TWATCH_DESKTOP)
     add_test(NAME sdl_maps_demo COMMAND twatch_desktop --smoke --maps-demo)
     set_tests_properties(sdl_maps_demo PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 90)
 endif()
+
+add_executable(map_ui_navigation_test tests/map_ui_navigation_test.cpp)
+target_link_libraries(map_ui_navigation_test PRIVATE simulator_ui)
+add_test(NAME map_ui_navigation COMMAND map_ui_navigation_test)

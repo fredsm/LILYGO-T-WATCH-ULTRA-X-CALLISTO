@@ -1,0 +1,9 @@
+# Maps UI refinement (UI-1 through UI-7)
+
+Main map: translucent search and destination at top right, GPS recenter at bottom center, hamburger at bottom right. Custom line icons. Default zoom controls hidden; enable vertical slider and plus/minus in Map Settings. Pan and double-tap zoom; long press opens location actions. Pinch is not wired to the current single-pointer input path. Floating backgrounds are 30% opaque (70% transparent). NVS display preferences persist on hardware; simulator NVS is session-only.
+
+Menu > Route: contextual calculate, preview, start/stop, recalculate, save and clear; Routing Settings contains engine, profile, avoidance, trails, Auto Recalc, graph path and legacy route actions. Delegated provider configuration remains in Map Manager. Saved Routes directly accessible from menu. Destination > Waypoint / personal search opens existing personal search filter, not a separate waypoint picker.
+
+Menu and destination modals preserve map position. Explicit secondary screen launches suspend GPS lease and cancel pending route work while retaining existing geometry, viewport and imported scene. Returning resumes if the same screen, media generation, Vault epoch and power/tool policy are valid. Applying map changes invalidates imported trail selection; calculated routes remain subject to their normal media/epoch checks. Lock/off/abandon cancels and releases retained state. No background guidance on secondary screens.
+
+Simulator regression exercises visible floating controls, zoom toggle, menu/route/settings, destination pick cancellation, pin/clear and search/back. Manual acceptance: verify icon appearance on 410x502 rounded display, readability over bright tiles, touch hit targets, scroll reachability, long press, guidance/recalc banner, repeated secondary screen visits, lock/off cleanup and actual device gestures. CI pending; physical multitouch capability not verified.

@@ -58,7 +58,7 @@ void render(){
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){editing=false;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(keyboard,field);return;}
     char text[200];std::snprintf(text,sizeof(text),"Search: %s",request.query);button(text,[](lv_event_t*){editing=true;render();});
     const char* filters[]={"All sources","Personal","Map data","Imported"};button(filters[unsigned(request.filter)],[](lv_event_t*){request.filter=SearchFilter((unsigned(request.filter)+1)%4);submit();});
-    button("Saved Places manager",[](lv_event_t*){saved_places_show_from_map();});
+    button("Saved Places manager",[](lv_event_t*){saved_places_show_from_map();map_screen_secondary_rebind();});
     if(ready&&results){auto& r=*results;std::snprintf(text,sizeof(text),"%u results | %u map files",r.count,r.report.files);label(text);
         if(r.sd_unavailable||r.places_unavailable||r.waypoints_unavailable)label("Some personal/SD sources unavailable.");
         if(r.report.invalid||r.report.limited)label("Some map indexes invalid or search limit reached.");
@@ -81,3 +81,5 @@ void map_search_show(){
     request=SearchRequest{};editing=true;ready=false;message="";lv_scr_load(screen);render();
 }
 bool map_search_back(){if(!screen||lv_screen_active()!=screen)return false;if(busy){cancelled.store(true);return true;}if(editing){editing=false;render();return true;}map_screen_manager_return(false);return true;}
+
+void map_search_show_personal(){map_search_show();if(screen&&lv_screen_active()==screen&&!busy){request.filter=SearchFilter::Personal;render();}}

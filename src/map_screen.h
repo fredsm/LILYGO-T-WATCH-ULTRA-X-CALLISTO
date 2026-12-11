@@ -32,3 +32,6 @@ void map_screen_manager_return(bool applied);
 
 // Main task: true while the Maps caller context belongs to an add-on.
 bool map_screen_addon_session();
+
+// Transfer an existing suspended Maps session between its secondary screens.
+void map_screen_secondary_rebind();
