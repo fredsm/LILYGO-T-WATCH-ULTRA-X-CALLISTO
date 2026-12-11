@@ -24,6 +24,17 @@ bool valid_map_presentation(const MapPresentation&);
 // Copies supplied data before returning. One temporary layer, no file writes.
 // The caller retains ownership of input buffers.
 MapServiceStatus maps_present(const MapLaunchRequest&,const MapPresentation&);
+enum class MapNavigationMode:uint8_t {Direct,CalculateOffline};
+struct MapNavigationRequest {
+    MapLaunchRequest launch{};
+    MapNavigationMode mode=MapNavigationMode::Direct;
+    TravelProfile profile=TravelProfile::Hiking;
+    bool avoid_highways=false,prefer_trails=true;
+};
+bool valid_map_navigation(const MapNavigationRequest&);
+// Opens Maps and optionally queues offline calculation after a fresh GPS fix.
+// Never delegates automatically; remote routing must be selected in Maps.
+MapServiceStatus maps_navigate(const MapNavigationRequest&);
 // Implemented by the presentation adapter; trusted built-in callers only.
 MapServiceStatus maps_open(const MapLaunchRequest&);
 }

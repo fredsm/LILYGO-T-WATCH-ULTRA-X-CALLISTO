@@ -15,5 +15,8 @@ int main(){
     m.label[0]='\n';CHECK(!valid_map_presentation(p));m.label[0]=0;
     RoutePoint line[2]{};p.line=line;p.line_count=2;CHECK(valid_map_presentation(p));p.line_count=1;CHECK(!valid_map_presentation(p));
     p.line_count=2;line[1].lon_e7=1800000001;CHECK(!valid_map_presentation(p));
+    MapNavigationRequest nav;CHECK(!valid_map_navigation(nav));nav.launch.intent=MapIntent::Navigate;CHECK(valid_map_navigation(nav));
+    nav.mode=MapNavigationMode::CalculateOffline;CHECK(valid_map_navigation(nav));nav.profile=TravelProfile(255);CHECK(!valid_map_navigation(nav));
+    nav.profile=TravelProfile::Walking;nav.mode=MapNavigationMode(255);CHECK(!valid_map_navigation(nav));
     return 0;
 }

@@ -282,3 +282,6 @@ Trusted UI callers submit validated Open/ShowLocation/Navigate requests to the e
 
 ### 9C — transient external presentation
 MapPresentation accepts up to 32 markers and 2048 polyline points (including segment breaks), validates coordinates, bounded labels and pointer/count pairs, copies to PSRAM and renders as a separate green overlay independent of installed/imported layers. No caller-owned pointers retained, no SD writes. Session layer cleared on map unload, replacement, lock/off, and Vault epoch change. Markers currently render dots only; labels are validated but not drawn; GPX/GeoJSON callers must supply decoded geometry. CI pending.
+
+### 9D — destination and navigation requests
+MapNavigationRequest wraps the caller-aware Navigate intent, profile/preferences and explicit Direct or CalculateOffline mode. Direct opens existing destination guidance; CalculateOffline opens the Route panel and waits up to 120 seconds for fresh GPS before requesting native graph discovery on the storage worker. No delegated fallback or automatic network route request; preview requires explicit Start guidance. Pending wait clears on cancellation, exit, lock/off, new destination and Vault epoch change. Existing direct guidance remains if offline calculation cannot start. Regression validates mode/profile/intent. CI checkpoint 9D; firmware and simulator execution pending.

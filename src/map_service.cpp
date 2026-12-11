@@ -16,6 +16,9 @@ bool valid_map_presentation(const MapPresentation& p){
     for(unsigned i=0;i<p.line_count;++i)if(!valid(p.line[i]))return false;
     return true;
 }
+bool valid_map_navigation(const MapNavigationRequest& q){
+    return valid_map_launch(q.launch)&&q.launch.intent==MapIntent::Navigate&&unsigned(q.mode)<=unsigned(MapNavigationMode::CalculateOffline)&&unsigned(q.profile)<=unsigned(TravelProfile::Driving);
+}
 const char* map_service_status_name(MapServiceStatus s){
     switch(s){case MapServiceStatus::Ready:return "Ready";case MapServiceStatus::Invalid:return "Invalid";case MapServiceStatus::Denied:return "Denied";case MapServiceStatus::Busy:return "Busy";case MapServiceStatus::Unavailable:return "Unavailable";default:return "Unknown";}
 }
