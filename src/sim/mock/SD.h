@@ -14,6 +14,23 @@ enum {FILE_READ,FILE_WRITE,FILE_APPEND};
 inline std::map<std::string,std::shared_ptr<std::string>> sim_sd_files;
 inline std::set<std::string> sim_sd_dirs;
 inline std::map<std::string,std::filesystem::path> sim_sd_host_files;
+// Only create directories under the explicitly selected fixture root.
+// Reject symlinks and non-directories in the required tree.
+inline bool sim_sd_prepare_root(const std::filesystem::path& root){
+    namespace fs=std::filesystem;
+    std::error_code ec;
+    if(root.empty())return false;
+    fs::create_directories(root,ec);if(ec||!fs::is_directory(root,ec)||ec)return false;
+    for(const char* relative:{"map","maps","maps/mapsdata","maps/index","maps/index/routing","maps/inbox","maps/cache","maps/savedplaces","maps/routes"}){
+        auto p=root/relative;
+        auto st=fs::symlink_status(p,ec);
+        if(ec==std::errc::no_such_file_or_directory)ec.clear();
+        if(ec||fs::is_symlink(st))return false;
+        if(!fs::exists(st)){fs::create_directory(p,ec);if(ec)return false;}
+        else if(!fs::is_directory(st))return false;
+    }
+    return true;
+}
 inline bool sim_sd_host_mount(const std::filesystem::path& root){
     namespace fs=std::filesystem;
     std::error_code ec;

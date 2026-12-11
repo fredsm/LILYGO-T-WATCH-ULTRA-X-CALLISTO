@@ -5,6 +5,7 @@
 #include <SDL.h>
 #include <lvgl.h>
 #include "mock/hardware.hpp"
+#include "mock/SD.h"
 #include "../layout_config.h"
 #include "../watch_display_geometry.h"
 #include <fstream>
@@ -103,14 +104,21 @@ uint32_t editing_key(SDL_Keycode key){
 }
 int main(int argc,char** argv) {
     bool smoke=false,self_test=false,skip_boot=false,onboarding=false;
-    const char* layout_path=nullptr;
+    const char* layout_path=nullptr,*sd_root=nullptr;
     for(int i=1;i<argc;++i){
         if(!std::strcmp(argv[i],"--smoke"))smoke=true;
         else if(!std::strcmp(argv[i],"--self-test"))self_test=true;
         else if(!std::strcmp(argv[i],"--skip-boot"))skip_boot=true;
         else if(!std::strcmp(argv[i],"--onboarding"))onboarding=true;
         else if(!std::strcmp(argv[i],"--layout")&&i+1<argc)layout_path=argv[++i];
+        else if(!std::strcmp(argv[i],"--sd-root")&&i+1<argc)sd_root=argv[++i];
         else {std::fprintf(stderr,"Unknown option: %s\n",argv[i]);return 1;}
+    }
+    if(sd_root){
+        if(!sim_sd_prepare_root(sd_root)||!sim_sd_host_mount(sd_root)){
+            std::fprintf(stderr,"Cannot initialize map fixture folder: %s\n",sd_root);return 1;
+        }
+        std::printf("Map fixture folder ready: %s (existing files read-only)\n",sd_root);
     }
     SDL_SetMainReady();
     // Native touch is handled below; disable duplicate synthesized mouse events.

@@ -447,3 +447,7 @@ add_test(NAME map_native_maneuvers COMMAND map_native_maneuvers_test)
 add_executable(map_named_route_regression_test tests/map_named_route_regression_test.cpp)
 target_link_libraries(map_named_route_regression_test PRIVATE simulator_ui)
 add_test(NAME map_named_route_regression COMMAND map_named_route_regression_test)
+
+add_executable(map_host_sd_test tests/map_host_sd_test.cpp)
+target_link_libraries(map_host_sd_test PRIVATE simulator_ui)
+add_test(NAME map_host_sd_structure COMMAND map_host_sd_test)
