@@ -6,9 +6,19 @@
 #include <cstdlib>
 #include <cstdio>
 #include <algorithm>
+#include <new>
 namespace maps {
 namespace {
-constexpr char tmp[]="/maps/routes/last.tmp",bak[]="/maps/routes/last.bak";
+constexpr char route_root[]="/maps/routes";
+struct RoutePaths {
+    char main[80]{},temp[80]{},backup[80]{};
+    explicit RoutePaths(const char* name){
+        std::snprintf(main,sizeof(main),"%s/%s.route",route_root,name);
+        std::snprintf(temp,sizeof(temp),"%s/%s.tmp",route_root,name);
+        std::snprintf(backup,sizeof(backup),"%s/%s.bak",route_root,name);
+    }
+    bool exists()const{return SD.exists(main)||SD.exists(temp)||SD.exists(backup);}
+};
 constexpr unsigned graph_scan_limit=8;
 void put(uint8_t* p,uint32_t v){for(unsigned i=0;i<4;++i)p[i]=uint8_t(v>>(i*8));}
 uint32_t get(const uint8_t* p){return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;}
@@ -47,27 +57,114 @@ bool read_route(const char* path,CalculatedRoute& r){
     r.request_id=get(h+8);r.distance_m=get(h+12);r.duration_s=get(h+16);r.engine=RouteEngine(get(h+20));r.profile=TravelProfile(get(h+24));r.count=n;r.maneuver_count=m;
     if(valid(r))return true;r.count=r.maneuver_count=r.request_id=0;return false;
 }
-}
-bool save_last_route(const CalculatedRoute& r){
-    if(!valid(r)||!directory("/maps")||!directory("/maps/routes"))return false;
+bool save_route_at(const RoutePaths& p,const CalculatedRoute& r){
+    if(!valid(r)||!directory("/maps")||!directory(route_root))return false;
     auto* check=allocate_calculated_route();if(!check)return false;
-    bool main_ok=read_route(saved_route_path,*check),backup_ok=read_route(bak,*check);
+    bool main_ok=read_route(p.main,*check),backup_ok=read_route(p.backup,*check);
     bool ok=true;
-    // Preserve the sole recoverable copy before reusing the staging name.
-    if(!main_ok&&!backup_ok&&read_route(tmp,*check)){
-        ok=remove_if(saved_route_path)&&SD.rename(tmp,saved_route_path);main_ok=ok;
+    if(!main_ok&&!backup_ok&&read_route(p.temp,*check)){
+        ok=remove_if(p.main)&&SD.rename(p.temp,p.main);main_ok=ok;
     }
-    if(ok)ok=write_route(tmp,r)&&read_route(tmp,*check);
-    if(ok&&main_ok)ok=remove_if(bak)&&SD.rename(saved_route_path,bak);
-    else if(ok)ok=remove_if(saved_route_path);
-    if(ok)ok=SD.rename(tmp,saved_route_path);
+    if(ok)ok=write_route(p.temp,r)&&read_route(p.temp,*check);
+    if(ok&&main_ok)ok=remove_if(p.backup)&&SD.rename(p.main,p.backup);
+    else if(ok)ok=remove_if(p.main);
+    if(ok)ok=SD.rename(p.temp,p.main);
     std::free(check);return ok;
 }
-RoutingStatus load_last_route(CalculatedRoute& r){
-    if(read_route(saved_route_path,r)||read_route(bak,r)||read_route(tmp,r))return RoutingStatus::Ready;
-    return SD.exists(saved_route_path)||SD.exists(bak)||SD.exists(tmp)?RoutingStatus::Invalid:RoutingStatus::Unavailable;
+RoutingStatus load_route_at(const RoutePaths& p,CalculatedRoute& r){
+    if(read_route(p.main,r)||read_route(p.backup,r)||read_route(p.temp,r))return RoutingStatus::Ready;
+    return p.exists()?RoutingStatus::Invalid:RoutingStatus::Unavailable;
 }
-bool delete_last_route(){bool a=remove_if(tmp),b=remove_if(bak),c=remove_if(saved_route_path);return a&&b&&c;}
+bool delete_route_at(const RoutePaths& p){
+    // Delete recoverable copies first so a successful delete cannot reappear.
+    return remove_if(p.temp)&&remove_if(p.backup)&&remove_if(p.main);
+}
+}
+bool valid_named_route(const char* name){
+    if(!name)return false;
+    unsigned n=0;
+    for(;n<=named_route_name_max&&name[n];++n){
+        char c=name[n];bool alnum=(c>='a'&&c<='z')||(c>='0'&&c<='9');
+        if(!alnum&&(c!='-'||!n||name[n-1]=='-'))return false;
+    }
+    if(!n||n>named_route_name_max||name[n-1]=='-'||!std::strcmp(name,"last"))return false;
+    // FAT device names, even with extensions, are reserved.
+    if(!std::strcmp(name,"con")||!std::strcmp(name,"prn")||!std::strcmp(name,"aux")||!std::strcmp(name,"nul"))return false;
+    if(n==4&&(!std::strncmp(name,"com",3)||!std::strncmp(name,"lpt",3))&&name[3]>='1'&&name[3]<='9')return false;
+    return true;
+}
+RoutingStatus list_named_routes(NamedRouteList& out,RoutingCancel cancel,void* ctx){
+    out.count=0;out.truncated=false;unsigned visited=0;
+    auto add=[&](const char* name){
+        const char* dot=std::strrchr(name,'.');if(!dot||dot==name||size_t(dot-name)>named_route_name_max)return;
+        if(std::strcmp(dot,".route")&&std::strcmp(dot,".bak")&&std::strcmp(dot,".tmp"))return;
+        char id[named_route_name_max+1]{};std::memcpy(id,name,size_t(dot-name));
+        if(!valid_named_route(id))return;
+        unsigned i=0;while(i<out.count&&std::strcmp(out.entries[i].name,id)<0)++i;
+        if(i<out.count&&!std::strcmp(out.entries[i].name,id))return;
+        if(out.count==named_route_limit){out.truncated=true;if(i==out.count)return;}else ++out.count;
+        for(unsigned j=out.count-1;j>i;--j)out.entries[j]=out.entries[j-1];
+        std::strcpy(out.entries[i].name,id);
+    };
+    if(cancel&&cancel(ctx))return RoutingStatus::Cancelled;
+#ifdef TWATCH_SIMULATOR
+    for(const auto& f:sim_sd_files){
+        if(cancel&&cancel(ctx)){out.count=0;return RoutingStatus::Cancelled;}
+        auto& path=f.first;constexpr size_t root_len=sizeof(route_root)-1;
+        if(path.compare(0,root_len,route_root)||path.size()<=root_len||path[root_len]!='/')continue;
+        auto* name=path.c_str()+root_len+1;if(std::strchr(name,'/'))continue;
+        if(++visited>256){out.truncated=true;break;}add(name);
+    }
+#else
+    if(!SD.exists(route_root))return RoutingStatus::Ready;
+    auto dir=SD.open(route_root,FILE_READ);
+    if(!dir||!dir.isDirectory())return RoutingStatus::Unavailable;
+    for(auto f=dir.openNextFile();f;f=dir.openNextFile()){
+        if(cancel&&cancel(ctx)){f.close();dir.close();out.count=0;return RoutingStatus::Cancelled;}
+        if(++visited>256){f.close();out.truncated=true;break;}
+        if(!f.isDirectory()){const char* name=f.name();const char* slash=std::strrchr(name,'/');add(slash?slash+1:name);}
+        f.close();
+    }dir.close();
+#endif
+    return RoutingStatus::Ready;
+}
+RoutingStatus save_named_route(const char* name,const CalculatedRoute& r,bool replace){
+    if(!valid_named_route(name)||!valid(r))return RoutingStatus::Invalid;
+    RoutePaths p(name);
+    if(p.exists()&&!replace)return RoutingStatus::Denied;
+    if(!p.exists()){
+        auto* mem=storage_allocate(sizeof(NamedRouteList));if(!mem)return RoutingStatus::Limit;
+        auto* list=new(mem) NamedRouteList{};auto st=list_named_routes(*list);
+        bool full=list->truncated||list->count>=named_route_limit;std::free(list);
+        if(st!=RoutingStatus::Ready)return st;if(full)return RoutingStatus::Limit;
+    }
+    return save_route_at(p,r)?RoutingStatus::Ready:RoutingStatus::Transport;
+}
+RoutingStatus load_named_route(const char* name,CalculatedRoute& r){
+    r.count=r.maneuver_count=r.request_id=0;
+    return valid_named_route(name)?load_route_at(RoutePaths(name),r):RoutingStatus::Invalid;
+}
+RoutingStatus delete_named_route(const char* name){
+    if(!valid_named_route(name))return RoutingStatus::Invalid;
+    RoutePaths p(name);if(!p.exists())return RoutingStatus::Unavailable;
+    return delete_route_at(p)?RoutingStatus::Ready:RoutingStatus::Transport;
+}
+RoutingStatus rename_named_route(const char* from,const char* to){
+    if(!valid_named_route(from)||!valid_named_route(to)||!std::strcmp(from,to))return RoutingStatus::Invalid;
+    RoutePaths source(from),dest(to);if(dest.exists())return RoutingStatus::Denied;
+    auto* r=allocate_calculated_route();if(!r)return RoutingStatus::Limit;
+    auto st=load_route_at(source,*r);
+    // Publish a verified destination before removing the source. A power
+    // interruption may leave both names, never intentionally lose both.
+    if(st==RoutingStatus::Ready){
+        if(!save_route_at(dest,*r))st=RoutingStatus::Transport;
+        else if(!delete_route_at(source))st=RoutingStatus::Transport;
+    }
+    std::free(r);return st;
+}
+bool save_last_route(const CalculatedRoute& r){return save_route_at(RoutePaths("last"),r);}
+RoutingStatus load_last_route(CalculatedRoute& r){return load_route_at(RoutePaths("last"),r);}
+bool delete_last_route(){return delete_route_at(RoutePaths("last"));}
 RoutingStatus calculate_discovered_route(const RoutingRequest& q,CalculatedRoute& r,RoutingCancel cancel,void* ctx){
     r.count=r.maneuver_count=r.request_id=0;
     if(!valid_routing_request(q))return RoutingStatus::Invalid;
