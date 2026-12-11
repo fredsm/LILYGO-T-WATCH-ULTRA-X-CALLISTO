@@ -118,7 +118,7 @@ int main(int argc,char** argv) {
         if(!sim_sd_prepare_root(sd_root)||!sim_sd_host_mount(sd_root)){
             std::fprintf(stderr,"Cannot initialize map fixture folder: %s\n",sd_root);return 1;
         }
-        std::printf("Map fixture folder ready: %s (existing files read-only)\n",sd_root);
+        std::printf("Map fixture folder ready: %s (original files read-only; generated map state persistent)\n",sd_root);
     }
     SDL_SetMainReady();
     // Native touch is handled below; disable duplicate synthesized mouse events.

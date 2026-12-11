@@ -16,7 +16,7 @@ lv_fs_res_t tell_file(lv_fs_drv_t*,void* file,uint32_t* pos){*pos=uint32_t(stati
 }
 namespace sim {
 void initialize_filesystem(){
- if(sim_sd_host_files.empty()){
+ if(sim_sd_root.empty()){
  SD.mkdir("/map");
  for(int z=1;z<=2;++z){int n=1<<z;SD.mkdir(("/map/"+std::to_string(z)).c_str());
   for(int x=0;x<n;++x)for(int y=0;y<n;++y){auto path="/map/"+std::to_string(z)+"/"+std::to_string(x)+"/"+std::to_string(y)+".png";auto f=SD.open(path.c_str(),FILE_WRITE);f.write(tile,sizeof(tile));}

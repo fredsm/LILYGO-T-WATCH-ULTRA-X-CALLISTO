@@ -16,4 +16,4 @@ WatchSD/
     routes/
 ```
 
-Host map files are streamed read-only; newly generated routes, places, caches and other writes are session-only virtual SD data. This is not a persistent host SD mount. Relaunch to discover added files. Empty folders still require actual map data (or demo fixtures); folder creation does not download maps. GPS playback and extended controls are not yet implemented. No changes to hardware firmware.
+Host map files are streamed read-only. With --sd-root, newly generated map files (routes, places, indexes and caches) persist beneath the reserved .sim-state directory, using the same logical map paths on the virtual SD. Generated files can be overwritten, appended, renamed and deleted; originals remain protected. An original file with the same logical name takes precedence. Without --sd-root, all SD writes remain volatile. Non-map SD data and internal flash preferences remain session-only. Relaunch to discover added files. Empty folders still require actual map data (or demo fixtures); folder creation does not download maps. GPS playback and extended controls are not yet implemented. No changes to hardware firmware.
