@@ -8,6 +8,7 @@
 #include "firmware_version.h"
 #include "panel_api.h"
 #include "panel_data.h"
+#include "panel_maps.h"
 #include "storage_manager.h"
 #include "record_mirror.h"
 #include "webpanel.h"
@@ -394,6 +395,7 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
         if(!allowed)return reply(403,"View-only session");
     }
     if(!strncmp(path,"/api/screen/",12))return panel_screen_dispatch(post,path,body);
+    if(!strncmp(path,"/api/maps/",10))return panel_maps_dispatch(post,path,body);
     if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
     if(post&&!strcmp(path,"/api/gps/manual")){
@@ -608,14 +610,14 @@ void panel_api_complete_action(PanelAfterReply action){
 }
 
 void panel_api_tick(){
-    panel_screen_tick();sd_panel_tick();
+    panel_screen_tick();sd_panel_tick();panel_maps_tick();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&!manager_busy())panel_addon_job=false;
 #endif
 }
 void panel_api_close(){
     audit_count=audit_next=0;sd_approval=SdApproval::None;sd_panel_message="Ready";
-    panel_screen_close();
+    panel_screen_close();panel_maps_close();
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&manager_busy())manager_cancel();
     panel_addon_job=false;
