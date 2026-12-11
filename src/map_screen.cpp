@@ -118,14 +118,17 @@ static lv_obj_t *calculate_btn=nullptr,*calculate_panel=nullptr,*graph_field=nul
 static maps::CalculatedRoute* calculated=nullptr;
 static float* calculated_cumulative=nullptr;
 static maps::CalculatedGuidance calculated_guidance{};
-static bool calculated_active=false;
+static bool calculated_active=false,recalculate_pending=false;
+static bool active_avoid=false,active_trails=true;
+static bool pending_avoid=false,pending_trails=true;
+static const char* recalculate_notice="";
 static uint32_t calculated_tick=0,calculated_epoch=0,calculated_media=0;
 static void refresh(bool force);
 static void route_reset();
 static void calculated_clear(){
     std::free(calculated);calculated=nullptr;
     std::free(calculated_cumulative);calculated_cumulative=nullptr;
-    calculated_active=false;calculated_tick=0;calculated_guidance=maps::CalculatedGuidance{};
+    calculated_active=false;recalculate_pending=false;recalculate_notice="";calculated_tick=0;calculated_guidance=maps::CalculatedGuidance{};
     if(overlay_layer)lv_obj_invalidate(overlay_layer);
 }
 static maps::TravelProfile calculate_profile=maps::TravelProfile::Hiking;
@@ -146,11 +149,34 @@ static void calculate_poll(bool active){
         if(!active)calculate_reset();else if(calculated_active)calculated_clear();
     }
     if(calculated&&(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))){
+        if(recalculate_pending)maps::route_job_cancel();
         calculated_clear();calculate_message="Route invalidated by access or storage change.";if(calculate_panel)calculate_render();
     }
     maps::RoutingStatus status;maps::CalculatedRoute* result=nullptr;
     if(!maps::route_job_poll(status,result))return;
     if(!active){std::free(result);return;}
+    if(recalculate_pending){
+        recalculate_pending=false;
+        // Transactional replacement: keep the previous route and progress
+        // until the new geometry and its cumulative distance buffer validate.
+        float* cumulative=nullptr;
+        if(status==maps::RoutingStatus::Ready&&result&&calculated&&calculated_active&&
+           calculated_epoch==vault::session_epoch()&&
+           (calculated->engine!=maps::RouteEngine::Native||calculated_media==storage_stats().media_generation))
+            cumulative=static_cast<float*>(storage_allocate(result->count*sizeof(float)<1024?1024:result->count*sizeof(float)));
+        if(cumulative&&maps::prepare_calculated_guidance(*result,cumulative)){
+            std::free(calculated);std::free(calculated_cumulative);
+            calculated=result;calculated_cumulative=cumulative;
+            calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;
+            calculated_epoch=vault::session_epoch();calculated_media=storage_stats().media_generation;
+            recalculate_notice="Route updated";calculate_message="Route updated";
+        }else{
+            std::free(cumulative);std::free(result);
+            recalculate_notice="Recalc failed - route kept";calculate_message=recalculate_notice;
+        }
+        if(overlay_layer)lv_obj_invalidate(overlay_layer);
+        if(calculate_panel)calculate_render();return;
+    }
     int action=calculate_store;calculate_store=-1;
     if(action>=0&&action!=int(maps::RouteStoreAction::Load)){
         std::free(result);calculate_message=status==maps::RoutingStatus::Ready?(action==int(maps::RouteStoreAction::Save)?"Route saved locally.":"Saved route deleted."):maps::routing_status_name(status);
@@ -160,6 +186,8 @@ static void calculate_poll(bool active){
     if(action==int(maps::RouteStoreAction::Load)&&calculated){route_reset();target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;picking=false;}
     calculated_epoch=vault::session_epoch();calculated_media=storage_stats().media_generation;
     if(calculated){
+        active_avoid=action==int(maps::RouteStoreAction::Load)?false:pending_avoid;
+        active_trails=action==int(maps::RouteStoreAction::Load)?true:pending_trails;
         calculated_cumulative=static_cast<float*>(storage_allocate(calculated->count*sizeof(float)<1024?1024:calculated->count*sizeof(float)));
         if(!maps::prepare_calculated_guidance(*calculated,calculated_cumulative)){calculated_clear();calculate_message="Route geometry unavailable or memory limit.";}
     }
@@ -724,12 +752,14 @@ static void refresh(bool force)
         else{
             uint32_t now=millis();
             if(!calculated_tick||uint32_t(now-calculated_tick)>=1000){
-                maps::update_calculated_guidance(calculated_guidance,*calculated,calculated_cumulative,{fix.lat,fix.lon});calculated_tick=now;
+                maps::update_calculated_guidance(calculated_guidance,*calculated,calculated_cumulative,{fix.lat,fix.lon});
+                maps::update_recalculate_offer(calculated_guidance,fix.fix_ms,true);calculated_tick=now;
             }
             const auto& g=calculated_guidance;const auto& p=g.guidance.progress;
             if(p.valid){
                 char buf[180],distance[24]{};
-                const char* instruction=g.guidance.arrived?"Arrived":g.guidance.off_route?"Off route - return to route":"Follow route";
+                const char* instruction=g.guidance.arrived?"Arrived":recalculate_pending?"Recalculating - route kept":g.guidance.off_route?(g.recalculate_available?"Off route - tap Recalc":"Off route - return to route"):"Follow route";
+                if(!recalculate_pending&&g.guidance.off_route&&*recalculate_notice)instruction=recalculate_notice;
                 const unsigned long minutes=(unsigned long)((uint64_t(g.remaining_s)+59)/60);
                 if(!g.guidance.arrived&&!g.guidance.off_route&&g.next_maneuver>=0){
                     auto& m=calculated->maneuvers[g.next_maneuver];
@@ -755,8 +785,10 @@ static void refresh(bool force)
                 }
             }else lv_label_set_text(nav_label,"Route active | Progress unavailable");
         }
+        if(calculate_btn){auto* l=lv_obj_get_child(calculate_btn,0);if(l)lv_label_set_text(l,recalculate_pending?"Cancel":calculated_guidance.recalculate_available?"Recalc":"Route");}
         return;
     }
+    if(calculate_btn){auto* l=lv_obj_get_child(calculate_btn,0);if(l)lv_label_set_text(l,"Route");}
     const auto* scene=maps::overlay_scene();
     if(selected_route>=0&&scene&&guidance&&route_cumulative&&gps_origin){
         const auto& l=scene->lines[selected_route];
@@ -876,6 +908,7 @@ static void on_tile_timer(lv_timer_t *)
                 maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
                 bool valid=maps::route_point(f.lat,f.lon,q.origin.point)&&maps::route_point(target.lat,target.lon,q.destination.point);
                 service_calculate_pending=false;
+                pending_avoid=q.avoid_highways;pending_trails=q.prefer_trails;
                 bool ok=valid&&maps::route_job_start_auto(q,false);
                 calculate_message=ok?"Calculating offline route...":"Offline calculation unavailable; direct guidance remains.";
                 if(calculate_panel)calculate_render();
@@ -1042,12 +1075,32 @@ static void calculate_render(){
         if(!gps_manager_powered()||!fix.fresh(millis(),5000)||fix.satellites<4){calculate_message="Waiting for fresh GPS fix.";calculate_render();return;}
         maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
         if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point)){calculate_message="Invalid coordinates.";calculate_render();return;}
-        calculated_clear();route_reset();
+        calculated_clear();route_reset();pending_avoid=q.avoid_highways;pending_trails=q.prefer_trails;
         bool ok=calculate_engine==0?maps::route_job_start_auto(q,calculate_fallback):calculate_engine==1?maps::route_job_start_native(calculate_graph,q):maps::route_job_start_delegated(q);
         calculate_message=ok?"":"Routing unavailable. Check graph, provider, storage or radio policy.";calculate_render();
     });
 }
+static bool start_manual_recalculate(){
+    if(recalculate_pending||maps::route_job_pending()||!calculated||!calculated_active||!calculated_guidance.recalculate_available||!has_target||
+       !map_screen_is_active()||power_screen_locked()||power_screen_off()||power_shutting_down()||!tool_policy_enabled("tool:gps/map"))return false;
+    auto fix=gps_manager_fix();
+    if(!gps_manager_powered()||!fix.fresh(millis(),5000)||fix.satellites<4)return false;
+    if(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))return false;
+    maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculated->profile;q.avoid_highways=active_avoid;q.prefer_trails=active_trails;
+    if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point))return false;
+    // Explicit user action only; never introduce remote fallback here.
+    // Reuse the actual successful engine, with offline discovery for native.
+    bool ok=calculated->engine==maps::RouteEngine::Native?maps::route_job_start_auto(q,false):
+        calculated->engine==maps::RouteEngine::Delegated?maps::route_job_start_delegated(q):false;
+    if(ok){recalculate_pending=true;recalculate_notice="";calculate_message="Recalculating; current route retained.";}
+    else{recalculate_notice="Recalc unavailable - route kept";calculate_message=recalculate_notice;}
+    return ok;
+}
 static void on_calculate(lv_event_t*){
+    if(recalculate_pending){maps::route_job_cancel();return;}
+    if(!calculate_panel&&calculated_active&&calculated_guidance.recalculate_available){
+        start_manual_recalculate();refresh(true);return;
+    }
     if(calculate_panel){maps::route_job_cancel();calculate_close();return;}
     if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}
     calculate_panel=lv_obj_create(map_screen);lv_obj_set_size(calculate_panel,350,390);lv_obj_center(calculate_panel);

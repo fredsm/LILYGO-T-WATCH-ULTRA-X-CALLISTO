@@ -23,5 +23,15 @@ int main(){
     CHECK(s.guidance.arrived&&!s.guidance.off_route&&s.remaining_m==0&&s.remaining_s==0&&s.next_maneuver_m==0);
     r->points[1].starts_segment=true;CHECK(!prepare_calculated_guidance(*r,d));r->points[1].starts_segment=false;
     r->maneuvers[1].point_index=3;CHECK(!prepare_calculated_guidance(*r,d));
+    CalculatedGuidance off;
+    off.guidance.progress.valid=true;off.guidance.progress.off_route_m=51;off.guidance.off_route=true;
+    update_recalculate_offer(off,1000,true);CHECK(!off.recalculate_available);
+    update_recalculate_offer(off,6000,true);CHECK(!off.recalculate_available);
+    update_recalculate_offer(off,6000,true);CHECK(!off.recalculate_available);
+    update_recalculate_offer(off,11000,true);CHECK(off.recalculate_available);
+    off.guidance.progress.off_route_m=49;update_recalculate_offer(off,12000,true);CHECK(!off.recalculate_available&&!off.deviation_tracking);
+    off.guidance.progress.off_route_m=70;update_recalculate_offer(off,13000,true);update_recalculate_offer(off,24000,true);CHECK(!off.recalculate_available);
+    update_recalculate_offer(off,29000,true);update_recalculate_offer(off,34000,true);CHECK(off.recalculate_available);
+    update_recalculate_offer(off,34000,false);CHECK(!off.recalculate_available);
     std::free(r);return 0;
 }

@@ -2,6 +2,12 @@
 #include <algorithm>
 #include <cmath>
 namespace maps {
+void update_recalculate_offer(CalculatedGuidance& s,uint32_t fix_ms,bool fresh){
+    if(!fresh||!s.guidance.progress.valid||s.guidance.arrived||s.guidance.progress.off_route_m<recalculate_threshold_m){s.deviation_tracking=false;s.recalculate_available=false;return;}
+    if(!s.deviation_tracking||uint32_t(fix_ms-s.last_fix_ms)>5000){s.deviation_tracking=true;s.deviation_since=fix_ms;s.recalculate_available=false;}
+    s.last_fix_ms=fix_ms;
+    s.recalculate_available=s.guidance.off_route&&uint32_t(fix_ms-s.deviation_since)>=recalculate_sustain_ms;
+}
 bool prepare_calculated_guidance(const CalculatedRoute& r,float* d){
     if(!d||r.count<2||r.count>routing_point_limit||r.maneuver_count>routing_maneuver_limit)return false;
     for(unsigned i=0;i<r.count;++i){
