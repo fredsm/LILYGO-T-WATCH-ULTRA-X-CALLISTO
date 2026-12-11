@@ -47,7 +47,7 @@ bool write_route(const char* path,const CalculatedRoute& r){
     f.flush();ok=ok&&f.size()==40+size_t(r.count)*8+size_t(r.maneuver_count)*104;f.close();return ok;
 }
 bool read_route(const char* path,CalculatedRoute& r){
-    r.count=r.maneuver_count=r.request_id=0;auto f=SD.open(path,FILE_READ);if(!f)return false;
+    r.count=r.maneuver_count=r.request_id=r.distance_m=r.duration_s=0;auto f=SD.open(path,FILE_READ);if(!f)return false;
     uint8_t h[40]{},b[104];bool ok=f.read(h,sizeof(h))==sizeof(h)&&!std::memcmp(h,"RTE1",4)&&get(h+4)==1&&get(h+20)<=2&&get(h+24)<=3&&get(h+28)>=2&&get(h+28)<=routing_point_limit&&get(h+32)<=routing_maneuver_limit;
     unsigned n=get(h+28),m=get(h+32);ok=ok&&f.size()==40+uint64_t(n)*8+uint64_t(m)*104;
     uint32_t sum=hash(2166136261u,h,36);
@@ -59,17 +59,37 @@ bool read_route(const char* path,CalculatedRoute& r){
 }
 bool save_route_at(const RoutePaths& p,const CalculatedRoute& r){
     if(!valid(r)||!directory("/maps")||!directory(route_root))return false;
-    auto* check=allocate_calculated_route();if(!check)return false;
-    bool main_ok=read_route(p.main,*check),backup_ok=read_route(p.backup,*check);
+    // Validate on disk with bounded scratch rather than allocating a third
+    // full route alongside the active route and worker snapshot.
+    auto verify=[](const char* path){
+        auto f=SD.open(path,FILE_READ);if(!f)return false;
+        uint8_t h[40]{},b[104];
+        bool ok=f.read(h,sizeof(h))==sizeof(h)&&!std::memcmp(h,"RTE1",4)&&get(h+4)==1&&get(h+8)&&get(h+20)<=2&&get(h+24)<=3;
+        unsigned n=get(h+28),m=get(h+32);
+        ok=ok&&n>=2&&n<=routing_point_limit&&m<=routing_maneuver_limit&&f.size()==40+uint64_t(n)*8+uint64_t(m)*104;
+        uint32_t sum=hash(2166136261u,h,36),previous=0;
+        for(unsigned i=0;ok&&i<n;++i){
+            ok=f.read(b,8)==8;if(ok){sum=hash(sum,b,8);auto lat=signed_get(b),lon=signed_get(b+4);ok=lat>=-900000000&&lat<=900000000&&lon>=-1800000000&&lon<=1800000000;}
+        }
+        for(unsigned i=0;ok&&i<m;++i){
+            ok=f.read(b,104)==104;if(ok){
+                sum=hash(sum,b,104);unsigned index=get(b);ok=index<n&&get(b+4)<=8&&(!i||index>=previous)&&std::memchr(b+8,0,96);
+                if(ok)for(unsigned j=8;j<104&&b[j];++j)if(b[j]<32||b[j]==127){ok=false;break;}
+                previous=index;
+            }
+        }
+        f.close();return ok&&sum==get(h+36);
+    };
+    bool main_ok=verify(p.main),backup_ok=verify(p.backup);
     bool ok=true;
-    if(!main_ok&&!backup_ok&&read_route(p.temp,*check)){
+    if(!main_ok&&!backup_ok&&verify(p.temp)){
         ok=remove_if(p.main)&&SD.rename(p.temp,p.main);main_ok=ok;
     }
-    if(ok)ok=write_route(p.temp,r)&&read_route(p.temp,*check);
+    if(ok)ok=write_route(p.temp,r)&&verify(p.temp);
     if(ok&&main_ok)ok=remove_if(p.backup)&&SD.rename(p.main,p.backup);
     else if(ok)ok=remove_if(p.main);
     if(ok)ok=SD.rename(p.temp,p.main);
-    std::free(check);return ok;
+    return ok;
 }
 RoutingStatus load_route_at(const RoutePaths& p,CalculatedRoute& r){
     if(read_route(p.main,r)||read_route(p.backup,r)||read_route(p.temp,r))return RoutingStatus::Ready;

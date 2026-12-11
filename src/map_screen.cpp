@@ -139,7 +139,9 @@ static const char* recalculate_notice="";
 static uint32_t calculated_tick=0,calculated_epoch=0,calculated_media=0;
 static void refresh(bool force);
 static void route_reset();
+static char loaded_name[maps::named_route_name_max+1]{};
 static void calculated_clear(){
+    loaded_name[0]=0;
     std::free(calculated);calculated=nullptr;
     std::free(calculated_cumulative);calculated_cumulative=nullptr;
     calculated_active=false;recalculate_pending=false;recalculate_notice="";calculated_tick=0;calculated_guidance=maps::CalculatedGuidance{};
@@ -150,9 +152,11 @@ static unsigned calculate_engine=0; // Auto, native, delegated
 static bool calculate_fallback=false,calculate_avoid=false,calculate_trails=true,calculate_edit=false;
 static int calculate_store=-1;
 static bool named_manager=false,named_job=false;
+static uint32_t named_epoch=0,named_media=0;
+static bool discard_calculation=false;
 static maps::NamedRouteList* named_list=nullptr;
 static unsigned named_page=0;
-static char named_selected[maps::named_route_name_max+1]{},named_draft[maps::named_route_name_max+1]{},loaded_name[maps::named_route_name_max+1]{};
+static char named_selected[maps::named_route_name_max+1]{},named_draft[maps::named_route_name_max+1]{};
 enum class NamedEdit:uint8_t {None,Save,Rename,Replace,Delete};
 static NamedEdit named_edit=NamedEdit::None;
 static void named_clear(){
@@ -161,7 +165,7 @@ static void named_clear(){
 }
 static bool named_submit(maps::RouteStoreAction action,const char* name=nullptr,const char* new_name=nullptr,bool replace=false){
     if(!maps::route_job_start_named(action,name,action==maps::RouteStoreAction::Save?calculated:nullptr,new_name,replace))return false;
-    named_job=true;calculate_store=int(action);return true;
+    named_job=true;discard_calculation=false;calculate_store=int(action);return true;
 }
 static char calculate_graph[192]="/maps/index/routing/region.rg1";
 static const char* calculate_message="";
@@ -169,12 +173,18 @@ static uint32_t calculate_id=0;
 static bool service_calculate_pending=false;
 static uint32_t service_calculate_started=0;
 static void calculate_render();
-static void calculate_close(){named_clear();if(calculate_panel){lv_obj_delete(calculate_panel);calculate_panel=nullptr;}graph_field=graph_keyboard=nullptr;calculate_edit=false;}
-static void calculate_reset(){service_calculate_pending=false;maps::route_job_cancel();calculated_clear();calculate_close();calculate_message="";calculate_store=-1;loaded_name[0]=0;}
+static void calculate_close(){if(named_job){maps::route_job_cancel();discard_calculation=true;}named_clear();if(calculate_panel){lv_obj_delete(calculate_panel);calculate_panel=nullptr;}graph_field=graph_keyboard=nullptr;calculate_edit=false;}
+static void calculate_reset(){service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculated_clear();calculate_close();calculate_message="";calculate_store=-1;loaded_name[0]=0;}
 static void calculate_poll(bool active){
-    if(!active||(!gps_manager_powered()&&calculate_store<0&&!named_job)){
+    if(!active){calculate_reset();}
+    else if(!gps_manager_powered()&&calculate_store<0&&!named_job){
         if(maps::route_job_pending())maps::route_job_cancel();
-        if(!active)calculate_reset();else if(calculated_active)calculated_clear();
+        // GPS loss suspends guidance, not the saved geometry. Keep the
+        // original route available for resumption when GPS returns.
+        calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;
+    }
+    if(named_manager&&(named_epoch!=vault::session_epoch()||named_media!=storage_stats().media_generation)){
+        calculate_close();calculate_message="Saved routes access changed.";
     }
     if(calculated&&(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))){
         if(recalculate_pending)maps::route_job_cancel();
@@ -183,12 +193,12 @@ static void calculate_poll(bool active){
     maps::RoutingStatus status;maps::CalculatedRoute* result=nullptr;
     maps::NamedRouteList* list=nullptr;
     if(!maps::route_job_poll(status,result,list))return;
-    if(!active){std::free(result);std::free(list);named_job=false;return;}
+    if(!active||discard_calculation){std::free(result);std::free(list);named_job=false;discard_calculation=false;calculate_store=-1;recalculate_pending=false;if(active&&calculate_panel)calculate_render();return;}
     if(named_job){
         named_job=false;int action=calculate_store;calculate_store=-1;
         if(!named_manager||!calculate_panel){std::free(result);std::free(list);return;}
         if(action==int(maps::RouteStoreAction::List)){
-            if(status==maps::RoutingStatus::Ready&&list){std::free(named_list);named_list=list;list=nullptr;}
+            if(status==maps::RoutingStatus::Ready&&list){std::free(named_list);named_list=list;list=nullptr;if(named_page*6>=named_list->count)named_page=0;}
             else calculate_message=maps::routing_status_name(status);
         }else if(action==int(maps::RouteStoreAction::Load)){
             float* cumulative=nullptr;
@@ -860,10 +870,10 @@ static void refresh(bool force)
                 }
             }else lv_label_set_text(nav_label,"Route active | Progress unavailable");
         }
-        if(calculate_btn){auto* l=lv_obj_get_child(calculate_btn,0);if(l)lv_label_set_text(l,recalculate_pending?"Cancel":calculated_guidance.recalculate_available?"Recalc":"Route");}
+        if(calculate_btn){auto* l=lv_obj_get_child(calculate_btn,0);if(l){const char* text=recalculate_pending?"Cancel":calculated_guidance.recalculate_available?"Recalc":"Route";if(std::strcmp(lv_label_get_text(l),text))lv_label_set_text(l,text);}}
         return;
     }
-    if(calculate_btn){auto* l=lv_obj_get_child(calculate_btn,0);if(l)lv_label_set_text(l,"Route");}
+    if(calculate_btn){auto* l=lv_obj_get_child(calculate_btn,0);if(l&&std::strcmp(lv_label_get_text(l),"Route"))lv_label_set_text(l,"Route");}
     const auto* scene=maps::overlay_scene();
     if(selected_route>=0&&scene&&guidance&&route_cumulative&&gps_origin){
         const auto& l=scene->lines[selected_route];
@@ -993,7 +1003,7 @@ static void on_tile_timer(lv_timer_t *)
             }
         }
     }
-    calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&gps_origin);
+    calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/map")&&gps_origin);
     if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
         bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
@@ -1179,7 +1189,7 @@ static void calculate_render(){
         label(calculate_store>=0?"Storage operation...":"Calculating...");button("Cancel",[](lv_event_t*){maps::route_job_cancel();});return;
     }
     if(*calculate_message)label(calculate_message);
-    button("Saved Routes",[](lv_event_t*){named_manager=true;calculate_message="";if(!named_submit(maps::RouteStoreAction::List))calculate_message="List unavailable.";calculate_render();});
+    button("Saved Routes",[](lv_event_t*){named_manager=true;named_epoch=vault::session_epoch();named_media=storage_stats().media_generation;calculate_message="";if(!named_submit(maps::RouteStoreAction::List))calculate_message="List unavailable.";calculate_render();});
     if(calculated){
         char summary[100];std::snprintf(summary,sizeof(summary),"%s | %.2f km | %lu min",calculated->engine==maps::RouteEngine::Native?"Offline":"Delegated",calculated->distance_m/1000.0,(unsigned long)((uint64_t(calculated->duration_s)+59)/60));label(summary);
         button(calculated_active?"Stop guidance":"Start guidance",[](lv_event_t*){
@@ -1261,7 +1271,7 @@ static void on_calculate(lv_event_t*){
     if(!calculate_panel&&calculated_active&&calculated_guidance.recalculate_available){
         start_manual_recalculate();refresh(true);return;
     }
-    if(calculate_panel){maps::route_job_cancel();calculate_close();return;}
+    if(calculate_panel){if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculate_close();return;}
     if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}
     calculate_panel=lv_obj_create(map_screen);lv_obj_set_size(calculate_panel,350,390);lv_obj_center(calculate_panel);
     lv_obj_set_style_bg_color(calculate_panel,lv_color_black(),0);lv_obj_set_style_bg_opa(calculate_panel,LV_OPA_COVER,0);
@@ -1476,7 +1486,7 @@ bool map_screen_is_active()
 
 void map_screen_show(){service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
 void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(calculate_panel){service_calculate_pending=false;maps::route_job_cancel();calculate_close();return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
+bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(calculate_panel){service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculate_close();return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
     auto caller=service_caller;service_session=service_view_only=false;
     if(service_epoch!=vault::session_epoch()){gps_tools_return();return true;}
     switch(caller){
