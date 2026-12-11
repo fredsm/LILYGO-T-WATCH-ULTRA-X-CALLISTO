@@ -14,7 +14,7 @@ bool update_calculated_guidance(CalculatedGuidance& s,const CalculatedRoute& r,c
     if(!d||r.count<2||r.count>routing_point_limit||r.maneuver_count>routing_maneuver_limit)return false;
     update_guidance(s.guidance,r.points,d,r.count,fix,false);
     const auto& p=s.guidance.progress;
-    s.next_maneuver=-1;
+    s.next_maneuver=-1;s.next_maneuver_m=0;
     if(!p.valid||p.total_m<=0){s.remaining_m=0;s.remaining_s=0;return false;}
     double fraction=std::max(0.0,std::min(1.0,p.remaining_m/p.total_m));
     s.remaining_m=s.guidance.arrived?0:r.distance_m*fraction;
@@ -22,7 +22,7 @@ bool update_calculated_guidance(CalculatedGuidance& s,const CalculatedRoute& r,c
     if(!s.guidance.arrived&&!s.guidance.off_route){
         for(unsigned i=0;i<r.maneuver_count;++i){
             auto& m=r.maneuvers[i];if(m.point_index>=r.count)continue;
-            if(m.type!=ManeuverType::Start&&d[m.point_index]+3>=p.along_m){s.next_maneuver=int(i);break;}
+            if(m.type!=ManeuverType::Start&&d[m.point_index]+3>=p.along_m){s.next_maneuver=int(i);s.next_maneuver_m=std::max(0.0,double(d[m.point_index])-p.along_m);break;}
         }
     }
     return true;

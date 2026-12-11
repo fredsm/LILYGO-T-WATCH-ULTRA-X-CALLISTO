@@ -13,11 +13,14 @@ int main(){
     float d[3];CHECK(prepare_calculated_guidance(*r,d));
     CalculatedGuidance s;
     CHECK(update_calculated_guidance(s,*r,d,{0,0.0005})&&s.next_maneuver==0&&s.remaining_m>220&&s.remaining_m<230);
+    CHECK(s.next_maneuver_m>55&&s.next_maneuver_m<57);
     CHECK(update_calculated_guidance(s,*r,d,{0,0.0015})&&s.next_maneuver==1&&s.remaining_s>=29&&s.remaining_s<=31);
+    CHECK(s.next_maneuver_m>55&&s.next_maneuver_m<57);
+    CHECK(update_calculated_guidance(s,*r,d,{0,0.00101})&&s.next_maneuver==0&&s.next_maneuver_m==0);
     for(int i=0;i<3;++i)CHECK(update_calculated_guidance(s,*r,d,{0.001,0.001}));
-    CHECK(s.guidance.off_route&&s.next_maneuver==-1);
+    CHECK(s.guidance.off_route&&s.next_maneuver==-1&&s.next_maneuver_m==0);
     for(int i=0;i<2;++i)CHECK(update_calculated_guidance(s,*r,d,{0,0.002}));
-    CHECK(s.guidance.arrived&&!s.guidance.off_route&&s.remaining_m==0&&s.remaining_s==0);
+    CHECK(s.guidance.arrived&&!s.guidance.off_route&&s.remaining_m==0&&s.remaining_s==0&&s.next_maneuver_m==0);
     r->points[1].starts_segment=true;CHECK(!prepare_calculated_guidance(*r,d));r->points[1].starts_segment=false;
     r->maneuvers[1].point_index=3;CHECK(!prepare_calculated_guidance(*r,d));
     std::free(r);return 0;

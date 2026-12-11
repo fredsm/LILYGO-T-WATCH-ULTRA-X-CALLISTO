@@ -8,6 +8,8 @@ struct CalculatedGuidance {
     double remaining_m=0;
     uint32_t remaining_s=0;
     int next_maneuver=-1;
+    double next_maneuver_m=0; // geometric along-route distance, not straight line
+
 };
 // Cumulative distances are geometric; displayed distance and ETA are scaled
 // to the engine's reported length/time, not assumed identical to geometry.

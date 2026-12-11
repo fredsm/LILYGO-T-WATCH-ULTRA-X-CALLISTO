@@ -76,6 +76,7 @@ static lv_obj_t *credit_label;
 static lv_obj_t *zoom_in_btn, *zoom_out_btn, *recentre_btn;
 static lv_obj_t *pin_dot,*pin_label,*route_line,*nav_badge,*nav_label,*pin_center_btn,*pick_btn,*pick_label,*region_btn,*crosshair,*nav_arrow;
 static lv_point_precise_t line_points[2],arrow_points[5];
+static lv_point_precise_t maneuver_points[7];
 static const lv_point_precise_t crosshair_points[]={{12,2},{12,22},{12,12},{2,12},{22,12}};
 static int drag_distance=0;
 static bool observation_origin=false;
@@ -478,6 +479,26 @@ static void render_car(double view_lat, double view_lon)
 static void show_obj(lv_obj_t* o,bool visible){
     if(visible)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
 }
+// Relative maneuver diagram, not compass heading. Reuses the existing LVGL
+// arrow object and owns its point buffer for the entire screen lifetime.
+static void render_maneuver_arrow(maps::ManeuverType t){
+    using T=maps::ManeuverType;
+    const lv_point_precise_t straight[]={{25,43},{25,9},{15,19},{25,9},{35,19}};
+    const lv_point_precise_t turn[]={{12,43},{12,19},{38,19},{28,9},{38,19},{28,29}};
+    const lv_point_precise_t slight[]={{12,43},{12,29},{37,9},{23,9},{37,9},{37,23}};
+    const lv_point_precise_t reverse[]={{10,43},{10,12},{39,12},{39,40},{29,30},{39,40},{48,30}};
+    const lv_point_precise_t* shape=straight;unsigned n=5;bool mirror=false;
+    switch(t){
+        case T::Left:case T::Right:shape=turn;n=6;mirror=t==T::Left;break;
+        case T::SlightLeft:case T::SlightRight:shape=slight;n=6;mirror=t==T::SlightLeft;break;
+        case T::UTurn:shape=reverse;n=7;break;
+        case T::Start:case T::Continue:break;
+        default:show_obj(nav_arrow,false);return;
+    }
+    for(unsigned i=0;i<n;++i){maneuver_points[i]=shape[i];if(mirror)maneuver_points[i].x=50-shape[i].x;}
+    lv_line_set_points(nav_arrow,maneuver_points,n);lv_obj_invalidate(nav_arrow);show_obj(nav_arrow,true);
+}
+
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
     show_obj(nav_badge,gps_origin||observation_origin);
     show_obj(pin_center_btn,gps_origin);show_obj(pick_btn,gps_origin);show_obj(region_btn,gps_origin&&has_region);show_obj(trails_btn,gps_origin);show_obj(places_btn,gps_origin&&tool_policy_enabled("tool:gps/savedplaces"));show_obj(search_btn,gps_origin);
@@ -707,12 +728,22 @@ static void refresh(bool force)
             }
             const auto& g=calculated_guidance;const auto& p=g.guidance.progress;
             if(p.valid){
-                char buf[180];
+                char buf[180],distance[24]{};
                 const char* instruction=g.guidance.arrived?"Arrived":g.guidance.off_route?"Off route - return to route":"Follow route";
+                const unsigned long minutes=(unsigned long)((uint64_t(g.remaining_s)+59)/60);
                 if(!g.guidance.arrived&&!g.guidance.off_route&&g.next_maneuver>=0){
-                    auto& m=calculated->maneuvers[g.next_maneuver];if(m.instruction[0])instruction=m.instruction;
+                    auto& m=calculated->maneuvers[g.next_maneuver];
+                    if(m.instruction[0])instruction=m.instruction;
+                    if(g.next_maneuver_m<1000)std::snprintf(distance,sizeof(distance),"%.0f m",g.next_maneuver_m);
+                    else std::snprintf(distance,sizeof(distance),"%.1f km",g.next_maneuver_m/1000.0);
+                    // Keep the maneuver line concise; provider text may be long.
+                    if(m.type!=maps::ManeuverType::Arrive&&m.type!=maps::ManeuverType::Roundabout){
+                        render_maneuver_arrow(m.type);lv_obj_set_width(nav_label,264);lv_obj_align(nav_label,LV_ALIGN_RIGHT_MID,0,0);
+                    }
+                    std::snprintf(buf,sizeof(buf),"%s | %.32s\n%.2f km left | %lu min",distance,instruction,g.remaining_m/1000.0,minutes);
+                }else{
+                    std::snprintf(buf,sizeof(buf),"%.2f km left | %lu min\n%s",g.remaining_m/1000.0,minutes,instruction);
                 }
-                std::snprintf(buf,sizeof(buf),"%.2f km | %lu min | %03u deg\n%.60s",g.remaining_m/1000.0,(unsigned long)((uint64_t(g.remaining_s)+59)/60),unsigned(p.bearing)%360,instruction);
                 lv_label_set_text(nav_label,buf);
                 if(!g.guidance.arrived){
                     auto a=map_geometry::screen_point({fix.lat,fix.lon},{lat,lon},s_zoom,MAP_W,MAP_H);
