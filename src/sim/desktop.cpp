@@ -6,6 +6,11 @@
 #include <lvgl.h>
 #include "mock/hardware.hpp"
 #include "mock/SD.h"
+#include "map_playback.hpp"
+#include "../map_gpx.h"
+#include "../map_screen.h"
+#include <cmath>
+#include <cstdlib>
 #include "../layout_config.h"
 #include "../watch_display_geometry.h"
 #include <fstream>
@@ -104,7 +109,8 @@ uint32_t editing_key(SDL_Keycode key){
 }
 int main(int argc,char** argv) {
     bool smoke=false,self_test=false,skip_boot=false,onboarding=false;
-    const char* layout_path=nullptr,*sd_root=nullptr;
+    const char* layout_path=nullptr,*sd_root=nullptr,*gpx_path=nullptr;
+    bool open_maps=false,has_coordinates=false;double latitude=35,longitude=-80;
     for(int i=1;i<argc;++i){
         if(!std::strcmp(argv[i],"--smoke"))smoke=true;
         else if(!std::strcmp(argv[i],"--self-test"))self_test=true;
@@ -112,6 +118,13 @@ int main(int argc,char** argv) {
         else if(!std::strcmp(argv[i],"--onboarding"))onboarding=true;
         else if(!std::strcmp(argv[i],"--layout")&&i+1<argc)layout_path=argv[++i];
         else if(!std::strcmp(argv[i],"--sd-root")&&i+1<argc)sd_root=argv[++i];
+        else if(!std::strcmp(argv[i],"--gpx")&&i+1<argc)gpx_path=argv[++i];
+        else if(!std::strcmp(argv[i],"--maps"))open_maps=true;
+        else if(!std::strcmp(argv[i],"--gps")&&i+2<argc){
+            char *a=nullptr,*b=nullptr;const char* la=argv[++i];const char* lo=argv[++i];
+            latitude=std::strtod(la,&a);longitude=std::strtod(lo,&b);
+            if(a==la||b==lo||*a||*b||!std::isfinite(latitude)||!std::isfinite(longitude)||std::abs(latitude)>90||std::abs(longitude)>180){std::fprintf(stderr,"Invalid GPS coordinates\n");return 1;}has_coordinates=true;
+        }
         else {std::fprintf(stderr,"Unknown option: %s\n",argv[i]);return 1;}
     }
     if(sd_root){
@@ -120,6 +133,7 @@ int main(int argc,char** argv) {
         }
         std::printf("Map fixture folder ready: %s (original files read-only; generated map state persistent)\n",sd_root);
     }
+    if(has_coordinates){sim::hardware.gps_lat=latitude;sim::hardware.gps_lon=longitude;}
     SDL_SetMainReady();
     // Native touch is handled below; disable duplicate synthesized mouse events.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
@@ -144,6 +158,17 @@ int main(int argc,char** argv) {
     preview();
     screen_catalog=lv_screen_active();
     sim::initialize_screens(sim::create_clock());
+    if(gpx_path){
+        std::ifstream f(gpx_path,std::ios::binary);
+        std::vector<maps::RoutePoint> points(maps::route_point_limit);auto data=std::make_unique<maps::GpxData>();
+        data->points=points.data();data->capacity=unsigned(points.size());
+        auto reader=[](void* ctx,uint8_t* out,size_t n)->size_t{auto& in=*static_cast<std::ifstream*>(ctx);in.read(reinterpret_cast<char*>(out),std::streamsize(n));return size_t(in.gcount());};
+        if(!f||maps::parse_gpx(reader,&f,*data)!=maps::GpxStatus::Ready||!data->line_count||
+           !sim::map_playback.load(points.data()+data->lines[0].first,data->lines[0].count)){
+            std::fprintf(stderr,"GPX playback requires a valid continuous first track or route.\n");return 1;
+        }
+        std::printf("GPX loaded: %u points. F8 starts or pauses playback.\n",data->lines[0].count);
+    }
     if(layout_path){
         // Explicit desktop fixture: use the same validated internal-save path.
         std::ifstream f(layout_path,std::ios::binary);
@@ -162,7 +187,7 @@ int main(int argc,char** argv) {
     if(SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window),&bounds)==0 && wx+W+20+panel.width<=bounds.x+bounds.w)
         SDL_SetWindowPosition(panel.window,wx+W+20,wy);
     SDL_RaiseWindow(window);
-    if(!smoke&&!skip_boot)sim::start_boot(onboarding&&!self_test);
+    if(!smoke&&!skip_boot&&!open_maps)sim::start_boot(onboarding&&!self_test);
     SDL_StartTextInput();
     std::size_t screen_count=0;const auto* screens=sim::screens(screen_count);
     unsigned frame=0;bool smoke_ok=true;
@@ -174,6 +199,7 @@ int main(int argc,char** argv) {
     bool contact=false;int captured_button=-1;
     bool power_contact=false;
     power_init();
+    if(open_maps)map_screen_show_gps();
 #ifdef TWATCH_ADDON_SDK
     json_autostart_begin();
 #endif
@@ -272,6 +298,10 @@ int main(int argc,char** argv) {
                 }
                 if(e.key.repeat)continue;
                 if(key==SDLK_F6){panel.show();continue;}
+                if(key==SDLK_F7){sim::hardware.gps_fix=!sim::hardware.gps_fix;continue;}
+                if(key==SDLK_F8){sim::map_playback.toggle();continue;}
+                if(key==SDLK_F9){sim::map_playback.reset();continue;}
+                if(ctrl&&(key==SDLK_UP||key==SDLK_DOWN||key==SDLK_LEFT||key==SDLK_RIGHT)){sim::move_gps(key==SDLK_UP?25:key==SDLK_DOWN?-25:0,key==SDLK_RIGHT?25:key==SDLK_LEFT?-25:0);continue;}
                 if(sim::startup_active())continue;
                 const bool editing=!input_blocked() && sim::text_input_active();
                 if(key==SDLK_F2 || (!editing && key==SDLK_p)){power_down();continue;}
@@ -286,7 +316,7 @@ int main(int argc,char** argv) {
             }
         }
         auto now=SDL_GetTicks(); auto delta=(smoke||self_test)?20u:now-last; last=now;
-        watch.advance(delta); lv_tick_inc(delta);
+        watch.advance(delta); lv_tick_inc(delta);sim::map_playback.tick(std::min(delta,1000u));
         if(sim::startup_active() || ((pressed || back_contact) && !input_blocked()))power_note_activity(lv_tick_get());
         power_tick(lv_tick_get());
         if(back_contact&&!back_fired&&lv_tick_get()-back_at>=1500){

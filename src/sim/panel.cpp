@@ -1,4 +1,7 @@
 #include "panel.hpp"
+#include "map_playback.hpp"
+#include <cstdio>
+#include <cstring>
 #include "../power_manager.h"
 #include "../diagnostics_manager.h"
 #ifdef TWATCH_ADDON_SDK
@@ -54,11 +57,23 @@ bool HardwarePanel::open(lv_display_t* watch_display){
     lv_obj_add_state(sdk,LV_STATE_DISABLED);
 #endif
     auto* reset=lv_button_create(root);lv_label_set_text(lv_label_create(reset),"Reset simulated inputs");
-    lv_obj_add_event_cb(reset,[](lv_event_t* e){hardware.reset_inputs();if(power_screen_off())hardware.watch.set_display_on(false);static_cast<HardwarePanel*>(lv_event_get_user_data(e))->sync();},LV_EVENT_CLICKED,this);
+    lv_obj_add_event_cb(reset,[](lv_event_t* e){map_playback.pause();hardware.reset_inputs();if(power_screen_off())hardware.watch.set_display_on(false);static_cast<HardwarePanel*>(lv_event_get_user_data(e))->sync();},LV_EVENT_CLICKED,this);
     auto* stall=lv_button_create(root);lv_label_set_text(lv_label_create(stall),"Simulate 30s SD stall");
     lv_obj_add_event_cb(stall,[](lv_event_t*){diagnostics_simulate_stall(DiagStage::WardriverSD,30000);},LV_EVENT_CLICKED,nullptr);
+    lv_label_set_text(lv_label_create(root),"MAPS GPS CONTROLS");
+    auto move=[&](const char* title,int direction){
+        auto* b=lv_button_create(root);lv_label_set_text(lv_label_create(b),title);
+        lv_obj_add_event_cb(b,[](lv_event_t* event){int dir=int(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));move_gps(dir==1?25:dir==2?-25:0,dir==3?25:dir==4?-25:0);},LV_EVENT_CLICKED,reinterpret_cast<void*>(intptr_t(direction)));
+    };
+    move("North +25 m",1);move("South +25 m",2);move("East +25 m",3);move("West +25 m",4);
+    auto* playback=lv_button_create(root);lv_label_set_text(lv_label_create(playback),"GPX Play / Pause (F8)");
+    lv_obj_add_event_cb(playback,[](lv_event_t*){map_playback.toggle();},LV_EVENT_CLICKED,nullptr);
+    auto* rewind=lv_button_create(root);lv_label_set_text(lv_label_create(rewind),"Reset GPX (F9)");
+    lv_obj_add_event_cb(rewind,[](lv_event_t*){map_playback.reset();},LV_EVENT_CLICKED,nullptr);
+    auto* speed=slider("GPX speed (km/h)",120);lv_slider_set_range(speed,1,120);lv_slider_set_value(speed,5,LV_ANIM_OFF);
+    lv_obj_add_event_cb(speed,[](lv_event_t* e){map_playback.set_speed(lv_slider_get_value(static_cast<lv_obj_t*>(lv_event_get_target(e))));},LV_EVENT_VALUE_CHANGED,nullptr);
     auto* note=lv_label_create(root);lv_obj_set_width(note,370);lv_label_set_long_mode(note,LV_LABEL_LONG_WRAP);
-    lv_label_set_text(note,"GPS/SD changes appear when the original UI refreshes or reopens. No real devices, files or radio traffic. Close hides this panel; F6 reopens it.");
+    lv_label_set_text(note,"GPS/SD changes appear when the original UI refreshes or reopens. Host map inputs are read-only; generated map state may persist. Close hides this panel; F6 reopens it.");
     sync();lv_display_set_default(watch_display);return true;
 }
 void HardwarePanel::changed(lv_event_t* e){
@@ -89,7 +104,8 @@ void HardwarePanel::sync(){
 #ifdef TWATCH_ADDON_SDK
     check(sdk,addon_sdk_enabled());
 #endif
-    lv_label_set_text_fmt(summary,"Battery %d%% | Brightness %d%%\nGPS %s | %d satellites\nCPU %lu MHz (%s)",hardware.watch.battery(),hardware.watch.brightness()*100/255,hardware.gps_fix?"fix":"no fix",hardware.satellites,(unsigned long)getCpuFrequency(),cpuAutomaticEnabled()?"Auto, simulated":"simulated");
+    char info[240];std::snprintf(info,sizeof(info),"Battery %d%% | Brightness %d%%\nGPS %s | %d satellites\nCPU %lu MHz (%s)\n%.6f, %.6f | GPX %s",hardware.watch.battery(),hardware.watch.brightness()*100/255,hardware.gps_fix?"fix":"no fix",hardware.satellites,(unsigned long)getCpuFrequency(),cpuAutomaticEnabled()?"Auto, simulated":"simulated",hardware.gps_lat,hardware.gps_lon,map_playback.running()?"playing":map_playback.ready()?"paused":"none");
+    if(std::strcmp(lv_label_get_text(summary),info))lv_label_set_text(summary,info);
 }
 bool HardwarePanel::event(const SDL_Event& e){
     Uint32 target=0;
