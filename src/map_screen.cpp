@@ -1290,6 +1290,7 @@ void map_screen_observation(double lat,double lon){
 }
 
 void map_screen_history(double lat,double lon){
+    service_session=service_view_only=false;
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
     map_screen_focus(lat,lon);history_origin=true;
 }
@@ -1305,7 +1306,7 @@ void map_screen_manager_return(bool applied){
 maps::MapServiceStatus maps::maps_open(const MapLaunchRequest& q){
     if(!valid_map_launch(q))return MapServiceStatus::Invalid;
     if(!tool_policy_enabled("tool:gps/map")||power_screen_locked()||power_screen_off()||power_shutting_down())return MapServiceStatus::Denied;
-    if(route_job_pending())return MapServiceStatus::Busy;
+    if(route_job_pending()||(service_session&&service_caller==MapCaller::Addon&&q.caller!=MapCaller::Addon))return MapServiceStatus::Busy;
     service_clear();calculate_reset();route_reset();
     if(q.intent==MapIntent::Open){has_target=false;map_screen_show_gps();}
     else{
@@ -1347,3 +1348,5 @@ maps::MapServiceStatus maps::maps_navigate(const MapNavigationRequest& q){
     }
     return MapServiceStatus::Ready;
 }
+
+bool map_screen_addon_session(){return service_session&&service_caller==maps::MapCaller::Addon&&service_epoch==vault::session_epoch();}

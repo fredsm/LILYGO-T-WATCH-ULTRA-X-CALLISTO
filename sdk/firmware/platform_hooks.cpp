@@ -7,6 +7,10 @@
 #include "event_manager.h"
 #include "power_manager.h"
 #include "pin_lock_screen.h"
+#include "map_screen.h"
+#include "map_search_screen.h"
+#include "map_saved_places_screen.h"
+#include "map_manager_screen.h"
 #ifdef TWATCH_SIMULATOR
 #include "tools_screen.h"
 #include "settings_screen.h"
@@ -109,7 +113,7 @@ void addon_sdk_ui_tick(){
     if(locked||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
     else for(auto& a:hosts)if(a.host){
         a.hidden=false;
-        if(a.renderer->maps_handoff()){a.host->ui_visibility(false);continue;}
+        if(a.renderer->maps_handoff()){if(!map_screen_addon_session())a.host->request_exit();a.host->ui_visibility(false);continue;}
         if(a.renderer->has_scene()&&!a.renderer->scene_active()&&
            !a.host->runtime.ui.detaching(a.host->runtime.ui.foreground()))a.host->request_exit();
         a.host->ui_visibility(true);

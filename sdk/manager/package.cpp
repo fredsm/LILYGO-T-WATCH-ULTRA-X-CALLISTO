@@ -57,7 +57,7 @@ bool read_tool(Reader& r,Tool& t){
             case 8:{
                 const char*const perms[]={"power.read","time.read","sensors.read","gps.read","storage.private","network.https","bluetooth.managed","lora.managed","audio.managed","notifications","background","diagnostics.read","maps.open","maps.read","maps.personal.read"};
                 const tw_permissions masks[]={TW_PERM_POWER_READ,TW_PERM_TIME_READ,TW_PERM_SENSORS_READ,TW_PERM_GPS_READ,TW_PERM_STORAGE_PRIVATE,TW_PERM_NETWORK_HTTPS,TW_PERM_BLUETOOTH,TW_PERM_LORA,TW_PERM_AUDIO,TW_PERM_NOTIFICATIONS,TW_PERM_BACKGROUND,TW_PERM_DIAGNOSTICS,TW_PERM_MAPS_OPEN,TW_PERM_MAPS_READ,TW_PERM_MAPS_PERSONAL_READ};
-                return r.array(0,12,[&]{std::string s;if(!r.str(s,32))return false;for(unsigned k=0;k<12;++k)if(s==perms[k]){if(t.requested&masks[k])return false;t.requested|=masks[k];return true;}return false;});
+                return r.array(0,15,[&]{std::string s;if(!r.str(s,32))return false;for(unsigned k=0;k<sizeof(perms)/sizeof(perms[0]);++k)if(s==perms[k]){if(t.requested&masks[k])return false;t.requested|=masks[k];return true;}return false;});
             }
             case 10:return r.array(1,4,[&]{
                 std::string origin;sdk::Authority a{};

@@ -71,6 +71,7 @@ int main(){
     CHECK(seconds&&day&&lv_obj_get_y(lv_obj_get_parent(day))-lv_obj_get_y(lv_obj_get_parent(seconds))==48);
     sim::show_home();
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
+    CHECK(panel_api_dispatch(false,"/api/maps/status","").status==403);
     radio_control_set_mode(RadioKind::Wifi,RadioMode::Auto);radio_control_tick();radio_control_tick();
     CHECK(!webpanel_start_mode(PanelMode::AccessPoint)); // default PIN is not enough
     webpanel_screen_show();
@@ -196,6 +197,13 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/stopwatch/pause","").status==200);
     CHECK(panel_api_dispatch(true,"/api/stopwatch/reset","").status==200);
     CHECK(panel_api_dispatch(false,"/api/gps/status","").status==200);
+    CHECK(panel_api_dispatch(false,"/api/maps/status","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/maps/show","91,0").status==400);
+    CHECK(panel_api_dispatch(true,"/api/maps/navigate","0,0\n4,1").status==400);
+    CHECK(panel_api_dispatch(true,"/api/maps/personal-search","Home").status==403);
+    CHECK(panel_api_dispatch(true,"/api/maps/place","1").status==403);
+    CHECK(panel_api_dispatch(true,"/api/maps/result","1").status==404);
+    CHECK(panel_api_dispatch(true,"/api/maps/cancel","1").status==404);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","2").status==400);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","0").status==200);
     const auto mic=std::to_string(unsigned(ToolId::Mic));
