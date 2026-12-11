@@ -169,27 +169,31 @@ int main(){
  meshtastic_set_announce(false,600000);CHECK(meshtastic_position_sharing_enabled()&&meshtastic_telemetry_enabled());
  gps_screen_power_off();CHECK(!meshtastic_position_sharing_enabled()&&!gps_manager_powered());
  meshtastic_set_active(false);meshtastic_set_telemetry(false);meshtastic_set_announce(true,600000);
- // Offline destination navigation and GPS lifecycle.
+ // Offline destination navigation and GPS lifecycle through the floating controls.
+ auto map_menu=[](){sample(347,439,true);sample(347,439,false);pump(100);return label(lv_screen_active(),"MAPS MENU",true)!=nullptr;};
+ auto destination=[&](){return map_menu()&&click("Destination");};
  map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
- CHECK(click("Pin center"));CHECK(label(lv_screen_active(),"Near target"));
- CHECK(click("Clear pin"));CHECK(label(lv_screen_active(),"Pick point",true));
- CHECK(click("Pick point"));CHECK(label(lv_screen_active(),"Tap destination on map"));
+ CHECK(destination());CHECK(click("Pin map center"));CHECK(label(lv_screen_active(),"Near target"));
+ CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));
+ CHECK(label(lv_screen_active(),"Tap destination"));
  // Drag while picking must pan without selecting or leaving GPS map.
  sample(205,290,true);for(int i=1;i<7;i++)sample(205+i*9,290,true);sample(259,290,false);pump(100);
- CHECK(map_screen_is_active());CHECK(label(lv_screen_active(),"Tap destination on map"));
+ CHECK(map_screen_is_active());CHECK(label(lv_screen_active(),"Tap destination"));
  sample(255,250,true);sample(255,250,false);pump(100);
- CHECK(label(lv_screen_active(),"Clear pin",true));CHECK(label(lv_screen_active(),"Direct"));
- CHECK(click("Clear pin"));CHECK(click("Pick point"));CHECK(click("Cancel"));CHECK(label(lv_screen_active(),"Pick point",true));
+ CHECK(!label(lv_screen_active(),"Tap destination"));CHECK(label(lv_screen_active(),"Direct"));
+ CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));CHECK(map_screen_gps_back());pump(100);CHECK(!label(lv_screen_active(),"Tap destination"));
  map_screen_focus(35.001,-80.0);pump();
  CHECK(label(lv_screen_active(),"111 m | 000"));CHECK(label(lv_screen_active(),"North up"));
  sim::hardware.gps_fix=false;pump(1200);CHECK(label(lv_screen_active(),"Waiting for GPS fix"));CHECK(!label(lv_screen_active(),"111 m |"));
  sim::hardware.gps_fix=true;pump(1200);CHECK(label(lv_screen_active(),"111 m |"));
- CHECK(click("Region"));CHECK(label(lv_screen_active(),"35.0000, -80.0000"));
- screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));
- CHECK(click("Clear pin"));sim::show_home();CHECK(!gps_manager_powered());
+ CHECK(map_menu());CHECK(click("Go to map region"));
+ screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));pump(100);
+ CHECK(destination());CHECK(click("Clear destination"));sim::show_home();CHECK(!gps_manager_powered());
  // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
- SD.mkdir("/map/4");map_screen_show_gps();pump();CHECK(click("+"));CHECK(label(lv_screen_active(),"z4"));pump(1000);CHECK(label(lv_screen_active(),"No tiles for this view"));
- CHECK(click("-"));CHECK(label(lv_screen_active(),"z2"));sim::show_home();CHECK(!gps_manager_powered());
+ SD.mkdir("/map/4");map_screen_show_gps();pump();
+ CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Zoom slider: OFF"));CHECK(click("Zoom level: OFF"));CHECK(map_screen_gps_back());pump(100);
+ sample(378,191,true);sample(378,191,false);pump(100);CHECK(label(lv_screen_active(),"z4",true));pump(1000);CHECK(label(lv_screen_active(),"No tiles for this view"));
+ sample(378,311,true);sample(378,311,false);pump(100);CHECK(label(lv_screen_active(),"z2",true));sim::show_home();CHECK(!gps_manager_powered());
  // Opening Scanner must not activate either radio. Each explicit scan is
  // stoppable in both phases, on screen unload/idle, and at the time limit.
  CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(!wifi_beacon_active());CHECK(!ble_scan_active());
