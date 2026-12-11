@@ -18,10 +18,10 @@ inline uint32_t micros(){
 inline uint32_t millis() { return lv_tick_get(); }
 struct SimGpsValue {
  bool isValid() const {return sim::hardware.gps_fix;} unsigned long age() const {return 0;}
- double lat() const {return 35.0;} double lng() const {return -80.0;}
+ double lat() const {return sim::hardware.gps_lat;} double lng() const {return sim::hardware.gps_lon;}
  int year() const {return 2026;} int month() const {return 1;} int day() const {return 1;}
  int hour() const {return 12;} int minute() const {return 0;} int second() const {return 0;}
- unsigned long value() const {return sim::hardware.satellites;} double meters() const {return 220;} double kmph() const {return 0;} double deg() const {return 0;}
+ unsigned long value() const {return sim::hardware.satellites;} double meters() const {return 220;} double kmph() const {return sim::hardware.gps_speed;} double deg() const {return sim::hardware.gps_course;}
 };
 struct SimGps {SimGpsValue location,date,time,satellites,altitude,speed,course;};
 struct SimRtc {
