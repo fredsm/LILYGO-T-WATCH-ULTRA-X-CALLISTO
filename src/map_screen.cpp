@@ -76,11 +76,11 @@ static lv_obj_t *status_label;
 static lv_obj_t *credit_label;
 static lv_obj_t *zoom_in_btn, *zoom_out_btn, *recentre_btn;
 static lv_obj_t *pin_dot,*pin_label,*route_line,*nav_badge,*nav_label,*crosshair,*nav_arrow;
-static lv_obj_t *menu_btn,*destination_btn,*recalc_btn,*zoom_slider,*map_modal=nullptr;
+static lv_obj_t *menu_btn,*destination_btn,*recalc_btn,*zoom_slider,*map_modal=nullptr,*modal_guard=nullptr;
 static bool show_zoom=false,show_coords=false,show_zoom_level=false,show_search=true,show_destination=true,show_recenter=true,double_tap=true,follow_on_open=true;
 static uint32_t last_map_tap=0;static bool tap_pending=false;
 static lv_point_t last_tap_point{};
-static void map_modal_close(){if(map_modal){lv_obj_delete(map_modal);map_modal=nullptr;}}
+static void map_modal_close(){if(map_modal){lv_obj_delete(map_modal);map_modal=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
 static void open_map_menu();static void open_destination();static void open_map_settings();
 static void open_saved_routes();static void on_calculate(lv_event_t*);
 static void open_location_actions(map_geometry::Coordinate);
@@ -122,7 +122,27 @@ static lv_obj_t* route_picker=nullptr;
 static uint32_t last_guidance_ms=0;
 static uint32_t overlay_retry_at=0;
 static lv_obj_t *calculate_panel=nullptr,*graph_field=nullptr,*graph_keyboard=nullptr;
-static bool routing_settings=false;
+static bool routing_settings=false,direct_suspended=false;
+static lv_obj_t* secondary_screen=nullptr;
+static uint32_t secondary_epoch=0,secondary_media=0;
+static bool secondary_launch=false;
+static bool secondary_valid(){
+    return secondary_screen&&lv_screen_active()==secondary_screen&&
+        secondary_epoch==vault::session_epoch()&&secondary_media==storage_stats().media_generation&&
+        !power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/map");
+}
+static void secondary_begin(){
+    secondary_launch=true;secondary_epoch=vault::session_epoch();secondary_media=storage_stats().media_generation;
+}
+static void secondary_end(){
+    secondary_launch=false;secondary_screen=lv_screen_active()!=map_screen?lv_screen_active():nullptr;
+}
+static void secondary_open(void(*show)()){
+    secondary_begin();show();secondary_end();
+}
+static void secondary_save(double lat,double lon){
+    secondary_begin();saved_places_save_coordinate(lat,lon);secondary_end();
+}
 static maps::CalculatedRoute* calculated=nullptr;
 static float* calculated_cumulative=nullptr;
 static maps::CalculatedGuidance calculated_guidance{};
@@ -615,7 +635,7 @@ static void render_maneuver_arrow(maps::ManeuverType t){
 }
 
 static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot& fix,bool live){
-    const bool guidance_visible=gps_origin&&(has_target||calculated_active||selected_route>=0||picking);
+    const bool guidance_visible=gps_origin&&((has_target&&!direct_suspended)||calculated_active||selected_route>=0||picking);
     show_obj(nav_badge,guidance_visible||observation_origin);
     show_obj(search_btn,gps_origin&&show_search&&!guidance_visible);
     show_obj(destination_btn,gps_origin&&show_destination&&!guidance_visible);
@@ -647,6 +667,7 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
         lv_obj_set_pos(pin_label,int(dest.x)-23,int(dest.y)+10);
         show_obj(pin_dot,true);show_obj(pin_label,true);
     }
+    if(direct_suspended)return;
     if(!live){lv_label_set_text(nav_label,"Target set • Waiting for GPS fix");return;}
     auto start=map_geometry::screen_point({fix.lat,fix.lon},center,s_zoom,MAP_W,MAP_H);
     if(map_geometry::clip_wrapped(start,dest,s_zoom,MAP_W,MAP_H)){
@@ -1001,7 +1022,7 @@ static void on_tile_timer(lv_timer_t *)
         if(map_screen_is_active()){map_screen_stop();if(!power_screen_locked()&&!power_screen_off())gps_tools_return();return;}
     }
     if(power_screen_locked()||power_screen_off()){map_modal_close();tap_pending=false;picking=false;}
-    if(power_screen_locked()||power_screen_off()||!map_screen_is_active()){if(service_marker_count||service_line_count){service_clear();if(overlay_layer)lv_obj_invalidate(overlay_layer);}}
+    if(power_screen_locked()||power_screen_off()||(!map_screen_is_active()&&!secondary_valid())){if(service_marker_count||service_line_count){service_clear();if(overlay_layer)lv_obj_invalidate(overlay_layer);}}
     if(service_calculate_pending){
         if(!map_screen_is_active()||power_screen_locked()||power_screen_off()||!service_session||service_epoch!=vault::session_epoch()||!tool_policy_enabled("tool:gps/map")){
             service_calculate_pending=false;
@@ -1021,13 +1042,18 @@ static void on_tile_timer(lv_timer_t *)
             }
         }
     }
-    calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/map")&&gps_origin);
+    if(secondary_screen&&!secondary_valid()){secondary_screen=nullptr;map_screen_stop();}
+    bool suspended=secondary_valid();
+    if(suspended){
+        maps::RoutingStatus status;maps::CalculatedRoute* r=nullptr;maps::NamedRouteList* list=nullptr;
+        if(maps::route_job_poll(status,r,list)){std::free(r);std::free(list);named_job=false;discard_calculation=false;calculate_store=-1;recalculate_pending=false;}
+    }else calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/map")&&gps_origin);
     if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
         bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
         if(has_view||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
-        if(overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}maps::overlay_poll();
+        if(!suspended&&overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}if(!suspended)maps::overlay_poll();
         return;
     }
     auto stats=storage_stats();
@@ -1054,7 +1080,7 @@ static void on_timer(lv_timer_t *)
 // ---- layout ----------------------------------------------------------------
 
 static void set_target(map_geometry::Coordinate c){
-    calculate_reset();route_reset();target=c;has_target=true;picking=false;refresh(false);
+    calculate_reset();route_reset();direct_suspended=false;target=c;has_target=true;picking=false;refresh(false);
 }
 static void on_trails(lv_event_t*){
     if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return;}
@@ -1129,8 +1155,8 @@ static void named_render(){
         button("Save current route as...",[](lv_event_t*){named_edit=NamedEdit::Save;named_draft[0]=0;calculate_message="";calculate_render();});
         if(loaded_name[0]){
             char info[150];std::snprintf(info,sizeof(info),"%s | %s\n%.2f km | %lu min",loaded_name,maps::travel_profile_name(calculated->profile),calculated->distance_m/1000.0,(unsigned long)((uint64_t(calculated->duration_s)+59)/60));label(info);
-            button("Preview loaded route",[](lv_event_t*){calculated_active=false;has_target=false;calculated_tick=0;s_manual_pan=true;auto c=maps::route_coordinate(calculated->points[0]);s_view_lat=c.lat;s_view_lon=c.lon;calculate_close();refresh(true);});
-            button("Start guidance",[](lv_event_t*){target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;route_reset();calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;calculated_active=true;s_manual_pan=false;calculate_close();refresh(true);});
+            button("Preview loaded route",[](lv_event_t*){calculated_active=false;direct_suspended=true;calculated_tick=0;s_manual_pan=true;auto c=maps::route_coordinate(calculated->points[0]);s_view_lat=c.lat;s_view_lon=c.lon;calculate_close();refresh(true);});
+            button("Start guidance",[](lv_event_t*){target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;direct_suspended=false;route_reset();calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;calculated_active=true;s_manual_pan=false;calculate_close();refresh(true);});
         }
     }
     if(named_selected[0]){
@@ -1182,11 +1208,11 @@ static void calculate_render(){
             char summary[120];std::snprintf(summary,sizeof(summary),"%s | %.2f km | %lu min",maps::travel_profile_name(calculated->profile),calculated->distance_m/1000.0,(unsigned long)((uint64_t(calculated->duration_s)+59)/60));label(summary);
             button(calculated_active?"Stop guidance":"Start guidance",[](lv_event_t*){
                 if(!calculated||!calculated_cumulative)return;
-                if(calculated_active){calculated_active=false;calculated_tick=0;has_target=false;}
-                else{route_reset();target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;calculated_active=true;s_manual_pan=false;}
+                if(calculated_active){calculated_active=false;calculated_tick=0;direct_suspended=true;}
+                else{route_reset();target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;direct_suspended=false;calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;calculated_active=true;s_manual_pan=false;}
                 calculate_close();refresh(true);
             });
-            button("Preview route",[](lv_event_t*){calculated_active=false;has_target=false;calculated_tick=0;auto c=maps::route_coordinate(calculated->points[0]);s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;calculate_close();refresh(true);});
+            button("Preview route",[](lv_event_t*){calculated_active=false;direct_suspended=true;calculated_tick=0;auto c=maps::route_coordinate(calculated->points[0]);s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;calculate_close();refresh(true);});
             if(calculated_active&&calculated_guidance.recalculate_available)button("Recalculate",[](lv_event_t*){calculate_close();start_manual_recalculate();refresh(true);});
             button("Save route",[](lv_event_t*){open_saved_routes();});
             button("Clear calculated route",[](lv_event_t*){calculated_clear();has_target=false;calculate_message="";calculate_close();refresh(true);});
@@ -1342,6 +1368,7 @@ static void modal_row(const char* text,lv_event_cb_t cb){
 }
 static void modal_begin(const char* title){
     map_modal_close();tap_pending=false;
+    modal_guard=lv_obj_create(map_screen);lv_obj_remove_style_all(modal_guard);lv_obj_set_size(modal_guard,MAP_W,MAP_H);lv_obj_set_pos(modal_guard,0,0);lv_obj_clear_flag(modal_guard,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));lv_obj_add_flag(modal_guard,LV_OBJ_FLAG_CLICKABLE);
     map_modal=lv_obj_create(map_screen);lv_obj_set_size(map_modal,340,408);lv_obj_center(map_modal);
     lv_obj_set_style_bg_color(map_modal,lv_color_hex(0x09141E),0);lv_obj_set_style_bg_opa(map_modal,LV_OPA_COVER,0);
     lv_obj_set_style_radius(map_modal,18,0);lv_obj_set_style_border_width(map_modal,1,0);lv_obj_set_style_border_color(map_modal,lv_color_hex(0x375A6B),0);
@@ -1349,7 +1376,7 @@ static void modal_begin(const char* title){
     lv_obj_clear_flag(map_modal,LV_OBJ_FLAG_GESTURE_BUBBLE);modal_label(title);
 }
 static void open_saved_routes(){
-    map_modal_close();if(!calculate_panel)on_calculate(nullptr);if(!calculate_panel)return;
+    routing_settings=false;map_modal_close();if(!calculate_panel)on_calculate(nullptr);if(!calculate_panel)return;
     if(maps::route_job_pending()||service_calculate_pending)return;
     named_manager=true;named_epoch=vault::session_epoch();named_media=storage_stats().media_generation;
     calculate_message="";if(!named_submit(maps::RouteStoreAction::List))calculate_message="List unavailable.";calculate_render();
@@ -1357,14 +1384,14 @@ static void open_saved_routes(){
 static void open_map_menu(){
     modal_begin("MAPS MENU");
     if(gps_origin){
-        modal_row("Search",[](lv_event_t*){map_modal_close();map_search_show();});
+        modal_row("Search",[](lv_event_t*){map_modal_close();secondary_open(map_search_show);});
         modal_row("Destination",[](lv_event_t*){open_destination();});
-        if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Saved Places",[](lv_event_t*){map_modal_close();saved_places_show_from_map();});
+        if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Saved Places",[](lv_event_t*){map_modal_close();secondary_open(saved_places_show_from_map);});
         modal_row("Route",[](lv_event_t*){map_modal_close();on_calculate(nullptr);});
         modal_row("Saved Routes",[](lv_event_t*){open_saved_routes();});
         modal_row("Trails",[](lv_event_t*){map_modal_close();on_trails(nullptr);});
     }
-    modal_row("Map Manager",[](lv_event_t*){map_modal_close();map_manager_show();});
+    modal_row("Map Manager",[](lv_event_t*){map_modal_close();secondary_open(map_manager_show);});
     if(has_region)modal_row("Go to map region",[](lv_event_t*){map_modal_close();on_region(nullptr);});
     modal_row("Map Settings",[](lv_event_t*){open_map_settings();});
     modal_row("Back to map",[](lv_event_t*){map_modal_close();});
@@ -1385,16 +1412,16 @@ static void open_coordinate_entry(){
 }
 static void open_destination(){
     modal_begin("DESTINATION");
-    modal_row("Search location",[](lv_event_t*){map_modal_close();map_search_show();});
-    if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Saved place",[](lv_event_t*){map_modal_close();saved_places_show_from_map();});
-    modal_row("Waypoint search",[](lv_event_t*){map_modal_close();map_search_show();});
+    modal_row("Search location",[](lv_event_t*){map_modal_close();secondary_open(map_search_show);});
+    if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Saved place",[](lv_event_t*){map_modal_close();secondary_open(saved_places_show_from_map);});
+    modal_row("Waypoint search",[](lv_event_t*){map_modal_close();secondary_open(map_search_show);});
     modal_row("Pin map center",[](lv_event_t*){map_modal_close();set_target({s_last_lat,s_last_lon});});
     modal_row("Pick on map",[](lv_event_t*){map_modal_close();picking=true;refresh(false);});
     modal_row("Enter coordinates",[](lv_event_t*){open_coordinate_entry();});
     if(has_target){
-        modal_row("Direct navigation",[](lv_event_t*){map_modal_close();calculate_reset();route_reset();refresh(true);});
+        modal_row("Direct navigation",[](lv_event_t*){map_modal_close();calculate_reset();route_reset();direct_suspended=false;refresh(true);});
         modal_row("Calculate route",[](lv_event_t*){map_modal_close();on_calculate(nullptr);});
-        if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Save destination",[](lv_event_t*){map_modal_close();saved_places_save_coordinate(target.lat,target.lon);});
+        if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Save destination",[](lv_event_t*){map_modal_close();secondary_save(target.lat,target.lon);});
         modal_row("Clear destination",[](lv_event_t*){map_modal_close();calculate_reset();route_reset();has_target=picking=false;refresh(true);});
     }
     modal_row("Back to map",[](lv_event_t*){map_modal_close();});
@@ -1403,7 +1430,7 @@ static void open_location_actions(map_geometry::Coordinate c){
     static map_geometry::Coordinate location;location=c;
     modal_begin("MAP LOCATION");char coords[64];std::snprintf(coords,sizeof(coords),"%.5f, %.5f",c.lat,c.lon);modal_label(coords);
     modal_row("Set destination",[](lv_event_t*){map_modal_close();set_target(location);});
-    if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Save place",[](lv_event_t*){map_modal_close();saved_places_save_coordinate(location.lat,location.lon);});
+    if(tool_policy_enabled("tool:gps/savedplaces"))modal_row("Save place",[](lv_event_t*){map_modal_close();secondary_save(location.lat,location.lon);});
     modal_row("Back to map",[](lv_event_t*){map_modal_close();});
 }
 static void open_map_settings(){
@@ -1555,7 +1582,7 @@ void map_screen_create()
     lv_obj_set_style_text_color(nav_label,lv_color_hex(0xFFDA45),0);lv_obj_set_style_text_font(nav_label,&lv_font_montserrat_16,0);lv_obj_set_style_text_align(nav_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_center(nav_label);
     nav_arrow=lv_line_create(nav_badge);lv_obj_set_size(nav_arrow,50,50);lv_obj_align(nav_arrow,LV_ALIGN_LEFT_MID,0,0);
     lv_obj_set_style_line_color(nav_arrow,lv_color_hex(0xFFDA45),0);lv_obj_set_style_line_width(nav_arrow,3,0);lv_obj_clear_flag(nav_arrow,LV_OBJ_FLAG_CLICKABLE);show_obj(nav_arrow,false);
-    search_btn=floating_button(184,34,132,42,[](lv_event_t*){map_search_show();});icon_art(search_btn,MapIcon::Search,true);
+    search_btn=floating_button(184,34,132,42,[](lv_event_t*){secondary_open(map_search_show);});icon_art(search_btn,MapIcon::Search,true);
     destination_btn=floating_button(324,38,42,42,[](lv_event_t*){open_destination();});icon_art(destination_btn,MapIcon::Destination);
     recentre_btn=floating_button(183,442,44,44,on_recentre);icon_art(recentre_btn,MapIcon::Recenter);
     menu_btn=floating_button(324,416,46,46,[](lv_event_t*){open_map_menu();});icon_art(menu_btn,MapIcon::Menu);
@@ -1586,7 +1613,16 @@ void map_screen_create()
         open_location_actions(map_geometry::at_screen({double(p.x),double(p.y)},{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H));
     },LV_EVENT_LONG_PRESSED,nullptr);
     lv_obj_add_event_cb(map_screen, on_gesture, LV_EVENT_GESTURE, NULL);
-    lv_obj_add_event_cb(map_screen,[](lv_event_t*){map_screen_stop();hide_tiles();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(map_screen,[](lv_event_t*){
+        if(secondary_launch){
+            map_modal_close();tap_pending=false;picking=false;service_calculate_pending=false;
+            if(maps::route_job_pending()){maps::route_job_cancel();discard_calculation=true;}
+            calculate_close();if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}
+            calculated_tick=last_guidance_ms=0;calculated_guidance=maps::CalculatedGuidance{};
+            gps_manager_release(GpsClient::Map);
+        }else map_screen_stop();
+        hide_tiles();
+    },LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     // Press-and-drag panning runs alongside swipe-nav. Fast directional
     // flicks still fire LV_EVENT_GESTURE for nav; slow drags accumulate
     // in on_pan via the indev vector.
@@ -1612,8 +1648,8 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}gps_manager_acquire(GpsClient::Map);show_map();}
+void map_screen_show(){secondary_screen=nullptr;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
+void map_screen_show_gps(){secondary_screen=nullptr;if(!tool_policy_enabled("tool:gps/map"))return;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}gps_manager_acquire(GpsClient::Map);show_map();}
 bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(map_modal){map_modal_close();return true;}if(picking){picking=false;refresh(false);return true;}if(calculate_panel){if(!maps::route_job_pending()&&!service_calculate_pending){if(calculate_edit){calculate_edit=false;calculate_render();return true;}if(routing_settings){routing_settings=false;calculate_render();return true;}if(named_manager){if(named_edit!=NamedEdit::None){named_edit=NamedEdit::None;calculate_render();return true;}if(named_selected[0]){named_selected[0]=0;calculate_render();return true;}named_clear();calculate_render();return true;}}service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculate_close();return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
     auto caller=service_caller;service_session=service_view_only=false;
     if(service_epoch!=vault::session_epoch()){gps_tools_return();return true;}
@@ -1631,10 +1667,10 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
-    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;calculate_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
+    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;secondary_screen=nullptr;calculate_reset();route_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;direct_suspended=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();configure_sources();media_generation=storage_stats().media_generation;detect_zooms();
@@ -1679,10 +1715,10 @@ void map_screen_history(double lat,double lon){
 }
 
 void map_screen_manager_return(bool applied){
+    bool resume=secondary_valid();secondary_screen=nullptr;
+    if(!resume){map_screen_stop();}
     if(gps_origin)gps_manager_acquire(GpsClient::Map);
-    route_reset();maps::overlay_cancel();overlay_requested=false;
-    maps::invalidate_scope_index(); // returning from manager always refreshes filesystem metadata
-    if(applied){s_manual_pan=false;}
+    if(applied||!resume){route_reset();maps::overlay_cancel();overlay_requested=false;maps::invalidate_scope_index();}
     show_map();
 }
 
