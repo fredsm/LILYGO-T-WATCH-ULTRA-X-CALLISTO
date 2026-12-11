@@ -1,6 +1,7 @@
 #include "../../src/map_routing_graph.h"
 #include "../../src/map_native_route.h"
 #include "../../src/map_route_job.h"
+#include "../../src/map_route_store.h"
 #include <cstdlib>
 #include <utility>
 #include "../../src/storage_manager.h"
@@ -40,6 +41,12 @@ int main(){
     CHECK(route_job_start_native(path,q));CHECK(route_job_pending());CHECK(!route_job_start_native(path,q));
     RoutingStatus status;CalculatedRoute* result=nullptr;CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);std::free(result);
     storage_sim_defer(true);CHECK(route_job_start_native(path,q));route_job_cancel();CHECK(storage_sim_pump());CHECK(route_job_poll(status,result)&&status==RoutingStatus::Cancelled&&!result);storage_sim_defer(false);
+    CHECK(route_job_start_auto(q,false));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);
+    CHECK(save_last_route(*result));std::free(result);
+    CHECK(route_job_start_store(RouteStoreAction::Load));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result&&result->distance_m==2300);
+    CHECK(route_job_start_store(RouteStoreAction::Save,result));std::free(result);CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&!result);
+    CHECK(route_job_start_store(RouteStoreAction::Delete));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&!result);
+    CHECK(route_job_start_store(RouteStoreAction::Load));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Unavailable&&!result);
     CHECK(load_routing_graph(path,graph,[](void*){return true;})==GraphStatus::Cancelled&&!graph.nodes);
     data[28]^=1;CHECK(write(false));CHECK(load_routing_graph(path,graph)==GraphStatus::Invalid&&!graph.nodes);
     put(data+24,2);CHECK(write(true));CHECK(load_routing_graph(path,graph)==GraphStatus::Invalid&&!graph.edges);

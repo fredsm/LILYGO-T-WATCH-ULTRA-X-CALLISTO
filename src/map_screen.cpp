@@ -111,15 +111,17 @@ static void calculated_clear(){
     if(overlay_layer)lv_obj_invalidate(overlay_layer);
 }
 static maps::TravelProfile calculate_profile=maps::TravelProfile::Hiking;
-static bool calculate_remote=false,calculate_avoid=false,calculate_trails=true,calculate_edit=false;
+static unsigned calculate_engine=0; // Auto, native, delegated
+static bool calculate_fallback=false,calculate_avoid=false,calculate_trails=true,calculate_edit=false;
+static int calculate_store=-1;
 static char calculate_graph[192]="/maps/index/routing/region.rg1";
 static const char* calculate_message="";
 static uint32_t calculate_id=0;
 static void calculate_render();
 static void calculate_close(){if(calculate_panel){lv_obj_delete(calculate_panel);calculate_panel=nullptr;}graph_field=graph_keyboard=nullptr;calculate_edit=false;}
-static void calculate_reset(){maps::route_job_cancel();calculated_clear();calculate_close();calculate_message="";}
+static void calculate_reset(){maps::route_job_cancel();calculated_clear();calculate_close();calculate_message="";calculate_store=-1;}
 static void calculate_poll(bool active){
-    if(!active||!gps_manager_powered()){
+    if(!active||(!gps_manager_powered()&&calculate_store<0)){
         if(maps::route_job_pending())maps::route_job_cancel();
         if(!active)calculate_reset();else if(calculated_active)calculated_clear();
     }
@@ -129,7 +131,13 @@ static void calculate_poll(bool active){
     maps::RoutingStatus status;maps::CalculatedRoute* result=nullptr;
     if(!maps::route_job_poll(status,result))return;
     if(!active){std::free(result);return;}
+    int action=calculate_store;calculate_store=-1;
+    if(action>=0&&action!=int(maps::RouteStoreAction::Load)){
+        std::free(result);calculate_message=status==maps::RoutingStatus::Ready?(action==int(maps::RouteStoreAction::Save)?"Route saved locally.":"Saved route deleted."):maps::routing_status_name(status);
+        if(calculate_panel)calculate_render();return;
+    }
     calculated_clear();calculated=result;calculate_message=maps::routing_status_name(status);
+    if(action==int(maps::RouteStoreAction::Load)&&calculated){route_reset();target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;picking=false;}
     calculated_epoch=vault::session_epoch();calculated_media=storage_stats().media_generation;
     if(calculated){
         calculated_cumulative=static_cast<float*>(storage_allocate(calculated->count*sizeof(float)<1024?1024:calculated->count*sizeof(float)));
@@ -893,7 +901,7 @@ static void calculate_render(){
         watch_keyboard_show(graph_keyboard,graph_field);return;
     }
     if(maps::route_job_pending()){
-        label("Calculating...");button("Cancel",[](lv_event_t*){maps::route_job_cancel();});return;
+        label(calculate_store>=0?"Storage operation...":"Calculating...");button("Cancel",[](lv_event_t*){maps::route_job_cancel();});return;
     }
     if(*calculate_message)label(calculate_message);
     if(calculated){
@@ -904,16 +912,36 @@ static void calculate_render(){
             else{route_reset();calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;calculated_active=true;}
             calculate_close();refresh(true);
         });
+        button("Save route locally (plain SD)",[](lv_event_t*){
+            if(maps::route_job_start_store(maps::RouteStoreAction::Save,calculated))calculate_store=int(maps::RouteStoreAction::Save);
+            else calculate_message="Save unavailable.";calculate_render();
+        });
         button("Clear calculated route",[](lv_event_t*){calculated_clear();calculate_message="";calculate_close();refresh(true);});
     }
     button("Close",[](lv_event_t*){calculate_close();});
-    button(calculate_remote?"Engine: Delegated":"Engine: Offline native",[](lv_event_t*){calculate_remote=!calculate_remote;calculate_render();});
+    button("Load saved route",[](lv_event_t*){
+        if(maps::route_job_start_store(maps::RouteStoreAction::Load))calculate_store=int(maps::RouteStoreAction::Load);
+        else calculate_message="Load unavailable.";calculate_render();
+    });
+    button("Delete saved route",[](lv_event_t*){
+        calculate_message="Delete stored route? Press Confirm delete.";calculate_render();
+    });
+    if(!std::strcmp(calculate_message,"Delete stored route? Press Confirm delete."))button("Confirm delete",[](lv_event_t*){
+        if(maps::route_job_start_store(maps::RouteStoreAction::Delete))calculate_store=int(maps::RouteStoreAction::Delete);
+        else calculate_message="Delete unavailable.";calculate_render();
+    });
+    const char* engines[]={"Engine: Auto","Engine: Offline native","Engine: Delegated"};
+    button(engines[calculate_engine],[](lv_event_t*){calculate_engine=(calculate_engine+1)%3;calculate_message="";calculate_render();});
     char profile[64];std::snprintf(profile,sizeof(profile),"Profile: %s",maps::travel_profile_name(calculate_profile));
     button(profile,[](lv_event_t*){calculate_profile=maps::TravelProfile((unsigned(calculate_profile)+1)%4);calculate_render();});
     button(calculate_avoid?"Avoid highways: Yes":"Avoid highways: No",[](lv_event_t*){calculate_avoid=!calculate_avoid;calculate_render();});
     button(calculate_trails?"Prefer trails: Yes":"Prefer trails: No",[](lv_event_t*){calculate_trails=!calculate_trails;calculate_render();});
-    if(!calculate_remote){label(calculate_graph);button("Edit graph path",[](lv_event_t*){calculate_edit=true;calculate_render();});}
-    else label("Coordinates sent to configured routing provider only on Calculate.");
+    if(calculate_engine==1){label(calculate_graph);button("Edit graph path",[](lv_event_t*){calculate_edit=true;calculate_render();});}
+    else if(calculate_engine==0){
+        label("Auto searches offline graphs first.");
+        button(calculate_fallback?"Remote fallback: ON":"Remote fallback: OFF",[](lv_event_t*){calculate_fallback=!calculate_fallback;calculate_render();});
+        if(calculate_fallback)label("Calculate may send GPS and destination to your configured provider.");
+    }else label("Coordinates sent to configured routing provider only on Calculate.");
     button("Calculate from GPS",[](lv_event_t*){
         auto fix=gps_manager_fix();
         if(!has_target){calculate_message="Select a destination first.";calculate_render();return;}
@@ -921,7 +949,7 @@ static void calculate_render(){
         maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
         if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point)){calculate_message="Invalid coordinates.";calculate_render();return;}
         calculated_clear();route_reset();
-        bool ok=calculate_remote?maps::route_job_start_delegated(q):maps::route_job_start_native(calculate_graph,q);
+        bool ok=calculate_engine==0?maps::route_job_start_auto(q,calculate_fallback):calculate_engine==1?maps::route_job_start_native(calculate_graph,q):maps::route_job_start_delegated(q);
         calculate_message=ok?"":"Routing unavailable. Check graph, provider, storage or radio policy.";calculate_render();
     });
 }
