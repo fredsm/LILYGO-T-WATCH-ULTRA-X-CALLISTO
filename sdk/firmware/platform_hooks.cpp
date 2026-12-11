@@ -36,6 +36,7 @@ void hide(Attachment& a,bool locked){
     auto& t=*a.host;
     // PIN/lock may replace the active app screen. Retire its scene safely,
     // keeping only explicitly approved background work.
+    if(a.renderer->maps_handoff()&&locked)t.request_exit();
     if(locked&&t.foreground_active()){
         auto owner=t.runtime.ui.foreground();
         if(!t.runtime.ui.detaching(owner)&&
@@ -108,6 +109,7 @@ void addon_sdk_ui_tick(){
     if(locked||power_screen_off()||power_shutting_down())addon_sdk_power_hidden(locked);
     else for(auto& a:hosts)if(a.host){
         a.hidden=false;
+        if(a.renderer->maps_handoff()){a.host->ui_visibility(false);continue;}
         if(a.renderer->has_scene()&&!a.renderer->scene_active()&&
            !a.host->runtime.ui.detaching(a.host->runtime.ui.foreground()))a.host->request_exit();
         a.host->ui_visibility(true);
@@ -125,7 +127,7 @@ bool addon_sdk_handle_back(){
     if(json_launch_back())return true;
     if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&addon_manager_screen_back())return true;
     if(power_screen_off()||power_screen_locked()||pin_lock_active())return false;
-    for(auto& a:hosts)if(a.host&&a.host->foreground_active()){
+    for(auto& a:hosts)if(a.host&&a.host->foreground_active()&&!a.renderer->maps_handoff()){
         if(a.renderer->dismiss_keyboard())return true;
         a.host->request_back();return true;
     }
@@ -149,3 +151,5 @@ bool addon_sdk_shutdown_poll(){
 }
 
 bool addon_sdk_foreground_screen_active(){for(auto& a:hosts)if(a.host&&a.renderer->scene_active())return true;return false;}
+
+bool addon_sdk_maps_return(){if(!ui_task_is_owner()||power_screen_locked()||power_screen_off()||pin_lock_active())return false;for(auto& a:hosts)if(a.host&&a.renderer->maps_handoff())return a.renderer->return_from_maps();return false;}

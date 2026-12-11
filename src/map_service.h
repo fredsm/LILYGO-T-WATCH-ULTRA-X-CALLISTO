@@ -6,7 +6,7 @@ namespace maps {
 constexpr unsigned maps_service_version=1;
 enum class MapIntent:uint8_t {Open,ShowLocation,Navigate};
 enum class MapServiceStatus:uint8_t {Ready,Invalid,Denied,Busy,Unavailable};
-enum class MapCaller:uint8_t {GpsTools,CarFinder,Waypoints,SavedPlaces,History,Observation};
+enum class MapCaller:uint8_t {GpsTools,CarFinder,Waypoints,SavedPlaces,History,Observation,Addon};
 struct MapLaunchRequest {
     MapIntent intent=MapIntent::Open;
     MapCaller caller=MapCaller::GpsTools;

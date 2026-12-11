@@ -10,6 +10,8 @@ public:
     tw_status apply(const tw_ui_command&) override;
     tw_status clear(tw_owner) override;
     bool scene_active() const;
+    bool maps_handoff() const {return maps_handoff_;}
+    bool return_from_maps();
     bool has_scene() const {return active_!=nullptr;}
     bool dismiss_keyboard(); // hardware back closes editing before navigation
     void conceal(); // lock/off: hide keyboard and discard password fields
@@ -27,7 +29,7 @@ private:
     lv_obj_t* active_=nullptr;
     uint32_t epoch_=0;
     uint64_t now_=0;
-    bool applying_=false;
+    bool applying_=false,maps_handoff_=false;
     Entry* find(tw_owner,tw_handle);
     Entry* root(lv_obj_t*);
     tw_status create(const tw_ui_command&);

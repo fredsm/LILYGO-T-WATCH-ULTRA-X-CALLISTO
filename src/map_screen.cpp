@@ -10,6 +10,7 @@
 #include <new>
 #include "map_screen.h"
 #include "map_service.h"
+#include "../sdk/firmware/platform_hooks.h"
 #include "car_screen.h"
 #include "gps_navigation_screen.h"
 #include "map_saved_places_screen.h"
@@ -1234,6 +1235,7 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         case maps::MapCaller::SavedPlaces:saved_places_show();break;
         case maps::MapCaller::History:gps_history_screen_return();break;
         case maps::MapCaller::Observation:threat_radar_screen_show();break;
+        case maps::MapCaller::Addon:if(!addon_sdk_maps_return())gps_tools_return();break;
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}

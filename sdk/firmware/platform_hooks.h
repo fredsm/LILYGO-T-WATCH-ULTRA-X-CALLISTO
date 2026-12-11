@@ -19,3 +19,5 @@ bool addon_sdk_sleep_blocked();
 bool addon_sdk_shutdown_poll();
 
 bool addon_sdk_foreground_screen_active();
+
+bool addon_sdk_maps_return();

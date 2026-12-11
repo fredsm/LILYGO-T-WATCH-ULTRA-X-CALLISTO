@@ -2,6 +2,8 @@
 #include "keyboard_manager.h"
 #include "event_manager.h"
 #include "watch_display_geometry.h"
+#include "map_service.h"
+#include "power_manager.h"
 #include <cstring>
 namespace twatch::sdk {
 namespace {
@@ -90,12 +92,30 @@ void LvglRenderer::conceal(){
     for(auto& e:entries_)if(e.obj&&e.kind==TW_WIDGET_PASSWORD)lv_textarea_set_text(e.control,"");
     applying_=false;
 }
+bool LvglRenderer::return_from_maps(){
+    if(!maps_handoff_)return false;maps_handoff_=false;
+    if(!active_||transport_.host_exit_requested()||transport_.shutdown_requested()||!transport_.foreground_active())return false;
+    lv_screen_load(active_);transport_.ui_visibility(true);return true;
+}
 tw_status LvglRenderer::apply(const tw_ui_command& c){
     if(!ui_task_is_owner())return TW_DENIED;
     applying_=true;
     tw_status rc=TW_OK;
     auto* e=find(c.owner,c.subject);
     if(c.op==TW_UI_CREATE)rc=create(c);
+    else if(c.op==TW_UI_MAPS){
+        if(!scene_active()||!e||e->obj!=active_||epoch_!=c.scene_epoch)rc=TW_STALE;
+        else{
+            maps::MapNavigationRequest q;q.launch.caller=maps::MapCaller::Addon;
+            unsigned flags=unsigned(c.spec.value),action=flags&255;
+            q.launch.intent=action==TW_MAP_OPEN?maps::MapIntent::Open:action==TW_MAP_SHOW_LOCATION?maps::MapIntent::ShowLocation:maps::MapIntent::Navigate;
+            q.launch.location={c.spec.min_value,c.spec.max_value,false};q.profile=maps::TravelProfile((flags>>8)&255);
+            q.avoid_highways=flags&(1u<<16);q.prefer_trails=flags&(1u<<17);
+            q.mode=action==TW_MAP_NAVIGATE_OFFLINE?maps::MapNavigationMode::CalculateOffline:maps::MapNavigationMode::Direct;
+            conceal();auto st=q.launch.intent==maps::MapIntent::Navigate?maps::maps_navigate(q):maps::maps_open(q.launch);
+            if(st==maps::MapServiceStatus::Ready){maps_handoff_=true;transport_.ui_visibility(false);}
+        }
+    }
     else if(c.op==TW_UI_EXIT){
         if(scene_active()&&home_)home_();
         if(scene_active())rc=TW_IO_ERROR;
@@ -125,7 +145,7 @@ tw_status LvglRenderer::apply(const tw_ui_command& c){
 }
 tw_status LvglRenderer::clear(tw_owner o){
     if(!ui_task_is_owner())return TW_DENIED;
-    conceal();
+    conceal();maps_handoff_=false;
     if(auto* r=root(active_);r&&same(r->owner,o)){
         if(scene_active()&&home_)home_();
         if(scene_active())return TW_BUSY;

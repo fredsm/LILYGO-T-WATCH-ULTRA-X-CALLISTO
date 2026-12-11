@@ -2,7 +2,7 @@
 #include <cstring>
 namespace maps {
 bool valid_map_launch(const MapLaunchRequest& q){
-    if(unsigned(q.intent)>unsigned(MapIntent::Navigate)||unsigned(q.caller)>unsigned(MapCaller::Observation))return false;
+    if(unsigned(q.intent)>unsigned(MapIntent::Navigate)||unsigned(q.caller)>unsigned(MapCaller::Addon))return false;
     if(q.intent==MapIntent::Open)return true;
     return !q.location.starts_segment&&q.location.lat_e7>=-900000000&&q.location.lat_e7<=900000000&&q.location.lon_e7>=-1800000000&&q.location.lon_e7<=1800000000;
 }
