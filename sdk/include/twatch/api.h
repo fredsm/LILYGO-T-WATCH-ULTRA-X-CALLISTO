@@ -54,6 +54,9 @@ typedef struct {
     /* SDK 1.4: HTTPS request with optional bounded custom headers. Vault
      * references are resolved by the host only for the approved identity/origin. */
     tw_status (*request_submit_headers)(tw_owner, const tw_request_spec*, const tw_http_headers*, tw_handle*);
+    /* SDK 1.5: status is queue admission, not display completion. */
+    tw_status (*maps_open)(tw_owner,const tw_map_launch*);
+    tw_status (*maps_measure)(tw_owner,const tw_map_point*,const tw_map_point*,tw_map_measurement*);
 } tw_sdk_api;
 
 /* Use with tw_sdk_check_header on the trusted readable table extent before

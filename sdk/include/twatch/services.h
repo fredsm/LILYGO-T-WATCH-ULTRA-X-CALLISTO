@@ -70,6 +70,18 @@ typedef struct {
     tw_payload body;
 } tw_request_result;
 
+/* SDK 1.5: E7 coordinates; no host pointers or raw UI handles. */
+#define TW_MAP_OPEN 0u
+#define TW_MAP_SHOW_LOCATION 1u
+#define TW_MAP_NAVIGATE 2u
+#define TW_MAP_NAVIGATE_OFFLINE 3u
+typedef struct {
+    int32_t latitude_e7,longitude_e7;
+    uint8_t action,profile;
+    uint8_t avoid_highways,prefer_trails;
+} tw_map_launch;
+typedef struct {int32_t latitude_e7,longitude_e7;} tw_map_point;
+typedef struct {double distance_m,bearing_deg;} tw_map_measurement;
 /* All snapshots have host monotonic sample timestamps. Unavailable/freshness
  * is a status, not a fabricated reading. Reads don't start hardware. */
 typedef struct {

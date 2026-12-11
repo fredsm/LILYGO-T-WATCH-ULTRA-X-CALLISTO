@@ -1,5 +1,6 @@
 #include "api_dispatch.h"
 #include "encryption_service.h"
+#include "maps_service.h"
 
 namespace twatch::sdk {
 ApiDispatch* ApiDispatch::bound_ = nullptr;
@@ -63,7 +64,9 @@ const tw_sdk_api ApiDispatch::api_ = {
     [](tw_owner o,tw_handle h)->tw_status { CONTEXT(); return d->runtime_.memory.free(o,h); },
     [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,false,key,*in,*out); },
     [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,true,key,*in,*out); },
-    [](tw_owner o,const tw_request_spec* s,const tw_http_headers* h,tw_handle* out)->tw_status { OUT(); if(!s||!h)return TW_INVALID; CONTEXT(); return d->runtime_.submit_request(o,*s,d->clock_(),*out,*h); }
+    [](tw_owner o,const tw_request_spec* s,const tw_http_headers* h,tw_handle* out)->tw_status { OUT(); if(!s||!h)return TW_INVALID; CONTEXT(); return d->runtime_.submit_request(o,*s,d->clock_(),*out,*h); },
+    [](tw_owner o,const tw_map_launch* m)->tw_status {if(!m)return TW_INVALID; CONTEXT(); return d->runtime_.ui.open_maps(o,*m);},
+    [](tw_owner o,const tw_map_point* a,const tw_map_point* b,tw_map_measurement* out)->tw_status {OUT();if(!a||!b)return TW_INVALID; CONTEXT();if(!d->runtime_.foreground(o))return TW_DENIED;return measure_maps(d->runtime_.owners,o,*a,*b,*out);}
 };
 #undef OUT
 #undef CONTEXT

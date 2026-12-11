@@ -1,6 +1,6 @@
 #pragma once
 #include "events.h"
-#include <twatch/ui.h>
+#include <twatch/services.h>
 #include <array>
 
 namespace twatch::sdk {
@@ -26,6 +26,7 @@ public:
     tw_status destroy(tw_owner, tw_handle);
     tw_status show(tw_owner, tw_handle);
     tw_status back(tw_owner);
+    tw_status open_maps(tw_owner,const tw_map_launch&);
     // Host-originated widget event, validated and copied, no raw key codes.
     tw_status input(tw_owner, tw_handle, uint32_t scene_epoch, tw_event_kind, const tw_text&, int32_t, uint64_t);
     // UI adapter takes ordinary commands only when display/input is available.

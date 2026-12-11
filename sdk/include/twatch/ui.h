@@ -42,6 +42,7 @@ typedef uint32_t tw_ui_op;
 #define TW_UI_DESTROY    4u
 #define TW_UI_SHOW       5u
 #define TW_UI_EXIT       6u
+#define TW_UI_MAPS       7u
 
 typedef struct {
     tw_owner owner;

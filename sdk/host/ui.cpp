@@ -143,6 +143,14 @@ tw_status Ui::show(tw_owner owner, tw_handle screen) {
     events_.clear_input(owner);
     return TW_OK;
 }
+tw_status Ui::open_maps(tw_owner owner,const tw_map_launch& m){
+    auto rc=gate(owner);if(rc!=TW_OK)return rc;
+    rc=owners_.authorize(owner,TW_PERM_MAPS_OPEN);if(rc!=TW_OK)return rc;
+    if(!depth_||m.action>TW_MAP_NAVIGATE_OFFLINE||m.profile>3||m.avoid_highways>1||m.prefer_trails>1||m.latitude_e7<-900000000||m.latitude_e7>900000000||m.longitude_e7<-1800000000||m.longitude_e7>1800000000)return TW_INVALID;
+    tw_widget_spec s{};s.min_value=m.latitude_e7;s.max_value=m.longitude_e7;
+    s.value=int32_t(m.action|(m.profile<<8)|(m.avoid_highways<<16)|(m.prefer_trails<<17));
+    return queue(owner,TW_UI_MAPS,history_[depth_-1],s,scene_epoch_);
+}
 tw_status Ui::back(tw_owner owner) {
     auto rc = gate(owner);
     if (rc != TW_OK) return rc;

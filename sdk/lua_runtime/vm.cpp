@@ -1,5 +1,6 @@
 #include "vm.h"
 #include "../host/encryption_service.h"
+#include "../host/maps_service.h"
 #include <limits.h>
 // Xtensa GCC/newlib exposes long long in C++, but its limits.h can hide
 // C99 LLONG_* macros in C++ mode. Lua 5.4 uses LLONG_MAX as its feature
@@ -35,8 +36,8 @@ uint64_t micros_now(){
     using namespace std::chrono;
     return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
 }
-enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree,Encrypt,Decrypt };
-const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free","encrypt_payload","decrypt_payload"};
+enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree,Encrypt,Decrypt,MapsOpen,MapsShow,MapsNavigate,MapsMeasure };
+const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free","encrypt_payload","decrypt_payload","maps_open","maps_show_location","maps_navigate","maps_measure"};
 const char* kind(tw_event_kind k){
     switch(k){case TW_EVENT_CLICK:return "click";case TW_EVENT_CHANGE:return "change";case TW_EVENT_SUBMIT:return "submit";
       case TW_EVENT_TIMER:return "timer";case TW_EVENT_BATTERY:return "battery";case TW_EVENT_TIME:return "time";case TW_EVENT_GPS:return "gps";
@@ -195,6 +196,20 @@ int Vm::sdk_call(lua_State* L){
         return status(L,r.memory.write(o,handle(L,1),uint32_t(v),in));
     }
     case MemFree:return status(L,r.memory.free(o,handle(L,1)));
+    case MapsOpen:case MapsShow:case MapsNavigate:{
+        tw_map_launch m{};m.prefer_trails=1;
+        auto point=[&](int i,int j,int32_t& lat,int32_t& lon){double a=luaL_checknumber(L,i),b=luaL_checknumber(L,j);if(!std::isfinite(a)||!std::isfinite(b)||a<-90||a>90||b<-180||b>180)return false;lat=int32_t(std::llround(a*1e7));lon=int32_t(std::llround(b*1e7));return true;};
+        if(op!=MapsOpen&&!point(1,2,m.latitude_e7,m.longitude_e7))return status(L,TW_INVALID);
+        m.action=op==MapsOpen?TW_MAP_OPEN:op==MapsShow?TW_MAP_SHOW_LOCATION:lua_toboolean(L,4)?TW_MAP_NAVIGATE_OFFLINE:TW_MAP_NAVIGATE;
+        if(op==MapsNavigate&&!lua_isnoneornil(L,3)){const char* profile=luaL_checkstring(L,3);const char* names[]={"hiking","walking","cycling","driving"};unsigned i=0;while(i<4&&std::strcmp(names[i],profile))++i;if(i==4)return status(L,TW_INVALID);m.profile=i;}
+        return status(L,r.ui.open_maps(o,m));
+    }
+    case MapsMeasure:{
+        if(!r.foreground(o))return status(L,TW_DENIED);
+        double v[4];for(int i=0;i<4;++i){v[i]=luaL_checknumber(L,i+1);if(!std::isfinite(v[i])||std::fabs(v[i])>(i%2?180:90))return status(L,TW_INVALID);}
+        tw_map_point a{int32_t(std::llround(v[0]*1e7)),int32_t(std::llround(v[1]*1e7))},b{int32_t(std::llround(v[2]*1e7)),int32_t(std::llround(v[3]*1e7))};tw_map_measurement m{};
+        auto rc=sdk::measure_maps(r.owners,o,a,b,m);lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;lua_pushnumber(L,m.distance_m);lua_pushnumber(L,m.bearing_deg);return 3;
+    }
     case Encrypt:case Decrypt:{
         size_t kn=0,n=0;auto* key=luaL_checklstring(L,1,&kn);auto* data=luaL_checklstring(L,2,&n);
         if(kn!=16||n>TW_PAYLOAD_MAX)return status(L,TW_INVALID);
