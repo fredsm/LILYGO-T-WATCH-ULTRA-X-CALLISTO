@@ -33,5 +33,18 @@ int main(){
     off.guidance.progress.off_route_m=70;update_recalculate_offer(off,13000,true);update_recalculate_offer(off,24000,true);CHECK(!off.recalculate_available);
     update_recalculate_offer(off,29000,true);update_recalculate_offer(off,34000,true);CHECK(off.recalculate_available);
     update_recalculate_offer(off,34000,false);CHECK(!off.recalculate_available);
+    AutoRecalculateGate gate;
+    off.guidance.progress.valid=true;off.guidance.progress.off_route_m=70;off.guidance.off_route=true;off.recalculate_available=true;
+    CHECK(auto_recalculate_eligible(off,gate,0,true,true,true,false));
+    CHECK(!auto_recalculate_eligible(off,gate,0,false,true,true,false));
+    CHECK(!auto_recalculate_eligible(off,gate,0,true,false,true,false));
+    CHECK(!auto_recalculate_eligible(off,gate,0,true,true,false,false));
+    CHECK(!auto_recalculate_eligible(off,gate,0,true,true,true,true));
+    gate.record(1000);
+    CHECK(!auto_recalculate_eligible(off,gate,60999,true,true,true,false));
+    CHECK(auto_recalculate_eligible(off,gate,61000,true,true,true,false));
+    gate.record(UINT32_MAX-1000);
+    CHECK(!gate.ready(1000));CHECK(gate.ready(60000));
+    off.guidance.arrived=true;CHECK(!auto_recalculate_eligible(off,gate,60000,true,true,true,false));
     std::free(r);return 0;
 }

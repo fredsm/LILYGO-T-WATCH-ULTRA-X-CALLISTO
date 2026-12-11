@@ -2,6 +2,10 @@
 #include <algorithm>
 #include <cmath>
 namespace maps {
+bool auto_recalculate_eligible(const CalculatedGuidance& s,const AutoRecalculateGate& gate,uint32_t now,bool enabled,bool native,bool fresh,bool busy){
+    return enabled&&native&&fresh&&!busy&&s.recalculate_available&&s.guidance.progress.valid&&
+        s.guidance.off_route&&!s.guidance.arrived&&s.guidance.progress.off_route_m>=recalculate_threshold_m&&gate.ready(now);
+}
 void update_recalculate_offer(CalculatedGuidance& s,uint32_t fix_ms,bool fresh){
     if(!fresh||!s.guidance.progress.valid||s.guidance.arrived||s.guidance.progress.off_route_m<recalculate_threshold_m){s.deviation_tracking=false;s.recalculate_available=false;return;}
     if(!s.deviation_tracking||uint32_t(fix_ms-s.last_fix_ms)>5000){s.deviation_tracking=true;s.deviation_since=fix_ms;s.recalculate_available=false;}

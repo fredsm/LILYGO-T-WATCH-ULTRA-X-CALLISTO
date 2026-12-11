@@ -43,6 +43,7 @@
 #include "car_finder.h"
 #include <LilyGoLib.h>
 #include <SD.h>
+#include <Preferences.h>
 #include "storage_manager.h"
 #include <math.h>
 #include <stdio.h>
@@ -119,6 +120,19 @@ static maps::CalculatedRoute* calculated=nullptr;
 static float* calculated_cumulative=nullptr;
 static maps::CalculatedGuidance calculated_guidance{};
 static bool calculated_active=false,recalculate_pending=false;
+static bool auto_recalculate=false,auto_recalculate_loaded=false;
+static maps::AutoRecalculateGate auto_recalculate_gate{};
+static bool start_manual_recalculate(bool automatic=false);
+static void load_auto_recalculate(){
+    if(auto_recalculate_loaded)return;
+    auto_recalculate_loaded=true;Preferences p;
+    if(p.begin("map-routing",true)){auto_recalculate=p.getBool("auto-recalc",false);p.end();}
+}
+static bool save_auto_recalculate(bool enabled){
+    Preferences p;if(!p.begin("map-routing",false))return false;
+    bool ok=p.putBool("auto-recalc",enabled)==1;p.end();
+    if(ok)auto_recalculate=enabled;return ok;
+}
 static bool active_avoid=false,active_trails=true;
 static bool pending_avoid=false,pending_trails=true;
 static const char* recalculate_notice="";
@@ -754,6 +768,12 @@ static void refresh(bool force)
             if(!calculated_tick||uint32_t(now-calculated_tick)>=1000){
                 maps::update_calculated_guidance(calculated_guidance,*calculated,calculated_cumulative,{fix.lat,fix.lon});
                 maps::update_recalculate_offer(calculated_guidance,fix.fix_ms,true);calculated_tick=now;
+                if(map_screen_is_active()&&!calculate_panel&&!route_picker&&
+                   maps::auto_recalculate_eligible(calculated_guidance,auto_recalculate_gate,now,
+                       auto_recalculate,calculated->engine==maps::RouteEngine::Native,has_live,
+                       recalculate_pending||maps::route_job_pending())){
+                    start_manual_recalculate(true);
+                }
             }
             const auto& g=calculated_guidance;const auto& p=g.guidance.progress;
             if(p.valid){
@@ -761,7 +781,7 @@ static void refresh(bool force)
                 const char* instruction=g.guidance.arrived?"Arrived":recalculate_pending?"Recalculating - route kept":g.guidance.off_route?(g.recalculate_available?"Off route - tap Recalc":"Off route - return to route"):"Follow route";
                 if(!recalculate_pending&&g.guidance.off_route&&*recalculate_notice)instruction=recalculate_notice;
                 const unsigned long minutes=(unsigned long)((uint64_t(g.remaining_s)+59)/60);
-                if(!g.guidance.arrived&&!g.guidance.off_route&&g.next_maneuver>=0){
+                if(!recalculate_pending&&!g.guidance.arrived&&!g.guidance.off_route&&g.next_maneuver>=0){
                     auto& m=calculated->maneuvers[g.next_maneuver];
                     if(m.instruction[0])instruction=m.instruction;
                     if(g.next_maneuver_m<1000)std::snprintf(distance,sizeof(distance),"%.0f m",g.next_maneuver_m);
@@ -1017,6 +1037,7 @@ static void calculate_render(){
     auto label=[](const char* t){auto* l=lv_label_create(calculate_panel);lv_obj_set_width(l,300);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);};
     auto button=[](const char* t,lv_event_cb_t cb){auto* b=lv_button_create(calculate_panel);lv_obj_set_width(b,300);auto* l=lv_label_create(b);lv_obj_set_width(l,280);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
     label("CALCULATE ROUTE");
+    load_auto_recalculate();
     if(calculate_edit){
         graph_field=lv_textarea_create(calculate_panel);lv_obj_set_width(graph_field,300);lv_textarea_set_one_line(graph_field,true);lv_textarea_set_max_length(graph_field,191);lv_textarea_set_text(graph_field,calculate_graph);
         graph_keyboard=watch_keyboard_create(calculate_panel,KeyboardProfile::Standard);
@@ -1045,6 +1066,12 @@ static void calculate_render(){
         });
         button("Clear calculated route",[](lv_event_t*){calculated_clear();calculate_message="";calculate_close();refresh(true);});
     }
+    button(auto_recalculate?"Auto Recalc: ON":"Auto Recalc: OFF",[](lv_event_t*){
+        if(!save_auto_recalculate(!auto_recalculate))calculate_message="Could not save Auto Recalc preference.";
+        else calculate_message=auto_recalculate?"Auto Recalc enabled (offline only).":"Auto Recalc disabled.";
+        calculate_render();
+    });
+    label("Auto Recalc: native routes only; 50 m for 10 s; 60 s cooldown.");
     button("Close",[](lv_event_t*){calculate_close();});
     button("Load saved route",[](lv_event_t*){
         if(maps::route_job_start_store(maps::RouteStoreAction::Load))calculate_store=int(maps::RouteStoreAction::Load);
@@ -1080,16 +1107,21 @@ static void calculate_render(){
         calculate_message=ok?"":"Routing unavailable. Check graph, provider, storage or radio policy.";calculate_render();
     });
 }
-static bool start_manual_recalculate(){
+static bool start_manual_recalculate(bool automatic){
     if(recalculate_pending||maps::route_job_pending()||!calculated||!calculated_active||!calculated_guidance.recalculate_available||!has_target||
        !map_screen_is_active()||power_screen_locked()||power_screen_off()||power_shutting_down()||!tool_policy_enabled("tool:gps/map"))return false;
     auto fix=gps_manager_fix();
     if(!gps_manager_powered()||!fix.fresh(millis(),5000)||fix.satellites<4)return false;
     if(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))return false;
+    if(automatic&&!maps::auto_recalculate_eligible(calculated_guidance,auto_recalculate_gate,millis(),
+        auto_recalculate,calculated->engine==maps::RouteEngine::Native,true,maps::route_job_pending()))return false;
     maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculated->profile;q.avoid_highways=active_avoid;q.prefer_trails=active_trails;
     if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point))return false;
     // Explicit user action only; never introduce remote fallback here.
     // Reuse the actual successful engine, with offline discovery for native.
+    // Rate-limit automatic attempts after either manual or automatic requests.
+    // Record even an admission failure, preventing per-refresh retry storms.
+    auto_recalculate_gate.record(millis());
     bool ok=calculated->engine==maps::RouteEngine::Native?maps::route_job_start_auto(q,false):
         calculated->engine==maps::RouteEngine::Delegated?maps::route_job_start_delegated(q):false;
     if(ok){recalculate_pending=true;recalculate_notice="";calculate_message="Recalculating; current route retained.";}
@@ -1124,6 +1156,7 @@ static lv_obj_t* map_button(const char* text,int x,lv_event_cb_t cb,lv_obj_t** l
 }
 void map_screen_create()
 {
+    load_auto_recalculate();
     map_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(map_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(map_screen, 0, LV_PART_MAIN);

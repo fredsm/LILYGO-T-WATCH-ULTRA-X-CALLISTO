@@ -17,6 +17,16 @@ struct CalculatedGuidance {
 // to the engine's reported length/time, not assumed identical to geometry.
 constexpr double recalculate_threshold_m=50.0;
 constexpr uint32_t recalculate_sustain_ms=10000;
+constexpr uint32_t auto_recalculate_cooldown_ms=60000;
+// One attempt per cooldown, including rejected submissions. Keep this
+// separate from route progress so successful replacement cannot reset it.
+struct AutoRecalculateGate {
+    bool attempted=false;
+    uint32_t last_attempt=0;
+    bool ready(uint32_t now) const {return !attempted||uint32_t(now-last_attempt)>=auto_recalculate_cooldown_ms;}
+    void record(uint32_t now){attempted=true;last_attempt=now;}
+};
+bool auto_recalculate_eligible(const CalculatedGuidance&,const AutoRecalculateGate&,uint32_t now,bool enabled,bool native,bool fresh,bool busy);
 // Distinct GPS fixes only. Gaps over 5 seconds restart the qualification.
 void update_recalculate_offer(CalculatedGuidance&,uint32_t fix_ms,bool fresh);
 bool prepare_calculated_guidance(const CalculatedRoute&,float* cumulative);
