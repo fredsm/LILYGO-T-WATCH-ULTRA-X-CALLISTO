@@ -69,6 +69,9 @@ def validate_manifest(raw):
         _validate_name(tool["name"])
         if "abi" in tool and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", tool["abi"]):
             raise ValueError("Invalid ABI tag")
+        if set(tool.get("permissions", [])) & {"maps.open", "maps.read", "maps.personal.read"}:
+            if manifest["sdk"]["major"] != 1 or manifest["sdk"]["minor"] < 5:
+                raise ValueError("Maps permissions require SDK 1.5")
         if "https_origins" in tool:
             if manifest["sdk"]["major"] != 1 or manifest["sdk"]["minor"] < 4 or "network.https" not in tool.get("permissions", []):
                 raise ValueError("HTTPS origins require SDK 1.4 and network.https")

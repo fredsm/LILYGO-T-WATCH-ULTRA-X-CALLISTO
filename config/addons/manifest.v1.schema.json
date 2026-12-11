@@ -47,7 +47,7 @@
         "abi": { "type": "string", "minLength": 1, "maxLength": 96, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
         "permissions": {
           "type": "array", "uniqueItems": true, "maxItems": 16,
-          "items": { "enum": ["power.read", "time.read", "sensors.read", "gps.read", "storage.private", "network.https", "bluetooth.managed", "lora.managed", "audio.managed", "notifications", "background", "diagnostics.read"] }
+          "items": { "enum": ["power.read", "time.read", "sensors.read", "gps.read", "storage.private", "network.https", "bluetooth.managed", "lora.managed", "audio.managed", "notifications", "background", "diagnostics.read", "maps.open", "maps.read", "maps.personal.read"] }
         },
         "https_origins": {
           "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,

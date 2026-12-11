@@ -20,10 +20,10 @@ Request confirm;
 bool confirm_pending=false;
 std::vector<Request> actions;
 std::vector<std::string> packages;
-const char* permissions[]={"Power","Time","Sensors","GPS","Private storage","HTTPS","Bluetooth","LoRa","Audio","Notifications","Background","Diagnostics"};
+const char* permissions[]={"Power","Time","Sensors","GPS","Private storage","HTTPS","Bluetooth","LoRa","Audio","Notifications","Background","Diagnostics","Open Maps","Map data","Personal places"};
 std::string permission_names(tw_permissions m){
     std::string s;
-    for(unsigned i=0;i<12;++i)if(m&(1u<<i)){if(!s.empty())s+=", ";s+=permissions[i];}
+    for(unsigned i=0;i<15;++i)if(m&(1u<<i)){if(!s.empty())s+=", ";s+=permissions[i];}
     return s.empty()?"None":s;
 }
 lv_obj_t* label(const std::string& text){

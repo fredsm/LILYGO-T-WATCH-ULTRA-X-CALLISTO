@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define TW_SDK_MAJOR 1u
-#define TW_SDK_MINOR 4u
+#define TW_SDK_MINOR 5u
 #define TW_PACKAGE_ID_MAX 96u
 #define TW_TOOL_ID_MAX 48u
 
@@ -86,7 +86,10 @@ typedef uint32_t tw_permissions;
 #define TW_PERM_NOTIFICATIONS   (UINT32_C(1) << 9)
 #define TW_PERM_BACKGROUND      (UINT32_C(1) << 10)
 #define TW_PERM_DIAGNOSTICS      (UINT32_C(1) << 11)
-#define TW_PERM_ALL             ((UINT32_C(1) << 12) - 1u)
+#define TW_PERM_MAPS_OPEN         (UINT32_C(1) << 12)
+#define TW_PERM_MAPS_READ         (UINT32_C(1) << 13)
+#define TW_PERM_MAPS_PERSONAL_READ (UINT32_C(1) << 14)
+#define TW_PERM_ALL              ((UINT32_C(1) << 15) - 1u)
 
 /* Immutable snapshot returned by the host in caller-owned storage.
  * Permission bits describe granted, not merely requested, permissions.
