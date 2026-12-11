@@ -5,6 +5,7 @@
 #include "map_pack_manager.h"
 #include "map_active_index.h"
 #include "map_download.h"
+#include "map_delegated_route.h"
 #include <SD.h>
 #include "map_tile_loader.h"
 #include "map_screen.h"
@@ -29,9 +30,10 @@ FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing};
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0,online_slot=0;
+DelegatedRouteConfig* routing_draft=nullptr;unsigned routing_edit=0;
 bool cache_clear_busy=false,cache_clear_confirm=false;
 PackOperation* operation=nullptr;
 PackOutcome* outcome=nullptr;
@@ -313,6 +315,23 @@ void render(){
         else button("Rename archive",[](lv_event_t*){pack_edit=true;render();});
         button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
     }
+    if(view==View::Routing){
+        label("Delegated routing provider");
+        if(routing_edit){
+            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,routing_edit==1?255:128);lv_textarea_set_text(profile_field,routing_edit==1?routing_draft->url:routing_draft->auth.reference);
+            profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(routing_edit==1)std::snprintf(routing_draft->url,sizeof(routing_draft->url),"%s",t);else std::snprintf(routing_draft->auth.reference,sizeof(routing_draft->auth.reference),"%s",t);routing_edit=0;render();},LV_EVENT_READY,nullptr);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){routing_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
+        }
+        button(routing_draft->enabled?"Provider: Enabled":"Provider: Disabled",[](lv_event_t*){routing_draft->enabled=!routing_draft->enabled;render();});
+        label(routing_draft->url[0]?routing_draft->url:"No endpoint configured.");button("Edit routing endpoint",[](lv_event_t*){routing_edit=1;render();});
+        label(routing_draft->auth.reference[0]?routing_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){routing_edit=2;render();});
+        button(routing_draft->allow_http?"Private HTTP: allowed":"Private HTTP: blocked",[](lv_event_t*){routing_draft->allow_http=!routing_draft->allow_http;render();});
+        char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(routing_draft->timeout_s));button(line,[](lv_event_t*){routing_draft->timeout_s=routing_draft->timeout_s>=120?5:routing_draft->timeout_s+5;render();});
+        label("HTTPS verified; private numeric IPv4 HTTP only without credentials. Coordinates sent only when routing is requested.");
+        button("Save routing provider",[](lv_event_t*){message=save_delegated_route_config(*routing_draft)?"Routing provider saved.":"Invalid endpoint or authentication settings.";render();});
+        button("Back",[](lv_event_t*){view=View::Folders;request();});return;
+    }
     if(view==View::Connectivity){
         label("Online collection / providers",0x55ddff);
         button(online_slot?"Provider 2 (tap for 1)":"Provider 1 (tap for 2)",[](lv_event_t*){online_slot=1-online_slot;load_online_provider(online_slot,*online_draft);online_edit=0;render();});
@@ -372,6 +391,7 @@ void render(){
         button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
     }
     button("Apply collection settings",apply);
+    button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);routing_edit=0;view=View::Routing;release_catalog();render();});
     button("Download Map Data",[](lv_event_t*){if(!download_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}download_draft=new(p) DownloadRequest{};}download_edit=0;view=View::Download;release_catalog();render();});
     button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     button("Map connectivity",[](lv_event_t*){
@@ -541,6 +561,7 @@ bool map_manager_back(){
     if(view==View::Download){download_edit=0;view=View::Folders;request();return true;}
     if(view==View::Indexes){release_index();view=View::Folders;request();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
+    if(view==View::Routing){if(routing_edit){routing_edit=0;render();}else{view=View::Folders;request();}return true;}
     if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}
     if(profile_edit){profile_edit=false;render();return true;}
     release_index();if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;

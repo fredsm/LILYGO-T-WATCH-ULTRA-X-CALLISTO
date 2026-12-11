@@ -1,4 +1,5 @@
 #include "../../src/map_routing.h"
+#include "../../src/map_delegated_route.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -12,5 +13,7 @@ int main(){
     CHECK(decode_routing_response(q,response,std::strlen(response),*r)==RoutingStatus::Ready&&r->count==2&&r->maneuver_count==1);
     q.id=18;CHECK(decode_routing_response(q,response,std::strlen(response),*r)==RoutingStatus::Invalid&&!r->count);
     const char* missing=R"({"version":1,"request_id":18,"status":"no_route"})";CHECK(decode_routing_response(q,missing,std::strlen(missing),*r)==RoutingStatus::NoRoute);
-    q.via_count=9;CHECK(!valid_routing_request(q));std::free(r);return 0;
+    q.via_count=9;CHECK(!valid_routing_request(q));
+    DelegatedRouteConfig c;c.enabled=1;std::strcpy(c.url,"https://route.example.net/api/v1/route");CHECK(valid_delegated_route_config(c)&&save_delegated_route_config(c));DelegatedRouteConfig d;CHECK(load_delegated_route_config(d)&&!std::strcmp(c.url,d.url));
+    std::strcpy(c.url,"http://192.168.4.10:8080/api/v1/route");CHECK(!valid_delegated_route_config(c));c.allow_http=1;CHECK(valid_delegated_route_config(c));std::strcpy(c.auth.reference,"maps-routing");CHECK(!valid_delegated_route_config(c));c.auth.reference[0]=0;std::strcpy(c.url,"http://8.8.8.8/route");CHECK(!valid_delegated_route_config(c));std::free(r);return 0;
 }
