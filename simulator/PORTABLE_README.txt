@@ -125,3 +125,14 @@ Physical firmware: use the optional PlatformIO twatch_ultra_addon_sdk target:
   pio run -e twatch_ultra_addon_sdk -t upload
 The Add-on contracts CI workflow publishes development-addon-sdk-firmware.
 The standard twatch_ultra target remains SDK-free.
+
+Maps testing (synthetic demo):
+  twatch_desktop.exe --maps-demo
+  twatch_desktop.exe --maps-demo --sd-root "%USERPROFILE%\CallistoSimSD"
+Real map inputs:
+  twatch_desktop.exe --maps --sd-root "D:\WatchSD" --gps 35 -80
+  twatch_desktop.exe --maps --sd-root "D:\WatchSD" --gpx "D:\Trails\walk.gpx"
+F6: hardware panel (scroll down for Maps GPS controls).
+F7: toggle GPS fix. F8: play/pause. F9: rewind.
+Ctrl+arrow: move 25 m, pausing playback. GPX playback uses fixed speed (slider 1-120 km/h), not recorded timestamps; first continuous track/route only.
+Demo tiles and navigation are synthetic, not real geographic guidance. Use a dedicated empty SD folder for the demo. Generated map files persist under .sim-state only with --sd-root; original files are read-only. Non-map files and NVS remain volatile. See maps-simulator.md.

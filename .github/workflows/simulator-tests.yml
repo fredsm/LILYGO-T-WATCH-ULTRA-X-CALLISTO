@@ -107,6 +107,8 @@ jobs:
           Copy-Item simulator/smoke-test.cmd build/portable/
           Copy-Item simulator/interaction-test.cmd build/portable/
           Copy-Item simulator/onboarding.cmd build/portable/
+          Copy-Item simulator/maps-demo.cmd build/portable/
+          Copy-Item docs/maps-simulator.md build/portable/
       - uses: actions/upload-artifact@v4
         with:
           name: TWatchUltra-simulator-windows-x64
