@@ -24,7 +24,7 @@ bool coordinates(const std::string& s,RoutePoint& p){double a,b;char extra;retur
 void quote(std::string& s,const char* p){s+='"';for(;*p;++p){unsigned char c=*p;if(c=='"'||c=='\\'){s+='\\';s+=char(c);}else if(c<32){char b[7];std::snprintf(b,sizeof(b),"\\u%04x",unsigned(c));s+=b;}else s+=char(c);}s+='"';}
 void location(std::string& s,const GeographicLocation& l){s+="{\"id\":"+std::to_string(l.id)+",\"lat_e7\":"+std::to_string(l.point.lat_e7)+",\"lon_e7\":"+std::to_string(l.point.lon_e7)+",\"source\":"+std::to_string(unsigned(l.source))+",\"name\":";quote(s,l.name);s+='}';}
 PanelReply begin(const MapQueryRequest& q,bool sensitive){
-    if(ticket||approval)return response(409,"Maps request busy");
+    if(ticket||approval||pin_challenge_is_active())return response(409,"Maps request busy");
     if(sensitive&&(!approved||!valid_epoch()||!tool_policy_enabled("tool:gps/savedplaces")))return response(403,"Approve personal Maps access on watch first");
     approved=false;epoch=vault::session_epoch();generation=storage_stats().media_generation;started=millis();personal=sensitive;
     auto st=maps_query_start(q,ticket);

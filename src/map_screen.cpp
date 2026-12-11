@@ -10,7 +10,10 @@
 #include <new>
 #include "map_screen.h"
 #include "map_service.h"
+#include "map_service_data.h"
+#ifdef TWATCH_ADDON_SDK
 #include "../sdk/firmware/platform_hooks.h"
+#endif
 #include "car_screen.h"
 #include "gps_navigation_screen.h"
 #include "map_saved_places_screen.h"
@@ -826,9 +829,11 @@ static void on_recentre(lv_event_t *)
 
 static void on_tile_timer(lv_timer_t *)
 {
-    if(service_session&&service_epoch!=vault::session_epoch()){
+    maps::maps_query_tick();
+    if(service_session&&(service_epoch!=vault::session_epoch()||power_screen_locked()||!tool_policy_enabled("tool:gps/map"))){
         service_session=service_view_only=false;has_target=false;observation_origin=false;history_origin=false;
-        if(map_screen_is_active()){map_screen_stop();gps_tools_return();return;}
+        service_clear();
+        if(map_screen_is_active()){map_screen_stop();if(!power_screen_locked()&&!power_screen_off())gps_tools_return();return;}
     }
     if(power_screen_locked()||power_screen_off()||!map_screen_is_active()){if(service_marker_count||service_line_count){service_clear();if(overlay_layer)lv_obj_invalidate(overlay_layer);}}
     if(service_calculate_pending){
@@ -1235,7 +1240,11 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         case maps::MapCaller::SavedPlaces:saved_places_show();break;
         case maps::MapCaller::History:gps_history_screen_return();break;
         case maps::MapCaller::Observation:threat_radar_screen_show();break;
-        case maps::MapCaller::Addon:if(!addon_sdk_maps_return())gps_tools_return();break;
+        case maps::MapCaller::Addon:
+#ifdef TWATCH_ADDON_SDK
+            if(addon_sdk_maps_return())break;
+#endif
+            gps_tools_return();break;
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}

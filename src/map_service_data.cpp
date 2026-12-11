@@ -15,6 +15,7 @@ namespace maps {
 namespace {
 MapQueryResult* result=nullptr;
 uint32_t serial=0,generation=0,epoch=0,started=0;
+bool personal_query=false;
 std::atomic<bool> done{false},cancelled{false};
 bool coordinate(const RoutePoint& p){return !p.starts_segment&&p.lat_e7>=-900000000&&p.lat_e7<=900000000&&p.lon_e7>=-1800000000&&p.lon_e7<=1800000000;}
 bool allowed(){return tool_policy_enabled("tool:gps/map")&&!power_screen_locked()&&!power_screen_off()&&!power_shutting_down();}
@@ -98,8 +99,14 @@ void maps_query_release(MapQueryResult& r){
     if(r.route){encryption::clear(r.route,sizeof(*r.route));std::free(r.route);r.route=nullptr;}
     encryption::clear(&r,sizeof(r));
 }
+void maps_query_tick(){
+    if(!result)return;
+    if(!allowed()||stop(nullptr)||uint32_t(millis()-started)>=120000||
+       (personal_query&&!tool_policy_enabled("tool:gps/savedplaces")))cancelled.store(true);
+    if(cancelled.load()&&done.load(std::memory_order_acquire))discard();
+}
 MapQueryStatus maps_query_start(const MapQueryRequest& q,uint32_t& ticket){
-    ticket=0;if(!valid_map_query(q))return MapQueryStatus::Invalid;
+    maps_query_tick();ticket=0;if(!valid_map_query(q))return MapQueryStatus::Invalid;
     if(!allowed()||(q.kind==MapQueryKind::SavedPlace&&!tool_policy_enabled("tool:gps/savedplaces")))return MapQueryStatus::Denied;
     if(result&&done.load(std::memory_order_acquire)&&(stop(nullptr)||uint32_t(millis()-started)>120000))discard();
     if(result)return MapQueryStatus::Busy;
@@ -109,13 +116,14 @@ MapQueryStatus maps_query_start(const MapQueryRequest& q,uint32_t& ticket){
     auto* payload=storage_allocate(sizeof(MapQueryRequest)<1024?1024:sizeof(MapQueryRequest));
     if(!payload){discard();return MapQueryStatus::Unavailable;}
     new(payload) MapQueryRequest(q);
+    personal_query=q.kind==MapQueryKind::SavedPlace||(q.kind==MapQueryKind::Search&&(q.search.filter==SearchFilter::Personal||q.search.filter==SearchFilter::All));
     generation=stats.media_generation;epoch=vault::session_epoch();started=millis();cancelled.store(false);done.store(false);
     if(!storage_submit_owned_completion("/maps",payload,sizeof(MapQueryRequest),work,generation,complete)){discard();return MapQueryStatus::Unavailable;}
     if(!++serial)++serial;ticket=serial;return MapQueryStatus::Working;
 }
 MapQueryStatus maps_query_poll(uint32_t ticket,MapQueryResult& out){
     if(!result||!ticket||ticket!=serial)return MapQueryStatus::Invalid;
-    if(!allowed()||(result->kind==MapQueryKind::SavedPlace&&!tool_policy_enabled("tool:gps/savedplaces"))||uint32_t(millis()-started)>120000)cancelled.store(true);
+    if(!allowed()||(personal_query&&!tool_policy_enabled("tool:gps/savedplaces"))||uint32_t(millis()-started)>120000)cancelled.store(true);
     if(!done.load(std::memory_order_acquire))return MapQueryStatus::Working;
     if(stop(nullptr)){discard();return MapQueryStatus::Cancelled;}
     out=*result;result->route=nullptr;auto s=out.status;discard();return s;

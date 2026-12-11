@@ -42,5 +42,7 @@ bool maps_measure(const RoutePoint&,const RoutePoint&,double& distance_m,double&
 MapQueryStatus maps_query_start(const MapQueryRequest&,uint32_t& ticket);
 MapQueryStatus maps_query_poll(uint32_t ticket,MapQueryResult&);
 void maps_query_cancel(uint32_t ticket);
+// Main-task maintenance, including when no client is polling.
+void maps_query_tick();
 void maps_query_release(MapQueryResult&);
 }

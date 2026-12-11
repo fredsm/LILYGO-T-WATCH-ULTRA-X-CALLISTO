@@ -69,7 +69,7 @@ private:
             for(const unsigned char* p=reinterpret_cast<const unsigned char*>(s);*p;++p){
                 char x[7]{};
                 if(*p=='"'||*p=='\\'){x[0]='\\';x[1]=char(*p);}
-                else if(*p<32||*p>=127){std::snprintf(x,sizeof(x),"\\u%04x",unsigned(*p));}
+                else if(*p<32){std::snprintf(x,sizeof(x),"\\u%04x",unsigned(*p));}
                 else x[0]=char(*p);
                 if(!add(x))return false;
             }
