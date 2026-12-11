@@ -19,7 +19,23 @@ jobs:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev
-      - if: runner.os == 'Windows'
+      - name: Setup MSYS2
+        id: msys2_setup
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        continue-on-error: true
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-python
+            git
+      - name: Retry MSYS2 setup after download failure
+        if: runner.os == 'Windows' && steps.msys2_setup.outcome == 'failure'
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -64,7 +80,22 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
+      - name: Setup MSYS2
+        id: msys2_setup
+        uses: msys2/setup-msys2@v2
+        continue-on-error: true
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+            git
+      - name: Retry MSYS2 setup after download failure
+        if: steps.msys2_setup.outcome == 'failure'
+        uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true

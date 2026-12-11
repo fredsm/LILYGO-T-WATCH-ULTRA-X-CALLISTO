@@ -84,18 +84,25 @@ public:
         check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return addon_sdk_enabled()&&label&&!lv_obj_has_flag(lv_obj_get_parent(label),LV_OBJ_FLAG_HIDDEN);},"panel SDK on restores manager");
 #endif
 
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Layout Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==1;},"Layout Manager second");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Tools Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==0;},"Tools Manager first");
+        // Match the current pinned management prefix, not the old pre-Recent
+        // Tools / pre-Diagnostics layout. Validate visible siblings in order.
+        check([]{
+            const char* expected[]={"Recent Tools","Tools Manager","Layout Manager",
 #ifdef TWATCH_ADDON_SDK
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Add-on Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==2;},"Add-on Manager third");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"Memory Details fifth");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==5;},"SD Manager sixth");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");return label&&lv_obj_get_index(lv_obj_get_parent(label))==7;},"Time Tools follows Date & Time");
-#else
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Memory Details");return label&&lv_obj_get_index(lv_obj_get_parent(label))==3;},"Memory Details fourth without SDK");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"SD Manager");return label&&lv_obj_get_index(lv_obj_get_parent(label))==4;},"SD Manager fifth without SDK");
-        check([]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");return label&&lv_obj_get_index(lv_obj_get_parent(label))==6;},"Time Tools follows Date & Time");
+                "Add-on Manager",
 #endif
+                "Task Manager","Diagnostics","Memory Details","SD Manager","Date & Time","Time Tools"};
+            auto* first=find(lv_screen_active(),&lv_label_class,expected[0]);if(!first)return false;
+            auto* grid=lv_obj_get_parent(lv_obj_get_parent(first));
+            unsigned position=0;
+            for(unsigned i=0;i<lv_obj_get_child_count(grid)&&position<sizeof(expected)/sizeof(expected[0]);++i){
+                auto* tile=lv_obj_get_child(grid,i);if(lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))continue;
+                auto* label=find(tile,&lv_label_class,expected[position]);
+                if(!label){std::printf("Unexpected management tile at visible position %u (expected %s)\\n",position,expected[position]);return false;}
+                ++position;
+            }
+            return position==sizeof(expected)/sizeof(expected[0]);
+        },"current pinned management tools and Date & Time order");
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
         check(time_screen_is_active,"Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");
         swipe(5,80,0,300);check(home,"tools edge returns home");
