@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build RGR1 from nodes CSV (id,lat,lon) and directed edges CSV
 (source,target,distance_cm,flags). Flags: hike=1 walk=2 cycle=4 drive=8.
+Optional flag bits: highway=16, trail=32.
 Supply both directions explicitly when permitted. No OSM extraction.
 """
 import argparse
@@ -25,7 +26,7 @@ def build(nodes_path, edges_path):
         for row in csv.DictReader(f):
             source, target = ids[row["source"]], ids[row["target"]]
             distance, flags = int(row["distance_cm"]), int(row["flags"])
-            if not 0 < distance <= 0xffffffff or not 0 < flags <= 15 or count >= 150000:
+            if not 0 < distance <= 0xffffffff or not (0 < flags <= 63 and flags & 15) or count >= 150000:
                 raise ValueError("invalid or excessive edges")
             adjacency[source].append((target, distance, flags))
             count += 1

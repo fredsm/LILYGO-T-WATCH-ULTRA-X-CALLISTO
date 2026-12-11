@@ -50,7 +50,7 @@ GraphStatus load_routing_graph(const char* path,RoutingGraph& out,GraphCancel ca
                     previous=node.first_edge;new(staged.nodes+i+j) GraphNode(node);
                 }else{
                     GraphEdge edge{u32(p),u32(p+4),u32(p+8)};
-                    if(edge.target>=n||!edge.distance_cm||!edge.flags||(edge.flags&~graph_profile_mask)){status=GraphStatus::Invalid;break;}
+                    if(edge.target>=n||!edge.distance_cm||!(edge.flags&graph_profile_mask)||(edge.flags&~graph_flag_mask)){status=GraphStatus::Invalid;break;}
                     new(staged.edges+i+j) GraphEdge(edge);
                 }
             }
