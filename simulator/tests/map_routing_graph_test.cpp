@@ -41,7 +41,7 @@ int main(){
     CHECK(route_job_start_native(path,q));CHECK(route_job_pending());CHECK(!route_job_start_native(path,q));
     RoutingStatus status;CalculatedRoute* result=nullptr;CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);std::free(result);
     storage_sim_defer(true);CHECK(route_job_start_native(path,q));route_job_cancel();CHECK(storage_sim_pump());CHECK(route_job_poll(status,result)&&status==RoutingStatus::Cancelled&&!result);storage_sim_defer(false);
-    CHECK(route_job_start_auto(q,false));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);
+    storage_sim_defer(true);CHECK(route_job_start_auto(q,false));CHECK(route_job_pending());CHECK(storage_sim_pump());CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result);storage_sim_defer(false);
     CHECK(save_last_route(*result));std::free(result);
     CHECK(route_job_start_store(RouteStoreAction::Load));CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&result&&result->distance_m==2300);
     CHECK(route_job_start_store(RouteStoreAction::Save,result));std::free(result);CHECK(route_job_poll(status,result)&&status==RoutingStatus::Ready&&!result);

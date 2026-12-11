@@ -17,7 +17,8 @@ uint32_t generation=0,epoch=0;
 CalculatedRoute* result=nullptr;
 RoutingStatus status=RoutingStatus::Idle;
 struct NativeJob {RoutingRequest request;char path[192];};
-RoutingRequest fallback_request{};bool fallback_allowed=false;RouteStoreAction store_action=RouteStoreAction::Load;
+RoutingRequest* fallback_request=nullptr;
+void clear_fallback(){if(fallback_request){encryption::clear(fallback_request,sizeof(*fallback_request));std::free(fallback_request);fallback_request=nullptr;}}RouteStoreAction store_action=RouteStoreAction::Load;
 bool stop(void*){return cancelled.load()||generation!=storage_stats().media_generation||epoch!=vault::session_epoch();}
 bool run(const char*,const void* payload,size_t n){
     if(n!=sizeof(NativeJob)||stop(nullptr)){status=RoutingStatus::Cancelled;return false;}
@@ -44,18 +45,23 @@ static bool start_native(const char* path,const RoutingRequest& q){
     if(!p){std::free(result);result=nullptr;return false;}
     auto* job=new(p) NativeJob{};job->request=q;std::strcpy(job->path,path);
     generation=stats.media_generation;epoch=vault::session_epoch();cancelled.store(false);done.store(false);status=RoutingStatus::Working;kind=JobKind::Native;
-    if(!storage_submit_owned_completion(path,job,sizeof(NativeJob),run,generation,complete)){kind=JobKind::None;std::free(result);result=nullptr;return false;}
+    if(!storage_submit_owned_completion(path[0]?path:routing_graph_root,job,sizeof(NativeJob),run,generation,complete)){kind=JobKind::None;std::free(result);result=nullptr;return false;}
     return true;
 }
 bool route_job_start_native(const char* path,const RoutingRequest& q){
     if(!path||!path[0]||route_job_pending())return false;
-    fallback_allowed=false;return start_native(path,q);
+    clear_fallback();return start_native(path,q);
 }
 bool route_job_start_auto(const RoutingRequest& q,bool allow_delegated){
     if(route_job_pending()||!valid_routing_request(q))return false;
-    fallback_allowed=allow_delegated;fallback_request=q;
+    clear_fallback();
+    if(allow_delegated){
+        auto* p=storage_allocate(sizeof(RoutingRequest)<1024?1024:sizeof(RoutingRequest));
+        if(!p)return false;
+        fallback_request=new(p) RoutingRequest(q);
+    }
     if(start_native("",q))return true;
-    fallback_allowed=false;
+    clear_fallback();
     // No SD admission: explicitly authorized Auto may use configured provider.
     return allow_delegated&&route_job_start_delegated(q);
 }
@@ -67,7 +73,7 @@ bool route_job_start_store(RouteStoreAction action,const CalculatedRoute* route)
     if(action==RouteStoreAction::Save)*result=*route;
     auto* payload=storage_allocate(1024);if(!payload){std::free(result);result=nullptr;return false;}
     generation=stats.media_generation;epoch=vault::session_epoch();cancelled.store(false);done.store(false);
-    store_action=action;fallback_allowed=false;kind=JobKind::Store;status=RoutingStatus::Working;
+    store_action=action;clear_fallback();kind=JobKind::Store;status=RoutingStatus::Working;
     if(!storage_submit_owned_completion(saved_route_path,payload,1,store_run,generation,complete)){kind=JobKind::None;std::free(result);result=nullptr;return false;}
     return true;
 }
@@ -76,7 +82,7 @@ bool route_job_start_delegated(const RoutingRequest& q){
     DelegatedRouteConfig c;if(!load_delegated_route_config(c)||!delegated_route_start(c,q))return false;
     cancelled.store(false);epoch=vault::session_epoch();kind=JobKind::Delegated;return true;
 }
-void route_job_cancel(){if(!route_job_pending())return;cancelled.store(true);if(kind==JobKind::Delegated)delegated_route_cancel();}
+void route_job_cancel(){clear_fallback();if(!route_job_pending())return;cancelled.store(true);if(kind==JobKind::Delegated)delegated_route_cancel();}
 bool route_job_poll(RoutingStatus& s,CalculatedRoute*& out){
     out=nullptr;
     if(kind==JobKind::None)return false;
@@ -87,10 +93,11 @@ bool route_job_poll(RoutingStatus& s,CalculatedRoute*& out){
     }
     if(!done.load(std::memory_order_acquire))return false;
     s=stop(nullptr)?RoutingStatus::Cancelled:status;
-    const bool fallback=kind==JobKind::Native&&fallback_allowed&&(s==RoutingStatus::NoRoute||s==RoutingStatus::Unavailable||s==RoutingStatus::Limit);
+    const bool fallback=kind==JobKind::Native&&fallback_request&&(s==RoutingStatus::NoRoute||s==RoutingStatus::Unavailable||s==RoutingStatus::Limit);
     if(s==RoutingStatus::Ready&&(kind==JobKind::Native||(kind==JobKind::Store&&store_action==RouteStoreAction::Load)))out=result;else std::free(result);
-    result=nullptr;kind=JobKind::None;fallback_allowed=false;
-    if(fallback&&route_job_start_delegated(fallback_request))return false;
-    return true;
+    result=nullptr;kind=JobKind::None;
+    bool started=fallback&&route_job_start_delegated(*fallback_request);
+    clear_fallback();
+    return !started;
 }
 }
