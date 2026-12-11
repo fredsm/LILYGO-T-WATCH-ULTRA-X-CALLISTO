@@ -443,3 +443,7 @@ add_test(NAME map_service_data_contract COMMAND map_service_data_test)
 add_executable(map_native_maneuvers_test tests/map_native_maneuvers_test.cpp)
 target_link_libraries(map_native_maneuvers_test PRIVATE simulator_ui)
 add_test(NAME map_native_maneuvers COMMAND map_native_maneuvers_test)
+
+add_executable(map_named_route_regression_test tests/map_named_route_regression_test.cpp)
+target_link_libraries(map_named_route_regression_test PRIVATE simulator_ui)
+add_test(NAME map_named_route_regression COMMAND map_named_route_regression_test)

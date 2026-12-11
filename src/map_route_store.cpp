@@ -55,7 +55,7 @@ bool read_route(const char* path,CalculatedRoute& r){
     for(unsigned i=0;ok&&i<m;++i){ok=f.read(b,104)==104;if(ok){sum=hash(sum,b,104);ok=get(b)<n&&get(b+4)<=8&&std::memchr(b+8,0,96);if(ok){auto& x=r.maneuvers[i];x.point_index=uint16_t(get(b));x.type=ManeuverType(get(b+4));std::memcpy(x.instruction,b+8,96);}}}
     f.close();if(!ok||sum!=get(h+36))return false;
     r.request_id=get(h+8);r.distance_m=get(h+12);r.duration_s=get(h+16);r.engine=RouteEngine(get(h+20));r.profile=TravelProfile(get(h+24));r.count=n;r.maneuver_count=m;
-    if(valid(r))return true;r.count=r.maneuver_count=r.request_id=0;return false;
+    if(valid(r))return true;r.count=r.maneuver_count=r.request_id=r.distance_m=r.duration_s=0;return false;
 }
 bool save_route_at(const RoutePaths& p,const CalculatedRoute& r){
     if(!valid(r)||!directory("/maps")||!directory(route_root))return false;

@@ -257,6 +257,7 @@ static void calculate_poll(bool active){
         if(calculate_panel)calculate_render();return;
     }
     int action=calculate_store;calculate_store=-1;
+    if(action==int(maps::RouteStoreAction::Load)&&status!=maps::RoutingStatus::Ready){std::free(result);calculate_message="Load failed; current route retained.";if(calculate_panel)calculate_render();return;}
     if(action>=0&&action!=int(maps::RouteStoreAction::Load)){
         std::free(result);calculate_message=status==maps::RoutingStatus::Ready?(action==int(maps::RouteStoreAction::Save)?"Route saved locally.":"Saved route deleted."):maps::routing_status_name(status);
         if(calculate_panel)calculate_render();return;
