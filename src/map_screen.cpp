@@ -17,6 +17,7 @@
 #include "map_overlay_view.h"
 #include "map_guidance.h"
 #include "map_route_job.h"
+#include "map_calculated_guidance.h"
 #include "map_routing_graph.h"
 #include "keyboard_manager.h"
 #include "map_geometry.h"
@@ -97,6 +98,18 @@ static uint32_t last_guidance_ms=0;
 static uint32_t overlay_retry_at=0;
 static lv_obj_t *calculate_btn=nullptr,*calculate_panel=nullptr,*graph_field=nullptr,*graph_keyboard=nullptr;
 static maps::CalculatedRoute* calculated=nullptr;
+static float* calculated_cumulative=nullptr;
+static maps::CalculatedGuidance calculated_guidance{};
+static bool calculated_active=false;
+static uint32_t calculated_tick=0,calculated_epoch=0,calculated_media=0;
+static void refresh(bool force);
+static void route_reset();
+static void calculated_clear(){
+    std::free(calculated);calculated=nullptr;
+    std::free(calculated_cumulative);calculated_cumulative=nullptr;
+    calculated_active=false;calculated_tick=0;calculated_guidance=maps::CalculatedGuidance{};
+    if(overlay_layer)lv_obj_invalidate(overlay_layer);
+}
 static maps::TravelProfile calculate_profile=maps::TravelProfile::Hiking;
 static bool calculate_remote=false,calculate_avoid=false,calculate_trails=true,calculate_edit=false;
 static char calculate_graph[192]="/maps/index/routing/region.rg1";
@@ -104,13 +117,25 @@ static const char* calculate_message="";
 static uint32_t calculate_id=0;
 static void calculate_render();
 static void calculate_close(){if(calculate_panel){lv_obj_delete(calculate_panel);calculate_panel=nullptr;}graph_field=graph_keyboard=nullptr;calculate_edit=false;}
-static void calculate_reset(){maps::route_job_cancel();std::free(calculated);calculated=nullptr;calculate_close();calculate_message="";}
+static void calculate_reset(){maps::route_job_cancel();calculated_clear();calculate_close();calculate_message="";}
 static void calculate_poll(bool active){
-    if(!active||!gps_manager_powered()){if(maps::route_job_pending())maps::route_job_cancel();if(!active)calculate_reset();}
+    if(!active||!gps_manager_powered()){
+        if(maps::route_job_pending())maps::route_job_cancel();
+        if(!active)calculate_reset();else if(calculated_active)calculated_clear();
+    }
+    if(calculated&&(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))){
+        calculated_clear();calculate_message="Route invalidated by access or storage change.";if(calculate_panel)calculate_render();
+    }
     maps::RoutingStatus status;maps::CalculatedRoute* result=nullptr;
     if(!maps::route_job_poll(status,result))return;
     if(!active){std::free(result);return;}
-    std::free(calculated);calculated=result;calculate_message=maps::routing_status_name(status);
+    calculated_clear();calculated=result;calculate_message=maps::routing_status_name(status);
+    calculated_epoch=vault::session_epoch();calculated_media=storage_stats().media_generation;
+    if(calculated){
+        calculated_cumulative=static_cast<float*>(storage_allocate(calculated->count*sizeof(float)<1024?1024:calculated->count*sizeof(float)));
+        if(!maps::prepare_calculated_guidance(*calculated,calculated_cumulative)){calculated_clear();calculate_message="Route geometry unavailable or memory limit.";}
+    }
+    if(overlay_layer)lv_obj_invalidate(overlay_layer);
     if(calculate_panel)calculate_render();
 }
 
@@ -484,8 +509,9 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
 }
 
 static void overlay_draw(lv_event_t* e){
-    const auto* scene=maps::overlay_scene();if(!scene)return;
+    const auto* scene=maps::overlay_scene();
     auto* layer=lv_event_get_layer(e);if(!layer)return;
+    if(scene){
     maps::overlay_segments(*scene,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,2048,
         [](const maps::OverlaySegment& seg,void* context){
             lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=int(seg.line)==selected_route?5:seg.boundary?2:3;d.color=lv_color_hex(int(seg.line)==selected_route?0xFFDA45:seg.boundary?0x66DD88:0x55DDFF);
@@ -497,6 +523,17 @@ static void overlay_draw(lv_event_t* e){
         if(p.x<4||p.y<4||p.x>=MAP_W-4||p.y>=MAP_H-4)continue;
         lv_draw_rect_dsc_t d;lv_draw_rect_dsc_init(&d);d.bg_color=lv_color_hex(0xFFDA45);d.bg_opa=LV_OPA_COVER;d.radius=LV_RADIUS_CIRCLE;
         lv_area_t a{int(p.x)-4,int(p.y)-4,int(p.x)+4,int(p.y)+4};lv_draw_rect(layer,&d,&a);
+    }
+    }
+    if(calculated&&gps_origin){
+        // Calculated geometry is independent of the imported overlay scene.
+        for(unsigned i=1;i<calculated->count;++i){
+            auto a=map_geometry::screen_point(maps::route_coordinate(calculated->points[i-1]),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+            auto b=map_geometry::screen_point(maps::route_coordinate(calculated->points[i]),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+            if(!map_geometry::clip_wrapped(a,b,s_zoom,MAP_W,MAP_H))continue;
+            lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=calculated_active?5:3;d.color=lv_color_hex(calculated_active?0xFF9F43:0xB788FF);
+            d.p1={float(a.x),float(a.y)};d.p2={float(b.x),float(b.y)};lv_draw_line(layer,&d);
+        }
     }
 }
 static void route_reset(){
@@ -616,6 +653,36 @@ static void refresh(bool force)
     render_peer_nodes(lat, lon);
     render_car(lat, lon);
     render_navigation({lat,lon},fix,has_live);
+    if(calculated&&calculated_active&&calculated_cumulative&&gps_origin){
+        show_obj(nav_badge,true);show_obj(nav_arrow,false);show_obj(route_line,false);
+        lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
+        if(!has_live){calculated_tick=0;calculated_guidance=maps::CalculatedGuidance{};lv_label_set_text(nav_label,"Route active | Waiting for fresh GPS");}
+        else{
+            uint32_t now=millis();
+            if(!calculated_tick||uint32_t(now-calculated_tick)>=1000){
+                maps::update_calculated_guidance(calculated_guidance,*calculated,calculated_cumulative,{fix.lat,fix.lon});calculated_tick=now;
+            }
+            const auto& g=calculated_guidance;const auto& p=g.guidance.progress;
+            if(p.valid){
+                char buf[180];
+                const char* instruction=g.guidance.arrived?"Arrived":g.guidance.off_route?"Off route - return to route":"Follow route";
+                if(!g.guidance.arrived&&!g.guidance.off_route&&g.next_maneuver>=0){
+                    auto& m=calculated->maneuvers[g.next_maneuver];if(m.instruction[0])instruction=m.instruction;
+                }
+                std::snprintf(buf,sizeof(buf),"%.2f km | %lu min | %03u deg\n%.60s",g.remaining_m/1000.0,(unsigned long)((uint64_t(g.remaining_s)+59)/60),unsigned(p.bearing)%360,instruction);
+                lv_label_set_text(nav_label,buf);
+                if(!g.guidance.arrived){
+                    auto a=map_geometry::screen_point({fix.lat,fix.lon},{lat,lon},s_zoom,MAP_W,MAP_H);
+                    auto b=map_geometry::screen_point(p.ahead,{lat,lon},s_zoom,MAP_W,MAP_H);
+                    if(map_geometry::clip_wrapped(a,b,s_zoom,MAP_W,MAP_H)){
+                        line_points[0]={lv_value_precise_t(a.x),lv_value_precise_t(a.y)};line_points[1]={lv_value_precise_t(b.x),lv_value_precise_t(b.y)};
+                        lv_line_set_points(route_line,line_points,2);show_obj(route_line,true);
+                    }
+                }
+            }else lv_label_set_text(nav_label,"Route active | Progress unavailable");
+        }
+        return;
+    }
     const auto* scene=maps::overlay_scene();
     if(selected_route>=0&&scene&&guidance&&route_cumulative&&gps_origin){
         const auto& l=scene->lines[selected_route];
@@ -829,7 +896,16 @@ static void calculate_render(){
         label("Calculating...");button("Cancel",[](lv_event_t*){maps::route_job_cancel();});return;
     }
     if(*calculate_message)label(calculate_message);
-    if(calculated){char summary[100];std::snprintf(summary,sizeof(summary),"%.2f km | %lu min | %u points",calculated->distance_m/1000.0,(unsigned long)((uint64_t(calculated->duration_s)+59)/60),calculated->count);label(summary);}
+    if(calculated){
+        char summary[100];std::snprintf(summary,sizeof(summary),"%s | %.2f km | %lu min",calculated->engine==maps::RouteEngine::Native?"Offline":"Delegated",calculated->distance_m/1000.0,(unsigned long)((uint64_t(calculated->duration_s)+59)/60));label(summary);
+        button(calculated_active?"Stop guidance":"Start guidance",[](lv_event_t*){
+            if(!calculated||!calculated_cumulative)return;
+            if(calculated_active){calculated_active=false;calculated_tick=0;}
+            else{route_reset();calculated_guidance=maps::CalculatedGuidance{};calculated_tick=0;calculated_active=true;}
+            calculate_close();refresh(true);
+        });
+        button("Clear calculated route",[](lv_event_t*){calculated_clear();calculate_message="";calculate_close();refresh(true);});
+    }
     button("Close",[](lv_event_t*){calculate_close();});
     button(calculate_remote?"Engine: Delegated":"Engine: Offline native",[](lv_event_t*){calculate_remote=!calculate_remote;calculate_render();});
     char profile[64];std::snprintf(profile,sizeof(profile),"Profile: %s",maps::travel_profile_name(calculate_profile));
@@ -844,7 +920,7 @@ static void calculate_render(){
         if(!gps_manager_powered()||!fix.fresh(millis(),5000)||fix.satellites<4){calculate_message="Waiting for fresh GPS fix.";calculate_render();return;}
         maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
         if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point)){calculate_message="Invalid coordinates.";calculate_render();return;}
-        std::free(calculated);calculated=nullptr;
+        calculated_clear();route_reset();
         bool ok=calculate_remote?maps::route_job_start_delegated(q):maps::route_job_start_native(calculate_graph,q);
         calculate_message=ok?"":"Routing unavailable. Check graph, provider, storage or radio policy.";calculate_render();
     });
