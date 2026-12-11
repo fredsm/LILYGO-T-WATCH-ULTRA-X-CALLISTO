@@ -2,6 +2,7 @@
 #include "map_saved_places.h"
 #include "map_places_io.h"
 #include "map_screen.h"
+#include "map_service.h"
 #include "gps_screen.h"
 #include "gps_manager.h"
 #include "storage_manager.h"
@@ -112,7 +113,7 @@ void render(){
     }
     if(view==View::Confirm){label("Delete this saved place?");button("Confirm delete",[](lv_event_t*){submit(Action::Delete);});button("Cancel",[](lv_event_t*){view=View::Detail;render();});return;}
     if(view==View::Detail){auto* p=find_saved_place(*db,selected);if(p){label(p->name);label(p->address);label(p->category);label(p->tags);label(p->notes);char line[80];std::snprintf(line,sizeof(line),"%.7f, %.7f",p->lat_e7/1e7,p->lon_e7/1e7);label(line);
-        button("Show map / navigate",[](lv_event_t*){auto* p=find_saved_place(*db,selected);if(p&&tool_policy_enabled("tool:gps/map")){double lat=p->lat_e7/1e7,lon=p->lon_e7/1e7;map_screen_focus(lat,lon);}});
+        button("Show map / navigate",[](lv_event_t*){auto* p=find_saved_place(*db,selected);if(p&&tool_policy_enabled("tool:gps/map")){double lat=p->lat_e7/1e7,lon=p->lon_e7/1e7;if(from_map)map_screen_focus(lat,lon);else{maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::SavedPlaces;if(maps::route_point(lat,lon,q.location))maps::maps_open(q);}}});
         button("Edit",[](lv_event_t*){auto* p=find_saved_place(*db,selected);if(!p)return;if(!draft)draft=static_cast<SavedPlace*>(storage_allocate(1024));if(!draft)return;new(draft) SavedPlace(*p);view=View::Edit;render();});
         button("Delete",[](lv_event_t*){view=View::Confirm;render();});button("Back to list",[](lv_event_t*){view=View::List;render();});return;}view=View::List;}
     char line[100];std::snprintf(line,sizeof(line),"Search: %s",query);button(line,[](lv_event_t*){editing=0;view=View::Field;render();});

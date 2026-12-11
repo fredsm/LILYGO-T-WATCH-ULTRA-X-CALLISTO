@@ -9,6 +9,9 @@
 #include <cstdlib>
 #include <new>
 #include "map_screen.h"
+#include "map_service.h"
+#include "car_screen.h"
+#include "gps_navigation_screen.h"
 #include "map_saved_places_screen.h"
 #include "map_search_screen.h"
 #include "map_manager_screen.h"
@@ -75,6 +78,9 @@ static bool observation_origin=false;
 static map_geometry::Coordinate observation_point{};
 static bool gps_origin=false,has_target=false,picking=false,dragged=false,has_region=false;
 static bool history_origin=false;
+static bool service_session=false,service_view_only=false;
+static maps::MapCaller service_caller=maps::MapCaller::GpsTools;
+static uint32_t service_epoch=0;
 static map_geometry::Coordinate target{},region{};
 static uint32_t zoom_levels=0,media_generation=0;
 static bool media_available=false;
@@ -466,8 +472,8 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
     if(observation_origin){
-        lv_label_set_text(nav_label,"Receiver location (not transmitter)");
-        lv_label_set_text(pin_label,"OBSERVED");
+        lv_label_set_text(nav_label,service_view_only?"Supplied location":"Receiver location (not transmitter)");
+        lv_label_set_text(pin_label,service_view_only?"LOCATION":"OBSERVED");
         auto point=map_geometry::screen_point(observation_point,center,s_zoom,MAP_W,MAP_H);
         if(point.x>=0&&point.x<MAP_W&&point.y>=0&&point.y<MAP_H){
             lv_obj_set_pos(pin_dot,int(point.x)-8,int(point.y)-8);lv_obj_set_pos(pin_label,int(point.x)-28,int(point.y)+10);
@@ -794,6 +800,10 @@ static void on_recentre(lv_event_t *)
 
 static void on_tile_timer(lv_timer_t *)
 {
+    if(service_session&&service_epoch!=vault::session_epoch()){
+        service_session=service_view_only=false;has_target=false;observation_origin=false;history_origin=false;
+        if(map_screen_is_active()){map_screen_stop();gps_tools_return();return;}
+    }
     calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&gps_origin);
     if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
@@ -1166,13 +1176,24 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
-bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(calculate_panel){maps::route_job_cancel();calculate_close();return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
+void map_screen_show(){service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;s_manual_pan=false;gps_manager_acquire(GpsClient::Map);show_map();}
+bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(calculate_panel){maps::route_job_cancel();calculate_close();return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
+    auto caller=service_caller;service_session=service_view_only=false;
+    if(service_epoch!=vault::session_epoch()){gps_tools_return();return true;}
+    switch(caller){
+        case maps::MapCaller::CarFinder:car_screen_show();break;
+        case maps::MapCaller::Waypoints:gps_waypoints_show();break;
+        case maps::MapCaller::SavedPlaces:saved_places_show();break;
+        case maps::MapCaller::History:gps_history_screen_return();break;
+        case maps::MapCaller::Observation:threat_radar_screen_show();break;
+        default:gps_tools_return();break;
+    }return true;
+}if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
 void map_screen_stop(){calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
-    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;calculate_reset();history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
+    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;calculate_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();configure_sources();media_generation=storage_stats().media_generation;detect_zooms();
@@ -1202,7 +1223,7 @@ bool map_screen_available()
 
 void map_screen_observation(double lat,double lon){
     if(!tool_policy_enabled("GPS")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
-    history_origin=false;observation_origin=true;observation_point={lat,lon};gps_origin=false;picking=false;
+    service_session=service_view_only=false;history_origin=false;observation_origin=true;observation_point={lat,lon};gps_origin=false;picking=false;
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
@@ -1221,4 +1242,24 @@ void map_screen_manager_return(bool applied){
     maps::invalidate_scope_index(); // returning from manager always refreshes filesystem metadata
     if(applied){s_manual_pan=false;}
     show_map();
+}
+
+maps::MapServiceStatus maps::maps_open(const MapLaunchRequest& q){
+    if(!valid_map_launch(q))return MapServiceStatus::Invalid;
+    if(!tool_policy_enabled("tool:gps/map")||power_screen_locked()||power_screen_off()||power_shutting_down())return MapServiceStatus::Denied;
+    if(route_job_pending())return MapServiceStatus::Busy;
+    calculate_reset();route_reset();
+    if(q.intent==MapIntent::Open){has_target=false;map_screen_show_gps();}
+    else{
+        auto c=route_coordinate(q.location);
+        if(q.intent==MapIntent::Navigate)map_screen_focus(c.lat,c.lon);
+        else{
+            gps_manager_release(GpsClient::Map);gps_origin=false;history_origin=false;observation_origin=true;
+            observation_point=c;has_target=false;picking=false;service_view_only=true;
+            s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;
+            show_map();
+        }
+    }
+    service_session=true;service_caller=q.caller;service_epoch=vault::session_epoch();
+    return MapServiceStatus::Ready;
 }

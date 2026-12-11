@@ -3,6 +3,7 @@
 #include "gps_manager.h"
 #include "gps_screen.h"
 #include "map_screen.h"
+#include "map_service.h"
 #include "car_finder.h"
 #include "keyboard_manager.h"
 #include "storage_manager.h"
@@ -118,7 +119,7 @@ void gps_navigation_screen_create(){
     menu=lv_dropdown_create(way);lv_obj_set_size(menu,350,42);lv_obj_align(menu,LV_ALIGN_TOP_MID,0,65);
     status=text_label(way,"GPS",120);
     name=lv_textarea_create(way);lv_textarea_set_one_line(name,true);lv_textarea_set_max_length(name,24);lv_textarea_set_placeholder_text(name,"Waypoint name");lv_obj_set_size(name,350,42);lv_obj_align(name,LV_ALIGN_TOP_MID,0,165);
-    button(way,"Save current",-92,220,[](lv_event_t*){add();});button(way,"Show map",92,220,[](lv_event_t*){if(count){unsigned i=lv_dropdown_get_selected(menu);if(i<count)map_screen_focus(points[i].lat,points[i].lon);}});
+    button(way,"Save current",-92,220,[](lv_event_t*){add();});button(way,"Show map",92,220,[](lv_event_t*){if(count){unsigned i=lv_dropdown_get_selected(menu);if(i<count){maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::Waypoints;if(maps::route_point(points[i].lat,points[i].lon,q.location))maps::maps_open(q);}}});
     button(way,"Delete",0,272,[](lv_event_t*){remove_point();});
     keyboard=watch_keyboard_create(screen);lv_obj_add_event_cb(name,[](lv_event_t*){watch_keyboard_show(keyboard,name);},LV_EVENT_FOCUSED,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);

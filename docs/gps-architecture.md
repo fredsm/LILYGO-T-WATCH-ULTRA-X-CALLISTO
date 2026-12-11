@@ -276,3 +276,6 @@ Single Maps screen owns visualization/navigation; callers primarily submit inten
 
 ### 9A — internal presentation request contract
 Version 1 internal C++ MapLaunchRequest with Open, ShowLocation, Navigate intent, trusted built-in caller enum, E7 coordinate, validation and explicit status. No ABI exposure to add-ons/HTTP yet; adapters must authenticate and derive caller identity rather than trust supplied identity. No radio or storage work in contract validator. Simulator regression for enum/coordinate/segment rejection. Presentation implementation follows 9B. CI pending.
+
+### 9B — caller-aware presentation
+Trusted UI callers submit validated Open/ShowLocation/Navigate requests to the existing screen. Car Finder, Waypoints and standalone Saved Places now launch through the service; Back returns to the corresponding tool. Search and Places opened from Maps preserve the existing navigation context. ShowLocation uses a supplied-location pin without acquiring a Map GPS lease; normal configured basemap policy still applies. Service entry denies locked/off/shutting-down state and disabled Maps, and rejects concurrent route work. Vault epoch changes invalidate the session. No arbitrary callbacks or external caller identities. CI pending.

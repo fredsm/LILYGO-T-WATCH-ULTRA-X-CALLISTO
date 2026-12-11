@@ -10,7 +10,7 @@
 #include <stdio.h>
 
 // Opens the Meshtastic map centred on a point (added in map_screen.cpp).
-void map_screen_focus(double lat, double lon);
+#include "map_service.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -139,7 +139,7 @@ static void on_clear(lv_event_t *)
 static void on_map(lv_event_t *)
 {
     double clat, clon;
-    if (car_finder_get(&clat, &clon)) map_screen_focus(clat, clon);
+    if (car_finder_get(&clat, &clon)){maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::CarFinder;if(maps::route_point(clat,clon,q.location))maps::maps_open(q);}
 }
 
 static void on_timer(lv_timer_t *) { if (car_screen_is_active()) refresh(); }
