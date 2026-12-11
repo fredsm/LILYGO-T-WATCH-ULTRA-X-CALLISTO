@@ -66,7 +66,10 @@ const tw_sdk_api ApiDispatch::api_ = {
     [](tw_owner o,const uint8_t* key,const tw_payload* in,tw_payload* out)->tw_status { if(in==out)return TW_INVALID; OUT(); if(!in)return TW_INVALID; CONTEXT(); return crypto_payload(d->runtime_.owners,o,true,key,*in,*out); },
     [](tw_owner o,const tw_request_spec* s,const tw_http_headers* h,tw_handle* out)->tw_status { OUT(); if(!s||!h)return TW_INVALID; CONTEXT(); return d->runtime_.submit_request(o,*s,d->clock_(),*out,*h); },
     [](tw_owner o,const tw_map_launch* m)->tw_status {if(!m)return TW_INVALID; CONTEXT(); return d->runtime_.ui.open_maps(o,*m);},
-    [](tw_owner o,const tw_map_point* a,const tw_map_point* b,tw_map_measurement* out)->tw_status {OUT();if(!a||!b)return TW_INVALID; CONTEXT();if(!d->runtime_.foreground(o))return TW_DENIED;return measure_maps(d->runtime_.owners,o,*a,*b,*out);}
+    [](tw_owner o,const tw_map_point* a,const tw_map_point* b,tw_map_measurement* out)->tw_status {OUT();if(!a||!b)return TW_INVALID; CONTEXT();if(!d->runtime_.foreground(o))return TW_DENIED;return measure_maps(d->runtime_.owners,o,*a,*b,*out);},
+    [](tw_owner o,const tw_map_query* q,uint32_t* out)->tw_status {OUT();if(!q)return TW_INVALID;CONTEXT();return d->runtime_.maps_start(o,*q,*out);},
+    [](tw_owner o,uint32_t ticket,tw_payload* out)->tw_status {OUT();CONTEXT();return d->runtime_.maps_poll(o,ticket,*out);},
+    [](tw_owner o,uint32_t ticket)->tw_status {CONTEXT();return d->runtime_.maps_cancel(o,ticket);}
 };
 #undef OUT
 #undef CONTEXT

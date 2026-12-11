@@ -36,8 +36,8 @@ uint64_t micros_now(){
     using namespace std::chrono;
     return uint64_t(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
 }
-enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree,Encrypt,Decrypt,MapsOpen,MapsShow,MapsNavigate,MapsMeasure };
-const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free","encrypt_payload","decrypt_payload","maps_open","maps_show_location","maps_navigate","maps_measure"};
+enum Op { Text,Value,Show,Back,Exit,Battery,Cpu,Utc,Gps,Acceleration,Timer,CancelTimer,Subscribe,Read,Write,Remove,CancelRequest,Https,Diagnostics,Background,Foreground,MemAlloc,MemRead,MemWrite,MemFree,Encrypt,Decrypt,MapsOpen,MapsShow,MapsNavigate,MapsMeasure,MapsQuery,MapsPoll,MapsCancel };
+const char* const names[]={"set_text","set_value","show","back","exit","battery","cpu_mhz","utc","gps","acceleration","timer","cancel_timer","subscribe","storage_read","storage_write","storage_remove","cancel_request","https","diagnostics","background","foreground","memory_alloc","memory_read","memory_write","memory_free","encrypt_payload","decrypt_payload","maps_open","maps_show_location","maps_navigate","maps_measure","maps_query","maps_poll","maps_cancel"};
 const char* kind(tw_event_kind k){
     switch(k){case TW_EVENT_CLICK:return "click";case TW_EVENT_CHANGE:return "change";case TW_EVENT_SUBMIT:return "submit";
       case TW_EVENT_TIMER:return "timer";case TW_EVENT_BATTERY:return "battery";case TW_EVENT_TIME:return "time";case TW_EVENT_GPS:return "gps";
@@ -204,6 +204,18 @@ int Vm::sdk_call(lua_State* L){
         if(op==MapsNavigate&&!lua_isnoneornil(L,3)){const char* profile=luaL_checkstring(L,3);const char* names[]={"hiking","walking","cycling","driving"};unsigned i=0;while(i<4&&std::strcmp(names[i],profile))++i;if(i==4)return status(L,TW_INVALID);m.profile=i;}
         return status(L,r.ui.open_maps(o,m));
     }
+    case MapsQuery:{
+        tw_map_query q{};lua_Integer k=0;if(!int_range(L,1,0,4,k))return number(L,TW_INVALID,0);q.kind=k;
+        if(k<=1){size_t n;auto* p=luaL_checklstring(L,2,&n);if(n>=sizeof(q.query)||std::memchr(p,0,n))return number(L,TW_INVALID,0);std::memcpy(q.query,p,n);}
+        else if(k==2){if(!int_range(L,2,1,UINT32_MAX,v))return number(L,TW_INVALID,0);q.saved_id=v;}
+        else if(k==4){double a=luaL_checknumber(L,2),b=luaL_checknumber(L,3);if(!std::isfinite(a)||!std::isfinite(b)||std::fabs(a)>90||std::fabs(b)>180||!int_range(L,4,0,22,v))return number(L,TW_INVALID,0);q.point={int32_t(std::llround(a*1e7)),int32_t(std::llround(b*1e7))};q.zoom=v;}
+        uint32_t ticket=0;auto rc=r.maps_start(o,q,ticket);return number(L,rc,ticket);
+    }
+    case MapsPoll:{
+        if(!int_range(L,1,1,UINT32_MAX,v))return status(L,TW_INVALID);tw_payload p{};auto rc=r.maps_poll(o,uint32_t(v),p);
+        lua_pushinteger(L,rc);if(rc!=TW_OK)return 1;lua_pushlstring(L,reinterpret_cast<const char*>(p.bytes),p.length);return 2;
+    }
+    case MapsCancel:if(!int_range(L,1,1,UINT32_MAX,v))return status(L,TW_INVALID);return status(L,r.maps_cancel(o,uint32_t(v)));
     case MapsMeasure:{
         if(!r.foreground(o))return status(L,TW_DENIED);
         double v[4];for(int i=0;i<4;++i){v[i]=luaL_checknumber(L,i+1);if(!std::isfinite(v[i])||std::fabs(v[i])>(i%2?180:90))return status(L,TW_INVALID);}

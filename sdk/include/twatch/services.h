@@ -82,6 +82,16 @@ typedef struct {
 } tw_map_launch;
 typedef struct {int32_t latitude_e7,longitude_e7;} tw_map_point;
 typedef struct {double distance_m,bearing_deg;} tw_map_measurement;
+/* Foreground query: one result page, bounded by TW_PAYLOAD_MAX.
+ * kind: 0 map search, 1 personal search, 2 saved place ID, 3 sources, 4 coverage.
+ * Query result is UTF-8 JSON; poll consumes completed result. */
+typedef struct {
+    uint8_t kind,zoom;
+    uint16_t reserved;
+    uint32_t saved_id;
+    tw_map_point point;
+    char query[128];
+} tw_map_query;
 /* All snapshots have host monotonic sample timestamps. Unavailable/freshness
  * is a status, not a fabricated reading. Reads don't start hardware. */
 typedef struct {

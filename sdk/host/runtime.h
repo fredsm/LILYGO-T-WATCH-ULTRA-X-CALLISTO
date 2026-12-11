@@ -22,6 +22,29 @@ public:
     Requests requests;
     Snapshots snapshots;
     MemoryService memory;
+    // Optional trusted main-task bridge. Portable/native probe hosts default
+    // to unavailable; only firmware composition roots install callbacks.
+    using MapStart=tw_status(*)(void*,const tw_map_query&,uint32_t&);
+    using MapPoll=tw_status(*)(void*,uint32_t,tw_payload&);
+    using MapCancel=tw_status(*)(void*,uint32_t);
+    void* maps_context=nullptr;
+    MapStart maps_start_hook=nullptr;MapPoll maps_poll_hook=nullptr;MapCancel maps_cancel_hook=nullptr;
+    tw_status maps_start(tw_owner o,const tw_map_query& q,uint32_t& ticket){
+        ticket=0;auto rc=owners.authorize(o,TW_PERM_MAPS_READ|((q.kind==1||q.kind==2)?TW_PERM_MAPS_PERSONAL_READ:0));if(rc!=TW_OK)return rc;
+        if(!foreground(o))return TW_DENIED;
+        if(q.kind>4||q.reserved)return TW_INVALID;
+        return maps_start_hook?maps_start_hook(maps_context,q,ticket):TW_UNAVAILABLE;
+    }
+    tw_status maps_poll(tw_owner o,uint32_t ticket,tw_payload& out){
+        out={};auto rc=owners.authorize(o,TW_PERM_MAPS_READ);if(rc!=TW_OK)return rc;
+        if(!foreground(o))return TW_DENIED;
+        return maps_poll_hook?maps_poll_hook(maps_context,ticket,out):TW_UNAVAILABLE;
+    }
+    tw_status maps_cancel(tw_owner o,uint32_t ticket){
+        auto rc=owners.authorize(o,TW_PERM_MAPS_READ);if(rc!=TW_OK)return rc;
+        if(!foreground(o))return TW_DENIED;
+        return maps_cancel_hook?maps_cancel_hook(maps_context,ticket):TW_UNAVAILABLE;
+    }
     bool foreground(tw_owner owner) const { return ui.foreground_available()&&same(ui.foreground(),owner); }
     bool background_work(tw_owner owner) const {
         return owners.authorize(owner,TW_PERM_BACKGROUND)==TW_OK&&

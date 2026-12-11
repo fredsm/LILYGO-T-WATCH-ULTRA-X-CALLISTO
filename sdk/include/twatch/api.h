@@ -57,6 +57,9 @@ typedef struct {
     /* SDK 1.5: status is queue admission, not display completion. */
     tw_status (*maps_open)(tw_owner,const tw_map_launch*);
     tw_status (*maps_measure)(tw_owner,const tw_map_point*,const tw_map_point*,tw_map_measurement*);
+    tw_status (*maps_query_start)(tw_owner,const tw_map_query*,uint32_t*);
+    tw_status (*maps_query_poll)(tw_owner,uint32_t,tw_payload*);
+    tw_status (*maps_query_cancel)(tw_owner,uint32_t);
 } tw_sdk_api;
 
 /* Use with tw_sdk_check_header on the trusted readable table extent before
