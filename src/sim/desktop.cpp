@@ -7,6 +7,7 @@
 #include "mock/hardware.hpp"
 #include "mock/SD.h"
 #include "map_playback.hpp"
+#include "map_demo.hpp"
 #include "../map_gpx.h"
 #include "../map_screen.h"
 #include <cmath>
@@ -110,7 +111,7 @@ uint32_t editing_key(SDL_Keycode key){
 int main(int argc,char** argv) {
     bool smoke=false,self_test=false,skip_boot=false,onboarding=false;
     const char* layout_path=nullptr,*sd_root=nullptr,*gpx_path=nullptr;
-    bool open_maps=false,has_coordinates=false;double latitude=35,longitude=-80;
+    bool open_maps=false,has_coordinates=false,demo=false;double latitude=35,longitude=-80;
     for(int i=1;i<argc;++i){
         if(!std::strcmp(argv[i],"--smoke"))smoke=true;
         else if(!std::strcmp(argv[i],"--self-test"))self_test=true;
@@ -120,6 +121,7 @@ int main(int argc,char** argv) {
         else if(!std::strcmp(argv[i],"--sd-root")&&i+1<argc)sd_root=argv[++i];
         else if(!std::strcmp(argv[i],"--gpx")&&i+1<argc)gpx_path=argv[++i];
         else if(!std::strcmp(argv[i],"--maps"))open_maps=true;
+        else if(!std::strcmp(argv[i],"--maps-demo")){demo=true;open_maps=true;}
         else if(!std::strcmp(argv[i],"--gps")&&i+2<argc){
             char *a=nullptr,*b=nullptr;const char* la=argv[++i];const char* lo=argv[++i];
             latitude=std::strtod(la,&a);longitude=std::strtod(lo,&b);
@@ -158,6 +160,7 @@ int main(int argc,char** argv) {
     preview();
     screen_catalog=lv_screen_active();
     sim::initialize_screens(sim::create_clock());
+    if(demo&&!sim::seed_map_demo()){std::fprintf(stderr,"Cannot seed synthetic map fixtures. Use an empty simulator SD folder.\n");return 1;}
     if(gpx_path){
         std::ifstream f(gpx_path,std::ios::binary);
         std::vector<maps::RoutePoint> points(maps::route_point_limit);auto data=std::make_unique<maps::GpxData>();

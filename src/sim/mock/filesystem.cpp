@@ -1,5 +1,6 @@
 #include "SD.h"
 #include <lvgl.h>
+#include <cmath>
 namespace {
 const uint8_t tile[]={
 #include "map_tile.inc"
@@ -15,6 +16,20 @@ lv_fs_res_t seek_file(lv_fs_drv_t*,void* file,uint32_t pos,lv_fs_whence_t where)
 lv_fs_res_t tell_file(lv_fs_drv_t*,void* file,uint32_t* pos){*pos=uint32_t(static_cast<File*>(file)->position());return LV_FS_RES_OK;}
 }
 namespace sim {
+bool seed_map_demo_tiles(){
+ for(int z=13;z<=17;++z){
+  int n=1<<z;
+  auto x=int((-80.0+180)/360*n);
+  auto y=int((1-std::asinh(std::tan(35.0*3.14159265358979323846/180))/3.14159265358979323846)*0.5*n);
+  for(int dx=-2;dx<=2;++dx)for(int dy=-2;dy<=2;++dy){
+   auto path="/map/"+std::to_string(z)+"/"+std::to_string(x+dx)+"/"+std::to_string(y+dy)+".png";
+   if(SD.exists(path.c_str()))continue;
+   auto f=SD.open(path.c_str(),FILE_WRITE);if(!f||f.write(tile,sizeof(tile))!=sizeof(tile))return false;f.close();
+  }
+ }
+ if(!SD.exists("/map/center.txt")){auto f=SD.open("/map/center.txt",FILE_WRITE);if(!f||!f.print("35.0,-80.0\n"))return false;f.close();}
+ return true;
+}
 void initialize_filesystem(){
  if(sim_sd_root.empty()){
  SD.mkdir("/map");
