@@ -157,7 +157,7 @@ bool initialize_sd_folders_impl(bool verify_existing){
     }
     return ensure_map_dirs()&&ok;
 }
-void initialize_sd_folders(){StorageAccess access;if(access)initialize_sd_folders_impl(false);}
+bool initialize_sd_folders(){StorageAccess access;return access&&initialize_sd_folders_impl(false);}
 bool ensure_parent(const char* path){
     char dir[96];size_t n=strlen(path);
     if(n>=sizeof(dir))return false;
@@ -284,7 +284,7 @@ void storage_init(bool present){
         if(p){jobs=static_cast<Job*>(p);for(unsigned i=0;i<capacity;++i)new(jobs+i) Job{};}
     }
     {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
-    if(present){crash_mark(CrashLane::Storage,"SD Manager","SD startup","Initialize SD folders");initialize_sd_folders();crash_storage_done();}
+    if(present){crash_mark(CrashLane::Storage,"SD Manager","SD startup","Initialize SD folders");if(!initialize_sd_folders()){Guard guard(mux);++stats.failed;}crash_storage_done();}
 #ifndef TWATCH_SIMULATOR
     if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",8192,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
