@@ -205,13 +205,19 @@ bool ensure_parent(const char* path){
 bool write_file(const char* path,const void* data,size_t bytes,StorageMode mode){
     const uint32_t started=millis();size_t written=0;
     auto finish=[&](bool ok){Guard guard(mux);++stats.write_calls;stats.write_bytes+=written;stats.write_elapsed_ms+=uint32_t(millis()-started);if(!ok)++stats.write_failures;return ok;};
-    if(!ensure_parent(path))return finish(false);
+    // Common case: the parent already exists. Let FAT open the file
+    // directly, and only walk/create the parent chain on failure.
     File file=SD.open(path,mode==StorageMode::Append?FILE_APPEND:FILE_WRITE);
-    if(!file)return finish(false);
+    if(!file){
+        if(!ensure_parent(path))return finish(false);
+        file=SD.open(path,mode==StorageMode::Append?FILE_APPEND:FILE_WRITE);
+        if(!file)return finish(false);
+    }
     const auto* p=static_cast<const uint8_t*>(data);
     bool ok=true;
     while(bytes){
-        size_t n=bytes>4096?4096:bytes;
+        constexpr size_t block=8192;
+        size_t n=bytes>block?block:bytes;
         const size_t actual=file.write(p,n);written+=actual;if(actual!=n){ok=false;break;}
         bytes-=n;p+=n;
 #ifndef TWATCH_SIMULATOR
