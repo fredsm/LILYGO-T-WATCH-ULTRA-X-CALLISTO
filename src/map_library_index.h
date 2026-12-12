@@ -28,7 +28,7 @@ constexpr char library_index_path[]="/maps/index/catalog.bin";
 // Worker only, caller holds StorageAccess. Cache is disposable.
 bool read_library_index(LibraryIndex& out);
 bool write_library_index(const LibraryIndex& index);
-bool refresh_library_index(LibraryIndex& out,bool force=false,LibraryRefreshStats* stats=nullptr);
+bool refresh_library_index(LibraryIndex& out,bool force=false,LibraryRefreshStats* stats=nullptr,const Scope* selected_scope=nullptr);
 // Candidate duplicate only: never suppress based on partial fingerprints.
 bool possible_duplicate(const LibraryEntry& a,const LibraryEntry& b);
 uint32_t library_fingerprint(const LibraryIndex& index);
