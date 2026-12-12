@@ -63,6 +63,14 @@ int main(){
     CHECK(*sim_sd_files["/.twatch-sd-check.tmp"]=="preserve");
     CHECK(SD.remove("/.twatch-sd-check.tmp"));
     CHECK(!storage_recovery_blocked());
+    CHECK(run(SdAction::Benchmark)&&!SD.exists("/.twatch-sd-bench.tmp"));
+    CHECK(sd_manager_view().message.find("Benchmark verified")!=std::string::npos);
+    auto bench_file=SD.open("/.twatch-sd-bench.tmp",FILE_WRITE);bench_file.print("preserve");bench_file.close();
+    CHECK(!run(SdAction::Benchmark));
+    CHECK(*sim_sd_files["/.twatch-sd-bench.tmp"]=="preserve");
+    CHECK(SD.remove("/.twatch-sd-bench.tmp"));
+    CHECK(!storage_recovery_blocked());
+    {StorageAccess lease;CHECK(bool(lease));CHECK(!sd_manager_start(SdAction::Benchmark));}
     // Pagination and non-overwrite.
     CHECK(run(SdAction::CreateFolder,"/","Many"));
     for(unsigned i=0;i<SD_MANAGER_PAGE_SIZE+1;++i){char name[20];snprintf(name,sizeof(name),"item%03u",i);CHECK(run(SdAction::CreateFile,"/Many",name));}
