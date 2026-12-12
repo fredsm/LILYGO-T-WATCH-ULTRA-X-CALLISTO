@@ -14,6 +14,7 @@
 #include "subghz_radio_screen.h"
 #include "band_scanner_screen.h"
 #include "task_manager.h"
+#include "map_tile_loader.h"
 #include "webpanel.h"
 #include "api_client.h"
 #include "mic_rec.h"
@@ -84,6 +85,7 @@ static const Task TASKS[] = {
     { "Mic Rec", mic_rec_is_recording, mic_rec_stop },
     { "ADS-B Radar", adsb_is_running, adsb_stop },
     { "API client", api_client_running, api_client_stop },
+    { "Maps indexing", maps::scope_index_pending, maps::stop_scope_index },
 };
 #define NTASKS (int)(sizeof(TASKS) / sizeof(TASKS[0]))
 unsigned task_manager_count(){return NTASKS;}
