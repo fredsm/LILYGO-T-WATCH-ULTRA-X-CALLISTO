@@ -25,7 +25,7 @@ namespace {
 constexpr unsigned capacity=12;
 constexpr size_t budget=2*1024*1024;
 constexpr size_t preference_reserve=8192;
-struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; bool sensitive; StorageCompletionFn completion; uint32_t queued_at; };
+struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; bool sensitive; StorageCompletionFn completion; uint32_t queued_at; StoragePriority priority; };
 // Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
 Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
@@ -83,25 +83,32 @@ bool run_one(){
     {
         Guard guard(mux);
         if(!count || active)return false;
-        // Preserve FIFO normally; admit independent settings writes ahead of
-        // sustained bulk traffic, with a bounded burst to avoid starvation.
+        // Never move across a maintenance barrier, an opaque root operation,
+        // or a same-path dependency. Force oldest after two overtakes.
         unsigned selected=0;
-        if(preference_streak<2){
-            for(unsigned i=0;i<count;++i){
+        if(preference_streak<2&&!jobs[head].maintenance){
+            for(unsigned i=1;i<count;++i){
                 const auto& candidate=jobs[(head+i)%capacity];
                 if(candidate.maintenance)break;
-                if(!strncmp(candidate.path,"/Settings/",10)&&!candidate.completion){
-                    bool conflict=false;
-                    for(unsigned j=0;j<i;++j)if(!strcmp(jobs[(head+j)%capacity].path,candidate.path)){conflict=true;break;}
-                    if(!conflict){selected=i;break;}
+                if(candidate.priority<=jobs[(head+selected)%capacity].priority)continue;
+                bool conflict=false;
+                for(unsigned j=0;j<i;++j){
+                    const auto& earlier=jobs[(head+j)%capacity];
+                    // Root jobs have unknown paths; do not reorder across them,
+                    // except critical settings writes as in Phase 5.
+                    if(!strcmp(earlier.path,candidate.path)||
+                       (!strcmp(earlier.path,"/")&&candidate.priority!=StoragePriority::Critical)||
+                       !strcmp(candidate.path,"/")){conflict=true;break;}
                 }
+                if(!conflict)selected=i;
             }
         }
         if(selected)++stats.priority_advances;
         job=jobs[(head+selected)%capacity];
         const uint32_t wait=millis()-job.queued_at;
         ++stats.timing_samples;stats.total_wait_ms+=wait;if(wait>stats.max_wait_ms)stats.max_wait_ms=wait;
-        if(!strncmp(job.path,"/Settings/",10))++preference_streak;else preference_streak=0;
+        ++stats.priority_dispatched[static_cast<unsigned>(job.priority)];
+        if(selected)++preference_streak;else preference_streak=0;
         for(unsigned i=selected;i>0;--i)jobs[(head+i)%capacity]=jobs[(head+i-1)%capacity];
         head=(head+1)%capacity;--count;active=true;
         execute=media && !usb && job.generation==stats.media_generation;
@@ -341,7 +348,7 @@ void* storage_allocate(size_t bytes){
     return malloc(bytes);
 #endif
 }
-static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn,bool checked,uint32_t generation,StorageCompletionFn completion){
+static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn,bool checked,uint32_t generation,StorageCompletionFn completion,StoragePriority priority=StoragePriority::Normal){
     bool ok=false;
     void* superseded=nullptr;
     {
@@ -363,7 +370,7 @@ static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn f
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=completion;j.queued_at=millis();
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=completion;j.queued_at=millis();j.priority=preference?StoragePriority::Critical:priority;
             ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
@@ -380,8 +387,8 @@ static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn f
 bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn){
     return submit_owned(path,data,bytes,fn,false,0,nullptr);
 }
-bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
-    return submit_owned(path,data,bytes,fn,true,generation,completion);
+bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion,StoragePriority priority){
+    return submit_owned(path,data,bytes,fn,true,generation,completion,priority);
 }
 static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive,bool sensitive=false,StorageCompletionFn completion=nullptr,bool upload_control=false){
     bool ok=false;
@@ -391,7 +398,7 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
            (exclusive?(upload_control?idle_handles():idle()):(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
            stats.media_generation==expected_generation){
             maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
-            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;job.sensitive=sensitive;job.completion=completion;job.queued_at=millis();
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;job.sensitive=sensitive;job.completion=completion;job.queued_at=millis();job.priority=StoragePriority::Normal;
             ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }else ++stats.rejected;
     }
@@ -407,7 +414,7 @@ bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
     bool ok=false;
     {Guard guard(mux);
         if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes){
-            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;job.queued_at=millis();
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;job.queued_at=millis();job.priority=StoragePriority::Normal;
             ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }
     }
@@ -478,7 +485,7 @@ bool storage_request_usage(){
         usage.pending=true;
     }
     void* token=storage_allocate(1);
-    if(storage_submit_owned("/",token,1,usage_job))return true;
+    if(submit_owned("/",token,1,usage_job,false,0,nullptr,StoragePriority::Background))return true;
     {Guard guard(mux);usage.pending=false;}
     return false;
 }
