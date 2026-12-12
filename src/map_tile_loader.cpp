@@ -201,7 +201,7 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     selected_map(job->name,sizeof(job->name));std::memcpy(submitted_name,job->name,sizeof(submitted_name));
     result=TileResult{};result.key=key;result.generation=generation;result.pixels=base;
     pending=true;done.store(false,std::memory_order_relaxed);
-    if(!storage_submit_owned_completion("/map",job,sizeof(Request),load,generation,complete)){
+    if(!storage_submit_owned_completion("/map",job,sizeof(Request),load,generation,complete,StoragePriority::Interactive)){
         pending=false;result.pixels=nullptr;return false;
     }
     return true;
@@ -217,7 +217,10 @@ bool poll_tile(TileResult& out){
     }
     out=result;result=TileResult{};return true;
 }
-bool tile_pending(){return pending;}
+bool tile_pending(){
+    if(pending&&submitted_epoch!=epoch.load()&&done.load(std::memory_order_acquire)){TileResult discard;if(poll_tile(discard))std::free(discard.pixels);}
+    return pending;
+}
 bool pending_tile_key(TileKey& key){
     if(!pending||submitted_epoch!=epoch.load(std::memory_order_relaxed))return false;
     key=submitted_key;return true;
@@ -241,7 +244,7 @@ bool request_scope_index(uint32_t generation){
     auto* job=static_cast<IndexJob*>(storage_allocate(sizeof(IndexJob)));if(!job)return false;
     new(job) IndexJob{};job->configured=load_scope(job->scope);job->generation=generation;job->revision=scope_revision.load();
     index_pending=true;index_ready=false;index_failed=false;index_done.store(false,std::memory_order_relaxed);
-    if(!storage_submit_owned_completion("/map",job,sizeof(IndexJob),index_work,generation,index_complete)){index_pending=false;return false;}
+    if(!storage_submit_owned_completion("/map",job,sizeof(IndexJob),index_work,generation,index_complete,StoragePriority::Background)){index_pending=false;return false;}
     return true;
 }
 bool scope_index_metadata(Metadata& out,uint32_t generation){
