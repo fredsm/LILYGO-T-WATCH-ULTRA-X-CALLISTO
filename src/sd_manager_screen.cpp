@@ -111,11 +111,17 @@ void render(){
     editor_close();lv_obj_clean(screen);lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
     auto* title=label("SD MANAGER",0x00cc88);lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);
     auto st=storage_stats();const auto& view=sd_manager_view();const auto usage=storage_usage();
-    const char* state=storage_recovery_blocked()?"SD RECOVERY - card isolated":st.usb_owned?"USB owns card":st.media?"Card mounted":"No mounted SD card";
+    const char* state=storage_state_name(st.state);
     char info[160];snprintf(info,sizeof(info),"%s\n%.2f GB total | %.2f GB used | %.2f GB free",state,
         double(usage.total)/1e9,double(usage.used)/1e9,double(usage.total>=usage.used?usage.total-usage.used:0)/1e9);
     label(st.media&&!st.usb_owned&&usage.valid?info:state,0x65caff);
     auto flash=record_mirror::flash_usage();if(flash.total){snprintf(info,sizeof(info),"Internal flash (last measured): %.2f / %.2f MiB",double(flash.used)/1048576,double(flash.total)/1048576);label(info,0x65caff);}
+    if(st.state==StorageState::Ejecting){label("Preparing to eject. Do not remove the card.",0xffcc66);return;}
+    if(st.state==StorageState::Ejected){
+        label("Filesystem detached. You may remove the card.",0x65ffb4);
+        button("Mount / Remount SD Card",[](lv_event_t*){message=storage_request_mount()?"Mount requested. Insert the card and wait.":"Mount unavailable; retry.";render();});
+        if(!message.empty())label(message.c_str());return;
+    }
     if(storage_recovery_blocked()){
         label(storage_recovery_reason(),0xffaa66);
         label("Automatic mounting is paused to prevent a reboot loop. Check the card, then retry once. No format is performed.");
@@ -149,6 +155,7 @@ void render(){
     }
     if(mode==Mode::Maintenance){
         label("CARD MAINTENANCE",0x65ffb4);
+        button("Safely Eject SD Card",[](lv_event_t*){storage_release_image_cache();message=storage_request_eject()?"Eject requested. Wait for confirmation.":"Card busy or unavailable. Pause transfers, stop SD-writing tools and unmount USB first.";render();});
         button("Initialize T-Watch folders",[](lv_event_t*){start(SdAction::Initialize);});
         button("Storage health",[](lv_event_t*){mode=Mode::Health;render();});
         button("Format SD card (FAT32)",[](lv_event_t*){confirm_generation=storage_stats().media_generation;mode=Mode::ConfirmFormat;render();},0,0x703030);
@@ -192,6 +199,9 @@ void render(){
     }
 }
 void tick(lv_timer_t*){
+    static StorageState previous=StorageState::NotMounted;
+    const auto lifecycle=storage_stats().state;const bool lifecycle_changed=lifecycle!=previous;previous=lifecycle;
+    if(lifecycle_changed&&sd_manager_screen_is_active()&&!waiting&&!editor&&(lifecycle==StorageState::Ejecting||lifecycle==StorageState::Ejected||lifecycle==StorageState::Ready||lifecycle==StorageState::RecoveryBlocked)){loaded=false;message.clear();render();}
     static bool was_usage_pending=false;
     const bool usage_pending=storage_usage().pending;
     const bool usage_finished=was_usage_pending&&!usage_pending;was_usage_pending=usage_pending;
@@ -240,6 +250,7 @@ void sd_manager_screen_show(){
     if(sd_manager_busy()){render();return;}
     waiting=false;operation_message.clear();
     const auto state=storage_stats();
+    if(state.state==StorageState::Ejected||state.state==StorageState::Ejecting){loaded=false;message.clear();render();return;}
     awaiting_remount=state.usb_owned||storage_needs_remount()||storage_recovery_blocked();
     if(awaiting_remount){
         loaded=false;message=storage_recovery_blocked()?storage_recovery_reason():state.usb_owned?"USB drive mounted. Unmount before browsing.":"Waiting for SD card to remount...";
