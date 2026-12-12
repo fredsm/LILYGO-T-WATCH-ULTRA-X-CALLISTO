@@ -41,6 +41,7 @@
 #include "mouse_hid.h"
 #include "audio_manager.h"
 #include "storage_manager.h"
+#include "map_tile_loader.h"
 #include "spi_bus_manager.h"
 #include "alarm.h"
 #include "timer_screen.h"
@@ -760,6 +761,7 @@ void deepsleep(){
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
         webpanel_stop();api_client_stop();
+        maps::stop_scope_index();storage_cancel_usb_handover();
         diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
         if(shutdown_target==ShutdownTarget::Bootloader){
 #ifndef TWATCH_SIMULATOR
@@ -813,6 +815,11 @@ void deepsleep(){
         lv_obj_invalidate(lv_screen_active());power_note_activity(now);
         return;
     }
+    // Normal UI servicing is suspended during shutdown. Keep teardown alive.
+    if(webpanel_is_running())webpanel_tick();
+#ifndef TWATCH_SIMULATOR
+    usb_sd_service();
+#endif
     // At most four cheap stage transitions per call; no waiting loops.
     for(unsigned n=0;n<4;++n){
         const auto stage=lifecycle.snapshot(millis()).stage;
@@ -844,10 +851,15 @@ void deepsleep(){
                 else{wardriver_bg_tick();final_storage_retried=true;}
             }
 #endif
+            if(webpanel_is_running()||storage_stats().upload_reserved)blocked|=BlockStorage;
             if(!blocked){storage_release_image_cache();storage_suspend();}
         }else if(stage==PowerStage::Draining){
             if(!storage_idle())blocked|=BlockStorage;
 #ifndef TWATCH_SIMULATOR
+            // USB host must release its raw lease before final filesystem detach.
+            if(!blocked&&storage_stats().media){
+                instance.uninstallSD();storage_media_removed();
+            }
             if(panel_transition_pending || !qspi_display_idle())blocked|=BlockDisplay;
             const auto spi=spi_bus_stats();
             if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
