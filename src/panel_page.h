@@ -107,16 +107,22 @@ function uploadProgress(written,total,t0,received=written,inflight=0){
  $('upload-detail').textContent='Uploading '+percent.toFixed(1)+'% — '+written+' / '+total+' bytes | '+(rate/1024).toFixed(1)+' KiB/s | ETA '+(eta===null?'--':Math.floor(eta/60)+'m '+eta%60+'s')+' | Queued '+Math.max(0,received-written)+' bytes ('+inflight+'/2)';
 }
 async function drainBinary(report){for(let deadline=Date.now()+120000;Date.now()<deadline;){let r=await request('data/upload/status'),s=r.value;if(report)report(s);if(s.state==='ready')return s;await new Promise(resolve=>setTimeout(resolve,20))}throw Error('Upload drain timeout')}
+async function uploadFingerprint(file){
+ if(!crypto.subtle)throw Error('Secure browser context required for recovery');
+ let edge=65536,head=file.slice(0,edge),tail=file.slice(Math.max(0,file.size-edge));
+ let bytes=await new Blob([String(file.size)+'\n',head,tail]).arrayBuffer();
+ return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
 async function uploadFile(file,path,overwrite=false){
  transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now();
  let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?65536:uploadChunk;
  uploadPauseRequested=false;uploadResumeRequested=false;
  let report=s=>{if(!transferCanceled&&!uploadPauseRequested)uploadProgress(s.written,file.size,t0,s.received,s.inflight)};
  $('upload-progress').hidden=false;$('upload-pause').hidden=!binary;$('upload-pause').disabled=false;$('upload-pause').textContent='Pause';$('upload-name').textContent=file.name;$('upload-cancel').disabled=false;$('upload-bar').value=0;$('upload-detail').textContent='Preparing upload';
- try{await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
-    stage='write';uploadProgress(0,file.size,t0);
-    for(let off=0;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
-      if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await request('data/upload/binary',new Blob([header,file.slice(off,off+block)]));if((off/block)%2===1||uploadPauseRequested)await drainBinary(report);
+ try{if(binary){let fingerprint=await uploadFingerprint(file);try{offset=Number(await job('upload/recover',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset')}catch(e){if(e.message!=='No matching recovery checkpoint')throw e;await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
+    stage='write';uploadProgress(offset,file.size,t0);
+    for(let off=offset,blockIndex=0;off<file.size;off+=block,++blockIndex){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
+      if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await request('data/upload/binary',new Blob([header,file.slice(off,off+block)]));if(blockIndex%2===1||uploadPauseRequested)await drainBinary(report);
         if(uploadPauseRequested&&!transferCanceled){let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
       }
       else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
@@ -124,7 +130,7 @@ async function uploadFile(file,path,overwrite=false){
     if(binary){let s=await drainBinary(report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
     if(transferCanceled)throw Error('Transfer cancelled');
     stage='publish';offset=file.size;$('upload-pause').disabled=true;$('upload-cancel').disabled=true;$('upload-detail').textContent='Finalizing file';msg.textContent='Finalizing '+file.name+' — '+file.size+' bytes written';await job('upload/end',path,file.size);
- }catch(e){if(started&&token){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}finally{$('upload-progress').hidden=true;uploadPauseRequested=false;uploadResumeRequested=false}
+ }catch(e){if(started&&token&&(!binary||transferCanceled)){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}finally{$('upload-progress').hidden=true;uploadPauseRequested=false;uploadResumeRequested=false}
 }
 
 async function readParts(path,size,consume){for(let off=0;off<size;off+=downloadChunk){if(transferCanceled)throw Error('Transfer cancelled');let bytes=new Uint8Array(await job('read/binary',path,off));if(bytes.length!==Math.min(downloadChunk,size-off))throw Error('File changed during transfer');await consume(bytes);msg.textContent='Downloading '+Math.min(off+downloadChunk,size)+' / '+size}}
@@ -177,7 +183,7 @@ async function filesView(){
  let data;try{data=await job('browse',folder,filePage)}catch(e){view.append(node('p',e.message),button('Return to root',()=>{folder='/';filePage=0;render()}));return}
  let crumbs=node('div');let go=p=>{folder=p;filePage=0;render()};crumbs.append(button('SD root',()=>go('/')));let path='';for(let part of folder.split('/').filter(Boolean)){path+='/'+part;let target=path;crumbs.append(button(part,()=>go(target)))}view.append(node('h3','Files · '+folder),crumbs,button('Up',()=>go(parent(folder))),button('Refresh folder',render));
  let file=node('input');file.type='file';file.multiple=true;let replace=node('input');replace.type='checkbox';let overwriteLabel=node('label','Allow overwrite (confirmation required)');overwriteLabel.prepend(replace);
- view.append(file,overwriteLabel,button('Upload selected files',()=>work(async()=>{if(!file.files.length)throw Error('Select files');if(replace.checked&&!confirm('Overwrite existing files with the selected uploads?'))throw Error('Cancelled');for(let f of file.files)await uploadFile(f,joined(folder,f.name),replace.checked)})));
+ view.append(file,overwriteLabel,button('Upload selected files',()=>work(async()=>{if(!file.files.length)throw Error('Select files');if(replace.checked&&!confirm('Overwrite existing files with the selected uploads?'))throw Error('Cancelled');let queue=Array.from(file.files),dest=folder,allow=replace.checked;for(let i=0;i<queue.length;i++){let f=queue[i];msg.textContent='File '+(i+1)+' of '+queue.length+': '+f.name;await uploadFile(f,joined(dest,f.name),allow)}})));
  if(folder.toLowerCase()!=='/backups'){
     view.append(button('New folder',()=>{let n=prompt('Folder name');if(n)work(()=>job('mkdir',joined(folder,n)))}),button('New empty file',()=>{let n=prompt('File name');if(n)work(()=>job('create',joined(folder,n)))}));
  }
