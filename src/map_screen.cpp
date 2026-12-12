@@ -1730,7 +1730,9 @@ void map_screen_manager_return(bool applied){
     bool resume=secondary_valid();secondary_screen=nullptr;
     if(!resume){map_screen_stop();has_target=false;}
     if(gps_origin)gps_manager_acquire(GpsClient::Map);
-    if(applied||!resume){route_reset();maps::overlay_cancel();overlay_requested=false;maps::invalidate_scope_index();}
+    if(applied||!resume){route_reset();maps::overlay_cancel();overlay_requested=false;}
+    // Reopening the viewer is not a collection change.
+    if(applied)maps::invalidate_scope_index();
     show_map();
 }
 
