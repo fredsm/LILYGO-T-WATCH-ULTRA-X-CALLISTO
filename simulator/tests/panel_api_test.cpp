@@ -293,6 +293,27 @@ int main(){
     CHECK(job("upload/end","/Panel/base64.bin\n4").status==200);
     CHECK(job("read","/Panel/base64.bin\n0").body=="000102ff");
     CHECK(job("upload/begin","/Panel/test.bin").status==409);
+    // Recoverable upload: validate prefix before admitting a resumed session.
+    const std::string recover="/Panel/recover.bin", fingerprint(64,'a');
+    CHECK(job("upload/begin",recover+"\nnew\n9\n"+fingerprint).status==200);
+    CHECK(job("upload/chunk",recover+"\n0\n31323334").status==200);
+    CHECK(job("upload/pause",recover).body=="4");
+    CHECK(!SD.exists(recover.c_str()));
+    CHECK(job("upload/probe",recover+"\n9\n"+fingerprint).body=="4");
+    CHECK(job("upload/recover",recover+"\n9\n"+fingerprint+"\n4\n0").status==409);
+    CHECK(job("upload/recover",recover+"\n9\n"+fingerprint+"\n4\n2615402659").body=="4");
+    CHECK(job("upload/chunk",recover+"\n4\n3536373839").status==200);
+    CHECK(job("upload/end",recover+"\n9\n0").status==409);
+    CHECK(!SD.exists(recover.c_str()));
+    CHECK(job("upload/end",recover+"\n9\n3421780262").status==200);
+    CHECK(job("read/binary",recover+"\n0").body=="123456789");
+    CHECK(!SD.exists("/Panel/.upload.meta"));
+    CHECK(job("upload/history","/").body.find("completed 9 ")!=std::string::npos);
+    CHECK(job("upload/begin","/Panel/cancel.bin\nnew\n9\n"+fingerprint).status==200);
+    CHECK(job("upload/pause","/Panel/cancel.bin").status==200);
+    CHECK(job("upload/discard","/Panel/cancel.bin").status==200);
+    CHECK(!SD.exists("/Panel/.upload.tmp")&&!SD.exists("/Panel/.upload.meta"));
+
     // General SD browser, including root files, arbitrary folders and tree operations.
     CHECK(job("mkdir","/My Docs").status==200);
     CHECK(job("create","/root.txt").status==200);
