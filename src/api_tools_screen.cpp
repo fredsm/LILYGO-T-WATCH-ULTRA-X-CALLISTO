@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "api_tools_screen.h"
 #include "adsb_screen.h"
@@ -24,7 +25,7 @@ void refresh_profiles(){
 }
 void show_profiles(){
     if(profiles_screen){lv_screen_load(profiles_screen);return;}
-    profiles_screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(profiles_screen,lv_color_black(),0);lv_obj_set_style_text_color(profiles_screen,lv_color_white(),0);
+    profiles_screen=owned_screen_create("API Tools","api tools");lv_obj_set_style_bg_color(profiles_screen,lv_color_black(),0);lv_obj_set_style_text_color(profiles_screen,lv_color_white(),0);
     lv_obj_set_flex_flow(profiles_screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(profiles_screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);lv_obj_set_style_pad_top(profiles_screen,35,0);lv_obj_set_style_pad_bottom(profiles_screen,42,0);
     auto label=[&](const char* text){auto* l=lv_label_create(profiles_screen);lv_label_set_text(l,text);lv_obj_set_width(l,320);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);return l;};
     label("API PROFILES");label("Configure via Panel");profiles_status=label("Idle");
@@ -40,7 +41,7 @@ void show_profiles(){
 
 }
 void api_tools_screen_create(){
-    if(screen)return;screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    if(screen)return;screen=owned_screen_create("API Tools","api tools");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"API TOOLS");lv_obj_set_style_text_color(title,lv_color_white(),0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,42);
     buttons[0]=button("T-Dongle-C5 (LAN)",118,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Dongle);});
     buttons[1]=button("ADS-B Radar (Internet)",208,[](lv_event_t*){tool_catalog_open_from_folder(ToolId::Adsb);});

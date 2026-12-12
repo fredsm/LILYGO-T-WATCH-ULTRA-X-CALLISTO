@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "badusb_screen.h"
 #include "badusb.h"
 #include <LilyGoLib.h>
@@ -142,7 +143,7 @@ static void on_gesture(lv_event_t *e)
 
 void badusb_screen_create()
 {
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("tool:nfc/reader","badusb");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "api_tools_screen.h"
 #include "gps_manager.h"
 #include "tool_policy.h"
@@ -194,7 +195,7 @@ static lv_obj_t *make_crosshair(bool vertical)
 
 void adsb_screen_create()
 {
-    s_screen = lv_obj_create(NULL);
+    s_screen = owned_screen_create("tool:api/adsb","adsb");
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);

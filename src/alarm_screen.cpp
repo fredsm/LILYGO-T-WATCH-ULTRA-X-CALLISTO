@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "alarm_screen.h"
 #include "tool_policy.h"
 #include "alarm.h"
@@ -311,7 +312,7 @@ static void on_snooze(lv_event_t *)
 
 static void create_settings_screen()
 {
-    settings_scr = lv_obj_create(NULL);
+    settings_scr = owned_screen_create("tool:time/alarm","alarm");
     lv_obj_set_style_bg_color(settings_scr, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(settings_scr, 0, LV_PART_MAIN);
     // Settings section below the time picker pushes total content height
@@ -508,7 +509,7 @@ static void create_settings_screen()
 
 static void create_ringing_screen()
 {
-    ring_scr = lv_obj_create(NULL);
+    ring_scr = owned_screen_create("tool:time/alarm","alarm");
     // Dark red background so the alert screen is unmistakable
     lv_obj_set_style_bg_color(ring_scr, lv_color_make(0x22, 0x00, 0x00), LV_PART_MAIN);
     lv_obj_set_style_border_width(ring_scr, 0, LV_PART_MAIN);

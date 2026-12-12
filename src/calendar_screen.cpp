@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "calendar_screen.h"
 #include "tool_policy.h"
 #include <LilyGoLib.h>
@@ -222,7 +223,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
 void calendar_screen_create()
 {
     if (calendar_screen) return;
-    calendar_screen = lv_obj_create(NULL);
+    calendar_screen = owned_screen_create("tool:time/calendar","calendar");
     lv_obj_set_style_bg_color(calendar_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(calendar_screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(calendar_screen, LV_OBJ_FLAG_SCROLLABLE);

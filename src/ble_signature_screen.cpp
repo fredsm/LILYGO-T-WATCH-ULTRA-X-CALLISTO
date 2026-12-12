@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ble_signature_screen.h"
 #include "ble_signatures.h"
 #include "ble_signature_files.h"
@@ -209,7 +210,7 @@ void tick(lv_timer_t*){
 }
 }
 void ble_signature_screen_create(){
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    screen=owned_screen_create("tool:ble-audit/scanner","ble signature");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     auto* h=title(screen,"BLE Signatures",45,12,320);lv_obj_set_style_text_font(h,&lv_font_montserrat_28,0);
     status=title(screen,"Stopped",25,58);
     monitor_button=button(screen,"MONITOR",25,90,170,44,toggle);

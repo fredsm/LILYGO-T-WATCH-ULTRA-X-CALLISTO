@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "spi_bus_manager.h"
@@ -305,7 +306,7 @@ static lv_obj_t *make_band_btn()
 void band_scanner_screen_create()
 {
     if (screen) return;
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("SX1262 Sub-GHz Radio","band scanner");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

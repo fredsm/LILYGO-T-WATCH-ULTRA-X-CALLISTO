@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "radio_analyze_screen.h"
@@ -238,7 +239,7 @@ static void on_gesture(lv_event_t *e)
 void analyze_screen_create()
 {
     if (screen) return;
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("Analyze","analyze");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

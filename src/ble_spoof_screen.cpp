@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "ble_spoof_screen.h"
@@ -96,7 +97,7 @@ lv_obj_t* btn(const char* s,int y,lv_event_cb_t cb,lv_obj_t* parent=nullptr){
 }
 }
 void ble_spoof_screen_create(){
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    screen=owned_screen_create("tool:ble-spoof/tests","ble spoof");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"BLE Spoof");lv_obj_set_style_text_font(title,&lv_font_montserrat_40,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,8);
     auto* hint=lv_label_create(screen);lv_label_set_text(hint,"Controlled RF lab only\nNon-connectable test beacon");lv_obj_set_style_text_align(hint,LV_TEXT_ALIGN_CENTER,0);lv_obj_align(hint,LV_ALIGN_TOP_MID,0,66);
     run=btn("START TEST",124,start);

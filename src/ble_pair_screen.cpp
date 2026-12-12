@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "flock.h"
@@ -227,7 +228,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
 
 void ble_pair_screen_create()
 {
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("tool:ble-audit/scanner","ble pair");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

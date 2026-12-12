@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "tool_policy.h"
 #include "calmati_targets_screen.h"
 #include "calmati_remote_screen.h"
@@ -128,7 +129,7 @@ static void populate() {
 static void on_populate_timer(lv_timer_t *t) { populate(); lv_timer_del(t); }
 
 static void build() {
-  s_screen = lv_obj_create(NULL);
+  s_screen = owned_screen_create("tool:api/dongle","calmati targets");
   lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
