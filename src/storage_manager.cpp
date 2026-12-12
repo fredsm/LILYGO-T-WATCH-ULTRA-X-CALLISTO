@@ -93,6 +93,7 @@ bool run_one(){
                 }
             }
         }
+        if(selected)++stats.priority_advances;
         job=jobs[(head+selected)%capacity];
         if(!strncmp(job.path,"/Settings/",10))++preference_streak;else preference_streak=0;
         for(unsigned i=selected;i>0;--i)jobs[(head+i)%capacity]=jobs[(head+i-1)%capacity];
@@ -447,7 +448,7 @@ const char* storage_state_name(StorageState state){
 StorageStats storage_stats(){
     Guard guard(mux);auto s=stats;
     s.pending=count;s.active=active;s.queued_bytes=in_flight_bytes;s.local_users=local_users;
-    s.upload_reserved=upload_reserved;s.usb_users=usb_io;
+    s.upload_reserved=upload_reserved;s.usb_users=usb_io;s.usb_handover_pending=usb_handover;
     s.state=ejecting?StorageState::Ejecting:ejected?StorageState::Ejected:usb?StorageState::UsbExport:remount?StorageState::UsbRemount:
         !media?(recovery_blocked.load()?StorageState::RecoveryBlocked:StorageState::NotMounted):
         suspended?StorageState::Draining:(maintenance.exclusive||sync_exclusive)?StorageState::Maintenance:StorageState::Ready;
@@ -495,7 +496,7 @@ void storage_usb_io_release(){
 bool storage_usb_owned(){Guard guard(mux);return usb;}
 bool storage_needs_remount(){Guard guard(mux);return remount;}
 void storage_media_removed(){
-    {Guard guard(mux);if(media)++stats.media_generation;/* The upload worker releases its reservation only after closing the old file. */ usb_handover=false;media=false;usage.valid=false;}
+    {Guard guard(mux);if(media){++stats.media_generation;++stats.removals;}/* The upload worker releases its reservation only after closing the old file. */ usb_handover=false;media=false;usage.valid=false;}
     notify_worker();
 }
 void storage_media_inserted(){
@@ -505,7 +506,7 @@ void storage_media_inserted(){
     // Hardware owner calls this after all persistent handles have drained.
     crash_mark(CrashLane::Storage,"SD Manager","SD remount","Initialize SD folders");
     initialize_sd_folders_impl(false);crash_storage_done();
-    {Guard guard(mux);media=true;remount=false;ejected=false;ejecting=false;mount_requested=false;}
+    {Guard guard(mux);media=true;++stats.mounts;remount=false;ejected=false;ejecting=false;mount_requested=false;}
 }
 bool storage_exclusive_acquire(){
     Guard guard(mux);if(upload_reserved||!local_allowed()||!idle())return false;
@@ -548,7 +549,7 @@ bool storage_eject_ready(){
 void storage_eject_finish(bool success){
     Guard guard(mux);if(!ejecting)return;
     ejecting=false;
-    if(success){ejected=true;media=false;remount=false;usage.valid=false;++stats.media_generation;}
+    if(success){++stats.ejects;ejected=true;media=false;remount=false;usage.valid=false;++stats.media_generation;}
 }
 bool storage_request_mount(){
     Guard guard(mux);if(!ejected||mount_requested||!idle())return false;
