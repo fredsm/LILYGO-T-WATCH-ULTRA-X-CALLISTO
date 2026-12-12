@@ -495,13 +495,14 @@ void storage_usb_io_release(){
 bool storage_usb_owned(){Guard guard(mux);return usb;}
 bool storage_needs_remount(){Guard guard(mux);return remount;}
 void storage_media_removed(){
-    {Guard guard(mux);if(media)++stats.media_generation;upload_reserved=false;usb_handover=false;media=false;usage.valid=false;}
+    {Guard guard(mux);if(media)++stats.media_generation;/* The upload worker releases its reservation only after closing the old file. */ usb_handover=false;media=false;usage.valid=false;}
     notify_worker();
 }
 void storage_media_inserted(){
     // The caller completed the hardware mount. Do not admit other tasks
     // until the folder initialization and all FAT startup work are done.
     {Guard guard(mux);media=false;remount=true;++stats.media_generation;}
+    // Hardware owner calls this after all persistent handles have drained.
     crash_mark(CrashLane::Storage,"SD Manager","SD remount","Initialize SD folders");
     initialize_sd_folders_impl(false);crash_storage_done();
     {Guard guard(mux);media=true;remount=false;ejected=false;ejecting=false;mount_requested=false;}
