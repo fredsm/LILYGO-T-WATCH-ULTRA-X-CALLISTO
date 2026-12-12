@@ -557,7 +557,31 @@ static void update_sd_indicator()
     const bool prev_ready=sd_was_ready;
     usb_sd_service();
     if (!i2c_bus_ready(0x20)) return;
-    if(storage_recovery_blocked()){
+    const auto lifecycle=storage_stats().state;
+    if(lifecycle==StorageState::Ejecting){
+        if(storage_eject_ready()){
+            if(storage_recovery_start(StorageRisk::Maintenance)){
+                // Only the hardware mount owner may tear down the SDK filesystem.
+                instance.uninstallSD();
+#ifndef TWATCH_SIMULATOR
+                const auto before=i2c_bus_failures();
+                instance.powerControl(POWER_SD_CARD,false);
+                const bool power_ok=i2c_bus_failures()==before;
+#else
+                const bool power_ok=true;
+#endif
+                sd_was_ready=false;
+                // The filesystem is already detached even if power control fails.
+                storage_eject_finish(true);
+                storage_recovery_finish(true);
+                if(!power_ok)crash_mark(CrashLane::Storage,"SD Manager","SD eject","SD power disable failed");
+            }else storage_eject_finish(false);
+        }
+    }else if(lifecycle==StorageState::Ejected){
+        // Deliberate eject is sticky for this boot. No automatic remount.
+        if(storage_take_mount_request())
+            sd_was_ready=mount_sd_once(false,storage_recovery_blocked(),false);
+    }else if(storage_recovery_blocked()){
         // Quarantine is persisted across reboot, including a failed retry.
         // Never implicitly remount from a periodic status refresh.
         if(storage_idle()&&storage_recovery_take_retry())
