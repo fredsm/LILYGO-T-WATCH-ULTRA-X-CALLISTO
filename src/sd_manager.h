@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-enum class SdAction:uint8_t { List, CreateFile, CreateFolder, Rename, Delete, Initialize, Format, Check };
+enum class SdAction:uint8_t { List, CreateFile, CreateFolder, Rename, Delete, Initialize, Format, Check, Benchmark };
 struct SdEntry {std::string name;uint64_t size=0;bool directory=false;};
 struct SdView {
     std::vector<SdEntry> entries;
