@@ -58,7 +58,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 @media(max-width:700px){.layout-item label{flex-basis:125px}.layout-item button{min-height:44px}.layout-field input{flex-basis:100%}.layout-actions select{flex-basis:100%}}
 .task-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:8px}.task-actions label{display:flex;align-items:center;gap:6px;margin:0}.task-running{color:#58dec4;font-weight:650}.task-actions button{margin:2px}@media(max-width:700px){.task-actions button{min-height:44px}}
 </style></head><body><header><h1>T-Watch Ultra · Panel</h1><span id="connection" class="muted">Not connected</span><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
-<main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><button id="upload-cancel" type="button">Cancel upload</button></section>
+<main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><button id="upload-pause" type="button">Pause</button><button id="upload-cancel" type="button">Cancel upload</button></section>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
 <script>
 'use strict';let memoryBaseline=null;let token='',tab='Dashboard',busy=false,seq=0,viewOnly=false,expiry=0,requestTail=Promise.resolve(),queued=0,rendering=false,rerender=false;
@@ -97,6 +97,8 @@ function joined(p,n){return p==='/'?'/'+n:p+'/'+n}
 function parent(p){return p.slice(0,p.lastIndexOf('/'))||'/'}
 function base64url(buf){let s='';for(let x of new Uint8Array(buf))s+=String.fromCharCode(x);return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
 const uploadChunk=4608,downloadChunk=8192,fatMax=4294967295;
+let uploadPauseRequested=false,uploadResumeRequested=false;
+$('upload-pause').onclick=()=>{if(uploadPauseRequested)uploadResumeRequested=true;else{uploadPauseRequested=true;$('upload-pause').disabled=true;$('upload-detail').textContent='Pausing after queued writes'}};
 $('upload-cancel').onclick=()=>{transferCanceled=true;$('upload-cancel').disabled=true;$('upload-detail').textContent='Cancelling — waiting for SD writes'};
 function uploadProgress(written,total,t0,received=written,inflight=0){
  let elapsed=Math.max(.001,(performance.now()-t0)/1000),rate=written/elapsed,eta=rate>0?Math.ceil((total-written)/rate):null;
@@ -108,18 +110,21 @@ async function drainBinary(report){for(let deadline=Date.now()+120000;Date.now()
 async function uploadFile(file,path,overwrite=false){
  transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now();
  let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?65536:uploadChunk;
- let report=s=>{if(!transferCanceled)uploadProgress(s.written,file.size,t0,s.received,s.inflight)};
- $('upload-progress').hidden=false;$('upload-name').textContent=file.name;$('upload-cancel').disabled=false;$('upload-bar').value=0;$('upload-detail').textContent='Preparing upload';
+ uploadPauseRequested=false;uploadResumeRequested=false;
+ let report=s=>{if(!transferCanceled&&!uploadPauseRequested)uploadProgress(s.written,file.size,t0,s.received,s.inflight)};
+ $('upload-progress').hidden=false;$('upload-pause').hidden=!binary;$('upload-pause').disabled=false;$('upload-pause').textContent='Pause';$('upload-name').textContent=file.name;$('upload-cancel').disabled=false;$('upload-bar').value=0;$('upload-detail').textContent='Preparing upload';
  try{await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
     stage='write';uploadProgress(0,file.size,t0);
     for(let off=0;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
-      if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await request('data/upload/binary',new Blob([header,file.slice(off,off+block)]));if((off/block)%2===1)await drainBinary(report)}
+      if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await request('data/upload/binary',new Blob([header,file.slice(off,off+block)]));if((off/block)%2===1||uploadPauseRequested)await drainBinary(report);
+        if(uploadPauseRequested&&!transferCanceled){let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
+      }
       else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
     }
     if(binary){let s=await drainBinary(report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
     if(transferCanceled)throw Error('Transfer cancelled');
-    stage='publish';offset=file.size;$('upload-cancel').disabled=true;$('upload-detail').textContent='Finalizing file';msg.textContent='Finalizing '+file.name+' — '+file.size+' bytes written';await job('upload/end',path,file.size);
- }catch(e){if(started&&token){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}finally{$('upload-progress').hidden=true}
+    stage='publish';offset=file.size;$('upload-pause').disabled=true;$('upload-cancel').disabled=true;$('upload-detail').textContent='Finalizing file';msg.textContent='Finalizing '+file.name+' — '+file.size+' bytes written';await job('upload/end',path,file.size);
+ }catch(e){if(started&&token){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}finally{$('upload-progress').hidden=true;uploadPauseRequested=false;uploadResumeRequested=false}
 }
 
 async function readParts(path,size,consume){for(let off=0;off<size;off+=downloadChunk){if(transferCanceled)throw Error('Transfer cancelled');let bytes=new Uint8Array(await job('read/binary',path,off));if(bytes.length!==Math.min(downloadChunk,size-off))throw Error('File changed during transfer');await consume(bytes);msg.textContent='Downloading '+Math.min(off+downloadChunk,size)+' / '+size}}
