@@ -62,9 +62,10 @@ void flag(std::string& s,const char* key,bool v){s+=',';quote(s,key);s+=v?":true
 // Session-local metadata only; never store request bodies, file paths or secrets.
 struct AuditEvent { uint32_t ms; int status; char operation[48]; };
 constexpr unsigned audit_capacity=16;
-AuditEvent audit[audit_capacity]{};
+AuditEvent* audit=nullptr;
 unsigned audit_count=0,audit_next=0;
 void audit_append(const char* path,int status){
+    if(!audit){audit=static_cast<AuditEvent*>(storage_allocate(sizeof(AuditEvent)*audit_capacity));if(!audit)return;}
     auto& e=audit[audit_next];e.ms=millis();e.status=status;
     snprintf(e.operation,sizeof(e.operation),"%s",path);
     audit_next=(audit_next+1)%audit_capacity;
