@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "channels_screen.h"
 #include "configuration_screen.h"
 #include "meshtastic.h"
@@ -129,7 +130,7 @@ static void rebuild_list()
 void channels_screen_create()
 {
     if (ch_screen) return;
-    ch_screen = lv_obj_create(NULL);
+    ch_screen = owned_screen_create("Meshtastic","channels");
     lv_obj_set_style_bg_color(ch_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(ch_screen, 0, LV_PART_MAIN);
 

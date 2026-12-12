@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include <initializer_list>
 #include "gps_navigation_screen.h"
 #include "gps_manager.h"
@@ -112,7 +113,7 @@ void show(bool t){
 }
 }
 void gps_navigation_screen_create(){
-    if(screen)return;screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    if(screen)return;screen=owned_screen_create("GPS","gps navigation");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     way=lv_obj_create(screen);track=lv_obj_create(screen);
     for(auto* p:{way,track}){lv_obj_set_size(p,410,502);lv_obj_center(p);lv_obj_set_style_bg_color(p,lv_color_black(),0);lv_obj_set_style_border_width(p,0,0);lv_obj_clear_flag(p,LV_OBJ_FLAG_SCROLLABLE);}
     text_label(way,"WAYPOINTS",22);

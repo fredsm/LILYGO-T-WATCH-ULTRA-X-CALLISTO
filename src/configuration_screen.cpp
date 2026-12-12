@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "edge_navigation.h"
 void clock_screen_show();
 #include "keyboard_manager.h"
@@ -363,7 +364,7 @@ static lv_obj_t *make_field(const char *caption, int y, int max_len)
 void configuration_screen_create()
 {
     s_privacy_loaded=false;
-    cfg_screen = lv_obj_create(NULL);
+    cfg_screen = owned_screen_create("Meshtastic","configuration");
     lv_obj_set_style_bg_color(cfg_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(cfg_screen, 0, LV_PART_MAIN);
     lv_obj_set_scroll_dir(cfg_screen, LV_DIR_VER);

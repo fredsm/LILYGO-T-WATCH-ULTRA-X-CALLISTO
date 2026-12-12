@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
@@ -265,7 +266,7 @@ static void on_gesture(lv_event_t *e)
 
 void gatt_explorer_screen_create()
 {
-    s_scr = lv_obj_create(NULL);
+    s_scr = owned_screen_create("tool:ble-audit/gatt","gatt explorer");
     lv_obj_set_style_bg_color(s_scr, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(s_scr, 0, LV_PART_MAIN);
     lv_obj_clear_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);

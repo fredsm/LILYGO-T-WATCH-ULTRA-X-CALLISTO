@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "gps_manager.h"
 #include "tool_policy.h"
 #include "car_screen.h"
@@ -179,7 +180,7 @@ static lv_obj_t *make_btn(const char *txt, lv_align_t al, int ox, int oy, int w,
 
 static void car_screen_create()
 {
-    s_screen = lv_obj_create(NULL);
+    s_screen = owned_screen_create("tool:gps/car","car");
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);

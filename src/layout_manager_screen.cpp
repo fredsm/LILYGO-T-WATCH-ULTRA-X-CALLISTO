@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "layout_manager_screen.h"
 #include "layout_config.h"
 #include "layout_remote.h"
@@ -139,7 +140,7 @@ lv_obj_t* picker_button(const char* text,lv_event_cb_t callback,uintptr_t id=0){
 void show_picker(){
     if(layout_remote_busy())return;
     if(!picker){
-        picker=lv_obj_create(nullptr);lv_obj_set_style_bg_color(picker,lv_color_black(),0);
+        picker=owned_screen_create("Layout Manager","layout manager");lv_obj_set_style_bg_color(picker,lv_color_black(),0);
         lv_obj_set_style_border_width(picker,0,0);lv_obj_set_style_pad_all(picker,0,0);
         lv_obj_set_style_pad_top(picker,32,0);lv_obj_set_style_pad_bottom(picker,64,0);
         lv_obj_set_style_pad_row(picker,10,0);
@@ -241,7 +242,7 @@ void show(bool settings){
 }
 void layout_manager_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);
+    screen=owned_screen_create("Layout Manager","layout manager");
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_border_width(screen,0,0);
     lv_obj_set_style_pad_all(screen,0,0);

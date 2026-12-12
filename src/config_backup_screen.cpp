@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "config_backup.h"
 #include "firmware_version.h"
 #include "settings_screen.h"
@@ -41,7 +42,7 @@ void render(){
 }
 }
 void config_backup_screen_show(){
-    if(!screen){screen=lv_obj_create(nullptr);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    if(!screen){screen=owned_screen_create("Settings","config backup");lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
         lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));screen=nullptr;std::vector<std::string>().swap(names);selected.clear();page=0;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
         lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,45,0);lv_obj_set_style_pad_row(screen,7,0);lv_obj_set_style_bg_color(screen,lv_color_black(),0);}
     render();lv_screen_load(screen);

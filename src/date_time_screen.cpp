@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "date_time_screen.h"
 #include "timezone.h"
 #include "settings_screen.h"
@@ -88,7 +89,7 @@ void load_manual(){
     for(unsigned i=0;i<5;++i)lv_roller_set_selected(rollers[i],values[i],LV_ANIM_OFF);
 }
 void create(){
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("Date & Time","date time");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_all(screen,0,0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     form=lv_obj_create(screen);lv_obj_set_size(form,lv_pct(100),lv_pct(100));lv_obj_center(form);
     lv_obj_set_style_bg_color(form,lv_color_black(),0);lv_obj_set_style_border_width(form,0,0);

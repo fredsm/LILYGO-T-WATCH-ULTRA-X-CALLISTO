@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "idwallet_screen.h"
 #include "idwallet.h"
 #include "idwallet_pdf417.h"
@@ -286,7 +287,7 @@ void render(){
 }
 void idwallet_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_text_color(screen,lv_color_white(),0);
+    screen=owned_screen_create("IDWallet","idwallet");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_text_color(screen,lv_color_white(),0);
     lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(screen,[](lv_event_t* e){
         auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));

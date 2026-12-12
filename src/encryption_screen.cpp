@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "encryption_screen.h"
 #include "encryption_sd.h"
 #include "storage_manager.h"
@@ -121,7 +122,7 @@ void tick(lv_timer_t*){
 }
 void encryption_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("SD Manager","encryption");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,55,0);lv_obj_set_style_pad_row(screen,10,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(screen,[](lv_event_t*){clear_field();first_key.reset();confirming=false;secret_entry=false;vault_confirm=false;if(!encryption::sd_conversion_pending())lv_timer_pause(timer);},LV_EVENT_SCREEN_UNLOADED,nullptr);

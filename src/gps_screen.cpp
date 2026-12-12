@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "edge_navigation.h"
 #include "adsb_screen.h"
@@ -166,7 +167,7 @@ static void refresh_history(){
 void gps_history_screen_return(){if(history_screen){lv_scr_load(history_screen);refresh_history();}}
 static void show_history(){
     if(!history_screen){
-        history_screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(history_screen,lv_color_black(),0);
+        history_screen=owned_screen_create("GPS","gps");lv_obj_set_style_bg_color(history_screen,lv_color_black(),0);
         lv_obj_set_style_text_color(history_screen,lv_color_white(),0);
         lv_obj_set_style_pad_all(history_screen,20,0);lv_obj_set_style_pad_row(history_screen,8,0);
         lv_obj_set_flex_flow(history_screen,LV_FLEX_FLOW_COLUMN);
@@ -198,7 +199,7 @@ static void show_history(){
 }
 static void show_details(){
     if(!details_screen){
-        details_screen=lv_obj_create(nullptr);
+        details_screen=owned_screen_create("GPS","gps");
         lv_obj_set_style_bg_color(details_screen,lv_color_black(),0);
         lv_obj_set_style_text_color(details_screen,lv_color_white(),0);
         lv_obj_set_style_pad_all(details_screen,20,0);
@@ -342,7 +343,7 @@ static void on_gps_update(lv_timer_t *timer)
 
 void gps_screen_create()
 {
-    gps_screen = lv_obj_create(NULL);
+    gps_screen = owned_screen_create("GPS","gps");
     extern void layout_radio_gesture(lv_event_t*);
     lv_obj_add_event_cb(gps_screen,[](lv_event_t* e){if(!from_tools)layout_radio_gesture(e);else if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP){edge_navigation_consume_gesture(e);gps_tools_back();}},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(gps_screen, lv_color_black(), LV_PART_MAIN);

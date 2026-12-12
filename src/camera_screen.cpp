@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "camera_screen.h"
 #include "cam_audit.h"
@@ -26,7 +27,7 @@ void update(lv_timer_t*){
 }
 void camera_screen_create(){
     if (screen) return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("tool:wifi-audit/cameras","camera");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_all(screen,24,0);lv_obj_set_style_pad_row(screen,8,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"Camera Service Discovery");lv_obj_set_style_text_color(title,lv_color_white(),0);
