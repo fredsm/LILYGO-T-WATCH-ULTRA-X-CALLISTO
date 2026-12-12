@@ -1,4 +1,5 @@
 #include "map_scope.h"
+#include "map_profile_config.h"
 #include "map_archive.h"
 #include "pmtiles_reader.h"
 #include "storage_manager.h"
@@ -120,8 +121,8 @@ bool set_collection(Scope& s,const char* path,bool enabled){
 namespace {
 struct SettingsHeader {uint32_t magic=0x4d415031;uint32_t size=0;uint32_t checksum=0;Scope scope;char name[profile_name_capacity]{};};
 uint32_t checksum(const uint8_t* p,size_t n){uint32_t h=2166136261u;for(size_t i=0;i<n;++i)h=(h^p[i])*16777619u;return h;}
-bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap);
-bool write_record(const char* key,const char* name,const Scope& scope,const LayerRules& rules);
+bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config=nullptr,bool* extended=nullptr);
+bool write_record(const char* key,const char* name,const Scope& scope,const LayerRules& rules,const MapProfileConfig* config=nullptr);
 }
 bool load_scope(Scope& s){
     if(read_record("settings",&s,nullptr,nullptr,0))return true;
@@ -170,32 +171,35 @@ bool valid_profile_name(const char* n){
     for(;*n;++n)if(static_cast<unsigned char>(*n)<32||static_cast<unsigned char>(*n)==127)return false;
     return true;
 }
-bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap){
+bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config,bool* extended){
+    if(extended)*extended=false;
     Preferences p;if(!p.begin("map-catalog",true))return false;
     const size_t n=p.getBytesLength(key);
     const size_t min=sizeof(SettingsHeader)+offsetof(LayerRules,items);
-    if(n<min||n>sizeof(SettingsHeader)+sizeof(LayerRules)){p.end();return false;}
+    if(n<min||n>sizeof(SettingsHeader)+sizeof(LayerRules)+sizeof(MapProfileConfig)){p.end();return false;}
     auto* buf=static_cast<uint8_t*>(storage_allocate(n));if(!buf){p.end();return false;}
     bool ok=p.getBytes(key,buf,n)==n;p.end();
     auto* h=reinterpret_cast<SettingsHeader*>(buf);
     auto* r=buf+sizeof(SettingsHeader);
+    size_t rule_size=n-sizeof(SettingsHeader);bool full=h->magic==0x4d415032;
+    MapProfileConfig extra{};
+    if(full){if(rule_size<sizeof(extra)+2)ok=false;else{rule_size-=sizeof(extra);std::memcpy(&extra,r+rule_size,sizeof(extra));if(!valid_profile_config(extra))ok=false;}}
     if(ok){
         const uint32_t expected=h->checksum;h->checksum=0;
-        ok=h->magic==0x4d415031&&h->size==n&&checksum(buf,n)==expected&&valid_scope(h->scope)&&
-            decode_rules(r,n-sizeof(SettingsHeader),nullptr)&&
-            std::memchr(h->name,0,sizeof(h->name));
+        ok=(full||h->magic==0x4d415031)&&h->size==n&&checksum(buf,n)==expected&&valid_scope(h->scope)&&
+            decode_rules(r,rule_size,nullptr)&&std::memchr(h->name,0,sizeof(h->name));
     }
-    if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,n-sizeof(SettingsHeader),rules);
+    if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,rule_size,rules);if(extended)*extended=full;if(config&&full)*config=extra;
         if(name&&cap)std::snprintf(name,cap,"%s",h->name);}
     std::free(buf);return ok;
 }
-bool write_record(const char* key,const char* name,const Scope& scope,const LayerRules& rules){
-    if(!valid_scope(scope)||!valid_rules(rules))return false;
-    const size_t rule_bytes=offsetof(LayerRules,items)+size_t(rules.count)*sizeof(LayerRule),n=sizeof(SettingsHeader)+rule_bytes;
+bool write_record(const char* key,const char* name,const Scope& scope,const LayerRules& rules,const MapProfileConfig* config){
+    if(!valid_scope(scope)||!valid_rules(rules)||(config&&!valid_profile_config(*config)))return false;
+    const size_t rule_bytes=offsetof(LayerRules,items)+size_t(rules.count)*sizeof(LayerRule),n=sizeof(SettingsHeader)+rule_bytes+(config?sizeof(*config):0);
     auto* buf=static_cast<uint8_t*>(storage_allocate(n));if(!buf)return false;
     std::memset(buf,0,n);auto* h=new(buf) SettingsHeader{};h->scope=scope;h->size=n;
     if(name)std::snprintf(h->name,sizeof(h->name),"%s",name);
-    std::memcpy(buf+sizeof(SettingsHeader),&rules,rule_bytes);h->checksum=checksum(buf,n);
+    std::memcpy(buf+sizeof(SettingsHeader),&rules,rule_bytes);if(config){h->magic=0x4d415032;std::memcpy(buf+sizeof(SettingsHeader)+rule_bytes,config,sizeof(*config));}h->checksum=checksum(buf,n);
     Preferences p;bool ok=p.begin("map-catalog",false);
     if(ok){ok=p.putBytes(key,buf,n)==n;p.end();}
     std::free(buf);return ok;
@@ -206,7 +210,38 @@ bool load_map_settings(Scope& scope,LayerRules& rules){
     if(read_record("settings",&scope,&rules,nullptr,0))return true;
     bool ok=load_scope(scope);load_layer_rules(rules);return ok;
 }
-bool save_map_settings(const Scope& scope,const LayerRules& rules){return write_record("settings",nullptr,scope,rules);}
+bool save_map_settings(const Scope& scope,const LayerRules& rules){
+    MapProfileConfig config;bool full=false;
+    read_record("settings",nullptr,nullptr,nullptr,0,&config,&full);
+    return write_record("settings",nullptr,scope,rules,full?&config:nullptr);
+}
+bool valid_profile_config(const MapProfileConfig& c){
+    if(c.version!=1||!valid_online_config(c.online)||!valid_delegated_route_config(c.routing)||c.engine>2||c.travel>3)return false;
+    const uint8_t flags[]={c.avoid,c.trails,c.fallback,c.auto_recalc,c.zoom,c.coords,c.level,c.search,c.dest,c.recenter,c.doubletap,c.follow};
+    for(auto f:flags)if(f>1)return false;
+    if(!std::memchr(c.graph,0,sizeof(c.graph))||!in_folder(c.graph,"/maps/index/routing")||std::strstr(c.graph,".."))return false;
+    if(!valid_map_auth(c.download.auth)||!std::memchr(c.download.url,0,sizeof(c.download.url))||!std::memchr(c.download.destination,0,sizeof(c.download.destination)))return false;
+    return (!c.download.url[0]&&!c.download.destination[0]&&!map_auth_active(c.download.auth))||valid_download_request(c.download);
+}
+bool load_active_profile_config(MapProfileConfig& c){bool full=false;return read_record("settings",nullptr,nullptr,nullptr,0,&c,&full)&&full;}
+bool apply_full_map_profile(const Scope& s,const LayerRules& r,const MapProfileConfig& c){return write_record("settings",nullptr,s,r,&c);}
+bool save_active_profile_config(const MapProfileConfig& c){
+    auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r)return false;new(r) LayerRules{};
+    Scope scope;if(!load_map_settings(scope,*r)){clear_collections(scope);set_collection(scope,map_data_root,true);set_collection(scope,legacy_map_root,true);}
+    bool ok=apply_full_map_profile(scope,*r,c);std::free(r);return ok;
+}
+bool load_full_map_profile(unsigned slot,char* name,Scope& s,LayerRules& r,MapProfileConfig& c,bool& legacy){
+    if(slot>=profile_limit)return false;char key[12];profile_key(slot,key);bool full=false;
+    bool ok=read_record(key,&s,&r,name,profile_name_capacity,&c,&full);legacy=!full;return ok;
+}
+bool save_full_map_profile(unsigned slot,const char* name,const Scope& s,const LayerRules& r,const MapProfileConfig& c){
+    if(slot>=profile_limit||!valid_profile_name(name))return false;char key[12];profile_key(slot,key);return write_record(key,name,s,r,&c);
+}
+bool rename_full_map_profile(unsigned slot,const char* name){
+    auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r)return false;new(r) LayerRules{};
+    Scope s;MapProfileConfig c;bool legacy=false;char old[profile_name_capacity]{};
+    bool ok=load_full_map_profile(slot,old,s,*r,c,legacy)&&(legacy?save_map_profile(slot,name,s,*r):save_full_map_profile(slot,name,s,*r,c));std::free(r);return ok;
+}
 bool save_map_profile(unsigned slot,const char* name,const Scope& scope,const LayerRules& rules){
     if(slot>=profile_limit||!valid_profile_name(name))return false;char key[12];profile_key(slot,key);return write_record(key,name,scope,rules);
 }

@@ -1,4 +1,5 @@
 #include "map_delegated_route.h"
+#include "map_profile_config.h"
 #include "map_online_config.h"
 #include "storage_manager.h"
 #include "network_access.h"
@@ -81,8 +82,8 @@ bool valid_delegated_route_config(const DelegatedRouteConfig& c){
     if(valid_https_map_url(c.url))return true;
     return c.allow_http&&!map_auth_active(c.auth)&&local_http(c.url);
 }
-bool load_delegated_route_config(DelegatedRouteConfig& c){c=DelegatedRouteConfig{};Preferences p;if(!p.begin("map-routing",true))return false;bool ok=p.getBytesLength("delegate")==sizeof(c)&&p.getBytes("delegate",&c,sizeof(c))==sizeof(c)&&valid_delegated_route_config(c);p.end();if(!ok)c=DelegatedRouteConfig{};return ok;}
-bool save_delegated_route_config(const DelegatedRouteConfig& c){if(!valid_delegated_route_config(c))return false;Preferences p;if(!p.begin("map-routing",false))return false;bool ok=p.putBytes("delegate",&c,sizeof(c))==sizeof(c);p.end();return ok;}
+bool load_delegated_route_config(DelegatedRouteConfig& c){MapProfileConfig profile;if(load_active_profile_config(profile)){c=profile.routing;return true;}c=DelegatedRouteConfig{};Preferences p;if(!p.begin("map-routing",true))return false;bool ok=p.getBytesLength("delegate")==sizeof(c)&&p.getBytes("delegate",&c,sizeof(c))==sizeof(c)&&valid_delegated_route_config(c);p.end();if(!ok)c=DelegatedRouteConfig{};return ok;}
+bool save_delegated_route_config(const DelegatedRouteConfig& c){if(!valid_delegated_route_config(c))return false;MapProfileConfig profile;if(load_active_profile_config(profile)){profile.routing=c;return save_active_profile_config(profile);}Preferences p;if(!p.begin("map-routing",false))return false;bool ok=p.putBytes("delegate",&c,sizeof(c))==sizeof(c);p.end();return ok;}
 bool delegated_route_start(const DelegatedRouteConfig& c,const RoutingRequest& r){
     if(pending.load()||!c.enabled||!valid_delegated_route_config(c)||!valid_routing_request(r)||!radio_mode_allows(RadioKind::Wifi)||radio_job_busy()||power_shutting_down())return false;
     if(map_auth_active(c.auth)&&vault::state()==vault::State::Locked)return false;

@@ -1,4 +1,5 @@
 #include "map_online_config.h"
+#include "map_profile_config.h"
 #include <Preferences.h>
 #include <cstring>
 #include <cstdio>
@@ -63,6 +64,7 @@ bool valid_online_config(const OnlineConfig& c){
 }
 bool load_online_provider(unsigned slot,OnlineConfig& c){
     c=OnlineConfig{};if(slot>=online_provider_count)return false;if(slot)c.selected=0;
+    if(!slot){MapProfileConfig profile;if(load_active_profile_config(profile)){c=profile.online;return true;}}
     Preferences p;if(!p.begin("map-online",true))return false;
     const char* key=slot?"provider2":"config";const size_t n=p.getBytesLength(key);
     const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,auth)||n==offsetof(OnlineConfig,role)||n==offsetof(OnlineConfig,type)||n==offsetof(OnlineConfig,cache_enabled);
@@ -70,7 +72,9 @@ bool load_online_provider(unsigned slot,OnlineConfig& c){
     p.end();if(!ok){c=OnlineConfig{};if(slot)c.selected=0;}return ok;
 }
 bool save_online_provider(unsigned slot,const OnlineConfig& c){
-    if(slot>=online_provider_count||!valid_online_config(c))return false;Preferences p;if(!p.begin("map-online",false))return false;
+    if(slot>=online_provider_count||!valid_online_config(c))return false;
+    if(!slot){MapProfileConfig profile;if(load_active_profile_config(profile)){profile.online=c;return save_active_profile_config(profile);}}
+    Preferences p;if(!p.begin("map-online",false))return false;
     bool ok=p.putBytes(slot?"provider2":"config",&c,sizeof(c))==sizeof(c);p.end();return ok;
 }
 bool load_online_config(OnlineConfig& c){return load_online_provider(0,c);}

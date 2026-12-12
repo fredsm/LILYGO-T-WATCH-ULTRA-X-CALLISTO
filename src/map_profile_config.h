@@ -1,0 +1,23 @@
+#pragma once
+#include "map_online_config.h"
+#include "map_delegated_route.h"
+#include "map_download.h"
+namespace maps {
+struct MapProfileConfig {
+    uint32_t version=1;
+    OnlineConfig online{};
+    DelegatedRouteConfig routing{};
+    DownloadRequest download{};
+    uint8_t engine=0,travel=0,avoid=0,trails=1,fallback=0,auto_recalc=0;
+    uint8_t zoom=0,coords=0,level=0,search=1,dest=1,recenter=1,doubletap=1,follow=1;
+    char graph[scope_path_capacity]="/maps/index/routing/region.rg1";
+};
+bool valid_profile_config(const MapProfileConfig&);
+bool load_active_profile_config(MapProfileConfig&);
+bool save_active_profile_config(const MapProfileConfig&);
+bool load_full_map_profile(unsigned,char*,Scope&,LayerRules&,MapProfileConfig&,bool& legacy);
+bool save_full_map_profile(unsigned,const char*,const Scope&,const LayerRules&,const MapProfileConfig&);
+bool apply_full_map_profile(const Scope&,const LayerRules&,const MapProfileConfig&);
+bool rename_full_map_profile(unsigned,const char*);
+void map_profile_current(MapProfileConfig&);
+}
