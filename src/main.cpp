@@ -1554,7 +1554,8 @@ void setup()
     // it's visible; the splash stays up through the rest of setup (screen
     // construction) and is swapped for the clock below, held to a minimum time.
     instance.setBrightness(DEVICE_MAX_BRIGHTNESS_LEVEL);
-    lv_obj_t *boot_splash = owned_screen_create("Diagnostics","Startup");
+    lv_obj_t *boot_splash = lv_obj_create(NULL);
+    screen_owner_set(boot_splash,"Diagnostics","Startup");
     lv_obj_set_style_bg_color(boot_splash, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(boot_splash, 0, LV_PART_MAIN);
     lv_obj_t *boot_logo = tech_boot_art_create(boot_splash);
