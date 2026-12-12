@@ -367,6 +367,22 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
 #endif
     return true;
 }
+bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
+    bool ok=false;
+    {Guard guard(mux);
+        if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&bytes<=budget-preference_reserve-in_flight_bytes){
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;
+            ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
+        }
+    }
+    if(!ok){release_payload(data,bytes,true);return false;}
+#ifdef TWATCH_SIMULATOR
+    if(!deferred)while(run_one()){}
+#else
+    notify_worker();
+#endif
+    return true;
+}
 bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
     return submit_tracked_owned(data,bytes,fn,generation,true,true,completion);
 }
