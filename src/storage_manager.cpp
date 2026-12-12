@@ -29,6 +29,7 @@ struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool main
 // Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
 Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
+bool ejecting=false,ejected=false,mount_requested=false;
 bool upload_reserved=false;uint32_t upload_generation=0;
 bool media=false, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
 size_t in_flight_bytes=0;
@@ -59,7 +60,7 @@ portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~Guard(){portEXIT_CRITICAL(&m_);} portMUX_TYPE& m_; };
 TaskHandle_t worker=nullptr;
 #endif
-bool local_allowed(){return media && !suspended && !usb && !remount && !maintenance.exclusive&&!sync_exclusive;}
+bool local_allowed(){return media && !ejecting && !ejected && !suspended && !usb && !remount && !maintenance.exclusive&&!sync_exclusive;}
 bool idle(){return !count && !active && !local_users && !usb_io && !usb && !sync_exclusive;}
 void notify_worker(){
 #ifndef TWATCH_SIMULATOR
@@ -410,6 +411,8 @@ bool storage_submit_write(const char* path,const void* data,size_t bytes,Storage
 }
 const char* storage_state_name(StorageState state){
     switch(state){
+        case StorageState::Ejecting:return "Preparing to eject";
+        case StorageState::Ejected:return "Safely ejected";
         case StorageState::Ready:return "Ready";
         case StorageState::Draining:return "Draining";
         case StorageState::UsbExport:return "USB export";
@@ -423,7 +426,7 @@ StorageStats storage_stats(){
     Guard guard(mux);auto s=stats;
     s.pending=count;s.active=active;s.queued_bytes=in_flight_bytes;s.local_users=local_users;
     s.upload_reserved=upload_reserved;s.usb_users=usb_io;
-    s.state=usb?StorageState::UsbExport:remount?StorageState::UsbRemount:
+    s.state=ejecting?StorageState::Ejecting:ejected?StorageState::Ejected:usb?StorageState::UsbExport:remount?StorageState::UsbRemount:
         !media?(recovery_blocked.load()?StorageState::RecoveryBlocked:StorageState::NotMounted):
         suspended?StorageState::Draining:(maintenance.exclusive||sync_exclusive)?StorageState::Maintenance:StorageState::Ready;
     s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=jobs&&bool(worker);s.maintenance_busy=maintenance.exclusive;
@@ -448,7 +451,7 @@ bool storage_local_acquire(){
     if(!local_allowed()&&!owned)return false;++local_users;return true;
 }
 void storage_local_release(){Guard guard(mux);if(local_users)--local_users;}
-bool storage_upload_reserve(uint32_t generation){Guard guard(mux);if(!media||usb||suspended||remount||sync_exclusive||upload_reserved||generation!=stats.media_generation)return false;upload_reserved=true;upload_generation=generation;return true;}
+bool storage_upload_reserve(uint32_t generation){Guard guard(mux);if(!media||ejecting||ejected||usb||suspended||remount||sync_exclusive||upload_reserved||generation!=stats.media_generation)return false;upload_reserved=true;upload_generation=generation;return true;}
 void storage_upload_release(uint32_t generation){Guard guard(mux);if(upload_reserved&&upload_generation==generation)upload_reserved=false;}
 bool storage_try_usb_claim(){
     Guard guard(mux);
@@ -479,7 +482,7 @@ void storage_media_inserted(){
     {Guard guard(mux);media=false;remount=true;++stats.media_generation;}
     crash_mark(CrashLane::Storage,"SD Manager","SD remount","Initialize SD folders");
     initialize_sd_folders_impl(false);crash_storage_done();
-    {Guard guard(mux);media=true;remount=false;}
+    {Guard guard(mux);media=true;remount=false;ejected=false;ejecting=false;mount_requested=false;}
 }
 bool storage_exclusive_acquire(){
     Guard guard(mux);if(upload_reserved||!local_allowed()||!idle())return false;
@@ -508,3 +511,27 @@ void storage_bind_lvgl(){
 void storage_sim_defer(bool defer){deferred=defer;}
 bool storage_sim_pump(){panel_upload_worker_cleanup();bool ran=run_one();panel_upload_worker_cleanup();return ran;}
 #endif
+
+bool storage_request_eject(){
+    Guard guard(mux);
+    // Refuse active persistent transfers and maintenance, rather than closing
+    // another tool's file handle behind its back.
+    if(!local_allowed()||upload_reserved||maintenance.busy||!idle())return false;
+    ejecting=true;return true;
+}
+bool storage_eject_ready(){
+    Guard guard(mux);return ejecting&&idle()&&!upload_reserved&&!maintenance.busy;
+}
+void storage_eject_finish(bool success){
+    Guard guard(mux);if(!ejecting)return;
+    ejecting=false;
+    if(success){ejected=true;media=false;remount=false;usage.valid=false;++stats.media_generation;}
+}
+bool storage_request_mount(){
+    Guard guard(mux);if(!ejected||mount_requested||!idle())return false;
+    mount_requested=true;return true;
+}
+bool storage_take_mount_request(){
+    Guard guard(mux);if(!mount_requested||!idle())return false;
+    mount_requested=false;return true;
+}
