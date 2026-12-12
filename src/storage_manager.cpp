@@ -29,6 +29,7 @@ struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool main
 // Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
 Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
+unsigned preference_streak=0;
 bool ejecting=false,ejected=false,mount_requested=false;
 bool upload_reserved=false;uint32_t upload_generation=0;
 bool media=false, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
@@ -78,7 +79,24 @@ bool run_one(){
     {
         Guard guard(mux);
         if(!count || active)return false;
-        job=jobs[head];head=(head+1)%capacity;--count;active=true;
+        // Preserve FIFO normally; admit independent settings writes ahead of
+        // sustained bulk traffic, with a bounded burst to avoid starvation.
+        unsigned selected=0;
+        if(preference_streak<2){
+            for(unsigned i=0;i<count;++i){
+                const auto& candidate=jobs[(head+i)%capacity];
+                if(candidate.maintenance)break;
+                if(!strncmp(candidate.path,"/Settings/",10)&&!candidate.completion){
+                    bool conflict=false;
+                    for(unsigned j=0;j<i;++j)if(!strcmp(jobs[(head+j)%capacity].path,candidate.path)){conflict=true;break;}
+                    if(!conflict){selected=i;break;}
+                }
+            }
+        }
+        job=jobs[(head+selected)%capacity];
+        if(!strncmp(job.path,"/Settings/",10))++preference_streak;else preference_streak=0;
+        for(unsigned i=selected;i>0;--i)jobs[(head+i)%capacity]=jobs[(head+i-1)%capacity];
+        head=(head+1)%capacity;--count;active=true;
         execute=media && !usb && job.generation==stats.media_generation;
     }
     uint32_t start=millis();
