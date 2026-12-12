@@ -468,7 +468,7 @@ bool binary_write(const Job& j,PanelReply& reply){
         const char* second=first?static_cast<const char*>(memchr(first+1,'\n',end-first-1)):nullptr;
         Fields header;size_t offset=0;
         if(!second||second-j.body>768||memchr(j.body,0,second-j.body)){reply=response(400,"Invalid binary header");return true;}
-        std::string prefix(j.body,second-j.body);
+        std::string prefix(j.body,second-j.body);auto sep=prefix.find('|',first-j.body+1);if(sep!=std::string::npos)prefix[sep]='\n';
         if(!fields(prefix.c_str(),header.v)||(header.v.size()!=2&&header.v.size()!=3)||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){reply=response(403,"Invalid binary destination");return true;}
         size_t len=end-second-1;
         size_t expected_crc=0;if(header.v.size()==3&&(!number(header.v[2],UINT32_MAX,expected_crc)||upload_crc32(reinterpret_cast<const uint8_t*>(second+1),len)!=expected_crc)){reply=response(409,"Binary checksum mismatch");return true;}
