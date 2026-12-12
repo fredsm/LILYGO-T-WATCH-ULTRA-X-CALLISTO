@@ -15,6 +15,7 @@
 #include "band_scanner_screen.h"
 #include "task_manager.h"
 #include "map_tile_loader.h"
+#include "storage_manager.h"
 #include "webpanel.h"
 #include "api_client.h"
 #include "mic_rec.h"
@@ -57,6 +58,8 @@ static void stop_audit(){bpa_stop();drone_screen_stop();gatt_explorer_screen_sto
 static void stop_bluetooth_manual(){radio_control_set_mode(RadioKind::Bluetooth,RadioMode::Off);}
 static void stop_ble_advertiser(){ble_spoof_screen_stop();rid_spoof_screen_stop();}
 static void espnow_off(){ esp_now_link_set_active(false); }
+static bool maps_running(){return maps::scope_index_pending()||maps::tile_pending();}
+static void maps_stop(){maps::stop_scope_index();}
 
 struct Task { const char *name; bool (*running)(); void (*stop)(); };
 
@@ -85,7 +88,7 @@ static const Task TASKS[] = {
     { "Mic Rec", mic_rec_is_recording, mic_rec_stop },
     { "ADS-B Radar", adsb_is_running, adsb_stop },
     { "API client", api_client_running, api_client_stop },
-    { "Maps indexing", maps::scope_index_pending, maps::stop_scope_index },
+    { "Maps", maps_running, maps_stop },
 };
 #define NTASKS (int)(sizeof(TASKS) / sizeof(TASKS[0]))
 unsigned task_manager_count(){return NTASKS;}
