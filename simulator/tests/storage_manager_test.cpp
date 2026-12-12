@@ -200,7 +200,21 @@ int main(){
     CHECK(*sim_sd_files["/Settings/p5b"]=="b");
     CHECK(*sim_sd_files["/Settings/p5c"]=="c");
     CHECK(storage_stats().priority_advances>0);
+    // Phase 6: multi-block writes remain byte-exact and profiling counts work.
+    const auto before=storage_stats();
+    std::string payload(20001,'x');
+    for(size_t i=0;i<payload.size();++i)payload[i]=char(i%251);
+    CHECK(storage_submit_write("/Test/p6.bin",payload.data(),payload.size(),StorageMode::Replace));
+    CHECK(storage_sim_pump());
+    CHECK(*sim_sd_files["/Test/p6.bin"]==payload);
+    CHECK(storage_submit_write("/Test/p6.bin","end",3,StorageMode::Append));
+    CHECK(storage_sim_pump());
+    CHECK(*sim_sd_files["/Test/p6.bin"]==payload+"end");
     auto s=storage_stats();
+    CHECK(s.write_bytes==before.write_bytes+payload.size()+3);
+    CHECK(s.write_calls==before.write_calls+2);
+    CHECK(s.timing_samples==before.timing_samples+2);
+    CHECK(s.peak_pending>=10&&s.peak_bytes>=payload.size());
     CHECK(s.ejects>0&&s.mounts>0&&s.removals>0);
     CHECK(s.accepted==s.completed+s.failed+s.cancelled+s.coalesced);
     return 0;
