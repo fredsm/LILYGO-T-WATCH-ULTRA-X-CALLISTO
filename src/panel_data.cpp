@@ -417,7 +417,7 @@ bool run(const char*,const void* data,size_t size){
         const char* end=j.body+j.body_size;const char* first=static_cast<const char*>(memchr(j.body,'\n',j.body_size));
         const char* second=first?static_cast<const char*>(memchr(first+1,'\n',end-first-1)):nullptr;
         Fields header;size_t offset=0;
-        if(!second){result=response(400,"Invalid binary header");return true;}
+        if(!second||second-j.body>768||memchr(j.body,0,second-j.body)){result=response(400,"Invalid binary header");return true;}
         std::string prefix(j.body,second-j.body);
         if(!fields(prefix.c_str(),header.v)||header.v.size()!=2||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){result=response(403,"Invalid binary destination");return true;}
         size_t len=end-second-1;
@@ -488,6 +488,9 @@ PanelReply panel_binary_submit(void* buffer){
     auto* j=static_cast<Job*>(buffer);
     if(!j)return response(400,"Missing binary payload");
     panel_data_tick();
+    if(pin_lock_active()||power_shutting_down()||!webpanel_is_running()||webpanel_access()==PanelAccess::ViewOnly){
+        panel_binary_discard(j);return response(403,"Panel unavailable or read only");
+    }
     if(pending||!tool_policy_enabled("SD Manager")){
         panel_binary_discard(j);return response(409,"SD transfer busy or disabled");
     }
