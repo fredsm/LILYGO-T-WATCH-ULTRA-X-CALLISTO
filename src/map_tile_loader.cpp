@@ -22,6 +22,7 @@ Scope* active_scope=nullptr;
 std::atomic<uint32_t> scope_revision{1};
 uint32_t index_revision=0,index_generation=0;
 std::atomic<bool> index_done{false};
+bool index_paused=false;
 bool index_pending=false,index_ok=false,index_ready=false,index_failed=false;
 bool worker_scoped=false,published_scoped=false;
 Metadata worker_metadata;
@@ -234,7 +235,7 @@ void supersede_tile(){
 }
 bool request_scope_index(uint32_t generation){
     collect_index();
-    if(index_pending||pending)return false;
+    if(index_paused||index_pending||pending)return false;
     if(index_ready&&published_generation==generation&&published_revision==scope_revision.load())return true;
     if(index_failed&&published_generation==generation&&published_revision==scope_revision.load())return false;
     auto* job=static_cast<IndexJob*>(storage_allocate(sizeof(IndexJob)));if(!job)return false;
@@ -249,6 +250,9 @@ bool scope_index_metadata(Metadata& out,uint32_t generation){
 }
 bool scope_index_pending(){collect_index();return index_pending;}
 bool scope_index_failed(uint32_t generation){collect_index();return index_failed&&published_generation==generation&&published_revision==scope_revision.load();}
+bool scope_index_paused(){return index_paused;}
+void stop_scope_index(){index_paused=true;invalidate_scope_index();}
+void resume_scope_index(){index_paused=false;}
 void invalidate_scope_index(){
     scope_revision.fetch_add(1,std::memory_order_acq_rel);index_ready=false;index_failed=false;cancel_tiles();
 }
