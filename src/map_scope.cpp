@@ -230,7 +230,7 @@ bool load_active_profile_config(MapProfileConfig& c){bool full=false;return read
 bool apply_full_map_profile(const Scope& s,const LayerRules& r,const MapProfileConfig& c){return write_record("settings",nullptr,s,r,&c);}
 bool save_active_profile_config(const MapProfileConfig& c){
     auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r)return false;new(r) LayerRules{};
-    Scope scope;if(!load_map_settings(scope,*r)){clear_collections(scope);set_collection(scope,map_data_root,true);set_collection(scope,legacy_map_root,true);}
+    Scope scope;if(!load_map_settings(scope,*r))clear_collections(scope);
     bool ok=apply_full_map_profile(scope,*r,c);std::free(r);return ok;
 }
 bool load_full_map_profile(unsigned slot,char* name,Scope& s,LayerRules& r,MapProfileConfig& c,bool& legacy){
