@@ -167,7 +167,7 @@ static void refresh_history(){
 void gps_history_screen_return(){if(history_screen){lv_scr_load(history_screen);refresh_history();}}
 static void show_history(){
     if(!history_screen){
-        history_screen=owned_screen_create("GPS","gps");lv_obj_set_style_bg_color(history_screen,lv_color_black(),0);
+        history_screen=owned_screen_create("tool:gps/status","GPS History");lv_obj_set_style_bg_color(history_screen,lv_color_black(),0);
         lv_obj_set_style_text_color(history_screen,lv_color_white(),0);
         lv_obj_set_style_pad_all(history_screen,20,0);lv_obj_set_style_pad_row(history_screen,8,0);
         lv_obj_set_flex_flow(history_screen,LV_FLEX_FLOW_COLUMN);
@@ -199,7 +199,7 @@ static void show_history(){
 }
 static void show_details(){
     if(!details_screen){
-        details_screen=owned_screen_create("GPS","gps");
+        details_screen=owned_screen_create("tool:gps/status","GPS Details");
         lv_obj_set_style_bg_color(details_screen,lv_color_black(),0);
         lv_obj_set_style_text_color(details_screen,lv_color_white(),0);
         lv_obj_set_style_pad_all(details_screen,20,0);
@@ -343,7 +343,7 @@ static void on_gps_update(lv_timer_t *timer)
 
 void gps_screen_create()
 {
-    gps_screen = owned_screen_create("GPS","gps");
+    gps_screen = owned_screen_create("GPS","GPS Radio");
     extern void layout_radio_gesture(lv_event_t*);
     lv_obj_add_event_cb(gps_screen,[](lv_event_t* e){if(!from_tools)layout_radio_gesture(e);else if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP){edge_navigation_consume_gesture(e);gps_tools_back();}},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(gps_screen, lv_color_black(), LV_PART_MAIN);
@@ -413,9 +413,9 @@ void gps_screen_create()
     lv_timer_create(on_gps_update, 1000, NULL);
 }
 
-void gps_screen_show(){from_tools=false;update_status();lv_scr_load(gps_screen);}
+void gps_screen_show(){screen_owner_set(gps_screen,"GPS","GPS Radio");from_tools=false;update_status();lv_scr_load(gps_screen);}
 void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
-void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){from_tools=true;update_status();lv_scr_load(gps_screen);}}
+void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){screen_owner_set(gps_screen,"tool:gps/status","GPS Status");from_tools=true;update_status();lv_scr_load(gps_screen);}}
 void gps_tools_return(){if(from_tools){if(!tool_folder_return("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
 bool gps_tools_back(){if(history_screen&&lv_screen_active()==history_screen){lv_scr_load(details_screen);refresh_details();return true;}if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}

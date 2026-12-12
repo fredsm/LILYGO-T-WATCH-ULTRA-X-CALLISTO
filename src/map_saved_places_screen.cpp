@@ -141,7 +141,7 @@ void show(bool map,bool seed,double lat,double lon){
         lv_obj_add_event_cb(screen,[](lv_event_t*){if(!busy)release();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
         lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP){edge_navigation_consume_gesture(e);saved_places_back();}},LV_EVENT_GESTURE,nullptr);lv_timer_create(poll,100,nullptr);}
     if(!db)db=allocate_saved_places();from_map=map;seeded=seed;seed_lat=lat;seed_lon=lon;page=0;query[0]=0;view=View::List;message="";loaded=false;
-    lv_scr_load(screen);if(db)submit(Action::Load);else{message="Not enough memory.";render();}
+    screen_owner_set(screen,from_map?"tool:gps/map":"tool:gps/savedplaces","Saved Places");lv_scr_load(screen);if(db)submit(Action::Load);else{message="Not enough memory.";render();}
 }
 }
 void saved_places_show(){show(false,false,0,0);}

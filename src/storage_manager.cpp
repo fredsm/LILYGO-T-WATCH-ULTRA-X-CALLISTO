@@ -284,7 +284,7 @@ void storage_init(bool present){
         if(p){jobs=static_cast<Job*>(p);for(unsigned i=0;i<capacity;++i)new(jobs+i) Job{};}
     }
     {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
-    if(present)initialize_sd_folders();
+    if(present){crash_mark(CrashLane::Storage,"SD Manager","SD startup","Initialize SD folders");initialize_sd_folders();crash_storage_done();}
 #ifndef TWATCH_SIMULATOR
     if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",8192,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
@@ -441,7 +441,8 @@ void storage_media_inserted(){
     // The caller completed the hardware mount. Do not admit other tasks
     // until the folder initialization and all FAT startup work are done.
     {Guard guard(mux);media=false;remount=true;++stats.media_generation;}
-    initialize_sd_folders_impl(false);
+    crash_mark(CrashLane::Storage,"SD Manager","SD remount","Initialize SD folders");
+    initialize_sd_folders_impl(false);crash_storage_done();
     {Guard guard(mux);media=true;remount=false;}
 }
 bool storage_exclusive_acquire(){

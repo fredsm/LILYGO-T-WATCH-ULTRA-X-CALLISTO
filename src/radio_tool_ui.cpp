@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "radio_tool_ui.h"
 #include "band_scanner_screen.h"
 #include "tools_screen.h"
@@ -35,7 +36,7 @@ lv_obj_t* dropdown(lv_obj_t* p,const char* field,const char* options,int y){
 void text(lv_obj_t* b,const char* t){lv_label_set_text(lv_obj_get_child(b,0),t);}
 }
 void RadioToolUI::create(){
-    scr_=lv_obj_create(nullptr);lv_obj_set_style_bg_color(scr_,lv_color_black(),0);
+    scr_=owned_screen_create(name(),name());lv_obj_set_style_bg_color(scr_,lv_color_black(),0);
     lv_obj_clear_flag(scr_,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(scr_,[](lv_event_t* e){static_cast<RadioToolUI*>(lv_event_get_user_data(e))->stop();},LV_EVENT_SCREEN_UNLOADED,this);
     auto* title=label(scr_,name(),0,10,410);lv_obj_set_style_text_align(title,LV_TEXT_ALIGN_CENTER,0);

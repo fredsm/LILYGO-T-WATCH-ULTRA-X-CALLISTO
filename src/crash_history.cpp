@@ -29,6 +29,7 @@ CrashReport history[crash_history_limit]{};
 unsigned count=0;
 bool saved=true,blocked=false,initialized=false;
 uint32_t hash(const CrashReport& r){uint32_t h=2166136261u;auto* p=reinterpret_cast<const uint8_t*>(&r);for(size_t i=0;i<offsetof(CrashReport,checksum);++i)h=(h^p[i])*16777619u;return h;}
+void copy_text(char* dst,size_t n,const char* src){size_t i=0;if(src)while(i+1<n&&src[i]){dst[i]=src[i];++i;}while(i<n)dst[i++]=0;}
 bool terminated(const CrashContext& c){return memchr(c.tool,0,sizeof(c.tool))&&memchr(c.screen,0,sizeof(c.screen))&&memchr(c.stage,0,sizeof(c.stage));}
 bool valid(const CrashReport& r){return r.version==version&&r.sequence&&memchr(r.build,0,sizeof(r.build))&&terminated(r.ui)&&terminated(r.storage)&&r.checksum==hash(r);}
 void key(unsigned i,char* k){snprintf(k,12,"c%u",i);}
@@ -37,7 +38,7 @@ void load(){count=0;Preferences p;if(!p.begin("crashlog",true)){saved=false;retu
     for(unsigned i=0;i<crash_history_limit;++i){char k[12];key(i,k);CrashReport r{};if(p.getBytesLength(k)!=sizeof(r)||p.getBytes(k,&r,sizeof(r))!=sizeof(r)||!valid(r))continue;
         unsigned j=count++;while(j&&history[j-1].sequence<r.sequence){history[j]=history[j-1];--j;}history[j]=r;
     }p.end();}
-bool is_maps(const CrashContext& c){return !strcmp(c.tool,"tool:gps/map")&&c.stage[0]&&strcmp(c.stage,"Idle")&&strcmp(c.stage,"Ready");}
+bool is_maps(const CrashContext& c){return !strcmp(c.tool,"tool:gps/map")&&c.stage[0]&&strncmp(c.stage,"Idle",4)&&strcmp(c.stage,"Ready");}
 void capture(uint32_t reason,bool abnormal){
     saved=true;load();blocked=false;
     if(abnormal){
@@ -61,12 +62,12 @@ void crash_boot_capture(){if(initialized)return;
 #endif
 }
 void crash_mark(CrashLane l,const char* tool,const char* screen,const char* stage){
-    if(!initialized)return;Guard g(mux);auto& c=lane(l);
-    snprintf(c.tool,sizeof(c.tool),"%s",tool?tool:"");snprintf(c.screen,sizeof(c.screen),"%s",screen?screen:"");
-    snprintf(c.stage,sizeof(c.stage),"%s",stage?stage:"");c.uptime_ms=millis();
+    if(!initialized)return;const auto now=millis();Guard g(mux);auto& c=lane(l);
+    copy_text(c.tool,sizeof(c.tool),tool);copy_text(c.screen,sizeof(c.screen),screen);
+    copy_text(c.stage,sizeof(c.stage),stage);c.uptime_ms=now;
 }
 void crash_stage(CrashLane l,const char* stage){
-    if(!initialized)return;Guard g(mux);auto& c=lane(l);snprintf(c.stage,sizeof(c.stage),"%s",stage?stage:"");c.uptime_ms=millis();
+    if(!initialized)return;const auto now=millis();Guard g(mux);auto& c=lane(l);copy_text(c.stage,sizeof(c.stage),stage);c.uptime_ms=now;
 }
 void crash_storage_done(){crash_mark(CrashLane::Storage,"","","Idle");}
 void crash_memory(uint32_t heap,uint32_t psram,uint32_t largest,uint32_t stack){

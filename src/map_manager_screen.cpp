@@ -269,6 +269,7 @@ void render(){
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
     const char* titles[]={"Select Map Folders","Map Layers","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections"};
+    screen_owner_set(screen,"tool:gps/map",titles[unsigned(view)]);
     label(titles[unsigned(view)],0x55ddff);
     char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
     if(*message)label(message,0xffda45);
@@ -429,7 +430,7 @@ void render(){
         button("Cancel provider edits",[](lv_event_t*){view=View::Home;render();});return;
     }
     if(view==View::Home){
-    if(crash_maps_blocked()){label("Previous Maps operation interrupted. SD scan paused.");button("Retry Maps initialization",[](lv_event_t*){crash_maps_retry();map_screen_manager_return(true);});}
+    if(crash_maps_blocked()){label("Previous Maps operation interrupted. SD scan paused.");button("Retry Maps initialization",[](lv_event_t*){crash_maps_retry();release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);});}
     button("Map Profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;profile_detail=-1;profile_confirm_delete=false;release_catalog();render();});
     button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
     button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);routing_edit=0;view=View::Routing;release_catalog();render();});

@@ -109,7 +109,7 @@ void show(bool t){
     if(!screen)gps_navigation_screen_create();gps_navigation_screen_stop();track_mode=t;
     if(t){lv_obj_add_flag(way,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(track,LV_OBJ_FLAG_HIDDEN);}
     else{gps_manager_acquire(GpsClient::Waypoints);load();options();lv_obj_add_flag(track,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(way,LV_OBJ_FLAG_HIDDEN);}
-    lv_scr_load(screen);update();
+    screen_owner_set(screen,track_mode?"tool:gps/track":"tool:gps/waypoints",track_mode?"Track Logger":"Waypoints");lv_scr_load(screen);update();
 }
 }
 void gps_navigation_screen_create(){
