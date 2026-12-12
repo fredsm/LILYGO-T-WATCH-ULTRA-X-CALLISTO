@@ -186,6 +186,8 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     // The active scope is loaded during metadata discovery; avoid NVS reads per tile.
     const bool scoped=index_ready&&published_scoped&&published_revision==scope_revision.load()&&published_generation==generation;
     if(base&&!scoped)return false;
+    // A published empty selection must not fall back to legacy archive reads.
+    if(index_ready&&!published_scoped&&published_generation==generation&&published_revision==scope_revision.load())return false;
     Scope scope;if(!scoped&&load_scope(scope))return false;
     if(scoped&&(!index_ready||published_generation!=generation||published_revision!=scope_revision.load()))return false;
     auto* job=static_cast<Request*>(storage_allocate(sizeof(Request)));
