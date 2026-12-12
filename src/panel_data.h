@@ -10,3 +10,6 @@ void panel_data_tick();
 void* panel_binary_allocate(size_t length,char** payload);
 void panel_binary_discard(void* buffer);
 PanelReply panel_binary_submit(void* buffer);
+
+// Called only by the storage worker, including idle maintenance.
+void panel_upload_worker_cleanup();
