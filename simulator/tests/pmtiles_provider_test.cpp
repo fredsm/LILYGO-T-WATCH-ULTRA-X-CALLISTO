@@ -51,6 +51,8 @@ static Bytes archive(bool compressed,bool leaf,const Bytes* vector=nullptr){
 static bool write(const char* p,const Bytes& data){auto f=SD.open(p,FILE_WRITE);if(!f)return false;bool ok=f.write(data.data(),data.size())==data.size();f.close();return ok;}
 int main(){
     sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
+    // Legacy fixtures model an existing card; fresh cards no longer provision /map.
+    CHECK(SD.exists("/map")||SD.mkdir("/map"));
     uint8_t* data=nullptr;size_t bytes=0;const TileKey key{1,1,1},missing{1,0,0};
     for(unsigned i=0;i<4;++i){
         auto pack=archive(i&1,i&2);cancel_tiles();CHECK(write(pmtiles_path,pack));
