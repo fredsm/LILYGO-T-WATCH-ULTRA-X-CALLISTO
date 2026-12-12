@@ -25,7 +25,7 @@ namespace {
 constexpr unsigned capacity=12;
 constexpr size_t budget=2*1024*1024;
 constexpr size_t preference_reserve=8192;
-struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; bool sensitive; StorageCompletionFn completion; };
+struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool maintenance; uint32_t generation; bool sensitive; StorageCompletionFn completion; uint32_t queued_at; };
 // Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
 Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
@@ -64,6 +64,10 @@ TaskHandle_t worker=nullptr;
 bool local_allowed(){return media && !ejecting && !ejected && !suspended && !usb && !remount && !maintenance.exclusive&&!sync_exclusive;}
 bool idle_handles(){return !count && !active && !local_users && !usb_io && !usb && !sync_exclusive;}
 bool idle(){return idle_handles()&&!upload_reserved;}
+void record_admission(){
+    if(count>stats.peak_pending)stats.peak_pending=count;
+    if(in_flight_bytes>stats.peak_bytes)stats.peak_bytes=in_flight_bytes;
+}
 void notify_worker(){
 #ifndef TWATCH_SIMULATOR
     if(worker)xTaskNotifyGive(worker);
@@ -95,6 +99,8 @@ bool run_one(){
         }
         if(selected)++stats.priority_advances;
         job=jobs[(head+selected)%capacity];
+        const uint32_t wait=millis()-job.queued_at;
+        ++stats.timing_samples;stats.total_wait_ms+=wait;if(wait>stats.max_wait_ms)stats.max_wait_ms=wait;
         if(!strncmp(job.path,"/Settings/",10))++preference_streak;else preference_streak=0;
         for(unsigned i=selected;i>0;--i)jobs[(head+i)%capacity]=jobs[(head+i-1)%capacity];
         head=(head+1)%capacity;--count;active=true;
@@ -116,6 +122,7 @@ bool run_one(){
         else if(ok)++stats.completed;
         else ++stats.failed;
         uint32_t elapsed=millis()-start;
+        stats.total_job_ms+=elapsed;
         if(elapsed>stats.max_job_ms)stats.max_job_ms=elapsed;
 #ifndef TWATCH_SIMULATOR
         if(!stats.min_stack_bytes||stack_bytes<stats.min_stack_bytes)stats.min_stack_bytes=stack_bytes;
@@ -196,21 +203,23 @@ bool ensure_parent(const char* path){
     return true;
 }
 bool write_file(const char* path,const void* data,size_t bytes,StorageMode mode){
-    if(!ensure_parent(path))return false;
+    const uint32_t started=millis();size_t written=0;
+    auto finish=[&](bool ok){Guard guard(mux);++stats.write_calls;stats.write_bytes+=written;stats.write_elapsed_ms+=uint32_t(millis()-started);if(!ok)++stats.write_failures;return ok;};
+    if(!ensure_parent(path))return finish(false);
     File file=SD.open(path,mode==StorageMode::Append?FILE_APPEND:FILE_WRITE);
-    if(!file)return false;
+    if(!file)return finish(false);
     const auto* p=static_cast<const uint8_t*>(data);
     bool ok=true;
     while(bytes){
         size_t n=bytes>4096?4096:bytes;
-        if(file.write(p,n)!=n){ok=false;break;}
+        const size_t actual=file.write(p,n);written+=actual;if(actual!=n){ok=false;break;}
         bytes-=n;p+=n;
 #ifndef TWATCH_SIMULATOR
         // A large file must not monopolize either core or the shared SPI bus.
         if(bytes)vTaskDelay(1);
 #endif
     }
-    file.close();return ok;
+    file.close();return finish(ok);
 }
 bool replace_file(const char* p,const void* d,size_t n){return write_file(p,d,n,StorageMode::Replace);}
 bool append_file(const char* p,const void* d,size_t n){return write_file(p,d,n,StorageMode::Append);}
@@ -341,15 +350,15 @@ static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn f
                 Job& j=jobs[(head+i)%capacity];
                 if(j.fn==fn && j.generation==stats.media_generation && strcmp(j.path,path)==0 && bytes<=budget-in_flight_bytes+j.bytes){
                     superseded=j.data;in_flight_bytes=in_flight_bytes-j.bytes+bytes;
-                    j.data=data;j.bytes=bytes;++stats.accepted;++stats.coalesced;ok=true;break;
+                    j.data=data;j.bytes=bytes;record_admission();++stats.accepted;++stats.coalesced;ok=true;break;
                 }
             }
         }
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=completion;
-            ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=completion;j.queued_at=millis();
+            ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
     }
@@ -376,8 +385,8 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
            (exclusive?(upload_control?idle_handles():idle()):(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
            stats.media_generation==expected_generation){
             maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
-            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;job.sensitive=sensitive;job.completion=completion;
-            ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;job.sensitive=sensitive;job.completion=completion;job.queued_at=millis();
+            ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }else ++stats.rejected;
     }
     if(!ok){release_payload(data,bytes,sensitive);return false;}
@@ -392,8 +401,8 @@ bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
     bool ok=false;
     {Guard guard(mux);
         if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes){
-            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;
-            ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
+            Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;job.queued_at=millis();
+            ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }
     }
     if(!ok){release_payload(data,bytes,true);return false;}
