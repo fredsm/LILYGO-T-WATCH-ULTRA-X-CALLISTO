@@ -471,8 +471,9 @@ static bool detect_zooms(){
     media_available=bool(access)&&instance.isCardReady()&&!crash_maps_blocked();
     maps::Metadata meta;
     maps::Scope scope;
+    const bool selected=maps::load_scope(scope)&&maps::collection_count(scope);
     scoped_metadata_wait=false;scoped_metadata_error=false;
-    if(media_available&&!maps::scope_index_paused()&&!maps::scope_index_metadata(meta,media_generation)){
+    if(media_available&&selected&&!maps::scope_index_paused()&&!maps::scope_index_metadata(meta,media_generation)){
         scoped_metadata_error=maps::scope_index_failed(media_generation);
         if(!scoped_metadata_error){maps::request_scope_index(media_generation);scoped_metadata_wait=!maps::scope_index_metadata(meta,media_generation);scoped_metadata_error=maps::scope_index_failed(media_generation);if(scoped_metadata_error)scoped_metadata_wait=false;}
     }
@@ -1646,7 +1647,7 @@ static void show_map()
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
     crash_stage(CrashLane::UI,"Load map configuration");
-    hide_tiles();maps::invalidate_scope_index();configure_sources();media_generation=storage_stats().media_generation;crash_stage(CrashLane::UI,"Discover map sources");detect_zooms();
+    hide_tiles();configure_sources();media_generation=storage_stats().media_generation;crash_stage(CrashLane::UI,"Discover map sources");detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;
     // Refresh from the central GPS snapshot/history even without a live fix.
