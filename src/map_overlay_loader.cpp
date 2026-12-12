@@ -25,7 +25,7 @@ bool work(const char*,const void* payload,size_t size){
     new(catalog) ScopedCatalog{};new(rules) LayerRules{};
     bool scanned=false;{StorageAccess lease;if(lease){
         if(job.configured)scan_scope(job.scope,*catalog,false);
-        else {Scope scope;clear_collections(scope);set_collection(scope,map_data_root,true);if(SD.exists(legacy_map_root))set_collection(scope,legacy_map_root,true);scan_scope(scope,*catalog,false);}
+        // No configured collection means no overlay discovery.
         scanned=true;
     }}
     bool has_overlay=false;for(unsigned i=0;i<catalog->count;++i)if(catalog->layers[i].kind!=LayerKind::Archive){has_overlay=true;break;}
@@ -59,10 +59,11 @@ void complete(bool success){ok=success;done.store(true,std::memory_order_release
 bool overlay_pending(){return pending;}
 bool overlay_request(uint32_t gen){
     if(pending)return false;
+    Scope selected;if(!load_scope(selected)||!collection_count(selected))return false;
     auto* p=storage_allocate(sizeof(OverlayScene));if(!p)return false;
     staging=new(p) OverlayScene{};
     auto* mem=storage_allocate(sizeof(Job));if(!mem){std::free(staging);staging=nullptr;return false;}
-    auto* job=new(mem) Job{};job->configured=load_scope(job->scope);job->revision=revision.load();
+    auto* job=new(mem) Job{};job->scope=selected;job->configured=true;job->revision=revision.load();
     submitted=job->revision;generation=gen;pending=true;done.store(false,std::memory_order_relaxed);
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,gen,complete)){pending=false;std::free(staging);staging=nullptr;return false;}
     return true;
