@@ -167,6 +167,7 @@ void render(){
             st.worker?"ready":"unavailable",st.pending,st.local_users,(unsigned long)st.completed,(unsigned long)st.failed,(unsigned long)st.rejected,(unsigned long)st.cancelled,(unsigned long)st.max_job_ms);
         label(detail);label("Read/write test uses a temporary file; does not measure card wear.");
         button("Run read/write test",[](lv_event_t*){start(SdAction::Check);});
+        button("Run 1 MiB performance benchmark",[](lv_event_t*){start(SdAction::Benchmark);});
         button("Refresh usage / status",[](lv_event_t*){message=storage_request_usage()?"Usage refresh requested.":"Usage refresh unavailable.";render();});
         button("Return to files",[](lv_event_t*){request_list(directory,page);});return;
     }
@@ -221,7 +222,7 @@ void tick(lv_timer_t*){
     if(action==SdAction::List){
         if(view.success){directory=requested_path;page=requested_page;listing_generation=requested_generation;loaded=true;}else loaded=false;
         if(!operation_message.empty()){message=operation_message+"\n"+message;operation_message.clear();}
-    }else if(action==SdAction::Check){mode=Mode::Health;loaded=false;}
+    }else if(action==SdAction::Check||action==SdAction::Benchmark){mode=Mode::Health;loaded=false;}
     else{
         loaded=false;if(action==SdAction::Format){directory="/";page=0;}
         mode=Mode::Browse;
