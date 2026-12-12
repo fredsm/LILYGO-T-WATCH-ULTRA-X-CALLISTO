@@ -77,7 +77,7 @@ function longInput(label,value=''){let x=node('textarea');x.style.minHeight='70p
 // Hold the single watch HTTPS connection until the response body is consumed.
 function panelFetch(path,body,key=token,timeout=15000){
     let run=async()=>{if(!key||key!==token)throw Error('Session ended');let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
-        try{let r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'X-Panel-Token':key,'Content-Type':'text/plain'},body,cache:'no-store',signal:controller.signal});let bytes=await r.arrayBuffer();return new Response(r.status===204?null:bytes,{status:r.status,headers:r.headers})}
+        try{let r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'X-Panel-Token':key,'Content-Type':body instanceof Blob?'application/octet-stream':'text/plain'},body,cache:'no-store',signal:controller.signal});let bytes=await r.arrayBuffer();return new Response(r.status===204?null:bytes,{status:r.status,headers:r.headers})}
         catch(e){if(e.name==='AbortError')throw Error('Watch request timed out; refresh before retrying a change');if(e instanceof TypeError)throw Error('Cannot reach the watch. Check Panel is still running, WiFi and your proxy.');throw e}finally{clearTimeout(timer)}};
     if(queued>=3)return Promise.reject(Error("Watch busy; wait for the current request"));queued++;let next=requestTail.then(run,run).finally(()=>queued--);requestTail=next.catch(()=>{});return next;
 }
@@ -85,10 +85,11 @@ function proxyError(r){return r.status===502||r.status===504?'Proxy '+r.status+'
 async function request(path,body){let r=await panelFetch(path,body);let upstream=proxyError(r);if(upstream)throw Error(upstream);if(r.ok&&(r.headers.get('content-type')||'').includes('application/octet-stream'))return {code:r.status,value:await r.arrayBuffer()};let t=await r.text();let isJson=(r.headers.get('content-type')||'').includes('json'),v=isJson?JSON.parse(t):t;if(!r.ok){if(r.status===401)logout();throw Error(v?.message||t||r.status)}return {code:r.status,value:v}}
 let currentJob='',transferCanceled=false;
 async function approve(kind,target){await request('data/authorize',[kind,target].map(encodeURIComponent).join('\n'));msg.textContent='Confirm the PIN on your watch';for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,1000));let state=await api('data/approval');if(state==='granted')return;if(state!=='pending')throw Error('PIN approval denied or expired')}throw Error('PIN approval expired')}
-async function job(path,...args){
-    let start=await request('data/'+path,args.map(x=>encodeURIComponent(String(x))).join('\n')),id=String(start.value);
+async function job(path,...args){return jobBody(path,args.map(x=>encodeURIComponent(String(x))).join('\n'))}
+async function jobBody(path,body){
+    let start=await request('data/'+path,body),id=String(start.value);
     if(!/^\d+$/.test(id))throw Error('Invalid operation ID');currentJob=id;
-    try{for(let deadline=Date.now()+120000;Date.now()<deadline;){if(transferCanceled)throw Error('Transfer cancelled');let r=await request('data/result/'+id);if(r.code!==202)return r.value;await new Promise(resolve=>setTimeout(resolve,path.startsWith('upload/chunk')?10:200))}throw Error('Operation expired')}
+    try{for(let deadline=Date.now()+120000;Date.now()<deadline;){if(transferCanceled)throw Error('Transfer cancelled');let r=await request('data/result/'+id);if(r.code!==202)return r.value;await new Promise(resolve=>setTimeout(resolve,path.startsWith('upload/chunk')||path==='upload/binary'?10:200))}throw Error('Operation expired')}
     catch(e){try{await request('data/cancel',id)}catch(_){}throw e}finally{if(currentJob===id)currentJob=''}
 }
 async function work(fn,refresh=true){if(busy)return;busy=true;let failure='';try{await fn();msg.textContent='Completed'}catch(e){failure=e.message;msg.textContent=failure}finally{busy=false;transferCanceled=false}if(refresh&&!failure)await render()}
@@ -99,7 +100,7 @@ const uploadChunk=4608,downloadChunk=8192,fatMax=4294967295;
 async function uploadFile(file,path,overwrite=false){
  transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now();
  try{await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;
-    stage='write';for(let off=0;off<file.size;off+=uploadChunk){offset=off;if(transferCanceled)throw Error('Transfer cancelled');await job('upload/chunk64',path,off,base64url(await file.slice(off,off+uploadChunk).arrayBuffer()));let sent=Math.min(off+uploadChunk,file.size);msg.textContent='Uploading '+sent+' / '+file.size+' bytes — '+(sent/1024/Math.max(0.001,(performance.now()-t0)/1000)).toFixed(1)+' KiB/s'}
+    stage='write';let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?7168:uploadChunk;for(let off=0;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await jobBody('upload/binary',new Blob([header,file.slice(off,off+block)]))}else await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));let sent=Math.min(off+block,file.size);msg.textContent='Uploading '+sent+' / '+file.size+' bytes — '+(sent/1024/Math.max(0.001,(performance.now()-t0)/1000)).toFixed(1)+' KiB/s'}
     stage='publish';offset=file.size;await job('upload/end',path,file.size);
  }catch(e){if(started&&token){transferCanceled=false;try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}
 }
