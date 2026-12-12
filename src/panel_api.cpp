@@ -466,9 +466,9 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
                 if(usb_sd_host_active())return reply(409,"Host still accessing card; eject safely first");
                 usb_sd_stop();sd_panel_message="USB unmount requested; safely eject on computer and wait for remount";return reply(200,sd_panel_message);
             }
-            if(body.empty()&&(!strcmp(path,"/api/sd/check")||!strcmp(path,"/api/sd/initialize"))){
+            if(body.empty()&&(!strcmp(path,"/api/sd/check")||!strcmp(path,"/api/sd/benchmark")||!strcmp(path,"/api/sd/initialize"))){
                 if(sd_manager_busy()||sd_approval!=SdApproval::None)return reply(409,"SD maintenance or approval pending");
-                sd_panel_job=sd_manager_start(!strcmp(path,"/api/sd/check")?SdAction::Check:SdAction::Initialize);
+                sd_panel_job=sd_manager_start(!strcmp(path,"/api/sd/check")?SdAction::Check:!strcmp(path,"/api/sd/benchmark")?SdAction::Benchmark:SdAction::Initialize);
                 if(sd_panel_job)sd_panel_message="Maintenance running";
                 return reply(sd_panel_job?202:409,sd_panel_job?"Maintenance queued":"SD busy; try again");
             }
