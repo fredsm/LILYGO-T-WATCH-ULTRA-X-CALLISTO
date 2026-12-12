@@ -1587,7 +1587,7 @@ void setup()
     weather_init();     // restores last ambient reading from NVS (may be blank)
 
     // Build the clock screen
-    clock_screen = owned_screen_create("","Home");
+    clock_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(clock_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(clock_screen, 0, LV_PART_MAIN);
 

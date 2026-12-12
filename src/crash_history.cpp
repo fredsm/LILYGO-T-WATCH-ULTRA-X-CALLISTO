@@ -4,6 +4,8 @@
 #include <Preferences.h>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
+#include <new>
 #ifdef TWATCH_SIMULATOR
 #include <mutex>
 #else
@@ -25,7 +27,7 @@ RTC_NOINIT_ATTR Retained live;
 portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard{explicit Guard(portMUX_TYPE& m):m(m){portENTER_CRITICAL(&m);}~Guard(){portEXIT_CRITICAL(&m);}portMUX_TYPE& m;};
 #endif
-CrashReport history[crash_history_limit]{};
+CrashReport* history=nullptr;
 unsigned count=0;
 bool saved=true,blocked=false,initialized=false;
 uint32_t hash(const CrashReport& r){uint32_t h=2166136261u;auto* p=reinterpret_cast<const uint8_t*>(&r);for(size_t i=0;i<offsetof(CrashReport,checksum);++i)h=(h^p[i])*16777619u;return h;}
@@ -34,7 +36,13 @@ bool terminated(const CrashContext& c){return memchr(c.tool,0,sizeof(c.tool))&&m
 bool valid(const CrashReport& r){return r.version==version&&r.sequence&&memchr(r.build,0,sizeof(r.build))&&terminated(r.ui)&&terminated(r.storage)&&r.checksum==hash(r);}
 void key(unsigned i,char* k){snprintf(k,12,"c%u",i);}
 bool persist(const CrashReport& r){Preferences p;if(!p.begin("crashlog",false))return false;char k[12];key((r.sequence-1)%crash_history_limit,k);bool ok=p.putBytes(k,&r,sizeof(r))==sizeof(r);p.end();return ok;}
-void load(){count=0;Preferences p;if(!p.begin("crashlog",true)){saved=false;return;}
+void load(){count=0;if(!history){
+#ifdef TWATCH_SIMULATOR
+    history=static_cast<CrashReport*>(calloc(crash_history_limit,sizeof(CrashReport)));
+#else
+    history=static_cast<CrashReport*>(heap_caps_calloc(crash_history_limit,sizeof(CrashReport),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+#endif
+    }if(!history){saved=false;return;}Preferences p;if(!p.begin("crashlog",true))return;
     for(unsigned i=0;i<crash_history_limit;++i){char k[12];key(i,k);CrashReport r{};if(p.getBytesLength(k)!=sizeof(r)||p.getBytes(k,&r,sizeof(r))!=sizeof(r)||!valid(r))continue;
         unsigned j=count++;while(j&&history[j-1].sequence<r.sequence){history[j]=history[j-1];--j;}history[j]=r;
     }p.end();}
@@ -47,8 +55,8 @@ void capture(uint32_t reason,bool abnormal){
             memcpy(r.build,live.build,sizeof(r.build));r.ui=live.ui;r.storage=live.storage;
             blocked=is_maps(r.storage)||is_maps(r.ui);
         }else snprintf(r.build,sizeof(r.build),"Unknown");
-        r.checksum=hash(r);saved=persist(r);if(count<crash_history_limit)++count;
-        for(unsigned i=count-1;i>0;--i)history[i]=history[i-1];history[0]=r;
+        r.checksum=hash(r);saved=persist(r);if(history){if(count<crash_history_limit)++count;
+        for(unsigned i=count-1;i>0;--i)history[i]=history[i-1];history[0]=r;}
     }
     memset(&live,0,sizeof(live));snprintf(live.build,sizeof(live.build),"%s",TWATCH_BUILD_ID);live.magic=magic;initialized=true;
 }
