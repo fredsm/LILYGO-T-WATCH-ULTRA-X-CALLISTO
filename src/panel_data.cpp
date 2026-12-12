@@ -572,8 +572,11 @@ struct Route {const char* name;Op op;};
 constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"upload/pause",Op::UploadPause},{"upload/resume",Op::UploadResume},{"upload/recover",Op::UploadRecover},{"upload/discard",Op::UploadDiscard},{"upload/probe",Op::UploadProbe},{"upload/history",Op::UploadHistory},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_upload_worker_cleanup(){
+    const bool handover=storage_usb_handover_pending()&&upload_reservation.load();
+    if(binary_inflight.load())return; // drain accepted blocks before closing staging
     const bool stale=upload_reservation.load()&&(upload_session.load()!=epoch.load()||upload.generation!=storage_stats().media_generation||millis()-upload_activity.load()>120000);
-    if(!upload_cleanup_requested.exchange(false)&&!stale)return;
+    if(!upload_cleanup_requested.exchange(false)&&!stale&&!handover)return;
+    if(handover)binary_failed.store(true);
     upload_file.close();upload_checkpoint=0;
     if(!upload.target.empty()&&upload.generation==storage_stats().media_generation){StorageAccess access;if(access){record_transfer("interrupted",upload.bytes,millis()-upload_started.load());if(upload.fingerprint.empty())SD.remove(staging);else {auto f=SD.open(staging,FILE_READ);bool exact=f&&f.size()==upload.bytes;f.close();if(exact)save_upload_checkpoint();}}}
     upload=Upload{};release_upload_reservation();
@@ -608,12 +611,13 @@ void panel_binary_discard(void* buffer){
 PanelReply panel_binary_submit(void* buffer){
     auto* j=static_cast<Job*>(buffer);
     if(!j)return response(400,"Missing binary payload");
-    if(!binary_allowed.load()||binary_failed.load()||!upload_reservation.load()||upload_session.load()!=epoch.load()){
+    const auto reservation=upload_reservation.load();
+    if(storage_usb_handover_pending()||!binary_allowed.load()||binary_failed.load()||!reservation||upload_session.load()!=epoch.load()){
         panel_binary_discard(j);return response(409,"Upload unavailable or failed");
     }
     if(binary_inflight.load()>=2){panel_binary_discard(j);return response(503,"Upload queue full");}
     j->approved=false;j->approved_at=0;j->op=Op::UploadBinary;
-    j->epoch=epoch.load();j->generation=upload_reservation.load()-1;j->vault_epoch=0;
+    j->epoch=epoch.load();j->generation=reservation-1;j->vault_epoch=0;
     const size_t bytes=sizeof(Job)+j->body_size;
     const char* first=static_cast<const char*>(memchr(j->body,'\n',j->body_size));
     const char* second=first?static_cast<const char*>(memchr(first+1,'\n',j->body+j->body_size-first-1)):nullptr;
