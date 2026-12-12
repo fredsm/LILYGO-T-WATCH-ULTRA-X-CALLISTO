@@ -26,7 +26,7 @@ void clock_screen_show();
 namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
-enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, UploadPause, UploadResume, UploadRecover, UploadDiscard, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
+enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, UploadPause, UploadResume, UploadRecover, UploadDiscard, UploadProbe, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
     Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultUpdate, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
 struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;size_t body_size;char body[1];};
 std::atomic<uint32_t> epoch{1};
@@ -108,7 +108,7 @@ bool path_ok(const std::string& p,bool write,bool root_allowed=true){
 }
 std::string joined(const std::string& p,const std::string& name){return p=="/"?p+name:p+"/"+name;}
 std::string parent(const std::string& p){auto i=p.rfind('/');return i==0?"/":p.substr(0,i);}
-bool exclusive_op(Op op){return op==Op::Delete||op==Op::DeleteTree||op==Op::Move||op==Op::Copy||op==Op::UploadEnd||op==Op::UploadBegin||op==Op::UploadAbort||op==Op::UploadPause||op==Op::UploadResume||op==Op::UploadRecover||op==Op::UploadDiscard;}
+bool exclusive_op(Op op){return op==Op::Delete||op==Op::DeleteTree||op==Op::Move||op==Op::Copy||op==Op::UploadEnd||op==Op::UploadBegin||op==Op::UploadAbort||op==Op::UploadPause||op==Op::UploadResume||op==Op::UploadRecover||op==Op::UploadDiscard||op==Op::UploadProbe;}
 bool approved_file_op(Op op){return op==Op::Stat||op==Op::Read||op==Op::ReadBinary||op==Op::UploadBegin||
     op==Op::UploadChunk||op==Op::UploadChunk64||op==Op::UploadEnd||op==Op::UploadAbort;}
 bool approved_file(const Job& j,const std::string& path){
@@ -275,6 +275,20 @@ constexpr char recovery_prev[]="/Panel/.upload.prev";
 void clear_recovery(){SD.remove(recovery_path);SD.remove(recovery_next);SD.remove(recovery_prev);}
 bool recovery_exists(){return SD.exists(recovery_path)||SD.exists(recovery_prev)||SD.exists(recovery_next);}
 bool recoverable(const std::string& path){return path_ok(path,true,false)&&!sensitive_file(path)&&!under(lower_ascii(path),"/backups");}
+uint32_t crc_update(uint32_t crc,const uint8_t* data,size_t len){
+    for(size_t i=0;i<len;++i){crc^=data[i];for(unsigned b=0;b<8;++b)crc=(crc>>1)^(0xedb88320u&uint32_t(0u-(crc&1u)));}return crc;
+}
+bool staged_crc(const Job& j,size_t expected,uint32_t& checksum){
+    auto f=SD.open(staging,FILE_READ);if(!f||f.size()!=expected){f.close();return false;}
+    auto* buf=static_cast<uint8_t*>(storage_allocate(4096));if(!buf){f.close();return false;}
+    uint32_t crc=0xffffffffu;size_t remaining=expected;bool ok=true;
+    while(remaining){size_t n=std::min(size_t(4096),remaining);if(!live(j)||f.read(buf,n)!=n){ok=false;break;}crc=crc_update(crc,buf,n);remaining-=n;
+#ifndef TWATCH_SIMULATOR
+        if((remaining&65535u)==0)vTaskDelay(1);
+#endif
+    }
+    free(buf);f.close();checksum=~crc;return ok;
+}
 bool save_upload_checkpoint(){
     if(!recoverable(upload.target)||upload.fingerprint.empty())return false;
     SD.remove(recovery_next);auto f=SD.open(recovery_next,FILE_WRITE);if(!f)return false;
@@ -327,11 +341,15 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(upload_reservation.load())return response(409,"Upload active");Upload saved;if(!load_upload_checkpoint(saved)||saved.target!=path)return response(404,"No matching recovery checkpoint");
         upload_file.close();if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");clear_recovery();if(recovery_exists())return response(503,"Cannot remove recovery metadata");upload=Upload{};return response(200,"Recovery discarded");
     }
-    if(j.op==Op::UploadRecover&&a.size()==3&&recoverable(path)){
+    if(j.op==Op::UploadProbe&&a.size()==3&&recoverable(path)){
+        Upload saved;size_t total=0;if(!number(a[1],max_upload,total)||!load_upload_checkpoint(saved)||saved.target!=path||saved.total!=total||saved.fingerprint!=a[2])return response(404,"No matching recovery checkpoint");
+        if(upload_reservation.load())return response(409,"Upload active");auto f=SD.open(staging,FILE_READ);bool ok=f&&f.size()>=saved.bytes&&f.size()<=saved.total;size_t actual=f?f.size():0;f.close();if(!ok)return response(409,"Recovery size mismatch");PanelReply r;r.body=std::to_string(actual);return r;
+    }
+    if(j.op==Op::UploadRecover&&a.size()==5&&recoverable(path)){
         Upload saved;size_t total=0;if(!number(a[1],max_upload,total)||!load_upload_checkpoint(saved)||saved.target!=path||saved.total!=total||saved.fingerprint!=a[2])return response(404,"No matching recovery checkpoint");
         if(upload_reservation.load())return response(409,"Upload active");auto f=SD.open(staging,FILE_READ);bool ok=f&&f.size()>=saved.bytes&&f.size()<=saved.total;size_t actual=f?f.size():0;f.close();if(!ok)return response(409,"Recovery size mismatch");
         // Do not trust a tail beyond the committed checkpoint. Restart from zero if truncation is unavailable.
-        if(actual!=saved.bytes){return response(409,"Uncheckpointed tail; discard and restart required");}
+        size_t claimed=0,crc=0;uint32_t actual_crc=0;if(!number(a[3],max_upload,claimed)||claimed!=actual||!number(a[4],UINT32_MAX,crc)||!staged_crc(j,actual,actual_crc)||actual_crc!=crc)return response(409,"Recovery prefix verification failed");saved.bytes=actual;
         if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload=saved;upload.paused=false;upload.epoch=j.epoch;upload.generation=j.generation;upload_session.store(j.epoch);upload_reservation.store(j.generation+1);upload_written.store(upload.bytes);upload_received.store(upload.bytes);upload_started.store(millis());touch_upload();PanelReply r;r.body=std::to_string(upload.bytes);return r;
     }
     if(j.op==Op::UploadBegin&&(a.size()==1||(a.size()==2&&a[1]=="overwrite")||a.size()==4)){
@@ -373,11 +391,12 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         encryption::clear(buf,upload_chunk);free(buf);
         if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;upload_written.store(upload.bytes);upload_received.store(upload.bytes);touch_upload();return response(200,"Chunk saved");
     }
-    if(j.op==Op::UploadEnd&&a.size()==2&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
+    if(j.op==Op::UploadEnd&&(a.size()==2||a.size()==3)&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
         if(!upload.fingerprint.empty()&&n!=upload.total)return response(409,"Expected upload size mismatch");
         if(upload_file){upload_file.flush();upload_file.close();}auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;
         if(complete&&sensitive_file(path))complete=settings_file_valid(staged,n);staged.close();
         if(!complete||!live(j))return response(409,"Staged file size changed");
+        if(!upload.fingerprint.empty()){size_t crc=0;uint32_t actual=0;if(a.size()!=3||!number(a[2],UINT32_MAX,crc)||!staged_crc(j,n,actual)||actual!=crc)return response(409,"Full staged file checksum mismatch");}
         auto backup=sensitive_file(path)?std::string("/Settings/settings.restore.bak"):path+".panelbak";
         bool had=SD.exists(path.c_str());
         if(had&&(!upload.overwrite||(!approved_file(j,path)&&!path_ok(backup,true,false))||directory(path)||SD.exists(backup.c_str())||under(lower_ascii(path),"/backups")))return response(409,"Overwrite not permitted or recovery file already exists");
@@ -531,7 +550,7 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"upload/pause",Op::UploadPause},{"upload/resume",Op::UploadResume},{"upload/recover",Op::UploadRecover},{"upload/discard",Op::UploadDiscard},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"upload/pause",Op::UploadPause},{"upload/resume",Op::UploadResume},{"upload/recover",Op::UploadRecover},{"upload/discard",Op::UploadDiscard},{"upload/probe",Op::UploadProbe},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_upload_worker_cleanup(){
     const bool stale=upload_reservation.load()&&(upload_session.load()!=epoch.load()||upload.generation!=storage_stats().media_generation||millis()-upload_activity.load()>120000);
@@ -589,8 +608,8 @@ PanelReply panel_binary_submit(void* buffer){
     return response(200,"Queued");
 }
 PanelReply panel_binary_status(){
-    if(binary_failed.load()&&binary_inflight.load()==0)return response(409,"Binary SD write failed");
-    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());r.body+='}';return r;
+    
+    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":binary_failed.load()?"failed":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());r.body+='}';return r;
 }
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
