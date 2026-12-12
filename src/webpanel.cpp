@@ -52,7 +52,7 @@ const char* state="Stopped";
 enum Mail:uint8_t {Idle,Pending,Running,Done};
 std::atomic<Mail> mail{Idle};
 PanelAfterReply after_reply=PanelAfterReply::None; // UI owner only
-struct Request { bool post=false;char path[64]{};std::string body;PanelReply reply; };
+struct Request { bool post=false;char path[64]{};std::string body;void* binary=nullptr;PanelReply reply; };
 Request* request=nullptr;
 unsigned failures=0;uint32_t blocked_until=0;
 uint32_t ip_number(IPAddress ip){return (uint32_t(ip[0])<<24)|(uint32_t(ip[1])<<16)|(uint32_t(ip[2])<<8)|ip[3];}
@@ -227,9 +227,11 @@ esp_err_t api(httpd_req_t* r){
     if(r->content_len>(bulk?66560u:max_body)||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
-    request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);request->body.resize(r->content_len);
+    request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);char* receive=nullptr;
+    if(bulk){request->binary=panel_binary_allocate(r->content_len,&receive);if(!request->binary)return error(r,503,"PSRAM upload buffer unavailable");}
+    else{request->body.resize(r->content_len);if(r->content_len)receive=&request->body[0];}
     const uint32_t recv_start=millis();
-    for(size_t offset=0;offset<r->content_len;){int n=millis()-recv_start>6000?-1:httpd_req_recv(r,&request->body[offset],r->content_len-offset);if(n<=0){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());std::string().swap(request->body);return ESP_FAIL;}offset+=size_t(n);}
+    for(size_t offset=0;offset<r->content_len;){int n=millis()-recv_start>6000?-1:httpd_req_recv(r,receive+offset,r->content_len-offset);if(n<=0){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());panel_binary_discard(request->binary);request->binary=nullptr;std::string().swap(request->body);return ESP_FAIL;}offset+=size_t(n);}
     if(request->post&&!strcmp(r->uri,"/api/stop")&&request->body.empty()){
         auto ret=error(r,200,"Panel stopping");request_stop.store(true);return ret;
     }
@@ -238,7 +240,7 @@ esp_err_t api(httpd_req_t* r){
     const uint32_t start=millis();
     while(mail.load(std::memory_order_acquire)!=Done){
         if(!alive())return ESP_FAIL;
-        if(millis()-start>3000){Mail expected=Pending;if(mail.compare_exchange_strong(expected,Idle)){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());std::string().swap(request->body);return error(r,503,"UI busy, request not executed");}}
+        if(millis()-start>3000){Mail expected=Pending;if(mail.compare_exchange_strong(expected,Idle)){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());panel_binary_discard(request->binary);request->binary=nullptr;std::string().swap(request->body);return error(r,503,"UI busy, request not executed");}}
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     auto& result=request->reply;
@@ -253,7 +255,7 @@ esp_err_t api(httpd_req_t* r){
     if(result.after_reply!=PanelAfterReply::None)request_stop.store(true,std::memory_order_release);
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
     if(!result.body.empty())encryption::clear(&result.body[0],result.body.size());
-    std::string().swap(request->body);result=PanelReply{};mail.store(Idle,std::memory_order_release);return ret;
+    panel_binary_discard(request->binary);request->binary=nullptr;std::string().swap(request->body);result=PanelReply{};mail.store(Idle,std::memory_order_release);return ret;
 }
 void release_ap(){
     if(!ap_lease)return;
@@ -266,7 +268,7 @@ void teardown(){
     active.store(false,std::memory_order_release);
     panel_data_close();panel_api_close();
     if(server){httpd_ssl_stop(server);server=nullptr;}
-    if(request){if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());if(!request->reply.body.empty())encryption::clear(&request->reply.body[0],request->reply.body.size());}
+    if(request){panel_binary_discard(request->binary);request->binary=nullptr;if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());if(!request->reply.body.empty())encryption::clear(&request->reply.body[0],request->reply.body.size());}
     if(request){request->~Request();tw_memory::release(MemoryOwner::Panel,request,sizeof(Request));request=nullptr;}mail.store(Idle);after_reply=PanelAfterReply::None;
     if(session){session->~Session();encryption::clear(session,sizeof(Session));tw_memory::release(MemoryOwner::Panel,session,sizeof(Session));session=nullptr;}
     release_ap();request_stop.store(false);
@@ -378,7 +380,8 @@ void webpanel_tick(){
     Mail expected=Pending;if(mail.compare_exchange_strong(expected,Running)){
         if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024){
             request->reply.status=503;request->reply.type="text/plain";request->reply.body="Panel paused: low internal memory";
-        }else request->reply=panel_api_dispatch(request->post,request->path,request->body);
+        }else if(request->binary){auto* buffer=request->binary;request->binary=nullptr;request->reply=panel_binary_submit(buffer);}
+        else request->reply=panel_api_dispatch(request->post,request->path,request->body);
         after_reply=request->reply.after_reply;
         mail.store(Done,std::memory_order_release);
     }
