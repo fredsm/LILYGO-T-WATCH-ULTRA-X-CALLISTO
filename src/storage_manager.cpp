@@ -370,7 +370,7 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
 bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
     bool ok=false;
     {Guard guard(mux);
-        if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&bytes<=budget-preference_reserve-in_flight_bytes){
+        if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes){
             Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;
             ++count;in_flight_bytes+=bytes;++stats.accepted;ok=true;
         }
@@ -408,9 +408,24 @@ bool storage_submit_write(const char* path,const void* data,size_t bytes,Storage
     if(copy)memcpy(copy,data,bytes);
     return storage_submit_owned_write(path,copy,bytes,mode);
 }
+const char* storage_state_name(StorageState state){
+    switch(state){
+        case StorageState::Ready:return "Ready";
+        case StorageState::Draining:return "Draining";
+        case StorageState::UsbExport:return "USB export";
+        case StorageState::UsbRemount:return "USB remount";
+        case StorageState::Maintenance:return "Maintenance";
+        case StorageState::RecoveryBlocked:return "Recovery blocked";
+        default:return "Not mounted";
+    }
+}
 StorageStats storage_stats(){
     Guard guard(mux);auto s=stats;
     s.pending=count;s.active=active;s.queued_bytes=in_flight_bytes;s.local_users=local_users;
+    s.upload_reserved=upload_reserved;s.usb_users=usb_io;
+    s.state=usb?StorageState::UsbExport:remount?StorageState::UsbRemount:
+        !media?(recovery_blocked.load()?StorageState::RecoveryBlocked:StorageState::NotMounted):
+        suspended?StorageState::Draining:(maintenance.exclusive||sync_exclusive)?StorageState::Maintenance:StorageState::Ready;
     s.media=media;s.usb_owned=usb;s.accepting=local_allowed();s.worker=jobs&&bool(worker);s.maintenance_busy=maintenance.exclusive;
     return s;
 }
@@ -433,7 +448,7 @@ bool storage_local_acquire(){
     if(!local_allowed()&&!owned)return false;++local_users;return true;
 }
 void storage_local_release(){Guard guard(mux);if(local_users)--local_users;}
-bool storage_upload_reserve(uint32_t generation){Guard guard(mux);if(!media||usb||suspended||remount||generation!=stats.media_generation)return false;upload_reserved=true;upload_generation=generation;return true;}
+bool storage_upload_reserve(uint32_t generation){Guard guard(mux);if(!media||usb||suspended||remount||sync_exclusive||upload_reserved||generation!=stats.media_generation)return false;upload_reserved=true;upload_generation=generation;return true;}
 void storage_upload_release(uint32_t generation){Guard guard(mux);if(upload_reserved&&upload_generation==generation)upload_reserved=false;}
 bool storage_try_usb_claim(){
     Guard guard(mux);
@@ -467,7 +482,7 @@ void storage_media_inserted(){
     {Guard guard(mux);media=true;remount=false;}
 }
 bool storage_exclusive_acquire(){
-    Guard guard(mux);if(!local_allowed()||!idle())return false;
+    Guard guard(mux);if(upload_reserved||!local_allowed()||!idle())return false;
     exclusive_owner=caller();sync_exclusive=true;return true;
 }
 void storage_exclusive_release(){
