@@ -416,19 +416,19 @@ __attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<s
     }
     return response(rc==vault::Result::Ok?200:409,vault::text(rc));
 }
-bool run(const char*,const void* data,size_t size){
-    if(size<sizeof(Job))return false;auto& j=*static_cast<const Job*>(data);if(j.body_size>=size-sizeof(Job)+1||j.body[j.body_size]!=0)return false;if(!live(j))return false;
-    if(j.op==Op::UploadBinary){
+std::atomic<unsigned> binary_inflight{0};
+std::atomic<bool> binary_failed{false},binary_allowed{false};
+bool binary_write(const Job& j,PanelReply& reply){
         // Binary frame: URI-encoded destination, decimal offset, then raw bytes.
         const char* end=j.body+j.body_size;const char* first=static_cast<const char*>(memchr(j.body,'\n',j.body_size));
         const char* second=first?static_cast<const char*>(memchr(first+1,'\n',end-first-1)):nullptr;
         Fields header;size_t offset=0;
-        if(!second||second-j.body>768||memchr(j.body,0,second-j.body)){result=response(400,"Invalid binary header");return true;}
+        if(!second||second-j.body>768||memchr(j.body,0,second-j.body)){reply=response(400,"Invalid binary header");return true;}
         std::string prefix(j.body,second-j.body);
-        if(!fields(prefix.c_str(),header.v)||header.v.size()!=2||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){result=response(403,"Invalid binary destination");return true;}
+        if(!fields(prefix.c_str(),header.v)||header.v.size()!=2||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){reply=response(403,"Invalid binary destination");return true;}
         size_t len=end-second-1;
-        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset){result=response(409,"Binary upload offset or session mismatch");return true;}
-        StorageAccess access;if(!access){result=response(503,"SD unavailable");return true;}
+        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset){reply=response(409,"Binary upload offset or session mismatch");return true;}
+        StorageAccess access;if(!access){reply=response(503,"SD unavailable");return true;}
         // Close at each acknowledged block so USB takeover and media removal never inherit an open handle.
         if(!upload_file)upload_file=SD.open(staging,FILE_APPEND);
         auto& f=upload_file;bool ok=f&&f.size()==offset;
@@ -441,8 +441,18 @@ bool run(const char*,const void* data,size_t size){
         // File::close commits buffered FAT writes; avoid a redundant explicit flush.
         if(ok){upload_checkpoint+=len;if(upload_checkpoint>=512*1024){f.flush();upload_checkpoint=0;}}
         else{f.close();upload_cleanup_requested.store(true);}
-        if(ok){upload.bytes+=len;touch_upload();}result=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
+        if(ok){upload.bytes+=len;touch_upload();}reply=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
     }
+bool binary_worker(const char*,const void* data,size_t size){
+    if(binary_failed.load()||size<sizeof(Job))return false;
+    const auto& j=*static_cast<const Job*>(data);
+    if(!live(j)||j.body_size>=size-sizeof(Job)+1)return false;
+    PanelReply reply;return binary_write(j,reply)&&reply.status==200;
+}
+void binary_completed(bool ok){if(!ok){binary_failed.store(true);upload_cleanup_requested.store(true);}binary_inflight.fetch_sub(1);}
+bool run(const char*,const void* data,size_t size){
+    if(size<sizeof(Job))return false;auto& j=*static_cast<const Job*>(data);if(j.body_size>=size-sizeof(Job)+1||j.body[j.body_size]!=0)return false;if(!live(j))return false;
+    if(j.op==Op::UploadBinary)return binary_write(j,result);
     Fields f;if(!fields(j.body,f.v)){result=response(400,"Invalid field encoding");return true;}
     if(j.op==Op::Browse){
         size_t page=0;
@@ -473,6 +483,7 @@ void panel_upload_worker_cleanup(){
     upload_file.close();upload_checkpoint=0;upload=Upload{};release_upload_reservation();
 }
 void panel_data_tick(){
+    binary_allowed.store(!pin_lock_active()&&!power_shutting_down()&&webpanel_is_running()&&webpanel_access()!=PanelAccess::ViewOnly&&tool_policy_enabled("SD Manager"));
     if(upload_reservation.load()&&(upload_session.load()!=epoch.load()||millis()-upload_activity.load()>120000||!webpanel_is_running()))upload_cleanup_requested.store(true);
     if(approval==Approval::Pending&&!pin_challenge_is_active())approval=Approval::Denied;
     if((approval==Approval::Pending||approval==Approval::Granted)&&
@@ -486,7 +497,7 @@ void panel_data_tick(){
     if(submitted_epoch==epoch.load()&&millis()-submitted_at>=job_deadline_ms)++epoch;
     if(done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
 }
-void panel_data_close(){++epoch;upload_cleanup_requested.store(true);panel_data_tick();approval=Approval::None;wipe(approval_target);wipe(approval_kind);}
+void panel_data_close(){binary_allowed.store(false);++epoch;upload_cleanup_requested.store(true);panel_data_tick();approval=Approval::None;wipe(approval_target);wipe(approval_kind);}
 // The HTTPS receiver owns this allocation until submission transfers it to the SD worker.
 void* panel_binary_allocate(size_t length,char** payload){
     if(!payload||!length||length>66560)return nullptr;
@@ -501,25 +512,27 @@ void panel_binary_discard(void* buffer){
 PanelReply panel_binary_submit(void* buffer){
     auto* j=static_cast<Job*>(buffer);
     if(!j)return response(400,"Missing binary payload");
-    panel_data_tick();
-    if(pin_lock_active()||power_shutting_down()||!webpanel_is_running()||webpanel_access()==PanelAccess::ViewOnly){
-        panel_binary_discard(j);return response(403,"Panel unavailable or read only");
+    if(!binary_allowed.load()||binary_failed.load()||!upload_reservation.load()||upload_session.load()!=epoch.load()){
+        panel_binary_discard(j);return response(409,"Upload unavailable or failed");
     }
-    if(pending||!tool_policy_enabled("SD Manager")){
-        panel_binary_discard(j);return response(409,"SD transfer busy or disabled");
-    }
+    if(binary_inflight.load()>=2){panel_binary_discard(j);return response(503,"Upload queue full");}
     j->approved=false;j->approved_at=0;j->op=Op::UploadBinary;
-    j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;
-    j->vault_epoch=submitted_vault_epoch=0;submitted_vault=false;
-    erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
+    j->epoch=epoch.load();j->generation=upload_reservation.load()-1;j->vault_epoch=0;
     const size_t bytes=sizeof(Job)+j->body_size;
-    if(!storage_submit_sensitive_browser_owned(j,bytes,run,submitted_generation,completed)){
-        pending=false;return response(503,"SD worker busy or unavailable");
+    binary_inflight.fetch_add(1);
+    if(!storage_submit_upload_owned(j,bytes,binary_worker,j->generation,binary_completed)){
+        binary_inflight.fetch_sub(1);return response(503,"SD upload queue unavailable");
     }
-    return response(202,std::to_string(submitted_id).c_str());
+    return response(200,"Queued");
+}
+PanelReply panel_binary_status(){
+    if(binary_failed.load())return response(409,"Binary SD write failed");
+    return response(200,binary_inflight.load()?"pending":"ready");
 }
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
+    if(binary_inflight.load())return response(409,"Binary upload draining");
+    if(post&&!strcmp(path,"/api/data/upload/begin"))binary_failed.store(false);
     if(!post&&!strcmp(path,"/api/data/approval")){
         return response(200,approval==Approval::Pending?"pending":approval==Approval::Granted?"granted":"denied");
     }
