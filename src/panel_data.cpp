@@ -28,7 +28,7 @@ namespace {
 // A session change invalidates queued work and results, including on lock.
 enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
     Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultUpdate, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
-struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;size_t body_size;char body[8193];};
+struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;size_t body_size;char body[1];};
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
@@ -411,7 +411,7 @@ __attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<s
     return response(rc==vault::Result::Ok?200:409,vault::text(rc));
 }
 bool run(const char*,const void* data,size_t size){
-    if(size!=sizeof(Job))return false;auto& j=*static_cast<const Job*>(data);if(!live(j))return false;
+    if(size<sizeof(Job))return false;auto& j=*static_cast<const Job*>(data);if(j.body_size>=size-sizeof(Job)+1||j.body[j.body_size]!=0)return false;if(!live(j))return false;
     if(j.op==Op::UploadBinary){
         // Binary frame: URI-encoded destination, decimal offset, then raw bytes.
         const char* end=j.body+j.body_size;const char* first=static_cast<const char*>(memchr(j.body,'\n',j.body_size));
@@ -443,7 +443,7 @@ void completed(bool success){if(!success){erase_result();result=response(409,"Op
 #ifndef TWATCH_SIMULATOR
 void vault_worker(void* arg){
     tw_memory::stack_enter(MemoryOwner::Panel,8192);
-    bool ok=run("/",arg,sizeof(Job));encryption::clear(arg,sizeof(Job));free(arg);
+    const size_t bytes=sizeof(Job)+static_cast<Job*>(arg)->body_size;bool ok=run("/",arg,bytes);encryption::clear(arg,bytes);free(arg);
     tw_memory::stack_leave(MemoryOwner::Panel,8192);completed(ok);vTaskDelete(nullptr);
 }
 #endif
@@ -504,7 +504,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
     }
     if(!post)return response(404,"Unknown data operation");
     if(pending)return response(409,"Previous operation pending; retrieve result");
-    if(body.size()>8192)return response(400,"Operation too large");
+    if(body.size()>(!strcmp(path,"/api/data/upload/binary")?66560u:8192u))return response(400,"Operation too large");
 #ifndef TWATCH_SIMULATOR
     // Directory enumeration constructs strings and FAT file handles while the
     // HTTPS peer is live. Do not attempt it with an exhausted internal heap.
@@ -526,25 +526,26 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
                 if(!approved&&!card_pin)return response(403,"Physical watch PIN approval required");
             }
         }
-        auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!j)return response(503,"Memory unavailable");
+        const size_t job_bytes=sizeof(Job)+body.size();
+        auto* j=static_cast<Job*>(storage_allocate(job_bytes));if(!j)return response(503,"Memory unavailable");
         j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
         if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
         j->body_size=body.size();memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
         if(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport)){
             if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<20*1024||!tw_memory::optional_stack_ready(8192,false)||watch_tasks::start_background(vault_worker,"panel_vault",8192,j)!=pdPASS){
-                encryption::clear(j,sizeof(Job));free(j);pending=false;return response(503,"Record worker unavailable");
+                encryption::clear(j,job_bytes);free(j);pending=false;return response(503,"Record worker unavailable");
             }
             {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
         }
 #else
         if(!storage_stats().accepting&&(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport))){
-            bool ok=run("/",j,sizeof(Job));encryption::clear(j,sizeof(Job));free(j);completed(ok);
+            bool ok=run("/",j,job_bytes);encryption::clear(j,job_bytes);free(j);completed(ok);
             PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;
         }
 #endif
         if(exclusive_op(route.op))storage_release_image_cache();
-        bool submitted=exclusive_op(route.op)?storage_submit_sensitive_maintenance_owned(j,sizeof(Job),run,submitted_generation,completed):storage_submit_sensitive_browser_owned(j,sizeof(Job),run,submitted_generation,completed);
+        bool submitted=exclusive_op(route.op)?storage_submit_sensitive_maintenance_owned(j,job_bytes,run,submitted_generation,completed):storage_submit_sensitive_browser_owned(j,job_bytes,run,submitted_generation,completed);
         if(!submitted){pending=false;return response(503,"SD worker busy or unavailable");}
         {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
     }
