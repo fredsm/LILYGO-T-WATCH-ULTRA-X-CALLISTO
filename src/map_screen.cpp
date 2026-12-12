@@ -457,7 +457,7 @@ static void hide_tiles(){
     loaded_tiles=0;waiting_tiles=false;retry_waiting=false;submit_retry_at=0;
 }
 static void configure_sources(){
-    maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);maps::Scope scope;maps::load_scope(scope);
+    maps::OnlineConfig online,second;maps::load_online_config(online);second.selected=0;maps::Scope scope;maps::load_scope(scope);
     map_auth_configured=(online.selected&&maps::map_auth_active(online.auth))||(second.selected&&maps::map_auth_active(second.auth));map_vault_epoch=vault::session_epoch();
     maps::source_configure_providers(online,second,scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None,scope.basemap==maps::BasemapPreference::Hybrid);
 }
@@ -473,7 +473,7 @@ static bool detect_zooms(){
             if(!maps::scope_index_metadata(meta,media_generation)){scoped_metadata_wait=true;maps::request_scope_index(media_generation);}
         }else meta=maps::offline_metadata();
     }
-    maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);
+    maps::OnlineConfig online,second;maps::load_online_config(online);second.selected=0;
     maps::load_scope(scope);bool raster=scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None;
     uint32_t remote=maps::providers_zoom_mask(online,second,raster,scope.basemap!=maps::BasemapPreference::RasterOnly&&scope.basemap!=maps::BasemapPreference::None);
     if(media_available&&raster&&online.cache_enabled&&online.url[0]){for(unsigned z=online.min_zoom;z<=online.max_zoom;++z)meta.zoom_levels|=1u<<z;}
@@ -1689,7 +1689,7 @@ void map_screen_focus(double lat, double lon)
 
 bool map_screen_available()
 {
-    maps::OnlineConfig online,second;maps::load_online_config(online);maps::load_online_provider(1,second);maps::Scope selected;maps::load_scope(selected);
+    maps::OnlineConfig online,second;maps::load_online_config(online);second.selected=0;maps::Scope selected;maps::load_scope(selected);
     if(maps::providers_zoom_mask(online,second,selected.basemap!=maps::BasemapPreference::VectorOnly&&selected.basemap!=maps::BasemapPreference::None,selected.basemap!=maps::BasemapPreference::RasterOnly&&selected.basemap!=maps::BasemapPreference::None))return true;
     StorageAccess sd_access;
     if (!sd_access) { return false; }
