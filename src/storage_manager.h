@@ -11,9 +11,10 @@ enum class StorageState : uint8_t { NotMounted, Ready, Draining, UsbExport, UsbR
 const char* storage_state_name(StorageState state);
 struct StorageStats {
     StorageState state=StorageState::NotMounted;
-    bool upload_reserved=false;
+    bool upload_reserved=false, usb_handover_pending=false;
     unsigned usb_users=0;
     uint32_t accepted=0, completed=0, failed=0, rejected=0, cancelled=0, coalesced=0;
+    uint32_t removals=0, ejects=0, mounts=0, priority_advances=0;
     uint32_t max_job_ms=0, queued_bytes=0, media_generation=0, min_stack_bytes=0;
     unsigned pending=0, local_users=0;
     bool active=false, media=false, usb_owned=false, accepting=false, worker=false, maintenance_busy=false;
