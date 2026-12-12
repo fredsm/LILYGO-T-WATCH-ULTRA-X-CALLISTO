@@ -713,7 +713,8 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         }
 #endif
         if(exclusive_op(route.op))storage_release_image_cache();
-        bool submitted=exclusive_op(route.op)?storage_submit_sensitive_maintenance_owned(j,job_bytes,run,submitted_generation,completed):storage_submit_sensitive_browser_owned(j,job_bytes,run,submitted_generation,completed);
+        const bool upload_control=route.op==Op::UploadEnd||route.op==Op::UploadAbort||route.op==Op::UploadPause;
+        bool submitted=upload_control?storage_submit_upload_control_owned(j,job_bytes,run,submitted_generation,completed):exclusive_op(route.op)?storage_submit_sensitive_maintenance_owned(j,job_bytes,run,submitted_generation,completed):storage_submit_sensitive_browser_owned(j,job_bytes,run,submitted_generation,completed);
         if(!submitted){pending=false;return response(503,"SD worker busy or unavailable");}
         {PanelReply r;r.status=202;r.type="text/plain";r.body=std::to_string(submitted_id);return r;}
     }
