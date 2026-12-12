@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
@@ -553,7 +554,7 @@ static lv_obj_t *make_mode_btn(lv_obj_t *parent, const char *text, int idx,
 void pager_screen_create()
 {
     if (pager_screen) return;
-    pager_screen = lv_obj_create(NULL);
+    pager_screen = owned_screen_create("Pager","pager");
     lv_obj_set_style_bg_color(pager_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(pager_screen, 0, LV_PART_MAIN);
 

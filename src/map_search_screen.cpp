@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "map_search_screen.h"
 #include "map_search.h"
 #include "map_screen.h"
@@ -74,7 +75,7 @@ void poll(lv_timer_t*){
 }
 void map_search_show(){
     if(busy||!tool_policy_enabled("tool:gps/map"))return;
-    if(!screen){screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    if(!screen){screen=owned_screen_create("tool:gps/map","map search");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
         lv_obj_add_event_cb(screen,[](lv_event_t*){cancelled.store(true);if(!busy)release();std::free(imported);imported=nullptr;imported_count=0;},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
         lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP){edge_navigation_consume_gesture(e);map_search_back();}},LV_EVENT_GESTURE,nullptr);lv_timer_create(poll,100,nullptr);}
     std::free(imported);imported=nullptr;imported_count=0;auto* scene=overlay_scene();if(scene&&scene->waypoint_count){imported=static_cast<GpxWaypoint*>(storage_allocate(sizeof(GpxWaypoint)*overlay_waypoint_budget));if(imported){imported_count=scene->waypoint_count;std::memcpy(imported,scene->waypoints,imported_count*sizeof(GpxWaypoint));}}

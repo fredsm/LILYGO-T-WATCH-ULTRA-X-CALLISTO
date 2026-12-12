@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "nfc_reader_manager.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
@@ -257,7 +258,7 @@ static void style_textarea(lv_obj_t *ta)
 void nfc_write_screen_create()
 {
     if (wr_screen) return;
-    wr_screen = lv_obj_create(NULL);
+    wr_screen = owned_screen_create("tool:nfc/reader","nfc write");
     lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_set_style_bg_color(wr_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wr_screen, 0, LV_PART_MAIN);

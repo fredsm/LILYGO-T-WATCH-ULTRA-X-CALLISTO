@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "radio_control_ui.h"
 #include "subghz_manager.h"
 #include "lora_screen.h"
@@ -116,7 +117,7 @@ static void on_boosted_changed(lv_event_t *e)
 
 void lora_screen_create()
 {
-    lora_screen = lv_obj_create(NULL);
+    lora_screen = owned_screen_create("LoRa Radio","lora");
     extern void layout_radio_gesture(lv_event_t*);
     lv_obj_add_event_cb(lora_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(lora_screen, lv_color_black(), LV_PART_MAIN);

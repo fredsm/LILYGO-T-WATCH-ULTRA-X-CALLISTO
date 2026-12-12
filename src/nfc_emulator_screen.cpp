@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "nfc_emulator_screen.h"
 #include "nfc_saved_screen.h"
 #include "nfc_emulator.h"
@@ -49,7 +50,7 @@ void update_preview(){
     lv_label_set_text(preview,text.c_str());
 }
 void create(){
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("tool:nfc/emulator","nfc emulator");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_all(screen,30,0);lv_obj_set_style_pad_row(screen,12,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_scroll_dir(screen,LV_DIR_VER);
     auto* title=label("NFC EMULATOR");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);

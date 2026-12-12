@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "spi_bus_manager.h"
@@ -99,7 +100,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int x_ofs, int y_o
 
 void nfc_screen_create()
 {
-    nfc_screen = lv_obj_create(NULL);
+    nfc_screen = owned_screen_create("NFC","nfc");
     extern void layout_radio_gesture(lv_event_t*);
     lv_obj_add_event_cb(nfc_screen,[](lv_event_t* e){if(!from_tools) layout_radio_gesture(e);},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(nfc_screen, lv_color_black(), LV_PART_MAIN);

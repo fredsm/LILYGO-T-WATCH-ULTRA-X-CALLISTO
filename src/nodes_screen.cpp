@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "edge_navigation.h"
 #include "nodes_screen.h"
 #include "meshtastic.h"
@@ -377,7 +378,7 @@ static void rebuild_list()
 void nodes_screen_create()
 {
     if (nodes_screen) return;
-    nodes_screen = lv_obj_create(NULL);
+    nodes_screen = owned_screen_create("Meshtastic","nodes");
     lv_obj_set_style_bg_color(nodes_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(nodes_screen, 0, LV_PART_MAIN);
 

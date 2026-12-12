@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "tool_policy.h"
 #include "mic_screen.h"
 #include "mic_rec.h"
@@ -91,7 +92,7 @@ static void on_gesture(lv_event_t *e)
 void mic_screen_create()
 {
     if(s_screen)return;
-    s_screen = lv_obj_create(NULL);
+    s_screen = owned_screen_create("Mic Rec","mic");
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);

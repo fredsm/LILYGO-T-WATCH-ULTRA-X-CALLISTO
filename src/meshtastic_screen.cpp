@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
 #include "edge_navigation.h"
@@ -276,7 +277,7 @@ static void hide_confirm()
 
 void meshtastic_screen_create()
 {
-    mesh_screen = lv_obj_create(NULL);
+    mesh_screen = owned_screen_create("Meshtastic","meshtastic");
     lv_obj_set_style_bg_color(mesh_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(mesh_screen, 0, LV_PART_MAIN);
 

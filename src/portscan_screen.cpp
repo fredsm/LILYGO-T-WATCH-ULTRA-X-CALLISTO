@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
@@ -351,7 +352,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int idx,
 void portscan_screen_create()
 {
     if (portscan_screen) return;
-    portscan_screen = lv_obj_create(NULL);
+    portscan_screen = owned_screen_create("tool:wifi-audit/networks","portscan");
     lv_obj_set_style_bg_color(portscan_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(portscan_screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(portscan_screen, LV_OBJ_FLAG_SCROLLABLE);

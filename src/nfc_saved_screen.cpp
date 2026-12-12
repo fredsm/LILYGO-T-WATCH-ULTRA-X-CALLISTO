@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "nfc_saved_screen.h"
 #include "nfc_emulator_screen.h"
 #include "nfc_profiles.h"
@@ -94,7 +95,7 @@ lv_obj_t* field(const char* title,unsigned max){
     return field;
 }
 void create(){
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    screen=owned_screen_create("tool:nfc/saved","nfc saved");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     form=lv_obj_create(screen);lv_obj_set_size(form,lv_pct(100),lv_pct(100));lv_obj_center(form);
     lv_obj_set_style_bg_color(form,lv_color_black(),0);lv_obj_set_style_border_width(form,0,0);
     lv_obj_set_style_pad_all(form,30,0);lv_obj_set_style_pad_row(form,10,0);

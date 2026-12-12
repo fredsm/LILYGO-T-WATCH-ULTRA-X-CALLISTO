@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "shortcut_registry.h"
 #include "tools_screen.h"
@@ -180,7 +181,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, lv_color_t bg, lv_obj_t **label_out)
 void mifare_screen_create()
 {
     if (screen) return;
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("tool:nfc/mifare","mifare");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

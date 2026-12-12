@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "nfc_memory_screen.h"
 #include "memory_manager.h"
 #include <new>
@@ -97,7 +98,7 @@ void button(const char* name,int x,int y,lv_event_cb_t cb){
 }
 void nfc_memory_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("tool:nfc/reader","nfc memory");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"NFC Memory");lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,10);
     button("BEFORE",-94,55,[](lv_event_t*){capture(0);});button("AFTER",94,55,[](lv_event_t*){capture(1);});
     button("View BEFORE",-94,107,[](lv_event_t*){if(!pending)show_memory(0);});button("View AFTER",94,107,[](lv_event_t*){if(!pending)show_memory(1);});
