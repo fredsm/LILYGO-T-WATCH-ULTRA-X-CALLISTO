@@ -287,11 +287,11 @@ bool list_folders(const char* folder,unsigned page,FolderPage& out){
 }
 bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,IndexContinue keep_going){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
-    unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited,inspect_headers);
+    unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited,inspect_headers,keep_going);
     for(unsigned i=0;i<scope.count;++i){
         if(scope.primary[0]&&in_folder(scope.additional[i],scope.primary))continue;
         bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j]))covered=true;
-        if(!covered)walk(scope.additional[i],false,0,out,visited,inspect_headers);
+        if(!covered)walk(scope.additional[i],false,0,out,visited,inspect_headers,keep_going);
     }
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
     return (!keep_going||keep_going())&&!out.missing;
