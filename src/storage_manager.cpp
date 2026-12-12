@@ -1,6 +1,7 @@
 #include "crash_history.h"
 #include "task_policy.h"
 #include "storage_manager.h"
+#include "panel_data.h"
 #include "memory_manager.h"
 #include <new>
 #include <SD.h>
@@ -106,8 +107,9 @@ bool run_one(){
 #ifndef TWATCH_SIMULATOR
 void task(void*){
     for(;;){
-        ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
-        while(run_one())vTaskDelay(1);
+        ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(250));
+        panel_upload_worker_cleanup();
+        while(run_one()){panel_upload_worker_cleanup();vTaskDelay(1);}
     }
 }
 #endif
@@ -473,5 +475,5 @@ void storage_bind_lvgl(){
 }
 #ifdef TWATCH_SIMULATOR
 void storage_sim_defer(bool defer){deferred=defer;}
-bool storage_sim_pump(){return run_one();}
+bool storage_sim_pump(){panel_upload_worker_cleanup();bool ran=run_one();panel_upload_worker_cleanup();return ran;}
 #endif
