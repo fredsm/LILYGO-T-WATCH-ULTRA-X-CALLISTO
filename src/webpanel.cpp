@@ -226,13 +226,13 @@ esp_err_t api(httpd_req_t* r){
     const bool bulk=r->method==HTTP_POST&&!strcmp(r->uri,"/api/data/upload/binary");
     if(r->content_len>(bulk?66560u:max_body)||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
-    if(r->method==HTTP_GET&&!strcmp(r->uri,"/api/data/upload/status")){auto reply=panel_binary_status();return send(r,reply.status,reply.type.c_str(),reply.body.data(),reply.body.size());}
+    if(r->method==HTTP_GET&&!strcmp(r->uri,"/api/data/upload/status")){auto reply=panel_binary_status();return send(r,reply.status,reply.type,reply.body.data(),reply.body.size());}
     if(bulk){
         char* payload=nullptr;auto* buffer=panel_binary_allocate(r->content_len,&payload);
         if(!buffer)return error(r,503,"PSRAM upload buffer unavailable");
         const auto started=millis();for(size_t off=0;off<r->content_len;){int n=millis()-started>6000?-1:httpd_req_recv(r,payload+off,r->content_len-off);if(n<=0){panel_binary_discard(buffer);return ESP_FAIL;}off+=size_t(n);}
         if(!alive()){panel_binary_discard(buffer);return ESP_FAIL;}
-        auto reply=panel_binary_submit(buffer);return send(r,reply.status,reply.type.c_str(),reply.body.data(),reply.body.size());
+        auto reply=panel_binary_submit(buffer);return send(r,reply.status,reply.type,reply.body.data(),reply.body.size());
     }
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
     request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);char* receive=nullptr;
