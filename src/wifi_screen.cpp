@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "radio_control_ui.h"
 #include "wifi_manager.h"
 #include "network_access.h"
@@ -348,7 +349,7 @@ static void on_auto_switch(lv_event_t *e)
 void wifi_screen_create()
 {
     if(wifi_screen)return;
-    wifi_screen = lv_obj_create(NULL);
+    wifi_screen = owned_screen_create("WiFi","wifi");
     extern void layout_radio_gesture(lv_event_t*);
     lv_obj_add_event_cb(wifi_screen,layout_radio_gesture,LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(wifi_screen, lv_color_black(), LV_PART_MAIN);

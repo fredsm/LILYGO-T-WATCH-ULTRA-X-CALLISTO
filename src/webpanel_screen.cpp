@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "webpanel_screen.h"
 #include "webpanel.h"
 #include "tool_policy.h"
@@ -87,7 +88,7 @@ static void start(lv_event_t* e){
 static lv_obj_t* button(lv_obj_t* parent,const char* text,lv_event_cb_t cb,void* data=nullptr){
     auto* b=lv_button_create(parent);lv_obj_set_size(b,320,46);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,data);return b;}
 void webpanel_screen_create(){
-    if(screen)return;screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_text_color(screen,lv_color_white(),0);
+    if(screen)return;screen=owned_screen_create("Panel","webpanel");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_text_color(screen,lv_color_white(),0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_top(screen,26,0);lv_obj_set_style_pad_bottom(screen,40,0);lv_obj_set_style_pad_row(screen,8,0);lv_obj_set_scroll_dir(screen,LV_DIR_VER);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"WEB PANEL");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_hex(0x20d6b7),0);

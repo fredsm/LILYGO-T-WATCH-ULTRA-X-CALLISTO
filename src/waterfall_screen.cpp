@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "psram_table.h"
 #include "tool_policy.h"
@@ -241,7 +242,7 @@ void waterfall_screen_create()
     if (screen) return;
     wf_buildPalette();
 
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("Analyze","waterfall");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

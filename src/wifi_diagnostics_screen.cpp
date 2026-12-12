@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "radio_manager.h"
 #include "wifi_diagnostics_screen.h"
 #include "wifi_manager.h"
@@ -144,7 +145,7 @@ static void on_wifi_update(lv_timer_t *)
 void wifi_diagnostics_screen_create()
 {
     if(wifi_screen_root)return;
-    wifi_screen_root = lv_obj_create(NULL);
+    wifi_screen_root = owned_screen_create("tool:wifi-audit/diagnostics","wifi diagnostics");
     lv_obj_add_event_cb(wifi_screen_root,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP)wifi_diagnostics_screen_back();},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(wifi_screen_root, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wifi_screen_root, 0, LV_PART_MAIN);

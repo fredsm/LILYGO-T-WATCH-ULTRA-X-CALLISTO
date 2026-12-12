@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "ui_screen_lifecycle.h"
 #include "radio_manager.h"
 #include "wifi_audit_screen.h"
@@ -289,7 +290,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
 void wpa3_sae_screen_create()
 {
     if (screen) return;
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("tool:wifi-audit/wpa3-sae","wpa3 sae");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);

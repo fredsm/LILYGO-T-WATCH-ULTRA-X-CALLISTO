@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "tool_policy.h"
 #include "ui_scroll_busy.h"
 #include "wifi_audit_screen.h"
@@ -259,7 +260,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
 
 void wifi_lan_screen_create(){
     if(wifi_screen)return;
-    wifi_screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(wifi_screen,lv_color_black(),0);
+    wifi_screen=owned_screen_create("tool:wifi-audit/networks","wifi lan");lv_obj_set_style_bg_color(wifi_screen,lv_color_black(),0);
     lv_obj_clear_flag(wifi_screen,LV_OBJ_FLAG_SCROLLABLE);
     auto* title=lv_label_create(wifi_screen);lv_label_set_text(title,"WiFi Networks / LAN");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_white(),0);

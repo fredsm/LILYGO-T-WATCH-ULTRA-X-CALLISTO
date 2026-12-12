@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "wifi_audit_screen.h"
 #include "wifi_audit.h"
 #include "tools_screen.h"
@@ -25,7 +26,7 @@ lv_obj_t* button(lv_obj_t* parent,const char* title,lv_event_cb_t callback){
     lv_obj_add_event_cb(b,callback,LV_EVENT_CLICKED,nullptr);return l;
 }
 lv_obj_t* root(){
-    auto* s=lv_obj_create(nullptr);lv_obj_set_style_bg_color(s,lv_color_black(),0);
+    auto* s=owned_screen_create("WiFi Audit","wifi audit");lv_obj_set_style_bg_color(s,lv_color_black(),0);
     lv_obj_set_style_pad_all(s,28,0);lv_obj_set_style_pad_row(s,8,0);
     lv_obj_set_flex_flow(s,LV_FLEX_FLOW_COLUMN);
     return s;

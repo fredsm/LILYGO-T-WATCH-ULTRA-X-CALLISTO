@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "wifi_arp_screen.h"
 #include "wifi_audit_screen.h"
@@ -36,7 +37,7 @@ void arp_snapshot(){
 }
 void wifi_arp_screen_create(){
     if(arp)return;
-    arp=lv_obj_create(nullptr);lv_obj_set_style_bg_color(arp,lv_color_black(),0);
+    arp=owned_screen_create("tool:wifi-audit/arp-audit","wifi arp");lv_obj_set_style_bg_color(arp,lv_color_black(),0);
     lv_obj_set_style_pad_all(arp,24,0);lv_obj_set_flex_flow(arp,LV_FLEX_FLOW_COLUMN);
     auto* info=lv_label_create(arp);lv_obj_set_width(info,lv_pct(100));lv_label_set_long_mode(info,LV_LABEL_LONG_WRAP);
     lv_label_set_text(info,"ARP Audit\nCached LAN sweep mappings; may be stale. Not proof of spoofing.");
