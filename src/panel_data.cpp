@@ -48,6 +48,7 @@ File upload_file; // ordinary binary staging, storage worker only
 size_t upload_checkpoint=0;
 std::atomic<bool> upload_cleanup_requested{false};
 std::atomic<uint32_t> upload_reservation{0},upload_activity{0},upload_session{0};
+std::atomic<uint32_t> upload_written{0},upload_received{0},upload_started{0};
 void release_upload_reservation(){auto g=upload_reservation.exchange(0);if(g)storage_upload_release(g-1);}
 void touch_upload(){upload_activity.store(millis());}
 constexpr char staging[]="/Panel/.upload.tmp";
@@ -303,7 +304,7 @@ __attribute__((noinline)) PanelReply transfer(const Job& j,const std::vector<std
         if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
         if((SD.exists(path.c_str())&&(a.size()==1||directory(path)))||!directory(parent(path)))return response(409,"Destination exists or parent missing");
         upload_file.close();upload_checkpoint=0;SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
-        if(!ok)return response(503,"Cannot stage file");if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload_reservation.store(j.generation+1);upload_session.store(j.epoch);touch_upload();upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload.overwrite=a.size()==2;return response(200,"Upload started");
+        if(!ok)return response(503,"Cannot stage file");if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload_reservation.store(j.generation+1);upload_session.store(j.epoch);touch_upload();upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload_written.store(0);upload_received.store(0);upload_started.store(millis());upload.overwrite=a.size()==2;return response(200,"Upload started");
     }
     if(j.op==Op::UploadAbort&&a.size()==1){
         if(upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
@@ -321,7 +322,7 @@ __attribute__((noinline)) PanelReply transfer(const Job& j,const std::vector<std
         if(ok&&len&&n<=limit&&len<=limit-n&&live(j)){auto f=SD.open(staging,FILE_APPEND);ok=f&&f.size()==n&&f.write(buf,len)==len;f.flush();f.close();}
         else ok=false;
         encryption::clear(buf,upload_chunk);free(buf);
-        if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;return response(200,"Chunk saved");
+        if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;upload_written.store(upload.bytes);upload_received.store(upload.bytes);touch_upload();return response(200,"Chunk saved");
     }
     if(j.op==Op::UploadEnd&&a.size()==2&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
         if(upload_file){upload_file.flush();upload_file.close();}auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;
@@ -441,7 +442,7 @@ bool binary_write(const Job& j,PanelReply& reply){
         // File::close commits buffered FAT writes; avoid a redundant explicit flush.
         if(ok){upload_checkpoint+=len;if(upload_checkpoint>=512*1024){f.flush();upload_checkpoint=0;}}
         else{f.close();upload_cleanup_requested.store(true);}
-        if(ok){upload.bytes+=len;touch_upload();}reply=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
+        if(ok){upload.bytes+=len;upload_written.store(upload.bytes);touch_upload();}reply=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
     }
 bool binary_worker(const char*,const void* data,size_t size){
     if(binary_failed.load()||size<sizeof(Job))return false;
@@ -519,15 +520,20 @@ PanelReply panel_binary_submit(void* buffer){
     j->approved=false;j->approved_at=0;j->op=Op::UploadBinary;
     j->epoch=epoch.load();j->generation=upload_reservation.load()-1;j->vault_epoch=0;
     const size_t bytes=sizeof(Job)+j->body_size;
+    const char* first=static_cast<const char*>(memchr(j->body,'\n',j->body_size));
+    const char* second=first?static_cast<const char*>(memchr(first+1,'\n',j->body+j->body_size-first-1)):nullptr;
+    if(!second||second-j->body>768||j->body+j->body_size-second-1>65536||second+1==j->body+j->body_size){panel_binary_discard(j);return response(400,"Invalid binary frame");}
+    const uint32_t payload_bytes=j->body+j->body_size-second-1;
     binary_inflight.fetch_add(1);
     if(!storage_submit_upload_owned(j,bytes,binary_worker,j->generation,binary_completed)){
         binary_inflight.fetch_sub(1);return response(503,"SD upload queue unavailable");
     }
+    upload_received.fetch_add(payload_bytes);
     return response(200,"Queued");
 }
 PanelReply panel_binary_status(){
     if(binary_failed.load())return response(409,"Binary SD write failed");
-    return response(200,binary_inflight.load()?"pending":"ready");
+    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));boolean(r.body,"active",upload_reservation.load()!=0);r.body+='}';return r;
 }
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
