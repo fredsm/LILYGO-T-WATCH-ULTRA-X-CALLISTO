@@ -26,7 +26,7 @@ void clock_screen_show();
 namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
-enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, UploadPause, UploadResume, UploadRecover, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
+enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, UploadPause, UploadResume, UploadRecover, UploadDiscard, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
     Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultUpdate, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
 struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;size_t body_size;char body[1];};
 std::atomic<uint32_t> epoch{1};
@@ -107,7 +107,7 @@ bool path_ok(const std::string& p,bool write,bool root_allowed=true){
 }
 std::string joined(const std::string& p,const std::string& name){return p=="/"?p+name:p+"/"+name;}
 std::string parent(const std::string& p){auto i=p.rfind('/');return i==0?"/":p.substr(0,i);}
-bool exclusive_op(Op op){return op==Op::Delete||op==Op::DeleteTree||op==Op::Move||op==Op::Copy||op==Op::UploadEnd||op==Op::UploadBegin||op==Op::UploadAbort||op==Op::UploadPause||op==Op::UploadResume||op==Op::UploadRecover;}
+bool exclusive_op(Op op){return op==Op::Delete||op==Op::DeleteTree||op==Op::Move||op==Op::Copy||op==Op::UploadEnd||op==Op::UploadBegin||op==Op::UploadAbort||op==Op::UploadPause||op==Op::UploadResume||op==Op::UploadRecover||op==Op::UploadDiscard;}
 bool approved_file_op(Op op){return op==Op::Stat||op==Op::Read||op==Op::ReadBinary||op==Op::UploadBegin||
     op==Op::UploadChunk||op==Op::UploadChunk64||op==Op::UploadEnd||op==Op::UploadAbort;}
 bool approved_file(const Job& j,const std::string& path){
@@ -315,6 +315,10 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         unsigned seen=0;if(!tree_walk(j,path,false,0,seen))return response(409,"Source contains protected/unsupported entries or exceeds limits");
         return response(move_entry(path,a[1])?200:409,"Rename or move");
     }
+    if(j.op==Op::UploadDiscard&&a.size()==1&&recoverable(path)){
+        if(upload_reservation.load())return response(409,"Upload active");Upload saved;if(!load_upload_checkpoint(saved)||saved.target!=path)return response(404,"No matching recovery checkpoint");
+        upload_file.close();if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");if(!SD.remove(recovery_path))return response(503,"Cannot remove recovery metadata");upload=Upload{};return response(200,"Recovery discarded");
+    }
     if(j.op==Op::UploadRecover&&a.size()==3&&recoverable(path)){
         Upload saved;size_t total=0;if(!number(a[1],max_upload,total)||!load_upload_checkpoint(saved)||saved.target!=path||saved.total!=total||saved.fingerprint!=a[2])return response(404,"No matching recovery checkpoint");
         if(upload_reservation.load())return response(409,"Upload active");auto f=SD.open(staging,FILE_READ);bool ok=f&&f.size()==saved.bytes;f.close();if(!ok)return response(409,"Recovery size mismatch");
@@ -360,6 +364,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(!ok)return response(409,"Chunk rejected");upload.bytes+=len;upload_written.store(upload.bytes);upload_received.store(upload.bytes);touch_upload();return response(200,"Chunk saved");
     }
     if(j.op==Op::UploadEnd&&a.size()==2&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
+        if(!upload.fingerprint.empty()&&n!=upload.total)return response(409,"Expected upload size mismatch");
         if(upload_file){upload_file.flush();upload_file.close();}auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;
         if(complete&&sensitive_file(path))complete=settings_file_valid(staged,n);staged.close();
         if(!complete||!live(j))return response(409,"Staged file size changed");
@@ -511,13 +516,13 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"upload/pause",Op::UploadPause},{"upload/resume",Op::UploadResume},{"upload/recover",Op::UploadRecover},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"upload/pause",Op::UploadPause},{"upload/resume",Op::UploadResume},{"upload/recover",Op::UploadRecover},{"upload/discard",Op::UploadDiscard},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_upload_worker_cleanup(){
     const bool stale=upload_reservation.load()&&(upload_session.load()!=epoch.load()||upload.generation!=storage_stats().media_generation||millis()-upload_activity.load()>120000);
     if(!upload_cleanup_requested.exchange(false)&&!stale)return;
     upload_file.close();upload_checkpoint=0;
-    if(!upload.target.empty()&&upload.generation==storage_stats().media_generation){StorageAccess access;if(access){if(upload.fingerprint.empty())SD.remove(staging);else save_upload_checkpoint();}}
+    if(!upload.target.empty()&&upload.generation==storage_stats().media_generation){StorageAccess access;if(access){if(upload.fingerprint.empty())SD.remove(staging);else {auto f=SD.open(staging,FILE_READ);bool exact=f&&f.size()==upload.bytes;f.close();if(exact)save_upload_checkpoint();}}}
     upload=Upload{};release_upload_reservation();
 }
 void panel_data_tick(){
