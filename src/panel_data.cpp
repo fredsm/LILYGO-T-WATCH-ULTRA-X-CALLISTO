@@ -26,9 +26,9 @@ void clock_screen_show();
 namespace {
 // The worker owns response until completion; UI owns it after acquire.
 // A session change invalidates queued work and results, including on lock.
-enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
+enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
     Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultUpdate, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate };
-struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;char body[8193];};
+struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at;bool approved;size_t body_size;char body[8193];};
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
@@ -412,6 +412,20 @@ __attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<s
 }
 bool run(const char*,const void* data,size_t size){
     if(size!=sizeof(Job))return false;auto& j=*static_cast<const Job*>(data);if(!live(j))return false;
+    if(j.op==Op::UploadBinary){
+        // Binary frame: URI-encoded destination, decimal offset, then raw bytes.
+        const char* end=j.body+j.body_size;const char* first=static_cast<const char*>(memchr(j.body,'\n',j.body_size));
+        const char* second=first?static_cast<const char*>(memchr(first+1,'\n',end-first-1)):nullptr;
+        Fields header;size_t offset=0;
+        if(!second){result=response(400,"Invalid binary header");return true;}
+        std::string prefix(j.body,second-j.body);
+        if(!fields(prefix.c_str(),header.v)||header.v.size()!=2||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){result=response(403,"Invalid binary destination");return true;}
+        size_t len=end-second-1;
+        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>max_upload-offset){result=response(409,"Binary upload offset or session mismatch");return true;}
+        StorageAccess access;if(!access){result=response(503,"SD unavailable");return true;}
+        auto f=SD.open(staging,FILE_APPEND);bool ok=f&&f.size()==offset&&f.write(reinterpret_cast<const uint8_t*>(second+1),len)==len;f.flush();f.close();
+        if(ok)upload.bytes+=len;result=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
+    }
     Fields f;if(!fields(j.body,f.v)){result=response(400,"Invalid field encoding");return true;}
     if(j.op==Op::Browse){
         size_t page=0;
@@ -434,7 +448,7 @@ void vault_worker(void* arg){
 }
 #endif
 struct Route {const char* name;Op op;};
-constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
+constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_data_tick(){
     if(approval==Approval::Pending&&!pin_challenge_is_active())approval=Approval::Denied;
@@ -515,7 +529,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!j)return response(503,"Memory unavailable");
         j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
         if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
-        memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
+        j->body_size=body.size();memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
         if(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport)){
             if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<20*1024||!tw_memory::optional_stack_ready(8192,false)||watch_tasks::start_background(vault_worker,"panel_vault",8192,j)!=pdPASS){
