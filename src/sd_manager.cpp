@@ -42,14 +42,15 @@ bool is_dir(const std::string& path){
 #endif
 }
 bool list(const std::string& path,unsigned page){
-    if(!is_dir(path))return false;
     size_t skip=size_t(page)*SD_MANAGER_PAGE_SIZE;
+    worker_view.entries.reserve(SD_MANAGER_PAGE_SIZE);
     auto add=[&](const std::string& name,bool dir,uint64_t size){
         if(skip){--skip;return true;}
         if(worker_view.entries.size()>=SD_MANAGER_PAGE_SIZE){worker_view.more=true;return false;}
         SdEntry entry;entry.name=name;entry.size=size;entry.directory=dir;worker_view.entries.push_back(std::move(entry));return true;
     };
 #ifdef TWATCH_SIMULATOR
+    if(!is_dir(path))return false;
     const std::string prefix=path=="/"?path:path+"/";
     for(const auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.size()>prefix.size()){
         auto n=d.substr(prefix.size());if(n.find('/')==n.npos&&!add(n,true,0))return true;
@@ -58,8 +59,10 @@ bool list(const std::string& path,unsigned page){
         auto n=f.first.substr(prefix.size());if(n.find('/')==n.npos&&!add(n,false,f.second->size()))return true;
     }
 #else
-    auto directory=SD.open(path.c_str(),FILE_READ);if(!directory)return false;
+    auto directory=SD.open(path.c_str(),FILE_READ);if(!directory||!directory.isDirectory()){directory.close();return false;}
     for(auto f=directory.openNextFile();f;f=directory.openNextFile()){
+        if(skip){--skip;f.close();continue;}
+        if(worker_view.entries.size()>=SD_MANAGER_PAGE_SIZE){worker_view.more=true;f.close();break;}
         std::string name=f.name();auto slash=name.find_last_of('/');if(slash!=name.npos)name.erase(0,slash+1);
         bool more=add(name,f.isDirectory(),f.size());f.close();if(!more)break;
     }
