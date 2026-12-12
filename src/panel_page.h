@@ -116,6 +116,15 @@ async function uploadFingerprint(file){
  let bytes=await new Blob([String(file.size)+'\n',head,tail]).arrayBuffer();
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 }
+async function showTransferDiagnostics(){
+ let s=(await request('data/upload/status')).value,history=await job('upload/history','/');
+ let summary=node('section');summary.className='card';
+ summary.append(node('h3','Session counters'),node('p','Completed: '+s.completed+' | Failed: '+s.failed+' | Cancelled: '+s.cancelled),node('p','Last completed: '+s.last_size+' bytes in '+s.last_ms+' ms'),node('p','Last average rate: '+(s.last_ms?(s.last_size*1000/s.last_ms/1024).toFixed(1)+' KiB/s':'—')),node('p','Counters reset when the watch restarts. History is retained on the SD card.','muted'));
+ view.replaceChildren(node('h2','SD Manager · Transfer diagnostics'),button('Back to SD Manager',render),button('Refresh',()=>work(showTransferDiagnostics,false)),summary,node('h3','Recent transfer history'));
+ let rows=String(history).split('\n').slice(1).filter(line=>/^(completed|cancelled|interrupted) \d+ \d+$/.test(line)).reverse();
+ if(!rows.length){view.append(node('p','No recorded transfers.'));return}
+ table(['Outcome','Bytes','Duration','Average KiB/s'],rows.map(line=>{let [outcome,bytes,ms]=line.split(' ');return [outcome,bytes,(Number(ms)/1000).toFixed(1)+' s',Number(ms)?(Number(bytes)*1000/Number(ms)/1024).toFixed(1):'—']}));
+}
 async function uploadFile(file,path,overwrite=false){
  transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now(),crc=0xffffffff;
  let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?65536:uploadChunk;
@@ -186,7 +195,7 @@ async function filesView(){
  let data;try{data=await job('browse',folder,filePage)}catch(e){view.append(node('p',e.message),button('Return to root',()=>{folder='/';filePage=0;render()}));return}
  let crumbs=node('div');let go=p=>{folder=p;filePage=0;render()};crumbs.append(button('SD root',()=>go('/')));let path='';for(let part of folder.split('/').filter(Boolean)){path+='/'+part;let target=path;crumbs.append(button(part,()=>go(target)))}view.append(node('h3','Files · '+folder),crumbs,button('Up',()=>go(parent(folder))),button('Refresh folder',render));
  let file=node('input');file.type='file';file.multiple=true;let replace=node('input');replace.type='checkbox';let overwriteLabel=node('label','Allow overwrite (confirmation required)');overwriteLabel.prepend(replace);
- view.append(button('Transfer diagnostics',()=>work(async()=>{let s=(await request('data/upload/status')).value;msg.textContent='Completed '+s.completed+' | Failed '+s.failed+' | Cancelled '+s.cancelled+' | Last '+s.last_size+' bytes in '+s.last_ms+' ms'},false)),button('Discard interrupted upload',()=>work(async()=>{let name=prompt('Destination filename of interrupted upload');if(!name||!confirm('Discard partial upload for '+name+'?'))return;await job('upload/discard',joined(folder,name))})),file,overwriteLabel,button('Upload selected files',()=>work(async()=>{if(!file.files.length)throw Error('Select files');if(replace.checked&&!confirm('Overwrite existing files with the selected uploads?'))throw Error('Cancelled');let queue=Array.from(file.files),dest=folder,allow=replace.checked;for(let i=0;i<queue.length;i++){let f=queue[i];msg.textContent='File '+(i+1)+' of '+queue.length+': '+f.name;await uploadFile(f,joined(dest,f.name),allow)}})));
+ view.append(button('Transfer diagnostics',()=>work(showTransferDiagnostics,false)),button('Discard interrupted upload',()=>work(async()=>{let name=prompt('Destination filename of interrupted upload');if(!name||!confirm('Discard partial upload for '+name+'?'))return;await job('upload/discard',joined(folder,name))})),file,overwriteLabel,button('Upload selected files',()=>work(async()=>{if(!file.files.length)throw Error('Select files');if(replace.checked&&!confirm('Overwrite existing files with the selected uploads?'))throw Error('Cancelled');let queue=Array.from(file.files),dest=folder,allow=replace.checked;for(let i=0;i<queue.length;i++){let f=queue[i];msg.textContent='File '+(i+1)+' of '+queue.length+': '+f.name;await uploadFile(f,joined(dest,f.name),allow)}})));
  if(folder.toLowerCase()!=='/backups'){
     view.append(button('New folder',()=>{let n=prompt('Folder name');if(n)work(()=>job('mkdir',joined(folder,n)))}),button('New empty file',()=>{let n=prompt('File name');if(n)work(()=>job('create',joined(folder,n)))}));
  }
