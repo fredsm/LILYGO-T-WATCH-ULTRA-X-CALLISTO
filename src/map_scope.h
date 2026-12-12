@@ -64,5 +64,6 @@ bool load_scope(Scope& scope);
 bool save_scope(const Scope& scope);
 // Worker only, caller holds StorageAccess. Root paths include /map.
 bool list_folders(const char* folder,unsigned page,FolderPage& out);
-bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers=true);
+using IndexContinue = bool (*)();
+bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers=true,IndexContinue keep_going=nullptr);
 }
