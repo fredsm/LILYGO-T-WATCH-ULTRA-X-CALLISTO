@@ -41,9 +41,9 @@ bool index_work(const char*,const void* payload,size_t bytes){
     crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Index start");
     index_generation=job.generation;index_revision=job.revision;worker_scoped=false;worker_metadata=Metadata{};
     StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
-    crash_stage(CrashLane::Storage,"Repair Maps folders");if(!storage_ensure_map_folders())return false;
     // An unconfigured collection is empty, never an implicit recursive scan.
     if(!job.configured||!collection_count(job.scope))return true;
+    crash_stage(CrashLane::Storage,"Repair Maps folders");if(!storage_ensure_map_folders())return false;
     crash_stage(CrashLane::Storage,"Allocate map index");
     if(!spatial){auto* p=storage_allocate(sizeof(SpatialIndex));if(!p)return false;spatial=new(p) SpatialIndex{};}
     if(!active_scope){auto* p=storage_allocate(sizeof(Scope));if(!p)return false;active_scope=new(p) Scope{};}
