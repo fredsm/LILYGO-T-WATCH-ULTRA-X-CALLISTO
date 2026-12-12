@@ -158,7 +158,7 @@ PanelReply sd_status(){
     // Full FAT usage scans are explicit, not triggered by polling the Panel.
     PanelReply r;auto& s=r.body;s="{\"status\":";quote(s,sd_panel_message);
     flag(s,"recovery",storage_recovery_blocked());field(s,"recovery_reason",storage_recovery_reason());
-    flag(s,"media",st.media);flag(s,"usb",st.usb_owned);flag(s,"host_active",usb_sd_host_active());
+    field(s,"lifecycle",storage_state_name(st.state));flag(s,"ejecting",st.state==StorageState::Ejecting);flag(s,"ejected",st.state==StorageState::Ejected);flag(s,"upload_reserved",st.upload_reserved);flag(s,"media",st.media);flag(s,"usb",st.usb_owned);flag(s,"host_active",usb_sd_host_active());
     flag(s,"accepting",st.accepting);flag(s,"remount",storage_needs_remount());
     flag(s,"busy",sd_manager_busy()||st.maintenance_busy);flag(s,"approval",sd_approval!=SdApproval::None);
     flag(s,"usage_valid",usage.valid);flag(s,"usage_pending",usage.pending);
@@ -455,6 +455,10 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
     }else{
         if(!strncmp(path,"/api/sd/",8)){
             if(!tool_policy_enabled("SD Manager"))return reply(403,"SD Manager disabled");
+            if(!strcmp(path,"/api/sd/eject")&&body=="EJECT SD CARD"){
+                storage_release_image_cache();return reply(storage_request_eject()?202:409,"Eject request: wait for the ejected state; if busy, stop SD operations and retry");
+            }
+            if(!strcmp(path,"/api/sd/mount")&&body.empty())return reply(storage_request_mount()?202:409,"Explicit SD mount request");
             if(!strcmp(path,"/api/sd/refresh")&&body.empty())return reply(storage_request_usage()?202:409,"Storage usage refresh");
             if(!strcmp(path,"/api/sd/format")&&body=="ERASE SD CARD")return reply(sd_approval_request(SdApproval::Format)?202:409,"Confirm format with the physical Watch PIN");
             if(!strcmp(path,"/api/sd/usb/mount")&&body.empty())return reply(sd_approval_request(SdApproval::UsbMount)?202:409,"Confirm USB mount with the physical Watch PIN");
