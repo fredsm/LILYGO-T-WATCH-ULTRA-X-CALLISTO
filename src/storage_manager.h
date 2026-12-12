@@ -7,7 +7,7 @@
 enum class StorageMode : uint8_t { Replace, Append };
 using StorageJobFn = bool (*)(const char* path, const void* data, size_t bytes);
 // Public lifecycle snapshot; the manager derives it under its ownership lock.
-enum class StorageState : uint8_t { NotMounted, Ready, Draining, UsbExport, UsbRemount, Maintenance, RecoveryBlocked };
+enum class StorageState : uint8_t { NotMounted, Ready, Draining, UsbExport, UsbRemount, Maintenance, RecoveryBlocked, Ejecting, Ejected };
 const char* storage_state_name(StorageState state);
 struct StorageStats {
     StorageState state=StorageState::NotMounted;
@@ -114,3 +114,11 @@ bool storage_upload_reserve(uint32_t generation);
 void storage_upload_release(uint32_t generation);
 
 bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion);
+
+// Explicit physical-card lifecycle, serviced by the hardware mount owner.
+// Eject is conservative: existing leases must drain before hardware teardown.
+bool storage_request_eject();
+bool storage_eject_ready();
+void storage_eject_finish(bool success);
+bool storage_request_mount();
+bool storage_take_mount_request();
