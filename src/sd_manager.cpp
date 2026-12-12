@@ -3,6 +3,8 @@
 #include "record_mirror.h"
 #include "tool_policy.h"
 #include <SD.h>
+#include <Arduino.h>
+#include <cstdio>
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
@@ -142,6 +144,51 @@ bool health_check(){
     worker_view.message=ok?"Read/write verification passed.":"Read/write verification failed.";
     return ok;
 }
+bool benchmark(){
+    constexpr char path[]="/.twatch-sd-bench.tmp";
+    constexpr size_t block=8192, blocks=128, total=block*blocks, sector=512, random_count=128;
+    if(SD.exists(path)){worker_view.message="Benchmark file exists; remove it manually first.";return false;}
+    auto* buf=static_cast<uint8_t*>(storage_allocate(block));
+    if(!buf){worker_view.message="Not enough PSRAM for benchmark.";return false;}
+    const auto generation=storage_stats().media_generation;
+    auto live=[&](){auto s=storage_stats();return s.media&&s.media_generation==generation;};
+    auto pattern=[](size_t offset){return uint8_t((offset^(offset>>8)^(offset>>16)^0xa5)&255);};
+    auto fill=[&](size_t offset){for(size_t i=0;i<block;++i)buf[i]=pattern(offset+i);};
+    auto verify=[&](size_t offset,size_t n){for(size_t i=0;i<n;++i)if(buf[i]!=pattern(offset+i))return false;return true;};
+    auto yield_block=[](){
+#ifndef TWATCH_SIMULATOR
+        delay(1);
+#endif
+    };
+    auto start=millis();auto f=SD.open(path,FILE_WRITE);bool ok=bool(f);
+    for(size_t i=0;ok&&i<blocks;++i){fill(i*block);ok=live()&&f.write(buf,block)==block;yield_block();}
+    if(f)f.flush();f.close();const uint32_t write_ms=millis()-start;
+    start=millis();
+    if(ok){f=SD.open(path,FILE_READ);ok=f&&f.size()==total;}
+    for(size_t i=0;ok&&i<blocks;++i){ok=live()&&f.read(buf,block)==block&&verify(i*block,block);yield_block();}
+    f.close();const uint32_t read_ms=millis()-start;
+    start=millis();
+    if(ok){f=SD.open(path,FILE_READ);ok=bool(f);}
+    // Odd stride visits distinct sectors of the power-of-two sized file.
+    for(size_t i=0;ok&&i<random_count;++i){
+        const size_t offset=((i*137+19)%(total/sector))*sector;
+        ok=live()&&f.seek(offset)&&f.read(buf,sector)==sector&&verify(offset,sector);yield_block();
+    }
+    f.close();const uint32_t random_ms=millis()-start;
+    free(buf);
+    if(live()){if(SD.exists(path)&&!SD.remove(path))ok=false;}else ok=false;
+    if(!ok){worker_view.message="Benchmark failed or interrupted; check card and temporary file.";return false;}
+    char result[240];
+#ifdef TWATCH_SIMULATOR
+    snprintf(result,sizeof(result),"Benchmark verified (simulated; not hardware speed). 1 MiB sequential write/read; 128 random reads.");
+#else
+    snprintf(result,sizeof(result),"1 MiB verified | Write %lu KiB/s (%lu ms) | Read %lu KiB/s (%lu ms) | Random 512 B: %lu IOPS (%lu ms)",
+        (unsigned long)(1024000ul/(write_ms?write_ms:1)),(unsigned long)write_ms,
+        (unsigned long)(1024000ul/(read_ms?read_ms:1)),(unsigned long)read_ms,
+        (unsigned long)(128000ul/(random_ms?random_ms:1)),(unsigned long)random_ms);
+#endif
+    worker_view.message=result;return true;
+}
 bool execute(const char*,const void* data,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     auto& req=*static_cast<const Request*>(data);
@@ -167,6 +214,7 @@ bool execute(const char*,const void* data,size_t bytes){
             else worker_view.message="Format failed. Check card and mount status.";
             break;
         case SdAction::Check:ok=health_check();break;
+        case SdAction::Benchmark:ok=benchmark();break;
     }
     // Never scan the FAT allocation table as an implicit part of a write
     // test, rename, delete, or directory listing. Usage is a separate job.
@@ -189,7 +237,7 @@ bool sd_manager_start(SdAction action,const std::string& path,const std::string&
     auto* req=static_cast<Request*>(storage_allocate(sizeof(Request)));if(!req)return false;
     *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;
     const bool mutation=action!=SdAction::List;
-    if(mutation&&!storage_recovery_start(action==SdAction::Check?StorageRisk::HealthCheck:StorageRisk::Maintenance)){
+    if(mutation&&!storage_recovery_start((action==SdAction::Check||action==SdAction::Benchmark)?StorageRisk::HealthCheck:StorageRisk::Maintenance)){
         free(req);return false;
     }
     guarded=mutation;
