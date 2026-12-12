@@ -57,12 +57,13 @@ bool intersects_tile(const SpatialPack& p,TileKey key){
 }
 bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules){
     out.count=0;out.buckets_ready=false;out.metadata=Metadata{};out.truncated=false;out.missing=false;
+    if(!collection_count(scope)){prepare_zoom_buckets(out);return true;}
     auto* memory=storage_allocate(sizeof(LibraryIndex));
     bool indexed=false;
     if(memory){
         auto* library=new(memory) LibraryIndex{};
         // Rescan names and bounded identities, reusing unchanged metadata.
-        indexed=refresh_library_index(*library)&&!library->truncated&&load_active_index(scope,rules,*library,out);
+        indexed=refresh_library_index(*library,false,nullptr,&scope)&&!library->truncated&&load_active_index(scope,rules,*library,out);
         std::free(library);
     }
     // Preserve scoped discovery when the full library exceeds its budget,
