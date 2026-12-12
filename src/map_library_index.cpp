@@ -90,7 +90,7 @@ bool write_library_index(const LibraryIndex& index){
     if(SD.exists(library_index_path)&&!SD.remove(library_index_path)){SD.remove(temp);return false;}
     return SD.rename(temp,library_index_path);
 }
-bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* stats,const Scope* selected_scope){
+bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* stats,const Scope* selected_scope,IndexContinue keep_going){
     crash_stage(CrashLane::Storage,"Read library index");
     const uint32_t start=millis();LibraryRefreshStats result{};
     auto* previous_mem=storage_allocate(sizeof(LibraryIndex));
@@ -104,8 +104,9 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
         Scope scope;
         if(selected_scope)scope=*selected_scope;
         else {const char* root=root_index?legacy_map_root:map_data_root;if(!SD.exists(root))continue;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);}
-        crash_stage(CrashLane::Storage,"Scan collection folders");scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
+        crash_stage(CrashLane::Storage,"Scan collection folders");scan_scope(scope,*scan,false,keep_going);out.truncated|=scan->truncated;
         for(unsigned i=0;i<scan->count;++i){
+            if(keep_going&&!keep_going()){std::free(scan);std::free(previous);return false;}
             if(out.count==library_limit){out.truncated=true;break;}
             const auto& layer=scan->layers[i];auto& e=out.entries[out.count++];
             crash_stage(CrashLane::Storage,layer.path);uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
@@ -121,6 +122,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
         }
     }
     std::free(scan);
+    if(keep_going&&!keep_going()){std::free(previous);return false;}
     std::sort(out.entries,out.entries+out.count,[](const LibraryEntry& a,const LibraryEntry& b){return std::strcmp(a.pack.path,b.pack.path)<0;});
     out.fingerprint=library_fingerprint(out);
     if(previous&&result.cache_read){
