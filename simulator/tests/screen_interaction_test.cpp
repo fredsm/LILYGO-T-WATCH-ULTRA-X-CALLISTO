@@ -199,7 +199,7 @@ int main(){
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));pump(100);
  CHECK(destination());CHECK(click("Clear destination"));sim::show_home();CHECK(!gps_manager_powered());
  // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
- SD.mkdir("/map/4");map_screen_show_gps();pump();
+ SD.mkdir("/map/4");maps::invalidate_scope_index();map_screen_show_gps();pump();
  CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Zoom slider: OFF"));CHECK(click("Zoom level: OFF"));CHECK(map_screen_gps_back());pump(100);
  sample(378,191,true);sample(378,191,false);pump(100);CHECK(visible("z4",true));pump(1000);CHECK(visible("No tiles for this view"));
  sample(378,311,true);sample(378,311,false);pump(100);CHECK(visible("z2",true));sim::show_home();CHECK(!gps_manager_powered());
