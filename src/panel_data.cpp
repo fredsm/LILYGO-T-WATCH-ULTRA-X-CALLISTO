@@ -269,20 +269,27 @@ bool settings_file_valid(File& f,size_t size){
 __attribute__((noinline)) // Recovery metadata is private and never published as a destination file.
 // Exact-size recovery deliberately rejects a torn or uncheckpointed tail.
 constexpr char recovery_path[]="/Panel/.upload.meta";
+constexpr char recovery_next[]="/Panel/.upload.next";
+constexpr char recovery_prev[]="/Panel/.upload.prev";
+void clear_recovery(){SD.remove(recovery_path);SD.remove(recovery_next);SD.remove(recovery_prev);}
+bool recovery_exists(){return SD.exists(recovery_path)||SD.exists(recovery_prev)||SD.exists(recovery_next);}
 bool recoverable(const std::string& path){return path_ok(path,true,false)&&!sensitive_file(path)&&!under(lower_ascii(path),"/backups");}
 bool save_upload_checkpoint(){
     if(!recoverable(upload.target)||upload.fingerprint.empty())return false;
-    auto f=SD.open(recovery_path,FILE_WRITE);if(!f)return false;
+    SD.remove(recovery_next);auto f=SD.open(recovery_next,FILE_WRITE);if(!f)return false;
     std::string record=upload.target+"\n"+std::to_string(upload.bytes)+"\n"+std::to_string(upload.total)+"\n"+upload.fingerprint+"\n"+(upload.overwrite?"1":"0");
-    bool ok=f.write(reinterpret_cast<const uint8_t*>(record.data()),record.size())==record.size();f.flush();f.close();return ok;
+    bool ok=f.write(reinterpret_cast<const uint8_t*>(record.data()),record.size())==record.size();f.flush();f.close();if(!ok)return false;
+    if(SD.exists(recovery_path)){SD.remove(recovery_prev);if(!SD.rename(recovery_path,recovery_prev))return false;}
+    if(!SD.rename(recovery_next,recovery_path))return false;SD.remove(recovery_prev);return true;
 }
-bool load_upload_checkpoint(Upload& u){
-    auto f=SD.open(recovery_path,FILE_READ);if(!f||f.size()>1024){f.close();return false;}
+bool read_upload_checkpoint(const char* source,Upload& u){
+    auto f=SD.open(source,FILE_READ);if(!f||f.size()>1024){f.close();return false;}
     std::string record;while(f.available()){int ch=f.read();if(ch<0)break;record+=char(ch);}f.close();
     std::vector<std::string> v;size_t start=0;for(size_t i=0;i<=record.size();++i)if(i==record.size()||record[i]=='\n'){v.push_back(record.substr(start,i-start));start=i+1;}
     if(v.size()!=5||!recoverable(v[0])||!number(v[1],max_upload,u.bytes)||!number(v[2],max_upload,u.total)||u.bytes>u.total||v[3].size()!=64||v[3].find_first_not_of("0123456789abcdef")!=std::string::npos||(v[4]!="0"&&v[4]!="1"))return false;
     u.target=v[0];u.fingerprint=v[3];u.overwrite=v[4]=="1";u.paused=true;return true;
 }
+bool load_upload_checkpoint(Upload& u){return read_upload_checkpoint(recovery_path,u)||read_upload_checkpoint(recovery_prev,u);}
 PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     size_t n=0;
     if(a.empty()||(!approved_file(j,a[0])&&!path_ok(a[0],j.op!=Op::Read&&j.op!=Op::ReadBinary,false)))return response(403,"Path not shared");
@@ -317,7 +324,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     }
     if(j.op==Op::UploadDiscard&&a.size()==1&&recoverable(path)){
         if(upload_reservation.load())return response(409,"Upload active");Upload saved;if(!load_upload_checkpoint(saved)||saved.target!=path)return response(404,"No matching recovery checkpoint");
-        upload_file.close();if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");if(!SD.remove(recovery_path))return response(503,"Cannot remove recovery metadata");upload=Upload{};return response(200,"Recovery discarded");
+        upload_file.close();if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");clear_recovery();if(recovery_exists())return response(503,"Cannot remove recovery metadata");upload=Upload{};return response(200,"Recovery discarded");
     }
     if(j.op==Op::UploadRecover&&a.size()==3&&recoverable(path)){
         Upload saved;size_t total=0;if(!number(a[1],max_upload,total)||!load_upload_checkpoint(saved)||saved.target!=path||saved.total!=total||saved.fingerprint!=a[2])return response(404,"No matching recovery checkpoint");
@@ -327,18 +334,18 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     if(j.op==Op::UploadBegin&&(a.size()==1||(a.size()==2&&a[1]=="overwrite")||a.size()==4)){
         const bool extended=a.size()==4;const bool overwrite=extended?a[1]=="overwrite":a.size()==2;size_t total=0;
         if(extended&&(!recoverable(path)||(a[1]!="overwrite"&&a[1]!="new")||!number(a[2],max_upload,total)||a[3].size()!=64||a[3].find_first_not_of("0123456789abcdef")!=std::string::npos))return response(400,"Invalid recovery identity");
-        if(SD.exists(recovery_path))return response(409,"Recovery checkpoint exists");
+        if(recovery_exists())return response(409,"Recovery checkpoint exists");
         if(sensitive_file(path)&&(a.size()!=2||!SD.exists(path.c_str())))return response(403,"Protected file must already exist");
         if(!directory("/Panel")&&!SD.mkdir("/Panel"))return response(503,"Create shared directory failed");
         if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
         if((SD.exists(path.c_str())&&(!overwrite||directory(path)))||!directory(parent(path)))return response(409,"Destination exists or parent missing");
         if(!upload.target.empty())return response(409,"Existing upload must be resumed or cancelled");
         upload_file.close();upload_checkpoint=0;SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
-        if(!ok)return response(503,"Cannot stage file");if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload_reservation.store(j.generation+1);upload_session.store(j.epoch);touch_upload();upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload_written.store(0);upload_received.store(0);upload_started.store(millis());upload.overwrite=overwrite;upload.total=total;upload.fingerprint=extended?a[3]:"";if(extended&&!save_upload_checkpoint()){upload=Upload{};release_upload_reservation();SD.remove(staging);SD.remove(recovery_path);return response(503,"Cannot save recovery checkpoint");}return response(200,"Upload started");
+        if(!ok)return response(503,"Cannot stage file");if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload_reservation.store(j.generation+1);upload_session.store(j.epoch);touch_upload();upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload_written.store(0);upload_received.store(0);upload_started.store(millis());upload.overwrite=overwrite;upload.total=total;upload.fingerprint=extended?a[3]:"";if(extended&&!save_upload_checkpoint()){upload=Upload{};release_upload_reservation();SD.remove(staging);clear_recovery();return response(503,"Cannot save recovery checkpoint");}return response(200,"Upload started");
     }
     if(j.op==Op::UploadAbort&&a.size()==1){
         if(upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
-        upload_file.close();bool ok=!SD.exists(staging)||SD.remove(staging);if(ok){SD.remove(recovery_path);upload=Upload{};release_upload_reservation();}
+        upload_file.close();bool ok=!SD.exists(staging)||SD.remove(staging);if(ok){clear_recovery();upload=Upload{};release_upload_reservation();}
         return response(ok?200:409,"Upload staging removed");
     }
     if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
@@ -374,7 +381,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(had&&!SD.rename(path.c_str(),backup.c_str()))return response(409,"Cannot preserve original");
         bool ok=SD.rename(staging,path.c_str());
         if(!ok&&had&&!SD.rename(backup.c_str(),path.c_str()))return response(409,"Publish failed; original retained as .panelbak");
-        if(ok){SD.remove(recovery_path);upload=Upload{};release_upload_reservation();if(had&&!SD.remove(backup.c_str()))return response(200,"Uploaded; original retained as .panelbak");}
+        if(ok){clear_recovery();upload=Upload{};release_upload_reservation();if(had&&!SD.remove(backup.c_str()))return response(200,"Uploaded; original retained as .panelbak");}
         return response(ok?200:409,"Publish upload");
     }
     return response(400,"Invalid file operation");
