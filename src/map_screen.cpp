@@ -20,6 +20,7 @@
 #include "map_search_screen.h"
 #include "map_manager_screen.h"
 #include "map_scope.h"
+#include "map_profile_config.h"
 #include "map_overlay_loader.h"
 #include "map_overlay_view.h"
 #include "map_guidance.h"
@@ -156,6 +157,7 @@ static void load_auto_recalculate(){
     if(p.begin("map-routing",true)){auto_recalculate=p.getBool("auto-recalc",false);p.end();}
 }
 static bool save_auto_recalculate(bool enabled){
+    maps::MapProfileConfig config;if(maps::load_active_profile_config(config)){config.auto_recalc=enabled;if(!maps::save_active_profile_config(config))return false;auto_recalculate=enabled;return true;}
     Preferences p;if(!p.begin("map-routing",false))return false;
     bool ok=p.putBool("auto-recalc",enabled)==1;p.end();
     if(ok)auto_recalculate=enabled;return ok;
@@ -1347,12 +1349,14 @@ static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
 static void load_map_ui(){
+    maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",c.graph);return;}
     Preferences p;if(!p.begin("maps-ui",true))return;
     show_zoom=p.getBool("zoom",false);show_coords=p.getBool("coords",false);show_zoom_level=p.getBool("level",false);
     show_search=p.getBool("search",true);show_destination=p.getBool("dest",true);show_recenter=p.getBool("recenter",true);
     double_tap=p.getBool("doubletap",true);follow_on_open=p.getBool("follow",true);p.end();
 }
 static bool toggle_ui(bool& value,const char* key){
+    maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){maps::map_profile_current(c);value=!value;maps::map_profile_current(c);if(maps::save_active_profile_config(c))return true;value=!value;return false;}
     Preferences p;if(!p.begin("maps-ui",false))return false;
     bool ok=p.putBool(key,!value)==1;p.end();if(ok)value=!value;return ok;
 }
@@ -1717,6 +1721,7 @@ void map_screen_history(double lat,double lon){
 
 void map_screen_secondary_rebind(){if(secondary_screen&&!power_screen_locked()&&!power_screen_off())secondary_screen=lv_screen_active();}
 void map_screen_manager_return(bool applied){
+    if(applied)load_map_ui();
     bool resume=secondary_valid();secondary_screen=nullptr;
     if(!resume){map_screen_stop();has_target=false;}
     if(gps_origin)gps_manager_acquire(GpsClient::Map);
@@ -1771,3 +1776,9 @@ maps::MapServiceStatus maps::maps_navigate(const MapNavigationRequest& q){
 }
 
 bool map_screen_addon_session(){return service_session&&service_caller==maps::MapCaller::Addon&&service_epoch==vault::session_epoch();}
+
+void maps::map_profile_current(MapProfileConfig& c){
+    c.engine=calculate_engine;c.travel=uint8_t(calculate_profile);c.avoid=calculate_avoid;c.trails=calculate_trails;c.fallback=calculate_fallback;c.auto_recalc=auto_recalculate;
+    c.zoom=show_zoom;c.coords=show_coords;c.level=show_zoom_level;c.search=show_search;c.dest=show_destination;c.recenter=show_recenter;c.doubletap=double_tap;c.follow=follow_on_open;
+    std::snprintf(c.graph,sizeof(c.graph),"%s",calculate_graph);
+}
