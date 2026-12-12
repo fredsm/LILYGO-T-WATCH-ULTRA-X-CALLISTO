@@ -223,7 +223,8 @@ esp_err_t root(httpd_req_t* r){if(!alive()||!local_peer(r))return error(r,403,"L
 esp_err_t api(httpd_req_t* r){
     if(!authorized(r))return error(r,401,"Invalid session or temporarily blocked");
     if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024)return error(r,503,"Panel paused: low internal memory");
-    if(r->content_len>max_body||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
+    const bool bulk=r->method==HTTP_POST&&!strcmp(r->uri,"/api/data/upload/binary");
+    if(r->content_len>(bulk?66560u:max_body)||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
     if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());
     request->post=r->method==HTTP_POST;strcpy(request->path,r->uri);request->body.resize(r->content_len);
