@@ -459,6 +459,9 @@ __attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<s
 }
 std::atomic<unsigned> binary_inflight{0};
 std::atomic<bool> binary_failed{false},binary_allowed{false};
+uint32_t upload_crc32(const uint8_t* data,size_t len){
+    uint32_t crc=0xffffffffu;for(size_t i=0;i<len;++i){crc^=data[i];for(unsigned b=0;b<8;++b)crc=(crc>>1)^(0xedb88320u&uint32_t(0u-(crc&1u)));}return ~crc;
+}
 bool binary_write(const Job& j,PanelReply& reply){
         // Binary frame: URI-encoded destination, decimal offset, then raw bytes.
         const char* end=j.body+j.body_size;const char* first=static_cast<const char*>(memchr(j.body,'\n',j.body_size));
@@ -466,8 +469,10 @@ bool binary_write(const Job& j,PanelReply& reply){
         Fields header;size_t offset=0;
         if(!second||second-j.body>768||memchr(j.body,0,second-j.body)){reply=response(400,"Invalid binary header");return true;}
         std::string prefix(j.body,second-j.body);
-        if(!fields(prefix.c_str(),header.v)||header.v.size()!=2||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){reply=response(403,"Invalid binary destination");return true;}
+        if(!fields(prefix.c_str(),header.v)||(header.v.size()!=2&&header.v.size()!=3)||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){reply=response(403,"Invalid binary destination");return true;}
         size_t len=end-second-1;
+        size_t expected_crc=0;if(header.v.size()==3&&(!number(header.v[2],UINT32_MAX,expected_crc)||upload_crc32(reinterpret_cast<const uint8_t*>(second+1),len)!=expected_crc)){reply=response(409,"Binary checksum mismatch");return true;}
+        if(!upload.fingerprint.empty()&&header.v.size()!=3){reply=response(400,"Binary checksum required");return true;}
         if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset||(!upload.fingerprint.empty()&&(offset>upload.total||len>upload.total-offset))){reply=response(409,"Binary upload offset or session mismatch");return true;}
         StorageAccess access;if(!access){reply=response(503,"SD unavailable");return true;}
         // Close at each acknowledged block so USB takeover and media removal never inherit an open handle.
@@ -580,7 +585,7 @@ PanelReply panel_binary_status(){
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
     if(binary_inflight.load())return response(409,"Binary upload draining");
-    if(post&&!strcmp(path,"/api/data/upload/begin"))binary_failed.store(false);
+    if(post&&(!strcmp(path,"/api/data/upload/begin")||!strcmp(path,"/api/data/upload/recover")))binary_failed.store(false);
     if(!post&&!strcmp(path,"/api/data/approval")){
         return response(200,approval==Approval::Pending?"pending":approval==Approval::Granted?"granted":"denied");
     }
