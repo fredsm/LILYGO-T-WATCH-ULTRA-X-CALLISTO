@@ -32,6 +32,7 @@ ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
 enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections};
+bool applying_collections=false;
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0;
 DelegatedRouteConfig* routing_draft=nullptr;unsigned routing_edit=0;
@@ -52,6 +53,7 @@ View view=View::Home;
 struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false;};
 std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false;
+lv_obj_t* selection_label=nullptr;
 uint32_t generation=0;
 const char* message="";
 struct IndexReport{
@@ -134,7 +136,7 @@ void complete(bool success){ok=success;done.store(true,std::memory_order_release
 void release_catalog(){if(catalog){catalog->~ScopedCatalog();std::free(catalog);catalog=nullptr;}}
 void request(){
     if(busy)return;loaded=false;
-    if(view==View::Indexes){release_index();auto* mem=storage_allocate(sizeof(IndexReport));if(!mem){message="Not enough memory for index report.";render();return;}index_report=new(mem) IndexReport{};}
+    if(view==View::Indexes||applying_collections){release_index();auto* mem=storage_allocate(sizeof(IndexReport));if(!mem){message="Not enough memory for index report.";render();return;}index_report=new(mem) IndexReport{};}
     if(view==View::Layers&&!catalog){
         auto* mem=storage_allocate(sizeof(ScopedCatalog));
         if(!mem){message="Not enough memory for layer list.";render();return;}
@@ -142,11 +144,11 @@ void request(){
     }
     auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));
     if(!job){message="Not enough memory. Retry.";render();return;}
-    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=view;job->force=force_index;force_index=false;
+    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=applying_collections?View::Indexes:view;job->force=force_index;force_index=false;
     generation=storage_stats().media_generation;done.store(false,std::memory_order_relaxed);busy=true;
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,generation,complete)){
         busy=false;message="SD unavailable or busy. Retry.";
-    }else message="Reading SD...";
+    }else message=applying_collections?"Validating and indexing selected collections...":"Reading SD...";
     render();
 }
 lv_obj_t* label(const char* text,uint32_t color=0xe0e8eb){
@@ -161,6 +163,25 @@ void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(arg));
     if(busy)lv_obj_add_state(b,LV_STATE_DISABLED);
 }
+// Selectors are visually distinct from navigation and commit actions.
+void dropdown(const char* title,const char* options,unsigned selected,lv_event_cb_t cb){
+    label(title);
+    auto* d=lv_dropdown_create(screen);lv_obj_set_width(d,350);
+    lv_obj_set_style_bg_color(d,lv_color_hex(0x152B39),0);lv_obj_set_style_border_color(d,lv_color_hex(0x416477),0);
+    lv_obj_set_style_border_width(d,1,0);lv_obj_set_style_radius(d,8,0);
+    lv_dropdown_set_options(d,options);lv_dropdown_set_selected(d,selected);
+    lv_obj_add_event_cb(d,cb,LV_EVENT_VALUE_CHANGED,nullptr);
+}
+void mark_collection_dirty(){dirty=true;char text[64];std::snprintf(text,sizeof(text),"%u selected collections (unsaved)",collection_count(draft));if(selection_label)lv_label_set_text(selection_label,text);}
+unsigned choice(lv_event_t* e){return lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_target(e)));}
+void toggle(const char* title,bool on,lv_event_cb_t cb){
+    auto* row=lv_obj_create(screen);lv_obj_set_size(row,350,44);lv_obj_remove_style_all(row);
+    lv_obj_set_size(row,350,44);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+    auto* l=lv_label_create(row);lv_label_set_text(l,title);lv_obj_set_width(l,260);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_align(l,LV_ALIGN_LEFT_MID,0,0);
+    auto* sw=lv_switch_create(row);lv_obj_align(sw,LV_ALIGN_RIGHT_MID,0,0);
+    if(on)lv_obj_add_state(sw,LV_STATE_CHECKED);lv_obj_add_event_cb(sw,cb,LV_EVENT_VALUE_CHANGED,nullptr);
+}
+bool checked(lv_event_t* e){return lv_obj_has_state(static_cast<lv_obj_t*>(lv_event_get_target(e)),LV_STATE_CHECKED);}
 unsigned extra_index(const char* p){for(unsigned i=0;i<draft.count;++i)if(!std::strcmp(p,draft.additional[i]))return i;return additional_limit;}
 void remove_extra(unsigned i){if(i>=draft.count)return;for(unsigned j=i+1;j<draft.count;++j)std::memcpy(draft.additional[j-1],draft.additional[j],scope_path_capacity);--draft.count;draft.additional[draft.count][0]=0;}
 void set_primary(lv_event_t*){if(map_inbox_path(folder)){message="Inbox is for staged imports only.";render();return;}remove_extra(extra_index(folder));std::snprintf(draft.primary,sizeof(draft.primary),"%s",folder);dirty=true;render();}
@@ -195,8 +216,8 @@ void child(lv_event_t* e){
     std::snprintf(folder,sizeof(folder),"%s",next);page=0;request();
 }
 void apply(lv_event_t*){
-    if(!rules||!save_map_settings(draft,*rules)){message="Cannot save map settings.";render();return;}
-    dirty=false;release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);
+    if(!rules||busy)return;
+    applying_collections=true;request();if(!busy){applying_collections=false;release_index();render();}
 }
 bool pack_work(const char*,const void* payload,size_t size){
     if(size!=sizeof(PackOperation)||!outcome)return false;
@@ -245,12 +266,12 @@ void render(){
     if(!screen)return;
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
-    label("Map Manager",0x55ddff);
-    char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");label(selection,0x55ddff);
+    const char* titles[]={"Select Map Folders","Map Layers","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections"};
+    label(titles[unsigned(view)],0x55ddff);
+    char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
     if(*message)label(message,0xffda45);
     if(busy)return;
     if(view==View::Download){
-        label("Download Map Data",0x55ddff);
         button("Back to Map Manager",[](lv_event_t*){download_edit=0;view=View::Home;render();});
         if(!download_draft)return;
         auto p=map_download_progress();char info[128];const char* states[]={"Idle","Connecting","Downloading","Validating","Complete","Paused","Failed"};
@@ -273,7 +294,6 @@ void render(){
         label("Resume requires the same URL, destination and strong ETag. No overwrite.");return;
     }
     if(view==View::Indexes){
-        label("Index Manager",0x55ddff);
         button("Back to Map Manager",[](lv_event_t*){release_index();view=View::Home;render();});
         button("Refresh indexes",[](lv_event_t*){index_page=0;request();});
         button("Force rebuild indexes",[](lv_event_t*){force_index=true;index_page=0;request();});
@@ -330,11 +350,7 @@ void render(){
             if(d.bounds){std::snprintf(info,sizeof(info),"Bounds %.4f, %.4f to %.4f, %.4f",d.west,d.south,d.east,d.north);label(info);}
         }
         button("Validate again",[](lv_event_t*){pack_request(PackAction::Inspect);});
-        if(inbox&&collection_count(draft)==1)button("Import into selected collection",[](lv_event_t*){
-            char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",draft.primary,std::strrchr(selected_pack,'/')+1);
-            if(n<0||size_t(n)>=sizeof(path)){message="Destination path too long.";render();return;}pack_request(PackAction::Import,path);
-        });
-        else button("Rename archive",[](lv_event_t*){pack_edit=true;render();});
+        button("Rename archive",[](lv_event_t*){pack_edit=true;render();});
         button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
     }
     if(view==View::Routing){
@@ -345,28 +361,27 @@ void render(){
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(routing_edit==1)std::snprintf(routing_draft->url,sizeof(routing_draft->url),"%s",t);else std::snprintf(routing_draft->auth.reference,sizeof(routing_draft->auth.reference),"%s",t);routing_edit=0;render();},LV_EVENT_READY,nullptr);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){routing_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
         }
-        button(routing_draft->enabled?"Provider: Enabled":"Provider: Disabled",[](lv_event_t*){routing_draft->enabled=!routing_draft->enabled;render();});
+        toggle("Provider enabled",routing_draft->enabled,[](lv_event_t* e){routing_draft->enabled=checked(e);});
         label(routing_draft->url[0]?routing_draft->url:"No endpoint configured.");button("Edit routing endpoint",[](lv_event_t*){routing_edit=1;render();});
         label(routing_draft->auth.reference[0]?routing_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){routing_edit=2;render();});
-        button(routing_draft->allow_http?"Private HTTP: allowed":"Private HTTP: blocked",[](lv_event_t*){routing_draft->allow_http=!routing_draft->allow_http;render();});
+        toggle("Allow private HTTP",routing_draft->allow_http,[](lv_event_t* e){routing_draft->allow_http=checked(e);});
         char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(routing_draft->timeout_s));button(line,[](lv_event_t*){routing_draft->timeout_s=routing_draft->timeout_s>=120?5:routing_draft->timeout_s+5;render();});
         label("HTTPS verified; private numeric IPv4 HTTP only without credentials. Coordinates sent only when routing is requested.");
         button("Save routing provider",[](lv_event_t*){message=save_delegated_route_config(*routing_draft)?"Routing provider saved.":"Invalid endpoint or authentication settings.";render();});
         button("Back",[](lv_event_t*){view=View::Home;render();});return;
     }
     if(view==View::Connectivity){
-        label("Online collection / providers",0x55ddff);
-        button(online_draft->selected?"Provider selected":"Provider disabled",[](lv_event_t*){online_draft->selected=!online_draft->selected;render();});
-        const char* types[]={"XYZ PNG","XYZ MVT","Remote PMTiles"};button(types[unsigned(online_draft->type)],[](lv_event_t*){online_draft->type=OnlineType((unsigned(online_draft->type)+1)%3);online_draft->role=SourceRole::Auto;render();});
+        toggle("Provider enabled",online_draft->selected,[](lv_event_t* e){online_draft->selected=checked(e);});
+        dropdown("Provider type","XYZ PNG\nXYZ MVT\nRemote PMTiles",unsigned(online_draft->type),[](lv_event_t* e){online_draft->type=OnlineType(choice(e));online_draft->role=SourceRole::Auto;});
         if(cache_clear_confirm){
             label("Delete all downloaded cache tiles? Installed map packs are not affected.",0xff8888);
             button("Confirm clear cache",[](lv_event_t*){clear_cache_request();});
             button("Cancel",[](lv_event_t*){cache_clear_confirm=false;render();});return;
         }
-        label(connectivity_name(online_draft->mode));button("Change mode",[](lv_event_t*){online_draft->mode=Connectivity((unsigned(online_draft->mode)+1)%3);render();});
+        dropdown("Mode","Offline\nAuto (offline first)\nOnline (network first)",unsigned(online_draft->mode),[](lv_event_t* e){online_draft->mode=Connectivity(choice(e));});
         label(online_draft->url[0]?online_draft->url:"No online provider configured");
         label(online_draft->attribution[0]?online_draft->attribution:"Provider attribution required");
-        label("HTTPS tile templates or PMTiles archive URLs. Save each provider before switching. Offline is the default.");
+        label("HTTPS tile templates or PMTiles archive URLs. Offline is the default.");
         label("Online requests reveal the viewed map area to your provider.");
         if(online_edit){
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);
@@ -402,7 +417,7 @@ void render(){
         char range[48];std::snprintf(range,sizeof(range),"Online zoom: %u-%u",unsigned(online_draft->min_zoom),unsigned(online_draft->max_zoom));label(range);
         button("Change minimum zoom",[](lv_event_t*){online_draft->min_zoom=(online_draft->min_zoom+1)%(online_draft->max_zoom+1);render();});
         button("Change maximum zoom",[](lv_event_t*){online_draft->max_zoom=online_draft->max_zoom>=18?online_draft->min_zoom:online_draft->max_zoom+1;render();});
-        button(online_draft->cache_enabled?"Disk cache: ON (tap to disable)":"Disk cache: OFF (tap to enable)",[](lv_event_t*){online_draft->cache_enabled=!online_draft->cache_enabled;render();});
+        toggle("Disk cache",online_draft->cache_enabled,[](lv_event_t* e){online_draft->cache_enabled=checked(e);});
         label("Enable only if your provider permits persistent caching.");
         button("Clear downloaded tile cache",[](lv_event_t*){cache_clear_confirm=true;render();});
         button("Save map provider",[](lv_event_t*){
@@ -424,7 +439,6 @@ void render(){
     return;
     }
     if(view==View::Profiles){
-        label("Map Profiles",0x55ddff);
         button("Back to Map Manager",[](lv_event_t*){profile_edit=false;profile_detail=-1;view=View::Home;render();});
         if(profile_edit){
             label(profile_rename?"Rename profile":"Save current Maps settings");
@@ -476,17 +490,16 @@ void render(){
             button(title,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));char name[profile_name_capacity]{};if(map_profile_name(i,name,sizeof(name)))profile_detail=int(i);else{profile_slot=i;profile_rename=false;profile_edit=true;}render();},i);
         }return;
     }
-    button("Apply collection settings",apply);
     if(view==View::Collections){
-    button("Select folders",[](lv_event_t*){view=View::Folders;page=0;request();});
-    button("Basemap preference",[](lv_event_t*){draft.basemap=BasemapPreference((unsigned(draft.basemap)+1)%6);dirty=true;render();});
-    const char* prefs[]={"Vector (default)","Raster","Vector only","Raster only","None","Hybrid"};label(prefs[unsigned(draft.basemap)]);
-    button("Overlap preference",[](lv_event_t*){draft.overlap=draft.overlap==OverlapPreference::Coverage?OverlapPreference::Priority:OverlapPreference::Coverage;dirty=true;render();});
-    const char* overlaps[]={"Map priority","Primary folder first","Most specific coverage"};label(overlaps[unsigned(draft.overlap)]);
-    button("Map Layers",[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
-    button("Import from inbox",[](lv_event_t*){inbox=true;view=View::Layers;layer_page=0;request();});
-    return;
+        button("Select folders  " LV_SYMBOL_RIGHT,[](lv_event_t*){view=View::Folders;page=0;request();});
+        button("Map Layers  " LV_SYMBOL_RIGHT,[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
+        dropdown("Basemap preference","Vector (default)\nRaster\nVector only\nRaster only\nNone\nHybrid",unsigned(draft.basemap),[](lv_event_t* e){draft.basemap=BasemapPreference(choice(e));mark_collection_dirty();});
+        dropdown("Overlap preference","Map priority\nPrimary folder first\nMost specific coverage",unsigned(draft.overlap),[](lv_event_t* e){draft.overlap=OverlapPreference(choice(e));mark_collection_dirty();});
+        button("Apply collection settings",apply);
+        label("Apply validates map headers and builds the selected collection index.");
+        return;
     }
+    button("Apply collection settings",apply);
     if(view==View::Layers){
         button("Browse folders",[](lv_event_t*){inbox=false;view=View::Folders;release_catalog();request();});
         button("Refresh layers",[](lv_event_t*){layer_page=0;request();});
@@ -586,6 +599,13 @@ void poll(lv_timer_t*){
         return;
     }
     loaded=ok&&generation==storage_stats().media_generation;
+    if(applying_collections){
+        applying_collections=false;
+        if(lv_screen_active()!=screen){release_index();release_catalog();return;}
+        if(!loaded||!index_report||!index_report->active_saved){message="Index preparation failed. Previous collections retained. Retry.";release_index();render();return;}
+        if(!save_map_settings(draft,*rules)){message="Cannot save map settings. Previous collections retained.";release_index();render();return;}
+        dirty=false;release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);return;
+    }
     if(loaded&&view==View::Layers)layer_generation=generation;
     if(view==View::Indexes){if(loaded){pack_changed=true;maps::invalidate_scope_index();}else release_index();}
     message=loaded?(pack_changed?"Map files changed. Apply to save updated layer preferences.":""):"Unable to read selected folders. Refresh.";
