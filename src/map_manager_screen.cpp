@@ -30,7 +30,7 @@ FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections};
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0,online_slot=0;
 DelegatedRouteConfig* routing_draft=nullptr;unsigned routing_edit=0;
@@ -46,7 +46,7 @@ unsigned profile_slot=0;
 bool profile_edit=false;
 lv_obj_t* profile_field=nullptr;
 lv_obj_t* profile_keyboard=nullptr;
-View view=View::Folders;
+View view=View::Home;
 struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false;};
 std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false;
@@ -230,7 +230,7 @@ void render(){
     if(busy)return;
     if(view==View::Download){
         label("Download Map Data",0x55ddff);
-        button("Back to collections",[](lv_event_t*){download_edit=0;view=View::Folders;request();});
+        button("Back to Map Manager",[](lv_event_t*){download_edit=0;view=View::Home;render();});
         if(!download_draft)return;
         auto p=map_download_progress();char info[128];const char* states[]={"Idle","Connecting","Downloading","Validating","Complete","Paused","Failed"};
         std::snprintf(info,sizeof(info),"%s | %llu / %llu bytes",states[unsigned(p.state)],(unsigned long long)p.received,(unsigned long long)p.total);label(info);
@@ -252,7 +252,7 @@ void render(){
     }
     if(view==View::Indexes){
         label("Index Manager",0x55ddff);
-        button("Back to collections",[](lv_event_t*){release_index();view=View::Folders;request();});
+        button("Back to Map Manager",[](lv_event_t*){release_index();view=View::Home;render();});
         button("Refresh indexes",[](lv_event_t*){index_page=0;request();});
         button("Force rebuild indexes",[](lv_event_t*){force_index=true;index_page=0;request();});
         label("Indexes are disposable. Rebuild does not change map files.");
@@ -330,7 +330,7 @@ void render(){
         char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(routing_draft->timeout_s));button(line,[](lv_event_t*){routing_draft->timeout_s=routing_draft->timeout_s>=120?5:routing_draft->timeout_s+5;render();});
         label("HTTPS verified; private numeric IPv4 HTTP only without credentials. Coordinates sent only when routing is requested.");
         button("Save routing provider",[](lv_event_t*){message=save_delegated_route_config(*routing_draft)?"Routing provider saved.":"Invalid endpoint or authentication settings.";render();});
-        button("Back",[](lv_event_t*){view=View::Folders;request();});return;
+        button("Back",[](lv_event_t*){view=View::Home;render();});return;
     }
     if(view==View::Connectivity){
         label("Online collection / providers",0x55ddff);
@@ -386,11 +386,12 @@ void render(){
         button("Clear downloaded tile cache",[](lv_event_t*){cache_clear_confirm=true;render();});
         button("Save connectivity",[](lv_event_t*){
             if(!save_online_provider(online_slot,*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
-            message="Connectivity saved.";view=View::Folders;request();
+            message="Connectivity saved.";view=View::Home;render();
         });
-        button("Cancel connectivity edits",[](lv_event_t*){view=View::Folders;request();});return;
+        button("Cancel connectivity edits",[](lv_event_t*){view=View::Home;render();});return;
     }
-    button("Apply collection settings",apply);
+    if(view==View::Home){
+    button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
     button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);routing_edit=0;view=View::Routing;release_catalog();render();});
     button("Download Map Data",[](lv_event_t*){if(!download_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}download_draft=new(p) DownloadRequest{};}download_edit=0;view=View::Download;release_catalog();render();});
     button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
@@ -398,6 +399,9 @@ void render(){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
         online_slot=0;load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
     });
+    return;
+    }
+    button("Apply collection settings",apply);
     if(view==View::Profiles){
         button("Browse folders",[](lv_event_t*){profile_edit=false;view=View::Folders;request();});
         if(profile_edit){
@@ -426,11 +430,17 @@ void render(){
         }
         return;
     }
+    if(view==View::Collections){
+    button("Browse / select folders",[](lv_event_t*){view=View::Folders;page=0;request();});
     button("Map profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;release_catalog();render();});
     button("Basemap preference",[](lv_event_t*){draft.basemap=BasemapPreference((unsigned(draft.basemap)+1)%6);dirty=true;render();});
     const char* prefs[]={"Vector (default)","Raster","Vector only","Raster only","None","Hybrid"};label(prefs[unsigned(draft.basemap)]);
     button("Overlap preference",[](lv_event_t*){draft.overlap=draft.overlap==OverlapPreference::Coverage?OverlapPreference::Priority:OverlapPreference::Coverage;dirty=true;render();});
     const char* overlaps[]={"Map priority","Primary folder first","Most specific coverage"};label(overlaps[unsigned(draft.overlap)]);
+    button("Map Layers",[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
+    button("Import from inbox",[](lv_event_t*){inbox=true;view=View::Layers;layer_page=0;request();});
+    return;
+    }
     if(view==View::Layers){
         button("Browse folders",[](lv_event_t*){inbox=false;view=View::Folders;release_catalog();request();});
         button("Refresh layers",[](lv_event_t*){layer_page=0;request();});
@@ -543,7 +553,7 @@ void map_manager_show(){
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
     if(!load_map_settings(draft,*rules)){draft=Scope{};clear_collections(draft);if(set_collection(draft,map_data_root,true))set_collection(draft,legacy_map_root,true);}
-    profile_edit=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=false;view=View::Folders;page=0;message="";
+    profile_edit=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=false;view=View::Home;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
         screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
@@ -553,16 +563,18 @@ void map_manager_show(){
         lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* input=lv_event_get_indev(e);if(input&&lv_indev_get_gesture_dir(input)==LV_DIR_TOP){edge_navigation_consume_gesture(e);map_manager_back();}},LV_EVENT_GESTURE,nullptr);
         lv_timer_create(poll,100,nullptr);
     }
-    lv_scr_load(screen);request();
+    lv_scr_load(screen);render();
 }
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
-    if(view==View::Download){download_edit=0;view=View::Folders;request();return true;}
-    if(view==View::Indexes){release_index();view=View::Folders;request();return true;}
+    if(view==View::Download){download_edit=0;view=View::Home;render();return true;}
+    if(view==View::Indexes){release_index();view=View::Home;render();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
-    if(view==View::Routing){if(routing_edit){routing_edit=0;render();}else{view=View::Folders;request();}return true;}
-    if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Folders;request();}return true;}
+    if(view==View::Routing){if(routing_edit){routing_edit=0;render();}else{view=View::Home;render();}return true;}
+    if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Home;render();}return true;}
     if(profile_edit){profile_edit=false;render();return true;}
+    if(view==View::Folders||view==View::Layers||view==View::Profiles){release_catalog();view=View::Collections;render();return true;}
+    if(view==View::Collections){view=View::Home;render();return true;}
     release_index();if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;
 }

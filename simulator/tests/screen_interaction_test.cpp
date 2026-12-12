@@ -177,7 +177,7 @@ int main(){
     return nullptr;
  };
  auto visible=[&](const char* t,bool exact=false){return visible_label(visible_label,lv_screen_active(),t,exact);};
- auto map_menu=[&](){sample(347,439,true);sample(347,439,false);pump(100);return visible("MAPS MENU",true)!=nullptr;};
+ auto map_menu=[&](){sample(359,461,true);sample(359,461,false);pump(100);return visible("MAPS MENU",true)!=nullptr;};
  auto destination=[&](){return map_menu()&&click("Destination");};
  map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
  CHECK(destination());CHECK(click("Pin map center"));CHECK(visible("Near target"));

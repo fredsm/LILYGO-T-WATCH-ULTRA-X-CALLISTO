@@ -1370,11 +1370,12 @@ static void modal_row(const char* text,lv_event_cb_t cb){
 static void modal_begin(const char* title){
     map_modal_close();tap_pending=false;
     modal_guard=lv_obj_create(map_screen);lv_obj_remove_style_all(modal_guard);lv_obj_set_size(modal_guard,MAP_W,MAP_H);lv_obj_set_pos(modal_guard,0,0);lv_obj_clear_flag(modal_guard,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));lv_obj_add_flag(modal_guard,LV_OBJ_FLAG_CLICKABLE);
-    map_modal=lv_obj_create(map_screen);lv_obj_set_size(map_modal,340,408);lv_obj_center(map_modal);
+    map_modal=lv_obj_create(map_screen);lv_obj_set_size(map_modal,340,392);lv_obj_align(map_modal,LV_ALIGN_TOP_MID,0,36);
     lv_obj_set_style_bg_color(map_modal,lv_color_hex(0x09141E),0);lv_obj_set_style_bg_opa(map_modal,LV_OPA_COVER,0);
     lv_obj_set_style_radius(map_modal,18,0);lv_obj_set_style_border_width(map_modal,1,0);lv_obj_set_style_border_color(map_modal,lv_color_hex(0x375A6B),0);
     lv_obj_set_style_pad_all(map_modal,14,0);lv_obj_set_style_pad_row(map_modal,8,0);lv_obj_set_flex_flow(map_modal,LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(map_modal,LV_OBJ_FLAG_GESTURE_BUBBLE);modal_label(title);
+    lv_obj_move_foreground(menu_btn);
 }
 static void open_saved_routes(){
     routing_settings=false;map_modal_close();if(!calculate_panel)on_calculate(nullptr);if(!calculate_panel)return;
@@ -1395,7 +1396,6 @@ static void open_map_menu(){
     modal_row("Map Manager",[](lv_event_t*){map_modal_close();secondary_open(map_manager_show);});
     if(has_region)modal_row("Go to map region",[](lv_event_t*){map_modal_close();on_region(nullptr);});
     modal_row("Map Settings",[](lv_event_t*){open_map_settings();});
-    modal_row("Back to map",[](lv_event_t*){map_modal_close();});
 }
 static void open_coordinate_entry(){
     modal_begin("ENTER LATITUDE, LONGITUDE");
@@ -1586,7 +1586,7 @@ void map_screen_create()
     search_btn=floating_button(184,34,132,42,[](lv_event_t*){secondary_open(map_search_show);});icon_art(search_btn,MapIcon::Search,true);
     destination_btn=floating_button(324,38,42,42,[](lv_event_t*){open_destination();});icon_art(destination_btn,MapIcon::Destination);
     recentre_btn=floating_button(183,442,44,44,on_recentre);icon_art(recentre_btn,MapIcon::Recenter);
-    menu_btn=floating_button(324,416,46,46,[](lv_event_t*){open_map_menu();});icon_art(menu_btn,MapIcon::Menu);
+    menu_btn=floating_button(336,438,46,46,[](lv_event_t*){if(map_modal)map_modal_close();else open_map_menu();});icon_art(menu_btn,MapIcon::Menu);
     zoom_in_btn=floating_button(358,171,40,40,on_zoom_in);icon_art(zoom_in_btn,MapIcon::Plus);
     zoom_out_btn=floating_button(358,291,40,40,on_zoom_out);icon_art(zoom_out_btn,MapIcon::Minus);
     zoom_slider=lv_slider_create(map_screen);lv_obj_set_size(zoom_slider,8,64);lv_obj_set_pos(zoom_slider,374,219);
