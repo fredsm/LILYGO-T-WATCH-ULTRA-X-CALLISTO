@@ -1,3 +1,5 @@
+#include "crash_history.h"
+#include "screen_owner.h"
 #include "map_manager_screen.h"
 #include "map_scope.h"
 #include "map_profile_config.h"
@@ -96,7 +98,7 @@ void pack_request(PackAction action,const char* destination=nullptr);
 void open_pack(lv_event_t* e);
 bool work(const char*,const void* data,size_t size){
     if(size!=sizeof(Job))return false;
-    const auto& job=*static_cast<const Job*>(data);StorageAccess access;
+    const auto& job=*static_cast<const Job*>(data);crash_mark(CrashLane::Storage,"tool:gps/map","Map Manager","Read collections / index");StorageAccess access;
     if(!access)return false;
     if(job.view==View::Folders)return list_folders(job.folder,job.page,listing);
     if(job.view==View::Indexes){
@@ -427,6 +429,7 @@ void render(){
         button("Cancel provider edits",[](lv_event_t*){view=View::Home;render();});return;
     }
     if(view==View::Home){
+    if(crash_maps_blocked()){label("Previous Maps operation interrupted. SD scan paused.");button("Retry Maps initialization",[](lv_event_t*){crash_maps_retry();map_screen_manager_return(true);});}
     button("Map Profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;profile_detail=-1;profile_confirm_delete=false;release_catalog();render();});
     button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
     button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);routing_edit=0;view=View::Routing;release_catalog();render();});
@@ -620,7 +623,7 @@ void map_manager_show(){
     profile_edit=false;profile_detail=-1;profile_confirm_delete=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=false;view=View::Home;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
-        screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+        screen=owned_screen_create("tool:gps/map","Map Manager");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
         lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);
         lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);

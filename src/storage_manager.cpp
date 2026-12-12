@@ -1,3 +1,4 @@
+#include "crash_history.h"
 #include "task_policy.h"
 #include "storage_manager.h"
 #include "memory_manager.h"
@@ -77,6 +78,7 @@ bool run_one(){
         execute=media && !usb && job.generation==stats.media_generation;
     }
     uint32_t start=millis();
+    if(execute)crash_mark(CrashLane::Storage,!strncmp(job.path,"/map",4)?"tool:gps/map":"SD Manager","SD worker","Execute storage job");
     bool ok=execute && job.fn(job.path,job.data,job.bytes);
     release_payload(job.data,job.bytes,job.sensitive);
 #ifndef TWATCH_SIMULATOR
@@ -97,6 +99,7 @@ bool run_one(){
 #endif
     }
     if(job.completion)job.completion(execute&&ok);
+    if(execute)crash_storage_done();
     return true;
 }
 #ifndef TWATCH_SIMULATOR

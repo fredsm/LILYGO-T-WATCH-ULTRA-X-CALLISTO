@@ -1,5 +1,7 @@
 #include "task_policy.h"
 #include "diagnostics_manager.h"
+#include "crash_history.h"
+#include "screen_owner.h"
 #include "cpu_load_sampler.h"
 #include "event_manager.h"
 #include "memory_manager.h"
@@ -278,6 +280,7 @@ void telemetry_task(void*) {
             state.psram_capacity=psram_capacity;state.psram_largest=external.largest_free_block;
             state.psram_min=external.minimum_free_bytes;state.ui_stack=stack;
             state.memory_sample_ms=now-boot_ms;
+            crash_memory(state.heap,state.psram,state.largest,state.ui_stack);
         }
     }
 }
@@ -299,7 +302,7 @@ const char* diagnostics_stage_name(DiagStage stage) {
     unsigned i=static_cast<unsigned>(stage);
     return i<stages?names[i]:"Unknown";
 }
-void diagnostics_set_home(const void* home){home_root=home;}
+void diagnostics_set_home(const void* home){home_root=home;screen_owner_set(static_cast<lv_obj_t*>(const_cast<void*>(home)),"","Home");}
 const LvglProfile* diagnostics_lvgl_profile(){return lvgl_profile;}
 bool diagnostics_lvgl_timer_trace_available(){
 #ifdef TWATCH_SIMULATOR
@@ -324,6 +327,7 @@ extern "C" void twatch_lvgl_timer_end(lv_timer_t* timer,lv_timer_cb_t callback,u
 }
 void diagnostics_init() {
     if (state.ready) return;
+    crash_boot_capture();
     const uint32_t now=now_ms();
     boot_ms=last_ui=stage_since=now;
     state.ready=true;
@@ -359,6 +363,7 @@ DiagToken diagnostics_enter(DiagStage stage) {
     Guard lock;
     DiagToken token{state.active,stage_since};
     if (state.ready) { state.active=stage; stage_since=now; }
+    crash_stage(CrashLane::UI,diagnostics_stage_name(stage));
     return token;
 }
 void diagnostics_exit(DiagToken token) {
@@ -367,6 +372,7 @@ void diagnostics_exit(DiagToken token) {
     if (state.ready && !state.paused) timing(state.active, now-stage_since);
     state.active=token.previous;
     stage_since=token.since;
+    crash_stage(CrashLane::UI,diagnostics_stage_name(token.previous));
 }
 void diagnostics_scheduler_slice(uint32_t elapsed_ms) {
     Guard lock;
@@ -381,6 +387,8 @@ void diagnostics_set_interacting(bool active){
 }
 void diagnostics_ui_handler() {
     if(!ui_task_is_owner())return;
+    auto owner=screen_owner_get(lv_screen_active());
+    crash_mark(CrashLane::UI,owner.tool,owner.screen,"LVGL handler");
     uint32_t start=now_ms();
     handler_refresh_ms=0;
     { DiagScope scope(DiagStage::LVGL); lv_timer_handler(); }

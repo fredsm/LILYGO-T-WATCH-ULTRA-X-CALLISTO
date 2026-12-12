@@ -1,3 +1,5 @@
+#include "../../src/crash_history.h"
+#include "../../src/screen_owner.h"
 #include "../../src/diagnostics_manager.h"
 #include "../../src/diagnostics_screen.h"
 #include "../../src/memory_manager.h"
@@ -86,6 +88,12 @@ int main(){
     CHECK(tool_policy_protected("Diagnostics")&&!tool_policy_set("Diagnostics",false));
     tools_screen_show();CHECK(tool_catalog_open(ToolId::SystemDiagnostics));
     CHECK(diagnostics_screen_is_active());
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Build index");crash_sim_reset(4);
+    CrashReport report{};CHECK(crash_history_read(0,report)&&!strcmp(report.storage.stage,"Build index")&&crash_maps_blocked());
+    auto* crashes=find_label(lv_screen_active(),"Crash History");CHECK(crashes);lv_obj_send_event(lv_obj_get_parent(crashes),LV_EVENT_CLICKED,nullptr);
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));CHECK(find_label(lv_screen_active(),"Build index"));CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
+    crash_maps_retry();CHECK(!crash_maps_blocked());CHECK(crash_history_clear());
     auto* title=find_label(lv_screen_active(),"SYSTEM DIAGNOSTICS");CHECK(title);
     auto* arrow=find_label(lv_screen_active(),LV_SYMBOL_LEFT);CHECK(arrow);
     auto* back_button=lv_obj_get_parent(arrow);lv_obj_update_layout(lv_screen_active());

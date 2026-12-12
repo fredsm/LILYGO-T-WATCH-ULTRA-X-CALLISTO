@@ -7,6 +7,8 @@
 #include "gps_screen.h"
 #include "lora_screen.h"
 #include "diagnostics_screen.h"
+#include "crash_history.h"
+#include "screen_owner.h"
 #include "layout_config.h"
 #include "power_manager.h"
 #include "diagnostics_manager.h"
@@ -41,6 +43,10 @@ lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nu
          *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr;
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
+lv_obj_t* crash_screen=nullptr;
+void render_crashes(bool confirm=false);
+void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
+
 lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
     auto* obj=lv_label_create(parent);
     lv_obj_set_width(obj,lv_pct(100));
@@ -254,7 +260,7 @@ void refresh() {
 }
 void back(lv_event_t*) { diagnostics_screen_back(); }
 void create() {
-    screen=lv_obj_create(nullptr);
+    screen=owned_screen_create("Diagnostics","System Diagnostics");
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     auto* button=lv_button_create(screen); lv_obj_set_size(button,48,38); lv_obj_set_pos(button,56,24);
@@ -269,6 +275,9 @@ void create() {
     lv_obj_set_style_pad_all(body,16,0);lv_obj_set_style_pad_row(body,10,0);
     lv_obj_set_flex_flow(body,LV_FLEX_FLOW_COLUMN);
     status=label(body,"");
+    auto* crashes=lv_button_create(body);lv_obj_set_size(crashes,lv_pct(100),44);
+    auto* cl=lv_label_create(crashes);lv_label_set_text(cl,"Crash History");lv_obj_center(cl);
+    lv_obj_add_event_cb(crashes,[](lv_event_t*){show_crashes();},LV_EVENT_CLICKED,nullptr);
     label(body,"CPU",true);cpu=label(body,"");
     label(body,"RESPONSIVENESS",true);ui=label(body,"");
     label(body,"SHARED SPI BUS",true);spi=label(body,"");
@@ -291,9 +300,26 @@ void create() {
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
 bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;}
-bool diagnostics_screen_back(){if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
+bool diagnostics_screen_back(){if(crash_screen&&lv_screen_active()==crash_screen){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
 
 namespace {
+void render_crashes(bool confirm){
+    lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
+    lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);lv_obj_set_style_pad_hor(crash_screen,30,0);lv_obj_set_style_pad_row(crash_screen,12,0);
+    lv_obj_set_flex_flow(crash_screen,LV_FLEX_FLOW_COLUMN);
+    auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),44);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
+    label(crash_screen,"CRASH HISTORY",true);button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
+    if(!crash_history_saved())label(crash_screen,"Internal flash write failed; latest report may be RAM only.");
+    if(confirm){label(crash_screen,"Delete all stored crash reports?");button("Confirm clear",[](lv_event_t*){crash_history_clear();render_crashes();});button("Cancel",[](lv_event_t*){render_crashes();});return;}
+    if(!crash_history_count())label(crash_screen,"No recorded abnormal resets.");
+    for(unsigned i=0;i<crash_history_count();++i){CrashReport r{};if(!crash_history_read(i,r))continue;char b[384];
+        snprintf(b,sizeof(b),"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);label(crash_screen,b,true);
+        snprintf(b,sizeof(b),"UI: %s / %s\nStage: %s\nUptime: %lu ms\nRAM: %lu B | PSRAM: %lu B\nLargest: %lu B | UI stack: %lu B",r.ui.tool,r.ui.screen,r.ui.stage,(unsigned long)r.ui.uptime_ms,(unsigned long)r.ui.heap,(unsigned long)r.ui.psram,(unsigned long)r.ui.largest,(unsigned long)r.ui.stack);label(crash_screen,b);
+        snprintf(b,sizeof(b),"Storage: %s / %s\nStage: %s\nUptime: %lu ms",r.storage.tool,r.storage.screen,r.storage.stage,(unsigned long)r.storage.uptime_ms);label(crash_screen,b);
+    }
+    label(crash_screen,"Last recorded stages are clues, not confirmed causes. Zero metrics mean unavailable. No SD required.");
+    button("Clear crash history",[](lv_event_t*){render_crashes(true);});
+}
 using namespace memory_details;
 lv_obj_t* details_screen=nullptr;
 lv_obj_t *internal_label=nullptr,*external_label=nullptr,*component_label=nullptr,*task_label=nullptr,*comparison_label=nullptr;
@@ -431,7 +457,7 @@ void detail_button(const char* value,lv_event_cb_t cb){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
 }
 void create_details(){
-    details_screen=lv_obj_create(nullptr);
+    details_screen=owned_screen_create("Memory Details","Memory Details");
     lv_obj_set_style_bg_color(details_screen,lv_color_black(),0);
     lv_obj_set_style_bg_opa(details_screen,LV_OPA_COVER,0);
     lv_obj_set_style_pad_all(details_screen,0,0);
@@ -462,6 +488,7 @@ void create_details(){
 void show_memory_details(bool from_diag){
     from_diagnostics=from_diag;
     if(!details_screen)create_details();
+    screen_owner_set(details_screen,from_diag?"Diagnostics":"Memory Details","Memory Details");
     lv_screen_load(details_screen);lv_obj_scroll_to_y(details_screen,0,LV_ANIM_OFF);refresh_details();
 }
 }

@@ -1,3 +1,5 @@
+#include "crash_history.h"
+#include "screen_owner.h"
 #include "threat_radar_screen.h"
 #include "gps_manager.h"
 #include "gps_history.h"
@@ -466,7 +468,7 @@ static void configure_sources(){
 static bool online_allowed_now(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 static bool detect_zooms(){
     StorageAccess access;
-    media_available=bool(access)&&instance.isCardReady();
+    media_available=bool(access)&&instance.isCardReady()&&!crash_maps_blocked();
     maps::Metadata meta;
     maps::Scope scope;
     scoped_metadata_wait=false;scoped_metadata_error=false;
@@ -514,7 +516,8 @@ static void rebuild_tiles(double lat,double lon,int z){
 }
 static void update_tile_status(){
     const char* message=nullptr;
-    if(!source_available)message="SD unavailable";
+    if(crash_maps_blocked())message="Map SD recovery paused\\nDiagnostics / Map Manager";
+    else if(!source_available)message="SD unavailable";
     else if(online_configured&&!media_available&&!online_policy_ready)message="Online blocked by radio / Internet policy";
     else if(scoped_metadata_wait&&!zoom_levels)message="Indexing selected maps...";
     else if(!zoom_levels&&maps::overlay_scene()&&maps::overlay_scene()->files)message=nullptr;
@@ -780,7 +783,7 @@ static void refresh(bool force)
     // Manual-pan always wins regardless of which source seeded the
     // pre-pan centre.
     auto stats=storage_stats();
-    bool ready=stats.accepting&&stats.media&&!stats.usb_owned&&instance.isCardReady();
+    bool ready=stats.accepting&&stats.media&&!stats.usb_owned&&instance.isCardReady()&&!crash_maps_blocked();
     if(stats.media_generation!=media_generation||ready!=media_available||(online_configured&&online_policy_ready!=online_allowed_now())){
         media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
     }
@@ -1454,7 +1457,7 @@ static void open_map_settings(){
 void map_screen_create()
 {
     load_auto_recalculate();load_map_ui();
-    map_screen = lv_obj_create(NULL);
+    map_screen = owned_screen_create("tool:gps/map","Map Viewer");
     lv_obj_set_style_bg_color(map_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(map_screen, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(map_screen, 0, LV_PART_MAIN);
@@ -1638,14 +1641,16 @@ void map_screen_create()
 
 static void show_map()
 {
+    crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Open Maps");
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
-    hide_tiles();maps::invalidate_scope_index();configure_sources();media_generation=storage_stats().media_generation;detect_zooms();
+    crash_stage(CrashLane::UI,"Load map configuration");
+    hide_tiles();maps::invalidate_scope_index();configure_sources();media_generation=storage_stats().media_generation;crash_stage(CrashLane::UI,"Discover map sources");detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;
     // Refresh from the central GPS snapshot/history even without a live fix.
-    refresh(true);
-    lv_scr_load(map_screen);
+    crash_stage(CrashLane::UI,"Initial map render");refresh(true);
+    lv_scr_load(map_screen);crash_stage(CrashLane::UI,"Ready");
 }
 
 bool map_screen_is_active()

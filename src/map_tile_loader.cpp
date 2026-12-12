@@ -1,3 +1,4 @@
+#include "crash_history.h"
 #include "map_tile_loader.h"
 #include "map_png_decoder.h"
 #include "map_pmtiles_provider.h"
@@ -35,21 +36,24 @@ bool root_xyz(const Scope& scope){
 bool index_work(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(IndexJob))return false;
     const auto& job=*static_cast<const IndexJob*>(payload);
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Index start");
     index_generation=job.generation;index_revision=job.revision;worker_scoped=false;worker_metadata=Metadata{};
     StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
-    if(!storage_ensure_map_folders())return false;
+    crash_stage(CrashLane::Storage,"Repair Maps folders");if(!storage_ensure_map_folders())return false;
     // Preserve legacy selected-archive and XYZ behavior on existing cards.
     // No configured collection and no legacy tiles: discover modern map data.
     if(!job.configured&&SD.exists(legacy_map_root)){
         worker_metadata=offline_metadata();
         if(worker_metadata.zoom_levels)return true;
     }
+    crash_stage(CrashLane::Storage,"Allocate map index");
     if(!spatial){auto* p=storage_allocate(sizeof(SpatialIndex));if(!p)return false;spatial=new(p) SpatialIndex{};}
     if(!active_scope){auto* p=storage_allocate(sizeof(Scope));if(!p)return false;active_scope=new(p) Scope{};}
     auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!rules)return false;
     new(rules) LayerRules{};load_layer_rules(*rules);
     *active_scope=job.scope;
     if(!job.configured){clear_collections(*active_scope);set_collection(*active_scope,map_data_root,true);if(SD.exists(legacy_map_root))set_collection(*active_scope,legacy_map_root,true);}
+    crash_stage(CrashLane::Storage,"Build spatial index");
     bool ok=build_spatial_index(*active_scope,*spatial,rules);std::free(rules);
     if(ok){worker_metadata=spatial->metadata;worker_scoped=true;}
     return ok;

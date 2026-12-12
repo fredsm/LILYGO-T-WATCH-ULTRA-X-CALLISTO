@@ -108,6 +108,8 @@
 #include "time_screen.h"
 #include "quick_controls_screen.h"
 #include "diagnostics_manager.h"
+#include "crash_history.h"
+#include "screen_owner.h"
 #include "spi_bus_manager.h"
 #include "i2c_bus_manager.h"
 #include "qspi_display.h"
@@ -1482,6 +1484,7 @@ static bool navigation_edge_action(EdgeAction action){
 
 void setup()
 {
+    crash_boot_capture();
     boot_recovery_begin();
     boot_risk_capture();
     storage_recovery_begin(boot_recovery_active());
@@ -1551,7 +1554,7 @@ void setup()
     // it's visible; the splash stays up through the rest of setup (screen
     // construction) and is swapped for the clock below, held to a minimum time.
     instance.setBrightness(DEVICE_MAX_BRIGHTNESS_LEVEL);
-    lv_obj_t *boot_splash = lv_obj_create(NULL);
+    lv_obj_t *boot_splash = owned_screen_create("Diagnostics","Startup");
     lv_obj_set_style_bg_color(boot_splash, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(boot_splash, 0, LV_PART_MAIN);
     lv_obj_t *boot_logo = tech_boot_art_create(boot_splash);
@@ -1584,7 +1587,7 @@ void setup()
     weather_init();     // restores last ambient reading from NVS (may be blank)
 
     // Build the clock screen
-    clock_screen = lv_obj_create(NULL);
+    clock_screen = owned_screen_create("","Home");
     lv_obj_set_style_bg_color(clock_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(clock_screen, 0, LV_PART_MAIN);
 

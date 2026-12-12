@@ -1,3 +1,4 @@
+#include "crash_history.h"
 #include "map_library_index.h"
 #include "map_archive.h"
 #include "pmtiles_reader.h"
@@ -90,6 +91,7 @@ bool write_library_index(const LibraryIndex& index){
     return SD.rename(temp,library_index_path);
 }
 bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* stats){
+    crash_stage(CrashLane::Storage,"Read library index");
     const uint32_t start=millis();LibraryRefreshStats result{};
     auto* previous_mem=storage_allocate(sizeof(LibraryIndex));
     auto* previous=previous_mem?new(previous_mem) LibraryIndex{}:nullptr;
@@ -101,11 +103,11 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
     for(const char* root:{map_data_root,legacy_map_root}){
         if(!SD.exists(root))continue;
         Scope scope;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);
-        scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
+        crash_stage(CrashLane::Storage,"Scan collection folders");scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
         for(unsigned i=0;i<scan->count;++i){
             if(out.count==library_limit){out.truncated=true;break;}
             const auto& layer=scan->layers[i];auto& e=out.entries[out.count++];
-            uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
+            crash_stage(CrashLane::Storage,"Inspect archive identity");uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
             const LibraryEntry* old=nullptr;
             if(previous&&result.cache_read){
                 auto* end=previous->entries+previous->count;
@@ -127,6 +129,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
         }
     }
     // Skip writes for unchanged catalogs. A missing or damaged cache is rebuilt.
+    crash_stage(CrashLane::Storage,"Persist library index");
     if(force||!result.cache_read||previous->fingerprint!=out.fingerprint)result.cache_written=write_library_index(out);
     std::free(previous);result.duration_ms=millis()-start;if(stats)*stats=result;return true;
 }
