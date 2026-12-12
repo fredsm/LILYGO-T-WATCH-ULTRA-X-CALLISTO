@@ -44,6 +44,9 @@ uint32_t approval_at=0,approval_epoch=0,approval_generation=0,approval_vault_epo
 constexpr uint32_t approval_lifetime=120000;
 struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;bool overwrite=false;};
 Upload upload; // storage worker only
+std::atomic<uint32_t> upload_reservation{0},upload_activity{0},upload_session{0};
+void release_upload_reservation(){auto g=upload_reservation.exchange(0);if(g)storage_upload_release(g-1);}
+void touch_upload(){upload_activity.store(millis());}
 constexpr char staging[]="/Panel/.upload.tmp";
 constexpr size_t chunk=3072, upload_chunk=4608, binary_chunk=8192, max_upload=UINT32_MAX;
 constexpr size_t max_copy=16*1024*1024;
@@ -297,11 +300,11 @@ __attribute__((noinline)) PanelReply transfer(const Job& j,const std::vector<std
         if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
         if((SD.exists(path.c_str())&&(a.size()==1||directory(path)))||!directory(parent(path)))return response(409,"Destination exists or parent missing");
         SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
-        if(!ok)return response(503,"Cannot stage file");upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload.overwrite=a.size()==2;return response(200,"Upload started");
+        if(!ok)return response(503,"Cannot stage file");if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload_reservation.store(j.generation+1);upload_session.store(j.epoch);touch_upload();upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload.overwrite=a.size()==2;return response(200,"Upload started");
     }
     if(j.op==Op::UploadAbort&&a.size()==1){
         if(upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
-        bool ok=!SD.exists(staging)||SD.remove(staging);if(ok)upload=Upload{};
+        bool ok=!SD.exists(staging)||SD.remove(staging);if(ok){upload=Upload{};release_upload_reservation();}
         return response(ok?200:409,"Upload staging removed");
     }
     if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
@@ -327,7 +330,7 @@ __attribute__((noinline)) PanelReply transfer(const Job& j,const std::vector<std
         if(had&&!SD.rename(path.c_str(),backup.c_str()))return response(409,"Cannot preserve original");
         bool ok=SD.rename(staging,path.c_str());
         if(!ok&&had&&!SD.rename(backup.c_str(),path.c_str()))return response(409,"Publish failed; original retained as .panelbak");
-        if(ok){upload=Upload{};if(had&&!SD.remove(backup.c_str()))return response(200,"Uploaded; original retained as .panelbak");}
+        if(ok){upload=Upload{};release_upload_reservation();if(had&&!SD.remove(backup.c_str()))return response(200,"Uploaded; original retained as .panelbak");}
         return response(ok?200:409,"Publish upload");
     }
     return response(400,"Invalid file operation");
@@ -433,7 +436,7 @@ bool run(const char*,const void* data,size_t size){
         }
         // File::close commits buffered FAT writes; avoid a redundant explicit flush.
         f.close();
-        if(ok)upload.bytes+=len;result=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
+        if(ok){upload.bytes+=len;touch_upload();}result=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
     }
     Fields f;if(!fields(j.body,f.v)){result=response(400,"Invalid field encoding");return true;}
     if(j.op==Op::Browse){
@@ -460,6 +463,7 @@ struct Route {const char* name;Op op;};
 constexpr Route routes[]={{"browse",Op::Browse},{"read",Op::Read},{"read/binary",Op::ReadBinary},{"upload/begin",Op::UploadBegin},{"upload/chunk",Op::UploadChunk},{"upload/chunk64",Op::UploadChunk64},{"upload/binary",Op::UploadBinary},{"upload/end",Op::UploadEnd},{"upload/abort",Op::UploadAbort},{"delete",Op::Delete},{"mkdir",Op::Mkdir},{"create",Op::CreateFile},{"move",Op::Move},{"copy",Op::Copy},{"delete/tree",Op::DeleteTree},{"stat",Op::Stat},{"cards",Op::Cards},{"card/read",Op::CardRead},{"card/save",Op::CardSave},{"card/delete",Op::CardDelete},{"card/import",Op::CardImport},{"vault/list",Op::VaultList},{"vault/read",Op::VaultRead},{"vault/add",Op::VaultAdd},{"vault/secret",Op::VaultSecret},{"vault/update",Op::VaultUpdate},{"vault/delete",Op::VaultDelete},{"vault/grants",Op::VaultGrants},{"vault/get-grants",Op::VaultGetGrants},{"wifi/save",Op::WifiSave},{"wifi/migrate",Op::WifiMigrate}};
 }
 void panel_data_tick(){
+    if(upload_reservation.load()&&(upload_session.load()!=epoch.load()||millis()-upload_activity.load()>120000||!webpanel_is_running()))release_upload_reservation();
     if(approval==Approval::Pending&&!pin_challenge_is_active())approval=Approval::Denied;
     if((approval==Approval::Pending||approval==Approval::Granted)&&
        (millis()-approval_at>=approval_lifetime||approval_epoch!=epoch.load()||approval_generation!=storage_stats().media_generation||
@@ -472,7 +476,7 @@ void panel_data_tick(){
     if(submitted_epoch==epoch.load()&&millis()-submitted_at>=job_deadline_ms)++epoch;
     if(done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
 }
-void panel_data_close(){++epoch;panel_data_tick();approval=Approval::None;wipe(approval_target);wipe(approval_kind);}
+void panel_data_close(){++epoch;release_upload_reservation();panel_data_tick();approval=Approval::None;wipe(approval_target);wipe(approval_kind);}
 // The HTTPS receiver owns this allocation until submission transfers it to the SD worker.
 void* panel_binary_allocate(size_t length,char** payload){
     if(!payload||!length||length>66560)return nullptr;
