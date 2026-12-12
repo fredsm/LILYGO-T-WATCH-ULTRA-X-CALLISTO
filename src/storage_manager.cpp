@@ -28,6 +28,7 @@ struct Job { char path[96]; void* data; size_t bytes; StorageJobFn fn; bool main
 // Queue is task-context only; keep bounded payload descriptors out of radio SRAM.
 Job* jobs=nullptr;
 unsigned head=0, count=0, local_users=0, usb_io=0;
+bool upload_reserved=false;uint32_t upload_generation=0;
 bool media=false, suspended=false, usb=false, usb_releasing=false, active=false, remount=false;
 size_t in_flight_bytes=0;
 StorageStats stats;
@@ -414,9 +415,11 @@ bool storage_local_acquire(){
     if(!local_allowed()&&!owned)return false;++local_users;return true;
 }
 void storage_local_release(){Guard guard(mux);if(local_users)--local_users;}
+bool storage_upload_reserve(uint32_t generation){Guard guard(mux);if(!media||usb||suspended||remount||generation!=stats.media_generation)return false;upload_reserved=true;upload_generation=generation;return true;}
+void storage_upload_release(uint32_t generation){Guard guard(mux);if(upload_reserved&&upload_generation==generation)upload_reserved=false;}
 bool storage_try_usb_claim(){
     Guard guard(mux);
-    if(!local_allowed() || !idle())return false;
+    if(upload_reserved||!local_allowed() || !idle())return false;
     usb=true;usb_releasing=false;usage.valid=false;return true;
 }
 void storage_usb_release(){
@@ -434,7 +437,7 @@ void storage_usb_io_release(){
 bool storage_usb_owned(){Guard guard(mux);return usb;}
 bool storage_needs_remount(){Guard guard(mux);return remount;}
 void storage_media_removed(){
-    {Guard guard(mux);if(media)++stats.media_generation;media=false;usage.valid=false;}
+    {Guard guard(mux);if(media)++stats.media_generation;upload_reserved=false;media=false;usage.valid=false;}
     notify_worker();
 }
 void storage_media_inserted(){
