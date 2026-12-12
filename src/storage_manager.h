@@ -6,7 +6,13 @@
 // the manager until completion. Workers must never call LVGL or I2C.
 enum class StorageMode : uint8_t { Replace, Append };
 using StorageJobFn = bool (*)(const char* path, const void* data, size_t bytes);
+// Public lifecycle snapshot; the manager derives it under its ownership lock.
+enum class StorageState : uint8_t { NotMounted, Ready, Draining, UsbExport, UsbRemount, Maintenance, RecoveryBlocked };
+const char* storage_state_name(StorageState state);
 struct StorageStats {
+    StorageState state=StorageState::NotMounted;
+    bool upload_reserved=false;
+    unsigned usb_users=0;
     uint32_t accepted=0, completed=0, failed=0, rejected=0, cancelled=0, coalesced=0;
     uint32_t max_job_ms=0, queued_bytes=0, media_generation=0, min_stack_bytes=0;
     unsigned pending=0, local_users=0;
