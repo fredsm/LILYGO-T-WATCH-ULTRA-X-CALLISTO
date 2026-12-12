@@ -33,6 +33,7 @@ bool root_xyz(const Scope& scope){
     for(unsigned i=0;i<scope.count;++i)if(!std::strcmp(scope.additional[i],"/map"))return true;
     return false;
 }
+bool index_continue(){auto s=storage_stats();return index_revision==scope_revision.load()&&index_generation==s.media_generation&&s.media&&!s.usb_owned;}
 bool index_work(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(IndexJob))return false;
     const auto& job=*static_cast<const IndexJob*>(payload);
@@ -49,7 +50,8 @@ bool index_work(const char*,const void* payload,size_t bytes){
     new(rules) LayerRules{};load_layer_rules(*rules);
     *active_scope=job.scope;
     crash_stage(CrashLane::Storage,"Build spatial index");
-    bool ok=build_spatial_index(*active_scope,*spatial,rules);std::free(rules);
+    bool ok=build_spatial_index(*active_scope,*spatial,rules,index_continue);std::free(rules);
+    ok=ok&&index_continue();
     if(ok){worker_metadata=spatial->metadata;worker_scoped=true;}
     return ok;
 }
