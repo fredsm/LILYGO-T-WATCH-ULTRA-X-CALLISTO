@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "layout_config.h"
 #include "tool_policy.h"
@@ -157,5 +158,5 @@ bool tool_folder_show(const char* parent){
     }
     folder_status=lv_label_create(folder);lv_label_set_text(folder_status,shown?"":"No enabled subtools");
     lv_obj_set_style_text_color(folder_status,lv_color_white(),0);
-    lv_obj_scroll_to_y(folder,0,LV_ANIM_OFF);lv_screen_load(folder);return true;
+    screen_owner_set(folder,parent,"Tool folder");lv_obj_scroll_to_y(folder,0,LV_ANIM_OFF);lv_screen_load(folder);return true;
 }

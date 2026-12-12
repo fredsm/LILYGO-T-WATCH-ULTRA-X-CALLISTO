@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "api_tools_screen.h"
 #include "subghz_manager.h"
 #include "lora_radio_screen.h"
@@ -1019,7 +1020,7 @@ void recent_open(unsigned id){
 void tool_art(lv_obj_t* tile,const char* name,bool small);
 void render_recent(){
     if(!recent_screen){
-        recent_screen=lv_obj_create(nullptr);
+        recent_screen=owned_screen_create("Recent Tools","Recent Tools");
         lv_obj_set_style_bg_color(recent_screen,lv_color_black(),0);
         lv_obj_set_style_border_width(recent_screen,0,0);
         lv_obj_set_style_pad_all(recent_screen,0,0);
@@ -1245,7 +1246,7 @@ void refresh_favorites(){
 }
 void render_favorites(unsigned page){
     if(!favorites_screen){
-        favorites_screen=lv_obj_create(nullptr);
+        favorites_screen=owned_screen_create("Tools Manager","Shortcuts");
         lv_obj_set_style_bg_color(favorites_screen,lv_color_black(),0);
         lv_obj_set_style_border_width(favorites_screen,0,0);
         lv_obj_set_style_pad_all(favorites_screen,0,0);
@@ -1405,7 +1406,7 @@ bool tool_shortcuts_editor_back(){
 void tool_shortcuts_edit(){
     if(layout_remote_busy())return;
     if(!favorites_editor){
-        favorites_editor=lv_obj_create(nullptr);
+        favorites_editor=owned_screen_create("Layout Manager","Shortcut Editor");
         lv_obj_add_event_cb(favorites_editor,[](lv_event_t*){
             lv_obj_clean(favorites_editor);std::vector<EditChoice>().swap(choices);edit_status=nullptr;
         },LV_EVENT_SCREEN_UNLOADED,nullptr);
@@ -1567,7 +1568,7 @@ void tools_screen_apply_layout(){
 
 void tools_screen_create()
 {
-    tools_screen = lv_obj_create(NULL);
+    tools_screen = owned_screen_create("Tools Manager","Tools");
     lv_obj_set_style_bg_color(tools_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(tools_screen, 0, LV_PART_MAIN);
 
@@ -1713,7 +1714,7 @@ lv_obj_t* policy_button(lv_obj_t* parent,const char* text,lv_event_cb_t cb){
 }
 void tools_manager_show(){
     if(!policy_screen){
-        policy_screen=lv_obj_create(nullptr);
+        policy_screen=owned_screen_create("Tools Manager","Tools Manager");
         lv_obj_add_event_cb(policy_screen,[](lv_event_t*){
             lv_obj_clean(policy_list);std::vector<PolicyChoice>().swap(policy_choices);
         },LV_EVENT_SCREEN_UNLOADED,nullptr);

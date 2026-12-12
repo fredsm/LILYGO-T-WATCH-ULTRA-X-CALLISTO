@@ -1,3 +1,4 @@
+#include "../../src/screen_owner.h"
 #include "manager_screen.h"
 #include "tool_policy.h"
 #include "platform_hooks.h"
@@ -220,7 +221,7 @@ void rebuild(){
     action("Reload local state",{Action::Load});
 }
 void create(){
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("Add-on Manager","Add-on Manager");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_border_width(screen,0,0);
     lv_obj_set_style_pad_all(screen,0,0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,64,0);
     lv_obj_set_style_pad_row(screen,12,0);

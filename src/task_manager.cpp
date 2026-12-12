@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "nfc_reader_manager.h"
 #include "subghz_manager.h"
 #include "ble_pair_audit.h"
@@ -221,7 +222,7 @@ static void on_gesture(lv_event_t* e){
 }
 void task_manager_create(){
     if(s_screen)return;
-    s_screen=lv_obj_create(nullptr);
+    s_screen=owned_screen_create("Task Manager","Task Manager");
     lv_obj_set_style_bg_color(s_screen,lv_color_black(),0);
     lv_obj_set_style_bg_opa(s_screen,LV_OPA_COVER,0);
     lv_obj_clear_flag(s_screen,LV_OBJ_FLAG_SCROLLABLE);

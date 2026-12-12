@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
 #endif
@@ -406,7 +407,7 @@ void show_keypad() {
     clear_entry();
     refresh_unlock_time(true);
     main_loop_request_lvgl_priority(8);
-    lv_screen_load(unlock_screen);
+    screen_owner_set(unlock_screen,"","Lock");lv_screen_load(unlock_screen);
 }
 }
 
@@ -539,7 +540,7 @@ void pin_settings_show_from(void (*return_to)()){
         if(lv_obj_check_type(child,&lv_button_class))lv_obj_clear_state(child,LV_STATE_DISABLED);
     }
     main_loop_request_lvgl_priority(8);
-    lv_screen_load(pin_screen);
+    auto owner=screen_owner_get(lv_screen_active());screen_owner_set(pin_screen,owner.tool,"PIN Settings");lv_screen_load(pin_screen);
 }
 bool pin_settings_back(){
     if(!pin_settings_is_active())return false;
@@ -557,7 +558,7 @@ bool pin_challenge_show(const char* heading,void (*complete)(bool)){
     lv_label_set_text(challenge_title,heading);
     challenge_clear();challenge_done=complete;
     lv_label_set_text(challenge_prompt,"Enter watch PIN");
-    lv_screen_load(challenge_screen);return true;
+    auto owner=screen_owner_get(lv_screen_active());screen_owner_set(challenge_screen,owner.tool,"PIN Challenge");lv_screen_load(challenge_screen);return true;
 }
 bool pin_challenge_back(){
     if(!challenge_done||lv_screen_active()!=challenge_screen)return false;

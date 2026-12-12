@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "onboarding.h"
 #include <Preferences.h>
 
@@ -61,7 +62,7 @@ static void on_accept(lv_event_t *)
 
 void onboarding_screen_create()
 {
-    screen = lv_obj_create(NULL);
+    screen = owned_screen_create("Settings","Onboarding");
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
