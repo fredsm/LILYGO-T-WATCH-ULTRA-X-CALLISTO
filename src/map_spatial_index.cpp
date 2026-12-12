@@ -55,7 +55,7 @@ unsigned zoom_candidate_count(const SpatialIndex& index,int zoom){
 bool intersects_tile(const SpatialPack& p,TileKey key){
     TileBounds bounds{};return tile_bounds(key,bounds)&&intersects(p,key.z,bounds);
 }
-bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules){
+bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules,IndexContinue keep_going){
     out.count=0;out.buckets_ready=false;out.metadata=Metadata{};out.truncated=false;out.missing=false;
     if(!collection_count(scope)){prepare_zoom_buckets(out);return true;}
     auto* memory=storage_allocate(sizeof(LibraryIndex));
@@ -63,18 +63,20 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
     if(memory){
         auto* library=new(memory) LibraryIndex{};
         // Rescan names and bounded identities, reusing unchanged metadata.
-        indexed=refresh_library_index(*library,false,nullptr,&scope)&&!library->truncated&&load_active_index(scope,rules,*library,out);
+        indexed=refresh_library_index(*library,false,nullptr,&scope,keep_going)&&!library->truncated&&load_active_index(scope,rules,*library,out);
         std::free(library);
     }
     // Preserve scoped discovery when the full library exceeds its budget,
     // or persistent index allocation fails.
+    if(keep_going&&!keep_going())return false;
     if(!indexed){
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
     if(!catalog)return false;new(catalog) ScopedCatalog{};
-    scan_scope(scope,*catalog);
+    scan_scope(scope,*catalog,true,keep_going);
     out.truncated=catalog->truncated;out.missing=catalog->missing;
     bool center_primary=false;
     for(unsigned i=0;i<catalog->count;++i){
+        if(keep_going&&!keep_going()){std::free(catalog);return false;}
         const auto& layer=catalog->layers[i];if(layer.kind!=LayerKind::Archive)continue;
         const auto rule=rules?layer_rule(*rules,layer.path):LayerRule{};if(!rule.enabled)continue;
         Archive a;if(!a.open_path(layer.path))continue;
@@ -98,6 +100,7 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
     }
     catalog->~ScopedCatalog();std::free(catalog);
     }
+    if(keep_going&&!keep_going())return false;
     // Legacy XYZ is eligible only if the root was included and raster allowed.
     bool root=!std::strcmp(scope.primary,"/map");
     for(unsigned i=0;i<scope.count;++i)root|=!std::strcmp(scope.additional[i],"/map");
