@@ -472,7 +472,7 @@ static bool detect_zooms(){
     maps::Metadata meta;
     maps::Scope scope;
     scoped_metadata_wait=false;scoped_metadata_error=false;
-    if(media_available&&!maps::scope_index_metadata(meta,media_generation)){
+    if(media_available&&!maps::scope_index_paused()&&!maps::scope_index_metadata(meta,media_generation)){
         scoped_metadata_error=maps::scope_index_failed(media_generation);
         if(!scoped_metadata_error){maps::request_scope_index(media_generation);scoped_metadata_wait=!maps::scope_index_metadata(meta,media_generation);scoped_metadata_error=maps::scope_index_failed(media_generation);if(scoped_metadata_error)scoped_metadata_wait=false;}
     }
@@ -521,6 +521,7 @@ static void update_tile_status(){
     else if(online_configured&&!media_available&&!online_policy_ready)message="Online blocked by radio / Internet policy";
     else if(scoped_metadata_wait&&!zoom_levels)message="Indexing selected maps...";
     else if(!zoom_levels&&maps::overlay_scene()&&maps::overlay_scene()->files)message=nullptr;
+    else if(!zoom_levels&&maps::scope_index_paused())message="Map indexing stopped\nReopen Maps to resume";
     else if(!zoom_levels&&scoped_metadata_error)message="Map SD scan failed\nCheck card; reopen Maps to retry";
     else if(!zoom_levels)message="No maps on SD\nAdd files to /maps/mapsdata";
     else if(waiting_tiles)message="Loading map tiles...";
@@ -770,7 +771,7 @@ static void overlay_tick(){
     if(overlay_generation!=stats.media_generation||(!stats.accepting&&overlay_requested)){
         route_reset();maps::overlay_cancel();overlay_requested=false;overlay_generation=stats.media_generation;if(overlay_layer)lv_obj_invalidate(overlay_layer);
     }
-    if(!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&media_available&&!scoped_metadata_wait&&!scoped_metadata_error&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
+    if(!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&media_available&&!maps::scope_index_paused()&&!scoped_metadata_wait&&!scoped_metadata_error&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
         overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);if(!overlay_requested)overlay_retry_at=millis()+2000;
     }
 }
@@ -1658,8 +1659,8 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){secondary_screen=nullptr;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Create Maps screen");if(secondary_screen)map_screen_stop();service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}gps_manager_acquire(GpsClient::Map);show_map();}
+void map_screen_show(){maps::resume_scope_index();secondary_screen=nullptr;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;maps::resume_scope_index();crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Create Maps screen");if(secondary_screen)map_screen_stop();service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}gps_manager_acquire(GpsClient::Map);show_map();}
 bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(map_modal){map_modal_close();return true;}if(picking){picking=false;refresh(false);return true;}if(calculate_panel){if(!maps::route_job_pending()&&!service_calculate_pending){if(calculate_edit){calculate_edit=false;calculate_render();return true;}if(routing_settings){routing_settings=false;calculate_render();return true;}if(named_manager){if(named_edit!=NamedEdit::None){named_edit=NamedEdit::None;calculate_render();return true;}if(named_selected[0]){named_selected[0]=0;calculate_render();return true;}named_clear();calculate_render();return true;}}service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculate_close();return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
     auto caller=service_caller;service_session=service_view_only=false;
     if(service_epoch!=vault::session_epoch()){gps_tools_return();return true;}
