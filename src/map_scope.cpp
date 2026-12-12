@@ -182,16 +182,19 @@ bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_
     auto* h=reinterpret_cast<SettingsHeader*>(buf);
     auto* r=buf+sizeof(SettingsHeader);
     size_t rule_size=n-sizeof(SettingsHeader);bool full=h->magic==0x4d415032;
-    MapProfileConfig extra{};
-    if(full){if(rule_size<sizeof(extra)+2)ok=false;else{rule_size-=sizeof(extra);std::memcpy(&extra,r+rule_size,sizeof(extra));if(!valid_profile_config(extra))ok=false;}}
+    MapProfileConfig* extra=nullptr;
+    if(ok&&full){if(rule_size<sizeof(MapProfileConfig)+2)ok=false;else{
+        rule_size-=sizeof(MapProfileConfig);extra=static_cast<MapProfileConfig*>(storage_allocate(sizeof(MapProfileConfig)));
+        if(!extra)ok=false;else{new(extra) MapProfileConfig{};std::memcpy(extra,r+rule_size,sizeof(*extra));if(!valid_profile_config(*extra))ok=false;}
+    }}
     if(ok){
         const uint32_t expected=h->checksum;h->checksum=0;
         ok=(full||h->magic==0x4d415031)&&h->size==n&&checksum(buf,n)==expected&&valid_scope(h->scope)&&
             decode_rules(r,rule_size,nullptr)&&std::memchr(h->name,0,sizeof(h->name));
     }
-    if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,rule_size,rules);if(extended)*extended=full;if(config&&full)*config=extra;
+    if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,rule_size,rules);if(extended)*extended=full;if(config&&full)*config=*extra;
         if(name&&cap)std::snprintf(name,cap,"%s",h->name);}
-    std::free(buf);return ok;
+    std::free(extra);std::free(buf);return ok;
 }
 bool write_record(const char* key,const char* name,const Scope& scope,const LayerRules& rules,const MapProfileConfig* config){
     if(!valid_scope(scope)||!valid_rules(rules)||(config&&!valid_profile_config(*config)))return false;

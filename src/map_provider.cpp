@@ -11,6 +11,7 @@ public:
     bool available() override {return SD.exists("/map");}
     Metadata metadata() override {
         Metadata meta;
+    if(!SD.exists("/map"))return meta;
     for(int z=0;z<=18;z++){
         char path[24];snprintf(path,sizeof(path),"/map/%d",z);
         if(SD.exists(path))meta.zoom_levels|=1u<<z;

@@ -1,5 +1,8 @@
 #include "map_online_config.h"
 #include "map_profile_config.h"
+#include "storage_manager.h"
+#include <cstdlib>
+#include <new>
 #include <Preferences.h>
 #include <cstring>
 #include <cstdio>
@@ -64,7 +67,7 @@ bool valid_online_config(const OnlineConfig& c){
 }
 bool load_online_provider(unsigned slot,OnlineConfig& c){
     c=OnlineConfig{};if(slot>=online_provider_count)return false;if(slot)c.selected=0;
-    if(!slot){MapProfileConfig profile;if(load_active_profile_config(profile)){c=profile.online;return true;}}
+    if(!slot){auto* p=static_cast<MapProfileConfig*>(storage_allocate(sizeof(MapProfileConfig)));if(p){new(p) MapProfileConfig{};bool ok=load_active_profile_config(*p);if(ok)c=p->online;std::free(p);if(ok)return true;}}
     Preferences p;if(!p.begin("map-online",true))return false;
     const char* key=slot?"provider2":"config";const size_t n=p.getBytesLength(key);
     const bool known=n==sizeof(c)||n==offsetof(OnlineConfig,auth)||n==offsetof(OnlineConfig,role)||n==offsetof(OnlineConfig,type)||n==offsetof(OnlineConfig,cache_enabled);

@@ -1,6 +1,7 @@
 #include "map_overlay_loader.h"
 #include "map_scope.h"
 #include "storage_manager.h"
+#include <SD.h>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -13,16 +14,23 @@ std::atomic<uint32_t> revision{1};
 std::atomic<bool> done{false};
 bool pending=false,ok=false;
 uint32_t submitted=0,generation=0;
-struct Job{Scope scope;uint32_t revision;};
+struct Job{Scope scope;uint32_t revision;bool configured=false;};
 bool work(const char*,const void* payload,size_t size){
     if(size!=sizeof(Job))return false;
     auto& job=*static_cast<const Job*>(payload);
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
     auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));
-    auto* data=static_cast<GpxData*>(storage_allocate(sizeof(GpxData)));
-    if(!catalog||!rules||!data){std::free(catalog);std::free(rules);std::free(data);return false;}
-    new(catalog) ScopedCatalog{};new(rules) LayerRules{};new(data) GpxData{};
-    bool scanned=false;{StorageAccess lease;if(lease){scan_scope(job.scope,*catalog);scanned=true;}}
+    GpxData* data=nullptr;
+    if(!catalog||!rules){std::free(catalog);std::free(rules);return false;}
+    new(catalog) ScopedCatalog{};new(rules) LayerRules{};
+    bool scanned=false;{StorageAccess lease;if(lease){
+        if(job.configured)scan_scope(job.scope,*catalog,false);
+        else {Scope scope;clear_collections(scope);set_collection(scope,map_data_root,true);if(SD.exists(legacy_map_root))set_collection(scope,legacy_map_root,true);scan_scope(scope,*catalog,false);}
+        scanned=true;
+    }}
+    bool has_overlay=false;for(unsigned i=0;i<catalog->count;++i)if(catalog->layers[i].kind!=LayerKind::Archive){has_overlay=true;break;}
+    if(!has_overlay){staging->truncated=catalog->truncated||catalog->missing;std::free(rules);std::free(catalog);return scanned&&job.revision==revision.load();}
+    data=static_cast<GpxData*>(storage_allocate(sizeof(GpxData)));if(!data){std::free(rules);std::free(catalog);return false;}new(data) GpxData{};
     load_layer_rules(*rules);
     if(scanned){
         staging->truncated=catalog->truncated||catalog->missing;
@@ -54,7 +62,7 @@ bool overlay_request(uint32_t gen){
     auto* p=storage_allocate(sizeof(OverlayScene));if(!p)return false;
     staging=new(p) OverlayScene{};
     auto* mem=storage_allocate(sizeof(Job));if(!mem){std::free(staging);staging=nullptr;return false;}
-    auto* job=new(mem) Job{};load_scope(job->scope);job->revision=revision.load();
+    auto* job=new(mem) Job{};job->configured=load_scope(job->scope);job->revision=revision.load();
     submitted=job->revision;generation=gen;pending=true;done.store(false,std::memory_order_relaxed);
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,gen,complete)){pending=false;std::free(staging);staging=nullptr;return false;}
     return true;

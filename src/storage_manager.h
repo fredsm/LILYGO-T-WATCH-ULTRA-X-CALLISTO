@@ -25,6 +25,8 @@ void storage_recovery_finish(bool mount_ok=true);
 bool storage_recovery_request_retry();
 bool storage_recovery_take_retry();
 void storage_init(bool media);
+// Idempotent repair of the modern Maps tree; caller is in a storage job.
+bool storage_ensure_map_folders();
 void* storage_allocate(size_t bytes); // free() compatible (>=1 KiB: PSRAM only, may return null)
 bool storage_submit_owned(const char* path, void* data, size_t bytes, StorageJobFn fn);
 bool storage_submit_write(const char* path, const void* data, size_t bytes, StorageMode mode);

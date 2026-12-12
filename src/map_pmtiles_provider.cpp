@@ -161,6 +161,7 @@ TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncodi
     file.close();return status;
 }
 Metadata offline_metadata(){
+    if(!SD.exists("/map"))return Metadata{};
     const auto packed=pmtiles_metadata();
     auto legacy=legacy_png_provider().metadata();
     legacy.zoom_levels|=packed.zoom_levels;

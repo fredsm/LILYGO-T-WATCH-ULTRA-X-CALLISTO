@@ -113,6 +113,24 @@ bool usage_job(const char*,const void*,size_t){
     if(media && total){usage.total=total;usage.used=used;usage.valid=true;}
     return total!=0;
 }
+bool ensure_map_dirs(){
+    // Parent-first, idempotent, never format/delete/overwrite user files.
+    static const char* const dirs[]={"/maps","/maps/mapsdata","/maps/index",
+        "/maps/index/routing","/maps/index/search","/maps/cache",
+        "/maps/savedplaces","/maps/routes"};
+    bool ok=true;
+    for(const char* dir:dirs){
+        if(!SD.exists(dir)){if(!SD.mkdir(dir))ok=false;}
+        else{
+#ifdef TWATCH_SIMULATOR
+            if(!sim_sd_dirs.count(dir))ok=false;
+#else
+            auto f=SD.open(dir,FILE_READ);if(!f||!f.isDirectory())ok=false;f.close();
+#endif
+        }
+    }
+    return ok;
+}
 bool initialize_sd_folders_impl(bool verify_existing){
     // Existing names/casing are kept for compatibility with all built-in tools.
     // /map is intentionally not created: its presence signals installed map tiles.
@@ -134,7 +152,7 @@ bool initialize_sd_folders_impl(bool verify_existing){
 #endif
         }
     }
-    return ok;
+    return ensure_map_dirs()&&ok;
 }
 void initialize_sd_folders(){StorageAccess access;if(access)initialize_sd_folders_impl(false);}
 bool ensure_parent(const char* path){
@@ -268,6 +286,7 @@ void storage_init(bool present){
     if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",8192,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
 }
+bool storage_ensure_map_folders(){StorageAccess access;return access&&ensure_map_dirs();}
 void* storage_allocate(size_t bytes){
     if(!bytes || bytes>budget)return nullptr;
 #ifdef TWATCH_SIMULATOR

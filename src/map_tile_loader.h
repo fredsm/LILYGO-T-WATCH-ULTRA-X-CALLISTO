@@ -17,6 +17,7 @@ void cancel_tiles();
 bool request_scope_index(uint32_t generation);
 bool scope_index_metadata(Metadata& out,uint32_t generation);
 bool scope_index_pending();
+bool scope_index_failed(uint32_t generation);
 void invalidate_scope_index();
 void supersede_tile();
 }

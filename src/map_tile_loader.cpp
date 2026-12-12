@@ -5,6 +5,7 @@
 #include "map_spatial_index.h"
 #include "map_vector_renderer.h"
 #include "storage_manager.h"
+#include <SD.h>
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -14,13 +15,15 @@
 namespace maps {
 namespace {
 struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;bool overlays_only=false,vector_basemap=false;};
-struct IndexJob {Scope scope;uint32_t generation,revision;};
+struct IndexJob {Scope scope;uint32_t generation,revision;bool configured=false;};
 SpatialIndex* spatial=nullptr;
 Scope* active_scope=nullptr;
 std::atomic<uint32_t> scope_revision{1};
 uint32_t index_revision=0,index_generation=0;
 std::atomic<bool> index_done{false};
-bool index_pending=false,index_ok=false,index_ready=false;
+bool index_pending=false,index_ok=false,index_ready=false,index_failed=false;
+bool worker_scoped=false,published_scoped=false;
+Metadata worker_metadata;
 Metadata published_metadata;
 uint32_t published_generation=0,published_revision=0;
 bool root_xyz(const Scope& scope){
@@ -32,20 +35,32 @@ bool root_xyz(const Scope& scope){
 bool index_work(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(IndexJob))return false;
     const auto& job=*static_cast<const IndexJob*>(payload);
+    index_generation=job.generation;index_revision=job.revision;worker_scoped=false;worker_metadata=Metadata{};
     StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
+    if(!storage_ensure_map_folders())return false;
+    // Preserve legacy selected-archive and XYZ behavior on existing cards.
+    // No configured collection and no legacy tiles: discover modern map data.
+    if(!job.configured&&SD.exists(legacy_map_root)){
+        worker_metadata=offline_metadata();
+        if(worker_metadata.zoom_levels)return true;
+    }
     if(!spatial){auto* p=storage_allocate(sizeof(SpatialIndex));if(!p)return false;spatial=new(p) SpatialIndex{};}
     if(!active_scope){auto* p=storage_allocate(sizeof(Scope));if(!p)return false;active_scope=new(p) Scope{};}
     auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!rules)return false;
     new(rules) LayerRules{};load_layer_rules(*rules);
-    bool ok=build_spatial_index(job.scope,*spatial,rules);std::free(rules);
-    if(ok){*active_scope=job.scope;index_generation=job.generation;index_revision=job.revision;}
+    *active_scope=job.scope;
+    if(!job.configured){clear_collections(*active_scope);set_collection(*active_scope,map_data_root,true);if(SD.exists(legacy_map_root))set_collection(*active_scope,legacy_map_root,true);}
+    bool ok=build_spatial_index(*active_scope,*spatial,rules);std::free(rules);
+    if(ok){worker_metadata=spatial->metadata;worker_scoped=true;}
     return ok;
 }
 void index_complete(bool ok){index_ok=ok;index_done.store(true,std::memory_order_release);}
 void collect_index(){
     if(!index_pending||!index_done.load(std::memory_order_acquire))return;
-    index_pending=false;index_ready=index_ok&&index_revision==scope_revision.load()&&index_generation==storage_stats().media_generation;
-    if(index_ready){published_metadata=spatial->metadata;published_generation=index_generation;published_revision=index_revision;}
+    index_pending=false;bool current=index_revision==scope_revision.load()&&index_generation==storage_stats().media_generation;
+    index_ready=index_ok&&current;index_failed=!index_ok&&current;
+    if(current){published_generation=index_generation;published_revision=index_revision;}
+    if(index_ready){published_metadata=worker_metadata;published_scoped=worker_scoped;}
 }
 
 std::atomic<uint32_t> epoch{1};
@@ -170,7 +185,7 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     if(pending)return false;
     collect_index();
     // The active scope is loaded during metadata discovery; avoid NVS reads per tile.
-    const bool scoped=index_ready&&published_revision==scope_revision.load()&&published_generation==generation;
+    const bool scoped=index_ready&&published_scoped&&published_revision==scope_revision.load()&&published_generation==generation;
     if(base&&!scoped)return false;
     Scope scope;if(!scoped&&load_scope(scope))return false;
     if(scoped&&(!index_ready||published_generation!=generation||published_revision!=scope_revision.load()))return false;
@@ -217,11 +232,11 @@ void supersede_tile(){
 bool request_scope_index(uint32_t generation){
     collect_index();
     if(index_pending||pending)return false;
-    Scope scope;if(!load_scope(scope))return false;
     if(index_ready&&published_generation==generation&&published_revision==scope_revision.load())return true;
+    if(index_failed&&published_generation==generation&&published_revision==scope_revision.load())return false;
     auto* job=static_cast<IndexJob*>(storage_allocate(sizeof(IndexJob)));if(!job)return false;
-    new(job) IndexJob{scope,generation,scope_revision.load()};
-    index_pending=true;index_ready=false;index_done.store(false,std::memory_order_relaxed);
+    new(job) IndexJob{};job->configured=load_scope(job->scope);job->generation=generation;job->revision=scope_revision.load();
+    index_pending=true;index_ready=false;index_failed=false;index_done.store(false,std::memory_order_relaxed);
     if(!storage_submit_owned_completion("/map",job,sizeof(IndexJob),index_work,generation,index_complete)){index_pending=false;return false;}
     return true;
 }
@@ -230,7 +245,8 @@ bool scope_index_metadata(Metadata& out,uint32_t generation){
     out=published_metadata;return true;
 }
 bool scope_index_pending(){collect_index();return index_pending;}
+bool scope_index_failed(uint32_t generation){collect_index();return index_failed&&published_generation==generation&&published_revision==scope_revision.load();}
 void invalidate_scope_index(){
-    scope_revision.fetch_add(1,std::memory_order_acq_rel);index_ready=false;cancel_tiles();
+    scope_revision.fetch_add(1,std::memory_order_acq_rel);index_ready=false;index_failed=false;cancel_tiles();
 }
 }

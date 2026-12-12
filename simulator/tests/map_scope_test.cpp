@@ -9,6 +9,9 @@
 using namespace maps;
 int main(){
     sim::hardware.sd_ready=true;storage_init(true);
+    for(const char* p:{"/maps","/maps/mapsdata","/maps/index","/maps/index/routing","/maps/index/search","/maps/cache","/maps/savedplaces","/maps/routes"})CHECK(SD.exists(p));
+    CHECK(!SD.exists("/map"));CHECK(storage_ensure_map_folders());
+    sim_sd_dirs.erase("/maps/mapsdata");CHECK(storage_ensure_map_folders()&&SD.exists("/maps/mapsdata"));
     for(const char* p:{"/map/USA/NC/a.pmtiles","/map/USA/NC/Blue Ridge/b.pmtiles.parts","/map/USA/NC/Blue Ridge/b.pmtiles.000","/map/USA/NC/Blue Ridge/hike.gpx","/map/USA/NC/Blue Ridge/camp.geojson","/map/USA/SC/c.pmtiles","/map/World/world.pmtiles","/map/India/i.pmtiles","/map/12/1/2.png"}){
         auto file=SD.open(p,FILE_WRITE);CHECK(bool(file));file.close();
     }

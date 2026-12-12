@@ -99,6 +99,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
     auto* mem=storage_allocate(sizeof(ScopedCatalog));if(!mem){std::free(previous);return false;}auto* scan=new(mem) ScopedCatalog{};
     // Each root has its own bounded discovery budget. No tile directories read.
     for(const char* root:{map_data_root,legacy_map_root}){
+        if(!SD.exists(root))continue;
         Scope scope;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);
         scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
         for(unsigned i=0;i<scan->count;++i){
