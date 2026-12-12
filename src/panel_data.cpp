@@ -61,7 +61,7 @@ void erase_result(){wipe(result.body);result=PanelReply{};}
 void quote(std::string& out,const std::string& s){out+='"';for(unsigned char c:s){if(c=='"'||c=='\\'){out+='\\';out+=char(c);}else if(c<32){char b[7];snprintf(b,sizeof(b),"\\u%04x",unsigned(c));out+=b;}else out+=char(c);}out+='"';}
 void field(std::string& out,const char* name,const std::string& s){out+=',';quote(out,name);out+=':';quote(out,s);}
 void num(std::string& out,const char* name,uint64_t v){out+=',';quote(out,name);out+=':';out+=std::to_string(v);}
-void boolean(std::string& out,const char* name,bool v){out+=',';quote(out,name);out+=v?":true":":false";}
+void json_boolean(std::string& out,const char* name,bool v){out+=',';quote(out,name);out+=v?":true":":false";}
 bool live(const Job& j){return j.epoch==epoch.load(std::memory_order_acquire)&&j.generation==storage_stats().media_generation;}
 bool vault_op(Op op){return op>=Op::VaultList;}
 bool vault_live(const Job& j){return live(j)&&vault::state()==vault::State::Unlocked&&vault::session_epoch()==j.vault_epoch;}
@@ -135,9 +135,9 @@ __attribute__((noinline)) PanelReply browse(const std::string& p,size_t page){
         if(!segment(name))return true;
         auto full=joined(p,name);bool blocked=!path_ok(full,false);
         if(skip){--skip;return true;}if(count>=32){more=true;return false;}
-        if(count++)s+=',';s+="{\"name\":";quote(s,name);boolean(s,"directory",dir);boolean(s,"protected",blocked);boolean(s,"writable",path_ok(full,true,false));num(s,"size",blocked?0:size);s+='}';return true;
+        if(count++)s+=',';s+="{\"name\":";quote(s,name);json_boolean(s,"directory",dir);json_boolean(s,"protected",blocked);json_boolean(s,"writable",path_ok(full,true,false));num(s,"size",blocked?0:size);s+='}';return true;
     };
-    if(p=="/Backups"&&!SD.exists(p.c_str())){s+="]";boolean(s,"more",false);s+='}';return r;}
+    if(p=="/Backups"&&!SD.exists(p.c_str())){s+="]";json_boolean(s,"more",false);s+='}';return r;}
     if(!path_ok(p,false)||!directory(p))return response(403,"Folder not shared or unavailable");
     else{
 #ifdef TWATCH_SIMULATOR
@@ -151,7 +151,7 @@ __attribute__((noinline)) PanelReply browse(const std::string& p,size_t page){
         }dir.close();
 #endif
     }
-    s+=']';boolean(s,"more",more);s+='}';return r;
+    s+=']';json_boolean(s,"more",more);s+='}';return r;
 }
 bool remove_empty(const std::string& path){
     if(!directory(path))return SD.remove(path.c_str());
@@ -432,8 +432,8 @@ __attribute__((noinline)) PanelReply cards(const Job& j,const std::vector<std::s
         size_t page=0;if(!number(a[0],3,page))return response(400,"Invalid page");
         std::vector<idwallet::Entry> all;if(!idwallet::list(all))return response(503,"IDWallet unavailable");
         PanelReply r;auto& s=r.body;s="{\"entries\":[";size_t count=0;
-        for(size_t i=page*24;i<all.size()&&i<(page+1)*24;++i){auto& e=all[i];if(count++)s+=',';s+="{\"id\":";quote(s,e.id);field(s,"name",e.sensitive?"Sensitive card":e.name);boolean(s,"sensitive",e.sensitive);boolean(s,"favorite",e.favorite);s+='}';}
-        s+=']';boolean(s,"more",all.size()>(page+1)*24);s+='}';return r;
+        for(size_t i=page*24;i<all.size()&&i<(page+1)*24;++i){auto& e=all[i];if(count++)s+=',';s+="{\"id\":";quote(s,e.id);field(s,"name",e.sensitive?"Sensitive card":e.name);json_boolean(s,"sensitive",e.sensitive);json_boolean(s,"favorite",e.favorite);s+='}';}
+        s+=']';json_boolean(s,"more",all.size()>(page+1)*24);s+='}';return r;
     }
     if(j.op==Op::CardImport&&a.size()==1&&a[0].compare(0,7,"/Panel/")==0&&path_ok(a[0],true,false)){
         auto cancelled=[](void* data){return !live(*static_cast<const Job*>(data));};
@@ -443,7 +443,7 @@ __attribute__((noinline)) PanelReply cards(const Job& j,const std::vector<std::s
     }
     idwallet::Entry entry;entry.id=a[0];
     if(j.op==Op::CardRead&&a.size()==1){idwallet::Card c;if(!idwallet::read(entry,c,j.approved&&millis()-j.approved_at<approval_lifetime))return response(403,"Card unavailable or sensitive");
-        PanelReply r;auto& s=r.body;s="{\"id\":";quote(s,c.entry.id);field(s,"name",c.entry.name);field(s,"category",c.category);field(s,"number",c.number);field(s,"barcode",c.barcode);field(s,"type",c.type);field(s,"note",c.note);field(s,"expiry",c.expiry);field(s,"encoding",c.encoding);num(s,"color",c.entry.color);boolean(s,"favorite",c.entry.favorite);boolean(s,"sensitive",c.entry.sensitive);s+='}';return r;
+        PanelReply r;auto& s=r.body;s="{\"id\":";quote(s,c.entry.id);field(s,"name",c.entry.name);field(s,"category",c.category);field(s,"number",c.number);field(s,"barcode",c.barcode);field(s,"type",c.type);field(s,"note",c.note);field(s,"expiry",c.expiry);field(s,"encoding",c.encoding);num(s,"color",c.entry.color);json_boolean(s,"favorite",c.entry.favorite);json_boolean(s,"sensitive",c.entry.sensitive);s+='}';return r;
     }
     if(j.op==Op::CardDelete&&a.size()==1)return response(live(j)&&idwallet::remove(entry,false)?200:403,"Delete non-sensitive card");
     if(j.op==Op::CardSave&&a.size()==12){
@@ -628,7 +628,7 @@ PanelReply panel_binary_submit(void* buffer){
 }
 PanelReply panel_binary_status(){
     
-    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":binary_failed.load()?"failed":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());r.body+='}';return r;
+    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":binary_failed.load()?"failed":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));json_boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());r.body+='}';return r;
 }
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
