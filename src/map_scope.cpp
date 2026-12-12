@@ -60,15 +60,17 @@ void add_layer(ScopedCatalog& out,const char* path,bool primary,bool inspect_hea
     auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=kind;item.primary=primary;
     if(inspect_headers&&kind==LayerKind::Archive){Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;if(a.open_path(normalized)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;}
 }
-void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited,bool inspect_headers){
+void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited,bool inspect_headers,IndexContinue keep_going){
+    if(keep_going&&!keep_going())return;
     if(depth>8||visited>=2048){out.truncated=true;return;}++visited;
     if(!children(folder,[&](const char* name,bool dir){
+        if(keep_going&&!keep_going())return;
         if(!segment(name,std::strlen(name)))return;
         char path[scope_path_capacity];if(!join(folder,name,path)){out.truncated=true;return;}
         if(dir){
             // The existing root XYZ tree is not a set of map folders.
             if(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return;
-            walk(path,primary,depth+1,out,visited,inspect_headers);
+            walk(path,primary,depth+1,out,visited,inspect_headers,keep_going);
         }else add_layer(out,path,primary,inspect_headers);
     }))out.missing=true;
 }
@@ -283,7 +285,7 @@ bool list_folders(const char* folder,unsigned page,FolderPage& out){
         std::snprintf(out.names[out.count++],80,"%s",name);
     });
 }
-bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers){
+bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,IndexContinue keep_going){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
     unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited,inspect_headers);
     for(unsigned i=0;i<scope.count;++i){
@@ -292,6 +294,6 @@ bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers){
         if(!covered)walk(scope.additional[i],false,0,out,visited,inspect_headers);
     }
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
-    return !out.missing;
+    return (!keep_going||keep_going())&&!out.missing;
 }
 }
