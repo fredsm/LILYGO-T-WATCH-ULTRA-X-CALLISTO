@@ -172,6 +172,17 @@ function backupsView(){
  },false);
  view.append(button('Create backup on watch',()=>work(async()=>{let result=await api('backup/create','');list.replaceChildren(node('p',result.name?'Saved '+result.name+'. Select List backups to refresh.':'Backup created. Select List backups to refresh.'))},false)),button('List backups / Refresh',()=>{backupPage=0;load()}),file,button('Upload backup',()=>work(async()=>{let f=file.files[0];if(!f||!/^[-a-zA-Z0-9_.]+\.twb$/.test(f.name)||f.name.includes('..')||f.name.startsWith('.')||f.size>12288)throw Error('Select a valid .twb file (max 12 KiB)');await uploadFile(f,'/Backups/'+f.name);list.replaceChildren(node('p','Upload complete. Select List backups to refresh.'))},false)),list);
 }
+async function sdPhysical(route){
+ await api('sd/'+route,route==='eject'?'EJECT SD CARD':'');
+ for(let i=0;i<30;i++){
+   await new Promise(r=>setTimeout(r,500));let s=await api('sd/status');
+   if(route==='eject'&&s.ejected){sdClipboard=null;folder='/';filePage=0;return}
+   if(route==='mount'&&s.accepting){sdClipboard=null;folder='/';filePage=0;return}
+   if(s.recovery)throw Error(s.recovery_reason);
+   if(route==='eject'&&!s.ejecting&&!s.ejected)throw Error('Eject did not complete. Do not remove card.');
+ }
+ throw Error('Operation not confirmed; refresh status before removing the card');
+}
 async function sdMaintenance(route,body=''){
  await api('sd/'+route,body);
  for(let i=0;i<180;i++){
@@ -184,9 +195,10 @@ let sdClipboard=null;
 function fmtBytes(n){return n>=1073741824?(n/1073741824).toFixed(2)+' GiB':n>=1048576?(n/1048576).toFixed(1)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B'}
 async function filesView(){
  let st=await api('sd/status');if(st.usage_pending){await new Promise(r=>setTimeout(r,250));st=await api('sd/status')}if(sdClipboard&&sdClipboard.generation!==st.generation)sdClipboard=null;
- let g=node('div',undefined,'grid');g.append(metric('SD card',st.recovery?'Recovery isolation':st.usb?'USB host owns card':st.media?'Mounted':'Unavailable'),metric('Capacity',st.usage_valid?fmtBytes(st.total):'—'),metric('Used',st.usage_valid?fmtBytes(st.used):'—'),metric('Free',st.usage_valid?fmtBytes(Math.max(0,st.total-st.used)):'—'));if(st.flash_total)g.append(metric('Internal flash (last measured)',fmtBytes(st.flash_used)+' / '+fmtBytes(st.flash_total)));view.append(g,node('p',st.status+(st.remount?' · waiting for remount':'')),node('p','Storage jobs: '+st.queued+' queued · '+st.local_users+' open handles · '+st.completed+' completed · '+st.failed+' failed · '+st.rejected+' rejected · '+st.max_job_ms+' ms max', 'muted'));
+ let g=node('div',undefined,'grid');g.append(metric('SD card',st.lifecycle||'Unavailable'),metric('Capacity',st.usage_valid?fmtBytes(st.total):'—'),metric('Used',st.usage_valid?fmtBytes(st.used):'—'),metric('Free',st.usage_valid?fmtBytes(Math.max(0,st.total-st.used)):'—'));if(st.flash_total)g.append(metric('Internal flash (last measured)',fmtBytes(st.flash_used)+' / '+fmtBytes(st.flash_total)));view.append(g,node('p',st.status+(st.remount?' · waiting for remount':'')),node('p','Storage jobs: '+st.queued+' queued · '+st.local_users+' open handles · '+st.completed+' completed · '+st.failed+' failed · '+st.rejected+' rejected · '+st.max_job_ms+' ms max', 'muted'));
+ if(st.ejecting||st.ejected){view.append(node('p',st.ejected?'Filesystem detached. You may remove the card.':'Preparing to eject. Do not remove the card.'));if(st.ejected)view.append(button('Mount / Remount SD Card',()=>work(()=>sdPhysical('mount'))));view.append(button('Refresh status',render));return}
  if(st.recovery){view.append(node('p',st.recovery_reason+'. Automatic mounting is paused to prevent a restart loop. Check the card and use Retry SD mount directly on the watch.','danger'),button('Refresh status',render));return}
- let controls=node('div');controls.append(button('Refresh usage',()=>work(()=>sdMaintenance('refresh'))),button('Initialize folders',()=>work(()=>sdMaintenance('initialize'))),button('Read/write health test',()=>work(()=>sdMaintenance('check'))));
+ let controls=node('div');if(st.accepting)controls.append(button('Safely Eject SD Card',()=>{if(confirm('Eject the physical SD card? Stop active SD tools and pause uploads first.'))work(()=>sdPhysical('eject'))}));controls.append(button('Refresh usage',()=>work(()=>sdMaintenance('refresh'))),button('Initialize folders',()=>work(()=>sdMaintenance('initialize'))),button('Read/write health test',()=>work(()=>sdMaintenance('check'))));
  controls.append(st.usb?button('Unmount USB',()=>{if(confirm('Have you safely ejected the SD card from the USB host?'))work(()=>sdMaintenance('usb/unmount','HOST EJECTED'))}):button('Mount USB storage',()=>{if(confirm('The USB host gets exclusive raw card access. Approve on the watch.'))work(()=>sdMaintenance('usb/mount'))}));
  controls.append(button('Format FAT32',()=>{if(prompt('This permanently erases ALL SD data, including Vault, IDs and backups. Type ERASE SD CARD to continue:')==='ERASE SD CARD')work(()=>sdMaintenance('format','ERASE SD CARD'))}));view.append(controls);
  view.append(button('Edit protected settings file',()=>work(async()=>{await approve('file','/Settings/settings.txt');let size=await job('stat','/Settings/settings.txt');await editTextFile('/Settings/settings.txt',Number(size))},false)));
