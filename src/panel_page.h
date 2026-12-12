@@ -97,13 +97,26 @@ function joined(p,n){return p==='/'?'/'+n:p+'/'+n}
 function parent(p){return p.slice(0,p.lastIndexOf('/'))||'/'}
 function base64url(buf){let s='';for(let x of new Uint8Array(buf))s+=String.fromCharCode(x);return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
 const uploadChunk=4608,downloadChunk=8192,fatMax=4294967295;
-async function drainBinary(){for(let deadline=Date.now()+120000;Date.now()<deadline;){let r=await request('data/upload/status');if(r.value==='ready')return;await new Promise(resolve=>setTimeout(resolve,20))}throw Error('Upload drain timeout')}
+function uploadProgress(written,total,t0,received=written,inflight=0){
+ let elapsed=Math.max(.001,(performance.now()-t0)/1000),rate=written/elapsed,eta=rate>0?Math.ceil((total-written)/rate):null;
+ let percent=total?Math.min(100,written/total*100):100;
+ msg.textContent='Uploading '+percent.toFixed(1)+'% — '+written+' / '+total+' bytes | '+(rate/1024).toFixed(1)+' KiB/s | ETA '+(eta===null?'--':Math.floor(eta/60)+'m '+eta%60+'s')+' | Queued '+Math.max(0,received-written)+' bytes ('+inflight+'/2)';
+}
+async function drainBinary(report){for(let deadline=Date.now()+120000;Date.now()<deadline;){let r=await request('data/upload/status'),s=r.value;if(report)report(s);if(s.state==='ready')return s;await new Promise(resolve=>setTimeout(resolve,20))}throw Error('Upload drain timeout')}
 async function uploadFile(file,path,overwrite=false){
  transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now();
- try{await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;
-    stage='write';let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?65536:uploadChunk;for(let off=0;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await request('data/upload/binary',new Blob([header,file.slice(off,off+block)]));if((off/block)%2===1)await drainBinary()}else await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));let sent=Math.min(off+block,file.size);msg.textContent='Uploading '+sent+' / '+file.size+' bytes — '+(sent/1024/Math.max(0.001,(performance.now()-t0)/1000)).toFixed(1)+' KiB/s'}
-    if(binary)await drainBinary();stage='publish';offset=file.size;await job('upload/end',path,file.size);
- }catch(e){if(started&&token){transferCanceled=false;try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}
+ let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?65536:uploadChunk;
+ let report=s=>uploadProgress(s.written,file.size,t0,s.received,s.inflight);
+ try{await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
+    stage='write';uploadProgress(0,file.size,t0);
+    for(let off=0;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
+      if(binary){let header=encodeURIComponent(path)+'\n'+off+'\n';await request('data/upload/binary',new Blob([header,file.slice(off,off+block)]));if((off/block)%2===1)await drainBinary(report)}
+      else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
+    }
+    if(binary){let s=await drainBinary(report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
+    if(transferCanceled)throw Error('Transfer cancelled');
+    stage='publish';offset=file.size;msg.textContent='Finalizing '+file.name+' — '+file.size+' bytes written';await job('upload/end',path,file.size);
+ }catch(e){if(started&&token){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}
 }
 
 async function readParts(path,size,consume){for(let off=0;off<size;off+=downloadChunk){if(transferCanceled)throw Error('Transfer cancelled');let bytes=new Uint8Array(await job('read/binary',path,off));if(bytes.length!==Math.min(downloadChunk,size-off))throw Error('File changed during transfer');await consume(bytes);msg.textContent='Downloading '+Math.min(off+downloadChunk,size)+' / '+size}}
