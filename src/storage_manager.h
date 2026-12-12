@@ -124,3 +124,8 @@ bool storage_eject_ready();
 void storage_eject_finish(bool success);
 bool storage_request_mount();
 bool storage_take_mount_request();
+
+// USB handover intent blocks new upload reservations until cancelled or claimed.
+bool storage_begin_usb_handover();
+bool storage_usb_handover_pending();
+void storage_cancel_usb_handover();
