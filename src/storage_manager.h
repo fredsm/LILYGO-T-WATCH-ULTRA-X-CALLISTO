@@ -48,6 +48,8 @@ using StorageCompletionFn=void(*)(bool);
 // Ordinary generation-checked FIFO job with completion (including cancellation).
 // Consumes data even on rejection; callback is invoked only for accepted jobs.
 bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
+// Only Panel upload control operations may enter exclusive maintenance while its reservation exists.
+bool storage_submit_upload_control_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion);
 bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
 bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
 // Nonexclusive SD Manager directory/create jobs still use the FIFO and
