@@ -19,5 +19,8 @@ bool scope_index_metadata(Metadata& out,uint32_t generation);
 bool scope_index_pending();
 bool scope_index_failed(uint32_t generation);
 void invalidate_scope_index();
+void stop_scope_index();
+void resume_scope_index();
+bool scope_index_paused();
 void supersede_tile();
 }
