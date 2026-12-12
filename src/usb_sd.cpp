@@ -38,6 +38,7 @@ static std::atomic<uint32_t> s_batch_clock{USB_SD_START_CLOCK_HZ},s_batch_lba{UI
 static std::atomic<uint8_t> s_batch_fault{0},s_single_fault{0};
 static std::atomic<bool> s_batch_phase{false},s_batch_paused{false};
 static UsbSdClockRecovery s_single_recovery; // worker only
+static uint32_t s_handover_started=0; // UI owner
 static std::atomic<uint32_t> s_mount_start{0},s_ready_ms{UINT32_MAX},s_first_read_ms{UINT32_MAX};
 static std::atomic<uint32_t> s_read_kib_s{0},s_write_kib_s{0},s_cache_hits{0},s_batch_reads{0},s_batch_fallbacks{0};
 // Only the serialized MSC task updates these totals; the UI resets them
@@ -409,11 +410,11 @@ void usb_sd_init()
     s_inited=true;
 }
 
-bool usb_sd_start()
+static bool start_export_now()
 {
     if(!tool_policy_enabled("SD Manager"))return false;
     if(!s_inited){s_fault.store(Fault::Init);return false;}
-    if(s_running.load()||usb_sd_preparing())return !s_stop_requested.load();
+    if(s_running.load()||s_preparing.load()||s_reconnecting.load())return !s_stop_requested.load();
     if(s_release_pending.load()||storage_usb_owned()||storage_needs_remount()||s_worker_alive.load())return false;
     free(s_cache);s_cache=nullptr;s_boot_lba.store(UINT32_MAX);s_probe.store(Probe::Idle);
     s_latched.store(false);s_consecutive_failures=0;s_raw_fault.store(0);s_write_token=0xff;s_write_clock=0;
@@ -470,8 +471,18 @@ bool usb_sd_start()
     return true;
 }
 
+bool usb_sd_start(){
+    if(!tool_policy_enabled("SD Manager")||!s_inited)return false;
+    if(storage_usb_handover_pending())return true;
+    if(storage_stats().upload_reserved){
+        if(!storage_begin_usb_handover())return false;
+        s_handover_started=millis();s_fault.store(Fault::None);return true;
+    }
+    return start_export_now();
+}
 void usb_sd_stop()
 {
+    if(storage_usb_handover_pending()){storage_cancel_usb_handover();return;}
     if(usb_sd_preparing()){s_stop_requested.store(true);return;}
     if(!s_running.load())return;
     s_stop_requested.store(true);
@@ -490,7 +501,7 @@ void usb_sd_confirm_ejected(){
 }
 bool usb_sd_media_present(){return s_running.load();}
 bool usb_sd_reconnecting(){return s_reconnecting.load();}
-bool usb_sd_preparing(){return s_preparing.load()||s_reconnecting.load();}
+bool usb_sd_preparing(){return storage_usb_handover_pending()||s_preparing.load()||s_reconnecting.load();}
 static void publish_medium(bool notify_change){
     const bool probed=s_empty_probed.exchange(false);
     s_media_changed.store(notify_change&&probed&&tud_mounted());
@@ -507,6 +518,12 @@ static bool physically_unplugged(){
 bool usb_sd_stop_pending(){return s_stop_requested.load()||s_release_pending.load();}
 void usb_sd_service()
 {
+    if(storage_usb_handover_pending()){
+        if(!tool_policy_enabled("SD Manager")||!storage_stats().media||uint32_t(millis()-s_handover_started)>=15000){storage_cancel_usb_handover();s_fault.store(Fault::Busy);}
+        else if(storage_idle()){
+            if(!start_export_now()){storage_cancel_usb_handover();s_fault.store(Fault::Busy);}
+        }
+    }
     if(s_preparing.load()){
         auto result=s_probe.load();
         if(result!=Probe::Running){
