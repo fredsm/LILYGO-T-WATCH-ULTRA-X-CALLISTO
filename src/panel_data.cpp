@@ -421,7 +421,7 @@ bool run(const char*,const void* data,size_t size){
         std::string prefix(j.body,second-j.body);
         if(!fields(prefix.c_str(),header.v)||header.v.size()!=2||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){result=response(403,"Invalid binary destination");return true;}
         size_t len=end-second-1;
-        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>max_upload-offset){result=response(409,"Binary upload offset or session mismatch");return true;}
+        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset){result=response(409,"Binary upload offset or session mismatch");return true;}
         StorageAccess access;if(!access){result=response(503,"SD unavailable");return true;}
         auto f=SD.open(staging,FILE_APPEND);bool ok=f&&f.size()==offset&&f.write(reinterpret_cast<const uint8_t*>(second+1),len)==len;f.flush();f.close();
         if(ok)upload.bytes+=len;result=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
@@ -443,7 +443,7 @@ void completed(bool success){if(!success){erase_result();result=response(409,"Op
 #ifndef TWATCH_SIMULATOR
 void vault_worker(void* arg){
     tw_memory::stack_enter(MemoryOwner::Panel,8192);
-    const size_t bytes=sizeof(Job)+static_cast<Job*>(arg)->body_size;bool ok=run("/",arg,bytes);encryption::clear(arg,bytes);free(arg);
+    const size_t needed=sizeof(Job)+static_cast<Job*>(arg)->body_size;const size_t bytes=needed<1024?1024:needed;bool ok=run("/",arg,bytes);encryption::clear(arg,bytes);free(arg);
     tw_memory::stack_leave(MemoryOwner::Panel,8192);completed(ok);vTaskDelete(nullptr);
 }
 #endif
@@ -526,7 +526,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
                 if(!approved&&!card_pin)return response(403,"Physical watch PIN approval required");
             }
         }
-        const size_t job_bytes=sizeof(Job)+body.size();
+        const size_t job_bytes=sizeof(Job)+body.size()<1024?1024:sizeof(Job)+body.size();
         auto* j=static_cast<Job*>(storage_allocate(job_bytes));if(!j)return response(503,"Memory unavailable");
         j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
         if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
