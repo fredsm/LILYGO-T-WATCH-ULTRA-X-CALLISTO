@@ -61,7 +61,8 @@ struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~
 TaskHandle_t worker=nullptr;
 #endif
 bool local_allowed(){return media && !ejecting && !ejected && !suspended && !usb && !remount && !maintenance.exclusive&&!sync_exclusive;}
-bool idle(){return !count && !active && !local_users && !usb_io && !usb && !sync_exclusive;}
+bool idle_handles(){return !count && !active && !local_users && !usb_io && !usb && !sync_exclusive;}
+bool idle(){return idle_handles()&&!upload_reserved;}
 void notify_worker(){
 #ifndef TWATCH_SIMULATOR
     if(worker)xTaskNotifyGive(worker);
@@ -348,12 +349,12 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
 bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
     return submit_owned(path,data,bytes,fn,true,generation,completion);
 }
-static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive,bool sensitive=false,StorageCompletionFn completion=nullptr){
+static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive,bool sensitive=false,StorageCompletionFn completion=nullptr,bool upload_control=false){
     bool ok=false;
     {
         Guard guard(mux);
         if(data&&bytes&&bytes<=budget&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&
-           (exclusive?idle():(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
+           (exclusive?(upload_control?idle_handles():idle()):(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
            stats.media_generation==expected_generation){
             maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
             Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=true;job.generation=expected_generation;job.sensitive=sensitive;job.completion=completion;
@@ -383,6 +384,9 @@ bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
     notify_worker();
 #endif
     return true;
+}
+bool storage_submit_upload_control_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
+    return submit_tracked_owned(data,bytes,fn,generation,true,true,completion,true);
 }
 bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
     return submit_tracked_owned(data,bytes,fn,generation,true,true,completion);
