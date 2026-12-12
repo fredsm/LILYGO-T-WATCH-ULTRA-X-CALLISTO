@@ -4,6 +4,8 @@
 
 // Bounded, FIFO SD work queue. All accepted payloads are immutable, owned by
 // the manager until completion. Workers must never call LVGL or I2C.
+// Only callers with independent work may request a non-normal priority.
+enum class StoragePriority : uint8_t { Background, Normal, Interactive, Critical };
 enum class StorageMode : uint8_t { Replace, Append };
 using StorageJobFn = bool (*)(const char* path, const void* data, size_t bytes);
 // Public lifecycle snapshot; the manager derives it under its ownership lock.
@@ -15,6 +17,7 @@ struct StorageStats {
     unsigned usb_users=0;
     uint32_t accepted=0, completed=0, failed=0, rejected=0, cancelled=0, coalesced=0;
     uint32_t removals=0, ejects=0, mounts=0, priority_advances=0;
+    uint32_t priority_dispatched[4]={}, allocation_failures=0;
     uint32_t timing_samples=0, max_wait_ms=0, peak_pending=0, peak_bytes=0;
     uint64_t total_wait_ms=0,total_job_ms=0,write_bytes=0,write_elapsed_ms=0;
     uint32_t write_calls=0,write_failures=0;
@@ -51,7 +54,7 @@ struct StorageMaintenance {bool busy=false, success=false, exclusive=false;};
 using StorageCompletionFn=void(*)(bool);
 // Ordinary generation-checked FIFO job with completion (including cancellation).
 // Consumes data even on rejection; callback is invoked only for accepted jobs.
-bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
+bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion,StoragePriority priority=StoragePriority::Normal);
 // Only Panel upload control operations may enter exclusive maintenance while its reservation exists.
 bool storage_submit_upload_control_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion);
 bool storage_submit_sensitive_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
