@@ -1,6 +1,7 @@
 #include "../../src/network_access.h"
 #include "../../src/sim/pointer.hpp"
 #include "../../src/map_screen.h"
+#include "../../src/map_scope.h"
 #include "../../src/gps_manager.h"
 #include "../../src/gps_screen.h"
 #include "../../src/gps_navigation_screen.h"
@@ -179,6 +180,7 @@ int main(){
  auto visible=[&](const char* t,bool exact=false){return visible_label(visible_label,lv_screen_active(),t,exact);};
  auto map_menu=[&](){sample(359,461,true);sample(359,461,false);pump(100);return visible("MAPS MENU",true)!=nullptr;};
  auto destination=[&](){return map_menu()&&click("Destination");};
+ maps::Scope selected;maps::clear_collections(selected);CHECK(maps::set_collection(selected,"/map",true));CHECK(maps::save_scope(selected));
  map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
  CHECK(destination());CHECK(click("Pin map center"));CHECK(visible("Near target"));
  CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));
