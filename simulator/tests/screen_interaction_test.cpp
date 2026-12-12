@@ -2,6 +2,7 @@
 #include "../../src/sim/pointer.hpp"
 #include "../../src/map_screen.h"
 #include "../../src/map_scope.h"
+#include "../../src/map_tile_loader.h"
 #include "../../src/gps_manager.h"
 #include "../../src/gps_screen.h"
 #include "../../src/gps_navigation_screen.h"
