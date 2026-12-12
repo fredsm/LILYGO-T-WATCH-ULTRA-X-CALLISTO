@@ -464,6 +464,34 @@ void panel_data_tick(){
     if(done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
 }
 void panel_data_close(){++epoch;panel_data_tick();approval=Approval::None;wipe(approval_target);wipe(approval_kind);}
+// The HTTPS receiver owns this allocation until submission transfers it to the SD worker.
+void* panel_binary_allocate(size_t length,char** payload){
+    if(!payload||!length||length>66560)return nullptr;
+    auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)+length));
+    if(!j)return nullptr;
+    j->body_size=length;j->body[length]=0;*payload=j->body;return j;
+}
+void panel_binary_discard(void* buffer){
+    if(!buffer)return;auto* j=static_cast<Job*>(buffer);
+    encryption::clear(j,sizeof(Job)+j->body_size);free(j);
+}
+PanelReply panel_binary_submit(void* buffer){
+    auto* j=static_cast<Job*>(buffer);
+    if(!j)return response(400,"Missing binary payload");
+    panel_data_tick();
+    if(pending||!tool_policy_enabled("SD Manager")){
+        panel_binary_discard(j);return response(409,"SD transfer busy or disabled");
+    }
+    j->approved=false;j->approved_at=0;j->op=Op::UploadBinary;
+    j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;
+    j->vault_epoch=submitted_vault_epoch=0;submitted_vault=false;
+    erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
+    const size_t bytes=sizeof(Job)+j->body_size;
+    if(!storage_submit_sensitive_browser_owned(j,bytes,run,submitted_generation,completed)){
+        pending=false;return response(503,"SD worker busy or unavailable");
+    }
+    return response(202,std::to_string(submitted_id).c_str());
+}
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
     if(!post&&!strcmp(path,"/api/data/approval")){
