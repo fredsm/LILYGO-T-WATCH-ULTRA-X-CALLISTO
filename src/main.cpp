@@ -116,6 +116,7 @@
 #include "event_manager.h"
 #include "ui_scheduler.h"
 #include "gps_service.h"
+#include "map_tile_loader.h"
 #include "status_cache.h"
 #include "storage_manager.h"
 #include "record_mirror.h"
@@ -591,6 +592,7 @@ static void update_sd_indicator()
         const bool removed=!storage_stats().media||instance.io.digitalRead(EXPANDS_SD_DET)==HIGH;
         if(i2c_bus_failures()!=before)return;
         if(removed){
+            if(storage_stats().media){maps::invalidate_scope_index();}
             storage_media_removed();usb_sd_stop();wardriver_stop();mic_rec_stop();
             storage_release_image_cache();
             if(storage_idle()&&storage_recovery_start_remount()){
