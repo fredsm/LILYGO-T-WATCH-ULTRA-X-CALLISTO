@@ -13,3 +13,5 @@ PanelReply panel_binary_submit(void* buffer);
 
 // Called only by the storage worker, including idle maintenance.
 void panel_upload_worker_cleanup();
+
+PanelReply panel_binary_status();
