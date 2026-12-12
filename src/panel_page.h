@@ -88,20 +88,20 @@ async function approve(kind,target){await request('data/authorize',[kind,target]
 async function job(path,...args){
     let start=await request('data/'+path,args.map(x=>encodeURIComponent(String(x))).join('\n')),id=String(start.value);
     if(!/^\d+$/.test(id))throw Error('Invalid operation ID');currentJob=id;
-    try{for(let i=0;i<600;i++){if(transferCanceled)throw Error('Transfer cancelled');let r=await request('data/result/'+id);if(r.code!==202)return r.value;await new Promise(resolve=>setTimeout(resolve,200))}throw Error('Operation expired')}
+    try{for(let deadline=Date.now()+120000;Date.now()<deadline;){if(transferCanceled)throw Error('Transfer cancelled');let r=await request('data/result/'+id);if(r.code!==202)return r.value;await new Promise(resolve=>setTimeout(resolve,path.startsWith('upload/chunk')?10:200))}throw Error('Operation expired')}
     catch(e){try{await request('data/cancel',id)}catch(_){}throw e}finally{if(currentJob===id)currentJob=''}
 }
-async function work(fn,refresh=true){if(busy)return;busy=true;try{await fn();msg.textContent='Completed'}catch(e){msg.textContent=e.message}finally{busy=false;transferCanceled=false}if(refresh)await render()}
+async function work(fn,refresh=true){if(busy)return;busy=true;let failure='';try{await fn();msg.textContent='Completed'}catch(e){failure=e.message;msg.textContent=failure}finally{busy=false;transferCanceled=false}if(refresh&&!failure)await render()}
 function joined(p,n){return p==='/'?'/'+n:p+'/'+n}
 function parent(p){return p.slice(0,p.lastIndexOf('/'))||'/'}
 function base64url(buf){let s='';for(let x of new Uint8Array(buf))s+=String.fromCharCode(x);return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
 const uploadChunk=4608,downloadChunk=8192,fatMax=4294967295;
 async function uploadFile(file,path,overwrite=false){
- transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false;
+ transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now();
  try{await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;
-    for(let off=0;off<file.size;off+=uploadChunk){if(transferCanceled)throw Error('Transfer cancelled');await job('upload/chunk64',path,off,base64url(await file.slice(off,off+uploadChunk).arrayBuffer()));msg.textContent='Uploading '+Math.min(off+uploadChunk,file.size)+' / '+file.size}
-    await job('upload/end',path,file.size);
- }catch(e){if(started&&token){transferCanceled=false;try{await job('upload/abort',path)}catch(_){}}throw e}
+    stage='write';for(let off=0;off<file.size;off+=uploadChunk){offset=off;if(transferCanceled)throw Error('Transfer cancelled');await job('upload/chunk64',path,off,base64url(await file.slice(off,off+uploadChunk).arrayBuffer()));let sent=Math.min(off+uploadChunk,file.size);msg.textContent='Uploading '+sent+' / '+file.size+' bytes — '+(sent/1024/Math.max(0.001,(performance.now()-t0)/1000)).toFixed(1)+' KiB/s'}
+    stage='publish';offset=file.size;await job('upload/end',path,file.size);
+ }catch(e){if(started&&token){transferCanceled=false;try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}
 }
 
 async function readParts(path,size,consume){for(let off=0;off<size;off+=downloadChunk){if(transferCanceled)throw Error('Transfer cancelled');let bytes=new Uint8Array(await job('read/binary',path,off));if(bytes.length!==Math.min(downloadChunk,size-off))throw Error('File changed during transfer');await consume(bytes);msg.textContent='Downloading '+Math.min(off+downloadChunk,size)+' / '+size}}
