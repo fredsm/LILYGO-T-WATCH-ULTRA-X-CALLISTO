@@ -151,7 +151,57 @@ int main(){
     CHECK(storage_submit_write("/Test/a","stale",5,StorageMode::Append));
     storage_media_removed();storage_media_inserted();
     CHECK(storage_sim_pump()&&*sim_sd_files["/Test/a"]=="onetwo");
+    // Phase 5: reservation blocks all unrelated exclusive ownership.
+    auto gen=storage_stats().media_generation;
+    CHECK(storage_stats().state==StorageState::Ready);
+    CHECK(storage_upload_reserve(gen));
+    CHECK(!storage_upload_reserve(gen)&&!storage_idle());
+    CHECK(!storage_try_usb_claim()&&!storage_exclusive_acquire()&&!storage_request_eject());
+    CHECK(storage_begin_usb_handover());
+    CHECK(storage_stats().usb_handover_pending);
+    storage_upload_release(gen);
+    CHECK(!storage_upload_reserve(gen));
+    CHECK(storage_try_usb_claim());
+    CHECK(storage_stats().state==StorageState::UsbExport&&!storage_stats().usb_handover_pending);
+    storage_usb_release();
+    CHECK(storage_stats().state==StorageState::UsbRemount);
+    storage_media_inserted();
+    CHECK(storage_stats().state==StorageState::Ready);
+    // Explicit eject rejects live handles and disables admission until mount.
+    {StorageAccess lease;CHECK(bool(lease));CHECK(!storage_request_eject());}
+    gen=storage_stats().media_generation;
+    CHECK(storage_request_eject()&&storage_eject_ready());
+    CHECK(storage_stats().state==StorageState::Ejecting);
+    CHECK(!storage_local_acquire()&&!storage_try_usb_claim());
+    storage_eject_finish(false);
+    CHECK(storage_stats().state==StorageState::Ready);
+    CHECK(storage_request_eject());storage_eject_finish(true);
+    CHECK(storage_stats().state==StorageState::Ejected);
+    CHECK(storage_stats().media_generation!=gen&&!storage_stats().accepting);
+    CHECK(!storage_upload_reserve(gen)&&!storage_try_usb_claim());
+    CHECK(storage_request_mount()&&!storage_request_mount());
+    CHECK(storage_take_mount_request()&&!storage_take_mount_request());
+    storage_media_inserted();
+    CHECK(storage_stats().state==StorageState::Ready);
+    // Physical removal retains the outstanding persistent-file reservation.
+    gen=storage_stats().media_generation;
+    CHECK(storage_upload_reserve(gen));storage_media_removed();
+    CHECK(!storage_idle()&&storage_stats().upload_reserved);
+    CHECK(!storage_local_acquire()&&!storage_try_usb_claim());
+    storage_upload_release(gen);CHECK(storage_idle());
+    storage_media_inserted();
+    // Settings priority is bounded, and writes to the same path stay ordered.
+    CHECK(storage_submit_write("/Test/bulk","x",1,StorageMode::Append));
+    CHECK(storage_submit_write("/Settings/p5a","a",1,StorageMode::Replace));
+    CHECK(storage_submit_write("/Settings/p5b","b",1,StorageMode::Replace));
+    CHECK(storage_submit_write("/Settings/p5c","c",1,StorageMode::Replace));
+    while(storage_sim_pump()){}
+    CHECK(*sim_sd_files["/Settings/p5a"]=="a");
+    CHECK(*sim_sd_files["/Settings/p5b"]=="b");
+    CHECK(*sim_sd_files["/Settings/p5c"]=="c");
+    CHECK(storage_stats().priority_advances>0);
     auto s=storage_stats();
+    CHECK(s.ejects>0&&s.mounts>0&&s.removals>0);
     CHECK(s.accepted==s.completed+s.failed+s.cancelled+s.coalesced);
     return 0;
 }
