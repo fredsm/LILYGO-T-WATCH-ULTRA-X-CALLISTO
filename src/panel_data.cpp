@@ -423,7 +423,16 @@ bool run(const char*,const void* data,size_t size){
         size_t len=end-second-1;
         if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset){result=response(409,"Binary upload offset or session mismatch");return true;}
         StorageAccess access;if(!access){result=response(503,"SD unavailable");return true;}
-        auto f=SD.open(staging,FILE_APPEND);bool ok=f&&f.size()==offset&&f.write(reinterpret_cast<const uint8_t*>(second+1),len)==len;f.flush();f.close();
+        // Close at each acknowledged block so USB takeover and media removal never inherit an open handle.
+        auto f=SD.open(staging,FILE_APPEND);bool ok=f&&f.size()==offset;
+        size_t written=0;while(ok&&written<len){
+            if(!live(j)){ok=false;break;}
+            const size_t batch=(len-written>16384)?16384:len-written;
+            ok=f.write(reinterpret_cast<const uint8_t*>(second+1)+written,batch)==batch;
+            if(ok)written+=batch;
+        }
+        // File::close commits buffered FAT writes; avoid a redundant explicit flush.
+        f.close();
         if(ok)upload.bytes+=len;result=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
     }
     Fields f;if(!fields(j.body,f.v)){result=response(400,"Invalid field encoding");return true;}
