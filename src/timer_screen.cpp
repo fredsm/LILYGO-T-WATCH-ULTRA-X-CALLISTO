@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include <cstring>
 #include "timer_screen.h"
 #include "tool_policy.h"
@@ -560,7 +561,7 @@ static void build_expired_panel()
 
 void timer_screen_create()
 {
-    timer_screen = lv_obj_create(NULL);
+    timer_screen = owned_screen_create("tool:time/timer","timer");
     lv_obj_set_style_bg_color(timer_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(timer_screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(timer_screen, LV_OBJ_FLAG_SCROLLABLE);

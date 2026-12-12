@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "config_backup.h"
 #include "firmware_version.h"
 #ifdef TWATCH_ADDON_SDK
@@ -396,7 +397,7 @@ void settings_bootloader_status(const char* text){
 }
 void settings_screen_create()
 {
-    settings_screen = lv_obj_create(NULL);
+    settings_screen = owned_screen_create("Settings","settings");
     lv_obj_set_style_bg_color(settings_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(settings_screen, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_bottom(settings_screen, 80, LV_PART_MAIN);

@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "radio_analyze_screen.h"
 #include "radio_selection_ui.h"
 #include "scan_radio.h"
@@ -43,7 +44,7 @@ void refresh(lv_timer_t*){
 }
 void radio_analyze_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("Analyze","radio analyze");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_all(screen,28,0);lv_obj_set_style_pad_row(screen,5,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"Analyze — radio activity");

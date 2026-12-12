@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "psram_table.h"
 #include "tool_queue.h"
 #include "tool_policy.h"
@@ -544,7 +545,7 @@ static void make_status_row(lv_obj_t *screen, const char *field,
 // ─── Public API ────────────────────────────────────────────────
 void wardriver_screen_create()
 {
-    wardriver_screen = lv_obj_create(NULL);
+    wardriver_screen = owned_screen_create("Wardriver","wardriver");
     lv_obj_set_style_bg_color(wardriver_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wardriver_screen, 0, LV_PART_MAIN);
     // Without this, swipes get interpreted as scroll attempts (children

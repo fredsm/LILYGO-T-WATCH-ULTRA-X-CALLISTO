@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "sd_manager_screen.h"
 #include "encryption_screen.h"
 #include "sd_manager.h"
@@ -225,7 +226,7 @@ void tick(lv_timer_t*){
 }
 void sd_manager_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("SD Manager","sd manager");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_set_style_pad_all(screen,0,0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,64,0);
     lv_obj_set_style_pad_row(screen,10,0);lv_obj_set_scroll_dir(screen,LV_DIR_VER);
     lv_obj_set_scrollbar_mode(screen,LV_SCROLLBAR_MODE_AUTO);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);

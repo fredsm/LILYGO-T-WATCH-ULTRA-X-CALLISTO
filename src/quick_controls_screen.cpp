@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "subghz_manager.h"
 #include "quick_controls_screen.h"
 #include "layout_config.h"
@@ -80,7 +81,7 @@ lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** va
 }
 void quick_controls_screen_create(){
     if(quick)return;
-    quick=lv_obj_create(nullptr);lv_obj_clear_flag(quick,LV_OBJ_FLAG_SCROLLABLE);
+    quick=owned_screen_create("Quick Controls","quick controls");lv_obj_clear_flag(quick,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(quick,lv_color_hex(0x080e17),0);lv_obj_set_style_pad_all(quick,0,0);
     lv_obj_set_style_border_width(quick,0,0);lv_obj_set_style_text_color(quick,lv_color_white(),0);
     auto* title=lv_label_create(quick);lv_label_set_text(title,"QUICK CONTROLS");

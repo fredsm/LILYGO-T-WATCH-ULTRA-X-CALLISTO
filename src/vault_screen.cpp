@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "vault_screen.h"
 #include "vault_manager.h"
 #include "secure_storage.h"
@@ -373,7 +374,7 @@ void tick(lv_timer_t*){
 }
 }
 void vault_screen_create(){
-    if(screen)return;screen=lv_obj_create(nullptr);
+    if(screen)return;screen=owned_screen_create("Vault","vault");
     lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_style_pad_row(screen,9,0);
     lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(screen,[](lv_event_t*){touch();},LV_EVENT_SCROLL,nullptr);

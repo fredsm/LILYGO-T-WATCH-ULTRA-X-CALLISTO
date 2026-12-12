@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "tool_policy.h"
 #include "edge_navigation.h"
@@ -376,7 +377,7 @@ static void draw_calendar_icon(lv_obj_t *tile)
 void time_screen_create()
 {
     if (time_screen) return;
-    time_screen = lv_obj_create(NULL);
+    time_screen = owned_screen_create("Time Tools","time");
     lv_obj_set_style_bg_color(time_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(time_screen, 0, LV_PART_MAIN);
 

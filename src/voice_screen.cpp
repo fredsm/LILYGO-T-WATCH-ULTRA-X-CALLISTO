@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "voice_screen.h"
 #include "assist_manager.h"
 #include "tool_policy.h"
@@ -82,7 +83,7 @@ static void on_gesture(lv_event_t *e)
 
 static void build()
 {
-    s_scr = lv_obj_create(nullptr);
+    s_scr = owned_screen_create("Assist","voice");
     lv_obj_set_style_bg_color(s_scr, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);

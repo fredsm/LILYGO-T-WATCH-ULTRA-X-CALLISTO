@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "tool_policy.h"
 #include "threat_radar_screen.h"
 #include "threat_radar.h"
@@ -104,7 +105,7 @@ void back(){wardriver_screen_show();}
 }
 void threat_radar_screen_create(){
     if(screen)return;
-    screen=lv_obj_create(nullptr);lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("Wardriver","threat radar");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(screen,[](lv_event_t*){if(!wardriver_internal_navigation())wardriver_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_obj_add_event_cb(screen,[](lv_event_t* e){

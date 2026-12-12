@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include <cstring>
 #include "stopwatch_screen.h"
 #include "tool_policy.h"
@@ -188,7 +189,7 @@ static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, lv_coord_t x, lv_c
 
 void stopwatch_screen_create()
 {
-    stopwatch_screen = lv_obj_create(NULL);
+    stopwatch_screen = owned_screen_create("tool:time/stopwatch","stopwatch");
     lv_obj_set_style_bg_color(stopwatch_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(stopwatch_screen, 0, LV_PART_MAIN);
 

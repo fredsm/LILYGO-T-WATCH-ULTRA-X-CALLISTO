@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "edge_navigation.h"
 #include "psram_table.h"
 #include "keyboard_manager.h"
@@ -500,7 +501,7 @@ static void hide_confirm()
 
 void send_message_screen_create()
 {
-    send_screen = lv_obj_create(NULL);
+    send_screen = owned_screen_create("Meshtastic","send message");
     lv_obj_set_style_bg_color(send_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(send_screen, 0, LV_PART_MAIN);
 

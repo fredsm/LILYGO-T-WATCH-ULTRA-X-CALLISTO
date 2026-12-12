@@ -1,3 +1,4 @@
+#include "screen_owner.h"
 #include "tool_policy.h"
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
@@ -276,7 +277,7 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
 void usb_sd_screen_create()
 {
     if(usb_sd_screen)return;
-    usb_sd_screen = lv_obj_create(NULL);
+    usb_sd_screen = owned_screen_create("SD Manager","usb sd");
     lv_obj_set_style_bg_color(usb_sd_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(usb_sd_screen, 0, LV_PART_MAIN);
 
