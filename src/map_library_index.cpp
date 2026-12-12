@@ -90,7 +90,7 @@ bool write_library_index(const LibraryIndex& index){
     if(SD.exists(library_index_path)&&!SD.remove(library_index_path)){SD.remove(temp);return false;}
     return SD.rename(temp,library_index_path);
 }
-bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* stats){
+bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* stats,const Scope* selected_scope){
     crash_stage(CrashLane::Storage,"Read library index");
     const uint32_t start=millis();LibraryRefreshStats result{};
     auto* previous_mem=storage_allocate(sizeof(LibraryIndex));
@@ -100,14 +100,15 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
     out.count=0;out.truncated=false;out.fingerprint=0;
     auto* mem=storage_allocate(sizeof(ScopedCatalog));if(!mem){std::free(previous);return false;}auto* scan=new(mem) ScopedCatalog{};
     // Each root has its own bounded discovery budget. No tile directories read.
-    for(const char* root:{map_data_root,legacy_map_root}){
-        if(!SD.exists(root))continue;
-        Scope scope;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);
+    for(unsigned root_index=0;root_index<(selected_scope?1u:2u);++root_index){
+        Scope scope;
+        if(selected_scope)scope=*selected_scope;
+        else {const char* root=root_index?legacy_map_root:map_data_root;if(!SD.exists(root))continue;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);}
         crash_stage(CrashLane::Storage,"Scan collection folders");scan_scope(scope,*scan,false);out.truncated|=scan->truncated;
         for(unsigned i=0;i<scan->count;++i){
             if(out.count==library_limit){out.truncated=true;break;}
             const auto& layer=scan->layers[i];auto& e=out.entries[out.count++];
-            crash_stage(CrashLane::Storage,"Inspect archive identity");uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
+            crash_stage(CrashLane::Storage,layer.path);uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
             const LibraryEntry* old=nullptr;
             if(previous&&result.cache_read){
                 auto* end=previous->entries+previous->count;
@@ -130,7 +131,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
     }
     // Skip writes for unchanged catalogs. A missing or damaged cache is rebuilt.
     crash_stage(CrashLane::Storage,"Persist library index");
-    if(force||!result.cache_read||previous->fingerprint!=out.fingerprint)result.cache_written=write_library_index(out);
+    if(!selected_scope&&(force||!result.cache_read||previous->fingerprint!=out.fingerprint))result.cache_written=write_library_index(out);
     std::free(previous);result.duration_ms=millis()-start;if(stats)*stats=result;return true;
 }
 }
