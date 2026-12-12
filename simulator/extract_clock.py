@@ -58,7 +58,7 @@ def extract(source):
     layout = between(source, '    clock_screen = lv_obj_create(NULL);', '    gps_screen_create();')
     parts.append('static void create_original_clock() {\n' + layout + '\n}\n')
     # Reuse the production splash layout and brand; host timing is nonblocking.
-    brand = '#include "firmware_version.h"'
+    brand = '#include "firmware_version.h"\n#include "screen_owner.h"'
     splash = between(source, '    lv_obj_t *boot_splash = lv_obj_create(NULL);',
                      '    lv_refr_now(NULL);                       // paint now;')
     parts.append(brand + '\nlv_obj_t* sim::create_boot_splash() {\n' + splash
