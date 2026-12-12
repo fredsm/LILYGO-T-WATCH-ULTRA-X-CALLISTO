@@ -15,6 +15,9 @@ struct StorageStats {
     unsigned usb_users=0;
     uint32_t accepted=0, completed=0, failed=0, rejected=0, cancelled=0, coalesced=0;
     uint32_t removals=0, ejects=0, mounts=0, priority_advances=0;
+    uint32_t timing_samples=0, max_wait_ms=0, peak_pending=0, peak_bytes=0;
+    uint64_t total_wait_ms=0,total_job_ms=0,write_bytes=0,write_elapsed_ms=0;
+    uint32_t write_calls=0,write_failures=0;
     uint32_t max_job_ms=0, queued_bytes=0, media_generation=0, min_stack_bytes=0;
     unsigned pending=0, local_users=0;
     bool active=false, media=false, usb_owned=false, accepting=false, worker=false, maintenance_busy=false;
