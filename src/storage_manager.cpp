@@ -48,6 +48,7 @@ Owner caller(){return xTaskGetCurrentTaskHandle();}
 #endif
 Owner exclusive_owner{};
 bool sync_exclusive=false;
+Owner active_owner{};
 bool save_risk(StorageRisk risk){
     Preferences p;if(!p.begin("sd_recovery",false))return false;
     bool ok=p.putUInt("risk",static_cast<uint32_t>(risk))==sizeof(uint32_t);p.end();return ok;
@@ -61,6 +62,11 @@ portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~Guard(){portEXIT_CRITICAL(&m_);} portMUX_TYPE& m_; };
 TaskHandle_t worker=nullptr;
 #endif
+// FAT is case-insensitive; a parent path also conflicts with its descendants.
+bool paths_conflict(const char* a,const char* b){
+    while(*a&&*b){char x=*a++,y=*b++;if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)return false;}
+    return (!*a&&(!*b||*b=='/'))||(!*b&&*a=='/');
+}
 bool local_allowed(){return media && !ejecting && !ejected && !suspended && !usb && !remount && !maintenance.exclusive&&!sync_exclusive;}
 bool idle_handles(){return !count && !active && !local_users && !usb_io && !usb && !sync_exclusive;}
 bool idle(){return idle_handles()&&!upload_reserved;}
@@ -96,7 +102,7 @@ bool run_one(){
                     const auto& earlier=jobs[(head+j)%capacity];
                     // Root jobs have unknown paths; do not reorder across them,
                     // except critical settings writes as in Phase 5.
-                    if(!strcmp(earlier.path,candidate.path)||
+                    if(paths_conflict(earlier.path,candidate.path)||
                        (!strcmp(earlier.path,"/")&&candidate.priority!=StoragePriority::Critical)||
                        !strcmp(candidate.path,"/")){conflict=true;break;}
                 }
@@ -110,7 +116,7 @@ bool run_one(){
         ++stats.priority_dispatched[static_cast<unsigned>(job.priority)];
         if(selected)++preference_streak;else preference_streak=0;
         for(unsigned i=selected;i>0;--i)jobs[(head+i)%capacity]=jobs[(head+i-1)%capacity];
-        head=(head+1)%capacity;--count;active=true;
+        head=(head+1)%capacity;--count;active=true;active_owner=caller();
         execute=media && !usb && job.generation==stats.media_generation;
     }
     uint32_t start=millis();
@@ -122,7 +128,8 @@ bool run_one(){
 #endif
     {
         Guard guard(mux);
-        active=false;in_flight_bytes-=job.bytes;
+        ok=ok&&media&&job.generation==stats.media_generation;
+        in_flight_bytes-=job.bytes;
         if(job.fn==usage_job)usage.pending=false;
         if(job.maintenance){maintenance.success=execute&&ok&&media&&job.generation==stats.media_generation;maintenance.busy=maintenance.exclusive=false;usage.valid=false;}
         if(!execute)++stats.cancelled;
@@ -138,6 +145,7 @@ bool run_one(){
     }
     if(job.completion)job.completion(execute&&ok);
     if(execute)crash_storage_done();
+    {Guard guard(mux);active=false;active_owner=Owner{};}
     return true;
 }
 #ifndef TWATCH_SIMULATOR
@@ -212,7 +220,7 @@ bool ensure_parent(const char* path){
     return true;
 }
 bool write_file(const char* path,const void* data,size_t bytes,StorageMode mode){
-    const uint32_t started=millis();size_t written=0;
+    const uint32_t started=millis();size_t written=0;const auto generation=storage_stats().media_generation;
     auto finish=[&](bool ok){Guard guard(mux);++stats.write_calls;stats.write_bytes+=written;stats.write_elapsed_ms+=uint32_t(millis()-started);if(!ok)++stats.write_failures;return ok;};
     // Common case: the parent already exists. Let FAT open the file
     // directly, and only walk/create the parent chain on failure.
@@ -225,6 +233,7 @@ bool write_file(const char* path,const void* data,size_t bytes,StorageMode mode)
     const auto* p=static_cast<const uint8_t*>(data);
     bool ok=true;
     while(bytes){
+        const auto state=storage_stats();if(!state.media||state.media_generation!=generation){ok=false;break;}
         constexpr size_t block=8192;
         size_t n=bytes>block?block:bytes;
         const size_t actual=file.write(p,n);written+=actual;if(actual!=n){ok=false;break;}
@@ -358,17 +367,20 @@ static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn f
     {
         Guard guard(mux);
         bool valid=path && path[0]=='/' && strlen(path)<sizeof(Job::path) && data && bytes && bytes<=budget &&
-                   fn && jobs && worker && local_allowed() && (!checked||stats.media_generation==generation);
+                   fn && jobs && worker && local_allowed() && !usb_handover && (!checked||stats.media_generation==generation);
         // Keep two slots for settings, and merge pending replacements of
         // the same settings file (e.g. dragging the brightness slider).
         const bool preference=valid && !completion && fn==replace_file && strncmp(path,"/Settings/",10)==0;
         if(preference){
-            for(unsigned i=0;i<count;++i){
-                Job& j=jobs[(head+i)%capacity];
+            for(unsigned i=count;i>0;--i){
+                Job& j=jobs[(head+i-1)%capacity];
+                if(j.maintenance||!strcmp(j.path,"/"))break;
+                if(!paths_conflict(j.path,path))continue;
                 if(j.fn==fn && j.generation==stats.media_generation && strcmp(j.path,path)==0 && bytes<=budget-in_flight_bytes+j.bytes){
                     superseded=j.data;in_flight_bytes=in_flight_bytes-j.bytes+bytes;
                     j.data=data;j.bytes=bytes;record_admission();++stats.accepted;++stats.coalesced;ok=true;break;
                 }
+                break; // do not coalesce across an intervening dependent operation
             }
         }
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
@@ -398,7 +410,7 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
     bool ok=false;
     {
         Guard guard(mux);
-        if(data&&bytes&&bytes<=budget&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&
+        if(data&&bytes&&bytes<=budget&&fn&&jobs&&worker&&local_allowed()&&!usb_handover&&!maintenance.busy&&
            (exclusive?(upload_control?idle_handles():idle()):(count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes))&&
            stats.media_generation==expected_generation){
             maintenance.busy=true;maintenance.success=false;maintenance.exclusive=exclusive;
@@ -497,7 +509,8 @@ StorageUsage storage_usage(){Guard guard(mux);return usage;}
 bool storage_local_acquire(){
     Guard guard(mux);
     const bool owned=sync_exclusive&&exclusive_owner==caller()&&media&&!suspended&&!usb&&!remount;
-    if(!local_allowed()&&!owned)return false;++local_users;return true;
+    const bool worker_owned=active&&active_owner==caller()&&media&&!usb&&!remount&&!ejected;
+    if((!local_allowed()||usb_handover)&&!owned&&!worker_owned)return false;++local_users;return true;
 }
 void storage_local_release(){Guard guard(mux);if(local_users)--local_users;}
 bool storage_upload_reserve(uint32_t generation){Guard guard(mux);if(!media||ejecting||ejected||usb||suspended||remount||sync_exclusive||usb_handover||upload_reserved||generation!=stats.media_generation)return false;upload_reserved=true;upload_generation=generation;return true;}
@@ -535,14 +548,14 @@ void storage_media_inserted(){
     {Guard guard(mux);media=true;++stats.mounts;remount=false;ejected=false;ejecting=false;mount_requested=false;}
 }
 bool storage_exclusive_acquire(){
-    Guard guard(mux);if(upload_reserved||!local_allowed()||!idle())return false;
+    Guard guard(mux);if(upload_reserved||usb_handover||!local_allowed()||!idle())return false;
     exclusive_owner=caller();sync_exclusive=true;return true;
 }
 void storage_exclusive_release(){
     Guard guard(mux);if(sync_exclusive&&exclusive_owner==caller()){sync_exclusive=false;exclusive_owner=Owner{};usage.valid=false;}
 }
 bool storage_idle(){Guard guard(mux);return idle();}
-void storage_suspend(){Guard guard(mux);suspended=true;}
+void storage_suspend(){Guard guard(mux);suspended=true;usb_handover=false;}
 void storage_resume(){Guard guard(mux);suspended=false;}
 void storage_release_image_cache(){lv_image_cache_drop(nullptr);}
 void storage_bind_lvgl(){
