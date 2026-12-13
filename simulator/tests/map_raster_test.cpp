@@ -33,11 +33,15 @@ int main(){
     // Visible tiles cannot be evicted; free slots first, then oldest unpinned.
     CacheRecord records[]={{true,1,1},{true,0,2},{true,0,4},{}};
     CHECK(eviction_candidate(records,4,5)==3);
+    CHECK(pressure_candidate(records,4,5)==1);
     records[3]={true,1,0};CHECK(eviction_candidate(records,4,5)==1);
     records[1].pins=1;CHECK(eviction_candidate(records,4,5)==2);
     records[2].pins=1;CHECK(eviction_candidate(records,4,5)==-1);
+    CHECK(pressure_candidate(records,4,5)==-1);
     records[1]={true,0,UINT32_MAX-3};records[2]={true,0,1};
     CHECK(eviction_candidate(records,4,3)==1);
+    CHECK(pressure_candidate(records,4,3)==1);
+    CacheRecord empty[3]{};CHECK(pressure_candidate(empty,3,5)==-1);
     // Exercise the actual storage FIFO, not a synchronous fake tile loader.
     sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
     const TileKey key{2,1,1}, missing{2,0,0};
