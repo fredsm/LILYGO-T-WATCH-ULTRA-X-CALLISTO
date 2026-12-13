@@ -6,6 +6,10 @@
 using namespace map_geometry;
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(){
+    CHECK(same_view_pixel({100.1,200.2},{100.9,200.8}));
+    CHECK(!same_view_pixel({100.9,200.2},{101.0,200.2}));
+    CHECK(!same_view_pixel({100.1,200.9},{100.1,201.0}));
+    CHECK(!same_view_pixel({0,200},{255,200}));
     const Coordinate home{35.0,-80.0};
     for(int z=0;z<=18;++z){
         auto p=project(home,z);auto c=unproject(p,z);
