@@ -51,6 +51,38 @@ async function testMaintenance(){
   assert.equal(alerts.length,1)
 }
 async function test(){
+  const controls={},get=id=>controls[id]??={open:false,shows:0,showModal(){this.open=true;this.shows++},close(){this.open=false}}
+  let now=0,extensions=0,ended=false,fail=false
+  const sessionSource=script.slice(script.indexOf('let sessionWarned='),script.indexOf('setInterval(sessionTick,'))
+  const session=new Function('$','Date','api','logout',`
+    let token='active',viewOnly=false,expiry=0,msg={};
+    ${sessionSource}
+    return {syncSession,sessionTick}`)(get,{now:()=>now},async(route,body)=>{
+      assert.equal(route,'session/extend')
+      assert.equal(body,'')
+      extensions++
+      if(fail)throw Error('Watch busy')
+      return {session_ms:2100000}
+    },()=>{ended=true})
+  session.syncSession(1800000)
+  now=1499999;session.sessionTick()
+  const prompt=get('session-prompt')
+  assert(!prompt.open)
+  now++;session.sessionTick()
+  assert(prompt.open)
+  get('session-later').onclick();session.sessionTick()
+  assert(!prompt.open&&prompt.shows===1&&extensions===0)
+  await Promise.all([get('extend').onclick(),get('extend').onclick()])
+  assert.equal(extensions,1)
+  assert.match(get('connection').textContent,/35m 0s/)
+  now+=1800000;session.sessionTick()
+  assert(prompt.open&&prompt.shows===2)
+  fail=true;await get('session-confirm').onclick()
+  assert(prompt.open&&get('session-error').textContent==='Watch busy')
+  fail=false;await get('session-confirm').onclick()
+  assert(!prompt.open&&!ended)
+  now+=2100000;session.sessionTick()
+  assert(ended)
   await testMaintenance()
   const drainSource=script.slice(script.indexOf('async function drainBinary('),script.indexOf('function uploadCRCState('))
   const drain=new Function('request',drainSource+';return drainBinary')(
@@ -77,6 +109,6 @@ async function test(){
   assert.equal(calls.at(-1)[0],'logs/page/42')
   assert.deepEqual(JSON.parse(await exported.text()),[{...event,level:'Warning',source:'Maps'}])
   assert(!host.button('Load older'))
-  console.log('Panel SD initialization results, logging controls, pagination, filtering and JSON export passed')
+  console.log('Panel session extensions, SD initialization results, logging controls, pagination, filtering and JSON export passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

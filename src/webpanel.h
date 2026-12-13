@@ -8,6 +8,8 @@ bool webpanel_start_mode(PanelMode mode,PanelAccess access=PanelAccess::Manage,u
 PanelAccess webpanel_access();
 uint32_t webpanel_session_remaining_ms();
 uint32_t webpanel_idle_remaining_ms();
+bool webpanel_record_activity();
+bool webpanel_extend_session();
 void webpanel_stop();
 bool webpanel_is_running();
 void webpanel_tick();

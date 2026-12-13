@@ -6,6 +6,7 @@
 #include "../../src/firmware_version.h"
 #include "../../src/panel_api.h"
 #include "../../src/panel_data.h"
+#include "../../src/panel_session.h"
 #include "../../src/task_manager.h"
 #include "../../src/memory_manager.h"
 #include "../../src/quick_controls_screen.h"
@@ -618,6 +619,9 @@ int main(){
     CHECK(!config_backup_restore(backup.c_str(),why));CHECK(settings_get_brightness()==140&&why.find("previous configuration reapplied")!=std::string::npos);
     sim::show_home();CHECK(WiFi.status()==WL_CONNECTED);
     CHECK(webpanel_start_mode(PanelMode::Lan,PanelAccess::ViewOnly));
+    CHECK(panel_api_dispatch(true,"/api/session/extend","1").status==400);
+    CHECK(panel_api_dispatch(true,"/api/session/extend","").status==200);
+    CHECK(webpanel_session_remaining_ms()>3599000&&webpanel_access()==PanelAccess::ViewOnly);
     CHECK(panel_api_dispatch(false,"/api/logs","").status==200);
     CHECK(panel_api_dispatch(true,"/api/logs/level","0=0").status==403);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
@@ -656,8 +660,39 @@ int main(){
     CHECK(click_label("Confirm")&&!webpanel_is_running());
     lv_timer_handler();
     sim::show_home();CHECK(webpanel_start_mode(PanelMode::Lan));
+    panel_upload_worker_cleanup();
+    CHECK(job("upload/begin","/Panel/locked.bin").status==200);
+    CHECK(sendFrame("%2FPanel%2Flocked.bin\n0|3951999591\nxyz"));
     pin_lock_activate();
+    webpanel_tick();
+    CHECK(webpanel_is_running()&&pin_lock_active());
+    CHECK(panel_api_dispatch(false,"/api/status","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/screen/start","").status==403);
+    CHECK(panel_api_dispatch(true,"/api/data/cards","").status==403);
+    CHECK(panel_api_dispatch(true,"/api/data/authorize","file\n/Settings/settings.txt").status==403);
+    CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==403);
+    CHECK(panel_api_dispatch(true,"/api/session/extend","").status==200);
+    CHECK(webpanel_session_remaining_ms()>3599000);
+    // Keep one frame in flight beyond the idle limit, then drain it.
+    storage_sim_defer(true);
+    CHECK(sendFrame("%2FPanel%2Flocked.bin\n3|3951999591\nxyz"));
+    for(int i=0;i<6;++i){lv_tick_inc(60000);webpanel_tick();CHECK(webpanel_is_running());}
+    CHECK(storage_sim_pump());storage_sim_defer(false);
+    CHECK(job("upload/end","/Panel/locked.bin\n6").status==200);
+    CHECK(job("read/binary","/Panel/locked.bin\n0").body=="xyzxyz");
+    lv_tick_inc(300001);webpanel_tick();
     CHECK(!webpanel_is_running());
-    CHECK(panel_api_dispatch(false,"/api/status","").status==403);
+    CHECK(panel_api_dispatch(true,"/api/session/extend","").status==403);
+
+    PanelSessionClock clock;
+    const uint32_t start=UINT32_MAX-2000u;
+    clock.start(start,60,15);
+    CHECK(clock.activity(start+10000u));
+    CHECK(clock.idle(start+9999u)==900000u); // UI sampled before HTTPS update
+    CHECK(clock.extend(start+10000u)&&clock.remaining(start+10000u)==5390000u);
+    CHECK(!clock.extend(start+910000u)); // idle expiry cannot be revived
+    clock.start(0,30,5);
+    for(uint32_t t=240000;t<1800000;t+=240000)CHECK(clock.activity(t));
+    CHECK(!clock.activity(1800000)&&!clock.extend(1800000));
     return 0;
 }

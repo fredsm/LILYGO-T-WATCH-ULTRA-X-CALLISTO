@@ -1,4 +1,5 @@
 #include "webpanel.h"
+#include "panel_session.h"
 #include "panel_api.h"
 #include "panel_data.h"
 #include "panel_page.h"
@@ -31,7 +32,6 @@
 #include <new>
 
 namespace {
-uint32_t session_ms=30*60*1000, idle_ms=5*60*1000;
 PanelAccess session_access=PanelAccess::Manage;
 constexpr size_t max_body=8192,max_reply=16384;
 struct Session {
@@ -40,8 +40,8 @@ struct Session {
     bool authenticated=false;
     uint8_t cert[1024]{},key[256]{};
     size_t cert_len=0,key_len=0;
-    uint32_t ip=0,mask=0,started=0;
-    std::atomic<uint32_t> last{0};
+    uint32_t ip=0,mask=0;
+    PanelSessionClock timer;
 };
 Session* session=nullptr;
 httpd_handle_t server=nullptr;
@@ -209,7 +209,9 @@ esp_err_t login(httpd_req_t* r){
     }
     encryption::clear(hash,sizeof(hash));encryption::clear(body,sizeof(body));
     if(!ok){failed_auth();return error(r,401,"Invalid username, password or pairing code");}
-    failures=0;session->authenticated=true;session->last.store(millis());
+    if(pin_lock_active())return error(r,403,"Unlock watch to sign in");
+    if(!session->timer.activity(millis()))return error(r,401,"Session expired");
+    failures=0;session->authenticated=true;
     return send(r,200,"text/plain",session->bearer,32);
 }
 bool authorized(httpd_req_t* r){
@@ -217,7 +219,7 @@ bool authorized(httpd_req_t* r){
     char token[33]{};bool present=httpd_req_get_hdr_value_str(r,"X-Panel-Token",token,sizeof(token))==ESP_OK;
     uint8_t diff=0;for(size_t i=0;i<32;++i)diff|=uint8_t(token[i]^session->bearer[i]);encryption::clear(token,sizeof(token));
     if(!present||diff){failed_auth();return false;}
-    failures=0;session->last.store(millis());return true;
+    failures=0;return session->timer.activity(millis());
 }
 esp_err_t root(httpd_req_t* r){if(!alive()||!local_peer(r))return error(r,403,"Local Panel only");return send(r,200,"text/html; charset=utf-8",PANEL_PAGE,sizeof(PANEL_PAGE)-1);}
 esp_err_t api(httpd_req_t* r){
@@ -288,7 +290,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     if(pin_lock_active()||!pin_settings_configured()||power_shutting_down()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){state="Unlock / configure PIN and allow WiFi";return false;}
     if(bluetooth_manager_powered()||radio_job_busy()||radio_session_active()!=RadioSession::None||wifi_beacon_active()||scan_radio_running()){state="WiFi busy";return false;}
     if((max_minutes!=30&&max_minutes!=60)||(idle_minutes!=5&&idle_minutes!=15))return false;
-    session_access=permission;session_ms=max_minutes*60000;idle_ms=idle_minutes*60000;
+    session_access=permission;
     mode=selected;
     IPAddress ip;
     if(mode==PanelMode::Lan){if(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA){state="Connect WiFi first";return false;}ip=WiFi.localIP();}
@@ -336,7 +338,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     h.uri="/api/*";h.method=HTTP_GET;h.handler=api;
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     h.method=HTTP_POST;if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
-    session->started=millis();session->last.store(millis());failures=0;blocked_until=0;request_stop.store(false);active.store(true,std::memory_order_release);
+    session->timer.start(millis(),max_minutes,idle_minutes);failures=0;blocked_until=0;request_stop.store(false);active.store(true,std::memory_order_release);
     state="Ready";return true;
 }
 void webpanel_stop(){
@@ -349,8 +351,10 @@ void webpanel_stop(){
 bool webpanel_is_running(){return active.load();}
 PanelMode webpanel_mode(){return mode;}
 PanelAccess webpanel_access(){return session_access;}
-uint32_t webpanel_session_remaining_ms(){if(!session||!active.load())return 0;uint32_t age=millis()-session->started;return age>=session_ms?0:session_ms-age;}
-uint32_t webpanel_idle_remaining_ms(){if(!session||!active.load())return 0;uint32_t age=millis()-session->last.load();return age>=idle_ms?0:idle_ms-age;}
+uint32_t webpanel_session_remaining_ms(){return webpanel_is_running()?session->timer.remaining(millis()):0;}
+uint32_t webpanel_idle_remaining_ms(){return webpanel_is_running()?session->timer.idle(millis()):0;}
+bool webpanel_record_activity(){return alive()&&session->timer.activity(millis());}
+bool webpanel_extend_session(){return alive()&&session->timer.extend(millis());}
 const char* webpanel_ssid(){return session?session->ssid:"";}
 const char* webpanel_password(){return session?session->password:"";}
 const char* webpanel_token(){return session?session->token:"";}
@@ -374,14 +378,14 @@ void webpanel_tick(){
         webpanel_stop();panel_api_complete_action(action);return;
     }
     const uint32_t now=millis();
+    if(panel_data_busy())session->timer.activity(now);
     // Report why the listening socket disappeared rather than just "Stopped".
     const char* reason=nullptr;
     if(request_stop.load())reason="Stopped by request";
-    else if(pin_lock_active())reason="Stopped: watch locked";
     else if(!tool_policy_enabled("Panel"))reason="Stopped: Panel disabled";
     else if(!radio_mode_allows(RadioKind::Wifi))reason="Stopped: WiFi disabled";
-    else if(now-session->started>=session_ms)reason="Stopped: session expired";
-    else if(now-session->last.load()>=idle_ms)reason="Stopped: idle timeout";
+    else if(!session->timer.remaining(now))reason="Stopped: session expired";
+    else if(!session->timer.idle(now))reason="Stopped: idle timeout";
     else if(mode==PanelMode::Lan&&(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA||ip_number(WiFi.localIP())!=session->ip))reason="Stopped: WiFi/IP changed";
     else if(mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)reason="Stopped: AP disconnected";
     if(reason){webpanel_stop();state=reason;return;}

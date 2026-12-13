@@ -2,11 +2,13 @@
 #include "../../radio_manager.h"
 #include "../../mouse_hid.h"
 #include "../../webpanel.h"
+#include "../../panel_session.h"
+#include <Arduino.h>
 #include "../../panel_data.h"
 #include "../../pin_lock_screen.h"
 #include "../../wifi_manager.h"
 #include <WiFi.h>
-namespace { bool mouse=false,web=false;PanelMode panel_mode=PanelMode::AccessPoint;PanelAccess panel_access=PanelAccess::Manage;uint32_t session_ms=1800000,idle_ms=300000;const char* panel_status="Stopped"; }
+namespace { bool mouse=false,web=false;PanelMode panel_mode=PanelMode::AccessPoint;PanelAccess panel_access=PanelAccess::Manage;PanelSessionClock panel_timer;const char* panel_status="Stopped"; }
 bool mouse_hid_start(){
     if(!tool_policy_enabled("Mouse")||!radio_mode_allows(RadioKind::Bluetooth))return false;mouse=true;return true;}
 void mouse_hid_stop(){mouse=false;}
@@ -19,18 +21,25 @@ void mouse_hid_move(int,int){}
 void mouse_hid_click(uint8_t){}
 void mouse_hid_scroll(int){}
 bool webpanel_start_mode(PanelMode mode,PanelAccess access,uint32_t max_minutes,uint32_t idle_minutes){
+    if((max_minutes!=30&&max_minutes!=60)||(idle_minutes!=5&&idle_minutes!=15))return false;
     if(web||pin_lock_active()||!pin_settings_configured()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){panel_status="Unlock / configure PIN and allow WiFi";return false;}
     if(mode==PanelMode::Lan&&!wifi_manager_connected()){panel_status="Connect WiFi first";return false;}
     if(mode==PanelMode::AccessPoint&&(wifi_manager_connected()||!radio_session_begin(RadioSession::Panel))){panel_status="WiFi busy";return false;}
-    if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_access=access;session_ms=max_minutes*60000;idle_ms=idle_minutes*60000;panel_mode=mode;web=true;panel_status="Ready";return true;
+    if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_access=access;panel_timer.start(millis(),max_minutes,idle_minutes);panel_mode=mode;web=true;panel_status="Ready";return true;
 }
 void webpanel_stop(){panel_data_close();panel_api_close();if(web&&panel_mode==PanelMode::AccessPoint){WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);}web=false;panel_status="Stopped";}
 bool webpanel_is_running(){return web;}
-void webpanel_tick(){panel_data_tick();panel_api_tick();}
+void webpanel_tick(){
+    panel_data_tick();panel_api_tick();
+    if(web&&panel_data_busy())webpanel_record_activity();
+    if(web&&(!webpanel_session_remaining_ms()||!webpanel_idle_remaining_ms()))webpanel_stop();
+}
+bool webpanel_record_activity(){return web&&panel_timer.activity(millis());}
+bool webpanel_extend_session(){return web&&panel_timer.extend(millis());}
 PanelMode webpanel_mode(){return panel_mode;}
 PanelAccess webpanel_access(){return panel_access;}
-uint32_t webpanel_session_remaining_ms(){return web?session_ms:0;}
-uint32_t webpanel_idle_remaining_ms(){return web?idle_ms:0;}
+uint32_t webpanel_session_remaining_ms(){return web?panel_timer.remaining(millis()):0;}
+uint32_t webpanel_idle_remaining_ms(){return web?panel_timer.idle(millis()):0;}
 const char* webpanel_ssid(){return "TWatch-SIM";}
 const char* webpanel_address(){return "https://192.168.4.1";}
 const char* webpanel_password(){return "SIMULATED-PASSWORD";}

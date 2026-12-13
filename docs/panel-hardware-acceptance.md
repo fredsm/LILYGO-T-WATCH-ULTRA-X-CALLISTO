@@ -51,3 +51,16 @@ destructive tests.**
 Hardware results are intentionally not marked as passed until a physical watch
 has completed them. The simulator tests cover policy and allocation lifetimes,
 not ESP32 Wi-Fi/TLS, battery, or watchdog behavior under real load.
+
+## Session continuity
+
+- Use 30 minutes with 5 minute idle. Transfer a test file for over 5 minutes,
+  lock during transfer, verify the completed file and confirm screen sharing
+  ends. Check that new sign-in and protected actions require local unlock.
+- Use the header extension during transfer. Compare the new countdown with
+  the watch and verify the original deadline passes without disconnecting.
+- At five minutes remaining dismiss the prompt once. Check that transfers
+  continue and the deadline holds. Repeat with confirmation, including a
+  view-only session, and verify permissions do not change.
+- Leave a non-polling tab idle for the selected timeout. Confirm expiry and
+  verify that neither an expired token nor an explicit stop can be reversed.

@@ -47,8 +47,9 @@ that tradeoff. Do not weaken the watch's local-peer, PIN or Vault requirements.
 ## Troubleshooting repeat connections
 
 1. Check the watch's Panel screen. Is it still running, with the same LAN IP?
-   Panel stops on lock, Wi-Fi disconnect/IP change, idle timeout (5 or 15 min)
-   or maximum session duration (30 or 60 min). Restart locally when required.
+   Panel stops on Wi-Fi disconnect/IP change, idle timeout (5 or 15 min)
+   or session expiry (30 or 60 min initially, with explicit 30 min extensions).
+   Watch lock allows existing authenticated SD transfers to continue.
 2. From the Nginx host, check the direct watch HTTPS URL. The watch's ephemeral
    certificate must be verified before sending credentials. If direct access
    fails, the problem is not just Nginx.
@@ -71,5 +72,5 @@ approval. Use half resolution for normal phone screen sharing; it automatically 
 
 For actual proxy testing, repeat at least 20 connect/load/logout/reload cycles
 with Nginx, then alternate direct/browser and proxy access; check the watch
-for reset, memory and session-stop reasons. Confirm lock and expiry still
-terminate service. Do not use a production SD card for destructive tests.
+for reset, memory and session-stop reasons. Confirm lock ends screen sharing and
+actual expiry terminates service. Do not use a production SD card for destructive tests.

@@ -5,6 +5,7 @@
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body);
 void panel_data_close();
 void panel_data_tick();
+bool panel_data_busy();
 
 // UI-owner submission consumes the receive allocation, including on failure.
 void* panel_binary_allocate(size_t length,char** payload);

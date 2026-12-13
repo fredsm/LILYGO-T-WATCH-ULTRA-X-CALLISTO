@@ -57,7 +57,20 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .layout-editor{max-width:620px}.layout-editor h3{margin-top:22px}.layout-editor .layout-item{display:flex;align-items:center;flex-wrap:wrap;gap:4px;border-bottom:1px solid #30404f;padding:3px 0;max-width:500px}.layout-item label{display:flex;align-items:center;gap:6px;min-width:0;max-width:260px;flex:1 1 150px;margin:0;overflow-wrap:anywhere}.layout-item input[type=checkbox],.layout-stack input[type=checkbox]{width:22px;height:22px;min-height:22px;flex:none;accent-color:var(--accent)}.layout-item button{padding:7px 10px;margin:2px;min-width:38px}.layout-field,.layout-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:8px 0;max-width:100%}.layout-field label{margin:0;min-width:110px}.layout-field input,.layout-actions select{flex:1;min-width:0;max-width:100%}.layout-stack{max-width:520px;border:1px solid #30404f;border-radius:8px;padding:9px;margin:7px 0}.layout-stack summary{cursor:pointer;font-weight:600}.layout-primary{background:#194d40;border-color:var(--accent);font-weight:650;color:#e6edf4}.layout-primary:hover{background:#226b57}.layout-actions>.layout-primary:only-child{width:min(100%,300px)}.layout-actions button{margin:2px}.layout-editor textarea{max-width:100%}
 @media(max-width:700px){.layout-item label{flex-basis:125px}.layout-item button{min-height:44px}.layout-field input{flex-basis:100%}.layout-actions select{flex-basis:100%}}
 .task-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:8px}.task-actions label{display:flex;align-items:center;gap:6px;margin:0}.task-running{color:#58dec4;font-weight:650}.task-actions button{margin:2px}@media(max-width:700px){.task-actions button{min-height:44px}}
-</style></head><body><header><h1>T-Watch Ultra · Panel</h1><span id="connection" class="muted">Not connected</span><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
+#session-bar{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;grid-column:1/-1;gap:4px 10px;font-variant-numeric:tabular-nums}
+#extend{margin:0;padding:6px 10px;color:var(--accent);font-size:13px}
+#session-prompt{width:min(380px,92vw);background:var(--card);color:var(--text);border:1px solid #426078;border-radius:14px;padding:20px}
+#session-prompt::backdrop{background:#020910ab}
+#session-prompt h2{margin:0}#session-prompt p{line-height:1.5}
+#session-confirm{background:var(--accent);color:var(--bg)}
+#session-error{color:#ffb6ae}
+</style></head><body><header><h1>T-Watch Ultra · Panel</h1><div id="session-bar"><span id="connection" class="muted">Not connected</span><button id="extend" hidden>Extend +30 min</button></div><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
+<dialog id="session-prompt" aria-labelledby="session-title">
+<h2 id="session-title">Panel session ending</h2>
+<p><strong id="session-left"></strong> remaining. Extend this session by 30 minutes to keep working?</p>
+<p id="session-error" role="alert"></p>
+<button id="session-later" autofocus>Not now</button><button id="session-confirm">Extend +30 min</button>
+</dialog>
 <main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><button id="upload-pause" type="button">Pause</button><button id="upload-cancel" type="button">Cancel upload</button></section>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
 <script>
@@ -574,16 +587,16 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&share){clo
 window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop',{method:'POST',headers:{'X-Panel-Token':token,'Content-Type':'text/plain'},body:'',keepalive:true}).catch(()=>{})});
 async function api(path,body){return (await request(path,body)).value}
 async function action(path,value){if(busy)return;busy=true;try{await api(path,value);msg.textContent='Updated';}catch(e){msg.textContent=e.message}finally{busy=false}await render()}
-function logout(){$('upload-progress').hidden=true;transferCanceled=true;taskSortMode='running';taskShowInactive=false;toolsDraft=null;toolsSortMode='default';toolsSearch='';dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
+function logout(){resetSessionControls();$('upload-progress').hidden=true;transferCanceled=true;taskSortMode='running';taskShowInactive=false;toolsDraft=null;toolsSortMode='default';toolsSearch='';dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
 $('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disabled=true;try{
     let username=$('username').value,password=$('password').value,code=$('token').value.trim();
     if(!username||!password||!/^[0-9]{6}$/.test(code)||/[\r\n]/.test(username+password))throw Error('Enter username, password and six-digit code');
     let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000),r,key;try{r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'text/plain'},body:[username,password,code].join('\n'),cache:'no-store',signal:controller.signal});key=await r.text()}catch(e){throw Error(e.name==='AbortError'?'Login timed out. Check the watch and proxy.':'Cannot reach Panel. Check the watch and HTTPS connection.')}finally{clearTimeout(timer)}let upstream=proxyError(r);if(upstream)throw Error(upstream);
     if(!r.ok)throw Error(key);if(!/^[0-9a-f]{32}$/.test(key))throw Error('Invalid session response');token=key;
-    let data=await api('status');sessionInfo=data;viewOnly=!!data.view_only;expiry=Date.now()+data.session_ms;tab='Dashboard';
+    let data=await api('status');sessionInfo=data;viewOnly=!!data.view_only;syncSession(data.session_ms);tab='Dashboard';
     for(let b of $('tabs').querySelectorAll('button'))b.hidden=viewOnly&&!allowedViewOnly.has(b.dataset.tab);
     for(let d of $('tabs').querySelectorAll('details'))d.hidden=!Array.from(d.querySelectorAll('button')).some(b=>!b.hidden);
-    $('token').value='';$('login').hidden=true;$('app').hidden=false;$('menu-toggle').hidden=false;$('stop').hidden=false;$('connection').textContent=viewOnly?'View only':'Management';msg.textContent='';render()
+    $('token').value='';$('login').hidden=true;$('app').hidden=false;$('menu-toggle').hidden=false;$('stop').hidden=false;msg.textContent='';render()
 }catch(e){logout();msg.textContent=e.message}finally{$('password').value='';b.disabled=false}};
 $('stop').onclick=async()=>{if(confirm('Stop the web server and release its Wi-Fi lease?')){try{await api('stop','')}catch(e){}logout();msg.textContent='Panel stopped or disconnected'}};
 const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Settings','Date & Time','Tools Manager','Layout Manager','Add-on Manager','Task Manager','SD Manager'],'View':['Memory Details','Diagnostics','Network Activity Log'],'Radio':['WiFi','GPS','Bluetooth','LoRa','NFC'],'Tools':['Recent Tools','Time Tools','Scanner','Analyze','Wardriver','WiFi Audit','BLE Audit','BLE Spoof','Mouse','Meshtastic','SX1262 Sub-GHz Radio','Pager','API Tools','ESP-NOW','Mic Rec','Assist','Vault','IDWallet','Panel','Installed add-on tools']};
@@ -602,7 +615,52 @@ $('menu-close').onclick=$('menu-backdrop').onclick=()=>setMenu(false);
 mobileMenu.addEventListener('change',()=>setMenu(false,false));
 document.addEventListener('keydown',e=>{if(!$('drawer').classList.contains('expanded'))return;if(e.key==='Escape'){e.preventDefault();setMenu(false)}else if(e.key==='Tab'){let focusable=[...$('drawer').querySelectorAll('button,summary')].filter(x=>!x.disabled&&x.getClientRects().length);if(!focusable.length)return;let first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}});
 function highlight(name){$('menu-toggle').textContent='☰ '+name;for(let b of $('tabs').querySelectorAll('button')){let active=b.dataset.tab===name;b.classList.toggle('active',active);if(active){b.setAttribute('aria-current','page');b.closest('details').open=true}else b.removeAttribute('aria-current')}}
-setInterval(()=>{if(token&&expiry){let remaining=Math.max(0,Math.ceil((expiry-Date.now())/1000));$('connection').textContent=(viewOnly?'View only':'Management')+' · '+Math.floor(remaining/60)+'m '+remaining%60+'s remaining';if(!remaining)logout()}},1000);
+let sessionWarned=false,extending=false;
+function resetSessionControls(){
+    $('session-prompt').close();$('extend').hidden=true;
+    $('extend').disabled=$('session-confirm').disabled=false;
+    $('session-error').textContent='';sessionWarned=extending=false
+}
+function syncSession(ms){
+    expiry=Date.now()+ms;
+    if(ms>300000){sessionWarned=false;$('session-prompt').close()}
+    $('extend').hidden=false;
+    sessionTick()
+}
+function sessionTick(){
+    if(!token||!expiry)return;
+    const left=Math.max(0,expiry-Date.now()),seconds=Math.ceil(left/1000);
+    const label=Math.floor(seconds/60)+'m '+seconds%60+'s';
+    $('connection').textContent=(viewOnly?'View only':'Management')+' · '+label+' remaining';
+    $('session-left').textContent=label;
+    if(!left){if(!extending)logout();return}
+    if(left<=300000&&!sessionWarned&&!extending){
+        sessionWarned=true;
+        $('session-error').textContent='';
+        $('session-prompt').showModal()
+    }
+}
+async function extendSession(){
+    if(!token||extending)return;
+    const key=token;
+    extending=$('extend').disabled=$('session-confirm').disabled=true;
+    $('session-error').textContent='';
+    try{
+        const answer=await api('session/extend','');
+        if(token!==key)return;
+        if(!Number.isFinite(answer.session_ms)||answer.session_ms<=0)throw Error('Session time unavailable');
+        syncSession(answer.session_ms);
+        msg.textContent='Session extended by 30 minutes'
+    }catch(e){
+        if(token===key)($('session-prompt').open?$('session-error'):msg).textContent=e.message
+    }finally{
+        if(token===key){extending=$('extend').disabled=$('session-confirm').disabled=false;sessionTick()}
+    }
+}
+$('extend').onclick=$('session-confirm').onclick=extendSession;
+$('session-later').onclick=()=>$('session-prompt').close();
+setInterval(sessionTick,1000);
+
 function radioView(name,status){
  let i=(status.radios||[]).findIndex(r=>r.name===name||(name==='LoRa'&&r.name==='LoRa'));if(i<0){view.append(node('p','Radio status unavailable','muted'));return}
  let r=status.radios[i];
@@ -789,7 +847,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  }
  if(!endpoints[name]){toolLinks(name,data);return}
  if(name==='Installed add-on tools'){installedToolsView(data);return}
- if(name==='Dashboard'){expiry=Date.now()+data.session_ms;let g=node('div',undefined,'grid'),f=node('div',undefined,'face'),date=new Date(data.clock_local);f.append(node('p','T-WATCH ULTRA'),node('strong',isNaN(date)?'--:--':date.toLocaleTimeString()),node('span',isNaN(date)?'Clock unavailable':date.toLocaleDateString()),node('p',data.battery+'% battery'));g.append(f);let p=node('div');p.append(node('h3','System health'),node('p',data.panel+' · '+data.address),node('p','Firmware '+data.firmware_version+' · '+data.firmware_edition+' · '+data.firmware_build.slice(0,12)),node('p','Battery '+data.battery+'%'+(data.charging?' · charging':'')),node('p','WiFi '+(data.wifi_connected?'connected':'not connected')+' · SD '+(data.sd_available?'ready':'unavailable')),node('p','CPU '+data.cpu+' MHz · '+data.core0+'% / '+data.core1+'%'),node('p','Weather: '+data.weather),node('p',data.forecast,'muted'));if(!viewOnly)p.append(button('Refresh weather',()=>action('weather/refresh','')));g.append(p);view.append(g,node('p','Browser-rendered face preview · not a live screen capture.','muted'));let shortcuts=node('div',undefined,'grid');for(let n of (viewOnly?['Screen Share','Memory Details','Diagnostics','Network Activity Log']:['Screen Share','SD Manager','Time Tools','GPS','Vault','Tools Manager','Diagnostics','Task Manager']))shortcuts.append(button(n,()=>{closeShare();seq++;tab=n;render()}));view.append(node('h3','Quick access'),shortcuts)}
+ if(name==='Dashboard'){syncSession(data.session_ms);let g=node('div',undefined,'grid'),f=node('div',undefined,'face'),date=new Date(data.clock_local);f.append(node('p','T-WATCH ULTRA'),node('strong',isNaN(date)?'--:--':date.toLocaleTimeString()),node('span',isNaN(date)?'Clock unavailable':date.toLocaleDateString()),node('p',data.battery+'% battery'));g.append(f);let p=node('div');p.append(node('h3','System health'),node('p',data.panel+' · '+data.address),node('p','Firmware '+data.firmware_version+' · '+data.firmware_edition+' · '+data.firmware_build.slice(0,12)),node('p','Battery '+data.battery+'%'+(data.charging?' · charging':'')),node('p','WiFi '+(data.wifi_connected?'connected':'not connected')+' · SD '+(data.sd_available?'ready':'unavailable')),node('p','CPU '+data.cpu+' MHz · '+data.core0+'% / '+data.core1+'%'),node('p','Weather: '+data.weather),node('p',data.forecast,'muted'));if(!viewOnly)p.append(button('Refresh weather',()=>action('weather/refresh','')));g.append(p);view.append(g,node('p','Browser-rendered face preview · not a live screen capture.','muted'));let shortcuts=node('div',undefined,'grid');for(let n of (viewOnly?['Screen Share','Memory Details','Diagnostics','Network Activity Log']:['Screen Share','SD Manager','Time Tools','GPS','Vault','Tools Manager','Diagnostics','Task Manager']))shortcuts.append(button(n,()=>{closeShare();seq++;tab=n;render()}));view.append(node('h3','Quick access'),shortcuts)}
  if(name==='Settings'){
     sessionInfo=data;view.append(node('p','Firmware '+data.firmware_version+' · '+data.firmware_edition+' · '+data.firmware_build.slice(0,12),'muted'));
     function slider(label,key,value){let b=node('input');b.type='range';b.min=1;b.max=255;b.value=value;let caption=()=>label+' · '+Math.round(Number(b.value)*100/255)+'%';row(caption(),b);b.oninput=()=>b.previousElementSibling.textContent=caption();b.onchange=()=>key==='brightness'?action('brightness',b.value):action('settings',key+'='+b.value)}

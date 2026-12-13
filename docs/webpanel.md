@@ -26,9 +26,18 @@ command console. It uses the same firmware managers as the physical UI.
   are restricted to the attached IPv4 subnet. No CORS or arbitrary console
   commands. No remote PIN change, Vault unlock, sensitive record access, raw protected
   filesystem access, firmware flashing or radio attack execution.
-- Session closes on lock, shutdown, WiFi Off, Panel tool disabled, changed
-  network address/disconnection, explicit stop, five minutes of authenticated
-  inactivity or thirty minutes total. Dashboard polling counts as activity.
+- The watch starts a 30 or 60 minute session with a separate 5 or 15 minute
+  idle limit. Authenticated traffic (including Dashboard polling) and active
+  data jobs keep the idle timer refreshed. A paused reservation alone does not.
+  Shutdown, WiFi Off, disabling Panel, IP change, disconnect or Stop still end it.
+- An authenticated client can continue ordinary SD transfers while the watch
+  is locked. Lock ends screen sharing and revokes protected approvals. Unlock
+  locally for new logins, protected records or other watch controls.
+- Both modes offer **Extend +30 min** beside the countdown. Five minutes before
+  expiry a dialog offers the same action without pausing transfers. An empty
+  authenticated POST to `/api/session/extend` adds 30 minutes to the current
+  watch deadline and returns `session_ms`. Dismissing the prompt keeps the
+  deadline. Activity alone never extends it or revives an expired session.
 - One TLS connection, bounded requests (8 KiB) and responses (16 KiB except the bounded screen snapshot); UI-owner
   mailbox serializes management actions instead of invoking LVGL/storage
   managers from the HTTP worker. Free SRAM admission is conservative; if TLS

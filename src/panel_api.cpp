@@ -173,7 +173,7 @@ PanelReply status(){
     PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();auto c=status_cache_snapshot();
     s="{\"panel\":";quote(s,webpanel_mode()==PanelMode::Lan?"LAN":"AP");
     field(s,"firmware_version",TWATCH_FW_VERSION);field(s,"firmware_edition",TWATCH_FW_EDITION);field(s,"firmware_build",TWATCH_BUILD_ID);
-    flag(s,"view_only",webpanel_access()==PanelAccess::ViewOnly);number(s,"session_ms",webpanel_session_remaining_ms());number(s,"idle_ms",webpanel_idle_remaining_ms());
+    flag(s,"watch_locked",pin_lock_active());flag(s,"view_only",webpanel_access()==PanelAccess::ViewOnly);number(s,"session_ms",webpanel_session_remaining_ms());number(s,"idle_ms",webpanel_idle_remaining_ms());
     flag(s,"wifi_connected",wifi_manager_connected());field(s,"address",webpanel_address());flag(s,"sd_available",storage_stats().media);flag(s,"screen_off",power_screen_off());
     auto w=weather_get();char conditions[100]{},insight[96]{};weather_format_conditions(w,conditions,sizeof(conditions));weather_format_insight(w,insight,sizeof(insight));field(s,"weather",w.valid?conditions:weather_last_status_text());field(s,"forecast",w.valid?insight:"");
     number(s,"battery",c.battery_percent);flag(s,"charging",c.charging);number(s,"uptime_ms",d.uptime_ms);
@@ -432,8 +432,20 @@ PanelReply addons(){PanelReply r;r.body="{\"available\":false}";return r;}
 
 }
 static PanelReply dispatch_impl(bool post,const char* path,const std::string& body){
-    if(pin_lock_active()||power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
+    if(power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
+    if(!webpanel_record_activity())return reply(401,"Session expired");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
+    // An already authenticated client may extend its own session without
+    // changing access level or interrupting the currently queued data job.
+    if(post&&!strcmp(path,"/api/session/extend")){
+        if(!body.empty())return reply(400,"Unexpected extension parameters");
+        if(!webpanel_extend_session())return reply(409,"Cannot extend session");
+        PanelReply r;r.status=200;r.body="{\"session_ms\":"+std::to_string(webpanel_session_remaining_ms())+"}";
+        return r;
+    }
+    if(pin_lock_active()&&strncmp(path,"/api/data/",10)&&
+       (post||(strcmp(path,"/api/status")&&strcmp(path,"/api/sd/status"))))
+        return reply(403,"Unlock watch for this action");
     if(webpanel_access()==PanelAccess::ViewOnly){
         bool allowed=!post&&(!strcmp(path,"/api/status")||!strcmp(path,"/api/memory")||!strcmp(path,"/api/diagnostics")||!strcmp(path,"/api/logs")||!strncmp(path,"/api/logs/page/",15)||!strcmp(path,"/api/network")||!strcmp(path,"/api/screen/frame")||!strncmp(path,"/api/screen/frame/",18));
         allowed=allowed||(post&&(!strcmp(path,"/api/screen/start")||!strcmp(path,"/api/screen/stop")));

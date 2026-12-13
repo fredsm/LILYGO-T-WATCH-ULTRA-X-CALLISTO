@@ -4,6 +4,7 @@
 #endif
 #include "pin_lock_screen.h"
 #include "webpanel.h"
+#include <atomic>
 #include "api_client.h"
 #include "watch_display_geometry.h"
 #include "power_manager.h"
@@ -108,7 +109,7 @@ lv_obj_t *unlock_battery_fill=nullptr,*unlock_battery_label=nullptr,*unlock_batt
 int unlock_battery_pct=-2;
 bool unlock_battery_charging=false;
 uint32_t unlock_time_at=0;
-bool active = false;
+std::atomic<bool> active{false}; // HTTPS login also checks the lock.
 char entered[PIN_LENGTH+1] = {};
 unsigned length = 0;
 
@@ -483,7 +484,7 @@ void pin_lock_restore() {
 void pin_lock_activate() {
     if (!home || active) return;
     active = true;
-    webpanel_stop();api_client_stop();
+    api_client_stop();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
 #endif
