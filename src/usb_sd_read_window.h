@@ -10,10 +10,15 @@ struct UsbSdReadWindow {
     static constexpr uint32_t max_blocks=4;
     alignas(4) uint8_t bytes[max_blocks*USB_SD_SECTOR_SIZE];
     uint32_t start=0,count=0,last=UINT32_MAX;
+    // Keep the proven four-block transaction size. Track useful cache hits
+    // separately from speculative reads for later hardware tuning.
+    uint32_t cached_sectors=0,batch_sectors=0,unused_sectors=0;
+    uint8_t consumed=0;
     unsigned cooldown=0,failures=0;
     static constexpr unsigned cooldown_reads=128;
 
-    void invalidate(){count=0;last=UINT32_MAX;} // retain fallback state
+    void discard(){for(uint32_t i=0;i<count;++i)if(!(consumed&(1u<<i)))++unused_sectors;count=0;consumed=0;}
+    void invalidate(){discard();last=UINT32_MAX;} // retain fallback state
 
     template<class ReadOne,class ReadMany>
     UsbSdReadSource read(uint8_t* out,uint32_t lba,uint32_t sectors,
@@ -21,17 +26,18 @@ struct UsbSdReadWindow {
         if(lba>=sectors)return UsbSdReadSource::Failed;
         if(count&&lba>=start&&lba-start<count){
             memcpy(out,bytes+(lba-start)*USB_SD_SECTOR_SIZE,USB_SD_SECTOR_SIZE);
+            consumed|=uint8_t(1u<<(lba-start));++cached_sectors;
             last=lba;
             return UsbSdReadSource::Cache;
         }
         // Never expose partial or stale data if a block read fails.
-        count=0;
+        discard();
         if(!cooldown&&failures<3&&last!=UINT32_MAX&&lba==last+1&&
            !usb_sd_near_tail(lba,sectors)&&sectors-lba-USB_SD_TAIL_GUARD>=2){
             const uint32_t available=sectors-lba-USB_SD_TAIL_GUARD;
             const uint32_t n=available<max_blocks?available:max_blocks;
             if(read_many(bytes,lba,n)){
-                start=lba;count=n;last=lba;
+                start=lba;count=n;last=lba;consumed=1;batch_sectors+=n;
                 memcpy(out,bytes,USB_SD_SECTOR_SIZE);
                 return UsbSdReadSource::Batch;
             }
