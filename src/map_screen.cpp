@@ -336,6 +336,13 @@ static CacheTile cache[CACHE_TILES];
 static ViewTile view[TILES];
 static uint32_t use_clock=0;
 static uint32_t submit_retry_at=0;
+static bool prefetch_valid=false;
+static maps::TileKey prefetch_key{};
+static int prefetch_dx=0,prefetch_dy=0;
+static bool prefetch_center_valid=false;
+static map_geometry::Point prefetch_center{};
+static int prefetch_zoom=-1;
+static uint32_t prefetch_until=0;
 static bool waiting_tiles=false;
 static bool retry_waiting=false;
 static bool before_deadline(uint32_t now,uint32_t deadline){return int32_t(now-deadline)<0;}
@@ -378,7 +385,7 @@ static bool wanted(maps::TileKey key){
     return false;
 }
 static void accept_tile(maps::TileResult& result){
-    if(result.generation!=media_generation||!source_available||!wanted(result.key)||result.status==maps::TileStatus::Cancelled){
+    if(result.generation!=media_generation||!source_available||(!wanted(result.key)&&!(prefetch_valid&&result.key==prefetch_key&&result.status==maps::TileStatus::Ready))||result.status==maps::TileStatus::Cancelled){
         free(result.pixels);return;
     }
     int index=find_tile(result.key);
@@ -449,6 +456,16 @@ static void update_tiles(){
         trim_tile_cache();
         if(maps::source_request(view[next].key,media_generation,media_available&&!scoped_metadata_wait))submit_retry_at=0;
         else submit_retry_at=now+250;
+    }else if(next<0&&!retry_waiting&&loaded_tiles&&prefetch_valid&&!maps::source_pending()&&media_available&&!scoped_metadata_wait&&maps::source_can_prefetch_local()&&before_deadline(now,prefetch_until)){
+        const auto st=storage_stats();
+        bool memory_ok=true;
+#ifndef TWATCH_SIMULATOR
+        memory_ok=heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)>=4*maps::tile_bytes;
+#endif
+        // One prediction per movement, and only when the storage worker is idle.
+        if(memory_ok&&!st.pending&&!st.active&&!st.upload_reserved&&!st.usb_handover_pending&&st.accepting&&find_tile(prefetch_key)<0){
+            if(maps::source_request(prefetch_key,media_generation,true))prefetch_until=now;
+        }
     }
 }
 
@@ -472,6 +489,7 @@ static double s_view_lon   = 0;
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(){
     maps::source_cancel();
+    prefetch_valid=false;prefetch_center_valid=false;prefetch_until=0;
     free(credit_scratch);credit_scratch=nullptr;
     if(credit_label){lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);}
     for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
@@ -520,6 +538,12 @@ static void rebuild_tiles(double lat,double lon,int z){
     const auto p=map_geometry::project({lat,lon},z);
     const int n=1<<z,cx=int(floor(p.x/TILE_PX)),cy=int(floor(p.y/TILE_PX));
     const int px=int(p.x-cx*TILE_PX),py=int(p.y-cy*TILE_PX);
+    if(prefetch_center_valid&&prefetch_zoom==z){
+        double dx=p.x-prefetch_center.x,dy=p.y-prefetch_center.y;const double w=map_geometry::world_size(z);
+        if(dx>w/2)dx-=w;else if(dx< -w/2)dx+=w;
+        if(std::abs(dx)>=1||std::abs(dy)>=1){prefetch_dx=std::abs(dx)>=std::abs(dy)?(dx>0?1:-1):0;prefetch_dy=prefetch_dx?0:(dy>0?1:-1);prefetch_until=millis()+750;}
+    }else{prefetch_dx=prefetch_dy=0;prefetch_until=0;}
+    prefetch_center=p;prefetch_center_valid=true;prefetch_zoom=z;
     unsigned idx=0;
     for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx,++idx){
         const maps::TileKey key{z,(cx+dx+n)%n,cy+dy};
@@ -528,6 +552,14 @@ static void rebuild_tiles(double lat,double lon,int z){
         auto& v=view[idx];
         if(!valid||!v.valid||v.key!=key)detach(idx);
         v.valid=valid;v.key=key;v.x=sx;v.y=sy;
+    }
+    prefetch_valid=false;
+    if(prefetch_dx||prefetch_dy){
+        // Choose the first tile outside the currently visible footprint along the direction of travel.
+        for(int distance=1;distance<=2;++distance){
+            maps::TileKey k{z,(cx+prefetch_dx*distance+n*2)%n,cy+prefetch_dy*distance};
+            if(k.y>=0&&k.y<n&&!wanted(k)){prefetch_key=k;prefetch_valid=true;break;}
+        }
     }
     maps::TileKey pending_key;
     if(maps::source_pending_key(pending_key)&&!wanted(pending_key))maps::source_cancel(false);
