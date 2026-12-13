@@ -2228,14 +2228,15 @@ void loop()
     // Increase the opportunity to render dirty regions during drag/momentum,
     // without allocating a larger framebuffer or forcing full-screen redraws.
     // Preserve an already faster configured cadence and restore it at idle.
-    static bool fast_refresh = false;
+    static uint32_t refresh_period=LV_DEF_REFR_PERIOD;
     const bool want_fast = !power_screen_off() && (transition || interacting);
-    if (want_fast != fast_refresh) {
+    const uint32_t desired_period=power_screen_off()?100u:(want_fast&&LV_DEF_REFR_PERIOD>20?20u:LV_DEF_REFR_PERIOD);
+    if (desired_period != refresh_period) {
         if (auto* timer=lv_display_get_refr_timer(lv_display_get_default())) {
-            lv_timer_set_period(timer,want_fast && LV_DEF_REFR_PERIOD>20 ? 20 : LV_DEF_REFR_PERIOD);
-            if(want_fast)lv_timer_ready(timer);
+            lv_timer_set_period(timer,desired_period);
+            if(desired_period<refresh_period)lv_timer_ready(timer);
         }
-        fast_refresh=want_fast;
+        refresh_period=desired_period;
     }
     diagnostics_set_interacting(interacting);
     if(!transition&&!interacting&&!power_screen_off()) DIAG_RUN(Artwork, tools_artwork_tick());
