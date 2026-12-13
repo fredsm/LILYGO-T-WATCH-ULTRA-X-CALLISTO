@@ -195,9 +195,9 @@ static void refresh()
     if(io.ready_ms!=UINT32_MAX)snprintf(ready,sizeof(ready),"%lu ms",(unsigned long)io.ready_ms);
     if(io.first_read_ms!=UINT32_MAX)snprintf(first,sizeof(first),"%lu ms",(unsigned long)io.first_read_ms);
     lv_label_set_text_fmt(timing_label,"Ready: %s  First read: %s",ready,first);
-    lv_label_set_text_fmt(rate_label,"R/W: %lu/%lu KiB/s  C:%lu B:%lu%s",
+    lv_label_set_text_fmt(rate_label,"R/W: %lu/%lu KiB/s  C:%lu B:%lu%s\nAhead: %lu sectors / %lu hits / %lu unused",
         (unsigned long)io.read_kib_s,(unsigned long)io.write_kib_s,
-        (unsigned long)io.cache_hits,(unsigned long)io.batch_reads,io.batch_paused?" (pause)":"");
+        (unsigned long)io.cache_hits,(unsigned long)io.batch_reads,io.batch_paused?" (pause)":"",(unsigned long)io.batch_sectors,(unsigned long)io.cached_sectors,(unsigned long)io.unused_sectors);
     update_status();
 }
 
