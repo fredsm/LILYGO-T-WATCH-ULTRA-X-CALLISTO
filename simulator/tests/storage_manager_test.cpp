@@ -246,6 +246,39 @@ int main(){
     CHECK(storage_allocate(0)==nullptr);
     CHECK(storage_allocate(3*1024*1024)==nullptr);
     CHECK(storage_stats().allocation_failures==failures+2);
+    // P6K: case-insensitive and ancestor dependencies, even with priority.
+    order.clear();
+    CHECK(submit("/Test/Folder",'P',StoragePriority::Background));
+    CHECK(submit("/test/folder/file",'C',StoragePriority::Critical));
+    while(storage_sim_pump()){}
+    CHECK(order=="PC");
+    order.clear();
+    CHECK(submit("/Test/Case",'a',StoragePriority::Background));
+    CHECK(submit("/test/case",'b',StoragePriority::Critical));
+    while(storage_sim_pump()){}
+    CHECK(order=="ab");
+    CHECK(storage_submit_write("/Settings/p6order","old",3,StorageMode::Replace));
+    CHECK(storage_submit_write("/Settings/p6order","mid",3,StorageMode::Append));
+    CHECK(storage_submit_write("/Settings/p6order","new",3,StorageMode::Replace));
+    while(storage_sim_pump()){}
+    CHECK(*sim_sd_files["/Settings/p6order"]=="new");
+    // Accepted worker lease survives drain, while new external leases do not.
+    auto lease_job=+[](const char*,const void*,size_t)->bool{StorageAccess access;return bool(access);};
+    auto* token=storage_allocate(1);CHECK(token);
+    CHECK(storage_submit_owned_completion("/Test/drain",token,1,lease_job,storage_stats().media_generation,nullptr));
+    auto completed=storage_stats().completed;
+    storage_suspend();CHECK(!storage_local_acquire());
+    CHECK(storage_sim_pump()&&storage_idle());
+    CHECK(storage_stats().completed==completed+1);storage_resume();
+    // Reservation handover must allow its own checkpoint, but no new work.
+    gen=storage_stats().media_generation;
+    CHECK(storage_upload_reserve(gen)&&storage_begin_usb_handover());
+    CHECK(!storage_local_acquire()&&!storage_exclusive_acquire());
+    CHECK(!storage_submit_write("/Test/blocked","x",1,StorageMode::Replace));
+    CHECK(!storage_upload_cleanup_acquire(gen-1));
+    CHECK(storage_upload_cleanup_acquire(gen));storage_local_release();
+    storage_upload_release(gen);CHECK(storage_try_usb_claim());
+    storage_usb_release();storage_media_inserted();
     auto final_stats=storage_stats();
     CHECK(final_stats.accepted==final_stats.completed+final_stats.failed+final_stats.cancelled+final_stats.coalesced);
     return 0;
