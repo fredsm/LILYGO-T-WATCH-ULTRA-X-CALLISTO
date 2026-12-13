@@ -1055,8 +1055,8 @@ void power_tick(uint32_t now, bool check_idle) {
     if(check_idle && off && pin_lock_active() && !locked && !requested &&
        uint32_t(now-last_touch_poll)>=40){
         last_touch_poll=now;
-        int16_t x=0,y=0;
-        const bool touched=instance.getPoint(&x,&y,1)!=0;
+        int16_t x[2]{},y[2]{};
+        const bool touched=instance.getPoint(x,y,2)!=0;
         if(touch_wake_wait_release){if(!touched)touch_wake_wait_release=false;}
         else if(touched)power_touch_wake(now);
     }

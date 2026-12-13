@@ -74,14 +74,18 @@ bool Archive::read(uint64_t offset,uint8_t* dest,size_t bytes){
         const unsigned index=split_?unsigned(offset/part_size_):0;
         const uint64_t local=split_?offset%part_size_:offset;
         if(split_&&index!=current_&&!open_part(index))return false;
-        if(local>UINT32_MAX||local>uint64_t(file_.size())||!file_.seek(uint32_t(local)))return false;
-        uint64_t remaining=uint64_t(file_.size())-local;
-        size_t chunk=bytes>4096?4096:bytes;
-        if(remaining<chunk)chunk=size_t(remaining);
-        if(!chunk)return false;
-        const size_t got=file_.read(dest,chunk);
-        if(!got||got>chunk)return false;
-        offset+=got;dest+=got;bytes-=got;
+        // Seek once per contiguous part. Re-seeking every 4 KiB forces
+        // the FAT driver to revisit the cluster chain for large tiles.
+        const uint64_t length=file_.size();
+        if(local>UINT32_MAX||local>=length||!file_.seek(uint32_t(local)))return false;
+        uint64_t remaining=length-local;
+        while(bytes&&remaining){
+            size_t chunk=bytes>4096?4096:bytes;
+            if(remaining<chunk)chunk=size_t(remaining);
+            const size_t got=file_.read(dest,chunk);
+            if(!got||got>chunk)return false;
+            offset+=got;dest+=got;bytes-=got;remaining-=got;
+        }
     }return true;
 }
 }

@@ -9,6 +9,8 @@
 void map_screen_create();
 void map_screen_show();
 bool map_screen_is_active();
+// UI task only. Pass false when either contact is lifted or cancelled.
+bool map_screen_pinch(bool two,lv_point_t a,lv_point_t b);
 
 // Open the GPS map centered on a selected destination with direct guidance.
 // Used by Car Finder and saved waypoints.

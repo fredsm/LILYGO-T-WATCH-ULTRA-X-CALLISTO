@@ -92,6 +92,8 @@ static lv_point_precise_t line_points[2],arrow_points[5];
 static lv_point_precise_t maneuver_points[7];
 static const lv_point_precise_t crosshair_points[]={{12,2},{12,22},{12,12},{2,12},{22,12}};
 static int drag_distance=0;
+static uint32_t zoom_hint_until=0;
+static bool zoom_hint(){return zoom_hint_until&&int32_t(zoom_hint_until-millis())>0;}
 static bool observation_origin=false;
 static map_geometry::Coordinate observation_point{};
 static bool gps_origin=false,has_target=false,picking=false,dragged=false,has_region=false;
@@ -700,7 +702,7 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
     show_obj(menu_btn,!picking&&!calculate_panel&&!route_picker);
     show_obj(recentre_btn,show_recenter&&!picking&&!observation_origin&&!calculate_panel&&!route_picker);
     show_obj(zoom_in_btn,show_zoom&&!picking&&!calculate_panel&&!route_picker);show_obj(zoom_out_btn,show_zoom&&!picking&&!calculate_panel&&!route_picker);show_obj(zoom_slider,show_zoom&&!picking&&!calculate_panel&&!route_picker);
-    show_obj(info_badge,(show_coords||show_zoom_level)&&!guidance_visible&&!observation_origin);
+    show_obj(info_badge,(show_coords||show_zoom_level||zoom_hint())&&!guidance_visible&&!observation_origin);
     show_obj(crosshair,picking);show_obj(recalc_btn,false);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
@@ -906,7 +908,8 @@ static void refresh(bool force)
     // args trailing %.4f doubles on RV32 soft-float (same bug we hit
     // on the P4).
     char info[48];
-    if(show_coords&&show_zoom_level)snprintf(info,sizeof(info),"z%d %.4f, %.4f",s_zoom,lat,lon);
+    if(zoom_hint())snprintf(info,sizeof(info),"Zoom %d%s",s_zoom,s_zoom==s_zoom_max?" (max)":s_zoom==s_zoom_min?" (min)":"");
+    else if(show_coords&&show_zoom_level)snprintf(info,sizeof(info),"z%d %.4f, %.4f",s_zoom,lat,lon);
     else if(show_coords)snprintf(info,sizeof(info),"%.4f, %.4f",lat,lon);
     else snprintf(info,sizeof(info),"z%d",s_zoom);
     if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
@@ -1000,14 +1003,37 @@ static void refresh(bool force)
 
 // ---- events ----------------------------------------------------------------
 
-static void on_zoom_in(lv_event_t *)
-{
-    for(int z=s_zoom+1;z<=s_zoom_max;z++)if(!zoom_levels||(zoom_levels&(1u<<z))){s_zoom=z;refresh(true);break;}
+static void zoom_step(int step,const lv_point_t* anchor=nullptr){
+    zoom_hint_until=millis()+1400;
+    for(int z=s_zoom+step;z>=s_zoom_min&&z<=s_zoom_max;z+=step){
+        if(zoom_levels&&!(zoom_levels&(1u<<z)))continue;
+        if(anchor&&s_last_zoom==s_zoom){
+            const auto center=map_geometry::zoom_center({s_last_lat,s_last_lon},
+                {double(anchor->x),double(anchor->y)},s_zoom,z,MAP_W,MAP_H);
+            s_manual_pan=true;s_view_lat=center.lat;s_view_lon=center.lon;
+        }
+        s_zoom=z;refresh(true);return;
+    }
+    refresh(false); // Give feedback at the installed archive limit.
 }
+static void on_zoom_in(lv_event_t *){zoom_step(1);}
+static void on_zoom_out(lv_event_t *){zoom_step(-1);}
 
-static void on_zoom_out(lv_event_t *)
-{
-    for(int z=s_zoom-1;z>=s_zoom_min;z--)if(!zoom_levels||(zoom_levels&(1u<<z))){s_zoom=z;refresh(true);break;}
+bool map_screen_pinch(bool two,lv_point_t a,lv_point_t b){
+    static map_geometry::Pinch pinch;
+    if(!two||!map_screen||!map_screen_is_active()||map_modal||calculate_panel||route_picker||
+       power_screen_off()||power_screen_locked()||power_shutting_down()){
+        pinch={};return false;
+    }
+    tap_pending=false;dragged=true;
+    if(a.x<0||a.y<0||a.x>=MAP_W||a.y>=MAP_H||b.x<0||b.y<0||b.x>=MAP_W||b.y>=MAP_H||
+       (!b.x&&!b.y))return true;
+    const int step=pinch.sample({double(a.x),double(a.y)},{double(b.x),double(b.y)});
+    if(step){
+        const lv_point_t midpoint{(a.x+b.x)/2,(a.y+b.y)/2};
+        zoom_step(step,&midpoint);
+    }
+    return true;
 }
 
 static void on_gesture(lv_event_t *e)
@@ -1072,8 +1098,12 @@ static void on_recentre(lv_event_t *)
     refresh(true);
 }
 
-static void on_tile_timer(lv_timer_t *)
+static void on_tile_timer(lv_timer_t *timer)
 {
+    // Keep one request in flight. Collect visible results promptly, then
+    // return to the regular background cadence as soon as the view fills.
+    const bool filling=waiting_tiles&&map_screen_is_active()&&!power_screen_off()&&!power_screen_locked()&&maps::source_pending();
+    lv_timer_set_period(timer,filling?16:50);
     maps::maps_query_tick();
     if(service_session&&(service_epoch!=vault::session_epoch()||power_screen_locked()||!tool_policy_enabled("tool:gps/map"))){
         service_session=service_view_only=false;has_target=false;observation_origin=false;history_origin=false;
@@ -1504,7 +1534,7 @@ static void open_map_settings(){
     modal_row(show_recenter?"GPS recenter: ON":"GPS recenter: OFF",[](lv_event_t*){toggle_ui(show_recenter,"recenter");refresh(false);open_map_settings();});
     modal_row(double_tap?"Double tap zoom: ON":"Double tap zoom: OFF",[](lv_event_t*){toggle_ui(double_tap,"doubletap");open_map_settings();});
     modal_row(follow_on_open?"Follow GPS on open: ON":"Follow GPS on open: OFF",[](lv_event_t*){toggle_ui(follow_on_open,"follow");open_map_settings();});
-    modal_label("Floating controls: 70% background transparency. Pinch zoom requires a multitouch input driver.");
+    modal_label("Floating controls: 70% background transparency. Pinch to zoom out. Spread to zoom in up to the installed limit.");
     modal_row("Back to menu",[](lv_event_t*){open_map_menu();});
 }
 void map_screen_create()
@@ -1698,6 +1728,7 @@ static void show_map()
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
     crash_stage(CrashLane::UI,"Load map configuration");
+    zoom_hint_until=0;tap_pending=false;
     hide_tiles();configure_sources();media_generation=storage_stats().media_generation;crash_stage(CrashLane::UI,"Discover map sources");detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;

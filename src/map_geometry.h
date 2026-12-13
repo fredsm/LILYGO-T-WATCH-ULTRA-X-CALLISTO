@@ -37,6 +37,25 @@ inline Coordinate at_screen(Point p,Coordinate center,int zoom,double width,doub
     auto m=project(center,zoom);
     return unproject({m.x+p.x-width/2,m.y+p.y-height/2},zoom);
 }
+// Preserve the map coordinate underneath the pinch midpoint across zooms.
+inline Coordinate zoom_center(Coordinate center,Point anchor,int from,int to,double width,double height){
+    const auto fixed=at_screen(anchor,center,from,width,height);
+    return at_screen({width-anchor.x,height-anchor.y},fixed,to,width,height);
+}
+struct Pinch {
+    double baseline=0;
+    int sample(Point a,Point b){
+        const double dx=a.x-b.x,dy=a.y-b.y;
+        const double span=std::sqrt(dx*dx+dy*dy);
+        if(span<24)return 0;
+        if(!baseline){baseline=span;return 0;}
+        // Both a ratio and a physical travel threshold reject small jitter.
+        if(std::abs(span-baseline)<20||(span<baseline*1.35&&baseline<span*1.35))return 0;
+        const int step=span>baseline?1:-1;
+        baseline=span;
+        return step;
+    }
+};
 // Clip a segment before passing its coordinates to LVGL (distant points can
 // be millions of pixels off-screen at street zoom).
 inline bool clip(Point& a,Point& b,double width,double height){

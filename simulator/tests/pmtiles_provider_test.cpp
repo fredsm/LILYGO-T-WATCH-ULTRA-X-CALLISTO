@@ -62,6 +62,16 @@ int main(){
         CHECK(!std::memcmp(data,png,bytes));std::free(data);
         CHECK(read_pmtiles_tile(missing,data,bytes)==TileStatus::Missing&&!data);
     }
+    {
+        StorageAccess access;CHECK(bool(access));
+        Bytes large(25601),out(17345);
+        for(size_t i=0;i<large.size();++i)large[i]=uint8_t(i^(i>>8));
+        CHECK(write(pmtiles_path,large));
+        Archive contiguous;CHECK(contiguous.open());
+        CHECK(contiguous.read(7109,out.data(),out.size()));
+        CHECK(!std::memcmp(out.data(),large.data()+7109,out.size()));
+        CHECK(!contiguous.read(large.size()-1,out.data(),2));
+    }
     auto pack=archive(true,true);cancel_tiles();CHECK(write(pmtiles_path,pack));
     const uint32_t gen=storage_stats().media_generation;TileResult result;
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));

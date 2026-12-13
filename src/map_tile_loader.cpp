@@ -89,9 +89,9 @@ void reset_credits(){std::free(credits);credits=nullptr;credit_next=0;}
 void append_credit(const char* path){
     char text[384]{};
     if(credits)for(unsigned i=0;i<8;++i)if(!std::strcmp(credits[i].path,path)){std::memcpy(text,credits[i].text,sizeof(text));goto have_credit;}
-    {StorageAccess lease;if(!lease)return;read_map_attribution(text,sizeof(text),path,false);}
+    {StorageAccess lease;if(!lease||!read_map_attribution(text,sizeof(text),path,false))return;}
     if(!credits){auto* p=storage_allocate(8*sizeof(CreditEntry));if(p){credits=static_cast<CreditEntry*>(p);for(unsigned i=0;i<8;++i)new(credits+i) CreditEntry{};}}
-    if(credits&&*text){auto& e=credits[credit_next++%8];std::snprintf(e.path,sizeof(e.path),"%s",path);std::memcpy(e.text,text,sizeof(text));}
+    if(credits){auto& e=credits[credit_next++%8];std::snprintf(e.path,sizeof(e.path),"%s",path);std::memcpy(e.text,text,sizeof(text));}
     have_credit:
     if(!*text||std::strstr(result.attribution,text))return;
     size_t used=std::strlen(result.attribution);if(used&&used+3<sizeof(result.attribution)){std::memcpy(result.attribution+used," | ",3);used+=3;}
@@ -213,7 +213,10 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     submitted_epoch=epoch.load(std::memory_order_relaxed);
     submitted_key=key;submitted_session=cache_session.load();submitted_scoped=scoped;submitted_revision=scope_revision.load();
     new(job) Request{key,generation,submitted_epoch};job->scoped=scoped;job->overlays_only=base!=nullptr;job->vector_basemap=vector_basemap;
-    selected_map(job->name,sizeof(job->name));std::memcpy(submitted_name,job->name,sizeof(submitted_name));
+    if(!scoped){
+        selected_map(job->name,sizeof(job->name));
+        std::memcpy(submitted_name,job->name,sizeof(submitted_name));
+    }
     result=TileResult{};result.key=key;result.generation=generation;result.pixels=base;
     pending=true;done.store(false,std::memory_order_relaxed);
     tile_started=millis();
@@ -228,7 +231,7 @@ bool request_local_overlays(TileKey key,uint32_t generation,uint16_t* base,bool 
 bool poll_tile(TileResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;
-    char active[map_name_capacity];selected_map(active,sizeof(active));
+    char active[map_name_capacity]{};if(!submitted_scoped)selected_map(active,sizeof(active));
     if(submitted_epoch!=epoch.load(std::memory_order_relaxed)||(submitted_scoped?submitted_revision!=scope_revision.load():std::strcmp(active,submitted_name)!=0)){
         std::free(result.pixels);result=TileResult{};if(submitted_session!=cache_session.load()||!submitted_scoped)clear_pmtiles_cache();return false;
     }

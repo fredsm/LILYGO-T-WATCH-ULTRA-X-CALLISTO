@@ -1,4 +1,5 @@
 #include "edge_navigation.h"
+#include "map_screen.h"
 #include "ui_scroll_tuning.h"
 #include "panel_screen_share.h"
 #include "edge_gesture.h"
@@ -11,6 +12,12 @@
 #include "sim/startup.hpp"
 #else
 extern "C" bool twatch_i2c_touch_failed();
+static bool second_down=false,pinch_owned=false;
+static lv_point_t second_point{};
+void twatch_second_contact(bool present,int16_t x,int16_t y){
+    second_down=present;
+    second_point={x,y};
+}
 #endif
 
 namespace {
@@ -41,10 +48,28 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
     // The vendor adapter reports a failed I2C read as release. Do not turn
     // that artificial release into a system navigation gesture.
     if(twatch_i2c_touch_failed()){
+        if(pinch_owned)map_screen_pinch(false,{},{});
+        pinch_owned=second_down=false;
         // Treat an I2C failure as a cancelled contact, never a tap.
         if(down)lv_indev_wait_release(input);
         gesture.reset();contact_screen=nullptr;pressed_screen=nullptr;down=false;
         pending=EdgeAction::None;stack_pending=false;stack_candidate=false;stack_swipe=false;return;
+    }
+    if(second_down||pinch_owned){
+        auto* display=lv_indev_get_display(input);
+        auto first=data->point,second=second_point;
+        lv_display_rotate_point(display,&first);
+        lv_display_rotate_point(display,&second);
+        const bool pressed=data->state==LV_INDEV_STATE_PRESSED;
+        if(map_screen_pinch(second_down&&pressed&&allowed()&&(!down||pressed_screen==lv_screen_active()),first,second)||pinch_owned){
+            // Cancel any single-finger press. Do not deliver a tap or a system
+            // swipe when the fingers lift at slightly different times.
+            pinch_owned=pressed;
+            if(pressed)lv_indev_wait_release(input);
+            gesture.reset();down=false;contact_screen=pressed_screen=nullptr;
+            pending=EdgeAction::None;stack_pending=stack_candidate=stack_swipe=false;
+            return;
+        }
     }
 #endif
     panel_screen_pointer(input,data);

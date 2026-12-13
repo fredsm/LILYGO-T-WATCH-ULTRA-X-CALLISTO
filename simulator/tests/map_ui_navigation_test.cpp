@@ -34,7 +34,13 @@ int main(){
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Search"));
     CHECK(control_at(205,464)&&control_at(345,59)&&!control_at(378,191));
     CHECK(!label(lv_screen_active(),"Pan map • Pin center or Pick point"));
-    CHECK(menu());auto* toggle=control_at(359,461);CHECK(toggle);lv_obj_send_event(toggle,LV_EVENT_CLICKED,nullptr);pump();CHECK(!label(lv_screen_active(),"MAPS MENU"));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: OFF"));
+    CHECK(map_screen_pinch(true,{120,230},{280,230}));
+    CHECK(map_screen_pinch(true,{155,230},{245,230}));
+    CHECK(!map_screen_pinch(false,{},{}));
+    CHECK(map_screen_pinch(true,{155,230},{245,230}));
+    CHECK(map_screen_pinch(true,{120,230},{280,230}));
+    CHECK(!map_screen_pinch(false,{},{}));
+    CHECK(menu());CHECK(!map_screen_pinch(true,{120,230},{280,230}));auto* toggle=control_at(359,461);CHECK(toggle);lv_obj_send_event(toggle,LV_EVENT_CLICKED,nullptr);pump();CHECK(!label(lv_screen_active(),"MAPS MENU"));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: OFF"));
     CHECK(label(lv_screen_active(),"Zoom slider: ON"));CHECK(map_screen_gps_back());pump();
     CHECK(control_at(378,191));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: ON"));CHECK(map_screen_gps_back());pump();CHECK(!control_at(378,191));
     CHECK(menu()&&click("Route")&&label(lv_screen_active(),"Routing Settings"));

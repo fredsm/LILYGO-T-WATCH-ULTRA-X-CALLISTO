@@ -119,23 +119,26 @@ void begin_pmtiles_cache(uint32_t generation,uint32_t epoch){
     if(!cache_enabled||cache_generation!=generation||cache_epoch!=epoch){reset_cache();cache_generation=generation;cache_epoch=epoch;cache_enabled=true;}
 }
 DirectoryCacheStats pmtiles_cache_stats(){return stats;}
-void read_map_attribution(char* out,size_t capacity,const char* requested,bool include_legacy){
+bool read_map_attribution(char* out,size_t capacity,const char* requested,bool include_legacy){
     char buf[map_name_capacity];const char* name=resolve(requested,buf);ensure_identity(name);
-    if(!out||!capacity)return;out[0]=0;
+    if(!out||!capacity)return false;out[0]=0;
+    bool metadata_read=false;
     Archive file;Header h;
     if((valid_archive_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr))&&header(file,h)&&supported(h)){
         uint8_t* data=nullptr;size_t bytes=0;
-        if(read_section(file,h.metadata,h.internal_compression,max_directory_bytes,data,bytes)==TileStatus::Ready){
-            extract_attribution(data,bytes,out,capacity);std::free(data);
+        if(!h.metadata.length)metadata_read=true;
+        else if(read_section(file,h.metadata,h.internal_compression,max_directory_bytes,data,bytes)==TileStatus::Ready){
+            metadata_read=true;extract_attribution(data,bytes,out,capacity);std::free(data);
         }
     }
     file.close();
-    if(!include_legacy)return;
+    if(!include_legacy)return metadata_read;
     const auto legacy=legacy_png_provider().metadata();
     if(legacy.attribution[0]&&std::strcmp(out,legacy.attribution)){
         const size_t n=std::strlen(out);
         if(n<capacity-1)std::snprintf(out+n,capacity-n,"%s%s",n?" | ":"",legacy.attribution);
     }
+    return metadata_read||out[0]!=0;
 }
 Metadata pmtiles_metadata(const char* requested){
     char buf[map_name_capacity];const char* name=resolve(requested,buf);

@@ -177,14 +177,30 @@ replace_once(os.path.join(src_dir, "LV_Helper_v9.cpp"),
              '#ifdef USING_INPUT_DEV_TOUCHPAD\nstatic void touchpad_read',
              '#ifdef USING_INPUT_DEV_TOUCHPAD\n#if defined(ARDUINO_T_WATCH_S3_ULTRA)\n'
              'extern "C" bool twatch_i2c_touch_failed();\n#endif\nstatic void touchpad_read')
-replace_once(os.path.join(src_dir, "LV_Helper_v9.cpp"),
-             '    uint8_t touched = plane->getPoint(&x, &y, 1);',
-             '    uint8_t touched = plane->getPoint(&x, &y, 1);\n'
-             '#if defined(ARDUINO_T_WATCH_S3_ULTRA)\n'
-             '    if (twatch_i2c_touch_failed()) {\n'
-             '        lv_indev_reset(drv, nullptr);\n'
-             '        data->state = LV_INDEV_STATE_REL;\n'
-             '        return;\n    }\n#endif')
+# The CST92xx can populate two points even when asked for one. Keep LVGL's
+# primary pointer and expose the second contact from the very same I2C read.
+helper = os.path.join(src_dir, "LV_Helper_v9.cpp")
+legacy_read = """    uint8_t touched = plane->getPoint(&x, &y, 1);"""
+fault_guard = """
+#if defined(ARDUINO_T_WATCH_S3_ULTRA)
+    if (twatch_i2c_touch_failed()) {
+        lv_indev_reset(drv, nullptr);
+        data->state = LV_INDEV_STATE_REL;
+        return;
+    }
+#endif"""
+dual_read = """#if defined(ARDUINO_T_WATCH_S3_ULTRA)
+    extern void twatch_second_contact(bool, int16_t, int16_t);
+    int16_t xs[2] = {}, ys[2] = {};
+    uint8_t touched = plane->getPoint(xs, ys, 2);
+    if (touched) { x = xs[0]; y = ys[0]; }
+    twatch_second_contact(touched == 2 && !twatch_i2c_touch_failed(), xs[1], ys[1]);
+#else
+    uint8_t touched = plane->getPoint(&x, &y, 1);
+#endif""" + fault_guard
+with open(helper, encoding="utf-8") as stream:
+    cached_guard = legacy_read + fault_guard in stream.read()
+replace_once(helper, legacy_read + fault_guard if cached_guard else legacy_read, dual_read)
 
 # Phase 6: keep the stock boot sequence, but route runtime Ultra QSPI writes
 # through our persistent asynchronous DMA pipeline. No other board is changed.

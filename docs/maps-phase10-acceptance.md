@@ -29,3 +29,15 @@ Geometry-only native turn estimates; no junction/lane semantics, live traffic, s
 
 ## Release gate
 Final firmware, SDK and simulator CI green, then physical-watch tests above. Record failures separately instead of marking acceptance complete based on source review.
+
+## Local PMTiles and multi-touch
+
+- Use a single world archive covering zooms 0 through 5 with online layers disabled.
+  Start at level 5, pinch inward to 4, then spread back to 5. Verify the midpoint
+  stays over the same landmark and that another spread reports the maximum.
+- Lift one finger early. Check for unintended jumps, navigation or destination
+  picks. Verify single-finger pan, double tap, slider, menus and GPS recenter.
+- With Maps diagnostics at Debug, time the first visible tile and full viewport
+  on a cold open. Pan across a tile boundary, reverse, then cross the date line.
+  Compare cold and cached results with the same archive, style and GPS state.
+  Record tile durations separately from end-to-end display latency.

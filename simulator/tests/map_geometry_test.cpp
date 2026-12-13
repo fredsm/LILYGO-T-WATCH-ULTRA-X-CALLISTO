@@ -6,6 +6,20 @@
 using namespace map_geometry;
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(){
+    Pinch pinch;
+    CHECK(pinch.sample({50,100},{150,100})==0);
+    CHECK(pinch.sample({154,100},{47,100})==0);
+    CHECK(pinch.sample({30,100},{170,100})==1);
+    CHECK(pinch.sample({32,100},{169,100})==0);
+    CHECK(pinch.sample({50,100},{150,100})==-1);
+    pinch={};
+    CHECK(pinch.sample({50,100},{220,100})==0);
+    const Point anchor{290,320};
+    const Coordinate near_date_line{32,179};
+    const auto fixed=at_screen(anchor,near_date_line,4,410,502);
+    const auto centered=zoom_center(near_date_line,anchor,4,5,410,502);
+    const auto after=screen_point(fixed,centered,5,410,502);
+    CHECK(std::abs(after.x-anchor.x)<1e-6&&std::abs(after.y-anchor.y)<1e-6);
     CHECK(same_view_pixel({100.1,200.2},{100.9,200.8}));
     CHECK(!same_view_pixel({100.9,200.2},{101.0,200.2}));
     CHECK(!same_view_pixel({100.1,200.9},{100.1,201.0}));
