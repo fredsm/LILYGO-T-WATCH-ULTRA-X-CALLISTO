@@ -45,6 +45,7 @@ struct UsbSdDiagnostics {
     uint32_t batch_clock_hz,batch_failed_sector;
     uint8_t batch_fault,single_fault;
     bool batch_paused;
+    uint32_t batch_sectors=0,cached_sectors=0,unused_sectors=0;
 };
 uint32_t usb_sd_spi_limit_hz();
 UsbSdDiagnostics usb_sd_diagnostics(); // lightweight, no SD access
