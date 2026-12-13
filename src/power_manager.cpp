@@ -856,10 +856,7 @@ void deepsleep(){
         }else if(stage==PowerStage::Draining){
             if(!storage_idle())blocked|=BlockStorage;
 #ifndef TWATCH_SIMULATOR
-            // USB host must release its raw lease before final filesystem detach.
-            if(!blocked&&storage_stats().media){
-                instance.uninstallSD();storage_media_removed();
-            }
+            // Keep FAT mounted until every shutdown blocker has cleared.
             if(panel_transition_pending || !qspi_display_idle())blocked|=BlockDisplay;
             const auto spi=spi_bus_stats();
             if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
@@ -893,6 +890,12 @@ void deepsleep(){
             if(late){spi_bus_lifecycle_end();lifecycle.advance(late,millis());return;}
             if(shutdown_target==ShutdownTarget::Sleep && !arm_power_wakeup()){
                 spi_bus_lifecycle_end();lifecycle.advance(BlockDriver,millis());return;
+            }
+            // Commit point: no more recoverable blockers after this point.
+            // Release SPI lifecycle exclusion before FAT unmount (which uses SPI).
+            spi_bus_lifecycle_end();
+            if(storage_stats().media){
+                instance.uninstallSD();storage_media_removed();
             }
             lifecycle.advance(0,millis());asleep=true;
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
