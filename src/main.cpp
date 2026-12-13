@@ -2350,7 +2350,9 @@ void loop()
     diagnostics_ui_handler();
     // Block rather than spin/yield at the higher UI priority: low-priority
     // workers and idle cleanup need real scheduling opportunities.
-    const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : 2);
+    // Give idle tasks and background workers more CPU when no visible interaction
+    // is underway; active input and Panel retain their low-latency cadence.
+    const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : (interacting||transition||webpanel_is_running()?2:4));
     vTaskDelay(pause ? pause : 1);
 }
 
