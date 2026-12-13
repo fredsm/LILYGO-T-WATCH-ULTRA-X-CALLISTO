@@ -343,10 +343,19 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
 #ifndef TWATCH_SIMULATOR
         if(tw_memory::largest_internal()<cap+2048)return response(503,"Low internal memory; stop other tools");
 #endif
+        size_t length=std::min(size_t(f.size()-n),cap);
+        if(j.op==Op::ReadBinary){
+            // Read straight into the response: no second PSRAM staging
+            // allocation or full-block copy. Preserve the bounded reply size.
+            PanelReply r;r.type="application/octet-stream";r.body.resize(length);
+            size_t actual=length?f.read(reinterpret_cast<uint8_t*>(&r.body[0]),length):0;f.close();
+            if(actual!=length||!live(j)){wipe(r.body);return response(503,"Read failed or access changed");}
+            return r;
+        }
         auto buf=static_cast<uint8_t*>(storage_allocate(cap));if(!buf)return response(503,"Memory unavailable");
-        size_t length=std::min(size_t(f.size()-n),cap),actual=f.read(buf,length);f.close();
-        PanelReply r;r.type="text/plain";if(actual==length){if(j.op==Op::ReadBinary){r.type="application/octet-stream";r.body.assign(reinterpret_cast<const char*>(buf),actual);}else r.body=hex(buf,actual);}else r=response(503,"Read failed");
-        free(buf);return r;
+        size_t actual=f.read(buf,length);f.close();
+        PanelReply r;r.type="text/plain";if(actual==length&&live(j)){r.body=hex(buf,actual);}else r=response(503,"Read failed");
+        encryption::clear(buf,cap);free(buf);return r;
     }
     if(j.op==Op::Mkdir&&a.size()==1)return response(!under(lower_ascii(path),"/backups")&&directory(parent(path))&&!SD.exists(path.c_str())&&SD.mkdir(path.c_str())?200:409,"Create folder");
     if(j.op==Op::CreateFile&&a.size()==1){
@@ -515,7 +524,7 @@ __attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<s
 std::atomic<unsigned> binary_inflight{0};
 std::atomic<bool> binary_failed{false},binary_allowed{false};
 uint32_t upload_crc32(const uint8_t* data,size_t len){
-    uint32_t crc=0xffffffffu;for(size_t i=0;i<len;++i){crc^=data[i];for(unsigned b=0;b<8;++b)crc=(crc>>1)^(0xedb88320u&uint32_t(0u-(crc&1u)));}return ~crc;
+    return ~crc_update(0xffffffffu,data,len);
 }
 bool binary_write(const Job& j,PanelReply& reply){
         // Binary frame: URI-encoded destination, decimal offset, then raw bytes.
