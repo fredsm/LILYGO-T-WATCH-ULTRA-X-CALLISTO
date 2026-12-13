@@ -77,7 +77,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <p id="session-error" role="alert"></p>
 <button id="session-later" autofocus>Not now</button><button id="session-confirm">Extend +30 min</button>
 </dialog>
-<main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Sign in with your Vault-backed Panel credentials and the six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><button id="upload-pause" type="button">Pause</button><button id="upload-cancel" type="button">Cancel upload</button></section>
+<main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Scan the login QR on the watch, or enter your Panel credentials and six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><button id="upload-pause" type="button">Pause</button><button id="upload-cancel" type="button">Cancel upload</button></section>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
 <script>
 'use strict';let memoryBaseline=null;let token='',tab='Dashboard',busy=false,seq=0,viewOnly=false,expiry=0,requestTail=Promise.resolve(),queued=0,rendering=false,rerender=false;
@@ -666,16 +666,37 @@ window.addEventListener('pagehide',()=>{if(share&&token)fetch('/api/screen/stop'
 async function api(path,body){return (await request(path,body)).value}
 async function action(path,value){if(busy)return;busy=true;try{await api(path,value);msg.textContent='Updated';}catch(e){msg.textContent=e.message}finally{busy=false}await render()}
 function logout(){resetSessionControls();$('upload-progress').hidden=true;transferCanceled=true;taskSortMode='running';taskShowInactive=false;toolsDraft=null;toolsSortMode='default';toolsSearch='';dateTimeLive=null;setMenu(false,false);$('menu-toggle').hidden=true;closeShare();rerender=false;sdClipboard=null;folder='/';filePage=0;token='';seq++;$('token').value='';$('password').value='';$('app').hidden=true;$('login').hidden=false;$('stop').hidden=true;$('connection').textContent='Not connected';view.replaceChildren();expiry=0;viewOnly=false;sessionInfo=null;backupPage=0}
-$('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disabled=true;try{
+async function signIn(pair=''){
+    const b=$('connect');
+    if(b.disabled||token)return;
+    b.disabled=true;
+    try{
+    let body;
+    if(pair){
+        if(!/^[0-9a-f]{64}$/.test(pair))throw Error('Invalid login QR. Scan a new code on the watch.');
+        body=pair;msg.textContent='Signing in with the watch QR…';
+    }else{
     let username=$('username').value,password=$('password').value,code=$('token').value.trim();
     if(!username||!password||!/^[0-9]{6}$/.test(code)||/[\r\n]/.test(username+password))throw Error('Enter username, password and six-digit code');
-    let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000),r,key;try{r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'text/plain'},body:[username,password,code].join('\n'),cache:'no-store',signal:controller.signal});key=await r.text()}catch(e){throw Error(e.name==='AbortError'?'Login timed out. Check the watch and proxy.':'Cannot reach Panel. Check the watch and HTTPS connection.')}finally{clearTimeout(timer)}let upstream=proxyError(r);if(upstream)throw Object.assign(Error(upstream),{httpStatus:r.status,transport:true});
+    body=[username,password,code].join('\n')
+    }
+    let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000),r,key;
+    try{r=await fetch(pair?'/api/pair':'/api/login',{method:'POST',headers:{'Content-Type':'text/plain'},body,cache:'no-store',redirect:'error',signal:controller.signal});key=await r.text()}catch(e){throw Error(e.name==='AbortError'?'Login timed out. Check the watch and proxy.':'Cannot reach Panel. Check the watch and HTTPS connection.')}finally{clearTimeout(timer)}let upstream=proxyError(r);if(upstream)throw Object.assign(Error(upstream),{httpStatus:r.status,transport:true});
     if(!r.ok)throw Error(key);if(!/^[0-9a-f]{32}$/.test(key))throw Error('Invalid session response');token=key;
     let data=await api('status');sessionInfo=data;viewOnly=!!data.view_only;syncSession(data.session_ms);tab='Dashboard';
     for(let b of $('tabs').querySelectorAll('button'))b.hidden=viewOnly&&!allowedViewOnly.has(b.dataset.tab);
     for(let d of $('tabs').querySelectorAll('details'))d.hidden=!Array.from(d.querySelectorAll('button')).some(b=>!b.hidden);
     $('token').value='';$('login').hidden=true;$('app').hidden=false;$('menu-toggle').hidden=false;$('stop').hidden=false;msg.textContent='';render()
-}catch(e){logout();msg.textContent=e.message}finally{$('password').value='';b.disabled=false}};
+}catch(e){logout();msg.textContent=e.message}finally{$('password').value='';b.disabled=false}}
+$('connect').onclick=()=>signIn();
+function scanLogin(){
+    if(!location.hash.startsWith('#pair='))return;
+    const ticket=location.hash.slice(6);
+    try{history.replaceState(null,'',location.pathname)}
+    catch(e){msg.textContent='Cannot clear the login link. Use manual sign-in.';return}
+    if(location.protocol!=='https:'||!ticket){msg.textContent='Invalid QR link. Scan again on HTTPS.';return}
+    return signIn(ticket)
+}
 $('stop').onclick=async()=>{if(confirm('Stop the web server and release its Wi-Fi lease?')){try{await api('stop','')}catch(e){}logout();msg.textContent='Panel stopped or disconnected'}};
 const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Settings','Date & Time','Tools Manager','Layout Manager','Add-on Manager','Task Manager','SD Manager'],'View':['Memory Details','Diagnostics','Network Activity Log'],'Radio':['WiFi','GPS','Bluetooth','LoRa','NFC'],'Tools':['Recent Tools','Time Tools','Scanner','Analyze','Wardriver','WiFi Audit','BLE Audit','BLE Spoof','Mouse','Meshtastic','SX1262 Sub-GHz Radio','Pager','API Tools','ESP-NOW','Mic Rec','Assist','Vault','IDWallet','Panel','Installed add-on tools']};
 const allowedViewOnly=new Set(['Dashboard','Screen Share','Memory Details','Diagnostics','Network Activity Log']);
@@ -1014,5 +1035,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
 
  }catch(e){msg.textContent=e.message}}
 setInterval(()=>{if(token&&!$('idle-prompt').open&&!document.hidden&&!busy&&!rendering&&tab==='Dashboard')render()},10000);
+window.addEventListener('hashchange',scanLogin);
+scanLogin();
 </script></body></html>)HTML";
 

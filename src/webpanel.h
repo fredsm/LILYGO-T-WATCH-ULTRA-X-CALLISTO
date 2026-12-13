@@ -12,6 +12,11 @@ bool webpanel_record_activity();
 bool webpanel_extend_session(bool local=false);
 bool webpanel_is_paused();
 bool webpanel_resume();
+// UI only. Clear the temporary URL immediately after encoding.
+using PanelPairUrl=char[112];
+bool webpanel_pair_issue(PanelPairUrl& url);
+void webpanel_pair_revoke();
+uint32_t webpanel_pair_remaining_ms();
 void webpanel_stop();
 bool webpanel_is_running();
 void webpanel_tick();

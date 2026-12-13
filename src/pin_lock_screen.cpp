@@ -484,7 +484,7 @@ void pin_lock_restore() {
 void pin_lock_activate() {
     if (!home || active) return;
     active = true;
-    api_client_stop();
+    webpanel_pair_revoke();api_client_stop();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_power_hidden(true);
 #endif

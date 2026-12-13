@@ -80,3 +80,18 @@ not ESP32 Wi-Fi/TLS, battery, or watchdog behavior under real load.
   Verify an existing destination remains intact until final publication.
 - Test cancellation, media swap, pause and session expiry. Never reuse a
   transfer from a different session or card without a verified checkpoint.
+
+## Phone QR sign-in
+
+- Start LAN with View only. Scan on the same subnet and verify the current
+  watch IP and full certificate fingerprint. Confirm automatic Dashboard
+  access, a clean address bar and View only restrictions.
+- Repeat with Management in direct AP mode after joining the watch WiFi.
+  Confirm the QR uses the AP address. Check that screen sharing and
+  screenshots cannot capture the QR.
+- In a fresh browser, verify replay fails after redemption. Verify unused
+  codes fail after 60 seconds, display off, lock, leaving setup, pause,
+  replacement or stop. Check that lock preserves an established session.
+- Request **Show login QR** and cancel the PIN challenge. Confirm no new
+  code appears. Retry with the PIN, select **Manual login** and verify
+  username, password and the six-digit code still work.

@@ -1,6 +1,7 @@
 #include "screen_owner.h"
 #include "webpanel_screen.h"
 #include "webpanel.h"
+#include "encryption_manager.h"
 #include "tool_policy.h"
 #include "tools_screen.h"
 #include "pin_lock_screen.h"
@@ -20,6 +21,38 @@ static bool pending=false,starting=false,full_fingerprint=false;
 static const char* notice=nullptr;
 static PanelAccess chosen_access=PanelAccess::Manage;
 static unsigned chosen_duration=30,chosen_idle=5;
+static lv_obj_t *qr=nullptr,*qr_action=nullptr;
+static void close_qr(){
+    webpanel_pair_revoke();
+    if(!qr)return;
+    auto* buf=lv_canvas_get_draw_buf(qr);
+    if(buf&&buf->data)encryption::clear(buf->data,buf->data_size);
+    lv_obj_delete(qr);qr=nullptr;
+}
+static void display_qr(){
+#if LV_USE_QRCODE
+    if(!webpanel_screen_is_active())return;
+    close_qr();
+    PanelPairUrl url{};
+    bool ok=webpanel_pair_issue(url);
+    if(ok){
+        qr=lv_qrcode_create(screen);
+        if(qr){
+            lv_qrcode_set_size(qr,240);
+            lv_qrcode_set_quiet_zone(qr,true);
+            lv_qrcode_set_dark_color(qr,lv_color_black());
+            lv_qrcode_set_light_color(qr,lv_color_white());
+            lv_obj_clear_flag(qr,LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_move_to_index(qr,1);
+        }
+        auto* buf=qr?lv_canvas_get_draw_buf(qr):nullptr;
+        ok=buf&&buf->header.w==240&&lv_qrcode_update(qr,url,strlen(url))==LV_RESULT_OK;
+    }
+    encryption::clear(url,sizeof(url));
+    if(!ok)close_qr();
+    lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
+#endif
+}
 static void refresh(){
     if(!screen)return;
     bool running=webpanel_is_running();
@@ -27,6 +60,14 @@ static void refresh(){
     else lv_obj_clear_flag(pin_setup,LV_OBJ_FLAG_HIDDEN);
     for(auto* b:{ap,lan,permission,duration,idle}){if(running||pending||starting)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_remove_state(b,LV_STATE_DISABLED);}
     const bool paused=webpanel_is_paused();
+    const uint32_t left=qr?webpanel_pair_remaining_ms():0;
+    if(qr&&!left)close_qr();
+    if(LV_USE_QRCODE&&running&&!paused){
+        lv_obj_clear_flag(qr_action,LV_OBJ_FLAG_HIDDEN);
+        auto* label=lv_obj_get_child(qr_action,0);
+        const char* text=qr?"Manual login":"Show login QR";
+        if(strcmp(lv_label_get_text(label),text))lv_label_set_text(label,text);
+    }else lv_obj_add_flag(qr_action,LV_OBJ_FLAG_HIDDEN);
     if(paused)lv_obj_clear_flag(resume_btn,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(resume_btn,LV_OBJ_FLAG_HIDDEN);
     if(running)lv_obj_clear_flag(extend_btn,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(extend_btn,LV_OBJ_FLAG_HIDDEN);
     if(running){lv_obj_remove_state(stop,LV_STATE_DISABLED);
@@ -42,7 +83,17 @@ static void refresh(){
             snprintf(fingerprint,sizeof(fingerprint),"SHA256 certificate:\n%.16s\n%.16s\n%.16s\n%.16s\nTap to shorten",fp,fp+16,fp+32,fp+48);
         else snprintf(fingerprint,sizeof(fingerprint),"SHA256: ...%s (tap for full)",suffix);
         lv_obj_add_flag(info,LV_OBJ_FLAG_CLICKABLE);
-        if(webpanel_mode()==PanelMode::AccessPoint)
+        if(qr&&!full_fingerprint){
+            const char* mode=webpanel_mode()==PanelMode::AccessPoint?"AP":"LAN";
+            char wifi[72]{};
+            if(webpanel_mode()==PanelMode::AccessPoint)
+                snprintf(wifi,sizeof(wifi),"Join %s  /  %s\n",webpanel_ssid(),webpanel_password());
+            lv_label_set_text_fmt(info,"%sScan to sign in   %u s\n%s  %s\n%s   %u min remaining\n%s",
+                wifi,unsigned((left+999)/1000),mode,webpanel_address(),
+                webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",
+                unsigned((webpanel_session_remaining_ms()+59999)/60000),fingerprint);
+            encryption::clear(wifi,sizeof(wifi));
+        }else if(webpanel_mode()==PanelMode::AccessPoint)
             lv_label_set_text_fmt(info,"AP: %s\nPassword: %s\n%s\nPairing code: %s\n%s\n%s · %u min remaining",webpanel_ssid(),webpanel_password(),webpanel_address(),webpanel_token(),fingerprint,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
         else lv_label_set_text_fmt(info,"LAN: %s\nPairing code: %s\n%s\n%s · %u min remaining",webpanel_address(),webpanel_token(),fingerprint,webpanel_access()==PanelAccess::ViewOnly?"View only":"Management",unsigned((webpanel_session_remaining_ms()+59999)/60000));
     }else{
@@ -64,7 +115,7 @@ static void verified(bool ok){
         start_timer=nullptr;starting=false;notice=nullptr;
         if(!webpanel_screen_is_active()||pin_lock_active()||power_screen_off()||power_shutting_down())return;
         if(radio_control_driver_busy()||radio_control_pending(RadioKind::Wifi))notice="Radio switching. Try again shortly.";
-        else webpanel_start_mode(chosen,chosen_access,chosen_duration,chosen_idle);
+        else if(webpanel_start_mode(chosen,chosen_access,chosen_duration,chosen_idle))display_qr();
         refresh();
     },150,nullptr);
     if(start_timer)lv_timer_set_repeat_count(start_timer,1);
@@ -102,6 +153,18 @@ void webpanel_screen_create(){
     auto* title=lv_label_create(screen);lv_label_set_text(title,"WEB PANEL");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_hex(0x20d6b7),0);
     info=lv_label_create(screen);lv_obj_set_width(info,340);lv_label_set_long_mode(info,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_font(info,&lv_font_montserrat_14,0);lv_obj_set_style_text_align(info,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_add_event_cb(info,[](lv_event_t*){if(webpanel_is_running()){full_fingerprint=!full_fingerprint;refresh();}},LV_EVENT_CLICKED,nullptr);
+    qr_action=button(screen,"Show login QR",[](lv_event_t*){
+        if(qr){close_qr();full_fingerprint=false;refresh();return;}
+        if(!webpanel_is_running()||webpanel_is_paused()||pending)return;
+        pending=true;
+        if(!pin_challenge_show("Authorize login QR",[](bool ok){
+            pending=false;
+            if(pin_lock_active()||power_screen_off()||power_shutting_down()||!tool_policy_enabled("Panel"))return;
+            webpanel_screen_show();
+            if(ok)display_qr();
+            refresh();
+        }))pending=false;
+    });
     pin_setup=button(screen,"Set watch PIN",[](lv_event_t*){notice=nullptr;pin_settings_show_from(webpanel_screen_show);});
     resume_btn=button(screen,"Resume Panel",[](lv_event_t*){webpanel_resume();refresh();});
     extend_btn=button(screen,"Extend +30 min",[](lv_event_t*){webpanel_extend_session(true);refresh();});
@@ -110,7 +173,7 @@ void webpanel_screen_create(){
     duration=lv_dropdown_create(screen);lv_dropdown_set_options(duration,"Session: 30 min\nSession: 60 min");lv_obj_set_width(duration,320);
     idle=lv_dropdown_create(screen);lv_dropdown_set_options(idle,"Idle: 5 min\nIdle: 15 min");lv_obj_set_width(idle,320);
     stop=button(screen,"Stop Panel",[](lv_event_t*){notice=nullptr;webpanel_stop();refresh();});
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;full_fingerprint=false;screen=info=ap=lan=resume_btn=extend_btn=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));close_qr();qr_action=nullptr;if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;full_fingerprint=false;screen=info=ap=lan=resume_btn=extend_btn=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create([](lv_timer_t*){refresh();},1000,nullptr);refresh();
 }
 void webpanel_screen_show(){if(!tool_policy_enabled("Panel"))return;if(pending&&!pin_challenge_is_active())pending=false;webpanel_screen_create();refresh();lv_screen_load(screen);}

@@ -1,5 +1,6 @@
 #include "webpanel.h"
 #include "panel_session.h"
+#include "panel_pairing.h"
 #include "diagnostic_log.h"
 #include "panel_api.h"
 #include "panel_data.h"
@@ -46,6 +47,13 @@ struct Session {
     bool pause_handled=false;
 };
 Session* session=nullptr;
+// Keep the critical section limited to the fixed-size in-memory ticket.
+PanelPairing pairing;
+portMUX_TYPE pair_mux=portMUX_INITIALIZER_UNLOCKED;
+struct PairGuard {
+    PairGuard(){portENTER_CRITICAL(&pair_mux);}
+    ~PairGuard(){portEXIT_CRITICAL(&pair_mux);}
+};
 httpd_handle_t server=nullptr;
 std::atomic<bool> active{false},request_stop{false};
 PanelMode mode=PanelMode::AccessPoint;
@@ -193,13 +201,21 @@ void failed_auth(){if(++failures>=5){blocked_until=millis()+30000;failures=0;}}
 esp_err_t login(httpd_req_t* r){
     if(!alive()||!local_peer(r))return error(r,403,"Local Panel only");
     if(rate_blocked())return error(r,429,"Wait 30 seconds before retrying");
+    const bool pair=!strcmp(r->uri,"/api/pair");
+    if(pair&&r->content_len!=64)return error(r,400,"Invalid QR ticket");
     char body[590]{};
     if(!r->content_len||r->content_len>=sizeof(body))return error(r,400,"Invalid login");
     size_t offset=0;const auto start=millis();
     while(offset<r->content_len){int n=millis()-start>6000?-1:httpd_req_recv(r,body+offset,r->content_len-offset);
         if(n<=0){encryption::clear(body,sizeof(body));return ESP_FAIL;}offset+=size_t(n);}
     bool ok=false;uint8_t hash[32]{};
-    if(strlen(body)==offset){
+    if(pair){
+        const uint32_t now=millis();
+        if(alive()&&!pin_lock_active()&&session->timer.idle(now)&&session->timer.remaining(now)){
+            PairGuard guard;
+            ok=pairing.consume(body,offset,now);
+        }
+    }else if(strlen(body)==offset){
         char* password=strchr(body,'\n');char* code=password?strchr(password+1,'\n'):nullptr;
         if(password&&code){*password++=0;*code++=0;
             if(strlen(body)<=64&&strlen(password)<=512&&strlen(code)==6&&digest_password(session->salt,password,hash)){
@@ -210,9 +226,11 @@ esp_err_t login(httpd_req_t* r){
         }
     }
     encryption::clear(hash,sizeof(hash));encryption::clear(body,sizeof(body));
-    if(!ok){failed_auth();return error(r,401,"Invalid username, password or pairing code");}
+    if(!ok){failed_auth();return error(r,401,pair?"QR expired or already used. Request a new code on the watch.":"Invalid username, password or pairing code");}
     if(pin_lock_active())return error(r,403,"Unlock watch to sign in");
     if(!session->timer.activity(millis()))return error(r,423,"Resume Panel on the watch");
+    if(!alive())return error(r,403,"Panel stopped");
+    if(!pair)webpanel_pair_revoke();
     failures=0;session->authenticated=true;
     return send(r,200,"text/plain",session->bearer,32);
 }
@@ -355,13 +373,40 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     h.uri="/api/login";h.method=HTTP_POST;h.handler=login;
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS login route failed");
+    h.uri="/api/pair";h.method=HTTP_POST;h.handler=login;
+    if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS QR route failed");
     h.uri="/api/*";h.method=HTTP_GET;h.handler=api;
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     h.method=HTTP_POST;if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     session->timer.start(millis(),max_minutes,idle_minutes);failures=0;blocked_until=0;request_stop.store(false);active.store(true,std::memory_order_release);
     state="Ready";return true;
 }
+void webpanel_pair_revoke(){PairGuard guard;pairing.revoke();}
+uint32_t webpanel_pair_remaining_ms(){
+    const uint32_t now=millis();
+    if(!alive()||pin_lock_active()||!session->timer.idle(now)||!session->timer.remaining(now)){
+        webpanel_pair_revoke();return 0;
+    }
+    PairGuard guard;
+    return pairing.remaining(now);
+}
+bool webpanel_pair_issue(PanelPairUrl& url){
+    webpanel_pair_revoke();
+    if(!alive()||pin_lock_active()||power_screen_off()||power_shutting_down()||
+       !webpanel_session_remaining_ms()||webpanel_is_paused())return false;
+    int n=snprintf(url,sizeof(url),"%s/#pair=",webpanel_address());
+    if(n<=0||size_t(n)+64>=sizeof(url))return false;
+    uint8_t random[32];
+    esp_fill_random(random,sizeof(random));
+    hex(url+n,random,sizeof(random));
+    encryption::clear(random,sizeof(random));
+    const uint32_t now=millis();
+    PairGuard guard;
+    pairing.issue(url+n,now);
+    return true;
+}
 void webpanel_stop(){
+    webpanel_pair_revoke();
     // An API operation may indirectly stop Panel. Its reply still belongs to
     // webpanel_tick until dispatch returns; never free the active mailbox here.
     const auto mailbox=mail.load(std::memory_order_acquire);
@@ -405,6 +450,7 @@ void webpanel_tick(){
         webpanel_stop();panel_api_complete_action(action);return;
     }
     const uint32_t now=millis();
+    if(pin_lock_active()||power_screen_off()||power_shutting_down())webpanel_pair_revoke();
     if(panel_data_busy())session->timer.activity(now);
     // Report why the listening socket disappeared rather than just "Stopped".
     const char* reason=nullptr;
@@ -416,7 +462,7 @@ void webpanel_tick(){
     else if(mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)reason="Stopped: AP disconnected";
     if(reason){webpanel_stop();state=reason;return;}
     if(webpanel_is_paused()&&!session->pause_handled){
-        session->pause_handled=true;state="Paused: idle";CALLISTO_LOG(ToolId::Panel,Info,PanelIdle);panel_api_pause();
+        webpanel_pair_revoke();session->pause_handled=true;state="Paused: idle";CALLISTO_LOG(ToolId::Panel,Info,PanelIdle);panel_api_pause();
     }
     Mail expected=Pending;if(mail.compare_exchange_strong(expected,Running)){
         if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024){

@@ -16,12 +16,22 @@ command console. It uses the same firmware managers as the physical UI.
   It is exclusive with other WiFi jobs; it does not bridge networks. Disconnect
   an existing STA connection first. LAN uses the watch's existing connected
   STA and leaves the connection intact when Panel stops.
-- Connect the browser to the displayed HTTPS address. The watch creates a
-  fresh self-signed ECDSA certificate each session. Inspect the browser's
-  certificate and compare its SHA256 fingerprint to the watch before accepting
-  it and entering the displayed random session token. Do not accept an
-  unmatched certificate. Some browsers or policies may prohibit self-signed
-  certificates; there is no HTTP fallback.
+- **Phone sign-in**. After PIN approval, Panel displays a single-use QR for
+  up to 60 seconds. Join the watch WiFi first in direct AP mode. In LAN mode
+  use the same local network. Scan to open the active watch IP over HTTPS.
+  No hostname or proxy configuration is needed. Keep the QR private. Anyone
+  on the local subnet who obtains it can use it until redeemed or revoked.
+- The watch creates a fresh self-signed ECDSA certificate each session.
+  Before accepting a certificate warning, tap the fingerprint on the watch
+  and compare the full SHA256 value with the browser certificate. Stop if
+  you cannot verify a match. There is no HTTP fallback.
+- The browser clears the QR fragment and exchanges its random ticket via
+  POST for the usual session token. Access level, session deadlines and
+  protected actions remain unchanged. Lock, display off, leaving setup,
+  pause or stop cancels an unused QR. **Show login QR** requires a fresh PIN.
+- **Manual login** cancels the QR and shows the six-digit code. Open the
+  displayed URL and enter the Panel username, password and code. Both
+  options require the existing Vault credential and Panel grant at startup.
 - All management routes require the token, held in browser memory only. Requests
   are restricted to the attached IPv4 subnet. No CORS or arbitrary console
   commands. No remote PIN change, Vault unlock, sensitive record access, raw protected

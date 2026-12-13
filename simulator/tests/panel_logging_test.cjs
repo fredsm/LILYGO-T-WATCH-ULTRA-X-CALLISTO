@@ -50,7 +50,40 @@ async function testMaintenance(){
   await assert.rejects(run(),/File blocks folder: \/maps\/cache/)
   assert.equal(alerts.length,1)
 }
+async function testLogin(){
+  const source=script.slice(script.indexOf('async function signIn('),script.indexOf("$('stop').onclick="))
+  const inputs={},get=id=>inputs[id]??={value:'',querySelectorAll:()=>[]}
+  const location={protocol:'https:',pathname:'/',hash:''},calls=[]
+  const history={replaceState(_data,_title,path){assert.equal(path,'/');location.hash=''}}
+  const login=new Function('$','location','history','fetch',[
+    "let token='',tab='',sessionInfo,viewOnly=false,msg={},renders=0;",
+    "function render(){renders++} function logout(){token=''} function syncSession(){}",
+    "function proxyError(){return ''} async function api(){return {view_only:true,session_ms:1800000}}",
+    source,"return {scanLogin,logout,stats:()=>({renders,viewOnly,tab})}"
+    ].join('\n'))(get,location,history,async(route,options)=>{
+      assert.equal(location.hash,'')
+      assert.equal(options.method,'POST')
+      assert.equal(options.redirect,'error')
+      calls.push([route,options.body])
+      return {ok:true,text:async()=>'f'.repeat(32)}
+    })
+  location.hash='#pair=bad'
+  await login.scanLogin()
+  assert.equal(calls.length,0)
+  location.hash='#pair='+'c'.repeat(64)
+  await login.scanLogin()
+  assert.deepEqual(calls,[['/api/pair','c'.repeat(64)]])
+  assert.deepEqual(login.stats(),{renders:1,viewOnly:true,tab:'Dashboard'})
+  await login.scanLogin()
+  assert.equal(calls.length,1)
+  login.logout()
+  get('username').value='test';get('password').value='sample';get('token').value='012345'
+  await get('connect').onclick()
+  assert.deepEqual(calls[1],['/api/login','test\nsample\n012345'])
+  assert.equal(login.stats().renders,2)
+}
 async function test(){
+  await testLogin()
   const controls={},get=id=>controls[id]??={open:false,shows:0,showModal(){this.open=true;this.shows++},close(){this.open=false}}
   let now=0,extensions=0,ended=false,fail=false,check={session_ms:0,idle_ms:0}
   const sessionSource=script.slice(script.indexOf('let sessionWarned='),script.indexOf('setInterval(sessionTick,'))
@@ -181,6 +214,6 @@ async function test(){
   assert.equal(calls.at(-1)[0],'logs/page/42')
   assert.deepEqual(JSON.parse(await exported.text()),[{...event,level:'Warning',source:'Maps'}])
   assert(!host.button('Load older'))
-  console.log('Panel session pause/extension, 12.2 MiB upload recovery, SD initialization results, logging controls, pagination, filtering and JSON export passed')
+  console.log('Panel QR and manual login, session pause/extension, 12.2 MiB upload recovery, SD initialization results, logging controls, pagination, filtering and JSON export passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

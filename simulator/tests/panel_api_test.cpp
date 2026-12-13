@@ -7,6 +7,7 @@
 #include "../../src/panel_api.h"
 #include "../../src/panel_data.h"
 #include "../../src/panel_session.h"
+#include "../../src/panel_pairing.h"
 #include "../../src/task_manager.h"
 #include "../../src/memory_manager.h"
 #include "../../src/quick_controls_screen.h"
@@ -45,6 +46,20 @@ static lv_obj_t* find_contains(lv_obj_t* root,const char* text){
     return nullptr;
 }
 int main(){
+    {
+        PanelPairing ticket;
+        const std::string a(64,'a'),b(64,'b');
+        const uint32_t now=UINT32_MAX-30000;
+        ticket.issue(a.data(),now);
+        CHECK(!ticket.consume(b.data(),64,now)&&!ticket.consume(a.data(),63,now));
+        CHECK(ticket.consume(a.data(),64,now+59999));
+        CHECK(!ticket.consume(a.data(),64,now+59999));
+        ticket.issue(a.data(),now);
+        CHECK(!ticket.consume(a.data(),64,now+60000));
+        ticket.issue(a.data(),now);ticket.issue(b.data(),now);
+        CHECK(!ticket.consume(a.data(),64,now));
+        ticket.revoke();CHECK(!ticket.consume(b.data(),64,now));
+    }
     lv_init();
     auto* d=lv_display_create(410,502);
     static std::array<uint16_t,410*32> buf{};
@@ -110,6 +125,12 @@ int main(){
     CHECK(webpanel_screen_is_active()&&!webpanel_is_running());
     lv_tick_inc(200);lv_timer_handler();
     CHECK(webpanel_is_running()&&radio_session_active()==RadioSession::Panel);
+    CHECK(webpanel_pair_remaining_ms()>0&&find(lv_screen_active(),"Manual login"));
+    CHECK(find_contains(lv_screen_active(),"https://192.168.4.142"));
+    CHECK(!panel_screen_content_safe());
+    auto* manual=find(lv_screen_active(),"Manual login");
+    lv_obj_send_event(lv_obj_get_parent(manual),LV_EVENT_CLICKED,nullptr);
+    CHECK(!webpanel_pair_remaining_ms()&&find(lv_screen_active(),"Show login QR"));
     const char* fp=webpanel_fingerprint();CHECK(strlen(fp)==64);
     std::string fingerprint_suffix="SHA256: ..."+std::string(fp+54)+" (tap for full)";
     auto* fp_label=find_contains(lv_screen_active(),fingerprint_suffix.c_str());CHECK(fp_label);
@@ -621,11 +642,16 @@ int main(){
     CHECK(!config_backup_restore(backup.c_str(),why));CHECK(settings_get_brightness()==140&&why.find("previous configuration reapplied")!=std::string::npos);
     sim::show_home();CHECK(WiFi.status()==WL_CONNECTED);
     CHECK(webpanel_start_mode(PanelMode::Lan,PanelAccess::ViewOnly));
+    PanelPairUrl pair_url{};
+    CHECK(webpanel_pair_issue(pair_url));
+    CHECK(std::string(pair_url).find("https://192.0.2.10/#pair=")==0);
+    CHECK(std::strlen(pair_url)==std::strlen(webpanel_address())+7+64);
     CHECK(panel_api_dispatch(true,"/api/session/extend","1").status==400);
     CHECK(panel_api_dispatch(true,"/api/session/extend","").status==200);
     CHECK(webpanel_session_remaining_ms()>3599000&&webpanel_access()==PanelAccess::ViewOnly);
     lv_tick_inc(300001);webpanel_tick();
     CHECK(webpanel_is_paused()&&webpanel_is_running());
+    CHECK(!webpanel_pair_remaining_ms()&&!webpanel_pair_issue(pair_url));
     CHECK(panel_api_dispatch(false,"/api/status","").status==423);
     const auto paused_left=webpanel_session_remaining_ms();
     CHECK(webpanel_extend_session(true)&&webpanel_is_paused());
@@ -672,7 +698,9 @@ int main(){
     panel_upload_worker_cleanup();
     CHECK(job("upload/begin","/Panel/locked.bin").status==200);
     CHECK(sendFrame("%2FPanel%2Flocked.bin\n0|3951999591\nxyz"));
+    CHECK(webpanel_pair_issue(pair_url));
     pin_lock_activate();
+    CHECK(!webpanel_pair_remaining_ms()&&!webpanel_pair_issue(pair_url));
     webpanel_tick();
     CHECK(webpanel_is_running()&&pin_lock_active());
     CHECK(panel_api_dispatch(false,"/api/status","").status==200);
