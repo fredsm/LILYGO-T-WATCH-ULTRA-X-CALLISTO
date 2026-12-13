@@ -190,7 +190,15 @@ async function sdMaintenance(route,body=''){
  await api('sd/'+route,body);
  for(let i=0;i<180;i++){
     let s=await api('sd/status');msg.textContent=s.status;
-    if(!s.approval&&!s.busy&&!s.usage_pending){if(route==='format'&&s.status==='Maintenance completed'){sdClipboard=null;folder='/';filePage=0}alert(s.status+(s.maintenance_result?' · '+s.maintenance_result:''));return}
+    if(!s.approval&&!s.busy&&!s.usage_pending){
+        const summary=s.status+(s.maintenance_result?'\n'+s.maintenance_result:'');
+        if(route==='initialize'&&s.status!=='Maintenance completed')throw Error(summary);
+        if((route==='format'||route==='initialize')&&s.status==='Maintenance completed'){
+            if(route==='format')sdClipboard=null;
+            folder='/';filePage=0
+        }
+        alert(summary);return
+    }
     await new Promise(r=>setTimeout(r,1000));
  }throw Error('Operation may still be running; refresh SD status')
 }

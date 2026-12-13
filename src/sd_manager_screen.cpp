@@ -2,6 +2,7 @@
 #include "sd_manager_screen.h"
 #include "encryption_screen.h"
 #include "sd_manager.h"
+#include "diagnostic_log.h"
 #include "usb_sd_screen.h"
 #include "usb_sd.h"
 #include "storage_manager.h"
@@ -42,7 +43,15 @@ lv_obj_t* button(const char* text,lv_event_cb_t cb,uintptr_t data=0,uint32_t col
 std::string parent(const std::string& path){auto i=path.find_last_of('/');return i==0?"/":path.substr(0,i);}
 std::string join(const std::string& path,const std::string& name){return path=="/"?path+name:path+"/"+name;}
 void start(SdAction a,const std::string& path="/",const std::string& name="",unsigned p=0,uint32_t generation=UINT32_MAX){
-    if(sd_manager_busy())return;
+    if(a==SdAction::Initialize) CALLISTO_LOG(ToolId::Sd, Info, InitWatch);
+    if(sd_manager_busy()){
+        if(a==SdAction::Initialize){
+            CALLISTO_LOG(ToolId::Sd, Warning, InitBusy);
+            message="SD Manager busy. Retry after maintenance finishes.";
+            render();
+        }
+        return;
+    }
     if(generation==UINT32_MAX)generation=storage_stats().media_generation;
     if(!sd_manager_start(a,path,name,p,generation)){
         const auto state=storage_stats();
@@ -221,7 +230,10 @@ void tick(lv_timer_t*){
     const auto& view=sd_manager_view();message=view.message;
     if(action==SdAction::List){
         if(view.success){directory=requested_path;page=requested_page;listing_generation=requested_generation;loaded=true;}else loaded=false;
-        if(!operation_message.empty()){message=operation_message+"\n"+message;operation_message.clear();}
+        if(!operation_message.empty()){
+            message=view.success?operation_message:operation_message+"\n"+message;
+            operation_message.clear();
+        }
     }else if(action==SdAction::Check||action==SdAction::Benchmark){mode=Mode::Health;loaded=false;}
     else{
         loaded=false;if(action==SdAction::Format){directory="/";page=0;}

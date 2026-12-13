@@ -10,9 +10,12 @@ WatchSD/
     mapsdata/          collections, PMTiles and overlays
     index/
       routing/         RGR1 routing graphs
+      search/          search indexes
     inbox/
     cache/
     savedplaces/
+      import/
+      export/
     routes/
 ```
 

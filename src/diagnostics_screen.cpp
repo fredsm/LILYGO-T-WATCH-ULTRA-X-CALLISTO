@@ -284,8 +284,9 @@ void refresh_logs(){
     for(unsigned i=0;i<page_size;++i){
         if(i>=n){report_text(rows[i],!n&&!i?"No matching events":"");continue;}
         auto& r=page[i];
+        char detail[80];
         snprintf(text,sizeof(text),"%s / %s\n%s (%lu ms)\nBoot %08lx +%lu ms",
-            diaglog::name(r.source),level_name(r.level),diaglog::message(r.event),(unsigned long)r.duration,
+            diaglog::name(r.source),level_name(r.level),diaglog::describe(r,detail,sizeof(detail)),(unsigned long)r.duration,
             (unsigned long)r.session,(unsigned long)r.ms);
         report_text(rows[i],text);
     }

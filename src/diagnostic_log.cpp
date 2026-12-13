@@ -1,4 +1,6 @@
 #include "diagnostic_log.h"
+#include "sd_folders.h"
+#include <cstdio>
 #include "memory_manager.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -81,10 +83,20 @@ const char* message(Event event){
     static const char* const messages[]={
         "Tool opened","Storage job","Storage job cancelled","SD operation","Panel request",
         "Tile ready","Invalid tile","GPS lease acquired","Radio mode saved","Vault auto-locked",
-        "UI stall","Tile submission rejected","Screen loaded","Abnormal restart detected"
+        "UI stall","Tile submission rejected","Screen loaded","Abnormal restart detected",
+        "Initialize from watch","Initialize from Panel","Initialize at startup","Initialize on remount",
+        "Initialize after format","Repair Maps folders","Submitting initialization","Folder worker started",
+        "Maintenance busy","Recovery guard unavailable","Request allocation failed","Initialization rejected",
+        "Initialization cancelled","Folders verified","Folder initialization failed",
+        "Folder verified","Folder created","File blocks folder","Create failed","Directory verification failed"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";
+}
+const char* describe(const Record& row,char* text,size_t size){
+    if(!row.folder_id)return message(row.event);
+    snprintf(text,size,"%s: %s",message(row.event),sd_folders::path(row.folder_id));
+    return text;
 }
 void init(){
     // UI startup, before telemetry starts. Only simulator reboots reuse this allocation.
@@ -125,7 +137,7 @@ void init(){
                   (i==Global?Level::Warning:Level::Inherit);
     if(history)for(unsigned i=0;i<j.count;++i){
         auto& r=j.rows[i];
-        if(r.source>=Sources || r.level<Level::Fatal || r.level>Level::Error || r.event>=Event::Count){
+        if(r.source>=Sources || r.folder_id>sd_folders::count || r.level<Level::Fatal || r.level>Level::Error || r.event>=Event::Count){
             history=false;
             break;
         }
@@ -159,13 +171,13 @@ bool enabled(unsigned source,Level level){
     if(ceiling==Level::Inherit)ceiling=levels[Global].load();
     return level<=ceiling;
 }
-void write(unsigned source,Level level,Event event,uint32_t duration){
-    if(!enabled(source,level)||event>=Event::Count)return;
+void write(unsigned source,Level level,Event event,uint32_t duration,uint8_t folder_id){
+    if(!enabled(source,level)||event>=Event::Count||folder_id>sd_folders::count)return;
     std::unique_lock<std::mutex> lock(mutex,std::try_to_lock);
     if(!lock){++dropped;return;}
     auto& b=*buffer;
     if(!++b.seq)++b.seq;
-    Record r{b.seq,b.session,timestamp(),duration,uint16_t(source),level,event};
+    Record r{b.seq,b.session,timestamp(),duration,uint8_t(source),folder_id,level,event};
     append(b,r);
     if(level<=Level::Error){
         auto& j=b.journal;

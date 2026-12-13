@@ -1,6 +1,7 @@
 #include "diagnostic_log.h"
 #include "sd_manager.h"
 #include "storage_manager.h"
+#include "sd_folders.h"
 #include "record_mirror.h"
 #include "tool_policy.h"
 #include <SD.h>
@@ -19,7 +20,7 @@ namespace {
 constexpr unsigned max_path=255,max_name=96;
 struct Request {SdAction action;char path[max_path+1],name[max_name+1];unsigned page;};
 SdView worker_view,view;
-bool pending=false,guarded=false;
+bool pending=false,guarded=false,initializing=false;
 bool valid_name(const std::string& name){
     if(name.empty()||name.size()>max_name||name=="."||name==".."||name.back()=='.'||name.back()==' ')return false;
     for(unsigned char c:name)if(c<32||c==127||strchr("<>:\"/\\|?*",c))return false;
@@ -190,6 +191,29 @@ bool benchmark(){
 #endif
     worker_view.message=result;return true;
 }
+bool initialize_folders(bool formatted){
+    sd_folders::Report report;
+    const bool ok=storage_initialize_folders_exclusive(&report);
+    const auto& t=report.total;
+    const auto& m=report.maps;
+    if(formatted)worker_view.message="FAT32 formatted. ";
+    if(!ok&&!t.failed){
+        worker_view.message+="Folder initialization cancelled.";
+        return false;
+    }
+    char summary[224];
+    snprintf(summary,sizeof(summary),
+        "Folders: %u created, %u existing, %u failed.\nMaps: %u created, %u existing, %u failed.",
+        t.created,t.existing,t.failed,m.created,m.existing,m.failed);
+    worker_view.message+=summary;
+    if(report.first_failed){
+        worker_view.message+="\n";
+        worker_view.message+=report.reason;
+        worker_view.message+=": ";
+        worker_view.message+=sd_folders::path(report.first_failed);
+    }
+    return ok;
+}
 bool execute(const char*,const void* data,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     auto& req=*static_cast<const Request*>(data);
@@ -208,10 +232,15 @@ bool execute(const char*,const void* data,size_t bytes){
         case SdAction::CreateFolder:{auto dest=join(path,name);ok=is_dir(path)&&!SD.exists(dest.c_str())&&SD.mkdir(dest.c_str());break;}
         case SdAction::Rename:{auto slash=path.find_last_of('/');auto dest=join(slash?path.substr(0,slash):"/",name);ok=rename_entry(path,dest);break;}
         case SdAction::Delete:ok=remove_entry(path);break;
-        case SdAction::Initialize:ok=storage_initialize_folders_exclusive();break;
+        case SdAction::Initialize:ok=initialize_folders(false);break;
         case SdAction::Format:
             ok=format_card();
-            if(ok){record_mirror::vault_store().changed();record_mirror::wallet_store().changed();ok=storage_initialize_folders_exclusive();worker_view.message=ok?"FAT32 formatted; watch folders initialized.":"Formatted, but folder initialization failed.";}
+            if(ok){
+                record_mirror::vault_store().changed();
+                record_mirror::wallet_store().changed();
+                CALLISTO_LOG(ToolId::Sd, Info, InitFormat);
+                ok=initialize_folders(true);
+            }
             else worker_view.message="Format failed. Check card and mount status.";
             break;
         case SdAction::Check:ok=health_check();break;
@@ -227,7 +256,11 @@ bool execute(const char*,const void* data,size_t bytes){
 }
 }
 bool sd_manager_start(SdAction action,const std::string& path,const std::string& name,unsigned page,uint32_t expected_generation){
-    if(pending||!tool_policy_enabled("SD Manager")||!valid_path(path)||name.size()>max_name||page>100000)return false;
+    const bool init=action==SdAction::Initialize;
+    if(pending||!tool_policy_enabled("SD Manager")||!valid_path(path)||name.size()>max_name||page>100000){
+        if(init) CALLISTO_LOG(ToolId::Sd, Warning, InitRejected);
+        return false;
+    }
     if((action==SdAction::CreateFile||action==SdAction::CreateFolder||action==SdAction::Rename)&&!valid_name(name))return false;
     if((action==SdAction::Delete||action==SdAction::Rename)&&path=="/")return false;
     if((action==SdAction::CreateFile||action==SdAction::CreateFolder)&&join(path,name).size()>max_path)return false;
@@ -235,16 +268,29 @@ bool sd_manager_start(SdAction action,const std::string& path,const std::string&
     if(expected_generation==UINT32_MAX)expected_generation=storage_stats().media_generation;
     const bool browser=action==SdAction::List||action==SdAction::CreateFile||action==SdAction::CreateFolder;
     if(!browser)storage_release_image_cache();
-    auto* req=static_cast<Request*>(storage_allocate(sizeof(Request)));if(!req)return false;
+    auto* req=static_cast<Request*>(storage_allocate(sizeof(Request)));
+    if(!req){
+        if(init) CALLISTO_LOG(ToolId::Sd, Error, InitAllocation);
+        return false;
+    }
     *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;
     const bool mutation=action!=SdAction::List;
     if(mutation&&!storage_recovery_start((action==SdAction::Check||action==SdAction::Benchmark)?StorageRisk::HealthCheck:StorageRisk::Maintenance)){
+        if(init) CALLISTO_LOG(ToolId::Sd, Warning, InitGuard);
         free(req);return false;
     }
+    if(init) CALLISTO_LOG(ToolId::Sd, Debug, InitSubmit);
     guarded=mutation;
     worker_view=SdView{};
     pending=browser?storage_submit_browser_owned(req,sizeof(Request),execute,expected_generation):
         storage_submit_maintenance_owned(req,sizeof(Request),execute,expected_generation);
+    initializing=init&&pending;
+    if(init&&!pending){
+        auto state=storage_stats();
+        if(state.active||state.pending||state.local_users||state.upload_reserved||state.maintenance_busy)
+            CALLISTO_LOG(ToolId::Sd, Warning, InitBusy);
+        else CALLISTO_LOG(ToolId::Sd, Warning, InitRejected);
+    }
     if(!pending&&guarded){storage_recovery_finish();guarded=false;}
     return pending;
 }
@@ -254,11 +300,14 @@ bool sd_manager_poll(){
     auto state=storage_maintenance_status();if(state.busy)return false;
     pending=false;if(guarded){storage_recovery_finish();guarded=false;}
     view=std::move(worker_view);
-    if(!state.success&&view.success)view.message="Card removed or operation cancelled.";
+    if(!state.success&&(view.success||view.message.empty())){
+        if(initializing) CALLISTO_LOG(ToolId::Sd, Warning, InitCancelled);
+        view.message="Card removed or operation cancelled.";
+    }
+    initializing=false;
     if(state.success) CALLISTO_LOG(ToolId::Sd, Info, SdOperation);
     else CALLISTO_LOG(ToolId::Sd, Error, SdOperation);
     view.success=state.success;
-    if(view.message.empty())view.message="Card removed or operation cancelled.";
     return true;
 }
 const SdView& sd_manager_view(){return view;}

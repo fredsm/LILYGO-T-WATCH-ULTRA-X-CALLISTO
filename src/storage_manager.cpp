@@ -2,6 +2,7 @@
 #include "crash_history.h"
 #include "task_policy.h"
 #include "storage_manager.h"
+#include "sd_folders.h"
 #include "panel_data.h"
 #include "memory_manager.h"
 #include <new>
@@ -168,48 +169,63 @@ bool usage_job(const char*,const void*,size_t){
     if(media && total){usage.total=total;usage.used=used;usage.valid=true;}
     return total!=0;
 }
-bool ensure_map_dirs(){
-    // Parent-first, idempotent, never format/delete/overwrite user files.
-    static const char* const dirs[]={"/maps","/maps/mapsdata","/maps/index",
-        "/maps/index/routing","/maps/index/search","/maps/cache",
-        "/maps/savedplaces","/maps/routes"};
-    bool ok=true;
-    for(const char* dir:dirs){
-        if(!SD.exists(dir)){if(!SD.mkdir(dir))ok=false;}
-        else{
+// Only called with a storage lease, exclusive maintenance, or sole mount ownership.
+diaglog::Event ensure_folder(const char* path){
+    using diaglog::Event;
+    const bool existed=SD.exists(path);
+    if(!existed && !SD.mkdir(path))return Event::FolderCreateFailed;
 #ifdef TWATCH_SIMULATOR
-            if(!sim_sd_dirs.count(dir))ok=false;
+    if(sim_sd_files.count(path))return Event::FolderConflict;
+    if(!sim_sd_dirs.count(path))return Event::FolderVerifyFailed;
 #else
-            auto f=SD.open(dir,FILE_READ);if(!f||!f.isDirectory())ok=false;f.close();
+    auto file=SD.open(path,FILE_READ);
+    if(!file)return Event::FolderVerifyFailed;
+    const bool directory=file.isDirectory();
+    file.close();
+    if(!directory)return Event::FolderConflict;
 #endif
-        }
-    }
-    return ok;
+    return existed?Event::FolderExists:Event::FolderCreated;
 }
-bool initialize_sd_folders_impl(bool verify_existing){
-    // Existing names/casing are kept for compatibility with all built-in tools.
-    // /map is intentionally not created: its presence signals installed map tiles.
-    static const char* const folders[]={
-        "/Settings","/Layouts","/Addons","/AddonData","/Screenshots","/Recordings",
-        "/Meshtastic","/Meshtastic/Messages","/Meshtastic/Nodes","/Wardrive",
-        "/Pager","/PingSweeps","/AirTag","/Skimmers","/EvilTwin",
-        "/BLE","/Flock","/Flipper","/meta","/frantic",
-        "/pwn","/Panel","/Backups","/IDWallet","/IDWallet/cards","/IDWallet/import"
-    };
-    bool ok=true;
-    for(const auto* dir:folders){
-        if(!SD.exists(dir)){if(!SD.mkdir(dir))ok=false;}
-        else if(verify_existing){
-#ifdef TWATCH_SIMULATOR
-            if(!sim_sd_dirs.count(dir))ok=false;
-#else
-            auto f=SD.open(dir,FILE_READ);if(!f||!f.isDirectory())ok=false;f.close();
-#endif
+bool initialize_sd_folders_impl(bool maps_only,sd_folders::Report* output=nullptr){
+    using diaglog::Event;
+    sd_folders::Report report;
+    const uint32_t started=millis();
+    for(unsigned id=1;id<=sd_folders::count;++id){
+        const char* path=sd_folders::path(id);
+        const bool maps=sd_folders::is_maps(path);
+        if(maps_only&&!maps)continue;
+        const auto before=millis();
+        const auto event=ensure_folder(path);
+        diaglog::Level level;
+        if(event==Event::FolderExists){
+            ++report.total.existing;
+            if(maps)++report.maps.existing;
+            level=diaglog::Level::Debug;
+        }else if(event==Event::FolderCreated){
+            ++report.total.created;
+            if(maps)++report.maps.created;
+            level=diaglog::Level::Info;
+        }else{
+            ++report.total.failed;
+            if(maps)++report.maps.failed;
+            if(!report.first_failed){
+                report.first_failed=uint8_t(id);
+                report.reason=diaglog::message(event);
+            }
+            level=diaglog::Level::Error;
         }
+        diaglog::write(unsigned(ToolId::Sd),level,event,millis()-before,uint8_t(id));
     }
-    return ensure_map_dirs()&&ok;
+    if(output)*output=report;
+    if(report.total.failed) CALLISTO_LOG(ToolId::Sd, Error, InitFailed, millis()-started);
+    else CALLISTO_LOG(ToolId::Sd, Info, InitComplete, millis()-started);
+    return !report.total.failed;
 }
-bool initialize_sd_folders(){StorageAccess access;return access&&initialize_sd_folders_impl(false);}
+bool initialize_sd_folders(){
+    StorageAccess access;
+    if(!access){CALLISTO_LOG(ToolId::Sd, Warning, InitRejected);return false;}
+    return initialize_sd_folders_impl(false);
+}
 bool ensure_parent(const char* path){
     char dir[96];size_t n=strlen(path);
     if(n>=sizeof(dir))return false;
@@ -345,12 +361,22 @@ void storage_init(bool present){
         if(p){jobs=static_cast<Job*>(p);for(unsigned i=0;i<capacity;++i)new(jobs+i) Job{};}
     }
     {Guard guard(mux);media=present;suspended=false;++stats.media_generation;}
-    if(present){crash_mark(CrashLane::Storage,"SD Manager","SD startup","Initialize SD folders");if(!initialize_sd_folders()){Guard guard(mux);++stats.failed;}crash_storage_done();}
+    if(present){
+        CALLISTO_LOG(ToolId::Sd, Info, InitBoot);
+        crash_mark(CrashLane::Storage,"SD Manager","SD startup","Initialize SD folders");
+        if(!initialize_sd_folders()){Guard guard(mux);++stats.failed;}
+        crash_storage_done();
+    }
 #ifndef TWATCH_SIMULATOR
     if(jobs && !worker && watch_tasks::start_background(task,"sd_worker",8192,nullptr,&worker)!=pdPASS)worker=nullptr;
 #endif
 }
-bool storage_ensure_map_folders(){StorageAccess access;return access&&ensure_map_dirs();}
+bool storage_ensure_map_folders(){
+    CALLISTO_LOG(ToolId::Sd, Debug, InitMaps);
+    StorageAccess access;
+    if(!access){CALLISTO_LOG(ToolId::Sd, Warning, InitRejected);return false;}
+    return initialize_sd_folders_impl(true);
+}
 void* storage_allocate(size_t bytes){
     void* p=nullptr;
     if(bytes&&bytes<=budget){
@@ -462,9 +488,12 @@ bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32
     return submit_tracked_owned(data,bytes,fn,expected_generation,false);
 }
 StorageMaintenance storage_maintenance_status(){Guard guard(mux);return maintenance;}
-bool storage_initialize_folders_exclusive(){
-    {Guard guard(mux);if(!maintenance.exclusive||!active||!media)return false;}
-    return initialize_sd_folders_impl(true);
+bool storage_initialize_folders_exclusive(sd_folders::Report* report){
+    bool allowed;
+    {Guard guard(mux);allowed=maintenance.exclusive&&active&&media;}
+    if(!allowed){CALLISTO_LOG(ToolId::Sd, Warning, InitCancelled);return false;}
+    CALLISTO_LOG(ToolId::Sd, Debug, InitWorker);
+    return initialize_sd_folders_impl(false,report);
 }
 bool storage_submit_owned_write(const char* path,void* data,size_t bytes,StorageMode mode){
     return storage_submit_owned(path,data,bytes,mode==StorageMode::Append?append_file:replace_file);
@@ -548,7 +577,9 @@ void storage_media_inserted(){
     {Guard guard(mux);media=false;remount=true;++stats.media_generation;}
     // Hardware owner calls this after all persistent handles have drained.
     crash_mark(CrashLane::Storage,"SD Manager","SD remount","Initialize SD folders");
-    initialize_sd_folders_impl(false);crash_storage_done();
+    CALLISTO_LOG(ToolId::Sd, Info, InitRemount);
+    if(!initialize_sd_folders_impl(false)){Guard guard(mux);++stats.failed;}
+    crash_storage_done();
     {Guard guard(mux);media=true;++stats.mounts;remount=false;ejected=false;ejecting=false;mount_requested=false;}
 }
 bool storage_upload_cleanup_acquire(uint32_t generation){

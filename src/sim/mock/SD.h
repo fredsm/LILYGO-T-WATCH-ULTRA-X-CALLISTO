@@ -1,4 +1,5 @@
 #pragma once
+#include "../../sd_folders.h"
 #include "Arduino.h"
 #include <map>
 #include <set>
@@ -53,7 +54,10 @@ inline bool sim_sd_prepare_root(const std::filesystem::path& root){
     std::error_code ec;
     if(root.empty())return false;
     fs::create_directories(root,ec);if(ec||!fs::is_directory(root,ec)||ec)return false;
-    for(const char* relative:{"map","maps","maps/mapsdata","maps/index","maps/index/routing","maps/inbox","maps/cache","maps/savedplaces","maps/routes"}){
+    // Keep the legacy demo root alongside the same modern tree as the watch.
+    for(unsigned id=0;id<=sd_folders::count;++id){
+        if(id && !sd_folders::is_maps(sd_folders::path(id)))continue;
+        const char* relative=id?sd_folders::path(id)+1:"map";
         auto p=root/relative;
         auto st=fs::symlink_status(p,ec);
         if(ec==std::errc::no_such_file_or_directory)ec.clear();

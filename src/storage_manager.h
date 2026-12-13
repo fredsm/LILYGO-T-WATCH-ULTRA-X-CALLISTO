@@ -1,5 +1,6 @@
 #pragma once
 #include <stddef.h>
+namespace sd_folders { struct Report; }
 #include <stdint.h>
 
 // Bounded, FIFO SD work queue. All accepted payloads are immutable, owned by
@@ -65,7 +66,7 @@ bool storage_submit_maintenance_owned(void* data,size_t bytes,StorageJobFn fn,ui
 bool storage_submit_sensitive_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,StorageCompletionFn completion);
 bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation);
 StorageMaintenance storage_maintenance_status();
-bool storage_initialize_folders_exclusive(); // only from an exclusive job
+bool storage_initialize_folders_exclusive(sd_folders::Report* report=nullptr); // only from an exclusive job
 
 StorageUsage storage_usage();
 

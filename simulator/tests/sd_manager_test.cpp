@@ -1,4 +1,5 @@
 #include "../../src/sd_manager.h"
+#include "../../src/diagnostic_log.h"
 #include "../../src/sd_manager_screen.h"
 #include "../../src/usb_sd_screen.h"
 #include "../../src/usb_sd.h"
@@ -43,6 +44,33 @@ int main(){
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
     auto* home=sim::create_clock();sim::initialize_screens(home);power_init();pump();
     CHECK(run(SdAction::List)&&entry("Layouts",true));
+    const unsigned sd=unsigned(ToolId::Sd);
+    CHECK(diaglog::configure(sd,diaglog::Level::Debug));
+    {StorageAccess lease;CHECK(bool(lease));CHECK(!sd_manager_start(SdAction::Initialize));}
+    diaglog::Record recent[64];
+    CHECK(diaglog::read(recent,1,0,sd)==1&&recent[0].event==diaglog::Event::InitBusy);
+    // A file occupying a required folder must survive and independent repairs must continue.
+    sim_sd_dirs.erase("/maps/cache");
+    sim_sd_dirs.erase("/maps/routes");
+    auto conflict=SD.open("/maps/cache",FILE_WRITE);CHECK(conflict);conflict.print("preserve");conflict.close();
+    CHECK(!run(SdAction::Initialize));
+    CHECK(sd_manager_view().message.find("File blocks folder: /maps/cache")!=std::string::npos);
+    CHECK(*sim_sd_files.at("/maps/cache")=="preserve"&&sim_sd_dirs.count("/maps/routes"));
+    bool loggedConflict=false;
+    unsigned nr=diaglog::read(recent,64,0,sd,diaglog::Level::Error);
+    for(unsigned i=0;i<nr;++i)if(recent[i].event==diaglog::Event::FolderConflict){
+        char text[80];
+        loggedConflict=!strcmp(diaglog::describe(recent[i],text,sizeof(text)),"File blocks folder: /maps/cache");
+    }
+    CHECK(loggedConflict);
+    const auto failures=storage_stats().failed;
+    storage_media_removed();
+    storage_media_inserted();
+    CHECK(storage_stats().failed==failures+1&&storage_stats().accepting);
+    CHECK(*sim_sd_files.at("/maps/cache")=="preserve"&&SD.remove("/maps/cache"));
+    CHECK(run(SdAction::Initialize)&&sim_sd_dirs.count("/maps/cache"));
+    CHECK(run(SdAction::Initialize));
+    CHECK(sd_manager_view().message.find("Maps: 0 created, 11 existing, 0 failed.")!=std::string::npos);
     CHECK(run(SdAction::CreateFolder,"/","Test"));
     CHECK(run(SdAction::CreateFile,"/Test","zero.txt"));
     CHECK(SD.exists("/Test/zero.txt"));
@@ -110,6 +138,25 @@ int main(){
     CHECK(FFat.begin());auto ff=FFat.open("/internal-sentinel",FILE_WRITE);ff.print("safe");ff.close();
     tools_screen_show();pump();CHECK(!find(lv_screen_active(),"USB SD"));
     CHECK(click("SD Manager"));CHECK(sd_manager_screen_is_active());
+    // Reproduce a computer-created Maps tree using the watch maintenance buttons.
+    const char* missing[]={"/maps/index","/maps/index/routing","/maps/index/search","/maps/cache",
+        "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox"};
+    for(auto path:missing)sim_sd_dirs.erase(path);
+    auto fixture=SD.open("/maps/mapsdata/keep.bin",FILE_WRITE);CHECK(fixture);fixture.print("keep");fixture.close();
+    CHECK(click("Card maintenance")&&click("Initialize T-Watch folders"));
+    pump();
+    CHECK(find(lv_screen_active(),"Folders: 9 created, 28 existing, 0 failed.\nMaps: 9 created, 2 existing, 0 failed."));
+    for(auto path:missing)CHECK(sim_sd_dirs.count(path));
+    CHECK(*sim_sd_files.at("/maps/mapsdata/keep.bin")=="keep");
+    bool origin=false,created=false,verified=false;
+    nr=diaglog::read(recent,64,0,sd);
+    for(unsigned i=0;i<nr;++i){
+        const auto& row=recent[i];
+        if(row.event==diaglog::Event::InitWatch){origin=true;break;}
+        if(row.event==diaglog::Event::FolderCreated)created=true;
+        if(row.event==diaglog::Event::FolderExists)verified=true;
+    }
+    CHECK(origin&&created&&verified);
     // Real screen callbacks: navigate to nested folders (the previous
     // selected-path self-alias bug was not covered by backend-only tests).
     CHECK(run(SdAction::CreateFolder,"/Many","Nested"));

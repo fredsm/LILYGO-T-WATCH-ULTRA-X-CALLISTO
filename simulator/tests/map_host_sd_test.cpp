@@ -9,7 +9,7 @@ int main(){
     auto root=fs::temp_directory_path()/("callisto-map-sd-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     struct Cleanup{fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
     CHECK(sim_sd_prepare_root(root));
-    for(auto name:{"map","maps/mapsdata","maps/index/routing","maps/inbox","maps/cache","maps/savedplaces","maps/routes"})CHECK(fs::is_directory(root/name));
+    for(auto name:{"map","maps/mapsdata","maps/index/routing","maps/index/search","maps/inbox","maps/cache","maps/savedplaces","maps/savedplaces/import","maps/savedplaces/export","maps/routes"})CHECK(fs::is_directory(root/name));
     auto file=root/"maps/mapsdata/example.pmtiles";
     {std::ofstream f(file,std::ios::binary);f<<"fixture";}
     CHECK(sim_sd_prepare_root(root));

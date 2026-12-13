@@ -391,6 +391,18 @@ int main(){
     CHECK(job("upload/end","/Settings/settings.txt\n15").status==200);
     CHECK(job("stat","/Settings/settings.txt").status==403);
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("total")!=std::string::npos);
+    // Panel initialization repairs a partial USB-created tree, without replacing map data.
+    for(auto path:{"/maps/index","/maps/index/routing","/maps/index/search","/maps/cache",
+                   "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox"})
+        sim_sd_dirs.erase(path);
+    CHECK(diaglog::configure(unsigned(ToolId::Sd),diaglog::Level::Info));
+    CHECK(panel_api_dispatch(true,"/api/sd/initialize","").status==202);
+    auto initStatus=panel_api_dispatch(false,"/api/sd/status","").body;
+    CHECK(initStatus.find("Maps: 9 created, 2 existing, 0 failed.")!=std::string::npos);
+    CHECK(panel_api_dispatch(false,"/api/logs","").body.find("Folder created: /maps/inbox")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/sd/initialize","").status==202);
+    CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("Maps: 0 created, 11 existing, 0 failed.")!=std::string::npos);
+    CHECK(diaglog::configure(unsigned(ToolId::Sd),diaglog::Level::Inherit));
     CHECK(panel_api_dispatch(true,"/api/sd/check","").status==202);
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("verification passed")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/sd/format","").status==400);
@@ -583,6 +595,7 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/data/browse","/\n0").status==403);
     CHECK(panel_api_dispatch(true,"/api/tools/apply",mic+"=1,0").status==403);
     CHECK(panel_api_dispatch(true,"/api/screen/input","1 h").status==403);
+    CHECK(panel_api_dispatch(true,"/api/sd/initialize","").status==403);
     CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==403);
     webpanel_stop();CHECK(webpanel_start_mode(PanelMode::Lan));
     // Format only the simulated card, and only after physical PIN approval.

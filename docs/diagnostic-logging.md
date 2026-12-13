@@ -14,6 +14,16 @@ Open **Diagnostics → Tool logging** on the watch or in an authenticated Panel 
 
 For Maps troubleshooting, leave Global at Warning, set Maps to Debug and enable Storage Debug if transport timings are needed. Reproduce the issue, export logs, then restore Inherit. Boot IDs group records by restart. Timestamps are milliseconds since boot. The simulator samples uptime on its UI tick. The watch displays boot IDs in hexadecimal and JSON uses decimal.
 
+## Diagnosing SD folder initialization
+
+Choose **SD Manager** under Tool logging. Save **Debug** to capture the request source, submission, worker start, existing directory checks, new folders, failures and elapsed times. At **Info** the folder log shows creations and skips routine existing-directory checks. The default **Warning** captures admission problems and errors. The separate Storage source reports general job timing.
+
+Use **SD Manager → Card maintenance → Initialize T-Watch folders** or **Panel → SD Manager → Initialize folders**. Both report total counts and a Maps subset, followed by the first failure if any. A card with only `/maps` and `/maps/mapsdata` in its Maps tree should show 9 created and 2 existing. Startup and remount also repair folders, so the first manual check may already show 11 existing. A second successful run should create zero. No test requires deleting maps or formatting the card.
+
+A blocking file is left untouched. A failed create means the filesystem rejected mkdir. Verification failure means the folder could not be reopened and confirmed as a directory. Check the earlier log entries for parent failures. A busy or rejected request can stop before the worker starts. Remount failures increment the storage failure counter without taking an otherwise usable card offline.
+
+Only fixed IDs from `sd_folders.h` are logged. The display and Panel export expand those IDs to the predefined directory names. User-selected paths and filenames are never part of the event. The IDs are append-only and use the previously unused high byte of the tool ID on the little-endian watch.
+
 ## Adding events
 
 Include `diagnostic_log.h` and add a single call in task context.

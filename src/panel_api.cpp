@@ -270,7 +270,8 @@ PanelReply log_page(unsigned before){
         s+=",\"uptime_ms\":"+std::to_string(row.ms);
         number(s,"source",row.source);
         number(s,"level",unsigned(row.level));
-        field(s,"message",diaglog::message(row.event));
+        char detail[80];
+        field(s,"message",diaglog::describe(row,detail,sizeof(detail)));
         number(s,"duration_ms",row.duration);
         s+='}';
     }
@@ -518,7 +519,12 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
                 usb_sd_stop();sd_panel_message="USB unmount requested; safely eject on computer and wait for remount";return reply(200,sd_panel_message);
             }
             if(body.empty()&&(!strcmp(path,"/api/sd/check")||!strcmp(path,"/api/sd/benchmark")||!strcmp(path,"/api/sd/initialize"))){
-                if(sd_manager_busy()||sd_approval!=SdApproval::None)return reply(409,"SD maintenance or approval pending");
+                const bool initialize=!strcmp(path,"/api/sd/initialize");
+                if(initialize) CALLISTO_LOG(ToolId::Sd, Info, InitPanel);
+                if(sd_manager_busy()||sd_approval!=SdApproval::None){
+                    if(initialize) CALLISTO_LOG(ToolId::Sd, Warning, InitBusy);
+                    return reply(409,"SD maintenance or approval pending");
+                }
                 sd_panel_job=sd_manager_start(!strcmp(path,"/api/sd/check")?SdAction::Check:!strcmp(path,"/api/sd/benchmark")?SdAction::Benchmark:SdAction::Initialize);
                 if(sd_panel_job)sd_panel_message="Maintenance running";
                 return reply(sd_panel_job?202:409,sd_panel_job?"Maintenance queued":"SD busy; try again");

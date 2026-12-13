@@ -32,7 +32,26 @@ const toolLogs=new Function('document','Node','Element','api','work','URL','setT
   {createElement:t=>new Element(t)},Element,Element,api,fn=>fn(),
   {createObjectURL(blob){exported=blob;return 'test'}},()=>{})
 
+async function testMaintenance(){
+  const code=script.slice(script.indexOf('async function sdMaintenance('),script.indexOf('let sdClipboard='))
+  const summary='Maps: 9 created, 2 existing, 0 failed.'
+  const alerts=[]
+  let result={status:'Maintenance completed',maintenance_result:summary}
+  const run=new Function('api','alert','msg',
+    "let folder='/maps',filePage=2;"+code+";return async()=>{await sdMaintenance('initialize');return [folder,filePage]}")(
+    async(route,body)=>{
+      if(route==='sd/status')return result
+      assert.equal(route,'sd/initialize')
+      assert.equal(body,'')
+    },s=>alerts.push(s),{})
+  assert.deepEqual(await run(),['/',0])
+  assert.deepEqual(alerts,['Maintenance completed\n'+summary])
+  result={status:'Maintenance failed',maintenance_result:'File blocks folder: /maps/cache'}
+  await assert.rejects(run(),/File blocks folder: \/maps\/cache/)
+  assert.equal(alerts.length,1)
+}
 async function test(){
+  await testMaintenance()
   const host=new Element('div')
   await toolLogs(host,true)
   assert(!host.button('Save level'))
@@ -49,6 +68,6 @@ async function test(){
   assert.equal(calls.at(-1)[0],'logs/page/42')
   assert.deepEqual(JSON.parse(await exported.text()),[{...event,level:'Warning',source:'Maps'}])
   assert(!host.button('Load older'))
-  console.log('Panel logging controls, pagination, filtering and JSON export passed')
+  console.log('Panel SD initialization results, logging controls, pagination, filtering and JSON export passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

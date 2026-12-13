@@ -31,7 +31,7 @@ StorageAccess is a lifecycle lease, not a filesystem mutex. Keep it for the life
 
 Ready → Draining/ejecting → Ejected (explicit mount) or USB export → USB remount → Ready. Physical removal invalidates generation and cancels obsolete jobs. Do not unmount while a local lease, USB callback, queued work or upload reservation remains. USB export uses persistent internal NVS recovery marker until safe FAT remount. Failed/abnormal mount or maintenance can quarantine the SD; explicit recovery action only. Bootloader timeout must not detach a still-usable FAT mount before other blockers clear. Final shutdown detach occurs at commit point.
 
-Initialize missing folders idempotently. Modern Maps root: /maps/mapsdata, /maps/index, /maps/index/routing, /maps/index/search, /maps/cache, /maps/savedplaces, /maps/routes. Legacy /map remains supported. Existing user data is not formatted or deleted by folder repair.
+Initialize missing folders idempotently. Modern Maps root: /maps/mapsdata, /maps/index, /maps/index/routing, /maps/index/search, /maps/cache, /maps/inbox, /maps/savedplaces, /maps/savedplaces/import, /maps/savedplaces/export, /maps/routes. Legacy /map remains supported. Existing user data is not formatted or deleted by folder repair.
 
 ## Memory constraints and budgets
 
