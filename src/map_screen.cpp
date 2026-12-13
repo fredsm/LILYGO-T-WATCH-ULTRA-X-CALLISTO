@@ -48,6 +48,7 @@
 #include <SD.h>
 #include <Preferences.h>
 #include "storage_manager.h"
+#include "memory_manager.h"
 #include <math.h>
 #include <stdio.h>
 
@@ -354,6 +355,20 @@ static void erase_cache(unsigned i){
     }
     free(e.attribution);e=CacheTile{};
 }
+static void trim_tile_cache(){
+#ifndef TWATCH_SIMULATOR
+    // Leave headroom for a decoded tile plus compositor and decoder scratch.
+    constexpr size_t reserve=3*maps::tile_bytes;
+    for(unsigned n=0;n<CACHE_TILES;++n){
+        if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)>=reserve)break;
+        maps::CacheRecord records[CACHE_TILES];
+        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
+        int victim=maps::pressure_candidate(records,CACHE_TILES,use_clock);
+        if(victim<0)break;
+        erase_cache(unsigned(victim));
+    }
+#endif
+}
 static int find_tile(maps::TileKey key){
     for(unsigned i=0;i<CACHE_TILES;++i)if(cache[i].record.used&&cache[i].key==key)return int(i);
     return -1;
@@ -431,6 +446,7 @@ static void update_tiles(){
     }
     update_visible_credits();
     if(next>=0&&!maps::source_pending()&&(!submit_retry_at||!before_deadline(now,submit_retry_at))){
+        trim_tile_cache();
         if(maps::source_request(view[next].key,media_generation,media_available&&!scoped_metadata_wait))submit_retry_at=0;
         else submit_retry_at=now+250;
     }
@@ -823,7 +839,7 @@ static void refresh(bool force)
     }
 
     lat=map_geometry::clamp_lat(lat);lon=map_geometry::wrap_lon(lon);
-    if (force || s_zoom != s_last_zoom || lat!=s_last_lat || lon!=s_last_lon) {
+    if (force || s_zoom != s_last_zoom || !map_geometry::same_view_pixel(map_geometry::project({lat,lon},s_zoom),map_geometry::project({s_last_lat,s_last_lon},s_zoom))) {
         s_last_lat  = lat;
         s_last_lon  = lon;
         s_last_zoom = s_zoom;
@@ -862,7 +878,7 @@ static void refresh(bool force)
     else if(show_coords)snprintf(info,sizeof(info),"%.4f, %.4f",lat,lon);
     else snprintf(info,sizeof(info),"z%d",s_zoom);
     if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
-    if(zoom_slider){lv_slider_set_range(zoom_slider,s_zoom_min,s_zoom_max>s_zoom_min?s_zoom_max:s_zoom_min+1);lv_slider_set_value(zoom_slider,s_zoom,LV_ANIM_OFF);}
+    if(zoom_slider){const int upper=s_zoom_max>s_zoom_min?s_zoom_max:s_zoom_min+1;if(lv_slider_get_min_value(zoom_slider)!=s_zoom_min||lv_slider_get_max_value(zoom_slider)!=upper)lv_slider_set_range(zoom_slider,s_zoom_min,upper);if(lv_slider_get_value(zoom_slider)!=s_zoom)lv_slider_set_value(zoom_slider,s_zoom,LV_ANIM_OFF);}
 
     // Plot every other node we've heard a position from. Always uses
     // the current view centre (lat/lon, which is GPS or manual-pan
