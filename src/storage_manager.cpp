@@ -133,6 +133,7 @@ bool run_one(){
         if(elapsed>stats.max_job_ms)stats.max_job_ms=elapsed;
 #ifndef TWATCH_SIMULATOR
         if(!stats.min_stack_bytes||stack_bytes<stats.min_stack_bytes)stats.min_stack_bytes=stack_bytes;
+        tw_memory::record_stack_headroom(MemoryOwner::Storage,stack_bytes);
 #endif
     }
     if(job.completion)job.completion(execute&&ok);
@@ -141,6 +142,7 @@ bool run_one(){
 }
 #ifndef TWATCH_SIMULATOR
 void task(void*){
+    tw_memory::stack_enter(MemoryOwner::Storage,8192);
     for(;;){
         ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(250));
         panel_upload_worker_cleanup();
@@ -337,16 +339,18 @@ void storage_init(bool present){
 }
 bool storage_ensure_map_folders(){StorageAccess access;return access&&ensure_map_dirs();}
 void* storage_allocate(size_t bytes){
-    if(!bytes || bytes>budget)return nullptr;
+    void* p=nullptr;
+    if(bytes&&bytes<=budget){
 #ifdef TWATCH_SIMULATOR
-    return malloc(bytes);
+        p=malloc(bytes);
 #else
-    if(bytes>=1024){
-        void* p=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-        return p; // do not consume the radio reserve on PSRAM exhaustion
-    }
-    return malloc(bytes);
+        // Small descriptors also prefer PSRAM; never exhaust the radio heap
+        // as a fallback for a large or optional storage allocation.
+        p=heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
 #endif
+    }
+    if(!p){Guard guard(mux);++stats.allocation_failures;}
+    return p;
 }
 static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn,bool checked,uint32_t generation,StorageCompletionFn completion,StoragePriority priority=StoragePriority::Normal){
     bool ok=false;
@@ -413,10 +417,10 @@ static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_
 bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
     bool ok=false;
     {Guard guard(mux);
-        if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes){
+        if(data&&bytes&&fn&&jobs&&worker&&local_allowed()&&!usb_handover&&!maintenance.busy&&upload_reserved&&upload_generation==generation&&stats.media_generation==generation&&count<capacity-2&&in_flight_bytes<=budget-preference_reserve&&bytes<=budget-preference_reserve-in_flight_bytes){
             Job& job=jobs[(head+count)%capacity];strcpy(job.path,"/");job.data=data;job.bytes=bytes;job.fn=fn;job.maintenance=false;job.generation=generation;job.sensitive=true;job.completion=completion;job.queued_at=millis();job.priority=StoragePriority::Normal;
             ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
-        }
+        }else ++stats.rejected;
     }
     if(!ok){release_payload(data,bytes,true);return false;}
 #ifdef TWATCH_SIMULATOR
