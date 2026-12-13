@@ -69,12 +69,16 @@ struct Canvas {
             if(x+dx>=0&&x+dx<256&&y+dy>=0&&y+dy<256){auto& p=pixels[(y+dy)*256+x+dx];p=blend(p,c,opacity);}
     }
     bool line(int ax,int ay,int bx,int by){
+        // Skip clipping arithmetic for the common fully in-bounds segment.
+        int x0=ax,y0=ay,x1=bx,y1=by;
+        if(ax< -3||ax>258||ay< -3||ay>258||bx< -3||bx>258||by< -3||by>258){
         // Liang-Barsky clipping before Bresenham: bounded to tile plus stroke margin.
         double t0=0,t1=1,dx=double(bx)-ax,dy=double(by)-ay;
         const double p[]={-dx,dx,-dy,dy},q[]={double(ax+3),double(258-ax),double(ay+3),double(258-ay)};
         for(int i=0;i<4;++i){if(p[i]==0){if(q[i]<0)return true;continue;}double t=q[i]/p[i];if(p[i]<0)t0=std::max(t0,t);else t1=std::min(t1,t);if(t0>t1)return true;}
-        int x0=int(std::lround(ax+t0*dx)),y0=int(std::lround(ay+t0*dy));
-        int x1=int(std::lround(ax+t1*dx)),y1=int(std::lround(ay+t1*dy));
+        x0=int(std::lround(ax+t0*dx));y0=int(std::lround(ay+t0*dy));
+        x1=int(std::lround(ax+t1*dx));y1=int(std::lround(ay+t1*dy));
+        }
         int a=std::abs(x1-x0),b=-std::abs(y1-y0),stepx=x0<x1?1:-1,stepy=y0<y1?1:-1,err=a+b;
         if(!spend(unsigned(std::max(a,-b)+1)*unsigned(paint.width*paint.width)))return false;
         for(;;){dot(x0,y0,paint.width,paint.color);if(x0==x1&&y0==y1)break;int e=2*err;if(e>=b){err+=b;x0+=stepx;}if(e<=a){err+=a;y0+=stepy;}}
@@ -131,7 +135,7 @@ static TileStatus render(const uint8_t* data,size_t size,int zoom,uint16_t*& pix
     if(!out||!edges||!crossings){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
     // Parse and classify once; borrowed spans remain valid until render returns.
     const unsigned capacity=unsigned(std::min<size_t>(max_items,size/6+1));
-    auto* items=static_cast<DrawItem*>(storage_allocate(std::max<size_t>(1024,capacity*sizeof(DrawItem))));
+    auto* items=static_cast<DrawItem*>(storage_allocate(capacity*sizeof(DrawItem)));
     if(!items){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
     DrawList list{items,0,zoom,capacity};
     bool ok=mvt::visit({data,size},collect,&list);
