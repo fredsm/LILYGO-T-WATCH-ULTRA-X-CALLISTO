@@ -56,7 +56,7 @@ bool start_cache(){
     auto* job=new(p) CacheRead{*config,key,generation,composing?composed.pixels:nullptr};
     cache_result=TileResult{};cache_result.key=key;cache_result.generation=generation;cache_result.pixels=composing?composed.pixels:nullptr;
     cache_done.store(false,std::memory_order_relaxed);cache_pending=true;
-    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete)){cache_pending=false;cache_result.pixels=nullptr;previous=TileStatus::Retry;return false;}
+    if(!storage_submit_owned_completion("/map-cache",job,sizeof(*job),read_cache,generation,cache_complete,StoragePriority::Interactive)){cache_pending=false;cache_result.pixels=nullptr;previous=TileStatus::Retry;return false;}
     if(composing)composed.pixels=nullptr;current=TileSource::Cache;return true;
 }
 bool write_cache(const char*,const void* payload,size_t size){
@@ -71,7 +71,7 @@ void enqueue_cache(const OnlineResult& online){
     const size_t size=sizeof(CacheWrite)+online.bytes;
     auto* p=storage_allocate(size);if(!p)return;
     new(p) CacheWrite{*config,key,online.bytes,online.cache_ttl,online.cache_stored};std::memcpy(static_cast<uint8_t*>(p)+sizeof(CacheWrite),online.data,online.bytes);
-    storage_submit_owned_completion("/map-cache",p,size,write_cache,generation,nullptr);
+    storage_submit_owned_completion("/map-cache",p,size,write_cache,generation,nullptr,StoragePriority::Background);
 }
 bool network_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 bool start(TileSource s){
@@ -120,6 +120,9 @@ bool select_provider(unsigned from){
     if(!providers)return false;
     for(unsigned pos=from;pos<online_provider_count;++pos){unsigned i=provider_order[pos];if(online_source_role(providers[i])==SourceRole::Base&&online_source_covers(providers[i],key,raster,vector_allowed)){provider_cursor=pos;provider_slot=i;config=providers+i;cache_tried=online_tried=false;remote_available=online_eligible(*config,key,raster)&&network_allowed();return true;}}
     return false;
+}
+bool source_can_prefetch_local(){
+    return !providers||(!providers[0].selected&&!providers[1].selected);
 }
 bool source_request(TileKey k,uint32_t gen,bool local){
     if(active)return false;
