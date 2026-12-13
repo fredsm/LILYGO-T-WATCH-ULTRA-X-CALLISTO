@@ -197,33 +197,33 @@ bool tree_walk(const Job& j,const std::string& path,bool erase,unsigned depth,un
 #endif
     return !erase||remove_empty(path);
 }
-bool copy_bytes(const Job& j,const std::string& from,const std::string& dest,size_t& budget){
+bool copy_bytes(const Job& j,const std::string& from,const std::string& dest,size_t& budget,uint8_t* buf){
     auto source=SD.open(from.c_str(),FILE_READ);if(!source||source.size()>budget||SD.exists(dest.c_str()))return false;
     auto out=SD.open(dest.c_str(),FILE_WRITE);if(!out){source.close();return false;}
-    auto* buf=static_cast<uint8_t*>(storage_allocate(binary_chunk));bool ok=buf!=nullptr;size_t remaining=source.size();budget-=remaining;
+    bool ok=true;size_t remaining=source.size();budget-=remaining;
     while(ok&&remaining&&live(j)){
         size_t n=std::min(remaining,binary_chunk);ok=source.read(buf,n)==n&&out.write(buf,n)==n;remaining-=n;
 #ifndef TWATCH_SIMULATOR
         vTaskDelay(1);
 #endif
     }
-    out.flush();out.close();source.close();free(buf);
+    out.flush();out.close();source.close();
     return ok&&!remaining&&live(j);
 }
-bool copy_tree(const Job& j,const std::string& from,const std::string& dest,unsigned depth,unsigned& seen,size_t& budget){
+bool copy_tree(const Job& j,const std::string& from,const std::string& dest,unsigned depth,unsigned& seen,size_t& budget,uint8_t* buf){
     if(depth>8||++seen>2048||!live(j)||!path_ok(from,true,false)||dest.size()>240)return false;
-    if(!directory(from))return copy_bytes(j,from,dest,budget);
+    if(!directory(from))return copy_bytes(j,from,dest,budget,buf);
     if(SD.exists(dest.c_str())||!SD.mkdir(dest.c_str()))return false;
 #ifdef TWATCH_SIMULATOR
     std::vector<std::string> children;auto prefix=from+"/";
     for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.find('/',prefix.size())==d.npos)children.push_back(d);
     for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0&&f.first.find('/',prefix.size())==f.first.npos)children.push_back(f.first);
-    for(auto& child:children)if(!copy_tree(j,child,joined(dest,basename(child)),depth+1,seen,budget))return false;
+    for(auto& child:children)if(!copy_tree(j,child,joined(dest,basename(child)),depth+1,seen,budget,buf))return false;
 #else
     auto folder=SD.open(from.c_str(),FILE_READ);if(!folder)return false;
     for(auto f=folder.openNextFile();f;f=folder.openNextFile()){
         auto name=basename(f.name());f.close();
-        if(!copy_tree(j,joined(from,name),joined(dest,name),depth+1,seen,budget)){folder.close();return false;}
+        if(!copy_tree(j,joined(from,name),joined(dest,name),depth+1,seen,budget,buf)){folder.close();return false;}
     }folder.close();
 #endif
     return true;
@@ -234,7 +234,12 @@ PanelReply copy_entry(const Job& j,const std::string& from,const std::string& de
     if(!path_ok(tmp,true,false)||SD.exists(tmp.c_str())||under(lower_ascii(tmp),lower_ascii(from).c_str()))return response(409,"Recovery file exists or destination is inside source");
     unsigned seen=0;if(!tree_walk(j,from,false,0,seen))return response(409,"Source contains protected/unsupported entries or exceeds limits");
     seen=0;size_t budget=max_copy;
-    bool ok=copy_tree(j,from,tmp,0,seen,budget)&&live(j)&&move_entry(tmp,dest);
+    auto* buf=static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::Panel,binary_chunk));
+    if(!buf)return response(503,"Not enough PSRAM for copy");
+    bool ok=copy_tree(j,from,tmp,0,seen,budget,buf)&&live(j)&&move_entry(tmp,dest);
+    // Reuse one buffer for the entire tree; erase data before returning it.
+    volatile uint8_t* wipe=buf;for(size_t i=0;i<binary_chunk;++i)wipe[i]=0;
+    tw_memory::release(MemoryOwner::Panel,buf,binary_chunk);
     if(!ok){
         // A cancelled job may not touch the card again. Keep any partial
         // staging tree visible for explicit recovery/deletion rather than
