@@ -547,6 +547,12 @@ void storage_media_inserted(){
     initialize_sd_folders_impl(false);crash_storage_done();
     {Guard guard(mux);media=true;++stats.mounts;remount=false;ejected=false;ejecting=false;mount_requested=false;}
 }
+bool storage_upload_cleanup_acquire(uint32_t generation){
+    Guard guard(mux);
+    // Only the reserved upload cleanup may open FAT during a USB handover.
+    if(!upload_reserved||upload_generation!=generation||stats.media_generation!=generation||!media||usb||remount||sync_exclusive||maintenance.exclusive)return false;
+    ++local_users;return true;
+}
 bool storage_exclusive_acquire(){
     Guard guard(mux);if(upload_reserved||usb_handover||!local_allowed()||!idle())return false;
     exclusive_owner=caller();sync_exclusive=true;return true;
