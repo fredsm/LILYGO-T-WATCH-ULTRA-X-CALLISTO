@@ -1,0 +1,46 @@
+# Phase 6 validation and performance worksheet
+
+User-reported CI green through P6K, 2026-12-12. No hardware acceptance or measured Phase 6 gains are recorded here. Use a backed-up test card, non-sensitive fixtures, a known-good firmware artifact and the same hardware/host/cable for before/after comparisons. Record firmware SHA and build variant in every run.
+
+## Build gate
+
+- Firmware: pio run -e twatch_ultra.
+- Run simulator CMake/CTest and add-on contract workflows using the current repository workflow commands. Review linked memory report, not just build success.
+- Key test targets: storage_manager_test, sd_manager_test, usb_sd_transfer_test, panel_api_test, map_geometry_test, map_raster_test, map_ui_navigation_test, map_simulation_test. Confirm names/availability in simulator/CMakeLists.txt.
+- New code must fail safely on allocation/admission failure and preserve simulator behavior. No manual CI dispatch without user approval.
+
+## Baseline and targets
+
+Historical user observations (not controlled benchmarks): USB read about 603 KiB/s, write about 150 KiB/s at 8/4 MHz. Treat these only as context, not a comparable baseline. USB rates in diagnostics are callback service-time rates, not host wall-clock throughput.
+
+| Metric | Before | After | Provisional target |
+|---|---|---|---|
+| SD sequential read/write, 1 MiB | TBD | TBD | Measure; integrity first |
+| SD random 512 B read IOPS | TBD | TBD | Measure |
+| USB host read | TBD | TBD | 800+ KiB/s stretch |
+| USB host write | TBD | TBD | 300–350 KiB/s stretch |
+| Panel upload | TBD | TBD | 500 KiB/s stretch |
+| Panel download | TBD | TBD | Approach SD read rate |
+| UI input latency p95 | TBD | TBD | <50 ms typical interaction |
+| Maps first visible tile / viewport fill | TBD | TBD | 30–50% improvement stretch |
+| Screen Share capture / transfer | TBD | TBD | Measure half/full/manual |
+| Internal/PSRAM largest free block | TBD | TBD | No progressive decline after repeated sessions |
+| Idle/active current | TBD | TBD | Measure, same radio/display settings |
+| Resets / data corruption in defined stress run | TBD | TBD | Zero |
+
+Targets are engineering goals, not promised results. Record median and worst/p95 of at least five identical runs where practical.
+
+## Hardware checklist
+
+1. Back up SD. Flash the selected dev artifact. Verify boot, PIN/settings persistence, normal radio policy and no automatic map scan. Boot without SD; then mount a card with missing Maps folders and verify repair without data loss.
+2. Open SD Manager > Card Maintenance > Storage Health. Run small verification then explicit 1 MiB benchmark. Save throughput, elapsed time, random read IOPS, queue wait/max job and crash history. Never format a card to resolve a benchmark failure.
+3. USB: test Windows, Linux and Chromebook independently. Copy 10 KiB, 1 MiB and a large fixture in both directions; compare SHA-256 on host and after watch remount. Record host wall-clock rates, USB callback rates, errors/retries, read-ahead sectors/hits/unused, clock and first-read latency. Repeat at least 10 mount/host-eject/watch-unmount/remount cycles; verify late host access cannot read detached storage. Test random reads and fragmented files. Keep 8/4 MHz ceilings and synchronous writes.
+4. Panel: use LAN and direct AP. Test small and large binary transfer, resume after interrupted upload, checksum failure, overwrite authorization, protected files and lock/session invalidation. Verify final contents and recovery checkpoints. Compare manual/1 s/5 s Screen Share; verify capture denies protected screens and memory-pressure requests. Leave Screen Share and compare heap before/after.
+5. Maps: local PNG and PMTiles MVT; overlap preference, raster/vector overlay and attribution. Pan/zoom, GPS follow, cross antimeridian, repeat opening/closing, stale requests, missing tiles, corrupt PNG/MVT, low memory. Validate no unsolicited online prefetch and no new radio claim. Test configured online/cache separately and Internet Off. Record first tile, viewport fill and cache pressure metrics where available.
+6. Concurrency: Panel upload + Maps; GPS logger + Panel; Maps + GPS + Wi-Fi; Screen Share + SD access; USB request during upload; maintenance while leases active; shutdown/restart/bootloader during pending work. Verify root Task Manager behavior and no force-closing unrelated files. Check upload recovery after handover and remount.
+7. Fault recovery: on a disposable backed-up card, simulate missing/unavailable media and controlled interruption; verify generation invalidation, no stale writes and actionable Diagnostics/crash history. Avoid physically removing during writes on valuable media. Confirm bootloader timeout returns to usable state rather than detaching early.
+8. Stress: repeat open/stop of Panel, Maps, GPS and radio tools at least 20 times; run mixed workload for 30–60 min; record resets, errors, rejected work, memory peaks/minimum stack headroom, radio status and file checksums. Validate idle/screen-off/wake and power consumption separately. Never infer battery life from CPU loop delay.
+
+## Acceptance
+
+CI green is necessary, not sufficient. Record actual results, failures and exact reproduction steps. A regression in integrity, security, radio policy or repeated lifecycle stability blocks acceptance regardless of throughput. Performance shortfalls require profiling rather than unsafe speed increases. Preserve test data and sanitized diagnostics; do not commit secrets or personal GPS locations.
