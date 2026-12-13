@@ -127,6 +127,10 @@ PanelReply capture(unsigned scale,unsigned known=0,bool packed=false){
     if(!frame)return response(503,"Not enough memory");
     const unsigned stride=lv_draw_buf_width_to_stride(w,LV_COLOR_FORMAT_RGB565);
     frame->allocated=size_t(stride)*h+LV_DRAW_BUF_ALIGN;
+    // Reject capture before allocating if a contiguous snapshot cannot fit.
+#ifndef TWATCH_SIMULATOR
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<frame->allocated+64*1024)return response(503,"Screen capture paused: low PSRAM");
+#endif
     frame->allocation=tw_memory::allocate(MemoryOwner::Panel,frame->allocated);
     if(!frame->allocation)return response(503,"Not enough PSRAM");
     frame->pixels=static_cast<uint8_t*>(lv_draw_buf_align(frame->allocation,LV_COLOR_FORMAT_RGB565));
