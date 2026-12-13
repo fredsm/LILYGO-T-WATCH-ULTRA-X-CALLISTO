@@ -8,6 +8,16 @@
 
 ---
 
+## Developer handover
+
+- [Repository development contracts (AGENTS.md)](AGENTS.md)
+- [CALLISTO architecture and Phase 6 handover](docs/callisto-architecture.md)
+- [Phase 6 hardware validation and performance worksheet](docs/phase6-validation.md)
+
+Phase 6 core implementation through P6K passed the user-reported CI checkpoint on December 12, 2026. P6L documents the current architecture and validation procedure. Hardware acceptance and controlled before/after performance measurements remain outstanding.
+
+---
+
 ## Previews
 
 **Wardriver correlation (legacy screenshot)**
