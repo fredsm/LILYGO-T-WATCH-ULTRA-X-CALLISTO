@@ -52,6 +52,15 @@ async function testMaintenance(){
 }
 async function test(){
   await testMaintenance()
+  const drainSource=script.slice(script.indexOf('async function drainBinary('),script.indexOf('function uploadCRCState('))
+  const drain=new Function('request',drainSource+';return drainBinary')(
+    async()=>({value:{state:'failed',written:65536,error:'Staged size mismatch after close'}}))
+  await assert.rejects(drain(),e=>e.confirmed===65536&&e.message==='Staged size mismatch after close')
+  const send=new Function('request',drainSource+';return sendBinaryFrame')(async path=>{
+    if(path==='data/upload/binary')throw Object.assign(Error('Upload unavailable or failed'),{httpStatus:409})
+    return {value:{state:'failed',written:0,error:'Short SD write'}}
+  })
+  await assert.rejects(send('second frame'),e=>e.confirmed===0&&e.message==='Short SD write')
   const host=new Element('div')
   await toolLogs(host,true)
   assert(!host.button('Save level'))

@@ -44,7 +44,6 @@ uint32_t approval_at=0,approval_epoch=0,approval_generation=0,approval_vault_epo
 constexpr uint32_t approval_lifetime=120000;
 struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;bool overwrite=false,paused=false;size_t total=0;std::string fingerprint;};
 Upload upload; // storage worker only
-File upload_file; // ordinary binary staging, storage worker only
 size_t upload_checkpoint=0;
 std::atomic<bool> upload_cleanup_requested{false};
 std::atomic<uint32_t> upload_reservation{0},upload_activity{0},upload_session{0};
@@ -153,17 +152,6 @@ __attribute__((noinline)) PanelReply browse(const std::string& p,size_t page){
     }
     s+=']';json_boolean(s,"more",more);s+='}';return r;
 }
-bool remove_empty(const std::string& path){
-    if(!directory(path))return SD.remove(path.c_str());
-#ifdef TWATCH_SIMULATOR
-    const auto prefix=path+"/";
-    for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0)return false;
-    for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)return false;
-    return sim_sd_dirs.erase(path)>0;
-#else
-    return SD.rmdir(path.c_str());
-#endif
-}
 bool move_entry(const std::string& from,const std::string& to){
     if(!SD.exists(from.c_str())||SD.exists(to.c_str())||!directory(parent(to))||under(lower_ascii(to),lower_ascii(from).c_str()))return false;
 #ifdef TWATCH_SIMULATOR
@@ -195,7 +183,7 @@ bool tree_walk(const Job& j,const std::string& path,bool erase,unsigned depth,un
         if(!tree_walk(j,child,erase,depth+1,seen)){folder.close();return false;}
     }folder.close();
 #endif
-    return !erase||remove_empty(path);
+    return !erase||(live(j)&&!storage_remove_empty_folder(path.c_str()));
 }
 bool copy_bytes(const Job& j,const std::string& from,const std::string& dest,size_t& budget,uint8_t* buf){
     auto source=SD.open(from.c_str(),FILE_READ);if(!source||source.size()>budget||SD.exists(dest.c_str()))return false;
@@ -358,7 +346,6 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(!recovery_exists())return response(404,"No recovery checkpoint");
         if(valid?a[2]!=("DISCARD "+saved.target):a[2]!="DISCARD INVALID CHECKPOINT")return response(409,"Recovery changed; refresh status");
         if(!live(j))return response(409,"SD changed");
-        upload_file.close();
         if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");
         clear_recovery();if(recovery_exists())return response(503,"Cannot remove recovery metadata");
         upload=Upload{};return response(200,"Recovery discarded");
@@ -392,7 +379,14 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(under(lower_ascii(path),"/backups")||!directory(parent(path))||SD.exists(path.c_str()))return response(409,"Destination exists or parent missing");
         auto f=SD.open(path.c_str(),FILE_APPEND);bool ok=bool(f);f.close();return response(ok?200:503,"Create empty file");
     }
-    if(j.op==Op::Delete&&a.size()==1)return response(remove_empty(path)?200:409,"Delete file or empty folder");
+    if(j.op==Op::Delete&&a.size()==1){
+        if(!live(j))return response(409,"SD changed");
+        if(directory(path)){
+            const char* reason=storage_remove_empty_folder(path.c_str());
+            return reason?response(409,reason):response(200,"Empty folder deleted");
+        }
+        return SD.remove(path.c_str())?response(200,"File deleted"):response(409,"File unavailable or in use");
+    }
     if(j.op==Op::DeleteTree&&a.size()==2&&a[1]=="ERASE"){
         unsigned seen=0;if(!tree_walk(j,path,false,0,seen))return response(409,"Tree contains protected/unsupported entries or exceeds limits");
         seen=0;return response(tree_walk(j,path,true,0,seen)?200:409,"Delete tree; may be incomplete if interrupted");
@@ -404,7 +398,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     }
     if(j.op==Op::UploadDiscard&&a.size()==1&&recoverable(path)){
         if(upload_reservation.load())return response(409,"Upload active");Upload saved;if(!load_upload_checkpoint(saved)||saved.target!=path)return response(404,"No matching recovery checkpoint");
-        upload_file.close();if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");clear_recovery();if(recovery_exists())return response(503,"Cannot remove recovery metadata");upload=Upload{};return response(200,"Recovery discarded");
+        if(SD.exists(staging)&&!SD.remove(staging))return response(503,"Cannot remove staged upload");clear_recovery();if(recovery_exists())return response(503,"Cannot remove recovery metadata");upload=Upload{};return response(200,"Recovery discarded");
     }
     if(j.op==Op::UploadProbe&&a.size()==3&&recoverable(path)){
         Upload saved;size_t total=0;if(!number(a[1],max_upload,total)||!load_upload_checkpoint(saved)||saved.target!=path||saved.total!=total||saved.fingerprint!=a[2])return response(404,"No matching recovery checkpoint");
@@ -426,17 +420,17 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
         if(path.compare(0,9,"/Backups/")==0&&!directory("/Backups")&&!SD.mkdir("/Backups"))return response(503,"Create backup directory failed");
         if((SD.exists(path.c_str())&&(!overwrite||directory(path)))||!directory(parent(path)))return response(409,"Destination exists or parent missing");
         if(!upload.target.empty())return response(409,"Existing upload must be resumed or cancelled");
-        upload_file.close();upload_checkpoint=0;SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
+        upload_checkpoint=0;SD.remove(staging);auto f=SD.open(staging,FILE_WRITE);bool ok=bool(f);f.close();
         if(!ok)return response(503,"Cannot stage file");if(!storage_upload_reserve(j.generation))return response(503,"SD reservation unavailable");upload_reservation.store(j.generation+1);upload_session.store(j.epoch);touch_upload();upload.epoch=j.epoch;upload.generation=j.generation;upload.target=path;upload.bytes=0;upload_written.store(0);upload_received.store(0);upload_started.store(millis());upload.overwrite=overwrite;upload.total=total;upload.fingerprint=extended?a[3]:"";if(extended&&!save_upload_checkpoint()){upload=Upload{};release_upload_reservation();SD.remove(staging);clear_recovery();return response(503,"Cannot save recovery checkpoint");}return response(200,"Upload started");
     }
     if(j.op==Op::UploadAbort&&a.size()==1){
         if(upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
-        upload_file.close();bool ok=!SD.exists(staging)||SD.remove(staging);if(ok){upload_cancelled_count.fetch_add(1);record_transfer("cancelled",upload.bytes,millis()-upload_started.load());clear_recovery();upload=Upload{};release_upload_reservation();}
+        bool ok=!SD.exists(staging)||SD.remove(staging);if(ok){upload_cancelled_count.fetch_add(1);record_transfer("cancelled",upload.bytes,millis()-upload_started.load());clear_recovery();upload=Upload{};release_upload_reservation();}
         return response(ok?200:409,"Upload staging removed");
     }
     if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=path)return response(409,"No matching upload");
     if(j.op==Op::UploadPause&&a.size()==1&&!upload.paused&&!sensitive_file(path)&&!under(lower_ascii(path),"/backups")){
-        if(upload_file){upload_file.flush();upload_file.close();}auto f=SD.open(staging,FILE_READ);bool ok=f&&f.size()==upload.bytes;f.close();if(!ok)return response(409,"Pause checkpoint mismatch");
+        auto f=SD.open(staging,FILE_READ);bool ok=f&&f.size()==upload.bytes;f.close();if(!ok)return response(409,"Pause checkpoint mismatch");
         if(!upload.fingerprint.empty()&&!save_upload_checkpoint())return response(503,"Checkpoint write failed");upload.paused=true;upload_checkpoint=0;release_upload_reservation();PanelReply r;r.body=std::to_string(upload.bytes);return r;
     }
     if(j.op==Op::UploadResume&&a.size()==2&&upload.paused&&number(a[1],max_upload,n)&&n==upload.bytes){
@@ -458,7 +452,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     }
     if(j.op==Op::UploadEnd&&(a.size()==2||a.size()==3)&&number(a[1],max_upload,n)&&n==upload.bytes&&live(j)){
         if(!upload.fingerprint.empty()&&n!=upload.total)return response(409,"Expected upload size mismatch");
-        if(upload_file){upload_file.flush();upload_file.close();}auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;
+        auto staged=SD.open(staging,FILE_READ);bool complete=staged&&staged.size()==n;
         if(complete&&sensitive_file(path))complete=settings_file_valid(staged,n);staged.close();
         if(!complete||!live(j))return response(409,"Staged file size changed");
         if(!upload.fingerprint.empty()){size_t crc=0;uint32_t actual=0;if(a.size()!=3||!number(a[2],UINT32_MAX,crc)||!staged_crc(j,n,actual)||actual!=crc)return response(409,"Full staged file checksum mismatch");}
@@ -552,37 +546,62 @@ __attribute__((noinline)) PanelReply vault_data(const Job& j,const std::vector<s
     return response(rc==vault::Result::Ok?200:409,vault::text(rc));
 }
 std::atomic<unsigned> binary_inflight{0};
+// Only immutable, non-sensitive reason strings cross from the SD worker to HTTPS.
+std::atomic<const char*> binary_error{nullptr};
 std::atomic<bool> binary_failed{false},binary_allowed{false};
 uint32_t upload_crc32(const uint8_t* data,size_t len){
     return ~crc_update(0xffffffffu,data,len);
 }
 bool binary_write(const Job& j,PanelReply& reply){
+        auto reject=[&](int status,const char* reason){
+            binary_error.store(reason);
+            reply=response(status,reason);
+            return true;
+        };
         // Binary frame: URI-encoded destination, decimal offset, then raw bytes.
         const char* end=j.body+j.body_size;const char* first=static_cast<const char*>(memchr(j.body,'\n',j.body_size));
         const char* second=first?static_cast<const char*>(memchr(first+1,'\n',end-first-1)):nullptr;
         Fields header;size_t offset=0;
-        if(!second||second-j.body>768||memchr(j.body,0,second-j.body)){reply=response(400,"Invalid binary header");return true;}
+        if(!second||second-j.body>768||memchr(j.body,0,second-j.body)) return reject(400,"Invalid binary header");
         std::string prefix(j.body,second-j.body);auto sep=prefix.find('|',first-j.body+1);if(sep!=std::string::npos)prefix[sep]='\n';
-        if(!fields(prefix.c_str(),header.v)||(header.v.size()!=2&&header.v.size()!=3)||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")){reply=response(403,"Invalid binary destination");return true;}
+        if(!fields(prefix.c_str(),header.v)||(header.v.size()!=2&&header.v.size()!=3)||!number(header.v[1],max_upload,offset)||!path_ok(header.v[0],true,false)||under(lower_ascii(header.v[0]),"/backups")) return reject(403,"Invalid binary destination");
         size_t len=end-second-1;
-        size_t expected_crc=0;if(header.v.size()==3&&(!number(header.v[2],UINT32_MAX,expected_crc)||upload_crc32(reinterpret_cast<const uint8_t*>(second+1),len)!=expected_crc)){reply=response(409,"Binary checksum mismatch");return true;}
-        if(!upload.fingerprint.empty()&&header.v.size()!=3){reply=response(400,"Binary checksum required");return true;}
-        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset||(!upload.fingerprint.empty()&&(offset>upload.total||len>upload.total-offset))){reply=response(409,"Binary upload offset or session mismatch");return true;}
-        StorageAccess access;if(!access){reply=response(503,"SD unavailable");return true;}
-        // Close at each acknowledged block so USB takeover and media removal never inherit an open handle.
-        if(!upload_file)upload_file=SD.open(staging,FILE_APPEND);
-        auto& f=upload_file;bool ok=f&&f.size()==offset;
-        size_t written=0;while(ok&&written<len){
-            if(!live(j)||!binary_allowed.load()){ok=false;break;}
+        size_t expected_crc=0;if(header.v.size()==3&&(!number(header.v[2],UINT32_MAX,expected_crc)||upload_crc32(reinterpret_cast<const uint8_t*>(second+1),len)!=expected_crc)) return reject(409,"Binary checksum mismatch");
+        if(!upload.fingerprint.empty()&&header.v.size()!=3) return reject(400,"Binary checksum required");
+        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset||(!upload.fingerprint.empty()&&(offset>upload.total||len>upload.total-offset))) return reject(409,"Binary upload offset or session mismatch");
+        StorageAccess access;if(!access) return reject(503,"SD unavailable");
+        // Never use stat on an open buffered append handle as the next frame's offset.
+        // Close and verify the staged size before advancing the confirmed byte count.
+        auto f=SD.open(staging,FILE_APPEND);
+        if(!f)return reject(503,"Cannot open staged upload");
+        if(f.size()!=offset){f.close();return reject(409,"Staged size differs from frame offset");}
+        size_t written=0;
+        while(written<len){
+            if(!live(j)||!binary_allowed.load()){f.close();return reject(409,"Upload session or media changed");}
             const size_t batch=(len-written>16384)?16384:len-written;
-            ok=f.write(reinterpret_cast<const uint8_t*>(second+1)+written,batch)==batch;
-            if(ok)written+=batch;
+            const auto n=f.write(reinterpret_cast<const uint8_t*>(second+1)+written,batch);
+            if(n!=batch){f.close();return reject(503,"Short SD write");}
+            written+=n;
         }
-        // File::close commits buffered FAT writes; avoid a redundant explicit flush.
-        if(ok){upload_checkpoint+=len;if(upload_checkpoint>=512*1024){f.flush();upload_checkpoint=0;}}
-        else{f.close();upload_cleanup_requested.store(true);}
-        if(ok){upload.bytes+=len;upload_written.store(upload.bytes);if(!upload_checkpoint&&!upload.fingerprint.empty()&&!save_upload_checkpoint()){reply=response(503,"Checkpoint write failed");return true;}touch_upload();}reply=response(ok?200:409,ok?"Binary chunk saved":"Binary SD write failed");return live(j);
-    }
+        f.flush();
+        f.close();
+        if(!live(j)||!binary_allowed.load())return reject(409,"Upload session or media changed");
+        auto check=SD.open(staging,FILE_READ);
+        if(!check)return reject(503,"Cannot reopen staged upload");
+        const size_t committed=check.size();
+        check.close();
+        if(committed!=offset+len)return reject(503,"Staged size mismatch after close");
+        upload.bytes+=len;
+        upload_written.store(upload.bytes);
+        upload_checkpoint+=len;
+        if(upload_checkpoint>=512*1024){
+            upload_checkpoint=0;
+            if(!upload.fingerprint.empty()&&!save_upload_checkpoint())return reject(503,"Checkpoint write failed");
+        }
+        touch_upload();
+        reply=response(200,"Binary chunk saved");
+        return live(j);
+}
 bool binary_worker(const char*,const void* data,size_t size){
     if(binary_failed.load()||!binary_allowed.load()||size<sizeof(Job))return false;
     const auto& j=*static_cast<const Job*>(data);
@@ -622,8 +641,8 @@ void panel_upload_worker_cleanup(){
     if(binary_inflight.load())return; // drain accepted blocks before closing staging
     const bool stale=upload_reservation.load()&&(upload_session.load()!=epoch.load()||upload.generation!=storage_stats().media_generation||millis()-upload_activity.load()>120000);
     if(!upload_cleanup_requested.exchange(false)&&!stale&&!handover)return;
-    if(handover)binary_failed.store(true);
-    upload_file.close();upload_checkpoint=0;
+    if(handover){binary_error.store("USB handover");binary_failed.store(true);}
+    upload_checkpoint=0;
     if(!upload.target.empty()&&storage_upload_cleanup_acquire(upload.generation)){record_transfer("interrupted",upload.bytes,millis()-upload_started.load());if(upload.fingerprint.empty())SD.remove(staging);else {auto f=SD.open(staging,FILE_READ);bool exact=f&&f.size()==upload.bytes;f.close();if(exact)save_upload_checkpoint();}storage_local_release();}
     upload=Upload{};release_upload_reservation();
 }
@@ -678,12 +697,20 @@ PanelReply panel_binary_submit(void* buffer){
 }
 PanelReply panel_binary_status(){
     
-    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":binary_failed.load()?"failed":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));json_boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());r.body+='}';return r;
+    PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":binary_failed.load()?"failed":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));json_boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());
+    if(binary_failed.load()){
+        const auto error=binary_error.load();
+        field(r.body,"error",error?error:"Upload cancelled or media changed");
+    }
+    r.body+='}';return r;
 }
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body){
     panel_data_tick();
     if(binary_inflight.load())return response(409,"Binary upload draining");
-    if(post&&(!strcmp(path,"/api/data/upload/begin")||!strcmp(path,"/api/data/upload/recover")))binary_failed.store(false);
+    if(post&&(!strcmp(path,"/api/data/upload/begin")||!strcmp(path,"/api/data/upload/recover"))){
+        binary_error.store(nullptr);
+        binary_failed.store(false);
+    }
     if(!post&&!strcmp(path,"/api/data/approval")){
         return response(200,approval==Approval::Pending?"pending":approval==Approval::Granted?"granted":"denied");
     }

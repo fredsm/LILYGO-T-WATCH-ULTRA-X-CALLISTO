@@ -5,6 +5,7 @@
 #include "../../src/shortcut_registry.h"
 #include "../../src/firmware_version.h"
 #include "../../src/panel_api.h"
+#include "../../src/panel_data.h"
 #include "../../src/task_manager.h"
 #include "../../src/memory_manager.h"
 #include "../../src/quick_controls_screen.h"
@@ -331,6 +332,40 @@ int main(){
     CHECK(job("upload/discard","/Panel/cancel.bin").status==200);
     CHECK(!SD.exists("/Panel/.upload.tmp")&&!SD.exists("/Panel/.upload.meta"));
 
+    panel_upload_worker_cleanup();
+    // Actual HTTPS binary receiver path, including the first frame boundary.
+    auto sendFrame=[](const std::string& frame){
+        char* payload=nullptr;
+        void* buffer=panel_binary_allocate(frame.size(),&payload);
+        if(!buffer)return false;
+        memcpy(payload,frame.data(),frame.size());
+        return panel_binary_submit(buffer).status==200;
+    };
+    CHECK(job("upload/begin","/Panel/boundary.bin\nnew\n65539\n"+fingerprint).status==200);
+    storage_sim_defer(true);
+    CHECK(sendFrame("%2FPanel%2Fboundary.bin\n0|3273691647\n"+std::string(65536,'a')));
+    CHECK(sendFrame("%2FPanel%2Fboundary.bin\n65536|3951999591\nxyz"));
+    CHECK(storage_sim_pump());
+    CHECK(panel_binary_status().body.find("\"written\":65536")!=std::string::npos);
+    CHECK(storage_sim_pump());
+    storage_sim_defer(false);
+    CHECK(panel_binary_status().body.find("\"written\":65539")!=std::string::npos);
+    CHECK(job("upload/end","/Panel/boundary.bin\n65539\n102897114").status==200);
+    CHECK(job("read/binary","/Panel/boundary.bin\n65535").body=="axyz");
+    CHECK(job("delete","/Panel/boundary.bin").status==200);
+    CHECK(job("upload/begin","/Panel/bad-frame.bin").status==200);
+    CHECK(sendFrame("%2FPanel%2Fbad-frame.bin\n0|0\nxyz"));
+    CHECK(panel_binary_status().body.find("Binary checksum mismatch")!=std::string::npos);
+    CHECK(panel_binary_status().body.find("\"written\":0")!=std::string::npos);
+    panel_upload_worker_cleanup();
+    CHECK(!SD.exists("/Panel/bad-frame.bin"));
+    CHECK(job("mkdir","/Empty folder").status==200);
+    CHECK(job("delete","/Empty folder").status==200&&!SD.exists("/Empty folder"));
+    CHECK(job("mkdir","/WithHidden").status==200);
+    auto hidden=SD.open("/WithHidden/.hidden",FILE_WRITE);CHECK(hidden);hidden.close();
+    CHECK(job("delete","/WithHidden").body.find("not empty")!=std::string::npos);
+    CHECK(SD.exists("/WithHidden/.hidden")&&SD.remove("/WithHidden/.hidden"));
+    CHECK(job("delete","/WithHidden").status==200);
     // General SD browser, including root files, arbitrary folders and tree operations.
     CHECK(job("mkdir","/My Docs").status==200);
     CHECK(job("create","/root.txt").status==200);

@@ -109,6 +109,16 @@ class PatchTest(unittest.TestCase):
             self.assertIn("twatch_local_sd_failure(count > 1, failure)", disk)
             self.assertIn("uint32_t(millis() - started) < 100)", disk)
             self.assertIn("uint32_t(millis() - programming) < 1000)", disk)
+            self.assertEqual(disk.count(patch._LOCAL_WRITE_DISPATCH), 1)
+            self.assertIn("for (UINT i = 0; i < count; ++i)", disk)
+            self.assertIn("buffer + i * 512U, (unsigned long long)sector + i", disk)
+            self.assertIn("res = RES_ERROR;\n                    break;", disk)
+            prior = disk.replace(patch._LOCAL_WRITE_DISPATCH, """        if (count > 1) {
+            res = sdWriteSectors(pdrv, (const char*)buffer, sector, count) ? RES_OK : RES_ERROR;
+        } else {""")
+            (root / "sd_diskio.cpp").write_text(prior)
+            patch.patch_sd_write_protocol(root)
+            self.assertEqual(disk, (root / "sd_diskio.cpp").read_text())
             # Cached builds contain the old raw-only guard. Upgrade without
             # duplicating the wait loops or changing the raw completion checks.
             cached = disk.replace("if (uint8_t(token) == 0xFE)",

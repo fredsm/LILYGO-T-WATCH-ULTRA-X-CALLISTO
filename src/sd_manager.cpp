@@ -170,24 +170,67 @@ bool benchmark(){
         delay(1);
 #endif
     };
-    auto start=millis();auto f=SD.open(path,FILE_WRITE);bool ok=bool(f);
-    for(size_t i=0;ok&&i<blocks;++i){fill(i*block);ok=live()&&f.write(buf,block)==block;yield_block();}
-    if(f)f.flush();f.close();const uint32_t write_ms=millis()-start;
-    start=millis();
-    if(ok){f=SD.open(path,FILE_READ);ok=f&&f.size()==total;}
-    for(size_t i=0;ok&&i<blocks;++i){ok=live()&&f.read(buf,block)==block&&verify(i*block,block);yield_block();}
-    f.close();const uint32_t read_ms=millis()-start;
-    start=millis();
-    if(ok){f=SD.open(path,FILE_READ);ok=bool(f);}
-    // Odd stride visits distinct sectors of the power-of-two sized file.
-    for(size_t i=0;ok&&i<random_count;++i){
-        const size_t offset=((i*137+19)%(total/sector))*sector;
-        ok=live()&&f.seek(offset)&&f.read(buf,sector)==sector&&verify(offset,sector);yield_block();
+    const char* failure=nullptr;
+    size_t offset=0;
+    auto start=millis();
+    auto f=SD.open(path,FILE_WRITE);
+    if(!f)failure="open for writing";
+    for(size_t i=0;!failure&&i<blocks;++i){
+        offset=i*block;
+        if(!live()){failure="media changed during write";break;}
+        fill(offset);
+        const auto n=f.write(buf,block);
+        if(n!=block){offset+=n;failure="short write";}
+        yield_block();
     }
-    f.close();const uint32_t random_ms=millis()-start;
+    if(f)f.flush();
+    f.close();
+    const uint32_t write_ms=millis()-start;
+    start=millis();
+    if(!failure){
+        offset=0;
+        if(!live())failure="media changed after write";
+        else{
+            f=SD.open(path,FILE_READ);
+            if(!f)failure="reopen after write";
+            else if(f.size()!=total){offset=f.size();failure="size after close";}
+        }
+    }
+    for(size_t i=0;!failure&&i<blocks;++i){
+        offset=i*block;
+        if(!live())failure="media changed during read";
+        else if(f.read(buf,block)!=block)failure="short sequential read";
+        else if(!verify(offset,block))failure="sequential data mismatch";
+        yield_block();
+    }
+    f.close();
+    const uint32_t read_ms=millis()-start;
+    start=millis();
+    if(!failure){
+        offset=0;
+        if(!live())failure="media changed before random read";
+        else {f=SD.open(path,FILE_READ);if(!f)failure="reopen for random read";}
+    }
+    for(size_t i=0;!failure&&i<random_count;++i){
+        offset=((i*137+19)%(total/sector))*sector;
+        if(!live())failure="media changed during random read";
+        else if(!f.seek(offset))failure="random seek";
+        else if(f.read(buf,sector)!=sector)failure="short random read";
+        else if(!verify(offset,sector))failure="random data mismatch";
+        yield_block();
+    }
+    f.close();
+    const uint32_t random_ms=millis()-start;
     free(buf);
-    if(live()){if(SD.exists(path)&&!SD.remove(path))ok=false;}else ok=false;
-    if(!ok){worker_view.message="Benchmark failed or interrupted; check card and temporary file.";return false;}
+    const bool cleaned=live()&&(!SD.exists(path)||SD.remove(path));
+    if(failure){
+        char detail[160];
+        snprintf(detail,sizeof(detail),"Benchmark failed: %s at byte %lu.%s",failure,(unsigned long)offset,
+            cleaned?"":" Temporary file cleanup unconfirmed.");
+        worker_view.message=detail;
+        return false;
+    }
+    if(!cleaned){worker_view.message="Benchmark verified, but temporary file cleanup failed.";return false;}
     char result[240];
 #ifdef TWATCH_SIMULATOR
     snprintf(result,sizeof(result),"Benchmark verified (simulated; not hardware speed). 1 MiB sequential write/read; 128 random reads.");

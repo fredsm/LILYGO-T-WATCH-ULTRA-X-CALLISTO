@@ -68,6 +68,8 @@ bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32
 StorageMaintenance storage_maintenance_status();
 // Storage worker only, validated SD Manager destination. Null on success, static reason on failure.
 const char* storage_create_folder(const char* path);
+// Exclusive worker only. Caller validates access and path. Never removes files or traverses trees.
+const char* storage_remove_empty_folder(const char* path);
 bool storage_initialize_folders_exclusive(sd_folders::Report* report=nullptr); // only from an exclusive job
 
 StorageUsage storage_usage();

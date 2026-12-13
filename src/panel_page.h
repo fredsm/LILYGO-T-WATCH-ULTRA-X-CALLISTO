@@ -106,7 +106,17 @@ function uploadProgress(written,total,t0,received=written,inflight=0){
  $('upload-bar').value=percent;
  $('upload-detail').textContent='Uploading '+percent.toFixed(1)+'% — '+written+' / '+total+' bytes | '+(rate/1024).toFixed(1)+' KiB/s | ETA '+(eta===null?'--':Math.floor(eta/60)+'m '+eta%60+'s')+' | Queued '+Math.max(0,received-written)+' bytes ('+inflight+'/2)';
 }
-async function drainBinary(report){for(let deadline=Date.now()+120000;Date.now()<deadline;){let r=await request('data/upload/status'),s=r.value;if(report)report(s);if(s.state==='failed')throw Error('Binary SD write failed');if(s.state==='ready')return s;await new Promise(resolve=>setTimeout(resolve,20))}throw Error('Upload drain timeout')}
+async function drainBinary(report){for(let deadline=Date.now()+120000;Date.now()<deadline;){let r=await request('data/upload/status'),s=r.value;if(report)report(s);if(s.state==='failed')throw Object.assign(Error(s.error||'Binary SD write failed'),{confirmed:s.written});if(s.state==='ready')return s;await new Promise(resolve=>setTimeout(resolve,20))}throw Error('Upload drain timeout')}
+async function sendBinaryFrame(frame){
+ try{await request('data/upload/binary',frame)}
+ catch(e){
+    // The worker can fail the previous frame before this request reaches the watch.
+    if(e.httpStatus===409){
+      try{await drainBinary()}catch(detail){if(detail.confirmed!==undefined)throw detail}
+    }
+    throw e
+ }
+}
 function uploadCRCState(bytes,crc=0xffffffff){for(let v of bytes){crc^=v;for(let b=0;b<8;b++)crc=(crc>>>1)^(0xedb88320&-(crc&1))}return crc}
 function uploadCRC32(bytes){return (~uploadCRCState(bytes))>>>0}
 async function prefixCRC(file,end){let crc=0xffffffff;for(let off=0;off<end;off+=262144){if(transferCanceled)throw Error('Transfer cancelled');crc=uploadCRCState(new Uint8Array(await file.slice(off,Math.min(end,off+262144)).arrayBuffer()),crc)}return crc}
@@ -137,7 +147,7 @@ async function uploadFile(file,path,overwrite=false){
  try{if(binary){stage='source fingerprint';let fingerprint=await uploadFingerprint(file);stage='recovery lookup';try{offset=Number(await job('upload/probe',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset');$('upload-detail').textContent='Verifying recovered prefix';crc=await prefixCRC(file,offset);let resumed=Number(await job('upload/recover',path,file.size,fingerprint,offset,(~crc)>>>0));if(resumed!==offset)throw Error('Recovery offset changed')}catch(e){if(e.message!=='No matching recovery checkpoint')throw e;stage='begin';await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
     stage='write';uploadProgress(offset,file.size,t0);
     for(let off=offset,blockIndex=0;off<file.size;off+=block,++blockIndex){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
-      if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'\n';await request('data/upload/binary',new Blob([header,payload]));if(blockIndex%2===1||uploadPauseRequested)await drainBinary(report);
+      if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'\n';await sendBinaryFrame(new Blob([header,payload]));if(blockIndex%2===1||uploadPauseRequested)await drainBinary(report);
         if(uploadPauseRequested&&!transferCanceled){let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
       }
       else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
@@ -145,7 +155,7 @@ async function uploadFile(file,path,overwrite=false){
     if(binary){let s=await drainBinary(report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
     if(transferCanceled)throw Error('Transfer cancelled');
     stage='publish';offset=file.size;$('upload-pause').disabled=true;$('upload-cancel').disabled=true;$('upload-detail').textContent='Finalizing file';msg.textContent='Finalizing '+file.name+' — '+file.size+' bytes written';await job('upload/end',path,file.size,...(binary?[(~crc)>>>0]:[]));
- }catch(e){if(started&&token&&(!binary||transferCanceled)){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+offset+' bytes: '+e.message)}finally{$('upload-progress').hidden=true;uploadPauseRequested=false;uploadResumeRequested=false}
+ }catch(e){if(started&&token&&(!binary||transferCanceled)){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+(e.confirmed??offset)+' bytes: '+e.message)}finally{$('upload-progress').hidden=true;uploadPauseRequested=false;uploadResumeRequested=false}
 }
 
 async function readParts(path,size,consume){for(let off=0;off<size;off+=downloadChunk){if(transferCanceled)throw Error('Transfer cancelled');let bytes=new Uint8Array(await job('read/binary',path,off));if(bytes.length!==Math.min(downloadChunk,size-off))throw Error('File changed during transfer');await consume(bytes);msg.textContent='Downloading '+Math.min(off+downloadChunk,size)+' / '+size}}
@@ -241,7 +251,7 @@ async function filesView(){
     if(e.writable){
       box.append(button('Rename',()=>{let n=prompt('New name',e.name);if(n&&n!==e.name)work(()=>job('move',path,joined(folder,n)))}),button('Move',()=>{sdClipboard={path,copy:false,generation:st.generation};render()}));
       box.append(button('Copy',()=>{sdClipboard={path,copy:true,generation:st.generation};render()}));
-      box.append(button('Delete',()=>{if(confirm('Permanently delete '+path+(e.directory?' (empty folder only)':'')+'?'))work(()=>job('delete',path))}));
+      box.append(button(e.directory?'Delete empty folder':'Delete',()=>{if(confirm('Permanently delete '+path+(e.directory?' (empty folder only)':'')+'?'))work(()=>job('delete',path))}));
       if(e.directory)box.append(button('Delete tree',()=>{if(prompt('Delete folder and all contents: '+path+'? Type ERASE to confirm.')==='ERASE')work(()=>job('delete/tree',path,'ERASE'))}));
     }
     return[e.name,e.directory?'Folder':fmtBytes(e.size),box]

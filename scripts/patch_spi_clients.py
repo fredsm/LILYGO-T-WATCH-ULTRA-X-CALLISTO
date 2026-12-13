@@ -240,12 +240,31 @@ bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)""")
 
 
 
+_LOCAL_WRITE_DISPATCH = """        if (local && count > 1) {
+            // Mounted FAT only: acknowledge every sector before sending the next.
+            // A rejected or ambiguous write ends this request without replay.
+            for (UINT i = 0; i < count; ++i) {
+                twatch_sd_write_token = 0xff;
+                if (!sdWriteSector(pdrv, (const char*)buffer + i * 512U, (unsigned long long)sector + i)) {
+                    res = RES_ERROR;
+                    break;
+                }
+            }
+        } else if (count > 1) {
+            res = sdWriteSectors(pdrv, (const char*)buffer, sector, count) ? RES_OK : RES_ERROR;
+        } else {"""
+
+
 def patch_sd_write_protocol(root):
     """Bound CMD24 response and programming waits on both mounted and raw SD."""
     # Upgrade the previous raw-only patch before matching the complete block.
     disk = root / "sd_diskio.cpp"
     source = disk.read_text(encoding="utf-8")
     old_guard = "if (!card->base_path && token == 0xFE) {"
+    # Migrate the previous local CMD25 dispatch even on a cached framework.
+    previous = """        if (count > 1) {
+            res = sdWriteSectors(pdrv, (const char*)buffer, sector, count) ? RES_OK : RES_ERROR;
+        } else {"""
     if old_guard in source:
         if source.count(old_guard) != 1:
             raise RuntimeError(f"Duplicate SD write guards in {disk}")
@@ -254,7 +273,7 @@ def patch_sd_write_protocol(root):
     def replace(name, old, new):
         p = root / name
         src = p.read_text(encoding="utf-8")
-        if new in src:
+        if new in src or (previous in new and new.replace(previous, _LOCAL_WRITE_DISPATCH) in src):
             return
         if src.count(old) != 1:
             raise RuntimeError(f"Unexpected SD write anchor in {p}")
@@ -342,6 +361,11 @@ extern "C" void twatch_local_sd_failure(bool, uint8_t) __attribute__((weak));"""
         if (twatch_local_sd_failure) twatch_local_sd_failure(count > 1, failure);
     }
     return res;""")
+    source = disk.read_text(encoding="utf-8")
+    if previous in source:
+        if source.count(previous) != 1:
+            raise RuntimeError(f"Ambiguous SD write dispatch in {disk}")
+        disk.write_text(source.replace(previous, _LOCAL_WRITE_DISPATCH), encoding="utf-8")
 
 
 try:

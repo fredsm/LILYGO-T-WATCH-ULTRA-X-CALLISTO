@@ -45,6 +45,6 @@ If reliability regresses, flash the known-good baseline.
 
 ## Mounted SD write validation
 
-The mounted filesystem now uses the same bounded single-block response and programming waits as raw USB. The driver holds chip select while waiting up to 100 ms for a response and up to 1,000 ms for busy release after acceptance. Failure returns to the caller without a second write attempt. The multi-block transfer sequence, USB clock ceilings and USB ownership rules are unchanged.
+The mounted filesystem now uses the same bounded single-block response and programming waits as raw USB. The driver holds chip select while waiting up to 100 ms for a response and up to 1,000 ms for busy release after acceptance. Failure returns to the caller without a second write attempt. For mounted FAT writes spanning multiple sectors, the driver sends one checked 512-byte write at a time and stops at the first failure. This can lower sustained write throughput. Raw USB transfers, clock ceilings and ownership rules are unchanged.
 
-Verify on a backed-up card. Test root and nested folder creation after cold boot, run the small SD Manager read/write check, then repeat after a clean USB eject and watch remount. Check device logs and verify persistence after reboot. Record results separately from simulator tests.
+Verify on a backed-up card. Test root and nested folder creation after cold boot, run the small SD Manager read/write check and the 1 MiB benchmark, then repeat after a clean USB eject and watch remount. Check device logs and verify persistence after reboot. Record results separately from simulator tests.

@@ -14,6 +14,7 @@
 #include <src/misc/cache/instance/lv_image_cache.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #ifdef TWATCH_SIMULATOR
 #include <mutex>
 #include <string>
@@ -531,6 +532,40 @@ const char* storage_create_folder(const char* path){
     // Manual names are private. Only built-in folders have a diagnostic ID.
     diaglog::write(unsigned(ToolId::Sd),ok?diaglog::Level::Info:diaglog::Level::Error,event,millis()-started);
     return ok?nullptr:diaglog::message(event);
+}
+const char* storage_remove_empty_folder(const char* path){
+    if(!path||path[0]!='/'||!path[1]||strlen(path)>255)return "Invalid folder";
+    {
+        Guard guard(mux);
+        if(!maintenance.exclusive||!active||active_owner!=caller()||!media||usb||remount)
+            return "SD maintenance unavailable";
+    }
+    const char* denied="Folder not empty or access denied. Check for hidden entries.";
+#ifdef TWATCH_SIMULATOR
+    if(!sim_sd_dirs.count(path))return "Folder unavailable";
+    const std::string prefix=std::string(path)+"/";
+    for(const auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0)return denied;
+    for(const auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)return denied;
+    sim_sd_dirs.erase(path);
+#else
+    // Check type while exclusively owning the mounted card. FatFs refuses
+    // non-empty directories, including ones containing hidden entries.
+    const auto drive=SdDriveAccess::drive(SD);
+    if(drive>=FF_VOLUMES||drive>9)return "SD drive unavailable";
+    char qualified[2+255+1];
+    snprintf(qualified,sizeof(qualified),"%u:%s",unsigned(drive),path);
+    FILINFO info{};
+    if(f_stat(qualified,&info)!=FR_OK||!(info.fattrib&AM_DIR))return "Folder unavailable";
+    switch(f_unlink(qualified)){
+        case FR_OK:break;
+        case FR_DENIED:return denied;
+        case FR_LOCKED:return "Folder in use (FR_LOCKED)";
+        case FR_DISK_ERR:return "SD I/O error removing folder (FR_DISK_ERR)";
+        case FR_WRITE_PROTECTED:return "SD write protected";
+        default:return "Folder removal failed";
+    }
+#endif
+    return nullptr;
 }
 bool storage_initialize_folders_exclusive(sd_folders::Report* report){
     bool allowed;
