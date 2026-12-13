@@ -16,4 +16,5 @@ PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body
 // Called by the UI owner only after the HTTPS response has drained.
 void panel_api_complete_action(PanelAfterReply action);
 void panel_api_tick();
+void panel_api_pause();
 void panel_api_close();

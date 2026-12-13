@@ -433,7 +433,14 @@ PanelReply addons(){PanelReply r;r.body="{\"available\":false}";return r;}
 }
 static PanelReply dispatch_impl(bool post,const char* path,const std::string& body){
     if(power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
-    if(!webpanel_record_activity())return reply(401,"Session expired");
+    if(!webpanel_session_remaining_ms())return reply(401,"Session expired");
+    if(!post&&path&&!strcmp(path,"/api/session/check")){
+        PanelReply r;r.body="{\"session_ms\":"+std::to_string(webpanel_session_remaining_ms())+
+            ",\"idle_ms\":"+std::to_string(webpanel_idle_remaining_ms())+"}";
+        return r;
+    }
+    if(webpanel_is_paused())return reply(423,"Resume Panel on the watch");
+    if(!webpanel_record_activity())return reply(423,"Resume Panel on the watch");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
     // An already authenticated client may extend its own session without
     // changing access level or interrupting the currently queued data job.
@@ -698,6 +705,12 @@ void panel_api_tick(){
 #ifdef TWATCH_ADDON_SDK
     if(panel_addon_job&&!manager_busy())panel_addon_job=false;
 #endif
+}
+void panel_api_pause(){
+    sd_approval=SdApproval::None;
+    panel_screen_close();
+    panel_maps_close();
+    panel_data_pause();
 }
 void panel_api_close(){
     audit_count=audit_next=0;sd_approval=SdApproval::None;sd_panel_message="Ready";

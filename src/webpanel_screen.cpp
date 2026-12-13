@@ -13,6 +13,7 @@
 #include <cstring>
 #include <initializer_list>
 static lv_obj_t *screen=nullptr,*info=nullptr,*ap=nullptr,*lan=nullptr,*stop=nullptr,*permission=nullptr,*duration=nullptr,*idle=nullptr,*pin_setup=nullptr;
+static lv_obj_t *resume_btn=nullptr,*extend_btn=nullptr;
 static lv_timer_t *timer=nullptr,*start_timer=nullptr;
 static PanelMode chosen=PanelMode::AccessPoint;
 static bool pending=false,starting=false,full_fingerprint=false;
@@ -25,7 +26,14 @@ static void refresh(){
     if(pin_settings_configured()||running)lv_obj_add_flag(pin_setup,LV_OBJ_FLAG_HIDDEN);
     else lv_obj_clear_flag(pin_setup,LV_OBJ_FLAG_HIDDEN);
     for(auto* b:{ap,lan,permission,duration,idle}){if(running||pending||starting)lv_obj_add_state(b,LV_STATE_DISABLED);else lv_obj_remove_state(b,LV_STATE_DISABLED);}
+    const bool paused=webpanel_is_paused();
+    if(paused)lv_obj_clear_flag(resume_btn,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(resume_btn,LV_OBJ_FLAG_HIDDEN);
+    if(running)lv_obj_clear_flag(extend_btn,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(extend_btn,LV_OBJ_FLAG_HIDDEN);
     if(running){lv_obj_remove_state(stop,LV_STATE_DISABLED);
+        if(paused){
+            lv_label_set_text_fmt(info,"Paused due to inactivity\n%s   %u min remaining",webpanel_mode()==PanelMode::AccessPoint?"Direct AP":"LAN",unsigned((webpanel_session_remaining_ms()+59999)/60000));
+            return;
+        }
         const char* fp=webpanel_fingerprint();
         const size_t len=std::strlen(fp);
         const char* suffix=fp+(len>10?len-10:0);
@@ -95,12 +103,14 @@ void webpanel_screen_create(){
     info=lv_label_create(screen);lv_obj_set_width(info,340);lv_label_set_long_mode(info,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_font(info,&lv_font_montserrat_14,0);lv_obj_set_style_text_align(info,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_add_event_cb(info,[](lv_event_t*){if(webpanel_is_running()){full_fingerprint=!full_fingerprint;refresh();}},LV_EVENT_CLICKED,nullptr);
     pin_setup=button(screen,"Set watch PIN",[](lv_event_t*){notice=nullptr;pin_settings_show_from(webpanel_screen_show);});
+    resume_btn=button(screen,"Resume Panel",[](lv_event_t*){webpanel_resume();refresh();});
+    extend_btn=button(screen,"Extend +30 min",[](lv_event_t*){webpanel_extend_session(true);refresh();});
     ap=button(screen,"Start direct AP",start);lan=button(screen,"Start LAN",start,reinterpret_cast<void*>(1));
     permission=lv_dropdown_create(screen);lv_dropdown_set_options(permission,"Management\nView only");lv_obj_set_width(permission,320);
     duration=lv_dropdown_create(screen);lv_dropdown_set_options(duration,"Session: 30 min\nSession: 60 min");lv_obj_set_width(duration,320);
     idle=lv_dropdown_create(screen);lv_dropdown_set_options(idle,"Idle: 5 min\nIdle: 15 min");lv_obj_set_width(idle,320);
     stop=button(screen,"Stop Panel",[](lv_event_t*){notice=nullptr;webpanel_stop();refresh();});
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;full_fingerprint=false;screen=info=ap=lan=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* old=static_cast<lv_obj_t*>(lv_event_get_target(e));if(timer){lv_timer_delete(timer);timer=nullptr;}if(start_timer){lv_timer_delete(start_timer);start_timer=nullptr;notice="Startup cancelled.";}starting=false;full_fingerprint=false;screen=info=ap=lan=resume_btn=extend_btn=stop=permission=duration=idle=pin_setup=nullptr;lv_obj_delete_async(old);},LV_EVENT_SCREEN_UNLOADED,nullptr);
     timer=lv_timer_create([](lv_timer_t*){refresh();},1000,nullptr);refresh();
 }
 void webpanel_screen_show(){if(!tool_policy_enabled("Panel"))return;if(pending&&!pin_challenge_is_active())pending=false;webpanel_screen_create();refresh();lv_screen_load(screen);}

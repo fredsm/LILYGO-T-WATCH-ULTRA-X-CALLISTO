@@ -4,6 +4,7 @@
 // with the Panel session and media generation. Never wait in the UI loop.
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body);
 void panel_data_close();
+void panel_data_pause();
 void panel_data_tick();
 bool panel_data_busy();
 
@@ -15,4 +16,5 @@ PanelReply panel_binary_submit(void* buffer);
 // Called only by the storage worker, including idle maintenance.
 void panel_upload_worker_cleanup();
 
-PanelReply panel_binary_status();
+PanelReply panel_binary_status(bool compact=false);
+void panel_binary_receive(uint32_t elapsed,bool ok,uint32_t free_bytes,uint32_t largest);

@@ -29,7 +29,13 @@ command console. It uses the same firmware managers as the physical UI.
 - The watch starts a 30 or 60 minute session with a separate 5 or 15 minute
   idle limit. Authenticated traffic (including Dashboard polling) and active
   data jobs keep the idle timer refreshed. A paused reservation alone does not.
-  Shutdown, WiFi Off, disabling Panel, IP change, disconnect or Stop still end it.
+  Idle pauses management and ends screen sharing. The watch keeps Wi-Fi, TLS,
+  the access level and the original deadline. Unlock locally, open Panel and
+  tap **Resume Panel**, then **Check connection** in the browser. The passive
+  authenticated GET `/api/session/check` never refreshes idle time. Other API
+  operations return HTTP 423 while paused. A watch-side extension can add 30
+  minutes without resuming. Shutdown, WiFi Off, disabling Panel, IP change,
+  disconnect, explicit Stop and session expiry still end it.
 - An authenticated client can continue ordinary SD transfers while the watch
   is locked. Lock ends screen sharing and revokes protected approvals. Unlock
   locally for new logins, protected records or other watch controls.
@@ -151,7 +157,7 @@ subnet restrictions and existing session expiry still apply.
 ## Panel improvements
 
 - The physical authorization screen selects management or view-only access,
-  30/60-minute session duration and 5/15-minute idle expiry. The browser shows
+  30/60-minute session duration and 5/15-minute idle pause. The browser shows
   a countdown. View-only permits status, diagnostics, network log and passive
   screen capture, but no navigation or configuration. The home WiFi indicator
   is cyan and marked P during an active Panel session.
@@ -160,7 +166,7 @@ subnet restrictions and existing session expiry still apply.
   `/api/data/cancel` with that ID cancels pending work. Unclaimed results
   expire after 120 seconds. Cancellation cannot undo a durable operation
   that has already started. File transfer provides progress and cancellation;
-  explicit overwrite is supported; cross-session resume is not.
+  explicit overwrite and verified binary upload recovery are supported.
 - Screen Share offers native, half and quarter resolution with capture and
   transfer measurements. Reduced modes transmit approximately 402, 100.5
   and 25.3 KiB respectively; all still require the transient native capture
@@ -186,7 +192,7 @@ subnet restrictions and existing session expiry still apply.
   it is not a full restore image. The session log clears when Panel stops.
 
 Real-device performance, TLS interoperability, and browser touch operation
-still require hardware/bench verification. SD transfer resume across sessions, API payload previews, remote GPS track
+still require hardware/bench verification. API payload previews, remote GPS track
 management and a separate browser-native barcode generator remain excluded.
 
 ## Versioned Backup & Restore
@@ -203,13 +209,32 @@ Panel > SD Card supports the mounted card root, paged listings and search on
 the displayed page, empty-file and folder creation, multi-file upload, binary
 download, a 32 KiB UTF-8 text editor, explicit overwrite, cut/move, copy/paste
 and file/empty-folder or explicitly confirmed recursive deletion. The watch
-uses bounded 4.5 KiB upload and 8 KiB download chunks; FAT32 files can be up to
+accepts up to 64 KiB of binary upload data per frame, with 4.5 KiB encoded
+chunks for the protected path and 8 KiB downloads. FAT32 files can be up to
 4 GiB minus one byte, subject to session duration and actual throughput.
 Downloads above 64 MiB need browser streaming file-save support; use USB
 for very large transfers. Copy operations on the watch are limited to 16 MiB
 total, 2048 entries and eight levels per job. Recursive delete has the same
-entry/depth bounds and may be partially complete if interrupted. An ordinary
-file transfer does not resume across expired sessions.
+entry/depth bounds and may be partially complete if interrupted. A browser cannot revive an expired session. After a fresh login a valid
+checkpoint can still be recovered for an ordinary binary upload.
+
+**Upload recovery** lets you select the original file for a staged transfer.
+The watch verifies the destination, size, source fingerprint and prefix CRC
+before continuing. Only a verified complete file is published. Settings and
+backup transfers use their existing restricted path.
+
+Binary uploads use two bounded queue slots and return queue status with each
+POST. On a transport failure the browser waits for the queue to drain and
+checks the transfer ID and received and verified offsets. It skips a committed
+frame and retries a missing frame up to three times with backoff. Changed
+identity, uncertain offsets or storage failure stop the transfer. Never replay
+a publish or overwrite operation automatically at the proxy.
+
+**SD Manager → Transfer diagnostics** reports cumulative receive, queue, write,
+sync, checkpoint and final checksum times and sampled internal SRAM. Receive
+time starts after request headers arrive. It excludes proxy and handshake
+delays. Queue, receive and storage phases can overlap. Enable Panel Debug in
+Diagnostics for individual timings. No payload or filename is journaled.
 
 Overwrite is explicit. New bytes are staged and size-checked; the original is
 renamed to .panelbak before publishing the replacement. If publishing fails

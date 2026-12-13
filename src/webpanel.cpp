@@ -1,5 +1,6 @@
 #include "webpanel.h"
 #include "panel_session.h"
+#include "diagnostic_log.h"
 #include "panel_api.h"
 #include "panel_data.h"
 #include "panel_page.h"
@@ -42,6 +43,7 @@ struct Session {
     size_t cert_len=0,key_len=0;
     uint32_t ip=0,mask=0;
     PanelSessionClock timer;
+    bool pause_handled=false;
 };
 Session* session=nullptr;
 httpd_handle_t server=nullptr;
@@ -135,7 +137,7 @@ void headers(httpd_req_t* r){
     httpd_resp_set_hdr(r,"Referrer-Policy","no-referrer");
     httpd_resp_set_hdr(r,"Content-Security-Policy","default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
 }
-const char* status_line(int status){switch(status){case 200:return "200 OK";case 202:return "202 Accepted";case 204:return "204 No Content";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
+const char* status_line(int status){switch(status){case 200:return "200 OK";case 202:return "202 Accepted";case 204:return "204 No Content";case 400:return "400 Bad Request";case 401:return "401 Unauthorized";case 403:return "403 Forbidden";case 404:return "404 Not Found";case 409:return "409 Conflict";case 413:return "413 Payload Too Large";case 423:return "423 Locked";case 429:return "429 Too Many Requests";default:return "503 Service Unavailable";}}
 // Nginx can explicitly request a non-persistent upstream connection.
 // Read the header before httpd_resp_send purges request headers. Returning
 // ESP_FAIL after sending the complete response closes this session immediately
@@ -210,7 +212,7 @@ esp_err_t login(httpd_req_t* r){
     encryption::clear(hash,sizeof(hash));encryption::clear(body,sizeof(body));
     if(!ok){failed_auth();return error(r,401,"Invalid username, password or pairing code");}
     if(pin_lock_active())return error(r,403,"Unlock watch to sign in");
-    if(!session->timer.activity(millis()))return error(r,401,"Session expired");
+    if(!session->timer.activity(millis()))return error(r,423,"Resume Panel on the watch");
     failures=0;session->authenticated=true;
     return send(r,200,"text/plain",session->bearer,32);
 }
@@ -219,11 +221,19 @@ bool authorized(httpd_req_t* r){
     char token[33]{};bool present=httpd_req_get_hdr_value_str(r,"X-Panel-Token",token,sizeof(token))==ESP_OK;
     uint8_t diff=0;for(size_t i=0;i<32;++i)diff|=uint8_t(token[i]^session->bearer[i]);encryption::clear(token,sizeof(token));
     if(!present||diff){failed_auth();return false;}
-    failures=0;return session->timer.activity(millis());
+    failures=0;return session->timer.remaining(millis())!=0;
 }
 esp_err_t root(httpd_req_t* r){if(!alive()||!local_peer(r))return error(r,403,"Local Panel only");return send(r,200,"text/html; charset=utf-8",PANEL_PAGE,sizeof(PANEL_PAGE)-1);}
 esp_err_t api(httpd_req_t* r){
     if(!authorized(r))return error(r,401,"Invalid session or temporarily blocked");
+    // A passive browser check must never refresh the idle deadline.
+    if(r->method==HTTP_GET&&!strcmp(r->uri,"/api/session/check")){
+        char buf[112];
+        snprintf(buf,sizeof(buf),"{\"session_ms\":%lu,\"idle_ms\":%lu}",
+            (unsigned long)webpanel_session_remaining_ms(),(unsigned long)webpanel_idle_remaining_ms());
+        return send(r,200,"application/json",buf,strlen(buf));
+    }
+    if(!webpanel_record_activity())return error(r,423,"Resume Panel on the watch");
     if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024)return error(r,503,"Panel paused: low internal memory");
     const bool bulk=r->method==HTTP_POST&&!strcmp(r->uri,"/api/data/upload/binary");
     if(r->content_len>(bulk?66560u:max_body)||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
@@ -232,7 +242,17 @@ esp_err_t api(httpd_req_t* r){
     if(bulk){
         char* payload=nullptr;auto* buffer=panel_binary_allocate(r->content_len,&payload);
         if(!buffer)return error(r,503,"PSRAM upload buffer unavailable");
-        const auto started=millis();for(size_t off=0;off<r->content_len;){int n=millis()-started>6000?-1:httpd_req_recv(r,payload+off,r->content_len-off);if(n<=0){panel_binary_discard(buffer);return ESP_FAIL;}off+=size_t(n);}
+        const uint32_t started=millis();
+        size_t off=0;
+        while(off<r->content_len&&alive()&&uint32_t(millis()-started)<12000){
+            const int n=httpd_req_recv(r,payload+off,r->content_len-off);
+            if(n==HTTPD_SOCK_ERR_TIMEOUT)continue;
+            if(n<=0)break;
+            off+=size_t(n);
+        }
+        panel_binary_receive(millis()-started,off==r->content_len,
+            heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT),tw_memory::largest_internal());
+        if(off!=r->content_len||!webpanel_session_remaining_ms()){panel_binary_discard(buffer);return ESP_FAIL;}
         if(!alive()){panel_binary_discard(buffer);return ESP_FAIL;}
         auto reply=panel_binary_submit(buffer);return send(r,reply.status,reply.type,reply.body.data(),reply.body.size());
     }
@@ -354,7 +374,14 @@ PanelAccess webpanel_access(){return session_access;}
 uint32_t webpanel_session_remaining_ms(){return webpanel_is_running()?session->timer.remaining(millis()):0;}
 uint32_t webpanel_idle_remaining_ms(){return webpanel_is_running()?session->timer.idle(millis()):0;}
 bool webpanel_record_activity(){return alive()&&session->timer.activity(millis());}
-bool webpanel_extend_session(){return alive()&&session->timer.extend(millis());}
+bool webpanel_is_paused(){return webpanel_is_running()&&!webpanel_idle_remaining_ms();}
+bool webpanel_resume(){
+    if(!alive()||pin_lock_active()||power_screen_off()||power_shutting_down()||!session->timer.resume(millis()))return false;
+    session->pause_handled=false;CALLISTO_LOG(ToolId::Panel,Info,PanelResumed);state="Ready";return true;
+}
+bool webpanel_extend_session(bool local){
+    return alive()&&(!local||(!pin_lock_active()&&!power_screen_off()))&&session->timer.extend(millis(),local);
+}
 const char* webpanel_ssid(){return session?session->ssid:"";}
 const char* webpanel_password(){return session?session->password:"";}
 const char* webpanel_token(){return session?session->token:"";}
@@ -385,10 +412,12 @@ void webpanel_tick(){
     else if(!tool_policy_enabled("Panel"))reason="Stopped: Panel disabled";
     else if(!radio_mode_allows(RadioKind::Wifi))reason="Stopped: WiFi disabled";
     else if(!session->timer.remaining(now))reason="Stopped: session expired";
-    else if(!session->timer.idle(now))reason="Stopped: idle timeout";
     else if(mode==PanelMode::Lan&&(!wifi_manager_connected()||WiFi.getMode()!=WIFI_STA||ip_number(WiFi.localIP())!=session->ip))reason="Stopped: WiFi/IP changed";
     else if(mode==PanelMode::AccessPoint&&WiFi.getMode()!=WIFI_AP)reason="Stopped: AP disconnected";
     if(reason){webpanel_stop();state=reason;return;}
+    if(webpanel_is_paused()&&!session->pause_handled){
+        session->pause_handled=true;state="Paused: idle";CALLISTO_LOG(ToolId::Panel,Info,PanelIdle);panel_api_pause();
+    }
     Mail expected=Pending;if(mail.compare_exchange_strong(expected,Running)){
         if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024){
             request->reply.status=503;request->reply.type="text/plain";request->reply.body="Panel paused: low internal memory";

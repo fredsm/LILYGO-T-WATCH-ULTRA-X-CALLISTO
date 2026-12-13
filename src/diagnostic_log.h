@@ -16,7 +16,9 @@ enum class Event : uint8_t {
     // FatFs FRESULT 1..19 in order. Keep the journal IDs stable.
     MkDisk, MkInternal, MkNotReady, MkNoFile, MkNoPath, MkName, MkDenied, MkExists,
     MkObject, MkProtected, MkDrive, MkDisabled, MkFilesystem, MkAborted, MkTimeout,
-    MkLocked, MkMemory, MkHandles, MkParameter, Count
+    MkLocked, MkMemory, MkHandles, MkParameter,
+    PanelReceive, PanelReceiveFailed, PanelQueue, PanelWrite, PanelSync,
+    PanelCheckpoint, PanelWriteFailed, PanelRecovered, PanelIdle, PanelResumed, Count
 };
 constexpr unsigned Storage=TOOL_CATALOG_COUNT, Tools=Storage+1, Addons=Tools+1, Sources=Addons+1, Global=Sources;
 constexpr unsigned Capacity=128, Retained=12;

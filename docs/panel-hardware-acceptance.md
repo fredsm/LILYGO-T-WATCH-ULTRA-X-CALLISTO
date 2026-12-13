@@ -62,5 +62,21 @@ not ESP32 Wi-Fi/TLS, battery, or watchdog behavior under real load.
 - At five minutes remaining dismiss the prompt once. Check that transfers
   continue and the deadline holds. Repeat with confirmation, including a
   view-only session, and verify permissions do not change.
-- Leave a non-polling tab idle for the selected timeout. Confirm expiry and
-  verify that neither an expired token nor an explicit stop can be reversed.
+- Leave a non-polling tab idle for 5 or 15 minutes. Verify the browser shows
+  a pause, the watch retains its deadline and protected controls are blocked.
+  Resume from the unlocked watch, check the connection and verify permissions.
+  Repeat through hard expiry and confirm that the browser cannot revive it.
+
+## Transfer recovery and throughput
+
+- Upload the same 12.2 MiB test file through direct LAN HTTPS and the proxy.
+  Record wall time, transfer diagnostics, reconnects and free internal RAM.
+  Download and compare checksums. Repeat at 50 MiB and 100 MiB if space allows.
+- Interrupt a binary frame before acceptance and after acceptance but before
+  the browser receives a response. Check for a single confirmed write per
+  offset, continued progress and a correct final checksum.
+- Refresh the browser mid-transfer and wait for any abandoned reservation
+  to clear. Use Resume upload. Try a changed file first, then the original.
+  Verify an existing destination remains intact until final publication.
+- Test cancellation, media swap, pause and session expiry. Never reuse a
+  transfer from a different session or card without a verified checkpoint.

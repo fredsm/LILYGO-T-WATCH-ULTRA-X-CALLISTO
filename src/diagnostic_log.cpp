@@ -97,7 +97,10 @@ const char* message(Event event){
         "mkdir FR_WRITE_PROTECTED (10)","mkdir FR_INVALID_DRIVE (11)","mkdir FR_NOT_ENABLED (12)",
         "mkdir FR_NO_FILESYSTEM (13)","mkdir FR_MKFS_ABORTED (14)","mkdir FR_TIMEOUT (15)",
         "mkdir FR_LOCKED (16)","mkdir FR_NOT_ENOUGH_CORE (17)","mkdir FR_TOO_MANY_OPEN_FILES (18)",
-        "mkdir FR_INVALID_PARAMETER (19)"
+        "mkdir FR_INVALID_PARAMETER (19)",
+        "Upload HTTPS receive","Upload receive interrupted","Upload queue wait",
+        "Upload SD write","Upload sync and verify","Upload checkpoint",
+        "Upload frame failed","Upload recovered","Panel idle pause","Panel resumed"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";

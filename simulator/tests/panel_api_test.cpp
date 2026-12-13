@@ -345,6 +345,8 @@ int main(){
     CHECK(job("upload/begin","/Panel/boundary.bin\nnew\n65539\n"+fingerprint).status==200);
     storage_sim_defer(true);
     CHECK(sendFrame("%2FPanel%2Fboundary.bin\n0|3273691647\n"+std::string(65536,'a')));
+    CHECK(!sendFrame("%2FPanel%2Fboundary.bin\n0|3951999591\nxyz"));
+    CHECK(!sendFrame("%2FPanel%2Fboundary.bin\n65536|3951999591|0\nxyz"));
     CHECK(sendFrame("%2FPanel%2Fboundary.bin\n65536|3951999591\nxyz"));
     CHECK(storage_sim_pump());
     CHECK(panel_binary_status().body.find("\"written\":65536")!=std::string::npos);
@@ -622,6 +624,13 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/session/extend","1").status==400);
     CHECK(panel_api_dispatch(true,"/api/session/extend","").status==200);
     CHECK(webpanel_session_remaining_ms()>3599000&&webpanel_access()==PanelAccess::ViewOnly);
+    lv_tick_inc(300001);webpanel_tick();
+    CHECK(webpanel_is_paused()&&webpanel_is_running());
+    CHECK(panel_api_dispatch(false,"/api/status","").status==423);
+    const auto paused_left=webpanel_session_remaining_ms();
+    CHECK(webpanel_extend_session(true)&&webpanel_is_paused());
+    CHECK(webpanel_resume()&&!webpanel_is_paused());
+    CHECK(webpanel_session_remaining_ms()==paused_left+1800000&&webpanel_access()==PanelAccess::ViewOnly);
     CHECK(panel_api_dispatch(false,"/api/logs","").status==200);
     CHECK(panel_api_dispatch(true,"/api/logs/level","0=0").status==403);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
@@ -681,6 +690,11 @@ int main(){
     CHECK(job("upload/end","/Panel/locked.bin\n6").status==200);
     CHECK(job("read/binary","/Panel/locked.bin\n0").body=="xyzxyz");
     lv_tick_inc(300001);webpanel_tick();
+    CHECK(webpanel_is_running()&&webpanel_is_paused()&&!webpanel_resume());
+    CHECK(panel_api_dispatch(true,"/api/session/extend","").status==423);
+    CHECK(panel_api_dispatch(false,"/api/status","").status==423);
+    CHECK(panel_api_dispatch(false,"/api/session/check","").status==200&&webpanel_is_paused());
+    lv_tick_inc(webpanel_session_remaining_ms()+1);webpanel_tick();
     CHECK(!webpanel_is_running());
     CHECK(panel_api_dispatch(true,"/api/session/extend","").status==403);
 
@@ -690,7 +704,9 @@ int main(){
     CHECK(clock.activity(start+10000u));
     CHECK(clock.idle(start+9999u)==900000u); // UI sampled before HTTPS update
     CHECK(clock.extend(start+10000u)&&clock.remaining(start+10000u)==5390000u);
-    CHECK(!clock.extend(start+910000u)); // idle expiry cannot be revived
+    CHECK(!clock.extend(start+910000u));
+    CHECK(clock.resume(start+910000u)&&clock.idle(start+910000u)==900000u);
+    CHECK(!clock.resume(start+5400000u));
     clock.start(0,30,5);
     for(uint32_t t=240000;t<1800000;t+=240000)CHECK(clock.activity(t));
     CHECK(!clock.activity(1800000)&&!clock.extend(1800000));

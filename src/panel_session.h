@@ -31,9 +31,14 @@ public:
         }
         return true;
     }
-    bool extend(uint32_t now){
+    bool resume(uint32_t now){
+        if(!remaining(now)||idle(now))return false;
+        last.store(now);
+        return true;
+    }
+    bool extend(uint32_t now,bool local=false){
         constexpr uint32_t extra=30u*60000u;
-        if(!activity(now)||remaining(now)>INT32_MAX-extra)return false;
+        if(!remaining(now)||(!local&&!activity(now))||remaining(now)>INT32_MAX-extra)return false;
         deadline.fetch_add(extra);
         return true;
     }

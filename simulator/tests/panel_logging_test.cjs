@@ -52,12 +52,13 @@ async function testMaintenance(){
 }
 async function test(){
   const controls={},get=id=>controls[id]??={open:false,shows:0,showModal(){this.open=true;this.shows++},close(){this.open=false}}
-  let now=0,extensions=0,ended=false,fail=false
+  let now=0,extensions=0,ended=false,fail=false,check={session_ms:0,idle_ms:0}
   const sessionSource=script.slice(script.indexOf('let sessionWarned='),script.indexOf('setInterval(sessionTick,'))
   const session=new Function('$','Date','api','logout',`
-    let token='active',viewOnly=false,expiry=0,msg={};
+    let token='active',viewOnly=false,expiry=0,msg={},closeShare=()=>{};
     ${sessionSource}
-    return {syncSession,sessionTick}`)(get,{now:()=>now},async(route,body)=>{
+    return {syncSession,sessionTick,checkSession}`)(get,{now:()=>now},async(route,body)=>{
+      if(route==='session/check')return check
       assert.equal(route,'session/extend')
       assert.equal(body,'')
       extensions++
@@ -81,7 +82,15 @@ async function test(){
   assert(prompt.open&&get('session-error').textContent==='Watch busy')
   fail=false;await get('session-confirm').onclick()
   assert(!prompt.open&&!ended)
+  check={session_ms:2000000,idle_ms:0}
+  await session.checkSession()
+  assert(get('idle-prompt').open)
+  check.idle_ms=300000
+  await get('check-session').onclick()
+  assert(!get('idle-prompt').open)
+  check.session_ms=0
   now+=2100000;session.sessionTick()
+  await Promise.resolve()
   assert(ended)
   await testMaintenance()
   const drainSource=script.slice(script.indexOf('async function drainBinary('),script.indexOf('function uploadCRCState('))
@@ -93,6 +102,69 @@ async function test(){
     return {value:{state:'failed',written:0,error:'Short SD write'}}
   })
   await assert.rejects(send('second frame'),e=>e.confirmed===0&&e.message==='Short SD write')
+  // Exercise a complete 12.2 MiB transfer at the reported block boundary.
+  const buildTransfer=new Function('request','setTimeout','$',`
+    let transferCanceled=false,token='session',uploadPauseRequested=false;
+    ${drainSource}
+    return transferFrame`)
+  const uploadSource=script.slice(script.indexOf('function uploadProgress('),script.indexOf('async function readParts('))
+  const makeUpload=new Function('request','job','crypto','setTimeout','$',
+    "let transferCanceled=false,token='session',uploadPauseRequested=false,uploadResumeRequested=false,fatMax=4294967295,msg={};\n"+uploadSource+"\nreturn uploadFile")
+  const size=12792627,failure=3342336,bytes=Buffer.alloc(size)
+  for(let i=0;i<size;i++)bytes[i]=i&255
+  const file=new Blob([bytes])
+  for(const lostReply of [true,false]){
+    let writes=0,received=0,attempted=false,checks=0,published=false
+    const state=()=>({value:{state:'ready',received,written:received,inflight:0,active:true,upload_id:12}})
+    const upload=makeUpload(async(route,frame)=>{
+      if(route==='data/upload/status'){checks++;return state()}
+      assert.equal(route,'data/upload/binary')
+      const block=Buffer.from(await frame.arrayBuffer()),first=block.indexOf(10),second=block.indexOf(10,first+1)
+      const [offset,crc,id]=block.toString('utf8',first+1,second).split('|').map(Number)
+      assert.equal(offset,received)
+      assert.equal(id,12)
+      assert(Number.isInteger(crc))
+      const data=block.subarray(second+1)
+      assert(data.equals(bytes.subarray(offset,offset+65536)))
+      if(offset===failure&&!attempted){
+        attempted=true
+        if(lostReply){received+=data.length;writes++}
+        throw Object.assign(Error('Proxy 502'),{httpStatus:502})
+      }
+      received+=data.length;writes++
+      return state()
+    },async(route,path,...args)=>{
+      assert.equal(path,'/Temp2/example.zip')
+      if(route==='upload/probe')throw Error('No matching recovery checkpoint')
+      if(route==='upload/begin'){assert.equal(args[2].length,64);return}
+      assert.equal(route,'upload/end')
+      assert.deepEqual(args,[size,3766894494])
+      published=true
+    },require('node:crypto').webcrypto,fn=>fn(),get)
+    await upload(file,'/Temp2/example.zip')
+    assert(published&&attempted&&checks===3&&received===size&&writes===Math.ceil(size/65536))
+  }
+  const changed=buildTransfer(async route=>{
+    if(route==='data/upload/binary')throw Object.assign(Error('Gateway'),{transport:true})
+    return {value:{state:'ready',active:true,upload_id:99,written:0,received:0}}
+  },fn=>fn(),get)
+  await assert.rejects(changed({},12,0,65536,()=>{}),/changed/)
+  let attempts=0
+  const unavailable=buildTransfer(async route=>{
+    if(route==='data/upload/binary'){attempts++;throw Object.assign(Error('Unavailable'),{httpStatus:503})}
+    return {value:{state:'ready',active:true,upload_id:12,written:0,received:0}}
+  },fn=>fn(),get)
+  await assert.rejects(unavailable({},12,0,65536,()=>{}),/Unavailable/)
+  assert.equal(attempts,4)
+  let polls=0
+  const full=buildTransfer(async route=>{
+    if(route==='data/upload/binary')return {value:{state:'pending',inflight:2,active:true,upload_id:12,written:0,received:65536}}
+    polls++
+    if(polls===1)throw Object.assign(Error('Gateway'),{httpStatus:504})
+    return {value:{state:'ready',active:true,upload_id:12,written:65536,received:65536}}
+  },fn=>fn(),get)
+  assert.equal((await full({},12,0,65536,()=>{})).written,65536)
+  assert.equal(polls,2)
   const host=new Element('div')
   await toolLogs(host,true)
   assert(!host.button('Save level'))
@@ -109,6 +181,6 @@ async function test(){
   assert.equal(calls.at(-1)[0],'logs/page/42')
   assert.deepEqual(JSON.parse(await exported.text()),[{...event,level:'Warning',source:'Maps'}])
   assert(!host.button('Load older'))
-  console.log('Panel session extensions, SD initialization results, logging controls, pagination, filtering and JSON export passed')
+  console.log('Panel session pause/extension, 12.2 MiB upload recovery, SD initialization results, logging controls, pagination, filtering and JSON export passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

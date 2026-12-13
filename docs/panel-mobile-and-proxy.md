@@ -47,8 +47,8 @@ that tradeoff. Do not weaken the watch's local-peer, PIN or Vault requirements.
 ## Troubleshooting repeat connections
 
 1. Check the watch's Panel screen. Is it still running, with the same LAN IP?
-   Panel stops on Wi-Fi disconnect/IP change, idle timeout (5 or 15 min)
-   or session expiry (30 or 60 min initially, with explicit 30 min extensions).
+   Idle timeout (5 or 15 min) pauses Panel. Resume on the unlocked watch.
+   Panel stops on Wi-Fi disconnect/IP change or session expiry (30 or 60 min initially, with explicit 30 min extensions).
    Watch lock allows existing authenticated SD transfers to continue.
 2. From the Nginx host, check the direct watch HTTPS URL. The watch's ephemeral
    certificate must be verified before sending credentials. If direct access

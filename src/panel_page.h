@@ -59,12 +59,18 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .task-actions{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-bottom:8px}.task-actions label{display:flex;align-items:center;gap:6px;margin:0}.task-running{color:#58dec4;font-weight:650}.task-actions button{margin:2px}@media(max-width:700px){.task-actions button{min-height:44px}}
 #session-bar{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;grid-column:1/-1;gap:4px 10px;font-variant-numeric:tabular-nums}
 #extend{margin:0;padding:6px 10px;color:var(--accent);font-size:13px}
-#session-prompt{width:min(380px,92vw);background:var(--card);color:var(--text);border:1px solid #426078;border-radius:14px;padding:20px}
-#session-prompt::backdrop{background:#020910ab}
+#session-prompt,#idle-prompt{width:min(380px,92vw);background:var(--card);color:var(--text);border:1px solid #426078;border-radius:14px;padding:20px}
+#session-prompt::backdrop,#idle-prompt::backdrop{background:#020910ab}
 #session-prompt h2{margin:0}#session-prompt p{line-height:1.5}
 #session-confirm{background:var(--accent);color:var(--bg)}
 #session-error{color:#ffb6ae}
 </style></head><body><header><h1>T-Watch Ultra · Panel</h1><div id="session-bar"><span id="connection" class="muted">Not connected</span><button id="extend" hidden>Extend +30 min</button></div><button id="menu-toggle" hidden aria-expanded="false" aria-controls="drawer">☰ Dashboard</button><button id="stop" hidden>Stop Panel</button></header>
+<dialog id="idle-prompt" aria-labelledby="idle-title">
+<h2 id="idle-title">Panel paused</h2>
+<p>On your watch, open Panel and tap Resume Panel. Then check the connection here.</p>
+<p id="idle-time"></p><p id="idle-error" role="alert"></p>
+<button id="check-session">Check connection</button><button id="leave-session">Disconnect browser</button>
+</dialog>
 <dialog id="session-prompt" aria-labelledby="session-title">
 <h2 id="session-title">Panel session ending</h2>
 <p><strong id="session-left"></strong> remaining. Extend this session by 30 minutes to keep working?</p>
@@ -91,11 +97,11 @@ function longInput(label,value=''){let x=node('textarea');x.style.minHeight='70p
 function panelFetch(path,body,key=token,timeout=15000){
     let run=async()=>{if(!key||key!==token)throw Error('Session ended');let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
         try{let r=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'X-Panel-Token':key,'Content-Type':body instanceof Blob?'application/octet-stream':'text/plain'},body,cache:'no-store',signal:controller.signal});let bytes=await r.arrayBuffer();return new Response(r.status===204?null:bytes,{status:r.status,headers:r.headers})}
-        catch(e){if(e.name==='AbortError')throw Error('Watch request timed out; refresh before retrying a change');if(e instanceof TypeError)throw Error('Cannot reach the watch. Check Panel is still running, WiFi and your proxy.');throw e}finally{clearTimeout(timer)}};
+        catch(e){if(e.name==='AbortError')throw Object.assign(Error('Watch request timed out'),{transport:true});if(e instanceof TypeError)throw Object.assign(Error('Cannot reach the watch. Check Panel is still running, WiFi and your proxy.'),{transport:true});throw e}finally{clearTimeout(timer)}};
     if(queued>=3)return Promise.reject(Error("Watch busy; wait for the current request"));queued++;let next=requestTail.then(run,run).finally(()=>queued--);requestTail=next.catch(()=>{});return next;
 }
 function proxyError(r){return r.status===502||r.status===504?'Proxy '+r.status+' · Check the watch is running in LAN mode and the upstream uses HTTPS.':r.status===503&&(r.headers.get('content-type')||'').includes('text/html')?'Proxy 503 · Watch unavailable; check the upstream.':null}
-async function request(path,body){let r=await panelFetch(path,body);let upstream=proxyError(r);if(upstream)throw Error(upstream);if(r.ok&&(r.headers.get('content-type')||'').includes('application/octet-stream'))return {code:r.status,value:await r.arrayBuffer()};let t=await r.text();let isJson=(r.headers.get('content-type')||'').includes('json'),v=isJson?JSON.parse(t):t;if(!r.ok){if(r.status===401)logout();throw Object.assign(Error(v?.message||t||r.status),{httpStatus:r.status})}return {code:r.status,value:v}}
+async function request(path,body){let r=await panelFetch(path,body);let upstream=proxyError(r);if(upstream)throw Object.assign(Error(upstream),{httpStatus:r.status,transport:true});if(r.ok&&(r.headers.get('content-type')||'').includes('application/octet-stream'))return {code:r.status,value:await r.arrayBuffer()};let t=await r.text();let isJson=(r.headers.get('content-type')||'').includes('json'),v=isJson?JSON.parse(t):t;if(!r.ok){if(r.status===401)logout();if(r.status===423)showPaused();throw Object.assign(Error(v?.message||t||r.status),{httpStatus:r.status})}return {code:r.status,value:v}}
 let currentJob='',transferCanceled=false;
 async function approve(kind,target){await request('data/authorize',[kind,target].map(encodeURIComponent).join('\n'));msg.textContent='Confirm the PIN on your watch';for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,1000));let state=await api('data/approval');if(state==='granted')return;if(state!=='pending')throw Error('PIN approval denied or expired')}throw Error('PIN approval expired')}
 async function job(path,...args){return jobBody(path,args.map(x=>encodeURIComponent(String(x))).join('\n'))}
@@ -113,15 +119,15 @@ const uploadChunk=4608,downloadChunk=8192,fatMax=4294967295;
 let uploadPauseRequested=false,uploadResumeRequested=false;
 $('upload-pause').onclick=()=>{if(uploadPauseRequested)uploadResumeRequested=true;else{uploadPauseRequested=true;$('upload-pause').disabled=true;$('upload-detail').textContent='Pausing after queued writes'}};
 $('upload-cancel').onclick=()=>{transferCanceled=true;$('upload-cancel').disabled=true;$('upload-detail').textContent='Cancelling — waiting for SD writes'};
-function uploadProgress(written,total,t0,received=written,inflight=0){
- let elapsed=Math.max(.001,(performance.now()-t0)/1000),rate=written/elapsed,eta=rate>0?Math.ceil((total-written)/rate):null;
+function uploadProgress(written,total,t0,received=written,inflight=0,initial=0){
+ let elapsed=Math.max(.001,(performance.now()-t0)/1000),rate=Math.max(0,written-initial)/elapsed,eta=rate>0?Math.ceil((total-written)/rate):null;
  let percent=total?Math.min(100,written/total*100):100;
  $('upload-bar').value=percent;
  $('upload-detail').textContent='Uploading '+percent.toFixed(1)+'% — '+written+' / '+total+' bytes | '+(rate/1024).toFixed(1)+' KiB/s | ETA '+(eta===null?'--':Math.floor(eta/60)+'m '+eta%60+'s')+' | Queued '+Math.max(0,received-written)+' bytes ('+inflight+'/2)';
 }
 async function drainBinary(report){for(let deadline=Date.now()+120000;Date.now()<deadline;){let r=await request('data/upload/status'),s=r.value;if(report)report(s);if(s.state==='failed')throw Object.assign(Error(s.error||'Binary SD write failed'),{confirmed:s.written});if(s.state==='ready')return s;await new Promise(resolve=>setTimeout(resolve,20))}throw Error('Upload drain timeout')}
 async function sendBinaryFrame(frame){
- try{await request('data/upload/binary',frame)}
+ try{return (await request('data/upload/binary',frame)).value}
  catch(e){
     // The worker can fail the previous frame before this request reaches the watch.
     if(e.httpStatus===409){
@@ -130,7 +136,55 @@ async function sendBinaryFrame(frame){
     throw e
  }
 }
-function uploadCRCState(bytes,crc=0xffffffff){for(let v of bytes){crc^=v;for(let b=0;b<8;b++)crc=(crc>>>1)^(0xedb88320&-(crc&1))}return crc}
+function transientUpload(e){return e.transport||[502,503,504].includes(e.httpStatus)}
+function checkUpload(s,id){
+ if(s.state==='failed')throw Object.assign(Error(s.error||'SD write failed'),{confirmed:s.written});
+ if(!s.active||s.upload_id!==id)throw Error('Upload changed or ended. Check Upload recovery.');
+}
+async function confirmedState(id,report){
+ for(let attempt=0;;attempt++){
+    if(transferCanceled||!token)throw Error('Transfer cancelled');
+    try{
+      const s=await drainBinary(report);
+      checkUpload(s,id);
+      if(s.written!==s.received)throw Error('Upload byte counts disagree');
+      return s
+    }catch(e){
+      if(!transientUpload(e)||attempt>=3)throw e;
+      await new Promise(resolve=>setTimeout(resolve,500*(1<<attempt)))
+    }
+ }
+}
+async function transferFrame(frame,id,offset,end,report){
+ for(let attempt=0;;attempt++){
+    if(transferCanceled||!token)throw Error('Transfer cancelled');
+    let ack;
+    try{ack=await sendBinaryFrame(frame)}
+    catch(e){
+        if(!transientUpload(e)&&e.httpStatus!==409)throw e;
+        $('upload-detail').textContent='Checking the watch before resuming at '+offset+' bytes';
+        await new Promise(resolve=>setTimeout(resolve,500*(1<<attempt)));
+        const s=await confirmedState(id,report);
+        if(s.written===end)return s; // reply lost after the frame arrived
+        if(s.written!==offset||attempt>=3||e.httpStatus===409)throw Object.assign(e,{confirmed:s.written});
+        continue // no accepted frame at this offset
+    }
+    checkUpload(ack,id);
+    if(ack.received!==end)throw Error('Unexpected upload offset');
+    report(ack);
+    // Use the response as queue feedback and overlap HTTPS with SD writes.
+    if(ack.inflight>=2||uploadPauseRequested)return confirmedState(id,report);
+    return ack
+ }
+}
+const uploadCRCTable=Uint32Array.from({length:256},(_,n)=>{
+ for(let b=0;b<8;b++)n=(n>>>1)^(0xedb88320&-(n&1));
+ return n
+});
+function uploadCRCState(bytes,crc=0xffffffff){
+ for(let i=0;i<bytes.length;i++)crc=(crc>>>8)^uploadCRCTable[(crc^bytes[i])&255];
+ return crc
+}
 function uploadCRC32(bytes){return (~uploadCRCState(bytes))>>>0}
 async function prefixCRC(file,end){let crc=0xffffffff;for(let off=0;off<end;off+=262144){if(transferCanceled)throw Error('Transfer cancelled');crc=uploadCRCState(new Uint8Array(await file.slice(off,Math.min(end,off+262144)).arrayBuffer()),crc)}return crc}
 async function uploadFingerprint(file){
@@ -146,26 +200,42 @@ async function showTransferDiagnostics(){
  let s=(await request('data/upload/status')).value,history=await job('upload/history','/');
  let summary=node('section');summary.className='card';
  summary.append(node('h3','Session counters'),node('p','Completed: '+s.completed+' | Failed: '+s.failed+' | Cancelled: '+s.cancelled),node('p','Last completed: '+s.last_size+' bytes in '+s.last_ms+' ms'),node('p','Last average rate: '+(s.last_ms?(s.last_size*1000/s.last_ms/1024).toFixed(1)+' KiB/s':'—')),node('p','Counters reset when the watch restarts. History is retained on the SD card.','muted'));
+ if(s.frames||s.interruptions){
+    summary.append(node('h3','Latest binary transfer'),node('p',s.frames+' verified blocks · '+s.interruptions+' interrupted receives'));
+    for(const [label,value] of [['HTTPS receive',s.receive_ms],['Storage queue',s.queue_ms],['SD write',s.write_ms],['Sync and verify',s.sync_ms],['Checkpoints',s.checkpoint_ms],['Final checksum',s.verify_ms]])
+        summary.append(node('p',label+' · '+value+' ms'));
+    if(s.free_min<4294967295)summary.append(node('p','Minimum free internal RAM '+fmtBytes(s.free_min)+' · largest block minimum '+fmtBytes(s.largest_min)));
+    summary.append(node('p','Times are cumulative and may overlap. HTTPS receive excludes connection setup.','muted'))
+ }
  view.replaceChildren(node('h2','SD Manager · Transfer diagnostics'),button('Back to SD Manager',render),button('Refresh',()=>work(showTransferDiagnostics,false)),summary,node('h3','Recent transfer history'));
  let rows=String(history).split('\n').slice(1).filter(line=>/^(completed|cancelled|interrupted) \d+ \d+$/.test(line)).reverse();
  if(!rows.length){view.append(node('p','No recorded transfers.'));return}
  table(['Outcome','Bytes','Duration','Average KiB/s'],rows.map(line=>{let [outcome,bytes,ms]=line.split(' ');return [outcome,bytes,(Number(ms)/1000).toFixed(1)+' s',Number(ms)?(Number(bytes)*1000/Number(ms)/1024).toFixed(1):'—']}));
 }
-async function uploadFile(file,path,overwrite=false){
+async function uploadFile(file,path,overwrite=false,resumeOnly=false){
  transferCanceled=false;if(file.size>fatMax)throw Error('FAT32 files must be smaller than 4 GiB');let started=false,stage='begin',offset=0,t0=performance.now(),crc=0xffffffff;
  let binary=!/^\/(settings|backups)(\/|$)/i.test(path),block=binary?65536:uploadChunk;
  uploadPauseRequested=false;uploadResumeRequested=false;
- let report=s=>{if(!transferCanceled&&!uploadPauseRequested)uploadProgress(s.written,file.size,t0,s.received,s.inflight)};
+ let baseOffset=0;
+ let report=s=>{if(!transferCanceled&&!uploadPauseRequested)uploadProgress(s.written,file.size,t0,s.received,s.inflight,baseOffset)};
  $('upload-progress').hidden=false;$('upload-pause').hidden=!binary;$('upload-pause').disabled=false;$('upload-pause').textContent='Pause';$('upload-name').textContent=file.name;$('upload-cancel').disabled=false;$('upload-bar').value=0;$('upload-detail').textContent='Preparing upload';
- try{if(binary){stage='source fingerprint';let fingerprint=await uploadFingerprint(file);stage='recovery lookup';try{offset=Number(await job('upload/probe',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset');$('upload-detail').textContent='Verifying recovered prefix';crc=await prefixCRC(file,offset);let resumed=Number(await job('upload/recover',path,file.size,fingerprint,offset,(~crc)>>>0));if(resumed!==offset)throw Error('Recovery offset changed')}catch(e){if(e.message!=='No matching recovery checkpoint')throw e;stage='begin';await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
-    stage='write';uploadProgress(offset,file.size,t0);
-    for(let off=offset,blockIndex=0;off<file.size;off+=block,++blockIndex){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
-      if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'\n';await sendBinaryFrame(new Blob([header,payload]));if(blockIndex%2===1||uploadPauseRequested)await drainBinary(report);
+ try{if(binary){stage='source fingerprint';let fingerprint=await uploadFingerprint(file);stage='recovery lookup';try{offset=Number(await job('upload/probe',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset');$('upload-detail').textContent='Verifying recovered prefix';crc=await prefixCRC(file,offset);let resumed=Number(await job('upload/recover',path,file.size,fingerprint,offset,(~crc)>>>0));if(resumed!==offset)throw Error('Recovery offset changed')}catch(e){if(resumeOnly||e.message!=='No matching recovery checkpoint')throw e;stage='begin';await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
+    baseOffset=offset;
+    let identity=0;
+    if(binary){
+        const initial=await drainBinary(report);
+        identity=initial.upload_id;
+        if(!initial.active||!identity||initial.written!==offset)throw Error('Upload changed before transfer');
+    }
+    stage='write';uploadProgress(offset,file.size,t0,offset,0,baseOffset);
+    for(let off=offset;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
+      if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'|'+identity+'\n';
+        await transferFrame(new Blob([header,payload]),identity,off,off+payload.length,report);
         if(uploadPauseRequested&&!transferCanceled){let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
       }
       else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
     }
-    if(binary){let s=await drainBinary(report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
+    if(binary){let s=await confirmedState(identity,report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
     if(transferCanceled)throw Error('Transfer cancelled');
     stage='publish';offset=file.size;$('upload-pause').disabled=true;$('upload-cancel').disabled=true;$('upload-detail').textContent='Finalizing file';msg.textContent='Finalizing '+file.name+' — '+file.size+' bytes written';await job('upload/end',path,file.size,...(binary?[(~crc)>>>0]:[]));
  }catch(e){if(started&&token&&(!binary||transferCanceled)){transferCanceled=false;if(binary){try{await drainBinary()}catch(_){}}try{await job('upload/abort',path)}catch(_){}}throw Error('Upload '+stage+' at '+(e.confirmed??offset)+' bytes: '+e.message)}finally{$('upload-progress').hidden=true;uploadPauseRequested=false;uploadResumeRequested=false}
@@ -245,7 +315,15 @@ async function filesView(){
     let s=await job('upload/recovery-status','/');
     if(s.exists){
        recoveryBox.append(node('p',s.active?'Upload currently active':s.valid?'Interrupted upload: '+s.target:'Invalid upload checkpoint','danger'));
-       if(s.valid)recoveryBox.append(node('p',fmtBytes(s.bytes)+' / '+fmtBytes(s.total)+(s.resumable?' — select the original file in its destination folder to resume':' — recovery data is incomplete')));
+       if(s.valid)recoveryBox.append(node('p',fmtBytes(s.bytes)+' / '+fmtBytes(s.total)+(s.resumable?' — select the original file to resume':' — recovery data is incomplete')));
+       if(!s.active&&s.resumable){
+           const pick=node('input'),meter=node('progress');
+           meter.max=s.total||1;meter.value=s.bytes;pick.type='file';pick.hidden=true;
+           pick.onchange=()=>{const source=pick.files[0];pick.value='';if(!source)return;
+               work(async()=>{if(source.size!==s.total)throw Error('Select the original file with the same size');
+                   await uploadFile(source,s.target,false,true)})};
+           recoveryBox.append(meter,node('p',Math.floor(100*s.bytes/(s.total||1))+'% saved · choose the original file to verify it'),pick,button('Resume upload',()=>pick.click()))
+       }
        if(!s.active)recoveryBox.append(button('Discard interrupted upload',()=>{if(confirm('Discard only the staged upload and recovery metadata? Existing destination files will not be deleted.'))work(()=>job('upload/recovery-clear','/',s.generation,s.valid?'DISCARD '+s.target:'DISCARD INVALID CHECKPOINT'))}));
     }else recoveryBox.append(node('p','No interrupted upload.'));
  }catch(e){recoveryBox.append(node('p','Recovery status unavailable: '+e.message,'danger'))}
@@ -345,7 +423,7 @@ function timeView(data){
  update(data);visibility();
 }
 setInterval(async()=>{
- const live=dateTimeLive;if(!live||tab!=='Date & Time'||live.stamp!==seq||!token||document.hidden)return;
+ const live=dateTimeLive;if($('idle-prompt').open||!live||tab!=='Date & Time'||live.stamp!==seq||!token||document.hidden)return;
  live.tick();
  if(!live.running||live.polling||busy||rendering||performance.now()-live.pollAt<2500)return;
  live.polling=true;live.pollAt=performance.now();
@@ -535,7 +613,7 @@ function screenView(){
             }
             retryCount=0;
             if(!r.ok){
-                if(r.status===401){logout();return}
+                if(r.status===401){logout();return}if(r.status===423){showPaused();return}
                 let reason=proxyError(r)||await r.text();
                 try{reason=JSON.parse(reason).message||reason}catch(_){}
                 // Protected/locked screens never stay visible or get polled.
@@ -591,7 +669,7 @@ function logout(){resetSessionControls();$('upload-progress').hidden=true;transf
 $('connect').onclick=async()=>{let b=$('connect');if(b.disabled)return;b.disabled=true;try{
     let username=$('username').value,password=$('password').value,code=$('token').value.trim();
     if(!username||!password||!/^[0-9]{6}$/.test(code)||/[\r\n]/.test(username+password))throw Error('Enter username, password and six-digit code');
-    let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000),r,key;try{r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'text/plain'},body:[username,password,code].join('\n'),cache:'no-store',signal:controller.signal});key=await r.text()}catch(e){throw Error(e.name==='AbortError'?'Login timed out. Check the watch and proxy.':'Cannot reach Panel. Check the watch and HTTPS connection.')}finally{clearTimeout(timer)}let upstream=proxyError(r);if(upstream)throw Error(upstream);
+    let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000),r,key;try{r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'text/plain'},body:[username,password,code].join('\n'),cache:'no-store',signal:controller.signal});key=await r.text()}catch(e){throw Error(e.name==='AbortError'?'Login timed out. Check the watch and proxy.':'Cannot reach Panel. Check the watch and HTTPS connection.')}finally{clearTimeout(timer)}let upstream=proxyError(r);if(upstream)throw Object.assign(Error(upstream),{httpStatus:r.status,transport:true});
     if(!r.ok)throw Error(key);if(!/^[0-9a-f]{32}$/.test(key))throw Error('Invalid session response');token=key;
     let data=await api('status');sessionInfo=data;viewOnly=!!data.view_only;syncSession(data.session_ms);tab='Dashboard';
     for(let b of $('tabs').querySelectorAll('button'))b.hidden=viewOnly&&!allowedViewOnly.has(b.dataset.tab);
@@ -615,9 +693,37 @@ $('menu-close').onclick=$('menu-backdrop').onclick=()=>setMenu(false);
 mobileMenu.addEventListener('change',()=>setMenu(false,false));
 document.addEventListener('keydown',e=>{if(!$('drawer').classList.contains('expanded'))return;if(e.key==='Escape'){e.preventDefault();setMenu(false)}else if(e.key==='Tab'){let focusable=[...$('drawer').querySelectorAll('button,summary')].filter(x=>!x.disabled&&x.getClientRects().length);if(!focusable.length)return;let first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}});
 function highlight(name){$('menu-toggle').textContent='☰ '+name;for(let b of $('tabs').querySelectorAll('button')){let active=b.dataset.tab===name;b.classList.toggle('active',active);if(active){b.setAttribute('aria-current','page');b.closest('details').open=true}else b.removeAttribute('aria-current')}}
-let sessionWarned=false,extending=false;
+let sessionWarned=false,extending=false,checkingSession=false;
+function showPaused(){
+    if(!token)return;
+    $('session-prompt').close();
+    if(!$('idle-prompt').open){closeShare();$('idle-prompt').showModal()}
+}
+async function checkSession(){
+    if(!token||checkingSession)return;
+    checkingSession=true;
+    const key=token;
+    try{
+        const s=await api('session/check');
+        if(key!==token)return;
+        if(!s.session_ms){logout();return}
+        if(!s.idle_ms){showPaused();$('idle-error').textContent='Waiting for watch resume'}
+        else if($('idle-prompt').open){
+            $('idle-prompt').close();$('idle-error').textContent='';msg.textContent='Panel resumed'
+        }
+        syncSession(s.session_ms)
+    }catch(e){
+        if(token===key){
+            if(Date.now()>=expiry)logout();
+            else $('idle-error').textContent=e.message
+        }
+    }finally{checkingSession=false}
+}
+$('idle-prompt').oncancel=e=>e.preventDefault();
+$('check-session').onclick=checkSession;
+$('leave-session').onclick=()=>logout();
 function resetSessionControls(){
-    $('session-prompt').close();$('extend').hidden=true;
+    $('idle-prompt').close();$('idle-error').textContent='';$('session-prompt').close();$('extend').hidden=true;
     $('extend').disabled=$('session-confirm').disabled=false;
     $('session-error').textContent='';sessionWarned=extending=false
 }
@@ -633,7 +739,8 @@ function sessionTick(){
     const label=Math.floor(seconds/60)+'m '+seconds%60+'s';
     $('connection').textContent=(viewOnly?'View only':'Management')+' · '+label+' remaining';
     $('session-left').textContent=label;
-    if(!left){if(!extending)logout();return}
+    if(!left){if(!extending)checkSession();return}
+    if($('idle-prompt').open){$('idle-time').textContent=label+' remaining';return}
     if(left<=300000&&!sessionWarned&&!extending){
         sessionWarned=true;
         $('session-error').textContent='';
@@ -660,6 +767,8 @@ async function extendSession(){
 $('extend').onclick=$('session-confirm').onclick=extendSession;
 $('session-later').onclick=()=>$('session-prompt').close();
 setInterval(sessionTick,1000);
+// Detect idle pause and watch-side extensions without keeping idle sessions alive.
+setInterval(()=>{if(token&&!document.hidden&&(!busy||uploadPauseRequested)&&!rendering&&!extending&&!$('idle-prompt').open)checkSession()},30000);
 
 function radioView(name,status){
  let i=(status.radios||[]).findIndex(r=>r.name===name||(name==='LoRa'&&r.name==='LoRa'));if(i<0){view.append(node('p','Radio status unavailable','muted'));return}
@@ -904,6 +1013,6 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
  if(name==='Date & Time')timeView(data);
 
  }catch(e){msg.textContent=e.message}}
-setInterval(()=>{if(token&&!document.hidden&&!busy&&!rendering&&tab==='Dashboard')render()},10000);
+setInterval(()=>{if(token&&!$('idle-prompt').open&&!document.hidden&&!busy&&!rendering&&tab==='Dashboard')render()},10000);
 </script></body></html>)HTML";
 
