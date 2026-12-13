@@ -14,10 +14,11 @@ struct UsbSdReadWindow {
     // separately from speculative reads for later hardware tuning.
     uint32_t cached_sectors=0,batch_sectors=0,unused_sectors=0;
     uint8_t consumed=0;
+    unsigned waste_streak=0;
     unsigned cooldown=0,failures=0;
     static constexpr unsigned cooldown_reads=128;
 
-    void discard(){for(uint32_t i=0;i<count;++i)if(!(consumed&(1u<<i)))++unused_sectors;count=0;consumed=0;}
+    void discard(){unsigned unused=0;for(uint32_t i=0;i<count;++i)if(!(consumed&(1u<<i)))++unused;unused_sectors+=unused;if(count){if(unused>=2){if(waste_streak<3)++waste_streak;}else if(waste_streak)--waste_streak;}count=0;consumed=0;}
     void invalidate(){discard();last=UINT32_MAX;} // retain fallback state
 
     template<class ReadOne,class ReadMany>
@@ -35,7 +36,8 @@ struct UsbSdReadWindow {
         if(!cooldown&&failures<3&&last!=UINT32_MAX&&lba==last+1&&
            !usb_sd_near_tail(lba,sectors)&&sectors-lba-USB_SD_TAIL_GUARD>=2){
             const uint32_t available=sectors-lba-USB_SD_TAIL_GUARD;
-            const uint32_t n=available<max_blocks?available:max_blocks;
+            const uint32_t target=waste_streak>=2?2:max_blocks;
+            const uint32_t n=available<target?available:target;
             if(read_many(bytes,lba,n)){
                 start=lba;count=n;last=lba;consumed=1;batch_sectors+=n;
                 memcpy(out,bytes,USB_SD_SECTOR_SIZE);
