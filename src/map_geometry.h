@@ -17,6 +17,10 @@ inline Point project(Coordinate c,int zoom){
     return {(wrap_lon(c.lon)+180.0)/360.0*w,
             std::fmax(0.0,std::fmin(w-1e-7,(1.0-std::asinh(std::tan(lat))/pi)*0.5*w))};
 }
+// Same integer world pixel implies identical tile placement at this zoom.
+inline bool same_view_pixel(Point a,Point b){
+    return std::floor(a.x)==std::floor(b.x)&&std::floor(a.y)==std::floor(b.y);
+}
 inline Coordinate unproject(Point p,int zoom){
     const double w=world_size(zoom);
     p.y=std::fmax(0.0,std::fmin(w,p.y));
