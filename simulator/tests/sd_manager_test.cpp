@@ -144,5 +144,6 @@ int main(){
     CHECK(tool_policy_set("SD Manager",false));CHECK(!sd_manager_start(SdAction::List));
     CHECK(!usb_sd_is_running()&&!usb_sd_start());
     CHECK(tool_policy_set("SD Manager",true));
+    for(unsigned i=0;i<10;++i){CHECK(usb_sd_start()&&storage_usb_owned());CHECK(!storage_local_acquire());usb_sd_confirm_ejected();CHECK(!usb_sd_is_running()&&storage_stats().accepting);CHECK(!storage_recovery_blocked());}
     return 0;
 }
