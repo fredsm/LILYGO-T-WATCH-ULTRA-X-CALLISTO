@@ -121,6 +121,8 @@ bool storage_sim_pump();
 // Panel upload reservation blocks USB admission between acknowledged blocks.
 bool storage_upload_reserve(uint32_t generation);
 void storage_upload_release(uint32_t generation);
+// Reserved upload worker cleanup only; release with storage_local_release().
+bool storage_upload_cleanup_acquire(uint32_t generation);
 
 bool storage_submit_upload_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion);
 
