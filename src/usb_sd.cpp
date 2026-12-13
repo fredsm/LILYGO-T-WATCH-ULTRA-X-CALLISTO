@@ -51,6 +51,7 @@ struct TransferMeter {
     }
 };
 static TransferMeter s_read_meter,s_write_meter;
+static std::atomic<uint32_t> s_batch_sectors{0},s_cached_sectors{0},s_unused_sectors{0};
 static std::atomic<bool> s_empty_probed{false},s_media_changed{false},s_preparing{false};
 static std::atomic<bool> s_reconnecting{false};
 // UI task only: a new export after a previous one gets a fresh USB session.
@@ -155,6 +156,7 @@ static bool read_cached(uint8_t* data,uint32_t sector){
     };
     if(!s_cache)return one(data,sector);
     const auto source=s_cache->window.read(data,sector,s_sectors.load(),one,many);
+    s_batch_sectors.store(s_cache->window.batch_sectors);s_cached_sectors.store(s_cache->window.cached_sectors);s_unused_sectors.store(s_cache->window.unused_sectors);
     s_batch_paused.store(s_cache->window.cooldown!=0||s_cache->window.failures>=3);
     if(source==UsbSdReadSource::Cache)++s_cache_hits;
     return source!=UsbSdReadSource::Failed;
@@ -289,7 +291,7 @@ static int32_t transfer(uint32_t lba,uint32_t offset,uint8_t* buffer,uint32_t si
     const uint32_t io_start=micros();
     // Any host write invalidates the startup cache, even on failure.
     auto write=[](uint8_t* data,uint32_t sector){
-        if(s_cache){s_cache->valid=false;s_cache->window.invalidate();}
+        if(s_cache){s_cache->valid=false;s_cache->window.invalidate();s_unused_sectors.store(s_cache->window.unused_sectors);}
         if(!storage_stats().media)return false;
         return raw_request(data,sector,RawOp::Write);
     };
@@ -422,6 +424,7 @@ static bool start_export_now()
     s_mount_start=millis();s_ready_ms=UINT32_MAX;s_first_read_ms=UINT32_MAX;
     s_read_kib_s=0;s_write_kib_s=0;s_cache_hits=0;s_batch_reads=0;s_batch_fallbacks=0;
     s_read_meter=TransferMeter{};s_write_meter=TransferMeter{};
+    s_batch_sectors=0;s_cached_sectors=0;s_unused_sectors=0;
     s_batch_clock=USB_SD_START_CLOCK_HZ;s_batch_lba=UINT32_MAX;s_batch_fault=0;s_single_fault=0;
     s_batch_phase=false;s_batch_paused=false;s_single_recovery=UsbSdClockRecovery{};
     storage_release_image_cache();
@@ -592,7 +595,7 @@ bool usb_sd_host_active()
 uint64_t usb_sd_card_bytes()
 {
     if(storage_usb_owned())return uint64_t(s_sectors.load())*USB_SD_SECTOR_SIZE;
-    return storage_stats().media?uint64_t(SD.numSectors())*SD.sectorSize():0;
+    StorageAccess lease;return lease?uint64_t(SD.numSectors())*SD.sectorSize():0;
 }
 UsbSdDiagnostics usb_sd_diagnostics()
 {
@@ -632,5 +635,5 @@ UsbSdDiagnostics usb_sd_diagnostics()
             case 11:hint="SD write status error";break;
         }
     }
-    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load(),s_write_token.load(),s_write_clock.load(),s_batch_clock.load(),s_batch_lba.load(),s_batch_fault.load(),s_single_fault.load(),s_batch_paused.load()};
+    return {s_reads.load(),s_writes.load(),s_errors.load(),hint,s_retries.load(),s_failed_sector.load(),s_clock_limit.load(),s_boot_lba.load(),s_latched.load(),s_late_io.load(),s_ready_ms.load(),s_first_read_ms.load(),s_read_kib_s.load(),s_write_kib_s.load(),s_cache_hits.load(),s_batch_reads.load(),s_batch_fallbacks.load(),s_write_token.load(),s_write_clock.load(),s_batch_clock.load(),s_batch_lba.load(),s_batch_fault.load(),s_single_fault.load(),s_batch_paused.load(),s_batch_sectors.load(),s_cached_sectors.load(),s_unused_sectors.load()};
 }
