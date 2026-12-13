@@ -594,7 +594,7 @@ void panel_upload_worker_cleanup(){
     if(!upload_cleanup_requested.exchange(false)&&!stale&&!handover)return;
     if(handover)binary_failed.store(true);
     upload_file.close();upload_checkpoint=0;
-    if(!upload.target.empty()&&upload.generation==storage_stats().media_generation){StorageAccess access;if(access){record_transfer("interrupted",upload.bytes,millis()-upload_started.load());if(upload.fingerprint.empty())SD.remove(staging);else {auto f=SD.open(staging,FILE_READ);bool exact=f&&f.size()==upload.bytes;f.close();if(exact)save_upload_checkpoint();}}}
+    if(!upload.target.empty()&&storage_upload_cleanup_acquire(upload.generation)){record_transfer("interrupted",upload.bytes,millis()-upload_started.load());if(upload.fingerprint.empty())SD.remove(staging);else {auto f=SD.open(staging,FILE_READ);bool exact=f&&f.size()==upload.bytes;f.close();if(exact)save_upload_checkpoint();}storage_local_release();}
     upload=Upload{};release_upload_reservation();
 }
 void panel_data_tick(){
