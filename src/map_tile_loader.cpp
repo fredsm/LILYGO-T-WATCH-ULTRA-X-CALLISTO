@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "crash_history.h"
 #include "map_tile_loader.h"
 #include "map_png_decoder.h"
@@ -7,6 +8,7 @@
 #include "map_vector_renderer.h"
 #include "storage_manager.h"
 #include <SD.h>
+#include <Arduino.h>
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -187,7 +189,10 @@ bool load(const char*,const void* payload,size_t bytes){
     }
     return true; // missing/invalid tiles are not SD transport failures
 }
+uint32_t tile_started;
 void complete(bool ok){
+    if(ok && result.status==TileStatus::Invalid) CALLISTO_LOG(ToolId::Map, Warning, InvalidTile, millis()-tile_started);
+    else if(ok && result.status==TileStatus::Ready) CALLISTO_LOG(ToolId::Map, Debug, Tile, millis()-tile_started);
     if(!ok)result.status=TileStatus::Cancelled;
     if(submitted_session!=cache_session.load(std::memory_order_acquire)){clear_pmtiles_cache();reset_credits();}
     done.store(true,std::memory_order_release);
@@ -211,7 +216,9 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     selected_map(job->name,sizeof(job->name));std::memcpy(submitted_name,job->name,sizeof(submitted_name));
     result=TileResult{};result.key=key;result.generation=generation;result.pixels=base;
     pending=true;done.store(false,std::memory_order_relaxed);
+    tile_started=millis();
     if(!storage_submit_owned_completion("/map",job,sizeof(Request),load,generation,complete,StoragePriority::Interactive)){
+        CALLISTO_LOG(ToolId::Map, Warning, TileRejected);
         pending=false;result.pixels=nullptr;return false;
     }
     return true;

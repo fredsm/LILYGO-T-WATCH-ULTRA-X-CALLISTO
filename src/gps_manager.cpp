@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "gps_manager.h"
 #include "gps_service.h"
 #include "gps_history.h"
@@ -44,6 +45,7 @@ bool gps_manager_acquire(GpsClient c){
     if(owners&b)return true;
     const bool first=!owners;owners|=b;
     if(first)enable();
+    CALLISTO_LOG(ToolId::Gps, Debug, GpsClaim);
     return true;
 }
 void gps_manager_release(GpsClient c){

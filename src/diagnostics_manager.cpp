@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "task_policy.h"
 #include "diagnostics_manager.h"
 #include "crash_history.h"
@@ -264,8 +265,12 @@ void telemetry_task(void*) {
                 }
             }
         }
+        diaglog::service();
         if (paused) continue;
-        if (emit) report(event,event.recovered);
+        if (emit) {
+            CALLISTO_LOG(ToolId::SystemDiagnostics, Warning, Stall, event.duration);
+            report(event,event.recovered);
+        }
         if (now-heap_at>=1000) {
             heap_at=now;
             multi_heap_info_t internal{},external{};
@@ -328,6 +333,7 @@ extern "C" void twatch_lvgl_timer_end(lv_timer_t* timer,lv_timer_cb_t callback,u
 void diagnostics_init() {
     if (state.ready) return;
     crash_boot_capture();
+    diaglog::init();
     const uint32_t now=now_ms();
     boot_ms=last_ui=stage_since=now;
     state.ready=true;
@@ -340,11 +346,13 @@ void diagnostics_init() {
     ui_task=xTaskGetCurrentTaskHandle();
     if (xTaskCreatePinnedToCore(monitor_task,"diagnostics",3072,nullptr,5,&monitor,0)!=pdPASS) {
         state.ready=false;
+        diaglog::persistence_unavailable();
         return;
     }
     // If this allocation fails the heartbeat still runs; memory/USB stats
     // remain unavailable. No fatal error during boot.
-    watch_tasks::start_background(telemetry_task,"diag_telemetry",3072,nullptr);
+    if(watch_tasks::start_background(telemetry_task,"diag_telemetry",4096,nullptr)!=pdPASS)
+        diaglog::persistence_unavailable();
 #endif
     if(!lvgl_profile){auto* mem=tw_memory::allocate(MemoryOwner::Diagnostics,sizeof(LvglProfile));if(mem)lvgl_profile=new(mem)LvglProfile{};}
     auto* display=lv_display_get_default();
@@ -416,6 +424,9 @@ void diagnostics_resume() {
     longest_stage_ms=stall_culprit_ms=0; longest_stage=DiagStage::Idle;
 }
 void diagnostics_reset() {
+#ifdef TWATCH_SIMULATOR
+    diaglog::init();
+#endif
     uint32_t now=now_ms();
     Guard lock;
     // Only used at mock reboot. Preserve initialized display callbacks.
@@ -434,9 +445,12 @@ DiagSnapshot diagnostics_snapshot() {
 }
 #ifdef TWATCH_SIMULATOR
 void diagnostics_sim_tick() {
+    diaglog::service();
     Guard lock;
     mock_metrics();
+    auto count=state.stalls;
     observe(now_ms(),false);
+    if(state.stalls!=count) CALLISTO_LOG(ToolId::SystemDiagnostics, Warning, Stall, state.history[0].duration);
 }
 void diagnostics_simulate_stall(DiagStage stage, uint32_t duration) {
     if (!state.ready || state.paused || !duration || stage==DiagStage::Count) return;
@@ -447,6 +461,7 @@ void diagnostics_simulate_stall(DiagStage stage, uint32_t duration) {
     const auto prior=state.active; const uint32_t prior_since=stage_since;
     state.active=stage; stage_since=last_ui=now;
     observe(now+duration,false);
+    if(duration>=stall_ms) CALLISTO_LOG(ToolId::SystemDiagnostics, Warning, Stall, duration);
     timing(stage,duration);
     observe(now+duration,true);
     state.active=prior; stage_since=prior_since; last_ui=now;

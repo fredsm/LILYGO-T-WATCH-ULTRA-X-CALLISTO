@@ -1,4 +1,5 @@
 #include "crash_history.h"
+#include "diagnostic_log.h"
 #include "firmware_version.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -50,6 +51,7 @@ bool is_maps(const CrashContext& c){return !strcmp(c.tool,"tool:gps/map")&&c.sta
 void capture(uint32_t reason,bool abnormal){
     saved=true;load();blocked=false;
     if(abnormal){
+        CALLISTO_LOG(ToolId::SystemDiagnostics, Fatal, AbnormalBoot);
         CrashReport r{};r.version=version;r.sequence=count?history[0].sequence+1:1;r.reason=reason;
         if(live.magic==magic&&memchr(live.build,0,sizeof(live.build))&&terminated(live.ui)&&terminated(live.storage)){
             memcpy(r.build,live.build,sizeof(r.build));r.ui=live.ui;r.storage=live.storage;

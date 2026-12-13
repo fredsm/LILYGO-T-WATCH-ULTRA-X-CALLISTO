@@ -1,3 +1,4 @@
+#include "../../src/diagnostic_log.h"
 #include "../../src/crash_history.h"
 #include "../../src/screen_owner.h"
 #include "../../src/diagnostics_manager.h"
@@ -11,6 +12,8 @@
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/mock/hardware.hpp"
 #include <array>
+#include <thread>
+#include <Preferences.h>
 #include <cstdio>
 #include <cstring>
 #define CHECK(e) do {if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
@@ -30,6 +33,10 @@ int main(){
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* disp,const lv_area_t*,uint8_t*){lv_display_flush_ready(disp);});
+    sim_heap_mock::fail_psram=true;
+    diaglog::init();
+    CHECK(!diaglog::status().ready&&!diaglog::enabled(diaglog::Storage,diaglog::Level::Fatal));
+    sim_heap_mock::fail_psram=false;
     sim::initialize_screens(lv_screen_active());power_init();finish();
     auto snap=diagnostics_snapshot();CHECK(snap.ready&&snap.simulated&&snap.stalls==0);
     CHECK(snap.heap_capacity>snap.heap&&snap.heap_used==snap.heap_capacity-snap.heap);
@@ -91,6 +98,11 @@ int main(){
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
     crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Build index");crash_sim_reset(4);
     CrashReport report{};CHECK(crash_history_read(0,report)&&!strcmp(report.storage.stage,"Build index")&&crash_maps_blocked());
+    auto* logging=find_label(lv_screen_active(),"Tool logging");CHECK(logging);
+    lv_obj_send_event(lv_obj_get_parent(logging),LV_EVENT_CLICKED,nullptr);
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
+    CHECK(find_label(lv_screen_active(),"Abnormal restart detected"));
+    CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     auto* crashes=find_label(lv_screen_active(),"Crash History");CHECK(crashes);lv_obj_send_event(lv_obj_get_parent(crashes),LV_EVENT_CLICKED,nullptr);
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));CHECK(find_label(lv_screen_active(),"Build index"));CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     crash_maps_retry();CHECK(!crash_maps_blocked());CHECK(crash_history_clear());
@@ -126,5 +138,54 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(clear),LV_EVENT_CLICKED,nullptr);
     CHECK(find_label(lv_screen_active(),"No baseline captured"));
     diagnostics_reset();finish();snap=diagnostics_snapshot();CHECK(snap.ready&&snap.history_count==0&&snap.stalls==0);
+    using namespace diaglog;
+    const auto mapId=unsigned(ToolId::Map);
+    CHECK(diaglog::status().ready && setting(Global)==Level::Warning);
+    CHECK(!configure(Global,Level::Inherit)&&!configure(Global+1,Level::Off));
+    sim_preferences_fail_diaglog=true;
+    CHECK(!configure(Global,Level::Debug)&&setting(Global)==Level::Warning);
+    sim_preferences_fail_diaglog=false;
+    CHECK(configure(Global,Level::Error)&&configure(mapId,Level::Debug));
+    CHECK(!enabled(Storage,Level::Warning)&&enabled(mapId,Level::Debug));
+    unsigned skipped=0;
+    CALLISTO_LOG(Storage, Debug, StorageJob, ++skipped);
+    CHECK(!skipped);
+    CHECK(configure(Storage,Level::Off)&&!enabled(Storage,Level::Fatal));
+    CHECK(configure(Storage,Level::Inherit)&&enabled(Storage,Level::Error));
+    for(unsigned i=0;i<Retained+2;++i) CALLISTO_LOG(Storage, Error, StorageJob, i);
+    auto session=diaglog::status().session;
+    service();
+    CHECK(!diaglog::status().dirty&&!diaglog::status().failed);
+    for(unsigned i=0;i<Capacity+5;++i) CALLISTO_LOG(mapId, Debug, Tile, i);
+    CHECK(diaglog::status().count==Capacity&&diaglog::status().overwritten>=5);
+    Record entries[Capacity];
+    CHECK(diaglog::read(entries,2,0,mapId)==2&&entries[0].duration==Capacity+4);
+    CHECK(diaglog::read(entries,2,entries[1].seq,mapId)==2&&entries[0].duration==Capacity+2);
+    CHECK(!diaglog::read(entries,Capacity,0,mapId,Level::Info));
+    CALLISTO_LOG(Storage, Error, StorageJob, 99);
+    service();
+    CHECK(diaglog::status().dirty);
+    diaglog::init();
+    CHECK(setting(Global)==Level::Error&&setting(mapId)==Level::Debug);
+    CHECK(diaglog::status().session!=session);
+    CHECK(diaglog::read(entries,Capacity)==Retained&&entries[0].session==session);
+    CHECK(entries[0].duration==Retained+1 && entries[Retained-1].duration==2);
+    CALLISTO_LOG(Storage, Error, StorageJob);
+    sim_preferences_fail_diaglog=true;
+    service();
+    CHECK(diaglog::status().dirty&&diaglog::status().failed);
+    sim_preferences_fail_diaglog=false;
+    lv_tick_inc(300000);
+    service();
+    CHECK(!diaglog::status().dirty&&!diaglog::status().failed);
+    const auto initial=diaglog::status();
+    auto producer=[](){for(unsigned i=0;i<500;++i) CALLISTO_LOG(ToolId::Map, Debug, Tile, i);};
+    std::thread worker(producer);
+    producer();
+    worker.join();
+    const auto finalState=diaglog::status();
+    CHECK(finalState.count+finalState.overwritten+finalState.dropped==initial.count+1000);
+    const unsigned recorded=diaglog::read(entries,Capacity);
+    for(unsigned i=1;i<recorded;++i)CHECK(entries[i-1].seq>entries[i].seq);
     return 0;
 }

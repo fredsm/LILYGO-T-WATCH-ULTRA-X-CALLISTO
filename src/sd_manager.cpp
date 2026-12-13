@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "sd_manager.h"
 #include "storage_manager.h"
 #include "record_mirror.h"
@@ -254,6 +255,8 @@ bool sd_manager_poll(){
     pending=false;if(guarded){storage_recovery_finish();guarded=false;}
     view=std::move(worker_view);
     if(!state.success&&view.success)view.message="Card removed or operation cancelled.";
+    if(state.success) CALLISTO_LOG(ToolId::Sd, Info, SdOperation);
+    else CALLISTO_LOG(ToolId::Sd, Error, SdOperation);
     view.success=state.success;
     if(view.message.empty())view.message="Card removed or operation cancelled.";
     return true;

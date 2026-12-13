@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "subghz_manager.h"
 #include "memory_manager.h"
 #include "memory_details_data.h"
@@ -258,6 +259,88 @@ void refresh() {
     }
     report_text(history,used?text:"No stalls >= 100 ms");
 }
+lv_obj_t *log_screen=nullptr,*source_picker,*level_picker,*filter_picker,*log_status,*log_result;
+constexpr unsigned page_size=10;
+lv_obj_t* rows[page_size];
+uint32_t cursor=0,older=0;
+unsigned selected_source(){
+    unsigned index=lv_dropdown_get_selected(source_picker);
+    return index?index-1:diaglog::Global;
+}
+void refresh_logs(){
+    using namespace diaglog;
+    auto state=diaglog::status();
+    char text[156];
+    if(!state.ready)report_text(log_status,"Logging unavailable (PSRAM)");
+    else {
+        snprintf(text,sizeof(text),"%s | %u retained in RAM | %lu overwritten | %lu dropped\n%s",
+            cursor?"History":"Live",state.count,(unsigned long)state.overwritten,(unsigned long)state.dropped,
+            state.failed?"Flash history unavailable":state.dirty?"Flash update pending":"Flash history: Fatal and Error");
+        report_text(log_status,text);
+    }
+    Record page[page_size+1];
+    unsigned n=diaglog::read(page,page_size+1,cursor,selected_source(),Level(1+lv_dropdown_get_selected(filter_picker)));
+    older=n>page_size?page[page_size-1].seq:0;
+    for(unsigned i=0;i<page_size;++i){
+        if(i>=n){report_text(rows[i],!n&&!i?"No matching events":"");continue;}
+        auto& r=page[i];
+        snprintf(text,sizeof(text),"%s / %s\n%s (%lu ms)\nBoot %08lx +%lu ms",
+            diaglog::name(r.source),level_name(r.level),diaglog::message(r.event),(unsigned long)r.duration,
+            (unsigned long)r.session,(unsigned long)r.ms);
+        report_text(rows[i],text);
+    }
+}
+void sync_level(){
+    unsigned source=selected_source();
+    lv_dropdown_set_options(level_picker,source==diaglog::Global?
+        "Off\nFatal\nError\nWarning\nInfo\nDebug":"Off\nFatal\nError\nWarning\nInfo\nDebug\nInherit");
+    lv_dropdown_set_selected(level_picker,unsigned(diaglog::setting(source)));
+}
+void show_logs(){
+    if(!log_screen){
+        log_screen=owned_screen_create("Diagnostics","Tool logging");
+        if(!log_screen)return;
+        lv_obj_set_style_bg_color(log_screen,lv_color_black(),0);
+        lv_obj_set_style_pad_ver(log_screen,44,0);
+        lv_obj_set_style_pad_hor(log_screen,32,0);
+        lv_obj_set_flex_flow(log_screen,LV_FLEX_FLOW_COLUMN);
+        auto button=[](const char* text,lv_event_cb_t cb){
+            auto* b=lv_button_create(log_screen);
+            lv_obj_set_size(b,lv_pct(100),44);
+            auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);
+            lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+        };
+        auto picker=[](const char* title,const char* options,lv_event_cb_t cb){
+            label(log_screen,title,true);
+            auto* p=lv_dropdown_create(log_screen);
+            lv_obj_set_width(p,lv_pct(100));
+            lv_dropdown_set_options(p,options);
+            lv_obj_add_event_cb(p,cb,LV_EVENT_VALUE_CHANGED,nullptr);
+            return p;
+        };
+        button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
+        source_picker=picker("Tool / log filter","Global (all tools)",[](lv_event_t*){
+            cursor=0;sync_level();report_text(log_result,"");refresh_logs();
+        });
+        for(unsigned i=0;i<diaglog::Sources;++i)
+            lv_dropdown_add_option(source_picker,diaglog::name(i),LV_DROPDOWN_POS_LAST);
+        level_picker=picker("Record through","Off",[](lv_event_t*){report_text(log_result,"Unsaved");});
+        button("Save level",[](lv_event_t*){
+            bool ok=diaglog::configure(selected_source(),diaglog::Level(lv_dropdown_get_selected(level_picker)));
+            sync_level();report_text(log_result,ok?"Saved":"Save failed");
+        });
+        log_result=label(log_screen,"");
+        filter_picker=picker("Show through","Fatal\nError\nWarning\nInfo\nDebug",[](lv_event_t*){cursor=0;refresh_logs();});
+        lv_dropdown_set_selected(filter_picker,4);
+        button("Latest / Live",[](lv_event_t*){cursor=0;refresh_logs();});
+        button("Older entries",[](lv_event_t*){if(older){cursor=older;refresh_logs();}});
+        log_status=label(log_screen,"");
+        for(auto& row:rows)row=label(log_screen,"");
+    }
+    cursor=0;sync_level();report_text(log_result,"");refresh_logs();
+    lv_obj_scroll_to_y(log_screen,0,LV_ANIM_OFF);
+    lv_screen_load(log_screen);
+}
 void back(lv_event_t*) { diagnostics_screen_back(); }
 void create() {
     screen=owned_screen_create("Diagnostics","System Diagnostics");
@@ -278,6 +361,9 @@ void create() {
     auto* crashes=lv_button_create(body);lv_obj_set_size(crashes,lv_pct(100),44);
     auto* cl=lv_label_create(crashes);lv_label_set_text(cl,"Crash History");lv_obj_center(cl);
     lv_obj_add_event_cb(crashes,[](lv_event_t*){show_crashes();},LV_EVENT_CLICKED,nullptr);
+    auto* logs=lv_button_create(body);lv_obj_set_size(logs,lv_pct(100),44);
+    auto* logs_label=lv_label_create(logs);lv_label_set_text(logs_label,"Tool logging");lv_obj_center(logs_label);
+    lv_obj_add_event_cb(logs,[](lv_event_t*){show_logs();},LV_EVENT_CLICKED,nullptr);
     label(body,"CPU",true);cpu=label(body,"");
     label(body,"RESPONSIVENESS",true);ui=label(body,"");
     label(body,"SHARED SPI BUS",true);spi=label(body,"");
@@ -295,12 +381,16 @@ void create() {
     label(body,"SLOWEST OPERATIONS",true);timings=label(body,"");
     label(body,"RECENT UI STALLS",true);history=label(body,"");
     label(body,"Operation timings include driver calls and waiting, not raw bus transactions. SPI timings cover bus transactions only. History is held in RAM.");
-    timer=lv_timer_create([](lv_timer_t*){if(diagnostics_screen_is_active()&&report_update_allowed())refresh_visible(refresh);},1000,nullptr);
+    timer=lv_timer_create([](lv_timer_t*){
+        if(!report_update_allowed())return;
+        if(diagnostics_screen_is_active())refresh_visible(refresh);
+        else if(log_screen && lv_screen_active()==log_screen && !cursor)refresh_logs();
+    },1000,nullptr);
 }
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
 bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;}
-bool diagnostics_screen_back(){if(crash_screen&&lv_screen_active()==crash_screen){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
+bool diagnostics_screen_back(){if((log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
 
 namespace {
 void render_crashes(bool confirm){

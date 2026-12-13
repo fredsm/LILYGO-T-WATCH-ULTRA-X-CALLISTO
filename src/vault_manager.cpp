@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "vault_manager.h"
 #include "memory_manager.h"
 #include "encryption_manager.h"
@@ -404,7 +405,8 @@ const char* kind_text(Kind k){switch(k){case Kind::Note:return "Secure Note";cas
 void auto_lock(){
     State expected=State::Unlocked;
     // Cancel pending unlocks even when presently permitted/full locked.
-    ++epoch;mode.compare_exchange_strong(expected,State::PermittedLock);
+    ++epoch;
+    if(mode.compare_exchange_strong(expected,State::PermittedLock)) CALLISTO_LOG(ToolId::Vault, Info, VaultLocked);
     if(mutex.try_lock()){master.reset();mutex.unlock();}
 }
 Result set_locked(){mode.store(State::Locked);++epoch;Guard guard;mode.store(State::Locked);master.reset();return persist_lock(true)?Result::Ok:Result::Io;}

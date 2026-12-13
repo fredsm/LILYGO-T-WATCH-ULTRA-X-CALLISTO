@@ -1,3 +1,4 @@
+#include "../../src/diagnostic_log.h"
 #include "../../src/config_backup.h"
 #include "../../src/timezone.h"
 #include "../../src/tool_policy.h"
@@ -183,6 +184,16 @@ int main(){
     CHECK(tw_memory::stats(MemoryOwner::Panel).bytes==before);
     for(const char* path:{"/api/status","/api/tools","/api/tasks","/api/memory","/api/diagnostics","/api/network"})
         CHECK(panel_api_dispatch(false,path,"").status==200);
+    CHECK(panel_api_dispatch(false,"/api/logs","").body.find("\"sources\"")!=std::string::npos);
+    CHECK(panel_api_dispatch(false,"/api/logs/page/-1","").status==400);
+    CHECK(panel_api_dispatch(false,"/api/logs/page/1","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/logs/level","1=7").status==400);
+    CHECK(panel_api_dispatch(true,"/api/logs/level","1=1=2").status==400);
+    auto logKey=std::to_string(unsigned(ToolId::Map))+"=";
+    CHECK(panel_api_dispatch(true,"/api/logs/level",logKey+"5").status==200);
+    CALLISTO_LOG(ToolId::Map, Debug, Tile, 77);
+    CHECK(panel_api_dispatch(false,"/api/logs","").body.find("\"duration_ms\":77")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/logs/level",logKey+"6").status==200);
     CHECK(panel_api_dispatch(false,"/api/time-tools","").status==200);
     CHECK(panel_api_dispatch(true,"/api/alarm","24\n00\n1").status==400);
     CHECK(panel_api_dispatch(true,"/api/alarm","7\n25\n0").status==200);
@@ -554,6 +565,8 @@ int main(){
     CHECK(!config_backup_restore(backup.c_str(),why));CHECK(settings_get_brightness()==140&&why.find("previous configuration reapplied")!=std::string::npos);
     sim::show_home();CHECK(WiFi.status()==WL_CONNECTED);
     CHECK(webpanel_start_mode(PanelMode::Lan,PanelAccess::ViewOnly));
+    CHECK(panel_api_dispatch(false,"/api/logs","").status==200);
+    CHECK(panel_api_dispatch(true,"/api/logs/level","0=0").status==403);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","1").status==403);

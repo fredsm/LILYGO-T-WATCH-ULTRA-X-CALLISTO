@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "radio_control.h"
 #include "bluetooth_manager.h"
 #include "wifi_manager.h"
@@ -251,6 +252,9 @@ bool radio_control_set_mode(RadioKind k,RadioMode mode){
     // Commit the preference, then perform hardware work. Roll back on NVS failure.
     radio_set_mode_policy(k,mode);
     if(!persist()){radio_set_mode_policy(k,old);return false;}
+    static constexpr ToolId sources[]={ToolId::Wifi,ToolId::Bluetooth,ToolId::Lora,ToolId::Gps,ToolId::Nfc};
+    static_assert(sizeof(sources)/sizeof(*sources)==RADIO_KIND_COUNT,"Update radio logging");
+    CALLISTO_LOG(sources[i], Info, ModeChanged);
     recovery_hold[i]=attempted[i]=blocked[i]=false;
     draining[i]=stop_pending[i]=mode==RadioMode::Off;
     queued[i]=true;

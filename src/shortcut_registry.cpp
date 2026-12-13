@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "screen_owner.h"
 #include "shortcut_registry.h"
 #include "layout_config.h"
@@ -105,10 +106,14 @@ bool tool_launch_time_child(){return time_child;}
 bool tool_catalog_open(unsigned index){
     if(!tool_catalog_available(index))return false;
     const bool catalog=tools_screen_is_active(), shortcut=tool_shortcuts_active(), recent=recent_tools_active();
+    const uint32_t started=lv_tick_get();
     auto* before=lv_screen_active();
     if(catalog||shortcut||recent){tool_launch_set_origin(recent?ToolLaunchOrigin::Recent:shortcut?ToolLaunchOrigin::Shortcuts:ToolLaunchOrigin::Tools);launch_id=index;}
     actions[index]();
-    if(lv_screen_active()!=before)recent_tools_note(index);
+    if(lv_screen_active()!=before){
+        CALLISTO_LOG(index, Info, Launch, lv_tick_get()-started);
+        recent_tools_note(index);
+    }
     if(catalog||shortcut||recent){
         if(lv_screen_active()!=before)tool_launch_capture_root();
         else tool_launch_clear();
@@ -121,8 +126,12 @@ bool tool_catalog_open_from_folder(ToolId id){
     const auto* entry=tool_catalog_entry(index);
     if(!entry||!entry->parent||!tool_policy_enabled(entry->reference))return false;
     if(!strcmp(entry->parent,"Time Tools"))time_child=true;
+    const uint32_t started=lv_tick_get();
     auto* before=lv_screen_active();actions[index]();
-    if(lv_screen_active()!=before)recent_tools_note(index);
+    if(lv_screen_active()!=before){
+        CALLISTO_LOG(index, Info, Launch, lv_tick_get()-started);
+        recent_tools_note(index);
+    }
     return true;
 }
 bool tool_folder_active(){return folder&&lv_screen_active()==folder;}

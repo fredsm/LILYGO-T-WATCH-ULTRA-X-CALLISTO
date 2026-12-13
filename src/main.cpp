@@ -108,6 +108,7 @@
 #include "time_screen.h"
 #include "quick_controls_screen.h"
 #include "diagnostics_manager.h"
+#include "diagnostic_log.h"
 #include "crash_history.h"
 #include "screen_owner.h"
 #include "spi_bus_manager.h"
@@ -1510,6 +1511,7 @@ static bool navigation_edge_action(EdgeAction action){
 
 void setup()
 {
+    diaglog::init();
     crash_boot_capture();
     boot_recovery_begin();
     boot_risk_capture();

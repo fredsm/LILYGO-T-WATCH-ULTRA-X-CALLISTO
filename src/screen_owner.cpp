@@ -1,4 +1,5 @@
 #include "screen_owner.h"
+#include "diagnostic_log.h"
 #include "crash_history.h"
 #include <cstring>
 #include <cstdio>
@@ -12,7 +13,13 @@ void on_event(lv_event_t* e){
     auto* root=static_cast<lv_obj_t*>(lv_event_get_current_target(e));
     if(lv_event_get_target(e)!=root)return;
     if(lv_event_get_code(e)==LV_EVENT_DELETE){for(unsigned i=0;i<capacity;++i)if(auto& a=entries[i];true)if(a.root==root){a.root=nullptr;break;}return;}
-    auto owner=screen_owner_get(root);crash_mark(CrashLane::UI,owner.tool,owner.screen,"Screen load");
+    auto owner=screen_owner_get(root);
+    // Only catalog identities can enter the log. Screen names can be dynamic.
+    int id=tool_catalog_index(owner.tool);
+    if(id>=0) CALLISTO_LOG(id, Debug, ScreenLoaded);
+    else if(!strcmp(owner.tool,"Tools Manager")) CALLISTO_LOG(diaglog::Tools, Info, ScreenLoaded);
+    else if(!strcmp(owner.tool,"Add-on Manager")) CALLISTO_LOG(diaglog::Addons, Info, ScreenLoaded);
+    crash_mark(CrashLane::UI,owner.tool,owner.screen,"Screen load");
 }
 }
 void screen_owner_set(lv_obj_t* root,const char* tool,const char* name){

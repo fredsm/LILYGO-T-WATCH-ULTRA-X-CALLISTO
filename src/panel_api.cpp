@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "crash_history.h"
 #include "alarm.h"
 #include "timer_screen.h"
@@ -238,6 +239,44 @@ PanelReply recent_tools(){
     append(view.recent,view.recent_count);s+="],\"frequent\":[";append(view.frequent,view.frequent_count);s+="]}";return r;
 }
 PanelReply tasks(){PanelReply r;auto& s=r.body;s="[";for(unsigned i=0;i<task_manager_count();++i){if(i)s+=',';s+="{\"id\":"+std::to_string(i);field(s,"name",task_manager_name(i));flag(s,"running",task_manager_running(i));flag(s,"disconnects",task_manager_disconnects_panel(i));s+='}';}s+=']';return r;}
+PanelReply log_page(unsigned before){
+    using namespace diaglog;
+    auto state=diaglog::status();
+    if(!state.ready)return reply(503,"Logging unavailable");
+    PanelReply r;
+    auto& s=r.body;
+    s="{\"session\":"+std::to_string(state.session);
+    number(s,"dropped",state.dropped);
+    number(s,"overwritten",state.overwritten);
+    flag(s,"flash_failed",state.failed);
+    flag(s,"pending",state.dirty);
+    if(!before){
+        s+=",\"sources\":[";
+        for(unsigned i=0;i<=Global;++i){
+            if(i)s+=',';
+            s+='[';quote(s,diaglog::name(i));s+=',';
+            s+=std::to_string(unsigned(setting(i)));s+=']';
+        }
+        s+=']';
+    }
+    constexpr unsigned limit=12;
+    Record rows[limit+1];
+    unsigned n=diaglog::read(rows,limit+1,before);
+    s+=",\"events\":[";
+    for(unsigned i=0;i<n && i<limit;++i){
+        const auto& row=rows[i];
+        if(i)s+=',';
+        s+="{\"boot\":"+std::to_string(row.session);
+        s+=",\"uptime_ms\":"+std::to_string(row.ms);
+        number(s,"source",row.source);
+        number(s,"level",unsigned(row.level));
+        field(s,"message",diaglog::message(row.event));
+        number(s,"duration_ms",row.duration);
+        s+='}';
+    }
+    s+="],\"next\":"+std::to_string(n>limit?rows[limit-1].seq:0)+"}";
+    return r;
+}
 PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{\"reset\":";quote(s,d.reset_reason);number(s,"cpu_mhz",d.cpu_mhz);flag(s,"cpu_auto",cpuAutomaticEnabled());number(s,"max_ui_gap_ms",d.max_ui_gap_ms);number(s,"scroll_frames",d.scroll_frames);number(s,"scroll_gap_ms",d.scroll_gap_ms);number(s,"scroll_max_gap_ms",d.scroll_max_gap_ms);number(s,"scroll_slow_gaps",d.scroll_slow_gaps);number(s,"scroll_render_ms",d.scroll_render_ms);number(s,"scroll_max_render_ms",d.scroll_max_render_ms);number(s,"scroll_refresh_ms",d.scroll_refresh_ms);number(s,"scroll_max_refresh_ms",d.scroll_max_refresh_ms);number(s,"scroll_layout_ms",d.scroll_layout_ms);number(s,"scroll_max_layout_ms",d.scroll_max_layout_ms);number(s,"scroll_display_ms",d.scroll_display_ms);number(s,"scroll_max_display_ms",d.scroll_max_display_ms);number(s,"scroll_other_ms",d.scroll_other_ms);number(s,"scroll_max_other_ms",d.scroll_max_other_ms);number(s,"scroll_gap_samples",d.scroll_gap_samples);number(s,"handler_refresh_ms",d.handler_refresh_ms);number(s,"handler_max_refresh_ms",d.handler_max_refresh_ms);number(s,"handler_other_ms",d.handler_other_ms);number(s,"handler_max_other_ms",d.handler_max_other_ms);auto display=qspi_display_stats();number(s,"qspi_dma_band_bytes",QspiPipeline::capacity);number(s,"qspi_render_strip_limit_bytes",QspiPipeline::render_capacity);number(s,"qspi_flushes",display.flushes);number(s,"qspi_completed",display.completed);number(s,"qspi_dropped",display.dropped);number(s,"qspi_dropped_paused",display.dropped_paused);number(s,"qspi_dropped_unavailable",display.dropped_unavailable);number(s,"qspi_dropped_invalid",display.dropped_invalid);number(s,"qspi_dropped_failed",display.dropped_failed);number(s,"qspi_timeouts",display.timeouts);number(s,"qspi_errors",display.errors);number(s,"qspi_recoveries",display.recoveries);number(s,"qspi_max_submit_us",display.max_submit_us);number(s,"qspi_max_wait_us",display.max_wait_us);number(s,"qspi_max_transfer_us",display.max_transfer_us);number(s,"qspi_max_queue_to_reap_us",display.max_transfer_us);number(s,"qspi_pixel_kib",display.bytes/1024);number(s,"stalls",d.stalls);number(s,"slice_overruns",d.slice_overruns);number(s,"ui_stack",d.ui_stack);number(s,"max_slice_ms",d.max_slice_ms);auto sd=storage_stats();field(s,"sd_lifecycle",storage_state_name(sd.state));number(s,"sd_generation",sd.media_generation);number(s,"sd_local_users",sd.local_users);number(s,"sd_usb_users",sd.usb_users);flag(s,"sd_upload_reserved",sd.upload_reserved);flag(s,"sd_usb_handover",sd.usb_handover_pending);number(s,"sd_mounts",sd.mounts);number(s,"sd_ejects",sd.ejects);number(s,"sd_removals",sd.removals);number(s,"sd_priority_advances",sd.priority_advances);number(s,"sd_background_jobs",sd.priority_dispatched[0]);number(s,"sd_normal_jobs",sd.priority_dispatched[1]);number(s,"sd_interactive_jobs",sd.priority_dispatched[2]);number(s,"sd_critical_jobs",sd.priority_dispatched[3]);number(s,"sd_allocation_failures",sd.allocation_failures);number(s,"sd_pending",sd.pending);number(s,"sd_failures",sd.failed);number(s,"sd_max_job_ms",sd.max_job_ms);number(s,"sd_timing_samples",sd.timing_samples);number(s,"sd_max_wait_ms",sd.max_wait_ms);number(s,"sd_peak_pending",sd.peak_pending);number(s,"sd_peak_bytes",sd.peak_bytes);number(s,"sd_avg_wait_ms",sd.timing_samples?sd.total_wait_ms/sd.timing_samples:0);number(s,"sd_avg_job_ms",sd.timing_samples?sd.total_job_ms/sd.timing_samples:0);s+=",\"sd_write_bytes\":"+std::to_string(sd.write_bytes)+",\"sd_write_elapsed_ms\":"+std::to_string(sd.write_elapsed_ms);number(s,"sd_write_calls",sd.write_calls);number(s,"sd_write_failures",sd.write_failures);flag(s,"sd_media",sd.media);flag(s,"sd_usb",sd.usb_owned);auto radio=radio_manager_stats();field(s,"radio_job",radio_job_name(radio.job));field(s,"radio_failure",radio_failure_name(radio.last_failure));field(s,"radio_stage",radio.last_stage);number(s,"radio_rejections",radio.rejected);number(s,"radio_lock_timeouts",radio.lock_timeouts);auto power=power_lifecycle_stats();field(s,"power_stage",power_stage_name(power.stage));number(s,"power_blockers",power.blockers);number(s,"light_entries",power.light_entries);number(s,"light_aborts",power.light_aborts);s+=",\"stages\":[";
     for(unsigned i=0;i<unsigned(DiagStage::Count);++i){if(i)s+=',';s+="{\"name\":";quote(s,diagnostics_stage_name(DiagStage(i)));number(s,"last_ms",d.timings[i].last);number(s,"max_ms",d.timings[i].maximum);number(s,"count",d.timings[i].count);s+='}';}
     s+=']';flag(s,"lvgl_timer_trace",diagnostics_lvgl_timer_trace_available());
@@ -395,7 +434,7 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
     if(pin_lock_active()||power_shutting_down()||!webpanel_is_running())return reply(403,"Panel unavailable");
     if(!path||body.size()>LAYOUT_MAX_BYTES||body.find('\0')!=std::string::npos)return reply(400,"Invalid request");
     if(webpanel_access()==PanelAccess::ViewOnly){
-        bool allowed=!post&&(!strcmp(path,"/api/status")||!strcmp(path,"/api/memory")||!strcmp(path,"/api/diagnostics")||!strcmp(path,"/api/network")||!strcmp(path,"/api/screen/frame")||!strncmp(path,"/api/screen/frame/",18));
+        bool allowed=!post&&(!strcmp(path,"/api/status")||!strcmp(path,"/api/memory")||!strcmp(path,"/api/diagnostics")||!strcmp(path,"/api/logs")||!strncmp(path,"/api/logs/page/",15)||!strcmp(path,"/api/network")||!strcmp(path,"/api/screen/frame")||!strncmp(path,"/api/screen/frame/",18));
         allowed=allowed||(post&&(!strcmp(path,"/api/screen/start")||!strcmp(path,"/api/screen/stop")));
         if(!allowed)return reply(403,"View-only session");
     }
@@ -403,6 +442,18 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
     if(!strncmp(path,"/api/maps/",10))return panel_maps_dispatch(post,path,body);
     if(!strncmp(path,"/api/data/",10))return panel_data_dispatch(post,path,body);
     unsigned n=0;
+    if(!post&&!strcmp(path,"/api/logs"))return log_page(0);
+    if(!post&&!strncmp(path,"/api/logs/page/",15)){
+        if(!numeric(path+15,UINT32_MAX,n)||!n)return reply(400,"Invalid log cursor");
+        return log_page(n);
+    }
+    if(post&&!strcmp(path,"/api/logs/level")){
+        auto split=body.find('=');
+        unsigned level;
+        if(split==std::string::npos || !numeric(body.substr(0,split),diaglog::Global,n) ||
+           !numeric(body.substr(split+1),n==diaglog::Global?5:6,level))return reply(400,"Invalid logging level");
+        return diaglog::configure(n,diaglog::Level(level))?reply(200,"Saved"):reply(503,"Logging settings unavailable");
+    }
     if(post&&!strcmp(path,"/api/gps/manual")){
         if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
         if(body=="1")return reply(gps_manager_acquire(GpsClient::Manual)?200:409,"Manual GPS lease");
@@ -598,7 +649,13 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
 }
 
 PanelReply panel_api_dispatch(bool post,const char* path,const std::string& body){
+    const uint32_t started=millis();
     auto r=dispatch_impl(post,path,body);
+    if(path && strncmp(path,"/api/logs",9)){
+        if(r.status>=500) CALLISTO_LOG(ToolId::Panel, Error, PanelRequest, millis()-started);
+        else if(r.status>=400) CALLISTO_LOG(ToolId::Panel, Warning, PanelRequest, millis()-started);
+        else CALLISTO_LOG(ToolId::Panel, Debug, PanelRequest, millis()-started);
+    }
     if(post&&path&&r.status>=200&&r.status<300&&strncmp(path,"/api/screen/",12)&&
        strcmp(path,"/api/data/browse")&&strncmp(path,"/api/data/read",14)&&
        strncmp(path,"/api/data/upload/chunk",22)&&strcmp(path,"/api/data/vault/list")&&

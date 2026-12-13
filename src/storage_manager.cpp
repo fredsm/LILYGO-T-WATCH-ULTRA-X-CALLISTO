@@ -1,3 +1,4 @@
+#include "diagnostic_log.h"
 #include "crash_history.h"
 #include "task_policy.h"
 #include "storage_manager.h"
@@ -143,6 +144,9 @@ bool run_one(){
         tw_memory::record_stack_headroom(MemoryOwner::Storage,stack_bytes);
 #endif
     }
+    if(!execute) CALLISTO_LOG(diaglog::Storage, Warning, StorageCancelled);
+    else if(!ok) CALLISTO_LOG(diaglog::Storage, Error, StorageJob, millis()-start);
+    else CALLISTO_LOG(diaglog::Storage, Debug, StorageJob, millis()-start);
     if(job.completion)job.completion(execute&&ok);
     if(execute)crash_storage_done();
     {Guard guard(mux);active=false;active_owner=Owner{};}
