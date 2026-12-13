@@ -80,8 +80,17 @@ uint32_t credit_generation=0,credit_epoch=0;
 bool credit_valid=false;
 char credit[384]{};
 char credit_name[map_name_capacity]{};
+// Worker-only attribution cache, scoped to the media and map selection.
+struct CreditEntry {char path[scope_path_capacity]{};char text[384]{};};
+CreditEntry* credits=nullptr;unsigned credit_next=0;uint32_t credits_generation=0,credits_revision=0;
+void reset_credits(){std::free(credits);credits=nullptr;credit_next=0;}
 void append_credit(const char* path){
-    char text[384]{};{StorageAccess lease;if(lease)read_map_attribution(text,sizeof(text),path,false);}
+    char text[384]{};
+    if(credits)for(unsigned i=0;i<8;++i)if(!std::strcmp(credits[i].path,path)){std::memcpy(text,credits[i].text,sizeof(text));goto have_credit;}
+    {StorageAccess lease;if(!lease)return;read_map_attribution(text,sizeof(text),path,false);}
+    if(!credits){auto* p=storage_allocate(8*sizeof(CreditEntry));if(p){credits=static_cast<CreditEntry*>(p);for(unsigned i=0;i<8;++i)new(credits+i) CreditEntry{};}}
+    if(credits&&*text){auto& e=credits[credit_next++%8];std::snprintf(e.path,sizeof(e.path),"%s",path);std::memcpy(e.text,text,sizeof(text));}
+    have_credit:
     if(!*text||std::strstr(result.attribution,text))return;
     size_t used=std::strlen(result.attribution);if(used&&used+3<sizeof(result.attribution)){std::memcpy(result.attribution+used," | ",3);used+=3;}
     if(used<sizeof(result.attribution)-1)std::snprintf(result.attribution+used,sizeof(result.attribution)-used,"%s",text);
@@ -146,6 +155,7 @@ bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     const auto& job=*static_cast<const Request*>(payload);
     if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
+    if(credits_generation!=job.generation||credits_revision!=scope_revision.load()){reset_credits();credits_generation=job.generation;credits_revision=scope_revision.load();}
     begin_pmtiles_cache(job.generation,submitted_session);
     if(job.scoped){result.status=scoped_tile(job);return true;}
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
@@ -179,7 +189,7 @@ bool load(const char*,const void* payload,size_t bytes){
 }
 void complete(bool ok){
     if(!ok)result.status=TileStatus::Cancelled;
-    if(submitted_session!=cache_session.load(std::memory_order_acquire))clear_pmtiles_cache();
+    if(submitted_session!=cache_session.load(std::memory_order_acquire)){clear_pmtiles_cache();reset_credits();}
     done.store(true,std::memory_order_release);
 }
 }
@@ -230,7 +240,7 @@ void cancel_tiles(){
     epoch.fetch_add(1,std::memory_order_acq_rel);
     TileResult discard;
     if(poll_tile(discard))std::free(discard.pixels);
-    if(!pending)clear_pmtiles_cache();
+    if(!pending){clear_pmtiles_cache();reset_credits();}
 }
 void supersede_tile(){
     epoch.fetch_add(1,std::memory_order_acq_rel);
