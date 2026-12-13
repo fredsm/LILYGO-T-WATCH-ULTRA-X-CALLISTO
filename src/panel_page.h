@@ -82,7 +82,7 @@ function panelFetch(path,body,key=token,timeout=15000){
     if(queued>=3)return Promise.reject(Error("Watch busy; wait for the current request"));queued++;let next=requestTail.then(run,run).finally(()=>queued--);requestTail=next.catch(()=>{});return next;
 }
 function proxyError(r){return r.status===502||r.status===504?'Proxy '+r.status+' · Check the watch is running in LAN mode and the upstream uses HTTPS.':r.status===503&&(r.headers.get('content-type')||'').includes('text/html')?'Proxy 503 · Watch unavailable; check the upstream.':null}
-async function request(path,body){let r=await panelFetch(path,body);let upstream=proxyError(r);if(upstream)throw Error(upstream);if(r.ok&&(r.headers.get('content-type')||'').includes('application/octet-stream'))return {code:r.status,value:await r.arrayBuffer()};let t=await r.text();let isJson=(r.headers.get('content-type')||'').includes('json'),v=isJson?JSON.parse(t):t;if(!r.ok){if(r.status===401)logout();throw Error(v?.message||t||r.status)}return {code:r.status,value:v}}
+async function request(path,body){let r=await panelFetch(path,body);let upstream=proxyError(r);if(upstream)throw Error(upstream);if(r.ok&&(r.headers.get('content-type')||'').includes('application/octet-stream'))return {code:r.status,value:await r.arrayBuffer()};let t=await r.text();let isJson=(r.headers.get('content-type')||'').includes('json'),v=isJson?JSON.parse(t):t;if(!r.ok){if(r.status===401)logout();throw Object.assign(Error(v?.message||t||r.status),{httpStatus:r.status})}return {code:r.status,value:v}}
 let currentJob='',transferCanceled=false;
 async function approve(kind,target){await request('data/authorize',[kind,target].map(encodeURIComponent).join('\n'));msg.textContent='Confirm the PIN on your watch';for(let i=0;i<120;i++){await new Promise(r=>setTimeout(r,1000));let state=await api('data/approval');if(state==='granted')return;if(state!=='pending')throw Error('PIN approval denied or expired')}throw Error('PIN approval expired')}
 async function job(path,...args){return jobBody(path,args.map(x=>encodeURIComponent(String(x))).join('\n'))}
@@ -90,7 +90,7 @@ async function jobBody(path,body){
     let start=await request('data/'+path,body),id=String(start.value);
     if(!/^\d+$/.test(id))throw Error('Invalid operation ID');currentJob=id;
     try{for(let deadline=Date.now()+120000;Date.now()<deadline;){if(transferCanceled)throw Error('Transfer cancelled');let r=await request('data/result/'+id);if(r.code!==202)return r.value;await new Promise(resolve=>setTimeout(resolve,path.startsWith('upload/chunk')||path==='upload/binary'?10:200))}throw Error('Operation expired')}
-    catch(e){try{await request('data/cancel',id)}catch(_){}throw e}finally{if(currentJob===id)currentJob=''}
+    catch(e){if(!e.httpStatus||e.httpStatus>=500||transferCanceled){try{await request('data/cancel',id)}catch(_){}}throw e}finally{if(currentJob===id)currentJob=''}
 }
 async function work(fn,refresh=true){if(busy)return;busy=true;let failure='';try{await fn();msg.textContent='Completed'}catch(e){failure=e.message;msg.textContent=failure}finally{busy=false;transferCanceled=false}if(refresh&&!failure)await render()}
 function joined(p,n){return p==='/'?'/'+n:p+'/'+n}
@@ -112,8 +112,11 @@ function uploadCRC32(bytes){return (~uploadCRCState(bytes))>>>0}
 async function prefixCRC(file,end){let crc=0xffffffff;for(let off=0;off<end;off+=262144){if(transferCanceled)throw Error('Transfer cancelled');crc=uploadCRCState(new Uint8Array(await file.slice(off,Math.min(end,off+262144)).arrayBuffer()),crc)}return crc}
 async function uploadFingerprint(file){
  if(!crypto.subtle)throw Error('Secure browser context required for recovery');
- let edge=65536,head=file.slice(0,edge),tail=file.slice(Math.max(0,file.size-edge));
- let bytes=await new Blob([String(file.size)+'\n',head,tail]).arrayBuffer();
+ let edge=65536,head,tail;
+ try{head=new Uint8Array(await file.slice(0,edge).arrayBuffer());tail=new Uint8Array(await file.slice(Math.max(0,file.size-edge)).arrayBuffer())}
+ catch(e){throw Error('Cannot read selected source file. Reselect it or copy it to local storage: '+e.message)}
+ let prefix=new TextEncoder().encode(String(file.size)+'\n'),bytes=new Uint8Array(prefix.length+head.length+tail.length);
+ bytes.set(prefix);bytes.set(head,prefix.length);bytes.set(tail,prefix.length+head.length);
  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function showTransferDiagnostics(){
@@ -131,7 +134,7 @@ async function uploadFile(file,path,overwrite=false){
  uploadPauseRequested=false;uploadResumeRequested=false;
  let report=s=>{if(!transferCanceled&&!uploadPauseRequested)uploadProgress(s.written,file.size,t0,s.received,s.inflight)};
  $('upload-progress').hidden=false;$('upload-pause').hidden=!binary;$('upload-pause').disabled=false;$('upload-pause').textContent='Pause';$('upload-name').textContent=file.name;$('upload-cancel').disabled=false;$('upload-bar').value=0;$('upload-detail').textContent='Preparing upload';
- try{if(binary){let fingerprint=await uploadFingerprint(file);try{offset=Number(await job('upload/probe',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset');$('upload-detail').textContent='Verifying recovered prefix';crc=await prefixCRC(file,offset);let resumed=Number(await job('upload/recover',path,file.size,fingerprint,offset,(~crc)>>>0));if(resumed!==offset)throw Error('Recovery offset changed')}catch(e){if(e.message!=='No matching recovery checkpoint')throw e;await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
+ try{if(binary){stage='source fingerprint';let fingerprint=await uploadFingerprint(file);stage='recovery lookup';try{offset=Number(await job('upload/probe',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset');$('upload-detail').textContent='Verifying recovered prefix';crc=await prefixCRC(file,offset);let resumed=Number(await job('upload/recover',path,file.size,fingerprint,offset,(~crc)>>>0));if(resumed!==offset)throw Error('Recovery offset changed')}catch(e){if(e.message!=='No matching recovery checkpoint')throw e;stage='begin';await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
     stage='write';uploadProgress(offset,file.size,t0);
     for(let off=offset,blockIndex=0;off<file.size;off+=block,++blockIndex){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
       if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'\n';await request('data/upload/binary',new Blob([header,payload]));if(blockIndex%2===1||uploadPauseRequested)await drainBinary(report);
@@ -205,10 +208,20 @@ async function filesView(){
  view.append(button('Edit protected settings file',()=>work(async()=>{await approve('file','/Settings/settings.txt');let size=await job('stat','/Settings/settings.txt');await editTextFile('/Settings/settings.txt',Number(size))},false)));
  view.append(button('Cancel current transfer',()=>{if(busy){transferCanceled=true;if(currentJob)request('data/cancel',currentJob).catch(()=>{})}}),node('p','Browse ordinary folders from the card root. Private system directories, credentials and sensitive card data remain protected. USB storage is exclusive; safely eject before returning to Panel.', 'muted'));
  if(!st.accepting||st.busy||st.approval){view.append(button('Refresh status',render));return}
+ let recoveryBox=node('section',undefined,'card');view.append(recoveryBox);
+ recoveryBox.append(node('h3','Upload recovery'),button('Check interrupted upload',()=>work(async()=>{await render()},false)));
+ try{
+    let s=await job('upload/recovery-status','/');
+    if(s.exists){
+       recoveryBox.append(node('p',s.active?'Upload currently active':s.valid?'Interrupted upload: '+s.target:'Invalid upload checkpoint','danger'));
+       if(s.valid)recoveryBox.append(node('p',fmtBytes(s.bytes)+' / '+fmtBytes(s.total)+(s.resumable?' — select the original file in its destination folder to resume':' — recovery data is incomplete')));
+       if(!s.active)recoveryBox.append(button('Discard interrupted upload',()=>{if(confirm('Discard only the staged upload and recovery metadata? Existing destination files will not be deleted.'))work(()=>job('upload/recovery-clear','/',s.generation,s.valid?'DISCARD '+s.target:'DISCARD INVALID CHECKPOINT'))}));
+    }else recoveryBox.append(node('p','No interrupted upload.'));
+ }catch(e){recoveryBox.append(node('p','Recovery status unavailable: '+e.message,'danger'))}
  let data;try{data=await job('browse',folder,filePage)}catch(e){view.append(node('p',e.message),button('Return to root',()=>{folder='/';filePage=0;render()}));return}
  let crumbs=node('div');let go=p=>{folder=p;filePage=0;render()};crumbs.append(button('SD root',()=>go('/')));let path='';for(let part of folder.split('/').filter(Boolean)){path+='/'+part;let target=path;crumbs.append(button(part,()=>go(target)))}view.append(node('h3','Files · '+folder),crumbs,button('Up',()=>go(parent(folder))),button('Refresh folder',render));
  let file=node('input');file.type='file';file.multiple=true;let replace=node('input');replace.type='checkbox';let overwriteLabel=node('label','Allow overwrite (confirmation required)');overwriteLabel.prepend(replace);
- view.append(button('Transfer diagnostics',()=>work(showTransferDiagnostics,false)),button('Discard interrupted upload',()=>work(async()=>{let name=prompt('Destination filename of interrupted upload');if(!name||!confirm('Discard partial upload for '+name+'?'))return;await job('upload/discard',joined(folder,name))})),file,overwriteLabel,button('Upload selected files',()=>work(async()=>{if(!file.files.length)throw Error('Select files');if(replace.checked&&!confirm('Overwrite existing files with the selected uploads?'))throw Error('Cancelled');let queue=Array.from(file.files),dest=folder,allow=replace.checked;for(let i=0;i<queue.length;i++){let f=queue[i];msg.textContent='File '+(i+1)+' of '+queue.length+': '+f.name;await uploadFile(f,joined(dest,f.name),allow)}})));
+ view.append(button('Transfer diagnostics',()=>work(showTransferDiagnostics,false)),file,overwriteLabel,button('Upload selected files',()=>work(async()=>{if(!file.files.length)throw Error('Select files');if(replace.checked&&!confirm('Overwrite existing files with the selected uploads?'))throw Error('Cancelled');let queue=Array.from(file.files),dest=folder,allow=replace.checked;for(let i=0;i<queue.length;i++){let f=queue[i];msg.textContent='File '+(i+1)+' of '+queue.length+': '+f.name;await uploadFile(f,joined(dest,f.name),allow)}})));
  if(folder.toLowerCase()!=='/backups'){
     view.append(button('New folder',()=>{let n=prompt('Folder name');if(n)work(()=>job('mkdir',joined(folder,n)))}),button('New empty file',()=>{let n=prompt('File name');if(n)work(()=>job('create',joined(folder,n)))}));
  }
