@@ -104,6 +104,18 @@ int main(){
     for(uint32_t lba=2;lba<=128;++lba)CHECK(window.read(buf.data(),lba,512,one,many)==S::Single);
     CHECK(window.cooldown==0);
     CHECK(window.read(buf.data(),129,512,one,many)==S::Batch);
+    CHECK(window.batch_sectors==4&&window.cached_sectors==0);
+    CHECK(window.read(buf.data(),130,512,one,many)==S::Cache);
+    CHECK(window.cached_sectors==1);window.invalidate();CHECK(window.unused_sectors==2);
+    window=UsbSdReadWindow{};
+    CHECK(window.read(buf.data(),0,512,one,many)==S::Single);
+    CHECK(window.read(buf.data(),1,512,one,many)==S::Batch&&batch_size==4);
+    CHECK(window.read(buf.data(),20,512,one,many)==S::Single);
+    CHECK(window.read(buf.data(),21,512,one,many)==S::Batch&&batch_size==4);
+    CHECK(window.read(buf.data(),40,512,one,many)==S::Single);
+    CHECK(window.read(buf.data(),41,512,one,many)==S::Batch&&batch_size==2);
+    CHECK(window.read(buf.data(),42,512,one,many)==S::Cache);
+    CHECK(window.read(buf.data(),43,512,one,many)==S::Batch&&batch_size==4);
     UsbSdClockRecovery recovery;
     for(unsigned i=0;i<255;++i)CHECK(recovery.success(2000000,0,512)==2000000);
     CHECK(recovery.success(2000000,0,512)==4000000);
