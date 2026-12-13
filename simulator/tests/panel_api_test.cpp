@@ -310,6 +310,12 @@ int main(){
     CHECK(job("upload/chunk",recover+"\n0\n31323334").status==200);
     CHECK(job("upload/pause",recover).body=="4");
     CHECK(!SD.exists(recover.c_str()));
+    CHECK(job("upload/recovery-status","/").body.find("\"resumable\":true")!=std::string::npos);
+    CHECK(SD.rename("/Panel/.upload.tmp","/Panel/staged-test.bin"));
+    CHECK(SD.mkdir("/Panel/.upload.tmp"));
+    CHECK(job("upload/recovery-status","/").body.find("\"resumable\":false")!=std::string::npos);
+    sim_sd_dirs.erase("/Panel/.upload.tmp");
+    CHECK(SD.rename("/Panel/staged-test.bin","/Panel/.upload.tmp"));
     CHECK(job("upload/probe",recover+"\n9\n"+fingerprint).body=="4");
     CHECK(job("upload/recover",recover+"\n9\n"+fingerprint+"\n4\n0").status==409);
     CHECK(job("upload/recover",recover+"\n9\n"+fingerprint+"\n4\n2615402659").body=="4");

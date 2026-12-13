@@ -335,7 +335,15 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     if(j.op==Op::UploadHistory)return read_transfer_history();
     if(j.op==Op::UploadRecoveryStatus&&a.size()==1&&a[0]=="/"){
         Upload saved;bool exists=recovery_exists(),valid=exists&&load_upload_checkpoint(saved);
-        auto f=SD.open(staging,FILE_READ);bool staged=bool(f)&&!f.isDirectory();size_t actual=staged?f.size():0;f.close();
+        auto f=SD.open(staging,FILE_READ);
+#ifdef TWATCH_SIMULATOR
+        // Mock SD.open returns file handles only. Directories live in a separate set.
+        const bool staged=bool(f)&&!directory(staging);
+#else
+        const bool staged=bool(f)&&!f.isDirectory();
+#endif
+        const size_t actual=staged?f.size():0;
+        f.close();
         PanelReply r;r.body="{\"exists\":";r.body+=exists?"true":"false";
         json_boolean(r.body,"valid",valid);json_boolean(r.body,"active",upload_reservation.load()!=0);
         json_boolean(r.body,"resumable",valid&&staged&&actual>=saved.bytes&&actual<=saved.total);
