@@ -103,6 +103,19 @@ class PatchTest(unittest.TestCase):
                 patch.patch_sd_bulk_api(root)
                 patch.patch_sd_write_protocol(root)
                 self.assertEqual(first, {name: (root / name).read_text() for name in sources})
+            disk = first["sd_diskio.cpp"]
+            self.assertEqual(disk.count("if (uint8_t(token) == 0xFE)"), 1)
+            self.assertIn("if (local && res != RES_OK)", disk)
+            self.assertIn("twatch_local_sd_failure(count > 1, failure)", disk)
+            self.assertIn("uint32_t(millis() - started) < 100)", disk)
+            self.assertIn("uint32_t(millis() - programming) < 1000)", disk)
+            # Cached builds contain the old raw-only guard. Upgrade without
+            # duplicating the wait loops or changing the raw completion checks.
+            cached = disk.replace("if (uint8_t(token) == 0xFE)",
+                                  "if (!card->base_path && token == 0xFE)")
+            (root / "sd_diskio.cpp").write_text(cached)
+            patch.patch_sd_write_protocol(root)
+            self.assertEqual(disk, (root / "sd_diskio.cpp").read_text())
             # Reproduce the previous script's two duplicate insertions.
             for name, old, new in raw:
                 if old in ("void SDFS::end()", "static ardu_sdcard_t* s_cards[FF_VOLUMES] = { NULL };"):

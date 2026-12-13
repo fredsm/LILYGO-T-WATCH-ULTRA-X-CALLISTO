@@ -139,6 +139,15 @@ int main(){
     CHECK(find_label(lv_screen_active(),"No baseline captured"));
     diagnostics_reset();finish();snap=diagnostics_snapshot();CHECK(snap.ready&&snap.history_count==0&&snap.stalls==0);
     using namespace diaglog;
+    Record failure{};
+    char description[80];
+    failure.event=Event::SdSingleWrite;
+    failure.detail_id=13;
+    CHECK(strstr(describe(failure,description,sizeof(description)),"write rejected (0x0D)"));
+    failure.detail_id=33;
+    CHECK(strstr(describe(failure,description,sizeof(description)),"busy timeout"));
+    failure.detail_id=0xff;
+    CHECK(strstr(describe(failure,description,sizeof(description)),"no token captured"));
     const auto mapId=unsigned(ToolId::Map);
     CHECK(diaglog::status().ready && setting(Global)==Level::Warning);
     CHECK(!configure(Global,Level::Inherit)&&!configure(Global+1,Level::Off));

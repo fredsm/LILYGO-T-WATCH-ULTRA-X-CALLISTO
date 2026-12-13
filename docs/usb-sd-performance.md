@@ -42,3 +42,9 @@ wall-clock time until the drive appears and a representative file-copy
 time. Record SPI clock, R/W/Err/Late, Ready, First read, C and B. A failed
 batch alone is not an SD transport error; a failed demand read is.
 If reliability regresses, flash the known-good baseline.
+
+## Mounted SD write validation
+
+The mounted filesystem now uses the same bounded single-block response and programming waits as raw USB. The driver holds chip select while waiting up to 100 ms for a response and up to 1,000 ms for busy release after acceptance. Failure returns to the caller without a second write attempt. The multi-block transfer sequence, USB clock ceilings and USB ownership rules are unchanged.
+
+Verify on a backed-up card. Test root and nested folder creation after cold boot, run the small SD Manager read/write check, then repeat after a clean USB eject and watch remount. Check device logs and verify persistence after reboot. Record results separately from simulator tests.

@@ -88,14 +88,35 @@ const char* message(Event event){
         "Initialize after format","Repair Maps folders","Submitting initialization","Folder worker started",
         "Maintenance busy","Recovery guard unavailable","Request allocation failed","Initialization rejected",
         "Initialization cancelled","Folders verified","Folder initialization failed",
-        "Folder verified","Folder created","File blocks folder","Create failed","Directory verification failed"
+        "Folder verified","Folder created","File blocks folder","Create failed","Directory verification failed",
+        "SD single write","SD multi write","Test file open failed","Test write incomplete",
+        "Test readback mismatch","Test cleanup failed",
+        "mkdir FR_DISK_ERR (1)","mkdir FR_INT_ERR (2)","mkdir FR_NOT_READY (3)",
+        "mkdir FR_NO_FILE (4)","mkdir FR_NO_PATH (5)","mkdir FR_INVALID_NAME (6)",
+        "mkdir FR_DENIED (7)","mkdir FR_EXIST (8)","mkdir FR_INVALID_OBJECT (9)",
+        "mkdir FR_WRITE_PROTECTED (10)","mkdir FR_INVALID_DRIVE (11)","mkdir FR_NOT_ENABLED (12)",
+        "mkdir FR_NO_FILESYSTEM (13)","mkdir FR_MKFS_ABORTED (14)","mkdir FR_TIMEOUT (15)",
+        "mkdir FR_LOCKED (16)","mkdir FR_NOT_ENOUGH_CORE (17)","mkdir FR_TOO_MANY_OPEN_FILES (18)",
+        "mkdir FR_INVALID_PARAMETER (19)"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";
 }
+static bool write_fault(Event e){return e==Event::SdSingleWrite||e==Event::SdMultiWrite;}
+static bool valid_detail(Event e,uint8_t id){
+    return write_fault(e)?(id<=33||id==0xff):id<=sd_folders::count;
+}
 const char* describe(const Record& row,char* text,size_t size){
-    if(!row.folder_id)return message(row.event);
-    snprintf(text,size,"%s: %s",message(row.event),sd_folders::path(row.folder_id));
+    if(write_fault(row.event)){
+        const char* why=row.detail_id==32?"response timeout":row.detail_id==33?"busy timeout":
+            row.detail_id==0xff?"no token captured":row.detail_id==5?"failed after acceptance":
+            row.detail_id==11?"CRC rejected":row.detail_id==13?"write rejected":"unexpected response";
+        if(row.detail_id<=31)snprintf(text,size,"%s: %s (0x%02X)",message(row.event),why,unsigned(row.detail_id));
+        else snprintf(text,size,"%s: %s",message(row.event),why);
+        return text;
+    }
+    if(!row.detail_id)return message(row.event);
+    snprintf(text,size,"%s: %s",message(row.event),sd_folders::path(row.detail_id));
     return text;
 }
 void init(){
@@ -137,7 +158,7 @@ void init(){
                   (i==Global?Level::Warning:Level::Inherit);
     if(history)for(unsigned i=0;i<j.count;++i){
         auto& r=j.rows[i];
-        if(r.source>=Sources || r.folder_id>sd_folders::count || r.level<Level::Fatal || r.level>Level::Error || r.event>=Event::Count){
+        if(r.source>=Sources || !valid_detail(r.event,r.detail_id) || r.level<Level::Fatal || r.level>Level::Error || r.event>=Event::Count){
             history=false;
             break;
         }
@@ -171,13 +192,13 @@ bool enabled(unsigned source,Level level){
     if(ceiling==Level::Inherit)ceiling=levels[Global].load();
     return level<=ceiling;
 }
-void write(unsigned source,Level level,Event event,uint32_t duration,uint8_t folder_id){
-    if(!enabled(source,level)||event>=Event::Count||folder_id>sd_folders::count)return;
+void write(unsigned source,Level level,Event event,uint32_t duration,uint8_t detail_id){
+    if(!enabled(source,level)||event>=Event::Count||!valid_detail(event,detail_id))return;
     std::unique_lock<std::mutex> lock(mutex,std::try_to_lock);
     if(!lock){++dropped;return;}
     auto& b=*buffer;
     if(!++b.seq)++b.seq;
-    Record r{b.seq,b.session,timestamp(),duration,uint8_t(source),folder_id,level,event};
+    Record r{b.seq,b.session,timestamp(),duration,uint8_t(source),detail_id,level,event};
     append(b,r);
     if(level<=Level::Error){
         auto& j=b.journal;

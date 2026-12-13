@@ -241,7 +241,16 @@ bool sd_write_raw(uint8_t pdrv, uint8_t* buffer, DWORD sector)""")
 
 
 def patch_sd_write_protocol(root):
-    """Bound response polling and programming completion for raw single writes."""
+    """Bound CMD24 response and programming waits on both mounted and raw SD."""
+    # Upgrade the previous raw-only patch before matching the complete block.
+    disk = root / "sd_diskio.cpp"
+    source = disk.read_text(encoding="utf-8")
+    old_guard = "if (!card->base_path && token == 0xFE) {"
+    if old_guard in source:
+        if source.count(old_guard) != 1:
+            raise RuntimeError(f"Duplicate SD write guards in {disk}")
+        disk.write_text(source.replace(old_guard, "if (uint8_t(token) == 0xFE) {"), encoding="utf-8")
+
     def replace(name, old, new):
         p = root / name
         src = p.read_text(encoding="utf-8")
@@ -259,9 +268,9 @@ uint8_t SDFS::rawWriteToken() { return sdcard_raw_write_token(); }""")
     replace("sd_diskio.cpp", "static uint8_t twatch_sd_fault = 0;", """static uint8_t twatch_sd_fault = 0;
 static uint8_t twatch_sd_write_token = 0xff;
 uint8_t sdcard_raw_write_token() { return twatch_sd_write_token; }""")
-    # A raw-only CMD24 must keep CS asserted through the response and busy period.
-    # Leave the normal FAT and multi-write paths on their existing implementation.
-    replace("sd_diskio.cpp", "    return (card->spi->transfer(0xFF) & 0x1F);", """    if (!card->base_path && token == 0xFE) {
+    # Cast explicitly: the vendor signature uses char, which may be signed.
+    # Multi-block writes retain their own STOP and status handling.
+    replace("sd_diskio.cpp", "    return (card->spi->transfer(0xFF) & 0x1F);", """    if (uint8_t(token) == 0xFE) {
         const uint32_t started = millis();
         uint8_t response = 0xff;
         do {
@@ -297,6 +306,42 @@ uint8_t sdcard_raw_write_token() { return twatch_sd_write_token; }""")
 {
     twatch_sd_fault = 0;
     twatch_sd_write_token = 0xff;""")
+
+    replace("sd_diskio.cpp", '#include "sd_diskio.h"', """#include "sd_diskio.h"
+extern "C" void twatch_local_sd_failure(bool, uint8_t) __attribute__((weak));""")
+    # Record the last multi-block data response without changing CMD25 timing.
+    replace("sd_diskio.cpp", "                token = sdWriteBytes(pdrv, currentBuffer, 0xFC);", """                token = sdWriteBytes(pdrv, currentBuffer, 0xFC);
+                if (card->base_path) twatch_sd_write_token = uint8_t(token);""")
+    # Capture failure details under the bus lock but report only after releasing
+    # it. Never include a sector number or the contents of the write.
+    replace("sd_diskio.cpp", """    AcquireSPI lock(card);
+
+    if (count > 1) {
+        res = sdWriteSectors(pdrv, (const char*)buffer, sector, count) ? RES_OK : RES_ERROR;
+    } else {
+        res = sdWriteSector(pdrv, (const char*)buffer, sector) ? RES_OK : RES_ERROR;
+    }
+    return res;""", """    uint8_t failure = 0xff;
+    const bool local = card->base_path != nullptr;
+    {
+        AcquireSPI lock(card);
+        if (local) {
+            twatch_sd_fault = 0;
+            twatch_sd_write_token = 0xff;
+        }
+        if (count > 1) {
+            res = sdWriteSectors(pdrv, (const char*)buffer, sector, count) ? RES_OK : RES_ERROR;
+        } else {
+            res = sdWriteSector(pdrv, (const char*)buffer, sector) ? RES_OK : RES_ERROR;
+        }
+        if (local && res != RES_OK) {
+            failure = twatch_sd_fault == 9 ? 32 : twatch_sd_fault == 10 ? 33 : twatch_sd_write_token;
+        }
+    }
+    if (local && res != RES_OK) {
+        if (twatch_local_sd_failure) twatch_local_sd_failure(count > 1, failure);
+    }
+    return res;""")
 
 
 try:

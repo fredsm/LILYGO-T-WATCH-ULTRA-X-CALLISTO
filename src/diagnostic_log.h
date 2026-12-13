@@ -11,14 +11,19 @@ enum class Event : uint8_t {
     InvalidTile, GpsClaim, ModeChanged, VaultLocked, Stall, TileRejected, ScreenLoaded, AbnormalBoot,
     InitWatch, InitPanel, InitBoot, InitRemount, InitFormat, InitMaps, InitSubmit, InitWorker,
     InitBusy, InitGuard, InitAllocation, InitRejected, InitCancelled, InitComplete, InitFailed,
-    FolderExists, FolderCreated, FolderConflict, FolderCreateFailed, FolderVerifyFailed, Count
+    FolderExists, FolderCreated, FolderConflict, FolderCreateFailed, FolderVerifyFailed,
+    SdSingleWrite, SdMultiWrite, SdTestOpen, SdTestWrite, SdTestRead, SdTestCleanup,
+    // FatFs FRESULT 1..19 in order. Keep the journal IDs stable.
+    MkDisk, MkInternal, MkNotReady, MkNoFile, MkNoPath, MkName, MkDenied, MkExists,
+    MkObject, MkProtected, MkDrive, MkDisabled, MkFilesystem, MkAborted, MkTimeout,
+    MkLocked, MkMemory, MkHandles, MkParameter, Count
 };
 constexpr unsigned Storage=TOOL_CATALOG_COUNT, Tools=Storage+1, Addons=Tools+1, Sources=Addons+1, Global=Sources;
 constexpr unsigned Capacity=128, Retained=12;
 struct Record {
     uint32_t seq, session, ms, duration;
     // Previously a little-endian uint16_t source. Old entries have folder ID zero.
-    uint8_t source, folder_id;
+    uint8_t source, detail_id; // required folder ID or write-response detail by event
     Level level;
     Event event;
 };
@@ -38,7 +43,7 @@ const char* describe(const Record& row,char* text,size_t size);
 Level setting(unsigned source);
 bool configure(unsigned source, Level level);
 bool enabled(unsigned source, Level level);
-void write(unsigned source, Level level, Event event, uint32_t duration=0,uint8_t folder_id=0);
+void write(unsigned source, Level level, Event event, uint32_t duration=0,uint8_t detail_id=0);
 Status status();
 // Copy newest first. Zero cursor starts at the newest record.
 unsigned read(Record* out,unsigned limit,uint32_t before=0,unsigned source=Global,Level through=Level::Debug);

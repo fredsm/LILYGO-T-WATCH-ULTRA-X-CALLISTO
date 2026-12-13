@@ -16,11 +16,20 @@
 #include <string.h>
 #ifdef TWATCH_SIMULATOR
 #include <mutex>
+#include <string>
 #include <thread>
 #else
 #include <esp_heap_caps.h>
+#include <ff.h>
+#include "sd_drive.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+
+// Called after the patched driver releases SPI, including on failed FAT metadata writes.
+extern "C" void twatch_local_sd_failure(bool multi,uint8_t detail){
+    diaglog::write(unsigned(ToolId::Sd),diaglog::Level::Error,
+        multi?diaglog::Event::SdMultiWrite:diaglog::Event::SdSingleWrite,0,detail);
+}
 #endif
 
 namespace {
@@ -170,14 +179,38 @@ bool usage_job(const char*,const void*,size_t){
     return total!=0;
 }
 // Only called with a storage lease, exclusive maintenance, or sole mount ownership.
-diaglog::Event ensure_folder(const char* path){
+diaglog::Event ensure_folder(const char* path,bool create_only=false){
     using diaglog::Event;
     const bool existed=SD.exists(path);
-    if(!existed && !SD.mkdir(path))return Event::FolderCreateFailed;
+    if(create_only&&existed)return Event::MkExists;
 #ifdef TWATCH_SIMULATOR
+    if(!existed){
+        std::string parent(path);
+        parent.resize(parent.rfind('/'));
+        if(!parent.empty()&&!sim_sd_dirs.count(parent))return Event::MkNoPath;
+        if(!SD.mkdir(path))return Event::FolderCreateFailed;
+    }
     if(sim_sd_files.count(path))return Event::FolderConflict;
     if(!sim_sd_dirs.count(path))return Event::FolderVerifyFailed;
 #else
+    if(!existed){
+        // VFS mkdir discards the FatFs result. Use the already-mounted SD drive
+        // under the same ownership, with no remount or second write attempt.
+        const auto drive=SdDriveAccess::drive(SD);
+        if(drive>=FF_VOLUMES||drive>9)return Event::MkDrive;
+        char qualified[2+255+1];
+        if(strlen(path)>255)return Event::MkName;
+        qualified[0]=char('0'+drive);
+        qualified[1]=':';
+        strcpy(qualified+2,path);
+        static_assert(FR_DISK_ERR==1 && FR_INVALID_PARAMETER==19,"Check FatFs error numbering");
+        const FRESULT result=f_mkdir(qualified);
+        if(result!=FR_OK){
+            if(result>=FR_DISK_ERR&&result<=FR_INVALID_PARAMETER)
+                return Event(unsigned(Event::MkDisk)+unsigned(result)-unsigned(FR_DISK_ERR));
+            return Event::FolderCreateFailed;
+        }
+    }
     auto file=SD.open(path,FILE_READ);
     if(!file)return Event::FolderVerifyFailed;
     const bool directory=file.isDirectory();
@@ -488,6 +521,17 @@ bool storage_submit_browser_owned(void* data,size_t bytes,StorageJobFn fn,uint32
     return submit_tracked_owned(data,bytes,fn,expected_generation,false);
 }
 StorageMaintenance storage_maintenance_status(){Guard guard(mux);return maintenance;}
+const char* storage_create_folder(const char* path){
+    if(!path||path[0]!='/'||!path[1])return "Invalid SD folder";
+    StorageAccess access;
+    if(!access)return "SD unavailable";
+    const auto started=millis();
+    const auto event=ensure_folder(path,true);
+    const bool ok=event==diaglog::Event::FolderCreated;
+    // Manual names are private. Only built-in folders have a diagnostic ID.
+    diaglog::write(unsigned(ToolId::Sd),ok?diaglog::Level::Info:diaglog::Level::Error,event,millis()-started);
+    return ok?nullptr:diaglog::message(event);
+}
 bool storage_initialize_folders_exclusive(sd_folders::Report* report){
     bool allowed;
     {Guard guard(mux);allowed=maintenance.exclusive&&active&&media;}

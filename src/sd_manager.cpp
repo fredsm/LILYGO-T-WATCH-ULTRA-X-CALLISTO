@@ -14,6 +14,7 @@
 #include <map>
 #else
 #include <ff.h>
+#include "sd_drive.h"
 #endif
 
 namespace {
@@ -101,14 +102,6 @@ bool rename_entry(const std::string& from,const std::string& to){
 #endif
     return SD.rename(from.c_str(),to.c_str());
 }
-// Arduino-ESP32 2.0.x SDFS owns the FatFs physical drive number. Access
-// its protected member via a pointer-to-member, never guessing a drive
-// number (internal FFat may be mounted as another drive).
-#ifndef TWATCH_SIMULATOR
-struct SdDriveAccess:fs::SDFS {
-    static uint8_t drive(fs::SDFS& card){return card.*(&SdDriveAccess::_pdrv);}
-};
-#endif
 bool format_card(){
 #ifdef TWATCH_SIMULATOR
     if(!sim::hardware.sd_ready)return false;
@@ -139,11 +132,26 @@ bool health_check(){
     auto* expected=buffer;auto* actual=buffer+sector;
     for(unsigned i=0;i<sector;++i)expected[i]=uint8_t(i^0xa5);
     auto f=SD.open(path,FILE_WRITE);
-    bool ok=f&&f.write(expected,sector)==sector;if(f)f.flush();f.close();
-    if(ok){f=SD.open(path,FILE_READ);ok=f&&f.read(actual,sector)==sector&&memcmp(actual,expected,sector)==0;f.close();}
+    using diaglog::Event;
+    Event issue=Event::Count;
+    if(!f)issue=Event::SdTestOpen;
+    else if(f.write(expected,sector)!=sector)issue=Event::SdTestWrite;
+    if(f)f.flush();
+    f.close();
+    if(issue==Event::Count){
+        f=SD.open(path,FILE_READ);
+        if(!f||f.size()!=sector||f.read(actual,sector)!=sector||memcmp(actual,expected,sector))
+            issue=Event::SdTestRead;
+        f.close();
+    }
     free(buffer);
-    if(SD.exists(path)&&!SD.remove(path))ok=false;
-    worker_view.message=ok?"Read/write verification passed.":"Read/write verification failed.";
+    if(SD.exists(path)&&!SD.remove(path)){
+        if(issue==Event::Count)issue=Event::SdTestCleanup;
+        else CALLISTO_LOG(ToolId::Sd, Error, SdTestCleanup);
+    }
+    const bool ok=issue==Event::Count;
+    if(!ok)diaglog::write(unsigned(ToolId::Sd),diaglog::Level::Error,issue);
+    worker_view.message=ok?"Read/write verification passed.":diaglog::message(issue);
     return ok;
 }
 bool benchmark(){
@@ -229,7 +237,13 @@ bool execute(const char*,const void* data,size_t bytes){
                 auto f=SD.open(dest.c_str(),FILE_APPEND);ok=bool(f);f.close();}
             break;
         }
-        case SdAction::CreateFolder:{auto dest=join(path,name);ok=is_dir(path)&&!SD.exists(dest.c_str())&&SD.mkdir(dest.c_str());break;}
+        case SdAction::CreateFolder:{
+            const auto dest=join(path,name);
+            const char* error=storage_create_folder(dest.c_str());
+            ok=!error;
+            if(error)worker_view.message=error;
+            break;
+        }
         case SdAction::Rename:{auto slash=path.find_last_of('/');auto dest=join(slash?path.substr(0,slash):"/",name);ok=rename_entry(path,dest);break;}
         case SdAction::Delete:ok=remove_entry(path);break;
         case SdAction::Initialize:ok=initialize_folders(false);break;

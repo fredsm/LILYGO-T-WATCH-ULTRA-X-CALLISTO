@@ -22,7 +22,11 @@ Use **SD Manager → Card maintenance → Initialize T-Watch folders** or **Pane
 
 A blocking file is left untouched. A failed create means the filesystem rejected mkdir. Verification failure means the folder could not be reopened and confirmed as a directory. Check the earlier log entries for parent failures. A busy or rejected request can stop before the worker starts. Remount failures increment the storage failure counter without taking an otherwise usable card offline.
 
-Only fixed IDs from `sd_folders.h` are logged. The display and Panel export expand those IDs to the predefined directory names. User-selected paths and filenames are never part of the event. The IDs are append-only and use the previously unused high byte of the tool ID on the little-endian watch.
+For watch testing, try creating a new folder at the root and under /maps, then run **Storage health → Run read/write test**. The small test writes 512 bytes, closes the file, reopens and compares its size and contents, and removes the temporary file. It refuses to overwrite an existing test file. A zero-byte file alone does not establish that cluster allocation works.
+
+The watch reports the mounted SD volume's FatFs mkdir result. FR_DISK_ERR (1) indicates a low-level I/O failure, FR_NO_PATH (5) a missing parent, FR_DENIED (7) denied creation or a full directory, and FR_WRITE_PROTECTED (10) write protection. An existing manual destination is rejected as FR_EXIST (8) before writing. Check the earliest parent failure before interpreting follow-on errors. Local SD write errors may also carry the last card response, a response timeout or a programming timeout. No sector number, user filename or payload is logged. A missing token does not identify a cause.
+
+Only fixed IDs from `sd_folders.h` are logged. The display and Panel export expand those IDs to the predefined directory names. User-selected paths and filenames are never part of the event. Folder IDs are append-only. The one-byte detail field stores a folder ID for folder events and a response code for SD driver write errors.
 
 ## Adding events
 

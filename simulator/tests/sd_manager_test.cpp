@@ -72,6 +72,27 @@ int main(){
     CHECK(run(SdAction::Initialize));
     CHECK(sd_manager_view().message.find("Maps: 0 created, 11 existing, 0 failed.")!=std::string::npos);
     CHECK(run(SdAction::CreateFolder,"/","Test"));
+    CHECK(!run(SdAction::CreateFolder,"/","Test"));
+    CHECK(sd_manager_view().message=="mkdir FR_EXIST (8)");
+    CHECK(!run(SdAction::CreateFolder,"/missing-parent","private-directory"));
+    CHECK(sd_manager_view().message=="mkdir FR_NO_PATH (5)");
+    CHECK(diaglog::read(recent,4,0,sd,diaglog::Level::Error)>=2);
+    CHECK(recent[1].event==diaglog::Event::MkNoPath&&recent[1].detail_id==0);
+    CHECK(run(SdAction::CreateFolder,"/maps","local-write-test"));
+    CHECK(run(SdAction::CreateFile,"/maps/local-write-test","data.bin"));
+    const char* localFile="/maps/local-write-test/data.bin";
+    {
+        StorageAccess lease;CHECK(bool(lease));
+        auto writer=SD.open(localFile,FILE_APPEND);CHECK(writer);
+        std::array<uint8_t,513> pattern{},result{};
+        for(unsigned i=0;i<pattern.size();++i)pattern[i]=uint8_t(i^0xa5);
+        CHECK(writer.write(pattern.data(),pattern.size())==pattern.size());
+        writer.flush();writer.close();
+        auto reader=SD.open(localFile,FILE_READ);CHECK(reader&&reader.size()==pattern.size());
+        CHECK(reader.read(result.data(),result.size())==result.size()&&result==pattern);
+        reader.close();
+    }
+    CHECK(run(SdAction::Delete,localFile)&&run(SdAction::Delete,"/maps/local-write-test"));
     CHECK(run(SdAction::CreateFile,"/Test","zero.txt"));
     CHECK(SD.exists("/Test/zero.txt"));
     auto f=SD.open("/Test/zero.txt",FILE_WRITE);f.print("keep");f.close();
