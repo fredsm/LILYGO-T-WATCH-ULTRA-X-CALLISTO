@@ -375,7 +375,7 @@ static void accept_tile(maps::TileResult& result){
     erase_cache(unsigned(index));
     auto& e=cache[index];e.record.used=true;e.record.last_used=++use_clock;
     e.key=result.key;e.status=result.status;e.pixels=result.pixels;
-    if(result.attribution[0]){size_t n=std::strlen(result.attribution)+1;e.attribution=static_cast<char*>(storage_allocate(n<1024?1024:n));if(e.attribution)std::memcpy(e.attribution,result.attribution,n);}
+    if(result.attribution[0]){size_t n=std::strlen(result.attribution)+1;e.attribution=static_cast<char*>(storage_allocate(n));if(e.attribution)std::memcpy(e.attribution,result.attribution,n);}
     if(e.status==maps::TileStatus::Ready&&e.pixels){
         e.image.header.magic=LV_IMAGE_HEADER_MAGIC;
         e.image.header.cf=LV_COLOR_FORMAT_RGB565;
@@ -386,10 +386,11 @@ static void accept_tile(maps::TileResult& result){
     }else if(e.status==maps::TileStatus::Ready)e.status=maps::TileStatus::Retry;
     if(e.status==maps::TileStatus::Retry)e.retry_at=millis()+2000;
 }
+static char* credit_scratch=nullptr;
 static void update_visible_credits(){
     if(!credit_label)return;
     constexpr size_t capacity=9*384+32;
-    static char* combined=nullptr;if(!combined)combined=static_cast<char*>(storage_allocate(capacity));if(!combined)return;combined[0]=0;size_t used=0;
+    if(!credit_scratch)credit_scratch=static_cast<char*>(storage_allocate(capacity));if(!credit_scratch)return;char* combined=credit_scratch;combined[0]=0;size_t used=0;
     const char* seen[TILES]{};unsigned count=0;
     for(const auto& v:view){
         if(v.cache<0)continue;const auto& e=cache[v.cache];if(!e.attribution||!e.attribution[0])continue;
@@ -455,6 +456,7 @@ static double s_view_lon   = 0;
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(){
     maps::source_cancel();
+    free(credit_scratch);credit_scratch=nullptr;
     if(credit_label){lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);}
     for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
     for(unsigned i=0;i<CACHE_TILES;++i)erase_cache(i);
@@ -574,7 +576,7 @@ static void render_peer_nodes(double view_lat, double view_lon)
             snprintf(lbl, sizeof(lbl), "%04lx",
                      (unsigned long)(node->node_id & 0xFFFF));
         }
-        lv_label_set_text(node_labels[slot], lbl);
+        if(std::strcmp(lv_label_get_text(node_labels[slot]),lbl))lv_label_set_text(node_labels[slot], lbl);
         lv_obj_align(node_labels[slot], LV_ALIGN_TOP_LEFT, sx - 14, sy + 8);
         lv_obj_clear_flag(node_labels[slot], LV_OBJ_FLAG_HIDDEN);
         slot++;
@@ -619,6 +621,7 @@ static void render_car(double view_lat, double view_lon)
 }
 
 static void show_obj(lv_obj_t* o,bool visible){
+    if(lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN)==!visible)return;
     if(visible)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
 }
 // Relative maneuver diagram, not compass heading. Reuses the existing LVGL
