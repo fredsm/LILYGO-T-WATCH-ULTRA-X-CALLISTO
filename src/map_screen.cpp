@@ -351,7 +351,7 @@ static void detach(unsigned i){
         auto& entry=cache[view[i].cache];if(entry.record.pins)--entry.record.pins;
     }
     view[i].cache=-1;
-    if(tile_imgs[i]){lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);lv_image_set_src(tile_imgs[i],nullptr);}
+    if(tile_imgs[i]){if(!lv_obj_has_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN))lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);if(lv_image_get_src(tile_imgs[i]))lv_image_set_src(tile_imgs[i],nullptr);}
 }
 static void erase_cache(unsigned i){
     auto& e=cache[i];
@@ -562,7 +562,7 @@ static void rebuild_tiles(double lat,double lon,int z){
         }
     }
     maps::TileKey pending_key;
-    if(maps::source_pending_key(pending_key)&&!wanted(pending_key))maps::source_cancel(false);
+    if(maps::source_pending_key(pending_key)&&!wanted(pending_key)&&!(prefetch_valid&&pending_key==prefetch_key))maps::source_cancel(false);
     update_tiles();
 }
 static void update_tile_status(){
