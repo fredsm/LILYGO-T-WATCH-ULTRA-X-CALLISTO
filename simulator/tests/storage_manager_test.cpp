@@ -217,5 +217,36 @@ int main(){
     CHECK(s.peak_pending>=10&&s.peak_bytes>=payload.size());
     CHECK(s.ejects>0&&s.mounts>0&&s.removals>0);
     CHECK(s.accepted==s.completed+s.failed+s.cancelled+s.coalesced);
+    // Deterministic scheduling: two overtakes, then oldest, then remaining.
+    static std::string order;
+    auto record=+[](const char*,const void* data,size_t n)->bool{
+        if(n!=1)return false;order+=*static_cast<const char*>(data);return true;
+    };
+    auto submit=[&](const char* path,char id,StoragePriority priority){
+        auto* p=static_cast<char*>(storage_allocate(1));if(!p)return false;*p=id;
+        return storage_submit_owned_completion(path,p,1,record,storage_stats().media_generation,nullptr,priority);
+    };
+    CHECK(submit("/Test/low",'L',StoragePriority::Background));
+    CHECK(submit("/Test/hi1",'A',StoragePriority::Interactive));
+    CHECK(submit("/Test/hi2",'B',StoragePriority::Interactive));
+    CHECK(submit("/Test/hi3",'C',StoragePriority::Interactive));
+    while(storage_sim_pump()){}
+    CHECK(order=="ABLC");
+    order.clear();
+    CHECK(submit("/Test/same",'1',StoragePriority::Background));
+    CHECK(submit("/Test/same",'2',StoragePriority::Critical));
+    while(storage_sim_pump()){}
+    CHECK(order=="12");
+    order.clear();
+    CHECK(submit("/",'R',StoragePriority::Normal));
+    CHECK(submit("/Test/tile",'T',StoragePriority::Interactive));
+    while(storage_sim_pump()){}
+    CHECK(order=="RT");
+    auto failures=storage_stats().allocation_failures;
+    CHECK(storage_allocate(0)==nullptr);
+    CHECK(storage_allocate(3*1024*1024)==nullptr);
+    CHECK(storage_stats().allocation_failures==failures+2);
+    auto final_stats=storage_stats();
+    CHECK(final_stats.accepted==final_stats.completed+final_stats.failed+final_stats.cancelled+final_stats.coalesced);
     return 0;
 }
