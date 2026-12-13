@@ -6,6 +6,7 @@
 #include <cstring>
 #include "map_png_decoder.h"
 #include "storage_manager.h"
+#include "memory_manager.h"
 #include <SD.h>
 #include <cstdlib>
 #include <new>
@@ -28,6 +29,10 @@ void reset_cache(){if(dirs){for(unsigned i=0;i<dir_slots;++i)evict(dirs[i]);std:
 CachedDirectory* cached(Range range){if(cache_enabled&&dirs)for(unsigned i=0;i<dir_slots;++i){auto& d=dirs[i];if(d.entries&&!std::strcmp(d.name,cache_name)&&d.range.offset==range.offset&&d.range.length==range.length){d.age=++clock;++stats.hits;return &d;}}return nullptr;}
 void retain(Range range,Entry* entries,size_t count,size_t bytes){
     if(!cache_enabled||bytes>cache_budget){std::free(entries);return;}
+#ifndef TWATCH_SIMULATOR
+    // Directory cache is optional; never retain a new entry under pressure.
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<3*tile_bytes){if(dirs)for(unsigned i=0;i<dir_slots;++i)evict(dirs[i]);std::free(entries);return;}
+#endif
     if(!dirs){auto* mem=storage_allocate(dir_slots*sizeof(CachedDirectory));if(!mem){std::free(entries);return;}dirs=static_cast<CachedDirectory*>(mem);for(unsigned i=0;i<dir_slots;++i)new(dirs+i) CachedDirectory{};}
     auto oldest=[]()->CachedDirectory*{
         CachedDirectory* result=nullptr;
@@ -60,7 +65,7 @@ TileStatus read_blob(Archive& file,Range range,size_t limit,uint8_t*& data,size_
     data=nullptr;bytes=0;
     if(!range.length||range.length>limit)return TileStatus::Invalid;
     const size_t n=size_t(range.length);
-    auto* buf=static_cast<uint8_t*>(storage_allocate(n<1024?1024:n));
+    auto* buf=static_cast<uint8_t*>(storage_allocate(n));
     if(!buf)return TileStatus::Retry;
     if(!file.read(range.offset,buf,n)){std::free(buf);return TileStatus::Retry;}
     data=buf;bytes=n;return TileStatus::Ready;
