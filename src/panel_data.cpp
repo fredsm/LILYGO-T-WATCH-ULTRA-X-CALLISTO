@@ -299,15 +299,17 @@ PanelReply read_transfer_history(){
     return r;
 }
 uint32_t crc_update(uint32_t crc,const uint8_t* data,size_t len){
-    for(size_t i=0;i<len;++i){crc^=data[i];for(unsigned b=0;b<8;++b)crc=(crc>>1)^(0xedb88320u&uint32_t(0u-(crc&1u)));}return crc;
+    static constexpr uint32_t table[16]={0,0x1db71064u,0x3b6e20c8u,0x26d930acu,0x76dc4190u,0x6b6b51f4u,0x4db26158u,0x5005713cu,0xedb88320u,0xf00f9344u,0xd6d6a3e8u,0xcb61b38cu,0x9b64c2b0u,0x86d3d2d4u,0xa00ae278u,0xbdbdf21cu};
+    for(size_t i=0;i<len;++i){crc^=data[i];crc=(crc>>4)^table[crc&15];crc=(crc>>4)^table[crc&15];}return crc;
 }
 bool staged_crc(const Job& j,size_t expected,uint32_t& checksum){
     auto f=SD.open(staging,FILE_READ);if(!f||f.size()!=expected){f.close();return false;}
-    auto* buf=static_cast<uint8_t*>(storage_allocate(4096));if(!buf){f.close();return false;}
+    constexpr size_t verify_block=8192;
+    auto* buf=static_cast<uint8_t*>(storage_allocate(verify_block));if(!buf){f.close();return false;}
     uint32_t crc=0xffffffffu;size_t remaining=expected;bool ok=true;
-    while(remaining){size_t n=std::min(size_t(4096),remaining);if(!live(j)||f.read(buf,n)!=n){ok=false;break;}crc=crc_update(crc,buf,n);remaining-=n;
+    while(remaining){size_t n=std::min(verify_block,remaining);if(!live(j)||f.read(buf,n)!=n){ok=false;break;}crc=crc_update(crc,buf,n);remaining-=n;
 #ifndef TWATCH_SIMULATOR
-        if((remaining&65535u)==0)vTaskDelay(1);
+        vTaskDelay(1);
 #endif
     }
     free(buf);f.close();checksum=~crc;return ok;
@@ -336,7 +338,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     if(j.op==Op::Stat&&a.size()==1){auto f=SD.open(path.c_str(),FILE_READ);if(!f||directory(path))return response(404,"File unavailable");PanelReply r;r.body=std::to_string(f.size());f.close();return r;}
     if((j.op==Op::Read||j.op==Op::ReadBinary)&&a.size()==2&&number(a[1],UINT32_MAX,n)){
         auto f=SD.open(path.c_str(),FILE_READ);
-        if(!f||directory(path)||n>f.size()||!f.seek(n))return response(404,"File unavailable");
+        if(!f||directory(path)||n>f.size()||!f.seek(n)){f.close();return response(404,"File unavailable");}
         size_t cap=j.op==Op::ReadBinary?binary_chunk:chunk;
 #ifndef TWATCH_SIMULATOR
         if(tw_memory::largest_internal()<cap+2048)return response(503,"Low internal memory; stop other tools");
