@@ -39,9 +39,11 @@ void* png_realloc(void* p,size_t n){
     std::memcpy(q,p,old);png_free(p);return q;
 }
 uint32_t be32(const uint8_t* p){return (uint32_t(p[0])<<24)|(uint32_t(p[1])<<16)|(uint32_t(p[2])<<8)|p[3];}
+// Four-bit CRC table: two lookups per byte instead of eight bit steps.
+constexpr uint32_t crc_nibble[16]={0x00000000u,0x1db71064u,0x3b6e20c8u,0x26d930acu,0x76dc4190u,0x6b6b51f4u,0x4db26158u,0x5005713cu,0xedb88320u,0xf00f9344u,0xd6d6a3e8u,0xcb61b38cu,0x9b64c2b0u,0x86d3d2d4u,0xa00ae278u,0xbdbdf21cu};
 uint32_t crc32(const uint8_t* p,size_t n){
     uint32_t crc=0xffffffffu;
-    for(size_t i=0;i<n;++i){crc^=p[i];for(int b=0;b<8;++b)crc=(crc>>1)^(0xedb88320u&(0u-(crc&1u)));}
+    for(size_t i=0;i<n;++i){crc^=p[i];crc=(crc>>4)^crc_nibble[crc&15];crc=(crc>>4)^crc_nibble[crc&15];}
     return ~crc;
 }
 // stb_image deliberately does not check PNG CRCs; validate all chunks first.
@@ -99,7 +101,7 @@ TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& o
     }
     const size_t expected=le32(data+end+4);
     if(pos>=end||!expected||expected>limit)return TileStatus::Invalid;
-    auto* buffer=static_cast<uint8_t*>(storage_allocate(expected<1024?1024:expected));
+    auto* buffer=static_cast<uint8_t*>(storage_allocate(expected));
     if(!buffer)return TileStatus::Retry;
     // Use the same bounded PSRAM allocator as PNG, including Huffman state.
     allocation_failed=false;
@@ -153,6 +155,8 @@ TileStatus decode_png(const uint8_t* data,size_t size,uint16_t*& pixels){
     if(!out){stbi_image_free(rgba);return TileStatus::Retry;}
     for(size_t i=0;i<tile_pixels;++i){
         const unsigned a=rgba[4*i+3];
+        if(!a){out[i]=0;continue;}
+        if(a==255){out[i]=uint16_t((rgba[4*i]>>3)<<11|(rgba[4*i+1]>>2)<<5|(rgba[4*i+2]>>3));continue;}
         const unsigned r=rgba[4*i]*a/255,g=rgba[4*i+1]*a/255,b=rgba[4*i+2]*a/255;
         out[i]=uint16_t((r>>3)<<11|(g>>2)<<5|(b>>3));
     }
