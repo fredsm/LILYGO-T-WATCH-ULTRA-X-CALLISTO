@@ -93,7 +93,7 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 
 static bool save_help_open=false;
 static constexpr int save_help_height=456;
-static const uint32_t delays[]={1,5,10,15,30,60};
+static const uint32_t delays[]={5,15,30,60};
 static const char* const power_keys[]={"powersave","save_minutes","save_light","save_poll","save_wifi","save_ble"};
 static lv_obj_t* power_controls[6]={};
 static int power_index(const char* key){
@@ -184,13 +184,13 @@ static void refresh_power_save(){
         auto* control=power_controls[i];
         if(!control)continue;
         if(i==1){
-            for(unsigned j=0;j<6;++j)if(delays[j]==power_value(i))lv_dropdown_set_selected(control,j);
+            for(unsigned j=0;j<sizeof(delays)/sizeof(delays[0]);++j)if(delays[j]==power_value(i))lv_dropdown_set_selected(control,j);
         }else if(power_value(i))lv_obj_add_state(control,LV_STATE_CHECKED);
         else lv_obj_clear_state(control,LV_STATE_CHECKED);
     }
     if(enabled && power_get_screenoff_timeout()){
         const unsigned minutes=power_options().minutes;
-        lv_label_set_text_fmt(save_hint,"Saves power after %u idle minute%s",minutes,minutes==1?"":"s");
+        lv_label_set_text_fmt(save_hint,"Saves power after %u idle minutes",minutes);
         return;
     }
     lv_label_set_text_static(save_hint,!enabled?"Awake even with the screen off":
@@ -296,7 +296,7 @@ static void create_power_save_row(){
         const int y=276+(i-1)*48;
         lv_obj_align(label,LV_ALIGN_TOP_LEFT,0,y+6);
         auto* widget=power_controls[i]=i==1?lv_dropdown_create(row):lv_switch_create(row);
-        if(i==1)lv_dropdown_set_options(widget,"1 min\n5 min\n10 min\n15 min\n30 min\n60 min");
+        if(i==1)lv_dropdown_set_options(widget,"5 min\n15 min\n30 min\n60 min");
         lv_obj_set_size(widget,i==1?132:70,i==1?42:34);
         lv_obj_align(widget,LV_ALIGN_TOP_RIGHT,0,y);
         lv_obj_add_flag(widget,LV_OBJ_FLAG_HIDDEN);
@@ -502,28 +502,33 @@ void refresh_manager_rows(){
 }
 lv_obj_t* restart_label=nullptr;
 lv_obj_t* bootloader_label=nullptr;
-lv_timer_t* restart_confirmation=nullptr;
-bool restart_confirm_bootloader=false;
-void clear_restart_confirmation(){
-    if(restart_confirmation){lv_timer_delete(restart_confirmation);restart_confirmation=nullptr;}
+lv_obj_t* sleep_label=nullptr;
+lv_timer_t* power_confirmation=nullptr;
+ShutdownTarget pending_target=ShutdownTarget::Sleep;
+void clear_power_confirmation(){
+    if(power_confirmation){lv_timer_delete(power_confirmation);power_confirmation=nullptr;}
     if(restart_label)lv_label_set_text(restart_label,"Restart");
     if(bootloader_label)lv_label_set_text(bootloader_label,"Enter");
+    if(sleep_label)lv_label_set_text(sleep_label,"Sleep");
 }
-void confirm_restart(bool bootloader){
-    if(restart_confirmation && restart_confirm_bootloader==bootloader){
-        clear_restart_confirmation();
-        power_request_restart(bootloader);
-        if(bootloader)settings_bootloader_status("Waiting");
+void confirm_power_action(ShutdownTarget target){
+    if(power_confirmation && pending_target==target){
+        clear_power_confirmation();
+        power_request_shutdown(target);
+        if(target==ShutdownTarget::Bootloader)settings_bootloader_status("Waiting");
         return;
     }
-    clear_restart_confirmation();
-    restart_confirm_bootloader=bootloader;
-    lv_label_set_text(bootloader?bootloader_label:restart_label,"Confirm");
-    restart_confirmation=lv_timer_create([](lv_timer_t*){
-        restart_confirmation=nullptr;
-        clear_restart_confirmation();
+    clear_power_confirmation();
+    pending_target=target;
+    power_confirmation=lv_timer_create([](lv_timer_t*){
+        power_confirmation=nullptr;
+        clear_power_confirmation();
     },5000,nullptr);
-    lv_timer_set_repeat_count(restart_confirmation,1);
+    if(!power_confirmation)return;
+    lv_timer_set_repeat_count(power_confirmation,1);
+    auto* label=target==ShutdownTarget::Sleep?sleep_label:
+                target==ShutdownTarget::Restart?restart_label:bootloader_label;
+    lv_label_set_text(label,"Confirm");
 }
 void create_manager_rows(){
     auto* pin_row=manager_row("Watch PIN",1312,[](lv_event_t*){pin_settings_show();});
@@ -532,15 +537,17 @@ void create_manager_rows(){
 #ifdef TWATCH_ADDON_SDK
     addon_manager_row=manager_row("Add-on Manager",1424,[](lv_event_t*){addon_manager_screen_show(true);});
 #endif
-    auto* restart_row=manager_row("Restart Watch",1480,[](lv_event_t*){confirm_restart(false);});
+    auto* restart_row=manager_row("Restart Watch",1480,[](lv_event_t*){confirm_power_action(ShutdownTarget::Restart);});
     restart_label=lv_obj_get_child(lv_obj_get_child(restart_row,1),0);
-    auto* bootloader_row=manager_row("USB Bootloader",1536,[](lv_event_t*){confirm_restart(true);});
+    auto* bootloader_row=manager_row("USB Bootloader",1536,[](lv_event_t*){confirm_power_action(ShutdownTarget::Bootloader);});
     bootloader_label=lv_obj_get_child(lv_obj_get_child(bootloader_row,1),0);
     manager_row("Backup & Restore",1592,[](lv_event_t*){config_backup_screen_show();});
+    auto* sleep_row=manager_row("Deep Sleep",1648,[](lv_event_t*){confirm_power_action(ShutdownTarget::Sleep);});
+    sleep_label=lv_obj_get_child(lv_obj_get_child(sleep_row,1),0);
     auto* version=lv_label_create(settings_screen);lv_label_set_text(version,"Firmware " TWATCH_FW_VERSION " (" TWATCH_FW_EDITION ")");
-    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1652);
-    clear_restart_confirmation();
-    lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_restart_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1708);
+    clear_power_confirmation();
+    lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_power_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     refresh_manager_rows();
 }
 }

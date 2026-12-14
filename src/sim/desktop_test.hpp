@@ -179,8 +179,8 @@ public:
         // Real SDL mouse hold with deterministic 20 ms frames.
         sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);wait(140);
         check([]{return !power_screen_off();},"less than three seconds stays on");
-        wait(15);check([]{return power_screen_locked()&&power_screen_off()&&!power_is_asleep();},"three seconds locks and blanks before release");
-        sample(watch_id,90,530,SDL_MOUSEBUTTONUP);wait();
+        wait(15);check([]{return power_screen_locked()&&!power_screen_off()&&!power_is_asleep()&&find(lv_layer_sys(),&lv_label_class,"Entering deep sleep...");},"three seconds shows the sleep notice");
+        sample(watch_id,90,530,SDL_MOUSEBUTTONUP);wait(50);
         check(power_is_asleep,"release enters deep sleep");
         key(SDLK_F3,watch_id);key(SDLK_F4,watch_id);key(SDLK_F5,watch_id);
         swipe(205,330,0,-240);tap_panel(panel.display_on);

@@ -245,9 +245,9 @@ int main() {
     power_set_autolock_timeout(300000,1200002);
     // Lock survives simulated three-second shutdown and cold boot.
     pin_lock_activate();CHECK(persisted_lock());
-    power_button_down(1210000);power_tick(1213000);power_button_up(1213000);power_tick(1213000);
+    power_button_down(1210000);power_tick(1213000);power_button_up(1213000);power_tick(1213900);
     CHECK(power_is_asleep() && pin_lock_active());
-    CHECK(!power_touch_wake(1213001)&&power_is_asleep());
+    CHECK(!power_touch_wake(1213901)&&power_is_asleep());
     power_button_down(1216000);power_button_up(1216100);CHECK(power_is_asleep());
     power_button_down(1217000);power_tick(1220000);power_button_up(1220100);
     lv_tick_inc(1501);sim::tick_boot();pump();

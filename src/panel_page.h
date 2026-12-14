@@ -1037,7 +1037,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
     row('Auto Lock Idle Timer',select([['300000','5 min'],['3600000','1 hour'],['0','Never']],data.autolock_ms,v=>action('autolock',v)));
     if('cpu_preference' in data)row('CPU Frequency',select([[0,'Auto'],[80,'80 MHz'],[160,'160 MHz'],[240,'240 MHz']],data.cpu_preference,v=>action('settings','cpu_preference='+v)));
     toggle('powersave','Power Saving Mode');
-    row('Start after',select([1,5,10,15,30,60].map(m=>[m,m+' min']),data.save_minutes,v=>action('settings','save_minutes='+v)));
+    row('Start after',select([5,15,30,60].map(m=>[m,m+' min']),data.save_minutes,v=>action('settings','save_minutes='+v)));
     toggle('save_light','Allow light sleep');
     toggle('save_poll','Reduce idle polling');
     toggle('save_wifi','Wi-Fi modem sleep');

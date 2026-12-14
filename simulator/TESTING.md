@@ -59,14 +59,15 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 
 ## Power-off and wake
 
-- Hold the physical Power/crown button for three seconds. The display goes
-  black and touch navigation is locked; release to complete deep sleep.
+- Hold Power for three seconds and release, or choose Deep Sleep in Settings
+  and confirm. Touch locks and "Entering deep sleep..." appears for about
+  one second before the display turns black.
 - Touch, motion, timers and USB insertion are not configured as wake
   sources. A new three-second hold of Power or Back boots the watch; shorter taps remain off. Check on battery and
   when connected to USB, and verify the RTC retains time.
 - Short Power clicks still use the original screen routes. The PMIC emergency
   hardware cutoff is configured for ten seconds (release after the three-second
-  blanking threshold for normal deep sleep).
+  hold threshold for normal deep sleep).
 - Eject USB mass storage on the computer before powering off to avoid losing
   host-cached writes. The watch stops local recording and logging before SD
   unmount. The library's hardware shutdown sequence may take a few seconds.

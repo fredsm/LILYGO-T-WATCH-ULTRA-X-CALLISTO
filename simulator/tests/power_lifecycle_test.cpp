@@ -17,10 +17,10 @@ int main(){
     static_assert(!IdleSleepPolicy::can_reduce_polling(BlockRadio|BlockUsb),"USB priority");
     static_assert(!IdleSleepPolicy::can_reduce_polling(BlockPeripheral),"GPS and LoRa");
     static_assert(!IdleSleepPolicy::can_reduce_polling(BlockStorage|BlockRadio),"Active storage");
-    static_assert(IdleSleepPolicy::due(start+60000,start,true,true,false,false,60000),"One minute across wrap");
+    static_assert(IdleSleepPolicy::due(start+300000,start,true,true,false,false,300000),"Five minutes across wrap");
     static_assert(snooze_remaining(200,UINT32_MAX-99)==300,"Snooze wraps");
     static_assert(!snooze_remaining(UINT32_MAX-10,20),"Past snooze");
-    static_assert(PowerOptions::valid(1) && PowerOptions::valid(60) && !PowerOptions::valid(2),"Idle options");
+    static_assert(PowerOptions::valid(5) && PowerOptions::valid(15) && PowerOptions::valid(30) && PowerOptions::valid(60) && !PowerOptions::valid(1) && !PowerOptions::valid(10),"Idle options");
     WakePlan plan;
     plan_daily_alarm(plan,23,59,50,0,0,false);
     CHECK(plan.reason==WakeReason::Alarm && plan.ms==10000);

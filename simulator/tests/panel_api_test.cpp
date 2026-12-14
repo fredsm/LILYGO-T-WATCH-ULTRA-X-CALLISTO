@@ -294,7 +294,8 @@ int main(){
     CHECK(settings_get_brightness()==100);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"matrix\"")==std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/settings","matrix=1").status==409);
-    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=12").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=1").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=10").status==409);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=5").status==200);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"save_minutes\":5")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=15").status==200);

@@ -9,7 +9,7 @@ inherits the same policy. The simulator models the standard policy.
 Power Saving Mode in Settings defaults to Off. Tap its underlined name for
 help. Its switch persists in internal NVS independently of the CPU setting.
 Off keeps the CPU awake even after the display goes dark. Tap Power Saving Mode to expand its controls, or open Settings in Panel.
-Choose 1, 5, 10, 15 (default), 30 or 60 minutes without input. The display
+Choose 5, 15 (default), 30 or 60 minutes without input. The display
 must be off. Automatic light sleep also waits for five seconds of blanking.
 Allow light sleep, Reduce idle polling, Wi-Fi modem sleep and Bluetooth
 idle polling default to enabled under the master switch. Bluetooth idle
@@ -40,8 +40,11 @@ Idle Timer set to Never disables automatic power saving. PIN timing is separate.
   sensor cannot arm a wake event, the CPU stays awake to poll for motion.
   USB power, imminent deadlines, peripheral activity and bus
   ownership can also prevent sleep. Check Power Lifecycle in Diagnostics.
-- Hold Power for three seconds and release for manual deep sleep. Hold Power
-  or Back for three seconds to wake.
+- For manual deep sleep, hold Power for three seconds and release, or scroll
+  to Deep Sleep at the bottom of Settings. Tap Sleep and then Confirm within
+  five seconds. Both show "Entering deep sleep..." for about one second before
+  blanking the display and use the same shutdown sequence, even when Power
+  Saving Mode is off. Hold Power or Back for three seconds to wake.
 
 For a hardware check, unplug USB and test with motion sensing and all radios
 off. Verify a light sleep and wake in Diagnostics after 16 idle minutes.
@@ -70,10 +73,10 @@ activity separately from the last non-Panel idle decision. History is in RAM.
 
 ## PM1 to PM4 watch checks
 
-1. On battery, select one minute for both the screen timer and saving delay.
+1. On battery, set the screen timer to one minute and the saving delay to five minutes.
    Turn radios off. Check that the screen blanks before sleep. Verify settings
    after restart and compare Panel with the watch. Close Panel before testing.
-2. Run a stopwatch and a two-minute countdown. Confirm an alert at expiry,
+2. Run a stopwatch and a six-minute countdown. Confirm an alert at expiry,
    verify elapsed time, and check the wake source. Repeat with a paused timer.
 3. Schedule an alarm, snooze it and test a shorter countdown. Verify both
    alerts. Test a PIN timeout before the alarm, then at the same time.

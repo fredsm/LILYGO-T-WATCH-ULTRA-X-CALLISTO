@@ -314,7 +314,6 @@ void resume_cpu_governor() {
 }
 uint32_t last_activity = 0, last_input = 0, screenoff_timeout = POWER_DEFAULT_SCREENOFF_MS;
 uint32_t autolock_timeout = POWER_DEFAULT_AUTOLOCK_MS;
-enum class ShutdownTarget { Sleep, Restart, Bootloader };
 ShutdownTarget shutdown_target = ShutdownTarget::Sleep;
 bool lock_due(uint32_t now) {
     return autolock_timeout && !pin_lock_active() &&
@@ -938,9 +937,9 @@ void lightsleep(){
 #ifdef TWATCH_SIMULATOR
 namespace { void sim_wake(uint32_t now,WakeReason reason=WakeReason::Power); }
 #endif
-void power_request_restart(bool bootloader){
+void power_request_shutdown(ShutdownTarget target){
     if(power_shutting_down() || power_is_asleep())return;
-    shutdown_target=bootloader?ShutdownTarget::Bootloader:ShutdownTarget::Restart;
+    shutdown_target=target;
     requested=true;
 }
 void poweroff(){deepsleep();}
@@ -1244,6 +1243,41 @@ bool power_allow_click() {
 #endif
     return !power_shutting_down() && !off && !power_is_asleep() && !pin_lock_active();
 }
+namespace {
+// UI task only. Keep servicing the PMU and display while the notice is visible.
+// Shutdown must still proceed if the display or an allocation is unavailable.
+bool sleep_notice_visible(uint32_t now){
+    static lv_obj_t* overlay=nullptr;
+    static uint32_t shown_at=0;
+    if(overlay){
+        if(!off && uint32_t(now-shown_at)<900)return true;
+        screenoff();
+        lv_obj_delete(overlay);
+        overlay=nullptr;
+        return false;
+    }
+    if(off || !lv_display_get_default())return false;
+    auto* layer=lv_layer_sys();
+    if(!layer)return false;
+    auto* cover=lv_obj_create(layer);
+    if(!cover)return false;
+    lv_obj_remove_style_all(cover);
+    lv_obj_set_size(cover,lv_pct(100),lv_pct(100));
+    lv_obj_set_style_bg_color(cover,lv_color_black(),0);
+    lv_obj_set_style_bg_opa(cover,LV_OPA_COVER,0);
+    lv_obj_clear_flag(cover,LV_OBJ_FLAG_SCROLLABLE);
+    auto* label=lv_label_create(cover);
+    if(!label){lv_obj_delete(cover);return false;}
+    lv_label_set_text_static(label,"Entering deep sleep...");
+    lv_obj_set_style_text_color(label,lv_color_white(),0);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_24,0);
+    lv_obj_center(label);
+    overlay=cover;
+    shown_at=now;
+    lv_refr_now(nullptr);
+    return true;
+}
+}
 void power_tick(uint32_t now, bool check_idle) {
 #ifdef TWATCH_SIMULATOR
     if (asleep) { if (wake_hold.update(now)) sim_wake(now); return; }
@@ -1265,7 +1299,12 @@ void power_tick(uint32_t now, bool check_idle) {
 #ifndef TWATCH_SIMULATOR
     panel_transition();
 #endif
-    if (hold.update(now)) { diagnostics_pause(); pause_cpu_governor(); screenlock(); screenoff(); }
+    hold.update(now);
+    if(shutdown_target==ShutdownTarget::Sleep && (hold.armed() || requested) && !off){
+        if(!locked){diagnostics_pause();pause_cpu_governor();screenlock();}
+        if(sleep_notice_visible(now))return;
+        screenoff();
+    }
     if (requested) { poweroff(); return; }
     if(check_idle && !off && !hold.down() && screenoff_timeout &&
        uint32_t(now-last_activity)>=screenoff_timeout){
