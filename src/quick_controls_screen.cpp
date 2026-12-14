@@ -29,6 +29,24 @@ constexpr int tile_left=35, tile_column_pitch=180, tile_top=76;
 constexpr int action_top=380, action_height=60;
 lv_obj_t* quick=nullptr;
 lv_obj_t* notice=nullptr;
+lv_obj_t* wifi_network=nullptr;
+void refresh_wifi_network(bool on){
+    char text[33]={};
+    if(on && !radio_control_driver_busy()){
+        if(WiFi.getMode()==WIFI_MODE_AP)std::strcpy(text,"Access point");
+        else if(wifi_manager_connected()){
+            const auto ssid=WiFi.SSID();
+            std::snprintf(text,sizeof(text),"%s",ssid.length()?ssid.c_str():"Connected");
+            for(char* p=text;*p;++p)if(static_cast<unsigned char>(*p)<32)*p=' ';
+        }else std::strcpy(text,"Not connected");
+    }
+    // LVGL's dot mode can shorten its internal copy. Compare the full SSID.
+    static char previous[33]={};
+    if(std::strcmp(previous,text)){
+        std::strcpy(previous,text);
+        lv_label_set_text(wifi_network,text);
+    }
+}
 lv_obj_t* brightness_value=nullptr;
 RadioKind notice_kind=RadioKind::Count;
 lv_obj_t* brightness_tile=nullptr;
@@ -59,7 +77,7 @@ void toggle(lv_event_t* e){
     else lv_label_set_text(notice,radio_control_status(c->kind));
     quick_controls_screen_refresh();
 }
-lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** value){
+lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** value,bool wifi=false){
     auto* tile=lv_button_create(quick);
     lv_obj_set_pos(tile,tile_left+(index%2)*tile_column_pitch,tile_top+(index/2)*tile_row_pitch);
     lv_obj_set_size(tile,tile_width,tile_height);
@@ -67,11 +85,21 @@ lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** va
     lv_obj_set_style_bg_color(tile,lv_color_hex(0x172331),0);
     lv_obj_set_style_border_width(tile,1,0);lv_obj_set_style_border_color(tile,lv_color_hex(0x344657),0);
     auto* glyph=lv_label_create(tile);lv_label_set_text(glyph,icon);
-    // Reserve a separate top row for the mode and physical status. Keep the
-    // 28px glyph below that row, above the tool name.
-    lv_obj_set_style_text_font(glyph,&lv_font_montserrat_28,0);lv_obj_align(glyph,LV_ALIGN_CENTER,0,-9);
+    // Keep the mode and radio status row clear of the icon.
+    lv_obj_set_style_text_font(glyph,wifi?&lv_font_montserrat_20:&lv_font_montserrat_28,0);
+    lv_obj_align(glyph,LV_ALIGN_CENTER,0,wifi?-11:-9);
     auto* label=lv_label_create(tile);lv_label_set_text(label,name);
-    lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-3);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,wifi?-14:-3);
+    if(wifi){
+        wifi_network=lv_label_create(tile);
+        lv_obj_set_style_text_font(wifi_network,&lv_font_montserrat_10,0);
+        lv_obj_set_style_text_color(wifi_network,lv_color_hex(0xd1f6ef),0);
+        lv_obj_set_style_text_align(wifi_network,LV_TEXT_ALIGN_CENTER,0);
+        lv_obj_set_size(wifi_network,140,lv_font_montserrat_10.line_height);
+        lv_label_set_long_mode(wifi_network,LV_LABEL_LONG_DOT);
+        lv_label_set_text(wifi_network,"");
+        lv_obj_align(wifi_network,LV_ALIGN_BOTTOM_MID,0,0);
+    }
     *value=lv_label_create(tile);
     lv_obj_set_style_text_font(*value,&lv_font_montserrat_14,0);
     lv_obj_align(*value,LV_ALIGN_TOP_RIGHT,-2,-1);
@@ -86,7 +114,7 @@ void quick_controls_screen_create(){
     lv_obj_set_style_border_width(quick,0,0);lv_obj_set_style_text_color(quick,lv_color_white(),0);
     auto* title=lv_label_create(quick);lv_label_set_text(title,"QUICK CONTROLS");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,32);
-    for(int i=0;i<5;++i){auto& c=controls[i];c.tile=make_control(i,c.name,c.icon,&c.value);
+    for(int i=0;i<5;++i){auto& c=controls[i];c.tile=make_control(i,c.name,c.icon,&c.value,c.kind==RadioKind::Wifi);
         c.mode=lv_label_create(c.tile);lv_obj_set_style_text_font(c.mode,&lv_font_montserrat_10,0);
         lv_obj_align(c.mode,LV_ALIGN_TOP_LEFT,2,-1);lv_obj_clear_flag(c.mode,LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(c.tile,toggle,LV_EVENT_CLICKED,&c);
@@ -146,6 +174,7 @@ bool quick_controls_screen_is_active(){return quick&&lv_screen_active()==quick;}
 void quick_controls_screen_refresh(){
     if(!quick)return;
     for(auto& c:controls){bool on=radio_control_powered(c.kind);
+        if(c.kind==RadioKind::Wifi)refresh_wifi_network(on);
         const auto mode=radio_mode(c.kind);
         const char* text=mode==RadioMode::On?"Mode: On":mode==RadioMode::Off?"Mode: Off":"Mode: Auto";
         if(std::strcmp(lv_label_get_text(c.mode),text))lv_label_set_text(c.mode,text);

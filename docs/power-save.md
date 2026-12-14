@@ -27,6 +27,9 @@ to enabled under the master switch. Bluetooth idle polling requires Reduce
 idle polling. Disabling modem savings leaves the driver preference intact.
 
 - Panel and USB SD pause power saving while the display timers continue.
+  AP keeps its radio session. LAN requests full Wi-Fi performance from
+  startup through idle pauses, even with the display on. Closing Panel
+  restores the previous station setting and allows idle savings again.
   Jobs can borrow full performance. When work ends, existing idle time counts.
 - For an idle connected Wi-Fi station, preserve any existing modem sleep or
   request minimum modem sleep temporarily. The CPU stays awake. Quiet Wi-Fi,

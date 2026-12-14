@@ -313,13 +313,14 @@ void release_ap(){
     if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);
 }
 void teardown(){
-    active.store(false,std::memory_order_release);
+    const bool was_active=active.exchange(false,std::memory_order_acq_rel);
     panel_data_close();panel_api_close();
     if(server){httpd_ssl_stop(server);server=nullptr;}
     if(request){panel_binary_discard(request->binary);request->binary=nullptr;if(!request->body.empty())encryption::clear(&request->body[0],request->body.size());if(!request->reply.body.empty())encryption::clear(&request->reply.body[0],request->reply.body.size());}
     if(request){request->~Request();tw_memory::release(MemoryOwner::Panel,request,sizeof(Request));request=nullptr;}mail.store(Idle);after_reply=PanelAfterReply::None;
     if(session){session->~Session();encryption::clear(session,sizeof(Session));tw_memory::release(MemoryOwner::Panel,session,sizeof(Session));session=nullptr;}
     release_ap();request_stop.store(false);
+    if(was_active)power_panel_changed();
 }
 bool fail(const char* reason){teardown();state=reason;return false;}
 }
@@ -379,6 +380,7 @@ bool webpanel_start_mode(PanelMode selected,PanelAccess permission,uint32_t max_
     if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     h.method=HTTP_POST;if(httpd_register_uri_handler(server,&h)!=ESP_OK)return fail("HTTPS route failed");
     session->timer.start(millis(),max_minutes,idle_minutes);failures=0;blocked_until=0;request_stop.store(false);active.store(true,std::memory_order_release);
+    power_panel_changed();
     state="Ready";return true;
 }
 void webpanel_pair_revoke(){PairGuard guard;pairing.revoke();}

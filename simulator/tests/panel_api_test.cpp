@@ -25,6 +25,7 @@
 #include "../../src/radio_control.h"
 #include "../../src/pin_lock_screen.h"
 #include "../../src/power_manager.h"
+#include "../../src/radio_power.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/startup.hpp"
@@ -125,6 +126,8 @@ int main(){
     CHECK(webpanel_screen_is_active()&&!webpanel_is_running());
     lv_tick_inc(200);lv_timer_handler();
     CHECK(webpanel_is_running()&&radio_session_active()==RadioSession::Panel);
+    CHECK(!radio_power_request(RadioKind::Wifi,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(WiFi.getMode()==WIFI_MODE_AP);
     CHECK(webpanel_pair_remaining_ms()>0&&find(lv_screen_active(),"Manual login"));
     CHECK(find_contains(lv_screen_active(),"https://192.168.4.142"));
     CHECK(!panel_screen_content_safe());
@@ -588,6 +591,16 @@ int main(){
     CHECK(!webpanel_is_running()&&radio_session_active()==RadioSession::None);
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
     WiFi.mode(WIFI_STA);WiFi.begin("SIM");
+    // LAN borrows full performance even before the idle deadline.
+    WiFi.setSleep(true);WiFi.modem_max=true;
+    CHECK(webpanel_start_mode(PanelMode::Lan));
+    CHECK(!WiFi.modem_sleep && WiFi.connected);
+    power_note_activity(millis());
+    CHECK(!radio_power_request(RadioKind::Wifi,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(!WiFi.modem_sleep);
+    webpanel_stop();
+    CHECK(WiFi.modem_sleep && WiFi.modem_max && WiFi.connected);
+    WiFi.setSleep(true);
     CHECK(webpanel_start_mode(PanelMode::Lan));
     CHECK(webpanel_mode()==PanelMode::Lan&&radio_session_active()==RadioSession::None);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"LAN\"")!=std::string::npos);

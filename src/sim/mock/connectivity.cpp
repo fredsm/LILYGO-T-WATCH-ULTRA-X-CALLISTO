@@ -29,7 +29,7 @@ bool webpanel_start_mode(PanelMode mode,PanelAccess access,uint32_t max_minutes,
     if(web||pin_lock_active()||!pin_settings_configured()||!tool_policy_enabled("Panel")||!radio_mode_allows(RadioKind::Wifi)){panel_status="Unlock / configure PIN and allow WiFi";return false;}
     if(mode==PanelMode::Lan&&!wifi_manager_connected()){panel_status="Connect WiFi first";return false;}
     if(mode==PanelMode::AccessPoint&&(wifi_manager_connected()||!radio_session_begin(RadioSession::Panel))){panel_status="WiFi busy";return false;}
-    if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_access=access;pause_handled=false;panel_timer.start(millis(),max_minutes,idle_minutes);panel_mode=mode;web=true;panel_status="Ready";return true;
+    if(mode==PanelMode::AccessPoint)WiFi.mode(WIFI_MODE_AP);panel_access=access;pause_handled=false;panel_timer.start(millis(),max_minutes,idle_minutes);panel_mode=mode;web=true;power_panel_changed();panel_status="Ready";return true;
 }
 void webpanel_pair_revoke(){pairing.revoke();}
 uint32_t webpanel_pair_remaining_ms(){
@@ -45,7 +45,7 @@ bool webpanel_pair_issue(PanelPairUrl& url){
     for(unsigned i=0;i<64;++i)url[n+i]="0123456789abcdef"[rng()&15];
     url[n+64]=0;pairing.issue(url+n,millis());return true;
 }
-void webpanel_stop(){webpanel_pair_revoke();panel_data_close();panel_api_close();if(web&&panel_mode==PanelMode::AccessPoint){WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);}web=false;panel_status="Stopped";}
+void webpanel_stop(){webpanel_pair_revoke();panel_data_close();panel_api_close();if(web&&panel_mode==PanelMode::AccessPoint){WiFi.mode(WIFI_OFF);radio_session_end(RadioSession::Panel);if(radio_mode(RadioKind::Wifi)==RadioMode::On)wifi_manager_set_powered(true);}if(web){web=false;power_panel_changed();}panel_status="Stopped";}
 bool webpanel_is_running(){return web;}
 void webpanel_tick(){
     webpanel_pair_remaining_ms();

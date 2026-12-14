@@ -28,6 +28,7 @@ PowerOptions power_options();
 void power_set_options(const PowerOptions& options);
 bool power_idle_allowed();
 void power_init();
+void power_panel_changed(); // UI task, after publishing session start or stop
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init
 void power_note_activity(uint32_t now);
 // Merge LVGL input age without replacing newer button/motion activity.

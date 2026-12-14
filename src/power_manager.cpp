@@ -129,9 +129,21 @@ struct CpuGuard {};
 PowerOptions options;
 bool save_enabled=false;
 bool idle_allowed=false;
+// LAN shares the station. Keep the borrowed policy through input, screen
+// changes and settings updates. AP has no station modem policy to change.
+uint32_t panel_checked_at=0;
+bool panel_policy_ok=true;
+bool panel_performance(uint32_t now,bool force=false){
+    if(webpanel_mode()!=PanelMode::Lan)return true;
+    if(!force && uint32_t(now-panel_checked_at)<500)return panel_policy_ok;
+    panel_checked_at=now;
+    panel_policy_ok=radio_power_request(RadioKind::Wifi,RadioPowerAction::Performance,RadioPowerReason::Panel);
+    return panel_policy_ok;
+}
 bool restore_idle(RadioPowerReason why=RadioPowerReason::Input){
     idle_allowed=false;
     wifi_manager_idle_link(false,millis());
+    if(webpanel_is_running())return panel_performance(millis());
     return radio_power_request(RadioKind::Wifi,RadioPowerAction::Restore,why);
 }
 
@@ -465,6 +477,17 @@ void power_set_options(const PowerOptions& value){
     if(!PowerOptions::valid(value.minutes))return;
     restore_idle();
     options=value;
+}
+void power_panel_changed(){
+    if(!webpanel_is_running()){
+        restore_idle(RadioPowerReason::Normal);
+        return;
+    }
+    const auto now=millis();
+    lifecycle.saving(false,now);
+    idle_allowed=false;
+    wifi_manager_idle_link(false,now);
+    panel_performance(now,true);
 }
 PowerMode power_mode(){return lifecycle.mode();}
 bool power_save_enabled(){return save_enabled;}
@@ -1334,7 +1357,8 @@ void power_tick(uint32_t now, bool check_idle) {
             // LAN Panel shares the station without an AP session lease.
             // Jobs also wake an already reduced station at admission, before I/O.
             bool ok=true;
-            if(eligible && options.wifi && (session || job) && !radio_control_driver_busy()){
+            if(webpanel_is_running())ok=restore_idle(RadioPowerReason::Panel);
+            else if(eligible && options.wifi && (session || job) && !radio_control_driver_busy()){
                 wifi_manager_idle_link(false,now);
                 const auto why=(busy&BlockPanel)?RadioPowerReason::Panel:
                     session?RadioPowerReason::Session:RadioPowerReason::Job;
