@@ -163,17 +163,42 @@ Enabled GPX/GeoJSON/KML layers in the selected scope are loaded through a genera
 ### Phase 7B — peer map collections
 Scope version 2 preserves the version 1 binary layout for existing settings and profiles, but all selected folders are peers (up to 8), including a valid empty selection. Existing version 1 selections retain legacy semantics until edited. Folder rows toggle selection independently, browse rows allow descendants, and selected paths are removable directly. Recursive inclusion and de-duplication remain in scan_scope; selection itself never moves files. Legacy XYZ remains eligible only when /map is selected. Explicit apply atomically persists selection and layer rules; existing profiles remain readable. The next stages add persistent catalog and active index. Layer grouping, hybrid composition, virtual Online providers, remote PMTiles range access and full resumable downloads remain planned for 7H–7O.
 
-### Phase 7C — persistent library catalog
-Versioned bounded catalog `/maps/index/catalog.bin` includes local PMTiles and geographic overlays across new and legacy roots regardless of selection. Records include path, logical size, header/sample fingerprint, archive part count, compression, format, geographic bounds, zoom and header compatibility. Maximum 256 records (128 per root); no full tile or geometry scans. Checksummed cache, bounded reads and temporary-file publication; cache loss/read-only media do not prevent map use. 7C provides the catalog API; 7D integrates it with active index builds. Incremental metadata reuse and stronger change detection follow in 7E; current refresh reads headers for all archives, not full archives. Header compatibility is not full archive validation.
+### Phase 7C and 7D — single catalog and RAM selection
 
-### Phase 7D — selection-specific active index
-`/maps/index/active.bin` stores only eligible basemap archive metadata for selected collections and enabled layer rules. The selection fingerprint includes scope version, selected paths, basemap/overlap policy and selected catalog identities, status and rules. Valid cache hits reuse spatial records; mismatch/corruption triggers reconstruction and best-effort persistence. Legacy XYZ metadata is refreshed separately. The storage worker uses the new catalog and active cache, falling back to direct scoped discovery if the full catalog is truncated or allocation fails. Overlay records remain in the library catalog; overlay worker integration and layer-group expansion follow later. Current catalog refresh still scans headers; 7E incremental detection will reduce repeated reads. Tests cover cache roundtrip, selection, disabled files, empty selection, corruption and regeneration.
+The only persistent archive catalog is `/maps/index/catalog.bin`. Older
+`active.bin` files are ignored and left untouched. The storage worker
+builds a RAM selection from the catalog, enabled collections and current
+layer rules. Applying settings requires a successful RAM build. Legacy XYZ
+metadata is refreshed separately. A full refresh covers both map roots.
+A successful, complete scoped scan merges just the selected rows into the
+catalog, retaining unrelated entries. Truncated scoped results never replace
+the catalog. Direct discovery remains available on allocation failure.
+
+### Maps performance and validation
+
+The storage worker keeps three header slots, six decoded directory slots
+within 512 KiB, and at most one extra encoded tile of 64 KiB in PSRAM.
+Directory eviction prefers leaves before roots. For a nearby forward read
+of another visible tile, the worker can use the same open file if the
+directory is already cached and storage and memory guards allow it.
+No open archive survives a job. A view/session or media change drops cached
+data. Successful Panel and SD Manager map mutations signal the Maps UI to
+invalidate its selection, without initiating a scan while Maps is closed.
+
+When no configured online base covers a request and local exact matches
+miss, the viewer can enlarge a parent up to three zoom levels away. Local
+overlays are rendered at the requested zoom. Parent tiles carry a lower
+detail credit. Archive Details checks up to three root branches, following
+leaf pointers and parsing MVT or decoding PNG. Samples cannot prove that
+every tile is intact. The Index Manager displays cumulative local timings.
+Map Debug events include first visible and fully populated viewport time
+measured from a change in the visible tile set, excluding startup discovery.
 
 ### Phase 7E — incremental discovery
-Catalog v2 refresh rescans bounded directory names and checks ordinary file size, first/last 128 bytes and FAT modification timestamp (hardware). Unchanged metadata is reused, additions/replacements are inspected, removed paths disappear, unchanged catalogs are not rewritten. Split archives are fully rechecked for part presence and size on refresh. Force refresh bypasses metadata reuse. Sample fingerprint is not a cryptographic full-file identity: same-size internal changes with preserved timestamps/samples may require force refresh; map session/media generation still invalidates tile caches. No archive files are modified. Stats report reused/inspected/removed and elapsed time.
+Catalog v3 refresh rescans bounded directory names and checks ordinary file size, first/last 128 bytes and FAT modification timestamp (hardware). Unchanged metadata is reused, additions/replacements are inspected, removed paths disappear, unchanged catalogs are not rewritten. Split archives are fully rechecked for part presence and size on refresh. Force refresh bypasses metadata reuse. Sample fingerprint is not a cryptographic full-file identity: same-size internal changes with preserved timestamps/samples may require force refresh; map session/media generation still invalidates tile caches. No archive files are modified. Stats report reused/inspected/removed and elapsed time.
 
 ### Phase 7F — zoom buckets and geographic lookup
-Runtime spatial index derives 19 zoom bitsets (304 bytes for 128 sources), iterates only set candidate bits and computes tile bounds once per request. Geographic and antimeridian filtering, type preference, priority, specificity and fallback order are unchanged. Buckets are rebuilt from persisted active records, never stored as authoritative state. Existing direct ranking callers remain supported without buckets. Regression compares bucketed and linear results and invalid tile coordinates.
+Runtime spatial index derives 19 zoom bitsets (304 bytes for 128 sources), iterates only set candidate bits and computes tile bounds once per request. Geographic and antimeridian filtering, type preference, priority, specificity and fallback order are unchanged. Buckets are rebuilt from the in-memory selection, never stored as authoritative state. Existing direct ranking callers remain supported without buckets. Regression compares bucketed and linear results and invalid tile coordinates.
 
 ### Phase 7G — Index Manager
 Map Manager exposes a worker-backed Index Manager showing library and active draft counts, invalid/unsupported records, overlays, possible duplicate headers, reuse/inspection/removal counts, elapsed refresh and active build/load time, representative lookup microseconds, index byte sizes and zoom candidate counts. File detail list is paginated. Refresh and force rebuild never modify source files; temporary report is PSRAM and released when leaving. Duplicate detection is advisory only (size/header/type), never automatic suppression or deletion. Full PMTiles root validation remains available via existing Archive details / Validate again. Index results use draft selection and returning to Maps invalidates runtime index, which reloads saved selection. Physical performance measurements remain outstanding.

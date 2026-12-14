@@ -37,12 +37,13 @@ bool Archive::open_named(const char* name,ArchiveValidation* validation){
 bool Archive::open_path(const char* path,ArchiveValidation* validation){
     close();if(!valid_archive_path(path))return false;
     std::snprintf(base_,sizeof(base_),"%s",path);
-    if(SD.exists(base_)){
-        file_=SD.open(base_,FILE_READ);
-        if(!file_)return false;
+    // The common path needs only one file open, not a separate FAT existence probe.
+    file_=SD.open(base_,FILE_READ);
+    if(file_){
         size_=file_.size();if(size_<127||size_>UINT32_MAX){close();return false;}
         return true;
     }
+    if(SD.exists(base_))return false;
     char manifest_path[scope_path_capacity+16];std::snprintf(manifest_path,sizeof(manifest_path),"%s.parts",base_);
     auto manifest=SD.open(manifest_path,FILE_READ);
     if(!manifest)return false;
@@ -77,7 +78,7 @@ bool Archive::read(uint64_t offset,uint8_t* dest,size_t bytes){
         // Seek once per contiguous part. Re-seeking every 4 KiB forces
         // the FAT driver to revisit the cluster chain for large tiles.
         const uint64_t length=file_.size();
-        if(local>UINT32_MAX||local>=length||!file_.seek(uint32_t(local)))return false;
+        if(local>UINT32_MAX||local>=length||(file_.position()!=local&&!file_.seek(uint32_t(local))))return false;
         uint64_t remaining=length-local;
         while(bytes&&remaining){
             size_t chunk=bytes>4096?4096:bytes;

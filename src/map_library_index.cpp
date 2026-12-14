@@ -96,15 +96,18 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
     auto* previous_mem=storage_allocate(sizeof(LibraryIndex));
     auto* previous=previous_mem?new(previous_mem) LibraryIndex{}:nullptr;
     result.cache_read=previous&&read_library_index(*previous);
-    if(!result.cache_read&&previous)previous->count=0;
+    if(!result.cache_read&&previous){previous->count=0;previous->truncated=false;}
     out.count=0;out.truncated=false;out.fingerprint=0;
     auto* mem=storage_allocate(sizeof(ScopedCatalog));if(!mem){std::free(previous);return false;}auto* scan=new(mem) ScopedCatalog{};
+    bool complete=true;
     // Each root has its own bounded discovery budget. No tile directories read.
     for(unsigned root_index=0;root_index<(selected_scope?1u:2u);++root_index){
         Scope scope;
         if(selected_scope)scope=*selected_scope;
         else {const char* root=root_index?legacy_map_root:map_data_root;if(!SD.exists(root))continue;std::snprintf(scope.primary,sizeof(scope.primary),"%s",root);}
-        crash_stage(CrashLane::Storage,"Scan collection folders");scan_scope(scope,*scan,false,keep_going);out.truncated|=scan->truncated;
+        crash_stage(CrashLane::Storage,"Scan collection folders");
+        if(!scan_scope(scope,*scan,false,keep_going))complete=false;
+        out.truncated|=scan->truncated;
         for(unsigned i=0;i<scan->count;++i){
             if(keep_going&&!keep_going()){std::free(scan);std::free(previous);return false;}
             if(out.count==library_limit){out.truncated=true;break;}
@@ -127,13 +130,43 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
     out.fingerprint=library_fingerprint(out);
     if(previous&&result.cache_read){
         for(unsigned i=0;i<previous->count;++i){
+            if(selected_scope){
+                bool included=false;
+                for(unsigned k=0;k<collection_count(*selected_scope);++k)
+                    if(in_folder(previous->entries[i].pack.path,collection_path(*selected_scope,k))){included=true;break;}
+                if(!included)continue;
+            }
             auto* end=out.entries+out.count;auto* found=std::lower_bound(out.entries,end,previous->entries[i].pack.path,[](const LibraryEntry& a,const char* p){return std::strcmp(a.pack.path,p)<0;});
             if(found==end||std::strcmp(found->pack.path,previous->entries[i].pack.path))++result.removed;
         }
     }
     // Skip writes for unchanged catalogs. A missing or damaged cache is rebuilt.
     crash_stage(CrashLane::Storage,"Persist library index");
-    if(!selected_scope&&(force||!result.cache_read||previous->fingerprint!=out.fingerprint))result.cache_written=write_library_index(out);
+    if(!selected_scope){
+        if(force||!result.cache_read||previous->fingerprint!=out.fingerprint)
+            result.cache_written=write_library_index(out);
+    }else if(previous&&complete&&!out.truncated&&!previous->truncated&&
+             (!result.cache_read||result.inspected||result.removed)){
+        // A scoped refresh replaces only its own rows. Reuse previous PSRAM,
+        // keeping the returned list scoped and unrelated collections intact.
+        const uint32_t original=previous->fingerprint;
+        unsigned kept=0;
+        for(unsigned i=0;i<previous->count;++i){
+            bool selected=false;
+            for(unsigned j=0;j<collection_count(*selected_scope);++j)
+                if(in_folder(previous->entries[i].pack.path,collection_path(*selected_scope,j))){selected=true;break;}
+            if(!selected)previous->entries[kept++]=previous->entries[i];
+        }
+        if(kept+out.count<=library_limit){
+            previous->count=kept;
+            for(unsigned i=0;i<out.count;++i)previous->entries[previous->count++]=out.entries[i];
+            std::sort(previous->entries,previous->entries+previous->count,[](const LibraryEntry& a,const LibraryEntry& b){
+                return std::strcmp(a.pack.path,b.pack.path)<0;
+            });
+            if((!result.cache_read||original!=library_fingerprint(*previous))&&(!keep_going||keep_going()))
+                result.cache_written=write_library_index(*previous);
+        }
+    }
     std::free(previous);result.duration_ms=millis()-start;if(stats)*stats=result;return true;
 }
 }

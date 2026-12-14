@@ -1,3 +1,4 @@
+#include "map_scope.h"
 #include "config_backup.h"
 #include "panel_data.h"
 #include "diagnostic_log.h"
@@ -668,6 +669,11 @@ bool run(const char*,const void* data,size_t size){
     else if(j.op>=Op::Cards)result=cards(j,f.v);
     else if(exclusive_op(j.op))result=transfer(j,f.v);
     else {StorageAccess access;result=access?transfer(j,f.v):response(503,"SD unavailable");}
+    if(result.status==200&&!f.v.empty()&&(j.op==Op::UploadEnd||j.op==Op::Delete||
+       j.op==Op::DeleteTree||j.op==Op::Move||j.op==Op::Copy||j.op==Op::CreateFile||j.op==Op::Mkdir)){
+        maps::notify_map_change(f.v[0].c_str());
+        if((j.op==Op::Move||j.op==Op::Copy)&&f.v.size()>1)maps::notify_map_change(f.v[1].c_str());
+    }
     if(!live(j)||(vault_op(j.op)&&!vault_live(j))){erase_result();return false;}
     return true;
 }

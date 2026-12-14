@@ -49,6 +49,13 @@ int main(){
     CHECK(map_screen_gps_back());pump();CHECK(menu()&&click("Destination")&&click("Pick on map"));
     CHECK(label(lv_screen_active(),"Tap destination • Back cancels"));CHECK(map_screen_gps_back());pump();CHECK(menu());
     CHECK(click("Destination")&&click("Pin map center"));CHECK(!label(lv_screen_active(),"Search"));
+    CHECK(control_at(262,125)&&control_at(148,125));
+    CHECK(click("Route")&&label(lv_screen_active(),"Calculate from GPS"));
+    CHECK(label(lv_screen_active(),"Offline routes need a road graph (.rg1) in /maps/index/routing. PMTiles display the map."));
+    CHECK(map_screen_gps_back());pump();
+    CHECK(click("Cancel")&&map_screen_is_active()&&label(lv_screen_active(),"Search"));
+    CHECK(!control_at(262,125)&&!control_at(148,125));
+    CHECK(menu()&&click("Destination")&&click("Pin map center"));
     CHECK(menu()&&click("Destination")&&click("Clear destination"));CHECK(label(lv_screen_active(),"Search"));
     CHECK(menu()&&click("Search"));CHECK(!map_screen_is_active());CHECK(map_screen_gps_back());pump();CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
     sim::show_home();pump();CHECK(!map_screen_is_active());map_screen_show_gps();pump();CHECK(menu());CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());

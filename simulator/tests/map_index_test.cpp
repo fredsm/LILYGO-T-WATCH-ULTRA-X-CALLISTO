@@ -15,15 +15,28 @@ int main(){
     std::strcpy(lib.entries[2].pack.path,"/maps/mapsdata/World/c.pmtiles");
     CHECK(write_library_index(lib)&&read_library_index(restored)&&restored.count==3);
     Scope s;clear_collections(s);CHECK(set_collection(s,"/maps/mapsdata/NC",true));
-    CHECK(load_active_index(s,&rules,restored,active)&&active.count==2);
-    auto first=active_fingerprint(s,&rules,restored);CHECK(read_active_index(first,active)&&active.count==2);
+    CHECK(build_active_index(s,&rules,restored,active)&&active.count==2);
     auto rule=layer_rule(rules,lib.entries[0].pack.path);rule.enabled=false;CHECK(set_layer_rule(rules,rule));
-    auto next=active_fingerprint(s,&rules,restored);CHECK(next!=first&&!read_active_index(next,active));
-    CHECK(load_active_index(s,&rules,restored,active)&&active.count==1);
-    CHECK(set_collection(s,"/maps/mapsdata/World",true));CHECK(load_active_index(s,&rules,restored,active)&&active.count==2);
-    clear_collections(s);CHECK(load_active_index(s,&rules,restored,active)&&!active.count);
-    auto f=SD.open(active_index_path,FILE_WRITE);CHECK(f);uint8_t broken=0;f.write(&broken,1);f.close();
-    CHECK(!read_active_index(active_fingerprint(s,&rules,restored),active));CHECK(load_active_index(s,&rules,restored,active));
+    CHECK(build_active_index(s,&rules,restored,active)&&active.count==1);
+    CHECK(set_collection(s,"/maps/mapsdata/World",true));CHECK(build_active_index(s,&rules,restored,active)&&active.count==2);
+    clear_collections(s);CHECK(build_active_index(s,&rules,restored,active)&&!active.count);
+    CHECK(!SD.exists("/maps/index/active.bin"));
+    // Three independently indexed archives, no gap at either zoom transition.
+    std::strcpy(restored.entries[1].pack.path,"/maps/mapsdata/USA/b.pmtiles");
+    restored.entries[0].pack.min_zoom=9;restored.entries[0].pack.max_zoom=15;
+    restored.entries[0].bytes=uint64_t(512)*1024*1024;
+    restored.entries[1].pack.min_zoom=6;restored.entries[1].pack.max_zoom=8;
+    restored.entries[2].pack.max_zoom=5;
+    CHECK(set_collection(s,"/maps/mapsdata",true));
+    CHECK(build_active_index(s,nullptr,restored,active)&&active.count==3);
+    unsigned order[3]{};
+    for(int z=0;z<=15;++z){
+        CHECK(rank_candidates(active,s,{z,0,0},order,3)==1);
+        CHECK(order[0]==unsigned(z<6?2:z<9?1:0));
+    }
+    CHECK(!zoom_candidate_count(active,16));
+    auto f=SD.open(library_index_path,FILE_WRITE);CHECK(f);uint8_t broken=0;f.write(&broken,1);f.close();
+    CHECK(!read_library_index(restored));
     CHECK(SD.remove(library_index_path));CHECK(!read_library_index(restored));
     auto overlay=SD.open("/maps/mapsdata/NC/trail.gpx",FILE_WRITE);CHECK(overlay);const char* text="<gpx/>";overlay.write(reinterpret_cast<const uint8_t*>(text),std::strlen(text));overlay.close();
     CHECK(refresh_library_index(lib)&&lib.count==1&&lib.entries[0].status==LibraryStatus::Overlay);
@@ -33,6 +46,16 @@ int main(){
     overlay=SD.open("/maps/mapsdata/NC/trail.gpx",FILE_WRITE);CHECK(overlay);overlay.print("<gpx>changed</gpx>");overlay.close();
     CHECK(refresh_library_index(lib,false,&stats)&&stats.inspected==1&&stats.cache_written);
     CHECK(refresh_library_index(lib,true,&stats)&&stats.inspected==1&&stats.cache_written);
+    Scope subset;clear_collections(subset);CHECK(set_collection(subset,"/maps/mapsdata/NC",true));
+    auto other=SD.open("/maps/mapsdata/outside.gpx",FILE_WRITE);CHECK(other);other.print("<gpx/>");other.close();
+    CHECK(refresh_library_index(lib)&&lib.count==2);
+    overlay=SD.open("/maps/mapsdata/NC/trail.gpx",FILE_WRITE);CHECK(overlay);overlay.print("<gpx>updated again</gpx>");overlay.close();
+    CHECK(refresh_library_index(lib,false,&stats,&subset)&&lib.count==1&&stats.inspected==1&&stats.cache_written);
+    CHECK(read_library_index(restored)&&restored.count==2);
+    CHECK(refresh_library_index(lib,false,&stats,&subset)&&stats.reused==1&&!stats.cache_written&&!stats.removed);
+    CHECK(SD.remove("/maps/mapsdata/outside.gpx")&&refresh_library_index(lib));
+    consume_map_change();notify_map_change("/maps/cache/a");CHECK(!consume_map_change());
+    notify_map_change("/MAPS/MapsData/USA/new.pmtiles");CHECK(consume_map_change()&&!consume_map_change());
     CHECK(SD.rename("/maps/mapsdata/NC/trail.gpx","/maps/mapsdata/NC/new.gpx"));
     CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&stats.inspected==1);
     CHECK(SD.remove("/maps/mapsdata/NC/new.gpx"));

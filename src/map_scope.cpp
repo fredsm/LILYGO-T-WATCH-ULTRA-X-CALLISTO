@@ -1,3 +1,5 @@
+#include <atomic>
+#include <cctype>
 #include "map_scope.h"
 #include "map_profile_config.h"
 #include "map_archive.h"
@@ -296,4 +298,18 @@ bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,Index
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
     return (!keep_going||keep_going())&&!out.missing;
 }
+}
+
+namespace maps {
+static std::atomic<bool> map_dirty{false};
+void notify_map_change(const char* path){
+    if(!path)return;
+    auto under=[path](const char* root,bool subtree){
+        size_t i=0;
+        for(;root[i];++i)if(std::tolower(static_cast<unsigned char>(path[i]))!=root[i])return false;
+        return !path[i]||(subtree&&path[i]=='/');
+    };
+    if(under(map_data_root,true)||under(legacy_map_root,true)||under("/maps",false))map_dirty.store(true);
+}
+bool consume_map_change(){return map_dirty.exchange(false);}
 }

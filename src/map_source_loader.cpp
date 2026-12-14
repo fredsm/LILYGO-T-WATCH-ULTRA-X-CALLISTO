@@ -26,6 +26,7 @@ bool raster=true,active=false,local_available=false,remote_available=false,cance
 bool provider_allowed(const OnlineConfig& c){return online_source_allowed(c,raster,vector_allowed);}
 TileSource current=TileSource::None;
 TileKey key{};
+TileKey visible_next{-1,0,0};
 uint32_t generation=0,revision=1,network_retry_at[online_provider_count]{};
 TileStatus previous=TileStatus::Missing;
 bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=false;
@@ -76,7 +77,7 @@ void enqueue_cache(const OnlineResult& online){
 bool network_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 bool start(TileSource s){
     current=s;
-    if(s==TileSource::Offline){offline_tried=true;bool ok=request_tile(key,generation);if(!ok)previous=TileStatus::Retry;return ok;}
+    if(s==TileSource::Offline){offline_tried=true;bool ok=request_tile(key,generation,visible_next.z==key.z?&visible_next:nullptr,!config);if(!ok)previous=TileStatus::Retry;return ok;}
     if(s==TileSource::Online){
         online_tried=true;
         if(network_retry_at[provider_slot]&&int32_t(millis()-network_retry_at[provider_slot])<0)return false;
@@ -124,9 +125,10 @@ bool select_provider(unsigned from){
 bool source_can_prefetch_local(){
     return !providers||(!providers[0].selected&&!providers[1].selected);
 }
-bool source_request(TileKey k,uint32_t gen,bool local){
+bool source_request(TileKey k,uint32_t gen,bool local,const TileKey* next){
     if(active)return false;
     drain();if(tile_pending()||online_pending()||cache_pending)return false;
+    visible_next=next?*next:TileKey{-1,0,0};
     key=k;generation=gen;composing=false;local_composing=false;base_remote=false;base_slot=online_provider_count;overlay_cursor=0;local_available=local;cancelled=false;previous=TileStatus::Missing;
     cache_tried=online_tried=offline_tried=false;
     provider_slot=0;provider_cursor=0;config=nullptr;remote_available=false;select_provider(0);

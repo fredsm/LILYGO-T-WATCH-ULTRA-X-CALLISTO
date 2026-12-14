@@ -1,5 +1,7 @@
 #include "map_pack_manager.h"
+#include "diagnostic_log.h"
 #include "map_archive.h"
+#include "map_pmtiles_provider.h"
 #include "pmtiles_reader.h"
 #include "map_png_decoder.h"
 #include "storage_manager.h"
@@ -25,7 +27,7 @@ bool is_directory(const char* p){
 #endif
 }
 bool result(PackOutcome& out,bool ok,const char* message){out.success=ok;std::snprintf(out.message,sizeof(out.message),"%s",message);return ok;}
-bool inspect(const char* path,PackDetails& d){
+bool inspect(const char* path,PackDetails& d,bool sample=false){
     Archive a;if(!a.open_path(path))return false;
     d.bytes=a.size();d.split=a.is_split();d.parts=a.part_count();
     uint8_t header[pmtiles::header_bytes];pmtiles::Header h;
@@ -41,6 +43,7 @@ bool inspect(const char* path,PackDetails& d){
         uint8_t* decoded=nullptr;size_t length=0;auto status=inflate_gzip(buf,n,pmtiles::max_directory_bytes,decoded,length);
         std::free(buf);if(status!=TileStatus::Ready)return false;buf=decoded;n=length;
     }
+    pmtiles::Entry samples[3]{};unsigned total=0;
     size_t count=0;
     if(pmtiles::directory_count(buf,n,count)){
         const size_t bytes=count*sizeof(pmtiles::Entry);
@@ -49,10 +52,22 @@ bool inspect(const char* path,PackDetails& d){
             for(size_t i=0;i<count;++i)new(entries+i) pmtiles::Entry{};
             size_t actual=0;d.root_valid=pmtiles::decode_directory(buf,n,entries,count,actual);
             for(size_t i=0;d.root_valid&&i<actual;++i){pmtiles::Range range;d.root_valid=pmtiles::within(entries[i].run?h.tiles:h.leaves,entries[i].offset,entries[i].length,range);}
+            if(sample&&d.root_valid&&actual){
+                samples[total++]=entries[0];
+                if(actual>2)samples[total++]=entries[actual/2];
+                if(actual>1)samples[total++]=entries[actual-1];
+            }
             std::free(entries);
         }
     }
-    std::free(buf);return true;
+    std::free(buf);
+    for(unsigned i=0;i<total;++i){
+        const auto status=validate_sample(a,h,samples[i],i+1==total?2:i);
+        ++d.sampled;
+        if(status==TileStatus::Ready)++d.passed;
+        if(status==TileStatus::Cancelled||status==TileStatus::Retry)break;
+    }
+    return true;
 }
 bool destination_clear(const char* dest){
     if(file_exists(dest))return false;char path[component_capacity];component(dest,-1,path);if(file_exists(path))return false;
@@ -67,7 +82,8 @@ bool manage_pack(const PackOperation& op,PackOutcome& out){
     if(!std::memchr(op.source,0,sizeof(op.source))||!valid_archive_path(op.source))return result(out,false,"Invalid map path.");
     const char* src=op.source;const char* dst=op.destination;
     if(op.action==PackAction::Inspect){
-        bool ok=inspect(src,out.details);
+        bool ok=inspect(src,out.details,true);
+        if(out.details.sampled!=out.details.passed)CALLISTO_LOG(ToolId::Map,Warning,MapSampleFailed);
         return result(out,ok,ok?(out.details.compatible?(out.details.root_valid?"Header and root directory verified.":"Root directory could not be verified."):"Unsupported map encoding."):"Archive missing, damaged or unreadable.");
     }
     if(op.action!=PackAction::Import&&op.action!=PackAction::Rename&&op.action!=PackAction::Delete)return result(out,false,"Unknown operation.");

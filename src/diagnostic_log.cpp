@@ -100,7 +100,10 @@ const char* message(Event event){
         "mkdir FR_INVALID_PARAMETER (19)",
         "Upload HTTPS receive","Upload receive interrupted","Upload queue wait",
         "Upload SD write","Upload sync and verify","Upload checkpoint",
-        "Upload frame failed","Upload recovered","Panel idle pause","Panel resumed"
+        "Upload frame failed","Upload recovered","Panel idle pause","Panel resumed",
+        "Map index build","Map directory lookup","Map tile read","Map tile inflate",
+        "Map tile render","Map lower zoom fallback","Map tile sample failed",
+        "Map first visible tile","Map viewport filled"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";

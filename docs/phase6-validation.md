@@ -44,3 +44,23 @@ Targets are engineering goals, not promised results. Record median and worst/p95
 ## Acceptance
 
 CI green is necessary, not sufficient. Record actual results, failures and exact reproduction steps. A regression in integrity, security, radio policy or repeated lifecycle stability blocks acceptance regardless of throughput. Performance shortfalls require profiling rather than unsafe speed increases. Preserve test data and sanitized diagnostics; do not commit secrets or personal GPS locations.
+
+## MI1–MI8 local map validation
+
+1. With online sources disabled, select the World (0–5), USA (6–8) and
+   North Carolina (9–15) folders. Apply. Check Index Manager for three
+   active archives and one candidate per zoom through 15. Inspect each
+   archive and check its sample results. Preserve original map files.
+2. Refresh twice. Verify unchanged records are reused and only catalog.bin
+   is written for archive discovery. Existing active.bin is ignored.
+3. Enable Map Debug logging. Pan in NC, cross 5/6 and 8/9 in both directions,
+   then repeat the same path. Record first visible and full viewport times.
+   Check Index Manager for opens, directory hits, paired reads and cumulative
+   read, inflate and render times. Compare against the same route on baseline.
+4. Pan outside NC at z9 where USA z8 covers a missing tile. Check lower
+   detail credit and return to native detail. Test no coverage beyond three
+   parent levels and verify an exact online source still takes precedence.
+5. Replace one archive through Panel, then via a USB remount. Verify only
+   changed metadata needs inspection. Test SD removal, cancellation, low
+   memory, screen off, reentry, and USB handover with a pending tile.
+   Check for stale pixels, leaked leases and worker stack headroom.

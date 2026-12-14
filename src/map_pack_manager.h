@@ -4,7 +4,7 @@
 namespace maps {
 enum class PackAction:uint8_t {Inspect,Import,Rename,Delete};
 struct PackDetails {
-    uint64_t bytes=0;unsigned parts=0;
+    uint64_t bytes=0;unsigned parts=0,sampled=0,passed=0;
     uint8_t tile_type=0,min_zoom=0,max_zoom=0;
     double west=0,south=0,east=0,north=0;
     bool bounds=false,compatible=false,root_valid=false,split=false;

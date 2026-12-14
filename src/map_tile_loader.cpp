@@ -17,7 +17,7 @@
 #include <initializer_list>
 namespace maps {
 namespace {
-struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;bool overlays_only=false,vector_basemap=false;};
+struct Request {TileKey key;uint32_t generation,epoch;char name[map_name_capacity]{};bool scoped=false;bool overlays_only=false,vector_basemap=false,allow_parent=false;TileKey next{-1,0,0};};
 struct IndexJob {Scope scope;uint32_t generation,revision;bool configured=false;};
 SpatialIndex* spatial=nullptr;
 Scope* active_scope=nullptr;
@@ -53,8 +53,10 @@ bool index_work(const char*,const void* payload,size_t bytes){
     new(rules) LayerRules{};load_layer_rules(*rules);
     *active_scope=job.scope;
     crash_stage(CrashLane::Storage,"Build spatial index");
+    const uint32_t started=millis();
     bool ok=build_spatial_index(*active_scope,*spatial,rules,index_continue);std::free(rules);
     ok=ok&&index_continue();
+    if(ok)CALLISTO_LOG(ToolId::Map,Debug,MapIndex,millis()-started);
     if(ok){worker_metadata=spatial->metadata;worker_scoped=true;}
     return ok;
 }
@@ -78,6 +80,8 @@ uint32_t submitted_session=0;
 TileKey submitted_key{};
 char submitted_name[map_name_capacity]{};
 TileResult result;
+DirectoryCacheStats published_stats;
+uint32_t render_ms=0,parents=0;
 uint32_t credit_generation=0,credit_epoch=0;
 bool credit_valid=false;
 char credit[384]{};
@@ -100,22 +104,29 @@ void append_credit(const char* path){
 TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
     if(job.epoch!=epoch.load())return TileStatus::Cancelled;
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;TileStatus status;
-    {StorageAccess lease;status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path):TileStatus::Retry;}
+    {
+        StorageAccess lease;
+        const bool pair=!overlay&&job.next.z==job.key.z&&intersects_tile(p,job.next);
+        status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path,pair?&job.next:nullptr):TileStatus::Retry;
+    }
     if(status==TileStatus::Ready){
         if(job.epoch!=epoch.load()){std::free(data);return TileStatus::Cancelled;}
+        const uint32_t start=millis();
         if(!overlay)status=encoding==TileEncoding::MVT?render_vector(data,size,job.key.z,result.pixels):decode_png(data,size,result.pixels);
         else if(encoding==TileEncoding::MVT)status=composite_vector(data,size,job.key.z,result.pixels,p.opacity);
         else status=composite_png(data,size,result.pixels,p.opacity);
+        render_ms+=millis()-start;
     }
     std::free(data);if(status==TileStatus::Ready)append_credit(p.path);return status;
 }
 TileStatus scoped_tile(const Request& job){
     if(!spatial||!active_scope||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
     unsigned candidates[scoped_limit];unsigned count=rank_candidates(*spatial,*active_scope,job.key,candidates,scoped_limit);
-    bool retry=false,base=job.overlays_only&&result.pixels;int base_index=-1;
+    bool invalid=false,retry=false,base=job.overlays_only&&result.pixels;int base_index=-1;
     for(unsigned i=0;!job.overlays_only&&i<count;++i){
         auto status=read_source(job,spatial->packs[candidates[i]],false);
         if(status==TileStatus::Cancelled)return status;
+        invalid|=status==TileStatus::Invalid;
         if(status==TileStatus::Ready){base=true;base_index=int(candidates[i]);break;}retry|=status==TileStatus::Retry;
     }
     if(!base&&root_xyz(*active_scope)&&job.epoch==epoch.load()){
@@ -126,6 +137,28 @@ TileStatus scoped_tile(const Request& job){
         std::free(data);base=status==TileStatus::Ready;retry|=status==TileStatus::Retry;
     }
     if(job.epoch!=epoch.load())return TileStatus::Cancelled;
+    // Only after all exact local bases miss and no online base covers the tile.
+    // A retryable SD failure must never become a permanent low-detail tile.
+    if(!base&&!retry&&!invalid&&!job.overlays_only&&job.allow_parent){
+        Request parent=job;parent.next.z=-1;
+        for(int level=1;level<=3&&level<=job.key.z&&!base&&!retry;++level){
+            parent.key={job.key.z-level,job.key.x>>level,job.key.y>>level};
+            unsigned n=rank_candidates(*spatial,*active_scope,parent.key,candidates,scoped_limit);
+            for(unsigned i=0;i<n;++i){
+                auto status=read_source(parent,spatial->packs[candidates[i]],false);
+                if(status==TileStatus::Cancelled)return status;
+                if(status==TileStatus::Retry){retry=true;break;}
+                if(status!=TileStatus::Ready)continue;
+                expand_parent(result.pixels,job.key,level);
+                const size_t used=std::strlen(result.attribution);
+                std::snprintf(result.attribution+used,sizeof(result.attribution)-used,
+                              "%sLower detail (z%d)",used?" | ":"",parent.key.z);
+                ++parents;base=true;break;
+            }
+        }
+        // Parent candidates replaced the exact list. Do not composite a parent twice.
+        count=0;
+    }
     // Hybrid automatically adds the best vector basemap over a raster base.
     if(base&&((job.overlays_only&&job.vector_basemap)||(!job.overlays_only&&active_scope->basemap==BasemapPreference::Hybrid&&(base_index<0||spatial->packs[base_index].tile_type==2)))){
         for(unsigned i=0;i<count;++i){auto p=spatial->packs[candidates[i]];if(p.tile_type!=1)continue;
@@ -151,7 +184,7 @@ TileStatus scoped_tile(const Request& job){
         }
     }
     if(job.epoch!=epoch.load())return TileStatus::Cancelled;
-    return base?TileStatus::Ready:retry?TileStatus::Retry:TileStatus::Missing;
+    return base?TileStatus::Ready:retry?TileStatus::Retry:invalid?TileStatus::Invalid:TileStatus::Missing;
 }
 bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
@@ -159,7 +192,19 @@ bool load(const char*,const void* payload,size_t bytes){
     if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
     if(credits_generation!=job.generation||credits_revision!=scope_revision.load()){reset_credits();credits_generation=job.generation;credits_revision=scope_revision.load();}
     begin_pmtiles_cache(job.generation,submitted_session);
-    if(job.scoped){result.status=scoped_tile(job);return true;}
+    if(!pmtiles_cache_stats().opens){render_ms=0;parents=0;}
+    if(job.scoped){
+        const auto before=pmtiles_cache_stats();
+        const auto rendered=render_ms,fallbacks=parents;
+        result.status=scoped_tile(job);
+        const auto after=pmtiles_cache_stats();
+        if(after.directory_ms!=before.directory_ms)CALLISTO_LOG(ToolId::Map,Debug,MapLookup,after.directory_ms-before.directory_ms);
+        if(after.read_ms!=before.read_ms)CALLISTO_LOG(ToolId::Map,Debug,MapRead,after.read_ms-before.read_ms);
+        if(after.inflate_ms!=before.inflate_ms)CALLISTO_LOG(ToolId::Map,Debug,MapInflate,after.inflate_ms-before.inflate_ms);
+        if(render_ms!=rendered)CALLISTO_LOG(ToolId::Map,Debug,MapRender,render_ms-rendered);
+        if(parents!=fallbacks)CALLISTO_LOG(ToolId::Map,Debug,MapParent);
+        return true;
+    }
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
     {
         StorageAccess lease;
@@ -198,7 +243,8 @@ void complete(bool ok){
     done.store(true,std::memory_order_release);
 }
 }
-static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vector_basemap){
+DirectoryCacheStats last_tile_stats(){return published_stats;}
+static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vector_basemap,const TileKey* next=nullptr,bool allow_parent=false){
     if(pending)return false;
     collect_index();
     // The active scope is loaded during metadata discovery; avoid NVS reads per tile.
@@ -213,6 +259,7 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     submitted_epoch=epoch.load(std::memory_order_relaxed);
     submitted_key=key;submitted_session=cache_session.load();submitted_scoped=scoped;submitted_revision=scope_revision.load();
     new(job) Request{key,generation,submitted_epoch};job->scoped=scoped;job->overlays_only=base!=nullptr;job->vector_basemap=vector_basemap;
+    job->allow_parent=allow_parent;if(next)job->next=*next;
     if(!scoped){
         selected_map(job->name,sizeof(job->name));
         std::memcpy(submitted_name,job->name,sizeof(submitted_name));
@@ -226,7 +273,7 @@ static bool request_impl(TileKey key,uint32_t generation,uint16_t* base,bool vec
     }
     return true;
 }
-bool request_tile(TileKey key,uint32_t generation){return request_impl(key,generation,nullptr,false);}
+bool request_tile(TileKey key,uint32_t generation,const TileKey* next,bool allow_parent){return request_impl(key,generation,nullptr,false,next,allow_parent);}
 bool request_local_overlays(TileKey key,uint32_t generation,uint16_t* base,bool vector_basemap){return base&&request_impl(key,generation,base,vector_basemap);}
 bool poll_tile(TileResult& out){
     if(!pending||!done.load(std::memory_order_acquire))return false;
@@ -235,6 +282,8 @@ bool poll_tile(TileResult& out){
     if(submitted_epoch!=epoch.load(std::memory_order_relaxed)||(submitted_scoped?submitted_revision!=scope_revision.load():std::strcmp(active,submitted_name)!=0)){
         std::free(result.pixels);result=TileResult{};if(submitted_session!=cache_session.load()||!submitted_scoped)clear_pmtiles_cache();return false;
     }
+    published_stats=pmtiles_cache_stats();
+    published_stats.render_ms=render_ms;published_stats.parents=parents;
     out=result;result=TileResult{};return true;
 }
 bool tile_pending(){

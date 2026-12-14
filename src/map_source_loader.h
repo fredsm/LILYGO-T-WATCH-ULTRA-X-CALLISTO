@@ -9,7 +9,7 @@ TileSource fallback_source(TileSource first,bool local,bool remote);
 void source_configure(const OnlineConfig& config,bool raster_allowed);
 void source_configure_providers(const OnlineConfig& first,const OnlineConfig& second,bool raster_allowed,bool vector_allowed,bool hybrid=false);
 uint32_t providers_zoom_mask(const OnlineConfig& first,const OnlineConfig& second,bool raster_allowed,bool vector_allowed);
-bool source_request(TileKey key,uint32_t generation,bool local);
+bool source_request(TileKey key,uint32_t generation,bool local,const TileKey* next=nullptr);
 // Prefetch only when there are no configured online providers; never starts network access.
 bool source_can_prefetch_local();
 bool source_poll(TileResult& result);

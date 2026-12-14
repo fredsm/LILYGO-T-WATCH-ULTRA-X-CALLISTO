@@ -44,6 +44,9 @@ constexpr char map_index_root[]="/maps/index";
 constexpr char map_inbox_root[]="/maps/inbox";
 constexpr char map_cache_root[]="/maps/cache";
 bool map_data_path(const char* path);
+// Storage writers signal only. The Maps UI consumes changes when visible.
+void notify_map_change(const char* path);
+bool consume_map_change();
 bool map_inbox_path(const char* path);
 const char* map_folder_root(const char* path);
 bool valid_folder(const char* path);

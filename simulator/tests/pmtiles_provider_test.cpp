@@ -133,7 +133,28 @@ int main(){
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
     auto after=pmtiles_cache_stats();CHECK(after.hits>=before.hits+2&&after.misses==before.misses);
+    CHECK(after.header_hits>before.header_hits&&after.root_hits>before.root_hits&&after.leaf_hits>before.leaf_hits);
     cancel_tiles();CHECK(pmtiles_cache_stats().bytes==0);
+    // Two sequential tiles share one archive lease. Tile IDs 3 and 4 map to
+    // (1,1) and (1,0) at z1. Use a second payload to catch offset mistakes.
+    {
+        StorageAccess access;CHECK(bool(access));
+        Bytes pair=archive(false,false,&mvt);
+        Bytes root{2,3,1,1,1};var(root,mvt.size());var(root,3);var(root,1);var(root,0);
+        pair.resize(127);put64(pair,16,root.size());put64(pair,24,127+root.size());
+        put64(pair,40,129+root.size());put64(pair,56,129+root.size());put64(pair,64,mvt.size()+3);
+        pair.insert(pair.end(),root.begin(),root.end());pair.push_back('{');pair.push_back('}');
+        pair.insert(pair.end(),mvt.begin(),mvt.end());pair.insert(pair.end(),{4,5,6});
+        CHECK(write(pmtiles_path,pair));begin_pmtiles_cache(gen,88);
+        TileEncoding enc;TileKey neighbor{1,1,0};
+        CHECK(read_pmtiles_tile(key,data,bytes,&enc,nullptr,&neighbor)==TileStatus::Ready);
+        CHECK(bytes==mvt.size());std::free(data);
+        CHECK(read_pmtiles_tile(neighbor,data,bytes,&enc)==TileStatus::Ready);
+        CHECK(bytes==3&&data[0]==4&&data[2]==6);std::free(data);
+        CHECK(pmtiles_cache_stats().opens==1&&pmtiles_cache_stats().paired==1);
+        begin_pmtiles_cache(gen+1,88);CHECK(!pmtiles_cache_stats().opens&&!pmtiles_cache_stats().bytes);
+        clear_pmtiles_cache();
+    }
     // Malformed MVT payload falls back to a valid legacy tile after decode.
     Bytes invalid{255};pack=archive(false,false,&invalid);cancel_tiles();CHECK(write(pmtiles_path,pack));
     CHECK(write("/map/1/1/1.png",Bytes(png,png+sizeof(png))));
@@ -180,6 +201,21 @@ int main(){
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels[128*256+128]==trail);std::free(result.pixels);
     CHECK(pmtiles_cache_stats().hits>hits&&pmtiles_cache_stats().bytes<=512*1024);
+    CHECK(request_tile({2,3,3},gen,nullptr,true)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels&&last_tile_stats().parents==1);
+    CHECK(std::strstr(result.attribution,"Lower detail"));std::free(result.pixels);
+    CHECK(request_tile({5,31,31},gen,nullptr,true)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Missing&&!result.pixels);
+    for(unsigned level=1;level<=3;++level){
+        const unsigned scale=1u<<level;
+        for(unsigned y=0;y<scale;++y)for(unsigned x=0;x<scale;++x){
+            std::vector<uint16_t> grid(65536);
+            for(unsigned i=0;i<grid.size();++i)grid[i]=uint16_t(i);
+            expand_parent(grid.data(),{int(level),int(x),int(y)},level);
+            for(unsigned i=0;i<grid.size();++i)
+                CHECK(grid[i]==((256*y+i/256)/scale)*256+(256*x+i%256)/scale);
+        }
+    }
     scope.basemap=BasemapPreference::RasterOnly;CHECK(save_scope(scope));invalidate_scope_index();
     CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
     CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
@@ -193,6 +229,11 @@ int main(){
     CHECK(write("/map/inbox/Test.pmtiles",archive(false,true)));
     PackOperation op;PackOutcome outcome;std::strcpy(op.source,"/map/inbox/Test.pmtiles");
     CHECK(manage_pack(op,outcome)&&outcome.details.compatible&&outcome.details.root_valid);
+    CHECK(outcome.details.sampled==1&&outcome.details.passed==1);
+    auto damaged=archive(true,true);damaged.back()^=1;
+    CHECK(write(op.source,damaged)&&manage_pack(op,outcome));
+    CHECK(outcome.details.root_valid&&outcome.details.sampled==1&&!outcome.details.passed);
+    CHECK(write(op.source,archive(false,true)));
     op.action=PackAction::Import;std::strcpy(op.destination,"/map/Imported/Test.pmtiles");
     CHECK(manage_pack(op,outcome)&&outcome.changed&&!SD.exists(op.source)&&SD.exists(op.destination));
     CHECK(write(op.source,archive(false,true)));CHECK(!manage_pack(op,outcome)&&SD.exists(op.source));

@@ -63,7 +63,7 @@ struct IndexReport{
     LibraryRefreshStats refresh;
     unsigned active=0,invalid=0,overlays=0,duplicates=0,zoom_counts[max_zoom+1]{};
     uint32_t active_ms=0,catalog_bytes=0,active_bytes=0,lookup_us=0;
-    bool active_saved=false,truncated=false;
+    bool active_ready=false,truncated=false;
 };
 IndexReport* index_report=nullptr;
 unsigned index_page=0;
@@ -107,9 +107,8 @@ bool work(const char*,const void* data,size_t size){
         if(!refresh_library_index(report.library,job.force,&report.refresh))return false;
         auto* memory=storage_allocate(sizeof(SpatialIndex));if(!memory)return false;
         auto* active=new(memory) SpatialIndex{};
-        uint32_t start=millis();auto fingerprint=active_fingerprint(job.scope,rules,report.library);
-        bool good=job.force?build_active_index(job.scope,rules,report.library,*active):load_active_index(job.scope,rules,report.library,*active);
-        if(good&&job.force)write_active_index(fingerprint,*active);
+        uint32_t start=millis();
+        bool good=build_active_index(job.scope,rules,report.library,*active);
         report.active_ms=millis()-start;
         if(good){
             report.active=active->count;report.truncated=active->truncated;
@@ -118,7 +117,8 @@ bool work(const char*,const void* data,size_t size){
             unsigned order[scoped_limit];uint32_t begin=micros();
             for(int i=0;i<64;++i)rank_candidates(*active,job.scope,{8,i*4,128},order,scoped_limit);
             report.lookup_us=(micros()-begin)/64;
-            report.active_saved=read_active_index(fingerprint,*active);
+            report.active_ready=true;
+            report.active_bytes=sizeof(SpatialIndex);
         }
         std::free(active);
         for(unsigned i=0;i<report.library.count;++i){
@@ -128,7 +128,6 @@ bool work(const char*,const void* data,size_t size){
             for(unsigned j=0;j<i;++j)if(possible_duplicate(e,report.library.entries[j])){++report.duplicates;break;}
         }
         auto file=SD.open(library_index_path,FILE_READ);if(file){report.catalog_bytes=file.size();file.close();}
-        file=SD.open(active_index_path,FILE_READ);if(file){report.active_bytes=file.size();file.close();}
         return good;
     }
     if(!catalog)return false;
@@ -304,8 +303,17 @@ void render(){
         if(!loaded||!index_report)return;
         const auto& r=*index_report;char info[224];
         std::snprintf(info,sizeof(info),"Library: %u files | Active: %u archives\nOverlays: %u | Invalid/unsupported: %u\nPossible duplicate archives: %u%s",r.library.count,r.active,r.overlays,r.invalid,r.duplicates,r.truncated?" | Limit reached":"");label(info);
-        std::snprintf(info,sizeof(info),"Reused %u | Inspected %u | Removed %u\nCatalog refresh: %lu ms\nActive build/load: %lu ms\nSample lookup: %lu us",r.refresh.reused,r.refresh.inspected,r.refresh.removed,(unsigned long)r.refresh.duration_ms,(unsigned long)r.active_ms,(unsigned long)r.lookup_us);label(info);
-        std::snprintf(info,sizeof(info),"Catalog: %lu bytes (%s)\nActive: %lu bytes (%s)",(unsigned long)r.catalog_bytes,r.refresh.cache_written?"written":r.refresh.cache_read?"reused":"not saved",(unsigned long)r.active_bytes,r.active_saved?"verified":"memory only");label(info);
+        std::snprintf(info,sizeof(info),"Reused %u | Inspected %u | Removed %u\nCatalog refresh: %lu ms\nRAM build: %lu ms\nSample lookup: %lu us",r.refresh.reused,r.refresh.inspected,r.refresh.removed,(unsigned long)r.refresh.duration_ms,(unsigned long)r.active_ms,(unsigned long)r.lookup_us);label(info);
+        std::snprintf(info,sizeof(info),"Catalog: %lu bytes (%s)\nRAM selection: %lu bytes (%s)",(unsigned long)r.catalog_bytes,r.refresh.cache_written?"written":r.refresh.cache_read?"reused":"not saved",(unsigned long)r.active_bytes,r.active_ready?"ready":"failed");label(info);
+        const auto perf=last_tile_stats();
+        if(perf.opens){
+            label("Last local map session (cumulative)");
+            std::snprintf(info,sizeof(info),"Opens %u | Header hits %u | Paired reads %u\nRoot hits %u | Leaf hits %u | Misses %u\nParent tiles %u | Directory cache %u KiB",
+                unsigned(perf.opens),unsigned(perf.header_hits),unsigned(perf.paired),unsigned(perf.root_hits),
+                unsigned(perf.leaf_hits),unsigned(perf.misses),unsigned(perf.parents),unsigned(perf.bytes/1024));label(info);
+            std::snprintf(info,sizeof(info),"Open/header %u ms | Lookup %u ms\nRead/seek %u ms | Inflate %u ms\nRender %u ms",
+                unsigned(perf.open_ms),unsigned(perf.directory_ms),unsigned(perf.read_ms),unsigned(perf.inflate_ms),unsigned(perf.render_ms));label(info);
+        }
         label("Archive candidates by zoom:");
         for(int z=0;z<=max_zoom;z+=5){char line[100]{};size_t used=0;for(int j=z;j<z+5&&j<=max_zoom;++j){int n=std::snprintf(line+used,sizeof(line)-used,"z%d:%u  ",j,r.zoom_counts[j]);if(n<0||size_t(n)>=sizeof(line)-used)break;used+=n;}label(line);}
         label("Library files (header compatibility, not full verification)",0x55ddff);
@@ -350,6 +358,10 @@ void render(){
                 (unsigned long long)d.bytes,d.parts,unsigned(d.min_zoom),unsigned(d.max_zoom),
                 d.compatible?(d.root_valid?"Header/root verified":"Root unverified"):"Unsupported or invalid");
             label(info);
+            if(d.sampled){
+                std::snprintf(info,sizeof(info),"Tile samples readable: %u/%u",d.passed,d.sampled);
+                label(info,d.passed==d.sampled?0x55ddff:0xff9955);
+            }
             if(d.bounds){std::snprintf(info,sizeof(info),"Bounds %.4f, %.4f to %.4f, %.4f",d.west,d.south,d.east,d.north);label(info);}
         }
         button("Validate again",[](lv_event_t*){pack_request(PackAction::Inspect);});
@@ -606,7 +618,7 @@ void poll(lv_timer_t*){
     if(applying_collections){
         applying_collections=false;
         if(lv_screen_active()!=screen){release_index();release_catalog();return;}
-        if(!loaded||!index_report||!index_report->active_saved){message="Index preparation failed. Previous collections retained. Retry.";release_index();render();return;}
+        if(!loaded||!index_report||!index_report->active_ready){message="Index preparation failed. Previous collections retained. Retry.";release_index();render();return;}
         if(!save_map_settings(draft,*rules)){message="Cannot save map settings. Previous collections retained.";release_index();render();return;}
         dirty=false;release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);return;
     }

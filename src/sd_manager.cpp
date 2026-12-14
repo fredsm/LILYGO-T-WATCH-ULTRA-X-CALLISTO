@@ -1,3 +1,4 @@
+#include "map_scope.h"
 #include "diagnostic_log.h"
 #include "sd_manager.h"
 #include "storage_manager.h"
@@ -303,6 +304,9 @@ bool execute(const char*,const void* data,size_t bytes){
         case SdAction::Check:ok=health_check();break;
         case SdAction::Benchmark:ok=benchmark();break;
     }
+    if(ok&&(req.action==SdAction::Rename||req.action==SdAction::Delete||
+           req.action==SdAction::CreateFile||req.action==SdAction::CreateFolder))
+        maps::notify_map_change(path.c_str());
     // Never scan the FAT allocation table as an implicit part of a write
     // test, rename, delete, or directory listing. Usage is a separate job.
     const auto usage=storage_usage();
