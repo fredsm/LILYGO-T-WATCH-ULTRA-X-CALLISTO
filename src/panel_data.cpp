@@ -35,6 +35,9 @@ std::atomic<bool> done{false};
 bool pending=false;
 uint32_t submitted_epoch=0,submitted_generation=0,submitted_vault_epoch=0;
 bool submitted_vault=false,submitted_protected=false;
+// Only one result job at a time. Polling alone cannot renew its deadline.
+std::atomic<uint32_t> verified_bytes{0};
+uint32_t last_verified=0;
 uint32_t submitted_id=0,next_id=0,submitted_at=0;
 constexpr uint32_t job_deadline_ms=120000;
 PanelReply result;
@@ -303,10 +306,12 @@ uint32_t crc_update(uint32_t crc,const uint8_t* data,size_t len){
 }
 bool staged_crc(const Job& j,size_t expected,uint32_t& checksum){
     auto f=SD.open(staging,FILE_READ);if(!f||f.size()!=expected){f.close();return false;}
-    constexpr size_t verify_block=8192;
+    constexpr size_t verify_block=16384;
     auto* buf=static_cast<uint8_t*>(storage_allocate(verify_block));if(!buf){f.close();return false;}
     uint32_t crc=0xffffffffu;size_t remaining=expected;bool ok=true;
     while(remaining){size_t n=std::min(verify_block,remaining);if(!live(j)||f.read(buf,n)!=n){ok=false;break;}crc=crc_update(crc,buf,n);remaining-=n;
+        verified_bytes.store(expected-remaining);
+        touch_upload();
 #ifndef TWATCH_SIMULATOR
         vTaskDelay(1);
 #endif
@@ -472,6 +477,7 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
             if(a.size()!=3||!number(a[2],UINT32_MAX,crc)||!staged_crc(j,n,actual)||actual!=crc)return response(409,"Full staged file checksum mismatch");
             transfer_stats.verify.store(millis()-started);
         }
+        if(!live(j))return response(409,"Upload session or media changed");
         auto backup=sensitive_file(path)?std::string("/Settings/settings.restore.bak"):path+".panelbak";
         bool had=SD.exists(path.c_str());
         if(had&&(!upload.overwrite||(!approved_file(j,path)&&!path_ok(backup,true,false))||directory(path)||SD.exists(backup.c_str())||under(lower_ascii(path),"/backups")))return response(409,"Overwrite not permitted or recovery file already exists");
@@ -593,7 +599,7 @@ bool binary_write(const Job& j,PanelReply& reply){
         size_t len=end-second-1;
         size_t expected_crc=0;if(header.v.size()==3&&(!number(header.v[2],UINT32_MAX,expected_crc)||upload_crc32(reinterpret_cast<const uint8_t*>(second+1),len)!=expected_crc)) return reject(409,"Binary checksum mismatch");
         if(!upload.fingerprint.empty()&&header.v.size()!=3) return reject(400,"Binary checksum required");
-        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>65536||len>max_upload-offset||(!upload.fingerprint.empty()&&(offset>upload.total||len>upload.total-offset))) return reject(409,"Binary upload offset or session mismatch");
+        if(upload.epoch!=j.epoch||upload.generation!=j.generation||upload.target!=header.v[0]||offset!=upload.bytes||!len||len>panel_frame_max||len>max_upload-offset||(!upload.fingerprint.empty()&&(offset>upload.total||len>upload.total-offset))) return reject(409,"Binary upload offset or session mismatch");
         StorageAccess access;if(!access) return reject(503,"SD unavailable");
         // Never use stat on an open buffered append handle as the next frame's offset.
         // Close and verify the staged size before advancing the confirmed byte count.
@@ -712,6 +718,8 @@ void panel_data_tick(){
     if(!pending)return;
     // Never reuse the worker-owned result until it has completed. A timed-out
     // job is invalidated cooperatively and its result is discarded on completion.
+    const auto progress=verified_bytes.load();
+    if(progress>last_verified){last_verified=progress;submitted_at=millis();}
     if(submitted_epoch==epoch.load()&&millis()-submitted_at>=job_deadline_ms)++epoch;
     if(done.load(std::memory_order_acquire)&&(submitted_epoch!=epoch.load()||submitted_generation!=storage_stats().media_generation||(submitted_vault&&submitted_vault_epoch!=vault::session_epoch()))){erase_result();pending=false;done.store(false);}
 }
@@ -725,7 +733,7 @@ void panel_data_pause(){
 }
 // The HTTPS receiver owns this allocation until submission transfers it to the SD worker.
 void* panel_binary_allocate(size_t length,char** payload){
-    if(!payload||!length||length>66560)return nullptr;
+    if(!payload||!length||length>panel_request_max)return nullptr;
     auto* j=static_cast<Job*>(storage_allocate(sizeof(Job)+length));
     if(!j)return nullptr;
     j->body_size=length;j->body[length]=0;*payload=j->body;return j;
@@ -747,7 +755,7 @@ PanelReply panel_binary_submit(void* buffer){
     const size_t bytes=sizeof(Job)+j->body_size;
     const char* first=static_cast<const char*>(memchr(j->body,'\n',j->body_size));
     const char* second=first?static_cast<const char*>(memchr(first+1,'\n',j->body+j->body_size-first-1)):nullptr;
-    if(!second||second-j->body>768||j->body+j->body_size-second-1>65536||second+1==j->body+j->body_size){panel_binary_discard(j);return response(400,"Invalid binary frame");}
+    if(!second||second-j->body>768||j->body+j->body_size-second-1>panel_frame_max||second+1==j->body+j->body_size){panel_binary_discard(j);return response(400,"Invalid binary frame");}
     const uint32_t payload_bytes=j->body+j->body_size-second-1;
     // Reject late duplicate POSTs before submitting a write or poisoning the queue.
     const char* sep=static_cast<const char*>(memchr(first+1,'|',second-first-1));
@@ -783,6 +791,14 @@ PanelReply panel_binary_status(bool compact){
     
     PanelReply r;r.type="application/json";r.body="{\"state\":";quote(r.body,binary_inflight.load()?"pending":binary_failed.load()?"failed":"ready");num(r.body,"received",upload_received.load());num(r.body,"written",upload_written.load());num(r.body,"inflight",binary_inflight.load());num(r.body,"elapsed_ms",uint32_t(millis()-upload_started.load()));json_boolean(r.body,"active",upload_reservation.load()!=0);num(r.body,"upload_id",transfer_stats.id.load());
     if(compact&&!binary_failed.load()){r.body+='}';return r;}
+    // Leave room for both in-flight jobs and other PSRAM consumers.
+    size_t frame=panel_frame_max;
+#ifndef TWATCH_SIMULATOR
+    const auto caps=MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT;
+    if(heap_caps_get_largest_free_block(caps)<panel_request_max+sizeof(Job)||
+       heap_caps_get_free_size(caps)<3*panel_request_max)frame=64u*1024u;
+#endif
+    num(r.body,"frame_bytes",frame);
     num(r.body,"completed",upload_completed_count.load());num(r.body,"failed",upload_failed_count.load());num(r.body,"cancelled",upload_cancelled_count.load());num(r.body,"last_size",upload_last_size.load());num(r.body,"last_ms",upload_last_ms.load());
     num(r.body,"frames",transfer_stats.frames.load());
     num(r.body,"receive_ms",transfer_stats.receive.load());num(r.body,"queue_ms",transfer_stats.queue.load());
@@ -833,7 +849,12 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
     const char* result_prefix="/api/data/result/";
     if(!post&&!strncmp(path,result_prefix,strlen(result_prefix))){
         size_t id=0;if(!number(path+strlen(result_prefix),UINT32_MAX,id)||!pending||id!=submitted_id||submitted_epoch!=epoch.load())return response(404,"Operation expired or unknown");
-        if(!done.load(std::memory_order_acquire))return response(202,"Working");
+        if(!done.load(std::memory_order_acquire)){
+            auto r=response(202,"Working");
+            const auto count=verified_bytes.load();
+            if(count)r.body="Verified "+std::to_string(count);
+            return r;
+        }
         pending=false;done.store(false);PanelReply r=std::move(result);result=PanelReply{};return r;
     }
     if(post&&!strcmp(path,"/api/data/cancel")){
@@ -842,7 +863,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
     }
     if(!post)return response(404,"Unknown data operation");
     if(pending)return response(409,"Previous operation pending; retrieve result");
-    if(body.size()>(!strcmp(path,"/api/data/upload/binary")?66560u:8192u))return response(400,"Operation too large");
+    if(body.size()>(!strcmp(path,"/api/data/upload/binary")?panel_request_max:8192u))return response(400,"Operation too large");
 #ifndef TWATCH_SIMULATOR
     // Directory enumeration constructs strings and FAT file handles while the
     // HTTPS peer is live. Do not attempt it with an exhausted internal heap.
@@ -870,7 +891,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_vault=vault_op(route.op);
         submitted_protected=approved||route.op>=Op::Cards;
         if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
-        j->body_size=body.size();memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
+        j->body_size=body.size();memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;verified_bytes.store(0);last_verified=0;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;
 #ifndef TWATCH_SIMULATOR
         if(submitted_vault||(route.op>=Op::Cards&&route.op<Op::CardImport)){
             if(heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<20*1024||!tw_memory::optional_stack_ready(8192,false)||watch_tasks::start_background(vault_worker,"panel_vault",8192,j)!=pdPASS){

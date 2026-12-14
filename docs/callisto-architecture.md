@@ -45,7 +45,7 @@ Initialize missing folders idempotently. Modern Maps root: /maps/mapsdata, /maps
 | Map memory reserve | 384 KiB contiguous target for tile decoding/composition; prefetch uses 512 KiB threshold |
 | Map attribution | Up to 8 archive entries per worker session |
 | PNG/GZIP scratch | Bounded 2 MiB decoder arena accounting; CRC validation retained |
-| Panel | 8 KiB download/copy/verification blocks; upload frame up to 64 KiB; memory checks |
+| Panel | 8 KiB download/copy blocks, 16 KiB verification blocks, upload frame up to 256 KiB, memory checks |
 | Screen Share | Full snapshot allocation even for half scale; 64 KiB extra contiguous PSRAM headroom; protected screen exclusions |
 | USB | 512 B sectors, 2–4 read-ahead sectors, synchronous writes |
 

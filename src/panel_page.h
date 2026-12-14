@@ -108,7 +108,24 @@ async function job(path,...args){return jobBody(path,args.map(x=>encodeURICompon
 async function jobBody(path,body){
     let start=await request('data/'+path,body),id=String(start.value);
     if(!/^\d+$/.test(id))throw Error('Invalid operation ID');currentJob=id;
-    try{for(let deadline=Date.now()+120000;Date.now()<deadline;){if(transferCanceled)throw Error('Transfer cancelled');let r=await request('data/result/'+id);if(r.code!==202)return r.value;await new Promise(resolve=>setTimeout(resolve,path.startsWith('upload/chunk')||path==='upload/binary'?10:200))}throw Error('Operation expired')}
+    let verified=0;
+    try{
+        for(let deadline=Date.now()+120000;Date.now()<deadline;){
+            if(transferCanceled)throw Error('Transfer cancelled');
+            let r=await request('data/result/'+id);
+            if(r.code!==202)return r.value;
+            if(path==='upload/end'||path==='upload/recover'){
+                const match=/^Verified (\d+)$/.exec(r.value);
+                if(match&&Number(match[1])>verified){
+                    verified=Number(match[1]);
+                    deadline=Date.now()+120000;
+                    $('upload-detail').textContent='Verified '+(verified/1048576).toFixed(1)+' MiB on SD';
+                }
+            }
+            await new Promise(resolve=>setTimeout(resolve,verified?1000:path.startsWith('upload/chunk')||path==='upload/binary'?10:200))
+        }
+        throw Error('Operation expired')
+    }
     catch(e){if(!e.httpStatus||e.httpStatus>=500||transferCanceled){try{await request('data/cancel',id)}catch(_){}}throw e}finally{if(currentJob===id)currentJob=''}
 }
 async function work(fn,refresh=true){if(busy)return;busy=true;let failure='';try{await fn();msg.textContent='Completed'}catch(e){failure=e.message;msg.textContent=failure}finally{busy=false;transferCanceled=false}if(refresh&&!failure)await render()}
@@ -173,7 +190,28 @@ async function transferFrame(frame,id,offset,end,report){
     if(ack.received!==end)throw Error('Unexpected upload offset');
     report(ack);
     // Use the response as queue feedback and overlap HTTPS with SD writes.
-    if(ack.inflight>=2||uploadPauseRequested)return confirmedState(id,report);
+    if(uploadPauseRequested)return ack;
+    if(ack.inflight>=2){
+        // Refill the first free slot. Full drain is reserved for barriers and recovery.
+        try{
+            for(let deadline=Date.now()+120000;Date.now()<deadline;){
+                if(transferCanceled||!token)throw Error('Transfer cancelled');
+                const s=(await request('data/upload/status')).value;
+                checkUpload(s,id);
+                if(s.received!==end||s.written>end)throw Error('Unexpected upload offset');
+                report(s);
+                if(uploadPauseRequested)return s;
+                if(s.state==='ready'||s.inflight<2)return s;
+                await new Promise(resolve=>setTimeout(resolve,80))
+            }
+            throw Error('Upload queue timeout')
+        }catch(e){
+            if(!transientUpload(e))throw e;
+            const s=await confirmedState(id,report);
+            if(s.written!==end)throw Error('Unexpected upload offset');
+            return s
+        }
+    }
     return ack
  }
 }
@@ -225,13 +263,14 @@ async function uploadFile(file,path,overwrite=false,resumeOnly=false){
     if(binary){
         const initial=await drainBinary(report);
         identity=initial.upload_id;
+        if(initial.frame_bytes===262144)block=initial.frame_bytes;
         if(!initial.active||!identity||initial.written!==offset)throw Error('Upload changed before transfer');
     }
     stage='write';uploadProgress(offset,file.size,t0,offset,0,baseOffset);
     for(let off=offset;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
       if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'|'+identity+'\n';
         await transferFrame(new Blob([header,payload]),identity,off,off+payload.length,report);
-        if(uploadPauseRequested&&!transferCanceled){let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
+        if(uploadPauseRequested&&!transferCanceled){await confirmedState(identity,report);let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
       }
       else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
     }

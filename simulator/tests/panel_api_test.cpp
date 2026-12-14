@@ -377,6 +377,12 @@ int main(){
     CHECK(job("upload/end","/Panel/boundary.bin\n65539\n102897114").status==200);
     CHECK(job("read/binary","/Panel/boundary.bin\n65535").body=="axyz");
     CHECK(job("delete","/Panel/boundary.bin").status==200);
+    CHECK(panel_binary_status().body.find("\"frame_bytes\":262144")!=std::string::npos);
+    CHECK(job("upload/begin","/Panel/large.bin\nnew\n262144\n"+fingerprint).status==200);
+    CHECK(!sendFrame("%2FPanel%2Flarge.bin\n0|0\n"+std::string(262145,'a')));
+    CHECK(sendFrame("%2FPanel%2Flarge.bin\n0|3129839044\n"+std::string(262144,'a')));
+    CHECK(job("upload/end","/Panel/large.bin\n262144\n3129839044").status==200);
+    CHECK(job("delete","/Panel/large.bin").status==200);
     CHECK(job("upload/begin","/Panel/bad-frame.bin").status==200);
     CHECK(sendFrame("%2FPanel%2Fbad-frame.bin\n0|0\nxyz"));
     CHECK(panel_binary_status().body.find("Binary checksum mismatch")!=std::string::npos);

@@ -254,7 +254,7 @@ esp_err_t api(httpd_req_t* r){
     if(!webpanel_record_activity())return error(r,423,"Resume Panel on the watch");
     if(tw_memory::largest_internal()<4096||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<12*1024)return error(r,503,"Panel paused: low internal memory");
     const bool bulk=r->method==HTTP_POST&&!strcmp(r->uri,"/api/data/upload/binary");
-    if(r->content_len>(bulk?66560u:max_body)||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
+    if(r->content_len>(bulk?panel_request_max:max_body)||strlen(r->uri)>=sizeof(request->path)||strchr(r->uri,'?'))return error(r,413,"Request too large");
     if(mail.load()!=Idle)return error(r,503,"Panel busy");
     if(r->method==HTTP_GET&&!strcmp(r->uri,"/api/data/upload/status")){auto reply=panel_binary_status();return send(r,reply.status,reply.type,reply.body.data(),reply.body.size());}
     if(bulk){
