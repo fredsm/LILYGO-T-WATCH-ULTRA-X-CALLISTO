@@ -219,7 +219,10 @@ Panel > SD Card supports the mounted card root, paged listings and search on
 the displayed page, empty-file and folder creation, multi-file upload, binary
 download, a 32 KiB UTF-8 text editor, explicit overwrite, cut/move, copy/paste
 and file/empty-folder or explicitly confirmed recursive deletion. The watch
-advertises 256 KiB binary frames when PSRAM permits and 64 KiB otherwise.
+starts binary uploads at 64 KiB per request. When PSRAM permits, the browser
+tries 128 KiB after four successful frames. A recovery check, full queue or
+frame taking over two seconds limits the rest of that file to 64 KiB.
+The browser paces requests to target at most 150 KiB/s of sustained payload.
 Protected transfers continue to use 4.5 KiB encoded
 chunks for the protected path and 8 KiB downloads. FAT32 files can be up to
 4 GiB minus one byte, subject to session duration and actual throughput.
@@ -235,8 +238,8 @@ before continuing. Only a verified complete file is published. Settings and
 backup transfers use their existing restricted path.
 
 Binary uploads use two bounded queue slots and return queue status with each
-POST. The browser refills the first free slot and drains both slots before
-pause or publication. Verification of a recovered prefix or complete file
+POST. The browser drains a full queue before sending more data and also
+drains before pause or publication. Verification of a recovered prefix or complete file
 refreshes the two-minute job timeout only when verified bytes increase.
 The Panel session deadline still applies. On a transport failure the browser waits for the queue to drain and
 checks the transfer ID and received and verified offsets. It skips a committed

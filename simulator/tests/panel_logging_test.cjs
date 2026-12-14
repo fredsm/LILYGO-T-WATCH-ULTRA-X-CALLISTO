@@ -141,12 +141,13 @@ async function test(){
     ${drainSource}
     return transferFrame`)
   const uploadSource=script.slice(script.indexOf('function uploadProgress('),script.indexOf('async function readParts('))
-  const makeUpload=new Function('request','job','crypto','setTimeout','$',
+  const makeUpload=new Function('request','job','crypto','setTimeout','$','performance',
     "let transferCanceled=false,token='session',uploadPauseRequested=false,uploadResumeRequested=false,fatMax=4294967295,msg={};\n"+uploadSource+"\nreturn uploadFile")
   const size=12792627,failure=3342336,bytes=Buffer.alloc(size)
   for(let i=0;i<size;i++)bytes[i]=i&255
   const file=new Blob([bytes])
-  for(const frameSize of [65536,262144])for(const lostReply of [true,false]){
+  for(const frameSize of [65536,131072])for(const lostReply of [true,false]){
+    let clock=0
     let writes=0,received=0,attempted=false,checks=0,published=false
     const state=()=>({value:{frame_bytes:frameSize,state:'ready',received,written:received,inflight:0,active:true,upload_id:12}})
     const upload=makeUpload(async(route,frame)=>{
@@ -154,12 +155,14 @@ async function test(){
       assert.equal(route,'data/upload/binary')
       const block=Buffer.from(await frame.arrayBuffer()),first=block.indexOf(10),second=block.indexOf(10,first+1)
       const [offset,crc,id]=block.toString('utf8',first+1,second).split('|').map(Number)
+      assert(clock>=offset*1000/(150*1024))
       assert.equal(offset,received)
       assert.equal(id,12)
       assert(Number.isInteger(crc))
       const data=block.subarray(second+1)
-      assert(data.equals(bytes.subarray(offset,offset+frameSize)))
-      if(offset<=failure&&offset+frameSize>failure&&!attempted){
+      const expected=attempted||offset<262144?65536:frameSize
+      assert(data.equals(bytes.subarray(offset,offset+expected)))
+      if(offset<=failure&&offset+expected>failure&&!attempted){
         attempted=true
         if(lostReply){received+=data.length;writes++}
         throw Object.assign(Error('Proxy 502'),{httpStatus:502})
@@ -173,9 +176,10 @@ async function test(){
       assert.equal(route,'upload/end')
       assert.deepEqual(args,[size,3766894494])
       published=true
-    },require('node:crypto').webcrypto,fn=>fn(),get)
+    },require('node:crypto').webcrypto,(fn,ms)=>{clock+=ms;fn()},get,{now:()=>clock})
     await upload(file,'/Temp2/example.zip')
-    assert(published&&attempted&&checks===3&&received===size&&writes===Math.ceil(size/frameSize))
+    assert(published&&attempted&&checks===3&&received===size&&writes>=Math.ceil(size/frameSize))
+    assert.match(get('upload-retry').textContent,/HTTP 502/)
   }
   if(process.env.PANEL_LARGE_TEST==='1'){
     const total=512*1024*1024+17
@@ -186,21 +190,21 @@ async function test(){
         const header=await frame.slice(0,96).text()
         const start=header.indexOf('\n')+1,end=header.indexOf('\n',start)
         assert.equal(Number(header.slice(start,end).split('|')[0]),offset)
-        assert.equal(frame.size-end-1,Math.min(262144,total-offset))
+        assert.equal(frame.size-end-1,Math.min(offset<262144?65536:131072,total-offset))
         offset+=frame.size-end-1
         posts++
       }else assert.equal(route,'data/upload/status')
-      return {value:{active:true,state:'ready',upload_id:13,inflight:0,frame_bytes:262144,written:offset,received:offset}}
+      return {value:{active:true,state:'ready',upload_id:13,inflight:0,frame_bytes:131072,written:offset,received:offset}}
     },async(route,path,...args)=>{
       if(route==='upload/probe')throw Error('No matching recovery checkpoint')
       if(route==='upload/begin')return
       assert.equal(route,'upload/end')
       assert.deepEqual(args,[total,3841456350])
       published=true
-    },require('node:crypto').webcrypto,fn=>fn(),get)
+    },require('node:crypto').webcrypto,fn=>fn(),get,performance)
     await large(source,'/Temp2/large.bin')
-    assert(published&&offset===total&&posts===2049)
-    console.log('512 MiB + 17 bytes mock upload passed with 2049 POSTs and matching full CRC')
+    assert(published&&offset===total&&posts===4099)
+    console.log('512 MiB + 17 bytes mock upload passed with 4099 POSTs and matching full CRC')
   }
   const changed=buildTransfer(async route=>{
     if(route==='data/upload/binary')throw Object.assign(Error('Gateway'),{transport:true})
@@ -223,12 +227,7 @@ async function test(){
   },fn=>fn(),get)
   assert.equal((await full({},12,0,65536,()=>{})).written,65536)
   assert.equal(polls,2)
-  const refill=buildTransfer(async route=>{
-    const inflight=route==='data/upload/binary'?2:1
-    return {value:{state:'pending',inflight,active:true,upload_id:12,written:inflight===2?0:262144,received:524288}}
-  },fn=>fn(),get)
-  assert.equal((await refill({},12,262144,524288,()=>{})).inflight,1)
-
+  assert.equal((await full({},12,0,65536,()=>{})).queueFull,true)
   const pollCode=script.slice(script.indexOf('async function jobBody('),script.indexOf('async function work('))
   const makeJob=new Function('request','Date','setTimeout','$',
     'let transferCanceled=false,currentJob;'+pollCode+';return jobBody')
@@ -261,6 +260,6 @@ async function test(){
   assert.equal(calls.at(-1)[0],'logs/page/42')
   assert.deepEqual(JSON.parse(await exported.text()),[{...event,level:'Warning',source:'Maps'}])
   assert(!host.button('Load older'))
-  console.log('Panel QR and manual login, session pause/extension, 64/256 KiB upload recovery, queue refill, verification timeout, SD initialization results, logging controls, pagination, filtering and JSON export passed')
+  console.log('Panel QR and manual login, session pause/extension, 64/128 KiB upload recovery, queue drain, verification timeout, SD initialization results, logging controls, pagination, filtering and JSON export passed')
 }
 test().catch(e=>{console.error(e);process.exitCode=1})

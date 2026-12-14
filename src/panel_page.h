@@ -77,7 +77,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <p id="session-error" role="alert"></p>
 <button id="session-later" autofocus>Not now</button><button id="session-confirm">Extend +30 min</button>
 </dialog>
-<main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Scan the login QR on the watch, or enter your Panel credentials and six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><button id="upload-pause" type="button">Pause</button><button id="upload-cancel" type="button">Cancel upload</button></section>
+<main><section id="login" class="card"><h2>Connect to your watch</h2><p class="muted">Verify the HTTPS certificate fingerprint on the watch. Scan the login QR on the watch, or enter your Panel credentials and six-digit pairing code.</p><label>Username<input id="username" autocomplete="username" maxlength="64"></label><label>Password<input id="password" type="password" autocomplete="current-password" maxlength="512"></label><label>Pairing code<input id="token" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6" placeholder="000000"></label><button id="connect">Connect securely</button></section><div id="message" role="status"></div><section id="upload-progress" class="card" hidden><strong id="upload-name"></strong><progress id="upload-bar" max="100" value="0" style="width:100%"></progress><div id="upload-detail"></div><div id="upload-retry" class="muted"></div><button id="upload-pause" type="button">Pause</button><button id="upload-cancel" type="button">Cancel upload</button></section>
 <div id="app" hidden><button id="menu-backdrop" hidden aria-label="Close navigation" tabindex="-1"></button><div id="drawer"><div id="drawer-head"><strong>Navigation</strong><button id="menu-close" aria-label="Close navigation">✕</button></div><nav id="tabs" aria-label="Panel navigation"></nav></div><section id="view" class="card"></section></div></main>
 <script>
 'use strict';let memoryBaseline=null;let token='',tab='Dashboard',busy=false,seq=0,viewOnly=false,expiry=0,requestTail=Promise.resolve(),queued=0,rendering=false,rerender=false;
@@ -172,45 +172,31 @@ async function confirmedState(id,report){
     }
  }
 }
-async function transferFrame(frame,id,offset,end,report){
+async function transferFrame(frame,id,offset,end,report,onRetry=()=>{}){
  for(let attempt=0;;attempt++){
     if(transferCanceled||!token)throw Error('Transfer cancelled');
     let ack;
     try{ack=await sendBinaryFrame(frame)}
     catch(e){
         if(!transientUpload(e)&&e.httpStatus!==409)throw e;
+        onRetry(e,offset);
         $('upload-detail').textContent='Checking the watch before resuming at '+offset+' bytes';
         await new Promise(resolve=>setTimeout(resolve,500*(1<<attempt)));
         const s=await confirmedState(id,report);
         if(s.written===end)return s; // reply lost after the frame arrived
         if(s.written!==offset||attempt>=3||e.httpStatus===409)throw Object.assign(e,{confirmed:s.written});
+        // Only split a large request after the watch confirms no bytes were accepted.
+        if(end-offset>65536)return null;
         continue // no accepted frame at this offset
     }
     checkUpload(ack,id);
     if(ack.received!==end)throw Error('Unexpected upload offset');
     report(ack);
     // Use the response as queue feedback and overlap HTTPS with SD writes.
-    if(uploadPauseRequested)return ack;
     if(ack.inflight>=2){
-        // Refill the first free slot. Full drain is reserved for barriers and recovery.
-        try{
-            for(let deadline=Date.now()+120000;Date.now()<deadline;){
-                if(transferCanceled||!token)throw Error('Transfer cancelled');
-                const s=(await request('data/upload/status')).value;
-                checkUpload(s,id);
-                if(s.received!==end||s.written>end)throw Error('Unexpected upload offset');
-                report(s);
-                if(uploadPauseRequested)return s;
-                if(s.state==='ready'||s.inflight<2)return s;
-                await new Promise(resolve=>setTimeout(resolve,80))
-            }
-            throw Error('Upload queue timeout')
-        }catch(e){
-            if(!transientUpload(e))throw e;
-            const s=await confirmedState(id,report);
-            if(s.written!==end)throw Error('Unexpected upload offset');
-            return s
-        }
+        const drained=await confirmedState(id,report);
+        if(drained.written!==end)throw Error('Unexpected upload offset');
+        return {...drained,queueFull:true}
     }
     return ack
  }
@@ -259,20 +245,41 @@ async function uploadFile(file,path,overwrite=false,resumeOnly=false){
  $('upload-progress').hidden=false;$('upload-pause').hidden=!binary;$('upload-pause').disabled=false;$('upload-pause').textContent='Pause';$('upload-name').textContent=file.name;$('upload-cancel').disabled=false;$('upload-bar').value=0;$('upload-detail').textContent='Preparing upload';
  try{if(binary){stage='source fingerprint';let fingerprint=await uploadFingerprint(file);stage='recovery lookup';try{offset=Number(await job('upload/probe',path,file.size,fingerprint));if(!Number.isSafeInteger(offset)||offset<0||offset>file.size)throw Error('Invalid recovery offset');$('upload-detail').textContent='Verifying recovered prefix';crc=await prefixCRC(file,offset);let resumed=Number(await job('upload/recover',path,file.size,fingerprint,offset,(~crc)>>>0));if(resumed!==offset)throw Error('Recovery offset changed')}catch(e){if(resumeOnly||e.message!=='No matching recovery checkpoint')throw e;stage='begin';await job('upload/begin',path,overwrite?'overwrite':'new',file.size,fingerprint);offset=0}}else await job('upload/begin',path,...(overwrite?['overwrite']:[]));started=true;t0=performance.now();
     baseOffset=offset;
-    let identity=0;
+    let identity=0,allowLarge=false,clean=0,retries=0;
+    $('upload-retry').textContent='';
+    const onRetry=(e,at)=>{
+        allowLarge=false;
+        const reason=e.httpStatus?'HTTP '+e.httpStatus:e.message;
+        $('upload-retry').textContent='Recovery checks '+(++retries)+' | Last at '+at+' bytes | '+reason;
+    };
     if(binary){
         const initial=await drainBinary(report);
         identity=initial.upload_id;
-        if(initial.frame_bytes===262144)block=initial.frame_bytes;
+        allowLarge=initial.frame_bytes===131072;
         if(!initial.active||!identity||initial.written!==offset)throw Error('Upload changed before transfer');
     }
     stage='write';uploadProgress(offset,file.size,t0,offset,0,baseOffset);
-    for(let off=offset;off<file.size;off+=block){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
-      if(binary){let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());crc=uploadCRCState(payload,crc);let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'|'+identity+'\n';
-        await transferFrame(new Blob([header,payload]),identity,off,off+payload.length,report);
-        if(uploadPauseRequested&&!transferCanceled){await confirmedState(identity,report);let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==Math.min(off+block,file.size))throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
+    for(let off=offset;off<file.size;){offset=off;if(transferCanceled)throw Error('Transfer cancelled');
+      if(binary){
+        const startedAt=performance.now();
+        let payload=new Uint8Array(await file.slice(off,off+block).arrayBuffer());
+        let header=encodeURIComponent(path)+'\n'+off+'|'+uploadCRC32(payload)+'|'+identity+'\n';
+        const ack=await transferFrame(new Blob([header,payload]),identity,off,off+payload.length,report,onRetry);
+        if(!ack){block=65536;continue}
+        crc=uploadCRCState(payload,crc);
+        const elapsed=performance.now()-startedAt;
+        if(elapsed>2000)allowLarge=false;
+        if(ack.queueFull)allowLarge=false;
+        off+=payload.length;
+        clean++;
+        block=allowLarge&&clean>=4?131072:65536;
+        // Limit sustained payload rate without accumulating credit during stalls.
+        const delay=payload.length*1000/(150*1024)-elapsed;
+        if(delay>0&&off<file.size&&!transferCanceled&&!uploadPauseRequested)
+            await new Promise(resolve=>setTimeout(resolve,Math.ceil(delay)));
+        if(uploadPauseRequested&&!transferCanceled){await confirmedState(identity,report);let checkpoint=Number(await job('upload/pause',path));if(checkpoint!==off)throw Error('Pause checkpoint mismatch');$('upload-detail').textContent='Paused at '+checkpoint+' bytes';$('upload-pause').textContent='Resume';$('upload-pause').disabled=false;let pausedAt=performance.now();while(!uploadResumeRequested&&!transferCanceled&&token)await new Promise(resolve=>setTimeout(resolve,100));if(transferCanceled||!token)throw Error('Transfer cancelled');$('upload-pause').disabled=true;let resumed=Number(await job('upload/resume',path,checkpoint));if(resumed!==checkpoint)throw Error('Resume checkpoint mismatch');t0+=performance.now()-pausedAt;uploadPauseRequested=false;uploadResumeRequested=false;$('upload-pause').textContent='Pause';$('upload-pause').disabled=false;}
       }
-      else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));uploadProgress(Math.min(off+block,file.size),file.size,t0)}
+      else{await job('upload/chunk64',path,off,base64url(await file.slice(off,off+block).arrayBuffer()));off+=block;uploadProgress(Math.min(off,file.size),file.size,t0)}
     }
     if(binary){let s=await confirmedState(identity,report);if(s.written!==file.size)throw Error('Confirmed SD byte count mismatch')}
     if(transferCanceled)throw Error('Transfer cancelled');
