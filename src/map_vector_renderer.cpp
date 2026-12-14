@@ -49,8 +49,8 @@ bool collect(const Layer& l,const Feature& f,void* context){
     new(list.items+list.count++) DrawItem{f,paint,l.extent};
     return true;
 }
-struct Edge {int x0,y0,x1,y1;};
-constexpr unsigned max_edges=4096;
+// Even-odd fill only needs the parity of crossings at each output column.
+constexpr unsigned words_per_row=256/32,mask_words=256*words_per_row;
 // Bound total raster work per tile. Geometry parser separately bounds commands.
 constexpr uint32_t work_limit=12000000;
 uint16_t blend(uint16_t a,uint16_t b,unsigned opacity){
@@ -59,8 +59,8 @@ uint16_t blend(uint16_t a,uint16_t b,unsigned opacity){
     return uint16_t(((((a>>11)*inv+(b>>11)*opacity+50)/100)<<11)|(((((a>>5)&63)*inv+((b>>5)&63)*opacity+50)/100)<<5)|(((a&31)*inv+(b&31)*opacity+50)/100));
 }
 struct Canvas {
-    uint16_t* pixels;Edge* edges;int* crossings;int zoom,pass;
-    unsigned count=0;uint32_t work=0;bool exhausted=false;
+    uint16_t* pixels;uint32_t* crossings;int zoom,pass;
+    int low=256,high=0;uint32_t work=0;bool exhausted=false;
     uint8_t opacity=100;Style paint{};uint32_t extent=4096;int x=0,y=0,sx=0,sy=0;
     bool spend(unsigned n){if(n>work_limit-work){exhausted=true;return false;}work+=n;return true;}
     void dot(int x,int y,int width,uint16_t c){
@@ -86,42 +86,62 @@ struct Canvas {
     }
     bool edge(int ax,int ay,int bx,int by){
         if(ay==by)return true;
-        if(count==max_edges){exhausted=true;return false;}
-        edges[count++]={ax,ay,bx,by};return true;
+        if(ay>by){std::swap(ax,bx);std::swap(ay,by);}
+        const int start=std::max(0,ay),end=std::min(256,by);
+        if(start>=end)return true;
+        if(!spend(unsigned(end-start)*16))return false;
+        low=std::min(low,start);high=std::max(high,end);
+        const int64_t denominator=2LL*(int64_t(by)-ay);
+        for(int row=start;row<end;++row){
+            const int64_t numerator=(2LL*row+1-2LL*ay)*(int64_t(bx)-ax);
+            const int64_t col=int64_t(ax)+numerator/denominator;
+            // Left-of-tile crossings change parity at zero. Right-of-tile
+            // crossings have no effect on any visible pixel.
+            if(col>=256)continue;
+            unsigned x=col<0?0:unsigned(col);
+            crossings[row*words_per_row+x/32]^=uint32_t(1)<<(x%32);
+        }
+        return true;
+    }
+    bool span(int row,int left,int right){
+        if(!spend(unsigned(right-left)))return false;
+        auto* line=pixels+row*256;
+        if(opacity==100)std::fill(line+left,line+right,paint.color);
+        else for(int x=left;x<right;++x)line[x]=blend(line[x],paint.color,opacity);
+        return true;
     }
     bool fill(){
-        if(!count)return true;
-        int low=256,high=0;
-        for(unsigned i=0;i<count;++i){low=std::min(low,std::min(edges[i].y0,edges[i].y1));high=std::max(high,std::max(edges[i].y0,edges[i].y1));}
-        low=std::max(0,low);high=std::min(256,high);
         for(int row=low;row<high;++row){
-            if(!spend(count))return false;
-            unsigned n=0;
-            for(unsigned i=0;i<count;++i){
-                auto e=edges[i];if(e.y0>e.y1){std::swap(e.x0,e.x1);std::swap(e.y0,e.y1);}
-                if(row<e.y0||row>=e.y1)continue;
-                const int64_t numerator=int64_t(2LL*row+1-2LL*e.y0)*(int64_t(e.x1)-e.x0);
-                const int64_t denominator=2LL*(int64_t(e.y1)-e.y0);
-                int64_t v=int64_t(e.x0)+numerator/denominator;
-                crossings[n++]=int(std::max<int64_t>(-1,std::min<int64_t>(256,v)));
+            if(!spend(words_per_row))return false;
+            int left=-1;
+            for(unsigned w=0;w<words_per_row;++w){
+                auto& bits=crossings[row*words_per_row+w];
+                while(bits){
+                    int x=int(w*32)+__builtin_ctz(bits);
+                    bits&=bits-1; // Consuming the set bits clears this row for the next feature.
+                    if(left<0)left=x;
+                    else{if(!span(row,left,x))return false;left=-1;}
+                }
             }
-            if(!spend(n*16))return false;
-            std::sort(crossings,crossings+n);
-            // Even-odd fill across all rings of one feature, including holes.
-            for(unsigned i=0;i+1<n;i+=2){int a=std::max(0,crossings[i]),b=std::min(256,crossings[i+1]);if(b>a){if(!spend(unsigned(b-a)))return false;if(opacity==100)std::fill(pixels+row*256+a,pixels+row*256+b,paint.color);else for(int x=a;x<b;++x){auto& p=pixels[row*256+x];p=blend(p,paint.color,opacity);}}}
-        }return true;
+            if(left>=0&&!span(row,left,256))return false;
+        }
+        return true;
     }
 };
 bool command(Command cmd,int32_t x,int32_t y,void* context){
     auto& c=*static_cast<Canvas*>(context);
-    int a=int(int64_t(x)*256/c.extent),b=int(int64_t(y)*256/c.extent);
+    const int64_t px=int64_t(x)*256/c.extent,py=int64_t(y)*256/c.extent;
+    // Bound products in the scanline intersection even for tiny input extents.
+    constexpr int64_t limit=1LL<<29;
+    if(px< -limit||px>limit||py< -limit||py>limit)return false;
+    int a=int(px),b=int(py);
     if(cmd==Command::Move){c.x=c.sx=a;c.y=c.sy=b;if(c.pass==6){if(!c.spend(9))return false;c.dot(a,b,c.paint.width,c.paint.color);}return true;}
     if(cmd==Command::Close)return c.edge(c.x,c.y,c.sx,c.sy);
     bool ok=c.pass<=2?c.edge(c.x,c.y,a,b):c.line(c.x,c.y,a,b);
     c.x=a;c.y=b;return ok;
 }
 bool draw(const DrawItem& item,Canvas& c){
-    c.paint=item.paint;c.pass=item.paint.pass;c.count=0;c.extent=item.extent;
+    c.paint=item.paint;c.pass=item.paint.pass;c.low=256;c.high=0;c.extent=item.extent;
     if(!geometry(item.feature,command,&c))return false;
     return item.feature.type!=Type::Polygon||c.fill();
 }
@@ -130,20 +150,20 @@ static TileStatus render(const uint8_t* data,size_t size,int zoom,uint16_t*& pix
     pixels=nullptr;
     if(!data||!size||size>max_png_bytes||zoom<0||zoom>max_zoom)return TileStatus::Invalid;
     auto* out=static_cast<uint16_t*>(storage_allocate(tile_bytes));
-    auto* edges=static_cast<Edge*>(storage_allocate(max_edges*sizeof(Edge)));
-    auto* crossings=static_cast<int*>(storage_allocate(max_edges*sizeof(int)));
-    if(!out||!edges||!crossings){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
+    auto* crossings=static_cast<uint32_t*>(storage_allocate(mask_words*sizeof(uint32_t)));
+    if(!out||!crossings){std::free(out);std::free(crossings);return TileStatus::Retry;}
     // Parse and classify once; borrowed spans remain valid until render returns.
     const unsigned capacity=unsigned(std::min<size_t>(max_items,size/6+1));
     auto* items=static_cast<DrawItem*>(storage_allocate(capacity*sizeof(DrawItem)));
-    if(!items){std::free(out);std::free(edges);std::free(crossings);return TileStatus::Retry;}
+    if(!items){std::free(out);std::free(crossings);return TileStatus::Retry;}
     DrawList list{items,0,zoom,capacity};
     bool ok=mvt::visit({data,size},collect,&list);
     if(base)std::memcpy(out,base,tile_bytes);else std::fill(out,out+tile_pixels,background);
-    Canvas c{out,edges,crossings,zoom,0};c.opacity=opacity;
+    std::fill(crossings,crossings+mask_words,0u);
+    Canvas c{out,crossings,zoom,0};c.opacity=opacity;
     for(int pass=base?3:0;pass<=6&&ok;++pass)for(unsigned i=0;i<list.count&&ok;++i)if(items[i].paint.pass==pass)ok=draw(items[i],c);
     std::free(items);
-    std::free(edges);std::free(crossings);
+    std::free(crossings);
     if(!ok){std::free(out);return TileStatus::Invalid;}
     pixels=out;return TileStatus::Ready;
 }

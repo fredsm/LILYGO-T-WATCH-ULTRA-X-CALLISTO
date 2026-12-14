@@ -104,16 +104,26 @@ const char* message(Event event){
         "Map index build","Map directory lookup","Map tile read","Map tile inflate",
         "Map tile render","Map lower zoom fallback","Map tile sample failed",
         "Map first visible tile","Map viewport filled",
-        "RG2 route calculated","RG2 routing limit","RG2 graph invalid","RG2 unavailable or no route"
+        "RG2 route calculated","RG2 routing limit","RG2 graph invalid","RG2 unavailable or no route",
+        "Map tile decode/render failed","Map tile missing","Map tile retry","Map visible gap recheck"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";
 }
 static bool write_fault(Event e){return e==Event::SdSingleWrite||e==Event::SdMultiWrite;}
+static bool tile_zoom(Event e){
+    return e==Event::MapDecodeFailed||e==Event::MapTileMissing||e==Event::MapTileRetry||e==Event::MapGapRecheck||
+           e==Event::InvalidTile||e==Event::MapParent;
+}
 static bool valid_detail(Event e,uint8_t id){
+    if(tile_zoom(e))return id<=19;
     return write_fault(e)?(id<=33||id==0xff):id<=sd_folders::count;
 }
 const char* describe(const Record& row,char* text,size_t size){
+    if(tile_zoom(row.event)&&row.detail_id){
+        snprintf(text,size,"%s (z%u)",message(row.event),unsigned(row.detail_id-1));
+        return text;
+    }
     if(write_fault(row.event)){
         const char* why=row.detail_id==32?"response timeout":row.detail_id==33?"busy timeout":
             row.detail_id==0xff?"no token captured":row.detail_id==5?"failed after acceptance":

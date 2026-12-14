@@ -336,6 +336,7 @@ struct CacheTile {
     uint16_t* pixels=nullptr;
     maps::TileStatus status=maps::TileStatus::Missing;
     uint32_t retry_at=0;
+    maps::GapRecovery gap{};
     char* attribution=nullptr;
 };
 struct ViewTile {maps::TileKey key{};bool valid=false;int x=0,y=0,cache=-1;};
@@ -377,6 +378,8 @@ static void trim_tile_cache(){
         if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)>=reserve)break;
         maps::CacheRecord records[CACHE_TILES];
         for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
+        // Negative entries own no pixel buffer. Keep their retry budget intact.
+        for(unsigned i=0;i<CACHE_TILES;++i)if(!cache[i].pixels)records[i].used=false;
         int victim=maps::pressure_candidate(records,CACHE_TILES,use_clock);
         if(victim<0)break;
         erase_cache(unsigned(victim));
@@ -396,11 +399,18 @@ static void accept_tile(maps::TileResult& result){
         free(result.pixels);return;
     }
     int index=find_tile(result.key);
-    if(index>=0){free(result.pixels);return;}
-    maps::CacheRecord records[CACHE_TILES];
-    for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
-    index=maps::eviction_candidate(records,CACHE_TILES,use_clock);
-    if(index<0){free(result.pixels);return;}
+    maps::GapRecovery gap{};
+    if(index>=0){
+        // A recheck replaces only an unpinned negative entry, never an LVGL image.
+        const auto& old=cache[index];
+        if(old.record.pins||old.status==maps::TileStatus::Ready){free(result.pixels);return;}
+        gap=old.gap;
+    }else{
+        maps::CacheRecord records[CACHE_TILES];
+        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
+        index=maps::eviction_candidate(records,CACHE_TILES,use_clock);
+        if(index<0){free(result.pixels);return;}
+    }
     erase_cache(unsigned(index));
     auto& e=cache[index];e.record.used=true;e.record.last_used=++use_clock;
     e.key=result.key;e.status=result.status;e.pixels=result.pixels;
@@ -413,7 +423,10 @@ static void accept_tile(maps::TileResult& result){
         e.image.data_size=maps::tile_bytes;
         e.image.data=reinterpret_cast<const uint8_t*>(e.pixels);
     }else if(e.status==maps::TileStatus::Ready)e.status=maps::TileStatus::Retry;
-    if(e.status==maps::TileStatus::Retry)e.retry_at=millis()+2000;
+    if(e.status!=maps::TileStatus::Ready){
+        e.gap=gap;e.gap.failed_at=millis();
+        if(e.status==maps::TileStatus::Retry)e.retry_at=e.gap.failed_at+2000;
+    }
 }
 static char* credit_scratch=nullptr;
 static void update_visible_credits(){
@@ -440,13 +453,14 @@ static void update_tiles(){
     if(!source_available)return;
     const uint32_t now=millis();
     unsigned visible=0;
-    int next=-1,second=-1;int best_distance=0,second_distance=0;
+    int next=-1,second=-1,recheck=-1;int best_distance=0,second_distance=0;
     for(unsigned i=0;i<TILES;++i){
         auto& v=view[i];if(!v.valid)continue;
         ++visible;
         int index=find_tile(v.key);
         if(index>=0&&cache[index].status==maps::TileStatus::Retry&&!before_deadline(now,cache[index].retry_at)){
-            erase_cache(unsigned(index));index=-1;
+            // Preserve the gap budget across temporary SD/allocator failures.
+            index=-1;
         }
         if(index>=0){
             auto& e=cache[index];e.record.last_used=++use_clock;
@@ -455,6 +469,7 @@ static void update_tiles(){
                 if(lv_obj_get_x(tile_imgs[i])!=v.x||lv_obj_get_y(tile_imgs[i])!=v.y)lv_obj_set_pos(tile_imgs[i],v.x,v.y);
                 if(lv_obj_has_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN))lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
             }else if(e.status==maps::TileStatus::Retry)retry_waiting=true;
+            else if(recheck<0&&e.gap.due(now))recheck=index;
         }else{
             waiting_tiles=true;
             const int dx=v.x+TILE_PX/2-MAP_W/2,dy=v.y+TILE_PX/2-MAP_H/2;
@@ -475,6 +490,16 @@ static void update_tiles(){
         trim_tile_cache();
         if(maps::source_request(view[next].key,media_generation,media_available&&!scoped_metadata_wait,second>=0?&view[second].key:nullptr))submit_retry_at=0;
         else submit_retry_at=now+250;
+    }else if(next<0&&loaded_tiles&&recheck>=0&&media_available&&!scoped_metadata_wait&&
+             maps::source_can_prefetch_local()&&!maps::source_pending()&&
+             (!submit_retry_at||!before_deadline(now,submit_retry_at))){
+        auto& entry=cache[recheck];
+        if(maps::source_request(entry.key,media_generation,true)){
+            ++entry.gap.attempts;
+            entry.gap.failed_at=now;
+            submit_retry_at=0;
+            CALLISTO_LOG(ToolId::Map,Debug,MapGapRecheck,0,entry.key.z+1);
+        }else submit_retry_at=now+250;
     }else if(next<0&&!retry_waiting&&loaded_tiles&&prefetch_valid&&!maps::source_pending()&&media_available&&!scoped_metadata_wait&&maps::source_can_prefetch_local()&&before_deadline(now,prefetch_until)){
         const auto st=storage_stats();
         bool memory_ok=true;
@@ -575,7 +600,16 @@ static void rebuild_tiles(double lat,double lon,int z){
         if(!valid||!v.valid||v.key!=key)detach(idx);
         v.valid=valid;v.key=key;v.x=sx;v.y=sy;
     }
-    if(changed){viewport_started=millis();measure_first=measure_fill=true;}
+    if(changed){
+        viewport_started=millis();measure_first=measure_fill=true;
+        // Do not carry a failed read into a later visit. Keep misses cached
+        // while visible so a sparse archive cannot cause a continuous retry.
+        for(unsigned i=0;i<CACHE_TILES;++i){
+            const auto& e=cache[i];
+            if(e.record.used&&!e.record.pins&&e.status!=maps::TileStatus::Ready&&!wanted(e.key))
+                erase_cache(i);
+        }
+    }
     prefetch_valid=false;
     if(prefetch_dx||prefetch_dy){
         // Choose the first tile outside the currently visible footprint along the direction of travel.

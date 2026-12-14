@@ -1,5 +1,6 @@
 #include "../../src/map_pmtiles_provider.h"
 #include "../../src/map_archive.h"
+#include "../../src/pmtiles_reader.h"
 #include "../../src/map_catalog.h"
 #include "../../src/map_scope.h"
 #include "../../src/map_pack_manager.h"
@@ -34,17 +35,17 @@ static Bytes gzip(const Bytes& raw){
 static Bytes directory(uint64_t id,uint64_t run,size_t length){
     Bytes b;var(b,1);var(b,id);var(b,run);var(b,length);var(b,1);return b;
 }
-static Bytes archive(bool compressed,bool leaf,const Bytes* vector=nullptr){
+static Bytes archive(bool compressed,bool leaf,const Bytes* vector=nullptr,uint64_t id=3,int zoom=1){
     Bytes tile=vector?*vector:Bytes(png,png+sizeof(png));if(compressed)tile=gzip(tile);
-    Bytes entry=directory(3,1,tile.size());if(compressed)entry=gzip(entry);
-    Bytes root=leaf?directory(3,0,entry.size()):directory(3,1,tile.size());
+    Bytes entry=directory(id,1,tile.size());if(compressed)entry=gzip(entry);
+    Bytes root=leaf?directory(id,0,entry.size()):directory(id,1,tile.size());
     if(compressed)root=gzip(root);
     Bytes b(127,0);std::memcpy(b.data(),"PMTiles",7);b[7]=3;
     put64(b,8,127);put64(b,16,root.size());
     put64(b,24,127+root.size());put64(b,32,2);
     put64(b,40,129+root.size());put64(b,48,leaf?entry.size():0);
     put64(b,56,129+root.size()+(leaf?entry.size():0));put64(b,64,tile.size());
-    b[97]=compressed?2:1;b[98]=compressed?2:1;b[99]=vector?1:2;b[100]=1;b[101]=1;b[118]=1;
+    b[97]=compressed?2:1;b[98]=compressed?2:1;b[99]=vector?1:2;b[100]=b[101]=b[118]=uint8_t(zoom);
     b.insert(b.end(),root.begin(),root.end());b.push_back('{');b.push_back('}');
     if(leaf)b.insert(b.end(),entry.begin(),entry.end());b.insert(b.end(),tile.begin(),tile.end());return b;
 }
@@ -124,6 +125,32 @@ int main(){
     const uint16_t trail=uint16_t((157>>3)<<11|(100>>2)<<5|(57>>3));
     CHECK(pixels[128*256+128]==trail&&pixels[0]!=trail);std::free(pixels);
     CHECK(render_vector(mvt.data(),mvt.size()-1,14,pixels)==TileStatus::Invalid&&!pixels);
+    {
+        // One valid multipolygon with 8,196 vertical edges used to reject
+        // the whole tile. Include a hole, clipped edges, and a road above it.
+        Bytes rings;int last_x=0,last_y=0;
+        auto vertex=[&](int x,int y){
+            auto zig=[](int v){return unsigned(v<0?-2*v-1:2*v);};
+            var(rings,zig(x-last_x));var(rings,zig(y-last_y));last_x=x;last_y=y;
+        };
+        auto square=[&](int x,int y,int size,bool hole=false){
+            var(rings,9);vertex(x,y);var(rings,26);
+            if(hole){vertex(x,y+size);vertex(x+size,y+size);vertex(x+size,y);}
+            else{vertex(x+size,y);vertex(x+size,y+size);vertex(x,y+size);}
+            var(rings,15);
+        };
+        for(int i=0;i<4096;++i)square(2*(i%128),4*(i/128),1);
+        square(-8,160,272);square(32,180,20,true);
+        Bytes water,polygon,dense;
+        field(water,1,Bytes{'w','a','t','e','r'});
+        var(polygon,24);var(polygon,3);field(polygon,4,rings);field(water,2,polygon);
+        var(water,40);var(water,256);var(water,120);var(water,2);
+        field(dense,3,water);field(dense,3,layer);
+        CHECK(render_vector(dense.data(),dense.size(),9,pixels)==TileStatus::Ready&&pixels);
+        CHECK(pixels[0]!=pixels[3]&&pixels[128*256+128]==trail);
+        CHECK(pixels[190*256]==pixels[0]&&pixels[190*256+255]==pixels[0]);
+        CHECK(pixels[190*256+40]==pixels[3]);std::free(pixels);
+    }
     pack=archive(true,true,&mvt);cancel_tiles();CHECK(write(pmtiles_path,pack));
     {StorageAccess access;CHECK(bool(access));TileEncoding encoding=TileEncoding::PNG;
     CHECK(read_pmtiles_tile(key,data,bytes,&encoding)==TileStatus::Ready&&encoding==TileEncoding::MVT&&bytes==mvt.size());std::free(data);}
@@ -252,5 +279,25 @@ int main(){
     CHECK(manage_pack(op,outcome)&&outcome.changed);
     op.action=PackAction::Inspect;std::strcpy(op.source,op.destination);CHECK(manage_pack(op,outcome)&&outcome.details.split&&outcome.details.root_valid);
     op.action=PackAction::Delete;CHECK(manage_pack(op,outcome)&&!SD.exists("/map/Imported/Split.pmtiles.parts"));
+    // Bad exact payloads at the two regional handoffs. A bad intermediate
+    // parent must not prevent a valid base two levels down from being used.
+    CHECK(SD.mkdir("/map/Handoffs"));
+    for(int z:{5,6,7,8,9,10}){
+        int mid=1<<(z-1);uint64_t id=0;
+        CHECK(pmtiles::tile_id(z,mid,mid,id));
+        char path[64];std::snprintf(path,sizeof(path),"/map/Handoffs/z%d.pmtiles",z);
+        CHECK(write(path,archive(false,false,(z==5||z==8)?&mvt:&invalid,id,z)));
+    }
+    Scope handoffs;std::strcpy(handoffs.primary,"/map/Handoffs");CHECK(save_scope(handoffs));
+    invalidate_scope_index();CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
+    for(int z:{6,7,9,10}){
+        int mid=1<<(z-1);TileKey child{z,mid,mid};
+        CHECK(request_tile(child,gen,nullptr,false)&&storage_sim_pump()&&poll_tile(result));
+        CHECK(result.status==TileStatus::Invalid&&!result.pixels);
+        CHECK(request_tile(child,gen,nullptr,true)&&storage_sim_pump()&&poll_tile(result));
+        CHECK(result.status==TileStatus::Ready&&result.pixels);
+        CHECK(std::strstr(result.attribution,z<8?"Lower detail (z5)":"Lower detail (z8)"));
+        std::free(result.pixels);
+    }
     storage_sim_defer(false);return 0;
 }

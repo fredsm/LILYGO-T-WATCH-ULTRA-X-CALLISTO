@@ -116,6 +116,8 @@ TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
         else if(encoding==TileEncoding::MVT)status=composite_vector(data,size,job.key.z,result.pixels,p.opacity);
         else status=composite_png(data,size,result.pixels,p.opacity);
         render_ms+=millis()-start;
+        if(!overlay&&status==TileStatus::Invalid)
+            CALLISTO_LOG(ToolId::Map,Warning,MapDecodeFailed,millis()-start,job.key.z+1);
     }
     std::free(data);if(status==TileStatus::Ready)append_credit(p.path);return status;
 }
@@ -137,9 +139,10 @@ TileStatus scoped_tile(const Request& job){
         std::free(data);base=status==TileStatus::Ready;retry|=status==TileStatus::Retry;
     }
     if(job.epoch!=epoch.load())return TileStatus::Cancelled;
-    // Only after all exact local bases miss and no online base covers the tile.
+    // An exact tile can exist but exceed a decoder or vector rendering limit.
+    // Try lower detail only after exhausting exact bases, including other packs.
     // A retryable SD failure must never become a permanent low-detail tile.
-    if(!base&&!retry&&!invalid&&!job.overlays_only&&job.allow_parent){
+    if(!base&&!retry&&!job.overlays_only&&job.allow_parent){
         Request parent=job;parent.next.z=-1;
         for(int level=1;level<=3&&level<=job.key.z&&!base&&!retry;++level){
             parent.key={job.key.z-level,job.key.x>>level,job.key.y>>level};
@@ -148,6 +151,7 @@ TileStatus scoped_tile(const Request& job){
                 auto status=read_source(parent,spatial->packs[candidates[i]],false);
                 if(status==TileStatus::Cancelled)return status;
                 if(status==TileStatus::Retry){retry=true;break;}
+                if(status==TileStatus::Invalid)invalid=true;
                 if(status!=TileStatus::Ready)continue;
                 expand_parent(result.pixels,job.key,level);
                 const size_t used=std::strlen(result.attribution);
@@ -202,7 +206,7 @@ bool load(const char*,const void* payload,size_t bytes){
         if(after.read_ms!=before.read_ms)CALLISTO_LOG(ToolId::Map,Debug,MapRead,after.read_ms-before.read_ms);
         if(after.inflate_ms!=before.inflate_ms)CALLISTO_LOG(ToolId::Map,Debug,MapInflate,after.inflate_ms-before.inflate_ms);
         if(render_ms!=rendered)CALLISTO_LOG(ToolId::Map,Debug,MapRender,render_ms-rendered);
-        if(parents!=fallbacks)CALLISTO_LOG(ToolId::Map,Debug,MapParent);
+        if(parents!=fallbacks)CALLISTO_LOG(ToolId::Map,Debug,MapParent,0,job.key.z+1);
         return true;
     }
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
@@ -236,7 +240,9 @@ bool load(const char*,const void* payload,size_t bytes){
 }
 uint32_t tile_started;
 void complete(bool ok){
-    if(ok && result.status==TileStatus::Invalid) CALLISTO_LOG(ToolId::Map, Warning, InvalidTile, millis()-tile_started);
+    if(ok && result.status==TileStatus::Invalid) CALLISTO_LOG(ToolId::Map, Warning, InvalidTile, millis()-tile_started,result.key.z+1);
+    else if(ok && result.status==TileStatus::Missing) CALLISTO_LOG(ToolId::Map, Debug, MapTileMissing, millis()-tile_started,result.key.z+1);
+    else if(ok && result.status==TileStatus::Retry) CALLISTO_LOG(ToolId::Map, Debug, MapTileRetry, millis()-tile_started,result.key.z+1);
     else if(ok && result.status==TileStatus::Ready) CALLISTO_LOG(ToolId::Map, Debug, Tile, millis()-tile_started);
     if(!ok)result.status=TileStatus::Cancelled;
     if(submitted_session!=cache_session.load(std::memory_order_acquire)){clear_pmtiles_cache();reset_credits();}

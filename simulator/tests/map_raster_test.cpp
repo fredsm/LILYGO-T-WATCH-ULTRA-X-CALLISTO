@@ -30,6 +30,13 @@ int main(){
     CHECK(decode_png(broken.data(),broken.size(),pixels)==TileStatus::Invalid&&!pixels);
     broken.assign(png,png+sizeof(png));broken[18]=2;
     CHECK(decode_png(broken.data(),broken.size(),pixels)==TileStatus::Invalid&&!pixels);
+    // A stationary missing tile gets two delayed rechecks, even across tick wrap.
+    GapRecovery gap{UINT32_MAX-999,0};
+    CHECK(!gap.due(999)&&gap.due(1000));
+    ++gap.attempts;gap.failed_at=1500;
+    CHECK(!gap.due(7499)&&gap.due(7500));
+    ++gap.attempts;gap.failed_at=8000;
+    CHECK(!gap.due(14000)&&!gap.due(UINT32_MAX));
     // Visible tiles cannot be evicted; free slots first, then oldest unpinned.
     CacheRecord records[]={{true,1,1},{true,0,2},{true,0,4},{}};
     CHECK(eviction_candidate(records,4,5)==3);

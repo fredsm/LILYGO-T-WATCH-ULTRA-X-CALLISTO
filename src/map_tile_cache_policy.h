@@ -2,6 +2,15 @@
 #include <cstdint>
 #include <cstddef>
 namespace maps {
+// A completed local miss can be transient. Give a stationary partial view
+// two more attempts without continuously polling the card for sparse data.
+struct GapRecovery {
+    uint32_t failed_at=0;
+    uint8_t attempts=0;
+    bool due(uint32_t now)const{
+        return attempts<2&&uint32_t(now-failed_at)>=(attempts?6000u:2000u);
+    }
+};
 struct CacheRecord { bool used=false;unsigned pins=0;uint32_t last_used=0; };
 // Trim only occupied, unpinned entries. Never evict a tile used by LVGL.
 inline int pressure_candidate(const CacheRecord* entries,size_t count,uint32_t now){

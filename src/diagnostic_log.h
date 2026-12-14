@@ -20,14 +20,15 @@ enum class Event : uint8_t {
     PanelReceive, PanelReceiveFailed, PanelQueue, PanelWrite, PanelSync,
     PanelCheckpoint, PanelWriteFailed, PanelRecovered, PanelIdle, PanelResumed,
     MapIndex, MapLookup, MapRead, MapInflate, MapRender, MapParent, MapSampleFailed,
-    MapFirstVisible, MapViewport, MapRouteReady, MapRouteLimit, MapRouteInvalid, MapRouteMissing, Count
+    MapFirstVisible, MapViewport, MapRouteReady, MapRouteLimit, MapRouteInvalid, MapRouteMissing,
+    MapDecodeFailed, MapTileMissing, MapTileRetry, MapGapRecheck, Count
 };
 constexpr unsigned Storage=TOOL_CATALOG_COUNT, Tools=Storage+1, Addons=Tools+1, Sources=Addons+1, Global=Sources;
 constexpr unsigned Capacity=128, Retained=12;
 struct Record {
     uint32_t seq, session, ms, duration;
     // Previously a little-endian uint16_t source. Old entries have folder ID zero.
-    uint8_t source, detail_id; // required folder ID or write-response detail by event
+    uint8_t source, detail_id; // folder ID, write response or map zoom + 1 by event
     Level level;
     Event event;
 };
