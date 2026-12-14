@@ -24,7 +24,7 @@ the same managed stop/drain path as power-off.
 
 ## 9B — Retentive light sleep
 
-With [Power Saving Mode](power-save.md) enabled, after 15 minutes without input and at least five seconds with the screen off, the power manager may use
+With [Power Saving Mode](power-save.md) enabled, after the configured delay (15 minutes by default) without input and at least five seconds with the screen off, the power manager may use
 ESP light sleep. It does not use LilyGo's destructive lightSleep helper,
 which unmounts SD and unconditionally enables peripheral rails on wake.
 The existing SPI, UART, I2C, SD, application state and radio preferences
@@ -32,14 +32,14 @@ are retained. No peripheral is restarted merely because the CPU wakes.
 
 Idle eligibility is intentionally conservative: active radio controllers
 or jobs, audio, GPS, LoRa, NFC, onboarding, pending storage, USB/VBUS,
-alarm/snooze/timer/stopwatch, unavailable motion interrupts with Motion Wake on, QSPI, I2C, SPI or a pending PMU
+alerts, imminent or unsafe deadlines, unavailable motion interrupts with Motion Wake on, QSPI, I2C, SPI or a pending PMU
 IRQ veto sleep. When blocked, normal screen-off behavior continues;
 eligibility is rechecked every 500 ms. Motion Wake can use the BHI260AP interrupt for light sleep. Saved WiFi auto-connect may prevent entry. Screen Off Idle Timer
 Never disables automatic screen-off/light-sleep entry.
 
 Before sleep, audio/radio/storage admission is closed and a nonblocking
 SPI lifecycle reservation is acquired. Diagnostics and the CPU sampling
-governor pause. The light sleep wake sources are Power, Back, PIN-locked touch, enabled sensor events and a pending auto-lock timer. A key press wakes and turns on the screen, whereas other PMU interrupts or the timer can wake the CPU without turning on the screen. A failed
+governor pause. The light sleep wake sources are Power, Back, PIN-locked touch, enabled sensor events and the earliest PIN, alarm, snooze, countdown or clock-check deadline. A key press wakes and turns on the screen, whereas other PMU interrupts, PIN deadlines and clock checks can wake the CPU without turning on the screen. A failed
 sleep attempt restores ownership/admission as on wake. The normal CPU
 preference remains unchanged; Auto restarts with a fresh sample window.
 

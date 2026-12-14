@@ -8,6 +8,7 @@ void screenlock();
 void screenunlock();
 void screenoff();
 void screenon();
+void power_alert_wake(); // alarm/timer illumination never extends PIN inactivity
 // Touch wake is available only for a PIN-locked, blank display (not power-off).
 bool power_touch_wake(uint32_t now);
 // UI task only. Motion never unlocks the watch or wakes deep sleep.
@@ -22,6 +23,8 @@ bool power_shutting_down();
 PowerLifecycleStats power_lifecycle_stats();
 void power_set_save_enabled(bool enabled);
 bool power_save_enabled();
+PowerOptions power_options();
+void power_set_options(const PowerOptions& options);
 bool power_idle_allowed();
 void power_init();
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init

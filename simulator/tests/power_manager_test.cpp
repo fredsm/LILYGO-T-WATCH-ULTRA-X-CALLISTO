@@ -7,6 +7,11 @@
 #include "../../src/storage_manager.h"
 #include "../../src/radio_manager.h"
 #include "../../src/alarm.h"
+#include "../../src/timer_screen.h"
+#include "../../src/stopwatch_screen.h"
+#include "../../src/status_cache.h"
+#include "LilyGoLib.h"
+void clock_screen_get_local_time(struct tm*);
 #include "../../src/settings_screen.h"
 #include "../../src/pin_lock_screen.h"
 #include "esp32-hal-tinyusb.h"
@@ -46,6 +51,12 @@ int main() {
     CHECK(!detector.sample(0,0,1,800,true));
     CHECK(!detector.sample(0.01f,0,1,900,true));
     CHECK(detector.sample(0,1,0,1000,true)); // rotation at constant magnitude
+    detector.reset();
+    CHECK(!detector.sample(0,0,1,1500,true));
+    CHECK(!detector.sample(0.2f,0,0.98f,1800,true));
+    CHECK(!detector.sample(0.4f,0,0.92f,2100,true));
+    CHECK(detector.sample(0.6f,0,0.8f,2400,true));
+    CHECK(!detector.sample(0,1,0,4000,true)); // stale reference
     lv_init();
     auto* d=lv_display_create(410,502);
     static std::array<uint16_t,410*32> buf{};
@@ -97,7 +108,9 @@ int main() {
     screenon();lv_obj_add_state(toggle,LV_STATE_CHECKED);
     lv_obj_send_event(toggle,LV_EVENT_VALUE_CHANGED,nullptr);
     auto* previous=lv_screen_active();
+    instance.setBrightness(1);
     CHECK(power_motion_wake(2) && lv_screen_active()==previous);
+    CHECK(sim::hardware.watch.brightness()==settings_get_brightness());
     screenoff();CHECK(power_motion_wake(3));
     CHECK(!power_screen_off() && lv_screen_active()==sim::create_clock());
     settings_screen_show();
@@ -126,6 +139,12 @@ int main() {
     lv_dropdown_set_selected(dropdown,0);
     lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(std::strstr(lv_label_get_text(hint),"15 idle minutes"));
+    CHECK(!settings_panel_set("save_minutes",12));
+    CHECK(!settings_panel_set("save_poll",2));
+    CHECK(settings_panel_set("save_minutes",1) && settings_panel_set("save_light",0));
+    settings_screen_load();
+    CHECK(power_options().minutes==1 && !power_options().light);
+    CHECK(settings_panel_set("save_minutes",15) && settings_panel_set("save_light",1));
     const auto cpu=getCpuFrequency();
     WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
     power_note_activity(100);
@@ -135,8 +154,12 @@ int main() {
     power_tick(900100);
     CHECK(power_idle_allowed() && !power_is_asleep() && WiFi.getMode()==WIFI_STA);
     CHECK(WiFi.modem_sleep && WiFi.connected);
+    CHECK(gps_manager_acquire(GpsClient::Manual));
+    power_tick(900600);
+    CHECK(!power_idle_allowed() && WiFi.modem_sleep && gps_manager_powered());
+    gps_manager_release(GpsClient::Manual);
     CHECK(radio_session_begin(RadioSession::Panel));
-    power_tick(900101);
+    power_tick(900601);
     CHECK(!power_idle_allowed() && !WiFi.modem_sleep);
     radio_session_end(RadioSession::Panel);
     power_tick(901100);
@@ -216,11 +239,30 @@ int main() {
     CHECK(sim::hardware.watch.display_on());
     lv_tick_inc(1501);sim::tick_boot();CHECK(lv_screen_active()==sim::create_clock());
     power_button_down(33000);power_cancel_press();power_tick(39000);CHECK(!power_screen_locked());
-    // An enabled alarm must keep the CPU available while the screen is off.
-    alarm_set(7,0,true);
+    // A timer wins over a later alarm. Stopwatch time advances through sleep.
+    power_set_autolock_timeout(0,millis());
+    status_cache_sample_clock();
+    struct tm local{};clock_screen_get_local_time(&local);
+    alarm_set((local.tm_hour+1)%24,local.tm_min,true);
+    CHECK(stopwatch_panel_action("start"));
+    CHECK(timer_panel_action("start",5));
     screenoff();lightsleep();
-    CHECK(!power_is_asleep() && power_lifecycle_stats().last_idle_blockers&BlockDeadline);
-    screenon();alarm_set(7,0,false);
+    CHECK(power_is_asleep() && power_lifecycle_stats().next.reason==WakeReason::Timer);
+    lv_tick_inc(4999);power_tick(millis());CHECK(power_is_asleep());
+    lv_tick_inc(1);power_tick(millis());
+    CHECK(!power_is_asleep() && !power_screen_off() && timer_expired());
+    CHECK(power_lifecycle_stats().last_wake==WakeReason::Timer);
+    CHECK(stopwatch_panel_state().elapsed_ms>=5000);
+    CHECK(stopwatch_panel_action("reset") && timer_panel_action("reset"));
+    alarm_snooze(1);
+    screenoff();lightsleep();CHECK(power_is_asleep());
+    lv_tick_inc(60000);power_tick(millis());
+    CHECK(alarm_is_ringing() && !power_screen_off());
+    CHECK(power_lifecycle_stats().last_wake==WakeReason::Snooze);
+    screenoff();lightsleep();
+    CHECK(!power_is_asleep() && (power_lifecycle_stats().last_idle_blockers&BlockDeadline));
+    alarm_dismiss();screenon();alarm_set(7,0,false);
+    sim::show_home();
     auto token=audio_acquire(AudioClient::Recorder);CHECK(token);
     CHECK(storage_local_acquire());
     power_button_down(40000);power_button_up(45000);power_tick(45000);
@@ -272,14 +314,16 @@ int main() {
     CHECK(sim::hardware.watch.display_on() && sim::hardware.watch.brightness()>0);
     lv_tick_inc(1501);sim::tick_boot();
     // Retentive light sleep does not prevent the independent PIN deadline.
-    power_set_screenoff_timeout(60000,60000);
-    power_set_autolock_timeout(300000,60000);
-    power_tick(120000);CHECK(power_screen_off());
-    power_tick(125000);CHECK(!power_is_asleep());
+    const auto base=millis();
+    power_set_screenoff_timeout(60000,base);
+    power_set_autolock_timeout(300000,base);
+    lv_tick_inc(60000);power_tick(millis());CHECK(power_screen_off());
+    lv_tick_inc(5000);power_tick(millis());CHECK(!power_is_asleep());
     lightsleep();CHECK(power_is_asleep());
-    power_tick(359999);CHECK(!pin_lock_active());
-    power_tick(360000);CHECK(pin_lock_active());
-    CHECK(power_back_button_down(360001));power_back_button_up(360002);
+    lv_tick_inc(234999);power_tick(millis());CHECK(!pin_lock_active());
+    lv_tick_inc(1);power_tick(millis());CHECK(pin_lock_active());
+    CHECK(power_screen_off() && !power_is_asleep() && power_lifecycle_stats().last_wake==WakeReason::Pin);
+    CHECK(power_back_button_down(millis()+1));power_back_button_up(millis()+2);
     CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
     return 0;
 }

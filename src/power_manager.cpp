@@ -45,6 +45,7 @@
 #include "map_tile_loader.h"
 #include "spi_bus_manager.h"
 #include "alarm.h"
+#include "status_cache.h"
 #include "timer_screen.h"
 #include "stopwatch_screen.h"
 #include "settings_screen.h"
@@ -103,6 +104,7 @@
 #endif
 
 void clock_screen_show();
+void clock_screen_get_local_time(struct tm*);
 namespace {
 PowerHold hold;
 uint32_t preferred_cpu_mhz = CPU_DEFAULT_MHZ;
@@ -123,6 +125,8 @@ struct CpuGuard {
 struct CpuGuard {};
 #endif
 
+PowerOptions options;
+bool modem_active=false;
 bool save_enabled=false;
 bool idle_allowed=false;
 // Only borrow modem sleep for an idle station. The Arduino preference stays
@@ -153,6 +157,7 @@ bool modem_sleep(bool enable){
     return true;
 }
 bool allow_idle(bool allow){
+    if(!allow)modem_active=false;
     if(!allow && !modem_sleep(false)){idle_allowed=false;return false;}
     idle_allowed=allow;
     return true;
@@ -307,13 +312,13 @@ void resume_cpu_governor() {
         start_governor();
     }
 }
-uint32_t last_activity = 0, screenoff_timeout = POWER_DEFAULT_SCREENOFF_MS;
+uint32_t last_activity = 0, last_input = 0, screenoff_timeout = POWER_DEFAULT_SCREENOFF_MS;
 uint32_t autolock_timeout = POWER_DEFAULT_AUTOLOCK_MS;
 enum class ShutdownTarget { Sleep, Restart, Bootloader };
 ShutdownTarget shutdown_target = ShutdownTarget::Sleep;
 bool lock_due(uint32_t now) {
     return autolock_timeout && !pin_lock_active() &&
-           uint32_t(now-last_activity)>=autolock_timeout;
+           uint32_t(now-last_input)>=autolock_timeout;
 }
 void apply_idle_lock(uint32_t now) {
     if (lock_due(now)) pin_lock_activate();
@@ -324,6 +329,38 @@ bool locked = false, off = false, asleep = false, requested = false;
 bool light_asleep=false;
 PowerLifecycle lifecycle;
 uint32_t last_idle_attempt=0;
+WakePlan next_wake(uint32_t now){
+    WakePlan plan;
+    if(timer_expired() || timer_is_running())
+        plan.consider(WakeReason::Timer,timer_panel_state().remaining_ms);
+    if(alarm_has_deadline()){
+        const auto pending=alarm_snooze_deadline();
+        if(alarm_is_ringing())plan.consider(WakeReason::Alarm,0);
+        else if(pending)plan.consider(WakeReason::Snooze,snooze_remaining(pending,now));
+        else{
+            // Cache only. Never initiate an RTC transaction under the sleep guards.
+            const auto clock=status_cache_snapshot();
+            if(!clock.clock_valid || uint32_t(now-clock.clock_at)>60000)
+                plan.consider(WakeReason::ClockCheck,0);
+            else{
+                struct tm t{};
+                clock_screen_get_local_time(&t);
+                if(mktime(&t)==time_t(-1))plan.consider(WakeReason::ClockCheck,0);
+                else plan_daily_alarm(plan,t.tm_hour,t.tm_min,t.tm_sec,
+                        alarm_get_hour(),alarm_get_minute(),alarm_fired_today(t.tm_yday));
+            }
+        }
+    }
+    if(autolock_timeout && !pin_lock_active()){
+        const uint32_t elapsed=now-last_input;
+        plan.consider(WakeReason::Pin,elapsed>=autolock_timeout?0:autolock_timeout-elapsed);
+    }
+    return plan;
+}
+#ifdef TWATCH_SIMULATOR
+WakePlan simulated_plan;
+uint32_t simulated_start=0;
+#endif
 bool final_storage_started=false, final_storage_retried=false;
 void sync_input();
 #ifndef TWATCH_SIMULATOR
@@ -452,19 +489,29 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
     return true;
 }
 
+PowerOptions power_options(){return options;}
+void power_set_options(const PowerOptions& value){
+    if(!PowerOptions::valid(value.minutes))return;
+    allow_idle(false);
+    options=value;
+}
 bool power_save_enabled(){return save_enabled;}
 bool power_idle_allowed(){return idle_allowed;}
 void power_set_save_enabled(bool enabled){
-    if(!enabled)allow_idle(false);
+    if(!enabled){
+        allow_idle(false);
+        lifecycle.observe(0,millis());
+        lifecycle.idle_blocked(0);
+    }
     save_enabled=enabled;
 }
 void power_note_activity(uint32_t now) {
     allow_idle(false);
-    last_activity = now;
+    last_input = last_activity = now;
 }
 bool power_note_display_activity(uint32_t now, uint32_t inactive_ms) {
     if (off || inactive_ms >= uint32_t(now-last_activity)) return false;
-    last_activity = now-inactive_ms;
+    last_input = last_activity = now-inactive_ms;
     return true;
 }
 void power_set_screenoff_timeout(uint32_t ms, uint32_t now) {
@@ -482,7 +529,38 @@ bool power_screen_locked() { return locked; }
 bool power_screen_off() { return off; }
 bool power_is_asleep(){return asleep || light_asleep;}
 PowerLifecycleStats power_lifecycle_stats(){
-    auto s=lifecycle.snapshot(millis());
+    const auto now=millis();
+    auto s=lifecycle.snapshot(now);
+    s.next=next_wake(now);
+    const auto elapsed=uint32_t(now-last_activity);
+    s.idle_remaining=elapsed>=options.delay()?0:options.delay()-elapsed;
+    s.modem=modem_active;s.slow=idle_allowed;s.gps_owners=gps_manager_owners();
+    const auto job=radio_manager_stats().job;
+    // Manager leases are the source of truth. Never acquire a radio just to
+    // report it. Include simultaneous consumers even when Panel is running.
+    auto add=[&](const char* name){
+        const auto used=strlen(s.owners);
+        snprintf(s.owners+used,sizeof(s.owners)-used,"%s%s",used?", ":"",name);
+    };
+    if(webpanel_is_running() || radio_session_active()==RadioSession::Panel)add("Panel");
+    else if(radio_session_active()!=RadioSession::None)add("Radio session");
+    if(usb_sd_is_running())add("USB SD");
+    if(job!=RadioJob::None)add(radio_job_name(job));
+    if(radio_control_powered(RadioKind::Wifi))add(s.modem?"Wi-Fi (modem sleep)":"Wi-Fi");
+    if(radio_control_powered(RadioKind::Bluetooth))add(s.slow?"Bluetooth (idle)":"Bluetooth");
+    switch(nfc_reader_owner()){
+        case NfcOwner::Reader:add("NFC reader");break;
+        case NfcOwner::Writer:add("NFC writer");break;
+        case NfcOwner::Mifare:add("NFC MIFARE");break;
+        case NfcOwner::Emulator:add("NFC emulator");break;
+        default:if(nfc_reader_powered())add("NFC");break;
+    }
+    for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
+        if(s.gps_owners&(1u<<i))add(gps_manager_client_name(GpsClient(i)));
+    if(sx1262_powered())add("LoRa");
+    if(!audio_idle())add("Audio");
+    if(!storage_idle())add("Storage");
+    if(!*s.owners)add("None");
     s.last_shutdown_ms=last_shutdown_ms;s.last_shutdown_blockers=last_shutdown_blockers;return s;
 }
 bool power_shutting_down() { return hold.armed() || requested || asleep; }
@@ -573,6 +651,17 @@ static void resume_display(bool motion) {
 }
 
 void screenon(){resume_display(false);}
+void power_alert_wake(){
+    if(power_shutting_down() || power_is_asleep())return;
+    apply_idle_lock(millis());
+    const auto input=last_input;
+    screenon();
+    last_activity=millis();
+    last_input=input;
+#ifndef TWATCH_SIMULATOR
+    clock_motion_brighten();
+#endif
+}
 
 void power_init() {
     // Resuming light sleep must not overwrite a temporary runtime override.
@@ -598,13 +687,15 @@ uint32_t idle_blockers(){
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
 #endif
-    if(radio_control_driver_busy()||api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio;
+    if(radio_control_driver_busy()||api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio|BlockJob;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
-    if(usb_sd_is_running())blocked|=BlockUsb;
+    if(usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending())blocked|=BlockUsb;
+    if(webpanel_is_running() || radio_session_active()==RadioSession::Panel)blocked|=BlockPanel;
     if(webpanel_is_running() || radio_session_active()!=RadioSession::None)blocked|=BlockRadio;
     if(gps_screen_is_powered() || sx1262_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
-    if(alarm_has_deadline() || timer_is_running() || stopwatch_is_running())blocked|=BlockDeadline;
+    // Stopwatch elapsed time uses millis(), which advances through light sleep.
+    if(next_wake(millis()).blocked())blocked|=BlockDeadline;
 #ifdef TWATCH_SIMULATOR
     if(radio_control_powered(RadioKind::Bluetooth) ||
        WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
@@ -740,7 +831,7 @@ bool controllers_down(){
 #endif
 }
 void lightsleep(){
-    if(!allow_idle(false))return;
+    if(!allow_idle(false)){lifecycle.idle_blocked(BlockDriver);return;}
     if(power_shutting_down() || light_asleep)return;
     // Retentive sleep: never call the vendor lightSleep(), which unmounts
     // SD and re-enables GPS/NFC unconditionally after wake.
@@ -788,23 +879,25 @@ void lightsleep(){
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
         spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockMotion);return;
     }
-    if(autolock_timeout && !pin_lock_active()){
-        const uint32_t elapsed=millis()-last_activity;
-        const uint32_t remaining=elapsed>=autolock_timeout?1:autolock_timeout-elapsed;
-        if(esp_sleep_enable_timer_wakeup(uint64_t(remaining)*1000)!=ESP_OK){
+    const auto plan=next_wake(millis());
+    if(plan.reason!=WakeReason::None){
+        if(plan.blocked() || esp_sleep_enable_timer_wakeup(uint64_t(plan.ms)*1000)!=ESP_OK){
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-            spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockDriver);return;
+            spi_bus_lifecycle_end();resume_admission();
+            lifecycle.idle_blocked(plan.blocked()?BlockDeadline:BlockDriver);return;
         }
     }
 #endif
     diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
     lifecycle.light_enter(millis());light_asleep=true;
 #ifdef TWATCH_SIMULATOR
-    // Mock wake is delivered by the simulated touch or button contact.
+    simulated_start=millis();
+    simulated_plan=next_wake(simulated_start);
 #else
     const auto result=esp_light_sleep_start();
     if(motion.active)rtc_gpio_deinit(static_cast<gpio_num_t>(SENSOR_INT));
-    const auto wake_pins=result==ESP_OK && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1
+    const auto cause=esp_sleep_get_wakeup_cause();
+    const auto wake_pins=result==ESP_OK && cause==ESP_SLEEP_WAKEUP_EXT1
         ? esp_sleep_get_ext1_wakeup_status():0ULL;
     const bool back_woke=wake_pins & back_wake_mask;
     const bool touch_woke=pin_lock_active() && (wake_pins & (1ULL << TP_INT));
@@ -820,7 +913,10 @@ void lightsleep(){
     spi_bus_lifecycle_end();
     const bool moved=motion.finish();
     light_asleep=false;
-    lifecycle.light_exit(millis(),result==ESP_OK);
+    const auto reason=back_woke?WakeReason::Back:touch_woke?WakeReason::Touch:
+        moved?WakeReason::Motion:cause==ESP_SLEEP_WAKEUP_TIMER?plan.reason:
+        (wake_pins & (1ULL<<PMU_INT))?WakeReason::Power:WakeReason::Other;
+    lifecycle.light_exit(millis(),result==ESP_OK,reason);
     resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
     apply_idle_lock(millis());
     if(back_woke){
@@ -828,13 +924,19 @@ void lightsleep(){
         screenon();
     }else if(touch_woke)screenon();
     else if(moved)power_motion_wake(millis());
+    // Service both on the UI task after restoring admission, including ties.
+    // A clock refresh or PIN timeout alone must never illuminate the display.
+    if(result==ESP_OK){
+        if(alarm_has_deadline()){status_cache_poll_clock();alarm_tick();}
+        timer_service_deadline();
+    }
     // The latched PMU IRQ is serviced by instance.loop() on the next tick.
     // Charging IRQs and unrelated sensor events leave the display blank.
     // No rail or bus was torn down, so no peripheral is spuriously restarted.
 #endif
 }
 #ifdef TWATCH_SIMULATOR
-namespace { void sim_wake(uint32_t now,bool motion=false); }
+namespace { void sim_wake(uint32_t now,WakeReason reason=WakeReason::Power); }
 #endif
 void power_request_restart(bool bootloader){
     if(power_shutting_down() || power_is_asleep())return;
@@ -849,7 +951,7 @@ void deepsleep(){
     if(!allow_idle(false))return;
     if(asleep||radio_control_driver_busy())return;
     const auto now=millis();
-    if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
+    if(lifecycle.stage()<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
         webpanel_stop();api_client_stop();
         maps::stop_scope_index();storage_cancel_usb_handover();
@@ -884,12 +986,11 @@ void deepsleep(){
 #endif
     }
     if(shutdown_target==ShutdownTarget::Bootloader &&
-       lifecycle.snapshot(now).shutdown_ms>=POWER_BOOTLOADER_DRAIN_TIMEOUT_MS){
+       lifecycle.shutdown_duration(now)>=POWER_BOOTLOADER_DRAIN_TIMEOUT_MS){
         // Never force a reset while there may be a live SD write. Restore
         // admission/UI and retain the blocker mask for Diagnostics.
-        const auto state=lifecycle.snapshot(now);
-        last_shutdown_ms=state.shutdown_ms;
-        last_shutdown_blockers=state.shutdown_blockers;
+        last_shutdown_ms=lifecycle.shutdown_duration(now);
+        last_shutdown_blockers=lifecycle.shutdown_blocks();
         final_storage_started=final_storage_retried=false;
         lifecycle.cancel_shutdown();requested=false;asleep=false;hold.reset();
         shutdown_target=ShutdownTarget::Sleep;
@@ -914,7 +1015,7 @@ void deepsleep(){
 #endif
     // At most four cheap stage transitions per call; no waiting loops.
     for(unsigned n=0;n<4;++n){
-        const auto stage=lifecycle.snapshot(millis()).stage;
+        const auto stage=lifecycle.stage();
         uint32_t blocked=0;
         if(stage==PowerStage::Stopping){
 #ifdef TWATCH_ADDON_SDK
@@ -959,8 +1060,8 @@ void deepsleep(){
 #ifdef TWATCH_SIMULATOR
             WiFi.mode(WIFI_OFF);
             lifecycle.advance(0,millis());asleep=true;
-            last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
-            last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
+            last_shutdown_ms=lifecycle.shutdown_duration(millis());
+            last_shutdown_blockers=lifecycle.shutdown_blocks();
             sim::leave_screen();
             if(shutdown_target==ShutdownTarget::Bootloader){
                 blank_bootloader_display();usb_persist_restart(RESTART_BOOTLOADER);
@@ -991,8 +1092,8 @@ void deepsleep(){
                 instance.uninstallSD();storage_media_removed();
             }
             lifecycle.advance(0,millis());asleep=true;
-            last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
-            last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
+            last_shutdown_ms=lifecycle.shutdown_duration(millis());
+            last_shutdown_blockers=lifecycle.shutdown_blocks();
             if(shutdown_target==ShutdownTarget::Bootloader){
                 blank_bootloader_display();
                 deep_wake_cookie=0;restart_in_rom_bootloader();
@@ -1013,12 +1114,13 @@ void deepsleep(){
 
 #ifdef TWATCH_SIMULATOR
 namespace {
-void sim_wake(uint32_t now,bool motion) {
+void sim_wake(uint32_t now,WakeReason reason) {
+    const bool motion=reason==WakeReason::Motion;
     const bool cold_boot = asleep;
     if(!cold_boot)apply_idle_lock(now);
     shutdown_target=ShutdownTarget::Sleep;
     if(cold_boot){lifecycle.reboot();final_storage_started=final_storage_retried=false;}
-    else lifecycle.light_exit(now,true);
+    else lifecycle.light_exit(now,true,reason);
     resume_admission();
     hold.reset(); wake_hold.reset(); requested = asleep = light_asleep = false;
     resume_display(motion);
@@ -1044,7 +1146,7 @@ void sim_wake(uint32_t now,bool motion) {
 bool power_motion_wake(uint32_t now){
     if(!clock_screen_motion_wake_enabled() || power_shutting_down() || hold.down())return false;
 #ifdef TWATCH_SIMULATOR
-    if(light_asleep){sim_wake(now,true);return true;}
+    if(light_asleep){sim_wake(now,WakeReason::Motion);return true;}
 #endif
     if(locked || power_is_asleep())return false;
     if(off){
@@ -1054,6 +1156,8 @@ bool power_motion_wake(uint32_t now){
     }
 #ifndef TWATCH_SIMULATOR
     clock_motion_brighten();
+#else
+    instance.setBrightness(settings_get_brightness());
 #endif
     return true;
 }
@@ -1061,7 +1165,7 @@ bool power_motion_wake(uint32_t now){
 bool power_touch_wake(uint32_t now){
     if(!pin_lock_active() || !off || power_shutting_down())return false;
 #ifdef TWATCH_SIMULATOR
-    if(light_asleep){sim_wake(now);return true;}
+    if(light_asleep){sim_wake(now,WakeReason::Touch);return true;}
 #endif
     if(locked || power_is_asleep())return false;
     screenon();
@@ -1094,7 +1198,7 @@ void power_button_down(uint32_t now) {
 bool power_back_button_down(uint32_t now){
 #ifdef TWATCH_SIMULATOR
     if(asleep){wake_hold.press(now);return true;}
-    if(light_asleep){sim_wake(now);return true;}
+    if(light_asleep){sim_wake(now,WakeReason::Back);return true;}
 #endif
     if(power_shutting_down() || locked)return true;
     if(!off){
@@ -1145,7 +1249,17 @@ void power_tick(uint32_t now, bool check_idle) {
     if (asleep) { if (wake_hold.update(now)) sim_wake(now); return; }
 #endif
     if (power_is_asleep()) {
-        if(check_idle && light_asleep)apply_idle_lock(now);
+#ifdef TWATCH_SIMULATOR
+        if(check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
+           uint32_t(now-simulated_start)>=simulated_plan.ms){
+            lifecycle.light_exit(now,true,simulated_plan.reason);
+            light_asleep=false;
+            resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
+            apply_idle_lock(now);
+            if(alarm_has_deadline()){status_cache_poll_clock();alarm_tick();}
+            timer_service_deadline();
+        }
+#endif
         return;
     }
 #ifndef TWATCH_SIMULATOR
@@ -1172,15 +1286,29 @@ void power_tick(uint32_t now, bool check_idle) {
     }
 #endif
     if(check_idle){
+        static uint32_t last_battery_check=0;
+        if(uint32_t(now-last_battery_check)>=5000){
+            last_battery_check=now;
+            const auto sample=status_cache_snapshot();
+            if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
+        }
         if(!save_enabled || !off){allow_idle(false);return;}
         // A Panel session holds the watch awake even between requests.
         const bool session=webpanel_is_running() || radio_session_active()!=RadioSession::None;
         const bool usb=usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending();
+        const bool job=radio_job_busy() || radio_control_driver_busy() ||
+                       scan_radio_running() || api_client_running();
         if(!IdleSleepPolicy::due(now,last_activity,off,screenoff_timeout!=0,
-                                 hold.down() || power_shutting_down() || usb || radio_job_busy() ||
-                                 radio_control_driver_busy() || scan_radio_running() || api_client_running(),session)){
-            allow_idle(false);
-            if(session || usb)lifecycle.idle_blocked(usb?BlockUsb:BlockRadio);
+                                 hold.down() || power_shutting_down() || usb || job,session,options.delay())){
+            const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
+                (session?(webpanel_is_running() || radio_session_active()==RadioSession::Panel?
+                    BlockPanel:BlockRadio):0u);
+            const bool eligible=screenoff_timeout && uint32_t(now-last_activity)>=options.delay();
+            const uint32_t blocks=(eligible?busy:0u) | (allow_idle(false)?0u:BlockDriver);
+            if(blocks!=lifecycle.blockers()){
+                lifecycle.observe(blocks,now);
+                lifecycle.idle_blocked(blocks);
+            }
             return;
         }
         // Hardware checks include PMU reads. Keep them out of the fast path.
@@ -1191,23 +1319,27 @@ void power_tick(uint32_t now, bool check_idle) {
             storage_release_image_cache();
             if(storage_idle() && !storage_needs_remount())blockers&=~BlockStorage;
         }
-        // The stock SDK cannot retain Wi-Fi/BLE during esp_light_sleep_start().
-        // Reduce UI polling only for an idle radio, never an active data path.
-        if(IdleSleepPolicy::can_sleep(blockers,lifecycle.idle_due(now))){
-            lightsleep(); // rechecks resources and acquires exclusive admission
+        if(radio_control_driver_busy()){
+            allow_idle(false);
+            lifecycle.observe(BlockJob,now);
+            lifecycle.idle_blocked(BlockJob);
             return;
         }
-        bool reduced=false;
-        if(IdleSleepPolicy::can_reduce_polling(blockers) && !radio_control_driver_busy()){
-            if(WiFi.getMode()==WIFI_STA && WiFi.status()==WL_CONNECTED){
-                reduced=modem_sleep(true);
-                if(!reduced)blockers|=BlockDriver;
-            }else if(WiFi.getMode()==WIFI_OFF){
-                modem_sleep(false);
-                reduced=radio_control_powered(RadioKind::Bluetooth) || (blockers&BlockMotion);
-            }
+        const auto mode=WiFi.getMode();
+        const bool station=mode==WIFI_STA && WiFi.status()==WL_CONNECTED;
+        const auto decision=IdleSleepPolicy::decide(options,blockers,lifecycle.idle_due(now),
+            station,mode==WIFI_OFF && radio_control_powered(RadioKind::Bluetooth));
+        if(decision.sleep){
+            lightsleep(); // recheck under exclusive admission
+            if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
+            return;
         }
-        if(!allow_idle(reduced))blockers|=BlockDriver;
+        if(!options.light)blockers|=BlockPolicy;
+        const bool ok=modem_sleep(decision.modem);
+        modem_active=decision.modem && ok;
+        idle_allowed=decision.slow && ok;
+        if(!ok)blockers|=BlockDriver;
+        lifecycle.observe(blockers,now);
         lifecycle.idle_blocked(blockers);
     }
 }

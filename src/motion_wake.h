@@ -6,7 +6,7 @@
 // the resting sample so both g and m/s^2 sensor outputs work.
 class MotionDetector {
     float x_=0,y_=0,z_=0;
-    uint32_t baseline_=0,blank_at_=0;
+    uint32_t baseline_=0,blank_at_=0,last_sample_=0;
     bool seeded_=false,blank_=false;
 public:
     void reset(){seeded_=false;}
@@ -15,11 +15,15 @@ public:
         if(blank && uint32_t(now-blank_at_)<700)return false;
         const float norm=x*x+y*y+z*z;
         if(!(norm>0))return false;
+        // Keep the reference long enough for a gradual wrist raise. A gap in
+        // sensor delivery must never compare a fresh pose to a stale one.
+        if(uint32_t(now-last_sample_)>900)reset();
+        last_sample_=now;
         const float base=x_*x_+y_*y_+z_*z_;
         const float dx=x-x_,dy=y-y_,dz=z-z_;
-        const bool moved=seeded_ && uint32_t(now-baseline_)<=900 &&
+        const bool moved=seeded_ &&
             (dx*dx+dy*dy+dz*dz>0.25f*base || norm>1.5625f*base || norm<0.5625f*base);
-        if(!seeded_ || moved || uint32_t(now-baseline_)>=600){
+        if(!seeded_ || moved || uint32_t(now-baseline_)>=1500){
             x_=x;y_=y;z_=z;baseline_=now;seeded_=true;
         }
         return moved;

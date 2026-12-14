@@ -10,6 +10,8 @@ bool timer_screen_is_active();
 // for the actively-running state to match the user's mental model of
 // "the timer is running."
 bool timer_is_running();
+bool timer_expired();
+void timer_service_deadline();
 void timer_policy_stop();
 
 // UI-owner only; no screen navigation or new timers.

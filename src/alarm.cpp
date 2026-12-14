@@ -1,6 +1,8 @@
 #include <atomic>
 #include "i2c_bus_manager.h"
 #include "alarm.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
 #include "tool_policy.h"
 #include "usb_sd.h"
 #include <LilyGoLib.h>
@@ -135,6 +137,8 @@ int  alarm_get_hour()      { return s_hour; }
 int  alarm_get_minute()    { return s_minute; }
 bool alarm_is_enabled()    { return s_enabled&&tool_policy_enabled("tool:time/alarm"); }
 bool alarm_is_ringing()    { return s_ringing; }
+uint32_t alarm_snooze_deadline(){return s_snooze_until_ms;}
+bool alarm_fired_today(int yday){return s_last_trigger_yday==yday;}
 bool alarm_has_deadline(){return tool_policy_enabled("tool:time/alarm")&&(s_enabled || s_ringing || s_snooze_until_ms!=0);}
 bool alarm_is_configured() { return s_configured; }
 
@@ -173,9 +177,7 @@ void alarm_get_next_fire_time(int *h_out, int *m_out)
 {
     if (s_snooze_until_ms != 0) {
         uint32_t now_ms = millis();
-        // Unsigned subtraction wraps cleanly if the deadline is in the past.
-        uint32_t remaining_ms = (s_snooze_until_ms >= now_ms)
-            ? (s_snooze_until_ms - now_ms) : 0u;
+        uint32_t remaining_ms = snooze_remaining(s_snooze_until_ms,now_ms);
 
         struct tm now_tm;
         clock_screen_get_local_time(&now_tm);
@@ -199,6 +201,7 @@ void alarm_set(int hour, int minute, bool enabled)
     s_minute     = minute;
     s_enabled    = enabled;
     s_configured = true;
+    s_snooze_until_ms=0;
     // Allow the (possibly new) time to fire today even if today already had
     // a ring + dismiss for the previous setting.
     s_last_trigger_yday = -1;
@@ -339,7 +342,8 @@ static void start_ringing()
     s_last_vibrate_ms = 0;
     if (s_vibrate) instance.vibrator();  // immediate first buzz, if enabled
     if (s_audio)   start_chime();        // doorbell loop, if enabled
-    alarm_screen_show_ringing();
+    power_alert_wake();
+    if(!pin_lock_active())alarm_screen_show_ringing();
 }
 
 void alarm_dismiss()
@@ -355,6 +359,7 @@ void alarm_snooze(int minutes)
 {
     s_ringing         = false;
     s_snooze_until_ms = millis() + (uint32_t)minutes * 60u * 1000u;
+    if(!s_snooze_until_ms)s_snooze_until_ms=1; // zero means no snooze
     stop_chime();
 }
 
@@ -368,7 +373,8 @@ void alarm_tick()
     uint32_t now_ms = millis();
 
     // Snooze re-fire takes priority over the time-of-day match.
-    if (s_snooze_until_ms != 0 && now_ms >= s_snooze_until_ms) {
+    if (s_snooze_until_ms != 0) {
+        if(snooze_remaining(s_snooze_until_ms,now_ms))return;
         s_snooze_until_ms = 0;
         start_ringing();
         return;

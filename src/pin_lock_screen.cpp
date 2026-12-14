@@ -1,3 +1,6 @@
+#include "alarm.h"
+#include "alarm_screen.h"
+#include "timer_screen.h"
 #include "screen_owner.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
@@ -178,7 +181,9 @@ void digit_pressed(lv_event_t* event) {
         clear_entry();
         update_home();
         // The successful fourth click is consumed by this screen.
-        clock_screen_show();
+        if(alarm_is_ringing())alarm_screen_show_ringing();
+        else if(timer_expired())timer_screen_show();
+        else clock_screen_show();
     } else {
         clear_entry();
         lv_label_set_text(message, "Incorrect PIN - try again");

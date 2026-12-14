@@ -8,7 +8,46 @@ enum PowerBlock : uint32_t {
     BlockRadio=1u<<0, BlockAudio=1u<<1, BlockStorage=1u<<2,
     BlockDisplay=1u<<3, BlockSpi=1u<<4, BlockI2c=1u<<5,
     BlockPeripheral=1u<<6, BlockDeadline=1u<<7, BlockUsb=1u<<8,
-    BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12
+    BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
+    BlockPanel=1u<<13, BlockPolicy=1u<<14, BlockJob=1u<<15
+};
+enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed };
+inline const char* wake_name(WakeReason reason){
+    static const char* const names[]={"None","PIN lock","Timer","Alarm","Snooze","Clock check",
+        "Motion","Back","Touch","Power","Other IRQ","Sleep failed"};
+    return names[static_cast<unsigned>(reason)];
+}
+struct WakePlan {
+    WakeReason reason=WakeReason::None;
+    uint32_t ms=UINT32_MAX;
+    void consider(WakeReason source,uint32_t remaining){
+        if(remaining<ms){reason=source;ms=remaining;}
+    }
+    // Leave imminent deadlines to normal UI servicing.
+    bool blocked() const {return ms<=1000;}
+};
+constexpr uint32_t snooze_remaining(uint32_t until,uint32_t now){
+    return int32_t(until-now)>0 ? until-now : 0;
+}
+inline void plan_daily_alarm(WakePlan& plan,int hour,int minute,int second,
+                             int alarm_hour,int alarm_minute,bool fired_today){
+    int delta=((alarm_hour-hour)*60+alarm_minute-minute)*60-second;
+    if(!fired_today && delta<=0 && delta>-60){plan.consider(WakeReason::Alarm,0);return;}
+    if(delta<0 || fired_today)delta+=86400;
+    // Periodically resync the RTC and local zone across DST changes.
+    if(delta>900)plan.consider(WakeReason::ClockCheck,900000);
+    else plan.consider(WakeReason::Alarm,uint32_t(delta)*1000);
+}
+struct PowerOptions {
+    uint32_t minutes=15;
+    bool light=true, polling=true, wifi=true, bluetooth=true;
+    static constexpr bool valid(uint32_t m){
+        return m==1 || m==5 || m==10 || m==15 || m==30 || m==60;
+    }
+    uint32_t delay() const {return minutes*60000u;}
+};
+struct PowerDecision {
+    bool sleep=false, modem=false, slow=false;
 };
 struct IdleSleepPolicy {
     static constexpr uint32_t delay_ms=15u*60u*1000u;
@@ -19,12 +58,34 @@ struct IdleSleepPolicy {
         return blockers && !(blockers & ~(BlockMotion|BlockRadio));
     }
     static constexpr bool due(uint32_t now,uint32_t last,bool screen_off,bool timer_enabled,
-                    bool busy,bool session){
+                    bool busy,bool session,uint32_t delay=delay_ms){
         return screen_off && timer_enabled && !busy && !session &&
-               uint32_t(now-last)>=delay_ms;
+               uint32_t(now-last)>=delay;
+    }
+    // The radio manager retains ownership. Independent leases (e.g. GPS)
+    // can veto CPU sleep without preventing an idle station saving power.
+    static PowerDecision decide(const PowerOptions& options,uint32_t blocks,bool grace,
+                                bool station,bool bluetooth){
+        PowerDecision d;
+        if(blocks&(BlockPanel|BlockUsb|BlockJob|BlockDriver|BlockAddon))return d;
+        d.sleep=options.light && can_sleep(blocks,grace);
+        d.modem=options.wifi && station;
+        d.slow=options.polling && can_reduce_polling(blocks) &&
+            (station || (bluetooth && options.bluetooth) || (!(blocks&BlockRadio) && (blocks&BlockMotion)));
+        return d;
     }
 };
+struct BatteryPoint {uint32_t at=0; int percent=-1; bool charging=false;};
 struct PowerLifecycleStats {
+    BatteryPoint history[8]{};
+    unsigned history_count=0;
+    WakePlan next{};
+    WakeReason last_wake=WakeReason::None;
+    uint64_t light_ms=0;
+    uint32_t idle_remaining=0, prior_blocks=0, gps_owners=0;
+    uint64_t blocked_ms[16]={};
+    bool modem=false, slow=false;
+    char owners[160]={};
     PowerStage stage=PowerStage::Awake;
     uint32_t blockers=0, last_idle_blockers=0, shutdown_blockers=0, shutdown_ms=0,
              last_shutdown_ms=0, last_shutdown_blockers=0, light_entries=0, light_wakes=0,
@@ -36,17 +97,27 @@ public:
     void screen(bool off,uint32_t now);
     bool idle_due(uint32_t now) const;
     void idle_blocked(uint32_t blockers){if(stats_.stage==PowerStage::ScreenOff){stats_.blockers=blockers;stats_.last_idle_blockers=blockers;}}
+    PowerStage stage() const {return stats_.stage;}
+    uint32_t shutdown_blocks() const {return stats_.shutdown_blockers;}
+    uint32_t shutdown_duration(uint32_t now) const {
+        return shutting_ && stats_.stage!=PowerStage::DeepSleep?now-shutdown_at_:stats_.shutdown_ms;
+    }
+    uint32_t blockers() const {return stats_.blockers;}
+    void sample_battery(uint32_t at,int percent,bool charging);
+    void observe(uint32_t blocks,uint32_t now);
     void begin_shutdown(uint32_t now);
     void cancel_shutdown(); // abort an explicit restart safely; never force busy resources
     // True only when this stage's blockers are clear. No forced timeout.
     bool advance(uint32_t blockers,uint32_t now);
     void light_enter(uint32_t now);
-    void light_exit(uint32_t now,bool slept);
+    void light_exit(uint32_t now,bool slept,WakeReason reason=WakeReason::Other);
     void reboot();
     PowerLifecycleStats snapshot(uint32_t now) const;
 private:
     PowerLifecycleStats stats_{};
     uint32_t off_at_=0, shutdown_at_=0, light_at_=0;
+    uint32_t observed_at_=0, observed_=0;
     bool shutting_=false;
 };
+void power_blocks(char* out,unsigned size,uint32_t mask,const uint64_t* durations=nullptr);
 const char* power_stage_name(PowerStage stage);

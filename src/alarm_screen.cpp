@@ -1,3 +1,4 @@
+#include "timer_screen.h"
 #include "screen_owner.h"
 #include "alarm_screen.h"
 #include "tool_policy.h"
@@ -299,13 +300,15 @@ static void on_snooze_changed(lv_event_t *)
 static void on_dismiss(lv_event_t *)
 {
     alarm_dismiss();
-    clock_screen_show();
+    if(timer_expired())timer_screen_show();
+    else clock_screen_show();
 }
 
 static void on_snooze(lv_event_t *)
 {
     alarm_snooze(alarm_get_snooze_minutes());
-    clock_screen_show();
+    if(timer_expired())timer_screen_show();
+    else clock_screen_show();
 }
 
 // ---- layout ----------------------------------------------------------------

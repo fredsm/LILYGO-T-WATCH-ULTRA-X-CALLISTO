@@ -9,6 +9,8 @@
 
 void alarm_init();    // load /Settings/alarm.txt; call in setup()
 void alarm_policy_stop();
+uint32_t alarm_snooze_deadline();
+bool alarm_fired_today(int yday);
 void alarm_tick();    // check time + drive haptic while ringing; call in loop()
 
 int  alarm_get_hour();

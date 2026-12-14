@@ -1,3 +1,4 @@
+#include "../alarm.h"
 #include "../scan_radio.h"
 #include "../wardriver_screen.h"
 #include "../threat_radar.h"
@@ -323,6 +324,7 @@ int main(int argc,char** argv) {
         watch.advance(delta); lv_tick_inc(delta);sim::map_playback.tick(std::min(delta,1000u));
         if(sim::startup_active() || ((pressed || back_contact) && !input_blocked()))power_note_activity(lv_tick_get());
         power_tick(lv_tick_get());
+        if(!power_is_asleep() && !power_shutting_down())alarm_tick();
         if(back_contact&&!back_fired&&lv_tick_get()-back_at>=1500){
             back_fired=true;if(!input_blocked())sim::back_button_hold();
         }

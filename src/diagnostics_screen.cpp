@@ -57,17 +57,6 @@ lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
     lv_label_set_text(obj,text);
     return obj;
 }
-void power_blocks(char* out,size_t size,uint32_t mask){
-    static const char* names[]={"Radio","Audio","SD","Display","SPI","I2C","Peripheral","Alarm/timer","USB","Motion","PMU IRQ","Driver"};
-    size_t used=0;out[0]=0;
-    for(unsigned i=0;i<sizeof(names)/sizeof(names[0]);++i){
-        if(!(mask&(1u<<i)))continue;
-        int n=snprintf(out+used,size-used,"%s%s",used?", ":"",names[i]);
-        if(n<0 || size_t(n)>=size-used)break;
-        used+=size_t(n);
-    }
-    if(!used)snprintf(out,size,"None");
-}
 // These are display-only reports. Live sampling runs independently; do
 // not mutate long labels / flex geometry while a finger or momentum is
 // moving the page. Explicit baseline/compare buttons still refresh at once.
@@ -202,14 +191,28 @@ void refresh() {
         (unsigned long)au.max_read_us,(unsigned long)au.max_write_us,
         (unsigned long)au.buffer_peak,(unsigned long)au.dropped_bytes,(unsigned long)au.max_sd_us);
     const auto p=power_lifecycle_stats();
-    char idle[128],drain[128];
-    power_blocks(idle,sizeof(idle),p.blockers|p.last_idle_blockers);
+    char idle[128],drain[128],times[208],history_text[88]={};
+    power_blocks(idle,sizeof(idle),p.prior_blocks);
     power_blocks(drain,sizeof(drain),p.last_shutdown_blockers);
-    const char* automatic=!power_save_enabled()?"\nPower Saving Mode off":
-        power_idle_allowed()?"\nPower Saving Mode active":"\nPower Saving Mode on";
-    report_format(power,"%s\nIdle blockers: %s\nLight sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast light sleep: %lu ms\nLast shutdown drain: %lu ms\nShutdown waited for: %s%s",
-        power_stage_name(p.stage),idle,(unsigned long)p.light_entries,(unsigned long)p.light_wakes,
-        (unsigned long)p.light_aborts,(unsigned long)p.last_light_ms,(unsigned long)p.last_shutdown_ms,drain,automatic);
+    power_blocks(times,sizeof(times),UINT32_MAX,p.blocked_ms);
+    for(unsigned i=0;i<p.history_count;++i){
+        const auto& point=p.history[i];
+        auto n=strlen(history_text);
+        snprintf(history_text+n,sizeof(history_text)-n,"%s%d%%%s",i?" ":"",point.percent,point.charging?"+":"");
+    }
+    const char* automatic=!power_save_enabled()?"Off":!power_get_screenoff_timeout()?"Paused (Never)":
+        p.slow || p.modem?"Active":"On";
+    report_format(power,"%s | Saving %s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
+        "\nBlocked since boot: %s\nNext: %s in %lu s\nLast wake: %s"
+        "\nLight sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast light sleep: %lu ms"
+        "\nTotal asleep: %lu s (%lu%%)\nBattery samples (+ charging): %s"
+        "\nLast shutdown drain: %lu ms\nShutdown waited for: %s",
+        power_stage_name(p.stage),automatic,(unsigned long)(p.idle_remaining/1000),p.owners,idle,times,
+        wake_name(p.next.reason),(unsigned long)(p.next.ms==UINT32_MAX?0:p.next.ms/1000),wake_name(p.last_wake),
+        (unsigned long)p.light_entries,(unsigned long)p.light_wakes,(unsigned long)p.light_aborts,
+        (unsigned long)p.last_light_ms,(unsigned long)(p.light_ms/1000),
+        (unsigned long)(d.uptime_ms?p.light_ms*100/d.uptime_ms:0),p.history_count?history_text:"Pending",
+        (unsigned long)p.last_shutdown_ms,drain);
     if (!d.ready || !d.memory_sample_ms) report_text(memory,"Memory sample pending");
     else report_format(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nUI stack headroom: %lu B\nMemory sample age: %lu s",
         (unsigned long)(d.heap/1024),(unsigned long)(d.min_heap/1024),

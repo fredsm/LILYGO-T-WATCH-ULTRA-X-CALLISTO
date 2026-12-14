@@ -92,7 +92,19 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 }
 
 static bool save_help_open=false;
-static constexpr int save_help_height=294;
+static constexpr int save_help_height=456;
+static const uint32_t delays[]={1,5,10,15,30,60};
+static const char* const power_keys[]={"powersave","save_minutes","save_light","save_poll","save_wifi","save_ble"};
+static lv_obj_t* power_controls[6]={};
+static int power_index(const char* key){
+    for(int i=0;i<6;++i)if(!strcmp(power_keys[i],key))return i;
+    return -1;
+}
+static uint32_t power_value(int i){
+    const auto opt=power_options();
+    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.light,opt.polling,opt.wifi,opt.bluetooth};
+    return values[i];
+}
 
 static void apply_layout()
 {
@@ -168,33 +180,67 @@ static void refresh_power_save(){
     if(enabled)lv_obj_add_state(save_switch,LV_STATE_CHECKED);
     else lv_obj_clear_state(save_switch,LV_STATE_CHECKED);
     lv_label_set_text_static(save_value,enabled?"On":"Off");
+    for(int i=1;i<6;++i){
+        auto* control=power_controls[i];
+        if(!control)continue;
+        if(i==1){
+            for(unsigned j=0;j<6;++j)if(delays[j]==power_value(i))lv_dropdown_set_selected(control,j);
+        }else if(power_value(i))lv_obj_add_state(control,LV_STATE_CHECKED);
+        else lv_obj_clear_state(control,LV_STATE_CHECKED);
+    }
+    if(enabled && power_get_screenoff_timeout()){
+        const unsigned minutes=power_options().minutes;
+        lv_label_set_text_fmt(save_hint,"Saves power after %u idle minute%s",minutes,minutes==1?"":"s");
+        return;
+    }
     lv_label_set_text_static(save_hint,!enabled?"Awake even with the screen off":
-        !power_get_screenoff_timeout()?"Paused - Screen Off Idle Timer is Never":
-        "Saves power after 15 idle minutes");
+        "Paused - Screen Off Idle Timer is Never");
 }
 static void toggle_power_save_help(lv_event_t* event){
     auto* title=lv_event_get_target_obj(event);
     auto* row=lv_obj_get_parent(title);
     auto* details=static_cast<lv_obj_t*>(lv_event_get_user_data(event));
     save_help_open=!save_help_open;
-    if(save_help_open)lv_obj_clear_flag(details,LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(details,LV_OBJ_FLAG_HIDDEN);
+    for(uint32_t i=lv_obj_get_index(details);i<lv_obj_get_child_count(row);++i){
+        auto* child=lv_obj_get_child(row,i);
+        if(save_help_open)lv_obj_clear_flag(child,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(child,LV_OBJ_FLAG_HIDDEN);
+    }
     lv_obj_set_height(row,68+(save_help_open?save_help_height:0));
     apply_layout();
-    lv_obj_scroll_to_view(row,LV_ANIM_OFF);
+    lv_obj_scroll_to_view(title,LV_ANIM_OFF);
 }
-static void on_power_save_changed(lv_event_t*){
-    if(g_loading)return;
-    const bool enabled=lv_obj_has_state(save_switch,LV_STATE_CHECKED);
+static bool save_power_option(int i,uint32_t value){
+    if(i==1 ? !PowerOptions::valid(value) : value>1)return false;
     Preferences prefs;
     bool saved=false;
     if(prefs.begin("watchidle",false)){
-        saved=prefs.putUInt("powersave",enabled?1:0)==sizeof(uint32_t);
+        saved=prefs.putUInt(power_keys[i],value)==sizeof(uint32_t);
         prefs.end();
     }
-    if(saved)power_set_save_enabled(enabled);
+    if(saved){
+        auto opt=power_options();
+        switch(i){
+            case 0:power_set_save_enabled(value!=0);break;
+            case 1:opt.minutes=value;break;
+            case 2:opt.light=value;break;
+            case 3:opt.polling=value;break;
+            case 4:opt.wifi=value;break;
+            case 5:opt.bluetooth=value;break;
+        }
+        if(i)power_set_options(opt);
+    }
     refresh_power_save();
-    if(!saved)lv_label_set_text_static(save_hint,"Could not save this change. Try again.");
+    if(!saved && save_hint)lv_label_set_text_static(save_hint,"Could not save this change. Try again.");
+    return saved;
+}
+static void on_power_save_changed(lv_event_t* event){
+    if(g_loading)return;
+    auto* widget=lv_event_get_target_obj(event);
+    for(int i=0;i<6;++i)if(widget==power_controls[i]){
+        save_power_option(i,i==1?delays[lv_dropdown_get_selected(widget)]:lv_obj_has_state(widget,LV_STATE_CHECKED));
+        return;
+    }
 }
 static void create_power_save_row(){
     auto* row=lv_obj_create(settings_screen);
@@ -231,20 +277,32 @@ static void create_power_save_row(){
     lv_obj_set_style_text_font(details,&lv_font_montserrat_16,0);
     lv_obj_set_style_text_color(details,lv_color_hex(0xe0eaf0),0);
     lv_label_set_text_static(details,
-        "After 15 idle minutes with the screen off,\n"
-        "the watch uses light sleep when safe.\n"
-        "Wi-Fi saves power while connected.\n"
-        "Wi-Fi and Bluetooth keep the watch\n"
-        "awake with less polling.\n"
-        "GPS tracking and LoRa stay active.\n"
-        "Panel and USB SD pause power saving.\n"
-        "Set Screen Off Idle Timer to 60 or 300\n"
-        "secs to allow automatic power saving.\n\n"
-        "For deep sleep, hold Power for 3 sec,\n"
-        "then release. Wi-Fi and GPS turn off.\n"
-        "Hold Power or Back for 3 sec to wake.");
+        "Starts after inactivity with the screen off.\n"
+        "Light sleep waits for busy tools. Alarms\n"
+        "and timers can wake the watch. GPS and\n"
+        "LoRa stay active. Panel and USB SD pause\n"
+        "savings. Wi-Fi stays connected. Bluetooth\n"
+        "uses slower polling if allowed below.\n"
+        "Deep sleep is manual. Hold Power for 3s\n"
+        "and release. Alarms will not wake it.");
     lv_obj_align(details,LV_ALIGN_TOP_LEFT,0,70);
     lv_obj_add_flag(details,LV_OBJ_FLAG_HIDDEN);
+    power_controls[0]=save_switch;
+    const char* labels[]={"","Start after","Allow light sleep","Reduce idle polling","Wi-Fi modem sleep","Bluetooth idle polling"};
+    for(int i=1;i<6;++i){
+        auto* label=lv_label_create(row);
+        lv_label_set_text(label,labels[i]);
+        lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
+        const int y=276+(i-1)*48;
+        lv_obj_align(label,LV_ALIGN_TOP_LEFT,0,y+6);
+        auto* widget=power_controls[i]=i==1?lv_dropdown_create(row):lv_switch_create(row);
+        if(i==1)lv_dropdown_set_options(widget,"1 min\n5 min\n10 min\n15 min\n30 min\n60 min");
+        lv_obj_set_size(widget,i==1?132:70,i==1?42:34);
+        lv_obj_align(widget,LV_ALIGN_TOP_RIGHT,0,y);
+        lv_obj_add_flag(widget,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(label,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(widget,on_power_save_changed,LV_EVENT_VALUE_CHANGED,nullptr);
+    }
     lv_obj_add_event_cb(title,toggle_power_save_help,LV_EVENT_CLICKED,details);
     refresh_power_save();
     lv_obj_add_event_cb(save_switch,on_power_save_changed,LV_EVENT_VALUE_CHANGED,nullptr);
@@ -1043,6 +1101,14 @@ void settings_screen_load()
     Preferences p;
     if(p.begin("watchidle",true)){
         power_set_save_enabled(p.getUInt("powersave",0)==1);
+        PowerOptions opt;
+        const auto minutes=p.getUInt("save_minutes",15);
+        if(PowerOptions::valid(minutes))opt.minutes=minutes;
+        opt.light=p.getUInt("save_light",1)==1;
+        opt.polling=p.getUInt("save_poll",1)==1;
+        opt.wifi=p.getUInt("save_wifi",1)==1;
+        opt.bluetooth=p.getUInt("save_ble",1)==1;
+        power_set_options(opt);
         saved_off=p.getUInt("screenoff",UINT32_MAX);
         saved_lock=p.getUInt("autolock",UINT32_MAX);
         p.end();
@@ -1226,6 +1292,8 @@ bool switch_pref(const char* key,PanelSetting& out){
 }
 }
 bool settings_panel_get(const char* key,uint32_t& value){
+    const int i=power_index(key);
+    if(i>=0){value=power_value(i);return true;}
     PanelSetting p;if(switch_pref(key,p)){value=lv_obj_has_state(p.widget,LV_STATE_CHECKED);return true;}
     if(!settings_screen)return false;
     if(!strcmp(key,"dim_timeout")){value=DIM_TIMEOUT_MS[lv_dropdown_get_selected(dim_dropdown)];return true;}
@@ -1234,6 +1302,8 @@ bool settings_panel_get(const char* key,uint32_t& value){
     return false;
 }
 bool settings_panel_set(const char* key,uint32_t value){
+    const int i=power_index(key);
+    if(i>=0)return save_power_option(i,value);
     PanelSetting p;if(switch_pref(key,p)){
         if(value>1||(value&&lv_obj_has_state(p.widget,LV_STATE_DISABLED)))return false;
         apply_switch(p.widget,value!=0);p.change(nullptr);return true;

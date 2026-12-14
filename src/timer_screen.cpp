@@ -1,6 +1,8 @@
 #include "screen_owner.h"
 #include <cstring>
 #include "timer_screen.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
 #include "tool_policy.h"
 #include "alarm.h"     // alarm_play_chime_loop / alarm_stop_chime_loop
 #include <LilyGoLib.h>
@@ -287,6 +289,7 @@ static void on_gesture(lv_event_t *e)
 // Periodic tick — drives the running countdown and the expired pulse.
 static void on_tick(lv_timer_t *)
 {
+    if(power_is_asleep() || power_shutting_down())return;
     if (s_state == TS_RUNNING) {
         uint32_t rem = current_remaining();
         if (rem == 0) {
@@ -295,7 +298,8 @@ static void on_tick(lv_timer_t *)
             // Force the screen to the front so the user sees the overlay
             // even if they navigated away while the timer was running —
             // same approach the alarm uses on fire.
-            if (lv_screen_active() != timer_screen)
+            power_alert_wake();
+            if (!pin_lock_active() && !alarm_is_ringing() && lv_screen_active() != timer_screen)
                 lv_scr_load(timer_screen);
             // Borrow the alarm's doorbell-loop chime at full volume — the
             // user explicitly wants the timer to be as loud and as urgent
@@ -621,6 +625,11 @@ bool timer_screen_is_active()
 }
 
 void timer_policy_stop(){if(s_state==TS_EXPIRED)on_dismiss(nullptr);else if(s_state!=TS_IDLE)on_reset_btn(nullptr);}
+
+bool timer_expired(){return s_state==TS_EXPIRED;}
+void timer_service_deadline(){
+    if(s_state==TS_RUNNING && !current_remaining())on_tick(nullptr);
+}
 
 bool timer_is_running()
 {

@@ -294,6 +294,10 @@ int main(){
     CHECK(settings_get_brightness()==100);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"matrix\"")==std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/settings","matrix=1").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=12").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=5").status==200);
+    CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"save_minutes\":5")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=15").status==200);
     CHECK(panel_api_dispatch(false,"/api/diagnostics","").body.find("/api/brightness")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/exec","reboot").status==404);
     CHECK(panel_api_dispatch(true,"/api/layout",std::string("a\0b",3)).status==400);
@@ -610,7 +614,7 @@ int main(){
     for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
         CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
-    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps"})
+    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_owners","last_wake","next_wake","light_seconds"})
         CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);
