@@ -51,7 +51,7 @@ int main(){
     CHECK(click("Destination")&&click("Pin map center"));CHECK(!label(lv_screen_active(),"Search"));
     CHECK(control_at(262,125)&&control_at(148,125));
     CHECK(click("Route")&&label(lv_screen_active(),"Calculate from GPS"));
-    CHECK(label(lv_screen_active(),"Offline routes need a road graph (.rg1) in /maps/index/routing. PMTiles display the map."));
+    CHECK(label(lv_screen_active(),"Offline routes need a road graph (.rg2) in /maps/index/routing. PMTiles display the map."));
     CHECK(map_screen_gps_back());pump();
     CHECK(click("Cancel")&&map_screen_is_active()&&label(lv_screen_active(),"Search"));
     CHECK(!control_at(262,125)&&!control_at(148,125));

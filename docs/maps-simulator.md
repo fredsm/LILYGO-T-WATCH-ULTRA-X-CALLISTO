@@ -9,7 +9,7 @@ WatchSD/
   maps/
     mapsdata/          collections, PMTiles and overlays
     index/
-      routing/         RGR1 routing graphs
+      routing/         RG2 routing graphs
       search/          search indexes
     inbox/
     cache/

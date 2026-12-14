@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.16)
 project(twatch_simulator LANGUAGES C CXX)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(RG2_FIXTURES "${CMAKE_CURRENT_BINARY_DIR}/rg2_fixtures.hpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    tests/rg2_fixtures.py ../scripts/build_routing_graph.py)
+execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/rg2_fixtures.py"
+    "${RG2_FIXTURES}" RESULT_VARIABLE RG2_RESULT)
+if(NOT RG2_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not build RG2 simulator fixtures")
+endif()
 set(CLOCK_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/original_clock.inc")
 add_custom_command(OUTPUT "${CLOCK_INCLUDE}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/extract_clock.py"
@@ -81,7 +89,7 @@ add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     ../src/sim/mock/connectivity.cpp ../src/sim/mock/radio_ui.cpp
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
     ../src/ble_signatures.cpp ../src/ble_builtin_signatures.cpp ../src/ble_signature_files.cpp ../src/ble_test_profiles.cpp ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
-target_include_directories(simulator_ui PUBLIC ../src/sim/mock)
+target_include_directories(simulator_ui PUBLIC ../src/sim/mock "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(simulator_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" ../src)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/firmware_build_id.py" OUTPUT_VARIABLE FW_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE FW_BUILD_RESULT)
 if(NOT FW_BUILD_RESULT EQUAL 0 OR NOT FW_BUILD_ID MATCHES "^[0-9a-f]+$")
@@ -430,6 +438,7 @@ add_test(NAME map_routing_contract COMMAND map_routing_test)
 
 add_executable(map_routing_graph_test tests/map_routing_graph_test.cpp)
 target_link_libraries(map_routing_graph_test PRIVATE simulator_ui)
+add_test(NAME map_rg2_builder COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_rg2.py")
 add_test(NAME map_routing_graph_storage COMMAND map_routing_graph_test)
 
 add_executable(map_calculated_guidance_test tests/map_calculated_guidance_test.cpp)

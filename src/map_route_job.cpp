@@ -1,4 +1,6 @@
 #include "map_route_job.h"
+#include "diagnostic_log.h"
+#include <Arduino.h>
 #include "map_native_route.h"
 #include "map_route_store.h"
 #include "map_delegated_route.h"
@@ -25,7 +27,17 @@ bool run(const char*,const void* payload,size_t n){
     if(n!=sizeof(NativeJob)||stop(nullptr)){status=RoutingStatus::Cancelled;return false;}
     StorageAccess access;if(!access){status=RoutingStatus::Unavailable;return true;}
     auto& job=*static_cast<const NativeJob*>(payload);
-    status=job.path[0]?calculate_native_route_file(job.path,job.request,*result,stop,nullptr):calculate_discovered_route(job.request,*result,stop,nullptr);return true;
+    const uint32_t started=millis();
+    status=job.path[0]?calculate_native_route_file(job.path,job.request,*result,stop,nullptr):calculate_discovered_route(job.request,*result,stop,nullptr);
+    switch(status){
+        case RoutingStatus::Ready: CALLISTO_LOG(ToolId::Map,Debug,MapRouteReady,millis()-started);break;
+        case RoutingStatus::Limit: CALLISTO_LOG(ToolId::Map,Warning,MapRouteLimit,millis()-started);break;
+        case RoutingStatus::Invalid: CALLISTO_LOG(ToolId::Map,Warning,MapRouteInvalid,millis()-started);break;
+        case RoutingStatus::NoRoute:
+        case RoutingStatus::Unavailable: CALLISTO_LOG(ToolId::Map,Info,MapRouteMissing,millis()-started);break;
+        default:break;
+    }
+    return true;
 }
 struct NamedJob {char name[named_route_name_max+1]{},new_name[named_route_name_max+1]{};bool replace=false;};
 bool store_run(const char*,const void*,size_t){

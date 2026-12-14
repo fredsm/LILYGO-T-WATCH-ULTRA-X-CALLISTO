@@ -4,7 +4,7 @@ Main map: translucent search and destination at top right, GPS recenter at botto
 
 Menu > Route: contextual calculate, preview, start/stop, recalculate, save and clear; Routing Settings contains engine, profile, avoidance, trails, Auto Recalc, graph path and legacy route actions. Delegated provider configuration remains in Map Manager. Saved Routes directly accessible from menu. Destination > Waypoint / personal search opens existing personal search filter, not a separate waypoint picker.
 
-Pinning a destination starts direct bearing guidance. The yellow line points toward the pin and can cross obstacles. Tap **Route** to choose a travel profile in Routing Settings, calculate from a fresh GPS fix and start guidance. Offline routing requires a compatible road graph (`.rg1`) under `/maps/index/routing/` for automatic discovery. PMTiles provide the displayed map. A configured routing provider can also calculate routes.
+Pinning a destination starts direct bearing guidance. The yellow line points toward the pin and can cross obstacles. Tap **Route** to choose a travel profile in Routing Settings, calculate from a fresh GPS fix and start guidance. Offline routing requires a compatible road graph (`.rg2`) under `/maps/index/routing/` for automatic discovery. PMTiles provide the displayed map. A configured routing provider can also calculate routes.
 
 Tap **Cancel** below the guidance banner to stop direct, calculated or imported track guidance and clear the active destination. This keeps Maps open and preserves saved routes, places and track files.
 

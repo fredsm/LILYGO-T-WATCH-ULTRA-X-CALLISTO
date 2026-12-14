@@ -202,7 +202,7 @@ static bool named_submit(maps::RouteStoreAction action,const char* name=nullptr,
     if(!maps::route_job_start_named(action,name,action==maps::RouteStoreAction::Save?calculated:nullptr,new_name,replace))return false;
     named_job=true;discard_calculation=false;calculate_store=int(action);return true;
 }
-static char calculate_graph[192]="/maps/index/routing/region.rg1";
+static char calculate_graph[192]="/maps/index/routing/region.rg2";
 static const char* calculate_message="";
 static uint32_t calculate_id=0;
 static bool service_calculate_pending=false;
@@ -299,7 +299,9 @@ static void calculate_poll(bool active){
     }
     calculated_clear();loaded_name[0]=0;calculated=result;calculate_message=maps::routing_status_name(status);
     if(!calculated&&status==maps::RoutingStatus::Unavailable&&calculate_engine!=2)
-        calculate_message="Routing unavailable. Check SD and graph coverage in Routing Settings.";
+        calculate_message="No RG2 graph available. Check the SD card and Routing Settings.";
+    if(!calculated&&calculate_engine==1&&status==maps::RoutingStatus::Limit)
+        calculate_message="Offline route limit reached. Try a shorter route.";
     if(action==int(maps::RouteStoreAction::Load)&&calculated){route_reset();target=maps::route_coordinate(calculated->points[calculated->count-1]);has_target=true;picking=false;}
     calculated_epoch=vault::session_epoch();calculated_media=storage_stats().media_generation;
     if(calculated){
@@ -1332,7 +1334,7 @@ static void calculate_render(){
     if(*calculate_message)label(calculate_message);
     if(!routing_settings){
         if(has_target&&!calculated&&calculate_engine!=2){
-            label("Offline routes need a road graph (.rg1) in /maps/index/routing. PMTiles display the map.");
+            label("Offline routes need a road graph (.rg2) in /maps/index/routing. PMTiles display the map.");
         }
         if(calculated){
             char summary[120];std::snprintf(summary,sizeof(summary),"%s | %.2f km | %lu min",maps::travel_profile_name(calculated->profile),calculated->distance_m/1000.0,(unsigned long)((uint64_t(calculated->duration_s)+59)/60));label(summary);
@@ -1477,7 +1479,7 @@ static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
 static void load_map_ui(){
-    maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",c.graph);return;}
+    maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",maps::valid_routing_graph_path(c.graph)?c.graph:"/maps/index/routing/region.rg2");return;}
     Preferences p;if(!p.begin("maps-ui",true))return;
     show_zoom=p.getBool("zoom",false);show_coords=p.getBool("coords",false);show_zoom_level=p.getBool("level",false);
     show_search=p.getBool("search",true);show_destination=p.getBool("dest",true);show_recenter=p.getBool("recenter",true);

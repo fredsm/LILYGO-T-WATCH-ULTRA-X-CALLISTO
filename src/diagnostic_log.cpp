@@ -103,7 +103,8 @@ const char* message(Event event){
         "Upload frame failed","Upload recovered","Panel idle pause","Panel resumed",
         "Map index build","Map directory lookup","Map tile read","Map tile inflate",
         "Map tile render","Map lower zoom fallback","Map tile sample failed",
-        "Map first visible tile","Map viewport filled"
+        "Map first visible tile","Map viewport filled",
+        "RG2 route calculated","RG2 routing limit","RG2 graph invalid","RG2 unavailable or no route"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";

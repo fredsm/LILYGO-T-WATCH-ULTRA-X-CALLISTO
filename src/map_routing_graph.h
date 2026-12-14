@@ -1,26 +1,39 @@
 #pragma once
-#include "map_route.h"
+#include "map_routing.h"
 namespace maps {
-// Versioned little-endian directed CSR graph; no native struct serialization.
 constexpr char routing_graph_root[]="/maps/index/routing";
-constexpr unsigned graph_node_limit=50000, graph_edge_limit=150000;
-constexpr uint32_t graph_profile_mask=15, graph_highway=16, graph_trail=32, graph_flag_mask=63;
-struct GraphNode { int32_t lat_e7,lon_e7; uint32_t first_edge; };
-struct GraphEdge { uint32_t target,distance_cm,flags; };
-struct RoutingGraph {
-    GraphNode* nodes=nullptr;
-    GraphEdge* edges=nullptr;
-    unsigned node_count=0,edge_count=0;
-    RoutingGraph()=default;
-    RoutingGraph(const RoutingGraph&)=delete;
-    RoutingGraph& operator=(const RoutingGraph&)=delete;
-    ~RoutingGraph();
-    void clear();
-    unsigned edge_end(unsigned node) const;
-};
-enum class GraphStatus:uint8_t {Ready,Unavailable,Invalid,Limit,Cancelled};
-using GraphCancel=bool(*)(void*);
+constexpr uint32_t graph_profile_mask=15, graph_highway=16, graph_trail=32;
 bool valid_routing_graph_path(const char*);
- // Storage worker only, caller holds StorageAccess. Failure leaves output empty.
-GraphStatus load_routing_graph(const char*,RoutingGraph&,GraphCancel=nullptr,void* context=nullptr);
+
+// RG2 address = spatial directory index : 23 bits | node slot : 9 bits.
+namespace rg2 {
+inline uint32_t read32(const uint8_t* p){
+    return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;
+}
+inline unsigned read16(const uint8_t* p){return p[0]|(unsigned(p[1])<<8);}
+struct Cell {
+    const uint8_t* data=nullptr;
+    unsigned nodes=0,edges=0,extra=0;
+    const uint8_t* node(unsigned i)const{return data+12+16*i;}
+    RoutePoint point(unsigned i)const{return {int32_t(read32(node(i))),int32_t(read32(node(i)+4)),false};}
+    unsigned first(unsigned i)const{return i==nodes?edges:read32(node(i)+8);}
+    unsigned access(unsigned i)const{return read32(node(i)+12);}
+    const uint8_t* edge(unsigned i)const{return node(nodes)+12*i;}
+    const uint8_t* shortcuts()const{return edge(edges);}
+};
+struct Reader;
+struct Graph {
+    Reader* reader=nullptr;
+    RoutingStatus status=RoutingStatus::Ready;
+    double scale=0;
+    Graph()=default;
+    ~Graph();
+    Graph(const Graph&)=delete;
+    Graph& operator=(const Graph&)=delete;
+    bool open(const char*,RoutingCancel,void*);
+    bool snap(const RoutePoint&,unsigned required,const RoutingRequest&,uint32_t&);
+    // Keep the cell being expanded resident while fetching its neighbours.
+    bool get(uint32_t id,Cell&,const uint8_t* pinned=nullptr);
+};
+}
 }

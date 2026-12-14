@@ -18,6 +18,6 @@ RoutingStatus save_named_route(const char*,const CalculatedRoute&,bool replace=f
 RoutingStatus load_named_route(const char*,CalculatedRoute&);
 RoutingStatus delete_named_route(const char*);
 RoutingStatus rename_named_route(const char* from,const char* to);
-// Bounded native search across discovered regional graphs, one graph in RAM.
+// Bounded native search across discovered regional graphs, one open file with bounded page and cell caches.
 RoutingStatus calculate_discovered_route(const RoutingRequest&,CalculatedRoute&,RoutingCancel=nullptr,void* context=nullptr);
 }

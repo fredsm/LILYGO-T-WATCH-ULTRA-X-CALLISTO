@@ -10,7 +10,7 @@ struct MapProfileConfig {
     DownloadRequest download{};
     uint8_t engine=0,travel=0,avoid=0,trails=1,fallback=0,auto_recalc=0;
     uint8_t zoom=0,coords=0,level=0,search=1,dest=1,recenter=1,doubletap=1,follow=1;
-    char graph[scope_path_capacity]="/maps/index/routing/region.rg1";
+    char graph[scope_path_capacity]="/maps/index/routing/region.rg2";
 };
 bool valid_profile_config(const MapProfileConfig&);
 bool load_active_profile_config(MapProfileConfig&);

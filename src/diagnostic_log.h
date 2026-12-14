@@ -20,7 +20,7 @@ enum class Event : uint8_t {
     PanelReceive, PanelReceiveFailed, PanelQueue, PanelWrite, PanelSync,
     PanelCheckpoint, PanelWriteFailed, PanelRecovered, PanelIdle, PanelResumed,
     MapIndex, MapLookup, MapRead, MapInflate, MapRender, MapParent, MapSampleFailed,
-    MapFirstVisible, MapViewport, Count
+    MapFirstVisible, MapViewport, MapRouteReady, MapRouteLimit, MapRouteInvalid, MapRouteMissing, Count
 };
 constexpr unsigned Storage=TOOL_CATALOG_COUNT, Tools=Storage+1, Addons=Tools+1, Sources=Addons+1, Global=Sources;
 constexpr unsigned Capacity=128, Retained=12;
