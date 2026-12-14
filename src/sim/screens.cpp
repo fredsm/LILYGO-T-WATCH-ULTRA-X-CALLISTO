@@ -5,6 +5,7 @@
 #include "../assist_manager.h"
 #include "../audio_manager.h"
 #include "../gps_navigation_screen.h"
+#include "../power_manager.h"
 #include "../api_tools_screen.h"
 #include "../subghz_radio_screen.h"
 #include "../lora_radio_screen.h"
@@ -144,7 +145,13 @@ void tick(){record_mirror::tick();tools_artwork_tick();webpanel_tick();api_clien
 #endif
 }
 void leave_screen(){for(const auto& s:registry)if(s.active()&&s.stop)s.stop();}
-void show_home(){layout_stack_reset();tool_launch_clear();leave_screen();lv_screen_load(home_screen);}
+void show_home(){
+    layout_stack_reset();tool_launch_clear();
+    // On motion wake, let the logger's unload handler preserve recording.
+    if(!(power_screen_off() && power_save_enabled() && gps_navigation_screen_is_active()))
+        leave_screen();
+    lv_screen_load(home_screen);
+}
 }
 void clock_screen_show(){sim::show_home();}
 

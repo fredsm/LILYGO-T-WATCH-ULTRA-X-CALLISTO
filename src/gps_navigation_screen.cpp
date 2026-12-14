@@ -137,9 +137,9 @@ void gps_navigation_screen_create(){
     track_status=text_label(track,"Idle",185);track_label=button(track,"START",0,250,[](lv_event_t*){track_toggle();});track_button=lv_obj_get_parent(track_label);
     text_label(track,"/gps_tracks.csv\nSession, elapsed ms, latitude, longitude",320);
     lv_obj_add_event_cb(screen,[](lv_event_t*){
-        // Auto-lock replaces the foreground screen. Keep an explicit recording
+        // Auto-lock and motion wake replace the foreground screen. Keep an explicit recording
         // alive without reopening protected UI or starting another session.
-        if(!(recording && power_save_enabled() && pin_lock_active() && !power_shutting_down()))
+        if(!(recording && power_save_enabled() && (pin_lock_active() || power_screen_off()) && !power_shutting_down()))
             gps_navigation_screen_stop();
         watch_keyboard_hide(keyboard);
     },LV_EVENT_SCREEN_UNLOAD_START,nullptr);

@@ -1036,7 +1036,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
     row('Screen Off Idle Timer',select([['60000','1 min'],['300000','5 min'],['0','Never']],data.screenoff_ms,v=>action('screenoff',v)));
     row('Auto Lock Idle Timer',select([['300000','5 min'],['3600000','1 hour'],['0','Never']],data.autolock_ms,v=>action('autolock',v)));
     if('cpu_preference' in data)row('CPU Frequency',select([[0,'Auto'],[80,'80 MHz'],[160,'160 MHz'],[240,'240 MHz']],data.cpu_preference,v=>action('settings','cpu_preference='+v)));
-    toggle('motion_wake','Motion brightens screen');view.append(button('Date & Time',()=>navigate('Date & Time')));toggle('screenshot','Screenshot long press');
+    toggle('motion_wake','Motion Wake');view.append(button('Date & Time',()=>navigate('Date & Time')));toggle('screenshot','Screenshot long press');
     view.append(node('h3','Management'),button('Backup & Restore',()=>navigate('Backup & Restore')));
  }
  if(name==='Tools Manager')toolsManagerView(data);

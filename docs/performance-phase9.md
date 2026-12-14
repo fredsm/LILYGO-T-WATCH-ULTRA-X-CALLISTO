@@ -32,16 +32,14 @@ are retained. No peripheral is restarted merely because the CPU wakes.
 
 Idle eligibility is intentionally conservative: active radio controllers
 or jobs, audio, GPS, LoRa, NFC, onboarding, pending storage, USB/VBUS,
-alarm/snooze/timer/stopwatch, motion wake, QSPI, I2C, SPI or a pending PMU
+alarm/snooze/timer/stopwatch, unavailable motion interrupts with Motion Wake on, QSPI, I2C, SPI or a pending PMU
 IRQ veto sleep. When blocked, normal screen-off behavior continues;
-eligibility is rechecked every 500 ms. The native motion-wake
-setting defaults to enabled, so disable it to exercise automatic light
-sleep; saved WiFi auto-connect may also prevent entry. Screen Off Idle Timer
+eligibility is rechecked every 500 ms. Motion Wake can use the BHI260AP interrupt for light sleep. Saved WiFi auto-connect may prevent entry. Screen Off Idle Timer
 Never disables automatic screen-off/light-sleep entry.
 
 Before sleep, audio/radio/storage admission is closed and a nonblocking
 SPI lifecycle reservation is acquired. Diagnostics and the CPU sampling
-governor pause. The ESP wake sources are the PMU interrupt and active-low Back (GPIO0), plus a pending auto-lock timer. A key press wakes and turns on the screen, whereas other PMU interrupts or the timer can wake the CPU without turning on the screen. A failed
+governor pause. The light sleep wake sources are Power, Back, PIN-locked touch, enabled sensor events and a pending auto-lock timer. A key press wakes and turns on the screen, whereas other PMU interrupts or the timer can wake the CPU without turning on the screen. A failed
 sleep attempt restores ownership/admission as on wake. The normal CPU
 preference remains unchanged; Auto restarts with a fresh sample window.
 
@@ -99,7 +97,7 @@ Watch acceptance (pending):
   enable Power Saving Mode, wait for 15 idle minutes and confirm light sleep and short key wake,
   repeated cycles, brightness, touch and SD/GPS state.
 - Verify screen-off-only operation while GPS, radio, chime, timer,
-  alarm/snooze, USB, or motion wake is active.
+  alarm/snooze or USB is active. Repeat with Motion Wake enabled to check wrist wake.
 - Power off during storage and audio work; confirm drained data and safe
   device shutdown. Verify touch and charging cannot wake deep sleep, short Power/Back taps are rejected, and a three-second hold of either button boots normally.
 - Review Diagnostics and measure actual screen-off, light-sleep and

@@ -1,0 +1,37 @@
+#pragma once
+#include <stdint.h>
+
+// Compare vectors over a short window. Rotation changes the direction of
+// gravity even when its magnitude stays constant. Thresholds are relative to
+// the resting sample so both g and m/s^2 sensor outputs work.
+class MotionDetector {
+    float x_=0,y_=0,z_=0;
+    uint32_t baseline_=0,blank_at_=0;
+    bool seeded_=false,blank_=false;
+public:
+    void reset(){seeded_=false;}
+    bool sample(float x,float y,float z,uint32_t now,bool blank){
+        if(blank!=blank_){blank_=blank;blank_at_=now;reset();}
+        if(blank && uint32_t(now-blank_at_)<700)return false;
+        const float norm=x*x+y*y+z*z;
+        if(!(norm>0))return false;
+        const float base=x_*x_+y_*y_+z_*z_;
+        const float dx=x-x_,dy=y-y_,dz=z-z_;
+        const bool moved=seeded_ && uint32_t(now-baseline_)<=900 &&
+            (dx*dx+dy*dy+dz*dz>0.25f*base || norm>1.5625f*base || norm<0.5625f*base);
+        if(!seeded_ || moved || uint32_t(now-baseline_)>=600){
+            x_=x;y_=y;z_=z;baseline_=now;seeded_=true;
+        }
+        return moved;
+    }
+};
+
+void clock_screen_set_motion_wake(bool enabled);
+bool clock_screen_motion_wake_enabled();
+#ifndef TWATCH_SIMULATOR
+bool motion_sample(uint32_t now,bool blank);
+bool motion_requires_polling();
+bool motion_prepare_sleep();
+bool motion_finish_sleep();
+void clock_motion_brighten();
+#endif

@@ -10,6 +10,8 @@ void screenoff();
 void screenon();
 // Touch wake is available only for a PIN-locked, blank display (not power-off).
 bool power_touch_wake(uint32_t now);
+// UI task only. Motion never unlocks the watch or wakes deep sleep.
+bool power_motion_wake(uint32_t now);
 void lightsleep(); // retentive standby, only when peripherals and deadlines permit
 void poweroff();   // user-facing full power-off action
 void deepsleep();  // full power-off; Power or Back wakes with a three-second hold

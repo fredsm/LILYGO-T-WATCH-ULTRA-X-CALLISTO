@@ -21,7 +21,7 @@
 #include <LilyGoLib.h>
 #include <LV_Helper.h>
 #include "power_manager.h"
-#include <bosch/BoschSensorDataHelper.hpp>
+#include "motion_wake.h"
 #include "esp_wifi.h"
 #include <esp_system.h>   // esp_reset_reason() — boot diagnostic
 #include <time.h>
@@ -1034,70 +1034,12 @@ static void dim_reset_activity()
     }
 }
 
-// ---- Motion-wake ----------------------------------------------------------
-//
-// When enabled, the BHI260AP accelerometer is streamed at a low rate and any
-// jump in magnitude greater than MOTION_DELTA_G is treated like a tap: the
-// dim timer is reset and (if currently dimmed) the screen is brought back to
-// full brightness. Default ON to match smartwatch wrist-raise behaviour;
-// settings can switch it off if the user wants the dim timer to run even
-// while the watch is being worn.
-static SensorXYZ s_motion_accel(SensorBHI260AP::ACCEL_PASSTHROUGH, instance.sensor);
-static bool      s_motion_wake_enabled    = true;
-static bool      s_motion_accel_started   = false;
-static float     s_motion_last_mag        = 0.0f;
-// 10 Hz is enough to catch a wrist tilt without burning power; the BHI260
-// fuses its own samples internally and only fires its interrupt when a
-// sample is ready.
-#define MOTION_SAMPLE_RATE_HZ   10.0f
-// Threshold in g for "this counts as motion". Stationary sample-to-sample
-// noise is well under 0.05 g; any noticeable wrist movement easily exceeds
-// 0.2 g.
-#define MOTION_DELTA_G          0.20f
-
-bool clock_screen_motion_wake_enabled(){return s_motion_wake_enabled;}
-
-void clock_screen_set_motion_wake(bool enabled)
-{
-    s_motion_wake_enabled = enabled;
-    if (enabled && !s_motion_accel_started) {
-        // The BHI260AP firmware needs to be up before configuring virtual
-        // sensors; this setter is called from the settings load + the UI
-        // toggle, both of which run after instance.begin().
-        s_motion_accel.enable(MOTION_SAMPLE_RATE_HZ, 0);
-        s_motion_accel_started = true;
-        // Drop the cached previous-magnitude so the first sample after a
-        // restart isn't compared against a stale baseline.
-        s_motion_last_mag = 0.0f;
-    } else if (!enabled && s_motion_accel_started) {
-        s_motion_accel.disable();
-        s_motion_accel_started = false;
-    }
+void clock_motion_brighten(){
+    dim_reset_activity();
 }
 
-// Pumped from the main loop after instance.loop() has drained the BHI260's
-// sample queue. No-op when motion-wake is off or no new sample is in.
-static void motion_wake_poll()
-{
-    if (!s_motion_wake_enabled || !s_motion_accel_started) return;
-    if (!s_motion_accel.hasUpdated()) return;
-
-    float x = s_motion_accel.getX();
-    float y = s_motion_accel.getY();
-    float z = s_motion_accel.getZ();
-    float mag = sqrtf(x * x + y * y + z * z);
-
-    // First sample after enable — no prior baseline, just seed and return.
-    if (s_motion_last_mag == 0.0f) {
-        s_motion_last_mag = mag;
-        return;
-    }
-
-    float delta = fabsf(mag - s_motion_last_mag);
-    s_motion_last_mag = mag;
-    if (delta >= MOTION_DELTA_G) {
-        dim_reset_activity();
-    }
+static void motion_wake_poll(){
+    if(motion_sample(millis(),power_screen_off()))power_motion_wake(millis());
 }
 
 // UTC RTC, local presentation handled by the Date & Time service.

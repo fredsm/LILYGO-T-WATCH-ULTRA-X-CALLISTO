@@ -33,6 +33,7 @@
 #include "platform_hooks.h"
 #endif
 #include "power_manager.h"
+#include "motion_wake.h"
 #include "webpanel.h"
 #include "api_client.h"
 #include "power_hold.h"
@@ -91,7 +92,6 @@
 #include "i2c_bus_manager.h"
 #include "qspi_display.h"
 #include "adsb.h"
-bool clock_screen_motion_wake_enabled();
 #else
 #include "sim/screens.hpp"
 #include "sim/startup.hpp"
@@ -102,6 +102,7 @@ bool clock_screen_motion_wake_enabled();
 #include "quick_controls_screen.h"
 #endif
 
+void clock_screen_show();
 namespace {
 PowerHold hold;
 uint32_t preferred_cpu_mhz = CPU_DEFAULT_MHZ;
@@ -542,11 +543,17 @@ void screenoff() {
 #endif
 }
 
-void screenon() {
+static void resume_display(bool motion) {
     if (!off || power_shutting_down()) return;
     allow_idle(false);
+    // Switch while the display is still blank so a previously open tool
+    // cannot flash on wake. Locked motion shows the protected clock.
+    if(motion){
+        if(pin_lock_active())pin_lock_on_screenoff();
+        else clock_screen_show();
+    }
     off = false;
-    pin_lock_show_unlock();
+    if(!motion)pin_lock_show_unlock();
     gps_manager_resume_foreground();
     lifecycle.screen(false,millis());
 #ifndef TWATCH_SIMULATOR
@@ -564,6 +571,8 @@ void screenon() {
 #endif
     power_note_activity(millis());
 }
+
+void screenon(){resume_display(false);}
 
 void power_init() {
     // Resuming light sleep must not overwrite a temporary runtime override.
@@ -615,7 +624,7 @@ uint32_t idle_blockers(){
     if(wardriver_is_running() || wardriver_storage_pending() ||
        pager_is_running() || subghz_active() ||
        mifare_dict_running() || onboarding_needed())blocked|=BlockPeripheral;
-    if(clock_screen_motion_wake_enabled())blocked|=BlockMotion;
+    if(motion_requires_polling())blocked|=BlockMotion;
     if(panel_transition_pending || !qspi_display_idle())blocked|=BlockDisplay;
     const auto wire=i2c_bus_stats();
     if(wire.active || wire.cooling || !i2c_bus_ready(0x34))blocked|=BlockI2c;
@@ -751,11 +760,33 @@ void lightsleep(){
     blocked=idle_blockers();
     if(blocked){resume_admission();lifecycle.idle_blocked(blocked);return;}
 #ifndef TWATCH_SIMULATOR
+    // Prepare the sensor before reserving SPI. Roll back on every failure.
+    struct MotionGuard {
+        bool active=false;
+        bool finish(){
+            if(!active)return false;
+            active=false;
+            return motion_finish_sleep();
+        }
+        ~MotionGuard(){finish();}
+    } motion;
+    if(clock_screen_motion_wake_enabled()){
+        if(!motion_prepare_sleep()){
+            resume_admission();lifecycle.idle_blocked(BlockMotion);return;
+        }
+        motion.active=true;
+    }
     RadioTransition radio_guard;
     if(!radio_guard){resume_admission();lifecycle.idle_blocked(BlockRadio);return;}
     if(!spi_bus_lifecycle_begin()){resume_admission();lifecycle.idle_blocked(BlockSpi);return;}
     if(!arm_power_wakeup(pin_lock_active())){
         spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockDriver);return;
+    }
+    // The sensor IRQ is active high. Keep the active-low button/touch EXT1
+    // mask unchanged. EXT0 is used only here, never by the deep-sleep path.
+    if(motion.active && esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(SENSOR_INT),1)!=ESP_OK){
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+        spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockMotion);return;
     }
     if(autolock_timeout && !pin_lock_active()){
         const uint32_t elapsed=millis()-last_activity;
@@ -772,6 +803,7 @@ void lightsleep(){
     // Mock wake is delivered by the simulated touch or button contact.
 #else
     const auto result=esp_light_sleep_start();
+    if(motion.active)rtc_gpio_deinit(static_cast<gpio_num_t>(SENSOR_INT));
     const auto wake_pins=result==ESP_OK && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1
         ? esp_sleep_get_ext1_wakeup_status():0ULL;
     const bool back_woke=wake_pins & back_wake_mask;
@@ -786,6 +818,7 @@ void lightsleep(){
     pinMode(0,INPUT_PULLUP);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     spi_bus_lifecycle_end();
+    const bool moved=motion.finish();
     light_asleep=false;
     lifecycle.light_exit(millis(),result==ESP_OK);
     resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
@@ -794,13 +827,14 @@ void lightsleep(){
         event_take_back(); // consume the wake edge, never navigate on it
         screenon();
     }else if(touch_woke)screenon();
+    else if(moved)power_motion_wake(millis());
     // The latched PMU IRQ is serviced by instance.loop() on the next tick.
-    // Only an actual key or locked touch lights the panel; charging IRQs merely wake CPU.
+    // Charging IRQs and unrelated sensor events leave the display blank.
     // No rail or bus was torn down, so no peripheral is spuriously restarted.
 #endif
 }
 #ifdef TWATCH_SIMULATOR
-namespace { void sim_wake(uint32_t now); }
+namespace { void sim_wake(uint32_t now,bool motion=false); }
 #endif
 void power_request_restart(bool bootloader){
     if(power_shutting_down() || power_is_asleep())return;
@@ -979,7 +1013,7 @@ void deepsleep(){
 
 #ifdef TWATCH_SIMULATOR
 namespace {
-void sim_wake(uint32_t now) {
+void sim_wake(uint32_t now,bool motion) {
     const bool cold_boot = asleep;
     if(!cold_boot)apply_idle_lock(now);
     shutdown_target=ShutdownTarget::Sleep;
@@ -987,7 +1021,7 @@ void sim_wake(uint32_t now) {
     else lifecycle.light_exit(now,true);
     resume_admission();
     hold.reset(); wake_hold.reset(); requested = asleep = light_asleep = false;
-    screenon();
+    resume_display(motion);
     screenunlock();
     power_note_activity(now);
     consume_click = true;
@@ -1006,6 +1040,23 @@ void sim_wake(uint32_t now) {
 }
 }
 #endif
+
+bool power_motion_wake(uint32_t now){
+    if(!clock_screen_motion_wake_enabled() || power_shutting_down() || hold.down())return false;
+#ifdef TWATCH_SIMULATOR
+    if(light_asleep){sim_wake(now,true);return true;}
+#endif
+    if(locked || power_is_asleep())return false;
+    if(off){
+        apply_idle_lock(now);
+        resume_display(true);
+        power_note_activity(now);
+    }
+#ifndef TWATCH_SIMULATOR
+    clock_motion_brighten();
+#endif
+    return true;
+}
 
 bool power_touch_wake(uint32_t now){
     if(!pin_lock_active() || !off || power_shutting_down())return false;

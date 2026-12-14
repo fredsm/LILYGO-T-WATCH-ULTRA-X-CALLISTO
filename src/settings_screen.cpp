@@ -12,6 +12,7 @@
 #include "pin_lock_screen.h"
 #include "usb_sd.h"
 #include "power_manager.h"
+#include "motion_wake.h"
 #include <LilyGoLib.h>
 #include <SD.h>
 #include <Preferences.h>
@@ -29,7 +30,6 @@ void clock_screen_set_show_date(bool show);
 void clock_screen_set_show_ampm(bool show);
 void clock_screen_set_show_secs(bool show);
 void clock_screen_set_vibrate(bool enabled);
-void clock_screen_set_motion_wake(bool enabled);
 static lv_obj_t *settings_screen;
 static lv_obj_t *brightness_slider;
 static lv_obj_t *brightness_val_label;
@@ -234,8 +234,8 @@ static void create_power_save_row(){
         "After 15 idle minutes with the screen off,\n"
         "the watch uses light sleep when safe.\n"
         "Wi-Fi saves power while connected.\n"
-        "Wi-Fi, Bluetooth and motion sensing\n"
-        "keep the watch awake with less polling.\n"
+        "Wi-Fi and Bluetooth keep the watch\n"
+        "awake with less polling.\n"
         "GPS tracking and LoRa stay active.\n"
         "Panel and USB SD pause power saving.\n"
         "Set Screen Off Idle Timer to 60 or 300\n"
@@ -876,7 +876,7 @@ void settings_screen_create()
     lv_obj_t *motion_lbl = lv_label_create(motion_row);
     lv_obj_set_style_text_color(motion_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(motion_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(motion_lbl, "Motion brightens screen");
+    lv_label_set_text(motion_lbl, "Motion Wake");
     lv_obj_align(motion_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     motion_wake_val_label = lv_label_create(motion_row);

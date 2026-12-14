@@ -300,6 +300,7 @@ int main(int argc,char** argv) {
                     if(auto edit=editing_key(key)){sim::edit_key(edit);continue;}
                 }
                 if(e.key.repeat)continue;
+                if(key==SDLK_F10){if(!sim::startup_active())power_motion_wake(lv_tick_get());continue;}
                 if(key==SDLK_F6){panel.show();continue;}
                 if(key==SDLK_F7){sim::hardware.gps_fix=!sim::hardware.gps_fix;continue;}
                 if(key==SDLK_F8){sim::map_playback.toggle();continue;}

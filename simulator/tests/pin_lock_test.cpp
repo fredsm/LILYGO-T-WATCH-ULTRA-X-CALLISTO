@@ -111,6 +111,10 @@ int main() {
     CHECK(find(lv_screen_active(),"75%"));
     screenoff();lightsleep();
     CHECK(power_screen_off()&&power_is_asleep()&&pin_lock_active());
+    CHECK(power_motion_wake(lv_tick_get()));pump();
+    CHECK(!power_is_asleep() && !power_screen_off() && pin_lock_active());
+    CHECK(!pin_lock_unlock_screen_active() && lv_screen_active()==sim::create_clock());
+    screenoff();lightsleep();
     CHECK(power_touch_wake(lv_tick_get()));pump();
     CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
     CHECK(shows_current_time()&&find(lv_screen_active(),"  O  O  O  O  "));

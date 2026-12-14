@@ -1,4 +1,5 @@
 #include "../../src/power_manager.h"
+#include "../../src/motion_wake.h"
 #include "../../src/gps_manager.h"
 #include "../../src/bluetooth_manager.h"
 #include "../../src/usb_sd.h"
@@ -39,6 +40,12 @@ static lv_obj_t* find_action(lv_obj_t* root,const char* name){
     return nullptr;
 }
 int main() {
+    MotionDetector detector;
+    CHECK(!detector.sample(0,0,1,0,true));
+    CHECK(!detector.sample(1,0,0,300,true)); // ignore blanking movement
+    CHECK(!detector.sample(0,0,1,800,true));
+    CHECK(!detector.sample(0.01f,0,1,900,true));
+    CHECK(detector.sample(0,1,0,1000,true)); // rotation at constant magnitude
     lv_init();
     auto* d=lv_display_create(410,502);
     static std::array<uint16_t,410*32> buf{};
@@ -79,6 +86,21 @@ int main() {
     lv_dropdown_set_selected(lock_dropdown,2);
     lv_obj_send_event(lock_dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(power_get_autolock_timeout()==0);
+    auto* motion=find_action(lv_screen_active(),"Motion Wake");
+    // Motion has a value label before the switch.
+    CHECK(motion && lv_obj_check_type(motion,&lv_label_class));
+    auto* toggle=lv_obj_get_child(lv_obj_get_parent(motion),2);
+    CHECK(lv_obj_check_type(toggle,&lv_switch_class));
+    lv_obj_clear_state(toggle,LV_STATE_CHECKED);
+    lv_obj_send_event(toggle,LV_EVENT_VALUE_CHANGED,nullptr);
+    screenoff();CHECK(!power_motion_wake(1) && power_screen_off());
+    screenon();lv_obj_add_state(toggle,LV_STATE_CHECKED);
+    lv_obj_send_event(toggle,LV_EVENT_VALUE_CHANGED,nullptr);
+    auto* previous=lv_screen_active();
+    CHECK(power_motion_wake(2) && lv_screen_active()==previous);
+    screenoff();CHECK(power_motion_wake(3));
+    CHECK(!power_screen_off() && lv_screen_active()==sim::create_clock());
+    settings_screen_show();
     auto* save=find_action(lv_screen_active(),"Power Saving Mode");
     CHECK(save && lv_obj_check_type(save,&lv_switch_class) && !power_save_enabled());
     auto* hint=lv_obj_get_child(lv_obj_get_parent(save),3);
@@ -145,7 +167,7 @@ int main() {
     CHECK(!power_idle_allowed() && !power_is_asleep());usb_sd_stop();
     power_tick(1901500);
     CHECK(power_is_asleep() && power_lifecycle_stats().stage==PowerStage::LightSleep);
-    CHECK(power_back_button_down(1901501));power_back_button_up(1901502);
+    CHECK(power_motion_wake(1901501) && lv_screen_active()==sim::create_clock());
     CHECK(!power_is_asleep() && !power_screen_off());
     lv_obj_clear_state(save,LV_STATE_CHECKED);
     lv_obj_send_event(save,LV_EVENT_VALUE_CHANGED,nullptr);
@@ -184,6 +206,7 @@ int main() {
     CHECK(!sim::hardware.watch.display_on());
     power_button_up(9100);power_tick(9100);CHECK(power_is_asleep());
     CHECK(!gps_manager_powered() && WiFi.getMode()==WIFI_OFF);
+    CHECK(!power_motion_wake(15000) && power_is_asleep());
     power_tick(20000);CHECK(power_is_asleep());
     power_button_down(20100);power_button_up(20101);CHECK(power_is_asleep());CHECK(!power_allow_click());
     power_tick(26000);CHECK(power_is_asleep());
