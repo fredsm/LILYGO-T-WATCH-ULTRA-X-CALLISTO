@@ -86,7 +86,7 @@ Arduino's API. No hardware timing is simulated.
   disconnected network and slow server paths.
 - Rapidly switch ordinary WiFi and BLE radio modes; inspect rejected
   transitions, driver errors, largest internal heap block and UI gaps.
-- Request 5-second power-off during network work, verify drain before
+- Request 3-second power-off during network work, verify drain before
   deep sleep and correct power-key wake.
 - Switch mesh / APRS / analyzer modes and verify rail state stays valid.
 

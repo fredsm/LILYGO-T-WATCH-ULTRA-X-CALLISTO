@@ -47,7 +47,7 @@ preference remains unchanged; Auto restarts with a fresh sample window.
 
 ## 9C — Staged deep sleep
 
-The current power-off gesture is a five-second hold followed by release
+The current power-off gesture is a three-second hold followed by release
 (to avoid immediately waking on a still-held power key). It immediately
 locks input and turns off the screen, then advances the following stages:
 
@@ -61,8 +61,8 @@ locks input and turns off the screen, then advances the following stages:
    controllers are actually stopped and recheck ownership. Arm PMU
    Power and Back wake and hand off to the vendor full peripheral shutdown.
 5. **Deep sleep:** vendor shuts down the display, SD, remaining peripheral
-   rails and buses. Only the power-key IRQ is enabled. A short wake press
-   is rejected by the existing early boot gate; a five-second hold boots
+   rails and buses. Power and Back are armed for wake. A short wake press
+   is rejected by the existing early boot gate; a three-second hold boots
    normally and restores saved settings/PIN state.
 
 Stages advance on successive UI ticks, not an unbounded spin waiting
@@ -101,7 +101,7 @@ Watch acceptance (pending):
 - Verify screen-off-only operation while GPS, radio, chime, timer,
   alarm/snooze, USB, or motion wake is active.
 - Power off during storage and audio work; confirm drained data and safe
-  device shutdown. Verify touch and charging cannot wake deep sleep, short Power/Back taps are rejected, and a five-second hold of either button boots normally.
+  device shutdown. Verify touch and charging cannot wake deep sleep, short Power/Back taps are rejected, and a three-second hold of either button boots normally.
 - Review Diagnostics and measure actual screen-off, light-sleep and
   deep-sleep current, wake latency, and native shutdown timing.
 

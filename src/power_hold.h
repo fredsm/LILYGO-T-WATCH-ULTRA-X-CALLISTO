@@ -4,7 +4,7 @@
 // Edge-driven, wrap-safe hold detection; no blocking delay and no repeat.
 class PowerHold {
 public:
-    static constexpr uint32_t hold_ms = 5000;
+    static constexpr uint32_t hold_ms = 3000;
     void press(uint32_t now) { if (!down_) { down_ = true; start_ = now; } }
     bool update(uint32_t now) {
         if (!down_ || armed_ || uint32_t(now - start_) < hold_ms) return false;

@@ -177,17 +177,17 @@ public:
         pin_key(205,276);pin_key(205,276);pin_key(325,276);pin_key(325,276);
         check([home]{return !pin_lock_active()&&home();},"5566 unlocks to home");
         // Real SDL mouse hold with deterministic 20 ms frames.
-        sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);wait(240);
-        check([]{return !power_screen_off();},"less than five seconds stays on");
-        wait(15);check([]{return power_screen_locked()&&power_screen_off()&&!power_is_asleep();},"five seconds locks and blanks before release");
+        sample(watch_id,90,530,SDL_MOUSEBUTTONDOWN);wait(140);
+        check([]{return !power_screen_off();},"less than three seconds stays on");
+        wait(15);check([]{return power_screen_locked()&&power_screen_off()&&!power_is_asleep();},"three seconds locks and blanks before release");
         sample(watch_id,90,530,SDL_MOUSEBUTTONUP);wait();
         check(power_is_asleep,"release enters deep sleep");
         key(SDLK_F3,watch_id);key(SDLK_F4,watch_id);key(SDLK_F5,watch_id);
         swipe(205,330,0,-240);tap_panel(panel.display_on);
         check(power_is_asleep,"short Back, touch and panel cannot wake power-off");
         key(SDLK_F2,watch_id);check(power_is_asleep,"short Power press cannot wake deep sleep");
-        sample(watch_id,305,530,SDL_MOUSEBUTTONDOWN);wait(240);
-        check(power_is_asleep,"deep sleep Back wake requires five seconds");
+        sample(watch_id,305,530,SDL_MOUSEBUTTONDOWN);wait(140);
+        check(power_is_asleep,"deep sleep Back wake requires three seconds");
         wait(15);sample(watch_id,305,530,SDL_MOUSEBUTTONUP);wait(85);
         check([home]{return !power_is_asleep()&&!power_screen_locked()&&!power_screen_off()&&home();},"Back hold reboots to clock");
     }

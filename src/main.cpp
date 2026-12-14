@@ -1096,6 +1096,10 @@ static void motion_wake_poll()
     float delta = fabsf(mag - s_motion_last_mag);
     s_motion_last_mag = mag;
     if (delta >= MOTION_DELTA_G) {
+#ifdef TWATCH_HARDWARE_PM
+        if(power_save_enabled() && power_screen_off() && !power_shutting_down())
+            screenon(); // PIN gate and normal display resume still apply
+#endif
         dim_reset_activity();
     }
 }
@@ -2354,6 +2358,9 @@ void loop()
     // workers and idle cleanup need real scheduling opportunities.
     // Give idle tasks and background workers more CPU when no visible interaction
     // is underway; active input and Panel retain their low-latency cadence.
+#ifdef TWATCH_HARDWARE_PM
+    if(power_idle_allowed()){vTaskDelay(pdMS_TO_TICKS(20));return;}
+#endif
     const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : (interacting||transition||webpanel_is_running()?2:4));
     vTaskDelay(pause ? pause : 1);
 }

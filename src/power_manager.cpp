@@ -102,6 +102,11 @@ bool clock_screen_motion_wake_enabled();
 #include "quick_controls_screen.h"
 #endif
 
+#ifdef TWATCH_HARDWARE_PM
+#include <esp_pm.h>
+void power_auto_measurements(PowerLifecycleStats&);
+extern "C" esp_err_t __real_esp_light_sleep_start();
+#endif
 namespace {
 PowerHold hold;
 uint32_t preferred_cpu_mhz = CPU_DEFAULT_MHZ;
@@ -120,6 +125,39 @@ struct CpuGuard {
 };
 #else
 struct CpuGuard {};
+#endif
+
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+bool save_enabled=false;
+bool idle_allowed=false;
+#ifdef TWATCH_HARDWARE_PM
+esp_pm_lock_handle_t awake_lock=nullptr;
+bool configure_clock(uint32_t mhz){
+    // Keep the existing governor as the only frequency selector, even
+    // during tickless idle. Never mix HAL clock writes with IDF PM.
+    if(!awake_lock){
+        esp_pm_lock_handle_t lock=nullptr;
+        if(esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP,0,"watch",&lock)!=ESP_OK)return false;
+        if(esp_pm_lock_acquire(lock)!=ESP_OK){esp_pm_lock_delete(lock);return false;}
+        awake_lock=lock;
+    }
+    esp_pm_config_esp32s3_t config{};
+    config.min_freq_mhz=config.max_freq_mhz=int(mhz);
+    config.light_sleep_enable=true;
+    return esp_pm_configure(&config)==ESP_OK;
+}
+#endif
+bool allow_idle(bool allow){
+    if(allow==idle_allowed)return true;
+#ifdef TWATCH_HARDWARE_PM
+    CpuGuard guard;
+    if(!awake_lock)return false;
+    const auto result=allow?esp_pm_lock_release(awake_lock):esp_pm_lock_acquire(awake_lock);
+    if(result!=ESP_OK)return false;
+#endif
+    idle_allowed=allow;
+    return true;
+}
 #endif
 
 bool valid_cpu_frequency(uint32_t mhz) {
@@ -348,9 +386,13 @@ bool setCpuFrequency(uint32_t mhz) {
 #ifdef TWATCH_SIMULATOR
     return sim::hardware.watch.set_cpu_frequency(mhz);
 #else
+#ifdef TWATCH_HARDWARE_PM
+    return configure_clock(mhz);
+#else
     // The Arduino HAL handles clock configuration and peripheral callbacks.
     // Read the actual frequency back instead of trusting the request.
     return setCpuFrequencyMhz(mhz) && getCpuFrequencyMhz() == mhz;
+#endif
 #endif
 }
 
@@ -416,7 +458,20 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
     return true;
 }
 
-void power_note_activity(uint32_t now) { last_activity = now; }
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+bool power_save_enabled(){return save_enabled;}
+bool power_idle_allowed(){return idle_allowed;}
+void power_set_save_enabled(bool enabled){
+    if(!enabled)allow_idle(false);
+    save_enabled=enabled;
+}
+#endif
+void power_note_activity(uint32_t now) {
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    allow_idle(false);
+#endif
+    last_activity = now;
+}
 bool power_note_display_activity(uint32_t now, uint32_t inactive_ms) {
     if (off || inactive_ms >= uint32_t(now-last_activity)) return false;
     last_activity = now-inactive_ms;
@@ -438,6 +493,9 @@ bool power_screen_off() { return off; }
 bool power_is_asleep(){return asleep || light_asleep;}
 PowerLifecycleStats power_lifecycle_stats(){
     auto s=lifecycle.snapshot(millis());
+#ifdef TWATCH_HARDWARE_PM
+    power_auto_measurements(s);
+#endif
     s.last_shutdown_ms=last_shutdown_ms;s.last_shutdown_blockers=last_shutdown_blockers;return s;
 }
 bool power_shutting_down() { return hold.armed() || requested || asleep; }
@@ -500,6 +558,9 @@ void screenoff() {
 
 void screenon() {
     if (!off || power_shutting_down()) return;
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    allow_idle(false);
+#endif
     off = false;
     pin_lock_show_unlock();
     gps_manager_resume_foreground();
@@ -531,7 +592,7 @@ void power_init() {
     power_note_activity(millis());
 #ifndef TWATCH_SIMULATOR
     // AXP2101 generates independent falling/press and rising/release IRQs.
-    // Keep a longer hardware emergency cutoff; the normal 5-second action
+    // Keep a longer hardware emergency cutoff; the normal 3-second action
     // is software deep sleep, not the PMIC cutting all power rails.
     instance.pmu.setPowerKeyPressOffTime(XPOWERS_POWEROFF_10S);
     instance.pmu.enableIRQ(XPOWERS_AXP2101_PKEY_NEGATIVE_IRQ | XPOWERS_AXP2101_PKEY_POSITIVE_IRQ);
@@ -539,7 +600,7 @@ void power_init() {
 }
 
 namespace {
-uint32_t idle_blockers(){
+uint32_t idle_blockers(bool automatic=false){
     uint32_t blocked=0;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
@@ -551,7 +612,7 @@ uint32_t idle_blockers(){
     if(gps_screen_is_powered() || sx1262_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
     if(alarm_has_deadline() || timer_is_running() || stopwatch_is_running())blocked|=BlockDeadline;
 #ifdef TWATCH_SIMULATOR
-    if(WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
+    if(WiFi.getMode()!=WIFI_OFF && !(automatic && WiFi.getMode()==WIFI_STA))blocked|=BlockRadio;
     if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
     if(instance.pmu.isCharging())blocked|=BlockUsb;
 #endif
@@ -559,11 +620,21 @@ uint32_t idle_blockers(){
     if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
 #ifndef TWATCH_SIMULATOR
     wifi_mode_t mode;
-    if(radio_control_driver_busy()||esp_wifi_get_mode(&mode)==ESP_OK || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)blocked|=BlockRadio;
+    if(radio_control_driver_busy() || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)
+        blocked|=BlockRadio;
+    else {
+        const auto status=esp_wifi_get_mode(&mode);
+        if(status==ESP_OK){
+            // A consumer that explicitly disabled modem sleep owns that decision.
+            wifi_ps_type_t ps=WIFI_PS_NONE;
+            if(!automatic || mode!=WIFI_MODE_STA || esp_wifi_get_ps(&ps)!=ESP_OK || ps==WIFI_PS_NONE)
+                blocked|=BlockRadio;
+        }else if(automatic && status!=ESP_ERR_WIFI_NOT_INIT)blocked|=BlockRadio;
+    }
     if(wardriver_is_running() || wardriver_storage_pending() ||
        pager_is_running() || subghz_active() ||
        mifare_dict_running() || onboarding_needed())blocked|=BlockPeripheral;
-    if(clock_screen_motion_wake_enabled())blocked|=BlockMotion;
+    if(!automatic && clock_screen_motion_wake_enabled())blocked|=BlockMotion;
     if(panel_transition_pending || !qspi_display_idle())blocked|=BlockDisplay;
     const auto wire=i2c_bus_stats();
     if(wire.active || wire.cooling || !i2c_bus_ready(0x34))blocked|=BlockI2c;
@@ -679,6 +750,9 @@ bool controllers_down(){
 #endif
 }
 void lightsleep(){
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    if(!allow_idle(false))return;
+#endif
     if(power_shutting_down() || light_asleep)return;
     // Retentive sleep: never call the vendor lightSleep(), which unmounts
     // SD and re-enables GPS/NFC unconditionally after wake.
@@ -718,7 +792,12 @@ void lightsleep(){
 #ifdef TWATCH_SIMULATOR
     // Mock wake is delivered by the simulated touch or button contact.
 #else
+#ifdef TWATCH_HARDWARE_PM
+    // Bypass the tickless accounting wrapper for explicit standby.
+    const auto result=__real_esp_light_sleep_start();
+#else
     const auto result=esp_light_sleep_start();
+#endif
     const auto wake_pins=result==ESP_OK && esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1
         ? esp_sleep_get_ext1_wakeup_status():0ULL;
     const bool back_woke=wake_pins & back_wake_mask;
@@ -756,6 +835,9 @@ void power_request_restart(bool bootloader){
 }
 void poweroff(){deepsleep();}
 void deepsleep(){
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    if(!allow_idle(false))return;
+#endif
     if(asleep||radio_control_driver_busy())return;
     const auto now=millis();
     if(lifecycle.snapshot(now).stage<PowerStage::Stopping){
@@ -865,6 +947,7 @@ void deepsleep(){
 #endif
         }else if(stage==PowerStage::Drivers){
 #ifdef TWATCH_SIMULATOR
+            WiFi.mode(WIFI_OFF);
             lifecycle.advance(0,millis());asleep=true;
             last_shutdown_ms=lifecycle.snapshot(millis()).shutdown_ms;
             last_shutdown_blockers=lifecycle.snapshot(millis()).shutdown_blockers;
@@ -1018,7 +1101,7 @@ void power_button_up(uint32_t now) {
 #endif
     power_note_activity(now);
     // A PIN-locked press is consumed for navigation, but still supports
-    // the normal five-second shutdown hold. Wake presses have no active hold.
+    // the normal three-second shutdown hold. Wake presses have no active hold.
     if (hold.release(now)) requested = true;
     else if(blank_on_release && pin_lock_unlock_screen_active())screenoff();
     blank_on_release=false;
@@ -1061,10 +1144,37 @@ void power_tick(uint32_t now, bool check_idle) {
         else if(touched)power_touch_wake(now);
     }
 #endif
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    if(check_idle){
+        if(!save_enabled || !off){allow_idle(false);return;}
+        // A Panel session holds the watch awake even between requests.
+        const bool session=webpanel_is_running() || radio_session_active()!=RadioSession::None;
+        if(!IdleSleepPolicy::due(now,last_activity,off,screenoff_timeout!=0,
+                                 hold.down() || power_shutting_down(),session)){
+            allow_idle(false);
+            if(session)lifecycle.idle_blocked(BlockRadio);
+            return;
+        }
+        // Keep PMU traffic bounded while blank. IDF driver locks independently
+        // arbitrate sleep between checks. Never suspend the scheduler or Wi-Fi.
+        static uint32_t last_check=0;
+        if(uint32_t(now-last_check)<500)return;
+        last_check=now;
+        auto blockers=idle_blockers(true);
+        if(blockers&BlockStorage){
+            storage_release_image_cache();
+            blockers=idle_blockers(true);
+        }
+        if(!allow_idle(!blockers))blockers|=BlockDriver;
+        lifecycle.idle_blocked(blockers);
+        return;
+    }
+#else
     if(check_idle && off && screenoff_timeout && !hold.down() && lifecycle.idle_due(now) &&
        uint32_t(now-last_idle_attempt)>=PowerLifecycle::idle_grace_ms){
         last_idle_attempt=now;lightsleep();
     }
+#endif
 }
 void power_cancel_press() {
 #ifdef TWATCH_SIMULATOR
@@ -1078,7 +1188,7 @@ void power_cancel_press() {
 
 #ifndef TWATCH_SIMULATOR
 namespace {
-// The PMIC has no native five-second long-press wake (its long IRQ tops out
+// The PMIC has no native three-second long-press wake (its long IRQ tops out
 // at 2.5 s). Wake the MCU on the falling edge, but leave display/rails asleep
 // and qualify the hold BEFORE normal SDK startup. A rejected tap re-arms
 // deep sleep without initializing the display, SD or radios.

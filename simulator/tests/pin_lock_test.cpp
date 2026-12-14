@@ -239,13 +239,13 @@ int main() {
     power_tick(1200000);CHECK(!pin_lock_active());
     CHECK(power_back_button_down(1200001));power_back_button_up(1200002);
     power_set_autolock_timeout(300000,1200002);
-    // Lock survives simulated five-second shutdown and cold boot.
+    // Lock survives simulated three-second shutdown and cold boot.
     pin_lock_activate();CHECK(persisted_lock());
-    power_button_down(1210000);power_tick(1215000);power_button_up(1215000);power_tick(1215000);
+    power_button_down(1210000);power_tick(1213000);power_button_up(1213000);power_tick(1213000);
     CHECK(power_is_asleep() && pin_lock_active());
-    CHECK(!power_touch_wake(1215001)&&power_is_asleep());
+    CHECK(!power_touch_wake(1213001)&&power_is_asleep());
     power_button_down(1216000);power_button_up(1216100);CHECK(power_is_asleep());
-    power_button_down(1217000);power_tick(1222000);power_button_up(1222100);
+    power_button_down(1217000);power_tick(1220000);power_button_up(1220100);
     lv_tick_inc(1501);sim::tick_boot();pump();
     CHECK(!power_is_asleep() && pin_lock_active() && persisted_lock() && lv_screen_active()==home);
     tap(205,250);CHECK(pin_lock_unlock_screen_active());

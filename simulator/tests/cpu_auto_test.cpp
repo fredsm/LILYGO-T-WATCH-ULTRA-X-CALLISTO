@@ -99,7 +99,7 @@ int main() {
     CHECK(!power_is_asleep()&&getCpuFrequency()==240&&cpuAutomaticEnabled());
     load(0,0);windows(10);CHECK(getCpuFrequency()==80);
     deepsleep();CHECK(power_is_asleep());
-    power_button_down(20000);power_tick(25000);power_button_up(25100);
+    power_button_down(20000);power_tick(23000);power_button_up(23100);
     lv_tick_inc(1501);sim::tick_boot();
     CHECK(!power_is_asleep()&&cpuAutomaticEnabled()&&saved()==CPU_AUTO);
     CHECK(getCpuFrequency()==240);

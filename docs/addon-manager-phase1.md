@@ -225,7 +225,7 @@ Integrate with existing PowerManager and lifecycle coordinator:
 screen lock protects touch/button routing, screen-off suspends nonessential UI
 events, light sleep waits for managed jobs to quiesce, deep sleep retires
 runtime state. No add-on may create unmanaged wake sources or bypass the PIN
-or 5-second power button rules. Persistent state is explicit SDK storage,
+or 3-second power button rules. Persistent state is explicit SDK storage,
 not a VM snapshot.
 
 ## 1J. Simulator and measurement gate

@@ -1,4 +1,5 @@
 #include "../../src/power_manager.h"
+#include "../../src/gps_manager.h"
 #include "../../src/audio_manager.h"
 #include "../../src/storage_manager.h"
 #include "../../src/radio_manager.h"
@@ -7,6 +8,7 @@
 #include "../../src/pin_lock_screen.h"
 #include "esp32-hal-tinyusb.h"
 #include "SD.h"
+#include "WiFi.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/startup.hpp"
@@ -75,6 +77,67 @@ int main() {
     lv_dropdown_set_selected(lock_dropdown,2);
     lv_obj_send_event(lock_dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(power_get_autolock_timeout()==0);
+    auto* save=find_action(lv_screen_active(),"Power Saving Mode");
+    CHECK(save && lv_obj_check_type(save,&lv_switch_class) && !power_save_enabled());
+    auto* hint=lv_obj_get_child(lv_obj_get_parent(save),3);
+    CHECK(std::strstr(lv_label_get_text(hint),"Awake"));
+    auto* title=lv_obj_get_child(lv_obj_get_parent(save),0);
+    auto* details=lv_obj_get_child(lv_obj_get_parent(save),4);
+    CHECK(lv_obj_has_flag(details,LV_OBJ_FLAG_HIDDEN));
+    lv_obj_send_event(title,LV_EVENT_CLICKED,nullptr);
+    CHECK(!lv_obj_has_flag(details,LV_OBJ_FLAG_HIDDEN) && !power_save_enabled());
+    CHECK(std::strstr(lv_label_get_text(details),"Panel"));
+    lv_obj_send_event(title,LV_EVENT_CLICKED,nullptr);
+    CHECK(lv_obj_has_flag(details,LV_OBJ_FLAG_HIDDEN) && !power_save_enabled());
+    lv_obj_add_state(save,LV_STATE_CHECKED);
+    lv_obj_send_event(save,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(power_save_enabled());
+    power_set_save_enabled(false);
+    settings_screen_load();
+    CHECK(power_save_enabled() && lv_obj_has_state(save,LV_STATE_CHECKED));
+    CHECK(std::strstr(lv_label_get_text(hint),"light sleep"));
+    lv_dropdown_set_selected(dropdown,2);
+    lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(std::strstr(lv_label_get_text(hint),"Never"));
+    lv_dropdown_set_selected(dropdown,0);
+    lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(std::strstr(lv_label_get_text(hint),"15 idle minutes"));
+    const auto cpu=getCpuFrequency();
+    WiFi.mode(WIFI_STA);
+    power_note_activity(100);
+    power_tick(60100);
+    power_tick(900099);
+    CHECK(power_screen_off() && !power_idle_allowed() && !power_is_asleep());
+    power_tick(900100);
+    CHECK(power_idle_allowed() && !power_is_asleep() && WiFi.getMode()==WIFI_STA);
+    CHECK(radio_session_begin(RadioSession::Panel));
+    power_tick(900101);
+    CHECK(!power_idle_allowed());
+    radio_session_end(RadioSession::Panel);
+    power_tick(901100);
+    CHECK(power_idle_allowed() && getCpuFrequency()==cpu);
+    WiFi.mode(WIFI_MODE_AP);
+    power_tick(901600);
+    CHECK(!power_idle_allowed());
+    WiFi.mode(WIFI_STA);
+    CHECK(radio_job_begin(RadioJob::TimeSync));
+    power_tick(902100);
+    CHECK(!power_idle_allowed());
+    radio_job_end(RadioJob::TimeSync);
+    power_tick(902600);
+    CHECK(power_idle_allowed());
+    screenon();
+    CHECK(!power_idle_allowed() && WiFi.getMode()==WIFI_STA);
+    WiFi.mode(WIFI_OFF);
+    lv_obj_clear_state(save,LV_STATE_CHECKED);
+    lv_obj_send_event(save,LV_EVENT_VALUE_CHANGED,nullptr);
+    CHECK(!power_save_enabled() && std::strstr(lv_label_get_text(hint),"Awake"));
+    power_note_activity(100);
+    power_tick(60100);
+    power_tick(65100);
+    power_tick(901100);
+    CHECK(power_screen_off() && !power_is_asleep() && !power_idle_allowed());
+    screenon();
     sim::show_home();
     screenlock();CHECK(power_screen_locked());screenunlock();CHECK(!power_screen_locked());
     screenoff();CHECK(power_screen_off());screenon();CHECK(!power_screen_off());
@@ -94,18 +157,21 @@ int main() {
     lightsleep();CHECK(power_is_asleep()&&power_screen_off());
     CHECK(power_back_button_down(1));CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
     power_back_button_up(2);
-    power_button_down(10);power_tick(5009);CHECK(!power_screen_off());
-    power_button_up(5009);power_tick(5009);CHECK(!power_is_asleep());CHECK(power_allow_click());
-    power_button_down(6000);power_tick(11000);
+    power_button_down(10);power_tick(3009);CHECK(!power_screen_off());
+    power_button_up(3009);power_tick(3009);CHECK(!power_is_asleep());CHECK(power_allow_click());
+    WiFi.mode(WIFI_STA);
+    CHECK(gps_manager_acquire(GpsClient::Manual));
+    power_button_down(6000);power_tick(9000);
     CHECK(power_screen_locked()&&power_screen_off()&&!power_is_asleep());
     CHECK(!sim::hardware.watch.display_on());
-    power_button_up(11100);power_tick(11100);CHECK(power_is_asleep());
+    power_button_up(9100);power_tick(9100);CHECK(power_is_asleep());
+    CHECK(!gps_manager_powered() && WiFi.getMode()==WIFI_OFF);
     power_tick(20000);CHECK(power_is_asleep());
     power_button_down(20100);power_button_up(20101);CHECK(power_is_asleep());CHECK(!power_allow_click());
     power_tick(26000);CHECK(power_is_asleep());
-    CHECK(power_back_button_down(27000));power_tick(31999);CHECK(power_is_asleep());
-    power_tick(32000);CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
-    power_back_button_up(32100);
+    CHECK(power_back_button_down(27000));power_tick(29999);CHECK(power_is_asleep());
+    power_tick(30000);CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
+    power_back_button_up(30100);
     CHECK(sim::hardware.watch.display_on());
     lv_tick_inc(1501);sim::tick_boot();CHECK(lv_screen_active()==sim::create_clock());
     power_button_down(33000);power_cancel_press();power_tick(39000);CHECK(!power_screen_locked());
@@ -168,7 +234,8 @@ int main() {
     power_set_screenoff_timeout(60000,60000);
     power_set_autolock_timeout(300000,60000);
     power_tick(120000);CHECK(power_screen_off());
-    power_tick(125000);CHECK(power_is_asleep());
+    power_tick(125000);CHECK(!power_is_asleep());
+    lightsleep();CHECK(power_is_asleep());
     power_tick(359999);CHECK(!pin_lock_active());
     power_tick(360000);CHECK(pin_lock_active());
     CHECK(power_back_button_down(360001));power_back_button_up(360002);

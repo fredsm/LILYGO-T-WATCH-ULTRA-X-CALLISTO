@@ -10,7 +10,19 @@ enum PowerBlock : uint32_t {
     BlockPeripheral=1u<<6, BlockDeadline=1u<<7, BlockUsb=1u<<8,
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12
 };
+struct IdleSleepPolicy {
+    static constexpr uint32_t delay_ms=15u*60u*1000u;
+    static constexpr bool due(uint32_t now,uint32_t last,bool screen_off,bool timer_enabled,
+                    bool busy,bool session){
+        return screen_off && timer_enabled && !busy && !session &&
+               uint32_t(now-last)>=delay_ms;
+    }
+};
 struct PowerLifecycleStats {
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    uint32_t auto_entries=0, auto_ms=0, auto_failures=0;
+    const char* auto_wake="none";
+#endif
     PowerStage stage=PowerStage::Awake;
     uint32_t blockers=0, last_idle_blockers=0, shutdown_blockers=0, shutdown_ms=0,
              last_shutdown_ms=0, last_shutdown_blockers=0, light_entries=0, light_wakes=0,

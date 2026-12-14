@@ -199,7 +199,7 @@ The previously installed GPS start is migrated once; subsequent explicit Home
 mappings remain configurable. The radio and Meshtastic chains wrap at
 their forward endpoints; reverse navigation, tool exits, editing, and cleanup
 callbacks retain their existing behavior.
-Wake presses, PIN unlock, five-second shutdown/wake, and boot onboarding are
+Wake presses, PIN unlock, three-second shutdown/wake, and boot onboarding are
 not configurable.
 
 ## Home tool shortcut pages
@@ -373,7 +373,7 @@ While locked, the unlock keypad displays the current local time. Back toggles
 between the keypad and the protected watch face. Touch on the protected watch
 face returns to the keypad. A short Power press on the keypad blanks the panel;
 touch, Back or Power wakes directly to the keypad without entering a digit.
-Leaving the keypad clears partial PIN entry. Explicit five-second power-off
+Leaving the keypad clears partial PIN entry. Explicit three-second power-off
 and wake holds are unchanged, as are button navigation and wake policy when
 unlocked.
 

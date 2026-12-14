@@ -72,7 +72,7 @@ Images/dropdowns/lists and additional layouts are Phase 4 renderer extensions.
 One foreground owner; 8-screen bounded history, internal navigation only.
 An add-on cannot navigate into another add-on or arbitrary built-in screen.
 Back within history returns to prior scene; root Back requests host exit.
-Physical Back/Power, PIN, screen-off wake and 5-second shutdown/wake are
+Physical Back/Power, PIN, screen-off wake and 3-second shutdown/wake are
 handled by the host before routing any widget input. Physical root exit and
 shutdown must use the queue-independent stop path if a command queue is
 full. Lock or screen-off pauses ordinary UI command dispatch.

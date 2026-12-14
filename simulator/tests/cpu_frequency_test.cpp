@@ -34,7 +34,7 @@ void select(lv_obj_t* dropdown, uint32_t index) {
 }
 void reboot(uint32_t now) {
     deepsleep();
-    power_button_down(now);power_tick(now+5000);power_button_up(now+5100);
+    power_button_down(now);power_tick(now+3000);power_button_up(now+3100);
     lv_tick_inc(1501);sim::tick_boot();
 }
 }

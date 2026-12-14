@@ -89,7 +89,7 @@ On the watch, compare with Phase 1 at fixed 240 MHz:
 2. Check navigation and power-key response during background activity.
    Record the culprit and duration of every gap >=100 ms.
 3. Enable/disable GPS repeatedly, verify fresh fixes, then test screen-off
-   wake and a 5-second shutdown/5-second wake. Check UART backlog and ensure
+   wake and a 3-second shutdown/3-second wake. Check UART backlog and ensure
    old fixes are not displayed across power cycles.
 4. Compare UI gaps and operation timings, especially SD, Wi-Fi/BLE, NFC and
    I2C. Long cooperative slice times identify jobs to migrate first in the

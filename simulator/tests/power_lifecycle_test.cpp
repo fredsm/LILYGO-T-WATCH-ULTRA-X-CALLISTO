@@ -2,6 +2,14 @@
 #include <cstdlib>
 #define CHECK(x) do{if(!(x))std::abort();}while(0)
 int main(){
+    constexpr uint32_t start=UINT32_MAX-999;
+    constexpr uint32_t due=start+900000u;
+    static_assert(!IdleSleepPolicy::due(due-1,start,true,true,false,false),"Power Save idle admission");
+    static_assert(IdleSleepPolicy::due(due,start,true,true,false,false),"Power Save idle admission");
+    static_assert(!IdleSleepPolicy::due(due,start,false,true,false,false),"Power Save idle admission");
+    static_assert(!IdleSleepPolicy::due(due,start,true,false,false,false),"Power Save idle admission");
+    static_assert(!IdleSleepPolicy::due(due,start,true,true,true,false),"Power Save idle admission");
+    static_assert(!IdleSleepPolicy::due(due,start,true,true,false,true),"Power Save idle admission");
     PowerLifecycle p;
     p.screen(true,UINT32_MAX-999);
     CHECK(!p.idle_due(3999) && p.idle_due(4000));

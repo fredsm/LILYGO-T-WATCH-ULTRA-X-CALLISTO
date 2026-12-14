@@ -91,6 +91,11 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
         s_shiftable[s_shiftable_count++] = { obj, 0, base_y };
 }
 
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+static bool save_help_open=false;
+static constexpr int save_help_height=240;
+#endif
+
 static void apply_layout()
 {
     bool analog    = lv_obj_has_state(face_switch,        LV_STATE_CHECKED);
@@ -110,6 +115,9 @@ static void apply_layout()
         int base_y = s_shiftable[i].base_y;
         int offset = face_offset;
         if (base_y >= 778) offset += 48; // independent auto-lock row before CPU
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+        if (base_y >= 900) offset += 66 + (save_help_open ? save_help_height : 0);
+#endif
         if (base_y >= 1178) offset -= 230; // removed manual-time editor
         lv_obj_align(s_shiftable[i].obj, LV_ALIGN_TOP_MID,
                      s_shiftable[i].base_x, base_y + offset);
@@ -157,7 +165,97 @@ static uint32_t idle_index(uint32_t ms,const uint32_t* values) {
     for(uint32_t i=0;i<3;++i)if(ms==values[i])return i;
     return 0;
 }
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+static lv_obj_t *save_switch=nullptr, *save_value=nullptr, *save_hint=nullptr;
+static void refresh_power_save(){
+    if(!save_switch)return;
+    const bool enabled=power_save_enabled();
+    if(enabled)lv_obj_add_state(save_switch,LV_STATE_CHECKED);
+    else lv_obj_clear_state(save_switch,LV_STATE_CHECKED);
+    lv_label_set_text_static(save_value,enabled?"On":"Off");
+    lv_label_set_text_static(save_hint,!enabled?"Awake even with the screen off":
+        !power_get_screenoff_timeout()?"Paused - Screen Off Idle Timer is Never":
+        "Automatic light sleep after 15 idle minutes");
+}
+static void toggle_power_save_help(lv_event_t* event){
+    auto* title=lv_event_get_target_obj(event);
+    auto* row=lv_obj_get_parent(title);
+    auto* details=static_cast<lv_obj_t*>(lv_event_get_user_data(event));
+    save_help_open=!save_help_open;
+    if(save_help_open)lv_obj_clear_flag(details,LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(details,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_height(row,68+(save_help_open?save_help_height:0));
+    apply_layout();
+    lv_obj_scroll_to_view(row,LV_ANIM_OFF);
+}
+static void on_power_save_changed(lv_event_t*){
+    if(g_loading)return;
+    const bool enabled=lv_obj_has_state(save_switch,LV_STATE_CHECKED);
+    Preferences prefs;
+    bool saved=false;
+    if(prefs.begin("watchidle",false)){
+        saved=prefs.putUInt("powersave",enabled?1:0)==sizeof(uint32_t);
+        prefs.end();
+    }
+    if(saved)power_set_save_enabled(enabled);
+    refresh_power_save();
+    if(!saved)lv_label_set_text_static(save_hint,"Could not save this change. Try again.");
+}
+static void create_power_save_row(){
+    auto* row=lv_obj_create(settings_screen);
+    lv_obj_set_size(row,380,68);
+    lv_obj_set_style_bg_opa(row,LV_OPA_TRANSP,0);
+    lv_obj_set_style_border_width(row,0,0);
+    lv_obj_set_style_pad_all(row,0,0);
+    lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+    register_shiftable(row,874);
+    auto* title=lv_label_create(row);
+    lv_label_set_text_static(title,"Power Saving Mode");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
+    lv_obj_set_style_text_color(title,lv_color_hex(0x68caff),0);
+    lv_obj_set_style_text_decor(title,LV_TEXT_DECOR_UNDERLINE,0);
+    lv_obj_add_flag(title,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(title,10);
+    lv_obj_align(title,LV_ALIGN_TOP_LEFT,0,6);
+    save_switch=lv_switch_create(row);
+    lv_obj_set_size(save_switch,70,34);
+    lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x004400),LV_PART_MAIN);
+    lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x00cc66),LV_PART_INDICATOR|LV_STATE_CHECKED);
+    lv_obj_align(save_switch,LV_ALIGN_TOP_RIGHT,0,0);
+    save_value=lv_label_create(row);
+    lv_obj_set_style_text_font(save_value,&lv_font_montserrat_20,0);
+    lv_obj_set_style_text_color(save_value,lv_color_hex(0x00aa00),0);
+    lv_obj_align(save_value,LV_ALIGN_TOP_RIGHT,-80,6);
+    save_hint=lv_label_create(row);
+    lv_obj_set_width(save_hint,380);
+    lv_obj_set_style_text_font(save_hint,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(save_hint,lv_color_hex(0xbac8d4),0);
+    lv_obj_align(save_hint,LV_ALIGN_TOP_LEFT,0,42);
+    auto* details=lv_label_create(row);
+    lv_obj_set_width(details,380);
+    lv_obj_set_style_text_font(details,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(details,lv_color_hex(0xe0eaf0),0);
+    lv_label_set_text_static(details,
+        "On allows light sleep between tasks\n"
+        "after 15 idle minutes with the screen off.\n"
+        "Wi-Fi can stay connected. Panel, GPS\n"
+        "and busy tools keep the watch awake.\n"
+        "Choose 60 or 300 secs for Screen Off\n"
+        "Idle Timer to allow light sleep.\n\n"
+        "For deep sleep, hold Power for 3 sec,\n"
+        "then release. Wi-Fi and GPS turn off.\n"
+        "Hold Power or Back for 3 sec to wake.");
+    lv_obj_align(details,LV_ALIGN_TOP_LEFT,0,70);
+    lv_obj_add_flag(details,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(title,toggle_power_save_help,LV_EVENT_CLICKED,details);
+    refresh_power_save();
+    lv_obj_add_event_cb(save_switch,on_power_save_changed,LV_EVENT_VALUE_CHANGED,nullptr);
+}
+#endif
 static void refresh_idle_dropdowns(){
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    refresh_power_save();
+#endif
     lv_dropdown_set_selected(screenoff_dropdown,idle_index(power_get_screenoff_timeout(),SCREENOFF_TIMEOUT_MS));
     lv_dropdown_set_selected(autolock_dropdown,idle_index(power_get_autolock_timeout(),AUTOLOCK_TIMEOUT_MS));
 }
@@ -177,6 +275,9 @@ static void on_screenoff_timeout_changed(lv_event_t *) {
     uint32_t idx=lv_dropdown_get_selected(screenoff_dropdown);
     if(idx>=3)idx=0;
     power_set_screenoff_timeout(SCREENOFF_TIMEOUT_MS[idx],millis());
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    refresh_power_save();
+#endif
     if(!g_loading)save_idle_preference("screenoff",SCREENOFF_TIMEOUT_MS[idx]);
     settings_save_to_sd();
 }
@@ -801,6 +902,9 @@ void settings_screen_create()
     lv_obj_add_event_cb(motion_wake_switch, on_motion_wake_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(motion_wake_switch, LV_ALIGN_RIGHT_MID, 0, 0);
 
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+    create_power_save_row();
+#endif
     // Date & Time is a system tool, also reachable from Tools.
     manager_row("Date & Time",900,[](lv_event_t*){date_time_screen_show_from_settings();});
 
@@ -947,6 +1051,9 @@ void settings_screen_load()
     uint32_t saved_off=UINT32_MAX,saved_lock=UINT32_MAX;
     Preferences p;
     if(p.begin("watchidle",true)){
+#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
+        power_set_save_enabled(p.getUInt("powersave",0)==1);
+#endif
         saved_off=p.getUInt("screenoff",UINT32_MAX);
         saved_lock=p.getUInt("autolock",UINT32_MAX);
         p.end();

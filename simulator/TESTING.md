@@ -58,24 +58,24 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 
 ## Power-off and wake
 
-- Hold the physical Power/crown button for five seconds. The display goes
+- Hold the physical Power/crown button for three seconds. The display goes
   black and touch navigation is locked; release to complete deep sleep.
-- Touch, Back, motion, timers and USB insertion are not configured as wake
-  sources. A new five-second hold of Power boots the watch; shorter taps remain off. Check on battery and
+- Touch, motion, timers and USB insertion are not configured as wake
+  sources. A new three-second hold of Power or Back boots the watch; shorter taps remain off. Check on battery and
   when connected to USB, and verify the RTC retains time.
 - Short Power clicks still use the original screen routes. The PMIC emergency
-  hardware cutoff is configured for ten seconds (release after the five-second
+  hardware cutoff is configured for ten seconds (release after the three-second
   blanking threshold for normal deep sleep).
 - Eject USB mass storage on the computer before powering off to avoid losing
   host-cached writes. The watch stops local recording and logging before SD
   unmount. The library's hardware shutdown sequence may take a few seconds.
-- On desktop, hold F2 (or the onscreen Power button) for five seconds, release,
-  and hold Power or Back (F3) for five seconds to see a simulated boot. F4/F5, touch and the debug
+- On desktop, hold F2 (or the onscreen Power button) for three seconds, release,
+  and hold Power or Back (F3) for three seconds to see a simulated boot. F4/F5, touch and the debug
   hardware display toggle cannot wake deep sleep. The desktop models the UI
   and wake policy, not physical current draw or a complete MCU memory reset.
 - `power_button_hold` tests timing boundaries, repeat edges and timer wrap;
   `power_manager_shutdown` tests shared state transitions. The SDL end-to-end
-  test also holds the simulated physical button and verifies five-second Power/Back wake.
+  test also holds the simulated physical button and verifies three-second Power/Back wake.
 
 ## Screen-off timer and wake
 - Settings > Screen Off Idle Timer: 60 secs (default), 300 secs, Never. Auto Lock Idle Timer: 300 secs (default), 3600 secs, Never.
@@ -86,7 +86,7 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
   the active screen when unlocked; when PIN-locked, the keypad opens directly. The wake press is not also a navigation click.
 - The screen-off timer does not suspend background services. The reusable
   lightsleep() path also wakes on either physical button, or touch while PIN-locked; a pending lock deadline wakes the MCU without lighting the display.
-- Verify physical five-second wake qualification on battery and USB: the PMIC
+- Verify physical three-second wake qualification on battery and USB: the PMIC
   wakes the MCU on the press edge, but the screen stays dark until the hold
   qualifies. A short tap returns to deep sleep without normal boot.
 
@@ -101,7 +101,7 @@ opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 - After correct entry the watch returns to its clock with the gray indicator.
   PIN lock is separate from the temporary sleep input block.
 - The screen-off timer still runs while locked; it discards partial PIN digits.
-  The keypad shows live local time using the watch clock format. Back toggles between the keypad and protected watch face; leaving the keypad discards partial digits. Short Power blanks the keypad. Touch, Power or Back wakes directly to the keypad without entering a digit. A five-second shutdown remains available.
+  The keypad shows live local time using the watch clock format. Back toggles between the keypad and protected watch face; leaving the keypad discards partial digits. Short Power blanks the keypad. Touch, Power or Back wakes directly to the keypad without entering a digit. A three-second shutdown remains available.
   Internal NVS retains the lock across a reboot (desktop NVS is session-only).
 - `pin_lock_authentication` and the SDL end-to-end test exercise these flows.
 
