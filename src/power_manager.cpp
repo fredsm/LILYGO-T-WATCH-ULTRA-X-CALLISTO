@@ -39,6 +39,7 @@
 #include "power_hold.h"
 #include "power_lifecycle.h"
 #include "radio_manager.h"
+#include "radio_power.h"
 #include "mouse_hid.h"
 #include "audio_manager.h"
 #include "storage_manager.h"
@@ -126,41 +127,12 @@ struct CpuGuard {};
 #endif
 
 PowerOptions options;
-bool modem_active=false;
 bool save_enabled=false;
 bool idle_allowed=false;
-// Only borrow modem sleep for an idle station. The Arduino preference stays
-// untouched, so a new driver instance starts with its owner's original policy.
-bool modem_borrowed=false;
-bool modem_sleep(bool enable){
-    if(!enable && !modem_borrowed)return true;
-    if(radio_control_driver_busy())return false;
-    RadioTransition transition;
-    if(!transition)return false;
-    if(WiFi.getMode()!=WIFI_STA){modem_borrowed=false;return !enable;}
-    if(enable && (radio_session_active()!=RadioSession::None || radio_job_busy() ||
-                  !radio_mode_allows(RadioKind::Wifi) || WiFi.status()!=WL_CONNECTED))return false;
-#ifdef TWATCH_SIMULATOR
-    if(enable && !WiFi.modem_sleep)modem_borrowed=true;
-    WiFi.modem_sleep=enable;
-#else
-    wifi_ps_type_t current;
-    if(esp_wifi_get_ps(&current)!=ESP_OK)return false;
-    if(enable && current==WIFI_PS_NONE){
-        if(esp_wifi_set_ps(WIFI_PS_MIN_MODEM)!=ESP_OK)return false;
-        modem_borrowed=true;
-    }else if(!enable && current==WIFI_PS_MIN_MODEM){
-        if(esp_wifi_set_ps(WIFI_PS_NONE)!=ESP_OK)return false;
-    }
-#endif
-    if(!enable)modem_borrowed=false;
-    return true;
-}
-bool allow_idle(bool allow){
-    if(!allow)modem_active=false;
-    if(!allow && !modem_sleep(false)){idle_allowed=false;return false;}
-    idle_allowed=allow;
-    return true;
+bool restore_idle(RadioPowerReason why=RadioPowerReason::Input){
+    idle_allowed=false;
+    wifi_manager_idle_link(false,millis());
+    return radio_power_request(RadioKind::Wifi,RadioPowerAction::Restore,why);
 }
 
 bool valid_cpu_frequency(uint32_t mhz) {
@@ -491,21 +463,24 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
 PowerOptions power_options(){return options;}
 void power_set_options(const PowerOptions& value){
     if(!PowerOptions::valid(value.minutes))return;
-    allow_idle(false);
+    restore_idle();
     options=value;
 }
+PowerMode power_mode(){return lifecycle.mode();}
 bool power_save_enabled(){return save_enabled;}
-bool power_idle_allowed(){return idle_allowed;}
+bool power_idle_allowed(){return idle_allowed && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
     if(!enabled){
-        allow_idle(false);
+        lifecycle.saving(false,millis());
+        restore_idle(RadioPowerReason::Disabled);
         lifecycle.observe(0,millis());
         lifecycle.idle_blocked(0);
     }
     save_enabled=enabled;
 }
 void power_note_activity(uint32_t now) {
-    allow_idle(false);
+    restore_idle();
+    lifecycle.saving(false,now);
     last_input = last_activity = now;
 }
 bool power_note_display_activity(uint32_t now, uint32_t inactive_ms) {
@@ -532,31 +507,37 @@ PowerLifecycleStats power_lifecycle_stats(){
     auto s=lifecycle.snapshot(now);
     s.next=next_wake(now);
     const auto elapsed=uint32_t(now-last_activity);
-    s.idle_remaining=elapsed>=options.delay()?0:options.delay()-elapsed;
-    s.modem=modem_active;s.slow=idle_allowed;s.gps_owners=gps_manager_owners();
-    const auto job=radio_manager_stats().job;
+    s.idle_remaining=!save_enabled || elapsed>=options.delay()?0:options.delay()-elapsed;
+    const auto wifi=radio_power_status(RadioKind::Wifi);
+    s.modem=wifi.state==RadioPowerState::Reduced;
+    s.wifi_state=radio_power_state(wifi.state);
+    s.wifi_reason=radio_power_reason(wifi.reason);
+    s.wifi_last_wake=radio_power_reason(wifi.last_wake);
+    s.wifi_reductions=wifi.reductions;
+    s.wifi_restores=wifi.restores;
+    s.wifi_failures=wifi.failures;
+    s.wifi_reconnects=wifi.reconnects;
+    s.wifi_reduced_ms=wifi.reduced_ms;
+    s.slow=power_idle_allowed();s.gps_owners=radio_power_status(RadioKind::Gps).owners;
     // Manager leases are the source of truth. Never acquire a radio just to
     // report it. Include simultaneous consumers even when Panel is running.
     auto add=[&](const char* name){
         const auto used=strlen(s.owners);
         snprintf(s.owners+used,sizeof(s.owners)-used,"%s%s",used?", ":"",name);
     };
-    if(webpanel_is_running() || radio_session_active()==RadioSession::Panel)add("Panel");
-    else if(radio_session_active()!=RadioSession::None)add("Radio session");
+    if(wifi.panel)add("Panel");
+    else if(wifi.session!=RadioSession::None)add("Radio session");
     if(usb_sd_is_running())add("USB SD");
-    if(job!=RadioJob::None)add(radio_job_name(job));
-    if(radio_control_powered(RadioKind::Wifi))add(s.modem?"Wi-Fi (modem sleep)":"Wi-Fi");
-    if(radio_control_powered(RadioKind::Bluetooth))add(s.slow?"Bluetooth (idle)":"Bluetooth");
-    switch(nfc_reader_owner()){
-        case NfcOwner::Reader:add("NFC reader");break;
-        case NfcOwner::Writer:add("NFC writer");break;
-        case NfcOwner::Mifare:add("NFC MIFARE");break;
-        case NfcOwner::Emulator:add("NFC emulator");break;
-        default:if(nfc_reader_powered())add("NFC");break;
-    }
+    if(wifi.job!=RadioJob::None)add(radio_job_name(wifi.job));
+    if(wifi.powered)add(s.modem?"Wi-Fi (modem sleep)":"Wi-Fi");
+    const auto ble=radio_power_status(RadioKind::Bluetooth);
+    if(ble.powered)add(s.slow?"Bluetooth (idle)":ble.consumer);
+    const auto nfc=radio_power_status(RadioKind::Nfc);
+    if(nfc.powered)add(nfc.consumer);
     for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
         if(s.gps_owners&(1u<<i))add(gps_manager_client_name(GpsClient(i)));
-    if(sx1262_powered())add("LoRa");
+    const auto lora=radio_power_status(RadioKind::LoRa);
+    if(lora.powered)add(lora.consumer);
     if(!audio_idle())add("Audio");
     if(!storage_idle())add("Storage");
     if(!*s.owners)add("None");
@@ -622,7 +603,7 @@ void screenoff() {
 
 static void resume_display(bool motion) {
     if (!off || power_shutting_down()) return;
-    allow_idle(false);
+    restore_idle();
     // Switch while the display is still blank so a previously open tool
     // cannot flash on wake. Locked motion shows the protected clock.
     if(motion){
@@ -663,6 +644,7 @@ void power_alert_wake(){
 }
 
 void power_init() {
+    radio_power_init();
     // Resuming light sleep must not overwrite a temporary runtime override.
     if (!cpu_initialized) {
 #ifndef TWATCH_SIMULATOR
@@ -830,7 +812,7 @@ bool controllers_down(){
 #endif
 }
 void lightsleep(){
-    if(!allow_idle(false)){lifecycle.idle_blocked(BlockDriver);return;}
+    if(!restore_idle()){lifecycle.idle_blocked(BlockDriver);return;}
     if(power_shutting_down() || light_asleep)return;
     // Retentive sleep: never call the vendor lightSleep(), which unmounts
     // SD and re-enables GPS/NFC unconditionally after wake.
@@ -946,8 +928,8 @@ void poweroff(){deepsleep();}
 void deepsleep(){
     // Driver teardown discards the temporary setting. A failed Wi-Fi
     // restore must not block manual shutdown.
-    modem_borrowed=false;
-    if(!allow_idle(false))return;
+    idle_allowed=false;
+    wifi_manager_cancel_idle_retry();
     if(asleep||radio_control_driver_busy())return;
     const auto now=millis();
     if(lifecycle.stage()<PowerStage::Stopping){
@@ -1306,9 +1288,11 @@ void power_tick(uint32_t now, bool check_idle) {
         screenoff();
     }
     if (requested) { poweroff(); return; }
-    if(check_idle && !off && !hold.down() && screenoff_timeout &&
-       uint32_t(now-last_activity)>=screenoff_timeout){
-        screenoff();lifecycle.screen(true,now);last_idle_attempt=now;
+    if(check_idle && !off && !hold.down() &&
+       IdleSleepPolicy::should_blank(now,last_activity,screenoff_timeout,save_enabled,options.delay())){
+        screenoff();lifecycle.screen(true,now);
+        // Evaluate radio savings immediately. CPU sleep still waits for display drain.
+        last_idle_attempt=now-500;
     }
     if(check_idle && !hold.down())apply_idle_lock(now);
 #ifndef TWATCH_SIMULATOR
@@ -1331,19 +1315,36 @@ void power_tick(uint32_t now, bool check_idle) {
             const auto sample=status_cache_snapshot();
             if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
         }
-        if(!save_enabled || !off){allow_idle(false);return;}
+        if(!save_enabled || !off){restore_idle();return;}
         // A Panel session holds the watch awake even between requests.
-        const bool session=webpanel_is_running() || radio_session_active()!=RadioSession::None;
+        const auto owner=radio_session_active();
+        const bool panel=webpanel_is_running() || owner==RadioSession::Panel;
+        const bool session=panel || owner!=RadioSession::None;
         const bool usb=usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending();
         const bool job=radio_job_busy() || radio_control_driver_busy() ||
                        scan_radio_running() || api_client_running();
-        if(!IdleSleepPolicy::due(now,last_activity,off,screenoff_timeout!=0,
-                                 hold.down() || power_shutting_down() || usb || job,session,options.delay())){
+        const bool eligible=IdleSleepPolicy::due(now,last_activity,save_enabled,options.delay()) &&
+                            !hold.down() && !power_shutting_down();
+        // Background jobs borrow full performance without resetting user inactivity.
+        lifecycle.saving(eligible && !panel && !usb,now);
+        if(!eligible || usb || job || session){
             const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
-                (session?(webpanel_is_running() || radio_session_active()==RadioSession::Panel?
-                    BlockPanel:BlockRadio):0u);
-            const bool eligible=screenoff_timeout && uint32_t(now-last_activity)>=options.delay();
-            const uint32_t blocks=(eligible?busy:0u) | (allow_idle(false)?0u:BlockDriver);
+                (panel?BlockPanel:session?BlockRadio:0u);
+            idle_allowed=false;
+            // LAN Panel shares the station without an AP session lease.
+            // Jobs also wake an already reduced station at admission, before I/O.
+            bool ok=true;
+            if(eligible && options.wifi && (session || job) && !radio_control_driver_busy()){
+                wifi_manager_idle_link(false,now);
+                const auto why=(busy&BlockPanel)?RadioPowerReason::Panel:
+                    session?RadioPowerReason::Session:RadioPowerReason::Job;
+                static uint32_t last_demand=0;
+                if(busy!=(lifecycle.blockers()&~BlockDriver) || uint32_t(now-last_demand)>=500){
+                    last_demand=now;
+                    ok=radio_power_request(RadioKind::Wifi,RadioPowerAction::Performance,why);
+                }else ok=!(lifecycle.blockers()&BlockDriver);
+            }else ok=restore_idle(usb?RadioPowerReason::Usb:RadioPowerReason::Input);
+            const uint32_t blocks=(eligible?busy:0u) | (ok?0u:BlockDriver);
             if(blocks!=lifecycle.blockers()){
                 lifecycle.observe(blocks,now);
                 lifecycle.idle_blocked(blocks);
@@ -1359,7 +1360,7 @@ void power_tick(uint32_t now, bool check_idle) {
             if(storage_idle() && !storage_needs_remount())blockers&=~BlockStorage;
         }
         if(radio_control_driver_busy()){
-            allow_idle(false);
+            restore_idle();
             lifecycle.observe(BlockJob,now);
             lifecycle.idle_blocked(BlockJob);
             return;
@@ -1373,9 +1374,11 @@ void power_tick(uint32_t now, bool check_idle) {
             if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
             return;
         }
-        if(!options.light)blockers|=BlockPolicy;
-        const bool ok=modem_sleep(decision.modem);
-        modem_active=decision.modem && ok;
+        const bool ok=radio_power_request(RadioKind::Wifi,
+            decision.modem?RadioPowerAction::Reduce:RadioPowerAction::Restore,
+            decision.modem?RadioPowerReason::Idle:RadioPowerReason::Normal);
+        wifi_manager_idle_link(ok && options.wifi && mode==WIFI_STA &&
+            !(blockers&(BlockUsb|BlockPanel|BlockJob|BlockDriver|BlockAddon)),now);
         idle_allowed=decision.slow && ok;
         if(!ok)blockers|=BlockDriver;
         lifecycle.observe(blockers,now);

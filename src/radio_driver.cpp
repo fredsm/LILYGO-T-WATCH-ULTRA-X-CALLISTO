@@ -1,6 +1,7 @@
 // Linker wrappers around shared controller lifecycle calls, not packet handling.
 #ifndef TWATCH_SIMULATOR
 #include "radio_manager.h"
+#include "radio_power.h"
 #include "memory_manager.h"
 #include <esp_wifi.h>
 #include <esp_bt.h>
@@ -36,8 +37,22 @@ extern "C" esp_err_t __wrap_##name(arg_type arg){ \
 }
 WRAP1(esp_wifi_init,WifiUp,const wifi_init_config_t*)
 WRAP0(esp_wifi_start,WifiUp)
-WRAP0(esp_wifi_stop,WifiDown)
-WRAP0(esp_wifi_deinit,WifiDown)
+extern "C" esp_err_t __real_esp_wifi_stop(void);
+extern "C" esp_err_t __wrap_esp_wifi_stop(void){
+    return guarded(RadioAction::WifiDown,"esp_wifi_stop",[]{
+        auto result=__real_esp_wifi_stop();
+        if(result==ESP_OK)radio_power_wifi_stopped();
+        return result;
+    });
+}
+extern "C" esp_err_t __real_esp_wifi_deinit(void);
+extern "C" esp_err_t __wrap_esp_wifi_deinit(void){
+    return guarded(RadioAction::WifiDown,"esp_wifi_deinit",[]{
+        auto result=__real_esp_wifi_deinit();
+        if(result==ESP_OK)radio_power_wifi_stopped();
+        return result;
+    });
+}
 extern "C" esp_err_t __real_esp_wifi_set_mode(wifi_mode_t);
 extern "C" esp_err_t __wrap_esp_wifi_set_mode(wifi_mode_t mode){
     return guarded(mode==WIFI_MODE_NULL?RadioAction::WifiDown:RadioAction::WifiUp,"esp_wifi_set_mode",

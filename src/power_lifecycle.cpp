@@ -13,7 +13,7 @@ void PowerLifecycle::sample_battery(uint32_t at,int percent,bool charging){
 }
 void power_blocks(char* out,unsigned size,uint32_t mask,const uint64_t* durations){
     static const char* const names[]={"Radio","Audio","SD","Display","SPI","I2C","Peripheral",
-        "Deadline","USB","Motion","IRQ","Driver","Add-on","Panel","Light sleep disabled","Radio job"};
+        "Deadline","USB","Motion","IRQ","Driver","Add-on","Panel","Reserved","Radio job"};
     if(!size)return;
     unsigned used=0;out[0]=0;
     for(unsigned i=0;i<16;++i){
@@ -32,8 +32,15 @@ void PowerLifecycle::observe(uint32_t blocks,uint32_t now){
     observed_=blocks;observed_at_=now;
     if(!(blocks&BlockPanel))stats_.prior_blocks=blocks;
 }
+void PowerLifecycle::saving(bool active,uint32_t now){
+    if(shutting_)return;
+    if(stats_.mode==PowerMode::Saving)stats_.saving_ms+=uint32_t(now-saving_at_);
+    stats_.mode=active?PowerMode::Saving:PowerMode::Awake;
+    saving_at_=now;
+}
 void PowerLifecycle::screen(bool off,uint32_t now){
     if(shutting_ || stats_.stage==PowerStage::LightSleep)return;
+    if(!off)saving(false,now);
     if(!off && observed_){observe(observed_,now);observed_=0;}
     stats_.stage=off?PowerStage::ScreenOff:PowerStage::Awake;
     stats_.blockers=0;
@@ -44,6 +51,7 @@ bool PowerLifecycle::idle_due(uint32_t now) const{
 }
 void PowerLifecycle::begin_shutdown(uint32_t now){
     if(shutting_)return;
+    saving(false,now);
     observe(0,now);
     shutting_=true;shutdown_at_=now;stats_.stage=PowerStage::Stopping;stats_.blockers=0;
 }
@@ -62,7 +70,7 @@ bool PowerLifecycle::advance(uint32_t blockers,uint32_t now){
         case PowerStage::Stopping:stats_.stage=PowerStage::FinalStorage;break;
         case PowerStage::FinalStorage:stats_.stage=PowerStage::Draining;break;
         case PowerStage::Draining:stats_.stage=PowerStage::Drivers;break;
-        case PowerStage::Drivers:stats_.stage=PowerStage::DeepSleep;stats_.shutdown_ms=elapsed;break;
+        case PowerStage::Drivers:stats_.mode=PowerMode::DeepSleep;stats_.stage=PowerStage::DeepSleep;stats_.shutdown_ms=elapsed;break;
         default:return false;
     }
     return true;
@@ -83,6 +91,7 @@ void PowerLifecycle::light_exit(uint32_t now,bool slept,WakeReason reason){
 void PowerLifecycle::reboot(){observed_=observed_at_=0;stats_=PowerLifecycleStats{};shutting_=false;off_at_=shutdown_at_=light_at_=0;}
 PowerLifecycleStats PowerLifecycle::snapshot(uint32_t now) const{
     auto s=stats_;
+    if(s.mode==PowerMode::Saving)s.saving_ms+=uint32_t(now-saving_at_);
     for(unsigned i=0;i<16;++i)
         if(observed_&(1u<<i))s.blocked_ms[i]+=uint32_t(now-observed_at_);
     s.shutdown_ms=shutdown_duration(now);
@@ -91,7 +100,7 @@ PowerLifecycleStats PowerLifecycle::snapshot(uint32_t now) const{
 const char* power_stage_name(PowerStage stage){
     switch(stage){
         case PowerStage::ScreenOff:return "Screen off";
-        case PowerStage::LightSleep:return "Light sleep";
+        case PowerStage::LightSleep:return "CPU asleep";
         case PowerStage::Stopping:return "Stopping workers";
         case PowerStage::FinalStorage:return "Final storage";
         case PowerStage::Draining:return "Draining";

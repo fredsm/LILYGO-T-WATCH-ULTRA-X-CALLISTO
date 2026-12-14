@@ -62,6 +62,20 @@ int main(){
     CHECK(!radio_control_pending(K::Wifi)&&!radio_control_powered(K::Wifi));
     CHECK(set_mode(K::Wifi,M::Auto));
     CHECK(!strcmp(radio_mode_name(M::Auto),"Auto"));
+    CHECK(wifi_manager_set_powered(true));
+    wifi_manager_idle_link(true,100);
+    wifi_manager_idle_link(true,30099);
+    CHECK(!radio_control_driver_busy() && wifi_manager_powered());
+    wifi_manager_idle_link(true,30100);
+    CHECK(radio_control_driver_busy());
+    WiFi.connected=true; // a late association wins before the worker executes
+    radio_control_tick();
+    CHECK(wifi_manager_powered() && wifi_manager_connected());
+    WiFi.connected=false;
+    wifi_manager_idle_link(true,31000);
+    wifi_manager_idle_link(true,61000);
+    radio_control_tick();
+    CHECK(!wifi_manager_powered() && radio_mode(K::Wifi)==M::Auto);
     // Network policy: separate from radio policy, local addresses, wire headers,
     // sanitized log metadata, bounded storage, and actual UI toggle/navigation.
     CHECK(!network_access_enabled()&&network_access_log_available());

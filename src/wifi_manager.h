@@ -43,3 +43,9 @@ enum class WifiTemporaryResult : uint8_t { Connected, Disabled, Busy, NoCredenti
 struct WifiTemporaryLease { RadioJob job=RadioJob::None; bool powered_here=false,connected_here=false; };
 WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease);
 void wifi_manager_close_temporary(WifiTemporaryLease& lease);
+
+// UI only. Bound reconnects for an existing auto-connect station while idle.
+void wifi_manager_idle_link(bool idle,uint32_t now);
+uint32_t wifi_manager_idle_retries();
+void wifi_manager_cancel_idle_retry();
+void wifi_manager_link_reset(); // driver/worker notification, no UI operations

@@ -1,5 +1,6 @@
 #include "screen_owner.h"
 #include "radio_control_ui.h"
+#include "radio_power.h"
 #include "wifi_manager.h"
 #include "network_access.h"
 #include "tool_policy.h"
@@ -275,7 +276,11 @@ static void on_refresh(lv_timer_t *)
     if(!wifi_screen_is_active())return;
     refresh_internet();
     radio_mode_refresh(power_sw,RadioKind::Wifi);
-    lv_label_set_text(radio_label,radio_control_status(RadioKind::Wifi));
+    const auto wifi=radio_power_status(RadioKind::Wifi);
+    if(radio_control_pending(RadioKind::Wifi) || (wifi.powered && wifi.mode==RadioMode::Off) ||
+       (!wifi.powered && wifi.mode==RadioMode::On))
+        lv_label_set_text(radio_label,radio_control_status(RadioKind::Wifi));
+    else lv_label_set_text_fmt(radio_label,"%s / %s",wifi.powered?"ON":"OFF",radio_power_state(wifi.state));
     const auto color=lv_color_hex(radio_control_pending(RadioKind::Wifi)?0xffcc44:radio_control_powered(RadioKind::Wifi)?0x00ff66:0xf0f4f8);
     if(lv_color_to_u32(lv_obj_get_style_text_color(radio_label,LV_PART_MAIN))!=lv_color_to_u32(color))lv_obj_set_style_text_color(radio_label,color,LV_PART_MAIN);
     if(radio_control_driver_busy())return;

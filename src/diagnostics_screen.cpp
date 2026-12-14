@@ -200,14 +200,20 @@ void refresh() {
         auto n=strlen(history_text);
         snprintf(history_text+n,sizeof(history_text)-n,"%s%d%%%s",i?" ":"",point.percent,point.charging?"+":"");
     }
-    const char* automatic=!power_save_enabled()?"Off":!power_get_screenoff_timeout()?"Paused (Never)":
-        p.slow || p.modem?"Active":"On";
-    report_format(power,"%s | Saving %s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
+    report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
+        "\nWi-Fi: %s (%s) | Last wake: %s"
+        "\nModem policy: %lu s | Idle/wake: %lu/%lu"
+        "\nReconnects: %lu | Policy errors: %lu"
         "\nBlocked since boot: %s\nNext: %s in %lu s\nLast wake: %s"
-        "\nLight sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast light sleep: %lu ms"
-        "\nTotal asleep: %lu s (%lu%%)\nBattery samples (+ charging): %s"
+        "\nCPU sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast CPU sleep: %lu ms"
+        "\nCPU asleep: %lu s (%lu%%)\nBattery samples (+ charging): %s"
         "\nLast shutdown drain: %lu ms\nShutdown waited for: %s",
-        power_stage_name(p.stage),automatic,(unsigned long)(p.idle_remaining/1000),p.owners,idle,times,
+        power_mode_name(p.mode),p.stage==PowerStage::Awake?"Screen on":power_stage_name(p.stage),
+        power_save_enabled()?"On":"Off",(unsigned long)(p.saving_ms/1000),
+        (unsigned long)(p.idle_remaining/1000),p.owners,idle,
+        p.wifi_state,p.wifi_reason,p.wifi_last_wake,(unsigned long)(p.wifi_reduced_ms/1000),
+        (unsigned long)p.wifi_reductions,(unsigned long)p.wifi_restores,
+        (unsigned long)p.wifi_reconnects,(unsigned long)p.wifi_failures,times,
         wake_name(p.next.reason),(unsigned long)(p.next.ms==UINT32_MAX?0:p.next.ms/1000),wake_name(p.last_wake),
         (unsigned long)p.light_entries,(unsigned long)p.light_wakes,(unsigned long)p.light_aborts,
         (unsigned long)p.last_light_ms,(unsigned long)(p.light_ms/1000),

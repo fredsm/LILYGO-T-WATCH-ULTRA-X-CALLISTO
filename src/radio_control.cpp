@@ -65,7 +65,7 @@ bool booting=false;
 bool usb_lora_was_on=false,usb_nfc_was_manual=false;
 // One transient worker, no persistent stack or queue. Only controller
 // lifecycle calls run here; screen/consumer cleanup remains on the UI owner.
-enum class DriverOp:uint8_t { WifiOn,WifiOff,BleOn,BleOff,BleAuto };
+enum class DriverOp:uint8_t { WifiOn,WifiOff,WifiIdle,BleOn,BleOff,BleAuto };
 enum class DriverState:uint8_t { Idle,Working,Ready };
 std::atomic<DriverState> driver_state{DriverState::Idle};
 DriverOp driver_op=DriverOp::WifiOff;
@@ -76,6 +76,13 @@ constexpr uint32_t driver_stack=6144;
 bool execute_driver(DriverOp op){
     switch(op){
         case DriverOp::WifiOn:return wifi_manager_apply_idle_power(true);
+        case DriverOp::WifiIdle:{
+            RadioTransition lock;
+            if(!lock || radio_mode(RadioKind::Wifi)!=RadioMode::Auto ||
+               wifi_manager_connected() || webpanel_is_running() || radio_manager_stats().suspended ||
+               radio_job_busy() || radio_session_active()!=RadioSession::None)return false;
+            return wifi_manager_apply_idle_power(false);
+        }
         case DriverOp::WifiOff:return wifi_manager_apply_idle_power(false);
         case DriverOp::BleOn:return bluetooth_manager_set_powered(true);
         case DriverOp::BleAuto:return bluetooth_manager_release_manual();
@@ -290,6 +297,13 @@ void radio_control_usb_resume(){
     if(usb_lora_was_on&&radio_mode_allows(RadioKind::LoRa))sx1262_power_acquire();
     if(usb_nfc_was_manual&&radio_mode_allows(RadioKind::Nfc))nfc_reader_set_powered(true);
     usb_lora_was_on=usb_nfc_was_manual=false;
+}
+bool radio_control_release_idle_wifi(){
+    if(!started || radio_mode(RadioKind::Wifi)!=RadioMode::Auto ||
+       radio_control_pending(RadioKind::Wifi) || radio_control_driver_busy() ||
+       radio_job_busy() || radio_session_active()!=RadioSession::None ||
+       webpanel_is_running() || wifi_beacon_active() || wifi_manager_connected())return false;
+    return dispatch_driver(RadioKind::Wifi,DriverOp::WifiIdle);
 }
 bool radio_control_driver_busy(){return driver_state.load(std::memory_order_acquire)==DriverState::Working;}
 bool radio_control_pending(RadioKind k){

@@ -612,10 +612,13 @@ int main(){
     // Strict same-build checks, corruption rejection, and actual restore with PIN.
     CHECK(panel_api_dispatch(false,"/api/status","").body.find(TWATCH_FW_VERSION)!=std::string::npos);
     auto memory_status=panel_api_dispatch(false,"/api/status","").body;
+    CHECK(memory_status.find("\"power_mode\":\"Awake\"")!=std::string::npos);
+    CHECK(memory_status.find("\"power_state\"")!=std::string::npos);
+    CHECK(memory_status.find("\"save_light\"")==std::string::npos);
     for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
         CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
-    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_owners","last_wake","next_wake","light_seconds"})
+    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","wifi_power_state","wifi_last_wake","wifi_modem_policy_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
         CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);

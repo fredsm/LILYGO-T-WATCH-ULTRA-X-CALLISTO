@@ -6,6 +6,9 @@
 #include "../../src/audio_manager.h"
 #include "../../src/storage_manager.h"
 #include "../../src/radio_manager.h"
+#include "../../src/radio_power.h"
+#include "../../src/wifi_manager.h"
+#include "../../src/wifi_creds.h"
 #include "../../src/alarm.h"
 #include "../../src/timer_screen.h"
 #include "../../src/stopwatch_screen.h"
@@ -141,10 +144,23 @@ int main() {
     CHECK(std::strstr(lv_label_get_text(hint),"15 idle minutes"));
     CHECK(!settings_panel_set("save_minutes",12));
     CHECK(!settings_panel_set("save_poll",2));
-    CHECK(settings_panel_set("save_minutes",5) && settings_panel_set("save_light",0));
+    CHECK(!settings_panel_set("save_light",0));
+    CHECK(settings_panel_set("save_minutes",5) && settings_panel_set("save_poll",0));
     settings_screen_load();
-    CHECK(power_options().minutes==5 && !power_options().light);
-    CHECK(settings_panel_set("save_minutes",15) && settings_panel_set("save_light",1));
+    CHECK(power_options().minutes==5 && !power_options().polling);
+    CHECK(settings_panel_set("save_minutes",15) && settings_panel_set("save_poll",1));
+    WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
+    CHECK(settings_panel_set("save_wifi",0));
+    power_set_screenoff_timeout(0,100);
+    power_tick(900099);
+    CHECK(!power_screen_off() && power_mode()==PowerMode::Awake);
+    power_tick(900100);
+    CHECK(power_screen_off() && !power_is_asleep() && power_mode()==PowerMode::Saving);
+    CHECK(power_get_screenoff_timeout()==0 && WiFi.connected && !WiFi.modem_sleep);
+    screenon();
+    CHECK(settings_panel_set("save_wifi",1));
+    CHECK(power_mode()==PowerMode::Awake && power_get_screenoff_timeout()==0);
+    power_set_screenoff_timeout(60000,100);
     const auto cpu=getCpuFrequency();
     WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
     power_note_activity(100);
@@ -154,28 +170,79 @@ int main() {
     power_tick(900100);
     CHECK(power_idle_allowed() && !power_is_asleep() && WiFi.getMode()==WIFI_STA);
     CHECK(WiFi.modem_sleep && WiFi.connected);
+    const auto idle_wifi=radio_power_status(RadioKind::Wifi);
+    CHECK(idle_wifi.powered && idle_wifi.can_reduce && !idle_wifi.can_suspend);
+    CHECK(idle_wifi.state==RadioPowerState::Reduced && idle_wifi.mode==RadioMode::Auto);
+    CHECK(!radio_power_request(RadioKind::Gps,RadioPowerAction::Suspend,RadioPowerReason::Idle));
     CHECK(gps_manager_acquire(GpsClient::Manual));
     power_tick(900600);
+    CHECK(power_mode()==PowerMode::Saving);
     CHECK(!power_idle_allowed() && WiFi.modem_sleep && gps_manager_powered());
     gps_manager_release(GpsClient::Manual);
     CHECK(radio_session_begin(RadioSession::Panel));
+    CHECK(!WiFi.modem_sleep && WiFi.connected);
+    CHECK(radio_power_status(RadioKind::Wifi).last_wake==RadioPowerReason::Panel);
     power_tick(900601);
+    CHECK(power_mode()==PowerMode::Awake);
     CHECK(!power_idle_allowed() && !WiFi.modem_sleep);
     radio_session_end(RadioSession::Panel);
     power_tick(901100);
+    CHECK(power_mode()==PowerMode::Saving);
     CHECK(power_idle_allowed() && getCpuFrequency()==cpu);
-    WiFi.mode(WIFI_MODE_AP);
+    // Even a complete job between two UI ticks must get full performance.
+    WifiTemporaryLease lease;
+    CHECK(wifi_manager_open_temporary(RadioJob::Weather,lease)==WifiTemporaryResult::Connected);
+    CHECK(!WiFi.modem_sleep && !power_idle_allowed() && WiFi.connected);
+    CHECK(radio_power_status(RadioKind::Wifi).last_wake==RadioPowerReason::Job);
+    wifi_manager_close_temporary(lease);
     power_tick(901600);
+    CHECK(WiFi.modem_sleep && WiFi.connected && power_idle_allowed());
+    WiFi.mode(WIFI_MODE_AP);
+    power_tick(902100);
     CHECK(!power_idle_allowed());
     WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
     CHECK(radio_job_begin(RadioJob::TimeSync));
-    power_tick(902100);
+    power_tick(902600);
+    CHECK(power_mode()==PowerMode::Saving);
     CHECK(!power_idle_allowed());
     radio_job_end(RadioJob::TimeSync);
-    power_tick(902600);
+    power_tick(903100);
     CHECK(power_idle_allowed());
     screenon();
     CHECK(!power_idle_allowed() && WiFi.getMode()==WIFI_STA && !WiFi.modem_sleep);
+    // Preserve a driver's stronger preference through a job and a wake.
+    WiFi.modem_max=true;WiFi.modem_sleep=true;
+    CHECK(radio_power_request(RadioKind::Wifi,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(WiFi.modem_max);
+    CHECK(radio_job_begin(RadioJob::TimeSync));
+    CHECK(!WiFi.modem_sleep);
+    radio_job_end(RadioJob::TimeSync);
+    power_note_activity(millis());
+    CHECK(WiFi.modem_sleep && WiFi.modem_max);
+    WiFi.setSleep(false);
+    WiFi.fail_power_change=true;
+    CHECK(!radio_power_request(RadioKind::Wifi,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(radio_power_status(RadioKind::Wifi).failures && WiFi.connected && !WiFi.modem_sleep);
+    WiFi.fail_power_change=false;
+    // Retry an opted-in link after 15, then 30 seconds, including millis wrap.
+    CHECK(wifi_creds_set_autoconnect(true,false));
+    WiFi.setAutoReconnect(true);
+    const uint32_t lost=UINT32_MAX-1000;
+    const auto retries=WiFi.reconnect_calls;
+    wifi_manager_idle_link(true,lost-1);
+    CHECK(!WiFi.getAutoReconnect());
+    WiFi.connected=false;
+    wifi_manager_idle_link(true,lost);
+    wifi_manager_idle_link(true,lost+14999u);
+    CHECK(WiFi.reconnect_calls==retries);
+    wifi_manager_idle_link(true,lost+15000u);
+    wifi_manager_idle_link(true,lost+44999u);
+    CHECK(WiFi.reconnect_calls==retries+1);
+    wifi_manager_idle_link(true,lost+45000u);
+    CHECK(WiFi.reconnect_calls==retries+2);
+    CHECK(wifi_creds_set_autoconnect(false,false));
+    wifi_manager_idle_link(true,lost+105000u);
+    CHECK(WiFi.reconnect_calls==retries+2 && !WiFi.getAutoReconnect());
     WiFi.mode(WIFI_OFF);
     CHECK(bluetooth_manager_set_powered(true));
     power_note_activity(1000000);
@@ -187,8 +254,10 @@ int main() {
     CHECK(!power_is_asleep() && gps_manager_powered());
     gps_manager_release(GpsClient::Manual);
     CHECK(usb_sd_start());power_tick(1901000);
+    CHECK(power_mode()==PowerMode::Awake);
     CHECK(!power_idle_allowed() && !power_is_asleep());usb_sd_stop();
     power_tick(1901500);
+    CHECK(power_mode()==PowerMode::Saving);
     CHECK(power_is_asleep() && power_lifecycle_stats().stage==PowerStage::LightSleep);
     CHECK(power_motion_wake(1901501) && lv_screen_active()==sim::create_clock());
     CHECK(!power_is_asleep() && !power_screen_off());
@@ -229,6 +298,7 @@ int main() {
     CHECK(sim::hardware.watch.display_on());
     power_button_up(9100);power_tick(9899);CHECK(!power_is_asleep());
     power_tick(9900);CHECK(power_is_asleep() && !sim::hardware.watch.display_on());
+    CHECK(power_mode()==PowerMode::DeepSleep);
     CHECK(!gps_manager_powered() && WiFi.getMode()==WIFI_OFF);
     CHECK(!power_motion_wake(15000) && power_is_asleep());
     power_tick(20000);CHECK(power_is_asleep());

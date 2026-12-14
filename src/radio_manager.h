@@ -30,6 +30,10 @@ struct RadioStats {
     uint32_t failure_free = 0, failure_largest = 0;
 };
 void radio_manager_init();
+// Called under RadioTransition, outside the metadata spinlock. A power hint
+// may adjust an existing station but must never start a driver or touch UI.
+using RadioDemandHook=void(*)(RadioJob,RadioSession);
+void radio_set_demand_hook(RadioDemandHook hook);
 void radio_clear_failure();
 void radio_note_failure(RadioFailure reason, const char* stage, int32_t error=0);
 const char* radio_failure_name(RadioFailure reason);

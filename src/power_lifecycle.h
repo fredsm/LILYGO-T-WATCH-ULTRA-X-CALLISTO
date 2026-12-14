@@ -1,6 +1,12 @@
 #pragma once
 #include <stdint.h>
 
+// Operating mode is independent of display and driver transitions.
+enum class PowerMode : uint8_t { Awake, Saving, DeepSleep };
+inline const char* power_mode_name(PowerMode mode){
+    return mode==PowerMode::Saving?"Power Saving":mode==PowerMode::DeepSleep?"Deep Sleep":"Awake";
+}
+
 // UI-owned state machine. A poll never waits for a resource; the caller
 // requests shutdown once, then checks acknowledgement on later UI ticks.
 enum class PowerStage : uint8_t { Awake, ScreenOff, LightSleep, Stopping, FinalStorage, Draining, Drivers, DeepSleep };
@@ -9,7 +15,7 @@ enum PowerBlock : uint32_t {
     BlockDisplay=1u<<3, BlockSpi=1u<<4, BlockI2c=1u<<5,
     BlockPeripheral=1u<<6, BlockDeadline=1u<<7, BlockUsb=1u<<8,
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
-    BlockPanel=1u<<13, BlockPolicy=1u<<14, BlockJob=1u<<15
+    BlockPanel=1u<<13, BlockJob=1u<<15
 };
 enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed };
 inline const char* wake_name(WakeReason reason){
@@ -40,7 +46,7 @@ inline void plan_daily_alarm(WakePlan& plan,int hour,int minute,int second,
 }
 struct PowerOptions {
     uint32_t minutes=15;
-    bool light=true, polling=true, wifi=true, bluetooth=true;
+    bool polling=true, wifi=true, bluetooth=true;
     static constexpr bool valid(uint32_t m){
         return m==5 || m==15 || m==30 || m==60;
     }
@@ -57,10 +63,13 @@ struct IdleSleepPolicy {
     static constexpr bool can_reduce_polling(uint32_t blockers){
         return blockers && !(blockers & ~(BlockMotion|BlockRadio));
     }
-    static constexpr bool due(uint32_t now,uint32_t last,bool screen_off,bool timer_enabled,
-                    bool busy,bool session,uint32_t delay=delay_ms){
-        return screen_off && timer_enabled && !busy && !session &&
-               uint32_t(now-last)>=delay;
+    static constexpr bool due(uint32_t now,uint32_t last,bool enabled,uint32_t delay=delay_ms){
+        return enabled && uint32_t(now-last)>=delay;
+    }
+    // Never disables only the display timer. Preserve the saved preference.
+    static constexpr bool should_blank(uint32_t now,uint32_t last,uint32_t timeout,
+                                       bool enabled,uint32_t delay=delay_ms){
+        return (timeout && uint32_t(now-last)>=timeout) || due(now,last,enabled,delay);
     }
     // The radio manager retains ownership. Independent leases (e.g. GPS)
     // can veto CPU sleep without preventing an idle station saving power.
@@ -68,7 +77,7 @@ struct IdleSleepPolicy {
                                 bool station,bool bluetooth){
         PowerDecision d;
         if(blocks&(BlockPanel|BlockUsb|BlockJob|BlockDriver|BlockAddon))return d;
-        d.sleep=options.light && can_sleep(blocks,grace);
+        d.sleep=can_sleep(blocks,grace);
         d.modem=options.wifi && station;
         d.slow=options.polling && can_reduce_polling(blocks) &&
             (station || (bluetooth && options.bluetooth) || (!(blocks&BlockRadio) && (blocks&BlockMotion)));
@@ -81,10 +90,16 @@ struct PowerLifecycleStats {
     unsigned history_count=0;
     WakePlan next{};
     WakeReason last_wake=WakeReason::None;
-    uint64_t light_ms=0;
+    PowerMode mode=PowerMode::Awake;
+    uint64_t saving_ms=0, light_ms=0;
     uint32_t idle_remaining=0, prior_blocks=0, gps_owners=0;
     uint64_t blocked_ms[16]={};
     bool modem=false, slow=false;
+    const char* wifi_state="Inactive";
+    const char* wifi_reason="Normal";
+    const char* wifi_last_wake="Normal";
+    uint32_t wifi_reductions=0,wifi_restores=0,wifi_failures=0,wifi_reconnects=0;
+    uint64_t wifi_reduced_ms=0;
     char owners[160]={};
     PowerStage stage=PowerStage::Awake;
     uint32_t blockers=0, last_idle_blockers=0, shutdown_blockers=0, shutdown_ms=0,
@@ -94,6 +109,8 @@ struct PowerLifecycleStats {
 class PowerLifecycle {
 public:
     static constexpr uint32_t idle_grace_ms=5000;
+    PowerMode mode() const {return stats_.mode;}
+    void saving(bool active,uint32_t now);
     void screen(bool off,uint32_t now);
     bool idle_due(uint32_t now) const;
     void idle_blocked(uint32_t blockers){if(stats_.stage==PowerStage::ScreenOff){stats_.blockers=blockers;stats_.last_idle_blockers=blockers;}}
@@ -115,7 +132,7 @@ public:
     PowerLifecycleStats snapshot(uint32_t now) const;
 private:
     PowerLifecycleStats stats_{};
-    uint32_t off_at_=0, shutdown_at_=0, light_at_=0;
+    uint32_t saving_at_=0, off_at_=0, shutdown_at_=0, light_at_=0;
     uint32_t observed_at_=0, observed_=0;
     bool shutting_=false;
 };

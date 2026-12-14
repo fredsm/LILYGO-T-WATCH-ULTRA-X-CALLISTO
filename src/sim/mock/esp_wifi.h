@@ -1,5 +1,18 @@
 #pragma once
 #include "WiFi.h"
+enum wifi_ps_type_t { WIFI_PS_NONE, WIFI_PS_MIN_MODEM, WIFI_PS_MAX_MODEM };
+inline int esp_wifi_get_ps(wifi_ps_type_t* ps){
+    *ps=WiFi.modem_max?WIFI_PS_MAX_MODEM:WiFi.modem_sleep?WIFI_PS_MIN_MODEM:WIFI_PS_NONE;
+    return 0;
+}
+inline int esp_wifi_set_ps(wifi_ps_type_t ps){
+    if(WiFi.fail_power_change)return -1;
+    ++WiFi.power_changes;
+    WiFi.modem_sleep=ps!=WIFI_PS_NONE;
+    WiFi.modem_max=ps==WIFI_PS_MAX_MODEM;
+    return 0;
+}
+inline int esp_wifi_connect(){++WiFi.reconnect_calls;return 0;}
 enum {WIFI_IF_STA}; enum wifi_second_chan_t {WIFI_SECOND_CHAN_NONE};
 inline int esp_wifi_get_mode(wifi_mode_t* p){*p=WiFi.current;return 0;}
 inline int esp_wifi_get_mac(int,uint8_t* p){for(int i=0;i<6;++i)p[i]=i;return 0;}

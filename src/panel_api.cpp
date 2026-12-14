@@ -15,6 +15,7 @@
 #include "record_mirror.h"
 #include "webpanel.h"
 #include "radio_control.h"
+#include "radio_power.h"
 #include "network_access.h"
 #include "settings_screen.h"
 #include "power_manager.h"
@@ -183,8 +184,9 @@ PanelReply status(){
     number(s,"ui_stack",d.ui_stack);number(s,"memory_sample_ms",d.memory_sample_ms);flag(s,"memory_simulated",d.simulated);
     number(s,"core0",d.core0);number(s,"core1",d.core1);number(s,"cpu",d.cpu_mhz);
     number(s,"brightness",settings_get_brightness());number(s,"screenoff_ms",power_get_screenoff_timeout());
+    field(s,"power_mode",power_mode_name(power_mode()));
     number(s,"autolock_ms",power_get_autolock_timeout());flag(s,"internet",network_access_enabled());
-    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference","powersave","save_minutes","save_light","save_poll","save_wifi","save_ble"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
+    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference","powersave","save_minutes","save_poll","save_wifi","save_ble"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
     flag(s,"wifi_autoconnect",wifi_creds_autoconnect_enabled());
     field(s,"vault_storage",record_mirror::vault_store().status());field(s,"idwallet_storage",record_mirror::wallet_store().status());
     auto vs=record_mirror::vault_store().last_sync(),ws=record_mirror::wallet_store().last_sync();
@@ -192,7 +194,7 @@ PanelReply status(){
     flag(s,"vault_configured",vault::configured());number(s,"vault_state",static_cast<int>(vault::state()));
     char clock[24]={};if(c.clock_valid){struct tm local{};clock_screen_get_local_time(&local);strftime(clock,sizeof(clock),"%Y-%m-%dT%H:%M:%S",&local);}
     field(s,"clock_local",clock);s+=",\"radios\":[";
-    for(unsigned i=0;i<5;++i){if(i)s+=',';s+="{\"name\":";quote(s,names[i]);field(s,"mode",radio_mode_name(radio_mode(radios[i])));flag(s,"powered",radio_control_powered(radios[i]));flag(s,"pending",radio_control_pending(radios[i]));s+='}';}s+="]}";return r;
+    for(unsigned i=0;i<5;++i){if(i)s+=',';s+="{\"name\":";quote(s,names[i]);field(s,"mode",radio_mode_name(radio_mode(radios[i])));const auto status=radio_power_status(radios[i]);flag(s,"powered",status.powered);field(s,"power_state",radio_power_state(status.state));flag(s,"pending",radio_control_pending(radios[i]));s+='}';}s+="]}";return r;
 }
 PanelReply tools(){
     PanelReply r;auto& s=r.body;s="[";
@@ -279,7 +281,17 @@ PanelReply log_page(unsigned before){
     return r;
 }
 PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{\"reset\":";quote(s,d.reset_reason);number(s,"cpu_mhz",d.cpu_mhz);flag(s,"cpu_auto",cpuAutomaticEnabled());number(s,"max_ui_gap_ms",d.max_ui_gap_ms);number(s,"scroll_frames",d.scroll_frames);number(s,"scroll_gap_ms",d.scroll_gap_ms);number(s,"scroll_max_gap_ms",d.scroll_max_gap_ms);number(s,"scroll_slow_gaps",d.scroll_slow_gaps);number(s,"scroll_render_ms",d.scroll_render_ms);number(s,"scroll_max_render_ms",d.scroll_max_render_ms);number(s,"scroll_refresh_ms",d.scroll_refresh_ms);number(s,"scroll_max_refresh_ms",d.scroll_max_refresh_ms);number(s,"scroll_layout_ms",d.scroll_layout_ms);number(s,"scroll_max_layout_ms",d.scroll_max_layout_ms);number(s,"scroll_display_ms",d.scroll_display_ms);number(s,"scroll_max_display_ms",d.scroll_max_display_ms);number(s,"scroll_other_ms",d.scroll_other_ms);number(s,"scroll_max_other_ms",d.scroll_max_other_ms);number(s,"scroll_gap_samples",d.scroll_gap_samples);number(s,"handler_refresh_ms",d.handler_refresh_ms);number(s,"handler_max_refresh_ms",d.handler_max_refresh_ms);number(s,"handler_other_ms",d.handler_other_ms);number(s,"handler_max_other_ms",d.handler_max_other_ms);auto display=qspi_display_stats();number(s,"qspi_dma_band_bytes",QspiPipeline::capacity);number(s,"qspi_render_strip_limit_bytes",QspiPipeline::render_capacity);number(s,"qspi_flushes",display.flushes);number(s,"qspi_completed",display.completed);number(s,"qspi_dropped",display.dropped);number(s,"qspi_dropped_paused",display.dropped_paused);number(s,"qspi_dropped_unavailable",display.dropped_unavailable);number(s,"qspi_dropped_invalid",display.dropped_invalid);number(s,"qspi_dropped_failed",display.dropped_failed);number(s,"qspi_timeouts",display.timeouts);number(s,"qspi_errors",display.errors);number(s,"qspi_recoveries",display.recoveries);number(s,"qspi_max_submit_us",display.max_submit_us);number(s,"qspi_max_wait_us",display.max_wait_us);number(s,"qspi_max_transfer_us",display.max_transfer_us);number(s,"qspi_max_queue_to_reap_us",display.max_transfer_us);number(s,"qspi_pixel_kib",display.bytes/1024);number(s,"stalls",d.stalls);number(s,"slice_overruns",d.slice_overruns);number(s,"ui_stack",d.ui_stack);number(s,"max_slice_ms",d.max_slice_ms);auto sd=storage_stats();field(s,"sd_lifecycle",storage_state_name(sd.state));number(s,"sd_generation",sd.media_generation);number(s,"sd_local_users",sd.local_users);number(s,"sd_usb_users",sd.usb_users);flag(s,"sd_upload_reserved",sd.upload_reserved);flag(s,"sd_usb_handover",sd.usb_handover_pending);number(s,"sd_mounts",sd.mounts);number(s,"sd_ejects",sd.ejects);number(s,"sd_removals",sd.removals);number(s,"sd_priority_advances",sd.priority_advances);number(s,"sd_background_jobs",sd.priority_dispatched[0]);number(s,"sd_normal_jobs",sd.priority_dispatched[1]);number(s,"sd_interactive_jobs",sd.priority_dispatched[2]);number(s,"sd_critical_jobs",sd.priority_dispatched[3]);number(s,"sd_allocation_failures",sd.allocation_failures);number(s,"sd_pending",sd.pending);number(s,"sd_failures",sd.failed);number(s,"sd_max_job_ms",sd.max_job_ms);number(s,"sd_timing_samples",sd.timing_samples);number(s,"sd_max_wait_ms",sd.max_wait_ms);number(s,"sd_peak_pending",sd.peak_pending);number(s,"sd_peak_bytes",sd.peak_bytes);number(s,"sd_avg_wait_ms",sd.timing_samples?sd.total_wait_ms/sd.timing_samples:0);number(s,"sd_avg_job_ms",sd.timing_samples?sd.total_job_ms/sd.timing_samples:0);s+=",\"sd_write_bytes\":"+std::to_string(sd.write_bytes)+",\"sd_write_elapsed_ms\":"+std::to_string(sd.write_elapsed_ms);number(s,"sd_write_calls",sd.write_calls);number(s,"sd_write_failures",sd.write_failures);flag(s,"sd_media",sd.media);flag(s,"sd_usb",sd.usb_owned);auto radio=radio_manager_stats();field(s,"radio_job",radio_job_name(radio.job));field(s,"radio_failure",radio_failure_name(radio.last_failure));field(s,"radio_stage",radio.last_stage);number(s,"radio_rejections",radio.rejected);number(s,"radio_lock_timeouts",radio.lock_timeouts);auto power=power_lifecycle_stats();field(s,"power_stage",power_stage_name(power.stage));number(s,"power_blockers",power.blockers);number(s,"light_entries",power.light_entries);number(s,"light_aborts",power.light_aborts);
+        field(s,"power_mode",power_mode_name(power.mode));
+        number(s,"saving_seconds",power.saving_ms/1000);
         field(s,"power_owners",power.owners);
+        field(s,"wifi_power_state",power.wifi_state);
+        field(s,"wifi_power_reason",power.wifi_reason);
+        field(s,"wifi_last_wake",power.wifi_last_wake);
+        number(s,"wifi_modem_policy_seconds",power.wifi_reduced_ms/1000);
+        number(s,"wifi_idle_entries",power.wifi_reductions);
+        number(s,"wifi_restores",power.wifi_restores);
+        number(s,"wifi_idle_reconnects",power.wifi_reconnects);
+        number(s,"wifi_power_failures",power.wifi_failures);
         field(s,"last_wake",wake_name(power.last_wake));
         field(s,"next_wake",wake_name(power.next.reason));
         number(s,"next_wake_seconds",power.next.ms==UINT32_MAX?0:power.next.ms/1000);

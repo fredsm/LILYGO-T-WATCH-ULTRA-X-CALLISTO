@@ -7,6 +7,8 @@ void radio_control_load();
 void radio_control_begin(bool recovery = false);
 bool radio_control_set_mode(RadioKind kind, RadioMode mode);
 void radio_control_tick();
+// UI only. Release an unused disconnected Auto station via the existing worker.
+bool radio_control_release_idle_wifi();
 bool radio_control_usb_pause(); // refuse active SPI consumers, preserve idle power state
 void radio_control_usb_resume();
 bool radio_control_pending(RadioKind kind);

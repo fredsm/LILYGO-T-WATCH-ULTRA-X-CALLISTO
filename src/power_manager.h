@@ -22,6 +22,7 @@ bool power_is_asleep();
 bool power_shutting_down();
 PowerLifecycleStats power_lifecycle_stats();
 void power_set_save_enabled(bool enabled);
+PowerMode power_mode();
 bool power_save_enabled();
 PowerOptions power_options();
 void power_set_options(const PowerOptions& options);

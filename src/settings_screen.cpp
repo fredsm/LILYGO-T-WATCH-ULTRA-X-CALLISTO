@@ -92,17 +92,18 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 }
 
 static bool save_help_open=false;
-static constexpr int save_help_height=456;
+static constexpr int save_help_height=408;
 static const uint32_t delays[]={5,15,30,60};
-static const char* const power_keys[]={"powersave","save_minutes","save_light","save_poll","save_wifi","save_ble"};
-static lv_obj_t* power_controls[6]={};
+static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_wifi","save_ble"};
+static constexpr int power_count=sizeof(power_keys)/sizeof(power_keys[0]);
+static lv_obj_t* power_controls[power_count]={};
 static int power_index(const char* key){
-    for(int i=0;i<6;++i)if(!strcmp(power_keys[i],key))return i;
+    for(int i=0;i<power_count;++i)if(!strcmp(power_keys[i],key))return i;
     return -1;
 }
 static uint32_t power_value(int i){
     const auto opt=power_options();
-    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.light,opt.polling,opt.wifi,opt.bluetooth};
+    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.wifi,opt.bluetooth};
     return values[i];
 }
 
@@ -180,7 +181,7 @@ static void refresh_power_save(){
     if(enabled)lv_obj_add_state(save_switch,LV_STATE_CHECKED);
     else lv_obj_clear_state(save_switch,LV_STATE_CHECKED);
     lv_label_set_text_static(save_value,enabled?"On":"Off");
-    for(int i=1;i<6;++i){
+    for(int i=1;i<power_count;++i){
         auto* control=power_controls[i];
         if(!control)continue;
         if(i==1){
@@ -188,13 +189,13 @@ static void refresh_power_save(){
         }else if(power_value(i))lv_obj_add_state(control,LV_STATE_CHECKED);
         else lv_obj_clear_state(control,LV_STATE_CHECKED);
     }
-    if(enabled && power_get_screenoff_timeout()){
+    if(enabled){
         const unsigned minutes=power_options().minutes;
-        lv_label_set_text_fmt(save_hint,"Saves power after %u idle minutes",minutes);
+        lv_label_set_text_fmt(save_hint,power_get_screenoff_timeout()?
+            "Saves power after %u idle minutes":"Screen off in %u min, even on Never",minutes);
         return;
     }
-    lv_label_set_text_static(save_hint,!enabled?"Awake even with the screen off":
-        "Paused - Screen Off Idle Timer is Never");
+    lv_label_set_text_static(save_hint,"Awake even with the screen off");
 }
 static void toggle_power_save_help(lv_event_t* event){
     auto* title=lv_event_get_target_obj(event);
@@ -223,10 +224,9 @@ static bool save_power_option(int i,uint32_t value){
         switch(i){
             case 0:power_set_save_enabled(value!=0);break;
             case 1:opt.minutes=value;break;
-            case 2:opt.light=value;break;
-            case 3:opt.polling=value;break;
-            case 4:opt.wifi=value;break;
-            case 5:opt.bluetooth=value;break;
+            case 2:opt.polling=value;break;
+            case 3:opt.wifi=value;break;
+            case 4:opt.bluetooth=value;break;
         }
         if(i)power_set_options(opt);
     }
@@ -237,7 +237,7 @@ static bool save_power_option(int i,uint32_t value){
 static void on_power_save_changed(lv_event_t* event){
     if(g_loading)return;
     auto* widget=lv_event_get_target_obj(event);
-    for(int i=0;i<6;++i)if(widget==power_controls[i]){
+    for(int i=0;i<power_count;++i)if(widget==power_controls[i]){
         save_power_option(i,i==1?delays[lv_dropdown_get_selected(widget)]:lv_obj_has_state(widget,LV_STATE_CHECKED));
         return;
     }
@@ -277,19 +277,19 @@ static void create_power_save_row(){
     lv_obj_set_style_text_font(details,&lv_font_montserrat_16,0);
     lv_obj_set_style_text_color(details,lv_color_hex(0xe0eaf0),0);
     lv_label_set_text_static(details,
-        "Starts after inactivity with the screen off.\n"
-        "Light sleep waits for busy tools. Alarms\n"
-        "and timers can wake the watch. GPS and\n"
-        "LoRa stay active. Panel and USB SD pause\n"
-        "savings. Wi-Fi stays connected. Bluetooth\n"
-        "uses slower polling if allowed below.\n"
-        "Deep sleep is manual. Hold Power for 3s\n"
+        "After the idle delay, the screen turns off\n"
+        "even if Screen Off is set to Never.\n"
+        "Panel and USB SD pause power saving.\n"
+        "Wi-Fi stays connected and wakes for jobs.\n"
+        "GPS and LoRa keep running. The CPU can\n"
+        "sleep when idle. Alarms and timers wake it.\n"
+        "For Deep Sleep, hold Power for 3 seconds\n"
         "and release. Alarms will not wake it.");
     lv_obj_align(details,LV_ALIGN_TOP_LEFT,0,70);
     lv_obj_add_flag(details,LV_OBJ_FLAG_HIDDEN);
     power_controls[0]=save_switch;
-    const char* labels[]={"","Start after","Allow light sleep","Reduce idle polling","Wi-Fi modem sleep","Bluetooth idle polling"};
-    for(int i=1;i<6;++i){
+    const char* labels[]={"","Start after","Reduce idle polling","Wi-Fi modem sleep","Bluetooth idle polling"};
+    for(int i=1;i<power_count;++i){
         auto* label=lv_label_create(row);
         lv_label_set_text(label,labels[i]);
         lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
@@ -1111,7 +1111,6 @@ void settings_screen_load()
         PowerOptions opt;
         const auto minutes=p.getUInt("save_minutes",15);
         if(PowerOptions::valid(minutes))opt.minutes=minutes;
-        opt.light=p.getUInt("save_light",1)==1;
         opt.polling=p.getUInt("save_poll",1)==1;
         opt.wifi=p.getUInt("save_wifi",1)==1;
         opt.bluetooth=p.getUInt("save_ble",1)==1;

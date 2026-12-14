@@ -39,6 +39,7 @@ void give(){xSemaphoreGiveRecursive(transition);}
 bool ble_live(){return esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE;}
 #endif
 RadioStats stats;
+RadioDemandHook demand_hook=nullptr;
 bool usb_spi_paused=false;
 RadioMode modes[RADIO_KIND_COUNT]={}; // zero is Auto
 Owner owner{};
@@ -99,14 +100,23 @@ void radio_action_record(RadioAction action,bool success,uint64_t us){
     if(!success)++stats.failures;
     if(us>maximum)maximum=us>UINT32_MAX?UINT32_MAX:uint32_t(us);
 }
+void radio_set_demand_hook(RadioDemandHook hook){
+    Guard g;demand_hook=hook;
+}
 bool radio_session_begin(RadioSession session){
     RadioTransition lock;
     if(!lock)return false;
-    Guard g;
-    if(((session==RadioSession::ESPNow||session==RadioSession::Panel)&&modes[0]==RadioMode::Off)||session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
-        ++stats.rejected;return false;
+    RadioDemandHook notify;
+    {
+        Guard g;
+        if(((session==RadioSession::ESPNow||session==RadioSession::Panel)&&modes[0]==RadioMode::Off)||session==RadioSession::None||radio_session!=RadioSession::None||stats.job!=RadioJob::None||stats.suspended){
+            ++stats.rejected;return false;
+        }
+        radio_session=session;session_owner=current();
+        notify=demand_hook;
     }
-    radio_session=session;session_owner=current();return true;
+    if(notify)notify(RadioJob::None,session);
+    return true;
 }
 void radio_session_end(RadioSession session){
     Guard g;
@@ -119,11 +129,17 @@ bool radio_job_begin(RadioJob job){
     RadioTransition lock;
     if(!lock)return false;
     bool bt=ble_live();
-    Guard g;
-    if(modes[0]==RadioMode::Off||job==RadioJob::None || stats.suspended || stats.job!=RadioJob::None || radio_session!=RadioSession::None || bt){
-        ++stats.rejected;return false;
+    RadioDemandHook notify;
+    {
+        Guard g;
+        if(modes[0]==RadioMode::Off||job==RadioJob::None || stats.suspended || stats.job!=RadioJob::None || radio_session!=RadioSession::None || bt){
+            ++stats.rejected;return false;
+        }
+        stats.job=job;owner=current();job_started=now();
+        notify=demand_hook;
     }
-    stats.job=job;owner=current();job_started=now();return true;
+    if(notify)notify(job,RadioSession::None);
+    return true;
 }
 void radio_job_end(RadioJob job){
     Guard g;
