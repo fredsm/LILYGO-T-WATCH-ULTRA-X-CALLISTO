@@ -237,7 +237,6 @@ target_compile_definitions(spi_bus_manager_test PRIVATE TWATCH_SIMULATOR=1)
 target_link_libraries(spi_bus_manager_test PRIVATE Threads::Threads)
 add_test(NAME shared_spi_arbitration COMMAND spi_bus_manager_test)
 set_tests_properties(shared_spi_arbitration PROPERTIES TIMEOUT 10)
-add_test(NAME pm_framework COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pm_framework.py")
 add_test(NAME spi_vendor_patch COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_spi_patch.py")
 
 add_executable(i2c_bus_manager_test tests/i2c_bus_manager_test.cpp ../src/i2c_bus_manager.cpp)

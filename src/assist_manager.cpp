@@ -103,13 +103,6 @@ static void run_upload()
     // Il power-save del WiFi (modem-sleep, attivo di default) fa cadere i primi
     // pacchetti dopo una riconnessione: il SYN del POST parte ma non viene mai
     // trasmesso e l'HTTP torna -1 dopo il connectTimeout. Va DISATTIVATO.
-#ifdef TWATCH_HARDWARE_PM
-    // Arduino retains this preference across WIFI_OFF and later STA starts.
-    struct RestoreModemSleep {
-        wifi_ps_type_t previous=WiFi.getSleep();
-        ~RestoreModemSleep(){WiFi.setSleep(previous);}
-    } restore_modem_sleep;
-#endif
     WiFi.setSleep(false);
     vTaskDelay(pdMS_TO_TICKS(800));    // margine per l'ARP del gateway
 

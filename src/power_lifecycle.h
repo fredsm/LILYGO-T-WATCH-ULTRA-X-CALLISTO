@@ -12,6 +12,12 @@ enum PowerBlock : uint32_t {
 };
 struct IdleSleepPolicy {
     static constexpr uint32_t delay_ms=15u*60u*1000u;
+    static constexpr bool can_sleep(uint32_t blockers,bool grace_elapsed){
+        return grace_elapsed && blockers==0;
+    }
+    static constexpr bool can_reduce_polling(uint32_t blockers){
+        return blockers && !(blockers & ~(BlockMotion|BlockRadio));
+    }
     static constexpr bool due(uint32_t now,uint32_t last,bool screen_off,bool timer_enabled,
                     bool busy,bool session){
         return screen_off && timer_enabled && !busy && !session &&
@@ -19,10 +25,6 @@ struct IdleSleepPolicy {
     }
 };
 struct PowerLifecycleStats {
-#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
-    uint32_t auto_entries=0, auto_ms=0, auto_failures=0;
-    const char* auto_wake="none";
-#endif
     PowerStage stage=PowerStage::Awake;
     uint32_t blockers=0, last_idle_blockers=0, shutdown_blockers=0, shutdown_ms=0,
              last_shutdown_ms=0, last_shutdown_blockers=0, light_entries=0, light_wakes=0,

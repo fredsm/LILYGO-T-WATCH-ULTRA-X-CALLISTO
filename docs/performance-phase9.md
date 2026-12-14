@@ -24,7 +24,7 @@ the same managed stop/drain path as power-off.
 
 ## 9B — Retentive light sleep
 
-Five seconds after the screen-off transition, the power manager may use
+With [Power Saving Mode](power-save.md) enabled, after 15 minutes without input and at least five seconds with the screen off, the power manager may use
 ESP light sleep. It does not use LilyGo's destructive lightSleep helper,
 which unmounts SD and unconditionally enables peripheral rails on wake.
 The existing SPI, UART, I2C, SD, application state and radio preferences
@@ -34,7 +34,7 @@ Idle eligibility is intentionally conservative: active radio controllers
 or jobs, audio, GPS, LoRa, NFC, onboarding, pending storage, USB/VBUS,
 alarm/snooze/timer/stopwatch, motion wake, QSPI, I2C, SPI or a pending PMU
 IRQ veto sleep. When blocked, normal screen-off behavior continues;
-eligibility is rechecked every five seconds. The native motion-wake
+eligibility is rechecked every 500 ms. The native motion-wake
 setting defaults to enabled, so disable it to exercise automatic light
 sleep; saved WiFi auto-connect may also prevent entry. Screen Off Idle Timer
 Never disables automatic screen-off/light-sleep entry.
@@ -96,7 +96,7 @@ Watch acceptance (pending):
 - Confirm screen off at 60 seconds, brief power-key wake, and retained
   PIN lock. Test screen timer Never and 300 seconds, plus independent auto-lock.
 - Disable motion wake and disconnect/disable radios and active services;
-  confirm light sleep after the five-second grace and short key wake,
+  enable Power Saving Mode, wait for 15 idle minutes and confirm light sleep and short key wake,
   repeated cycles, brightness, touch and SD/GPS state.
 - Verify screen-off-only operation while GPS, radio, chime, timer,
   alarm/snooze, USB, or motion wake is active.

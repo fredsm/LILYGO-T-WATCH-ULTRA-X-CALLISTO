@@ -10,6 +10,13 @@ int main(){
     static_assert(!IdleSleepPolicy::due(due,start,true,false,false,false),"Power Save idle admission");
     static_assert(!IdleSleepPolicy::due(due,start,true,true,true,false),"Power Save idle admission");
     static_assert(!IdleSleepPolicy::due(due,start,true,true,false,true),"Power Save idle admission");
+    static_assert(IdleSleepPolicy::can_sleep(0,true),"Sleep after blockers clear");
+    static_assert(!IdleSleepPolicy::can_sleep(0,false),"Screen-off grace");
+    static_assert(!IdleSleepPolicy::can_sleep(BlockRadio,true),"No CPU sleep with Wi-Fi or BLE");
+    static_assert(IdleSleepPolicy::can_reduce_polling(BlockRadio|BlockMotion),"Idle radio");
+    static_assert(!IdleSleepPolicy::can_reduce_polling(BlockRadio|BlockUsb),"USB priority");
+    static_assert(!IdleSleepPolicy::can_reduce_polling(BlockPeripheral),"GPS and LoRa");
+    static_assert(!IdleSleepPolicy::can_reduce_polling(BlockStorage|BlockRadio),"Active storage");
     PowerLifecycle p;
     p.screen(true,UINT32_MAX-999);
     CHECK(!p.idle_due(3999) && p.idle_due(4000));

@@ -2,6 +2,8 @@
 #include <initializer_list>
 #include "gps_navigation_screen.h"
 #include "gps_manager.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
 #include "gps_screen.h"
 #include "map_screen.h"
 #include "map_service.h"
@@ -54,8 +56,11 @@ void options(){
     if(selected>=count)selected=0;lv_dropdown_set_selected(menu,selected);
 }
 void update(){
-    if(!gps_navigation_screen_is_active())return;
+    if(!gps_navigation_screen_is_active() && !recording)return;
     if(track_mode){
+        if(recording && !power_save_enabled() && !gps_navigation_screen_is_active()){
+            gps_track_stop();return;
+        }
         if(recording&&!gps_manager_has_owner(GpsClient::Track)){recording=false;lv_label_set_text(track_label,"START");lv_label_set_text(track_status,"GPS turned off");}
         if(!recording)return;
         auto now=millis();if(now-last_sample<5000)return;last_sample=now;
@@ -106,7 +111,9 @@ lv_obj_t* button(lv_obj_t* p,const char* title,int x,int y,lv_event_cb_t cb){
 lv_obj_t* text_label(lv_obj_t* p,const char* t,int y){auto* l=lv_label_create(p);lv_obj_set_width(l,360);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);return l;}
 void show(bool t){
     if(!tool_policy_enabled(t?"tool:gps/track":"tool:gps/waypoints"))return;
-    if(!screen)gps_navigation_screen_create();gps_navigation_screen_stop();track_mode=t;
+    if(!screen)gps_navigation_screen_create();
+    if(!t || !recording)gps_navigation_screen_stop();
+    track_mode=t;
     if(t){lv_obj_add_flag(way,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(track,LV_OBJ_FLAG_HIDDEN);}
     else{gps_manager_acquire(GpsClient::Waypoints);load();options();lv_obj_add_flag(track,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(way,LV_OBJ_FLAG_HIDDEN);}
     screen_owner_set(screen,track_mode?"tool:gps/track":"tool:gps/waypoints",track_mode?"Track Logger":"Waypoints");lv_scr_load(screen);update();
@@ -125,10 +132,17 @@ void gps_navigation_screen_create(){
     keyboard=watch_keyboard_create(screen);lv_obj_add_event_cb(name,[](lv_event_t*){watch_keyboard_show(keyboard,name);},LV_EVENT_FOCUSED,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
-    text_label(track,"TRACK LOGGER",40);text_label(track,"Record a GPS point every 5 seconds.\nLocal SD only; stops on exit or screen off.",100);
+    text_label(track,"TRACK LOGGER",40);
+    text_label(track,"Records every 5 seconds to SD.\nPower Saving Mode keeps logging\nwhile locked. Tap STOP to finish.",88);
     track_status=text_label(track,"Idle",185);track_label=button(track,"START",0,250,[](lv_event_t*){track_toggle();});track_button=lv_obj_get_parent(track_label);
     text_label(track,"/gps_tracks.csv\nSession, elapsed ms, latitude, longitude",320);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){gps_navigation_screen_stop();watch_keyboard_hide(keyboard);},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){
+        // Auto-lock replaces the foreground screen. Keep an explicit recording
+        // alive without reopening protected UI or starting another session.
+        if(!(recording && power_save_enabled() && pin_lock_active() && !power_shutting_down()))
+            gps_navigation_screen_stop();
+        watch_keyboard_hide(keyboard);
+    },LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)gps_tools_return();},LV_EVENT_GESTURE,nullptr);
     lv_timer_create([](lv_timer_t*){update();},1000,nullptr);
 }

@@ -1,5 +1,7 @@
 #include "../../src/power_manager.h"
 #include "../../src/gps_manager.h"
+#include "../../src/bluetooth_manager.h"
+#include "../../src/usb_sd.h"
 #include "../../src/audio_manager.h"
 #include "../../src/storage_manager.h"
 #include "../../src/radio_manager.h"
@@ -95,7 +97,7 @@ int main() {
     power_set_save_enabled(false);
     settings_screen_load();
     CHECK(power_save_enabled() && lv_obj_has_state(save,LV_STATE_CHECKED));
-    CHECK(std::strstr(lv_label_get_text(hint),"light sleep"));
+    CHECK(std::strstr(lv_label_get_text(hint),"Saves power"));
     lv_dropdown_set_selected(dropdown,2);
     lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(std::strstr(lv_label_get_text(hint),"Never"));
@@ -103,23 +105,24 @@ int main() {
     lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(std::strstr(lv_label_get_text(hint),"15 idle minutes"));
     const auto cpu=getCpuFrequency();
-    WiFi.mode(WIFI_STA);
+    WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
     power_note_activity(100);
     power_tick(60100);
     power_tick(900099);
     CHECK(power_screen_off() && !power_idle_allowed() && !power_is_asleep());
     power_tick(900100);
     CHECK(power_idle_allowed() && !power_is_asleep() && WiFi.getMode()==WIFI_STA);
+    CHECK(WiFi.modem_sleep && WiFi.connected);
     CHECK(radio_session_begin(RadioSession::Panel));
     power_tick(900101);
-    CHECK(!power_idle_allowed());
+    CHECK(!power_idle_allowed() && !WiFi.modem_sleep);
     radio_session_end(RadioSession::Panel);
     power_tick(901100);
     CHECK(power_idle_allowed() && getCpuFrequency()==cpu);
     WiFi.mode(WIFI_MODE_AP);
     power_tick(901600);
     CHECK(!power_idle_allowed());
-    WiFi.mode(WIFI_STA);
+    WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
     CHECK(radio_job_begin(RadioJob::TimeSync));
     power_tick(902100);
     CHECK(!power_idle_allowed());
@@ -127,8 +130,23 @@ int main() {
     power_tick(902600);
     CHECK(power_idle_allowed());
     screenon();
-    CHECK(!power_idle_allowed() && WiFi.getMode()==WIFI_STA);
+    CHECK(!power_idle_allowed() && WiFi.getMode()==WIFI_STA && !WiFi.modem_sleep);
     WiFi.mode(WIFI_OFF);
+    CHECK(bluetooth_manager_set_powered(true));
+    power_note_activity(1000000);
+    power_tick(1060000);power_tick(1900000);
+    CHECK(power_idle_allowed() && !power_is_asleep() && bluetooth_manager_powered());
+    CHECK(bluetooth_manager_set_powered(false));
+    CHECK(gps_manager_acquire(GpsClient::Manual));
+    power_tick(1900500);
+    CHECK(!power_is_asleep() && gps_manager_powered());
+    gps_manager_release(GpsClient::Manual);
+    CHECK(usb_sd_start());power_tick(1901000);
+    CHECK(!power_idle_allowed() && !power_is_asleep());usb_sd_stop();
+    power_tick(1901500);
+    CHECK(power_is_asleep() && power_lifecycle_stats().stage==PowerStage::LightSleep);
+    CHECK(power_back_button_down(1901501));power_back_button_up(1901502);
+    CHECK(!power_is_asleep() && !power_screen_off());
     lv_obj_clear_state(save,LV_STATE_CHECKED);
     lv_obj_send_event(save,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(!power_save_enabled() && std::strstr(lv_label_get_text(hint),"Awake"));

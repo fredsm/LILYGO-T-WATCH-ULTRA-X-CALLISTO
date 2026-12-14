@@ -161,6 +161,9 @@ int main(){
  gps_tools_show();CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
  CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/gps_tracks.csv"));
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(!gps_manager_powered());
+ power_set_save_enabled(true);CHECK(click("START"));screenoff();pump(6000);
+ CHECK(gps_manager_has_owner(GpsClient::Track));screenon();CHECK(click("STOP"));
+ CHECK(!gps_manager_powered());power_set_save_enabled(false);
  CHECK(open("api_tools"));CHECK(click("ADS-B Radar"));CHECK(!adsb_is_running()&&!gps_manager_powered());
  CHECK(click("START"));CHECK(!adsb_is_running());CHECK(network_access_set_enabled(true));
  CHECK(click("START"));CHECK(adsb_is_running()&&gps_manager_has_owner(GpsClient::Adsb));

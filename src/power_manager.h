@@ -18,11 +18,9 @@ bool power_screen_off();
 bool power_is_asleep();
 bool power_shutting_down();
 PowerLifecycleStats power_lifecycle_stats();
-#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
 void power_set_save_enabled(bool enabled);
 bool power_save_enabled();
 bool power_idle_allowed();
-#endif
 void power_init();
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init
 void power_note_activity(uint32_t now);

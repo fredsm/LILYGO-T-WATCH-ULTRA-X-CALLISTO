@@ -205,15 +205,8 @@ void refresh() {
     char idle[128],drain[128];
     power_blocks(idle,sizeof(idle),p.blockers|p.last_idle_blockers);
     power_blocks(drain,sizeof(drain),p.last_shutdown_blockers);
-#if defined(TWATCH_HARDWARE_PM) || defined(TWATCH_SIMULATOR)
-    char automatic[160]{};
-    snprintf(automatic,sizeof(automatic),"\nPower Saving Mode %s\nAuto sleeps %lu | %lu ms\nRejected %lu | Wake %s",
-             !power_save_enabled()?"off":power_idle_allowed()?"eligible":"waiting",
-             (unsigned long)p.auto_entries,(unsigned long)p.auto_ms,
-             (unsigned long)p.auto_failures,p.auto_wake);
-#else
-    constexpr const char* automatic="";
-#endif
+    const char* automatic=!power_save_enabled()?"\nPower Saving Mode off":
+        power_idle_allowed()?"\nPower Saving Mode active":"\nPower Saving Mode on";
     report_format(power,"%s\nIdle blockers: %s\nLight sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast light sleep: %lu ms\nLast shutdown drain: %lu ms\nShutdown waited for: %s%s",
         power_stage_name(p.stage),idle,(unsigned long)p.light_entries,(unsigned long)p.light_wakes,
         (unsigned long)p.light_aborts,(unsigned long)p.last_light_ms,(unsigned long)p.last_shutdown_ms,drain,automatic);
