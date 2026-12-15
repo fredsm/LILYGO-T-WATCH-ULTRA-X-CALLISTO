@@ -17,3 +17,9 @@ bool gps_manager_has_fix();
 
 void gps_manager_pause_foreground();
 void gps_manager_resume_foreground();
+
+// Auto-mode retention; UI owner only. Zero disables cooldown.
+void gps_manager_tick();
+uint32_t gps_manager_cooldown_remaining();
+uint32_t gps_manager_cooldown_setting();
+bool gps_manager_set_cooldown(uint32_t ms);
