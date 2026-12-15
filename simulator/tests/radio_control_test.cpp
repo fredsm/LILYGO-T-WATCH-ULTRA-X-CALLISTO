@@ -165,7 +165,10 @@ int main(){
     meshtastic_set_position_sharing(true,60000);CHECK(!meshtastic_position_sharing_enabled());
     CHECK(set_mode(K::Gps,M::Auto));
     CHECK(gps_manager_acquire(GpsClient::TimeSync)&&gps_manager_powered());
-    gps_manager_release(GpsClient::TimeSync);CHECK(!gps_manager_powered());
+    gps_manager_release(GpsClient::TimeSync);CHECK(gps_manager_powered()&&!gps_manager_owners()&&gps_manager_cooldown_remaining()>0);
+    lv_tick_inc(gps_manager_cooldown_setting()-1);gps_manager_tick();CHECK(gps_manager_powered());
+    CHECK(gps_manager_acquire(GpsClient::TimeSync)&&!gps_manager_cooldown_remaining());
+    gps_manager_release(GpsClient::TimeSync);lv_tick_inc(gps_manager_cooldown_setting());gps_manager_tick();CHECK(!gps_manager_powered());
     CHECK(set_mode(K::Gps,M::On)&&gps_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Survey));gps_manager_release(GpsClient::Survey);
     CHECK(gps_manager_powered());

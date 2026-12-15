@@ -194,7 +194,9 @@ bool load(const char*,const void* payload,size_t bytes){
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;
     {
         StorageAccess lease;
-        result.status=lease?read_offline_tile(job.key,data,size,&encoding,job.name):TileStatus::Retry;
+        bool legacy=false;
+        result.status=lease?read_offline_tile(job.key,data,size,&encoding,job.name,&legacy):TileStatus::Retry;
+        if(legacy&&result.status==TileStatus::Ready){auto m=legacy_png_provider().metadata();std::snprintf(result.attribution,sizeof(result.attribution),"%s",m.attribution);}
     }
     if(result.status==TileStatus::Ready){
         if(job.epoch==epoch.load(std::memory_order_acquire))
@@ -209,6 +211,7 @@ bool load(const char*,const void* payload,size_t bytes){
         {
             StorageAccess lease;
             result.status=lease?legacy_png_provider().read_tile(job.key,data,size):TileStatus::Retry;
+            if(result.status==TileStatus::Ready){auto m=legacy_png_provider().metadata();std::snprintf(result.attribution,sizeof(result.attribution),"%s",m.attribution);}
         }
         if(result.status==TileStatus::Ready)
             result.status=job.epoch==epoch.load(std::memory_order_acquire)?decode_png(data,size,result.pixels):TileStatus::Cancelled;

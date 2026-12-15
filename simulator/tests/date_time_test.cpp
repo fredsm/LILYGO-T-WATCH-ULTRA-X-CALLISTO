@@ -92,7 +92,8 @@ int main(){
     CHECK(gps_manager_has_owner(GpsClient::Manual)&&!gps_manager_has_owner(GpsClient::TimeSync));
     struct tm last{};CHECK(timezone_last_sync(&last,&s)&&s==TimeSource::Gps&&last.tm_hour==14);
     gps_manager_release(GpsClient::Manual);
-    timezone_bg_tick();CHECK(!gps_manager_powered());
+    timezone_bg_tick();CHECK(gps_manager_powered()&&!gps_manager_owners()&&gps_manager_cooldown_remaining()>0);
+    lv_tick_inc(gps_manager_cooldown_setting());gps_manager_tick();CHECK(!gps_manager_powered());
     CHECK(timezone_sync_now()&&gps_manager_has_owner(GpsClient::TimeSync));
     gps_manager_force_off();timezone_bg_tick();CHECK(!timezone_running()&&!gps_manager_has_owner(GpsClient::TimeSync));
     // Dedicated settings entry plus shared registry, preserving settings origin.

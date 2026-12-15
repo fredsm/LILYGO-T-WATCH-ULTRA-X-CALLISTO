@@ -312,7 +312,8 @@ Metadata offline_metadata(){
     return legacy;
 }
 bool offline_available(){return pmtiles_metadata().zoom_levels||legacy_png_provider().available();}
-TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding,const char* requested){
+TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding,const char* requested,bool* legacy_used){
+    if(legacy_used)*legacy_used=false;
     char buf[map_name_capacity];const char* name=resolve(requested,buf);
     if(encoding)*encoding=TileEncoding::PNG;
     if(exists_named(name)){
@@ -320,6 +321,8 @@ TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncodi
         if(result==TileStatus::Ready||result==TileStatus::Retry)return result;
         // Missing, invalid or unsupported archives must not hide legacy tiles.
     }
+    if(legacy_used)*legacy_used=true;
+    if(encoding)*encoding=TileEncoding::PNG;
     return legacy_png_provider().read_tile(key,data,bytes);
 }
 }

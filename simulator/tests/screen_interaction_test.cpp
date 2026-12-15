@@ -150,7 +150,8 @@ int main(){
  sim::show_home();
  CHECK(gps_manager_acquire(GpsClient::Manual));CHECK(gps_manager_acquire(GpsClient::Car));
  gps_manager_release(GpsClient::Car);CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Manual));
- gps_manager_release(GpsClient::Manual);CHECK(!gps_manager_powered());
+ gps_manager_release(GpsClient::Manual);CHECK(gps_manager_powered()&&!gps_manager_owners());
+ CHECK(gps_manager_cooldown_remaining()>0);CHECK(gps_manager_set_cooldown(0));CHECK(!gps_manager_powered());
  gps_tools_show();CHECK(click("Car Finder"));CHECK(gps_manager_has_owner(GpsClient::Car));
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Car));
  sim::show_home();CHECK(!gps_manager_powered());

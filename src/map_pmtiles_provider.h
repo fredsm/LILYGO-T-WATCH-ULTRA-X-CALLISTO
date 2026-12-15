@@ -24,5 +24,5 @@ Metadata pmtiles_metadata(const char* name=nullptr);
 TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr,const char* name=nullptr,const TileKey* next=nullptr);
 Metadata offline_metadata();
 bool offline_available();
-TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr,const char* name=nullptr);
+TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr,const char* name=nullptr,bool* legacy_used=nullptr);
 }

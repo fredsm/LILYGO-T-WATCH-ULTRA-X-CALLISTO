@@ -10,6 +10,7 @@
 #include "../../src/settings_screen.h"
 #include "../../src/bluetooth_manager.h"
 #include "../../src/radio_control.h"
+#include "../../src/gps_manager.h"
 #include "../../src/subghz_manager.h"
 #include "../../src/sim/mock/esp_bt.h"
 #include "../../src/sim/mock/WiFi.h"
@@ -379,7 +380,8 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::On));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
  if(!check(gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::On,"GPS selector sets On"))return 71;
  lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::Auto));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
- if(!check(!gps_screen_is_powered()&&radio_mode(RadioKind::Gps)==RadioMode::Auto,"GPS selector restores Auto"))return 72;
+ if(!check(gps_screen_is_powered()&&!gps_manager_owners()&&gps_manager_cooldown_remaining()>0&&radio_mode(RadioKind::Gps)==RadioMode::Auto,"GPS selector restores Auto with idle retention"))return 72;
+ if(!check(gps_manager_set_cooldown(0)&&!gps_screen_is_powered(),"GPS retention can be disabled"))return 72;
  sim::show_home();pump();
  swipe(330,250,-240,0);
  auto* first_shortcut=label(lv_screen_active(),"Layout Manager");
