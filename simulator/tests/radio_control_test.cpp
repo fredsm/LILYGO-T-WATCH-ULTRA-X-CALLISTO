@@ -231,7 +231,9 @@ int main(){
     radio_control_begin(true);pump();CHECK(!sx1262_powered()&&!gps_manager_powered()&&!nfc_reader_powered());
     CHECK(set_mode(K::Gps,M::On)&&gps_manager_powered());
     CHECK(set_mode(K::Nfc,M::On)&&nfc_reader_powered());
-    CHECK(set_mode(K::Gps,M::Auto)&&!gps_manager_powered());
+    CHECK(set_mode(K::Gps,M::Auto)&&gps_manager_powered());
+    CHECK(!gps_manager_owners()&&gps_manager_cooldown_remaining()>0);
+    lv_tick_inc(gps_manager_cooldown_setting());gps_manager_tick();CHECK(!gps_manager_powered());
     CHECK(set_mode(K::Nfc,M::Auto)&&!nfc_reader_powered());
     CHECK(set_mode(K::LoRa,M::On));CHECK(sx1262_powered());
     CHECK(set_mode(K::LoRa,M::Auto));CHECK(!sx1262_powered());
