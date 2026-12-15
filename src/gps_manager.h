@@ -23,3 +23,8 @@ void gps_manager_tick();
 uint32_t gps_manager_cooldown_remaining();
 uint32_t gps_manager_cooldown_setting();
 bool gps_manager_set_cooldown(uint32_t ms);
+
+// Optional offline M10 assistance, applied only on a new owned power session.
+bool gps_manager_aiding_enabled();
+bool gps_manager_set_aiding(bool enabled);
+const char* gps_manager_aiding_status();

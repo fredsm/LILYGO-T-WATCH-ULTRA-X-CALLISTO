@@ -34,7 +34,7 @@ static lv_obj_t *val_gps_time;
 static lv_obj_t *val_altitude;
 static lv_obj_t *val_speed;
 static lv_obj_t *val_fix_age,*val_fix,*val_hdop,*val_accuracy,*val_course,*val_ttff;
-static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr;
+static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr,*aid_label=nullptr;
 static lv_obj_t *history_screen=nullptr,*history_list=nullptr,*history_state=nullptr,*history_toggle=nullptr,*history_clear=nullptr;
 static GpsHistoryData displayed_history;
 static lv_obj_t *signal_rows[GpsDetails::max_signals]{},*signal_labels[GpsDetails::max_signals]{},*signal_bars[GpsDetails::max_signals]{};
@@ -130,9 +130,10 @@ static void refresh_details(){
     if(d.accuracy_valid)snprintf(accuracy,sizeof(accuracy),"%.1f m",double(d.accuracy_m));
     const auto fix=gps_manager_fix();
     lv_label_set_text_fmt(details_summary,"%s | %s\nVisible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,fix.fresh(millis(),5000)),gps_fix_quality_text(fix.quality(millis())),visible,used,ttff,hdop,accuracy);
-    lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nAssistance / firmware: not queried",
+    lv_label_set_text_fmt(aid_label,"Offline aid: %s",gps_manager_aiding_enabled()?"ON":"OFF");
+    lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nOffline aid: %s",
         (unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
-        (unsigned long)stats.backlog_peak,(unsigned long)stats.saturated_reads,(unsigned long)d.checksum_errors,stats.worker?"Worker":"UI fallback");
+        (unsigned long)stats.backlog_peak,(unsigned long)stats.saturated_reads,(unsigned long)d.checksum_errors,stats.worker?"Worker":"UI fallback",gps_manager_aiding_status());
     for(unsigned i=0;i<GpsDetails::max_signals;++i){
         if(!gps_manager_powered()||i>=d.signal_count){lv_obj_add_flag(signal_rows[i],LV_OBJ_FLAG_HIDDEN);continue;}
         const auto& s=d.signals[i];lv_obj_clear_flag(signal_rows[i],LV_OBJ_FLAG_HIDDEN);
@@ -212,6 +213,9 @@ static void show_details(){
         auto* history=lv_button_create(details_screen);lv_obj_set_width(history,lv_pct(100));
         auto* history_label=lv_label_create(history);lv_label_set_text(history_label,"Location History");lv_obj_center(history_label);
         lv_obj_add_event_cb(history,[](lv_event_t*){show_history();},LV_EVENT_CLICKED,nullptr);
+        auto* aid=lv_button_create(details_screen);lv_obj_set_width(aid,lv_pct(100));
+        aid_label=lv_label_create(aid);lv_obj_center(aid_label);
+        lv_obj_add_event_cb(aid,[](lv_event_t*){gps_manager_set_aiding(!gps_manager_aiding_enabled());refresh_details();},LV_EVENT_CLICKED,nullptr);
         details_summary=lv_label_create(details_screen);lv_obj_set_width(details_summary,lv_pct(100));
         auto* note=lv_label_create(details_screen);lv_obj_set_width(note,lv_pct(100));
         lv_label_set_text(note,"Signal strength (dB-Hz)\nStrongest 16 reported signals; -- if unavailable");
