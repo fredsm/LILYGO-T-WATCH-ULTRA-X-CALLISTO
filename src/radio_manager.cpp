@@ -118,11 +118,24 @@ bool radio_session_begin(RadioSession session){
     if(notify)notify(RadioJob::None,session);
     return true;
 }
+// Release metadata even when the driver lock is temporarily unavailable.
+// Re-read the current owner after taking the transition lock in case a new
+// job has already started. The periodic policy check also repairs drift.
+static void refresh_radio_demand(RadioDemandHook notify){
+    if(!notify)return;
+    RadioTransition lock;
+    if(lock)notify(radio_manager_stats().job,radio_session_active());
+}
 void radio_session_end(RadioSession session){
-    Guard g;
-    if(radio_session==session&&session_owner==current()){
-        radio_session=RadioSession::None;session_owner=Owner{};
+    RadioDemandHook notify=nullptr;
+    {
+        Guard g;
+        if(radio_session==session && session!=RadioSession::None && session_owner==current()){
+            radio_session=RadioSession::None;session_owner=Owner{};
+            notify=demand_hook;
+        }
     }
+    refresh_radio_demand(notify);
 }
 RadioSession radio_session_active(){Guard g;return radio_session;}
 bool radio_job_begin(RadioJob job){
@@ -142,10 +155,15 @@ bool radio_job_begin(RadioJob job){
     return true;
 }
 void radio_job_end(RadioJob job){
-    Guard g;
-    if(stats.job==job && job!=RadioJob::None && owner==current()){
-        stats.job=RadioJob::None;owner=Owner{};++stats.completed;
+    RadioDemandHook notify=nullptr;
+    {
+        Guard g;
+        if(stats.job==job && job!=RadioJob::None && owner==current()){
+            stats.job=RadioJob::None;owner=Owner{};++stats.completed;
+            notify=demand_hook;
+        }
     }
+    refresh_radio_demand(notify);
 }
 bool radio_job_busy(){Guard g;return stats.job!=RadioJob::None;}
 void radio_manager_suspend(bool suspend){Guard g;stats.suspended=suspend;}

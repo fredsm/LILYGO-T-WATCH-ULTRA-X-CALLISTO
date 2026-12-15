@@ -100,10 +100,6 @@ static void run_upload()
     }
     if(cancelled()){fail("Upload cancelled");return;}
     if(WiFi.localIP()[0]==0){fail("No IP address (DHCP). Try again.");return;}
-    // Il power-save del WiFi (modem-sleep, attivo di default) fa cadere i primi
-    // pacchetti dopo una riconnessione: il SYN del POST parte ma non viene mai
-    // trasmesso e l'HTTP torna -1 dopo il connectTimeout. Va DISATTIVATO.
-    WiFi.setSleep(false);
     vTaskDelay(pdMS_TO_TICKS(800));    // margine per l'ARP del gateway
 
 

@@ -137,19 +137,15 @@ int main(){
     focus(field("1234567"));CHECK(safe("Pager TX number",LV_KEYBOARD_MODE_NUMBER));CHECK(tap_key(LV_SYMBOL_OK));
     CHECK(open("ble_spoof"));CHECK(click("TEST PROFILES"));focus(field());CHECK(safe("Test beacon name",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
-    // The URL editor now belongs to the built-in Layout Manager. Exercise
-    // the real Settings shortcut (the SDK has a separate Open button).
     CHECK(open("settings"));
-    auto* manager=find(lv_screen_active(),&lv_label_class,"Layout Manager");CHECK(manager);
-    auto* launch=find(lv_obj_get_parent(manager),&lv_label_class,"Open");CHECK(launch);
-    lv_obj_scroll_to_view_recursive(lv_obj_get_parent(launch),LV_ANIM_OFF);pump();
-    lv_obj_send_event(lv_obj_get_parent(launch),LV_EVENT_CLICKED,nullptr);pump();
-    CHECK(layout_manager_screen_is_active());
+    CHECK(!find(lv_screen_active(),&lv_label_class,"Layout Manager"));
+    CHECK(!find(lv_screen_active(),&lv_label_class,"Add-on Manager"));
+    CHECK(open("tools"));CHECK(click("Layout Manager"));CHECK(layout_manager_screen_is_active());
     auto* url=find(lv_screen_active(),&lv_label_class,"Layout Source URL");CHECK(url);
     lv_obj_scroll_to_view_recursive(lv_obj_get_parent(url),LV_ANIM_OFF);pump();
     CHECK(click("Layout Source URL"));CHECK(safe("Source URL",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
-    CHECK(layout_manager_screen_back());CHECK(settings_screen_is_active());
+    CHECK(layout_manager_screen_back());CHECK(!layout_manager_screen_is_active());
     // Also open the tool directly, proving its editor is independent of Settings.
     CHECK(open("layout_manager"));CHECK(layout_manager_screen_is_active());
     CHECK(click("Layout Source URL"));CHECK(safe("Source URL reopened",LV_KEYBOARD_MODE_TEXT_LOWER));

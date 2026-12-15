@@ -1,4 +1,4 @@
-# Power Saving Mode
+# Smart Power Save Mode
 
 ## Standard watch firmware and simulator
 
@@ -6,9 +6,11 @@ Build the watch as usual with `pio run -e twatch_ultra`. This path uses the
 installed Arduino SDK. No Docker or custom SDK is required. The add-on build
 inherits the same policy. The simulator models the standard policy.
 
-Power Saving Mode in Settings defaults to Off. Tap its underlined name for
-help. Its switch persists in internal NVS independently of the CPU setting.
-Off keeps the CPU awake even after the display goes dark. Tap Power Saving Mode to expand its controls, or open Settings in Panel.
+Smart Power Save Mode in Settings defaults to Off. Its switch persists
+in internal NVS independently of the CPU setting. Off keeps the CPU awake
+even after the display goes dark. Select Show beside the switch to read
+the details and adjust the delay, polling and radio settings. Back returns
+to Settings. Panel Settings offers the same controls under Show.
 Choose 5, 15 (default), 30 or 60 minutes without input. The earlier of the
 screen timer and the power saving delay blanks the display. Even with Screen
 Off set to Never, the saving deadline blanks the screen. The stored timer
@@ -22,25 +24,25 @@ Diagnostics counts total Power Saving time including time in CPU sleep,
 and reports CPU sleep time separately. The former Allow light sleep
 preference is ignored.
 
-Reduce idle polling, Wi-Fi modem sleep and Bluetooth idle polling default
+Reduce idle polling, Wi-Fi power saving and Bluetooth idle polling default
 to enabled under the master switch. Bluetooth idle polling requires Reduce
-idle polling. Disabling modem savings leaves the driver preference intact.
+idle polling. The Wi-Fi switch controls extra idle behavior. Both switches
+can be off and the connected station still uses minimum modem sleep.
 
 - Panel and USB SD pause power saving while the display timers continue.
   AP keeps its radio session. LAN requests full Wi-Fi performance from
   startup through idle pauses, even with the display on. Closing Panel
-  restores the previous station setting and allows idle savings again.
-  Jobs can borrow full performance. When work ends, existing idle time counts.
-- For an idle connected Wi-Fi station, preserve any existing modem sleep or
-  request minimum modem sleep temporarily. The CPU stays awake. Quiet Wi-Fi,
+  allows idle savings again when eligible.
+  When work ends, existing idle time counts.
+- For an eligible idle Wi-Fi station, request maximum modem sleep.
+  The CPU stays awake. Quiet Wi-Fi,
   Bluetooth or motion polling can use a 20 ms UI loop delay instead of 5 ms.
   Driver traffic, storage operations and other blockers defer slower polling.
   An unrelated GPS lease can block CPU sleep while allowing idle Wi-Fi
-  modem savings. Radio jobs, Panel and USB SD take precedence. The power
-  manager restores only the modem setting it borrowed. Radio managers
+  modem savings. Radio jobs, Panel and USB SD take precedence. Radio managers
   retain their normal leases and Auto / On / Off policy.
 - GPS and LoRa keep their existing radio leases. Track Logger continues through
-  screen blanking and automatic PIN lock with Power Saving Mode on. Reopen
+  screen blanking and automatic PIN lock with Smart Power Save Mode on. Reopen
   Track Logger and tap STOP to end recording. Leaving the logger normally,
   turning GPS off, or shutting down still stops it. No stationary-fix rule runs.
 - Once blockers clear, use the existing explicit light sleep and wake paths.
@@ -74,24 +76,51 @@ Only Wi-Fi implements reduction and restoration in PM7. Existing jobs and
 sessions keep their normal admission and cleanup. No new background task,
 credential store or SDK is required.
 
-- A connected, idle station can use minimum modem sleep. An existing maximum
-  modem sleep setting is preserved. The CPU remains awake. Turning off the
-  modem option restores the previous driver policy and disables PM7 retries
-  and idle release.
-- When a job or session claims a reduced station, admission requests full
-  performance before returning to the caller. This happens under the radio
-  transition lock outside the metadata critical section. A failed power
-  hint is recorded and does not cancel the job. The next eligible idle
-  evaluation returns to modem savings, normally within 500 ms.
-- LAN Panel shares the connected station. Panel, exclusive sessions and
-  USB SD prevent idle reduction. AP mode is never treated as a station.
-  Wake restores the driver preference. Stopping the driver discards the
-  borrowed setting so it cannot affect the next driver instance.
-- For a previously connected station with both Auto-connect and SDK
-  reconnect enabled, PM7 replaces automatic retries during idle with
-  attempts after 15, 30, 60, 120, 240 and then 300 seconds between attempts.
-  It uses only the existing station configuration. Wi-Fi Off, a disabled
-  tool, disabled Auto-connect or locked Vault prevent idle retries.
+| Station profile | ESP32 policy | When requested |
+|---|---|---|
+| Performance | WIFI_PS_NONE | LAN Panel, Wi-Fi discovery, monitoring, Wi-Fi surveys or ESP-NOW |
+| Normal | WIFI_PS_MIN_MODEM | Awake, either saving switch off, routine jobs, cooldown or fallback |
+| Power Saving | WIFI_PS_MAX_MODEM | Both saving switches on, idle deadline reached, connected and free of consumers |
+
+- WIFI-PM1 uses Normal by default in Auto and On. Off is a hard cutoff.
+  The station requests a listen interval of 10 access point beacons before
+  association. Switching profiles does not reconnect or rewrite credentials.
+  Longer intervals can delay incoming packets and miss broadcast traffic.
+  Wi-Fi power saving also controls managed reconnects, release
+  of unused Auto stations and slower polling with Reduce idle polling on.
+  The stored save_wifi preference is unchanged.
+- WIFI-PM2 takes over reconnects only on a previously connected station with
+  both saved Auto-connect and SDK reconnect enabled. Idle delays are 15, 30,
+  60, 120, 240 and then 300 seconds. A network job preserves the pending
+  deadline. A temporary job can reconnect the same station and leave it
+  connected. On wake, a missed link loss triggers a connect request before
+  handing control back to Arduino. Driver restarts invalidate the old link.
+  Wi-Fi Off, a disabled tool, disabled Auto-connect and locked Vault prevent
+  idle retries.
+- WIFI-PM3 requests WIFI_PS_NONE for LAN Panel, Wi-Fi discovery, active
+  Wi-Fi monitoring, Wi-Fi surveys and ESP-NOW. AP operation is separate
+  from station modem policy. Weather, time sync, API requests and maps use
+  minimum modem sleep. At job or session end the manager rechecks active
+  owners before restoring the default. A shared LAN Panel keeps priority.
+  When the last owner releases Wi-Fi, the station stays in Normal for at
+  least five seconds. A new job restarts this cooldown on release. The
+  next eligible check runs within the usual 500 ms polling interval.
+  The global idle timer is independent and does not restart for jobs.
+- WIFI-PM4 reads back driver writes and records read, write and verification
+  failures. A failed hint leaves the network job running. Rechecks for the
+  same target wait at least 0.5, 1 and 2 seconds, then 30 seconds between
+  attempts. A changed target or driver restart clears that delay.
+  A link loss observed in Power Saving or a failed maximum sleep request
+  starts a five-minute fallback. Normal is requested immediately and
+  Performance remains available. After fallback, all idle conditions must
+  still be satisfied. A link loss alone cannot identify the cause.
+- WIFI-PM5 exposes the requested and observed driver settings, consumer,
+  last performance request, last modem error and reconnect countdown on
+  the watch and in Panel Diagnostics. Opening Panel or waking the screen
+  changes the policy. Use cumulative time and transition counts to check
+  previous idle activity.
+- WIFI-PM6 distinguishes USB power from USB SD. Charging alone still vetoes
+  CPU sleep and allows Wi-Fi idle optimizations. USB SD pauses these optimizations.
 - A disconnected Auto station without Auto-connect may be released after
   30 additional idle seconds. The lifecycle worker rechecks the connection
   and radio ownership before stopping the driver. On retains power. No
@@ -99,10 +128,12 @@ credential store or SDK is required.
 
 Watch and Panel Diagnostics show the current Wi-Fi policy, last reason for
 leaving reduced operation, cumulative policy seconds, transitions, idle
-reconnect attempts and policy errors. The duration measures policy time.
+reconnect attempts and policy errors. The three counters measure verified
+station profile time while connected. Diagnostics also shows the configured
+listen interval, cooldown remaining, fallback count and remaining hold time.
 Actual modem sleep cycles and battery consumption require hardware tests.
 
-### PM7 watch checks
+### WIFI-PM7 hardware checks
 
 1. With Screen Off set to Never, verify that the display remains on with
    saving disabled and blanks at the selected delay with saving enabled.
@@ -119,8 +150,26 @@ Actual modem sleep cycles and battery consumption require hardware tests.
    access point and check the retry counters. Restore the network, then
    test Wi-Fi Off during an outage. Repeat with Auto-connect disabled,
    comparing disconnected Auto and On. Verify no unwanted radio restart.
-5. Disable Wi-Fi modem sleep and repeat. Confirm no new PM7 entries or
-   retries. Compare power under equivalent signal, load and screen time.
+5. Disable Wi-Fi power saving and verify that Diagnostics still reports
+   Normal with no new idle entries or managed retries. Repeat with
+   global saving off. Run network discovery and check that the recorded
+   last demand changes and the station returns to Normal afterward.
+6. Repeat on USB power alone and confirm idle entries increase while CPU
+   sleeps stay unchanged. Start USB SD and confirm idle entries stop.
+7. Drop the router during idle, start a background job before the first
+   retry, and restore the router after the job ends. Check that the link
+   recovers. Repeat while waking the display and after cycling Wi-Fi.
+8. On LAN Panel, check requested and observed settings both show Performance.
+   Repeat during an upload and a session pause. In AP mode expect N/A.
+   Check the last modem error and failure count after each test.
+9. During idle, run two routine jobs less than five seconds apart. Look
+   for one return to Power Saving after the second job. Compare the time
+   spent in each profile before and after the test. Opening LAN Panel
+   forces Performance, so use the historical counters for idle tests.
+10. Interrupt the router while the watch is in Power Saving. After the
+    link recovers, check the fallback count. Verify Normal persists for
+    the rest of the five-minute fallback unless Performance is requested.
+    Compare battery use and link reliability on each intended router.
 
 ## Scheduled wakes and diagnostics
 
@@ -156,7 +205,7 @@ activity separately from the last non-Panel idle decision. History is in RAM.
 
 ## Motion Wake validation
 
-Test with Power Saving Mode off first. Blank the display from a tool, wait
+Test with Smart Power Save Mode off first. Blank the display from a tool, wait
 one second, then rotate the watch. Check the home screen with and without
 a PIN lock. Confirm a dimmed tool stays open and turning Motion Wake off
 prevents motion from lighting the display. Repeat on battery with Power

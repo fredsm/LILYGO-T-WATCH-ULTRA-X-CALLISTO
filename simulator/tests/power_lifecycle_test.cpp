@@ -40,7 +40,10 @@ int main(){
     CHECK(!IdleSleepPolicy::decide(opt,BlockJob,true,true,false).modem);
     CHECK(!IdleSleepPolicy::decide(opt,BlockPanel,true,true,false).modem);
     CHECK(!IdleSleepPolicy::decide(opt,BlockUsb,true,true,false).modem);
+    CHECK(IdleSleepPolicy::decide(opt,BlockVbus|BlockRadio,true,true,false).modem);
+    CHECK(!IdleSleepPolicy::decide(opt,BlockVbus,true,false,false).sleep);
     opt.wifi=false;opt.bluetooth=false;
+    CHECK(!IdleSleepPolicy::decide(opt,BlockRadio,true,true,false).slow);
     CHECK(IdleSleepPolicy::decide(opt,0,true,false,false).sleep);
     PowerLifecycle modes;
     modes.screen(true,start);

@@ -133,7 +133,7 @@ void gps_navigation_screen_create(){
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
     text_label(track,"TRACK LOGGER",40);
-    text_label(track,"Records every 5 seconds to SD.\nPower Saving Mode keeps logging\nwhile locked. Tap STOP to finish.",88);
+    text_label(track,"Logs to SD every 5 seconds.\nSmart Power Save Mode keeps\nlogging on lock. Tap STOP to finish.",88);
     track_status=text_label(track,"Idle",185);track_label=button(track,"START",0,250,[](lv_event_t*){track_toggle();});track_button=lv_obj_get_parent(track_label);
     text_label(track,"/gps_tracks.csv\nSession, elapsed ms, latitude, longitude",320);
     lv_obj_add_event_cb(screen,[](lv_event_t*){

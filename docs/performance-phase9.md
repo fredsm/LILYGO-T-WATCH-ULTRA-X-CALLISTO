@@ -24,7 +24,7 @@ the same managed stop/drain path as power-off.
 
 ## 9B — Retentive light sleep
 
-With [Power Saving Mode](power-save.md) enabled, after the configured delay (15 minutes by default) without input and at least five seconds with the screen off, the power manager may use
+With [Smart Power Save Mode](power-save.md) enabled, after the configured delay (15 minutes by default) without input and at least five seconds with the screen off, the power manager may use
 ESP light sleep. It does not use LilyGo's destructive lightSleep helper,
 which unmounts SD and unconditionally enables peripheral rails on wake.
 The existing SPI, UART, I2C, SD, application state and radio preferences
@@ -93,7 +93,7 @@ Watch acceptance (pending):
 - Confirm screen off at 60 seconds, brief power-key wake, and retained
   PIN lock. Test screen timer Never and 300 seconds, plus independent auto-lock.
 - Disable motion wake and disconnect/disable radios and active services;
-  enable Power Saving Mode, wait for 15 idle minutes and confirm light sleep and short key wake,
+  enable Smart Power Save Mode, wait for 15 idle minutes and confirm light sleep and short key wake,
   repeated cycles, brightness, touch and SD/GPS state.
 - Verify screen-off-only operation while GPS, radio, chime, timer,
   alarm/snooze or USB is active. Repeat with Motion Wake enabled to check wrist wake.

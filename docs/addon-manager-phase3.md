@@ -13,7 +13,7 @@ a real target ABI is published after physical feasibility testing.
 | 3A | Bounded catalog and manifest parsing, P-256 signature verification, immutable content-addressed packages |
 | 3B | Installed catalog, two checksummed journal slots, interrupted write recovery and quarantine, package updates/rollback/removal |
 | 3C | Independent pack and catalog signing tools, bounded HTTPS download worker with explicit refresh |
-| 3D | Add-on Manager in Settings and Tools, explicit publisher trust enrollment, source URL, install/update/rollback/remove, per-tool enable and permission review |
+| 3D | Add-on Manager in Tools, explicit publisher trust enrollment, source URL, install/update/rollback/remove, per-tool enable and permission review |
 | 3E | Dynamic enabled-tool inventory and layout ordering/hiding/dormant shortcuts |
 | 3F | Host real-crypto tests, FFat/mock integration tests, opt-in device and simulator CI builds |
 
@@ -74,7 +74,7 @@ openssl pkey -pubin -in addons-publisher.pem -outform DER | openssl dgst -sha256
 
 Keep the private key offline and outside the repository. Only the public PEM
 is copied temporarily to SD at `/Settings/addons-publisher.pem`. Open
-Settings → Add-on Manager → Open (or Tools → Add-on Manager), Inspect public key, compare
+Tools > Add-on Manager, Inspect public key, compare
 the presented SHA-256 fingerprint with the independently obtained value,
 then explicitly trust the fingerprint. NVS stores the verified public key and
 source URL. Trust replacement/rotation is not implemented; an enrolled key

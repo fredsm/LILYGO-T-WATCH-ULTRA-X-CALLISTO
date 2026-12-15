@@ -13,7 +13,6 @@
 #include "map_manager_screen.h"
 #ifdef TWATCH_SIMULATOR
 #include "tools_screen.h"
-#include "settings_screen.h"
 #endif
 #include <Arduino.h>
 #include <array>
@@ -70,7 +69,6 @@ void addon_sdk_set_enabled(bool enabled){
         addon_manager_screen_close();
     }
     tools_screen_apply_layout();
-    settings_addon_sdk_visibility_changed();
 }
 #endif
 uint64_t addon_sdk_monotonic_ms(){

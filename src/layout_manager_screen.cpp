@@ -2,7 +2,6 @@
 #include "layout_manager_screen.h"
 #include "layout_config.h"
 #include "layout_remote.h"
-#include "settings_screen.h"
 #include "tools_screen.h"
 #include "keyboard_manager.h"
 #include <cstring>
@@ -14,9 +13,8 @@ namespace {
 lv_obj_t* screen=nullptr;
 lv_obj_t* picker=nullptr;
 std::vector<std::string> picker_names;
-void show(bool settings);
+void show();
 void show_picker();
-bool from_settings=false;
 lv_obj_t* layout_message=nullptr;
 lv_obj_t* layout_init_button=nullptr;
 lv_obj_t* restore_button=nullptr;
@@ -172,7 +170,7 @@ void show_picker(){
             const auto result=layout_import_sd(name.c_str());
             std::string message=result==LayoutResult::Ok?"Applied: "+name:
                 name+"\n"+layout_result_message(result);
-            show(from_settings);layout_refresh_status(message.c_str());show_status();
+            show();layout_refresh_status(message.c_str());show_status();
         },i);
     }
     lv_obj_scroll_to_y(picker,0,LV_ANIM_OFF);
@@ -230,9 +228,8 @@ void create_url_editor(){
     lv_obj_add_flag(url_editor,LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(screen,[](lv_event_t*){url_cancel_cb(nullptr);reset_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
 }
-void show(bool settings){
+void show(){
     if(!screen)layout_manager_screen_create();
-    from_settings=settings;
     reset_confirmation();
     layout_refresh_status(layout_remote_result()==LayoutRemoteResult::Idle?nullptr:layout_remote_message());
     lv_obj_scroll_to_y(screen,0,LV_ANIM_OFF);
@@ -282,15 +279,14 @@ void layout_manager_screen_create(){
     layout_refresh_status();
     create_url_editor();
 }
-void layout_manager_screen_show(){show(false);}
-void layout_manager_screen_show_from_settings(){show(true);}
+void layout_manager_screen_show(){show();}
 bool layout_manager_screen_is_active(){return (screen&&lv_screen_active()==screen)||(picker&&lv_screen_active()==picker);}
 bool layout_manager_screen_back(){
     if(!layout_manager_screen_is_active())return false;
-    if(picker&&lv_screen_active()==picker){show(from_settings);return true;}
+    if(picker&&lv_screen_active()==picker){show();return true;}
     if(!lv_obj_has_flag(url_editor,LV_OBJ_FLAG_HIDDEN)){url_cancel_cb(nullptr);return true;}
     reset_confirmation();
-    if(from_settings)settings_screen_show();else tools_screen_show();
+    tools_screen_show();
     return true;
 }
 void layout_manager_screen_tick(){
@@ -300,4 +296,4 @@ void layout_manager_screen_tick(){
     if(layout_remote_poll()&&screen){layout_refresh_status(layout_remote_message());show_status();}
 }
 
-void layout_manager_screen_return_from_shortcuts(){show(from_settings);}
+void layout_manager_screen_return_from_shortcuts(){show();}

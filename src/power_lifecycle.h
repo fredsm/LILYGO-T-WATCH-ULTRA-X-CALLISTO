@@ -15,7 +15,7 @@ enum PowerBlock : uint32_t {
     BlockDisplay=1u<<3, BlockSpi=1u<<4, BlockI2c=1u<<5,
     BlockPeripheral=1u<<6, BlockDeadline=1u<<7, BlockUsb=1u<<8,
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
-    BlockPanel=1u<<13, BlockJob=1u<<15
+    BlockPanel=1u<<13, BlockVbus=1u<<14, BlockJob=1u<<15
 };
 enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed };
 inline const char* wake_name(WakeReason reason){
@@ -80,7 +80,7 @@ struct IdleSleepPolicy {
         d.sleep=can_sleep(blocks,grace);
         d.modem=options.wifi && station;
         d.slow=options.polling && can_reduce_polling(blocks) &&
-            (station || (bluetooth && options.bluetooth) || (!(blocks&BlockRadio) && (blocks&BlockMotion)));
+            ((station && options.wifi) || (bluetooth && options.bluetooth) || (!(blocks&BlockRadio) && (blocks&BlockMotion)));
         return d;
     }
 };
@@ -95,11 +95,21 @@ struct PowerLifecycleStats {
     uint32_t idle_remaining=0, prior_blocks=0, gps_owners=0;
     uint64_t blocked_ms[16]={};
     bool modem=false, slow=false;
+    bool wifi_enabled=false,wifi_eligible=false,wifi_connected=false;
+    uint32_t wifi_retry_ms=UINT32_MAX;
+    const char* wifi_mode="Off";
+    const char* wifi_requested="Inactive";
+    const char* wifi_actual="Inactive";
+    const char* wifi_consumer="None";
+    const char* wifi_last_demand="None";
+    const char* wifi_last_error="None";
     const char* wifi_state="Inactive";
     const char* wifi_reason="Normal";
     const char* wifi_last_wake="Normal";
     uint32_t wifi_reductions=0,wifi_restores=0,wifi_failures=0,wifi_reconnects=0;
-    uint64_t wifi_reduced_ms=0;
+    uint64_t wifi_reduced_ms=0, wifi_normal_ms=0, wifi_performance_ms=0;
+    uint32_t wifi_cooldown_ms=0, wifi_fallback_ms=0, wifi_fallbacks=0;
+    uint16_t wifi_listen_beacons=0;
     char owners[160]={};
     PowerStage stage=PowerStage::Awake;
     uint32_t blockers=0, last_idle_blockers=0, shutdown_blockers=0, shutdown_ms=0,

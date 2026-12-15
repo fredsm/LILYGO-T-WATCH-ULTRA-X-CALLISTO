@@ -63,6 +63,7 @@ bool wifi_discovery_start(){
         finish(WifiDiscoveryState::Failed,false);
         return false;
     }
+    if(powered_here)radio_power_request(RadioKind::Wifi,RadioPowerAction::Performance,RadioPowerReason::Job);
     WiFi.scanDelete();
     // Passive scan: no probe requests, include hidden networks.
     if(WiFi.scanNetworks(true,true,true,120)==WIFI_SCAN_FAILED){
@@ -202,6 +203,20 @@ void wifi_manager_tick(){
     }else if(millis()-connect_started>=15000)finish_connect(WifiConnectionState::Failed,true);
 }
 
+namespace {
+// No credentials or SSID are cached here. The saved-network opt-in and
+// driver auto-reconnect flag must both be present before taking ownership.
+std::atomic<uint32_t> link_generation{0};
+// Temporary workers can reuse a pending link under RadioTransition.
+std::atomic<uint32_t> idle_generation{0};
+std::atomic<bool> retry_owned{false};
+bool checked_auto=false,auto_enabled=false;
+bool unused_station=false;
+uint32_t unused_since=0;
+bool link_lost=false;
+uint32_t retry_at=0, retry_count=0, retry_delay=0;
+constexpr uint32_t initial_delay=15000, maximum_delay=300000;
+}
 void wifi_manager_close_temporary(WifiTemporaryLease& lease){
     if(lease.job==RadioJob::None)return;
     if(lease.connected_here){WiFi.disconnect(false,false);}
@@ -218,25 +233,38 @@ WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease&
     if(mode!=WIFI_OFF)esp_wifi_get_promiscuous(&promiscuous);
     if((mode!=WIFI_OFF&&mode!=WIFI_STA)||promiscuous||wifi_beacon_active()||scan_radio_running()||esp_now_link_is_active())return fail(WifiTemporaryResult::Busy);
     if(wifi_manager_connected()&&mode==WIFI_STA)return WifiTemporaryResult::Connected;
-    char ssid[33]{},password[64]{};
-    const bool have=wifi_creds_preferred_for_manager(ssid,sizeof(ssid),password,sizeof(password));
-    if(!have){encryption::clear(password,sizeof(password));return fail(WifiTemporaryResult::NoCredentials);}
-    bool started=false;
-    {
+    char ssid[33]{};
+    // Do not replace a reconnecting user's station with a temporary profile.
+    // A successful recovery belongs to the station and survives lease close.
+    if(mode==WIFI_STA && retry_owned && idle_generation.load()==link_generation.load()){
         RadioTransition lock;
-        if(lock&&!radio_manager_stats().suspended&&radio_mode_allows(RadioKind::Wifi)&&
-           radio_action_allowed(RadioAction::WifiUp,mode!=WIFI_OFF,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)){
-            lease.powered_here=mode==WIFI_OFF;
-            if(WiFi.mode(WIFI_STA)){
-                wifi_manager_link_reset();
-                lease.connected_here=true;WiFi.setAutoReconnect(false);
-                if(password[0])WiFi.begin(ssid,password);else WiFi.begin(ssid);
-                started=true;
+        if(!lock || !retry_owned || idle_generation.load()!=link_generation.load() ||
+           radio_manager_stats().suspended || !radio_mode_allows(RadioKind::Wifi) ||
+           (vault::configured() && vault::state()==vault::State::Locked))
+            return fail(WifiTemporaryResult::Busy);
+        if(!wifi_manager_connected() && esp_wifi_connect()!=0)
+            return fail(WifiTemporaryResult::Busy);
+    }else{
+        char password[64]{};
+        const bool have=wifi_creds_preferred_for_manager(ssid,sizeof(ssid),password,sizeof(password));
+        if(!have){encryption::clear(password,sizeof(password));return fail(WifiTemporaryResult::NoCredentials);}
+        bool started=false;
+        {
+            RadioTransition lock;
+            if(lock&&!radio_manager_stats().suspended&&radio_mode_allows(RadioKind::Wifi)&&
+               radio_action_allowed(RadioAction::WifiUp,mode!=WIFI_OFF,esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)){
+                lease.powered_here=mode==WIFI_OFF;
+                if(WiFi.mode(WIFI_STA)){
+                    wifi_manager_link_reset();
+                    lease.connected_here=true;WiFi.setAutoReconnect(false);
+                    if(password[0])WiFi.begin(ssid,password);else WiFi.begin(ssid);
+                    started=true;
+                }
             }
         }
+        encryption::clear(password,sizeof(password));
+        if(!started)return fail(WifiTemporaryResult::Disabled);
     }
-    encryption::clear(password,sizeof(password));
-    if(!started)return fail(WifiTemporaryResult::Disabled);
     const uint32_t start=millis();
     while(!wifi_manager_connected()&&!radio_manager_stats().suspended&&radio_mode_allows(RadioKind::Wifi)&&uint32_t(millis()-start)<6000){
 #ifdef TWATCH_SIMULATOR
@@ -246,31 +274,25 @@ WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease&
 #endif
     }
     if(!radio_mode_allows(RadioKind::Wifi)||radio_manager_stats().suspended)return fail(WifiTemporaryResult::Disabled);
-    if(!wifi_manager_connected()||!(WiFi.SSID()==String(ssid)))return fail(WifiTemporaryResult::Timeout);
+    if(!wifi_manager_connected() || (lease.connected_here && !(WiFi.SSID()==String(ssid))))
+        return fail(WifiTemporaryResult::Timeout);
+    radio_power_request(RadioKind::Wifi,RadioPowerAction::Restore,RadioPowerReason::Job);
     return WifiTemporaryResult::Connected;
 }
 
-namespace {
-// No credentials or SSID are cached here. The saved-network opt-in and
-// driver auto-reconnect flag must both be present before taking ownership.
-std::atomic<uint32_t> link_generation{0};
-uint32_t idle_generation=0;
-bool retry_owned=false,checked_auto=false,auto_enabled=false;
-bool unused_station=false;
-uint32_t unused_since=0;
-bool link_lost=false;
-uint32_t retry_at=0, retry_count=0, retry_delay=0;
-constexpr uint32_t initial_delay=15000, maximum_delay=300000;
-}
 void wifi_manager_link_reset(){++link_generation;}
 uint32_t wifi_manager_idle_retries(){return retry_count;}
+uint32_t wifi_manager_idle_retry_ms(uint32_t now){
+    if(!retry_owned || !link_lost || idle_generation.load()!=link_generation.load())return UINT32_MAX;
+    return int32_t(retry_at-now)>0?retry_at-now:0;
+}
 void wifi_manager_cancel_idle_retry(){
     retry_owned=link_lost=checked_auto=unused_station=false;
 }
 void wifi_manager_idle_link(bool idle,uint32_t now){
     if(!idle && !retry_owned){checked_auto=unused_station=false;return;}
     if(radio_control_driver_busy())return;
-    if(idle && !checked_auto){
+    if(idle && (!checked_auto || idle_generation.load()!=link_generation.load())){
         auto_enabled=wifi_creds_autoconnect_enabled();
         checked_auto=true;
     }
@@ -287,26 +309,40 @@ void wifi_manager_idle_link(bool idle,uint32_t now){
         return;
     }
     const bool locked=vault::configured() && vault::state()==vault::State::Locked;
+    if(retry_owned && (locked || !tool_policy_enabled("WiFi"))){
+        wifi_manager_cancel_idle_retry();
+        return;
+    }
+    // A borrower can be active on the exact tick that would hand reconnect
+    // back to Arduino. Keep the deadline until the borrower has finished.
+    if(radio_job_busy() || radio_session_active()!=RadioSession::None ||
+       radio_manager_stats().suspended || connection==WifiConnectionState::Connecting)return;
     if(!idle){
-        if(retry_owned && !locked && auto_enabled && tool_policy_enabled("WiFi")){
+        if(retry_owned && auto_enabled){
+            // A loss can occur between the last idle sample and wake. Replaying
+            // the flag alone cannot restart a connection already lost.
+            if(!wifi_manager_connected()){
+                if(link_lost && retry_delay==0 && int32_t(now-retry_at)<0)return;
+                if(esp_wifi_connect()!=0){
+                    radio_note_failure(RadioFailure::Driver,"Wake Wi-Fi reconnect");
+                    link_lost=true;
+                    retry_delay=0;
+                    retry_at=now+initial_delay;
+                    return;
+                }
+            }
             WiFi.setAutoReconnect(true);
-            // Restoring the SDK flag alone does not replay an earlier link-loss event.
-            if(link_lost && !wifi_manager_connected() && !radio_job_busy() &&
-               radio_session_active()==RadioSession::None && !radio_manager_stats().suspended)
-                esp_wifi_connect();
         }
         wifi_manager_cancel_idle_retry();
         return;
     }
-    if(radio_job_busy() || radio_session_active()!=RadioSession::None ||
-       radio_manager_stats().suspended || connection==WifiConnectionState::Connecting)return;
     if(wifi_manager_connected()){
         link_lost=unused_station=false;
-        if(!locked && auto_enabled && !retry_owned && WiFi.getAutoReconnect())
+        if(auto_enabled && !locked && !retry_owned && WiFi.getAutoReconnect() && tool_policy_enabled("WiFi"))
             retry_owned=WiFi.setAutoReconnect(false);
         return;
     }
-    if(!retry_owned || locked){
+    if(!retry_owned){
         // A disconnected Auto station with no automatic link to maintain
         // should not indefinitely veto CPU sleep. Never tear down a live link.
         if(radio_mode(RadioKind::Wifi)!=RadioMode::Auto || auto_enabled){
@@ -325,10 +361,7 @@ void wifi_manager_idle_link(bool idle,uint32_t now){
         return;
     }
     if(int32_t(now-retry_at)<0)return;
-    if(!auto_enabled || !tool_policy_enabled("WiFi")){
-        wifi_manager_cancel_idle_retry();
-        return;
-    }
+    if(!retry_delay)retry_delay=initial_delay;
     // Reuse the currently configured station through the guarded driver.
     // Do not open a new network, read passwords or wait for association.
     ++retry_count;

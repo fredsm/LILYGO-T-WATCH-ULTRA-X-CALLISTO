@@ -614,16 +614,17 @@ int main(){
     layout_load();CHECK(layout_config().shortcut_count==0);
     CHECK(layout_restore_defaults()==LayoutResult::Ok);
 
-    // Settings keeps a compact launch row, and the tool owns all layout actions.
+    // Manager tools are reached through Tools. Settings keeps only system controls.
     settings_screen_show();pump();
     CHECK(!label(lv_screen_active(),"Import layout from SD"));
+    CHECK(!label(lv_screen_active(),"Layout Manager") && !label(lv_screen_active(),"Add-on Manager"));
+    tools_screen_show();pump();
     auto* shortcut=label(lv_screen_active(),"Layout Manager");CHECK(shortcut);
-    auto* open=label(lv_obj_get_parent(shortcut),"Open");CHECK(open);
-    lv_obj_send_event(lv_obj_get_parent(open),LV_EVENT_CLICKED,nullptr);pump();
+    lv_obj_send_event(lv_obj_get_parent(shortcut),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(layout_manager_screen_is_active());
-    // Back from Settings returns to Settings, then the same shortcut reopens.
-    sim::back_button_click();pump();CHECK(settings_screen_is_active());
-    lv_obj_send_event(lv_obj_get_parent(open),LV_EVENT_CLICKED,nullptr);pump();
+    sim::back_button_click();pump();CHECK(tools_screen_is_active());
+    shortcut=label(lv_screen_active(),"Layout Manager");CHECK(shortcut);
+    lv_obj_send_event(lv_obj_get_parent(shortcut),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(layout_manager_screen_is_active());
     // Import using the real Layout Manager button; apply only after persistence.
     auto* import=label(lv_screen_active(),"Import layout from SD");CHECK(import);

@@ -129,7 +129,7 @@ struct CpuGuard {};
 PowerOptions options;
 bool save_enabled=false;
 bool idle_allowed=false;
-// LAN shares the station. Keep the borrowed policy through input, screen
+// LAN shares the station. Keep full performance through input, screen
 // changes and settings updates. AP has no station modem policy to change.
 uint32_t panel_checked_at=0;
 bool panel_policy_ok=true;
@@ -532,6 +532,17 @@ PowerLifecycleStats power_lifecycle_stats(){
     const auto elapsed=uint32_t(now-last_activity);
     s.idle_remaining=!save_enabled || elapsed>=options.delay()?0:options.delay()-elapsed;
     const auto wifi=radio_power_status(RadioKind::Wifi);
+    s.wifi_enabled=options.wifi;
+    s.wifi_connected=wifi.connected;
+    s.wifi_mode=radio_mode_name(wifi.mode);
+    s.wifi_requested=wifi.requested;
+    s.wifi_actual=wifi.actual;
+    s.wifi_last_error=wifi.last_error;
+    s.wifi_consumer=wifi.consumer;
+    s.wifi_last_demand=wifi.last_demand;
+    s.wifi_retry_ms=wifi.retry_ms;
+    s.wifi_eligible=options.wifi && s.mode==PowerMode::Saving && wifi.can_reduce &&
+        !(s.blockers&(BlockUsb|BlockPanel|BlockJob|BlockAddon));
     s.modem=wifi.state==RadioPowerState::Reduced;
     s.wifi_state=radio_power_state(wifi.state);
     s.wifi_reason=radio_power_reason(wifi.reason);
@@ -541,6 +552,12 @@ PowerLifecycleStats power_lifecycle_stats(){
     s.wifi_failures=wifi.failures;
     s.wifi_reconnects=wifi.reconnects;
     s.wifi_reduced_ms=wifi.reduced_ms;
+    s.wifi_normal_ms=wifi.normal_ms;
+    s.wifi_performance_ms=wifi.performance_ms;
+    s.wifi_cooldown_ms=wifi.cooldown_ms;
+    s.wifi_fallback_ms=wifi.fallback_ms;
+    s.wifi_fallbacks=wifi.fallbacks;
+    s.wifi_listen_beacons=WifiPower::listen_beacons;
     s.slow=power_idle_allowed();s.gps_owners=radio_power_status(RadioKind::Gps).owners;
     // Manager leases are the source of truth. Never acquire a radio just to
     // report it. Include simultaneous consumers even when Panel is running.
@@ -704,7 +721,7 @@ uint32_t idle_blockers(){
     if(radio_control_powered(RadioKind::Bluetooth) ||
        WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
     if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
-    if(instance.pmu.isCharging())blocked|=BlockUsb;
+    if(instance.pmu.isCharging())blocked|=BlockVbus;
 #endif
     const auto spi=spi_bus_stats();
     if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
@@ -725,7 +742,7 @@ uint32_t idle_blockers(){
     if(wire.active || wire.cooling || !i2c_bus_ready(0x34))blocked|=BlockI2c;
     else{
         const auto before=i2c_bus_failures();
-        if(instance.pmu.isVbusIn())blocked|=BlockUsb;
+        if(instance.pmu.isVbusIn())blocked|=BlockVbus;
         if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
         if(i2c_bus_failures()!=before)blocked|=BlockI2c;
     }
@@ -1338,7 +1355,16 @@ void power_tick(uint32_t now, bool check_idle) {
             const auto sample=status_cache_snapshot();
             if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
         }
-        if(!save_enabled || !off){restore_idle();return;}
+        if(!save_enabled || !off){
+            // Input and settings changes already restore immediately. Check
+            // late station starts and driver drift without polling every frame.
+            static uint32_t last_check=0;
+            if(uint32_t(now-last_check)>=500){
+                last_check=now;
+                restore_idle();
+            }
+            return;
+        }
         // A Panel session holds the watch awake even between requests.
         const auto owner=radio_session_active();
         const bool panel=webpanel_is_running() || owner==RadioSession::Panel;
@@ -1348,26 +1374,23 @@ void power_tick(uint32_t now, bool check_idle) {
                        scan_radio_running() || api_client_running();
         const bool eligible=IdleSleepPolicy::due(now,last_activity,save_enabled,options.delay()) &&
                             !hold.down() && !power_shutting_down();
-        // Background jobs borrow full performance without resetting user inactivity.
+        // Background jobs suspend idle polling without resetting user inactivity.
         lifecycle.saving(eligible && !panel && !usb,now);
         if(!eligible || usb || job || session){
             const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
                 (panel?BlockPanel:session?BlockRadio:0u);
             idle_allowed=false;
-            // LAN Panel shares the station without an AP session lease.
-            // Jobs also wake an already reduced station at admission, before I/O.
-            bool ok=true;
-            if(webpanel_is_running())ok=restore_idle(RadioPowerReason::Panel);
-            else if(eligible && options.wifi && (session || job) && !radio_control_driver_busy()){
-                wifi_manager_idle_link(false,now);
-                const auto why=(busy&BlockPanel)?RadioPowerReason::Panel:
-                    session?RadioPowerReason::Session:RadioPowerReason::Job;
-                static uint32_t last_demand=0;
-                if(busy!=(lifecycle.blockers()&~BlockDriver) || uint32_t(now-last_demand)>=500){
-                    last_demand=now;
-                    ok=radio_power_request(RadioKind::Wifi,RadioPowerAction::Performance,why);
-                }else ok=!(lifecycle.blockers()&BlockDriver);
-            }else ok=restore_idle(usb?RadioPowerReason::Usb:RadioPowerReason::Input);
+            // Admission selects the modem policy synchronously. Verify slow jobs and
+            // newly started drivers at most twice per second while unchanged.
+            static uint32_t last_demand=0, prior_busy=UINT32_MAX;
+            static bool ok=true;
+            if(busy!=prior_busy || uint32_t(now-last_demand)>=500){
+                last_demand=now;
+                prior_busy=busy;
+                const auto why=panel?RadioPowerReason::Panel:usb?RadioPowerReason::Usb:
+                    session?RadioPowerReason::Session:job?RadioPowerReason::Job:RadioPowerReason::Input;
+                ok=restore_idle(why);
+            }
             const uint32_t blocks=(eligible?busy:0u) | (ok?0u:BlockDriver);
             if(blocks!=lifecycle.blockers()){
                 lifecycle.observe(blocks,now);
@@ -1401,7 +1424,7 @@ void power_tick(uint32_t now, bool check_idle) {
         const bool ok=radio_power_request(RadioKind::Wifi,
             decision.modem?RadioPowerAction::Reduce:RadioPowerAction::Restore,
             decision.modem?RadioPowerReason::Idle:RadioPowerReason::Normal);
-        wifi_manager_idle_link(ok && options.wifi && mode==WIFI_STA &&
+        wifi_manager_idle_link(options.wifi && mode==WIFI_STA &&
             !(blockers&(BlockUsb|BlockPanel|BlockJob|BlockDriver|BlockAddon)),now);
         idle_allowed=decision.slow && ok;
         if(!ok)blockers|=BlockDriver;

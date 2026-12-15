@@ -12,6 +12,7 @@
 #include "../usb_sd_screen.h"
 #include "../edge_navigation.h"
 #include "../layout_manager_screen.h"
+#include "../settings_screen.h"
 #include "../onboarding.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"

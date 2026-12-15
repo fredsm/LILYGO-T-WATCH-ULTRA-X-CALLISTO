@@ -1,14 +1,9 @@
 #include "screen_owner.h"
 #include "config_backup.h"
 #include "firmware_version.h"
-#ifdef TWATCH_ADDON_SDK
-#include "manager_screen.h"
-#include "platform_hooks.h"
-#endif
 #include "settings_screen.h"
 #include "date_time_screen.h"
 #include "timezone.h"
-#include "layout_manager_screen.h"
 #include "pin_lock_screen.h"
 #include "usb_sd.h"
 #include "power_manager.h"
@@ -91,8 +86,7 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
         s_shiftable[s_shiftable_count++] = { obj, 0, base_y };
 }
 
-static bool save_help_open=false;
-static constexpr int save_help_height=408;
+static lv_obj_t* power_details=nullptr;
 static const uint32_t delays[]={5,15,30,60};
 static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_wifi","save_ble"};
 static constexpr int power_count=sizeof(power_keys)/sizeof(power_keys[0]);
@@ -126,8 +120,8 @@ static void apply_layout()
         int base_y = s_shiftable[i].base_y;
         int offset = face_offset;
         if (base_y >= 778) offset += 48; // independent auto-lock row before CPU
-        if (base_y >= 900) offset += 66 + (save_help_open ? save_help_height : 0);
-        if (base_y >= 1178) offset -= 230; // removed manual-time editor
+        if (base_y >= 900) offset += 30; // compact Smart Power Save row
+        if (base_y >= 1178) offset -= 224; // removed manual-time editor
         lv_obj_align(s_shiftable[i].obj, LV_ALIGN_TOP_MID,
                      s_shiftable[i].base_x, base_y + offset);
     }
@@ -181,6 +175,7 @@ static void refresh_power_save(){
     if(enabled)lv_obj_add_state(save_switch,LV_STATE_CHECKED);
     else lv_obj_clear_state(save_switch,LV_STATE_CHECKED);
     lv_label_set_text_static(save_value,enabled?"On":"Off");
+    if(!save_hint)return;
     for(int i=1;i<power_count;++i){
         auto* control=power_controls[i];
         if(!control)continue;
@@ -196,20 +191,6 @@ static void refresh_power_save(){
         return;
     }
     lv_label_set_text_static(save_hint,"Awake even with the screen off");
-}
-static void toggle_power_save_help(lv_event_t* event){
-    auto* title=lv_event_get_target_obj(event);
-    auto* row=lv_obj_get_parent(title);
-    auto* details=static_cast<lv_obj_t*>(lv_event_get_user_data(event));
-    save_help_open=!save_help_open;
-    for(uint32_t i=lv_obj_get_index(details);i<lv_obj_get_child_count(row);++i){
-        auto* child=lv_obj_get_child(row,i);
-        if(save_help_open)lv_obj_clear_flag(child,LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(child,LV_OBJ_FLAG_HIDDEN);
-    }
-    lv_obj_set_height(row,68+(save_help_open?save_help_height:0));
-    apply_layout();
-    lv_obj_scroll_to_view(title,LV_ANIM_OFF);
 }
 static bool save_power_option(int i,uint32_t value){
     if(i==1 ? !PowerOptions::valid(value) : value>1)return false;
@@ -231,7 +212,10 @@ static bool save_power_option(int i,uint32_t value){
         if(i)power_set_options(opt);
     }
     refresh_power_save();
-    if(!saved && save_hint)lv_label_set_text_static(save_hint,"Could not save this change. Try again.");
+    if(!saved){
+        if(i && save_hint)lv_label_set_text_static(save_hint,"Could not save this change. Try again.");
+        else if(save_value)lv_label_set_text_static(save_value,"Err");
+    }
     return saved;
 }
 static void on_power_save_changed(lv_event_t* event){
@@ -242,68 +226,108 @@ static void on_power_save_changed(lv_event_t* event){
         return;
     }
 }
-static void create_power_save_row(){
-    auto* row=lv_obj_create(settings_screen);
-    lv_obj_set_size(row,380,68);
+static lv_obj_t* power_text(const char* text,bool heading=false){
+    auto* label=lv_label_create(power_details);
+    lv_obj_set_width(label,356);
+    lv_obj_set_style_text_font(label,heading?&lv_font_montserrat_20:&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(label,lv_color_hex(heading?0x68caff:0xc3d1dc),0);
+    lv_label_set_text_static(label,text);
+    return label;
+}
+static lv_obj_t* power_row(lv_obj_t* parent){
+    auto* row=lv_obj_create(parent);
+    lv_obj_set_size(row,380,50);
     lv_obj_set_style_bg_opa(row,LV_OPA_TRANSP,0);
     lv_obj_set_style_border_width(row,0,0);
     lv_obj_set_style_pad_all(row,0,0);
     lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
-    register_shiftable(row,874);
-    auto* title=lv_label_create(row);
-    lv_label_set_text_static(title,"Power Saving Mode");
+    return row;
+}
+bool settings_power_back(){
+    if(!power_details || lv_screen_active()!=power_details)return false;
+    if(lv_dropdown_is_open(power_controls[1]))lv_dropdown_close(power_controls[1]);
+    else settings_screen_show();
+    return true;
+}
+static void create_power_details(){
+    power_details=owned_screen_create("Settings","smart power save");
+    lv_obj_set_style_bg_color(power_details,lv_color_black(),0);
+    lv_obj_set_style_pad_all(power_details,0,0);
+    lv_obj_set_style_pad_top(power_details,48,0);
+    lv_obj_set_style_pad_bottom(power_details,74,0);
+    lv_obj_set_style_pad_row(power_details,10,0);
+    lv_obj_set_scroll_dir(power_details,LV_DIR_VER);
+    lv_obj_set_flex_flow(power_details,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(power_details,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    auto* header=power_row(power_details);
+    auto* back=lv_button_create(header);
+    lv_obj_set_size(back,78,44);
+    lv_obj_align(back,LV_ALIGN_LEFT_MID,18,0);
+    auto* caption=lv_label_create(back);
+    lv_obj_set_style_text_font(caption,&lv_font_montserrat_16,0);
+    lv_label_set_text_static(caption,"Back");
+    lv_obj_center(caption);
+    lv_obj_add_event_cb(back,[](lv_event_t*){settings_power_back();},LV_EVENT_CLICKED,nullptr);
+    auto* title=lv_label_create(header);
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
-    lv_obj_set_style_text_color(title,lv_color_hex(0x68caff),0);
-    lv_obj_set_style_text_decor(title,LV_TEXT_DECOR_UNDERLINE,0);
-    lv_obj_add_flag(title,LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_ext_click_area(title,10);
-    lv_obj_align(title,LV_ALIGN_TOP_LEFT,0,6);
-    save_switch=lv_switch_create(row);
-    lv_obj_set_size(save_switch,70,34);
-    lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x004400),LV_PART_MAIN);
-    lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x00cc66),LV_PART_INDICATOR|LV_STATE_CHECKED);
-    lv_obj_align(save_switch,LV_ALIGN_TOP_RIGHT,0,0);
-    save_value=lv_label_create(row);
-    lv_obj_set_style_text_font(save_value,&lv_font_montserrat_20,0);
-    lv_obj_set_style_text_color(save_value,lv_color_hex(0x00aa00),0);
-    lv_obj_align(save_value,LV_ALIGN_TOP_RIGHT,-80,6);
-    save_hint=lv_label_create(row);
-    lv_obj_set_width(save_hint,380);
-    lv_obj_set_style_text_font(save_hint,&lv_font_montserrat_16,0);
-    lv_obj_set_style_text_color(save_hint,lv_color_hex(0xbac8d4),0);
-    lv_obj_align(save_hint,LV_ALIGN_TOP_LEFT,0,42);
-    auto* details=lv_label_create(row);
-    lv_obj_set_width(details,380);
-    lv_obj_set_style_text_font(details,&lv_font_montserrat_16,0);
-    lv_obj_set_style_text_color(details,lv_color_hex(0xe0eaf0),0);
-    lv_label_set_text_static(details,
-        "After the idle delay, the screen turns off\n"
-        "even if Screen Off is set to Never.\n"
-        "Panel and USB SD pause power saving.\n"
-        "Wi-Fi stays connected and wakes for jobs.\n"
-        "GPS and LoRa keep running. The CPU can\n"
-        "sleep when idle. Alarms and timers wake it.\n"
-        "For Deep Sleep, hold Power for 3 seconds\n"
-        "and release. Alarms will not wake it.");
-    lv_obj_align(details,LV_ALIGN_TOP_LEFT,0,70);
-    lv_obj_add_flag(details,LV_OBJ_FLAG_HIDDEN);
-    power_controls[0]=save_switch;
-    const char* labels[]={"","Start after","Reduce idle polling","Wi-Fi modem sleep","Bluetooth idle polling"};
+    lv_obj_set_style_text_color(title,lv_color_hex(0x00dd77),0);
+    lv_label_set_text_static(title,"Smart Power Save Mode");
+    lv_obj_align(title,LV_ALIGN_LEFT_MID,108,0);
+    save_hint=power_text("");
+    lv_obj_set_style_text_color(save_hint,lv_color_hex(0x68caff),0);
+    const char* labels[]={"","Start after","Reduce idle polling","Wi-Fi power saving","Bluetooth idle polling"};
     for(int i=1;i<power_count;++i){
+        if(i==3)power_text("Radio settings",true);
+        auto* row=power_row(power_details);
         auto* label=lv_label_create(row);
-        lv_label_set_text(label,labels[i]);
+        lv_label_set_text_static(label,labels[i]);
         lv_obj_set_style_text_font(label,&lv_font_montserrat_18,0);
-        const int y=276+(i-1)*48;
-        lv_obj_align(label,LV_ALIGN_TOP_LEFT,0,y+6);
+        lv_obj_set_style_text_color(label,lv_color_white(),0);
+        lv_obj_align(label,LV_ALIGN_LEFT_MID,12,0);
         auto* widget=power_controls[i]=i==1?lv_dropdown_create(row):lv_switch_create(row);
         if(i==1)lv_dropdown_set_options(widget,"5 min\n15 min\n30 min\n60 min");
-        lv_obj_set_size(widget,i==1?132:70,i==1?42:34);
-        lv_obj_align(widget,LV_ALIGN_TOP_RIGHT,0,y);
-        lv_obj_add_flag(widget,LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(label,LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_size(widget,i==1?132:70,i==1?44:36);
+        lv_obj_align(widget,LV_ALIGN_RIGHT_MID,-12,0);
         lv_obj_add_event_cb(widget,on_power_save_changed,LV_EVENT_VALUE_CHANGED,nullptr);
     }
-    lv_obj_add_event_cb(title,toggle_power_save_help,LV_EVENT_CLICKED,details);
+    power_text("How it works",true);
+    power_text("The idle delay turns off the screen even when Screen Off is set to Never. An earlier screen timer still applies. Auto Lock runs separately.");
+    power_text("Reduce idle polling checks for activity less often. The CPU sleeps when safe. Alarms and timers can wake it. Panel and USB SD pause savings.");
+    power_text("Wi-Fi stays connected. When idle, it can use maximum modem sleep and retry lost connections less often. Tools wake it on demand. It waits 5 seconds after use before saving again.");
+    power_text("Bluetooth stays available. Slower Bluetooth polling requires both polling switches. GPS tracking and LoRa reception continue.");
+    power_text("Deep Sleep is manual. Hold Power for 3 seconds and release, or use Deep Sleep in Settings. Alarms cannot wake the watch from Deep Sleep.");
+}
+static void create_power_save_row(){
+    auto* row=power_row(settings_screen);
+    register_shiftable(row,874);
+    auto* title=lv_label_create(row);
+    lv_label_set_text_static(title,"Smart Power Save Mode");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(title,lv_color_hex(0x00aa00),0);
+    lv_obj_align(title,LV_ALIGN_LEFT_MID,0,0);
+    power_controls[0]=save_switch=lv_switch_create(row);
+    lv_obj_set_size(save_switch,54,34);
+    lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x004400),LV_PART_MAIN);
+    lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x00cc66),LV_PART_INDICATOR|LV_STATE_CHECKED);
+    lv_obj_align(save_switch,LV_ALIGN_RIGHT_MID,-80,0);
+    save_value=lv_label_create(row);
+    lv_obj_set_style_text_font(save_value,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(save_value,lv_color_hex(0x00cc66),0);
+    lv_obj_align(save_value,LV_ALIGN_RIGHT_MID,-142,0);
+    auto* show=lv_button_create(row);
+    lv_obj_set_size(show,70,44);
+    lv_obj_align(show,LV_ALIGN_RIGHT_MID,0,0);
+    auto* caption=lv_label_create(show);
+    lv_obj_set_style_text_font(caption,&lv_font_montserrat_16,0);
+    lv_obj_set_style_pad_all(show,0,0);
+    lv_label_set_text_static(caption,"Show");
+    lv_obj_center(caption);
+    lv_obj_add_event_cb(show,[](lv_event_t*){
+        if(!power_details)create_power_details();
+        refresh_power_save();
+        lv_obj_scroll_to_y(power_details,0,LV_ANIM_OFF);
+        lv_screen_load(power_details);
+    },LV_EVENT_CLICKED,nullptr);
     refresh_power_save();
     lv_obj_add_event_cb(save_switch,on_power_save_changed,LV_EVENT_VALUE_CHANGED,nullptr);
 }
@@ -469,9 +493,6 @@ static void on_brightness_changed(lv_event_t *e)
 
 namespace {
 lv_obj_t* pin_action_label=nullptr;
-#ifdef TWATCH_ADDON_SDK
-lv_obj_t* addon_manager_row=nullptr;
-#endif
 lv_obj_t* manager_row(const char* name,int y,lv_event_cb_t launch){
     auto* row=lv_obj_create(settings_screen);
     lv_obj_set_size(row,380,52);
@@ -492,13 +513,8 @@ lv_obj_t* manager_row(const char* name,int y,lv_event_cb_t launch){
     lv_obj_add_event_cb(button,launch,LV_EVENT_CLICKED,nullptr);
     return row;
 }
-void refresh_manager_rows(){
+void refresh_pin_action(){
     if(pin_action_label)lv_label_set_text(pin_action_label,pin_settings_configured()?"Change PIN":"Set PIN");
-#ifdef TWATCH_ADDON_SDK
-    if(!addon_manager_row)return;
-    if(addon_sdk_enabled())lv_obj_clear_flag(addon_manager_row,LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(addon_manager_row,LV_OBJ_FLAG_HIDDEN);
-#endif
 }
 lv_obj_t* restart_label=nullptr;
 lv_obj_t* bootloader_label=nullptr;
@@ -533,22 +549,18 @@ void confirm_power_action(ShutdownTarget target){
 void create_manager_rows(){
     auto* pin_row=manager_row("Watch PIN",1312,[](lv_event_t*){pin_settings_show();});
     pin_action_label=lv_obj_get_child(lv_obj_get_child(pin_row,1),0);
-    manager_row("Layout Manager",1368,[](lv_event_t*){layout_manager_screen_show_from_settings();});
-#ifdef TWATCH_ADDON_SDK
-    addon_manager_row=manager_row("Add-on Manager",1424,[](lv_event_t*){addon_manager_screen_show(true);});
-#endif
-    auto* restart_row=manager_row("Restart Watch",1480,[](lv_event_t*){confirm_power_action(ShutdownTarget::Restart);});
+    auto* restart_row=manager_row("Restart Watch",1368,[](lv_event_t*){confirm_power_action(ShutdownTarget::Restart);});
     restart_label=lv_obj_get_child(lv_obj_get_child(restart_row,1),0);
-    auto* bootloader_row=manager_row("USB Bootloader",1536,[](lv_event_t*){confirm_power_action(ShutdownTarget::Bootloader);});
+    auto* bootloader_row=manager_row("USB Bootloader",1424,[](lv_event_t*){confirm_power_action(ShutdownTarget::Bootloader);});
     bootloader_label=lv_obj_get_child(lv_obj_get_child(bootloader_row,1),0);
-    manager_row("Backup & Restore",1592,[](lv_event_t*){config_backup_screen_show();});
-    auto* sleep_row=manager_row("Deep Sleep",1648,[](lv_event_t*){confirm_power_action(ShutdownTarget::Sleep);});
+    manager_row("Backup & Restore",1480,[](lv_event_t*){config_backup_screen_show();});
+    auto* sleep_row=manager_row("Deep Sleep",1536,[](lv_event_t*){confirm_power_action(ShutdownTarget::Sleep);});
     sleep_label=lv_obj_get_child(lv_obj_get_child(sleep_row,1),0);
     auto* version=lv_label_create(settings_screen);lv_label_set_text(version,"Firmware " TWATCH_FW_VERSION " (" TWATCH_FW_EDITION ")");
-    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1708);
+    lv_obj_set_style_text_color(version,lv_color_hex(0x9baab8),0);register_shiftable(version,1596);
     clear_power_confirmation();
     lv_obj_add_event_cb(settings_screen,[](lv_event_t*){clear_power_confirmation();},LV_EVENT_SCREEN_UNLOADED,nullptr);
-    refresh_manager_rows();
+    refresh_pin_action();
 }
 }
 void settings_bootloader_status(const char* text){
@@ -1033,7 +1045,7 @@ void settings_screen_create()
 
 bool settings_screen_is_active()
 {
-    return lv_screen_active() == settings_screen;
+    return lv_screen_active()==settings_screen || (power_details && lv_screen_active()==power_details);
 }
 
 void settings_screen_show()
@@ -1041,7 +1053,7 @@ void settings_screen_show()
     main_loop_request_lvgl_priority(12);
     refresh_cpu_selection();
     refresh_idle_dropdowns();
-    refresh_manager_rows();
+    refresh_pin_action();
     // Refresh percentage label to match current slider position
     int pct = (int)s_brightness * 100 / (int)DEVICE_MAX_BRIGHTNESS_LEVEL;
     lv_label_set_text_fmt(brightness_val_label, "%d%%", pct);
@@ -1276,12 +1288,6 @@ void settings_set_brightness(int level){
     on_brightness_changed(nullptr);
     settings_save_to_sd();
 }
-
-#if defined(TWATCH_ADDON_SDK) && defined(TWATCH_SIMULATOR)
-void settings_addon_sdk_visibility_changed(){
-    refresh_manager_rows();
-}
-#endif
 
 // Panel reuses the watch widgets and their existing persistence callbacks.
 namespace {

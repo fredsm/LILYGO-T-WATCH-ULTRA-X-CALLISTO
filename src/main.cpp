@@ -1301,6 +1301,7 @@ static void navigation_forward_step(){
 static void navigation_back_step(){
     if(task_manager_cancel_confirmation())return;
     if(onboarding_screen_is_active())return;
+    if(settings_power_back())return;
     if(layout_stack_step(false))return;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;

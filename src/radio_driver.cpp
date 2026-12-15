@@ -78,6 +78,16 @@ WRAP0(esp_bluedroid_disable,BleDown)
 WRAP0(esp_bluedroid_deinit,BleDown)
 extern "C" esp_err_t __real_esp_wifi_set_config(wifi_interface_t,wifi_config_t*);
 extern "C" esp_err_t __wrap_esp_wifi_set_config(wifi_interface_t iface,wifi_config_t* cfg){
-    return guarded(RadioAction::WifiChange,"esp_wifi_set_config",[&]{return __real_esp_wifi_set_config(iface,cfg);});
+    return guarded(RadioAction::WifiChange,"esp_wifi_set_config",[&]{
+        // Negotiate the interval at association, never reconnect just to
+        // switch profiles. Keep AP configuration and the caller's copy intact.
+        if(iface!=WIFI_IF_STA || !cfg || !cfg->sta.ssid[0])
+            return __real_esp_wifi_set_config(iface,cfg);
+        const auto saved=cfg->sta.listen_interval;
+        cfg->sta.listen_interval=WifiPower::listen_beacons;
+        const auto result=__real_esp_wifi_set_config(iface,cfg);
+        cfg->sta.listen_interval=saved;
+        return result;
+    });
 }
 #endif

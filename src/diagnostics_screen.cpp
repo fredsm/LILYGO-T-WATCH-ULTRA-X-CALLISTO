@@ -200,9 +200,18 @@ void refresh() {
         auto n=strlen(history_text);
         snprintf(history_text+n,sizeof(history_text)-n,"%s%d%%%s",i?" ":"",point.percent,point.charging?"+":"");
     }
+    char retry[24]="None";
+    if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
         "\nWi-Fi: %s (%s) | Last wake: %s"
-        "\nModem policy: %lu s | Idle/wake: %lu/%lu"
+        "\nMode: %s | Link: %s | Saving: %s | Eligible: %s"
+        "\nRequested: %s | Driver: %s"
+        "\nConsumer: %s | Last demand: %s"
+        "\nNext retry: %s | Last error: %s"
+        "\nPerformance: %lu s | Normal: %lu s"
+        "\nWi-Fi Power Saving: %lu s | Idle/wake: %lu/%lu"
+        "\nListen interval: %u beacons | Cooldown: %lu ms"
+        "\nFallbacks: %lu | Hold remaining: %lu s"
         "\nReconnects: %lu | Policy errors: %lu"
         "\nBlocked since boot: %s\nNext: %s in %lu s\nLast wake: %s"
         "\nCPU sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast CPU sleep: %lu ms"
@@ -211,8 +220,14 @@ void refresh() {
         power_mode_name(p.mode),p.stage==PowerStage::Awake?"Screen on":power_stage_name(p.stage),
         power_save_enabled()?"On":"Off",(unsigned long)(p.saving_ms/1000),
         (unsigned long)(p.idle_remaining/1000),p.owners,idle,
-        p.wifi_state,p.wifi_reason,p.wifi_last_wake,(unsigned long)(p.wifi_reduced_ms/1000),
+        p.wifi_state,p.wifi_reason,p.wifi_last_wake,
+        p.wifi_mode,p.wifi_connected?"Connected":"Down",p.wifi_enabled?"On":"Off",p.wifi_eligible?"Yes":"No",
+        p.wifi_requested,p.wifi_actual,p.wifi_consumer,p.wifi_last_demand,retry,p.wifi_last_error,
+        (unsigned long)(p.wifi_performance_ms/1000),(unsigned long)(p.wifi_normal_ms/1000),
+        (unsigned long)(p.wifi_reduced_ms/1000),
         (unsigned long)p.wifi_reductions,(unsigned long)p.wifi_restores,
+        unsigned(p.wifi_listen_beacons),(unsigned long)p.wifi_cooldown_ms,
+        (unsigned long)p.wifi_fallbacks,(unsigned long)((p.wifi_fallback_ms+999)/1000),
         (unsigned long)p.wifi_reconnects,(unsigned long)p.wifi_failures,times,
         wake_name(p.next.reason),(unsigned long)(p.next.ms==UINT32_MAX?0:p.next.ms/1000),wake_name(p.last_wake),
         (unsigned long)p.light_entries,(unsigned long)p.light_wakes,(unsigned long)p.light_aborts,

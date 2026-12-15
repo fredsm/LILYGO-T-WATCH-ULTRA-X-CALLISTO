@@ -96,7 +96,7 @@ edit layout.txt and launch
   twatch_desktop.exe --layout layout.txt
 The simulator validates and saves this into its independent virtual internal
 flash, retained across simulated deep reboot (session only).
-On the real watch, Tools > Layout Manager (or Settings > Layout Manager > Open) can export the current or default
+On the real watch, Tools > Layout Manager can export the current or default
 layout to SD, then use Import layout from SD to select any TXT file in /Layouts.
 Exports and remote downloads use /Layouts/layout.txt (defaults: layout_default.txt).
 SD is never used as an active layout source. The internal layout falls back to
@@ -111,8 +111,7 @@ text and numeric keyboards use the shared 350-pixel safe-width layout; the
 physical corner radius is approximate and should be checked on the watch.
 
 
-Add-on SDK: enabled by default in this portable build. Open Tools > Add-on Manager
-(the second tile) or Settings > Add-on Manager > Open.
+Add-on SDK: enabled by default in this portable build. Open Tools > Add-on Manager.
 The F6 hardware simulation panel has an "Add-on SDK enabled" checkbox.
 Unchecking it hides add-on tools and manager entry points, cancels pending
 launches and stops active add-ons. Checking it restores access; stopped

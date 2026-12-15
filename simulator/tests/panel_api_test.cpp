@@ -591,15 +591,18 @@ int main(){
     CHECK(!webpanel_is_running()&&radio_session_active()==RadioSession::None);
     CHECK(panel_api_dispatch(false,"/api/status","").status==403);
     WiFi.mode(WIFI_STA);WiFi.begin("SIM");
-    // LAN borrows full performance even before the idle deadline.
+    // LAN enforces full performance even before the idle deadline.
     WiFi.setSleep(true);WiFi.modem_max=true;
     CHECK(webpanel_start_mode(PanelMode::Lan));
     CHECK(!WiFi.modem_sleep && WiFi.connected);
+    CHECK(radio_job_begin(RadioJob::TimeSync));
+    radio_job_end(RadioJob::TimeSync);
+    CHECK(!WiFi.modem_sleep);
     power_note_activity(millis());
     CHECK(!radio_power_request(RadioKind::Wifi,RadioPowerAction::Reduce,RadioPowerReason::Idle));
     CHECK(!WiFi.modem_sleep);
     webpanel_stop();
-    CHECK(WiFi.modem_sleep && WiFi.modem_max && WiFi.connected);
+    CHECK(WiFi.modem_sleep && !WiFi.modem_max && WiFi.connected);
     WiFi.setSleep(true);
     CHECK(webpanel_start_mode(PanelMode::Lan));
     CHECK(webpanel_mode()==PanelMode::Lan&&radio_session_active()==RadioSession::None);
@@ -631,7 +634,7 @@ int main(){
     for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
         CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
-    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","wifi_power_state","wifi_last_wake","wifi_modem_policy_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
+    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","wifi_power_state","wifi_requested","wifi_driver","wifi_last_error","wifi_retry_seconds","wifi_last_wake","wifi_modem_policy_seconds","wifi_normal_seconds","wifi_performance_seconds","wifi_listen_beacons","wifi_cooldown_ms","wifi_fallbacks","wifi_fallback_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
         CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);

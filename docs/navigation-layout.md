@@ -20,11 +20,11 @@ if the primary is missing/corrupted, and otherwise uses the embedded default.
 Missing keys in a custom layout inherit from the embedded default. SD files
 are **never** consulted on boot; external SD is only a transfer workspace.
 
-### Tools > Layout Manager (or Settings > Layout Manager > Open)
+### Tools > Layout Manager
 
 Layout Manager is a built-in tool in both standard and SDK-enabled firmware.
-It is pinned second in the Tools grid after Tools Manager, followed by Add-on Manager in SDK builds. It can still be hidden; the Settings shortcut
-remains available for recovery. The whole page scrolls vertically; physical Back returns to the screen that opened it.
+Layout Manager follows Tools Manager in the default Tools grid. SDK builds also include Add-on Manager.
+The whole page scrolls vertically; physical Back returns to the screen that opened it.
 
 - **Export current layout to SD** writes the active internal layout (or the
   embedded default if no custom layout is active) to SD `/Layouts/layout.txt`.

@@ -4,6 +4,7 @@
 void settings_screen_create();
 void settings_screen_show();
 bool settings_screen_is_active();
+bool settings_power_back();
 void settings_bootloader_status(const char* text);
 
 // Read /Settings/settings.txt from the SD card (if mounted) and apply each
@@ -27,10 +28,6 @@ void settings_screen_apply_sd_state();
 int settings_get_brightness();
 void settings_set_brightness(int level);
 bool settings_set_idle_timeout(bool autolock,uint32_t ms);
-
-#if defined(TWATCH_ADDON_SDK) && defined(TWATCH_SIMULATOR)
-void settings_addon_sdk_visibility_changed();
-#endif
 
 // Bounded, named Panel preferences; never handles reset/bootloader/PIN.
 bool settings_panel_get(const char* key,uint32_t& value);
