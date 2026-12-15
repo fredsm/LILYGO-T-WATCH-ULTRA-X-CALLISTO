@@ -186,7 +186,7 @@ int main(){
  auto destination=[&](){return map_menu()&&click("Destination");};
  maps::Scope selected;maps::clear_collections(selected);CHECK(maps::set_collection(selected,"/map",true));CHECK(maps::save_scope(selected));
  map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
- CHECK(destination());CHECK(click("Pin map center"));CHECK(visible("Near target"));
+ CHECK(destination());CHECK(click("Pin map center"));CHECK(visible("Direct: near target"));
  CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));
  CHECK(visible("Tap destination"));
  // Drag while picking must pan without selecting or leaving GPS map.

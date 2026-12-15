@@ -9,6 +9,7 @@
 #include "edge_navigation.h"
 #include "power_manager.h"
 #include <cstring>
+#include <new>
 #include <cstdlib>
 #include <new>
 #include "map_screen.h"
@@ -340,8 +341,17 @@ struct CacheTile {
     char* attribution=nullptr;
 };
 struct ViewTile {maps::TileKey key{};bool valid=false;int x=0,y=0,cache=-1;};
-static CacheTile cache[CACHE_TILES];
-static ViewTile view[TILES];
+// Allocate with the map, keeping the internal radio heap free. Drop LVGL
+// references and cached pixels before releasing this block in hide_tiles().
+struct TileState {
+    CacheTile cache[CACHE_TILES];
+    ViewTile view[TILES];
+};
+static TileState* tiles=nullptr;
+static bool has_visible_tiles(){
+    if(tiles)for(const auto& v:tiles->view)if(v.valid)return true;
+    return false;
+}
 static uint32_t use_clock=0;
 static uint32_t submit_retry_at=0;
 static bool prefetch_valid=false;
@@ -355,14 +365,14 @@ static bool waiting_tiles=false;
 static bool retry_waiting=false;
 static bool before_deadline(uint32_t now,uint32_t deadline){return int32_t(now-deadline)<0;}
 static void detach(unsigned i){
-    if(view[i].cache>=0){
-        auto& entry=cache[view[i].cache];if(entry.record.pins)--entry.record.pins;
+    if(tiles->view[i].cache>=0){
+        auto& entry=tiles->cache[tiles->view[i].cache];if(entry.record.pins)--entry.record.pins;
     }
-    view[i].cache=-1;
+    tiles->view[i].cache=-1;
     if(tile_imgs[i]){if(!lv_obj_has_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN))lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);if(lv_image_get_src(tile_imgs[i]))lv_image_set_src(tile_imgs[i],nullptr);}
 }
 static void erase_cache(unsigned i){
-    auto& e=cache[i];
+    auto& e=tiles->cache[i];
     if(e.pixels){
         lv_image_cache_drop(&e.image);
         lv_image_header_cache_drop(&e.image);
@@ -377,9 +387,9 @@ static void trim_tile_cache(){
     for(unsigned n=0;n<CACHE_TILES;++n){
         if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)>=reserve)break;
         maps::CacheRecord records[CACHE_TILES];
-        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
+        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=tiles->cache[i].record;
         // Negative entries own no pixel buffer. Keep their retry budget intact.
-        for(unsigned i=0;i<CACHE_TILES;++i)if(!cache[i].pixels)records[i].used=false;
+        for(unsigned i=0;i<CACHE_TILES;++i)if(!tiles->cache[i].pixels)records[i].used=false;
         int victim=maps::pressure_candidate(records,CACHE_TILES,use_clock);
         if(victim<0)break;
         erase_cache(unsigned(victim));
@@ -387,11 +397,11 @@ static void trim_tile_cache(){
 #endif
 }
 static int find_tile(maps::TileKey key){
-    for(unsigned i=0;i<CACHE_TILES;++i)if(cache[i].record.used&&cache[i].key==key)return int(i);
+    for(unsigned i=0;i<CACHE_TILES;++i)if(tiles->cache[i].record.used&&tiles->cache[i].key==key)return int(i);
     return -1;
 }
 static bool wanted(maps::TileKey key){
-    for(auto& v:view)if(v.valid&&v.key==key)return true;
+    for(auto& v:tiles->view)if(v.valid&&v.key==key)return true;
     return false;
 }
 static void accept_tile(maps::TileResult& result){
@@ -402,17 +412,17 @@ static void accept_tile(maps::TileResult& result){
     maps::GapRecovery gap{};
     if(index>=0){
         // A recheck replaces only an unpinned negative entry, never an LVGL image.
-        const auto& old=cache[index];
+        const auto& old=tiles->cache[index];
         if(old.record.pins||old.status==maps::TileStatus::Ready){free(result.pixels);return;}
         gap=old.gap;
     }else{
         maps::CacheRecord records[CACHE_TILES];
-        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=cache[i].record;
+        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=tiles->cache[i].record;
         index=maps::eviction_candidate(records,CACHE_TILES,use_clock);
         if(index<0){free(result.pixels);return;}
     }
     erase_cache(unsigned(index));
-    auto& e=cache[index];e.record.used=true;e.record.last_used=++use_clock;
+    auto& e=tiles->cache[index];e.record.used=true;e.record.last_used=++use_clock;
     e.key=result.key;e.status=result.status;e.pixels=result.pixels;
     if(result.attribution[0]){size_t n=std::strlen(result.attribution)+1;e.attribution=static_cast<char*>(storage_allocate(n));if(e.attribution)std::memcpy(e.attribution,result.attribution,n);}
     if(e.status==maps::TileStatus::Ready&&e.pixels){
@@ -434,8 +444,8 @@ static void update_visible_credits(){
     constexpr size_t capacity=9*384+32;
     if(!credit_scratch)credit_scratch=static_cast<char*>(storage_allocate(capacity));if(!credit_scratch)return;char* combined=credit_scratch;combined[0]=0;size_t used=0;
     const char* seen[TILES]{};unsigned count=0;
-    for(const auto& v:view){
-        if(v.cache<0)continue;const auto& e=cache[v.cache];if(!e.attribution||!e.attribution[0])continue;
+    for(const auto& v:tiles->view){
+        if(v.cache<0)continue;const auto& e=tiles->cache[v.cache];if(!e.attribution||!e.attribution[0])continue;
         bool duplicate=false;for(unsigned j=0;j<count;++j)if(!std::strcmp(seen[j],e.attribution))duplicate=true;
         if(duplicate)continue;seen[count++]=e.attribution;
         int n=std::snprintf(combined+used,capacity-used,"%s%s",used?" | ":"",e.attribution);
@@ -448,22 +458,26 @@ static uint32_t viewport_started=0;
 static bool measure_first=false,measure_fill=false;
 static void update_tiles(){
     maps::TileResult result;
-    if(maps::source_poll(result))accept_tile(result);
+    if(maps::source_poll(result)){
+        if(tiles)accept_tile(result);
+        else free(result.pixels);
+    }
+    if(!tiles)return;
     loaded_tiles=0;waiting_tiles=false;retry_waiting=false;
     if(!source_available)return;
     const uint32_t now=millis();
     unsigned visible=0;
     int next=-1,second=-1,recheck=-1;int best_distance=0,second_distance=0;
     for(unsigned i=0;i<TILES;++i){
-        auto& v=view[i];if(!v.valid)continue;
+        auto& v=tiles->view[i];if(!v.valid)continue;
         ++visible;
         int index=find_tile(v.key);
-        if(index>=0&&cache[index].status==maps::TileStatus::Retry&&!before_deadline(now,cache[index].retry_at)){
+        if(index>=0&&tiles->cache[index].status==maps::TileStatus::Retry&&!before_deadline(now,tiles->cache[index].retry_at)){
             // Preserve the gap budget across temporary SD/allocator failures.
             index=-1;
         }
         if(index>=0){
-            auto& e=cache[index];e.record.last_used=++use_clock;
+            auto& e=tiles->cache[index];e.record.last_used=++use_clock;
             if(e.status==maps::TileStatus::Ready&&e.pixels){
                 if(v.cache!=index){detach(i);v.cache=index;++e.record.pins;lv_image_set_src(tile_imgs[i],&e.image);}
                 if(lv_obj_get_x(tile_imgs[i])!=v.x||lv_obj_get_y(tile_imgs[i])!=v.y)lv_obj_set_pos(tile_imgs[i],v.x,v.y);
@@ -488,12 +502,12 @@ static void update_tiles(){
     update_visible_credits();
     if(next>=0&&!maps::source_pending()&&(!submit_retry_at||!before_deadline(now,submit_retry_at))){
         trim_tile_cache();
-        if(maps::source_request(view[next].key,media_generation,media_available&&!scoped_metadata_wait,second>=0?&view[second].key:nullptr))submit_retry_at=0;
+        if(maps::source_request(tiles->view[next].key,media_generation,media_available&&!scoped_metadata_wait,second>=0?&tiles->view[second].key:nullptr))submit_retry_at=0;
         else submit_retry_at=now+250;
     }else if(next<0&&loaded_tiles&&recheck>=0&&media_available&&!scoped_metadata_wait&&
              maps::source_can_prefetch_local()&&!maps::source_pending()&&
              (!submit_retry_at||!before_deadline(now,submit_retry_at))){
-        auto& entry=cache[recheck];
+        auto& entry=tiles->cache[recheck];
         if(maps::source_request(entry.key,media_generation,true)){
             ++entry.gap.attempts;
             entry.gap.failed_at=now;
@@ -536,8 +550,13 @@ static void hide_tiles(){
     prefetch_valid=false;prefetch_center_valid=false;prefetch_until=0;
     free(credit_scratch);credit_scratch=nullptr;
     if(credit_label){lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);}
-    for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
-    for(unsigned i=0;i<CACHE_TILES;++i)erase_cache(i);
+    if(tiles){
+        for(unsigned i=0;i<TILES;++i)detach(i);
+        for(unsigned i=0;i<CACHE_TILES;++i)erase_cache(i);
+        tiles->~TileState();
+        free(tiles);
+        tiles=nullptr;
+    }
     loaded_tiles=0;waiting_tiles=false;retry_waiting=false;submit_retry_at=0;
 }
 static void configure_sources(){
@@ -577,8 +596,16 @@ static bool detect_zooms(){
 }
 static void rebuild_tiles(double lat,double lon,int z){
     if(!source_available||!(zoom_levels&(1u<<z))){
-        for(unsigned i=0;i<TILES;++i){detach(i);view[i]=ViewTile{};}
+        if(tiles)for(unsigned i=0;i<TILES;++i){detach(i);tiles->view[i]=ViewTile{};}
         loaded_tiles=0;waiting_tiles=false;return;
+    }
+    if(!tiles){
+        const uint32_t now=millis();
+        if(submit_retry_at&&before_deadline(now,submit_retry_at))return;
+        void* mem=storage_allocate(sizeof(TileState));
+        if(!mem){submit_retry_at=now+1000;return;}
+        submit_retry_at=0;
+        tiles=new(mem) TileState{};
     }
     const auto p=map_geometry::project({lat,lon},z);
     const int n=1<<z,cx=int(floor(p.x/TILE_PX)),cy=int(floor(p.y/TILE_PX));
@@ -595,7 +622,7 @@ static void rebuild_tiles(double lat,double lon,int z){
         const maps::TileKey key{z,(cx+dx+n)%n,cy+dy};
         const int sx=MAP_W/2-px+dx*TILE_PX,sy=MAP_H/2-py+dy*TILE_PX;
         const bool valid=key.y>=0&&key.y<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0;
-        auto& v=view[idx];
+        auto& v=tiles->view[idx];
         if(valid!=v.valid||(valid&&v.key!=key))changed=true;
         if(!valid||!v.valid||v.key!=key)detach(idx);
         v.valid=valid;v.key=key;v.x=sx;v.y=sy;
@@ -605,7 +632,7 @@ static void rebuild_tiles(double lat,double lon,int z){
         // Do not carry a failed read into a later visit. Keep misses cached
         // while visible so a sparse archive cannot cause a continuous retry.
         for(unsigned i=0;i<CACHE_TILES;++i){
-            const auto& e=cache[i];
+            const auto& e=tiles->cache[i];
             if(e.record.used&&!e.record.pins&&e.status!=maps::TileStatus::Ready&&!wanted(e.key))
                 erase_cache(i);
         }
@@ -632,6 +659,7 @@ static void update_tile_status(){
     else if(!zoom_levels&&maps::scope_index_paused())message="Map indexing stopped\nReopen Maps to resume";
     else if(!zoom_levels&&scoped_metadata_error)message="Map SD scan failed\nCheck card; reopen Maps to retry";
     else if(!zoom_levels)message="No maps on SD\nAdd files to /maps/mapsdata";
+    else if(!tiles)message="Map memory unavailable";
     else if(waiting_tiles)message="Loading map tiles...";
     else if(retry_waiting)message="Map tile unavailable\nRetrying...";
     else if(!loaded_tiles)message="No tiles for this view\nPan, zoom, or open Region";
@@ -1201,8 +1229,7 @@ static void on_tile_timer(lv_timer_t *timer)
     }else calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/map")&&gps_origin);
     if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
-        bool has_view=false;for(auto& v:view)if(v.valid){has_view=true;break;}
-        if(has_view||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
+        if(tiles||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
         if(!suspended&&overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}if(!suspended)maps::overlay_poll();
         return;
@@ -1220,8 +1247,7 @@ static void on_tile_timer(lv_timer_t *timer)
     }
     if(s_last_zoom<0)return;
     // Screen-off may have cleared the cache while the viewport is unchanged.
-    bool valid=false;for(auto& v:view)if(v.valid){valid=true;break;}
-    if(!valid&&zoom_levels){rebuild_tiles(s_last_lat,s_last_lon,s_zoom);}
+    if(zoom_levels&&!has_visible_tiles()){rebuild_tiles(s_last_lat,s_last_lon,s_zoom);}
     else update_tiles();
     if(!loaded_tiles)update_tile_status();else lv_obj_add_flag(status_label,LV_OBJ_FLAG_HIDDEN);
 }

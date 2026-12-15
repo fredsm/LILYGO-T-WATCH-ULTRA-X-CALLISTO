@@ -506,7 +506,7 @@ int main() {
     lv_tick_inc(1501);sim::tick_boot();
     settings_screen_show();
     restart=find_action(lv_screen_active(),"Restart Watch");CHECK(restart);
-    auto* launch=find_action(lv_screen_active(),"Layout Manager");CHECK(launch);
+    auto* launch=find_action(lv_screen_active(),"Backup & Restore");CHECK(launch);
     lv_obj_update_layout(lv_screen_active());
     CHECK(lv_obj_get_width(launch)>=130 && lv_obj_get_height(launch)>=48);
     CHECK(lv_obj_get_width(restart)>=130 && lv_obj_get_height(restart)>=48);
