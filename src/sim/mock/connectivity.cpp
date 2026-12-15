@@ -1,6 +1,8 @@
 #include "tool_policy.h"
 #include "../../radio_manager.h"
 #include "../../mouse_hid.h"
+#include "../../bluetooth_manager.h"
+#include "hardware.hpp"
 #include "../../webpanel.h"
 #include "../../panel_session.h"
 #include "../../panel_pairing.h"
@@ -13,14 +15,31 @@
 #include "../../wifi_manager.h"
 #include <WiFi.h>
 namespace { PanelPairing pairing;bool mouse=false,web=false;PanelMode panel_mode=PanelMode::AccessPoint;PanelAccess panel_access=PanelAccess::Manage;PanelSessionClock panel_timer;bool pause_handled=false;const char* panel_status="Stopped"; }
+static bool mouse_slow=false;
 bool mouse_hid_start(){
-    if(!tool_policy_enabled("Mouse")||!radio_mode_allows(RadioKind::Bluetooth))return false;mouse=true;return true;}
-void mouse_hid_stop(){mouse=false;}
+    if(!tool_policy_enabled("Mouse")||!radio_mode_allows(RadioKind::Bluetooth))return false;
+    if(!mouse && !ble_exclusive_acquire())return false;
+    mouse=true;return true;
+}
+void mouse_hid_stop(){
+    if(mouse)ble_exclusive_release();
+    mouse=false;mouse_slow=false;
+}
 void mouse_hid_tick(){}
 bool mouse_hid_is_starting(){return false;}
 bool mouse_hid_is_stopping(){return false;}
 bool mouse_hid_is_running(){return mouse;}
-bool mouse_hid_is_connected(){return mouse;}
+bool mouse_hid_is_connected(){return mouse_hid_linked();}
+bool mouse_hid_linked(){return mouse && sim::hardware.mouse_connected;}
+static uint32_t slow_entries=0;
+void mouse_hid_idle(bool idle){
+    const bool next=mouse && idle && !mouse_hid_linked();
+    if(next && !mouse_slow)++slow_entries;
+    mouse_slow=next;
+}
+uint32_t mouse_hid_slow_entries(){return slow_entries;}
+bool mouse_hid_slow_advertising(){return mouse_slow && !mouse_hid_linked();}
+uint32_t mouse_hid_power_failures(){return 0;}
 void mouse_hid_move(int,int){}
 void mouse_hid_click(uint8_t){}
 void mouse_hid_scroll(int){}

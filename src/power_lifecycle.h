@@ -110,6 +110,8 @@ struct PowerLifecycleStats {
     uint64_t wifi_reduced_ms=0, wifi_normal_ms=0, wifi_performance_ms=0;
     uint32_t wifi_cooldown_ms=0, wifi_fallback_ms=0, wifi_fallbacks=0;
     uint16_t wifi_listen_beacons=0;
+    const char *ble_consumer="None", *ble_state="Inactive", *ble_operation="Inactive";
+    uint32_t ble_slow_adverts=0,ble_entries=0,ble_restores=0,ble_failures=0,ble_cooldown_ms=0;
     char owners[160]={};
     PowerStage stage=PowerStage::Awake;
     uint32_t blockers=0, last_idle_blockers=0, shutdown_blockers=0, shutdown_ms=0,

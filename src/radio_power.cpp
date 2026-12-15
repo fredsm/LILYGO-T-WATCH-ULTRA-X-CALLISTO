@@ -1,4 +1,7 @@
 #include "radio_power.h"
+#include "ble_power.h"
+#include "mouse_hid.h"
+#include "phone_link.h"
 #include "radio_control.h"
 #include "scan_radio.h"
 #include "gps_manager.h"
@@ -12,6 +15,7 @@
 #include <esp_wifi.h>
 
 namespace {
+BlePowerPolicy ble_policy;
 // Accessed under RadioTransition, including job admission and driver stop.
 // Only a verified, connected station can accrue modem savings.
 RadioPowerStatus history;
@@ -186,7 +190,29 @@ void radio_power_wifi_stopped(){
     wifi_manager_link_reset();
 }
 
+bool radio_power_ble_busy(){
+    // Treat unknown GATT users as latency-sensitive. No stack teardown or
+    // connection renegotiation behind an owner's back (including tether).
+    if(ble_scan_active() || ble_stack_user_count() || phone_link_connected())return true;
+    if(mouse_hid_is_running())
+        return mouse_hid_is_starting() || mouse_hid_is_stopping() || mouse_hid_linked();
+    return bluetooth_manager_exclusive_active();
+}
+
 bool radio_power_request(RadioKind kind,RadioPowerAction action,RadioPowerReason why){
+    if(kind==RadioKind::Bluetooth){
+        if(action!=RadioPowerAction::Reduce && action!=RadioPowerAction::Restore)return false;
+        const bool reduce=action==RadioPowerAction::Reduce;
+        // Input can arrive every UI frame. Avoid driver queries on this path.
+        if(!reduce && !ble_policy.idle && !ble_policy.demand && !radio_power_ble_busy())return true;
+        const bool powered=radio_mode_allows(kind) && !radio_control_driver_busy() &&
+            radio_control_powered(kind);
+        const bool eligible=reduce && !radio_job_busy() && radio_session_active()==RadioSession::None &&
+            !webpanel_is_running() && !radio_manager_stats().suspended;
+        ble_policy.update(millis(),powered,powered && radio_power_ble_busy(),eligible);
+        mouse_hid_idle(ble_policy.idle);
+        return !reduce || ble_policy.idle;
+    }
     // Other managers retain sole control until their own policies are enabled.
     if(kind!=RadioKind::Wifi || action==RadioPowerAction::Suspend)return false;
     if(radio_control_driver_busy())return false;
@@ -271,9 +297,24 @@ RadioPowerStatus radio_power_status(RadioKind kind){
         case RadioKind::LoRa:
             if(s.powered)s.consumer=subghz_active()?subghz_owner_name():"LoRa";
             break;
-        case RadioKind::Bluetooth:
-            if(s.powered)s.consumer=bluetooth_manager_exclusive_active()?"Bluetooth session":"Bluetooth";
+        case RadioKind::Bluetooth:{
+            s.reductions=ble_policy.entries;
+            s.restores=ble_policy.restores;
+            s.failures=mouse_hid_power_failures();
+            if(!s.powered)break;
+            const bool busy=radio_power_ble_busy();
+            const bool mouse=mouse_hid_is_running();
+            s.connected=mouse_hid_linked() || phone_link_connected();
+            s.consumer=mouse?"Mouse":ble_scan_active()?"BLE scan":phone_link_connected()?"Phone":
+                ble_stack_user_count()?"GATT":bluetooth_manager_exclusive_active()?"BLE peripheral":"Bluetooth";
+            s.cooldown_ms=ble_policy.remaining(millis());
+            s.can_reduce=!busy && !s.cooldown_ms && s.mode!=RadioMode::Off;
+            s.state=busy?RadioPowerState::Performance:ble_policy.idle?RadioPowerState::Reduced:RadioPowerState::Active;
+            s.requested=radio_power_state(s.state);
+            s.actual=s.connected?"Link protected":mouse?(mouse_hid_slow_advertising()?"Slow advertising":"Mouse"):
+                busy?"Owner managed":"Controller on";
             break;
+        }
         default:break;
     }
     return s;

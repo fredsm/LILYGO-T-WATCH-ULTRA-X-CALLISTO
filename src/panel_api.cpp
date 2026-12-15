@@ -284,6 +284,14 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         field(s,"power_mode",power_mode_name(power.mode));
         number(s,"saving_seconds",power.saving_ms/1000);
         field(s,"power_owners",power.owners);
+        field(s,"ble_power_state",power.ble_state);
+        field(s,"ble_consumer",power.ble_consumer);
+        field(s,"ble_operation",power.ble_operation);
+        number(s,"ble_slow_advertising_entries",power.ble_slow_adverts);
+        number(s,"ble_idle_entries",power.ble_entries);
+        number(s,"ble_restores",power.ble_restores);
+        number(s,"ble_failures",power.ble_failures);
+        number(s,"ble_cooldown_ms",power.ble_cooldown_ms);
         field(s,"wifi_power_state",power.wifi_state);
         field(s,"wifi_mode",power.wifi_mode);
         flag(s,"wifi_connected",power.wifi_connected);

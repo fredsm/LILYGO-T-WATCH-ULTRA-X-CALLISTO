@@ -203,6 +203,8 @@ void refresh() {
     char retry[24]="None";
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
+        "\nBLE: %s | %s | %s"
+        "\nBLE idle/restore: %lu/%lu | Slow adverts: %lu\nErrors: %lu | Cooldown: %lu ms"
         "\nWi-Fi: %s (%s) | Last wake: %s"
         "\nMode: %s | Link: %s | Saving: %s | Eligible: %s"
         "\nRequested: %s | Driver: %s"
@@ -220,6 +222,9 @@ void refresh() {
         power_mode_name(p.mode),p.stage==PowerStage::Awake?"Screen on":power_stage_name(p.stage),
         power_save_enabled()?"On":"Off",(unsigned long)(p.saving_ms/1000),
         (unsigned long)(p.idle_remaining/1000),p.owners,idle,
+        p.ble_state,p.ble_consumer,p.ble_operation,
+        (unsigned long)p.ble_entries,(unsigned long)p.ble_restores,(unsigned long)p.ble_slow_adverts,
+        (unsigned long)p.ble_failures,(unsigned long)p.ble_cooldown_ms,
         p.wifi_state,p.wifi_reason,p.wifi_last_wake,
         p.wifi_mode,p.wifi_connected?"Connected":"Down",p.wifi_enabled?"On":"Off",p.wifi_eligible?"Yes":"No",
         p.wifi_requested,p.wifi_actual,p.wifi_consumer,p.wifi_last_demand,retry,p.wifi_last_error,

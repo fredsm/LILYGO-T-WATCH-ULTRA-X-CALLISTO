@@ -261,6 +261,8 @@ void ble_scan_remove(ble_scan_cb_t cb)
     }
 }
 
+int ble_stack_user_count(){return s_stack_holds.load();}
+
 bool ble_stack_acquire()
 {
     RadioTransition transition;

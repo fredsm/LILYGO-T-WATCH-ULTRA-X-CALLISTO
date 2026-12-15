@@ -61,6 +61,7 @@ bool ble_scan_active();
 // How many consumers are currently registered. Useful for status UIs
 // that want to surface "N scanners running" instead of just on/off.
 int  ble_scan_consumer_count();
+int ble_stack_user_count();
 
 // Private GAP/GATTS peripheral lease. Refuses admission if any BLE/WiFi
 // owner is active; release is retryable on incomplete driver shutdown.

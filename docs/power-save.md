@@ -24,9 +24,9 @@ Diagnostics counts total Power Saving time including time in CPU sleep,
 and reports CPU sleep time separately. The former Allow light sleep
 preference is ignored.
 
-Reduce idle polling, Wi-Fi power saving and Bluetooth idle polling default
-to enabled under the master switch. Bluetooth idle polling requires Reduce
-idle polling. The Wi-Fi switch controls extra idle behavior. Both switches
+Reduce idle polling, Wi-Fi power saving and Bluetooth power saving default
+to enabled under the master switch. Slower Bluetooth UI polling also requires
+Reduce idle polling. Mouse advertising can slow independently. The Wi-Fi switch controls extra idle behavior. Both switches
 can be off and the connected station still uses minimum modem sleep.
 
 - Panel and USB SD pause power saving while the display timers continue.
@@ -72,7 +72,7 @@ battery use under the same workload with the switch off and on.
 The UI reads radio_power_status for each RadioKind. Configured mode, actual
 power, current consumers, supported actions, last wake and policy counters
 are separate. A manager that does not support a transition rejects it.
-Only Wi-Fi implements reduction and restoration in PM7. Existing jobs and
+Wi-Fi and Bluetooth support reduction and restoration. Existing jobs and
 sessions keep their normal admission and cleanup. No new background task,
 credential store or SDK is required.
 
@@ -171,6 +171,48 @@ Actual modem sleep cycles and battery consumption require hardware tests.
     the rest of the five-minute fallback unless Performance is requested.
     Compare battery use and link reliability on each intended router.
 
+## PM8 Bluetooth power saving
+
+The watch and Panel reuse the existing save_ble preference. The idle
+deadline, master switch and Bluetooth option gate reduced advertising.
+Panel, USB SD, radio jobs and sessions take priority. Bluetooth still blocks
+CPU light sleep. On retains its controller and Auto releases unused claims.
+The standard SDK has controller sleep disabled. No controller restart,
+TX power change or connection parameter update is used to save power.
+
+| Policy | Behavior |
+| --- | --- |
+| Performance | Preserve timing during pairing, a connected Mouse, scans, GATT holds and other exclusive owners. Veto slower UI polling immediately. |
+| Normal | Keep the controller available. Mouse requests 20–40 ms advertising. Return here on wake, disable or during cooldown. |
+| Power Saving | Allow 20 ms UI polling when eligible. An unconnected Mouse requests 500–600 ms advertising. Other tools keep their own timing. |
+
+Allow five seconds after observed demand ends before reducing again. The
+UI waits for GAP stop completion before starting a different interval.
+A rejected slow start falls back to normal speed and delays another attempt
+for 30 seconds. A failed stop during restoration retries after one second.
+Missing completions time out after eight seconds. A timeout or failed fast
+restart uses Mouse's existing failure cleanup. A connection cancels the
+advertising transition and takes priority, including before subscription.
+
+Diagnostics distinguishes policy entries from acknowledged slow advertising
+starts. Use the cumulative counters after wake. Neither counter measures
+battery savings. No peer identifiers or transfer contents are recorded.
+
+### Watch checks
+
+1. On battery, enable both saving switches, set five minutes and leave
+   Bluetooth On with no tool. Check idle entries after wake. Confirm the
+   controller remains available and CPU sleep did not run during the hold.
+2. Start Mouse without pairing. Compare discovery before and after idle.
+   Verify slow advertising entries increase and pairing still works. Repeat
+   with Reduce idle polling off, then Bluetooth power saving off.
+3. Keep a paired mouse connected across the idle deadline. Check the first
+   movement and click after wake, then disconnect, reconnect and stop.
+   Repeat during the interval change and verify no stuck advertising.
+4. Confirm a shared GATT user or active scan prevents slow polling. Check
+   Auto release, Off during cooldown, low SRAM refusal, Wi-Fi exclusion,
+   Panel and USB SD. Compare battery drain on matched workloads.
+
 ## Scheduled wakes and diagnostics
 
 Light sleep uses the earliest PIN, countdown, snooze or local alarm deadline.
@@ -215,9 +257,10 @@ that movement during deep sleep does not wake the watch.
 
 ## Power management roadmap
 
-PM1 through PM4 and PM7 have firmware and simulator changes awaiting hardware
-validation. The agreed order after Wi-Fi is PM8, PM6, PM10, PM9, PM11, PM5
-and PM12. The existing motion interrupt path still needs hardware tuning.
+PM1 through PM4 and PM7 await hardware validation. PM8 now protects active
+connections and adapts idle Mouse advertising. Phone-specific interval
+negotiation awaits an authenticated transport. Next are PM6, PM10, PM9,
+PM11, PM5 and PM12. The existing motion interrupt path still needs hardware tuning.
 
 | Phase | Scope |
 | --- | --- |

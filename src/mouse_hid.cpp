@@ -1,5 +1,6 @@
 #include "tool_policy.h"
 #include "mouse_hid.h"
+#include "ble_power.h"
 #include "bluetooth_manager.h"
 
 #include <Arduino.h>
@@ -55,6 +56,10 @@ std::atomic<bool> connected{false}, encrypted{false}, subscribed{false};
 std::atomic<uint16_t> connection{0}, input_handle{0};
 std::atomic<esp_gatt_if_t> interface_id{ESP_GATT_IF_NONE};
 uint32_t started_at=0, stopped_at=0;
+BleAdvertising advertising;
+std::atomic<BleAdvertising::Event> adv_event{BleAdvertising::NoEvent};
+bool idle_requested=false;
+uint32_t past_failures=0,past_reductions=0;
 MouseStartupState startup; // BT callback task only, reset before registration
 constexpr uint16_t app_id=0x1812;
 constexpr uint16_t service=0x2800, declaration=0x2803, ccc=0x2902, reference=0x2908;
@@ -120,8 +125,17 @@ void gap_event(esp_gap_ble_cb_event_t event,esp_ble_gap_cb_param_t* p){
         if(p->adv_data_raw_cmpl.status!=ESP_BT_STATUS_SUCCESS){fail("Mouse advertising data",p->adv_data_raw_cmpl.status);break;}
         startup.payload=true;advertise();break;
     case ESP_GAP_BLE_ADV_START_COMPLETE_EVT:
-        if(p->adv_start_cmpl.status!=ESP_BT_STATUS_SUCCESS){fail("Mouse advertising start",p->adv_start_cmpl.status);break;}
+        if(p->adv_start_cmpl.status!=ESP_BT_STATUS_SUCCESS){
+            if(state==Starting)fail("Mouse advertising start",p->adv_start_cmpl.status);
+            else if(!connected)adv_event=BleAdvertising::Error;
+            break;
+        }
+        if(!connected)adv_event=BleAdvertising::Started;
         {State expected=Starting;if(state.compare_exchange_strong(expected,Ready))boot_risk_set(BootRisk::None);}break;
+    case ESP_GAP_BLE_ADV_STOP_COMPLETE_EVT:
+        if(!connected)adv_event=p->adv_stop_cmpl.status==ESP_BT_STATUS_SUCCESS?
+            BleAdvertising::Stopped:BleAdvertising::Error;
+        break;
     case ESP_GAP_BLE_SEC_REQ_EVT:
         checked("Mouse security response",esp_ble_gap_security_rsp(p->ble_security.ble_req.bd_addr,true));break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT:
@@ -152,11 +166,12 @@ void gatts_event(esp_gatts_cb_event_t event,esp_gatt_if_t iface,esp_ble_gatts_cb
         ++service_index;next_table(iface);break;
     case ESP_GATTS_CONNECT_EVT:
         connection=p->connect.conn_id;encrypted=false;subscribed=false;connected=true;
+        adv_event=BleAdvertising::Linked;
         checked("Mouse link encryption",esp_ble_set_encryption(p->connect.remote_bda,ESP_BLE_SEC_ENCRYPT_NO_MITM));
         break;
     case ESP_GATTS_DISCONNECT_EVT:
         connected=false;encrypted=false;subscribed=false;
-        startup.requested=false;advertise();break;
+        adv_event=BleAdvertising::Disconnected;break;
     case ESP_GATTS_WRITE_EVT:
         if(!p->write.is_prep && p->write.handle==report_ccc && p->write.len==2){
             // The CCC requires encryption; successful writes also cover
@@ -191,6 +206,9 @@ bool mouse_hid_start(){
     if(!ble_exclusive_acquire())return false;
     connected=false;encrypted=false;subscribed=false;
     interface_id=ESP_GATT_IF_NONE;input_handle=0;report_ccc=0;
+    past_failures+=advertising.failures;
+    past_reductions+=advertising.reductions;
+    advertising={};idle_requested=false;adv_event=BleAdvertising::NoEvent;
     startup={};service_index=0;started_at=millis();
     state=Starting;
     boot_risk_set(BootRisk::MouseGatt);
@@ -220,7 +238,35 @@ void mouse_hid_stop(){
     esp_ble_gap_stop_advertising();
     finish_stop(); // stack deinit reclaims all attribute tables, including failure paths
 }
+bool mouse_hid_linked(){return connected;}
+void mouse_hid_idle(bool idle){idle_requested=idle && state==Ready && !connected;}
+bool mouse_hid_slow_advertising(){return state==Ready && !connected && advertising.slow;}
+uint32_t mouse_hid_slow_entries(){return past_reductions+advertising.reductions;}
+uint32_t mouse_hid_power_failures(){return past_failures+advertising.failures;}
 void mouse_hid_tick(){
+    if(state==Ready){
+        auto event=adv_event.exchange(BleAdvertising::NoEvent);
+        if(connected)event=BleAdvertising::Linked;
+        else if(advertising.linked)event=BleAdvertising::Disconnected;
+        if(event==BleAdvertising::Disconnected || event==BleAdvertising::Linked)idle_requested=false;
+        const auto action=advertising.step(millis(),idle_requested,event);
+        // Never restart the stack to change a profile. A connection wins
+        // even if it arrives between a stop request and its completion.
+        if(action!=BleAdvertising::None && !connected && radio_mode_allows(RadioKind::Bluetooth)){
+            esp_err_t result=ESP_OK;
+            if(action==BleAdvertising::Stop)result=esp_ble_gap_stop_advertising();
+            else if(action==BleAdvertising::Fast || action==BleAdvertising::Slow){
+                const bool slow=action==BleAdvertising::Slow;
+                adv_params.adv_int_min=slow?800:0x20;
+                adv_params.adv_int_max=slow?960:0x40;
+                result=esp_ble_gap_start_advertising(&adv_params);
+            }else if(action==BleAdvertising::Abort)fail("Mouse advertising recovery",ESP_FAIL);
+            if(result!=ESP_OK){
+                auto empty=BleAdvertising::NoEvent;
+                adv_event.compare_exchange_strong(empty,BleAdvertising::Error);
+            }
+        }
+    }
     if(state==Starting && startup.timed_out(millis(),started_at))fail("Mouse startup timeout",ESP_ERR_TIMEOUT);
     if(state==Failed)mouse_hid_stop();
     if(state==Stopping && uint32_t(millis()-stopped_at)>=1000){

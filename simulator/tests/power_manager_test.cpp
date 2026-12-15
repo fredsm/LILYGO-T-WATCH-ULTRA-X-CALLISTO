@@ -2,6 +2,7 @@
 #include "../../src/motion_wake.h"
 #include "../../src/gps_manager.h"
 #include "../../src/bluetooth_manager.h"
+#include "../../src/mouse_hid.h"
 #include "../../src/usb_sd.h"
 #include "../../src/audio_manager.h"
 #include "../../src/storage_manager.h"
@@ -137,7 +138,7 @@ int main() {
     auto* hint=lv_obj_get_child(details,1);
     CHECK(std::strstr(lv_label_get_text(hint),"Awake"));
     CHECK(find_action(details,"Start after") && find_action(details,"Reduce idle polling"));
-    CHECK(find_action(details,"Wi-Fi power saving") && find_action(details,"Bluetooth idle polling"));
+    CHECK(find_action(details,"Wi-Fi power saving") && find_action(details,"Bluetooth power saving"));
     CHECK(settings_power_back() && lv_screen_active()==settings);
     CHECK(!settings_power_back() && !power_save_enabled());
     lv_obj_add_state(save,LV_STATE_CHECKED);
@@ -379,7 +380,30 @@ int main() {
     power_note_activity(1000000);
     power_tick(1060000);power_tick(1900000);
     CHECK(power_idle_allowed() && !power_is_asleep() && bluetooth_manager_powered());
+    const auto bt=RadioKind::Bluetooth;
+    CHECK(radio_power_status(bt).state==RadioPowerState::Reduced);
+    CHECK(ble_stack_acquire());
+    CHECK(!power_idle_allowed() && radio_power_status(bt).state==RadioPowerState::Performance);
+    CHECK(!radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    ble_stack_release();
+    CHECK(!radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(radio_power_status(bt).cooldown_ms==5000);
+    lv_tick_inc(5000);
+    CHECK(radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(radio_power_request(bt,RadioPowerAction::Restore,RadioPowerReason::Input));
+    CHECK(radio_power_status(bt).state==RadioPowerState::Active);
+    CHECK(!radio_power_request(bt,RadioPowerAction::Suspend,RadioPowerReason::Idle));
     CHECK(bluetooth_manager_set_powered(false));
+    sim::hardware.mouse_connected=false;
+    CHECK(mouse_hid_start() && bluetooth_manager_exclusive_active());
+    CHECK(radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(mouse_hid_slow_advertising() && !ble_stack_acquire());
+    sim::hardware.mouse_connected=true;
+    CHECK(!radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    CHECK(mouse_hid_is_connected() && !mouse_hid_slow_advertising());
+    CHECK(radio_power_status(bt).connected && !power_idle_allowed());
+    mouse_hid_stop();
+    CHECK(!bluetooth_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Manual));
     power_tick(1900500);
     CHECK(!power_is_asleep() && gps_manager_powered());

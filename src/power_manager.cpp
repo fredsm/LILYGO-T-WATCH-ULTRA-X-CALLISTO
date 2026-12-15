@@ -142,6 +142,7 @@ bool panel_performance(uint32_t now,bool force=false){
 }
 bool restore_idle(RadioPowerReason why=RadioPowerReason::Input){
     idle_allowed=false;
+    radio_power_request(RadioKind::Bluetooth,RadioPowerAction::Restore,why);
     wifi_manager_idle_link(false,millis());
     if(webpanel_is_running())return panel_performance(millis());
     return radio_power_request(RadioKind::Wifi,RadioPowerAction::Restore,why);
@@ -487,11 +488,12 @@ void power_panel_changed(){
     lifecycle.saving(false,now);
     idle_allowed=false;
     wifi_manager_idle_link(false,now);
+    radio_power_request(RadioKind::Bluetooth,RadioPowerAction::Restore,RadioPowerReason::Panel);
     panel_performance(now,true);
 }
 PowerMode power_mode(){return lifecycle.mode();}
 bool power_save_enabled(){return save_enabled;}
-bool power_idle_allowed(){return idle_allowed && !radio_job_busy() && radio_session_active()==RadioSession::None;}
+bool power_idle_allowed(){return idle_allowed && !radio_power_ble_busy() && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
     if(!enabled){
         lifecycle.saving(false,millis());
@@ -571,7 +573,11 @@ PowerLifecycleStats power_lifecycle_stats(){
     if(wifi.job!=RadioJob::None)add(radio_job_name(wifi.job));
     if(wifi.powered)add(s.modem?"Wi-Fi (modem sleep)":"Wi-Fi");
     const auto ble=radio_power_status(RadioKind::Bluetooth);
-    if(ble.powered)add(s.slow?"Bluetooth (idle)":ble.consumer);
+    s.ble_slow_adverts=mouse_hid_slow_entries();
+    s.ble_consumer=ble.consumer;s.ble_state=radio_power_state(ble.state);
+    s.ble_operation=ble.actual;s.ble_entries=ble.reductions;s.ble_restores=ble.restores;
+    s.ble_failures=ble.failures;s.ble_cooldown_ms=ble.cooldown_ms;
+    if(ble.powered)add(ble.consumer);
     const auto nfc=radio_power_status(RadioKind::Nfc);
     if(nfc.powered)add(nfc.consumer);
     for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
@@ -1414,8 +1420,8 @@ void power_tick(uint32_t now, bool check_idle) {
         }
         const auto mode=WiFi.getMode();
         const bool station=mode==WIFI_STA && WiFi.status()==WL_CONNECTED;
-        const auto decision=IdleSleepPolicy::decide(options,blockers,lifecycle.idle_due(now),
-            station,mode==WIFI_OFF && radio_control_powered(RadioKind::Bluetooth));
+        const bool ble=mode==WIFI_OFF && radio_control_powered(RadioKind::Bluetooth);
+        const auto decision=IdleSleepPolicy::decide(options,blockers,lifecycle.idle_due(now),station,ble);
         if(decision.sleep){
             lightsleep(); // recheck under exclusive admission
             if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
@@ -1426,7 +1432,14 @@ void power_tick(uint32_t now, bool check_idle) {
             decision.modem?RadioPowerReason::Idle:RadioPowerReason::Normal);
         wifi_manager_idle_link(options.wifi && mode==WIFI_STA &&
             !(blockers&(BlockUsb|BlockPanel|BlockJob|BlockDriver|BlockAddon)),now);
-        idle_allowed=decision.slow && ok;
+        // Advertising can slow even when the UI must keep polling. An idle
+        // manual controller alone saves nothing if polling cannot slow.
+        const bool reduce_ble=ble && options.bluetooth && (decision.slow || mouse_hid_is_running()) &&
+            !(blockers&(BlockUsb|BlockPanel|BlockJob|BlockDriver|BlockAddon));
+        const bool ble_ok=radio_power_request(RadioKind::Bluetooth,
+            reduce_ble?RadioPowerAction::Reduce:RadioPowerAction::Restore,
+            reduce_ble?RadioPowerReason::Idle:RadioPowerReason::Normal);
+        idle_allowed=decision.slow && ok && (!ble || (reduce_ble && ble_ok));
         if(!ok)blockers|=BlockDriver;
         lifecycle.observe(blockers,now);
         lifecycle.idle_blocked(blockers);

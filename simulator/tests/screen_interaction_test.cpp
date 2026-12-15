@@ -205,8 +205,10 @@ int main(){
  // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
  SD.mkdir("/map/4");maps::invalidate_scope_index();map_screen_show_gps();pump();
  CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Zoom slider: OFF"));CHECK(click("Zoom level: OFF"));CHECK(map_screen_gps_back());pump(100);
- sample(378,191,true);sample(378,191,false);pump(100);CHECK(visible("z4",true));pump(1000);CHECK(visible("No tiles for this view"));
- sample(378,311,true);sample(378,311,false);pump(100);CHECK(visible("z2",true));sim::show_home();CHECK(!gps_manager_powered());
+ // The 1.4 s zoom hint temporarily replaces the persistent badge.
+ // Allow the next 1 Hz refresh before checking the exact level.
+ sample(378,191,true);sample(378,191,false);pump(100);CHECK(visible("Zoom 4"));pump(2500);CHECK(visible("z4",true));CHECK(visible("No tiles for this view"));
+ sample(378,311,true);sample(378,311,false);pump(100);CHECK(visible("Zoom 2"));pump(2500);CHECK(visible("z2",true));sim::show_home();CHECK(!gps_manager_powered());
  // Opening Scanner must not activate either radio. Each explicit scan is
  // stoppable in both phases, on screen unload/idle, and at the time limit.
  CHECK(open("scan"));CHECK(!scan_engine_running());CHECK(!wifi_beacon_active());CHECK(!ble_scan_active());

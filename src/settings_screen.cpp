@@ -275,7 +275,7 @@ static void create_power_details(){
     lv_obj_align(title,LV_ALIGN_LEFT_MID,108,0);
     save_hint=power_text("");
     lv_obj_set_style_text_color(save_hint,lv_color_hex(0x68caff),0);
-    const char* labels[]={"","Start after","Reduce idle polling","Wi-Fi power saving","Bluetooth idle polling"};
+    const char* labels[]={"","Start after","Reduce idle polling","Wi-Fi power saving","Bluetooth power saving"};
     for(int i=1;i<power_count;++i){
         if(i==3)power_text("Radio settings",true);
         auto* row=power_row(power_details);
@@ -294,7 +294,7 @@ static void create_power_details(){
     power_text("The idle delay turns off the screen even when Screen Off is set to Never. An earlier screen timer still applies. Auto Lock runs separately.");
     power_text("Reduce idle polling checks for activity less often. The CPU sleeps when safe. Alarms and timers can wake it. Panel and USB SD pause savings.");
     power_text("Wi-Fi stays connected. When idle, it can use maximum modem sleep and retry lost connections less often. Tools wake it on demand. It waits 5 seconds after use before saving again.");
-    power_text("Bluetooth stays available. Slower Bluetooth polling requires both polling switches. GPS tracking and LoRa reception continue.");
+    power_text("Idle Mouse advertises less often. Active connections and scans keep their timing. Slower Bluetooth polling also requires Reduce idle polling. GPS tracking and LoRa reception continue.");
     power_text("Deep Sleep is manual. Hold Power for 3 seconds and release, or use Deep Sleep in Settings. Alarms cannot wake the watch from Deep Sleep.");
 }
 static void create_power_save_row(){

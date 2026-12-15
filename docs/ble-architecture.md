@@ -16,6 +16,21 @@ connection/owner centralization is a separate future revision.
 
 BLE Audit uses the shared passive scanner and its existing privacy/pairing heuristics. Nearby advertisements enter a bounded queue and the signature engine evaluates raw advertising fields on the UI task before the discovery table can discard hits.
 
+## Power policy and future mobile data
+
+Smart Power Save observes scanner count, shared stack holds and exclusive
+ownership. Mouse owns its GAP callback. It publishes completion events for
+the UI to process and keeps pairing and connected reports at full priority.
+See [PM8 behavior and hardware checks](power-save.md#pm8-bluetooth-power-saving).
+
+The legacy Phone Link remains disabled. A future authenticated mobile
+transport should hold its ordinary BLE stack lease while connected, including
+during transfers and backpressure. PM8 treats that lease as latency-sensitive
+even with the display off. This preserves timing without inspecting payloads.
+A future low-rate connected mode needs explicit participation by the transport,
+negotiated parameters and a way to resume full speed before data bursts.
+A BLE connection alone does not authorize Internet access.
+
 ## BLE Audit: signatures and monitoring
 
 * Open Signatures / Monitor, add rules, select individual rules or ALL/NONE, and tap MONITOR. A named discovery can prefill a rule using Save as signature.

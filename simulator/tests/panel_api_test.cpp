@@ -634,7 +634,7 @@ int main(){
     for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
         CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
-    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","wifi_power_state","wifi_requested","wifi_driver","wifi_last_error","wifi_retry_seconds","wifi_last_wake","wifi_modem_policy_seconds","wifi_normal_seconds","wifi_performance_seconds","wifi_listen_beacons","wifi_cooldown_ms","wifi_fallbacks","wifi_fallback_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
+    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","ble_power_state","ble_consumer","ble_operation","ble_idle_entries","ble_slow_advertising_entries","ble_restores","ble_failures","ble_cooldown_ms","wifi_power_state","wifi_requested","wifi_driver","wifi_last_error","wifi_retry_seconds","wifi_last_wake","wifi_modem_policy_seconds","wifi_normal_seconds","wifi_performance_seconds","wifi_listen_beacons","wifi_cooldown_ms","wifi_fallbacks","wifi_fallback_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
         CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);

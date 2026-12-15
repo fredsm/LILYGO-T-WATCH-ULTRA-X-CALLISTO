@@ -16,6 +16,11 @@ enum {
 bool mouse_hid_start();
 void mouse_hid_stop();
 void mouse_hid_tick();           // UI owner, including when screen is hidden
+bool mouse_hid_linked(); // includes pairing, before subscription
+void mouse_hid_idle(bool idle);
+bool mouse_hid_slow_advertising();
+uint32_t mouse_hid_slow_entries();
+uint32_t mouse_hid_power_failures();
 bool mouse_hid_is_running();     // includes startup and cleanup
 bool mouse_hid_is_starting();
 bool mouse_hid_is_stopping();
