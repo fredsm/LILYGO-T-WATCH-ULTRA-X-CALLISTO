@@ -301,24 +301,24 @@ static void create_power_save_row(){
     auto* row=power_row(settings_screen);
     register_shiftable(row,874);
     auto* title=lv_label_create(row);
-    lv_label_set_text_static(title,"Smart Power Save Mode");
-    lv_obj_set_style_text_font(title,&lv_font_montserrat_16,0);
+    lv_label_set_text_static(title,"Smart Power");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);
     lv_obj_set_style_text_color(title,lv_color_hex(0x00aa00),0);
     lv_obj_align(title,LV_ALIGN_LEFT_MID,0,0);
     power_controls[0]=save_switch=lv_switch_create(row);
-    lv_obj_set_size(save_switch,54,34);
+    lv_obj_set_size(save_switch,70,34);
     lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x004400),LV_PART_MAIN);
     lv_obj_set_style_bg_color(save_switch,lv_color_hex(0x00cc66),LV_PART_INDICATOR|LV_STATE_CHECKED);
     lv_obj_align(save_switch,LV_ALIGN_RIGHT_MID,-80,0);
     save_value=lv_label_create(row);
-    lv_obj_set_style_text_font(save_value,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_font(save_value,&lv_font_montserrat_20,0);
     lv_obj_set_style_text_color(save_value,lv_color_hex(0x00cc66),0);
-    lv_obj_align(save_value,LV_ALIGN_RIGHT_MID,-142,0);
+    lv_obj_align(save_value,LV_ALIGN_RIGHT_MID,-160,0);
     auto* show=lv_button_create(row);
     lv_obj_set_size(show,70,44);
     lv_obj_align(show,LV_ALIGN_RIGHT_MID,0,0);
     auto* caption=lv_label_create(show);
-    lv_obj_set_style_text_font(caption,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_font(caption,&lv_font_montserrat_20,0);
     lv_obj_set_style_pad_all(show,0,0);
     lv_label_set_text_static(caption,"Show");
     lv_obj_center(caption);
@@ -377,7 +377,7 @@ static lv_obj_t* idle_row(const char* name,const char* options,int y,lv_event_cb
     auto* label=lv_label_create(row);
     lv_label_set_text(label,name);
     lv_obj_set_style_text_color(label,lv_color_hex(0x00aa00),0);
-    lv_obj_set_style_text_font(label,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_20,0);
     lv_obj_align(label,LV_ALIGN_LEFT_MID,0,0);
     auto* dropdown=lv_dropdown_create(row);
     lv_dropdown_set_options(dropdown,options);
@@ -900,8 +900,8 @@ void settings_screen_create()
     lv_obj_add_event_cb(dim_brightness_slider, on_dim_brightness_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(dim_brightness_slider, on_slider_released,         LV_EVENT_RELEASED,      NULL);
 
-    screenoff_dropdown=idle_row("Screen Off Idle Timer","60 secs\n300 secs\nNever",730,on_screenoff_timeout_changed);
-    autolock_dropdown=idle_row("Auto Lock Idle Timer","300 secs\n3600 secs\nNever",777,on_autolock_timeout_changed);
+    screenoff_dropdown=idle_row("Screen Off","60 secs\n300 secs\nNever",730,on_screenoff_timeout_changed);
+    autolock_dropdown=idle_row("Auto Lock","300 secs\n3600 secs\nNever",777,on_autolock_timeout_changed);
     refresh_idle_dropdowns();
 
     // CPU Frequency row: label on left, dropdown on right

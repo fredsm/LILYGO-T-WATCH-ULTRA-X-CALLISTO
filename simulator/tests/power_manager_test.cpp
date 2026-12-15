@@ -82,10 +82,14 @@ int main() {
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("screenoff_timeout_idx=99\n"); }
     settings_screen_load();CHECK(power_get_screenoff_timeout()==60000);
     settings_screen_show();
-    auto* dropdown=find_timer(lv_screen_active(),"Screen Off Idle Timer");
-    auto* lock_dropdown=find_timer(lv_screen_active(),"Auto Lock Idle Timer");
+    auto* dropdown=find_timer(lv_screen_active(),"Screen Off");
+    auto* lock_dropdown=find_timer(lv_screen_active(),"Auto Lock");
     CHECK(lock_dropdown && lv_dropdown_get_selected(lock_dropdown)==0 && power_get_autolock_timeout()==300000);
     CHECK(dropdown && lv_dropdown_get_selected(dropdown)==0);
+    for(auto* control : {dropdown,lock_dropdown}){
+        auto* label=lv_obj_get_child(lv_obj_get_parent(control),0);
+        CHECK(lv_obj_get_style_text_font(label,LV_PART_MAIN)==&lv_font_montserrat_20);
+    }
     lv_dropdown_set_selected(dropdown,1);
     lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(power_get_screenoff_timeout()==300000);
@@ -120,11 +124,13 @@ int main() {
     CHECK(!power_screen_off() && lv_screen_active()==sim::create_clock());
     settings_screen_show();
     auto* settings=lv_screen_active();
-    auto* save=find_action(settings,"Smart Power Save Mode");
+    auto* save=find_action(settings,"Smart Power");
     CHECK(save && lv_obj_check_type(save,&lv_switch_class) && !power_save_enabled());
     CHECK(!find_action(settings,"Layout Manager") && !find_action(settings,"Add-on Manager"));
     CHECK(!find_action(settings,"Wi-Fi power saving") && !find_action(settings,"Start after"));
     auto* row=lv_obj_get_parent(save);
+    CHECK(lv_obj_get_style_text_font(lv_obj_get_child(row,0),LV_PART_MAIN)==&lv_font_montserrat_20);
+    CHECK(lv_obj_get_style_text_font(lv_obj_get_child(row,2),LV_PART_MAIN)==&lv_font_montserrat_20);
     auto* show=lv_obj_get_child(row,3);
     CHECK(!std::strcmp(lv_label_get_text(lv_obj_get_child(show,0)),"Show"));
     lv_obj_update_layout(settings);
