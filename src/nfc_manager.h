@@ -30,6 +30,11 @@ NfcRequest nfc_reader_request(NfcReadMode mode, uint32_t timeout_ms = 10000);
 NfcReadStatus nfc_reader_status(NfcRequest request);
 bool nfc_reader_take(NfcRequest request, NfcReadResult& result);
 bool nfc_reader_cancel(NfcRequest request);
+// Only the interactive Reader may wait without an automation timeout.
+NfcRequest nfc_reader_foreground(NfcReadMode mode);
+bool nfc_reader_paused();
+void nfc_reader_resume(NfcRequest id);
+void nfc_reader_suspend_idle();
 void nfc_reader_tick();
 bool nfc_reader_acquire(NfcOwner owner);
 void nfc_reader_release(NfcOwner owner);

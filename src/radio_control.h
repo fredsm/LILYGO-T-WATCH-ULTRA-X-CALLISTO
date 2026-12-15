@@ -7,6 +7,9 @@ void radio_control_load();
 void radio_control_begin(bool recovery = false);
 bool radio_control_set_mode(RadioKind kind, RadioMode mode);
 void radio_control_tick();
+// UI policy only. Actual rail transitions run in the normal reconciliation pass.
+void radio_control_nfc_idle(bool saving);
+bool radio_control_nfc_saving();
 // UI only. Release an unused disconnected Auto station via the existing worker.
 bool radio_control_release_idle_wifi();
 bool radio_control_usb_pause(); // refuse active SPI consumers, preserve idle power state

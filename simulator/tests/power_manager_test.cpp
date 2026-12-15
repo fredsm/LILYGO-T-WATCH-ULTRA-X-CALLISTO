@@ -2,12 +2,14 @@
 #include "../../src/motion_wake.h"
 #include "../../src/gps_manager.h"
 #include "../../src/bluetooth_manager.h"
+#include "../../src/ble_link_power.h"
 #include "../../src/mouse_hid.h"
 #include "../../src/usb_sd.h"
 #include "../../src/audio_manager.h"
 #include "../../src/storage_manager.h"
 #include "../../src/radio_manager.h"
 #include "../../src/radio_power.h"
+#include "../../src/radio_control.h"
 #include "../../src/wifi_manager.h"
 #include "../../src/wifi_creds.h"
 #include "../../src/alarm.h"
@@ -162,10 +164,17 @@ int main() {
     CHECK(std::strstr(lv_label_get_text(hint),"15 idle minutes"));
     CHECK(!settings_panel_set("save_minutes",12));
     CHECK(!settings_panel_set("save_poll",2));
+    CHECK(find_action(details,"Adaptive CPU") && !power_options().adaptive_cpu);
+    CHECK(!settings_panel_set("save_cpu",2));
+    CHECK(settings_panel_set("save_cpu",1));
+    settings_screen_load();
+    CHECK(power_options().adaptive_cpu && settings_panel_set("save_cpu",0));
     CHECK(!settings_panel_set("save_light",0));
+    CHECK(power_options().nfc && settings_panel_set("save_nfc",0));
     CHECK(settings_panel_set("save_minutes",5) && settings_panel_set("save_poll",0));
     settings_screen_load();
-    CHECK(power_options().minutes==5 && !power_options().polling);
+    CHECK(power_options().minutes==5 && !power_options().polling && !power_options().nfc);
+    CHECK(settings_panel_set("save_nfc",1));
     CHECK(settings_panel_set("save_minutes",15) && settings_panel_set("save_poll",1));
     WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
     CHECK(settings_panel_set("save_wifi",0));
@@ -175,7 +184,9 @@ int main() {
     power_tick(900100);
     CHECK(power_screen_off() && !power_is_asleep() && power_mode()==PowerMode::Saving);
     CHECK(power_get_screenoff_timeout()==0 && WiFi.connected && WiFi.modem_sleep && !WiFi.modem_max && !power_idle_allowed());
+    CHECK(radio_control_nfc_saving());
     screenon();
+    CHECK(!radio_control_nfc_saving());
     CHECK(settings_panel_set("save_wifi",1));
     CHECK(power_mode()==PowerMode::Awake && power_get_screenoff_timeout()==0);
     power_set_screenoff_timeout(60000,100);
@@ -399,6 +410,41 @@ int main() {
     CHECK(radio_power_request(bt,RadioPowerAction::Restore,RadioPowerReason::Input));
     CHECK(radio_power_status(bt).state==RadioPowerState::Active);
     CHECK(!radio_power_request(bt,RadioPowerAction::Suspend,RadioPowerReason::Idle));
+    // Only an opted-in shared GATT lease may request connection parameters.
+    const uint8_t peer[]={2,1,2,3,4,5},other[]={2,1,2,3,4,6};
+    CHECK(!ble_link_attach(peer));
+    CHECK(ble_stack_acquire());
+    const auto link_token=ble_link_attach(peer);
+    CHECK(link_token && !ble_link_attach(other));
+    radio_power_ble_tick(false);
+    CHECK(sim_link_request.min_int==36 && sim_link_request.max_int==48 && sim_link_request.timeout==500);
+    ble_link_result(other,true,40,0);radio_power_ble_tick(false);
+    CHECK(ble_link_stats().pending);
+    ble_link_result(peer,true,40,0);radio_power_ble_tick(false);
+    CHECK(ble_link_stats().applied==BleInterval::Normal);
+    CHECK(ble_link_activity(link_token,BleTraffic::Idle));
+    lv_tick_inc(5000);
+    CHECK(radio_power_request(bt,RadioPowerAction::Reduce,RadioPowerReason::Idle));
+    radio_power_ble_tick(true);
+    CHECK(sim_link_request.min_int==120 && sim_link_request.max_int==240 && sim_link_request.latency==2);
+    ble_link_result(peer,true,150,2);radio_power_ble_tick(true);
+    CHECK(ble_link_stats().applied==BleInterval::Saving);
+    CHECK(ble_link_activity(link_token,BleTraffic::Transfer));
+    radio_power_ble_tick(true);
+    CHECK(sim_link_request.min_int==12 && sim_link_request.max_int==24 && !sim_link_request.latency);
+    ble_link_result(peer,true,20,0);radio_power_ble_tick(true);
+    CHECK(ble_link_stats().applied==BleInterval::Performance && !power_idle_allowed());
+    CHECK(ble_link_activity(link_token,BleTraffic::Routine));
+    sim_link_error=1;radio_power_ble_tick(false);sim_link_error=0;
+    CHECK(!ble_link_stats().pending && ble_link_stats().failures==1);
+    ble_stack_release();radio_power_ble_tick(false);
+    CHECK(!ble_link_active() && !ble_link_activity(link_token,BleTraffic::Transfer));
+    CHECK(ble_stack_acquire());
+    const auto replacement=ble_link_attach(other);
+    CHECK(replacement && replacement!=link_token);
+    ble_link_detach(link_token);CHECK(ble_link_active());
+    ble_link_detach(replacement);ble_stack_release();
+    CHECK(!ble_link_active());
     CHECK(bluetooth_manager_set_powered(false));
     sim::hardware.mouse_connected=false;
     CHECK(mouse_hid_start() && bluetooth_manager_exclusive_active());

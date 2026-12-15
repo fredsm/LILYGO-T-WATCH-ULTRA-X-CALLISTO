@@ -1,9 +1,44 @@
 #include "../../src/mouse_startup_state.h"
 #include "../../src/ble_power.h"
+#include "../../src/ble_link_power.h"
 #include "../../src/boot_recovery.h"
 #include <cstdlib>
 #define CHECK(x) do { if(!(x)) std::abort(); } while(0)
 int main(){
+    BleLinkPolicy link;
+    link.reset(0);
+    CHECK(link.poll(0,false,false) && link.sent==BleInterval::Normal);
+    link.finish(1,true,40,0);
+    CHECK(link.stats.applied==BleInterval::Normal);
+    link.activity(BleTraffic::Idle,2);
+    CHECK(!link.poll(5001,true,false));
+    CHECK(link.poll(5002,true,false) && link.sent==BleInterval::Saving);
+    link.activity(BleTraffic::Transfer,5003);
+    CHECK(!link.poll(5003,true,false));
+    link.finish(5004,true,180,2);
+    CHECK(link.poll(5004,true,false) && link.sent==BleInterval::Performance);
+    link.finish(5005,true,40,0);
+    CHECK(link.stats.applied==BleInterval::Unknown && link.stats.failures==1);
+    CHECK(!link.poll(10004,true,false) && link.stats.retry_ms==1);
+    CHECK(link.poll(10005,true,false));
+    CHECK(!link.poll(18004,true,false));
+    CHECK(!link.poll(18005,true,false) && link.stats.timeouts==1 && link.stats.retry_ms==30000);
+    CHECK(link.poll(48005,true,false));
+    link.finish(48006,false);
+    CHECK(!link.poll(90000,true,false) && link.stats.failures==3);
+    link.activity(BleTraffic::Routine,90001);
+    CHECK(link.poll(90001,false,false) && link.sent==BleInterval::Normal);
+    link.finish(90002,true,40,0);
+    CHECK(link.poll(90003,false,true) && link.sent==BleInterval::Performance);
+    link.reset(0xffffff00u);
+    link.activity(BleTraffic::Idle,0xffffff00u);
+    CHECK(link.poll(4744,true,false) && link.sent==BleInterval::Saving);
+    link.finish(4745,true,200,2);
+    CHECK(link.poll(4746,false,false) && link.sent==BleInterval::Normal);
+    link.reset(4747);
+    link.finish(4748,true,40,0);
+    CHECK(!link.stats.pending && link.stats.applied==BleInterval::Unknown);
+
     using Adv=BleAdvertising;
     Adv adv;
     CHECK(adv.step(0,false,Adv::Started)==Adv::None);

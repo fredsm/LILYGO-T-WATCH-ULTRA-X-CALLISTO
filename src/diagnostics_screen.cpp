@@ -12,6 +12,7 @@
 #include "screen_owner.h"
 #include "layout_config.h"
 #include "power_manager.h"
+#include "ble_link_power.h"
 #include "diagnostics_manager.h"
 #include "event_manager.h"
 #include "gps_service.h"
@@ -97,15 +98,18 @@ void refresh() {
     if (d.core1<0) snprintf(b,sizeof(b),"N/A"); else snprintf(b,sizeof(b),"%d%%",d.core1);
     const auto gov=cpu_governor_stats();
     char decision[96];
-    if(!cpuAutomaticEnabled()) snprintf(decision,sizeof(decision),"Fixed frequency");
+    if(gov.restore_pending) snprintf(decision,sizeof(decision),"Clock restoration pending");
+    else if(!gov.running && !cpuAutomaticEnabled()) snprintf(decision,sizeof(decision),"Fixed frequency");
     else if(!gov.running) snprintf(decision,sizeof(decision),"Auto paused/unavailable");
     else if(gov.consecutive_invalid) snprintf(decision,sizeof(decision),"Invalid samples: %lu | Holding frequency",
         (unsigned long)gov.consecutive_invalid);
     else if(!gov.raw_target) snprintf(decision,sizeof(decision),"Awaiting fresh samples");
     else snprintf(decision,sizeof(decision),"Raw %lu | Safe %lu MHz\nDownshift dwell: %lu / %lu ms",
         (unsigned long)gov.raw_target,(unsigned long)gov.safe_target,(unsigned long)gov.lower_ms,(unsigned long)CpuGovernor::downshift_ms);
-    report_format(cpu,"Frequency: %lu MHz | %s\nCore 0: %s   Core 1: %s\n%s\nAuto up/down: %lu / %lu\nValid/invalid: %lu / %lu | Guarded: %lu\nClock errors: %lu | Max change: %lu ms\nAuto sampled time (s): 80:%lu 160:%lu 240:%lu",
-        (unsigned long)d.cpu_mhz,cpuAutomaticEnabled()?"Auto":"Manual",a,b,decision,
+    report_format(cpu,"Frequency: %lu MHz | %s\nSmart CPU entries/restores: %lu/%lu\nBoosts: %lu | Errors: %lu\nCore 0: %s   Core 1: %s\n%s\nAuto up/down: %lu / %lu\nValid/invalid: %lu / %lu | Guarded: %lu\nClock errors: %lu | Max change: %lu ms\nAuto sampled time (s): 80:%lu 160:%lu 240:%lu",
+        (unsigned long)d.cpu_mhz,gov.temporary?"Smart Power":cpuAutomaticEnabled()?"Auto":"Manual",
+        (unsigned long)gov.smart_entries,(unsigned long)gov.smart_restores,
+        (unsigned long)gov.smart_boosts,(unsigned long)gov.smart_failures,a,b,decision,
         (unsigned long)gov.upshifts,(unsigned long)gov.downshifts,
         (unsigned long)gov.valid_windows,(unsigned long)gov.invalid_windows,(unsigned long)gov.guarded_windows,
         (unsigned long)gov.failed_changes,(unsigned long)gov.max_change_ms,
@@ -200,10 +204,14 @@ void refresh() {
         auto n=strlen(history_text);
         snprintf(history_text+n,sizeof(history_text)-n,"%s%d%%%s",i?" ":"",point.percent,point.charging?"+":"");
     }
+    const auto link=ble_link_stats();
     char retry[24]="None";
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
+        "\nNFC: %s | %s"
         "\nBLE: %s | %s | %s"
+        "\nLink request: %s | Applied: %s\nInterval: %u x 1.25 ms | Latency: %u"
+        "\nAccepted/requests: %lu/%lu | Errors: %lu | Timeouts: %lu"
         "\nBLE idle/restore: %lu/%lu | Slow adverts: %lu\nErrors: %lu | Cooldown: %lu ms"
         "\nWi-Fi: %s (%s) | Last wake: %s"
         "\nMode: %s | Link: %s | Saving: %s | Eligible: %s"
@@ -222,7 +230,10 @@ void refresh() {
         power_mode_name(p.mode),p.stage==PowerStage::Awake?"Screen on":power_stage_name(p.stage),
         power_save_enabled()?"On":"Off",(unsigned long)(p.saving_ms/1000),
         (unsigned long)(p.idle_remaining/1000),p.owners,idle,
+        p.nfc_state,p.nfc_consumer,
         p.ble_state,p.ble_consumer,p.ble_operation,
+        ble_interval_name(link.requested),ble_interval_name(link.applied),unsigned(link.interval),unsigned(link.latency),
+        (unsigned long)link.accepted,(unsigned long)link.requests,(unsigned long)link.failures,(unsigned long)link.timeouts,
         (unsigned long)p.ble_entries,(unsigned long)p.ble_restores,(unsigned long)p.ble_slow_adverts,
         (unsigned long)p.ble_failures,(unsigned long)p.ble_cooldown_ms,
         p.wifi_state,p.wifi_reason,p.wifi_last_wake,

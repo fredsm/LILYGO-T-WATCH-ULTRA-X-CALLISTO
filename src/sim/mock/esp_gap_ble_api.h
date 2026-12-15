@@ -1,6 +1,15 @@
 #pragma once
 #include <cstdint>
 using esp_bd_addr_t=uint8_t[6];
+struct esp_ble_conn_update_params_t {
+    esp_bd_addr_t bda{};
+    uint16_t min_int=0,max_int=0,latency=0,timeout=0;
+};
+inline esp_ble_conn_update_params_t sim_link_request{};
+inline int sim_link_error=0;
+inline int esp_ble_gap_update_conn_params(esp_ble_conn_update_params_t* p){
+    sim_link_request=*p;return sim_link_error;
+}
 using esp_gap_ble_cb_event_t=int;
 struct esp_ble_gap_cb_param_t {
  struct {esp_bd_addr_t bda{2,0,0,0,0,1}; int rssi=-52; uint8_t ble_adv[62]{}; uint8_t adv_data_len=0,scan_rsp_len=0,ble_addr_type=0,ble_evt_type=0; int search_evt=0;} scan_rst;

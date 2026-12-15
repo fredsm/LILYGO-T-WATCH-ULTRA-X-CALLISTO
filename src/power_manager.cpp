@@ -33,6 +33,8 @@
 #include "platform_hooks.h"
 #endif
 #include "power_manager.h"
+#include "ble_link_power.h"
+#include "bluetooth_manager.h"
 #include "motion_wake.h"
 #include "webpanel.h"
 #include "api_client.h"
@@ -112,6 +114,17 @@ uint32_t preferred_cpu_mhz = CPU_DEFAULT_MHZ;
 bool cpu_initialized = false;
 CpuGovernor governor;
 bool governor_running = false;
+// Fixed-clock users borrow the governor on the UI task. No worker or
+// timer allocation while a radio may already be using internal SRAM.
+struct SmartClock {
+    bool active=false, pending=false, boosted=false, sampler_failed=false;
+    uint32_t sampled=0, retry=0;
+    uint32_t entries=0, restores=0, boosts=0, failures=0;
+#ifndef TWATCH_SIMULATOR
+    CpuSamples baseline[2]{};
+#endif
+} smart_clock;
+void restore_smart_clock();
 int cpu_load[2] = {-1, -1};
 
 #ifndef TWATCH_SIMULATOR
@@ -142,6 +155,7 @@ bool panel_performance(uint32_t now,bool force=false){
 }
 bool restore_idle(RadioPowerReason why=RadioPowerReason::Input){
     idle_allowed=false;
+    if(why!=RadioPowerReason::Job && why!=RadioPowerReason::Session)restore_smart_clock();
     radio_power_request(RadioKind::Bluetooth,RadioPowerAction::Restore,why);
     wifi_manager_idle_link(false,millis());
     if(webpanel_is_running())return panel_performance(millis());
@@ -163,7 +177,7 @@ void apply_governor_target(uint32_t current,uint32_t wanted) {
 }
 void governor_sample(int core0, int core1, uint32_t elapsed_ms) {
     CpuGuard guard;
-    if (!governor_running || preferred_cpu_mhz != CPU_AUTO) return;
+    if (!smart_clock.active && (!governor_running || preferred_cpu_mhz != CPU_AUTO)) return;
     const uint32_t current = getCpuFrequency();
     if(core0<0 || core0>100 || core1<0 || core1>100 ||
         elapsed_ms<CpuGovernor::min_window_ms || elapsed_ms>CpuGovernor::max_window_ms){
@@ -271,9 +285,59 @@ bool start_governor() {
     governor_running = true;
     return true;
 }
+void restore_smart_clock(){
+    CpuGuard guard;
+    auto& c=smart_clock;
+    if(!c.active && !c.pending)return;
+    if(c.pending && uint32_t(millis()-c.retry)<500)return;
+    c.active=false;c.boosted=false;
+    governor.reset();
+    cpu_load[0]=cpu_load[1]=-1;
+    c.pending=getCpuFrequency()!=preferred_cpu_mhz && !setCpuFrequency(preferred_cpu_mhz);
+    if(c.pending){++c.failures;c.retry=millis();}
+    else ++c.restores;
+}
+
+void smart_clock_tick(uint32_t now,bool busy){
+    CpuGuard guard;
+    auto& c=smart_clock;
+    if(!options.adaptive_cpu || preferred_cpu_mhz==CPU_AUTO || governor_running)return;
+    if(c.pending){restore_smart_clock();return;}
+    if(!c.active){
+#ifndef TWATCH_SIMULATOR
+        if(c.sampler_failed && uint32_t(now-c.sampled)<5000)return;
+        if(!cpu_sampler_begin()){
+            ++c.failures;c.sampler_failed=true;c.sampled=now;return;
+        }
+        c.sampler_failed=false;
+        for(unsigned i=0;i<2;++i)c.baseline[i]=cpu_sampler_snapshot(i);
+#endif
+        governor.reset();c.sampled=now;c.active=true;++c.entries;
+    }
+    const uint32_t elapsed=now-c.sampled;
+    if(elapsed<CpuGovernor::window_ms && !(busy && !c.boosted))return;
+    c.sampled=now;
+    int load[2];
+    for(unsigned i=0;i<2;++i){
+#ifdef TWATCH_SIMULATOR
+        load[i]=sim::hardware.core_load[i];
+#else
+        const auto next=cpu_sampler_snapshot(i);
+        load[i]=cpu_window_load(c.baseline[i],next,elapsed,configTICK_RATE_HZ);
+        c.baseline[i]=next;
+#endif
+    }
+    if(busy){
+        if(!c.boosted)++c.boosts;
+        governor.reset();
+        apply_governor_target(getCpuFrequency(),240);
+    }else governor_sample(load[0],load[1],elapsed);
+    c.boosted=busy;
+}
 void load_cpu_preference() {
     CpuGuard guard;
     stop_governor();
+    smart_clock={};
     uint32_t saved = CPU_DEFAULT_MHZ;
     Preferences prefs;
     if (prefs.begin("watchpower", true)) {
@@ -288,7 +352,7 @@ void load_cpu_preference() {
     }
     cpu_initialized = true;
 }
-void pause_cpu_governor() { CpuGuard guard; stop_governor(); }
+void pause_cpu_governor() { CpuGuard guard; restore_smart_clock(); stop_governor(); }
 void resume_cpu_governor() {
     CpuGuard guard;
     if (preferred_cpu_mhz == CPU_AUTO) {
@@ -422,7 +486,18 @@ uint32_t getCpuFrequency() {
 uint32_t getPreferredCpuFrequency() { CpuGuard guard; return preferred_cpu_mhz; }
 bool cpuAutomaticEnabled() { CpuGuard guard; return preferred_cpu_mhz == CPU_AUTO; }
 int getCpuLoad(unsigned core) { CpuGuard guard; return core < 2 ? cpu_load[core] : -1; }
-CpuGovernorStats cpu_governor_stats(){CpuGuard guard;auto stats=governor.stats();stats.running=governor_running;return stats;}
+CpuGovernorStats cpu_governor_stats(){
+    CpuGuard guard;
+    auto stats=governor.stats();
+    stats.temporary=smart_clock.active;
+    stats.running=governor_running || stats.temporary;
+    stats.restore_pending=smart_clock.pending;
+    stats.smart_entries=smart_clock.entries;
+    stats.smart_restores=smart_clock.restores;
+    stats.smart_failures=smart_clock.failures;
+    stats.smart_boosts=smart_clock.boosts;
+    return stats;
+}
 
 bool increaseCpuFrequency() {
     CpuGuard guard;
@@ -468,6 +543,7 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
             return false;
         }
     }
+    smart_clock.active=smart_clock.pending=smart_clock.boosted=false;
     preferred_cpu_mhz = mhz;
     if (mhz != CPU_AUTO) stop_governor();
     return true;
@@ -478,14 +554,17 @@ void power_set_options(const PowerOptions& value){
     if(!PowerOptions::valid(value.minutes))return;
     restore_idle();
     options=value;
+    if(!options.nfc)radio_control_nfc_idle(false);
 }
 void power_panel_changed(){
+    if(webpanel_is_running())radio_control_nfc_idle(false);
     if(!webpanel_is_running()){
         restore_idle(RadioPowerReason::Normal);
         return;
     }
     const auto now=millis();
     lifecycle.saving(false,now);
+    restore_smart_clock();
     idle_allowed=false;
     wifi_manager_idle_link(false,now);
     radio_power_request(RadioKind::Bluetooth,RadioPowerAction::Restore,RadioPowerReason::Panel);
@@ -496,6 +575,7 @@ bool power_save_enabled(){return save_enabled;}
 bool power_idle_allowed(){return idle_allowed && !radio_power_ble_busy() && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
     if(!enabled){
+        radio_control_nfc_idle(false);
         lifecycle.saving(false,millis());
         restore_idle(RadioPowerReason::Disabled);
         lifecycle.observe(0,millis());
@@ -504,6 +584,7 @@ void power_set_save_enabled(bool enabled){
     save_enabled=enabled;
 }
 void power_note_activity(uint32_t now) {
+    radio_control_nfc_idle(false);
     restore_idle();
     lifecycle.saving(false,now);
     last_input = last_activity = now;
@@ -579,6 +660,7 @@ PowerLifecycleStats power_lifecycle_stats(){
     s.ble_failures=ble.failures;s.ble_cooldown_ms=ble.cooldown_ms;
     if(ble.powered)add(ble.consumer);
     const auto nfc=radio_power_status(RadioKind::Nfc);
+    s.nfc_state=radio_power_state(nfc.state);s.nfc_consumer=nfc.consumer;
     if(nfc.powered)add(nfc.consumer);
     for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
         if(s.gps_owners&(1u<<i))add(gps_manager_client_name(GpsClient(i)));
@@ -858,7 +940,7 @@ bool controllers_down(){
 #endif
 }
 void lightsleep(){
-    if(!restore_idle()){lifecycle.idle_blocked(BlockDriver);return;}
+    if(!restore_idle() || cpu_governor_stats().restore_pending){lifecycle.idle_blocked(BlockDriver);return;}
     if(power_shutting_down() || light_asleep)return;
     // Retentive sleep: never call the vendor lightSleep(), which unmounts
     // SD and re-enables GPS/NFC unconditionally after wake.
@@ -980,6 +1062,7 @@ void deepsleep(){
     const auto now=millis();
     if(lifecycle.stage()<PowerStage::Stopping){
         lifecycle.begin_shutdown(now);requested=true;
+        ble_link_reset();
         webpanel_stop();api_client_stop();
         maps::stop_scope_index();storage_cancel_usb_handover();
         diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
@@ -1362,6 +1445,7 @@ void power_tick(uint32_t now, bool check_idle) {
             if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
         }
         if(!save_enabled || !off){
+            radio_power_ble_tick(false);
             // Input and settings changes already restore immediately. Check
             // late station starts and driver drift without polling every frame.
             static uint32_t last_check=0;
@@ -1382,6 +1466,11 @@ void power_tick(uint32_t now, bool check_idle) {
                             !hold.down() && !power_shutting_down();
         // Background jobs suspend idle polling without resetting user inactivity.
         lifecycle.saving(eligible && !panel && !usb,now);
+        // Do not restore the rail on silent timer wakes or a Wi-Fi job.
+        radio_control_nfc_idle(options.nfc && eligible && !panel && !usb);
+        radio_power_ble_tick(eligible && options.bluetooth && !usb && !job && !session);
+        if(!eligible || panel || usb)restore_smart_clock();
+        else if(options.adaptive_cpu && (job || session || ble_link_transferring()))smart_clock_tick(now,true);
         if(!eligible || usb || job || session){
             const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
                 (panel?BlockPanel:session?BlockRadio:0u);
@@ -1427,6 +1516,15 @@ void power_tick(uint32_t now, bool check_idle) {
             if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
             return;
         }
+        if(options.adaptive_cpu){
+            // A cooperative data transport distinguishes routine work from
+            // a burst. Unknown leases stay protected at full speed.
+            const bool ble_demand=ble_link_active()?
+                (ble_link_transferring() || ble_stack_user_count()>1 || ble_scan_active()):radio_power_ble_busy();
+            const bool protect=(blockers&(BlockStorage|BlockAudio|BlockAddon|BlockDeadline|BlockDriver)) ||
+                ble_demand;
+            smart_clock_tick(now,protect);
+        }
         const bool ok=radio_power_request(RadioKind::Wifi,
             decision.modem?RadioPowerAction::Reduce:RadioPowerAction::Restore,
             decision.modem?RadioPowerReason::Idle:RadioPowerReason::Normal);
@@ -1434,7 +1532,7 @@ void power_tick(uint32_t now, bool check_idle) {
             !(blockers&(BlockUsb|BlockPanel|BlockJob|BlockDriver|BlockAddon)),now);
         // Advertising can slow even when the UI must keep polling. An idle
         // manual controller alone saves nothing if polling cannot slow.
-        const bool reduce_ble=ble && options.bluetooth && (decision.slow || mouse_hid_is_running()) &&
+        const bool reduce_ble=ble && options.bluetooth && (decision.slow || mouse_hid_is_running() || ble_link_idle()) &&
             !(blockers&(BlockUsb|BlockPanel|BlockJob|BlockDriver|BlockAddon));
         const bool ble_ok=radio_power_request(RadioKind::Bluetooth,
             reduce_ble?RadioPowerAction::Reduce:RadioPowerAction::Restore,

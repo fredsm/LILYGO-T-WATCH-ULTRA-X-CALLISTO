@@ -6,8 +6,10 @@
 #include "nfc_write_screen.h"
 #include "nfc_memory_screen.h"
 #include "radio_manager.h"
+#include "radio_control.h"
 #include "mifare_screen.h"
 #include "spi_bus_manager.h"
+#include "i2c_bus_manager.h"
 #include "tool_policy.h"
 #include <LilyGoLib.h>
 #include <stdarg.h>
@@ -15,7 +17,7 @@
 
 namespace {
 NfcOwner owner = NfcOwner::None;
-bool manual_power = false, ready = false;
+bool manual_power = false, ready = false, paused = false;
 NfcRequest serial = 0, request = 0;
 NfcReadMode mode;
 NfcReadResult* result=nullptr;
@@ -33,6 +35,7 @@ void notify(rfalNfcState state) {
     if (state == RFAL_NFC_STATE_ACTIVATED) ready = true;
 }
 void finish(NfcReadStatus status) {
+    paused=false;
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}
     if(status!=NfcReadStatus::Ok){result->memory_length=0;memset(result->memory,0,sizeof(result->memory));}
     memory_expected=memory_offset=0;
@@ -127,7 +130,7 @@ void memory_step() {
 bool nfc_reader_powered() { return instance.pmu.isEnableDLDO1(); }
 NfcOwner nfc_reader_owner() { return owner; }
 bool nfc_reader_acquire(NfcOwner who) {
-    if (who==NfcOwner::None || owner!=NfcOwner::None || !tool_policy_enabled("NFC") ||
+    if (radio_control_nfc_saving() || radio_usb_spi_paused() || who==NfcOwner::None || owner!=NfcOwner::None || !tool_policy_enabled("NFC") ||
         !radio_mode_allows(RadioKind::Nfc) || radio_manager_stats().suspended ||
         (who==NfcOwner::Emulator&&!tool_policy_enabled("tool:nfc/emulator")) ||
         !spi_bus_ui_ready(SpiClient::Nfc)) return false;
@@ -143,10 +146,10 @@ void nfc_reader_release(NfcOwner who) {
     if (!manual_power) power(false);
 }
 bool nfc_reader_set_powered(bool on) {
-    if (on && (!tool_policy_enabled("NFC") || !radio_mode_allows(RadioKind::Nfc) ||
+    if (on && (radio_control_nfc_saving() || radio_usb_spi_paused() || !tool_policy_enabled("NFC") || !radio_mode_allows(RadioKind::Nfc) ||
                radio_manager_stats().suspended || (!nfc_reader_powered()&&!spi_bus_ui_ready(SpiClient::Nfc)))) return false;
     if (!on && owner==NfcOwner::Emulator)nfc_emulator_stop();
-    if (!on && owner==NfcOwner::Reader) finish(NfcReadStatus::Cancelled);
+    if (!on && (owner==NfcOwner::Reader || paused)) finish(NfcReadStatus::Cancelled);
     if (!on && owner!=NfcOwner::None) return false;
     manual_power=on;
     power(on);
@@ -157,6 +160,17 @@ bool nfc_reader_manual_powered(){return manual_power&&nfc_reader_powered();}
 void nfc_reader_release_manual(){
     manual_power=false;
     if(owner==NfcOwner::None)power(false);
+}
+bool nfc_reader_paused(){return paused;}
+void nfc_reader_suspend_idle(){
+    // Only a foreground wait is pausable. Leave bounded transactions and
+    // active RFAL owners intact. Their normal release drops the rail.
+    if(!radio_control_nfc_saving())return;
+    manual_power=false;
+    if(owner==NfcOwner::Reader && request && result && !timeout && !ready){
+        paused=true;
+        nfc_reader_release(NfcOwner::Reader);
+    }else if(owner==NfcOwner::None && nfc_reader_powered())power(false);
 }
 void nfc_reader_stop_all() {
     nfc_emulator_stop();
@@ -169,8 +183,31 @@ void nfc_reader_stop_all() {
     if(owner==NfcOwner::Writer||owner==NfcOwner::Mifare)nfc_reader_release(owner);
     nfc_reader_set_powered(false);
 }
+static void discover(){
+    rfalNfcDiscoverParam p={};
+    p.devLimit=1; p.techs2Find=RFAL_NFC_POLL_TECH_A; p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;
+    p.notifyCb=notify; p.totalDuration=1000U;
+    if (NFCReader.rfalNfcDiscover(&p)!=ST_ERR_NONE) finish(NfcReadStatus::Error);
+}
+void nfc_reader_resume(NfcRequest id){
+    if(!paused || !id || id!=request || radio_control_nfc_saving())return;
+    if(!radio_mode_allows(RadioKind::Nfc) || !tool_policy_enabled("tool:nfc/reader") ||
+       !tool_policy_enabled("NFC")){finish(NfcReadStatus::Cancelled);return;}
+    if(owner!=NfcOwner::None || radio_usb_spi_paused() || radio_manager_stats().suspended ||
+       !i2c_bus_ready(0x34) || !spi_bus_ui_ready(SpiClient::Nfc))return;
+    if(!nfc_reader_acquire(NfcOwner::Reader)){finish(NfcReadStatus::Error);return;}
+    paused=false;ready=false;
+    discover();
+}
+NfcRequest nfc_reader_foreground(NfcReadMode requested){
+    if(requested!=NfcReadMode::Ndef && requested!=NfcReadMode::CardInfo)return 0;
+    if(!tool_policy_enabled("tool:nfc/reader"))return 0;
+    const auto id=nfc_reader_request(requested);
+    if(id && nfc_reader_status(id)==NfcReadStatus::Pending)timeout=0;
+    return id;
+}
 NfcRequest nfc_reader_request(NfcReadMode requested, uint32_t timeout_ms) {
-    if(!radio_mode_allows(RadioKind::Nfc)||radio_manager_stats().suspended)return 0;
+    if(radio_control_nfc_saving()||!radio_mode_allows(RadioKind::Nfc)||radio_manager_stats().suspended)return 0;
     if (requested!=NfcReadMode::CardInfo && requested!=NfcReadMode::Ndef && requested!=NfcReadMode::Type2Memory) return 0;
     if(request&&result->status!=NfcReadStatus::Pending&&millis()-finished>=30000){request=0;clear_result();}
     if(request)return 0;
@@ -180,10 +217,7 @@ NfcRequest nfc_reader_request(NfcReadMode requested, uint32_t timeout_ms) {
     if (++serial==0) ++serial;
     request=serial; mode=requested; result->status=NfcReadStatus::Pending;
     ready=false; started=millis(); timeout=timeout_ms<1000?1000:timeout_ms>30000?30000:timeout_ms;
-    rfalNfcDiscoverParam p={};
-    p.devLimit=1; p.techs2Find=RFAL_NFC_POLL_TECH_A; p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;
-    p.notifyCb=notify; p.totalDuration=1000U;
-    if (NFCReader.rfalNfcDiscover(&p)!=ST_ERR_NONE) finish(NfcReadStatus::Error);
+    discover();
     return request;
 }
 NfcReadStatus nfc_reader_status(NfcRequest id) {
@@ -201,12 +235,14 @@ bool nfc_reader_cancel(NfcRequest id) {
 void nfc_reader_tick() {
     if(owner==NfcOwner::Emulator){nfc_emulator_tick();return;}
     if (owner!=NfcOwner::Reader) {
-        if(request&&millis()-finished>=30000){request=0;clear_result();}
+        if(request&&!paused&&millis()-finished>=30000){request=0;clear_result();}
         return;
     }
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}
     if (!tool_policy_enabled("NFC")||!radio_mode_allows(RadioKind::Nfc)) {finish(NfcReadStatus::Cancelled); return;}
-    if (millis()-started>=timeout) {finish(NfcReadStatus::Timeout); return;}
+    if (!timeout && !tool_policy_enabled("tool:nfc/reader")){finish(NfcReadStatus::Cancelled);return;}
+    if (!timeout && radio_control_nfc_saving() && !ready)return;
+    if (timeout && millis()-started>=timeout) {finish(NfcReadStatus::Timeout); return;}
     if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
     if(memory_expected){memory_step();return;}
     NFCReader.rfalNfcWorker();

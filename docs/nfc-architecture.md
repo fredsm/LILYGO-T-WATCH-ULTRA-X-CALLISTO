@@ -6,6 +6,14 @@ automations continue to use the shared `nfc_reader_manager.h` API, now also
 available through `nfc_manager.h`. Hardware ownership is exclusive across reader,
 writer, MIFARE and emulator.
 
+The interactive Reader waits for one tag until Stop or exit. Smart Power can
+pause this wait, release the rail and resume discovery for the same request
+on the visible, unlocked Reader screen. Automation and memory requests keep
+their bounded deadlines. Writer waits up to 60 seconds from Write, checks
+the deadline again before committing and stops after one attempt. A write
+already sent to a tag is allowed to finish. Smart Power cancels a writer still
+waiting for a tag. Wake never replays a write.
+
 Saved Cards holds up to eight local NDEF profiles in NVS (24-byte name, 220-byte
 content). Create or edit plain text and HTTP(S) URLs, or explicitly read a
 supported complete NDEF record from a tag and review/save its content. No card

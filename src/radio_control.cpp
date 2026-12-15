@@ -57,6 +57,7 @@ namespace {
 constexpr RadioKind kinds[]={RadioKind::Wifi,RadioKind::Bluetooth,RadioKind::LoRa,RadioKind::Gps,RadioKind::Nfc};
 static_assert(sizeof(kinds)/sizeof(*kinds)==RADIO_KIND_COUNT,"mode inventory");
 bool started=false;
+bool nfc_saving=false, nfc_policy_changed=false;
 bool recovery_hold[RADIO_KIND_COUNT]={};
 bool draining[RADIO_KIND_COUNT]={};
 bool queued[RADIO_KIND_COUNT]={},stop_pending[RADIO_KIND_COUNT]={};
@@ -187,9 +188,16 @@ void reconcile(RadioKind k){
         else if(k==RadioKind::Gps){if(gps_manager_powered())gps_screen_power_off();}
         else if(k==RadioKind::Nfc){
             if(mifare_dict_running()){mifare_dict_request_stop();return;}
-            if(nfc_reader_powered()||nfc_reader_owner()!=NfcOwner::None)nfc_reader_stop_all();
+            if(nfc_reader_powered()||nfc_reader_paused()||nfc_reader_owner()!=NfcOwner::None)nfc_reader_stop_all();
         }
         draining[i]=radio_control_powered(k);
+        return;
+    }
+    if(k==RadioKind::Nfc && nfc_saving){
+        if(!mifare_dict_running() && spi_bus_ui_ready(SpiClient::Nfc)){
+            nfc_reader_suspend_idle();
+            release_peripheral[i]=false;
+        }
         return;
     }
     if(recovery_hold[i])return;
@@ -240,7 +248,18 @@ void radio_control_load(){
     }
     for(auto k:kinds){auto v=data[idx(k)];radio_set_mode_policy(k,v<=static_cast<uint8_t>(RadioMode::Off)?static_cast<RadioMode>(v):RadioMode::Auto);}
 }
+bool radio_control_nfc_saving(){return nfc_saving;}
+void radio_control_nfc_idle(bool saving){
+    if(nfc_saving==saving)return;
+    nfc_saving=saving;
+    const auto i=idx(RadioKind::Nfc);
+    if(radio_mode(RadioKind::Nfc)==RadioMode::Off)return;
+    attempted[i]=false;
+    // A power transition must never prevent the user from selecting Off.
+    nfc_policy_changed=true;
+}
 void radio_control_begin(bool recovery){
+    nfc_saving=nfc_policy_changed=false;
     started=true;booting=true;release_wifi_idle=release_ble_idle=false;last_tick=millis();
     for(auto k:kinds){
         auto i=idx(k);recovery_hold[i]=recovery;attempted[i]=blocked[i]=false;
@@ -334,12 +353,13 @@ void radio_control_tick(){
         }
         driver_state.store(DriverState::Idle,std::memory_order_release);
     }
-    bool changed=false;for(auto k:kinds)changed|=queued[idx(k)];
+    bool changed=nfc_policy_changed;for(auto k:kinds)changed|=queued[idx(k)];
     if(!changed&&!completed&&millis()-last_tick<500)return;
     // A failed driver call gets a bounded retry interval, not a tight loop.
     if(completed&&!driver_ok&&!changed&&millis()-last_tick<500)return;
     last_tick=millis();
     for(auto k:kinds){
+        if(k==RadioKind::Nfc)nfc_policy_changed=false;
         queued[idx(k)]=false;
         reconcile(k);
         if(driver_state.load(std::memory_order_acquire)!=DriverState::Idle)break;
@@ -365,6 +385,7 @@ const char* radio_control_status(RadioKind k){
     if(radio_usb_spi_paused()&&(k==RadioKind::LoRa||k==RadioKind::Nfc))return "Radio: USB SD paused";
     if(radio_control_pending(k))return radio_control_powered(k)?"Radio: ON (switching)":"Radio: OFF (switching)";
     if(radio_control_powered(k))return radio_mode(k)==RadioMode::Off?"Radio: ON (stopping)":"Radio: ON";
+    if(k==RadioKind::Nfc && nfc_saving && radio_mode(k)!=RadioMode::Off)return "Radio: OFF (Smart Power)";
     return radio_mode(k)==RadioMode::On?"Radio: OFF (unavailable)":"Radio: OFF";
 }
 RadioMode radio_control_next(RadioMode m){

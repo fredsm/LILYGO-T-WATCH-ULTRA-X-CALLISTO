@@ -55,6 +55,9 @@ connect to a network or start a scanner, mesh or advertisement.
   only that idle lease; Off cancels active GPS ownership and position sharing,
   clears paused leases, and blocks new GPS requests including time sync.
 - NFC On holds the idle rail claim without starting a read or emulation.
+  With NFC power saving enabled, Smart Power temporarily releases this
+  claim and blocks new sessions. Wake restores On, while Auto waits for a
+  consumer. The persisted mode stays unchanged during suspension.
   Auto relinquishes that claim while preserving an active exclusive
   reader/writer/MIFARE/emulator owner. Off cancels sessions and drains any
   MIFARE worker before powering down; new requests are immediately refused.

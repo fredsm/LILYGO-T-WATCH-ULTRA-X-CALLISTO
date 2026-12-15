@@ -2,6 +2,7 @@
 #include "boot_recovery.h"
 #include "radio_manager.h"
 #include "bluetooth_manager.h"
+#include "ble_link_power.h"
 #include "wifi_beacon_manager.h"
 #include "esp_bt.h"
 #include "esp_bt_main.h"
@@ -21,6 +22,10 @@ static ble_gap_forward_t s_gap_forward    = nullptr;
 
 static void gap_cb(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param)
 {
+    if(event==ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT){
+        const auto& update=param->update_conn_params;
+        ble_link_result(update.bda,update.status==ESP_BT_STATUS_SUCCESS,update.conn_int,update.latency);
+    }
     // Advertiser (phone link) sees everything first — it filters for the
     // adv-lifecycle events and ignores the scan traffic below.
     if (s_gap_forward) s_gap_forward(event, param);
@@ -261,6 +266,8 @@ void ble_scan_remove(ble_scan_cb_t cb)
     }
 }
 
+static std::atomic<uint32_t> stack_epoch{0};
+uint32_t ble_stack_epoch(){return stack_epoch.load();}
 int ble_stack_user_count(){return s_stack_holds.load();}
 
 bool ble_stack_acquire()
@@ -279,7 +286,7 @@ void ble_stack_release()
     RadioTransition transition;
     if(!transition)return;
     if (s_stack_holds <= 0) return;
-    s_stack_holds--;
+    if(--s_stack_holds==0)++stack_epoch;
     if (total_users() == 0&&radio_mode_allows(RadioKind::Bluetooth))
         tear_down_controller();
 }
@@ -354,6 +361,7 @@ void bluetooth_manager_drain(){
     // Exclusive owners have their own asynchronous shutdown handshake.
     if(s_exclusive)return;
     s_manual_power=false;
+    ++stack_epoch;
     s_consumer_count=0;s_stack_holds=0;s_gap_forward=nullptr;
     for(auto& cb:s_consumers)cb=nullptr;
     if(bluetooth_manager_powered())tear_down_controller();

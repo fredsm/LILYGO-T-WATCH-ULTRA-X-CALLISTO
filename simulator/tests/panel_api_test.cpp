@@ -297,6 +297,10 @@ int main(){
     CHECK(settings_get_brightness()==100);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"matrix\"")==std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/settings","matrix=1").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_cpu=2").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_cpu=1").status==200);
+    CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"save_cpu\":1")!=std::string::npos);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_cpu=0").status==200);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=1").status==409);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=10").status==409);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=5").status==200);
@@ -634,7 +638,7 @@ int main(){
     for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
         CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
-    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","ble_power_state","ble_consumer","ble_operation","ble_idle_entries","ble_slow_advertising_entries","ble_restores","ble_failures","ble_cooldown_ms","wifi_power_state","wifi_requested","wifi_driver","wifi_last_error","wifi_retry_seconds","wifi_last_wake","wifi_modem_policy_seconds","wifi_normal_seconds","wifi_performance_seconds","wifi_listen_beacons","wifi_cooldown_ms","wifi_fallbacks","wifi_fallback_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
+    for(const char* key:{"scroll_frames","scroll_gap_ms","scroll_max_gap_ms","scroll_slow_gaps","prior_blockers","power_mode","saving_seconds","power_owners","cpu_mhz","cpu_preference","cpu_temporary","cpu_restore_pending","cpu_smart_entries","cpu_smart_restores","cpu_smart_boosts","cpu_smart_failures","nfc_power_state","nfc_consumer","ble_power_state","ble_link_requested","ble_link_applied","ble_link_interval_us","ble_link_latency","ble_link_requests","ble_link_accepted","ble_link_failures","ble_link_timeouts","ble_link_retry_ms","ble_link_pending","ble_consumer","ble_operation","ble_idle_entries","ble_slow_advertising_entries","ble_restores","ble_failures","ble_cooldown_ms","wifi_power_state","wifi_requested","wifi_driver","wifi_last_error","wifi_retry_seconds","wifi_last_wake","wifi_modem_policy_seconds","wifi_normal_seconds","wifi_performance_seconds","wifi_listen_beacons","wifi_cooldown_ms","wifi_fallbacks","wifi_fallback_seconds","wifi_idle_reconnects","last_wake","next_wake","light_seconds"})
         CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","100").status==200);
     auto created=panel_api_dispatch(true,"/api/backup/create","");CHECK(created.status==200);

@@ -6,6 +6,8 @@
 #include "nfc_write_screen.h"
 #include "nfc_reader_manager.h"
 #include "radio_control_ui.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
 #include "nfc_memory_screen.h"
 #include "mifare_screen.h"
 #include "tool_policy.h"
@@ -69,7 +71,7 @@ static void update_ui()
 static void start_read(NfcReadMode mode) {
     if(!tool_policy_enabled("tool:nfc/reader"))return;
     if (read_request) {cancel_read(); update_ui(); return;}
-    read_request=nfc_reader_request(mode);
+    read_request=nfc_reader_foreground(mode);
     lv_label_set_text(data_label,read_request?"Scanning...\nHold tag near watch":"NFC unavailable or busy");
     update_ui();
 }
@@ -185,6 +187,8 @@ bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
 void nfc_screen_worker() {
     nfc_reader_tick(); // independent of current screen, including automation reads
     if(!nfc_screen_is_active()){cancel_read();return;}
+    if(read_request && nfc_reader_paused() && !power_screen_off() && !power_screen_locked() && !pin_lock_active())
+        nfc_reader_resume(read_request);
     bool power=nfc_reader_powered();
     if(power!=nfc_powered||lv_dropdown_get_selected(toggle_sw)!=static_cast<unsigned>(radio_mode(RadioKind::Nfc)))update_ui();
     if(!read_request||nfc_reader_status(read_request)==NfcReadStatus::Pending)return;

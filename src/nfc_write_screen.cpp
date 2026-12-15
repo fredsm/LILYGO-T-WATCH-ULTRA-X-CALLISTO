@@ -1,5 +1,7 @@
 #include "screen_owner.h"
 #include "nfc_reader_manager.h"
+#include "radio_manager.h"
+#include "radio_control.h"
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "spi_bus_manager.h"
@@ -24,6 +26,8 @@ enum WrState { WR_IDLE, WR_DISCOVERING };
 static WrState  s_wr_state    = WR_IDLE;
 static bool     s_card_ready  = false;
 static uint32_t write_started;
+static constexpr uint32_t write_window_ms=60000;
+static bool write_expired(){return uint32_t(millis()-write_started)>=write_window_ms;}
 
 // Snapshot of the field values taken when Write is pressed, so the actual
 // write uses stable data independent of further UI edits.
@@ -173,6 +177,12 @@ static void write_to_card()
     ndef.ndefMessageInit(&message);
     ndef.ndefMessageAppend(&message, &record);
 
+    // Discovery and NDEF detection may have crossed the deadline. Once
+    // committed, let the synchronous operation finish without cutting power.
+    if(write_expired()){
+        set_status("Write timed out",lv_color_make(0xCC,0x44,0x44));
+        return;
+    }
     err = ndef.ndefPollerWriteMessage(&message);
     if (err == ST_ERR_NONE)
         set_status("Written successfully", lv_color_make(0x00, 0xCC, 0x66));
@@ -183,8 +193,12 @@ static void write_to_card()
 static void stop_writing()
 {
     if (s_wr_state == WR_DISCOVERING) {
-        nfc_reader_release(NfcOwner::Writer);
         s_wr_state = WR_IDLE;
+        s_card_ready = false;
+        nfc_reader_release(NfcOwner::Writer);
+        memset(s_snap_value,0,sizeof(s_snap_value));
+        lv_label_set_text(write_btn_label,"Write");
+        lv_obj_set_style_bg_color(write_btn,lv_color_make(0x00,0xCC,0x66),LV_PART_MAIN);
     }
 }
 
@@ -192,8 +206,6 @@ static void on_write_btn(lv_event_t *e)
 {
     if (s_wr_state == WR_DISCOVERING) {   // pressed while waiting -> cancel
         stop_writing();
-        lv_label_set_text(write_btn_label, "Write");
-        lv_obj_set_style_bg_color(write_btn, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
         set_status("Cancelled", lv_color_make(0xAA, 0xAA, 0xAA));
         return;
     }
@@ -212,15 +224,19 @@ static void on_write_btn(lv_event_t *e)
         return;
     }
 
-    if(!nfc_reader_acquire(NfcOwner::Writer)){set_status("NFC unavailable or busy",lv_color_make(0xCC,0x44,0x44));return;}
+    if(!nfc_reader_acquire(NfcOwner::Writer)){
+        memset(s_snap_value,0,sizeof(s_snap_value));
+        set_status("NFC unavailable or busy",lv_color_make(0xCC,0x44,0x44));
+        return;
+    }
     hide_keyboard();
     s_card_ready = false;
     s_wr_state   = WR_DISCOVERING;
     lv_label_set_text(write_btn_label, "Cancel");
     lv_obj_set_style_bg_color(write_btn, lv_color_make(0xCC, 0x33, 0x33), LV_PART_MAIN);
-    set_status("Tap a card to write...", lv_color_make(0xFF, 0xCC, 0x00));
+    set_status("Tap a card within 60 seconds", lv_color_make(0xFF, 0xCC, 0x00));
     write_started=millis();
-    if(!start_discovery()){stop_writing();lv_label_set_text(write_btn_label,"Write");set_status("Discovery failed",lv_color_make(0xCC,0x44,0x44));}
+    if(!start_discovery()){stop_writing();set_status("Discovery failed",lv_color_make(0xCC,0x44,0x44));}
 }
 
 static lv_obj_t *make_label(const char *text, int y)
@@ -366,25 +382,25 @@ bool nfc_write_screen_is_active()
 void nfc_write_screen_worker()
 {
     if (s_wr_state == WR_IDLE) return;
-    // Cancel a pending write if the user navigated away
-    if (!nfc_write_screen_is_active() || millis()-write_started>=10000) {
+    if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
+    const bool expired=write_expired();
+    if (expired || radio_control_nfc_saving() || !nfc_write_screen_is_active() ||
+        !radio_mode_allows(RadioKind::Nfc) ||
+        nfc_reader_owner()!=NfcOwner::Writer || !tool_policy_enabled("tool:nfc/reader")) {
         stop_writing();
-        lv_label_set_text(write_btn_label,"Write");
-        set_status("Cancelled / timeout",lv_color_make(0xCC,0x44,0x44));
+        set_status(expired?"Write timed out":"Cancelled",lv_color_make(0xCC,0x44,0x44));
         return;
     }
-
-    if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
     NFCReader.rfalNfcWorker();
 
     if (s_card_ready) {
-        s_card_ready = false;
         write_to_card();
-        nfc_reader_release(NfcOwner::Writer);
-        s_wr_state = WR_IDLE;
-        lv_label_set_text(write_btn_label, "Write");
-        lv_obj_set_style_bg_color(write_btn, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
+        stop_writing();
     }
 }
 
-void nfc_write_screen_stop(){stop_writing();if(write_btn_label)lv_label_set_text(write_btn_label,"Write");}
+void nfc_write_screen_stop(){
+    if(s_wr_state==WR_IDLE)return;
+    stop_writing();
+    set_status("Cancelled",lv_color_make(0xAA,0xAA,0xAA));
+}

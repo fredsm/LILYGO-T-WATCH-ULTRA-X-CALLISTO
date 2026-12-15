@@ -67,7 +67,7 @@ bool cpuAutomaticEnabled();
 // Last sampled utilization (0..100), or -1 when sampling is not active.
 int getCpuLoad(unsigned core);
 
-// Per-boot automatic policy metrics; fixed modes never apply these decisions.
+// Per-boot metrics include temporary Smart Power scaling of fixed preferences.
 CpuGovernorStats cpu_governor_stats();
 // Temporary scan-screen illumination; never changes saved brightness.
 void power_idwallet_brightness(bool enabled);

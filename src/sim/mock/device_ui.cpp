@@ -46,9 +46,11 @@ bool clock_screen_motion_wake_enabled(){return motion_enabled;}
 void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}
 
+static uint32_t stack_epoch=0;
+uint32_t ble_stack_epoch(){return stack_epoch;}
 int ble_stack_user_count(){return ble_holds;}
 bool ble_stack_acquire(){if(exclusive_owned||!radio_mode_allows(RadioKind::Bluetooth))return false;++ble_holds;sim_ble_active=true;return true;}
-void ble_stack_release(){if(ble_holds)--ble_holds;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||exclusive_owned;}
+void ble_stack_release(){if(ble_holds && --ble_holds==0)++stack_epoch;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||exclusive_owned;}
 void ble_gap_forward_set(ble_gap_forward_t){}
 
 
@@ -72,7 +74,7 @@ void ble_advertiser_release(){if(advertiser_owned){advertiser_owned=false;ble_ex
 bool ble_advertiser_active(){return advertiser_owned;}
 
 bool bluetooth_manager_exclusive_active(){return exclusive_owned;}
-void bluetooth_manager_drain(){if(radio_mode(RadioKind::Bluetooth)==RadioMode::Off&&!exclusive_owned){manual_power=false;ble_holds=0;ble_consumers.clear();sim_ble_active=false;}}
+void bluetooth_manager_drain(){if(radio_mode(RadioKind::Bluetooth)==RadioMode::Off&&!exclusive_owned){manual_power=false;++stack_epoch;ble_holds=0;ble_consumers.clear();sim_ble_active=false;}}
 bool bluetooth_manager_manual_powered(){return manual_power;}
 bool bluetooth_manager_powered(){return sim_ble_active;}
 bool bluetooth_manager_set_powered(bool on){

@@ -1,4 +1,5 @@
 #include "../../src/cpu_governor.h"
+#include "../../src/bluetooth_manager.h"
 #include "../../src/power_manager.h"
 #include "../../src/settings_screen.h"
 #include "../../src/sim/clock.hpp"
@@ -107,5 +108,42 @@ int main() {
     load(15,15);windows(1);CHECK(getCpuFrequency()==240&&getCpuLoad(0)==-1); // boot animation skipped timer windows
     windows(10);CHECK(getCpuFrequency()==80);
     CHECK(setCpuFrequencyPreference(240));load(0,0);windows(12);CHECK(getCpuFrequency()==240);
+    // A retained controller blocks sleep so the temporary clock can scale.
+    CHECK(setCpuFrequencyPreference(160));
+    CHECK(bluetooth_manager_set_powered(true));
+    auto adaptive=power_options();
+    adaptive.adaptive_cpu=true;adaptive.minutes=5;
+    power_set_options(adaptive);
+    power_set_save_enabled(true);
+    power_set_autolock_timeout(0,millis());
+    power_set_screenoff_timeout(60000,millis());
+    load(10,10);
+    lv_tick_inc(300000);power_tick(millis());
+    CHECK(cpu_governor_stats().temporary && getPreferredCpuFrequency()==160);
+    for(unsigned i=0;i<10;++i){lv_tick_inc(500);power_tick(millis());}
+    CHECK(getCpuFrequency()==80 && !cpuAutomaticEnabled() && saved()==160);
+    sim::hardware.core_load[1]=90;
+    lv_tick_inc(500);power_tick(millis());
+    CHECK(getCpuFrequency()==240);
+    sim::hardware.core_load[1]=10;
+    CHECK(ble_stack_acquire());
+    lv_tick_inc(500);power_tick(millis());
+    CHECK(cpu_governor_stats().smart_boosts>0);
+    ble_stack_release();
+    sim::hardware.watch.fail_next_cpu_change();
+    screenon();
+    CHECK(cpu_governor_stats().restore_pending && saved()==160);
+    lv_tick_inc(500);power_tick(millis());
+    CHECK(getCpuFrequency()==160 && !cpu_governor_stats().temporary);
+    CHECK(cpu_governor_stats().smart_restores>0);
+    lv_tick_inc(300000);power_tick(millis());
+    CHECK(cpu_governor_stats().temporary);
+    CHECK(setCpuFrequencyPreference(80));
+    CHECK(!cpu_governor_stats().temporary && saved()==80);
+    lv_tick_inc(500);power_tick(millis());
+    CHECK(cpu_governor_stats().temporary);
+    power_set_save_enabled(false);
+    CHECK(!cpu_governor_stats().temporary && getCpuFrequency()==80);
+    CHECK(bluetooth_manager_set_powered(false));
     return 0;
 }

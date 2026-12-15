@@ -88,7 +88,7 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 
 static lv_obj_t* power_details=nullptr;
 static const uint32_t delays[]={5,15,30,60};
-static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_wifi","save_ble"};
+static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc"};
 static constexpr int power_count=sizeof(power_keys)/sizeof(power_keys[0]);
 static lv_obj_t* power_controls[power_count]={};
 static int power_index(const char* key){
@@ -97,7 +97,7 @@ static int power_index(const char* key){
 }
 static uint32_t power_value(int i){
     const auto opt=power_options();
-    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.wifi,opt.bluetooth};
+    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.adaptive_cpu,opt.wifi,opt.bluetooth,opt.nfc};
     return values[i];
 }
 
@@ -206,8 +206,10 @@ static bool save_power_option(int i,uint32_t value){
             case 0:power_set_save_enabled(value!=0);break;
             case 1:opt.minutes=value;break;
             case 2:opt.polling=value;break;
-            case 3:opt.wifi=value;break;
-            case 4:opt.bluetooth=value;break;
+            case 3:opt.adaptive_cpu=value;break;
+            case 4:opt.wifi=value;break;
+            case 5:opt.bluetooth=value;break;
+            case 6:opt.nfc=value;break;
         }
         if(i)power_set_options(opt);
     }
@@ -275,9 +277,9 @@ static void create_power_details(){
     lv_obj_align(title,LV_ALIGN_LEFT_MID,108,0);
     save_hint=power_text("");
     lv_obj_set_style_text_color(save_hint,lv_color_hex(0x68caff),0);
-    const char* labels[]={"","Start after","Reduce idle polling","Wi-Fi power saving","Bluetooth power saving"};
+    const char* labels[]={"","Start after","Reduce idle polling","Adaptive CPU","Wi-Fi power saving","Bluetooth power saving","NFC power saving"};
     for(int i=1;i<power_count;++i){
-        if(i==3)power_text("Radio settings",true);
+        if(i==4)power_text("Radio settings",true);
         auto* row=power_row(power_details);
         auto* label=lv_label_create(row);
         lv_label_set_text_static(label,labels[i]);
@@ -293,8 +295,10 @@ static void create_power_details(){
     power_text("How it works",true);
     power_text("The idle delay turns off the screen even when Screen Off is set to Never. An earlier screen timer still applies. Auto Lock runs separately.");
     power_text("Reduce idle polling checks for activity less often. The CPU sleeps when safe. Alarms and timers can wake it. Panel and USB SD pause savings.");
+    power_text("Adaptive CPU temporarily scales a fixed clock from 80 to 240 MHz while saving. Wake restores your selection. Auto already scales.");
     power_text("Wi-Fi stays connected. When idle, it can use maximum modem sleep and retry lost connections less often. Tools wake it on demand. It waits 5 seconds after use before saving again.");
     power_text("Idle Mouse advertises less often. Active connections and scans keep their timing. Slower Bluetooth polling also requires Reduce idle polling. GPS tracking and LoRa reception continue.");
+    power_text("Idle NFC powers off during Smart Power, even in On mode. A waiting read can resume on wake. Writes wait up to 60 seconds for a tag.");
     power_text("Deep Sleep is manual. Hold Power for 3 seconds and release, or use Deep Sleep in Settings. Alarms cannot wake the watch from Deep Sleep.");
 }
 static void create_power_save_row(){
@@ -1123,9 +1127,11 @@ void settings_screen_load()
         PowerOptions opt;
         const auto minutes=p.getUInt("save_minutes",15);
         if(PowerOptions::valid(minutes))opt.minutes=minutes;
+        opt.adaptive_cpu=p.getUInt("save_cpu",0)==1;
         opt.polling=p.getUInt("save_poll",1)==1;
         opt.wifi=p.getUInt("save_wifi",1)==1;
         opt.bluetooth=p.getUInt("save_ble",1)==1;
+        opt.nfc=p.getUInt("save_nfc",1)==1;
         power_set_options(opt);
         saved_off=p.getUInt("screenoff",UINT32_MAX);
         saved_lock=p.getUInt("autolock",UINT32_MAX);

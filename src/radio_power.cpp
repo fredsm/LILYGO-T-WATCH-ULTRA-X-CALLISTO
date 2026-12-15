@@ -1,4 +1,5 @@
 #include "radio_power.h"
+#include "ble_link_power.h"
 #include "ble_power.h"
 #include "mouse_hid.h"
 #include "phone_link.h"
@@ -179,7 +180,11 @@ bool idle_station(){
 }
 }
 
+void radio_power_ble_tick(bool allow_saving){
+    ble_link_tick(millis(),allow_saving && ble_policy.idle);
+}
 void radio_power_init(){
+    ble_link_reset();
     // Arduino reapplies this cached default on every STA_START, including
     // stations created by temporary jobs after admission. Never start Wi-Fi here.
     if(WiFi.getMode()==WIFI_OFF)WiFi.setSleep(true);
@@ -193,7 +198,9 @@ void radio_power_wifi_stopped(){
 bool radio_power_ble_busy(){
     // Treat unknown GATT users as latency-sensitive. No stack teardown or
     // connection renegotiation behind an owner's back (including tether).
-    if(ble_scan_active() || ble_stack_user_count() || phone_link_connected())return true;
+    if(ble_scan_active() || ble_stack_user_count()>1)return true;
+    if(ble_link_active())return !ble_link_idle();
+    if(ble_stack_user_count() || phone_link_connected())return true;
     if(mouse_hid_is_running())
         return mouse_hid_is_starting() || mouse_hid_is_stopping() || mouse_hid_linked();
     return bluetooth_manager_exclusive_active();
@@ -288,6 +295,9 @@ RadioPowerStatus radio_power_status(RadioKind kind){
             break;
         case RadioKind::Nfc:
             s.owners=unsigned(nfc_reader_owner());
+            if(nfc_reader_paused())s.consumer="Reader paused";
+            if(!s.powered && radio_control_nfc_saving() && s.mode!=RadioMode::Off &&
+               (s.mode==RadioMode::On || nfc_reader_paused()))s.state=RadioPowerState::Suspended;
             switch(nfc_reader_owner()){
                 case NfcOwner::Reader:s.consumer="NFC reader";break;
                 case NfcOwner::Writer:s.consumer="NFC writer";break;
@@ -306,13 +316,22 @@ RadioPowerStatus radio_power_status(RadioKind kind){
             if(!s.powered)break;
             const bool busy=radio_power_ble_busy();
             const bool mouse=mouse_hid_is_running();
-            s.connected=mouse_hid_linked() || phone_link_connected();
+            s.connected=mouse_hid_linked() || phone_link_connected() || ble_link_active();
             s.consumer=mouse?"Mouse":ble_scan_active()?"BLE scan":phone_link_connected()?"Phone":
                 ble_stack_user_count()?"GATT":bluetooth_manager_exclusive_active()?"BLE peripheral":"Bluetooth";
             s.cooldown_ms=ble_policy.remaining(millis());
             s.can_reduce=!busy && !s.cooldown_ms && s.mode!=RadioMode::Off;
             s.state=busy?RadioPowerState::Performance:ble_policy.idle?RadioPowerState::Reduced:RadioPowerState::Active;
             s.requested=radio_power_state(s.state);
+            if(ble_link_active()){
+                const auto link=ble_link_stats();
+                s.requested=ble_interval_name(link.requested);
+                s.actual=ble_interval_name(link.applied);
+                s.state=link.pending?RadioPowerState::Transition:
+                    link.applied==BleInterval::Performance?RadioPowerState::Performance:
+                    link.applied==BleInterval::Saving?RadioPowerState::Reduced:RadioPowerState::Active;
+                break;
+            }
             s.actual=s.connected?"Link protected":mouse?(mouse_hid_slow_advertising()?"Slow advertising":"Mouse"):
                 busy?"Owner managed":"Controller on";
             break;
@@ -326,6 +345,6 @@ const char* radio_power_reason(RadioPowerReason r){
     return names[unsigned(r)];
 }
 const char* radio_power_state(RadioPowerState s){
-    static const char* const names[]={"Inactive","Normal","Power Saving","Inactive","Switching","Performance"};
+    static const char* const names[]={"Inactive","Normal","Power Saving","Suspended","Switching","Performance"};
     return names[unsigned(s)];
 }

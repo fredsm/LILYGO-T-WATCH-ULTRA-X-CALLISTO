@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 #include "esp_gap_ble_api.h"
 
 // Core Bluetooth hardware manager: manual power, shared scan/stack users,
@@ -62,6 +63,7 @@ bool ble_scan_active();
 // that want to surface "N scanners running" instead of just on/off.
 int  ble_scan_consumer_count();
 int ble_stack_user_count();
+uint32_t ble_stack_epoch();
 
 // Private GAP/GATTS peripheral lease. Refuses admission if any BLE/WiFi
 // owner is active; release is retryable on incomplete driver shutdown.

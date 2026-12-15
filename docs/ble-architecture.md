@@ -23,13 +23,28 @@ ownership. Mouse owns its GAP callback. It publishes completion events for
 the UI to process and keeps pairing and connected reports at full priority.
 See [PM8 behavior and hardware checks](power-save.md#pm8-bluetooth-power-saving).
 
-The legacy Phone Link remains disabled. A future authenticated mobile
-transport should hold its ordinary BLE stack lease while connected, including
-during transfers and backpressure. PM8 treats that lease as latency-sensitive
-even with the display off. This preserves timing without inspecting payloads.
-A future low-rate connected mode needs explicit participation by the transport,
-negotiated parameters and a way to resume full speed before data bursts.
-A BLE connection alone does not authorize Internet access.
+The legacy Phone Link remains disabled. A BLE connection alone does not
+authorize Internet access. The PM8A/B adapter in ble_link_power.h is for a
+future authenticated data peripheral. It does not pair, authenticate, acquire
+a radio, send payloads or expose a new service.
+
+1. On the UI task, after authentication with a live connection and one
+   shared stack lease, call ble_link_attach(peer). Keep the returned nonzero
+   session token. Other GATT users remain protected by default.
+2. Use ble_link_activity(token, traffic) for Routine, Transfer or Idle.
+   Report Transfer before a burst, retain it through backpressure and report
+   Idle only when queues drain. Saving requires five idle seconds and an
+   eligible Smart Power decision. The transport must tolerate the old timing
+   while negotiation is pending or refused.
+3. Detach with ble_link_detach(token) on disconnect or authorization loss,
+   before releasing the lease. A new token rejects stale activity and detach
+   calls. Final stack release invalidates the lease generation.
+4. The shared GAP callback publishes a single matching peer completion.
+   UI code checks the actual interval and latency. Only one request can be
+   outstanding. Wait up to eight seconds, then retry after five and thirty
+   seconds, at most three attempts per target. A changed target resets the
+   retry budget. No rejection triggers controller teardown. The peer address
+   is kept only in RAM and excluded from diagnostics.
 
 ## BLE Audit: signatures and monitoring
 

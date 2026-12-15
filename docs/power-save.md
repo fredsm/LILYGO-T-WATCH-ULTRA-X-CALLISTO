@@ -67,6 +67,40 @@ continuity, track samples during lock and radio reception. Verify that Panel
 uploads and USB SD transfers continue through the idle deadline. Compare
 battery use under the same workload with the switch off and on.
 
+## PM2A and PM2B adaptive CPU
+
+Enable Adaptive CPU under Settings > Smart Power > Show or in Panel.
+It defaults to Off and persists as watchidle/save_cpu. The CPU Frequency
+preference in watchpower/cpu_mhz stays unchanged. Auto keeps its existing
+governor. With a fixed selection and this option enabled, the watch can
+temporarily go above or below the selected MHz during Smart Power.
+
+When light sleep is blocked, the UI samples the existing per-core counters
+about every 500 ms. No extra task or timer is allocated. The standard
+governor selects 80, 160 or 240 MHz from the busier core. It requires five
+seconds of consistent low demand and headroom before slowing down. Invalid
+windows break that dwell. Observed radio work, busy BLE consumers, audio,
+storage, add-on blockers and imminent deadlines can request 240 MHz.
+Panel and USB SD pause Smart Power and restore the selected frequency.
+Wake, disable and sleep entry also restore it. Failed restoration retries
+at most twice a second. A new saved CPU selection supersedes a pending retry.
+
+Watch and Panel Diagnostics report temporary operation, entries, restores,
+boost requests and failures. The counters survive normal wake. A boost
+request may occur while already at 240 MHz.
+
+### Adaptive CPU watch checks
+
+1. Choose 160 MHz, Bluetooth On with no tool, Adaptive CPU enabled and a
+   five-minute delay. On battery, leave the display off past the deadline
+   plus ten seconds. Wake and check 160 MHz, Smart CPU entry/restore counts
+   and time sampled at 80 MHz. Verify the fixed selection after reboot.
+2. Repeat with a GATT consumer and with GPS logging. Check boost counts,
+   track continuity and display responsiveness. Repeat during USB SD and
+   Panel sessions. Compare against Adaptive CPU off and CPU Frequency Auto.
+3. Remove the radio blockers and confirm normal light sleep and alarm wake.
+   Measure current separately under matched workloads.
+
 ## Radio power interface and PM7 Wi-Fi
 
 The UI reads radio_power_status for each RadioKind. Configured mode, actual
@@ -178,7 +212,7 @@ deadline, master switch and Bluetooth option gate reduced advertising.
 Panel, USB SD, radio jobs and sessions take priority. Bluetooth still blocks
 CPU light sleep. On retains its controller and Auto releases unused claims.
 The standard SDK has controller sleep disabled. No controller restart,
-TX power change or connection parameter update is used to save power.
+TX power change or mouse connection parameter update is used to save power.
 
 | Policy | Behavior |
 | --- | --- |
@@ -212,6 +246,26 @@ battery savings. No peer identifiers or transfer contents are recorded.
 4. Confirm a shared GATT user or active scan prevents slow polling. Check
    Auto release, Off during cooldown, low SRAM refusal, Wi-Fi exclusion,
    Panel and USB SD. Compare battery drain on matched workloads.
+
+## PM8A and PM8B connected intervals
+
+Only an authenticated data transport that explicitly opts in can request
+interval changes. No current production tool opts in. The legacy Phone Link
+remains disabled. The simulator supplies an opted-in fixture. See the
+[transport contract](ble-architecture.md#power-policy-and-future-mobile-data).
+
+| Transport activity | Requested interval | Peripheral latency |
+| --- | --- | --- |
+| Transfer or competing shared user | 15–30 ms | 0 |
+| Routine, awake idle or saving disabled | 45–60 ms | 0 |
+| Explicitly idle after cooldown and eligible for BLE saving | 150–300 ms | 2 |
+
+These are requests. The central chooses actual timing. Diagnostics separates
+requested and confirmed profiles and counts refusals, timeouts and accepted
+updates. Hardware acceptance requires a future authenticated companion.
+Verify actual parameters, time to first packet, throughput and disconnects
+on each phone. Exercise a rejected update, a burst during an outstanding
+idle request and a reconnect. PM8C controller sleep is unchanged.
 
 ## Scheduled wakes and diagnostics
 
@@ -257,9 +311,24 @@ that movement during deep sleep does not wake the watch.
 
 ## Power management roadmap
 
-PM1 through PM4 and PM7 await hardware validation. PM8 now protects active
-connections and adapts idle Mouse advertising. Phone-specific interval
-negotiation awaits an authenticated transport. Next are PM6, PM10, PM9,
+PM6 adds NFC power saving, enabled by default under Smart Power on the
+watch and Panel. The Smart Power idle deadline triggers suspension. Blanking
+the display alone leaves the regular radio policy in effect. In Auto, the
+last release powers down NFC. In On, the idle rail is held until suspension
+and restored on wake. Off always blocks use and cancels paused reads.
+Active transactions retain ownership until safe release. A powered NFC
+rail continues to block CPU light sleep.
+
+For hardware validation, compare Auto, On and Off with NFC saving enabled
+and disabled. Check the rail and current before idle, during Smart Power,
+after timer wakes and on user wake. Test a waiting read across wake, a
+screen change and Off. Verify a late tag stays untouched after 60 seconds
+and a successful write releases the writer immediately. Repeat with shared
+SPI traffic and check for stalled sessions or unexpected restoration.
+
+PM1 through PM4, PM6 and PM7 await hardware validation. PM8 protects active
+connections and adapts idle Mouse advertising. PM8A/B provide the optional
+interval framework. Phone integration awaits an authenticated transport. Next are PM10, PM9,
 PM11, PM5 and PM12. The existing motion interrupt path still needs hardware tuning.
 
 | Phase | Scope |

@@ -46,7 +46,7 @@ inline void plan_daily_alarm(WakePlan& plan,int hour,int minute,int second,
 }
 struct PowerOptions {
     uint32_t minutes=15;
-    bool polling=true, wifi=true, bluetooth=true;
+    bool polling=true, wifi=true, bluetooth=true, adaptive_cpu=false, nfc=true;
     static constexpr bool valid(uint32_t m){
         return m==5 || m==15 || m==30 || m==60;
     }
@@ -110,6 +110,7 @@ struct PowerLifecycleStats {
     uint64_t wifi_reduced_ms=0, wifi_normal_ms=0, wifi_performance_ms=0;
     uint32_t wifi_cooldown_ms=0, wifi_fallback_ms=0, wifi_fallbacks=0;
     uint16_t wifi_listen_beacons=0;
+    const char *nfc_state="Inactive", *nfc_consumer="None";
     const char *ble_consumer="None", *ble_state="Inactive", *ble_operation="Inactive";
     uint32_t ble_slow_adverts=0,ble_entries=0,ble_restores=0,ble_failures=0,ble_cooldown_ms=0;
     char owners[160]={};

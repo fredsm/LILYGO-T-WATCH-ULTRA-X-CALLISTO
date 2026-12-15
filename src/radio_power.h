@@ -40,6 +40,7 @@ void radio_power_init();
 // UI task only. A new consumer vetoes slow polling immediately, even
 // between the regular half-second idle evaluations.
 bool radio_power_ble_busy();
+void radio_power_ble_tick(bool allow_saving);
 RadioPowerStatus radio_power_status(RadioKind kind);
 bool radio_power_request(RadioKind kind,RadioPowerAction action,RadioPowerReason reason);
 const char* radio_power_reason(RadioPowerReason reason);

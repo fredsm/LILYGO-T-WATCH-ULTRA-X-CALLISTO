@@ -3,6 +3,8 @@
 
 struct CpuGovernorStats {
     bool running=false; // populated by the power manager snapshot
+    bool temporary=false, restore_pending=false;
+    uint32_t smart_entries=0, smart_restores=0, smart_boosts=0, smart_failures=0;
     uint32_t valid_windows=0, invalid_windows=0, consecutive_invalid=0;
     uint32_t guarded_windows=0, upshifts=0, downshifts=0, failed_changes=0;
     uint32_t raw_target=0, safe_target=0, candidate=0, lower_ms=0;
