@@ -6,5 +6,6 @@
 // The saved spot also shows as a marker on the map. Swipe up = back to Tools.
 void car_screen_show();
 bool car_screen_is_active();
+bool car_screen_guidance_active();
 
 void car_screen_stop();

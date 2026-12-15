@@ -37,6 +37,7 @@ static lv_obj_t *val_fix_age,*val_fix,*val_hdop,*val_accuracy,*val_course,*val_t
 static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr,*aid_label=nullptr;
 static lv_obj_t *orbit_label=nullptr,*orbit_status=nullptr;
 static bool orbit_save_failed=false;
+static lv_obj_t* orbit_diagnostics=nullptr;
 static lv_obj_t *history_screen=nullptr,*history_list=nullptr,*history_state=nullptr,*history_toggle=nullptr,*history_clear=nullptr;
 static GpsHistoryData displayed_history;
 static lv_obj_t *signal_rows[GpsDetails::max_signals]{},*signal_labels[GpsDetails::max_signals]{},*signal_bars[GpsDetails::max_signals]{};
@@ -134,6 +135,15 @@ static void refresh_details(){
     lv_label_set_text_fmt(details_summary,"%s | %s\nVisible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,fix.fresh(millis(),5000)),gps_fix_quality_text(fix.quality(millis())),visible,used,ttff,hdop,accuracy);
     lv_label_set_text_fmt(orbit_label,"Orbit prediction: %s",gps_manager_orbit_enabled()?"ON":"OFF");
     lv_label_set_text(orbit_status,orbit_save_failed?"Could not save preference":gps_manager_orbit_status());
+    const auto orbit=gps_manager_orbit_stats();
+    char counts[3][12];
+    const int values[]={orbit.usable,orbit.before,orbit.matched};
+    for(unsigned i=0;i<3;++i){
+        if(values[i]<0)snprintf(counts[i],sizeof(counts[i]),"--");
+        else snprintf(counts[i],sizeof(counts[i]),"%d",values[i]);
+    }
+    lv_label_set_text_fmt(orbit_diagnostics,"Prediction: %s%s\nUsable orbits: %s\nPrior session: %s | Matched: %s",
+        orbit.activity,orbit.waiting?" (waiting)":"",counts[0],counts[1],counts[2]);
     lv_label_set_text_fmt(aid_label,"Offline aid: %s",gps_manager_aiding_enabled()?"ON":"OFF");
     lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nOffline aid: %s",
         (unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
@@ -228,6 +238,8 @@ static void show_details(){
             orbit_save_failed=!gps_manager_set_orbit(!gps_manager_orbit_enabled());
             refresh_details();
         },LV_EVENT_CLICKED,nullptr);
+        orbit_diagnostics=lv_label_create(details_screen);lv_obj_set_width(orbit_diagnostics,lv_pct(100));
+        lv_obj_set_style_text_font(orbit_diagnostics,&lv_font_montserrat_16,0);
         details_summary=lv_label_create(details_screen);lv_obj_set_width(details_summary,lv_pct(100));
         auto* note=lv_label_create(details_screen);lv_obj_set_width(note,lv_pct(100));
         lv_label_set_text(note,"Signal strength (dB-Hz)\nStrongest 16 reported signals; -- if unavailable");

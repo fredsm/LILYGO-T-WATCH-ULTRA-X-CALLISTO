@@ -28,6 +28,7 @@ static lv_obj_t *s_map_btn  = nullptr;   // MAPPA (only when saved)
 static lv_obj_t *s_clr_btn  = nullptr;   // CANCELLA (only when saved)
 static lv_timer_t *s_timer  = nullptr;
 static bool      s_active   = false;
+static bool      s_guiding  = false;
 
 // Arrow outline (points "up" = -y), centred at the origin; rotated per refresh.
 #define ARROW_CX 205
@@ -61,6 +62,8 @@ static void refresh()
     bool lock=gps_manager_has_fix();
     double clat, clon;
     bool has = car_finder_get(&clat, &clon);
+    if(!has)s_guiding=false;
+    else if(!lock)s_guiding=true;
 
     if (!has) {
         // Nothing parked yet — just the SAVE prompt.
@@ -94,6 +97,7 @@ static void refresh()
     double ulat = fix.lat;
     double ulon = fix.lon;
     double dist = geo_distance_m(ulat, ulon, clat, clon);
+    s_guiding=dist>=15;
     double brg  = geo_bearing_deg(ulat, ulon, clat, clon);
 
     char db[24];
@@ -247,5 +251,9 @@ void car_screen_show()
     lv_scr_load(s_screen);
 }
 
+bool car_screen_guidance_active(){
+    return s_guiding && s_active && car_screen_is_active() &&
+           gps_manager_powered() && gps_manager_has_owner(GpsClient::Car);
+}
 bool car_screen_is_active(){return s_screen&&lv_screen_active()==s_screen;}
 void car_screen_stop(){s_active=false;gps_manager_release(GpsClient::Car);}

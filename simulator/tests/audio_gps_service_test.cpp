@@ -2,6 +2,7 @@
 #include "../../src/gps_snapshot.h"
 #include "../../src/gps_aiding.h"
 #include "../../src/gps_orbit.h"
+#include "../../src/gps_orbit_monitor.h"
 #include "../../src/gps_history_policy.h"
 #include "../../src/gps_nmea_diagnostics.h"
 #include <cstdio>
@@ -10,6 +11,47 @@
 #include <thread>
 #include <initializer_list>
 #define CHECK(x) do { if(!(x)) std::abort(); } while(0)
+template<unsigned N>
+constexpr bool feed_nav(gps_orbit::Monitor& monitor,uint8_t (&msg)[N],uint32_t now,bool corrupt=false){
+    uint8_t a=0,b=0;
+    for(unsigned i=2;i<N-2;++i){a+=msg[i];b+=a;}
+    msg[N-2]=a;msg[N-1]=corrupt?uint8_t(b+1):b;
+    bool published=false;
+    for(unsigned i=0;i<N;++i){
+        if(!monitor.feed(msg[i],now,published) || (published&&i!=N-1))return false;
+    }
+    return published;
+}
+constexpr bool monitor_vectors(){
+    using namespace gps_orbit;
+    Monitor m;
+    uint8_t poll_frame[8]{};
+    poll(false,poll_frame);
+    if(poll_frame[3]!=0x60||poll_frame[6]!=0x61||poll_frame[7]!=0x24)return false;
+    poll(true,poll_frame);
+    if(poll_frame[3]!=0x34||poll_frame[6]!=0x35||poll_frame[7]!=0xa0)return false;
+    uint8_t status[24]={0xb5,0x62,1,0x60,16,0,0,0,0,0,1,1};
+    Grace grace;
+    if(grace.wait(m.sample,0)||!feed_nav(m,status,10)||!grace.wait(m.sample,10))return false;
+    status[11]=0;
+    if(!feed_nav(m,status,1010)||!grace.wait(m.sample,1010))return false;
+    if(!feed_nav(m,status,2010)||grace.wait(m.sample,2010))return false;
+    status[11]=1;
+    if(!feed_nav(m,status,3000)||!grace.wait(m.sample,3000))return false;
+    if(!grace.wait(m.sample,17999)||grace.wait(m.sample,18000))return false;
+    uint8_t db[46]={0xb5,0x62,1,0x34,38,0,0,0,0,0,1,5,0,0,
+        0,1,0,0,0,0x41, 2,1,0,0,0,0x5e, 3,2,0,0,0,0x40,
+        0,3,0,0,0,0x5f, 0,4,0,0,0,0x21};
+    if(!feed_nav(m,db,4000)||m.sample.coverage.count()!=2)return false;
+    auto prior=m.sample.coverage;
+    m.reset();
+    db[15]=2;
+    if(feed_nav(m,db,5000,true)||m.sample.coverage_valid)return false;
+    if(!feed_nav(m,db,6000)||m.sample.coverage.count(&prior)!=1)return false;
+    db[11]=4; // valid checksum, inconsistent SV count
+    return !feed_nav(m,db,7000) && m.sample.coverage_at==6000;
+}
+static_assert(monitor_vectors(),"Orbit status, grace period and retained satellites");
 constexpr bool orbit_vectors(){
     using namespace gps_orbit;
     uint8_t command[33]{};

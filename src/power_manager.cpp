@@ -3,6 +3,8 @@
 #include "idwallet_screen.h"
 #include "assist_manager.h"
 #include "gps_manager.h"
+#include "map_screen.h"
+#include "car_screen.h"
 #include "gps_navigation_screen.h"
 #include "adsb_screen.h"
 #include "scan_screen.h"
@@ -722,6 +724,11 @@ void screenunlock() {
     sync_input();
 }
 
+bool power_navigation_active(){
+    return !pin_lock_active() && !power_shutting_down() &&
+           (map_screen_guidance_active() || car_screen_guidance_active());
+}
+
 void screenoff() {
     if (off) return;
     vault::auto_lock();vault_screen_power_hidden();idwallet_screen_power_hidden();
@@ -731,7 +738,10 @@ void screenoff() {
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     if(!power_save_enabled() || power_shutting_down())gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
-    if(!glance)gps_manager_pause_foreground();
+    // A deliberate screen blank may leave guidance running. Explicit lock,
+    // exit, radio Off and shutdown retain their normal release paths.
+    if(!glance && !power_navigation_active())
+        gps_manager_pause_foreground();
     glance=false;
     off = true;
 #ifndef TWATCH_SIMULATOR
@@ -1476,6 +1486,10 @@ void power_tick(uint32_t now, bool check_idle) {
         glance_cooldown=true;
         last_idle_attempt=now-500;
     }
+    // Only the visible guidance session holds the inactivity deadlines.
+    // Leave the configured timeouts and manual power/lock actions untouched.
+    if(check_idle && !off && !locked && !glance && power_navigation_active())
+        last_activity=last_input=now;
     if(check_idle && !off && !glance && !hold.down() &&
        IdleSleepPolicy::should_blank(now,last_activity,screenoff_timeout,save_enabled,options.delay())){
         screenoff();lifecycle.screen(true,now);

@@ -340,12 +340,12 @@ Streaming RTE1 verification removes a full route allocation during save. Session
 Live snapshots include receiver GGA quality, GSA dimension, HDOP and GST horizontal standard deviation when available. Fix metadata expires after five seconds; visible-satellite diagnostics retain their independent ten-second window. Explicit no-fix and invalid coordinates are rejected by freshness checks. Navigation uses a fresh position and at least four used satellites; weak fixes remain usable under this existing navigation policy, while history requires acceptable HDOP and no known 2D fix. Weather deliberately accepts fresh coordinates without requiring a satellite count. Quality labels are informational, not an accuracy guarantee. TTFF denotes the first receiver GGA fix in the session, not necessarily the first navigation-ready fix. Firmware and hardware validation remain required.
 
 ## GPS-F6 receiver assistance (experimental)
-The Ultra documentation identifies u-blox MIA-M10Q. Pinned LilyGoLib b3df890 maps main GNSS power to BLDO1 and backup to LDO1/VRTC; POWER_GPS toggles BLDO1, not the backup rail. Actual backup retention across sleep/shutdown requires measurement. GPS Details offers an opt-in offline aid toggle (default off). On a new powered session, after one second and with an owner, the manager attempts one bounded MGA-INI UTC frame only for the model identified by LilyGoLib, using a GPS/NTP sync no older than six hours and 30 s uncertainty. It optionally sends a position hint from enabled GPS history no older than 15 minutes with a conservative uncertainty estimate of 1 km plus 100 m per second of age. If synchronized UTC or UART capacity is unavailable before transmission, the manager checks again at one-second intervals during the first ten seconds. It never repeats a partially sent frame. No network, reset, config writes or additional lease. UART sends are unconfirmed, not evidence of receiver acceptance. No host ephemeris export/import or online orbit download yet. Compare first fix and navigation-ready time over at least five trials each: retained session, short main-rail off, long off, aid off/on, same sky view. Never call a rail cycle a cold start without verifying backup data loss. Check OFF, lock and deep sleep; compare current draw and fix quality. References: LilyGoLib b3df890 src/GPS.cpp and src/LilyGoWatchUltra.cpp; u-blox M10 SPG interface description UBX-MGA-INI; MIA-M10Q integration manual UBX-21028173.
+The Ultra documentation identifies u-blox MIA-M10Q. Pinned LilyGoLib b3df890 maps main GNSS power to BLDO1 and backup to LDO1/VRTC; POWER_GPS toggles BLDO1, not the backup rail. Actual backup retention across sleep/shutdown requires measurement. GPS Details offers Offline aid, enabled by default unless the user saved Off. On a new powered session, after one second and with an owner, the manager attempts one bounded MGA-INI UTC frame only for the model identified by LilyGoLib, using a GPS/NTP sync no older than six hours and 30 s uncertainty. It optionally sends a position hint from enabled GPS history no older than 15 minutes with a conservative uncertainty estimate of 1 km plus 100 m per second of age. If synchronized UTC or UART capacity is unavailable before transmission, the manager checks again at one-second intervals during the first ten seconds. It never repeats a partially sent frame. No network, reset, config writes or additional lease. UART sends are unconfirmed, not evidence of receiver acceptance. No host ephemeris export/import or online orbit download yet. Compare first fix and navigation-ready time over at least five trials each: retained session, short main-rail off, long off, aid off/on, same sky view. Never call a rail cycle a cold start without verifying backup data loss. Check OFF, lock and deep sleep; compare current draw and fix quality. References: LilyGoLib b3df890 src/GPS.cpp and src/LilyGoWatchUltra.cpp; u-blox M10 SPG interface description UBX-MGA-INI; MIA-M10Q integration manual UBX-21028173.
 
 ## PM9 autonomous orbit prediction
 
 **GPS Details > Orbit prediction** controls AssistNow Autonomous on identified
-MIA-M10Q receivers. It defaults off. The watch stores the preference under
+MIA-M10Q receivers. It defaults on unless the user saved Off. The watch stores the preference under
 gps-power/orbit in NVS. It works independently of Offline aid, location history,
 the phone, internet access and the Smart Power switch.
 
@@ -360,8 +360,42 @@ The manager waits at least one second after startup or an active toggle.
 It retries a busy UART at most once a second within a ten-second window.
 A partial write ends the attempt. The normal GPS reader checks the UBX
 response, including key, layer, value and checksum. After three seconds
-without a reply the status becomes unconfirmed. No extra power claim,
-shutdown delay, periodic poll or synthetic fix is introduced.
+without a reply the status becomes unconfirmed. No extra radio claim or
+synthetic fix is introduced.
+
+### PM9E1 through PM9E6
+
+While prediction is requested on the M10Q, the watch polls UBX-NAV-AOPSTATUS
+every three seconds. A fresh busy report permits up to 15 seconds of extra
+time before Smart Power cuts GPS. During this grace period status is checked
+each second. Two consecutive idle reports end it early. Unknown or stale
+status alone cannot initiate a delay. Explicit GPS Off and shutdown bypass
+the wait. A new owner cancels pending idle suspension.
+
+The GPS reader streams UBX-NAV-ORB without allocating a full response.
+It checks the checksum, version, length and satellite count. Only autonomous
+entries with known, unexpired usability count. The query runs on startup,
+again after calculation finishes, and roughly once per minute. While waiting
+for an initial valid response the retry interval is five seconds.
+
+GPS Details shows receiver activity, usable satellites, the previous session's
+count and how many satellite identities also appear during the first 15 seconds
+of the next session. Only a sample less than 90 seconds old qualifies as the
+previous baseline. A dash means unknown. Matching IDs provide evidence of
+continuity but cannot establish that the exact same orbit data was used.
+The comparison stays in RAM and resets on reboot. No host orbit backup is
+written to flash.
+
+### Active navigation
+
+Foreground Maps guidance holds the screen, dimming and automatic PIN timers
+while it owns GPS, including while acquiring or temporarily losing a fix.
+This covers direct bearings, calculated guidance and following an imported
+trail. Car Finder also holds the timers while guiding to a saved car.
+Arrival, cancelling, leaving the guidance screen or losing the GPS claim ends the
+hold. Previews, browsing, and track logging alone retain ordinary timeouts.
+Manual blanking can leave guidance running, with normal automatic PIN lock
+while blank. Explicit Lock, GPS Off and shutdown remain available.
 
 ### Watch validation
 
@@ -374,14 +408,16 @@ shutdown delay, periodic poll or synthetic fix is introduced.
    time to first fix and navigation readiness, satellite count and current.
 4. Exercise Smart Power suspension, motion glance, explicit wake, and GPS
    Off during readback. Verify confirmation resets on a new physical session
-   and prediction never delays GPS shutdown. Repeat after reboot.
+   and explicit Off is immediate even during an orbit calculation. Check
+   busy-to-idle completion, the 15-second cap and the matched satellite
+   count after restoration. Repeat after reboot with a fresh baseline.
 5. Compare several matched runs with prediction disabled and enabled. Check
    backup-rail retention independently before attributing a faster start to
    predicted orbits.
 
 References include the MIA-M10Q integration manual UBX-21028173 section
 3.12.4 and the M10 SPG 5.10 interface description UBX-21035062 sections
-3.10.4 and 3.10.5.
+3.10.4, 3.10.5, 3.15.1 and 3.15.7.
 
 ## PM9 GPS power saving
 
@@ -406,7 +442,7 @@ fix starts the existing warm retention timer (60 seconds by default). With
 a live fix on blanking the timer starts immediately. Reopening Maps reuses
 the live session. Exit, PIN lock, Smart Power activation, disabled retention
 or a blocked tool ends this exception. No location is treated as live across
-a power cycle. Optional M10 aiding remains opt-in. Diagnostics counts
+a power cycle. Both M10 aids default on and preserve saved opt-outs. Diagnostics counts
 suspensions and restorations and retains the time to the last successful
 navigation-ready fix without storing coordinates.
 

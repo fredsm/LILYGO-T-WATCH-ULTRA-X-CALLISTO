@@ -34,10 +34,10 @@ bool rail_ready(){
 }
 uint32_t released_at=0,cooldown_ms=60000;
 bool cooldown_loaded=false;
-bool aid_loaded=false,aid_enabled=false,aid_pending=false;
+bool aid_loaded=false,aid_enabled=true,aid_pending=false;
 uint32_t aid_started=0,aid_attempt=0; // Start of the current physical receiver session.
 const char* aid_state="Not attempted";
-bool orbit_enabled=false;
+bool orbit_enabled=true;
 enum class OrbitStage { Idle, Deferred, Pending, Readback };
 OrbitStage orbit_stage=OrbitStage::Idle;
 uint32_t orbit_started=0,orbit_attempt=0;
@@ -47,13 +47,46 @@ void load_aid(){
     aid_loaded=true;
     Preferences p;
     if(p.begin("gps-power",true)){
-        aid_enabled=p.getUInt("offline-aid",0)==1;
-        orbit_enabled=p.getUInt("orbit",0)==1;
+        aid_enabled=p.getUInt("offline-aid",1)==1;
+        orbit_enabled=p.getUInt("orbit",1)==1;
         p.end();
     }
     if(orbit_enabled)orbit_state="Next GPS start";
 }
+gps_orbit::Grace orbit_grace;
+bool monitor_orbits=false,prior_valid=false,compared=false,was_busy=false;
+gps_orbit::Coverage prior;
+uint32_t polled_status=0,polled_database=0;
+unsigned restored=0;
+void poll_orbits(uint32_t now){
+    if(!monitor_orbits)return;
+    if(uint32_t(now-polled_status)>=(orbit_grace.active?1000u:3000u)){
+        polled_status=now;
+        gps_service_poll_orbits(false);
+    }
+    const auto sample=gps_service_observation();
+    if(!compared && sample.coverage_valid && uint32_t(sample.coverage_at-aid_started)<=15000){
+        compared=true;
+        restored=sample.coverage.count(&prior);
+    }
+    // Capture newly learned satellites between the first and second idle
+    // samples. Keep routine database reads infrequent on the 38400-baud UART.
+    const bool finished=was_busy && sample.fresh(now) && !sample.busy;
+    if(sample.fresh(now))was_busy=sample.busy;
+    if(finished || (!orbit_grace.active &&
+       uint32_t(now-polled_database)>=(sample.coverage_valid?60000u:5000u))){
+        polled_database=now;
+        gps_service_poll_orbits(true);
+    }
+}
+bool defer_idle_stop(uint32_t now){
+    return monitor_orbits && power_save_enabled() && power_options().gps &&
+           !power_shutting_down() && radio_mode_allows(RadioKind::Gps) &&
+           !radio_manager_stats().suspended && orbit_grace.wait(gps_service_observation(),now);
+}
 void schedule_orbit(uint32_t now){
+    monitor_orbits=false;
+    orbit_grace.active=false;
     gps_service_cancel_orbit_query();
     orbit_started=now;
     orbit_attempt=0;
@@ -75,8 +108,8 @@ void service_orbit(uint32_t now,bool can_send){
         orbit_stage=OrbitStage::Idle;
         switch(result){
             case Reply::On:orbit_state="Receiver confirmed ON";break;
-            case Reply::Off:orbit_state="Receiver confirmed OFF";break;
-            case Reply::Rejected:orbit_state="Receiver rejected request";break;
+            case Reply::Off:monitor_orbits=false;orbit_state="Receiver confirmed OFF";break;
+            case Reply::Rejected:monitor_orbits=false;orbit_state="Receiver rejected request";break;
             default:orbit_state="No receiver confirmation";break;
         }
         return;
@@ -107,6 +140,9 @@ void service_orbit(uint32_t now,bool can_send){
     if(result==Send::Busy){orbit_state="UART busy";return;}
     orbit_stage=OrbitStage::Idle;
     if(result==Send::Sent){
+        monitor_orbits=orbit_enabled;
+        polled_status=now-3000;
+        polled_database=now-5000;
         orbit_stage=OrbitStage::Readback;
         orbit_started=now;
         orbit_state="Checking receiver";
@@ -141,7 +177,9 @@ void load_cooldown(){if(cooldown_loaded)return;cooldown_loaded=true;Preferences 
 uint32_t client_mask(GpsClient c){return unsigned(c)<unsigned(GpsClient::Count)?1u<<unsigned(c):0;}
 void enable(){
     cooling=false;power_stats.map_wait=false;
+    orbit_grace.active=false;
     if(powered)return;
+    compared=false;restored=0;
     if(power_stats.suspended)++power_stats.restores;
     power_stats.suspended=false;
     session_fixed=false;checked_at=millis()-1000;reset_window();
@@ -162,6 +200,12 @@ void disable(){
     cooling=false;aid_pending=false;power_stats.map_wait=false;
     reset_window();
     if(!powered)return;
+    const auto sample=gps_service_observation();
+    prior_valid=monitor_orbits && sample.coverage_valid && uint32_t(millis()-sample.coverage_at)<90000;
+    prior=prior_valid?sample.coverage:gps_orbit::Coverage{};
+    compared=false;was_busy=false;
+    monitor_orbits=false;
+    orbit_grace.active=false;
     gps_history_tick(true);
     orbit_stage=OrbitStage::Idle;
     orbit_state=orbit_enabled?"Next GPS start":"Off";
@@ -212,7 +256,7 @@ void gps_manager_smart_idle(bool value){
 GpsPowerStats gps_manager_power_stats(){
     auto s=power_stats;
     s.stationary_ms=stationary.elapsed();
-    s.state=s.suspended?(signal_timeout?"Suspended (no fix)":"Suspended (stationary)"):
+    s.state=orbit_grace.active?"Finishing GPS orbits":s.suspended?(signal_timeout?"Suspended (no fix)":"Suspended (stationary)"):
         !powered?"Off":s.map_wait?(cooling?"Maps warm":"Maps acquiring"):cooling?"Warm retention":
         monitoring?"Checking movement":session_fixed?"Active":"Acquiring";
     return s;
@@ -228,9 +272,16 @@ void gps_manager_tick(){
         if(allowed && owners==client_mask(GpsClient::Manual) && rail_ready())enable();
         return;
     }
+    if(allowed && monitor_orbits)poll_orbits(now);
+    if(orbit_grace.active && !owners){
+        if(allowed && defer_idle_stop(now))return;
+        if(rail_ready())disable();
+        return;
+    }
     if(power_stats.map_wait && (!allowed || saving || !power_save_enabled() || !power_options().gps ||
        !tool_policy_enabled("tool:gps/map") || power_screen_locked() || pin_lock_active() || !cooldown_ms ||
        (cooling?uint32_t(now-released_at)>=cooldown_ms:uint32_t(now-aid_started)>=map_budget))){
+        if(allowed && !pin_lock_active() && defer_idle_stop(now))return;
         if(rail_ready())disable();
         return;
     }
@@ -254,15 +305,19 @@ void gps_manager_tick(){
             const bool still=stationary.sample(fix,now);
             const bool lost=uint32_t(now-signal_at)>=signal_budget;
             if((still || lost) && rail_ready()){
+                if(defer_idle_stop(now))return;
                 signal_timeout=lost;
                 disable();power_stats.suspended=true;++power_stats.suspensions;
                 return;
             }
-        }else reset_window();
+            if(!still && !lost)orbit_grace.active=false;
+        }else{reset_window();orbit_grace.active=false;}
     }
     if(cooling && !power_stats.map_wait && !owners &&
-       (uint32_t(now-released_at)>=cooldown_ms || !allowed || power_screen_off() || power_screen_locked()))
+       (uint32_t(now-released_at)>=cooldown_ms || !allowed || power_screen_off() || power_screen_locked())){
+        if(allowed && power_screen_off() && defer_idle_stop(now))return;
         disable();
+    }
 }
 uint32_t gps_manager_cooldown_remaining(){if(!cooling||owners)return 0;auto elapsed=uint32_t(millis()-released_at);return elapsed<cooldown_ms?cooldown_ms-elapsed:0;}
 uint32_t gps_manager_cooldown_setting(){load_cooldown();return cooldown_ms;}
@@ -284,6 +339,7 @@ void gps_manager_pause_foreground(){
             power_stats.map_wait=true;return;
         }
     }
+    if(!pin_lock_active() && defer_idle_stop(millis()))return;
     disable();
 }
 void gps_manager_resume_foreground(){
@@ -320,6 +376,19 @@ bool gps_manager_set_aiding(bool enabled){load_aid();Preferences p;if(!p.begin("
 const char* gps_manager_aiding_status(){return aid_state;}
 bool gps_manager_orbit_enabled(){load_aid();return orbit_enabled;}
 const char* gps_manager_orbit_status(){load_aid();return orbit_state;}
+GpsOrbitStats gps_manager_orbit_stats(){
+    GpsOrbitStats result;
+    const auto sample=gps_service_observation();
+    const uint32_t now=millis();
+    if(monitor_orbits && sample.fresh(now))
+        result.activity=!sample.enabled?"Disabled":sample.busy?"Calculating":"Idle";
+    if(monitor_orbits && sample.coverage_valid && uint32_t(now-sample.coverage_at)<90000)
+        result.usable=int(sample.coverage.count());
+    if(prior_valid)result.before=int(prior.count());
+    if(prior_valid && compared)result.matched=int(restored);
+    result.waiting=orbit_grace.active;
+    return result;
+}
 bool gps_manager_set_orbit(bool enabled){
     load_aid();
     if(enabled==orbit_enabled)return true;

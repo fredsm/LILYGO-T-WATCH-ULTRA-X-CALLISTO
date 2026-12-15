@@ -1,5 +1,7 @@
 #include "map_vector_renderer.h"
 #include "map_vector_tile.h"
+#include "map_vector_labels.h"
+#include <atomic>
 #include "map_png_decoder.h"
 #include "storage_manager.h"
 #include <algorithm>
@@ -8,45 +10,88 @@
 #include <cmath>
 #include <new>
 namespace maps {
+static std::atomic<uint32_t> visible_groups{AllVectorGroups};
+uint32_t vector_groups(){return visible_groups.load();}
+void set_vector_groups(uint32_t groups){visible_groups.store(groups&AllVectorGroups);}
 namespace {
 using namespace mvt;
 constexpr uint16_t rgb(unsigned r,unsigned g,unsigned b){return uint16_t((r>>3)<<11|(g>>2)<<5|(b>>3));}
 constexpr uint16_t background=rgb(232,229,218);
 struct Style {int pass;uint16_t color;int width;};
 bool name(Span s,const char* v){return s.size==std::strlen(v)&&!std::memcmp(s.data,v,s.size);}
-Style style(const Layer& l,const Feature& f,int z){
-    auto n=l.name;
-    if(f.type==Type::Polygon){
-        if(name(n,"water")||name(n,"waterway")||name(n,"ocean"))return {1,rgb(145,190,222),1};
-        if(name(n,"building")||name(n,"buildings"))return {2,rgb(193,179,166),1};
-        if(name(n,"landcover")||name(n,"landuse")||name(n,"park")||name(n,"land")||name(n,"natural"))return {0,rgb(190,215,171),1};
-        return {-1,0,0};
-    }
-    if(f.type==Type::Line){
-        if(name(n,"waterway")||name(n,"water"))return {3,rgb(115,165,207),1};
-        if(name(n,"transportation")||name(n,"road")||name(n,"roads")){
-            auto cls=attribute(l,f,"class");
-            if(!cls.size)cls=attribute(l,f,"highway");
-            if(name(cls,"path")||name(cls,"footway")||name(cls,"track")||name(cls,"cycleway")||name(cls,"steps")||name(cls,"bridleway"))return {5,rgb(157,100,57),2};
-            if(name(cls,"motorway")||name(cls,"trunk")||name(cls,"primary"))return {4,rgb(238,186,116),z>=14?4:3};
-            return {4,rgb(254,252,240),z>=14?3:2};
-        }
-        if(name(n,"trail")||name(n,"path")||name(n,"paths"))return {5,rgb(157,100,57),2};
-        if(name(n,"boundary"))return {3,rgb(155,150,164),1};
-        return {-1,0,0};
-    }
-    if(f.type==Type::Point&&(name(n,"poi")||name(n,"place")||name(n,"mountain_peak")||name(n,"peak")))return {6,rgb(91,81,130),3};
-    return {-1,0,0};
+enum class Kind { Other, Water, Land, Building, Road, Rail, Trail, Boundary, Place, Poi, StreetName };
+Kind classify(Span n){
+    if(name(n,"water")||name(n,"waterway")||name(n,"ocean")||name(n,"waterways"))return Kind::Water;
+    if(name(n,"building")||name(n,"buildings"))return Kind::Building;
+    if(name(n,"landcover")||name(n,"landuse")||name(n,"park")||name(n,"parks")||name(n,"land")||name(n,"natural"))return Kind::Land;
+    if(name(n,"transportation")||name(n,"road")||name(n,"roads")||name(n,"street"))return Kind::Road;
+    if(name(n,"rail")||name(n,"railway")||name(n,"railways"))return Kind::Rail;
+    if(name(n,"transportation_name")||name(n,"road_label")||name(n,"street_name"))return Kind::StreetName;
+    if(name(n,"trail")||name(n,"trails")||name(n,"path")||name(n,"paths"))return Kind::Trail;
+    if(name(n,"boundary")||name(n,"boundaries")||name(n,"admin"))return Kind::Boundary;
+    if(name(n,"place")||name(n,"places")||name(n,"place_label"))return Kind::Place;
+    if(name(n,"poi")||name(n,"pois")||name(n,"mountain_peak")||name(n,"peak"))return Kind::Poi;
+    return Kind::Other;
 }
-struct DrawItem {Feature feature;Style paint;uint32_t extent;};
+struct DrawItem {
+    Span geometry;uint32_t extent;Style paint;Type type;uint16_t next;
+};
 constexpr unsigned max_items=16384;
-struct DrawList {DrawItem* items;unsigned count=0;int zoom;unsigned capacity;};
+struct DrawList {
+    DrawItem* items;
+    unsigned count=0;
+    int zoom;
+    unsigned capacity;
+    uint32_t groups;
+    labels::Set names;
+    const uint8_t* layer=nullptr;
+    Kind kind=Kind::Other;
+    uint16_t first[7]{},last[7]{};
+    bool add(const Layer& l,const Feature& f,Style paint){
+        if(count==capacity)return false;
+        new(items+count) DrawItem{f.geometry,l.extent,paint,f.type,0};
+        // One-based links retain feature order without seven full PSRAM scans.
+        uint16_t current=uint16_t(++count);
+        if(last[paint.pass])items[last[paint.pass]-1].next=current;
+        else first[paint.pass]=current;
+        last[paint.pass]=current;
+        return true;
+    }
+};
 bool collect(const Layer& l,const Feature& f,void* context){
     auto& list=*static_cast<DrawList*>(context);
-    const Style paint=style(l,f,list.zoom);
-    if(paint.pass<0)return true;
-    if(list.count==list.capacity)return false;
-    new(list.items+list.count++) DrawItem{f,paint,l.extent};
+    if(list.layer!=l.fields.data){list.layer=l.fields.data;list.kind=classify(l.name);}
+    const Kind k=list.kind;
+    const uint32_t mask=list.groups;
+    const int z=list.zoom;
+    if(f.type==Type::Polygon){
+        if(k==Kind::Water && (mask&Water))return list.add(l,f,{1,rgb(145,190,222),1});
+        if(k==Kind::Building && (mask&Buildings))return list.add(l,f,{2,rgb(193,179,166),1});
+        if(k==Kind::Land && (mask&Land))return list.add(l,f,{0,rgb(190,215,171),1});
+    }else if(f.type==Type::Line){
+        if(k==Kind::Water && (mask&Water))return list.add(l,f,{3,rgb(115,165,207),1});
+        if(k==Kind::Boundary && (mask&Boundaries))return list.add(l,f,{3,rgb(155,150,164),1});
+        if(k==Kind::Rail && (mask&Roads))return list.add(l,f,{4,rgb(141,134,132),1});
+        if(k==Kind::Trail && (mask&Trails))return list.add(l,f,{5,rgb(157,100,57),2});
+        if(k==Kind::Road && (mask&(Roads|Trails|Streets))){
+            auto cls=attribute(l,f,"class");
+            if(!cls.size)cls=attribute(l,f,"highway");
+            if(name(cls,"path")||name(cls,"footway")||name(cls,"track")||name(cls,"cycleway")||name(cls,"steps")||name(cls,"bridleway"))
+                return !(mask&Trails)||list.add(l,f,{5,rgb(157,100,57),2});
+            if(name(cls,"rail")||name(cls,"railway")||name(cls,"transit"))
+                return !(mask&Roads)||list.add(l,f,{4,rgb(141,134,132),1});
+            if((mask&Streets)&&z>=12)list.names.offer(l,f,false);
+            if(!(mask&Roads))return true;
+            if(name(cls,"motorway")||name(cls,"trunk")||name(cls,"primary"))return list.add(l,f,{4,rgb(238,186,116),z>=14?4:3});
+            return list.add(l,f,{4,rgb(254,252,240),z>=14?3:2});
+        }
+    }
+    if(k==Kind::StreetName && (mask&Streets) && z>=12 && f.type!=Type::Polygon)list.names.offer(l,f,false);
+    if(f.type==Type::Point){
+        if(k==Kind::Place && (mask&Places))list.names.offer(l,f,true);
+        if((k==Kind::Poi && (mask&Points)) || (k==Kind::Place && (mask&Places)))
+            return list.add(l,f,{6,rgb(91,81,130),3});
+    }
     return true;
 }
 // Even-odd fill only needs the parity of crossings at each output column.
@@ -142,8 +187,9 @@ bool command(Command cmd,int32_t x,int32_t y,void* context){
 }
 bool draw(const DrawItem& item,Canvas& c){
     c.paint=item.paint;c.pass=item.paint.pass;c.low=256;c.high=0;c.extent=item.extent;
-    if(!geometry(item.feature,command,&c))return false;
-    return item.feature.type!=Type::Polygon||c.fill();
+    Feature f;f.geometry=item.geometry;f.type=item.type;
+    if(!draw_validated(f,command,&c))return false;
+    return item.type!=Type::Polygon||c.fill();
 }
 }
 static TileStatus render(const uint8_t* data,size_t size,int zoom,uint16_t*& pixels,const uint16_t* base,uint8_t opacity){
@@ -156,12 +202,21 @@ static TileStatus render(const uint8_t* data,size_t size,int zoom,uint16_t*& pix
     const unsigned capacity=unsigned(std::min<size_t>(max_items,size/6+1));
     auto* items=static_cast<DrawItem*>(storage_allocate(capacity*sizeof(DrawItem)));
     if(!items){std::free(out);std::free(crossings);return TileStatus::Retry;}
-    DrawList list{items,0,zoom,capacity};
-    bool ok=mvt::visit({data,size},collect,&list);
+    DrawList list{items,0,zoom,capacity,vector_groups()};
+    // Reuse polygon scratch while parsing. No extra allocation or task stack.
+    static_assert(sizeof(AttributeIndex)<=mask_words*sizeof(uint32_t),"attribute scratch too large");
+    auto* index=new(crossings) AttributeIndex;
+    bool ok=mvt::visit({data,size},collect,&list,index);
+    index->~AttributeIndex();
     if(base)std::memcpy(out,base,tile_bytes);else std::fill(out,out+tile_pixels,background);
     std::fill(crossings,crossings+mask_words,0u);
     Canvas c{out,crossings,zoom,0};c.opacity=opacity;
-    for(int pass=base?3:0;pass<=6&&ok;++pass)for(unsigned i=0;i<list.count&&ok;++i)if(items[i].paint.pass==pass)ok=draw(items[i],c);
+    for(int pass=base?3:0;pass<=6&&ok;++pass)
+        for(unsigned i=list.first[pass];i&&ok;i=items[i-1].next)ok=draw(items[i-1],c);
+    if(ok)list.names.paint([&](int x,int y,bool halo,bool city){
+        auto& pixel=out[y*256+x];
+        pixel=blend(pixel,halo?rgb(255,255,252):city?rgb(27,44,59):rgb(63,65,68),opacity);
+    });
     std::free(items);
     std::free(crossings);
     if(!ok){std::free(out);return TileStatus::Invalid;}

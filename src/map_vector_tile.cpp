@@ -59,11 +59,31 @@ bool geom_pass(const Feature& f,GeometryVisitor visitor,void* context){
     if(f.type==Type::Line)return open&&segments>0;
     return f.type==Type::Point&&open;
 }
-bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget){
+bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget,AttributeIndex* index){
+    if(index)index->road_class=index->highway=index->name=index->english=index->english_alt=UINT32_MAX;
     Reader r{data.data,data.size};Layer l;l.fields=data;uint32_t keys=0,values=0;bool name=false,version=false,extent=false;
-    while(r.left){uint32_t n;uint8_t w;uint64_t v;Span s;if(!r.field(n,w))return false;
+    l.index=index;
+    while(r.left){
+        const size_t offset=data.size-r.left;
+        uint32_t n;uint8_t w;uint64_t v;Span s;if(!r.field(n,w))return false;
         if(n==1){if(w!=2||name||!r.span(l.name)||!l.name.size||l.name.size>256)return false;name=true;}
-        else if(n==3||n==4){if(w!=2||!r.span(s))return false;if(n==3)++keys;else ++values;}
+        else if(n==3||n==4){
+            if(w!=2||!r.span(s))return false;
+            if(n==3){
+                if(index){
+                    auto remember=[&](const char* text,uint32_t& id){
+                        if(id==UINT32_MAX && s.size==std::strlen(text) && !std::memcmp(s.data,text,s.size))id=keys;
+                    };
+                    remember("class",index->road_class);remember("highway",index->highway);
+                    remember("name",index->name);remember("name:en",index->english);remember("name_en",index->english_alt);
+                }
+                ++keys;
+            }else{
+                if(index && values%AttributeIndex::stride==0 && values/AttributeIndex::stride<AttributeIndex::blocks)
+                    index->offsets[values/AttributeIndex::stride]=uint32_t(offset);
+                ++values;
+            }
+        }
         else if(n==5){if(w!=0||extent||!r.var(v)||!v||v>65536)return false;l.extent=uint32_t(v);extent=true;}
         else if(n==15){if(w!=0||version||!r.var(v)||(v!=1&&v!=2))return false;l.version=uint32_t(v);version=true;}
         else if(!r.skip(w))return false;
@@ -80,10 +100,23 @@ bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget){
 bool geometry(const Feature& f,GeometryVisitor visitor,void* context){
     if(!geom_pass(f,nullptr,nullptr))return false;return !visitor||geom_pass(f,visitor,context);
 }
+bool draw_validated(const Feature& f,GeometryVisitor visitor,void* context){
+    return geom_pass(f,visitor,context);
+}
 Span attribute(const Layer& l,const Feature& f,const char* key){
     if(!key||!l.fields.data||!f.tags.data||f.tags.size>512)return {};
     const size_t len=std::strlen(key);Reader r{l.fields.data,l.fields.size};
     uint32_t index=0,target=UINT32_MAX;unsigned fields=0;
+    if(l.index){
+        bool known=true;
+        if(!std::strcmp(key,"class"))target=l.index->road_class;
+        else if(!std::strcmp(key,"highway"))target=l.index->highway;
+        else if(!std::strcmp(key,"name"))target=l.index->name;
+        else if(!std::strcmp(key,"name:en"))target=l.index->english;
+        else if(!std::strcmp(key,"name_en"))target=l.index->english_alt;
+        else known=false;
+        if(known)r.left=0;
+    }
     while(r.left&&++fields<=8192){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return {};
         if(n==3){if(w!=2||!r.span(s))return {};if(s.size==len&&!std::memcmp(s.data,key,len)){target=index;break;}++index;}
         else if(!r.skip(w))return {};
@@ -93,6 +126,13 @@ Span attribute(const Layer& l,const Feature& f,const char* key){
     while(tags.left){uint64_t k,v;if(!tags.var(k)||!tags.var(v))return {};if(k==target){value=v;break;}}
     if(value==UINT64_MAX)return {};
     r={l.fields.data,l.fields.size};index=0;fields=0;
+    if(l.index && value/AttributeIndex::stride<AttributeIndex::blocks){
+        // Tag bounds were checked against the layer's value count by feature().
+        const unsigned block=unsigned(value/AttributeIndex::stride);
+        const auto offset=l.index->offsets[block];
+        if(offset>=l.fields.size)return {};
+        r={l.fields.data+offset,l.fields.size-offset};index=block*AttributeIndex::stride;
+    }
     while(r.left&&++fields<=8192){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return {};
         if(n==4){if(w!=2||!r.span(s))return {};if(index++==value){
             Reader v{s.data,s.size};while(v.left){if(!v.field(n,w))return {};if(n==1){if(w!=2||!v.span(s))return {};return s;}if(!v.skip(w))return {};}return {};
@@ -100,11 +140,11 @@ Span attribute(const Layer& l,const Feature& f,const char* key){
     }
     return {};
 }
-bool visit(Span tile,FeatureVisitor visitor,void* context){
+bool visit(Span tile,FeatureVisitor visitor,void* context,AttributeIndex* index){
     if(!tile.data||!tile.size||tile.size>max_bytes)return false;
     Reader r{tile.data,tile.size};unsigned layers=0,budget=max_features;
     while(r.left){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return false;
-        if(n==3){if(w!=2||!r.span(s)||++layers>max_layers||!layer(s,visitor,context,budget))return false;}
+        if(n==3){if(w!=2||!r.span(s)||++layers>max_layers||!layer(s,visitor,context,budget,index))return false;}
         else if(!r.skip(w))return false;
     }
     return layers>0;

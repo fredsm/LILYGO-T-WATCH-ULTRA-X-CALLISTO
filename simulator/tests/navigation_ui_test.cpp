@@ -11,6 +11,8 @@
 #include "../../src/bluetooth_manager.h"
 #include "../../src/radio_control.h"
 #include "../../src/gps_manager.h"
+#include "../../src/power_manager.h"
+#include "../../src/pin_lock_screen.h"
 #include "../../src/subghz_manager.h"
 #include "../../src/sim/mock/esp_bt.h"
 #include "../../src/sim/mock/WiFi.h"
@@ -382,7 +384,8 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  lv_dropdown_set_selected(gps_switch,static_cast<unsigned>(RadioMode::Auto));lv_obj_send_event(gps_switch,LV_EVENT_VALUE_CHANGED,nullptr);pump();
  if(!check(gps_screen_is_powered()&&!gps_manager_owners()&&gps_manager_cooldown_remaining()>0&&radio_mode(RadioKind::Gps)==RadioMode::Auto,"GPS selector restores Auto with idle retention"))return 72;
  if(!check(gps_manager_set_cooldown(0)&&!gps_screen_is_powered(),"GPS retention can be disabled"))return 72;
- if(!check(!gps_manager_orbit_enabled()&&gps_manager_set_orbit(true)&&!gps_manager_powered()&&!gps_manager_owners(),"orbit preference alone does not start GPS"))return 72;
+ if(!check(gps_manager_aiding_enabled()&&gps_manager_orbit_enabled(),"both GPS aids default on"))return 72;
+ if(!check(gps_manager_set_orbit(false)&&!gps_manager_orbit_enabled()&&gps_manager_set_orbit(true)&&!gps_manager_powered()&&!gps_manager_owners(),"orbit preference alone does not start GPS"))return 72;
  if(!check(gps_manager_acquire(GpsClient::Manual),"owned GPS session for orbit test"))return 72;
  lv_tick_inc(1100);gps_manager_tick();
  if(!check(!strcmp(gps_manager_orbit_status(),"Simulator only"),"simulator never reports a receiver confirmation"))return 72;
@@ -402,6 +405,7 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe(205,491,0,-160);if(!check(!sim::quick_controls_active()&&wifi_radio_screen_is_active(),"swipe restores Wi-Fi radio"))return 59;
  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge leaves radio"))return 59;
  map_screen_show_gps();pump();
+ if(!check(!map_screen_guidance_active(),"browsing is not active guidance"))return 59;
  auto* map_before=lv_screen_active();
  if(!check(map_screen_is_active()&&gps_manager_has_owner(GpsClient::Map),"Maps owns GPS before pull-down"))return 59;
  swipe(205,10,0,150);
@@ -410,6 +414,19 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(!sim::quick_controls_active()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),"Back restores same map"))return 59;
  swipe(85,462,14,-75);
  if(!check(lv_screen_active()==home&&!gps_manager_has_owner(GpsClient::Map),"off-centre bottom swipe exits Maps and releases GPS"))return 59;
+ {
+    const auto blank=power_get_screenoff_timeout(),lock=power_get_autolock_timeout();
+    power_set_screenoff_timeout(1000,lv_tick_get());
+    power_set_autolock_timeout(1500,lv_tick_get());
+    map_screen_focus(25.0,50.0);pump();
+    if(!check(map_screen_guidance_active(),"direct guidance holds display while acquiring"))return 59;
+    lv_tick_inc(3000);power_tick(lv_tick_get());
+    if(!check(!power_screen_off()&&!pin_lock_active()&&gps_manager_has_owner(GpsClient::Map),"guidance survives idle deadlines"))return 59;
+    swipe(205,491,0,-160);
+    if(!check(!map_screen_guidance_active()&&!gps_manager_has_owner(GpsClient::Map),"leaving guidance releases hold"))return 59;
+    power_set_screenoff_timeout(blank,lv_tick_get());
+    power_set_autolock_timeout(lock,lv_tick_get());
+ }
  swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"ordinary home up still opens Tools"))return 60;
  swipe(205,400,0,-160);if(!check(tools_screen_is_active(),"ordinary upward drag still scrolls Tools"))return 61;
  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge exits Tools even when scrolled"))return 62;

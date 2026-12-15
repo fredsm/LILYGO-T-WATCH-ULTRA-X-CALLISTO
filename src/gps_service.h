@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include "gps_nmea_diagnostics.h"
 #include "gps_orbit.h"
+#include "gps_orbit_monitor.h"
+gps_orbit::Observation gps_service_observation();
+bool gps_service_poll_orbits(bool database);
 // UI only, never starts the receiver. Readback is scoped to this request.
 gps_orbit::Send gps_service_set_orbit(bool on);
 gps_orbit::Reply gps_service_orbit_reply();

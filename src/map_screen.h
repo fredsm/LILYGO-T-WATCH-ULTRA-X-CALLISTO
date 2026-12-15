@@ -9,6 +9,7 @@
 void map_screen_create();
 void map_screen_show();
 bool map_screen_is_active();
+bool map_screen_guidance_active();
 // UI task only. Pass false when either contact is lifted or cancelled.
 bool map_screen_pinch(bool two,lv_point_t a,lv_point_t b);
 

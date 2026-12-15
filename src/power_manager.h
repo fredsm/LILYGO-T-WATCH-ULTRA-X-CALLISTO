@@ -17,6 +17,7 @@ void lightsleep(); // retentive standby, only when peripherals and deadlines per
 void poweroff();   // user-facing full power-off action
 void deepsleep();  // full power-off; Power or Back wakes with a three-second hold
 bool power_screen_locked();
+bool power_navigation_active();
 bool power_screen_off();
 bool power_is_asleep();
 bool power_shutting_down();

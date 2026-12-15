@@ -132,6 +132,7 @@ static uint32_t last_guidance_ms=0;
 static uint32_t overlay_retry_at=0;
 static lv_obj_t *calculate_panel=nullptr,*graph_field=nullptr,*graph_keyboard=nullptr;
 static bool routing_settings=false,direct_suspended=false;
+static bool direct_arrived=false;
 static lv_obj_t* secondary_screen=nullptr;
 static uint32_t secondary_epoch=0,secondary_media=0;
 static bool secondary_launch=false;
@@ -830,6 +831,7 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
     double bearing=geo_bearing_deg(fix.lat,fix.lon,target.lat,target.lon);
     char d[24];
     if(distance<1000)snprintf(d,sizeof(d),"%.0f m",distance);else snprintf(d,sizeof(d),"%.2f km",distance/1000);
+    direct_arrived=distance<15;
     if(distance<15){snprintf(buf,sizeof(buf),"%s • Direct: near target",d);}
     else if(fix.speed_valid&&fix.course_valid&&fix.speed_kmph>3&&isfinite(fix.course_deg)){
         double turn=map_geometry::wrap_lon(bearing-fix.course_deg);
@@ -1277,7 +1279,7 @@ static void cancel_navigation(){
     refresh(true);
 }
 static void set_target(map_geometry::Coordinate c){
-    calculate_reset();route_reset();direct_suspended=false;target=c;has_target=true;picking=false;refresh(false);
+    calculate_reset();route_reset();direct_suspended=false;direct_arrived=false;target=c;has_target=true;picking=false;refresh(false);
 }
 static void on_trails(lv_event_t*){
     if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return;}
@@ -1861,6 +1863,14 @@ static void show_map()
     lv_scr_load(map_screen);crash_stage(CrashLane::UI,"Ready");
 }
 
+bool map_screen_guidance_active(){
+    if(!map_screen || !map_screen_is_active() || !gps_origin || picking ||
+       service_view_only || !gps_manager_has_owner(GpsClient::Map) || !gps_manager_powered())return false;
+    if(calculated && calculated_active)return !calculated_guidance.guidance.arrived;
+    if(selected_route>=0 && guidance)return !guidance->arrived;
+    return has_target && !calculated && !direct_suspended && !direct_arrived;
+}
+
 bool map_screen_is_active()
 {
     return lv_screen_active() == map_screen;
@@ -1885,10 +1895,10 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
-    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;secondary_screen=nullptr;calculate_reset();route_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;direct_suspended=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
+    if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;secondary_screen=nullptr;calculate_reset();route_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;direct_suspended=false;direct_arrived=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
     if (!map_screen) map_screen_create();
     main_loop_request_lvgl_priority(12);
     hide_tiles();configure_sources();media_generation=storage_stats().media_generation;detect_zooms();

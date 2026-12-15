@@ -40,3 +40,9 @@ const char* gps_manager_aiding_status();
 bool gps_manager_orbit_enabled();
 bool gps_manager_set_orbit(bool enabled);
 const char* gps_manager_orbit_status();
+struct GpsOrbitStats {
+    const char* activity="Unknown";
+    int usable=-1,before=-1,matched=-1;
+    bool waiting=false;
+};
+GpsOrbitStats gps_manager_orbit_stats();

@@ -2163,6 +2163,8 @@ void loop()
     if (power_shutting_down()) { delay(5); return; }
 
     // Dim timer: check every loop iteration for low latency
+    if (!power_screen_off() && !power_screen_locked() && power_navigation_active())
+        dim_reset_activity();
     if (!power_screen_off() && s_dim_timeout_ms > 0 && !s_is_dimmed) {
         if (millis() - s_last_activity_ms >= s_dim_timeout_ms) {
             s_is_dimmed = true;
