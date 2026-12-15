@@ -5,6 +5,7 @@
 #include "event_manager.h"
 #include "wifi_manager.h"
 #include "gps_manager.h"
+#include "location_manager.h"
 #include "network_access.h"
 #include <Arduino.h>
 #include "tls_policy.h"
@@ -206,6 +207,10 @@ bool weather_fetch_async(){
     // back to the last weather location persisted across reboots.
     auto previous=gps_snapshot_last_known();
     if(previous.valid&&valid_location(previous.lat,previous.lon))remember(from_fix(previous));
+    if(location::weather_reusable(previous,millis())){
+        gps_note("Recent watch fix");
+        return launch(from_fix(previous));
+    }
     bool started=have_location&&launch(last_location);
     if(radio_mode_allows(RadioKind::Gps)&&gps_manager_acquire(GpsClient::Weather)){
         waiting_gps=true;gps_started=millis();if(!started)status="Acquiring GPS";

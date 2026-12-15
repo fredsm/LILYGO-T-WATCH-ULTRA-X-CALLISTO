@@ -82,7 +82,40 @@ async function testLogin(){
   assert.deepEqual(calls[1],['/api/login','test\nsample\n012345'])
   assert.equal(login.stats().renders,2)
 }
+async function testLocationShare(){
+  const source=script.slice(script.indexOf('function locationShareView('),script.indexOf('function gpsStatusView('))
+  const holder=new Element('div'),sent=[]
+  let success
+  const setup=new Function('view','node','button','api','navigator','window','document',
+    "let seq=1,token='session',viewOnly=true,queued=0;"+source+
+    ";return {render:locationShareView,manage(){viewOnly=false},leave(){seq++}}")
+  const widget=setup(holder,t=>new Element(t),(label,fn)=>Object.assign(new Element('button'),{textContent:label,onclick:fn}),
+    async(...args)=>sent.push(args),{geolocation:{getCurrentPosition(fn){success=fn}}},{isSecureContext:true},{hidden:false})
+  widget.render()
+  assert.equal(holder.children.length,0)
+  widget.manage()
+  widget.render()
+  assert.equal(success,undefined)
+  const share=holder.button('Share location once'),clear=holder.button('Clear shared location')
+  const sample={coords:{latitude:1,longitude:-2,accuracy:12.2},timestamp:Date.now()}
+  share.onclick()
+  success({...sample,timestamp:Date.now()-12000})
+  assert.equal(sent.length,0)
+  share.onclick()
+  success(sample)
+  assert.equal(sent[0][0],'gps/hint')
+  assert.deepEqual(sent[0][1].split('\n').slice(0,3),['91000000','178000000','13'])
+  share.onclick()
+  await clear.onclick()
+  success(sample)
+  assert.deepEqual(sent[1],['gps/hint','clear'])
+  share.onclick()
+  widget.leave()
+  success(sample)
+  assert.equal(sent.length,2)
+}
 async function test(){
+  await testLocationShare()
   await testLogin()
   const controls={},get=id=>controls[id]??={open:false,shows:0,showModal(){this.open=true;this.shows++},close(){this.open=false}}
   let now=0,extensions=0,ended=false,fail=false,check={session_ms:0,idle_ms:0}

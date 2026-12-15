@@ -281,3 +281,19 @@ This is intentionally separate from Vault, IDWallet and SDK permission APIs.
 
 ## Maps API (9G)
 Manage-mode authenticated HTTPS only, existing local-peer/session checks. POST text bodies: /api/maps/open (empty), /show (lat,lon degrees), /navigate (lat,lon newline profile,offline; profile 0 hiking/1 walking/2 cycling/3 driving; offline 0/1). These launch the watch Maps screen. /search and /personal-search (query), /place (positive ID), /sources (empty), /coverage (lat,lon newline zoom) return HTTP 202 with ticket. POST /result or /cancel with decimal ticket; 202 while working, 200 JSON when consumed, 404 for stale ticket. GET /status reports busy and approval. POST /authorize empty requests physical PIN; one personal query per approval, expires within 120 seconds. Session close, lock, storage/Vault change cancel pending queries. No current GPS coordinates endpoint, delegated routing, or direct tile download; coverage is approximate. Routes remain watch-owned. Results bounded to ~4 KiB with partial flag. All paths under /api/maps/. CI pending.
+
+### GPS location sharing
+
+In a management session, open GPS and select **Share location once**.
+The browser needs a secure context and location permission. Keep the watch awake
+and unlocked with GPS allowed. Sharing sends one reading to the watch. A hotspot
+alone supplies no location. The browser can also clear the hint. Online tile
+providers can see tile requests for the displayed area.
+
+The authenticated POST to /api/gps/hint takes four newline-separated unsigned
+integers (latitude plus 90 and longitude plus 180 in microdegrees, accuracy in
+metres from 1 to 100, and age in milliseconds from 0 to 10000) or the word
+clear. No coordinates are echoed. The in-memory hint expires at 60 seconds
+including reported age, on a live Maps fix, on session end, or when the watch
+locks or blanks. Clearing the hint does not erase manually selected map views
+or cached tiles.

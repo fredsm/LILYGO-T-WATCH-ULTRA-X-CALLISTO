@@ -35,23 +35,29 @@ bool rail_ready(){
 uint32_t released_at=0,cooldown_ms=60000;
 bool cooldown_loaded=false;
 bool aid_loaded=false,aid_enabled=false,aid_pending=false;
-uint32_t aid_started=0; // Start of the current physical receiver session.
+uint32_t aid_started=0,aid_attempt=0; // Start of the current physical receiver session.
 const char* aid_state="Not attempted";
 void load_aid(){if(aid_loaded)return;aid_loaded=true;Preferences p;if(p.begin("gps-power",true)){aid_enabled=p.getUInt("offline-aid",0)==1;p.end();}}
 void service_aid(){
-    if(!aid_pending||uint32_t(millis()-aid_started)<1000)return;
+    if(!aid_pending)return;
+    const uint32_t elapsed=millis()-aid_started;
+    if(elapsed>10000){aid_pending=false;if(!aid_attempt)aid_state="Aid window expired";return;}
+    if(elapsed-aid_attempt<1000)return;
+    aid_attempt=elapsed;
     aid_pending=false;
 #ifndef TWATCH_SIMULATOR
     if(instance.gps.getModel()!="MIA-M10Q"){aid_state="Receiver not identified as M10Q";return;}
     if(gps_manager_fix().navigation_ready(millis())){aid_state="Already fixed";return;}
     TimeSource source;
-    if(!timezone_last_sync(nullptr,&source)||!gps_aiding::recent_sync(timezone_last_sync_age_seconds(),source==TimeSource::Gps||source==TimeSource::Ntp)){aid_state="No recent synchronized UTC";return;}
+    if(!timezone_last_sync(nullptr,&source)||!gps_aiding::recent_sync(timezone_last_sync_age_seconds(),source==TimeSource::Gps||source==TimeSource::Ntp)){aid_pending=true;aid_state="No recent synchronized UTC";return;}
     time_t now=time(nullptr);struct tm utc{};uint8_t frame[32];
     if(!gmtime_r(&now,&utc)||!gps_aiding::time_frame(utc,frame)){aid_state="Invalid UTC";return;}
-    if(Serial1.availableForWrite()<int(sizeof(frame))||Serial1.write(frame,sizeof(frame))!=sizeof(frame)){aid_state="UART busy / incomplete";return;}
+    if(Serial1.availableForWrite()<int(sizeof(frame))){aid_pending=true;aid_state="UART busy";return;}
+    // Never replay a partial frame or repeat an already sent time hint.
+    if(Serial1.write(frame,sizeof(frame))!=sizeof(frame)){aid_state="UART incomplete";return;}
     aid_state="Time sent (unconfirmed)";
     GpsHistoryRecord saved;uint8_t pos[28];
-    if(gps_history_last(saved)&&gps_aiding::recent_position(int64_t(now),saved.utc)&&gps_aiding::position_frame(saved.lat,saved.lon,pos)&&Serial1.availableForWrite()>=int(sizeof(pos))&&Serial1.write(pos,sizeof(pos))==sizeof(pos))aid_state="Time + position sent (unconfirmed)";
+    if(gps_history_last(saved)&&gps_aiding::recent_position(int64_t(now),saved.utc)&&gps_aiding::position_frame(saved.lat,saved.lon,pos,uint32_t(int64_t(now)-saved.utc))&&Serial1.availableForWrite()>=int(sizeof(pos))&&Serial1.write(pos,sizeof(pos))==sizeof(pos))aid_state="Time + position sent (unconfirmed)";
 #else
     aid_state="Simulator: no receiver";
 #endif
@@ -72,7 +78,7 @@ void enable(){
     gps_service_session(true);
     gps_history_begin();
     powered=true;
-    load_aid();aid_pending=aid_enabled;aid_started=millis();aid_state=aid_enabled?"Pending":"Disabled";
+    load_aid();aid_pending=aid_enabled;aid_started=millis();aid_attempt=0;aid_state=aid_enabled?"Pending":"Disabled";
     clock_screen_set_gps_active(true);
 }
 void disable(){

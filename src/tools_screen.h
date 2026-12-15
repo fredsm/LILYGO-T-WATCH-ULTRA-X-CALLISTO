@@ -40,6 +40,7 @@ struct RecentToolsView {
     unsigned recent_count,frequent_count;
 };
 void recent_tools_note(unsigned catalog_id);
+void settings_screen_launch();
 RecentToolsView recent_tools_view();
 void recent_tools_show();
 void recent_tools_resume();

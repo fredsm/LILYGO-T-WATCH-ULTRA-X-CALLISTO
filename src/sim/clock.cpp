@@ -11,6 +11,7 @@
 #include "../subghz_manager.h"
 #include "../usb_sd_screen.h"
 #include "../edge_navigation.h"
+#include "../quick_controls_screen.h"
 #include "../layout_manager_screen.h"
 #include "../settings_screen.h"
 #include "../onboarding.h"
@@ -94,7 +95,7 @@ void home_gesture(lv_event_t* e){on_clock_gesture(e);}
 void power_button_click(){
     panel_screen_physical_input();
     edge_navigation_cancel();
-    if(pin_lock_active())return;
+    if(pin_lock_active()||quick_controls_dismiss())return;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_handle_back())return;
 #endif
@@ -147,6 +148,7 @@ void panel_screen_button(char button){
     if(button=='h')navigation_return_home();
     else if(button=='b')navigation_back_step();
     else if(button=='p'){
+        if(quick_controls_dismiss())return;
 #ifdef TWATCH_ADDON_SDK
         if(addon_sdk_handle_back())return;
 #endif

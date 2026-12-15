@@ -4,6 +4,7 @@
 #include "timer_screen.h"
 #include "stopwatch_screen.h"
 #include "gps_manager.h"
+#include "location_manager.h"
 #include "sd_manager.h"
 #include "usb_sd.h"
 #include "config_backup.h"
@@ -567,6 +568,19 @@ static PanelReply dispatch_impl(bool post,const char* path,const std::string& bo
            !numeric(body.substr(split+1),n==diaglog::Global?5:6,level))return reply(400,"Invalid logging level");
         return diaglog::configure(n,diaglog::Level(level))?reply(200,"Saved"):reply(503,"Logging settings unavailable");
     }
+    if(post&&!strcmp(path,"/api/gps/hint")){
+        if(body=="clear"){location::clear(location::Source::Panel);return reply(200,"Location cleared");}
+        if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
+        std::vector<std::string> fields;
+        unsigned lat,lon,accuracy,age;
+        if(body.size()>48 || !tokens(body,fields,4) || fields.size()!=4 ||
+           !numeric(fields[0],180000000,lat) || !numeric(fields[1],360000000,lon) ||
+           !numeric(fields[2],100,accuracy) || !accuracy || !numeric(fields[3],10000,age))
+            return reply(400,"Invalid location hint");
+        if(!location::from_panel({lat/1e6-90,lon/1e6-180,accuracy,age}))
+            return reply(409,"Location sharing unavailable");
+        return reply(200,"Temporary Maps location received");
+    }
     if(post&&!strcmp(path,"/api/gps/manual")){
         if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
         if(body=="1")return reply(gps_manager_acquire(GpsClient::Manual)?200:409,"Manual GPS lease");
@@ -806,6 +820,7 @@ void panel_api_pause(){
     panel_data_pause();
 }
 void panel_api_close(){
+    location::clear(location::Source::Panel);
     audit_count=audit_next=0;sd_approval=SdApproval::None;sd_panel_message="Ready";
     panel_screen_close();panel_maps_close();
 #ifdef TWATCH_ADDON_SDK

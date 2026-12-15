@@ -458,7 +458,7 @@ void open_target(HomeTarget target,HomeInput input,bool custom){
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
         case HomeTarget::Tools:tools_screen_show();break;
         case HomeTarget::QuickControls:quick_controls_screen_show();break;
-        case HomeTarget::Settings:settings_screen_show();break;
+        case HomeTarget::Settings:settings_screen_launch();break;
         case HomeTarget::Gps:gps_screen_show();break;
         case HomeTarget::LoRa:lora_screen_show();break;
         case HomeTarget::WifiRadio:wifi_radio_screen_show();break;

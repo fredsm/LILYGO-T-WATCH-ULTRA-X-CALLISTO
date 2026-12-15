@@ -28,6 +28,12 @@ constexpr int tile_width=160, tile_height=88, tile_row_pitch=100;
 constexpr int tile_left=35, tile_column_pitch=180, tile_top=76;
 constexpr int action_top=380, action_height=60;
 lv_obj_t* quick=nullptr;
+lv_obj_t* quick_root=nullptr;
+lv_obj_t* covered=nullptr;
+bool (*exit_to_home)()=nullptr;
+void covered_unloading(lv_event_t*){
+    quick_controls_dismiss();
+}
 lv_obj_t* notice=nullptr;
 lv_obj_t* wifi_network=nullptr;
 void refresh_wifi_network(bool on){
@@ -109,7 +115,17 @@ lv_obj_t* make_control(int index,const char* name,const char* icon,lv_obj_t** va
 }
 void quick_controls_screen_create(){
     if(quick)return;
-    quick=owned_screen_create("Quick Controls","quick controls");lv_obj_clear_flag(quick,LV_OBJ_FLAG_SCROLLABLE);
+    quick_root=owned_screen_create("Quick Controls","quick controls");
+    lv_obj_clear_flag(quick_root,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_all(quick_root,0,0);
+    lv_obj_set_style_border_width(quick_root,0,0);
+    quick=lv_obj_create(quick_root);
+    lv_obj_set_size(quick,LV_PCT(100),LV_PCT(100));
+    lv_obj_add_flag(quick,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(quick,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(quick,LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_set_style_radius(quick,0,0);
+    lv_obj_set_style_bg_opa(quick,LV_OPA_COVER,0);
     lv_obj_set_style_bg_color(quick,lv_color_hex(0x080e17),0);lv_obj_set_style_pad_all(quick,0,0);
     lv_obj_set_style_border_width(quick,0,0);lv_obj_set_style_text_color(quick,lv_color_white(),0);
     auto* title=lv_label_create(quick);lv_label_set_text(title,"QUICK CONTROLS");
@@ -132,7 +148,14 @@ void quick_controls_screen_create(){
     auto* settings_label=lv_label_create(settings);
     lv_label_set_text(settings_label,LV_SYMBOL_SETTINGS "  Settings");lv_obj_center(settings_label);
     tile_icons_passthrough(settings);
-    lv_obj_add_event_cb(settings,[](lv_event_t*){settings_screen_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(settings,[](lv_event_t*){
+        auto leave=exit_to_home;
+        if(leave){
+            quick_controls_dismiss();
+            if(!leave())return;
+        }
+        settings_screen_launch();
+    },LV_EVENT_CLICKED,nullptr);
     auto* lock=action_tiles[1]=lv_button_create(quick);lv_obj_set_size(lock,tile_width,action_height);
     lv_obj_set_pos(lock,tile_left+tile_column_pitch,action_top);lv_obj_set_style_radius(lock,14,0);
     lv_obj_set_style_bg_color(lock,lv_color_hex(0x26394c),0);
@@ -141,7 +164,14 @@ void quick_controls_screen_create(){
     auto* lock_label=lv_label_create(lock);
     lv_label_set_text(lock_label,"Lock");lv_obj_align(lock_label,LV_ALIGN_CENTER,10,0);
     tile_icons_passthrough(lock);
-    lv_obj_add_event_cb(lock,[](lv_event_t*){pin_lock_activate();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(lock,[](lv_event_t*){
+        if(covered){
+            auto leave=exit_to_home;
+            quick_controls_dismiss();
+            if(leave)leave();
+        }
+        pin_lock_activate();
+    },LV_EVENT_CLICKED,nullptr);
     notice=lv_label_create(quick);lv_label_set_text(notice,"Swipe up to close");
     lv_obj_set_width(notice,340);lv_obj_set_style_text_align(notice,LV_TEXT_ALIGN_CENTER,0);
     lv_obj_align(notice,LV_ALIGN_BOTTOM_MID,0,-20);
@@ -169,8 +199,45 @@ void quick_controls_screen_apply_layout(){
         lv_obj_clear_flag(tile,LV_OBJ_FLAG_HIDDEN);
     }
 }
-void quick_controls_screen_show(){if(!quick)quick_controls_screen_create();notice_kind=RadioKind::Count;lv_label_set_text(notice,"Swipe up to close");main_loop_request_lvgl_priority(8);quick_controls_screen_refresh();lv_screen_load(quick);}
-bool quick_controls_screen_is_active(){return quick&&lv_screen_active()==quick;}
+static void prepare_controls(){
+    if(!quick)quick_controls_screen_create();
+    notice_kind=RadioKind::Count;
+    lv_label_set_text(notice,"Swipe up to close");
+    main_loop_request_lvgl_priority(8);
+    quick_controls_screen_refresh();
+}
+void quick_controls_screen_show(){
+    if(covered)return;
+    prepare_controls();
+    lv_screen_load(quick_root);
+}
+// Keep the current screen loaded. Unloading a tool can release its radio,
+// cancel jobs and discard the very view we want to return to.
+void quick_controls_overlay_show(bool (*return_home)()){
+    if(quick_controls_screen_is_active())return;
+    prepare_controls();
+    covered=lv_screen_active();
+    exit_to_home=return_home;
+    lv_obj_add_event_cb(covered,covered_unloading,LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_set_parent(quick,lv_display_get_layer_top(lv_obj_get_display(covered)));
+    lv_obj_set_pos(quick,0,0);
+}
+bool quick_controls_screen_is_active(){
+    return covered || (quick_root && lv_screen_active()==quick_root);
+}
+bool quick_controls_dismiss(){
+    if(covered){
+        lv_obj_remove_event_cb_with_user_data(covered,covered_unloading,nullptr);
+        covered=nullptr;
+        exit_to_home=nullptr;
+        lv_obj_set_parent(quick,quick_root);
+        lv_obj_set_pos(quick,0,0);
+        return true;
+    }
+    if(!quick_controls_screen_is_active())return false;
+    clock_screen_show();
+    return true;
+}
 void quick_controls_screen_refresh(){
     if(!quick)return;
     for(auto& c:controls){bool on=radio_control_powered(c.kind);

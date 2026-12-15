@@ -1,0 +1,33 @@
+#pragma once
+#include "gps_snapshot.h"
+
+// UI task. Only a watch navigation fix can drive markers, routing or logs.
+// A phone supplies a temporary view centre, never a synthetic GPS snapshot.
+namespace location {
+enum class Source : uint8_t { None, Watch, Recent, History, Panel, Ble };
+struct Position {
+    Source source=Source::None;
+    double lat=0,lon=0;
+    uint32_t age_ms=UINT32_MAX;
+    float accuracy_m=0;
+    Position()=default;
+    Position(Source s,double latitude,double longitude,uint32_t age,float accuracy)
+        : source(s),lat(latitude),lon(longitude),age_ms(age),accuracy_m(accuracy){}
+    bool phone() const {return source==Source::Panel || source==Source::Ble;}
+};
+struct PhoneHint {
+    double lat=0,lon=0;
+    uint32_t accuracy_m=0,age_ms=0;
+    PhoneHint()=default;
+    PhoneHint(double latitude,double longitude,uint32_t accuracy,uint32_t age)
+        : lat(latitude),lon(longitude),accuracy_m(accuracy),age_ms(age){}
+};
+constexpr uint32_t hint_lifetime=60000;
+Position for_map(const GpsSnapshot& watch,uint32_t now,bool allow_phone);
+bool weather_reusable(const GpsSnapshot& previous,uint32_t now);
+bool from_panel(const PhoneHint& hint);
+// Caller is an authenticated, explicitly opted-in companion transport.
+bool from_ble(uint32_t session,const PhoneHint& hint);
+void clear(Source source);
+void tick();
+}

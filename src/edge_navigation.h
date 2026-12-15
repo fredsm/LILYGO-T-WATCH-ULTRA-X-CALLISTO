@@ -5,6 +5,7 @@
 enum class EdgeAction { None, Home, QuickControls };
 void edge_navigation_install(lv_obj_t* home, bool (*navigate)(EdgeAction));
 void edge_navigation_tick();
+bool edge_navigation_candidate();
 void edge_navigation_cancel(); // physical buttons/new interaction supersede a pending edge action
 
 // A navigation gesture owns its entire contact, including the eventual

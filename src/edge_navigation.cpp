@@ -61,7 +61,7 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
         lv_display_rotate_point(display,&first);
         lv_display_rotate_point(display,&second);
         const bool pressed=data->state==LV_INDEV_STATE_PRESSED;
-        if(map_screen_pinch(second_down&&pressed&&allowed()&&(!down||pressed_screen==lv_screen_active()),first,second)||pinch_owned){
+        if(map_screen_pinch(second_down&&pressed&&!quick_controls_screen_is_active()&&allowed()&&(!down||pressed_screen==lv_screen_active()),first,second)||pinch_owned){
             // Cancel any single-finger press. Do not deliver a tap or a system
             // swipe when the fingers lift at slightly different times.
             pinch_owned=pressed;
@@ -89,7 +89,7 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
         gesture.reset();
         // Edge-start horizontal swipes avoid stealing slider or list touches.
         const int width=lv_display_get_horizontal_resolution(display);
-        stack_candidate=contact_screen&&layout_stack_active()&&(point.x<=45||point.x>=width-45);
+        stack_candidate=contact_screen&&!quick_controls_screen_is_active()&&layout_stack_active()&&(point.x<=45||point.x>=width-45);
         stack_start=point;
         if(contact_screen&&quick_controls_screen_is_active())
             gesture.begin_panel(point.x,point.y);
@@ -143,6 +143,8 @@ void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
         return;
     }
 }
+
+bool edge_navigation_candidate(){return down && contact_screen==lv_screen_active() && gesture.candidate();}
 
 void edge_navigation_cancel(){
     pending=EdgeAction::None;stack_pending=false;stack_candidate=false;stack_swipe=false;

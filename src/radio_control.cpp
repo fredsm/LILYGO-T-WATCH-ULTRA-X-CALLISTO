@@ -42,6 +42,7 @@
 #include "subghz_radio_screen.h"
 #include "band_scanner_screen.h"
 #include "gps_manager.h"
+#include "location_manager.h"
 #include "gps_screen.h"
 #include "nfc_manager.h"
 #include "mifare.h"
@@ -331,6 +332,7 @@ bool radio_control_pending(RadioKind k){
         (driver_state.load(std::memory_order_acquire)!=DriverState::Idle&&driver_kind==k);
 }
 void radio_control_tick(){
+    location::tick();
     gps_manager_tick();
     if(!started||radio_manager_stats().suspended)return;
 #ifdef TWATCH_SIMULATOR

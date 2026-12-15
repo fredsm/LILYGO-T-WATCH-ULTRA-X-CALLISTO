@@ -40,6 +40,7 @@ bool ble_link_active(){
     return session && stack_epoch==ble_stack_epoch() && ble_stack_user_count()>0 &&
         radio_mode_allows(RadioKind::Bluetooth);
 }
+bool ble_link_matches(uint32_t token){return token && token==session && ble_link_active();}
 bool ble_link_transferring(){return ble_link_active() && policy.traffic==BleTraffic::Transfer;}
 bool ble_link_idle(){return ble_link_active() && policy.traffic==BleTraffic::Idle;}
 BleLinkStats ble_link_stats(){return policy.stats;}

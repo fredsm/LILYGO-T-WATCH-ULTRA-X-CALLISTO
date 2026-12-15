@@ -3,7 +3,7 @@
 #include "screen_owner.h"
 #include "threat_radar_screen.h"
 #include "gps_manager.h"
-#include "gps_history.h"
+#include "location_manager.h"
 #include "gps_screen.h"
 #include "tool_policy.h"
 #include "edge_navigation.h"
@@ -935,24 +935,16 @@ static void refresh(bool force)
     }
     overlay_tick();
     const auto fix=gps_manager_fix();
-    bool has_live = gps_manager_powered()&&fix.navigation_ready(millis());
-    double gps_lat = 0, gps_lon = 0;
-    enum class Source { LIVE, SAVED, NONE } src = Source::NONE;
-    if (has_live) {
-        gps_lat = fix.lat;
-        gps_lon = fix.lon;
-        src     = Source::LIVE;
-    } else {
-        const auto cached=gps_snapshot_last_known();GpsHistoryRecord saved;
-        if(cached.valid){gps_lat=cached.lat;gps_lon=cached.lon;src=Source::SAVED;}
-        else if(gps_history_last(saved)){gps_lat=saved.lat;gps_lon=saved.lon;src=Source::SAVED;}
-    }
+    const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
+        !s_manual_pan && !service_session && !observation_origin && !history_origin);
+    const bool has_live=position.source==location::Source::Watch;
+    const double gps_lat=position.lat,gps_lon=position.lon;
 
     double lat, lon;
     if (s_manual_pan) {
         lat = s_view_lat;
         lon = s_view_lon;
-    } else if (src != Source::NONE) {
+    } else if (position.source!=location::Source::None) {
         lat = gps_lat;
         lon = gps_lon;
     } else {
@@ -977,7 +969,7 @@ static void refresh(bool force)
     // the source is LIVE - saved-fix mode gives us a view centre but
     // doesn't tell us where the device currently is, so rendering a
     // marker there would be a lie.
-    if (src != Source::LIVE) {
+    if (!has_live) {
         lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
     } else if (s_manual_pan) {
         auto p=map_geometry::screen_point({gps_lat,gps_lon},{lat,lon},s_zoom,MAP_W,MAP_H);
@@ -1005,7 +997,14 @@ static void refresh(bool force)
     else snprintf(info,sizeof(info),"z%d",s_zoom);
     if((gps_origin||map_gps_requested)&&!has_live&&!observation_origin){
         const size_t n=std::strlen(info);
-        std::snprintf(info+n,sizeof(info)-n,"\n%s%s",!radio_mode_allows(RadioKind::Gps)?"GPS disabled":gps_manager_powered()?"GPS acquiring":"GPS unavailable",src==Source::SAVED?" | Last known":"");
+        const char* state=!radio_mode_allows(RadioKind::Gps)?"GPS disabled":gps_manager_powered()?"GPS acquiring":"GPS unavailable";
+        if(position.phone()){
+            std::snprintf(info+n,sizeof(info)-n,"\n%s | %s %lum %lus",state,
+                position.source==location::Source::Ble?"BLE":"Panel",
+                (unsigned long)position.accuracy_m,(unsigned long)(position.age_ms/1000));
+        }else if(position.source!=location::Source::None && position.age_ms!=UINT32_MAX){
+            std::snprintf(info+n,sizeof(info)-n,"\n%s | Last known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
+        }else std::snprintf(info+n,sizeof(info)-n,"\n%s%s",state,position.source==location::Source::None?"":" | Last known");
     }
     if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
     if(zoom_slider){const int upper=s_zoom_max>s_zoom_min?s_zoom_max:s_zoom_min+1;if(lv_slider_get_min_value(zoom_slider)!=s_zoom_min||lv_slider_get_max_value(zoom_slider)!=upper)lv_slider_set_range(zoom_slider,s_zoom_min,upper);if(lv_slider_get_value(zoom_slider)!=s_zoom)lv_slider_set_value(zoom_slider,s_zoom,LV_ANIM_OFF);}
@@ -1158,7 +1157,9 @@ static void on_gesture(lv_event_t *e)
 static void on_pan(lv_event_t *e)
 {
     lv_indev_t *indev = lv_event_get_indev(e);
-    if (!indev||map_modal||calculate_panel||route_picker) return;
+    // Do not drop GPS follow or redraw tiles during the first samples of
+    // a possible system swipe. A sideways drag releases this reservation.
+    if (!indev||edge_navigation_candidate()||map_modal||calculate_panel||route_picker) return;
     lv_point_t v;
     lv_indev_get_vect(indev, &v);
     if (v.x == 0 && v.y == 0) return;
@@ -1866,7 +1867,7 @@ bool map_screen_is_active()
 }
 
 void map_screen_show(){maps::resume_scope_index();secondary_screen=nullptr;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;map_gps_requested=true;gps_manager_acquire(GpsClient::Map);show_map();}
-void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;maps::resume_scope_index();crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Create Maps screen");if(secondary_screen)map_screen_stop();service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;map_gps_requested=true;picking=false;if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}gps_manager_acquire(GpsClient::Map);show_map();}
+void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;maps::resume_scope_index();crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Create Maps screen");if(secondary_screen)map_screen_stop();service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;map_gps_requested=true;picking=false;gps_manager_acquire(GpsClient::Map);if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}show_map();}
 bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(map_modal){map_modal_close();return true;}if(picking){picking=false;refresh(false);return true;}if(calculate_panel){if(!maps::route_job_pending()&&!service_calculate_pending){if(calculate_edit){calculate_edit=false;calculate_render();return true;}if(routing_settings){routing_settings=false;calculate_render();return true;}if(named_manager){if(named_edit!=NamedEdit::None){named_edit=NamedEdit::None;calculate_render();return true;}if(named_selected[0]){named_selected[0]=0;calculate_render();return true;}named_clear();calculate_render();return true;}}service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculate_close();refresh(true);return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
     auto caller=service_caller;service_session=service_view_only=false;
     if(service_epoch!=vault::session_epoch()){gps_tools_return();return true;}

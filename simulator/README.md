@@ -157,9 +157,12 @@ and persists on SD when available. Wake restores the selected brightness.
 Swipe up, press Back or press Power to close Quick Controls. F4 returns home.
 A shared radio can remain on if another tool is using it; the panel reports this.
 
-System edge gestures: start in the middle half of the very top or bottom
-26 pixels of the watch display, then swipe vertically at least 64 pixels.
-Top-down opens Quick Controls; bottom-up returns directly to the watch face.
+Swipe down at least 64 pixels from the middle half of the top 26 pixels
+to open Quick Controls. Back or an upward swipe closes the controls and
+reveals the same tool, preserving scroll position and active Maps sessions.
+Outside Quick Controls, swipe up at least 50 pixels from the middle three
+quarters of the bottom 46 pixels to return to the watch face. Settings
+launches from Quick Controls and home shortcuts count toward Recent Tools.
 Ordinary swipes away from the edge still navigate/scroll as before (including
 up from the clock to Tools). Edge navigation never bypasses the PIN lock,
 onboarding or power-off. On the Power-button radio sequence, swipe right

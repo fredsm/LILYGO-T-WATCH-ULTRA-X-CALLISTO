@@ -1,4 +1,5 @@
 #include "../../src/diagnostic_log.h"
+#include "../../src/location_manager.h"
 #include "../../src/config_backup.h"
 #include "../../src/timezone.h"
 #include "../../src/tool_policy.h"
@@ -241,6 +242,9 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/maps/place","1").status==403);
     CHECK(panel_api_dispatch(true,"/api/maps/result","1").status==404);
     CHECK(panel_api_dispatch(true,"/api/maps/cancel","1").status==404);
+    CHECK(panel_api_dispatch(true,"/api/gps/hint","0\n0\n1\n10001").status==400);
+    CHECK(panel_api_dispatch(true,"/api/gps/hint","180000001\n0\n1\n0").status==400);
+    CHECK(panel_api_dispatch(true,"/api/gps/hint","0\n0\n0\n0").status==400);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","2").status==400);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","0").status==200);
     const auto mic=std::to_string(unsigned(ToolId::Mic));
@@ -695,6 +699,7 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/logs/level","0=0").status==403);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
+    CHECK(panel_api_dispatch(true,"/api/gps/hint","90000000\n180000000\n20\n0").status==403);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","1").status==403);
     CHECK(panel_api_dispatch(true,"/api/task/radio-off","").status==403);
     CHECK(panel_api_dispatch(true,"/api/task/stop-all","").status==403);
@@ -730,6 +735,22 @@ int main(){
     lv_timer_handler();
     sim::show_home();CHECK(webpanel_start_mode(PanelMode::Lan));
     panel_upload_worker_cleanup();
+    CHECK(panel_api_dispatch(true,"/api/gps/hint","91000000\n178000000\n20\n0").status==200);
+    auto shared=location::for_map({},0,true);
+    CHECK(shared.source==location::Source::Panel && shared.lat==1 && shared.lon==-2);
+    CHECK(!location::for_map({},0,false).phone());
+    CHECK(panel_api_dispatch(true,"/api/gps/hint","clear").status==200);
+    CHECK(!location::for_map({},0,true).phone());
+    CHECK(!location::from_ble(0,{1,-2,20,0}));
+    CHECK(location::from_panel({1,-2,100,10000}));
+    lv_tick_inc(49999);
+    CHECK(location::for_map({},lv_tick_get(),true).phone());
+    lv_tick_inc(1);
+    CHECK(!location::for_map({},lv_tick_get(),true).phone());
+    GpsSnapshot weatherFix{};weatherFix.valid=true;weatherFix.satellites=4;weatherFix.fix_ms=100;
+    CHECK(location::weather_reusable(weatherFix,60099)&&!location::weather_reusable(weatherFix,60100));
+    weatherFix.speed_valid=true;weatherFix.speed_kmph=31;
+    CHECK(!location::weather_reusable(weatherFix,200));
     CHECK(job("upload/begin","/Panel/locked.bin").status==200);
     CHECK(sendFrame("%2FPanel%2Flocked.bin\n0|3951999591\nxyz"));
     CHECK(webpanel_pair_issue(pair_url));

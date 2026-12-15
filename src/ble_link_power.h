@@ -85,6 +85,7 @@ bool ble_link_activity(uint32_t token,BleTraffic traffic);
 void ble_link_detach(uint32_t token);
 void ble_link_reset();
 bool ble_link_active();
+bool ble_link_matches(uint32_t token);
 bool ble_link_idle();
 bool ble_link_transferring();
 void ble_link_tick(uint32_t now,bool saving);

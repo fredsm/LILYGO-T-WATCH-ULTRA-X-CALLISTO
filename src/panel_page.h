@@ -408,7 +408,32 @@ function timeToolsView(data){
  if(data.stopwatch_available){view.append(node('h3','Stopwatch'),button(data.stopwatch_running?'Pause':'Start',()=>action('stopwatch/'+(data.stopwatch_running?'pause':'start'),'')));if(data.stopwatch_running&&data.stopwatch_laps<50)view.append(button('Lap',()=>action('stopwatch/lap','')));view.append(button('Reset',()=>action('stopwatch/reset','')))}
  if(data.calendar_available){view.append(node('h3','Calendar'));let body=node('div'),month=new Date(data.year,data.month-1,1);function draw(){body.replaceChildren(node('strong',month.toLocaleDateString(undefined,{month:'long',year:'numeric'})));let g=node('div');g.style.cssText='display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;max-width:460px;margin:10px 0';for(let d of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'])g.append(node('span',d,'muted'));for(let i=0;i<month.getDay();i++)g.append(node('span',''));for(let d=1;d<=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();d++){let cell=node('span',String(d));cell.style.padding='7px';if(month.getFullYear()===data.year&&month.getMonth()+1===data.month&&d===data.day)cell.style.cssText+=';background:#12483e;border-radius:6px;color:var(--accent)';g.append(cell)}body.append(g)}view.append(button('Previous month',()=>{month.setMonth(month.getMonth()-1);draw()}),button('Today',()=>{month=new Date(data.year,data.month-1,1);draw()}),button('Next month',()=>{month.setMonth(month.getMonth()+1);draw()}),body);draw()}
 }
-function gpsStatusView(data){let g=node('div',undefined,'grid');g.append(metric('GPS radio',data.powered?'On':'Off'),metric('Fix',data.fix?'Available':'No fix'),metric('Satellites',data.satellites),metric('Fix age',data.fix_age_ms<0?'—':Math.round(data.fix_age_ms/1000)+' s'));view.append(g,node('p','GPS owners: '+(data.owners.join(', ')||'None')),node('p','Manual GPS control changes only the manual lease. Other tools retain their GPS leases. Precise location is not exposed.','muted'),button(data.manual?'Release manual GPS':'Start manual GPS',()=>action('gps/manual',data.manual?'0':'1')),button('Refresh',render))}
+function locationShareView(){
+ if(viewOnly)return;
+ const note=node('p','Centre Maps for up to one minute while watch GPS acquires. Online maps may request tiles for this area.','muted');
+ const result=node('p',''),session=token,page=seq;
+ let attempt=0;
+ const current=id=>id===attempt && session===token && page===seq && !document.hidden && !viewOnly;
+ const send=async(id,body)=>{
+   if(!current(id))return;
+   if(body!=='clear' && queued){result.textContent='Panel busy. Share again after the current request.';return}
+   try{await api('gps/hint',body);if(current(id))result.textContent=body==='clear'?'Location cleared.':'Shared once with the watch.'}
+   catch{if(current(id))result.textContent='Sharing unavailable. Check watch lock and GPS mode.'}
+ };
+ view.append(note,button('Share location once',()=>{
+   const id=++attempt;
+   if(!window.isSecureContext || !navigator.geolocation){result.textContent='Location requires a secure connection and device support.';return}
+   result.textContent='Getting location...';
+   const fail=()=>{if(current(id))result.textContent='No recent location within 100 m accuracy. Check location permission.'};
+   navigator.geolocation.getCurrentPosition(p=>{
+     if(!current(id))return;
+     const {latitude,longitude,accuracy}=p.coords,age=Math.ceil(Date.now()-p.timestamp);
+     if(![latitude,longitude,accuracy,age].every(Number.isFinite)||Math.abs(latitude)>90||Math.abs(longitude)>180||accuracy<=0||accuracy>100||age<0||age>10000)return fail();
+     send(id,[Math.round((latitude+90)*1e6),Math.round((longitude+180)*1e6),Math.ceil(accuracy),age].join('\n'));
+   },fail,{maximumAge:5000,timeout:10000,enableHighAccuracy:true});
+ }),button('Clear shared location',()=>send(++attempt,'clear')),result);
+}
+function gpsStatusView(data){let g=node('div',undefined,'grid');g.append(metric('GPS radio',data.powered?'On':'Off'),metric('Fix',data.fix?'Available':'No fix'),metric('Satellites',data.satellites),metric('Fix age',data.fix_age_ms<0?'—':Math.round(data.fix_age_ms/1000)+' s'));view.append(g,node('p','GPS owners: '+(data.owners.join(', ')||'None')),node('p','Manual GPS control changes only the manual lease. Other tools retain their GPS leases. Precise location is not exposed.','muted'),button(data.manual?'Release manual GPS':'Start manual GPS',()=>action('gps/manual',data.manual?'0':'1')),button('Refresh',render));locationShareView()}
 // Date & Time: the display is extrapolated from the watch, never the phone's
 // timezone. Poll only while a sync is active; preserve unsaved form inputs.
 let dateTimeLive=null;

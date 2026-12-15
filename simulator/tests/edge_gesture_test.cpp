@@ -9,6 +9,10 @@ int main(){
     CHECK(!g.move(205,90));CHECK(g.finish()==D::Down);
     g.begin(205,491,410,502);
     CHECK(g.move(205,470));CHECK(!g.move(202,400));CHECK(g.finish()==D::Up);
+    g.begin(85,462,410,502);CHECK(g.candidate());CHECK(g.move(99,387));CHECK(g.finish()==D::Up);
+    g.begin(350,460,410,502);CHECK(g.move(348,410));CHECK(g.finish()==D::Up);
+    g.begin(35,491,410,502);CHECK(!g.candidate());CHECK(!g.move(35,390));CHECK(g.finish()==D::None);
+    g.begin(205,470,410,502);CHECK(!g.move(242,467));CHECK(!g.candidate());
     // Ordinary content scrolling and corner contacts are not system gestures.
     g.begin(205,400,410,502);CHECK(!g.move(205,280));CHECK(g.finish()==D::None);
     g.begin(55,12,410,502);CHECK(!g.move(55,120));CHECK(g.finish()==D::None);

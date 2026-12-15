@@ -10,6 +10,7 @@
 #include "manager_service.h"
 #endif
 #include "tools_screen.h"
+#include "settings_screen.h"
 #include "layout_config.h"
 #include "tool_policy.h"
 #include "layout_manager_screen.h"
@@ -953,7 +954,9 @@ namespace {
 // owner; no timers, background task, SD/NVS writes or persisted numeric IDs.
 constexpr unsigned usage_tools_manager=TOOL_CATALOG_COUNT;
 constexpr unsigned usage_addon_manager=TOOL_CATALOG_COUNT+1;
-constexpr unsigned usage_addon_base=TOOL_CATALOG_COUNT+2;
+// Settings is a built-in system destination and must remain available.
+constexpr unsigned usage_settings=TOOL_CATALOG_COUNT+2;
+constexpr unsigned usage_addon_base=TOOL_CATALOG_COUNT+3;
 #ifdef TWATCH_ADDON_SDK
 constexpr unsigned usage_capacity=usage_addon_base+LAYOUT_ADDON_MAX;
 std::vector<std::string> recent_addons; // actual references only; bounded
@@ -969,6 +972,9 @@ bool recent_item(unsigned id,RecentToolItem& out){
         if(id==unsigned(ToolId::Recent)||!tool_catalog_available(id))return false;
         auto* e=tool_catalog_entry(id);
         out={id,e->reference,e->label,e->parent,recent_usage.count(id)};return true;
+    }
+    if(id==usage_settings){
+        out={id,"Settings","Settings",nullptr,recent_usage.count(id)};return true;
     }
     if(id==usage_tools_manager&&tools_manager_tile){
         out={id,"Tools Manager","Tools Manager",nullptr,recent_usage.count(id)};return true;
@@ -1004,6 +1010,11 @@ void recent_note_addon(const std::string& ref){
 #endif
 void recent_open(unsigned id){
     RecentToolItem item{};if(!recent_item(id,item))return;
+    if(id==usage_settings){
+        tool_launch_set_origin(ToolLaunchOrigin::Recent);
+        settings_screen_launch();
+        return;
+    }
     if(id<TOOL_CATALOG_COUNT){tool_catalog_open(id);return;}
     lv_obj_t* target=id==usage_tools_manager?tools_manager_tile:nullptr;
 #ifdef TWATCH_ADDON_SDK
@@ -1068,7 +1079,7 @@ std::vector<Favorite> visible_favorites;
 const char* compact_symbol(const char* name){
     if(!strcmp(name,"Time Tools")||!strcmp(name,"Pager"))return LV_SYMBOL_BELL;
     if(!strcmp(name,"Recent Tools"))return LV_SYMBOL_REFRESH;
-    if(!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Manager"))return LV_SYMBOL_SETTINGS;
+    if(!strcmp(name,"Settings")||!strcmp(name,"Tools Manager")||!strcmp(name,"Layout Manager")||!strcmp(name,"Task Manager"))return LV_SYMBOL_SETTINGS;
     if(!strcmp(name,"Add-on Manager"))return LV_SYMBOL_DIRECTORY;
     if(!strcmp(name,"Memory Details"))return LV_SYMBOL_LIST;
     if(!strcmp(name,"WiFi")||!strcmp(name,"Scanner")||!strcmp(name,"WiFi Audit")||!strcmp(name,"WiFi Networks / LAN")||!strcmp(name,"WiFi Network Diagnostics"))return LV_SYMBOL_WIFI;
@@ -1338,6 +1349,11 @@ void tools_artwork_tick(){
         const auto key=reinterpret_cast<uintptr_t>(lv_obj_get_user_data(canvas));
         if(key&&key<=TOOL_ROOT_COUNT&&cache_tile_art(tile,unsigned(key-1),small))break;
     }
+}
+void settings_screen_launch(){
+    // Returns from Settings subpages use settings_screen_show() directly.
+    recent_usage.record(usage_settings);
+    settings_screen_show();
 }
 void recent_tools_note(unsigned id){
     if(id<TOOL_CATALOG_COUNT&&id!=unsigned(ToolId::Recent))recent_usage.record(id);

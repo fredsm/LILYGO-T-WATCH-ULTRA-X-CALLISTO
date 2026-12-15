@@ -1299,6 +1299,7 @@ static void navigation_forward_step(){
         clock_screen_show();
 }
 static void navigation_back_step(){
+    if(quick_controls_dismiss())return;
     if(task_manager_cancel_confirmation())return;
     if(onboarding_screen_is_active())return;
     if(settings_power_back())return;
@@ -1314,7 +1315,7 @@ static void navigation_back_step(){
     if(car_screen_is_active()||gps_navigation_screen_is_active()){gps_tools_return();return;}
     if (diagnostics_screen_back()) return;
     if (settings_screen_is_active()) {
-        clock_screen_show();
+        if(!tool_launch_return_to_origin())clock_screen_show();
     } else if (time_screen_is_active()) {
         time_screen_back();
     } else if (nfc_write_screen_is_active()) {
@@ -1408,7 +1409,7 @@ static void navigation_back_step(){
 }
 static void navigation_return_home(){
     if(pin_lock_active()||onboarding_screen_is_active())return;
-    if(quick_controls_screen_is_active()){clock_screen_show();return;}
+    quick_controls_dismiss();
     // Walk the normal exit paths so radio/tools cleanup and configuration
     // commits still run. An asynchronous add-on exit may need another tick.
     for(unsigned i=0;i<16&&lv_screen_active()!=clock_screen;++i){
@@ -1430,6 +1431,7 @@ void panel_screen_button(char button){
     if(button=='h')navigation_return_home();
     else if(button=='b')navigation_back_step();
     else if(button=='p'){
+        if(quick_controls_dismiss())return;
 #ifdef TWATCH_ADDON_SDK
         if(addon_sdk_handle_back())return;
 #endif
@@ -1441,13 +1443,19 @@ void panel_screen_button(char button){
 // A global edge gesture uses the same cleanup paths as a long Back press.
 static bool navigation_edge_action(EdgeAction action){
     if(quick_controls_screen_is_active()){
-        if(action==EdgeAction::Home)clock_screen_show();
+        if(action==EdgeAction::Home)quick_controls_dismiss();
         return true; // handled here; no retry or extra navigation
     }
+    if(action==EdgeAction::QuickControls){
+        if(lv_screen_active()==clock_screen)quick_controls_screen_show();
+        else quick_controls_overlay_show([](){
+            navigation_return_home();
+            return lv_screen_active()==clock_screen;
+        });
+        return true;
+    }
     navigation_return_home();
-    if(lv_screen_active()!=clock_screen)return false;
-    if(action==EdgeAction::QuickControls)quick_controls_screen_show();
-    return true;
+    return lv_screen_active()==clock_screen;
 }
 
 
@@ -1994,6 +2002,7 @@ void setup()
             power_note_activity(millis());
             dim_reset_activity();
             if (clock_vibrate) instance.vibrator();
+            if(quick_controls_dismiss())return;
 #ifdef TWATCH_ADDON_SDK
             if (addon_sdk_handle_back()) return;
 #endif

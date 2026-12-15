@@ -65,6 +65,7 @@ public:
         swipe(55,12,300,0);check(lora_screen_is_active,"radio right swipe advances");
         swipe(355,12,-300,0);check(gps_screen_is_active,"radio left swipe goes back");
         swipe(205,10,0,160);check(quick_controls_active,"top edge opens Quick Controls from GPS");
+        swipe(205,491,0,-160);check([]{return !quick_controls_active()&&gps_screen_is_active();},"dismiss restores GPS");
         swipe(205,491,0,-160);check(home,"bottom edge returns directly to clock");
         swipe(205,491,0,-160);check(home,"bottom edge on clock stays home");
         swipe(80,250,240,0);check(meshtastic_screen_is_active,"right opens mesh");swipe(355,12,-300,0);check(home,"mesh returns home");

@@ -13,6 +13,9 @@ int main(){
     tm utc{};utc.tm_year=126;utc.tm_mon=11;utc.tm_mday=15;uint8_t timeAid[32],posAid[28];
     CHECK(gps_aiding::time_frame(utc,timeAid)&&timeAid[0]==0xb5&&timeAid[6]==0x10&&timeAid[9]==0x80&&timeAid[10]==0xea&&timeAid[11]==7&&timeAid[22]==30);
     CHECK(gps_aiding::position_frame(35,-80,posAid)&&posAid[6]==1&&posAid[4]==20);
+    CHECK(gps_aiding::uncertainty_cm(0)==100000 && gps_aiding::uncertainty_cm(900)==9100000);
+    CHECK(gps_aiding::uncertainty_cm(UINT32_MAX)==10000000);
+    CHECK(gps_aiding::position_frame(35,-80,posAid,0)&&posAid[22]==0xa0&&posAid[23]==0x86&&posAid[24]==1&&posAid[25]==0);
     for(auto p:{timeAid,posAid}){unsigned n=p[4];uint8_t a=0,b=0;for(unsigned i=2;i<n+6;++i){a+=p[i];b+=a;}CHECK(p[n+6]==a&&p[n+7]==b);}
     CHECK(!gps_aiding::position_frame(91,0,posAid));CHECK(!gps_aiding::recent_sync(-1,true)&&!gps_aiding::recent_sync(0,false)&&gps_aiding::recent_sync(60,true));
     CHECK(gps_aiding::recent_position(1800000900,1800000000)&&!gps_aiding::recent_position(1800000901,1800000000));
