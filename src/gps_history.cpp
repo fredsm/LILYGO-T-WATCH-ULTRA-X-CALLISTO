@@ -54,20 +54,20 @@ void gps_history_tick(bool shutdown){
     const uint32_t now=millis();
     if(!shutdown&&uint32_t(now-checked)<1000)return;checked=now;
     if(attempted&&uint32_t(now-last_attempt)<60000)return;
-    const auto f=shutdown?gps_snapshot():gps_manager_fix();const auto diag=gps_service_details();
-    if(!f.fresh(now,5000)||f.satellites<4||!fresh(instance.gps.date)||!fresh(instance.gps.time))return;
+    const auto f=shutdown?gps_snapshot():gps_manager_fix();
+    if(!f.navigation_ready(now)||!fresh(instance.gps.date)||!fresh(instance.gps.time))return;
 #ifndef TWATCH_SIMULATOR
     // Require a receiver-reported valid fix and acceptable geometry. GSA
     // fix dimension is optional; reject known 2D/no-fix, not missing GSA.
-    if(!diag.fix_known||!diag.quality||(diag.fix_type&&diag.fix_type!=3)||!diag.hdop_valid||diag.hdop<=0||diag.hdop>5)return;
+    if(!f.receiver_fix_known||!f.receiver_quality||(f.fix_type&&f.fix_type!=3)||!f.hdop_valid||f.hdop<=0||f.hdop>5)return;
 #endif
-    GpsHistoryRecord r;r.lat=f.lat;r.lon=f.lon;r.satellites=uint16_t(f.satellites);r.fix_type=diag.fix_type;
+    GpsHistoryRecord r;r.lat=f.lat;r.lon=f.lon;r.satellites=uint16_t(f.satellites);r.fix_type=f.fix_type;
     r.utc=utc_seconds(instance.gps.date.year(),instance.gps.date.month(),instance.gps.date.day(),instance.gps.time.hour(),instance.gps.time.minute(),instance.gps.time.second());
     if(f.altitude_valid&&isfinite(f.altitude_m)){r.flags|=HistoryAltitude;r.altitude=f.altitude_m;}
     if(f.speed_valid&&isfinite(f.speed_kmph)){r.flags|=HistorySpeed;r.speed=f.speed_kmph;}
     if(f.course_valid&&isfinite(f.course_deg)){r.flags|=HistoryCourse;r.course=f.course_deg;}
-    if(diag.hdop_valid){r.flags|=HistoryHdop;r.hdop=diag.hdop;}
-    if(diag.accuracy_valid){r.flags|=HistoryAccuracy;r.accuracy=diag.accuracy_m;}
+    if(f.hdop_valid){r.flags|=HistoryHdop;r.hdop=f.hdop;}
+    if(f.accuracy_valid){r.flags|=HistoryAccuracy;r.accuracy=f.accuracy_m;}
     GpsHistoryData next;
     if(policy.propose(data,r,now,shutdown,next)){
         attempted=true;last_attempt=now;

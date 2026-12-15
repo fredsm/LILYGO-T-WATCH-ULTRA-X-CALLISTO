@@ -193,7 +193,7 @@ static bool current_center(float *lat, float *lon)
 {
     const auto fix=gps_snapshot();
     xSemaphoreTake(s_mtx,portMAX_DELAY);
-    if (fix.fresh(millis(),5000) && fix.satellites>=4 && isfinite(fix.lat) && isfinite(fix.lon) && fabs(fix.lat)<=90 && fabs(fix.lon)<=180) {
+    if (fix.navigation_ready(millis())) {
         s_clat = (float)fix.lat;
         s_clon = (float)fix.lon;
         s_have_center = true;

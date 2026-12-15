@@ -128,7 +128,8 @@ static void refresh_details(){
     if(d.ttff_ms!=UINT32_MAX)snprintf(ttff,sizeof(ttff),"%.1f s",d.ttff_ms/1000.0);
     if(d.hdop_valid)snprintf(hdop,sizeof(hdop),"%.2f",double(d.hdop));
     if(d.accuracy_valid)snprintf(accuracy,sizeof(accuracy),"%.1f m",double(d.accuracy_m));
-    lv_label_set_text_fmt(details_summary,"%s | Visible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,gps_fresh(instance.gps.location)),visible,used,ttff,hdop,accuracy);
+    const auto fix=gps_manager_fix();
+    lv_label_set_text_fmt(details_summary,"%s | %s\nVisible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,fix.fresh(millis(),5000)),gps_fix_quality_text(fix.quality(millis())),visible,used,ttff,hdop,accuracy);
     lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nAssistance / firmware: not queried",
         (unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
         (unsigned long)stats.backlog_peak,(unsigned long)stats.saturated_reads,(unsigned long)d.checksum_errors,stats.worker?"Worker":"UI fallback");
@@ -260,14 +261,14 @@ static void on_gps_update(lv_timer_t *timer)
     }
 
     // The time service owns sync policy and timezone selection.
-    if (gps_fresh(instance.gps.location) && gps_fresh(instance.gps.date)
-        && gps_fresh(instance.gps.time) && gps_fresh(instance.gps.satellites)
-        && instance.gps.satellites.value() >= 4) {
+    const auto fix=gps_manager_fix();const auto now=millis();
+    if (fix.navigation_ready(now) && gps_fresh(instance.gps.date)
+        && gps_fresh(instance.gps.time)) {
         struct tm utc={};
         utc.tm_year=instance.gps.date.year()-1900;utc.tm_mon=instance.gps.date.month()-1;
         utc.tm_mday=instance.gps.date.day();utc.tm_hour=instance.gps.time.hour();
         utc.tm_min=instance.gps.time.minute();utc.tm_sec=instance.gps.time.second();
-        timezone_gps_fix(utc,instance.gps.location.lat(),instance.gps.location.lng());
+        timezone_gps_fix(utc,fix.lat,fix.lon);
     }
 
     // Satellite count - push to the home-screen status indicator every
@@ -290,19 +291,19 @@ static void on_gps_update(lv_timer_t *timer)
     const auto d=gps_service_details();
     if(d.visible_valid)snprintf(buf,sizeof(buf),"%lu / %u",(unsigned long)sat_count,unsigned(d.visible));
     lv_label_set_text(val_satellites, buf);
-    lv_label_set_text(val_fix,fix_text(d,gps_fresh(instance.gps.location)));
+    lv_label_set_text_fmt(val_fix,"%s / %s",fix_text(d,fix.fresh(now,5000)),gps_fix_quality_text(fix.quality(now)));
     if(d.hdop_valid)snprintf(buf,sizeof(buf),"%.2f",double(d.hdop));else strcpy(buf,"--");lv_label_set_text(val_hdop,buf);
     if(d.accuracy_valid)snprintf(buf,sizeof(buf),"%.1f m",double(d.accuracy_m));else strcpy(buf,"--");lv_label_set_text(val_accuracy,buf);
     if(d.ttff_ms!=UINT32_MAX)snprintf(buf,sizeof(buf),"%.1f s",d.ttff_ms/1000.0);else strcpy(buf,"--");lv_label_set_text(val_ttff,buf);
     if(gps_fresh(instance.gps.course))snprintf(buf,sizeof(buf),"%.1f deg",instance.gps.course.deg());else strcpy(buf,"--");lv_label_set_text(val_course,buf);
 
     // Location-derived fields (lat, lng, fix age share the same validity flag)
-    if (gps_fresh(instance.gps.location)) {
-        snprintf(buf, sizeof(buf), "%.5f", instance.gps.location.lat());
+    if (fix.fresh(now,5000)) {
+        snprintf(buf, sizeof(buf), "%.5f", fix.lat);
         lv_label_set_text(val_latitude, buf);
-        snprintf(buf, sizeof(buf), "%.5f", instance.gps.location.lng());
+        snprintf(buf, sizeof(buf), "%.5f", fix.lon);
         lv_label_set_text(val_longitude, buf);
-        snprintf(buf, sizeof(buf), "%lu ms", instance.gps.location.age());
+        snprintf(buf, sizeof(buf), "%lu ms", (unsigned long)uint32_t(now-fix.fix_ms));
         lv_label_set_text(val_fix_age, buf);
     } else {
         lv_label_set_text(val_latitude,  "--");

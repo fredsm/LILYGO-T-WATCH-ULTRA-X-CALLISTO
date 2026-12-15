@@ -2,6 +2,9 @@
 #include <stdint.h>
 #include <cmath>
 enum class GpsFixQuality : uint8_t { Unavailable, Stale, Weak, Usable, Good };
+inline const char* gps_fix_quality_text(GpsFixQuality q){
+    switch(q){case GpsFixQuality::Stale:return "Stale";case GpsFixQuality::Weak:return "Weak";case GpsFixQuality::Usable:return "Usable";case GpsFixQuality::Good:return "Good";default:return "Unavailable";}
+}
 struct GpsSnapshot {
     bool valid=false;
     double lat=0,lon=0;
@@ -14,6 +17,7 @@ struct GpsSnapshot {
     float hdop=0, accuracy_m=0;
     bool coordinates_valid() const {return std::isfinite(lat)&&std::isfinite(lon)&&std::fabs(lat)<=90&&std::fabs(lon)<=180;}
     bool fresh(uint32_t now,uint32_t max_age) const {return valid && coordinates_valid() && (!receiver_fix_known||receiver_quality!=0) && fix_type!=1 && uint32_t(now-fix_ms)<max_age;}
+    bool navigation_ready(uint32_t now) const {return fresh(now,5000)&&satellites>=4;}
     GpsFixQuality quality(uint32_t now,uint32_t max_age=5000) const {
         if(!valid||!coordinates_valid()||(receiver_fix_known&&!receiver_quality)||fix_type==1)return GpsFixQuality::Unavailable;
         if(!fresh(now,max_age))return GpsFixQuality::Stale;

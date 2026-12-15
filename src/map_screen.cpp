@@ -935,7 +935,7 @@ static void refresh(bool force)
     }
     overlay_tick();
     const auto fix=gps_manager_fix();
-    bool has_live = gps_manager_powered()&&fix.fresh(millis(),5000)&&fix.satellites>=4&&isfinite(fix.lat)&&isfinite(fix.lon)&&fabs(fix.lat)<=90&&fabs(fix.lon)<=180;
+    bool has_live = gps_manager_powered()&&fix.navigation_ready(millis());
     double gps_lat = 0, gps_lon = 0;
     enum class Source { LIVE, SAVED, NONE } src = Source::NONE;
     if (has_live) {
@@ -1214,7 +1214,7 @@ static void on_tile_timer(lv_timer_t *timer)
             service_calculate_pending=false;
         }else{
             auto f=gps_manager_fix();
-            if(gps_manager_powered()&&f.fresh(millis(),5000)&&f.satellites>=4&&!maps::route_job_pending()){
+            if(gps_manager_powered()&&f.navigation_ready(millis())&&!maps::route_job_pending()){
                 maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
                 bool valid=maps::route_point(f.lat,f.lon,q.origin.point)&&maps::route_point(target.lat,target.lon,q.destination.point);
                 service_calculate_pending=false;
@@ -1419,7 +1419,7 @@ static void calculate_render(){
         if(!has_target)label("Select a destination before calculating.");
         else button("Calculate from GPS",[](lv_event_t*){
             auto fix=gps_manager_fix();
-            if(!has_target||!gps_manager_powered()||!fix.fresh(millis(),5000)||fix.satellites<4){calculate_message="Waiting for destination and fresh GPS.";calculate_render();return;}
+            if(!has_target||!gps_manager_powered()||!fix.navigation_ready(millis())){calculate_message="Waiting for destination and fresh GPS.";calculate_render();return;}
             maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
             if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point)){calculate_message="Invalid coordinates.";calculate_render();return;}
             calculated_clear();route_reset();pending_avoid=q.avoid_highways;pending_trails=q.prefer_trails;
@@ -1469,7 +1469,7 @@ static bool start_manual_recalculate(bool automatic){
     if(recalculate_pending||maps::route_job_pending()||!calculated||!calculated_active||!calculated_guidance.recalculate_available||!has_target||
        !map_screen_is_active()||power_screen_locked()||power_screen_off()||power_shutting_down()||!tool_policy_enabled("tool:gps/map"))return false;
     auto fix=gps_manager_fix();
-    if(!gps_manager_powered()||!fix.fresh(millis(),5000)||fix.satellites<4)return false;
+    if(!gps_manager_powered()||!fix.navigation_ready(millis()))return false;
     if(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))return false;
     if(automatic&&!maps::auto_recalculate_eligible(calculated_guidance,auto_recalculate_gate,millis(),
         auto_recalculate,calculated->engine==maps::RouteEngine::Native,true,maps::route_job_pending()))return false;

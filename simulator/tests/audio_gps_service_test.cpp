@@ -78,6 +78,9 @@ int main(){
     CHECK(gd.fix_known&&gd.quality==1&&gd.used==8&&gd.ttff_ms==1000&&gd.hdop_valid);
     nmea("GPGST,120000,1,1,1,0,3,4,5",1200);
     CHECK(diag.details(1200).accuracy_valid&&diag.details(1200).accuracy_m==5);
+    CHECK(!diag.fix_details(6100).fix_known);
+    CHECK(!diag.fix_details(6100).accuracy_valid);
+    CHECK(diag.details(6100).visible_valid);
     nmea("GPGSV,1,1,01,01,30,100,42,1",1200);
     CHECK(diag.details(1200).visible==5);
     CHECK(!diag.details(12000).fix_known&&!diag.details(12000).visible_valid);
@@ -94,7 +97,9 @@ int main(){
     CHECK(history.count==10&&history.records[0].lat==hr.lat);
     history.enabled=0;hr.utc+=60;CHECK(!hp.propose(history,hr,1500000,true,next));
     GpsSnapshot quality;quality.valid=true;quality.lat=35;quality.lon=-80;quality.fix_ms=100;quality.satellites=8;
-    CHECK(quality.quality(100)==GpsFixQuality::Usable);
+    CHECK(quality.quality(100)==GpsFixQuality::Usable&&quality.navigation_ready(100));
+    CHECK(!quality.navigation_ready(5100));
+    quality.satellites=3;CHECK(!quality.navigation_ready(100));quality.satellites=8;
     quality.receiver_fix_known=true;quality.receiver_quality=1;quality.fix_type=3;quality.hdop_valid=true;quality.hdop=1;
     CHECK(quality.quality(100)==GpsFixQuality::Good);
     CHECK(quality.quality(5100)==GpsFixQuality::Stale);
