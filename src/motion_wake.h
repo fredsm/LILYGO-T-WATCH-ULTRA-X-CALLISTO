@@ -32,10 +32,22 @@ public:
 
 void clock_screen_set_motion_wake(bool enabled);
 bool clock_screen_motion_wake_enabled();
-#ifndef TWATCH_SIMULATOR
+struct MotionStats {
+    const char* profile="Off";
+    uint32_t arms=0, failures=0, events=0, sleep_events=0;
+};
+// UI task only. Idle policy is independent of admission to CPU light sleep.
+MotionStats motion_stats();
+void motion_set_idle(bool idle,uint32_t now);
 bool motion_sample(uint32_t now,bool blank);
 bool motion_requires_polling();
 bool motion_prepare_sleep();
 bool motion_finish_sleep();
+void motion_cancel_sleep();
+#ifdef TWATCH_SIMULATOR
+void motion_sim_available(bool available);
+void motion_sim_event();
+bool motion_sim_pending();
+#else
 void clock_motion_brighten();
 #endif

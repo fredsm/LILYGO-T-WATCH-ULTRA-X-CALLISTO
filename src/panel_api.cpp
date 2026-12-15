@@ -17,6 +17,7 @@
 #include "radio_control.h"
 #include "radio_power.h"
 #include "ble_link_power.h"
+#include "motion_wake.h"
 #include "network_access.h"
 #include "settings_screen.h"
 #include "power_manager.h"
@@ -304,6 +305,12 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"ble_link_timeouts",link.timeouts);
         number(s,"ble_link_retry_ms",link.retry_ms);
         flag(s,"ble_link_pending",link.pending);
+        const auto movement=motion_stats();
+        field(s,"motion_profile",movement.profile);
+        number(s,"motion_arms",movement.arms);
+        number(s,"motion_arm_failures",movement.failures);
+        number(s,"motion_events",movement.events);
+        number(s,"motion_sleep_events",movement.sleep_events);
         field(s,"nfc_power_state",power.nfc_state);
         field(s,"nfc_consumer",power.nfc_consumer);
         field(s,"ble_power_state",power.ble_state);

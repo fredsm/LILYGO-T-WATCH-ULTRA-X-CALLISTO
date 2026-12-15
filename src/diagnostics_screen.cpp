@@ -13,6 +13,7 @@
 #include "layout_config.h"
 #include "power_manager.h"
 #include "ble_link_power.h"
+#include "motion_wake.h"
 #include "diagnostics_manager.h"
 #include "event_manager.h"
 #include "gps_service.h"
@@ -42,7 +43,7 @@ extern char _iram_start[] __attribute__((weak)), _iram_end[] __attribute__((weak
 
 namespace {
 lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
-         *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr;
+         *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr;
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
 lv_obj_t* crash_screen=nullptr;
@@ -207,6 +208,10 @@ void refresh() {
     const auto link=ble_link_stats();
     char retry[24]="None";
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
+    const auto movement=motion_stats();
+    report_format(motion_report,"%s\nInterrupt arms: %lu | Failures: %lu\nMotion events: %lu | During sleep: %lu",
+        movement.profile,(unsigned long)movement.arms,(unsigned long)movement.failures,
+        (unsigned long)movement.events,(unsigned long)movement.sleep_events);
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
         "\nNFC: %s | %s"
         "\nBLE: %s | %s | %s"
@@ -416,6 +421,7 @@ void create() {
     label(body,"GPS SERVICE",true);gps=label(body,"");
     label(body,"AUDIO SERVICE",true);audio=label(body,"");
     label(body,"POWER LIFECYCLE",true);power=label(body,"");
+    label(body,"MOTION WAKE",true);motion_report=label(body,"");
     label(body,"MEMORY",true);memory=label(body,"");
     auto* details=lv_button_create(body);lv_obj_set_size(details,lv_pct(100),44);
     auto* details_label=lv_label_create(details);lv_label_set_text(details_label,"Memory Details");lv_obj_center(details_label);

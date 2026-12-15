@@ -48,10 +48,17 @@ can be off and the connected station still uses minimum modem sleep.
 - Once blockers clear, use the existing explicit light sleep and wake paths.
   Motion Wake defaults to On. Motion restores a dimmed screen in place.
   From a blank display it opens the watch face, retaining the PIN lock.
-  For light sleep the watch pauses the regular accelerometer stream and
-  requests a supported BHI260AP motion event on GPIO8. It checks the sensor
-  FIFO on wake so unrelated interrupts do not light the display. If the
-  sensor cannot arm a wake event, the CPU stays awake to poll for motion.
+  After the Smart Power idle delay, the watch pauses the normal 10 Hz
+  accelerometer stream and requests a BHI260AP motion event on GPIO8.
+  This also works when Wi-Fi, BLE, GPS, Panel or USB prevents CPU sleep.
+  The normal hardware event loop checks the sensor FIFO while the CPU is
+  awake. In light sleep, EXT0 wakes the CPU and the same FIFO callback
+  confirms movement before the display lights. Silent wakes retain the
+  interrupt configuration. User activity restores normal sensing.
+  If the sensor cannot arm a wake event, the CPU stays awake. The watch
+  requests 5 Hz sampling, retries the interrupt after 60 seconds and
+  retries failed stream configuration after 5 seconds. Motion Wake Off
+  disables both sources. Deep sleep still has no motion wake source.
   USB power, imminent deadlines, peripheral activity and bus
   ownership can also prevent sleep. Check Power Lifecycle in Diagnostics.
 - For manual deep sleep, hold Power for three seconds and release, or scroll
@@ -301,6 +308,16 @@ activity separately from the last non-Panel idle decision. History is in RAM.
 
 ## Motion Wake validation
 
+In Diagnostics, Motion Wake reports the current profile, arm successes
+and failures, confirmed FIFO events and sleep cycles with motion. These
+counts exclude unrelated GPIO8 interrupts. Panel exposes the same fields.
+Repeat the idle test with a connected Wi-Fi station and then BLE On. Check
+for Interrupt while the display is blank using Panel without remote input.
+Movement should light the display without disconnecting the radio.
+With radios off and USB unplugged, compare arm counts before and after
+several silent timer wakes. The sensor should stay armed across them.
+Record current and false wake frequency before changing gesture thresholds.
+
 Test with Smart Power Save Mode off first. Blank the display from a tool, wait
 one second, then rotate the watch. Check the home screen with and without
 a PIN lock. Confirm a dimmed tool stays open and turning Motion Wake off
@@ -328,8 +345,8 @@ SPI traffic and check for stalled sessions or unexpected restoration.
 
 PM1 through PM4, PM6 and PM7 await hardware validation. PM8 protects active
 connections and adapts idle Mouse advertising. PM8A/B provide the optional
-interval framework. Phone integration awaits an authenticated transport. Next are PM10, PM9,
-PM11, PM5 and PM12. The existing motion interrupt path still needs hardware tuning.
+interval framework. Phone integration awaits an authenticated transport. PM10 now manages motion independently of CPU sleep.
+Gesture tuning awaits hardware measurements. Next are PM9, PM11, PM5 and PM12.
 
 | Phase | Scope |
 | --- | --- |

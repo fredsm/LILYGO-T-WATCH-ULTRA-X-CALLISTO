@@ -73,6 +73,31 @@ int main() {
     sim::initialize_screens(sim::create_clock());
     power_init();
     CHECK(power_get_screenoff_timeout()==60000);
+    // Fallback and retry across millis() rollover, then two silent wakes.
+    clock_screen_set_motion_wake(true);
+    motion_sim_available(false);
+    constexpr uint32_t attempt=0xfffffff0u;
+    motion_set_idle(true,attempt);
+    CHECK(motion_requires_polling() && !std::strcmp(motion_stats().profile,"Fallback 5 Hz"));
+    const auto failed=motion_stats().failures;
+    motion_sim_available(true);
+    motion_set_idle(true,attempt+59999u);
+    CHECK(motion_requires_polling() && motion_stats().failures==failed);
+    motion_set_idle(true,attempt+60000u);
+    CHECK(!motion_requires_polling() && !std::strcmp(motion_stats().profile,"Interrupt"));
+    const auto arms=motion_stats().arms;
+    CHECK(motion_prepare_sleep() && !motion_finish_sleep());
+    CHECK(motion_prepare_sleep() && !motion_finish_sleep());
+    CHECK(motion_stats().arms==arms);
+    motion_sim_event();
+    CHECK(motion_requires_polling() && !motion_prepare_sleep());
+    CHECK(motion_sample(0,true) && !motion_sample(0,true));
+    clock_screen_set_motion_wake(false);
+    motion_sim_event();
+    CHECK(!motion_sample(0,true) && !std::strcmp(motion_stats().profile,"Off"));
+    motion_set_idle(false,0);
+    clock_screen_set_motion_wake(true);
+    CHECK(!std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     // Legacy/missing setting stays at the default. Explicit saved values reload.
     SD.mkdir("/Settings");
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("dim_timeout_idx=0\n"); }
@@ -185,7 +210,9 @@ int main() {
     CHECK(power_screen_off() && !power_is_asleep() && power_mode()==PowerMode::Saving);
     CHECK(power_get_screenoff_timeout()==0 && WiFi.connected && WiFi.modem_sleep && !WiFi.modem_max && !power_idle_allowed());
     CHECK(radio_control_nfc_saving());
-    screenon();
+    CHECK(!std::strcmp(motion_stats().profile,"Interrupt"));
+    motion_sim_event();power_tick(900101);
+    CHECK(!power_screen_off() && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     CHECK(!radio_control_nfc_saving());
     CHECK(settings_panel_set("save_wifi",1));
     CHECK(power_mode()==PowerMode::Awake && power_get_screenoff_timeout()==0);
@@ -397,6 +424,8 @@ int main() {
     power_note_activity(1000000);
     power_tick(1060000);power_tick(1900000);
     CHECK(power_idle_allowed() && !power_is_asleep() && bluetooth_manager_powered());
+    CHECK(!std::strcmp(motion_stats().profile,"Interrupt"));
+    const auto ble_arms=motion_stats().arms;
     const auto bt=RadioKind::Bluetooth;
     CHECK(radio_power_status(bt).state==RadioPowerState::Reduced);
     CHECK(ble_stack_acquire());
@@ -466,7 +495,11 @@ int main() {
     power_tick(1901500);
     CHECK(power_mode()==PowerMode::Saving);
     CHECK(power_is_asleep() && power_lifecycle_stats().stage==PowerStage::LightSleep);
-    CHECK(power_motion_wake(1901501) && lv_screen_active()==sim::create_clock());
+    CHECK(motion_stats().arms==ble_arms);
+    const auto sleep_events=motion_stats().sleep_events;
+    motion_sim_event();power_tick(1901501);
+    CHECK(lv_screen_active()==sim::create_clock());
+    CHECK(motion_stats().sleep_events==sleep_events+1 && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     CHECK(!power_is_asleep() && !power_screen_off());
     lv_obj_clear_state(save,LV_STATE_CHECKED);
     lv_obj_send_event(save,LV_EVENT_VALUE_CHANGED,nullptr);

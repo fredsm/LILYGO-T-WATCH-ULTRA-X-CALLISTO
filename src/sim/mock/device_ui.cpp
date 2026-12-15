@@ -40,9 +40,6 @@ void ble_scan_remove(ble_scan_cb_t cb){ble_consumers.erase(std::remove(ble_consu
 bool ble_scan_active(){return !ble_consumers.empty();}
 int ble_scan_consumer_count(){return int(ble_consumers.size());}
 bool phone_link_connected(){return false;}
-static bool motion_enabled=true;
-void clock_screen_set_motion_wake(bool enabled){motion_enabled=enabled;}
-bool clock_screen_motion_wake_enabled(){return motion_enabled;}
 void clock_screen_set_dim_timeout(uint32_t){}
 void clock_screen_set_dim_brightness(uint8_t){}
 

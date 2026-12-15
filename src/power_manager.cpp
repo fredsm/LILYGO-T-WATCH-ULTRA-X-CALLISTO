@@ -575,6 +575,7 @@ bool power_save_enabled(){return save_enabled;}
 bool power_idle_allowed(){return idle_allowed && !radio_power_ble_busy() && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
     if(!enabled){
+        motion_set_idle(false,millis());
         radio_control_nfc_idle(false);
         lifecycle.saving(false,millis());
         restore_idle(RadioPowerReason::Disabled);
@@ -584,6 +585,7 @@ void power_set_save_enabled(bool enabled){
     save_enabled=enabled;
 }
 void power_note_activity(uint32_t now) {
+    motion_set_idle(false,now);
     radio_control_nfc_idle(false);
     restore_idle();
     lifecycle.saving(false,now);
@@ -805,6 +807,7 @@ uint32_t idle_blockers(){
     if(gps_screen_is_powered() || sx1262_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
     // Stopwatch elapsed time uses millis(), which advances through light sleep.
     if(next_wake(millis()).blocked())blocked|=BlockDeadline;
+    if(motion_requires_polling())blocked|=BlockMotion;
 #ifdef TWATCH_SIMULATOR
     if(radio_control_powered(RadioKind::Bluetooth) ||
        WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
@@ -824,7 +827,6 @@ uint32_t idle_blockers(){
     if(wardriver_is_running() || wardriver_storage_pending() ||
        pager_is_running() || subghz_active() ||
        mifare_dict_running() || onboarding_needed())blocked|=BlockPeripheral;
-    if(motion_requires_polling())blocked|=BlockMotion;
     if(panel_transition_pending || !qspi_display_idle())blocked|=BlockDisplay;
     const auto wire=i2c_bus_stats();
     if(wire.active || wire.cooling || !i2c_bus_ready(0x34))blocked|=BlockI2c;
@@ -959,8 +961,11 @@ void lightsleep(){
     radio_manager_suspend(true);audio_suspend(true);storage_suspend();
     blocked=idle_blockers();
     if(blocked){resume_admission();lifecycle.idle_blocked(blocked);return;}
+    if(clock_screen_motion_wake_enabled() && !motion_prepare_sleep()){
+        resume_admission();lifecycle.idle_blocked(BlockMotion);return;
+    }
 #ifndef TWATCH_SIMULATOR
-    // Prepare the sensor before reserving SPI. Roll back on every failure.
+    // Roll back a manual sleep on every failure, preserving Smart Power IRQs.
     struct MotionGuard {
         bool active=false;
         bool finish(){
@@ -968,14 +973,9 @@ void lightsleep(){
             active=false;
             return motion_finish_sleep();
         }
-        ~MotionGuard(){finish();}
+        ~MotionGuard(){if(active)motion_cancel_sleep();}
     } motion;
-    if(clock_screen_motion_wake_enabled()){
-        if(!motion_prepare_sleep()){
-            resume_admission();lifecycle.idle_blocked(BlockMotion);return;
-        }
-        motion.active=true;
-    }
+    motion.active=clock_screen_motion_wake_enabled();
     RadioTransition radio_guard;
     if(!radio_guard){resume_admission();lifecycle.idle_blocked(BlockRadio);return;}
     if(!spi_bus_lifecycle_begin()){resume_admission();lifecycle.idle_blocked(BlockSpi);return;}
@@ -1230,7 +1230,11 @@ void sim_wake(uint32_t now,WakeReason reason) {
     if(!cold_boot)apply_idle_lock(now);
     shutdown_target=ShutdownTarget::Sleep;
     if(cold_boot){lifecycle.reboot();final_storage_started=final_storage_retried=false;}
-    else lifecycle.light_exit(now,true,reason);
+    else {
+        if(motion && !motion_sim_pending())motion_sim_event();
+        motion_finish_sleep();
+        lifecycle.light_exit(now,true,reason);
+    }
     resume_admission();
     hold.reset(); wake_hold.reset(); requested = asleep = light_asleep = false;
     resume_display(motion);
@@ -1395,8 +1399,12 @@ void power_tick(uint32_t now, bool check_idle) {
 #endif
     if (power_is_asleep()) {
 #ifdef TWATCH_SIMULATOR
+        if(check_idle && light_asleep && motion_sim_pending()){
+            sim_wake(now,WakeReason::Motion);return;
+        }
         if(check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
            uint32_t(now-simulated_start)>=simulated_plan.ms){
+            motion_finish_sleep();
             lifecycle.light_exit(now,true,simulated_plan.reason);
             light_asleep=false;
             resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
@@ -1424,6 +1432,9 @@ void power_tick(uint32_t now, bool check_idle) {
         last_idle_attempt=now-500;
     }
     if(check_idle && !hold.down())apply_idle_lock(now);
+#ifdef TWATCH_SIMULATOR
+    if(check_idle && motion_sample(now,off)){power_motion_wake(now);return;}
+#endif
 #ifndef TWATCH_SIMULATOR
     // The display input device is disabled while blank. Sample the existing
     // guarded touch driver at a bounded rate, only for the PIN-locked watch.
@@ -1445,6 +1456,7 @@ void power_tick(uint32_t now, bool check_idle) {
             if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
         }
         if(!save_enabled || !off){
+            motion_set_idle(false,now);
             radio_power_ble_tick(false);
             // Input and settings changes already restore immediately. Check
             // late station starts and driver drift without polling every frame.
@@ -1464,6 +1476,9 @@ void power_tick(uint32_t now, bool check_idle) {
                        scan_radio_running() || api_client_running();
         const bool eligible=IdleSleepPolicy::due(now,last_activity,save_enabled,options.delay()) &&
                             !hold.down() && !power_shutting_down();
+        // GPIO8 also drives the normal LilyGo event loop. A busy CPU, radio,
+        // Panel or USB lease must not force the accelerometer back to 10 Hz.
+        motion_set_idle(eligible,now);
         // Background jobs suspend idle polling without resetting user inactivity.
         lifecycle.saving(eligible && !panel && !usb,now);
         // Do not restore the rail on silent timer wakes or a Wi-Fi job.
