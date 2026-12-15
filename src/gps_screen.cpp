@@ -35,6 +35,8 @@ static lv_obj_t *val_altitude;
 static lv_obj_t *val_speed;
 static lv_obj_t *val_fix_age,*val_fix,*val_hdop,*val_accuracy,*val_course,*val_ttff;
 static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr,*aid_label=nullptr;
+static lv_obj_t *orbit_label=nullptr,*orbit_status=nullptr;
+static bool orbit_save_failed=false;
 static lv_obj_t *history_screen=nullptr,*history_list=nullptr,*history_state=nullptr,*history_toggle=nullptr,*history_clear=nullptr;
 static GpsHistoryData displayed_history;
 static lv_obj_t *signal_rows[GpsDetails::max_signals]{},*signal_labels[GpsDetails::max_signals]{},*signal_bars[GpsDetails::max_signals]{};
@@ -130,6 +132,8 @@ static void refresh_details(){
     if(d.accuracy_valid)snprintf(accuracy,sizeof(accuracy),"%.1f m",double(d.accuracy_m));
     const auto fix=gps_manager_fix();
     lv_label_set_text_fmt(details_summary,"%s | %s\nVisible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,fix.fresh(millis(),5000)),gps_fix_quality_text(fix.quality(millis())),visible,used,ttff,hdop,accuracy);
+    lv_label_set_text_fmt(orbit_label,"Orbit prediction: %s",gps_manager_orbit_enabled()?"ON":"OFF");
+    lv_label_set_text(orbit_status,orbit_save_failed?"Could not save preference":gps_manager_orbit_status());
     lv_label_set_text_fmt(aid_label,"Offline aid: %s",gps_manager_aiding_enabled()?"ON":"OFF");
     lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nOffline aid: %s",
         (unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
@@ -216,6 +220,14 @@ static void show_details(){
         auto* aid=lv_button_create(details_screen);lv_obj_set_width(aid,lv_pct(100));
         aid_label=lv_label_create(aid);lv_obj_center(aid_label);
         lv_obj_add_event_cb(aid,[](lv_event_t*){gps_manager_set_aiding(!gps_manager_aiding_enabled());refresh_details();},LV_EVENT_CLICKED,nullptr);
+        auto* orbit=lv_button_create(details_screen);lv_obj_set_width(orbit,lv_pct(100));
+        orbit_label=lv_label_create(orbit);lv_obj_center(orbit_label);
+        orbit_status=lv_label_create(details_screen);lv_obj_set_width(orbit_status,lv_pct(100));
+        lv_obj_set_style_text_font(orbit_status,&lv_font_montserrat_14,0);
+        lv_obj_add_event_cb(orbit,[](lv_event_t*){
+            orbit_save_failed=!gps_manager_set_orbit(!gps_manager_orbit_enabled());
+            refresh_details();
+        },LV_EVENT_CLICKED,nullptr);
         details_summary=lv_label_create(details_screen);lv_obj_set_width(details_summary,lv_pct(100));
         auto* note=lv_label_create(details_screen);lv_obj_set_width(note,lv_pct(100));
         lv_label_set_text(note,"Signal strength (dB-Hz)\nStrongest 16 reported signals; -- if unavailable");

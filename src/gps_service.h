@@ -1,6 +1,11 @@
 #pragma once
 #include <stdint.h>
 #include "gps_nmea_diagnostics.h"
+#include "gps_orbit.h"
+// UI only, never starts the receiver. Readback is scoped to this request.
+gps_orbit::Send gps_service_set_orbit(bool on);
+gps_orbit::Reply gps_service_orbit_reply();
+void gps_service_cancel_orbit_query();
 // UI owns power and UART begin/end; stop the session BEFORE driver teardown.
 // Worker reads/parses the active UART and publishes immutable fixes.
 void gps_service_init();

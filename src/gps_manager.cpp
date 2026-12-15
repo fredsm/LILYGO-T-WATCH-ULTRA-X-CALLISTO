@@ -37,7 +37,82 @@ bool cooldown_loaded=false;
 bool aid_loaded=false,aid_enabled=false,aid_pending=false;
 uint32_t aid_started=0,aid_attempt=0; // Start of the current physical receiver session.
 const char* aid_state="Not attempted";
-void load_aid(){if(aid_loaded)return;aid_loaded=true;Preferences p;if(p.begin("gps-power",true)){aid_enabled=p.getUInt("offline-aid",0)==1;p.end();}}
+bool orbit_enabled=false;
+enum class OrbitStage { Idle, Deferred, Pending, Readback };
+OrbitStage orbit_stage=OrbitStage::Idle;
+uint32_t orbit_started=0,orbit_attempt=0;
+const char* orbit_state="Off";
+void load_aid(){
+    if(aid_loaded)return;
+    aid_loaded=true;
+    Preferences p;
+    if(p.begin("gps-power",true)){
+        aid_enabled=p.getUInt("offline-aid",0)==1;
+        orbit_enabled=p.getUInt("orbit",0)==1;
+        p.end();
+    }
+    if(orbit_enabled)orbit_state="Next GPS start";
+}
+void schedule_orbit(uint32_t now){
+    gps_service_cancel_orbit_query();
+    orbit_started=now;
+    orbit_attempt=0;
+    orbit_stage=OrbitStage::Pending;
+    orbit_state="Waiting for receiver";
+}
+void service_orbit(uint32_t now,bool can_send){
+    if(orbit_stage==OrbitStage::Idle)return;
+    if(orbit_stage==OrbitStage::Deferred){
+        if(can_send)schedule_orbit(now);
+        return;
+    }
+    const uint32_t elapsed=now-orbit_started;
+    if(orbit_stage==OrbitStage::Readback){
+        using gps_orbit::Reply;
+        const auto result=gps_service_orbit_reply();
+        if(result==Reply::None && elapsed<3000)return;
+        gps_service_cancel_orbit_query();
+        orbit_stage=OrbitStage::Idle;
+        switch(result){
+            case Reply::On:orbit_state="Receiver confirmed ON";break;
+            case Reply::Off:orbit_state="Receiver confirmed OFF";break;
+            case Reply::Rejected:orbit_state="Receiver rejected request";break;
+            default:orbit_state="No receiver confirmation";break;
+        }
+        return;
+    }
+    // A tool may relinquish GPS before its first startup check. Wait for
+    // another user of the warm receiver without extending its cooldown.
+    if(!can_send && !orbit_attempt){
+        orbit_stage=OrbitStage::Deferred;
+        orbit_state="Next GPS use";
+        return;
+    }
+    if(elapsed>10000){
+        orbit_stage=OrbitStage::Idle;
+        orbit_state="Request expired";
+        return;
+    }
+    if(!can_send || elapsed-orbit_attempt<1000)return;
+    orbit_attempt=elapsed;
+#ifndef TWATCH_SIMULATOR
+    if(instance.gps.getModel()!="MIA-M10Q"){
+        orbit_stage=OrbitStage::Idle;
+        orbit_state="MIA-M10Q not identified";
+        return;
+    }
+#endif
+    using gps_orbit::Send;
+    const auto result=gps_service_set_orbit(orbit_enabled);
+    if(result==Send::Busy){orbit_state="UART busy";return;}
+    orbit_stage=OrbitStage::Idle;
+    if(result==Send::Sent){
+        orbit_stage=OrbitStage::Readback;
+        orbit_started=now;
+        orbit_state="Checking receiver";
+    }else if(result==Send::Partial)orbit_state="Incomplete UART write";
+    else orbit_state="Simulator only";
+}
 void service_aid(){
     if(!aid_pending)return;
     const uint32_t elapsed=millis()-aid_started;
@@ -79,6 +154,8 @@ void enable(){
     gps_history_begin();
     powered=true;
     load_aid();aid_pending=aid_enabled;aid_started=millis();aid_attempt=0;aid_state=aid_enabled?"Pending":"Disabled";
+    if(orbit_enabled)schedule_orbit(aid_started);
+    else orbit_state="Off";
     clock_screen_set_gps_active(true);
 }
 void disable(){
@@ -86,6 +163,8 @@ void disable(){
     reset_window();
     if(!powered)return;
     gps_history_tick(true);
+    orbit_stage=OrbitStage::Idle;
+    orbit_state=orbit_enabled?"Next GPS start":"Off";
     gps_service_session(false);
     instance.powerControl(POWER_GPS,false);
     Serial1.end();
@@ -155,7 +234,9 @@ void gps_manager_tick(){
         if(rail_ready())disable();
         return;
     }
-    if(allowed && (owners || power_stats.map_wait))service_aid();
+    const bool can_send=allowed && (owners || power_stats.map_wait);
+    if(can_send)service_aid();
+    service_orbit(now,can_send);
     if(allowed && uint32_t(now-checked_at)>=1000){
         checked_at=now;
         const auto fix=gps_manager_fix();
@@ -235,5 +316,20 @@ bool gps_manager_has_fix(){
 }
 
 bool gps_manager_aiding_enabled(){load_aid();return aid_enabled;}
-bool gps_manager_set_aiding(bool enabled){Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("offline-aid",enabled?1:0)==sizeof(uint32_t);p.end();if(ok){aid_loaded=true;aid_enabled=enabled;aid_pending=false;aid_state=enabled?"Enabled: next power cycle":"Disabled";}return ok;}
+bool gps_manager_set_aiding(bool enabled){load_aid();Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("offline-aid",enabled?1:0)==sizeof(uint32_t);p.end();if(ok){aid_loaded=true;aid_enabled=enabled;aid_pending=false;aid_state=enabled?"Enabled: next power cycle":"Disabled";}return ok;}
 const char* gps_manager_aiding_status(){return aid_state;}
+bool gps_manager_orbit_enabled(){load_aid();return orbit_enabled;}
+const char* gps_manager_orbit_status(){load_aid();return orbit_state;}
+bool gps_manager_set_orbit(bool enabled){
+    load_aid();
+    if(enabled==orbit_enabled)return true;
+    Preferences p;
+    if(!p.begin("gps-power",false))return false;
+    const bool ok=p.putUInt("orbit",enabled?1:0)==sizeof(uint32_t);
+    p.end();
+    if(!ok)return false;
+    orbit_enabled=enabled;
+    if(powered)schedule_orbit(millis());
+    else orbit_state=enabled?"Next GPS start":"Off";
+    return true;
+}

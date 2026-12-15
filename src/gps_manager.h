@@ -36,3 +36,7 @@ bool gps_manager_set_cooldown(uint32_t ms);
 bool gps_manager_aiding_enabled();
 bool gps_manager_set_aiding(bool enabled);
 const char* gps_manager_aiding_status();
+// AssistNow Autonomous uses the receiver's own broadcast orbit data.
+bool gps_manager_orbit_enabled();
+bool gps_manager_set_orbit(bool enabled);
+const char* gps_manager_orbit_status();

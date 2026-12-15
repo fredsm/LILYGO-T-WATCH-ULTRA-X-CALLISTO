@@ -342,6 +342,47 @@ Live snapshots include receiver GGA quality, GSA dimension, HDOP and GST horizon
 ## GPS-F6 receiver assistance (experimental)
 The Ultra documentation identifies u-blox MIA-M10Q. Pinned LilyGoLib b3df890 maps main GNSS power to BLDO1 and backup to LDO1/VRTC; POWER_GPS toggles BLDO1, not the backup rail. Actual backup retention across sleep/shutdown requires measurement. GPS Details offers an opt-in offline aid toggle (default off). On a new powered session, after one second and with an owner, the manager attempts one bounded MGA-INI UTC frame only for the model identified by LilyGoLib, using a GPS/NTP sync no older than six hours and 30 s uncertainty. It optionally sends a position hint from enabled GPS history no older than 15 minutes with a conservative uncertainty estimate of 1 km plus 100 m per second of age. If synchronized UTC or UART capacity is unavailable before transmission, the manager checks again at one-second intervals during the first ten seconds. It never repeats a partially sent frame. No network, reset, config writes or additional lease. UART sends are unconfirmed, not evidence of receiver acceptance. No host ephemeris export/import or online orbit download yet. Compare first fix and navigation-ready time over at least five trials each: retained session, short main-rail off, long off, aid off/on, same sky view. Never call a rail cycle a cold start without verifying backup data loss. Check OFF, lock and deep sleep; compare current draw and fix quality. References: LilyGoLib b3df890 src/GPS.cpp and src/LilyGoWatchUltra.cpp; u-blox M10 SPG interface description UBX-MGA-INI; MIA-M10Q integration manual UBX-21028173.
 
+## PM9 autonomous orbit prediction
+
+**GPS Details > Orbit prediction** controls AssistNow Autonomous on identified
+MIA-M10Q receivers. It defaults off. The watch stores the preference under
+gps-power/orbit in NVS. It works independently of Offline aid, location history,
+the phone, internet access and the Smart Power switch.
+
+The watch sets CFG-ANA-USE_ANA in receiver RAM only, then reads the same key
+back in the current session. It never changes the receiver's orbit error
+threshold or writes its flash. The receiver learns from broadcast ephemerides
+during ordinary GPS use. The first session with no learned data may see no
+benefit. A confirmed ON indicates the setting only. Orbit availability, use
+and retention across BLDO1 power cycles are separate hardware questions.
+
+The manager waits at least one second after startup or an active toggle.
+It retries a busy UART at most once a second within a ten-second window.
+A partial write ends the attempt. The normal GPS reader checks the UBX
+response, including key, layer, value and checksum. After three seconds
+without a reply the status becomes unconfirmed. No extra power claim,
+shutdown delay, periodic poll or synthetic fix is introduced.
+
+### Watch validation
+
+1. Enable prediction with GPS Off. Confirm no power or ownership change.
+2. Set GPS On outdoors. Verify receiver confirmation in GPS Details, then
+   toggle off and on and verify both readbacks. Check that NMEA updates
+   continue and that the backlog and checksum error counts remain stable.
+3. Allow ordinary open-sky reception before comparing repeated starts.
+   Keep Offline aid, location, sky view and time off consistent. Record both
+   time to first fix and navigation readiness, satellite count and current.
+4. Exercise Smart Power suspension, motion glance, explicit wake, and GPS
+   Off during readback. Verify confirmation resets on a new physical session
+   and prediction never delays GPS shutdown. Repeat after reboot.
+5. Compare several matched runs with prediction disabled and enabled. Check
+   backup-rail retention independently before attributing a faster start to
+   predicted orbits.
+
+References include the MIA-M10Q integration manual UBX-21028173 section
+3.12.4 and the M10 SPG 5.10 interface description UBX-21035062 sections
+3.10.4 and 3.10.5.
+
 ## PM9 GPS power saving
 
 The Smart Power details screen and Panel share the default-on save_gps

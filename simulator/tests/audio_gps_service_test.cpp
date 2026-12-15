@@ -1,6 +1,7 @@
 #include "../../src/audio_manager.h"
 #include "../../src/gps_snapshot.h"
 #include "../../src/gps_aiding.h"
+#include "../../src/gps_orbit.h"
 #include "../../src/gps_history_policy.h"
 #include "../../src/gps_nmea_diagnostics.h"
 #include <cstdio>
@@ -9,7 +10,40 @@
 #include <thread>
 #include <initializer_list>
 #define CHECK(x) do { if(!(x)) std::abort(); } while(0)
+constexpr bool orbit_vectors(){
+    using namespace gps_orbit;
+    uint8_t command[33]{};
+    request(true,command);
+    const uint8_t expected[]={
+        0xb5,0x62,6,0x8a,9,0,0,1,0,0,1,0,0x23,0x10,1,0xcf,0xc0,
+        0xb5,0x62,6,0x8b,8,0,0,0,0,0,1,0,0x23,0x10,0xcd,0xeb
+    };
+    for(unsigned i=0;i<sizeof(expected);++i)if(command[i]!=expected[i])return false;
+    request(false,command);
+    if(command[14]!=0 || command[15]!=0xce || command[16]!=0xbf)return false;
+    Decoder parser;
+    const uint8_t on[]={0xb5,0x62,6,0x8b,9,0,1,0,0,0,1,0,0x23,0x10,1,0xd0,0xcd};
+    const uint8_t off[]={0xb5,0x62,6,0x8b,9,0,1,0,0,0,1,0,0x23,0x10,0,0xcf,0xcc};
+    const uint8_t other[]={0xb5,0x62,6,0x8b,9,0,1,0,0,0,2,0,0x23,0x10,1,0xd1,0xd2};
+    const uint8_t nak[]={0xb5,0x62,5,0,2,0,6,0x8a,0x97,0xbc};
+    for(auto c:command)if(parser.feed(c)!=Reply::None)return false;
+    for(auto c:other)if(parser.feed(c)!=Reply::None)return false;
+    for(unsigned i=0;i<16;++i)if(parser.feed(on[i])!=Reply::None)return false;
+    if(parser.feed(0)!=Reply::None)return false; // checksum
+    for(unsigned i=0;i<8;++i)parser.feed(on[i]);
+    parser.reset(); // new receiver session
+    for(unsigned i=8;i<17;++i)if(parser.feed(on[i])!=Reply::None)return false;
+    Reply result=Reply::None;
+    for(auto c:nak)result=parser.feed(c);
+    if(result!=Reply::Rejected)return false;
+    for(auto c:off)result=parser.feed(c);
+    if(result!=Reply::Off)return false;
+    for(auto c:on)result=parser.feed(c);
+    return result==Reply::On;
+}
+static_assert(orbit_vectors(),"M10 orbit configuration and readback");
 int main(){
+    CHECK(orbit_vectors());
     tm utc{};utc.tm_year=126;utc.tm_mon=11;utc.tm_mday=15;uint8_t timeAid[32],posAid[28];
     CHECK(gps_aiding::time_frame(utc,timeAid)&&timeAid[0]==0xb5&&timeAid[6]==0x10&&timeAid[9]==0x80&&timeAid[10]==0xea&&timeAid[11]==7&&timeAid[22]==30);
     CHECK(gps_aiding::position_frame(35,-80,posAid)&&posAid[6]==1&&posAid[4]==20);
