@@ -82,25 +82,8 @@ char submitted_name[map_name_capacity]{};
 TileResult result;
 DirectoryCacheStats published_stats;
 uint32_t render_ms=0,parents=0;
-uint32_t credit_generation=0,credit_epoch=0;
-bool credit_valid=false;
-char credit[384]{};
-char credit_name[map_name_capacity]{};
-// Worker-only attribution cache, scoped to the media and map selection.
-struct CreditEntry {char path[scope_path_capacity]{};char text[384]{};};
-CreditEntry* credits=nullptr;unsigned credit_next=0;uint32_t credits_generation=0,credits_revision=0;
-void reset_credits(){std::free(credits);credits=nullptr;credit_next=0;}
-void append_credit(const char* path){
-    char text[384]{};
-    if(credits)for(unsigned i=0;i<8;++i)if(!std::strcmp(credits[i].path,path)){std::memcpy(text,credits[i].text,sizeof(text));goto have_credit;}
-    {StorageAccess lease;if(!lease||!read_map_attribution(text,sizeof(text),path,false))return;}
-    if(!credits){auto* p=storage_allocate(8*sizeof(CreditEntry));if(p){credits=static_cast<CreditEntry*>(p);for(unsigned i=0;i<8;++i)new(credits+i) CreditEntry{};}}
-    if(credits){auto& e=credits[credit_next++%8];std::snprintf(e.path,sizeof(e.path),"%s",path);std::memcpy(e.text,text,sizeof(text));}
-    have_credit:
-    if(!*text||std::strstr(result.attribution,text))return;
-    size_t used=std::strlen(result.attribution);if(used&&used+3<sizeof(result.attribution)){std::memcpy(result.attribution+used," | ",3);used+=3;}
-    if(used<sizeof(result.attribution)-1)std::snprintf(result.attribution+used,sizeof(result.attribution)-used,"%s",text);
-}
+// Archive attribution is not fetched in the offline tile rendering path.
+// Keep the explicit metadata reader available for source information.
 TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
     if(job.epoch!=epoch.load())return TileStatus::Cancelled;
     uint8_t* data=nullptr;size_t size=0;TileEncoding encoding=TileEncoding::PNG;TileStatus status;
@@ -119,7 +102,7 @@ TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
         if(!overlay&&status==TileStatus::Invalid)
             CALLISTO_LOG(ToolId::Map,Warning,MapDecodeFailed,millis()-start,job.key.z+1);
     }
-    std::free(data);if(status==TileStatus::Ready)append_credit(p.path);return status;
+    std::free(data);return status;
 }
 TileStatus scoped_tile(const Request& job){
     if(!spatial||!active_scope||index_generation!=job.generation||index_revision!=scope_revision.load())return TileStatus::Retry;
@@ -194,7 +177,6 @@ bool load(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Request))return false;
     const auto& job=*static_cast<const Request*>(payload);
     if(job.epoch!=epoch.load(std::memory_order_acquire))return true;
-    if(credits_generation!=job.generation||credits_revision!=scope_revision.load()){reset_credits();credits_generation=job.generation;credits_revision=scope_revision.load();}
     begin_pmtiles_cache(job.generation,submitted_session);
     if(!pmtiles_cache_stats().opens){render_ms=0;parents=0;}
     if(job.scoped){
@@ -213,10 +195,6 @@ bool load(const char*,const void* payload,size_t bytes){
     {
         StorageAccess lease;
         result.status=lease?read_offline_tile(job.key,data,size,&encoding,job.name):TileStatus::Retry;
-        if(lease&&(!credit_valid||credit_generation!=job.generation||credit_epoch!=job.epoch||std::strcmp(credit_name,job.name))){
-            read_map_attribution(credit,sizeof(credit),job.name);std::memcpy(credit_name,job.name,sizeof(credit_name));credit_generation=job.generation;credit_epoch=job.epoch;credit_valid=true;
-        }
-        if(lease)std::memcpy(result.attribution,credit,sizeof(credit));
     }
     if(result.status==TileStatus::Ready){
         if(job.epoch==epoch.load(std::memory_order_acquire))
@@ -245,7 +223,7 @@ void complete(bool ok){
     else if(ok && result.status==TileStatus::Retry) CALLISTO_LOG(ToolId::Map, Debug, MapTileRetry, millis()-tile_started,result.key.z+1);
     else if(ok && result.status==TileStatus::Ready) CALLISTO_LOG(ToolId::Map, Debug, Tile, millis()-tile_started);
     if(!ok)result.status=TileStatus::Cancelled;
-    if(submitted_session!=cache_session.load(std::memory_order_acquire)){clear_pmtiles_cache();reset_credits();}
+    if(submitted_session!=cache_session.load(std::memory_order_acquire)){clear_pmtiles_cache();}
     done.store(true,std::memory_order_release);
 }
 }
@@ -305,7 +283,7 @@ void cancel_tiles(){
     epoch.fetch_add(1,std::memory_order_acq_rel);
     TileResult discard;
     if(poll_tile(discard))std::free(discard.pixels);
-    if(!pending){clear_pmtiles_cache();reset_credits();}
+    if(!pending){clear_pmtiles_cache();}
 }
 void supersede_tile(){
     epoch.fetch_add(1,std::memory_order_acq_rel);
