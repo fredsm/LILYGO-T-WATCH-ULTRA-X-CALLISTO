@@ -7,6 +7,8 @@
 #include <cstring>
 #include "../../src/radio_control.h"
 #include "../../src/gps_manager.h"
+#include "../../src/gps_idle.h"
+#include "../../src/power_manager.h"
 #include "../../src/nfc_manager.h"
 #include "../../src/spi_bus_manager.h"
 #include "../../src/timezone.h"
@@ -41,6 +43,25 @@ lv_obj_t* find_label(lv_obj_t* o,const char* text){
 }
 }
 int main(){
+    // No stale, duplicate, poor or drifting fix may qualify as stationary.
+    GpsStationaryWindow window;
+    GpsSnapshot point;
+    point.valid=point.speed_valid=point.receiver_fix_known=point.hdop_valid=true;
+    point.satellites=7;point.receiver_quality=1;point.fix_type=3;point.hdop=1;
+    point.fix_ms=0xfffffff0u;
+    CHECK(!window.sample(point,point.fix_ms));
+    point.fix_ms+=1000;
+    CHECK(!window.sample(point,point.fix_ms) && window.elapsed()==1000);
+    CHECK(!window.sample(point,point.fix_ms+1000) && window.elapsed()==1000);
+    CHECK(!window.sample(point,point.fix_ms+5000) && !window.elapsed());
+    for(int i=0;i<90;++i){point.fix_ms+=1000;CHECK(!window.sample(point,point.fix_ms));}
+    point.lon+=0.0002;point.fix_ms+=1000;
+    CHECK(!window.sample(point,point.fix_ms) && !window.elapsed());
+    point.fix_ms+=1000;CHECK(!window.sample(point,point.fix_ms) && window.elapsed()==1000);
+    point.hdop=4;point.fix_ms+=1000;
+    CHECK(!window.sample(point,point.fix_ms) && !window.elapsed());
+    point.hdop=1;point.fix_ms+=1000;CHECK(!window.sample(point,point.fix_ms));
+    point.fix_ms+=6000;CHECK(!window.sample(point,point.fix_ms) && !window.elapsed());
     lv_init();auto* d=lv_display_create(410,502);
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(d,buffer.data(),nullptr,sizeof(buffer),LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -172,6 +193,48 @@ int main(){
     CHECK(set_mode(K::Gps,M::On)&&gps_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Survey));gps_manager_release(GpsClient::Survey);
     CHECK(gps_manager_powered());
+    // A manual-only receiver may rest, but must retain On and restore on
+    // new demand without waiting for the periodic radio reconciliation.
+    power_set_save_enabled(true);
+    gps_manager_smart_idle(true);
+    sim::hardware.gps_fix=true;sim::hardware.gps_speed=0;sim::hardware.satellites=8;
+    auto gps_seconds=[](int count){
+        while(count--){lv_tick_inc(1000);gps_manager_tick();}
+    };
+    gps_seconds(120);CHECK(gps_manager_powered());
+    sim::hardware.gps_speed=6;gps_seconds(1);
+    CHECK(!gps_manager_power_stats().stationary_ms);
+    sim::hardware.gps_speed=0;
+    CHECK(gps_manager_acquire(GpsClient::Track));
+    gps_seconds(125);CHECK(gps_manager_powered());
+    gps_manager_release(GpsClient::Track);
+    gps_seconds(121);radio_control_tick();
+    CHECK(!gps_manager_powered() && gps_manager_power_stats().suspended && radio_mode(K::Gps)==M::On);
+    screenoff();CHECK(power_motion_wake(millis()));gps_manager_tick();
+    CHECK(power_lifecycle_stats().motion_glance && !gps_manager_powered());
+    CHECK(gps_manager_acquire(GpsClient::Map) && gps_manager_powered());
+    gps_manager_release(GpsClient::Map);
+    screenon();gps_manager_smart_idle(true);
+    sim::hardware.gps_fix=false;gps_seconds(300);CHECK(gps_manager_powered());
+    gps_seconds(1);CHECK(gps_manager_power_stats().suspended);
+    gps_manager_smart_idle(false);gps_manager_tick();CHECK(gps_manager_powered());
+    gps_manager_smart_idle(true);gps_seconds(301);
+    CHECK(gps_manager_power_stats().suspended && set_mode(K::Gps,M::Off));
+    gps_manager_smart_idle(false);gps_manager_tick();
+    CHECK(!gps_manager_powered() && !gps_manager_owners());
+    CHECK(set_mode(K::Gps,M::Auto));
+    CHECK(gps_manager_acquire(GpsClient::Map));
+    gps_manager_pause_foreground();gps_seconds(119);
+    CHECK(gps_manager_powered() && gps_manager_power_stats().map_wait);
+    gps_seconds(1);CHECK(!gps_manager_powered());
+    gps_manager_resume_foreground();CHECK(gps_manager_powered());
+    gps_manager_pause_foreground();sim::hardware.gps_fix=true;gps_seconds(1);
+    CHECK(gps_manager_cooldown_remaining() && gps_manager_power_stats().measured);
+    gps_manager_resume_foreground();
+    CHECK(gps_manager_has_owner(GpsClient::Map) && !gps_manager_cooldown_remaining());
+    gps_manager_release(GpsClient::Map);
+    power_set_save_enabled(false);
+    CHECK(set_mode(K::Gps,M::On)&&gps_manager_powered());
     CHECK(spi_bus_lifecycle_begin());
     CHECK(set_mode(K::Nfc,M::On)&&!nfc_reader_powered());
     spi_bus_lifecycle_end();pump();CHECK(nfc_reader_manual_powered());

@@ -1,13 +1,17 @@
 #include "diagnostic_log.h"
 #include "gps_manager.h"
 #include "gps_service.h"
+#include "gps_idle.h"
+#include "i2c_bus_manager.h"
 #include "gps_history.h"
 #include "tool_policy.h"
 #include "radio_manager.h"
 #include "power_manager.h"
+#include "pin_lock_screen.h"
 #include <Preferences.h>
 #include <LilyGoLib.h>
 #include <math.h>
+#include <initializer_list>
 #include "gps_aiding.h"
 #include "timezone.h"
 void clock_screen_set_gps_active(bool active);
@@ -15,10 +19,23 @@ void clock_screen_set_gps_active(bool active);
 namespace {
 uint32_t owners=0,paused=0;
 bool powered=false,cooling=false;
+GpsStationaryWindow stationary;
+GpsPowerStats power_stats;
+bool saving=false,monitoring=false,session_fixed=false,signal_timeout=false;
+uint32_t checked_at=0,signal_at=0;
+constexpr uint32_t map_budget=120000,signal_budget=300000;
+void reset_window(){monitoring=false;stationary.reset();}
+bool rail_ready(){
+#ifdef TWATCH_SIMULATOR
+    return true;
+#else
+    return i2c_bus_ready(0x34);
+#endif
+}
 uint32_t released_at=0,cooldown_ms=60000;
 bool cooldown_loaded=false;
 bool aid_loaded=false,aid_enabled=false,aid_pending=false;
-uint32_t aid_started=0;
+uint32_t aid_started=0; // Start of the current physical receiver session.
 const char* aid_state="Not attempted";
 void load_aid(){if(aid_loaded)return;aid_loaded=true;Preferences p;if(p.begin("gps-power",true)){aid_enabled=p.getUInt("offline-aid",0)==1;p.end();}}
 void service_aid(){
@@ -42,7 +59,11 @@ void service_aid(){
 void load_cooldown(){if(cooldown_loaded)return;cooldown_loaded=true;Preferences p;if(p.begin("gps-power",true)){auto v=p.getUInt("idle-ms",60000);p.end();if(v<=300000)cooldown_ms=v;}}
 uint32_t client_mask(GpsClient c){return unsigned(c)<unsigned(GpsClient::Count)?1u<<unsigned(c):0;}
 void enable(){
-    cooling=false;if(powered)return;
+    cooling=false;power_stats.map_wait=false;
+    if(powered)return;
+    if(power_stats.suspended)++power_stats.restores;
+    power_stats.suspended=false;
+    session_fixed=false;checked_at=millis()-1000;reset_window();
     Serial1.end();
 #ifndef TWATCH_SIMULATOR
     Serial1.setRxBufferSize(1024);
@@ -55,7 +76,9 @@ void enable(){
     clock_screen_set_gps_active(true);
 }
 void disable(){
-    cooling=false;aid_pending=false;if(!powered)return;
+    cooling=false;aid_pending=false;power_stats.map_wait=false;
+    reset_window();
+    if(!powered)return;
     gps_history_tick(true);
     gps_service_session(false);
     instance.powerControl(POWER_GPS,false);
@@ -77,14 +100,19 @@ bool gps_manager_acquire(GpsClient c){
         default:break;
     }
     if(child&&!tool_policy_enabled(child))return false;
-    if(owners&b)return true;
-    const bool first=!owners;owners|=b;
-    if(first)enable();
+    if((owners&b) && powered)return true;
+    if(power_stats.suspended && !rail_ready())return false;
+    owners|=b;
+    paused&=~b;
+    reset_window();
+    enable();
     CALLISTO_LOG(ToolId::Gps, Debug, GpsClaim);
     return true;
 }
 void gps_manager_release(GpsClient c){
     const auto b=client_mask(c);paused&=~b;
+    if(c==GpsClient::Map && power_stats.map_wait)disable();
+    if(c==GpsClient::Manual)power_stats.suspended=false;
     if(!(owners&b))return;
     owners&=~b;if(!owners){
         load_cooldown();
@@ -92,21 +120,89 @@ void gps_manager_release(GpsClient c){
         else disable();
     }
 }
-void gps_manager_force_off(){paused=0;owners=0;disable();}
+void gps_manager_force_off(){paused=0;owners=0;power_stats.suspended=false;disable();}
+void gps_manager_smart_idle(bool value){
+    if(saving!=value){saving=value;reset_window();}
+}
+GpsPowerStats gps_manager_power_stats(){
+    auto s=power_stats;
+    s.stationary_ms=stationary.elapsed();
+    s.state=s.suspended?(signal_timeout?"Suspended (no fix)":"Suspended (stationary)"):
+        !powered?"Off":s.map_wait?(cooling?"Maps warm":"Maps acquiring"):cooling?"Warm retention":
+        monitoring?"Checking movement":session_fixed?"Active":"Acquiring";
+    return s;
+}
 void gps_manager_tick(){
-    if(powered&&owners&&radio_mode_allows(RadioKind::Gps)&&!radio_manager_stats().suspended&&!power_shutting_down())service_aid();
-    if(cooling&&!owners&&(uint32_t(millis()-released_at)>=cooldown_ms||!radio_mode_allows(RadioKind::Gps)||!tool_policy_enabled("GPS")||radio_manager_stats().suspended||power_screen_off()||power_screen_locked()||power_shutting_down()))disable();
+    if(!powered && (!power_stats.suspended || saving))return;
+    const auto now=millis();
+    // The UI calls this every pass. Only inspect a live fix once per second.
+    if(powered && owners && !aid_pending && uint32_t(now-checked_at)<1000)return;
+    const bool allowed=radio_mode_allows(RadioKind::Gps) && tool_policy_enabled("GPS") &&
+                       !radio_manager_stats().suspended && !power_shutting_down();
+    if(power_stats.suspended){
+        if(allowed && owners==client_mask(GpsClient::Manual) && rail_ready())enable();
+        return;
+    }
+    if(power_stats.map_wait && (!allowed || saving || !power_save_enabled() || !power_options().gps ||
+       !tool_policy_enabled("tool:gps/map") || power_screen_locked() || pin_lock_active() || !cooldown_ms ||
+       (cooling?uint32_t(now-released_at)>=cooldown_ms:uint32_t(now-aid_started)>=map_budget))){
+        if(rail_ready())disable();
+        return;
+    }
+    if(allowed && (owners || power_stats.map_wait))service_aid();
+    if(allowed && uint32_t(now-checked_at)>=1000){
+        checked_at=now;
+        const auto fix=gps_manager_fix();
+        const bool ready=fix.navigation_ready(now);
+        if(ready && !session_fixed){
+            session_fixed=true;power_stats.measured=true;
+            power_stats.last_fix_ms=uint32_t(now-aid_started);
+        }
+        if(power_stats.map_wait && ready && !cooling){cooling=true;released_at=now;}
+        // Manual alone can be suspended. Every tool, including Track and
+        // opted-in Mesh, has priority for its entire lease.
+        if(saving && owners==client_mask(GpsClient::Manual)){
+            if(!monitoring){monitoring=true;signal_at=now;}
+            if(ready)signal_at=now;
+            const bool still=stationary.sample(fix,now);
+            const bool lost=uint32_t(now-signal_at)>=signal_budget;
+            if((still || lost) && rail_ready()){
+                signal_timeout=lost;
+                disable();power_stats.suspended=true;++power_stats.suspensions;
+                return;
+            }
+        }else reset_window();
+    }
+    if(cooling && !power_stats.map_wait && !owners &&
+       (uint32_t(now-released_at)>=cooldown_ms || !allowed || power_screen_off() || power_screen_locked()))
+        disable();
 }
 uint32_t gps_manager_cooldown_remaining(){if(!cooling||owners)return 0;auto elapsed=uint32_t(millis()-released_at);return elapsed<cooldown_ms?cooldown_ms-elapsed:0;}
 uint32_t gps_manager_cooldown_setting(){load_cooldown();return cooldown_ms;}
 bool gps_manager_set_cooldown(uint32_t ms){if(ms>300000)return false;Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("idle-ms",ms)==sizeof(uint32_t);p.end();if(ok){cooldown_loaded=true;cooldown_ms=ms;gps_manager_tick();}return ok;}
 void gps_manager_pause_foreground(){
     const auto mask=client_mask(GpsClient::Car)|client_mask(GpsClient::Map)|client_mask(GpsClient::Waypoints);
-    paused=owners&mask;owners&=~mask;if(!owners)disable();
+    paused|=owners&mask;owners&=~mask;
+    if(owners)return;
+    load_cooldown();
+    // Keep the existing Maps acquisition alive across a short screen blank.
+    // Never start a receiver just because the display went dark.
+    if((paused&client_mask(GpsClient::Map)) && powered && !pin_lock_active() &&
+       power_save_enabled() && power_options().gps && cooldown_ms && !saving &&
+       radio_mode(RadioKind::Gps)==RadioMode::Auto && !power_shutting_down()){
+        if(gps_manager_has_fix()){
+            cooling=true;released_at=millis();power_stats.map_wait=true;return;
+        }
+        if(!session_fixed && uint32_t(millis()-aid_started)<map_budget){
+            power_stats.map_wait=true;return;
+        }
+    }
+    disable();
 }
 void gps_manager_resume_foreground(){
     const auto mask=paused;paused=0;if(!mask||!tool_policy_enabled("GPS")||!radio_mode_allows(RadioKind::Gps)||radio_manager_stats().suspended)return;
-    const bool first=!owners;owners|=mask;if(first)enable();
+    for(auto client:{GpsClient::Car,GpsClient::Map,GpsClient::Waypoints})
+        if(mask&client_mask(client))gps_manager_acquire(client);
 }
 bool gps_manager_powered(){return powered;}
 bool gps_manager_has_owner(GpsClient c){return (owners&client_mask(c))!=0;}
@@ -119,7 +215,9 @@ GpsSnapshot gps_manager_fix(){
 #ifdef TWATCH_SIMULATOR
     GpsSnapshot f;
     f.valid=gps_manager_powered()&&instance.gps.location.isValid();
-    if(f.valid){f.lat=instance.gps.location.lat();f.lon=instance.gps.location.lng();f.fix_ms=millis();f.satellites=instance.gps.satellites.value();f.altitude_valid=true;f.altitude_m=instance.gps.altitude.meters();f.speed_valid=true;f.speed_kmph=instance.gps.speed.kmph();f.course_valid=true;f.course_deg=instance.gps.course.deg();}
+    if(f.valid){
+        f.receiver_fix_known=true;f.receiver_quality=1;f.fix_type=3;f.hdop_valid=true;f.hdop=1;
+        f.lat=instance.gps.location.lat();f.lon=instance.gps.location.lng();f.fix_ms=millis();f.satellites=instance.gps.satellites.value();f.altitude_valid=true;f.altitude_m=instance.gps.altitude.meters();f.speed_valid=true;f.speed_kmph=instance.gps.speed.kmph();f.course_valid=true;f.course_deg=instance.gps.course.deg();}
     return f;
 #else
     return gps_snapshot();

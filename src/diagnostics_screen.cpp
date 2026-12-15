@@ -6,6 +6,7 @@
 #include "wifi_radio_screen.h"
 #include "bluetooth_screen.h"
 #include "gps_screen.h"
+#include "gps_manager.h"
 #include "lora_screen.h"
 #include "diagnostics_screen.h"
 #include "crash_history.h"
@@ -185,7 +186,12 @@ void refresh() {
         radio_failure_name(r.last_failure),r.last_stage,(unsigned long)r.last_error,
         (unsigned long)(r.failure_free/1024),(unsigned long)(r.failure_largest/1024),boot_recovery_description(),boot_risk_previous());
     const auto g=gps_service_stats();
-    report_format(gps,"Parser: %s\nBytes: %lu | Sentences: %lu\nBacklog peak: %lu B | Full reads: %lu",
+    const auto gps_power=gps_manager_power_stats();
+    char fix_time[32]="Not measured";
+    if(gps_power.measured)snprintf(fix_time,sizeof(fix_time),"%lu ms",(unsigned long)gps_power.last_fix_ms);
+    report_format(gps,"%s | Stationary: %lu s\nSuspends / restores: %lu / %lu\nLast time to navigation fix: %s\nParser: %s\nBytes: %lu | Sentences: %lu\nBacklog peak: %lu B | Full reads: %lu",
+        gps_power.state,(unsigned long)(gps_power.stationary_ms/1000),(unsigned long)gps_power.suspensions,
+        (unsigned long)gps_power.restores,fix_time,
         g.worker?"Worker":"Fallback / simulated",(unsigned long)g.bytes,(unsigned long)g.sentences,
         (unsigned long)g.backlog_peak,(unsigned long)g.saturated_reads);
     const auto au=audio_stats();
@@ -209,8 +215,8 @@ void refresh() {
     char retry[24]="None";
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     const auto movement=motion_stats();
-    report_format(motion_report,"%s\nInterrupt arms: %lu | Failures: %lu\nMotion events: %lu | During sleep: %lu",
-        movement.profile,(unsigned long)movement.arms,(unsigned long)movement.failures,
+    report_format(motion_report,"%s\nGlances: %lu\nInterrupt arms: %lu | Failures: %lu\nMotion events: %lu | During sleep: %lu",
+        movement.profile,(unsigned long)p.motion_glances,(unsigned long)movement.arms,(unsigned long)movement.failures,
         (unsigned long)movement.events,(unsigned long)movement.sleep_events);
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
         "\nNFC: %s | %s"
@@ -421,7 +427,7 @@ void create() {
     label(body,"GPS SERVICE",true);gps=label(body,"");
     label(body,"AUDIO SERVICE",true);audio=label(body,"");
     label(body,"POWER LIFECYCLE",true);power=label(body,"");
-    label(body,"MOTION WAKE",true);motion_report=label(body,"");
+    label(body,"MOTION SCREEN ON",true);motion_report=label(body,"");
     label(body,"MEMORY",true);memory=label(body,"");
     auto* details=lv_button_create(body);lv_obj_set_size(details,lv_pct(100),44);
     auto* details_label=lv_label_create(details);lv_label_set_text(details_label,"Memory Details");lv_obj_center(details_label);

@@ -46,7 +46,7 @@ inline void plan_daily_alarm(WakePlan& plan,int hour,int minute,int second,
 }
 struct PowerOptions {
     uint32_t minutes=15;
-    bool polling=true, wifi=true, bluetooth=true, adaptive_cpu=false, nfc=true;
+    bool polling=true, wifi=true, bluetooth=true, adaptive_cpu=false, nfc=true, gps=true;
     static constexpr bool valid(uint32_t m){
         return m==5 || m==15 || m==30 || m==60;
     }
@@ -86,6 +86,8 @@ struct IdleSleepPolicy {
 };
 struct BatteryPoint {uint32_t at=0; int percent=-1; bool charging=false;};
 struct PowerLifecycleStats {
+    bool motion_glance=false;
+    uint32_t motion_glances=0;
     BatteryPoint history[8]{};
     unsigned history_count=0;
     WakePlan next{};
@@ -124,7 +126,7 @@ public:
     static constexpr uint32_t idle_grace_ms=5000;
     PowerMode mode() const {return stats_.mode;}
     void saving(bool active,uint32_t now);
-    void screen(bool off,uint32_t now);
+    void screen(bool off,uint32_t now,bool glance=false);
     bool idle_due(uint32_t now) const;
     void idle_blocked(uint32_t blockers){if(stats_.stage==PowerStage::ScreenOff){stats_.blockers=blockers;stats_.last_idle_blockers=blockers;}}
     PowerStage stage() const {return stats_.stage;}

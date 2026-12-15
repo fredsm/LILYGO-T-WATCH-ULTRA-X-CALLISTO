@@ -188,7 +188,7 @@ PanelReply status(){
     number(s,"brightness",settings_get_brightness());number(s,"screenoff_ms",power_get_screenoff_timeout());
     field(s,"power_mode",power_mode_name(power_mode()));
     number(s,"autolock_ms",power_get_autolock_timeout());flag(s,"internet",network_access_enabled());
-    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference","powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
+    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference","powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
     flag(s,"wifi_autoconnect",wifi_creds_autoconnect_enabled());
     field(s,"vault_storage",record_mirror::vault_store().status());field(s,"idwallet_storage",record_mirror::wallet_store().status());
     auto vs=record_mirror::vault_store().last_sync(),ws=record_mirror::wallet_store().last_sync();
@@ -306,7 +306,15 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"ble_link_retry_ms",link.retry_ms);
         flag(s,"ble_link_pending",link.pending);
         const auto movement=motion_stats();
+        const auto gps_power=gps_manager_power_stats();
+        field(s,"gps_power_state",gps_power.state);
+        number(s,"gps_stationary_ms",gps_power.stationary_ms);
+        number(s,"gps_suspensions",gps_power.suspensions);
+        number(s,"gps_restores",gps_power.restores);
+        if(gps_power.measured)number(s,"gps_last_navigation_ms",gps_power.last_fix_ms);
         field(s,"motion_profile",movement.profile);
+        flag(s,"motion_glance",power.motion_glance);
+        number(s,"motion_glances",power.motion_glances);
         number(s,"motion_arms",movement.arms);
         number(s,"motion_arm_failures",movement.failures);
         number(s,"motion_events",movement.events);

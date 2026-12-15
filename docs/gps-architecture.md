@@ -341,3 +341,30 @@ Live snapshots include receiver GGA quality, GSA dimension, HDOP and GST horizon
 
 ## GPS-F6 receiver assistance (experimental)
 The Ultra documentation identifies u-blox MIA-M10Q. Pinned LilyGoLib b3df890 maps main GNSS power to BLDO1 and backup to LDO1/VRTC; POWER_GPS toggles BLDO1, not the backup rail. Actual backup retention across sleep/shutdown requires measurement. GPS Details offers an opt-in offline aid toggle (default off). On a new powered session, after one second and with an owner, the manager attempts one bounded MGA-INI UTC frame only for the model identified by LilyGoLib, using a GPS/NTP sync no older than six hours and 30 s uncertainty. It optionally sends a position hint from enabled GPS history no older than 15 minutes with 100 km uncertainty. No network, reset, config writes or additional lease. UART sends are unconfirmed, not evidence of receiver acceptance. No host ephemeris export/import or online orbit download yet. Compare first fix and navigation-ready time over at least five trials each: retained session, short main-rail off, long off, aid off/on, same sky view. Never call a rail cycle a cold start without verifying backup data loss. Check OFF, lock and deep sleep; compare current draw and fix quality. References: LilyGoLib b3df890 src/GPS.cpp and src/LilyGoWatchUltra.cpp; u-blox M10 SPG interface description UBX-MGA-INI; MIA-M10Q integration manual UBX-21028173.
+
+## PM9 GPS power saving
+
+The Smart Power details screen and Panel share the default-on save_gps
+option. While saving, a Manual claim alone can suspend the main receiver
+rail after 120 seconds of consecutive good 3D fixes. Samples must have HDOP
+at most 2, speed at most 1.5 km/h and displacement within 15 m of a fixed
+anchor. Reported accuracy must be within 15 m when available. Missing or
+weak samples and gaps of 5 seconds reset the window. Five minutes without
+a navigation-ready fix is a separate acquisition timeout, never evidence
+that the watch is stationary. The anchor stays in RAM.
+
+All active tool leases veto suspension. A suspended Manual claim preserves
+On and the receiver stays off during a wrist glance. User interaction,
+leaving Smart Power or a fresh allowed tool request restores it. There is
+no periodic GPS wake to test movement. Use Track Logger for continuous
+positions. Off cancels all claims and pending restoration.
+
+Before the Smart Power deadline, Auto Maps may finish its initial acquisition
+after screen blanking for up to 120 seconds from receiver start. A usable
+fix starts the existing warm retention timer (60 seconds by default). With
+a live fix on blanking the timer starts immediately. Reopening Maps reuses
+the live session. Exit, PIN lock, Smart Power activation, disabled retention
+or a blocked tool ends this exception. No location is treated as live across
+a power cycle. Optional M10 aiding remains opt-in. Diagnostics counts
+suspensions and restorations and retains the time to the last successful
+navigation-ready fix without storing coordinates.

@@ -31,7 +31,7 @@ void power_init();
 void power_panel_changed(); // UI task, after publishing session start or stop
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init
 void power_note_activity(uint32_t now);
-// Merge LVGL input age without replacing newer button/motion activity.
+// Merge LVGL input age without replacing newer button activity.
 bool power_note_display_activity(uint32_t now, uint32_t inactive_ms);
 constexpr uint32_t POWER_DEFAULT_SCREENOFF_MS = 60000;
 constexpr uint32_t POWER_DEFAULT_AUTOLOCK_MS = 300000;

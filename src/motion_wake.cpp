@@ -3,6 +3,7 @@
 #ifndef TWATCH_SIMULATOR
 #include <initializer_list>
 #include <bosch/BoschSensorDataHelper.hpp>
+#include <bosch/bhy2.h>
 #include "i2c_bus_manager.h"
 #endif
 
@@ -31,7 +32,16 @@ void motion_event(uint8_t,uint8_t*,uint32_t,uint64_t*,void*){
     // SensorLib dispatches FIFO callbacks from the UI task, not the GPIO ISR.
     record_event();
 }
+bool irq_high(){return digitalRead(SENSOR_INT)==HIGH;}
+void drain_fifo(){instance.sensor.update();}
 bool arm_event(){
+    // Check the physical interrupt path as well as virtual sensor support.
+    // SensorLib's convenience getter returns defaults on read failure.
+    auto* device=instance.sensor.getHandler();
+    uint8_t control=0;
+    if(!device || bhy2_get_host_interrupt_ctrl(&control,device)!=BHY2_OK)return false;
+    if(control & (BHY2_ICTL_ACTIVE_LOW | BHY2_ICTL_EDGE |
+                  BHY2_ICTL_DISABLE_FIFO_W | BHY2_ICTL_DISABLE_FIFO_NW))return false;
     if(registered){
         if(instance.sensor.configure(selected,1,0))return true;
         instance.sensor.removeResultEvent(selected,motion_event);
@@ -64,7 +74,13 @@ bool configure_stream(unsigned hz){
     return false;
 }
 #else
-bool available=true;
+bool available=true, line_high=false, queued_motion=false;
+bool irq_high(){return line_high;}
+void drain_fifo(){
+    line_high=false;
+    if(queued_motion)record_event();
+    queued_motion=false;
+}
 bool bus_ready(){return true;}
 bool arm_event(){return available;}
 bool disarm_event(){return true;}
@@ -154,6 +170,14 @@ void motion_set_idle(bool saving,uint32_t now){
 
 bool motion_sample(uint32_t now,bool blank){
     if(!enabled)return false;
+    // LilyGo normally services a rising edge in instance.loop(). GPIO8 is
+    // level-latched, so an edge missed during RTC handover or I2C recovery
+    // may leave the line high indefinitely. Never treat the level as motion.
+    static uint32_t last_drain=0;
+    if(armed && !detected && irq_high() && uint32_t(now-last_drain)>=100 && bus_ready()){
+        last_drain=now;
+        drain_fifo();
+    }
     if(take_event())return true;
 #ifndef TWATCH_SIMULATOR
     if(!rate || !accel || !accel->hasUpdated())return false;
@@ -164,13 +188,22 @@ bool motion_sample(uint32_t now,bool blank){
 }
 
 bool motion_requires_polling(){
-    return stream_retry || detected || (enabled && idle && !armed);
+    return stream_retry || detected || (armed && irq_high()) || (enabled && idle && !armed);
 }
 
 bool motion_prepare_sleep(){
     if(!enabled)return true;
     if(detected || !bus_ready())return false;
-    if(arm(millis()))return true;
+    if(arm(millis())){
+        if(!irq_high() && !detected)return true;
+        // Manual sleep may have just borrowed the sensor. Service a pending
+        // event before restoring its normal profile on this early exit.
+        if(!idle){
+            if(irq_high() && bus_ready())drain_fifo();
+            motion_cancel_sleep();
+        }
+        return false;
+    }
     stream(idle?5:10,millis());
     return false;
 }
@@ -182,10 +215,8 @@ void motion_cancel_sleep(){
 
 bool motion_finish_sleep(){
     if(!enabled)return false;
-#ifndef TWATCH_SIMULATOR
     // GPIO8 is shared. Only a matching FIFO callback counts as movement.
-    if(armed && bus_ready())instance.sensor.update();
-#endif
+    if(armed && bus_ready())drain_fifo();
     const bool moved=take_event();
     if(moved)++stats.sleep_events;
     // Manual sleep outside Smart Power only borrowed the interrupt.
@@ -203,5 +234,6 @@ MotionStats motion_stats(){
 #ifdef TWATCH_SIMULATOR
 void motion_sim_available(bool value){available=value;}
 void motion_sim_event(){record_event();}
+void motion_sim_latched_irq(bool motion){line_high=true;queued_motion=motion;}
 bool motion_sim_pending(){return detected;}
 #endif

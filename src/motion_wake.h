@@ -47,6 +47,7 @@ void motion_cancel_sleep();
 #ifdef TWATCH_SIMULATOR
 void motion_sim_available(bool available);
 void motion_sim_event();
+void motion_sim_latched_irq(bool motion);
 bool motion_sim_pending();
 #else
 void clock_motion_brighten();

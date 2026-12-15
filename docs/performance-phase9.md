@@ -32,9 +32,9 @@ are retained. No peripheral is restarted merely because the CPU wakes.
 
 Idle eligibility is intentionally conservative: active radio controllers
 or jobs, audio, GPS, LoRa, NFC, onboarding, pending storage, USB/VBUS,
-alerts, imminent or unsafe deadlines, unavailable motion interrupts with Motion Wake on, QSPI, I2C, SPI or a pending PMU
+alerts, imminent or unsafe deadlines, unavailable motion interrupts with Motion Screen On enabled, QSPI, I2C, SPI or a pending PMU
 IRQ veto sleep. When blocked, normal screen-off behavior continues;
-eligibility is rechecked every 500 ms. Motion Wake can use the BHI260AP interrupt for light sleep. Saved WiFi auto-connect may prevent entry. Screen Off set to Never disables only the display timer. Power Saving still blanks the display at its configured idle deadline when enabled.
+eligibility is rechecked every 500 ms. Motion Screen On can use the BHI260AP interrupt for light sleep. Saved WiFi auto-connect may prevent entry. Screen Off set to Never disables only the display timer. Power Saving still blanks the display at its configured idle deadline when enabled.
 
 Before sleep, audio/radio/storage admission is closed and a nonblocking
 SPI lifecycle reservation is acquired. Diagnostics and the CPU sampling
@@ -96,7 +96,7 @@ Watch acceptance (pending):
   enable Smart Power Save Mode, wait for 15 idle minutes and confirm light sleep and short key wake,
   repeated cycles, brightness, touch and SD/GPS state.
 - Verify screen-off-only operation while GPS, radio, chime, timer,
-  alarm/snooze or USB is active. Repeat with Motion Wake enabled to check wrist wake.
+  alarm/snooze or USB is active. Repeat with Motion Screen On enabled to check wrist wake.
 - Power off during storage and audio work; confirm drained data and safe
   device shutdown. Verify touch and charging cannot wake deep sleep, short Power/Back taps are rejected, and a three-second hold of either button boots normally.
 - Review Diagnostics and measure actual screen-off, light-sleep and

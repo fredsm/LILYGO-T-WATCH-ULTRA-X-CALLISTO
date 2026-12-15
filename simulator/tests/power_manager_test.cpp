@@ -89,6 +89,19 @@ int main() {
     CHECK(motion_prepare_sleep() && !motion_finish_sleep());
     CHECK(motion_prepare_sleep() && !motion_finish_sleep());
     CHECK(motion_stats().arms==arms);
+    // A latched level without a new edge blocks re-entry but only a matching
+    // FIFO event can wake the screen. Retry reads are rate limited.
+    motion_sim_latched_irq(false);
+    CHECK(motion_requires_polling() && !motion_prepare_sleep());
+    CHECK(!motion_sample(100,true) && !motion_requires_polling());
+    motion_sim_latched_irq(true);
+    CHECK(!motion_sample(199,true) && motion_requires_polling());
+    CHECK(motion_sample(200,true) && !motion_requires_polling());
+    CHECK(motion_prepare_sleep());
+    motion_sim_latched_irq(false);CHECK(!motion_finish_sleep());
+    CHECK(motion_prepare_sleep());
+    motion_sim_latched_irq(true);CHECK(motion_finish_sleep());
+    CHECK(!motion_sample(300,true) && motion_stats().arms==arms);
     motion_sim_event();
     CHECK(motion_requires_polling() && !motion_prepare_sleep());
     CHECK(motion_sample(0,true) && !motion_sample(0,true));
@@ -98,6 +111,9 @@ int main() {
     motion_set_idle(false,0);
     clock_screen_set_motion_wake(true);
     CHECK(!std::strcmp(motion_stats().profile,"Normal 10 Hz"));
+    motion_sim_latched_irq(false);
+    CHECK(!motion_prepare_sleep() && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
+    CHECK(!motion_requires_polling());
     // Legacy/missing setting stays at the default. Explicit saved values reload.
     SD.mkdir("/Settings");
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("dim_timeout_idx=0\n"); }
@@ -133,7 +149,7 @@ int main() {
     lv_dropdown_set_selected(lock_dropdown,2);
     lv_obj_send_event(lock_dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(power_get_autolock_timeout()==0);
-    auto* motion=find_action(lv_screen_active(),"Motion Wake");
+    auto* motion=find_action(lv_screen_active(),"Motion Screen On");
     // Motion has a value label before the switch.
     CHECK(motion && lv_obj_check_type(motion,&lv_label_class));
     auto* toggle=lv_obj_get_child(lv_obj_get_parent(motion),2);
@@ -195,10 +211,13 @@ int main() {
     settings_screen_load();
     CHECK(power_options().adaptive_cpu && settings_panel_set("save_cpu",0));
     CHECK(!settings_panel_set("save_light",0));
+    CHECK(power_options().gps && settings_panel_set("save_gps",0));
+    CHECK(!settings_panel_set("save_gps",2));
     CHECK(power_options().nfc && settings_panel_set("save_nfc",0));
     CHECK(settings_panel_set("save_minutes",5) && settings_panel_set("save_poll",0));
     settings_screen_load();
     CHECK(power_options().minutes==5 && !power_options().polling && !power_options().nfc);
+    CHECK(!power_options().gps && settings_panel_set("save_gps",1));
     CHECK(settings_panel_set("save_nfc",1));
     CHECK(settings_panel_set("save_minutes",15) && settings_panel_set("save_poll",1));
     WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
@@ -211,14 +230,36 @@ int main() {
     CHECK(power_get_screenoff_timeout()==0 && WiFi.connected && WiFi.modem_sleep && !WiFi.modem_max && !power_idle_allowed());
     CHECK(radio_control_nfc_saving());
     CHECK(!std::strcmp(motion_stats().profile,"Interrupt"));
+    const auto prior_glances=power_lifecycle_stats().motion_glances;
     motion_sim_event();power_tick(900101);
-    CHECK(!power_screen_off() && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
+    CHECK(!power_screen_off() && !std::strcmp(motion_stats().profile,"Interrupt"));
+    CHECK(power_mode()==PowerMode::Saving && radio_control_nfc_saving());
+    CHECK(power_lifecycle_stats().motion_glances==prior_glances+1);
+    CHECK(!power_note_display_activity(900102,2000));
+    motion_sim_event();power_tick(905100);
+    CHECK(!power_screen_off() && power_lifecycle_stats().motion_glance);
+    power_tick(905101);
+    CHECK(power_screen_off() && radio_control_nfc_saving() && power_mode()==PowerMode::Saving);
+    CHECK(!power_motion_wake(905150));
+    CHECK(power_motion_wake(906000));
+    CHECK(power_note_display_activity(906050,10));
+    CHECK(!power_lifecycle_stats().motion_glance && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     CHECK(!radio_control_nfc_saving());
     CHECK(settings_panel_set("save_wifi",1));
     CHECK(power_mode()==PowerMode::Awake && power_get_screenoff_timeout()==0);
     power_set_screenoff_timeout(60000,100);
     const auto cpu=getCpuFrequency();
     WiFi.mode(WIFI_STA);WiFi.connected=true;WiFi.setSleep(false);
+    power_note_activity(100);
+    power_tick(60100);
+    CHECK(power_motion_wake(899999));
+    CHECK(power_lifecycle_stats().motion_glance);
+    power_tick(900099);
+    CHECK(!power_screen_off() && power_mode()==PowerMode::Awake);
+    power_tick(900100);
+    CHECK(power_mode()==PowerMode::Saving && radio_control_nfc_saving());
+    CHECK(power_back_button_down(900101));power_back_button_up(900102);
+    CHECK(power_mode()==PowerMode::Awake && !power_lifecycle_stats().motion_glance);
     power_note_activity(100);
     power_tick(60100);
     power_tick(900099);
@@ -499,8 +540,13 @@ int main() {
     const auto sleep_events=motion_stats().sleep_events;
     motion_sim_event();power_tick(1901501);
     CHECK(lv_screen_active()==sim::create_clock());
-    CHECK(motion_stats().sleep_events==sleep_events+1 && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
-    CHECK(!power_is_asleep() && !power_screen_off());
+    CHECK(motion_stats().sleep_events==sleep_events+1 && !std::strcmp(motion_stats().profile,"Interrupt"));
+    CHECK(!power_is_asleep() && !power_screen_off() && power_mode()==PowerMode::Saving);
+    CHECK(power_lifecycle_stats().motion_glance && radio_control_nfc_saving());
+    lightsleep();CHECK(!power_is_asleep());
+    power_button_down(1901600);power_button_up(1901601);
+    CHECK(!power_allow_click() && power_mode()==PowerMode::Awake && !radio_control_nfc_saving());
+    CHECK(!std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     lv_obj_clear_state(save,LV_STATE_CHECKED);
     lv_obj_send_event(save,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(!power_save_enabled() && std::strstr(lv_label_get_text(hint),"Awake"));

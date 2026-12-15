@@ -20,6 +20,14 @@ void gps_manager_resume_foreground();
 
 // Auto-mode retention; UI owner only. Zero disables cooldown.
 void gps_manager_tick();
+// UI policy. A suspended manual claim retains the saved radio mode.
+struct GpsPowerStats {
+    const char* state="Off";
+    uint32_t stationary_ms=0, suspensions=0, restores=0, last_fix_ms=0;
+    bool suspended=false, map_wait=false, measured=false;
+};
+void gps_manager_smart_idle(bool saving);
+GpsPowerStats gps_manager_power_stats();
 uint32_t gps_manager_cooldown_remaining();
 uint32_t gps_manager_cooldown_setting();
 bool gps_manager_set_cooldown(uint32_t ms);

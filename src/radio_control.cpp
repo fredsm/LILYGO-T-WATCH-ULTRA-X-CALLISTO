@@ -385,6 +385,7 @@ const char* radio_control_status(RadioKind k){
     if(radio_usb_spi_paused()&&(k==RadioKind::LoRa||k==RadioKind::Nfc))return "Radio: USB SD paused";
     if(radio_control_pending(k))return radio_control_powered(k)?"Radio: ON (switching)":"Radio: OFF (switching)";
     if(radio_control_powered(k))return radio_mode(k)==RadioMode::Off?"Radio: ON (stopping)":"Radio: ON";
+    if(k==RadioKind::Gps && gps_manager_power_stats().suspended && radio_mode(k)!=RadioMode::Off)return "Radio: OFF (Smart Power)";
     if(k==RadioKind::Nfc && nfc_saving && radio_mode(k)!=RadioMode::Off)return "Radio: OFF (Smart Power)";
     return radio_mode(k)==RadioMode::On?"Radio: OFF (unavailable)":"Radio: OFF";
 }

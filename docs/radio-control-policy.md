@@ -50,7 +50,9 @@ connect to a network or start a scanner, mesh or advertisement.
   turns it off. Modem ownership still prevents competing tools from
   reconfiguring one another. Generic, Pager and mesh releases restore idle
   power policy. No RF capabilities or modulation limits are expanded.
-- GPS On holds a Manual lease alongside Car Finder, maps, track logging,
+- GPS On retains its Manual lease during Smart Power suspension. A new tool
+  request or full wake restores a suspended receiver. Motion Screen On alone
+  leaves it suspended. GPS On shares the receiver with Car Finder, maps, track logging,
   Meshtastic position sharing, ADS-B, surveys and time sync. Auto releases
   only that idle lease; Off cancels active GPS ownership and position sharing,
   clears paused leases, and blocks new GPS requests including time sync.

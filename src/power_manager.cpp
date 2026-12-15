@@ -375,6 +375,9 @@ bool consume_click = false;
 bool blank_on_release = false;
 bool locked = false, off = false, asleep = false, requested = false;
 bool light_asleep=false;
+bool glance=false, glance_cooldown=false;
+uint32_t glance_at=0;
+constexpr uint32_t glance_ms=5000, glance_settle_ms=700;
 PowerLifecycle lifecycle;
 uint32_t last_idle_attempt=0;
 WakePlan next_wake(uint32_t now){
@@ -555,9 +558,10 @@ void power_set_options(const PowerOptions& value){
     restore_idle();
     options=value;
     if(!options.nfc)radio_control_nfc_idle(false);
+    if(!options.gps)gps_manager_smart_idle(false);
 }
 void power_panel_changed(){
-    if(webpanel_is_running())radio_control_nfc_idle(false);
+    if(webpanel_is_running()){radio_control_nfc_idle(false);gps_manager_smart_idle(false);}
     if(!webpanel_is_running()){
         restore_idle(RadioPowerReason::Normal);
         return;
@@ -575,8 +579,15 @@ bool power_save_enabled(){return save_enabled;}
 bool power_idle_allowed(){return idle_allowed && !radio_power_ble_busy() && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
     if(!enabled){
+        if(glance){
+            // A remote settings change is not PIN activity.
+            const auto input=last_input;
+            power_note_activity(millis());
+            last_input=input;
+        }
         motion_set_idle(false,millis());
         radio_control_nfc_idle(false);
+        gps_manager_smart_idle(false);
         lifecycle.saving(false,millis());
         restore_idle(RadioPowerReason::Disabled);
         lifecycle.observe(0,millis());
@@ -585,14 +596,27 @@ void power_set_save_enabled(bool enabled){
     save_enabled=enabled;
 }
 void power_note_activity(uint32_t now) {
+    glance_cooldown=false;
+    if(glance){
+        glance=false;
+        lifecycle.screen(false,now);
+        gps_manager_resume_foreground();
+    }
     motion_set_idle(false,now);
     radio_control_nfc_idle(false);
+    gps_manager_smart_idle(false);
     restore_idle();
     lifecycle.saving(false,now);
     last_input = last_activity = now;
 }
 bool power_note_display_activity(uint32_t now, uint32_t inactive_ms) {
     if (off || inactive_ms >= uint32_t(now-last_activity)) return false;
+    if(glance){
+        // LVGL may still report a touch from before the display went dark.
+        if(inactive_ms>=uint32_t(now-glance_at))return false;
+        power_note_activity(now-inactive_ms);
+        return true;
+    }
     last_input = last_activity = now-inactive_ms;
     return true;
 }
@@ -664,8 +688,11 @@ PowerLifecycleStats power_lifecycle_stats(){
     const auto nfc=radio_power_status(RadioKind::Nfc);
     s.nfc_state=radio_power_state(nfc.state);s.nfc_consumer=nfc.consumer;
     if(nfc.powered)add(nfc.consumer);
-    for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
-        if(s.gps_owners&(1u<<i))add(gps_manager_client_name(GpsClient(i)));
+    if(gps_manager_powered()){
+        if(!s.gps_owners)add(gps_manager_power_stats().state);
+        for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
+            if(s.gps_owners&(1u<<i))add(gps_manager_client_name(GpsClient(i)));
+    }
     const auto lora=radio_power_status(RadioKind::LoRa);
     if(lora.powered)add(lora.consumer);
     if(!audio_idle())add("Audio");
@@ -704,7 +731,8 @@ void screenoff() {
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     if(!power_save_enabled() || power_shutting_down())gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
-    gps_manager_pause_foreground();
+    if(!glance)gps_manager_pause_foreground();
+    glance=false;
     off = true;
 #ifndef TWATCH_SIMULATOR
     touch_wake_wait_release=false;
@@ -731,9 +759,10 @@ void screenoff() {
 #endif
 }
 
-static void resume_display(bool motion) {
+static void resume_display(bool motion,uint32_t now) {
     if (!off || power_shutting_down()) return;
-    restore_idle();
+    glance=motion && save_enabled;
+    if(glance)glance_at=now;
     // Switch while the display is still blank so a previously open tool
     // cannot flash on wake. Locked motion shows the protected clock.
     if(motion){
@@ -742,8 +771,8 @@ static void resume_display(bool motion) {
     }
     off = false;
     if(!motion)pin_lock_show_unlock();
-    gps_manager_resume_foreground();
-    lifecycle.screen(false,millis());
+    if(!glance)gps_manager_resume_foreground();
+    lifecycle.screen(false,now,glance);
 #ifndef TWATCH_SIMULATOR
     panel_transition_pending=true;
 #endif
@@ -757,10 +786,13 @@ static void resume_display(bool motion) {
 #ifdef TWATCH_SIMULATOR
     instance.setBrightness(settings_get_brightness());
 #endif
-    power_note_activity(millis());
+    if(!glance)power_note_activity(now);
 }
 
-void screenon(){resume_display(false);}
+void screenon(){
+    if(glance)power_note_activity(millis());
+    else resume_display(false,millis());
+}
 void power_alert_wake(){
     if(power_shutting_down() || power_is_asleep())return;
     apply_idle_lock(millis());
@@ -942,6 +974,7 @@ bool controllers_down(){
 #endif
 }
 void lightsleep(){
+    if(glance)return;
     if(!restore_idle() || cpu_governor_stats().restore_pending){lifecycle.idle_blocked(BlockDriver);return;}
     if(power_shutting_down() || light_asleep)return;
     // Retentive sleep: never call the vendor lightSleep(), which unmounts
@@ -1237,9 +1270,8 @@ void sim_wake(uint32_t now,WakeReason reason) {
     }
     resume_admission();
     hold.reset(); wake_hold.reset(); requested = asleep = light_asleep = false;
-    resume_display(motion);
+    resume_display(motion,now);
     screenunlock();
-    power_note_activity(now);
     consume_click = true;
     if (cold_boot) {
         diagnostics_reset();
@@ -1262,11 +1294,12 @@ bool power_motion_wake(uint32_t now){
 #ifdef TWATCH_SIMULATOR
     if(light_asleep){sim_wake(now,WakeReason::Motion);return true;}
 #endif
-    if(locked || power_is_asleep())return false;
+    if(locked || power_is_asleep() || glance)return false;
     if(off){
+        if(glance_cooldown && uint32_t(now-glance_at)<glance_settle_ms)return false;
+        glance_cooldown=false;
         apply_idle_lock(now);
-        resume_display(true);
-        power_note_activity(now);
+        resume_display(true,now);
     }
 #ifndef TWATCH_SIMULATOR
     clock_motion_brighten();
@@ -1293,6 +1326,12 @@ void power_button_down(uint32_t now) {
 #endif
     if (requested || hold.armed() || hold.down()) return;
     blank_on_release=false;
+    if(glance){
+        consume_click=true;
+        power_note_activity(now);
+        pin_lock_show_unlock();
+        return;
+    }
     if(off)apply_idle_lock(now);
     power_note_activity(now);
     if (off) {
@@ -1315,6 +1354,11 @@ bool power_back_button_down(uint32_t now){
     if(light_asleep){sim_wake(now,WakeReason::Back);return true;}
 #endif
     if(power_shutting_down() || locked)return true;
+    if(glance){
+        power_note_activity(now);
+        pin_lock_show_unlock();
+        return true;
+    }
     if(!off){
         if(!pin_lock_active())return false;
         power_note_activity(now);
@@ -1425,7 +1469,14 @@ void power_tick(uint32_t now, bool check_idle) {
         screenoff();
     }
     if (requested) { poweroff(); return; }
-    if(check_idle && !off && !hold.down() &&
+    if(check_idle && glance && uint32_t(now-glance_at)>=glance_ms){
+        screenoff();
+        lifecycle.screen(true,now);
+        glance_at=now;
+        glance_cooldown=true;
+        last_idle_attempt=now-500;
+    }
+    if(check_idle && !off && !glance && !hold.down() &&
        IdleSleepPolicy::should_blank(now,last_activity,screenoff_timeout,save_enabled,options.delay())){
         screenoff();lifecycle.screen(true,now);
         // Evaluate radio savings immediately. CPU sleep still waits for display drain.
@@ -1433,7 +1484,7 @@ void power_tick(uint32_t now, bool check_idle) {
     }
     if(check_idle && !hold.down())apply_idle_lock(now);
 #ifdef TWATCH_SIMULATOR
-    if(check_idle && motion_sample(now,off)){power_motion_wake(now);return;}
+    if(check_idle && motion_sample(now,off) && power_motion_wake(now))return;
 #endif
 #ifndef TWATCH_SIMULATOR
     // The display input device is disabled while blank. Sample the existing
@@ -1455,7 +1506,7 @@ void power_tick(uint32_t now, bool check_idle) {
             const auto sample=status_cache_snapshot();
             if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
         }
-        if(!save_enabled || !off){
+        if(!save_enabled || (!off && !glance)){
             motion_set_idle(false,now);
             radio_power_ble_tick(false);
             // Input and settings changes already restore immediately. Check
@@ -1483,6 +1534,7 @@ void power_tick(uint32_t now, bool check_idle) {
         lifecycle.saving(eligible && !panel && !usb,now);
         // Do not restore the rail on silent timer wakes or a Wi-Fi job.
         radio_control_nfc_idle(options.nfc && eligible && !panel && !usb);
+        gps_manager_smart_idle(options.gps && eligible && !panel && !usb);
         radio_power_ble_tick(eligible && options.bluetooth && !usb && !job && !session);
         if(!eligible || panel || usb)restore_smart_clock();
         else if(options.adaptive_cpu && (job || session || ble_link_transferring()))smart_clock_tick(now,true);

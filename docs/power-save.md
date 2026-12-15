@@ -44,10 +44,18 @@ can be off and the connected station still uses minimum modem sleep.
 - GPS and LoRa keep their existing radio leases. Track Logger continues through
   screen blanking and automatic PIN lock with Smart Power Save Mode on. Reopen
   Track Logger and tap STOP to end recording. Leaving the logger normally,
-  turning GPS off, or shutting down still stops it. No stationary-fix rule runs.
+  turning GPS off, or shutting down still stops it. Smart Power can suspend
+  a manual-only GPS session under the conditions described in PM9 below.
 - Once blockers clear, use the existing explicit light sleep and wake paths.
-  Motion Wake defaults to On. Motion restores a dimmed screen in place.
-  From a blank display it opens the watch face, retaining the PIN lock.
+  Motion Screen On defaults to On. Motion restores a dimmed screen in place.
+  With Smart Power enabled, motion from a blank display shows the watch face
+  for five seconds. The CPU runs to draw the clock. Motion leaves the PIN
+  lock, inactivity deadlines and radio policies alone. A second movement
+  does not extend the glance. After it ends, movement is ignored for 700 ms
+  to avoid immediately relighting the screen. A touch or either button
+  restores normal operation, subject to PIN checks. The first button press
+  is consumed. Alerts can take over the display without extending PIN time.
+  With Smart Power disabled, motion retains the normal screen timeout.
   After the Smart Power idle delay, the watch pauses the normal 10 Hz
   accelerometer stream and requests a BHI260AP motion event on GPIO8.
   This also works when Wi-Fi, BLE, GPS, Panel or USB prevents CPU sleep.
@@ -55,9 +63,13 @@ can be off and the connected station still uses minimum modem sleep.
   awake. In light sleep, EXT0 wakes the CPU and the same FIFO callback
   confirms movement before the display lights. Silent wakes retain the
   interrupt configuration. User activity restores normal sensing.
+  Before arming, the driver checks the sensor interrupt polarity, level mode
+  and FIFO interrupt masks. An asserted GPIO8 blocks sleep admission. If
+  the edge was missed, the UI checks the FIFO at most once per 100 ms while
+  the line stays high. The level alone never lights the screen.
   If the sensor cannot arm a wake event, the CPU stays awake. The watch
   requests 5 Hz sampling, retries the interrupt after 60 seconds and
-  retries failed stream configuration after 5 seconds. Motion Wake Off
+  retries failed stream configuration after 5 seconds. Motion Screen On Off
   disables both sources. Deep sleep still has no motion wake source.
   USB power, imminent deadlines, peripheral activity and bus
   ownership can also prevent sleep. Check Power Lifecycle in Diagnostics.
@@ -306,9 +318,30 @@ activity separately from the last non-Panel idle decision. History is in RAM.
    Panel and USB SD interrupt savings, and the selected CPU policy is retained.
    Compare battery use and wake counts under matched workloads.
 
-## Motion Wake validation
+## PM9 GPS power saving
 
-In Diagnostics, Motion Wake reports the current profile, arm successes
+GPS power saving defaults to enabled under Smart Power. The owner and fix
+rules are in [GPS architecture](gps-architecture.md). On the watch, compare
+the GPS Service counters and current for stationary, walking and obstructed
+sky conditions. Repeat with Track Logger and Mesh sharing individually.
+Confirm a wrist glance leaves suspended GPS off, then verify that a button,
+touch or new Maps request restores it. Select Off during suspension and
+verify no wake restores the receiver. Measure time to a navigation-ready
+fix across at least five repeats with the same sky view, comparing a short
+screen blank, a full suspension and offline assistance enabled or disabled.
+The last measured time is sampled at one-second resolution.
+
+## Motion Screen On validation
+
+With Smart Power enabled, blank the display shortly before the idle
+deadline. Trigger motion. Confirm the watch enters saving on schedule
+even with the watch face visible. Repeat while saving, first with Wi-Fi
+connected and then from light sleep. Check that NFC On remains suspended,
+the PIN stays locked and a second movement does not restart the five seconds.
+Verify that a touch, Power or Back exits the glance. Check that an alarm
+during a glance remains visible beyond the original five-second deadline.
+
+In Diagnostics, Motion Screen On reports the current profile, arm successes
 and failures, confirmed FIFO events and sleep cycles with motion. These
 counts exclude unrelated GPIO8 interrupts. Panel exposes the same fields.
 Repeat the idle test with a connected Wi-Fi station and then BLE On. Check
@@ -320,7 +353,7 @@ Record current and false wake frequency before changing gesture thresholds.
 
 Test with Smart Power Save Mode off first. Blank the display from a tool, wait
 one second, then rotate the watch. Check the home screen with and without
-a PIN lock. Confirm a dimmed tool stays open and turning Motion Wake off
+a PIN lock. Confirm a dimmed tool stays open and turning Motion Screen On off
 prevents motion from lighting the display. Repeat on battery with Power
 Saving Mode on and other sleep blockers cleared. Verify a light sleep and
 wake in Diagnostics, then repeat with Power, Back and locked touch. Check
@@ -346,7 +379,7 @@ SPI traffic and check for stalled sessions or unexpected restoration.
 PM1 through PM4, PM6 and PM7 await hardware validation. PM8 protects active
 connections and adapts idle Mouse advertising. PM8A/B provide the optional
 interval framework. Phone integration awaits an authenticated transport. PM10 now manages motion independently of CPU sleep.
-Gesture tuning awaits hardware measurements. Next are PM9, PM11, PM5 and PM12.
+Gesture tuning and PM9 GPS thresholds await hardware measurements. Next are PM11, PM5 and PM12.
 
 | Phase | Scope |
 | --- | --- |

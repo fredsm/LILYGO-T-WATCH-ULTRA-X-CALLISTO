@@ -88,7 +88,7 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 
 static lv_obj_t* power_details=nullptr;
 static const uint32_t delays[]={5,15,30,60};
-static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc"};
+static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps"};
 static constexpr int power_count=sizeof(power_keys)/sizeof(power_keys[0]);
 static lv_obj_t* power_controls[power_count]={};
 static int power_index(const char* key){
@@ -97,7 +97,7 @@ static int power_index(const char* key){
 }
 static uint32_t power_value(int i){
     const auto opt=power_options();
-    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.adaptive_cpu,opt.wifi,opt.bluetooth,opt.nfc};
+    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.adaptive_cpu,opt.wifi,opt.bluetooth,opt.nfc,opt.gps};
     return values[i];
 }
 
@@ -210,6 +210,7 @@ static bool save_power_option(int i,uint32_t value){
             case 4:opt.wifi=value;break;
             case 5:opt.bluetooth=value;break;
             case 6:opt.nfc=value;break;
+            case 7:opt.gps=value;break;
         }
         if(i)power_set_options(opt);
     }
@@ -277,7 +278,7 @@ static void create_power_details(){
     lv_obj_align(title,LV_ALIGN_LEFT_MID,108,0);
     save_hint=power_text("");
     lv_obj_set_style_text_color(save_hint,lv_color_hex(0x68caff),0);
-    const char* labels[]={"","Start after","Reduce idle polling","Adaptive CPU","Wi-Fi power saving","Bluetooth power saving","NFC power saving"};
+    const char* labels[]={"","Start after","Reduce idle polling","Adaptive CPU","Wi-Fi power saving","Bluetooth power saving","NFC power saving","GPS power saving"};
     for(int i=1;i<power_count;++i){
         if(i==4)power_text("Radio settings",true);
         auto* row=power_row(power_details);
@@ -295,9 +296,11 @@ static void create_power_details(){
     power_text("How it works",true);
     power_text("The idle delay turns off the screen even when Screen Off is set to Never. An earlier screen timer still applies. Auto Lock runs separately.");
     power_text("Reduce idle polling checks for activity less often. The CPU sleeps when safe. Alarms and timers can wake it. Panel and USB SD pause savings.");
+    power_text("Motion Screen On shows the watch face for 5 seconds. Touch or press a button to leave Smart Power.");
     power_text("Adaptive CPU temporarily scales a fixed clock from 80 to 240 MHz while saving. Wake restores your selection. Auto already scales.");
     power_text("Wi-Fi stays connected. When idle, it can use maximum modem sleep and retry lost connections less often. Tools wake it on demand. It waits 5 seconds after use before saving again.");
     power_text("Idle Mouse advertises less often. Active connections and scans keep their timing. Slower Bluetooth polling also requires Reduce idle polling. GPS tracking and LoRa reception continue.");
+    power_text("Idle GPS pauses after 2 minutes stationary or 5 minutes without a fix. Active tools keep GPS. Touch or press a button to restore it.");
     power_text("Idle NFC powers off during Smart Power, even in On mode. A waiting read can resume on wake. Writes wait up to 60 seconds for a tag.");
     power_text("Deep Sleep is manual. Hold Power for 3 seconds and release, or use Deep Sleep in Settings. Alarms cannot wake the watch from Deep Sleep.");
 }
@@ -942,9 +945,7 @@ void settings_screen_create()
     lv_obj_add_event_cb(cpu_dropdown, on_cpu_frequency_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_align(cpu_dropdown, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    // Motion-wake row — sits between the Dimmed slider and the Date & Time
-    // section. When on, any wrist movement detected by the BHI260AP resets
-    // the dim timer (same effect as a tap or button press).
+    // Retain the motion_wake key for existing watches.
     lv_obj_t *motion_row = lv_obj_create(settings_screen);
     lv_obj_set_size(motion_row, 380, 40);
     lv_obj_set_style_bg_opa(motion_row, LV_OPA_TRANSP, LV_PART_MAIN);
@@ -957,7 +958,7 @@ void settings_screen_create()
     lv_obj_t *motion_lbl = lv_label_create(motion_row);
     lv_obj_set_style_text_color(motion_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(motion_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(motion_lbl, "Motion Wake");
+    lv_label_set_text(motion_lbl, "Motion Screen On");
     lv_obj_align(motion_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     motion_wake_val_label = lv_label_create(motion_row);
@@ -1132,6 +1133,7 @@ void settings_screen_load()
         opt.wifi=p.getUInt("save_wifi",1)==1;
         opt.bluetooth=p.getUInt("save_ble",1)==1;
         opt.nfc=p.getUInt("save_nfc",1)==1;
+        opt.gps=p.getUInt("save_gps",1)==1;
         power_set_options(opt);
         saved_off=p.getUInt("screenoff",UINT32_MAX);
         saved_lock=p.getUInt("autolock",UINT32_MAX);

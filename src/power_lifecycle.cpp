@@ -38,8 +38,16 @@ void PowerLifecycle::saving(bool active,uint32_t now){
     stats_.mode=active?PowerMode::Saving:PowerMode::Awake;
     saving_at_=now;
 }
-void PowerLifecycle::screen(bool off,uint32_t now){
+void PowerLifecycle::screen(bool off,uint32_t now,bool glance){
     if(shutting_ || stats_.stage==PowerStage::LightSleep)return;
+    stats_.motion_glance=glance && !off;
+    if(stats_.motion_glance){
+        // The panel needs the CPU for rendering, but service policies and
+        // idle accounting continue unchanged until intentional input.
+        stats_.stage=PowerStage::Awake;
+        ++stats_.motion_glances;
+        return;
+    }
     if(!off)saving(false,now);
     if(!off && observed_){observe(observed_,now);observed_=0;}
     stats_.stage=off?PowerStage::ScreenOff:PowerStage::Awake;
@@ -53,6 +61,7 @@ void PowerLifecycle::begin_shutdown(uint32_t now){
     if(shutting_)return;
     saving(false,now);
     observe(0,now);
+    stats_.motion_glance=false;
     shutting_=true;shutdown_at_=now;stats_.stage=PowerStage::Stopping;stats_.blockers=0;
 }
 void PowerLifecycle::cancel_shutdown(){

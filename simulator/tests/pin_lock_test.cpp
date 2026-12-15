@@ -109,11 +109,16 @@ int main() {
     sim::hardware.watch.set_battery(75);sim::hardware.watch.set_charging(false);
     status_cache_sample_battery();lv_tick_inc(1000);pin_lock_enforce();pump();
     CHECK(find(lv_screen_active(),"75%"));
+    power_set_save_enabled(true);
     screenoff();lightsleep();
     CHECK(power_screen_off()&&power_is_asleep()&&pin_lock_active());
     CHECK(power_motion_wake(lv_tick_get()));pump();
     CHECK(!power_is_asleep() && !power_screen_off() && pin_lock_active());
     CHECK(!pin_lock_unlock_screen_active() && lv_screen_active()==sim::create_clock());
+    CHECK(power_lifecycle_stats().motion_glance);
+    CHECK(power_back_button_down(lv_tick_get()));power_back_button_up(lv_tick_get());
+    CHECK(pin_lock_active() && pin_lock_unlock_screen_active() && !power_lifecycle_stats().motion_glance);
+    power_set_save_enabled(false);
     screenoff();lightsleep();
     CHECK(power_touch_wake(lv_tick_get()));pump();
     CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
