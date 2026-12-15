@@ -7,6 +7,7 @@
 #include "../../src/pcm_wav.h"
 #include <cstdlib>
 #include <thread>
+#include <initializer_list>
 #define CHECK(x) do { if(!(x)) std::abort(); } while(0)
 int main(){
     tm utc{};utc.tm_year=126;utc.tm_mon=11;utc.tm_mday=15;uint8_t timeAid[32],posAid[28];
