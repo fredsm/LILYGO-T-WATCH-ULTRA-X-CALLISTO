@@ -312,6 +312,7 @@ bool radio_control_pending(RadioKind k){
         (driver_state.load(std::memory_order_acquire)!=DriverState::Idle&&driver_kind==k);
 }
 void radio_control_tick(){
+    gps_manager_tick();
     if(!started||radio_manager_stats().suspended)return;
 #ifdef TWATCH_SIMULATOR
     // Run at the same deferred boundary, not in the click/selection handler.
