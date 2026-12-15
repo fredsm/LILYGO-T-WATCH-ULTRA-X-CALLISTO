@@ -281,6 +281,8 @@ RadioPowerStatus radio_power_status(RadioKind kind){
         }
         case RadioKind::Gps:
             s.owners=gps_manager_owners();
+            s.cooldown_ms=gps_manager_cooldown_remaining();
+            if(s.cooldown_ms)s.consumer="GPS warm retention";
             for(unsigned i=0;i<unsigned(GpsClient::Count);++i)
                 if(s.owners&(1u<<i)){s.consumer=gps_manager_client_name(GpsClient(i));break;}
             break;
