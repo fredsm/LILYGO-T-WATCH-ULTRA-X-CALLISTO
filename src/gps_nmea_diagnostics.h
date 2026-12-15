@@ -119,13 +119,18 @@ public:
         if(c<32||c>126||len+1>=sizeof(line)){collecting=false;return;}
         line[len++]=c;
     }
-    GpsDetails details(uint32_t now)const{
+    // Cheap fix metadata for the UART publish path; no satellite scan.
+    GpsDetails fix_details(uint32_t now)const{
         GpsDetails d;d.active=true;d.uptime_ms=now-start;d.ttff_ms=first;d.checksum_errors=errors;
         if(has_gga&&recent(now,gga_at)){
             d.fix_known=true;d.quality=quality;d.used=used;d.hdop_valid=has_hdop;d.hdop=hdop;
             if(quality)for(const auto& m:modes)if(m.talker[0]&&recent(now,m.at)&&m.type>d.fix_type)d.fix_type=m.type;
         }
         if(d.quality&&has_gst&&recent(now,gst_at)){d.accuracy_valid=true;d.accuracy_m=accuracy;}
+        return d;
+    }
+    GpsDetails details(uint32_t now)const{
+        auto d=fix_details(now);
         // Deduplicate PRNs within the same talker across signal-ID groups.
         // Prefer the strongest signal. GN mixed-talker reports may overlap.
         for(unsigned i=0;i<groups;++i){

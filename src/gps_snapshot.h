@@ -1,5 +1,7 @@
 #pragma once
 #include <stdint.h>
+#include <cmath>
+enum class GpsFixQuality : uint8_t { Unavailable, Stale, Weak, Usable, Good };
 struct GpsSnapshot {
     bool valid=false;
     double lat=0,lon=0;
@@ -7,7 +9,18 @@ struct GpsSnapshot {
     uint32_t satellites=0;
     bool altitude_valid=false,speed_valid=false,course_valid=false;
     double altitude_m=0,speed_kmph=0,course_deg=0;
-    bool fresh(uint32_t now,uint32_t max_age) const {return valid && uint32_t(now-fix_ms)<max_age;}
+    bool receiver_fix_known=false, hdop_valid=false, accuracy_valid=false;
+    uint8_t receiver_quality=0, fix_type=0;
+    float hdop=0, accuracy_m=0;
+    bool coordinates_valid() const {return std::isfinite(lat)&&std::isfinite(lon)&&std::fabs(lat)<=90&&std::fabs(lon)<=180;}
+    bool fresh(uint32_t now,uint32_t max_age) const {return valid && coordinates_valid() && (!receiver_fix_known||receiver_quality!=0) && fix_type!=1 && uint32_t(now-fix_ms)<max_age;}
+    GpsFixQuality quality(uint32_t now,uint32_t max_age=5000) const {
+        if(!valid||!coordinates_valid()||(receiver_fix_known&&!receiver_quality)||fix_type==1)return GpsFixQuality::Unavailable;
+        if(!fresh(now,max_age))return GpsFixQuality::Stale;
+        if(satellites<4||fix_type==2||(hdop_valid&&(!std::isfinite(hdop)||hdop<=0||hdop>5)))return GpsFixQuality::Weak;
+        if(receiver_fix_known&&fix_type==3&&hdop_valid&&hdop<=2)return GpsFixQuality::Good;
+        return GpsFixQuality::Usable;
+    }
 };
 void gps_snapshot_session(uint32_t generation,bool enabled);
 bool gps_snapshot_publish(uint32_t generation,const GpsSnapshot& fix);

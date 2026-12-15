@@ -93,6 +93,15 @@ int main(){
     for(unsigned i=0;i<12;++i){hr.utc+=60;hr.lat+=0.002;CHECK(hp.propose(history,hr,422000+i*60000,false,next));history=next;hp.committed(422000+i*60000);}
     CHECK(history.count==10&&history.records[0].lat==hr.lat);
     history.enabled=0;hr.utc+=60;CHECK(!hp.propose(history,hr,1500000,true,next));
+    GpsSnapshot quality;quality.valid=true;quality.lat=35;quality.lon=-80;quality.fix_ms=100;quality.satellites=8;
+    CHECK(quality.quality(100)==GpsFixQuality::Usable);
+    quality.receiver_fix_known=true;quality.receiver_quality=1;quality.fix_type=3;quality.hdop_valid=true;quality.hdop=1;
+    CHECK(quality.quality(100)==GpsFixQuality::Good);
+    CHECK(quality.quality(5100)==GpsFixQuality::Stale);
+    quality.hdop=6;CHECK(quality.quality(100)==GpsFixQuality::Weak);
+    quality.receiver_quality=0;CHECK(!quality.fresh(100,5000)&&quality.quality(100)==GpsFixQuality::Unavailable);
+    quality.receiver_quality=1;quality.fix_type=1;CHECK(!quality.fresh(100,5000));
+    quality.fix_type=2;CHECK(quality.quality(100)==GpsFixQuality::Weak);
     gps_snapshot_session(1,true);
     GpsSnapshot f;f.valid=true;f.lat=35.5;f.lon=-80.5;f.fix_ms=UINT32_MAX-20;
     CHECK(gps_snapshot_publish(1,f));

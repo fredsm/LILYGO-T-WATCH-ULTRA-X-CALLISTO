@@ -101,5 +101,5 @@ GpsSnapshot gps_manager_fix(){
 }
 bool gps_manager_has_fix(){
     auto f=gps_manager_fix();
-    return gps_manager_powered()&&f.fresh(millis(),5000)&&f.satellites>=4&&isfinite(f.lat)&&isfinite(f.lon)&&fabs(f.lat)<=90&&fabs(f.lon)<=180;
+    return gps_manager_powered()&&f.fresh(millis(),5000)&&f.satellites>=4;
 }

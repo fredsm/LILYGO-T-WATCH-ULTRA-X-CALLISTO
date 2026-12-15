@@ -40,7 +40,7 @@ void publish_details(const GpsNmeaDiagnostics& parser,uint32_t gen,uint32_t now)
 uint32_t generation=0;
 std::atomic<uint32_t> backlog_peak{0}, bytes_read{0}, sentences{0}, saturated_reads{0};
 bool enabled=false;
-void snapshot(TinyGPSPlus& parser,uint32_t gen){
+void snapshot(TinyGPSPlus& parser,uint32_t gen,const GpsNmeaDiagnostics& diagnostics){
     GpsSnapshot f;
     f.valid=parser.location.isValid();
     if(f.valid){auto loc=parser.location;f.lat=loc.lat();f.lon=loc.lng();f.fix_ms=millis()-loc.age();}
@@ -49,10 +49,15 @@ void snapshot(TinyGPSPlus& parser,uint32_t gen){
     auto alt=parser.altitude;f.altitude_valid=alt.isValid()&&alt.age()<5000;if(f.altitude_valid)f.altitude_m=alt.meters();
     auto speed=parser.speed;f.speed_valid=speed.isValid()&&speed.age()<5000;if(f.speed_valid)f.speed_kmph=speed.kmph();
     auto course=parser.course;f.course_valid=course.isValid()&&course.age()<5000;if(f.course_valid)f.course_deg=course.deg();
+    const auto d=diagnostics.fix_details(millis());
+    f.receiver_fix_known=d.fix_known;f.receiver_quality=d.quality;f.fix_type=d.fix_type;
+    f.hdop_valid=d.hdop_valid;f.hdop=d.hdop;
+    f.accuracy_valid=d.accuracy_valid;f.accuracy_m=d.accuracy_m;
+    if(d.fix_known)f.satellites=d.used;
     gps_snapshot_publish(gen,f);
 }
 void publish(TinyGPSPlus& parser,uint32_t gen){
-    snapshot(parser,gen);
+    snapshot(parser,gen,worker_diagnostics);
     Fix f;
     f.generation=gen;f.location=parser.location;f.date=parser.date;
     f.time=parser.time;f.satellites=parser.satellites;f.altitude=parser.altitude;
@@ -147,7 +152,7 @@ void gps_service_tick(){
         const uint32_t now=millis();
         for(size_t i=0;i<n;++i){fallback_diagnostics.feed(char(buf[i]),now);if(instance.gps.encode(char(buf[i]))){++sentences;complete=true;}}
         if(uint32_t(now-details_at)>=1000)publish_details(fallback_diagnostics,generation,now);
-        if(complete)snapshot(instance.gps,generation);
+        if(complete)snapshot(instance.gps,generation,fallback_diagnostics);
     }
     UiEvent e;
     if(event_take(UiEventKind::GPS,e)&&e.generation==generation){

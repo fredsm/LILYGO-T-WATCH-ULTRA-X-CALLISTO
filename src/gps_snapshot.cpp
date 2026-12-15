@@ -24,7 +24,7 @@ bool gps_snapshot_publish(uint32_t gen,const GpsSnapshot& fix){
     Guard g;if(!active || gen!=current)return false;latest=fix;
     // Keep a separate last-known location across receiver power cycles. Never
     // change the live snapshot's generation/freshness semantics for other tools.
-    if(fix.valid&&std::isfinite(fix.lat)&&std::isfinite(fix.lon)&&std::fabs(fix.lat)<=90&&std::fabs(fix.lon)<=180)last_known=fix;
+    if(fix.fresh(fix.fix_ms,1))last_known=fix;
     return true;
 }
 GpsSnapshot gps_snapshot(){Guard g;return latest;}
