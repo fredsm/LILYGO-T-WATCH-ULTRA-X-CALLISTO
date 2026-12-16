@@ -9,6 +9,7 @@
 #include "../../src/gps_manager.h"
 #include "../../src/gps_idle.h"
 #include "../../src/power_manager.h"
+#include "../../src/pin_lock_screen.h"
 #include "../../src/nfc_manager.h"
 #include "../../src/spi_bus_manager.h"
 #include "../../src/timezone.h"
@@ -195,6 +196,10 @@ int main(){
     CHECK(gps_manager_powered());
     // A manual-only receiver may rest, but must retain On and restore on
     // new demand without waiting for the periodic radio reconciliation.
+    // The stationary scenario advances 367 s before the motion glance.
+    // Keep this independent of the five-minute PIN lock (which vetoes Maps retention).
+    const auto saved_autolock=power_get_autolock_timeout();
+    power_set_autolock_timeout(600000,millis());
     power_set_save_enabled(true);
     gps_manager_smart_idle(true);
     sim::hardware.gps_fix=true;sim::hardware.gps_speed=0;sim::hardware.satellites=8;
@@ -214,7 +219,9 @@ int main(){
     CHECK(power_lifecycle_stats().motion_glance && !gps_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Map) && gps_manager_powered());
     gps_manager_release(GpsClient::Map);
-    screenon();gps_manager_smart_idle(true);
+    screenon();CHECK(!pin_lock_active());
+    power_set_autolock_timeout(saved_autolock,millis());
+    gps_manager_smart_idle(true);
     sim::hardware.gps_fix=false;gps_seconds(300);CHECK(gps_manager_powered());
     gps_seconds(1);CHECK(gps_manager_power_stats().suspended);
     gps_manager_smart_idle(false);gps_manager_tick();CHECK(gps_manager_powered());
@@ -224,7 +231,9 @@ int main(){
     CHECK(!gps_manager_powered() && !gps_manager_owners());
     CHECK(set_mode(K::Gps,M::Auto));
     CHECK(gps_manager_acquire(GpsClient::Map));
-    gps_manager_pause_foreground();gps_seconds(119);
+    CHECK(!pin_lock_active()&&!sim::hardware.gps_fix);
+    gps_manager_pause_foreground();CHECK(gps_manager_power_stats().map_wait);
+    gps_seconds(119);
     CHECK(gps_manager_powered() && gps_manager_power_stats().map_wait);
     gps_seconds(1);CHECK(!gps_manager_powered());
     gps_manager_resume_foreground();CHECK(gps_manager_powered());

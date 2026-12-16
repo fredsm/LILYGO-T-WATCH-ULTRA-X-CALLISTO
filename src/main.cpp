@@ -1289,10 +1289,7 @@ static void navigation_forward_step(){
         nodes_screen_show();
     else if (nodes_screen_is_active())
         send_message_screen_show();
-    else if (send_message_screen_is_active()) {
-        if (map_screen_available()) map_screen_show();
-        else                        configuration_screen_show();
-    } else if (map_screen_is_active())
+    else if (send_message_screen_is_active())
         configuration_screen_show();
     else if (configuration_screen_is_active()) {configuration_screen_commit();clock_screen_show();}
     else if (settings_screen_is_active() || quick_controls_screen_is_active())
@@ -1326,13 +1323,7 @@ static void navigation_back_step(){
     } else if (layout_radio_step(false)) {
         return;
     } else if (configuration_screen_is_active()) {
-        // BOOT mirrors swipe-LEFT: commit edits then step back
-        // through the chain Config -> Map (if tiles present)
-        // -> Send Message.
         configuration_screen_commit();
-        if (map_screen_available()) map_screen_show();
-        else                        send_message_screen_show();
-    } else if (map_screen_is_active()) {
         send_message_screen_show();
     } else if (send_message_screen_is_active()) {
         nodes_screen_show();

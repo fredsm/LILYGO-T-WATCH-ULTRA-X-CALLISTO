@@ -55,11 +55,6 @@
 #include <math.h>
 #include <stdio.h>
 
-// Defined by their respective screens. The map sits between send_message
-// and configuration in the swipe chain (LEFT = back to send, RIGHT = on
-// to configuration).
-void send_message_screen_show();
-void configuration_screen_show();
 // Defined in main.cpp
 void main_loop_request_lvgl_priority(int cycles);
 
@@ -1138,20 +1133,8 @@ bool map_screen_pinch(bool two,lv_point_t a,lv_point_t b){
 
 static void on_gesture(lv_event_t *e)
 {
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if(!indev)return;
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if(observation_origin||gps_origin){edge_navigation_consume_gesture(e);return;}
-    if (dir == LV_DIR_LEFT || dir == LV_DIR_RIGHT) {
-        edge_navigation_consume_gesture(e);
-        // The swipe also fed PRESSING events to on_pan, which may have
-        // shifted the view a bit during the gesture. Clear that side
-        // effect so coming back to the map snaps to GPS rather than
-        // leaving it permanently nudged.
-        s_manual_pan = false;
-    }
-    if      (dir == LV_DIR_LEFT)  send_message_screen_show();   // back
-    else if (dir == LV_DIR_RIGHT) configuration_screen_show();  // forward
+    // Horizontal movement belongs to the map in every launch context.
+    edge_navigation_consume_gesture(e);
 }
 
 // Press-and-drag panning. Fires for every LVGL frame while the finger
@@ -2010,7 +1993,6 @@ bool map_screen_is_active()
     return lv_screen_active() == map_screen;
 }
 
-void map_screen_show(){maps::resume_scope_index();secondary_screen=nullptr;service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=false;picking=false;s_manual_pan=false;map_gps_requested=true;gps_manager_acquire(GpsClient::Map);show_map();}
 void map_screen_show_gps(){if(!tool_policy_enabled("tool:gps/map"))return;maps::resume_scope_index();crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Create Maps screen");if(secondary_screen)map_screen_stop();service_session=service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;map_gps_requested=true;picking=false;gps_manager_acquire(GpsClient::Map);if(!map_screen)map_screen_create();s_manual_pan=!follow_on_open&&s_last_zoom>=0;if(s_manual_pan){s_view_lat=s_last_lat;s_view_lon=s_last_lon;}show_map();}
 bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back())return true;if(!map_screen_is_active())return false;if(map_modal){map_modal_close();return true;}if(picking){picking=false;refresh(false);return true;}if(calculate_panel){if(!maps::route_job_pending()&&!service_calculate_pending){if(calculate_edit){calculate_edit=false;calculate_render();return true;}if(routing_settings){routing_settings=false;calculate_render();return true;}if(named_manager){if(named_edit!=NamedEdit::None){named_edit=NamedEdit::None;calculate_render();return true;}if(named_selected[0]){named_selected[0]=0;calculate_render();return true;}named_clear();calculate_render();return true;}}service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculate_close();refresh(true);return true;}if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;return true;}if(service_session){
     auto caller=service_caller;service_session=service_view_only=false;
@@ -2046,18 +2028,6 @@ void map_screen_focus(double lat, double lon)
     s_view_lon   = lon;
     refresh(true);
     lv_scr_load(map_screen);
-}
-
-bool map_screen_available()
-{
-    maps::OnlineConfig online,second;maps::load_online_config(online);second.selected=0;maps::Scope selected;maps::load_scope(selected);
-    if(maps::providers_zoom_mask(online,second,selected.basemap!=maps::BasemapPreference::VectorOnly&&selected.basemap!=maps::BasemapPreference::None,selected.basemap!=maps::BasemapPreference::RasterOnly&&selected.basemap!=maps::BasemapPreference::None))return true;
-    StorageAccess sd_access;
-    if (!sd_access) { return false; }
-    if (!instance.isCardReady()) return false;
-    maps::Scope scope;
-    // Opening an empty card is valid: Maps can show setup and its manager.
-    return true;
 }
 
 void map_screen_observation(double lat,double lon){

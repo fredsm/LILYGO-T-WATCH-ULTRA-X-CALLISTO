@@ -59,7 +59,7 @@ SIM_SCREEN(mifare, mifare_screen_create, mifare_screen_show, mifare_screen_is_ac
 SIM_SCREEN(scan, scan_screen_create, scan_screen_show, scan_screen_is_active, scan_screen_stop)
 SIM_SCREEN(camera, camera_screen_create, camera_screen_show, camera_screen_is_active, camera_screen_stop)
 SIM_SCREEN(gatt_explorer, gatt_explorer_screen_create, gatt_explorer_screen_show, gatt_explorer_screen_is_active, gatt_explorer_screen_stop)
-SIM_SCREEN(map, map_screen_create, map_screen_show, map_screen_is_active, map_screen_stop)
+SIM_SCREEN(map, map_screen_create, map_screen_show_gps, map_screen_is_active, map_screen_stop)
 SIM_SCREEN(nfc, nfc_screen_create, nfc_screen_show, nfc_screen_is_active, nullptr)
 SIM_SCREEN(nfc_write, nfc_write_screen_create, nfc_write_screen_show, nfc_write_screen_is_active, nullptr)
 SIM_SCREEN(nfc_emulator, nullptr, nfc_emulator_screen_show, nfc_emulator_screen_is_active, nfc_emulator_screen_stop)

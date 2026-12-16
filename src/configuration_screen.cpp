@@ -8,7 +8,6 @@ void clock_screen_show();
 #include "mesh_privacy.h"
 #include "gps_screen.h"
 #include "radio_manager.h"
-#include "map_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
 #include "storage_manager.h"
@@ -324,11 +323,7 @@ static void on_gesture(lv_event_t *e)
     if (lv_indev_get_gesture_dir(indev) == LV_DIR_LEFT) {
         configuration_screen_commit();
         save_config_to_sd();
-        // Reverse chain: Configuration -> Map (when /map tiles exist on
-        // the SD card) -> Send Message. Skip straight back to send when
-        // there are no tiles.
-        if (map_screen_available()) map_screen_show();
-        else                        send_message_screen_show();
+        send_message_screen_show();
     }else if(lv_indev_get_gesture_dir(indev)==LV_DIR_RIGHT){
         configuration_screen_commit();
         clock_screen_show();

@@ -204,8 +204,14 @@ int main(){
  sim::hardware.gps_fix=false;pump(1200);CHECK(visible("Waiting for GPS fix"));CHECK(!visible("111 m |"));
  sim::hardware.gps_fix=true;pump(1200);CHECK(visible("111 m |"));
  CHECK(map_menu());CHECK(click("Go to map region"));
- screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));pump(100);
- CHECK(destination());CHECK(click("Clear destination"));sim::show_home();CHECK(!gps_manager_powered());
+ // Panning to the map region keeps the active destination and its GPS lease.
+ CHECK(power_navigation_active());
+ screenoff();CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Map));
+ screenon();CHECK(gps_manager_has_owner(GpsClient::Map));pump(100);
+ CHECK(destination());CHECK(click("Clear destination"));CHECK(!power_navigation_active());
+ // With guidance cleared and cooldown disabled, ordinary map browsing can release GPS.
+ screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Map));
+ sim::show_home();CHECK(!gps_manager_powered());
  // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
  SD.mkdir("/map/4");maps::invalidate_scope_index();map_screen_show_gps();pump();
  CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Zoom slider: OFF"));CHECK(click("Zoom level: OFF"));CHECK(map_screen_gps_back());pump(100);

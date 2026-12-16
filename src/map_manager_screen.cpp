@@ -29,7 +29,7 @@ Scope* draft_ptr=nullptr;
 #define draft (*draft_ptr)
 char folder[scope_path_capacity]="/maps/mapsdata";
 unsigned page=0;
-FolderPage listing;
+FolderPage* listing=nullptr;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0,expanded_file=scoped_limit;
@@ -52,7 +52,7 @@ int profile_detail=-1;
 lv_obj_t* profile_field=nullptr;
 lv_obj_t* profile_keyboard=nullptr;
 View view=View::Home;
-struct Job{Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false;};
+struct Job{FolderPage* folders=nullptr;Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false;};
 std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false;
 lv_obj_t* selection_label=nullptr;
@@ -100,7 +100,7 @@ bool work(const char*,const void* data,size_t size){
     if(size!=sizeof(Job))return false;
     const auto& job=*static_cast<const Job*>(data);crash_mark(CrashLane::Storage,"tool:gps/map","Map Manager","Read collections / index");StorageAccess access;
     if(!access)return false;
-    if(job.view==View::Folders)return list_folders(job.folder,job.page,listing);
+    if(job.view==View::Folders)return job.folders&&list_folders(job.folder,job.page,*job.folders);
     if(job.view==View::Indexes){
         if(!index_report||!rules)return false;
         auto& report=*index_report;
@@ -134,7 +134,15 @@ bool work(const char*,const void* data,size_t size){
     return scan_scope(job.scope,*catalog);
 }
 void complete(bool success){ok=success;done.store(true,std::memory_order_release);}
-void release_catalog(){if(catalog){catalog->~ScopedCatalog();std::free(catalog);catalog=nullptr;}}
+void release_listing(){
+    std::free(listing);
+    listing=nullptr;
+}
+void release_catalog(){
+    if(busy)return; // The worker borrows these buffers until completion.
+    release_listing();
+    if(catalog){catalog->~ScopedCatalog();std::free(catalog);catalog=nullptr;}
+}
 void request(){
     if(busy)return;loaded=false;
     if(view==View::Indexes||applying_collections){release_index();auto* mem=storage_allocate(sizeof(IndexReport));if(!mem){message="Not enough memory for index report.";render();return;}index_report=new(mem) IndexReport{};}
@@ -144,12 +152,26 @@ void request(){
         if(!mem){message="Not enough memory for file list.";render();return;}
         catalog=new(mem) ScopedCatalog{};
     }
+    if(view==View::Folders&&!applying_collections&&!listing){
+        auto* mem=storage_allocate(sizeof(FolderPage));
+        if(!mem){message="Not enough memory for folders. Refresh to retry.";render();return;}
+        listing=new(mem) FolderPage{};
+    }
     auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));
-    if(!job){message="Not enough memory. Retry.";render();return;}
-    new(job) Job{};job->scope=draft;if(inbox&&view==View::Layers){job->scope=Scope{};std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");}std::memcpy(job->folder,folder,sizeof(folder));job->page=page;job->view=applying_collections?View::Indexes:view;job->force=force_index;force_index=false;
+    if(!job){release_listing();message="Not enough memory. Retry.";render();return;}
+    new(job) Job{};
+    job->view=applying_collections?View::Indexes:view;
+    if(job->view==View::Folders)job->folders=listing;
+    job->scope=draft;
+    if(inbox&&view==View::Layers){
+        job->scope=Scope{};
+        std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");
+    }
+    std::memcpy(job->folder,folder,sizeof(folder));
+    job->page=page;job->force=force_index;force_index=false;
     generation=storage_stats().media_generation;done.store(false,std::memory_order_relaxed);busy=true;
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,generation,complete)){
-        busy=false;message="SD unavailable or busy. Retry.";
+        busy=false;release_listing();message="SD unavailable or busy. Retry.";
     }else message=applying_collections?"Validating and indexing selected collections...":"Reading SD...";
     render();
 }
@@ -202,8 +224,8 @@ void toggle_collection_path(const char* path){
 }
 void toggle_current(lv_event_t*){toggle_collection_path(folder);}
 void toggle_listed(lv_event_t* e){
-    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(i>=listing.count)return;
-    char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing.names[i]);
+    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(!listing||i>=listing->count)return;
+    char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing->names[i]);
     if(n<0||size_t(n)>=sizeof(path)){message="Collection path too long.";render();return;}toggle_collection_path(path);
 }
 void remove_selected(lv_event_t* e){
@@ -212,8 +234,8 @@ void remove_selected(lv_event_t* e){
 }
 void parent(lv_event_t*){const char* root=map_folder_root(folder);if(root&&std::strcmp(folder,root)){*std::strrchr(folder,'/')=0;page=0;request();}}
 void child(lv_event_t* e){
-    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(i>=listing.count)return;
-    char next[scope_path_capacity];int n=std::snprintf(next,sizeof(next),"%s/%s",folder,listing.names[i]);
+    unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(!listing||i>=listing->count)return;
+    char next[scope_path_capacity];int n=std::snprintf(next,sizeof(next),"%s/%s",folder,listing->names[i]);
     if(n<0||size_t(n)>=sizeof(next)){message="Folder path too long.";render();return;}
     std::snprintf(folder,sizeof(folder),"%s",next);page=0;request();
 }
@@ -580,15 +602,15 @@ void render(){
     button("Map data root",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",map_data_root);page=0;request();});
     button("Legacy map root",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",legacy_map_root);page=0;request();});
     button("Refresh folders",[](lv_event_t*){request();});
-    if(loaded){
-        if(!listing.count)label("No subfolders here. You can select this folder itself.");
-        for(unsigned i=0;i<listing.count;++i){
-            char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing.names[i]);if(n<0||size_t(n)>=sizeof(path))continue;
-            char title[104];std::snprintf(title,sizeof(title),"%s %s",collection_selected(draft,path)?"[x]":"[ ]",listing.names[i]);button(title,toggle_listed,i);
-            std::snprintf(title,sizeof(title),"Browse: %s",listing.names[i]);button(title,child,i);
+    if(loaded&&listing){
+        if(!listing->count)label("No subfolders here. You can select this folder itself.");
+        for(unsigned i=0;i<listing->count;++i){
+            char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing->names[i]);if(n<0||size_t(n)>=sizeof(path))continue;
+            char title[104];std::snprintf(title,sizeof(title),"%s %s",collection_selected(draft,path)?"[x]":"[ ]",listing->names[i]);button(title,toggle_listed,i);
+            std::snprintf(title,sizeof(title),"Browse: %s",listing->names[i]);button(title,child,i);
         }
         if(page)button("Previous page",[](lv_event_t*){--page;request();});
-        if(listing.more)button("Next page",[](lv_event_t*){++page;request();});
+        if(listing->more)button("Next page",[](lv_event_t*){++page;request();});
     }
     label("SELECTED FOLDERS",0x55ddff);
     if(!collection_count(draft))label("None selected.");
@@ -628,6 +650,7 @@ void poll(lv_timer_t*){
         if(!save_map_settings(draft,*rules)){message="Cannot save map settings. Previous collections retained.";release_index();render();return;}
         dirty=false;release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);return;
     }
+    if(!loaded&&view==View::Folders)release_listing();
     if(loaded&&view==View::Layers)layer_generation=generation;
     if(view==View::Indexes){if(loaded){pack_changed=true;maps::invalidate_scope_index();}else release_index();}
     message=loaded?(pack_changed?"Map files changed. Apply to save updated file preferences.":""):"Unable to read selected folders. Refresh.";
@@ -636,6 +659,7 @@ void poll(lv_timer_t*){
 }
 void map_manager_show(){
     if(busy)return;
+    release_catalog();
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
     if(!load_map_settings(draft,*rules)){draft=Scope{};clear_collections(draft);if(set_collection(draft,map_data_root,true))set_collection(draft,legacy_map_root,true);}
@@ -643,6 +667,8 @@ void map_manager_show(){
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
         screen=owned_screen_create("tool:gps/map","Map Manager");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+        // Home can bypass Back. A pending read keeps the page until poll() sees completion.
+        lv_obj_add_event_cb(screen,[](lv_event_t*){if(!busy)release_listing();},LV_EVENT_SCREEN_UNLOADED,nullptr);
         lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);
         lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);

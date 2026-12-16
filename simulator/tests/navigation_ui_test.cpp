@@ -340,7 +340,15 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe(80,250,240,0);swipe(55,12,300,0);
  if(!check(nodes_screen_is_active(),"mesh forward to nodes"))return 45;
  swipe(55,12,300,0);if(!check(send_message_screen_is_active(),"nodes forward to messages"))return 46;
- swipe(55,12,300,0);if(map_screen_is_active())swipe(55,12,300,0);
+ swipe(55,12,300,0);
+ if(!check(configuration_screen_is_active()&&!gps_manager_has_owner(GpsClient::Map),"messages directly to configuration"))return 47;
+ swipe(355,12,-300,0);
+ if(!check(send_message_screen_is_active(),"configuration directly to messages"))return 47;
+ sim::power_button_click();pump();
+ if(!check(configuration_screen_is_active(),"Power skips Maps"))return 47;
+ sim::back_button_click();pump();
+ if(!check(send_message_screen_is_active(),"Back skips Maps"))return 47;
+ swipe(55,12,300,0);
  if(!check(configuration_screen_is_active(),"mesh configuration endpoint"))return 47;
  swipe(55,12,300,0);if(!check(lv_screen_active()==home,"mesh forward wraps home"))return 48;
  // Verify full forward/back physical button cycle, including the new first screen.

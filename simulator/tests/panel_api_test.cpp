@@ -763,8 +763,11 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/data/cards","").status==403);
     CHECK(panel_api_dispatch(true,"/api/data/authorize","file\n/Settings/settings.txt").status==403);
     CHECK(panel_api_dispatch(true,"/api/sd/format","ERASE SD CARD").status==403);
+    // The location freshness test above already advanced this session by 50 seconds.
+    const auto remaining_before_extend=webpanel_session_remaining_ms();
+    CHECK(remaining_before_extend>0);
     CHECK(panel_api_dispatch(true,"/api/session/extend","").status==200);
-    CHECK(webpanel_session_remaining_ms()>3599000);
+    CHECK(webpanel_session_remaining_ms()==remaining_before_extend+30u*60000u);
     // Keep one frame in flight beyond the idle limit, then drain it.
     storage_sim_defer(true);
     CHECK(sendFrame("%2FPanel%2Flocked.bin\n3|3951999591\nxyz"));

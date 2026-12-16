@@ -8,7 +8,6 @@
 #include "espnow_screen.h"
 #include "configuration_screen.h"
 #include "nodes_screen.h"
-#include "map_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
 #include "storage_manager.h"
@@ -380,7 +379,7 @@ static void on_confirm_backdrop(lv_event_t *e)
 static void on_gesture(lv_event_t *e)
 {
     // Entered from the ESP-NOW screen: any swipe returns there rather than
-    // dropping into the Meshtastic nodes/map swipe chain.
+    // dropping into the Meshtastic swipe chain.
     if (s_transport == TRANSPORT_ESPNOW) {
         edge_navigation_consume_gesture(e);
         s_transport = TRANSPORT_MESH;
@@ -394,8 +393,7 @@ static void on_gesture(lv_event_t *e)
     if (dir == LV_DIR_LEFT) {
         nodes_screen_show();
     } else if (dir == LV_DIR_RIGHT) {
-        if (map_screen_available()) map_screen_show();
-        else                        configuration_screen_show();
+        configuration_screen_show();
     }
 }
 
