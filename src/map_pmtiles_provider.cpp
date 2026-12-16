@@ -280,18 +280,31 @@ TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncodi
     if(status!=TileStatus::Ready)return status;
     const auto type=h.tile_type==1?TileEncoding::MVT:TileEncoding::PNG;
     if(encoding)*encoding=type;
-    // Reuse this lease only for a nearby forward read of the next visible tile.
+    // Visible tiles are ranked by screen distance, not archive order.
+    // Reuse the same lease in either direction, under the same gap/size caps.
     // Never retain a File between storage jobs or fetch another directory here.
     if(next&&session&&next->z==key.z&&*next!=key&&room()){
         const auto st=storage_stats();
         uint64_t other=0;Range r{};
         if(st.accepting&&!st.pending&&!st.usb_handover_pending&&!st.upload_reserved&&
-           tile_id(next->z,next->x,next->y,other)&&lookup(file,h,other,r,true)==TileStatus::Ready&&
-           r.offset>=tile.offset+tile.length&&r.offset-(tile.offset+tile.length)<=65536&&r.length<=65536){
+           tile_id(next->z,next->x,next->y,other)&&lookup(file,h,other,r,true)==TileStatus::Ready&&r.length<=65536){
+            const bool same=r.offset==tile.offset && r.length==tile.length;
+            const bool ahead=r.offset>=tile.offset+tile.length && r.offset-(tile.offset+tile.length)<=65536;
+            const bool behind=tile.offset>=r.offset+r.length && tile.offset-(r.offset+r.length)<=65536;
+            if(!ahead && !behind && !(same && bytes<=65536))return status;
             drop_payload();
             started=millis();
-            if(read_blob(file,r,65536,session->payload,session->length)==TileStatus::Ready){
-                session->key=*next;session->compression=h.tile_compression;session->encoding=type;
+            if(same){
+                // Repeated tile IDs can point to the very same compressed bytes.
+                // Copy the decoded payload so neither job borrows the other's memory.
+                session->payload=static_cast<uint8_t*>(storage_allocate(bytes));
+                if(session->payload)std::memcpy(session->payload,data,bytes);
+                session->length=bytes;
+            }else{
+                read_blob(file,r,65536,session->payload,session->length);
+            }
+            if(session->payload){
+                session->key=*next;session->compression=same?1:h.tile_compression;session->encoding=type;
                 std::snprintf(session->path,sizeof(session->path),"%s",name);
             }
             stats.read_ms+=millis()-started;

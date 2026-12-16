@@ -124,6 +124,41 @@ int main(){
     CHECK(render_vector(mvt.data(),mvt.size(),14,pixels)==TileStatus::Ready&&pixels);
     const uint16_t trail=uint16_t((157>>3)<<11|(100>>2)<<5|(57>>3));
     CHECK(pixels[128*256+128]==trail&&pixels[0]!=trail);std::free(pixels);
+    {
+        set_vector_groups(AllVectorGroups&~Trails);
+        CHECK(render_vector(mvt.data(),mvt.size(),14,pixels)==TileStatus::Ready);
+        CHECK(pixels[128*256+128]==pixels[0]);std::free(pixels);
+
+        // A single vector tile holds separate street and city name layers.
+        // The name at value 17 also exercises a second attribute checkpoint.
+        Bytes named;
+        auto add_name=[&](const char* source,const char* text,bool city){
+            Bytes l,f,g,t;
+            field(l,1,Bytes(source,source+std::strlen(source)));
+            if(city){var(g,9);var(g,4096);var(g,2048);}else g=geom;
+            field(f,2,Bytes{0,17});var(f,24);var(f,city?1:2);field(f,4,g);field(l,2,f);
+            field(l,3,Bytes{'n','a','m','e'});
+            for(unsigned i=0;i<17;++i)field(l,4,Bytes{});
+            field(t,1,Bytes(text,text+std::strlen(text)));field(l,4,t);
+            var(l,120);var(l,2);field(named,3,l);
+        };
+        add_name("transportation_name","Main St",false);
+        add_name("place","Town",true);
+        auto ink=[](const uint16_t* p,unsigned row){
+            for(unsigned y=row;y<row+14;++y)for(unsigned x=64;x<192;++x)
+                if(p[y*256+x]!=p[0])return true;
+            return false;
+        };
+        set_vector_groups(Places);
+        CHECK(render_vector(named.data(),named.size(),14,pixels)==TileStatus::Ready);
+        CHECK(ink(pixels,45)&&!ink(pixels,121));std::free(pixels);
+        set_vector_groups(Streets);
+        CHECK(render_vector(named.data(),named.size(),14,pixels)==TileStatus::Ready);
+        CHECK(!ink(pixels,45)&&ink(pixels,121));std::free(pixels);
+        CHECK(render_vector(named.data(),named.size(),11,pixels)==TileStatus::Ready);
+        CHECK(!ink(pixels,121));std::free(pixels);
+        set_vector_groups(AllVectorGroups);
+    }
     CHECK(render_vector(mvt.data(),mvt.size()-1,14,pixels)==TileStatus::Invalid&&!pixels);
     {
         // One valid multipolygon with 8,196 vertical edges used to reject
@@ -150,6 +185,10 @@ int main(){
         CHECK(pixels[0]!=pixels[3]&&pixels[128*256+128]==trail);
         CHECK(pixels[190*256]==pixels[0]&&pixels[190*256+255]==pixels[0]);
         CHECK(pixels[190*256+40]==pixels[3]);std::free(pixels);
+        set_vector_groups(AllVectorGroups&~Water);
+        CHECK(render_vector(dense.data(),dense.size(),9,pixels)==TileStatus::Ready);
+        CHECK(pixels[0]==pixels[3]&&pixels[128*256+128]==trail);std::free(pixels);
+        set_vector_groups(AllVectorGroups);
     }
     pack=archive(true,true,&mvt);cancel_tiles();CHECK(write(pmtiles_path,pack));
     {StorageAccess access;CHECK(bool(access));TileEncoding encoding=TileEncoding::PNG;
@@ -178,6 +217,24 @@ int main(){
         CHECK(bytes==mvt.size());std::free(data);
         CHECK(read_pmtiles_tile(neighbor,data,bytes,&enc)==TileStatus::Ready);
         CHECK(bytes==3&&data[0]==4&&data[2]==6);std::free(data);
+        CHECK(pmtiles_cache_stats().opens==1&&pmtiles_cache_stats().paired==1);
+        CHECK(read_pmtiles_tile(neighbor,data,bytes,&enc,nullptr,&key)==TileStatus::Ready);
+        CHECK(bytes==3);std::free(data);
+        CHECK(read_pmtiles_tile(key,data,bytes,&enc)==TileStatus::Ready);
+        CHECK(bytes==mvt.size()&&!std::memcmp(data,mvt.data(),bytes));std::free(data);
+        CHECK(pmtiles_cache_stats().opens==2&&pmtiles_cache_stats().paired==2);
+        // A two-ID run uses one independently owned decoded payload.
+        clear_pmtiles_cache();
+        Bytes run{1,3,2};var(run,mvt.size());var(run,1);
+        pair.resize(127);put64(pair,16,run.size());put64(pair,24,127+run.size());
+        put64(pair,40,129+run.size());put64(pair,56,129+run.size());put64(pair,64,mvt.size());
+        pair.insert(pair.end(),run.begin(),run.end());pair.push_back('{');pair.push_back('}');
+        pair.insert(pair.end(),mvt.begin(),mvt.end());
+        CHECK(write(pmtiles_path,pair));begin_pmtiles_cache(gen,88);
+        CHECK(read_pmtiles_tile(key,data,bytes,&enc,nullptr,&neighbor)==TileStatus::Ready);
+        CHECK(bytes==mvt.size());data[0]^=1;std::free(data);
+        CHECK(read_pmtiles_tile(neighbor,data,bytes,&enc)==TileStatus::Ready);
+        CHECK(bytes==mvt.size()&&!std::memcmp(data,mvt.data(),bytes));std::free(data);
         CHECK(pmtiles_cache_stats().opens==1&&pmtiles_cache_stats().paired==1);
         begin_pmtiles_cache(gen+1,88);CHECK(!pmtiles_cache_stats().opens&&!pmtiles_cache_stats().bytes);
         clear_pmtiles_cache();

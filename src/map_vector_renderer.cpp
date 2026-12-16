@@ -199,7 +199,9 @@ static TileStatus render(const uint8_t* data,size_t size,int zoom,uint16_t*& pix
     auto* crossings=static_cast<uint32_t*>(storage_allocate(mask_words*sizeof(uint32_t)));
     if(!out||!crossings){std::free(out);std::free(crossings);return TileStatus::Retry;}
     // Parse and classify once; borrowed spans remain valid until render returns.
-    const unsigned capacity=unsigned(std::min<size_t>(max_items,size/6+1));
+    // A valid point requires at least nine bytes including the feature
+    // envelope, type, geometry envelope, MoveTo and its two coordinates.
+    const unsigned capacity=unsigned(std::min<size_t>(max_items,size/9+1));
     auto* items=static_cast<DrawItem*>(storage_allocate(capacity*sizeof(DrawItem)));
     if(!items){std::free(out);std::free(crossings);return TileStatus::Retry;}
     DrawList list{items,0,zoom,capacity,vector_groups()};

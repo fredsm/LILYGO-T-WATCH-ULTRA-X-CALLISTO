@@ -89,6 +89,7 @@ bool layer(Span data,FeatureVisitor visitor,void* context,unsigned& budget,Attri
         else if(!r.skip(w))return false;
     }
     if(!name||!version)return false;
+    if(index)index->count=values;
     r={data.data,data.size};
     while(r.left){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return false;
         if(n==2){if(w!=2||!r.span(s)||!budget)return false;--budget;Feature f;if(!feature(s,f,keys,values))return false;if(visitor&&!visitor(l,f,context))return false;}
@@ -124,7 +125,7 @@ Span attribute(const Layer& l,const Feature& f,const char* key){
     if(target==UINT32_MAX)return {};
     Reader tags{f.tags.data,f.tags.size};uint64_t value=UINT64_MAX;
     while(tags.left){uint64_t k,v;if(!tags.var(k)||!tags.var(v))return {};if(k==target){value=v;break;}}
-    if(value==UINT64_MAX)return {};
+    if(value==UINT64_MAX || (l.index && value>=l.index->count))return {};
     r={l.fields.data,l.fields.size};index=0;fields=0;
     if(l.index && value/AttributeIndex::stride<AttributeIndex::blocks){
         // Tag bounds were checked against the layer's value count by feature().

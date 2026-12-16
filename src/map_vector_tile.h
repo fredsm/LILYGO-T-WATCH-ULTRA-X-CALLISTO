@@ -10,7 +10,7 @@ enum class Type:uint8_t {Unknown=0,Point=1,Line=2,Polygon=3};
 struct AttributeIndex {
     static constexpr unsigned stride=16,blocks=1024;
     uint32_t offsets[blocks];
-    uint32_t road_class,highway,name,english,english_alt;
+    uint32_t count,road_class,highway,name,english,english_alt;
 };
 struct Layer {Span name;uint32_t extent=4096,version=0;Span fields;const AttributeIndex* index=nullptr;};
 struct Feature {uint64_t id=0;Type type=Type::Unknown;Span tags,geometry;};

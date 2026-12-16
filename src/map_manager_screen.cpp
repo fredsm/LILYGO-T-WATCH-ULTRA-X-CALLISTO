@@ -32,7 +32,7 @@ unsigned page=0;
 FolderPage listing;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
-unsigned layer_page=0;
+unsigned layer_page=0,expanded_file=scoped_limit;
 enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections};
 bool applying_collections=false;
 OnlineConfig* online_draft=nullptr;
@@ -138,9 +138,10 @@ void release_catalog(){if(catalog){catalog->~ScopedCatalog();std::free(catalog);
 void request(){
     if(busy)return;loaded=false;
     if(view==View::Indexes||applying_collections){release_index();auto* mem=storage_allocate(sizeof(IndexReport));if(!mem){message="Not enough memory for index report.";render();return;}index_report=new(mem) IndexReport{};}
+    if(view==View::Layers)expanded_file=scoped_limit;
     if(view==View::Layers&&!catalog){
         auto* mem=storage_allocate(sizeof(ScopedCatalog));
-        if(!mem){message="Not enough memory for layer list.";render();return;}
+        if(!mem){message="Not enough memory for file list.";render();return;}
         catalog=new(mem) ScopedCatalog{};
     }
     auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));
@@ -267,7 +268,7 @@ void render(){
     if(!screen)return;
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
-    const char* titles[]={"Select Map Folders","Map Layers","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections"};
+    const char* titles[]={"Select Map Folders","Manage Files","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections"};
     screen_owner_set(screen,"tool:gps/map",titles[unsigned(view)]);
     label(titles[unsigned(view)],0x55ddff);
     char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
@@ -330,7 +331,7 @@ void render(){
         return;
     }
     if(view==View::Pack){
-        label(selected_pack,0x55ddff);button("Back to layers",[](lv_event_t*){pack_back();});
+        label(selected_pack,0x55ddff);button("Back to files",[](lv_event_t*){pack_back();});
         if(pack_edit){
             label("New archive filename (include .pmtiles)");
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,79);
@@ -478,7 +479,7 @@ void render(){
             if(ok){
                 label(name,0x55ddff);
                 if(legacy)label("Legacy collection-only profile; applying retains current other settings.");
-                char info[100];std::snprintf(info,sizeof(info),"%u collections | %u layer overrides",collection_count(s),r->count);label(info);
+                char info[100];std::snprintf(info,sizeof(info),"%u collections | %u file overrides",collection_count(s),r->count);label(info);
                 for(unsigned i=0;i<collection_count(s);++i)label(collection_path(s,i));
                 if(!legacy){
                     label(connectivity_name(c.online.mode));label(c.online.url[0]?c.online.url:"Map provider: not configured");
@@ -508,7 +509,7 @@ void render(){
     }
     if(view==View::Collections){
         button("Select folders  " LV_SYMBOL_RIGHT,[](lv_event_t*){view=View::Folders;page=0;request();});
-        button("Map Layers  " LV_SYMBOL_RIGHT,[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
+        button("Manage Files  " LV_SYMBOL_RIGHT,[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
         dropdown("Basemap preference","Vector (default)\nRaster\nVector only\nRaster only\nNone\nHybrid",unsigned(draft.basemap),[](lv_event_t* e){draft.basemap=BasemapPreference(choice(e));mark_collection_dirty();});
         dropdown("Overlap preference","Map priority\nPrimary folder first\nMost specific coverage",unsigned(draft.overlap),[](lv_event_t* e){draft.overlap=OverlapPreference(choice(e));mark_collection_dirty();});
         button("Apply collection settings",apply);
@@ -518,51 +519,56 @@ void render(){
     button("Apply collection settings",apply);
     if(view==View::Layers){
         button("Browse folders",[](lv_event_t*){inbox=false;view=View::Folders;release_catalog();request();});
-        button("Refresh layers",[](lv_event_t*){layer_page=0;request();});
+        button("Refresh files",[](lv_event_t*){layer_page=0;request();});
         if(loaded&&catalog){
             if(inbox)label(collection_count(draft)==1?"Import inbox - destination: selected collection":"Select exactly one collection to import an archive.",0x55ddff);
-            char summary[80];std::snprintf(summary,sizeof(summary),"%u discovered layers%s",catalog->count,catalog->truncated?" (limit reached)":"");label(summary);
+            char summary[80];std::snprintf(summary,sizeof(summary),"%u discovered files%s",catalog->count,catalog->truncated?" (limit reached)":"");label(summary);
             const char* kinds[]={"PMTiles","GPX","GeoJSON","KML"};
             const unsigned end=std::min(catalog->count,(layer_page+1)*4);
             for(unsigned i=layer_page*4;i<end;++i){
                 auto& item=catalog->layers[i];auto rule=layer_rule(*rules,item.path);
                 const char* kind=item.kind==LayerKind::Archive?(item.tile_type==1?"Vector PMTiles":item.tile_type==2?"Raster PMTiles":"Unsupported / invalid PMTiles"):kinds[unsigned(item.kind)];
                 label(kind,0x55ddff);label(item.path);
-                if(item.kind==LayerKind::Archive)button("Archive details / manage",open_pack,i);
                 if(inbox)continue;
                 button(rule.enabled?"Enabled - tap to disable":"Disabled - tap to enable",[](lv_event_t* e){
                     unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.enabled=!r.enabled;
-                    if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();
+                    if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();
                 },i);
                 if(item.kind==LayerKind::Archive){
+                    button(expanded_file==i?"Hide file details":"File details",[](lv_event_t* e){
+                        unsigned index=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+                        expanded_file=expanded_file==index?scoped_limit:index;render();
+                    },i);
+                    if(expanded_file!=i)continue;
+                    button("Archive details / manage",open_pack,i);
                     char role[64];std::snprintf(role,sizeof(role),"Role: %s",source_role_name(rule.role));
                     button(role,[](lv_event_t* e){
                         unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto& item=catalog->layers[i];auto r=layer_rule(*rules,item.path);
                         auto overlay=item.tile_type==1?SourceRole::VectorOverlay:SourceRole::RasterOverlay;
                         r.role=r.role==SourceRole::Auto?SourceRole::Base:r.role==SourceRole::Base?overlay:SourceRole::Auto;
-                        if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();
+                        if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();
                     },i);
                     if(rule.role==SourceRole::RasterOverlay||rule.role==SourceRole::VectorOverlay){
                         char setting[64];std::snprintf(setting,sizeof(setting),"Group: %u (%s)",unsigned(rule.group),rule.group?"exclusive":"additive");
-                        button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.group=(r.group+1)%5;if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();},i);
+                        button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.group=(r.group+1)%5;if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();},i);
                         std::snprintf(setting,sizeof(setting),"Opacity: %u%%",unsigned(rule.opacity));
-                        button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.opacity=r.opacity>=100?20:std::min(100,int(r.opacity)+20);if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();},i);
+                        button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.opacity=r.opacity>=100?20:std::min(100,int(r.opacity)+20);if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();},i);
                         std::snprintf(setting,sizeof(setting),"Layer order: %u",unsigned(rule.order));
-                        button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.order=(r.order+1)%8;if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();},i);
+                        button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.order=(r.order+1)%8;if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();},i);
                     }
                     char setting[64];std::snprintf(setting,sizeof(setting),"Minimum display zoom: %u",unsigned(rule.min_zoom));
-                    button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.min_zoom=(r.min_zoom+1)%(r.max_zoom+1);if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();},i);
+                    button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.min_zoom=(r.min_zoom+1)%(r.max_zoom+1);if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();},i);
                     std::snprintf(setting,sizeof(setting),"Maximum display zoom: %u",unsigned(rule.max_zoom));
-                    button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.max_zoom=r.max_zoom>=18?r.min_zoom:r.max_zoom+1;if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();},i);
+                    button(setting,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.max_zoom=r.max_zoom>=18?r.min_zoom:r.max_zoom+1;if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();},i);
                     char priority[48];std::snprintf(priority,sizeof(priority),"Priority %u (tap to change)",unsigned(rule.priority));
                     button(priority,[](lv_event_t* e){
                         unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto r=layer_rule(*rules,catalog->layers[i].path);r.priority=(r.priority+10)%110;
-                        if(!set_layer_rule(*rules,r))message="Layer settings limit reached.";dirty=true;render();
+                        if(!set_layer_rule(*rules,r))message="File settings limit reached.";dirty=true;render();
                     },i);
                 }
             }
-            if(layer_page)button("Previous layers",[](lv_event_t*){--layer_page;render();});
-            if(end<catalog->count)button("Next layers",[](lv_event_t*){++layer_page;render();});
+            if(layer_page)button("Previous files",[](lv_event_t*){--layer_page;render();});
+            if(end<catalog->count)button("Next files",[](lv_event_t*){++layer_page;render();});
         }
         return;
     }
@@ -624,7 +630,7 @@ void poll(lv_timer_t*){
     }
     if(loaded&&view==View::Layers)layer_generation=generation;
     if(view==View::Indexes){if(loaded){pack_changed=true;maps::invalidate_scope_index();}else release_index();}
-    message=loaded?(pack_changed?"Map files changed. Apply to save updated layer preferences.":""):"Unable to read selected folders. Refresh.";
+    message=loaded?(pack_changed?"Map files changed. Apply to save updated file preferences.":""):"Unable to read selected folders. Refresh.";
     if(lv_screen_active()==screen)render();else{release_index();release_catalog();}
 }
 }

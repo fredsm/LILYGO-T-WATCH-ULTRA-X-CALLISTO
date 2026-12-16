@@ -17,6 +17,11 @@ int main(){
     CHECK(write("/map/Trails/C.kml","<kml><Placemark><Point><coordinates>-80,35</coordinates></Point></Placemark></kml>"));
     CHECK(write("/map/Elsewhere/D.gpx","<gpx><wpt lat='0' lon='0'/></gpx>"));
     static LayerRules rules;auto disabled=layer_rule(rules,"/map/Trails/C.kml");disabled.enabled=false;CHECK(set_layer_rule(rules,disabled)&&save_layer_rules(rules));
+    CHECK(write("/map/Trails/contours.pmtiles","placeholder"));
+    CHECK(write("/map/Trails/base.pmtiles","placeholder"));
+    auto contours=layer_rule(rules,"/map/Trails/contours.pmtiles");
+    contours.role=SourceRole::VectorOverlay;contours.opacity=60;contours.priority=30;
+    CHECK(set_layer_rule(rules,contours)&&save_map_settings(scope,rules));
     auto gen=storage_stats().media_generation;
     CHECK(overlay_request(gen)&&overlay_pending()&&!overlay_request(gen));
     CHECK(storage_sim_pump()&&overlay_poll());
@@ -30,8 +35,34 @@ int main(){
     update_guidance(g,scene->points,d,2,{35.0005,-80},false);CHECK(!g.off_route);
     update_guidance(g,scene->points,d,2,{35.001,-80},false);CHECK(g.arrived);
     update_guidance(g,scene->points,d,2,{35,-80},true);CHECK(g.arrived);
+    CHECK(scene->choice_count==4);
+    bool enabled[4]{};bool hidden=false,tiled=false;
+    for(unsigned i=0;i<4;++i){
+        const auto& item=scene->choices[i];
+        CHECK(!std::strstr(item.path,"base.pmtiles"));
+        if(std::strstr(item.path,"C.kml"))hidden=!item.enabled;
+        if(item.tiled)tiled=item.enabled&&!std::strcmp(item.path,contours.path);
+        enabled[i]=!item.tiled;
+    }
+    CHECK(hidden&&tiled);
+    const auto serial=scene->serial;
+    CHECK(!save_overlay_visibility(serial+1,enabled,4));
+    CHECK(save_overlay_visibility(serial,enabled,4));
+    CHECK(load_map_settings(scope,rules)&&scope.basemap==BasemapPreference::None);
+    CHECK(layer_rule(rules,disabled.path).enabled);
+    auto saved=layer_rule(rules,contours.path);
+    CHECK(!saved.enabled&&saved.priority==30&&saved.opacity==60&&saved.role==SourceRole::VectorOverlay);
     overlay_cancel();CHECK(!overlay_scene());
+    CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
+    CHECK(overlay_scene()->files==3&&overlay_scene()->choice_count==4);
+    CHECK(!save_overlay_visibility(serial,enabled,4));
+    overlay_cancel();
     CHECK(overlay_request(gen));overlay_cancel();CHECK(storage_sim_pump());CHECK(!overlay_poll()&&!overlay_scene()&&!overlay_pending());
-    CHECK(overlay_request(gen));storage_media_removed();CHECK(storage_sim_pump());CHECK(!overlay_poll()&&!overlay_scene());
+    CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
+    const auto before_removal=overlay_scene()->serial;
+    CHECK(overlay_request(gen));storage_media_removed();
+    CHECK(storage_sim_pump()&&!overlay_poll());
+    CHECK(!save_overlay_visibility(before_removal,enabled,4));
+    overlay_cancel();CHECK(!overlay_scene());
     storage_sim_defer(false);return 0;
 }

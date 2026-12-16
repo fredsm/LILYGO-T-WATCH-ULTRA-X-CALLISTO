@@ -85,15 +85,47 @@ Run `python scripts/split_pmtiles.py region.pmtiles /path/to/SD/map` to split a 
 `map_vector_tile` is a bounded, allocation-free MVT protobuf visitor with borrowed layer/feature spans and validated point, line and polygon command streams. It validates packed tag indexes, coordinate bounds, command counts and polygon closure. It does not yet render vector tiles, resolve style attributes, or enable MVT archives in the Maps provider. Those are separate integration steps.
 
 ### Built-in MVT rendering (Phase 3E)
-MVT type-1 PMTiles with none/gzip compression now load through the same worker as PNG. A bounded software renderer fills polygon rings with even-odd holes, clips lines before rasterizing, and draws POI markers into a 256×256 RGB565 buffer. The built-in style recognizes common OpenMapTiles layer names and road class/highway attributes (including paths). Malformed tile payloads fall back to legacy PNG. Rendering uses fixed scratch allocations and a per-tile work limit. No custom styles, font labels, tile-wide collision resolution, JPEG/WebP or arbitrary vector schema styling yet. Directory caching, attribution extraction, physical-device performance and broader real-world archive compatibility remain to validate.
+MVT type-1 PMTiles with none/gzip compression now load through the same worker as PNG. A bounded software renderer fills polygon rings with even-odd holes, clips lines before rasterizing, and draws POI markers into a 256×256 RGB565 buffer. The built-in style recognizes common OpenMapTiles layer names and road class/highway attributes (including paths). Malformed tile payloads fall back to legacy PNG. Rendering uses fixed scratch allocations and a per-tile work limit. Custom style sheets, JPEG/WebP and arbitrary vector schemas remain unsupported. Directory caching, attribution extraction, physical-device performance and broader real-world archive compatibility remain to validate.
 
 ### Directory cache (Phase 3F)
-The map worker retains up to two decoded PMTiles directories (normally root and current leaf), with a combined 512 KiB PSRAM budget. Cache hits avoid SD reads, gzip decompression and directory parsing. Cache identity is the storage media generation and tile request epoch; cancellation releases cache memory after the outstanding job completes, and map reopen/remount invalidates entries. Archive files must remain immutable while a map is open. Replacing an archive requires closing Maps or remounting SD. This is distinct from the decoded RGB565 LRU cache. Direct diagnostic calls should run outside an active map worker session.
+The map worker retains up to six decoded PMTiles directories (including roots and leaves), with a combined 512 KiB PSRAM budget. Cache hits avoid SD reads, gzip decompression and directory parsing. Cache identity is the storage media generation and tile request epoch; cancellation releases cache memory after the outstanding job completes, and map reopen/remount invalidates entries. Archive files must remain immutable while a map is open. Replacing an archive requires closing Maps or remounting SD. This is distinct from the decoded RGB565 LRU cache. Direct diagnostic calls should run outside an active map worker session.
 
 Split-file validation now scans all parts once per worker cache session; later requests recheck the manifest and the lengths of each part they actually read. Direct metadata inspection still validates all parts. Directory allocations use the actual encoded entry count instead of the maximum possible count. A cancelled worker releases the directory cache before signaling completion, including when the screen is no longer polling.
 
+### Layers
+
+Open Maps > menu > Layers to control features within a single PMTiles
+archive or across multiple vector sources. Map Manager still controls whole
+archives, their priority and overlays. The nine groups cover water, land and
+parks, buildings, boundaries, roads and rail, street names, places, trails,
+and POI markers. Street labels start at zoom 12. Place markers and their names
+share a switch. These switches do not edit raster imagery, route guidance,
+track overlays or saved places.
+
+The vector selection is global across map profiles. Apply saves one mask under
+maps-ui/vector-groups and drops the displayed tile images once. Back or
+Cancel discards the draft. Vector changes need no collection reindex.
+
+The same screen lists GPX, GeoJSON, KML and PMTiles files assigned an overlay
+role in the selected collections. Hidden files remain available. The background
+overlay scan supplies the names, with six switches per page. Visibility shares
+the per-file rule in Map Manager > Map Collections > Manage Files. Applying
+geographic changes reloads the overlay scene. A tiled overlay change also
+refreshes the spatial index. End active trail guidance before changing overlays
+because its line indices refer to the current scene.
+
+The worker recognizes common OpenMapTiles and similar names. It tries
+name:en, name_en and name, in that order. Labels use a small uppercase
+bitmap alphabet with digits, spaces, dots, apostrophes and hyphens. Unsupported
+strings, names over 20 characters and labels crossing a tile edge are skipped.
+A tile can contain up to 12 non-overlapping labels. Placement is local to
+each tile. Archive-specific schemas may require additional mappings.
+
 ### Vector rendering efficiency
-The renderer parses and classifies a tile once, then draws the collected feature spans in stable style order instead of reparsing protobuf for each paint pass. The temporary PSRAM draw list is bounded to 16,384 recognized features and sized from the encoded input. Spans borrow the input tile until rendering completes. Over-limit tiles are rejected without publishing partial pixels.
+The renderer parses and classifies a tile once, then draws the collected feature spans in stable style order instead of reparsing protobuf for each paint pass. The temporary PSRAM draw list is bounded to 16,384 recognized features and sized from the encoded input. Each layer indexes common attribute keys and every sixteenth value in the
+polygon scratch buffer. The renderer stores only drawing data and links
+features by paint pass. It validates geometry during parsing and streams
+validated geometry directly to the painter. Spans borrow the input tile until rendering completes. Over-limit tiles are rejected without publishing partial pixels.
 
 ### Map credits
 The worker reads top-level PMTiles JSON attribution (including gzip) and legacy `/map/attribution.txt` attribution lines. Credits are combined and displayed in a small scrolling label; HTML tags are stripped, copyright normalized, and output bounded. Credits are cached for a request session and cleared on map close. Other non-ASCII characters and long attributions may be shortened; preserve the complete original metadata and license alongside map packs. No arbitrary HTML rendering or network requests.
@@ -177,10 +209,12 @@ the catalog. Direct discovery remains available on allocation failure.
 ### Maps performance and validation
 
 The storage worker keeps three header slots, six decoded directory slots
-within 512 KiB, and at most one extra encoded tile of 64 KiB in PSRAM.
-Directory eviction prefers leaves before roots. For a nearby forward read
-of another visible tile, the worker can use the same open file if the
-directory is already cached and storage and memory guards allow it.
+within 512 KiB, and at most one extra tile payload of 64 KiB in PSRAM.
+Directory eviction prefers leaves before roots. A nearby visible tile in
+either direction can use the same open archive when the directory is cached
+and storage and memory guards allow it. For two IDs sharing an identical
+byte range, a small decoded payload can be copied without another SD read
+or gzip decompression.
 No open archive survives a job. A view/session or media change drops cached
 data. Successful Panel and SD Manager map mutations signal the Maps UI to
 invalidate its selection, without initiating a scan while Maps is closed.
@@ -207,7 +241,7 @@ Map Manager exposes a worker-backed Index Manager showing library and active dra
 Persistent v2 source rules add role (automatic/basemap/vector overlay/raster overlay), group 0 additive for overlays or 1–4 exclusive, opacity, order and display zoom limits. Legacy rule records migrate in memory; profiles retain their original selection. Active and catalog caches version-bump and rebuild. Alternative basemaps still choose one candidate per tile; matching bounds or partial fingerprints never prove duplicate content. Role-specific ranking allows complementary sources without duplicating basemap rendering. Hybrid preference is added for the next compositor stage.
 
 ### Phase 7I — map layer settings
-Map Layers retains per-file enable controls for all supported formats. Tiled sources expose role, priority, overlay group (0 additive, 1–4 exclusive), opacity steps, order and display zoom limits. Hybrid is available as a basemap preset. Changes remain draft until Apply, persist with collection/profile settings, and invalidate active index and tile cache through the existing manager return. Geographic files retain independent visibility; per-feature styles and opacity are not implemented for GPX/GeoJSON/KML in this stage.
+Manage Files retains per-file enable controls for all supported formats. Expand File details on a tiled source to adjust role, priority, overlay group (0 additive, 1–4 exclusive), opacity steps, order and display zoom limits. Hybrid is available as a basemap preset. Changes remain draft until Apply, persist with collection/profile settings, and invalidate active index and tile cache through the existing manager return. Geographic files retain independent visibility; per-feature styles and opacity are not implemented for GPX/GeoJSON/KML in this stage.
 
 ### Phase 7J — bounded local hybrid compositor
 Local scoped tile worker chooses one base source, prefers raster in Hybrid and adds one vector basemap as transparent features. Explicit raster/vector overlays compose in role/order sequence with opacity and exclusive groups. Maximum eight explicit successful overlays per tile. Vector overlay draws line/point passes only (no opaque land/water/building polygons), transactionally into one temporary tile. Raster blending uses decoded RGB565 (PNG alpha currently flattened against black, not true per-pixel alpha). Final tiles use existing cache; GPX/GeoJSON/KML remain viewport overlays and manager return reloads their visibility. Credits combined within bounded result buffer. Online tiles are not yet composited with local sources; 7K–7M will extend provider pipeline. Physical rendering performance and retry policy require validation. No new full per-layer cache.

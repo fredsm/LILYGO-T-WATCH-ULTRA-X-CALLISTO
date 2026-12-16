@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "../../src/map_screen.h"
+#include "../../src/map_vector_renderer.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
 #include "../../src/power_manager.h"
@@ -32,6 +33,15 @@ int main(){
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
     sim::initialize_screens(sim::create_clock());power_init();map_screen_show_gps();pump();
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Search"));
+    CHECK(menu()&&click("Layers")&&label(lv_screen_active(),"LAYERS"));
+    CHECK(click("Buildings")&&click("Cancel"));
+    CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();
+    CHECK(maps::vector_groups()==maps::AllVectorGroups);
+    CHECK(menu()&&click("Layers")&&click("Street Names")&&click("Water & Oceans"));
+    CHECK(click("Apply layers")&&map_screen_is_active());
+    CHECK(maps::vector_groups()==(maps::AllVectorGroups&~(maps::Water|maps::Streets)));
+    CHECK(menu()&&click("Layers")&&click("Water & Oceans")&&click("Street Names")&&click("Apply layers"));
+    CHECK(maps::vector_groups()==maps::AllVectorGroups);
     CHECK(control_at(205,464)&&control_at(345,59)&&!control_at(378,191));
     CHECK(!label(lv_screen_active(),"Pan map • Pin center or Pick point"));
     CHECK(map_screen_pinch(true,{120,230},{280,230}));

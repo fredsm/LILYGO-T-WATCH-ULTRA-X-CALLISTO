@@ -36,6 +36,7 @@
 #include "map_provider.h"
 #include "map_pmtiles_provider.h"
 #include "map_tile_loader.h"
+#include "map_vector_renderer.h"
 #include "map_source_loader.h"
 #include "vault_manager.h"
 #include "network_access.h"
@@ -86,7 +87,9 @@ static lv_obj_t *menu_btn,*destination_btn,*cancel_nav_btn,*route_nav_btn,*recal
 static bool show_zoom=false,show_coords=false,show_zoom_level=false,show_search=true,show_destination=true,show_recenter=true,double_tap=true,follow_on_open=true;
 static uint32_t last_map_tap=0;static bool tap_pending=false;
 static lv_point_t last_tap_point{};
-static void map_modal_close(){if(map_modal){lv_obj_delete(map_modal);map_modal=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
+static lv_obj_t* overlay_choices=nullptr;
+static void update_overlay_choices();
+static void map_modal_close(){overlay_choices=nullptr;if(map_modal){lv_obj_delete(map_modal);map_modal=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
 static void open_map_menu();static void open_destination();static void open_map_settings();
 static void open_saved_routes();static void on_calculate(lv_event_t*);
 static void open_location_actions(map_geometry::Coordinate);
@@ -547,8 +550,8 @@ static double s_view_lon   = 0;
 
 // Last-known GPS fix is provided by the central GPS history service.
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
-static void hide_tiles(){
-    maps::source_cancel();
+static void hide_tiles(bool close_sources=true){
+    maps::source_cancel(close_sources);
     prefetch_valid=false;prefetch_center_valid=false;prefetch_until=0;
     free(credit_scratch);credit_scratch=nullptr;
     if(credit_label){lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);}
@@ -936,6 +939,7 @@ static void refresh(bool force)
         media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
     }
     overlay_tick();
+    if(overlay_choices)update_overlay_choices();
     const auto fix=gps_manager_fix();
     const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
         !s_manual_pan && !service_session && !observation_origin && !history_origin);
@@ -1549,6 +1553,12 @@ static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
 static void load_map_ui(){
+    // Feature groups apply across all archives, independent of map profiles.
+    Preferences layers;
+    if(layers.begin("maps-ui",true)){
+        maps::set_vector_groups(layers.getUInt("vector-groups",maps::AllVectorGroups));
+        layers.end();
+    }
     maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",maps::valid_routing_graph_path(c.graph)?c.graph:"/maps/index/routing/region.rg2");return;}
     Preferences p;if(!p.begin("maps-ui",true))return;
     show_zoom=p.getBool("zoom",false);show_coords=p.getBool("coords",false);show_zoom_level=p.getBool("level",false);
@@ -1587,6 +1597,129 @@ static void open_saved_routes(){
     named_manager=true;named_epoch=vault::session_epoch();named_media=storage_stats().media_generation;
     calculate_message="";if(!named_submit(maps::RouteStoreAction::List))calculate_message="List unavailable.";calculate_render();
 }
+static uint32_t vector_draft=0;
+static bool overlay_draft[maps::scoped_limit];
+static unsigned overlay_page=0;
+static uint32_t draft_serial=0;
+static void paint_choice(lv_obj_t* button,bool selected){
+    auto* mark=lv_obj_get_child(button,1);
+    lv_label_set_text(mark,selected?LV_SYMBOL_OK:"-");
+    lv_obj_set_style_text_color(mark,lv_color_hex(selected?0x69e6bc:0x8799aa),0);
+    lv_obj_set_style_bg_color(button,lv_color_hex(selected?0x163b40:0x172b39),0);
+}
+static lv_obj_t* layer_choice(lv_obj_t* parent,const char* name,bool selected){
+    auto* b=lv_button_create(parent);lv_obj_set_size(b,300,42);
+    lv_obj_set_style_radius(b,10,0);lv_obj_set_style_shadow_width(b,0,0);
+    auto* text=lv_label_create(b);lv_label_set_text(text,name);
+    lv_obj_set_width(text,235);lv_label_set_long_mode(text,LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_align(text,LV_ALIGN_LEFT_MID,0,0);
+    auto* mark=lv_label_create(b);lv_obj_align(mark,LV_ALIGN_RIGHT_MID,0,0);
+    paint_choice(b,selected);return b;
+}
+static const char* overlay_filename(const char* path){
+    const char* slash=std::strrchr(path,'/');return slash?slash+1:path;
+}
+static void draw_overlay_choices(){
+    lv_obj_clean(overlay_choices);
+    const auto* scene=maps::overlay_scene();
+    if(!scene||scene->serial!=draft_serial||!scene->choice_count){
+        lv_obj_add_flag(overlay_choices,LV_OBJ_FLAG_HIDDEN);return;
+    }
+    lv_obj_clear_flag(overlay_choices,LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(lv_label_create(overlay_choices),"Overlays");
+    if(selected_route>=0){
+        lv_label_set_text(lv_label_create(overlay_choices),"End trail guidance to edit.");return;
+    }
+    constexpr unsigned batch=6;
+    const unsigned end=std::min(overlay_page+batch,scene->choice_count);
+    for(unsigned i=overlay_page;i<end;++i){
+        const auto& file=scene->choices[i];
+        const char* name=overlay_filename(file.path);
+        for(unsigned j=0;j<scene->choice_count;++j){
+            if(i!=j&&!std::strcmp(name,overlay_filename(scene->choices[j].path))){name=file.path;break;}
+        }
+        auto* b=layer_choice(overlay_choices,name,overlay_draft[i]);
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+            overlay_draft[i]=!overlay_draft[i];
+            paint_choice(static_cast<lv_obj_t*>(lv_event_get_target(e)),overlay_draft[i]);
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
+    }
+    if(scene->choice_count>batch){
+        auto* b=lv_button_create(overlay_choices);lv_obj_set_width(b,300);
+        lv_label_set_text(lv_label_create(b),end<scene->choice_count?"More overlays":"First overlays");
+        lv_obj_add_event_cb(b,[](lv_event_t*){
+            const auto* scene=maps::overlay_scene();
+            if(!scene||scene->serial!=draft_serial)return;
+            overlay_page=overlay_page+6<scene->choice_count?overlay_page+6:0;
+            draw_overlay_choices();
+        },LV_EVENT_CLICKED,nullptr);
+    }
+}
+static void update_overlay_choices(){
+    const auto* scene=maps::overlay_scene();
+    const uint32_t serial=scene?scene->serial:0;
+    if(serial==draft_serial)return;
+    draft_serial=serial;overlay_page=0;
+    if(scene)for(unsigned i=0;i<scene->choice_count;++i)overlay_draft[i]=scene->choices[i].enabled;
+    draw_overlay_choices();
+}
+static void open_layers(){
+    modal_begin("LAYERS");
+    vector_draft=maps::vector_groups();
+    static const struct {const char* name;uint32_t bit;} groups[]={
+        {"Water & Oceans",maps::Water},{"Landcover & Parks",maps::Land},
+        {"Buildings",maps::Buildings},{"Boundaries",maps::Boundaries},
+        {"Roads & Rail",maps::Roads},{"Street Names",maps::Streets},
+        {"City & Place Names",maps::Places},{"Trails & Paths",maps::Trails},
+        {"Points of Interest",maps::Points}
+    };
+    for(const auto& group:groups){
+        auto* b=layer_choice(map_modal,group.name,(vector_draft&group.bit)!=0);
+        lv_obj_add_event_cb(b,[](lv_event_t* e){
+            const auto bit=uint32_t(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+            vector_draft^=bit;
+            paint_choice(static_cast<lv_obj_t*>(lv_event_get_target(e)),(vector_draft&bit)!=0);
+        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(group.bit)));
+    }
+    modal_label("Vector maps only. Street names start at zoom 12.");
+    overlay_choices=lv_obj_create(map_modal);lv_obj_remove_style_all(overlay_choices);
+    lv_obj_set_size(overlay_choices,300,LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(overlay_choices,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(overlay_choices,8,0);
+    lv_obj_add_flag(overlay_choices,LV_OBJ_FLAG_HIDDEN);
+    draft_serial=0;update_overlay_choices();
+    modal_row("Apply layers",[](lv_event_t*){
+        const auto* scene=maps::overlay_scene();
+        bool overlays=false,tiled=false;
+        if(scene&&scene->serial==draft_serial)for(unsigned i=0;i<scene->choice_count;++i){
+            if(scene->choices[i].enabled!=overlay_draft[i]){
+                overlays=true;tiled|=scene->choices[i].tiled;
+            }
+        }
+        const bool vectors=vector_draft!=maps::vector_groups();
+        if(overlays&&(selected_route>=0||!maps::save_overlay_visibility(draft_serial,overlay_draft,scene->choice_count))){
+            modal_label("Could not save overlays. Check the SD card and try again.");return;
+        }
+        bool saved=true;
+        if(vectors){
+            Preferences p;
+            saved=p.begin("maps-ui",false)&&p.putUInt("vector-groups",vector_draft)==sizeof(uint32_t);
+            p.end();
+            if(saved)maps::set_vector_groups(vector_draft);
+        }
+        if(saved)map_modal_close();
+        else modal_label(overlays?"Overlays saved. Could not save vector settings.":"Could not save vector settings.");
+        if(overlays){
+            maps::overlay_cancel();overlay_requested=false;overlay_retry_at=0;
+            if(overlay_layer)lv_obj_invalidate(overlay_layer);
+        }
+        if(tiled){hide_tiles();maps::invalidate_scope_index();detect_zooms();}
+        else if(vectors&&saved)hide_tiles(false);
+        if(overlays||(vectors&&saved))refresh(true);
+    });
+    modal_row("Cancel",[](lv_event_t*){map_modal_close();});
+}
 static void open_map_menu(){
     modal_begin("MAPS MENU");
     if(gps_origin){
@@ -1597,6 +1730,7 @@ static void open_map_menu(){
         modal_row("Saved Routes",[](lv_event_t*){open_saved_routes();});
         modal_row("Trails",[](lv_event_t*){map_modal_close();on_trails(nullptr);});
     }
+    modal_row("Layers",[](lv_event_t*){open_layers();});
     modal_row("Map Manager",[](lv_event_t*){map_modal_close();secondary_open(map_manager_show);});
     if(has_region)modal_row("Go to map region",[](lv_event_t*){map_modal_close();on_region(nullptr);});
     modal_row("Map Settings",[](lv_event_t*){open_map_settings();});
