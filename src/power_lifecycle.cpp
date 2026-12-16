@@ -40,6 +40,9 @@ void PowerLifecycle::saving(bool active,uint32_t now){
 }
 void PowerLifecycle::screen(bool off,uint32_t now,bool glance){
     if(shutting_ || stats_.stage==PowerStage::LightSleep)return;
+    if(blank_ && !off)stats_.blank_ms+=uint32_t(now-blank_at_);
+    if(!blank_ && off)blank_at_=now;
+    blank_=off;
     stats_.motion_glance=glance && !off;
     if(stats_.motion_glance){
         // The panel needs the CPU for rendering, but service policies and
@@ -97,9 +100,10 @@ void PowerLifecycle::light_exit(uint32_t now,bool slept,WakeReason reason){
     else ++stats_.light_aborts;
     stats_.stage=PowerStage::ScreenOff;off_at_=now;stats_.blockers=0;
 }
-void PowerLifecycle::reboot(){observed_=observed_at_=0;stats_=PowerLifecycleStats{};shutting_=false;off_at_=shutdown_at_=light_at_=0;}
+void PowerLifecycle::reboot(){blank_=false;observed_=observed_at_=0;stats_=PowerLifecycleStats{};shutting_=false;off_at_=shutdown_at_=light_at_=0;}
 PowerLifecycleStats PowerLifecycle::snapshot(uint32_t now) const{
     auto s=stats_;
+    if(blank_)s.blank_ms+=uint32_t(now-blank_at_);
     if(s.mode==PowerMode::Saving)s.saving_ms+=uint32_t(now-saving_at_);
     for(unsigned i=0;i<16;++i)
         if(observed_&(1u<<i))s.blocked_ms[i]+=uint32_t(now-observed_at_);
@@ -117,4 +121,34 @@ const char* power_stage_name(PowerStage stage){
         case PowerStage::DeepSleep:return "Deep sleep";
         default:return "Awake";
     }
+}
+
+bool BatteryTrials::start(uint32_t now,int pct,bool enabled,uint32_t delay,const PowerLifecycleStats& s){
+    if(running_ || pct<0 || pct>100)return false;
+    running_=true;enabled_=enabled;issue_=nullptr;
+    start_=now;first_=pct;delay_=delay;
+    saving_=s.saving_ms;light_=s.light_ms;blank_=s.blank_ms;
+    wakes_=s.light_wakes;aborts_=s.light_aborts;glances_=s.motion_glances;
+    for(unsigned i=0;i<16;++i)blocks_[i]=s.blocked_ms[i];
+    return true;
+}
+bool BatteryTrials::finish(uint32_t now,int pct,const PowerLifecycleStats& s){
+    if(!running_ || pct<0 || pct>100)return false;
+    const uint32_t duration=elapsed(now);
+    running_=false;
+    if(issue_)return false;
+    if(duration<900000u){issue_="Under 15 min";return false;}
+    if(duration>=7u*86400000u){issue_="Over seven days";return false;}
+    if(pct>first_){issue_="Battery increased";return false;}
+    BatteryRun run;
+    run.elapsed=duration;run.first=first_;run.last=pct;run.delay_minutes=delay_;
+    run.saving=s.saving_ms-saving_;run.light=s.light_ms-light_;run.blank=s.blank_ms-blank_;
+    run.wakes=s.light_wakes-wakes_;run.aborts=s.light_aborts-aborts_;
+    run.glances=s.motion_glances-glances_;
+    for(unsigned i=0;i<16;++i){
+        const auto duration_ms=s.blocked_ms[i]-blocks_[i];
+        if(duration_ms>run.blocked){run.blocked=duration_ms;run.blocker=1u<<i;}
+    }
+    runs_[enabled_?1:0]=run;
+    return true;
 }

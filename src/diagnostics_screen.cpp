@@ -48,6 +48,8 @@ lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nu
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
 lv_obj_t* crash_screen=nullptr;
+lv_obj_t *trial_state=nullptr, *trial_action=nullptr, *trial_message=nullptr;
+lv_obj_t *trial_results[2]={};
 void render_crashes(bool confirm=false);
 void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
 
@@ -86,7 +88,36 @@ void report_format(lv_obj_t* obj,const char* fmt,...){
 void refresh_visible(void (*refresh)()){
     visible_only=true;refresh();visible_only=false;
 }
+void refresh_trials(){
+    const auto& trials=power_trials();
+    const bool active=trials.active();
+    report_text(trial_action,!active?"Start battery test":trials.issue()?"Discard invalid test":"Stop battery test");
+    if(active)report_format(trial_state,"Smart Power %s | %lu min\n%s",
+        trials.enabled()?"On":"Off",(unsigned long)(power_trial_elapsed()/60000),
+        trials.issue()?trials.issue():"Running. Return here to stop.");
+    else report_format(trial_state,"Smart Power %s | Unplug USB and stop Panel. Run for at least 15 min.",
+                       power_save_enabled()?"On":"Off");
+    for(unsigned i=0;i<2;++i){
+        if(!report_label_due(trial_results[i]))continue;
+        const auto& run=trials.result(i!=0);
+        if(!run.elapsed){report_format(trial_results[i],"Smart Power %s | No result",i?"On":"Off");continue;}
+        char blocker[32],rate[48];
+        power_blocks(blocker,sizeof(blocker),run.blocker);
+        const int value=run.rate();
+        if(value<0)snprintf(rate,sizeof(rate),"Rate needs 1 h and a 2 point drop");
+        else snprintf(rate,sizeof(rate),"Est. %d.%d percentage points/h",value/10,value%10);
+        report_format(trial_results[i],
+            "Smart Power %s | %lu min\n%u%% to %u%% | %s\n"
+            "Screen off %lu s | Saving %lu s\nLight sleep %lu s | Wakes %lu\n"
+            "Aborts %lu | Glances %lu\nTop blocker %s (%lu s)",
+            i?"On":"Off",(unsigned long)(run.elapsed/60000),unsigned(run.first),unsigned(run.last),rate,
+            (unsigned long)(run.blank/1000),(unsigned long)(run.saving/1000),(unsigned long)(run.light/1000),
+            (unsigned long)run.wakes,(unsigned long)run.aborts,(unsigned long)run.glances,
+            blocker,(unsigned long)(run.blocked/1000));
+    }
+}
 void refresh() {
+    refresh_trials();
     const auto d=diagnostics_snapshot();
     const auto& bg=d.scheduler;
     report_format(scheduler_report,
@@ -436,6 +467,21 @@ void create() {
     auto* logs=lv_button_create(body);lv_obj_set_size(logs,lv_pct(100),44);
     auto* logs_label=lv_label_create(logs);lv_label_set_text(logs_label,"Tool logging");lv_obj_center(logs_label);
     lv_obj_add_event_cb(logs,[](lv_event_t*){show_logs();},LV_EVENT_CLICKED,nullptr);
+    label(body,"BATTERY TEST",true);
+    trial_state=label(body,"");
+    auto* toggle=lv_button_create(body);lv_obj_set_size(toggle,lv_pct(100),44);
+    trial_action=lv_label_create(toggle);lv_obj_center(trial_action);
+    lv_obj_add_event_cb(toggle,[](lv_event_t*){
+        report_text(trial_message,power_trial_toggle());refresh_trials();
+    },LV_EVENT_CLICKED,nullptr);
+    auto* cancel=lv_button_create(body);lv_obj_set_size(cancel,lv_pct(100),44);
+    auto* text=lv_label_create(cancel);lv_label_set_text(text,"Cancel current test");lv_obj_center(text);
+    lv_obj_add_event_cb(cancel,[](lv_event_t*){
+        if(!power_trials().active())return;
+        power_trial_cancel();report_text(trial_message,"Cancelled");refresh_trials();
+    },LV_EVENT_CLICKED,nullptr);
+    trial_message=label(body,"Results reset on reboot");
+    for(auto& result:trial_results)result=label(body,"");
     label(body,"CPU",true);cpu=label(body,"");
     label(body,"RESPONSIVENESS",true);ui=label(body,"");
     label(body,"BACKGROUND SCHEDULER",true);scheduler_report=label(body,"");

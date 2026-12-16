@@ -399,7 +399,7 @@ SPI traffic and check for stalled sessions or unexpected restoration.
 PM1 through PM4, PM6 and PM7 await hardware validation. PM8 protects active
 connections and adapts idle Mouse advertising. PM8A/B provide the optional
 interval framework. Phone integration awaits an authenticated transport. PM10 now manages motion independently of CPU sleep.
-Gesture tuning and PM9 GPS thresholds await hardware measurements. PM11 is opt-in pending hardware validation. PM5 and PM12 remain.
+Gesture tuning and PM9 GPS thresholds await hardware measurements. PM11 is opt-in pending hardware validation. PM5 scheduling is implemented. PM12 adds on-watch trials. Battery measurements and tuning remain open.
 
 | Phase | Scope |
 | --- | --- |
@@ -569,3 +569,65 @@ in the simulator.
 4. Compare slice overruns, input latency, reliable alarm delivery, pending
    SD writes and radio reception under load. Record current separately for
    PM12 using identical screen, radio and traffic conditions.
+
+## PM12 battery trials and hardware acceptance
+
+### Capture a pair
+
+1. Use the same firmware throughout. Choose a screen timeout, brightness,
+   motion setting and radio workload. Record those settings and keep them
+   fixed. Stop Panel and disconnect USB. Let the gauge settle after charging.
+2. Turn Smart Power off. In Diagnostics, find Battery Test and tap Start
+   battery test. Leave Diagnostics and use the watch as planned. For an
+   idle baseline, let it blank normally. Return and stop the test.
+3. Turn Smart Power on. Repeat with the same starting conditions and duration.
+   Allow time beyond the configured saving delay. Aim for several hours
+   per run. Repeat in reverse order to check for differences caused by
+   battery level or changing radio conditions.
+4. Review the two results on the watch. Only after stopping the test, start
+   Panel and download Diagnostics JSON. The latest accepted Off and On runs
+   are stored separately under battery_tests in RAM. Export before repeating
+   the same mode or rebooting. Manual deep sleep resets the history.
+
+### Read the results
+
+- The endpoints are fresh PMU battery percentages. The watch does not
+  schedule measurement wakeups. While testing, ordinary battery samples
+  also check external power. A very brief connection between samples can
+  escape detection. Leave USB disconnected throughout.
+- A run must last at least 15 minutes and less than seven days. Early Stop
+  leaves the test running. Cancel discards only the active run. A detected
+  external supply, Panel or USB use, changed Smart Power options, failed
+  periodic battery read or rising battery percentage prevents replacement
+  of an accepted result. Retry a failed endpoint read.
+- The rate is the battery gauge drop divided by elapsed hours, rounded to
+  0.1 percentage point per hour. The JSON value drop_tenths_per_hour is
+  null below one hour or two points of drop. An unchanged gauge cannot
+  establish zero consumption. Current in mA and energy in mWh require
+  independent measurements.
+- Screen-off, Saving and light-sleep durations overlap. Motion glances count
+  as screen-on time and can overlap Saving. Wakes and aborts refer to CPU
+  light sleep. The top blocker is the longest observed individual blocker
+  during the run. Simultaneous blockers overlap. With Smart Power disabled
+  there may be no blocker observations.
+- Starting charge, connected peers, radio modes, motion and user activity
+  are not automatically matched. Compare only similar runs. A lower drain
+  rate is useful only when the intended services remain reliable.
+
+### Hardware matrix
+
+| Workload | Check during matched runs |
+| --- | --- |
+| Idle, radios off | Screen timeout, lock, Back and Power, light sleep, overnight wake |
+| Motion enabled | Repeated wrist glances, five-second blanking, touch recovery after an hour |
+| Wi-Fi station | Reachability, idle modem profile, reconnect latency and service restoration |
+| BLE | Advertising, reconnection and transfers with a peer. Verify sleep blockers |
+| NFC | Reader suspension, glance isolation, intentional resume, 60 s write timeout |
+| GPS | Stationary suspension and reacquisition. Verify continuous tracking and navigation separately |
+| LoRa RX beta | Compare opt-in off/on with a second node sending numbered packets. Record gaps, duplicate delivery and wake errors |
+| Alarm and timer | Alarm, snooze and timer delivery during sleep and overlapping motion or radio activity |
+
+For each pair record build, workload, elapsed time, gauge endpoints, screen-off
+time, Saving time, light sleep, wakes, aborts, glances, top blocker and service
+failures. Keep PM11 opt-in and current wait caps until hardware data supports
+changing them. No battery improvement is inferred from simulator counters.

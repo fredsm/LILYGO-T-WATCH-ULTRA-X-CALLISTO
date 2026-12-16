@@ -22,6 +22,12 @@ bool power_screen_off();
 bool power_is_asleep();
 bool power_shutting_down();
 PowerLifecycleStats power_lifecycle_stats();
+// Watch UI owns trial controls. Reading reports never initiates I2C.
+const BatteryTrials& power_trials();
+uint32_t power_trial_elapsed();
+const char* power_trial_toggle();
+void power_trial_cancel();
+void power_sample_battery();
 void power_set_save_enabled(bool enabled);
 PowerMode power_mode();
 bool power_save_enabled();

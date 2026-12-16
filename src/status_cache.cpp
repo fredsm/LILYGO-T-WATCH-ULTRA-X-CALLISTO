@@ -33,16 +33,21 @@ void status_cache_poll_clock(){
     {Guard guard;refresh=!clock_valid || uint32_t(millis()-base_at)>=30000;}
     if(refresh)status_cache_sample_clock();
 }
-void status_cache_sample_battery(){
-    if(!ui_task_is_owner())return;
-    if(!i2c_bus_ready(0x34))return;
+bool status_cache_sample_battery(bool* external_power){
+    if(!ui_task_is_owner() || !i2c_bus_ready(0x34))return false;
     const auto before=i2c_bus_failures();
     UiEvent e;e.kind=UiEventKind::Battery;e.value=instance.pmu.getBatteryPercent();e.first=instance.pmu.isCharging();
-    if(i2c_bus_failures()!=before)return;
-    event_publish(e);
-    if(event_take(UiEventKind::Battery,e)){
-        Guard guard;battery=e.value;charging=e.first;battery_at=millis();battery_valid=true;
+    if(external_power){
+        *external_power=e.first;
+#ifndef TWATCH_SIMULATOR
+        if(!e.first)*external_power=instance.pmu.isVbusIn();
+#endif
     }
+    if(i2c_bus_failures()!=before || e.value<0 || e.value>100)return false;
+    event_publish(e);
+    if(!event_take(UiEventKind::Battery,e))return false;
+    Guard guard;battery=e.value;charging=e.first;battery_at=millis();battery_valid=true;
+    return true;
 }
 void status_cache_clock(struct tm* utc){
     bool valid;

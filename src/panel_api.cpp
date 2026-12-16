@@ -391,6 +391,30 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
             samples+=std::to_string(point.percent)+(point.charging?"%+":"%");
         }
         field(s,"battery_samples",samples.c_str());
+        const auto& trials=power_trials();
+        flag(s,"battery_test_active",trials.active());
+        field(s,"battery_test_issue",trials.issue()?trials.issue():"");
+        s+=",\"battery_tests\":[";
+        bool wrote_run=false;
+        for(unsigned i=0;i<2;++i){
+            const auto& run=trials.result(i!=0);
+            if(!run.elapsed)continue;
+            if(wrote_run)s+=',';
+            wrote_run=true;
+            s+=i?"{\"smart_power\":true":"{\"smart_power\":false";
+            number(s,"delay_minutes",run.delay_minutes);
+            number(s,"duration_ms",run.elapsed);
+            number(s,"start_percent",run.first);number(s,"end_percent",run.last);
+            number(s,"screen_off_ms",run.blank);number(s,"saving_ms",run.saving);
+            number(s,"light_ms",run.light);number(s,"wakes",run.wakes);
+            number(s,"aborts",run.aborts);number(s,"glances",run.glances);
+            power_blocks(blockers,sizeof(blockers),run.blocker);
+            field(s,"top_blocker",blockers);number(s,"top_blocked_ms",run.blocked);
+            if(run.rate()>=0)number(s,"drop_tenths_per_hour",run.rate());
+            else s+=",\"drop_tenths_per_hour\":null";
+            s+='}';
+        }
+        s+=']';
         number(s,"idle_seconds_left",power.idle_remaining/1000);
         s+=",\"stages\":[";
     for(unsigned i=0;i<unsigned(DiagStage::Count);++i){if(i)s+=',';s+="{\"name\":";quote(s,diagnostics_stage_name(DiagStage(i)));number(s,"last_ms",d.timings[i].last);number(s,"max_ms",d.timings[i].maximum);number(s,"count",d.timings[i].count);s+='}';}

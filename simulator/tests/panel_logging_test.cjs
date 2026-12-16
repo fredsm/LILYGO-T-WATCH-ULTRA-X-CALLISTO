@@ -32,6 +32,23 @@ const toolLogs=new Function('document','Node','Element','api','work','URL','setT
   {createElement:t=>new Element(t)},Element,Element,api,fn=>fn(),
   {createObjectURL(blob){exported=blob;return 'test'}},()=>{})
 
+function testBatteryReports(){
+  const code=script.slice(script.indexOf('function renderBatteryTests('),script.indexOf('function renderScheduler('))
+  const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderBatteryTests')(
+    {createElement:t=>new Element(t)})
+  const view=new Element('div')
+  const sample={duration_ms:3600000,start_percent:81,end_percent:78,screen_off_ms:3599000,
+    saving_ms:0,light_ms:0,wakes:0,aborts:0,glances:1,top_blocker:'None',top_blocked_ms:0,
+    smart_power:false,drop_tenths_per_hour:30}
+  render(view,{battery_tests:[sample,{...sample,smart_power:true,delay_minutes:5,
+    end_percent:80,drop_tenths_per_hour:null,light_ms:2500000,saving_ms:3000000}]})
+  const text=view.children.map(n=>n.textContent).join(' ')
+  assert.match(text,/Smart Power Off.*3\.0 percentage points\/hour/)
+  assert.match(text,/Smart Power On.*Rate needs.*Light sleep 2500 s/)
+  assert.doesNotMatch(text,/undefined|NaN/)
+}
+testBatteryReports()
+
 function testScheduler(){
   const code=script.slice(script.indexOf('function renderScheduler('),script.indexOf('async function toolLogs('))
   const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderScheduler')(

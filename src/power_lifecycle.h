@@ -95,7 +95,7 @@ struct PowerLifecycleStats {
     WakePlan next{};
     WakeReason last_wake=WakeReason::None;
     PowerMode mode=PowerMode::Awake;
-    uint64_t saving_ms=0, light_ms=0;
+    uint64_t saving_ms=0, light_ms=0, blank_ms=0;
     uint32_t idle_remaining=0, prior_blocks=0, gps_owners=0;
     uint64_t blocked_ms[16]={};
     bool modem=false, slow=false;
@@ -151,7 +151,40 @@ private:
     PowerLifecycleStats stats_{};
     uint32_t saving_at_=0, off_at_=0, shutdown_at_=0, light_at_=0;
     uint32_t observed_at_=0, observed_=0;
-    bool shutting_=false;
+    bool shutting_=false, blank_=false;
+    uint32_t blank_at_=0;
 };
 void power_blocks(char* out,unsigned size,uint32_t mask,const uint64_t* durations=nullptr);
 const char* power_stage_name(PowerStage stage);
+
+// PM12. The two completed runs and the active baseline live in RAM only.
+struct BatteryRun {
+    uint32_t elapsed=0, saving=0, light=0, blank=0;
+    uint32_t wakes=0, aborts=0, glances=0, blocked=0;
+    uint16_t blocker=0;
+    uint8_t first=0, last=0, delay_minutes=0;
+    // Tenths of a percentage point per hour. Suppress noisy short trials.
+    constexpr int rate() const {
+        return elapsed>=3600000u && first>=last+2 ?
+            int((uint64_t(first-last)*36000000u+elapsed/2)/elapsed) : -1;
+    }
+};
+class BatteryTrials {
+    uint32_t start_=0;
+    uint64_t saving_=0, light_=0, blank_=0, blocks_[16]={};
+    uint32_t wakes_=0, aborts_=0, glances_=0;
+    uint8_t first_=0, delay_=0;
+    bool running_=false, enabled_=false;
+    const char* issue_=nullptr;
+    BatteryRun runs_[2]{};
+public:
+    bool active() const {return running_;}
+    bool enabled() const {return enabled_;}
+    uint32_t elapsed(uint32_t now) const {return running_ ? now-start_ : 0;}
+    const char* issue() const {return issue_;}
+    const BatteryRun& result(bool enabled) const {return runs_[enabled?1:0];}
+    void flag(const char* reason){if(running_ && !issue_)issue_=reason;}
+    void cancel(){running_=false;issue_=nullptr;}
+    bool start(uint32_t now,int pct,bool enabled,uint32_t delay,const PowerLifecycleStats& s);
+    bool finish(uint32_t now,int pct,const PowerLifecycleStats& s);
+};

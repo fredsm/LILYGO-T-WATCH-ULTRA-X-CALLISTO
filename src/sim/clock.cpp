@@ -140,7 +140,7 @@ void refresh_clock(){
         const auto policy=BackgroundPolicy::select(power_mode()==PowerMode::Saving,
                                                     power_options().polling,false);
         status_cache_poll_clock();
-        if(battery.take(lv_tick_get(),policy.batteryMs()))status_cache_sample_battery();
+        if(battery.take(lv_tick_get(),policy.batteryMs()))power_sample_battery();
         if(power_screen_off() || lv_screen_active()!=clock_screen)return;
         update_clock();update_battery();layout_battery_indicators();
         refresh_status_icons();

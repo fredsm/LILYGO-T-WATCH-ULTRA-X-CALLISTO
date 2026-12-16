@@ -642,7 +642,7 @@ int main(){
     for(const char* key:{"heap_capacity","heap_used","heap_free_blocks","psram_capacity","psram_used","psram_largest","psram_min","ui_stack","memory_sample_ms"})
         CHECK(memory_status.find(std::string("\"")+key+"\":")!=std::string::npos);
     auto frame_status=panel_api_dispatch(false,"/api/diagnostics","").body;
-    for(const char* key:{"scheduler_profile","scheduler_saving_passes","scheduler_jobs_run",
+    for(const char* key:{"battery_tests","battery_test_active","battery_test_issue","scheduler_profile","scheduler_saving_passes","scheduler_jobs_run",
                          "scheduler_jobs_skipped","scheduler_idle_waits","scheduler_signals",
                          "scheduler_last_request_ms","scheduler_max_request_ms"})
         CHECK(frame_status.find(std::string("\"")+key+"\":")!=std::string::npos);

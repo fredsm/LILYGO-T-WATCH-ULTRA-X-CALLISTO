@@ -2238,7 +2238,7 @@ void loop()
         DIAG_RUN(RTC, status_cache_poll_clock());
         static BackgroundInterval battery;
         if(battery.take(millis(), policy.batteryMs())){
-            DIAG_RUN(Battery, status_cache_sample_battery());
+            DIAG_RUN(Battery, power_sample_battery());
         }
         // SD recovery/removal is a service, not merely decoration; keep it
         // running regardless of the screen. RTC and battery caches also stay live.

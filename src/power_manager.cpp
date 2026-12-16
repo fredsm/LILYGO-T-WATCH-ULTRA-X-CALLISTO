@@ -390,6 +390,7 @@ void motion_display_ready(){
 uint32_t glance_at=0;
 constexpr uint32_t glance_ms=5000, glance_settle_ms=700;
 PowerLifecycle lifecycle;
+BatteryTrials trials;
 uint32_t lora_sleeps=0,lora_wakes=0,lora_errors=0;
 bool lora_wake_fault=false;
 uint32_t last_idle_attempt=0;
@@ -567,15 +568,53 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
     return true;
 }
 
+const BatteryTrials& power_trials(){return trials;}
+uint32_t power_trial_elapsed(){return trials.elapsed(millis());}
+void power_trial_cancel(){trials.cancel();}
+void power_sample_battery(){
+    bool external=false;
+    if(!status_cache_sample_battery(trials.active()?&external:nullptr)){
+        trials.flag("Battery read failed");
+    }else if(external)trials.flag("External power detected");
+}
+const char* power_trial_toggle(){
+    if(!ui_task_is_owner() || power_shutting_down() || power_is_asleep())return "Watch busy";
+    if(trials.active() && trials.issue()){
+        trials.cancel();
+        return "Run discarded";
+    }
+    bool external=false;
+    if(!status_cache_sample_battery(&external))return "Battery unavailable. Retry";
+    if(external || webpanel_is_running() || usb_sd_is_running()){
+        trials.flag("External power or Panel");
+        return "Unplug USB and stop Panel";
+    }
+    const auto sample=status_cache_snapshot();
+    const auto now=sample.battery_at;
+    const auto stats=lifecycle.snapshot(now);
+    if(!trials.active()){
+        return trials.start(now,sample.battery_percent,save_enabled,options.minutes,stats)
+            ? "Started. Leave Diagnostics freely" : "Unable to start";
+    }
+    if(trials.elapsed(now)<900000u)return "Run for at least 15 min or cancel";
+    if(trials.finish(now,sample.battery_percent,stats))return "Result saved in RAM";
+    return trials.issue()?trials.issue():"Unable to finish";
+}
+
 PowerOptions power_options(){return options;}
 void power_set_options(const PowerOptions& value){
     if(!PowerOptions::valid(value.minutes))return;
+    if(value.minutes!=options.minutes || value.polling!=options.polling ||
+       value.wifi!=options.wifi || value.bluetooth!=options.bluetooth ||
+       value.adaptive_cpu!=options.adaptive_cpu || value.nfc!=options.nfc ||
+       value.gps!=options.gps || value.lora_rx!=options.lora_rx)trials.flag("Power settings changed");
     restore_idle();
     options=value;
     if(!options.nfc)radio_control_nfc_idle(false);
     if(!options.gps)gps_manager_smart_idle(false);
 }
 void power_panel_changed(){
+    if(webpanel_is_running())trials.flag("Panel started");
     if(webpanel_is_running()){radio_control_nfc_idle(false);gps_manager_smart_idle(false);}
     if(!webpanel_is_running()){
         restore_idle(RadioPowerReason::Normal);
@@ -606,6 +645,7 @@ uint32_t power_idle_wait_ms(uint32_t now){
 }
 bool power_idle_allowed(){return idle_allowed && !radio_power_ble_busy() && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
+    if(enabled!=save_enabled)trials.flag("Smart Power changed");
     if(!enabled){
         if(glance){
             // A remote settings change is not PIN activity.
@@ -925,7 +965,10 @@ uint32_t idle_blockers(){
     if(wire.active || wire.cooling || !i2c_bus_ready(0x34))blocked|=BlockI2c;
     else{
         const auto before=i2c_bus_failures();
-        if(instance.pmu.isVbusIn())blocked|=BlockVbus;
+        if(instance.pmu.isVbusIn()){
+            blocked|=BlockVbus;
+            trials.flag("External power detected");
+        }
         if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
         if(i2c_bus_failures()!=before)blocked|=BlockI2c;
     }
@@ -1382,7 +1425,7 @@ void sim_wake(uint32_t now,WakeReason reason) {
     const bool cold_boot = asleep;
     if(!cold_boot)apply_idle_lock(now);
     shutdown_target=ShutdownTarget::Sleep;
-    if(cold_boot){lifecycle.reboot();final_storage_started=final_storage_retried=false;}
+    if(cold_boot){trials=BatteryTrials{};lifecycle.reboot();final_storage_started=final_storage_retried=false;}
     else {
         if(motion && !motion_sim_pending())motion_sim_event();
         motion_finish_sleep(motion);
@@ -1629,6 +1672,10 @@ void power_tick(uint32_t now, bool check_idle) {
         static uint32_t last_battery_check=0;
         if(uint32_t(now-last_battery_check)>=5000){
             last_battery_check=now;
+            if(trials.active()){
+                if(webpanel_is_running() || usb_sd_is_running())trials.flag("Panel or USB active");
+                if(trials.elapsed(now)>=7u*86400000u)trials.flag("Over seven days");
+            }
             const auto sample=status_cache_snapshot();
             if(sample.battery_valid)lifecycle.sample_battery(sample.battery_at,sample.battery_percent,sample.charging);
         }
