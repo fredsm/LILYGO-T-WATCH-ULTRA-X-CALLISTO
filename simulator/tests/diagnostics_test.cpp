@@ -127,6 +127,12 @@ int main(){
     CHECK(find_label(lv_screen_active(),"Core 0: 22%"));
     CHECK(find_label(lv_screen_active(),"Auto sampled time"));
     CHECK(find_label(lv_screen_active(),"Fixed frequency"));
+    CHECK(find_label(lv_screen_active(),"POWER CYCLES SINCE BOOT"));
+    auto* motion_test=find_label(lv_screen_active(),"Motion Diagnostics");CHECK(motion_test);
+    lv_obj_send_event(lv_obj_get_parent(motion_test),LV_EVENT_CLICKED,nullptr);
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
+    CHECK(find_label(lv_screen_active(),"Test interrupt"));
+    CHECK(diagnostics_screen_back() && diagnostics_screen_is_active());
     auto* start_test=find_label(lv_screen_active(),"Start battery test");CHECK(start_test);
     sim::hardware.watch.set_charging(true);
     lv_obj_send_event(lv_obj_get_parent(start_test),LV_EVENT_CLICKED,nullptr);

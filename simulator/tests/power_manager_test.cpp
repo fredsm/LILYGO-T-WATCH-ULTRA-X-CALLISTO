@@ -122,6 +122,7 @@ int main() {
         motion_set_idle(true,4200000u+i);
     }
     CHECK(motion_stats().unmatched_wakes==before.unmatched_wakes+3);
+    CHECK(motion_stats().source_changes==before.source_changes+1);
     CHECK(motion_stats().recoveries==before.recoveries+1 && motion_requires_polling());
     CHECK(!std::strcmp(motion_stats().profile,"Fallback 5 Hz"));
     motion_set_idle(true,4260001);
@@ -147,6 +148,46 @@ int main() {
     motion_sim_latched_irq(false);
     CHECK(!motion_prepare_sleep() && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     CHECK(!motion_requires_polling());
+    // A motion-only IRQ test never generates a watch glance. Require both
+    // a physical edge and the selected event. A stationary test is inconclusive.
+    {
+        motion_use_fallback(false);
+        const auto initial_changes=motion_stats().source_changes;
+        const auto base=millis();
+        auto pose=[](uint32_t now,bool upright){
+            motion_sim_sample(upright?1.f:0.f,0,upright?0.f:1.f);
+            return motion_sample(now,false);
+        };
+        motion_test_start();
+        CHECK(!pose(base+800,false) && motion_stats().testing && !motion_prepare_sleep());
+        CHECK(!motion_sample(base+8800,false));
+        CHECK(!pose(base+9200,false) && !motion_stats().testing);
+        CHECK(motion_stats().source_changes==initial_changes);
+        motion_test_start();
+        CHECK(!pose(base+800,false));
+        motion_sim_edge();
+        CHECK(!motion_sample(base+8800,false));
+        CHECK(!pose(base+9200,true) && motion_stats().source_changes==initial_changes+1);
+        CHECK(!motion_stats().verified && motion_stats().test_edges==1);
+        motion_test_start();
+        CHECK(!pose(base+800,false) && motion_stats().sensor_id==67);
+        motion_sim_edge();motion_sim_event();
+        CHECK(!motion_sample(base+1300,false));
+        CHECK(!pose(base+1700,true) && motion_stats().verified && motion_stats().test_events==1);
+        motion_test_start();motion_test_cancel();
+        CHECK(!motion_stats().testing && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
+        motion_use_fallback(true);
+        motion_set_idle(true,base);
+        CHECK(motion_requires_polling() && !motion_prepare_sleep());
+        motion_set_idle(false,base);
+        motion_use_fallback(false);
+        motion_set_idle(true,base);
+        motion_guard_blocked(true);
+        CHECK(motion_stats().backup);
+        CHECK(motion_prepare_sleep() && !motion_stats().backup);
+        CHECK(!motion_finish_sleep());
+        motion_set_idle(false,base);
+    }
     // Legacy/missing setting stays at the default. Explicit saved values reload.
     SD.mkdir("/Settings");
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("dim_timeout_idx=0\n"); }

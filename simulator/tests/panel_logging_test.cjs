@@ -32,6 +32,23 @@ const toolLogs=new Function('document','Node','Element','api','work','URL','setT
   {createElement:t=>new Element(t)},Element,Element,api,fn=>fn(),
   {createObjectURL(blob){exported=blob;return 'test'}},()=>{})
 
+function testPowerCycles(){
+  const code=script.slice(script.indexOf('function renderPowerCycles('),script.indexOf('function renderBatteryTests('))
+  const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderPowerCycles')(
+    {createElement:t=>new Element(t)})
+  const view=new Element('div')
+  render(view,{saving_entries:2,light_entries:0,light_wakes:0,light_aborts:0,
+    motion_cpu_wakes:0,motion_display_restores:3,sleep_blocked_periods:1,
+    last_sleep_blocker:'Radio | Active BLE',last_sleep_error:0,motion_gpio_edges:8,
+    motion_armed_edges:1,motion_source_changes:0,motion_backup_moves:2,
+    motion_verified:false,motion_test:'Not tested'})
+  const text=view.children.map(n=>n.textContent).join(' ')
+  assert.match(text,/Saving entries 2.*CPU sleep attempts 0.*Motion CPU wakes 0.*Motion screen restores 3/)
+  assert.match(text,/Active BLE.*unverified/)
+  assert.doesNotMatch(text,/undefined|NaN/)
+}
+testPowerCycles()
+
 function testBatteryReports(){
   const code=script.slice(script.indexOf('function renderBatteryTests('),script.indexOf('function renderScheduler('))
   const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderBatteryTests')(

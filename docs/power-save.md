@@ -58,7 +58,9 @@ can be off and the connected station still uses minimum modem sleep.
   With Smart Power disabled, motion retains the normal screen timeout.
   After the Smart Power idle delay, the watch pauses the normal 10 Hz
   accelerometer stream and requests a BHI260AP motion event on GPIO8.
-  This also works when Wi-Fi, BLE, GPS, Panel or USB prevents CPU sleep.
+  If another service prevents sleep and interrupt delivery is unverified,
+  a parallel 5 Hz stream can recognize movement. This costs extra power.
+  The stream is stopped before light sleep. The interrupt remains armed.
   The normal hardware event loop checks the sensor FIFO while the CPU is
   awake. In light sleep, EXT0 wakes the CPU and the same FIFO callback
   confirms movement before the display lights. Silent wakes retain the
@@ -330,6 +332,56 @@ verify no wake restores the receiver. Measure time to a navigation-ready
 fix across at least five repeats with the same sky view, comparing a short
 screen blank, a full suspension and offline assistance enabled or disabled.
 The last measured time is sampled at one-second resolution.
+
+## PM10F–J motion and sleep diagnostics
+
+Use Diagnostics > Motion Diagnostics on the watch. The test uses the same
+event source as Smart Power, with the CPU awake. It does not test EXT0 or
+the panel itself.
+
+1. Enable Motion Screen On. Start with the watch flat and the display on.
+   Tap Test interrupt and hold still for a second.
+2. When prompted, rotate the watch upright and hold for eight seconds.
+   The XYZ values (sensor units multiplied by 1000) freeze while the normal
+   stream is paused. The source is tested independently of that stream.
+3. A pass requires both a GPIO edge and the selected motion callback.
+   The edge counter taps LilyGo's original GPIO8 ISR. Other sensors share
+   the pin, so a GPIO change alone cannot establish movement. The age is
+   time since the most recent edge, including ordinary accelerometer traffic.
+4. If the end pose confirms rotation but delivery failed, repeat the test.
+   The next arm tries the next available source in order 143, 67, 48, 77.
+   No rotation is inconclusive. Three unconfirmed EXT0 wakes with healthy
+   configuration also advance selection after a fallback interval.
+   If no source works, use 5 Hz sampling. Reset interrupt selection starts
+   over. Choices last until reboot. Closing the test or blanking cancels it.
+5. Use 5 Hz until reboot explicitly trades away CPU light sleep while
+   Motion Screen On is enabled. The same button area offers a reset.
+   Confirm that a lift still gives a five-second glance and leaves the PIN
+   and suspended radios alone. Repeat without forced sampling.
+
+### Power cycles since boot
+
+Record counters on the watch before and after a blank-screen trial. Compare
+deltas. Disconnect USB and stop Panel before each trial. For the first run
+leave BLE On to exercise a running CPU. For the second run switch radios off,
+allow Smart Power to engage, wait beyond display drain, then raise the watch.
+Repeat at six and thirty minutes with the five-minute delay.
+
+| Reading | Meaning |
+| --- | --- |
+| Saving entries | Transitions into Saving. A motion glance alone does not start a new cycle. |
+| CPU sleep attempts | Final light-sleep calls after admission. The existing Panel key is light_entries. |
+| Completed / aborted | Successful returns and rejected or failed calls. Last sleep error retains the most recent nonzero SDK error. |
+| Motion CPU wakes | Successful CPU sleeps whose wake reason was attributed to confirmed movement. |
+| Motion screen restores | Panel-ready transitions from movement, including when the CPU stayed awake. This does not verify visible pixels. |
+| Blocked periods | Transitions from clear to blocked while blank, independent of SDK failures. Last blocked by survives user wake. Active radio names are context and can include other active services. |
+
+Saving with zero attempts means the firmware never reached the sleep call.
+Look for the last blocker and elapsed saving time. A Wi-Fi driver can still
+be initialized while Wi-Fi mode is Off. Nonzero attempts with zero completions
+point to failed sleep calls. EXT0 and GPIO8 interrupts are counted separately
+because the digital ISR may not execute during RTC wake. A reset clears all
+these counters. Hardware results remain to be measured.
 
 ## Motion Screen On validation
 

@@ -48,6 +48,7 @@ lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nu
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
 lv_obj_t* crash_screen=nullptr;
+lv_obj_t *motion_screen=nullptr,*motion_live=nullptr,*motion_action=nullptr,*cycle_report=nullptr;
 lv_obj_t *trial_state=nullptr, *trial_action=nullptr, *trial_message=nullptr;
 lv_obj_t *trial_results[2]={};
 void render_crashes(bool confirm=false);
@@ -254,6 +255,15 @@ void refresh() {
     char retry[24]="None";
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     const auto movement=motion_stats();
+    char denied[192];power_last_denial(denied,sizeof(denied),p);
+    report_format(cycle_report,
+        "Saving entries: %lu\nCPU sleep attempts: %lu\nCompleted: %lu | Aborted: %lu\n"
+        "CPU asleep: %lu s\nMotion CPU wakes: %lu\nMotion screen restores: %lu\n"
+        "Blocked periods: %lu\nLast blocked by: %s\nLast sleep error: %d",
+        (unsigned long)p.saving_entries,(unsigned long)p.light_entries,
+        (unsigned long)p.light_wakes,(unsigned long)p.light_aborts,(unsigned long)(p.light_ms/1000),
+        (unsigned long)p.motion_cpu_wakes,(unsigned long)p.motion_display_restores,
+        (unsigned long)p.denied_periods,denied,p.last_sleep_error);
     report_format(motion_report,"%s | Last sensor ID: %u\nGlances: %lu\nInterrupt arms: %lu | Failures: %lu"
         "\nIRQ services: %lu | GPIO wakes: %lu\nUnconfirmed wakes: %lu"
         "\nMotion events: %lu | During sleep: %lu\nChecks: %lu | Recoveries: %lu"
@@ -283,7 +293,7 @@ void refresh() {
         "\nFallbacks: %lu | Hold remaining: %lu s"
         "\nReconnects: %lu | Policy errors: %lu"
         "\nBlocked since boot: %s\nNext: %s in %lu s\nLast wake: %s"
-        "\nCPU sleeps: %lu | Wakes: %lu | Aborts: %lu\nLast CPU sleep: %lu ms"
+        "\nSleep attempts: %lu | Completed: %lu | Aborts: %lu\nLast CPU sleep: %lu ms"
         "\nCPU asleep: %lu s (%lu%%)\nBattery samples (+ charging): %s"
         "\nLast shutdown drain: %lu ms\nShutdown waited for: %s",
         power_mode_name(p.mode),p.stage==PowerStage::Awake?"Screen on":power_stage_name(p.stage),
@@ -444,6 +454,50 @@ void show_logs(){
     lv_obj_scroll_to_y(log_screen,0,LV_ANIM_OFF);
     lv_screen_load(log_screen);
 }
+void refresh_motion(){
+    const auto m=motion_stats();
+    char age[32]="None";
+    if(m.edges)snprintf(age,sizeof(age),"%lu ms ago",(unsigned long)m.last_edge_age);
+    report_text(motion_action,m.testing?"Cancel test":"Test interrupt");
+    report_format(motion_live,
+        "%s | Sensor ID %u\n%s\nTest edges / events: %lu / %lu\n"
+        "XYZ x1000: %d / %d / %d\nGPIO8 edges: %lu | Last: %s\n"
+        "Armed edges: %lu | Events: %lu\nSource changes: %lu | Backup moves: %lu\n"
+        "Delivery: %s%s",
+        m.profile,m.sensor_id,m.test_result,(unsigned long)m.test_edges,(unsigned long)m.test_events,
+        m.x,m.y,m.z,(unsigned long)m.edges,age,(unsigned long)m.armed_edges,(unsigned long)m.events,
+        (unsigned long)m.source_changes,(unsigned long)m.backup_moves,m.verified?"Confirmed":"Unverified",
+        m.backup?" + 5 Hz":"");
+}
+void show_motion(){
+    if(!motion_screen){
+        motion_screen=owned_screen_create("Diagnostics","Motion Diagnostics");
+        if(!motion_screen)return;
+        lv_obj_set_style_bg_color(motion_screen,lv_color_black(),0);
+        lv_obj_set_style_pad_ver(motion_screen,42,0);
+        lv_obj_set_style_pad_hor(motion_screen,30,0);
+        lv_obj_set_style_pad_row(motion_screen,8,0);
+        lv_obj_set_flex_flow(motion_screen,LV_FLEX_FLOW_COLUMN);
+        lv_obj_add_event_cb(motion_screen,[](lv_event_t*){motion_test_cancel();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+        auto button=[](const char* text,lv_event_cb_t cb){
+            auto* b=lv_button_create(motion_screen);lv_obj_set_size(b,lv_pct(100),44);
+            auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);
+            lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;
+        };
+        label(motion_screen,"MOTION DIAGNOSTICS",true);
+        motion_action=button("Test interrupt",[](lv_event_t*){
+            if(motion_stats().testing)motion_test_cancel();else motion_test_start();
+            refresh_motion();
+        });
+        motion_live=label(motion_screen,"");
+        label(motion_screen,"Start flat. When prompted, turn the watch upright and hold for 8 seconds. XYZ pauses during the test.");
+        button("Use 5 Hz until reboot",[](lv_event_t*){motion_use_fallback(true);refresh_motion();});
+        label(motion_screen,"5 Hz keeps the CPU awake during Smart Power.");
+        button("Reset interrupt selection",[](lv_event_t*){motion_use_fallback(false);refresh_motion();});
+        button("Back",[](lv_event_t*){diagnostics_screen_back();});
+    }
+    refresh_motion();lv_obj_scroll_to_y(motion_screen,0,LV_ANIM_OFF);lv_screen_load(motion_screen);
+}
 void back(lv_event_t*) { diagnostics_screen_back(); }
 void create() {
     screen=owned_screen_create("Diagnostics","System Diagnostics");
@@ -467,6 +521,10 @@ void create() {
     auto* logs=lv_button_create(body);lv_obj_set_size(logs,lv_pct(100),44);
     auto* logs_label=lv_label_create(logs);lv_label_set_text(logs_label,"Tool logging");lv_obj_center(logs_label);
     lv_obj_add_event_cb(logs,[](lv_event_t*){show_logs();},LV_EVENT_CLICKED,nullptr);
+    auto* motion_button=lv_button_create(body);lv_obj_set_size(motion_button,lv_pct(100),44);
+    auto* motion_title=lv_label_create(motion_button);lv_label_set_text(motion_title,"Motion Diagnostics");lv_obj_center(motion_title);
+    lv_obj_add_event_cb(motion_button,[](lv_event_t*){show_motion();},LV_EVENT_CLICKED,nullptr);
+    label(body,"POWER CYCLES SINCE BOOT",true);cycle_report=label(body,"");
     label(body,"BATTERY TEST",true);
     trial_state=label(body,"");
     auto* toggle=lv_button_create(body);lv_obj_set_size(toggle,lv_pct(100),44);
@@ -503,14 +561,15 @@ void create() {
     label(body,"Operation timings include driver calls and waiting, not raw bus transactions. SPI timings cover bus transactions only. History is held in RAM.");
     timer=lv_timer_create([](lv_timer_t*){
         if(!report_update_allowed())return;
-        if(diagnostics_screen_is_active())refresh_visible(refresh);
+        if(motion_screen && lv_screen_active()==motion_screen)refresh_motion();
+        else if(diagnostics_screen_is_active())refresh_visible(refresh);
         else if(log_screen && lv_screen_active()==log_screen && !cursor)refresh_logs();
     },1000,nullptr);
 }
 }
 void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
 bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;}
-bool diagnostics_screen_back(){if((log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
+bool diagnostics_screen_back(){if((motion_screen&&lv_screen_active()==motion_screen)||(log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
 
 namespace {
 void render_crashes(bool confirm){

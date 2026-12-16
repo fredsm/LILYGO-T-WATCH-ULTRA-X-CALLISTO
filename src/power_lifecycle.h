@@ -88,7 +88,9 @@ struct BatteryPoint {uint32_t at=0; int percent=-1; bool charging=false;};
 struct PowerLifecycleStats {
     bool motion_glance=false;
     uint32_t lora_sleeps=0,lora_wakes=0,lora_errors=0;
-    uint32_t motion_glances=0;
+    uint32_t motion_glances=0, saving_entries=0, motion_cpu_wakes=0;
+    uint32_t last_denied=0, last_denied_radios=0, denied_periods=0;
+    int last_sleep_error=0;
     uint32_t motion_display_requests=0,motion_display_restores=0;
     BatteryPoint history[8]{};
     unsigned history_count=0;
@@ -130,7 +132,16 @@ public:
     void saving(bool active,uint32_t now);
     void screen(bool off,uint32_t now,bool glance=false);
     bool idle_due(uint32_t now) const;
-    void idle_blocked(uint32_t blockers){if(stats_.stage==PowerStage::ScreenOff){stats_.blockers=blockers;stats_.last_idle_blockers=blockers;}}
+    void idle_blocked(uint32_t blockers,uint32_t radios=0){
+        if(stats_.stage!=PowerStage::ScreenOff)return;
+        if(blockers){
+            if(!stats_.last_idle_blockers)++stats_.denied_periods;
+            stats_.last_denied=blockers;
+            stats_.last_denied_radios=radios;
+        }
+        stats_.blockers=stats_.last_idle_blockers=blockers;
+    }
+    void sleep_error(int error){stats_.last_sleep_error=error;}
     PowerStage stage() const {return stats_.stage;}
     uint32_t shutdown_blocks() const {return stats_.shutdown_blockers;}
     uint32_t shutdown_duration(uint32_t now) const {
@@ -156,6 +167,7 @@ private:
 };
 void power_blocks(char* out,unsigned size,uint32_t mask,const uint64_t* durations=nullptr);
 const char* power_stage_name(PowerStage stage);
+void power_last_denial(char* out,unsigned size,const PowerLifecycleStats& stats);
 
 // PM12. The two completed runs and the active baseline live in RAM only.
 struct BatteryRun {

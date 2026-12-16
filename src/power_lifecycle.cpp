@@ -35,6 +35,7 @@ void PowerLifecycle::observe(uint32_t blocks,uint32_t now){
 void PowerLifecycle::saving(bool active,uint32_t now){
     if(shutting_)return;
     if(stats_.mode==PowerMode::Saving)stats_.saving_ms+=uint32_t(now-saving_at_);
+    if(active && stats_.mode!=PowerMode::Saving)++stats_.saving_entries;
     stats_.mode=active?PowerMode::Saving:PowerMode::Awake;
     saving_at_=now;
 }
@@ -55,7 +56,7 @@ void PowerLifecycle::screen(bool off,uint32_t now,bool glance){
     if(!off && observed_){observe(observed_,now);observed_=0;}
     stats_.stage=off?PowerStage::ScreenOff:PowerStage::Awake;
     stats_.blockers=0;
-    if(off)off_at_=now;
+    if(off){off_at_=now;stats_.last_idle_blockers=0;}
 }
 bool PowerLifecycle::idle_due(uint32_t now) const{
     return stats_.stage==PowerStage::ScreenOff && uint32_t(now-off_at_)>=idle_grace_ms;
@@ -96,6 +97,7 @@ void PowerLifecycle::light_exit(uint32_t now,bool slept,WakeReason reason){
     if(stats_.stage!=PowerStage::LightSleep)return;
     stats_.last_light_ms=uint32_t(now-light_at_);
     stats_.last_wake=slept?reason:WakeReason::Failed;
+    if(slept && reason==WakeReason::Motion)++stats_.motion_cpu_wakes;
     if(slept){++stats_.light_wakes;stats_.light_ms+=stats_.last_light_ms;}
     else ++stats_.light_aborts;
     stats_.stage=PowerStage::ScreenOff;off_at_=now;stats_.blockers=0;
@@ -151,4 +153,15 @@ bool BatteryTrials::finish(uint32_t now,int pct,const PowerLifecycleStats& s){
     }
     runs_[enabled_?1:0]=run;
     return true;
+}
+
+void power_last_denial(char* out,unsigned size,const PowerLifecycleStats& stats){
+    if(!size)return;
+    char reasons[152];
+    power_blocks(reasons,sizeof(reasons),stats.last_denied);
+    const auto radios=stats.last_denied_radios;
+    snprintf(out,size,"%s%s%s%s%s%s%s%s%s",reasons,radios?" | Active":"",
+        radios&1?" Wi-Fi":"",radios&2?" BLE":"",radios&4?" GPS":"",
+        radios&8?" NFC":"",radios&16?" LoRa":"",
+        radios&32?" BT controller":"",radios&64?" Wi-Fi driver":"");
 }

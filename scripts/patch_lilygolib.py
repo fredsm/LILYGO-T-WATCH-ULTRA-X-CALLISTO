@@ -159,6 +159,13 @@ replace_once(ultra,
              '        sensor.update();\n'
              '        if (twatch_i2c_failures() != before) xEventGroupSetBits(_event, HW_IRQ_SENSOR);\n'
              '        else sendEvent(SENSOR_EVENT);\n    }')
+# Count real GPIO edges in the existing ISR. Preserve the board event bit
+# and the UI-owned FIFO drain. Never attach a second handler on GPIO8.
+replace_once(ultra, '        attachInterrupt(SENSOR_INT, []() {\n            setGroupBitsFromISR(_event, HW_IRQ_SENSOR);',
+             '        attachInterrupt(SENSOR_INT, []() {\n            twatch_motion_edge();\n'
+             '            setGroupBitsFromISR(_event, HW_IRQ_SENSOR);')
+replace_once(ultra, '#include "SensorWireHelper.h"',
+             'extern "C" void twatch_motion_edge();\n#include "SensorWireHelper.h"')
 # The SDK normally uses 400 kHz after booting the BHI260; retain this on wake.
 replace_once(ultra, '    Wire.begin(SDA, SCL);\n\n    radio.standby();',
              '    Wire.begin(SDA, SCL);\n    Wire.setClock(400000UL);\n\n    radio.standby();')

@@ -920,7 +920,8 @@ bool pending_ui_work(){
     return event_service_pending() || timezone_running() || weather_is_fetching() ||
            nfc_write_screen_worker_ready() || nfc_memory_screen_worker_ready();
 }
-uint32_t idle_blockers(){
+uint32_t idle_blockers(uint32_t* drivers=nullptr){
+    if(drivers)*drivers=0;
     uint32_t blocked=0;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
@@ -951,11 +952,14 @@ uint32_t idle_blockers(){
     if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
 #ifndef TWATCH_SIMULATOR
     wifi_mode_t mode;
-    if(radio_control_driver_busy() || esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE)
+    if(radio_control_driver_busy())blocked|=BlockRadio;
+    else if(esp_bt_controller_get_status()!=ESP_BT_CONTROLLER_STATUS_IDLE){
         blocked|=BlockRadio;
-    else {
-        // Manual light sleep requires a fully stopped Wi-Fi driver.
-        if(esp_wifi_get_mode(&mode)!=ESP_ERR_WIFI_NOT_INIT)blocked|=BlockRadio;
+        if(drivers)*drivers|=32u;
+    }else if(esp_wifi_get_mode(&mode)!=ESP_ERR_WIFI_NOT_INIT){
+        // Even WIFI_OFF can leave the driver initialized.
+        blocked|=BlockRadio;
+        if(drivers)*drivers|=64u;
     }
     if(wardriver_is_running() || wardriver_storage_pending() ||
        pager_is_running() || subghz_active() ||
@@ -1190,6 +1194,7 @@ void lightsleep(){
     simulated_plan=next_wake(simulated_start);
 #else
     const auto result=esp_light_sleep_start();
+    if(result!=ESP_OK)lifecycle.sleep_error(int(result));
     if(motion.active)rtc_gpio_deinit(static_cast<gpio_num_t>(SENSOR_INT));
     const auto cause=esp_sleep_get_wakeup_cause();
     mesh_pin.restore();
@@ -1712,6 +1717,7 @@ void power_tick(uint32_t now, bool check_idle) {
         if(!eligible || panel || usb)restore_smart_clock();
         else if(options.adaptive_cpu && (job || session || ble_link_transferring()))smart_clock_tick(now,true);
         if(!eligible || usb || job || session){
+            if(eligible)motion_guard_blocked(true);
             const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
                 (panel?BlockPanel:session?BlockRadio:0u);
             idle_allowed=false;
@@ -1736,7 +1742,8 @@ void power_tick(uint32_t now, bool check_idle) {
         // Hardware checks include PMU reads. Keep them out of the fast path.
         if(uint32_t(now-last_idle_attempt)<500)return;
         last_idle_attempt=now;
-        auto blockers=idle_blockers();
+        uint32_t drivers=0;
+        auto blockers=idle_blockers(&drivers);
         if(blockers&BlockStorage){
             storage_release_image_cache();
             if(storage_idle() && !storage_needs_remount())blockers&=~BlockStorage;
@@ -1751,6 +1758,9 @@ void power_tick(uint32_t now, bool check_idle) {
         const bool station=mode==WIFI_STA && WiFi.status()==WL_CONNECTED;
         const bool ble=mode==WIFI_OFF && radio_control_powered(RadioKind::Bluetooth);
         const auto decision=IdleSleepPolicy::decide(options,blockers,lifecycle.idle_due(now),station,ble);
+        // While another service keeps the CPU awake, corroborate an
+        // unproven interrupt source. Remove the stream before sleep admission.
+        motion_guard_blocked((blockers & ~uint32_t(BlockMotion))!=0);
         if(decision.sleep){
             lightsleep(); // recheck under exclusive admission
             if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
@@ -1781,7 +1791,11 @@ void power_tick(uint32_t now, bool check_idle) {
         idle_station=idle_allowed && station && blockers==BlockRadio;
         if(!ok)blockers|=BlockDriver;
         lifecycle.observe(blockers,now);
-        lifecycle.idle_blocked(blockers);
+        const uint32_t radios=drivers | (mode!=WIFI_OFF?1u:0u) |
+            (radio_control_powered(RadioKind::Bluetooth)?2u:0u) |
+            (gps_screen_is_powered()?4u:0u) | (nfc_reader_powered()?8u:0u) |
+            (meshtastic_is_active() || pager_is_running() || subghz_active()?16u:0u);
+        lifecycle.idle_blocked(blockers,radios);
     }
 }
 void power_cancel_press() {

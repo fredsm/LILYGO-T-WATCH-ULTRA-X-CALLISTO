@@ -38,9 +38,18 @@ struct MotionStats {
     uint32_t irq_services=0, irq_wakes=0, unmatched_wakes=0;
     uint32_t checks=0, recoveries=0;
     unsigned sensor_id=0;
+    uint32_t edges=0,last_edge_age=UINT32_MAX,armed_edges=0;
+    uint32_t test_edges=0,test_events=0,source_changes=0,backup_moves=0;
+    int x=0,y=0,z=0; // milli-units from the accelerometer
+    bool sample_valid=false,verified=false,testing=false,forced=false,backup=false;
+    const char* test_result="Not tested";
 };
 // UI task only. Idle policy is independent of admission to CPU light sleep.
 MotionStats motion_stats();
+void motion_test_start();
+void motion_test_cancel();
+void motion_use_fallback(bool force);
+void motion_guard_blocked(bool blocked);
 void motion_set_idle(bool idle,uint32_t now);
 bool motion_sample(uint32_t now,bool blank);
 bool motion_requires_polling();
@@ -50,6 +59,8 @@ void motion_irq_serviced();
 void motion_cancel_sleep();
 #ifdef TWATCH_SIMULATOR
 void motion_sim_available(bool available);
+void motion_sim_sample(float x,float y,float z);
+void motion_sim_edge();
 void motion_sim_configured(bool configured);
 void motion_sim_event();
 void motion_sim_latched_irq(bool motion);
