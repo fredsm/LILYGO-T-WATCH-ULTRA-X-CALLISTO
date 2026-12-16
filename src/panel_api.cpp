@@ -326,7 +326,7 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"motion_gpio_edges",movement.edges);
         number(s,"motion_armed_edges",movement.armed_edges);
         number(s,"motion_source_changes",movement.source_changes);
-        number(s,"motion_backup_moves",movement.backup_moves);
+        number(s,"motion_backup_moves",0); // Legacy API field. Smart Power uses interrupts only.
         flag(s,"motion_verified",movement.verified);
         field(s,"motion_test",movement.test_result);
         const auto gps_power=gps_manager_power_stats();

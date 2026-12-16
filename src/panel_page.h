@@ -999,7 +999,7 @@ function renderPowerCycles(view,d){
   node('p','Saving entries '+d.saving_entries+' · CPU sleep attempts '+d.light_entries+' · Completed '+d.light_wakes+' · Aborted '+d.light_aborts),
   node('p','Motion CPU wakes '+d.motion_cpu_wakes+' · Motion screen restores '+d.motion_display_restores),
   node('p','Blocked periods '+d.sleep_blocked_periods+' · Last blocked by '+d.last_sleep_blocker+' · Last sleep error '+d.last_sleep_error),
-  node('p','GPIO8 edges '+d.motion_gpio_edges+' · Armed edges '+d.motion_armed_edges+' · Source changes '+d.motion_source_changes+' · Backup moves '+d.motion_backup_moves),
+  node('p','GPIO8 edges '+d.motion_gpio_edges+' · Armed edges '+d.motion_armed_edges+' · Source changes '+d.motion_source_changes),
   node('p','Interrupt delivery '+(d.motion_verified?'confirmed':'unverified')+' · '+d.motion_test))
 }
 function renderBatteryTests(view,data){
@@ -1096,7 +1096,7 @@ async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;
     function syncDetails(){details.hidden=!showPowerDetails;more.textContent=showPowerDetails?'Hide':'Show';more.setAttribute('aria-expanded',String(showPowerDetails))}
     controls.style.cssText='display:flex;align-items:center;gap:8px';
     controls.append(powerSwitch,more);powerRow.append(controls);syncDetails();
-    row('Start after',select([5,15,30,60].map(m=>[m,m+' min']),data.save_minutes,v=>action('settings','save_minutes='+v)));
+    row('Start after',select([1,5,15,30,60].map(m=>[m,m+' min']),data.save_minutes,v=>action('settings','save_minutes='+v)));
     valueRow('Current power mode',data.power_mode);
     toggle('save_poll','Reduce idle polling');
     toggle('save_cpu','Adaptive CPU');

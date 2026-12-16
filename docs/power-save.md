@@ -11,7 +11,7 @@ in internal NVS independently of the CPU setting. Off keeps the CPU awake
 even after the display goes dark. Select Show beside the switch to read
 the details and adjust the delay, polling and radio settings. Back returns
 to Settings. Panel Settings offers the same controls under Show.
-Choose 5, 15 (default), 30 or 60 minutes without input. The earlier of the
+Choose 1, 5, 15 (default), 30 or 60 minutes without input. The earlier of the
 screen timer and the power saving delay blanks the display. Even with Screen
 Off set to Never, the saving deadline blanks the screen. The stored timer
 stays unchanged. Turning off Power Saving restores Never. PIN timing and CPU
@@ -36,7 +36,7 @@ can be off and the connected station still uses minimum modem sleep.
   When work ends, existing idle time counts.
 - For an eligible idle Wi-Fi station, request maximum modem sleep.
   The CPU stays awake. Quiet Wi-Fi,
-  Bluetooth or motion polling can use a 20 ms UI loop delay instead of 5 ms.
+  Bluetooth or pending motion work can use a 20 ms UI loop delay instead of 5 ms.
   Driver traffic, storage operations and other blockers defer slower polling.
   An unrelated GPS lease can block CPU sleep while allowing idle Wi-Fi
   modem savings. Radio jobs, Panel and USB SD take precedence. Radio managers
@@ -58,9 +58,9 @@ can be off and the connected station still uses minimum modem sleep.
   With Smart Power disabled, motion retains the normal screen timeout.
   After the Smart Power idle delay, the watch pauses the normal 10 Hz
   accelerometer stream and requests a BHI260AP motion event on GPIO8.
-  If another service prevents sleep and interrupt delivery is unverified,
-  a parallel 5 Hz stream can recognize movement. This costs extra power.
-  The stream is stopped before light sleep. The interrupt remains armed.
+  Tilt detector 48 is preferred. Smart Power uses only interrupts even
+  when another service keeps the CPU awake. No accelerometer stream runs
+  alongside the wake event.
   The normal hardware event loop checks the sensor FIFO while the CPU is
   awake. In light sleep, EXT0 wakes the CPU and the same FIFO callback
   confirms movement before the display lights. Silent wakes retain the
@@ -69,9 +69,10 @@ can be off and the connected station still uses minimum modem sleep.
   and FIFO interrupt masks. An asserted GPIO8 blocks sleep admission. If
   the edge was missed, the UI checks the FIFO at most once per 100 ms while
   the line stays high. The level alone never lights the screen.
-  If the sensor cannot arm a wake event, the CPU stays awake. The watch
-  requests 5 Hz sampling, retries the interrupt after 60 seconds and
-  retries failed stream configuration after 5 seconds. Motion Screen On Off
+  If no interrupt is available and the sensor is cleanly stopped, Smart
+  Power can sleep with the other wake sources. Motion cannot light the
+  display in this state. The driver retries transient failures after 60
+  seconds when awake, without adding a timer wake. Motion Screen On Off
   disables both sources. Deep sleep still has no motion wake source.
   USB power, imminent deadlines, peripheral activity and bus
   ownership can also prevent sleep. Check Power Lifecycle in Diagnostics.
@@ -341,7 +342,12 @@ the panel itself.
 
 1. Enable Motion Screen On. Start with the watch flat and the display on.
    Tap Test interrupt and hold still for a second.
-2. When prompted, rotate the watch upright and hold for eight seconds.
+2. When prompted, lift to 60-70 degrees from horizontal and hold briefly.
+   Use the live tilt reading to practice beforehand. The eight-second
+   timeout is a listening window, not a required hold. Arm to event includes
+   time to notice the prompt, lift the watch and deliver the FIFO event.
+   It does not measure the time spent at a specific angle. Sensor 48
+   provides a gesture event and its firmware decides when to trigger.
    The XYZ values (sensor units multiplied by 1000) freeze while the normal
    stream is paused. The source is tested independently of that stream.
 3. A pass requires both a GPIO edge and the selected motion callback.
@@ -349,15 +355,15 @@ the panel itself.
    the pin, so a GPIO change alone cannot establish movement. The age is
    time since the most recent edge, including ordinary accelerometer traffic.
 4. If the end pose confirms rotation but delivery failed, repeat the test.
-   The next arm tries the next available source in order 143, 67, 48, 77.
+   The next arm tries the next available source in order 48, 143, 67, 77.
    No rotation is inconclusive. Three unconfirmed EXT0 wakes with healthy
-   configuration also advance selection after a fallback interval.
-   If no source works, use 5 Hz sampling. Reset interrupt selection starts
-   over. Choices last until reboot. Closing the test or blanking cancels it.
-5. Use 5 Hz until reboot explicitly trades away CPU light sleep while
-   Motion Screen On is enabled. The same button area offers a reset.
-   Confirm that a lift still gives a five-second glance and leaves the PIN
-   and suspended radios alone. Repeat without forced sampling.
+   configuration also advance selection after a retry interval.
+   Reset interrupt selection starts over. Choices last until reboot.
+   Closing the test or blanking cancels it.
+5. Confirm a lift after entering Smart Power gives a five-second glance
+   and leaves the PIN and suspended radios alone. Compare CPU sleep and
+   motion CPU wake counts before and after. Repeat ten times at 60-70
+   degrees with a sub-second hold. Check for false triggers while walking.
 
 ### Power cycles since boot
 
@@ -402,7 +408,7 @@ The driver reads back the selected sensor configuration after arming. While
 already awake, it checks again after 60 seconds, or after one second since
 the previous check if motion was reported. It schedules no additional timer
 wakeups. Failed verification or three EXT0 wakes without intervening confirmed
-motion trigger the existing sampling fallback and a 60-second retry delay.
+motion stop the event source and start a 60-second retry delay.
 A quiet watch alone never triggers recovery. Failed disarm blocks CPU sleep.
 
 In Diagnostics > Motion Screen On and Panel, compare counters before and
@@ -560,7 +566,7 @@ the shared timing policy and admission rules without blocking its clock.
 The usual reduced polling ceiling remains 20 ms. A connected idle Wi-Fi
 station can use 50 ms when the radio is the only sleep blocker and the
 other services are quiet. The decision is refreshed on the existing 500 ms
-power pass. Motion polling fallback and BLE keep the shorter ceiling.
+power pass. Pending motion work and BLE keep the shorter ceiling.
 Alarm, timer, PIN, status, time sync, Wardriver and power checks shorten
 the wait. Active UI, Panel and USB keep their existing loop delays.
 Only the Back ISR signals this semaphore directly. PMU, touch and motion

@@ -132,6 +132,8 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(motion_test),LV_EVENT_CLICKED,nullptr);
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
     CHECK(find_label(lv_screen_active(),"Test interrupt"));
+    CHECK(find_label(lv_screen_active(),"Arm to event:"));
+    CHECK(find_label(lv_screen_active(),"Tilt:"));
     CHECK(diagnostics_screen_back() && diagnostics_screen_is_active());
     auto* start_test=find_label(lv_screen_active(),"Start battery test");CHECK(start_test);
     sim::hardware.watch.set_charging(true);

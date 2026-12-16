@@ -40,7 +40,6 @@ constexpr uint32_t retry_ms=60000, stream_retry_ms=5000;
 void record_event(){
     if(armed && enabled){
         detected=true;++stats.events;
-        // A concurrent accelerometer stream can also assert GPIO8.
         if(!rate && probe==Probe::Off && edge_count!=arm_edges)stats.verified=true;
         unmatched=0;verify_after_event=true;
     }
@@ -51,7 +50,7 @@ SensorXYZ raw(SensorBHI260AP::ACCEL_PASSTHROUGH,instance.sensor);
 SensorXYZ corrected(SensorBHI260AP::ACCEL_CORRECTED,instance.sensor);
 SensorXYZ* accel=nullptr;
 using SensorId=SensorBHI260AP::BoschSensorID;
-SensorId selected=SensorBHI260AP::ANY_MOTION_LOW_POWER_WAKE_UP;
+SensorId selected=SensorBHI260AP::TILT_DETECTOR;
 bool registered=false;
 
 void motion_event(uint8_t,uint8_t*,uint32_t,uint64_t*,void*){
@@ -81,8 +80,8 @@ bool arm_event(){
         registered=false;
         return false;
     }
-    const SensorId candidates[]={SensorBHI260AP::ANY_MOTION_LOW_POWER_WAKE_UP,
-        SensorBHI260AP::WRIST_TILT_GESTURE, SensorBHI260AP::TILT_DETECTOR,
+    const SensorId candidates[]={SensorBHI260AP::TILT_DETECTOR,
+        SensorBHI260AP::ANY_MOTION_LOW_POWER_WAKE_UP, SensorBHI260AP::WRIST_TILT_GESTURE,
         SensorBHI260AP::MOTION_DETECT};
     for(unsigned i=first_candidate;i<sizeof(candidates)/sizeof(candidates[0]);++i){
         const auto id=candidates[i];
@@ -129,7 +128,7 @@ bool configuration_active(){return configured;}
 bool simulated_sample=false;
 float sim_x=0,sim_y=0,sim_z=0;
 bool arm_event(){
-    constexpr unsigned ids[]={143,67,48,77};
+    constexpr unsigned ids[]={48,143,67,77};
     configured=available && first_candidate<4;
     if(configured){candidate=first_candidate;stats.sensor_id=ids[candidate];}
     return configured;
@@ -153,9 +152,6 @@ bool stream(unsigned hz,uint32_t now){
     }
     stream_retry=!configure_stream(hz);
     if(stream_retry){
-        // Some firmware images accept the normal rate only. Keep a working
-        // reader while waiting to retry the low-power event.
-        if(hz==5 && configure_stream(10)){rate=10;detector.reset();}
         stream_failed_at=now;
         return false;
     }
@@ -165,7 +161,7 @@ bool stream(unsigned hz,uint32_t now){
 }
 
 bool arm(uint32_t now){
-    if(stats.forced || first_candidate>=4)return false;
+    if(first_candidate>=4)return false;
     if(armed && !stream_retry){
         // No timer wakeups for health checks. Do not interrupt a queued FIFO read.
         if(unmatched<3 && uint32_t(now-checked_at)<(verify_after_event?1000u:retry_ms))return true;
@@ -177,7 +173,7 @@ bool arm(uint32_t now){
         const bool active=host_interrupt_ready() && configuration_active();
         if(active && unmatched<3)return true;
         // A disabled source or repeated unconfirmed EXT0 wakes warrant a
-        // bounded fallback. Never interpret the shared GPIO alone as motion.
+        // bounded retry delay. Never interpret the shared GPIO alone as motion.
         ++stats.recoveries;stats.verified=false;
         // Do not blacklist a source for a bus error or a quiet wrist.
         // Three hardware wakes with no corresponding callback are evidence.
@@ -187,7 +183,7 @@ bool arm(uint32_t now){
         }
         unmatched=0;
         backoff=true;failed_at=now;
-        stream(idle?5:10,now);
+        stream(idle?0:10,now);
         return false;
     }
     if(backoff && uint32_t(now-failed_at)<retry_ms)return false;
@@ -256,9 +252,8 @@ void motion_set_idle(bool saving,uint32_t now){
     if(saving!=idle){idle=saving;backoff=false;}
     if(!enabled){stream(0,now);return;}
     if(idle && arm(now))return;
-    // A failed or unsupported interrupt keeps the CPU awake. Continue
-    // detecting wrist motion at 5 Hz until the next bounded arm attempt.
-    stream(idle?5:10,now);
+    // Leave the stream off between interrupt retries, even if another service is busy.
+    stream(idle?0:10,now);
 }
 
 bool motion_sample(uint32_t now,bool blank){
@@ -277,7 +272,10 @@ bool motion_sample(uint32_t now,bool blank){
     if(probe==Probe::Listening){
         stats.test_edges=edge_count-probe_edges;
         stats.test_events=stats.events-probe_events;
-        if(event)test_event=true;
+        if(event && !test_event){
+            test_event=true;
+            stats.test_event_ms=now-probe_at;
+        }
         if(uint32_t(now-probe_at)<listen_ms && !(test_event && stats.test_edges))return false;
         if(!stream(10,now)){
             if(uint32_t(now-probe_at)>listen_ms+2000)motion_test_cancel();
@@ -308,11 +306,11 @@ bool motion_sample(uint32_t now,bool blank){
         if(uint32_t(now-probe_at)<700)return false;
         start_x=x;start_y=y;start_z=z;
         if(!arm(now)){
-            motion_test_cancel();stats.test_result="Cannot arm. 5 Hz fallback";return false;
+            motion_test_cancel();stats.test_result="Cannot arm interrupt";return false;
         }
         probe=Probe::Listening;probe_at=now;
         probe_edges=edge_count;probe_events=stats.events;
-        stats.test_result="Rotate 90 degrees and hold";
+        stats.test_result="Lift to 60-70 deg now";
         return false;
     }
     if(probe==Probe::Restore){
@@ -331,9 +329,7 @@ bool motion_sample(uint32_t now,bool blank){
         }else stats.test_result="Inconclusive. Rotate farther";
         detector.reset();return false;
     }
-    const bool moved=detector.sample(x,y,z,now,blank);
-    if(moved && armed && !event)++stats.backup_moves;
-    return event || moved;
+    return event || (!idle && detector.sample(x,y,z,now,blank));
 }
 
 void motion_test_cancel(){
@@ -348,41 +344,31 @@ void motion_test_start(){
     if(idle){stats.test_result="Wake with touch before testing";return;}
     if(!enabled){stats.test_result="Enable Motion Screen On first";return;}
     if(first_candidate>=4){stats.test_result="No sources left. Reset to retry";return;}
-    if(stats.forced){stats.test_result="Select interrupt mode first";return;}
     probe=Probe::Baseline;probe_at=millis();
+    stats.test_event_ms=UINT32_MAX;
     stats.test_edges=stats.test_events=0;test_event=false;
     stats.test_result="Hold still for one second";
     backoff=false;
     stream(10,probe_at);
 }
-void motion_use_fallback(bool force){
+void motion_reset_selection(){
     motion_test_cancel();
-    if(armed && !stream(10,millis())){stats.test_result="Sensor busy. Retry";return;}
-    stats.forced=force;stats.verified=false;
+    if(armed && !stream(idle?0:10,millis())){stats.test_result="Sensor busy. Retry";return;}
+    stats.verified=false;
     first_candidate=0;backoff=false;
-    stats.test_result=force?"5 Hz until restart":"Ready to test";
+    stats.test_event_ms=UINT32_MAX;
+    stats.test_result="Ready to test";
     motion_set_idle(idle,millis());
 }
-void motion_guard_blocked(bool blocked){
-    if(!armed || !idle || stream_retry || probe!=Probe::Off)return;
-    const unsigned target=blocked && !stats.verified?5u:0u;
-    if(rate==target || !bus_ready())return;
-    if(configure_stream(target)){rate=target;detector.reset();}
-    else {stream_retry=true;stream_failed_at=millis();}
-}
+bool motion_interrupt_armed(){return enabled && armed;}
 bool motion_requires_polling(){
-    return stream_retry || detected || (armed && irq_high()) || (enabled && idle && !armed);
+    // A cleanly stopped sensor needs no CPU work during the retry interval.
+    return stream_retry || detected || (armed && irq_high()) || (enabled && idle && !armed && rate);
 }
 
 bool motion_prepare_sleep(){
     if(!enabled)return true;
     if(probe!=Probe::Off || detected || !bus_ready())return false;
-    if(armed && rate){
-        motion_guard_blocked(false);
-        if(rate || stream_retry)return false;
-        drain_fifo();
-        if(detected || irq_high())return false;
-    }
     if(arm(millis())){
         if(!irq_high() && !detected)return true;
         // Manual sleep may have just borrowed the sensor. Service a pending
@@ -393,8 +379,9 @@ bool motion_prepare_sleep(){
         }
         return false;
     }
-    stream(idle?5:10,millis());
-    return false;
+    // Failed disarm, bus faults and pending events still veto sleep. When no
+    // source is available, keep other wake sources and retry on a natural wake.
+    return stream(idle?0:10,millis()) && idle && !armed && !detected && !irq_high();
 }
 
 void motion_cancel_sleep(){
@@ -431,9 +418,8 @@ MotionStats motion_stats(){
 #endif
     }
     out.testing=probe!=Probe::Off;
-    out.backup=armed && rate;
     out.profile=stream_retry?"Retrying":!enabled?"Off":armed?"Interrupt":
-        rate==5?"Fallback 5 Hz":rate==10?"Normal 10 Hz":"Waiting";
+        idle?"IRQ unavailable":rate==10?"Normal 10 Hz":"Waiting";
     return out;
 }
 

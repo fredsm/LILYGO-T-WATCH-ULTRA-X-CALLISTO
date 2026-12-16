@@ -75,18 +75,19 @@ int main() {
     sim::initialize_screens(sim::create_clock());
     power_init();
     CHECK(power_get_screenoff_timeout()==60000);
-    // Fallback and retry across millis() rollover, then two silent wakes.
+    // Interrupt failure and retry across millis() rollover, then two silent wakes.
     clock_screen_set_motion_wake(true);
     motion_sim_available(false);
     constexpr uint32_t attempt=0xfffffff0u;
     motion_set_idle(true,attempt);
-    CHECK(motion_requires_polling() && !std::strcmp(motion_stats().profile,"Fallback 5 Hz"));
+    CHECK(!motion_requires_polling() && !std::strcmp(motion_stats().profile,"IRQ unavailable"));
+    CHECK(!motion_interrupt_armed());
     const auto failed=motion_stats().failures;
     motion_sim_available(true);
     motion_set_idle(true,attempt+59999u);
-    CHECK(motion_requires_polling() && motion_stats().failures==failed);
+    CHECK(!motion_requires_polling() && motion_stats().failures==failed);
     motion_set_idle(true,attempt+60000u);
-    CHECK(!motion_requires_polling() && !std::strcmp(motion_stats().profile,"Interrupt"));
+    CHECK(motion_interrupt_armed() && !motion_requires_polling() && !std::strcmp(motion_stats().profile,"Interrupt"));
     const auto arms=motion_stats().arms;
     CHECK(motion_prepare_sleep() && !motion_finish_sleep());
     CHECK(motion_prepare_sleep() && !motion_finish_sleep());
@@ -123,8 +124,8 @@ int main() {
     }
     CHECK(motion_stats().unmatched_wakes==before.unmatched_wakes+3);
     CHECK(motion_stats().source_changes==before.source_changes+1);
-    CHECK(motion_stats().recoveries==before.recoveries+1 && motion_requires_polling());
-    CHECK(!std::strcmp(motion_stats().profile,"Fallback 5 Hz"));
+    CHECK(motion_stats().recoveries==before.recoveries+1 && !motion_requires_polling());
+    CHECK(!std::strcmp(motion_stats().profile,"IRQ unavailable"));
     motion_set_idle(true,4260001);
     CHECK(motion_stats().arms==arms);
     motion_set_idle(true,4260002);
@@ -133,7 +134,7 @@ int main() {
     motion_sim_event();CHECK(motion_sample(4260003,true));
     motion_sim_configured(false);
     motion_set_idle(true,4261002);
-    CHECK(motion_stats().recoveries==before.recoveries+2 && motion_requires_polling());
+    CHECK(motion_stats().recoveries==before.recoveries+2 && !motion_requires_polling());
     motion_set_idle(true,4321002);
     CHECK(motion_stats().arms==arms+2 && !motion_requires_polling());
     motion_sim_event();
@@ -151,7 +152,13 @@ int main() {
     // A motion-only IRQ test never generates a watch glance. Require both
     // a physical edge and the selected event. A stationary test is inconclusive.
     {
-        motion_use_fallback(false);
+        motion_reset_selection();
+        motion_sim_available(false);
+        motion_set_idle(true,millis());
+        CHECK(motion_prepare_sleep() && !motion_interrupt_armed());
+        CHECK(!motion_finish_sleep());
+        motion_set_idle(false,millis());
+        motion_sim_available(true);
         const auto initial_changes=motion_stats().source_changes;
         const auto base=millis();
         auto pose=[](uint32_t now,bool upright){
@@ -159,10 +166,18 @@ int main() {
             return motion_sample(now,false);
         };
         motion_test_start();
-        CHECK(!pose(base+800,false) && motion_stats().testing && !motion_prepare_sleep());
+        CHECK(!pose(base+800,false) && motion_stats().sensor_id==48 && motion_stats().testing && !motion_prepare_sleep());
         CHECK(!motion_sample(base+8800,false));
+        CHECK(motion_stats().test_event_ms==UINT32_MAX);
         CHECK(!pose(base+9200,false) && !motion_stats().testing);
         CHECK(motion_stats().source_changes==initial_changes);
+        motion_test_start();
+        CHECK(!pose(base+800,false));
+        motion_sim_edge();motion_sim_event();
+        CHECK(!motion_sample(base+1300,false));
+        motion_sim_sample(0.9063f,0,0.4226f); // 65 degrees after the IRQ
+        CHECK(!motion_sample(base+1700,false));
+        CHECK(motion_stats().verified && motion_stats().test_event_ms==500);
         motion_test_start();
         CHECK(!pose(base+800,false));
         motion_sim_edge();
@@ -170,21 +185,16 @@ int main() {
         CHECK(!pose(base+9200,true) && motion_stats().source_changes==initial_changes+1);
         CHECK(!motion_stats().verified && motion_stats().test_edges==1);
         motion_test_start();
-        CHECK(!pose(base+800,false) && motion_stats().sensor_id==67);
+        CHECK(!pose(base+800,false) && motion_stats().sensor_id==143);
         motion_sim_edge();motion_sim_event();
         CHECK(!motion_sample(base+1300,false));
         CHECK(!pose(base+1700,true) && motion_stats().verified && motion_stats().test_events==1);
         motion_test_start();motion_test_cancel();
         CHECK(!motion_stats().testing && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
-        motion_use_fallback(true);
+        motion_reset_selection();
         motion_set_idle(true,base);
-        CHECK(motion_requires_polling() && !motion_prepare_sleep());
-        motion_set_idle(false,base);
-        motion_use_fallback(false);
-        motion_set_idle(true,base);
-        motion_guard_blocked(true);
-        CHECK(motion_stats().backup);
-        CHECK(motion_prepare_sleep() && !motion_stats().backup);
+        CHECK(motion_stats().sensor_id==48 && !motion_requires_polling());
+        CHECK(motion_prepare_sleep());
         CHECK(!motion_finish_sleep());
         motion_set_idle(false,base);
     }
@@ -278,6 +288,13 @@ int main() {
     lv_obj_send_event(dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(std::strstr(lv_label_get_text(hint),"15 idle minutes"));
     CHECK(!settings_panel_set("save_minutes",12));
+    CHECK(settings_panel_set("save_minutes",1));
+    CHECK(!std::strcmp(lv_label_get_text(hint),"Saves power after 1 idle minute"));
+    auto temporary=power_options();
+    temporary.minutes=15;
+    power_set_options(temporary);
+    settings_screen_load();
+    CHECK(power_options().delay()==60000u);
     CHECK(!settings_panel_set("save_poll",2));
     CHECK(find_action(details,"Adaptive CPU") && !power_options().adaptive_cpu);
     CHECK(!settings_panel_set("save_cpu",2));

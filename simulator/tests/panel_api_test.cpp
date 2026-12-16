@@ -305,7 +305,9 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/settings","save_cpu=1").status==200);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"save_cpu\":1")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/settings","save_cpu=0").status==200);
-    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=1").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=0").status==409);
+    CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=1").status==200);
+    CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"save_minutes\":1,")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=10").status==409);
     CHECK(panel_api_dispatch(true,"/api/settings","save_minutes=5").status==200);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"save_minutes\":5")!=std::string::npos);

@@ -29,6 +29,7 @@
 #include <lvgl.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <math.h>
 #include <string.h>
 #include <new>
 #ifndef TWATCH_SIMULATOR
@@ -459,15 +460,23 @@ void refresh_motion(){
     char age[32]="None";
     if(m.edges)snprintf(age,sizeof(age),"%lu ms ago",(unsigned long)m.last_edge_age);
     report_text(motion_action,m.testing?"Cancel test":"Test interrupt");
+    char tilt[24]="Waiting";
+    if(m.sample_valid && !m.testing){
+        const float x=m.x,y=m.y,z=m.z;
+        if(x*x+y*y+z*z>0)
+            snprintf(tilt,sizeof(tilt),"%d deg",int(atan2f(sqrtf(x*x+y*y),fabsf(z))*57.29578f+0.5f));
+    }
+    char timing[24]="--";
+    if(m.test_event_ms!=UINT32_MAX)
+        snprintf(timing,sizeof(timing),"%lu ms",(unsigned long)m.test_event_ms);
     report_format(motion_live,
         "%s | Sensor ID %u\n%s\nTest edges / events: %lu / %lu\n"
-        "XYZ x1000: %d / %d / %d\nGPIO8 edges: %lu | Last: %s\n"
-        "Armed edges: %lu | Events: %lu\nSource changes: %lu | Backup moves: %lu\n"
-        "Delivery: %s%s",
+        "Tilt: %s | XYZ x1000: %d / %d / %d\nGPIO8 edges: %lu | Last: %s\n"
+        "Armed edges: %lu | Events: %lu\nSource changes: %lu\nArm to event: %s\n"
+        "Delivery: %s",
         m.profile,m.sensor_id,m.test_result,(unsigned long)m.test_edges,(unsigned long)m.test_events,
-        m.x,m.y,m.z,(unsigned long)m.edges,age,(unsigned long)m.armed_edges,(unsigned long)m.events,
-        (unsigned long)m.source_changes,(unsigned long)m.backup_moves,m.verified?"Confirmed":"Unverified",
-        m.backup?" + 5 Hz":"");
+        tilt,m.x,m.y,m.z,(unsigned long)m.edges,age,(unsigned long)m.armed_edges,(unsigned long)m.events,
+        (unsigned long)m.source_changes,timing,m.verified?"Confirmed":"Unverified");
 }
 void show_motion(){
     if(!motion_screen){
@@ -490,10 +499,8 @@ void show_motion(){
             refresh_motion();
         });
         motion_live=label(motion_screen,"");
-        label(motion_screen,"Start flat. When prompted, turn the watch upright and hold for 8 seconds. XYZ pauses during the test.");
-        button("Use 5 Hz until reboot",[](lv_event_t*){motion_use_fallback(true);refresh_motion();});
-        label(motion_screen,"5 Hz keeps the CPU awake during Smart Power.");
-        button("Reset interrupt selection",[](lv_event_t*){motion_use_fallback(false);refresh_motion();});
+        label(motion_screen,"Start flat. When prompted, lift to 60-70 deg and hold briefly. Allow up to 8 seconds for the result. Tilt and XYZ pause during the interrupt test.");
+        button("Reset interrupt selection",[](lv_event_t*){motion_reset_selection();refresh_motion();});
         button("Back",[](lv_event_t*){diagnostics_screen_back();});
     }
     refresh_motion();lv_obj_scroll_to_y(motion_screen,0,LV_ANIM_OFF);lv_screen_load(motion_screen);

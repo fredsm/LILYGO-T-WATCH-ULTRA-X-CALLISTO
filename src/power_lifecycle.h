@@ -48,7 +48,7 @@ struct PowerOptions {
     uint32_t minutes=15;
     bool polling=true, wifi=true, bluetooth=true, adaptive_cpu=false, nfc=true, gps=true, lora_rx=false;
     static constexpr bool valid(uint32_t m){
-        return m==5 || m==15 || m==30 || m==60;
+        return m==1 || m==5 || m==15 || m==30 || m==60;
     }
     uint32_t delay() const {return minutes*60000u;}
 };

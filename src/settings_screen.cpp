@@ -87,7 +87,7 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 }
 
 static lv_obj_t* power_details=nullptr;
-static const uint32_t delays[]={5,15,30,60};
+static const uint32_t delays[]={1,5,15,30,60};
 static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps","save_lora_rx"};
 static constexpr int power_count=sizeof(power_keys)/sizeof(power_keys[0]);
 static lv_obj_t* power_controls[power_count]={};
@@ -186,8 +186,9 @@ static void refresh_power_save(){
     }
     if(enabled){
         const unsigned minutes=power_options().minutes;
-        lv_label_set_text_fmt(save_hint,power_get_screenoff_timeout()?
-            "Saves power after %u idle minutes":"Screen off in %u min, even on Never",minutes);
+        if(power_get_screenoff_timeout())
+            lv_label_set_text_fmt(save_hint,"Saves power after %u idle minute%s",minutes,minutes==1?"":"s");
+        else lv_label_set_text_fmt(save_hint,"Screen off in %u min, even on Never",minutes);
         return;
     }
     lv_label_set_text_static(save_hint,"Awake even with the screen off");
@@ -289,7 +290,7 @@ static void create_power_details(){
         lv_obj_set_style_text_color(label,lv_color_white(),0);
         lv_obj_align(label,LV_ALIGN_LEFT_MID,12,0);
         auto* widget=power_controls[i]=i==1?lv_dropdown_create(row):lv_switch_create(row);
-        if(i==1)lv_dropdown_set_options(widget,"5 min\n15 min\n30 min\n60 min");
+        if(i==1)lv_dropdown_set_options(widget,"1 min\n5 min\n15 min\n30 min\n60 min");
         lv_obj_set_size(widget,i==1?132:70,i==1?44:36);
         lv_obj_align(widget,LV_ALIGN_RIGHT_MID,-12,0);
         lv_obj_add_event_cb(widget,on_power_save_changed,LV_EVENT_VALUE_CHANGED,nullptr);

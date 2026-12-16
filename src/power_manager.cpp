@@ -1140,7 +1140,7 @@ void lightsleep(){
         }
         ~MotionGuard(){if(active)motion_cancel_sleep();}
     } motion;
-    motion.active=clock_screen_motion_wake_enabled();
+    motion.active=motion_interrupt_armed();
     RadioTransition radio_guard;
     if(!radio_guard){resume_admission();lifecycle.idle_blocked(BlockRadio);return;}
     if(!spi_bus_lifecycle_begin()){resume_admission();lifecycle.idle_blocked(BlockSpi);return;}
@@ -1717,7 +1717,6 @@ void power_tick(uint32_t now, bool check_idle) {
         if(!eligible || panel || usb)restore_smart_clock();
         else if(options.adaptive_cpu && (job || session || ble_link_transferring()))smart_clock_tick(now,true);
         if(!eligible || usb || job || session){
-            if(eligible)motion_guard_blocked(true);
             const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
                 (panel?BlockPanel:session?BlockRadio:0u);
             idle_allowed=false;
@@ -1758,9 +1757,6 @@ void power_tick(uint32_t now, bool check_idle) {
         const bool station=mode==WIFI_STA && WiFi.status()==WL_CONNECTED;
         const bool ble=mode==WIFI_OFF && radio_control_powered(RadioKind::Bluetooth);
         const auto decision=IdleSleepPolicy::decide(options,blockers,lifecycle.idle_due(now),station,ble);
-        // While another service keeps the CPU awake, corroborate an
-        // unproven interrupt source. Remove the stream before sleep admission.
-        motion_guard_blocked((blockers & ~uint32_t(BlockMotion))!=0);
         if(decision.sleep){
             lightsleep(); // recheck under exclusive admission
             if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
