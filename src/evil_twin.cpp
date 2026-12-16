@@ -201,6 +201,7 @@ void evil_twin_reset_count()
     }
 }
 
+bool evil_twin_bg_tick_ready() { return s_queue && uxQueueMessagesWaiting(s_queue) != 0; }
 void evil_twin_bg_tick()
 {
     if (!s_queue) return;

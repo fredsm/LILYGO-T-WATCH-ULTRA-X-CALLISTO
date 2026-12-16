@@ -379,6 +379,7 @@ bool nfc_write_screen_is_active()
     return lv_screen_active() == wr_screen;
 }
 
+bool nfc_write_screen_worker_ready() { return s_wr_state != WR_IDLE; }
 void nfc_write_screen_worker()
 {
     if (s_wr_state == WR_IDLE) return;

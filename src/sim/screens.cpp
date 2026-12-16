@@ -6,6 +6,8 @@
 #include "../audio_manager.h"
 #include "../gps_navigation_screen.h"
 #include "../power_manager.h"
+#include "../ui_scheduler.h"
+#include "../usb_sd.h"
 #include "../api_tools_screen.h"
 #include "../subghz_radio_screen.h"
 #include "../lora_radio_screen.h"
@@ -84,6 +86,8 @@
 #include "../send_message_screen.h"
 #include "../channels_screen.h"
 #include "../meshtastic_screen.h"
+#include "../meshtastic.h"
+#include "../radio_manager.h"
 #include "../espnow_screen.h"
 #include "../lora_screen.h"
 #include "../wifi_radio_screen.h"
@@ -139,7 +143,27 @@ namespace sim {
 void initialize_filesystem();
 const Screen* screens(std::size_t& count){count=sizeof(registry)/sizeof(registry[0]);return registry;}
 void initialize_screens(lv_obj_t* home){event_manager_init();ui_task_claim();create_clock();home_screen=home;initialize_filesystem();storage_init(sim::hardware.sd_ready);vault::init();idwallet::init_storage();record_mirror::bind_images();network_access_load();radio_control_load();sx1262_power_boot_off();storage_bind_lvgl();tool_policy_load();layout_load();layout_remote_load();for(const auto& s:registry)if(s.create&&!lazy_boot(s.name))s.create();timezone_init();timezone_load_on_boot();initialize_navigation();lv_screen_load(home);install_edge_navigation();diagnostics_init();diagnostics_set_home(home);radio_control_begin();}
-void tick(){record_mirror::tick();tools_artwork_tick();webpanel_tick();api_client_tick();timezone_bg_tick();assist_manager_tick();audio_service();wifi_manager_tick();radio_control_tick();scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();nfc_screen_worker();nfc_write_screen_worker();nfc_memory_screen_worker();mifare_screen_worker();wardriver_bg_tick();threatradar_bg_tick();wardriver_screen_update();if(!sim::startup_active())pin_lock_enforce();
+void tick(){
+    if(!power_is_asleep() && radio_mode_allows(RadioKind::LoRa) && meshtastic_rx_pending()){
+        meshtastic_rx_woke();
+        meshtastic_bg_tick();
+    }
+    record_mirror::tick();tools_artwork_tick();webpanel_tick();api_client_tick();
+    static BackgroundInterval sync;
+    const auto policy=BackgroundPolicy::select(power_mode()==PowerMode::Saving,
+        power_options().polling, webpanel_is_running() || usb_sd_is_running() ||
+        (!power_screen_off() && lv_display_get_inactive_time(lv_display_get_default())<500));
+    if(sync.take(millis(),policy.idleSyncMs(),timezone_bg_urgent()))timezone_bg_tick();
+    assist_manager_tick();audio_service();wifi_manager_tick();radio_control_tick();
+    scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();
+    if(nfc_screen_worker_ready())nfc_screen_worker();
+    if(nfc_write_screen_worker_ready())nfc_write_screen_worker();
+    if(nfc_memory_screen_worker_ready())nfc_memory_screen_worker();
+    if(mifare_screen_worker_ready())mifare_screen_worker();
+    wardriver_bg_tick();
+    if(threatradar_bg_tick_ready())threatradar_bg_tick();
+    if(!power_screen_off() && wardriver_screen_is_active())wardriver_screen_update();
+    if(!sim::startup_active())pin_lock_enforce();
 #ifdef TWATCH_ADDON_SDK
     addon_sdk_ui_tick();
 #endif

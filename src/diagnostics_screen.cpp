@@ -227,6 +227,7 @@ void refresh() {
         (unsigned long)movement.recoveries,(unsigned long)p.motion_display_requests,
         (unsigned long)p.motion_display_restores);
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
+        "\nLoRa RX sleeps: %lu | Wakes: %lu | Errors: %lu"
         "\nNFC: %s | %s"
         "\nBLE: %s | %s | %s"
         "\nLink request: %s | Applied: %s\nInterval: %u x 1.25 ms | Latency: %u"
@@ -249,6 +250,7 @@ void refresh() {
         power_mode_name(p.mode),p.stage==PowerStage::Awake?"Screen on":power_stage_name(p.stage),
         power_save_enabled()?"On":"Off",(unsigned long)(p.saving_ms/1000),
         (unsigned long)(p.idle_remaining/1000),p.owners,idle,
+        (unsigned long)p.lora_sleeps,(unsigned long)p.lora_wakes,(unsigned long)p.lora_errors,
         p.nfc_state,p.nfc_consumer,
         p.ble_state,p.ble_consumer,p.ble_operation,
         ble_interval_name(link.requested),ble_interval_name(link.applied),unsigned(link.interval),unsigned(link.latency),

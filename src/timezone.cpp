@@ -36,7 +36,7 @@ std::atomic<uint32_t> display_zone{uint32_t(TimeZoneMode::GpsEstimate)|(1u<<8)|(
 void publish_zone(){
     display_zone.store(unsigned(cfg.zone)|(uint32_t(cfg.daylight)<<8)|(uint32_t(cfg.offset_minutes+720)<<16),std::memory_order_release);
 }
-std::atomic<bool> running{false}, wifi_event{false};
+std::atomic<bool> running{false}, wifi_event{false}, result_ready{false};
 bool previous_wifi=false, previous_gps=false;
 struct tm last_utc={};
 TimeSource last_source=TimeSource::Rtc;
@@ -138,7 +138,7 @@ void worker(void*){
         result.first=query_ntp(w.config.primary,w.generation,result.utc,result.value)||query_ntp(w.config.secondary,w.generation,result.utc,result.value);
         radio_job_end(RadioJob::TimeSync);
     }
-    event_publish(result);running.store(false,std::memory_order_release);
+    event_publish(result);result_ready.store(true);running.store(false,std::memory_order_release);
     tw_memory::stack_leave(MemoryOwner::TimeSync,8192);vTaskDelete(nullptr);
 }
 void got_ip(arduino_event_id_t,arduino_event_info_t){wifi_event.store(true);}
@@ -275,8 +275,14 @@ bool timezone_sync_now(){
     }
     status="Select GPS or NTP first";return false;
 }
+bool timezone_bg_urgent(){
+    // Preserve GPS connection edges, cancellation and asynchronous completions.
+    return requested || gps_waiting || wifi_event.load() || result_ready.load() ||
+           previous_gps != gps_manager_powered();
+}
 void timezone_bg_tick(){
     if(!ui_task_is_owner())return;
+    result_ready.store(false);
     bool gps=gps_manager_powered();if(gps&&!previous_gps&&cfg.interval==TimeInterval::OnConnection)attempted=false;previous_gps=gps;
     if(gps_waiting){
         const bool cancelled=!gps_manager_has_owner(GpsClient::TimeSync)||!radio_mode_allows(RadioKind::Gps);

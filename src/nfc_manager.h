@@ -35,6 +35,7 @@ NfcRequest nfc_reader_foreground(NfcReadMode mode);
 bool nfc_reader_paused();
 void nfc_reader_resume(NfcRequest id);
 void nfc_reader_suspend_idle();
+bool nfc_reader_tick_ready();
 void nfc_reader_tick();
 bool nfc_reader_acquire(NfcOwner owner);
 void nfc_reader_release(NfcOwner owner);

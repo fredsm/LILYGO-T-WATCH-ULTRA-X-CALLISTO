@@ -109,6 +109,7 @@ static void write_global_header(File &fp)
     fp.write(h, sizeof(h));
 }
 
+bool handshake_bg_tick_ready() { return s_queue && uxQueueMessagesWaiting(s_queue) != 0; }
 void handshake_bg_tick()
 {
     StorageAccess sd_access;

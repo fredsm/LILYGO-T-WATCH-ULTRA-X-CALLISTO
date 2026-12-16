@@ -1,5 +1,6 @@
 #include "../../src/power_manager.h"
 #include "../../src/motion_wake.h"
+#include "../../src/meshtastic.h"
 #include "../../src/gps_manager.h"
 #include "../../src/bluetooth_manager.h"
 #include "../../src/ble_link_power.h"
@@ -242,6 +243,9 @@ int main() {
     settings_screen_load();
     CHECK(power_options().adaptive_cpu && settings_panel_set("save_cpu",0));
     CHECK(!settings_panel_set("save_light",0));
+    CHECK(!power_options().lora_rx && !settings_panel_set("save_lora_rx",2));
+    CHECK(settings_panel_set("save_lora_rx",1) && power_options().lora_rx);
+    CHECK(settings_panel_set("save_lora_rx",0) && !power_options().lora_rx);
     CHECK(power_options().gps && settings_panel_set("save_gps",0));
     CHECK(!settings_panel_set("save_gps",2));
     CHECK(power_options().nfc && settings_panel_set("save_nfc",0));
@@ -567,18 +571,51 @@ int main() {
     CHECK(usb_sd_start());power_tick(1901000);
     CHECK(power_mode()==PowerMode::Awake);
     CHECK(!power_idle_allowed() && !power_is_asleep());usb_sd_stop();
+    // PM11: opt-in only. Even a powered receiver cannot sleep with pending work.
+    meshtastic_set_announce(false,600000);
+    meshtastic_set_telemetry(false);
+    meshtastic_set_position_sharing(false,0);
+    meshtastic_set_active(true);
+    CHECK(meshtastic_is_active() && meshtastic_sleep_ready());
     power_tick(1901500);
+    CHECK(!power_is_asleep() && (power_lifecycle_stats().blockers&BlockPeripheral));
+    CHECK(settings_panel_set("save_lora_rx",1));
+    meshtastic_set_telemetry(true,600000);
+    power_tick(1902000);CHECK(!power_is_asleep());
+    meshtastic_set_telemetry(false);
+    const int packets=meshtastic_get_rx_count();
+    radio.inject_packet(23);
+    power_tick(1902500);CHECK(!power_is_asleep()&&meshtastic_rx_pending());
+    meshtastic_bg_tick();CHECK(meshtastic_get_rx_count()==packets+1);
+    power_tick(1903000);
+    CHECK(power_is_asleep() && power_lifecycle_stats().lora_sleeps==1);
+    // Model a latched DIO1 with the ordinary rising-edge ISR masked.
+    radio.pending_packet=24;
+    power_tick(1903001);
+    CHECK(!power_is_asleep() && power_screen_off() && !power_screen_locked());
+    CHECK(power_mode()==PowerMode::Saving && power_lifecycle_stats().last_wake==WakeReason::LoRa);
+    CHECK(power_lifecycle_stats().lora_wakes==1 && meshtastic_rx_pending());
+    CHECK(meshtastic_get_rx_count()==packets+1 && radio_control_nfc_saving());
+    meshtastic_bg_tick();meshtastic_bg_tick();
+    CHECK(meshtastic_get_rx_count()==packets+2 && meshtastic_sleep_ready());
+    power_tick(1904000);CHECK(!power_is_asleep());
+    power_tick(1908500);
     CHECK(power_mode()==PowerMode::Saving);
     CHECK(power_is_asleep() && power_lifecycle_stats().stage==PowerStage::LightSleep);
     CHECK(motion_stats().arms==ble_arms);
     const auto sleep_events=motion_stats().sleep_events;
-    motion_sim_event();power_tick(1901501);
+    radio.inject_packet(25);
+    motion_sim_event();power_tick(1908501);
+    CHECK(meshtastic_rx_pending() && power_lifecycle_stats().lora_wakes==2);
+    meshtastic_bg_tick();CHECK(meshtastic_get_rx_count()==packets+3);
+    meshtastic_set_active(false);
+    CHECK(settings_panel_set("save_lora_rx",0));
     CHECK(lv_screen_active()==sim::create_clock());
     CHECK(motion_stats().sleep_events==sleep_events+1 && !std::strcmp(motion_stats().profile,"Interrupt"));
     CHECK(!power_is_asleep() && !power_screen_off() && power_mode()==PowerMode::Saving);
     CHECK(power_lifecycle_stats().motion_glance && radio_control_nfc_saving());
     lightsleep();CHECK(!power_is_asleep());
-    power_button_down(1901600);power_button_up(1901601);
+    power_button_down(1908600);power_button_up(1908601);
     CHECK(!power_allow_click() && power_mode()==PowerMode::Awake && !radio_control_nfc_saving());
     CHECK(!std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     lv_obj_clear_state(save,LV_STATE_CHECKED);

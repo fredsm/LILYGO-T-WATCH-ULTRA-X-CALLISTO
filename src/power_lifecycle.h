@@ -17,10 +17,10 @@ enum PowerBlock : uint32_t {
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
     BlockPanel=1u<<13, BlockVbus=1u<<14, BlockJob=1u<<15
 };
-enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed };
+enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa };
 inline const char* wake_name(WakeReason reason){
     static const char* const names[]={"None","PIN lock","Timer","Alarm","Snooze","Clock check",
-        "Motion","Back","Touch","Power","Other IRQ","Sleep failed"};
+        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX"};
     return names[static_cast<unsigned>(reason)];
 }
 struct WakePlan {
@@ -46,7 +46,7 @@ inline void plan_daily_alarm(WakePlan& plan,int hour,int minute,int second,
 }
 struct PowerOptions {
     uint32_t minutes=15;
-    bool polling=true, wifi=true, bluetooth=true, adaptive_cpu=false, nfc=true, gps=true;
+    bool polling=true, wifi=true, bluetooth=true, adaptive_cpu=false, nfc=true, gps=true, lora_rx=false;
     static constexpr bool valid(uint32_t m){
         return m==5 || m==15 || m==30 || m==60;
     }
@@ -87,6 +87,7 @@ struct IdleSleepPolicy {
 struct BatteryPoint {uint32_t at=0; int percent=-1; bool charging=false;};
 struct PowerLifecycleStats {
     bool motion_glance=false;
+    uint32_t lora_sleeps=0,lora_wakes=0,lora_errors=0;
     uint32_t motion_glances=0;
     uint32_t motion_display_requests=0,motion_display_restores=0;
     BatteryPoint history[8]{};

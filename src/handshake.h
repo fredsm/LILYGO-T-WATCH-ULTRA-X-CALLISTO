@@ -24,4 +24,5 @@ int  handshake_pwnd_count();     // distinct APs whose EAPOL we caught this sess
 void handshake_rx_data(const uint8_t *frame, int len, int8_t rssi, uint8_t ch);
 
 // Drains captured frames to the session .pcap on SD. Call from loop().
+bool handshake_bg_tick_ready();
 void handshake_bg_tick();

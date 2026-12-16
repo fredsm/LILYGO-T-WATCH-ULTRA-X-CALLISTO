@@ -196,6 +196,7 @@ void flipper_reset_count()
     s_seen_count = 0;
 }
 
+bool flipper_bg_tick_ready() { return s_queue && uxQueueMessagesWaiting(s_queue) != 0; }
 void flipper_bg_tick()
 {
     if (!s_queue) return;

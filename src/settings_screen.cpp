@@ -88,7 +88,7 @@ static void register_shiftable(lv_obj_t *obj, int base_y)
 
 static lv_obj_t* power_details=nullptr;
 static const uint32_t delays[]={5,15,30,60};
-static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps"};
+static const char* const power_keys[]={"powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps","save_lora_rx"};
 static constexpr int power_count=sizeof(power_keys)/sizeof(power_keys[0]);
 static lv_obj_t* power_controls[power_count]={};
 static int power_index(const char* key){
@@ -97,7 +97,7 @@ static int power_index(const char* key){
 }
 static uint32_t power_value(int i){
     const auto opt=power_options();
-    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.adaptive_cpu,opt.wifi,opt.bluetooth,opt.nfc,opt.gps};
+    const uint32_t values[]={power_save_enabled(),opt.minutes,opt.polling,opt.adaptive_cpu,opt.wifi,opt.bluetooth,opt.nfc,opt.gps,opt.lora_rx};
     return values[i];
 }
 
@@ -211,6 +211,7 @@ static bool save_power_option(int i,uint32_t value){
             case 5:opt.bluetooth=value;break;
             case 6:opt.nfc=value;break;
             case 7:opt.gps=value;break;
+            case 8:opt.lora_rx=value;break;
         }
         if(i)power_set_options(opt);
     }
@@ -278,7 +279,7 @@ static void create_power_details(){
     lv_obj_align(title,LV_ALIGN_LEFT_MID,108,0);
     save_hint=power_text("");
     lv_obj_set_style_text_color(save_hint,lv_color_hex(0x68caff),0);
-    const char* labels[]={"","Start after","Reduce idle polling","Adaptive CPU","Wi-Fi power saving","Bluetooth power saving","NFC power saving","GPS power saving"};
+    const char* labels[]={"","Start after","Reduce idle polling","Adaptive CPU","Wi-Fi power saving","Bluetooth power saving","NFC power saving","GPS power saving","LoRa RX sleep (beta)"};
     for(int i=1;i<power_count;++i){
         if(i==4)power_text("Radio settings",true);
         auto* row=power_row(power_details);
@@ -300,6 +301,7 @@ static void create_power_details(){
     power_text("Adaptive CPU temporarily scales a fixed clock from 80 to 240 MHz while saving. Wake restores your selection. Auto already scales.");
     power_text("Wi-Fi stays connected. When idle, it can use maximum modem sleep and retry lost connections less often. Tools wake it on demand. It waits 5 seconds after use before saving again.");
     power_text("Idle Mouse advertises less often. Active connections and scans keep their timing. Slower Bluetooth polling also requires Reduce idle polling. GPS tracking and LoRa reception continue.");
+    power_text("LoRa RX sleep is experimental. Meshtastic can listen while the CPU sleeps. Turn off announcements, telemetry and position sharing to use it.");
     power_text("Idle GPS pauses after 2 minutes stationary or 5 minutes without a fix. Active tools keep GPS. Touch or press a button to restore it.");
     power_text("Idle NFC powers off during Smart Power, even in On mode. A waiting read can resume on wake. Writes wait up to 60 seconds for a tag.");
     power_text("Deep Sleep is manual. Hold Power for 3 seconds and release, or use Deep Sleep in Settings. Alarms cannot wake the watch from Deep Sleep.");
@@ -1134,6 +1136,7 @@ void settings_screen_load()
         opt.bluetooth=p.getUInt("save_ble",1)==1;
         opt.nfc=p.getUInt("save_nfc",1)==1;
         opt.gps=p.getUInt("save_gps",1)==1;
+        opt.lora_rx=p.getUInt("save_lora_rx",0)==1;
         power_set_options(opt);
         saved_off=p.getUInt("screenoff",UINT32_MAX);
         saved_lock=p.getUInt("autolock",UINT32_MAX);

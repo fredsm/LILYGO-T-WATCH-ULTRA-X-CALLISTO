@@ -13,5 +13,6 @@ bool flock_check(const uint8_t *mac6, int8_t rssi, const char *name, char source
 const char *flock_classify(const uint8_t *mac6, const char *name);
 
 int  flock_get_count();
+bool flock_bg_tick_ready();
 void flock_bg_tick();
 void flock_reset_count();

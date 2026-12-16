@@ -76,4 +76,5 @@ uint16_t       portscan_custom_hi();
 
 // Writes a per-scan log line set to /PingSweeps/portscan_<ip>_<ts>.txt
 // once the scan finishes. Call from loop(). No-op during a scan.
+bool portscan_poll_ready();
 void portscan_poll();

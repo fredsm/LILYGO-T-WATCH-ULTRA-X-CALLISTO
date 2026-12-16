@@ -144,6 +144,14 @@ static volatile int  s_isr_count = 0;
 static MeshDebugInfo s_dbg;
 
 static void IRAM_ATTR on_pkt_isr() { s_pkt_flag = true; s_isr_count++; }
+static bool rx_armed=false;
+static bool restart_rx(){
+    // Discard a completed TX/CAD edge before RX starts, never after it.
+    s_pkt_flag=false;
+    rx_armed=radio.startReceive()==RADIOLIB_ERR_NONE;
+    return rx_armed;
+}
+
 
 // --- AES-128-CTR decryption (mbedTLS) ---
 // Wrapper preserved for callers that still want the default AES-128
@@ -341,8 +349,7 @@ static void send_nodeinfo()
     MESH_LOG("[MESH] TX NodeInfo !%08lx plain_len=%u hash=0x%02X\n",
         (unsigned long)nid, (unsigned)plain_len, ch->channel_hash);
     radio.transmit(pkt, 16 + plain_len);
-    radio.startReceive();
-    s_pkt_flag = false;   // discard TX-done IRQ that fires on DIO1 after transmit
+    restart_rx();
 }
 
 // Broadcast our own DeviceMetrics so other nodes' UIs show our
@@ -406,8 +413,7 @@ static void send_telemetry_broadcast()
     MESH_LOG("[MESH] TX Telemetry !%08lx batt=%d%% up=%lus\n",
         (unsigned long)nid, batt_pct, (unsigned long)uptime_s);
     radio.transmit(pkt, 16 + plain_len);
-    radio.startReceive();
-    s_pkt_flag = false;
+    restart_rx();
 }
 
 // Builds, encrypts and transmits a TEXT_MESSAGE_APP packet. Same OTA
@@ -462,8 +468,7 @@ static uint32_t do_send_text(const char *text, uint32_t dest_node)
         (unsigned long)nid, (unsigned long)dest_node,
         text, (unsigned)plain_len, want_ack ? 1 : 0);
     radio.transmit(pkt, 16 + plain_len);
-    radio.startReceive();
-    s_pkt_flag = false;   // discard TX-done IRQ that fires on DIO1 after transmit
+    restart_rx();
     return pkt_id;
 }
 
@@ -502,8 +507,7 @@ static uint32_t do_send_data(const uint8_t *plain, size_t plain_len,
     pkt[15]= 0x00;
     memcpy(pkt + 16, ct, plain_len);
     radio.transmit(pkt, 16 + plain_len);
-    radio.startReceive();
-    s_pkt_flag = false;
+    restart_rx();
     return pkt_id;
 }
 
@@ -1623,11 +1627,11 @@ void meshtastic_set_active(bool active)
         s_telemetry_last_ms=millis()-s_telemetry_interval;
         s_nodeinfo_last_ms = millis();
         radio.setPacketReceivedAction(on_pkt_isr);
-        if(radio.startReceive()!=RADIOLIB_ERR_NONE){meshtastic_set_active(false);return;}
-        s_pkt_flag = false;   // clear any IRQ that fired before startReceive
+        if(!restart_rx()){meshtastic_set_active(false);return;}
     } else {
         gps_manager_release(GpsClient::Mesh);
         s_pos_reply_queue_count=0;
+        rx_armed=false;
         radio.clearPacketReceivedAction();
         radio.standby();
         s_rssi             = 0.0f;
@@ -1635,6 +1639,26 @@ void meshtastic_set_active(bool active)
         s_nodeinfo_pending = false;
         sx1262_power_release_if_idle();
     }
+}
+
+bool meshtastic_rx_pending(){
+    return s_active && (s_pkt_flag || (rx_armed && digitalRead(LORA_IRQ)==HIGH));
+}
+
+bool meshtastic_sleep_ready(){
+    if(!s_active || !rx_armed || meshtastic_rx_pending() || digitalRead(LORA_BUSY)==HIGH ||
+       s_announce_on || s_telemetry_on || s_position_share || s_text_pending ||
+       s_traceroute_pending || s_pos_request_pending || s_route_reply_queue_count ||
+       s_pos_reply_queue_count || s_rb_count)return false;
+    for(int i=0;i<s_outgoing_count;++i)
+        if(s_outgoing[i].state==MeshOutgoing::PENDING)return false;
+    return true;
+}
+
+void meshtastic_rx_woke(){
+    // DIO1 is latched until RadioLib acknowledges the interrupt. The rising
+    // edge may have occurred while the GPIO ISR was masked.
+    if(s_active && rx_armed && digitalRead(LORA_IRQ)==HIGH)s_pkt_flag=true;
 }
 
 void meshtastic_bg_tick()
@@ -1676,7 +1700,7 @@ void meshtastic_bg_tick()
             radio.readData(buf, sizeof(buf));
         }
 
-        radio.startReceive();
+        restart_rx();
         s_cad_last_ms = millis();
         return;
     }
@@ -1799,7 +1823,7 @@ void meshtastic_bg_tick()
     if (s_rb_count > 0 && now >= s_rb_send_after_ms) {
         uint8_t slot = s_rb_head;
         radio.transmit(s_rb_queue[slot].buf, s_rb_queue[slot].len);
-        radio.startReceive();
+        restart_rx();
         s_rb_head = (s_rb_head + 1) % MESH_REBROADCAST_QUEUE;
         s_rb_count--;
         s_cad_last_ms = millis();
@@ -1823,7 +1847,7 @@ void meshtastic_bg_tick()
     if (now - s_cad_last_ms >= 30000) {
         s_cad_last_ms = now;
         s_cad = (radio.scanChannel() == RADIOLIB_LORA_DETECTED);
-        radio.startReceive();
+        restart_rx();
     }
 }
 

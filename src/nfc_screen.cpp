@@ -184,6 +184,7 @@ void nfc_tools_return(){if(tool_policy_enabled("tool:nfc/reader"))show_current()
 void nfc_tools_stop(){cancel_read();if(read_btn)update_ui();}
 bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();if(!tool_folder_return("NFC"))tools_screen_show();return true;}
 bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
+bool nfc_screen_worker_ready() { return read_request || nfc_screen_is_active() || nfc_reader_tick_ready(); }
 void nfc_screen_worker() {
     nfc_reader_tick(); // independent of current screen, including automation reads
     if(!nfc_screen_is_active()){cancel_read();return;}

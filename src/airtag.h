@@ -19,4 +19,5 @@ bool airtag_check(const uint8_t *mac6, int8_t rssi, uint8_t addr_type,
                   const uint8_t *adv, int adv_len);
 
 // Drains queued detections and writes them to the SD card. Call from loop().
+bool airtag_bg_tick_ready();
 void airtag_bg_tick();

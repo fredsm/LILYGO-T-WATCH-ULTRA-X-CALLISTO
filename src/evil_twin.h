@@ -17,6 +17,7 @@ bool evil_twin_check(const uint8_t *bssid, const char *ssid, const char *auth,
 
 int  evil_twin_get_count();
 void evil_twin_reset_count();
+bool evil_twin_bg_tick_ready();
 void evil_twin_bg_tick();   // drains queued hits to /EvilTwin/discovered.txt
 
 // Standalone tile API -- starts/stops a dedicated WiFi beacon scan so the

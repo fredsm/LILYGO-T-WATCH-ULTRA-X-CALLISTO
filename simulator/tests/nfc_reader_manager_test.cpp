@@ -20,6 +20,7 @@ int main(){
     sim::initialize_screens(lv_screen_active());
     sim::show_home();
     nfc_reader_stop_all();
+    CHECK(!nfc_reader_tick_ready());
     NfcReadResult r;
     const auto baseline=tw_memory::stats(MemoryOwner::NFC).bytes;
     sim_heap_mock::fail_psram=true;
@@ -32,7 +33,9 @@ int main(){
     CHECK(!nfc_reader_acquire(NfcOwner::Writer));
     CHECK(!nfc_reader_acquire(NfcOwner::Mifare));
     CHECK(!nfc_reader_take(id,r));
+    CHECK(nfc_reader_tick_ready());
     sim::tick();
+    CHECK(!nfc_reader_tick_ready());
     CHECK(nfc_reader_status(id)==NfcReadStatus::Ok&&!nfc_reader_powered());
     CHECK(!nfc_reader_request(NfcReadMode::CardInfo));
     CHECK(!nfc_reader_take(id+1,r));
@@ -71,7 +74,11 @@ int main(){
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_stop_all();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled&&!nfc_reader_powered());
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_cancel(id));
-    lv_tick_inc(30001);nfc_reader_tick();
+    CHECK(!nfc_reader_tick_ready());
+    lv_tick_inc(30001);
+    CHECK(nfc_reader_tick_ready());
+    sim::tick(); // Expire an abandoned result even while home is visible.
+    CHECK(!nfc_reader_tick_ready());
     CHECK(nfc_reader_status(id)==NfcReadStatus::Invalid);
     CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     CHECK(tool_policy_set("NFC",false));CHECK(!nfc_reader_request(NfcReadMode::Ndef));

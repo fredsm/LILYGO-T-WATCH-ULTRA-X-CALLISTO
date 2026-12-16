@@ -112,6 +112,7 @@ void nfc_memory_screen_create(){
 void nfc_memory_screen_show(){if(!tool_policy_enabled("tool:nfc/reader"))return;nfc_memory_screen_create();lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
 bool nfc_memory_screen_is_active(){return lv_screen_active()==screen;}
 void nfc_memory_screen_stop(){if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}}
+bool nfc_memory_screen_worker_ready() { return pending || (showing_saved && saved_epoch != vault::session_epoch()); }
 void nfc_memory_screen_worker(){
     if(showing_saved&&saved_epoch!=vault::session_epoch()){showing_saved=false;lv_label_set_text(data,"Saved view cleared; reopen to authorize.");}
     if(!pending)return;

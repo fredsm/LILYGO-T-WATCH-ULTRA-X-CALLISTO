@@ -1,4 +1,6 @@
 #include "../../radio_manager.h"
+#include <LilyGoLib.h>
+#include "../../spi_bus_manager.h"
 #include "../../subghz_manager.h"
 #include "../../pager.h"
 #include "WiFi.h"
@@ -12,10 +14,37 @@
 #include <cstring>
 namespace {bool active=false,mesh=false,connected=false; EnowPeer peer={{2,0,0,0,0,1},123,"SIM peer",0,false};}
 bool meshtastic_prepare(){return true;}
-void meshtastic_set_active(bool v){if(v&&(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Meshtastic")))return;if(v&&(subghz_active()||pager_is_running()||!sx1262_power_acquire()))return;mesh=v;if(!v)sx1262_power_release_if_idle();if(v&&meshtastic_position_sharing_enabled()){if(!gps_manager_acquire(GpsClient::Mesh))meshtastic_set_position_sharing(false,0);}else gps_manager_release(GpsClient::Mesh); }
+namespace {bool mesh_irq=false;int mesh_received=0;}
+void meshtastic_set_active(bool v){
+    if(v==mesh)return;
+    if(v&&(!radio_mode_allows(RadioKind::LoRa)||!tool_policy_enabled("Meshtastic")))return;
+    if(v&&(subghz_active()||pager_is_running()||!sx1262_power_acquire()))return;
+    mesh=v;mesh_irq=false;radio.pending_packet=0;
+    if(v){
+        radio.setPacketReceivedAction([]{mesh_irq=true;});
+        radio.startReceive();
+    }else{
+        radio.clearPacketReceivedAction();radio.standby();sx1262_power_release_if_idle();
+    }
+    if(v&&meshtastic_position_sharing_enabled()){
+        if(!gps_manager_acquire(GpsClient::Mesh))meshtastic_set_position_sharing(false,0);
+    }else gps_manager_release(GpsClient::Mesh);
+}
+bool meshtastic_rx_pending(){return mesh&&(mesh_irq||radio.pending_packet);}
+bool meshtastic_sleep_ready(){
+    return mesh&&radio.receiving&&!meshtastic_rx_pending()&&!meshtastic_announce_enabled()&&
+           !meshtastic_position_sharing_enabled()&&!meshtastic_telemetry_enabled();
+}
+void meshtastic_rx_woke(){if(mesh&&radio.pending_packet)mesh_irq=true;}
+void meshtastic_bg_tick(){
+    if(!mesh||!mesh_irq||!spi_bus_ui_ready(SpiClient::LoRa))return;
+    mesh_irq=false;
+    if(radio.pending_packet)++mesh_received;
+    radio.pending_packet=0;radio.startReceive();
+}
 float meshtastic_get_rssi(){return -70;}
 bool meshtastic_get_cad(){return false;}
-int meshtastic_get_rx_count(){return 0;}
+int meshtastic_get_rx_count(){return mesh_received;}
 bool esp_now_link_set_active(bool v){
     if(v==active)return true;
     if(v){

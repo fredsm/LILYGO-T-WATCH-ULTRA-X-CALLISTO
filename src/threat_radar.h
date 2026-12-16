@@ -30,6 +30,7 @@ void threatradar_begin(bool alerts, const char* history_path);
 void threatradar_end();
 void threatradar_survey_observe(const uint8_t* mac, char radio, int8_t rssi,
                                uint8_t category, double lat, double lon, uint32_t now);
+bool threatradar_bg_tick_ready();
 void threatradar_bg_tick();
 
 // --- read API for the screen + home-screen badge (main/LVGL task only) ------

@@ -232,6 +232,10 @@ bool nfc_reader_cancel(NfcRequest id) {
     if (nfc_reader_status(id)!=NfcReadStatus::Pending) return false;
     finish(NfcReadStatus::Cancelled); return true;
 }
+bool nfc_reader_tick_ready() {
+    if(owner==NfcOwner::Emulator || owner==NfcOwner::Reader)return true;
+    return request && !paused && uint32_t(millis()-finished)>=30000;
+}
 void nfc_reader_tick() {
     if(owner==NfcOwner::Emulator){nfc_emulator_tick();return;}
     if (owner!=NfcOwner::Reader) {

@@ -257,6 +257,7 @@ bool mifare_screen_is_active()
     return lv_screen_active() == screen;
 }
 
+bool mifare_screen_worker_ready() { return mifare_screen_is_active() || nfc_reader_owner()==NfcOwner::Mifare; }
 void mifare_screen_worker()
 {
     if (!mifare_screen_is_active()) {if(nfc_reader_owner()==NfcOwner::Mifare)mifare_screen_stop();return;}

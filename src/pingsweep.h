@@ -32,6 +32,7 @@ struct PingDevice {
 void pingsweep_start();          // sweep the connected network's /24
 void pingsweep_stop();           // abort an in-progress sweep
 bool pingsweep_is_running();
+bool pingsweep_poll_ready();
 void pingsweep_poll();           // writes results to SD once done; call from loop()
 
 int  pingsweep_scanned();        // hosts probed so far

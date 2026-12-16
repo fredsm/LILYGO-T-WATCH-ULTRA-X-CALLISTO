@@ -210,6 +210,7 @@ void flock_reset_count()
     memset(s_dedup, 0, sizeof(s_dedup));
 }
 
+bool flock_bg_tick_ready() { return s_queue && uxQueueMessagesWaiting(s_queue) != 0; }
 void flock_bg_tick()
 {
     if (!s_queue || !storage_stats().accepting) return;

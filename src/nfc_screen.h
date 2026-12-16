@@ -4,6 +4,7 @@
 void nfc_screen_create();
 void nfc_screen_show();
 bool nfc_screen_is_active();
+bool nfc_screen_worker_ready();
 void nfc_screen_worker(); // call from loop() — no-op when idle
 
 // Shared by the status screen and quick controls.

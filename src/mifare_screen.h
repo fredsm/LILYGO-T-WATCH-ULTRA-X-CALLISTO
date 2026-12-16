@@ -7,4 +7,5 @@ void mifare_screen_create();
 void mifare_screen_show();
 void mifare_screen_stop();
 bool mifare_screen_is_active();
+bool mifare_screen_worker_ready();
 void mifare_screen_worker();   // call from loop()

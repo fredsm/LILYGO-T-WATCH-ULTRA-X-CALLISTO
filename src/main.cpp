@@ -2156,6 +2156,14 @@ void loop()
     DIAG_RUN(Power, power_tick(millis())); // inactivity evaluated after this frame's input
     if (power_shutting_down()) { delay(5); return; }
 
+    // A retained SX1262 may already have a packet. The sleep transaction
+    // has released SPI and storage, so service it before the next UI slice.
+    if(power_mode()==PowerMode::Saving && power_options().lora_rx &&
+       radio_mode_allows(RadioKind::LoRa) && meshtastic_rx_pending()){
+        meshtastic_rx_woke();
+        DIAG_RUN(Meshtastic, meshtastic_bg_tick());
+    }
+
     // Dim timer: check every loop iteration for low latency
     if (!power_screen_off() && !power_screen_locked() && power_navigation_active())
         dim_reset_activity();
@@ -2192,31 +2200,35 @@ void loop()
     if(!transition&&!interacting&&!power_screen_off()) DIAG_RUN(Artwork, tools_artwork_tick());
     static uint32_t last_status_pass = 0, last_job_pass = 0;
     const uint32_t ui_now = millis();
-    const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=1500;
-    const bool jobs_due = !interacting || uint32_t(ui_now-last_job_pass)>=40;
+    const auto policy = BackgroundPolicy::select(power_mode()==PowerMode::Saving,
+        power_options().polling, interacting || transition || webpanel_is_running() || usb_sd_is_running());
+    const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=policy.dragStatusMs;
+    const bool jobs_due = !interacting || uint32_t(ui_now-last_job_pass)>=policy.dragJobMs;
     if (s_lvgl_priority_cycles > 0) --s_lvgl_priority_cycles;
     pin_lock_enforce();
     diagnostics_ui_handler();
     if (power_shutting_down()) return;
     DIAG_RUN(Motion, motion_wake_poll());
-    DIAG_RUN(Network, timezone_bg_tick());
-    weather_bg_tick();
+    static BackgroundInterval sync;
+    if(sync.take(ui_now, policy.idleSyncMs(), timezone_bg_urgent())) {
+        DIAG_RUN(Network, timezone_bg_tick());
+    }
+    if(weather_is_fetching()) weather_bg_tick();
     if (power_shutting_down()) return;
 
     // Status sampling is independent of the low-priority wardriver flush.
     // Keep alarm deadlines independent of display/indicator scheduling.
     static uint32_t last_alarm_pass = 0;
-    if (uint32_t(millis()-last_alarm_pass)>=1000) {
+    if (uint32_t(millis()-last_alarm_pass)>=policy.alarmMs) {
         last_alarm_pass=millis();
         DIAG_RUN(Alarm, alarm_tick());
     }
-    if (millis() - last_update_ms >= 1000 && !transition && status_due) {
+    if (millis() - last_update_ms >= policy.statusMs && !transition && status_due) {
         last_status_pass = millis();
         last_update_ms = millis();
         DIAG_RUN(RTC, status_cache_poll_clock());
-        static uint32_t last_battery_ms=0;
-        if(!last_battery_ms || uint32_t(millis()-last_battery_ms)>=5000){
-            last_battery_ms=millis();
+        static BackgroundInterval battery;
+        if(battery.take(millis(), policy.batteryMs())){
             DIAG_RUN(Battery, status_cache_sample_battery());
         }
         // SD recovery/removal is a service, not merely decoration; keep it
@@ -2233,7 +2245,7 @@ void loop()
             DIAG_RUN(Indicators, update_scan_indicators());
             DIAG_RUN(Indicators, update_wardriver_indicator());
         }
-        if (configuration_screen_is_active())
+        if (!power_screen_off() && configuration_screen_is_active())
             DIAG_RUN(Indicators, configuration_screen_update());
     }
 
@@ -2255,14 +2267,34 @@ void loop()
         for (unsigned n = 0; n < JobCount; ++n) {
             int job = scheduler.next(JobCount, [&](unsigned i) {
                 if (visited & (1UL << i)) return false;
+                // Check each candidate once per slice, including empty queues.
+                visited |= 1UL << i;
                 if (i >= AirTag && i <= Handshake && usb_sd_is_running()) return false;
                 if (radio_usb_spi_paused() && (i==Mesh||i==Pager||i==Nfc||i==NfcWrite||i==NfcMemory||i==Mifare)) return false;
                 if (i == Screenshot && pin_lock_active()) return false;
-                if (i == Wardriver && millis() - wardriver_at < 1000) return false;
-                return true;
+                switch (i) {
+                    case Mesh: return meshtastic_is_active();
+                    case AirTag: return airtag_bg_tick_ready();
+                    case Flipper: return flipper_bg_tick_ready();
+                    case Skimmer: return skimmer_bg_tick_ready();
+                    case EvilTwin: return evil_twin_bg_tick_ready();
+                    case Flock: return flock_bg_tick_ready();
+                    case ThreatRadar: return threatradar_bg_tick_ready();
+                    case Handshake: return handshake_bg_tick_ready();
+                    case Phone: return phone_link_active();
+                    case EspNow: return esp_now_link_is_active();
+                    case Pager: return pager_is_running();
+                    case Ping: return pingsweep_poll_ready();
+                    case Port: return portscan_poll_ready();
+                    case Nfc: return nfc_screen_worker_ready();
+                    case NfcWrite: return nfc_write_screen_worker_ready();
+                    case NfcMemory: return nfc_memory_screen_worker_ready();
+                    case Mifare: return mifare_screen_worker_ready();
+                    case Wardriver: return uint32_t(millis()-wardriver_at) >= policy.wardriverMs;
+                    default: return true;
+                }
             });
             if (job < 0) break;
-            visited |= 1UL << job;
             switch (job) {
                 case ScanRadio: DIAG_RUN(ScanRadio, scan_radio_tick(); scan_engine_tick()); break;
                 case Portal: DIAG_RUN(CaptivePortal, evil_portal_tick()); break;
@@ -2289,10 +2321,10 @@ void loop()
                 case Wardriver:
                     wardriver_at = millis();
                     if (!usb_sd_is_running()) DIAG_RUN(WardriverSD, wardriver_bg_tick());
-                    if (wardriver_screen_is_active()) DIAG_RUN(WardriverSD, wardriver_screen_update());
+                    if (!power_screen_off() && wardriver_screen_is_active()) DIAG_RUN(WardriverSD, wardriver_screen_update());
                     break;
             }
-            if (interacting || millis() - slice_start >= 4 || s_lvgl_priority_cycles || power_shutting_down()) break;
+            if (interacting || millis() - slice_start >= policy.sliceMs || s_lvgl_priority_cycles || power_shutting_down()) break;
         }
         diagnostics_scheduler_slice(millis()-slice_start);
     }

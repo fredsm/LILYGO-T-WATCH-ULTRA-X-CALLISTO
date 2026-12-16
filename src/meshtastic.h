@@ -25,6 +25,10 @@ struct MeshMessage {
 bool meshtastic_prepare(); // allocate PSRAM histories before claiming radio
 void meshtastic_set_active(bool active);
 void meshtastic_bg_tick();
+// UI task only. These probes and the wake handoff never use SPI.
+bool meshtastic_sleep_ready();
+bool meshtastic_rx_pending();
+void meshtastic_rx_woke();
 
 // Queues a broadcast text message for transmission on the next bg tick.
 // Returns false if the LoRa radio is not active (nothing queued).

@@ -72,6 +72,7 @@
 #include <Preferences.h>
 #ifndef TWATCH_SIMULATOR
 #include <esp_sleep.h>
+#include <driver/gpio.h>
 #include <esp_system.h>
 #include <driver/periph_ctrl.h>
 #include <soc/rtc_cntl_reg.h>
@@ -386,6 +387,8 @@ void motion_display_ready(){
 uint32_t glance_at=0;
 constexpr uint32_t glance_ms=5000, glance_settle_ms=700;
 PowerLifecycle lifecycle;
+uint32_t lora_sleeps=0,lora_wakes=0,lora_errors=0;
+bool lora_wake_fault=false;
 uint32_t last_idle_attempt=0;
 WakePlan next_wake(uint32_t now){
     WakePlan plan;
@@ -645,6 +648,7 @@ bool power_is_asleep(){return asleep || light_asleep;}
 PowerLifecycleStats power_lifecycle_stats(){
     const auto now=millis();
     auto s=lifecycle.snapshot(now);
+    s.lora_sleeps=lora_sleeps;s.lora_wakes=lora_wakes;s.lora_errors=lora_errors;
     s.motion_display_requests=motion_display_requests;
     s.motion_display_restores=motion_display_restores;
     s.next=next_wake(now);
@@ -847,6 +851,12 @@ void power_init() {
 }
 
 namespace {
+bool lora_sleep_allowed(){
+    return options.lora_rx && save_enabled && off && !glance && !lora_wake_fault &&
+           lifecycle.mode()==PowerMode::Saving && radio_mode_allows(RadioKind::LoRa) &&
+           !radio_control_pending(RadioKind::LoRa) && !pager_is_running() && !subghz_active() &&
+           meshtastic_sleep_ready();
+}
 uint32_t idle_blockers(){
     uint32_t blocked=0;
 #ifdef TWATCH_ADDON_SDK
@@ -858,7 +868,10 @@ uint32_t idle_blockers(){
     if(usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending())blocked|=BlockUsb;
     if(webpanel_is_running() || radio_session_active()==RadioSession::Panel)blocked|=BlockPanel;
     if(webpanel_is_running() || radio_session_active()!=RadioSession::None)blocked|=BlockRadio;
-    if(gps_screen_is_powered() || sx1262_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
+    if(gps_screen_is_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
+    // A failed rail read must not make an active receiver appear absent.
+    const bool rail=sx1262_powered();
+    if((rail||meshtastic_is_active()) && (!rail||!lora_sleep_allowed()))blocked|=BlockPeripheral;
     // Stopwatch elapsed time uses millis(), which advances through light sleep.
     if(next_wake(millis()).blocked())blocked|=BlockDeadline;
     if(motion_requires_polling())blocked|=BlockMotion;
@@ -910,6 +923,29 @@ void blank_bootloader_display(){
     off=true;
 }
 #ifndef TWATCH_SIMULATOR
+// Only borrowed during light sleep. EXT0 stays with the motion sensor and
+// active-low EXT1 stays with the buttons and touch controller.
+struct MeshWakePin {
+    const gpio_num_t pin=static_cast<gpio_num_t>(LORA_IRQ);
+    bool masked=false;
+    bool arm(){
+        if(gpio_intr_disable(pin)!=ESP_OK)return false;
+        masked=true;
+        return gpio_wakeup_enable(pin,GPIO_INTR_HIGH_LEVEL)==ESP_OK &&
+               esp_sleep_enable_gpio_wakeup()==ESP_OK;
+    }
+    void restore(){
+        if(!masked)return;
+        masked=false;
+        // Do not re-enable the ISR as a level trigger on a latched DIO1.
+        const bool disabled=gpio_wakeup_disable(pin)==ESP_OK;
+        const bool edge=gpio_set_intr_type(pin,GPIO_INTR_POSEDGE)==ESP_OK;
+        const bool enabled=edge && gpio_intr_enable(pin)==ESP_OK;
+        if(!disabled || !enabled){++lora_errors;lora_wake_fault=true;}
+        meshtastic_rx_woke();
+    }
+    ~MeshWakePin(){restore();}
+};
 constexpr uint64_t back_wake_mask = 1ULL << GPIO_NUM_0;
 constexpr uint64_t button_wake_mask = (1ULL << PMU_INT) | back_wake_mask;
 bool arm_power_wakeup(bool touch=false){
@@ -1016,6 +1052,7 @@ void lightsleep(){
     radio_manager_suspend(true);audio_suspend(true);storage_suspend();
     blocked=idle_blockers();
     if(blocked){resume_admission();lifecycle.idle_blocked(blocked);return;}
+    const bool mesh_rx=meshtastic_is_active();
     if(clock_screen_motion_wake_enabled() && !motion_prepare_sleep()){
         resume_admission();lifecycle.idle_blocked(BlockMotion);return;
     }
@@ -1051,16 +1088,40 @@ void lightsleep(){
             lifecycle.idle_blocked(plan.blocked()?BlockDeadline:BlockDriver);return;
         }
     }
+    MeshWakePin mesh_pin;
+    if(mesh_rx){
+        const bool armed=mesh_pin.arm();
+        // Check again with the rising edge masked. A later packet will hold
+        // DIO1 high and reject sleep or wake the CPU immediately.
+        if(!armed || !lora_sleep_allowed()){
+            if(!armed){++lora_errors;lora_wake_fault=true;}
+            mesh_pin.restore();
+            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+            spi_bus_lifecycle_end();resume_admission();
+            lifecycle.idle_blocked(armed?BlockIrq:BlockDriver);return;
+        }
+    }
 #endif
     diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
     lifecycle.light_enter(millis());light_asleep=true;
 #ifdef TWATCH_SIMULATOR
+    if(mesh_rx)++lora_sleeps;
     simulated_start=millis();
     simulated_plan=next_wake(simulated_start);
 #else
     const auto result=esp_light_sleep_start();
     if(motion.active)rtc_gpio_deinit(static_cast<gpio_num_t>(SENSOR_INT));
     const auto cause=esp_sleep_get_wakeup_cause();
+    mesh_pin.restore();
+    const bool packet=mesh_rx && meshtastic_rx_pending();
+    if(mesh_rx && result!=ESP_OK && !packet && result!=ESP_ERR_SLEEP_REJECT){
+        ++lora_errors;lora_wake_fault=true;
+    }
+    if(mesh_rx && result==ESP_OK){
+        ++lora_sleeps;
+        if(packet)++lora_wakes;
+        else if(cause==ESP_SLEEP_WAKEUP_GPIO){++lora_errors;lora_wake_fault=true;}
+    }
     const auto wake_pins=result==ESP_OK && cause==ESP_SLEEP_WAKEUP_EXT1
         ? esp_sleep_get_ext1_wakeup_status():0ULL;
     const bool back_woke=wake_pins & back_wake_mask;
@@ -1078,7 +1139,7 @@ void lightsleep(){
     const bool moved=motion.finish(result==ESP_OK && cause==ESP_SLEEP_WAKEUP_EXT0);
     light_asleep=false;
     const auto reason=back_woke?WakeReason::Back:touch_woke?WakeReason::Touch:
-        moved?WakeReason::Motion:cause==ESP_SLEEP_WAKEUP_TIMER?plan.reason:
+        moved?WakeReason::Motion:packet?WakeReason::LoRa:cause==ESP_SLEEP_WAKEUP_TIMER?plan.reason:
         (wake_pins & (1ULL<<PMU_INT))?WakeReason::Power:WakeReason::Other;
     lifecycle.light_exit(millis(),result==ESP_OK,reason);
     resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
@@ -1465,13 +1526,15 @@ void power_tick(uint32_t now, bool check_idle) {
 #endif
     if (power_is_asleep()) {
 #ifdef TWATCH_SIMULATOR
+        const bool packet=check_idle && light_asleep && meshtastic_rx_pending();
+        if(packet){meshtastic_rx_woke();++lora_wakes;}
         if(check_idle && light_asleep && motion_sim_pending()){
             sim_wake(now,WakeReason::Motion);return;
         }
-        if(check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
-           uint32_t(now-simulated_start)>=simulated_plan.ms){
+        if(packet || (check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
+           uint32_t(now-simulated_start)>=simulated_plan.ms)){
             motion_finish_sleep();
-            lifecycle.light_exit(now,true,simulated_plan.reason);
+            lifecycle.light_exit(now,true,packet?WakeReason::LoRa:simulated_plan.reason);
             light_asleep=false;
             resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
             apply_idle_lock(now);

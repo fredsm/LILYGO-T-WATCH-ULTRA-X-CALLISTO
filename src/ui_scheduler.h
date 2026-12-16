@@ -18,3 +18,42 @@ public:
         return -1;
     }
 };
+
+// PM5. UI-task only. The saving profile takes precedence over synthetic
+// display activity from a motion glance. Real input exits Saving upstream.
+enum class BackgroundProfile : uint8_t { Performance, Normal, Saving };
+
+struct BackgroundPolicy {
+    BackgroundProfile profile;
+    static constexpr BackgroundPolicy select(bool saving, bool reducePolling, bool demand) {
+        return {saving && reducePolling ? BackgroundProfile::Saving :
+                demand ? BackgroundProfile::Performance : BackgroundProfile::Normal};
+    }
+    constexpr uint32_t batteryMs() const {
+        return profile == BackgroundProfile::Saving ? 30000u : 5000u;
+    }
+    constexpr uint32_t idleSyncMs() const {
+        return profile == BackgroundProfile::Saving ? 1000u :
+               profile == BackgroundProfile::Performance ? 100u : 250u;
+    }
+    static constexpr uint32_t statusMs = 1000;
+    static constexpr uint32_t alarmMs = 1000;
+    static constexpr uint32_t wardriverMs = 1000;
+    static constexpr uint32_t dragStatusMs = 1500;
+    static constexpr uint32_t dragJobMs = 40;
+    static constexpr uint32_t sliceMs = 4;
+};
+
+// Elapsed time survives millis() rollover. Always use the current interval
+// so a wake does not have to wait for the old saving deadline.
+class BackgroundInterval {
+    uint32_t last_ = 0;
+    bool started_ = false;
+public:
+    constexpr bool take(uint32_t now, uint32_t interval, bool urgent = false) {
+        if (started_ && !urgent && uint32_t(now - last_) < interval) return false;
+        last_ = now;
+        started_ = true;
+        return true;
+    }
+};

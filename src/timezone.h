@@ -22,6 +22,7 @@ bool timezone_config_valid(const DateTimeConfig& config);
 void timezone_legacy_manual(bool enabled); // old SD settings once, before load
 void timezone_load_on_boot();
 void timezone_init();
+bool timezone_bg_urgent();
 void timezone_bg_tick();
 void timezone_localize(struct tm* utc);
 int timezone_offset_minutes(const DateTimeConfig& config,const struct tm& utc);

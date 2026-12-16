@@ -1,4 +1,6 @@
 #include "../pager_screen.h"
+#include "../ui_scheduler.h"
+#include "../power_manager.h"
 #include "../mouse_screen.h"
 #include "../mouse_hid.h"
 #include "../shortcut_registry.h"
@@ -132,9 +134,14 @@ lv_obj_t* create_clock(){
 void install_edge_navigation(){edge_navigation_install(clock_screen,navigation_edge_action);}
 void refresh_clock(){
     if(!clock_screen)return;
-    if(lv_tick_get()-last_update_ms>=1000){
+    if(lv_tick_get()-last_update_ms>=BackgroundPolicy::statusMs){
         last_update_ms=lv_tick_get();
-        status_cache_sample_clock();status_cache_sample_battery();
+        static BackgroundInterval battery;
+        const auto policy=BackgroundPolicy::select(power_mode()==PowerMode::Saving,
+                                                    power_options().polling,false);
+        status_cache_poll_clock();
+        if(battery.take(lv_tick_get(),policy.batteryMs()))status_cache_sample_battery();
+        if(power_screen_off() || lv_screen_active()!=clock_screen)return;
         update_clock();update_battery();layout_battery_indicators();
         refresh_status_icons();
     }

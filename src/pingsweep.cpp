@@ -232,6 +232,7 @@ void pingsweep_stop() { s_abort = true; }
 
 bool pingsweep_is_running() { return s_running; }
 
+bool pingsweep_poll_ready() { return s_done && !s_logged; }
 void pingsweep_poll()
 {
     if (!s_done || s_logged) return;

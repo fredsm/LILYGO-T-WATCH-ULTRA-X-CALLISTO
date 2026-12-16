@@ -416,6 +416,7 @@ bool portscan_just_finished()
     return v;
 }
 
+bool portscan_poll_ready() { return !s_running && s_done && !s_logged; }
 void portscan_poll()
 {
     StorageAccess sd_access;

@@ -189,7 +189,7 @@ PanelReply status(){
     number(s,"brightness",settings_get_brightness());number(s,"screenoff_ms",power_get_screenoff_timeout());
     field(s,"power_mode",power_mode_name(power_mode()));
     number(s,"autolock_ms",power_get_autolock_timeout());flag(s,"internet",network_access_enabled());
-    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference","powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
+    for(auto key:{"analog_face","format_12h","show_ampm","show_secs","show_day","show_date","vibrate","motion_wake","screenshot","dim_timeout","dim_brightness","cpu_preference","powersave","save_minutes","save_poll","save_cpu","save_wifi","save_ble","save_nfc","save_gps","save_lora_rx"}){uint32_t value=0;if(settings_panel_get(key,value))number(s,key,value);}
     flag(s,"wifi_autoconnect",wifi_creds_autoconnect_enabled());
     field(s,"vault_storage",record_mirror::vault_store().status());field(s,"idwallet_storage",record_mirror::wallet_store().status());
     auto vs=record_mirror::vault_store().last_sync(),ws=record_mirror::wallet_store().last_sync();
@@ -363,6 +363,9 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"wifi_restores",power.wifi_restores);
         number(s,"wifi_idle_reconnects",power.wifi_reconnects);
         number(s,"wifi_power_failures",power.wifi_failures);
+        number(s,"lora_sleeps",power.lora_sleeps);
+        number(s,"lora_wakes",power.lora_wakes);
+        number(s,"lora_errors",power.lora_errors);
         field(s,"last_wake",wake_name(power.last_wake));
         field(s,"next_wake",wake_name(power.next.reason));
         number(s,"next_wake_seconds",power.next.ms==UINT32_MAX?0:power.next.ms/1000);

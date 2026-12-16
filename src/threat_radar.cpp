@@ -214,6 +214,7 @@ void threatradar_survey_observe(const uint8_t* mac,char radio,int8_t rssi,uint8_
     }
 }
 
+bool threatradar_bg_tick_ready() { return s_buzz_left > 0; }
 void threatradar_bg_tick()
 {
     // Non-blocking buzz sequencer — one pulse every ~300 ms.

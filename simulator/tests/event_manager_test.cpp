@@ -4,6 +4,24 @@
 #include <thread>
 #include <cstdio>
 #define CHECK(e) do {if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
+constexpr bool background_intervals(){
+    constexpr auto normal=BackgroundPolicy::select(false,true,false);
+    constexpr auto fast=BackgroundPolicy::select(false,true,true);
+    constexpr auto saving=BackgroundPolicy::select(true,true,true); // motion glance
+    if(normal.profile!=BackgroundProfile::Normal || fast.profile!=BackgroundProfile::Performance ||
+       saving.profile!=BackgroundProfile::Saving ||
+       BackgroundPolicy::select(true,false,false).profile!=BackgroundProfile::Normal)return false;
+    BackgroundInterval battery;
+    if(!battery.take(0,saving.batteryMs()) || battery.take(29999,saving.batteryMs()) ||
+       !battery.take(30000,saving.batteryMs()) || battery.take(35000,saving.batteryMs()) ||
+       !battery.take(35000,normal.batteryMs()) || battery.take(35001,fast.batteryMs()))return false;
+    BackgroundInterval sync;
+    return sync.take(0xfffffffeu,saving.idleSyncMs()) && !sync.take(997,saving.idleSyncMs()) &&
+           sync.take(998,saving.idleSyncMs()) && sync.take(999,saving.idleSyncMs(),true) &&
+           !sync.take(1098,fast.idleSyncMs()) && sync.take(1099,fast.idleSyncMs()) &&
+           !sync.take(1348,normal.idleSyncMs()) && sync.take(1349,normal.idleSyncMs());
+}
+static_assert(background_intervals(),"PM5 timing and profile transitions");
 int main(){
     event_manager_init();ui_task_claim();CHECK(ui_task_is_owner());
     UiEvent e;e.kind=UiEventKind::Battery;e.value=25;e.first=true;

@@ -399,7 +399,7 @@ SPI traffic and check for stalled sessions or unexpected restoration.
 PM1 through PM4, PM6 and PM7 await hardware validation. PM8 protects active
 connections and adapts idle Mouse advertising. PM8A/B provide the optional
 interval framework. Phone integration awaits an authenticated transport. PM10 now manages motion independently of CPU sleep.
-Gesture tuning and PM9 GPS thresholds await hardware measurements. Next are PM11, PM5 and PM12.
+Gesture tuning and PM9 GPS thresholds await hardware measurements. PM11 is opt-in pending hardware validation. PM5 and PM12 remain.
 
 | Phase | Scope |
 | --- | --- |
@@ -415,3 +415,84 @@ Gesture tuning and PM9 GPS thresholds await hardware measurements. Next are PM11
 | PM10 | BHI260AP interrupt-driven wake and hardware tuning |
 | PM11 | LoRa reception during light sleep |
 | PM12 | Hardware validation, battery measurement and tuning |
+
+## PM11 experimental Meshtastic reception
+
+Settings > Smart Power > Show > LoRa RX sleep (beta) is off by default.
+Panel exposes the same watchidle/save_lora_rx preference. The option never
+starts the radio. Auto and On allow an existing Meshtastic listener. Off
+continues to deny access. A powered rail alone cannot qualify.
+
+Only passive receive qualifies. Disable announcement, telemetry and position
+sharing first. Queued sends, replies, relays, pending acknowledgements, DIO1
+or BUSY high, an unsuccessful receive start and other SX1262 owners veto
+sleep. Existing storage, USB, radio, display, I2C and SPI checks still apply.
+Channel scans and live RSSI updates wait until the CPU runs again.
+
+ALDO3 stays on. During light sleep only, DIO1 on GPIO14 uses active-high
+GPIO wake. The ordinary RadioLib rising-edge interrupt is masked while
+the level trigger is installed, and restored on abort or return. A latched
+packet is handed to the UI after the bus guards have been released.
+Motion remains on EXT0, with buttons and locked touch on EXT1. LoRa alone
+leaves the screen blank and the PIN and radio policies intact. Normal
+Meshtastic message handling, including configured vibrations, still applies.
+Wake setup or restoration errors block further LoRa sleep until reboot.
+Deep sleep continues to turn the receiver off.
+
+### Hardware acceptance
+
+1. Record the firmware ID and Diagnostics LoRa RX sleeps, wakes and errors.
+   Compare disabled and enabled trials on battery with other radios off,
+   Panel stopped, no USB, and the same Meshtastic receive settings.
+2. After Smart Power entry send spaced numbered messages from a second
+   node. Verify reception, no duplicates, no display wake, retained PIN,
+   and repeated sleep after the normal five-second grace. A wake counts
+   a pending interrupt at resume, not a decoded or authenticated message.
+3. Repeat at sleep entry, during wrist lift, during an alarm and during
+   Back and touch wakes. Test short bursts and compare against awake RX.
+   Compare receiver counts and message delivery separately. The SX1262
+   buffer can be overwritten during bursts.
+4. Verify that queued transmissions, other SX1262 owners, SD activity,
+   USB handover and a connected radio prevent conflicting sleep. Verify
+   LoRa Off stops reception. Compare idle current and packet loss before
+   considering a default change. Hardware results are pending.
+
+## PM5A–D background scheduling
+
+The UI task chooses a background profile each pass. Saving requires active
+Smart Power saving and Reduce idle polling. A motion glance keeps that
+profile while the lifecycle stays in Saving. Otherwise interaction, a screen
+transition, Panel or USB selects Performance. The remaining passes use Normal.
+These profiles only schedule work. CPU frequency and sleep use their own policies.
+
+| Periodic work | Performance | Normal | Saving |
+| --- | --- | --- | --- |
+| Battery sampling | 5 s | 5 s | 30 s |
+| Idle time sync checks | 100 ms | 250 ms | 1 s |
+| Alarm and snooze checks | 1 s | 1 s | 1 s |
+| Status, RTC cache and SD detection | 1 s | 1 s | 1 s |
+| Wardriver service including final flush | 1 s | 1 s | 1 s |
+
+Intervals are targets between eligible passes. Time sync requests, Wi-Fi
+address events, GPS power changes, GPS waits and worker results bypass the
+idle interval. Weather runs while a request, GPS wait or deferred refresh is
+outstanding. The RTC cache advances locally and normally samples hardware
+every 30 seconds. Alarm deadlines and sleep wake checks remain independent.
+During drags, status can wait 1.5 s and one cooperative job can run every
+40 ms. Other slices retain the 4 ms cooperative budget between jobs.
+
+| Work group | Eligibility |
+| --- | --- |
+| PMU, buttons, touch, motion, power, watchdog, alarm audio | Keep existing input and lifecycle paths |
+| Wi-Fi, radio control, GPS, HID, layout, record mirror, assist, API, add-ons | Keep service calls and owner-specific deadlines. Live GPS checks already throttle routine fix inspection to 1 s |
+| Scan radio and engine, portal, Panel, serial, screenshot | Preserve dispatch for pending commands, teardown and PIN checks |
+| Mesh, Pager, Phone, ESP-NOW | Active sessions, with the separate retained Mesh wake path unchanged |
+| AirTag, Flipper, Skimmer, Evil Twin, Flock, Handshake | Nonempty output queue even after a tool stops |
+| Threat Radar, Ping, Port | Outstanding vibration or unlogged completion |
+| NFC | Reader screen or request, emulator, expired result, write, memory request, saved-view invalidation or MIFARE screen/owner |
+| Clock, configuration and Wardriver display updates | Visible screens only. SD recovery and pending writes continue |
+
+Validate a motion glance followed by touch, disabling Reduce idle polling,
+an alarm during idle, time sync on reconnect, a background NFC read with an
+unclaimed result, and queued writes after leaving a tool. Check power draw
+on hardware separately. This batch leaves CPU waits and sleep admission unchanged.
