@@ -378,6 +378,11 @@ bool blank_on_release = false;
 bool locked = false, off = false, asleep = false, requested = false;
 bool light_asleep=false;
 bool glance=false, glance_cooldown=false;
+bool motion_display_pending=false;
+uint32_t motion_display_requests=0,motion_display_restores=0;
+void motion_display_ready(){
+    if(motion_display_pending){++motion_display_restores;motion_display_pending=false;}
+}
 uint32_t glance_at=0;
 constexpr uint32_t glance_ms=5000, glance_settle_ms=700;
 PowerLifecycle lifecycle;
@@ -443,6 +448,7 @@ void panel_transition(bool force=false) {
         auto* timer=lv_display_get_refr_timer(lv_display_get_default());
         if(timer)lv_timer_resume(timer);
         lv_obj_invalidate(lv_screen_active());
+        motion_display_ready();
     }
     panel_transition_pending=false;
     sync_input();
@@ -639,6 +645,8 @@ bool power_is_asleep(){return asleep || light_asleep;}
 PowerLifecycleStats power_lifecycle_stats(){
     const auto now=millis();
     auto s=lifecycle.snapshot(now);
+    s.motion_display_requests=motion_display_requests;
+    s.motion_display_restores=motion_display_restores;
     s.next=next_wake(now);
     const auto elapsed=uint32_t(now-last_activity);
     s.idle_remaining=!save_enabled || elapsed>=options.delay()?0:options.delay()-elapsed;
@@ -743,6 +751,7 @@ void screenoff() {
     if(!glance && !power_navigation_active())
         gps_manager_pause_foreground();
     glance=false;
+    motion_display_pending=false;
     off = true;
 #ifndef TWATCH_SIMULATOR
     touch_wake_wait_release=false;
@@ -771,6 +780,8 @@ void screenoff() {
 
 static void resume_display(bool motion,uint32_t now) {
     if (!off || power_shutting_down()) return;
+    motion_display_pending=motion;
+    if(motion)++motion_display_requests;
     glance=motion && save_enabled;
     if(glance)glance_at=now;
     // Switch while the display is still blank so a previously open tool
@@ -789,6 +800,7 @@ static void resume_display(bool motion,uint32_t now) {
     sync_input();
 #ifdef TWATCH_SIMULATOR
     sim::hardware.watch.set_display_on(true);
+    motion_display_ready();
 #else
     qspi_display_drain();
     panel_transition(true);
@@ -1011,10 +1023,10 @@ void lightsleep(){
     // Roll back a manual sleep on every failure, preserving Smart Power IRQs.
     struct MotionGuard {
         bool active=false;
-        bool finish(){
+        bool finish(bool sensor_woke){
             if(!active)return false;
             active=false;
-            return motion_finish_sleep();
+            return motion_finish_sleep(sensor_woke);
         }
         ~MotionGuard(){if(active)motion_cancel_sleep();}
     } motion;
@@ -1063,7 +1075,7 @@ void lightsleep(){
     pinMode(0,INPUT_PULLUP);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     spi_bus_lifecycle_end();
-    const bool moved=motion.finish();
+    const bool moved=motion.finish(result==ESP_OK && cause==ESP_SLEEP_WAKEUP_EXT0);
     light_asleep=false;
     const auto reason=back_woke?WakeReason::Back:touch_woke?WakeReason::Touch:
         moved?WakeReason::Motion:cause==ESP_SLEEP_WAKEUP_TIMER?plan.reason:
@@ -1275,7 +1287,7 @@ void sim_wake(uint32_t now,WakeReason reason) {
     if(cold_boot){lifecycle.reboot();final_storage_started=final_storage_retried=false;}
     else {
         if(motion && !motion_sim_pending())motion_sim_event();
-        motion_finish_sleep();
+        motion_finish_sleep(motion);
         lifecycle.light_exit(now,true,reason);
     }
     resume_admission();

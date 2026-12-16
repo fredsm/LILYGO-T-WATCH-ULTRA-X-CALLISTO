@@ -320,6 +320,14 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"motion_arm_failures",movement.failures);
         number(s,"motion_events",movement.events);
         number(s,"motion_sleep_events",movement.sleep_events);
+        number(s,"motion_sensor_id",movement.sensor_id);
+        number(s,"motion_irq_services",movement.irq_services);
+        number(s,"motion_irq_wakes",movement.irq_wakes);
+        number(s,"motion_unmatched_wakes",movement.unmatched_wakes);
+        number(s,"motion_checks",movement.checks);
+        number(s,"motion_recoveries",movement.recoveries);
+        number(s,"motion_display_requests",power.motion_display_requests);
+        number(s,"motion_display_restores",power.motion_display_restores);
         field(s,"nfc_power_state",power.nfc_state);
         field(s,"nfc_consumer",power.nfc_consumer);
         field(s,"ble_power_state",power.ble_state);

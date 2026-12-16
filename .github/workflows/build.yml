@@ -39,6 +39,13 @@ jobs:
       - name: Build firmware (twatch_ultra)
         run: pio run -e twatch_ultra
 
+      - name: Check SensorLib callback dispatch with short and long events
+        run: |
+          g++ -std=c++17 -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie \
+            -I.pio/libdeps/twatch_ultra/SensorLib/src simulator/tests/sensorlib_dispatch_test.cpp \
+            -o "$RUNNER_TEMP/sensorlib_dispatch_test"
+          "$RUNNER_TEMP/sensorlib_dispatch_test"
+
       - name: Report linked memory usage
         run: |
           BUILD=.pio/build/twatch_ultra

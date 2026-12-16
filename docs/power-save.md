@@ -341,9 +341,29 @@ the PIN stays locked and a second movement does not restart the five seconds.
 Verify that a touch, Power or Back exits the glance. Check that an alarm
 during a glance remains visible beyond the original five-second deadline.
 
-In Diagnostics, Motion Screen On reports the current profile, arm successes
-and failures, confirmed FIFO events and sleep cycles with motion. These
-counts exclude unrelated GPIO8 interrupts. Panel exposes the same fields.
+SensorLib 0.3.4 on GCC 8 uses a custom callback array. The PlatformIO
+pre-build patch bounds dispatch by registered callbacks, keeping the original
+packet size for consumers. The firmware workflow tests the patched header
+with both one-byte events and packets longer than the callback array.
+
+The driver reads back the selected sensor configuration after arming. While
+already awake, it checks again after 60 seconds, or after one second since
+the previous check if motion was reported. It schedules no additional timer
+wakeups. Failed verification or three EXT0 wakes without intervening confirmed
+motion trigger the existing sampling fallback and a 60-second retry delay.
+A quiet watch alone never triggers recovery. Failed disarm blocks CPU sleep.
+
+In Diagnostics > Motion Screen On and Panel, compare counters before and
+after an hour idle, then repeat with short rests between ten wrist raises.
+IRQ services count awake sensor service passes, including latched-line retries.
+GPIO wakes count EXT0 returns. Neither counter implies movement. Unconfirmed
+wakes count EXT0 returns without a matching event. Motion events count
+confirmed callbacks, including events during an existing glance. Display
+requests count motion resumes from blank. Ready counts completed panel
+transitions, which cannot verify visible pixels. Touch and button wakes
+must not increment the motion display counters. Confirm the five-second
+glance does not restore suspended radios and that touch restores the saved
+screen timeout. Record sensor ID, arm failures, checks and recoveries.
 Repeat the idle test with a connected Wi-Fi station and then BLE On. Check
 for Interrupt while the display is blank using Panel without remote input.
 Movement should light the display without disconnecting the radio.

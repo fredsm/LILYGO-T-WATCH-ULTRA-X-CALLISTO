@@ -88,6 +88,7 @@ struct BatteryPoint {uint32_t at=0; int percent=-1; bool charging=false;};
 struct PowerLifecycleStats {
     bool motion_glance=false;
     uint32_t motion_glances=0;
+    uint32_t motion_display_requests=0,motion_display_restores=0;
     BatteryPoint history[8]{};
     unsigned history_count=0;
     WakePlan next{};

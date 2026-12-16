@@ -12,12 +12,18 @@ MotionDetector detector;
 MotionStats stats;
 bool enabled=true, idle=false, armed=false, detected=false;
 unsigned rate=0;
+uint32_t checked_at=0;
+unsigned unmatched=0;
+bool verify_after_event=false;
 bool backoff=false, stream_retry=false;
 uint32_t failed_at=0, stream_failed_at=0;
 constexpr uint32_t retry_ms=60000, stream_retry_ms=5000;
 
 void record_event(){
-    if(armed && enabled){detected=true;++stats.events;}
+    if(armed && enabled){
+        detected=true;++stats.events;
+        unmatched=0;verify_after_event=true;
+    }
 }
 
 #ifndef TWATCH_SIMULATOR
@@ -34,14 +40,17 @@ void motion_event(uint8_t,uint8_t*,uint32_t,uint64_t*,void*){
 }
 bool irq_high(){return digitalRead(SENSOR_INT)==HIGH;}
 void drain_fifo(){instance.sensor.update();}
-bool arm_event(){
-    // Check the physical interrupt path as well as virtual sensor support.
-    // SensorLib's convenience getter returns defaults on read failure.
+bool host_interrupt_ready(){
+    // Use checked reads. SensorLib's convenience getter hides read failures.
     auto* device=instance.sensor.getHandler();
     uint8_t control=0;
     if(!device || bhy2_get_host_interrupt_ctrl(&control,device)!=BHY2_OK)return false;
     if(control & (BHY2_ICTL_ACTIVE_LOW | BHY2_ICTL_EDGE |
                   BHY2_ICTL_DISABLE_FIFO_W | BHY2_ICTL_DISABLE_FIFO_NW))return false;
+    return true;
+}
+bool arm_event(){
+    if(!host_interrupt_ready())return false;
     if(registered){
         if(instance.sensor.configure(selected,1,0))return true;
         instance.sensor.removeResultEvent(selected,motion_event);
@@ -64,6 +73,12 @@ bool arm_event(){
 }
 bool bus_ready(){return i2c_bus_ready(BHI260AP_SLAVE_ADDRESS_L);}
 bool disarm_event(){return instance.sensor.configure(selected,0,0);}
+bool configuration_active(){
+    auto* device=instance.sensor.getHandler();
+    bhy2_virt_sensor_conf config{};
+    return device && bhy2_get_virt_sensor_cfg(selected,&config,device)==BHY2_OK &&
+           config.sample_rate>0;
+}
 bool configure_stream(unsigned hz){
     if(accel)return accel->configure(hz,0);
     if(!hz)return true;
@@ -82,7 +97,10 @@ void drain_fifo(){
     queued_motion=false;
 }
 bool bus_ready(){return true;}
-bool arm_event(){return available;}
+bool configured=true;
+bool host_interrupt_ready(){return true;}
+bool configuration_active(){return configured;}
+bool arm_event(){configured=available;return available;}
 bool disarm_event(){return true;}
 bool configure_stream(unsigned){return true;}
 #endif
@@ -113,7 +131,24 @@ bool stream(unsigned hz,uint32_t now){
 }
 
 bool arm(uint32_t now){
-    if(armed && !stream_retry)return true;
+    if(armed && !stream_retry){
+        // No timer wakeups for health checks. Do not interrupt a queued FIFO read.
+        if(unmatched<3 && uint32_t(now-checked_at)<(verify_after_event?1000u:retry_ms))return true;
+        if(detected || irq_high())return true;
+        if(!bus_ready())return false;
+        checked_at=now;
+        verify_after_event=false;
+        ++stats.checks;
+        const bool active=host_interrupt_ready() && configuration_active();
+        if(active && unmatched<3)return true;
+        // A disabled source or repeated unconfirmed EXT0 wakes warrant a
+        // bounded fallback. Never interpret the shared GPIO alone as motion.
+        ++stats.recoveries;
+        unmatched=0;
+        backoff=true;failed_at=now;
+        stream(idle?5:10,now);
+        return false;
+    }
     if(backoff && uint32_t(now-failed_at)<retry_ms)return false;
     if(!bus_ready())return false;
 #ifndef TWATCH_SIMULATOR
@@ -125,6 +160,15 @@ bool arm(uint32_t now){
         instance.sensor.update();
 #endif
         armed=arm_event();
+        if(armed){
+            ++stats.checks;
+#ifndef TWATCH_SIMULATOR
+            stats.sensor_id=unsigned(selected);
+#endif
+            if(!configuration_active()){
+                stream_retry=true;stream_failed_at=now-stream_retry_ms;
+            }
+        }
 #ifndef TWATCH_SIMULATOR
         if(i2c_bus_failures()!=faults && armed){
             // Force a confirmed disarm before allowing sleep after a bus fault.
@@ -133,6 +177,7 @@ bool arm(uint32_t now){
 #endif
         if(armed && !stream_retry){
             ++stats.arms;
+            checked_at=now;unmatched=0;verify_after_event=false;
             backoff=false;
             return true;
         }
@@ -176,6 +221,7 @@ bool motion_sample(uint32_t now,bool blank){
     static uint32_t last_drain=0;
     if(armed && !detected && irq_high() && uint32_t(now-last_drain)>=100 && bus_ready()){
         last_drain=now;
+        motion_irq_serviced();
         drain_fifo();
     }
     if(take_event())return true;
@@ -213,12 +259,18 @@ void motion_cancel_sleep(){
     if(enabled && !idle)stream(10,millis());
 }
 
-bool motion_finish_sleep(){
+void motion_irq_serviced(){if(armed)++stats.irq_services;}
+
+bool motion_finish_sleep(bool sensor_woke){
     if(!enabled)return false;
     // GPIO8 is shared. Only a matching FIFO callback counts as movement.
     if(armed && bus_ready())drain_fifo();
     const bool moved=take_event();
     if(moved)++stats.sleep_events;
+    if(sensor_woke){
+        ++stats.irq_wakes;
+        if(!moved){++stats.unmatched_wakes;++unmatched;}
+    }
     // Manual sleep outside Smart Power only borrowed the interrupt.
     if(!idle)stream(10,millis());
     return moved;
@@ -233,6 +285,7 @@ MotionStats motion_stats(){
 
 #ifdef TWATCH_SIMULATOR
 void motion_sim_available(bool value){available=value;}
+void motion_sim_configured(bool value){configured=value;}
 void motion_sim_event(){record_event();}
 void motion_sim_latched_irq(bool motion){line_high=true;queued_motion=motion;}
 bool motion_sim_pending(){return detected;}

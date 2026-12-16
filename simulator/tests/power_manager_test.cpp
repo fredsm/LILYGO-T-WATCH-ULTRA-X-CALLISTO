@@ -102,6 +102,37 @@ int main() {
     CHECK(motion_prepare_sleep());
     motion_sim_latched_irq(true);CHECK(motion_finish_sleep());
     CHECK(!motion_sample(300,true) && motion_stats().arms==arms);
+    // A full hour of quiet and repeated motion must not churn registration.
+    const auto before=motion_stats();
+    for(uint32_t minute=1;minute<=60;++minute)motion_set_idle(true,minute*60000u);
+    for(uint32_t i=0;i<100;++i){
+        motion_sim_latched_irq(true);
+        CHECK(motion_finish_sleep(true));
+        motion_set_idle(true,3600000u+6000*i);
+    }
+    CHECK(motion_stats().arms==arms && motion_stats().recoveries==before.recoveries);
+    CHECK(motion_stats().irq_wakes==before.irq_wakes+100);
+    CHECK(motion_stats().events==before.events+100);
+    // A shared GPIO wake cannot by itself illuminate the screen.
+    for(unsigned i=0;i<3;++i){
+        motion_sim_latched_irq(false);
+        CHECK(!motion_finish_sleep(true));
+        motion_set_idle(true,4200000u+i);
+    }
+    CHECK(motion_stats().unmatched_wakes==before.unmatched_wakes+3);
+    CHECK(motion_stats().recoveries==before.recoveries+1 && motion_requires_polling());
+    CHECK(!std::strcmp(motion_stats().profile,"Fallback 5 Hz"));
+    motion_set_idle(true,4260001);
+    CHECK(motion_stats().arms==arms);
+    motion_set_idle(true,4260002);
+    CHECK(motion_stats().arms==arms+1 && !motion_requires_polling());
+    // Lost sensor configuration after an event is detected at the next check.
+    motion_sim_event();CHECK(motion_sample(4260003,true));
+    motion_sim_configured(false);
+    motion_set_idle(true,4261002);
+    CHECK(motion_stats().recoveries==before.recoveries+2 && motion_requires_polling());
+    motion_set_idle(true,4321002);
+    CHECK(motion_stats().arms==arms+2 && !motion_requires_polling());
     motion_sim_event();
     CHECK(motion_requires_polling() && !motion_prepare_sleep());
     CHECK(motion_sample(0,true) && !motion_sample(0,true));
@@ -231,10 +262,13 @@ int main() {
     CHECK(radio_control_nfc_saving());
     CHECK(!std::strcmp(motion_stats().profile,"Interrupt"));
     const auto prior_glances=power_lifecycle_stats().motion_glances;
+    const auto prior_panel=power_lifecycle_stats();
     motion_sim_event();power_tick(900101);
     CHECK(!power_screen_off() && !std::strcmp(motion_stats().profile,"Interrupt"));
     CHECK(power_mode()==PowerMode::Saving && radio_control_nfc_saving());
     CHECK(power_lifecycle_stats().motion_glances==prior_glances+1);
+    CHECK(power_lifecycle_stats().motion_display_requests==prior_panel.motion_display_requests+1);
+    CHECK(power_lifecycle_stats().motion_display_restores==prior_panel.motion_display_restores+1);
     CHECK(!power_note_display_activity(900102,2000));
     motion_sim_event();power_tick(905100);
     CHECK(!power_screen_off() && power_lifecycle_stats().motion_glance);

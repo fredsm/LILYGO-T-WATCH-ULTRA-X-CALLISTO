@@ -215,9 +215,17 @@ void refresh() {
     char retry[24]="None";
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     const auto movement=motion_stats();
-    report_format(motion_report,"%s\nGlances: %lu\nInterrupt arms: %lu | Failures: %lu\nMotion events: %lu | During sleep: %lu",
-        movement.profile,(unsigned long)p.motion_glances,(unsigned long)movement.arms,(unsigned long)movement.failures,
-        (unsigned long)movement.events,(unsigned long)movement.sleep_events);
+    report_format(motion_report,"%s | Last sensor ID: %u\nGlances: %lu\nInterrupt arms: %lu | Failures: %lu"
+        "\nIRQ services: %lu | GPIO wakes: %lu\nUnconfirmed wakes: %lu"
+        "\nMotion events: %lu | During sleep: %lu\nChecks: %lu | Recoveries: %lu"
+        "\nDisplay requests: %lu | Ready: %lu",
+        movement.profile,movement.sensor_id,(unsigned long)p.motion_glances,
+        (unsigned long)movement.arms,(unsigned long)movement.failures,
+        (unsigned long)movement.irq_services,(unsigned long)movement.irq_wakes,
+        (unsigned long)movement.unmatched_wakes,(unsigned long)movement.events,
+        (unsigned long)movement.sleep_events,(unsigned long)movement.checks,
+        (unsigned long)movement.recoveries,(unsigned long)p.motion_display_requests,
+        (unsigned long)p.motion_display_restores);
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
         "\nNFC: %s | %s"
         "\nBLE: %s | %s | %s"

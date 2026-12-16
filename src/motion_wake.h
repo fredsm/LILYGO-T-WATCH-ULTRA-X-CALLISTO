@@ -35,6 +35,9 @@ bool clock_screen_motion_wake_enabled();
 struct MotionStats {
     const char* profile="Off";
     uint32_t arms=0, failures=0, events=0, sleep_events=0;
+    uint32_t irq_services=0, irq_wakes=0, unmatched_wakes=0;
+    uint32_t checks=0, recoveries=0;
+    unsigned sensor_id=0;
 };
 // UI task only. Idle policy is independent of admission to CPU light sleep.
 MotionStats motion_stats();
@@ -42,10 +45,12 @@ void motion_set_idle(bool idle,uint32_t now);
 bool motion_sample(uint32_t now,bool blank);
 bool motion_requires_polling();
 bool motion_prepare_sleep();
-bool motion_finish_sleep();
+bool motion_finish_sleep(bool sensor_woke=false);
+void motion_irq_serviced();
 void motion_cancel_sleep();
 #ifdef TWATCH_SIMULATOR
 void motion_sim_available(bool available);
+void motion_sim_configured(bool configured);
 void motion_sim_event();
 void motion_sim_latched_irq(bool motion);
 bool motion_sim_pending();

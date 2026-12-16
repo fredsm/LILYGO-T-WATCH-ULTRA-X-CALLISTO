@@ -2010,6 +2010,9 @@ void setup()
             navigation_forward_step();
         }
     }, POWER_EVENT, NULL);
+    instance.onEvent([](DeviceEvent_t, void*, void*){
+        motion_irq_serviced();
+    }, SENSOR_EVENT, NULL);
 
     // Back button (GPIO0): GPS → clock
     pinMode(0, INPUT_PULLUP);
