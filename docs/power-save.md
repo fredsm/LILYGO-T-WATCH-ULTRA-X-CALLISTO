@@ -496,3 +496,30 @@ Validate a motion glance followed by touch, disabling Reduce idle polling,
 an alarm during idle, time sync on reconnect, a background NFC read with an
 unclaimed result, and queued writes after leaving a tool. Check power draw
 on hardware separately. This batch leaves CPU waits and sleep admission unchanged.
+
+## PM5E–G interruptible waits and light sleep
+
+The firmware uses one static binary semaphore for reduced polling. Back
+interrupts, GPS, weather and time-sync publications, and Wi-Fi address
+events can end the wait early. Each producer keeps its data in its original
+mailbox or latch. Multiple signals can merge safely. The simulator exercises
+the shared timing policy and admission rules without blocking its clock.
+
+The usual reduced polling ceiling remains 20 ms. A connected idle Wi-Fi
+station can use 50 ms when the radio is the only sleep blocker and the
+other services are quiet. The decision is refreshed on the existing 500 ms
+power pass. Motion polling fallback and BLE keep the shorter ceiling.
+Alarm, timer, PIN, status, time sync, Wardriver and power checks shorten
+the wait. Active UI, Panel and USB keep their existing loop delays.
+Only the Back ISR signals this semaphore directly. PMU, touch and motion
+still depend on their existing service paths during a cooperative wait.
+
+Light sleep checks for pending Back, time sync, weather and NFC work during
+admission and again after arming wake sources. An unclaimed NFC result adds
+its 30 s expiry to the wake plan. A timer wake for that cleanup leaves the
+display dark. Routine battery, status and sync polls do not wake the CPU
+from hardware sleep.
+
+On hardware, test short Back presses, motion and locked touch with idle
+Wi-Fi, then BLE traffic, simultaneous alarm and NFC expiry, and retained
+LoRa RX. Compare current and input latency before increasing the wait cap.

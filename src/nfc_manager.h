@@ -35,6 +35,8 @@ NfcRequest nfc_reader_foreground(NfcReadMode mode);
 bool nfc_reader_paused();
 void nfc_reader_resume(NfcRequest id);
 void nfc_reader_suspend_idle();
+// UINT32_MAX when no completed result awaits expiry.
+uint32_t nfc_reader_expiry_ms(uint32_t now);
 bool nfc_reader_tick_ready();
 void nfc_reader_tick();
 bool nfc_reader_acquire(NfcOwner owner);

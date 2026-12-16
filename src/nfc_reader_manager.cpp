@@ -232,14 +232,20 @@ bool nfc_reader_cancel(NfcRequest id) {
     if (nfc_reader_status(id)!=NfcReadStatus::Pending) return false;
     finish(NfcReadStatus::Cancelled); return true;
 }
+uint32_t nfc_reader_expiry_ms(uint32_t now){
+    if(!request || paused || owner==NfcOwner::Reader || !result ||
+       result->status==NfcReadStatus::Pending)return UINT32_MAX;
+    const uint32_t age=now-finished;
+    return age>=30000u ? 0u : 30000u-age;
+}
 bool nfc_reader_tick_ready() {
     if(owner==NfcOwner::Emulator || owner==NfcOwner::Reader)return true;
-    return request && !paused && uint32_t(millis()-finished)>=30000;
+    return nfc_reader_expiry_ms(millis())==0;
 }
 void nfc_reader_tick() {
     if(owner==NfcOwner::Emulator){nfc_emulator_tick();return;}
     if (owner!=NfcOwner::Reader) {
-        if(request&&!paused&&millis()-finished>=30000){request=0;clear_result();}
+        if(nfc_reader_expiry_ms(millis())==0){request=0;clear_result();}
         return;
     }
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}

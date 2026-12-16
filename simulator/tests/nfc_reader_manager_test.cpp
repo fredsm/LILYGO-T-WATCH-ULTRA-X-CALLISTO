@@ -75,11 +75,15 @@ int main(){
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled&&!nfc_reader_powered());
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_cancel(id));
     CHECK(!nfc_reader_tick_ready());
-    lv_tick_inc(30001);
+    CHECK(nfc_reader_expiry_ms(millis())==30000);
+    lv_tick_inc(29999);
+    CHECK(!nfc_reader_tick_ready() && nfc_reader_expiry_ms(millis())==1);
+    lv_tick_inc(1);
     CHECK(nfc_reader_tick_ready());
     sim::tick(); // Expire an abandoned result even while home is visible.
     CHECK(!nfc_reader_tick_ready());
     CHECK(nfc_reader_status(id)==NfcReadStatus::Invalid);
+    CHECK(nfc_reader_expiry_ms(millis())==UINT32_MAX);
     CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     CHECK(tool_policy_set("NFC",false));CHECK(!nfc_reader_request(NfcReadMode::Ndef));
     CHECK(!nfc_reader_set_powered(true));CHECK(tool_policy_set("NFC",true));

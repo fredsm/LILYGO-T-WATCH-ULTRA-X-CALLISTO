@@ -17,10 +17,10 @@ enum PowerBlock : uint32_t {
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
     BlockPanel=1u<<13, BlockVbus=1u<<14, BlockJob=1u<<15
 };
-enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa };
+enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa, NfcExpiry };
 inline const char* wake_name(WakeReason reason){
     static const char* const names[]={"None","PIN lock","Timer","Alarm","Snooze","Clock check",
-        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX"};
+        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX","NFC expiry"};
     return names[static_cast<unsigned>(reason)];
 }
 struct WakePlan {

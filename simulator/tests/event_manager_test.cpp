@@ -11,6 +11,13 @@ constexpr bool background_intervals(){
     if(normal.profile!=BackgroundProfile::Normal || fast.profile!=BackgroundProfile::Performance ||
        saving.profile!=BackgroundProfile::Saving ||
        BackgroundPolicy::select(true,false,false).profile!=BackgroundProfile::Normal)return false;
+    BackgroundWait wifi(true), fallback(false);
+    if(wifi.ms!=50 || fallback.ms!=20)return false;
+    wifi.limit(BackgroundWait::remaining(7,0xfffffffdu,25));
+    wifi.limit(200);
+    if(wifi.ms!=15)return false;
+    wifi.limit(BackgroundWait::remaining(20,0xfffffffdu,10));
+    if(wifi.ms!=1)return false;
     BackgroundInterval battery;
     if(!battery.take(0,saving.batteryMs()) || battery.take(29999,saving.batteryMs()) ||
        !battery.take(30000,saving.batteryMs()) || battery.take(35000,saving.batteryMs()) ||
@@ -64,13 +71,17 @@ int main(){
     // A separate input edge survives even when telemetry is overwritten.
     event_back_from_isr();event_back_from_isr();
     e.kind=UiEventKind::Clock;CHECK(event_publish(e));
+    CHECK(event_service_pending());
     CHECK(event_take_back()&&!event_take_back());
+    CHECK(!event_service_pending()); // cached clock values never hold sleep open
     CHECK(event_stats().back_coalesced==1);
     CHECK(event_take(UiEventKind::Clock,result));
     // Weather payload is copied, never a reference to the worker's data.
     e.kind=UiEventKind::Weather;e.weather.sample.temp_c=18.25f;e.weather.done=true;
     CHECK(event_publish(e));e.weather.sample.temp_c=99;
+    CHECK(event_service_pending());
     CHECK(event_take(UiEventKind::Weather,result)&&result.weather.sample.temp_c==18.25f&&result.weather.done);
+    CHECK(!event_service_pending());
     // A time budget may end a slice after one job; the next slice must
     // resume at the next job and may not starve the temporarily gated ones.
     UiScheduler scheduler;

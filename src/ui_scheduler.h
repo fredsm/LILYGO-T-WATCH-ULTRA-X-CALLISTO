@@ -44,12 +44,29 @@ struct BackgroundPolicy {
     static constexpr uint32_t sliceMs = 4;
 };
 
+// Bound a cooperative wait by the earliest service due. One tick minimum
+// keeps the UI task from starving lower-priority workers on overdue work.
+struct BackgroundWait {
+    uint32_t ms;
+    constexpr explicit BackgroundWait(bool slowLink) : ms(slowLink ? 50u : 20u) {}
+    constexpr void limit(uint32_t remaining){
+        if(remaining < ms)ms=remaining ? remaining : 1u;
+    }
+    static constexpr uint32_t remaining(uint32_t now,uint32_t last,uint32_t interval){
+        const uint32_t age=now-last;
+        return age>=interval ? 0u : interval-age;
+    }
+};
+
 // Elapsed time survives millis() rollover. Always use the current interval
 // so a wake does not have to wait for the old saving deadline.
 class BackgroundInterval {
     uint32_t last_ = 0;
     bool started_ = false;
 public:
+    constexpr uint32_t remaining(uint32_t now,uint32_t interval) const {
+        return started_ ? BackgroundWait::remaining(now,last_,interval) : 0u;
+    }
     constexpr bool take(uint32_t now, uint32_t interval, bool urgent = false) {
         if (started_ && !urgent && uint32_t(now - last_) < interval) return false;
         last_ = now;

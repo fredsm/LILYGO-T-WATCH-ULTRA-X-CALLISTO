@@ -2,6 +2,7 @@
 #ifndef TWATCH_SIMULATOR
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <freertos/semphr.h>
 #include <esp_attr.h>
 #else
 #include <mutex>
@@ -21,9 +22,16 @@ std::thread::id owner;
 portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
 struct Guard { explicit Guard(portMUX_TYPE& m):m_(m){portENTER_CRITICAL(&m_);} ~Guard(){portEXIT_CRITICAL(&m_);} portMUX_TYPE& m_; };
 TaskHandle_t owner=nullptr;
+// Private binary semaphore avoids consuming task notifications used by drivers.
+StaticSemaphore_t idle_storage;
+SemaphoreHandle_t idle_signal=nullptr;
 #endif
 }
 void event_manager_init(){
+#ifndef TWATCH_SIMULATOR
+    // Called during setup before enabling input interrupts or workers.
+    if(!idle_signal)idle_signal=xSemaphoreCreateBinaryStatic(&idle_storage);
+#endif
     Guard guard(mux);
     for(unsigned i=0;i<kinds;++i)pending[i]=false;
     counters=EventStats{};back_pending=false;
@@ -31,9 +39,15 @@ void event_manager_init(){
 bool event_publish(const UiEvent& event){
     unsigned i=static_cast<unsigned>(event.kind);
     if(i>=kinds)return false;
-    Guard guard(mux);
-    if(pending[i])++counters.replaced;else ++counters.pending;
-    slots[i]=event;pending[i]=true;++counters.published;
+    {
+        Guard guard(mux);
+        if(pending[i])++counters.replaced;else ++counters.pending;
+        slots[i]=event;pending[i]=true;++counters.published;
+    }
+#ifndef TWATCH_SIMULATOR
+    if(event.kind==UiEventKind::Timezone || event.kind==UiEventKind::Weather ||
+       event.kind==UiEventKind::GPS)event_idle_notify();
+#endif
     return true;
 }
 bool event_take(UiEventKind kind,UiEvent& event){
@@ -53,6 +67,22 @@ void ui_task_claim(){
     owner=std::this_thread::get_id();
 #endif
 }
+bool event_service_pending(){
+    Guard guard(mux);
+    // GPS power already blocks sleep. A late fix after shutdown can be stale.
+    return back_pending || pending[static_cast<unsigned>(UiEventKind::Timezone)] ||
+           pending[static_cast<unsigned>(UiEventKind::Weather)];
+}
+#ifndef TWATCH_SIMULATOR
+void event_idle_notify(){
+    if(idle_signal)xSemaphoreGive(idle_signal);
+}
+void event_idle_wait(uint32_t ms){
+    const TickType_t ticks=pdMS_TO_TICKS(ms);
+    if(!idle_signal){vTaskDelay(ticks ? ticks : 1);return;}
+    xSemaphoreTake(idle_signal,ticks ? ticks : 1);
+}
+#endif
 bool ui_task_is_owner(){
 #ifdef TWATCH_SIMULATOR
     return owner==std::thread::id{} || owner==std::this_thread::get_id();
@@ -72,6 +102,11 @@ void IRAM_ATTR event_back_from_isr() {
     back_pending=true;
 #ifndef TWATCH_SIMULATOR
     portEXIT_CRITICAL_ISR(&mux);
+    if(idle_signal){
+        BaseType_t wake=pdFALSE;
+        xSemaphoreGiveFromISR(idle_signal,&wake);
+        if(wake)portYIELD_FROM_ISR();
+    }
 #endif
 }
 bool event_take_back() {

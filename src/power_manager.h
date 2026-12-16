@@ -28,6 +28,7 @@ bool power_save_enabled();
 PowerOptions power_options();
 void power_set_options(const PowerOptions& options);
 bool power_idle_allowed();
+uint32_t power_idle_wait_ms(uint32_t now);
 void power_init();
 void power_panel_changed(); // UI task, after publishing session start or stop
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init

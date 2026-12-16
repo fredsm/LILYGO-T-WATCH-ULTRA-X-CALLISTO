@@ -1,4 +1,5 @@
 #include "../../src/power_manager.h"
+#include "../../src/event_manager.h"
 #include "../../src/motion_wake.h"
 #include "../../src/meshtastic.h"
 #include "../../src/gps_manager.h"
@@ -503,6 +504,8 @@ int main() {
     power_note_activity(1000000);
     power_tick(1060000);power_tick(1900000);
     CHECK(power_idle_allowed() && !power_is_asleep() && bluetooth_manager_powered());
+    CHECK(power_idle_wait_ms(1900000)<=20);
+    CHECK(power_idle_wait_ms(1900497)<=3);
     CHECK(!std::strcmp(motion_stats().profile,"Interrupt"));
     const auto ble_arms=motion_stats().arms;
     const auto bt=RadioKind::Bluetooth;
@@ -643,6 +646,14 @@ int main() {
     power_tick(0xfffffff0u+299999u);CHECK(!power_screen_off());
     power_tick(0xfffffff0u+300000u);CHECK(power_screen_off());
     screenon();power_set_screenoff_timeout(60000,0);
+    // A worker may finish and release its radio before the UI consumes its result.
+    UiEvent completion;
+    completion.kind=UiEventKind::Timezone;
+    CHECK(event_publish(completion));
+    lightsleep();CHECK(!power_is_asleep());
+    CHECK(event_take(UiEventKind::Timezone,completion));
+    event_back_from_isr();
+    lightsleep();CHECK(!power_is_asleep() && event_take_back());
     lightsleep();CHECK(power_is_asleep()&&power_screen_off());
     CHECK(power_back_button_down(1));CHECK(!power_is_asleep()&&!power_screen_off()&&!power_screen_locked());
     power_back_button_up(2);

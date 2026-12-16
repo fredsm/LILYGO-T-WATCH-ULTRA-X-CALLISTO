@@ -23,6 +23,12 @@ void event_manager_init();
 bool event_publish(const UiEvent& event);
 bool event_take(UiEventKind kind, UiEvent& event);
 EventStats event_stats();
+// UI task only. A signal is a hint. The mailbox and Back latch own the data.
+bool event_service_pending();
+#ifndef TWATCH_SIMULATOR
+void event_idle_notify(); // task context only
+void event_idle_wait(uint32_t ms);
+#endif
 bool ui_task_is_owner();
 // Arduino setup/loop already execute on Core 1. Retain that single owner.
 void ui_task_claim();

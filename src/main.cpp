@@ -2334,8 +2334,17 @@ void loop()
     // workers and idle cleanup need real scheduling opportunities.
     // Give idle tasks and background workers more CPU when no visible interaction
     // is underway; active input and Panel retain their low-latency cadence.
-    if(power_idle_allowed() && !webpanel_is_running() && !usb_sd_is_running()){
-        vTaskDelay(pdMS_TO_TICKS(20));return;
+    if(power_screen_off() && power_idle_allowed() && !webpanel_is_running() && !usb_sd_is_running()){
+        const uint32_t now=millis();
+        BackgroundWait wait(true);
+        wait.limit(power_idle_wait_ms(now));
+        wait.limit(BackgroundWait::remaining(now,last_alarm_pass,policy.alarmMs));
+        wait.limit(BackgroundWait::remaining(now,last_update_ms,policy.statusMs));
+        wait.limit(BackgroundWait::remaining(now,wardriver_at,policy.wardriverMs));
+        wait.limit(sync.remaining(now,policy.idleSyncMs()));
+        if(back_down || transition || event_service_pending())wait.limit(5);
+        event_idle_wait(wait.ms);
+        return;
     }
     const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : (interacting||transition||webpanel_is_running()?2:4));
     vTaskDelay(pause ? pause : 1);

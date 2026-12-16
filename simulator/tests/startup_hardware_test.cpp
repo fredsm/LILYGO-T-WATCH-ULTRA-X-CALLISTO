@@ -5,6 +5,7 @@
 #include "../../src/onboarding.h"
 #include "../../src/sim/mock/SD.h"
 #include "../../src/sim/mock/Preferences.h"
+#include "../../src/ui_scheduler.h"
 #include <array>
 #include <cstring>
 #include <cstdio>
@@ -47,7 +48,10 @@ int main(){
  pump(200);CHECK(lv_obj_get_style_opa(splash,LV_PART_MAIN)>0&&lv_obj_get_style_opa(splash,LV_PART_MAIN)<255);
  pump(1200);CHECK(lv_screen_active()==splash);pump(120);CHECK(lv_screen_active()==home&&!sim::startup_active());
  sim::hardware.watch.set_battery(14);sim::hardware.watch.set_charging(true);pump(1200);
- CHECK(instance.pmu.getBatteryPercent()==14&&instance.pmu.isCharging());CHECK(find(home,&lv_label_class,"14%"));
+ CHECK(instance.pmu.getBatteryPercent()==14&&instance.pmu.isCharging());
+ CHECK(find(home,&lv_label_class,"75%")); // Still showing the first cached sample.
+ pump(BackgroundPolicy::select(false,true,false).batteryMs()-1200);
+ CHECK(find(home,&lv_label_class,"14%"));
  instance.setBrightness(80);CHECK(sim::hardware.watch.brightness()==80);
  sim::hardware.gps_fix=false;CHECK(!instance.gps.location.isValid());
  sim::hardware.gps_fix=true;sim::hardware.satellites=3;CHECK(instance.gps.satellites.value()==3);

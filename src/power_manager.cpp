@@ -22,6 +22,7 @@
 #include "nfc_emulator.h"
 #include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
+#include "nfc_memory_screen.h"
 #include "subghz_manager.h"
 #include "ble_pair_audit.h"
 #include "drone_screen.h"
@@ -66,6 +67,8 @@
 #include "gps_screen.h"
 #include "pin_lock_screen.h"
 #include "event_manager.h"
+#include "timezone.h"
+#include "ui_scheduler.h"
 #include "esp32-hal-tinyusb.h"
 #include <LilyGoLib.h>
 #include <lvgl.h>
@@ -144,7 +147,7 @@ struct CpuGuard {};
 
 PowerOptions options;
 bool save_enabled=false;
-bool idle_allowed=false;
+bool idle_allowed=false, idle_station=false;
 // LAN shares the station. Keep full performance through input, screen
 // changes and settings updates. AP has no station modem policy to change.
 uint32_t panel_checked_at=0;
@@ -392,6 +395,7 @@ bool lora_wake_fault=false;
 uint32_t last_idle_attempt=0;
 WakePlan next_wake(uint32_t now){
     WakePlan plan;
+    plan.consider(WakeReason::NfcExpiry,nfc_reader_expiry_ms(now));
     if(timer_expired() || timer_is_running())
         plan.consider(WakeReason::Timer,timer_panel_state().remaining_ms);
     if(alarm_has_deadline()){
@@ -587,6 +591,19 @@ void power_panel_changed(){
 }
 PowerMode power_mode(){return lifecycle.mode();}
 bool power_save_enabled(){return save_enabled;}
+uint32_t power_idle_wait_ms(uint32_t now){
+    // Only an idle Wi-Fi station with no polling fallback gets the longer wait.
+    // Preserve the original cap for BLE, motion fallback and changing drivers.
+    const bool quiet=idle_station && off && !glance && !motion_requires_polling() &&
+        !radio_control_driver_busy() && !radio_control_powered(RadioKind::Bluetooth) &&
+        !gps_screen_is_powered() && !nfc_reader_powered() && !meshtastic_is_active() &&
+        !pager_is_running() && !scan_radio_running() && !weather_is_fetching() &&
+        !timezone_running() && storage_idle() && audio_idle();
+    BackgroundWait wait(quiet);
+    wait.limit(BackgroundWait::remaining(now,last_idle_attempt,500));
+    wait.limit(next_wake(now).ms);
+    return wait.ms;
+}
 bool power_idle_allowed(){return idle_allowed && !radio_power_ble_busy() && !radio_job_busy() && radio_session_active()==RadioSession::None;}
 void power_set_save_enabled(bool enabled){
     if(!enabled){
@@ -857,12 +874,19 @@ bool lora_sleep_allowed(){
            !radio_control_pending(RadioKind::LoRa) && !pager_is_running() && !subghz_active() &&
            meshtastic_sleep_ready();
 }
+// A mailbox publication can outlive its radio claim. Service it on the UI
+// task before suspending. Deferred NFC expiry uses the hardware wake plan.
+bool pending_ui_work(){
+    return event_service_pending() || timezone_running() || weather_is_fetching() ||
+           nfc_write_screen_worker_ready() || nfc_memory_screen_worker_ready();
+}
 uint32_t idle_blockers(){
     uint32_t blocked=0;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
 #endif
     if(radio_control_driver_busy()||api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio|BlockJob;
+    if(pending_ui_work())blocked|=BlockJob;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending())blocked|=BlockUsb;
@@ -1102,6 +1126,17 @@ void lightsleep(){
         }
     }
 #endif
+    // Recheck after arming the pins. Never consume the event here.
+    if(pending_ui_work()){
+#ifndef TWATCH_SIMULATOR
+        if(mesh_rx)mesh_pin.restore();
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+        spi_bus_lifecycle_end();
+#else
+        if(clock_screen_motion_wake_enabled())motion_cancel_sleep();
+#endif
+        resume_admission();lifecycle.idle_blocked(BlockJob);return;
+    }
     diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
     lifecycle.light_enter(millis());light_asleep=true;
 #ifdef TWATCH_SIMULATOR
@@ -1694,6 +1729,7 @@ void power_tick(uint32_t now, bool check_idle) {
             reduce_ble?RadioPowerAction::Reduce:RadioPowerAction::Restore,
             reduce_ble?RadioPowerReason::Idle:RadioPowerReason::Normal);
         idle_allowed=decision.slow && ok && (!ble || (reduce_ble && ble_ok));
+        idle_station=idle_allowed && station && blockers==BlockRadio;
         if(!ok)blockers|=BlockDriver;
         lifecycle.observe(blockers,now);
         lifecycle.idle_blocked(blockers);

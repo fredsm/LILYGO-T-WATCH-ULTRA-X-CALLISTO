@@ -141,7 +141,7 @@ void worker(void*){
     event_publish(result);result_ready.store(true);running.store(false,std::memory_order_release);
     tw_memory::stack_leave(MemoryOwner::TimeSync,8192);vTaskDelete(nullptr);
 }
-void got_ip(arduino_event_id_t,arduino_event_info_t){wifi_event.store(true);}
+void got_ip(arduino_event_id_t,arduino_event_info_t){wifi_event.store(true);event_idle_notify();}
 #endif
 }
 const DateTimeConfig& timezone_config(){return cfg;}
