@@ -72,11 +72,20 @@ int main(){
     finish();snap=diagnostics_snapshot();
     CHECK(!snap.stalled&&snap.history[0].recovered&&snap.max_ui_gap_ms>=30000);
     CHECK(snap.timings[static_cast<unsigned>(DiagStage::WardriverSD)].maximum==30000);
-    diagnostics_scheduler_slice(3);diagnostics_scheduler_slice(4);diagnostics_scheduler_slice(17);
+    diagnostics_scheduler_profile(BackgroundProfile::Saving,true);
+    diagnostics_scheduler_wait(50,true);
+    diagnostics_scheduler_wait(12,false);
+    diagnostics_scheduler_slice(3,5,18);diagnostics_scheduler_slice(4);diagnostics_scheduler_slice(17);
     snap=diagnostics_snapshot();
     CHECK(snap.slices==3&&snap.max_slice_ms==17&&snap.slice_overruns==1);
+    CHECK(snap.scheduler.profile==BackgroundProfile::Saving && snap.scheduler.saving_passes==1);
+    CHECK(snap.scheduler.dispatched==5 && snap.scheduler.skipped==18);
+    CHECK(snap.scheduler.waits==2 && snap.scheduler.signals==1);
+    CHECK(snap.scheduler.last_wait_ms==12 && snap.scheduler.max_wait_ms==50);
     // Intentional sleep or shutdown does not produce false stalls.
-    diagnostics_pause();step(90000);diagnostics_scheduler_slice(90000);finish();CHECK(diagnostics_snapshot().stalls==1&&diagnostics_snapshot().max_slice_ms==17);
+    diagnostics_pause();step(90000);diagnostics_scheduler_wait(100,true);
+    CHECK(diagnostics_snapshot().scheduler.waits==2);
+    diagnostics_scheduler_slice(90000);finish();CHECK(diagnostics_snapshot().stalls==1&&diagnostics_snapshot().max_slice_ms==17);
     diagnostics_resume();finish();CHECK(diagnostics_snapshot().stalls==1);
     // A stall spanning multiple operations must be attributed to the longest,
     // rather than only the first operation that happened to cross 100 ms.
@@ -118,6 +127,8 @@ int main(){
     CHECK(find_label(lv_screen_active(),"Core 0: 22%"));
     CHECK(find_label(lv_screen_active(),"Auto sampled time"));
     CHECK(find_label(lv_screen_active(),"Fixed frequency"));
+    CHECK(find_label(lv_screen_active(),"BACKGROUND SCHEDULER"));
+    CHECK(find_label(lv_screen_active(),"Idle waits / signals"));
     CHECK(find_label(lv_screen_active(),"RECENT UI STALLS"));
     CHECK(!task_manager_is_active());
     auto* mem=find_label(lv_screen_active(),"Memory Details");CHECK(mem);

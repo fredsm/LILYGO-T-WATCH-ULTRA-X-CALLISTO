@@ -44,7 +44,7 @@ extern char _iram_start[] __attribute__((weak)), _iram_end[] __attribute__((weak
 
 namespace {
 lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
-         *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr;
+         *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr, *scheduler_report=nullptr;
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
 lv_obj_t* crash_screen=nullptr;
@@ -88,6 +88,14 @@ void refresh_visible(void (*refresh)()){
 }
 void refresh() {
     const auto d=diagnostics_snapshot();
+    const auto& bg=d.scheduler;
+    report_format(scheduler_report,
+        "Profile: %s\nSaving passes: %lu\nJobs run / skipped: %lu / %lu\n"
+        "Idle waits / signals: %lu / %lu\nRequested last / max: %lu / %lu ms",
+        background_profile_name(bg.profile),(unsigned long)bg.saving_passes,
+        (unsigned long)bg.dispatched,(unsigned long)bg.skipped,
+        (unsigned long)bg.waits,(unsigned long)bg.signals,
+        (unsigned long)bg.last_wait_ms,(unsigned long)bg.max_wait_ms);
     const auto events=event_stats();
     const auto sd=storage_stats();
     const auto layout_state=layout_status();
@@ -430,6 +438,7 @@ void create() {
     lv_obj_add_event_cb(logs,[](lv_event_t*){show_logs();},LV_EVENT_CLICKED,nullptr);
     label(body,"CPU",true);cpu=label(body,"");
     label(body,"RESPONSIVENESS",true);ui=label(body,"");
+    label(body,"BACKGROUND SCHEDULER",true);scheduler_report=label(body,"");
     label(body,"SHARED SPI BUS",true);spi=label(body,"");
     label(body,"SHARED I2C BUS",true);i2c=label(body,"");
     label(body,"DISPLAY QSPI DMA",true);qspi=label(body,"");

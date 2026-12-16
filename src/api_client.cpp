@@ -167,11 +167,30 @@ bool api_client_run(unsigned slot){
     if(watch_tasks::start_background(worker,"api_client",8192,p)!=pdPASS){release(p);state.store(Run::Failed);return false;}return true;
 #endif
 }
-void api_client_tick(){
+namespace {
+int scheduled_slot(uint32_t now){
+    for(unsigned i=0;i<API_PROFILE_COUNT;++i)
+        if(interval[i] && int32_t(now-due[i])>=0)return int(i);
+    return -1;
+}
+bool schedule_allowed(){
+    return initialized && !api_client_running() && !pin_lock_active() &&
+           !power_shutting_down() && tool_policy_enabled("API Tools") && radio_mode_allows(RadioKind::Wifi);
+}
+}
+bool api_client_schedule_due(){
+    return scheduled_slot(millis())>=0 && schedule_allowed();
+}
+void api_client_tick(bool check_schedule){
     record_finished();
     static uint32_t last_attempt=0;
-    if(!initialized){auto now=millis();if(last_attempt&&now-last_attempt<5000)return;last_attempt=now?now:1;init_profiles();}if(!initialized||api_client_running()||pin_lock_active()||power_shutting_down()||!tool_policy_enabled("API Tools")||!radio_mode_allows(RadioKind::Wifi))return;
-    auto now=millis();for(unsigned i=0;i<API_PROFILE_COUNT;++i)if(interval[i]&&int32_t(now-due[i])>=0){due[i]=now+interval[i]*60000;api_client_run(i);break;}
+    if(!initialized){auto now=millis();if(last_attempt&&now-last_attempt<5000)return;last_attempt=now?now:1;init_profiles();}
+    if(!check_schedule)return;
+    const auto now=millis();
+    const int i=scheduled_slot(now);
+    if(i<0 || !schedule_allowed())return;
+    due[i]=now+interval[i]*60000;
+    api_client_run(i);
 }
 ApiClientStatus api_client_status(){
     ApiClientStatus r;r.slot=last_slot.load();r.http=last_http.load();r.bytes=last_bytes.load();r.running=api_client_running();

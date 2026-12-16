@@ -2078,7 +2078,11 @@ void loop()
     mouse_hid_tick();
     layout_manager_screen_tick();
     record_mirror::tick();
-    assist_manager_tick();api_client_tick();
+    assist_manager_tick();
+    static BackgroundMaintenance maintenance;
+    const bool grouping=power_mode()==PowerMode::Saving && power_options().polling;
+    const bool check_schedule=maintenance.begin(millis(),grouping);
+    api_client_tick(check_schedule);
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
     edge_navigation_tick();
@@ -2209,8 +2213,13 @@ void loop()
     diagnostics_ui_handler();
     if (power_shutting_down()) return;
     DIAG_RUN(Motion, motion_wake_poll());
-    static BackgroundInterval sync;
-    if(sync.take(ui_now, policy.idleSyncMs(), timezone_bg_urgent())) {
+    static BackgroundProfile previous=BackgroundProfile::Normal;
+    const bool grouped=grouping && check_schedule;
+    if(grouped || previous!=policy.profile){
+        diagnostics_scheduler_profile(policy.profile,grouped);
+        previous=policy.profile;
+    }
+    if(maintenance.syncDue(ui_now,policy,grouped,timezone_bg_urgent())) {
         DIAG_RUN(Network, timezone_bg_tick());
     }
     if(weather_is_fetching()) weather_bg_tick();
@@ -2262,13 +2271,9 @@ void loop()
     const uint32_t slice_start = millis();
     if (!transition && !s_lvgl_priority_cycles && jobs_due) {
         last_job_pass = millis();
-        uint32_t visited = 0;
-        static_assert(JobCount <= 32, "job mask too small");
-        for (unsigned n = 0; n < JobCount; ++n) {
-            int job = scheduler.next(JobCount, [&](unsigned i) {
-                if (visited & (1UL << i)) return false;
-                // Check each candidate once per slice, including empty queues.
-                visited |= 1UL << i;
+        unsigned remaining=JobCount, dispatched=0;
+        while (remaining) {
+            int job = scheduler.nextInSlice(JobCount,remaining,[&](unsigned i) {
                 if (i >= AirTag && i <= Handshake && usb_sd_is_running()) return false;
                 if (radio_usb_spi_paused() && (i==Mesh||i==Pager||i==Nfc||i==NfcWrite||i==NfcMemory||i==Mifare)) return false;
                 if (i == Screenshot && pin_lock_active()) return false;
@@ -2295,6 +2300,7 @@ void loop()
                 }
             });
             if (job < 0) break;
+            ++dispatched;
             switch (job) {
                 case ScanRadio: DIAG_RUN(ScanRadio, scan_radio_tick(); scan_engine_tick()); break;
                 case Portal: DIAG_RUN(CaptivePortal, evil_portal_tick()); break;
@@ -2326,7 +2332,7 @@ void loop()
             }
             if (interacting || millis() - slice_start >= policy.sliceMs || s_lvgl_priority_cycles || power_shutting_down()) break;
         }
-        diagnostics_scheduler_slice(millis()-slice_start);
+        diagnostics_scheduler_slice(millis()-slice_start,dispatched,JobCount-remaining-dispatched);
     }
     pin_lock_enforce();
     diagnostics_ui_handler();
@@ -2341,9 +2347,9 @@ void loop()
         wait.limit(BackgroundWait::remaining(now,last_alarm_pass,policy.alarmMs));
         wait.limit(BackgroundWait::remaining(now,last_update_ms,policy.statusMs));
         wait.limit(BackgroundWait::remaining(now,wardriver_at,policy.wardriverMs));
-        wait.limit(sync.remaining(now,policy.idleSyncMs()));
+        wait.limit(maintenance.remaining(now,policy));
         if(back_down || transition || event_service_pending())wait.limit(5);
-        event_idle_wait(wait.ms);
+        diagnostics_scheduler_wait(wait.ms,event_idle_wait(wait.ms));
         return;
     }
     const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : (interacting||transition||webpanel_is_running()?2:4));

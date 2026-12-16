@@ -77,10 +77,10 @@ bool event_service_pending(){
 void event_idle_notify(){
     if(idle_signal)xSemaphoreGive(idle_signal);
 }
-void event_idle_wait(uint32_t ms){
+bool event_idle_wait(uint32_t ms){
     const TickType_t ticks=pdMS_TO_TICKS(ms);
-    if(!idle_signal){vTaskDelay(ticks ? ticks : 1);return;}
-    xSemaphoreTake(idle_signal,ticks ? ticks : 1);
+    if(!idle_signal){vTaskDelay(ticks ? ticks : 1);return false;}
+    return xSemaphoreTake(idle_signal,ticks ? ticks : 1)==pdTRUE;
 }
 #endif
 bool ui_task_is_owner(){

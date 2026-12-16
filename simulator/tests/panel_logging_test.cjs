@@ -32,6 +32,20 @@ const toolLogs=new Function('document','Node','Element','api','work','URL','setT
   {createElement:t=>new Element(t)},Element,Element,api,fn=>fn(),
   {createObjectURL(blob){exported=blob;return 'test'}},()=>{})
 
+function testScheduler(){
+  const code=script.slice(script.indexOf('function renderScheduler('),script.indexOf('async function toolLogs('))
+  const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderScheduler')(
+    {createElement:t=>new Element(t)})
+  const view=new Element('div')
+  render(view,{scheduler_profile:'Performance',scheduler_saving_passes:7,
+    scheduler_jobs_run:9,scheduler_jobs_skipped:18,scheduler_idle_waits:22,
+    scheduler_signals:0,scheduler_last_request_ms:3,scheduler_max_request_ms:50})
+  assert.deepEqual(view.children.map(n=>n.textContent),['Background scheduler',
+    'Profile Performance · Saving passes 7','Jobs run / skipped 9 / 18',
+    'Idle waits / signals 22 / 0','Requested last / max 3 / 50 ms'])
+}
+testScheduler()
+
 async function testMaintenance(){
   const code=script.slice(script.indexOf('async function sdMaintenance('),script.indexOf('let sdClipboard='))
   const summary='Maps: 9 created, 2 existing, 0 failed.'

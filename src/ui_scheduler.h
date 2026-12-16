@@ -10,7 +10,15 @@ class UiScheduler {
 public:
     template<class Ready>
     int next(unsigned count, Ready ready) {
-        for (unsigned n = 0; n < count; ++n) {
+        unsigned remaining=count;
+        return nextInSlice(count,remaining,ready);
+    }
+    // Each candidate consumes one slot, even when gated. A completed
+    // traversal stops without rescanning the prefix or moving the cursor.
+    template<class Ready>
+    int nextInSlice(unsigned count, unsigned& remaining, Ready ready) {
+        while (count && remaining) {
+            --remaining;
             unsigned i = cursor_ % count;
             cursor_ = (i + 1) % count;
             if (ready(i)) return static_cast<int>(i);
@@ -23,6 +31,11 @@ public:
 // display activity from a motion glance. Real input exits Saving upstream.
 enum class BackgroundProfile : uint8_t { Performance, Normal, Saving };
 
+inline const char* background_profile_name(BackgroundProfile profile){
+    return profile==BackgroundProfile::Saving ? "Saving" :
+           profile==BackgroundProfile::Performance ? "Performance" : "Normal";
+}
+
 struct BackgroundPolicy {
     BackgroundProfile profile;
     static constexpr BackgroundPolicy select(bool saving, bool reducePolling, bool demand) {
@@ -32,8 +45,9 @@ struct BackgroundPolicy {
     constexpr uint32_t batteryMs() const {
         return profile == BackgroundProfile::Saving ? 30000u : 5000u;
     }
+    static constexpr uint32_t savingSyncMs = 1000;
     constexpr uint32_t idleSyncMs() const {
-        return profile == BackgroundProfile::Saving ? 1000u :
+        return profile == BackgroundProfile::Saving ? savingSyncMs :
                profile == BackgroundProfile::Performance ? 100u : 250u;
     }
     static constexpr uint32_t statusMs = 1000;
@@ -72,5 +86,22 @@ public:
         last_ = now;
         started_ = true;
         return true;
+    }
+};
+
+// Only the scheduled API scan joins the saving pass. Completion processing
+// still runs every loop. Urgent time sync never moves the periodic anchor.
+struct BackgroundMaintenance {
+    BackgroundInterval saving;
+    BackgroundInterval awake;
+    constexpr bool begin(uint32_t now, bool savingMode){
+        return !savingMode || saving.take(now,BackgroundPolicy::savingSyncMs);
+    }
+    constexpr bool syncDue(uint32_t now, BackgroundPolicy policy, bool grouped, bool urgent){
+        if(policy.profile==BackgroundProfile::Saving)return grouped || urgent;
+        return awake.take(now,policy.idleSyncMs(),urgent);
+    }
+    constexpr uint32_t remaining(uint32_t now, BackgroundPolicy policy) const {
+        return (policy.profile==BackgroundProfile::Saving ? saving : awake).remaining(now,policy.idleSyncMs());
     }
 };

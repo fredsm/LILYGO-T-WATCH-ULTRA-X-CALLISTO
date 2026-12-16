@@ -27,7 +27,7 @@ EventStats event_stats();
 bool event_service_pending();
 #ifndef TWATCH_SIMULATOR
 void event_idle_notify(); // task context only
-void event_idle_wait(uint32_t ms);
+bool event_idle_wait(uint32_t ms);
 #endif
 bool ui_task_is_owner();
 // Arduino setup/loop already execute on Core 1. Retain that single owner.

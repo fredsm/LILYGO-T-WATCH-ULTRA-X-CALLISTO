@@ -11,6 +11,14 @@ constexpr bool background_intervals(){
     if(normal.profile!=BackgroundProfile::Normal || fast.profile!=BackgroundProfile::Performance ||
        saving.profile!=BackgroundProfile::Saving ||
        BackgroundPolicy::select(true,false,false).profile!=BackgroundProfile::Normal)return false;
+    BackgroundMaintenance work;
+    if(!work.begin(0xfffffff0u,true) || work.begin(4,true) ||
+       !work.syncDue(4,saving,false,true) || work.remaining(4,saving)!=980 ||
+       work.begin(983,true) || !work.begin(984,true) ||
+       !work.syncDue(984,saving,true,false) || work.syncDue(985,saving,false,false) ||
+       !work.begin(986,false) || !work.syncDue(986,normal,false,false))return false;
+    // A delayed loop runs one pass and never replays missed intervals.
+    if(!work.begin(9000,true) || work.begin(9001,true))return false;
     BackgroundWait wifi(true), fallback(false);
     if(wifi.ms!=50 || fallback.ms!=20)return false;
     wifi.limit(BackgroundWait::remaining(7,0xfffffffdu,25));
@@ -89,5 +97,16 @@ int main(){
     CHECK(scheduler.next(5,[](unsigned i){return i==3;})==3);
     CHECK(scheduler.next(5,[](unsigned){return false;})==-1);
     CHECK(scheduler.next(5,[](unsigned){return true;})==4);
+    UiScheduler bounded;
+    unsigned left=5, checks=0;
+    auto ready=[&](unsigned i){++checks;return i==1 || i==3;};
+    CHECK(bounded.nextInSlice(5,left,ready)==1 && left==3);
+    CHECK(bounded.nextInSlice(5,left,ready)==3 && left==1);
+    CHECK(bounded.nextInSlice(5,left,ready)==-1 && !left && checks==5);
+    CHECK(bounded.nextInSlice(5,left,ready)==-1 && checks==5);
+    left=5;
+    CHECK(bounded.nextInSlice(5,left,ready)==1);
+    left=5; // budget exhausted after one job, resume after that job
+    CHECK(bounded.nextInSlice(5,left,ready)==3 && left==3);
     return 0;
 }

@@ -886,7 +886,9 @@ uint32_t idle_blockers(){
     if(addon_sdk_sleep_blocked())blocked|=BlockAddon;
 #endif
     if(radio_control_driver_busy()||api_client_running()||radio_job_busy() || scan_radio_running())blocked|=BlockRadio|BlockJob;
-    if(pending_ui_work())blocked|=BlockJob;
+    // A scheduled request can become due between maintenance passes.
+    // Check before suspending radio admission, never start it under guards.
+    if(pending_ui_work() || api_client_schedule_due())blocked|=BlockJob;
     if(!audio_idle())blocked|=BlockAudio;
     if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
     if(usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending())blocked|=BlockUsb;

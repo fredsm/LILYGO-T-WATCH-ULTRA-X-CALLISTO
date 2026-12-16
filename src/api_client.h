@@ -14,7 +14,8 @@ bool api_client_remove(unsigned slot);
 bool api_client_run(unsigned slot);
 void api_client_stop();
 bool api_client_running();
-void api_client_tick();
+void api_client_tick(bool check_schedule=true);
+bool api_client_schedule_due();
 struct ApiClientStatus {int slot=-1,http=0;uint32_t bytes=0;const char* text="Idle";bool running=false;};
 ApiClientStatus api_client_status();
 

@@ -148,12 +148,17 @@ void tick(){
         meshtastic_rx_woke();
         meshtastic_bg_tick();
     }
-    record_mirror::tick();tools_artwork_tick();webpanel_tick();api_client_tick();
-    static BackgroundInterval sync;
+    record_mirror::tick();tools_artwork_tick();webpanel_tick();
+    static BackgroundMaintenance maintenance;
     const auto policy=BackgroundPolicy::select(power_mode()==PowerMode::Saving,
         power_options().polling, webpanel_is_running() || usb_sd_is_running() ||
         (!power_screen_off() && lv_display_get_inactive_time(lv_display_get_default())<500));
-    if(sync.take(millis(),policy.idleSyncMs(),timezone_bg_urgent()))timezone_bg_tick();
+    const bool grouping=policy.profile==BackgroundProfile::Saving;
+    const bool check_schedule=maintenance.begin(millis(),grouping);
+    const bool grouped=grouping && check_schedule;
+    api_client_tick(check_schedule);
+    diagnostics_scheduler_profile(policy.profile,grouped);
+    if(maintenance.syncDue(millis(),policy,grouped,timezone_bg_urgent()))timezone_bg_tick();
     assist_manager_tick();audio_service();wifi_manager_tick();radio_control_tick();
     scan_radio_tick();scan_engine_tick();edge_navigation_tick();layout_manager_screen_tick();refresh_clock();
     if(nfc_screen_worker_ready())nfc_screen_worker();

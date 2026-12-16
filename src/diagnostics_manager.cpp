@@ -382,12 +382,29 @@ void diagnostics_exit(DiagToken token) {
     stage_since=token.since;
     crash_stage(CrashLane::UI,diagnostics_stage_name(token.previous));
 }
-void diagnostics_scheduler_slice(uint32_t elapsed_ms) {
+void diagnostics_scheduler_profile(BackgroundProfile profile, bool saving_pass) {
+    Guard lock;
+    if(!state.ready || state.paused)return;
+    state.scheduler.profile=profile;
+    if(saving_pass)++state.scheduler.saving_passes;
+}
+void diagnostics_scheduler_wait(uint32_t requested_ms, bool signaled) {
+    Guard lock;
+    if(!state.ready || state.paused)return;
+    auto& stats=state.scheduler;
+    ++stats.waits;
+    if(signaled)++stats.signals;
+    stats.last_wait_ms=requested_ms;
+    if(requested_ms>stats.max_wait_ms)stats.max_wait_ms=requested_ms;
+}
+void diagnostics_scheduler_slice(uint32_t elapsed_ms, unsigned dispatched, unsigned skipped) {
     Guard lock;
     if(!state.ready || state.paused)return;
     ++state.slices;
+    state.scheduler.dispatched+=dispatched;
+    state.scheduler.skipped+=skipped;
     if(elapsed_ms>state.max_slice_ms)state.max_slice_ms=elapsed_ms;
-    if(elapsed_ms>4)++state.slice_overruns;
+    if(elapsed_ms>BackgroundPolicy::sliceMs)++state.slice_overruns;
 }
 void diagnostics_set_interacting(bool active){
     if(active==interaction_active)return;

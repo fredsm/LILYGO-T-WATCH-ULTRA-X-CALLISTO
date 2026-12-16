@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "lvgl_profile_data.h"
+#include "ui_scheduler.h"
 
 // Main-loop operation boundaries, not raw bus transaction timings.
 enum class DiagStage : uint8_t {
@@ -15,7 +16,13 @@ const char* diagnostics_stage_name(DiagStage stage);
 struct DiagTiming { uint32_t last = 0, maximum = 0, count = 0; };
 struct DiagStall { uint32_t at = 0, duration = 0; DiagStage stage = DiagStage::Idle; bool recovered = false; };
 constexpr unsigned DIAG_HISTORY = 12;
+struct SchedulerStats {
+    BackgroundProfile profile=BackgroundProfile::Normal;
+    uint32_t saving_passes=0, dispatched=0, skipped=0;
+    uint32_t waits=0, signals=0, last_wait_ms=0, max_wait_ms=0;
+};
 struct DiagSnapshot {
+    SchedulerStats scheduler;
     bool ready = false, paused = false, stalled = false, cpu_sampling = false;
     bool simulated = false;
     DiagStage active = DiagStage::Idle;
@@ -54,7 +61,9 @@ DiagSnapshot diagnostics_snapshot();
 struct DiagToken { DiagStage previous; uint32_t since; };
 DiagToken diagnostics_enter(DiagStage stage);
 void diagnostics_exit(DiagToken token);
-void diagnostics_scheduler_slice(uint32_t elapsed_ms);
+void diagnostics_scheduler_slice(uint32_t elapsed_ms, unsigned dispatched=0, unsigned skipped=0);
+void diagnostics_scheduler_profile(BackgroundProfile profile, bool saving_pass);
+void diagnostics_scheduler_wait(uint32_t requested_ms, bool signaled);
 void diagnostics_set_interacting(bool active); // UI owner only
 void diagnostics_ui_handler(); // replaces lv_task_handler at main-loop boundaries
 #ifdef TWATCH_SIMULATOR

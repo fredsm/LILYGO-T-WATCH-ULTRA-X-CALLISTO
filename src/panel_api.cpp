@@ -293,6 +293,15 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"cpu_smart_boosts",governor.smart_boosts);
         number(s,"cpu_smart_failures",governor.smart_failures);
         field(s,"power_mode",power_mode_name(power.mode));
+        const auto& bg=d.scheduler;
+        field(s,"scheduler_profile",background_profile_name(bg.profile));
+        number(s,"scheduler_saving_passes",bg.saving_passes);
+        number(s,"scheduler_jobs_run",bg.dispatched);
+        number(s,"scheduler_jobs_skipped",bg.skipped);
+        number(s,"scheduler_idle_waits",bg.waits);
+        number(s,"scheduler_signals",bg.signals);
+        number(s,"scheduler_last_request_ms",bg.last_wait_ms);
+        number(s,"scheduler_max_request_ms",bg.max_wait_ms);
         number(s,"saving_seconds",power.saving_ms/1000);
         field(s,"power_owners",power.owners);
         const auto link=ble_link_stats();

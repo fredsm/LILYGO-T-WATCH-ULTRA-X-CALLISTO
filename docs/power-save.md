@@ -523,3 +523,49 @@ from hardware sleep.
 On hardware, test short Back presses, motion and locked touch with idle
 Wi-Fi, then BLE traffic, simultaneous alarm and NFC expiry, and retained
 LoRa RX. Compare current and input latency before increasing the wait cap.
+
+## PM5H–J maintenance and diagnostics
+
+In Saving with Reduce idle polling enabled, the scheduled API profile scan
+and routine time-sync check share a one-second pass while the UI task runs.
+An urgent time-sync event runs immediately without moving that pass. A
+delayed pass runs once. There is no replay of missed intervals. Manual API
+requests, recording completed results, alarms, inputs and pending storage
+flushes keep their independent paths. An eligible API schedule already due
+at light-sleep admission defers sleep until the UI can process it. Future
+API intervals do not arm hardware wake timers.
+
+The cooperative scheduler inspects each candidate at most once per slice.
+It resumes after the last inspected job if input, a transition or the time
+budget ends a slice early. A synchronous operation can still exceed 4 ms.
+
+On the watch, open Diagnostics and scroll to Background Scheduler. Panel
+shows the same fields in Diagnostics and exports them in the diagnostics
+JSON. Counters are held in RAM and restart with the diagnostics state.
+
+| Reading | Interpretation |
+| --- | --- |
+| Profile | Current background policy. Interaction and opening Panel can change it. |
+| Saving passes | Shared one-second maintenance passes during Saving. Hardware sleep does not accumulate passes. |
+| Jobs run / skipped | Cooperative dispatches and candidates rejected by readiness or ownership checks. Unvisited jobs and failed operations are separate from skips. |
+| Idle waits / signals | Reduced polling waits and waits that consumed a signal. Several events can merge and a signal can already be pending. |
+| Requested last / max | Requested idle wait limits in milliseconds. Actual elapsed time and energy require separate measurements. |
+
+The simulator exercises shared maintenance timing and the diagnostics UI.
+Firmware-only cooperative dispatch and FreeRTOS wait counts can remain zero
+in the simulator.
+
+### PM5 acceptance checks
+
+1. Record counters before blanking the screen. Run an idle connected Wi-Fi
+   station with Smart Power and Reduce idle polling enabled, without Panel
+   or USB. Wake by Back and compare the counters. Check that the requested
+   maximum is at most 50 ms. Repeat from reboot with BLE alone for the 20 ms cap.
+2. Disable Reduce idle polling. Confirm saving passes and reduced waits stop
+   increasing. Verify a motion glance still times out after five seconds.
+3. With an existing permitted scheduled API profile, verify completion history
+   and no replay burst after a long sleep. Confirm an urgent time sync does
+   not postpone maintenance and a locked watch does not start a new API job.
+4. Compare slice overruns, input latency, reliable alarm delivery, pending
+   SD writes and radio reception under load. Record current separately for
+   PM12 using identical screen, radio and traffic conditions.
