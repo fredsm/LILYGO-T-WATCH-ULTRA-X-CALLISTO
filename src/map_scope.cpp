@@ -70,6 +70,8 @@ void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsi
         if(!segment(name,std::strlen(name)))return;
         char path[scope_path_capacity];if(!join(folder,name,path)){out.truncated=true;return;}
         if(dir){
+            // Recordings are opt-in even if the entire map data root is selected.
+            if(!std::strcmp(path,track_data_root))return;
             // The existing root XYZ tree is not a set of map folders.
             if(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return;
             walk(path,primary,depth+1,out,visited,inspect_headers,keep_going);
@@ -292,18 +294,24 @@ bool list_folders(const char* folder,unsigned page,FolderPage& out){
     out=FolderPage{};if(!valid_folder(folder)||page>1024)return false;
     unsigned skip=page*folder_page_limit;
     return children(folder,[&](const char* name,bool dir){
-        if(!dir||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return;
+        if((!dir&&(!in_folder(folder,track_data_root)||!ends(name,".gpx")))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return;
         if(skip){--skip;return;}if(out.count==folder_page_limit){out.more=true;return;}
-        std::snprintf(out.names[out.count++],80,"%s",name);
+        out.files[out.count]=!dir;std::snprintf(out.names[out.count++],80,"%s",name);
     });
 }
 bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,IndexContinue keep_going){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
-    unsigned visited=0;if(scope.primary[0])walk(scope.primary,scope.version==1,0,out,visited,inspect_headers,keep_going);
+    unsigned visited=0;
+    auto selected=[&](const char* path,bool primary){
+        if(in_folder(path,track_data_root)&&ends(path,".gpx")){
+            if(SD.exists(path))add_layer(out,path,primary,inspect_headers);else out.missing=true;
+        }else walk(path,primary,0,out,visited,inspect_headers,keep_going);
+    };
+    if(scope.primary[0])selected(scope.primary,scope.version==1);
     for(unsigned i=0;i<scope.count;++i){
-        if(scope.primary[0]&&in_folder(scope.additional[i],scope.primary))continue;
-        bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j]))covered=true;
-        if(!covered)walk(scope.additional[i],false,0,out,visited,inspect_headers,keep_going);
+        if(scope.primary[0]&&in_folder(scope.additional[i],scope.primary)&&(!in_folder(scope.additional[i],track_data_root)||in_folder(scope.primary,track_data_root)))continue;
+        bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j])&&(!in_folder(scope.additional[i],track_data_root)||in_folder(scope.additional[j],track_data_root)))covered=true;
+        if(!covered)selected(scope.additional[i],false);
     }
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
     return (!keep_going||keep_going())&&!out.missing;

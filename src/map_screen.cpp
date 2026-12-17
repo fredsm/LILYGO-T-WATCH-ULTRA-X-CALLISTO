@@ -2057,6 +2057,7 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
     switch(caller){
         case maps::MapCaller::CarFinder:car_screen_show();break;
         case maps::MapCaller::Waypoints:gps_waypoints_show();break;
+        case maps::MapCaller::TrackLogger:gps_track_show();break;
         case maps::MapCaller::SavedPlaces:saved_places_show();break;
         case maps::MapCaller::History:gps_history_screen_return();break;
         case maps::MapCaller::Observation:threat_radar_screen_show();break;

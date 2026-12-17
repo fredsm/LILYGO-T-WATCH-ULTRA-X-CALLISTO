@@ -48,9 +48,9 @@ can be off and the connected station still uses minimum modem sleep.
   modem savings. Radio jobs, Panel and USB SD take precedence. Radio managers
   retain their normal leases and Auto / On / Off policy.
 - GPS and LoRa keep their existing radio leases. Track Logger continues through
-  screen blanking and automatic PIN lock with Smart Power Save Mode on. Reopen
-  Track Logger and tap STOP to end recording. Leaving the logger normally,
-  turning GPS off, or shutting down still stops it. Smart Power can suspend
+  screen blanking, automatic PIN lock and navigation away from its screen in either power mode. Reopen
+  Track Logger and tap STOP, or stop its Task Manager entry, to finalize GPX.
+  Turning GPS off, disabling the tool or shutting down stops recording. Smart Power can suspend
   a manual-only GPS session under the conditions described in PM9 below.
 - Once blockers clear, use the existing explicit light sleep and wake paths.
   Motion Wake defaults to On. Motion restores a dimmed screen in place.
