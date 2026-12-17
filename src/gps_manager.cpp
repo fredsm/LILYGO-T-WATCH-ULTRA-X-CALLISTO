@@ -1,5 +1,6 @@
 #include "diagnostic_log.h"
 #include "gps_manager.h"
+#include "track_logger.h"
 #include "gps_service.h"
 #include "gps_idle.h"
 #include "i2c_bus_manager.h"
@@ -262,6 +263,7 @@ GpsPowerStats gps_manager_power_stats(){
     return s;
 }
 void gps_manager_tick(){
+    track_logger_tick();
     if(!powered && (!power_stats.suspended || saving))return;
     const auto now=millis();
     // The UI calls this every pass. Only inspect a live fix once per second.

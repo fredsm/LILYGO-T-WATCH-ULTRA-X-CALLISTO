@@ -3,5 +3,7 @@
 namespace maps {
 struct OverlaySegment {map_geometry::Point a,b;bool boundary=false;unsigned line=0;};
 using SegmentSink=void(*)(const OverlaySegment&,void*);
+// Draw the newest visible segments first; never bridge separate track segments.
+unsigned live_track_segments(const RoutePoint* points,unsigned count,map_geometry::Coordinate center,int zoom,int width,int height,unsigned limit,SegmentSink sink,void* context);
 unsigned overlay_segments(const OverlayScene& scene,map_geometry::Coordinate center,int zoom,int width,int height,unsigned limit,SegmentSink sink,void* context,int selected=-1);
 }

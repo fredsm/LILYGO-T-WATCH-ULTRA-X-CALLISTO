@@ -47,6 +47,7 @@
 #include "pingsweep.h"
 #include "mouse_hid.h"
 #include "gps_screen.h"
+#include "track_logger.h"
 
 // ─── task table ──────────────────────────────────────────────────────────────
 static bool wifi_on()   { return wifi_manager_powered(); }
@@ -91,6 +92,7 @@ static const Task TASKS[] = {
     { "ADS-B Radar", adsb_is_running, adsb_stop },
     { "API client", api_client_running, api_client_stop },
     { "Maps", maps_running, maps_stop },
+    { "Track Logger", track_logger_running, track_logger_stop },
 };
 #define NTASKS (int)(sizeof(TASKS) / sizeof(TASKS[0]))
 unsigned task_manager_count(){return NTASKS;}

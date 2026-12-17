@@ -825,7 +825,7 @@ void screenoff() {
     nfc_emulator_stop();nfc_saved_screen_stop();
     wifi_discovery_stop();wifi_manager_cancel_connect();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
-    if(!power_save_enabled() || power_shutting_down())gps_track_stop();
+    if(power_shutting_down())gps_track_stop();
     if(adsb_screen_is_active())adsb_screen_stop();
     // A deliberate screen blank may leave guidance running. Explicit lock,
     // exit, radio Off and shutdown retain their normal release paths.

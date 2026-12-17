@@ -69,5 +69,16 @@ int main(){
     auto saved=layer_rule(restored,layer.path);CHECK(saved.role==layer.role&&saved.opacity==60&&saved.group==2&&saved.order==3&&saved.min_zoom==6&&saved.max_zoom==16&&restored_scope.basemap==BasemapPreference::Hybrid);
     CHECK(save_map_profile(1,"Hybrid",mixed,rules)&&load_map_profile(1,name,restored_scope,restored));
     CHECK(layer_rule(restored,layer.path).opacity==60);
+    CHECK(SD.exists(track_data_root));
+    auto trk=SD.open("/maps/mapsdata/Tracks/test.gpx",FILE_WRITE);CHECK(bool(trk));trk.close();
+    auto hidden=SD.open("/maps/mapsdata/Tracks/.recording",FILE_WRITE);CHECK(bool(hidden));hidden.close();
+    Scope tracks;clear_collections(tracks);
+    CHECK(set_collection(tracks,map_data_root,true));
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(tracks,cat));for(unsigned i=0;i<cat.count;++i)CHECK(!in_folder(cat.layers[i].path,track_data_root));}
+    CHECK(set_collection(tracks,"/maps/mapsdata/Tracks/test.gpx",true));
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(tracks,cat));bool found=false;for(unsigned i=0;i<cat.count;++i)found|=!std::strcmp(cat.layers[i].path,"/maps/mapsdata/Tracks/test.gpx");CHECK(found);
+    CHECK(list_folders(track_data_root,0,page)&&page.count==1&&page.files[0]);}
+    CHECK(set_collection(tracks,track_data_root,true));
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(tracks,cat));unsigned found=0;for(unsigned i=0;i<cat.count;++i)found+=in_folder(cat.layers[i].path,track_data_root);CHECK(found==1);}
     return 0;
 }

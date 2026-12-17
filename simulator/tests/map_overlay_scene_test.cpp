@@ -28,6 +28,17 @@ int main(){
     const auto* scene=overlay_scene();CHECK(scene&&scene->files==2&&scene->count==2&&scene->line_count==1&&scene->waypoint_count==1);
     unsigned count=0;
     CHECK(overlay_segments(*scene,{35.0005,-80},16,410,502,10,[](const OverlaySegment& s,void* p){if(s.a.x>=0&&s.b.x<410)++*static_cast<unsigned*>(p);},&count)==1&&count==1);
+    RoutePoint live[4];CHECK(route_point(35,-80,live[0])&&route_point(35.0002,-80,live[1])&&route_point(35.0006,-80,live[2])&&route_point(35.0008,-80,live[3]));
+    live[2].starts_segment=true;
+    OverlaySegment latest{};auto take=[](const OverlaySegment& s,void* p){*static_cast<OverlaySegment*>(p)=s;};
+    CHECK(live_track_segments(live,4,{35.0004,-80},16,410,502,1,take,&latest)==1);
+    auto expected=map_geometry::screen_point(route_coordinate(live[3]),{35.0004,-80},16,410,502);
+    CHECK(std::fabs(latest.b.y-expected.y)<1);
+    CHECK(live_track_segments(live,4,{35.0004,-80},16,410,502,10,take,&latest)==2);
+    CHECK(live_track_segments(nullptr,4,{35,-80},16,410,502,10,take,&latest)==0);
+    RoutePoint slow[10];for(unsigned i=0;i<10;++i)CHECK(route_point(35+i*0.00001,-80,slow[i]));
+    // Individual steps are subpixel at this zoom but the aggregate is visible.
+    CHECK(live_track_segments(slow,10,{35.00004,-80},15,410,502,10,take,&latest)>0);
     float d[2];CHECK(route_distances(scene->points,2,d));
     Guidance g;for(unsigned i=0;i<3;++i)update_guidance(g,scene->points,d,2,{35.0005,-80.001},false);
     CHECK(g.off_route&&g.progress.valid&&g.progress.off_route_m>35);

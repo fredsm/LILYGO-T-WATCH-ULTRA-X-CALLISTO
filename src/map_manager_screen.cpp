@@ -663,14 +663,14 @@ void render(){
         for(unsigned i=0;i<listing->count;++i){
             char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing->names[i]);if(n<0||size_t(n)>=sizeof(path))continue;
             char title[104];std::snprintf(title,sizeof(title),"%s %s",collection_selected(draft,path)?"[x]":"[ ]",listing->names[i]);button(title,toggle_listed,i);
-            std::snprintf(title,sizeof(title),"Browse: %s",listing->names[i]);button(title,child,i);
+            if(!listing->files[i]){std::snprintf(title,sizeof(title),"Browse: %s",listing->names[i]);button(title,child,i);}
         }
         if(page)button("Previous page",[](lv_event_t*){--page;request();});
         if(listing->more)button("Next page",[](lv_event_t*){++page;request();});
     }
-    label("SELECTED FOLDERS",0x55ddff);
+    label("SELECTED COLLECTIONS",0x55ddff);
     if(!collection_count(draft))label("None selected.");
-    for(unsigned i=0;i<collection_count(draft);++i){label(collection_path(draft,i));button("Remove selected folder",remove_selected,i);}
+    for(unsigned i=0;i<collection_count(draft);++i){label(collection_path(draft,i));button("Remove selection",remove_selected,i);}
     if(collection_count(draft))button("Clear all selections",[](lv_event_t*){clear_collections(draft);dirty=true;render();});
 }
 void poll(lv_timer_t*){

@@ -64,3 +64,17 @@ CI green is necessary, not sufficient. Record actual results, failures and exact
    changed metadata needs inspection. Test SD removal, cancellation, low
    memory, screen off, reentry, and USB handover with a pending tile.
    Check for stale pixels, leaked leases and worker stack headroom.
+
+
+## TRK recorder and Maps validation
+
+1. Start Track Logger with a usable GPS fix, verify Task Manager shows one Track Logger row alongside the GPS radio. Navigate Home, Waypoints and Maps; blank/lock/wake with Smart Power both on and off. Confirm sample count increases without reopening Track Logger.
+2. Pause/resume, interrupt the GPS fix, then Stop via Task Manager. Verify a nonempty GPX in /maps/mapsdata/Tracks and the prior basemap/collection is unchanged. Check the track in a desktop GPX viewer and verify segment breaks and UTC/altitude where available.
+3. Select the map data root alone (no recorded track), then individually select a GPX and finally select Tracks from Map Collections. Confirm the layers/Trails list, forward/reverse guidance and collection removal behave as expected. Check simultaneous Maps navigation and logger recording.
+4. On a backed-up test card, interrupt a recording, remount and use Recover in Track Logger. Verify only finalized GPX layers are discoverable, partial journal tails are ignored, no old track is overwritten and a prior published GPX is not duplicated. Check explicit GPS Off, SD eject/USB export, shutdown and queue pressure. Validate finalization latency and memory; the current recorder stops at 8000 points (about 11 hours at five-second cadence).
+5. Convert a copy of a legacy CSV on desktop and compare session/point counts; elapsed times are not absolute timestamps. Verify the original is unchanged.
+
+
+## TRK-G live layer
+
+Start Track Logger, pan Maps away from the GPS fix and return to the recording area. Confirm the cyan line appears without selecting a collection and grows even with a stationary viewport. Pause/resume, hide via Layers and Apply, leave and reopen Maps, and show again; the logger point count must continue independently of visibility. Confirm only acknowledged samples appear, breaks are not connected, and stopping/failure removes the dynamic layer and returns its PSRAM. Select Tracks to display the finalized recording; verify no double rendering from the live layer. Repeat with low PSRAM, display off/lock, dense tracks and overlapping guidance; measure frame time and recovery without inferring hardware performance from simulator tests.

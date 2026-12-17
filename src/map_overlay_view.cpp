@@ -1,5 +1,23 @@
 #include "map_overlay_view.h"
 namespace maps {
+unsigned live_track_segments(const RoutePoint* points,unsigned count,map_geometry::Coordinate center,int zoom,int w,int h,unsigned limit,SegmentSink sink,void* ctx){
+    if(!points||count<2||!sink||!limit||w<=0||h<=0||count>route_point_limit)return 0;
+    unsigned emitted=0;
+    // Recent trail remains visible when dense geometry reaches the draw budget.
+    // Accumulate subpixel samples instead of dropping every slow-moving point
+    // at overview zoom. Never carry the anchor across a segment boundary.
+    auto anchor=map_geometry::screen_point(route_coordinate(points[count-1]),center,zoom,w,h);
+    for(unsigned i=count-1;i>0;--i){
+        auto a=map_geometry::screen_point(route_coordinate(points[i-1]),center,zoom,w,h);
+        if(points[i].starts_segment){anchor=a;continue;}
+        if(std::fabs(a.x-anchor.x)<1&&std::fabs(a.y-anchor.y)<1)continue;
+        auto b=anchor;anchor=a;
+        if(!map_geometry::clip_wrapped(a,b,zoom,w,h))continue;
+        if(std::fabs(a.x-b.x)<1&&std::fabs(a.y-b.y)<1)continue;
+        sink({a,b,false,0},ctx);if(++emitted==limit)break;
+    }
+    return emitted;
+}
 unsigned overlay_segments(const OverlayScene& s,map_geometry::Coordinate center,int zoom,int w,int h,unsigned limit,SegmentSink sink,void* ctx,int selected){
     if(!sink||!limit||w<=0||h<=0)return 0;unsigned emitted=0;
     // Selected route first when viewport density exceeds draw budget.
