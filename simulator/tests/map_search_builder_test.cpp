@@ -17,7 +17,12 @@ int main(){
     const char* source="/maps/mapsdata/search-test.pmtiles";
     {StorageAccess access;CHECK(bool(access));auto f=SD.open(source,FILE_WRITE);CHECK(f&&f.write(pmtiles_gsi2_fixture,sizeof(pmtiles_gsi2_fixture))==sizeof(pmtiles_gsi2_fixture));f.close();}
     int z,x,y;CHECK(pmtiles::tile_coordinates(19078479,z,x,y)&&z==12&&x==3423&&y==1763);
-    CHECK(search_build_start(source));search_build_tick();search_build_pause();search_build_tick();
+    CHECK(search_build_start(source));
+    // Temporary SD maintenance between committed batches is not a reason
+    // to abandon the running build. No file lease is held between steps.
+    CHECK(storage_exclusive_acquire());search_build_tick();
+    CHECK(search_build_running()&&search_build_progress().phase==SearchBuildPhase::Extract&&search_build_progress().records==0);
+    storage_exclusive_release();search_build_tick();search_build_pause();search_build_tick();
     auto progress=search_build_progress();CHECK(progress.phase==SearchBuildPhase::Paused&&progress.records==128&&!search_build_running());
     CHECK(search_build_resume());search_build_tick();notify_map_change(source);search_build_tick();CHECK(!search_build_running()&&search_build_progress().phase==SearchBuildPhase::Paused);
     CHECK(search_build_resume());bool merged=false;for(unsigned i=0;i<400&&search_build_running();++i){search_build_tick();merged|=search_build_progress().phase==SearchBuildPhase::Merge;}

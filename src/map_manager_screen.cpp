@@ -1,8 +1,10 @@
 #include "crash_history.h"
 #include "screen_owner.h"
 #include "map_manager_screen.h"
+#include "map_dropdown_style.h"
 #include "map_scope.h"
 #include "map_search_builder.h"
+#include "power_manager.h"
 #include "map_profile_config.h"
 #include "map_online_config.h"
 #include "map_online_cache.h"
@@ -196,9 +198,8 @@ void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){
 void dropdown(const char* title,const char* options,unsigned selected,lv_event_cb_t cb){
     label(title);
     auto* d=lv_dropdown_create(screen);lv_obj_set_width(d,350);
-    lv_obj_set_style_bg_color(d,lv_color_hex(0x152B39),0);lv_obj_set_style_border_color(d,lv_color_hex(0x416477),0);
-    lv_obj_set_style_border_width(d,1,0);lv_obj_set_style_radius(d,8,0);
     lv_dropdown_set_options(d,options);lv_dropdown_set_selected(d,selected);
+    map_style_dropdown(d);
     lv_obj_add_event_cb(d,cb,LV_EVENT_VALUE_CHANGED,nullptr);
 }
 void mark_collection_dirty(){dirty=true;char text[64];std::snprintf(text,sizeof(text),"%u selected collections (unsaved)",collection_count(draft));if(selection_label)lv_label_set_text(selection_label,text);}
@@ -676,7 +677,7 @@ void poll(lv_timer_t*){
     auto download=map_download_progress();
     if(download.state!=last_download_state){last_download_state=download.state;if(download.state==DownloadState::Complete){pack_changed=true;maps::notify_map_change(map_data_root);maps::invalidate_scope_index();}if(view==View::Download&&lv_screen_active()==screen&&!download_edit)render();}
     search_build_tick();
-    if(view==View::SearchIndex&&lv_screen_active()==screen&&!build_discard_confirm){static uint32_t last=0;static SearchBuildPhase phase=SearchBuildPhase::Idle;auto p=search_build_progress();if(p.phase!=phase||(search_build_running()&&millis()-last>=1000)){phase=p.phase;last=millis();render();}}
+    if(view==View::SearchIndex&&lv_screen_active()==screen&&!power_screen_off()&&!power_screen_locked()&&!build_discard_confirm){static uint32_t last=0;static SearchBuildPhase phase=SearchBuildPhase::Idle;auto p=search_build_progress();if(p.phase!=phase||(search_build_running()&&millis()-last>=1000)){phase=p.phase;last=millis();render();}}
     if(view==View::Download&&lv_screen_active()==screen&&map_download_busy()){static uint32_t last=0;if(millis()-last>=1000){last=millis();render();}}
     if(!busy||!done.load(std::memory_order_acquire))return;
     busy=false;

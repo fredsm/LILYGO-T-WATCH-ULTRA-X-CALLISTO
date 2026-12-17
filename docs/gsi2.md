@@ -112,10 +112,13 @@ Extraction walks high zoom first. The SD-backed pipeline uses batches of 128
 candidate positions, 1024-posting sort runs, external merge, index encoding
 and 32 KiB assembly steps. The full index is never kept in RAM. Large optional
 buffers use PSRAM; each step releases its managed SD lease. Existing storage
-worker prioritizes ordinary work; no new radio claims, task manager tool or
-Smart Power policy changes. Maps can be left while building; charge the watch
-and allow ample SD space. Actual background scheduling depends on the normal
-firmware power and UI servicing.
+worker prioritizes ordinary work; no new radio claims or Task Manager item.
+The builder stays active through ordinary display blanking, PIN lock and
+Smart Power idle, holding a storage sleep blocker even between batches. It
+does not keep the display lit. Temporary decoder/PSRAM or admission pressure
+retries with bounded backoff (ten attempts); USB handover, media changes,
+explicit pause, shutdown and persistent errors retain a resumable checkpoint.
+Maps can be left while building; charge the watch and allow ample SD space.
 
 Alternating checksummed checkpoints and hidden .gsib-* spool files retain
 progress across pauses, handover and restart. Resume is explicit, including

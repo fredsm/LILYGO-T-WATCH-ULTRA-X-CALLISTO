@@ -151,6 +151,8 @@
 
 static lv_obj_t *clock_screen;
 static lv_obj_t *time_label;
+static lv_obj_t *ampm_label;
+static int clock_text_scale=LV_SCALE_NONE;
 static lv_span_t *s_span_hours;
 static lv_span_t *s_span_colon;
 static lv_span_t *s_span_rest;
@@ -817,6 +819,7 @@ void clock_screen_set_analog_face(bool analog)
     lv_obj_align(date_label, LV_ALIGN_CENTER, 0, analog ? 181 : 99);
     if (analog) {
         lv_obj_add_flag(time_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ampm_label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
         // Circuit emblem and weather belong to the digital face — hide in analog.
         if (tech_logo)      lv_obj_add_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
@@ -828,6 +831,7 @@ void clock_screen_set_analog_face(bool analog)
         update_analog_clock(&t);
     } else {
         lv_obj_clear_flag(time_label, LV_OBJ_FLAG_HIDDEN);
+        if(clock_12h&&clock_show_ampm)lv_obj_clear_flag(ampm_label,LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(analog_container, LV_OBJ_FLAG_HIDDEN);
         if (tech_logo)      lv_obj_clear_flag(tech_logo,      LV_OBJ_FLAG_HIDDEN);
         if (weather_widget) lv_obj_clear_flag(weather_widget, LV_OBJ_FLAG_HIDDEN);
@@ -1133,7 +1137,6 @@ static void resize_clock_text()
                  | (clock_show_ampm  ? 0x2 : 0)
                  | (clock_show_secs  ? 0x1 : 0);
     static uint32_t s_cached_key   = 0;
-    static int      s_cached_scale = LV_SCALE_NONE;
     if (key == s_cached_key) {
         // Same format + width as last call — scale and transform pivot
         // are still correct; the only thing that may have changed is the
@@ -1149,6 +1152,8 @@ static void resize_clock_text()
     // the live string keeps the scale stable as the seconds tick —
     // Montserrat's "1" is narrower than "8", so a literal measurement
     // would jiggle slightly each second.
+    // Retain the previous scale allowance for AM/PM, even though it is
+    // now a separate label, so the existing digit size is unchanged.
     const char *ref;
     if (clock_12h) {
         if      (clock_show_secs && clock_show_ampm) ref = "00:00:00 PM";
@@ -1168,7 +1173,7 @@ static void resize_clock_text()
     int scale = (LV_SCALE_NONE * usable_w) / natural_w;
     if (scale < CLOCK_TEXT_MIN_SCALE) scale = CLOCK_TEXT_MIN_SCALE;
     if (scale > CLOCK_TEXT_MAX_SCALE) scale = CLOCK_TEXT_MAX_SCALE;
-    s_cached_scale = scale;
+    clock_text_scale = scale;
 
     // Centre-pivot the transform so the visible centre doesn't drift —
     // the default pivot is the object's top-left and would push the time
@@ -1196,14 +1201,9 @@ static void update_clock()
         if (clock_12h) {
             int h = t.tm_hour % 12;
             if (h == 0) h = 12;
-            const char *ap = t.tm_hour < 12 ? "AM" : "PM";
             snprintf(hours_buf, sizeof(hours_buf), "%d", h);
-            if (clock_show_secs && clock_show_ampm)
-                snprintf(rest_buf, sizeof(rest_buf), "%02d:%02d %s", t.tm_min, t.tm_sec, ap);
-            else if (clock_show_secs)
+            if (clock_show_secs)
                 snprintf(rest_buf, sizeof(rest_buf), "%02d:%02d", t.tm_min, t.tm_sec);
-            else if (clock_show_ampm)
-                snprintf(rest_buf, sizeof(rest_buf), "%02d %s", t.tm_min, ap);
             else
                 snprintf(rest_buf, sizeof(rest_buf), "%02d", t.tm_min);
         } else {
@@ -1223,6 +1223,17 @@ static void update_clock()
                                 (clock_show_secs || s_colon_on) ? lv_color_white() : lv_color_black());
         lv_obj_invalidate(time_label);
         resize_clock_text();
+        // Keep the digit group centred on the screen, not the combined
+        // time and period. The independent smaller suffix follows its edge.
+        if(clock_12h&&clock_show_ampm){
+            const char* ap=t.tm_hour<12?"AM":"PM";
+            if(strcmp(lv_label_get_text(ampm_label),ap))lv_label_set_text(ampm_label,ap);
+            char digits[24];snprintf(digits,sizeof(digits),"%s:%s",hours_buf,rest_buf);
+            lv_point_t size{};lv_text_get_size(&size,digits,&lv_font_montserrat_clock_96,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            const int right=(size.x*clock_text_scale)/(2*LV_SCALE_NONE);
+            lv_obj_align(ampm_label,LV_ALIGN_CENTER,right+8+20,48);
+            lv_obj_clear_flag(ampm_label,LV_OBJ_FLAG_HIDDEN);
+        }else lv_obj_add_flag(ampm_label,LV_OBJ_FLAG_HIDDEN);
     }
 
 
@@ -1235,7 +1246,8 @@ static void update_clock()
         const char* gps=weather_gps_status_text();
         weather_format_conditions(w,conditions,sizeof(conditions));
         snprintf(line,sizeof(line),LV_SYMBOL_REFRESH " %s",conditions);
-        if(!w.valid&&strcmp(state,"OK")&&strcmp(state,"Cached")&&strcmp(state,"Tap to refresh")&&strcmp(state,"Forecast unavailable"))
+        const bool display_error=!w.valid&&strcmp(state,"OK")&&strcmp(state,"Cached")&&strcmp(state,"Tap to refresh")&&strcmp(state,"Forecast unavailable");
+        if(display_error)
             snprintf(insight,sizeof(insight),"%s",state);
         else weather_format_insight(w,insight,sizeof(insight));
         weather_format_reading_age(w,age,sizeof(age));
@@ -1248,6 +1260,19 @@ static void update_clock()
         const lv_font_t* font=text_size.x>350?&lv_font_montserrat_14:&lv_font_montserrat_16;
         if(lv_obj_get_style_text_font(weather_label,LV_PART_MAIN)!=font)
             lv_obj_set_style_text_font(weather_label,font,LV_PART_MAIN);
+        lv_text_get_size(&text_size,insight,&lv_font_montserrat_16,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+        const lv_font_t* outlook_font=text_size.x>350?&lv_font_montserrat_14:&lv_font_montserrat_16;
+        if(outlook_font==&lv_font_montserrat_14){
+            lv_text_get_size(&text_size,insight,outlook_font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            // Preserve entire meaningful groups on a narrow line instead
+            // of clipping the timing marker. Error messages use ellipsis.
+            for(size_t budget=40;!display_error&&text_size.x>350&&budget>=24;budget-=4){
+                weather_format_insight(w,insight,budget);
+                lv_text_get_size(&text_size,insight,outlook_font,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+            }
+        }
+        if(lv_obj_get_style_text_font(weather_insight,LV_PART_MAIN)!=outlook_font)
+            lv_obj_set_style_text_font(weather_insight,outlook_font,LV_PART_MAIN);
         if(strcmp(lv_label_get_text(weather_label),line))lv_label_set_text(weather_label,line);
         if(strcmp(lv_label_get_text(weather_insight),insight))lv_label_set_text(weather_insight,insight);
         if(strcmp(lv_label_get_text(weather_reading),reading))lv_label_set_text(weather_reading,reading);
@@ -1653,6 +1678,15 @@ void setup()
     s_span_rest = lv_spangroup_new_span(time_label);
     lv_span_set_text(s_span_rest, "00");
 
+    ampm_label=lv_label_create(clock_screen);
+    lv_obj_set_width(ampm_label,40);
+    lv_obj_set_style_text_align(ampm_label,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
+    lv_obj_set_style_text_font(ampm_label,&lv_font_montserrat_20,LV_PART_MAIN);
+    lv_obj_set_style_text_color(ampm_label,lv_color_white(),LV_PART_MAIN);
+    lv_label_set_text(ampm_label,"AM");
+    lv_obj_clear_flag(ampm_label,LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(ampm_label,LV_OBJ_FLAG_HIDDEN);
+
     date_label = lv_label_create(clock_screen);
     lv_obj_set_style_text_color(date_label, lv_color_make(0xAA, 0xAA, 0xAA), LV_PART_MAIN);
     lv_obj_set_style_text_font(date_label, &lv_font_montserrat_24, LV_PART_MAIN);
@@ -1689,7 +1723,7 @@ void setup()
     lv_obj_set_style_text_font(weather_insight,&lv_font_montserrat_16,LV_PART_MAIN);
     lv_obj_set_style_text_color(weather_insight,lv_color_make(0xBC,0xD1,0xD6),LV_PART_MAIN);
     lv_obj_set_style_text_align(weather_insight,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
-    lv_label_set_long_mode(weather_insight,LV_LABEL_LONG_CLIP);
+    lv_label_set_long_mode(weather_insight,LV_LABEL_LONG_DOT);
     lv_label_set_text(weather_insight,"Tap to refresh");
     lv_obj_align(weather_insight,LV_ALIGN_TOP_MID,0,27);
     lv_obj_clear_flag(weather_insight,LV_OBJ_FLAG_CLICKABLE);

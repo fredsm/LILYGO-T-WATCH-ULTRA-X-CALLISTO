@@ -346,7 +346,7 @@ void motion_test_cancel(){
 void motion_test_start(){
     if(probe!=Probe::Off)return;
     if(idle){stats.test_result="Wake with touch before testing";return;}
-    if(!enabled){stats.test_result="Enable Motion Screen On first";return;}
+    if(!enabled){stats.test_result="Enable Motion Wake first";return;}
     if(first_candidate>=4){stats.test_result="No sources left. Reset to retry";return;}
     probe=Probe::Baseline;probe_at=millis();
     stats.test_event_ms=UINT32_MAX;

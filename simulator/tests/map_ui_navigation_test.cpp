@@ -7,6 +7,11 @@
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
 #include "../../src/power_manager.h"
+#include "../../src/motion_wake.h"
+#include "../../src/map_search_builder.h"
+#include "../../src/storage_manager.h"
+#include "SD.h"
+#include "watch_gsi2_fixture.hpp"
 #include <lvgl.h>
 #include <array>
 #include <cstdio>
@@ -28,26 +33,41 @@ static lv_obj_t* control_at(int x,int y){
     }return nullptr;
 }
 static bool menu(){auto* b=control_at(maps::menu_art::x+20,maps::menu_art::y+20);if(!b)return false;lv_obj_send_event(b,LV_EVENT_CLICKED,nullptr);pump();return label(lv_screen_active(),"MAPS MENU");}
+static bool dropdown_colors(lv_obj_t* d){
+    if(!d||!lv_obj_check_type(d,&lv_dropdown_class))return false;
+    const auto text=lv_color_to_u32(lv_color_hex(0xF1F6FA)),bg=lv_color_to_u32(lv_color_hex(0x152B39));
+    if(lv_color_to_u32(lv_obj_get_style_text_color(d,LV_PART_MAIN))!=text||lv_color_to_u32(lv_obj_get_style_bg_color(d,LV_PART_MAIN))!=bg)return false;
+    lv_dropdown_open(d);pump();auto* list=lv_dropdown_get_list(d);
+    const bool ok=list&&lv_color_to_u32(lv_obj_get_style_text_color(list,LV_PART_MAIN))==text&&
+        lv_color_to_u32(lv_obj_get_style_bg_color(list,LV_PART_MAIN))==bg&&
+        lv_color_to_u32(lv_obj_get_style_text_color(list,LV_PART_SELECTED))==text&&
+        lv_color_to_u32(lv_obj_get_style_bg_color(list,LV_PART_SELECTED))==lv_color_to_u32(lv_color_hex(0x20634E));
+    lv_dropdown_close(d);pump();return ok;
+}
 int main(){
     lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
     sim::initialize_screens(sim::create_clock());power_init();map_screen_show_gps();pump();
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Search"));
-    // A recessed 52 px control remains fully tappable; about 30% of the
-    // original disk is clipped, including the lower-right concave edge.
+    // The button retains its exact position and normal circular style.
     using namespace maps::menu_art;
-    unsigned alpha=0,outer_samples=0;
-    for(int py=0;py<size;++py)for(int px=0;px<size;++px){
-        alpha+=fill[py*size+px];
-        for(int j=0;j<4;++j)for(int i=0;i<4;++i)outer_samples+=outer(px*8+2*i+1,py*8+2*j+1);
-    }
-    const double visible_fraction=double(alpha)*16/(255.0*outer_samples);
-    CHECK(visible_fraction>0.68&&visible_fraction<0.72);
-    CHECK(fill[20*size+20]==255&&fill[42*size+42]==0);
     auto* recessed=control_at(x+20,y+20);CHECK(recessed&&control_at(x+42,y+42)==recessed);
     lv_area_t bounds;lv_obj_get_coords(recessed,&bounds);
     CHECK(bounds.x1==x&&bounds.y1==y&&bounds.x2==x+size-1&&bounds.y2==y+size-1);
+    CHECK(lv_obj_get_style_radius(recessed,LV_PART_MAIN)==size/2);
+    CHECK(lv_obj_get_style_bg_opa(recessed,LV_PART_MAIN)==LV_OPA_30);
+    auto* icon=lv_obj_get_child(recessed,0);CHECK(icon);lv_area_t icon_bounds;lv_obj_get_coords(icon,&icon_bounds);
+    CHECK(icon_bounds.x1+icon_bounds.x2==bounds.x1+bounds.x2&&icon_bounds.y1+icon_bounds.y2==bounds.y1+bounds.y2);
+    power_set_save_enabled(false);clock_screen_set_motion_wake(true);
+    auto* map=lv_screen_active();
+    screenoff();pump();CHECK(power_motion_wake(lv_tick_get())&&lv_screen_active()==map);
+    screenoff();pump();CHECK(power_touch_wake(lv_tick_get())&&lv_screen_active()==map);
+    screenoff();power_button_down(lv_tick_get());power_button_up(lv_tick_get());CHECK(!power_allow_click()&&lv_screen_active()==map);
+    screenoff();CHECK(power_back_button_down(lv_tick_get()));power_back_button_up(lv_tick_get());CHECK(lv_screen_active()==map);
+    power_set_save_enabled(true);screenoff();CHECK(power_motion_wake(lv_tick_get())&&!power_motion_glance()&&lv_screen_active()==map);
+    power_set_save_enabled(false);
+    pump();
     CHECK(menu());CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
     CHECK(click("Layers")&&label(lv_screen_active(),"LAYERS"));
     CHECK(click("Buildings")&&click("Cancel"));
@@ -94,6 +114,7 @@ int main(){
         if(lv_obj_check_type(child,&lv_dropdown_class)){source_filter=child;break;}
     }
     CHECK(source_filter&&lv_dropdown_get_selected(source_filter)==0);
+    CHECK(dropdown_colors(source_filter));
     CHECK(!std::strcmp(lv_dropdown_get_options(source_filter),"All sources\nPersonal\nMap data\nImported\nOnline only"));
     CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
     CHECK(menu()&&click("Map Manager"));
@@ -101,6 +122,9 @@ int main(){
     CHECK(label(lv_screen_active(),"Download Map Data")&&label(lv_screen_active(),"Index Manager"));
     CHECK(!label(lv_screen_active(),"Map Provider")&&!label(lv_screen_active(),"Search Provider")&&!label(lv_screen_active(),"Routing Provider"));
     CHECK(click("Providers")&&click("Map Provider"));
+    lv_obj_t* provider_dropdown=nullptr;auto* provider_screen=lv_screen_active();
+    for(unsigned i=0;i<lv_obj_get_child_count(provider_screen);++i){auto* child=lv_obj_get_child(provider_screen,i);if(lv_obj_check_type(child,&lv_dropdown_class)){provider_dropdown=child;break;}}
+    CHECK(dropdown_colors(provider_dropdown));
     CHECK(label(lv_screen_active(),"Edit HTTPS URL")&&!label(lv_screen_active(),"Clear downloaded tile cache"));
     CHECK(click("Advanced map settings")&&label(lv_screen_active(),"Clear downloaded tile cache")&&!label(lv_screen_active(),"Edit HTTPS URL"));
     CHECK(click("Clear downloaded tile cache")&&label(lv_screen_active(),"Confirm clear cache"));
@@ -111,5 +135,14 @@ int main(){
     CHECK(click("Back to Providers")&&click("Back to Map Manager"));
     CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
     sim::show_home();pump();CHECK(!map_screen_is_active());map_screen_show_gps();pump();CHECK(menu());CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
+    // Even with no queued SD job between committed steps, the background
+    // index builder must prevent CPU sleep and finish with the display off.
+    const char* source="/maps/mapsdata/background-test.pmtiles";
+    {StorageAccess lease;CHECK(bool(lease));auto f=SD.open(source,FILE_WRITE);CHECK(f&&f.write(pmtiles_gsi2_fixture,sizeof(pmtiles_gsi2_fixture))==sizeof(pmtiles_gsi2_fixture));f.close();}
+    CHECK(maps::search_build_start(source));screenoff();power_set_save_enabled(true);
+    lightsleep();CHECK(!power_is_asleep()&&(power_lifecycle_stats().blockers&BlockStorage));
+    for(unsigned i=0;i<40&&maps::search_build_running();++i)pump();
+    CHECK(power_screen_off()&&maps::search_build_progress().phase==maps::SearchBuildPhase::Complete);
+    screenon();power_set_save_enabled(false);CHECK(map_screen_is_active());
     return 0;
 }

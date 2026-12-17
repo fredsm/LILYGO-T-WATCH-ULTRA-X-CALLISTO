@@ -57,9 +57,74 @@ bool dates(Slice s,int32_t& first){
     }
     return true;
 }
-const char* when(unsigned n){return n==1?"tomorrow":n==2?"in 2 days":"in 3 days";}
 bool snow(int c){return (c>=71&&c<=77)||c==85||c==86;}
 bool icing(int c){return c==56||c==57||c==66||c==67;}
+
+// One compact signal per day: hazards take precedence over comfort, then
+// consecutive days are compared for meaningful temperature changes.
+enum class Outlook:uint8_t {Nice,Warm,Cool,ColdNight,Hot,Dry,Warmer,Colder,WarmerNight,ColderNight,
+    RainChance,Rain,Wind,Freeze,Snow,Ice,Storm};
+bool hazard(Outlook k){return k>=Outlook::RainChance;}
+bool wet(Outlook k){return k==Outlook::RainChance||k==Outlook::Rain||k==Outlook::Snow||k==Outlook::Ice||k==Outlook::Storm;}
+bool transition(Outlook k){return k==Outlook::Dry||k==Outlook::Warmer||k==Outlook::Colder||k==Outlook::WarmerNight||k==Outlook::ColderNight;}
+Outlook day_outlook(const WeatherDay& d){
+    if(d.code>=95)return Outlook::Storm;
+    if(icing(d.code))return Outlook::Ice;
+    if(snow(d.code))return Outlook::Snow;
+    if(d.low_c<=0)return Outlook::Freeze;
+    if(d.gust_kmh>=60)return Outlook::Wind;
+    const bool rainy=(d.code>=51&&d.code<=55)||(d.code>=61&&d.code<=65)||(d.code>=80&&d.code<=82);
+    if((d.rain_mm>=0.1f||rainy)&&d.precip_pct>=60)return Outlook::Rain;
+    if(rainy||(d.rain_mm>=0.1f&&d.precip_pct>=40))return Outlook::RainChance;
+    if(d.high_c>=30)return Outlook::Hot;
+    if(d.low_c<5)return Outlook::ColdNight;
+    if(d.high_c<10)return Outlook::Cool;
+    if(d.high_c<=25)return Outlook::Nice;
+    return Outlook::Warm;
+}
+Outlook compare_day(const WeatherDay& previous,const WeatherDay& current){
+    const auto before=day_outlook(previous),after=day_outlook(current);
+    if(hazard(after))return after;
+    // A new hot day or cold night deserves its own signal. Otherwise weigh
+    // the largest adjacent-day swing, including overnight temperatures.
+    if((after==Outlook::Hot||after==Outlook::ColdNight)&&after!=before)return after;
+    const float high=current.high_c-previous.high_c,low=current.low_c-previous.low_c;
+    if(fabsf(high)>=5&&fabsf(high)>=fabsf(low))return high>0?Outlook::Warmer:Outlook::Colder;
+    if(fabsf(low)>=5)return low>0?Outlook::WarmerNight:Outlook::ColderNight;
+    if(wet(before))return Outlook::Dry;
+    return after;
+}
+unsigned rank(Outlook k){
+    switch(k){
+        case Outlook::Storm:return 100;case Outlook::Ice:return 96;case Outlook::Snow:return 94;
+        case Outlook::Freeze:return 92;case Outlook::Wind:return 88;case Outlook::Rain:return 84;
+        case Outlook::RainChance:return 72;case Outlook::Hot:return 68;case Outlook::ColdNight:return 64;
+        case Outlook::Warmer:case Outlook::Colder:case Outlook::WarmerNight:case Outlook::ColderNight:return 60;
+        case Outlook::Dry:return 45;default:return 20;
+    }
+}
+const char* wording(Outlook k,bool compact,bool plural){
+    switch(k){
+        case Outlook::Nice:return "Nice";case Outlook::Warm:return "Warm";case Outlook::Cool:return "Cool";
+        case Outlook::ColdNight:return plural?"Cold nights":"Cold night";case Outlook::Hot:return "Hot";
+        case Outlook::Dry:return "Drier";case Outlook::Warmer:return "Warmer";case Outlook::Colder:return "Colder";
+        case Outlook::WarmerNight:return plural?"Milder nights":"Milder night";
+        case Outlook::ColderNight:return plural?"Colder nights":"Colder night";
+        case Outlook::RainChance:return compact?"Rain?":"Rain chance";case Outlook::Rain:return "Rain";
+        case Outlook::Wind:return compact?"Windy":"Strong wind";case Outlook::Freeze:return "Freeze";
+        case Outlook::Snow:return "Snow";case Outlook::Ice:return "Ice";case Outlook::Storm:return "Storms";
+    }return "";
+}
+struct Group {Outlook kind;unsigned first,last;};
+void phrase(const Group& g,bool compact,char* out,size_t capacity){
+    const auto* word=wording(g.kind,compact,g.first!=g.last);
+    if(g.first==0&&g.last==0&&g.kind==Outlook::ColdNight){snprintf(out,capacity,"Cold tonight");return;}
+    if(g.first==0&&g.last==2){snprintf(out,capacity,"%s all 3 days",word);return;}
+    if(g.first==1&&g.last==2){snprintf(out,capacity,"%s next 2 days",word);return;}
+    if(g.first==0&&g.last==1){snprintf(out,capacity,"%s today & %s",word,compact?"+1":"tomorrow");return;}
+    if(!g.first)snprintf(out,capacity,"%s today",word);
+    else snprintf(out,capacity,"%s (+%u)",word,g.first);
+}
 }
 bool weather_parse_response(const char* json,WeatherSample& out){
     out=WeatherSample{};if(!json)return false;
@@ -105,28 +170,49 @@ void weather_format_insight(const WeatherSample& s,char* out,size_t capacity){
     auto show=[&](const char* str){snprintf(out,capacity,"%s",str);};
     if(!s.valid){show("Tap to refresh");return;}
     if(!s.age_known||s.age_ms>=86400000u){show("Refresh for fresh outlook");return;}
-    if(!s.forecast_valid||s.today_index<0||s.today_index>=int(WEATHER_DAYS)-1){show("Forecast unavailable");return;}
-    const unsigned today=unsigned(s.today_index), n=WEATHER_DAYS-today-1;
-    // Priority: significant hazards before ordinary rain or temperature trends.
-    for(unsigned priority=0;priority<7;++priority)for(unsigned i=1;i<=n;++i){
-        const auto& d=s.days[today+i];const char* message=nullptr;
-        switch(priority){
-            case 0:if(d.code>=95)message="Storms possible";break;
-            case 1:if(icing(d.code))message="Freezing rain";else if(snow(d.code))message="Snow possible";break;
-            case 2:if(d.gust_kmh>=60)message="Strong wind gusts";break;
-            case 3:if(d.low_c<=0)message="Freeze possible";break;
-            case 4:if(d.high_c>=35)message="High heat possible";break;
-            case 5:if(d.precip_pct>=60&&d.rain_mm>=0.1f)message="Rain likely";break;
-            case 6:if(d.precip_pct>=40&&d.rain_mm>=0.1f)message="Rain possible";break;
+    if(!s.forecast_valid||s.today_index<0||s.today_index>=int(WEATHER_DAYS)){show("Forecast unavailable");return;}
+    const unsigned today=unsigned(s.today_index), available=WEATHER_DAYS-today;
+    const unsigned days=available<3?available:3;
+    Group groups[3]={{day_outlook(s.days[today]),0,0}};unsigned count=1;
+    for(unsigned i=1;i<days;++i){
+        auto k=compare_day(s.days[today+i-1],s.days[today+i]);
+        // A new regime tomorrow that persists into day +2 should read as
+        // one event (e.g. warmer next 2 days), not an unrelated bland day.
+        if(i==2&&transition(groups[count-1].kind)&&!hazard(k)&&
+           day_outlook(s.days[today+i-1])==day_outlook(s.days[today+i])&&
+           fabsf(s.days[today+i].high_c-s.days[today+i-1].high_c)<5&&
+           fabsf(s.days[today+i].low_c-s.days[today+i-1].low_c)<5)k=groups[count-1].kind;
+        if(k==groups[count-1].kind)groups[count-1].last=i;
+        else if((k==Outlook::Rain||k==Outlook::RainChance)&&
+                (groups[count-1].kind==Outlook::Rain||groups[count-1].kind==Outlook::RainChance)){
+            // Similar precipitation across adjacent days, but don't turn a
+            // possible rain day into a certain one just because we group it.
+            groups[count-1].kind=Outlook::RainChance;groups[count-1].last=i;
         }
-        if(message){snprintf(out,capacity,"%s %s",message,when(i));return;}
+        else groups[count++]={k,i,i};
     }
-    float delta=s.days[today+1].high_c-s.days[today].high_c;
-    float trend=s.days[today+n].high_c-s.days[today].high_c;
-    if(n>=2&&fabsf(trend)>=4&&delta*trend>=0){snprintf(out,capacity,"%s over next %u days",trend>0?"Warmer":"Colder",n);return;}
-    if(fabsf(delta)>=4){snprintf(out,capacity,"%s tomorrow by %.0fC",delta>0?"Warmer":"Colder",fabsf(delta));return;}
-    bool dry=true;for(unsigned i=1;i<=n;++i)if(s.days[today+i].precip_pct>=30||s.days[today+i].rain_mm>=0.1f)dry=false;
-    if(dry)snprintf(out,capacity,"Dry outlook next %u day%s",n,n==1?"":"s");else show("Little temperature change");
+    // Try all informative groups in chronological order. If the single-line
+    // budget is tight, shorten wording, then omit the least useful group
+    // rather than cutting off the day marker or masking a severe hazard.
+    const size_t budget=capacity-1<44?capacity-1:44;
+    bool keep[3]={true,true,true};char parts[3][40]{};
+    for(unsigned pass=0;pass<4;++pass){
+        size_t total=0;unsigned included=0;
+        for(unsigned i=0;i<count;++i)if(keep[i]){
+            phrase(groups[i],pass>0,parts[i],sizeof(parts[i]));total+=strlen(parts[i])+(included++?3:0);
+        }
+        if(total<=budget&&included){
+            size_t used=0;out[0]=0;
+            for(unsigned i=0;i<count;++i)if(keep[i]){int n=snprintf(out+used,capacity-used,"%s%s",used?" | ":"",parts[i]);used+=size_t(n);}
+            return;
+        }
+        if(!pass)continue;
+        unsigned weakest=3,score=UINT_MAX;
+        for(unsigned i=0;i<count;++i)if(keep[i]){const unsigned value=rank(groups[i].kind)+(groups[i].first==0?8:0);if(value<=score){score=value;weakest=i;}}
+        if(included<=1){if(weakest<3)show(parts[weakest]);return;}
+        if(weakest<3)keep[weakest]=false;
+    }
+    show("Forecast available");
 }
 
 void weather_format_reading_age(const WeatherSample& s,char* out,size_t capacity){

@@ -49,6 +49,7 @@
 #include "audio_manager.h"
 #include "storage_manager.h"
 #include "map_tile_loader.h"
+#include "map_search_builder.h"
 #include "spi_bus_manager.h"
 #include "alarm.h"
 #include "status_cache.h"
@@ -862,11 +863,14 @@ static void resume_display(bool motion,uint32_t now) {
     if (!off || power_shutting_down()) return;
     motion_display_pending=motion;
     if(motion){motion_panel_start=millis();++motion_display_requests;}
-    glance=motion && save_enabled;
+    // An ordinary display timeout before Smart Power's idle deadline is
+    // still Awake. Restore the current tool in place; reserve the clock
+    // glance for actual Smart Power idle or the protected lock screen.
+    glance=motion && save_enabled && (pin_lock_active() || lifecycle.mode()==PowerMode::Saving ||
+        IdleSleepPolicy::due(now,last_activity,save_enabled,options.delay()));
     if(glance)glance_at=now;
-    // Switch while the display is still blank so a previously open tool
-    // cannot flash on wake. Locked motion shows the protected clock.
-    if(motion){
+    // Only a glance or locked motion switches to the protected clock.
+    if(motion&&(glance||pin_lock_active())){
         if(pin_lock_active())pin_lock_on_screenoff();
         else clock_screen_show();
     }
@@ -888,7 +892,12 @@ static void resume_display(bool motion,uint32_t now) {
 #ifdef TWATCH_SIMULATOR
     instance.setBrightness(settings_get_brightness());
 #endif
-    if(!glance)power_note_activity(now);
+    if(!glance){
+        const auto input=last_input;
+        power_note_activity(now);
+        // Motion lights the display but is not a deliberate PIN interaction.
+        if(motion)last_input=input;
+    }
 }
 
 void screenon(){
@@ -953,7 +962,9 @@ uint32_t idle_blockers(uint32_t* drivers=nullptr){
     // Check before suspending radio admission, never start it under guards.
     if(pending_ui_work() || api_client_schedule_due())blocked|=BlockJob;
     if(!audio_idle())blocked|=BlockAudio;
-    if(!storage_idle() || storage_needs_remount())blocked|=BlockStorage;
+    // A GSI2 build still owns its checkpoint pipeline between SD batches.
+    // Keep the CPU/storage available even if the queue is momentarily empty.
+    if(!storage_idle() || storage_needs_remount() || maps::search_build_running())blocked|=BlockStorage;
     if(usb_sd_is_running() || usb_sd_preparing() || usb_sd_stop_pending())blocked|=BlockUsb;
     if(webpanel_is_running() || radio_session_active()==RadioSession::Panel)blocked|=BlockPanel;
     if(webpanel_is_running() || radio_session_active()!=RadioSession::None)blocked|=BlockRadio;
@@ -1298,7 +1309,7 @@ void deepsleep(){
         lifecycle.begin_shutdown(now);requested=true;
         ble_link_reset();
         webpanel_stop();api_client_stop();
-        maps::stop_scope_index();storage_cancel_usb_handover();
+        maps::search_build_pause();maps::stop_scope_index();storage_cancel_usb_handover();
         diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
         if(shutdown_target==ShutdownTarget::Bootloader){
 #ifndef TWATCH_SIMULATOR
@@ -1785,7 +1796,7 @@ void power_tick(uint32_t now, bool check_idle) {
         auto blockers=idle_blockers(&drivers);
         if(blockers&BlockStorage){
             storage_release_image_cache();
-            if(storage_idle() && !storage_needs_remount())blockers&=~BlockStorage;
+            if(storage_idle() && !storage_needs_remount() && !maps::search_build_running())blockers&=~BlockStorage;
         }
         if(radio_control_driver_busy()){
             restore_idle();

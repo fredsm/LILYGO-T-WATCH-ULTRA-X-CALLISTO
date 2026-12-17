@@ -27,7 +27,7 @@ Extract the entire ZIP before running it. These checks use synthetic data only.
 | Lower brightness, toggle watch display off, then on | Watch dims/blanks; panel and physical buttons remain usable. |
 | Toggle GPS fix/satellite count with GPS enabled | Original GPS screen reflects the synthetic readings on its next refresh. |
 | Remove virtual SD, then reinsert it | Card-presence consumers see removal; virtual file reads/writes fail while absent. Existing in-memory contents remain after reinsertion. |
-| Press F10 in the watch window | Simulate motion. Enable Motion Screen On to show the watch face from a blank display or simulated light sleep. With Smart Power enabled, this lasts five seconds unless you interact. PIN lock remains active. Deep sleep ignores motion. |
+| Press F10 in the watch window | Simulate motion with Motion Wake enabled. Normal unlocked display blanking resumes the current tool; active Smart Power shows the clock for five seconds unless you interact. PIN lock remains active. Deep sleep ignores motion. |
 | Close hardware panel, press F6 in watch window | Watch continues; panel reopens. |
 | Open a message compose field and type | Text enters the original editor. Backspace edits, Enter confirms, Escape cancels without quitting. |
 | Run `onboarding.cmd` | Local-only onboarding appears after splash. Accept requires the checkbox, then opens the clock. No email field or keyboard; acceptance is session-only and nothing is sent. |

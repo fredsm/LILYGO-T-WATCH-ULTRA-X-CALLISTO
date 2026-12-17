@@ -574,7 +574,7 @@ void create() {
     label(body,"GPS SERVICE",true);gps=label(body,"");
     label(body,"AUDIO SERVICE",true);audio=label(body,"");
     label(body,"POWER LIFECYCLE",true);power=label(body,"");
-    label(body,"MOTION SCREEN ON",true);motion_report=label(body,"");
+    label(body,"MOTION WAKE",true);motion_report=label(body,"");
     label(body,"MEMORY",true);memory=label(body,"");
     auto* details=lv_button_create(body);lv_obj_set_size(details,lv_pct(100),44);
     auto* details_label=lv_label_create(details);lv_label_set_text(details_label,"Memory Details");lv_obj_center(details_label);

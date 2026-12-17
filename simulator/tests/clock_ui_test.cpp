@@ -9,6 +9,8 @@
 extern void clock_screen_show();
 extern void clock_screen_set_analog_face(bool);
 extern void clock_screen_set_12h(bool);
+extern void clock_screen_set_show_ampm(bool);
+extern void clock_screen_set_show_secs(bool);
 extern void clock_screen_set_show_day(bool);
 extern void clock_screen_set_show_date(bool);
 extern void clock_screen_get_local_time(struct tm*);
@@ -56,7 +58,7 @@ int main(){
  if(weather_get().valid)return 15;
  lv_obj_send_event(weather,LV_EVENT_PRESSED,nullptr);
  lv_obj_send_event(weather,LV_EVENT_SHORT_CLICKED,nullptr);pump();
- if(!weather_get().valid||!label_contains(weather,"Rain likely tomorrow")||
+ if(!weather_get().valid||!label_contains(weather,"Rain (+1)")||
     !label_contains(weather,"22C (15C/27C) H 55% 1013hPa P 20%")||!label_contains(weather,"Read: just now")||label_contains(weather,"GPS seeking"))return 16;
  // Check the LVGL font width including refresh icon (worst case negative temperature).
  auto* reading=lv_obj_get_child(weather,0);
@@ -66,6 +68,26 @@ int main(){
  if(size.x>lv_obj_get_width(reading)||font!=&lv_font_montserrat_16)return 17;
  lv_text_get_size(&size,worst,&lv_font_montserrat_14,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
  if(size.x>lv_obj_get_width(reading))return 18;
+ auto* outlook=lv_obj_get_child(weather,1);
+ lv_text_get_size(&size,lv_label_get_text(outlook),lv_obj_get_style_text_font(outlook,LV_PART_MAIN),0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+ if(size.x>lv_obj_get_width(outlook))return 19;
+ // Period is a separate smaller label; the digit group is centered with
+ // or without seconds and never contains the AM/PM text itself.
+ clock_screen_set_12h(true);clock_screen_set_show_ampm(true);clock_screen_set_show_secs(true);pump();
+ lv_obj_t* digits=nullptr;lv_obj_t* period=nullptr;
+ for(unsigned i=0;i<lv_obj_get_child_count(home);++i){auto* child=lv_obj_get_child(home,i);
+    if(lv_obj_check_type(child,&lv_spangroup_class))digits=child;
+    if(lv_obj_check_type(child,&lv_label_class)&&(!strcmp(lv_label_get_text(child),"AM")||!strcmp(lv_label_get_text(child),"PM")))period=child;
+ }
+ if(!digits||!period||lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN)||lv_obj_get_style_text_font(period,LV_PART_MAIN)!=&lv_font_montserrat_20)return 20;
+ const char* rest=lv_span_get_text(lv_spangroup_get_child(digits,2));
+ if(strstr(rest,"AM")||strstr(rest,"PM")||lv_spangroup_get_align(digits)!=LV_TEXT_ALIGN_CENTER)return 21;
+ lv_area_t digit_bounds,period_bounds;lv_obj_get_coords(digits,&digit_bounds);lv_obj_get_coords(period,&period_bounds);
+ if(digit_bounds.x1+digit_bounds.x2!=409||period_bounds.x1<=205||period_bounds.x2>=410)return 22;
+ clock_screen_set_show_ampm(false);pump();if(!lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN))return 23;
+ clock_screen_set_show_ampm(true);clock_screen_set_show_secs(false);pump();
+ if(lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN)||strlen(lv_span_get_text(lv_spangroup_get_child(digits,2)))!=2)return 24;
+ clock_screen_set_show_secs(true);
  struct tm now{};clock_screen_get_local_time(&now);
  char both[64],day[32],date[32];
  std::strftime(both,sizeof(both),"%A, %b %d, %Y",&now);
@@ -79,8 +101,8 @@ int main(){
  clock_screen_set_show_date(true);pump();
  if(!visible_label(home,date))return 13;
  clock_screen_set_show_day(true);pump();
- clock_screen_set_12h(false);pump();if(clock_screen_uses_12h())return 3;
- clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||!lv_obj_has_flag(weather,LV_OBJ_FLAG_HIDDEN)||!visible_label(home,both))return 4;
+ clock_screen_set_12h(false);pump();if(clock_screen_uses_12h()||!lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN))return 3;
+ clock_screen_set_analog_face(true);pump();if(!clock_screen_uses_12h()||!lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||!lv_obj_has_flag(weather,LV_OBJ_FLAG_HIDDEN)||!lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN)||!visible_label(home,both))return 4;
  clock_screen_set_analog_face(false);clock_screen_set_12h(true);pump();
  if(lv_obj_has_flag(art,LV_OBJ_FLAG_HIDDEN)||lv_obj_has_flag(weather,LV_OBJ_FLAG_HIDDEN)||label_contains(home,"DEF CON"))return 9;
  settings_screen_show();pump();if(lv_screen_active()==home)return 5;

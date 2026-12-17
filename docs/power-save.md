@@ -53,15 +53,19 @@ can be off and the connected station still uses minimum modem sleep.
   turning GPS off, or shutting down still stops it. Smart Power can suspend
   a manual-only GPS session under the conditions described in PM9 below.
 - Once blockers clear, use the existing explicit light sleep and wake paths.
-  Motion Screen On defaults to On. Motion restores a dimmed screen in place.
-  With Smart Power enabled, motion from a blank display shows the watch face
+  Motion Wake defaults to On. Motion restores a dimmed screen in place.
+  In active Smart Power, motion from a blank display shows the watch face
   for five seconds. The CPU runs to draw the clock. Motion leaves the PIN
   lock, inactivity deadlines and radio policies alone. A second movement
   does not extend the glance. After it ends, movement is ignored for 700 ms
   to avoid immediately relighting the screen. A touch or either button
   restores normal operation, subject to PIN checks. The first button press
   is consumed. Alerts can take over the display without extending PIN time.
-  With Smart Power disabled, motion retains the normal screen timeout.
+  In normal Awake mode (including before the enabled Smart Power delay),
+  motion, touch and button wake retain the unlocked current screen. Motion
+  restarts the display timeout without extending the PIN deadline. The
+  five-second clock glance remains the behavior in active Smart Power or
+  when the watch is locked with Smart Power enabled.
   After the Smart Power idle delay, the watch pauses the normal 10 Hz
   accelerometer stream and requests a BHI260AP motion event on GPIO8.
   Tilt detector 48 is preferred. Smart Power uses only interrupts even
@@ -78,7 +82,7 @@ can be off and the connected station still uses minimum modem sleep.
   If no interrupt is available and the sensor is cleanly stopped, Smart
   Power can sleep with the other wake sources. Motion cannot light the
   display in this state. The driver retries transient failures after 60
-  seconds when awake, without adding a timer wake. Motion Screen On Off
+  seconds when awake, without adding a timer wake. Motion Wake Off
   disables both sources. Deep sleep still has no motion wake source.
   USB power, imminent deadlines, peripheral activity and bus
   ownership can also prevent sleep. Check Power Lifecycle in Diagnostics.
@@ -354,7 +358,7 @@ Use Diagnostics > Motion Diagnostics on the watch. The test uses the same
 event source as Smart Power, with the CPU awake. It does not test EXT0 or
 the panel itself.
 
-1. Enable Motion Screen On. Start with the watch flat and the display on.
+1. Enable Motion Wake. Start with the watch flat and the display on.
    Tap Test interrupt and hold still for a second.
 2. When prompted, lift to 60-70 degrees from horizontal and hold briefly.
    Use the live tilt reading to practice beforehand. The eight-second
@@ -439,7 +443,7 @@ point to failed sleep calls. EXT0 and GPIO8 interrupts are counted separately
 because the digital ISR may not execute during RTC wake. A reset clears all
 these counters. Hardware results remain to be measured.
 
-## Motion Screen On validation
+## Motion Wake validation
 
 With Smart Power enabled, blank the display shortly before the idle
 deadline. Trigger motion. Confirm the watch enters saving on schedule
@@ -461,7 +465,7 @@ wakeups. Failed verification or three EXT0 wakes without intervening confirmed
 motion stop the event source and start a 60-second retry delay.
 A quiet watch alone never triggers recovery. Failed disarm blocks CPU sleep.
 
-In Diagnostics > Motion Screen On and Panel, compare counters before and
+In Diagnostics > Motion Wake and Panel, compare counters before and
 after an hour idle, then repeat with short rests between ten wrist raises.
 IRQ services count awake sensor service passes, including latched-line retries.
 GPIO wakes count EXT0 returns. Neither counter implies movement. Unconfirmed
@@ -481,7 +485,7 @@ Record current and false wake frequency before changing gesture thresholds.
 
 Test with Smart Power Save Mode off first. Blank the display from a tool, wait
 one second, then rotate the watch. Check the home screen with and without
-a PIN lock. Confirm a dimmed tool stays open and turning Motion Screen On off
+a PIN lock. Confirm a dimmed tool stays open and turning Motion Wake off
 prevents motion from lighting the display. Repeat on battery with Power
 Saving Mode on and other sleep blockers cleared. Verify a light sleep and
 wake in Diagnostics, then repeat with Power, Back and both locked and unlocked touch. Check

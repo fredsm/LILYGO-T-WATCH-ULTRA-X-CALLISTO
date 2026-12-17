@@ -51,7 +51,7 @@ connect to a network or start a scanner, mesh or advertisement.
   reconfiguring one another. Generic, Pager and mesh releases restore idle
   power policy. No RF capabilities or modulation limits are expanded.
 - GPS On retains its Manual lease during Smart Power suspension. A new tool
-  request or full wake restores a suspended receiver. Motion Screen On alone
+  request or full wake restores a suspended receiver. Motion Wake alone
   leaves it suspended. GPS On shares the receiver with Car Finder, maps, track logging,
   Meshtastic position sharing, ADS-B, surveys and time sync. Auto releases
   only that idle lease; Off cancels active GPS ownership and position sharing,

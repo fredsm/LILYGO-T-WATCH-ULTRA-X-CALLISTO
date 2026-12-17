@@ -235,7 +235,7 @@ int main() {
     lv_dropdown_set_selected(lock_dropdown,2);
     lv_obj_send_event(lock_dropdown,LV_EVENT_VALUE_CHANGED,nullptr);
     CHECK(power_get_autolock_timeout()==0);
-    auto* motion=find_action(lv_screen_active(),"Motion Screen On");
+    auto* motion=find_action(lv_screen_active(),"Motion Wake");
     // Motion has a value label before the switch.
     CHECK(motion && lv_obj_check_type(motion,&lv_label_class));
     auto* toggle=lv_obj_get_child(lv_obj_get_parent(motion),2);
@@ -250,7 +250,7 @@ int main() {
     CHECK(power_motion_wake(2) && lv_screen_active()==previous);
     CHECK(sim::hardware.watch.brightness()==settings_get_brightness());
     screenoff();CHECK(power_motion_wake(3));
-    CHECK(!power_screen_off() && lv_screen_active()==sim::create_clock());
+    CHECK(!power_screen_off() && lv_screen_active()==previous);
     settings_screen_show();
     auto* settings=lv_screen_active();
     auto* save=find_action(settings,"Smart Power");
@@ -354,9 +354,13 @@ int main() {
     power_note_activity(100);
     power_tick(60100);
     CHECK(power_motion_wake(899999));
-    CHECK(power_lifecycle_stats().motion_glance);
+    CHECK(!power_lifecycle_stats().motion_glance);
     power_tick(900099);
     CHECK(!power_screen_off() && power_mode()==PowerMode::Awake);
+    // Normal wake reset the activity deadline. Establish a new idle
+    // interval to exercise the active Smart Power path independently.
+    power_note_activity(100);
+    power_tick(60100);
     power_tick(900100);
     CHECK(power_mode()==PowerMode::Saving && radio_control_nfc_saving());
     CHECK(power_back_button_down(900101));power_back_button_up(900102);

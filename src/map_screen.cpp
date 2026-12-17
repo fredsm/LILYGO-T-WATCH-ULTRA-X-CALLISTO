@@ -1576,7 +1576,7 @@ static void icon_art(lv_obj_t* b,MapIcon icon,bool search_text=false){
     static const lv_point_precise_t horizontal[]={{4,12},{20,12}},vertical[]={{12,4},{12,20}};
     auto* box=lv_obj_create(b);lv_obj_remove_style_all(box);lv_obj_set_size(box,24,24);
     lv_obj_clear_flag(box,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
-    if(search_text)lv_obj_align(box,LV_ALIGN_LEFT_MID,10,0);else if(icon==MapIcon::Menu)lv_obj_set_pos(box,maps::menu_art::icon_x,maps::menu_art::icon_y);else lv_obj_center(box);
+    if(search_text)lv_obj_align(box,LV_ALIGN_LEFT_MID,10,0);else lv_obj_center(box);
     switch(icon){
         case MapIcon::Search:icon_line(box,lens,9);icon_line(box,handle,2);break;
         case MapIcon::Destination:icon_line(box,pin,8);icon_line(box,inner,5);break;
@@ -1595,21 +1595,6 @@ static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
     lv_obj_set_style_border_opa(b,LV_OPA_50,0);lv_obj_set_style_shadow_width(b,0,0);lv_obj_set_style_pad_all(b,0,0);
     lv_obj_clear_flag(b,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
-}
-static void draw_menu_notch(lv_event_t* e){
-    using namespace maps::menu_art;
-    static const lv_image_dsc_t masks[]={
-        {.header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_A8,.flags=0,.w=size,.h=size,.stride=size},
-         .data_size=uint32_t(fill.size()),.data=fill.data()},
-        {.header={.magic=LV_IMAGE_HEADER_MAGIC,.cf=LV_COLOR_FORMAT_A8,.flags=0,.w=size,.h=size,.stride=size},
-         .data_size=uint32_t(rim.size()),.data=rim.data()}
-    };
-    auto* button=static_cast<lv_obj_t*>(lv_event_get_target(e));lv_area_t area;lv_obj_get_coords(button,&area);
-    lv_draw_image_dsc_t d;lv_draw_image_dsc_init(&d);d.src=&masks[0];d.recolor=lv_color_hex(0x071825);d.recolor_opa=LV_OPA_COVER;
-    d.opa=lv_obj_has_state(button,LV_STATE_PRESSED)?LV_OPA_60:LV_OPA_30;
-    lv_draw_image(lv_event_get_layer(e),&d,&area);
-    d.src=&masks[1];d.recolor=lv_color_hex(0xB5DCE8);d.opa=LV_OPA_50;
-    lv_draw_image(lv_event_get_layer(e),&d,&area);
 }
 static void load_map_ui(){
     // Feature groups apply across all archives, independent of map profiles.
@@ -1979,9 +1964,6 @@ void map_screen_create()
     destination_btn=floating_button(324,38,42,42,[](lv_event_t*){open_destination();});icon_art(destination_btn,MapIcon::Destination);
     recentre_btn=floating_button(183,442,44,44,on_recentre);icon_art(recentre_btn,MapIcon::Recenter);
     menu_btn=floating_button(maps::menu_art::x,maps::menu_art::y,maps::menu_art::size,maps::menu_art::size,[](lv_event_t*){if(map_modal)map_modal_close();else open_map_menu();});
-    lv_obj_set_style_bg_opa(menu_btn,LV_OPA_TRANSP,0);lv_obj_set_style_bg_opa(menu_btn,LV_OPA_TRANSP,LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(menu_btn,0,0);
-    lv_obj_add_event_cb(menu_btn,draw_menu_notch,LV_EVENT_DRAW_MAIN,nullptr);
     icon_art(menu_btn,MapIcon::Menu);
     zoom_in_btn=floating_button(358,171,40,40,on_zoom_in);icon_art(zoom_in_btn,MapIcon::Plus);
     zoom_out_btn=floating_button(358,291,40,40,on_zoom_out);icon_art(zoom_out_btn,MapIcon::Minus);

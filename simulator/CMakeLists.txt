@@ -446,7 +446,9 @@ set(WATCH_GSI2_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/watch_gsi2_fixture.hpp")
 add_custom_command(OUTPUT "${WATCH_GSI2_FIXTURE}"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_gsi2_fixture.py" "${WATCH_GSI2_FIXTURE}"
     DEPENDS tests/watch_gsi2_fixture.py tests/test_pmtiles_search.py VERBATIM)
-add_executable(map_search_builder_test tests/map_search_builder_test.cpp "${WATCH_GSI2_FIXTURE}")
+add_custom_target(watch_gsi2_fixture DEPENDS "${WATCH_GSI2_FIXTURE}")
+add_executable(map_search_builder_test tests/map_search_builder_test.cpp)
+add_dependencies(map_search_builder_test watch_gsi2_fixture)
 target_include_directories(map_search_builder_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(map_search_builder_test PRIVATE simulator_ui)
 add_test(NAME map_onwatch_search_builder COMMAND map_search_builder_test)
@@ -497,5 +499,7 @@ if(TWATCH_DESKTOP)
 endif()
 
 add_executable(map_ui_navigation_test tests/map_ui_navigation_test.cpp)
+add_dependencies(map_ui_navigation_test watch_gsi2_fixture)
+target_include_directories(map_ui_navigation_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(map_ui_navigation_test PRIVATE simulator_ui)
 add_test(NAME map_ui_navigation COMMAND map_ui_navigation_test)

@@ -5,6 +5,7 @@
 #include "pmtiles_reader.h"
 #include "map_png_decoder.h"
 #include "storage_manager.h"
+#include <Arduino.h>
 #include <SD.h>
 #include <algorithm>
 #include <atomic>
@@ -66,9 +67,12 @@ bool cleanup(){for(auto p:work_paths)if(!remove_if(p))return false;return remove
 bool reserved_exists(){for(auto p:work_paths)if(SD.exists(p))return true;return SD.exists(checkpoints[0])||SD.exists(checkpoints[1]);}
 // Re-check header, root directory and head/tail samples of the archive. This
 // guards common replacements; the original must remain immutable until done.
-bool inspect(Archive& archive,pmtiles::Header& h,uint32_t& identity){uint8_t sample[127];if(!archive.read(0,sample,sizeof(sample))||!pmtiles::parse_header(sample,sizeof(sample),archive.size(),h)||h.tile_type!=1||h.internal_compression<1||h.internal_compression>2||h.tile_compression<1||h.tile_compression>2)return false;
+bool inspect(Archive& archive,pmtiles::Header& h,uint32_t& identity,bool* temporary=nullptr){uint8_t sample[127];if(!archive.read(0,sample,sizeof(sample))||!pmtiles::parse_header(sample,sizeof(sample),archive.size(),h)||h.tile_type!=1||h.internal_compression<1||h.internal_compression>2||h.tile_compression<1||h.tile_compression>2)return false;
     identity=hash(seed,sample,sizeof(sample));if(!archive.read(archive.size()-sizeof(sample),sample,sizeof(sample)))return false;identity=hash(identity,sample,sizeof(sample));
-    auto* root=static_cast<uint8_t*>(storage_allocate(h.root.length));if(!root)return false;bool ok=archive.read(h.root.offset,root,h.root.length);if(ok)identity=hash(identity,root,h.root.length);std::free(root);return ok;}
+    // The same source fingerprint, streamed with a small PSRAM buffer.
+    // Avoid allocating the entire root directory just to hash it.
+    constexpr size_t chunk=4096;auto* root=static_cast<uint8_t*>(storage_allocate(chunk));if(!root){if(temporary)*temporary=true;return false;}
+    bool ok=true;for(uint64_t pos=0;pos<h.root.length;){size_t n=size_t(std::min<uint64_t>(chunk,h.root.length-pos));if(!archive.read(h.root.offset+pos,root,n)){ok=false;break;}identity=hash(identity,root,n);pos+=n;}std::free(root);return ok;}
 struct Bytes{uint8_t* p=nullptr;size_t size=0;~Bytes(){std::free(p);}};
 TileStatus read_payload(Archive& a,pmtiles::Range range,uint8_t compression,size_t limit,Bytes& result){
     if(!range.length||range.length>limit)return TileStatus::Invalid;auto* raw=static_cast<uint8_t*>(storage_allocate(range.length));if(!raw)return TileStatus::Retry;
@@ -96,7 +100,7 @@ bool word(unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c
 bool token_ok(const char* key){auto* end=static_cast<const char*>(std::memchr(key,0,search_token_bytes));if(!end||end==key)return false;for(auto* p=key;p<end;++p)if(!word(*p)||lower(*p)!=uint8_t(*p))return false;for(auto* p=end;p<key+search_token_bytes;++p)if(*p)return false;return true;}
 bool raw_ok(const Raw& r,uint32_t records){return r.id<records&&token_ok(r.word)&&r.crc==hnum(hash(seed,r.word,sizeof(r.word)),r.id);}
 bool less_raw(const Raw& a,const Raw& b){int c=std::memcmp(a.word,b.word,sizeof(a.word));return c<0||(!c&&a.id<b.id);}
-struct Writer{State& s;FileGuard records,directory,posts;char (*words)[search_token_bytes]=nullptr;SearchHit* recent=nullptr;unsigned recent_count=0,seen=0,done=0;bool limited=false,failed=false;
+struct Writer{State& s;FileGuard records,directory,posts;char (*words)[search_token_bytes]=nullptr;SearchHit* recent=nullptr;unsigned recent_count=0,seen=0,done=0;bool limited=false;const char* failure=nullptr;
     explicit Writer(State& state):s(state){}~Writer(){std::free(words);std::free(recent);}
     bool open(){records.f=update(blob_path,s.blob);directory.f=update(dir_path,s.records*search_directory_bytes);posts.f=update(raw_path,s.raw*sizeof(Raw));words=static_cast<char(*)[search_token_bytes]>(storage_allocate(112*search_token_bytes));recent=static_cast<SearchHit*>(storage_allocate(scan_batch*sizeof(SearchHit)));return records.f&&directory.f&&posts.f&&words&&recent;}
     bool flush(){records.f.flush();directory.f.flush();posts.f.flush();return records.f.size()>=s.blob&&directory.f.size()>=uint64_t(s.records)*search_directory_bytes&&posts.f.size()>=uint64_t(s.raw)*sizeof(Raw);}
@@ -107,24 +111,30 @@ bool duplicate(const SearchHit& a,const SearchHit& b){int g=grid(a.kind);return 
 bool append_hit(const SearchHit& hit,void* arg){auto& w=*static_cast<Writer*>(arg);if(w.seen++<w.s.tile_skip)return true;if(w.done>=scan_batch){w.limited=true;return false;}++w.done;
     for(unsigned i=0;i<w.recent_count;++i)if(duplicate(w.recent[i],hit))return true;
     unsigned count=0;const char* fields[]={hit.location.name,hit.address,hit.category};
-    for(auto p:fields)while(*p){while(*p&&!word(*p))++p;if(!*p)break;char key[search_token_bytes]{};unsigned n=0;while(*p&&word(*p)){if(n<search_token_bytes-1)key[n++]=char(lower(*p));++p;}bool dupe=false;for(unsigned i=0;i<count;++i)if(!std::strcmp(key,w.words[i])){dupe=true;break;}if(!dupe){if(count==112){w.failed=true;return false;}std::memcpy(w.words[count++],key,sizeof(key));}}
-    if(!count)return true;auto& s=w.s;if(s.records>=search_record_limit||count>search_posting_limit-s.raw){w.failed=true;return false;}
+    for(auto p:fields)while(*p){while(*p&&!word(*p))++p;if(!*p)break;char key[search_token_bytes]{};unsigned n=0;while(*p&&word(*p)){if(n<search_token_bytes-1)key[n++]=char(lower(*p));++p;}bool dupe=false;for(unsigned i=0;i<count;++i)if(!std::strcmp(key,w.words[i])){dupe=true;break;}if(!dupe){if(count==112){w.failure="Search record token capacity exceeded; checkpoint retained.";return false;}std::memcpy(w.words[count++],key,sizeof(key));}}
+    if(!count)return true;auto& s=w.s;if(s.records>=search_record_limit||count>search_posting_limit-s.raw){w.failure="Search index capacity reached; use a smaller region.";return false;}
     uint8_t record[search_max_record_bytes]{},d[search_directory_bytes]{};put32(record,uint32_t(hit.location.point.lat_e7));put32(record+4,uint32_t(hit.location.point.lon_e7));record[8]=uint8_t(hit.kind);size_t n=12;
     for(unsigned i=0;i<3;++i){size_t len=std::strlen(fields[i]);record[9+i]=uint8_t(len);std::memcpy(record+n,fields[i],len);n+=len;}
     put32(d,s.blob);put32(d+4,n);put32(d+8,hash(hnum(hash(seed,d,8),s.records),record,n));
-    if(!write_exact(w.records.f,record,n)||!write_exact(w.directory.f,d,sizeof(d))){w.failed=true;return false;}
-    for(unsigned i=0;i<count;++i){Raw p{};std::memcpy(p.word,w.words[i],sizeof(p.word));p.id=s.records;p.crc=hnum(hash(seed,p.word,sizeof(p.word)),p.id);if(!write_exact(w.posts.f,&p,sizeof(p))){w.failed=true;return false;}}
+    if(!write_exact(w.records.f,record,n)||!write_exact(w.directory.f,d,sizeof(d))){w.failure="SD spool write failed; check available space. Checkpoint retained.";return false;}
+    for(unsigned i=0;i<count;++i){Raw p{};std::memcpy(p.word,w.words[i],sizeof(p.word));p.id=s.records;p.crc=hnum(hash(seed,p.word,sizeof(p.word)),p.id);if(!write_exact(w.posts.f,&p,sizeof(p))){w.failure="SD spool write failed; check available space. Checkpoint retained.";return false;}}
     s.blob+=n;s.raw+=count;++s.records;new(w.recent+w.recent_count++) SearchHit(hit);return true;
 }
-TileStatus extract_step(State& s,ArchiveValidation& source_validation){Archive a;pmtiles::Header h{};uint32_t identity=0;if(!a.open_path(s.source,&source_validation)||!inspect(a,h,identity)||a.size()!=s.size||identity!=s.identity)return TileStatus::Invalid;
+TileStatus extract_step(State& s,ArchiveValidation& source_validation,const char*& failure){Archive a;pmtiles::Header h{};uint32_t identity=0;bool temporary=false;
+    failure="Source unreadable or changed; checkpoint retained.";if(!a.open_path(s.source,&source_validation)||!inspect(a,h,identity,&temporary)||a.size()!=s.size||identity!=s.identity)return temporary?TileStatus::Retry:TileStatus::Invalid;
+    failure="PMTiles directory invalid or exceeds builder limits; checkpoint retained.";
     Located tile{};auto st=previous_tile(a,h,h.root,base(h.min_zoom),base(h.max_zoom+1),s.cursor,1,tile);
     if(st==TileStatus::Missing){s.phase=Phase::Sort;s.pos=0;return TileStatus::Ready;}if(st!=TileStatus::Ready)return st;
-    if(s.tiles>=5000000)return TileStatus::Invalid;
+    if(s.tiles>=5000000){failure="5 million tile limit reached; use a smaller region.";return TileStatus::Invalid;}
+    failure="Tile unreadable or exceeds decoder limit; checkpoint retained.";
     Bytes bytes;st=read_payload(a,tile.payload,h.tile_compression,max_png_bytes,bytes);if(st!=TileStatus::Ready)return st;a.close();
     if(!bytes.size){s.tile_skip=0;s.cursor=tile.id;++s.tiles;return TileStatus::Ready;}
     int z,x,y;if(!pmtiles::tile_coordinates(tile.id,z,x,y))return TileStatus::Invalid;
     Writer writer(s);if(!writer.open())return TileStatus::Retry;
-    bool ok=extract_search_tile(bytes.p,bytes.size,{z,x,y},append_hit,&writer);if(writer.failed||(!ok&&!writer.limited)||!writer.flush())return TileStatus::Invalid;
+    bool ok=extract_search_tile(bytes.p,bytes.size,{z,x,y},append_hit,&writer);
+    if(writer.failure){failure=writer.failure;return TileStatus::Invalid;}
+    if(!ok&&!writer.limited){failure="Vector tile extraction failed; checkpoint retained.";return TileStatus::Invalid;}
+    if(!writer.flush()){failure="SD spool verification failed; checkpoint retained.";return TileStatus::Invalid;}
     if(writer.limited){s.tile_skip+=writer.done;s.cursor=tile.id+1;}else{s.tile_skip=0;s.cursor=tile.id;++s.tiles;}return TileStatus::Ready;
 }
 struct RawBuffer{Raw* p=nullptr;explicit RawBuffer(unsigned n):p(static_cast<Raw*>(storage_allocate(n*sizeof(Raw)))){}~RawBuffer(){std::free(p);}};
@@ -159,10 +169,11 @@ enum class Action:uint8_t{Start,Resume,Step,Discard};struct Job{Action action;ui
 // explicit request. Worker scratch exists only while a build is active or
 // an accepted job is draining. The UI owns both allocations and never frees
 // the worker context before the completion's release/acquire handshake.
-struct BuildWorkspace {SearchBuildProgress result{};ArchiveValidation source_validation{};};
+struct BuildWorkspace {SearchBuildProgress result{};ArchiveValidation source_validation{};bool retryable=false;};
 SearchBuildProgress* visible=nullptr;
 BuildWorkspace* workspace=nullptr;
 std::atomic<bool> done{false};bool pending=false,running=false,pause_requested=false;uint32_t generation=0,revision=0;
+uint32_t retry_at=0;unsigned retries=0;
 void release_workspace(){std::free(workspace);workspace=nullptr;}
 void release_visible(){std::free(visible);visible=nullptr;}
 void report(const State& s,const char* message=""){auto& result=workspace->result;result={};result.phase=s.phase;result.tiles=s.tiles;result.records=s.records;result.postings=s.raw;std::snprintf(result.source,sizeof(result.source),"%s",s.source);if(s.source[0])destination(s.source,result.output,sizeof(result.output));std::snprintf(result.message,sizeof(result.message),"%s",message);if(s.phase==Phase::Sort||s.phase==Phase::Merge||s.phase==Phase::Encode){result.processed=s.pos;result.total=s.raw;}else if(s.phase==Phase::Assemble){uint32_t off[5];if(layout(s,off)){result.total=off[4];result.processed=s.copy;}}}
@@ -171,11 +182,11 @@ bool work(const char*,const void* data,size_t n){if(n!=sizeof(Job)||!workspace)r
     if(job.action==Action::Discard){if(!exists)return fail(s,"No valid checkpoint; existing files retained.");if(!cleanup())return fail(s,"Unable to discard staged files.");result={};return true;}
     if(job.action==Action::Start){source_validation={};if(exists||reserved_exists())return fail(s,"Resume or discard existing build first.");std::snprintf(s.source,sizeof(s.source),"%s",job.source);char path[64];destination(s.source,path,sizeof(path));if(SD.exists(path))return fail(s,"Output already exists; no overwrite.");Archive a;pmtiles::Header h{};if(!a.open_path(s.source,&source_validation)||!inspect(a,h,s.identity))return fail(s,"Unsupported or unreadable vector archive.");s.size=a.size();s.cursor=base(h.max_zoom+1);a.close();if(!save_state(s))return fail(s,"Cannot save build checkpoint.");report(s);return true;}
     if(!exists)return fail(s,"No valid build checkpoint.");if(job.action==Action::Resume){source_validation={};Archive a;pmtiles::Header h{};uint32_t id=0;if(!a.open_path(s.source,&source_validation)||a.size()!=s.size||!inspect(a,h,id)||id!=s.identity)return fail(s,"Source changed; discard build and retry.");report(s);return true;}
-    bool ok=false;switch(s.phase){case Phase::Extract:{auto st=extract_step(s,source_validation);if(st==TileStatus::Retry){report(s,"Memory or decoder busy; paused.");result.phase=Phase::Paused;return true;}ok=st==TileStatus::Ready;break;}case Phase::Sort:ok=sort_step(s);break;case Phase::Merge:ok=merge_step(s);break;case Phase::Encode:ok=encode_step(s);break;case Phase::Assemble:ok=assemble_step(s);break;case Phase::Publish:{uint32_t off[5];uint8_t header[search_header_bytes]{};{FileGuard f;f.f=SD.open(output_path,FILE_READ);if(!layout(s,off)||!f.f||f.f.size()!=off[4]||!read_at(f.f,0,header,sizeof(header))||std::memcmp(header,"GSI2",4))return fail(s,"Staged index unavailable or damaged.");uint8_t crc[4];put32(crc,hash(seed,header,60));if(std::memcmp(crc,header+60,4))return fail(s,"Staged header checksum mismatch.");}char path[64];destination(s.source,path,sizeof(path));if(SD.exists(path)||!SD.rename(output_path,path))return fail(s,"Publish blocked; existing index retained.");report(s,"Search index built.");result.phase=Phase::Complete;if(!cleanup())std::snprintf(result.message,sizeof(result.message),"Index published; discard remaining checkpoint.");return true;}default:break;}
-    if(!ok)return fail(s,"Build failed; checkpoint retained. Retry or discard.");if(!save_state(s))return fail(s,"Checkpoint write failed; prior checkpoint retained.");report(s);return true;
+    bool ok=false;switch(s.phase){case Phase::Extract:{const char* failure=nullptr;auto st=extract_step(s,source_validation,failure);if(st==TileStatus::Retry){report(s,"Memory or decoder busy; retrying.");workspace->retryable=true;return true;}if(st!=TileStatus::Ready)return fail(s,failure);ok=true;break;}case Phase::Sort:ok=sort_step(s);break;case Phase::Merge:ok=merge_step(s);break;case Phase::Encode:ok=encode_step(s);break;case Phase::Assemble:ok=assemble_step(s);break;case Phase::Publish:{uint32_t off[5];uint8_t header[search_header_bytes]{};{FileGuard f;f.f=SD.open(output_path,FILE_READ);if(!layout(s,off)||!f.f||f.f.size()!=off[4]||!read_at(f.f,0,header,sizeof(header))||std::memcmp(header,"GSI2",4))return fail(s,"Staged index unavailable or damaged.");uint8_t crc[4];put32(crc,hash(seed,header,60));if(std::memcmp(crc,header+60,4))return fail(s,"Staged header checksum mismatch.");}char path[64];destination(s.source,path,sizeof(path));if(SD.exists(path)||!SD.rename(output_path,path))return fail(s,"Publish blocked; existing index retained.");report(s,"Search index built.");result.phase=Phase::Complete;if(!cleanup())std::snprintf(result.message,sizeof(result.message),"Index published; discard remaining checkpoint.");return true;}default:break;}
+    if(!ok){const char* msg=s.phase==Phase::Sort?"Token sort failed; checkpoint retained.":s.phase==Phase::Merge?"Token merge failed; checkpoint retained.":s.phase==Phase::Encode?"Index encoding failed (check limits and SD space); checkpoint retained.":"Index assembly failed; checkpoint retained.";return fail(s,msg);}if(!save_state(s))return fail(s,"Checkpoint write failed; prior checkpoint retained.");report(s);return true;
 }
 void complete(bool ok){auto& result=workspace->result;if(!ok&&result.phase!=Phase::Failed){result.phase=Phase::Paused;std::snprintf(result.message,sizeof(result.message),"Storage job interrupted; resume explicitly.");}done.store(true,std::memory_order_release);}
-bool submit(Action action,const char* source=nullptr){auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!job)return false;new(job) Job{};job->action=action;job->revision=revision;if(source)std::snprintf(job->source,sizeof(job->source),"%s",source);workspace->result=*visible;done.store(false,std::memory_order_relaxed);pending=true;
+bool submit(Action action,const char* source=nullptr){auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!job)return false;new(job) Job{};job->action=action;job->revision=revision;if(source)std::snprintf(job->source,sizeof(job->source),"%s",source);workspace->result=*visible;workspace->retryable=false;done.store(false,std::memory_order_relaxed);pending=true;
     if(!storage_submit_owned_completion(search_index_root,job,sizeof(Job),work,generation,complete,StoragePriority::Background)){pending=false;return false;}return true;}
 bool begin(Action a,const char* path=nullptr){
     if(pending||running)return false;auto storage=storage_stats();
@@ -185,7 +196,7 @@ bool begin(Action a,const char* path=nullptr){
     auto* p=storage_allocate(sizeof(BuildWorkspace));
     if(!p){if(new_visible)release_visible();return false;}
     workspace=new(p) BuildWorkspace{};
-    generation=storage.media_generation;revision=map_source_revision();pause_requested=false;running=a!=Action::Discard;
+    generation=storage.media_generation;revision=map_source_revision();pause_requested=false;running=a!=Action::Discard;retries=0;retry_at=0;
     if(!submit(a,path)){running=false;release_workspace();if(new_visible)release_visible();return false;}
     return true;
 }
@@ -208,15 +219,28 @@ void search_build_tick(){
         if(!done.load(std::memory_order_acquire))return;
         pending=false;*visible=workspace->result;
         if(visible->phase==Phase::Complete||visible->phase==Phase::Idle||visible->phase==Phase::Paused||visible->phase==Phase::Failed)running=false;
+        if(workspace->retryable&&running){
+            if(++retries>10){search_build_pause();std::snprintf(visible->message,sizeof(visible->message),"Memory or decoder still busy; resume explicitly.");return;}
+            retry_at=millis()+std::min(30000u,1000u*retries);
+        }else{retries=0;retry_at=0;}
     }
     if(!visible)return;
     if(pause_requested&&visible->phase>=Phase::Extract&&visible->phase<=Phase::Publish){visible->phase=Phase::Paused;running=false;}
     if(!running){release_workspace();if(visible->phase==Phase::Idle)release_visible();return;}
     auto storage=storage_stats();
-    if(!storage.accepting||storage.media_generation!=generation||storage.usb_handover_pending||map_source_revision()!=revision){
+    if(storage.media_generation!=generation||storage.usb_handover_pending||map_source_revision()!=revision||!storage.media||storage.usb_owned){
         search_build_pause();std::snprintf(visible->message,sizeof(visible->message),"Media or map source changed; resume explicitly.");return;
     }
+    // Temporary exclusive maintenance/upload does not invalidate the
+    // checkpoint. Wait for it to finish without cancelling the build.
+    if(storage.state==StorageState::Maintenance||storage.upload_reserved)return;
+    if(!storage.accepting){search_build_pause();std::snprintf(visible->message,sizeof(visible->message),"Storage suspended or ejecting; resume explicitly.");return;}
     if(storage.upload_reserved||storage.pending||storage.active)return; // leave interactive and Panel work priority
-    if(!submit(Action::Step)){search_build_pause();std::snprintf(visible->message,sizeof(visible->message),"SD queue or memory busy; resume explicitly.");}
+    if(retry_at&&int32_t(millis()-retry_at)<0)return;
+    if(!submit(Action::Step)){
+        if(++retries>10){search_build_pause();std::snprintf(visible->message,sizeof(visible->message),"SD queue or memory still busy; resume explicitly.");return;}
+        retry_at=millis()+std::min(30000u,1000u*retries);
+        std::snprintf(visible->message,sizeof(visible->message),"SD queue or memory busy; retrying.");
+    }
 }
 }

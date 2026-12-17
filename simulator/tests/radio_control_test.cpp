@@ -217,7 +217,7 @@ int main(){
     CHECK(gps_manager_powered());
     // A manual-only receiver may rest, but must retain On and restore on
     // new demand without waiting for the periodic radio reconciliation.
-    // The stationary scenario advances 367 s before the motion glance.
+    // The stationary scenario advances 367 s before normal motion wake.
     // Keep this independent of the five-minute PIN lock (which vetoes Maps retention).
     const auto saved_autolock=power_get_autolock_timeout();
     power_set_autolock_timeout(600000,millis());
@@ -237,7 +237,7 @@ int main(){
     gps_seconds(121);radio_control_tick();
     CHECK(!gps_manager_powered() && gps_manager_power_stats().suspended && radio_mode(K::Gps)==M::On);
     screenoff();CHECK(power_motion_wake(millis()));gps_manager_tick();
-    CHECK(power_lifecycle_stats().motion_glance && !gps_manager_powered());
+    CHECK(!power_lifecycle_stats().motion_glance && gps_manager_powered());
     CHECK(gps_manager_acquire(GpsClient::Map) && gps_manager_powered());
     gps_manager_release(GpsClient::Map);
     screenon();CHECK(!pin_lock_active());

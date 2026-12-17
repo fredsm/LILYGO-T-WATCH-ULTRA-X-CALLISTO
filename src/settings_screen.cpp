@@ -298,7 +298,7 @@ static void create_power_details(){
     power_text("How it works",true);
     power_text("The idle delay turns off the screen even when Screen Off is set to Never. An earlier screen timer still applies. Auto Lock runs separately.");
     power_text("Reduce idle polling checks for activity less often. The CPU sleeps when safe. Alarms and timers can wake it. Panel and USB SD pause savings.");
-    power_text("Motion Screen On shows the watch face for 5 seconds. Touch or press a button to leave Smart Power.");
+    power_text("In active Smart Power, Motion Wake shows the watch face for 5 seconds. Touch or press a button to leave Smart Power.");
     power_text("Adaptive CPU temporarily scales a fixed clock from 80 to 240 MHz while saving. Wake restores your selection. Auto already scales.");
     power_text("Wi-Fi stays connected. When idle, it can use maximum modem sleep and retry lost connections less often. Tools wake it on demand. It waits 5 seconds after use before saving again.");
     power_text("Idle Mouse advertises less often. Active connections and scans keep their timing. Slower Bluetooth polling also requires Reduce idle polling. GPS tracking and LoRa reception continue.");
@@ -961,7 +961,7 @@ void settings_screen_create()
     lv_obj_t *motion_lbl = lv_label_create(motion_row);
     lv_obj_set_style_text_color(motion_lbl, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(motion_lbl, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_label_set_text(motion_lbl, "Motion Screen On");
+    lv_label_set_text(motion_lbl, "Motion Wake");
     lv_obj_align(motion_lbl, LV_ALIGN_LEFT_MID, 0, 0);
 
     motion_wake_val_label = lv_label_create(motion_row);

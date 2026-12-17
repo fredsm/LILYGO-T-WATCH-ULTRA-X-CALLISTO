@@ -1,5 +1,6 @@
 #include "screen_owner.h"
 #include "map_search_screen.h"
+#include "map_dropdown_style.h"
 #include "map_search.h"
 #include "map_remote_search.h"
 #include "map_screen.h"
@@ -73,6 +74,7 @@ void render(){
     auto* sources=lv_dropdown_create(screen);lv_obj_set_width(sources,340);
     lv_dropdown_set_options(sources,"All sources\nPersonal\nMap data\nImported\nOnline only");
     lv_dropdown_set_selected(sources,unsigned(request.filter));
+    map_style_dropdown(sources);
     lv_obj_add_event_cb(sources,[](lv_event_t* e){
         auto selected=lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_target(e)));
         if(selected<=unsigned(SearchFilter::Online)&&selected!=unsigned(request.filter)){request.filter=SearchFilter(selected);submit();}
