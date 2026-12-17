@@ -11,7 +11,7 @@
 #include <limits>
 #include <climits>
 // Optional persistent simulator map state; original map fixtures remain read-only.
-enum {FILE_READ,FILE_WRITE,FILE_APPEND};
+enum {FILE_READ,FILE_WRITE,FILE_APPEND,FILE_UPDATE};
 inline std::map<std::string,std::shared_ptr<std::string>> sim_sd_files;
 inline std::set<std::string> sim_sd_dirs;
 inline std::map<std::string,std::filesystem::path> sim_sd_host_files;
@@ -181,6 +181,7 @@ struct SimSD {
    if(it->second)return File(it->second,false);
    auto h=sim_sd_host_files.find(p);return h==sim_sd_host_files.end()?File():File(h->second);
   }
+  if(mode==FILE_UPDATE&&it==sim_sd_files.end())return {};
   if(it!=sim_sd_files.end()&&!it->second&&!sim_sd_generated.count(p))return {};
   if(!sim_sd_root.empty()&&sim_sd_map_key(p)){
    auto path=sim_sd_generated_path(p,true);if(path.empty())return {};

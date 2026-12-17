@@ -1,5 +1,6 @@
 #include "map_vector_tile.h"
 #include <cstring>
+#include <cstdio>
 namespace maps { namespace mvt {
 namespace {
 constexpr size_t max_bytes=512*1024;
@@ -104,7 +105,7 @@ bool geometry(const Feature& f,GeometryVisitor visitor,void* context){
 bool draw_validated(const Feature& f,GeometryVisitor visitor,void* context){
     return geom_pass(f,visitor,context);
 }
-Span attribute(const Layer& l,const Feature& f,const char* key){
+static Span attribute_value(const Layer& l,const Feature& f,const char* key){
     if(!key||!l.fields.data||!f.tags.data||f.tags.size>512)return {};
     const size_t len=std::strlen(key);Reader r{l.fields.data,l.fields.size};
     uint32_t index=0,target=UINT32_MAX;unsigned fields=0;
@@ -136,10 +137,24 @@ Span attribute(const Layer& l,const Feature& f,const char* key){
     }
     while(r.left&&++fields<=8192){uint32_t n;uint8_t w;Span s;if(!r.field(n,w))return {};
         if(n==4){if(w!=2||!r.span(s))return {};if(index++==value){
-            Reader v{s.data,s.size};while(v.left){if(!v.field(n,w))return {};if(n==1){if(w!=2||!v.span(s))return {};return s;}if(!v.skip(w))return {};}return {};
+            return s;
         }}else if(!r.skip(w))return {};
     }
     return {};
+}
+Span attribute(const Layer& l,const Feature& f,const char* key){
+    Span s=attribute_value(l,f,key);Reader v{s.data,s.size};uint32_t n;uint8_t w;
+    while(v.left){if(!v.field(n,w))return {};if(n==1){if(w!=2||!v.span(s))return {};return s;}if(!v.skip(w))return {};}
+    return {};
+}
+bool attribute_text(const Layer& l,const Feature& f,const char* key,char* out,size_t cap){
+    if(!out||cap<2)return false;out[0]=0;Span s=attribute_value(l,f,key);Reader v{s.data,s.size};uint32_t n;uint8_t w;
+    while(v.left){if(!v.field(n,w))return false;if(n==1&&w==2){if(!v.span(s))return false;size_t len=s.size<cap-1?s.size:cap-1;
+        if(len<s.size)while(len&&((s.data[len]&0xc0)==0x80))--len;
+        size_t j=0;for(size_t i=0;i<len;++i){uint8_t c=s.data[i];if(c<32||c==127)c=' ';if(c==' '&&(!j||out[j-1]==' '))continue;out[j++]=char(c);}while(j&&out[j-1]==' ')--j;out[j]=0;return j!=0;}
+        if(n>=4&&n<=6&&w==0){uint64_t raw;if(!v.var(raw))return false;int len=0;if(n==5)len=std::snprintf(out,cap,"%llu",(unsigned long long)raw);else{int64_t num=0;if(n==6)num=int64_t(raw>>1)^-int64_t(raw&1);else std::memcpy(&num,&raw,sizeof(num));len=std::snprintf(out,cap,"%lld",(long long)num);}if(len<1||size_t(len)>=cap){out[0]=0;return false;}return true;}
+        if(!v.skip(w))return false;
+    }return false;
 }
 bool visit(Span tile,FeatureVisitor visitor,void* context,AttributeIndex* index){
     if(!tile.data||!tile.size||tile.size>max_bytes)return false;

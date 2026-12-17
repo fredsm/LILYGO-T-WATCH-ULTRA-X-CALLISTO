@@ -62,7 +62,9 @@ void render(){
     button("Saved Places manager",[](lv_event_t*){saved_places_show_from_map();map_screen_secondary_rebind();});
     if(ready&&results){auto& r=*results;std::snprintf(text,sizeof(text),"%u results | %u map files",r.count,r.report.files);label(text);
         if(r.sd_unavailable||r.places_unavailable||r.waypoints_unavailable)label("Some personal/SD sources unavailable.");
-        if(r.report.invalid||r.report.limited)label("Some map indexes invalid or search limit reached.");
+        if(r.report.invalid)label("Some search indexes are invalid.");
+        if(r.report.limited)label("Search limited. Try a more specific name or address.");
+        if(!r.report.files&&!r.report.invalid&&!r.report.limited&&!r.sd_unavailable&&request.query[0]&&(request.filter==SearchFilter::All||request.filter==SearchFilter::MapData))label("No GSI2 search index installed. Map tiles alone are not searchable.");
         if(!r.count)label("No matching locations.");
         for(unsigned i=page*6;i<r.count&&i<(page+1)*6;++i){auto& h=r.hits[i];std::snprintf(text,sizeof(text),"%s\n%s%s%s",h.location.name,search_source_name(h.location.source),h.address[0]?" | ":"",h.address);button(text,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(!results||i>=results->count||cancel(nullptr))return;auto c=route_coordinate(results->hits[i].location.point);map_screen_focus(c.lat,c.lon);},i);}
         if(page)button("Previous page",[](lv_event_t*){--page;render();});if((page+1)*6<r.count)button("Next page",[](lv_event_t*){++page;render();});

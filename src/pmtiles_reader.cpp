@@ -43,6 +43,13 @@ bool tile_id(int z,int x,int y,uint64_t& out){
     }
     out=((1ULL<<(2*z))-1)/3+d;return true;
 }
+bool tile_coordinates(uint64_t id,int& z,int& x,int& y){
+    if(id>=UINT64_MAX/3)return false;
+    z=0;while(z<31&&id>=((1ULL<<(2*(z+1)))-1)/3)++z;
+    uint64_t d=id-((1ULL<<(2*z))-1)/3,xx=0,yy=0;
+    for(uint64_t s=1;s<(1ULL<<z);s*=2){unsigned rx=(d/2)&1,ry=(d^rx)&1;if(!ry){if(rx){xx=s-1-xx;yy=s-1-yy;}auto t=xx;xx=yy;yy=t;}xx+=s*rx;yy+=s*ry;d/=4;}
+    x=int(xx);y=int(yy);return true;
+}
 bool directory_count(const uint8_t* data,size_t n,size_t& count){
     count=0;if(!data||!n||n>max_directory_bytes)return false;
     const uint8_t* p=data;uint64_t num=0;

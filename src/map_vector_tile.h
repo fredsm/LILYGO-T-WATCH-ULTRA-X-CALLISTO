@@ -21,6 +21,8 @@ using GeometryVisitor=bool(*)(Command,int32_t,int32_t,void*);
 bool geometry(const Feature& feature,GeometryVisitor visitor,void* context);
 // Resolve a string attribute by key; returned span borrows tile storage.
 Span attribute(const Layer& layer,const Feature& feature,const char* key);
+// Search extraction also accepts integer-valued attributes, such as house numbers.
+bool attribute_text(const Layer&,const Feature&,const char* key,char* out,size_t capacity);
 bool visit(Span tile,FeatureVisitor visitor,void* context,AttributeIndex* index=nullptr);
 // For immutable features already validated by visit(). Keep the checked
 // geometry() entry point for callers supplying independent byte spans.

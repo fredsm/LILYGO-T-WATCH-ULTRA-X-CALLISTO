@@ -99,9 +99,9 @@ bool manage_pack(const PackOperation& op,PackOutcome& out){
     }
     if(op.action==PackAction::Delete){
         // Remove manifest first so partially removed packs cannot be opened.
-        if(plain){out.changed=SD.remove(src);return result(out,out.changed,out.changed?"Map deleted.":"Delete failed.");}
+        if(plain){out.changed=SD.remove(src);if(out.changed)notify_map_change(src);return result(out,out.changed,out.changed?"Map deleted.":"Delete failed.");}
         if(!SD.remove(manifest))return result(out,false,"Cannot remove split manifest.");
-        out.changed=true;bool ok=true;char path[component_capacity];
+        out.changed=true;notify_map_change(src);bool ok=true;char path[component_capacity];
         for(unsigned i=0;i<parts;++i){component(src,int(i),path);if(!SD.remove(path))ok=false;}
         return result(out,ok,ok?"Split map deleted.":"Manifest removed; remaining parts need SD Manager cleanup.");
     }
@@ -114,10 +114,10 @@ bool manage_pack(const PackOperation& op,PackOutcome& out){
     char parent[scope_path_capacity];std::snprintf(parent,sizeof(parent),"%s",dst);*std::strrchr(parent,'/')=0;
     if(!is_directory(parent))return result(out,false,"Destination folder missing.");
     if(!destination_clear(dst))return result(out,false,"Destination already exists. No overwrite.");
-    if(plain){out.changed=SD.rename(src,dst);return result(out,out.changed,out.changed?"Map moved.":"Rename failed.");}
+    if(plain){out.changed=SD.rename(src,dst);if(out.changed){notify_map_change(src);notify_map_change(dst);}return result(out,out.changed,out.changed?"Map moved.":"Rename failed.");}
     char hidden[component_capacity];std::snprintf(hidden,sizeof(hidden),"%s.moving",src);
     if(file_exists(hidden)||!SD.rename(manifest,hidden))return result(out,false,"Cannot hide split manifest; check SD Manager.");
-    out.changed=true;unsigned moved=0;char from[component_capacity],to[component_capacity],target_manifest[component_capacity];
+    out.changed=true;notify_map_change(src);notify_map_change(dst);unsigned moved=0;char from[component_capacity],to[component_capacity],target_manifest[component_capacity];
     for(;moved<parts;++moved){
         component(src,int(moved),from);component(dst,int(moved),to);
         if(!SD.rename(from,to))break;

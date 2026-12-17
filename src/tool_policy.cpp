@@ -9,6 +9,7 @@
 #include "shortcut_registry.h"
 #include "car_screen.h"
 #include "map_screen.h"
+#include "map_search_builder.h"
 #include "gps_navigation_screen.h"
 #include "gps_manager.h"
 #include "nfc_screen.h"
@@ -103,7 +104,7 @@ void stop(const char* ref){
     switch(static_cast<ToolId>(builtin(ref))){
         case ToolId::Adsb: adsb_screen_stop();return;
         case ToolId::Car: car_screen_stop();return;
-        case ToolId::Map: map_screen_stop();return;
+        case ToolId::Map: maps::search_build_pause();map_screen_stop();return;
         case ToolId::Waypoints: gps_manager_release(GpsClient::Waypoints);return;
         case ToolId::Track: gps_track_stop();return;
         case ToolId::NfcReader: nfc_tools_stop();nfc_write_screen_stop();nfc_memory_screen_stop();return;

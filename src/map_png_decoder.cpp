@@ -79,7 +79,7 @@ bool valid_png(const uint8_t* p,size_t n){
 #include "third_party/stb_image.h"
 
 namespace maps {
-TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& out,size_t& bytes){
+TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& out,size_t& bytes,bool allow_empty){
     out=nullptr;bytes=0;
     DecoderLease lease;if(!lease.held)return TileStatus::Retry;
     if(!data||size<18||size>max_png_bytes||limit>max_png_bytes||
@@ -100,15 +100,15 @@ TileStatus inflate_gzip(const uint8_t* data,size_t size,size_t limit,uint8_t*& o
         if((crc32(data,pos)&0xffffu)!=expected)return TileStatus::Invalid;pos+=2;
     }
     const size_t expected=le32(data+end+4);
-    if(pos>=end||!expected||expected>limit)return TileStatus::Invalid;
-    auto* buffer=static_cast<uint8_t*>(storage_allocate(expected));
+    if(pos>=end||(!expected&&!allow_empty)||expected>limit)return TileStatus::Invalid;
+    auto* buffer=static_cast<uint8_t*>(storage_allocate(expected?expected:1));
     if(!buffer)return TileStatus::Retry;
     // Use the same bounded PSRAM allocator as PNG, including Huffman state.
     allocation_failed=false;
     auto* state=static_cast<stbi__zbuf*>(png_alloc(sizeof(stbi__zbuf)));
     if(!state){std::free(buffer);return TileStatus::Retry;}
     state->zbuffer=const_cast<uint8_t*>(data+pos);state->zbuffer_end=const_cast<uint8_t*>(data+end);
-    const bool ok=stbi__do_zlib(state,reinterpret_cast<char*>(buffer),int(expected),0,0)!=0;
+    const bool ok=stbi__do_zlib(state,reinterpret_cast<char*>(buffer),int(expected?expected:1),0,0)!=0;
     const bool exact=ok&&size_t(state->zout-state->zout_start)==expected;
     png_free(state);
     if(!exact||crc32(buffer,expected)!=le32(data+end)){std::free(buffer);return allocation_failed?TileStatus::Retry:TileStatus::Invalid;}

@@ -302,6 +302,7 @@ bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,Index
 
 namespace maps {
 static std::atomic<bool> map_dirty{false};
+static std::atomic<uint32_t> map_revision{0};
 void notify_map_change(const char* path){
     if(!path)return;
     auto under=[path](const char* root,bool subtree){
@@ -309,7 +310,8 @@ void notify_map_change(const char* path){
         for(;root[i];++i)if(std::tolower(static_cast<unsigned char>(path[i]))!=root[i])return false;
         return !path[i]||(subtree&&path[i]=='/');
     };
-    if(under(map_data_root,true)||under(legacy_map_root,true)||under("/maps",false))map_dirty.store(true);
+    if(under(map_data_root,true)||under(legacy_map_root,true)||under("/maps",false)){map_dirty.store(true);map_revision.fetch_add(1); }
 }
 bool consume_map_change(){return map_dirty.exchange(false);}
+uint32_t map_source_revision(){return map_revision.load();}
 }

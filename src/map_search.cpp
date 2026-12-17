@@ -36,7 +36,7 @@ void indexes(const SearchRequest& r,SearchResults& out,SearchCancel cancel,void*
     if(!r.query[0])return;
     unsigned visited=0;auto one=[&](const char* path){if(!valid_search_index_path(path))return;if(visited>=16){out.report.limited=true;return;}if(cancel&&cancel(ctx)){out.report.cancelled=true;return;}++visited;search_index_file(path,r.query,r.has_nearby?&r.nearby:nullptr,out.hits,search_result_limit,out.count,out.report,cancel,ctx);};
 #ifdef TWATCH_SIMULATOR
-    for(const auto& file:sim_sd_files){if(out.report.cancelled)break;one(file.first.c_str());}
+    for(const auto& file:sim_sd_files){if(out.report.cancelled||out.report.limited)break;one(file.first.c_str());}
 #else
     auto dir=SD.open(search_index_root,FILE_READ);if(!dir||!dir.isDirectory())return;
     for(auto f=dir.openNextFile();f;f=dir.openNextFile()){

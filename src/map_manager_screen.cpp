@@ -2,6 +2,7 @@
 #include "screen_owner.h"
 #include "map_manager_screen.h"
 #include "map_scope.h"
+#include "map_search_builder.h"
 #include "map_profile_config.h"
 #include "map_online_config.h"
 #include "map_online_cache.h"
@@ -33,7 +34,7 @@ FolderPage* listing=nullptr;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0,expanded_file=scoped_limit;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections,SearchIndex};
 bool applying_collections=false;
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0;
@@ -68,6 +69,7 @@ struct IndexReport{
 IndexReport* index_report=nullptr;
 unsigned index_page=0;
 bool force_index=false;
+char build_source[scope_path_capacity]{};bool build_discard_confirm=false;
 DownloadRequest* download_draft=nullptr;
 unsigned download_edit=0;
 DownloadState last_download_state=DownloadState::Idle;
@@ -290,7 +292,7 @@ void render(){
     if(!screen)return;
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
-    const char* titles[]={"Select Map Folders","Manage Files","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections"};
+    const char* titles[]={"Select Map Folders","Manage Files","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections","Search Index"};
     screen_owner_set(screen,"tool:gps/map",titles[unsigned(view)]);
     label(titles[unsigned(view)],0x55ddff);
     char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
@@ -318,8 +320,24 @@ void render(){
         button("Discard pending download",[](lv_event_t*){download_edit=3;render();});
         label("Resume requires the same URL, destination and strong ETag. No overwrite.");return;
     }
+    if(view==View::SearchIndex){
+        auto progress=search_build_progress();char info[160];
+        button("Back to Index Manager",[](lv_event_t*){build_discard_confirm=false;view=View::Indexes;index_page=0;request();});
+        label(search_build_phase_name(progress.phase),0x55ddff);
+        if(progress.source[0])label(progress.source);if(progress.output[0])label(progress.output);
+        std::snprintf(info,sizeof(info),"Tiles: %lu | Locations: %lu\nPostings: %lu",(unsigned long)progress.tiles,(unsigned long)progress.records,(unsigned long)progress.postings);label(info);
+        if(progress.total){std::snprintf(info,sizeof(info),"Stage: %lu / %lu",(unsigned long)progress.processed,(unsigned long)progress.total);label(info);}
+        if(progress.message[0])label(progress.message);
+        if(search_build_running()){button("Pause build",[](lv_event_t*){search_build_pause();render();});return;}
+        if(build_discard_confirm){label("Discard only staged search build files? Installed indexes and maps are retained.");button("Confirm discard",[](lv_event_t*){build_discard_confirm=false;message=search_build_discard()?"":"SD busy or unavailable.";render();});button("Cancel",[](lv_event_t*){build_discard_confirm=false;render();});return;}
+        if(build_source[0]){label(build_source);button("Build search index",[](lv_event_t*){message=search_build_start(build_source)?"":"SD busy or invalid archive.";render();});}
+        button("Resume interrupted build",[](lv_event_t*){message=search_build_resume()?"":"SD busy or unavailable.";render();});
+        button("Discard staged build",[](lv_event_t*){build_discard_confirm=true;render();});
+        label("Explicit local build. Keep the source archive unchanged; charging recommended. Existing indexes are not overwritten.");return;
+    }
     if(view==View::Indexes){
         button("Back to Map Manager",[](lv_event_t*){release_index();view=View::Home;render();});
+        button("Search Index",[](lv_event_t*){build_source[0]=0;build_discard_confirm=false;release_index();view=View::SearchIndex;render();});
         button("Refresh indexes",[](lv_event_t*){index_page=0;request();});
         button("Force rebuild indexes",[](lv_event_t*){force_index=true;index_page=0;request();});
         label("Indexes are disposable. Rebuild does not change map files.");
@@ -346,6 +364,7 @@ void render(){
             const char* status=e.status==LibraryStatus::Compatible?"Compatible":e.status==LibraryStatus::Overlay?"Overlay discovered":e.status==LibraryStatus::Unsupported?"Unsupported":"Unreadable / invalid";
             std::snprintf(info,sizeof(info),"%s | %llu bytes",status,(unsigned long long)e.bytes);label(info,e.status==LibraryStatus::Unreadable||e.status==LibraryStatus::Unsupported?0xff8888:0xe0e8eb);
             if(e.kind==LayerKind::Archive){std::snprintf(info,sizeof(info),"%s | z%u-%u | %u part(s)",e.pack.tile_type==1?"Vector":e.pack.tile_type==2?"Raster":"Unknown",unsigned(e.pack.min_zoom),unsigned(e.pack.max_zoom),unsigned(e.parts));label(info);}
+            if(e.status==LibraryStatus::Compatible&&e.kind==LayerKind::Archive&&e.pack.tile_type==1&&!search_build_running())button("Build search index for this archive",[](lv_event_t* ev){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev)));if(!index_report||i>=index_report->library.count)return;std::snprintf(build_source,sizeof(build_source),"%s",index_report->library.entries[i].pack.path);build_discard_confirm=false;release_index();view=View::SearchIndex;message="";render();},i);
             for(unsigned j=0;j<i;++j)if(possible_duplicate(e,r.library.entries[j])){label("Possible duplicate (not automatically removed)",0xffda45);break;}
         }
         if(index_page)button("Previous files",[](lv_event_t*){--index_page;render();});
@@ -619,7 +638,9 @@ void render(){
 }
 void poll(lv_timer_t*){
     auto download=map_download_progress();
-    if(download.state!=last_download_state){last_download_state=download.state;if(download.state==DownloadState::Complete){pack_changed=true;maps::invalidate_scope_index();}if(view==View::Download&&lv_screen_active()==screen&&!download_edit)render();}
+    if(download.state!=last_download_state){last_download_state=download.state;if(download.state==DownloadState::Complete){pack_changed=true;maps::notify_map_change(map_data_root);maps::invalidate_scope_index();}if(view==View::Download&&lv_screen_active()==screen&&!download_edit)render();}
+    search_build_tick();
+    if(view==View::SearchIndex&&lv_screen_active()==screen&&!build_discard_confirm){static uint32_t last=0;static SearchBuildPhase phase=SearchBuildPhase::Idle;auto p=search_build_progress();if(p.phase!=phase||(search_build_running()&&millis()-last>=1000)){phase=p.phase;last=millis();render();}}
     if(view==View::Download&&lv_screen_active()==screen&&map_download_busy()){static uint32_t last=0;if(millis()-last>=1000){last=millis();render();}}
     if(!busy||!done.load(std::memory_order_acquire))return;
     busy=false;
@@ -681,6 +702,7 @@ bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
     if(view==View::Download){download_edit=0;view=View::Home;render();return true;}
+    if(view==View::SearchIndex){build_discard_confirm=false;view=View::Indexes;index_page=0;request();return true;}
     if(view==View::Indexes){release_index();view=View::Home;render();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
     if(view==View::Routing){if(routing_edit){routing_edit=0;render();}else{view=View::Home;render();}return true;}
