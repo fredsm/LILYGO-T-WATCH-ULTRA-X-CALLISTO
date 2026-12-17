@@ -70,7 +70,13 @@ void render(){
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){std::snprintf(request.query,sizeof(request.query),"%s",lv_textarea_get_text(field));editing=false;submit();},LV_EVENT_READY,nullptr);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){editing=false;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(keyboard,field);return;}
     char text[200];std::snprintf(text,sizeof(text),"Search: %s",request.query);button(text,[](lv_event_t*){editing=true;render();});
-    const char* filters[]={"All sources","Personal","Map data","Imported","Online only"};button(filters[unsigned(request.filter)],[](lv_event_t*){request.filter=SearchFilter((unsigned(request.filter)+1)%5);submit();});
+    auto* sources=lv_dropdown_create(screen);lv_obj_set_width(sources,340);
+    lv_dropdown_set_options(sources,"All sources\nPersonal\nMap data\nImported\nOnline only");
+    lv_dropdown_set_selected(sources,unsigned(request.filter));
+    lv_obj_add_event_cb(sources,[](lv_event_t* e){
+        auto selected=lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_target(e)));
+        if(selected<=unsigned(SearchFilter::Online)&&selected!=unsigned(request.filter)){request.filter=SearchFilter(selected);submit();}
+    },LV_EVENT_VALUE_CHANGED,nullptr);
     button("Saved Places manager",[](lv_event_t*){saved_places_show_from_map();map_screen_secondary_rebind();});
     if(ready&&results){auto& r=*results;std::snprintf(text,sizeof(text),"%u results | %u map files",r.count,r.report.files);label(text);
         if(remote_status!=RemoteSearchStatus::Idle)label(remote_search_status_name(remote_status));

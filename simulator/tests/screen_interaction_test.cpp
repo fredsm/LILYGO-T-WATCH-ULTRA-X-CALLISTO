@@ -186,7 +186,7 @@ int main(){
     return nullptr;
  };
  auto visible=[&](const char* t,bool exact=false){return visible_label(visible_label,lv_screen_active(),t,exact);};
- auto map_menu=[&](){sample(359,461,true);sample(359,461,false);pump(100);return visible("MAPS MENU",true)!=nullptr;};
+ auto map_menu=[&](){sample(342,446,true);sample(342,446,false);pump(100);return visible("MAPS MENU",true)!=nullptr;};
  auto destination=[&](){return map_menu()&&click("Destination");};
  maps::Scope selected;maps::clear_collections(selected);CHECK(maps::set_collection(selected,"/map",true));CHECK(maps::save_scope(selected));
  map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
@@ -203,7 +203,7 @@ int main(){
  CHECK(visible("111 m | 000"));CHECK(visible("North up"));
  sim::hardware.gps_fix=false;pump(1200);CHECK(visible("Waiting for GPS fix"));CHECK(!visible("111 m |"));
  sim::hardware.gps_fix=true;pump(1200);CHECK(visible("111 m |"));
- CHECK(map_menu());CHECK(click("Go to map region"));
+ CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Go to map region"));
  // Panning to the map region keeps the active destination and its GPS lease.
  CHECK(power_navigation_active());
  screenoff();CHECK(gps_manager_powered()&&gps_manager_has_owner(GpsClient::Map));

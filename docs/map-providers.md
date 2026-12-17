@@ -8,7 +8,7 @@ Three independent provider decisions, not a global online/offline switch:
 | Search | CALLISTO Search JSON endpoint, Offline/Auto/Online | Offline |
 | Routing | Existing Native/Auto/Delegated route engine, remote CALLISTO JSON or Valhalla protocol | Native/local Auto; remote disabled |
 
-Map Manager groups Map Provider, Search Provider and Routing Provider. Each
+Map Manager > Providers groups Map Provider, Search Provider and Routing Provider. Each
 has its own endpoint and Vault reference; routing and search have their own
 timeouts and optional unauthenticated private HTTP. Map Provider uses its
 existing verified HTTPS policy; no external default endpoint is installed.
@@ -18,7 +18,7 @@ services independently.
 
 ## PROV-B: Remote search
 
-In Map Manager > Search Provider, configure a full endpoint URL, for example
+In Map Manager > Providers > Search Provider, configure a full endpoint URL, for example
 https://search.example.net/api/search, and select a mode.
 
 * Offline: no remote search, including if Online only is selected.
@@ -72,7 +72,7 @@ sensitive. No online search result cache is created.
 ## PROV-C: Valhalla routing
 
 Existing CALLISTO JSON endpoint remains the default for Delegated routing.
-Set Map Manager > Routing Provider > Protocol to Valhalla, enable the
+Set Map Manager > Providers > Routing Provider > Protocol to Valhalla, enable the
 provider and enter its full /route endpoint. Example for a LAN-only local
 server: http://192.168.1.10:8002/route, with Allow private HTTP explicitly
 enabled and no Vault authentication. Alternatively use the verified HTTPS
