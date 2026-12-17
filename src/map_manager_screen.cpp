@@ -47,7 +47,8 @@ PackOutcome* outcome=nullptr;
 bool pack_busy=false,pack_edit=false,pack_confirm=false,pack_changed=false;
 bool inbox=false;
 uint32_t layer_generation=0;
-char selected_pack[scope_path_capacity]{};
+// Pack details and search-index creation are mutually exclusive views.
+char selected_archive[scope_path_capacity]{};
 
 unsigned profile_slot=0;
 bool profile_edit=false,profile_rename=false,profile_confirm_delete=false;
@@ -71,7 +72,7 @@ struct IndexReport{
 IndexReport* index_report=nullptr;
 unsigned index_page=0;
 bool force_index=false;
-char build_source[scope_path_capacity]{};bool build_discard_confirm=false;
+bool build_discard_confirm=false;
 DownloadRequest* download_draft=nullptr;
 unsigned download_edit=0;
 DownloadState last_download_state=DownloadState::Idle;
@@ -259,7 +260,7 @@ void pack_request(PackAction action,const char* dest){
     if(!operation){auto* p=storage_allocate(sizeof(PackOperation));if(p)operation=new(p) PackOperation{};}
     if(!outcome){auto* p=storage_allocate(sizeof(PackOutcome));if(p)outcome=new(p) PackOutcome{};}
     if(!operation||!outcome){message="Not enough memory.";render();return;}
-    *operation=PackOperation{};operation->action=action;std::snprintf(operation->source,sizeof(operation->source),"%s",selected_pack);
+    *operation=PackOperation{};operation->action=action;std::snprintf(operation->source,sizeof(operation->source),"%s",selected_archive);
     if(dest)std::snprintf(operation->destination,sizeof(operation->destination),"%s",dest);
     auto* job=static_cast<PackOperation*>(storage_allocate(sizeof(PackOperation)));if(!job){message="Not enough memory.";render();return;}
     new(job) PackOperation(*operation);
@@ -275,7 +276,7 @@ void pack_request(PackAction action,const char* dest){
 void open_pack(lv_event_t* e){
     unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
     if(!catalog||i>=catalog->count||catalog->layers[i].kind!=LayerKind::Archive)return;
-    std::snprintf(selected_pack,sizeof(selected_pack),"%s",catalog->layers[i].path);
+    std::snprintf(selected_archive,sizeof(selected_archive),"%s",catalog->layers[i].path);
     pack_edit=false;pack_confirm=false;view=View::Pack;pack_request(PackAction::Inspect);
 }
 void pack_back(){
@@ -335,15 +336,15 @@ void render(){
         if(progress.total){std::snprintf(info,sizeof(info),"Stage: %lu / %lu",(unsigned long)progress.processed,(unsigned long)progress.total);label(info);}
         if(progress.message[0])label(progress.message);
         if(search_build_running()){button("Pause build",[](lv_event_t*){search_build_pause();render();});return;}
-        if(build_discard_confirm){label("Discard only staged search build files? Installed indexes and maps are retained.");button("Confirm discard",[](lv_event_t*){build_discard_confirm=false;message=search_build_discard()?"":"SD busy or unavailable.";render();});button("Cancel",[](lv_event_t*){build_discard_confirm=false;render();});return;}
-        if(build_source[0]){label(build_source);button("Build search index",[](lv_event_t*){message=search_build_start(build_source)?"":"SD busy or invalid archive.";render();});}
-        button("Resume interrupted build",[](lv_event_t*){message=search_build_resume()?"":"SD busy or unavailable.";render();});
+        if(build_discard_confirm){label("Discard only staged search build files? Installed indexes and maps are retained.");button("Confirm discard",[](lv_event_t*){build_discard_confirm=false;message=search_build_discard()?"":"SD busy, unavailable or insufficient memory.";render();});button("Cancel",[](lv_event_t*){build_discard_confirm=false;render();});return;}
+        if(selected_archive[0]){label(selected_archive);button("Build search index",[](lv_event_t*){message=search_build_start(selected_archive)?"":"SD busy, insufficient memory or invalid archive.";render();});}
+        button("Resume interrupted build",[](lv_event_t*){message=search_build_resume()?"":"SD busy, unavailable or insufficient memory.";render();});
         button("Discard staged build",[](lv_event_t*){build_discard_confirm=true;render();});
         label("Explicit local build. Keep the source archive unchanged; charging recommended. Existing indexes are not overwritten.");return;
     }
     if(view==View::Indexes){
         button("Back to Map Manager",[](lv_event_t*){release_index();view=View::Home;render();});
-        button("Search Index",[](lv_event_t*){build_source[0]=0;build_discard_confirm=false;release_index();view=View::SearchIndex;render();});
+        button("Search Index",[](lv_event_t*){selected_archive[0]=0;build_discard_confirm=false;release_index();view=View::SearchIndex;render();});
         button("Refresh indexes",[](lv_event_t*){index_page=0;request();});
         button("Force rebuild indexes",[](lv_event_t*){force_index=true;index_page=0;request();});
         label("Indexes are disposable. Rebuild does not change map files.");
@@ -370,7 +371,7 @@ void render(){
             const char* status=e.status==LibraryStatus::Compatible?"Compatible":e.status==LibraryStatus::Overlay?"Overlay discovered":e.status==LibraryStatus::Unsupported?"Unsupported":"Unreadable / invalid";
             std::snprintf(info,sizeof(info),"%s | %llu bytes",status,(unsigned long long)e.bytes);label(info,e.status==LibraryStatus::Unreadable||e.status==LibraryStatus::Unsupported?0xff8888:0xe0e8eb);
             if(e.kind==LayerKind::Archive){std::snprintf(info,sizeof(info),"%s | z%u-%u | %u part(s)",e.pack.tile_type==1?"Vector":e.pack.tile_type==2?"Raster":"Unknown",unsigned(e.pack.min_zoom),unsigned(e.pack.max_zoom),unsigned(e.parts));label(info);}
-            if(e.status==LibraryStatus::Compatible&&e.kind==LayerKind::Archive&&e.pack.tile_type==1&&!search_build_running())button("Build search index for this archive",[](lv_event_t* ev){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev)));if(!index_report||i>=index_report->library.count)return;std::snprintf(build_source,sizeof(build_source),"%s",index_report->library.entries[i].pack.path);build_discard_confirm=false;release_index();view=View::SearchIndex;message="";render();},i);
+            if(e.status==LibraryStatus::Compatible&&e.kind==LayerKind::Archive&&e.pack.tile_type==1&&!search_build_running())button("Build search index for this archive",[](lv_event_t* ev){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev)));if(!index_report||i>=index_report->library.count)return;std::snprintf(selected_archive,sizeof(selected_archive),"%s",index_report->library.entries[i].pack.path);build_discard_confirm=false;release_index();view=View::SearchIndex;message="";render();},i);
             for(unsigned j=0;j<i;++j)if(possible_duplicate(e,r.library.entries[j])){label("Possible duplicate (not automatically removed)",0xffda45);break;}
         }
         if(index_page)button("Previous files",[](lv_event_t*){--index_page;render();});
@@ -378,16 +379,16 @@ void render(){
         return;
     }
     if(view==View::Pack){
-        label(selected_pack,0x55ddff);button("Back to files",[](lv_event_t*){pack_back();});
+        label(selected_archive,0x55ddff);button("Back to files",[](lv_event_t*){pack_back();});
         if(pack_edit){
             label("New archive filename (include .pmtiles)");
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,79);
-            lv_textarea_set_text(profile_field,std::strrchr(selected_pack,'/')+1);
+            lv_textarea_set_text(profile_field,std::strrchr(selected_archive,'/')+1);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
                 const char* name=lv_textarea_get_text(profile_field);
-                char path[scope_path_capacity];size_t prefix=size_t(std::strrchr(selected_pack,'/')-selected_pack)+1;
-                int n=std::snprintf(path,sizeof(path),"%.*s%s",int(prefix),selected_pack,name);
+                char path[scope_path_capacity];size_t prefix=size_t(std::strrchr(selected_archive,'/')-selected_archive)+1;
+                int n=std::snprintf(path,sizeof(path),"%.*s%s",int(prefix),selected_archive,name);
                 if(std::strchr(name,'/')||n<0||size_t(n)>=sizeof(path)||!valid_archive_path(path)){message="Invalid archive name.";pack_edit=false;render();return;}
                 pack_edit=false;pack_request(PackAction::Rename,path);
             },LV_EVENT_READY,nullptr);

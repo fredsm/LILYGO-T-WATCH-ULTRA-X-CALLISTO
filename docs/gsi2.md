@@ -209,7 +209,12 @@ isolation, duplicates, rejection of GSI1, cancellation and malformed data.
 
 map_onwatch_search_builder exercises multi-run external sort, numeric
 house number, pause/resume, revision change, protected output and staged
-discard on the firmware path. On hardware: build a small archive, query
+discard on the firmware path. Progress snapshots and split-archive validation
+use bounded, explicitly allocated PSRAM instead of permanently reserved
+internal DRAM. The active workspace is released after a drained pause,
+completion, failure or discard; only the last display snapshot remains
+until successful discard or reboot. The linked static-RAM budget is unchanged.
+On hardware: build a small archive, query
 the index, pause/reboot/resume, SD handover, concurrent SD use, measure
 temporary disk use, runtime, worker stack and heap headroom.
 

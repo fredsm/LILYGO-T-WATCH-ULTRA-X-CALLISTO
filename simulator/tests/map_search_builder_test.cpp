@@ -11,6 +11,9 @@
 using namespace maps;
 int main(){
     sim::hardware.sd_ready=true;storage_init(true);
+    // Querying/pausing the idle builder does not require an allocated workspace.
+    CHECK(!search_build_running()&&search_build_progress().phase==SearchBuildPhase::Idle);
+    search_build_pause();search_build_tick();CHECK(search_build_progress().phase==SearchBuildPhase::Idle);
     const char* source="/maps/mapsdata/search-test.pmtiles";
     {StorageAccess access;CHECK(bool(access));auto f=SD.open(source,FILE_WRITE);CHECK(f&&f.write(pmtiles_gsi2_fixture,sizeof(pmtiles_gsi2_fixture))==sizeof(pmtiles_gsi2_fixture));f.close();}
     int z,x,y;CHECK(pmtiles::tile_coordinates(19078479,z,x,y)&&z==12&&x==3423&&y==1763);
@@ -28,8 +31,15 @@ int main(){
     // An admitted step may drain on pause; discard removes only staged paths.
     const char* other="/maps/mapsdata/search-test-2.pmtiles";
     {StorageAccess access;CHECK(bool(access));auto f=SD.open(other,FILE_WRITE);CHECK(f&&f.write(pmtiles_gsi2_fixture,sizeof(pmtiles_gsi2_fixture))==sizeof(pmtiles_gsi2_fixture));f.close();}
-    storage_sim_defer(true);CHECK(search_build_start(other));search_build_pause();CHECK(storage_sim_pump());search_build_tick();CHECK(search_build_progress().phase==SearchBuildPhase::Paused);
+    storage_sim_defer(true);CHECK(search_build_start(other));search_build_pause();CHECK(!search_build_resume()&&!search_build_discard());CHECK(storage_sim_pump());search_build_tick();CHECK(search_build_progress().phase==SearchBuildPhase::Paused);
     CHECK(search_build_discard());CHECK(storage_sim_pump());search_build_tick();storage_sim_defer(false);
     CHECK(search_build_progress().phase==SearchBuildPhase::Idle&&SD.exists(path)&&SD.exists(other)&&!SD.exists("/maps/index/search/.gsib0")&&!SD.exists("/maps/index/search/.gsib1"));
+    // A successful discard releases the last snapshot as well as active scratch.
+    // Repeated polling must remain idle, and a subsequent explicit request
+    // can create fresh state without carrying the previous archive selection.
+    search_build_tick();search_build_pause();search_build_tick();
+    CHECK(!search_build_running()&&search_build_progress().phase==SearchBuildPhase::Idle);
+    CHECK(search_build_start(source));search_build_tick();
+    CHECK(!search_build_running()&&search_build_progress().phase==SearchBuildPhase::Failed&&SD.exists(path));
     return 0;
 }
