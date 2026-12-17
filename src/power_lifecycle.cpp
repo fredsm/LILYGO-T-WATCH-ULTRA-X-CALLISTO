@@ -97,17 +97,26 @@ void PowerLifecycle::light_enter(uint32_t now){
     observe(0,now);
     stats_.stage=PowerStage::LightSleep;stats_.blockers=0;stats_.last_idle_blockers=0;light_at_=now;++stats_.light_entries;
 }
-void PowerLifecycle::light_exit(uint32_t now,bool slept,WakeReason reason){
+void PowerLifecycle::light_exit(uint32_t now,bool slept,WakeReason reason,uint8_t grouped){
     if(stats_.stage!=PowerStage::LightSleep)return;
     stats_.last_light_ms=uint32_t(now-light_at_);
     stats_.last_wake=slept?reason:WakeReason::Failed;
+    if(slept){
+        if(stats_.last_light_ms<250 && rapid_.event(now,30000,3)){
+            ++stats_.short_sleep_bursts;stats_.burst_source=reason;
+        }
+        if(frequent_.event(now,60000,10)){
+            ++stats_.frequent_wakes;stats_.burst_source=reason;
+        }
+    }
+    if(slept && grouped>1)++stats_.grouped_wakes;
     if(slept && reason==WakeReason::ApiSchedule)++stats_.scheduled_wakes;
     if(slept && reason==WakeReason::Motion)++stats_.motion_cpu_wakes;
     if(slept){++stats_.light_wakes;stats_.light_ms+=stats_.last_light_ms;}
     else ++stats_.light_aborts;
     stats_.stage=PowerStage::ScreenOff;off_at_=now;stats_.blockers=0;
 }
-void PowerLifecycle::reboot(){blank_=false;observed_=observed_at_=0;stats_=PowerLifecycleStats{};shutting_=false;off_at_=shutdown_at_=light_at_=0;}
+void PowerLifecycle::reboot(){rapid_=frequent_=PowerBurst{};blank_=false;observed_=observed_at_=0;stats_=PowerLifecycleStats{};shutting_=false;off_at_=shutdown_at_=light_at_=0;}
 PowerLifecycleStats PowerLifecycle::snapshot(uint32_t now) const{
     auto s=stats_;
     if(blank_)s.blank_ms+=uint32_t(now-blank_at_);

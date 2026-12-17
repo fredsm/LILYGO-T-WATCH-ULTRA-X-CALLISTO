@@ -9,6 +9,7 @@ bool gps_manager_acquire(GpsClient client);
 void gps_manager_release(GpsClient client);
 void gps_manager_force_off();
 bool gps_manager_powered();
+bool gps_manager_unclaimed();
 bool gps_manager_has_owner(GpsClient client);
 uint32_t gps_manager_owners();
 const char* gps_manager_client_name(GpsClient client);

@@ -739,3 +739,23 @@ For each pair record build, workload, elapsed time, gauge endpoints, screen-off
 time, Saving time, light sleep, wakes, aborts, glances, top blocker and service
 failures. Keep PM11 opt-in and current wait caps until hardware data supports
 changing them. No battery improvement is inferred from simulator counters.
+
+## PM13 Smart Power feature freeze
+
+PM13 closes the current feature scope. Keep further changes to correctness
+and regression fixes until the PM12 trials have been reviewed. This freeze
+does not certify a build or establish battery savings.
+
+| Phase | Frozen behavior |
+|---|---|
+| PM13D | Report three completed sleeps under 250 ms in 30 seconds, ten wakes in a minute, eight idle motion events in ten seconds, and touch wake skips when the interrupt line is already low. Burst counters increment once per window. Detection never disables a wake source. |
+| PM13E | Flag apparently unclaimed Auto radios after 15 seconds of continuous observations during existing idle checks. A gap over 1.5 seconds restarts observation. Retain the last flagged set for Diagnostics after user interaction. |
+| PM13B | Up to eight providers can register cached wake deadlines on the UI task. API schedules use this path. The regular scheduler dispatches work after resume. |
+| PM13C | Scheduled GET requests allow up to five seconds of slack to share a wake. Other API methods retain exact deadlines. Keep due and imminent work prompt, respect system deadlines and fall back to the earliest wake above 16 deadlines. Count grouped timer wakes on completion. |
+| PM13A | Keep the existing disconnected Auto Wi-Fi cleanup with extra safeguards. Allow Auto BLE cleanup after 30 seconds of unclaimed observations with Bluetooth saving enabled and Wi-Fi down. The worker rechecks ownership and activity before shutdown. The new detector only reports GPS, NFC and LoRa. |
+
+Before release, run the firmware build and simulator suite. On the watch,
+check a late BLE claim during queued cleanup, a retained connection, a grouped
+GET wake near an alarm, and a five-second motion glance followed by touch or
+button input. Compare the watch and Panel counters with the observed events.
+Keep interrupt-driven wake, PM11 opt-in and the existing radio mode policy.

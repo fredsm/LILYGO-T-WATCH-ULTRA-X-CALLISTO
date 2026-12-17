@@ -17,20 +17,70 @@ enum PowerBlock : uint32_t {
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
     BlockPanel=1u<<13, BlockVbus=1u<<14, BlockJob=1u<<15
 };
-enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa, NfcExpiry, ApiSchedule };
+enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa, NfcExpiry, ApiSchedule, Background };
 inline const char* wake_name(WakeReason reason){
     static const char* const names[]={"None","PIN lock","Timer","Alarm","Snooze","Clock check",
-        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX","NFC expiry","API schedule"};
+        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX","NFC expiry","API schedule","Background"};
     return names[static_cast<unsigned>(reason)];
 }
 struct WakePlan {
     WakeReason reason=WakeReason::None;
     uint32_t ms=UINT32_MAX;
+    uint8_t grouped=0;
     void consider(WakeReason source,uint32_t remaining){
-        if(remaining<ms){reason=source;ms=remaining;}
+        if(remaining<ms){reason=source;ms=remaining;grouped=0;}
     }
     // Leave imminent deadlines to normal UI servicing.
     bool blocked() const {return ms<=1000;}
+};
+// UI-owned providers publish cached relative deadlines. Jobs continue to run
+// in their normal scheduler after resume, never inside the sleep transaction.
+class BackgroundDeadlines {
+    WakePlan earliest_;
+    uint32_t times_[16]{};
+    uint32_t latest_=UINT32_MAX;
+    unsigned count_=0;
+    bool overflow_=false;
+public:
+    void add(uint32_t remaining,WakeReason reason=WakeReason::Background,uint32_t slack=0){
+        if(remaining==UINT32_MAX)return;
+        earliest_.consider(reason,remaining);
+        if(count_==sizeof(times_)/sizeof(times_[0])){overflow_=true;return;}
+        times_[count_++]=remaining;
+        if(slack>5000)slack=5000;
+        if(slack<UINT32_MAX-remaining && remaining+slack<latest_)latest_=remaining+slack;
+    }
+    uint32_t earliest() const {return earliest_.ms;}
+    void apply(WakePlan& plan) const {
+        if(earliest_.ms>=plan.ms)return; // exact system deadlines win ties
+        uint32_t target=earliest_.ms;
+        // Never postpone due work, cross a hard deadline or chain slack.
+        // Under capacity pressure keep the original earliest wake.
+        if(!overflow_ && !earliest_.blocked()){
+            for(unsigned i=0;i<count_;++i)
+                if(times_[i]>target && times_[i]<=latest_ && times_[i]<plan.ms)target=times_[i];
+        }
+        plan.consider(earliest_.reason,target);
+        if(!overflow_)for(unsigned i=0;i<count_;++i)if(times_[i]<=target)++plan.grouped;
+    }
+};
+class WakeRegistry {
+public:
+    using Provider=void(*)(BackgroundDeadlines&,uint32_t);
+    bool attach(Provider provider){
+        if(!provider)return false;
+        for(auto p:providers_)if(p==provider)return true;
+        for(auto &p:providers_)if(!p){p=provider;return true;}
+        return false;
+    }
+    void detach(Provider provider){for(auto &p:providers_)if(p==provider)p=nullptr;}
+    void plan(WakePlan& exact,uint32_t now) const {
+        BackgroundDeadlines jobs;
+        for(auto p:providers_)if(p)p(jobs,now);
+        jobs.apply(exact);
+    }
+private:
+    Provider providers_[8]{};
 };
 constexpr uint32_t snooze_remaining(uint32_t until,uint32_t now){
     return int32_t(until-now)>0 ? until-now : 0;
@@ -85,14 +135,28 @@ struct IdleSleepPolicy {
     }
 };
 struct BatteryPoint {uint32_t at=0; int percent=-1; bool charging=false;};
+// Count once per window starting at the first event. No timer or recovery
+// action is attached to these observations. All updates run on the UI task.
+struct PowerBurst {
+    uint32_t start=0;
+    uint8_t count=0;
+    bool event(uint32_t now,uint32_t window,uint8_t threshold){
+        if(!count || uint32_t(now-start)>=window){start=now;count=0;}
+        if(count>=threshold)return false;
+        return ++count==threshold;
+    }
+};
+
 struct PowerLifecycleStats {
+    uint32_t short_sleep_bursts=0, frequent_wakes=0, touch_low_skips=0;
+    WakeReason burst_source=WakeReason::None;
     bool motion_glance=false;
     uint32_t lora_sleeps=0,lora_wakes=0,lora_errors=0;
     uint32_t motion_glances=0, saving_entries=0, motion_cpu_wakes=0;
     uint32_t last_denied=0, last_denied_radios=0, denied_periods=0;
     int last_sleep_error=0;
     uint32_t motion_display_requests=0,motion_display_restores=0;
-    uint32_t motion_panel_ms=0, motion_panel_max_ms=0, scheduled_wakes=0;
+    uint32_t motion_panel_ms=0, motion_panel_max_ms=0, scheduled_wakes=0, grouped_wakes=0;
     BatteryPoint history[8]{};
     unsigned history_count=0;
     WakePlan next{};
@@ -143,6 +207,7 @@ public:
         }
         stats_.blockers=stats_.last_idle_blockers=blockers;
     }
+    void touch_low(){++stats_.touch_low_skips;}
     void sleep_error(int error){stats_.last_sleep_error=error;}
     PowerStage stage() const {return stats_.stage;}
     uint32_t shutdown_blocks() const {return stats_.shutdown_blockers;}
@@ -157,11 +222,12 @@ public:
     // True only when this stage's blockers are clear. No forced timeout.
     bool advance(uint32_t blockers,uint32_t now);
     void light_enter(uint32_t now);
-    void light_exit(uint32_t now,bool slept,WakeReason reason=WakeReason::Other);
+    void light_exit(uint32_t now,bool slept,WakeReason reason=WakeReason::Other,uint8_t grouped=0);
     void reboot();
     PowerLifecycleStats snapshot(uint32_t now) const;
 private:
     PowerLifecycleStats stats_{};
+    PowerBurst rapid_,frequent_;
     uint32_t saving_at_=0, off_at_=0, shutdown_at_=0, light_at_=0;
     uint32_t observed_at_=0, observed_=0;
     bool shutting_=false, blank_=false;

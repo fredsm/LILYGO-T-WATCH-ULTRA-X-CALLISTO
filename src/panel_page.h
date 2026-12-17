@@ -996,13 +996,17 @@ function toolsManagerView(data){
 }
 function renderPowerCycles(view,d){
  view.append(node('h3','Power cycles since boot'),
-  node('p','Awake '+(d.awake_seconds??'--')+' s / Saving '+(d.saving_seconds??'--')+' s / API timer wakes '+(d.api_timer_wakes??'--')),
+  node('p','Awake '+(d.awake_seconds??'--')+' s / Saving '+(d.saving_seconds??'--')+' s / API timer wakes '+(d.api_timer_wakes??'--')+' / Grouped wakes '+(d.grouped_wakes??0)),
   node('p','Wi-Fi profile time (s) / Normal '+(d.wifi_normal_seconds??'--')+' / Performance '+(d.wifi_performance_seconds??'--')+' / Saving '+(d.wifi_modem_policy_seconds??'--')),
   node('p','BLE sampled time (s) / Normal '+(d.ble_normal_seconds??'--')+' / Performance '+(d.ble_performance_seconds??'--')+' / Saving '+(d.ble_saving_seconds??'--')),
   node('p','Motion panel start to ready '+(d.motion_panel_ms??'--')+' ms / Max '+(d.motion_panel_max_ms??'--')+' ms'),
   node('p','Saving entries '+d.saving_entries+' · CPU sleep attempts '+d.light_entries+' · Completed '+d.light_wakes+' · Aborted '+d.light_aborts),
   node('p','Motion CPU wakes '+d.motion_cpu_wakes+' · Motion screen restores '+d.motion_display_restores),
   node('p','Blocked periods '+d.sleep_blocked_periods+' · Last blocked by '+d.last_sleep_blocker+' · Last sleep error '+d.last_sleep_error),
+  node('p','Short sleep bursts '+(d.short_sleep_bursts??0)+' / Frequent wakes '+(d.frequent_wakes??0)+' / Last trigger '+(d.burst_source||'None')),
+  node('p','Motion bursts '+(d.motion_bursts??0)+' / Touch low skips '+(d.touch_low_skips??0)),
+  node('p','Unclaimed Auto periods '+(d.idle_radio_periods??0)+' / Last candidates '+(d.idle_radio_last||'None')),
+  node('p','Auto releases '+(d.idle_radio_released??0)+' / Skipped or failed '+(d.idle_radio_skipped??0)),
   node('p','GPIO8 edges '+d.motion_gpio_edges+' · Armed edges '+d.motion_armed_edges+' · Source changes '+d.motion_source_changes),
   node('p','Interrupt delivery '+(d.motion_verified?'confirmed':'unverified')+' · '+d.motion_test))
 }

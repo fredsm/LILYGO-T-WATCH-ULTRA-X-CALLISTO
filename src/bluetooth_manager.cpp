@@ -213,6 +213,19 @@ bool bluetooth_manager_set_powered(bool on){
     return !bluetooth_manager_powered();
 }
 
+bool bluetooth_manager_unclaimed(){
+    return !s_exclusive && total_users()==0 && !s_gap_forward && bluetooth_manager_powered();
+}
+bool bluetooth_manager_release_unclaimed(){
+    RadioTransition lock;
+    if(!lock || radio_mode(RadioKind::Bluetooth)!=RadioMode::Auto ||
+       radio_job_busy() || radio_session_active()!=RadioSession::None ||
+       radio_manager_stats().suspended || WiFi.getMode()!=WIFI_OFF ||
+       !bluetooth_manager_unclaimed())return false;
+    tear_down_controller();
+    return !bluetooth_manager_powered();
+}
+
 bool bluetooth_manager_release_manual(){
     RadioTransition lock;if(!lock)return false;
     bluetooth_manager_set_powered(false);

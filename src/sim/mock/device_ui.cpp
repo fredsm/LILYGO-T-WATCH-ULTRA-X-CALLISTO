@@ -48,7 +48,20 @@ uint32_t ble_stack_epoch(){return stack_epoch;}
 int ble_stack_user_count(){return ble_holds;}
 bool ble_stack_acquire(){if(exclusive_owned||!radio_mode_allows(RadioKind::Bluetooth))return false;++ble_holds;sim_ble_active=true;return true;}
 void ble_stack_release(){if(ble_holds && --ble_holds==0)++stack_epoch;sim_ble_active=manual_power||ble_holds||!ble_consumers.empty()||exclusive_owned;}
-void ble_gap_forward_set(ble_gap_forward_t){}
+static ble_gap_forward_t forward=nullptr;
+void ble_gap_forward_set(ble_gap_forward_t cb){forward=cb;}
+bool bluetooth_manager_unclaimed(){
+    return sim_ble_active && !exclusive_owned && !manual_power && !ble_holds && ble_consumers.empty() && !forward;
+}
+bool bluetooth_manager_release_unclaimed(){
+    RadioTransition lock;
+    if(!lock || radio_mode(RadioKind::Bluetooth)!=RadioMode::Auto ||
+       radio_job_busy() || radio_session_active()!=RadioSession::None ||
+       radio_manager_stats().suspended || WiFi.getMode()!=WIFI_OFF ||
+       !bluetooth_manager_unclaimed())return false;
+    sim_ble_active=false;
+    return true;
+}
 
 
 bool ble_exclusive_acquire(){

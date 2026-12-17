@@ -25,6 +25,9 @@ bool bluetooth_manager_manual_powered();
 // Auto releases only the manual claim; success includes a live tool lease.
 bool bluetooth_manager_release_manual();
 bool bluetooth_manager_powered();
+// Smart Power only. A live or manual lease is never a cleanup target.
+bool bluetooth_manager_unclaimed();
+bool bluetooth_manager_release_unclaimed();
 bool bluetooth_manager_exclusive_active();
 void bluetooth_manager_drain();
 

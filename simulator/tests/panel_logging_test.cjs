@@ -37,7 +37,8 @@ function testPowerCycles(){
   const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderPowerCycles')(
     {createElement:t=>new Element(t)})
   const view=new Element('div')
-  render(view,{awake_seconds:62,saving_seconds:141,api_timer_wakes:1,
+  render(view,{short_sleep_bursts:2,frequent_wakes:1,burst_source:'Motion',motion_bursts:1,
+    touch_low_skips:3,idle_radio_periods:2,idle_radio_last:'BLE',idle_radio_released:1,idle_radio_skipped:0,awake_seconds:62,saving_seconds:141,api_timer_wakes:1,
     ble_normal_seconds:1,ble_performance_seconds:2,ble_saving_seconds:8,
     wifi_normal_seconds:4,wifi_performance_seconds:2,wifi_modem_policy_seconds:23,
     motion_panel_ms:125,motion_panel_max_ms:162,saving_entries:2,light_entries:0,light_wakes:0,light_aborts:0,
@@ -46,6 +47,7 @@ function testPowerCycles(){
     motion_armed_edges:1,motion_source_changes:0,motion_backup_moves:2,
     motion_verified:false,motion_test:'Not tested'})
   const text=view.children.map(n=>n.textContent).join(' ')
+  assert.match(text,/Short sleep bursts 2.*Last trigger Motion.*Touch low skips 3.*Last candidates BLE.*Auto releases 1/)
   assert.match(text,/Awake 62 s.*Saving 141 s.*API timer wakes 1/)
   assert.match(text,/Normal 4.*Performance 2.*Saving 23.*ready 125 ms.*Max 162 ms/)
   assert.match(text,/BLE sampled time.*Normal 1.*Performance 2.*Saving 8/)

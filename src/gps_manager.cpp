@@ -347,6 +347,9 @@ void gps_manager_resume_foreground(){
     for(auto client:{GpsClient::Car,GpsClient::Map,GpsClient::Waypoints})
         if(mask&client_mask(client))gps_manager_acquire(client);
 }
+bool gps_manager_unclaimed(){
+    return powered && !owners && !cooling && !power_stats.map_wait && !orbit_grace.active;
+}
 bool gps_manager_powered(){return powered;}
 bool gps_manager_has_owner(GpsClient c){return (owners&client_mask(c))!=0;}
 uint32_t gps_manager_owners(){return owners;}

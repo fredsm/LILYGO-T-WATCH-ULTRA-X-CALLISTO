@@ -7,6 +7,14 @@ void radio_control_load();
 void radio_control_begin(bool recovery = false);
 bool radio_control_set_mode(RadioKind kind, RadioMode mode);
 void radio_control_tick();
+// UI task only. Bits match RadioKind. Only count sustained, consecutive samples.
+struct IdleRadioStats {
+    uint32_t episodes=0,released=0,skipped=0;
+    uint8_t current=0, last=0;
+};
+IdleRadioStats radio_control_idle_stats();
+void radio_control_idle_reset();
+void radio_control_idle_sample(uint32_t now,bool allow_ble_release,bool nfc_on,bool lora_on);
 // UI policy only. Actual rail transitions run in the normal reconciliation pass.
 void radio_control_nfc_idle(bool saving);
 bool radio_control_nfc_saving();

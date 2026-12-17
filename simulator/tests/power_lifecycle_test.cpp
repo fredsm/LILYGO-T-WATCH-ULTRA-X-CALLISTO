@@ -47,10 +47,42 @@ int main(){
     opt.wifi=false;opt.bluetooth=false;
     CHECK(!IdleSleepPolicy::decide(opt,BlockRadio,true,true,false).slow);
     CHECK(IdleSleepPolicy::decide(opt,0,true,false,false).sleep);
+    WakeRegistry registry;
+    auto jobs=[](BackgroundDeadlines& batch,uint32_t){
+        batch.add(10000,WakeReason::ApiSchedule,5000);
+        batch.add(14000,WakeReason::ApiSchedule,5000);
+        batch.add(18000,WakeReason::ApiSchedule,5000);
+    };
+    CHECK(!registry.attach(nullptr) && registry.attach(jobs) && registry.attach(jobs));
+    WakePlan shared;registry.plan(shared,0);
+    CHECK(shared.ms==14000 && shared.grouped==2);
+    WakePlan locked;locked.consider(WakeReason::Pin,14000);registry.plan(locked,0);
+    CHECK(locked.ms==10000 && locked.grouped==1);
+    WakePlan earlier;earlier.consider(WakeReason::Timer,5000);registry.plan(earlier,0);
+    CHECK(earlier.ms==5000 && earlier.reason==WakeReason::Timer && !earlier.grouped);
+    registry.detach(jobs);
+    WakePlan empty;registry.plan(empty,0);CHECK(empty.reason==WakeReason::None);
+    BackgroundDeadlines exact;exact.add(2000);exact.add(4000,WakeReason::ApiSchedule,5000);
+    exact.apply(empty);CHECK(empty.ms==2000);
+    BackgroundDeadlines full;
+    for(int i=0;i<17;++i)full.add(10000-i,WakeReason::Background,5000);
+    WakePlan safe;full.apply(safe);CHECK(safe.ms==9984 && !safe.grouped);
     WakePlan simultaneous;
     simultaneous.consider(WakeReason::Pin,5000);
     simultaneous.consider(WakeReason::ApiSchedule,5000);
     CHECK(simultaneous.reason==WakeReason::Pin);
+    PowerLifecycle noisy;
+    for(unsigned i=0;i<10;++i){
+        const uint32_t t=start+i*5000u;
+        noisy.light_enter(t);
+        noisy.light_exit(t+100,true,WakeReason::Motion);
+    }
+    CHECK(noisy.snapshot(50000).short_sleep_bursts==2);
+    CHECK(noisy.snapshot(50000).frequent_wakes==1);
+    CHECK(noisy.snapshot(50000).burst_source==WakeReason::Motion);
+    noisy.touch_low();CHECK(noisy.snapshot(50000).touch_low_skips==1);
+    noisy.reboot();
+    CHECK(!noisy.snapshot(50000).frequent_wakes && !noisy.snapshot(50000).touch_low_skips);
     PowerLifecycle scheduled;
     scheduled.screen(true,1000);
     scheduled.saving(true,2000);

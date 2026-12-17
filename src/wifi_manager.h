@@ -46,6 +46,7 @@ void wifi_manager_close_temporary(WifiTemporaryLease& lease);
 
 // UI only. Bound reconnects for an existing auto-connect station while idle.
 void wifi_manager_idle_link(bool idle,uint32_t now);
+bool wifi_manager_unused_station();
 uint32_t wifi_manager_idle_retries();
 uint32_t wifi_manager_idle_retry_ms(uint32_t now); // UINT32_MAX when unscheduled
 void wifi_manager_cancel_idle_retry();

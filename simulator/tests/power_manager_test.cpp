@@ -116,6 +116,7 @@ int main() {
     }
     CHECK(motion_stats().arms==arms && motion_stats().recoveries==before.recoveries);
     CHECK(motion_stats().irq_wakes==before.irq_wakes+100);
+    CHECK(motion_stats().event_bursts>before.event_bursts);
     CHECK(motion_stats().events==before.events+100);
     // A shared GPIO wake cannot by itself illuminate the screen.
     for(unsigned i=0;i<3;++i){

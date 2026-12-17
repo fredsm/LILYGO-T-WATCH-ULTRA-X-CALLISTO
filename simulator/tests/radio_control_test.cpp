@@ -1,4 +1,5 @@
 #include <WiFi.h>
+#include <esp_bt.h>
 #include "../../src/network_access.h"
 #include "../../src/wifi_screen.h"
 #include "../../src/wifi_audit_screen.h"
@@ -98,6 +99,26 @@ int main(){
     wifi_manager_idle_link(true,61000);
     radio_control_tick();
     CHECK(!wifi_manager_powered() && radio_mode(K::Wifi)==M::Auto);
+    // Simulate an incomplete BLE teardown. An arriving GATT user must
+    // win even after the idle worker has been queued. Exercise millis wrap.
+    const uint32_t origin=UINT32_MAX-9000;
+    const auto before_idle=radio_control_idle_stats();
+    sim_ble_active=true;
+    for(unsigned i=0;i<30;++i)radio_control_idle_sample(origin+i*1000,true,false,false);
+    CHECK(!radio_control_driver_busy() && radio_control_idle_stats().episodes==before_idle.episodes+1);
+    radio_control_idle_sample(origin+30000,true,false,false);
+    CHECK(radio_control_driver_busy() && ble_stack_acquire());
+    radio_control_tick();
+    CHECK(bluetooth_manager_powered() && radio_control_idle_stats().skipped==before_idle.skipped+1);
+    ble_stack_release();
+    sim_ble_active=true;
+    for(unsigned i=31;i<=61;++i)radio_control_idle_sample(origin+i*1000,true,false,false);
+    CHECK(radio_control_driver_busy());radio_control_tick();
+    CHECK(!bluetooth_manager_powered() && radio_control_idle_stats().released==before_idle.released+1);
+    CHECK(bluetooth_manager_set_powered(true));
+    for(unsigned i=62;i<=94;++i)radio_control_idle_sample(origin+i*1000,true,false,false);
+    CHECK(!radio_control_driver_busy() && bluetooth_manager_manual_powered());
+    CHECK(bluetooth_manager_set_powered(false));
     // Network policy: separate from radio policy, local addresses, wire headers,
     // sanitized log metadata, bounded storage, and actual UI toggle/navigation.
     CHECK(!network_access_enabled()&&network_access_log_available());

@@ -35,6 +35,7 @@ bool clock_screen_motion_wake_enabled();
 struct MotionStats {
     const char* profile="Off";
     uint32_t arms=0, failures=0, events=0, sleep_events=0;
+    uint32_t event_bursts=0;
     uint32_t irq_services=0, irq_wakes=0, unmatched_wakes=0;
     uint32_t checks=0, recoveries=0;
     unsigned sensor_id=0;

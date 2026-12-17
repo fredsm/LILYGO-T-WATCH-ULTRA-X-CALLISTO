@@ -37,6 +37,9 @@ void power_set_options(const PowerOptions& options);
 bool power_idle_allowed();
 uint32_t power_idle_wait_ms(uint32_t now);
 void power_init();
+// UI only. Providers must not do I/O, launch work or mutate the registry.
+bool power_register_wake(WakeRegistry::Provider provider);
+void power_unregister_wake(WakeRegistry::Provider provider);
 void power_panel_changed(); // UI task, after publishing session start or stop
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init
 void power_note_activity(uint32_t now);

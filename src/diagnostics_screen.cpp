@@ -1,4 +1,5 @@
 #include "diagnostic_log.h"
+#include "radio_control.h"
 #include "subghz_manager.h"
 #include "memory_manager.h"
 #include "memory_details_data.h"
@@ -259,20 +260,28 @@ void refresh() {
     if(p.wifi_retry_ms!=UINT32_MAX)snprintf(retry,sizeof(retry),"%lu s",(unsigned long)((p.wifi_retry_ms+999)/1000));
     const auto movement=motion_stats();
     char denied[192];power_last_denial(denied,sizeof(denied),p);
+    const auto unused=radio_control_idle_stats();
+    char suspects[40];power_trial_radios(suspects,sizeof(suspects),unused.last);
     report_format(cycle_report,
-        "Awake: %lu s | Saving: %lu s\nAPI timer wakes: %lu\n"
+        "Awake: %lu s | Saving: %lu s\nAPI timer wakes: %lu | Grouped wakes: %lu\n"
         "Wi-Fi profile time (s)\nNormal %lu | Performance %lu | Saving %lu\n"
         "BLE sampled time (s)\nNormal %lu | Performance %lu | Saving %lu\n"
         "Saving entries: %lu\nCPU sleep attempts: %lu\nCompleted: %lu | Aborted: %lu\n"
         "CPU asleep: %lu s\nMotion CPU wakes: %lu\nMotion screen restores: %lu\n"
-        "Blocked periods: %lu\nLast blocked by: %s\nLast sleep error: %d",
-        (unsigned long)(p.awake_ms/1000),(unsigned long)(p.saving_ms/1000),(unsigned long)p.scheduled_wakes,
+        "Blocked periods: %lu\nLast blocked by: %s\nLast sleep error: %d\n"
+        "Short sleep bursts: %lu | Frequent wakes: %lu\nLast burst trigger: %s\n"
+        "Motion bursts: %lu | Touch low skips: %lu\n"
+        "Unclaimed Auto periods: %lu\nLast candidates: %s\nReleased: %lu | Skipped or failed: %lu",
+        (unsigned long)(p.awake_ms/1000),(unsigned long)(p.saving_ms/1000),(unsigned long)p.scheduled_wakes,(unsigned long)p.grouped_wakes,
         (unsigned long)(p.wifi_normal_ms/1000),(unsigned long)(p.wifi_performance_ms/1000),(unsigned long)(p.wifi_reduced_ms/1000),
         (unsigned long)(p.ble_normal_ms/1000),(unsigned long)(p.ble_performance_ms/1000),(unsigned long)(p.ble_reduced_ms/1000),
         (unsigned long)p.saving_entries,(unsigned long)p.light_entries,
         (unsigned long)p.light_wakes,(unsigned long)p.light_aborts,(unsigned long)(p.light_ms/1000),
         (unsigned long)p.motion_cpu_wakes,(unsigned long)p.motion_display_restores,
-        (unsigned long)p.denied_periods,denied,p.last_sleep_error);
+        (unsigned long)p.denied_periods,denied,p.last_sleep_error,
+        (unsigned long)p.short_sleep_bursts,(unsigned long)p.frequent_wakes,wake_name(p.burst_source),
+        (unsigned long)movement.event_bursts,(unsigned long)p.touch_low_skips,
+        (unsigned long)unused.episodes,suspects,(unsigned long)unused.released,(unsigned long)unused.skipped);
     report_format(motion_report,"%s | Last sensor ID: %u\nGlances: %lu\nInterrupt arms: %lu | Failures: %lu"
         "\nIRQ services: %lu | GPIO wakes: %lu\nUnconfirmed wakes: %lu"
         "\nMotion events: %lu | During sleep: %lu\nChecks: %lu | Recoveries: %lu"

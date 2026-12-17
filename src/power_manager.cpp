@@ -160,6 +160,7 @@ bool panel_performance(uint32_t now,bool force=false){
     return panel_policy_ok;
 }
 bool restore_idle(RadioPowerReason why=RadioPowerReason::Input){
+    radio_control_idle_reset();
     idle_allowed=false;
     if(why!=RadioPowerReason::Job && why!=RadioPowerReason::Session)restore_smart_clock();
     radio_power_request(RadioKind::Bluetooth,RadioPowerAction::Restore,why);
@@ -394,6 +395,7 @@ void motion_display_ready(){
 uint32_t glance_at=0;
 constexpr uint32_t glance_ms=5000, glance_settle_ms=700;
 PowerLifecycle lifecycle;
+WakeRegistry background_wakes;
 BatteryTrials trials;
 uint32_t lora_sleeps=0,lora_wakes=0,lora_errors=0;
 bool lora_wake_fault=false;
@@ -428,7 +430,7 @@ WakePlan next_wake(uint32_t now){
     // Existing PIN and alert deadlines win ties. Only schedule a wake here.
     // api_client_tick rechecks permissions after sleep admission is released.
     if(save_enabled && lifecycle.mode()==PowerMode::Saving)
-        plan.consider(WakeReason::ApiSchedule,api_client_next_ms(now));
+        background_wakes.plan(plan,now);
     return plan;
 }
 #ifdef TWATCH_SIMULATOR
@@ -905,7 +907,10 @@ void power_alert_wake(){
 #endif
 }
 
+bool power_register_wake(WakeRegistry::Provider provider){return background_wakes.attach(provider);}
+void power_unregister_wake(WakeRegistry::Provider provider){background_wakes.detach(provider);}
 void power_init() {
+    power_register_wake(api_client_wakes);
     radio_power_init();
     // Resuming light sleep must not overwrite a temporary runtime override.
     if (!cpu_initialized) {
@@ -955,6 +960,7 @@ uint32_t idle_blockers(uint32_t* drivers=nullptr){
     if(gps_screen_is_powered() || nfc_reader_powered())blocked|=BlockPeripheral;
     // A failed rail read must not make an active receiver appear absent.
     const bool rail=sx1262_powered();
+    if(rail && drivers)*drivers|=16u;
     if((rail||meshtastic_is_active()) && (!rail||!lora_sleep_allowed()))blocked|=BlockPeripheral;
     // Stopwatch elapsed time uses millis(), which advances through light sleep.
     if(next_wake(millis()).blocked())blocked|=BlockDeadline;
@@ -1163,7 +1169,8 @@ void lightsleep(){
     if(!spi_bus_lifecycle_begin()){resume_admission();lifecycle.idle_blocked(BlockSpi);return;}
     // Touch is optional. A missing controller, held finger or stuck-low
     // line must neither veto sleep nor cause a repeated EXT1 wake.
-    bool touch_armed=instance.hasTouch() && !touch_wake_wait_release && digitalRead(TP_INT)==HIGH;
+    bool touch_armed=instance.hasTouch() && !touch_wake_wait_release;
+    if(touch_armed && digitalRead(TP_INT)==LOW){lifecycle.touch_low();touch_armed=false;}
     bool wake_ready=arm_power_wakeup(touch_armed);
     if(!wake_ready && touch_armed){
         touch_armed=false;
@@ -1252,7 +1259,7 @@ void lightsleep(){
     const auto reason=back_woke?WakeReason::Back:touch_woke?WakeReason::Touch:
         moved?WakeReason::Motion:packet?WakeReason::LoRa:cause==ESP_SLEEP_WAKEUP_TIMER?plan.reason:
         (wake_pins & (1ULL<<PMU_INT))?WakeReason::Power:WakeReason::Other;
-    lifecycle.light_exit(millis(),result==ESP_OK,reason);
+    lifecycle.light_exit(millis(),result==ESP_OK,reason,reason==plan.reason?plan.grouped:0);
     resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
     apply_idle_lock(millis());
     if(back_woke){
@@ -1646,7 +1653,7 @@ void power_tick(uint32_t now, bool check_idle) {
         if(packet || (check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
            uint32_t(now-simulated_start)>=simulated_plan.ms)){
             motion_finish_sleep();
-            lifecycle.light_exit(now,true,packet?WakeReason::LoRa:simulated_plan.reason);
+            lifecycle.light_exit(now,true,packet?WakeReason::LoRa:simulated_plan.reason,packet?0:simulated_plan.grouped);
             light_asleep=false;
             resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
             apply_idle_lock(now);
@@ -1749,6 +1756,7 @@ void power_tick(uint32_t now, bool check_idle) {
         if(!eligible || panel || usb)restore_smart_clock();
         else if(options.adaptive_cpu && (job || session || ble_link_transferring()))smart_clock_tick(now,true);
         if(!eligible || usb || job || session){
+            radio_control_idle_reset();
             const uint32_t busy=(usb?BlockUsb:0u) | (job?BlockJob:0u) |
                 (panel?BlockPanel:session?BlockRadio:0u);
             idle_allowed=false;
@@ -1790,6 +1798,7 @@ void power_tick(uint32_t now, bool check_idle) {
         const bool ble=mode==WIFI_OFF && radio_control_powered(RadioKind::Bluetooth);
         const auto decision=IdleSleepPolicy::decide(options,blockers,lifecycle.idle_due(now),station,ble);
         if(decision.sleep){
+            radio_control_idle_reset();
             lightsleep(); // recheck under exclusive admission
             if(!light_asleep && off)lifecycle.observe(lifecycle.blockers(),millis());
             return;
@@ -1824,11 +1833,15 @@ void power_tick(uint32_t now, bool check_idle) {
         const bool ble_on=radio_control_powered(RadioKind::Bluetooth);
         const bool auto_ble=ble_on && radio_mode(RadioKind::Bluetooth)==RadioMode::Auto && !radio_power_ble_busy();
         const bool auto_wifi=mode==WIFI_STA && !station && radio_mode(RadioKind::Wifi)==RadioMode::Auto;
+        const bool nfc_on=nfc_reader_powered();
         const uint32_t radios=drivers | (auto_ble?128u:0u) | (auto_wifi?256u:0u) | (mode!=WIFI_OFF?1u:0u) |
             (ble_on?2u:0u) |
-            (gps_screen_is_powered()?4u:0u) | (nfc_reader_powered()?8u:0u) |
+            (gps_screen_is_powered()?4u:0u) | (nfc_on?8u:0u) |
             (meshtastic_is_active() || pager_is_running() || subghz_active()?16u:0u);
         lifecycle.idle_blocked(blockers,radios);
+        if(glance || (blockers&(BlockJob|BlockDriver|BlockAddon|BlockUsb|BlockPanel|BlockI2c|BlockSpi)))
+            radio_control_idle_reset();
+        else radio_control_idle_sample(now,options.bluetooth,nfc_on,(drivers&16u)!=0);
     }
 }
 void power_cancel_press() {

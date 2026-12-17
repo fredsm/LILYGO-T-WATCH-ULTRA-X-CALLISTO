@@ -289,6 +289,11 @@ uint32_t wifi_manager_idle_retry_ms(uint32_t now){
 void wifi_manager_cancel_idle_retry(){
     retry_owned=link_lost=checked_auto=unused_station=false;
 }
+bool wifi_manager_unused_station(){
+    return unused_station && !retry_owned && !auto_enabled &&
+        idle_generation.load()==link_generation.load() && connection!=WifiConnectionState::Connecting &&
+        WiFi.getMode()==WIFI_STA && !wifi_manager_connected();
+}
 void wifi_manager_idle_link(bool idle,uint32_t now){
     if(!idle && !retry_owned){checked_auto=unused_station=false;return;}
     if(radio_control_driver_busy())return;

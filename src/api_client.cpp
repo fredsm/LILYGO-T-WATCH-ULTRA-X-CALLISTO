@@ -27,6 +27,7 @@ constexpr auto owner=MemoryOwner::ApiClient;
 enum class Run:uint8_t { Idle,Working,Ok,Failed,Denied,Cancelled,Simulated };
 std::atomic<Run> state{Run::Idle};std::atomic<bool> cancel{false};
 std::atomic<int> last_slot{-1},last_http{0};std::atomic<uint32_t> last_bytes{0};
+bool flexible[API_PROFILE_COUNT]{};
 uint32_t due[API_PROFILE_COUNT]{},interval[API_PROFILE_COUNT]{};
 constexpr unsigned history_capacity=8;
 ApiClientHistory history[history_capacity];unsigned history_head=0,history_used=0;
@@ -117,7 +118,7 @@ bool read_locked(unsigned slot,ApiProfile& out){
 void init_profiles(){
     if(initialized)return;InternalFlashLease gate;if(!gate||!mount())return;
     auto* p=alloc();if(!p)return;
-    for(unsigned i=0;i<API_PROFILE_COUNT;++i)if(read_locked(i,*p)){interval[i]=p->interval_minutes;due[i]=millis()+interval[i]*60000;}
+    for(unsigned i=0;i<API_PROFILE_COUNT;++i)if(read_locked(i,*p)){flexible[i]=p->method==0;interval[i]=p->interval_minutes;due[i]=millis()+interval[i]*60000;}
     release(p);initialized=true;
 }
 }
@@ -143,6 +144,7 @@ bool api_client_save(unsigned slot,const ApiProfile& profile){
     bool had=FFat.exists(path);if(!remove_path(bak)||(had&&!FFat.rename(path,bak)))return false;
     if(!FFat.rename(tmp,path)){if(had)FFat.rename(bak,path);return false;}
     if(!remove_path(bak))return false;
+    flexible[slot]=profile.method==0;
     interval[slot]=profile.interval_minutes;due[slot]=millis()+interval[slot]*60000;return true;
 }
 bool api_client_remove(unsigned slot){
@@ -178,15 +180,19 @@ bool schedule_allowed(){
            !power_shutting_down() && tool_policy_enabled("API Tools") && radio_mode_allows(RadioKind::Wifi);
 }
 }
-uint32_t api_client_next_ms(uint32_t now){
-    uint32_t remaining=UINT32_MAX;
+void api_client_wakes(BackgroundDeadlines& jobs,uint32_t now){
+    bool checked=false;
     for(unsigned i=0;i<API_PROFILE_COUNT;++i){
         if(!interval[i])continue;
-        const auto delta=uint32_t(due[i]-now);
-        const uint32_t wait=int32_t(delta)>0?delta:0;
-        if(wait<remaining)remaining=wait;
+        if(!checked && !schedule_allowed())return;
+        checked=true;
+        jobs.add(snooze_remaining(due[i],now),WakeReason::ApiSchedule,flexible[i]?5000u:0u);
     }
-    return remaining!=UINT32_MAX && schedule_allowed()?remaining:UINT32_MAX;
+}
+uint32_t api_client_next_ms(uint32_t now){
+    BackgroundDeadlines jobs;
+    api_client_wakes(jobs,now);
+    return jobs.earliest();
 }
 bool api_client_schedule_due(){
     return scheduled_slot(millis())>=0 && schedule_allowed();

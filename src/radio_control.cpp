@@ -1,7 +1,10 @@
 #include "diagnostic_log.h"
 #include "radio_control.h"
+#include "radio_power.h"
+#include "ble_link_power.h"
 #include "bluetooth_manager.h"
 #include "wifi_manager.h"
+#include "wifi_creds.h"
 #include "wifi_beacon_manager.h"
 #include "subghz_manager.h"
 #include "meshtastic.h"
@@ -52,11 +55,15 @@
 #include "memory_manager.h"
 #include <atomic>
 #include <Arduino.h>
+#include <WiFi.h>
 #include <Preferences.h>
 
 namespace {
 constexpr RadioKind kinds[]={RadioKind::Wifi,RadioKind::Bluetooth,RadioKind::LoRa,RadioKind::Gps,RadioKind::Nfc};
 static_assert(sizeof(kinds)/sizeof(*kinds)==RADIO_KIND_COUNT,"mode inventory");
+IdleRadioStats idle_stats;
+uint32_t idle_since[RADIO_KIND_COUNT]{},idle_sample_at=0;
+uint8_t idle_candidates=0;
 bool started=false;
 bool nfc_saving=false, nfc_policy_changed=false;
 bool recovery_hold[RADIO_KIND_COUNT]={};
@@ -67,7 +74,7 @@ bool booting=false;
 bool usb_lora_was_on=false,usb_nfc_was_manual=false;
 // One transient worker, no persistent stack or queue. Only controller
 // lifecycle calls run here; screen/consumer cleanup remains on the UI owner.
-enum class DriverOp:uint8_t { WifiOn,WifiOff,WifiIdle,BleOn,BleOff,BleAuto };
+enum class DriverOp:uint8_t { WifiOn,WifiOff,WifiIdle,BleIdle,BleOn,BleOff,BleAuto };
 enum class DriverState:uint8_t { Idle,Working,Ready };
 std::atomic<DriverState> driver_state{DriverState::Idle};
 DriverOp driver_op=DriverOp::WifiOff;
@@ -78,9 +85,12 @@ constexpr uint32_t driver_stack=6144;
 bool execute_driver(DriverOp op){
     switch(op){
         case DriverOp::WifiOn:return wifi_manager_apply_idle_power(true);
+        case DriverOp::BleIdle:return bluetooth_manager_release_unclaimed();
         case DriverOp::WifiIdle:{
+            if(wifi_creds_autoconnect_enabled())return false;
             RadioTransition lock;
             if(!lock || radio_mode(RadioKind::Wifi)!=RadioMode::Auto ||
+               WiFi.getMode()!=WIFI_STA || wifi_beacon_active() ||
                wifi_manager_connected() || webpanel_is_running() || radio_manager_stats().suspended ||
                radio_job_busy() || radio_session_active()!=RadioSession::None)return false;
             return wifi_manager_apply_idle_power(false);
@@ -261,6 +271,7 @@ void radio_control_nfc_idle(bool saving){
 }
 void radio_control_begin(bool recovery){
     nfc_saving=nfc_policy_changed=false;
+    idle_stats=IdleRadioStats{};radio_control_idle_reset();
     started=true;booting=true;release_wifi_idle=release_ble_idle=false;last_tick=millis();
     for(auto k:kinds){
         auto i=idx(k);recovery_hold[i]=recovery;attempted[i]=blocked[i]=false;
@@ -318,12 +329,60 @@ void radio_control_usb_resume(){
     if(usb_nfc_was_manual&&radio_mode_allows(RadioKind::Nfc))nfc_reader_set_powered(true);
     usb_lora_was_on=usb_nfc_was_manual=false;
 }
+IdleRadioStats radio_control_idle_stats(){return idle_stats;}
+void radio_control_idle_reset(){
+    idle_candidates=idle_stats.current=0;
+}
+void radio_control_idle_sample(uint32_t now,bool allow_ble_release,bool nfc_on,bool lora_on){
+    if(!started || radio_control_driver_busy() || radio_manager_stats().suspended ||
+       radio_job_busy() || radio_session_active()!=RadioSession::None || webpanel_is_running()){
+        radio_control_idle_reset();return;
+    }
+    if(uint32_t(now-idle_sample_at)>1500)radio_control_idle_reset();
+    idle_sample_at=now;
+    uint8_t candidates=0, sustained=0;
+    for(auto k:kinds){
+        const unsigned i=idx(k);
+        if(radio_mode(k)!=RadioMode::Auto || radio_control_pending(k) || recovery_hold[i])continue;
+        bool unused=false;
+        switch(k){
+            case RadioKind::Wifi:unused=wifi_manager_unused_station() && !wifi_beacon_active();break;
+            case RadioKind::Bluetooth:
+                unused=bluetooth_manager_unclaimed() && !ble_link_active() && !radio_power_ble_busy();
+                break;
+            case RadioKind::Gps:unused=gps_manager_unclaimed();break;
+            case RadioKind::Nfc:
+                unused=nfc_on && !nfc_reader_manual_powered() &&
+                    nfc_reader_owner()==NfcOwner::None && !mifare_dict_running();break;
+            case RadioKind::LoRa:unused=lora_on && !subghz_busy();break;
+            default:break;
+        }
+        if(!unused)continue;
+        const uint8_t bit=1u<<i;
+        candidates|=bit;
+        if(!(idle_candidates&bit))idle_since[i]=now;
+        if(uint32_t(now-idle_since[i])>=15000)sustained|=bit;
+    }
+    if(sustained & ~idle_stats.current){++idle_stats.episodes;idle_stats.last=sustained;}
+    idle_candidates=candidates;idle_stats.current=sustained;
+    const unsigned bt=idx(RadioKind::Bluetooth);
+    if(allow_ble_release && (sustained&(1u<<bt)) && uint32_t(now-idle_since[bt])>=30000 &&
+       !wifi_manager_powered()){
+        // Defer teardown to the existing worker. Recheck all manager leases
+        // under RadioTransition there, including any acquired after dispatch.
+        idle_since[bt]=now;
+        idle_candidates&=~(1u<<bt);
+        if(!dispatch_driver(RadioKind::Bluetooth,DriverOp::BleIdle))++idle_stats.skipped;
+    }
+}
+
 bool radio_control_release_idle_wifi(){
     if(!started || radio_mode(RadioKind::Wifi)!=RadioMode::Auto ||
        radio_control_pending(RadioKind::Wifi) || radio_control_driver_busy() ||
        radio_job_busy() || radio_session_active()!=RadioSession::None ||
        webpanel_is_running() || wifi_beacon_active() || wifi_manager_connected())return false;
-    return dispatch_driver(RadioKind::Wifi,DriverOp::WifiIdle);
+    if(dispatch_driver(RadioKind::Wifi,DriverOp::WifiIdle))return true;
+    ++idle_stats.skipped;return false;
 }
 bool radio_control_driver_busy(){return driver_state.load(std::memory_order_acquire)==DriverState::Working;}
 bool radio_control_pending(RadioKind k){
@@ -347,6 +406,10 @@ void radio_control_tick(){
     bool completed=state==DriverState::Ready;
     if(completed){
         auto i=idx(driver_kind);
+        if(driver_op==DriverOp::WifiIdle || driver_op==DriverOp::BleIdle){
+            if(driver_ok)++idle_stats.released;
+            else ++idle_stats.skipped;
+        }
         if(driver_ok){
             if(driver_op==DriverOp::BleAuto)release_ble_idle=false;
             if(driver_op==DriverOp::WifiOff)release_wifi_idle=false;

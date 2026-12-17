@@ -1,4 +1,5 @@
 #include "motion_wake.h"
+#include "power_lifecycle.h"
 #include <LilyGoLib.h>
 #ifndef TWATCH_SIMULATOR
 #include <initializer_list>
@@ -40,6 +41,9 @@ constexpr uint32_t retry_ms=60000, stream_retry_ms=5000;
 void record_event(){
     if(armed && enabled){
         detected=true;++stats.events;
+        // Only confirmed FIFO callbacks count. GPIO8 is shared with other sensors.
+        static PowerBurst burst;
+        if(idle && probe==Probe::Off && burst.event(millis(),10000,8))++stats.event_bursts;
         if(!rate && probe==Probe::Off && edge_count!=arm_edges)stats.verified=true;
         unmatched=0;verify_after_event=true;
     }

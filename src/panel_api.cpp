@@ -307,6 +307,7 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"ble_performance_seconds",power.ble_performance_ms/1000);
         number(s,"ble_saving_seconds",power.ble_reduced_ms/1000);
         number(s,"api_timer_wakes",power.scheduled_wakes);
+        number(s,"grouped_wakes",power.grouped_wakes);
         number(s,"motion_panel_ms",power.motion_panel_ms);
         number(s,"motion_panel_max_ms",power.motion_panel_max_ms);
         number(s,"saving_seconds",power.saving_ms/1000);
@@ -329,6 +330,17 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"sleep_blocked_periods",power.denied_periods);
         number(s,"light_wakes",power.light_wakes);
         number(s,"last_sleep_error",power.last_sleep_error);
+        number(s,"short_sleep_bursts",power.short_sleep_bursts);
+        number(s,"frequent_wakes",power.frequent_wakes);
+        field(s,"burst_source",wake_name(power.burst_source));
+        number(s,"motion_bursts",movement.event_bursts);
+        number(s,"touch_low_skips",power.touch_low_skips);
+        const auto unused=radio_control_idle_stats();
+        char suspects[40];power_trial_radios(suspects,sizeof(suspects),unused.last);
+        number(s,"idle_radio_periods",unused.episodes);
+        field(s,"idle_radio_last",suspects);
+        number(s,"idle_radio_released",unused.released);
+        number(s,"idle_radio_skipped",unused.skipped);
         number(s,"motion_cpu_wakes",power.motion_cpu_wakes);
         number(s,"motion_gpio_edges",movement.edges);
         number(s,"motion_armed_edges",movement.armed_edges);
