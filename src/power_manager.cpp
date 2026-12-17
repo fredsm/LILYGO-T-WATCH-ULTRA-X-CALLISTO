@@ -976,7 +976,7 @@ uint32_t idle_blockers(uint32_t* drivers=nullptr){
         if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
         if(i2c_bus_failures()!=before)blocked|=BlockI2c;
     }
-    if(digitalRead(PMU_INT)==LOW || digitalRead(0)==LOW || (pin_lock_active() && digitalRead(TP_INT)==LOW))blocked|=BlockIrq;
+    if(digitalRead(PMU_INT)==LOW || digitalRead(0)==LOW)blocked|=BlockIrq;
 #endif
     return blocked;
 }
@@ -1144,7 +1144,15 @@ void lightsleep(){
     RadioTransition radio_guard;
     if(!radio_guard){resume_admission();lifecycle.idle_blocked(BlockRadio);return;}
     if(!spi_bus_lifecycle_begin()){resume_admission();lifecycle.idle_blocked(BlockSpi);return;}
-    if(!arm_power_wakeup(pin_lock_active())){
+    // Touch is optional. A missing controller, held finger or stuck-low
+    // line must neither veto sleep nor cause a repeated EXT1 wake.
+    bool touch_armed=instance.hasTouch() && !touch_wake_wait_release && digitalRead(TP_INT)==HIGH;
+    bool wake_ready=arm_power_wakeup(touch_armed);
+    if(!wake_ready && touch_armed){
+        touch_armed=false;
+        wake_ready=arm_power_wakeup(false);
+    }
+    if(!wake_ready){
         spi_bus_lifecycle_end();resume_admission();lifecycle.idle_blocked(BlockDriver);return;
     }
     // The sensor IRQ is active high. Keep the active-low button/touch EXT1
@@ -1210,8 +1218,8 @@ void lightsleep(){
     const auto wake_pins=result==ESP_OK && cause==ESP_SLEEP_WAKEUP_EXT1
         ? esp_sleep_get_ext1_wakeup_status():0ULL;
     const bool back_woke=wake_pins & back_wake_mask;
-    const bool touch_woke=pin_lock_active() && (wake_pins & (1ULL << TP_INT));
-    if(pin_lock_active()){
+    const bool touch_woke=touch_armed && (wake_pins & (1ULL << TP_INT));
+    if(touch_armed){
         rtc_gpio_hold_dis(static_cast<gpio_num_t>(TP_INT));
         // Restore the digital pad without replacing the touch driver's ISR.
         rtc_gpio_deinit(static_cast<gpio_num_t>(TP_INT));
@@ -1478,11 +1486,12 @@ bool power_motion_wake(uint32_t now){
 }
 
 bool power_touch_wake(uint32_t now){
-    if(!pin_lock_active() || !off || power_shutting_down())return false;
+    if(!off || power_shutting_down())return false;
 #ifdef TWATCH_SIMULATOR
     if(light_asleep){sim_wake(now,WakeReason::Touch);return true;}
 #endif
     if(locked || power_is_asleep())return false;
+    apply_idle_lock(now);
     screenon();
     power_note_activity(now);
     return true;
@@ -1661,16 +1670,21 @@ void power_tick(uint32_t now, bool check_idle) {
     if(check_idle && motion_sample(now,off) && power_motion_wake(now))return;
 #endif
 #ifndef TWATCH_SIMULATOR
-    // The display input device is disabled while blank. Sample the existing
-    // guarded touch driver at a bounded rate, only for the PIN-locked watch.
-    static uint32_t last_touch_poll=0;
-    if(check_idle && off && pin_lock_active() && !locked && !requested &&
-       uint32_t(now-last_touch_poll)>=40){
-        last_touch_poll=now;
-        int16_t x[2]{},y[2]{};
-        const bool touched=instance.getPoint(x,y,2)!=0;
-        if(touch_wake_wait_release){if(!touched)touch_wake_wait_release=false;}
-        else if(touched)power_touch_wake(now);
+    // When another service keeps the CPU awake, LilyGo's ISR posts a
+    // touch bit. getTouched() reads only that bit, without an I2C transfer.
+    // Never schedule a timer or require a running CPU to detect a tap.
+    if(check_idle && off && !locked && !requested && instance.hasTouch()){
+        // The bit stays latched until the driver sees release. Bound retries
+        // for a held contact or bus fault without delaying sleep admission.
+        static uint32_t last_touch_read=0;
+        if(!instance.getTouched())touch_wake_wait_release=false;
+        else if(uint32_t(now-last_touch_read)>=40){
+            last_touch_read=now;
+            int16_t x[2]{},y[2]{};
+            const bool touched=instance.getPoint(x,y,2)!=0;
+            if(!touched)touch_wake_wait_release=false;
+            else if(!touch_wake_wait_release)power_touch_wake(now);
+        }
     }
 #endif
     if(check_idle){

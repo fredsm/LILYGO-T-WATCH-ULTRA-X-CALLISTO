@@ -38,7 +38,7 @@ eligibility is rechecked every 500 ms. Motion Screen On can use the BHI260AP int
 
 Before sleep, audio/radio/storage admission is closed and a nonblocking
 SPI lifecycle reservation is acquired. Diagnostics and the CPU sampling
-governor pause. The light sleep wake sources are Power, Back, PIN-locked touch, enabled sensor events and the earliest PIN, alarm, snooze, countdown or clock-check deadline. A key press wakes and turns on the screen, whereas other PMU interrupts, PIN deadlines and clock checks can wake the CPU without turning on the screen. A failed
+governor pause. The light sleep wake sources are Power, Back, touch with or without PIN lock, enabled sensor events and the earliest PIN, alarm, snooze, countdown or clock-check deadline. A key press wakes and turns on the screen, whereas other PMU interrupts, PIN deadlines and clock checks can wake the CPU without turning on the screen. A failed
 sleep attempt restores ownership/admission as on wake. The normal CPU
 preference remains unchanged; Auto restarts with a fresh sample window.
 

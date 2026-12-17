@@ -131,6 +131,17 @@ int main() {
     CHECK(enter_pin("1234") && pin_lock_active());
     CHECK(enter_pin("5566"));
     CHECK(!pin_lock_active() && !persisted_lock() && lv_screen_active()==home);
+    // Touch is a deliberate wake even before auto-lock. Test before GPS starts.
+    screenoff();
+    lightsleep();
+    CHECK(power_is_asleep() && !pin_lock_active());
+    const auto before_touch=power_lifecycle_stats();
+    CHECK(power_touch_wake(lv_tick_get()));
+    CHECK(!power_is_asleep() && !power_screen_off() && !pin_lock_active());
+    CHECK(power_lifecycle_stats().last_wake==WakeReason::Touch);
+    CHECK(power_lifecycle_stats().light_wakes==before_touch.light_wakes+1);
+    CHECK(power_lifecycle_stats().motion_cpu_wakes==before_touch.motion_cpu_wakes);
+    CHECK(!power_lifecycle_stats().motion_glance);
     quick_controls_screen_show();pump();
     CHECK(tap_key("Lock"));
     CHECK(pin_lock_active() && persisted_lock() && lv_screen_active()==home);
@@ -221,7 +232,9 @@ int main() {
     power_tick(70000);CHECK(!power_screen_off()&&!pin_lock_active());
     power_tick(129979);CHECK(!power_screen_off());
     power_tick(129980);CHECK(power_screen_off()&&!pin_lock_active());
-    CHECK(!power_touch_wake(129981)&&power_screen_off());
+    CHECK(power_touch_wake(129981)&&!power_screen_off()&&!pin_lock_active());
+    CHECK(!power_touch_wake(129982));
+    screenoff();
     power_tick(134979);CHECK(!pin_lock_active());
     power_button_down(134979);power_button_up(134979);CHECK(!power_allow_click());
     CHECK(!pin_lock_active()&&!power_screen_off());

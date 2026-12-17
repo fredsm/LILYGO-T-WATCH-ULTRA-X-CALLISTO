@@ -365,6 +365,26 @@ the panel itself.
    motion CPU wake counts before and after. Repeat ten times at 60-70
    degrees with a sub-second hold. Check for false triggers while walking.
 
+### Touch wake
+
+A tap wakes the blank screen before or after PIN auto-lock. The wake gesture
+is consumed through release. A locked watch opens the keypad with no digit
+entered. An unlocked watch resumes its current screen. Touch is deliberate
+activity and ends Smart Power. Motion alone still gives a five-second glance.
+
+In light sleep the active-low touch interrupt shares EXT1 with the buttons.
+A missing controller, held contact, low interrupt line or touch setup failure
+skips touch for that sleep cycle. Buttons and other enabled wake sources
+remain available. Deep sleep still requires a button hold. While the CPU is
+already awake, the UI services the existing LilyGo touch interrupt flag.
+Touch adds no timer wake or CPU sleep blocker.
+
+On battery, set Smart Power to one minute and Auto Lock to five minutes.
+With the watch still, tap after 75 seconds and check Last wake is Touch.
+Repeat after auto-lock, then try with Auto Lock set to Never. Confirm the
+first tap activates no tool or PIN digit, CPU sleeps complete again after
+idle, and an untouched watch has no repeated touch wakes.
+
 ### Power cycles since boot
 
 Record counters on the watch before and after a blank-screen trial. Compare
@@ -434,7 +454,7 @@ one second, then rotate the watch. Check the home screen with and without
 a PIN lock. Confirm a dimmed tool stays open and turning Motion Screen On off
 prevents motion from lighting the display. Repeat on battery with Power
 Saving Mode on and other sleep blockers cleared. Verify a light sleep and
-wake in Diagnostics, then repeat with Power, Back and locked touch. Check
+wake in Diagnostics, then repeat with Power, Back and both locked and unlocked touch. Check
 that movement during deep sleep does not wake the watch.
 
 ## Power management roadmap
@@ -491,7 +511,7 @@ ALDO3 stays on. During light sleep only, DIO1 on GPIO14 uses active-high
 GPIO wake. The ordinary RadioLib rising-edge interrupt is masked while
 the level trigger is installed, and restored on abort or return. A latched
 packet is handed to the UI after the bus guards have been released.
-Motion remains on EXT0, with buttons and locked touch on EXT1. LoRa alone
+Motion remains on EXT0, with buttons and touch on EXT1. LoRa alone
 leaves the screen blank and the PIN and radio policies intact. Normal
 Meshtastic message handling, including configured vibrations, still applies.
 Wake setup or restoration errors block further LoRa sleep until reboot.
@@ -578,7 +598,7 @@ its 30 s expiry to the wake plan. A timer wake for that cleanup leaves the
 display dark. Routine battery, status and sync polls do not wake the CPU
 from hardware sleep.
 
-On hardware, test short Back presses, motion and locked touch with idle
+On hardware, test short Back presses, motion and touch before and after auto-lock with idle
 Wi-Fi, then BLE traffic, simultaneous alarm and NFC expiry, and retained
 LoRa RX. Compare current and input latency before increasing the wait cap.
 

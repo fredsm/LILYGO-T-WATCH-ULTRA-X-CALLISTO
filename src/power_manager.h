@@ -9,7 +9,7 @@ void screenunlock();
 void screenoff();
 void screenon();
 void power_alert_wake(); // alarm/timer illumination never extends PIN inactivity
-// Touch wake is available only for a PIN-locked, blank display (not power-off).
+// Touch wakes a blank display with or without PIN lock. Deep sleep ignores it.
 bool power_touch_wake(uint32_t now);
 // UI task only. Motion never unlocks the watch or wakes deep sleep.
 bool power_motion_wake(uint32_t now);
