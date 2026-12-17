@@ -34,11 +34,12 @@ FolderPage* listing=nullptr;
 ScopedCatalog* catalog=nullptr;
 LayerRules* rules=nullptr;
 unsigned layer_page=0,expanded_file=scoped_limit;
-enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections,SearchIndex};
+enum class View:uint8_t{Folders,Layers,Profiles,Pack,Connectivity,Indexes,Download,Routing,Home,Collections,SearchIndex,SearchProvider};
 bool applying_collections=false;
 OnlineConfig* online_draft=nullptr;
 unsigned online_edit=0;
 DelegatedRouteConfig* routing_draft=nullptr;unsigned routing_edit=0;
+RemoteSearchConfig* search_draft=nullptr;unsigned search_edit=0;
 bool cache_clear_busy=false,cache_clear_confirm=false;
 PackOperation* operation=nullptr;
 PackOutcome* outcome=nullptr;
@@ -80,7 +81,7 @@ void request();
 void release_catalog();
 void capture_profile(MapProfileConfig& c){
     load_active_profile_config(c);
-    load_online_config(c.online);load_delegated_route_config(c.routing);
+    load_online_config(c.online);load_delegated_route_config(c.routing);load_remote_search_config(c.remote_search);
     if(download_draft)c.download=*download_draft;
     map_profile_current(c);
 }
@@ -292,7 +293,7 @@ void render(){
     if(!screen)return;
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
-    const char* titles[]={"Select Map Folders","Manage Files","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections","Search Index"};
+    const char* titles[]={"Select Map Folders","Manage Files","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections","Search Index","Search Provider"};
     screen_owner_set(screen,"tool:gps/map",titles[unsigned(view)]);
     label(titles[unsigned(view)],0x55ddff);
     char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
@@ -411,7 +412,7 @@ void render(){
         button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
     }
     if(view==View::Routing){
-        label("Delegated routing provider");
+        label("Remote routing service");
         if(routing_edit){
             profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,routing_edit==1?255:128);lv_textarea_set_text(profile_field,routing_edit==1?routing_draft->url:routing_draft->auth.reference);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
@@ -419,13 +420,31 @@ void render(){
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){routing_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
         }
         toggle("Provider enabled",routing_draft->enabled,[](lv_event_t* e){routing_draft->enabled=checked(e);});
+        dropdown("Protocol","CALLISTO JSON\nValhalla",unsigned(delegated_route_protocol(*routing_draft)),[](lv_event_t* e){routing_draft->version=2;routing_draft->protocol=RouteProtocol(choice(e));});
         label(routing_draft->url[0]?routing_draft->url:"No endpoint configured.");button("Edit routing endpoint",[](lv_event_t*){routing_edit=1;render();});
         label(routing_draft->auth.reference[0]?routing_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){routing_edit=2;render();});
         toggle("Allow private HTTP",routing_draft->allow_http,[](lv_event_t* e){routing_draft->allow_http=checked(e);});
         char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(routing_draft->timeout_s));button(line,[](lv_event_t*){routing_draft->timeout_s=routing_draft->timeout_s>=120?5:routing_draft->timeout_s+5;render();});
-        label("HTTPS verified; private numeric IPv4 HTTP only without credentials. Coordinates sent only when routing is requested.");
+        label("HTTPS verified; private numeric IPv4 HTTP only without credentials. Use the Delegated route engine to send coordinates. For Valhalla enter the full /route endpoint.");
         button("Save routing provider",[](lv_event_t*){message=save_delegated_route_config(*routing_draft)?"Routing provider saved.":"Invalid endpoint or authentication settings.";render();});
         button("Back",[](lv_event_t*){view=View::Home;render();});return;
+    }
+    if(view==View::SearchProvider){
+        if(search_edit){
+            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,search_edit==1?255:128);
+            lv_textarea_set_text(profile_field,search_edit==1?search_draft->url:search_draft->auth.reference);
+            profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(search_edit==1)std::snprintf(search_draft->url,sizeof(search_draft->url),"%s",t);else std::snprintf(search_draft->auth.reference,sizeof(search_draft->auth.reference),"%s",t);search_edit=0;render();},LV_EVENT_READY,nullptr);
+            lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){search_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
+        }
+        dropdown("Mode","Offline\nAuto (offline first)\nOnline (local + remote)",unsigned(search_draft->mode),[](lv_event_t* e){search_draft->mode=Connectivity(choice(e));});
+        label(search_draft->url[0]?search_draft->url:"No endpoint configured.");button("Edit search endpoint",[](lv_event_t*){search_edit=1;render();});
+        label(search_draft->auth.reference[0]?search_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){search_edit=2;render();});
+        toggle("Allow private HTTP",search_draft->allow_http,[](lv_event_t* e){search_draft->allow_http=checked(e);});
+        char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(search_draft->timeout_s));button(line,[](lv_event_t*){search_draft->timeout_s=search_draft->timeout_s>=120?5:search_draft->timeout_s+5;render();});
+        label("CALLISTO JSON search. Only the typed query is sent; no GPS coordinates or personal records.");
+        button("Save search provider",[](lv_event_t*){message=save_remote_search_config(*search_draft)?"Search provider saved.":"Invalid endpoint or authentication settings.";render();});
+        button("Back to Map Manager",[](lv_event_t*){search_edit=0;view=View::Home;render();});return;
     }
     if(view==View::Connectivity){
         toggle("Provider enabled",online_draft->selected,[](lv_event_t* e){online_draft->selected=checked(e);});
@@ -487,13 +506,14 @@ void render(){
     if(crash_maps_blocked()){label("Previous Maps operation interrupted. SD scan paused.");button("Retry Maps initialization",[](lv_event_t*){crash_maps_retry();release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);});}
     button("Map Profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;profile_detail=-1;profile_confirm_delete=false;release_catalog();render();});
     button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
-    button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);routing_edit=0;view=View::Routing;release_catalog();render();});
-    button("Download Map Data",[](lv_event_t*){if(!download_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}download_draft=new(p) DownloadRequest{};MapProfileConfig c;if(load_active_profile_config(c))*download_draft=c.download;}download_edit=0;view=View::Download;release_catalog();render();});
-    button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     button("Map Provider",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
         load_online_config(*online_draft);online_edit=0;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
     });
+    button("Search Provider",[](lv_event_t*){if(!search_draft){auto* p=storage_allocate(sizeof(RemoteSearchConfig));if(!p){message="Not enough memory.";render();return;}search_draft=new(p) RemoteSearchConfig{};}load_remote_search_config(*search_draft);search_edit=0;view=View::SearchProvider;release_catalog();render();});
+    button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);routing_edit=0;view=View::Routing;release_catalog();render();});
+    button("Download Map Data",[](lv_event_t*){if(!download_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}download_draft=new(p) DownloadRequest{};MapProfileConfig c;if(load_active_profile_config(c))*download_draft=c.download;}download_edit=0;view=View::Download;release_catalog();render();});
+    button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     return;
     }
     if(view==View::Profiles){
@@ -524,7 +544,8 @@ void render(){
                 for(unsigned i=0;i<collection_count(s);++i)label(collection_path(s,i));
                 if(!legacy){
                     label(connectivity_name(c.online.mode));label(c.online.url[0]?c.online.url:"Map provider: not configured");
-                    label(c.routing.url[0]?c.routing.url:"Routing provider: not configured");
+                    label(route_protocol_name(delegated_route_protocol(c.routing)));label(c.routing.url[0]?c.routing.url:"Routing provider: not configured");
+                    label(c.remote_search.mode==Connectivity::Offline?"Search: Offline":c.remote_search.mode==Connectivity::Auto?"Search: Auto":"Search: Online");label(c.remote_search.url[0]?c.remote_search.url:"Search provider: not configured");
                     label(c.download.url[0]?c.download.url:"Download: not configured");
                     label(c.download.destination);label(travel_profile_name(TravelProfile(c.travel)));
                 }
@@ -705,6 +726,7 @@ bool map_manager_back(){
     if(view==View::SearchIndex){build_discard_confirm=false;view=View::Indexes;index_page=0;request();return true;}
     if(view==View::Indexes){release_index();view=View::Home;render();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
+    if(view==View::SearchProvider){if(search_edit){search_edit=0;render();}else{view=View::Home;render();}return true;}
     if(view==View::Routing){if(routing_edit){routing_edit=0;render();}else{view=View::Home;render();}return true;}
     if(view==View::Connectivity){if(cache_clear_confirm){cache_clear_confirm=false;render();return true;}if(online_edit){online_edit=0;render();}else{view=View::Home;render();}return true;}
     if(profile_edit){profile_edit=false;render();return true;}

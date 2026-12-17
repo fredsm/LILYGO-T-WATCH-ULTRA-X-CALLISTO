@@ -192,6 +192,7 @@ generation and Vault cancellation contracts apply.
 | UI-A/B | Compact Maps/Map Manager, provider and index management |
 | VAL-A | Simulator and physical-watch acceptance |
 
+See [remote provider contracts and configuration](map-providers.md) for PROV-A through D.
 Keep native RG2 reader and existing remote tile/provider support. No on-watch
 RG2 compiler. Keep PM13 freeze. Providers must honor independent Wi-Fi and
 Internet policies, TLS verification, bounded responses and Vault grants.

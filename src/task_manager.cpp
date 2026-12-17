@@ -16,6 +16,7 @@
 #include "task_manager.h"
 #include "map_tile_loader.h"
 #include "map_search_builder.h"
+#include "map_search_screen.h"
 #include "storage_manager.h"
 #include "webpanel.h"
 #include "api_client.h"
@@ -59,8 +60,8 @@ static void stop_audit(){bpa_stop();drone_screen_stop();gatt_explorer_screen_sto
 static void stop_bluetooth_manual(){radio_control_set_mode(RadioKind::Bluetooth,RadioMode::Off);}
 static void stop_ble_advertiser(){ble_spoof_screen_stop();rid_spoof_screen_stop();}
 static void espnow_off(){ esp_now_link_set_active(false); }
-static bool maps_running(){return maps::scope_index_pending()||maps::tile_pending()||maps::search_build_running();}
-static void maps_stop(){maps::search_build_pause();maps::stop_scope_index();}
+static bool maps_running(){return maps::scope_index_pending()||maps::tile_pending()||maps::search_build_running()||map_search_running();}
+static void maps_stop(){maps::search_build_pause();map_search_stop();maps::stop_scope_index();}
 
 struct Task { const char *name; bool (*running)(); void (*stop)(); };
 

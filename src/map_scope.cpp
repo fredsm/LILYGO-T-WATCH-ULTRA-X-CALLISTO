@@ -185,11 +185,21 @@ bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_
     bool ok=p.getBytes(key,buf,n)==n;p.end();
     auto* h=reinterpret_cast<SettingsHeader*>(buf);
     auto* r=buf+sizeof(SettingsHeader);
-    size_t rule_size=n-sizeof(SettingsHeader);bool full=h->magic==0x4d415032;
+    size_t rule_size=n-sizeof(SettingsHeader);bool old_full=h->magic==0x4d415032,full=old_full||h->magic==0x4d415033;
+    // MAP2 ended after graph[]. Preserve its native alignment and original
+    // checksum while defaulting the appended Search Provider to offline.
+    constexpr size_t align=alignof(MapProfileConfig);
+    constexpr size_t old_size=(offsetof(MapProfileConfig,remote_search)+align-1)&~(align-1);
+    const size_t config_size=old_full?old_size:sizeof(MapProfileConfig);
     MapProfileConfig* extra=nullptr;
-    if(ok&&full){if(rule_size<sizeof(MapProfileConfig)+2)ok=false;else{
-        rule_size-=sizeof(MapProfileConfig);extra=static_cast<MapProfileConfig*>(storage_allocate(sizeof(MapProfileConfig)));
-        if(!extra)ok=false;else{new(extra) MapProfileConfig{};std::memcpy(extra,r+rule_size,sizeof(*extra));if(!valid_profile_config(*extra))ok=false;}
+    if(ok&&full){if(rule_size<config_size+2)ok=false;else{
+        rule_size-=config_size;extra=static_cast<MapProfileConfig*>(storage_allocate(sizeof(MapProfileConfig)));
+        if(!extra)ok=false;else{
+            new(extra) MapProfileConfig{};std::memcpy(extra,r+rule_size,config_size);
+            if(old_full){if(extra->version!=1)ok=false;extra->version=2;extra->remote_search=RemoteSearchConfig{};}
+            if(extra->routing.version==1){extra->routing.version=2;extra->routing.protocol=RouteProtocol::Callisto;}
+            if(!valid_profile_config(*extra))ok=false;
+        }
     }}
     if(ok){
         const uint32_t expected=h->checksum;h->checksum=0;
@@ -206,7 +216,7 @@ bool write_record(const char* key,const char* name,const Scope& scope,const Laye
     auto* buf=static_cast<uint8_t*>(storage_allocate(n));if(!buf)return false;
     std::memset(buf,0,n);auto* h=new(buf) SettingsHeader{};h->scope=scope;h->size=n;
     if(name)std::snprintf(h->name,sizeof(h->name),"%s",name);
-    std::memcpy(buf+sizeof(SettingsHeader),&rules,rule_bytes);if(config){h->magic=0x4d415032;std::memcpy(buf+sizeof(SettingsHeader)+rule_bytes,config,sizeof(*config));}h->checksum=checksum(buf,n);
+    std::memcpy(buf+sizeof(SettingsHeader),&rules,rule_bytes);if(config){h->magic=0x4d415033;std::memcpy(buf+sizeof(SettingsHeader)+rule_bytes,config,sizeof(*config));}h->checksum=checksum(buf,n);
     Preferences p;bool ok=p.begin("map-catalog",false);
     if(ok){ok=p.putBytes(key,buf,n)==n;p.end();}
     std::free(buf);return ok;
@@ -223,7 +233,7 @@ bool save_map_settings(const Scope& scope,const LayerRules& rules){
     return write_record("settings",nullptr,scope,rules,full?&config:nullptr);
 }
 bool valid_profile_config(const MapProfileConfig& c){
-    if(c.version!=1||!valid_online_config(c.online)||!valid_delegated_route_config(c.routing)||c.engine>2||c.travel>3)return false;
+    if(c.version!=2||!valid_online_config(c.online)||!valid_delegated_route_config(c.routing)||!valid_remote_search_config(c.remote_search)||c.engine>2||c.travel>3)return false;
     const uint8_t flags[]={c.avoid,c.trails,c.fallback,c.auto_recalc,c.zoom,c.coords,c.level,c.search,c.dest,c.recenter,c.doubletap,c.follow};
     for(auto f:flags)if(f>1)return false;
     if(!std::memchr(c.graph,0,sizeof(c.graph))||!in_folder(c.graph,"/maps/index/routing")||std::strstr(c.graph,".."))return false;

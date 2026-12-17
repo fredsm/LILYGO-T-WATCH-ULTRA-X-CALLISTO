@@ -30,5 +30,7 @@ const char* travel_profile_name(TravelProfile);
 const char* routing_status_name(RoutingStatus);
 // Common JSON v1 contract. The request contains coordinates only, never names.
 bool encode_routing_request(const RoutingRequest&,char* out,size_t cap);
+bool encode_valhalla_request(const RoutingRequest&,char* out,size_t cap);
+RoutingStatus decode_valhalla_response(const RoutingRequest&,const char*,size_t,CalculatedRoute&);
 RoutingStatus decode_routing_response(const RoutingRequest&,const char* data,size_t size,CalculatedRoute&);
 }
