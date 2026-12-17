@@ -49,6 +49,17 @@ int main(){
     CHECK(eviction_candidate(records,4,3)==1);
     CHECK(pressure_candidate(records,4,3)==1);
     CacheRecord empty[3]{};CHECK(pressure_candidate(empty,3,5)==-1);
+    // Moving across a tile boundary retains two existing LVGL slots.
+    struct View{TileKey key;bool valid;int x,y;};
+    View old[]={{ {5,1,2},true,-20,0},{{5,2,2},true,236,0},{{5,3,2},true,492,0}};
+    View moved[]={{ {5,2,2},true,-20,0},{{5,3,2},true,236,0},{{5,4,2},true,492,0}};
+    unsigned slots[3];retain_view_slots(old,moved,slots);
+    CHECK(slots[0]==1&&slots[1]==2&&slots[2]==0);
+    // Repeated world copies must keep distinct slots and nearest positions.
+    View wrapped[]={{ {0,0,0},true,-200,0},{{0,0,0},true,56,0},{{0,0,0},true,312,0}};
+    View shifted[]={{ {0,0,0},true,60,0},{{0,0,0},true,316,0},{{0,0,0},true,-196,0}};
+    retain_view_slots(wrapped,shifted,slots);
+    CHECK(slots[0]==1&&slots[1]==2&&slots[2]==0);
     // Exercise the actual storage FIFO, not a synchronous fake tile loader.
     sim::hardware.sd_ready=true;storage_init(true);storage_sim_defer(true);
     const TileKey key{2,1,1}, missing{2,0,0};

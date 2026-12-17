@@ -93,6 +93,9 @@ static lv_point_precise_t line_points[2],arrow_points[5];
 static lv_point_precise_t maneuver_points[7];
 static const lv_point_precise_t crosshair_points[]={{12,2},{12,22},{12,12},{2,12},{22,12}};
 static int drag_distance=0;
+static int drag_dx=0,drag_dy=0;
+static uint32_t pan_refresh_at=0;
+static bool pan_dirty=false;
 static uint32_t zoom_hint_until=0;
 static bool zoom_hint(){return zoom_hint_until&&int32_t(zoom_hint_until-millis())>0;}
 static bool observation_origin=false;
@@ -347,6 +350,7 @@ struct ViewTile {maps::TileKey key{};bool valid=false;int x=0,y=0,cache=-1;};
 struct TileState {
     CacheTile cache[CACHE_TILES];
     ViewTile view[TILES];
+    unsigned visible=0;
 };
 static TileState* tiles=nullptr;
 static bool has_visible_tiles(){
@@ -363,11 +367,12 @@ static map_geometry::Point prefetch_center{};
 static int prefetch_zoom=-1;
 static uint32_t prefetch_until=0;
 static bool waiting_tiles=false;
-static bool retry_waiting=false;
+static bool retry_waiting=false,credits_dirty=true;
+static unsigned invalid_tiles=0;
 static bool before_deadline(uint32_t now,uint32_t deadline){return int32_t(now-deadline)<0;}
 static void detach(unsigned i){
     if(tiles->view[i].cache>=0){
-        auto& entry=tiles->cache[tiles->view[i].cache];if(entry.record.pins)--entry.record.pins;
+        auto& entry=tiles->cache[tiles->view[i].cache];if(entry.record.pins)--entry.record.pins;credits_dirty=true;
     }
     tiles->view[i].cache=-1;
     if(tile_imgs[i]){if(!lv_obj_has_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN))lv_obj_add_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);if(lv_image_get_src(tile_imgs[i]))lv_image_set_src(tile_imgs[i],nullptr);}
@@ -418,7 +423,12 @@ static void accept_tile(maps::TileResult& result){
         gap=old.gap;
     }else{
         maps::CacheRecord records[CACHE_TILES];
-        for(unsigned i=0;i<CACHE_TILES;++i)records[i]=tiles->cache[i].record;
+        for(unsigned i=0;i<CACHE_TILES;++i){
+            records[i]=tiles->cache[i].record;
+            // Visible misses retain their bounded recovery state just like
+            // visible images retain their pixel pins.
+            if(records[i].used&&wanted(tiles->cache[i].key))++records[i].pins;
+        }
         index=maps::eviction_candidate(records,CACHE_TILES,use_clock);
         if(index<0){free(result.pixels);return;}
     }
@@ -441,9 +451,14 @@ static void accept_tile(maps::TileResult& result){
 }
 static char* credit_scratch=nullptr;
 static void update_visible_credits(){
-    if(!credit_label)return;
+    if(!credit_label||!credits_dirty)return;
+    // Offline tiles normally carry no attribution; avoid allocating the
+    // formatting buffer until at least one visible tile needs it.
+    bool any=false;
+    for(const auto& v:tiles->view)if(v.cache>=0&&tiles->cache[v.cache].attribution){any=true;break;}
+    if(!any){std::free(credit_scratch);credit_scratch=nullptr;credits_dirty=false;if(*lv_label_get_text(credit_label))lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);return;}
     constexpr size_t capacity=9*384+32;
-    if(!credit_scratch)credit_scratch=static_cast<char*>(storage_allocate(capacity));if(!credit_scratch)return;char* combined=credit_scratch;combined[0]=0;size_t used=0;
+    if(!credit_scratch)credit_scratch=static_cast<char*>(storage_allocate(capacity));if(!credit_scratch)return;credits_dirty=false;char* combined=credit_scratch;combined[0]=0;size_t used=0;
     const char* seen[TILES]{};unsigned count=0;
     for(const auto& v:tiles->view){
         if(v.cache<0)continue;const auto& e=tiles->cache[v.cache];if(!e.attribution||!e.attribution[0])continue;
@@ -457,16 +472,22 @@ static void update_visible_credits(){
 }
 static uint32_t viewport_started=0;
 static bool measure_first=false,measure_fill=false;
-static void update_tiles(){
+static void update_tiles(bool view_changed=false){
     maps::TileResult result;
-    if(maps::source_poll(result)){
+    const bool received=maps::source_poll(result);
+    if(received){
         if(tiles)accept_tile(result);
         else free(result.pixels);
     }
     if(!tiles)return;
-    loaded_tiles=0;waiting_tiles=false;retry_waiting=false;
-    if(!source_available)return;
     const uint32_t now=millis();
+    // A complete stationary viewport needs no repeated LRU touches or
+    // image/credit updates. Still poll to drain accepted worker results.
+    if(!view_changed&&!received&&source_available&&tiles->visible&&
+       unsigned(loaded_tiles)==tiles->visible&&!credits_dirty&&
+       !(prefetch_valid&&before_deadline(now,prefetch_until)))return;
+    loaded_tiles=0;waiting_tiles=false;retry_waiting=false;invalid_tiles=0;
+    if(!source_available)return;
     unsigned visible=0;
     int next=-1,second=-1,recheck=-1;int best_distance=0,second_distance=0;
     for(unsigned i=0;i<TILES;++i){
@@ -480,11 +501,13 @@ static void update_tiles(){
         if(index>=0){
             auto& e=tiles->cache[index];e.record.last_used=++use_clock;
             if(e.status==maps::TileStatus::Ready&&e.pixels){
-                if(v.cache!=index){detach(i);v.cache=index;++e.record.pins;lv_image_set_src(tile_imgs[i],&e.image);}
-                if(lv_obj_get_x(tile_imgs[i])!=v.x||lv_obj_get_y(tile_imgs[i])!=v.y)lv_obj_set_pos(tile_imgs[i],v.x,v.y);
+                if(v.cache!=index){detach(i);v.cache=index;++e.record.pins;lv_image_set_src(tile_imgs[i],&e.image);lv_obj_set_pos(tile_imgs[i],v.x,v.y);credits_dirty=true;}
                 if(lv_obj_has_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN))lv_obj_clear_flag(tile_imgs[i],LV_OBJ_FLAG_HIDDEN);++loaded_tiles;
             }else if(e.status==maps::TileStatus::Retry)retry_waiting=true;
-            else if(recheck<0&&e.gap.due(now))recheck=index;
+            else {
+                if(e.status==maps::TileStatus::Invalid)++invalid_tiles;
+                if(recheck<0&&e.gap.due(now))recheck=index;
+            }
         }else{
             waiting_tiles=true;
             const int dx=v.x+TILE_PX/2-MAP_W/2,dy=v.y+TILE_PX/2-MAP_H/2;
@@ -505,10 +528,10 @@ static void update_tiles(){
         trim_tile_cache();
         if(maps::source_request(tiles->view[next].key,media_generation,media_available&&!scoped_metadata_wait,second>=0?&tiles->view[second].key:nullptr))submit_retry_at=0;
         else submit_retry_at=now+250;
-    }else if(next<0&&loaded_tiles&&recheck>=0&&media_available&&!scoped_metadata_wait&&
+    }else if(next<0&&recheck>=0&&media_available&&!scoped_metadata_wait&&
              maps::source_can_prefetch_local()&&!maps::source_pending()&&
              (!submit_retry_at||!before_deadline(now,submit_retry_at))){
-        auto& entry=tiles->cache[recheck];
+        auto& entry=tiles->cache[recheck];trim_tile_cache();
         if(maps::source_request(entry.key,media_generation,true)){
             ++entry.gap.attempts;
             entry.gap.failed_at=now;
@@ -547,7 +570,7 @@ static double s_view_lon   = 0;
 // Last-known GPS fix is provided by the central GPS history service.
 // Files use standard XYZ (north-origin) Web Mercator tile coordinates.
 static void hide_tiles(bool close_sources=true){
-    maps::source_cancel(close_sources);
+    maps::source_cancel(close_sources);pan_dirty=false;
     prefetch_valid=false;prefetch_center_valid=false;prefetch_until=0;
     free(credit_scratch);credit_scratch=nullptr;
     if(credit_label){lv_label_set_text(credit_label,"");lv_obj_add_flag(credit_label,LV_OBJ_FLAG_HIDDEN);}
@@ -558,7 +581,7 @@ static void hide_tiles(bool close_sources=true){
         free(tiles);
         tiles=nullptr;
     }
-    loaded_tiles=0;waiting_tiles=false;retry_waiting=false;submit_retry_at=0;
+    loaded_tiles=0;waiting_tiles=false;retry_waiting=false;invalid_tiles=0;credits_dirty=true;submit_retry_at=0;
 }
 static void configure_sources(){
     maps::OnlineConfig online,second;maps::load_online_config(online);second.selected=0;maps::Scope scope;maps::load_scope(scope);
@@ -597,8 +620,8 @@ static bool detect_zooms(){
 }
 static void rebuild_tiles(double lat,double lon,int z){
     if(!source_available||!(zoom_levels&(1u<<z))){
-        if(tiles)for(unsigned i=0;i<TILES;++i){detach(i);tiles->view[i]=ViewTile{};}
-        loaded_tiles=0;waiting_tiles=false;return;
+        if(tiles){tiles->visible=0;for(unsigned i=0;i<TILES;++i){detach(i);tiles->view[i]=ViewTile{};}update_visible_credits();}
+        loaded_tiles=0;waiting_tiles=retry_waiting=false;invalid_tiles=0;return;
     }
     if(!tiles){
         const uint32_t now=millis();
@@ -618,15 +641,22 @@ static void rebuild_tiles(double lat,double lon,int z){
     }else{prefetch_dx=prefetch_dy=0;prefetch_until=0;}
     prefetch_center=p;prefetch_center_valid=true;prefetch_zoom=z;
     bool changed=false;
-    unsigned idx=0;
+    ViewTile target[TILES]{};unsigned idx=0;
     for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx,++idx){
         const maps::TileKey key{z,(cx+dx+n)%n,cy+dy};
         const int sx=MAP_W/2-px+dx*TILE_PX,sy=MAP_H/2-py+dy*TILE_PX;
         const bool valid=key.y>=0&&key.y<n&&sx<MAP_W&&sx+TILE_PX>0&&sy<MAP_H&&sy+TILE_PX>0;
-        auto& v=tiles->view[idx];
-        if(valid!=v.valid||(valid&&v.key!=key))changed=true;
-        if(!valid||!v.valid||v.key!=key)detach(idx);
-        v.valid=valid;v.key=key;v.x=sx;v.y=sy;
+        target[idx]={key,valid,sx,sy,-1};
+    }
+    tiles->visible=0;for(const auto& v:target)if(v.valid)++tiles->visible;
+    unsigned slot[TILES];maps::retain_view_slots(tiles->view,target,slot);
+    for(unsigned i=0;i<TILES;++i){
+        auto& v=tiles->view[slot[i]];const auto& next=target[i];
+        const bool same=v.valid&&next.valid&&v.key==next.key;
+        if(v.valid!=next.valid||(next.valid&&!same))changed=true;
+        if(!same)detach(slot[i]);
+        else if(v.cache>=0&&(v.x!=next.x||v.y!=next.y))lv_obj_set_pos(tile_imgs[slot[i]],next.x,next.y);
+        v.valid=next.valid;v.key=next.key;v.x=next.x;v.y=next.y;
     }
     if(changed){
         viewport_started=millis();measure_first=measure_fill=true;
@@ -648,7 +678,7 @@ static void rebuild_tiles(double lat,double lon,int z){
     }
     maps::TileKey pending_key;
     if(maps::source_pending_key(pending_key)&&!wanted(pending_key)&&!(prefetch_valid&&pending_key==prefetch_key))maps::source_cancel(false);
-    update_tiles();
+    update_tiles(true);
 }
 static void update_tile_status(){
     const char* message=nullptr;
@@ -663,6 +693,7 @@ static void update_tile_status(){
     else if(!tiles)message="Map memory unavailable";
     else if(waiting_tiles)message="Loading map tiles...";
     else if(retry_waiting)message="Map tile unavailable\nRetrying...";
+    else if(!loaded_tiles&&invalid_tiles)message="Map tiles unreadable\nCheck archive in Index Manager";
     else if(!loaded_tiles)message="No tiles for this view\nPan, zoom, or open Region";
     if(message&&strcmp(lv_label_get_text(status_label),message))lv_label_set_text(status_label,message);
     if(loaded_tiles||(maps::overlay_scene()&&maps::overlay_scene()->files))lv_obj_add_flag(status_label,LV_OBJ_FLAG_HIDDEN);
@@ -923,6 +954,7 @@ static void overlay_tick(){
 }
 static void refresh(bool force)
 {
+    pan_dirty=false;
     // Three-source fallback chain for the map centre:
     //   1) fresh live GPS fix
     //   2) cached snapshot or persistent GPS history
@@ -1099,18 +1131,21 @@ static void refresh(bool force)
 
 // ---- events ----------------------------------------------------------------
 
+static int next_zoom(int step){
+    if(step)for(int z=s_zoom+step;z>=s_zoom_min&&z<=s_zoom_max;z+=step)
+        if(!zoom_levels||(zoom_levels&(1u<<z)))return z;
+    return s_zoom;
+}
 static void zoom_step(int step,const lv_point_t* anchor=nullptr){
+    if(pan_dirty)refresh(false);
     zoom_hint_until=millis()+1400;
-    for(int z=s_zoom+step;z>=s_zoom_min&&z<=s_zoom_max;z+=step){
-        if(zoom_levels&&!(zoom_levels&(1u<<z)))continue;
-        if(anchor&&s_last_zoom==s_zoom){
-            const auto center=map_geometry::zoom_center({s_last_lat,s_last_lon},
-                {double(anchor->x),double(anchor->y)},s_zoom,z,MAP_W,MAP_H);
-            s_manual_pan=true;s_view_lat=center.lat;s_view_lon=center.lon;
-        }
-        s_zoom=z;refresh(true);return;
+    const int z=next_zoom(step);
+    if(anchor&&s_last_zoom==s_zoom&&z!=s_zoom){
+        const auto center=map_geometry::zoom_center({s_last_lat,s_last_lon},
+            {double(anchor->x),double(anchor->y)},s_zoom,z,MAP_W,MAP_H);
+        s_manual_pan=true;s_view_lat=center.lat;s_view_lon=center.lon;
     }
-    refresh(false); // Give feedback at the installed archive limit.
+    s_zoom=z;refresh(false);
 }
 static void on_zoom_in(lv_event_t *){zoom_step(1);}
 static void on_zoom_out(lv_event_t *){zoom_step(-1);}
@@ -1121,13 +1156,23 @@ bool map_screen_pinch(bool two,lv_point_t a,lv_point_t b){
        power_screen_off()||power_screen_locked()||power_shutting_down()){
         pinch={};return false;
     }
-    tap_pending=false;dragged=true;
+    tap_pending=false;dragged=true;drag_dx=drag_dy=0;
     if(a.x<0||a.y<0||a.x>=MAP_W||a.y>=MAP_H||b.x<0||b.y<0||b.x>=MAP_W||b.y>=MAP_H||
-       (!b.x&&!b.y))return true;
+       (!b.x&&!b.y)){pinch={};return true;}
+    // Finish any single-contact motion before establishing the gesture anchor.
+    if(pan_dirty)refresh(false);
+    const bool tracking=pinch.baseline!=0;
+    const auto before=pinch.midpoint;
     const int step=pinch.sample({double(a.x),double(a.y)},{double(b.x),double(b.y)});
-    if(step){
-        const lv_point_t midpoint{(a.x+b.x)/2,(a.y+b.y)/2};
-        zoom_step(step,&midpoint);
+    if(tracking&&pinch.baseline&&(step||before.x!=pinch.midpoint.x||before.y!=pinch.midpoint.y)){
+        const int z=next_zoom(step);
+        if(s_last_zoom==s_zoom){
+            const auto center=map_geometry::move_anchor({s_last_lat,s_last_lon},
+                before,pinch.midpoint,s_zoom,z,MAP_W,MAP_H);
+            s_manual_pan=true;s_view_lat=center.lat;s_view_lon=center.lon;
+        }
+        if(step)zoom_hint_until=millis()+1400;
+        s_zoom=z;refresh(false);
     }
     return true;
 }
@@ -1153,26 +1198,22 @@ static void on_pan(lv_event_t *e)
     lv_point_t v;
     lv_indev_get_vect(indev, &v);
     if (v.x == 0 && v.y == 0) return;
-    drag_distance+=abs(v.x)+abs(v.y);
+    drag_distance+=abs(v.x)+abs(v.y);drag_dx+=v.x;drag_dy+=v.y;
     if(drag_distance<5)return;dragged=true;tap_pending=false;
 
     if (!s_manual_pan) {
-        // Seed the view from the current GPS fix so the first drag
-        // doesn't snap the map to the world origin.
-        if (gps_manager_has_fix()) {
-            auto f=gps_manager_fix();s_view_lat=f.lat;s_view_lon=f.lon;
-        } else {
-            // No fix - start from the last rendered centre, which is
-            // sane (it was either GPS or our previous view value).
-            s_view_lat = (s_last_lat < 360) ? s_last_lat : 0.0;
-            s_view_lon = (s_last_lon < 360) ? s_last_lon : 0.0;
-        }
-        s_manual_pan = true;
+        // Start from the actual displayed centre, not a newer GPS sample
+        // or fallback which would cause a jump at the start of a drag.
+        s_view_lat=s_last_zoom>=0?s_last_lat:0.0;
+        s_view_lon=s_last_zoom>=0?s_last_lon:0.0;
+        s_manual_pan=true;
     }
-    const auto center=map_geometry::at_screen({MAP_W/2.0-v.x,MAP_H/2.0-v.y},
+    const auto center=map_geometry::at_screen({MAP_W/2.0-drag_dx,MAP_H/2.0-drag_dy},
         {s_view_lat,s_view_lon},s_zoom,MAP_W,MAP_H);
-    s_view_lat=center.lat;s_view_lon=center.lon;
-    refresh(true);
+    drag_dx=drag_dy=0;
+    s_view_lat=center.lat;s_view_lon=center.lon;pan_dirty=true;
+    const auto now=millis();
+    if(uint32_t(now-pan_refresh_at)>=20){pan_refresh_at=now;refresh(false);}
 }
 
 static void on_recentre(lv_event_t *)
@@ -1190,15 +1231,15 @@ static void on_tile_timer(lv_timer_t *timer)
 {
     // Keep one request in flight. Collect visible results promptly, then
     // return to the regular background cadence as soon as the view fills.
-    const bool filling=waiting_tiles&&map_screen_is_active()&&!power_screen_off()&&!power_screen_locked()&&maps::source_pending();
+    const bool filling=map_screen_is_active()&&!power_screen_off()&&!power_screen_locked()&&(maps::source_pending()||pan_dirty);
     lv_timer_set_period(timer,filling?16:50);
-    maps::maps_query_tick();
+    maps::maps_query_tick();maps::scope_index_maintenance();
     if(service_session&&(service_epoch!=vault::session_epoch()||power_screen_locked()||!tool_policy_enabled("tool:gps/map"))){
         service_session=service_view_only=false;has_target=false;observation_origin=false;history_origin=false;
         service_clear();
         if(map_screen_is_active()){map_screen_stop();if(!power_screen_locked()&&!power_screen_off())gps_tools_return();return;}
     }
-    if(power_screen_locked()||power_screen_off()){map_modal_close();tap_pending=false;picking=false;}
+    if(power_screen_locked()||power_screen_off()){map_modal_close();tap_pending=false;picking=false;pan_dirty=false;}
     if(power_screen_locked()||power_screen_off()||(!map_screen_is_active()&&!secondary_valid())){if(service_marker_count||service_line_count){service_clear();if(overlay_layer)lv_obj_invalidate(overlay_layer);}}
     if(service_calculate_pending){
         if(!map_screen_is_active()||power_screen_locked()||power_screen_off()||!service_session||service_epoch!=vault::session_epoch()||!tool_policy_enabled("tool:gps/map")){
@@ -1225,7 +1266,14 @@ static void on_tile_timer(lv_timer_t *timer)
         maps::RoutingStatus status;maps::CalculatedRoute* r=nullptr;maps::NamedRouteList* list=nullptr;
         if(maps::route_job_poll(status,r,list)){std::free(r);std::free(list);named_job=false;discard_calculation=false;calculate_store=-1;recalculate_pending=false;}
     }else calculate_poll(lv_screen_active()==map_screen&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/map")&&gps_origin);
-    if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){hide_tiles();map_vault_epoch=vault::session_epoch();detect_zooms();refresh(true);return;}
+    if(map_auth_configured&&map_vault_epoch!=vault::session_epoch()){
+        hide_tiles();map_vault_epoch=vault::session_epoch();
+        // A Vault epoch change must not reopen the SD index after Maps has
+        // exited, nor admit map reads while the display is locked/off.
+        if(map_screen_is_active()&&!power_screen_off()&&!power_screen_locked()){
+            detect_zooms();refresh(true);return;
+        }
+    }
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
         if(tiles||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
@@ -1241,8 +1289,18 @@ static void on_tile_timer(lv_timer_t *timer)
     }
     if(scoped_metadata_wait){
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
-        maps::Metadata meta;if(maps::scope_index_metadata(meta,media_generation)||maps::scope_index_failed(media_generation)){detect_zooms();refresh(true);}return;
+        maps::Metadata meta;
+        if(maps::scope_index_metadata(meta,media_generation)||maps::scope_index_failed(media_generation)){
+            detect_zooms();refresh(true);
+        }else if(!maps::scope_index_pending()&&!maps::scope_index_paused()&&
+                 (!submit_retry_at||!before_deadline(millis(),submit_retry_at))){
+            // Collect any draining previous session promptly instead of
+            // waiting up to a whole second for the slow GPS refresh.
+            submit_retry_at=maps::request_scope_index(media_generation)?0:millis()+250;
+        }
+        return;
     }
+    if(pan_dirty){pan_refresh_at=millis();refresh(false);return;}
     if(s_last_zoom<0)return;
     // Screen-off may have cleared the cache while the viewport is unchanged.
     if(zoom_levels&&!has_visible_tiles()){rebuild_tiles(s_last_lat,s_last_lon,s_zoom);}
@@ -1498,7 +1556,7 @@ static void on_map_tap(lv_event_t* e){
     if(gps_origin&&picking){tap_pending=false;set_target(map_geometry::at_screen({double(p.x),double(p.y)},{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H));return;}
     if(!double_tap)return;
     uint32_t now=millis();
-    if(tap_pending&&uint32_t(now-last_map_tap)<=350&&abs(p.x-last_tap_point.x)<24&&abs(p.y-last_tap_point.y)<24){tap_pending=false;on_zoom_in(nullptr);}
+    if(tap_pending&&uint32_t(now-last_map_tap)<=350&&abs(p.x-last_tap_point.x)<24&&abs(p.y-last_tap_point.y)<24){tap_pending=false;zoom_step(1,&p);}
     else{tap_pending=true;last_map_tap=now;last_tap_point=p;}
 }
 // Small purpose-built line icons, no new bitmap buffers or font assets.
@@ -1956,8 +2014,9 @@ void map_screen_create()
     lv_obj_align(credit_label,LV_ALIGN_BOTTOM_MID,0,-72);
     lv_obj_set_style_text_font(status_label,&lv_font_montserrat_14,0);lv_obj_set_width(status_label,290);lv_label_set_long_mode(status_label,LV_LABEL_LONG_WRAP);
     lv_obj_align(status_label,LV_ALIGN_CENTER,0,80);lv_obj_set_style_bg_opa(status_label,LV_OPA_40,0);
-    lv_obj_add_event_cb(map_screen,[](lv_event_t*){dragged=false;drag_distance=0;},LV_EVENT_PRESSED,nullptr);
+    lv_obj_add_event_cb(map_screen,[](lv_event_t*){dragged=false;drag_distance=drag_dx=drag_dy=0;pan_refresh_at=millis()-20;},LV_EVENT_PRESSED,nullptr);
     lv_obj_add_event_cb(map_screen,on_map_tap,LV_EVENT_SHORT_CLICKED,nullptr);
+    lv_obj_add_event_cb(map_screen,[](lv_event_t*){if(pan_dirty)refresh(false);},LV_EVENT_RELEASED,nullptr);
     lv_obj_add_event_cb(map_screen,[](lv_event_t* e){
         if(!gps_origin||picking||dragged||map_modal||calculate_panel||route_picker)return;
         auto* in=lv_event_get_indev(e);if(!in)return;lv_point_t p;lv_indev_get_point(in,&p);tap_pending=false;
@@ -1970,9 +2029,8 @@ void map_screen_create()
             if(maps::route_job_pending()){maps::route_job_cancel();discard_calculation=true;}
             calculate_close();if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}
             calculated_tick=last_guidance_ms=0;calculated_guidance=maps::CalculatedGuidance{};
-            gps_manager_release(GpsClient::Map);
+            gps_manager_release(GpsClient::Map);hide_tiles();
         }else map_screen_stop();
-        hide_tiles();
     },LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     // Press-and-drag panning runs alongside swipe-nav. Fast directional
     // flicks still fire LV_EVENT_GESTURE for nav; slow drags accumulate
@@ -2028,7 +2086,7 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;maps::source_cancel();picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;hide_tiles();maps::source_release_configuration();maps::release_scope_index();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;secondary_screen=nullptr;calculate_reset();route_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;direct_suspended=false;direct_arrived=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
@@ -2052,7 +2110,7 @@ void map_screen_observation(double lat,double lon){
     service_session=service_view_only=false;history_origin=false;observation_origin=true;observation_point={lat,lon};gps_origin=false;picking=false;
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
-    hide_tiles();media_generation=storage_stats().media_generation;detect_zooms();
+    hide_tiles();configure_sources();media_generation=storage_stats().media_generation;detect_zooms();
     s_zoom=s_zoom_max;s_manual_pan=true;s_view_lat=lat;s_view_lon=lon;
     refresh(true);lv_scr_load(map_screen);
 }

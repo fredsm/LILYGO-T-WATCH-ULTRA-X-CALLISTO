@@ -37,22 +37,29 @@ inline Coordinate at_screen(Point p,Coordinate center,int zoom,double width,doub
     auto m=project(center,zoom);
     return unproject({m.x+p.x-width/2,m.y+p.y-height/2},zoom);
 }
-// Preserve the map coordinate underneath the pinch midpoint across zooms.
+// Preserve a map coordinate as the fingers move and/or change zoom.
+inline Coordinate move_anchor(Coordinate center,Point before,Point after,int from,int to,double width,double height){
+    const auto fixed=at_screen(before,center,from,width,height);
+    return at_screen({width-after.x,height-after.y},fixed,to,width,height);
+}
 inline Coordinate zoom_center(Coordinate center,Point anchor,int from,int to,double width,double height){
-    const auto fixed=at_screen(anchor,center,from,width,height);
-    return at_screen({width-anchor.x,height-anchor.y},fixed,to,width,height);
+    return move_anchor(center,anchor,anchor,from,to,width,height);
 }
 struct Pinch {
-    double baseline=0;
+    double baseline=0;Point midpoint{};
     int sample(Point a,Point b){
         const double dx=a.x-b.x,dy=a.y-b.y;
         const double span=std::sqrt(dx*dx+dy*dy);
-        if(span<24)return 0;
-        if(!baseline){baseline=span;return 0;}
+        if(span<24){*this={};return 0;}
+        const Point mid{(a.x+b.x)/2,(a.y+b.y)/2};
+        if(!baseline){baseline=span;midpoint=mid;return 0;}
         // Both a ratio and a physical travel threshold reject small jitter.
-        if(std::abs(span-baseline)<20||(span<baseline*1.35&&baseline<span*1.35))return 0;
-        const int step=span>baseline?1:-1;
-        baseline=span;
+        int step=0;
+        if(std::abs(span-baseline)>=20&&!(span<baseline*1.35&&baseline<span*1.35)){
+            step=span>baseline?1:-1;baseline=span;
+        }
+        // Accumulate midpoint motion rather than discarding subpixel samples.
+        if(step||std::abs(mid.x-midpoint.x)>=2||std::abs(mid.y-midpoint.y)>=2)midpoint=mid;
         return step;
     }
 };

@@ -9,6 +9,7 @@
 #include "../../src/map_vector_renderer.h"
 #include "../../src/map_png_decoder.h"
 #include "../../src/map_tile_loader.h"
+#include "../../src/map_source_loader.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include <vector>
@@ -123,7 +124,20 @@ int main(){
     uint16_t* pixels=nullptr;
     CHECK(render_vector(mvt.data(),mvt.size(),14,pixels)==TileStatus::Ready&&pixels);
     const uint16_t trail=uint16_t((157>>3)<<11|(100>>2)<<5|(57>>3));
-    CHECK(pixels[128*256+128]==trail&&pixels[0]!=trail);std::free(pixels);
+    CHECK(pixels[128*256+128]==trail&&pixels[0]!=trail);
+    // The standard, alternate divisible and general coordinate conversion
+    // paths must rasterize the same normalized geometry identically.
+    for(unsigned extent:{8192u,4000u}){
+        Bytes g,f,l,t;var(g,9);var(g,0);var(g,extent);var(g,10);var(g,2*extent);var(g,0);
+        field(f,2,Bytes{0,0});var(f,24);var(f,2);field(f,4,g);
+        field(l,1,Bytes{'t','r','a','n','s','p','o','r','t','a','t','i','o','n'});field(l,2,f);
+        field(l,3,Bytes{'c','l','a','s','s'});field(l,4,value);
+        var(l,40);var(l,extent);var(l,120);var(l,2);field(t,3,l);
+        uint16_t* alternate=nullptr;
+        CHECK(render_vector(t.data(),t.size(),14,alternate)==TileStatus::Ready&&alternate);
+        CHECK(!std::memcmp(pixels,alternate,256*256*sizeof(uint16_t)));std::free(alternate);
+    }
+    std::free(pixels);
     {
         set_vector_groups(AllVectorGroups&~Trails);
         CHECK(render_vector(mvt.data(),mvt.size(),14,pixels)==TileStatus::Ready);
@@ -356,5 +370,35 @@ int main(){
         CHECK(std::strstr(result.attribution,z<8?"Lower detail (z5)":"Lower detail (z8)"));
         std::free(result.pixels);
     }
+    // An offline-configured online provider must not suppress local
+    // low-detail recovery at the regional handoffs.
+    OnlineConfig unconfigured;source_configure(unconfigured,true);
+    CHECK(source_can_prefetch_local());
+    OnlineConfig provider;provider.mode=Connectivity::Offline;
+    std::strcpy(provider.url,"https://tiles.example.org/{z}/{x}/{y}.png");
+    std::strcpy(provider.attribution,"Test tiles");
+    source_configure(provider,true);CHECK(!source_can_prefetch_local());
+    for(int z:{6,7,9,10}){
+        const int mid=1<<(z-1);TileKey child{z,mid,mid};
+        CHECK(source_request(child,gen,true)&&storage_sim_pump());
+        CHECK(!source_poll(result)&&source_pending());
+        CHECK(storage_sim_pump()&&source_poll(result)&&result.status==TileStatus::Ready&&result.pixels);
+        CHECK(std::strstr(result.attribution,z<8?"Lower detail (z5)":"Lower detail (z8)"));
+        std::free(result.pixels);
+    }
+    // Release while an index is admitted, then reopen after it drains.
+    source_release_configuration();invalidate_scope_index();
+    CHECK(request_scope_index(gen));release_scope_index();
+    CHECK(!request_scope_index(gen));CHECK(storage_sim_pump());
+    scope_index_maintenance();CHECK(!scope_index_metadata(meta,gen));
+    CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
+    // Release while a tile still owns the old spatial index.
+    CHECK(request_tile({6,32,32},gen));release_scope_index();
+    CHECK(!request_scope_index(gen));CHECK(storage_sim_pump());
+    scope_index_maintenance();CHECK(!tile_pending()&&!scope_index_metadata(meta,gen));
+    CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
+    CHECK(request_tile({5,16,16},gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    release_scope_index();scope_index_maintenance();
     storage_sim_defer(false);return 0;
 }

@@ -109,9 +109,18 @@ struct Canvas {
     uint8_t opacity=100;Style paint{};uint32_t extent=4096;int x=0,y=0,sx=0,sy=0;
     bool spend(unsigned n){if(n>work_limit-work){exhausted=true;return false;}work+=n;return true;}
     void dot(int x,int y,int width,uint16_t c){
-        int lo=-(width/2),hi=lo+width;
-        for(int dy=lo;dy<hi;++dy)for(int dx=lo;dx<hi;++dx)
-            if(x+dx>=0&&x+dx<256&&y+dy>=0&&y+dy<256){auto& p=pixels[(y+dy)*256+x+dx];p=blend(p,c,opacity);}
+        const int lo=-(width/2),hi=lo+width;
+        const int left=std::max(0,x+lo),right=std::min(256,x+hi);
+        const int top=std::max(0,y+lo),bottom=std::min(256,y+hi);
+        if(left>=right||top>=bottom)return;
+        // Most road strokes are opaque. Clip once per stamp and write
+        // contiguous RGB565 spans instead of blending/bounds-checking
+        // every pixel separately; alpha overlays keep the same math.
+        for(int row=top;row<bottom;++row){
+            auto* start=pixels+row*256+left;auto* end=start+right-left;
+            if(opacity==100)std::fill(start,end,c);
+            else for(auto* p=start;p<end;++p)*p=blend(*p,c,opacity);
+        }
     }
     bool line(int ax,int ay,int bx,int by){
         // Skip clipping arithmetic for the common fully in-bounds segment.
@@ -173,9 +182,17 @@ struct Canvas {
         return true;
     }
 };
+// Standard MVT extents are divisible by the 256-pixel output tile.
+// Keep signed truncation identical while avoiding software 64-bit division
+// on the ESP32 for every common geometry coordinate.
+int64_t tile_coordinate(int32_t n,uint32_t extent){
+    if(extent==4096)return n/16;
+    if(extent&&extent%256==0)return n/int32_t(extent/256);
+    return int64_t(n)*256/extent;
+}
 bool command(Command cmd,int32_t x,int32_t y,void* context){
     auto& c=*static_cast<Canvas*>(context);
-    const int64_t px=int64_t(x)*256/c.extent,py=int64_t(y)*256/c.extent;
+    const int64_t px=tile_coordinate(x,c.extent),py=tile_coordinate(y,c.extent);
     // Bound products in the scanline intersection even for tiny input extents.
     constexpr int64_t limit=1LL<<29;
     if(px< -limit||px>limit||py< -limit||py>limit)return false;

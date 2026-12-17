@@ -32,6 +32,9 @@ bool scope_index_metadata(Metadata& out,uint32_t generation);
 bool scope_index_pending();
 bool scope_index_failed(uint32_t generation);
 void invalidate_scope_index();
+// UI task: release the live index after any cancelled worker has drained.
+void release_scope_index();
+void scope_index_maintenance();
 void stop_scope_index();
 void resume_scope_index();
 bool scope_index_paused();

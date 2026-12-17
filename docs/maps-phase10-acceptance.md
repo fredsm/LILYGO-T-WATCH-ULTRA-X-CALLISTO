@@ -2,6 +2,8 @@
 
 Run only after the final dev CI build is green. Use known local test graphs and backup the SD before recovery or USB tests. Record build SHA, free internal RAM, free PSRAM, largest free block (if available), storage errors and unexpected resets. A green simulator build does not establish hardware performance.
 
+For the subsequent PERF, TOUCH, MEM and VAL refinement, also follow [the final Maps refinement and acceptance checklist](maps-perf-touch-mem-validation.md).
+
 | Test | Expected outcome |
 | --- | --- |
 | Native route with GPS Auto | Route calculation uses existing GPS policy, offline graph and no network fallback |

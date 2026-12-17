@@ -16,6 +16,8 @@ bool source_poll(TileResult& result);
 bool source_pending();
 bool source_pending_key(TileKey& key);
 void source_cancel(bool full=true);
+// Final Maps exit; accepted workers already own copies of provider settings.
+void source_release_configuration();
 // The viewport may remain usable without SD.
 uint32_t online_zoom_mask(const OnlineConfig& config,bool raster_allowed);
 }

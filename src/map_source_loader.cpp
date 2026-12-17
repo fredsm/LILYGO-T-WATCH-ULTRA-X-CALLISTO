@@ -29,7 +29,7 @@ TileKey key{};
 TileKey visible_next{-1,0,0};
 uint32_t generation=0,revision=1,network_retry_at[online_provider_count]{};
 TileStatus previous=TileStatus::Missing;
-bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=false;
+bool cache_pending=false,cache_tried=false,online_tried=false,offline_tried=false,parent_tried=false;
 std::atomic<bool> cache_done{false};
 TileResult cache_result;
 struct CacheRead {OnlineConfig config;TileKey key;uint32_t generation;uint16_t* base;};
@@ -77,7 +77,7 @@ void enqueue_cache(const OnlineResult& online){
 bool network_allowed(){return network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended;}
 bool start(TileSource s){
     current=s;
-    if(s==TileSource::Offline){offline_tried=true;bool ok=request_tile(key,generation,visible_next.z==key.z?&visible_next:nullptr,!config);if(!ok)previous=TileStatus::Retry;return ok;}
+    if(s==TileSource::Offline){offline_tried=true;parent_tried=!config;bool ok=request_tile(key,generation,visible_next.z==key.z?&visible_next:nullptr,parent_tried);if(!ok)previous=TileStatus::Retry;return ok;}
     if(s==TileSource::Online){
         online_tried=true;
         if(network_retry_at[provider_slot]&&int32_t(millis()-network_retry_at[provider_slot])<0)return false;
@@ -123,14 +123,17 @@ bool select_provider(unsigned from){
     return false;
 }
 bool source_can_prefetch_local(){
-    return !providers||(!providers[0].selected&&!providers[1].selected);
+    // A default selected=1 with an empty URL is not a provider. Treat
+    // it as local-only so offline prefetch/recovery is actually reachable.
+    return !providers||(!(providers[0].selected&&providers[0].url[0])&&
+                         !(providers[1].selected&&providers[1].url[0]));
 }
 bool source_request(TileKey k,uint32_t gen,bool local,const TileKey* next){
     if(active)return false;
     drain();if(tile_pending()||online_pending()||cache_pending)return false;
     visible_next=next?*next:TileKey{-1,0,0};
     key=k;generation=gen;composing=false;local_composing=false;base_remote=false;base_slot=online_provider_count;overlay_cursor=0;local_available=local;cancelled=false;previous=TileStatus::Missing;
-    cache_tried=online_tried=offline_tried=false;
+    cache_tried=online_tried=offline_tried=parent_tried=false;
     provider_slot=0;provider_cursor=0;config=nullptr;remote_available=false;select_provider(0);
     const auto mode=providers?providers[0].mode:Connectivity::Offline;
     if(mode!=Connectivity::Online&&local&&start(TileSource::Offline)){active=true;return true;}
@@ -191,6 +194,7 @@ bool source_poll(TileResult& out){
     }
     dispose(next);
     if(next.status==TileStatus::Retry||next.status==TileStatus::Cancelled)previous=TileStatus::Retry;
+    else if(next.status==TileStatus::Invalid&&previous!=TileStatus::Retry)previous=TileStatus::Invalid;
     if(!cache_tried&&start_cache())return false;
     if(!online_tried&&remote_available&&network_allowed()){
         if(start(TileSource::Online))return false;
@@ -204,7 +208,15 @@ bool source_poll(TileResult& out){
         if(start(TileSource::Offline))return false;
         previous=TileStatus::Retry;
     }
-    if(previous==TileStatus::Retry)next.status=TileStatus::Retry;
+    // Configured remote sources get their exact-tile chance first. If all
+    // exact sources miss or are invalid, retain the local parent fallback
+    // even when an online provider is configured but unavailable.
+    if(local_available&&offline_tried&&!parent_tried&&previous!=TileStatus::Retry&&key.z>0){
+        parent_tried=true;current=TileSource::Offline;
+        if(request_tile(key,generation,nullptr,true))return false;
+        previous=TileStatus::Retry;
+    }
+    if(previous==TileStatus::Retry||previous==TileStatus::Invalid)next.status=previous;
     out=next;active=false;return true;
 }
 bool source_pending(){return active||tile_pending()||online_pending()||cache_pending;}
@@ -213,5 +225,11 @@ void source_cancel(bool full){
     ++revision;cancelled=true;active=false;composing=local_composing=false;dispose(composed);if(full)online_close_session();else online_cancel();
     if(full)cancel_tiles();else supersede_tile();
     drain();
+}
+void source_release_configuration(){
+    source_cancel();
+    // The SD cache and network jobs copy OnlineConfig before submission;
+    // inactive drain() never consults the UI's configuration.
+    std::free(providers);providers=nullptr;config=nullptr;
 }
 }

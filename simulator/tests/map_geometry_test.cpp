@@ -20,6 +20,16 @@ int main(){
     const auto centered=zoom_center(near_date_line,anchor,4,5,410,502);
     const auto after=screen_point(fixed,centered,5,410,502);
     CHECK(std::abs(after.x-anchor.x)<1e-6&&std::abs(after.y-anchor.y)<1e-6);
+    const Point moved{310,295};
+    const auto moved_center=move_anchor(near_date_line,anchor,moved,4,5,410,502);
+    const auto moved_after=screen_point(fixed,moved_center,5,410,502);
+    CHECK(std::abs(moved_after.x-moved.x)<1e-6&&std::abs(moved_after.y-moved.y)<1e-6);
+    Pinch moving;
+    CHECK(moving.sample({80,100},{180,100})==0&&moving.midpoint.x==130);
+    CHECK(moving.sample({81,100},{181,100})==0&&moving.midpoint.x==130);
+    CHECK(moving.sample({85,104},{185,104})==0&&moving.midpoint.x==135&&moving.midpoint.y==104);
+    CHECK(moving.sample({125,104},{135,104})==0&&!moving.baseline);
+    CHECK(moving.sample({80,100},{180,100})==0&&moving.baseline==100);
     CHECK(same_view_pixel({100.1,200.2},{100.9,200.8}));
     CHECK(!same_view_pixel({100.9,200.2},{101.0,200.2}));
     CHECK(!same_view_pixel({100.1,200.9},{100.1,201.0}));
