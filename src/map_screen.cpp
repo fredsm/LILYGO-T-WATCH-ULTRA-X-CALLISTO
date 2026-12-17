@@ -21,6 +21,7 @@
 #endif
 #include "car_screen.h"
 #include "gps_navigation_screen.h"
+#include "track_logger.h"
 #include "map_saved_places_screen.h"
 #include "map_search_screen.h"
 #include "map_manager_screen.h"
@@ -84,8 +85,12 @@ static bool show_zoom=false,show_coords=false,show_zoom_level=false,show_search=
 static uint32_t last_map_tap=0;static bool tap_pending=false;
 static lv_point_t last_tap_point{};
 static lv_obj_t* overlay_choices=nullptr;
+static lv_obj_t* live_track_choice=nullptr;
+static bool show_live_track=true,live_track_draft=true;
+static uint32_t seen_live_revision=0;
+static void update_live_track();
 static void update_overlay_choices();
-static void map_modal_close(){overlay_choices=nullptr;if(map_modal){lv_obj_delete(map_modal);map_modal=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
+static void map_modal_close(){overlay_choices=nullptr;live_track_choice=nullptr;if(map_modal){lv_obj_delete(map_modal);map_modal=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
 static void open_map_menu();static void open_destination();static void open_map_settings();
 static void open_saved_routes();static void on_calculate(lv_event_t*);
 static void open_location_actions(map_geometry::Coordinate);
@@ -897,6 +902,25 @@ static void overlay_draw(lv_event_t* e){
         lv_area_t a{int(p.x)-4,int(p.y)-4,int(p.x)+4,int(p.y)+4};lv_draw_rect(layer,&d,&a);
     }
     }
+    if(show_live_track&&!power_screen_locked()&&!power_screen_off()){
+        const auto live=track_logger_live_view();
+        if(live.active&&live.points){
+            maps::live_track_segments(live.points,live.count,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,1024,
+                [](const maps::OverlaySegment& seg,void* context){
+                    lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=4;d.color=lv_color_hex(0x00F5FF);
+                    d.p1={float(seg.a.x),float(seg.a.y)};d.p2={float(seg.b.x),float(seg.b.y)};
+                    lv_draw_line(static_cast<lv_layer_t*>(context),&d);
+                },layer);
+            // Mark the first/latest point even when there is no visible segment.
+            if(live.count){
+                auto p=map_geometry::screen_point(maps::route_coordinate(live.points[live.count-1]),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+                if(p.x>=4&&p.y>=4&&p.x<MAP_W-4&&p.y<MAP_H-4){
+                    lv_draw_rect_dsc_t d;lv_draw_rect_dsc_init(&d);d.bg_color=lv_color_hex(0x00F5FF);d.bg_opa=LV_OPA_COVER;d.radius=LV_RADIUS_CIRCLE;
+                    lv_area_t a{int(p.x)-4,int(p.y)-4,int(p.x)+4,int(p.y)+4};lv_draw_rect(layer,&d,&a);
+                }
+            }
+        }
+    }
     if(service_session&&service_epoch==vault::session_epoch()){
         for(unsigned i=1;i<service_line_count;++i){
             if(service_line[i].starts_segment)continue;
@@ -967,6 +991,7 @@ static void refresh(bool force)
         media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
     }
     overlay_tick();
+    update_live_track();
     if(overlay_choices)update_overlay_choices();
     const auto fix=gps_manager_fix();
     const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
@@ -1280,6 +1305,7 @@ static void on_tile_timer(lv_timer_t *timer)
         if(!suspended&&overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}if(!suspended)maps::overlay_poll();
         return;
     }
+    update_live_track();
     if(maps::consume_map_change()){
         hide_tiles();maps::invalidate_scope_index();detect_zooms();refresh(true);return;
     }
@@ -1601,6 +1627,7 @@ static void load_map_ui(){
     Preferences layers;
     if(layers.begin("maps-ui",true)){
         maps::set_vector_groups(layers.getUInt("vector-groups",maps::AllVectorGroups));
+        show_live_track=layers.getBool("live-track",true);
         layers.end();
     }
     maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",maps::valid_routing_graph_path(c.graph)?c.graph:"/maps/index/routing/region.rg2");return;}
@@ -1708,8 +1735,31 @@ static void update_overlay_choices(){
     if(scene)for(unsigned i=0;i<scene->choice_count;++i)overlay_draft[i]=scene->choices[i].enabled;
     draw_overlay_choices();
 }
+static void update_live_track(){
+    const auto live=track_logger_live_view();
+    if(live.revision!=seen_live_revision){
+        seen_live_revision=live.revision;
+        if(show_live_track&&overlay_layer)lv_obj_invalidate(overlay_layer);
+    }
+    if(live_track_choice){
+        const bool hidden=lv_obj_has_flag(live_track_choice,LV_OBJ_FLAG_HIDDEN);
+        if(live.active&&hidden)lv_obj_clear_flag(live_track_choice,LV_OBJ_FLAG_HIDDEN);
+        else if(!live.active&&!hidden)lv_obj_add_flag(live_track_choice,LV_OBJ_FLAG_HIDDEN);
+        if(live.active){
+            auto* label=lv_obj_get_child(live_track_choice,0);
+            const char* name=live.points?"Live Track":"Live Track (unavailable)";
+            if(std::strcmp(lv_label_get_text(label),name))lv_label_set_text(label,name);
+        }
+    }
+}
 static void open_layers(){
     modal_begin("LAYERS");
+    live_track_draft=show_live_track;
+    live_track_choice=layer_choice(map_modal,"Live Track",live_track_draft);
+    lv_obj_add_event_cb(live_track_choice,[](lv_event_t* e){
+        live_track_draft=!live_track_draft;paint_choice(static_cast<lv_obj_t*>(lv_event_get_target(e)),live_track_draft);
+    },LV_EVENT_CLICKED,nullptr);
+    update_live_track();
     vector_draft=maps::vector_groups();
     static const struct {const char* name;uint32_t bit;} groups[]={
         {"Water & Oceans",maps::Water},{"Landcover & Parks",maps::Land},
@@ -1752,15 +1802,23 @@ static void open_layers(){
             p.end();
             if(saved)maps::set_vector_groups(vector_draft);
         }
+        const bool vectors_saved=saved;
+        if(live_track_draft!=show_live_track){
+            Preferences p;
+            const bool live_saved=p.begin("maps-ui",false)&&p.putBool("live-track",live_track_draft)==1;
+            p.end();
+            if(live_saved){show_live_track=live_track_draft;if(overlay_layer)lv_obj_invalidate(overlay_layer);}
+            else {saved=false;modal_label("Could not save Live Track visibility.");}
+        }
         if(saved)map_modal_close();
-        else modal_label(overlays?"Overlays saved. Could not save vector settings.":"Could not save vector settings.");
+        else if(vectors)modal_label("Could not save all layer settings.");
         if(overlays){
             maps::overlay_cancel();overlay_requested=false;overlay_retry_at=0;
             if(overlay_layer)lv_obj_invalidate(overlay_layer);
         }
         if(tiled){hide_tiles();maps::invalidate_scope_index();detect_zooms();}
-        else if(vectors&&saved)hide_tiles(false);
-        if(overlays||(vectors&&saved))refresh(true);
+        else if(vectors&&vectors_saved)hide_tiles(false);
+        if(overlays||(vectors&&vectors_saved))refresh(true);
     });
     modal_row("Cancel",[](lv_event_t*){map_modal_close();});
 }

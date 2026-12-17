@@ -7,6 +7,8 @@
 #include "../../src/gps_screen.h"
 #include "../../src/gps_navigation_screen.h"
 #include "../../src/track_logger.h"
+#include "esp_heap_caps.h"
+#include "../../src/memory_manager.h"
 #include "../../src/task_manager.h"
 #include "../../src/map_gpx.h"
 #include "../../src/adsb.h"
@@ -167,16 +169,23 @@ int main(){
  sim::show_home();CHECK(!gps_manager_powered());
  gps_tools_show();CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
  CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/maps/mapsdata/Tracks/.recording"));
+ auto live=track_logger_live_view();CHECK(live.active&&live.points&&live.count>0&&live.points[0].starts_segment);
+ const unsigned before_background=live.count;const auto before_revision=live.revision;
  screenoff();pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));screenon();
+ live=track_logger_live_view();CHECK(live.active&&live.count>before_background&&live.revision!=before_revision);
  sim::show_home();pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));
  unsigned logger_task=task_manager_count();for(unsigned i=0;i<task_manager_count();++i)if(!std::strcmp(task_manager_name(i),"Track Logger"))logger_task=i;
  CHECK(logger_task<task_manager_count()&&task_manager_running(logger_task));
  gps_tools_show();CHECK(click("Waypoints"));CHECK(gps_manager_has_owner(GpsClient::Track));
  sim::show_home();gps_tools_show();CHECK(click("Track Logger"));CHECK(click("Pause"));pump(1000);
- CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(click("Resume"));
- CHECK(click("STOP"));pump(1000);CHECK(!gps_manager_has_owner(GpsClient::Track));
+ const unsigned paused_count=track_logger_live_view().count;pump(6000);CHECK(track_logger_live_view().count==paused_count);
+ CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(click("Resume"));pump(6000);
+ live=track_logger_live_view();CHECK(live.count>paused_count&&live.points[paused_count].starts_segment);
+ CHECK(click("STOP"));CHECK(!track_logger_live_view().active&&!track_logger_live_view().points&&tw_memory::stats(MemoryOwner::TrackLive).bytes==0);pump(1000);CHECK(!gps_manager_has_owner(GpsClient::Track));
  CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording"));
- power_set_save_enabled(true);gps_track_show();CHECK(click("START"));screenoff();pump(6000);
+ // The optional PSRAM layer can fail without disrupting journal recording.
+ power_set_save_enabled(true);gps_track_show();sim_heap_mock::fail_psram=true;CHECK(click("START"));sim_heap_mock::fail_psram=false;
+ CHECK(track_logger_live_view().active&&!track_logger_live_view().points);screenoff();pump(6000);
  CHECK(gps_manager_has_owner(GpsClient::Track));screenon();gps_track_show();CHECK(click("STOP"));pump(1000);
  CHECK(!gps_manager_powered());power_set_save_enabled(false);
  // Interrupted final sample: preserve complete samples and publish a valid GPX.

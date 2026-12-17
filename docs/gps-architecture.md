@@ -496,3 +496,8 @@ accuracy within 100 m. This avoids a second GPS lease for a regional forecast.
 On hardware, compare Maps time to first displayed centre and time to navigation
 readiness separately. Test GPS Off, lock, Panel stop, hint expiry, manual pan,
 and the transition to watch GPS. Check Weather ownership before and after 60 s.
+
+
+### TRK-G — Live Track overlay
+
+The UI-owned recorder optionally reserves a bounded, tagged PSRAM array of 8000 compact RoutePoints (96,000 bytes on ESP32-S3) while preserving the Maps decode reserve. Successful sample completions append to this buffer; storage workers never access it or LVGL. Maps borrows the view only for its draw callback, with a revision for redraws even when the viewport is static. The cyan layer is independent of scope/collections and its visibility defaults to on; Layers > Live Track > Apply layers persists a global maps-ui preference. The option is hidden when idle and indicates an unavailable buffer if allocation failed. Hiding does not change recording or GPS lease ownership. Pauses/fix gaps break lines, subpixel points are aggregated, clipping follows existing wrapped map geometry, and at most 1024 visible segments are emitted per draw with recent segments prioritized. The latest recorded point is marked. Stop/failure frees the buffer immediately, and finalized GPX follows ordinary collection selection. No active journal is parsed by Maps. Hardware latency/power still need measurement.

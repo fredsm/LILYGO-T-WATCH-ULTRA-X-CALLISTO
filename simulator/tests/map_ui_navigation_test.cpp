@@ -10,6 +10,8 @@
 #include "../../src/motion_wake.h"
 #include "../../src/map_search_builder.h"
 #include "../../src/storage_manager.h"
+#include "../../src/track_logger.h"
+#include "Preferences.h"
 #include "SD.h"
 #include "watch_gsi2_fixture.hpp"
 #include <lvgl.h>
@@ -70,6 +72,14 @@ int main(){
     pump();
     CHECK(menu());CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
     CHECK(click("Layers")&&label(lv_screen_active(),"LAYERS"));
+    CHECK(!label(lv_screen_active(),"Live Track"));
+    track_logger_start(1);pump();CHECK(track_logger_live_view().active&&label(lv_screen_active(),"Live Track"));
+    CHECK(click("Live Track")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-track",true));p.end();}
+    CHECK(track_logger_live_view().active);
+    CHECK(menu()&&click("Layers")&&click("Live Track")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("live-track",false));p.end();}
+    CHECK(menu()&&click("Layers"));track_logger_stop();pump();CHECK(!label(lv_screen_active(),"Live Track"));
     CHECK(click("Buildings")&&click("Cancel"));
     CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();
     CHECK(maps::vector_groups()==maps::AllVectorGroups);

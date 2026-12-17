@@ -1,6 +1,7 @@
 #include "track_logger.h"
 #include "gps_manager.h"
 #include "storage_manager.h"
+#include "memory_manager.h"
 #include "map_scope.h"
 #include "tool_policy.h"
 #include "car_finder.h"
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <cmath>
+#include <new>
 
 namespace {
 constexpr char journal[]="/maps/mapsdata/Tracks/.recording";
@@ -20,6 +22,28 @@ constexpr unsigned limit=8000; // Below Maps GPX route_point_limit (8192).
 enum class Action {Start,Sample,Finish};
 struct Job {Action action;char line[160];};
 TrackStatus state;
+maps::RoutePoint* live_points=nullptr;
+maps::RoutePoint pending_live_point{};
+unsigned live_count=0;
+uint32_t live_revision=0;
+void live_release(){
+    tw_memory::release(MemoryOwner::TrackLive,live_points,limit*sizeof(maps::RoutePoint));live_points=nullptr;live_count=0;++live_revision;
+}
+void live_begin(){
+    live_release();
+    // Optional PSRAM only; recording must never depend on this allocation.
+    #ifndef TWATCH_SIMULATOR
+    // Keep the normal Maps contiguous decode reserve after optional admission.
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<384*1024+limit*sizeof(maps::RoutePoint))return;
+#endif
+    live_points=static_cast<maps::RoutePoint*>(tw_memory::allocate(MemoryOwner::TrackLive,limit*sizeof(maps::RoutePoint)));
+}
+void live_publish(){
+    if(state.recording&&live_points&&live_count<limit){
+        new(live_points+live_count) maps::RoutePoint(pending_live_point);
+        ++live_count;++live_revision;
+    }
+}
 bool pending=false,stopping=false,segment=true,previous=false;
 uint32_t generation=0,started=0,last_sample=0,last_fix=0;
 double prev_lat=0,prev_lon=0;
@@ -104,9 +128,10 @@ bool submit(Action a,const char* line=""){
     j->action=a;std::snprintf(j->line,sizeof(j->line),"%s",line);submitted=a;done=false;pending=true;
     if(!storage_submit_owned_completion(maps::track_data_root,j,sizeof(Job),work,generation,complete)){pending=false;return false;}return true;
 }
-void fail(const char* msg){state.recording=state.paused=stopping=false;gps_manager_release(GpsClient::Track);state.message=msg;}
+void fail(const char* msg){live_release();state.recording=state.paused=stopping=false;gps_manager_release(GpsClient::Track);state.message=msg;}
 void finalize(){if(!pending&&stopping){stopping=false;if(!submit(Action::Finish))fail("Stopped - use Recover recording");else state.message="Saving GPX...";}}
 }
+TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording};}
 TrackStatus track_logger_status(){auto s=state;s.busy=pending||stopping;if(s.recording)s.elapsed_ms=millis()-started;return s;}
 bool track_logger_running(){return state.recording||pending||stopping;}
 void track_logger_start(unsigned interval){
@@ -116,7 +141,7 @@ void track_logger_start(unsigned interval){
     generation=sd.media_generation;started=millis();last_sample=started-state.interval*1000;segment=true;previous=false;last_fix=UINT32_MAX;
     char stamp[32];auto now=time(nullptr);std::snprintf(stamp,sizeof(stamp),"%lu",now>=1577836800?static_cast<unsigned long>(now):0UL);
     if(!submit(Action::Start,stamp)){fail("SD unavailable");return;}
-    state.recording=true;state.message="Starting...";
+    state.recording=true;live_begin();state.message="Starting...";
 }
 void track_logger_pause(){
     if(!state.recording)return;
@@ -125,7 +150,7 @@ void track_logger_pause(){
 }
 void track_logger_stop(){
     if(!state.recording)return;
-    state.elapsed_ms=millis()-started;state.recording=state.paused=false;gps_manager_release(GpsClient::Track);
+    state.elapsed_ms=millis()-started;state.recording=state.paused=false;live_release();gps_manager_release(GpsClient::Track);
     stopping=true;state.message="Saving GPX...";finalize();
 }
 void track_logger_recover(){
@@ -139,6 +164,7 @@ void track_logger_tick(){
         if(!success.load(std::memory_order_relaxed)||generation!=storage_stats().media_generation){fail("SD error / pending track - Recover");return;}
         if(submitted==Action::Finish)state.message="GPX saved / no pending recording";
         else if(submitted==Action::Start&&state.recording)state.message="Waiting for GPS";
+        else if(submitted==Action::Sample)live_publish();
     }
     if(stopping){finalize();return;}
     if(!state.recording)return;
@@ -153,6 +179,8 @@ void track_logger_tick(){
     last_sample=now;last_fix=f.fix_ms;
     char line[160];bool altitude=f.altitude_valid&&std::isfinite(f.altitude_m)&&std::fabs(f.altitude_m)<100000;
     auto epoch=time(nullptr);std::snprintf(line,sizeof(line),"%u,%.7f,%.7f,%u,%.2f,%lu\n",unsigned(segment),f.lat,f.lon,unsigned(altitude),altitude?f.altitude_m:0.,epoch>=1577836800?static_cast<unsigned long>(epoch):0UL);
+    if(!maps::route_point(f.lat,f.lon,pending_live_point)){segment=true;previous=false;return;}
+    pending_live_point.starts_segment=segment;
     if(!submit(Action::Sample,line)){fail("SD queue unavailable - use Recover recording");return;}
     if(previous)state.distance_m+=geo_distance_m(prev_lat,prev_lon,f.lat,f.lon);
     prev_lat=f.lat;prev_lon=f.lon;previous=true;segment=false;state.speed_kmph=f.speed_valid&&std::isfinite(f.speed_kmph)?f.speed_kmph:0;
