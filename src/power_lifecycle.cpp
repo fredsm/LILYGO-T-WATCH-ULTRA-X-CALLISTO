@@ -34,7 +34,11 @@ void PowerLifecycle::observe(uint32_t blocks,uint32_t now){
 }
 void PowerLifecycle::saving(bool active,uint32_t now){
     if(shutting_)return;
+    // Display input can be timestamped just before the latest service pass.
+    // Avoid treating a small backstep as an entire millis() rollover.
+    if(saving_at_ && uint32_t(saving_at_-now)<1000u)now=saving_at_;
     if(stats_.mode==PowerMode::Saving)stats_.saving_ms+=uint32_t(now-saving_at_);
+    else if(stats_.mode==PowerMode::Awake)stats_.awake_ms+=uint32_t(now-saving_at_);
     if(active && stats_.mode!=PowerMode::Saving)++stats_.saving_entries;
     stats_.mode=active?PowerMode::Saving:PowerMode::Awake;
     saving_at_=now;
@@ -97,6 +101,7 @@ void PowerLifecycle::light_exit(uint32_t now,bool slept,WakeReason reason){
     if(stats_.stage!=PowerStage::LightSleep)return;
     stats_.last_light_ms=uint32_t(now-light_at_);
     stats_.last_wake=slept?reason:WakeReason::Failed;
+    if(slept && reason==WakeReason::ApiSchedule)++stats_.scheduled_wakes;
     if(slept && reason==WakeReason::Motion)++stats_.motion_cpu_wakes;
     if(slept){++stats_.light_wakes;stats_.light_ms+=stats_.last_light_ms;}
     else ++stats_.light_aborts;
@@ -106,7 +111,9 @@ void PowerLifecycle::reboot(){blank_=false;observed_=observed_at_=0;stats_=Power
 PowerLifecycleStats PowerLifecycle::snapshot(uint32_t now) const{
     auto s=stats_;
     if(blank_)s.blank_ms+=uint32_t(now-blank_at_);
-    if(s.mode==PowerMode::Saving)s.saving_ms+=uint32_t(now-saving_at_);
+    const uint32_t mode_elapsed=saving_at_ && uint32_t(saving_at_-now)<1000u?0u:now-saving_at_;
+    if(s.mode==PowerMode::Saving)s.saving_ms+=mode_elapsed;
+    else if(s.mode==PowerMode::Awake)s.awake_ms+=mode_elapsed;
     for(unsigned i=0;i<16;++i)
         if(observed_&(1u<<i))s.blocked_ms[i]+=uint32_t(now-observed_at_);
     s.shutdown_ms=shutdown_duration(now);
@@ -125,16 +132,20 @@ const char* power_stage_name(PowerStage stage){
     }
 }
 
-bool BatteryTrials::start(uint32_t now,int pct,bool enabled,uint32_t delay,const PowerLifecycleStats& s){
+void power_trial_radios(char* out,unsigned size,uint8_t mask){
+    snprintf(out,size,"%s%s%s%s%s",mask&1?"Wi-Fi ":"",mask&2?"BLE ":"",
+             mask&4?"LoRa ":"",mask&8?"GPS ":"",mask&16?"NFC":mask?"":"None");
+}
+bool BatteryTrials::start(uint32_t now,int pct,bool enabled,uint32_t delay,const PowerLifecycleStats& s,uint8_t radios){
     if(running_ || pct<0 || pct>100)return false;
     running_=true;enabled_=enabled;issue_=nullptr;
-    start_=now;first_=pct;delay_=delay;
+    radios_=radios;start_=now;first_=pct;delay_=delay;
     saving_=s.saving_ms;light_=s.light_ms;blank_=s.blank_ms;
     wakes_=s.light_wakes;aborts_=s.light_aborts;glances_=s.motion_glances;
     for(unsigned i=0;i<16;++i)blocks_[i]=s.blocked_ms[i];
     return true;
 }
-bool BatteryTrials::finish(uint32_t now,int pct,const PowerLifecycleStats& s){
+bool BatteryTrials::finish(uint32_t now,int pct,const PowerLifecycleStats& s,uint8_t radios){
     if(!running_ || pct<0 || pct>100)return false;
     const uint32_t duration=elapsed(now);
     running_=false;
@@ -143,6 +154,7 @@ bool BatteryTrials::finish(uint32_t now,int pct,const PowerLifecycleStats& s){
     if(duration>=7u*86400000u){issue_="Over seven days";return false;}
     if(pct>first_){issue_="Battery increased";return false;}
     BatteryRun run;
+    run.radios_start=radios_;run.radios_end=radios;
     run.elapsed=duration;run.first=first_;run.last=pct;run.delay_minutes=delay_;
     run.saving=s.saving_ms-saving_;run.light=s.light_ms-light_;run.blank=s.blank_ms-blank_;
     run.wakes=s.light_wakes-wakes_;run.aborts=s.light_aborts-aborts_;
@@ -161,7 +173,9 @@ void power_last_denial(char* out,unsigned size,const PowerLifecycleStats& stats)
     power_blocks(reasons,sizeof(reasons),stats.last_denied);
     const auto radios=stats.last_denied_radios;
     snprintf(out,size,"%s%s%s%s%s%s%s%s%s",reasons,radios?" | Active":"",
-        radios&1?" Wi-Fi":"",radios&2?" BLE":"",radios&4?" GPS":"",
+        radios&256?" Wi-Fi (Auto, disconnected)":radios&1?" Wi-Fi":"",
+        radios&128?" BLE (Auto, idle)":radios&2?" BLE":"",radios&4?" GPS":"",
         radios&8?" NFC":"",radios&16?" LoRa":"",
-        radios&32?" BT controller":"",radios&64?" Wi-Fi driver":"");
+        radios&32?(radios&2?" BT controller":" BT controller only"):"",
+        radios&64?(radios&1?" Wi-Fi driver":" Wi-Fi driver only"):"");
 }

@@ -302,6 +302,13 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
         number(s,"scheduler_signals",bg.signals);
         number(s,"scheduler_last_request_ms",bg.last_wait_ms);
         number(s,"scheduler_max_request_ms",bg.max_wait_ms);
+        number(s,"awake_seconds",power.awake_ms/1000);
+        number(s,"ble_normal_seconds",power.ble_normal_ms/1000);
+        number(s,"ble_performance_seconds",power.ble_performance_ms/1000);
+        number(s,"ble_saving_seconds",power.ble_reduced_ms/1000);
+        number(s,"api_timer_wakes",power.scheduled_wakes);
+        number(s,"motion_panel_ms",power.motion_panel_ms);
+        number(s,"motion_panel_max_ms",power.motion_panel_max_ms);
         number(s,"saving_seconds",power.saving_ms/1000);
         field(s,"power_owners",power.owners);
         const auto link=ble_link_stats();
@@ -417,6 +424,9 @@ PanelReply diag(){PanelReply r;auto& s=r.body;auto d=diagnostics_snapshot();s="{
             s+=i?"{\"smart_power\":true":"{\"smart_power\":false";
             number(s,"delay_minutes",run.delay_minutes);
             number(s,"duration_ms",run.elapsed);
+            char radios[40];
+            power_trial_radios(radios,sizeof(radios),run.radios_start);field(s,"radios_start",radios);
+            power_trial_radios(radios,sizeof(radios),run.radios_end);field(s,"radios_end",radios);
             number(s,"start_percent",run.first);number(s,"end_percent",run.last);
             number(s,"screen_off_ms",run.blank);number(s,"saving_ms",run.saving);
             number(s,"light_ms",run.light);number(s,"wakes",run.wakes);

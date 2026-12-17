@@ -11,6 +11,7 @@
 #include "api_client.h"
 #include "watch_display_geometry.h"
 #include "power_manager.h"
+#include "battery_leaf.h"
 #include "settings_screen.h"
 #include "status_cache.h"
 #include <Preferences.h>
@@ -109,6 +110,7 @@ constexpr uint32_t GREEN = 0x00ff80;
 lv_obj_t *home = nullptr, *indicator = nullptr, *shield = nullptr;
 lv_obj_t *unlock_screen = nullptr, *dots = nullptr, *message = nullptr, *unlock_time = nullptr;
 lv_obj_t *unlock_battery_fill=nullptr,*unlock_battery_label=nullptr,*unlock_battery_nub=nullptr;
+battery_leaf::Indicator unlock_leaf;
 int unlock_battery_pct=-2;
 bool unlock_battery_charging=false;
 uint32_t unlock_time_at=0;
@@ -229,8 +231,10 @@ void build_unlock_battery(lv_obj_t* screen){
     lv_obj_set_style_radius(unlock_battery_nub,2,0);
     lv_obj_set_style_pad_all(unlock_battery_nub,0,0);
     lv_obj_clear_flag(unlock_battery_nub,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
+    unlock_leaf.build(container,body,unlock_battery_nub);
 }
 void refresh_unlock_battery(){
+    unlock_leaf.refresh();
     if(!unlock_battery_label)return;
     const auto cached=status_cache_snapshot();
     const int pct=cached.battery_valid?(cached.battery_percent<0?0:cached.battery_percent>100?100:cached.battery_percent):-1;

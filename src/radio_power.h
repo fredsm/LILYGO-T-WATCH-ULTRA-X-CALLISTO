@@ -41,6 +41,7 @@ void radio_power_init();
 // between the regular half-second idle evaluations.
 bool radio_power_ble_busy();
 void radio_power_ble_tick(bool allow_saving);
+void radio_power_ble_pause_accounting();
 RadioPowerStatus radio_power_status(RadioKind kind);
 bool radio_power_request(RadioKind kind,RadioPowerAction action,RadioPowerReason reason);
 const char* radio_power_reason(RadioPowerReason reason);

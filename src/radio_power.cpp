@@ -17,6 +17,23 @@
 
 namespace {
 BlePowerPolicy ble_policy;
+// UI-owned observations only. Never count a sleep or long UI stall as BLE work.
+struct BleTimes {
+    uint32_t last=0;
+    RadioPowerState previous=RadioPowerState::Off;
+    uint64_t normal=0,performance=0,saving=0;
+    void sample(uint32_t now){
+        const uint32_t elapsed=now-last;
+        if(elapsed<500)return;
+        if(elapsed<=1000){
+            if(previous==RadioPowerState::Active)normal+=elapsed;
+            if(previous==RadioPowerState::Performance)performance+=elapsed;
+            if(previous==RadioPowerState::Reduced)saving+=elapsed;
+        }
+        last=now;
+        previous=radio_power_status(RadioKind::Bluetooth).state;
+    }
+} ble_times;
 // Accessed under RadioTransition, including job admission and driver stop.
 // Only a verified, connected station can accrue modem savings.
 RadioPowerStatus history;
@@ -181,9 +198,13 @@ bool idle_station(){
 }
 
 void radio_power_ble_tick(bool allow_saving){
-    ble_link_tick(millis(),allow_saving && ble_policy.idle);
+    const auto now=millis();
+    ble_link_tick(now,allow_saving && ble_policy.idle);
+    ble_times.sample(now);
 }
+void radio_power_ble_pause_accounting(){ble_times.previous=RadioPowerState::Off;}
 void radio_power_init(){
+    ble_times=BleTimes{};
     ble_link_reset();
     // Arduino reapplies this cached default on every STA_START, including
     // stations created by temporary jobs after admission. Never start Wi-Fi here.
@@ -234,6 +255,9 @@ bool radio_power_request(RadioKind kind,RadioPowerAction action,RadioPowerReason
 RadioPowerStatus radio_power_status(RadioKind kind){
     RadioPowerStatus s;
     if(unsigned(kind)>=RADIO_KIND_COUNT)return s;
+    if(kind==RadioKind::Bluetooth){
+        s.normal_ms=ble_times.normal;s.performance_ms=ble_times.performance;s.reduced_ms=ble_times.saving;
+    }
     s.mode=radio_mode(kind);
     s.powered=radio_control_powered(kind);
     s.state=s.powered?RadioPowerState::Active:RadioPowerState::Off;

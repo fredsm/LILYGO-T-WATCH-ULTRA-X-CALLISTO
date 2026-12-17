@@ -996,6 +996,10 @@ function toolsManagerView(data){
 }
 function renderPowerCycles(view,d){
  view.append(node('h3','Power cycles since boot'),
+  node('p','Awake '+(d.awake_seconds??'--')+' s / Saving '+(d.saving_seconds??'--')+' s / API timer wakes '+(d.api_timer_wakes??'--')),
+  node('p','Wi-Fi profile time (s) / Normal '+(d.wifi_normal_seconds??'--')+' / Performance '+(d.wifi_performance_seconds??'--')+' / Saving '+(d.wifi_modem_policy_seconds??'--')),
+  node('p','BLE sampled time (s) / Normal '+(d.ble_normal_seconds??'--')+' / Performance '+(d.ble_performance_seconds??'--')+' / Saving '+(d.ble_saving_seconds??'--')),
+  node('p','Motion panel start to ready '+(d.motion_panel_ms??'--')+' ms / Max '+(d.motion_panel_max_ms??'--')+' ms'),
   node('p','Saving entries '+d.saving_entries+' · CPU sleep attempts '+d.light_entries+' · Completed '+d.light_wakes+' · Aborted '+d.light_aborts),
   node('p','Motion CPU wakes '+d.motion_cpu_wakes+' · Motion screen restores '+d.motion_display_restores),
   node('p','Blocked periods '+d.sleep_blocked_periods+' · Last blocked by '+d.last_sleep_blocker+' · Last sleep error '+d.last_sleep_error),
@@ -1012,6 +1016,7 @@ function renderBatteryTests(view,data){
    node('p',Math.floor(r.duration_ms/60000)+' min · '+r.start_percent+'% to '+r.end_percent+'% · '+rate),
    node('p','Screen off '+Math.floor(r.screen_off_ms/1000)+' s · Saving '+Math.floor(r.saving_ms/1000)+' s · Light sleep '+Math.floor(r.light_ms/1000)+' s'),
    node('p','Wakes '+r.wakes+' · Aborts '+r.aborts+' · Glances '+r.glances),
+   node('p','Radios at start '+(r.radios_start||'Unknown')+' / End '+(r.radios_end||'Unknown')),
    node('p','Top blocker '+r.top_blocker+' ('+Math.floor(r.top_blocked_ms/1000)+' s)'))
  }
 }

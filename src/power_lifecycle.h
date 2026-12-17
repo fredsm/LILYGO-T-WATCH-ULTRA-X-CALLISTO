@@ -17,10 +17,10 @@ enum PowerBlock : uint32_t {
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
     BlockPanel=1u<<13, BlockVbus=1u<<14, BlockJob=1u<<15
 };
-enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa, NfcExpiry };
+enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa, NfcExpiry, ApiSchedule };
 inline const char* wake_name(WakeReason reason){
     static const char* const names[]={"None","PIN lock","Timer","Alarm","Snooze","Clock check",
-        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX","NFC expiry"};
+        "Motion","Back","Touch","Power","Other IRQ","Sleep failed","LoRa RX","NFC expiry","API schedule"};
     return names[static_cast<unsigned>(reason)];
 }
 struct WakePlan {
@@ -92,12 +92,13 @@ struct PowerLifecycleStats {
     uint32_t last_denied=0, last_denied_radios=0, denied_periods=0;
     int last_sleep_error=0;
     uint32_t motion_display_requests=0,motion_display_restores=0;
+    uint32_t motion_panel_ms=0, motion_panel_max_ms=0, scheduled_wakes=0;
     BatteryPoint history[8]{};
     unsigned history_count=0;
     WakePlan next{};
     WakeReason last_wake=WakeReason::None;
     PowerMode mode=PowerMode::Awake;
-    uint64_t saving_ms=0, light_ms=0, blank_ms=0;
+    uint64_t awake_ms=0, saving_ms=0, light_ms=0, blank_ms=0;
     uint32_t idle_remaining=0, prior_blocks=0, gps_owners=0;
     uint64_t blocked_ms[16]={};
     bool modem=false, slow=false;
@@ -118,6 +119,7 @@ struct PowerLifecycleStats {
     uint16_t wifi_listen_beacons=0;
     const char *nfc_state="Inactive", *nfc_consumer="None";
     const char *ble_consumer="None", *ble_state="Inactive", *ble_operation="Inactive";
+    uint64_t ble_normal_ms=0,ble_performance_ms=0,ble_reduced_ms=0;
     uint32_t ble_slow_adverts=0,ble_entries=0,ble_restores=0,ble_failures=0,ble_cooldown_ms=0;
     char owners[160]={};
     PowerStage stage=PowerStage::Awake;
@@ -175,17 +177,19 @@ struct BatteryRun {
     uint32_t wakes=0, aborts=0, glances=0, blocked=0;
     uint16_t blocker=0;
     uint8_t first=0, last=0, delay_minutes=0;
+    uint8_t radios_start=0,radios_end=0;
     // Tenths of a percentage point per hour. Suppress noisy short trials.
     constexpr int rate() const {
         return elapsed>=3600000u && first>=last+2 ?
             int((uint64_t(first-last)*36000000u+elapsed/2)/elapsed) : -1;
     }
 };
+void power_trial_radios(char* out,unsigned size,uint8_t mask);
 class BatteryTrials {
     uint32_t start_=0;
     uint64_t saving_=0, light_=0, blank_=0, blocks_[16]={};
     uint32_t wakes_=0, aborts_=0, glances_=0;
-    uint8_t first_=0, delay_=0;
+    uint8_t first_=0, delay_=0, radios_=0;
     bool running_=false, enabled_=false;
     const char* issue_=nullptr;
     BatteryRun runs_[2]{};
@@ -197,6 +201,6 @@ public:
     const BatteryRun& result(bool enabled) const {return runs_[enabled?1:0];}
     void flag(const char* reason){if(running_ && !issue_)issue_=reason;}
     void cancel(){running_=false;issue_=nullptr;}
-    bool start(uint32_t now,int pct,bool enabled,uint32_t delay,const PowerLifecycleStats& s);
-    bool finish(uint32_t now,int pct,const PowerLifecycleStats& s);
+    bool start(uint32_t now,int pct,bool enabled,uint32_t delay,const PowerLifecycleStats& s,uint8_t radios=0);
+    bool finish(uint32_t now,int pct,const PowerLifecycleStats& s,uint8_t radios=0);
 };

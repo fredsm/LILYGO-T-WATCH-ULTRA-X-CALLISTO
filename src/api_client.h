@@ -16,6 +16,8 @@ void api_client_stop();
 bool api_client_running();
 void api_client_tick(bool check_schedule=true);
 bool api_client_schedule_due();
+// Cached schedule only. UINT32_MAX means no permitted periodic work.
+uint32_t api_client_next_ms(uint32_t now);
 struct ApiClientStatus {int slot=-1,http=0;uint32_t bytes=0;const char* text="Idle";bool running=false;};
 ApiClientStatus api_client_status();
 

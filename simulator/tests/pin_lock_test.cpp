@@ -109,7 +109,17 @@ int main() {
     sim::hardware.watch.set_battery(75);sim::hardware.watch.set_charging(false);
     status_cache_sample_battery();lv_tick_inc(1000);pin_lock_enforce();pump();
     CHECK(find(lv_screen_active(),"75%"));
+    auto* row=lv_obj_get_parent(battery_body);
+    auto* leaf=lv_obj_get_child(row,2);
+    CHECK(leaf && lv_obj_has_flag(leaf,LV_OBJ_FLAG_HIDDEN));
     power_set_save_enabled(true);
+    lv_tick_inc(1000);pin_lock_enforce();pump();
+    lv_obj_update_layout(lv_screen_active());
+    CHECK(!lv_obj_has_flag(leaf,LV_OBJ_FLAG_HIDDEN) && !lv_obj_has_flag(leaf,LV_OBJ_FLAG_CLICKABLE));
+    CHECK(lv_obj_get_width(row)==94 && lv_obj_get_x(battery_body)==24);
+    CHECK(lv_obj_get_x(leaf)+lv_obj_get_width(leaf)<lv_obj_get_x(battery_body));
+    lv_obj_get_coords(row,&battery_bounds);
+    CHECK(battery_bounds.y1>key_bounds.y2 && watch_display_contains(battery_bounds.x1,battery_bounds.y2));
     screenoff();lightsleep();
     CHECK(power_screen_off()&&power_is_asleep()&&pin_lock_active());
     CHECK(power_motion_wake(lv_tick_get()));pump();
@@ -122,6 +132,7 @@ int main() {
     screenoff();lightsleep();
     CHECK(power_touch_wake(lv_tick_get()));pump();
     CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
+    CHECK(lv_obj_has_flag(leaf,LV_OBJ_FLAG_HIDDEN));
     CHECK(shows_current_time()&&find(lv_screen_active(),"  O  O  O  O  "));
     // Neither global edge can open an unauthenticated screen.
     sample(205,10,true);sample(205,110,true);sample(205,110,false);pump();

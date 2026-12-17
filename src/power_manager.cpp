@@ -384,8 +384,12 @@ bool light_asleep=false;
 bool glance=false, glance_cooldown=false;
 bool motion_display_pending=false;
 uint32_t motion_display_requests=0,motion_display_restores=0;
+uint32_t motion_panel_start=0,motion_panel_ms=0,motion_panel_max_ms=0;
 void motion_display_ready(){
-    if(motion_display_pending){++motion_display_restores;motion_display_pending=false;}
+    if(!motion_display_pending)return;
+    motion_panel_ms=millis()-motion_panel_start;
+    if(motion_panel_ms>motion_panel_max_ms)motion_panel_max_ms=motion_panel_ms;
+    ++motion_display_restores;motion_display_pending=false;
 }
 uint32_t glance_at=0;
 constexpr uint32_t glance_ms=5000, glance_settle_ms=700;
@@ -421,6 +425,10 @@ WakePlan next_wake(uint32_t now){
         const uint32_t elapsed=now-last_input;
         plan.consider(WakeReason::Pin,elapsed>=autolock_timeout?0:autolock_timeout-elapsed);
     }
+    // Existing PIN and alert deadlines win ties. Only schedule a wake here.
+    // api_client_tick rechecks permissions after sleep admission is released.
+    if(save_enabled && lifecycle.mode()==PowerMode::Saving)
+        plan.consider(WakeReason::ApiSchedule,api_client_next_ms(now));
     return plan;
 }
 #ifdef TWATCH_SIMULATOR
@@ -577,6 +585,12 @@ void power_sample_battery(){
         trials.flag("Battery read failed");
     }else if(external)trials.flag("External power detected");
 }
+static uint8_t trial_radios(){
+    uint8_t mask=0;
+    for(unsigned i=0;i<RADIO_KIND_COUNT;++i)
+        if(radio_control_powered(static_cast<RadioKind>(i)))mask|=1u<<i;
+    return mask;
+}
 const char* power_trial_toggle(){
     if(!ui_task_is_owner() || power_shutting_down() || power_is_asleep())return "Watch busy";
     if(trials.active() && trials.issue()){
@@ -593,11 +607,11 @@ const char* power_trial_toggle(){
     const auto now=sample.battery_at;
     const auto stats=lifecycle.snapshot(now);
     if(!trials.active()){
-        return trials.start(now,sample.battery_percent,save_enabled,options.minutes,stats)
+        return trials.start(now,sample.battery_percent,save_enabled,options.minutes,stats,trial_radios())
             ? "Started. Leave Diagnostics freely" : "Unable to start";
     }
     if(trials.elapsed(now)<900000u)return "Run for at least 15 min or cancel";
-    if(trials.finish(now,sample.battery_percent,stats))return "Result saved in RAM";
+    if(trials.finish(now,sample.battery_percent,stats,trial_radios()))return "Result saved in RAM";
     return trials.issue()?trials.issue():"Unable to finish";
 }
 
@@ -701,6 +715,7 @@ uint32_t power_get_autolock_timeout() { return autolock_timeout; }
 
 bool power_screen_locked() { return locked; }
 bool power_screen_off() { return off; }
+bool power_motion_glance(){return glance;}
 bool power_is_asleep(){return asleep || light_asleep;}
 PowerLifecycleStats power_lifecycle_stats(){
     const auto now=millis();
@@ -708,6 +723,7 @@ PowerLifecycleStats power_lifecycle_stats(){
     s.lora_sleeps=lora_sleeps;s.lora_wakes=lora_wakes;s.lora_errors=lora_errors;
     s.motion_display_requests=motion_display_requests;
     s.motion_display_restores=motion_display_restores;
+    s.motion_panel_ms=motion_panel_ms;s.motion_panel_max_ms=motion_panel_max_ms;
     s.next=next_wake(now);
     const auto elapsed=uint32_t(now-last_activity);
     s.idle_remaining=!save_enabled || elapsed>=options.delay()?0:options.delay()-elapsed;
@@ -751,6 +767,7 @@ PowerLifecycleStats power_lifecycle_stats(){
     if(wifi.job!=RadioJob::None)add(radio_job_name(wifi.job));
     if(wifi.powered)add(s.modem?"Wi-Fi (modem sleep)":"Wi-Fi");
     const auto ble=radio_power_status(RadioKind::Bluetooth);
+    s.ble_normal_ms=ble.normal_ms;s.ble_performance_ms=ble.performance_ms;s.ble_reduced_ms=ble.reduced_ms;
     s.ble_slow_adverts=mouse_hid_slow_entries();
     s.ble_consumer=ble.consumer;s.ble_state=radio_power_state(ble.state);
     s.ble_operation=ble.actual;s.ble_entries=ble.reductions;s.ble_restores=ble.restores;
@@ -842,7 +859,7 @@ void screenoff() {
 static void resume_display(bool motion,uint32_t now) {
     if (!off || power_shutting_down()) return;
     motion_display_pending=motion;
-    if(motion)++motion_display_requests;
+    if(motion){motion_panel_start=millis();++motion_display_requests;}
     glance=motion && save_enabled;
     if(glance)glance_at=now;
     // Switch while the display is still blank so a previously open tool
@@ -1195,6 +1212,7 @@ void lightsleep(){
         resume_admission();lifecycle.idle_blocked(BlockJob);return;
     }
     diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
+    radio_power_ble_pause_accounting();
     lifecycle.light_enter(millis());light_asleep=true;
 #ifdef TWATCH_SIMULATOR
     if(mesh_rx)++lora_sleeps;
@@ -1801,8 +1819,13 @@ void power_tick(uint32_t now, bool check_idle) {
         idle_station=idle_allowed && station && blockers==BlockRadio;
         if(!ok)blockers|=BlockDriver;
         lifecycle.observe(blockers,now);
-        const uint32_t radios=drivers | (mode!=WIFI_OFF?1u:0u) |
-            (radio_control_powered(RadioKind::Bluetooth)?2u:0u) |
+        // Record idle Auto radios for diagnosis only. A retained link or a
+        // pending connection can be intentional, so never revoke its lease.
+        const bool ble_on=radio_control_powered(RadioKind::Bluetooth);
+        const bool auto_ble=ble_on && radio_mode(RadioKind::Bluetooth)==RadioMode::Auto && !radio_power_ble_busy();
+        const bool auto_wifi=mode==WIFI_STA && !station && radio_mode(RadioKind::Wifi)==RadioMode::Auto;
+        const uint32_t radios=drivers | (auto_ble?128u:0u) | (auto_wifi?256u:0u) | (mode!=WIFI_OFF?1u:0u) |
+            (ble_on?2u:0u) |
             (gps_screen_is_powered()?4u:0u) | (nfc_reader_powered()?8u:0u) |
             (meshtastic_is_active() || pager_is_running() || subghz_active()?16u:0u);
         lifecycle.idle_blocked(blockers,radios);

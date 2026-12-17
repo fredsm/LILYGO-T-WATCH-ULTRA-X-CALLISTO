@@ -19,6 +19,7 @@ void deepsleep();  // full power-off; Power or Back wakes with a three-second ho
 bool power_screen_locked();
 bool power_navigation_active();
 bool power_screen_off();
+bool power_motion_glance();
 bool power_is_asleep();
 bool power_shutting_down();
 PowerLifecycleStats power_lifecycle_stats();

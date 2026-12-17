@@ -178,10 +178,21 @@ bool schedule_allowed(){
            !power_shutting_down() && tool_policy_enabled("API Tools") && radio_mode_allows(RadioKind::Wifi);
 }
 }
+uint32_t api_client_next_ms(uint32_t now){
+    uint32_t remaining=UINT32_MAX;
+    for(unsigned i=0;i<API_PROFILE_COUNT;++i){
+        if(!interval[i])continue;
+        const auto delta=uint32_t(due[i]-now);
+        const uint32_t wait=int32_t(delta)>0?delta:0;
+        if(wait<remaining)remaining=wait;
+    }
+    return remaining!=UINT32_MAX && schedule_allowed()?remaining:UINT32_MAX;
+}
 bool api_client_schedule_due(){
     return scheduled_slot(millis())>=0 && schedule_allowed();
 }
 void api_client_tick(bool check_schedule){
+    if(power_is_asleep())return;
     record_finished();
     static uint32_t last_attempt=0;
     if(!initialized){auto now=millis();if(last_attempt&&now-last_attempt<5000)return;last_attempt=now?now:1;init_profiles();}

@@ -103,7 +103,9 @@ void refresh_trials(){
         if(!report_label_due(trial_results[i]))continue;
         const auto& run=trials.result(i!=0);
         if(!run.elapsed){report_format(trial_results[i],"Smart Power %s | No result",i?"On":"Off");continue;}
-        char blocker[32],rate[48];
+        char blocker[32],rate[48],initial[40],final_radios[40];
+        power_trial_radios(initial,sizeof(initial),run.radios_start);
+        power_trial_radios(final_radios,sizeof(final_radios),run.radios_end);
         power_blocks(blocker,sizeof(blocker),run.blocker);
         const int value=run.rate();
         if(value<0)snprintf(rate,sizeof(rate),"Rate needs 1 h and a 2 point drop");
@@ -111,11 +113,11 @@ void refresh_trials(){
         report_format(trial_results[i],
             "Smart Power %s | %lu min\n%u%% to %u%% | %s\n"
             "Screen off %lu s | Saving %lu s\nLight sleep %lu s | Wakes %lu\n"
-            "Aborts %lu | Glances %lu\nTop blocker %s (%lu s)",
+            "Aborts %lu | Glances %lu\nTop blocker %s (%lu s)\nRadios at start: %s\nRadios at end: %s",
             i?"On":"Off",(unsigned long)(run.elapsed/60000),unsigned(run.first),unsigned(run.last),rate,
             (unsigned long)(run.blank/1000),(unsigned long)(run.saving/1000),(unsigned long)(run.light/1000),
             (unsigned long)run.wakes,(unsigned long)run.aborts,(unsigned long)run.glances,
-            blocker,(unsigned long)(run.blocked/1000));
+            blocker,(unsigned long)(run.blocked/1000),initial,final_radios);
     }
 }
 void refresh() {
@@ -258,9 +260,15 @@ void refresh() {
     const auto movement=motion_stats();
     char denied[192];power_last_denial(denied,sizeof(denied),p);
     report_format(cycle_report,
+        "Awake: %lu s | Saving: %lu s\nAPI timer wakes: %lu\n"
+        "Wi-Fi profile time (s)\nNormal %lu | Performance %lu | Saving %lu\n"
+        "BLE sampled time (s)\nNormal %lu | Performance %lu | Saving %lu\n"
         "Saving entries: %lu\nCPU sleep attempts: %lu\nCompleted: %lu | Aborted: %lu\n"
         "CPU asleep: %lu s\nMotion CPU wakes: %lu\nMotion screen restores: %lu\n"
         "Blocked periods: %lu\nLast blocked by: %s\nLast sleep error: %d",
+        (unsigned long)(p.awake_ms/1000),(unsigned long)(p.saving_ms/1000),(unsigned long)p.scheduled_wakes,
+        (unsigned long)(p.wifi_normal_ms/1000),(unsigned long)(p.wifi_performance_ms/1000),(unsigned long)(p.wifi_reduced_ms/1000),
+        (unsigned long)(p.ble_normal_ms/1000),(unsigned long)(p.ble_performance_ms/1000),(unsigned long)(p.ble_reduced_ms/1000),
         (unsigned long)p.saving_entries,(unsigned long)p.light_entries,
         (unsigned long)p.light_wakes,(unsigned long)p.light_aborts,(unsigned long)(p.light_ms/1000),
         (unsigned long)p.motion_cpu_wakes,(unsigned long)p.motion_display_restores,
@@ -268,14 +276,14 @@ void refresh() {
     report_format(motion_report,"%s | Last sensor ID: %u\nGlances: %lu\nInterrupt arms: %lu | Failures: %lu"
         "\nIRQ services: %lu | GPIO wakes: %lu\nUnconfirmed wakes: %lu"
         "\nMotion events: %lu | During sleep: %lu\nChecks: %lu | Recoveries: %lu"
-        "\nDisplay requests: %lu | Ready: %lu",
+        "\nDisplay requests: %lu | Ready: %lu\nPanel start to ready: %lu ms | Max: %lu ms",
         movement.profile,movement.sensor_id,(unsigned long)p.motion_glances,
         (unsigned long)movement.arms,(unsigned long)movement.failures,
         (unsigned long)movement.irq_services,(unsigned long)movement.irq_wakes,
         (unsigned long)movement.unmatched_wakes,(unsigned long)movement.events,
         (unsigned long)movement.sleep_events,(unsigned long)movement.checks,
         (unsigned long)movement.recoveries,(unsigned long)p.motion_display_requests,
-        (unsigned long)p.motion_display_restores);
+        (unsigned long)p.motion_display_restores,(unsigned long)p.motion_panel_ms,(unsigned long)p.motion_panel_max_ms);
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
         "\nLoRa RX sleeps: %lu | Wakes: %lu | Errors: %lu"
         "\nNFC: %s | %s"

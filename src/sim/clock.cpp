@@ -1,6 +1,7 @@
 #include "../pager_screen.h"
 #include "../ui_scheduler.h"
 #include "../power_manager.h"
+#include "../battery_leaf.h"
 #include "../mouse_screen.h"
 #include "../mouse_hid.h"
 #include "../shortcut_registry.h"

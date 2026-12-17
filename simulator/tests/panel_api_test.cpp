@@ -581,6 +581,9 @@ int main(){
     sim::show_home();
     CHECK(panel_api_dispatch(true,"/api/profile/save","0\nTest\n0\nhttps%3A%2F%2Fexample.com\n\n5\nCF-Access-Client-Secret\napi-header-test\n\n").status==200);
     CHECK(panel_api_dispatch(true,"/api/profile/details","0").body.find("api-header-test")!=std::string::npos);
+    const auto api_wait=api_client_next_ms(millis());
+    CHECK(api_wait>0 && api_wait<=300000);
+    CHECK(api_client_next_ms(millis()+300000u)==0);
     sim_ffat_fail_publish=true;
     CHECK(panel_api_dispatch(true,"/api/profile/save","0\nChanged\n0\nhttps%3A%2F%2Fexample.com\n\n0\n\n\n\n").status!=200);
     CHECK(panel_api_dispatch(true,"/api/profile/details","0").body.find("Test")!=std::string::npos);
@@ -622,6 +625,7 @@ int main(){
     CHECK(api_client_history_count()>0);
     CHECK(panel_api_dispatch(false,"/api/profiles","").body.find("\"history\"")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/profile/remove","0").status==200);
+    CHECK(api_client_next_ms(millis())==UINT32_MAX);
     // Date & Time reports current watch clock, offset, age and GPS progress.
     {
         auto old=timezone_config();

@@ -21,6 +21,7 @@
 #include <LilyGoLib.h>
 #include <LV_Helper.h>
 #include "power_manager.h"
+#include "battery_leaf.h"
 #include "motion_wake.h"
 #include "esp_wifi.h"
 #include <esp_system.h>   // esp_reset_reason() — boot diagnostic
@@ -191,6 +192,7 @@ static lv_obj_t *bat_label;
 // Bell glyph shown to the left of the battery when the alarm is enabled.
 static lv_obj_t *alarm_indicator;
 static lv_obj_t *bat_nub;
+static battery_leaf::Indicator clock_leaf;
 
 // Small green icons drawn next to the battery while a timer is counting
 // down or the stopwatch is running. Built from primitives (ring + knob +
@@ -295,6 +297,7 @@ static void build_battery_widget(lv_obj_t *screen)
     lv_obj_set_style_border_width(bat_nub, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(bat_nub, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(bat_nub, 0, LV_PART_MAIN);
+    clock_leaf.build(container,bat_body,bat_nub);
 }
 
 // 160×160 px analog clock. Hands are thin rectangles rotated around the
@@ -633,6 +636,7 @@ static void update_nfc_indicator()
 
 static void update_battery()
 {
+    clock_leaf.refresh();
     int pct = status_cache_battery_percent();
     if (pct < 0)   pct = 0;
     if (pct > 100) pct = 100;
@@ -671,11 +675,8 @@ static void layout_battery_indicators()
         { timer_indicator,     timer_is_running()    },
     };
 
-    // Battery container is BAT_W + BAT_NUB_W = 130 px wide, centred on
-    // BOTTOM_MID, so its left edge sits at x_offset = -65. Each indicator
-    // gets a 26 px-wide slot (20 px icon + 6 px gap), with the rightmost
-    // slot's centre 8 px outside the battery's left edge.
-    constexpr int BAT_LEFT_OFFSET = -(BAT_W + BAT_NUB_W) / 2;  // -35
+    // Keep all three indicators outside the centered battery and leaf.
+    const int BAT_LEFT_OFFSET = -(BAT_W + BAT_NUB_W + battery_leaf::inset()) / 2;
     constexpr int GAP             = 8;
     constexpr int SLOT_W          = 26;
     // Match the battery's BOTTOM_MID offset (-10) so the indicator
@@ -2168,6 +2169,10 @@ void loop()
         DIAG_RUN(Meshtastic, meshtastic_bg_tick());
     }
 
+    // Process confirmed wrist events before choosing the panel refresh
+    // cadence. Button, touch and pending LoRa traffic retain priority.
+    DIAG_RUN(Motion, motion_wake_poll());
+
     // Dim timer: check every loop iteration for low latency
     if (!power_screen_off() && !power_screen_locked() && power_navigation_active())
         dim_reset_activity();
@@ -2201,7 +2206,7 @@ void loop()
         refresh_period=desired_period;
     }
     diagnostics_set_interacting(interacting);
-    if(!transition&&!interacting&&!power_screen_off()) DIAG_RUN(Artwork, tools_artwork_tick());
+    if(!transition&&!interacting&&!power_screen_off()&&!power_motion_glance()) DIAG_RUN(Artwork, tools_artwork_tick());
     static uint32_t last_status_pass = 0, last_job_pass = 0;
     const uint32_t ui_now = millis();
     const auto policy = BackgroundPolicy::select(power_mode()==PowerMode::Saving,
@@ -2212,7 +2217,6 @@ void loop()
     pin_lock_enforce();
     diagnostics_ui_handler();
     if (power_shutting_down()) return;
-    DIAG_RUN(Motion, motion_wake_poll());
     static BackgroundProfile previous=BackgroundProfile::Normal;
     const bool grouped=grouping && check_schedule;
     if(grouped || previous!=policy.profile){

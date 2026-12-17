@@ -37,12 +37,18 @@ function testPowerCycles(){
   const render=new Function('document',helpers.join('\n')+'\n'+code+'\nreturn renderPowerCycles')(
     {createElement:t=>new Element(t)})
   const view=new Element('div')
-  render(view,{saving_entries:2,light_entries:0,light_wakes:0,light_aborts:0,
+  render(view,{awake_seconds:62,saving_seconds:141,api_timer_wakes:1,
+    ble_normal_seconds:1,ble_performance_seconds:2,ble_saving_seconds:8,
+    wifi_normal_seconds:4,wifi_performance_seconds:2,wifi_modem_policy_seconds:23,
+    motion_panel_ms:125,motion_panel_max_ms:162,saving_entries:2,light_entries:0,light_wakes:0,light_aborts:0,
     motion_cpu_wakes:0,motion_display_restores:3,sleep_blocked_periods:1,
     last_sleep_blocker:'Radio | Active BLE',last_sleep_error:0,motion_gpio_edges:8,
     motion_armed_edges:1,motion_source_changes:0,motion_backup_moves:2,
     motion_verified:false,motion_test:'Not tested'})
   const text=view.children.map(n=>n.textContent).join(' ')
+  assert.match(text,/Awake 62 s.*Saving 141 s.*API timer wakes 1/)
+  assert.match(text,/Normal 4.*Performance 2.*Saving 23.*ready 125 ms.*Max 162 ms/)
+  assert.match(text,/BLE sampled time.*Normal 1.*Performance 2.*Saving 8/)
   assert.match(text,/Saving entries 2.*CPU sleep attempts 0.*Motion CPU wakes 0.*Motion screen restores 3/)
   assert.match(text,/Active BLE.*unverified/)
   assert.doesNotMatch(text,/undefined|NaN/)
@@ -56,10 +62,11 @@ function testBatteryReports(){
   const view=new Element('div')
   const sample={duration_ms:3600000,start_percent:81,end_percent:78,screen_off_ms:3599000,
     saving_ms:0,light_ms:0,wakes:0,aborts:0,glances:1,top_blocker:'None',top_blocked_ms:0,
-    smart_power:false,drop_tenths_per_hour:30}
+    smart_power:false,radios_start:"Wi-Fi BLE",radios_end:"BLE",drop_tenths_per_hour:30}
   render(view,{battery_tests:[sample,{...sample,smart_power:true,delay_minutes:5,
     end_percent:80,drop_tenths_per_hour:null,light_ms:2500000,saving_ms:3000000}]})
   const text=view.children.map(n=>n.textContent).join(' ')
+  assert.match(text,/Radios at start Wi-Fi BLE .*End BLE/)
   assert.match(text,/Smart Power Off.*3\.0 percentage points\/hour/)
   assert.match(text,/Smart Power On.*Rate needs.*Light sleep 2500 s/)
   assert.doesNotMatch(text,/undefined|NaN/)

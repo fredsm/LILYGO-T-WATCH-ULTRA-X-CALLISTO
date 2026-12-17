@@ -1,4 +1,5 @@
 #include "../../src/power_manager.h"
+#include "../../src/battery_leaf.h"
 #include "../../src/event_manager.h"
 #include "../../src/motion_wake.h"
 #include "../../src/meshtastic.h"
@@ -329,6 +330,8 @@ int main() {
     motion_sim_event();power_tick(900101);
     CHECK(!power_screen_off() && !std::strcmp(motion_stats().profile,"Interrupt"));
     CHECK(power_mode()==PowerMode::Saving && radio_control_nfc_saving());
+    CHECK(battery_leaf::inset()==24 && power_motion_glance());
+    CHECK(battery_leaf::icon(true)->data!=battery_leaf::icon(false)->data);
     CHECK(power_lifecycle_stats().motion_glances==prior_glances+1);
     CHECK(power_lifecycle_stats().motion_display_requests==prior_panel.motion_display_requests+1);
     CHECK(power_lifecycle_stats().motion_display_restores==prior_panel.motion_display_restores+1);
@@ -340,7 +343,7 @@ int main() {
     CHECK(!power_motion_wake(905150));
     CHECK(power_motion_wake(906000));
     CHECK(power_note_display_activity(906050,10));
-    CHECK(!power_lifecycle_stats().motion_glance && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
+    CHECK(!power_motion_glance() && !power_lifecycle_stats().motion_glance && !std::strcmp(motion_stats().profile,"Normal 10 Hz"));
     CHECK(!radio_control_nfc_saving());
     CHECK(settings_panel_set("save_wifi",1));
     CHECK(power_mode()==PowerMode::Awake && power_get_screenoff_timeout()==0);

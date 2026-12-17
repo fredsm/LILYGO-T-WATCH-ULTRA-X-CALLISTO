@@ -17,6 +17,12 @@ Off set to Never, the saving deadline blanks the screen. The stored timer
 stays unchanged. Turning off Power Saving restores Never. PIN timing and CPU
 frequency settings remain independent.
 
+The battery on the watch face and PIN keypad has no leaf with Smart Power
+off. A green outline means enabled and waiting. A filled green leaf means
+the watch is in Power Saving, including a motion glance with the CPU running.
+A touch or button returns to the outline. A glance before the idle deadline
+also uses the outline. The icon reads existing state and adds no timer.
+
 The watch reports Awake, Power Saving or Deep Sleep. A blank display can
 still mean Awake. During Power Saving the CPU can sleep automatically once
 the display has been off for five seconds and all blockers have cleared.
@@ -291,7 +297,15 @@ idle request and a reconnect. PM8C controller sleep is unchanged.
 
 ## Scheduled wakes and diagnostics
 
-Light sleep uses the earliest PIN, countdown, snooze or local alarm deadline.
+During Power Saving the earliest permitted periodic API Tools request
+joins the PIN, countdown, snooze, local alarm and NFC deadlines. Only
+profiles with an existing interval participate. PIN lock, disabled API Tools
+and Wi-Fi Off exclude API wakes. Earlier alarms and simultaneous PIN deadlines
+take priority. The wake leaves the screen blank. The existing API scheduler
+checks permission again and handles its normal temporary Wi-Fi lease.
+A timer wake counts the reason for waking, regardless of request success.
+Other background work still requires its own registered deadline to wake
+the CPU.
 The watch stays awake for the last second before a deadline, while ringing
 or when a required clock sample is missing or stale. A daily alarm schedules
 a silent clock check at most 15 minutes away to account for local time changes.
@@ -386,6 +400,22 @@ first tap activates no tool or PIN digit, CPU sleeps complete again after
 idle, and an untouched watch has no repeated touch wakes.
 
 ### Power cycles since boot
+
+Awake and Saving track operating modes. CPU light sleep overlaps these totals.
+Wi-Fi and BLE profile times are independent. BLE uses observations from
+existing UI service passes, excluding sleep and long gaps. A disconnected
+Auto Wi-Fi station, an idle Auto BLE controller or a driver without a reported
+active radio is flagged for investigation. None of those labels authorizes
+disconnecting a radio. For motion, panel start to ready measures the display
+request through panel readiness. It excludes gesture detection and cannot
+verify visible pixels.
+
+Battery tests report the powered radios at the start and end. These snapshots
+do not prove continuous use. On battery, repeat a matched idle test with all
+radios off, Wi-Fi connected, BLE advertising, and then both. Keep screen and
+lock settings, location, signal and motion similar. Record each comparison
+before repeating it because only the last result per Smart Power setting
+is retained. Compare charge drop per hour and time asleep.
 
 Record counters on the watch before and after a blank-screen trial. Compare
 deltas. Disconnect USB and stop Panel before each trial. For the first run

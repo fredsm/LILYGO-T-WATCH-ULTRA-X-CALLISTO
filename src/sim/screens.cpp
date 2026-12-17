@@ -148,7 +148,9 @@ void tick(){
         meshtastic_rx_woke();
         meshtastic_bg_tick();
     }
-    record_mirror::tick();tools_artwork_tick();webpanel_tick();
+    record_mirror::tick();
+    if(!power_screen_off()&&!power_motion_glance())tools_artwork_tick();
+    webpanel_tick();
     static BackgroundMaintenance maintenance;
     const auto policy=BackgroundPolicy::select(power_mode()==PowerMode::Saving,
         power_options().polling, webpanel_is_running() || usb_sd_is_running() ||
