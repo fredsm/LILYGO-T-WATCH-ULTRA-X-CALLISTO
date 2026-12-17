@@ -1,7 +1,8 @@
 # CALLISTO GSI2 offline geographic search
 
 GSI2-A replaces GSI1. Existing .gsi files are ignored, not modified or deleted.
-GSI2-B adds desktop PMTiles extraction; GSI2-C adds explicit on-watch building.
+GSI2-B adds desktop PMTiles extraction; GSI2-C adds explicit on-watch building;
+GSI2-D adds desktop OpenStreetMap PBF extraction.
 Neither automatically indexes archives at boot or SD mount. Geographic search
 is independent of rendering and routing.
 
@@ -14,6 +15,8 @@ python scripts/build_map_search_index.py locations.csv region.gsi2
 python scripts/build_map_search_index.py north-carolina.pmtiles north-carolina.gsi2
 python scripts/build_map_search_index.py region.pmtiles.parts region.gsi2
 python scripts/build_map_search_index.py north-carolina.pmtiles nc-places.gsi2 --min-zoom 9 --max-zoom 10
+python scripts/build_map_search_index.py north-carolina.osm.pbf nc-osm.gsi2
+python scripts/build_map_search_index.py north-carolina.osm.pbf charlotte.gsi2 --bbox -81.1 34.9 -80.5 35.6
 ```
 
 CSV requires name,lat,lon (WGS84); optional address,category,kind (place,
@@ -43,6 +46,58 @@ Directory limits mirror firmware (512 KiB, 16,384 entries, depth 4);
 desktop MVT limit is 4 MiB, 128 layers, 131,072 features/tile, 262,144
 geometry commands and 5M addressed tiles. This is not a complete archive
 validator; a valid archive may contain no searchable data.
+
+## Desktop OSM PBF extraction (GSI2-D)
+
+Use a regional OSM snapshot, usually named `region.osm.pbf` or `region.pbf`.
+The importer uses only the Python standard library (including SQLite/zlib),
+not an online geocoding service, a map renderer, or a routing graph. It reads
+normal and dense nodes, ways and supported relations. Raw and zlib PBF blobs
+are supported; history/change files and other compression are not. The input
+must remain immutable. This is an extractor for normal OSM snapshots rather
+than a general-purpose OSM editing or validation library.
+
+* Places: named cities, towns, villages/localities, and administrative
+  boundary relations; label/admin-centre members take precedence.
+* Streets and trails: named/ref-labelled highway ways and named hiking,
+  cycling or walking route relations. Linear ways use an actual referenced
+  node as the search location; closed non-linear ways use an approximate
+  bounding-box centre. Relation geometry uses direct members only.
+* Addresses: explicit `addr:housenumber`, `addr:housename`, `addr:full`,
+  street/place, unit, city, state, postcode and country when present.
+  Address-bearing buildings and named POIs are supported. Searchable names
+  prefer `name:en` then `name`. Example: `125 Main Street 28115`.
+* POIs: named amenities, shops, tourism, healthcare, historic, leisure,
+  natural features and buildings, plus selected unnamed useful POIs such as
+  drinking water, fuel and toilets. Categories are indexed too.
+
+Temporary SQLite on the desktop stores node coordinates, needed relation
+members and representative way geometry. The source is scanned twice so
+way/relation and node order do not matter. No full regional graph is kept in
+memory. The PBF blob limit is 32 MiB and member limit 100,000 per visited
+way/relation; strings are capped at 64 KiB. Original files are read-only.
+A malformed visited field, unsupported required feature or failed
+decompression aborts publishing. Incomplete references and unsupported
+nested relation geometry are skipped and reported for visited searchable
+features (a known label/admin-centre can still locate its relation);
+missing addresses are not guessed. Address interpolation, associatedStreet
+inference, reverse geocoding, nested relation geometry, entrance inference,
+and locality spatial joins are not implemented.
+
+GSI2-D uses the same portable output and exact record deduplication as CSV
+and PMTiles. Nearby repeating street/trail labels are additionally
+deduplicated in 0.005-degree bins. Unlike MVT extraction, address records
+are not spatially merged. In a dense region the 1M location or posting
+limits may require smaller files. `--bbox WEST SOUTH EAST NORTH` restricts
+output by representative point (not geometry clipping); it still reads
+the whole input for node/member resolution, and does not accept a
+dateline-wrapping box. Prefer a smaller source extract for very large inputs.
+No changes to firmware, storage lifecycle, network, or Smart Power are
+required. OSM-derived output usually includes more address tags than
+render-oriented tiles, but source completeness varies by region. Desktop
+temporary disk requirements and performance depend on input size; no
+large-regional benchmark has been measured. Use trusted OSM extracts
+and retain applicable source attribution/license information.
 
 ## On-watch construction (GSI2-C)
 
@@ -77,7 +132,7 @@ GSI2 limits apply. Firmware accepts none/gzip vector tiles up to the existing
 512 KiB tile limit. Malformed or oversized visited tiles stop the build rather
 than silently skipping them. Deduplication is per extraction batch, not across
 all tiles; repeated labels may increase index size. Prefer desktop for dense
-or large archives, cross-tile deduplication, zoom selection or failed watch
+or large archives, cross-tile deduplication, zoom selection, OSM PBF extraction or failed watch
 builds. Overnight runtime and RAM peaks have not been measured on hardware.
 
 ## Binary format (version 2)
@@ -156,3 +211,9 @@ house number, pause/resume, revision change, protected output and staged
 discard on the firmware path. On hardware: build a small archive, query
 the index, pause/reboot/resume, SD handover, concurrent SD use, measure
 temporary disk use, runtime, worker stack and heap headroom.
+
+map_osm_pbf_search_builder tests raw/zlib PBF, dense and ordinary nodes,
+nondefault coordinate granularity and signed offsets, unordered ways/relations,
+addresses, POIs, direct relation members, missing geometry, bounding filters,
+repeated labels, source preservation, no overwrite and malformed inputs. The
+map_offline_search_index C++ test also consumes an index built from this fixture.

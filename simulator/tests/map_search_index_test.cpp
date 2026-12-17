@@ -3,6 +3,7 @@
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include "gsi2_fixture.hpp"
+#include "osm_gsi2_fixture.hpp"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -30,6 +31,13 @@ int main(){
     corrupt.assign(gsi2_fixture,gsi2_fixture+sizeof(gsi2_fixture));auto blob=u32(corrupt.data()+36);corrupt[blob+12]^=1;CHECK(install(path,corrupt.data(),corrupt.size()));bad={};CHECK(!search_index_file(path,"Trail",nullptr,hits,4,count,bad)&&!count&&bad.invalid==1);
     corrupt.assign(gsi2_fixture,gsi2_fixture+sizeof(gsi2_fixture));auto dict=u32(corrupt.data()+24);auto post=u32(corrupt.data()+28);uint32_t trail=0;for(uint32_t i=dict;i<post;i+=search_token_entry_bytes)if(!std::strcmp(reinterpret_cast<const char*>(corrupt.data()+i),"trail")){trail=i;break;}CHECK(trail);auto first=u32(corrupt.data()+trail+32);corrupt[post+first*search_posting_bytes]^=1;CHECK(install(path,corrupt.data(),corrupt.size()));bad={};CHECK(!search_index_file(path,"Trail",nullptr,hits,4,count,bad)&&!count&&bad.invalid==1);
     corrupt.assign(gsi2_fixture,gsi2_fixture+sizeof(gsi2_fixture));corrupt[trail+40]^=1;CHECK(install(path,corrupt.data(),corrupt.size()));bad={};CHECK(!search_index_file(path,"Trail",nullptr,hits,4,count,bad)&&!count&&bad.invalid==1);
+    // The same firmware reader consumes real PBF-derived desktop GSI2.
+    const char* osm_path="/maps/index/search/osm.gsi2";CHECK(install(osm_path,osm_gsi2_fixture,sizeof(osm_gsi2_fixture)));
+    report={};count=0;CHECK(search_index_file(osm_path,"125 Main Street 28115",nullptr,hits,4,count,report)&&count==1&&hits[0].kind==SearchKind::Address);
+    CHECK(!std::strcmp(hits[0].location.name,"125 Main Street")&&hits[0].location.point.lat_e7==350000010&&hits[0].location.point.lon_e7==-800000010);
+    report={};count=0;CHECK(search_index_file(osm_path,"pharmacy",nullptr,hits,4,count,report)&&count==1&&!std::strcmp(hits[0].location.name,"Example Pharmacy"));
+    report={};count=0;CHECK(search_index_file(osm_path,"Example Park",nullptr,hits,4,count,report)&&count==1&&hits[0].kind==SearchKind::Poi);
+    report={};count=0;CHECK(search_index_file(osm_path,"Long Hike",nullptr,hits,4,count,report)&&count==1&&hits[0].kind==SearchKind::Trail);
     auto* mem=storage_allocate(sizeof(SearchResults));CHECK(mem);auto* result=new(mem) SearchResults{};
     SearchRequest req;std::strcpy(req.query,"Trail");GeographicLocation loc;loc.source=LocationSource::Saved;std::strcpy(loc.name,"Trail");
     CHECK(search_add_location(req,*result,loc));loc.source=LocationSource::Map;CHECK(search_add_location(req,*result,loc));CHECK(result->count==2&&result->hits[0].location.source==LocationSource::Saved);

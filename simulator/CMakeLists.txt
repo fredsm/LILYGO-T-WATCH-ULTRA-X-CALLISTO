@@ -432,11 +432,16 @@ set(GSI2_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/gsi2_fixture.hpp")
 add_custom_command(OUTPUT "${GSI2_FIXTURE}"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/gsi2_fixture.py" "${GSI2_FIXTURE}"
     DEPENDS tests/gsi2_fixture.py ../scripts/build_map_search_index.py VERBATIM)
-add_executable(map_search_index_test tests/map_search_index_test.cpp "${GSI2_FIXTURE}")
+set(OSM_GSI2_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/osm_gsi2_fixture.hpp")
+add_custom_command(OUTPUT "${OSM_GSI2_FIXTURE}"
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_osm_pbf_search.py" "${OSM_GSI2_FIXTURE}"
+    DEPENDS tests/test_osm_pbf_search.py tests/test_pmtiles_search.py ../scripts/osm_pbf_search.py ../scripts/build_map_search_index.py ../scripts/pmtiles_search.py ../scripts/split_pmtiles.py VERBATIM)
+add_executable(map_search_index_test tests/map_search_index_test.cpp "${GSI2_FIXTURE}" "${OSM_GSI2_FIXTURE}")
 target_include_directories(map_search_index_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(map_search_index_test PRIVATE simulator_ui)
 add_test(NAME map_offline_search_index COMMAND map_search_index_test)
 add_test(NAME map_pmtiles_search_builder COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pmtiles_search.py")
+add_test(NAME map_osm_pbf_search_builder COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_osm_pbf_search.py")
 set(WATCH_GSI2_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/watch_gsi2_fixture.hpp")
 add_custom_command(OUTPUT "${WATCH_GSI2_FIXTURE}"
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/watch_gsi2_fixture.py" "${WATCH_GSI2_FIXTURE}"

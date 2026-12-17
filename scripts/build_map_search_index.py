@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile WGS84 CSV or vector PMTiles into CALLISTO GSI2 (see docs/gsi2.md)."""
+"""Compile WGS84 CSV, vector PMTiles or OSM PBF into CALLISTO GSI2 (see docs/gsi2.md)."""
 import argparse
 import csv
 import math
@@ -56,7 +56,7 @@ def record(row):
 
 
 def build_rows(rows, target):
-    """Shared desktop output entry point for future PMTiles and OSM extractors.
+    """Shared desktop output entry point for CSV, PMTiles and OSM extractors.
 
     SQLite is a temporary disk-backed sort/dedup engine, not part of GSI2 or
     watch firmware. Output files are assembled only after all input is valid.
@@ -158,15 +158,35 @@ def build_pmtiles(source, target, min_zoom=None, max_zoom=None, stats=None):
     return count
 
 
+def build_osm(source, target, bbox=None, stats=None):
+    if __package__:
+        from .osm_pbf_search import extract_rows
+    else:
+        from osm_pbf_search import extract_rows
+    with closing(extract_rows(source, bbox, stats, Path(target).parent)) as rows:
+        return build_rows(rows, target)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("source", help="CSV, vector .pmtiles or .pmtiles.parts")
+    p.add_argument("source", help="CSV, vector .pmtiles/.pmtiles.parts or OSM .pbf")
     p.add_argument("output")
     p.add_argument("--min-zoom", type=int, help="minimum PMTiles zoom (default archive minimum)")
     p.add_argument("--max-zoom", type=int, help="maximum PMTiles zoom (default archive maximum)")
+    p.add_argument("--bbox", type=float, nargs=4, metavar=("WEST", "SOUTH", "EAST", "NORTH"), help="OSM PBF output bounds (WGS84)")
     args = p.parse_args()
     try:
-        if args.source.lower().endswith((".pmtiles", ".pmtiles.parts")):
+        is_osm = args.source.lower().endswith(".pbf")
+        if args.bbox is not None and not is_osm:
+            raise ValueError("bbox filter requires OSM PBF input")
+        if is_osm:
+            if args.min_zoom is not None or args.max_zoom is not None:
+                raise ValueError("zoom filters require PMTiles input")
+            stats = {}
+            count = build_osm(args.source, args.output, args.bbox, stats)
+            print(f"Scanned {stats['nodes']} nodes, {stats['ways']} ways; processed {stats['relations']} searchable relations")
+            print(f"Skipped {stats['incomplete']} incomplete geometries, {stats['duplicates']} repeated street/trail labels, {stats['filtered']} outside bounds")
+        elif args.source.lower().endswith((".pmtiles", ".pmtiles.parts")):
             stats = {}
             count = build_pmtiles(args.source, args.output, args.min_zoom, args.max_zoom, stats)
             print(f"Scanned {stats['tiles']} tiles; {stats['duplicates']} geographic duplicates skipped")
@@ -175,7 +195,7 @@ if __name__ == "__main__":
                 raise ValueError("zoom filters require PMTiles input")
             count = build(args.source, args.output)
         else:
-            raise ValueError("unsupported input; use .csv, .pmtiles or .pmtiles.parts")
+            raise ValueError("unsupported input; use .csv, .pmtiles, .pmtiles.parts or .pbf")
         print(f"Wrote {count} searchable locations")
     except (ValueError, OSError, sqlite3.Error) as error:
         p.exit(1, f"GSI2 build failed: {error}\n")
