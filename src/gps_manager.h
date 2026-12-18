@@ -25,7 +25,7 @@ void gps_manager_tick();
 struct GpsPowerStats {
     const char* state="Off";
     uint32_t stationary_ms=0, suspensions=0, restores=0, last_fix_ms=0;
-    bool suspended=false, map_wait=false, measured=false;
+    bool suspended=false, map_wait=false, measured=false, session_ready=false;
 };
 void gps_manager_smart_idle(bool saving);
 GpsPowerStats gps_manager_power_stats();
@@ -37,6 +37,7 @@ bool gps_manager_set_cooldown(uint32_t ms);
 bool gps_manager_aiding_enabled();
 bool gps_manager_set_aiding(bool enabled);
 const char* gps_manager_aiding_status();
+const char* gps_manager_receiver_status();
 // AssistNow Autonomous uses the receiver's own broadcast orbit data.
 bool gps_manager_orbit_enabled();
 bool gps_manager_set_orbit(bool enabled);

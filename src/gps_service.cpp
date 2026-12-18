@@ -10,7 +10,7 @@
 
 namespace {
 constexpr unsigned chunk_size=256;
-struct Chunk { uint32_t generation,started,query; uint16_t len; char data[chunk_size]; };
+struct Chunk { uint32_t generation,started,query,aid; uint16_t len; char data[chunk_size]; };
 struct Fix {
     uint32_t generation=0;
     decltype(instance.gps.location) location;
@@ -37,6 +37,20 @@ gps_orbit::Reply orbit_reply=gps_orbit::Reply::None;
 gps_orbit::Decoder fallback_orbit;
 gps_orbit::Monitor fallback_monitor,worker_monitor;
 gps_orbit::Observation observation;
+std::atomic<uint32_t> aid_query{0};
+uint32_t aid_serial=0;
+gps_aiding::Signature aid_expected;
+gps_aiding::Ack aid_reply;
+gps_aiding::AckDecoder fallback_aid;
+void read_aid(gps_aiding::AckDecoder& decoder,uint32_t gen,uint32_t query,uint8_t byte,uint32_t now){
+    gps_aiding::Ack ack;
+    if(!decoder.feed(byte,now,ack)||!query)return;
+    portENTER_CRITICAL(&fix_mux);
+    if(details_generation==gen&&query==aid_query.load()&&ack.message==aid_expected){
+        aid_reply=ack;aid_query.store(0);
+    }
+    portEXIT_CRITICAL(&fix_mux);
+}
 bool nav_byte(gps_orbit::Monitor& monitor,uint32_t gen,uint8_t byte,uint32_t now){
     bool publish=false;
     bool consumed=monitor.feed(byte,now,publish);
@@ -98,12 +112,13 @@ void parser_task(void*){
     TinyGPSPlus parser;
     uint32_t current=0,last_details=0,last_query=0;
     gps_orbit::Decoder orbit;
+    gps_aiding::AckDecoder aid;
     for(;;){
         Chunk chunk{};
         xSemaphoreTake(uart_guard,portMAX_DELAY);
         const bool active=enabled;
         if(active){
-            chunk.generation=generation;chunk.started=session_started;chunk.query=orbit_query.load();
+            chunk.generation=generation;chunk.started=session_started;chunk.query=orbit_query.load();chunk.aid=aid_query.load();
             int available=Serial1.available();
             if(available>0 && uint32_t(available)>backlog_peak.load())backlog_peak=available;
             if(available>=int(chunk_size))++saturated_reads;
@@ -119,7 +134,7 @@ void parser_task(void*){
         }
         if(current!=chunk.generation){
             parser=TinyGPSPlus();current=chunk.generation;
-            worker_monitor.reset();
+            worker_monitor.reset();aid.reset();
             worker_diagnostics.reset(chunk.started);last_details=millis()-1000;
         }
         if(chunk.query!=last_query){orbit.reset();last_query=chunk.query;}
@@ -128,6 +143,7 @@ void parser_task(void*){
         const uint32_t now=millis();
         for(unsigned i=0;i<chunk.len;++i){
             if(chunk.query)read_orbit(orbit,chunk.query,uint8_t(chunk.data[i]));
+            read_aid(aid,current,chunk.aid,uint8_t(chunk.data[i]),now);
             if(nav_byte(worker_monitor,current,uint8_t(chunk.data[i]),now))continue;
             worker_diagnostics.feed(chunk.data[i],now);
             if(parser.encode(chunk.data[i])){complete=true;++sentences;}
@@ -189,6 +205,45 @@ gps_orbit::Reply gps_service_orbit_reply(){
     portEXIT_CRITICAL(&fix_mux);
     return result;
 }
+gps_orbit::Send gps_service_enable_aid_ack(){
+    using gps_orbit::Send;
+    if(!ui_task_is_owner()||!enabled)return Send::Busy;
+    uint8_t frame[17];gps_aiding::enable_ack_frame(frame);
+    if(uart_guard&&xSemaphoreTake(uart_guard,0)!=pdTRUE)return Send::Busy;
+    Send result=Send::Busy;
+    if(Serial1.availableForWrite()>=int(sizeof(frame)))
+        result=Serial1.write(frame,sizeof(frame))==sizeof(frame)?Send::Sent:Send::Partial;
+    if(uart_guard)xSemaphoreGive(uart_guard);
+    return result;
+}
+gps_orbit::Send gps_service_send_aid(const uint8_t* frame,unsigned size){
+    using gps_orbit::Send;
+    gps_aiding::Signature sig;
+    if(!ui_task_is_owner()||!enabled||aid_query.load())return Send::Busy;
+    // Only locally constructed INI UTC/LLH frames in AGA-B. Do not pass
+    // arbitrary UBX data through to the receiver.
+    if(!gps_aiding::signature(frame,size,sig)||sig.id!=0x40||
+       !((sig.start[0]==0x10&&size==32)||(sig.start[0]==1&&size==28))||sig.start[1]!=0)
+        return Send::Partial;
+    if(uart_guard&&xSemaphoreTake(uart_guard,0)!=pdTRUE)return Send::Busy;
+    Send result=Send::Busy;
+    if(Serial1.availableForWrite()>=int(size)){
+        if(++aid_serial==0)++aid_serial;
+        portENTER_CRITICAL(&fix_mux);
+        aid_expected=sig;aid_reply=gps_aiding::Ack{};aid_query.store(aid_serial);
+        portEXIT_CRITICAL(&fix_mux);
+        result=Serial1.write(frame,size)==size?Send::Sent:Send::Partial;
+        if(result==Send::Partial)aid_query.store(0);
+    }
+    if(uart_guard)xSemaphoreGive(uart_guard);
+    return result;
+}
+gps_aiding::Ack gps_service_aid_reply(){
+    portENTER_CRITICAL(&fix_mux);auto result=aid_reply;portEXIT_CRITICAL(&fix_mux);return result;
+}
+void gps_service_cancel_aid(){
+    portENTER_CRITICAL(&fix_mux);aid_query.store(0);aid_reply=gps_aiding::Ack{};portEXIT_CRITICAL(&fix_mux);
+}
 void gps_service_init(){
     if(uart_guard)return;
     uart_guard=xSemaphoreCreateMutexStatic(&uart_storage);
@@ -203,9 +258,10 @@ void gps_service_session(bool on){
         enabled=on;++generation;session_started=millis();gps_snapshot_session(generation,on);
         portENTER_CRITICAL(&fix_mux);details_generation=generation;latest_details=GpsDetails{};
         orbit_query.store(0);orbit_reply=gps_orbit::Reply::None;
+        aid_query.store(0);aid_reply=gps_aiding::Ack{};
         observation=gps_orbit::Observation{};
         latest_details.active=on;details_at=session_started;portEXIT_CRITICAL(&fix_mux);
-        if(!worker){fallback_monitor.reset();fallback_diagnostics.reset(session_started);}
+        if(!worker){fallback_monitor.reset();fallback_diagnostics.reset(session_started);fallback_aid.reset();}
     }
     if(uart_guard)xSemaphoreGive(uart_guard);
     if(!changed)return;
@@ -225,9 +281,10 @@ void gps_service_tick(){
         bytes_read+=n;
         bool complete=false;
         const uint32_t now=millis();
-        const uint32_t query=orbit_query.load();
+        const uint32_t query=orbit_query.load(),aid=aid_query.load();
         for(size_t i=0;i<n;++i){
             if(query)read_orbit(fallback_orbit,query,buf[i]);
+            read_aid(fallback_aid,generation,aid,buf[i],now);
             if(nav_byte(fallback_monitor,generation,buf[i],now))continue;
             fallback_diagnostics.feed(char(buf[i]),now);
             if(instance.gps.encode(char(buf[i]))){++sentences;complete=true;}
@@ -263,6 +320,10 @@ bool gps_service_poll_orbits(bool){return false;}
 void gps_service_cancel_orbit_query(){}
 gps_orbit::Send gps_service_set_orbit(bool){return gps_orbit::Send::Simulated;}
 gps_orbit::Reply gps_service_orbit_reply(){return gps_orbit::Reply::None;}
+gps_orbit::Send gps_service_enable_aid_ack(){return gps_orbit::Send::Simulated;}
+gps_orbit::Send gps_service_send_aid(const uint8_t*,unsigned){return gps_orbit::Send::Simulated;}
+gps_aiding::Ack gps_service_aid_reply(){return {};}
+void gps_service_cancel_aid(){}
 void gps_service_init(){}
 void gps_service_session(bool){}
 void gps_service_tick(){}

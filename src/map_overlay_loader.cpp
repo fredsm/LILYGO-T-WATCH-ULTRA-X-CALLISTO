@@ -1,6 +1,7 @@
 #include "map_overlay_loader.h"
 #include "map_scope.h"
 #include "storage_manager.h"
+#include "crash_history.h"
 #include <SD.h>
 #include <atomic>
 #include <cstdlib>
@@ -23,6 +24,7 @@ struct Job{Scope scope;uint32_t revision;bool configured=false;};
 bool work(const char*,const void* payload,size_t size){
     if(size!=sizeof(Job))return false;
     auto& job=*static_cast<const Job*>(payload);
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Scan overlay collections");
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
     auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));
     GpxData* data=nullptr;
@@ -45,8 +47,12 @@ bool work(const char*,const void* payload,size_t size){
         catalog->layers[count++]=file;
     }
     catalog->count=count;
-    staging->truncated=catalog->truncated||catalog->missing;
     if(!count){std::free(rules);std::free(catalog);return scanned&&job.revision==revision.load();}
+    if(!scanned||job.revision!=revision.load()){std::free(rules);std::free(catalog);return false;}
+    auto* memory=storage_allocate(sizeof(OverlayScene));
+    if(!memory){std::free(rules);std::free(catalog);return false;}
+    staging=new(memory) OverlayScene{};
+    staging->truncated=catalog->truncated||catalog->missing;
     staging->choices=static_cast<OverlayFile*>(storage_allocate(count*sizeof(OverlayFile)));
     if(!staging->choices){std::free(rules);std::free(catalog);return false;}
     staging->choice_count=count;
@@ -67,6 +73,7 @@ bool work(const char*,const void* payload,size_t size){
             unsigned remaining=overlay_point_budget-staging->count;
             if(!remaining){staging->truncated=true;continue;}
             data->points=staging->points+staging->count;data->capacity=remaining<route_point_limit?remaining:route_point_limit;
+            crash_stage(CrashLane::Storage,"Load overlay geometry");
             auto status=load_overlay(l.path,*data);
             if(status!=GpxStatus::Ready){++staging->failed;if(status==GpxStatus::Limit)staging->truncated=true;continue;}
             if(data->line_count>overlay_line_budget-staging->line_count||data->waypoint_count>overlay_waypoint_budget-staging->waypoint_count){staging->truncated=true;continue;}
@@ -106,9 +113,7 @@ bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count)
 bool overlay_request(uint32_t gen){
     if(pending)return false;
     Scope selected;if(!load_scope(selected)||!collection_count(selected))return false;
-    auto* p=storage_allocate(sizeof(OverlayScene));if(!p)return false;
-    staging=new(p) OverlayScene{};
-    auto* mem=storage_allocate(sizeof(Job));if(!mem){release_scene(staging);staging=nullptr;return false;}
+    auto* mem=storage_allocate(sizeof(Job));if(!mem)return false;
     auto* job=new(mem) Job{};job->scope=selected;job->configured=true;job->revision=revision.load();
     submitted=job->revision;generation=gen;pending=true;done.store(false,std::memory_order_relaxed);
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,gen,complete)){pending=false;release_scene(staging);staging=nullptr;return false;}
@@ -117,7 +122,7 @@ bool overlay_request(uint32_t gen){
 bool overlay_poll(){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;bool ready=ok&&submitted==revision.load()&&generation==storage_stats().media_generation;
-    if(ready){release_scene(published);published=staging;published->serial=++scene_serial;published->media=generation;}else release_scene(staging);
+    if(ready){release_scene(published);published=staging;if(published){published->serial=++scene_serial;published->media=generation;}}else release_scene(staging);
     staging=nullptr;return ready;
 }
 void overlay_cancel(){revision.fetch_add(1);release_scene(published);published=nullptr;overlay_poll();}

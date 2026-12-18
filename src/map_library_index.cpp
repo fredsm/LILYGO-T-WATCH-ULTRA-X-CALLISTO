@@ -112,7 +112,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
             if(keep_going&&!keep_going()){std::free(scan);std::free(previous);return false;}
             if(out.count==library_limit){out.truncated=true;break;}
             const auto& layer=scan->layers[i];auto& e=out.entries[out.count++];
-            crash_stage(CrashLane::Storage,layer.path);uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
+            crash_stage(CrashLane::Storage,"Inspect collection file");uint32_t identity=0;bool ordinary=file_identity(layer.path,identity);
             const LibraryEntry* old=nullptr;
             if(previous&&result.cache_read){
                 auto* end=previous->entries+previous->count;

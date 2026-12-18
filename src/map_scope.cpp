@@ -114,6 +114,21 @@ bool collection_selected(const Scope& s,const char* path){
     if(!path)return false;for(unsigned i=0;i<collection_count(s);++i)if(!std::strcmp(collection_path(s,i),path))return true;return false;
 }
 void clear_collections(Scope& s){s.version=2;s.count=0;std::memset(s.primary,0,sizeof(s.primary));std::memset(s.additional,0,sizeof(s.additional));if(s.overlap==OverlapPreference::Primary)s.overlap=OverlapPreference::Coverage;}
+bool remove_collections_under(Scope& s,const char* root){
+    if(!root||!valid_scope(s))return false;
+    const unsigned n=collection_count(s);unsigned kept=0;
+    for(unsigned i=0;i<n;++i){
+        const char* path=i?s.additional[i-1]:s.primary;
+        if(in_folder(path,root))continue;
+        char* dest=kept?s.additional[kept-1]:s.primary;
+        if(dest!=path)std::memcpy(dest,path,scope_path_capacity);
+        ++kept;
+    }
+    if(kept==n)return false;
+    if(!kept)clear_collections(s);
+    else {s.count=kept-1;for(unsigned i=s.count;i<additional_limit;++i)std::memset(s.additional[i],0,scope_path_capacity);}
+    return true;
+}
 bool set_collection(Scope& s,const char* path,bool enabled){
     if(!map_data_path(path)||!valid_scope(s))return false;
     unsigned n=collection_count(s),i=0;while(i<n&&std::strcmp(collection_path(s,i),path))++i;
@@ -229,6 +244,29 @@ void profile_key(unsigned slot,char* key){std::snprintf(key,12,"profile%u",slot)
 bool load_map_settings(Scope& scope,LayerRules& rules){
     if(read_record("settings",&scope,&rules,nullptr,0))return true;
     bool ok=load_scope(scope);load_layer_rules(rules);return ok;
+}
+bool recover_map_collections(bool all){
+    // Never overwrite a combined settings record that could not be read.
+    Preferences p;if(!p.begin("map-catalog",true))return false;
+    const bool combined=p.isKey("settings");p.end();
+    Scope scope;
+    if(!combined){
+        if(!load_scope(scope))return false;
+        if(all)clear_collections(scope);else if(!remove_collections_under(scope,track_data_root))return true;
+        if(!save_scope(scope))return false;
+    }else{
+        struct Draft {LayerRules rules;MapProfileConfig config;};
+        auto* mem=storage_allocate(sizeof(Draft));if(!mem)return false;
+        auto* d=new(mem) Draft{};bool full=false;
+        bool ok=read_record("settings",&scope,&d->rules,nullptr,0,&d->config,&full);
+        if(ok){
+            const bool changed=all||remove_collections_under(scope,track_data_root);
+            if(all)clear_collections(scope);
+            if(changed)ok=write_record("settings",nullptr,scope,d->rules,full?&d->config:nullptr);
+        }
+        std::free(d);if(!ok)return false;
+    }
+    notify_map_change(map_data_root);return true;
 }
 bool save_map_settings(const Scope& scope,const LayerRules& rules){
     MapProfileConfig config;bool full=false;

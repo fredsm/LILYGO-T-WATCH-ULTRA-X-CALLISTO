@@ -6,6 +6,7 @@
 #include "map_catalog.h"
 #include "map_spatial_index.h"
 #include "map_vector_renderer.h"
+#include "waypoint_groups.h"
 #include "storage_manager.h"
 #include <SD.h>
 #include <Arduino.h>
@@ -45,13 +46,19 @@ bool index_work(const char*,const void* payload,size_t bytes){
     StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
     // An unconfigured collection is empty, never an implicit recursive scan.
     if(!job.configured||!collection_count(job.scope))return true;
-    crash_stage(CrashLane::Storage,"Repair Maps folders");if(!storage_ensure_map_folders())return false;
+    // The storage manager initializes the directory tree on mount. A viewer
+    // index is read-oriented; do not repeat FAT directory repair on open.
+    // Missing catalog/cache directories are handled as unavailable data.
     crash_stage(CrashLane::Storage,"Allocate map index");
     if(!spatial){auto* p=storage_allocate(sizeof(SpatialIndex));if(!p)return false;spatial=new(p) SpatialIndex{};}
     if(!active_scope){auto* p=storage_allocate(sizeof(Scope));if(!p)return false;active_scope=new(p) Scope{};}
     auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!rules)return false;
     new(rules) LayerRules{};load_layer_rules(*rules);
     *active_scope=job.scope;
+    // Track recordings and secure waypoint groups have independent loaders.
+    // Do not enumerate recordings or touch the library cache for them.
+    remove_collections_under(*active_scope,track_data_root);
+    remove_collections_under(*active_scope,waypoint_group_root);
     crash_stage(CrashLane::Storage,"Build spatial index");
     const uint32_t started=millis();
     bool ok=build_spatial_index(*active_scope,*spatial,rules,index_continue);std::free(rules);

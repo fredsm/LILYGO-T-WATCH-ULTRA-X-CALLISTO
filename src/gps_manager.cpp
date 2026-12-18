@@ -36,7 +36,21 @@ bool rail_ready(){
 uint32_t released_at=0,cooldown_ms=60000;
 bool cooldown_loaded=false;
 bool aid_loaded=false,aid_enabled=true,aid_pending=false;
-uint32_t aid_started=0,aid_attempt=0; // Start of the current physical receiver session.
+uint32_t aid_started=0,aid_attempt=0,aid_step_at=0; // physical receiver session
+bool aid_time_accepted=false;
+enum class ReceiverModel { Unknown, M10Q, Other };
+ReceiverModel receiver_model=ReceiverModel::Unknown;
+bool receiver_is_m10(){
+#ifdef TWATCH_SIMULATOR
+    return true;
+#else
+    if(receiver_model==ReceiverModel::Unknown)
+        receiver_model=instance.gps.getModel()=="MIA-M10Q"?ReceiverModel::M10Q:ReceiverModel::Other;
+    return receiver_model==ReceiverModel::M10Q;
+#endif
+}
+enum class AidStage { Configure, Time, WaitTime, Position, WaitPosition };
+AidStage aid_stage=AidStage::Configure;
 const char* aid_state="Not attempted";
 bool orbit_enabled=true;
 enum class OrbitStage { Idle, Deferred, Pending, Readback };
@@ -130,7 +144,7 @@ void service_orbit(uint32_t now,bool can_send){
     if(!can_send || elapsed-orbit_attempt<1000)return;
     orbit_attempt=elapsed;
 #ifndef TWATCH_SIMULATOR
-    if(instance.gps.getModel()!="MIA-M10Q"){
+    if(!receiver_is_m10()){
         orbit_stage=OrbitStage::Idle;
         orbit_state="MIA-M10Q not identified";
         return;
@@ -150,28 +164,84 @@ void service_orbit(uint32_t now,bool can_send){
     }else if(result==Send::Partial)orbit_state="Incomplete UART write";
     else orbit_state="Simulator only";
 }
+void finish_aid(const char* state){
+    aid_pending=false;aid_state=state;gps_service_cancel_aid();
+}
 void service_aid(){
     if(!aid_pending)return;
-    const uint32_t elapsed=millis()-aid_started;
-    if(elapsed>10000){aid_pending=false;if(!aid_attempt)aid_state="Aid window expired";return;}
-    if(elapsed-aid_attempt<1000)return;
-    aid_attempt=elapsed;
-    aid_pending=false;
-#ifndef TWATCH_SIMULATOR
-    if(instance.gps.getModel()!="MIA-M10Q"){aid_state="Receiver not identified as M10Q";return;}
-    if(gps_manager_fix().navigation_ready(millis())){aid_state="Already fixed";return;}
-    TimeSource source;
-    if(!timezone_last_sync(nullptr,&source)||!gps_aiding::recent_sync(timezone_last_sync_age_seconds(),source==TimeSource::Gps||source==TimeSource::Ntp)){aid_pending=true;aid_state="No recent synchronized UTC";return;}
-    time_t now=time(nullptr);struct tm utc{};uint8_t frame[32];
-    if(!gmtime_r(&now,&utc)||!gps_aiding::time_frame(utc,frame)){aid_state="Invalid UTC";return;}
-    if(Serial1.availableForWrite()<int(sizeof(frame))){aid_pending=true;aid_state="UART busy";return;}
-    // Never replay a partial frame or repeat an already sent time hint.
-    if(Serial1.write(frame,sizeof(frame))!=sizeof(frame)){aid_state="UART incomplete";return;}
-    aid_state="Time sent (unconfirmed)";
-    GpsHistoryRecord saved;uint8_t pos[28];
-    if(gps_history_last(saved)&&gps_aiding::recent_position(int64_t(now),saved.utc)&&gps_aiding::position_frame(saved.lat,saved.lon,pos,uint32_t(int64_t(now)-saved.utc))&&Serial1.availableForWrite()>=int(sizeof(pos))&&Serial1.write(pos,sizeof(pos))==sizeof(pos))aid_state="Time + position sent (unconfirmed)";
+    const auto now_ms=millis();
+    const uint32_t elapsed=now_ms-aid_started;
+    if(elapsed>15000){finish_aid("Aid window expired");return;}
+#ifdef TWATCH_SIMULATOR
+    finish_aid("Simulator: no receiver");
 #else
-    aid_state="Simulator: no receiver";
+    using gps_orbit::Send;
+    using gps_aiding::Result;
+    const bool waiting=aid_stage==AidStage::WaitTime||aid_stage==AidStage::WaitPosition;
+    if(waiting){
+        const auto ack=gps_service_aid_reply();
+        if(ack.result==Result::None&&uint32_t(now_ms-aid_step_at)<2000)return;
+        gps_service_cancel_aid();
+        if(aid_stage==AidStage::WaitPosition){
+            if(ack.result==Result::Accepted)
+                finish_aid(aid_time_accepted?"Time + position accepted":"Position accepted; time unconfirmed");
+            else if(ack.result==Result::Rejected)
+                finish_aid(aid_time_accepted?"Time accepted; position rejected":"Position rejected; time unconfirmed");
+            else finish_aid(aid_time_accepted?"Time accepted; position unconfirmed":"Time + position unconfirmed");
+            return;
+        }
+        if(ack.result==Result::Rejected){finish_aid("Time rejected by receiver");return;}
+        aid_time_accepted=ack.result==Result::Accepted;
+        aid_state=aid_time_accepted?"Time accepted":"Time sent (no ACK)";
+        aid_stage=AidStage::Position;
+        aid_step_at=now_ms;aid_attempt=elapsed;
+        return;
+    }
+    // Do not interleave VALSET commands with the existing autonomous-orbit
+    // readback; generic receiver NAKs do not identify a configuration key.
+    if(aid_stage==AidStage::Configure&&
+       (orbit_stage==OrbitStage::Pending||orbit_stage==OrbitStage::Readback))return;
+    // No tight loops, no retransmission of a partially written or unconfirmed frame.
+    // Time and position get independent bounded UART admission opportunities.
+    if(elapsed<1000||elapsed-aid_attempt<250)return;
+    aid_attempt=elapsed;
+    if(!receiver_is_m10()){
+        finish_aid("Receiver not identified as M10Q");return;
+    }
+    if(gps_manager_fix().navigation_ready(now_ms)){
+        finish_aid(aid_time_accepted?"Time accepted; already fixed":"Already fixed");return;
+    }
+    TimeSource source;
+    const int32_t age=timezone_last_sync_age_seconds();
+    if(!timezone_last_sync(nullptr,&source)||!gps_aiding::recent_sync(age,source==TimeSource::Gps||source==TimeSource::Ntp)){
+        if(aid_stage==AidStage::Position){finish_aid(aid_time_accepted?"Time accepted; position age unknown":"Time unconfirmed; position age unknown");return;}
+        aid_state="No recent synchronized UTC";return;
+    }
+    const time_t now=time(nullptr);
+    if(aid_stage==AidStage::Configure){
+        // No reset, flash/config persistence, or new radio lease.
+        const auto send=gps_service_enable_aid_ack();
+        if(send==Send::Busy){aid_state="UART busy";return;}
+        if(send!=Send::Sent){finish_aid("Ack setup UART incomplete");return;}
+        aid_stage=AidStage::Time;aid_state="Preparing time aid";return;
+    }
+    if(aid_stage==AidStage::Time){
+        struct tm utc{};uint8_t frame[32];
+        if(!gmtime_r(&now,&utc)||!gps_aiding::time_frame(utc,frame,gps_aiding::time_uncertainty(age))){finish_aid("Invalid UTC");return;}
+        const auto send=gps_service_send_aid(frame,sizeof(frame));
+        if(send==Send::Busy){aid_state="Time: UART busy";return;}
+        if(send!=Send::Sent){finish_aid("Time UART incomplete");return;}
+        aid_stage=AidStage::WaitTime;aid_step_at=now_ms;aid_state="Time sent; awaiting ACK";return;
+    }
+    GpsHistoryRecord saved;uint8_t pos[28];
+    if(!gps_history_last(saved)||!gps_aiding::recent_position(int64_t(now),saved.utc)||
+       !gps_aiding::position_frame(saved.lat,saved.lon,pos,uint32_t(int64_t(now)-saved.utc))){
+        finish_aid(aid_time_accepted?"Time accepted; no recent position":"Time unconfirmed; no recent position");return;
+    }
+    const auto send=gps_service_send_aid(pos,sizeof(pos));
+    if(send==Send::Busy){aid_state="Position: UART busy";return;}
+    if(send!=Send::Sent){finish_aid("Position UART incomplete");return;}
+    aid_stage=AidStage::WaitPosition;aid_step_at=now_ms;aid_state="Position sent; awaiting ACK";
 #endif
 }
 void load_cooldown(){if(cooldown_loaded)return;cooldown_loaded=true;Preferences p;if(p.begin("gps-power",true)){auto v=p.getUInt("idle-ms",60000);p.end();if(v<=300000)cooldown_ms=v;}}
@@ -192,13 +262,13 @@ void enable(){
     gps_service_session(true);
     gps_history_begin();
     powered=true;
-    load_aid();aid_pending=aid_enabled;aid_started=millis();aid_attempt=0;aid_state=aid_enabled?"Pending":"Disabled";
+    load_aid();aid_pending=aid_enabled;aid_started=millis();aid_attempt=0;aid_step_at=aid_started;aid_stage=AidStage::Configure;aid_time_accepted=false;receiver_model=ReceiverModel::Unknown;aid_state=aid_enabled?"Pending":"Disabled";
     if(orbit_enabled)schedule_orbit(aid_started);
     else orbit_state="Off";
     clock_screen_set_gps_active(true);
 }
 void disable(){
-    cooling=false;aid_pending=false;power_stats.map_wait=false;
+    cooling=false;aid_pending=false;gps_service_cancel_aid();power_stats.map_wait=false;
     reset_window();
     if(!powered)return;
     const auto sample=gps_service_observation();
@@ -257,6 +327,7 @@ void gps_manager_smart_idle(bool value){
 GpsPowerStats gps_manager_power_stats(){
     auto s=power_stats;
     s.stationary_ms=stationary.elapsed();
+    s.session_ready=powered&&session_fixed;
     s.state=orbit_grace.active?"Finishing GPS orbits":s.suspended?(signal_timeout?"Suspended (no fix)":"Suspended (stationary)"):
         !powered?"Off":s.map_wait?(cooling?"Maps warm":"Maps acquiring"):cooling?"Warm retention":
         monitoring?"Checking movement":session_fixed?"Active":"Acquiring";
@@ -288,8 +359,11 @@ void gps_manager_tick(){
         return;
     }
     const bool can_send=allowed && (owners || power_stats.map_wait);
+    // Keep the two RAM configuration transactions distinct. In the usual
+    // case orbit readback finishes well before the time/position exchange.
+    if(!aid_pending||aid_stage==AidStage::Configure)service_orbit(now,can_send);
     if(can_send)service_aid();
-    service_orbit(now,can_send);
+    else if(aid_pending && uint32_t(now-aid_started)>15000)finish_aid("Aid window expired");
     if(allowed && uint32_t(now-checked_at)>=1000){
         checked_at=now;
         const auto fix=gps_manager_fix();
@@ -377,8 +451,16 @@ bool gps_manager_has_fix(){
 }
 
 bool gps_manager_aiding_enabled(){load_aid();return aid_enabled;}
-bool gps_manager_set_aiding(bool enabled){load_aid();Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("offline-aid",enabled?1:0)==sizeof(uint32_t);p.end();if(ok){aid_loaded=true;aid_enabled=enabled;aid_pending=false;aid_state=enabled?"Enabled: next power cycle":"Disabled";}return ok;}
+bool gps_manager_set_aiding(bool enabled){load_aid();Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("offline-aid",enabled?1:0)==sizeof(uint32_t);p.end();if(ok){aid_loaded=true;aid_enabled=enabled;aid_pending=false;gps_service_cancel_aid();aid_state=enabled?"Enabled: next power cycle":"Disabled";}return ok;}
 const char* gps_manager_aiding_status(){return aid_state;}
+const char* gps_manager_receiver_status(){
+#ifdef TWATCH_SIMULATOR
+    return "Simulator";
+#else
+    return receiver_model==ReceiverModel::M10Q?"MIA-M10Q":
+           receiver_model==ReceiverModel::Other?"Not identified as M10Q":"Not checked";
+#endif
+}
 bool gps_manager_orbit_enabled(){load_aid();return orbit_enabled;}
 const char* gps_manager_orbit_status(){load_aid();return orbit_state;}
 GpsOrbitStats gps_manager_orbit_stats(){

@@ -1,4 +1,5 @@
 #include "../../src/map_scope.h"
+#include "../../src/map_profile_config.h"
 #include "../../src/map_spatial_index.h"
 #include "../../src/map_archive.h"
 #include "../../src/storage_manager.h"
@@ -85,5 +86,21 @@ int main(){
     {auto f=SD.open("/maps/mapsdata/Waypoints/Hike.csv",FILE_WRITE);CHECK(bool(f));f.print("001,35,-80\n");f.close();}
     CHECK(set_collection(tracks,"/maps/mapsdata/Waypoints/Hike.csv",true));
     {StorageAccess access;CHECK(bool(access));CHECK(list_folders("/maps/mapsdata/Waypoints",0,page));bool found=false;for(unsigned i=0;i<page.count;++i)found|=page.files[i]&&!std::strcmp(page.names[i],"Hike.csv");CHECK(found);CHECK(scan_scope(tracks,cat));for(unsigned i=0;i<cat.count;++i)CHECK(!in_folder(cat.layers[i].path,"/maps/mapsdata/Waypoints"));}
+    // Recovery is flash-only, keeps other collections, rules, provider settings
+    // and named profiles intact, and never removes GPX or waypoint files.
+    MapProfileConfig config;config.zoom=1;tracks.basemap=BasemapPreference::Hybrid;
+    CHECK(apply_full_map_profile(tracks,rules,config));
+    storage_media_removed();sim::hardware.sd_ready=false;
+    CHECK(recover_map_collections(false)&&load_map_settings(restored_scope,restored));
+    CHECK(collection_count(restored_scope)==2&&collection_selected(restored_scope,map_data_root)&&collection_selected(restored_scope,"/maps/mapsdata/Waypoints/Hike.csv"));
+    CHECK(restored_scope.basemap==BasemapPreference::Hybrid&&layer_rule(restored,layer.path).opacity==60);
+    MapProfileConfig active;CHECK(load_active_profile_config(active)&&active.zoom==1);
+    CHECK(recover_map_collections(true)&&load_scope(restored_scope)&&!collection_count(restored_scope));
+    CHECK(load_active_profile_config(active)&&active.zoom==1&&map_profile_name(1,name,sizeof(name)));
+    sim::hardware.sd_ready=true;CHECK(SD.exists("/maps/mapsdata/Tracks/test.gpx")&&SD.exists("/maps/mapsdata/Waypoints/Hike.csv"));
+    Scope only;clear_collections(only);CHECK(set_collection(only,track_data_root,true));
+    CHECK(remove_collections_under(only,track_data_root)&&valid_scope(only)&&!collection_count(only));
+    CHECK(set_collection(only,track_data_root,true)&&set_collection(only,"/maps/mapsdata/TracksBackup",true)&&set_collection(only,"/maps/mapsdata/Tracks/test.gpx",true));
+    CHECK(remove_collections_under(only,track_data_root)&&valid_scope(only)&&collection_count(only)==1&&collection_selected(only,"/maps/mapsdata/TracksBackup"));
     return 0;
 }

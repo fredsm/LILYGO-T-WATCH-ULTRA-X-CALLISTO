@@ -11,6 +11,7 @@
 #include "lora_screen.h"
 #include "diagnostics_screen.h"
 #include "crash_history.h"
+#include "map_scope.h"
 #include "screen_owner.h"
 #include "layout_config.h"
 #include "power_manager.h"
@@ -54,6 +55,7 @@ lv_obj_t *motion_screen=nullptr,*motion_live=nullptr,*motion_action=nullptr,*cyc
 lv_obj_t *trial_state=nullptr, *trial_action=nullptr, *trial_message=nullptr;
 lv_obj_t *trial_results[2]={};
 void render_crashes(bool confirm=false);
+void render_map_recovery(int mode=0);
 void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
 
 lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
@@ -596,12 +598,30 @@ bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;
 bool diagnostics_screen_back(){if((motion_screen&&lv_screen_active()==motion_screen)||(log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
 
 namespace {
+void render_map_recovery(int mode){
+    lv_obj_clean(crash_screen);
+    auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),48);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
+    label(crash_screen,"MAPS RECOVERY",true);
+    label(crash_screen,"No SD required. Changes collection selection only; files and saved profiles are not deleted.");
+    if(mode==1||mode==2){
+        label(crash_screen,mode==1?"Deselect recorded track collections?":"Deselect all active collections?");
+        if(mode==1)button("Confirm",[](lv_event_t*){render_map_recovery(maps::recover_map_collections(false)?3:4);});
+        else button("Confirm",[](lv_event_t*){render_map_recovery(maps::recover_map_collections(true)?3:4);});
+    }else if(mode==3){label(crash_screen,"Selection updated. Restart the watch before reopening Maps.");}
+    else if(mode==4){label(crash_screen,"Could not change selection safely. Settings left unchanged.");}
+    else{
+        button("Deselect Tracks",[](lv_event_t*){render_map_recovery(1);});
+        button("Deselect all collections",[](lv_event_t*){render_map_recovery(2);});
+    }
+    button("Back to Crash History",[](lv_event_t*){render_crashes();});
+}
 void render_crashes(bool confirm){
     lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
     lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);lv_obj_set_style_pad_hor(crash_screen,30,0);lv_obj_set_style_pad_row(crash_screen,12,0);
     lv_obj_set_flex_flow(crash_screen,LV_FLEX_FLOW_COLUMN);
     auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),44);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
     label(crash_screen,"CRASH HISTORY",true);button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
+    if(!confirm)button("Maps recovery",[](lv_event_t*){render_map_recovery();});
     if(!crash_history_saved())label(crash_screen,"Internal flash write failed; latest report may be RAM only.");
     if(confirm){label(crash_screen,"Delete all stored crash reports?");button("Confirm clear",[](lv_event_t*){crash_history_clear();render_crashes();});button("Cancel",[](lv_event_t*){render_crashes();});return;}
     if(!crash_history_count())label(crash_screen,"No recorded abnormal resets.");

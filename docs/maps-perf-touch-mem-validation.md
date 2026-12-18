@@ -115,3 +115,20 @@ enabled. Regression baseline 3eb979d had green addon-contracts workflow; these
 new changes require a fresh build. Local desktop PMTiles/OSM conversion tests
 can run independently. No physical watch acceptance or performance gain is
 claimed until measurements are recorded.
+
+## Recovery after a Maps initialization panic
+
+The storage owner initializes folders at mount or on explicit SD Manager
+request; opening Maps no longer repeats that repair. The viewer starts the
+index only after initial UI construction. Track/waypoint collection selections
+are excluded from the basemap index, and an empty track collection needs no
+published overlay geometry buffer.
+
+- From Diagnostics → Crash History → Maps recovery, confirm **Deselect Tracks**
+  with SD unavailable. Reboot, mount SD, open Maps and verify other selections
+  and provider settings remain. Confirm no GPX or waypoint files were removed.
+- If necessary, repeat with **Deselect all collections**. Re-select a known
+  working basemap first, then an empty Tracks folder, then a small valid GPX.
+- Reopen after removal of the last GPX while its parent collection is selected.
+  Check Diagnostics for a panic, and verify clean SD eject/remount. Record the
+  UI and storage breadcrumbs and UI stack high-water mark if a panic recurs.

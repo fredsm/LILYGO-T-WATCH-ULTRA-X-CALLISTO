@@ -145,8 +145,11 @@ static void refresh_details(){
     lv_label_set_text_fmt(orbit_diagnostics,"Prediction: %s%s\nUsable orbits: %s\nPrior session: %s | Matched: %s",
         orbit.activity,orbit.waiting?" (waiting)":"",counts[0],counts[1],counts[2]);
     lv_label_set_text_fmt(aid_label,"Offline aid: %s",gps_manager_aiding_enabled()?"ON":"OFF");
-    lv_label_set_text_fmt(details_stats,"Receiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nOffline aid: %s",
-        (unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
+    const auto power=gps_manager_power_stats();
+    char nav_ready[24]="--";
+    if(power.session_ready)snprintf(nav_ready,sizeof(nav_ready),"%.1f s",power.last_fix_ms/1000.0);
+    lv_label_set_text_fmt(details_stats,"Receiver: %s\nNavigation ready: %s\nReceiver uptime: %lu s\nUART bytes: %lu / NMEA: %lu\nBacklog peak: %lu / Saturated: %lu\nNMEA checksum errors: %lu\nParser: %s\nOffline aid: %s",
+        gps_manager_receiver_status(),nav_ready,(unsigned long)(d.uptime_ms/1000),(unsigned long)stats.bytes,(unsigned long)stats.sentences,
         (unsigned long)stats.backlog_peak,(unsigned long)stats.saturated_reads,(unsigned long)d.checksum_errors,stats.worker?"Worker":"UI fallback",gps_manager_aiding_status());
     for(unsigned i=0;i<GpsDetails::max_signals;++i){
         if(!gps_manager_powered()||i>=d.signal_count){lv_obj_add_flag(signal_rows[i],LV_OBJ_FLAG_HIDDEN);continue;}

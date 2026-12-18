@@ -376,6 +376,35 @@ Live snapshots include receiver GGA quality, GSA dimension, HDOP and GST horizon
 ## GPS-F6 receiver assistance (experimental)
 The Ultra documentation identifies u-blox MIA-M10Q. Pinned LilyGoLib b3df890 maps main GNSS power to BLDO1 and backup to LDO1/VRTC; POWER_GPS toggles BLDO1, not the backup rail. Actual backup retention across sleep/shutdown requires measurement. GPS Details offers Offline aid, enabled by default unless the user saved Off. On a new powered session, after one second and with an owner, the manager attempts one bounded MGA-INI UTC frame only for the model identified by LilyGoLib, using a GPS/NTP sync no older than six hours and 30 s uncertainty. It optionally sends a position hint from enabled GPS history no older than 15 minutes with a conservative uncertainty estimate of 1 km plus 100 m per second of age. If synchronized UTC or UART capacity is unavailable before transmission, the manager checks again at one-second intervals during the first ten seconds. It never repeats a partially sent frame. No network, reset, config writes or additional lease. UART sends are unconfirmed, not evidence of receiver acceptance. No host ephemeris export/import or online orbit download yet. Compare first fix and navigation-ready time over at least five trials each: retained session, short main-rail off, long off, aid off/on, same sky view. Never call a rail cycle a cold start without verifying backup data loss. Check OFF, lock and deep sleep; compare current draw and fix quality. References: LilyGoLib b3df890 src/GPS.cpp and src/LilyGoWatchUltra.cpp; u-blox M10 SPG interface description UBX-MGA-INI; MIA-M10Q integration manual UBX-21028173.
 
+## AGA-A / AGA-B: bounded receiver assistance transport
+
+The earlier GPS-F6 time and position delivery is superseded by one bounded
+MGA transaction at a time. The LilyGoLib model is checked once per new
+receiver session before writing M10-specific commands. Enable
+CFG-NAVSPG-ACKAIDING in the live RAM layer (0x10110025), then send local UTC
+and optional recent LLH frames through the existing GPS UART mutex. No
+reset, receiver flash writes, or additional task/radio lease. RAM configuration
+transactions are kept separate from autonomous-orbit readback. A data ACK is
+matched to the current physical session, transaction, MGA message ID and
+first four payload bytes; the streaming parser checks frame length,
+checksum, version and result without allocating space for unrelated UBX
+frames. A successful ACK confirms acceptance, not whether aiding was used
+for a fix. A missing ACK is explicitly unconfirmed. A negative time ACK
+stops this attempt; a partially transmitted frame is never replayed.
+The position hint gets independent UART admission retries. Each ACK wait
+is at most two seconds and the entire startup attempt is capped at 15s;
+fix acquisition continues in parallel. GPS Off/session end cancels the
+transaction. Time still requires a GPS/NTP sync in this boot, now within
+24 hours, with a conservative uncertainty increasing from 30s by 1s per
+1000s elapsed; stale or manual time is not sent. Position still requires
+opted-in history and an age below 15 minutes. GPS Details separates receiver
+TTFF and time to first navigation-ready fix (one-second sampling).
+
+References: u-blox M10 SPG 5.10 interface description UBX-21035062,
+UBX-MGA-ACK-DATA0 and CFG-NAVSPG-ACKAIDING. Added simulator protocol vectors
+for matching, corrupt, stale, embedded and rejected acknowledgments. No
+internet/provider changes yet. CI and watch validation pending.
+
 ## PM9 autonomous orbit prediction
 
 **GPS Details > Orbit prediction** controls AssistNow Autonomous on identified

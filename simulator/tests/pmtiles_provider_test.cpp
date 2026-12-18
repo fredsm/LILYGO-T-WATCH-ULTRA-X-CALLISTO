@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #define CHECK(e) do{if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
 using namespace maps;
 static const uint8_t png[]={
@@ -399,6 +400,13 @@ int main(){
     CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen));
     CHECK(request_tile({5,16,16},gen)&&storage_sim_pump()&&poll_tile(result));
     CHECK(result.status==TileStatus::Ready&&result.pixels);std::free(result.pixels);
+    release_scope_index();scope_index_maintenance();
+    // No basemap collections: a selected empty Tracks folder must be a
+    // successful empty spatial index, without repairing the SD tree on open.
+    Scope track_only;clear_collections(track_only);CHECK(set_collection(track_only,track_data_root,true));
+    auto* track_rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));CHECK(track_rules);
+    new(track_rules) LayerRules{};CHECK(save_map_settings(track_only,*track_rules));std::free(track_rules);
+    CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen)&&!meta.zoom_levels);
     release_scope_index();scope_index_maintenance();
     storage_sim_defer(false);return 0;
 }

@@ -66,6 +66,12 @@ int main(){
     overlay_cancel();CHECK(!overlay_scene());
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
     CHECK(overlay_scene()->files==3&&overlay_scene()->choice_count==4);
+    // A selected Tracks folder remains valid after its files are deleted.
+    Scope empty;clear_collections(empty);CHECK(set_collection(empty,track_data_root,true));
+    CHECK(save_map_settings(empty,rules));
+    overlay_cancel();CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
+    CHECK(!overlay_scene()&&!overlay_pending());
+    CHECK(save_map_settings(scope,rules));
     CHECK(!save_overlay_visibility(serial,enabled,4));
     overlay_cancel();
     CHECK(overlay_request(gen));overlay_cancel();CHECK(storage_sim_pump());CHECK(!overlay_poll()&&!overlay_scene()&&!overlay_pending());

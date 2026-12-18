@@ -144,6 +144,7 @@ static bool scoped_metadata_wait=false,scoped_metadata_error=false;
 static unsigned loaded_tiles=0;
 static lv_obj_t* overlay_layer=nullptr;
 static bool overlay_requested=false;
+static bool opening_map=false;
 static uint32_t overlay_generation=0;
 static int selected_route=-1;
 static bool reverse_route=false;
@@ -620,7 +621,7 @@ static bool detect_zooms(){
     scoped_metadata_wait=false;scoped_metadata_error=false;
     if(media_available&&selected&&!maps::scope_index_paused()&&!maps::scope_index_metadata(meta,media_generation)){
         scoped_metadata_error=maps::scope_index_failed(media_generation);
-        if(!scoped_metadata_error){maps::request_scope_index(media_generation);scoped_metadata_wait=!maps::scope_index_metadata(meta,media_generation);scoped_metadata_error=maps::scope_index_failed(media_generation);if(scoped_metadata_error)scoped_metadata_wait=false;}
+        if(!scoped_metadata_error){if(!opening_map)maps::request_scope_index(media_generation);scoped_metadata_wait=!maps::scope_index_metadata(meta,media_generation);scoped_metadata_error=maps::scope_index_failed(media_generation);if(scoped_metadata_error)scoped_metadata_wait=false;}
     }
     maps::OnlineConfig online,second;maps::load_online_config(online);second.selected=0;
     maps::load_scope(scope);bool raster=scope.basemap!=maps::BasemapPreference::VectorOnly&&scope.basemap!=maps::BasemapPreference::None;
@@ -1008,7 +1009,7 @@ static void overlay_tick(){
     if(overlay_generation!=stats.media_generation||(!stats.accepting&&overlay_requested)){
         route_reset();maps::overlay_cancel();overlay_requested=false;overlay_generation=stats.media_generation;if(overlay_layer)lv_obj_invalidate(overlay_layer);
     }
-    if(!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&media_available&&!maps::scope_index_paused()&&!scoped_metadata_wait&&!scoped_metadata_error&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
+    if(!opening_map&&!crash_maps_blocked()&&!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&media_available&&!maps::scope_index_paused()&&!scoped_metadata_wait&&!scoped_metadata_error&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
         overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);if(!overlay_requested)overlay_retry_at=millis()+2000;
     }
 }
@@ -1026,9 +1027,11 @@ static void refresh(bool force)
     if(stats.media_generation!=media_generation||ready!=media_available||(online_configured&&online_policy_ready!=online_allowed_now())){
         media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
     }
+    if(opening_map)crash_stage(CrashLane::UI,"Initialize map layers");
     overlay_tick();
     update_live_track();update_waypoint_layer();
     if(overlay_choices)update_overlay_choices();
+    if(opening_map)crash_stage(CrashLane::UI,"Resolve map position");
     const auto fix=gps_manager_fix();
     const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
         !s_manual_pan && !service_session && !observation_origin && !history_origin);
@@ -1050,6 +1053,7 @@ static void refresh(bool force)
 
     }
 
+    if(opening_map)crash_stage(CrashLane::UI,"Initialize map viewport");
     lat=map_geometry::clamp_lat(lat);lon=map_geometry::wrap_lon(lon);
     if (force || s_zoom != s_last_zoom || !map_geometry::same_view_pixel(map_geometry::project({lat,lon},s_zoom),map_geometry::project({s_last_lat,s_last_lon},s_zoom))) {
         s_last_lat  = lat;
@@ -1108,6 +1112,7 @@ static void refresh(bool force)
     // the current view centre (lat/lon, which is GPS or manual-pan
     // depending on s_manual_pan), so peer dots track pan and zoom
     // without any extra work.
+    if(opening_map)crash_stage(CrashLane::UI,"Initialize map markers");
     render_peer_nodes(lat, lon);
     render_car(lat, lon);
     render_navigation({lat,lon},fix,has_live);
@@ -1800,7 +1805,8 @@ static void clear_waypoint_layer(){
 }
 static void update_waypoint_layer(){
     const auto sd=storage_stats();
-    if((!show_waypoints&&!show_live_waypoints)||!tool_policy_enabled("tool:gps/waypoints")||!sd.accepting||power_screen_off()||power_screen_locked()){clear_waypoint_layer();return;}
+    if(crash_maps_blocked()||(!show_waypoints&&!show_live_waypoints)||!tool_policy_enabled("tool:gps/waypoints")||!sd.accepting||power_screen_off()||power_screen_locked()){clear_waypoint_layer();return;}
+    if(opening_map||scoped_metadata_wait)return;
     const char* active=waypoints::active();const auto epoch=vault::session_epoch(),revision=waypoints::revision(),source=maps::map_source_revision();
     if(waypoint_loaded&&waypoint_epoch==epoch&&waypoint_media==sd.media_generation&&waypoint_revision==revision&&waypoint_source_revision==source)return;
     clear_waypoint_layer();waypoint_epoch=epoch;waypoint_media=sd.media_generation;waypoint_revision=revision;waypoint_source_revision=source;
@@ -2254,6 +2260,7 @@ void map_screen_create()
 
 static void show_map()
 {
+    opening_map=true;
     crash_mark(CrashLane::UI,"tool:gps/map","Map Viewer","Open Maps");
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
@@ -2264,7 +2271,7 @@ static void show_map()
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;
     // Refresh from the central GPS snapshot/history even without a live fix.
     crash_stage(CrashLane::UI,"Initial map render");refresh(true);
-    lv_scr_load(map_screen);crash_stage(CrashLane::UI,"Ready");
+    lv_scr_load(map_screen);opening_map=false;crash_stage(CrashLane::UI,"Ready");
 }
 
 bool map_screen_guidance_active(){

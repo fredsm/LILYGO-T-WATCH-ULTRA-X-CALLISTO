@@ -84,6 +84,48 @@ constexpr bool orbit_vectors(){
     return result==Reply::On;
 }
 static_assert(orbit_vectors(),"M10 orbit configuration and readback");
+template<unsigned N>
+void ubx_checksum(uint8_t (&frame)[N]){
+    uint8_t a=0,b=0;for(unsigned i=2;i<N-2;++i){a+=frame[i];b+=a;}
+    frame[N-2]=a;frame[N-1]=b;
+}
+void aid_ack_vectors(const uint8_t (&timeAid)[32],const uint8_t (&posAid)[28]){
+    using namespace gps_aiding;
+    uint8_t cfg[17];enable_ack_frame(cfg);
+    const uint8_t key[]={0x25,0,0x11,0x10};
+    CHECK(cfg[2]==6&&cfg[3]==0x8a&&cfg[4]==9&&cfg[7]==1&&cfg[14]==1);
+    CHECK(!memcmp(cfg+10,key,sizeof(key)));
+    const uint8_t cfg_a=cfg[15],cfg_b=cfg[16];ubx_checksum(cfg);
+    CHECK(cfg_a==cfg[15]&&cfg_b==cfg[16]);
+    Signature timeSig,posSig;
+    CHECK(signature(timeAid,sizeof(timeAid),timeSig)&&signature(posAid,sizeof(posAid),posSig));
+    CHECK(!(timeSig==posSig)&&timeSig.id==0x40&&timeSig.start[0]==0x10&&posSig.start[0]==1);
+    uint8_t raw[16]={0xb5,0x62,0x13,0x60,8,0,1,0,0,0x40,0x10,0,0,0x80};
+    ubx_checksum(raw);
+    AckDecoder decoder;Ack ack;
+    auto feed=[&](const uint8_t* bytes,unsigned size,uint32_t at){
+        unsigned count=0;
+        for(unsigned i=0;i<size;++i)if(decoder.feed(bytes[i],at,ack))++count;
+        return count;
+    };
+    CHECK(!feed(raw,8,10));CHECK(feed(raw+8,8,20)==1);
+    CHECK(ack.result==Result::Accepted&&ack.message==timeSig&&ack.reason==0);
+    CHECK(!(ack.message==posSig));
+    raw[6]=0;raw[8]=5;ubx_checksum(raw);
+    CHECK(feed(raw,sizeof(raw),30)==1&&ack.result==Result::Rejected&&ack.reason==5);
+    raw[15]^=1;CHECK(!feed(raw,sizeof(raw),40));raw[15]^=1;
+    // A complete ACK inside an unrelated UBX payload must not be interpreted.
+    uint8_t outer[24]={0xb5,0x62,1,0x34,16,0};
+    memcpy(outer+6,raw,sizeof(raw));ubx_checksum(outer);
+    CHECK(!feed(outer,sizeof(outer),50));
+    CHECK(!feed(raw,8,60));CHECK(!feed(raw+8,8,1000)); // stale input
+    CHECK(feed(raw,sizeof(raw),1010)==1);
+    raw[7]=1;ubx_checksum(raw);CHECK(!feed(raw,sizeof(raw),1020)); // unknown version
+    uint8_t invalid[32];memcpy(invalid,timeAid,sizeof(invalid));invalid[15]^=1;
+    CHECK(!signature(invalid,sizeof(invalid),timeSig));
+    CHECK(!signature(timeAid,sizeof(timeAid)-1,timeSig));
+    CHECK(!signature(cfg,sizeof(cfg),timeSig));
+}
 int main(){
     CHECK(orbit_vectors());
     tm utc{};utc.tm_year=126;utc.tm_mon=11;utc.tm_mday=15;uint8_t timeAid[32],posAid[28];
@@ -95,6 +137,10 @@ int main(){
     for(auto p:{timeAid,posAid}){unsigned n=p[4];uint8_t a=0,b=0;for(unsigned i=2;i<n+6;++i){a+=p[i];b+=a;}CHECK(p[n+6]==a&&p[n+7]==b);}
     CHECK(!gps_aiding::position_frame(91,0,posAid));CHECK(!gps_aiding::recent_sync(-1,true)&&!gps_aiding::recent_sync(0,false)&&gps_aiding::recent_sync(60,true));
     CHECK(gps_aiding::recent_position(1800000900,1800000000)&&!gps_aiding::recent_position(1800000901,1800000000));
+    aid_ack_vectors(timeAid,posAid);
+    CHECK(gps_aiding::recent_sync(86400,true)&&!gps_aiding::recent_sync(86401,true));
+    CHECK(gps_aiding::time_uncertainty(0)==30&&gps_aiding::time_uncertainty(86400)==116);
+    CHECK(gps_aiding::time_frame(utc,timeAid,116)&&timeAid[22]==116&&timeAid[23]==0);
     uint8_t h[44];
     auto word=[&](int off){return uint32_t(h[off]) | uint32_t(h[off+1])<<8 |
         uint32_t(h[off+2])<<16 | uint32_t(h[off+3])<<24;};
