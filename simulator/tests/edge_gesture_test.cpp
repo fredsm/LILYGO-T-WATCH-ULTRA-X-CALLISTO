@@ -5,12 +5,14 @@ int main(){
     EdgeGesture g;
     using D=EdgeGesture::Direction;
     g.begin(205,10,410,502);
+    CHECK(!g.bottom_candidate());
     CHECK(!g.move(205,20));CHECK(g.move(205,30));
     CHECK(!g.move(205,90));CHECK(g.finish()==D::Down);
     // Home gesture: exactly 26 px starting band, 24 px capture, 75 px
     // completion and vertical-to-horizontal ratio of at least 2:1.
     g.begin(205,491,410,502);
-    CHECK(!g.move(205,468));CHECK(g.move(205,467));
+    CHECK(g.bottom_candidate());CHECK(!g.move(205,468));CHECK(g.bottom_candidate());
+    CHECK(g.move(205,467));CHECK(g.bottom_candidate());
     CHECK(!g.move(205,417));CHECK(g.finish()==D::None); // 74 px
     g.begin(205,491,410,502);CHECK(g.move(205,467));CHECK(!g.move(205,416));CHECK(g.finish()==D::Up);
     g.begin(85,476,410,502);CHECK(g.candidate());CHECK(g.move(99,401));CHECK(g.finish()==D::Up);
@@ -23,7 +25,7 @@ int main(){
     g.begin(359,491,410,502);CHECK(!g.candidate());CHECK(!g.move(359,390));CHECK(g.finish()==D::None);
     g.begin(205,491,410,502);CHECK(g.move(217,467));CHECK(!g.move(245,411));CHECK(g.finish()==D::Up);
     g.begin(205,491,410,502);CHECK(g.move(217,467));CHECK(!g.move(246,411));CHECK(g.finish()==D::None);
-    g.begin(205,491,410,502);CHECK(!g.move(242,467));CHECK(!g.candidate());
+    g.begin(205,491,410,502);CHECK(!g.move(242,467));CHECK(!g.candidate()&&!g.bottom_candidate());
     // Ordinary content scrolling and corner contacts are not system gestures.
     g.begin(205,400,410,502);CHECK(!g.move(205,280));CHECK(g.finish()==D::None);
     g.begin(55,12,410,502);CHECK(!g.move(55,120));CHECK(g.finish()==D::None);

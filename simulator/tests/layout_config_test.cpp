@@ -299,6 +299,8 @@ int main(){
     struct GridCase {const char* value;unsigned columns,rows;};
     const GridCase grids[]={{"2x2",2,2},{"3x2",2,3},{"3x3",3,3},{"4x3",3,4},{"4x4",4,4}};
     int previous_art_scale=256;
+    const int expected_scales[]={224,160,144,112,96};
+    unsigned grid_index=0;
     for(const auto& g:grids){
         const auto profile=std::string("shortcuts.grid=")+g.value;
         CHECK(parse(profile.c_str(),new_tool));
@@ -306,7 +308,7 @@ int main(){
         CHECK(layout_shortcut_rows(new_tool.shortcut_grid)==g.rows);
         CHECK(!strcmp(layout_shortcut_grid_name(new_tool.shortcut_grid),g.value));
         const int scale=layout_shortcut_art_scale(new_tool.shortcut_grid);
-        CHECK(scale<previous_art_scale);previous_art_scale=scale;
+        CHECK(scale==expected_scales[grid_index++]&&scale<previous_art_scale);previous_art_scale=scale;
     }
     CHECK(!parse("shortcuts.grid=2x3",new_tool));
     CHECK(!parse("shortcuts.grid=5x5",new_tool));

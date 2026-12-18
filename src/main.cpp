@@ -1478,7 +1478,7 @@ void panel_screen_button(char button){
 // A global edge gesture uses the same cleanup paths as a long Back press.
 static bool navigation_edge_action(EdgeAction action){
     if(quick_controls_screen_is_active()){
-        if(action==EdgeAction::Home)quick_controls_dismiss_swipe();
+        if(action==EdgeAction::Home)quick_controls_dismiss();
         return true; // handled here; no retry or extra navigation
     }
     if(action==EdgeAction::QuickControls){

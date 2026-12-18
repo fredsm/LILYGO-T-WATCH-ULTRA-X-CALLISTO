@@ -43,6 +43,9 @@ public:
         return false;
     }
     bool candidate() const {return !panel && direction!=Direction::None;}
+    // True while a bottom-edge contact is undecided or already captured.
+    // Once rejected, the tool owns the remainder of the contact.
+    bool bottom_candidate() const {return !panel && direction==Direction::Up;}
     Direction finish(){
         auto result=captured&&qualifies&&(!panel||direction==Direction::Up)?direction:Direction::None;
         reset();return result;

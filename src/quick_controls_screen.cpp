@@ -4,7 +4,6 @@
 #include "layout_config.h"
 #include "pin_lock_screen.h"
 #include "battery_footer.h"
-#include "power_manager.h"
 #include <LilyGoLib.h>
 #include <esp_bt.h>
 #include <esp_wifi.h>
@@ -30,47 +29,9 @@ constexpr int tile_width=160, tile_height=88, tile_row_pitch=100;
 constexpr int tile_left=35, tile_column_pitch=180, tile_top=76;
 constexpr int action_top=380, action_height=60;
 lv_obj_t* quick=nullptr;
-lv_obj_t* clip=nullptr;
-lv_timer_t* close_timer=nullptr;
-uint32_t close_started=0;
-constexpr uint32_t close_duration_ms=100, close_interval_ms=16;
 lv_obj_t* quick_root=nullptr;
 lv_obj_t* covered=nullptr;
 bool (*exit_to_home)()=nullptr;
-lv_obj_t* panel_container(){return clip?clip:quick;}
-void cancel_close(){
-    if(close_timer){lv_timer_delete(close_timer);close_timer=nullptr;}
-    close_started=0;
-}
-void restore_clip(){if(clip)lv_obj_set_height(clip,LV_PCT(100));}
-void close_tick(lv_timer_t*){
-    const uint32_t elapsed=lv_tick_elaps(close_started);
-    if(!covered||lv_screen_active()!=covered||power_screen_off()||power_screen_locked()||
-       power_is_asleep()||power_shutting_down()||pin_lock_active()||elapsed>=close_duration_ms){
-        quick_controls_dismiss();return;
-    }
-    // The content keeps its original full-screen geometry. Only its parent's
-    // bottom clipping edge moves; the already-loaded screen underneath is fixed.
-    auto* display=lv_obj_get_display(clip);
-    const int height=lv_display_get_vertical_resolution(display);
-    const int remaining=height*(close_duration_ms-elapsed)/close_duration_ms;
-    lv_obj_update_layout(clip);
-    const int previous=lv_obj_get_height(clip);
-    if(remaining>=previous)return;
-    // Resizing a stationary clip normally invalidates its old full area.
-    // Only its newly uncovered strip changes pixels. Complete the layout
-    // synchronously with invalidation suppressed, then redraw that strip.
-    const bool enabled=lv_display_is_invalidation_enabled(display);
-    if(enabled)lv_display_enable_invalidation(display,false);
-    lv_obj_set_height(clip,remaining);
-    lv_obj_update_layout(clip);
-    if(enabled){
-        lv_display_enable_invalidation(display,true);
-        const lv_area_t strip={0,remaining,lv_display_get_horizontal_resolution(display)-1,previous-1};
-        lv_obj_invalidate_area(covered,&strip);
-    }
-    main_loop_request_lvgl_priority(8);
-}
 void covered_unloading(lv_event_t*){
     quick_controls_dismiss();
 }
@@ -160,17 +121,8 @@ void quick_controls_screen_create(){
     lv_obj_clear_flag(quick_root,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(quick_root,0,0);
     lv_obj_set_style_border_width(quick_root,0,0);
-    // Fixed content inside a transparent clip, used only for swipe dismissal.
-    // If the extra object cannot be allocated, retain immediate dismissal.
-    clip=lv_obj_create(quick_root);
-    if(clip){
-        lv_obj_remove_style_all(clip);
-        lv_obj_set_size(clip,LV_PCT(100),LV_PCT(100));
-        lv_obj_clear_flag(clip,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_OVERFLOW_VISIBLE));
-        lv_obj_set_pos(clip,0,0);
-    }
-    quick=lv_obj_create(clip?clip:quick_root);
-    lv_obj_set_size(quick,LV_PCT(100),lv_display_get_vertical_resolution(lv_obj_get_display(quick_root)));
+    quick=lv_obj_create(quick_root);
+    lv_obj_set_size(quick,LV_PCT(100),LV_PCT(100));
     lv_obj_add_flag(quick,LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(quick,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_clear_flag(quick,LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -271,40 +223,20 @@ void quick_controls_overlay_show(bool (*return_home)()){
     covered=lv_screen_active();
     exit_to_home=return_home;
     lv_obj_add_event_cb(covered,covered_unloading,LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    lv_obj_set_parent(panel_container(),lv_display_get_layer_top(lv_obj_get_display(covered)));
-    lv_obj_set_pos(panel_container(),0,0);
+    lv_obj_set_parent(quick,lv_display_get_layer_top(lv_obj_get_display(covered)));
+    lv_obj_set_pos(quick,0,0);
 }
 bool quick_controls_screen_is_active(){
     return covered || (quick_root && lv_screen_active()==quick_root);
 }
-bool quick_controls_closing(){return close_timer!=nullptr;}
-void quick_controls_dismiss_swipe(){
-    if(!quick_controls_screen_is_active()||close_timer)return;
-    if(!clip){quick_controls_dismiss();return;}
-    close_timer=lv_timer_create(close_tick,close_interval_ms,nullptr);
-    if(!close_timer){quick_controls_dismiss();return;}
-    if(!covered){
-        // The Home entry uses a standalone screen. Reveal the actual watch
-        // face under the existing panel without constructing a second view.
-        lv_obj_set_parent(clip,lv_display_get_layer_top(lv_obj_get_display(quick_root)));
-        lv_obj_set_pos(clip,0,0);
-        clock_screen_show();
-        covered=lv_screen_active();
-        lv_obj_add_event_cb(covered,covered_unloading,LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    }
-    close_started=lv_tick_get();
-    lv_timer_reset(close_timer);
-    main_loop_request_lvgl_priority(8);
-}
 bool quick_controls_dismiss(){
-    cancel_close();
     if(covered){
         lv_obj_remove_event_cb_with_user_data(covered,covered_unloading,nullptr);
         covered=nullptr;
         exit_to_home=nullptr;
-        lv_obj_set_parent(panel_container(),quick_root);
-        lv_obj_set_pos(panel_container(),0,0);
-        restore_clip();
+        lv_obj_set_parent(quick,quick_root);
+        lv_obj_set_pos(quick,0,0);
+        main_loop_request_lvgl_priority(8);
         return true;
     }
     if(!quick_controls_screen_is_active())return false;
@@ -312,7 +244,7 @@ bool quick_controls_dismiss(){
     return true;
 }
 void quick_controls_screen_refresh(){
-    if(!quick||close_timer)return;
+    if(!quick)return;
     battery.refresh();
     for(auto& c:controls){bool on=radio_control_powered(c.kind);
         if(c.kind==RadioKind::Wifi)refresh_wifi_network(on);

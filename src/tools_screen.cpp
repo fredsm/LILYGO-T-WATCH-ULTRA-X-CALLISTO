@@ -129,6 +129,7 @@ static void tile_icons_passthrough(lv_obj_t *obj)
 // the individual colored LVGL shapes, but build them at 5/8 scale, inside a
 // transparent canvas. This avoids full-tile transform layers and image copies.
 constexpr int ART_FULL_SCALE=160, ART_SMALL_SCALE=80; // LVGL 256 = 1x
+constexpr int ART_DENSE_SCALE=layout_shortcut_art_scale(ShortcutGrid::Grid4x4);
 static int art_scale=ART_FULL_SCALE;
 static constexpr int art_px_at(int value,int scale){
     return value>=0?(value*scale+128)/256:-((-value*scale+128)/256);
@@ -142,7 +143,7 @@ struct ArtScaleScope {
     ~ArtScaleScope(){art_scale=saved;}
 };
 static const lv_font_t* art_font(int pixels){
-    return pixels>=44?&lv_font_montserrat_48:pixels>=34?&lv_font_montserrat_36:
+    return pixels>=44?&lv_font_montserrat_48:pixels>=38?&lv_font_montserrat_40:pixels>=32?&lv_font_montserrat_36:
         pixels>=26?&lv_font_montserrat_28:pixels>=22?&lv_font_montserrat_24:
         pixels>=18?&lv_font_montserrat_20:pixels>=15?&lv_font_montserrat_16:&lv_font_montserrat_14;
 }
@@ -919,7 +920,9 @@ static void draw_time_icon(lv_obj_t* canvas){
         case layout_shortcut_art_scale(ShortcutGrid::Grid3x2):points=time_icon_hands<layout_shortcut_art_scale(ShortcutGrid::Grid3x2)>();break;
         case layout_shortcut_art_scale(ShortcutGrid::Grid3x3):points=time_icon_hands<layout_shortcut_art_scale(ShortcutGrid::Grid3x3)>();break;
         case layout_shortcut_art_scale(ShortcutGrid::Grid4x3):points=time_icon_hands<layout_shortcut_art_scale(ShortcutGrid::Grid4x3)>();break;
+        case ART_DENSE_SCALE:points=time_icon_hands<ART_DENSE_SCALE>();break;
         case ART_SMALL_SCALE:points=time_icon_hands<ART_SMALL_SCALE>();break;
+        case 64:points=time_icon_hands<64>();break;
     }
     auto* hand=lv_line_create(face);lv_line_set_points(hand,points,3);lv_obj_set_style_line_color(hand,lv_color_white(),0);
     lv_obj_set_style_line_width(hand,art_thickness(4),0);lv_obj_set_style_line_rounded(hand,true,0);
@@ -1118,37 +1121,46 @@ void compact_art(lv_obj_t* tile,const char* name,bool small,int custom_scale=0){
 }
 // One artwork catalog for Tools, Favorites and Recent Tools. Child tools
 // inherit their parent tool's artwork since they have no separate root tile.
-// A shared, bounded cache: only complex immutable root art, two native
+// A shared, bounded cache: only complex immutable root art, three native
 // sizes. No transformed bitmap, no network/SD data, no internal heap pixels.
 constexpr size_t art_cache_budget=768*1024;
-tool_art_cache::Entry* art_cache[TOOL_ROOT_COUNT][2]{};
-bool art_attempted[TOOL_ROOT_COUNT][2]{};
+// Only these eleven complex roots have cache entries. Indexing by the
+// complete tool catalog would waste static internal RAM for unused slots.
+constexpr unsigned art_cache_roots=11;
+tool_art_cache::Entry* art_cache[art_cache_roots][3]{};
+uint8_t art_attempted[art_cache_roots]{};
 size_t art_cache_bytes=0;
-bool cacheable_art(unsigned id){
+int art_cache_slot(int scale){return scale==ART_FULL_SCALE?0:scale==ART_SMALL_SCALE?1:scale==ART_DENSE_SCALE?2:-1;}
+int art_cache_index(unsigned id){
     switch(static_cast<ToolId>(id)){
-        case ToolId::Time:case ToolId::Scanner:case ToolId::WifiAudit:
-        case ToolId::Analyze:case ToolId::Wardriver:case ToolId::Mouse:
-        case ToolId::Sd:case ToolId::Pager:case ToolId::EspNow:
-        case ToolId::Mic:case ToolId::Panel:return true;
-        default:return false;
+        case ToolId::Time:return 0;case ToolId::Scanner:return 1;
+        case ToolId::WifiAudit:return 2;case ToolId::Analyze:return 3;
+        case ToolId::Wardriver:return 4;case ToolId::Mouse:return 5;
+        case ToolId::Sd:return 6;case ToolId::Pager:return 7;
+        case ToolId::EspNow:return 8;case ToolId::Mic:return 9;
+        case ToolId::Panel:return 10;default:return -1;
     }
 }
-bool try_cached_art(lv_obj_t* tile,unsigned id,bool small){
-    if(id>=TOOL_ROOT_COUNT||!cacheable_art(id))return false;
-    auto* entry=art_cache[id][small?1:0];
+bool cacheable_art(unsigned id){return id<TOOL_ROOT_COUNT&&art_cache_index(id)>=0;}
+bool try_cached_art(lv_obj_t* tile,unsigned id,int scale){
+    const int slot=art_cache_slot(scale);
+    if(slot<0||id>=TOOL_ROOT_COUNT||!cacheable_art(id))return false;
+    auto* entry=art_cache[art_cache_index(id)][slot];
     if(!entry)return false;
     tool_art_cache::image(tile,entry);return true;
 }
-bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
-    if(id>=TOOL_ROOT_COUNT||!cacheable_art(id)||lv_obj_get_child_count(tile)!=2||
+bool cache_tile_art(lv_obj_t* tile,unsigned id,int scale){
+    const int slot=art_cache_slot(scale);
+    if(slot<0||id>=TOOL_ROOT_COUNT||!cacheable_art(id)||lv_obj_get_child_count(tile)!=2||
        lv_obj_has_flag(tile,LV_OBJ_FLAG_HIDDEN))return false;
     auto* canvas=lv_obj_get_child(tile,1);
-    if(!canvas||!lv_obj_get_child_count(canvas))return false;
-    const unsigned size=small?1:0;
-    auto*& entry=art_cache[id][size];
+    if(!canvas||!lv_obj_get_child_count(canvas)||lv_obj_get_width(canvas)!=art_px_at(180,scale))return false;
+    const int index=art_cache_index(id);
+    auto*& entry=art_cache[index][slot];
     if(!entry){
-        if(art_attempted[id][size])return false;
-        art_attempted[id][size]=true;
+        const uint8_t bit=uint8_t(1u<<slot);
+        if(art_attempted[index]&bit)return false;
+        art_attempted[index]|=bit;
         entry=tool_art_cache::capture(canvas,art_cache_budget-art_cache_bytes,true);
         if(!entry)return true; // one attempted capture; never batch the next one
         art_cache_bytes+=entry->bytes;
@@ -1162,8 +1174,9 @@ bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
 void tool_art(lv_obj_t* tile,const char* name,bool small,int custom_scale){
     const unsigned id=unsigned(layout_tool_id(name));
     if(gps_tool_icon_create(tile,id,small))return;
-    if(!custom_scale&&try_cached_art(tile,id,small))return;
-    ArtScaleScope scale(custom_scale?custom_scale:small?ART_SMALL_SCALE:ART_FULL_SCALE);
+    const int native_scale=custom_scale?custom_scale:small?ART_SMALL_SCALE:ART_FULL_SCALE;
+    if(try_cached_art(tile,id,native_scale))return;
+    ArtScaleScope scale(native_scale);
     const char* green_symbol=nullptr;
     switch(static_cast<ToolId>(id)){
         case ToolId::Time: draw_time_icon(art_canvas(tile));break;
@@ -1207,7 +1220,7 @@ void tool_art(lv_obj_t* tile,const char* name,bool small,int custom_scale){
     tile_icons_passthrough(tile);
     // Mark only original immutable vector canvases. A later idle pass
     // replaces at most one, outside the LVGL input/navigation callback.
-    if(!custom_scale&&id<TOOL_ROOT_COUNT&&cacheable_art(id)&&lv_obj_get_child_count(tile)==2){
+    if(art_cache_slot(native_scale)>=0&&id<TOOL_ROOT_COUNT&&cacheable_art(id)&&lv_obj_get_child_count(tile)==2){
         auto* canvas=lv_obj_get_child(tile,1);
         if(canvas&&lv_obj_get_child_count(canvas))lv_obj_set_user_data(canvas,reinterpret_cast<void*>(uintptr_t(id+1)));
     }
@@ -1283,8 +1296,8 @@ void render_favorites(unsigned page){
     const unsigned capacity=columns*rows;
     // Same safe rectangle and inter-tile gaps as the original 4x4 layout.
     const int width=layout_shortcut_width(grid), height=layout_shortcut_height(grid);
-    const int scale=layout_shortcut_art_scale(grid);
-    const bool compact=scale==ART_SMALL_SCALE;
+    const int grid_scale=layout_shortcut_art_scale(grid);
+    const bool gps_compact=grid_scale==ART_DENSE_SCALE;
     unsigned first=page*capacity;
     for(unsigned i=first;i<visible_favorites.size()&&i<first+capacity;++i){
         const auto& entry=visible_favorites[i];
@@ -1303,17 +1316,26 @@ void render_favorites(unsigned page){
         lv_text_get_size(&caption_size,entry.name,caption_font,lv_obj_get_style_text_letter_space(label,LV_PART_MAIN),
             lv_obj_get_style_text_line_space(label,LV_PART_MAIN),width-4,LV_TEXT_FLAG_NONE);
         const int art_height=std::max(1,height-int(caption_size.y)-8);
-        auto* gps_icon=entry.catalog>=0?gps_tool_icon_create(tile,unsigned(entry.catalog),compact):nullptr;
+        // Very long captions may need an extra line on the dense layouts.
+        // Fit native artwork above them, without shrinking the card or text.
+        int scale=grid_scale;
+        if(art_px_at(130,scale)>art_height){
+            for(const int candidate:{224,160,144,112,96,80,64}){
+                if(candidate<=grid_scale&&(art_px_at(130,candidate)<=art_height||candidate==64)){
+                    scale=candidate;break;
+                }
+            }
+        }
+        auto* gps_icon=entry.catalog>=0?gps_tool_icon_create(tile,unsigned(entry.catalog),gps_compact):nullptr;
         if(gps_icon){
             // Reuse the existing immutable masks; size only the icon, not the tile.
-            if(!compact){
-                const int pixels=std::min(art_height,art_px_at(104,scale));
-                lv_image_set_scale(gps_icon,pixels*256/64);
-                lv_obj_align(gps_icon,LV_ALIGN_TOP_MID,0,(art_height-64)/2);
-            }
+            const int native_px=gps_compact?36:64;
+            const int pixels=std::min(art_height,art_px_at(104,scale));
+            lv_image_set_scale(gps_icon,std::max(1,pixels*256/native_px));
+            lv_obj_align(gps_icon,LV_ALIGN_TOP_MID,0,(art_height-native_px)/2);
             tile_icons_passthrough(tile);
         }else{
-            tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,compact,compact?0:scale);
+            tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,false,scale);
             // Leave the caption in its own bottom region; decorative artwork
             // is constructed at the grid's native scale, with no tile transform.
             const int offset=std::max(0,(art_height-art_px_at(140,scale))/2);
@@ -1366,11 +1388,11 @@ void add_choice(const char* ref,const char* name,bool selected){
 void tools_artwork_tick(){
     auto* active=lv_screen_active();
     lv_obj_t* parent=nullptr;
-    bool small=false;
+    int scale=ART_FULL_SCALE;
     if(active==tools_screen)parent=s_tools_grid;
-    else if(active==favorites_screen&&layout_shortcut_art_scale(layout_config().shortcut_grid)==ART_SMALL_SCALE){parent=active;small=true;}
-    else if(active==recent_screen){parent=active;small=true;}
-    if(!parent||ui_scroll_busy())return;
+    else if(active==favorites_screen){parent=active;scale=layout_shortcut_art_scale(layout_config().shortcut_grid);}
+    else if(active==recent_screen){parent=active;scale=ART_SMALL_SCALE;}
+    if(!parent||art_cache_slot(scale)<0||ui_scroll_busy())return;
     static uint32_t last=0;
     const auto now=lv_tick_get();
     if(uint32_t(now-last)<120)return;
@@ -1381,7 +1403,7 @@ void tools_artwork_tick(){
         auto* canvas=lv_obj_get_child(tile,1);
         if(!canvas||!lv_obj_get_child_count(canvas))continue;
         const auto key=reinterpret_cast<uintptr_t>(lv_obj_get_user_data(canvas));
-        if(key&&key<=TOOL_ROOT_COUNT&&cache_tile_art(tile,unsigned(key-1),small))break;
+        if(key&&key<=TOOL_ROOT_COUNT&&cache_tile_art(tile,unsigned(key-1),scale))break;
     }
 }
 void settings_screen_launch(){

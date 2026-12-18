@@ -30,9 +30,10 @@ bool (*navigate_action)(EdgeAction)=nullptr;
 EdgeGesture gesture;
 EdgeAction pending=EdgeAction::None;
 bool down=false, dispatched=false;
-bool closing_contact=false;
 bool stack_candidate=false,stack_swipe=false,stack_left=false,stack_pending=false;
 lv_point_t stack_start{};
+lv_point_t bottom_origin{}; // raw coordinates, before display rotation
+bool bottom_moved=false;
 uint32_t pending_at=0,retry_at=0;
 
 bool allowed(){
@@ -77,14 +78,6 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
     auto* display=lv_indev_get_display(input);
     auto* active=lv_display_get_screen_active(display);
     const bool pressed=data->state==LV_INDEV_STATE_PRESSED;
-    // While the panel is revealing the tool, the visually exposed area must
-    // not receive a click. A new contact is suppressed until its own release.
-    if(quick_controls_closing()||closing_contact){
-        closing_contact=pressed;
-        if(pressed)lv_indev_wait_release(input);
-        edge_navigation_cancel();down=false;pressed_screen=nullptr;
-        return;
-    }
     lv_point_t point=data->point;
     lv_display_rotate_point(display,&point); // same logical coordinates as LVGL
     // Any screen transition during an existing contact owns that contact
@@ -105,8 +98,13 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
         else if(contact_screen)
             gesture.begin(point.x,point.y,lv_display_get_horizontal_resolution(display),
                 lv_display_get_vertical_resolution(display));
+        bottom_moved=false;
+        if(gesture.bottom_candidate())bottom_origin=data->point;
     }else if(pressed){
-        if(!allowed()||active!=contact_screen){gesture.reset();stack_candidate=false;stack_swipe=false;}
+        if(!allowed()||active!=contact_screen){
+            if(gesture.bottom_candidate())lv_indev_wait_release(input);
+            gesture.reset();stack_candidate=false;stack_swipe=false;
+        }
         else if(stack_candidate){
             int dx=point.x-stack_start.x,dy=point.y-stack_start.y;
             int ax=dx<0?-dx:dx,ay=dy<0?-dy:dy;
@@ -115,12 +113,27 @@ void read_pointer(lv_indev_t* input,lv_indev_data_t* data){
                 stack_swipe=true;stack_left=dx<0;gesture.reset();lv_indev_wait_release(input);
             }
         }
+        if(gesture.bottom_candidate()){
+            const int dx=data->point.x-bottom_origin.x,dy=data->point.y-bottom_origin.y;
+            if(dx>10||dx<-10||dy>10||dy<-10)bottom_moved=true;
+        }
         if(!stack_swipe&&allowed()&&active==contact_screen&&gesture.move(point.x,point.y)){
             // This happens before the normal 35 px scroll threshold. LVGL
             // cancels its existing press on release, without firing CLICKED.
             lv_indev_wait_release(input);
         }
+        // Let ordinary taps retain their press/release semantics, but do not
+        // send ANY movement to the tool while system Home is a candidate.
+        // LVGL sees the original position until the classifier either rejects
+        // the gesture (normal tool drag resumes) or claims the entire contact.
+        if(gesture.bottom_candidate())data->point=bottom_origin;
     }else if(down){
+        if(gesture.bottom_candidate()){
+            data->point=bottom_origin;
+            // A short aborted swipe is not a tap merely because the tool saw
+            // a stationary pointer. Keep ordinary taps (up to 10 px jitter).
+            if(bottom_moved)lv_indev_wait_release(input);
+        }
         const auto direction=gesture.finish();
         if(allowed()&&active==contact_screen&&stack_swipe&&layout_stack_active()){
             stack_pending=true;pending_screen=active;
@@ -147,7 +160,7 @@ void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
         if(!cb)continue;
         pointer=input;original_read=cb;
         watch_scroll_tune(pointer);
-        down=false;closing_contact=false;pressed_screen=nullptr;gesture.reset();pending=EdgeAction::None;
+        down=false;pressed_screen=nullptr;gesture.reset();pending=EdgeAction::None;
         lv_indev_set_read_cb(pointer,read_pointer);
         return;
     }
@@ -156,6 +169,7 @@ void edge_navigation_install(lv_obj_t* home,bool (*navigate)(EdgeAction)){
 bool edge_navigation_candidate(){return down && contact_screen==lv_screen_active() && gesture.candidate();}
 
 void edge_navigation_cancel(){
+    if(down&&gesture.bottom_candidate()&&pointer)lv_indev_wait_release(pointer);
     pending=EdgeAction::None;stack_pending=false;stack_candidate=false;stack_swipe=false;
     gesture.reset();contact_screen=nullptr;
 }

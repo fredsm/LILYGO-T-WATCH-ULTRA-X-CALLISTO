@@ -478,12 +478,10 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  sim::back_button_click();pump();
  if(!check(!sim::quick_controls_active()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),"Back restores same map"))return 59;
  swipe(205,10,0,150);
- quick_controls_dismiss_swipe();
- if(!check(quick_controls_closing()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),
-           "Maps stays loaded during reveal"))return 104;
- sim::power_button_click();
- if(!check(!quick_controls_closing()&&!sim::quick_controls_active()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),
-           "Power interrupts reveal and immediately restores Maps"))return 105;
+ sample(205,491,true);sample(205,451,true);sample(205,331,true);sample(205,331,false);
+ sim::tick();
+ if(!check(!sim::quick_controls_active()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),
+           "Swipe immediately restores the same Maps view and GPS lease"))return 104;
  pump();
  swipe(85,462,14,-75);
  if(!check(lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),"Map drag in old bottom band stays in Maps"))return 106;
@@ -504,29 +502,45 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  }
  swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"ordinary home up still opens Tools"))return 60;
  swipe(205,400,0,-160);if(!check(tools_screen_is_active(),"ordinary upward drag still scrolls Tools"))return 61;
- swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge exits Tools even when scrolled"))return 62;
+ auto* scroll_grid=lv_obj_get_child(lv_screen_active(),1);
+ // A control in the reserved strip must still accept a real tap, but a
+ // short unfinished system swipe must not be converted into a click.
+ unsigned edge_clicks=0;
+ auto* probe=lv_button_create(lv_display_get_layer_top(d));
+ lv_obj_set_size(probe,90,32);lv_obj_set_pos(probe,160,470);
+ lv_obj_add_event_cb(probe,[](lv_event_t* e){++*static_cast<unsigned*>(lv_event_get_user_data(e));},LV_EVENT_CLICKED,&edge_clicks);
+ lv_obj_update_layout(probe);
+ sample(205,491,true);sample(205,491,false);pump();
+ if(!check(edge_clicks==1,"edge tap remains usable"))return 103;
+ sample(205,491,true);sample(205,475,true);sample(205,475,false);pump();
+ if(!check(edge_clicks==1&&tools_screen_is_active(),"unfinished Home swipe is not a click"))return 104;
+ lv_obj_delete(probe);
+ sample(205,491,true);sample(235,488,true);
+ lv_point_t delivered{};lv_indev_get_point(input,&delivered);
+ if(!check(delivered.x==235&&delivered.y==488,"rejected sideways edge motion reaches the tool"))return 101;
+ sample(235,488,false);pump();
+ if(!check(tools_screen_is_active(),"rejected edge motion does not navigate Home"))return 102;
+ // The tool sees no movement in the undecided interval or when Home captures.
+ sample(205,491,true);
+ const auto scroll_before=lv_obj_get_scroll_top(scroll_grid);
+ sample(205,480,true);sample(205,470,true);
+ lv_indev_get_point(input,&delivered);
+ if(!check(delivered.x==205&&delivered.y==491&&lv_obj_get_scroll_top(scroll_grid)==scroll_before,
+           "undecided bottom-edge motion does not move the tool"))return 62;
+ sample(205,450,true);sample(205,331,true);lv_indev_get_point(input,&delivered);
+ if(!check(delivered.x==205&&delivered.y==491&&lv_obj_get_scroll_top(scroll_grid)==scroll_before,
+           "captured Home swipe never scrolls the tool"))return 105;
+ sample(205,331,false);sim::tick();
+ if(!check(lv_screen_active()==home,"bottom edge exits Tools even when scrolled"))return 62;
  swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from home"))return 63;
- // A qualified swipe reveals the actual Home underneath the panel, not a
- // second framebuffer or a screen-load animation. Only its clip shrinks.
- auto* panel=lv_obj_get_parent(label(lv_screen_active(),"QUICK CONTROLS"));
- auto* clip=lv_obj_get_parent(panel);
+ // A qualified swipe restores Home on the first navigation tick, without
+ // a closing timer, animation, clipping layer or an additional input delay.
+ auto* quick_root=lv_screen_active();
+ auto* panel=lv_obj_get_parent(label(quick_root,"QUICK CONTROLS"));
  sample(205,491,true);for(int i=1;i<=8;++i)sample(205,491-20*i,true);sample(205,331,false);
  sim::tick();
- if(!check(lv_screen_active()==home&&quick_controls_closing()&&lv_display_get_screen_prev(d)==nullptr&&
-           lv_obj_get_parent(clip)==lv_display_get_layer_top(d),"swipe starts Quick Controls bottom-up reveal"))return 64;
- lv_tick_inc(35);sim::tick();lv_timer_handler();lv_obj_update_layout(home);
- lv_area_t clip_bounds,panel_bounds;lv_obj_get_coords(clip,&clip_bounds);lv_obj_get_coords(panel,&panel_bounds);
- if(!check(clip_bounds.y1==0&&clip_bounds.y2<WATCH_DISPLAY_HEIGHT-1&&clip_bounds.y2>0&&
-           panel_bounds.y1==0&&panel_bounds.y2==WATCH_DISPLAY_HEIGHT-1,
-           "closing exposes bottom while content stays stationary"))return 101;
- const int first_bottom=clip_bounds.y2;
- lv_tick_inc(35);sim::tick();lv_timer_handler();lv_obj_update_layout(home);
- lv_obj_get_coords(clip,&clip_bounds);
- if(!check(clip_bounds.y1==0&&clip_bounds.y2<first_bottom&&quick_controls_closing(),
-           "closing clip continues upward"))return 102;
- lv_tick_inc(100);sim::tick();lv_timer_handler();
- if(!check(!quick_controls_closing()&&!sim::quick_controls_active()&&lv_screen_active()==home,
-           "swipe reveal finishes on Home after a delayed frame"))return 103;
+ if(!check(lv_screen_active()==home&&!sim::quick_controls_active()&&lv_display_get_screen_prev(d)==nullptr&&
+           lv_obj_get_parent(panel)==quick_root,"swipe dismisses Quick Controls immediately"))return 64;
  sim::show_quick_controls();pump();
  sim::back_button_click();
  if(!check(lv_screen_active()==home&&lv_display_get_screen_prev(d)==nullptr,

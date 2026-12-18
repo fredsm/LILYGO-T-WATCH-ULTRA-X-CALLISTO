@@ -447,8 +447,12 @@ inside the middle three quarters of the display (x=51-358). It captures at
 vertical displacement at least twice horizontal displacement. A short,
 reversed or diagonal gesture does not leave the tool. The top-edge Quick
 Controls gesture and its swipe-up dismissal retain their own thresholds.
-Swipe dismissal reveals the existing screen from bottom to top using a
-100 ms elapsed-time target and invalidation of the newly revealed strip.
+Movement from the bottom-edge band is held at the original touch position
+while Home navigation is a candidate; ordinary taps remain usable. A rejected
+candidate returns movement to the tool, while a captured contact is cancelled
+in LVGL before it can scroll the tool. An unfinished reserved movement beyond
+10 px is cancelled rather than mistaken for a tap. Swipe dismissal of Quick Controls
+restores the existing screen immediately, without an animation or timer.
 Physical Back returns to the parent/origin and long Back returns to Home.
 Watch-face layout mappings and horizontal stack navigation are unchanged.
 
