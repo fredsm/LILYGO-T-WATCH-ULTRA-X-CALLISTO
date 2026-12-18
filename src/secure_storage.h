@@ -18,6 +18,9 @@ bool key_in_use(const char* id);
 vault::Result configure(Dataset,const char* key_id);
 vault::Result read(Dataset,std::string& out);
 vault::Result write(Dataset,const void* data,size_t size);
+// Group files share the Waypoints authorization and encryption policy.
+vault::Result read_waypoint_group(const char* path,std::string& out);
+vault::Result write_waypoint_group(const char* path,const void* data,size_t size);
 // NFC saved profiles retain their existing NVS backend. The reader supplies
 // its actual identity (Saved Cards or Emulator); only Saved Cards may write.
 vault::Result read_profiles(ToolId caller,std::string& out);

@@ -70,7 +70,7 @@ bool work(const char*,const void* payload,size_t size){
             auto status=load_overlay(l.path,*data);
             if(status!=GpxStatus::Ready){++staging->failed;if(status==GpxStatus::Limit)staging->truncated=true;continue;}
             if(data->line_count>overlay_line_budget-staging->line_count||data->waypoint_count>overlay_waypoint_budget-staging->waypoint_count){staging->truncated=true;continue;}
-            for(unsigned j=0;j<data->line_count;++j){auto entry=data->lines[j];entry.first+=staging->count;staging->lines[staging->line_count++]=entry;}
+            for(unsigned j=0;j<data->line_count;++j){auto entry=data->lines[j];entry.recorded=in_folder(l.path,track_data_root);entry.first+=staging->count;staging->lines[staging->line_count++]=entry;}
             for(unsigned j=0;j<data->waypoint_count;++j)staging->waypoints[staging->waypoint_count++]=data->waypoints[j];
             staging->count+=data->count;++staging->files;
         }

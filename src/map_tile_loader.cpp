@@ -307,6 +307,13 @@ bool scope_index_metadata(Metadata& out,uint32_t generation){
     collect_index();if(!index_ready||published_generation!=generation||published_revision!=scope_revision.load())return false;
     out=published_metadata;return true;
 }
+bool scope_region_name(double lat,double lon,uint32_t generation,char* out,size_t capacity){
+    if(!out||!capacity)return false;out[0]=0;collect_index();
+    if(index_pending||!index_ready||!published_scoped||!spatial||published_generation!=generation||published_revision!=scope_revision.load())return false;
+    const SpatialPack* best=nullptr;for(unsigned i=0;i<spatial->count;++i){const auto& p=spatial->packs[i];if(!p.bounded||lat<p.south||lat>p.north)continue;bool inside=p.west<=p.east?(lon>=p.west&&lon<=p.east):(lon>=p.west||lon<=p.east);if(inside&&(!best||p.area<best->area))best=&p;}
+    if(!best)return false;const char* base=std::strrchr(best->path,'/');base=base?base+1:best->path;size_t n=std::strlen(base);if(n>8&&!std::strcmp(base+n-8,".pmtiles"))n-=8;n=n<capacity-1?n:capacity-1;std::memcpy(out,base,n);out[n]=0;return n>0;
+}
+
 bool scope_index_pending(){collect_index();return index_pending;}
 bool scope_index_failed(uint32_t generation){collect_index();return index_failed&&published_generation==generation&&published_revision==scope_revision.load();}
 bool scope_index_paused(){return index_paused;}

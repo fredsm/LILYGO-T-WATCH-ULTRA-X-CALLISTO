@@ -1,6 +1,7 @@
 #include <atomic>
 #include <cctype>
 #include "map_scope.h"
+#include "waypoint_groups.h"
 #include "map_profile_config.h"
 #include "map_archive.h"
 #include "pmtiles_reader.h"
@@ -71,7 +72,7 @@ void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsi
         char path[scope_path_capacity];if(!join(folder,name,path)){out.truncated=true;return;}
         if(dir){
             // Recordings are opt-in even if the entire map data root is selected.
-            if(!std::strcmp(path,track_data_root))return;
+            if(!std::strcmp(path,track_data_root)||!std::strcmp(path,waypoint_group_root))return;
             // The existing root XYZ tree is not a set of map folders.
             if(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return;
             walk(path,primary,depth+1,out,visited,inspect_headers,keep_going);
@@ -292,17 +293,24 @@ bool set_layer_rule(LayerRules& r,const LayerRule& rule){
 }
 bool list_folders(const char* folder,unsigned page,FolderPage& out){
     out=FolderPage{};if(!valid_folder(folder)||page>1024)return false;
+    if(!std::strcmp(folder,waypoint_group_root)){
+        for(unsigned half=0;half<2;++half){waypoints::Page groups;if(waypoints::list(page*2+half,groups)!=vault::Result::Ok)return false;
+            for(unsigned i=0;i<groups.count;++i){out.files[out.count]=true;std::snprintf(out.names[out.count++],80,"%s.csv",groups.names[i]);}out.more=groups.more;if(!groups.more)break;}
+        return true;
+    }
     unsigned skip=page*folder_page_limit;
-    return children(folder,[&](const char* name,bool dir){
-        if((!dir&&(!in_folder(folder,track_data_root)||!ends(name,".gpx")))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return;
+    auto add=[&](const char* name,bool dir){
+        if((!dir&&(!(in_folder(folder,track_data_root)&&ends(name,".gpx"))&&!(in_folder(folder,waypoint_group_root)&&ends(name,".csv"))))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return;
         if(skip){--skip;return;}if(out.count==folder_page_limit){out.more=true;return;}
         out.files[out.count]=!dir;std::snprintf(out.names[out.count++],80,"%s",name);
-    });
+    };
+    return children(folder,add)||out.count>0;
 }
 bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,IndexContinue keep_going){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
     unsigned visited=0;
     auto selected=[&](const char* path,bool primary){
+        if(in_folder(path,waypoint_group_root))return; // Secure waypoint groups have their own bounded cache.
         if(in_folder(path,track_data_root)&&ends(path,".gpx")){
             if(SD.exists(path))add_layer(out,path,primary,inspect_headers);else out.missing=true;
         }else walk(path,primary,0,out,visited,inspect_headers,keep_going);

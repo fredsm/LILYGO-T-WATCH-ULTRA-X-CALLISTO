@@ -4,6 +4,13 @@ Main map: translucent search and destination at top right, GPS recenter at botto
 
 Map Manager and Search selectors use an explicit high-contrast dark palette for both the closed dropdown and its open list, including the selected row and arrow.
 
+### GPS tool shortcuts
+
+- Long press a map location to set the destination, save a place, save a waypoint, or manage the car location and live tracker (subject to enabled tools).
+- **Save as car location** offers Current location (fresh GPS fix required), Map center, and Pick on map. The saved `CAR` marker and Remove car location action use the same `/car.txt` as Car Finder; saving/removing requires available SD storage. Picking a car location does not start guidance.
+- **Start / Stop live tracker** invokes the standalone Track Logger with its selected sample interval. Recording continues independently of Maps. Live Track visibility remains controlled in Layers; stopping publishes the normal track file.
+- **Save waypoint** selects or creates a persistent waypoint group in `/maps/mapsdata/Waypoints`, then names the long-pressed coordinate. Auto Name populates the editable field (numeric or alphabetical sequence); Save explicitly writes it. Keep adding to this group skips the group prompt; Ask every time repeats it. End live waypoints closes the editing session and selects the completed group in Map Collections when capacity permits. No GPS lease is added. Layers separates Live Waypoints, Waypoints, Live Track and Tracks. Saved groups and recorded track collections remain independently selectable.
+
 Menu > Route: contextual calculate, preview, start/stop, recalculate, save and clear; Routing Settings contains engine, profile, avoidance, trails, Auto Recalc, graph path and legacy route actions. Delegated provider configuration remains in Map Manager. Saved Routes and Trails are accessible from Route. Destination > Personal search opens the existing personal search filter, not a separate waypoint picker.
 
 Pinning a destination starts direct bearing guidance. The yellow line points toward the pin and can cross obstacles. Tap **Route** to choose a travel profile in Routing Settings, calculate from a fresh GPS fix and start guidance. Offline routing requires a compatible road graph (`.rg2`) under `/maps/index/routing/` for automatic discovery. PMTiles provide the displayed map. A configured routing provider can also calculate routes.

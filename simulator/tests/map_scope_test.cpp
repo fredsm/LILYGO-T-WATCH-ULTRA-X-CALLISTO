@@ -80,5 +80,10 @@ int main(){
     CHECK(list_folders(track_data_root,0,page)&&page.count==1&&page.files[0]);}
     CHECK(set_collection(tracks,track_data_root,true));
     {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(tracks,cat));unsigned found=0;for(unsigned i=0;i<cat.count;++i)found+=in_folder(cat.layers[i].path,track_data_root);CHECK(found==1);}
+    // Waypoint groups are selectable but never decoded as ordinary map tiles/GPX.
+    CHECK(SD.exists("/maps/mapsdata/Waypoints"));
+    {auto f=SD.open("/maps/mapsdata/Waypoints/Hike.csv",FILE_WRITE);CHECK(bool(f));f.print("001,35,-80\n");f.close();}
+    CHECK(set_collection(tracks,"/maps/mapsdata/Waypoints/Hike.csv",true));
+    {StorageAccess access;CHECK(bool(access));CHECK(list_folders("/maps/mapsdata/Waypoints",0,page));bool found=false;for(unsigned i=0;i<page.count;++i)found|=page.files[i]&&!std::strcmp(page.names[i],"Hike.csv");CHECK(found);CHECK(scan_scope(tracks,cat));for(unsigned i=0;i<cat.count;++i)CHECK(!in_folder(cat.layers[i].path,"/maps/mapsdata/Waypoints"));}
     return 0;
 }

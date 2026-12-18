@@ -29,6 +29,7 @@ void cancel_tiles();
 // UI only. Refresh scope asynchronously; metadata is published by value.
 bool request_scope_index(uint32_t generation);
 bool scope_index_metadata(Metadata& out,uint32_t generation);
+bool scope_region_name(double lat,double lon,uint32_t generation,char* out,size_t capacity);
 bool scope_index_pending();
 bool scope_index_failed(uint32_t generation);
 void invalidate_scope_index();

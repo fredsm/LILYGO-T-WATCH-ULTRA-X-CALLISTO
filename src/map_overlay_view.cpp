@@ -18,12 +18,12 @@ unsigned live_track_segments(const RoutePoint* points,unsigned count,map_geometr
     }
     return emitted;
 }
-unsigned overlay_segments(const OverlayScene& s,map_geometry::Coordinate center,int zoom,int w,int h,unsigned limit,SegmentSink sink,void* ctx,int selected){
+unsigned overlay_segments(const OverlayScene& s,map_geometry::Coordinate center,int zoom,int w,int h,unsigned limit,SegmentSink sink,void* ctx,int selected,bool show_tracks){
     if(!sink||!limit||w<=0||h<=0)return 0;unsigned emitted=0;
     // Selected route first when viewport density exceeds draw budget.
     for(unsigned pass=0;pass<2;++pass)for(unsigned j=0;j<s.line_count;++j){
         if((int(j)==selected)!=(pass==0))continue;
-        auto& l=s.lines[j];if(l.first>s.count||l.count>s.count-l.first)continue;
+        auto& l=s.lines[j];if(!show_tracks&&l.recorded&&int(j)!=selected)continue;if(l.first>s.count||l.count>s.count-l.first)continue;
         for(unsigned i=1;i<l.count;++i){
             auto& p=s.points[l.first+i];if(p.starts_segment)continue;
             auto a=map_geometry::screen_point(route_coordinate(s.points[l.first+i-1]),center,zoom,w,h);

@@ -83,6 +83,14 @@ int main(){
     CHECK(click("Buildings")&&click("Cancel"));
     CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();
     CHECK(maps::vector_groups()==maps::AllVectorGroups);
+    CHECK(menu()&&click("Layers")&&click("Waypoints")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("waypoints",true));p.end();}
+    CHECK(menu()&&click("Layers")&&click("Waypoints")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("waypoints",false));p.end();}
+    CHECK(menu()&&click("Layers")&&click("Live Waypoints")&&click("Tracks")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-waypoints",true)&&!p.getBool("tracks",true));p.end();}
+    CHECK(menu()&&click("Layers")&&click("Live Waypoints")&&click("Tracks")&&click("Apply layers"));
+
     CHECK(menu()&&click("Layers")&&click("Street Names")&&click("Water & Oceans"));
     CHECK(click("Apply layers")&&map_screen_is_active());
     CHECK(maps::vector_groups()==(maps::AllVectorGroups&~(maps::Water|maps::Streets)));

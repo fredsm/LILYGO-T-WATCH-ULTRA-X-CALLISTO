@@ -32,7 +32,7 @@ static bool      s_guiding  = false;
 
 // Arrow outline (points "up" = -y), centred at the origin; rotated per refresh.
 #define ARROW_CX 205
-#define ARROW_CY 196
+#define ARROW_CY 183
 #define ARROW_N  8
 static const lv_point_precise_t arrow_base[ARROW_N] = {
     {0, -72}, {32, -20}, {13, -20}, {13, 60}, {-13, 60}, {-13, -20}, {-32, -20}, {0, -72}
@@ -131,13 +131,13 @@ static void on_save(lv_event_t *)
         return;
     }
     const auto fix=gps_manager_fix();
-    car_finder_save(fix.lat,fix.lon);
+    if(!car_finder_save(fix.lat,fix.lon)){lv_label_set_text(s_status,"Could not save car location");return;}
     refresh();
 }
 
 static void on_clear(lv_event_t *)
 {
-    car_finder_clear();
+    if(!car_finder_clear()){lv_label_set_text(s_status,"Could not remove car location");return;}
     refresh();
 }
 
@@ -162,7 +162,7 @@ static lv_obj_t *make_btn(const char *txt, lv_align_t al, int ox, int oy, int w,
                           lv_color_t border, lv_event_cb_t cb, lv_obj_t **lbl_out)
 {
     lv_obj_t *b = lv_obj_create(s_screen);
-    lv_obj_set_size(b, w, 46);
+    lv_obj_set_size(b, w, 52);
     lv_obj_set_style_radius(b, 20, LV_PART_MAIN);
     lv_obj_set_style_bg_color(b, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
@@ -217,7 +217,7 @@ static void car_screen_create()
     lv_obj_set_style_text_font(s_dist, &lv_font_montserrat_48, LV_PART_MAIN);
     lv_obj_set_style_text_color(s_dist, lv_color_white(), LV_PART_MAIN);
     lv_label_set_text(s_dist, "-- m");
-    lv_obj_align(s_dist, LV_ALIGN_TOP_MID, 0, 296);
+    lv_obj_align(s_dist, LV_ALIGN_TOP_MID, 0, 270);
     lv_obj_add_flag(s_dist, LV_OBJ_FLAG_HIDDEN);
 
     // Hint / coords line.
@@ -226,16 +226,16 @@ static void car_screen_create()
     lv_obj_set_style_text_color(s_hint, lv_color_make(0x88, 0x88, 0x88), LV_PART_MAIN);
     lv_obj_set_style_text_align(s_hint, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
     lv_label_set_text(s_hint, "");
-    lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 356);
+    lv_obj_align(s_hint, LV_ALIGN_TOP_MID, 0, 329);
 
     // Buttons (kept in the central band, off the rounded corners).
-    s_map_btn = make_btn(LV_SYMBOL_DIRECTORY "  MAP", LV_ALIGN_BOTTOM_MID, -82, -84, 150,
+    s_map_btn = make_btn(LV_SYMBOL_DIRECTORY "  MAP", LV_ALIGN_BOTTOM_MID, -86, -98, 164,
                          lv_color_make(0x00, 0x88, 0xCC), on_map, nullptr);
-    s_clr_btn = make_btn(LV_SYMBOL_TRASH "  CLEAR", LV_ALIGN_BOTTOM_MID, 82, -84, 150,
+    s_clr_btn = make_btn(LV_SYMBOL_TRASH "  CLEAR", LV_ALIGN_BOTTOM_MID, 86, -98, 164,
                          lv_color_make(0xCC, 0x44, 0x44), on_clear, nullptr);
-    s_save_btn = make_btn("", LV_ALIGN_BOTTOM_MID, 0, -26, 330,   // 12px higher + bigger
+    s_save_btn = make_btn("", LV_ALIGN_BOTTOM_MID, 0, -34, 344,
                           lv_color_make(0x00, 0xCC, 0x66), on_save, &s_save_lbl);
-    lv_obj_set_height(s_save_btn, 54);
+    lv_obj_set_height(s_save_btn, 60);
     lv_obj_set_style_text_font(s_save_lbl, &lv_font_montserrat_18, LV_PART_MAIN);
     lv_label_set_text(s_save_lbl, LV_SYMBOL_GPS "  SAVE CAR LOCATION");
 

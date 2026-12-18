@@ -17,6 +17,7 @@
 #include "../../src/configuration_screen.h"
 #include "Preferences.h"
 #include "../../src/car_screen.h"
+#include "../../src/car_finder.h"
 #include "../../src/scan_engine.h"
 #include "../../src/scan_screen.h"
 #include "../../src/scan_radio.h"
@@ -163,9 +164,25 @@ int main(){
  gps_tools_show();CHECK(click("Car Finder"));CHECK(gps_manager_has_owner(GpsClient::Car));
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Car));
  sim::show_home();CHECK(!gps_manager_powered());
+ {auto f=SD.open("/gps_waypoints.csv",FILE_WRITE);CHECK(f);f.print("Legacy mark,35.1000000,-80.2000000\n");f.close();}
  gps_tools_show();CHECK(click("Waypoints"));CHECK(gps_manager_has_owner(GpsClient::Waypoints));
  auto find_ta=[](auto&& self,lv_obj_t* o)->lv_obj_t*{if(lv_obj_check_type(o,&lv_textarea_class))return o;for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=self(self,lv_obj_get_child(o,i)))return v;return nullptr;};
- auto* waypoint=find_ta(find_ta,lv_screen_active());CHECK(waypoint);lv_textarea_set_text(waypoint,"Parking test");CHECK(click("Save current"));CHECK(SD.exists("/gps_waypoints.csv"));
+ auto* waypoint=find_ta(find_ta,lv_screen_active());CHECK(waypoint);lv_textarea_set_text(waypoint,"Parking test");CHECK(click("Save current"));CHECK(SD.exists("/maps/mapsdata/Waypoints/Default.csv")&&!SD.exists("/gps_waypoints.csv"));
+ // Group files are independent; suggestions are non-mutating and counters survive reload/deletion.
+ CHECK(waypoints::create("Trail test")==vault::Result::Ok);
+ auto* wg=waypoints::allocate();CHECK(wg);char suggested[25];
+ CHECK(waypoints::read("Trail test",*wg)==vault::Result::Ok);waypoints::suggest(*wg,false,suggested);CHECK(!strcmp(suggested,"001"));
+ waypoints::suggest(*wg,false,suggested);CHECK(!strcmp(suggested,"001"));
+ CHECK(waypoints::add("Trail test","001",35,-80,false)==vault::Result::Ok);
+ CHECK(waypoints::remove("Trail test",0)==vault::Result::Ok);
+ CHECK(waypoints::read("Trail test",*wg)==vault::Result::Ok);waypoints::suggest(*wg,false,suggested);CHECK(!strcmp(suggested,"002"));
+ waypoints::suggest(*wg,true,suggested);CHECK(!strcmp(suggested,"A"));CHECK(waypoints::add("Trail test","A",35,-80,true)==vault::Result::Ok);
+ CHECK(waypoints::read("Trail test",*wg)==vault::Result::Ok&&wg->letters);waypoints::suggest(*wg,true,suggested);CHECK(!strcmp(suggested,"B"));
+ CHECK(waypoints::add("Trail test","A",35,-80,true)==vault::Result::Exists);
+ for(unsigned i=1;i<gps_waypoint_limit;++i){char item[25];snprintf(item,sizeof(item),"Point %u",i);CHECK(waypoints::add("Trail test",item,35,-80,true)==vault::Result::Ok);}
+ CHECK(waypoints::read("Trail test",*wg)==vault::Result::Ok&&wg->count==gps_waypoint_limit);CHECK(waypoints::add("Trail test","Too many",35,-80,true)==vault::Result::Limit);
+ CHECK(waypoints::rename_group("Trail test","Renamed trail")==vault::Result::Ok);CHECK(waypoints::read("Renamed trail",*wg)==vault::Result::Ok&&wg->count==gps_waypoint_limit);CHECK(waypoints::delete_group("Renamed trail")==vault::Result::Ok);waypoints::release(wg);
+
  sim::show_home();CHECK(!gps_manager_powered());
  gps_tools_show();CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
  CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/maps/mapsdata/Tracks/.recording"));
@@ -218,6 +235,36 @@ int main(){
  auto destination=[&](){return map_menu()&&click("Destination");};
  maps::Scope selected;maps::clear_collections(selected);CHECK(maps::set_collection(selected,"/map",true));CHECK(maps::save_scope(selected));
  map_screen_show_gps();pump();CHECK(gps_manager_has_owner(GpsClient::Map));
+ // Long-press actions share standalone GPS tools, without creating guidance.
+ auto location_actions=[&](){for(int i=0;i<40;++i)sample(130,235,true);sample(130,235,false);pump(100);return visible("MAP LOCATION",true)!=nullptr;};
+ CHECK(location_actions()&&click("Save as car location")&&click("Map center"));
+ CHECK(car_finder_has()&&visible("CAR",true)&&!power_navigation_active());
+ CHECK(location_actions()&&click("Remove car location"));CHECK(!car_finder_has());
+ CHECK(location_actions()&&click("Save as car location")&&click("Current location"));
+ {double lat=0,lon=0;auto fix=gps_manager_fix();CHECK(car_finder_get(&lat,&lon)&&lat==fix.lat&&lon==fix.lon);}
+ CHECK(location_actions()&&click("Remove car location"));CHECK(!car_finder_has());
+ CHECK(location_actions()&&click("Save as car location")&&click("Pick on map"));
+ CHECK(visible("Tap car location")&&map_screen_gps_back());CHECK(!car_finder_has());
+ CHECK(location_actions()&&click("Save as car location")&&click("Pick on map"));
+ sample(130,235,true);sample(130,235,false);pump(100);CHECK(car_finder_has()&&!power_navigation_active());
+ CHECK(location_actions()&&click("Remove car location"));CHECK(!car_finder_has());
+ CHECK(location_actions()&&click("Save waypoint"));
+ if(visible("SAVE WAYPOINT TO",true)){CHECK(click("Default")&&click("Keep adding to this group"));}
+ auto* map_name=find_ta(find_ta,lv_screen_active());CHECK(map_name);lv_textarea_set_text(map_name,"Map test");
+ CHECK(click("Save"));
+ {auto* group=waypoints::allocate();CHECK(group);CHECK(waypoints::read("Default",*group)==vault::Result::Ok&&group->count==3);CHECK(!std::strcmp(group->points[0].name,"Legacy mark")&&!std::strcmp(group->points[1].name,"Parking test")&&!std::strcmp(group->points[2].name,"Map test"));waypoints::release(group);}
+ CHECK(location_actions()&&click("End live waypoints"));CHECK(!*waypoints::active());
+ CHECK(location_actions()&&click("Save waypoint")&&click("+ New group")&&click("Auto Name"));
+ auto* group_field=find_ta(find_ta,lv_screen_active());CHECK(group_field&&*lv_textarea_get_text(group_field));lv_textarea_set_text(group_field,"Map Group");CHECK(click("Save")&&click("Ask every time"));
+ auto* generated_point=find_ta(find_ta,lv_screen_active());CHECK(generated_point&&!strcmp(lv_textarea_get_text(generated_point),"001"));CHECK(click("Naming: 123"));CHECK(!strcmp(lv_textarea_get_text(generated_point),"A"));CHECK(click("Save"));
+ CHECK(location_actions()&&click("End live waypoints"));CHECK(!*waypoints::active());
+ {auto* group=waypoints::allocate();CHECK(group&&waypoints::read("Map Group",*group)==vault::Result::Ok&&group->count==1&&!strcmp(group->points[0].name,"A"));waypoints::release(group);}
+
+ CHECK(!power_navigation_active()&&!gps_manager_has_owner(GpsClient::Waypoints));
+ CHECK(location_actions()&&click("Start live tracker"));pump(6000);
+ CHECK(track_logger_status().recording&&gps_manager_has_owner(GpsClient::Track)&&track_logger_live_view().active);
+ CHECK(location_actions()&&click("Stop live tracker"));pump(1000);
+ CHECK(!track_logger_status().recording&&!gps_manager_has_owner(GpsClient::Track)&&gps_manager_has_owner(GpsClient::Map));
  CHECK(destination());CHECK(click("Pin map center"));CHECK(visible("Direct: near target"));
  CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));
  CHECK(visible("Tap destination"));

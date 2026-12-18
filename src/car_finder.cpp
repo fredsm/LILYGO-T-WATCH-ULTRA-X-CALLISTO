@@ -19,14 +19,21 @@ static bool   s_loaded = false;
 static bool   s_has    = false;
 static double s_lat    = 0;
 static double s_lon    = 0;
+static uint32_t s_generation=0;
+static bool valid_coordinate(double lat,double lon){return isfinite(lat)&&isfinite(lon)&&fabs(lat)<=90&&fabs(lon)<=180;}
+static void check_media(){
+    const auto media=storage_stats();
+    if(s_generation!=media.media_generation){s_generation=media.media_generation;s_loaded=s_has=false;s_lat=s_lon=0;}
+}
 
 static void load_once()
 {
+    check_media();
+    if (s_loaded) return;
     StorageAccess sd_access;
     if (!sd_access) { return; }
-    if (s_loaded) return;
     if (!instance.isCardReady()) return;    // try again once the card is up
-    s_loaded = true;
+    s_loaded = true;s_has=false;
 
     if (!SD.exists(kCarPath)) { s_has = false; return; }
     File f = SD.open(kCarPath, FILE_READ);
@@ -41,28 +48,33 @@ static void load_once()
     buf[n] = '\0';
     f.close();
     double la, lo;
-    if (sscanf(buf, "%lf,%lf", &la, &lo) == 2) { s_lat = la; s_lon = lo; s_has = true; }
+    if (sscanf(buf, "%lf,%lf", &la, &lo) == 2 && valid_coordinate(la,lo)) { s_lat = la; s_lon = lo; s_has = true; }
 }
 
 bool car_finder_save(double lat, double lon)
 {
-    s_lat = lat; s_lon = lon; s_has = true; s_loaded = true;   // cache immediately
+    if(!valid_coordinate(lat,lon))return false;
+    check_media();
     StorageAccess sd_access;
-    if (!sd_access) return false;
-    if (!instance.isCardReady()) return false;                 // in RAM only, not persisted
-    File f = SD.open(kCarPath, FILE_WRITE);                     // FILE_WRITE truncates → single line
-    if (!f) return false;
-    f.printf("%.7f,%.7f\n", lat, lon);
-    f.close();
+    if (!sd_access || !instance.isCardReady()) return false;
+    char data[64];const int n=snprintf(data,sizeof(data),"%.7f,%.7f\n",lat,lon);
+    if(n<=0||size_t(n)>=sizeof(data))return false;
+    File f=SD.open(kCarPath,FILE_WRITE);
+    if(!f)return false;
+    const bool ok=f.write(reinterpret_cast<const uint8_t*>(data),size_t(n))==size_t(n);
+    f.flush();f.close();
+    if(!ok){s_loaded=false;return false;}
+    s_lat=lat;s_lon=lon;s_has=true;s_loaded=true;
     return true;
 }
 
 bool car_finder_clear()
 {
-    s_has = false; s_lat = 0; s_lon = 0; s_loaded = true;
+    check_media();
     StorageAccess sd_access;
-    if (!sd_access) return true; // RAM cleared; card is unavailable
-    if (instance.isCardReady() && SD.exists(kCarPath)) SD.remove(kCarPath);
+    if(!sd_access||!instance.isCardReady())return false;
+    if(SD.exists(kCarPath)&&!SD.remove(kCarPath))return false;
+    s_has=false;s_lat=s_lon=0;s_loaded=true;
     return true;
 }
 

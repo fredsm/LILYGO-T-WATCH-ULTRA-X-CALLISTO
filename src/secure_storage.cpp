@@ -11,7 +11,7 @@ namespace {
 using vault::Result;
 struct Spec {const char* label;const char* path;const char* pref;ToolId caller;size_t limit;};
 constexpr Spec specs[]={
-    {"GPS waypoints","/gps_waypoints.csv","waypoints",ToolId::Waypoints,2048},
+    {"GPS waypoints","/gps_waypoints.csv","waypoints",ToolId::Waypoints,8192},
     {"NFC before capture","/nfc_before.txt","nfc_before",ToolId::NfcReader,8192},
     {"NFC after capture","/nfc_after.txt","nfc_after",ToolId::NfcReader,8192},
     {"NFC saved profiles","NVS:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999}
@@ -101,6 +101,17 @@ bool key_in_use(const char* id){
     for(const auto& s:specs){Policy p;if(!policy(s,p)||!strcmp(p.id,id))return true;}
     return false;
 }
+// A shared sealed policy must never strand existing plaintext group files.
+// Until a group-wide rekey operation exists, configure protection before creating groups.
+static bool has_waypoint_groups(){
+    constexpr char root[]="/maps/mapsdata/Waypoints";
+#ifdef TWATCH_SIMULATOR
+    for(const auto& f:sim_sd_files)if(f.first.compare(0,sizeof(root)-1,root)==0&&f.first.size()>sizeof(root)&&f.first[sizeof(root)-1]=='/')return true;
+#else
+    auto dir=SD.open(root,FILE_READ);if(dir){auto f=dir.openNextFile();bool any=bool(f);f.close();dir.close();return any;}
+#endif
+    return false;
+}
 Result configure(Dataset d,const char* key){
     auto* s=spec(d);if(!s||!key||(*key&&!valid_id(key)))return Result::Invalid;
     std::lock_guard<std::mutex> guard(lock);
@@ -108,6 +119,7 @@ Result configure(Dataset d,const char* key){
     auto e=vault::session_epoch();
     StorageAccess access;if(!access)return Result::Io;
     Policy p;if(!policy(*s,p))return Result::Io;
+    if(d==Dataset::Waypoints&&strcmp(p.id,key)&&has_waypoint_groups())return Result::Denied;
     char id[33]{};auto f=d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
     if(f==Format::Invalid||f==Format::Io)return Result::Invalid;
     if((p.sealed&&strcmp(p.id,key))||(f==Format::Protected&&strcmp(id,key)))return Result::Denied;
@@ -116,14 +128,15 @@ Result configure(Dataset d,const char* key){
     strcpy(p.id,key);p.sealed=p.sealed||f==Format::Protected;
     return persist(*s,p)?Result::Ok:Result::Io;
 }
-Result read(Dataset d,std::string& out){
-    if(d==Dataset::NfcProfiles)return read_profiles(ToolId::NfcSaved,out);
-    wipe(out);auto* s=spec(d);if(!s||!authorized(*s))return Result::Denied;
+static Result read_file(const Spec* s,std::string& out,bool group=false){
+    wipe(out);if(!s||!authorized(*s))return Result::Denied;
     std::lock_guard<std::mutex> guard(lock);StorageAccess access;if(!access)return Result::Io;
     const auto gen=storage_stats().media_generation;Policy p;if(!policy(*s,p))return Result::Io;
-    char id[33]{};auto f=SD.open(s->path,FILE_READ);auto format=f?probe_file(f,id):SD.exists(s->path)?Format::Io:Format::Missing;
-    if(format==Format::Missing)return p.sealed?Result::Authentication:Result::Missing;
-    if(format==Format::Invalid||(p.sealed&&format!=Format::Protected))return Result::Authentication;
+    char id[33]{};std::string old,part;bool recover=false;
+    if(group){old=std::string(s->path)+".secure-old";part=std::string(s->path)+".secure-part";recover=!SD.exists(s->path)&&SD.exists(old.c_str());}
+    const char* source=recover?old.c_str():s->path;auto f=SD.open(source,FILE_READ);auto format=f?probe_file(f,id):SD.exists(source)?Format::Io:Format::Missing;
+    if(format==Format::Missing)return p.sealed&&!group?Result::Authentication:Result::Missing;
+    if(format==Format::Invalid||(p.sealed&&format!=Format::Protected&&!(group&&format==Format::Missing)))return Result::Authentication;
     if(format==Format::Io)return Result::Io;
     if(format==Format::Protected&&p.id[0]&&strcmp(id,p.id))return Result::Authentication;
     Result rc=Result::Io;
@@ -135,16 +148,18 @@ Result read(Dataset d,std::string& out){
         if(rc==Result::Missing)rc=Result::Denied;
     }else rc=Result::Limit;
     f.close();if(!current(gen))rc=Result::Io;
+    // Recover only a readable committed version, never promote an unverified partial write.
+    if(group&&rc==Result::Ok){if(recover&&!SD.rename(old.c_str(),s->path))rc=Result::Io;
+        if(rc==Result::Ok){if(SD.exists(old.c_str()))SD.remove(old.c_str());if(SD.exists(part.c_str()))SD.remove(part.c_str());}}
     if(rc!=Result::Ok)wipe(out);return rc;
 }
-Result write(Dataset d,const void* data,size_t size){
-    if(d==Dataset::NfcProfiles){if(!data||size>3999)return Result::Invalid;return write_profiles(std::string(static_cast<const char*>(data),size));}
-    auto* s=spec(d);if(!s||!authorized(*s))return Result::Denied;
+static Result write_file(const Spec* s,const void* data,size_t size,bool group=false){
+    if(!s||!authorized(*s))return Result::Denied;
     if(size>s->limit||(size&&!data))return Result::Invalid;
     std::lock_guard<std::mutex> guard(lock);StorageAccess access;if(!access)return Result::Io;
     const auto gen=storage_stats().media_generation;Policy p;if(!policy(*s,p))return Result::Io;
     char id[33]{};auto format=probe(*s,id);
-    if(format==Format::Invalid||format==Format::Io||(p.sealed&&format!=Format::Protected))return Result::Authentication;
+    if(format==Format::Invalid||format==Format::Io||(p.sealed&&format!=Format::Protected&&!(group&&format==Format::Missing)))return Result::Authentication;
     if(format==Format::Protected&&p.id[0]&&strcmp(p.id,id))return Result::Authentication;
     if(format!=Format::Protected)strcpy(id,p.id);
     // Never overwrite an encrypted file without proving access to its current
@@ -177,6 +192,30 @@ Result write(Dataset d,const void* data,size_t size){
     if(!SD.rename(temp.c_str(),s->path)){bool restored=!had||SD.rename(old.c_str(),s->path);if(restored&&id[0])persist(*s,prior);SD.remove(temp.c_str());return Result::Io;}
     if(had&&!SD.remove(old.c_str()))return Result::Io;
     return Result::Ok;
+}
+Result read(Dataset d,std::string& out){
+    if(d==Dataset::NfcProfiles)return read_profiles(ToolId::NfcSaved,out);
+    return read_file(spec(d),out);
+}
+Result write(Dataset d,const void* data,size_t size){
+    if(d==Dataset::NfcProfiles){if(!data||size>3999)return Result::Invalid;return write_profiles(std::string(static_cast<const char*>(data),size));}
+    return write_file(spec(d),data,size);
+}
+static bool group_path(const char* path){
+    constexpr char prefix[]="/maps/mapsdata/Waypoints/";
+    if(!path||strncmp(path,prefix,sizeof(prefix)-1))return false;
+    const char* name=path+sizeof(prefix)-1;size_t n=strlen(name);
+    if(n<5||n>67||strcmp(name+n-4,".csv")||name[0]=='.')return false;
+    for(auto* p=name;*p;++p)if(static_cast<unsigned char>(*p)<32||strchr("/\\:*?\"<>|",*p))return false;
+    return true;
+}
+Result read_waypoint_group(const char* path,std::string& out){
+    if(!group_path(path)){wipe(out);return Result::Invalid;}
+    auto s=*spec(Dataset::Waypoints);s.path=path;return read_file(&s,out,true);
+}
+Result write_waypoint_group(const char* path,const void* data,size_t size){
+    if(!group_path(path))return Result::Invalid;
+    auto s=*spec(Dataset::Waypoints);s.path=path;return write_file(&s,data,size,true);
 }
 Result read_profiles(ToolId caller,std::string& out){
     wipe(out);if(caller!=ToolId::NfcSaved&&caller!=ToolId::NfcEmulator)return Result::Denied;

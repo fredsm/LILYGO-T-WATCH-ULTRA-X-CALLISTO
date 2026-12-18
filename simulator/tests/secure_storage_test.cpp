@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include "secure_storage.h"
+#include "waypoint_groups.h"
 #include "encryption_sd.h"
 #include "nfc_profiles.h"
 #include <Preferences.h>
@@ -40,6 +41,17 @@ int main(){
     assert(protected_file.compare(0,5,"TWENC")==0&&protected_file[5]==2);
     assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
     assert(*sim_sd_files[path(Dataset::NfcAfter)]==ordinary);
+    // New group files inherit the sealed key; an unconfigured new file is not treated as a downgrade.
+    assert(waypoints::create("Protected group")==Result::Ok);
+    assert(waypoints::add("Protected group","001",35.1,-80.2,false)==Result::Ok);
+    char group_path[128];assert(waypoints::path("Protected group",group_path,sizeof(group_path)));
+    assert(sim_sd_files[group_path]->compare(0,5,"TWENC")==0);
+    auto* group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1);waypoints::release(group);
+    std::string old=std::string(group_path)+".secure-old",partial=std::string(group_path)+".secure-part";
+    assert(SD.rename(group_path,old.c_str()));{auto f=SD.open(partial.c_str(),FILE_WRITE);assert(f);f.print("interrupted");f.close();}
+    group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1&&SD.exists(group_path)&&!SD.exists(old.c_str())&&!SD.exists(partial.c_str()));waypoints::release(group);
+
+
     // The reference resolves to the same immutable key ID in the TENC header.
     struct Reader {const std::string* value;size_t offset=0;};
     auto reader=[](void* v,uint8_t* p,size_t n){auto& r=*static_cast<Reader*>(v);if(n>r.value->size()-r.offset)return false;memcpy(p,r.value->data()+r.offset,n);r.offset+=n;return true;};
@@ -51,6 +63,7 @@ int main(){
     const std::string original=protected_file;
     assert(set_locked()==Result::Ok);
     assert(read(Dataset::Waypoints,out)==Result::Locked&&out.empty());
+    assert(read_waypoint_group(group_path,out)==Result::Locked&&out.empty());
     assert(read(Dataset::NfcAfter,out)==Result::Ok&&out==ordinary);
     assert(write(Dataset::Waypoints,ordinary,strlen(ordinary))==Result::Locked);
     assert(protected_file==original);

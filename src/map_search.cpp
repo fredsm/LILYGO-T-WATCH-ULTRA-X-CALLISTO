@@ -1,6 +1,7 @@
 #include "map_search.h"
 #include "storage_manager.h"
 #include "secure_storage.h"
+#include "waypoint_groups.h"
 #include "tool_policy.h"
 #include <SD.h>
 #include <cstdio>
@@ -23,14 +24,14 @@ void saved(const SearchRequest& r,SearchResults& out){
         else out.places_unavailable=true;
     }else out.places_unavailable=true;std::free(db);
 }
-void waypoints(const SearchRequest& r,SearchResults& out){
+void search_waypoints(const SearchRequest& r,SearchResults& out,SearchCancel cancel,void* ctx){
     if(!tool_policy_enabled("tool:gps/waypoints"))return;
-    std::string data;auto result=secure_storage::read(secure_storage::Dataset::Waypoints,data);
-    if(result!=vault::Result::Ok){out.waypoints_unavailable=result!=vault::Result::Missing;return;}
-    char line[100];unsigned n=0,records=0;bool overflow=false;
-    for(char c:data){if(records>=12)break;if(c=='\r')continue;if(c!='\n'){if(n<sizeof(line)-1)line[n++]=c;else overflow=true;continue;}
-        if(!overflow&&n){line[n]=0;GeographicLocation l;l.source=LocationSource::Waypoint;double lat,lon;if(std::sscanf(line,"%24[^,],%lf,%lf",l.name,&lat,&lon)==3&&route_point(lat,lon,l.point)){search_add_location(r,out,l,"","GPS waypoint");++records;}}n=0;overflow=false;
-    }if(!data.empty())encryption::clear(&data[0],data.size());
+    auto* group=waypoints::allocate();if(!group){out.waypoints_unavailable=true;return;}
+    for(unsigned page=0;page<=1024;++page){waypoints::Page list;if(waypoints::list(page,list)!=vault::Result::Ok){out.waypoints_unavailable=true;break;}
+        for(unsigned i=0;i<list.count;++i){if(cancel&&cancel(ctx)){out.report.cancelled=true;break;}auto rc=waypoints::read(list.names[i],*group);if(rc!=vault::Result::Ok){out.waypoints_unavailable=true;continue;}
+            for(unsigned j=0;j<group->count;++j){const auto& p=group->points[j];GeographicLocation l;l.source=LocationSource::Waypoint;std::snprintf(l.name,sizeof(l.name),"%s",p.name);if(route_point(p.lat,p.lon,l.point))search_add_location(r,out,l,list.names[i],list.names[i]);}
+        }if(out.report.cancelled||!list.more)break;
+    }waypoints::release(group);
 }
 void indexes(const SearchRequest& r,SearchResults& out,SearchCancel cancel,void* ctx){
     if(!r.query[0])return;
@@ -59,7 +60,7 @@ void search_sd_sources(const SearchRequest& r,SearchResults& out,SearchCancel ca
     StorageAccess access;if(!access){out.sd_unavailable=true;return;}
     auto stop=[&](){if(cancel&&cancel(context)){out.report.cancelled=true;return true;}return false;};
     if(stop())return;
-    if(r.filter==SearchFilter::All||r.filter==SearchFilter::Personal){saved(r,out);if(stop())return;waypoints(r,out);}
+    if(r.filter==SearchFilter::All||r.filter==SearchFilter::Personal){saved(r,out);if(stop())return;search_waypoints(r,out,cancel,context);}
     if(stop())return;if(r.filter==SearchFilter::All||r.filter==SearchFilter::MapData)indexes(r,out,cancel,context);
 }
 }
