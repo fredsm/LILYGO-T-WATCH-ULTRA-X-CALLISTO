@@ -11,6 +11,7 @@
 #include "lora_screen.h"
 #include "diagnostics_screen.h"
 #include "crash_history.h"
+#include "startup_trace.h"
 #include "fault_recovery.h"
 #include "map_scope.h"
 #include "map_overlay_loader.h"
@@ -683,6 +684,17 @@ void render_crashes(bool confirm){
     if(!confirm)button("Maps recovery",[](lv_event_t*){render_map_recovery();});
     if(!crash_history_saved())label(crash_screen,"Internal flash write failed; latest report may be RAM only.");
     if(confirm){label(crash_screen,"Delete all stored crash reports?");button("Confirm clear",[](lv_event_t*){crash_history_clear();render_crashes();});button("Cancel",[](lv_event_t*){render_crashes();});return;}
+    label(crash_screen,"INTERRUPTED STARTUPS",true);
+    if(!startup_trace_saved())label(crash_screen,"Startup trace flash read/write failed; evidence may be incomplete.");
+    if(!startup_trace_count())label(crash_screen,"No interrupted startup recorded.");
+    for(unsigned i=0;i<startup_trace_count();++i){
+        StartupTraceEntry e{};if(!startup_trace_read(i,e))continue;
+        char b[280];snprintf(b,sizeof(b),"Boot #%lu | %s\n%s\n%s | entered at %lu ms\nCheckpoint: %s\nBuild: %s",
+            (unsigned long)e.attempt,startup_mode_name(e.mode),startup_stage_name(e.stage),
+            crash_reason_name(e.reset_reason),(unsigned long)e.at_ms,e.retained?"RTC detail":"Internal flash",e.build);
+        label(crash_screen,b);
+    }
+    label(crash_screen,"Startup evidence is separate from tool crash reports; clearing crash history preserves it.",true);
     if(!crash_history_count())label(crash_screen,"No recorded abnormal resets.");
     for(unsigned i=0;i<crash_history_count();++i){CrashReport r{};if(!crash_history_read(i,r))continue;char b[384];
         snprintf(b,sizeof(b),"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);label(crash_screen,b,true);

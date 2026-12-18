@@ -1,5 +1,6 @@
 #include "../../src/diagnostic_log.h"
 #include "../../src/crash_history.h"
+#include "../../src/startup_trace.h"
 #include "../../src/fault_recovery.h"
 #include "../../src/screen_owner.h"
 #include "../../src/diagnostics_manager.h"
@@ -304,5 +305,64 @@ int main(){
     sim_preferences_fail_gfr=false;CHECK(recovery_retry_startup()&&!recovery_rescue_mode()&&recovery_safe_mode());
     recovery_boot(false,nullptr);CHECK(!recovery_rescue_mode()&&recovery_safe_mode());
     CHECK(recovery_exit_safe_mode());
+    // Independent startup evidence: no tool identity or quarantine decision.
+    startup_trace_begin(1,0,"startup-test");
+    CHECK(startup_trace_active()&&startup_trace_saved()&&!startup_trace_count());
+    startup_trace_mode(StartupMode::Normal);
+    startup_trace_mark(StartupStage::Sd,2300);
+    startup_trace_sim_lose_rtc(); // durable stage survives loss of RTC
+    startup_trace_begin(4,0,"startup-test");
+    StartupTraceEntry boot{};
+    CHECK(startup_trace_count()==1&&startup_trace_read(0,boot));
+    CHECK(boot.attempt==1&&boot.stage==StartupStage::Sd&&boot.mode==StartupMode::Normal&&
+          boot.reset_reason==4&&boot.at_ms==2300&&!boot.retained);
+    startup_trace_mode(StartupMode::Safe);
+    startup_trace_mark(StartupStage::FirstFrame,3000);
+    startup_trace_mark(StartupStage::LoopHardware,3100);
+    startup_trace_loop_completed(3200);
+    CHECK(startup_trace_active());
+    sim_preferences_fail_startup_trace=true;
+    startup_trace_mark(StartupStage::LoopWifi,4100);
+    CHECK(startup_trace_saved()); // settling details do not write flash
+    sim_preferences_fail_startup_trace=false;
+    startup_trace_begin(6,0,"startup-test");
+    CHECK(startup_trace_count()==2&&startup_trace_read(0,boot));
+    CHECK(boot.attempt==2&&boot.stage==StartupStage::LoopWifi&&boot.mode==StartupMode::Safe&&
+          boot.at_ms==4100&&boot.reset_reason==6&&boot.retained);
+    startup_trace_mode(StartupMode::Rescue);
+    startup_trace_mark(StartupStage::Rescue,500);
+    startup_trace_loop_completed(600);
+    startup_trace_loop_completed(600+startup_trace_stable_ms-1);
+    CHECK(startup_trace_active());
+    startup_trace_loop_completed(600+startup_trace_stable_ms);
+    CHECK(!startup_trace_active());
+    startup_trace_mark(StartupStage::LoopRadio,40000); // normal runtime ignored
+    startup_trace_sim_lose_rtc();
+    startup_trace_begin(3,0,"new-build");
+    CHECK(startup_trace_count()==2&&startup_trace_read(0,boot)&&boot.attempt==2);
+    CHECK(!strcmp(boot.build,"startup-test"));
+    // Repeated interrupted boots preserve the most recent four stages.
+    for(unsigned i=0;i<6;++i){
+        startup_trace_mark(StartupStage::Display,100+i);
+        startup_trace_begin(4,0,"new-build");
+    }
+    CHECK(startup_trace_count()==startup_trace_limit&&startup_trace_read(0,boot)&&boot.at_ms==105);
+    CHECK(startup_trace_read(3,boot)&&boot.at_ms==102&&!startup_trace_read(4,boot));
+    startup_trace_complete(1000); // intentional rescue retry
+    startup_trace_begin(3,0,"new-build");
+    CHECK(startup_trace_count()==startup_trace_limit&&startup_trace_read(0,boot)&&boot.at_ms==105);
+    startup_trace_mark(StartupStage::FirstFrame,1000);
+    startup_trace_loop_completed(1100);
+    startup_trace_mark(StartupStage::LoopRadio,1200);
+    startup_trace_sim_lose_rtc();
+    startup_trace_begin(1,0,"new-build");
+    CHECK(startup_trace_read(0,boot)&&boot.stage==StartupStage::Settling&&!boot.retained&&boot.at_ms==1100);
+    sim_preferences_fail_startup_trace=true;
+    startup_trace_mark(StartupStage::Board,10);
+    CHECK(!startup_trace_saved()); // flash failure signaled; RTC still records
+    sim_preferences_fail_startup_trace=false;
+    startup_trace_begin(4,0,"new-build");
+    CHECK(startup_trace_read(0,boot)&&boot.stage==StartupStage::Board&&boot.retained);
+    startup_trace_complete(1000);
     return 0;
 }

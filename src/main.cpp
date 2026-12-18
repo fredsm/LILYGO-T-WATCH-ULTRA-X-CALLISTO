@@ -147,6 +147,7 @@
 #include "phone_link.h"
 #include "mouse_hid.h"
 #include "boot_recovery.h"
+#include "startup_trace.h"
 #include "fault_recovery.h"
 #include "handshake.h"
 #include "nfc_icon.h"
@@ -1514,19 +1515,28 @@ static void show_startup_rescue(lv_obj_t* root){
     };
     label("STARTUP RECOVERY",&lv_font_montserrat_20);
     label("Safe startup was interrupted. Automatic boot retries stopped.",&lv_font_montserrat_16);
-    CrashReport r{};
-    if(crash_history_read(0,r)){
-        char b[128];snprintf(b,sizeof(b),"%s\nLast startup stage: %s",crash_reason_name(r.reason),r.ui.stage);
-        // Only show fixed startup stage labels; do not expose protected tool data.
-        if(!strcmp(r.ui.screen,"Startup"))label(b,&lv_font_montserrat_16);
-        else label(crash_reason_name(r.reason),&lv_font_montserrat_16);
+    StartupTraceEntry boot{};
+    if(startup_trace_read(0,boot)){
+        char b[192];snprintf(b,sizeof(b),"Boot #%lu (%s)\n%s\n%s | entered at %lu ms",
+            (unsigned long)boot.attempt,startup_mode_name(boot.mode),startup_stage_name(boot.stage),
+            crash_reason_name(boot.reset_reason),(unsigned long)boot.at_ms);
+        label(b,&lv_font_montserrat_16);
+    }else{
+        CrashReport r{};
+        if(crash_history_read(0,r)){
+            char b[128];snprintf(b,sizeof(b),"%s\nLast startup stage: %s",crash_reason_name(r.reason),r.ui.stage);
+            // Only show fixed startup stage labels; do not expose protected tool data.
+            if(!strcmp(r.ui.screen,"Startup"))label(b,&lv_font_montserrat_16);
+            else label(crash_reason_name(r.reason),&lv_font_montserrat_16);
+        }
     }
+    if(!startup_trace_saved())label("Startup trace flash write/read failed.",&lv_font_montserrat_16);
     label("Settings and files are preserved.",&lv_font_montserrat_16);
     auto* status=label("",&lv_font_montserrat_16);
     auto* b=lv_button_create(root);lv_obj_set_size(b,lv_pct(100),52);
     auto* l=lv_label_create(b);lv_label_set_text(l,"Retry Safe Startup");lv_obj_center(l);
     lv_obj_add_event_cb(b,[](lv_event_t* e){
-        if(recovery_retry_startup())esp_restart();
+        if(recovery_retry_startup()){startup_trace_complete(millis());esp_restart();}
         else lv_label_set_text(static_cast<lv_obj_t*>(lv_event_get_user_data(e)),"Could not save recovery state.");
     },LV_EVENT_CLICKED,status);
     crash_mark(CrashLane::UI,"Diagnostics","Startup","Rescue screen");
@@ -1534,11 +1544,13 @@ static void show_startup_rescue(lv_obj_t* root){
 }
 void setup()
 {
+    startup_trace_begin(uint32_t(esp_reset_reason()),millis(),TWATCH_BUILD_ID);
     diaglog::init();
     crash_boot_capture();
     crash_mark(CrashLane::UI,"Diagnostics","Startup","Core initialization");
     boot_recovery_begin();
     if(recovery_safe_mode())boot_recovery_flag()=true;
+    startup_trace_mode(recovery_rescue_mode()?StartupMode::Rescue:recovery_safe_mode()?StartupMode::Safe:boot_recovery_active()?StartupMode::Recovery:StartupMode::Normal);
     boot_risk_capture();
     storage_recovery_begin(boot_recovery_required(boot_cause()));
     encryption::init(); // Seed secure RNG before ADC/radio initialization.
@@ -1578,8 +1590,14 @@ void setup()
                       why, (unsigned)ESP.getFreeHeap(),
                       (unsigned)ESP.getMaxAllocHeap());
         Serial.printf("[boot] previous in-flight startup: %s\n",boot_risk_previous());
+        StartupTraceEntry trace{};
+        if(startup_trace_read(0,trace))Serial.printf("[startup] Interrupted #%lu %s | %s | %s | %lu ms | %s | build %s\n",
+            (unsigned long)trace.attempt,startup_mode_name(trace.mode),startup_stage_name(trace.stage),
+            crash_reason_name(trace.reset_reason),(unsigned long)trace.at_ms,trace.retained?"RTC":"flash",trace.build);
+        if(!startup_trace_saved())Serial.println("[startup] Trace persistence incomplete");
     }
 
+    startup_trace_mark(StartupStage::Board,millis());
     spi_bus_init();
     // The vendor MSC setup exposes/formats FFat; keep internal layout
     // private. The SD-only USB reader is initialized separately below.
@@ -1591,6 +1609,7 @@ void setup()
     Serial1.end();
     instance.powerControl(POWER_GPS,false);
     instance.powerControl(POWER_SPEAK,false); // chime owns later amplifier power
+    startup_trace_mark(StartupStage::Display,millis());
     crash_stage(CrashLane::UI,"Display initialization");
     beginLvglHelper(instance);
     qspi_display_init();
@@ -1610,10 +1629,12 @@ void setup()
     // construction) and is swapped for the clock below, held to a minimum time.
     instance.setBrightness(DEVICE_MAX_BRIGHTNESS_LEVEL);
     if(recovery_rescue_mode()){
+        startup_trace_mark(StartupStage::Rescue,millis());
         auto* rescue=lv_obj_create(NULL);
         screen_owner_set(rescue,"Diagnostics","Startup");
         lv_scr_load(rescue);show_startup_rescue(rescue);return;
     }
+    startup_trace_mark(StartupStage::Splash,millis());
     lv_obj_t *boot_splash = lv_obj_create(NULL);
     screen_owner_set(boot_splash,"Diagnostics","Startup");
     lv_obj_set_style_bg_color(boot_splash, lv_color_black(), LV_PART_MAIN);
@@ -1627,6 +1648,7 @@ void setup()
     lv_scr_load(boot_splash);
     lv_refr_now(NULL);                       // paint now; no timer handler in setup yet
     uint32_t boot_splash_ms = millis();
+    startup_trace_mark(StartupStage::Sd,millis());
     crash_mark(CrashLane::UI,"Diagnostics","Startup","SD admission");
 
     // Register the USB Mass Storage interface and start the USB stack. Must run
@@ -1636,23 +1658,28 @@ void setup()
         storage_init(false);
         Serial.printf("[sd] recovery quarantine: %s\n",storage_recovery_reason());
     }else sd_was_ready=mount_sd_once(true);
+    startup_trace_mark(StartupStage::Vault,millis());
     crash_stage(CrashLane::UI,"Vault / ID storage");
     vault::init();idwallet::init_storage();
     storage_bind_lvgl();record_mirror::bind_images();
+    startup_trace_mark(StartupStage::Layout,millis());
     crash_stage(CrashLane::UI,"Tool policy / layout");
     tool_policy_load();
     layout_load();
     layout_remote_load();
+    startup_trace_mark(StartupStage::Usb,millis());
     crash_stage(CrashLane::UI,"USB SD initialization");
     usb_sd_init();
 
 
     // Load the saved alarm-clock configuration from the SD card (if present).
+    startup_trace_mark(StartupStage::AlarmWeather,millis());
     crash_stage(CrashLane::UI,"Alarm / weather settings");
     alarm_init();
     weather_init();     // restores last ambient reading from NVS (may be blank)
 
     // Build the clock screen
+    startup_trace_mark(StartupStage::WatchFace,millis());
     crash_stage(CrashLane::UI,"Watch face construction");
     clock_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(clock_screen, lv_color_black(), LV_PART_MAIN);
@@ -2033,6 +2060,7 @@ void setup()
     lv_label_set_text(flock_count_label, "0");
 
     // Boot only navigation/service-coupled screens. Independent tools construct on first open.
+    startup_trace_mark(StartupStage::RadioScreens,millis());
     pin_lock_init(clock_screen);
     gps_screen_create();
     crash_stage(CrashLane::UI,"Radio and navigation screens");
@@ -2042,6 +2070,7 @@ void setup()
     send_message_screen_create();
     // Maps is constructed only on explicit launch (including normal boot).
     configuration_screen_create();
+    startup_trace_mark(StartupStage::ToolLauncher,millis());
     crash_stage(CrashLane::UI,"Settings and tool launcher");
     settings_screen_create();
     layout_manager_screen_create();
@@ -2051,6 +2080,7 @@ void setup()
     bluetooth_screen_create();
     lora_radio_screen_create();
     subghz_radio_screen_create();
+    startup_trace_mark(StartupStage::OptionalScreens,millis());
     crash_stage(CrashLane::UI,"Optional tool screens");
     deauther_screen_create();
     arp_mitm_screen_create();
@@ -2070,12 +2100,14 @@ void setup()
     wardriver_screen_create();
     lv_obj_add_event_cb(clock_screen, on_clock_gesture, LV_EVENT_GESTURE, NULL);
     // Hold the boot splash to a minimum ~1.5 s, then reveal the clock.
+    startup_trace_mark(StartupStage::RevealHome,millis());
     while (millis() - boot_splash_ms < 1500) delay(10);
     // First boot after a flash: show the one-time authorized-use disclaimer
     // instead of the clock; it advances to the clock once accepted.
     if (onboarding_needed()) onboarding_screen_show();
     else                     lv_scr_load(clock_screen);
     lv_obj_del(boot_splash);
+    startup_trace_mark(StartupStage::PowerInput,millis());
     crash_mark(CrashLane::UI,"Diagnostics","Startup","Power and input initialization");
     s_last_activity_ms = millis();
 
@@ -2125,6 +2157,7 @@ void setup()
     // that it's mounted. Safe before LoRa is enabled - channels are
     // just data; meshtastic_set_active() reads from s_channels when
     // it starts transmitting.
+    startup_trace_mark(StartupStage::SavedStatus,millis());
     crash_stage(CrashLane::UI,"Saved channels and status");
     meshtastic_load_channels_from_sd();
     realign_status_icons();
@@ -2148,15 +2181,18 @@ void setup()
 
     // Restore persisted settings from the SD card (if mounted and file exists).
     // Called after the default setBrightness so a saved brightness wins.
+    startup_trace_mark(StartupStage::Settings,millis());
     crash_stage(CrashLane::UI,"Load watch settings");
     settings_screen_load();
 
     // Restore Date & Time after the legacy SD settings have been read.
+    startup_trace_mark(StartupStage::Timezone,millis());
     timezone_init();
     timezone_load_on_boot();
 
     // Saved station access is brokered by WiFi Manager. Legacy /wifi.txt
     // is never automatically imported or allowed to override Vault policy.
+    startup_trace_mark(StartupStage::RadioStartup,millis());
     crash_stage(CrashLane::UI,"Radio startup");
     radio_control_begin(boot_recovery_active());
     if(!boot_recovery_active() && radio_mode_allows(RadioKind::Wifi)){
@@ -2166,6 +2202,7 @@ void setup()
     }
     else if(boot_recovery_active())Serial.println("[boot] Recovery: automatic WiFi and add-on startup skipped; manual controls available");
     power_note_activity(millis());
+    startup_trace_mark(StartupStage::GpsDiagnostics,millis());
     crash_stage(CrashLane::UI,"GPS and diagnostics startup");
     gps_service_init();
     i2c_bus_runtime(true);
@@ -2180,6 +2217,7 @@ void setup()
     static_assert(ARDUINO_RUNNING_CORE == watch_tasks::ui_core, "UI core changed");
 #endif
     watch_tasks::prioritize_ui();
+    startup_trace_mark(StartupStage::FirstFrame,millis());
     crash_mark(CrashLane::UI,"Diagnostics","Startup","First home or onboarding frame");
     lv_refr_now(NULL);
     crash_mark(CrashLane::UI,"Diagnostics","Startup complete","Ready");
@@ -2187,28 +2225,41 @@ void setup()
 
 void loop()
 {
+    const bool tracing_startup=startup_trace_active();
     if(rescue_boot){
         // Display/touch service only. No normal loop accessing uninitialized
         // screens, power policy, storage, radios or add-on tasks.
-        qspi_display_service();lv_timer_handler();delay(10);return;
+        if(tracing_startup)startup_trace_mark(StartupStage::Rescue,millis());
+        qspi_display_service();lv_timer_handler();delay(10);if(tracing_startup)startup_trace_loop_completed(millis());return;
     }
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopHardware,millis());
     qspi_display_service(); // reap without blocking, request repaint after late recovery
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopPower,millis());
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
     if (power_shutting_down()) { delay(5); return; }
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopWifi,millis());
     wifi_manager_tick();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopRadio,millis());
     radio_control_tick();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopMouse,millis());
     mouse_hid_tick();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopLayout,millis());
     layout_manager_screen_tick();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopRecordMirror,millis());
     record_mirror::tick();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopAssist,millis());
     assist_manager_tick();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopApiAlarm,millis());
     static BackgroundMaintenance maintenance;
     const bool grouping=power_mode()==PowerMode::Saving && power_options().polling;
     const bool check_schedule=maintenance.begin(millis(),grouping);
     api_client_tick(check_schedule);
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
     recovery_service();
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopUi,millis());
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopInput,millis());
     edge_navigation_tick();
     pin_lock_enforce();
 #ifdef TWATCH_ADDON_SDK
@@ -2341,6 +2392,7 @@ void loop()
     const bool status_due = !interacting || uint32_t(ui_now-last_status_pass)>=policy.dragStatusMs;
     const bool jobs_due = !interacting || uint32_t(ui_now-last_job_pass)>=policy.dragJobMs;
     if (s_lvgl_priority_cycles > 0) --s_lvgl_priority_cycles;
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopSecondUi,millis());
     pin_lock_enforce();
     diagnostics_ui_handler();
     if (power_shutting_down()) return;
@@ -2350,6 +2402,7 @@ void loop()
         diagnostics_scheduler_profile(policy.profile,grouped);
         previous=policy.profile;
     }
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopNetwork,millis());
     if(maintenance.syncDue(ui_now,policy,grouped,timezone_bg_urgent())) {
         DIAG_RUN(Network, timezone_bg_tick());
     }
@@ -2358,6 +2411,7 @@ void loop()
 
     // Status sampling is independent of the low-priority wardriver flush.
     // Keep alarm deadlines independent of display/indicator scheduling.
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopStatus,millis());
     static uint32_t last_alarm_pass = 0;
     if (uint32_t(millis()-last_alarm_pass)>=policy.alarmMs) {
         last_alarm_pass=millis();
@@ -2373,7 +2427,9 @@ void loop()
         }
         // SD recovery/removal is a service, not merely decoration; keep it
         // running regardless of the screen. RTC and battery caches also stay live.
+        if(tracing_startup)startup_trace_mark(StartupStage::LoopSd,millis());
         DIAG_RUN(SDDetect, update_sd_indicator());
+        if(tracing_startup)startup_trace_mark(StartupStage::LoopIndicators,millis());
         if(lv_screen_active()==clock_screen&&!power_screen_off()) {
             update_clock();
             layout_battery_indicators();
@@ -2389,6 +2445,7 @@ void loop()
             DIAG_RUN(Indicators, configuration_screen_update());
     }
 
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopJobs,millis());
     enum Job : unsigned {
         ScanRadio, Portal, Web, Console, Screenshot, Mesh, AirTag, Flipper,
         Skimmer, EvilTwin, Flock, ThreatRadar, Handshake, Phone, EspNow,
@@ -2465,12 +2522,14 @@ void loop()
         }
         diagnostics_scheduler_slice(millis()-slice_start,dispatched,JobCount-remaining-dispatched);
     }
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopFinalUi,millis());
     pin_lock_enforce();
     diagnostics_ui_handler();
     // Block rather than spin/yield at the higher UI priority: low-priority
     // workers and idle cleanup need real scheduling opportunities.
     // Give idle tasks and background workers more CPU when no visible interaction
     // is underway; active input and Panel retain their low-latency cadence.
+    if(tracing_startup)startup_trace_mark(StartupStage::LoopWait,millis());
     if(power_screen_off() && power_idle_allowed() && !webpanel_is_running() && !usb_sd_is_running()){
         const uint32_t now=millis();
         BackgroundWait wait(true);
@@ -2481,9 +2540,11 @@ void loop()
         wait.limit(maintenance.remaining(now,policy));
         if(back_down || transition || event_service_pending())wait.limit(5);
         diagnostics_scheduler_wait(wait.ms,event_idle_wait(wait.ms));
+        if(tracing_startup)startup_trace_loop_completed(millis());
         return;
     }
     const auto pause = pdMS_TO_TICKS(power_screen_off() ? 5 : (interacting||transition||webpanel_is_running()?2:4));
     vTaskDelay(pause ? pause : 1);
+    if(tracing_startup)startup_trace_loop_completed(millis());
 }
 
