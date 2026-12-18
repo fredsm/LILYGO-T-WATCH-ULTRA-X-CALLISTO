@@ -524,9 +524,9 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  lv_obj_get_coords(clip,&clip_bounds);
  if(!check(clip_bounds.y1==0&&clip_bounds.y2<first_bottom&&quick_controls_closing(),
            "closing clip continues upward"))return 102;
- pump();
+ lv_tick_inc(100);sim::tick();lv_timer_handler();
  if(!check(!quick_controls_closing()&&!sim::quick_controls_active()&&lv_screen_active()==home,
-           "swipe reveal finishes on Home"))return 103;
+           "swipe reveal finishes on Home after a delayed frame"))return 103;
  sim::show_quick_controls();pump();
  sim::back_button_click();
  if(!check(lv_screen_active()==home&&lv_display_get_screen_prev(d)==nullptr,

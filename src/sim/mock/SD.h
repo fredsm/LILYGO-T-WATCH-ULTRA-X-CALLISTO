@@ -147,6 +147,8 @@ public:
   host=f;host_size=size_t(n);writable=mode!=FILE_READ;pos=mode==FILE_APPEND?host_size:0;
  }
  explicit operator bool()const{return media_ready()&&(bool(bytes)||bool(host));}
+ // Directory paths are tracked separately; this mock only opens regular files.
+ bool isDirectory()const{return false;}
  size_t size()const{return !media_ready()?0:bytes?bytes->size():host?host_size:0;}
  int available()const{auto n=size();return pos<n?int(std::min(n-pos,size_t(INT_MAX))):0;}
  int read(){uint8_t b;return read(&b,1)==1?b:-1;}

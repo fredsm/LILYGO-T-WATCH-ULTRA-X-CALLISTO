@@ -297,13 +297,16 @@ int main(){
     // Grid values are strict and legacy partial profiles still default to 4x4.
     CHECK(parse("shortcuts.tools=Time",new_tool)&&new_tool.shortcut_grid==ShortcutGrid::Grid4x4);
     struct GridCase {const char* value;unsigned columns,rows;};
-    const GridCase grids[]={{"2x2",2,2},{"3x2",3,2},{"3x3",3,3},{"4x3",4,3},{"4x4",4,4}};
+    const GridCase grids[]={{"2x2",2,2},{"3x2",2,3},{"3x3",3,3},{"4x3",3,4},{"4x4",4,4}};
+    int previous_art_scale=256;
     for(const auto& g:grids){
         const auto profile=std::string("shortcuts.grid=")+g.value;
         CHECK(parse(profile.c_str(),new_tool));
         CHECK(layout_shortcut_columns(new_tool.shortcut_grid)==g.columns);
         CHECK(layout_shortcut_rows(new_tool.shortcut_grid)==g.rows);
         CHECK(!strcmp(layout_shortcut_grid_name(new_tool.shortcut_grid),g.value));
+        const int scale=layout_shortcut_art_scale(new_tool.shortcut_grid);
+        CHECK(scale<previous_art_scale);previous_art_scale=scale;
     }
     CHECK(!parse("shortcuts.grid=2x3",new_tool));
     CHECK(!parse("shortcuts.grid=5x5",new_tool));
@@ -479,6 +482,13 @@ int main(){
                 CHECK(label(tile,layout_tool_name(page*capacity+slot)));
                 CHECK(lv_obj_get_width(tile)==int((352-5*(g.columns-1))/g.columns));
                 CHECK(lv_obj_get_height(tile)==int((386-6*(g.rows-1))/g.rows));
+                CHECK(lv_obj_get_x(tile)==29+int(slot%g.columns)*(lv_obj_get_width(tile)+5));
+                CHECK(lv_obj_get_y(tile)==63+int(slot/g.columns)*(lv_obj_get_height(tile)+6));
+                if(!strcmp(layout_tool_name(page*capacity+slot),"Time Tools")){
+                    auto* caption=label(tile,"Time Tools");CHECK(caption&&lv_obj_get_child_count(tile)==2);
+                    auto* art=lv_obj_get_child(tile,lv_obj_get_child(tile,0)==caption?1:0);
+                    CHECK(lv_obj_get_width(art)==(180*layout_shortcut_art_scale(layout_config().shortcut_grid)+128)/256);
+                }
             }
             CHECK(tool_shortcuts_page_step(true)==(page+1<pages));pump();
         }

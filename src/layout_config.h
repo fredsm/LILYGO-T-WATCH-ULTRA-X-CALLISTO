@@ -42,7 +42,7 @@ struct HomeStack { bool configured; uint8_t count; uint8_t targets[LAYOUT_STACK_
 inline int layout_stack_index(HomeInput input){
     return input==HomeInput::SwipeLeft?0:input==HomeInput::SwipeRight?1:input==HomeInput::Power?2:-1;
 }
-// Columns x rows; zero preserves the historical 4x4 default.
+// Rows x columns; zero preserves the historical 4x4 default.
 enum class ShortcutGrid:uint8_t { Grid4x4, Grid2x2, Grid3x2, Grid3x3, Grid4x3 };
 constexpr unsigned SHORTCUT_GRID_COUNT=5;
 inline const char* layout_shortcut_grid_name(ShortcutGrid grid){
@@ -55,13 +55,22 @@ inline const char* layout_shortcut_grid_name(ShortcutGrid grid){
     }
 }
 constexpr unsigned layout_shortcut_columns(ShortcutGrid grid){
-    return grid==ShortcutGrid::Grid2x2?2:grid==ShortcutGrid::Grid3x2||grid==ShortcutGrid::Grid3x3?3:4;
+    return grid==ShortcutGrid::Grid2x2||grid==ShortcutGrid::Grid3x2?2:grid==ShortcutGrid::Grid3x3||grid==ShortcutGrid::Grid4x3?3:4;
 }
 constexpr unsigned layout_shortcut_rows(ShortcutGrid grid){
-    return grid==ShortcutGrid::Grid2x2||grid==ShortcutGrid::Grid3x2?2:grid==ShortcutGrid::Grid3x3||grid==ShortcutGrid::Grid4x3?3:4;
+    return grid==ShortcutGrid::Grid2x2?2:grid==ShortcutGrid::Grid3x2||grid==ShortcutGrid::Grid3x3?3:4;
 }
 constexpr unsigned layout_shortcut_capacity(ShortcutGrid grid){
     return layout_shortcut_columns(grid)*layout_shortcut_rows(grid);
+}
+// Artwork is built at its native size, not transformed as a whole widget.
+// Quantize to 1/16 increments of the 180px design canvas so each grid has
+// a stable scale and the existing compact artwork cache remains reusable.
+constexpr int layout_shortcut_width(ShortcutGrid grid){return (352-5*(layout_shortcut_columns(grid)-1))/layout_shortcut_columns(grid);}
+constexpr int layout_shortcut_height(ShortcutGrid grid){return (386-6*(layout_shortcut_rows(grid)-1))/layout_shortcut_rows(grid);}
+constexpr int layout_shortcut_art_scale(ShortcutGrid grid){
+    const int w=layout_shortcut_width(grid), h=layout_shortcut_height(grid);
+    return (w<h?w:h)*3/4*256/180/16*16;
 }
 struct LayoutConfig {
     HomeStack stacks[3];

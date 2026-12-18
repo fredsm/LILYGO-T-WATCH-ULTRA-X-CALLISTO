@@ -32,27 +32,43 @@ constexpr int action_top=380, action_height=60;
 lv_obj_t* quick=nullptr;
 lv_obj_t* clip=nullptr;
 lv_timer_t* close_timer=nullptr;
-unsigned close_step=0;
-constexpr unsigned close_steps=4;
-constexpr uint32_t close_interval_ms=30;
+uint32_t close_started=0;
+constexpr uint32_t close_duration_ms=100, close_interval_ms=16;
 lv_obj_t* quick_root=nullptr;
 lv_obj_t* covered=nullptr;
 bool (*exit_to_home)()=nullptr;
 lv_obj_t* panel_container(){return clip?clip:quick;}
 void cancel_close(){
     if(close_timer){lv_timer_delete(close_timer);close_timer=nullptr;}
-    close_step=0;
+    close_started=0;
 }
 void restore_clip(){if(clip)lv_obj_set_height(clip,LV_PCT(100));}
 void close_tick(lv_timer_t*){
+    const uint32_t elapsed=lv_tick_elaps(close_started);
     if(!covered||lv_screen_active()!=covered||power_screen_off()||power_screen_locked()||
-       power_is_asleep()||power_shutting_down()||pin_lock_active()||++close_step>=close_steps){
+       power_is_asleep()||power_shutting_down()||pin_lock_active()||elapsed>=close_duration_ms){
         quick_controls_dismiss();return;
     }
     // The content keeps its original full-screen geometry. Only its parent's
     // bottom clipping edge moves; the already-loaded screen underneath is fixed.
-    const int height=lv_display_get_vertical_resolution(lv_obj_get_display(clip));
-    lv_obj_set_height(clip,height*(close_steps-close_step)/close_steps);
+    auto* display=lv_obj_get_display(clip);
+    const int height=lv_display_get_vertical_resolution(display);
+    const int remaining=height*(close_duration_ms-elapsed)/close_duration_ms;
+    lv_obj_update_layout(clip);
+    const int previous=lv_obj_get_height(clip);
+    if(remaining>=previous)return;
+    // Resizing a stationary clip normally invalidates its old full area.
+    // Only its newly uncovered strip changes pixels. Complete the layout
+    // synchronously with invalidation suppressed, then redraw that strip.
+    const bool enabled=lv_display_is_invalidation_enabled(display);
+    if(enabled)lv_display_enable_invalidation(display,false);
+    lv_obj_set_height(clip,remaining);
+    lv_obj_update_layout(clip);
+    if(enabled){
+        lv_display_enable_invalidation(display,true);
+        const lv_area_t strip={0,remaining,lv_display_get_horizontal_resolution(display)-1,previous-1};
+        lv_obj_invalidate_area(covered,&strip);
+    }
     main_loop_request_lvgl_priority(8);
 }
 void covered_unloading(lv_event_t*){
@@ -267,7 +283,6 @@ void quick_controls_dismiss_swipe(){
     if(!clip){quick_controls_dismiss();return;}
     close_timer=lv_timer_create(close_tick,close_interval_ms,nullptr);
     if(!close_timer){quick_controls_dismiss();return;}
-    close_step=0;
     if(!covered){
         // The Home entry uses a standalone screen. Reveal the actual watch
         // face under the existing panel without constructing a second view.
@@ -277,6 +292,8 @@ void quick_controls_dismiss_swipe(){
         covered=lv_screen_active();
         lv_obj_add_event_cb(covered,covered_unloading,LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     }
+    close_started=lv_tick_get();
+    lv_timer_reset(close_timer);
     main_loop_request_lvgl_priority(8);
 }
 bool quick_controls_dismiss(){
@@ -295,7 +312,7 @@ bool quick_controls_dismiss(){
     return true;
 }
 void quick_controls_screen_refresh(){
-    if(!quick)return;
+    if(!quick||close_timer)return;
     battery.refresh();
     for(auto& c:controls){bool on=radio_control_powered(c.kind);
         if(c.kind==RadioKind::Wifi)refresh_wifi_network(on);

@@ -583,7 +583,7 @@ function layoutView(raw,tools,status,defaults){
         pick.disabled=addFavorite.disabled=!remaining.length;
     }
     let grid=select([['2x2','2 x 2 (4 per page)'],['3x2','3 x 2 (6 per page)'],['3x3','3 x 3 (9 per page)'],['4x3','4 x 3 (12 per page)'],['4x4','4 x 4 (16 per page)']],values.get('shortcuts.grid')||'4x4',()=>{});
-    fields['shortcuts.grid']=grid;item('Shortcut grid',grid);
+    fields['shortcuts.grid']=grid;item('Shortcut grid (rows × columns)',grid);
     let redrawFav=listEditor('Favorite shortcuts',fav,false,refreshFavoriteChoices);
     actionsRow(pick,addFavorite);
     let redrawActions=listEditor('Quick actions',actions,false),ap=select(['settings','lock'].map(x=>[x,human(x)]),'settings',()=>{});

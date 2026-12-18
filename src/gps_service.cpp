@@ -30,7 +30,11 @@ portMUX_TYPE fix_mux=portMUX_INITIALIZER_UNLOCKED;
 Fix latest;
 GpsDetails latest_details;
 uint32_t details_generation=0,details_at=0;
-static GpsNmeaDiagnostics worker_diagnostics,fallback_diagnostics;
+// The parser task is admitted once at boot, before any receiver session.
+// If admission fails, only the UI fallback parses the UART for this boot.
+// Both paths therefore own the same diagnostics state exclusively; keeping
+// two full satellite tables wastes several KiB of internal static DRAM.
+static GpsNmeaDiagnostics diagnostics;
 static uint32_t session_started=0;
 uint32_t query_serial=0;
 std::atomic<uint32_t> orbit_query{0};
@@ -98,7 +102,7 @@ void snapshot(TinyGPSPlus& parser,uint32_t gen,const GpsNmeaDiagnostics& diagnos
     gps_snapshot_publish(gen,f);
 }
 void publish(TinyGPSPlus& parser,uint32_t gen){
-    snapshot(parser,gen,worker_diagnostics);
+    snapshot(parser,gen,diagnostics);
     Fix f;
     f.generation=gen;f.location=parser.location;f.date=parser.date;
     f.time=parser.time;f.satellites=parser.satellites;f.altitude=parser.altitude;
@@ -136,7 +140,7 @@ void parser_task(void*){
         if(current!=chunk.generation){
             parser=TinyGPSPlus();current=chunk.generation;
             worker_monitor.reset();aid.reset();
-            worker_diagnostics.reset(chunk.started);last_details=millis()-1000;
+            diagnostics.reset(chunk.started);last_details=millis()-1000;
         }
         if(chunk.query!=last_query){orbit.reset();last_query=chunk.query;}
         bytes_read+=chunk.len;
@@ -146,10 +150,10 @@ void parser_task(void*){
             if(chunk.query)read_orbit(orbit,chunk.query,uint8_t(chunk.data[i]));
             read_aid(aid,current,chunk.aid,uint8_t(chunk.data[i]),now);
             if(nav_byte(worker_monitor,current,uint8_t(chunk.data[i]),now))continue;
-            worker_diagnostics.feed(chunk.data[i],now);
+            diagnostics.feed(chunk.data[i],now);
             if(parser.encode(chunk.data[i])){complete=true;++sentences;}
         }
-        if(uint32_t(now-last_details)>=1000){publish_details(worker_diagnostics,current,now);last_details=now;}
+        if(uint32_t(now-last_details)>=1000){publish_details(diagnostics,current,now);last_details=now;}
         if(complete)publish(parser,current);
         // UART 38400 baud: a 10ms interval delivers ~38 bytes. Block
         // between bounded reads so this task does not spin on an empty FIFO.
@@ -262,7 +266,7 @@ void gps_service_session(bool on){
         aid_query.store(0);aid_reply=gps_aiding::Ack{};
         observation=gps_orbit::Observation{};
         latest_details.active=on;details_at=session_started;portEXIT_CRITICAL(&fix_mux);
-        if(!worker){fallback_monitor.reset();fallback_diagnostics.reset(session_started);fallback_aid.reset();}
+        if(!worker){fallback_monitor.reset();diagnostics.reset(session_started);fallback_aid.reset();}
     }
     if(uart_guard)xSemaphoreGive(uart_guard);
     if(!changed)return;
@@ -287,11 +291,11 @@ void gps_service_tick(){
             if(query)read_orbit(fallback_orbit,query,buf[i]);
             read_aid(fallback_aid,generation,aid,buf[i],now);
             if(nav_byte(fallback_monitor,generation,buf[i],now))continue;
-            fallback_diagnostics.feed(char(buf[i]),now);
+            diagnostics.feed(char(buf[i]),now);
             if(instance.gps.encode(char(buf[i]))){++sentences;complete=true;}
         }
-        if(uint32_t(now-details_at)>=1000)publish_details(fallback_diagnostics,generation,now);
-        if(complete)snapshot(instance.gps,generation,fallback_diagnostics);
+        if(uint32_t(now-details_at)>=1000)publish_details(diagnostics,generation,now);
+        if(complete)snapshot(instance.gps,generation,diagnostics);
     }
     UiEvent e;
     if(event_take(UiEventKind::GPS,e)&&e.generation==generation){

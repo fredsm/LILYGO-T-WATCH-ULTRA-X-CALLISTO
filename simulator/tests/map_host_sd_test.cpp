@@ -50,7 +50,8 @@ int main(){
     }
     CHECK(SD.exists("/maps/mapsdata/example.pmtiles"));
     auto f=SD.open("/maps/mapsdata/example.pmtiles",FILE_READ);
-    CHECK(f&&f.size()==7&&f.seek(2)&&f.read()=='x');f.close();
+    CHECK(f&&!f.isDirectory()&&f.size()==7&&f.seek(2)&&f.read()=='x');f.close();
+    CHECK(SD.exists("/maps/mapsdata")&&!SD.open("/maps/mapsdata",FILE_READ));
     CHECK(!SD.open("/maps/mapsdata/example.pmtiles",FILE_WRITE));
     CHECK(!SD.remove("/maps/mapsdata/example.pmtiles"));
     CHECK(!SD.rename("/maps/mapsdata/example.pmtiles","/maps/mapsdata/other.pmtiles"));
@@ -66,7 +67,7 @@ int main(){
     auto recovered=SD.open("/maps/routes/renamed.route",FILE_READ);CHECK(recovered&&recovered.size()==5&&recovered.seek(4)&&recovered.read()=='!');recovered.close();
     CHECK(SD.remove("/maps/routes/renamed.route")&&!fs::exists(root/".sim-state/maps/routes/renamed.route"));
     sim_sd_root.clear();
-    auto volatile_file=SD.open("/maps/routes/volatile.route",FILE_WRITE);CHECK(volatile_file&&volatile_file.print("ram")==3);volatile_file.close();
+    auto volatile_file=SD.open("/maps/routes/volatile.route",FILE_WRITE);CHECK(volatile_file&&!volatile_file.isDirectory()&&volatile_file.print("ram")==3);volatile_file.close();
     CHECK(!fs::exists(root/".sim-state/maps/routes/volatile.route"));
     return 0;
 }

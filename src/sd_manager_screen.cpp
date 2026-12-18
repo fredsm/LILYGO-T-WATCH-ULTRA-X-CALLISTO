@@ -258,8 +258,8 @@ void render(){
         if(flash.total){snprintf(info,sizeof(info),"Internal flash (last measured): %.2f / %.2f MiB",double(flash.used)/1048576,double(flash.total)/1048576);label(info,0x65caff);}
         button("Return to maintenance",[](lv_event_t*){navigate(Mode::Maintenance);});return;
     }
-    // Browser: fixed path and action row, independently scrolling entries,
-    // and fixed page controls. No repeated dashboard or maintenance actions.
+    // Browser: fixed path and action row, independently scrolling entries.
+    // Page controls are only needed when a folder exceeds the bounded listing.
     auto* path=label(("Folder: "+directory).c_str(),0x65ffb4);
     lv_obj_set_height(path,38);lv_label_set_long_mode(path,LV_LABEL_LONG_DOT);
     auto* toolbar=row(screen,46);
@@ -297,8 +297,8 @@ void render(){
         }
     }else label("Refresh to list files.");
     content=nullptr;
-    if(valid){
-        auto* pagination=row(screen,40);
+    if(valid&&(page||listing_more)){
+        auto* pagination=row(list,40);
         auto* prev=button(LV_SYMBOL_LEFT,[](lv_event_t*){if(page)request_list(directory,page-1);},0,0x203246,pagination,78,40);
         auto* number=lv_label_create(pagination);lv_obj_set_width(number,150);lv_label_set_text_fmt(number,"Page %u",page+1);
         lv_obj_set_style_text_align(number,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(number,lv_color_white(),0);

@@ -218,8 +218,9 @@ With the factory swipe-left mapping to Time, horizontal navigation from the
 watch face now opens favorite tools first, then Time, then returns to the watch
 face on the next forward swipe. The opposite direction steps back through the
 same pages. Title-free pages use the configured grid: 2x2, 3x2, 3x3, 4x3,
-or 4x4 (columns x rows). The default is 4x4; older profiles without a grid
-key retain that default.
+or 4x4 (rows x columns). The default is 4x4; older profiles without a grid
+key retain that default. Artwork is sized from the tile dimensions, with
+larger native artwork on the lower-density pages.
 Additional pages are generated automatically; empty lists skip the favorites
 pages. The Power radio chain and Meshtastic gesture chain also wrap to the
 watch face at their forward endpoints. Hold physical Back for 0.8 seconds to
@@ -425,6 +426,8 @@ Folder listing and non-overwriting creation run in the normal SD worker FIFO
 alongside unrelated local handles and pending writes. Rename, delete,
 initialize, health checks and format still require exclusive card ownership:
 local handles and pending writes must finish before the operation is admitted.
+The browser scrolls through each bounded 40-entry listing. Page navigation
+appears at the bottom of the scrolling list only when another page exists.
 USB takeover remains blocked while any local operation is active. Open
 **USB SD (computer access)** to mount or unmount the card to a computer;
 physical Back returns to SD Manager without automatically ejecting the drive.
@@ -444,6 +447,8 @@ inside the middle three quarters of the display (x=51-358). It captures at
 vertical displacement at least twice horizontal displacement. A short,
 reversed or diagonal gesture does not leave the tool. The top-edge Quick
 Controls gesture and its swipe-up dismissal retain their own thresholds.
+Swipe dismissal reveals the existing screen from bottom to top using a
+100 ms elapsed-time target and invalidation of the newly revealed strip.
 Physical Back returns to the parent/origin and long Back returns to Home.
 Watch-face layout mappings and horizontal stack navigation are unchanged.
 

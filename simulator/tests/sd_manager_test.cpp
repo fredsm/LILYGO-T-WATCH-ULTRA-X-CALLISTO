@@ -204,13 +204,17 @@ int main(){
     // selected-path self-alias bug was not covered by backend-only tests).
     CHECK(run(SdAction::CreateFolder,"/Many","Nested"));
     CHECK(click("File Browser")&&find(lv_screen_active(),"Folder: /"));
+    CHECK(!find(lv_screen_active(),"Page 1"));
     CHECK(entry_menu("Many")&&find(lv_screen_active(),"FOLDER ACTIONS"));
     CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"Folder: /"));
     CHECK(click("Many")&&find(lv_screen_active(),"Folder: /Many")&&find(lv_screen_active(),"Page 1"));
+    auto* page_label=find(lv_screen_active(),"Page 1");
+    CHECK(lv_obj_has_flag(lv_obj_get_parent(lv_obj_get_parent(page_label)),LV_OBJ_FLAG_SCROLLABLE));
     CHECK(!find(lv_screen_active(),"USB SD")&&!find(lv_screen_active(),"Card maintenance")&&find(lv_screen_active(),LV_SYMBOL_REFRESH));
     CHECK(click(LV_SYMBOL_RIGHT)&&find(lv_screen_active(),"Page 2"));
     CHECK(click(LV_SYMBOL_LEFT)&&find(lv_screen_active(),"Page 1"));
     CHECK(click("Nested")&&find(lv_screen_active(),"Folder: /Many/Nested"));
+    CHECK(!find(lv_screen_active(),"Page 1"));
     CHECK(!find(lv_screen_active(),"USB SD")&&!find(lv_screen_active(),"Card maintenance")&&find(lv_screen_active(),LV_SYMBOL_REFRESH));
     CHECK(click(LV_SYMBOL_PLUS " New")&&click("Create empty file"));
     auto* field=find_type(lv_screen_active(),&lv_textarea_class);
