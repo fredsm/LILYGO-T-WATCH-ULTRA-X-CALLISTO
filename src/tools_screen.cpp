@@ -1300,8 +1300,8 @@ void render_favorites(unsigned page){
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
         lv_point_t caption_size{};
-        lv_text_get_size(&caption_size,entry.name,caption_font,lv_obj_get_style_text_letter_space(label,0),
-            lv_obj_get_style_text_line_space(label,0),width-4,LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&caption_size,entry.name,caption_font,lv_obj_get_style_text_letter_space(label,LV_PART_MAIN),
+            lv_obj_get_style_text_line_space(label,LV_PART_MAIN),width-4,LV_TEXT_FLAG_NONE);
         const int art_height=std::max(1,height-int(caption_size.y)-8);
         auto* gps_icon=entry.catalog>=0?gps_tool_icon_create(tile,unsigned(entry.catalog),compact):nullptr;
         if(gps_icon){
