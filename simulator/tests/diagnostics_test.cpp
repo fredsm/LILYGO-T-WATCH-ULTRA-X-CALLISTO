@@ -2,6 +2,7 @@
 #include "../../src/crash_history.h"
 #include "../../src/startup_trace.h"
 #include "../../src/fault_recovery.h"
+#include "../../src/boot_recovery.h"
 #include "../../src/screen_owner.h"
 #include "../../src/diagnostics_manager.h"
 #include "../../src/diagnostics_screen.h"
@@ -28,6 +29,13 @@ lv_obj_t* find_label(lv_obj_t* p,const char* value){
 }
 void step(uint32_t ms){lv_tick_inc(ms);diagnostics_sim_tick();}
 void finish(){diagnostics_ui_handler();diagnostics_sim_tick();}
+bool open_live_reports(){
+    auto* button=find_label(lv_screen_active(),"Live System Reports");if(!button)return false;
+    lv_obj_send_event(lv_obj_get_parent(button),LV_EVENT_CLICKED,nullptr);
+    if(!find_label(lv_screen_active(),"LIVE SYSTEM REPORTS"))return false;
+    for(unsigned i=0;i<30;++i){step(160);finish();}
+    return true;
+}
 }
 int main(){
     lv_init(); auto* d=lv_display_create(410,502);
@@ -39,7 +47,15 @@ int main(){
     diaglog::init();
     CHECK(!diaglog::status().ready&&!diaglog::enabled(diaglog::Storage,diaglog::Level::Fatal));
     sim_heap_mock::fail_psram=false;
-    sim::initialize_screens(lv_screen_active());power_init();finish();
+    // Recovery startup keeps the established boot clock instead of
+    // immediately applying a saved risky clock policy. NVS is unchanged.
+    sim::initialize_screens(lv_screen_active());
+    Preferences cpu_pref;CHECK(cpu_pref.begin("watchpower",false));
+    CHECK(cpu_pref.putUInt("cpu_mhz",80)==sizeof(uint32_t));cpu_pref.end();
+    const auto boot_frequency=getCpuFrequency();
+    boot_recovery_flag()=true;power_init();boot_recovery_flag()=false;finish();
+    CHECK(getCpuFrequency()==boot_frequency&&!cpuAutomaticEnabled());
+    CHECK(cpu_pref.begin("watchpower",true)&&cpu_pref.getUInt("cpu_mhz",0)==80);cpu_pref.end();
     auto snap=diagnostics_snapshot();CHECK(snap.ready&&snap.simulated&&snap.stalls==0);
     CHECK(snap.heap_capacity>snap.heap&&snap.heap_used==snap.heap_capacity-snap.heap);
     CHECK(snap.psram_capacity>snap.psram&&snap.psram_used==snap.psram_capacity-snap.psram);
@@ -107,6 +123,7 @@ int main(){
     tools_screen_show();CHECK(tool_catalog_open(ToolId::SystemDiagnostics));
     CHECK(diagnostics_screen_is_active());
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
+    CHECK(!find_label(lv_screen_active(),"POWER CYCLES SINCE BOOT")&&find_label(lv_screen_active(),"Live System Reports"));
     crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Build index");crash_sim_reset(4);
     CrashReport report{};CHECK(crash_history_read(0,report)&&!strcmp(report.storage.stage,"Build index")&&crash_maps_blocked());
     auto* logging=find_label(lv_screen_active(),"Tool logging");CHECK(logging);
@@ -131,10 +148,12 @@ int main(){
     CHECK(safe(button_area.x1,button_area.y1)&&safe(button_area.x2,button_area.y1));
     CHECK(safe(title_area.x1,title_area.y1)&&safe(title_area.x2,title_area.y1));
     CHECK(button_area.x2<title_area.x1);
+    CHECK(open_live_reports());
     CHECK(find_label(lv_screen_active(),"Core 0: 22%"));
     CHECK(find_label(lv_screen_active(),"Auto sampled time"));
     CHECK(find_label(lv_screen_active(),"Fixed frequency"));
     CHECK(find_label(lv_screen_active(),"POWER CYCLES SINCE BOOT"));
+    CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     auto* motion_test=find_label(lv_screen_active(),"Motion Diagnostics");CHECK(motion_test);
     lv_obj_send_event(lv_obj_get_parent(motion_test),LV_EVENT_CLICKED,nullptr);
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
@@ -142,6 +161,7 @@ int main(){
     CHECK(find_label(lv_screen_active(),"Arm to event:"));
     CHECK(find_label(lv_screen_active(),"Tilt:"));
     CHECK(diagnostics_screen_back() && diagnostics_screen_is_active());
+    CHECK(open_live_reports());
     auto* start_test=find_label(lv_screen_active(),"Start battery test");CHECK(start_test);
     sim::hardware.watch.set_charging(true);
     lv_obj_send_event(lv_obj_get_parent(start_test),LV_EVENT_CLICKED,nullptr);
@@ -334,11 +354,20 @@ int main(){
     startup_trace_begin(4,0,"startup-test");
     StartupTraceEntry boot{};
     CHECK(startup_trace_count()==1&&startup_trace_read(0,boot));
+    CHECK(startup_trace_previous_interrupted(boot));
     CHECK(boot.attempt==1&&boot.stage==StartupStage::Sd&&boot.mode==StartupMode::Normal&&
           boot.reset_reason==4&&boot.at_ms==2300&&!boot.retained);
+    // A stale tool breadcrumb and high uptime must not bypass startup recovery.
+    fatal={};fatal.reason=4;fatal.ui.uptime_ms=55000;
+    strcpy(fatal.ui.tool,"tool:gps/map");strcpy(fatal.ui.screen,"Map Viewer");strcpy(fatal.ui.stage,"LVGL handler");
+    recovery_boot(true,&fatal,&boot);
+    CHECK(recovery_safe_mode()&&!recovery_rescue_mode()&&recovery_count()==0);
     startup_trace_mode(StartupMode::Safe);
     startup_trace_mark(StartupStage::FirstFrame,3000);
+    sim_preferences_fail_startup_trace=true;
     startup_trace_mark(StartupStage::LoopHardware,3100);
+    CHECK(startup_trace_saved());
+    sim_preferences_fail_startup_trace=false;
     startup_trace_loop_completed(3200);
     CHECK(startup_trace_active());
     sim_preferences_fail_startup_trace=true;
@@ -349,6 +378,12 @@ int main(){
     CHECK(startup_trace_count()==2&&startup_trace_read(0,boot));
     CHECK(boot.attempt==2&&boot.stage==StartupStage::LoopWifi&&boot.mode==StartupMode::Safe&&
           boot.at_ms==4100&&boot.reset_reason==6&&boot.retained);
+    CHECK(startup_trace_previous_interrupted(boot));
+    fatal={};fatal.reason=6;fatal.ui.uptime_ms=55000;
+    strcpy(fatal.ui.screen,"Watch face");strcpy(fatal.ui.stage,"LVGL handler");
+    recovery_boot(true,&fatal,&boot);
+    CHECK(recovery_safe_mode()&&recovery_rescue_mode());
+    CHECK(recovery_exit_safe_mode());
     startup_trace_mode(StartupMode::Rescue);
     startup_trace_mark(StartupStage::Rescue,500);
     startup_trace_loop_completed(600);
@@ -361,6 +396,15 @@ int main(){
     startup_trace_begin(3,0,"new-build");
     CHECK(startup_trace_count()==2&&startup_trace_read(0,boot)&&boot.attempt==2);
     CHECK(!strcmp(boot.build,"startup-test"));
+    CHECK(!startup_trace_previous_interrupted(boot));
+    // Power details do not write flash, but survive watchdog RTC retention.
+    startup_trace_mark(StartupStage::PowerInput,90);
+    sim_preferences_fail_startup_trace=true;
+    startup_trace_detail(StartupStage::PowerCpuPolicy,91);
+    CHECK(startup_trace_saved()&&startup_stage_before_first_frame(StartupStage::PowerCpuPolicy));
+    sim_preferences_fail_startup_trace=false;
+    startup_trace_begin(5,0,"new-build");
+    CHECK(startup_trace_previous_interrupted(boot)&&boot.stage==StartupStage::PowerCpuPolicy&&boot.retained);
     // Repeated interrupted boots preserve the most recent four stages.
     for(unsigned i=0;i<6;++i){
         startup_trace_mark(StartupStage::Display,100+i);

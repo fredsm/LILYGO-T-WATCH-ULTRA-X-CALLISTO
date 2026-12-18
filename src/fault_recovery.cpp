@@ -1,5 +1,6 @@
 #include "fault_recovery.h"
 #include "crash_history.h"
+#include "startup_trace.h"
 #include "shortcut_registry.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -125,7 +126,7 @@ const char* name(uint32_t key){
     return "Retired tool";
 }
 }
-void recovery_boot(bool abnormal,const CrashReport* report){
+void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEntry* interrupted){
     load();memset(trials,0,sizeof(trials));errors.store(0);boot_at=millis();stable=false;booted=true;
     if(abnormal){
         uint32_t elapsed=0;if(report)elapsed=report->ui.uptime_ms>report->storage.uptime_ms?report->ui.uptime_ms:report->storage.uptime_ms;
@@ -133,14 +134,20 @@ void recovery_boot(bool abnormal,const CrashReport* report){
         // A crash before startup completes must not wait for three retries.
         // If even a safe startup failed, bypass the normal startup path on
         // the next boot. Unknown early faults during Safe Mode also escalate.
-        const bool startup=report&&!strcmp(report->ui.screen,"Startup");
-        const bool was_safe=state.safe;
         const bool fatal=report&&report->reason>=4&&report->reason<=7;
-        const uint32_t owner=fatal?suspect(*report):0;
+        // Unlike the rotating UI breadcrumb, the persistent marker survives
+        // Home loading and identifies an incomplete setup/settling pass.
+        const bool trace_startup=fatal&&interrupted&&interrupted->reset_reason==report->reason;
+        const bool startup=trace_startup||(report&&!strcmp(report->ui.screen,"Startup"));
+        const bool was_safe=state.safe||(trace_startup&&(interrupted->mode==StartupMode::Safe||interrupted->mode==StartupMode::Rescue));
+        // Prior tool context may be stale during setup. Do not strike a tool
+        // that has not been launched in this boot.
+        const bool before_first_frame=trace_startup&&startup_stage_before_first_frame(interrupted->stage);
+        const uint32_t owner=fatal&&!before_first_frame?suspect(*report):0;
         // A panic in early boot with no attributable tool is already a
         // startup failure, even if a screen load replaced the Startup label.
         if(startup||state.early>=3||(fatal&&!owner&&elapsed<stable_ms))state.safe=1;
-        if(was_safe&&(startup||elapsed<stable_ms))state.rescue=1;
+        if(was_safe&&(startup||elapsed<stable_ms)){state.safe=1;state.rescue=1;}
         // Power loss and unknown resets cannot establish tool culpability.
         if(fatal)strike(owner);
         persist();

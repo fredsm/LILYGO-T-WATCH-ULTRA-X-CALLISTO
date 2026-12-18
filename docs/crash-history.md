@@ -7,10 +7,10 @@ Diagnostics > Crash History is a child screen, not a catalog tool. Ten checksumm
 
 Independent of Crash History, the checksummed NVS namespace
 `startup-trace` stores a small current attempt marker and the latest four
-interrupted attempts. No SD, network, tool quarantine decision or LVGL screen
+interrupted attempts. Recording the trace requires no SD, network, tool quarantine decision or LVGL screen
 owner is involved. The marker is armed at the beginning of Arduino setup,
-before ordinary diagnostics initialization. Each named setup stage and
-first-loop service checkpoint is committed before execution; the normal
+before ordinary diagnostics initialization. Every named setup stage and
+first-loop service updates RTC before execution; major setup stages also commit the flash fallback. The normal
 startup marker is not completed merely by displaying the Home frame.
 
 After the first complete main-loop pass (including its scheduler wait),
@@ -20,9 +20,7 @@ indicates the settling phase if RTC is lost. The completion marker is written
 only after another full loop pass crosses the window. A successful rescue
 loop uses the same observation window; explicit Retry Safe Startup is marked
 complete before its intentional restart. No recurring NVS writes or RTC
-updates occur in normal steady-state operation. Flash writes are bounded by
-the startup checkpoints (roughly forty small records per complete boot,
-plus one history update on an interrupted boot).
+updates occur in normal steady-state operation. Flash writes are bounded by a handful of major stages (boot marker, mode, Board, SD, Power/Input, radio startup, first frame, settling and completion), plus one history update on an interrupted boot. Fine-grained power/input and first-loop checkpoints never write NVS. If a current-marker write fails, further intermediate writes are skipped until the completion attempt.
 
 On the next boot, an unfinished attempt is added to the bounded flash history
 before replacing the current marker. The history includes boot number,
@@ -37,8 +35,7 @@ Read **Diagnostics > Crash History > Interrupted Startups**, or the most recent
 stage on Startup Recovery and the serial boot console. The marker identifies
 the last entered stage, not the exact exception instruction or task. Failures
 before Arduino setup/NVS access, flash hardware failure, and loss of RTC
-during the settling window limit the precision. Existing tool quarantine,
-Safe Mode, startup admission and Crash History policies are unchanged.
+during the settling window limit the precision. An unfinished marker from the immediately preceding panic/watchdog now drives Safe Mode, and failed safe startup drives rescue, even after Home has replaced the regular breadcrumb. Pre-first-frame context does not strike an old tool identity.
 
 Validation: simulate power loss after SD admission (flash fallback), panic
 after the first frame, watchdog during early loop service (RTC detail),

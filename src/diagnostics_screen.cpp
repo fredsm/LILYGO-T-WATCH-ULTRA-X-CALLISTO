@@ -35,6 +35,7 @@
 #include "audio_manager.h"
 #include "ui_scroll_busy.h"
 #include <lvgl.h>
+#include <Arduino.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <math.h>
@@ -52,7 +53,7 @@ extern char _iram_start[] __attribute__((weak)), _iram_end[] __attribute__((weak
 #endif
 
 namespace {
-lv_obj_t *screen=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
+lv_obj_t *screen=nullptr, *reports_screen=nullptr, *overview_status=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
          *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr, *scheduler_report=nullptr;
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
@@ -88,7 +89,7 @@ void report_format(lv_obj_t* obj,const char* fmt,...){
     if(!report_label_due(obj))return;
     // One reusable PSRAM scratch buffer rather than formatting unchanged
     // values into fresh LVGL text allocations every sampling interval.
-    constexpr size_t capacity=1024;
+    constexpr size_t capacity=2048;
     static auto* scratch=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,capacity));
     va_list args;va_start(args,fmt);
     if(scratch){
@@ -96,7 +97,8 @@ void report_format(lv_obj_t* obj,const char* fmt,...){
         const int n=vsnprintf(scratch,capacity,fmt,copy);va_end(copy);
         if(n>=0&&size_t(n)<capacity){report_text(obj,scratch);va_end(args);return;}
     }
-    lv_label_set_text_vfmt(obj,fmt,args);va_end(args);
+    va_end(args);
+    report_text(obj,scratch?"Report exceeds display buffer":"Report unavailable: low PSRAM");
 }
 void refresh_visible(void (*refresh)()){
     visible_only=true;refresh();visible_only=false;
@@ -131,8 +133,7 @@ void refresh_trials(){
             blocker,(unsigned long)(run.blocked/1000),initial,final_radios);
     }
 }
-void refresh() {
-    refresh_trials();
+[[gnu::noinline]] void refresh_summary() {
     const auto d=diagnostics_snapshot();
     const auto& bg=d.scheduler;
     report_format(scheduler_report,
@@ -142,13 +143,14 @@ void refresh() {
         (unsigned long)bg.dispatched,(unsigned long)bg.skipped,
         (unsigned long)bg.waits,(unsigned long)bg.signals,
         (unsigned long)bg.last_wait_ms,(unsigned long)bg.max_wait_ms);
-    const auto events=event_stats();
-    const auto sd=storage_stats();
     const auto layout_state=layout_status();
     const char* layout=layout_state.source==LayoutSource::Internal?"Internal flash":layout_state.source==LayoutSource::Backup?"Internal backup":"Embedded defaults";
     report_format(status,"%s%s | Uptime %lu s\nReset: %s\nLayout: %s%s%s",
         d.simulated?"SIMULATED | ":"",!d.ready?"Monitor unavailable":d.paused?"Paused":d.stalled?"STALLED":"Monitoring",
         (unsigned long)(d.uptime_ms/1000),d.reset_reason,layout,layout_state.flash_ready?"":" | FFat unavailable",layout_state.invalid_internal?" | Invalid internal file":"");
+}
+[[gnu::noinline]] void refresh_cpu(){
+    const auto d=diagnostics_snapshot();
     char a[12],b[12];
     if (d.core0<0) snprintf(a,sizeof(a),"N/A"); else snprintf(a,sizeof(a),"%d%%",d.core0);
     if (d.core1<0) snprintf(b,sizeof(b),"N/A"); else snprintf(b,sizeof(b),"%d%%",d.core1);
@@ -170,6 +172,11 @@ void refresh() {
         (unsigned long)gov.valid_windows,(unsigned long)gov.invalid_windows,(unsigned long)gov.guarded_windows,
         (unsigned long)gov.failed_changes,(unsigned long)gov.max_change_ms,
         (unsigned long)(gov.sampled_ms[0]/1000),(unsigned long)(gov.sampled_ms[1]/1000),(unsigned long)(gov.sampled_ms[2]/1000));
+}
+[[gnu::noinline]] void refresh_ui(){
+    const auto d=diagnostics_snapshot();
+    const auto events=event_stats();
+    const auto sd=storage_stats();
     report_format(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nRefresh last / max: %lu / %lu ms\nPre-render layout last: %lu ms\nDisplay callbacks last: %lu ms\nOther refresh work last: %lu ms\nHandler refresh / other max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD state: %s | Generation: %lu\nSD leases: local %u / USB %u\nUpload reserved: %s | USB handover: %s\nMounts: %lu | Ejects: %lu | Removals: %lu\nPriority advances: %lu\nJobs B/N/I/C: %lu/%lu/%lu/%lu\nSD allocation failures: %lu\nQueue wait avg/max: %lu/%lu ms\nJob avg: %lu ms | Samples: %lu\nPeak queue: %lu jobs / %lu KiB\nShared writes: %llu B / %llu ms\nWrite calls/failures: %lu/%lu\nSD recovery: %s",
         (unsigned long)d.last_ui_ms,(unsigned long)d.max_ui_gap_ms,(unsigned long)d.stalls,
         (unsigned long)d.scroll_frames,(unsigned long)d.scroll_slow_gaps,(unsigned long)d.scroll_gap_ms,(unsigned long)d.scroll_max_gap_ms,
@@ -182,6 +189,8 @@ void refresh() {
         (unsigned long)d.max_slice_ms,(unsigned long)d.slice_overruns,sd.pending,
         (unsigned long)(sd.queued_bytes/1024),sd.active?" (working)":"",
         (unsigned long)sd.completed,(unsigned long)sd.failed,(unsigned long)sd.rejected,(unsigned long)sd.cancelled,(unsigned long)sd.coalesced,(unsigned long)sd.max_job_ms,(unsigned long)sd.min_stack_bytes,storage_state_name(sd.state),(unsigned long)sd.media_generation,sd.local_users,sd.usb_users,sd.upload_reserved?"yes":"no",sd.usb_handover_pending?"yes":"no",(unsigned long)sd.mounts,(unsigned long)sd.ejects,(unsigned long)sd.removals,(unsigned long)sd.priority_advances,(unsigned long)sd.priority_dispatched[0],(unsigned long)sd.priority_dispatched[1],(unsigned long)sd.priority_dispatched[2],(unsigned long)sd.priority_dispatched[3],(unsigned long)sd.allocation_failures,(unsigned long)(sd.timing_samples?sd.total_wait_ms/sd.timing_samples:0),(unsigned long)sd.max_wait_ms,(unsigned long)(sd.timing_samples?sd.total_job_ms/sd.timing_samples:0),(unsigned long)sd.timing_samples,(unsigned long)sd.peak_pending,(unsigned long)(sd.peak_bytes/1024),(unsigned long long)sd.write_bytes,(unsigned long long)sd.write_elapsed_ms,(unsigned long)sd.write_calls,(unsigned long)sd.write_failures,storage_recovery_reason());
+}
+[[gnu::noinline]] void refresh_spi(){
     const auto bus=spi_bus_stats();
     char bus_text[480];
     int bytes=snprintf(bus_text,sizeof(bus_text),"Owner: %s | Waiting: %lu\nActive: %lu us",
@@ -197,16 +206,18 @@ void refresh() {
         pos+=size_t(n);
     }
     report_text(spi,bus_text);
+}
+[[gnu::noinline]] void refresh_i2c(){
     const auto wire=i2c_bus_stats();
     constexpr size_t wire_capacity=1024;
     auto* wire_text=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,wire_capacity));
     if(wire_text){
-    bytes=snprintf(wire_text,wire_capacity,
+    int bytes=snprintf(wire_text,wire_capacity,
         "%s | Failures: %lu\nRecovery: %s | Resumed: %lu\nAdmission timeouts: %lu | Active: %lu us",
         wire.cooling?"Cooldown":wire.active?i2c_client_name(i2c_client(wire.address)):"Idle",
         (unsigned long)wire.failures,wire.recovering?"Pending":"OK",(unsigned long)wire.recoveries,
         (unsigned long)wire.admission_timeouts,(unsigned long)wire.active_us);
-    pos=bytes>0?size_t(bytes):0;
+    size_t pos=bytes>0?size_t(bytes):0;
     for(unsigned i=0;i<static_cast<unsigned>(I2cClient::Count) && pos<wire_capacity;++i){
         const auto& c=wire.clients[i];
         const int n=snprintf(wire_text+pos,wire_capacity-pos,
@@ -220,6 +231,8 @@ void refresh() {
     report_text(i2c,wire_text);
     tw_memory::release(MemoryOwner::Diagnostics,wire_text,wire_capacity);
     }else report_text(i2c,"I2C detail unavailable: low PSRAM");
+}
+[[gnu::noinline]] void refresh_display(){
     const auto display=qspi_display_stats();
     report_format(qspi,
         "%s | %s\nFlushes: %lu | Completed: %lu\nDropped: %lu | Commands: %lu\nPaused: %lu | Busy: %lu\nInvalid: %lu | Failed: %lu\nTimeouts: %lu | Errors: %lu | Recovered: %lu\nActive: %lu us | Max wait: %lu us\nMax submit: %lu us | Queued-to-reap: %lu us\nPixel data: %lu KB | DMA staging: %u KB",
@@ -231,6 +244,8 @@ void refresh() {
         (unsigned long)display.timeouts,(unsigned long)display.errors,(unsigned long)display.recoveries,
         (unsigned long)display.active_us,(unsigned long)display.max_wait_us,(unsigned long)display.max_submit_us,
         (unsigned long)display.max_transfer_us,(unsigned long)(display.bytes/1024),unsigned(QspiPipeline::capacity/1024));
+}
+[[gnu::noinline]] void refresh_radio(){
     const auto r=radio_manager_stats();
     report_format(radio,"Job: %s | %lu ms%s\nCompleted: %lu | Rejected: %lu\nLock timeouts: %lu | Driver errors: %lu\nWiFi calls: %lu | Max: %lu us\nBLE calls: %lu | Max: %lu us\nLast failure: %s\nStage: %s (0x%lx)\nFailure RAM: %lu KB free / %lu KB block\n%s\nPrevious startup: %s",
         radio_job_name(r.job),(unsigned long)r.job_ms,r.suspended?" (draining)":"",
@@ -239,6 +254,8 @@ void refresh() {
         (unsigned long)r.ble_calls,(unsigned long)r.ble_max_us,
         radio_failure_name(r.last_failure),r.last_stage,(unsigned long)r.last_error,
         (unsigned long)(r.failure_free/1024),(unsigned long)(r.failure_largest/1024),boot_recovery_description(),boot_risk_previous());
+}
+[[gnu::noinline]] void refresh_gps(){
     const auto g=gps_service_stats();
     const auto gps_power=gps_manager_power_stats();
     char fix_time[32]="Not measured";
@@ -248,6 +265,8 @@ void refresh() {
         (unsigned long)gps_power.restores,fix_time,
         g.worker?"Worker":"Fallback / simulated",(unsigned long)g.bytes,(unsigned long)g.sentences,
         (unsigned long)g.backlog_peak,(unsigned long)g.saturated_reads);
+}
+[[gnu::noinline]] void refresh_audio(){
     const auto au=audio_stats();
     report_format(audio,"Mic: %s | Speaker: %s%s\nSessions: %lu | Done: %lu | Busy: %lu\nRead/write errors: %lu / %lu\nMax read/write: %lu / %lu us\nBuffer peak: %lu B | Dropped: %lu B\nMax SD write: %lu us",
         audio_client_name(au.mic),audio_client_name(au.speaker),au.suspended?" (draining)":"",
@@ -255,6 +274,8 @@ void refresh() {
         (unsigned long)au.read_errors,(unsigned long)au.write_errors,
         (unsigned long)au.max_read_us,(unsigned long)au.max_write_us,
         (unsigned long)au.buffer_peak,(unsigned long)au.dropped_bytes,(unsigned long)au.max_sd_us);
+}
+[[gnu::noinline]] void refresh_power(){
     const auto p=power_lifecycle_stats();
     char idle[128],drain[128],times[208],history_text[88]={};
     power_blocks(idle,sizeof(idle),p.prior_blocks);
@@ -303,6 +324,7 @@ void refresh() {
         (unsigned long)movement.sleep_events,(unsigned long)movement.checks,
         (unsigned long)movement.recoveries,(unsigned long)p.motion_display_requests,
         (unsigned long)p.motion_display_restores,(unsigned long)p.motion_panel_ms,(unsigned long)p.motion_panel_max_ms);
+    const uint32_t uptime=millis();
     report_format(power,"%s | %s\nPower Saving: %s | Total: %lu s\nIdle delay left: %lu s\nActive owners: %s\nLast idle blockers: %s"
         "\nLoRa RX sleeps: %lu | Wakes: %lu | Errors: %lu"
         "\nNFC: %s | %s"
@@ -346,8 +368,11 @@ void refresh() {
         wake_name(p.next.reason),(unsigned long)(p.next.ms==UINT32_MAX?0:p.next.ms/1000),wake_name(p.last_wake),
         (unsigned long)p.light_entries,(unsigned long)p.light_wakes,(unsigned long)p.light_aborts,
         (unsigned long)p.last_light_ms,(unsigned long)(p.light_ms/1000),
-        (unsigned long)(d.uptime_ms?p.light_ms*100/d.uptime_ms:0),p.history_count?history_text:"Pending",
+        (unsigned long)(uptime?uint64_t(p.light_ms)*100/uptime:0),p.history_count?history_text:"Pending",
         (unsigned long)p.last_shutdown_ms,drain);
+}
+[[gnu::noinline]] void refresh_memory(){
+    const auto d=diagnostics_snapshot();
     if (!d.ready || !d.memory_sample_ms) report_text(memory,"Memory sample pending");
     else report_format(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nUI stack headroom: %lu B\nMemory sample age: %lu s",
         (unsigned long)(d.heap/1024),(unsigned long)(d.min_heap/1024),
@@ -356,7 +381,7 @@ void refresh() {
     // Tracked explicit PSRAM payloads only, not a fabricated full heap attribution.
     static char* tracked=nullptr;
     constexpr size_t tracked_capacity=1536;
-    if(!tracked)tracked=static_cast<char*>(tw_memory::allocate(MemoryOwner::Other,tracked_capacity));
+    if(!tracked)tracked=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,tracked_capacity));
     if(tracked){
     size_t at=0;uint32_t total=0;
     for(unsigned i=0;i<static_cast<unsigned>(MemoryOwner::Count);++i)total+=tw_memory::stats(static_cast<MemoryOwner>(i)).bytes;
@@ -373,6 +398,9 @@ void refresh() {
     }
     report_text(memory_tools,tracked);
     }else report_text(memory_tools,"Tracked memory view unavailable");
+}
+[[gnu::noinline]] void refresh_timings(){
+    const auto d=diagnostics_snapshot();
     // A compact ranking, excluding idle and not-yet-run operations.
     char text[640]=""; size_t used=0;
     bool picked[static_cast<unsigned>(DiagStage::Count)]={};
@@ -398,6 +426,34 @@ void refresh() {
         used+=size_t(n);
     }
     report_text(history,used?text:"No stalls >= 100 ms");
+}
+
+// Process one bounded report per timer callback, never all reports on the
+// input-event call stack. The first pass populates all sections; later
+// passes update visible labels only while the user is not scrolling.
+struct ReportSection {const char* stage;void (*run)();lv_obj_t** labels[4];};
+const ReportSection sections[]={
+    {"Report summary",refresh_summary,{&status,&scheduler_report}},{"Battery test",refresh_trials,{&trial_state,&trial_action,&trial_results[0],&trial_results[1]}},
+    {"CPU report",refresh_cpu,{&cpu}},{"UI and storage report",refresh_ui,{&ui}},
+    {"SPI report",refresh_spi,{&spi}},{"I2C report",refresh_i2c,{&i2c}},
+    {"Display report",refresh_display,{&qspi}},{"Radio report",refresh_radio,{&radio}},
+    {"GPS report",refresh_gps,{&gps}},{"Audio report",refresh_audio,{&audio}},
+    {"Power report",refresh_power,{&cycle_report,&power,&motion_report}},
+    {"Memory report",refresh_memory,{&memory,&memory_tools}},
+    {"Timing report",refresh_timings,{&timings,&history}}
+};
+unsigned section_index=0;
+bool initial_reports=true;
+void refresh_report_slice(){
+    const auto& section=sections[section_index];
+    bool due=initial_reports;
+    for(auto p:section.labels)if(p&&*p&&lv_obj_is_visible(*p))due=true;
+    if(due){
+        crash_mark(CrashLane::UI,"Diagnostics","Live System Reports",section.stage);
+        if(initial_reports)section.run();else refresh_visible(section.run);
+        crash_stage(CrashLane::UI,"Ready");
+    }
+    if(++section_index==sizeof(sections)/sizeof(*sections)){section_index=0;initial_reports=false;}
 }
 lv_obj_t *log_screen=nullptr,*source_picker,*level_picker,*filter_picker,*log_status,*log_result;
 constexpr unsigned page_size=10;
@@ -533,37 +589,27 @@ void show_motion(){
     refresh_motion();lv_obj_scroll_to_y(motion_screen,0,LV_ANIM_OFF);lv_screen_load(motion_screen);
 }
 void back(lv_event_t*) { diagnostics_screen_back(); }
-void create() {
-    screen=owned_screen_create("Diagnostics","System Diagnostics");
-    lv_obj_set_style_bg_color(screen,lv_color_black(),0);
-    lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
-    auto* button=lv_button_create(screen); lv_obj_set_size(button,48,38); lv_obj_set_pos(button,56,24);
+void create_reports() {
+    reports_screen=owned_screen_create("Diagnostics","Live System Reports");
+    if(!reports_screen)return;
+    lv_obj_add_event_cb(reports_screen,[](lv_event_t*){if(timer)lv_timer_set_period(timer,1000);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_set_style_bg_color(reports_screen,lv_color_black(),0);
+    lv_obj_clear_flag(reports_screen,LV_OBJ_FLAG_SCROLLABLE);
+    auto* button=lv_button_create(reports_screen); lv_obj_set_size(button,48,38); lv_obj_set_pos(button,56,24);
     auto* arrow=lv_label_create(button); lv_label_set_text(arrow,LV_SYMBOL_LEFT); lv_obj_center(arrow);
     lv_obj_add_event_cb(button,back,LV_EVENT_CLICKED,nullptr);
-    auto* title=lv_label_create(screen);lv_label_set_text(title,"SYSTEM DIAGNOSTICS");
+    auto* title=lv_label_create(reports_screen);lv_label_set_text(title,"LIVE SYSTEM REPORTS");
     lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(title,lv_color_white(),0);
     lv_obj_align(title,LV_ALIGN_TOP_MID,25,30);
-    auto* body=lv_obj_create(screen);lv_obj_set_size(body,lv_pct(100),lv_pct(100));
+    auto* body=lv_obj_create(reports_screen);lv_obj_set_size(body,lv_pct(100),lv_pct(100));
     lv_obj_set_height(body,435);lv_obj_align(body,LV_ALIGN_BOTTOM_MID,0,0);
     lv_obj_set_style_border_width(body,0,0);lv_obj_set_style_bg_opa(body,LV_OPA_TRANSP,0);
     lv_obj_set_style_pad_all(body,16,0);lv_obj_set_style_pad_row(body,10,0);
     lv_obj_set_flex_flow(body,LV_FLEX_FLOW_COLUMN);
-    status=label(body,"");
-    auto* crashes=lv_button_create(body);lv_obj_set_size(crashes,lv_pct(100),44);
-    auto* cl=lv_label_create(crashes);lv_label_set_text(cl,"Crash History");lv_obj_center(cl);
-    lv_obj_add_event_cb(crashes,[](lv_event_t*){show_crashes();},LV_EVENT_CLICKED,nullptr);
-    auto* recovery=lv_button_create(body);lv_obj_set_size(recovery,lv_pct(100),44);
-    auto* rl=lv_label_create(recovery);lv_label_set_text(rl,"Recovery Manager");lv_obj_center(rl);
-    lv_obj_add_event_cb(recovery,[](lv_event_t*){show_recovery();},LV_EVENT_CLICKED,nullptr);
-    auto* logs=lv_button_create(body);lv_obj_set_size(logs,lv_pct(100),44);
-    auto* logs_label=lv_label_create(logs);lv_label_set_text(logs_label,"Tool logging");lv_obj_center(logs_label);
-    lv_obj_add_event_cb(logs,[](lv_event_t*){show_logs();},LV_EVENT_CLICKED,nullptr);
-    auto* motion_button=lv_button_create(body);lv_obj_set_size(motion_button,lv_pct(100),44);
-    auto* motion_title=lv_label_create(motion_button);lv_label_set_text(motion_title,"Motion Diagnostics");lv_obj_center(motion_title);
-    lv_obj_add_event_cb(motion_button,[](lv_event_t*){show_motion();},LV_EVENT_CLICKED,nullptr);
-    label(body,"POWER CYCLES SINCE BOOT",true);cycle_report=label(body,"");
+    status=label(body,"Loading...");
+    label(body,"POWER CYCLES SINCE BOOT",true);cycle_report=label(body,"Loading...");
     label(body,"BATTERY TEST",true);
-    trial_state=label(body,"");
+    trial_state=label(body,"Loading...");
     auto* toggle=lv_button_create(body);lv_obj_set_size(toggle,lv_pct(100),44);
     trial_action=lv_label_create(toggle);lv_obj_center(trial_action);
     lv_obj_add_event_cb(toggle,[](lv_event_t*){
@@ -576,37 +622,85 @@ void create() {
         power_trial_cancel();report_text(trial_message,"Cancelled");refresh_trials();
     },LV_EVENT_CLICKED,nullptr);
     trial_message=label(body,"Results reset on reboot");
-    for(auto& result:trial_results)result=label(body,"");
-    label(body,"CPU",true);cpu=label(body,"");
-    label(body,"RESPONSIVENESS",true);ui=label(body,"");
-    label(body,"BACKGROUND SCHEDULER",true);scheduler_report=label(body,"");
-    label(body,"SHARED SPI BUS",true);spi=label(body,"");
-    label(body,"SHARED I2C BUS",true);i2c=label(body,"");
-    label(body,"DISPLAY QSPI DMA",true);qspi=label(body,"");
-    label(body,"RADIO COORDINATION",true);radio=label(body,"");
-    label(body,"GPS SERVICE",true);gps=label(body,"");
-    label(body,"AUDIO SERVICE",true);audio=label(body,"");
-    label(body,"POWER LIFECYCLE",true);power=label(body,"");
-    label(body,"MOTION WAKE",true);motion_report=label(body,"");
-    label(body,"MEMORY",true);memory=label(body,"");
+    for(auto& result:trial_results)result=label(body,"Loading...");
+    label(body,"CPU",true);cpu=label(body,"Loading...");
+    label(body,"RESPONSIVENESS",true);ui=label(body,"Loading...");
+    label(body,"BACKGROUND SCHEDULER",true);scheduler_report=label(body,"Loading...");
+    label(body,"SHARED SPI BUS",true);spi=label(body,"Loading...");
+    label(body,"SHARED I2C BUS",true);i2c=label(body,"Loading...");
+    label(body,"DISPLAY QSPI DMA",true);qspi=label(body,"Loading...");
+    label(body,"RADIO COORDINATION",true);radio=label(body,"Loading...");
+    label(body,"GPS SERVICE",true);gps=label(body,"Loading...");
+    label(body,"AUDIO SERVICE",true);audio=label(body,"Loading...");
+    label(body,"POWER LIFECYCLE",true);power=label(body,"Loading...");
+    label(body,"MOTION WAKE",true);motion_report=label(body,"Loading...");
+    label(body,"MEMORY",true);memory=label(body,"Loading...");
     auto* details=lv_button_create(body);lv_obj_set_size(details,lv_pct(100),44);
     auto* details_label=lv_label_create(details);lv_label_set_text(details_label,"Memory Details");lv_obj_center(details_label);
     lv_obj_add_event_cb(details,[](lv_event_t*){show_memory_details(true);},LV_EVENT_CLICKED,nullptr);
-    label(body,"TOOL MEMORY (TRACKED)",true);memory_tools=label(body,"");
-    label(body,"SLOWEST OPERATIONS",true);timings=label(body,"");
-    label(body,"RECENT UI STALLS",true);history=label(body,"");
+    label(body,"TOOL MEMORY (TRACKED)",true);memory_tools=label(body,"Loading...");
+    label(body,"SLOWEST OPERATIONS",true);timings=label(body,"Loading...");
+    label(body,"RECENT UI STALLS",true);history=label(body,"Loading...");
     label(body,"Operation timings include driver calls and waiting, not raw bus transactions. SPI timings cover bus transactions only. History is held in RAM.");
+}
+void show_reports(){
+    crash_mark(CrashLane::UI,"Diagnostics","Live System Reports","Create report page");
+    if(!reports_screen)create_reports();
+    if(!reports_screen)return;
+    section_index=0;initial_reports=true;
+    lv_screen_load(reports_screen);
+    if(timer){lv_timer_set_period(timer,150);lv_timer_ready(timer);}
+}
+void create(){
+    crash_mark(CrashLane::UI,"Diagnostics","System Diagnostics","Create overview");
+    screen=owned_screen_create("Diagnostics","System Diagnostics");
+    if(!screen)return;
+    lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+    auto* arrow_button=lv_button_create(screen);lv_obj_set_size(arrow_button,48,38);lv_obj_set_pos(arrow_button,56,24);
+    auto* arrow=lv_label_create(arrow_button);lv_label_set_text(arrow,LV_SYMBOL_LEFT);lv_obj_center(arrow);
+    lv_obj_add_event_cb(arrow_button,back,LV_EVENT_CLICKED,nullptr);
+    auto* title=lv_label_create(screen);lv_label_set_text(title,"SYSTEM DIAGNOSTICS");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(title,lv_color_white(),0);
+    lv_obj_align(title,LV_ALIGN_TOP_MID,25,30);
+    auto* body=lv_obj_create(screen);lv_obj_set_size(body,lv_pct(100),435);lv_obj_align(body,LV_ALIGN_BOTTOM_MID,0,0);
+    lv_obj_set_style_border_width(body,0,0);lv_obj_set_style_bg_opa(body,LV_OPA_TRANSP,0);
+    lv_obj_set_style_pad_all(body,16,0);lv_obj_set_style_pad_row(body,10,0);lv_obj_set_flex_flow(body,LV_FLEX_FLOW_COLUMN);
+    overview_status=label(body,"");
+    auto button=[body](const char* text,lv_event_cb_t cb){
+        auto* b=lv_button_create(body);lv_obj_set_size(b,lv_pct(100),44);
+        auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+    };
+    button("Crash History",[](lv_event_t*){show_crashes();});
+    button("Recovery Manager",[](lv_event_t*){show_recovery();});
+    button("Tool logging",[](lv_event_t*){show_logs();});
+    button("Live System Reports",[](lv_event_t*){show_reports();});
+    button("Motion Diagnostics",[](lv_event_t*){show_motion();});
+    button("Memory Details",[](lv_event_t*){show_memory_details(true);});
     timer=lv_timer_create([](lv_timer_t*){
         if(!report_update_allowed())return;
-        if(motion_screen && lv_screen_active()==motion_screen)refresh_motion();
-        else if(diagnostics_screen_is_active())refresh_visible(refresh);
-        else if(log_screen && lv_screen_active()==log_screen && !cursor)refresh_logs();
+        if(reports_screen&&lv_screen_active()==reports_screen)refresh_report_slice();
+        else if(motion_screen&&lv_screen_active()==motion_screen){
+            static uint32_t last=0;if(lv_tick_elaps(last)>=1000){last=lv_tick_get();refresh_motion();}
+        }else if(log_screen&&lv_screen_active()==log_screen&&!cursor){
+            static uint32_t last=0;if(lv_tick_elaps(last)>=1000){last=lv_tick_get();refresh_logs();}
+        }
     },1000,nullptr);
 }
 }
-void diagnostics_screen_show(){if(!screen)create();refresh();lv_screen_load(screen);}
-bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;}
-bool diagnostics_screen_back(){if((motion_screen&&lv_screen_active()==motion_screen)||(log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
+void diagnostics_screen_show(){
+    if(!screen)create();
+    if(!screen)return;
+    char summary[100];
+    snprintf(summary,sizeof(summary),"%s | %u recovery entries\nStartup history: %u",recovery_safe_mode()?"Safe Mode":"Normal mode",recovery_count(),startup_trace_count());
+    report_text(overview_status,summary);
+    lv_screen_load(screen);
+}
+bool diagnostics_screen_is_active(){return (screen&&lv_screen_active()==screen)||(reports_screen&&lv_screen_active()==reports_screen);}
+bool diagnostics_screen_back(){
+    if((reports_screen&&lv_screen_active()==reports_screen)||(motion_screen&&lv_screen_active()==motion_screen)||(log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}
+    if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;
+}
 
 namespace {
 unsigned recovery_page=0;

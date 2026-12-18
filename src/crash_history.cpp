@@ -1,5 +1,6 @@
 #include "crash_history.h"
 #include "fault_recovery.h"
+#include "startup_trace.h"
 #include "diagnostic_log.h"
 #include "firmware_version.h"
 #include <Arduino.h>
@@ -49,7 +50,7 @@ void load(){count=0;if(!history){
         unsigned j=count++;while(j&&history[j-1].sequence<r.sequence){history[j]=history[j-1];--j;}history[j]=r;
     }p.end();}
 bool is_maps(const CrashContext& c){return !strcmp(c.tool,"tool:gps/map")&&c.stage[0]&&strncmp(c.stage,"Idle",4)&&strcmp(c.stage,"Ready");}
-void capture(uint32_t reason,bool abnormal){
+void capture(uint32_t reason,bool abnormal,const StartupTraceEntry* interrupted=nullptr){
     saved=true;load();blocked=false;
     if(abnormal){
         CALLISTO_LOG(ToolId::SystemDiagnostics, Fatal, AbnormalBoot);
@@ -62,7 +63,8 @@ void capture(uint32_t reason,bool abnormal){
                 strcmp(r.storage.stage,"Scan overlay collections")&&strcmp(r.storage.stage,"Load waypoint collections")&&
                 strcmp(r.storage.stage,"List saved waypoint groups")&&strcmp(r.storage.stage,"Read waypoint group");
         }else snprintf(r.build,sizeof(r.build),"Unknown");
-        recovery_boot(true,&r);
+        if(interrupted&&interrupted->reset_reason==reason&&startup_stage_before_first_frame(interrupted->stage))blocked=false;
+        recovery_boot(true,&r,interrupted);
         r.checksum=hash(r);saved=persist(r);if(history){if(count<crash_history_limit)++count;
         for(unsigned i=count-1;i>0;--i)history[i]=history[i-1];history[0]=r;}
     }else recovery_boot(false,nullptr);
@@ -74,7 +76,9 @@ void crash_boot_capture(){if(initialized)return;
 #ifdef TWATCH_SIMULATOR
     capture(0,false);
 #else
-    auto r=esp_reset_reason();capture(uint32_t(r),r==ESP_RST_PANIC||r==ESP_RST_INT_WDT||r==ESP_RST_TASK_WDT||r==ESP_RST_WDT||r==ESP_RST_BROWNOUT||r==ESP_RST_UNKNOWN);
+    auto r=esp_reset_reason();StartupTraceEntry previous{};
+    const bool interrupted=startup_trace_previous_interrupted(previous);
+    capture(uint32_t(r),r==ESP_RST_PANIC||r==ESP_RST_INT_WDT||r==ESP_RST_TASK_WDT||r==ESP_RST_WDT||r==ESP_RST_BROWNOUT||r==ESP_RST_UNKNOWN,interrupted?&previous:nullptr);
 #endif
 }
 void crash_mark(CrashLane l,const char* tool,const char* screen,const char* stage){

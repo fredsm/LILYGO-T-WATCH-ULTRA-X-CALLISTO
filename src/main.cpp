@@ -2112,6 +2112,7 @@ void setup()
     s_last_activity_ms = millis();
 
     power_init();
+    startup_trace_detail(StartupStage::PowerEdgeNavigation,millis());crash_stage(CrashLane::UI,"Input: edge navigation");
     edge_navigation_install(clock_screen,navigation_edge_action);
 
     // Power button short press cycles forward through screens:
@@ -2121,6 +2122,7 @@ void setup()
     //     -> configuration -> clock (same chain as swipe-RIGHT)
     //   - favorite pages -> Time -> clock (swipe-LEFT chain)
     //   - settings -> clock
+    startup_trace_detail(StartupStage::PowerPmuEvent,millis());crash_stage(CrashLane::UI,"Input: PMU callback");
     instance.onEvent([](DeviceEvent_t event, void *params, void *user_data) {
         const auto type = instance.getPMUEventType(params);
         if (type == PMU_EVENT_USBC_INSERT || type == PMU_EVENT_USBC_REMOVE)
@@ -2144,11 +2146,13 @@ void setup()
             navigation_forward_step();
         }
     }, POWER_EVENT, NULL);
+    startup_trace_detail(StartupStage::PowerSensorEvent,millis());crash_stage(CrashLane::UI,"Input: sensor callback");
     instance.onEvent([](DeviceEvent_t, void*, void*){
         motion_irq_serviced();
     }, SENSOR_EVENT, NULL);
 
     // Back button (GPIO0): GPS → clock
+    startup_trace_detail(StartupStage::PowerBackIrq,millis());crash_stage(CrashLane::UI,"Input: Back GPIO interrupt");
     pinMode(0, INPUT_PULLUP);
     attachInterrupt(0, on_back_btn_isr, FALLING);
 

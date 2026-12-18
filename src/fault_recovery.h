@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 struct CrashReport;
+struct StartupTraceEntry;
 
 // UI-owned recovery state; admission and error counters are safe to read from
 // workers. Never write flash or manipulate UI from a worker.
@@ -13,7 +14,7 @@ struct RecoveryItem {
     const char* owner; // stable catalog reference, including feature owners
     bool operation;
 };
-void recovery_boot(bool abnormal,const CrashReport* report);
+void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEntry* interrupted=nullptr);
 void recovery_service();
 bool recovery_tool_allowed(const char* ref);
 bool recovery_operation_allowed(RecoveryOperation op);

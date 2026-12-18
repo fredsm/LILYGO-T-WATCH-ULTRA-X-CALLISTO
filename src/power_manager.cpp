@@ -64,6 +64,10 @@
 #include "cpu_governor.h"
 #include "cpu_load_sampler.h"
 #include "diagnostics_manager.h"
+#include "fault_recovery.h"
+#include "boot_recovery.h"
+#include "startup_trace.h"
+#include "crash_history.h"
 #include "gps_service.h"
 #include "gps_screen.h"
 #include "pin_lock_screen.h"
@@ -119,6 +123,7 @@ namespace {
 PowerHold hold;
 uint32_t preferred_cpu_mhz = CPU_DEFAULT_MHZ;
 bool cpu_initialized = false;
+bool cpu_boot_deferred = false;
 CpuGovernor governor;
 bool governor_running = false;
 // Fixed-clock users borrow the governor on the UI task. No worker or
@@ -562,7 +567,7 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
         if (valid_cpu_frequency(previous)) setCpuFrequency(previous);
         return false;
     }
-    if (mhz != old_preference) {
+    if (mhz != old_preference || cpu_boot_deferred) {
         Preferences prefs;
         const bool opened = prefs.begin("watchpower", false);
         const bool saved = opened && prefs.putUInt("cpu_mhz", mhz) == sizeof(uint32_t);
@@ -574,7 +579,7 @@ bool setCpuFrequencyPreference(uint32_t mhz) {
         }
     }
     smart_clock.active=smart_clock.pending=smart_clock.boosted=false;
-    preferred_cpu_mhz = mhz;
+    preferred_cpu_mhz = mhz;cpu_boot_deferred=false;
     if (mhz != CPU_AUTO) stop_governor();
     return true;
 }
@@ -919,22 +924,38 @@ void power_alert_wake(){
 bool power_register_wake(WakeRegistry::Provider provider){return background_wakes.attach(provider);}
 void power_unregister_wake(WakeRegistry::Provider provider){background_wakes.detach(provider);}
 void power_init() {
+    auto stage=[](StartupStage s,const char* name){
+        if(startup_trace_active()){startup_trace_detail(s,millis());crash_stage(CrashLane::UI,name);}
+    };
+    stage(StartupStage::PowerUsbPolicy,"Power: USB admission");
     power_usb_connection_changed(false);
     power_register_wake(api_client_wakes);
+    stage(StartupStage::PowerRadioPolicy,"Power: radio policy");
     radio_power_init();
     // Resuming light sleep must not overwrite a temporary runtime override.
     if (!cpu_initialized) {
 #ifndef TWATCH_SIMULATOR
         cpu_mutex = xSemaphoreCreateRecursiveMutexStatic(&cpu_mutex_storage);
 #endif
-        load_cpu_preference();
+        stage(StartupStage::PowerCpuPolicy,"Power: CPU preference");
+        if(recovery_safe_mode()||boot_recovery_active()){
+            // Keep the already established boot clock; do not re-enter the
+            // CPU clock driver or start a governor after a crash. The saved
+            // preference remains intact for a subsequent normal boot.
+            const auto current=getCpuFrequency();
+            preferred_cpu_mhz=valid_cpu_frequency(current)?current:CPU_DEFAULT_MHZ;
+            cpu_boot_deferred=true;cpu_initialized=true;
+        }else load_cpu_preference();
     }
+    stage(StartupStage::PowerActivity,"Power: activity initialization");
     power_note_activity(millis());
 #ifndef TWATCH_SIMULATOR
     // AXP2101 generates independent falling/press and rising/release IRQs.
     // Keep a longer hardware emergency cutoff; the normal 3-second action
     // is software deep sleep, not the PMIC cutting all power rails.
+    stage(StartupStage::PowerPmuOffTime,"Power: PMU cutoff");
     instance.pmu.setPowerKeyPressOffTime(XPOWERS_POWEROFF_10S);
+    stage(StartupStage::PowerPmuIrq,"Power: PMU key interrupts");
     instance.pmu.enableIRQ(XPOWERS_AXP2101_PKEY_NEGATIVE_IRQ | XPOWERS_AXP2101_PKEY_POSITIVE_IRQ);
 #endif
 }

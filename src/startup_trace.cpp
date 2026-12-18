@@ -30,7 +30,8 @@ RTC_NOINIT_ATTR Current rtc;
 #endif
 Current current{};
 History history{};
-bool saved=true,first_pass=false;
+StartupTraceEntry previous_interrupted{};
+bool saved=true,first_pass=false,current_write_failed=false;
 uint32_t settling_since=0;
 uint32_t hash(const void* data,size_t n){
     auto* p=static_cast<const uint8_t*>(data);uint32_t h=2166136261u;
@@ -60,9 +61,20 @@ template<class T> bool put(const char* key,const T& value){
     Preferences p;if(!p.begin("startup-trace",false))return false;
     bool ok=p.putBytes(key,&value,sizeof(value))==sizeof(value);p.end();return ok;
 }
-void checkpoint(){
+void checkpoint(bool final=false){
     update_rtc();
-    if(!put("current",current))saved=false;
+    // If flash refuses a checkpoint, keep recording RTC evidence but
+    // don't repeatedly enter the NVS write path on the same boot.
+    if(current_write_failed&&!final)return;
+    if(!put("current",current)){saved=false;current_write_failed=true;}
+}
+bool durable_stage(StartupStage stage){
+    switch(stage){
+        case StartupStage::Board:case StartupStage::Sd:case StartupStage::PowerInput:
+        case StartupStage::RadioStartup:case StartupStage::FirstFrame:case StartupStage::Rescue:
+            return true;
+        default:return false;
+    }
 }
 void append(const StartupTraceEntry& e){
     // If a reset interrupted begin() after the history commit, don't duplicate it.
@@ -75,7 +87,7 @@ void append(const StartupTraceEntry& e){
 }
 }
 void startup_trace_begin(uint32_t reason,uint32_t now,const char* build){
-    saved=true;first_pass=false;settling_since=0;
+    saved=true;first_pass=false;current_write_failed=false;settling_since=0;previous_interrupted={};
     Current previous{};history={};history.magic=history_magic;
     Preferences p;
     if(p.begin("startup-trace",false)){
@@ -98,7 +110,7 @@ void startup_trace_begin(uint32_t reason,uint32_t now,const char* build){
     if(history.count&&history.entries[0].attempt>attempt)attempt=history.entries[0].attempt;
     if(valid(previous)&&previous.active){
         auto e=previous.entry;e.reset_reason=reason;e.retained=retained?1:0;
-        append(e);
+        previous_interrupted=e;append(e);
     }
     current={};current.magic=current_magic;current.active=1;
     current.entry.attempt=attempt==UINT32_MAX?1:attempt+1;
@@ -113,14 +125,22 @@ void startup_trace_mode(StartupMode mode){
 void startup_trace_mark(StartupStage stage,uint32_t now){
     if(!current.active||current.entry.stage==stage)return;
     current.entry.stage=stage;current.entry.at_ms=now;
-    // Setup and the first complete pass are flash-backed. Subsequent
-    // settling passes update RTC only; no flash writes in the hot loop.
-    if(first_pass)update_rtc();else checkpoint();
+    // Keep the detailed stage in RTC. Only a small number of major setup
+    // boundaries are flash-backed. No per-job writes in the first loop.
+    if(!first_pass&&durable_stage(stage))checkpoint();else update_rtc();
+}
+void startup_trace_detail(StartupStage stage,uint32_t now){
+    if(!current.active||current.entry.stage==stage)return;
+    current.entry.stage=stage;current.entry.at_ms=now;update_rtc();
+}
+bool startup_stage_before_first_frame(StartupStage stage){
+    return unsigned(stage)<=unsigned(StartupStage::FirstFrame)||
+        (unsigned(stage)>=unsigned(StartupStage::PowerUsbPolicy)&&unsigned(stage)<=unsigned(StartupStage::PowerBackIrq));
 }
 void startup_trace_complete(uint32_t now){
     if(!current.active)return;
     current.entry.stage=StartupStage::Complete;current.entry.at_ms=now;current.active=0;
-    checkpoint();
+    checkpoint(true);
 }
 void startup_trace_loop_completed(uint32_t now){
     if(!current.active)return;
@@ -136,6 +156,9 @@ unsigned startup_trace_count(){return history.count;}
 bool startup_trace_read(unsigned i,StartupTraceEntry& out){
     if(i>=history.count)return false;out=history.entries[i];return true;
 }
+bool startup_trace_previous_interrupted(StartupTraceEntry& out){
+    if(!previous_interrupted.attempt)return false;out=previous_interrupted;return true;
+}
 const char* startup_stage_name(StartupStage s){
     static const char* const names[]={
         "Core initialization","Board initialization","Display initialization","Boot splash",
@@ -150,7 +173,10 @@ const char* startup_stage_name(StartupStage s){
         "Loop: settling","Rescue display / loop","Startup complete",
         "Loop: power tick","Loop: Wi-Fi manager","Loop: radio policy","Loop: mouse HID",
         "Loop: layout manager","Loop: record mirror","Loop: assist manager",
-        "Loop: API / alarm services","Loop: SD detect / mount","Loop: second LVGL handler","Loop: status indicators"
+        "Loop: API / alarm services","Loop: SD detect / mount","Loop: second LVGL handler","Loop: status indicators",
+        "Power: USB admission","Power: radio policy","Power: CPU preference",
+        "Power: activity initialization","Power: PMU cutoff","Power: PMU key interrupts",
+        "Input: edge navigation","Input: PMU callback","Input: sensor callback","Input: Back GPIO interrupt"
     };
     static_assert(sizeof(names)/sizeof(*names)==unsigned(StartupStage::Count),"Startup names");
     return unsigned(s)<unsigned(StartupStage::Count)?names[unsigned(s)]:"Unknown";
