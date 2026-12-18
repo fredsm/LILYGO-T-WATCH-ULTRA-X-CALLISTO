@@ -67,6 +67,7 @@ DiagStage longest_stage = DiagStage::Idle;
 uint32_t longest_stage_ms = 0, stall_culprit_ms = 0;
 #ifdef TWATCH_SIMULATOR
 struct Guard {};
+uint32_t simulated_stack_headroom=4096;
 uint32_t now_ms() { return lv_tick_get(); }
 uint64_t now_us() { return uint64_t(lv_tick_get())*1000; }
 #else
@@ -284,6 +285,7 @@ void telemetry_task(void*) {
             state.psram=external.total_free_bytes;state.psram_used=external.total_allocated_bytes;
             state.psram_capacity=psram_capacity;state.psram_largest=external.largest_free_block;
             state.psram_min=external.minimum_free_bytes;state.ui_stack=stack;
+            state.ui_stack_sampled=ui_task!=nullptr;
             state.memory_sample_ms=now-boot_ms;
             crash_memory(state.heap,state.psram,state.largest,state.ui_stack);
         }
@@ -294,7 +296,8 @@ void mock_metrics() {
     state.core0 = int(sim::hardware.core_load[0]); state.core1 = int(sim::hardware.core_load[1]);
     state.cpu_mhz = sim::hardware.watch.cpu_frequency();
     state.heap=108*1024; state.min_heap=92*1024; state.largest=78*1024;
-    state.psram=6*1024*1024; state.ui_stack=4096;
+    state.psram=6*1024*1024; state.ui_stack=simulated_stack_headroom;
+    state.ui_stack_sampled=true;
     state.heap_capacity=320*1024;state.heap_used=state.heap_capacity-state.heap;state.heap_free_blocks=3;
     state.psram_capacity=8*1024*1024;state.psram_used=state.psram_capacity-state.psram;
     state.psram_largest=state.psram;state.psram_min=state.psram;
@@ -344,6 +347,7 @@ void diagnostics_init() {
     state.reset_reason=reset_name();
     state.cpu_sampling=cpu_sampler_begin();
     ui_task=xTaskGetCurrentTaskHandle();
+    state.ui_stack_capacity=getArduinoLoopTaskStackSize();
     if (xTaskCreatePinnedToCore(monitor_task,"diagnostics",3072,nullptr,5,&monitor,0)!=pdPASS) {
         state.ready=false;
         diaglog::persistence_unavailable();
@@ -443,6 +447,7 @@ void diagnostics_resume() {
 void diagnostics_reset() {
 #ifdef TWATCH_SIMULATOR
     diaglog::init();
+    simulated_stack_headroom=4096;
 #endif
     uint32_t now=now_ms();
     Guard lock;
@@ -465,6 +470,7 @@ void diagnostics_snapshot_into(DiagSnapshot& out){
     out=state;
 }
 #ifdef TWATCH_SIMULATOR
+void diagnostics_sim_set_ui_stack_headroom(uint32_t bytes){simulated_stack_headroom=bytes;}
 void diagnostics_sim_tick() {
     diaglog::service();
     Guard lock;

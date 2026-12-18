@@ -152,6 +152,10 @@
 #include "handshake.h"
 #include "nfc_icon.h"
 
+// Arduino's weak stack-size hook runs before setup() and loop() are created.
+// Allocate the UI stack once at boot; no live task resizing or extra task.
+SET_LOOP_TASK_STACK_SIZE(UI_STACK_CAPACITY_BYTES)
+
 static lv_obj_t *clock_screen;
 static lv_obj_t *time_label;
 static lv_obj_t *ampm_label;

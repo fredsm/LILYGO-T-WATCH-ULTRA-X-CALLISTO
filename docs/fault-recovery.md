@@ -15,9 +15,12 @@ separate execution policy.
 - **B — Checkpoints:** reuse independent RTC UI and storage breadcrumbs.
   Catalog launches record the target before initialization; storage jobs with
   explicit identities identify their operation without filenames or content.
-- **C — Durable decisions:** a checksummed 588-byte NVS record (namespace
+- **C - Durable decisions:** a checksummed compact NVS record (namespace
   `gfr`, key `state`) stores a bounded set of stable reference hashes and
-  saturating suspected-reset counts. Crash History remains independent.
+  saturating suspected-reset counts. The old 588-byte record is read without
+  migration during boot; subsequent saves use 12 bytes plus five per active
+  entry. Clearing the final entry in normal mode with no early-reset streak
+  removes only this key. Other settings and Crash History remain independent.
 - **D — Quarantine:** the existing effective tool policy gates catalog tools,
   child tools and services that already honor it. The first attributed
   panic/watchdog quarantines the suspected identity; no files/settings are
@@ -43,12 +46,19 @@ separate execution policy.
   quarantined item at a time, its strike count, current trial state, and
   logged error count. Retry grants access for the current boot only; it
   does not launch or replay an operation. After testing, Mark stable removes
-  the entry persistently. A reset restores the guard. Clearing Crash History
-  does not clear quarantine. Invalid metadata enters Safe Mode; failed saves
-  are indicated and trial grants require a successful state save.
+  the entry from active recovery state immediately and attempts to save it.
+  Explicit Retry, Mark stable and Exit Safe Mode decisions are effective in
+  RAM even if flash saving fails. A failed save is reported with the actual
+  NVS error and available entry counts; Save recovery state retries writing
+  the current list without reinstating removed entries. A reset may restore
+  the previous persisted quarantine or Safe Mode. Clearing Crash History
+  does not clear quarantine. Invalid metadata enters Safe Mode. The separate
+  minimal Startup Recovery screen still requires a successful persistent safe
+  startup retry before restarting, to avoid automatically repeating a failed
+  startup. No configured tool, radio or security policy is overridden.
 - **G — Overhead and diagnostics:** reuse existing RAM, PSRAM, largest block,
   UI/SD stack and reset cause reports. State and trial arrays plus atomic
-  admission masks use under 1 KiB of static RAM, no new task, no new
+  admission masks and bounded serialization buffer use under 1.5 KiB of static RAM, no new task, no new
   periodic scanning, no periodic flash log. Writes occur on abnormal boot,
   a one-time stable streak reset, or explicit recovery actions.
 - **H — Regression:** simulator diagnostics tests cover persistent operation

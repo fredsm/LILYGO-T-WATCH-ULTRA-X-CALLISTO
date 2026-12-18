@@ -53,7 +53,7 @@ extern char _iram_start[] __attribute__((weak)), _iram_end[] __attribute__((weak
 #endif
 
 namespace {
-lv_obj_t *screen=nullptr, *reports_screen=nullptr, *overview_status=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
+lv_obj_t *screen=nullptr, *reports_screen=nullptr, *overview_status=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr, *ui_stack_report=nullptr,
          *timings=nullptr, *history=nullptr, *sd_report=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr, *scheduler_report=nullptr;
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
@@ -390,12 +390,16 @@ void refresh_trials(){
         (unsigned long)p.last_shutdown_ms,drain);
 }
 [[gnu::noinline]] void refresh_memory(){
-    auto* snap=report_snapshot();if(!snap){report_text(memory,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
+    auto* snap=report_snapshot();if(!snap){report_text(memory,"Report unavailable: low PSRAM");report_text(ui_stack_report,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
     if (!d.ready || !d.memory_sample_ms) report_text(memory,"Memory sample pending");
-    else report_format(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nUI stack headroom: %lu B\nMemory sample age: %lu s",
+    else report_format(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nMemory sample age: %lu s",
         (unsigned long)(d.heap/1024),(unsigned long)(d.min_heap/1024),
-        (unsigned long)(d.largest/1024),(unsigned long)(d.psram/1024),(unsigned long)d.ui_stack,
+        (unsigned long)(d.largest/1024),(unsigned long)(d.psram/1024),
         (unsigned long)(d.uptime_ms>=d.memory_sample_ms?(d.uptime_ms-d.memory_sample_ms)/1000:0));
+    const auto stack=d.stack_metrics();
+    if(stack.sampled)report_format(ui_stack_report,"UI stack capacity: %lu B\nPeak usage: %lu B (%lu%%)\nUI stack headroom (minimum): %lu B\nStack status: %s",
+        (unsigned long)stack.capacity,(unsigned long)stack.peak_used,(unsigned long)stack.peak_percent,(unsigned long)stack.headroom,stack.status);
+    else report_format(ui_stack_report,"UI stack capacity: %lu B\nStack sample pending",(unsigned long)stack.capacity);
     // Tracked explicit PSRAM payloads only, not a fabricated full heap attribution.
     static char* tracked=nullptr;
     constexpr size_t tracked_capacity=1536;
@@ -457,7 +461,7 @@ const ReportSection sections[]={
     {"Display report",refresh_display,{&qspi}},{"Radio report",refresh_radio,{&radio}},
     {"GPS report",refresh_gps,{&gps}},{"Audio report",refresh_audio,{&audio}},
     {"Power report",refresh_power,{&cycle_report,&power,&motion_report}},
-    {"Memory report",refresh_memory,{&memory,&memory_tools}},
+    {"Memory report",refresh_memory,{&memory,&ui_stack_report,&memory_tools}},
     {"Timing report",refresh_timings,{&timings,&history}}
 };
 unsigned section_index=0;
@@ -653,7 +657,7 @@ void create_reports() {
     label(body,"AUDIO SERVICE",true);audio=label(body,"Loading...");
     label(body,"POWER LIFECYCLE",true);power=label(body,"Loading...");
     label(body,"MOTION WAKE",true);motion_report=label(body,"Loading...");
-    label(body,"MEMORY",true);memory=label(body,"Loading...");
+    label(body,"MEMORY",true);memory=label(body,"Loading...");label(body,"UI STACK",true);ui_stack_report=label(body,"Loading...");
     auto* details=lv_button_create(body);lv_obj_set_size(details,lv_pct(100),44);
     auto* details_label=lv_label_create(details);lv_label_set_text(details_label,"Memory Details");lv_obj_center(details_label);
     lv_obj_add_event_cb(details,[](lv_event_t*){show_memory_details(true);},LV_EVENT_CLICKED,nullptr);
@@ -750,19 +754,25 @@ void render_recovery(unsigned page,int confirm,const char* feedback){
         button("Confirm retry",[](lv_event_t*){
             bool ok=recovery_retry(recovery_key,recovery_safe_mode());
             if(ok)refresh_recovery_layout();
-            render_recovery(recovery_page,0,ok?"Retry granted. No operation started.":"Retry failed. Check recovery flash state and Safe Mode.");
+            render_recovery(recovery_page,0,ok?"Retry granted. No operation started.":"Retry unavailable. Check Safe Mode or the selected entry.");
         });
     }else if(confirm==2){
-        label(crash_screen,"Have you tested this operation successfully? Permanently clear its quarantine?");
-        button("Confirm stable",[](lv_event_t*){bool ok=recovery_confirm(recovery_key);refresh_recovery_layout();render_recovery(recovery_page,0,ok?"Quarantine cleared.":"Could not save recovery state. Quarantine remains.");});
+        label(crash_screen,"Have you tested this operation successfully? Clear its quarantine? If flash saving fails, it stays cleared until restart.");
+        button("Confirm stable",[](lv_event_t*){bool ok=recovery_confirm(recovery_key);if(ok)refresh_recovery_layout();render_recovery(recovery_page,0,!ok?"Release unavailable. Retry the selected entry first.":recovery_saved()?"Quarantine cleared and saved.":"Quarantine cleared for this boot. Flash save failed.");});
     }else if(confirm==3){
-        label(crash_screen,"Exit Safe Mode? Suspected tools remain quarantined. Restart for normal automatic startup.");
-        button("Confirm exit",[](lv_event_t*){bool ok=recovery_exit_safe_mode();refresh_recovery_layout();render_recovery(0,0,ok?"Safe Mode exited.":"Could not save recovery state. Safe Mode remains.");});
+        label(crash_screen,"Exit Safe Mode? Suspected tools remain quarantined. Normal automatic startup requires a saved exit and restart.");
+        button("Confirm exit",[](lv_event_t*){bool ok=recovery_exit_safe_mode();if(ok)refresh_recovery_layout();render_recovery(0,0,!ok?"Exit unavailable during Startup Recovery.":recovery_saved()?"Safe Mode exited.":"Safe Mode exited for this boot. Flash save failed.");});
     }
     if(confirm){button("Cancel",[](lv_event_t*){render_recovery(recovery_page);});return;}
     label(crash_screen,recovery_safe_mode()?"Safe Mode: optional tools paused":"Normal mode");
     if(feedback)label(crash_screen,feedback);
-    if(!recovery_saved()){label(crash_screen,"Recovery flash state unavailable or invalid. Retry may be blocked.");button("Save recovery state",[](lv_event_t*){bool ok=recovery_save();render_recovery(recovery_page,0,ok?"Recovery state saved.":"Could not save recovery state.");});}
+    if(!recovery_saved()){
+        label(crash_screen,"Recovery state not saved. Your current choices remain active; restart may restore previous restrictions.");
+        char error[128];snprintf(error,sizeof(error),"Flash: %s",recovery_storage_error());label(crash_screen,error);
+        unsigned used=0,free=0,total=0;
+        if(recovery_storage_stats(used,free,total)){snprintf(error,sizeof(error),"NVS entries: %u used / %u total\n%u free (not bytes)",used,total,free);label(crash_screen,error);}
+        button("Save recovery state",[](lv_event_t*){bool ok=recovery_save();render_recovery(recovery_page,0,ok?"Current recovery state saved.":"Flash save failed. Current choices unchanged.");});
+    }
     unsigned trial_count=0;for(unsigned i=0;i<count;++i){RecoveryItem row{};if(recovery_item(i,row)&&row.trial)++trial_count;}
     char info[128];snprintf(info,sizeof(info),"Logged errors this boot: %lu\nQuarantined: %u | Trials: %u",(unsigned long)recovery_error_count(),count-trial_count,trial_count);label(crash_screen,info);
     if(recovery_safe_mode())button("Exit Safe Mode",[](lv_event_t*){render_recovery(recovery_page,3);});
@@ -770,7 +780,7 @@ void render_recovery(unsigned page,int confirm,const char* feedback){
         snprintf(info,sizeof(info),"%u / %u: %s",recovery_page+1,count,item.name);label(crash_screen,info,true);
         snprintf(info,sizeof(info),"Suspected resets: %u\n%s",unsigned(item.strikes),item.trial?"Trial allowed for this boot":"Quarantined");label(crash_screen,info);
         if(recovery_safe_mode()){
-            if(recovery_saved()&&!recovery_rescue_mode())button("Exit Safe Mode & retry",[](lv_event_t*){render_recovery(recovery_page,1);});
+            if(!recovery_rescue_mode())button("Exit Safe Mode & retry",[](lv_event_t*){render_recovery(recovery_page,1);});
         }else{
             if(item.trial){
                 if(recovery_owner>=0){
@@ -792,7 +802,7 @@ void render_recovery(unsigned page,int confirm,const char* feedback){
                 }
                 button("Mark stable",[](lv_event_t*){render_recovery(recovery_page,2);});
             }
-            else if(recovery_saved())button("Retry this boot",[](lv_event_t*){render_recovery(recovery_page,1);});
+            else button("Retry this boot",[](lv_event_t*){render_recovery(recovery_page,1);});
         }
         if(recovery_page)button("Previous",[](lv_event_t*){render_recovery(recovery_page-1);});
         if(recovery_page+1<count)button("Next",[](lv_event_t*){render_recovery(recovery_page+1);});
@@ -946,7 +956,7 @@ void refresh_details(){
     report_format(external_label,"Physical PSRAM: 8 MiB\nHeap capacity: %u KiB\nUsed: %u KiB | Free: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB",
         kb(ex.capacity),kb(ex.used),kb(ex.free),kb(ex.largest),kb(ex.minimum));
 #endif
-    const uint32_t core_stacks=8192+(storage_stats().worker?8192:0)+(gps_service_stats().worker?3072:0);
+    const uint32_t core_stacks=d.ui_stack_capacity+(storage_stats().worker?8192:0)+(gps_service_stats().worker?3072:0);
 #ifndef TWATCH_SIMULATOR
     const auto dram=linked_size(_data_start,_data_end)+linked_size(_bss_start,_bss_end);
     const auto iram=linked_size(_iram_start,_iram_end);
@@ -959,9 +969,13 @@ void refresh_details(){
         kb(core_stacks),kb(accounted_stack),kb(remainder(in.used,accounted_stack+core_stacks)),
         kb(accounted_psram),kb(remainder(ex.used,accounted_psram)));
 #endif
-    report_format(task_label,
-        "UI / Arduino loop: 8 KiB, core 1\nUI minimum unused: %lu B\nSD worker: %s (8 KiB, background)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: two 3 KiB tasks, core 0\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
-        (unsigned long)d.ui_stack,storage_stats().worker?"present":"not reported",gps_service_stats().worker?"present":"not reported");
+    const auto stack=d.stack_metrics();
+    if(stack.sampled)report_format(task_label,
+        "UI / Arduino loop: %u KiB, core 1\nUI stack status: %s\nPeak usage: %lu B (%lu%%)\nUI minimum unused: %lu B\nSD worker: %s (8 KiB, background)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: 3 + 4 KiB tasks\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
+        kb(stack.capacity),stack.status,(unsigned long)stack.peak_used,(unsigned long)stack.peak_percent,(unsigned long)stack.headroom,storage_stats().worker?"present":"not reported",gps_service_stats().worker?"present":"not reported");
+    else report_format(task_label,
+        "UI / Arduino loop: %u KiB, core 1\nUI stack sample pending\nSD worker: %s (8 KiB, background)\nGPS worker: %s (3 KiB, core 0)\nDiagnostics: 3 + 4 KiB tasks\nPer-tool workers shown below. Full RTOS task enumeration and individual watermarks are not enabled in this Arduino build.",
+        kb(stack.capacity),storage_stats().worker?"present":"not reported",gps_service_stats().worker?"present":"not reported");
     if(baseline_valid){
         report_format(comparison_label,
             "Baseline at %lu s | Now %lu s\nWiFi %s -> %s | BLE %s -> %s\nGPS %s -> %s | LoRa %s -> %s\nInternal used: %+ld B\nInternal free: %+ld B\nLargest internal block: %+ld B\nPSRAM used: %+ld B\nTracked stack: %+ld B\nTracked PSRAM: %+ld B",

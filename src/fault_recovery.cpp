@@ -3,7 +3,12 @@
 #include "startup_trace.h"
 #include "shortcut_registry.h"
 #include <Arduino.h>
+#ifdef TWATCH_SIMULATOR
 #include <Preferences.h>
+#else
+#include <nvs.h>
+#include <esp_err.h>
+#endif
 #include <atomic>
 #include <cstring>
 #include <cstddef>
@@ -15,6 +20,7 @@ constexpr unsigned ops=unsigned(RecoveryOperation::Count);
 constexpr unsigned capacity=72;
 static_assert(TOOL_CATALOG_COUNT<=64&&TOOL_CATALOG_COUNT+ops<=capacity,"Expand recovery policy");
 constexpr uint32_t version=0x47465201;
+constexpr uint32_t compact_version=0x47465202;
 constexpr uint32_t stable_ms=30000;
 struct Entry { uint32_t key; uint8_t strikes; uint8_t reserved[3]; };
 struct State {
@@ -25,7 +31,12 @@ struct State {
     uint32_t checksum;
 };
 static_assert(sizeof(State)<1024,"Recovery state must remain small");
+static_assert(sizeof(State)>12+5*capacity,"Distinct legacy and compact formats");
 State state{};
+// UI-owned compact serialization scratch. Legacy records load directly into
+// state, avoiding another 588-byte allocation on the UI stack or static RAM.
+uint8_t storage_buffer[12+5*capacity]{};
+const char* storage_error="None";
 bool trials[capacity]{};
 bool released_shortcuts[TOOL_CATALOG_COUNT]{};
 bool saved=true,booted=false,stable=false;
@@ -36,7 +47,8 @@ std::atomic<bool> safe{false};
 const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index","gfr:maps/car-history","gfr:gps/assistance","gfr:gps/external","gfr:maps/download"};
 const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder","Maps: car location history","GPS: Internet assistance","GPS: External provider","Maps: Download Map Data"};
 uint32_t hash(const char* s){uint32_t h=2166136261u;while(*s)h=(h^uint8_t(*s++))*16777619u;return h?h:1;}
-uint32_t checksum(){uint32_t h=2166136261u;auto* p=reinterpret_cast<const uint8_t*>(&state);for(size_t i=0;i<offsetof(State,checksum);++i)h=(h^p[i])*16777619u;return h;}
+uint32_t checksum_bytes(const void* data,size_t n){uint32_t h=2166136261u;auto* p=static_cast<const uint8_t*>(data);while(n--)h=(h^*p++)*16777619u;return h;}
+uint32_t checksum(){return checksum_bytes(&state,offsetof(State,checksum));}
 bool core(const char* ref){
     return ref&&(!strcmp(ref,"Diagnostics")||!strcmp(ref,"Task Manager")||
         !strcmp(ref,"Memory Details")||!strcmp(ref,"Tools Manager")||!strcmp(ref,"Settings"));
@@ -52,22 +64,81 @@ void publish(){
     for(unsigned i=0;i<ops;++i)if(blocked(hash(op_refs[i])))opmask|=1u<<i;
     blocked_low.store(lo);blocked_high.store(hi);blocked_ops.store(opmask);safe.store(state.safe!=0);
 }
+bool valid_state(){
+    if(state.safe>1||state.rescue>1||(state.rescue&&!state.safe))return false;
+    for(unsigned i=0;i<capacity;++i){
+        const auto& e=state.entries[i];if(bool(e.key)!=bool(e.strikes))return false;
+        if(e.key)for(unsigned j=0;j<i;++j)if(state.entries[j].key==e.key)return false;
+    }
+    return true;
+}
+size_t encode_state(){
+    // 12 byte header/checksum + five bytes per active entry. Most recovery
+    // records need only a few entries; unused slots never reach flash.
+    memcpy(storage_buffer,&compact_version,4);
+    storage_buffer[4]=state.early;storage_buffer[5]=state.safe;storage_buffer[6]=state.rescue;
+    unsigned count=0;size_t pos=8;
+    for(const auto& e:state.entries)if(e.key&&e.strikes){memcpy(storage_buffer+pos,&e.key,4);storage_buffer[pos+4]=e.strikes;pos+=5;++count;}
+    storage_buffer[7]=uint8_t(count);
+    const uint32_t check=checksum_bytes(storage_buffer,pos);memcpy(storage_buffer+pos,&check,4);
+    return pos+4;
+}
+bool decode_state(size_t size){
+    if(size==sizeof(State))return state.version==version&&state.checksum==checksum()&&valid_state();
+    uint32_t tag=0;if(size<4)return false;memcpy(&tag,storage_buffer,4);
+    if(tag!=compact_version||size<12)return false;
+    const unsigned count=storage_buffer[7];if(count>capacity||size!=12+5*count)return false;
+    uint32_t check=0;memcpy(&check,storage_buffer+size-4,4);if(check!=checksum_bytes(storage_buffer,size-4))return false;
+    state={};state.version=version;state.early=storage_buffer[4];state.safe=storage_buffer[5];state.rescue=storage_buffer[6];
+    for(unsigned i=0;i<count;++i){const size_t pos=8+5*i;memcpy(&state.entries[i].key,storage_buffer+pos,4);state.entries[i].strikes=storage_buffer[pos+4];if(!state.entries[i].key||!state.entries[i].strikes)return false;}
+    return valid_state();
+}
+void* read_target(size_t size){
+    if(size==sizeof(State))return &state;
+    return size&&size<=sizeof(storage_buffer)?storage_buffer:nullptr;
+}
+bool storage_result(bool ok,const char* error){saved=ok;storage_error=ok?"None":error;return saved;}
 bool persist(){
-    state.checksum=checksum();Preferences p;
-    if(!p.begin("gfr",false)){saved=false;return false;}
-    saved=p.putBytes("state",&state,sizeof(state))==sizeof(state);p.end();return saved;
+    const size_t size=encode_state();
+    const bool empty=size==12&&!state.early&&!state.safe&&!state.rescue;
+    // With no decisions left, removing only this key represents normal
+    // defaults and reclaims the old blob without allocating a replacement.
+#ifdef TWATCH_SIMULATOR
+    Preferences p;if(!p.begin("gfr",false))return storage_result(false,"Recovery namespace open failed");
+    const bool ok=empty?(!p.isKey("state")||p.remove("state")):p.putBytes("state",storage_buffer,size)==size;
+    p.end();return storage_result(ok,"Recovery flash write failed");
+#else
+    nvs_handle_t h;esp_err_t err=nvs_open("gfr",NVS_READWRITE,&h);
+    if(err!=ESP_OK)return storage_result(false,esp_err_to_name(err));
+    err=empty?nvs_erase_key(h,"state"):nvs_set_blob(h,"state",storage_buffer,size);
+    if(empty&&err==ESP_ERR_NVS_NOT_FOUND)err=ESP_OK;
+    if(err==ESP_OK)err=nvs_commit(h);
+    nvs_close(h);return storage_result(err==ESP_OK,esp_err_to_name(err));
+#endif
 }
 void load(){
-    state={};state.version=version;saved=true;
-    Preferences p;if(!p.begin("gfr",false)){state.safe=1;saved=false;return;}
-    if(p.isKey("state")){
-        if(p.getBytesLength("state")!=sizeof(state)||p.getBytes("state",&state,sizeof(state))!=sizeof(state)||
-            state.version!=version||state.checksum!=checksum()){
-            // Invalid recovery metadata must not silently allow risky starts.
-            state={};state.version=version;state.safe=1;saved=false;
-        }
+    state={};state.version=version;storage_result(true,"None");
+    size_t size=0;bool found=false,ok=true;const char* error="Invalid recovery record";
+#ifdef TWATCH_SIMULATOR
+    Preferences p;
+    if(!p.begin("gfr",true)){ok=false;error="Recovery namespace open failed";}
+    else{
+        found=p.isKey("state");if(found){size=p.getBytesLength("state");void* target=read_target(size);ok=target&&p.getBytes("state",target,size)==size;}
+        p.end();
     }
-    p.end();
+#else
+    nvs_handle_t h;esp_err_t err=nvs_open("gfr",NVS_READONLY,&h);
+    if(err==ESP_OK){
+        err=nvs_get_blob(h,"state",nullptr,&size);found=err==ESP_OK;
+        if(found){void* target=read_target(size);if(target)err=nvs_get_blob(h,"state",target,&size);else err=ESP_ERR_NVS_INVALID_LENGTH;}
+        nvs_close(h);
+    }
+    if(err!=ESP_OK&&(found||err!=ESP_ERR_NVS_NOT_FOUND)){ok=false;error=esp_err_to_name(err);}
+#endif
+    if(!ok||(found&&!decode_state(size))){
+        // Invalid recovery metadata must not silently allow risky starts.
+        state={};state.version=version;state.safe=1;storage_result(false,error);
+    }
 }
 // CrashContext has a fixed 31-character payload. Resolve only an exact
 // or uniquely truncated catalog reference; never guess an ambiguous prefix.
@@ -151,7 +222,7 @@ void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEnt
     if(policy_deferred){
         // Do not automatically re-enter the flash policy path that just
         // reset. Preserve the stored record for an explicit rescue retry.
-        state={};state.version=version;state.safe=state.rescue=1;saved=false;
+        state={};state.version=version;state.safe=state.rescue=1;storage_result(false,"Recovery flash access deferred");
         if(startup_trace_active())startup_trace_mode(StartupMode::Rescue);
         publish();return;
     }
@@ -220,6 +291,15 @@ bool recovery_retry_startup(){
     return true;
 }
 bool recovery_saved(){return saved;}
+const char* recovery_storage_error(){return storage_error;}
+bool recovery_storage_stats(unsigned& used,unsigned& free,unsigned& total){
+#ifdef TWATCH_SIMULATOR
+    used=free=total=0;return false;
+#else
+    nvs_stats_t stats{};if(nvs_get_stats(nullptr,&stats)!=ESP_OK)return false;
+    used=unsigned(stats.used_entries);free=unsigned(stats.free_entries);total=unsigned(stats.total_entries);return true;
+#endif
+}
 bool recovery_save(){return !policy_deferred&&persist();}
 unsigned recovery_count(){unsigned n=0;for(auto& e:state.entries)if(e.key&&e.strikes)++n;return n;}
 bool recovery_item(unsigned index,RecoveryItem& out){
@@ -235,7 +315,9 @@ bool recovery_item(unsigned index,RecoveryItem& out){
         return true;}}}return false;
 }
 bool recovery_retry(uint32_t key,bool exit_safe){
-    const int i=slot(key);if(i<0||!state.entries[i].strikes||!saved||state.rescue)return false;
+    // A retry is a user-authorized, boot-local grant. NVS availability is
+    // irrelevant to it; only a known entry and the startup guard matter.
+    const int i=slot(key);if(i<0||!state.entries[i].strikes||state.rescue)return false;
     if(state.safe&&(!exit_safe||!recovery_exit_safe_mode()))return false;
     grant_trial(key);
     // A feature cannot be reached when its owning tool or parent folder is
@@ -256,17 +338,17 @@ bool recovery_retry(uint32_t key,bool exit_safe){
 bool recovery_shortcut_requested(unsigned index){return index<TOOL_CATALOG_COUNT&&released_shortcuts[index];}
 bool recovery_confirm(uint32_t key){
     int i=slot(key);if(i<0||!trials[i]||state.safe)return false;
-    Entry old=state.entries[i];state.entries[i]={};
-    if(!persist()){state.entries[i]=old;trials[i]=false;publish();return false;}
-    trials[i]=false;publish();return true;
+    // The explicit user decision is authoritative in RAM. Report persistence
+    // separately; Save recovery state can retry the entire updated list.
+    state.entries[i]={};trials[i]=false;publish();
+    persist();return true;
 }
 bool recovery_exit_safe_mode(){
     if(policy_deferred)return false;
     if(!state.safe)return true;
-    auto early=state.early,rescue=state.rescue;state.safe=0;state.early=0;state.rescue=0;
-    if(!persist()){state.safe=1;state.early=early;state.rescue=rescue;publish();return false;}
+    state.safe=0;state.early=0;state.rescue=0;
     if(startup_trace_active())startup_trace_mode(StartupMode::Recovery);
-    publish();return true;
+    publish();persist();return true;
 }
 void recovery_note_error(){auto n=errors.load();while(n!=UINT32_MAX&&!errors.compare_exchange_weak(n,n+1)){}}
 uint32_t recovery_error_count(){return errors.load();}

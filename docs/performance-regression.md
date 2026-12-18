@@ -24,3 +24,17 @@ not part of this firmware. Actual DMA timing, radio coexistence and scrolling
 must be validated on physical hardware. Revert or investigate any persistent
 display corruption, reset, or repeatable loss of free memory before tuning
 more aggressively.
+
+## UI stack headroom
+
+The Arduino loop/UI task uses a 10 KiB stack allocated at boot (2 KiB more
+internal SRAM than the former 8 KiB default). Diagnostics and Panel show the
+configured capacity, observed peak usage, peak percentage and minimum unused
+bytes since task creation. Unavailable samples are marked pending; a sampled
+zero is critical. Status is Healthy above 2048 B, Warning from 1024 through
+2048 B, and Critical below 1024 B. These are informational presentation states
+only: no new worker, flash writes, recovery strikes, restarts or quarantine.
+Compare lowest internal heap, largest free block and stack watermark across
+Maps, Diagnostics, Panel and concurrent Wi-Fi/BLE workload before increasing
+the allocation further. A low watermark does not prove a past crash was caused
+by stack overflow.

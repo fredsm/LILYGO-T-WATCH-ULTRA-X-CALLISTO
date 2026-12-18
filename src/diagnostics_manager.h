@@ -16,6 +16,20 @@ const char* diagnostics_stage_name(DiagStage stage);
 struct DiagTiming { uint32_t last = 0, maximum = 0, count = 0; };
 struct DiagStall { uint32_t at = 0, duration = 0; DiagStage stage = DiagStage::Idle; bool recovered = false; };
 constexpr unsigned DIAG_HISTORY = 12;
+// The Arduino loop task owns LVGL and setup(). Keep one source of truth for
+// its allocation, simulator and memory accounting.
+constexpr uint32_t UI_STACK_CAPACITY_BYTES = 10 * 1024;
+struct UiStackMetrics {
+    uint32_t capacity, headroom, peak_used, peak_percent;
+    bool sampled;
+    const char* status;
+};
+inline constexpr UiStackMetrics ui_stack_metrics(uint32_t capacity,uint32_t headroom,bool sampled){
+    if(!sampled||!capacity||headroom>capacity)return {capacity,0,0,0,false,"Pending"};
+    const uint32_t used=capacity-headroom;
+    return {capacity,headroom,used,uint32_t(uint64_t(used)*100/capacity),true,
+        headroom<1024?"Critical":headroom<=2048?"Warning":"Healthy"};
+}
 struct SchedulerStats {
     BackgroundProfile profile=BackgroundProfile::Normal;
     uint32_t saving_passes=0, dispatched=0, skipped=0;
@@ -31,6 +45,9 @@ struct DiagSnapshot {
     uint32_t max_slice_ms = 0, slice_overruns = 0, slices = 0;
     int core0 = -1, core1 = -1;
     uint32_t cpu_mhz = 0, heap = 0, min_heap = 0, largest = 0, psram = 0, ui_stack = 0;
+    uint32_t ui_stack_capacity = UI_STACK_CAPACITY_BYTES;
+    bool ui_stack_sampled = false; // zero remaining bytes is valid, not pending
+    UiStackMetrics stack_metrics() const {return ui_stack_metrics(ui_stack_capacity,ui_stack,ui_stack_sampled);}
     // Actual heap regions, sampled by the existing low-priority telemetry task.
     uint32_t heap_capacity = 0, heap_used = 0, heap_free_blocks = 0;
     uint32_t psram_capacity = 0, psram_used = 0, psram_largest = 0, psram_min = 0;
@@ -70,6 +87,7 @@ void diagnostics_set_interacting(bool active); // UI owner only
 void diagnostics_ui_handler(); // replaces lv_task_handler at main-loop boundaries
 #ifdef TWATCH_SIMULATOR
 void diagnostics_sim_tick();
+void diagnostics_sim_set_ui_stack_headroom(uint32_t bytes);
 void diagnostics_simulate_stall(DiagStage stage, uint32_t duration);
 #endif
 class DiagScope {

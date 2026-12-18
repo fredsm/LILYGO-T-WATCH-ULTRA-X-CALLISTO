@@ -158,6 +158,27 @@ int main(){
     CHECK(find_label(lv_screen_active(),"Auto sampled time"));
     CHECK(find_label(lv_screen_active(),"Fixed frequency"));
     CHECK(find_label(lv_screen_active(),"POWER CYCLES SINCE BOOT"));
+    CHECK(find_label(lv_screen_active(),"UI stack capacity: 10240 B"));
+    CHECK(find_label(lv_screen_active(),"Peak usage: 6144 B (60%)"));
+    CHECK(find_label(lv_screen_active(),"Stack status: Healthy"));
+    // Low watermarks are presentation-only. Zero is a critical sample, not
+    // an unavailable sample, and crossing either threshold cannot quarantine.
+    const auto prior_recovery=recovery_count(),prior_crashes=crash_history_count();
+    const bool prior_safe=recovery_safe_mode();
+    for(uint32_t headroom:{2049u,2048u,1564u,1024u,1023u,0u}){
+        CHECK(diagnostics_screen_back());
+        diagnostics_sim_set_ui_stack_headroom(headroom);diagnostics_sim_tick();
+        const auto m=diagnostics_snapshot().stack_metrics();
+        const char* expected=headroom<1024?"Critical":headroom<=2048?"Warning":"Healthy";
+        CHECK(m.sampled&&m.headroom==headroom&&m.peak_used==10240-headroom&&!strcmp(m.status,expected));
+        CHECK(open_live_reports());
+        char expected_label[40];snprintf(expected_label,sizeof(expected_label),"Stack status: %s",expected);
+        CHECK(find_label(lv_screen_active(),expected_label));
+        CHECK(recovery_count()==prior_recovery&&crash_history_count()==prior_crashes&&recovery_safe_mode()==prior_safe);
+    }
+    CHECK(!ui_stack_metrics(UI_STACK_CAPACITY_BYTES,0,false).sampled);
+    CHECK(!ui_stack_metrics(UI_STACK_CAPACITY_BYTES,UI_STACK_CAPACITY_BYTES+1,true).sampled);
+    diagnostics_sim_set_ui_stack_headroom(4096);diagnostics_sim_tick();
     CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     auto* motion_test=find_label(lv_screen_active(),"Motion Diagnostics");CHECK(motion_test);
     lv_obj_send_event(lv_obj_get_parent(motion_test),LV_EVENT_CLICKED,nullptr);
@@ -288,11 +309,17 @@ int main(){
     while(!panel_shortcut&&tool_shortcuts_page_step(true))panel_shortcut=find_label(lv_screen_active(),"Panel")!=nullptr;
     CHECK(panel_shortcut);
     sim::show_home();
-    recovery_boot(true,&fatal);CHECK(recovery_item(0,item)&&item.strikes==2&&!item.trial);
-    CHECK(recovery_retry(item.key));sim_preferences_fail_gfr=true;
-    CHECK(!recovery_confirm(item.key)&&!tool_policy_enabled("Panel"));
+    sim_preferences_fail_gfr=true;
+    recovery_boot(true,&fatal);CHECK(recovery_item(0,item)&&item.strikes==2&&!item.trial&&!recovery_saved());
+    CHECK(recovery_retry(item.key)&&tool_policy_enabled("Panel"));
+    CHECK(recovery_confirm(item.key)&&tool_policy_enabled("Panel")&&!recovery_saved());
+    CHECK(recovery_count()==0&&recovery_shortcut_requested(unsigned(ToolId::Panel)));
     sim_preferences_fail_gfr=false;recovery_boot(false,nullptr);
-    CHECK(recovery_retry(item.key)&&recovery_confirm(item.key));
+    CHECK(!tool_policy_enabled("Panel"));
+    sim_preferences_fail_gfr=true;
+    CHECK(recovery_retry(item.key)&&recovery_confirm(item.key)&&!recovery_saved()&&recovery_count()==0);
+    sim_preferences_fail_gfr=false;CHECK(recovery_save());
+    recovery_boot(false,nullptr);CHECK(recovery_count()==0&&tool_policy_enabled("Panel"));
     strcpy(fatal.ui.tool,"tool:gps/map");strcpy(fatal.storage.tool,"tool:gps/map");
     strcpy(fatal.storage.screen,"Map waypoints");strcpy(fatal.storage.stage,"Enumerate directory");
     recovery_boot(true,&fatal);
@@ -344,18 +371,37 @@ int main(){
     auto* exit_retry=find_label(lv_screen_active(),"Exit Safe Mode & retry");CHECK(exit_retry);
     lv_obj_send_event(lv_obj_get_parent(exit_retry),LV_EVENT_CLICKED,nullptr);
     auto* confirm_retry=find_label(lv_screen_active(),"Confirm retry");CHECK(confirm_retry);
+    // Failed NVS writes must not veto an explicit exit or a feature release.
+    sim_preferences_fail_gfr=true;
     lv_obj_send_event(lv_obj_get_parent(confirm_retry),LV_EVENT_CLICKED,nullptr);
-    CHECK(!recovery_safe_mode()&&find_label(lv_screen_active(),"Retry granted"));
+    CHECK(!recovery_safe_mode()&&!recovery_saved()&&find_label(lv_screen_active(),"Retry granted"));
     CHECK(find_label(lv_screen_active(),"Open trial tool"));
     CHECK(tool_catalog_available(unsigned(ToolId::Map))&&recovery_operation_allowed(RecoveryOperation::MapDownload));
     CHECK(!tool_policy_enabled("Panel"));
+    auto* mark_stable=find_label(lv_screen_active(),"Mark stable");CHECK(mark_stable);
+    lv_obj_send_event(lv_obj_get_parent(mark_stable),LV_EVENT_CLICKED,nullptr);
+    auto* confirm_stable=find_label(lv_screen_active(),"Confirm stable");CHECK(confirm_stable);
+    lv_obj_send_event(lv_obj_get_parent(confirm_stable),LV_EVENT_CLICKED,nullptr);
+    CHECK(find_label(lv_screen_active(),"Quarantine cleared for this boot")&&find_label(lv_screen_active(),"Save recovery state"));
+    CHECK(recovery_count()==3&&!recovery_saved()&&recovery_operation_allowed(RecoveryOperation::MapDownload));
+    CHECK(!tool_policy_enabled("Panel"));
+    // The independent Panel quarantine is still listed, and even with a
+    // failed save the UI offers a new retry rather than hiding the control.
+    for(unsigned i=0;i<2;++i){
+        auto* next=find_label(lv_screen_active(),"Next");CHECK(next);
+        lv_obj_send_event(lv_obj_get_parent(next),LV_EVENT_CLICKED,nullptr);
+    }
+    CHECK(find_label(lv_screen_active(),"3 / 3: Panel")&&find_label(lv_screen_active(),"Retry this boot"));
     CHECK(tool_folder_show("GPS")&&find_label(lv_screen_active(),"Maps"));
     CHECK(tool_shortcuts_show_first());
     map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
     while(!map_shortcut&&tool_shortcuts_page_step(true))map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
     CHECK(map_shortcut);
-    // All three trials expire on reboot, and the unrelated entry stayed blocked.
+    // Failed saves restore the old restrictions on reboot, not in this boot.
+    sim_preferences_fail_gfr=false;
     recovery_boot(false,nullptr);CHECK(!recovery_shortcut_requested(unsigned(ToolId::Map)));
+    CHECK(recovery_safe_mode()&&recovery_count()==4);
+    CHECK(recovery_exit_safe_mode()&&recovery_saved());
     CHECK(!tool_catalog_available(unsigned(ToolId::Map))&&!recovery_operation_allowed(RecoveryOperation::MapDownload));
     while(recovery_count()){
         CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
@@ -375,6 +421,31 @@ int main(){
     strcpy(fatal.ui.tool,"Panel");strcpy(fatal.ui.stage,"Request");
     recovery_boot(true,&fatal);
     CHECK(recovery_count()==0&&recovery_tool_allowed("Panel"));
+    // Upgrade a real V1 recovery record while simulating a nearly full NVS.
+    // Clearing an item changes only this key; a final release needs no blob.
+    {
+        struct LegacyEntry{uint32_t key;uint8_t strikes,reserved[3];};
+        struct LegacyState{uint32_t version;uint8_t early,safe,rescue,reserved;LegacyEntry entries[72];uint32_t checksum;};
+        static_assert(sizeof(LegacyState)==588,"Legacy recovery fixture size");
+        LegacyState old{};old.version=0x47465201;
+        auto hash_ref=[](const char* ref){uint32_t h=2166136261u;while(*ref)h=(h^uint8_t(*ref++))*16777619u;return h;};
+        old.entries[0].key=hash_ref("tool:gps/map");old.entries[0].strikes=2;
+        old.entries[1].key=hash_ref("Panel");old.entries[1].strikes=1;
+        old.checksum=2166136261u;auto* raw=reinterpret_cast<const uint8_t*>(&old);
+        for(size_t i=0;i<offsetof(LegacyState,checksum);++i)old.checksum=(old.checksum^raw[i])*16777619u;
+        Preferences p;CHECK(p.begin("gfr",false)&&p.putBytes("state",&old,sizeof(old))==sizeof(old));
+        CHECK(p.putUInt("sentinel",123)==sizeof(uint32_t));p.end();
+        recovery_boot(false,nullptr);CHECK(recovery_count()==2&&!recovery_tool_allowed("tool:gps/map"));
+        sim_preferences_gfr_max_bytes=17;
+        CHECK(recovery_retry(old.entries[0].key)&&recovery_confirm(old.entries[0].key));
+        CHECK(p.begin("gfr",true)&&p.getBytesLength("state")==17);p.end();
+        recovery_boot(false,nullptr);CHECK(recovery_count()==1&&recovery_tool_allowed("tool:gps/map")&&!recovery_tool_allowed("Panel"));
+        sim_preferences_gfr_max_bytes=0;
+        CHECK(recovery_retry(old.entries[1].key)&&recovery_confirm(old.entries[1].key));
+        CHECK(p.begin("gfr",true)&&!p.isKey("state")&&p.getUInt("sentinel",0)==123);p.end();
+        recovery_boot(false,nullptr);CHECK(recovery_saved()&&recovery_count()==0&&recovery_tool_allowed("Panel"));
+        sim_preferences_gfr_max_bytes=SIZE_MAX;
+    }
     Preferences corrupt;CHECK(corrupt.begin("gfr",false));uint32_t bad=1;
     CHECK(corrupt.putBytes("state",&bad,sizeof(bad))==sizeof(bad));corrupt.end();
     recovery_boot(false,nullptr);CHECK(recovery_safe_mode()&&!recovery_saved());

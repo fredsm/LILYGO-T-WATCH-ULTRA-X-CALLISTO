@@ -7,6 +7,7 @@
 inline bool sim_preferences_fail_vault_anchor=false;
 inline bool sim_preferences_fail_diaglog=false;
 inline bool sim_preferences_fail_gfr=false;
+inline size_t sim_preferences_gfr_max_bytes=SIZE_MAX;
 inline bool sim_preferences_fail_startup_trace=false;
 inline bool sim_preferences_fail_map_settings=false;
 inline bool sim_preferences_fail_map_collections=false;
@@ -21,9 +22,9 @@ public:
     String getString(const char* key,const char* fallback="")const{auto it=values.find(ns+"/"+key);return it==values.end()?String(fallback):String(it->second);}
     size_t getBytesLength(const char* key)const{auto it=values.find(ns+"/"+key);return it==values.end()?0:it->second.size();}
     size_t getBytes(const char* key,void* dest,size_t n)const{auto it=values.find(ns+"/"+key);if(it==values.end()||n<it->second.size())return 0;memcpy(dest,it->second.data(),it->second.size());return it->second.size();}
-    size_t putBytes(const char* key,const void* src,size_t n){if(readonly||ns.empty()||(ns=="diaglog"&&sim_preferences_fail_diaglog)||(ns=="gfr"&&sim_preferences_fail_gfr)||(ns=="startup-trace"&&sim_preferences_fail_startup_trace)||(ns=="map-catalog"&&((!strcmp(key,"settings")&&sim_preferences_fail_map_settings)||(!strcmp(key,"collections")&&sim_preferences_fail_map_collections))))return 0;values[ns+"/"+key]=std::string(static_cast<const char*>(src),n);return n;}
+    size_t putBytes(const char* key,const void* src,size_t n){if(readonly||ns.empty()||(ns=="diaglog"&&sim_preferences_fail_diaglog)||(ns=="gfr"&&(sim_preferences_fail_gfr||n>sim_preferences_gfr_max_bytes))||(ns=="startup-trace"&&sim_preferences_fail_startup_trace)||(ns=="map-catalog"&&((!strcmp(key,"settings")&&sim_preferences_fail_map_settings)||(!strcmp(key,"collections")&&sim_preferences_fail_map_collections))))return 0;values[ns+"/"+key]=std::string(static_cast<const char*>(src),n);return n;}
     bool isKey(const char* key)const{return values.count(ns+"/"+key)!=0;}
-    bool remove(const char* key){return !readonly&&!(ns=="map-catalog"&&!strcmp(key,"collections")&&sim_preferences_fail_map_collections_remove)&&values.erase(ns+"/"+key)>0;}
+    bool remove(const char* key){return !readonly&&!(ns=="gfr"&&sim_preferences_fail_gfr)&&!(ns=="map-catalog"&&!strcmp(key,"collections")&&sim_preferences_fail_map_collections_remove)&&values.erase(ns+"/"+key)>0;}
     bool getBool(const char* key,bool fallback=false)const{
         auto it=values.find(ns+"/"+key);return it==values.end()?fallback:it->second=="1";
     }
