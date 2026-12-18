@@ -56,7 +56,7 @@ static void tick_cb(lv_timer_t*){
             if(r.transcript[0])lv_label_set_text_fmt(s_you,"You: %s",r.transcript);
             else lv_label_set_text(s_you,"");
             lv_label_set_text(s_udda,r.response[0]?r.response:"(no response)");
-            set_status(r.state==AssistState::Complete?"Ready - swipe up to exit":r.status);
+            set_status(r.state==AssistState::Complete?"Ready - Back to exit":r.status);
             lv_label_set_text(s_btnlbl,"AGAIN");
         }
     }
@@ -73,21 +73,13 @@ static void on_btn(lv_event_t*){
     shown=AssistState::Idle;lv_label_set_text(s_you,"");lv_label_set_text(s_udda,"");tick_cb(nullptr);
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) == LV_DIR_TOP) {
-        voice_screen_stop();
-        tools_screen_show();
-    }
-}
-
 static void build()
 {
     s_scr = owned_screen_create("Assist","voice");
     lv_obj_set_style_bg_color(s_scr, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_scr, on_gesture, LV_EVENT_GESTURE, nullptr);
+
     lv_obj_add_event_cb(s_scr,[](lv_event_t*){voice_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_obj_set_flex_flow(s_scr, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_scr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);

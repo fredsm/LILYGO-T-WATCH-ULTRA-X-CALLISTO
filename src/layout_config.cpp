@@ -27,7 +27,7 @@ static_assert(sizeof(targets)/sizeof(*targets)==LAYOUT_STACK_ADDON_BASE,"Home ta
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
     "available-screens","available-home-targets","shortcuts.tools", // legacy inventory accepted for imports
-    "home.swipe_left.stack","home.swipe_right.stack","home.power.stack"};
+    "home.swipe_left.stack","home.swipe_right.stack","home.power.stack","shortcuts.grid"};
 char* trim(char* s){
     while(*s==' '||*s=='\t'||*s=='\r')++s;
     char* end=s+strlen(s);
@@ -238,7 +238,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
     // Keep the large add-on reference pool off the caller's stack.
     auto* mem=storage_allocate(sizeof(LayoutConfig));if(!mem)return false;
     std::unique_ptr<LayoutConfig,decltype(&free)> scratch(new(mem) LayoutConfig(base),&free);
-    LayoutConfig& c=*scratch;uint16_t seen=0;
+    LayoutConfig& c=*scratch;uint32_t seen=0;
     for(char* line=text;line;){
         char* next=strchr(line,'\n');if(next)*next++=0;
         char* hash=strchr(line,'#');if(hash)*hash=0;
@@ -297,8 +297,13 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
                 if(!list(value,actions,c.actions,c.action_count))return false;
             }else if(key==12){
                 if(!shortcut_list(value,c))return false;
-            }else if(key>=13){
+            }else if(key>=13&&key<=15){
                 if(!home_stack_list(value,c,c.stacks[key-13]))return false;
+            }else if(key==16){
+                unsigned grid=0;
+                while(grid<SHORTCUT_GRID_COUNT&&strcmp(value,layout_shortcut_grid_name(static_cast<ShortcutGrid>(grid))))++grid;
+                if(grid==SHORTCUT_GRID_COUNT)return false;
+                c.shortcut_grid=static_cast<ShortcutGrid>(grid);
             }
             // The two inventory keys are informational only. They cannot
             // register screens or alter the compiled shortcut allowlist.
@@ -446,7 +451,7 @@ bool layout_canonical_text(const char* text,size_t length,const LayoutConfig& pa
     unsigned explicit_stacks=0;
     for(size_t pos=start;pos<length;){
         size_t end=pos;while(end<length&&text[end]!='\n')++end;
-        int key=field(pos,end);if(key>=13)explicit_stacks|=1u<<(key-13);
+        int key=field(pos,end);if(key>=13&&key<=15)explicit_stacks|=1u<<(key-13);
         pos=end<length?end+1:end;
     }
     output.assign(text,start);output.reserve(length);

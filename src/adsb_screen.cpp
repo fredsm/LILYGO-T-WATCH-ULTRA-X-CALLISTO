@@ -4,7 +4,7 @@
 #include "tool_policy.h"
 #include "adsb_screen.h"
 #include "adsb.h"
-#include "tools_screen.h"     // tools_screen_show() for the back-gesture
+#include "tools_screen.h"
 #include <LilyGoLib.h>        // instance.vibrator()
 #include <lvgl.h>
 #include <math.h>
@@ -157,15 +157,6 @@ static void on_range(lv_event_t *)
     draw_blips();           // re-scale immediately with what we already have
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        adsb_screen_stop();
-        api_tools_screen_show();
-    }
-}
-
 static lv_obj_t *make_ring(int r)
 {
     lv_obj_t *o = lv_obj_create(s_screen);
@@ -199,7 +190,6 @@ void adsb_screen_create()
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 
     lv_obj_t *title = lv_label_create(s_screen);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, LV_PART_MAIN);

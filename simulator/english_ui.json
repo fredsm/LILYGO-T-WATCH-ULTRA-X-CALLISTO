@@ -65,7 +65,7 @@
     "Scansione...": "Scanning...",
     "Bersaglio: %s (ch %d)": "Target: %s (ch %d)",
     "%d reti - toccane una": "%d networks - tap one",
-    "Portale attivo - swipe su per fermare": "Portal active - swipe up to stop",
+    "Portale attivo - swipe su per fermare": "Portal active - Back to stop",
     "RISCAN": "RESCAN",
     "CLONA": "CLONE",
     "Solo su reti che sei autorizzato a testare": "Only on networks you are authorized to test"
@@ -76,7 +76,7 @@
     "connessione + enumerazione...": "Connecting and enumerating...",
     "%d device - tocca": "%d devices - tap to select",
     "Scansione BLE...": "Scanning BLE...",
-    "enumerazione completa (swipe-su = indietro)": "Enumeration complete (swipe up to return)"
+    "enumerazione completa (swipe-su = indietro)": "Enumeration complete (Back to devices)"
   },
   "map_screen.cpp": {
     "AUTO": "CAR"
@@ -102,7 +102,7 @@
     "PARLA": "SPEAK",
     "Tu: %s": "You: %s",
     "(nessuna risposta)": "(no response)",
-    "Pronto - swipe su per uscire": "Ready - swipe up to exit",
+    "Pronto - swipe su per uscire": "Ready - Back to exit",
     "ANCORA": "AGAIN",
     "Assistente UDDA": "Assist",
     "Tocca PARLA e fai la domanda": "Tap SPEAK and ask your question"
@@ -111,7 +111,7 @@
     "Ch %d (2.4)   pkt %lu   tap = canale": "Ch %d (2.4)   pkt %lu   tap = channel",
     "Analizzatore Banda  Ch %d": "Packet Waterfall  Ch %d",
     "Analizzatore Banda  Ch 6": "Packet Waterfall  Ch 6",
-    "tap = canale   swipe su = esci": "tap = channel   swipe up = exit"
+    "tap = canale   swipe su = esci": "tap = channel   Back = exit"
   },
   "wpa3_sae_screen.cpp": {
     "Scansione...": "Scanning...",
@@ -121,7 +121,7 @@
     "Nessuna rete WPA3 - tocca SCAN": "No WPA3 networks - tap SCAN",
     "Tocca SCAN per trovare AP WPA3": "Tap SCAN to find WPA3 APs",
     "%d reti WPA3 - toccane una": "%d WPA3 networks - tap one",
-    "SAE Overflow attivo - swipe su per fermare": "SAE Overflow active - swipe up to stop"
+    "SAE Overflow attivo - swipe su per fermare": "SAE Overflow active - Back to stop"
   },
   "task_manager.cpp": {
     "  Tutto spento.\\n\\nNessuna radio o scansione attiva:\\nbatteria al sicuro.": " No active tasks"

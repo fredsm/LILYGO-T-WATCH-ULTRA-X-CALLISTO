@@ -222,17 +222,6 @@ static void on_timer(lv_timer_t *) { refresh(); }
 
 // ---- events ----------------------------------------------------------------
 
-// Swipe RIGHT returns to the WiFi analyzer; Sub-GHz scanning has its own tool.
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_TOP) {
-        stop_analysis();
-        radio_analyze_screen_show();
-    }
-}
-
 // ---- layout ----------------------------------------------------------------
 
 void bt_analyze_screen_create()
@@ -310,7 +299,6 @@ void bt_analyze_screen_create()
     // label clears the bezel.
     lv_obj_align(axis_hint, LV_ALIGN_BOTTOM_MID, 0, -50);
 
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(screen,[](lv_event_t*){bt_analyze_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     ui_screen_timer(screen, on_timer, 500);
 }

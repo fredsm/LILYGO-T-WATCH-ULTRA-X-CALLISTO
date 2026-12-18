@@ -38,6 +38,12 @@ lv_obj_t* find_type(lv_obj_t* o,const lv_obj_class_t* type){
 }
 void pump(){for(int i=0;i<10;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
 bool click(const char* text){auto* o=find(lv_screen_active(),text);if(!o)return false;lv_obj_send_event(lv_obj_get_parent(o),LV_EVENT_CLICKED,nullptr);pump();return true;}
+bool entry_menu(const char* text){
+    auto* o=find(lv_screen_active(),text);if(!o)return false;
+    auto* row=lv_obj_get_parent(lv_obj_get_parent(o));
+    if(lv_obj_get_child_count(row)!=2)return false;
+    lv_obj_send_event(lv_obj_get_child(row,1),LV_EVENT_CLICKED,nullptr);pump();return true;
+}
 }
 int main(){
     lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
@@ -164,6 +170,8 @@ int main(){
     CHECK(FFat.begin());auto ff=FFat.open("/internal-sentinel",FILE_WRITE);ff.print("safe");ff.close();
     tools_screen_show();pump();CHECK(!find(lv_screen_active(),"USB SD"));
     CHECK(click("SD Manager"));CHECK(sd_manager_screen_is_active());
+    CHECK(find(lv_screen_active(),"File Browser")&&find(lv_screen_active(),"USB SD")&&find(lv_screen_active(),"Card maintenance"));
+    CHECK(!find(lv_screen_active(),"Folder: /"));
     // Reproduce a computer-created Maps tree using the watch maintenance buttons.
     const char* missing[]={"/maps/index","/maps/index/routing","/maps/index/search","/maps/cache",
         "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox","/maps/mapsdata/Tracks"};
@@ -176,7 +184,11 @@ int main(){
     std::snprintf(repair_summary,sizeof(repair_summary),
         "Folders: %u created, %u existing, 0 failed.\nMaps: %u created, %u existing, 0 failed.",
         missing_count,sd_folders::count-missing_count,missing_count,map_folders-missing_count);
-    CHECK(find(lv_screen_active(),repair_summary));
+    CHECK(find(lv_screen_active(),repair_summary)&&find(lv_screen_active(),"CARD MAINTENANCE"));
+    CHECK(click("Storage health")&&find(lv_screen_active(),"STORAGE HEALTH"));
+    CHECK(click("Run read/write test")&&find(lv_screen_active(),"STORAGE HEALTH"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"CARD MAINTENANCE"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"SD MANAGER"));
     for(auto path:missing)CHECK(sim_sd_dirs.count(path));
     CHECK(*sim_sd_files.at("/maps/mapsdata/keep.bin")=="keep");
     bool origin=false,created=false,verified=false;
@@ -191,33 +203,50 @@ int main(){
     // Real screen callbacks: navigate to nested folders (the previous
     // selected-path self-alias bug was not covered by backend-only tests).
     CHECK(run(SdAction::CreateFolder,"/Many","Nested"));
-    CHECK(click("Refresh folder")&&click("[DIR] Many")&&click("Open folder"));
-    CHECK(find(lv_screen_active(),"Folder: /Many"));
-    CHECK(!find(lv_screen_active(),"USB SD (computer access)") &&
-          !find(lv_screen_active(),"Card maintenance") && !find(lv_screen_active(),"Refresh folder"));
-    CHECK(click("[DIR] Nested")&&click("Open folder")&&find(lv_screen_active(),"Folder: /Many/Nested"));
-    CHECK(!find(lv_screen_active(),"USB SD (computer access)") &&
-          !find(lv_screen_active(),"Card maintenance") && !find(lv_screen_active(),"Refresh folder"));
-    CHECK(click("Create empty file"));
+    CHECK(click("File Browser")&&find(lv_screen_active(),"Folder: /"));
+    CHECK(entry_menu("Many")&&find(lv_screen_active(),"FOLDER ACTIONS"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"Folder: /"));
+    CHECK(click("Many")&&find(lv_screen_active(),"Folder: /Many")&&find(lv_screen_active(),"Page 1"));
+    CHECK(!find(lv_screen_active(),"USB SD")&&!find(lv_screen_active(),"Card maintenance")&&find(lv_screen_active(),LV_SYMBOL_REFRESH));
+    CHECK(click(LV_SYMBOL_RIGHT)&&find(lv_screen_active(),"Page 2"));
+    CHECK(click(LV_SYMBOL_LEFT)&&find(lv_screen_active(),"Page 1"));
+    CHECK(click("Nested")&&find(lv_screen_active(),"Folder: /Many/Nested"));
+    CHECK(!find(lv_screen_active(),"USB SD")&&!find(lv_screen_active(),"Card maintenance")&&find(lv_screen_active(),LV_SYMBOL_REFRESH));
+    CHECK(click(LV_SYMBOL_PLUS " New")&&click("Create empty file"));
     auto* field=find_type(lv_screen_active(),&lv_textarea_class);
     auto* kb=find_type(lv_screen_active(),&lv_keyboard_class);
     CHECK(field&&kb);lv_textarea_set_text(field,"nested.txt");
     lv_obj_send_event(kb,LV_EVENT_READY,nullptr);pump();
-    CHECK(SD.exists("/Many/Nested/nested.txt")&&find(lv_screen_active(),"[FILE] nested.txt (0 B)"));
-    CHECK(click("Parent folder")&&click("Parent folder")&&find(lv_screen_active(),"Folder: /"));
-    CHECK(find(lv_screen_active(),"Refresh folder")&&find(lv_screen_active(),"Card maintenance"));
-    CHECK(click("USB SD (computer access)")&&usb_sd_screen_is_active());
+    CHECK(SD.exists("/Many/Nested/nested.txt")&&find(lv_screen_active(),"nested.txt (0 B)"));
+    CHECK(click("nested.txt (0 B)")&&find(lv_screen_active(),"Encrypt / decrypt copy"));
+    CHECK(click("Delete")&&find(lv_screen_active(),"Confirm delete"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"FILE ACTIONS")&&SD.exists("/Many/Nested/nested.txt"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"Folder: /Many/Nested"));
+    CHECK(click(LV_SYMBOL_UP " Parent folder")&&click(LV_SYMBOL_UP " Parent folder")&&find(lv_screen_active(),"Folder: /"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"Card maintenance"));
+    CHECK(click("USB SD")&&usb_sd_screen_is_active());
     CHECK(click("MOUNT")&&usb_sd_is_running());
+    CHECK(click("USB Diagnostics")&&find(lv_screen_active(),"USB DIAGNOSTICS")&&usb_sd_is_running());
+    CHECK(usb_sd_screen_back()&&find(lv_screen_active(),"USB SD")&&usb_sd_is_running());
     sim::back_button_click();pump();
     CHECK(sd_manager_screen_is_active()&&find(lv_screen_active(),"USB SD (mounted)"));
     CHECK(click("USB SD (mounted)")&&click("UNMOUNT")&&!usb_sd_is_running());
     sim::back_button_click();pump();
-    CHECK(sd_manager_screen_is_active()&&find(lv_screen_active(),"Folder: /"));
+    CHECK(sd_manager_screen_is_active()&&find(lv_screen_active(),"SD MANAGER"));
     CHECK(click("Card maintenance")&&click("Format SD card (FAT32)")&&find(lv_screen_active(),"ERASE SD CARD"));
     CHECK(click("Cancel")&&SD.exists("/Many"));
     CHECK(click("Format SD card (FAT32)")&&click("ERASE SD CARD"));
     CHECK(!SD.exists("/Many")&&SD.exists("/Layouts")&&SD.exists("/Recordings")&&FFat.exists("/internal-sentinel"));
+    CHECK(find(lv_screen_active(),"CARD MAINTENANCE"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"SD MANAGER"));
     CHECK(sd_manager_screen_back()&&tools_screen_is_active());
+    // Launch through a favorite and unwind the nested navigation to the same page.
+    CHECK(tool_shortcuts_show_first());pump();
+    CHECK(click("SD Manager")&&find(lv_screen_active(),"SD MANAGER"));
+    CHECK(click("File Browser")&&find(lv_screen_active(),"Folder: /"));
+    CHECK(sd_manager_screen_back()&&find(lv_screen_active(),"SD MANAGER"));
+    CHECK(sd_manager_screen_back()&&tool_shortcuts_active());
+    tools_screen_show();
     CHECK(usb_sd_start());
     CHECK(tool_policy_set("SD Manager",false));CHECK(!sd_manager_start(SdAction::List));
     CHECK(!usb_sd_is_running()&&!usb_sd_start());

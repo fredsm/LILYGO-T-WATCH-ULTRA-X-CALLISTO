@@ -23,6 +23,7 @@ class LayoutInventoryTests(unittest.TestCase):
             stack = [name.strip() for name in fields[key + ".stack"].split(",")]
             self.assertTrue(0 < len(stack) <= 16 and len(stack) == len(set(stack)))
             self.assertTrue(set(stack) <= set(targets) - {"none"})
+        self.assertEqual(fields["shortcuts.grid"], "4x4")
         self.assertEqual(fields["home.swipe_left.stack"], "shortcuts, time")
         self.assertEqual(fields["home.power.stack"], "wifi_radio, gps, lora, bluetooth, nfc")
 

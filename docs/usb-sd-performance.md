@@ -21,6 +21,11 @@ no write-back caching, speculative writes or write retries were added.
 
 ## USB SD screen
 
+The SD Manager dashboard separates File Browser, USB SD and Card Maintenance.
+USB SD keeps mount/unmount, status, capacity, rates and safe-eject guidance on
+the main page. Open USB Diagnostics for the detailed counters below; returning
+from either view does not unmount the host drive.
+
 - R/W/Err/Late retain their existing meaning (callback counts).
 - Ready: milliseconds from MOUNT to advertising the medium.
 - First read: milliseconds from MOUNT to the first successful host

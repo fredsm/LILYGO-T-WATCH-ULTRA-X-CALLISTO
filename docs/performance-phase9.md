@@ -31,7 +31,7 @@ The existing SPI, UART, I2C, SD, application state and radio preferences
 are retained. No peripheral is restarted merely because the CPU wakes.
 
 Idle eligibility is intentionally conservative: active radio controllers
-or jobs, audio, GPS, LoRa, NFC, onboarding, pending storage, USB/VBUS,
+or jobs, audio, GPS, LoRa, NFC, onboarding, pending storage, USB SD or data-host/attach grace (not charging alone),
 alerts, imminent or unsafe deadlines, unavailable motion interrupts with Motion Wake enabled, QSPI, I2C, SPI or a pending PMU
 IRQ veto sleep. When blocked, normal screen-off behavior continues;
 eligibility is rechecked every 500 ms. Motion Wake can use the BHI260AP interrupt for light sleep. Saved WiFi auto-connect may prevent entry. Screen Off set to Never disables only the display timer. Power Saving still blanks the display at its configured idle deadline when enabled.

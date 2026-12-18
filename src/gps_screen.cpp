@@ -509,7 +509,7 @@ void gps_screen_create()
 {
     gps_screen = owned_screen_create("GPS","GPS Radio");
     extern void layout_radio_gesture(lv_event_t*);
-    lv_obj_add_event_cb(gps_screen,[](lv_event_t* e){if(!from_tools)layout_radio_gesture(e);else if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP){edge_navigation_consume_gesture(e);gps_tools_back();}},LV_EVENT_GESTURE,nullptr);
+    lv_obj_add_event_cb(gps_screen,[](lv_event_t* e){if(!from_tools)layout_radio_gesture(e);},LV_EVENT_GESTURE,nullptr);
     lv_obj_set_style_bg_color(gps_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(gps_screen, 0, LV_PART_MAIN);
 

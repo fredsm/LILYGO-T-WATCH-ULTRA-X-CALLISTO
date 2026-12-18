@@ -84,7 +84,7 @@ can be off and the connected station still uses minimum modem sleep.
   display in this state. The driver retries transient failures after 60
   seconds when awake, without adding a timer wake. Motion Wake Off
   disables both sources. Deep sleep still has no motion wake source.
-  USB power, imminent deadlines, peripheral activity and bus
+  USB host connections, USB SD ownership, imminent deadlines, peripheral activity and bus
   ownership can also prevent sleep. Check Power Lifecycle in Diagnostics.
 - For manual deep sleep, hold Power for three seconds and release, or scroll
   to Deep Sleep at the bottom of Settings. Tap Sleep and then Confirm within
@@ -185,8 +185,10 @@ credential store or SDK is required.
   the watch and in Panel Diagnostics. Opening Panel or waking the screen
   changes the policy. Use cumulative time and transition counts to check
   previous idle activity.
-- WIFI-PM6 distinguishes USB power from USB SD. Charging alone still vetoes
-  CPU sleep and allows Wi-Fi idle optimizations. USB SD pauses these optimizations.
+- WIFI-PM6 distinguishes USB power from USB SD. Charging-only power now
+  permits CPU sleep after a five-second USB enumeration grace period.
+  A connected/enumerating USB data host (including CDC without an exposed
+  card) still vetoes CPU sleep; USB SD pauses all idle optimizations.
 - A disconnected Auto station without Auto-connect may be released after
   30 additional idle seconds. The lifecycle worker rechecks the connection
   and radio ownership before stopping the driver. On retains power. No
@@ -220,8 +222,11 @@ Actual modem sleep cycles and battery consumption require hardware tests.
    Normal with no new idle entries or managed retries. Repeat with
    global saving off. Run network discovery and check that the recorded
    last demand changes and the station returns to Normal afterward.
-6. Repeat on USB power alone and confirm idle entries increase while CPU
-   sleeps stay unchanged. Start USB SD and confirm idle entries stop.
+6. Repeat on a wall charger with radios off; CPU sleep entries and duration
+   should increase after the idle and USB enumeration grace periods. Repeat
+   with a full battery still plugged in. Connect a computer and verify CPU
+   sleep is blocked after enumeration even without USB SD; start USB SD and
+   confirm idle entries stop. Test host eject and watch unmount as before.
 7. Drop the router during idle, start a background job before the first
    retry, and restore the router after the job ends. Check that the link
    recovers. Repeat while waking the display and after cycling Wi-Fi.
@@ -732,6 +737,8 @@ in the simulator.
 | --- | --- |
 | Idle, radios off | Screen timeout, lock, Back and Power, light sleep, overnight wake |
 | Motion enabled | Repeated wrist glances, five-second blanking, touch recovery after an hour |
+| Wall charger overnight | Charge-only light sleep, charge completion at 100%, silent PMU wakes on attach/detach, touch/Power/Back and alarm recovery. Confirm battery trials reject external power. |
+| Computer USB | Attach while sleeping, enumerate CDC, serial communication, normal flash/bootloader, USB SD mount/read/write/eject/remount (including idle gaps), then return to a wall charger and confirm light sleep resumes. |
 | Wi-Fi station | Reachability, idle modem profile, reconnect latency and service restoration |
 | BLE | Advertising, reconnection and transfers with a peer. Verify sleep blockers |
 | NFC | Reader suspension, glance isolation, intentional resume, 60 s write timeout |

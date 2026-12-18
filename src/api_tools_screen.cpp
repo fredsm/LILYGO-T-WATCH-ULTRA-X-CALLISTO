@@ -3,6 +3,8 @@
 #include "api_tools_screen.h"
 #include "adsb_screen.h"
 #include "calmati_remote_screen.h"
+#include "calmati_result_screen.h"
+#include "calmati_targets_screen.h"
 #include "tools_screen.h"
 #include "tool_policy.h"
 #include "api_client.h"
@@ -48,7 +50,7 @@ void api_tools_screen_create(){
     profiles_button=button("API Profiles",298,[](lv_event_t*){show_profiles();});
     button("Back",388,[](lv_event_t*){tools_screen_show();});
     empty=lv_label_create(screen);lv_label_set_text(empty,"No enabled subtools");lv_obj_set_style_text_color(empty,lv_color_white(),0);lv_obj_align(empty,LV_ALIGN_TOP_MID,0,120);
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)tools_screen_show();},LV_EVENT_GESTURE,nullptr);
+
 }
 void api_tools_screen_show(){if(!tool_policy_enabled("API Tools"))return;if(!screen)api_tools_screen_create();const ToolId ids[]={ToolId::Dongle,ToolId::Adsb};
     unsigned shown=0;
@@ -61,4 +63,4 @@ void api_tools_screen_show(){if(!tool_policy_enabled("API Tools"))return;if(!scr
     lv_obj_align(profiles_button,LV_ALIGN_TOP_MID,0,118+90*shown);lv_obj_add_flag(empty,LV_OBJ_FLAG_HIDDEN);
     lv_scr_load(screen);}
 bool api_tools_screen_is_active(){return screen&&lv_screen_active()==screen;}
-bool api_tools_screen_back(){if(profiles_screen&&lv_screen_active()==profiles_screen){api_tools_screen_show();return true;}if(api_tools_screen_is_active()){tools_screen_show();return true;}if(adsb_screen_is_active()||calmati_remote_screen_is_active()){adsb_screen_stop();if(tool_launch_direct_child("API Tools"))tool_launch_return_to_origin();else api_tools_screen_show();return true;}return false;}
+bool api_tools_screen_back(){if(calmati_result_screen_back()||calmati_targets_screen_back())return true;if(profiles_screen&&lv_screen_active()==profiles_screen){api_tools_screen_show();return true;}if(api_tools_screen_is_active()){tools_screen_show();return true;}if(adsb_screen_is_active()||calmati_remote_screen_is_active()){adsb_screen_stop();if(tool_launch_direct_child("API Tools"))tool_launch_return_to_origin();else api_tools_screen_show();return true;}return false;}

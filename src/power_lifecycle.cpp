@@ -13,7 +13,7 @@ void PowerLifecycle::sample_battery(uint32_t at,int percent,bool charging){
 }
 void power_blocks(char* out,unsigned size,uint32_t mask,const uint64_t* durations){
     static const char* const names[]={"Radio","Audio","SD","Display","SPI","I2C","Peripheral",
-        "Deadline","USB","Motion","IRQ","Driver","Add-on","Panel","USB power","Radio job"};
+        "Deadline","USB","Motion","IRQ","Driver","Add-on","Panel","USB host/attach","Radio job"};
     if(!size)return;
     unsigned used=0;out[0]=0;
     for(unsigned i=0;i<16;++i){

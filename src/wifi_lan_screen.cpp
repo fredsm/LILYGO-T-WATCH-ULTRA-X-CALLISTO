@@ -272,7 +272,7 @@ void wifi_lan_screen_create(){
     list_box=lv_obj_create(wifi_screen);lv_obj_set_size(list_box,390,300);lv_obj_align(list_box,LV_ALIGN_TOP_MID,0,177);
     lv_obj_set_style_bg_color(list_box,lv_color_black(),0);lv_obj_set_flex_flow(list_box,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(list_box,LV_DIR_VER);
-    lv_obj_add_event_cb(wifi_screen,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP)wifi_lan_screen_back();},LV_EVENT_GESTURE,nullptr);
+
     lv_timer_create(on_refresh,500,nullptr);
 }
 void wifi_lan_screen_show(){

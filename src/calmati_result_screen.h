@@ -5,3 +5,5 @@
 // (violet), used for the skimmer list.
 void calmati_result_screen_show(const char* title, const char* endpoint, bool alert);
 bool calmati_result_screen_is_active();
+
+bool calmati_result_screen_back();

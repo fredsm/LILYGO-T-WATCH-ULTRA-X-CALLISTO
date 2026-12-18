@@ -15,7 +15,7 @@ enum PowerBlock : uint32_t {
     BlockDisplay=1u<<3, BlockSpi=1u<<4, BlockI2c=1u<<5,
     BlockPeripheral=1u<<6, BlockDeadline=1u<<7, BlockUsb=1u<<8,
     BlockMotion=1u<<9, BlockIrq=1u<<10, BlockDriver=1u<<11, BlockAddon=1u<<12,
-    BlockPanel=1u<<13, BlockVbus=1u<<14, BlockJob=1u<<15
+    BlockPanel=1u<<13, BlockUsbHost=1u<<14, BlockJob=1u<<15
 };
 enum class WakeReason : uint8_t { None, Pin, Timer, Alarm, Snooze, ClockCheck, Motion, Back, Touch, Power, Other, Failed, LoRa, NfcExpiry, ApiSchedule, Background };
 inline const char* wake_name(WakeReason reason){
@@ -101,6 +101,23 @@ struct PowerOptions {
         return m==1 || m==5 || m==15 || m==30 || m==60;
     }
     uint32_t delay() const {return minutes*60000u;}
+};
+// USB power alone is not a blocker. Leave a newly observed supply awake
+// long enough for a PC to enumerate CDC/MSC, and retain active host sessions.
+// Separate USB SD ownership is always checked, even without VBUS.
+class UsbSleepGuard {
+    bool powered_=false, settled_=false;
+    uint32_t attached_at_=0;
+public:
+    static constexpr uint32_t enumeration_ms=5000;
+    bool observe(bool powered,bool host,uint32_t now){
+        if(!powered){powered_=settled_=false;return false;}
+        if(!powered_){powered_=true;settled_=false;attached_at_=now;}
+        if(uint32_t(now-attached_at_)>=enumeration_ms)settled_=true;
+        return host||!settled_;
+    }
+    bool host_blocks(bool host)const{return powered_&&host;}
+    bool power_present()const{return powered_;}
 };
 struct PowerDecision {
     bool sleep=false, modem=false, slow=false;

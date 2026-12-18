@@ -224,16 +224,6 @@ static void on_timer(lv_timer_t *) { refresh(); }
 
 // Swipe LEFT hands off to the BT analyzer (the right-side neighbour); WiFi
 // promiscuous mode is released first so the BT scan can run without contention.
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_TOP) {
-        stop_analysis();
-        radio_analyze_screen_show();
-    }
-}
-
 // ---- layout ----------------------------------------------------------------
 
 void analyze_screen_create()
@@ -302,7 +292,6 @@ void analyze_screen_create()
     lv_obj_clear_flag(base, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_pos(base, start_x, CHART_BOTTOM_Y);
 
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(screen,[](lv_event_t*){analyze_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     ui_screen_timer(screen, on_timer, 100);
 }

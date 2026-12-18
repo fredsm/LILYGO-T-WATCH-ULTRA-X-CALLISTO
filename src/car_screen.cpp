@@ -204,15 +204,6 @@ static void on_map(lv_event_t *)
 
 static void on_timer(lv_timer_t *) { if (car_screen_is_active()) {if(history_panel)history_tick();else {refresh();auto status=car_history::mutation_status();if(status==car_history::Status::Failed)lv_label_set_text(s_status,"Car history update failed");else if(status==car_history::Status::Pending)lv_label_set_text(s_status,"Saving car history...");}} }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        car_screen_stop();gps_tools_return();
-    }
-}
-
 static lv_obj_t *make_btn(const char *txt, lv_align_t al, int ox, int oy, int w,
                           lv_color_t border, lv_event_cb_t cb, lv_obj_t **lbl_out)
 {
@@ -243,7 +234,7 @@ static void car_screen_create()
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){car_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     lv_obj_t *title = lv_label_create(s_screen);

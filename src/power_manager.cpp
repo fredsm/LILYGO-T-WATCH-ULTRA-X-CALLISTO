@@ -919,6 +919,7 @@ void power_alert_wake(){
 bool power_register_wake(WakeRegistry::Provider provider){return background_wakes.attach(provider);}
 void power_unregister_wake(WakeRegistry::Provider provider){background_wakes.detach(provider);}
 void power_init() {
+    power_usb_connection_changed(false);
     power_register_wake(api_client_wakes);
     radio_power_init();
     // Resuming light sleep must not overwrite a temporary runtime override.
@@ -951,6 +952,20 @@ bool pending_ui_work(){
     return event_service_pending() || timezone_running() || weather_is_fetching() ||
            nfc_write_screen_worker_ready() || nfc_memory_screen_worker_ready();
 }
+UsbSleepGuard usb_sleep_guard;
+bool usb_data_host_present(){
+#ifdef TWATCH_SIMULATOR
+    return sim::hardware.watch.usb_host_connected();
+#else
+    // A configured or enumerating TinyUSB host must stay serviced, even if
+    // no SD medium is exposed. CDC serial/flashing connections are protected.
+    return tud_connected() || tud_mounted();
+#endif
+}
+void observe_usb_power(uint32_t& blocked,bool external){
+    if(external)trials.flag("External power detected");
+    if(usb_sleep_guard.observe(external,usb_data_host_present(),millis()))blocked|=BlockUsbHost;
+}
 uint32_t idle_blockers(uint32_t* drivers=nullptr){
     if(drivers)*drivers=0;
     uint32_t blocked=0;
@@ -980,7 +995,7 @@ uint32_t idle_blockers(uint32_t* drivers=nullptr){
     if(radio_control_powered(RadioKind::Bluetooth) ||
        WiFi.getMode()!=WIFI_OFF)blocked|=BlockRadio;
     if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
-    if(instance.pmu.isCharging())blocked|=BlockVbus;
+    observe_usb_power(blocked,sim::hardware.watch.usb_power_present());
 #endif
     const auto spi=spi_bus_stats();
     if(spi.active || spi.waiters || spi.lifecycle)blocked|=BlockSpi;
@@ -1003,10 +1018,9 @@ uint32_t idle_blockers(uint32_t* drivers=nullptr){
     if(wire.active || wire.cooling || !i2c_bus_ready(0x34))blocked|=BlockI2c;
     else{
         const auto before=i2c_bus_failures();
-        if(instance.pmu.isVbusIn()){
-            blocked|=BlockVbus;
-            trials.flag("External power detected");
-        }
+        // Keep battery-trial invalidation independent of CPU sleep admission.
+        // Charging and charge-complete IRQs already wake through PMU_INT.
+        observe_usb_power(blocked,instance.pmu.isVbusIn());
         if(instance.pmu.isEnableDLDO1())blocked|=BlockPeripheral;
         if(i2c_bus_failures()!=before)blocked|=BlockI2c;
     }
@@ -1138,6 +1152,12 @@ bool controllers_down(){
 }
 #endif
 }
+void power_usb_connection_changed(bool attached){
+    // A physical reconnect may occur between the periodic PMU samples.
+    // Restart only USB admission, not the user inactivity or PIN deadlines.
+    usb_sleep_guard=UsbSleepGuard{};
+    if(attached)trials.flag("External power detected");
+}
 void lightsleep(){
     if(glance)return;
     if(!restore_idle() || cpu_governor_stats().restore_pending){lifecycle.idle_blocked(BlockDriver);return;}
@@ -1218,8 +1238,11 @@ void lightsleep(){
         }
     }
 #endif
-    // Recheck after arming the pins. Never consume the event here.
-    if(pending_ui_work()){
+    // Recheck after arming the pins. A host may have enumerated since the
+    // earlier PMU sample. Never consume a pending UI/USB event here.
+    const bool usb_busy=usb_sd_is_running()||usb_sd_preparing()||usb_sd_stop_pending();
+    const bool usb_host=usb_sleep_guard.host_blocks(usb_data_host_present());
+    if(pending_ui_work()||usb_busy||usb_host){
 #ifndef TWATCH_SIMULATOR
         if(mesh_rx)mesh_pin.restore();
         esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
@@ -1227,7 +1250,7 @@ void lightsleep(){
 #else
         if(clock_screen_motion_wake_enabled())motion_cancel_sleep();
 #endif
-        resume_admission();lifecycle.idle_blocked(BlockJob);return;
+        resume_admission();lifecycle.idle_blocked(usb_busy?BlockUsb:usb_host?BlockUsbHost:BlockJob);return;
     }
     diagnostics_pause();pause_cpu_governor();wardriver_screen_stop();screenlock();
     radio_power_ble_pause_accounting();
@@ -1656,15 +1679,19 @@ void power_tick(uint32_t now, bool check_idle) {
 #endif
     if (power_is_asleep()) {
 #ifdef TWATCH_SIMULATOR
+        const bool usb_change=check_idle && light_asleep &&
+            usb_sleep_guard.power_present()!=sim::hardware.watch.usb_power_present();
+        if(usb_change)power_usb_connection_changed(sim::hardware.watch.usb_power_present());
         const bool packet=check_idle && light_asleep && meshtastic_rx_pending();
         if(packet){meshtastic_rx_woke();++lora_wakes;}
         if(check_idle && light_asleep && motion_sim_pending()){
             sim_wake(now,WakeReason::Motion);return;
         }
-        if(packet || (check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
+        if(usb_change || packet || (check_idle && light_asleep && simulated_plan.reason!=WakeReason::None &&
            uint32_t(now-simulated_start)>=simulated_plan.ms)){
             motion_finish_sleep();
-            lifecycle.light_exit(now,true,packet?WakeReason::LoRa:simulated_plan.reason,packet?0:simulated_plan.grouped);
+            lifecycle.light_exit(now,true,packet?WakeReason::LoRa:usb_change?WakeReason::Power:simulated_plan.reason,
+                                 packet||usb_change?0:simulated_plan.grouped);
             light_asleep=false;
             resume_admission();resume_cpu_governor();screenunlock();diagnostics_resume();
             apply_idle_lock(now);

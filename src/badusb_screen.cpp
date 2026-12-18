@@ -132,15 +132,6 @@ static void on_refresh(lv_timer_t *)
     s_was_running = r;
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        badusb_screen_stop();
-        tools_screen_show();
-    }
-}
-
 void badusb_screen_create()
 {
     screen = owned_screen_create("tool:nfc/reader","badusb");
@@ -196,7 +187,6 @@ void badusb_screen_create()
     lv_obj_set_layout(list_box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 300, NULL);
 }
 

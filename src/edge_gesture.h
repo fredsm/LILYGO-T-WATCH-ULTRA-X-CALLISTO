@@ -12,7 +12,7 @@ public:
         if(y<26 && x>=width/4 && x<width*3/4)direction=Direction::Down;
         // A finger approaching from the bezel often first registers well
         // inside the display. Keep the corners free for side gestures.
-        else if(y>=height-46 && x>=width/8 && x<width-width/8)direction=Direction::Up;
+        else if(y>=height-26 && x>=width/8 && x<width-width/8)direction=Direction::Up;
         start_x=x;start_y=y;
     }
     // The pull-down panel dismisses only on an upward swipe, anywhere.
@@ -33,7 +33,7 @@ public:
         const int dy=direction==Direction::Down?y-start_y:start_y-y;
         if(!captured){
             const bool bottom=!panel && direction==Direction::Up;
-            if(dy>=18 && (bottom?dy*4>=dx*5:dy*2>=dx*3))captured=true;
+            if(dy>=(bottom?24:18) && (bottom?dy>=dx*2:dy*2>=dx*3))captured=true;
             else if(dx>=18 || dy<=-18){reset();return false;}
             else return false;
             qualifies=qualified(dx,dy);
@@ -50,7 +50,7 @@ public:
     void reset(){direction=Direction::None;captured=qualifies=panel=false;}
 private:
     bool qualified(int dx,int dy) const {
-        if(!panel && direction==Direction::Up)return dy>=50 && dy*4>=dx*5;
+        if(!panel && direction==Direction::Up)return dy>=75 && dy>=dx*2;
         return dy>=64 && dy*2>=dx*3;
     }
     Direction direction=Direction::None;

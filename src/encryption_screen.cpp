@@ -106,7 +106,7 @@ void render(){
             source=lv_textarea_get_text(field);if(source.empty()||source[0]!='/'){lv_label_set_text(status,"Enter an absolute SD path.");return;}
             destination=source+".decrypted";generation=from_sd?generation:storage_stats().media_generation;vault_confirm=true;render();
         });
-        if(tool_policy_enabled("SD Manager"))button("Browse SD files",[](lv_event_t*){sd_manager_screen_show();});
+        if(tool_policy_enabled("SD Manager"))button("Browse SD files",[](lv_event_t*){sd_manager_screen_resume_files();});
     }
 }
 void tick(lv_timer_t*){
@@ -144,7 +144,7 @@ bool encryption_screen_back(){
     if(!encryption_screen_is_active())return false;
     if(vault_confirm){vault_confirm=false;render();return true;}
     if(secret_entry){clear_field();first_key.reset();confirming=false;secret_entry=false;render();return true;}
-    if(from_sd&&tool_policy_enabled("SD Manager"))sd_manager_screen_show();else tools_screen_show();
+    if(from_sd&&tool_policy_enabled("SD Manager"))sd_manager_screen_resume_files();else tools_screen_show();
     return true;
 }
 void encryption_screen_stop(){if(encryption_screen_is_active()){clear_field();first_key.reset();confirming=false;secret_entry=false;tools_screen_show();}}

@@ -9,3 +9,4 @@ void gatt_explorer_screen_create();
 void gatt_explorer_screen_show();
 void gatt_explorer_screen_stop();
 bool gatt_explorer_screen_is_active();
+bool gatt_explorer_screen_back();

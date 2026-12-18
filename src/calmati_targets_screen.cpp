@@ -41,15 +41,6 @@ static int parse_aps(const String &j, int *idxs, String *names, bool *sels, int 
   return n;
 }
 
-static void on_gesture(lv_event_t *e) {
-  lv_dir_t dir = lv_indev_get_gesture_dir(lv_event_get_indev(e));
-  if (dir == LV_DIR_TOP) {
-    if (!s_list || lv_obj_get_scroll_bottom(s_list) <= 4) { s_active = false; calmati_remote_screen_show(); }
-  } else if (dir == LV_DIR_BOTTOM) {
-    if (s_list && lv_obj_get_scroll_top(s_list) <= 4) { s_active = false; calmati_remote_screen_show(); }
-  }
-}
-
 static void populate();  // fwd
 
 static void on_pick(lv_event_t *e) {
@@ -133,7 +124,6 @@ static void build() {
   lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 
   lv_obj_t *title = lv_label_create(s_screen);
   lv_obj_set_style_text_font(title, &lv_font_montserrat_20, LV_PART_MAIN);
@@ -190,4 +180,5 @@ void calmati_targets_screen_show() {
   lv_timer_set_repeat_count(t, 1);
 }
 
-bool calmati_targets_screen_is_active() { return s_active; }
+bool calmati_targets_screen_is_active() { return s_active && s_screen && lv_screen_active()==s_screen; }
+bool calmati_targets_screen_back() { if(!calmati_targets_screen_is_active())return false; s_active=false; calmati_remote_screen_show();return true; }

@@ -8,7 +8,7 @@ bool tools_screen_is_active();
 void tools_screen_apply_layout();
 void tools_artwork_tick(); // one idle capture at most, UI owner
 
-// Title-free Home favorites, 16 tiles per page.
+// Title-free Home favorites, paginated using the configured grid.
 bool tool_shortcuts_show_first();
 bool tool_shortcuts_show_last();
 // Explicit target: enter from the first/last page, using the chosen gesture direction.

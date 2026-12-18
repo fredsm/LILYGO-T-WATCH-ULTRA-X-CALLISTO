@@ -44,7 +44,7 @@ void wifi_arp_screen_create(){
     lv_obj_set_style_text_color(info,lv_color_white(),0);
     arp_list=lv_obj_create(arp);lv_obj_set_width(arp_list,lv_pct(100));lv_obj_set_flex_grow(arp_list,1);
     lv_obj_set_flex_flow(arp_list,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_bg_color(arp_list,lv_color_black(),0);
-    lv_obj_add_event_cb(arp,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_audit_return();},LV_EVENT_GESTURE,nullptr);
+
 
 }
 void wifi_arp_screen_show(){if(tool_policy_enabled("tool:wifi-audit/arp-audit")){wifi_arp_screen_create();arp_snapshot();}}

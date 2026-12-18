@@ -3,7 +3,7 @@
 #include "espnow_screen.h"
 #include "esp_now_link.h"
 #include "send_message_screen.h"
-#include "tools_screen.h"          // tools_screen_show() for the back-gesture
+#include "tools_screen.h"
 #include <Arduino.h>
 #include <lvgl.h>
 #include <stdio.h>
@@ -152,17 +152,6 @@ static void on_toggle(lv_event_t *)
     update_inbox();
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        // Leave the link running in the background if it's on — the beacon +
-        // RX keep working from bg_tick even off-screen; only the UI stops.
-        tools_screen_show();
-    }
-}
-
 void espnow_screen_create()
 {
     if(s_screen)return;
@@ -170,7 +159,7 @@ void espnow_screen_create()
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){
         s_active=false;
         if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}

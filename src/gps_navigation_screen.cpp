@@ -154,7 +154,7 @@ void gps_navigation_screen_create(){
         gps_navigation_screen_stop();
         watch_keyboard_hide(keyboard);
     },LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)gps_tools_return();},LV_EVENT_GESTURE,nullptr);
+
     lv_timer_create([](lv_timer_t*){update();},1000,nullptr);
 }
 void gps_waypoints_show(){show(false);}

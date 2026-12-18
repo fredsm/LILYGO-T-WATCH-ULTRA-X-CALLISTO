@@ -109,7 +109,7 @@ void threat_radar_screen_create(){
     lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(screen,[](lv_event_t*){if(!wardriver_internal_navigation())wardriver_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_obj_add_event_cb(screen,[](lv_event_t* e){
-        auto* in=lv_event_get_indev(e);if(in&&(lv_indev_get_gesture_dir(in)==LV_DIR_TOP||lv_indev_get_gesture_dir(in)==LV_DIR_RIGHT))back();
+        auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_RIGHT)back();
     },LV_EVENT_GESTURE,nullptr);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"CO-MOVEMENT");lv_obj_align(title,LV_ALIGN_TOP_MID,0,25);
     status=lv_label_create(screen);lv_obj_align(status,LV_ALIGN_TOP_MID,0,55);

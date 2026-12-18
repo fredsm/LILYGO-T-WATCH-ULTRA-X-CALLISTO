@@ -122,7 +122,7 @@ static void update_status()
             snprintf(buf, sizeof(buf), "%d WPA3 networks - tap one", s_ap_count);
         break;
     case SST_RUNNING:
-        txt = "SAE Overflow active - swipe up to stop";
+        txt = "SAE Overflow active - Back to stop";
         col = lv_color_make(0x44, 0xAA, 0xFF);
         break;
     }
@@ -258,15 +258,6 @@ static void on_refresh(lv_timer_t *)
 }
 
 // ─── events / layout ─────────────────────────────────────────────────────────
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        wpa3_sae_screen_stop();
-        wifi_audit_return();
-    }
-}
-
 static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
                              lv_color_t bg, lv_obj_t **label_out)
 {
@@ -355,7 +346,6 @@ void wpa3_sae_screen_create()
     lv_obj_align(live_lbl, LV_ALIGN_CENTER, 0, 40);
     lv_obj_add_flag(live_lbl, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     ui_screen_timer(screen, on_refresh, 400);
 }
 

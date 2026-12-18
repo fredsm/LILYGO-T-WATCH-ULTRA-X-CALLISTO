@@ -22,6 +22,10 @@ public:
     void set_battery(int percent) { battery_=std::clamp(percent,0,100); }
     bool charging() const { return charging_; }
     void set_charging(bool value) { charging_=value; }
+    bool usb_power_present() const { return charging_||usb_power_; }
+    void set_usb_power(bool value) { usb_power_=value; }
+    bool usb_host_connected() const { return usb_host_; }
+    void set_usb_host(bool value) { usb_host_=value; }
     int brightness() const { return brightness_; }
     void set_brightness(int value) { brightness_=std::clamp(value,0,255); }
     uint32_t cpu_frequency() const { return cpu_mhz_; }
@@ -57,7 +61,7 @@ private:
     int battery_=100,brightness_=255;
     uint32_t cpu_mhz_=240;
     bool fail_cpu_change_=false;
-    bool charging_=false,display_on_=true,haptic_available_=true;
+    bool charging_=false,usb_power_=false,usb_host_=false,display_on_=true,haptic_available_=true;
     bool power_=false,back_=false,motion_=false;
     std::deque<ButtonEvent> buttons_;
     std::vector<HapticEvent> haptics_;

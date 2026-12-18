@@ -2,7 +2,7 @@
 #include "tool_policy.h"
 #include "mic_screen.h"
 #include "mic_rec.h"
-#include "tools_screen.h"     // tools_screen_show() for the back-gesture
+#include "tools_screen.h"
 #include <lvgl.h>
 #include <stdio.h>
 
@@ -78,17 +78,6 @@ static void on_rec(lv_event_t *)
     refresh();
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        s_active = false;
-        // Deliberately DO NOT stop recording — it keeps running in the
-        // background (mic_rec has its own hard-cap auto-stop).
-        tools_screen_show();
-    }
-}
-
 void mic_screen_create()
 {
     if(s_screen)return;
@@ -96,7 +85,7 @@ void mic_screen_create()
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){
         s_active=false;
         if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}

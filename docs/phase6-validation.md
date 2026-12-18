@@ -41,6 +41,27 @@ Targets are engineering goals, not promised results. Record median and worst/p95
 7. Fault recovery: on a disposable backed-up card, simulate missing/unavailable media and controlled interruption; verify generation invalidation, no stale writes and actionable Diagnostics/crash history. Avoid physically removing during writes on valuable media. Confirm bootloader timeout returns to usable state rather than detaching early.
 8. Stress: repeat open/stop of Panel, Maps, GPS and radio tools at least 20 times; run mixed workload for 30–60 min; record resets, errors, rejected work, memory peaks/minimum stack headroom, radio status and file checksums. Validate idle/screen-off/wake and power consumption separately. Never infer battery life from CPU loop delay.
 
+## SD Manager navigation regression
+Open SD Manager from Tools and Shortcuts. Verify the dashboard does not list
+files until File Browser opens. Browse nested folders with direct taps, use
+the entry action menu, create/rename/delete a test file, refresh and page
+through a large folder. Back from a file action or editor must return to its
+parent; Back from the root browser returns to the dashboard. Run folder
+initialization and Storage Health; their results must remain on the initiating
+page. Cancel format and verify data is intact. Safely eject/remount and check
+card status. Open USB Diagnostics while the host is mounted and verify Back
+returns to USB SD without changing ownership; then eject and unmount normally.
+
+## Charging-only Smart Power regression
+With Smart Power enabled and radios off, repeat idle sleep on battery and a
+wall charger before/after full charge. Record CPU light sleep counters and
+verify PMU charge/plug/unplug wake does not illuminate the screen. Connect a
+computer while asleep, verify CDC enumeration and serial/bootloader behavior,
+and repeat USB SD mount, idle gap, read/write, host eject and watch remount.
+CPU sleep must not interrupt either USB data connection or storage handover.
+Unplug and reconnect a wall charger; confirm light sleep resumes. Active
+battery-discharge trials must still be invalidated by external power.
+
 ## Acceptance
 
 CI green is necessary, not sufficient. Record actual results, failures and exact reproduction steps. A regression in integrity, security, radio policy or repeated lifecycle stability blocks acceptance regardless of throughput. Performance shortfalls require profiling rather than unsafe speed increases. Preserve test data and sanitized diagnostics; do not commit secrets or personal GPS locations.

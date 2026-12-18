@@ -44,7 +44,7 @@ void camera_screen_create(){
     list=lv_obj_create(screen);lv_obj_set_width(list,lv_pct(100));lv_obj_set_flex_grow(list,1);lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_bg_color(list,lv_color_black(),0);
     lv_obj_add_event_cb(screen,[](lv_event_t*){camera_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)wifi_audit_return();},LV_EVENT_GESTURE,nullptr);
+
     ui_screen_timer(screen, update, 500);
 }
 void camera_screen_show(){

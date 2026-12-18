@@ -114,7 +114,7 @@ weather/countdown wording. Host builds compile the same English UI directly.
 The catalog includes the shared Quick Controls, Diagnostics, Task Manager and the built-in Layout Manager.
 
 Clock swipe up opens Tools; its first tile is Layout Manager. Time opens the original
-utility menu and returns to Tools on swipe down or Back. Clock swipe down opens
+utility menu and returns to Tools on physical Back. Clock swipe down opens
 Quick Controls with Wi-Fi, Bluetooth, GPS, LoRa, NFC, brightness and Settings.
 Radio controls reuse the firmware handlers through host adapters. The real
 watch uses these same handlers against its hardware.

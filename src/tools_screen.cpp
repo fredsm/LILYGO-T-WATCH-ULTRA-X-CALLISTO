@@ -73,29 +73,7 @@ void clock_screen_show();
 void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *tools_screen;
-static lv_obj_t *s_tools_grid = nullptr; // the scrollable tile grid, for on_gesture
-
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-
-    // The tile grid scrolls vertically and holds far more tiles than fit on one
-    // screen, so an up/down swipe normally means "scroll to more tiles". Only
-    // treat the swipe as "leave the Tools screen" when the grid is already at
-    // the matching edge (nothing more to reveal that way). Otherwise every
-    // upward flick would exit to the clock and the lower tiles (Cameras,
-    // Deauth, Waterfall, ESP-NOW) would be unreachable.
-    if (dir == LV_DIR_TOP) {
-        if (!s_tools_grid || lv_obj_get_scroll_bottom(s_tools_grid) <= 4){
-            edge_navigation_consume_gesture(e);clock_screen_show();
-        }
-    } else if (dir == LV_DIR_BOTTOM) {
-        if (s_tools_grid && lv_obj_get_scroll_top(s_tools_grid) <= 4){
-            edge_navigation_consume_gesture(e);clock_screen_show();
-        }
-    }
-}
+static lv_obj_t *s_tools_grid = nullptr; // scrollable tile grid
 
 // The evil-twin DETECTOR now runs inside the unified Scanner, so this tile is
 // repurposed as the ACTIVE Evil Twin panel (scan → clone → capture). No more
@@ -1080,6 +1058,8 @@ void render_recent(){
 lv_obj_t* favorites_screen=nullptr;
 lv_obj_t* favorites_editor=nullptr;
 unsigned favorite_page=0;
+unsigned favorite_page_capacity(){return layout_shortcut_capacity(layout_config().shortcut_grid);}
+bool favorite_compact_art(){return layout_shortcut_rows(layout_config().shortcut_grid)>2;}
 bool favorite_legacy=true, favorite_forward_left=true;
 struct Favorite {lv_obj_t* tile;const char* name;int catalog;Favorite(lv_obj_t* t,const char* n,int id=-1):tile(t),name(n),catalog(id){}};
 std::vector<Favorite> visible_favorites;
@@ -1161,7 +1141,8 @@ bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
         art_cache_bytes+=entry->bytes;
     }
     // The label and tile click handler stay live; only decorations change.
-    tool_art_cache::image(tile,entry);
+    const auto offset=lv_obj_get_style_y(canvas,0);
+    lv_obj_set_y(tool_art_cache::image(tile,entry),offset);
     lv_obj_delete(canvas);
     return true;
 }
@@ -1284,22 +1265,33 @@ void render_favorites(unsigned page){
     tool_launch_clear();
     favorite_page=page;
     lv_obj_clean(favorites_screen);
-    unsigned first=page*16;
-    for(unsigned i=first;i<visible_favorites.size()&&i<first+16;++i){
+    const auto grid=layout_config().shortcut_grid;
+    const unsigned columns=layout_shortcut_columns(grid), rows=layout_shortcut_rows(grid);
+    const unsigned capacity=columns*rows;
+    // Same safe rectangle and inter-tile gaps as the original 4x4 layout.
+    const int width=(352-5*(columns-1))/columns, height=(386-6*(rows-1))/rows;
+    const bool compact=favorite_compact_art();
+    const int art_offset=(height-(compact?92:128))/2;
+    unsigned first=page*capacity;
+    for(unsigned i=first;i<visible_favorites.size()&&i<first+capacity;++i){
         const auto& entry=visible_favorites[i];
         auto* tile=make_tile(favorites_screen,entry.name);
-        lv_obj_set_size(tile,84,92);lv_obj_set_style_radius(tile,9,0);
-        // Center the 4x4 grid in the rounded display's safe rectangle.
+        lv_obj_set_size(tile,width,height);lv_obj_set_style_radius(tile,columns==2?14:9,0);
         unsigned slot=i-first;
-        lv_obj_set_pos(tile,29+(slot%4)*89,63+(slot/4)*98);
+        lv_obj_set_pos(tile,29+(slot%columns)*(width+5),63+(slot/columns)*(height+6));
         lv_obj_add_flag(tile,LV_OBJ_FLAG_GESTURE_BUBBLE);
-        auto* label=lv_obj_get_child(tile,0);lv_obj_set_width(label,80);
-        lv_obj_set_style_text_font(label,&lv_font_montserrat_14,0);
+        auto* label=lv_obj_get_child(tile,0);lv_obj_set_width(label,width-4);
+        lv_obj_set_style_text_font(label,columns==2?&lv_font_montserrat_18:columns==3?&lv_font_montserrat_16:&lv_font_montserrat_14,0);
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-        if(entry.catalog>=0&&gps_tool_icon_create(tile,unsigned(entry.catalog),true))tile_icons_passthrough(tile);
-        else tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,true);
+        if(entry.catalog>=0&&gps_tool_icon_create(tile,unsigned(entry.catalog),compact))tile_icons_passthrough(tile);
+        else tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,compact);
+        // Use the existing two native art sizes; center art in taller tiles.
+        if(art_offset)for(unsigned child=0;child<lv_obj_get_child_count(tile);++child){
+            auto* art=lv_obj_get_child(tile,child);
+            if(art!=label)lv_obj_set_y(art,lv_obj_get_style_y(art,0)+art_offset);
+        }
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index>=visible_favorites.size())return;
@@ -1311,7 +1303,7 @@ void render_favorites(unsigned page){
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
     }
     auto* dots=lv_label_create(favorites_screen);
-    lv_label_set_text_fmt(dots,"%u / %u",page+1,unsigned((visible_favorites.size()+15)/16));
+    lv_label_set_text_fmt(dots,"%u / %u",page+1,unsigned((visible_favorites.size()+capacity-1)/capacity));
     lv_obj_set_style_text_font(dots,&lv_font_montserrat_14,0);
     lv_obj_set_style_text_color(dots,lv_color_hex(0x888888),0);
     lv_obj_align(dots,LV_ALIGN_BOTTOM_MID,0,-24);
@@ -1346,7 +1338,8 @@ void tools_artwork_tick(){
     lv_obj_t* parent=nullptr;
     bool small=false;
     if(active==tools_screen)parent=s_tools_grid;
-    else if(active==favorites_screen||active==recent_screen){parent=active;small=true;}
+    else if(active==favorites_screen){parent=active;small=favorite_compact_art();}
+    else if(active==recent_screen){parent=active;small=true;}
     if(!parent||ui_scroll_busy())return;
     static uint32_t last=0;
     const auto now=lv_tick_get();
@@ -1448,21 +1441,21 @@ bool tool_shortcuts_show_first(){
 }
 bool tool_shortcuts_show_last(){
     refresh_favorites();if(visible_favorites.empty())return false;
-    favorite_legacy=true;favorite_forward_left=true;render_favorites((visible_favorites.size()-1)/16);return true;
+    favorite_legacy=true;favorite_forward_left=true;render_favorites((visible_favorites.size()-1)/favorite_page_capacity());return true;
 }
 bool tool_shortcuts_show_explicit(bool last,bool forward_left){
     refresh_favorites();if(visible_favorites.empty())return false;
     favorite_legacy=false;favorite_forward_left=forward_left;
-    render_favorites(last?(visible_favorites.size()-1)/16:0);return true;
+    render_favorites(last?(visible_favorites.size()-1)/favorite_page_capacity():0);return true;
 }
 bool tool_shortcuts_resume(){
     refresh_favorites();if(visible_favorites.empty())return false;
-    render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/16)));return true;
+    render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/favorite_page_capacity())));return true;
 }
 bool tool_shortcuts_page_step(bool forward){
     if(!tool_shortcuts_active())return false;
     refresh_favorites();if(visible_favorites.empty())return false;
-    const unsigned last=(visible_favorites.size()-1)/16;
+    const unsigned last=(visible_favorites.size()-1)/favorite_page_capacity();
     if(favorite_page>last){render_favorites(last);return true;}
     if(forward&&favorite_page<last){render_favorites(favorite_page+1);return true;}
     if(!forward&&favorite_page){render_favorites(favorite_page-1);return true;}
@@ -1505,18 +1498,24 @@ void tool_shortcuts_edit(){
     edit_status=lv_label_create(favorites_editor);lv_obj_set_width(edit_status,350);
     lv_label_set_long_mode(edit_status,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_color(edit_status,lv_color_hex(0xdce6ef),0);
-    lv_label_set_text(edit_status,"Select tools, folders and subtools. Each page fits 16. Save to apply; physical Back cancels.");
+    lv_label_set_text(edit_status,"Select grid size and tools. Save to apply; physical Back cancels.");
+    auto* grid_label=lv_label_create(favorites_editor);lv_label_set_text(grid_label,"Shortcut grid (columns x rows)");
+    lv_obj_set_style_text_font(grid_label,&lv_font_montserrat_18,0);
+    auto* grid=lv_dropdown_create(favorites_editor);lv_obj_set_width(grid,350);
+    lv_dropdown_set_options(grid,"4x4 (16 per page)\n2x2 (4 per page)\n3x2 (6 per page)\n3x3 (9 per page)\n4x3 (12 per page)");
+    lv_dropdown_set_selected(grid,unsigned(layout_config().shortcut_grid));
     auto* save=lv_button_create(favorites_editor);lv_obj_set_size(save,350,50);
     auto* text=lv_label_create(save);lv_label_set_text(text,"Save shortcuts");lv_obj_center(text);
-    lv_obj_add_event_cb(save,[](lv_event_t*){
+    lv_obj_add_event_cb(save,[](lv_event_t* e){
+        auto* grid=static_cast<lv_obj_t*>(lv_event_get_user_data(e));
         std::string list;
         for(const auto& c:choices)if(lv_obj_has_state(c.box,LV_STATE_CHECKED)){
             if(!list.empty())list+=", ";list+=c.ref;
         }
-        auto result=layout_set_shortcuts(list.c_str());
+        auto result=layout_set_shortcuts(list.c_str(),layout_shortcut_grid_name(static_cast<ShortcutGrid>(lv_dropdown_get_selected(grid))));
         if(result==LayoutResult::Ok)layout_manager_screen_return_from_shortcuts();
         else lv_label_set_text(edit_status,layout_result_message(result));
-    },LV_EVENT_CLICKED,nullptr);
+    },LV_EVENT_CLICKED,grid);
     const auto& c=layout_config();
     bool selected[LAYOUT_SHORTCUT_COUNT]={};
     // Existing selected entries retain their order. New selections append.
@@ -1640,7 +1639,7 @@ void tools_screen_apply_layout(){
     if(tool_shortcuts_active()){
         refresh_favorites();
         if(visible_favorites.empty())clock_screen_show();
-        else render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/16)));
+        else render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/favorite_page_capacity())));
     }
 }
 
@@ -1660,7 +1659,7 @@ void tools_screen_create()
     // Fixed two-column grid, repositioned only when the tool layout changes.
     // The container still scrolls vertically as more tiles are added.
     lv_obj_t *grid = lv_obj_create(tools_screen);
-    s_tools_grid = grid;   // remembered so on_gesture can query the scroll edges
+    s_tools_grid = grid;   // shared Tools tile grid
     lv_obj_set_size(grid, 400, 432);
     lv_obj_align(grid, LV_ALIGN_TOP_MID, 0, 52);
     lv_obj_set_style_bg_color(grid, lv_color_black(), LV_PART_MAIN);
@@ -1709,7 +1708,7 @@ void tools_screen_create()
         if(lv_screen_active()!=before)recent_usage.record(usage_tools_manager);},LV_EVENT_CLICKED,nullptr);
     for(unsigned i=0;i<lv_obj_get_child_count(grid);++i)compact_existing(lv_obj_get_child(grid,i));
     tools_screen_apply_layout();
-    lv_obj_add_event_cb(tools_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
 }
 
 void tools_screen_show()

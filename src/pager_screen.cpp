@@ -509,16 +509,6 @@ static void on_update(lv_timer_t *)
     }
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if (dir == LV_DIR_TOP) {
-        pager_stop();
-        tools_screen_show();
-    }
-}
-
 // ---- layout helpers --------------------------------------------------------
 
 static lv_obj_t *make_mode_btn(lv_obj_t *parent, const char *text, int idx,
@@ -684,8 +674,6 @@ void pager_screen_create()
 
     lv_obj_add_event_cb(rx_kb, on_rx_kb_event, LV_EVENT_ALL, NULL);
     watch_keyboard_hide(rx_kb);
-
-    lv_obj_add_event_cb(pager_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 
     // ---- TX modal -----------------------------------------------------
     //

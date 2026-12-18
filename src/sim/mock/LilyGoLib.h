@@ -62,7 +62,7 @@ struct SimRadio {
  int standby(){receiving=false;return 0;}
  float getRSSI(bool=false){return receiving ? -110.0f + std::fmod(frequency*7+lv_tick_get()/100,65.0f) : -127;}
 }; inline SimRadio radio;
-struct SimPmu {int getBatteryPercent()const{return sim::hardware.watch.battery();} bool isCharging()const{return sim::hardware.watch.charging();} bool nfc=false,radio_rail=false;bool isEnableDLDO1()const{return nfc;}bool isEnableALDO3()const{return radio_rail;}};
+struct SimPmu {int getBatteryPercent()const{return sim::hardware.watch.battery();} bool isCharging()const{return sim::hardware.watch.charging();} bool isVbusIn()const{return sim::hardware.watch.usb_power_present();} bool nfc=false,radio_rail=false;bool isEnableDLDO1()const{return nfc;}bool isEnableALDO3()const{return radio_rail;}};
 // Card-detect and mount adapters read only the simulation control panel.
 constexpr int EXPANDS_SD_DET=10;
 constexpr int LOW=0,HIGH=1;

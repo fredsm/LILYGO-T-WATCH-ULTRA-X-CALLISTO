@@ -152,15 +152,6 @@ static void on_refresh(lv_timer_t *)
     }
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        mifare_screen_stop();
-        if(!tool_folder_show("NFC"))tools_screen_show();
-    }
-}
-
 static lv_obj_t *make_btn(lv_obj_t *parent, lv_color_t bg, lv_obj_t **label_out)
 {
     lv_obj_t *b = lv_obj_create(parent);
@@ -227,7 +218,6 @@ void mifare_screen_create()
     lv_label_set_text(btn_dict_lbl, "DICT");
     lv_obj_add_flag(btn_dict, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_obj_add_event_cb(screen,[](lv_event_t*){mifare_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     ui_screen_timer(screen, on_refresh, 300);
 }

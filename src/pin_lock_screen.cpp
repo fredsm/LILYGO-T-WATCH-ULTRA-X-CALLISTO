@@ -11,7 +11,7 @@
 #include "api_client.h"
 #include "watch_display_geometry.h"
 #include "power_manager.h"
-#include "battery_leaf.h"
+#include "battery_footer.h"
 #include "settings_screen.h"
 #include "status_cache.h"
 #include <Preferences.h>
@@ -109,10 +109,7 @@ bool save_pin(const char* pin){
 constexpr uint32_t GREEN = 0x00ff80;
 lv_obj_t *home = nullptr, *indicator = nullptr, *shield = nullptr;
 lv_obj_t *unlock_screen = nullptr, *dots = nullptr, *message = nullptr, *unlock_time = nullptr;
-lv_obj_t *unlock_battery_fill=nullptr,*unlock_battery_label=nullptr,*unlock_battery_nub=nullptr;
-battery_leaf::Indicator unlock_leaf;
-int unlock_battery_pct=-2;
-bool unlock_battery_charging=false;
+BatteryFooter unlock_battery;
 uint32_t unlock_time_at=0;
 std::atomic<bool> active{false}; // HTTPS login also checks the lock.
 char entered[PIN_LENGTH+1] = {};
@@ -193,63 +190,6 @@ void digit_pressed(lv_event_t* event) {
     }
 }
 
-// Same 60 x 20 body, terminal, palette and bottom offset as the watch face.
-void build_unlock_battery(lv_obj_t* screen){
-    auto* container=lv_obj_create(screen);
-    lv_obj_set_size(container,70,20);
-    lv_obj_set_style_bg_opa(container,LV_OPA_TRANSP,0);
-    lv_obj_set_style_border_width(container,0,0);
-    lv_obj_set_style_pad_all(container,0,0);
-    lv_obj_clear_flag(container,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
-    lv_obj_align(container,LV_ALIGN_BOTTOM_MID,0,-10);
-    auto* body=lv_obj_create(container);
-    lv_obj_set_pos(body,0,0);lv_obj_set_size(body,60,20);
-    lv_obj_set_style_bg_color(body,lv_color_black(),0);
-    lv_obj_set_style_bg_opa(body,LV_OPA_COVER,0);
-    lv_obj_set_style_border_color(body,lv_color_white(),0);
-    lv_obj_set_style_border_width(body,2,0);
-    lv_obj_set_style_radius(body,4,0);
-    lv_obj_set_style_pad_all(body,0,0);
-    lv_obj_clear_flag(body,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
-    unlock_battery_fill=lv_obj_create(body);
-    lv_obj_set_pos(unlock_battery_fill,0,0);lv_obj_set_size(unlock_battery_fill,0,16);
-    lv_obj_set_style_bg_opa(unlock_battery_fill,LV_OPA_COVER,0);
-    lv_obj_set_style_border_width(unlock_battery_fill,0,0);
-    lv_obj_set_style_radius(unlock_battery_fill,2,0);
-    lv_obj_set_style_pad_all(unlock_battery_fill,0,0);
-    lv_obj_clear_flag(unlock_battery_fill,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
-    unlock_battery_label=lv_label_create(body);
-    lv_obj_set_style_text_color(unlock_battery_label,lv_color_white(),0);
-    lv_obj_set_style_text_font(unlock_battery_label,&lv_font_montserrat_14,0);
-    lv_label_set_text(unlock_battery_label,"--");
-    lv_obj_center(unlock_battery_label);
-    unlock_battery_nub=lv_obj_create(container);
-    lv_obj_set_pos(unlock_battery_nub,60,5);lv_obj_set_size(unlock_battery_nub,10,10);
-    lv_obj_set_style_bg_color(unlock_battery_nub,lv_color_white(),0);
-    lv_obj_set_style_bg_opa(unlock_battery_nub,LV_OPA_COVER,0);
-    lv_obj_set_style_border_width(unlock_battery_nub,0,0);
-    lv_obj_set_style_radius(unlock_battery_nub,2,0);
-    lv_obj_set_style_pad_all(unlock_battery_nub,0,0);
-    lv_obj_clear_flag(unlock_battery_nub,static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
-    unlock_leaf.build(container,body,unlock_battery_nub);
-}
-void refresh_unlock_battery(){
-    unlock_leaf.refresh();
-    if(!unlock_battery_label)return;
-    const auto cached=status_cache_snapshot();
-    const int pct=cached.battery_valid?(cached.battery_percent<0?0:cached.battery_percent>100?100:cached.battery_percent):-1;
-    const bool charging=cached.battery_valid&&cached.charging;
-    if(pct==unlock_battery_pct&&charging==unlock_battery_charging)return;
-    unlock_battery_pct=pct;unlock_battery_charging=charging;
-    const auto color=lv_color_hex(pct>=51?0x116611:pct>=35?0x997700:pct>=15?0x992222:0x550000);
-    lv_obj_set_width(unlock_battery_fill,pct<0?0:pct*56/100);
-    lv_obj_set_style_bg_color(unlock_battery_fill,color,0);
-    lv_obj_set_style_bg_color(unlock_battery_nub,pct<0?lv_color_white():color,0);
-    if(pct<0)lv_label_set_text(unlock_battery_label,"--");
-    else if(charging)lv_label_set_text_fmt(unlock_battery_label,"%d%% " LV_SYMBOL_CHARGE,pct);
-    else lv_label_set_text_fmt(unlock_battery_label,"%d%%",pct);
-}
-
 lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt,lv_event_cb_t on_digit,lv_obj_t** title_out=nullptr) {
     auto* previous_display = lv_display_get_default();
     lv_display_set_default(lv_obj_get_display(home));
@@ -298,7 +238,7 @@ lv_obj_t* build_pin_keypad(const char* heading,lv_obj_t*& mask,lv_obj_t*& prompt
         lv_obj_clear_flag(label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(button, on_digit, LV_EVENT_CLICKED, nullptr);
     }
-    if(unlocking)build_unlock_battery(screen);
+    if(unlocking)unlock_battery.build(screen);
     return screen;
 }
 
@@ -403,7 +343,7 @@ void refresh_unlock_time(bool force=false){
     const uint32_t now=lv_tick_get();
     if(!force && uint32_t(now-unlock_time_at)<1000)return;
     unlock_time_at=now;
-    refresh_unlock_battery();
+    unlock_battery.refresh();
     struct tm local{};
     clock_screen_get_local_time(&local);
     char value[24]={};

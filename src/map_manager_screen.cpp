@@ -761,7 +761,7 @@ void map_manager_show(){
         lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);
         lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-        lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* input=lv_event_get_indev(e);if(input&&lv_indev_get_gesture_dir(input)==LV_DIR_TOP){edge_navigation_consume_gesture(e);map_manager_back();}},LV_EVENT_GESTURE,nullptr);
+
         lv_timer_create(poll,100,nullptr);
     }
     lv_scr_load(screen);render();

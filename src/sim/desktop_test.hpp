@@ -105,8 +105,8 @@ public:
             return position==sizeof(expected)/sizeof(expected[0]);
         },"current pinned management tools and Date & Time order");
         steps.push_back([this]{auto* label=find(lv_screen_active(),&lv_label_class,"Time Tools");if(!label){ok=false;return;}auto* tile=lv_obj_get_parent(label);lv_obj_send_event(tile,LV_EVENT_CLICKED,nullptr);});wait();
-        check(time_screen_is_active,"Tools tile opens Time");swipe(5,80,0,300);check(tools_screen_is_active,"Time returns to Tools");
-        swipe(5,80,0,300);check(home,"tools edge returns home");
+        check(time_screen_is_active,"Tools tile opens Time");swipe(5,80,0,300);check(time_screen_is_active,"Time vertical content swipe stays in Time");key(SDLK_F3,watch_id);check(tools_screen_is_active,"Time Back returns to Tools");
+        swipe(5,80,0,300);check(tools_screen_is_active,"Tools vertical content swipe stays in Tools");swipe(205,491,0,-160);check(home,"tools bottom edge returns home");
         tap_panel(panel.battery);wait(60);
         check([]{char text[16];std::snprintf(text,sizeof(text),"%d%%",instance.pmu.getBatteryPercent());return instance.pmu.getBatteryPercent()<10&&find(create_clock(),&lv_label_class,text);},"panel battery updates original clock");
         tap_panel(panel.brightness);check([]{return hardware.watch.brightness()<20;},"panel brightness reaches renderer state");

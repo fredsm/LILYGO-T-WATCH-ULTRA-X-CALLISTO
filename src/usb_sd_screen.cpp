@@ -8,6 +8,7 @@
 #include <SD.h>
 #include "storage_manager.h"
 #include <stdio.h>
+#include <initializer_list>
 
 // Defined in tools_screen.cpp
 void tools_screen_show();
@@ -22,6 +23,8 @@ static lv_obj_t *timing_label;
 static lv_obj_t *rate_label;
 static lv_obj_t *start_btn;
 static lv_obj_t *start_label;
+static lv_obj_t *title_label,*summary_rate_label,*diagnostics_btn,*return_btn,*note_label,*legend_label;
+static bool diagnostics_mode=false;
 static bool s_confirm_eject=false;
 static uint32_t s_confirm_tick=0;
 static bool confirm_pending(){
@@ -198,6 +201,8 @@ static void refresh()
     lv_label_set_text_fmt(rate_label,"R/W: %lu/%lu KiB/s  C:%lu B:%lu%s\nAhead: %lu sectors / %lu hits / %lu unused",
         (unsigned long)io.read_kib_s,(unsigned long)io.write_kib_s,
         (unsigned long)io.cache_hits,(unsigned long)io.batch_reads,io.batch_paused?" (pause)":"",(unsigned long)io.batch_sectors,(unsigned long)io.cached_sectors,(unsigned long)io.unused_sectors);
+    lv_label_set_text_fmt(summary_rate_label,"Read: %lu | Write: %lu KiB/s",
+        (unsigned long)io.read_kib_s,(unsigned long)io.write_kib_s);
     update_status();
 }
 
@@ -274,96 +279,71 @@ static lv_obj_t *make_button(lv_obj_t *parent, const char *text,
     return btn;
 }
 
+static void set_diagnostics_mode(bool detailed,bool refresh_now=true){
+    diagnostics_mode=detailed;
+    screen_owner_set(usb_sd_screen,"SD Manager",detailed?"USB Diagnostics":"usb sd");
+    lv_label_set_text(title_label,detailed?"USB DIAGNOSTICS":"USB SD");
+    for(auto* obj:{io_label,retry_label,timing_label,rate_label,legend_label,return_btn}){
+        if(detailed)lv_obj_clear_flag(obj,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(obj,LV_OBJ_FLAG_HIDDEN);
+    }
+    for(auto* obj:{summary_rate_label,start_btn,diagnostics_btn,note_label}){
+        if(detailed)lv_obj_add_flag(obj,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(obj,LV_OBJ_FLAG_HIDDEN);
+    }
+    // The live USB session is unaffected by viewing diagnostic counters.
+    s_confirm_eject=false;if(refresh_now)refresh();
+}
+
 void usb_sd_screen_create()
 {
     if(usb_sd_screen)return;
-    usb_sd_screen = owned_screen_create("SD Manager","usb sd");
-    lv_obj_set_style_bg_color(usb_sd_screen, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_border_width(usb_sd_screen, 0, LV_PART_MAIN);
+    usb_sd_screen=owned_screen_create("SD Manager","usb sd");
+    lv_obj_set_style_bg_color(usb_sd_screen,lv_color_black(),0);
+    lv_obj_set_style_border_width(usb_sd_screen,0,0);
+    lv_obj_clear_flag(usb_sd_screen,LV_OBJ_FLAG_SCROLLABLE);
+    auto make_label=[](int y,const lv_font_t* font,uint32_t color,int width=350){
+        auto* l=lv_label_create(usb_sd_screen);
+        lv_obj_set_width(l,width);lv_obj_set_style_text_font(l,font,0);
+        lv_obj_set_style_text_color(l,lv_color_hex(color),0);
+        lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);
+        lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);
+        return l;
+    };
+    title_label=make_label(35,&lv_font_montserrat_28,0x00cc88);
+    status_label=make_label(83,&lv_font_montserrat_16,0x65ffb4);
+    card_label=make_label(125,&lv_font_montserrat_20,0x65caff);
+    usage_label=make_label(154,&lv_font_montserrat_18,0x65caff);
+    summary_rate_label=make_label(189,&lv_font_montserrat_16,0xe0e8eb);
+    start_btn=make_button(usb_sd_screen,"MOUNT",260,64,lv_color_hex(0x00aa44));
+    lv_obj_align(start_btn,LV_ALIGN_TOP_MID,0,225);
+    start_label=lv_obj_get_child(start_btn,0);
+    lv_obj_add_event_cb(start_btn,on_start_stop,LV_EVENT_CLICKED,nullptr);
 
-    // Title — font_48 to match the PAGER / SETTINGS headers.
-    lv_obj_t *title = lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_label_set_text(title, "USB SD");
-    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+    diagnostics_btn=make_button(usb_sd_screen,"USB Diagnostics",290,48,lv_color_hex(0x203246));
+    lv_obj_align(diagnostics_btn,LV_ALIGN_TOP_MID,0,305);
+    lv_obj_add_event_cb(diagnostics_btn,[](lv_event_t*){set_diagnostics_mode(true);},LV_EVENT_CLICKED,nullptr);
+    note_label=make_label(366,&lv_font_montserrat_14,0xb0c4c9,342);
+    lv_label_set_text(note_label,"MOUNT pauses watch SD, LoRa and NFC access. Stop active radio tools first.\nSafely eject on the computer, then UNMOUNT/CONFIRM. Wait for Ready.");
 
-    // Each non-title row sits 20 px lower than before to clear the font_48
-    // header (which extends to ~y=60 from its y=12 origin) without touching
-    // the next row.
-
-    // Status line
-    status_label = lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(status_label, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(status_label, lv_color_make(0x00, 0x88, 0x00), LV_PART_MAIN);
-    lv_label_set_text(status_label, "Ready");
-    lv_obj_align(status_label, LV_ALIGN_TOP_MID, 0, 84);
-
-    // Card capacity
-    card_label = lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(card_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(card_label, lv_color_make(0x00, 0xCC, 0x00), LV_PART_MAIN);
-    lv_label_set_text(card_label, "Card: none");
-    lv_obj_align(card_label, LV_ALIGN_TOP_MID, 0, 116);
-
-    // Usage — bytes currently in use, shown immediately below the card
-    // size. Pulled from the cached value the on_refresh tick never
-    // recomputes (only screen-open + after-unmount do, see
-    // recompute_usage()), so this row has zero ongoing SD-I/O cost.
-    usage_label = lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(usage_label, &lv_font_montserrat_20, LV_PART_MAIN);
-    lv_obj_set_style_text_color(usage_label, lv_color_make(0x00, 0xAA, 0x00), LV_PART_MAIN);
-    lv_label_set_text(usage_label, "Usage: --");
-    lv_obj_align(usage_label, LV_ALIGN_TOP_MID, 0, 144);
-
-    io_label=lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(io_label,&lv_font_montserrat_16,LV_PART_MAIN);
-    lv_obj_set_style_text_color(io_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
-    lv_obj_align(io_label,LV_ALIGN_TOP_MID,0,174);
-
-    retry_label=lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(retry_label,&lv_font_montserrat_16,LV_PART_MAIN);
-    lv_obj_set_style_text_color(retry_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
-    lv_obj_align(retry_label,LV_ALIGN_TOP_MID,0,194);
-
-    timing_label=lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(timing_label,&lv_font_montserrat_14,LV_PART_MAIN);
-    lv_obj_set_style_text_color(timing_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
-    lv_obj_align(timing_label,LV_ALIGN_TOP_MID,0,214);
-
-    rate_label=lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(rate_label,&lv_font_montserrat_14,LV_PART_MAIN);
-    lv_obj_set_style_text_color(rate_label,lv_color_hex(0xaaaaaa),LV_PART_MAIN);
-    lv_obj_align(rate_label,LV_ALIGN_TOP_MID,0,232);
-
-    // Mount / Unmount button
-    start_btn = make_button(usb_sd_screen, "MOUNT", 220, 64,
-                            lv_color_make(0x00, 0xAA, 0x44));
-    lv_obj_align(start_btn, LV_ALIGN_TOP_MID, 0, 258);
-    start_label = lv_obj_get_child(start_btn, 0);
-    lv_obj_add_event_cb(start_btn, on_start_stop, LV_EVENT_CLICKED, NULL);
-
-    // Explanatory note
-    lv_obj_t *note = lv_label_create(usb_sd_screen);
-    lv_obj_set_style_text_font(note, &lv_font_montserrat_16, LV_PART_MAIN);
-    lv_obj_set_style_text_color(note, lv_color_make(0x00, 0x77, 0x00), LV_PART_MAIN);
-    lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(note, 360);
-    lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
-    lv_label_set_text(note,
-        "MOUNT pauses watch SD, LoRa and NFC access. Stop active radio tools first.\n\n"
-        "Safely eject on the computer first. If still mounted, tap UNMOUNT, then CONFIRM. Wait for Ready.\n\n"
-        "C: cache hits. B: bulk reads (off = fallback).\nIf not detected, reconnect the USB cable.");
-    lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 330);
-
-    lv_timer_create(on_refresh, 500, NULL);
+    io_label=make_label(195,&lv_font_montserrat_16,0xe0e8eb);
+    retry_label=make_label(225,&lv_font_montserrat_16,0xe0e8eb);
+    timing_label=make_label(263,&lv_font_montserrat_14,0xe0e8eb);
+    rate_label=make_label(295,&lv_font_montserrat_14,0xe0e8eb);
+    legend_label=make_label(355,&lv_font_montserrat_14,0xb0c4c9);
+    lv_label_set_text(legend_label,"C: cache hits  B: bulk reads (off = fallback).");
+    return_btn=make_button(usb_sd_screen,"Return to USB SD",290,48,lv_color_hex(0x203246));
+    lv_obj_align(return_btn,LV_ALIGN_TOP_MID,0,407);
+    lv_obj_add_event_cb(return_btn,[](lv_event_t*){set_diagnostics_mode(false);},LV_EVENT_CLICKED,nullptr);
+    set_diagnostics_mode(false,false);
+    lv_timer_create(on_refresh,500,nullptr);
 }
 
 void usb_sd_screen_show()
 {
     if(!tool_policy_enabled("SD Manager"))return;
     usb_sd_screen_create();
-    s_confirm_eject=false;
+    set_diagnostics_mode(false,false);
     // One FAT scan per screen-open — the user is actively looking at this
     // info, so it's worth paying ~50 ms once to give them a fresh value.
     recompute_usage();
@@ -379,6 +359,7 @@ bool usb_sd_screen_is_active()
 bool usb_sd_screen_back(){
     if(!usb_sd_screen_is_active())return false;
     s_confirm_eject=false;
+    if(diagnostics_mode){set_diagnostics_mode(false);return true;}
     if(tool_policy_enabled("SD Manager"))sd_manager_screen_show();
     else tools_screen_show();
     return true;

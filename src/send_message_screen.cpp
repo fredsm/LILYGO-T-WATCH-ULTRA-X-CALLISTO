@@ -376,25 +376,27 @@ static void on_confirm_backdrop(lv_event_t *e)
     if (target == confirm_overlay) hide_confirm();
 }
 
+bool send_message_screen_back()
+{
+    if(!send_message_screen_is_active())return false;
+    if(s_transport==TRANSPORT_ESPNOW){
+        s_transport=TRANSPORT_MESH;
+        s_dest_node=0xFFFFFFFFu;
+        espnow_screen_show();
+    }else nodes_screen_show();
+    return true;
+}
+
 static void on_gesture(lv_event_t *e)
 {
-    // Entered from the ESP-NOW screen: any swipe returns there rather than
-    // dropping into the Meshtastic swipe chain.
-    if (s_transport == TRANSPORT_ESPNOW) {
-        edge_navigation_consume_gesture(e);
-        s_transport = TRANSPORT_MESH;
-        s_dest_node = 0xFFFFFFFFu;
-        espnow_screen_show();
-        return;
-    }
-    lv_indev_t *indev = lv_event_get_indev(e);
-    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
-    if(dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)edge_navigation_consume_gesture(e);
-    if (dir == LV_DIR_LEFT) {
-        nodes_screen_show();
-    } else if (dir == LV_DIR_RIGHT) {
-        configuration_screen_show();
-    }
+    auto* indev=lv_event_get_indev(e);
+    if(!indev)return;
+    const auto dir=lv_indev_get_gesture_dir(indev);
+    // Keep vertical movement for composing/list scrolling, including ESP-NOW.
+    if(dir!=LV_DIR_LEFT&&dir!=LV_DIR_RIGHT)return;
+    edge_navigation_consume_gesture(e);
+    if(s_transport==TRANSPORT_ESPNOW||dir==LV_DIR_LEFT)send_message_screen_back();
+    else configuration_screen_show();
 }
 
 // ---- list rendering -------------------------------------------------------

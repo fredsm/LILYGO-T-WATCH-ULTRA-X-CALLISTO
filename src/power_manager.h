@@ -40,6 +40,7 @@ void power_init();
 // UI only. Providers must not do I/O, launch work or mutate the registry.
 bool power_register_wake(WakeRegistry::Provider provider);
 void power_unregister_wake(WakeRegistry::Provider provider);
+void power_usb_connection_changed(bool attached); // UI task: PMU USB attach/detach
 void power_panel_changed(); // UI task, after publishing session start or stop
 void power_boot_gate(); // early firmware boot: qualify deep-sleep wake before UI init
 void power_note_activity(uint32_t now);

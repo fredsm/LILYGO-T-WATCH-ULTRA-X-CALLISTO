@@ -48,6 +48,7 @@
 #include "../../src/calendar_screen.h"
 #include "../../src/pin_lock_screen.h"
 #include "../../src/power_manager.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -70,6 +71,14 @@ lv_obj_t* label(lv_obj_t* root,const char* value){
     for(unsigned i=0;i<lv_obj_get_child_count(root);++i)
         if(auto* o=label(lv_obj_get_child(root,i),value))return o;
     return nullptr;
+}
+bool same_usage(const RecentToolsView& a,const RecentToolsView& b){
+    if(a.recent_count!=b.recent_count||a.frequent_count!=b.frequent_count)return false;
+    for(unsigned i=0;i<a.recent_count;++i)
+        if(a.recent[i].id!=b.recent[i].id||a.recent[i].count!=b.recent[i].count)return false;
+    for(unsigned i=0;i<a.frequent_count;++i)
+        if(a.frequent[i].id!=b.frequent[i].id||a.frequent[i].count!=b.frequent[i].count)return false;
+    return true;
 }
 constexpr ToolId gps_icons[]={ToolId::Gps,ToolId::GpsStatus,ToolId::Car,ToolId::Map,
                             ToolId::Waypoints,ToolId::Track,ToolId::SavedPlaces};
@@ -285,6 +294,23 @@ int main(){
     CHECK(!strcmp(layout_tool_name(new_tool.tools[0]),"Layout Manager"));
     CHECK(new_tool.hidden[new_tool.tools[0]]);
 
+    // Grid values are strict and legacy partial profiles still default to 4x4.
+    CHECK(parse("shortcuts.tools=Time",new_tool)&&new_tool.shortcut_grid==ShortcutGrid::Grid4x4);
+    struct GridCase {const char* value;unsigned columns,rows;};
+    const GridCase grids[]={{"2x2",2,2},{"3x2",3,2},{"3x3",3,3},{"4x3",4,3},{"4x4",4,4}};
+    for(const auto& g:grids){
+        const auto profile=std::string("shortcuts.grid=")+g.value;
+        CHECK(parse(profile.c_str(),new_tool));
+        CHECK(layout_shortcut_columns(new_tool.shortcut_grid)==g.columns);
+        CHECK(layout_shortcut_rows(new_tool.shortcut_grid)==g.rows);
+        CHECK(!strcmp(layout_shortcut_grid_name(new_tool.shortcut_grid),g.value));
+    }
+    CHECK(!parse("shortcuts.grid=2x3",new_tool));
+    CHECK(!parse("shortcuts.grid=5x5",new_tool));
+    CHECK(!parse("shortcuts.grid=",new_tool));
+    CHECK(!parse("shortcuts.grid=2x2\nshortcuts.grid=3x3",new_tool));
+    CHECK(new_tool.shortcut_grid==ShortcutGrid::Grid4x4);
+
     // Reject whole files without changing the caller's last good configuration.
     for(auto* bad:{"home.power=not_a_screen","home.power=time\nhome.power=gps",
         "tools.order=Time,Time","tools.hide=Duress,","quick.controls=gps,","quick.actions=lock,lock",
@@ -432,6 +458,38 @@ int main(){
     CHECK(lv_obj_get_child_count(lv_screen_active())==2); // final tile + page indicator
     swipe(330,250,-240,0);CHECK(time_screen_is_active());
     sim::back_button_hold();pump();CHECK(lv_screen_active()==home);
+    // Every grid uses the same ordered list, with correctly sized tiles and pages.
+    for(const auto& g:grids){
+        CHECK(layout_set_shortcuts(favorites.c_str(),g.value)==LayoutResult::Ok);
+        layout_load();
+        const unsigned capacity=g.columns*g.rows,pages=(17+capacity-1)/capacity;
+        CHECK(layout_shortcut_capacity(layout_config().shortcut_grid)==capacity);
+        CHECK(layout_config().shortcut_count==17&&layout_config().home[5]==HomeTarget::Timer);
+        CHECK(layout_set_shortcuts(favorites.c_str())==LayoutResult::Ok); // list-only APIs preserve grid
+        CHECK(layout_shortcut_capacity(layout_config().shortcut_grid)==capacity);
+        sim::show_home();pump();CHECK(tool_shortcuts_show_first());pump();
+        for(unsigned page=0;page<pages;++page){
+            const unsigned count=std::min(capacity,17-page*capacity);
+            auto* screen=lv_screen_active();
+            CHECK(lv_obj_get_child_count(screen)==count+1);
+            const auto indicator=std::to_string(page+1)+" / "+std::to_string(pages);
+            CHECK(label(screen,indicator.c_str()));
+            for(unsigned slot=0;slot<count;++slot){
+                auto* tile=lv_obj_get_child(screen,slot);
+                CHECK(label(tile,layout_tool_name(page*capacity+slot)));
+                CHECK(lv_obj_get_width(tile)==int((352-5*(g.columns-1))/g.columns));
+                CHECK(lv_obj_get_height(tile)==int((386-6*(g.rows-1))/g.rows));
+            }
+            CHECK(tool_shortcuts_page_step(true)==(page+1<pages));pump();
+        }
+        for(unsigned page=pages-1;page>0;--page){CHECK(tool_shortcuts_page_step(false));pump();}
+        CHECK(!tool_shortcuts_page_step(false));
+        CHECK(tool_shortcuts_show_last());pump();
+        CHECK(label(lv_screen_active(),(std::to_string(pages)+" / "+std::to_string(pages)).c_str()));
+        sim::show_home();pump();
+    }
+    CHECK(layout_set_shortcuts(favorites.c_str(),"2x3")==LayoutResult::InvalidFile);
+    CHECK(layout_config().shortcut_grid==ShortcutGrid::Grid4x4);
     // Explicit shortcuts expand to every page in either direction, including
     // return from a child launched on the last page.
     std::string paged;
@@ -645,6 +703,13 @@ int main(){
     auto* config_favorites=label(lv_screen_active(),"Configure home shortcuts");CHECK(config_favorites);
     lv_obj_send_event(lv_obj_get_parent(config_favorites),LV_EVENT_CLICKED,nullptr);pump();
     auto* save_favorites=label(lv_screen_active(),"Save shortcuts");CHECK(save_favorites);
+    lv_obj_t* grid_selector=nullptr;
+    for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
+        auto* obj=lv_obj_get_child(lv_screen_active(),i);
+        if(lv_obj_check_type(obj,&lv_dropdown_class))grid_selector=obj;
+    }
+    CHECK(grid_selector&&lv_dropdown_get_selected(grid_selector)==0);
+    lv_dropdown_set_selected(grid_selector,unsigned(ShortcutGrid::Grid3x2));
     for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){
         auto* obj=lv_obj_get_child(lv_screen_active(),i);
         if(lv_obj_check_type(obj,&lv_checkbox_class))lv_obj_clear_state(obj,LV_STATE_CHECKED);
@@ -664,6 +729,7 @@ int main(){
     CHECK(feature_box);lv_obj_add_state(feature_box,LV_STATE_CHECKED);
     lv_obj_send_event(lv_obj_get_parent(save_favorites),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(layout_manager_screen_is_active()&&layout_config().shortcut_count==1);
+    CHECK(layout_config().shortcut_grid==ShortcutGrid::Grid3x2);
     CHECK(layout_config().shortcuts[0]==LAYOUT_CHILD_BASE+adsb_feature-TOOL_ROOT_COUNT);
     CHECK(layout_set_shortcuts("")==LayoutResult::Ok);
 
@@ -769,6 +835,8 @@ int main(){
     sim::back_button_click();pump();
     CHECK(tools_screen_is_active());
 
+    const auto usage_before_home=recent_tools_view();
+    CHECK(usage_before_home.recent_count>0);
     sim::show_home();pump();swipe(80,250,240,0);CHECK(time_screen_is_active());
     sim::show_home();pump();swipe(205,330,0,-240);CHECK(quick_controls_screen_is_active());
     auto* brightness=label(lv_screen_active(),"Brightness");CHECK(brightness);
@@ -786,9 +854,16 @@ int main(){
     sim::power_button_click();pump();CHECK(tools_screen_is_active()&&layout_stack_active());
     sim::back_button_click();pump();CHECK(calendar_screen_is_active());
     sim::back_button_click();pump();CHECK(lv_screen_active()==home&&!layout_stack_active());
+    // Forward all the way through custom Power stack, including Settings.
+    sim::power_button_click();pump();CHECK(calendar_screen_is_active());
+    sim::power_button_click();pump();CHECK(tools_screen_is_active());
+    sim::power_button_click();pump();CHECK(settings_screen_is_active());
+    sim::power_button_click();pump();CHECK(lv_screen_active()==home);
     layout_open_home(HomeInput::SwipeLeft);pump();CHECK(tools_screen_is_active());
     swipe(390,250,-200,0);CHECK(calendar_screen_is_active());
     swipe(20,250,200,0);CHECK(tools_screen_is_active());
+    // Neither direct Home mappings nor repeated stack traversal changes ranking or counts.
+    CHECK(same_usage(usage_before_home,recent_tools_view()));
     CHECK(layout_save_text(original_layout.data(),original_layout.size())==LayoutResult::Ok);
     sim::show_home();pump();
     // Editing SD after import cannot change the active layout or boot.

@@ -218,7 +218,7 @@ static void build_device_list()
 static void build_enum_list()
 {
     lv_obj_clean(list_box);
-    lv_label_set_text(info_label, s_enum_done ? "Enumeration complete (swipe up to return)"
+    lv_label_set_text(info_label, s_enum_done ? "Enumeration complete (Back to devices)"
                                               : "Connecting and enumerating...");
     int n = s_line_n;
     for (int i = 0; i < n; i++) {
@@ -250,18 +250,19 @@ void gatt_explorer_screen_stop()
     if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
 }
 
-static void on_gesture(lv_event_t *e)
+bool gatt_explorer_screen_back()
 {
-    if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) != LV_DIR_TOP) return;
+    if(!gatt_explorer_screen_is_active())return false;
     if (s_view == VIEW_ENUM) {          // back to the device list, resume scan
         gatt_explorer_screen_stop();
         s_view = VIEW_LIST;
         lv_label_set_text(title_label, "GATT");
         if (s_policy_ble_owned||ble_stack_acquire()) {s_policy_ble_owned=true;ble_scan_add(gx_scan_cb);}
-        return;
+        return true;
     }
     gatt_explorer_screen_stop();
-    if(!tool_folder_show("BLE Audit"))tools_screen_show();
+    if(!tool_folder_return("BLE Audit"))tools_screen_show();
+    return true;
 }
 
 void gatt_explorer_screen_create()
@@ -298,7 +299,6 @@ void gatt_explorer_screen_create()
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
     lv_obj_add_event_cb(s_scr,[](lv_event_t*){gatt_explorer_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
-    lv_obj_add_event_cb(s_scr, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 600, NULL);
 }
 

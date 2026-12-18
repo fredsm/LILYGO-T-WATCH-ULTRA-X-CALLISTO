@@ -537,7 +537,7 @@ function layoutView(raw,tools,status,defaults){
     function item(label,el){let d=node('div',undefined,'layout-field'),l=node('label',label);if(!el.id)el.id='field-'+(++fieldId);l.htmlFor=el.id;d.append(l,el);area.append(d)}
     function arrows(line,list,i,redraw){for(let d of [-1,1]){let b=button(d<0?'↑':'↓',()=>{let j=i+d;[list[i],list[j]]=[list[j],list[i]];redraw()});b.disabled=i<0||i+d<0||i+d>=list.length;b.title=d<0?'Move up':'Move down';line.append(b)}}
     area.append(node('h3','Home navigation'));
-    area.append(node('p','Choose screens in order for each stack. An empty stack disables that action. Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Shortcuts expands to all favorite pages (16 tiles per page). An add-on, if selected, is a standalone destination.','muted'));
+    area.append(node('p','Choose screens in order for each stack. An empty stack disables that action. Power advances, Back reverses, and horizontal edge swipes follow the stack direction. Shortcuts expands to all favorite pages using the selected grid size. An add-on, if selected, is a standalone destination.','muted'));
     for(let key of ['swipe_left','swipe_right','swipe_up','swipe_down','back','power']){
         let k='home.'+key;
         if(!['swipe_left','swipe_right','power'].includes(key)){
@@ -582,6 +582,8 @@ function layoutView(raw,tools,status,defaults){
         pick.value=remaining.some(t=>t.reference===current)?current:remaining[0]?.reference||'';
         pick.disabled=addFavorite.disabled=!remaining.length;
     }
+    let grid=select([['2x2','2 x 2 (4 per page)'],['3x2','3 x 2 (6 per page)'],['3x3','3 x 3 (9 per page)'],['4x3','4 x 3 (12 per page)'],['4x4','4 x 4 (16 per page)']],values.get('shortcuts.grid')||'4x4',()=>{});
+    fields['shortcuts.grid']=grid;item('Shortcut grid',grid);
     let redrawFav=listEditor('Favorite shortcuts',fav,false,refreshFavoriteChoices);
     actionsRow(pick,addFavorite);
     let redrawActions=listEditor('Quick actions',actions,false),ap=select(['settings','lock'].map(x=>[x,human(x)]),'settings',()=>{});

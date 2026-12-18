@@ -157,14 +157,6 @@ void drone_screen_stop()
     if(s_policy_ble_owned){ble_stack_release();s_policy_ble_owned=false;}
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    if (lv_indev_get_gesture_dir(lv_event_get_indev(e)) == LV_DIR_TOP) {
-        drone_screen_stop();
-        if(!tool_folder_show("BLE Audit"))tools_screen_show();
-    }
-}
-
 void drone_screen_create()
 {
     s_scr = owned_screen_create("tool:ble-audit/drone","drone");
@@ -205,7 +197,7 @@ void drone_screen_create()
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
     lv_obj_add_event_cb(s_scr,[](lv_event_t*){drone_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
-    lv_obj_add_event_cb(s_scr, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_timer_create(on_refresh, 700, NULL);
 }
 

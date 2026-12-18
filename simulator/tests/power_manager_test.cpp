@@ -866,5 +866,31 @@ int main() {
     CHECK(power_screen_off() && !power_is_asleep() && power_lifecycle_stats().last_wake==WakeReason::Pin);
     CHECK(power_back_button_down(millis()+1));power_back_button_up(millis()+2);
     CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
+    // Charging-only, including a full battery, permits retentive sleep.
+    sim::hardware.watch.set_usb_power(true);
+    sim::hardware.watch.set_charging(true);
+    power_usb_connection_changed(true);
+    lightsleep();CHECK(!power_is_asleep()&&(power_lifecycle_stats().blockers&BlockUsbHost));
+    lv_tick_inc(UsbSleepGuard::enumeration_ms);
+    // An enumerated PC (CDC without SD export) still vetoes sleep.
+    sim::hardware.watch.set_usb_host(true);
+    lightsleep();CHECK(!power_is_asleep()&&(power_lifecycle_stats().blockers&BlockUsbHost));
+    sim::hardware.watch.set_usb_host(false);
+    CHECK(usb_sd_start());
+    lightsleep();CHECK(!power_is_asleep()&&(power_lifecycle_stats().blockers&BlockUsb));
+    usb_sd_stop();
+    lightsleep();CHECK(power_is_asleep()&&power_screen_off());
+    // Charge completion leaves VBUS present; unplug is a silent wake.
+    sim::hardware.watch.set_charging(false);
+    sim::hardware.watch.set_battery(100);
+    power_tick(millis());CHECK(power_is_asleep());
+    sim::hardware.watch.set_usb_power(false);
+    power_tick(millis());CHECK(!power_is_asleep()&&power_screen_off());
+    lightsleep();CHECK(power_is_asleep());
+    sim::hardware.watch.set_usb_power(true);
+    power_tick(millis());CHECK(!power_is_asleep()&&power_screen_off());
+    lightsleep();CHECK(!power_is_asleep()&&(power_lifecycle_stats().blockers&BlockUsbHost));
+    lv_tick_inc(UsbSleepGuard::enumeration_ms);
+    lightsleep();CHECK(power_is_asleep()&&power_screen_off()); // full battery, still plugged in
     return 0;
 }

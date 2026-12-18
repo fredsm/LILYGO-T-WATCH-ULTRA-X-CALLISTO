@@ -39,9 +39,7 @@ bool status_cache_sample_battery(bool* external_power){
     UiEvent e;e.kind=UiEventKind::Battery;e.value=instance.pmu.getBatteryPercent();e.first=instance.pmu.isCharging();
     if(external_power){
         *external_power=e.first;
-#ifndef TWATCH_SIMULATOR
         if(!e.first)*external_power=instance.pmu.isVbusIn();
-#endif
     }
     if(i2c_bus_failures()!=before || e.value<0 || e.value>100)return false;
     event_publish(e);

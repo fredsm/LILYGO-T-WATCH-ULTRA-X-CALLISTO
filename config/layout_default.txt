@@ -2,7 +2,7 @@
 # Export or copy named TXT layouts into SD /Layouts, then select one in Tools > Layout Manager (or Settings shortcut). Swipe directions describe finger motion.
 # Keep at least one Home path to Settings.
 # Ordered stacks: up to 16 distinct targets; an empty stack disables navigation.
-# Shortcuts expands to all available favorite pages (16 tiles per page).
+# Shortcuts expands to all available favorite pages (using the selected grid size).
 home.swipe_left.stack = shortcuts, time
 home.swipe_right.stack = meshtastic
 home.swipe_up = tools
@@ -17,7 +17,9 @@ home.power.stack = wifi_radio, gps, lora, bluetooth, nfc
 tools.order = Recent Tools, Tools Manager, Layout Manager, Add-on Manager, Task Manager, Diagnostics, Memory Details, SD Manager, Date & Time, Time Tools, Scanner, Analyze, Wardriver, WiFi, WiFi Audit, Bluetooth, BLE Audit, BLE Spoof, Mouse, LoRa Radio, Meshtastic, SX1262 Sub-GHz Radio, Pager, NFC, API Tools, ESP-NOW, GPS, Mic Rec, Assist, Vault, IDWallet, Panel
 tools.hide =
 
-# Favorite tiles (16 per page): exact Tools labels or stable tool:group/name IDs.
+# Favorite grid: columns x rows (2x2, 3x2, 3x3, 4x3, 4x4).
+shortcuts.grid = 4x4
+# Favorite tiles: exact Tools labels or stable tool:group/name IDs.
 # Example: tool:api/adsb, tool:gps/map, tool:ble-audit/gatt.
 # Empty disables the favorite pages. SDK builds also accept addon:package/tool.
 shortcuts.tools = Layout Manager, Time Tools, WiFi Audit, WiFi, Task Manager, Scanner, SD Manager, Pager

@@ -139,7 +139,7 @@ void show(bool map,bool seed,double lat,double lon,bool search=false){
     if(busy||!tool_policy_enabled("tool:gps/savedplaces"))return;
     if(!screen){screen=owned_screen_create("tool:gps/savedplaces","map saved places");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
         lv_obj_add_event_cb(screen,[](lv_event_t*){if(!busy)release();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-        lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP){edge_navigation_consume_gesture(e);saved_places_back();}},LV_EVENT_GESTURE,nullptr);lv_timer_create(poll,100,nullptr);}
+        lv_timer_create(poll,100,nullptr);}
     if(!db)db=allocate_saved_places();from_map=map;from_search=search;direct_save=seed;seeded=seed;seed_lat=lat;seed_lon=lon;page=0;query[0]=0;view=View::List;message="";loaded=false;
     screen_owner_set(screen,from_map?"tool:gps/map":"tool:gps/savedplaces","Saved Places");lv_scr_load(screen);if(db)submit(Action::Load);else{message="Not enough memory.";render();}
 }

@@ -42,6 +42,27 @@ struct HomeStack { bool configured; uint8_t count; uint8_t targets[LAYOUT_STACK_
 inline int layout_stack_index(HomeInput input){
     return input==HomeInput::SwipeLeft?0:input==HomeInput::SwipeRight?1:input==HomeInput::Power?2:-1;
 }
+// Columns x rows; zero preserves the historical 4x4 default.
+enum class ShortcutGrid:uint8_t { Grid4x4, Grid2x2, Grid3x2, Grid3x3, Grid4x3 };
+constexpr unsigned SHORTCUT_GRID_COUNT=5;
+inline const char* layout_shortcut_grid_name(ShortcutGrid grid){
+    switch(grid){
+        case ShortcutGrid::Grid2x2:return "2x2";
+        case ShortcutGrid::Grid3x2:return "3x2";
+        case ShortcutGrid::Grid3x3:return "3x3";
+        case ShortcutGrid::Grid4x3:return "4x3";
+        default:return "4x4";
+    }
+}
+constexpr unsigned layout_shortcut_columns(ShortcutGrid grid){
+    return grid==ShortcutGrid::Grid2x2?2:grid==ShortcutGrid::Grid3x2||grid==ShortcutGrid::Grid3x3?3:4;
+}
+constexpr unsigned layout_shortcut_rows(ShortcutGrid grid){
+    return grid==ShortcutGrid::Grid2x2||grid==ShortcutGrid::Grid3x2?2:grid==ShortcutGrid::Grid3x3||grid==ShortcutGrid::Grid4x3?3:4;
+}
+constexpr unsigned layout_shortcut_capacity(ShortcutGrid grid){
+    return layout_shortcut_columns(grid)*layout_shortcut_rows(grid);
+}
 struct LayoutConfig {
     HomeStack stacks[3];
     HomeTarget home[static_cast<unsigned>(HomeInput::Count)];
@@ -56,6 +77,7 @@ struct LayoutConfig {
     uint8_t placements[LAYOUT_TOOL_COUNT+LAYOUT_ADDON_MAX],placement_count;
 #endif
     uint8_t shortcuts[LAYOUT_SHORTCUT_COUNT], shortcut_count;
+    ShortcutGrid shortcut_grid;
     uint8_t controls[LAYOUT_CONTROL_COUNT], control_count;
     uint8_t actions[LAYOUT_ACTION_COUNT], action_count;
 };
@@ -97,7 +119,7 @@ LayoutResult layout_store_download(const char*,size_t,bool,LayoutStatus&,LayoutC
 void layout_finish_download(LayoutResult,bool,const LayoutStatus&,const LayoutConfig&);
 void layout_open_home(HomeInput input);
 bool layout_active_text(std::string& text);
-LayoutResult layout_set_shortcuts(const char* list);
+LayoutResult layout_set_shortcuts(const char* list,const char* grid=nullptr);
 bool layout_radio_step(bool forward);
 
 void layout_stack_reset();

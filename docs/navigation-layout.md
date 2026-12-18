@@ -217,7 +217,9 @@ not configurable.
 With the factory swipe-left mapping to Time, horizontal navigation from the
 watch face now opens favorite tools first, then Time, then returns to the watch
 face on the next forward swipe. The opposite direction steps back through the
-same pages. Each title-free page fits 16 small tiles (4 columns × 4 rows).
+same pages. Title-free pages use the configured grid: 2x2, 3x2, 3x3, 4x3,
+or 4x4 (columns x rows). The default is 4x4; older profiles without a grid
+key retain that default.
 Additional pages are generated automatically; empty lists skip the favorites
 pages. The Power radio chain and Meshtastic gesture chain also wrap to the
 watch face at their forward endpoints. Hold physical Back for 0.8 seconds to
@@ -225,12 +227,15 @@ return home via normal exit handlers, without bypassing the PIN lock. An
 unlocked blank display consumes a short wake press as before; continuing to
 hold Back returns Home. The three-second deep-sleep wake remains unchanged.
 
-**Tools > Layout Manager > Configure home shortcuts** opens a checkbox list.
-Save shortcuts persists the selection in internal flash; physical Back cancels.
+**Tools > Layout Manager > Configure home shortcuts** offers a grid selector
+and checkbox list. Panel Layout Manager offers the same grid selector alongside
+the ordered favorites list. Save shortcuts persists both preferences in internal
+flash; physical Back cancels.
 Existing selections keep their order, and new selections append in displayed
 order. The same preference can be imported or exported as:
 
 ```ini
+shortcuts.grid = 3x2
 shortcuts.tools = Layout Manager, Time Tools, Wardriver, WiFi, Task Manager, Scanner, SD Manager, Pager
 ```
 
@@ -428,3 +433,24 @@ and skip obsolete USB SD tile references.
 A media generation check invalidates stale selections after removal.
 A started operation completes safely even if the UI is closed or the tool
 is disabled. Simulator formatting affects only the virtual card.
+
+## System edge gestures
+
+Outside the watch face and Quick Controls, ordinary vertical content swipes
+belong to the current tool, including when a list reaches its end. The global
+Home swipe begins within the last 26 logical pixels (y=476-501 on the Ultra),
+inside the middle three quarters of the display (x=51-358). It captures at
+24 px and completes on release only after at least 75 px upward travel with
+vertical displacement at least twice horizontal displacement. A short,
+reversed or diagonal gesture does not leave the tool. The top-edge Quick
+Controls gesture and its swipe-up dismissal retain their own thresholds.
+Physical Back returns to the parent/origin and long Back returns to Home.
+Watch-face layout mappings and horizontal stack navigation are unchanged.
+
+### Recent Tools usage
+
+Recent and Most Opened track explicit tool launches from Tools, Shortcuts,
+tool folders and Recent Tools, plus the Settings button in Quick Controls.
+Navigating Home swipe or Power stacks (including a Settings destination or
+custom direct Home mapping) does not record a launch or change usage counts.
+Home Back traverses the existing recent snapshot without recording visits.

@@ -227,15 +227,6 @@ static void on_canvas_click(lv_event_t *)
     s_lastPkt = s_pkts;
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        waterfall_screen_stop();
-        radio_analyze_screen_show();
-    }
-}
-
 // ---- layout -----------------------------------------------------------------
 void waterfall_screen_create()
 {
@@ -246,7 +237,7 @@ void waterfall_screen_create()
     lv_obj_set_style_bg_color(screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(screen, 0, LV_PART_MAIN);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_obj_add_event_cb(screen,[](lv_event_t*){waterfall_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     title_lbl = lv_label_create(screen);
@@ -258,7 +249,7 @@ void waterfall_screen_create()
     info_lbl = lv_label_create(screen);
     lv_obj_set_style_text_font(info_lbl, &lv_font_montserrat_16, LV_PART_MAIN);
     lv_obj_set_style_text_color(info_lbl, lv_color_make(0x00, 0x88, 0x00), LV_PART_MAIN);
-    lv_label_set_text(info_lbl, "tap = channel   swipe up = exit");
+    lv_label_set_text(info_lbl, "tap = channel   Back = exit");
     lv_obj_align(info_lbl, LV_ALIGN_TOP_MID, 0, 36);
 
     s_timer = ui_screen_timer(screen, on_timer, 100);

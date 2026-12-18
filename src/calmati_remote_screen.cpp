@@ -74,15 +74,6 @@ static void on_res_skim(lv_event_t *) { s_active = false; calmati_result_screen_
 static void on_res_ble(lv_event_t *)  { s_active = false; calmati_result_screen_show("BLE",      "/ble",      false); }
 static void on_res_sta(lv_event_t *)  { s_active = false; calmati_result_screen_show("STATIONS", "/stations", false); }
 
-static void on_gesture(lv_event_t *e) {
-  lv_dir_t dir = lv_indev_get_gesture_dir(lv_event_get_indev(e));
-  if (dir == LV_DIR_TOP) {
-    if (!s_grid || lv_obj_get_scroll_bottom(s_grid) <= 4) { s_active = false; api_tools_screen_show(); }
-  } else if (dir == LV_DIR_BOTTOM) {
-    if (s_grid && lv_obj_get_scroll_top(s_grid) <= 4) { s_active = false; api_tools_screen_show(); }
-  }
-}
-
 // A styled control button. `hero` makes it a large glowing primary control.
 static lv_obj_t *make_btn(lv_obj_t *parent, const char *label, const char *cmd,
                           lv_color_t col, bool hero, lv_event_cb_t cb = on_cmd) {
@@ -131,7 +122,6 @@ static void build() {
   lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
 
   // Header: logo mark + wordmark.
   lv_obj_t *mark = lv_image_create(s_screen);

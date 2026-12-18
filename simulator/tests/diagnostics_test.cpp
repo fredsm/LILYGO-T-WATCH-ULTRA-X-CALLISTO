@@ -146,6 +146,10 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(start_test),LV_EVENT_CLICKED,nullptr);
     CHECK(!power_trials().active());
     sim::hardware.watch.set_charging(false);
+    sim::hardware.watch.set_usb_power(true); // full battery, external power present
+    lv_obj_send_event(lv_obj_get_parent(start_test),LV_EVENT_CLICKED,nullptr);
+    CHECK(!power_trials().active());
+    sim::hardware.watch.set_usb_power(false);
     lv_obj_send_event(lv_obj_get_parent(start_test),LV_EVENT_CLICKED,nullptr);
     CHECK(power_trials().active() && find_label(lv_screen_active(),"Stop battery test"));
     sim::hardware.watch.set_charging(true);

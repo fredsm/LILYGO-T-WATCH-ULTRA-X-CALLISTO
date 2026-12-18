@@ -23,6 +23,7 @@
 #include "../../src/meshtastic_screen.h"
 #include "../../src/nodes_screen.h"
 #include "../../src/send_message_screen.h"
+#include "../../src/espnow_screen.h"
 #include "../../src/map_screen.h"
 #include "../../src/configuration_screen.h"
 #include "../../src/nfc_screen.h"
@@ -33,6 +34,8 @@
 #include "../../src/timer_screen.h"
 #include "../../src/alarm_screen.h"
 #include "../../src/watch_display_geometry.h"
+#include "../../src/status_cache.h"
+#include "../../src/quick_controls_screen.h"
 #include "../../src/layout_config.h"
 #include "../../src/shortcut_registry.h"
 #include <array>
@@ -149,6 +152,25 @@ bool safe_bounds(lv_obj_t* o){
  return watch_display_contains(a.x1,a.y1)&&watch_display_contains(a.x2,a.y1)&&
         watch_display_contains(a.x1,a.y2)&&watch_display_contains(a.x2,a.y2);
 }
+bool quick_footer(lv_obj_t* root,const char* battery_text){
+ auto* notice=label(root,"Swipe up to close");
+ auto* battery=label(root,battery_text);
+ auto* settings=label(root,"Settings");
+ if(!settings)settings=label(root,LV_SYMBOL_SETTINGS "  Settings");
+ auto* lock=label(root,"Lock");
+ if(!notice||!battery||!settings||!lock)return false;
+ auto* row=lv_obj_get_parent(lv_obj_get_parent(battery));
+ auto* settings_tile=lv_obj_get_parent(settings);
+ auto* lock_tile=lv_obj_get_parent(lock);
+ lv_obj_update_layout(root);
+ lv_area_t n,b,s,l;
+ lv_obj_get_coords(notice,&n);lv_obj_get_coords(row,&b);
+ lv_obj_get_coords(settings_tile,&s);lv_obj_get_coords(lock_tile,&l);
+ return safe_bounds(row)&&safe_bounds(notice)&&s.y2<n.y1&&l.y2<n.y1&&n.y2<b.y1&&
+        b.x1+b.x2==WATCH_DISPLAY_WIDTH-1&&b.y2==WATCH_DISPLAY_HEIGHT-11&&
+        lv_obj_get_height(settings_tile)==60&&lv_obj_get_height(lock_tile)==60&&
+        !lv_obj_has_flag(row,LV_OBJ_FLAG_CLICKABLE);
+}
 bool radio_geometry(){
  auto* root=lv_screen_active();lv_obj_update_layout(root);bool found=false;
  for(unsigned i=0;i<lv_obj_get_child_count(root);++i){
@@ -160,6 +182,14 @@ bool radio_geometry(){
   if(lv_obj_check_type(o,&lv_label_class)&&!safe_bounds(o))return false;
  }
  return found;
+}
+bool same_usage(const RecentToolsView& a,const RecentToolsView& b){
+    if(a.recent_count!=b.recent_count||a.frequent_count!=b.frequent_count)return false;
+    for(unsigned i=0;i<a.recent_count;++i)
+        if(a.recent[i].id!=b.recent[i].id||a.recent[i].count!=b.recent[i].count)return false;
+    for(unsigned i=0;i<a.frequent_count;++i)
+        if(a.frequent[i].id!=b.frequent[i].id||a.frequent[i].count!=b.frequent[i].count)return false;
+    return true;
 }
 bool check(bool condition,const char* name){
  std::printf("%s: %s\n",name,condition?"PASS":"FAIL");
@@ -176,6 +206,7 @@ int main(){
  lv_indev_set_read_cb(input,read);lv_indev_set_scroll_limit(input,35);
  lv_indev_set_mode(input,LV_INDEV_MODE_EVENT);
  auto* home=sim::create_clock();sim::initialize_screens(home);pump();
+ const auto before_home_navigation=recent_tools_view();
  for(int pass=0;pass<2;++pass){
   swipe(330,250,-240,0);if(!check(tool_shortcuts_active(),"clock left -> favorite tools"))return 1;
   lv_obj_update_layout(lv_screen_active());
@@ -193,6 +224,13 @@ int main(){
   swipe(80,250,240,0);if(!check(meshtastic_screen_is_active(),"clock right -> mesh"))return 3;
   swipe(355,12,-300,0);if(!check(lv_screen_active()==home,"mesh left -> clock"))return 4;
   swipe(205,100,0,240);if(!check(sim::quick_controls_active(),"clock down -> quick controls"))return 5;
+  // The footer stays below the unchanged buttons and updates without reopening.
+  sim::hardware.watch.set_battery(42);sim::hardware.watch.set_charging(true);
+  status_cache_sample_battery();pump();
+  if(!check(quick_footer(lv_screen_active(),"42% " LV_SYMBOL_CHARGE),"quick controls charging battery and footer geometry"))return 78;
+  sim::hardware.watch.set_battery(75);sim::hardware.watch.set_charging(false);
+  status_cache_sample_battery();pump();
+  if(!check(quick_footer(lv_screen_active(),"75%"),"quick controls live battery update"))return 79;
   const bool before_panel_wifi=wifi_radio_screen_is_powered();
   swipe(100,105,0,230);
   if(!check(sim::quick_controls_active()&&wifi_radio_screen_is_powered()==before_panel_wifi,"downward drag on quick controls neither closes nor toggles"))return 75;
@@ -200,8 +238,10 @@ int main(){
   if(!check(sim::quick_controls_active(),"downward top-edge drag leaves open panel alone"))return 76;
   swipe(5,400,0,-300);if(!check(lv_screen_active()==home,"quick controls up -> clock"))return 6;
   swipe(205,330,0,-240);if(!check(tools_screen_is_active(),"clock up -> tools"))return 7;
-  swipe(5,80,0,300);if(!check(lv_screen_active()==home,"tools edge down -> clock"))return 8;
+  swipe(5,80,0,300);if(!check(tools_screen_is_active(),"Tools content down stays in Tools"))return 8;
+  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"Tools bottom edge -> clock"))return 8;
  }
+ if(!check(same_usage(before_home_navigation,recent_tools_view()),"Home swipe stacks never populate Recent or Most Opened"))return 111;
  swipe(205,330,0,-240);
  auto* grid=lv_obj_get_child(lv_screen_active(),1);
  if(!check(lv_obj_get_height(lv_obj_get_child(grid,0))==128,"compact tools tiles"))return 52;
@@ -225,6 +265,9 @@ int main(){
  auto* wd_tile=lv_obj_get_parent(wardriver);lv_obj_scroll_to_view(wd_tile,LV_ANIM_OFF);pump();lv_area_t wd;lv_obj_get_coords(wd_tile,&wd);
  sample((wd.x1+wd.x2)/2,(wd.y1+wd.y2)/2,true);sample((wd.x1+wd.x2)/2,(wd.y1+wd.y2)/2,false);pump();
  if(!check(wifi_audit_screen_is_active(),"WiFi Audit tile touch opens hub"))return 41;
+ auto* audit_before=lv_screen_active();
+ swipe(205,400,0,-180);if(!check(lv_screen_active()==audit_before,"WiFi Audit content swipe cannot exit"))return 107;
+ swipe(205,465,0,-160);if(!check(lv_screen_active()==audit_before,"old edge zone does not exit WiFi Audit"))return 108;
  sim::back_button_click();pump();if(!check(tools_screen_is_active(),"WiFi Audit Back returns Tools"))return 42;
  lv_obj_send_event(wd_tile,LV_EVENT_CLICKED,nullptr);pump();sim::back_button_click();pump();
  if(!check(tools_screen_is_active(),"WiFi Audit Back returns Tools"))return 43;
@@ -262,7 +305,9 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  lv_obj_scroll_to_view(tile,LV_ANIM_OFF);pump();lv_area_t t;lv_obj_get_coords(tile,&t);
  sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,true);sample((t.x1+t.x2)/2,(t.y1+t.y2)/2,false);pump();
  if(!check(time_screen_is_active(),"tap Time tile"))return 22;
- swipe(5,80,0,300);if(!check(tools_screen_is_active(),"Time down returns to Tools"))return 23;
+ swipe(5,80,0,300);if(!check(time_screen_is_active(),"Time content down stays in Time"))return 23;
+ swipe(205,380,0,-140);if(!check(time_screen_is_active(),"Time content up stays in Time"))return 23;
+ sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Time Back returns to Tools"))return 23;
  time=label(lv_screen_active(),"Time Tools");lv_obj_send_event(lv_obj_get_parent(time),LV_EVENT_CLICKED,nullptr);pump();
  auto* text=label(lv_screen_active(),"Stopwatch");if(!check(text!=nullptr,"original time tile exists"))return 9;
  lv_obj_scroll_to_view(text,LV_ANIM_OFF);pump();lv_area_t area;lv_obj_get_coords(text,&area);
@@ -275,6 +320,11 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
   auto* l=label(lv_screen_active(),name);if(!check(l!=nullptr,name))return 80;
   lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);pump();
   if(!check(!tools_screen_is_active(),"Tool opens from catalog"))return 80;
+  if(!std::strcmp(name,"ESP-NOW")){
+    send_message_screen_show_espnow_to(0xFFFFFFFFu);pump();
+    swipe(205,350,0,-140);if(!check(send_message_screen_is_active(),"ESP-NOW compose vertical swipe stays in compose"))return 109;
+    sim::back_button_click();pump();if(!check(espnow_screen_is_active(),"ESP-NOW compose Back returns to ESP-NOW"))return 110;
+  }
   sim::back_button_click();pump();if(!check(tools_screen_is_active(),"Tool Back returns Tools"))return 81;
  }
  // Actual tool launches populate history. Opening Recent Tools itself never counts.
@@ -421,9 +471,23 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(map_screen_is_active()&&gps_manager_has_owner(GpsClient::Map),"Maps owns GPS before pull-down"))return 59;
  swipe(205,10,0,150);
  if(!check(sim::quick_controls_active()&&gps_manager_has_owner(GpsClient::Map),"pull-down preserves Maps GPS"))return 59;
+ sim::hardware.watch.set_battery(19);status_cache_sample_battery();pump();
+ if(!check(quick_footer(lv_display_get_layer_top(d),"19%")&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),
+           "overlay battery updates without leaving Maps"))return 80;
+ sim::hardware.watch.set_battery(75);status_cache_sample_battery();pump();
  sim::back_button_click();pump();
  if(!check(!sim::quick_controls_active()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),"Back restores same map"))return 59;
+ swipe(205,10,0,150);
+ quick_controls_dismiss_swipe();
+ if(!check(quick_controls_closing()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),
+           "Maps stays loaded during reveal"))return 104;
+ sim::power_button_click();
+ if(!check(!quick_controls_closing()&&!sim::quick_controls_active()&&lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),
+           "Power interrupts reveal and immediately restores Maps"))return 105;
+ pump();
  swipe(85,462,14,-75);
+ if(!check(lv_screen_active()==map_before&&gps_manager_has_owner(GpsClient::Map),"Map drag in old bottom band stays in Maps"))return 106;
+ swipe(85,482,14,-75);
  if(!check(lv_screen_active()==home&&!gps_manager_has_owner(GpsClient::Map),"off-centre bottom swipe exits Maps and releases GPS"))return 59;
  {
     const auto blank=power_get_screenoff_timeout(),lock=power_get_autolock_timeout();
@@ -442,13 +506,27 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  swipe(205,400,0,-160);if(!check(tools_screen_is_active(),"ordinary upward drag still scrolls Tools"))return 61;
  swipe(205,491,0,-160);if(!check(lv_screen_active()==home,"bottom edge exits Tools even when scrolled"))return 62;
  swipe(205,10,0,160);if(!check(sim::quick_controls_active(),"top edge opens Quick Controls from home"))return 63;
- // A dismissal must use an immediate screen switch, not an animated
- // two-screen transition. Edge navigation runs on the next UI tick.
+ // A qualified swipe reveals the actual Home underneath the panel, not a
+ // second framebuffer or a screen-load animation. Only its clip shrinks.
+ auto* panel=lv_obj_get_parent(label(lv_screen_active(),"QUICK CONTROLS"));
+ auto* clip=lv_obj_get_parent(panel);
  sample(205,491,true);for(int i=1;i<=8;++i)sample(205,491-20*i,true);sample(205,331,false);
  sim::tick();
- if(!check(lv_screen_active()==home&&lv_display_get_screen_prev(d)==nullptr,
-           "swipe-up dismisses Quick Controls immediately"))return 64;
+ if(!check(lv_screen_active()==home&&quick_controls_closing()&&lv_display_get_screen_prev(d)==nullptr&&
+           lv_obj_get_parent(clip)==lv_display_get_layer_top(d),"swipe starts Quick Controls bottom-up reveal"))return 64;
+ lv_tick_inc(35);sim::tick();lv_timer_handler();lv_obj_update_layout(home);
+ lv_area_t clip_bounds,panel_bounds;lv_obj_get_coords(clip,&clip_bounds);lv_obj_get_coords(panel,&panel_bounds);
+ if(!check(clip_bounds.y1==0&&clip_bounds.y2<WATCH_DISPLAY_HEIGHT-1&&clip_bounds.y2>0&&
+           panel_bounds.y1==0&&panel_bounds.y2==WATCH_DISPLAY_HEIGHT-1,
+           "closing exposes bottom while content stays stationary"))return 101;
+ const int first_bottom=clip_bounds.y2;
+ lv_tick_inc(35);sim::tick();lv_timer_handler();lv_obj_update_layout(home);
+ lv_obj_get_coords(clip,&clip_bounds);
+ if(!check(clip_bounds.y1==0&&clip_bounds.y2<first_bottom&&quick_controls_closing(),
+           "closing clip continues upward"))return 102;
  pump();
+ if(!check(!quick_controls_closing()&&!sim::quick_controls_active()&&lv_screen_active()==home,
+           "swipe reveal finishes on Home"))return 103;
  sim::show_quick_controls();pump();
  sim::back_button_click();
  if(!check(lv_screen_active()==home&&lv_display_get_screen_prev(d)==nullptr,

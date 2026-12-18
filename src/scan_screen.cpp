@@ -4,7 +4,7 @@
 #include "scan_engine.h"
 #include "scan_radio.h"
 #include "radio_selection_ui.h"
-#include "tools_screen.h"     // back-gesture target
+#include "tools_screen.h"
 #include <lvgl.h>
 #include <Arduino.h>
 #include <stdio.h>
@@ -298,15 +298,6 @@ static void on_clear(lv_event_t *)
     refresh();
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (indev && lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        scan_screen_stop();      // radios down when we leave
-        tools_screen_show();
-    }
-}
-
 // ─── build ───────────────────────────────────────────────────────────────────
 void scan_screen_create()
 {
@@ -314,7 +305,7 @@ void scan_screen_create()
     lv_obj_set_style_bg_color(s_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_screen, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_clear_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){scan_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     // Title.

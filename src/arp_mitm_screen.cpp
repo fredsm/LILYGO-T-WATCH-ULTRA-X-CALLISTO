@@ -261,15 +261,6 @@ static void on_refresh(lv_timer_t *)
     }
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        arp_mitm_screen_stop();
-        wifi_audit_return();
-    }
-}
-
 // ---- layout -----------------------------------------------------------------
 
 static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
@@ -351,7 +342,6 @@ void arp_mitm_screen_create()
     lv_obj_set_layout(list_box, LV_LAYOUT_FLEX);
     lv_obj_set_flex_flow(list_box, LV_FLEX_FLOW_COLUMN);
 
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
     lv_timer_create(on_refresh, 500, NULL);
 }
 

@@ -2,7 +2,7 @@
 #include <lvgl.h>
 
 // Passive BLE Pair Auditor UI: SCAN/STOP + CLEAR, a live list of nearby
-// advertisers with a risk chip + pairing/privacy tags. Back = swipe down.
+// advertisers with a risk chip + pairing/privacy tags. Use physical Back.
 void ble_pair_screen_create();
 void ble_pair_screen_show();
 void ble_pair_screen_stop();        // stop scan (back-button exit)

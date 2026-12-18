@@ -99,9 +99,6 @@ void activity_refresh(){
     }
     lv_obj_scroll_to_y(activity_list,0,LV_ANIM_OFF);
 }
-void exit_gesture(lv_event_t* e){
-    auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP)wifi_audit_screen_back();
-}
 }
 void wifi_audit_screen_create(){
     if(home)return;
@@ -120,7 +117,7 @@ void wifi_audit_screen_create(){
         });
         auto* btn=lv_obj_get_parent(text);lv_obj_set_user_data(btn,reinterpret_cast<void*>(uintptr_t(i)));child_buttons[i-TOOL_ROOT_COUNT]=btn;
     }
-    lv_obj_add_event_cb(home,exit_gesture,LV_EVENT_GESTURE,nullptr);
+
     group_screen=root();label(group_screen,"Signature Library");
     group_summary=lv_label_create(group_screen);lv_label_set_text(group_summary,"Choose existing signature groups");
     lv_obj_set_style_text_color(group_summary,lv_color_white(),0);
@@ -137,7 +134,7 @@ void wifi_audit_screen_create(){
             save_groups(mask);
         },LV_EVENT_VALUE_CHANGED,reinterpret_cast<void*>(uintptr_t(i)));
     }
-    lv_obj_add_event_cb(group_screen,exit_gesture,LV_EVENT_GESTURE,nullptr);
+
     detail=root();
     status=lv_label_create(detail);lv_obj_set_width(status,lv_pct(100));
     lv_label_set_long_mode(status,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_color(status,lv_color_white(),0);
@@ -149,7 +146,7 @@ void wifi_audit_screen_create(){
     });
     list=lv_obj_create(detail);lv_obj_set_width(list,lv_pct(100));lv_obj_set_flex_grow(list,1);
     lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_bg_color(list,lv_color_black(),0);
-    lv_obj_add_event_cb(detail,exit_gesture,LV_EVENT_GESTURE,nullptr);
+
     lv_obj_add_event_cb(detail,[](lv_event_t*){wifi_audit_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     lv_timer_create(refresh,250,nullptr);
 }
@@ -194,7 +191,7 @@ void network_activity_screen_show(){
         action("Next",[](lv_event_t*){if((activity_page+1)*activity_page_size<network_activity_count())++activity_page;activity_refresh();});
         action("Clear",[](lv_event_t*){network_activity_clear();activity_page=0;activity_refresh();});
         activity_list=lv_obj_create(activity_screen);lv_obj_set_width(activity_list,lv_pct(100));lv_obj_set_flex_grow(activity_list,1);lv_obj_set_flex_flow(activity_list,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_bg_color(activity_list,lv_color_black(),0);lv_obj_set_style_pad_row(activity_list,12,0);
-        lv_obj_add_event_cb(activity_screen,exit_gesture,LV_EVENT_GESTURE,nullptr);
+
     }
     activity_page=0;activity_refresh();lv_scr_load(activity_screen);
 }

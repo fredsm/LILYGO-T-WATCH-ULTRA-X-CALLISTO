@@ -20,7 +20,7 @@ Extract the entire ZIP before running it. These checks use synthetic data only.
 | --- | --- |
 | Run `twatch_desktop.exe` | Original skull fades in, then clock appears after about 1.5 seconds. Watch area is 410 x 502; brightness starts at 100%. |
 | Swipe left/right/up/down from the clock | Favorite tool pages then Time / Meshtastic / Tools / Quick Controls, respectively. F4 always returns to the clock after startup. |
-| Swipe up inside Tools | Tiles scroll. A downward swipe at the top edge returns to the clock. |
+| Swipe up inside Tools | Tiles scroll, including at list boundaries. Swipe upward from the bottom 26 px to return to the clock. |
 | Open Tools, tap its first tile (Time), then Stopwatch, then start/stop/reset | Original stopwatch controls respond. F4 returns home. |
 | Tap Power and Back below the watch | Original firmware button routes execute. F2 and F3 do the same. Power cycles Home → Wi-Fi → GPS → LoRa → Bluetooth → NFC → Home; Back reverses the chain; Back from Home cycles up to six recent tools and wraps Home. Hold Back 0.8 seconds to return Home; release does not step again. |
 | Change battery and charging in the separate panel | The original clock reflects battery changes within about one second. |
@@ -38,7 +38,7 @@ radio behavior, real sensor timing, or exhaustive visual/touchscreen equivalence
 
 Quick Controls acceptance: toggle each radio twice, verify its original status
 page agrees, and cycle brightness through all three levels. Time must stay the
-first Tools tile; Back/down from Time returns to Tools.
+first Tools tile; Physical Back from Time returns to Tools.
 
 ## Shared firmware controls
 
@@ -54,7 +54,7 @@ Repeat the Power/Back radio-screen cycle and left/right home swipes. These
 on-device checks are still required; host tests cannot verify radio hardware.
 
 Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
-Time. Back or a rightward/downward swipe from Time returns to the screen that
+Time. Back or a rightward swipe from Time returns to the screen that
 opened it (home or Tools). Wardriver Back/right swipe returns to Tools.
 
 ## Power-off and wake

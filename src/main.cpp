@@ -1358,11 +1358,13 @@ static void navigation_back_normal(){
         return;
     } else if (layout_radio_step(false)) {
         return;
+    } else if (channels_screen_is_active()) {
+        configuration_screen_show();
     } else if (configuration_screen_is_active()) {
         configuration_screen_commit();
         send_message_screen_show();
-    } else if (send_message_screen_is_active()) {
-        nodes_screen_show();
+    } else if (send_message_screen_back()) {
+        return;
     } else if (nodes_screen_is_active()) {
         meshtastic_screen_show();
     } else if (meshtastic_screen_is_active()) {
@@ -1398,9 +1400,8 @@ static void navigation_back_normal(){
     } else if (drone_screen_is_active()) {
         drone_screen_stop();
         if(!tool_folder_return("BLE Audit"))tools_screen_show();
-    } else if (gatt_explorer_screen_is_active()) {
-        gatt_explorer_screen_stop();
-        if(!tool_folder_return("BLE Audit"))tools_screen_show();
+    } else if (gatt_explorer_screen_back()) {
+        return;
     } else if (rid_spoof_screen_is_active()) {
         rid_spoof_screen_stop();
         if(!tool_folder_return("BLE Spoof"))tools_screen_show();
@@ -1477,7 +1478,7 @@ void panel_screen_button(char button){
 // A global edge gesture uses the same cleanup paths as a long Back press.
 static bool navigation_edge_action(EdgeAction action){
     if(quick_controls_screen_is_active()){
-        if(action==EdgeAction::Home)quick_controls_dismiss();
+        if(action==EdgeAction::Home)quick_controls_dismiss_swipe();
         return true; // handled here; no retry or extra navigation
     }
     if(action==EdgeAction::QuickControls){
@@ -2090,6 +2091,8 @@ void setup()
     //   - settings -> clock
     instance.onEvent([](DeviceEvent_t event, void *params, void *user_data) {
         const auto type = instance.getPMUEventType(params);
+        if (type == PMU_EVENT_USBC_INSERT || type == PMU_EVENT_USBC_REMOVE)
+            power_usb_connection_changed(type == PMU_EVENT_USBC_INSERT);
         if (type == PMU_EVENT_KEY_DOWN) {
             panel_screen_physical_input();
             edge_navigation_cancel();

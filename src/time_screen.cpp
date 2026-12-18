@@ -30,10 +30,10 @@ static void on_gesture(lv_event_t *e)
     if((dir==LV_DIR_LEFT||dir==LV_DIR_RIGHT)&&layout_stack_active()){
         edge_navigation_consume_gesture(e);layout_stack_swipe(dir==LV_DIR_LEFT);return;
     }
-    if((dir==LV_DIR_LEFT&&entered_from_clock)||dir==LV_DIR_BOTTOM||dir==LV_DIR_RIGHT)
+    if((dir==LV_DIR_LEFT&&entered_from_clock)||dir==LV_DIR_RIGHT)
         edge_navigation_consume_gesture(e);
     if(dir==LV_DIR_LEFT&&entered_from_clock)clock_screen_show();
-    else if (dir == LV_DIR_BOTTOM || dir == LV_DIR_RIGHT)
+    else if (dir == LV_DIR_RIGHT)
         time_screen_back();
 }
 

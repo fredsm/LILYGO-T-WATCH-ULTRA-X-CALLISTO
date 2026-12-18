@@ -67,7 +67,7 @@ void radio_analyze_screen_create(){
     detail[1]=button("Start BLE Activity",[](lv_event_t*){bt_analyze_screen_show();});
     detail[2]=button("Start Packet Activity Waterfall",[](lv_event_t*){waterfall_screen_show();});
     lv_obj_add_event_cb(screen,[](lv_event_t*){radio_analyze_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t* e){if(lv_indev_get_gesture_dir(lv_event_get_indev(e))==LV_DIR_TOP)radio_analyze_screen_back();},LV_EVENT_GESTURE,nullptr);
+
     selection.create(screen);lv_timer_create(refresh,250,nullptr);
 }
 void radio_analyze_screen_show(){if(!tool_policy_enabled("Analyze"))return;radio_analyze_screen_create();lv_scr_load(screen);refresh(nullptr);}

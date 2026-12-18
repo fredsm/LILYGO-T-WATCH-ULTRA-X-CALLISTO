@@ -42,8 +42,22 @@ int main(){
     CHECK(!IdleSleepPolicy::decide(opt,BlockJob,true,true,false).modem);
     CHECK(!IdleSleepPolicy::decide(opt,BlockPanel,true,true,false).modem);
     CHECK(!IdleSleepPolicy::decide(opt,BlockUsb,true,true,false).modem);
-    CHECK(IdleSleepPolicy::decide(opt,BlockVbus|BlockRadio,true,true,false).modem);
-    CHECK(!IdleSleepPolicy::decide(opt,BlockVbus,true,false,false).sleep);
+    CHECK(IdleSleepPolicy::decide(opt,BlockUsbHost|BlockRadio,true,true,false).modem);
+    CHECK(!IdleSleepPolicy::decide(opt,BlockUsbHost,true,false,false).sleep);
+    // USB attach grace is bounded, even across the millis rollover.
+    UsbSleepGuard usb;
+    CHECK(!usb.observe(false,false,start-1));
+    CHECK(usb.observe(true,false,start));
+    CHECK(usb.observe(true,false,start+4999));
+    CHECK(!usb.observe(true,false,start+5000)); // charge-only supply
+    CHECK(IdleSleepPolicy::decide(opt,0,true,false,false).sleep);
+    CHECK(usb.observe(true,true,start+5001)); // late PC enumeration
+    CHECK(usb.host_blocks(true));
+    CHECK(!IdleSleepPolicy::decide(opt,BlockUsbHost,true,false,false).sleep);
+    CHECK(!IdleSleepPolicy::decide(opt,BlockUsb,true,false,false).sleep);
+    CHECK(!usb.observe(false,true,start+5002)); // stale USB state after unplug
+    CHECK(usb.observe(true,false,start+5003)); // new attach, fresh grace
+    CHECK(!usb.observe(true,false,start+10003));
     opt.wifi=false;opt.bluetooth=false;
     CHECK(!IdleSleepPolicy::decide(opt,BlockRadio,true,true,false).slow);
     CHECK(IdleSleepPolicy::decide(opt,0,true,false,false).sleep);

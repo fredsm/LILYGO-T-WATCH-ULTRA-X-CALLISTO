@@ -223,19 +223,13 @@ static void refresh(){
     }
 }
 static void on_timer(lv_timer_t*){if(task_manager_is_active()&&!s_confirm)refresh();}
-static void on_gesture(lv_event_t* e){
-    auto* indev=lv_event_get_indev(e);
-    if(!s_confirm&&indev&&lv_indev_get_gesture_dir(indev)==LV_DIR_TOP){
-        s_active=false;tools_screen_show();
-    }
-}
 void task_manager_create(){
     if(s_screen)return;
     s_screen=owned_screen_create("Task Manager","Task Manager");
     lv_obj_set_style_bg_color(s_screen,lv_color_black(),0);
     lv_obj_set_style_bg_opa(s_screen,LV_OPA_COVER,0);
     lv_obj_clear_flag(s_screen,LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(s_screen,on_gesture,LV_EVENT_GESTURE,nullptr);
+
     lv_obj_add_event_cb(s_screen,[](lv_event_t*){
         s_active=false;s_confirm=nullptr;s_list=nullptr;s_status=nullptr;requested=-1;
         if(s_timer){lv_timer_delete(s_timer);s_timer=nullptr;}

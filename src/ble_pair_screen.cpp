@@ -197,15 +197,6 @@ static void on_refresh(lv_timer_t *)
     }
 }
 
-static void on_gesture(lv_event_t *e)
-{
-    lv_indev_t *indev = lv_event_get_indev(e);
-    if (lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
-        ble_pair_screen_stop();
-        if(!tool_folder_show("BLE Audit"))tools_screen_show();
-    }
-}
-
 static lv_obj_t *make_button(lv_obj_t *parent, lv_coord_t w, lv_coord_t h,
                              lv_color_t bg, lv_obj_t **label_out)
 {
@@ -304,7 +295,7 @@ void ble_pair_screen_create()
     lv_obj_add_event_cb(close,[](lv_event_t*){lv_obj_add_flag(inspector,LV_OBJ_FLAG_HIDDEN);},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_flag(inspector,LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(screen,[](lv_event_t*){ble_pair_screen_stop();lv_obj_add_flag(inspector,LV_OBJ_FLAG_HIDDEN);},LV_EVENT_SCREEN_UNLOADED,nullptr);
-    lv_obj_add_event_cb(screen, on_gesture, LV_EVENT_GESTURE, NULL);
+
     lv_timer_create(on_refresh, 500, NULL);
 }
 

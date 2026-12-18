@@ -165,9 +165,6 @@ bool tool_folder_show(const char* parent){
         lv_obj_set_style_pad_all(folder,28,0);lv_obj_set_style_pad_row(folder,12,0);
         lv_obj_set_flex_flow(folder,LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(folder,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
-        lv_obj_add_event_cb(folder,[](lv_event_t* e){
-            auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP&&!lv_obj_is_scrolling(folder))tool_folder_back();
-        },LV_EVENT_GESTURE,nullptr);
     }
     lv_obj_clean(folder);
     auto* title=lv_label_create(folder);lv_label_set_text(title,parent);

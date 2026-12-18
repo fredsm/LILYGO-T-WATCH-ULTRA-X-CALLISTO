@@ -380,8 +380,8 @@ bool layout_active_text(std::string& out){
     out.assign(data,len);return true;
 }
 // Update only the favorites key, keeping the rest of the active file intact.
-LayoutResult layout_set_shortcuts(const char* list){
-    if(!list||strpbrk(list,"\r\n#="))return LayoutResult::InvalidFile;
+LayoutResult layout_set_shortcuts(const char* list,const char* grid){
+    if(!list||strpbrk(list,"\r\n#=")||(grid&&strpbrk(grid,"\r\n#=")))return LayoutResult::InvalidFile;
     Text active; size_t len=0; const char* data=layout_embedded_data(len);
     if(status.source!=LayoutSource::Embedded){
         InternalFlashLease lease;if(!lease)return LayoutResult::FlashUnavailable;
@@ -390,20 +390,26 @@ LayoutResult layout_set_shortcuts(const char* list){
             return LayoutResult::InvalidFile;
         data=active.data;len=active.size;
     }
-    std::string text(data,len),line=std::string("shortcuts.tools = ")+list;
-    bool replaced=false;
-    for(size_t pos=0;pos<text.size();){
-        size_t end=text.find('\n',pos);if(end==std::string::npos)end=text.size();
-        size_t start=text.find_first_not_of(" \t",pos==0&&text.compare(0,3,"\xef\xbb\xbf")==0?3:pos);
-        if(start<end&&text.compare(start,15,"shortcuts.tools")==0){
-            size_t eq=text.find('=',start+15);
-            if(eq<end&&text.find_first_not_of(" \t",start+15)==eq){
-                text.replace(start,end-start,line);replaced=true;break;
+    std::string text(data,len);
+    auto set_field=[&](const char* key,const char* value){
+        const size_t key_len=strlen(key);
+        const std::string line=std::string(key)+" = "+value;
+        for(size_t pos=0;pos<text.size();){
+            size_t end=text.find('\n',pos);if(end==std::string::npos)end=text.size();
+            size_t start=text.find_first_not_of(" \t",pos==0&&text.compare(0,3,"\xef\xbb\xbf")==0?3:pos);
+            if(start<end&&text.compare(start,key_len,key)==0){
+                size_t eq=text.find('=',start+key_len);
+                if(eq<end&&text.find_first_not_of(" \t",start+key_len)==eq){
+                    text.replace(start,end-start,line);return;
+                }
             }
+            pos=end+1;
         }
-        pos=end+1;
-    }
-    if(!replaced){if(!text.empty()&&text.back()!='\n')text+='\n';text+=line+"\n";}
+        if(!text.empty()&&text.back()!='\n')text+='\n';
+        text+=line+"\n";
+    };
+    set_field("shortcuts.tools",list);
+    if(grid)set_field("shortcuts.grid",grid);
     return layout_save_text(text.c_str(),text.size());
 }
 bool layout_radio_step(bool forward){
@@ -438,20 +444,8 @@ void layout_radio_gesture(lv_event_t* e){
 namespace {
 int stack_index=-1,stack_pos=-1;
 lv_obj_t* stack_root=nullptr;
-// Only actual registered tool destinations count; generic radio/status pages
-// and moving backward through a Home stack are not new tool launches.
-void note_home_tool(HomeTarget target){
-    switch(target){
-        case HomeTarget::Time:recent_tools_note(unsigned(ToolId::Time));break;
-        case HomeTarget::Meshtastic:recent_tools_note(unsigned(ToolId::Meshtastic));break;
-        case HomeTarget::Calendar:recent_tools_note(unsigned(ToolId::Calendar));break;
-        case HomeTarget::Stopwatch:recent_tools_note(unsigned(ToolId::Stopwatch));break;
-        case HomeTarget::Timer:recent_tools_note(unsigned(ToolId::Timer));break;
-        case HomeTarget::Alarm:recent_tools_note(unsigned(ToolId::Alarm));break;
-        case HomeTarget::TaskManager:recent_tools_note(unsigned(ToolId::TaskManager));break;
-        default:break;
-    }
-}
+// Home stacks are presentation/navigation routes, not tool launches. Keep
+// usage recording at explicit tool, shortcut, recent-tile and Settings taps.
 const char* recovery_ref(HomeTarget target){
     switch(target){
         case HomeTarget::Time:return "Time Tools";
@@ -488,7 +482,7 @@ void open_target(HomeTarget target,HomeInput input,bool custom){
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
         case HomeTarget::Tools:tools_screen_show();break;
         case HomeTarget::QuickControls:quick_controls_screen_show();break;
-        case HomeTarget::Settings:settings_screen_launch();break;
+        case HomeTarget::Settings:settings_screen_show();break;
         case HomeTarget::Gps:gps_screen_show();break;
         case HomeTarget::LoRa:lora_screen_show();break;
         case HomeTarget::WifiRadio:wifi_radio_screen_show();break;
@@ -529,7 +523,6 @@ bool open_stack(int index,int position,int direction){
         }else open_target(static_cast<HomeTarget>(id),HomeInput::Power,true);
         auto* active=lv_screen_active();
         if(active!=previous){
-            if(direction>0)note_home_tool(static_cast<HomeTarget>(id));
             stack_index=index;stack_pos=position;stack_root=active;
             return true;
         }
@@ -569,8 +562,6 @@ void layout_open_home(HomeInput input){
        (current.home[i]==HomeTarget::Settings&&layout_settings_reachable_without_back(current)))){
         recent_tools_cycle_start();return;
     }
-    auto* before=lv_screen_active();
     open_target(current.home[i],input,false);
-    if(lv_screen_active()!=before&&!tool_shortcuts_active())note_home_tool(current.home[i]);
 }
 
