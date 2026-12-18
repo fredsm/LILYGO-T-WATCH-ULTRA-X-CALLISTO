@@ -67,7 +67,7 @@ void clear_collections(Scope& scope);
 // Remove only selections inside a collection root; no file operations.
 bool remove_collections_under(Scope& scope,const char* root);
 // Flash-only recovery, accessible without opening Maps or mounting SD.
-bool recover_map_collections(bool all);
+bool recover_map_collections(bool all,bool waypoint_groups=false);
 // UI only; missing setting means the existing single-archive mode remains active.
 bool load_scope(Scope& scope);
 bool save_scope(const Scope& scope);

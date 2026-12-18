@@ -72,12 +72,24 @@ void crash_boot_capture(){if(initialized)return;
 #endif
 }
 void crash_mark(CrashLane l,const char* tool,const char* screen,const char* stage){
-    if(!initialized)return;const auto now=millis();Guard g(mux);auto& c=lane(l);
+    if(!initialized)return;const auto now=millis();
+    uint32_t stack=0;
+#ifndef TWATCH_SIMULATOR
+    if(l==CrashLane::Storage)stack=uxTaskGetStackHighWaterMark(nullptr);
+#endif
+    Guard g(mux);auto& c=lane(l);
     copy_text(c.tool,sizeof(c.tool),tool);copy_text(c.screen,sizeof(c.screen),screen);
     copy_text(c.stage,sizeof(c.stage),stage);c.uptime_ms=now;
+    if(l==CrashLane::Storage)c.stack=stack;
 }
 void crash_stage(CrashLane l,const char* stage){
-    if(!initialized)return;const auto now=millis();Guard g(mux);auto& c=lane(l);copy_text(c.stage,sizeof(c.stage),stage);c.uptime_ms=now;
+    if(!initialized)return;const auto now=millis();
+    uint32_t stack=0;
+#ifndef TWATCH_SIMULATOR
+    if(l==CrashLane::Storage)stack=uxTaskGetStackHighWaterMark(nullptr);
+#endif
+    Guard g(mux);auto& c=lane(l);copy_text(c.stage,sizeof(c.stage),stage);c.uptime_ms=now;
+    if(l==CrashLane::Storage)c.stack=stack;
 }
 void crash_storage_done(){crash_mark(CrashLane::Storage,"","","Idle");}
 void crash_memory(uint32_t heap,uint32_t psram,uint32_t largest,uint32_t stack){

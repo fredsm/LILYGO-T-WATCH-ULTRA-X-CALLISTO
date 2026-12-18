@@ -132,3 +132,36 @@ published overlay geometry buffer.
 - Reopen after removal of the last GPX while its parent collection is selected.
   Check Diagnostics for a panic, and verify clean SD eject/remount. Record the
   UI and storage breadcrumbs and UI stack high-water mark if a panic recurs.
+
+### Overlay scan isolation
+
+Collection discovery uses one read-only directory iterator on the mounted SD
+drive (rather than opening every file) and a lazy PSRAM worklist. The scan
+retains the eight-level/2048-directory limits, adds a 32768-entry bound, and
+marks incomplete results as truncated. Archive headers are inspected only
+after directory discovery has finished. No extra task or larger task stack
+is reserved. Cancellation and generation checks stop overlay work promptly.
+
+If opening Maps still panics, select **Pause overlay scan** in Diagnostics →
+Crash History → Maps recovery, reboot, mount SD if necessary, and open the
+existing basemap selection. This is a persistent diagnostic switch, not a
+reset of the collection selections; live track, waypoint groups, basemap tile
+loading and recordings are unaffected. After the basemap test, select
+**Resume overlay scan** and repeat with an empty Tracks folder and a small GPX.
+Check both the UI and storage stack readings and the new storage stage name
+after any abnormal reset. Do not infer a confirmed cause from a breadcrumb.
+
+### Saved waypoint collection isolation
+
+An empty selected Waypoints root must load without reading the editor-only
+virtual Default group. A real committed Default, its recoverable backup, or
+legacy waypoint dataset remains visible. The viewer snapshots its collection
+and live-group selection into a storage job; only the UI publishes projected
+points from that job, after matching collection revision, media generation,
+Vault epoch and cancellation token. Leaving Maps or locking cancels the job and
+clears private point buffers. No new task is created.
+
+Test map tiles alone, then Tracks, then an empty Waypoints root; repeat with one
+saved group, a Vault-protected group and an active editing group. Use the new
+**Deselect Waypoints** recovery action if necessary without losing tracks or
+basemap choices. Verify ordinary standalone Default editing still works.

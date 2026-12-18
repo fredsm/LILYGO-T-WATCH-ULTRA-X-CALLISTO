@@ -12,6 +12,7 @@
 #include "diagnostics_screen.h"
 #include "crash_history.h"
 #include "map_scope.h"
+#include "map_overlay_loader.h"
 #include "screen_owner.h"
 #include "layout_config.h"
 #include "power_manager.h"
@@ -602,15 +603,21 @@ void render_map_recovery(int mode){
     lv_obj_clean(crash_screen);
     auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),48);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
     label(crash_screen,"MAPS RECOVERY",true);
-    label(crash_screen,"No SD required. Changes collection selection only; files and saved profiles are not deleted.");
-    if(mode==1||mode==2){
-        label(crash_screen,mode==1?"Deselect recorded track collections?":"Deselect all active collections?");
+    label(crash_screen,"No SD required. Files and saved profiles are not deleted.");
+    if(mode==1||mode==2||mode==6){
+        label(crash_screen,mode==1?"Deselect recorded track collections?":mode==6?"Deselect saved waypoint collections?":"Deselect all active collections?");
         if(mode==1)button("Confirm",[](lv_event_t*){render_map_recovery(maps::recover_map_collections(false)?3:4);});
+        else if(mode==6)button("Confirm",[](lv_event_t*){render_map_recovery(maps::recover_map_collections(false,true)?3:4);});
         else button("Confirm",[](lv_event_t*){render_map_recovery(maps::recover_map_collections(true)?3:4);});
     }else if(mode==3){label(crash_screen,"Selection updated. Restart the watch before reopening Maps.");}
     else if(mode==4){label(crash_screen,"Could not change selection safely. Settings left unchanged.");}
+    else if(mode==5){label(crash_screen,"Overlay scan setting saved. Restart before reopening Maps.");}
     else{
+        label(crash_screen,maps::overlay_recovery_paused()?"Saved overlay scan paused.":"Pause saved overlay scanning to test basemaps alone.");
+        if(maps::overlay_recovery_paused())button("Resume overlay scan",[](lv_event_t*){render_map_recovery(maps::overlay_set_recovery_paused(false)?5:4);});
+        else button("Pause overlay scan",[](lv_event_t*){render_map_recovery(maps::overlay_set_recovery_paused(true)?5:4);});
         button("Deselect Tracks",[](lv_event_t*){render_map_recovery(1);});
+        button("Deselect Waypoints",[](lv_event_t*){render_map_recovery(6);});
         button("Deselect all collections",[](lv_event_t*){render_map_recovery(2);});
     }
     button("Back to Crash History",[](lv_event_t*){render_crashes();});
@@ -628,7 +635,7 @@ void render_crashes(bool confirm){
     for(unsigned i=0;i<crash_history_count();++i){CrashReport r{};if(!crash_history_read(i,r))continue;char b[384];
         snprintf(b,sizeof(b),"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);label(crash_screen,b,true);
         snprintf(b,sizeof(b),"UI: %s / %s\nStage: %s\nUptime: %lu ms\nRAM: %lu B | PSRAM: %lu B\nLargest: %lu B | UI stack: %lu B",r.ui.tool,r.ui.screen,r.ui.stage,(unsigned long)r.ui.uptime_ms,(unsigned long)r.ui.heap,(unsigned long)r.ui.psram,(unsigned long)r.ui.largest,(unsigned long)r.ui.stack);label(crash_screen,b);
-        snprintf(b,sizeof(b),"Storage: %s / %s\nStage: %s\nUptime: %lu ms",r.storage.tool,r.storage.screen,r.storage.stage,(unsigned long)r.storage.uptime_ms);label(crash_screen,b);
+        snprintf(b,sizeof(b),"Storage: %s / %s\nStage: %s\nUptime: %lu ms\nStorage stack: %lu B",r.storage.tool,r.storage.screen,r.storage.stage,(unsigned long)r.storage.uptime_ms,(unsigned long)r.storage.stack);label(crash_screen,b);
     }
     label(crash_screen,"Last recorded stages are clues, not confirmed causes. Zero metrics mean unavailable. No SD required.");
     button("Clear crash history",[](lv_event_t*){render_crashes(true);});

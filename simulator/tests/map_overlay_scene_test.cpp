@@ -4,6 +4,7 @@
 #include "../../src/map_scope.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
+#include "Preferences.h"
 #include <cstdio>
 #include <cstring>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
@@ -73,6 +74,13 @@ int main(){
     CHECK(!overlay_scene()&&!overlay_pending());
     CHECK(save_map_settings(scope,rules));
     CHECK(!save_overlay_visibility(serial,enabled,4));
+    CHECK(overlay_request(gen));CHECK(overlay_set_recovery_paused(true)&&overlay_recovery_paused());
+    CHECK(storage_sim_pump()&&!overlay_poll()&&!overlay_scene()&&!overlay_pending());
+    CHECK(!overlay_request(gen));
+    Preferences p;CHECK(p.begin("map-recovery",true));CHECK(p.getBool("overlay-pause",false));p.end();
+    Scope retained;CHECK(load_scope(retained)&&collection_selected(retained,"/map/Trails"));
+    CHECK(overlay_set_recovery_paused(false)&&!overlay_recovery_paused());
+    CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll()&&overlay_scene());
     overlay_cancel();
     CHECK(overlay_request(gen));overlay_cancel();CHECK(storage_sim_pump());CHECK(!overlay_poll()&&!overlay_scene()&&!overlay_pending());
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());

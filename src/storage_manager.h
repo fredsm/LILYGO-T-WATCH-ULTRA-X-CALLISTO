@@ -41,6 +41,12 @@ bool storage_recovery_take_retry();
 void storage_init(bool media);
 // Idempotent repair of the modern Maps tree; caller is in a storage job.
 bool storage_ensure_map_folders();
+// Read directory entry names without opening each child. Callback may return
+// false to stop enumeration successfully. The name is valid only during the
+// callback. Caller validates the permitted path and must not recurse or retain
+// handles; storage owns the lease.
+using StorageDirectoryVisitor = bool (*)(const char* name,bool directory,void* context);
+bool storage_visit_directory(const char* path,StorageDirectoryVisitor visitor,void* context);
 void* storage_allocate(size_t bytes); // free() compatible (PSRAM only on hardware, may return null)
 bool storage_submit_owned(const char* path, void* data, size_t bytes, StorageJobFn fn);
 bool storage_submit_write(const char* path, const void* data, size_t bytes, StorageMode mode);

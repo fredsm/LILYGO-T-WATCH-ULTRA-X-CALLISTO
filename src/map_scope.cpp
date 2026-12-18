@@ -6,6 +6,7 @@
 #include "map_archive.h"
 #include "pmtiles_reader.h"
 #include "storage_manager.h"
+#include "crash_history.h"
 #include <cstdlib>
 #include <new>
 #include <SD.h>
@@ -24,32 +25,12 @@ bool segment(const char* p,size_t n){
 bool ends(const char* p,const char* s){size_t n=std::strlen(p),m=std::strlen(s);return n>=m&&!std::strcmp(p+n-m,s);}
 bool numeric_zoom(const char* name){if(!*name)return false;unsigned z=0;for(;*name;++name){if(*name<'0'||*name>'9')return false;z=z*10+unsigned(*name-'0');if(z>18)return false;}return true;}
 bool join(const char* parent,const char* name,char* out){const int n=std::snprintf(out,scope_path_capacity,"%s/%s",parent,name);return n>0&&size_t(n)<scope_path_capacity;}
-template<typename F> bool children(const char* folder,F fn){
-#ifdef TWATCH_SIMULATOR
-    if(!sim::hardware.sd_ready)return false;
-    std::string prefix=std::string(folder)+"/";
-    bool found=std::strcmp(folder,"/map")==0||sim_sd_dirs.count(folder);
-    // Mock files do not require explicit parent directories. Discover immediate
-    // child names without building a recursive host-side directory tree.
-    std::set<std::string> seen;
-    auto add=[&](const std::string& p,bool directory){
-        if(p.compare(0,prefix.size(),prefix)||p.size()<=prefix.size())return;
-        found=true;auto rest=p.substr(prefix.size());auto slash=rest.find('/');
-        if(slash!=rest.npos){rest.resize(slash);directory=true;}
-        if(seen.insert(rest).second)fn(rest.c_str(),directory);
-    };
-    for(const auto& d:sim_sd_dirs)add(d,true);
-    for(const auto& f:sim_sd_files)add(f.first,false);
-    return found;
-#else
-    auto dir=SD.open(folder,FILE_READ);if(!dir||!dir.isDirectory())return false;
-    for(auto f=dir.openNextFile();f;f=dir.openNextFile()){
-        const char* n=f.name();const char* slash=std::strrchr(n,'/');
-        fn(slash?slash+1:n,f.isDirectory());f.close();
-    }dir.close();return true;
-#endif
+template<typename F> bool children(const char* folder,F& fn){
+    return storage_visit_directory(folder,[](const char* name,bool directory,void* context){
+        return (*static_cast<F*>(context))(name,directory);
+    },&fn);
 }
-void add_layer(ScopedCatalog& out,const char* path,bool primary,bool inspect_headers){
+void add_layer(ScopedCatalog& out,const char* path,bool primary){
     char normalized[scope_path_capacity];size_t n=std::strlen(path);LayerKind kind;
     if(ends(path,".pmtiles.parts")){n-=6;kind=LayerKind::Archive;}
     else if(ends(path,".pmtiles"))kind=LayerKind::Archive;
@@ -61,23 +42,56 @@ void add_layer(ScopedCatalog& out,const char* path,bool primary,bool inspect_hea
     for(unsigned i=0;i<out.count;++i)if(!std::strcmp(out.layers[i].path,normalized)){out.layers[i].primary|=primary;return;}
     if(out.count==scoped_limit){out.truncated=true;return;}
     auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=kind;item.primary=primary;
-    if(inspect_headers&&kind==LayerKind::Archive){Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;if(a.open_path(normalized)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;}
 }
-void walk(const char* folder,bool primary,unsigned depth,ScopedCatalog& out,unsigned& visited,bool inspect_headers,IndexContinue keep_going){
-    if(keep_going&&!keep_going())return;
-    if(depth>8||visited>=2048){out.truncated=true;return;}++visited;
-    if(!children(folder,[&](const char* name,bool dir){
-        if(keep_going&&!keep_going())return;
-        if(!segment(name,std::strlen(name)))return;
-        char path[scope_path_capacity];if(!join(folder,name,path)){out.truncated=true;return;}
+// Pending paths use small, lazy PSRAM chunks, not the SD worker stack. At
+// most 2048 folders are admitted across a scope. Only one directory is open;
+// archive header reads happen after enumeration finishes.
+struct PendingFolder {char path[scope_path_capacity];unsigned depth;};
+struct FolderChunk {FolderChunk* previous;unsigned count;PendingFolder items[16];};
+struct FolderStack {
+    FolderChunk* top=nullptr;
+    ~FolderStack(){while(top){auto* old=top;top=top->previous;std::free(old);}}
+    bool push(const char* path,unsigned depth){
+        if(!top||top->count==16){auto* mem=storage_allocate(sizeof(FolderChunk));if(!mem)return false;auto* chunk=new(mem) FolderChunk;chunk->previous=top;chunk->count=0;top=chunk;}
+        auto& item=top->items[top->count++];std::strcpy(item.path,path);item.depth=depth;return true;
+    }
+    bool pop(PendingFolder& item){
+        if(!top||!top->count)return false;
+        const auto& entry=top->items[--top->count];std::strcpy(item.path,entry.path);item.depth=entry.depth;
+        // Retain one small empty block for the next directory; free extra
+        // blocks as the pending stack drains.
+        if(!top->count&&top->previous){auto* old=top;top=top->previous;std::free(old);}return true;
+    }
+};
+bool walk(const char* folder,bool primary,ScopedCatalog& out,unsigned& scheduled,unsigned& entries,IndexContinue keep_going){
+    if(keep_going&&!keep_going())return false;
+    if(scheduled>=2048||entries>=32768){out.truncated=true;return true;}
+    FolderStack stack;if(!stack.push(folder,0)){out.truncated=true;return false;}++scheduled;
+    PendingFolder current;
+    while(stack.pop(current)){
+        if(keep_going&&!keep_going())return false;
+        if(entries>=32768){out.truncated=true;return true;}
+        bool allocation_failed=false;
+        auto visit=[&](const char* name,bool dir){
+        if(keep_going&&!keep_going())return false;
+        if(entries>=32768){out.truncated=true;return false;}++entries;
+        if(!name||!segment(name,std::strlen(name)))return true;
+        char path[scope_path_capacity];if(!join(current.path,name,path)){out.truncated=true;return true;}
         if(dir){
             // Recordings are opt-in even if the entire map data root is selected.
-            if(!std::strcmp(path,track_data_root)||!std::strcmp(path,waypoint_group_root))return;
+            if(!std::strcmp(path,track_data_root)||!std::strcmp(path,waypoint_group_root))return true;
             // The existing root XYZ tree is not a set of map folders.
-            if(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return;
-            walk(path,primary,depth+1,out,visited,inspect_headers,keep_going);
-        }else add_layer(out,path,primary,inspect_headers);
-    }))out.missing=true;
+            if(!std::strcmp(current.path,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return true;
+            if(current.depth>=8||scheduled>=2048){out.truncated=true;return true;}
+            if(!stack.push(path,current.depth+1)){out.truncated=true;allocation_failed=true;return false;}++scheduled;
+        }else add_layer(out,path,primary);
+        return true;
+        };
+        crash_stage(CrashLane::Storage,"Enumerate collection directory");
+        if(!children(current.path,visit))out.missing=true;
+        if(allocation_failed)return false;
+    }
+    return !keep_going||keep_going();
 }
 }
 const char* map_folder_root(const char* path){
@@ -148,9 +162,13 @@ bool write_record(const char* key,const char* name,const Scope& scope,const Laye
 }
 bool load_scope(Scope& s){
     if(read_record("settings",&s,nullptr,nullptr,0))return true;
-    s=Scope{};Preferences p;if(!p.begin("map-catalog",true))return false;
+    // Reset in place instead of assigning a 1.5 KiB aggregate temporary on
+    // the UI or storage stack when a legacy/unconfigured record is read.
+    auto reset=[&]{s.version=1;s.count=0;s.basemap=BasemapPreference::Vector;s.overlap=OverlapPreference::Priority;
+        std::memset(s.primary,0,sizeof(s.primary));std::strcpy(s.primary,legacy_map_root);std::memset(s.additional,0,sizeof(s.additional));};
+    reset();Preferences p;if(!p.begin("map-catalog",true))return false;
     bool ok=p.getBytesLength("scope")==sizeof(s)&&p.getBytes("scope",&s,sizeof(s))==sizeof(s)&&valid_scope(s);
-    p.end();if(!ok)s=Scope{};return ok;
+    p.end();if(!ok)reset();return ok;
 }
 bool save_scope(const Scope& s){
     if(!valid_scope(s))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
@@ -245,14 +263,15 @@ bool load_map_settings(Scope& scope,LayerRules& rules){
     if(read_record("settings",&scope,&rules,nullptr,0))return true;
     bool ok=load_scope(scope);load_layer_rules(rules);return ok;
 }
-bool recover_map_collections(bool all){
+bool recover_map_collections(bool all,bool waypoint_groups){
     // Never overwrite a combined settings record that could not be read.
     Preferences p;if(!p.begin("map-catalog",true))return false;
     const bool combined=p.isKey("settings");p.end();
+    const char* root=waypoint_groups?waypoint_group_root:track_data_root;
     Scope scope;
     if(!combined){
         if(!load_scope(scope))return false;
-        if(all)clear_collections(scope);else if(!remove_collections_under(scope,track_data_root))return true;
+        if(all)clear_collections(scope);else if(!remove_collections_under(scope,root))return true;
         if(!save_scope(scope))return false;
     }else{
         struct Draft {LayerRules rules;MapProfileConfig config;};
@@ -260,7 +279,7 @@ bool recover_map_collections(bool all){
         auto* d=new(mem) Draft{};bool full=false;
         bool ok=read_record("settings",&scope,&d->rules,nullptr,0,&d->config,&full);
         if(ok){
-            const bool changed=all||remove_collections_under(scope,track_data_root);
+            const bool changed=all||remove_collections_under(scope,root);
             if(all)clear_collections(scope);
             if(changed)ok=write_record("settings",nullptr,scope,d->rules,full?&d->config:nullptr);
         }
@@ -330,28 +349,31 @@ bool set_layer_rule(LayerRules& r,const LayerRule& rule){
     if(i==r.count){if(r.count==scoped_limit)return false;++r.count;}r.items[i]=rule;return true;
 }
 bool list_folders(const char* folder,unsigned page,FolderPage& out){
-    out=FolderPage{};if(!valid_folder(folder)||page>1024)return false;
+    out.count=0;out.more=false;std::memset(out.names,0,sizeof(out.names));std::memset(out.files,0,sizeof(out.files));if(!valid_folder(folder)||page>1024)return false;
     if(!std::strcmp(folder,waypoint_group_root)){
-        for(unsigned half=0;half<2;++half){waypoints::Page groups;if(waypoints::list(page*2+half,groups)!=vault::Result::Ok)return false;
-            for(unsigned i=0;i<groups.count;++i){out.files[out.count]=true;std::snprintf(out.names[out.count++],80,"%s.csv",groups.names[i]);}out.more=groups.more;if(!groups.more)break;}
-        return true;
+        auto* groups=waypoints::allocate_page();if(!groups)return false;bool ok=true;
+        for(unsigned half=0;half<2;++half){if(waypoints::list(page*2+half,*groups)!=vault::Result::Ok){ok=false;break;}
+            for(unsigned i=0;i<groups->count;++i){out.files[out.count]=true;std::snprintf(out.names[out.count++],80,"%s.csv",groups->names[i]);}out.more=groups->more;if(!groups->more)break;}
+        waypoints::release_page(groups);return ok;
     }
     unsigned skip=page*folder_page_limit;
     auto add=[&](const char* name,bool dir){
-        if((!dir&&(!(in_folder(folder,track_data_root)&&ends(name,".gpx"))&&!(in_folder(folder,waypoint_group_root)&&ends(name,".csv"))))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return;
-        if(skip){--skip;return;}if(out.count==folder_page_limit){out.more=true;return;}
+        if(!name||(!dir&&(!(in_folder(folder,track_data_root)&&ends(name,".gpx"))&&!(in_folder(folder,waypoint_group_root)&&ends(name,".csv"))))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return true;
+        if(skip){--skip;return true;}if(out.count==folder_page_limit){out.more=true;return false;}
         out.files[out.count]=!dir;std::snprintf(out.names[out.count++],80,"%s",name);
+        return true;
     };
     return children(folder,add)||out.count>0;
 }
 bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,IndexContinue keep_going){
     out.count=0;out.truncated=false;out.missing=false;if(!valid_scope(scope))return false;
-    unsigned visited=0;
+    unsigned scheduled=0,entries=0;bool complete=true;
     auto selected=[&](const char* path,bool primary){
+        if(!complete||(keep_going&&!keep_going())){complete=false;return;}
         if(in_folder(path,waypoint_group_root))return; // Secure waypoint groups have their own bounded cache.
         if(in_folder(path,track_data_root)&&ends(path,".gpx")){
-            if(SD.exists(path))add_layer(out,path,primary,inspect_headers);else out.missing=true;
-        }else walk(path,primary,0,out,visited,inspect_headers,keep_going);
+            if(SD.exists(path))add_layer(out,path,primary);else out.missing=true;
+        }else if(!walk(path,primary,out,scheduled,entries,keep_going))complete=false;
     };
     if(scope.primary[0])selected(scope.primary,scope.version==1);
     for(unsigned i=0;i<scope.count;++i){
@@ -359,8 +381,15 @@ bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,Index
         bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j])&&(!in_folder(scope.additional[i],track_data_root)||in_folder(scope.additional[j],track_data_root)))covered=true;
         if(!covered)selected(scope.additional[i],false);
     }
+    if(keep_going&&!keep_going())return false;
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
-    return (!keep_going||keep_going())&&!out.missing;
+    if(inspect_headers&&complete)for(unsigned i=0;i<out.count;++i){
+        if(keep_going&&!keep_going())return false;
+        auto& item=out.layers[i];if(item.kind!=LayerKind::Archive)continue;
+        Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;
+        if(a.open_path(item.path)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;
+    }
+    return complete&&(!keep_going||keep_going())&&!out.missing;
 }
 }
 

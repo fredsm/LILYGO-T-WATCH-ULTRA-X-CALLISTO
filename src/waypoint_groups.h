@@ -17,7 +17,9 @@ void release_page(Page*);
 bool valid_name(const char*);
 bool path(const char* group,char* out,size_t capacity);
 bool from_path(const char* path,char* out,size_t capacity);
-Result list(unsigned page,Page&);
+// The standalone editor offers a virtual Default; map rendering only needs
+// groups with a committed file, recoverable backup or legacy dataset.
+Result list(unsigned page,Page&,bool include_virtual_default=true);
 Result read(const char* group,Group&);
 Result create(const char* group);
 Result add(const char* group,const char* name,double lat,double lon,bool letters);

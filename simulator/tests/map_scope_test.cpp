@@ -8,6 +8,8 @@
 #include <cstring>
 #define CHECK(e) do{if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
 using namespace maps;
+static unsigned scan_checks=0;
+static bool limited_scan(){return ++scan_checks<5;}
 int main(){
     sim::hardware.sd_ready=true;storage_init(true);
     for(const char* p:{"/maps","/maps/mapsdata","/maps/index","/maps/index/routing","/maps/index/search","/maps/cache","/maps/savedplaces","/maps/routes","/maps/inbox","/maps/savedplaces/import","/maps/savedplaces/export"})CHECK(SD.exists(p));
@@ -95,6 +97,7 @@ int main(){
     CHECK(collection_count(restored_scope)==2&&collection_selected(restored_scope,map_data_root)&&collection_selected(restored_scope,"/maps/mapsdata/Waypoints/Hike.csv"));
     CHECK(restored_scope.basemap==BasemapPreference::Hybrid&&layer_rule(restored,layer.path).opacity==60);
     MapProfileConfig active;CHECK(load_active_profile_config(active)&&active.zoom==1);
+    CHECK(recover_map_collections(false,true)&&load_scope(restored_scope)&&collection_count(restored_scope)==1&&collection_selected(restored_scope,map_data_root));
     CHECK(recover_map_collections(true)&&load_scope(restored_scope)&&!collection_count(restored_scope));
     CHECK(load_active_profile_config(active)&&active.zoom==1&&map_profile_name(1,name,sizeof(name)));
     sim::hardware.sd_ready=true;CHECK(SD.exists("/maps/mapsdata/Tracks/test.gpx")&&SD.exists("/maps/mapsdata/Waypoints/Hike.csv"));
@@ -102,5 +105,18 @@ int main(){
     CHECK(remove_collections_under(only,track_data_root)&&valid_scope(only)&&!collection_count(only));
     CHECK(set_collection(only,track_data_root,true)&&set_collection(only,"/maps/mapsdata/TracksBackup",true)&&set_collection(only,"/maps/mapsdata/Tracks/test.gpx",true));
     CHECK(remove_collections_under(only,track_data_root)&&valid_scope(only)&&collection_count(only)==1&&collection_selected(only,"/maps/mapsdata/TracksBackup"));
+    // Exercise multiple PSRAM worklist chunks and the depth limit without
+    // making the scanner open a directory per nesting level.
+    storage_media_inserted();
+    Scope deep;clear_collections(deep);CHECK(set_collection(deep,"/map/ScanTest",true));
+    for(unsigned i=0;i<40;++i){char path[96];std::snprintf(path,sizeof(path),"/map/ScanTest/F%02u/track.gpx",i);auto f=SD.open(path,FILE_WRITE);CHECK(bool(f));f.close();}
+    {auto f=SD.open("/map/ScanTest/a/b/c/d/e/f/g/h/inside.gpx",FILE_WRITE);CHECK(bool(f));f.close();}
+    {auto f=SD.open("/map/ScanTest/a/b/c/d/e/f/g/h/i/outside.gpx",FILE_WRITE);CHECK(bool(f));f.close();}
+    {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(deep,cat,false)&&cat.count==41&&cat.truncated);
+        CHECK(list_folders("/map/ScanTest",0,page)&&page.count==24&&page.more);
+        CHECK(list_folders("/map/ScanTest",1,page)&&page.count==17&&!page.more);
+        scan_checks=0;CHECK(!scan_scope(deep,cat,false,limited_scan));
+        CHECK(scan_scope(deep,cat,false)&&cat.count==41);}
+    CHECK(storage_stats().local_users==0);
     return 0;
 }

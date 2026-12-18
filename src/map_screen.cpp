@@ -10,6 +10,7 @@
 #include "power_manager.h"
 #include <cstring>
 #include <algorithm>
+#include <atomic>
 #include <new>
 #include <cstdlib>
 #include <new>
@@ -96,8 +97,17 @@ static uint32_t waypoint_source_revision=0;
 static unsigned waypoint_count=0;
 static bool waypoint_loaded=false;
 static uint32_t waypoint_epoch=0,waypoint_media=0,waypoint_revision=0;
+struct WaypointLoadJob {maps::Scope scope;char active[waypoint_group_name_capacity]{};uint32_t token,epoch,media,revision,source;bool saved,live;};
+static std::atomic<uint32_t> waypoint_token{1};
+static std::atomic<bool> waypoint_done{false};
+static bool waypoint_pending=false,waypoint_ok=false;
+static uint32_t waypoint_submitted=0,waypoint_retry_at=0;
+static uint32_t waypoint_worker_token=0;
+static WaypointRender* waypoint_staging=nullptr;
+static unsigned waypoint_staging_count=0;
 static void update_waypoint_layer();
 static void clear_waypoint_layer();
+static void discard_waypoint_result();
 static uint32_t seen_live_revision=0;
 static void update_live_track();
 static void update_overlay_choices();
@@ -1009,7 +1019,7 @@ static void overlay_tick(){
     if(overlay_generation!=stats.media_generation||(!stats.accepting&&overlay_requested)){
         route_reset();maps::overlay_cancel();overlay_requested=false;overlay_generation=stats.media_generation;if(overlay_layer)lv_obj_invalidate(overlay_layer);
     }
-    if(!opening_map&&!crash_maps_blocked()&&!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&media_available&&!maps::scope_index_paused()&&!scoped_metadata_wait&&!scoped_metadata_error&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
+    if(!opening_map&&!crash_maps_blocked()&&!maps::overlay_recovery_paused()&&!overlay_requested&&!maps::overlay_pending()&&stats.accepting&&media_available&&!maps::scope_index_paused()&&!scoped_metadata_wait&&!scoped_metadata_error&&(!overlay_retry_at||int32_t(millis()-overlay_retry_at)>=0)){
         overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);if(!overlay_requested)overlay_retry_at=millis()+2000;
     }
 }
@@ -1300,6 +1310,7 @@ static void on_tile_timer(lv_timer_t *timer)
     const bool filling=map_screen_is_active()&&!power_screen_off()&&!power_screen_locked()&&(maps::source_pending()||pan_dirty);
     lv_timer_set_period(timer,filling?16:50);
     maps::maps_query_tick();maps::scope_index_maintenance();
+    if(!map_screen_is_active()&&(waypoint_pending||waypoint_loaded))clear_waypoint_layer();
     if(service_session&&(service_epoch!=vault::session_epoch()||power_screen_locked()||!tool_policy_enabled("tool:gps/map"))){
         service_session=service_view_only=false;has_target=false;observation_origin=false;history_origin=false;
         service_clear();
@@ -1799,34 +1810,96 @@ static void update_live_track(){
         }
     }
 }
+static void free_waypoint_render(WaypointRender*& points){
+    if(points){encryption::clear(points,gps_waypoint_visible_limit*sizeof(WaypointRender));tw_memory::release(MemoryOwner::Maps,points,gps_waypoint_visible_limit*sizeof(WaypointRender));points=nullptr;}
+}
+static void discard_waypoint_result(){
+    if(waypoint_pending&&waypoint_done.load(std::memory_order_acquire)){
+        free_waypoint_render(waypoint_staging);waypoint_staging_count=0;waypoint_pending=false;
+    }
+}
 static void clear_waypoint_layer(){
-    if(waypoint_overlay){encryption::clear(waypoint_overlay,gps_waypoint_visible_limit*sizeof(WaypointRender));tw_memory::release(MemoryOwner::Maps,waypoint_overlay,gps_waypoint_visible_limit*sizeof(WaypointRender));waypoint_overlay=nullptr;}
+    waypoint_token.fetch_add(1);discard_waypoint_result();
+    free_waypoint_render(waypoint_overlay);
     if(!waypoint_loaded&&!waypoint_count)return;waypoint_count=0;waypoint_loaded=false;if(overlay_layer)lv_obj_invalidate(overlay_layer);
+}
+static bool waypoint_current(const WaypointLoadJob& job){
+    const auto sd=storage_stats();return job.token==waypoint_token.load()&&sd.accepting&&sd.media_generation==job.media&&
+        job.epoch==vault::session_epoch()&&job.revision==waypoints::revision()&&job.source==maps::map_source_revision()&&tool_policy_enabled("tool:gps/waypoints");
+}
+static bool waypoint_load_work(const char*,const void* payload,size_t size){
+    if(size!=sizeof(WaypointLoadJob))return false;const auto& job=*static_cast<const WaypointLoadJob*>(payload);
+    waypoint_worker_token=job.token;
+    if(!waypoint_current(job))return false;
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Load waypoint collections");
+    bool ok=true;waypoints::Group* data=nullptr;
+    auto append=[&](const char* group,bool live){
+        if(!ok||!waypoint_current(job)||waypoint_staging_count>=gps_waypoint_visible_limit)return;
+        if(!live&&*job.active&&!strcmp(group,job.active))return;
+        if(!data){data=waypoints::allocate();if(!data){ok=false;return;}}
+        crash_stage(CrashLane::Storage,"Read waypoint group");
+        if(waypoints::read(group,*data)==vault::Result::Ok&&data->count&&waypoint_current(job)){
+            if(!waypoint_staging)waypoint_staging=static_cast<WaypointRender*>(tw_memory::allocate(MemoryOwner::Maps,gps_waypoint_visible_limit*sizeof(WaypointRender)));
+            if(!waypoint_staging){ok=false;return;}
+            for(unsigned i=0;i<data->count&&waypoint_staging_count<gps_waypoint_visible_limit;++i){const auto& p=data->points[i];auto& dst=waypoint_staging[waypoint_staging_count++];strcpy(dst.name,p.name);auto projected=map_geometry::project({p.lat,p.lon},0);dst.x=projected.x;dst.y=projected.y;dst.live=live;}
+        }
+    };
+    if(job.live&&*job.active)append(job.active,true);
+    if(job.saved&&ok){
+        if(maps::collection_selected(job.scope,waypoint_group_root)){
+            auto* list=waypoints::allocate_page();if(!list)ok=false;
+            else{
+                for(unsigned page=0;page<=1024&&ok&&waypoint_current(job)&&waypoint_staging_count<gps_waypoint_visible_limit;++page){
+                    crash_stage(CrashLane::Storage,"List saved waypoint groups");
+                    // The editor's virtual Default has no geometry until a
+                    // committed or legacy file actually exists.
+                    if(waypoints::list(page,*list,false)!=vault::Result::Ok){ok=false;break;}
+                    for(unsigned i=0;i<list->count&&ok&&waypoint_current(job);++i)append(list->names[i],false);
+                    if(!list->more)break;
+                }
+                waypoints::release_page(list);
+            }
+        }else for(unsigned i=0;i<maps::collection_count(job.scope)&&ok&&waypoint_current(job);++i){char group[waypoint_group_name_capacity];if(waypoints::from_path(maps::collection_path(job.scope,i),group,sizeof(group)))append(group,false);}
+    }
+    waypoints::release(data);return ok&&waypoint_current(job);
+}
+static void waypoint_load_complete(bool ok){
+    ok=ok&&waypoint_worker_token==waypoint_token.load();
+    if(!ok){free_waypoint_render(waypoint_staging);waypoint_staging_count=0;}
+    waypoint_ok=ok;waypoint_done.store(true,std::memory_order_release);
 }
 static void update_waypoint_layer(){
     const auto sd=storage_stats();
     if(crash_maps_blocked()||(!show_waypoints&&!show_live_waypoints)||!tool_policy_enabled("tool:gps/waypoints")||!sd.accepting||power_screen_off()||power_screen_locked()){clear_waypoint_layer();return;}
     if(opening_map||scoped_metadata_wait)return;
     const char* active=waypoints::active();const auto epoch=vault::session_epoch(),revision=waypoints::revision(),source=maps::map_source_revision();
-    if(waypoint_loaded&&waypoint_epoch==epoch&&waypoint_media==sd.media_generation&&waypoint_revision==revision&&waypoint_source_revision==source)return;
-    clear_waypoint_layer();waypoint_epoch=epoch;waypoint_media=sd.media_generation;waypoint_revision=revision;waypoint_source_revision=source;
-    maps::Scope scope;maps::load_scope(scope);bool all=maps::collection_selected(scope,waypoint_group_root);
-    auto append=[&](const char* group,bool live){
-        if(waypoint_count>=gps_waypoint_visible_limit)return;
-        if(!live&&*active&&!strcmp(group,active))return;
-        auto* data=waypoints::allocate();if(!data)return;
-        if(waypoints::read(group,*data)==vault::Result::Ok&&data->count){
-            if(!waypoint_overlay)waypoint_overlay=static_cast<WaypointRender*>(tw_memory::allocate(MemoryOwner::Maps,gps_waypoint_visible_limit*sizeof(WaypointRender)));
-            if(waypoint_overlay)for(unsigned i=0;i<data->count&&waypoint_count<gps_waypoint_visible_limit;++i){const auto& p=data->points[i];auto& dst=waypoint_overlay[waypoint_count++];strcpy(dst.name,p.name);auto projected=map_geometry::project({p.lat,p.lon},0);dst.x=projected.x;dst.y=projected.y;dst.live=live;}
-        }waypoints::release(data);
-    };
-    if(show_live_waypoints&&*active)append(active,true);
-    if(show_waypoints){if(all){for(unsigned page=0;page<=1024&&waypoint_count<gps_waypoint_visible_limit;++page){waypoints::Page list;if(waypoints::list(page,list)!=vault::Result::Ok)break;for(unsigned i=0;i<list.count;++i)append(list.names[i],false);if(!list.more)break;}}
-        else for(unsigned i=0;i<maps::collection_count(scope);++i){char group[waypoint_group_name_capacity];if(waypoints::from_path(maps::collection_path(scope,i),group,sizeof(group)))append(group,false);}}
-    waypoint_loaded=true;if(overlay_layer)lv_obj_invalidate(overlay_layer);
+    const bool same=waypoint_epoch==epoch&&waypoint_media==sd.media_generation&&waypoint_revision==revision&&waypoint_source_revision==source;
+    if(!same)clear_waypoint_layer();
+    if(waypoint_pending){
+        if(!waypoint_done.load(std::memory_order_acquire))return;
+        if(same&&waypoint_ok&&waypoint_submitted==waypoint_token.load()){
+            free_waypoint_render(waypoint_overlay);waypoint_overlay=waypoint_staging;waypoint_staging=nullptr;
+            waypoint_count=waypoint_staging_count;waypoint_loaded=true;if(overlay_layer)lv_obj_invalidate(overlay_layer);
+        }else waypoint_retry_at=millis()+1000;
+        discard_waypoint_result();
+    }
+    if(waypoint_loaded&&same)return;
+    if(waypoint_retry_at&&int32_t(millis()-waypoint_retry_at)<0)return;
+    waypoint_epoch=epoch;waypoint_media=sd.media_generation;waypoint_revision=revision;waypoint_source_revision=source;
+    auto* memory=storage_allocate(sizeof(WaypointLoadJob));if(!memory){waypoint_retry_at=millis()+1000;return;}
+    auto* job=new(memory) WaypointLoadJob;maps::load_scope(job->scope);
+    std::snprintf(job->active,sizeof(job->active),"%s",active);job->saved=show_waypoints;job->live=show_live_waypoints;
+    bool selected=false;if(job->saved)for(unsigned i=0;i<maps::collection_count(job->scope);++i)selected|=maps::in_folder(maps::collection_path(job->scope,i),waypoint_group_root);
+    if(!selected&&(!job->live||!*job->active)){std::free(job);waypoint_loaded=true;return;}
+    job->token=waypoint_token.load();job->epoch=epoch;job->media=sd.media_generation;job->revision=revision;job->source=source;
+    waypoint_submitted=job->token;waypoint_pending=true;waypoint_done.store(false,std::memory_order_relaxed);
+    if(!storage_submit_owned_completion("/maps/mapsdata/Waypoints",job,sizeof(*job),waypoint_load_work,sd.media_generation,waypoint_load_complete,StoragePriority::Background)){
+        waypoint_pending=false;waypoint_retry_at=millis()+1000;
+    }
 }
 static void open_layers(){
     modal_begin("LAYERS");
+    if(maps::overlay_recovery_paused())modal_label("Saved overlay scan paused in Diagnostics / Maps recovery.");
     if(waypoint_count>=gps_waypoint_visible_limit)modal_label("Waypoint display at 512-point capacity.");
     waypoints_draft=show_waypoints;live_waypoints_draft=show_live_waypoints;tracks_draft=show_tracks;
     auto* tracks=layer_choice(map_modal,"Tracks",tracks_draft);lv_obj_add_event_cb(tracks,[](lv_event_t* e){tracks_draft=!tracks_draft;paint_choice(static_cast<lv_obj_t*>(lv_event_get_target(e)),tracks_draft);},LV_EVENT_CLICKED,nullptr);
@@ -2343,7 +2416,7 @@ void map_screen_history(double lat,double lon){
 
 void map_screen_secondary_rebind(){if(secondary_screen&&!power_screen_locked()&&!power_screen_off())secondary_screen=lv_screen_active();}
 void map_screen_manager_return(bool applied){
-    if(applied)load_map_ui();
+    if(applied){clear_waypoint_layer();load_map_ui();}
     bool resume=secondary_valid();secondary_screen=nullptr;
     if(!resume){map_screen_stop();has_target=false;}
     if(gps_origin||map_gps_requested)gps_manager_acquire(GpsClient::Map);

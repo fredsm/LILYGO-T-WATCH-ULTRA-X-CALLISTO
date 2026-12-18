@@ -3,6 +3,7 @@
 #include "storage_manager.h"
 #include "crash_history.h"
 #include <SD.h>
+#include <Preferences.h>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -19,23 +20,33 @@ void release_scene(OverlayScene* scene){
 std::atomic<uint32_t> revision{1};
 std::atomic<bool> done{false};
 bool pending=false,ok=false;
+bool recovery_loaded=false,recovery_paused=false;
 uint32_t submitted=0,generation=0;
-struct Job{Scope scope;uint32_t revision;bool configured=false;};
+struct Job{Scope scope;uint32_t revision,media;};
+uint32_t worker_revision=0,worker_media=0;
+bool scan_continue(){const auto sd=storage_stats();return revision.load()==worker_revision&&sd.accepting&&sd.media_generation==worker_media;}
 bool work(const char*,const void* payload,size_t size){
     if(size!=sizeof(Job))return false;
     auto& job=*static_cast<const Job*>(payload);
-    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Scan overlay collections");
+    worker_revision=job.revision;worker_media=job.media;
+    if(!scan_continue())return false;
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Allocate overlay catalog");
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
-    auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));
     GpxData* data=nullptr;
-    if(!catalog||!rules){std::free(catalog);std::free(rules);return false;}
-    new(catalog) ScopedCatalog{};new(rules) LayerRules{};
+    if(!catalog)return false;new(catalog) ScopedCatalog;
+    crash_stage(CrashLane::Storage,"Enumerate overlay folders");
     bool scanned=false;{StorageAccess lease;if(lease){
-        if(job.configured)scan_scope(job.scope,*catalog,false);
-        // No configured collection means no overlay discovery.
+        scan_scope(job.scope,*catalog,false,scan_continue);
+        // Missing/removed collections may return a partial or empty catalog.
         scanned=true;
     }}
+    if(!scanned||!scan_continue()){std::free(catalog);return false;}
+    if(!catalog->count){std::free(catalog);return true;}
+    crash_stage(CrashLane::Storage,"Load overlay layer settings");
+    auto* rules=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));
+    if(!rules){std::free(catalog);return false;}new(rules) LayerRules;
     load_layer_rules(*rules);
+    crash_stage(CrashLane::Storage,"Filter overlay catalog");
     // Compact the existing scan in place before allocating the menu snapshot.
     unsigned count=0;
     for(unsigned i=0;i<catalog->count;++i){
@@ -47,11 +58,12 @@ bool work(const char*,const void* payload,size_t size){
         catalog->layers[count++]=file;
     }
     catalog->count=count;
-    if(!count){std::free(rules);std::free(catalog);return scanned&&job.revision==revision.load();}
-    if(!scanned||job.revision!=revision.load()){std::free(rules);std::free(catalog);return false;}
+    if(!count){std::free(rules);std::free(catalog);return scan_continue();}
+    if(!scan_continue()){std::free(rules);std::free(catalog);return false;}
+    crash_stage(CrashLane::Storage,"Allocate overlay geometry");
     auto* memory=storage_allocate(sizeof(OverlayScene));
     if(!memory){std::free(rules);std::free(catalog);return false;}
-    staging=new(memory) OverlayScene{};
+    staging=new(memory) OverlayScene;
     staging->truncated=catalog->truncated||catalog->missing;
     staging->choices=static_cast<OverlayFile*>(storage_allocate(count*sizeof(OverlayFile)));
     if(!staging->choices){std::free(rules);std::free(catalog);return false;}
@@ -63,13 +75,13 @@ bool work(const char*,const void* payload,size_t size){
         choice->enabled=layer_rule(*rules,file.path).enabled;
         choice->tiled=file.kind==LayerKind::Archive;
     }
-    data=static_cast<GpxData*>(storage_allocate(sizeof(GpxData)));if(!data){std::free(rules);std::free(catalog);return false;}new(data) GpxData{};
     if(scanned){
         // Primary folder first; catalog order is stable inside each group.
         for(unsigned pass=0;pass<2;++pass)for(unsigned i=0;i<catalog->count;++i){
-            if(job.revision!=revision.load())goto finish;
+            if(!scan_continue())goto finish;
             auto& l=catalog->layers[i];
             if(l.kind==LayerKind::Archive||l.primary!=(pass==0)||!staging->choices[i].enabled)continue;
+            if(!data){data=static_cast<GpxData*>(storage_allocate(sizeof(GpxData)));if(!data){std::free(rules);std::free(catalog);return false;}new(data) GpxData;}
             unsigned remaining=overlay_point_budget-staging->count;
             if(!remaining){staging->truncated=true;continue;}
             data->points=staging->points+staging->count;data->capacity=remaining<route_point_limit?remaining:route_point_limit;
@@ -84,11 +96,20 @@ bool work(const char*,const void* payload,size_t size){
     }
 finish:
     std::free(data);std::free(rules);std::free(catalog);
-    return scanned&&job.revision==revision.load();
+    return scanned&&scan_continue();
 }
 void complete(bool success){ok=success;done.store(true,std::memory_order_release);}
 }
 bool overlay_pending(){return pending;}
+bool overlay_recovery_paused(){
+    if(!recovery_loaded){Preferences p;if(p.begin("map-recovery",true)){recovery_paused=p.getBool("overlay-pause",false);p.end();}recovery_loaded=true;}
+    return recovery_paused;
+}
+bool overlay_set_recovery_paused(bool paused){
+    Preferences p;if(!p.begin("map-recovery",false))return false;
+    bool saved=p.putBool("overlay-pause",paused)>0;p.end();if(!saved)return false;
+    recovery_loaded=true;recovery_paused=paused;overlay_cancel();return true;
+}
 bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count){
     const auto stats=storage_stats();
     if(!published||pending||!enabled||published->serial!=serial||published->choice_count!=count||
@@ -111,10 +132,10 @@ bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count)
     std::free(draft);return success;
 }
 bool overlay_request(uint32_t gen){
-    if(pending)return false;
-    Scope selected;if(!load_scope(selected)||!collection_count(selected))return false;
+    if(pending||overlay_recovery_paused())return false;
     auto* mem=storage_allocate(sizeof(Job));if(!mem)return false;
-    auto* job=new(mem) Job{};job->scope=selected;job->configured=true;job->revision=revision.load();
+    auto* job=new(mem) Job;if(!load_scope(job->scope)||!collection_count(job->scope)){std::free(job);return false;}
+    job->revision=revision.load();job->media=gen;
     submitted=job->revision;generation=gen;pending=true;done.store(false,std::memory_order_relaxed);
     if(!storage_submit_owned_completion("/map",job,sizeof(Job),work,gen,complete)){pending=false;release_scene(staging);staging=nullptr;return false;}
     return true;

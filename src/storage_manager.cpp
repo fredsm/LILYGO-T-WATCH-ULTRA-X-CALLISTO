@@ -18,6 +18,7 @@
 #ifdef TWATCH_SIMULATOR
 #include <mutex>
 #include <string>
+#include <set>
 #include <thread>
 #else
 #include <esp_heap_caps.h>
@@ -410,6 +411,44 @@ bool storage_ensure_map_folders(){
     StorageAccess access;
     if(!access){CALLISTO_LOG(ToolId::Sd, Warning, InitRejected);return false;}
     return initialize_sd_folders_impl(true);
+}
+bool storage_visit_directory(const char* path,StorageDirectoryVisitor visitor,void* context){
+    if(!path||path[0]!='/'||strlen(path)>255||!visitor)return false;
+    StorageAccess access;if(!access)return false;
+#ifdef TWATCH_SIMULATOR
+    if(!sim::hardware.sd_ready)return false;
+    const std::string prefix=std::string(path)+"/";
+    bool found=!strcmp(path,"/map")||sim_sd_dirs.count(path);
+    std::set<std::string> seen;
+    auto add=[&](const std::string& p,bool directory){
+        if(p.compare(0,prefix.size(),prefix)||p.size()<=prefix.size())return true;
+        found=true;auto rest=p.substr(prefix.size());auto slash=rest.find('/');
+        if(slash!=rest.npos){rest.resize(slash);directory=true;}
+        return !seen.insert(rest).second||visitor(rest.c_str(),directory,context);
+    };
+    for(const auto& d:sim_sd_dirs)if(!add(d,true))return found;
+    for(const auto& f:sim_sd_files)if(!add(f.first,false))return found;
+    return found;
+#else
+    // Use the already-mounted drive, as in ensure_folder(). FatFs directory
+    // enumeration needs no VFS File allocation or open of an unrelated child.
+    const auto drive=SdDriveAccess::drive(SD);if(drive>=FF_VOLUMES||drive>9)return false;
+    // UTF-8 FILINFO plus the qualified path can be over 1 KiB. Keep both
+    // out of the small UI/storage stacks; FatFs owns its internal LFN buffer.
+    struct Scratch {char qualified[2+255+1];FF_DIR dir;FILINFO info;};
+    auto* mem=storage_allocate(sizeof(Scratch));if(!mem)return false;
+    auto* scratch=new(mem) Scratch{};
+    scratch->qualified[0]=char('0'+drive);scratch->qualified[1]=':';strcpy(scratch->qualified+2,path);
+    if(f_opendir(&scratch->dir,scratch->qualified)!=FR_OK){free(scratch);return false;}
+    FRESULT result=FR_OK;
+    for(;;){
+        result=f_readdir(&scratch->dir,&scratch->info);
+        if(result!=FR_OK||!scratch->info.fname[0])break;
+        if(!visitor(scratch->info.fname,(scratch->info.fattrib&AM_DIR)!=0,context))break;
+    }
+    const auto close_result=f_closedir(&scratch->dir);free(scratch);
+    return result==FR_OK&&close_result==FR_OK;
+#endif
 }
 void* storage_allocate(size_t bytes){
     void* p=nullptr;

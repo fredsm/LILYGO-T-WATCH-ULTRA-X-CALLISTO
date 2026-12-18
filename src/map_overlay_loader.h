@@ -21,6 +21,10 @@ bool overlay_poll();
 void overlay_cancel();
 const OverlayScene* overlay_scene();
 bool overlay_pending();
+// UI-only persistent recovery switch. Does not modify collection settings,
+// recordings, live tracking or the basemap tile index.
+bool overlay_recovery_paused();
+bool overlay_set_recovery_paused(bool paused);
 // UI task. Draft order must match the currently published scene.
 bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count);
 }

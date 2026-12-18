@@ -9,6 +9,8 @@
 #include "../../src/power_manager.h"
 #include "../../src/motion_wake.h"
 #include "../../src/map_search_builder.h"
+#include "../../src/map_scope.h"
+#include "../../src/waypoint_groups.h"
 #include "../../src/storage_manager.h"
 #include "../../src/track_logger.h"
 #include "Preferences.h"
@@ -162,5 +164,13 @@ int main(){
     for(unsigned i=0;i<40&&maps::search_build_running();++i)pump();
     CHECK(power_screen_off()&&maps::search_build_progress().phase==maps::SearchBuildPhase::Complete);
     screenon();power_set_save_enabled(false);CHECK(map_screen_is_active());
+    // The empty Waypoints root must be safe to select, reopen and leave while
+    // its bounded collection job runs; no virtual group is decoded.
+    sim::show_home();pump();maps::Scope waypoint_scope;maps::clear_collections(waypoint_scope);
+    CHECK(maps::set_collection(waypoint_scope,waypoint_group_root,true));
+    static maps::LayerRules waypoint_rules;CHECK(maps::save_map_settings(waypoint_scope,waypoint_rules));
+    map_screen_show_gps();pump();CHECK(map_screen_is_active());
+    sim::show_home();pump();map_screen_show_gps();pump();CHECK(map_screen_is_active());
+    sim::show_home();pump();CHECK(!map_screen_is_active()&&storage_stats().local_users==0);
     return 0;
 }

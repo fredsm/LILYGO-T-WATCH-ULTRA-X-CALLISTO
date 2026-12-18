@@ -20,9 +20,14 @@ int main(){
     using namespace secure_storage;
     lv_init();sim::hardware.sd_ready=true;storage_init(true);
     assert(encryption::init());vault::init();
+    // An empty editor still offers Default, but a Maps collection has no
+    // physical geometry to read until a legacy or committed group exists.
+    {auto* page=waypoints::allocate_page();assert(page);assert(waypoints::list(0,*page,false)==Result::Ok&&page->count==0);
+     assert(waypoints::list(0,*page)==Result::Ok&&page->count==1&&!strcmp(page->names[0],"Default"));waypoints::release_page(page);}
     std::string out;const char* data="Private waypoint,35.1,-80.2\n";const char* ordinary="ordinary capture";
     // A fully locked, unconfigured Vault cannot impede ordinary reads/writes.
     assert(write(Dataset::Waypoints,data,strlen(data))==Result::Ok);
+    {auto* page=waypoints::allocate_page();assert(page);assert(waypoints::list(0,*page,false)==Result::Ok&&page->count==1&&!strcmp(page->names[0],"Default"));waypoints::release_page(page);}
     assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
     assert(*sim_sd_files[path(Dataset::Waypoints)]==data);
     assert(create("a test master passphrase")==Result::Ok);

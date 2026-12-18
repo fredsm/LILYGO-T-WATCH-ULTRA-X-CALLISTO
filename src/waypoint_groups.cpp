@@ -52,21 +52,19 @@ void release_page(Page* p){if(p){encryption::clear(p,sizeof(*p));tw_memory::rele
 bool valid_name(const char* n){if(!n||!*n||strlen(n)>=waypoint_group_name_capacity||*n=='.')return false;size_t l=strlen(n);if(n[l-1]==' '||n[l-1]=='.')return false;for(;*n;++n)if(static_cast<unsigned char>(*n)<32||static_cast<unsigned char>(*n)==127||strchr("/\\:*?\"<>|",*n))return false;return true;}
 bool path(const char* group,char* out,size_t capacity){if(!valid_name(group))return false;int n=snprintf(out,capacity,"%s/%s.csv",waypoint_group_root,group);return n>0&&size_t(n)<capacity;}
 bool from_path(const char* file,char* out,size_t capacity){size_t p=strlen(waypoint_group_root);if(!file||strncmp(file,waypoint_group_root,p)||file[p]!='/')return false;auto* n=file+p+1;size_t l=strlen(n);if(l<5||l-4>=capacity||strcmp(n+l-4,".csv"))return false;memcpy(out,n,l-4);out[l-4]=0;return valid_name(out);}
-Result list(unsigned page,Page& out){
-    out=Page{};if(!enabled())return Result::Denied;StorageAccess access;if(!access)return Result::Io;if(page>2049)return Result::Limit;
+Result list(unsigned page,Page& out,bool include_virtual_default){
+    out.count=0;out.more=false;memset(out.names,0,sizeof(out.names));if(!enabled())return Result::Denied;StorageAccess access;if(!access)return Result::Io;if(page>2049)return Result::Limit;
     unsigned skip=page*12;auto append=[&](const char* n){if(skip){--skip;return;}if(out.count==12){out.more=true;return;}strcpy(out.names[out.count++],n);};
     // Default is a virtual empty/legacy group until its first successful save.
-    append("Default");auto add=[&](const char* file){char name[waypoint_group_name_capacity];
+    if(include_virtual_default||SD.exists("/maps/mapsdata/Waypoints/Default.csv")||SD.exists("/maps/mapsdata/Waypoints/Default.csv.secure-old")||SD.exists(legacy))append("Default");
+    auto add=[&](const char* file){char name[waypoint_group_name_capacity];
         if(from_path(file,name,sizeof(name))){if(!same(name,"Default"))append(name);return;}
         constexpr char suffix[]=".secure-old";size_t n=strlen(file);if(n<=sizeof(suffix)-1||strcmp(file+n-sizeof(suffix)+1,suffix))return;
         char canonical[128];n-=sizeof(suffix)-1;if(n>=sizeof(canonical))return;memcpy(canonical,file,n);canonical[n]=0;
         if(!SD.exists(canonical)&&from_path(canonical,name,sizeof(name))&&!same(name,"Default"))append(name);
     };
-#ifdef TWATCH_SIMULATOR
-    for(const auto& f:sim_sd_files)add(f.first.c_str());
-#else
-    auto dir=SD.open(waypoint_group_root,FILE_READ);if(dir){for(auto f=dir.openNextFile();f;f=dir.openNextFile()){if(!f.isDirectory()){const char* n=f.name();auto* slash=strrchr(n,'/');char full[128];snprintf(full,sizeof(full),"%s/%s",waypoint_group_root,slash?slash+1:n);add(full);}f.close();}dir.close();}
-#endif
+    auto visit=[&](const char* name,bool directory){if(!directory&&name){char full[128];int n=snprintf(full,sizeof(full),"%s/%s",waypoint_group_root,name);if(n>0&&size_t(n)<sizeof(full))add(full);}return !out.more;};
+    if(!storage_visit_directory(waypoint_group_root,[](const char* name,bool directory,void* ctx){return (*static_cast<decltype(visit)*>(ctx))(name,directory);},&visit)&&SD.exists(waypoint_group_root))return Result::Io;
     return Result::Ok;
 }
 Result read(const char* name,Group& g){
