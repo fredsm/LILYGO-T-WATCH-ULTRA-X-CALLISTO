@@ -15,7 +15,7 @@ void metadata(SpatialIndex& out){
 }
 }
 bool build_active_index(const Scope& s,const LayerRules* rules,const LibraryIndex& library,SpatialIndex& out){
-    out.count=0;out.buckets_ready=false;out.truncated=library.truncated;out.missing=false;out.metadata=Metadata{};
+    out.count=0;out.legacy_zoom_levels=0;out.buckets_ready=false;out.truncated=library.truncated;out.missing=false;out.metadata=Metadata{};
     if(!valid_scope(s)||library.count>library_limit)return false;
     for(unsigned i=0;i<library.count;++i){
         const auto& e=library.entries[i];if(!selected(s,e.pack.path)||e.kind!=LayerKind::Archive||e.status!=LibraryStatus::Compatible)continue;

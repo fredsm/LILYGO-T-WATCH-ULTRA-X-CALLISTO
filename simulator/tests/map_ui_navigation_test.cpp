@@ -3,6 +3,7 @@
 #endif
 #include "../../src/map_screen.h"
 #include "../../src/map_menu_art.h"
+#include "../../src/map_menu_navigation.h"
 #include "../../src/map_vector_renderer.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
@@ -37,7 +38,7 @@ static lv_obj_t* control_at(int x,int y){
         lv_area_t a;lv_obj_get_coords(o,&a);if(x>=a.x1&&x<=a.x2&&y>=a.y1&&y<=a.y2)return o;
     }return nullptr;
 }
-static bool menu(){auto* b=control_at(maps::menu_art::x+20,maps::menu_art::y+20);if(!b)return false;lv_obj_send_event(b,LV_EVENT_CLICKED,nullptr);pump();return label(lv_screen_active(),"MAPS MENU");}
+static bool menu(){if(label(lv_screen_active(),"MAPS MENU"))return true;auto* b=control_at(maps::menu_art::x+20,maps::menu_art::y+20);if(!b)return false;lv_obj_send_event(b,LV_EVENT_CLICKED,nullptr);pump();return label(lv_screen_active(),"MAPS MENU");}
 static bool dropdown_colors(lv_obj_t* d){
     if(!d||!lv_obj_check_type(d,&lv_dropdown_class))return false;
     const auto text=lv_color_to_u32(lv_color_hex(0xF1F6FA)),bg=lv_color_to_u32(lv_color_hex(0x152B39));
@@ -50,6 +51,13 @@ static bool dropdown_colors(lv_obj_t* d){
     lv_dropdown_close(d);pump();return ok;
 }
 int main(){
+    maps::MenuTrail trail;using maps::MenuPage;
+    trail.enter(MenuPage::Location);trail.enter(MenuPage::Car);
+    CHECK(trail.back()==MenuPage::Location);
+    trail.enter(MenuPage::WaypointGroups);trail.enter(MenuPage::WaypointSession);trail.enter(MenuPage::WaypointName);
+    CHECK(trail.back()==MenuPage::WaypointSession&&trail.back()==MenuPage::WaypointGroups);
+    trail.enter(MenuPage::WaypointGroups);CHECK(trail.back()==MenuPage::Location);
+    CHECK(trail.back()==MenuPage::None);
     lv_init();auto* d=lv_display_create(410,502);static std::array<uint16_t,410*32> buf{};
     lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,buf.data(),nullptr,sizeof(buf),LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
@@ -73,7 +81,10 @@ int main(){
     power_set_save_enabled(true);screenoff();CHECK(power_motion_wake(lv_tick_get())&&!power_motion_glance()&&lv_screen_active()==map);
     power_set_save_enabled(false);
     pump();
-    CHECK(menu());CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
+    CHECK(menu());
+    {auto* back=label(lv_screen_active(),LV_SYMBOL_LEFT " Back");auto* cancel=label(lv_screen_active(),"Cancel");auto* search=label(lv_screen_active(),"Search");CHECK(back&&cancel&&search);
+     lv_obj_update_layout(lv_screen_active());lv_area_t a,b;lv_obj_get_coords(back,&a);lv_obj_get_coords(cancel,&b);CHECK(a.y2<b.y1&&b.x1+b.x2>=405&&b.x1+b.x2<=415);}
+    CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
     CHECK(click("Layers")&&label(lv_screen_active(),"LAYERS"));
     CHECK(label(lv_screen_active(),"Live Tracker"));
     // All four choices remain accessible, in order, even while idle.
@@ -91,8 +102,8 @@ int main(){
     CHECK(menu()&&click("Layers")&&click("Live Tracker")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("live-track",false));p.end();}
     CHECK(menu()&&click("Layers"));track_logger_stop();pump();CHECK(label(lv_screen_active(),"Live Tracker"));
-    CHECK(click("Buildings")&&click("Cancel"));
-    CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();
+    CHECK(click("Buildings")&&click("Cancel")&&label(lv_screen_active(),"MAPS MENU"));
+    CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"MAPS MENU"));
     CHECK(maps::vector_groups()==maps::AllVectorGroups);
     CHECK(menu()&&click("Layers")&&click("Saved Waypoints")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("waypoints",true));p.end();}
@@ -116,17 +127,22 @@ int main(){
     CHECK(map_screen_pinch(true,{120,230},{280,230}));
     CHECK(!map_screen_pinch(false,{},{}));
     CHECK(menu());CHECK(!map_screen_pinch(true,{120,230},{280,230}));auto* toggle=control_at(maps::menu_art::x+20,maps::menu_art::y+20);CHECK(toggle);lv_obj_send_event(toggle,LV_EVENT_CLICKED,nullptr);pump();CHECK(!label(lv_screen_active(),"MAPS MENU"));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: OFF"));
-    CHECK(label(lv_screen_active(),"Zoom slider: ON"));CHECK(map_screen_gps_back());pump();
+    CHECK(label(lv_screen_active(),"Zoom slider: ON"));CHECK(click(LV_SYMBOL_LEFT " Back")&&label(lv_screen_active(),"MAPS MENU"));
     CHECK(control_at(378,191));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: ON"));CHECK(map_screen_gps_back());pump();CHECK(!control_at(378,191));
     CHECK(menu()&&click("Route")&&label(lv_screen_active(),"Routing Settings"));
     CHECK(label(lv_screen_active(),"Saved Routes")&&label(lv_screen_active(),"Trails"));
     CHECK(click("Trails")&&label(lv_screen_active(),"TRAILS"));
-    CHECK(map_screen_gps_back());pump();CHECK(menu()&&click("Route"));
+    CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"ROUTE"));
     CHECK(click("Routing Settings")&&label(lv_screen_active(),"ROUTING SETTINGS"));
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"ROUTE"));
-    CHECK(map_screen_gps_back());pump();CHECK(menu()&&click("Destination")&&click("Pick on map"));
-    CHECK(label(lv_screen_active(),"Tap destination • Back cancels"));CHECK(map_screen_gps_back());pump();CHECK(menu());
-    CHECK(click("Destination")&&click("Pin map center"));CHECK(!label(lv_screen_active(),"Search"));
+    CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"MAPS MENU"));CHECK(menu()&&click("Destination")&&click("Pick on map"));
+    CHECK(label(lv_screen_active(),"Tap destination • Back cancels"));CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"DESTINATION"));
+    CHECK(click("Pin map center"));CHECK(!label(lv_screen_active(),"Search"));
+    CHECK(menu()&&click("Destination")&&click("Save destination"));
+    for(unsigned i=0;i<12&&!map_screen_is_active();++i){pump();CHECK(map_screen_gps_back());}
+    pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"DESTINATION"));
+    CHECK(click("Cancel")&&label(lv_screen_active(),"MAPS MENU"));
+    CHECK(click("Cancel")&&!label(lv_screen_active(),"MAPS MENU"));
     CHECK(control_at(262,125)&&control_at(148,125));
     CHECK(click("Route")&&label(lv_screen_active(),"Calculate from GPS"));
     CHECK(label(lv_screen_active(),"Offline routes need a road graph (.rg2) in /maps/index/routing. PMTiles display the map."));
@@ -134,6 +150,10 @@ int main(){
     CHECK(click("Cancel")&&map_screen_is_active()&&label(lv_screen_active(),"Search"));
     CHECK(!control_at(262,125)&&!control_at(148,125));
     CHECK(menu()&&click("Destination")&&click("Pin map center"));
+    CHECK(menu()&&click("Destination")&&click("Enter coordinates"));
+    CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"DESTINATION"));
+    CHECK(click("Cancel")&&label(lv_screen_active(),"MAPS MENU"));
+    CHECK(click("Cancel")&&!label(lv_screen_active(),"MAPS MENU"));
     CHECK(menu()&&click("Destination")&&click("Clear destination"));CHECK(label(lv_screen_active(),"Search"));
     CHECK(menu()&&click("Search"));CHECK(!map_screen_is_active());CHECK(map_screen_gps_back());pump();
     lv_obj_t* source_filter=nullptr;
@@ -145,7 +165,10 @@ int main(){
     CHECK(source_filter&&lv_dropdown_get_selected(source_filter)==0);
     CHECK(dropdown_colors(source_filter));
     CHECK(!std::strcmp(lv_dropdown_get_options(source_filter),"All sources\nPersonal\nMap data\nImported\nOnline only"));
-    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
+    CHECK(click("Saved Places manager"));
+    for(unsigned i=0;i<12&&!label(lv_screen_active(),"Saved Places manager");++i){pump();CHECK(map_screen_gps_back());}
+    pump();CHECK(label(lv_screen_active(),"Saved Places manager"));
+    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"MAPS MENU"));
     CHECK(menu()&&click("Map Manager"));
     CHECK(label(lv_screen_active(),"Map Profiles")&&label(lv_screen_active(),"Map Collections"));
     CHECK(label(lv_screen_active(),"Download Map Data")&&label(lv_screen_active(),"Index Manager"));
@@ -162,7 +185,7 @@ int main(){
     CHECK(click("Cancel provider edits")&&click("Search Provider")&&label(lv_screen_active(),"Edit search endpoint"));
     CHECK(map_screen_gps_back());pump();CHECK(click("Routing Provider")&&label(lv_screen_active(),"Edit routing endpoint"));
     CHECK(click("Back to Providers")&&click("Back to Map Manager"));
-    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
+    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"MAPS MENU"));
     sim::show_home();pump();CHECK(!map_screen_is_active());map_screen_show_gps();pump();CHECK(menu());CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
     // Even with no queued SD job between committed steps, the background
     // index builder must prevent CPU sleep and finish with the display off.

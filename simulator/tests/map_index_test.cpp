@@ -35,6 +35,18 @@ int main(){
         CHECK(order[0]==unsigned(z<6?2:z<9?1:0));
     }
     CHECK(!zoom_candidate_count(active,16));
+    // Highest location zoom is determined by the published pack bounds,
+    // without opening archives or scanning tile directories.
+    for(unsigned i=0;i<3;++i){auto& p=active.packs[i];p.bounded=true;p.south=33;p.north=37;p.west=-85;p.east=-75;}
+    active.packs[1].west=-125;active.packs[1].east=-65;
+    active.packs[2].bounded=false;
+    CHECK(location_zoom_mask(active,{35,-80})&(1u<<15));
+    CHECK(!(location_zoom_mask(active,{40,-100})&(1u<<15)));
+    CHECK(location_zoom_mask(active,{0,0})&(1u<<5));
+    active.packs[0].west=170;active.packs[0].east=-170;
+    CHECK(location_zoom_mask(active,{35,-179})&(1u<<15));
+    CHECK(!(location_zoom_mask(active,{35,0})&(1u<<15)));
+    active.legacy_zoom_levels=1u<<12;CHECK(location_zoom_mask(active,{0,0})&(1u<<12));
     auto f=SD.open(library_index_path,FILE_WRITE);CHECK(f);uint8_t broken=0;f.write(&broken,1);f.close();
     CHECK(!read_library_index(restored));
     CHECK(SD.remove(library_index_path));CHECK(!read_library_index(restored));

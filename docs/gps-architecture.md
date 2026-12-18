@@ -720,3 +720,28 @@ validation: stand still outdoors, walk then stop, drive then stop (passenger
 testing), pan/pinch/recenter, follow at several zooms, lose/reacquire GPS,
 switch internal/external sources, lock/wake and exit/re-enter Maps. Compare
 recorded GPX and power/memory diagnostics against the existing behavior.
+
+### Maps menu navigation and recenter
+
+Back and Cancel in Maps modal menus now return to the preceding menu using a
+bounded UI-owned trail. The hamburger remains a close-all toggle. Opening a
+secondary screen from a menu saves the trail only for the current validated
+Maps session; lock, screen-off, tool exit, media/Vault changes discard the
+return context. Canceling a direct Save Place returns to its originating menu.
+Search's Saved Places manager returns to the search form, retaining the query
+and filter but not stale search results. Successful map-picking/navigation
+still returns to the viewport.
+
+The first GPS recenter from a displaced viewport retains zoom. At an already
+centered GPS/last-known position, another press selects the highest available
+indexed zoom covering that coordinate. Legacy XYZ/remote sources have only
+advertised zoom ranges; PMTiles coverage is based on archive bounds, not a
+guarantee that every individual tile exists. No SD probe or additional network
+request is performed by the recenter decision itself.
+
+Hardware checks: repeat recenter at world/street zoom, with and without a live
+fix; verify the 90px slider does not overlap its buttons; exercise long-press
+location > Car > Cancel/Back, waypoint group/session/name > Back, Save Place
+> Cancel, Maps Menu > Layers/Settings/Destination/Route/Manager > Back,
+including lock/wake and saved profile changes. Confirm unsaved drafts are
+discarded and successful actions still return to the viewport.

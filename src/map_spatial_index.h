@@ -11,8 +11,18 @@ struct SpatialPack {
 };
 struct SpatialIndex {SpatialPack packs[scoped_limit];unsigned count=0;bool truncated=false,missing=false;Metadata metadata{};
     uint32_t zoom_bits[max_zoom+1][(scoped_limit+31)/32]{};
-    bool buckets_ready=false;
+    bool buckets_ready=false;uint32_t legacy_zoom_levels=0;
 };
+inline uint32_t location_zoom_mask(const SpatialIndex& index,map_geometry::Coordinate c){
+    uint32_t mask=index.legacy_zoom_levels;
+    for(unsigned i=0;i<index.count;++i){
+        const auto& p=index.packs[i];
+        if(p.bounded&&(c.lat<p.south||c.lat>p.north||
+            !(p.west<=p.east?(c.lon>=p.west&&c.lon<=p.east):(c.lon>=p.west||c.lon<=p.east))))continue;
+        for(int z=p.min_zoom;z<=p.max_zoom&&z<=max_zoom;++z)mask|=1u<<z;
+    }
+    return mask;
+}
 bool configure_pack(SpatialPack& pack,const LayerRule& rule,BasemapPreference pref);
 void prepare_zoom_buckets(SpatialIndex& index);
 unsigned zoom_candidate_count(const SpatialIndex& index,int zoom);

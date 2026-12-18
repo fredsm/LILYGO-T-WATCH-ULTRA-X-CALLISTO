@@ -316,6 +316,11 @@ bool scope_index_metadata(Metadata& out,uint32_t generation){
     collect_index();if(!index_ready||published_generation!=generation||published_revision!=scope_revision.load())return false;
     out=published_metadata;return true;
 }
+bool scope_index_zoom_at(map_geometry::Coordinate point,uint32_t generation,uint32_t& mask){
+    collect_index();
+    if(index_pending||!index_ready||!published_scoped||!spatial||published_generation!=generation||published_revision!=scope_revision.load())return false;
+    mask=location_zoom_mask(*spatial,point);return true;
+}
 bool scope_region_name(double lat,double lon,uint32_t generation,char* out,size_t capacity){
     if(!out||!capacity)return false;out[0]=0;collect_index();
     if(index_pending||!index_ready||!published_scoped||!spatial||published_generation!=generation||published_revision!=scope_revision.load())return false;

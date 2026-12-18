@@ -56,7 +56,7 @@ bool intersects_tile(const SpatialPack& p,TileKey key){
     TileBounds bounds{};return tile_bounds(key,bounds)&&intersects(p,key.z,bounds);
 }
 bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* rules,IndexContinue keep_going){
-    out.count=0;out.buckets_ready=false;out.metadata=Metadata{};out.truncated=false;out.missing=false;
+    out.count=0;out.legacy_zoom_levels=0;out.buckets_ready=false;out.metadata=Metadata{};out.truncated=false;out.missing=false;
     if(!collection_count(scope)){prepare_zoom_buckets(out);return true;}
     auto* memory=storage_allocate(sizeof(LibraryIndex));
     bool indexed=false;
@@ -105,7 +105,7 @@ bool build_spatial_index(const Scope& scope,SpatialIndex& out,const LayerRules* 
     bool root=!std::strcmp(scope.primary,"/map");
     for(unsigned i=0;i<scope.count;++i)root|=!std::strcmp(scope.additional[i],"/map");
     if(root&&allowed_type(scope.basemap,2)){
-        const auto legacy=legacy_png_provider().metadata();out.metadata.zoom_levels|=legacy.zoom_levels;
+        const auto legacy=legacy_png_provider().metadata();out.legacy_zoom_levels=legacy.zoom_levels;out.metadata.zoom_levels|=legacy.zoom_levels;
         if(!out.metadata.has_region&&legacy.has_region){out.metadata.has_region=true;out.metadata.region=legacy.region;}
     }
     for(int z=0;z<=max_zoom;++z)if(out.metadata.zoom_levels&(1u<<z)){out.metadata.min_zoom=z;break;}

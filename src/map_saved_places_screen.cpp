@@ -25,7 +25,7 @@ SavedPlace* draft=nullptr;
 enum class View:uint8_t{List,Detail,Edit,Field,Confirm,Transfer};
 enum class Action:uint8_t{Load,Save,Delete,Import,Export};
 View view=View::List;
-bool from_map=false,busy=false,loaded=false,seeded=false;
+bool from_map=false,from_search=false,direct_save=false,busy=false,loaded=false,seeded=false;
 double seed_lat=0,seed_lon=0;
 uint32_t generation=0,selected=0;
 unsigned page=0,editing=0;PlacesFormat transfer_format=PlacesFormat::CSV;
@@ -63,7 +63,7 @@ void label(const char* t){auto* l=lv_label_create(screen);lv_obj_set_width(l,340
 void button(const char* t,lv_event_cb_t cb,uintptr_t value=0){auto* b=lv_button_create(screen);lv_obj_set_width(b,340);auto* l=lv_label_create(b);lv_obj_set_width(l,320);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(value));}
 void edit_new(){
     if(!loaded)return;if(!draft){draft=static_cast<SavedPlace*>(storage_allocate(1024));if(!draft)return;}
-    new(draft) SavedPlace{};view=View::Edit;selected=0;
+    new(draft) SavedPlace{};view=View::Edit;selected=0;direct_save=seeded;
     if(seeded){RoutePoint p;if(route_point(seed_lat,seed_lon,p)){draft->lat_e7=p.lat_e7;draft->lon_e7=p.lon_e7;}seeded=false;}else{draft->lat_e7=INT32_MAX;draft->lon_e7=INT32_MAX;}
     render();
 }
@@ -103,7 +103,7 @@ void render(){
         button(draft->favorite?"Favorite: yes":"Favorite: no",[](lv_event_t*){draft->favorite=!draft->favorite;render();});
         button("Use current GPS fix",[](lv_event_t*){auto f=gps_manager_fix();RoutePoint p;if(!gps_manager_has_fix()||!route_point(f.lat,f.lon,p)){message="No fresh GPS fix. Enable GPS first.";render();return;}draft->lat_e7=p.lat_e7;draft->lon_e7=p.lon_e7;draft->has_altitude=f.altitude_valid;if(f.altitude_valid&&std::isfinite(f.altitude_m)&&std::fabs(f.altitude_m)<100000)draft->altitude_cm=int32_t(f.altitude_m*100);message="";render();});
         button("Save place",[](lv_event_t*){auto p=*draft;if(!p.id)p.id=1;if(!valid_saved_place(p)){message="Name and valid coordinates required.";render();return;}submit(Action::Save);});
-        button("Cancel",[](lv_event_t*){view=View::List;render();});return;
+        button("Cancel",[](lv_event_t*){saved_places_back();});return;
     }
     if(view==View::Transfer){
         label("Copy places.<format> into /maps/savedplaces/import. Exports are written to /maps/savedplaces/export. Existing exports are not overwritten.");
@@ -131,20 +131,21 @@ void poll(lv_timer_t*){
     if(busy&&done.load(std::memory_order_acquire)){
         busy=false;loaded=generation==storage_stats().media_generation&&(outcome==PlacesStatus::Ready||outcome==PlacesStatus::Empty||outcome==PlacesStatus::Recovered);
         message=loaded?(outcome==PlacesStatus::Recovered?"Recovered previous database.":""):"Unable to load/save. Refresh; existing data retained.";
-        if(lv_screen_active()!=screen){release();return;}view=View::List;if(loaded&&seeded){edit_new();return;}render();
+        if(lv_screen_active()!=screen){release();return;}view=View::List;if(loaded&&seeded){edit_new();return;}direct_save=false;render();
     }
     if(screen&&lv_screen_active()==screen&&!busy&&loaded&&generation!=storage_stats().media_generation){loaded=false;view=View::List;message="SD card changed. Refresh.";render();}
 }
-void show(bool map,bool seed,double lat,double lon){
+void show(bool map,bool seed,double lat,double lon,bool search=false){
     if(busy||!tool_policy_enabled("tool:gps/savedplaces"))return;
     if(!screen){screen=owned_screen_create("tool:gps/savedplaces","map saved places");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
         lv_obj_add_event_cb(screen,[](lv_event_t*){if(!busy)release();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
         lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP){edge_navigation_consume_gesture(e);saved_places_back();}},LV_EVENT_GESTURE,nullptr);lv_timer_create(poll,100,nullptr);}
-    if(!db)db=allocate_saved_places();from_map=map;seeded=seed;seed_lat=lat;seed_lon=lon;page=0;query[0]=0;view=View::List;message="";loaded=false;
+    if(!db)db=allocate_saved_places();from_map=map;from_search=search;direct_save=seed;seeded=seed;seed_lat=lat;seed_lon=lon;page=0;query[0]=0;view=View::List;message="";loaded=false;
     screen_owner_set(screen,from_map?"tool:gps/map":"tool:gps/savedplaces","Saved Places");lv_scr_load(screen);if(db)submit(Action::Load);else{message="Not enough memory.";render();}
 }
 }
 void saved_places_show(){show(false,false,0,0);}
 void saved_places_show_from_map(){show(true,false,0,0);}
+void saved_places_show_from_search(){show(true,false,0,0,true);}
 void saved_places_save_coordinate(double lat,double lon){show(true,true,lat,lon);}
-bool saved_places_back(){if(!screen||lv_screen_active()!=screen)return false;if(busy)return true;if(view==View::Field){view=editing?View::Edit:View::List;render();return true;}if(view!=View::List){view=View::List;render();return true;}if(from_map)map_screen_manager_return(false);else gps_tools_return();return true;}
+bool saved_places_back(){if(!screen||lv_screen_active()!=screen)return false;if(busy)return true;if(view==View::Field){view=editing?View::Edit:View::List;render();return true;}if(view!=View::List&&!(view==View::Edit&&direct_save)){view=View::List;render();return true;}if(from_search)map_screen_secondary_return_to_search();else if(from_map)map_screen_manager_return(false);else gps_tools_return();return true;}

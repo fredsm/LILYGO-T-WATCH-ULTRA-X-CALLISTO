@@ -79,7 +79,7 @@ void render(){
         auto selected=lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_target(e)));
         if(selected<=unsigned(SearchFilter::Online)&&selected!=unsigned(request.filter)){request.filter=SearchFilter(selected);submit();}
     },LV_EVENT_VALUE_CHANGED,nullptr);
-    button("Saved Places manager",[](lv_event_t*){saved_places_show_from_map();map_screen_secondary_rebind();});
+    button("Saved Places manager",[](lv_event_t*){saved_places_show_from_search();map_screen_secondary_rebind();});
     if(ready&&results){auto& r=*results;std::snprintf(text,sizeof(text),"%u results | %u map files",r.count,r.report.files);label(text);
         if(remote_status!=RemoteSearchStatus::Idle)label(remote_search_status_name(remote_status));
         if(r.sd_unavailable||r.places_unavailable||r.waypoints_unavailable)label("Some personal/SD sources unavailable.");
@@ -116,6 +116,10 @@ void map_search_show(){
         lv_obj_add_event_cb(screen,[](lv_event_t* e){auto* in=lv_event_get_indev(e);if(in&&lv_indev_get_gesture_dir(in)==LV_DIR_TOP){edge_navigation_consume_gesture(e);map_search_back();}},LV_EVENT_GESTURE,nullptr);lv_timer_create(poll,100,nullptr);}
     std::free(imported);imported=nullptr;imported_count=0;auto* scene=overlay_scene();if(scene&&scene->waypoint_count){imported=static_cast<GpxWaypoint*>(storage_allocate(sizeof(GpxWaypoint)*overlay_waypoint_budget));if(imported){imported_count=scene->waypoint_count;std::memcpy(imported,scene->waypoints,imported_count*sizeof(GpxWaypoint));}}
     request=SearchRequest{};editing=true;ready=false;message="";lv_scr_load(screen);render();
+}
+bool map_search_resume(){
+    if(!screen||busy||!tool_policy_enabled("tool:gps/map"))return false;
+    editing=false;ready=false;message="";lv_scr_load(screen);render();return true;
 }
 bool map_search_back(){if(!screen||lv_screen_active()!=screen)return false;if(busy){stop();return true;}if(editing){editing=false;render();return true;}map_screen_manager_return(false);return true;}
 

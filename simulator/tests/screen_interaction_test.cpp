@@ -245,6 +245,8 @@ int main(){
  CHECK(location_actions()&&click("Remove car location"));CHECK(!car_finder_has());
  CHECK(location_actions()&&click("Save as car location")&&click("Pick on map"));
  CHECK(visible("Tap car location")&&map_screen_gps_back());CHECK(!car_finder_has());
+ CHECK(visible("SAVE CAR LOCATION",true)&&click("Cancel"));CHECK(visible("MAP LOCATION",true));
+ CHECK(click(LV_SYMBOL_LEFT " Back")&&!visible("MAP LOCATION",true));
  CHECK(location_actions()&&click("Save as car location")&&click("Pick on map"));
  sample(130,235,true);sample(130,235,false);pump(100);CHECK(car_finder_has()&&!power_navigation_active());
  CHECK(location_actions()&&click("Remove car location"));CHECK(!car_finder_has());
@@ -273,7 +275,7 @@ int main(){
  CHECK(map_screen_is_active());CHECK(visible("Tap destination"));
  sample(255,250,true);sample(255,250,false);pump(100);
  CHECK(!visible("Tap destination"));CHECK(visible("Direct"));
- CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));CHECK(map_screen_gps_back());pump(100);CHECK(!visible("Tap destination")&&visible("Search",true));
+ CHECK(destination());CHECK(click("Clear destination"));CHECK(destination());CHECK(click("Pick on map"));CHECK(map_screen_gps_back());pump(100);CHECK(!visible("Tap destination")&&visible("DESTINATION",true));CHECK(map_screen_gps_back());CHECK(visible("MAPS MENU",true));CHECK(click("Cancel"));
  map_screen_focus(35.001,-80.0);pump();
  CHECK(visible("111 m | 000"));CHECK(visible("North up"));
  sim::hardware.gps_fix=false;pump(1200);CHECK(visible("Waiting for GPS fix"));CHECK(!visible("111 m |"));
@@ -289,7 +291,7 @@ int main(){
  sim::show_home();CHECK(!gps_manager_powered());
  // A sparse map pack skips missing zoom folders, and empty coverage is explicit.
  SD.mkdir("/map/4");maps::invalidate_scope_index();map_screen_show_gps();pump();
- CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Zoom slider: OFF"));CHECK(click("Zoom level: OFF"));CHECK(map_screen_gps_back());pump(100);
+ CHECK(map_menu());CHECK(click("Map Settings"));CHECK(click("Zoom slider: OFF"));CHECK(click("Zoom level: OFF"));CHECK(map_screen_gps_back());CHECK(visible("MAPS MENU",true));CHECK(map_screen_gps_back());pump(100);
  // The 1.4 s zoom hint temporarily replaces the persistent badge.
  // Allow the next 1 Hz refresh before checking the exact level.
  sample(378,191,true);sample(378,191,false);pump(100);CHECK(visible("Zoom 4"));pump(2500);CHECK(visible("z4",true));CHECK(visible("No tiles for this view"));

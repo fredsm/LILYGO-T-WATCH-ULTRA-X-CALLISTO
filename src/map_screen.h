@@ -29,5 +29,6 @@ bool map_screen_addon_session();
 
 // Transfer an existing suspended Maps session between its secondary screens.
 void map_screen_secondary_rebind();
+void map_screen_secondary_return_to_search();
 
 bool map_screen_car_history_visible();
