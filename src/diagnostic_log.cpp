@@ -1,5 +1,6 @@
 #include "diagnostic_log.h"
 #include "fault_recovery.h"
+#include "startup_trace.h"
 #include "sd_folders.h"
 #include <cstdio>
 #include "memory_manager.h"
@@ -142,6 +143,9 @@ void init(){
 #ifndef TWATCH_SIMULATOR
     if(ready)return;
 #endif
+    // Optional log history must not repeat a startup fault on the next boot.
+    if(startup_trace_previous_fault_at(StartupStage::ToolLogLoad))return;
+    if(startup_trace_active())startup_trace_detail(StartupStage::ToolLogLoad,millis());
     ready=false;
     if(!buffer){
         void* mem=tw_memory::allocate(MemoryOwner::Diagnostics,sizeof(Buffer));
@@ -236,7 +240,7 @@ void persistence_unavailable(){
 }
 void service(){
     // Single telemetry consumer. Never hold the producer lock during flash I/O.
-    if(!ready)return;
+    if(!ready||startup_trace_active())return;
     uint32_t now=millis();
 #ifdef TWATCH_SIMULATOR
     sim_ms=now;

@@ -10,7 +10,8 @@ enum class StartupStage : uint8_t {
     LoopStatus, LoopJobs, LoopFinalUi, LoopWait, Settling, Rescue, Complete, LoopPower, LoopWifi, LoopRadio, LoopMouse,
     LoopLayout, LoopRecordMirror, LoopAssist, LoopApiAlarm, LoopSd, LoopSecondUi, LoopIndicators,
     PowerUsbPolicy, PowerRadioPolicy, PowerCpuPolicy, PowerActivity, PowerPmuOffTime, PowerPmuIrq,
-    PowerEdgeNavigation, PowerPmuEvent, PowerSensorEvent, PowerBackIrq, Count
+    PowerEdgeNavigation, PowerPmuEvent, PowerSensorEvent, PowerBackIrq,
+    TraceRead, TraceWrite, CrashCapture, RecoveryPolicy, ToolLogLoad, Count
 };
 enum class StartupMode : uint8_t { Undetermined, Normal, Safe, Rescue, Recovery };
 struct StartupTraceEntry {
@@ -34,12 +35,17 @@ void startup_trace_loop_completed(uint32_t now);
 void startup_trace_complete(uint32_t now);
 bool startup_trace_active();
 bool startup_trace_saved();
+// The prior boot failed inside trace/recovery flash I/O; avoid repeating trace I/O
+// for the entire current boot. Retained checkpoints remain available.
+bool startup_trace_flash_deferred();
 unsigned startup_trace_count();
 bool startup_trace_read(unsigned newest,StartupTraceEntry& out);
 // Evidence for the immediately preceding attempt only, not an older history entry.
 bool startup_trace_previous_interrupted(StartupTraceEntry& out);
+bool startup_trace_previous_fault_at(StartupStage stage);
 const char* startup_stage_name(StartupStage stage);
 const char* startup_mode_name(StartupMode mode);
 #ifdef TWATCH_SIMULATOR
 void startup_trace_sim_lose_rtc();
+void startup_trace_sim_damage_rtc();
 #endif

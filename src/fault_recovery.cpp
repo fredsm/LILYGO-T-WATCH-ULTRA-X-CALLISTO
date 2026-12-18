@@ -29,6 +29,7 @@ State state{};
 bool trials[capacity]{};
 bool released_shortcuts[TOOL_CATALOG_COUNT]{};
 bool saved=true,booted=false,stable=false;
+bool policy_deferred=false;
 uint32_t boot_at=0;
 std::atomic<uint32_t> blocked_low{0},blocked_high{0},blocked_ops{0},errors{0};
 std::atomic<bool> safe{false};
@@ -144,7 +145,17 @@ void grant_trial(uint32_t key){
 }
 }
 void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEntry* interrupted){
-    load();memset(trials,0,sizeof(trials));memset(released_shortcuts,0,sizeof(released_shortcuts));errors.store(0);boot_at=millis();stable=false;booted=true;
+    if(startup_trace_active())startup_trace_detail(StartupStage::RecoveryPolicy,millis());
+    policy_deferred=abnormal&&report&&report->reason>=4&&report->reason<=7&&interrupted&&interrupted->reset_reason==report->reason&&interrupted->stage==StartupStage::RecoveryPolicy;
+    memset(trials,0,sizeof(trials));memset(released_shortcuts,0,sizeof(released_shortcuts));errors.store(0);boot_at=millis();stable=false;booted=true;
+    if(policy_deferred){
+        // Do not automatically re-enter the flash policy path that just
+        // reset. Preserve the stored record for an explicit rescue retry.
+        state={};state.version=version;state.safe=state.rescue=1;saved=false;
+        if(startup_trace_active())startup_trace_mode(StartupMode::Rescue);
+        publish();return;
+    }
+    load();
     if(abnormal){
         uint32_t elapsed=0;if(report)elapsed=report->ui.uptime_ms>report->storage.uptime_ms?report->ui.uptime_ms:report->storage.uptime_ms;
         if(elapsed<stable_ms){if(state.early<255)++state.early;}else state.early=0;
@@ -167,12 +178,15 @@ void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEnt
         if(was_safe&&(startup||elapsed<stable_ms)){state.safe=1;state.rescue=1;}
         // Power loss and unknown resets cannot establish tool culpability.
         if(fatal)strike(owner);
+        // Publish the intended recovery mode in retained memory before the
+        // NVS transaction, so a reset there is not mistaken for normal boot.
+        if(startup_trace_active()&&state.safe)startup_trace_mode(state.rescue?StartupMode::Rescue:StartupMode::Safe);
         persist();
     }
     publish();
 }
 void recovery_service(){
-    if(!booted||stable||uint32_t(millis()-boot_at)<stable_ms)return;
+    if(!booted||stable||startup_trace_active()||uint32_t(millis()-boot_at)<stable_ms)return;
     stable=true;if(state.early){state.early=0;persist();}
 }
 bool recovery_tool_allowed(const char* ref){
@@ -195,12 +209,18 @@ bool recovery_safe_mode(){return safe.load();}
 bool recovery_rescue_mode(){return state.rescue!=0;}
 bool recovery_retry_startup(){
     if(!state.rescue)return false;
+    if(policy_deferred){
+        load();
+        if(!saved){state.safe=state.rescue=1;publish();return false;}
+        state.safe=state.rescue=1;
+    }
     state.rescue=0;
     if(!persist()){state.rescue=1;return false;}
+    policy_deferred=false;publish();
     return true;
 }
 bool recovery_saved(){return saved;}
-bool recovery_save(){return persist();}
+bool recovery_save(){return !policy_deferred&&persist();}
 unsigned recovery_count(){unsigned n=0;for(auto& e:state.entries)if(e.key&&e.strikes)++n;return n;}
 bool recovery_item(unsigned index,RecoveryItem& out){
     for(unsigned i=0;i<capacity;++i){auto& e=state.entries[i];if(e.key&&e.strikes){if(index--==0){out={e.key,name(e.key),e.strikes,trials[i],nullptr,false};
@@ -241,9 +261,11 @@ bool recovery_confirm(uint32_t key){
     trials[i]=false;publish();return true;
 }
 bool recovery_exit_safe_mode(){
+    if(policy_deferred)return false;
     if(!state.safe)return true;
     auto early=state.early,rescue=state.rescue;state.safe=0;state.early=0;state.rescue=0;
     if(!persist()){state.safe=1;state.early=early;state.rescue=rescue;publish();return false;}
+    if(startup_trace_active())startup_trace_mode(StartupMode::Recovery);
     publish();return true;
 }
 void recovery_note_error(){auto n=errors.load();while(n!=UINT32_MAX&&!errors.compare_exchange_weak(n,n+1)){}}

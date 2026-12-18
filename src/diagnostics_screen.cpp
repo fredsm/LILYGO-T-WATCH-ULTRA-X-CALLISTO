@@ -54,21 +54,27 @@ extern char _iram_start[] __attribute__((weak)), _iram_end[] __attribute__((weak
 
 namespace {
 lv_obj_t *screen=nullptr, *reports_screen=nullptr, *overview_status=nullptr, *status=nullptr, *cpu=nullptr, *ui=nullptr, *memory=nullptr, *memory_tools=nullptr,
-         *timings=nullptr, *history=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr, *scheduler_report=nullptr;
+         *timings=nullptr, *history=nullptr, *sd_report=nullptr, *spi=nullptr, *i2c=nullptr, *qspi=nullptr, *radio=nullptr, *audio=nullptr, *gps=nullptr, *power=nullptr, *motion_report=nullptr, *scheduler_report=nullptr;
 lv_timer_t* timer=nullptr;
 void show_memory_details(bool from_diagnostics);
 lv_obj_t* crash_screen=nullptr;
 lv_obj_t *motion_screen=nullptr,*motion_live=nullptr,*motion_action=nullptr,*cycle_report=nullptr;
 lv_obj_t *trial_state=nullptr, *trial_action=nullptr, *trial_message=nullptr;
 lv_obj_t *trial_results[2]={};
-void render_crashes(bool confirm=false);
+unsigned startup_page=0,crash_page=0;
+// Recovery pages are meant to remain usable with low memory. The UI task
+// owns this bounded formatting buffer; avoid a 384-byte event-stack array.
+char recovery_text[384];
+void render_crashes(bool confirm=false,const char* feedback=nullptr);
 void render_map_recovery(int mode=0);
 void render_recovery(unsigned page=0,int confirm=0,const char* feedback=nullptr);
-void show_recovery(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Recovery Manager");screen_owner_set(crash_screen,"Diagnostics","Recovery Manager");render_recovery();lv_screen_load(crash_screen);}
-void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");screen_owner_set(crash_screen,"Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
+void show_recovery(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Recovery Manager");if(!crash_screen)return;render_recovery();lv_screen_load(crash_screen);}
+void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");if(!crash_screen)return;startup_page=crash_page=0;render_crashes();lv_screen_load(crash_screen);}
 
 lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
+    if(!parent)return nullptr;
     auto* obj=lv_label_create(parent);
+    if(!obj)return nullptr;
     lv_obj_set_width(obj,lv_pct(100));
     lv_label_set_long_mode(obj,LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_font(obj,heading?&lv_font_montserrat_20:&lv_font_montserrat_16,0);
@@ -81,7 +87,7 @@ lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
 // moving the page. Explicit baseline/compare buttons still refresh at once.
 bool report_update_allowed(){return !ui_scroll_busy();}
 bool visible_only=false;
-bool report_label_due(lv_obj_t* obj){return !visible_only||lv_obj_is_visible(obj);}
+bool report_label_due(lv_obj_t* obj){return obj&&(!visible_only||lv_obj_is_visible(obj));}
 void report_text(lv_obj_t* obj,const char* text){
     if(report_label_due(obj)&&strcmp(lv_label_get_text(obj),text))lv_label_set_text(obj,text);
 }
@@ -90,7 +96,8 @@ void report_format(lv_obj_t* obj,const char* fmt,...){
     // One reusable PSRAM scratch buffer rather than formatting unchanged
     // values into fresh LVGL text allocations every sampling interval.
     constexpr size_t capacity=2048;
-    static auto* scratch=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,capacity));
+    static char* scratch=nullptr;
+    if(!scratch)scratch=static_cast<char*>(tw_memory::allocate(MemoryOwner::Diagnostics,capacity));
     va_list args;va_start(args,fmt);
     if(scratch){
         va_list copy;va_copy(copy,args);
@@ -102,6 +109,14 @@ void report_format(lv_obj_t* obj,const char* fmt,...){
 }
 void refresh_visible(void (*refresh)()){
     visible_only=true;refresh();visible_only=false;
+}
+// UI-owned reusable snapshot, with no internal RAM fallback. All callers
+// use it synchronously and never retain references across callbacks.
+DiagSnapshot* report_snapshot(){
+    static DiagSnapshot* snapshot=nullptr;
+    if(!snapshot){auto* mem=tw_memory::allocate(MemoryOwner::Diagnostics,sizeof(DiagSnapshot));if(mem)snapshot=new(mem) DiagSnapshot{};}
+    if(snapshot)diagnostics_snapshot_into(*snapshot);
+    return snapshot;
 }
 void refresh_trials(){
     const auto& trials=power_trials();
@@ -134,7 +149,7 @@ void refresh_trials(){
     }
 }
 [[gnu::noinline]] void refresh_summary() {
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap){report_text(status,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
     const auto& bg=d.scheduler;
     report_format(scheduler_report,
         "Profile: %s\nSaving passes: %lu\nJobs run / skipped: %lu / %lu\n"
@@ -150,7 +165,7 @@ void refresh_trials(){
         (unsigned long)(d.uptime_ms/1000),d.reset_reason,layout,layout_state.flash_ready?"":" | FFat unavailable",layout_state.invalid_internal?" | Invalid internal file":"");
 }
 [[gnu::noinline]] void refresh_cpu(){
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap){report_text(cpu,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
     char a[12],b[12];
     if (d.core0<0) snprintf(a,sizeof(a),"N/A"); else snprintf(a,sizeof(a),"%d%%",d.core0);
     if (d.core1<0) snprintf(b,sizeof(b),"N/A"); else snprintf(b,sizeof(b),"%d%%",d.core1);
@@ -174,10 +189,9 @@ void refresh_trials(){
         (unsigned long)(gov.sampled_ms[0]/1000),(unsigned long)(gov.sampled_ms[1]/1000),(unsigned long)(gov.sampled_ms[2]/1000));
 }
 [[gnu::noinline]] void refresh_ui(){
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap){report_text(ui,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
     const auto events=event_stats();
-    const auto sd=storage_stats();
-    report_format(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nRefresh last / max: %lu / %lu ms\nPre-render layout last: %lu ms\nDisplay callbacks last: %lu ms\nOther refresh work last: %lu ms\nHandler refresh / other max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu\nSD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD state: %s | Generation: %lu\nSD leases: local %u / USB %u\nUpload reserved: %s | USB handover: %s\nMounts: %lu | Ejects: %lu | Removals: %lu\nPriority advances: %lu\nJobs B/N/I/C: %lu/%lu/%lu/%lu\nSD allocation failures: %lu\nQueue wait avg/max: %lu/%lu ms\nJob avg: %lu ms | Samples: %lu\nPeak queue: %lu jobs / %lu KiB\nShared writes: %llu B / %llu ms\nWrite calls/failures: %lu/%lu\nSD recovery: %s",
+    report_format(ui,"UI handler: %lu ms\nMax UI gap: %lu ms   Stalls: %lu\nInteraction frames: %lu | Slow gaps (>50 ms): %lu\nFrame gap last / max: %lu / %lu ms\nRender last / max: %lu / %lu ms\nRefresh last / max: %lu / %lu ms\nPre-render layout last: %lu ms\nDisplay callbacks last: %lu ms\nOther refresh work last: %lu ms\nHandler refresh / other max: %lu / %lu ms\nActive: %s\nEvents pending: %u | Coalesced: %lu\nBack edges merged: %lu\nGPS UART backlog peak: %lu B\nJob slice max: %lu ms | Over 4 ms: %lu",
         (unsigned long)d.last_ui_ms,(unsigned long)d.max_ui_gap_ms,(unsigned long)d.stalls,
         (unsigned long)d.scroll_frames,(unsigned long)d.scroll_slow_gaps,(unsigned long)d.scroll_gap_ms,(unsigned long)d.scroll_max_gap_ms,
         (unsigned long)d.scroll_render_ms,(unsigned long)d.scroll_max_render_ms,
@@ -186,7 +200,11 @@ void refresh_trials(){
         (unsigned long)d.handler_max_refresh_ms,(unsigned long)d.handler_max_other_ms,
         diagnostics_stage_name(d.active),events.pending,(unsigned long)events.replaced,
         (unsigned long)events.back_coalesced,(unsigned long)gps_service_backlog(),
-        (unsigned long)d.max_slice_ms,(unsigned long)d.slice_overruns,sd.pending,
+        (unsigned long)d.max_slice_ms,(unsigned long)d.slice_overruns);
+}
+[[gnu::noinline]] void refresh_storage(){
+    const auto sd=storage_stats();
+    report_format(sd_report,"SD queue: %u | %lu KB%s\nSD done: %lu | Failed: %lu | Rejected: %lu | Cancelled: %lu\nSD merged: %lu | Max job: %lu ms\nSD worker min stack: %lu B\nSD state: %s | Generation: %lu\nSD leases: local %u / USB %u\nUpload reserved: %s | USB handover: %s\nMounts: %lu | Ejects: %lu | Removals: %lu\nPriority advances: %lu\nJobs B/N/I/C: %lu/%lu/%lu/%lu\nSD allocation failures: %lu\nQueue wait avg/max: %lu/%lu ms\nJob avg: %lu ms | Samples: %lu\nPeak queue: %lu jobs / %lu KiB\nShared writes: %llu B / %llu ms\nWrite calls/failures: %lu/%lu\nSD recovery: %s",sd.pending,
         (unsigned long)(sd.queued_bytes/1024),sd.active?" (working)":"",
         (unsigned long)sd.completed,(unsigned long)sd.failed,(unsigned long)sd.rejected,(unsigned long)sd.cancelled,(unsigned long)sd.coalesced,(unsigned long)sd.max_job_ms,(unsigned long)sd.min_stack_bytes,storage_state_name(sd.state),(unsigned long)sd.media_generation,sd.local_users,sd.usb_users,sd.upload_reserved?"yes":"no",sd.usb_handover_pending?"yes":"no",(unsigned long)sd.mounts,(unsigned long)sd.ejects,(unsigned long)sd.removals,(unsigned long)sd.priority_advances,(unsigned long)sd.priority_dispatched[0],(unsigned long)sd.priority_dispatched[1],(unsigned long)sd.priority_dispatched[2],(unsigned long)sd.priority_dispatched[3],(unsigned long)sd.allocation_failures,(unsigned long)(sd.timing_samples?sd.total_wait_ms/sd.timing_samples:0),(unsigned long)sd.max_wait_ms,(unsigned long)(sd.timing_samples?sd.total_job_ms/sd.timing_samples:0),(unsigned long)sd.timing_samples,(unsigned long)sd.peak_pending,(unsigned long)(sd.peak_bytes/1024),(unsigned long long)sd.write_bytes,(unsigned long long)sd.write_elapsed_ms,(unsigned long)sd.write_calls,(unsigned long)sd.write_failures,storage_recovery_reason());
 }
@@ -372,7 +390,7 @@ void refresh_trials(){
         (unsigned long)p.last_shutdown_ms,drain);
 }
 [[gnu::noinline]] void refresh_memory(){
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap){report_text(memory,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
     if (!d.ready || !d.memory_sample_ms) report_text(memory,"Memory sample pending");
     else report_format(memory,"Internal free: %lu KB\nMinimum free: %lu KB\nLargest block: %lu KB\nFree PSRAM: %lu KB\nUI stack headroom: %lu B\nMemory sample age: %lu s",
         (unsigned long)(d.heap/1024),(unsigned long)(d.min_heap/1024),
@@ -400,7 +418,7 @@ void refresh_trials(){
     }else report_text(memory_tools,"Tracked memory view unavailable");
 }
 [[gnu::noinline]] void refresh_timings(){
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap){report_text(timings,"Report unavailable: low PSRAM");return;}const auto& d=*snap;
     // A compact ranking, excluding idle and not-yet-run operations.
     char text[640]=""; size_t used=0;
     bool picked[static_cast<unsigned>(DiagStage::Count)]={};
@@ -434,7 +452,7 @@ void refresh_trials(){
 struct ReportSection {const char* stage;void (*run)();lv_obj_t** labels[4];};
 const ReportSection sections[]={
     {"Report summary",refresh_summary,{&status,&scheduler_report}},{"Battery test",refresh_trials,{&trial_state,&trial_action,&trial_results[0],&trial_results[1]}},
-    {"CPU report",refresh_cpu,{&cpu}},{"UI and storage report",refresh_ui,{&ui}},
+    {"CPU report",refresh_cpu,{&cpu}},{"UI report",refresh_ui,{&ui}},{"Storage report",refresh_storage,{&sd_report}},
     {"SPI report",refresh_spi,{&spi}},{"I2C report",refresh_i2c,{&i2c}},
     {"Display report",refresh_display,{&qspi}},{"Radio report",refresh_radio,{&radio}},
     {"GPS report",refresh_gps,{&gps}},{"Audio report",refresh_audio,{&audio}},
@@ -467,7 +485,7 @@ void refresh_logs(){
     using namespace diaglog;
     auto state=diaglog::status();
     char text[156];
-    if(!state.ready)report_text(log_status,"Logging unavailable (PSRAM)");
+    if(!state.ready)report_text(log_status,startup_trace_previous_fault_at(StartupStage::ToolLogLoad)?"Tool log paused after startup fault":"Logging unavailable (PSRAM)");
     else {
         snprintf(text,sizeof(text),"%s | %u retained in RAM | %lu overwritten | %lu dropped\n%s",
             cursor?"History":"Live",state.count,(unsigned long)state.overwritten,(unsigned long)state.dropped,
@@ -625,6 +643,7 @@ void create_reports() {
     for(auto& result:trial_results)result=label(body,"Loading...");
     label(body,"CPU",true);cpu=label(body,"Loading...");
     label(body,"RESPONSIVENESS",true);ui=label(body,"Loading...");
+    label(body,"STORAGE WORKER",true);sd_report=label(body,"Loading...");
     label(body,"BACKGROUND SCHEDULER",true);scheduler_report=label(body,"Loading...");
     label(body,"SHARED SPI BUS",true);spi=label(body,"Loading...");
     label(body,"SHARED I2C BUS",true);i2c=label(body,"Loading...");
@@ -743,8 +762,9 @@ void render_recovery(unsigned page,int confirm,const char* feedback){
     if(confirm){button("Cancel",[](lv_event_t*){render_recovery(recovery_page);});return;}
     label(crash_screen,recovery_safe_mode()?"Safe Mode: optional tools paused":"Normal mode");
     if(feedback)label(crash_screen,feedback);
-    if(!recovery_saved()){label(crash_screen,"Recovery flash state unavailable or invalid. Retry may be blocked.");button("Save recovery state",[](lv_event_t*){recovery_save();render_recovery(recovery_page);});}
-    char info[128];snprintf(info,sizeof(info),"Logged errors this boot: %lu\nQuarantined: %u",(unsigned long)recovery_error_count(),count);label(crash_screen,info);
+    if(!recovery_saved()){label(crash_screen,"Recovery flash state unavailable or invalid. Retry may be blocked.");button("Save recovery state",[](lv_event_t*){bool ok=recovery_save();render_recovery(recovery_page,0,ok?"Recovery state saved.":"Could not save recovery state.");});}
+    unsigned trial_count=0;for(unsigned i=0;i<count;++i){RecoveryItem row{};if(recovery_item(i,row)&&row.trial)++trial_count;}
+    char info[128];snprintf(info,sizeof(info),"Logged errors this boot: %lu\nQuarantined: %u | Trials: %u",(unsigned long)recovery_error_count(),count-trial_count,trial_count);label(crash_screen,info);
     if(recovery_safe_mode())button("Exit Safe Mode",[](lv_event_t*){render_recovery(recovery_page,3);});
     if(recovery_key){
         snprintf(info,sizeof(info),"%u / %u: %s",recovery_page+1,count,item.name);label(crash_screen,info,true);
@@ -804,33 +824,49 @@ void render_map_recovery(int mode){
     }
     button("Back to Crash History",[](lv_event_t*){render_crashes();});
 }
-void render_crashes(bool confirm){
+void render_crashes(bool confirm,const char* feedback){
     screen_owner_set(crash_screen,"Diagnostics","Crash History");
     lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
     lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);lv_obj_set_style_pad_hor(crash_screen,30,0);lv_obj_set_style_pad_row(crash_screen,12,0);
     lv_obj_set_flex_flow(crash_screen,LV_FLEX_FLOW_COLUMN);
+    lv_obj_scroll_to_y(crash_screen,0,LV_ANIM_OFF);
     auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),44);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
     label(crash_screen,"CRASH HISTORY",true);button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
     if(!confirm)button("Recovery Manager",[](lv_event_t*){render_recovery();});
     if(!confirm)button("Maps recovery",[](lv_event_t*){render_map_recovery();});
-    if(!crash_history_saved())label(crash_screen,"Internal flash write failed; latest report may be RAM only.");
-    if(confirm){label(crash_screen,"Delete all stored crash reports?");button("Confirm clear",[](lv_event_t*){crash_history_clear();render_crashes();});button("Cancel",[](lv_event_t*){render_crashes();});return;}
+    if(!crash_history_saved())label(crash_screen,"Crash history flash read/write failed or storage unavailable.");
+    if(feedback)label(crash_screen,feedback);
+    if(confirm){label(crash_screen,"Delete all stored crash reports?");button("Confirm clear",[](lv_event_t*){bool ok=crash_history_clear();crash_page=0;render_crashes(false,ok?"Crash history cleared.":"Could not clear all crash reports.");});button("Cancel",[](lv_event_t*){render_crashes();});return;}
     label(crash_screen,"INTERRUPTED STARTUPS",true);
     if(!startup_trace_saved())label(crash_screen,"Startup trace flash read/write failed; evidence may be incomplete.");
+    if(startup_trace_flash_deferred())label(crash_screen,"Startup trace flash I/O paused for this boot after a flash-path reset. RTC evidence remains active.");
     if(!startup_trace_count())label(crash_screen,"No interrupted startup recorded.");
-    for(unsigned i=0;i<startup_trace_count();++i){
-        StartupTraceEntry e{};if(!startup_trace_read(i,e))continue;
-        char b[280];snprintf(b,sizeof(b),"Boot #%lu | %s\n%s\n%s | entered at %lu ms\nCheckpoint: %s\nBuild: %s",
+    if(startup_trace_count()){
+        if(startup_page>=startup_trace_count())startup_page=0;
+        StartupTraceEntry e{};if(startup_trace_read(startup_page,e)){
+        auto& b=recovery_text;snprintf(b,sizeof(b),"Boot #%lu | %s\n%s\n%s | entered at %lu ms\nCheckpoint: %s\nBuild: %s",
             (unsigned long)e.attempt,startup_mode_name(e.mode),startup_stage_name(e.stage),
             crash_reason_name(e.reset_reason),(unsigned long)e.at_ms,e.retained?"RTC detail":"Internal flash",e.build);
         label(crash_screen,b);
+        }
+        char pos[48];snprintf(pos,sizeof(pos),"Startup %u of %u",startup_page+1,startup_trace_count());label(crash_screen,pos);
+        if(startup_page)button("Newer startup",[](lv_event_t*){--startup_page;render_crashes();});
+        if(startup_page+1<startup_trace_count())button("Older startup",[](lv_event_t*){++startup_page;render_crashes();});
     }
     label(crash_screen,"Startup evidence is separate from tool crash reports; clearing crash history preserves it.",true);
     if(!crash_history_count())label(crash_screen,"No recorded abnormal resets.");
-    for(unsigned i=0;i<crash_history_count();++i){CrashReport r{};if(!crash_history_read(i,r))continue;char b[384];
-        snprintf(b,sizeof(b),"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);label(crash_screen,b,true);
+    if(crash_history_count()){
+        if(crash_page>=crash_history_count())crash_page=0;
+        CrashReport r{};if(crash_history_read(crash_page,r)){auto& b=recovery_text;
+        if(r.sequence)snprintf(b,sizeof(b),"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);
+        else snprintf(b,sizeof(b),"Unsaved reset: %s\nBuild: %s",crash_reason_name(r.reason),r.build);
+        label(crash_screen,b,true);
         snprintf(b,sizeof(b),"UI: %s / %s\nStage: %s\nUptime: %lu ms\nRAM: %lu B | PSRAM: %lu B\nLargest: %lu B | UI stack: %lu B",r.ui.tool,r.ui.screen,r.ui.stage,(unsigned long)r.ui.uptime_ms,(unsigned long)r.ui.heap,(unsigned long)r.ui.psram,(unsigned long)r.ui.largest,(unsigned long)r.ui.stack);label(crash_screen,b);
         snprintf(b,sizeof(b),"Storage: %s / %s\nStage: %s\nUptime: %lu ms\nStorage stack: %lu B",r.storage.tool,r.storage.screen,r.storage.stage,(unsigned long)r.storage.uptime_ms,(unsigned long)r.storage.stack);label(crash_screen,b);
+        }
+        char pos[48];snprintf(pos,sizeof(pos),"Crash %u of %u",crash_page+1,crash_history_count());label(crash_screen,pos);
+        if(crash_page)button("Newer crash",[](lv_event_t*){--crash_page;render_crashes();});
+        if(crash_page+1<crash_history_count())button("Older crash",[](lv_event_t*){++crash_page;render_crashes();});
     }
     label(crash_screen,"Last recorded stages are clues, not confirmed causes. Zero metrics mean unavailable. No SD required.");
     button("Clear crash history",[](lv_event_t*){render_crashes(true);});
@@ -864,7 +900,7 @@ uint32_t linked_size(const char* first,const char* last){
 }
 #endif
 bool sample(Sample& out){
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap)return false;const auto& d=*snap;
     out.uptime=d.uptime_ms;
     // Record control state for before/after tests; these are not driver bytes.
     out.controls=(wifi_radio_screen_is_powered()?1:0)|(bluetooth_screen_is_powered()?2:0)|
@@ -897,7 +933,7 @@ void refresh_details(){
         report_text(internal_label,"Memory sample unavailable");return;
     }
     const auto& in=live->internal;const auto& ex=live->external;
-    const auto d=diagnostics_snapshot();
+    auto* snap=report_snapshot();if(!snap){report_text(internal_label,"Memory sample unavailable");return;}const auto& d=*snap;
     const uint32_t accounted_stack=tracked_stack(*live),accounted_psram=tracked_psram(*live);
     report_format(internal_label,
         "%sPhysical SRAM: 512 KiB\nData heap capacity: %u KiB\nUsed heap: %u KiB\nFree heap: %u KiB\nLargest block: %u KiB\nMinimum free: %u KiB\nFree-block dispersion: %u%%\nOutside data heap (approx): %u KiB\nBLE 40 KiB target: %s",
@@ -964,7 +1000,7 @@ void capture_baseline(){
     refresh_details();
 }
 lv_obj_t* detail_label(const char* value,bool heading=false){
-    auto* l=label(details_screen,value,heading);lv_obj_set_width(l,350);return l;
+    auto* l=label(details_screen,value,heading);if(l)lv_obj_set_width(l,350);return l;
 }
 void detail_button(const char* value,lv_event_cb_t cb){
     auto* b=lv_button_create(details_screen);lv_obj_set_size(b,350,44);
@@ -973,6 +1009,7 @@ void detail_button(const char* value,lv_event_cb_t cb){
 }
 void create_details(){
     details_screen=owned_screen_create("Memory Details","Memory Details");
+    if(!details_screen)return;
     lv_obj_set_style_bg_color(details_screen,lv_color_black(),0);
     lv_obj_set_style_bg_opa(details_screen,LV_OPA_COVER,0);
     lv_obj_set_style_pad_all(details_screen,0,0);
@@ -1003,6 +1040,7 @@ void create_details(){
 void show_memory_details(bool from_diag){
     from_diagnostics=from_diag;
     if(!details_screen)create_details();
+    if(!details_screen)return;
     screen_owner_set(details_screen,from_diag?"Diagnostics":"Memory Details","Memory Details");
     lv_screen_load(details_screen);lv_obj_scroll_to_y(details_screen,0,LV_ANIM_OFF);refresh_details();
 }

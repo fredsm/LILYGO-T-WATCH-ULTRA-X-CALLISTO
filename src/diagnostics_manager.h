@@ -58,6 +58,8 @@ void diagnostics_pause();
 void diagnostics_resume();
 void diagnostics_reset();
 DiagSnapshot diagnostics_snapshot();
+// Copy directly into caller-provided storage; avoids a large UI-stack return value.
+void diagnostics_snapshot_into(DiagSnapshot& out);
 struct DiagToken { DiagStage previous; uint32_t since; };
 DiagToken diagnostics_enter(DiagStage stage);
 void diagnostics_exit(DiagToken token);

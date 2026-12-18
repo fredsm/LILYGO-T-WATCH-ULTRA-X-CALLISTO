@@ -9,7 +9,7 @@ struct CrashContext {
 };
 struct CrashReport {
     uint32_t version,sequence,reason;
-    char build[40];
+    char build[65]; // complete SHA-256 source fingerprint + terminator
     CrashContext ui,storage;
     uint32_t checksum;
 };

@@ -126,13 +126,18 @@ int main(){
     CHECK(!find_label(lv_screen_active(),"POWER CYCLES SINCE BOOT")&&find_label(lv_screen_active(),"Live System Reports"));
     crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Build index");crash_sim_reset(4);
     CrashReport report{};CHECK(crash_history_read(0,report)&&!strcmp(report.storage.stage,"Build index")&&crash_maps_blocked());
+    crash_mark(CrashLane::UI,"Diagnostics","System Diagnostics","Ready");crash_sim_reset(9);
+    CHECK(crash_history_count()==2&&!crash_maps_blocked());
     auto* logging=find_label(lv_screen_active(),"Tool logging");CHECK(logging);
     lv_obj_send_event(lv_obj_get_parent(logging),LV_EVENT_CLICKED,nullptr);
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
     CHECK(find_label(lv_screen_active(),"Abnormal restart detected"));
     CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     auto* crashes=find_label(lv_screen_active(),"Crash History");CHECK(crashes);lv_obj_send_event(lv_obj_get_parent(crashes),LV_EVENT_CLICKED,nullptr);
-    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));CHECK(find_label(lv_screen_active(),"Build index"));CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));CHECK(!find_label(lv_screen_active(),"Build index"));
+    auto* older_crash=find_label(lv_screen_active(),"Older crash");CHECK(older_crash);
+    lv_obj_send_event(lv_obj_get_parent(older_crash),LV_EVENT_CLICKED,nullptr);
+    CHECK(find_label(lv_screen_active(),"Build index"));CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     auto* recovery_button=find_label(lv_screen_active(),"Recovery Manager");CHECK(recovery_button);
     lv_obj_send_event(lv_obj_get_parent(recovery_button),LV_EVENT_CLICKED,nullptr);
     CHECK(find_label(lv_screen_active(),"Maps: basemap index"));
@@ -467,6 +472,65 @@ int main(){
     sim_preferences_fail_startup_trace=false;
     startup_trace_begin(4,0,"new-build");
     CHECK(startup_trace_read(0,boot)&&boot.stage==StartupStage::Board&&boot.retained);
+    // A reset during the logger's own flash transaction must not retry that
+    // transaction automatically on the next boot. RTC history remains usable
+    // even when every flash write on that boot fails.
+    startup_trace_mode(StartupMode::Safe);
+    startup_trace_detail(StartupStage::TraceWrite,17);
+    sim_preferences_fail_startup_trace=true;
+    startup_trace_begin(5,0,"new-build");
+    CHECK(startup_trace_flash_deferred()&&!startup_trace_saved());
+    CHECK(startup_trace_previous_interrupted(boot)&&boot.stage==StartupStage::TraceWrite&&boot.mode==StartupMode::Safe);
+    startup_trace_mark(StartupStage::Board,20);
+    startup_trace_detail(StartupStage::Display,21);
+    startup_trace_detail(StartupStage::Splash,22);
+    startup_trace_sim_damage_rtc(); // watchdog interrupted the newest retained copy
+    sim_preferences_fail_startup_trace=false;
+    startup_trace_begin(4,0,"new-build");
+    CHECK(!startup_trace_flash_deferred());
+    CHECK(startup_trace_previous_interrupted(boot)&&boot.stage==StartupStage::Display&&boot.retained);
+    CHECK(startup_trace_read(1,boot)&&boot.stage==StartupStage::TraceWrite);
+    // Several failed flash writes must not discard earlier startup evidence.
+    sim_preferences_fail_startup_trace=true;
+    startup_trace_mark(StartupStage::Board,30);
+    startup_trace_begin(5,0,"new-build");
+    startup_trace_mark(StartupStage::PowerInput,31);
+    startup_trace_begin(5,0,"new-build");
+    sim_preferences_fail_startup_trace=false;
+    startup_trace_mark(StartupStage::Sd,32);
+    startup_trace_begin(5,0,"new-build");
+    CHECK(startup_trace_count()==startup_trace_limit);
+    CHECK(startup_trace_read(0,boot)&&boot.stage==StartupStage::Sd);
+    CHECK(startup_trace_read(1,boot)&&boot.stage==StartupStage::PowerInput);
+    CHECK(startup_trace_read(2,boot)&&boot.stage==StartupStage::Board);
     startup_trace_complete(1000);
+    // A reset during recovery-policy flash access must reach rescue without
+    // replacing an existing quarantine record with empty defaults.
+    fatal={};fatal.reason=4;fatal.ui.uptime_ms=45000;
+    strcpy(fatal.ui.tool,"Panel");strcpy(fatal.ui.stage,"Request");recovery_boot(true,&fatal);
+    CHECK(recovery_count()==1&&!tool_policy_enabled("Panel"));
+    startup_trace_begin(3,0,"new-build");startup_trace_detail(StartupStage::RecoveryPolicy,10);
+    startup_trace_begin(5,0,"new-build");CHECK(startup_trace_previous_interrupted(boot));
+    fatal={};fatal.reason=5;sim_preferences_fail_gfr=true;recovery_boot(true,&fatal,&boot);
+    CHECK(recovery_safe_mode()&&recovery_rescue_mode()&&!recovery_saved()&&!recovery_save());
+    CHECK(!recovery_retry_startup()&&recovery_rescue_mode());
+    sim_preferences_fail_gfr=false;CHECK(recovery_retry_startup());
+    recovery_boot(false,nullptr);CHECK(recovery_count()==1&&recovery_safe_mode());
+    CHECK(recovery_exit_safe_mode()&&!tool_policy_enabled("Panel"));
+    CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
+    startup_trace_complete(1000);
+    // V1 flash history remains readable after expanding the fingerprint from
+    // 39 characters to the full source hash. No destructive migration.
+    struct LegacyFixture {uint32_t version,sequence,reason;char build[40];CrashContext ui,storage;uint32_t checksum;} legacy{};
+    legacy.version=1;legacy.sequence=200;legacy.reason=4;strcpy(legacy.build,"legacy-build-prefix");strcpy(legacy.ui.tool,"Panel");
+    legacy.checksum=2166136261u;
+    const auto* raw=reinterpret_cast<const uint8_t*>(&legacy);
+    for(size_t i=0;i<offsetof(LegacyFixture,checksum);++i)legacy.checksum=(legacy.checksum^raw[i])*16777619u;
+    CHECK(crash_history_clear());
+    Preferences old_crashes;CHECK(old_crashes.begin("crashlog",false));
+    CHECK(old_crashes.putBytes("c9",&legacy,sizeof(legacy))==sizeof(legacy));old_crashes.end();
+    crash_sim_reset(9);CHECK(crash_history_count()==2);
+    CHECK(crash_history_read(0,report)&&report.sequence==201&&report.version==2);
+    CHECK(crash_history_read(1,report)&&report.sequence==200&&!strcmp(report.build,"legacy-build-prefix")&&report.version==2);
     return 0;
 }

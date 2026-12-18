@@ -460,6 +460,10 @@ DiagSnapshot diagnostics_snapshot() {
     Guard lock;
     return state;
 }
+void diagnostics_snapshot_into(DiagSnapshot& out){
+    Guard lock;
+    out=state;
+}
 #ifdef TWATCH_SIMULATOR
 void diagnostics_sim_tick() {
     diaglog::service();

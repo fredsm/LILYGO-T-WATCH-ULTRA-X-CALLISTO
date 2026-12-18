@@ -1545,18 +1545,21 @@ static void show_startup_rescue(lv_obj_t* root){
 void setup()
 {
     startup_trace_begin(uint32_t(esp_reset_reason()),millis(),TWATCH_BUILD_ID);
-    diaglog::init();
+    startup_trace_detail(StartupStage::CrashCapture,millis());
     crash_boot_capture();
+    startup_trace_detail(StartupStage::Core,millis());
     crash_mark(CrashLane::UI,"Diagnostics","Startup","Core initialization");
     boot_recovery_begin();
     if(recovery_safe_mode())boot_recovery_flag()=true;
     startup_trace_mode(recovery_rescue_mode()?StartupMode::Rescue:recovery_safe_mode()?StartupMode::Safe:boot_recovery_active()?StartupMode::Recovery:StartupMode::Normal);
     boot_risk_capture();
-    storage_recovery_begin(boot_recovery_required(boot_cause()));
-    encryption::init(); // Seed secure RNG before ADC/radio initialization.
-    WiFi.persistent(false); // Do not store new station passwords in driver NVS.
-    radio_manager_init();
-    network_access_load();radio_control_load();
+    if(!recovery_rescue_mode()){
+        storage_recovery_begin(boot_recovery_required(boot_cause()));
+        encryption::init(); // Seed secure RNG before ADC/radio initialization.
+        WiFi.persistent(false); // Do not store new station passwords in driver NVS.
+        radio_manager_init();
+        network_access_load();radio_control_load();
+    }
     event_manager_init();
     ui_task_claim();
     i2c_bus_init();
@@ -1634,6 +1637,11 @@ void setup()
         screen_owner_set(rescue,"Diagnostics","Startup");
         lv_scr_load(rescue);show_startup_rescue(rescue);return;
     }
+    // Optional tool log loading cannot prevent the minimal rescue display.
+    diaglog::init();
+    const auto reset=esp_reset_reason();
+    if(reset==ESP_RST_PANIC||reset==ESP_RST_INT_WDT||reset==ESP_RST_TASK_WDT||reset==ESP_RST_WDT||reset==ESP_RST_BROWNOUT||reset==ESP_RST_UNKNOWN)
+        CALLISTO_LOG(ToolId::SystemDiagnostics, Fatal, AbnormalBoot);
     startup_trace_mark(StartupStage::Splash,millis());
     lv_obj_t *boot_splash = lv_obj_create(NULL);
     screen_owner_set(boot_splash,"Diagnostics","Startup");
