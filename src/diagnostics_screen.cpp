@@ -13,6 +13,9 @@
 #include "crash_history.h"
 #include "startup_trace.h"
 #include "fault_recovery.h"
+#include "tool_policy.h"
+#include "shortcut_registry.h"
+#include "quick_controls_screen.h"
 #include "map_scope.h"
 #include "map_overlay_loader.h"
 #include "screen_owner.h"
@@ -608,6 +611,12 @@ bool diagnostics_screen_back(){if((motion_screen&&lv_screen_active()==motion_scr
 namespace {
 unsigned recovery_page=0;
 uint32_t recovery_key=0;
+int recovery_owner=-1;
+void refresh_recovery_layout(){
+    layout_stack_reset();
+    tools_screen_apply_layout();
+    quick_controls_screen_apply_layout();
+}
 void render_recovery(unsigned page,int confirm){
     screen_owner_set(crash_screen,"Diagnostics","Recovery Manager");
     lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
@@ -621,15 +630,16 @@ void render_recovery(unsigned page,int confirm){
     const unsigned count=recovery_count();
     recovery_page=count?(page<count?page:count-1):0;
     RecoveryItem item{};recovery_key=recovery_item(recovery_page,item)?item.key:0;
+    recovery_owner=tool_catalog_index(item.owner);
     if(confirm==1){
         label(crash_screen,"Allow this suspected tool or operation for this boot? A reset restores its quarantine.");
-        button("Confirm retry",[](lv_event_t*){if(recovery_retry(recovery_key)){tools_screen_apply_layout();}render_recovery(recovery_page);});
+        button("Confirm retry",[](lv_event_t*){if(recovery_retry(recovery_key)){refresh_recovery_layout();}render_recovery(recovery_page);});
     }else if(confirm==2){
         label(crash_screen,"Have you tested this operation successfully? Permanently clear its quarantine?");
-        button("Confirm stable",[](lv_event_t*){recovery_confirm(recovery_key);tools_screen_apply_layout();render_recovery(recovery_page);});
+        button("Confirm stable",[](lv_event_t*){recovery_confirm(recovery_key);refresh_recovery_layout();render_recovery(recovery_page);});
     }else if(confirm==3){
         label(crash_screen,"Exit Safe Mode? Suspected tools remain quarantined. Restart for normal automatic startup.");
-        button("Confirm exit",[](lv_event_t*){recovery_exit_safe_mode();tools_screen_apply_layout();render_recovery();});
+        button("Confirm exit",[](lv_event_t*){recovery_exit_safe_mode();refresh_recovery_layout();render_recovery();});
     }
     if(confirm){button("Cancel",[](lv_event_t*){render_recovery(recovery_page);});return;}
     label(crash_screen,recovery_safe_mode()?"Safe Mode: optional tools paused":"Normal mode");
@@ -640,7 +650,26 @@ void render_recovery(unsigned page,int confirm){
         snprintf(info,sizeof(info),"%u / %u: %s",recovery_page+1,count,item.name);label(crash_screen,info,true);
         snprintf(info,sizeof(info),"Suspected resets: %u\n%s",unsigned(item.strikes),item.trial?"Trial allowed for this boot":"Quarantined");label(crash_screen,info);
         if(!recovery_safe_mode()){
-            if(item.trial)button("Mark stable",[](lv_event_t*){render_recovery(recovery_page,2);});
+            if(item.trial){
+                if(recovery_owner>=0){
+                    auto* owner=tool_catalog_entry(unsigned(recovery_owner));
+                    if(item.operation){
+                        snprintf(info,sizeof(info),"Feature trial: open %s and use the feature inside it.",owner->label);label(crash_screen,info);
+                    }
+                    if(tool_catalog_available(unsigned(recovery_owner))){
+                        snprintf(info,sizeof(info),"Available in Tools%s and Shortcuts for this boot.",owner->parent?" (in its tool folder)":"");label(crash_screen,info);
+                        button("Open trial tool",[](lv_event_t*){
+                            const int id=recovery_owner;
+                            if(id>=0&&tool_catalog_available(unsigned(id))){tool_launch_clear();tools_screen_show();tool_catalog_open(unsigned(id));}
+                        });
+                    }else if(!tool_policy_configured_enabled(owner->reference)||(owner->parent&&!tool_policy_configured_enabled(owner->parent))){
+                        label(crash_screen,"Tool or its parent is disabled in Tools Manager. Enable it separately.");
+                    }else if(!recovery_tool_allowed(owner->reference)||(owner->parent&&!recovery_tool_allowed(owner->parent))){
+                        label(crash_screen,"Tool or its parent is separately quarantined. Retry that entry as well.");
+                    }else label(crash_screen,"Tool is hidden by the current layout. Unhide its Tools entry in Layout Manager.");
+                }
+                button("Mark stable",[](lv_event_t*){render_recovery(recovery_page,2);});
+            }
             else if(recovery_saved())button("Retry this boot",[](lv_event_t*){render_recovery(recovery_page,1);});
         }
         if(recovery_page)button("Previous",[](lv_event_t*){render_recovery(recovery_page-1);});

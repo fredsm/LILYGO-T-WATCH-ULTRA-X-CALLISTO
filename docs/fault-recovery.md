@@ -88,3 +88,7 @@ an RTOS process sandbox. Shared/unknown background faults without a reliable
 owner use the system-level early-reset guard. Add-ons and legacy direct
 entry points rely on the existing tool-policy admission checks; full
 per-operation attribution requires an explicit checkpoint in each worker.
+
+## Finding a trial tool
+
+Retry this boot restores an eligible tool in its normal Tools folder. If it is not already in the configured Shortcuts layout, its owner appears as a temporary shortcut for the trial; the saved layout is unchanged. An individual feature trial uses the owning tool rather than a new standalone feature tile. Recovery Manager also offers Open trial tool when available. Explicitly disabled or layout-hidden tools, and separately quarantined owners/parents, remain blocked and are explained in Recovery Manager. Mark stable only after successful testing.

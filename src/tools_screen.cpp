@@ -15,6 +15,7 @@
 #include "settings_screen.h"
 #include "layout_config.h"
 #include "tool_policy.h"
+#include "fault_recovery.h"
 #include "layout_manager_screen.h"
 #include "layout_remote.h"
 #include "recent_tools_usage.h"
@@ -1271,6 +1272,18 @@ void refresh_favorites(){
         }
 #endif
     }
+    // A trial is discoverable even when its owner was not originally a
+    // favorite. This is a boot-local tile, never a saved layout change.
+    for(unsigned i=0;i<recovery_count();++i){
+        RecoveryItem item{};
+        if(!recovery_item(i,item)||!item.trial||!item.owner)continue;
+        int id=tool_catalog_index(item.owner);
+        if(id<0||!tool_catalog_available(unsigned(id)))continue;
+        if(std::any_of(visible_favorites.begin(),visible_favorites.end(),
+                       [id](const Favorite& f){return f.catalog==id;}))continue;
+        auto* e=tool_catalog_entry(unsigned(id));
+        visible_favorites.insert(visible_favorites.begin(),Favorite(nullptr,e->label,id));
+    }
 }
 void render_favorites(unsigned page){
     if(!favorites_screen){
@@ -1688,8 +1701,8 @@ void tools_screen_apply_layout(){
     }
     lv_obj_update_layout(s_tools_grid);
     lv_obj_scroll_to_y(s_tools_grid,0,LV_ANIM_OFF);
+    refresh_favorites();
     if(tool_shortcuts_active()){
-        refresh_favorites();
         if(visible_favorites.empty())clock_screen_show();
         else render_favorites(std::min(favorite_page,unsigned((visible_favorites.size()-1)/favorite_page_capacity())));
     }

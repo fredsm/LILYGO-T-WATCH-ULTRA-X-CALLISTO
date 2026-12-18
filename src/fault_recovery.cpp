@@ -179,7 +179,16 @@ bool recovery_saved(){return saved;}
 bool recovery_save(){return persist();}
 unsigned recovery_count(){unsigned n=0;for(auto& e:state.entries)if(e.key&&e.strikes)++n;return n;}
 bool recovery_item(unsigned index,RecoveryItem& out){
-    for(unsigned i=0;i<capacity;++i){auto& e=state.entries[i];if(e.key&&e.strikes){if(index--==0){out={e.key,name(e.key),e.strikes,trials[i]};return true;}}}return false;
+    for(unsigned i=0;i<capacity;++i){auto& e=state.entries[i];if(e.key&&e.strikes){if(index--==0){out={e.key,name(e.key),e.strikes,trials[i],nullptr,false};
+        for(unsigned op=0;op<ops;++op)if(hash(op_refs[op])==e.key){
+            out.operation=true;
+            out.owner=(op==unsigned(RecoveryOperation::GpsAssistance)||op==unsigned(RecoveryOperation::GpsExternal))?"tool:gps/status":"tool:gps/map";
+            return true;
+        }
+        for(unsigned t=0;t<TOOL_CATALOG_COUNT;++t)if(hash(tool_catalog_entry(t)->reference)==e.key){
+            out.owner=tool_catalog_entry(t)->reference;break;
+        }
+        return true;}}}return false;
 }
 bool recovery_retry(uint32_t key){
     int i=slot(key);if(i<0||!saved||state.safe)return false;

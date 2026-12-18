@@ -20,6 +20,7 @@
 #include "storage_manager.h"
 #include "edge_navigation.h"
 #include "keyboard_manager.h"
+#include "watch_display_geometry.h"
 #include <lvgl.h>
 #include <atomic>
 #include <cstring>
@@ -30,6 +31,7 @@
 namespace {
 using namespace maps;
 lv_obj_t* screen=nullptr;
+lv_obj_t* content=nullptr;
 Scope* draft_ptr=nullptr;
 #define draft (*draft_ptr)
 char folder[scope_path_capacity]="/maps/mapsdata";
@@ -60,6 +62,7 @@ int profile_detail=-1;
 lv_obj_t* profile_field=nullptr;
 lv_obj_t* profile_keyboard=nullptr;
 View view=View::Home;
+View folders_parent=View::Collections;
 struct Job{FolderPage* folders=nullptr;Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false;};
 std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false,rules_dirty=false;
@@ -83,6 +86,7 @@ DownloadState last_download_state=DownloadState::Idle;
 void release_index(){std::free(index_report);index_report=nullptr;}
 
 void render();
+void render_content();
 void request();
 void release_catalog();
 void capture_profile(MapProfileConfig& c){
@@ -189,22 +193,45 @@ void request(){
     }else message=applying_collections?"Validating and indexing selected collections...":"Reading SD...";
     render();
 }
+constexpr uint32_t navigation_color=0x152B39, action_color=0x233E50,
+    commit_color=0x20634E, destructive_color=0x702F3A;
 lv_obj_t* label(const char* text,uint32_t color=0xe0e8eb){
-    auto* l=lv_label_create(screen);lv_obj_set_width(l,350);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_color(l,lv_color_hex(color),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_14,0);lv_label_set_text(l,text);return l;
+    auto* l=lv_label_create(content);lv_obj_set_width(l,350);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_color(l,lv_color_hex(color),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_16,0);lv_label_set_text(l,text);return l;
 }
-void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){
-    auto* b=lv_button_create(screen);lv_obj_set_size(b,350,44);
-    lv_obj_set_style_bg_color(b,lv_color_hex(0x174035),0);
-    auto* l=lv_label_create(b);lv_obj_set_width(l,330);lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_label_set_text(l,text);lv_obj_center(l);
+void style_button(lv_obj_t* b,uint32_t color){
+    lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
+    lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);
+    lv_obj_set_style_radius(b,12,0);
+    lv_obj_set_style_border_width(b,0,0);
+    lv_obj_set_style_shadow_width(b,0,0);
+    lv_obj_set_style_pad_all(b,0,0);
+}
+void row_button(const char* text,lv_event_cb_t cb,uintptr_t arg,uint32_t color,bool arrow){
+    auto* b=lv_button_create(content);lv_obj_set_size(b,350,52);style_button(b,color);
+    auto* l=lv_label_create(b);lv_obj_set_width(l,arrow?294:326);lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(l,&lv_font_montserrat_16,0);
+    lv_obj_set_style_text_color(l,lv_color_hex(0xF1F6FA),0);
+    lv_obj_align(l,LV_ALIGN_LEFT_MID,12,0);lv_label_set_text(l,text);
+    if(arrow){auto* a=lv_label_create(b);lv_label_set_text(a,LV_SYMBOL_RIGHT);lv_obj_align(a,LV_ALIGN_RIGHT_MID,-12,0);}
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(arg));
     if(busy)lv_obj_add_state(b,LV_STATE_DISABLED);
+}
+void button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){row_button(text,cb,arg,action_color,false);}
+void nav_button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){row_button(text,cb,arg,navigation_color,true);}
+void commit_button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){row_button(text,cb,arg,commit_color,false);}
+void destructive_button(const char* text,lv_event_cb_t cb,uintptr_t arg=0){row_button(text,cb,arg,destructive_color,false);}
+lv_obj_t* fixed_button(const char* text,int width,int height,int x,int y){
+    auto* b=lv_button_create(screen);lv_obj_set_size(b,width,height);lv_obj_set_pos(b,x,y);style_button(b,navigation_color);
+    auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_set_style_text_font(l,&lv_font_montserrat_16,0);lv_obj_center(l);
+    lv_obj_add_event_cb(b,[](lv_event_t*){map_manager_back();},LV_EVENT_CLICKED,nullptr);
+    if(busy)lv_obj_add_state(b,LV_STATE_DISABLED);
+    return b;
 }
 // Selectors are visually distinct from navigation and commit actions.
 void dropdown(const char* title,const char* options,unsigned selected,lv_event_cb_t cb){
     label(title);
-    auto* d=lv_dropdown_create(screen);lv_obj_set_width(d,350);
+    auto* d=lv_dropdown_create(content);lv_obj_set_width(d,350);
     lv_dropdown_set_options(d,options);lv_dropdown_set_selected(d,selected);
     map_style_dropdown(d);
     lv_obj_add_event_cb(d,cb,LV_EVENT_VALUE_CHANGED,nullptr);
@@ -212,8 +239,8 @@ void dropdown(const char* title,const char* options,unsigned selected,lv_event_c
 void mark_collection_dirty(){dirty=true;char text[64];std::snprintf(text,sizeof(text),"%u selected collections (unsaved)",collection_count(draft));if(selection_label)lv_label_set_text(selection_label,text);}
 unsigned choice(lv_event_t* e){return lv_dropdown_get_selected(static_cast<lv_obj_t*>(lv_event_get_target(e)));}
 void toggle(const char* title,bool on,lv_event_cb_t cb){
-    auto* row=lv_obj_create(screen);lv_obj_set_size(row,350,44);lv_obj_remove_style_all(row);
-    lv_obj_set_size(row,350,44);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
+    auto* row=lv_obj_create(content);lv_obj_set_size(row,350,52);lv_obj_remove_style_all(row);
+    lv_obj_set_size(row,350,52);lv_obj_clear_flag(row,LV_OBJ_FLAG_SCROLLABLE);
     auto* l=lv_label_create(row);lv_label_set_text(l,title);lv_obj_set_width(l,260);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_align(l,LV_ALIGN_LEFT_MID,0,0);
     auto* sw=lv_switch_create(row);lv_obj_align(sw,LV_ALIGN_RIGHT_MID,0,0);
     if(on)lv_obj_add_state(sw,LV_STATE_CHECKED);lv_obj_add_event_cb(sw,cb,LV_EVENT_VALUE_CHANGED,nullptr);
@@ -326,8 +353,28 @@ void clear_cache_request(){
     else message="Clearing downloaded tiles...";
     render();
 }
+unsigned page_state(){
+    switch(view){
+        case View::Download:return download_edit;
+        case View::SearchIndex:return build_discard_confirm;
+        case View::Pack:return pack_edit?1:pack_confirm?2:0;
+        case View::Routing:return routing_edit;
+        case View::SearchProvider:return search_edit;
+        case View::Connectivity:return unsigned(online_advanced)*16+online_edit+(cache_clear_confirm?8:0);
+        case View::Profiles:return unsigned(profile_detail+1)*4+(profile_edit?1:profile_confirm_delete?2:0);
+        case View::Folders:return page;
+        case View::Layers:return layer_page;
+        case View::Indexes:return index_page;
+        default:return 0;
+    }
+}
 void render(){
     if(!screen)return;
+    static View last_view=View::Home;
+    static unsigned last_state=0;
+    const unsigned state=page_state();
+    const int scroll=content&&last_view==view&&last_state==state&&!profile_keyboard&&!busy?lv_obj_get_scroll_y(content):0;
+    last_view=view;last_state=state;
     if(view==View::Download)crash_mark(CrashLane::UI,"tool:gps/map","Download Map Data","Rebuild download page");
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
@@ -335,53 +382,76 @@ void render(){
     const char* title=view==View::Connectivity&&online_advanced?"Advanced map settings":titles[unsigned(view)];
     screen_owner_set(screen,"tool:gps/map",title);
     if(view==View::Download)crash_mark(CrashLane::UI,"tool:gps/map","Download Map Data","Render download page");
-    label(title,0x55ddff);
+    auto* heading=lv_label_create(screen);
+    lv_obj_set_width(heading,350);lv_label_set_long_mode(heading,LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_align(heading,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_set_style_text_font(heading,&lv_font_montserrat_20,0);
+    lv_obj_set_style_text_color(heading,lv_color_hex(0xF1F6FA),0);
+    lv_label_set_text(heading,title);lv_obj_align(heading,LV_ALIGN_TOP_MID,0,70);
+    fixed_button("Back",88,34,36,30);
+    content=lv_obj_create(screen);lv_obj_remove_style_all(content);
+    lv_obj_set_size(content,370,338);lv_obj_align(content,LV_ALIGN_TOP_MID,0,104);
+    lv_obj_set_style_pad_row(content,10,0);
+    lv_obj_set_flex_flow(content,LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(content,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_flag(content,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(content,LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(content,LV_SCROLLBAR_MODE_AUTO);
+    lv_obj_clear_flag(content,LV_OBJ_FLAG_SCROLL_CHAIN_VER);
+    auto* cancel=fixed_button("Cancel",118,40,(WATCH_DISPLAY_WIDTH-118)/2,450);
+    render_content();
+    if(profile_keyboard)lv_obj_add_flag(cancel,LV_OBJ_FLAG_HIDDEN);
+    else if(scroll){lv_obj_update_layout(content);lv_obj_scroll_to_y(content,std::max<int32_t>(0,std::min<int32_t>(scroll,lv_obj_get_scroll_bottom(content))),LV_ANIM_OFF);}
+}
+void render_content(){
     selection_label=nullptr;
-    if(view==View::Home||view==View::Collections||view==View::Folders||view==View::Layers||view==View::Profiles){
+    if(view==View::Collections||view==View::Folders||view==View::Layers||view==View::Profiles){
         char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
     }
     if(*message)label(message,0xffda45);
     if(busy)return;
     if(view==View::Download){
-        button("Back to Map Manager",[](lv_event_t*){download_edit=0;view=View::Home;render();});
+
         if(!download_draft)return;
         auto p=map_download_progress();char info[128];const char* states[]={"Idle","Connecting","Downloading","Validating","Complete","Paused","Failed"};
         std::snprintf(info,sizeof(info),"%s | %llu / %llu bytes",states[unsigned(p.state)],(unsigned long long)p.received,(unsigned long long)p.total);label(info);
         if(map_download_busy()){button("Pause download",[](lv_event_t*){map_download_pause();});return;}
-        label(download_draft->url[0]?download_draft->url:"Enter HTTPS URL");label(download_draft->destination[0]?download_draft->destination:"Enter destination under /maps/mapsdata");
-        if(download_edit==3){label("Discard staged download bytes? Installed maps are not affected.");button("Confirm discard",[](lv_event_t*){download_edit=0;message=map_download_discard()?"Pending transfer discarded.":"Cannot discard pending transfer.";render();});button("Cancel",[](lv_event_t*){download_edit=0;render();});return;}
+
+        if(download_edit==3){label("Discard staged download bytes? Installed maps are not affected.");destructive_button("Confirm discard",[](lv_event_t*){download_edit=0;message=map_download_discard()?"Pending transfer discarded.":"Cannot discard pending transfer.";render();});return;}
         if(download_edit){
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,download_edit==1?255:download_edit==4?128:scope_path_capacity-1);
+            label(download_edit==1?"HTTPS download URL":download_edit==4?"Vault reference":"Destination path");
+            profile_field=lv_textarea_create(content);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,download_edit==1?255:download_edit==4?128:scope_path_capacity-1);
             lv_textarea_set_text(profile_field,download_edit==1?download_draft->url:download_edit==4?download_draft->auth.reference:download_draft->destination);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(download_edit==1)std::snprintf(download_draft->url,sizeof(download_draft->url),"%s",t);else if(download_edit==4)std::snprintf(download_draft->auth.reference,sizeof(download_draft->auth.reference),"%s",t);else std::snprintf(download_draft->destination,sizeof(download_draft->destination),"%s",t);download_edit=0;render();},LV_EVENT_READY,nullptr);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){download_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
         }
+        label(download_draft->url[0]?download_draft->url:"Enter HTTPS URL");label(download_draft->destination[0]?download_draft->destination:"Enter destination under /maps/mapsdata");
         button("Edit download URL",[](lv_event_t*){download_edit=1;render();});button("Edit destination path",[](lv_event_t*){download_edit=2;render();});
         label(download_draft->auth.reference[0]?download_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){download_edit=4;render();});
-        button("Save download settings",[](lv_event_t*){message=save_download_preferences()?"Download settings saved.":"Invalid download settings or save failed.";render();});
-        button("Start / resume download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
-        button("Discard pending download",[](lv_event_t*){download_edit=3;render();});
+        commit_button("Save download settings",[](lv_event_t*){message=save_download_preferences()?"Download settings saved.":"Invalid download settings or save failed.";render();});
+        commit_button("Start / resume download",[](lv_event_t*){message=map_download_start(*download_draft)?"Download started.":"Invalid path, network/SD unavailable or worker busy.";render();});
+        destructive_button("Discard pending download",[](lv_event_t*){download_edit=3;render();});
         label("Resume requires the same URL, destination and strong ETag. No overwrite.");return;
     }
     if(view==View::SearchIndex){
         auto progress=search_build_progress();char info[160];
-        button("Back to Index Manager",[](lv_event_t*){build_discard_confirm=false;view=View::Indexes;index_page=0;request();});
+
         label(search_build_phase_name(progress.phase),0x55ddff);
         if(progress.source[0])label(progress.source);if(progress.output[0])label(progress.output);
         std::snprintf(info,sizeof(info),"Tiles: %lu | Locations: %lu\nPostings: %lu",(unsigned long)progress.tiles,(unsigned long)progress.records,(unsigned long)progress.postings);label(info);
         if(progress.total){std::snprintf(info,sizeof(info),"Stage: %lu / %lu",(unsigned long)progress.processed,(unsigned long)progress.total);label(info);}
         if(progress.message[0])label(progress.message);
         if(search_build_running()){button("Pause build",[](lv_event_t*){search_build_pause();render();});return;}
-        if(build_discard_confirm){label("Discard only staged search build files? Installed indexes and maps are retained.");button("Confirm discard",[](lv_event_t*){build_discard_confirm=false;message=search_build_discard()?"":"SD busy, unavailable or insufficient memory.";render();});button("Cancel",[](lv_event_t*){build_discard_confirm=false;render();});return;}
-        if(selected_archive[0]){label(selected_archive);button("Build search index",[](lv_event_t*){message=search_build_start(selected_archive)?"":"SD busy, insufficient memory or invalid archive.";render();});}
-        button("Resume interrupted build",[](lv_event_t*){message=search_build_resume()?"":"SD busy, unavailable or insufficient memory.";render();});
-        button("Discard staged build",[](lv_event_t*){build_discard_confirm=true;render();});
+        if(build_discard_confirm){label("Discard only staged search build files? Installed indexes and maps are retained.");destructive_button("Confirm discard",[](lv_event_t*){build_discard_confirm=false;message=search_build_discard()?"":"SD busy, unavailable or insufficient memory.";render();});return;}
+        if(selected_archive[0]){label(selected_archive);commit_button("Build search index",[](lv_event_t*){message=search_build_start(selected_archive)?"":"SD busy, insufficient memory or invalid archive.";render();});}
+        commit_button("Resume interrupted build",[](lv_event_t*){message=search_build_resume()?"":"SD busy, unavailable or insufficient memory.";render();});
+        destructive_button("Discard staged build",[](lv_event_t*){build_discard_confirm=true;render();});
         label("Explicit local build. Keep the source archive unchanged; charging recommended. Existing indexes are not overwritten.");return;
     }
     if(view==View::Indexes){
-        button("Back to Map Manager",[](lv_event_t*){release_index();view=View::Home;render();});
-        button("Search Index",[](lv_event_t*){selected_archive[0]=0;build_discard_confirm=false;release_index();view=View::SearchIndex;render();});
+
+        nav_button("Search Index",[](lv_event_t*){selected_archive[0]=0;build_discard_confirm=false;release_index();view=View::SearchIndex;render();});
         button("Refresh indexes",[](lv_event_t*){index_page=0;request();});
         button("Force rebuild indexes",[](lv_event_t*){force_index=true;index_page=0;request();});
         label("Indexes are disposable. Rebuild does not change map files.");
@@ -416,10 +486,9 @@ void render(){
         return;
     }
     if(view==View::Pack){
-        label(selected_archive,0x55ddff);button("Back to files",[](lv_event_t*){pack_back();});
         if(pack_edit){
             label("New archive filename (include .pmtiles)");
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,79);
+            profile_field=lv_textarea_create(content);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,79);
             lv_textarea_set_text(profile_field,std::strrchr(selected_archive,'/')+1);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
@@ -432,10 +501,11 @@ void render(){
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){pack_edit=false;render();},LV_EVENT_CANCEL,nullptr);
             watch_keyboard_show(profile_keyboard,profile_field);return;
         }
+        label(selected_archive,0x55ddff);
         if(pack_confirm){
             label("Permanently delete this map pack?",0xff8888);
-            button("Confirm delete",[](lv_event_t*){pack_confirm=false;pack_request(PackAction::Delete);});
-            button("Cancel",[](lv_event_t*){pack_confirm=false;render();});return;
+            destructive_button("Confirm delete",[](lv_event_t*){pack_confirm=false;pack_request(PackAction::Delete);});
+            return;
         }
         if(outcome&&operation&&operation->action==PackAction::Inspect){
             auto& d=outcome->details;char info[192];
@@ -452,11 +522,12 @@ void render(){
         }
         button("Validate again",[](lv_event_t*){pack_request(PackAction::Inspect);});
         button("Rename archive",[](lv_event_t*){pack_edit=true;render();});
-        button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
+        destructive_button("Delete archive",[](lv_event_t*){pack_confirm=true;render();});return;
     }
     if(view==View::Routing){
         if(routing_edit){
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,routing_edit==1?255:128);lv_textarea_set_text(profile_field,routing_edit==1?routing_draft->url:routing_draft->auth.reference);
+            label(routing_edit==1?"Routing endpoint":"Vault reference");
+            profile_field=lv_textarea_create(content);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,routing_edit==1?255:128);lv_textarea_set_text(profile_field,routing_edit==1?routing_draft->url:routing_draft->auth.reference);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(routing_edit==1)std::snprintf(routing_draft->url,sizeof(routing_draft->url),"%s",t);else std::snprintf(routing_draft->auth.reference,sizeof(routing_draft->auth.reference),"%s",t);routing_edit=0;render();},LV_EVENT_READY,nullptr);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){routing_edit=0;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(profile_keyboard,profile_field);return;
@@ -468,12 +539,13 @@ void render(){
         toggle("Allow private HTTP",routing_draft->allow_http,[](lv_event_t* e){routing_draft->allow_http=checked(e);});
         char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(routing_draft->timeout_s));button(line,[](lv_event_t*){routing_draft->timeout_s=routing_draft->timeout_s>=120?5:routing_draft->timeout_s+5;render();});
         label("HTTPS verified; private numeric IPv4 HTTP only without credentials. Use the Delegated route engine to send coordinates. For Valhalla enter the full /route endpoint.");
-        button("Save routing provider",[](lv_event_t*){message=save_delegated_route_config(*routing_draft)?"Routing provider saved.":"Invalid endpoint or authentication settings.";render();});
-        button("Back to Providers",[](lv_event_t*){message="";view=View::Providers;render();});return;
+        commit_button("Save routing provider",[](lv_event_t*){message=save_delegated_route_config(*routing_draft)?"Routing provider saved.":"Invalid endpoint or authentication settings.";render();});
+        return;
     }
     if(view==View::SearchProvider){
         if(search_edit){
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,search_edit==1?255:128);
+            label(search_edit==1?"Search endpoint":"Vault reference");
+            profile_field=lv_textarea_create(content);lv_obj_set_width(profile_field,340);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,search_edit==1?255:128);
             lv_textarea_set_text(profile_field,search_edit==1?search_draft->url:search_draft->auth.reference);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){const char* t=lv_textarea_get_text(profile_field);if(search_edit==1)std::snprintf(search_draft->url,sizeof(search_draft->url),"%s",t);else std::snprintf(search_draft->auth.reference,sizeof(search_draft->auth.reference),"%s",t);search_edit=0;render();},LV_EVENT_READY,nullptr);
@@ -485,17 +557,18 @@ void render(){
         toggle("Allow private HTTP",search_draft->allow_http,[](lv_event_t* e){search_draft->allow_http=checked(e);});
         char line[64];std::snprintf(line,sizeof(line),"Timeout: %u seconds",unsigned(search_draft->timeout_s));button(line,[](lv_event_t*){search_draft->timeout_s=search_draft->timeout_s>=120?5:search_draft->timeout_s+5;render();});
         label("CALLISTO JSON search. Only the typed query is sent; no GPS coordinates or personal records.");
-        button("Save search provider",[](lv_event_t*){message=save_remote_search_config(*search_draft)?"Search provider saved.":"Invalid endpoint or authentication settings.";render();});
-        button("Back to Providers",[](lv_event_t*){search_edit=0;message="";view=View::Providers;render();});return;
+        commit_button("Save search provider",[](lv_event_t*){message=save_remote_search_config(*search_draft)?"Search provider saved.":"Invalid endpoint or authentication settings.";render();});
+        return;
     }
     if(view==View::Connectivity){
         if(cache_clear_confirm){
             label("Delete all downloaded cache tiles? Installed map packs are not affected.",0xff8888);
-            button("Confirm clear cache",[](lv_event_t*){clear_cache_request();});
-            button("Cancel",[](lv_event_t*){cache_clear_confirm=false;render();});return;
+            destructive_button("Confirm clear cache",[](lv_event_t*){clear_cache_request();});
+            return;
         }
         if(online_edit){
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);
+            label(online_edit==1?"HTTPS URL":online_edit==3?"Vault reference":"Attribution");
+            profile_field=lv_textarea_create(content);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);
             lv_textarea_set_max_length(profile_field,online_edit==1?255:online_edit==3?128:127);
             lv_textarea_set_text(profile_field,online_edit==1?online_draft->url:online_edit==3?online_draft->auth.reference:online_draft->attribution);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
@@ -521,9 +594,9 @@ void render(){
         button("Edit attribution",[](lv_event_t*){online_edit=2;render();});
         label(online_draft->auth.reference[0]?online_draft->auth.reference:"Authentication: none");button("Edit Vault reference",[](lv_event_t*){online_edit=3;render();});
         label("Vault API record: user maps, detail exact HTTPS origin, secret complete Authorization value; custom fields are headers. Empty reference = none.");
-        button("Advanced map settings",[](lv_event_t*){online_advanced=true;render();});
+        nav_button("Advanced map settings",[](lv_event_t*){online_advanced=true;render();});
         }else{
-        button("Back to map provider",[](lv_event_t*){online_advanced=false;render();});
+
         char layer_setting[72];std::snprintf(layer_setting,sizeof(layer_setting),"Role: %s",source_role_name(online_draft->role));
         button(layer_setting,[](lv_event_t*){for(unsigned i=0;i<4;++i){online_draft->role=SourceRole((unsigned(online_draft->role)+1)%4);if(!(online_draft->type==OnlineType::PNG&&online_draft->role==SourceRole::VectorOverlay)&&!(online_draft->type==OnlineType::MVT&&online_draft->role==SourceRole::RasterOverlay))break;}render();});
         std::snprintf(layer_setting,sizeof(layer_setting),"Priority: %u",unsigned(online_draft->priority));
@@ -541,20 +614,20 @@ void render(){
         button("Change maximum zoom",[](lv_event_t*){online_draft->max_zoom=online_draft->max_zoom>=18?online_draft->min_zoom:online_draft->max_zoom+1;render();});
         toggle("Disk cache",online_draft->cache_enabled,[](lv_event_t* e){online_draft->cache_enabled=checked(e);});
         label("Enable only if your provider permits persistent caching.");
-        button("Clear downloaded tile cache",[](lv_event_t*){cache_clear_confirm=true;render();});
+        destructive_button("Clear downloaded tile cache",[](lv_event_t*){cache_clear_confirm=true;render();});
         }
-        button("Save map provider",[](lv_event_t*){
+        commit_button("Save map provider",[](lv_event_t*){
             if(!save_online_config(*online_draft)){message="Invalid HTTPS template / attribution or save failed.";render();return;}
             message="Map provider saved.";online_advanced=false;view=View::Providers;render();
         });
-        button("Cancel provider edits",[](lv_event_t*){online_advanced=false;message="";view=View::Providers;render();});return;
+        return;
     }
     if(view==View::Home){
     if(crash_maps_blocked()){label("Previous Maps operation interrupted. SD scan paused.");button("Retry Maps initialization",[](lv_event_t*){crash_maps_retry();release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);});}
-    button("Map Profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;profile_detail=-1;profile_confirm_delete=false;release_catalog();render();});
-    button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
-    button("Providers",[](lv_event_t*){message="";view=View::Providers;render();});
-    button("Download Map Data",[](lv_event_t*){
+    nav_button("Map Profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;profile_detail=-1;profile_confirm_delete=false;release_catalog();render();});
+    nav_button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
+    nav_button("Providers",[](lv_event_t*){message="";view=View::Providers;render();});
+    nav_button("Download Map Data",[](lv_event_t*){
         if(!recovery_operation_allowed(RecoveryOperation::MapDownload)){message="Downloads quarantined. Use Diagnostics / Recovery Manager.";render();return;}
         crash_mark(CrashLane::UI,"tool:gps/map","Download Map Data","Load download settings");
         if(!download_draft){
@@ -566,24 +639,24 @@ void render(){
         }
         message="";download_edit=0;view=View::Download;release_catalog();render();
     });
-    button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
+    nav_button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     return;
     }
     if(view==View::Providers){
-    button("Map Provider",[](lv_event_t*){
+    nav_button("Map Provider",[](lv_event_t*){
         if(!online_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}online_draft=new(p) OnlineConfig{};}
         load_online_config(*online_draft);message="";online_edit=0;online_advanced=false;cache_clear_confirm=false;view=View::Connectivity;release_catalog();render();
     });
-    button("Search Provider",[](lv_event_t*){if(!search_draft){auto* p=storage_allocate(sizeof(RemoteSearchConfig));if(!p){message="Not enough memory.";render();return;}search_draft=new(p) RemoteSearchConfig{};}load_remote_search_config(*search_draft);message="";search_edit=0;view=View::SearchProvider;release_catalog();render();});
-    button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);message="";routing_edit=0;view=View::Routing;release_catalog();render();});
-    button("Back to Map Manager",[](lv_event_t*){message="";view=View::Home;render();});
+    nav_button("Search Provider",[](lv_event_t*){if(!search_draft){auto* p=storage_allocate(sizeof(RemoteSearchConfig));if(!p){message="Not enough memory.";render();return;}search_draft=new(p) RemoteSearchConfig{};}load_remote_search_config(*search_draft);message="";search_edit=0;view=View::SearchProvider;release_catalog();render();});
+    nav_button("Routing Provider",[](lv_event_t*){if(!routing_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}routing_draft=new(p) DelegatedRouteConfig{};}load_delegated_route_config(*routing_draft);message="";routing_edit=0;view=View::Routing;release_catalog();render();});
+
     return;
     }
     if(view==View::Profiles){
-        button("Back to Map Manager",[](lv_event_t*){profile_edit=false;profile_detail=-1;view=View::Home;render();});
+
         if(profile_edit){
             label(profile_rename?"Rename profile":"Save current Maps settings");
-            profile_field=lv_textarea_create(screen);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,profile_name_capacity-1);
+            profile_field=lv_textarea_create(content);lv_obj_set_width(profile_field,350);lv_textarea_set_one_line(profile_field,true);lv_textarea_set_max_length(profile_field,profile_name_capacity-1);
             char name[profile_name_capacity]{};if(map_profile_name(profile_slot,name,sizeof(name)))lv_textarea_set_text(profile_field,name);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
@@ -598,9 +671,15 @@ void render(){
         }
         if(profile_detail>=0){
             unsigned slot=unsigned(profile_detail);char name[profile_name_capacity]{};
-            auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r){label("Not enough memory.");button("Back to profiles",[](lv_event_t*){profile_detail=-1;render();});return;}new(r) LayerRules{};
+            if(profile_confirm_delete){
+                if(map_profile_name(slot,name,sizeof(name)))label(name,0x55ddff);
+                label("Delete this saved profile? Active settings are retained.");
+                destructive_button("Confirm delete",[](lv_event_t*){if(delete_map_profile(unsigned(profile_detail))){profile_detail=-1;message="Profile deleted.";}else message="Delete failed.";profile_confirm_delete=false;render();});
+                return;
+            }
+            auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r){label("Not enough memory.");return;}new(r) LayerRules{};
             auto s=map_config_scratch<Scope>();auto config=map_config_scratch<MapProfileConfig>();
-            if(!s||!config){std::free(r);label("Not enough memory.");button("Back to profiles",[](lv_event_t*){profile_detail=-1;render();});return;}
+            if(!s||!config){std::free(r);label("Not enough memory.");return;}
             const auto& c=*config;bool legacy=false;bool ok=load_full_map_profile(slot,name,*s,*r,*config,legacy);
             if(ok){
                 label(name,0x55ddff);
@@ -616,36 +695,31 @@ void render(){
                 }
             }std::free(r);
             if(ok){
-                if(profile_confirm_delete){
-                    label("Delete this saved profile? Active settings are retained.");
-                    button("Confirm delete",[](lv_event_t*){if(delete_map_profile(unsigned(profile_detail))){profile_detail=-1;message="Profile deleted.";}else message="Delete failed.";profile_confirm_delete=false;render();});
-                    button("Cancel",[](lv_event_t*){profile_confirm_delete=false;render();});return;
-                }
-                button("Apply profile",[](lv_event_t*){apply_profile(unsigned(profile_detail));});
-                button("Update from current settings",[](lv_event_t*){profile_slot=unsigned(profile_detail);profile_rename=false;profile_edit=true;render();});
+                commit_button("Apply profile",[](lv_event_t*){apply_profile(unsigned(profile_detail));});
+                commit_button("Update from current settings",[](lv_event_t*){profile_slot=unsigned(profile_detail);profile_rename=false;profile_edit=true;render();});
                 button("Rename",[](lv_event_t*){profile_slot=unsigned(profile_detail);profile_rename=true;profile_edit=true;render();});
-                button("Delete profile",[](lv_event_t*){profile_confirm_delete=true;render();});
+                destructive_button("Delete profile",[](lv_event_t*){profile_confirm_delete=true;render();});
             }else label("Profile unavailable.");
-            button("Back to profiles",[](lv_event_t*){profile_detail=-1;render();});return;
+            return;
         }
         for(unsigned i=0;i<profile_limit;++i){
             char name[profile_name_capacity]{},title[64];bool exists=map_profile_name(i,name,sizeof(name));
             std::snprintf(title,sizeof(title),"%u: %s",i+1,exists?name:"Save current as new");
-            button(title,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));char name[profile_name_capacity]{};if(map_profile_name(i,name,sizeof(name)))profile_detail=int(i);else{profile_slot=i;profile_rename=false;profile_edit=true;}render();},i);
+            nav_button(title,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));char name[profile_name_capacity]{};if(map_profile_name(i,name,sizeof(name)))profile_detail=int(i);else{profile_slot=i;profile_rename=false;profile_edit=true;}render();},i);
         }return;
     }
     if(view==View::Collections){
-        button("Select folders  " LV_SYMBOL_RIGHT,[](lv_event_t*){view=View::Folders;page=0;request();});
-        button("Manage Files  " LV_SYMBOL_RIGHT,[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
+        nav_button("Select folders",[](lv_event_t*){folders_parent=View::Collections;view=View::Folders;page=0;request();});
+        nav_button("Manage Files",[](lv_event_t*){inbox=false;view=View::Layers;layer_page=0;request();});
         dropdown("Basemap preference","Vector (default)\nRaster\nVector only\nRaster only\nNone\nHybrid",unsigned(draft.basemap),[](lv_event_t* e){draft.basemap=BasemapPreference(choice(e));mark_collection_dirty();});
         dropdown("Overlap preference","Map priority\nPrimary folder first\nMost specific coverage",unsigned(draft.overlap),[](lv_event_t* e){draft.overlap=OverlapPreference(choice(e));mark_collection_dirty();});
-        button("Apply collection settings",apply);
+        commit_button("Apply collection settings",apply);
         label("Map changes validate the basemap; GPS history selections save independently.");
         return;
     }
-    button("Apply collection settings",apply);
+    commit_button("Apply collection settings",apply);
     if(view==View::Layers){
-        button("Browse folders",[](lv_event_t*){inbox=false;view=View::Folders;release_catalog();request();});
+        nav_button("Browse folders",[](lv_event_t*){inbox=false;folders_parent=View::Layers;view=View::Folders;page=0;release_catalog();request();});
         button("Refresh files",[](lv_event_t*){layer_page=0;request();});
         if(loaded&&catalog){
             if(inbox)label(collection_count(draft)==1?"Import inbox - destination: selected collection":"Select exactly one collection to import an archive.",0x55ddff);
@@ -667,7 +741,7 @@ void render(){
                         expanded_file=expanded_file==index?scoped_limit:index;render();
                     },i);
                     if(expanded_file!=i)continue;
-                    button("Archive details / manage",open_pack,i);
+                    nav_button("Archive details / manage",open_pack,i);
                     char role[64];std::snprintf(role,sizeof(role),"Role: %s",source_role_name(rule.role));
                     button(role,[](lv_event_t* e){
                         unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));auto& item=catalog->layers[i];auto r=layer_rule(*rules,item.path);
@@ -699,28 +773,27 @@ void render(){
         }
         return;
     }
-    label("SELECT MAP FOLDERS",0x55ddff);
     label(folder,0x55ddff);
     label("Select folders recursively. Browse opens a folder without selecting it.");
     button(collection_selected(draft,folder)?"Deselect this folder":"Select this folder",toggle_current);
-    if(map_folder_root(folder)&&std::strcmp(folder,map_folder_root(folder)))button("Parent folder",parent);
-    button("Map data root",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",map_data_root);page=0;request();});
-    button("Legacy map root",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",legacy_map_root);page=0;request();});
+    if(map_folder_root(folder)&&std::strcmp(folder,map_folder_root(folder)))nav_button("Parent folder",parent);
+    nav_button("Map data root",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",map_data_root);page=0;request();});
+    nav_button("Legacy map root",[](lv_event_t*){std::snprintf(folder,sizeof(folder),"%s",legacy_map_root);page=0;request();});
     button("Refresh folders",[](lv_event_t*){request();});
     if(loaded&&listing){
         if(!listing->count)label("No subfolders here. You can select this folder itself.");
         for(unsigned i=0;i<listing->count;++i){
             char path[scope_path_capacity];int n=std::snprintf(path,sizeof(path),"%s/%s",folder,listing->names[i]);if(n<0||size_t(n)>=sizeof(path))continue;
             char title[104];std::snprintf(title,sizeof(title),"%s %s",collection_selected(draft,path)?"[x]":"[ ]",listing->names[i]);button(title,toggle_listed,i);
-            if(!listing->files[i]){std::snprintf(title,sizeof(title),"Browse: %s",listing->names[i]);button(title,child,i);}
+            if(!listing->files[i]){std::snprintf(title,sizeof(title),"Browse: %s",listing->names[i]);nav_button(title,child,i);}
         }
         if(page)button("Previous page",[](lv_event_t*){--page;request();});
         if(listing->more)button("Next page",[](lv_event_t*){++page;request();});
     }
     label("SELECTED COLLECTIONS",0x55ddff);
     if(!collection_count(draft))label("None selected.");
-    for(unsigned i=0;i<collection_count(draft);++i){label(collection_path(draft,i));button("Remove selection",remove_selected,i);}
-    if(collection_count(draft))button("Clear all selections",[](lv_event_t*){clear_collections(draft);dirty=true;render();});
+    for(unsigned i=0;i<collection_count(draft);++i){label(collection_path(draft,i));destructive_button("Remove selection",remove_selected,i);}
+    if(collection_count(draft))destructive_button("Clear all selections",[](lv_event_t*){clear_collections(draft);dirty=true;render();});
 }
 void poll(lv_timer_t*){
     auto download=map_download_progress();
@@ -770,15 +843,13 @@ void map_manager_show(){
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
     if(!load_map_settings(draft,*rules)){new(draft_ptr) Scope{};clear_collections(draft);if(set_collection(draft,map_data_root,true))set_collection(draft,legacy_map_root,true);}
-    profile_edit=false;profile_detail=-1;profile_confirm_delete=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=rules_dirty=false;view=View::Home;page=0;message="";
+    profile_edit=false;profile_detail=-1;profile_confirm_delete=false;download_edit=online_edit=routing_edit=search_edit=0;online_advanced=cache_clear_confirm=build_discard_confirm=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=rules_dirty=false;view=View::Home;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
         screen=owned_screen_create("tool:gps/map","Map Manager");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
         // Home can bypass Back. A pending read keeps the page until poll() sees completion.
         lv_obj_add_event_cb(screen,[](lv_event_t*){if(!busy)release_listing();},LV_EVENT_SCREEN_UNLOADED,nullptr);
-        lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);
-        lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_all(screen,0,0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
 
         lv_timer_create(poll,100,nullptr);
     }
@@ -787,8 +858,8 @@ void map_manager_show(){
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
-    if(view==View::Download){if(download_edit){download_edit=0;}else view=View::Home;render();return true;}
-    if(view==View::SearchIndex){build_discard_confirm=false;view=View::Indexes;index_page=0;request();return true;}
+    if(view==View::Download){if(download_edit){download_edit=0;}else{view=View::Home;message="";}render();return true;}
+    if(view==View::SearchIndex){if(build_discard_confirm){build_discard_confirm=false;render();return true;}view=View::Indexes;index_page=0;request();return true;}
     if(view==View::Indexes){release_index();view=View::Home;render();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}
     if(view==View::SearchProvider){if(search_edit){search_edit=0;render();}else{message="";view=View::Providers;render();}return true;}
@@ -797,7 +868,14 @@ bool map_manager_back(){
     if(view==View::Providers){message="";view=View::Home;render();return true;}
     if(profile_edit){profile_edit=false;render();return true;}
     if(view==View::Profiles){if(profile_confirm_delete){profile_confirm_delete=false;}else if(profile_detail>=0){profile_detail=-1;}else view=View::Home;render();return true;}
-    if(view==View::Folders||view==View::Layers){release_catalog();view=View::Collections;render();return true;}
+    if(view==View::Folders){
+        const char* root=map_folder_root(folder);
+        if(root&&std::strcmp(folder,root)){parent(nullptr);return true;}
+        release_catalog();view=folders_parent;message="";
+        if(view==View::Layers)request();else render();
+        return true;
+    }
+    if(view==View::Layers){release_catalog();view=View::Collections;message="";render();return true;}
     if(view==View::Collections){view=View::Home;render();return true;}
     release_index();if(!busy)release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(pack_changed);return true;
 }

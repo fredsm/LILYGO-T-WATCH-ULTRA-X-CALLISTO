@@ -26,3 +26,7 @@ Menu and destination modals preserve map position. Explicit secondary screen lau
 - **Search:** Select All sources, Personal, Map data, Imported, or Online only explicitly from a dropdown. Changing the selection repeats the query using the existing provider policy.
 
 Simulator regression exercises visible floating controls, zoom toggle, menu/route/settings, destination pick cancellation, pin/clear and search/back. Manual acceptance: verify icon appearance on 410x502 rounded display, readability over bright tiles, touch hit targets, scroll reachability, long press, guidance/recalc banner, repeated secondary screen visits, lock/off cleanup and actual device gestures. CI pending; physical multitouch capability not verified.
+
+## Map Manager full-screen layout
+
+The header Back and centered footer Cancel remain fixed while the content scrolls. The five manager entries and nested navigation use dark-blue rows with a right arrow; Save/Apply actions use green and destructive actions use red. Back and Cancel leave the current editor, confirmation or submenu before returning to the Maps menu. Busy storage jobs retain their admission and completion handling.

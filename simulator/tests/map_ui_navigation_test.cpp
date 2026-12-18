@@ -32,6 +32,11 @@ static lv_obj_t* label(lv_obj_t* o,const char* t){
     for(unsigned i=lv_obj_get_child_count(o);i>0;--i)if(auto* r=label(lv_obj_get_child(o,i-1),t))return r;
     return nullptr;
 }
+static lv_obj_t* find_dropdown(lv_obj_t* o){
+    if(lv_obj_check_type(o,&lv_dropdown_class))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* d=find_dropdown(lv_obj_get_child(o,i)))return d;
+    return nullptr;
+}
 static void pump(){for(unsigned i=0;i<60;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
 static bool click(const char* t){auto* l=label(lv_screen_active(),t);if(!l)return false;lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);pump();return true;}
 static lv_obj_t* control_at(int x,int y){
@@ -174,6 +179,10 @@ int main(){
     CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"MAPS MENU"));
     CHECK(menu()&&click("Map Manager"));
     CHECK(label(lv_screen_active(),"Map Profiles")&&label(lv_screen_active(),"Map Collections"));
+    auto* manager_back=lv_obj_get_parent(label(lv_screen_active(),"Back"));
+    auto* manager_cancel=lv_obj_get_parent(label(lv_screen_active(),"Cancel"));
+    CHECK(lv_obj_get_parent(manager_back)==lv_screen_active()&&lv_obj_get_parent(manager_cancel)==lv_screen_active());
+    CHECK(lv_obj_get_y(manager_cancel)>lv_obj_get_y(manager_back));
     CHECK(label(lv_screen_active(),"Download Map Data")&&label(lv_screen_active(),"Index Manager"));
     CHECK(!label(lv_screen_active(),"Map Provider")&&!label(lv_screen_active(),"Search Provider")&&!label(lv_screen_active(),"Routing Provider"));
     // Opening the download settings must be passive and repeatable even
@@ -186,17 +195,16 @@ int main(){
         CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"Map Profiles"));
     }
     CHECK(click("Providers")&&click("Map Provider"));
-    lv_obj_t* provider_dropdown=nullptr;auto* provider_screen=lv_screen_active();
-    for(unsigned i=0;i<lv_obj_get_child_count(provider_screen);++i){auto* child=lv_obj_get_child(provider_screen,i);if(lv_obj_check_type(child,&lv_dropdown_class)){provider_dropdown=child;break;}}
+    auto* provider_dropdown=find_dropdown(lv_screen_active());
     CHECK(dropdown_colors(provider_dropdown));
     CHECK(label(lv_screen_active(),"Edit HTTPS URL")&&!label(lv_screen_active(),"Clear downloaded tile cache"));
     CHECK(click("Advanced map settings")&&label(lv_screen_active(),"Clear downloaded tile cache")&&!label(lv_screen_active(),"Edit HTTPS URL"));
     CHECK(click("Clear downloaded tile cache")&&label(lv_screen_active(),"Confirm clear cache"));
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"Clear downloaded tile cache"));
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"Edit HTTPS URL"));
-    CHECK(click("Cancel provider edits")&&click("Search Provider")&&label(lv_screen_active(),"Edit search endpoint"));
+    CHECK(click("Cancel")&&click("Search Provider")&&label(lv_screen_active(),"Edit search endpoint"));
     CHECK(map_screen_gps_back());pump();CHECK(click("Routing Provider")&&label(lv_screen_active(),"Edit routing endpoint"));
-    CHECK(click("Back to Providers")&&click("Back to Map Manager"));
+    CHECK(click("Back")&&click("Cancel"));
     CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"MAPS MENU"));
     sim::show_home();pump();CHECK(!map_screen_is_active());map_screen_show_gps();pump();CHECK(menu());CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active());
     // Even with no queued SD job between committed steps, the background
@@ -220,7 +228,7 @@ int main(){
     CHECK(car_history::record(35.5,-80.5,car_history::Source::MapCenter));pump();
     maps::FolderPage car_files;CHECK(maps::list_folders(maps::car_history_root,0,car_files)&&car_files.count==1);
     char selection_label[104];std::snprintf(selection_label,sizeof(selection_label),"[ ] %s",car_files.names[0]);
-    CHECK(menu()&&click("Map Manager")&&click("Map Collections")&&click("Select folders  " LV_SYMBOL_RIGHT));
+    CHECK(menu()&&click("Map Manager")&&click("Map Collections")&&click("Select folders"));
     CHECK(click("Browse: car_location_history")&&click(selection_label)&&click("Parent folder"));
     CHECK(click("[ ] Tracks")&&click("[ ] car_location_history"));sim_preferences_fail_map_settings=true;
     CHECK(click("Apply collection settings")&&map_screen_is_active());sim_preferences_fail_map_settings=false;

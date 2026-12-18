@@ -10,6 +10,8 @@ struct RecoveryItem {
     const char* name;
     uint8_t strikes;
     bool trial;
+    const char* owner; // stable catalog reference, including feature owners
+    bool operation;
 };
 void recovery_boot(bool abnormal,const CrashReport* report);
 void recovery_service();

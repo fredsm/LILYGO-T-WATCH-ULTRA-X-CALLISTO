@@ -245,7 +245,7 @@ int main(){
     recovery_boot(false,nullptr);
     CHECK(recovery_count()==1&&!recovery_operation_allowed(RecoveryOperation::MapIndex));
     CHECK(recovery_tool_allowed("tool:gps/map"));
-    RecoveryItem item{};CHECK(recovery_item(0,item)&&item.strikes==1);
+    RecoveryItem item{};CHECK(recovery_item(0,item)&&item.strikes==1&&item.operation&&!strcmp(item.owner,"tool:gps/map"));
     CHECK(recovery_retry(item.key)&&recovery_operation_allowed(RecoveryOperation::MapIndex));
     recovery_boot(false,nullptr);CHECK(!recovery_operation_allowed(RecoveryOperation::MapIndex));
     CHECK(recovery_retry(item.key)&&recovery_confirm(item.key)&&recovery_count()==0);
@@ -254,8 +254,15 @@ int main(){
     recovery_boot(true,&fatal);
     CHECK(!tool_policy_enabled("Panel")&&tool_policy_configured_enabled("Panel"));
     CHECK(recovery_tool_allowed("Diagnostics")&&recovery_tool_allowed("tool:gps/map"));
-    CHECK(recovery_item(0,item)&&!item.trial);
+    CHECK(recovery_item(0,item)&&!item.trial&&!item.operation&&!strcmp(item.owner,"Panel"));
     CHECK(recovery_retry(item.key)&&tool_policy_enabled("Panel"));
+    tools_screen_apply_layout();
+    CHECK(tool_catalog_available(unsigned(ToolId::Panel)));
+    CHECK(tool_shortcuts_show_first());
+    bool panel_shortcut=find_label(lv_screen_active(),"Panel")!=nullptr;
+    while(!panel_shortcut&&tool_shortcuts_page_step(true))panel_shortcut=find_label(lv_screen_active(),"Panel")!=nullptr;
+    CHECK(panel_shortcut);
+    sim::show_home();
     recovery_boot(true,&fatal);CHECK(recovery_item(0,item)&&item.strikes==2&&!item.trial);
     CHECK(recovery_retry(item.key));sim_preferences_fail_gfr=true;
     CHECK(!recovery_confirm(item.key)&&!tool_policy_enabled("Panel"));
@@ -276,6 +283,19 @@ int main(){
     CHECK(recovery_tool_allowed("tool:gps/map")&&!recovery_operation_allowed(RecoveryOperation::MapDownload));
     CHECK(recovery_operation_allowed(RecoveryOperation::MapIndex));
     CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
+    fatal={};fatal.reason=4;fatal.ui.uptime_ms=45000;
+    strcpy(fatal.ui.tool,"tool:gps/map");strcpy(fatal.ui.screen,"Map Viewer");
+    strcpy(fatal.ui.stage,"LVGL handler");recovery_boot(true,&fatal);
+    CHECK(!tool_catalog_available(unsigned(ToolId::Map)));
+    CHECK(tool_folder_show("GPS")&&!find_label(lv_screen_active(),"Maps"));
+    CHECK(recovery_item(0,item)&&!item.operation&&!strcmp(item.owner,"tool:gps/map"));
+    CHECK(recovery_retry(item.key));tools_screen_apply_layout();
+    CHECK(tool_folder_show("GPS")&&find_label(lv_screen_active(),"Maps"));
+    CHECK(tool_shortcuts_show_first());
+    bool map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
+    while(!map_shortcut&&tool_shortcuts_page_step(true))map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
+    CHECK(map_shortcut);
+    CHECK(recovery_confirm(item.key));tools_screen_apply_layout();sim::show_home();
     // An unattributed early panic may occur just after the boot splash.
     // Go directly to Safe Mode, then rescue if safe startup fails too.
     fatal={};fatal.reason=4;fatal.ui.uptime_ms=1000;
