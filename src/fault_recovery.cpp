@@ -177,7 +177,7 @@ bool recovery_retry(uint32_t key){
     int i=slot(key);if(i<0||!saved||state.safe)return false;
     trials[i]=true;publish();
     if(key==hash("tool:gps/map"))crash_maps_retry();
-    for(unsigned op=0;op<ops;++op)if(key==hash(op_refs[op]))crash_maps_retry();
+    for(unsigned op=0;op<unsigned(RecoveryOperation::GpsAssistance);++op)if(key==hash(op_refs[op]))crash_maps_retry();
     return true;
 }
 bool recovery_confirm(uint32_t key){

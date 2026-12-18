@@ -342,7 +342,7 @@ void gps_manager_tick(){
     if(uint32_t(now-aga_checked)>=100){
         aga_checked=now;
         const bool aga_owned=powered&&owners&&radio_mode_allows(RadioKind::Gps)&&tool_policy_enabled("GPS")&&!radio_manager_stats().suspended&&receiver_is_m10();
-        gps_aga::tick(now,aga_owned,aga_owned&&!aid_pending&&aid_time_accepted&&orbit_stage==OrbitStage::Idle,session_fixed,saving||power_mode()!=PowerMode::Awake);
+        gps_aga::tick(now,aga_owned,aga_owned&&!aid_pending&&aid_time_accepted&&orbit_stage==OrbitStage::Idle,session_fixed,saving||power_mode()!=PowerMode::Awake||pin_lock_active());
     }
     if(!powered && (!power_stats.suspended || saving))return;
     // The UI calls this every pass. Only inspect a live fix once per second.

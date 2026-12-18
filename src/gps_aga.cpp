@@ -237,11 +237,14 @@ void tick(uint32_t now,bool owned,bool ready,bool fixed,bool saving){
     if(!loaded){if(!owned)return;load();} if(!cfg.enabled&&op==Op::Idle)return;
     if(op==Op::Download&&(power_shutting_down()||!network_access_enabled()||!recovery_operation_allowed(RecoveryOperation::GpsAssistance)||(auto_job&&(!owned||saving||power_screen_off()||power_screen_locked()))))cancel();
     collect();
-    if(!cfg.enabled||!tool_policy_enabled("GPS")||power_shutting_down()||!recovery_operation_allowed(RecoveryOperation::GpsAssistance)){session_end();return;}
+    if(!cfg.enabled||!tool_policy_enabled("GPS")||power_shutting_down()||!recovery_operation_allowed(RecoveryOperation::GpsAssistance)){
+        if(cfg.enabled&&!recovery_operation_allowed(RecoveryOperation::GpsAssistance))info.status="Blocked by recovery";
+        session_end();return;
+    }
     if(!owned){if(session)session_end();else if(op==Op::Idle)release(cache);return;}
     if(!session){session=true;session_at=now;attempted=false;finished=false;offset=0;memset(seen,0,sizeof(seen));info.accepted=info.rejected=0;info.injection="Waiting for time aid";}
     tm day{};bool trusted=utc(day);
-    if(!cache&&!read_tried&&op==Op::Idle){read_tried=true;if(!start_read())info.status="Orbit cache unavailable";}
+    if(!cache&&!read_tried&&op==Op::Idle&&!saving&&!power_screen_locked()){read_tried=true;if(!start_read())info.status="Orbit cache unavailable";}
     bool usable=false;if(cache&&trusted){for(size_t i=0;i<cache->h.bytes;i+=frame_size)if(same_day(cache->data+i,day)){usable=true;break;}}
     if(!finished&&!waiting&&!attempted){
         if(!trusted)info.injection="Waiting for synchronized UTC";
@@ -253,6 +256,7 @@ void tick(uint32_t now,bool owned,bool ready,bool fixed,bool saving){
         refresh_tried=true;last_refresh=now;refresh_delay=15u*60000;start_download(true);
     }
     if(fixed||uint32_t(now-session_at)>60000||saving||power_screen_locked()){if(!finished){stop_injection();info.injection=fixed?"Fix acquired":"Injection window closed";}return;}
+    if(waiting&&(!ready||!usable)){stop_injection();info.injection="Orbit injection interrupted";return;}
     if(finished||!ready||!usable)return;
     using gps_aiding::Result;using gps_orbit::Send;
     if(waiting){
