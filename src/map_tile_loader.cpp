@@ -60,6 +60,7 @@ bool index_work(const char*,const void* payload,size_t bytes){
     // Do not enumerate recordings or touch the library cache for them.
     remove_collections_under(*active_scope,track_data_root);
     remove_collections_under(*active_scope,waypoint_group_root);
+    remove_collections_under(*active_scope,car_history_root);
     crash_stage(CrashLane::Storage,"Build spatial index");
     const uint32_t started=millis();
     bool ok=build_spatial_index(*active_scope,*spatial,rules,index_continue);std::free(rules);

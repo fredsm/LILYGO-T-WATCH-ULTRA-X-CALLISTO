@@ -1,4 +1,5 @@
 #include "gps_service.h"
+#include "gps_aga_protocol.h"
 #include "gps_snapshot.h"
 #include <atomic>
 #include "event_manager.h"
@@ -220,10 +221,10 @@ gps_orbit::Send gps_service_send_aid(const uint8_t* frame,unsigned size){
     using gps_orbit::Send;
     gps_aiding::Signature sig;
     if(!ui_task_is_owner()||!enabled||aid_query.load())return Send::Busy;
-    // Only locally constructed INI UTC/LLH frames in AGA-B. Do not pass
+    // Locally constructed INI UTC/LLH or strictly validated dated ANO. Do not pass
     // arbitrary UBX data through to the receiver.
-    if(!gps_aiding::signature(frame,size,sig)||sig.id!=0x40||
-       !((sig.start[0]==0x10&&size==32)||(sig.start[0]==1&&size==28))||sig.start[1]!=0)
+    if(!gps_aiding::signature(frame,size,sig)||(!gps_aga::ano_frame(frame,size)&&(sig.id!=0x40||
+       !((sig.start[0]==0x10&&size==32)||(sig.start[0]==1&&size==28))||sig.start[1]!=0)))
         return Send::Partial;
     if(uart_guard&&xSemaphoreTake(uart_guard,0)!=pdTRUE)return Send::Busy;
     Send result=Send::Busy;

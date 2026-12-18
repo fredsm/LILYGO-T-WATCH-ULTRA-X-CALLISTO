@@ -35,13 +35,14 @@ bool map_auth_header_value(const char* v){
 }
 bool map_auth_current(const MapAuth& auth,uint32_t epoch){return !map_auth_active(auth)||(vault::state()!=vault::State::Locked&&vault::session_epoch()==epoch);}
 #ifndef TWATCH_SIMULATOR
-bool map_auth_apply(esp_http_client_handle_t client,const MapAuth& auth,const char* url,uint32_t& epoch){
+bool map_auth_apply(esp_http_client_handle_t client,const MapAuth& auth,const char* url,uint32_t& epoch){return map_auth_apply_for(client,auth,url,epoch,ToolId::Map,"maps");}
+bool map_auth_apply_for(esp_http_client_handle_t client,const MapAuth& auth,const char* url,uint32_t& epoch,ToolId caller,const char* user){
     epoch=vault::session_epoch();if(!valid_map_auth(auth)||!client)return false;if(!map_auth_active(auth))return true;
     char origin[129];if(!map_auth_origin(url,origin,sizeof(origin)))return false;
     auto* memory=storage_allocate(sizeof(vault::Record));if(!memory)return false;auto* record=new(memory) vault::Record{};
     struct Cleanup{vault::Record* record;~Cleanup(){encryption::clear(record,sizeof(*record));std::free(record);}} cleanup{record};
-    if(vault::get(ToolId::Map,auth.reference,*record)!=vault::Result::Ok||!map_auth_current(auth,epoch))return false;
-    if(!std::memchr(record->user,0,sizeof(record->user))||!std::memchr(record->detail,0,sizeof(record->detail))||record->kind!=vault::Kind::Api||std::strcmp(record->user,"maps")||std::strcmp(record->detail,origin))return false;
+    if(vault::get(caller,auth.reference,*record)!=vault::Result::Ok||!map_auth_current(auth,epoch))return false;
+    if(!std::memchr(record->user,0,sizeof(record->user))||!std::memchr(record->detail,0,sizeof(record->detail))||record->kind!=vault::Kind::Api||std::strcmp(record->user,user)||std::strcmp(record->detail,origin))return false;
     bool any=false;
     if(record->secret[0]){
         if(!std::memchr(record->secret,0,sizeof(record->secret))||!map_auth_header_value(record->secret)||

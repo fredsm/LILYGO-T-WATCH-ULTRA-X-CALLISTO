@@ -102,7 +102,7 @@ bool under(const std::string& p,const char* root){size_t n=strlen(root);return p
 // case-insensitive; ambiguous aliases and traversal components are rejected.
 bool protected_path(const std::string& p,bool write){
     auto l=lower_ascii(p);
-    for(auto root:{"/vault","/vaultbackups","/idwallet","/addondata","/settings","/screenshots","/pwn","/eviltwin","/nfc"})
+    for(auto root:{"/vault","/vaultbackups","/idwallet","/addondata","/settings","/screenshots","/pwn","/eviltwin","/nfc","/maps/mapsdata/car_location_history"})
         if(under(l,root))return true;
     for(auto root:{"/wifi.txt","/wifi2.txt","/assist.txt","/nfc_before.txt","/nfc_after.txt","/meshtastic/channels.txt"})
         if(l==root||(l.size()>strlen(root)&&l.compare(0,strlen(root),root)==0&&l[strlen(root)]=='.'))return true;

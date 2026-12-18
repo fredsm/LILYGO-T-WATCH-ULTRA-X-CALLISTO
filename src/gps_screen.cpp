@@ -4,6 +4,8 @@
 #include "adsb_screen.h"
 #include "configuration_screen.h"
 #include "gps_manager.h"
+#include "gps_aga.h"
+#include "keyboard_manager.h"
 #include "radio_control_ui.h"
 #include "tool_policy.h"
 #include "car_screen.h"
@@ -17,6 +19,7 @@
 #include "gps_service.h"
 #include "gps_history.h"
 #include <time.h>
+#include <initializer_list>
 #include "status_cache.h"
 
 // Defined in main.cpp
@@ -216,6 +219,49 @@ static void show_history(){
     }
     gps_history_screen_return();
 }
+static lv_obj_t *aga_screen=nullptr,*aga_url=nullptr,*aga_ref=nullptr,*aga_keyboard=nullptr,*aga_status=nullptr,*aga_message=nullptr,*aga_enable=nullptr,*aga_auto=nullptr;
+static gps_aga::Config aga_draft;
+static void refresh_aga(){
+    if(!aga_screen||lv_screen_active()!=aga_screen)return;
+    const auto state=gps_aga::stats();
+    lv_label_set_text_fmt(aga_status,"%s\n%s\nAccepted: %u  Unconfirmed: %u",state.status,state.injection,state.accepted,state.rejected);
+}
+static void show_aga(){
+    if(!aga_screen){
+        aga_screen=owned_screen_create("tool:gps/status","Internet GPS Assistance");
+        lv_obj_set_style_bg_color(aga_screen,lv_color_black(),0);lv_obj_set_style_text_color(aga_screen,lv_color_white(),0);
+        lv_obj_set_style_pad_all(aga_screen,16,0);lv_obj_set_style_pad_row(aga_screen,8,0);lv_obj_set_flex_flow(aga_screen,LV_FLEX_FLOW_COLUMN);
+        auto label=[](const char* text){auto* l=lv_label_create(aga_screen);lv_obj_set_width(l,lv_pct(100));lv_label_set_text(l,text);return l;};
+        auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(aga_screen);lv_obj_set_width(b,lv_pct(100));auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;};
+        lv_obj_set_style_text_font(label("Internet GPS Assistance"),&lv_font_montserrat_24,0);
+        aga_status=label("");
+        aga_enable=button("Assistance OFF",[](lv_event_t*){aga_draft.enabled=!aga_draft.enabled;lv_label_set_text(aga_enable,aga_draft.enabled?"Assistance ON":"Assistance OFF");});
+        aga_auto=button("Auto refresh OFF",[](lv_event_t*){aga_draft.automatic=!aga_draft.automatic;lv_label_set_text(aga_auto,aga_draft.automatic?"Auto refresh ON":"Auto refresh OFF");});
+        label("HTTPS orbit endpoint");
+        aga_url=lv_textarea_create(aga_screen);lv_obj_set_width(aga_url,lv_pct(100));lv_textarea_set_one_line(aga_url,true);lv_textarea_set_max_length(aga_url,240);
+        button("Use u-blox AssistNow",[](lv_event_t*){lv_textarea_set_text(aga_url,"https://assistnow.services.u-blox.com/GetAssistNowData.ashx");});
+        label("Vault API reference (optional)");
+        aga_ref=lv_textarea_create(aga_screen);lv_obj_set_width(aga_ref,lv_pct(100));lv_textarea_set_one_line(aga_ref,true);lv_textarea_set_max_length(aga_ref,128);
+        aga_message=label("");
+        button("Save configuration",[](lv_event_t*){
+            snprintf(aga_draft.url,sizeof(aga_draft.url),"%s",lv_textarea_get_text(aga_url));
+            snprintf(aga_draft.auth.reference,sizeof(aga_draft.auth.reference),"%s",lv_textarea_get_text(aga_ref));
+            lv_label_set_text(aga_message,gps_aga::save(aga_draft)?"Saved; injection on next GPS start":"Invalid endpoint or operation busy");refresh_aga();
+        });
+        button("Download orbits now",[](lv_event_t*){lv_label_set_text(aga_message,gps_aga::refresh()?"Refresh requested":"Refresh unavailable; check settings, UTC and Wi-Fi");refresh_aga();});
+        button("Cancel download",[](lv_event_t*){gps_aga::cancel();});
+        lv_obj_set_style_text_font(label("Provider returns raw M10 MGA-ANO frames. Auto refresh uses connected Wi-Fi only. No location is sent. Keep time/position aid enabled."),&lv_font_montserrat_14,0);
+        button("Back to GPS Details",[](lv_event_t*){watch_keyboard_hide(aga_keyboard);lv_scr_load(details_screen);refresh_details();});
+        aga_keyboard=watch_keyboard_create(aga_screen,KeyboardProfile::Standard);
+        lv_obj_add_event_cb(aga_keyboard,[](lv_event_t*){watch_keyboard_hide(aga_keyboard);},LV_EVENT_READY,nullptr);
+        lv_obj_add_event_cb(aga_keyboard,[](lv_event_t*){watch_keyboard_hide(aga_keyboard);},LV_EVENT_CANCEL,nullptr);
+        for(auto* field:{aga_url,aga_ref})lv_obj_add_event_cb(field,[](lv_event_t* e){watch_keyboard_show(aga_keyboard,static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_CLICKED,nullptr);
+    }
+    aga_draft=gps_aga::config();
+    lv_textarea_set_text(aga_url,aga_draft.url);lv_textarea_set_text(aga_ref,aga_draft.auth.reference);
+    lv_label_set_text(aga_enable,aga_draft.enabled?"Assistance ON":"Assistance OFF");lv_label_set_text(aga_auto,aga_draft.automatic?"Auto refresh ON":"Auto refresh OFF");
+    lv_label_set_text(aga_message,"");watch_keyboard_hide(aga_keyboard);lv_scr_load(aga_screen);refresh_aga();
+}
 static void show_details(){
     if(!details_screen){
         details_screen=owned_screen_create("tool:gps/status","GPS Details");
@@ -233,6 +279,9 @@ static void show_details(){
         auto* aid=lv_button_create(details_screen);lv_obj_set_width(aid,lv_pct(100));
         aid_label=lv_label_create(aid);lv_obj_center(aid_label);
         lv_obj_add_event_cb(aid,[](lv_event_t*){gps_manager_set_aiding(!gps_manager_aiding_enabled());refresh_details();},LV_EVENT_CLICKED,nullptr);
+        auto* online=lv_button_create(details_screen);lv_obj_set_width(online,lv_pct(100));
+        auto* online_label=lv_label_create(online);lv_label_set_text(online_label,"Internet GPS Assistance");lv_obj_center(online_label);
+        lv_obj_add_event_cb(online,[](lv_event_t*){show_aga();},LV_EVENT_CLICKED,nullptr);
         auto* orbit=lv_button_create(details_screen);lv_obj_set_width(orbit,lv_pct(100));
         orbit_label=lv_label_create(orbit);lv_obj_center(orbit_label);
         orbit_status=lv_label_create(details_screen);lv_obj_set_width(orbit_status,lv_pct(100));
@@ -267,7 +316,7 @@ static void on_gps_update(lv_timer_t *timer)
 {
     char buf[32];
     bool screen_active = gps_screen_is_active();
-    refresh_details();
+    refresh_details();refresh_aga();
     if(gps_manager_powered())gps_history_tick();
     if(screen_active||gps_powered!=gps_manager_powered())update_status();
 
@@ -449,7 +498,7 @@ void gps_screen_show(){screen_owner_set(gps_screen,"GPS","GPS Radio");from_tools
 void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
 void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){screen_owner_set(gps_screen,"tool:gps/status","GPS Status");from_tools=true;update_status();lv_scr_load(gps_screen);}}
 void gps_tools_return(){if(from_tools){if(!tool_folder_return("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
-bool gps_tools_back(){if(history_screen&&lv_screen_active()==history_screen){lv_scr_load(details_screen);refresh_details();return true;}if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
+bool gps_tools_back(){if(aga_screen&&lv_screen_active()==aga_screen){watch_keyboard_hide(aga_keyboard);lv_scr_load(details_screen);refresh_details();return true;}if(history_screen&&lv_screen_active()==history_screen){lv_scr_load(details_screen);refresh_details();return true;}if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
 bool gps_screen_has_lock(){return gps_manager_has_fix();}

@@ -1,6 +1,8 @@
 #include "car_finder.h"
 #include <LilyGoLib.h>
 #include <SD.h>
+#include <Preferences.h>
+#include "tool_policy.h"
 #include "storage_manager.h"
 #include <math.h>
 #include <stdio.h>
@@ -9,85 +11,32 @@
 #define M_PI 3.14159265358979323846
 #endif
 
-static const char *kCarPath = "/car.txt";
-
-// RAM cache of the persisted waypoint. s_loaded stays false until the SD is
-// ready AND we've actually read (or confirmed absent) the file, so a save/get
-// issued before the card mounts retries on the next call rather than caching a
-// bogus "nothing saved".
-static bool   s_loaded = false;
-static bool   s_has    = false;
-static double s_lat    = 0;
-static double s_lon    = 0;
-static uint32_t s_generation=0;
-static bool valid_coordinate(double lat,double lon){return isfinite(lat)&&isfinite(lon)&&fabs(lat)<=90&&fabs(lon)<=180;}
-static void check_media(){
-    const auto media=storage_stats();
-    if(s_generation!=media.media_generation){s_generation=media.media_generation;s_loaded=s_has=false;s_lat=s_lon=0;}
-}
-
-static void load_once()
-{
-    check_media();
-    if (s_loaded) return;
-    StorageAccess sd_access;
-    if (!sd_access) { return; }
-    if (!instance.isCardReady()) return;    // try again once the card is up
-    s_loaded = true;s_has=false;
-
-    if (!SD.exists(kCarPath)) { s_has = false; return; }
-    File f = SD.open(kCarPath, FILE_READ);
-    if (!f) { s_loaded = false; return; }   // transient — retry next call
-    char buf[64]; size_t n = 0;
-    while (f.available() && n < sizeof(buf) - 1) {
-        int c = f.read();
-        if (c < 0 || c == '\n') break;
-        if (c == '\r') continue;
-        buf[n++] = (char)c;
+namespace {
+constexpr char kCarPath[]="/car.txt";
+struct Active {uint32_t version=1;uint32_t present=0;double lat=0,lon=0;};
+Active active;bool loaded=false,history_queued=false;
+bool valid_coordinate(double lat,double lon){return isfinite(lat)&&isfinite(lon)&&fabs(lat)<=90&&fabs(lon)<=180;}
+bool persist(const Active& value){Preferences p;if(!p.begin("car-location",false))return false;
+    bool ok=p.putBytes("active",&value,sizeof(value))==sizeof(value);p.end();if(ok){active=value;loaded=true;}return ok;}
+void load_once(){
+    if(loaded)return;Preferences p;
+    if(p.begin("car-location",true)){
+        if(p.isKey("active")){Active candidate;bool ok=p.getBytesLength("active")==sizeof(candidate)&&p.getBytes("active",&candidate,sizeof(candidate))==sizeof(candidate)&&candidate.version==1&&candidate.present<=1&&valid_coordinate(candidate.lat,candidate.lon);p.end();if(ok){active=candidate;loaded=true;}return;}
+        p.end();
     }
-    buf[n] = '\0';
-    f.close();
-    double la, lo;
-    if (sscanf(buf, "%lf,%lf", &la, &lo) == 2 && valid_coordinate(la,lo)) { s_lat = la; s_lon = lo; s_has = true; }
+    StorageAccess access;if(!access||!instance.isCardReady())return;
+    if(!SD.exists(kCarPath)){loaded=true;return;}
+    auto f=SD.open(kCarPath,FILE_READ);if(!f)return;char buf[64];size_t n=0;
+    while(f.available()&&n<sizeof(buf)-1){int c=f.read();if(c<0||c=='\n')break;if(c!='\r')buf[n++]=char(c);}buf[n]=0;f.close();
+    double lat,lon;char extra;if(sscanf(buf,"%lf,%lf%c",&lat,&lon,&extra)==2&&valid_coordinate(lat,lon)){Active candidate;candidate.present=1;candidate.lat=lat;candidate.lon=lon;if(!persist(candidate)){active=candidate;}}
 }
-
-bool car_finder_save(double lat, double lon)
-{
-    if(!valid_coordinate(lat,lon))return false;
-    check_media();
-    StorageAccess sd_access;
-    if (!sd_access || !instance.isCardReady()) return false;
-    char data[64];const int n=snprintf(data,sizeof(data),"%.7f,%.7f\n",lat,lon);
-    if(n<=0||size_t(n)>=sizeof(data))return false;
-    File f=SD.open(kCarPath,FILE_WRITE);
-    if(!f)return false;
-    const bool ok=f.write(reinterpret_cast<const uint8_t*>(data),size_t(n))==size_t(n);
-    f.flush();f.close();
-    if(!ok){s_loaded=false;return false;}
-    s_lat=lat;s_lon=lon;s_has=true;s_loaded=true;
-    return true;
 }
-
-bool car_finder_clear()
-{
-    check_media();
-    StorageAccess sd_access;
-    if(!sd_access||!instance.isCardReady())return false;
-    if(SD.exists(kCarPath)&&!SD.remove(kCarPath))return false;
-    s_has=false;s_lat=s_lon=0;s_loaded=true;
-    return true;
-}
-
-bool car_finder_has() { load_once(); return s_has; }
-
-bool car_finder_get(double *lat, double *lon)
-{
-    load_once();
-    if (!s_has) return false;
-    if (lat) *lat = s_lat;
-    if (lon) *lon = s_lon;
-    return true;
-}
+bool car_finder_restore(double lat,double lon){if(!tool_policy_enabled("tool:gps/car")||!valid_coordinate(lat,lon))return false;Active value;value.present=1;value.lat=lat;value.lon=lon;return persist(value);}
+bool car_finder_save(double lat,double lon,car_history::Source source,float accuracy){history_queued=false;if(!car_finder_restore(lat,lon))return false;history_queued=car_history::record(lat,lon,source,accuracy);return true;}
+bool car_finder_history_queued(){return history_queued;}
+bool car_finder_clear(){if(!tool_policy_enabled("tool:gps/car"))return false;return persist(Active{});}
+bool car_finder_has(){load_once();return active.present!=0;}
+bool car_finder_get(double* lat,double* lon){load_once();if(!active.present)return false;if(lat)*lat=active.lat;if(lon)*lon=active.lon;return true;}
 
 double geo_distance_m(double lat1, double lon1, double lat2, double lon2)
 {

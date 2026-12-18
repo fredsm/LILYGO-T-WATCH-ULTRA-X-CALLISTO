@@ -4,7 +4,7 @@ struct CrashReport;
 
 // UI-owned recovery state; admission and error counters are safe to read from
 // workers. Never write flash or manipulate UI from a worker.
-enum class RecoveryOperation : uint8_t { MapIndex, MapOverlays, MapWaypoints, MapSearchIndex, Count };
+enum class RecoveryOperation : uint8_t { MapIndex, MapOverlays, MapWaypoints, MapSearchIndex, MapCarHistory, GpsAssistance, Count };
 struct RecoveryItem {
     uint32_t key;
     const char* name;

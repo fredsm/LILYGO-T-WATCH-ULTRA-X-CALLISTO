@@ -223,7 +223,7 @@ void wifi_manager_close_temporary(WifiTemporaryLease& lease){
     if(lease.powered_here&&radio_mode(RadioKind::Wifi)!=RadioMode::On)WiFi.mode(WIFI_OFF);
     radio_job_end(lease.job);lease=WifiTemporaryLease{};
 }
-WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease){
+WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease,bool existing_only){
     if(lease.job!=RadioJob::None)return WifiTemporaryResult::Busy;
     if(!radio_mode_allows(RadioKind::Wifi)||!tool_policy_enabled("WiFi"))return WifiTemporaryResult::Disabled;
     if(!radio_job_begin(job))return WifiTemporaryResult::Busy;
@@ -233,6 +233,7 @@ WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease&
     if(mode!=WIFI_OFF)esp_wifi_get_promiscuous(&promiscuous);
     if((mode!=WIFI_OFF&&mode!=WIFI_STA)||promiscuous||wifi_beacon_active()||scan_radio_running()||esp_now_link_is_active())return fail(WifiTemporaryResult::Busy);
     if(wifi_manager_connected()&&mode==WIFI_STA)return WifiTemporaryResult::Connected;
+    if(existing_only)return fail(WifiTemporaryResult::Busy);
     char ssid[33]{};
     // Do not replace a reconnecting user's station with a temporary profile.
     // A successful recovery belongs to the station and survives lease close.

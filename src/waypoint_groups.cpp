@@ -87,9 +87,7 @@ Result add(const char* group,const char* name,double lat,double lon,bool letters
 Result remove(const char* group,unsigned i){auto* g=allocate();if(!g)return Result::Limit;auto rc=read(group,*g);if(rc==Result::Ok){if(i>=g->count)rc=Result::Invalid;else{for(unsigned j=i+1;j<g->count;++j)g->points[j-1]=g->points[j];--g->count;rc=save(group,*g);}}release(g);return rc;}
 static bool replace_selected(const char* old_path,const char* new_path){
     maps::Scope scope;if(!maps::load_scope(scope)||!maps::collection_selected(scope,old_path))return true;
-    auto* rules=static_cast<maps::LayerRules*>(tw_memory::allocate(MemoryOwner::Maps,sizeof(maps::LayerRules)));if(!rules)return false;new(rules) maps::LayerRules{};maps::load_map_settings(scope,*rules);
-    bool ok=maps::set_collection(scope,old_path,false)&&(!new_path||maps::set_collection(scope,new_path,true))&&maps::save_map_settings(scope,*rules);
-    tw_memory::release(MemoryOwner::Maps,rules,sizeof(*rules));return ok;
+    return maps::set_collection(scope,old_path,false)&&(!new_path||maps::set_collection(scope,new_path,true))&&maps::save_map_collections(scope);
 }
 Result rename_group(const char* group,const char* replacement){char a[128],b[128];if(!path(group,a,sizeof(a))||!path(replacement,b,sizeof(b))||same(group,"Default")||same(replacement,"Default"))return Result::Invalid;auto* g=allocate();if(!g)return Result::Limit;auto rc=read(group,*g);release(g);if(rc!=Result::Ok)return rc;StorageAccess access;if(!access)return Result::Io;if(SD.exists(b))return Result::Exists;if(!SD.rename(a,b))return Result::Io;if(!replace_selected(a,b)){SD.rename(b,a);return Result::Io;}if(same(active(),group))strcpy(session,replacement);++rev;return Result::Ok;}
 Result delete_group(const char* group){char file[128];if(!path(group,file,sizeof(file))||same(group,"Default"))return Result::Invalid;auto* g=allocate();if(!g)return Result::Limit;auto rc=read(group,*g);release(g);if(rc!=Result::Ok)return rc;StorageAccess access;if(!access||!replace_selected(file,nullptr)||!SD.remove(file))return Result::Io;if(same(active(),group))end();++rev;return Result::Ok;}
@@ -101,9 +99,9 @@ void begin(const char* group,bool repeat){if(!valid_name(group)||!enabled())retu
 void end(){if(*session){encryption::clear(session,sizeof(session));session_repeat=false;++rev;}}
 bool select_saved(const char* group){
     char file[128];if(!path(group,file,sizeof(file)))return false;
-    maps::Scope scope;auto* rules=static_cast<maps::LayerRules*>(tw_memory::allocate(MemoryOwner::Maps,sizeof(maps::LayerRules)));if(!rules)return false;new(rules) maps::LayerRules{};
-    if(!maps::load_map_settings(scope,*rules)){maps::clear_collections(scope);maps::set_collection(scope,maps::map_data_root,true);maps::set_collection(scope,maps::legacy_map_root,true);}
-    const bool ok=maps::collection_selected(scope,waypoint_group_root)||maps::collection_selected(scope,file)||(maps::set_collection(scope,file,true)&&maps::save_map_settings(scope,*rules));
-    tw_memory::release(MemoryOwner::Maps,rules,sizeof(*rules));if(ok)++rev;return ok;
+    maps::Scope scope;
+    if(!maps::load_scope(scope)){maps::clear_collections(scope);maps::set_collection(scope,maps::map_data_root,true);maps::set_collection(scope,maps::legacy_map_root,true);}
+    const bool ok=maps::collection_selected(scope,waypoint_group_root)||maps::collection_selected(scope,file)||(maps::set_collection(scope,file,true)&&maps::save_map_collections(scope));
+    if(ok)++rev;return ok;
 }
 }

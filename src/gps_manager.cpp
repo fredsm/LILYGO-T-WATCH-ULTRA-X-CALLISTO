@@ -14,6 +14,7 @@
 #include <math.h>
 #include <initializer_list>
 #include "gps_aiding.h"
+#include "gps_aga.h"
 #include "timezone.h"
 void clock_screen_set_gps_active(bool active);
 
@@ -268,6 +269,7 @@ void enable(){
     clock_screen_set_gps_active(true);
 }
 void disable(){
+    gps_aga::session_end();
     cooling=false;aid_pending=false;gps_service_cancel_aid();power_stats.map_wait=false;
     reset_window();
     if(!powered)return;
@@ -335,8 +337,14 @@ GpsPowerStats gps_manager_power_stats(){
 }
 void gps_manager_tick(){
     track_logger_tick();
-    if(!powered && (!power_stats.suspended || saving))return;
+    static uint32_t aga_checked=0;
     const auto now=millis();
+    if(uint32_t(now-aga_checked)>=100){
+        aga_checked=now;
+        const bool aga_owned=powered&&owners&&radio_mode_allows(RadioKind::Gps)&&tool_policy_enabled("GPS")&&!radio_manager_stats().suspended&&receiver_is_m10();
+        gps_aga::tick(now,aga_owned,aga_owned&&!aid_pending&&aid_time_accepted&&orbit_stage==OrbitStage::Idle,session_fixed,saving||power_mode()!=PowerMode::Awake);
+    }
+    if(!powered && (!power_stats.suspended || saving))return;
     // The UI calls this every pass. Only inspect a live fix once per second.
     if(powered && owners && !aid_pending && uint32_t(now-checked_at)<1000)return;
     const bool allowed=radio_mode_allows(RadioKind::Gps) && tool_policy_enabled("GPS") &&
@@ -345,7 +353,7 @@ void gps_manager_tick(){
         if(allowed && owners==client_mask(GpsClient::Manual) && rail_ready())enable();
         return;
     }
-    if(allowed && monitor_orbits)poll_orbits(now);
+    if(allowed && monitor_orbits && !gps_aga::uart_busy())poll_orbits(now);
     if(orbit_grace.active && !owners){
         if(allowed && defer_idle_stop(now))return;
         if(rail_ready())disable();
@@ -451,7 +459,7 @@ bool gps_manager_has_fix(){
 }
 
 bool gps_manager_aiding_enabled(){load_aid();return aid_enabled;}
-bool gps_manager_set_aiding(bool enabled){load_aid();Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("offline-aid",enabled?1:0)==sizeof(uint32_t);p.end();if(ok){aid_loaded=true;aid_enabled=enabled;aid_pending=false;gps_service_cancel_aid();aid_state=enabled?"Enabled: next power cycle":"Disabled";}return ok;}
+bool gps_manager_set_aiding(bool enabled){load_aid();Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("offline-aid",enabled?1:0)==sizeof(uint32_t);p.end();if(ok){gps_aga::stop_injection();aid_loaded=true;aid_enabled=enabled;aid_pending=false;gps_service_cancel_aid();aid_state=enabled?"Enabled: next power cycle":"Disabled";}return ok;}
 const char* gps_manager_aiding_status(){return aid_state;}
 const char* gps_manager_receiver_status(){
 #ifdef TWATCH_SIMULATOR
@@ -484,6 +492,7 @@ bool gps_manager_set_orbit(bool enabled){
     const bool ok=p.putUInt("orbit",enabled?1:0)==sizeof(uint32_t);
     p.end();
     if(!ok)return false;
+    gps_aga::stop_injection();
     orbit_enabled=enabled;
     if(powered)schedule_orbit(millis());
     else orbit_state=enabled?"Next GPS start":"Off";

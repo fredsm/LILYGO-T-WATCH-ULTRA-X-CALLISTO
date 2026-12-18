@@ -529,4 +529,81 @@ and the transition to watch GPS. Check Weather ownership before and after 60 s.
 
 ### TRK-G — Live Track overlay
 
-The UI-owned recorder optionally reserves a bounded, tagged PSRAM array of 8000 compact RoutePoints (96,000 bytes on ESP32-S3) while preserving the Maps decode reserve. Successful sample completions append to this buffer; storage workers never access it or LVGL. Maps borrows the view only for its draw callback, with a revision for redraws even when the viewport is static. The cyan layer is independent of scope/collections and its visibility defaults to on; Layers > Live Track > Apply layers persists a global maps-ui preference. The option is hidden when idle and indicates an unavailable buffer if allocation failed. Hiding does not change recording or GPS lease ownership. Pauses/fix gaps break lines, subpixel points are aggregated, clipping follows existing wrapped map geometry, and at most 1024 visible segments are emitted per draw with recent segments prioritized. The latest recorded point is marked. Stop/failure frees the buffer immediately, and finalized GPX follows ordinary collection selection. No active journal is parsed by Maps. Hardware latency/power still need measurement.
+The UI-owned recorder optionally reserves a bounded, tagged PSRAM array of 8000 compact RoutePoints (96,000 bytes on ESP32-S3) while preserving the Maps decode reserve. Successful sample completions append to this buffer; storage workers never access it or LVGL. Maps borrows the view only for its draw callback, with a revision for redraws even when the viewport is static. The cyan layer is independent of scope/collections and its visibility defaults to on; Layers > Live Tracker > Apply layers persists a global maps-ui preference. The option is always shown, even when idle, and indicates an unavailable buffer if allocation failed. The four independent choices are Live Tracker, Saved Tracker, Live Waypoints and Saved Waypoints, in that order. Hiding does not change recording or GPS lease ownership. Pauses/fix gaps break lines, subpixel points are aggregated, clipping follows existing wrapped map geometry, and at most 1024 visible segments are emitted per draw with recent segments prioritized. The latest recorded point is marked. Stop/failure frees the buffer immediately, and finalized GPX follows ordinary collection selection. No active journal is parsed by Maps. Collection-only changes persist in a compact, checksummed flash record without rewriting the full provider/profile record. Track and waypoint selection changes alone skip basemap-index validation; file rules and actual basemap changes keep the existing validation path. Full profile applies supersede the collection override. Hardware latency/power still need measurement.
+
+
+## CLH-A�F � Car Location History
+
+Car Finder and Maps share a small active-location NVS record; a legacy `/car.txt` is read on first access and migrated without inventing a history entry. Clear writes a durable empty record, so an old SD file cannot resurrect it. Current save/restore/clear remains available without SD. A newly saved position queues a separate generation-checked history job; if storage, Vault or admission fails, the active position remains saved and the history status reports the failure. Restore never appends a duplicate.
+
+History lives in `/maps/mapsdata/car_location_history/`, grouped as UTC `YYYY-MM-0000.csv` (incrementing shard as 32 entries fill; `undated-0000.csv` if no trustworthy clock). Records store ID, UTC timestamp, coordinates, accuracy when available, source and optional name. The 4 KiB per-file limit bounds secure parsing; committed versions use existing secure replacement/recovery, with interrupted first-write partials ignored. Vault has a separate optional Car History key policy, using the Car Finder tool grant; configure before storing history. No plaintext downgrade. Raw Panel access to this folder and screen capture while viewing history are blocked. USB copies remain subject to the selected encryption policy.
+
+Select the root or individual monthly shards in Map Collections; listing enumerates filenames only and works without reading protected content. History paths never enter the basemap/library index or generic overlay parser, and collection-only changes use the compact flash save. The ordinary mapsdata root does not implicitly select car history. The independent Car Location History layer follows Saved Waypoints. A generation/epoch-bound background reader uses PSRAM, validates file bounds and coordinates, skips damaged or inaccessible files with a partial status, and exposes a maximum of 512 records on Maps. Root reads examine at most 192 monthly shards per request; individual older shards remain selectable. Projected coordinates are reused for drawing. No boot scanning, radio claim or new background task. On lock, screen exit, media/epoch change or toggle off, cancel and wipe the view. GFR separately quarantines the Maps history read operation.
+
+Car Finder offers paged newer/older entries, navigate, restore, delete and confirmed clear. Clear authenticates each file before deleting it, processes a bounded batch per job and continues only while the history UI remains active. If interrupted, retry Clear to finish; the active location is unaffected. Individual delete rewrites just one shard. No location content is logged. Hardware tests must cover missing SD, Vault denied reads, corrupted/empty history, selecting the folder and individual file, independent layer visibility, reboot, rapid exit/reopen, media changes and queue pressure.
+
+## AGA-C–I: Internet predictive assistance (experimental, opt-in)
+
+The existing GPS rail owner and MGA acknowledgement service remain authoritative.
+Internet assistance is independent of Autonomous prediction (receiver-learned
+data) and defaults to disabled. It does not run at SD mount or at boot without an
+owned M10 GPS session. Configure under GPS Status → GPS Details → Internet GPS
+Assistance, then save. A manual refresh may use the normal temporary Wi-Fi lease;
+automatic refresh only accepts an already-connected station, while GPS is owned
+and the screen is awake and unlocked. It does not schedule a wake or claim GPS.
+The global Internet Access switch, Wi-Fi OFF, radio contention, Vault grants,
+TLS verification, and Smart Power still apply.
+
+Providers:
+- Registered u-blox AssistNow: select the preset HTTPS endpoint. Create a Vault
+  API record with user 'gps-aga-chipcode', detail
+  'https://assistnow.services.u-blox.com', and the registered base64 chipcode in
+  the secret field. Grant GPS access to that record and enter its reference.
+  The watch requests uporb_3 for GPS/Galileo/GLONASS. The expanded request URL
+  exists only in the HTTPS worker; no coordinates are included. This requires
+  a valid provider registration and compatible service entitlement.
+- Custom HTTPS provider / Conflux: GET endpoint returns raw complete UBX
+  MGA-ANO frames, no JSON, gzip, redirects, query parameters, or additional UBX
+  commands. Optional Vault API record: user 'gps-aga', detail exactly its HTTPS
+  origin, Bearer/Basic secret or permitted custom headers, GPS grant. No
+  credentials are saved in the provider preferences.
+
+The cache is independent of Maps and stored in /GPS/orbit.ano, with a staged
+file and a previous committed copy for interrupted-write recovery. It is
+provider-bound, length/checksum checked and restricted to complete 84-byte
+MGA-ANO frames for GPS, Galileo and GLONASS. Maximum response is 32,760 bytes;
+large buffers are allocated in PSRAM only. Cache reads and writes use owned,
+generation-checked SD jobs. An unsuccessful refresh does not replace the old
+cache. With no SD, downloaded data is usable only within an active GPS session.
+The cache stores public predictive orbits, never a receiver database or
+personal coordinates. A checksum detects corruption, not malicious forgery;
+provider origin and SD contents must be trusted.
+
+Injection requires the existing AGA-B accepted UTC assistance and synchronized
+GPS/NTP time in the current boot (within 24 hours). Only matching UTC-day frames
+are sent, once per satellite, one outstanding ACK at a time. Stop on missing or
+negative ACK, fix, GPS release, power saving, lock or 60-second session window.
+A successful automatic refresh retries no sooner than six hours; failures
+back off for 15 minutes, with no extra wake. It does not refresh while the
+cache contains current-day data. A normal cold boot without trusted UTC may
+require NTP or a GPS fix before internet or cached assistance can be used.
+The cache may be saved even if no GPS consumer is active, using manual refresh.
+
+AGA-H is not enabled: DBD frame-validation groundwork is present, but capture,
+encrypted persistence and restore require verified SEC-UNIQID/firmware identity,
+complete database ACK/count validation, Vault authorization and real hardware
+proof. Never feed DBD from an Internet endpoint or copy one receiver's database
+to another. No DBD command is sent by these changes.
+
+Hardware validation (AGA-I, pending):
+1. Confirm default-off behaviour, GPS radio Auto/On/Off and no SD boot scan.
+2. With trusted UTC, download from the registered provider or a controlled
+   HTTPS endpoint; verify accepted cache, Vault-denied and Internet-off cases.
+3. Test absent SD, corrupt/truncated cache, interrupted save and USB eject.
+4. Restart GPS with valid cached UTC-day data and compare cold/warm TTFF and
+   receiver ACKs against assistance disabled. Verify no injection with stale
+   date, missing trusted UTC, unrecognized receiver or after navigation fix.
+5. Confirm automatic refresh does not power Wi-Fi on, does not run in Smart
+   Power or lock, and releases Wi-Fi, task stack and PSRAM after completion.
+6. Confirm provider failure, GPS OFF and no ACK leave normal GPS acquisition
+   functional. No performance or battery improvement is claimed until measured.

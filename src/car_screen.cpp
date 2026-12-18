@@ -3,6 +3,10 @@
 #include "tool_policy.h"
 #include "car_screen.h"
 #include "car_finder.h"
+#include "power_manager.h"
+#include "storage_manager.h"
+#include "vault_manager.h"
+#include <cstring>
 #include "gps_screen.h"
 #include "tools_screen.h"
 #include <lvgl.h>
@@ -29,6 +33,57 @@ static lv_obj_t *s_clr_btn  = nullptr;   // CANCELLA (only when saved)
 static lv_timer_t *s_timer  = nullptr;
 static bool      s_active   = false;
 static bool      s_guiding  = false;
+static lv_obj_t* history_panel=nullptr;
+static unsigned history_offset=0;
+static constexpr unsigned history_page_size=8;
+static car_history::Entry history_selected;
+static uint32_t history_epoch=0,history_media=0,history_rev=0,history_retry=0;
+static bool history_requested=false,history_detail=false,history_confirm=false,history_clear_all=false,history_mutating=false;
+static const char* history_notice="";
+static car_history::Status history_last=car_history::Status::Idle;
+static void render_history();
+static void close_history(){if(!history_panel)return;car_history::cancel_view();lv_obj_delete(history_panel);history_panel=nullptr;encryption::clear(&history_selected,sizeof(history_selected));history_requested=history_detail=history_confirm=history_mutating=false;if(s_timer)lv_timer_set_period(s_timer,1000);}
+static bool history_valid(){return history_panel&&history_epoch==vault::session_epoch()&&history_media==storage_stats().media_generation&&tool_policy_enabled("tool:gps/car")&&!power_screen_off()&&!power_screen_locked();}
+static void history_reload(){car_history::cancel_view();history_requested=false;history_last=car_history::Status::Idle;history_retry=0;history_detail=history_confirm=false;encryption::clear(&history_selected,sizeof(history_selected));render_history();}
+static void history_button(const char* title,lv_event_cb_t cb,uintptr_t arg=0){auto* b=lv_button_create(history_panel);lv_obj_set_size(b,340,45);lv_obj_set_style_bg_color(b,lv_color_hex(0x174035),0);auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(arg));}
+static void history_label(const char* text){auto* l=lv_label_create(history_panel);lv_obj_set_width(l,340);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,text);lv_obj_set_style_text_color(l,lv_color_white(),0);}
+static void render_history(){
+    if(!history_panel)return;lv_obj_clean(history_panel);history_label("CAR LOCATION HISTORY");
+    if(*history_notice)history_label(history_notice);
+    if(history_mutating){history_label("Updating history...");history_button("Back to Car Finder",[](lv_event_t*){close_history();});return;}
+    if(history_confirm){history_label(history_clear_all?"Clear all saved car history? Current car location is kept.":"Delete this history entry?");
+        history_button("Confirm",[](lv_event_t*){if(!history_valid())return;if(history_clear_all?car_history::clear_all():car_history::erase(history_selected)){history_mutating=true;history_confirm=false;history_notice="";render_history();}else{history_notice="History update unavailable. Check SD or wait for the active save.";history_confirm=false;render_history();}});
+        history_button("Cancel",[](lv_event_t*){history_confirm=false;render_history();});return;}
+    if(history_detail){char date[40];car_history::format_time(history_selected,date,sizeof(date));history_label(date);
+        char text[75];snprintf(text,sizeof(text),"%.5f, %.5f",history_selected.lat,history_selected.lon);history_label(text);
+        history_label(history_selected.source==car_history::Source::Gps?"Saved from GPS":history_selected.source==car_history::Source::MapCenter?"Saved from map center":"Picked on map");
+        if(history_selected.accuracy>=0){snprintf(text,sizeof(text),"GPS accuracy: %.1f m",history_selected.accuracy);history_label(text);}if(history_selected.name[0])history_label(history_selected.name);
+        history_button("Set as current car location",[](lv_event_t*){if(!history_valid())return;if(car_finder_restore(history_selected.lat,history_selected.lon))close_history();else{history_notice="Could not save current location.";render_history();}});
+        history_button("Navigate on Maps",[](lv_event_t*){if(!history_valid())return;maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::CarFinder;if(maps::route_point(history_selected.lat,history_selected.lon,q.location))maps::maps_open(q);});
+        history_button("Delete entry",[](lv_event_t*){history_confirm=true;history_clear_all=false;render_history();});history_button("Back to history",[](lv_event_t*){history_detail=false;render_history();});return;}
+    history_button("Back to Car Finder",[](lv_event_t*){close_history();});
+    if(!storage_stats().accepting){history_label("SD unavailable. Current car location is still available.");return;}
+    auto* v=car_history::view();
+    if(!history_requested||car_history::view_status()==car_history::Status::Pending){history_label("Reading history...");return;}
+    if(!v){history_label("Could not read history. Check storage or Vault access.");history_button("Retry",[](lv_event_t*){history_reload();});return;}
+    if(v->partial)history_label("Some files could not be read. Check Vault or storage.");
+    if(!v->count)history_label("No saved car locations.");
+    for(unsigned i=0;i<v->count;++i){char date[40];car_history::format_time(v->entries[i],date,sizeof(date));history_button(date,[](lv_event_t* e){if(!history_valid())return;const auto* view=car_history::view();unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(!view||i>=view->count)return;history_selected=view->entries[i];history_detail=true;history_notice="";render_history();},i);}
+    if(history_offset)history_button("Newer locations",[](lv_event_t*){history_offset-=history_page_size;history_reload();});
+    if(v->more)history_button("Older locations",[](lv_event_t*){history_offset+=history_page_size;history_reload();});
+    history_button("Clear history",[](lv_event_t*){history_confirm=history_clear_all=true;render_history();});
+}
+static void open_history(lv_event_t*){
+    if(history_panel)return;history_panel=lv_obj_create(s_screen);lv_obj_set_size(history_panel,410,502);lv_obj_center(history_panel);lv_obj_set_style_radius(history_panel,0,0);lv_obj_set_style_bg_color(history_panel,lv_color_black(),0);lv_obj_set_style_bg_opa(history_panel,LV_OPA_COVER,0);lv_obj_set_style_pad_all(history_panel,22,0);lv_obj_set_style_pad_row(history_panel,8,0);lv_obj_set_flex_flow(history_panel,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(history_panel,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    if(s_timer)lv_timer_set_period(s_timer,500);history_epoch=vault::session_epoch();history_media=storage_stats().media_generation;history_rev=car_history::revision();history_offset=0;history_notice="";history_reload();
+}
+static void history_tick(){
+    if(!history_valid()){close_history();return;}
+    const auto rev=car_history::revision();if(rev!=history_rev){history_rev=rev;if(history_mutating&&history_clear_all&&car_history::mutation_status()==car_history::Status::More){if(car_history::clear_all())return;history_notice="History partially cleared; retry to continue.";history_mutating=false;}if(history_mutating){history_notice=car_history::mutation_status()==car_history::Status::Ready?"History updated.":"History update incomplete. Check SD or Vault access.";history_mutating=false;history_offset=0;}history_reload();}
+    if(!history_requested&&storage_stats().accepting&&(!history_retry||int32_t(millis()-history_retry)>=0)){history_requested=car_history::request_view(nullptr,history_offset,history_page_size);history_retry=millis()+1000;}
+    if(history_requested&&!history_detail&&!history_confirm&&!history_mutating){auto status=car_history::view_status();if(status!=history_last){history_last=status;render_history();}}
+}
+
 
 // Arrow outline (points "up" = -y), centred at the origin; rotated per refresh.
 #define ARROW_CX 205
@@ -131,8 +186,8 @@ static void on_save(lv_event_t *)
         return;
     }
     const auto fix=gps_manager_fix();
-    if(!car_finder_save(fix.lat,fix.lon)){lv_label_set_text(s_status,"Could not save car location");return;}
-    refresh();
+    if(!car_finder_save(fix.lat,fix.lon,car_history::Source::Gps,fix.accuracy_valid?fix.accuracy_m:-1)){lv_label_set_text(s_status,"Could not save car location");return;}
+    refresh();if(!car_finder_history_queued())lv_label_set_text(s_status,"Car saved; history not queued");
 }
 
 static void on_clear(lv_event_t *)
@@ -147,7 +202,7 @@ static void on_map(lv_event_t *)
     if (car_finder_get(&clat, &clon)){maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::CarFinder;if(maps::route_point(clat,clon,q.location))maps::maps_open(q);}
 }
 
-static void on_timer(lv_timer_t *) { if (car_screen_is_active()) refresh(); }
+static void on_timer(lv_timer_t *) { if (car_screen_is_active()) {if(history_panel)history_tick();else {refresh();auto status=car_history::mutation_status();if(status==car_history::Status::Failed)lv_label_set_text(s_status,"Car history update failed");else if(status==car_history::Status::Pending)lv_label_set_text(s_status,"Saving car history...");}} }
 
 static void on_gesture(lv_event_t *e)
 {
@@ -239,12 +294,14 @@ static void car_screen_create()
     lv_obj_set_style_text_font(s_save_lbl, &lv_font_montserrat_18, LV_PART_MAIN);
     lv_label_set_text(s_save_lbl, LV_SYMBOL_GPS "  SAVE CAR LOCATION");
 
+    auto* history=make_btn("History",LV_ALIGN_TOP_MID,0,80,138,lv_color_hex(0x91B5CE),open_history,nullptr);lv_obj_set_height(history,34);
     s_timer = lv_timer_create(on_timer, 1000, NULL);
 }
 
 void car_screen_show()
 {
-    if(!tool_policy_enabled("tool:gps/car")||!gps_manager_acquire(GpsClient::Car))return;
+    if(!tool_policy_enabled("tool:gps/car"))return;
+    gps_manager_acquire(GpsClient::Car); // history and active saved location work even with GPS Off
     if (!s_screen) car_screen_create();
     s_active = true;
     refresh();
@@ -256,4 +313,6 @@ bool car_screen_guidance_active(){
            gps_manager_powered() && gps_manager_has_owner(GpsClient::Car);
 }
 bool car_screen_is_active(){return s_screen&&lv_screen_active()==s_screen;}
-void car_screen_stop(){s_active=false;gps_manager_release(GpsClient::Car);}
+bool car_screen_history_visible(){return car_screen_is_active()&&history_panel;}
+bool car_screen_back(){if(!car_screen_history_visible())return false;if(history_confirm){history_confirm=false;render_history();}else if(history_detail){history_detail=false;render_history();}else close_history();return true;}
+void car_screen_stop(){close_history();s_active=false;gps_manager_release(GpsClient::Car);}

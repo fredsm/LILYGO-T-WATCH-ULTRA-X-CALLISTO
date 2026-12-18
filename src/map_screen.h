@@ -22,10 +22,12 @@ void map_screen_observation(double lat,double lon);
 void map_screen_history(double lat,double lon);
 
 // Return from manager without changing the original GPS/history navigation context.
-void map_screen_manager_return(bool applied);
+void map_screen_manager_return(bool applied,bool basemap_changed=true);
 
 // Main task: true while the Maps caller context belongs to an add-on.
 bool map_screen_addon_session();
 
 // Transfer an existing suspended Maps session between its secondary screens.
 void map_screen_secondary_rebind();
+
+bool map_screen_car_history_visible();

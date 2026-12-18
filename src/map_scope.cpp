@@ -2,6 +2,7 @@
 #include <cctype>
 #include "map_scope.h"
 #include "waypoint_groups.h"
+#include "car_history.h"
 #include "map_profile_config.h"
 #include "map_archive.h"
 #include "pmtiles_reader.h"
@@ -79,7 +80,7 @@ bool walk(const char* folder,bool primary,ScopedCatalog& out,unsigned& scheduled
         char path[scope_path_capacity];if(!join(current.path,name,path)){out.truncated=true;return true;}
         if(dir){
             // Recordings are opt-in even if the entire map data root is selected.
-            if(!std::strcmp(path,track_data_root)||!std::strcmp(path,waypoint_group_root))return true;
+            if(!std::strcmp(path,track_data_root)||!std::strcmp(path,waypoint_group_root)||!std::strcmp(path,car_history_root))return true;
             // The existing root XYZ tree is not a set of map folders.
             if(!std::strcmp(current.path,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox")))return true;
             if(current.depth>=8||scheduled>=2048){out.truncated=true;return true;}
@@ -157,7 +158,44 @@ bool set_collection(Scope& s,const char* path,bool enabled){
 namespace {
 struct SettingsHeader {uint32_t magic=0x4d415031;uint32_t size=0;uint32_t checksum=0;Scope scope;char name[profile_name_capacity]{};};
 uint32_t checksum(const uint8_t* p,size_t n){uint32_t h=2166136261u;for(size_t i=0;i<n;++i)h=(h^p[i])*16777619u;return h;}
-bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config=nullptr,bool* extended=nullptr);
+// Store only selected paths, not the fixed-size scope and entire provider
+// configuration. Bind to the underlying settings snapshot so a later full
+// profile commit supersedes an older selection atomically.
+enum class CollectionBase:uint8_t { Empty,Legacy,Combined };
+struct CollectionHeader {
+    uint32_t magic,base,checksum;
+    uint8_t kind,version,basemap,overlap,count,reserved[3];
+};
+constexpr uint32_t collections_magic=0x434f4c31;
+constexpr size_t collections_max=sizeof(CollectionHeader)+collection_limit*scope_path_capacity;
+uint8_t* read_collections(Preferences& p,size_t& n){
+    n=p.getBytesLength("collections");
+    if(n<sizeof(CollectionHeader)||n>collections_max)return nullptr;
+    auto* bytes=static_cast<uint8_t*>(storage_allocate(n));if(!bytes)return nullptr;
+    if(p.getBytes("collections",bytes,n)!=n){std::free(bytes);return nullptr;}
+    auto& h=*reinterpret_cast<CollectionHeader*>(bytes);auto expected=h.checksum;h.checksum=0;
+    const bool valid=h.magic==collections_magic&&h.kind<=uint8_t(CollectionBase::Combined)&&h.count<=collection_limit&&checksum(bytes,n)==expected;
+    h.checksum=expected;if(!valid){std::free(bytes);return nullptr;}return bytes;
+}
+bool restore_collections(Preferences& p,CollectionBase kind,uint32_t base,Scope& out){
+    size_t n=0;auto* bytes=read_collections(p,n);if(!bytes)return false;
+    const auto& h=*reinterpret_cast<const CollectionHeader*>(bytes);
+    if(h.kind!=uint8_t(kind)||h.base!=base){std::free(bytes);return false;}
+    auto* tmp=static_cast<Scope*>(storage_allocate(sizeof(Scope)));if(!tmp){std::free(bytes);return false;}
+    new(tmp) Scope;clear_collections(*tmp);tmp->version=h.version;tmp->basemap=BasemapPreference(h.basemap);tmp->overlap=OverlapPreference(h.overlap);
+    size_t pos=sizeof(h);bool ok=true;
+    for(unsigned i=0;i<h.count;++i){
+        if(pos>=n){ok=false;break;}
+        auto* end=static_cast<const uint8_t*>(std::memchr(bytes+pos,0,n-pos));
+        if(!end||size_t(end-(bytes+pos))>=scope_path_capacity||end==bytes+pos){ok=false;break;}
+        size_t len=size_t(end-(bytes+pos))+1;
+        std::memcpy(i?tmp->additional[i-1]:tmp->primary,bytes+pos,len);pos+=len;
+    }
+    tmp->count=h.count?h.count-1:0;
+    ok=ok&&pos==n&&valid_scope(*tmp);if(ok)out=*tmp;
+    std::free(tmp);std::free(bytes);return ok;
+}
+bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config=nullptr,bool* extended=nullptr,uint32_t* identity=nullptr);
 bool write_record(const char* key,const char* name,const Scope& scope,const LayerRules& rules,const MapProfileConfig* config=nullptr);
 }
 bool load_scope(Scope& s){
@@ -168,11 +206,14 @@ bool load_scope(Scope& s){
         std::memset(s.primary,0,sizeof(s.primary));std::strcpy(s.primary,legacy_map_root);std::memset(s.additional,0,sizeof(s.additional));};
     reset();Preferences p;if(!p.begin("map-catalog",true))return false;
     bool ok=p.getBytesLength("scope")==sizeof(s)&&p.getBytes("scope",&s,sizeof(s))==sizeof(s)&&valid_scope(s);
-    p.end();if(!ok)reset();return ok;
+    const bool legacy=p.isKey("scope");
+    if(ok)restore_collections(p,CollectionBase::Legacy,checksum(reinterpret_cast<const uint8_t*>(&s),sizeof(s)),s);
+    else {reset();if(!legacy&&!p.isKey("settings"))ok=restore_collections(p,CollectionBase::Empty,0,s);}
+    p.end();return ok;
 }
 bool save_scope(const Scope& s){
     if(!valid_scope(s))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
-    bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);p.end();return ok;
+    bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);if(ok&&!p.isKey("settings")&&p.isKey("collections"))p.remove("collections");p.end();return ok;
 }
 namespace {
 struct LegacyRule {char path[scope_path_capacity];uint8_t priority;bool enabled;};
@@ -211,7 +252,7 @@ bool valid_profile_name(const char* n){
     for(;*n;++n)if(static_cast<unsigned char>(*n)<32||static_cast<unsigned char>(*n)==127)return false;
     return true;
 }
-bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config,bool* extended){
+bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config,bool* extended,uint32_t* identity){
     if(extended)*extended=false;
     Preferences p;if(!p.begin("map-catalog",true))return false;
     const size_t n=p.getBytesLength(key);
@@ -241,6 +282,12 @@ bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_
         const uint32_t expected=h->checksum;h->checksum=0;
         ok=(full||h->magic==0x4d415031)&&h->size==n&&checksum(buf,n)==expected&&valid_scope(h->scope)&&
             decode_rules(r,rule_size,nullptr)&&std::memchr(h->name,0,sizeof(h->name));
+        if(ok&&identity)*identity=expected;
+        if(ok&&scope&&!std::strcmp(key,"settings")){
+            Preferences selected;if(selected.begin("map-catalog",true)){
+                restore_collections(selected,CollectionBase::Combined,expected,h->scope);selected.end();
+            }
+        }
     }
     if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,rule_size,rules);if(extended)*extended=full;if(config&&full)*config=*extra;
         if(name&&cap)std::snprintf(name,cap,"%s",h->name);}
@@ -254,7 +301,28 @@ bool write_record(const char* key,const char* name,const Scope& scope,const Laye
     if(name)std::snprintf(h->name,sizeof(h->name),"%s",name);
     std::memcpy(buf+sizeof(SettingsHeader),&rules,rule_bytes);if(config){h->magic=0x4d415033;std::memcpy(buf+sizeof(SettingsHeader)+rule_bytes,config,sizeof(*config));}h->checksum=checksum(buf,n);
     Preferences p;bool ok=p.begin("map-catalog",false);
-    if(ok){ok=p.putBytes(key,buf,n)==n;p.end();}
+    if(ok){
+        if(!std::strcmp(key,"settings")){
+            // A full update may deliberately restore the old base scope.
+            // Change the otherwise-unused active-record name if its checksum
+            // would match a pending compact override; the old override then
+            // becomes invalid at the same instant as the new full commit.
+            size_t len=0;auto* old=read_collections(p,len);
+            if(old){
+                auto& binding=*reinterpret_cast<CollectionHeader*>(old);
+                if(binding.kind==uint8_t(CollectionBase::Combined)&&h->checksum==binding.base){
+                    std::snprintf(h->name,sizeof(h->name),"active-%08lx",static_cast<unsigned long>(binding.base));
+                    h->checksum=0;h->checksum=checksum(buf,n);
+                    if(h->checksum==binding.base){h->name[0]='!';h->checksum=0;h->checksum=checksum(buf,n);}
+                }
+                std::free(old);
+            }
+        }
+        ok=p.putBytes(key,buf,n)==n;
+        // Stale overrides are already ignored by binding, even if cleanup fails.
+        if(ok&&!std::strcmp(key,"settings")&&p.isKey("collections"))p.remove("collections");
+        p.end();
+    }
     std::free(buf);return ok;
 }
 void profile_key(unsigned slot,char* key){std::snprintf(key,12,"profile%u",slot);}
@@ -263,34 +331,48 @@ bool load_map_settings(Scope& scope,LayerRules& rules){
     if(read_record("settings",&scope,&rules,nullptr,0))return true;
     bool ok=load_scope(scope);load_layer_rules(rules);return ok;
 }
-bool recover_map_collections(bool all,bool waypoint_groups){
-    // Never overwrite a combined settings record that could not be read.
-    Preferences p;if(!p.begin("map-catalog",true))return false;
-    const bool combined=p.isKey("settings");p.end();
-    const char* root=waypoint_groups?waypoint_group_root:track_data_root;
-    Scope scope;
-    if(!combined){
-        if(!load_scope(scope))return false;
-        if(all)clear_collections(scope);else if(!remove_collections_under(scope,root))return true;
-        if(!save_scope(scope))return false;
-    }else{
-        struct Draft {LayerRules rules;MapProfileConfig config;};
-        auto* mem=storage_allocate(sizeof(Draft));if(!mem)return false;
-        auto* d=new(mem) Draft{};bool full=false;
-        bool ok=read_record("settings",&scope,&d->rules,nullptr,0,&d->config,&full);
-        if(ok){
-            const bool changed=all||remove_collections_under(scope,root);
-            if(all)clear_collections(scope);
-            if(changed)ok=write_record("settings",nullptr,scope,d->rules,full?&d->config:nullptr);
-        }
-        std::free(d);if(!ok)return false;
+bool save_map_collections(const Scope& scope){
+    if(!valid_scope(scope))return false;
+    Preferences p;if(!p.begin("map-catalog",false))return false;
+    CollectionBase kind=CollectionBase::Empty;uint32_t base=0;
+    if(p.isKey("settings")){
+        if(!read_record("settings",nullptr,nullptr,nullptr,0,nullptr,nullptr,&base)){p.end();return false;}
+        kind=CollectionBase::Combined;
+    }else if(p.isKey("scope")){
+        auto* old=static_cast<Scope*>(storage_allocate(sizeof(Scope)));if(!old){p.end();return false;}
+        bool ok=p.getBytesLength("scope")==sizeof(Scope)&&p.getBytes("scope",old,sizeof(Scope))==sizeof(Scope)&&valid_scope(*old);
+        if(ok)base=checksum(reinterpret_cast<const uint8_t*>(old),sizeof(Scope));std::free(old);
+        if(!ok){p.end();return false;}kind=CollectionBase::Legacy;
     }
+    size_t n=sizeof(CollectionHeader);for(unsigned i=0;i<collection_count(scope);++i)n+=std::strlen(collection_path(scope,i))+1;
+    auto* bytes=static_cast<uint8_t*>(storage_allocate(n));if(!bytes){p.end();return false;}
+    std::memset(bytes,0,n);auto* h=new(bytes) CollectionHeader{};
+    h->magic=collections_magic;h->base=base;h->kind=uint8_t(kind);h->version=scope.version;
+    h->basemap=uint8_t(scope.basemap);h->overlap=uint8_t(scope.overlap);h->count=collection_count(scope);
+    size_t pos=sizeof(*h);for(unsigned i=0;i<h->count;++i){auto* path=collection_path(scope,i);size_t len=std::strlen(path)+1;std::memcpy(bytes+pos,path,len);pos+=len;}
+    h->checksum=checksum(bytes,n);
+    size_t previous_size=0;auto* previous=read_collections(p,previous_size);
+    const bool unchanged=previous&&previous_size==n&&!std::memcmp(previous,bytes,n);
+    std::free(previous);bool ok=unchanged||p.putBytes("collections",bytes,n)==n;
+    std::free(bytes);p.end();return ok;
+}
+bool recover_map_collections(bool all,bool waypoint_groups){
+    Scope scope;
+    if(!load_scope(scope))return false;
+    const char* root=waypoint_groups?waypoint_group_root:track_data_root;
+    if(all)clear_collections(scope);else if(!remove_collections_under(scope,root))return true;
+    if(!save_map_collections(scope))return false;
     notify_map_change(map_data_root);return true;
 }
 bool save_map_settings(const Scope& scope,const LayerRules& rules){
-    MapProfileConfig config;bool full=false;
-    read_record("settings",nullptr,nullptr,nullptr,0,&config,&full);
-    return write_record("settings",nullptr,scope,rules,full?&config:nullptr);
+    // The provider configuration is too large for a low-water UI stack.
+    auto* config=static_cast<MapProfileConfig*>(storage_allocate(sizeof(MapProfileConfig)));if(!config)return false;
+    new(config) MapProfileConfig{};bool full=false;
+    bool readable=read_record("settings",nullptr,nullptr,nullptr,0,config,&full);
+    // Never discard an existing profile simply because it could not be read.
+    Preferences p;bool known=p.begin("map-catalog",true);const bool exists=known&&p.isKey("settings");p.end();
+    bool ok=(!exists||readable)&&write_record("settings",nullptr,scope,rules,full?config:nullptr);
+    std::free(config);return ok;
 }
 bool valid_profile_config(const MapProfileConfig& c){
     if(c.version!=2||!valid_online_config(c.online)||!valid_delegated_route_config(c.routing)||!valid_remote_search_config(c.remote_search)||c.engine>2||c.travel>3)return false;
@@ -350,6 +432,7 @@ bool set_layer_rule(LayerRules& r,const LayerRule& rule){
 }
 bool list_folders(const char* folder,unsigned page,FolderPage& out){
     out.count=0;out.more=false;std::memset(out.names,0,sizeof(out.names));std::memset(out.files,0,sizeof(out.files));if(!valid_folder(folder)||page>1024)return false;
+    if(!std::strcmp(folder,car_history_root))return car_history::list_folders(page,out);
     if(!std::strcmp(folder,waypoint_group_root)){
         auto* groups=waypoints::allocate_page();if(!groups)return false;bool ok=true;
         for(unsigned half=0;half<2;++half){if(waypoints::list(page*2+half,*groups)!=vault::Result::Ok){ok=false;break;}
@@ -370,7 +453,7 @@ bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,Index
     unsigned scheduled=0,entries=0;bool complete=true;
     auto selected=[&](const char* path,bool primary){
         if(!complete||(keep_going&&!keep_going())){complete=false;return;}
-        if(in_folder(path,waypoint_group_root))return; // Secure waypoint groups have their own bounded cache.
+        if(in_folder(path,waypoint_group_root)||in_folder(path,car_history_root))return; // Secure waypoint groups have their own bounded cache.
         if(in_folder(path,track_data_root)&&ends(path,".gpx")){
             if(SD.exists(path))add_layer(out,path,primary);else out.missing=true;
         }else if(!walk(path,primary,out,scheduled,entries,keep_going))complete=false;

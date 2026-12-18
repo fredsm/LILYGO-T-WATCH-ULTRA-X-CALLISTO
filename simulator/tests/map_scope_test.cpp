@@ -4,6 +4,7 @@
 #include "../../src/map_archive.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
+#include "Preferences.h"
 #include <cstdio>
 #include <cstring>
 #define CHECK(e) do{if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
@@ -19,10 +20,15 @@ int main(){
         auto file=SD.open(p,FILE_WRITE);CHECK(bool(file));file.close();
     }
     Scope s;CHECK(!load_scope(s));CHECK(s.basemap==BasemapPreference::Vector);
+    Scope first;clear_collections(first);CHECK(set_collection(first,track_data_root,true));
+    CHECK(save_map_collections(first)&&load_scope(first)&&collection_selected(first,track_data_root));
     CHECK(!valid_folder("/map/../secret"));CHECK(!valid_folder("/map2"));CHECK(!valid_folder("/map//USA"));
     CHECK(valid_folder("/map/USA/Blue Ridge"));CHECK(!in_folder("/map/USA2/x","/map/USA"));
     std::strcpy(s.primary,"/map/USA/NC");s.count=2;std::strcpy(s.additional[0],"/map/USA/NC/Blue Ridge");std::strcpy(s.additional[1],"/map/World");
     CHECK(save_scope(s));Scope copy;CHECK(load_scope(copy)&&copy.count==2&&!std::strcmp(copy.primary,s.primary));
+    CHECK(set_collection(copy,track_data_root,true)&&save_map_collections(copy));
+    CHECK(load_scope(copy)&&collection_selected(copy,track_data_root));
+    CHECK(save_scope(s)&&load_scope(copy)&&!collection_selected(copy,track_data_root));
     static ScopedCatalog cat;FolderPage page;
     {StorageAccess access;CHECK(bool(access));CHECK(list_folders("/map",0,page)&&page.count==3);
     CHECK(scan_scope(copy,cat)&&cat.count==5&&!cat.truncated);
@@ -100,6 +106,25 @@ int main(){
     CHECK(recover_map_collections(false,true)&&load_scope(restored_scope)&&collection_count(restored_scope)==1&&collection_selected(restored_scope,map_data_root));
     CHECK(recover_map_collections(true)&&load_scope(restored_scope)&&!collection_count(restored_scope));
     CHECK(load_active_profile_config(active)&&active.zoom==1&&map_profile_name(1,name,sizeof(name)));
+    // A small collection commit succeeds even when NVS refuses a full profile
+    // rewrite, preserving the file rules, named profile and provider settings.
+    Scope selection;clear_collections(selection);CHECK(set_collection(selection,track_data_root,true));
+    CHECK(set_collection(selection,"/maps/mapsdata/Waypoints",true));
+    sim_preferences_fail_map_settings=true;
+    CHECK(!save_map_settings(selection,rules)&&save_map_collections(selection));
+    CHECK(load_map_settings(restored_scope,restored)&&collection_selected(restored_scope,track_data_root)&&collection_selected(restored_scope,"/maps/mapsdata/Waypoints"));
+    CHECK(layer_rule(restored,layer.path).opacity==60&&load_active_profile_config(active)&&active.zoom==1);
+    {Preferences p;CHECK(p.begin("map-catalog",true));CHECK(p.getBytesLength("collections")<128);p.end();}
+    sim_preferences_fail_map_collections=true;
+    CHECK(set_collection(selection,track_data_root,false)&&!save_map_collections(selection));
+    CHECK(load_scope(restored_scope)&&collection_selected(restored_scope,track_data_root));
+    sim_preferences_fail_map_settings=sim_preferences_fail_map_collections=false;
+    // Applying the exact original full profile supersedes the collection
+    // override even if removing the stale key fails.
+    sim_preferences_fail_map_collections_remove=true;
+    CHECK(apply_full_map_profile(tracks,rules,config)&&load_scope(restored_scope));
+    CHECK(collection_count(restored_scope)==collection_count(tracks)&&collection_selected(restored_scope,map_data_root));
+    sim_preferences_fail_map_collections_remove=false;
     sim::hardware.sd_ready=true;CHECK(SD.exists("/maps/mapsdata/Tracks/test.gpx")&&SD.exists("/maps/mapsdata/Waypoints/Hike.csv"));
     Scope only;clear_collections(only);CHECK(set_collection(only,track_data_root,true));
     CHECK(remove_collections_under(only,track_data_root)&&valid_scope(only)&&!collection_count(only));

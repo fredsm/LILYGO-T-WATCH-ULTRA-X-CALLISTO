@@ -1,6 +1,7 @@
 #include "secure_storage.h"
 #include "storage_manager.h"
 #include "tool_policy.h"
+#include "car_history.h"
 #include <SD.h>
 #include <Preferences.h>
 #include <mutex>
@@ -14,7 +15,8 @@ constexpr Spec specs[]={
     {"GPS waypoints","/gps_waypoints.csv","waypoints",ToolId::Waypoints,8192},
     {"NFC before capture","/nfc_before.txt","nfc_before",ToolId::NfcReader,8192},
     {"NFC after capture","/nfc_after.txt","nfc_after",ToolId::NfcReader,8192},
-    {"NFC saved profiles","NVS:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999}
+    {"NFC saved profiles","NVS:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999},
+    {"Car location history","/maps/mapsdata/car_location_history","car_history",ToolId::Car,4096}
 };
 const Spec* spec(Dataset d){auto i=unsigned(d);return i<unsigned(Dataset::Count)?&specs[i]:nullptr;}
 std::mutex lock;
@@ -103,14 +105,10 @@ bool key_in_use(const char* id){
 }
 // A shared sealed policy must never strand existing plaintext group files.
 // Until a group-wide rekey operation exists, configure protection before creating groups.
-static bool has_waypoint_groups(){
-    constexpr char root[]="/maps/mapsdata/Waypoints";
-#ifdef TWATCH_SIMULATOR
-    for(const auto& f:sim_sd_files)if(f.first.compare(0,sizeof(root)-1,root)==0&&f.first.size()>sizeof(root)&&f.first[sizeof(root)-1]=='/')return true;
-#else
-    auto dir=SD.open(root,FILE_READ);if(dir){auto f=dir.openNextFile();bool any=bool(f);f.close();dir.close();return any;}
-#endif
-    return false;
+static bool has_group_files(const char* root){
+    bool any=false;
+    bool ok=storage_visit_directory(root,[](const char*,bool,void* context){*static_cast<bool*>(context)=true;return false;},&any);
+    return any||(!ok&&SD.exists(root)); // unknown is not empty
 }
 Result configure(Dataset d,const char* key){
     auto* s=spec(d);if(!s||!key||(*key&&!valid_id(key)))return Result::Invalid;
@@ -119,8 +117,9 @@ Result configure(Dataset d,const char* key){
     auto e=vault::session_epoch();
     StorageAccess access;if(!access)return Result::Io;
     Policy p;if(!policy(*s,p))return Result::Io;
-    if(d==Dataset::Waypoints&&strcmp(p.id,key)&&has_waypoint_groups())return Result::Denied;
-    char id[33]{};auto f=d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
+    if(d==Dataset::Waypoints&&strcmp(p.id,key)&&has_group_files("/maps/mapsdata/Waypoints"))return Result::Denied;
+    if(d==Dataset::CarHistory&&strcmp(p.id,key)&&has_group_files(maps::car_history_root))return Result::Denied;
+    char id[33]{};auto f=d==Dataset::CarHistory?Format::Missing:d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
     if(f==Format::Invalid||f==Format::Io)return Result::Invalid;
     if((p.sealed&&strcmp(p.id,key))||(f==Format::Protected&&strcmp(id,key)))return Result::Denied;
     if(*key){vault::Record r{};auto rc=vault::read_user(key,r);bool valid=r.kind==vault::Kind::Key;encryption::clear(&r,sizeof(r));if(rc!=Result::Ok)return rc;if(!valid)return Result::Invalid;}
@@ -194,10 +193,12 @@ static Result write_file(const Spec* s,const void* data,size_t size,bool group=f
     return Result::Ok;
 }
 Result read(Dataset d,std::string& out){
+    if(d==Dataset::CarHistory)return Result::Invalid;
     if(d==Dataset::NfcProfiles)return read_profiles(ToolId::NfcSaved,out);
     return read_file(spec(d),out);
 }
 Result write(Dataset d,const void* data,size_t size){
+    if(d==Dataset::CarHistory)return Result::Invalid;
     if(d==Dataset::NfcProfiles){if(!data||size>3999)return Result::Invalid;return write_profiles(std::string(static_cast<const char*>(data),size));}
     return write_file(spec(d),data,size);
 }
@@ -216,6 +217,14 @@ Result read_waypoint_group(const char* path,std::string& out){
 Result write_waypoint_group(const char* path,const void* data,size_t size){
     if(!group_path(path))return Result::Invalid;
     auto s=*spec(Dataset::Waypoints);s.path=path;return write_file(&s,data,size,true);
+}
+Result read_car_history(const char* path,std::string& out){
+    if(!car_history::valid_path(path)){wipe(out);return Result::Invalid;}
+    auto s=*spec(Dataset::CarHistory);s.path=path;return read_file(&s,out,true);
+}
+Result write_car_history(const char* path,const void* data,size_t size){
+    if(!car_history::valid_path(path))return Result::Invalid;
+    auto s=*spec(Dataset::CarHistory);s.path=path;return write_file(&s,data,size,true);
 }
 Result read_profiles(ToolId caller,std::string& out){
     wipe(out);if(caller!=ToolId::NfcSaved&&caller!=ToolId::NfcEmulator)return Result::Denied;

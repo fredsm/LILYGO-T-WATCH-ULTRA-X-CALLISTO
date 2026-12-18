@@ -13,6 +13,7 @@
 #include "../../src/waypoint_groups.h"
 #include "../../src/storage_manager.h"
 #include "../../src/track_logger.h"
+#include "../../src/car_history.h"
 #include "Preferences.h"
 #include "SD.h"
 #include "watch_gsi2_fixture.hpp"
@@ -74,24 +75,32 @@ int main(){
     pump();
     CHECK(menu());CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
     CHECK(click("Layers")&&label(lv_screen_active(),"LAYERS"));
-    CHECK(!label(lv_screen_active(),"Live Track"));
-    track_logger_start(1);pump();CHECK(track_logger_live_view().active&&label(lv_screen_active(),"Live Track"));
-    CHECK(click("Live Track")&&click("Apply layers"));
+    CHECK(label(lv_screen_active(),"Live Tracker"));
+    // All four choices remain accessible, in order, even while idle.
+    const char* layer_names[]={"Live Tracker","Saved Tracker","Live Waypoints","Saved Waypoints","Car Location History"};
+    int previous=-1;
+    for(auto name:layer_names){auto* l=label(lv_screen_active(),name);CHECK(l);int index=lv_obj_get_index(lv_obj_get_parent(l));CHECK(index>previous);previous=index;}
+    CHECK(click("Live Tracker")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-track",true));p.end();}
+    CHECK(menu()&&click("Layers")&&click("Live Tracker")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers"));
+    track_logger_start(1);pump();CHECK(track_logger_live_view().active&&label(lv_screen_active(),"Live Tracker"));
+    CHECK(click("Live Tracker")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-track",true));p.end();}
     CHECK(track_logger_live_view().active);
-    CHECK(menu()&&click("Layers")&&click("Live Track")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers")&&click("Live Tracker")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("live-track",false));p.end();}
-    CHECK(menu()&&click("Layers"));track_logger_stop();pump();CHECK(!label(lv_screen_active(),"Live Track"));
+    CHECK(menu()&&click("Layers"));track_logger_stop();pump();CHECK(label(lv_screen_active(),"Live Tracker"));
     CHECK(click("Buildings")&&click("Cancel"));
     CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();
     CHECK(maps::vector_groups()==maps::AllVectorGroups);
-    CHECK(menu()&&click("Layers")&&click("Waypoints")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers")&&click("Saved Waypoints")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("waypoints",true));p.end();}
-    CHECK(menu()&&click("Layers")&&click("Waypoints")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers")&&click("Saved Waypoints")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("waypoints",false));p.end();}
-    CHECK(menu()&&click("Layers")&&click("Live Waypoints")&&click("Tracks")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers")&&click("Live Waypoints")&&click("Saved Tracker")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-waypoints",true)&&!p.getBool("tracks",true));p.end();}
-    CHECK(menu()&&click("Layers")&&click("Live Waypoints")&&click("Tracks")&&click("Apply layers"));
+    CHECK(menu()&&click("Layers")&&click("Live Waypoints")&&click("Saved Tracker")&&click("Apply layers"));
 
     CHECK(menu()&&click("Layers")&&click("Street Names")&&click("Water & Oceans"));
     CHECK(click("Apply layers")&&map_screen_is_active());
@@ -171,6 +180,18 @@ int main(){
     static maps::LayerRules waypoint_rules;CHECK(maps::save_map_settings(waypoint_scope,waypoint_rules));
     map_screen_show_gps();pump();CHECK(map_screen_is_active());
     sim::show_home();pump();map_screen_show_gps();pump();CHECK(map_screen_is_active());
+    // Selecting Tracks alongside Waypoints needs only the compact record,
+    // not a full flash write or basemap index validation.
+    CHECK(car_history::record(35.5,-80.5,car_history::Source::MapCenter));pump();
+    maps::FolderPage car_files;CHECK(maps::list_folders(maps::car_history_root,0,car_files)&&car_files.count==1);
+    char selection_label[104];std::snprintf(selection_label,sizeof(selection_label),"[ ] %s",car_files.names[0]);
+    CHECK(menu()&&click("Map Manager")&&click("Map Collections")&&click("Select folders  " LV_SYMBOL_RIGHT));
+    CHECK(click("Browse: car_location_history")&&click(selection_label)&&click("Parent folder"));
+    CHECK(click("[ ] Tracks")&&click("[ ] car_location_history"));sim_preferences_fail_map_settings=true;
+    CHECK(click("Apply collection settings")&&map_screen_is_active());sim_preferences_fail_map_settings=false;
+    CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root)&&maps::collection_selected(waypoint_scope,waypoint_group_root)&&maps::collection_selected(waypoint_scope,maps::car_history_root));
+    CHECK(menu()&&click("Layers")&&click("Car Location History")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("car-history",true));p.end();}
     sim::show_home();pump();CHECK(!map_screen_is_active()&&storage_stats().local_users==0);
     return 0;
 }

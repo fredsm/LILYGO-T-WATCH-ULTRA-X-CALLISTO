@@ -9,3 +9,6 @@ bool car_screen_is_active();
 bool car_screen_guidance_active();
 
 void car_screen_stop();
+
+bool car_screen_back();
+bool car_screen_history_visible();

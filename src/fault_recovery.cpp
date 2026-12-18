@@ -30,8 +30,8 @@ bool saved=true,booted=false,stable=false;
 uint32_t boot_at=0;
 std::atomic<uint32_t> blocked_low{0},blocked_high{0},blocked_ops{0},errors{0};
 std::atomic<bool> safe{false};
-const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index"};
-const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder"};
+const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index","gfr:maps/car-history","gfr:gps/assistance"};
+const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder","Maps: car location history","GPS: Internet assistance"};
 uint32_t hash(const char* s){uint32_t h=2166136261u;while(*s)h=(h^uint8_t(*s++))*16777619u;return h?h:1;}
 uint32_t checksum(){uint32_t h=2166136261u;auto* p=reinterpret_cast<const uint8_t*>(&state);for(size_t i=0;i<offsetof(State,checksum);++i)h=(h^p[i])*16777619u;return h;}
 bool core(const char* ref){
@@ -87,7 +87,9 @@ uint32_t suspect(const CrashReport& r){
     // the concurrent UI heartbeat. Shared jobs are not proof of tool fault.
     if(active(r.storage)){
         const auto& c=r.storage;
+        if(!strcmp(c.tool,"tool:gps/status")&&!strcmp(c.screen,"GPS assistance"))return hash(op_refs[5]);
         if(!strcmp(c.tool,"tool:gps/map")){
+            if(!strcmp(c.screen,"Map car history"))return hash(op_refs[4]);
             if(!strcmp(c.screen,"Map search builder"))return hash(op_refs[3]);
             if(!strcmp(c.screen,"Map index")||!strcmp(c.stage,"Build index"))return hash(op_refs[0]);
             if(!strcmp(c.screen,"Map overlays")||!strcmp(c.stage,"Scan overlay collections"))return hash(op_refs[1]);

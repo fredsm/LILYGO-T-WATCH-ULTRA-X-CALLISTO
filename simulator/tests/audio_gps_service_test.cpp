@@ -1,6 +1,7 @@
 #include "../../src/audio_manager.h"
 #include "../../src/gps_snapshot.h"
 #include "../../src/gps_aiding.h"
+#include "../../src/gps_aga_protocol.h"
 #include "../../src/gps_orbit.h"
 #include "../../src/gps_orbit_monitor.h"
 #include "../../src/gps_history_policy.h"
@@ -127,6 +128,21 @@ void aid_ack_vectors(const uint8_t (&timeAid)[32],const uint8_t (&posAid)[28]){
     CHECK(!signature(cfg,sizeof(cfg),timeSig));
 }
 int main(){
+    {
+        uint8_t frame[gps_aga::frame_size]={0xb5,0x62,0x13,0x20,76,0,0,0,12,0,28,2,29};
+        ubx_checksum(frame);tm day{};day.tm_year=128;day.tm_mon=1;day.tm_mday=29;
+        CHECK(gps_aga::validate(frame,sizeof(frame),&day));
+        day.tm_mday=28;CHECK(!gps_aga::validate(frame,sizeof(frame),&day));
+        CHECK(!gps_aga::validate(frame,sizeof(frame)-1));
+        frame[13]^=1;CHECK(!gps_aga::validate(frame,sizeof(frame)));frame[13]^=1;
+        frame[3]=0x80;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
+        frame[3]=0x20;frame[10]=27;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
+        frame[10]=28;frame[9]=3;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
+        uint8_t dbd[20]={0xb5,0x62,0x13,0x80,12,0};
+        ubx_checksum(dbd);CHECK(gps_aga::dbd_frame(dbd,sizeof(dbd)));
+        CHECK(!gps_aga::validate(dbd,sizeof(dbd)));
+        dbd[7]^=1;CHECK(!gps_aga::dbd_frame(dbd,sizeof(dbd)));
+    }
     CHECK(orbit_vectors());
     tm utc{};utc.tm_year=126;utc.tm_mon=11;utc.tm_mday=15;uint8_t timeAid[32],posAid[28];
     CHECK(gps_aiding::time_frame(utc,timeAid)&&timeAid[0]==0xb5&&timeAid[6]==0x10&&timeAid[9]==0x80&&timeAid[10]==0xea&&timeAid[11]==7&&timeAid[22]==30);

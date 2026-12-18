@@ -25,6 +25,8 @@ struct LayerRules {uint8_t version=2,count=0;LayerRule items[scoped_limit];};
 // Atomic combined settings record; legacy independent keys remain readable.
 bool load_map_settings(Scope& scope,LayerRules& rules);
 bool save_map_settings(const Scope& scope,const LayerRules& rules);
+// Compact, atomic collection-only update; preserves file rules and providers.
+bool save_map_collections(const Scope& scope);
 constexpr unsigned profile_limit=4;
 constexpr size_t profile_name_capacity=32;
 bool load_map_profile(unsigned slot,char* name,Scope& scope,LayerRules& rules);
@@ -39,6 +41,7 @@ struct ScopedLayer {char path[scope_path_capacity]{};LayerKind kind=LayerKind::A
 struct ScopedCatalog {ScopedLayer layers[scoped_limit];unsigned count=0;bool truncated=false,missing=false;};
 struct FolderPage {char names[folder_page_limit][80]{};unsigned count=0;bool more=false;bool files[folder_page_limit]{};};
 constexpr char map_data_root[]="/maps/mapsdata";
+constexpr char car_history_root[]="/maps/mapsdata/car_location_history";
 constexpr char track_data_root[]="/maps/mapsdata/Tracks";
 constexpr char legacy_map_root[]="/map";
 constexpr char map_index_root[]="/maps/index";

@@ -6,7 +6,7 @@
 // Each dataset has an independent persistent write policy; existing encrypted
 // data stays encrypted even when no default key was configured.
 namespace secure_storage {
-enum class Dataset : uint8_t { Waypoints, NfcBefore, NfcAfter, NfcProfiles, Count };
+enum class Dataset : uint8_t { Waypoints, NfcBefore, NfcAfter, NfcProfiles, CarHistory, Count };
 const char* label(Dataset);
 const char* path(Dataset);
 // Display state without opening the Vault or file.
@@ -21,6 +21,9 @@ vault::Result write(Dataset,const void* data,size_t size);
 // Group files share the Waypoints authorization and encryption policy.
 vault::Result read_waypoint_group(const char* path,std::string& out);
 vault::Result write_waypoint_group(const char* path,const void* data,size_t size);
+// Monthly history files have their own Car Finder grant and protection policy.
+vault::Result read_car_history(const char* path,std::string& out);
+vault::Result write_car_history(const char* path,const void* data,size_t size);
 // NFC saved profiles retain their existing NVS backend. The reader supplies
 // its actual identity (Saved Cards or Emulator); only Saved Cards may write.
 vault::Result read_profiles(ToolId caller,std::string& out);

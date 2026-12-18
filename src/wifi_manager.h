@@ -41,7 +41,7 @@ WifiConnectionState wifi_manager_connection_state();
 #include "radio_manager.h"
 enum class WifiTemporaryResult : uint8_t { Connected, Disabled, Busy, NoCredentials, Timeout };
 struct WifiTemporaryLease { RadioJob job=RadioJob::None; bool powered_here=false,connected_here=false; };
-WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease);
+WifiTemporaryResult wifi_manager_open_temporary(RadioJob job,WifiTemporaryLease& lease,bool existing_only=false);
 void wifi_manager_close_temporary(WifiTemporaryLease& lease);
 
 // UI only. Bound reconnects for an existing auto-connect station while idle.

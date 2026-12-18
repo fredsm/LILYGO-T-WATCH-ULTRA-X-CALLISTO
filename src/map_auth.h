@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "shortcut_registry.h"
 #ifndef TWATCH_SIMULATOR
 #include <Arduino.h>
 #include <esp_http_client.h>
@@ -18,6 +19,7 @@ bool map_auth_active(const MapAuth&);
 // Worker only. Exact origin and live Vault ACL, never return raw credentials.
 #ifndef TWATCH_SIMULATOR
 bool map_auth_apply(esp_http_client_handle_t client,const MapAuth& auth,const char* url,uint32_t& epoch);
+bool map_auth_apply_for(esp_http_client_handle_t client,const MapAuth& auth,const char* url,uint32_t& epoch,ToolId caller,const char* user);
 #endif
 bool map_auth_current(const MapAuth& auth,uint32_t epoch);
 }

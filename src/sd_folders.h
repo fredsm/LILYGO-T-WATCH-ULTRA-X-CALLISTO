@@ -13,7 +13,7 @@ constexpr const char* paths[]={
     "/pwn","/Panel","/Backups","/IDWallet","/IDWallet/cards","/IDWallet/import",
     "/maps","/maps/mapsdata","/maps/index","/maps/index/routing","/maps/index/search",
     "/maps/cache","/maps/savedplaces","/maps/routes","/maps/inbox",
-    "/maps/savedplaces/import","/maps/savedplaces/export","/maps/mapsdata/Tracks","/maps/mapsdata/Waypoints"
+    "/maps/savedplaces/import","/maps/savedplaces/export","/maps/mapsdata/Tracks","/maps/mapsdata/Waypoints","/maps/mapsdata/car_location_history","/GPS"
 };
 constexpr unsigned count=sizeof(paths)/sizeof(*paths);
 static_assert(count<=255,"Folder IDs must fit in one byte");
