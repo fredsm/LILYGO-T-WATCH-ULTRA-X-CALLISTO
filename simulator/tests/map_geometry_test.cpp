@@ -1,4 +1,5 @@
 #include "../../src/map_geometry.h"
+#include "../../src/gps_display_motion.h"
 #include "../../src/map_provider.h"
 #include <cmath>
 #include <cstdio>
@@ -55,6 +56,65 @@ int main(){
     a=screen_point({0,179.9},{0,0},10,410,502);b=screen_point({0,-179.9},{0,0},10,410,502);
     CHECK(!clip_wrapped(a,b,10,410,502));
     CHECK(!std::strcmp(cardinal(0),"N")&&!std::strcmp(cardinal(135),"SE")&&!std::strcmp(cardinal(359),"N"));
+    // GNM: presentation-only movement, independent of the real receiver fix.
+    gps_display::MotionFilter motion;
+    GpsSnapshot f;
+    f.valid=true;f.satellites=6;f.lat=35;f.lon=-80;f.fix_ms=1000;
+    f.speed_valid=true;f.accuracy_valid=true;f.accuracy_m=5;
+    motion.sample(f,true,1000);
+    CHECK(motion.frame(1000).valid&&!motion.animating(1200));
+    f.lat+=0.00002;f.fix_ms=2000; // stationary wander ~2 m
+    motion.sample(f,true,2000);
+    CHECK(std::abs(motion.frame(2900).point.lat-35)<1e-8);
+    CHECK(!motion.frame(2900).heading_valid&&!motion.animating(2900));
+    f.speed_kmph=5;f.course_valid=true;f.course_deg=359;f.fix_ms=3000;
+    motion.sample(f,true,3000);
+    CHECK(motion.motion()==gps_display::Motion::Walking&&motion.animating(3100));
+    CHECK(motion.frame(3300).point.lat>35);
+    f.lat+=0.00002;f.course_deg=1;f.fix_ms=4000;
+    motion.sample(f,true,4000);
+    const auto midpoint=motion.frame(4325);
+    CHECK(midpoint.heading_valid&&(midpoint.heading<2||midpoint.heading>358));
+    CHECK(std::abs(motion.frame(4800).point.lat-motion.frame(6000).point.lat)<1e-10);
+    // Duplicate timestamps must not restart the interpolation clock.
+    motion.sample(f,true,4200);
+    CHECK(std::abs(motion.frame(4325).point.lat-midpoint.point.lat)<1e-10);
+    f.speed_kmph=100;f.course_deg=90;f.lon+=0.0002;f.fix_ms=5000;
+    const auto before_drive=motion.frame(5000);
+    motion.sample(f,true,5000);
+    CHECK(motion.motion()==gps_display::Motion::Driving);
+    CHECK(std::abs(motion.frame(5000).point.lon-before_drive.point.lon)<1e-8);
+    CHECK(motion.frame(5200).point.lon>before_drive.point.lon);
+    CHECK(std::abs(motion.frame(5900).point.lon-motion.frame(8500).point.lon)<1e-10);
+    CHECK(f.speed_kmph==100); // raw sample never mutated
+    // A stale fix or a radio shutdown immediately removes the live marker.
+    motion.sample(f,true,10000);
+    CHECK(!motion.frame(10000).valid);
+    f.fix_ms=10100;motion.sample(f,true,10100);
+    motion.sample(f,false,10200);CHECK(!motion.active());
+    // A provider switch or an implausible jump does not animate across a region.
+    f.fix_ms=11000;motion.sample(f,true,11000);
+    f.external=true;f.external_max_age_ms=10000;f.lat=40;f.lon=10;f.fix_ms=11000;
+    motion.sample(f,true,11000);
+    CHECK(std::abs(motion.frame(11000).point.lat-40)<1e-8);
+    f.lat=50;f.fix_ms=12000;motion.sample(f,true,12000);
+    CHECK(std::abs(motion.frame(12000).point.lat-50)<1e-8);
+    // Date-line crossing must use the short path; uptime wrap is unsigned.
+    motion.reset();f.external=false;f.lat=0;f.lon=179.9999;f.fix_ms=UINT32_MAX-500;
+    motion.sample(f,true,f.fix_ms);
+    f.lon=-179.9999;f.fix_ms=499;motion.sample(f,true,499);
+    CHECK(std::abs(motion.frame(650).point.lon)>179.9);
+    CHECK(motion.frame(650).valid);
+    // Invalid coordinates and weak/expired external fixes never synthesize a marker.
+    f.lat=91;f.fix_ms=1000;motion.sample(f,true,1000);CHECK(!motion.active());
+    f.lat=0;f.lon=0;f.external=true;f.external_max_age_ms=1000;f.fix_ms=2000;
+    f.course_valid=false;motion.sample(f,true,2000);
+    CHECK(motion.frame(2200).valid&&!motion.frame(2200).heading_valid);
+    CHECK(std::abs(motion.frame(2900).point.lon)<1e-8);
+    motion.sample(f,true,3000);CHECK(!motion.active());
+    f.external=false;f.course_valid=true;f.course_deg=90;f.fix_ms=4000;
+    f.accuracy_m=40;motion.sample(f,true,4000); // poor accuracy: no prediction
+    CHECK(std::abs(motion.frame(4900).point.lon)<1e-8);
     char path[80];
     CHECK(maps::png_path({18,262143,262143},path,sizeof(path)));
     CHECK(!std::strcmp(path,"A:/map/18/262143/262143.png"));

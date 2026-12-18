@@ -532,7 +532,7 @@ and the transition to watch GPS. Check Weather ownership before and after 60 s.
 The UI-owned recorder optionally reserves a bounded, tagged PSRAM array of 8000 compact RoutePoints (96,000 bytes on ESP32-S3) while preserving the Maps decode reserve. Successful sample completions append to this buffer; storage workers never access it or LVGL. Maps borrows the view only for its draw callback, with a revision for redraws even when the viewport is static. The cyan layer is independent of scope/collections and its visibility defaults to on; Layers > Live Tracker > Apply layers persists a global maps-ui preference. The option is always shown, even when idle, and indicates an unavailable buffer if allocation failed. The four independent choices are Live Tracker, Saved Tracker, Live Waypoints and Saved Waypoints, in that order. Hiding does not change recording or GPS lease ownership. Pauses/fix gaps break lines, subpixel points are aggregated, clipping follows existing wrapped map geometry, and at most 1024 visible segments are emitted per draw with recent segments prioritized. The latest recorded point is marked. Stop/failure frees the buffer immediately, and finalized GPX follows ordinary collection selection. No active journal is parsed by Maps. Collection-only changes persist in a compact, checksummed flash record without rewriting the full provider/profile record. Track and waypoint selection changes alone skip basemap-index validation; file rules and actual basemap changes keep the existing validation path. Full profile applies supersede the collection override. Hardware latency/power still need measurement.
 
 
-## CLH-A–F — Car Location History
+## CLH-Aï¿½F ï¿½ Car Location History
 
 Car Finder and Maps share a small active-location NVS record; a legacy `/car.txt` is read on first access and migrated without inventing a history entry. Clear writes a durable empty record, so an old SD file cannot resurrect it. Current save/restore/clear remains available without SD. A newly saved position queues a separate generation-checked history job; if storage, Vault or admission fails, the active position remains saved and the history status reports the failure. Restore never appends a duplicate.
 
@@ -685,3 +685,38 @@ Validation checklist (pending hardware):
   radio conflict, shutdown and repeated worker memory release.
 - Existing centralized recovery can quarantine the external provider screen;
   ordinary polling failures back off without restarting the device.
+
+## GNM â€” smooth GPS presentation (Aâ€“G, J)
+
+Maps owns one small in-memory motion filter (bounded by a 160-byte assertion),
+and one reusable heading chevron. It consumes the already-selected live
+internal/External GPS snapshot, using the existing navigation-ready gate.
+No new radio lease, task, timer, SD writes, network polls or GNSS configuration
+changes. The existing 50 ms tile timer admits marker work at most every 100 ms
+while moving; settled stationary fixes use the normal one-second refresh.
+Camera animation is limited to a 250 ms cadence and two-pixel movement gate;
+retained tile slots and existing tile cache are reused, with geographic
+overlays repositioned together. Normal user pan/zoom and refresh still run.
+
+Stationary fixes suppress small accuracy-scale wander; walking and driving
+use different interpolation profiles and speed hysteresis. Valid speed/course
+may extrapolate up to 750 ms (at most 37.5 m at the capped 50 m/s), never
+indefinitely. Heading uses the shortest circular path and is hidden while
+stationary or when course is unavailable. Source switches, invalid/expired
+fixes, large jumps and screen/tool exits reset presentation continuity.
+Manual pan leaves the camera under user control. Historical/phone view hints
+never create a live marker. Navigation, GPX, car location, waypoints and
+history still use actual fixes, not predicted coordinates.
+
+Map Settings > Smooth GPS movement is enabled by default and persisted across
+reboots and map profile changes. OFF bypasses the motion filter and animation,
+showing the original live position on the existing one-second refresh.
+Toggling resets the filter so no previous predicted position carries over.
+Test ON/OFF with both live GPS sources, manual pan, restart and profile changes.
+
+GNM-H map matching and GNM-I IMU/dead reckoning are intentionally deferred.
+GNM-J regression coverage lives in the map geometry simulator test. Hardware
+validation: stand still outdoors, walk then stop, drive then stop (passenger
+testing), pan/pinch/recenter, follow at several zooms, lose/reacquire GPS,
+switch internal/external sources, lock/wake and exit/re-enter Maps. Compare
+recorded GPX and power/memory diagnostics against the existing behavior.

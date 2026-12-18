@@ -4,6 +4,7 @@
 #include "screen_owner.h"
 #include "threat_radar_screen.h"
 #include "gps_manager.h"
+#include "gps_display_motion.h"
 #include "location_manager.h"
 #include "gps_screen.h"
 #include "tool_policy.h"
@@ -76,7 +77,12 @@ void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *map_screen;
 static lv_obj_t *tile_imgs[TILES];
-static lv_obj_t *marker;
+static lv_obj_t *marker,*motion_heading;
+static gps_display::MotionFilter display_motion;
+static bool smooth_gps_movement=true;
+static uint32_t motion_frame_at=0,motion_camera_at=0;
+static int motion_angle=-1;
+static lv_point_precise_t motion_heading_points[3];
 static lv_obj_t *info_badge;
 static lv_obj_t *info_label;
 static lv_obj_t *status_label;
@@ -221,7 +227,7 @@ static bool active_avoid=false,active_trails=true;
 static bool pending_avoid=false,pending_trails=true;
 static const char* recalculate_notice="";
 static uint32_t calculated_tick=0,calculated_epoch=0,calculated_media=0;
-static void refresh(bool force);
+static void refresh(bool force,bool animation=false);
 static void route_reset();
 static char loaded_name[maps::named_route_name_max+1]{};
 static void calculated_clear(){
@@ -1047,7 +1053,35 @@ static void overlay_tick(){
         overlay_generation=stats.media_generation;overlay_requested=maps::overlay_request(overlay_generation);if(!overlay_requested)overlay_retry_at=millis()+2000;
     }
 }
-static void refresh(bool force)
+static void render_motion_marker(const gps_display::Frame& frame){
+    if(!frame.valid||s_last_zoom<0){
+        show_obj(marker,false);show_obj(motion_heading,false);return;
+    }
+    const auto p=map_geometry::screen_point(frame.point,{s_last_lat,s_last_lon},s_last_zoom,MAP_W,MAP_H);
+    if(p.x< -7||p.x>=MAP_W+7||p.y< -7||p.y>=MAP_H+7){
+        show_obj(marker,false);show_obj(motion_heading,false);return;
+    }
+    const int x=int(p.x),y=int(p.y);
+    lv_obj_set_pos(marker,x-7,y-7);show_obj(marker,true);
+    if(frame.heading_valid){
+        // Quantize the visual chevron to avoid needless trigonometry and
+        // invalidation for subpixel heading changes. North is up.
+        const int angle=(int(frame.heading+2.5)/5*5)%360;
+        if(angle!=motion_angle){
+            motion_angle=angle;
+            const double r=angle*map_geometry::pi/180.0;
+            const double sn=sin(r),cs=cos(r);
+            const map_geometry::Point shape[]={{-5,-9},{0,-15},{5,-9}};
+            for(unsigned i=0;i<3;++i)motion_heading_points[i]={
+                lv_value_precise_t(16+shape[i].x*cs-shape[i].y*sn),
+                lv_value_precise_t(16+shape[i].x*sn+shape[i].y*cs)};
+            lv_line_set_points(motion_heading,motion_heading_points,3);lv_obj_invalidate(motion_heading);
+        }
+        lv_obj_set_pos(motion_heading,x-16,y-16);show_obj(motion_heading,true);
+    }else show_obj(motion_heading,false);
+}
+
+static void refresh(bool force,bool animation)
 {
     pan_dirty=false;
     // Three-source fallback chain for the map centre:
@@ -1056,21 +1090,33 @@ static void refresh(bool force)
     //   3) installed region centre, otherwise (0,0).
     // Manual-pan always wins regardless of which source seeded the
     // pre-pan centre.
-    auto stats=storage_stats();
-    bool ready=stats.accepting&&stats.media&&!stats.usb_owned&&instance.isCardReady()&&!crash_maps_blocked();
-    if(stats.media_generation!=media_generation||ready!=media_available||(online_configured&&online_policy_ready!=online_allowed_now())){
-        media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
+    if(!animation){
+        auto stats=storage_stats();
+        bool ready=stats.accepting&&stats.media&&!stats.usb_owned&&instance.isCardReady()&&!crash_maps_blocked();
+        if(stats.media_generation!=media_generation||ready!=media_available||(online_configured&&online_policy_ready!=online_allowed_now())){
+            media_generation=stats.media_generation;hide_tiles();detect_zooms();force=true;
+        }
+        if(opening_map)crash_stage(CrashLane::UI,"Initialize map layers");
+        overlay_tick();
+        update_live_track();update_waypoint_layer();update_history_layer();
+        if(overlay_choices)update_overlay_choices();
     }
-    if(opening_map)crash_stage(CrashLane::UI,"Initialize map layers");
-    overlay_tick();
-    update_live_track();update_waypoint_layer();update_history_layer();
-    if(overlay_choices)update_overlay_choices();
     if(opening_map)crash_stage(CrashLane::UI,"Resolve map position");
     const auto fix=gps_manager_fix();
     const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
         !s_manual_pan && !service_session && !observation_origin && !history_origin);
     const bool has_live=position.source==location::Source::Watch||position.source==location::Source::External;
-    const double gps_lat=position.lat,gps_lon=position.lon;
+    const uint32_t now=millis();
+    gps_display::Frame frame;
+    if(smooth_gps_movement){
+        display_motion.sample(fix,has_live,now);
+        frame=display_motion.frame(now);
+    }else if(has_live){
+        // Original behaviour: show the live fix directly, without
+        // interpolation, prediction or heading animation.
+        frame.point={position.lat,position.lon};frame.valid=true;
+    }
+    const double gps_lat=frame.valid?frame.point.lat:position.lat,gps_lon=frame.valid?frame.point.lon:position.lon;
 
     double lat, lon;
     if (s_manual_pan) {
@@ -1090,6 +1136,7 @@ static void refresh(bool force)
     if(opening_map)crash_stage(CrashLane::UI,"Initialize map viewport");
     lat=map_geometry::clamp_lat(lat);lon=map_geometry::wrap_lon(lon);
     if (force || s_zoom != s_last_zoom || !map_geometry::same_view_pixel(map_geometry::project({lat,lon},s_zoom),map_geometry::project({s_last_lat,s_last_lon},s_zoom))) {
+        motion_camera_at=now;
         s_last_lat  = lat;
         s_last_lon  = lon;
         s_last_zoom = s_zoom;
@@ -1098,25 +1145,8 @@ static void refresh(bool force)
     }
     update_tile_status();
 
-    // GPS marker means "you are here right now". Only show it when
-    // the source is LIVE - saved-fix mode gives us a view centre but
-    // doesn't tell us where the device currently is, so rendering a
-    // marker there would be a lie.
-    if (!has_live) {
-        lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
-    } else if (s_manual_pan) {
-        auto p=map_geometry::screen_point({gps_lat,gps_lon},{lat,lon},s_zoom,MAP_W,MAP_H);
-        int mx=int(p.x)-7,my=int(p.y)-7;
-        if (mx < -14 || mx >= MAP_W || my < -14 || my >= MAP_H) {
-            lv_obj_add_flag(marker, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_align(marker, LV_ALIGN_TOP_LEFT, mx, my);
-            lv_obj_clear_flag(marker, LV_OBJ_FLAG_HIDDEN);
-        }
-    } else {
-        lv_obj_center(marker);
-        lv_obj_clear_flag(marker, LV_OBJ_FLAG_HIDDEN);
-    }
+    // Only a fresh, selected GPS source can drive the display filter.
+    render_motion_marker(frame);
 
     // Info badge with provenance suffix. Pre-format with snprintf and
     // pass to lv_label_set_text (rather than lv_label_set_text_fmt)
@@ -1328,6 +1358,32 @@ static void on_recentre(lv_event_t *)
     refresh(true);
 }
 
+static bool motion_tick(){
+    if(!smooth_gps_movement||!display_motion.active()||s_last_zoom<0||power_shutting_down())return false;
+    const uint32_t now=millis();
+    if(!display_motion.animating(now)||uint32_t(now-motion_frame_at)<gps_display::frame_ms)return false;
+    motion_frame_at=now;
+    // Snapshot reads are RAM-only; this does not request another GPS fix
+    // or external-provider poll. The one-second refresh discovers new fixes
+    // when the display filter is inactive.
+    const auto fix=gps_manager_fix();
+    const bool live=gps_manager_location_active()&&fix.navigation_ready(now);
+    const bool changed_source=display_motion.external()!=fix.external;
+    display_motion.sample(fix,live,now);
+    if(!live||changed_source){refresh(false);return true;}
+    const auto frame=display_motion.frame(now);
+    if(!s_manual_pan&&!picking&&!map_modal&&!calculate_panel&&!route_picker&&
+       uint32_t(now-motion_camera_at)>=gps_display::camera_ms){
+        const auto p=map_geometry::screen_point(frame.point,{s_last_lat,s_last_lon},s_last_zoom,MAP_W,MAP_H);
+        if(std::abs(p.x-MAP_W/2)>=2||std::abs(p.y-MAP_H/2)>=2){
+            // Reuse the viewport's retained tile slots, and reposition all
+            // geographic overlays together. No housekeeping on animation.
+            refresh(false,true);return true;
+        }
+    }
+    render_motion_marker(frame);return false;
+}
+
 static void on_tile_timer(lv_timer_t *timer)
 {
     // Keep one request in flight. Collect visible results promptly, then
@@ -1378,6 +1434,7 @@ static void on_tile_timer(lv_timer_t *timer)
         }
     }
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
+        display_motion.reset();
         if(tiles||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
         if(!suspended&&overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}if(!suspended)maps::overlay_poll();
@@ -1407,6 +1464,7 @@ static void on_tile_timer(lv_timer_t *timer)
     }
     if(pan_dirty){pan_refresh_at=millis();refresh(false);return;}
     if(s_last_zoom<0)return;
+    if(motion_tick())return;
     // Screen-off may have cleared the cache while the viewport is unchanged.
     if(zoom_levels&&!has_visible_tiles()){rebuild_tiles(s_last_lat,s_last_lon,s_zoom);}
     else update_tiles();
@@ -1707,9 +1765,11 @@ static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
 static void load_map_ui(){
-    // Feature groups apply across all archives, independent of map profiles.
+    // Feature groups and GPS presentation apply across all map profiles.
+    smooth_gps_movement=true;
     Preferences layers;
     if(layers.begin("maps-ui",true)){
+        smooth_gps_movement=layers.getBool("smooth-gps",true);
         maps::set_vector_groups(layers.getUInt("vector-groups",maps::AllVectorGroups));
         show_live_track=layers.getBool("live-track",true);show_car_history=layers.getBool("car-history",true);
         show_waypoints=layers.getBool("waypoints",true);
@@ -1726,6 +1786,14 @@ static bool toggle_ui(bool& value,const char* key){
     maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){maps::map_profile_current(c);value=!value;maps::map_profile_current(c);if(maps::save_active_profile_config(c))return true;value=!value;return false;}
     Preferences p;if(!p.begin("maps-ui",false))return false;
     bool ok=p.putBool(key,!value)==1;p.end();if(ok)value=!value;return ok;
+}
+static bool toggle_smooth_gps(){
+    // Global display preference: leave existing binary map profiles unchanged.
+    Preferences p;if(!p.begin("maps-ui",false))return false;
+    const bool next=!smooth_gps_movement;
+    const bool ok=p.putBool("smooth-gps",next)==1;p.end();
+    if(ok){smooth_gps_movement=next;display_motion.reset();}
+    return ok;
 }
 static void modal_label(const char* text){
     auto* l=lv_label_create(map_modal);lv_obj_set_width(l,296);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);
@@ -2197,6 +2265,12 @@ static void open_location_actions(map_geometry::Coordinate c){
 }
 static void open_map_settings(){
     modal_begin("MAP SETTINGS");
+    modal_row(smooth_gps_movement?"Smooth GPS movement: ON":"Smooth GPS movement: OFF",[](lv_event_t*){
+        const bool saved=toggle_smooth_gps();
+        if(saved)refresh(false);
+        open_map_settings();
+        if(!saved)modal_label("Could not save GPS movement setting.");
+    });
     modal_row(show_zoom?"Zoom slider: ON":"Zoom slider: OFF",[](lv_event_t*){toggle_ui(show_zoom,"zoom");refresh(false);open_map_settings();});
     modal_row(show_coords?"Coordinates: ON":"Coordinates: OFF",[](lv_event_t*){toggle_ui(show_coords,"coords");refresh(false);open_map_settings();});
     modal_row(show_zoom_level?"Zoom level: ON":"Zoom level: OFF",[](lv_event_t*){toggle_ui(show_zoom_level,"level");refresh(false);open_map_settings();});
@@ -2251,7 +2325,13 @@ void map_screen_create()
     lv_obj_set_style_border_width(marker, 2, LV_PART_MAIN);
     lv_obj_set_style_pad_all(marker, 0, LV_PART_MAIN);
     lv_obj_clear_flag(marker, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
-    lv_obj_center(marker);
+    lv_obj_set_pos(marker,MAP_W/2-7,MAP_H/2-7);
+    motion_heading=lv_line_create(map_screen);
+    lv_obj_set_size(motion_heading,32,32);
+    lv_obj_set_style_line_color(motion_heading,lv_color_make(0xff,0x55,0x55),0);
+    lv_obj_set_style_line_width(motion_heading,3,0);
+    lv_obj_clear_flag(motion_heading,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE));
+    show_obj(motion_heading,false);
 
     // Peer-node marker pool. Smaller (10x10) and blue so they're
     // visually distinct from the red GPS-centre marker. Labels are
@@ -2415,7 +2495,7 @@ static void show_map()
     if(!map_screen)map_screen_create();
     main_loop_request_lvgl_priority(12);
     crash_stage(CrashLane::UI,"Load map configuration");
-    zoom_hint_until=0;tap_pending=false;
+    display_motion.reset();zoom_hint_until=0;tap_pending=false;
     hide_tiles();configure_sources();media_generation=storage_stats().media_generation;crash_stage(CrashLane::UI,"Discover map sources");detect_zooms();
     if (s_zoom < s_zoom_min) s_zoom = s_zoom_min;
     if (s_zoom > s_zoom_max) s_zoom = s_zoom_max;
@@ -2456,7 +2536,7 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(map_manager_back(
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){history_save_pending=false;clear_history_layer();clear_waypoint_layer();has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;hide_tiles();maps::source_release_configuration();maps::release_scope_index();picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){display_motion.reset();history_save_pending=false;clear_history_layer();clear_waypoint_layer();has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;hide_tiles();maps::source_release_configuration();maps::release_scope_index();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;secondary_screen=nullptr;calculate_reset();route_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;direct_suspended=false;direct_arrived=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);
