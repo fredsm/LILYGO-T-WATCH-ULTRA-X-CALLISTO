@@ -19,6 +19,7 @@
 #include <SD.h>
 #include <FFat.h>
 #include "../../src/storage_manager.h"
+#include "../../src/sd_folders.h"
 #include "../../src/vault_manager.h"
 #include "../../src/vault_screen.h"
 #include "../../src/api_client.h"
@@ -475,16 +476,24 @@ int main(){
     CHECK(job("stat","/Settings/settings.txt").status==403);
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("total")!=std::string::npos);
     // Panel initialization repairs a partial USB-created tree, without replacing map data.
-    for(auto path:{"/maps/index","/maps/index/routing","/maps/index/search","/maps/cache",
-                   "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox"})
-        sim_sd_dirs.erase(path);
+    const char* missing_maps_folders[]={"/maps/index","/maps/index/routing","/maps/index/search","/maps/cache",
+                   "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox",
+                   "/maps/mapsdata/Tracks"};
+    for(auto path:missing_maps_folders)sim_sd_dirs.erase(path);
+    constexpr unsigned missing_maps_count=sizeof(missing_maps_folders)/sizeof(missing_maps_folders[0]);
+    unsigned map_folders=0;
+    for(auto path:sd_folders::paths)if(sd_folders::is_maps(path))++map_folders;
     CHECK(diaglog::configure(unsigned(ToolId::Sd),diaglog::Level::Info));
     CHECK(panel_api_dispatch(true,"/api/sd/initialize","").status==202);
     auto initStatus=panel_api_dispatch(false,"/api/sd/status","").body;
-    CHECK(initStatus.find("Maps: 9 created, 2 existing, 0 failed.")!=std::string::npos);
+    const auto maps_repair_summary=std::string("Maps: ")+std::to_string(missing_maps_count)+
+        " created, "+std::to_string(map_folders-missing_maps_count)+" existing, 0 failed.";
+    CHECK(initStatus.find(maps_repair_summary)!=std::string::npos);
+    for(auto path:missing_maps_folders)CHECK(sim_sd_dirs.count(path));
     CHECK(panel_api_dispatch(false,"/api/logs","").body.find("Folder created: /maps/inbox")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/sd/initialize","").status==202);
-    CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("Maps: 0 created, 11 existing, 0 failed.")!=std::string::npos);
+    const auto maps_existing_summary=std::string("Maps: 0 created, ")+std::to_string(map_folders)+" existing, 0 failed.";
+    CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find(maps_existing_summary)!=std::string::npos);
     CHECK(diaglog::configure(unsigned(ToolId::Sd),diaglog::Level::Inherit));
     CHECK(panel_api_dispatch(true,"/api/sd/check","").status==202);
     CHECK(panel_api_dispatch(false,"/api/sd/status","").body.find("verification passed")!=std::string::npos);

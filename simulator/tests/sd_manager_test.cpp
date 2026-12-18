@@ -4,6 +4,7 @@
 #include "../../src/usb_sd_screen.h"
 #include "../../src/usb_sd.h"
 #include "../../src/storage_manager.h"
+#include "../../src/sd_folders.h"
 #include "../../src/tools_screen.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
@@ -70,7 +71,11 @@ int main(){
     CHECK(*sim_sd_files.at("/maps/cache")=="preserve"&&SD.remove("/maps/cache"));
     CHECK(run(SdAction::Initialize)&&sim_sd_dirs.count("/maps/cache"));
     CHECK(run(SdAction::Initialize));
-    CHECK(sd_manager_view().message.find("Maps: 0 created, 11 existing, 0 failed.")!=std::string::npos);
+    unsigned map_folders=0;
+    for(auto path:sd_folders::paths)if(sd_folders::is_maps(path))++map_folders;
+    const auto all_maps_existing=std::string("Maps: 0 created, ")+std::to_string(map_folders)+" existing, 0 failed.";
+    CHECK(sd_manager_view().message.find(all_maps_existing)!=std::string::npos);
+    CHECK(sim_sd_dirs.count("/maps/mapsdata/Tracks"));
     CHECK(run(SdAction::CreateFolder,"/","Test"));
     CHECK(!run(SdAction::CreateFolder,"/","Test"));
     CHECK(sd_manager_view().message=="mkdir FR_EXIST (8)");
@@ -161,12 +166,17 @@ int main(){
     CHECK(click("SD Manager"));CHECK(sd_manager_screen_is_active());
     // Reproduce a computer-created Maps tree using the watch maintenance buttons.
     const char* missing[]={"/maps/index","/maps/index/routing","/maps/index/search","/maps/cache",
-        "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox"};
+        "/maps/savedplaces","/maps/savedplaces/import","/maps/savedplaces/export","/maps/routes","/maps/inbox","/maps/mapsdata/Tracks"};
     for(auto path:missing)sim_sd_dirs.erase(path);
     auto fixture=SD.open("/maps/mapsdata/keep.bin",FILE_WRITE);CHECK(fixture);fixture.print("keep");fixture.close();
     CHECK(click("Card maintenance")&&click("Initialize T-Watch folders"));
     pump();
-    CHECK(find(lv_screen_active(),"Folders: 9 created, 28 existing, 0 failed.\nMaps: 9 created, 2 existing, 0 failed."));
+    constexpr unsigned missing_count=sizeof(missing)/sizeof(missing[0]);
+    char repair_summary[160];
+    std::snprintf(repair_summary,sizeof(repair_summary),
+        "Folders: %u created, %u existing, 0 failed.\nMaps: %u created, %u existing, 0 failed.",
+        missing_count,sd_folders::count-missing_count,missing_count,map_folders-missing_count);
+    CHECK(find(lv_screen_active(),repair_summary));
     for(auto path:missing)CHECK(sim_sd_dirs.count(path));
     CHECK(*sim_sd_files.at("/maps/mapsdata/keep.bin")=="keep");
     bool origin=false,created=false,verified=false;
