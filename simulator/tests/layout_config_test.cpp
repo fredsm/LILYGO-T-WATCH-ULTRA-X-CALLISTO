@@ -91,7 +91,7 @@ bool gps_icon_on_tile(lv_obj_t* caption,ToolId id,bool compact){
         auto* child=lv_obj_get_child(tile,i);
         if(lv_obj_check_type(child,&lv_image_class)&&lv_image_get_src(child)==expected)
             return !lv_obj_has_flag(child,LV_OBJ_FLAG_CLICKABLE)&&
-                   lv_obj_get_style_image_recolor_opa(child,0)==LV_OPA_COVER;
+                   lv_obj_get_style_image_recolor_opa(child,LV_PART_MAIN)==LV_OPA_COVER;
     }
     return false;
 }

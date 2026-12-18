@@ -1141,7 +1141,7 @@ bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
         art_cache_bytes+=entry->bytes;
     }
     // The label and tile click handler stay live; only decorations change.
-    const auto offset=lv_obj_get_style_y(canvas,0);
+    const auto offset=lv_obj_get_style_y(canvas,LV_PART_MAIN);
     lv_obj_set_y(tool_art_cache::image(tile,entry),offset);
     lv_obj_delete(canvas);
     return true;
@@ -1290,7 +1290,7 @@ void render_favorites(unsigned page){
         // Use the existing two native art sizes; center art in taller tiles.
         if(art_offset)for(unsigned child=0;child<lv_obj_get_child_count(tile);++child){
             auto* art=lv_obj_get_child(tile,child);
-            if(art!=label)lv_obj_set_y(art,lv_obj_get_style_y(art,0)+art_offset);
+            if(art!=label)lv_obj_set_y(art,lv_obj_get_style_y(art,LV_PART_MAIN)+art_offset);
         }
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
