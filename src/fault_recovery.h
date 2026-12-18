@@ -25,7 +25,11 @@ bool recovery_saved();
 bool recovery_save();
 unsigned recovery_count();
 bool recovery_item(unsigned index,RecoveryItem& out);
-bool recovery_retry(uint32_t key);
+// Retry the selected entry and its enclosing tool/folder, never unrelated
+// entries. Leaving Safe Mode is a separate, explicit confirmation.
+bool recovery_retry(uint32_t key,bool exit_safe=false);
+// Temporary shortcuts survive Mark stable until this boot ends.
+bool recovery_shortcut_requested(unsigned catalog_index);
 bool recovery_confirm(uint32_t key);
 bool recovery_exit_safe_mode();
 void recovery_note_error();

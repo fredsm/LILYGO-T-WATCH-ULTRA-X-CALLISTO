@@ -63,7 +63,7 @@ lv_obj_t *trial_state=nullptr, *trial_action=nullptr, *trial_message=nullptr;
 lv_obj_t *trial_results[2]={};
 void render_crashes(bool confirm=false);
 void render_map_recovery(int mode=0);
-void render_recovery(unsigned page=0,int confirm=0);
+void render_recovery(unsigned page=0,int confirm=0,const char* feedback=nullptr);
 void show_recovery(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Recovery Manager");screen_owner_set(crash_screen,"Diagnostics","Recovery Manager");render_recovery();lv_screen_load(crash_screen);}
 void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");screen_owner_set(crash_screen,"Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
 
@@ -711,7 +711,7 @@ void refresh_recovery_layout(){
     tools_screen_apply_layout();
     quick_controls_screen_apply_layout();
 }
-void render_recovery(unsigned page,int confirm){
+void render_recovery(unsigned page,int confirm,const char* feedback){
     screen_owner_set(crash_screen,"Diagnostics","Recovery Manager");
     lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
     lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);
@@ -726,24 +726,32 @@ void render_recovery(unsigned page,int confirm){
     RecoveryItem item{};recovery_key=recovery_item(recovery_page,item)?item.key:0;
     recovery_owner=tool_catalog_index(item.owner);
     if(confirm==1){
-        label(crash_screen,"Allow this suspected tool or operation for this boot? A reset restores its quarantine.");
-        button("Confirm retry",[](lv_event_t*){if(recovery_retry(recovery_key)){refresh_recovery_layout();}render_recovery(recovery_page);});
+        label(crash_screen,recovery_safe_mode()?"Exit Safe Mode and allow this tool or feature for this boot?":"Allow this tool or feature for this boot?");
+        label(crash_screen,"Required owner and parent folder are also allowed for this boot. Other quarantines stay in place. A reset restores trial quarantines.");
+        button("Confirm retry",[](lv_event_t*){
+            bool ok=recovery_retry(recovery_key,recovery_safe_mode());
+            if(ok)refresh_recovery_layout();
+            render_recovery(recovery_page,0,ok?"Retry granted. No operation started.":"Retry failed. Check recovery flash state and Safe Mode.");
+        });
     }else if(confirm==2){
         label(crash_screen,"Have you tested this operation successfully? Permanently clear its quarantine?");
-        button("Confirm stable",[](lv_event_t*){recovery_confirm(recovery_key);refresh_recovery_layout();render_recovery(recovery_page);});
+        button("Confirm stable",[](lv_event_t*){bool ok=recovery_confirm(recovery_key);refresh_recovery_layout();render_recovery(recovery_page,0,ok?"Quarantine cleared.":"Could not save recovery state. Quarantine remains.");});
     }else if(confirm==3){
         label(crash_screen,"Exit Safe Mode? Suspected tools remain quarantined. Restart for normal automatic startup.");
-        button("Confirm exit",[](lv_event_t*){recovery_exit_safe_mode();refresh_recovery_layout();render_recovery();});
+        button("Confirm exit",[](lv_event_t*){bool ok=recovery_exit_safe_mode();refresh_recovery_layout();render_recovery(0,0,ok?"Safe Mode exited.":"Could not save recovery state. Safe Mode remains.");});
     }
     if(confirm){button("Cancel",[](lv_event_t*){render_recovery(recovery_page);});return;}
     label(crash_screen,recovery_safe_mode()?"Safe Mode: optional tools paused":"Normal mode");
+    if(feedback)label(crash_screen,feedback);
     if(!recovery_saved()){label(crash_screen,"Recovery flash state unavailable or invalid. Retry may be blocked.");button("Save recovery state",[](lv_event_t*){recovery_save();render_recovery(recovery_page);});}
     char info[128];snprintf(info,sizeof(info),"Logged errors this boot: %lu\nQuarantined: %u",(unsigned long)recovery_error_count(),count);label(crash_screen,info);
     if(recovery_safe_mode())button("Exit Safe Mode",[](lv_event_t*){render_recovery(recovery_page,3);});
     if(recovery_key){
         snprintf(info,sizeof(info),"%u / %u: %s",recovery_page+1,count,item.name);label(crash_screen,info,true);
         snprintf(info,sizeof(info),"Suspected resets: %u\n%s",unsigned(item.strikes),item.trial?"Trial allowed for this boot":"Quarantined");label(crash_screen,info);
-        if(!recovery_safe_mode()){
+        if(recovery_safe_mode()){
+            if(recovery_saved()&&!recovery_rescue_mode())button("Exit Safe Mode & retry",[](lv_event_t*){render_recovery(recovery_page,1);});
+        }else{
             if(item.trial){
                 if(recovery_owner>=0){
                     auto* owner=tool_catalog_entry(unsigned(recovery_owner));

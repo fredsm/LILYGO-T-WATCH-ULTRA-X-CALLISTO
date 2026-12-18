@@ -1274,15 +1274,12 @@ void refresh_favorites(){
     }
     // A trial is discoverable even when its owner was not originally a
     // favorite. This is a boot-local tile, never a saved layout change.
-    for(unsigned i=0;i<recovery_count();++i){
-        RecoveryItem item{};
-        if(!recovery_item(i,item)||!item.trial||!item.owner)continue;
-        int id=tool_catalog_index(item.owner);
-        if(id<0||!tool_catalog_available(unsigned(id)))continue;
+    for(unsigned id=0;id<TOOL_CATALOG_COUNT;++id){
+        if(!recovery_shortcut_requested(id)||!tool_catalog_available(id))continue;
         if(std::any_of(visible_favorites.begin(),visible_favorites.end(),
-                       [id](const Favorite& f){return f.catalog==id;}))continue;
-        auto* e=tool_catalog_entry(unsigned(id));
-        visible_favorites.insert(visible_favorites.begin(),Favorite(nullptr,e->label,id));
+                       [id](const Favorite& f){return f.catalog==int(id);}))continue;
+        auto* e=tool_catalog_entry(id);
+        visible_favorites.insert(visible_favorites.begin(),Favorite(nullptr,e->label,int(id)));
     }
 }
 void render_favorites(unsigned page){

@@ -91,7 +91,7 @@ per-operation attribution requires an explicit checkpoint in each worker.
 
 ## Finding a trial tool
 
-Retry this boot restores an eligible tool in its normal Tools folder. If it is not already in the configured Shortcuts layout, its owner appears as a temporary shortcut for the trial; the saved layout is unchanged. An individual feature trial uses the owning tool rather than a new standalone feature tile. Recovery Manager also offers Open trial tool when available. Explicitly disabled or layout-hidden tools, and separately quarantined owners/parents, remain blocked and are explained in Recovery Manager. Mark stable only after successful testing.
+Retry this boot restores an eligible tool in its normal Tools folder. The confirmation also grants boot-local trials to any separately quarantined owning tool or required parent folder, without clearing unrelated quarantines. In Safe Mode, explicitly choose Exit Safe Mode & retry; merely requesting a retry cannot exit Safe Mode. If the owner is not already in the configured Shortcuts layout, it appears as a temporary shortcut for the remainder of the boot, including after Mark stable; the saved layout is unchanged. An individual feature trial uses the owning tool rather than a new standalone feature tile. Recovery Manager reports retry/save success or failure and also offers Open trial tool when available. Explicitly disabled or layout-hidden tools remain blocked and are explained in Recovery Manager. Mark each suspected entry stable only after successful testing, since the grants are otherwise revoked by a reset.
 
 ## Startup watchdog and Diagnostics access
 

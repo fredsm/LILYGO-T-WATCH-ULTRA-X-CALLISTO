@@ -27,6 +27,7 @@ struct State {
 static_assert(sizeof(State)<1024,"Recovery state must remain small");
 State state{};
 bool trials[capacity]{};
+bool released_shortcuts[TOOL_CATALOG_COUNT]{};
 bool saved=true,booted=false,stable=false;
 uint32_t boot_at=0;
 std::atomic<uint32_t> blocked_low{0},blocked_high{0},blocked_ops{0},errors{0};
@@ -125,9 +126,25 @@ const char* name(uint32_t key){
     for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i)if(hash(tool_catalog_entry(i)->reference)==key)return tool_catalog_entry(i)->label;
     return "Retired tool";
 }
+const char* operation_owner(unsigned op){
+    return (op==unsigned(RecoveryOperation::GpsAssistance)||op==unsigned(RecoveryOperation::GpsExternal))?"tool:gps/status":"tool:gps/map";
+}
+const char* owner_ref(uint32_t key){
+    for(unsigned op=0;op<ops;++op)if(hash(op_refs[op])==key)return operation_owner(op);
+    for(unsigned t=0;t<TOOL_CATALOG_COUNT;++t)if(hash(tool_catalog_entry(t)->reference)==key)return tool_catalog_entry(t)->reference;
+    return nullptr;
+}
+void grant_trial(uint32_t key){
+    const int i=slot(key);
+    if(i>=0&&state.entries[i].strikes){
+        trials[i]=true;
+        const int id=tool_catalog_index(owner_ref(key));
+        if(id>=0)released_shortcuts[id]=true;
+    }
+}
 }
 void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEntry* interrupted){
-    load();memset(trials,0,sizeof(trials));errors.store(0);boot_at=millis();stable=false;booted=true;
+    load();memset(trials,0,sizeof(trials));memset(released_shortcuts,0,sizeof(released_shortcuts));errors.store(0);boot_at=millis();stable=false;booted=true;
     if(abnormal){
         uint32_t elapsed=0;if(report)elapsed=report->ui.uptime_ms>report->storage.uptime_ms?report->ui.uptime_ms:report->storage.uptime_ms;
         if(elapsed<stable_ms){if(state.early<255)++state.early;}else state.early=0;
@@ -189,7 +206,7 @@ bool recovery_item(unsigned index,RecoveryItem& out){
     for(unsigned i=0;i<capacity;++i){auto& e=state.entries[i];if(e.key&&e.strikes){if(index--==0){out={e.key,name(e.key),e.strikes,trials[i],nullptr,false};
         for(unsigned op=0;op<ops;++op)if(hash(op_refs[op])==e.key){
             out.operation=true;
-            out.owner=(op==unsigned(RecoveryOperation::GpsAssistance)||op==unsigned(RecoveryOperation::GpsExternal))?"tool:gps/status":"tool:gps/map";
+            out.owner=operation_owner(op);
             return true;
         }
         for(unsigned t=0;t<TOOL_CATALOG_COUNT;++t)if(hash(tool_catalog_entry(t)->reference)==e.key){
@@ -197,13 +214,26 @@ bool recovery_item(unsigned index,RecoveryItem& out){
         }
         return true;}}}return false;
 }
-bool recovery_retry(uint32_t key){
-    int i=slot(key);if(i<0||!saved||state.safe)return false;
-    trials[i]=true;publish();
-    if(key==hash("tool:gps/map"))crash_maps_retry();
-    for(unsigned op=0;op<unsigned(RecoveryOperation::GpsAssistance);++op)if(key==hash(op_refs[op]))crash_maps_retry();
+bool recovery_retry(uint32_t key,bool exit_safe){
+    const int i=slot(key);if(i<0||!state.entries[i].strikes||!saved||state.rescue)return false;
+    if(state.safe&&(!exit_safe||!recovery_exit_safe_mode()))return false;
+    grant_trial(key);
+    // A feature cannot be reached when its owning tool or parent folder is
+    // independently quarantined. Grant only the required navigation chain.
+    // Each entry remains independently quarantined on the next reset.
+    const char* ref=owner_ref(key);
+    int id=ref?tool_catalog_index(ref):-1;
+    if(id>=0){
+        const auto* entry=tool_catalog_entry(unsigned(id));
+        grant_trial(hash(entry->reference));
+        if(entry->parent)grant_trial(hash(entry->parent));
+        released_shortcuts[id]=true;
+        if(!strcmp(entry->reference,"tool:gps/map"))crash_maps_retry();
+    }
+    publish();
     return true;
 }
+bool recovery_shortcut_requested(unsigned index){return index<TOOL_CATALOG_COUNT&&released_shortcuts[index];}
 bool recovery_confirm(uint32_t key){
     int i=slot(key);if(i<0||!trials[i]||state.safe)return false;
     Entry old=state.entries[i];state.entries[i]={};

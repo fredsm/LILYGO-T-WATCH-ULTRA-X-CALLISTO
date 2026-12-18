@@ -315,7 +315,47 @@ int main(){
     bool map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
     while(!map_shortcut&&tool_shortcuts_page_step(true))map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
     CHECK(map_shortcut);
-    CHECK(recovery_confirm(item.key));tools_screen_apply_layout();sim::show_home();
+    CHECK(recovery_confirm(item.key));tools_screen_apply_layout();
+    // Mark stable must not make a just-restored temporary shortcut vanish.
+    CHECK(recovery_shortcut_requested(unsigned(ToolId::Map)));
+    CHECK(tool_shortcuts_show_first());
+    map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
+    while(!map_shortcut&&tool_shortcuts_page_step(true))map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
+    CHECK(map_shortcut);
+    sim::show_home();
+    // Exercise the actual Recovery Manager confirmation with a feature, its
+    // owner, and its folder all quarantined after repeated crashes.
+    strcpy(fatal.ui.screen,"Download Map Data");recovery_boot(true,&fatal);
+    strcpy(fatal.ui.screen,"Map Viewer");recovery_boot(true,&fatal);
+    strcpy(fatal.ui.tool,"GPS");strcpy(fatal.ui.screen,"GPS Radio");recovery_boot(true,&fatal);
+    strcpy(fatal.ui.tool,"Panel");strcpy(fatal.ui.screen,"Panel");recovery_boot(true,&fatal);
+    fatal={};fatal.reason=5;fatal.ui.uptime_ms=8000;strcpy(fatal.ui.screen,"Startup");
+    recovery_boot(true,&fatal);CHECK(recovery_safe_mode()&&recovery_count()==4);
+    CHECK(recovery_item(0,item)&&item.operation&&!strcmp(item.owner,"tool:gps/map"));
+    CHECK(!recovery_retry(item.key)&&recovery_safe_mode());
+    diagnostics_screen_show();
+    auto* manager=find_label(lv_screen_active(),"Recovery Manager");CHECK(manager);
+    lv_obj_send_event(lv_obj_get_parent(manager),LV_EVENT_CLICKED,nullptr);
+    auto* exit_retry=find_label(lv_screen_active(),"Exit Safe Mode & retry");CHECK(exit_retry);
+    lv_obj_send_event(lv_obj_get_parent(exit_retry),LV_EVENT_CLICKED,nullptr);
+    auto* confirm_retry=find_label(lv_screen_active(),"Confirm retry");CHECK(confirm_retry);
+    lv_obj_send_event(lv_obj_get_parent(confirm_retry),LV_EVENT_CLICKED,nullptr);
+    CHECK(!recovery_safe_mode()&&find_label(lv_screen_active(),"Retry granted"));
+    CHECK(find_label(lv_screen_active(),"Open trial tool"));
+    CHECK(tool_catalog_available(unsigned(ToolId::Map))&&recovery_operation_allowed(RecoveryOperation::MapDownload));
+    CHECK(!tool_policy_enabled("Panel"));
+    CHECK(tool_folder_show("GPS")&&find_label(lv_screen_active(),"Maps"));
+    CHECK(tool_shortcuts_show_first());
+    map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
+    while(!map_shortcut&&tool_shortcuts_page_step(true))map_shortcut=find_label(lv_screen_active(),"Maps")!=nullptr;
+    CHECK(map_shortcut);
+    // All three trials expire on reboot, and the unrelated entry stayed blocked.
+    recovery_boot(false,nullptr);CHECK(!recovery_shortcut_requested(unsigned(ToolId::Map)));
+    CHECK(!tool_catalog_available(unsigned(ToolId::Map))&&!recovery_operation_allowed(RecoveryOperation::MapDownload));
+    while(recovery_count()){
+        CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
+    }
+    tools_screen_apply_layout();sim::show_home();
     // An unattributed early panic may occur just after the boot splash.
     // Go directly to Safe Mode, then rescue if safe startup fails too.
     fatal={};fatal.reason=4;fatal.ui.uptime_ms=1000;
