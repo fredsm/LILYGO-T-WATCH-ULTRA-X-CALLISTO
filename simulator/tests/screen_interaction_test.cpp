@@ -384,7 +384,12 @@ int main(){
  CHECK(open("wifi_audit"));CHECK(click("ARP Audit"));CHECK(label(lv_screen_active(),"Cached LAN sweep mappings"));
  CHECK(wifi_arp_screen_back());CHECK(click("Camera Discovery"));CHECK(!wifi_beacon_active());
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
- CHECK(open("ble_pair"));CHECK(bpa_count()==2);CHECK(click("Inspect advert"));CHECK(label(lv_screen_active(),"Advertisement inspector"));CHECK(click("Save raw snapshot"));CHECK(SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));CHECK(click("CLEAR"));CHECK(bpa_count()==0);
+ CHECK(open("ble_pair"));CHECK(bpa_count()==2);
+ // Inspect the intended device rather than whichever duplicate button is
+ // foremost. The second mock peripheral has no raw advertisement payload.
+ auto inspect_device=[](const char* name){auto* title=label(lv_screen_active(),name,true);if(!title)return false;auto* action=action_label(lv_obj_get_parent(title),"Inspect advert",true);if(!action)return false;lv_obj_send_event(lv_obj_get_parent(action),LV_EVENT_CLICKED,nullptr);return true;};
+ CHECK(inspect_device("SIM peripheral 2"));CHECK(label(lv_screen_active(),"0 raw bytes"));CHECK(click("Save raw snapshot"));CHECK(label(lv_screen_active(),"SD unavailable / empty"));CHECK(!SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));
+ CHECK(inspect_device("SIM peripheral 1"));CHECK(label(lv_screen_active(),"4 raw bytes"));CHECK(click("Save raw snapshot"));CHECK(label(lv_screen_active(),"Snapshot queued to SD"));CHECK(SD.exists("/BLE/advertisements.txt"));CHECK(click("Close"));CHECK(click("CLEAR"));CHECK(bpa_count()==0);
  CHECK(open("ble_signature"));CHECK(click("BUILT-IN"));CHECK(label(lv_screen_active(),"Built-in signature groups"));
  CHECK(click("ALL"));CHECK(ble_signatures_builtin_selection()==BLE_BUILTIN_ALL);
  CHECK(click("NONE"));CHECK(ble_signatures_builtin_selection()==0);

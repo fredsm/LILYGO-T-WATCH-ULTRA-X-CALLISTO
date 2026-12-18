@@ -10,6 +10,7 @@
 #include <esp_err.h>
 #endif
 #include <atomic>
+#include <bitset>
 #include <cstring>
 #include <cstddef>
 
@@ -33,12 +34,12 @@ struct State {
 static_assert(sizeof(State)<1024,"Recovery state must remain small");
 static_assert(sizeof(State)>12+5*capacity,"Distinct legacy and compact formats");
 State state{};
-// UI-owned compact serialization scratch. Legacy records load directly into
-// state, avoiding another 588-byte allocation on the UI stack or static RAM.
-uint8_t storage_buffer[12+5*capacity]{};
+// Only needed during an explicit flash transaction (max 372 bytes on the
+// 10 KiB UI stack). Legacy records load directly into state as before.
+using StorageBuffer = uint8_t[12+5*capacity];
 const char* storage_error="None";
-bool trials[capacity]{};
-bool released_shortcuts[TOOL_CATALOG_COUNT]{};
+std::bitset<capacity> trials;
+std::bitset<TOOL_CATALOG_COUNT> released_shortcuts;
 bool saved=true,booted=false,stable=false;
 bool policy_deferred=false;
 uint32_t boot_at=0;
@@ -72,7 +73,7 @@ bool valid_state(){
     }
     return true;
 }
-size_t encode_state(){
+size_t encode_state(StorageBuffer& storage_buffer){
     // 12 byte header/checksum + five bytes per active entry. Most recovery
     // records need only a few entries; unused slots never reach flash.
     memcpy(storage_buffer,&compact_version,4);
@@ -83,7 +84,7 @@ size_t encode_state(){
     const uint32_t check=checksum_bytes(storage_buffer,pos);memcpy(storage_buffer+pos,&check,4);
     return pos+4;
 }
-bool decode_state(size_t size){
+bool decode_state(size_t size,const StorageBuffer& storage_buffer){
     if(size==sizeof(State))return state.version==version&&state.checksum==checksum()&&valid_state();
     uint32_t tag=0;if(size<4)return false;memcpy(&tag,storage_buffer,4);
     if(tag!=compact_version||size<12)return false;
@@ -93,13 +94,14 @@ bool decode_state(size_t size){
     for(unsigned i=0;i<count;++i){const size_t pos=8+5*i;memcpy(&state.entries[i].key,storage_buffer+pos,4);state.entries[i].strikes=storage_buffer[pos+4];if(!state.entries[i].key||!state.entries[i].strikes)return false;}
     return valid_state();
 }
-void* read_target(size_t size){
+void* read_target(size_t size,StorageBuffer& storage_buffer){
     if(size==sizeof(State))return &state;
     return size&&size<=sizeof(storage_buffer)?storage_buffer:nullptr;
 }
 bool storage_result(bool ok,const char* error){saved=ok;storage_error=ok?"None":error;return saved;}
 bool persist(){
-    const size_t size=encode_state();
+    StorageBuffer storage_buffer;
+    const size_t size=encode_state(storage_buffer);
     const bool empty=size==12&&!state.early&&!state.safe&&!state.rescue;
     // With no decisions left, removing only this key represents normal
     // defaults and reclaims the old blob without allocating a replacement.
@@ -117,25 +119,26 @@ bool persist(){
 #endif
 }
 void load(){
+    StorageBuffer storage_buffer;
     state={};state.version=version;storage_result(true,"None");
     size_t size=0;bool found=false,ok=true;const char* error="Invalid recovery record";
 #ifdef TWATCH_SIMULATOR
     Preferences p;
     if(!p.begin("gfr",true)){ok=false;error="Recovery namespace open failed";}
     else{
-        found=p.isKey("state");if(found){size=p.getBytesLength("state");void* target=read_target(size);ok=target&&p.getBytes("state",target,size)==size;}
+        found=p.isKey("state");if(found){size=p.getBytesLength("state");void* target=read_target(size,storage_buffer);ok=target&&p.getBytes("state",target,size)==size;}
         p.end();
     }
 #else
     nvs_handle_t h;esp_err_t err=nvs_open("gfr",NVS_READONLY,&h);
     if(err==ESP_OK){
         err=nvs_get_blob(h,"state",nullptr,&size);found=err==ESP_OK;
-        if(found){void* target=read_target(size);if(target)err=nvs_get_blob(h,"state",target,&size);else err=ESP_ERR_NVS_INVALID_LENGTH;}
+        if(found){void* target=read_target(size,storage_buffer);if(target)err=nvs_get_blob(h,"state",target,&size);else err=ESP_ERR_NVS_INVALID_LENGTH;}
         nvs_close(h);
     }
     if(err!=ESP_OK&&(found||err!=ESP_ERR_NVS_NOT_FOUND)){ok=false;error=esp_err_to_name(err);}
 #endif
-    if(!ok||(found&&!decode_state(size))){
+    if(!ok||(found&&!decode_state(size,storage_buffer))){
         // Invalid recovery metadata must not silently allow risky starts.
         state={};state.version=version;state.safe=1;storage_result(false,error);
     }
@@ -218,7 +221,7 @@ void grant_trial(uint32_t key){
 void recovery_boot(bool abnormal,const CrashReport* report,const StartupTraceEntry* interrupted){
     if(startup_trace_active())startup_trace_detail(StartupStage::RecoveryPolicy,millis());
     policy_deferred=abnormal&&report&&report->reason>=4&&report->reason<=7&&interrupted&&interrupted->reset_reason==report->reason&&interrupted->stage==StartupStage::RecoveryPolicy;
-    memset(trials,0,sizeof(trials));memset(released_shortcuts,0,sizeof(released_shortcuts));errors.store(0);boot_at=millis();stable=false;booted=true;
+    trials.reset();released_shortcuts.reset();errors.store(0);boot_at=millis();stable=false;booted=true;
     if(policy_deferred){
         // Do not automatically re-enter the flash policy path that just
         // reset. Preserve the stored record for an explicit rescue retry.

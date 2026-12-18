@@ -58,8 +58,10 @@ separate execution policy.
   startup. No configured tool, radio or security policy is overridden.
 - **G — Overhead and diagnostics:** reuse existing RAM, PSRAM, largest block,
   UI/SD stack and reset cause reports. State and trial arrays plus atomic
-  admission masks and bounded serialization buffer use under 1.5 KiB of static RAM, no new task, no new
-  periodic scanning, no periodic flash log. Writes occur on abnormal boot,
+  admission masks use under 1 KiB of static RAM. Compact serialization uses a
+  bounded 372-byte temporary only during a flash transaction; legacy records
+  still read directly into existing state. No new task, periodic scanning or
+  periodic flash log. Writes occur on abnormal boot,
   a one-time stable streak reset, or explicit recovery actions.
 - **H — Regression:** simulator diagnostics tests cover persistent operation
   quarantine, retry reset, successful confirmation, NVS write failure,

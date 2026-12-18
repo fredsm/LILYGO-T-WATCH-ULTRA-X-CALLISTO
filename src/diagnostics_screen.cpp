@@ -64,7 +64,6 @@ lv_obj_t *trial_results[2]={};
 unsigned startup_page=0,crash_page=0;
 // Recovery pages are meant to remain usable with low memory. The UI task
 // owns this bounded formatting buffer; avoid a 384-byte event-stack array.
-char recovery_text[384];
 void render_crashes(bool confirm=false,const char* feedback=nullptr);
 void render_map_recovery(int mode=0);
 void render_recovery(unsigned page=0,int confirm=0,const char* feedback=nullptr);
@@ -854,10 +853,9 @@ void render_crashes(bool confirm,const char* feedback){
     if(startup_trace_count()){
         if(startup_page>=startup_trace_count())startup_page=0;
         StartupTraceEntry e{};if(startup_trace_read(startup_page,e)){
-        auto& b=recovery_text;snprintf(b,sizeof(b),"Boot #%lu | %s\n%s\n%s | entered at %lu ms\nCheckpoint: %s\nBuild: %s",
+        if(auto* item=label(crash_screen,""))lv_label_set_text_fmt(item,"Boot #%lu | %s\n%s\n%s | entered at %lu ms\nCheckpoint: %s\nBuild: %s",
             (unsigned long)e.attempt,startup_mode_name(e.mode),startup_stage_name(e.stage),
             crash_reason_name(e.reset_reason),(unsigned long)e.at_ms,e.retained?"RTC detail":"Internal flash",e.build);
-        label(crash_screen,b);
         }
         char pos[48];snprintf(pos,sizeof(pos),"Startup %u of %u",startup_page+1,startup_trace_count());label(crash_screen,pos);
         if(startup_page)button("Newer startup",[](lv_event_t*){--startup_page;render_crashes();});
@@ -867,12 +865,13 @@ void render_crashes(bool confirm,const char* feedback){
     if(!crash_history_count())label(crash_screen,"No recorded abnormal resets.");
     if(crash_history_count()){
         if(crash_page>=crash_history_count())crash_page=0;
-        CrashReport r{};if(crash_history_read(crash_page,r)){auto& b=recovery_text;
-        if(r.sequence)snprintf(b,sizeof(b),"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);
-        else snprintf(b,sizeof(b),"Unsaved reset: %s\nBuild: %s",crash_reason_name(r.reason),r.build);
-        label(crash_screen,b,true);
-        snprintf(b,sizeof(b),"UI: %s / %s\nStage: %s\nUptime: %lu ms\nRAM: %lu B | PSRAM: %lu B\nLargest: %lu B | UI stack: %lu B",r.ui.tool,r.ui.screen,r.ui.stage,(unsigned long)r.ui.uptime_ms,(unsigned long)r.ui.heap,(unsigned long)r.ui.psram,(unsigned long)r.ui.largest,(unsigned long)r.ui.stack);label(crash_screen,b);
-        snprintf(b,sizeof(b),"Storage: %s / %s\nStage: %s\nUptime: %lu ms\nStorage stack: %lu B",r.storage.tool,r.storage.screen,r.storage.stage,(unsigned long)r.storage.uptime_ms,(unsigned long)r.storage.stack);label(crash_screen,b);
+        CrashReport r{};if(crash_history_read(crash_page,r)){
+        if(auto* heading=label(crash_screen,"",true)){
+            if(r.sequence)lv_label_set_text_fmt(heading,"#%lu  %s\nBuild: %s",(unsigned long)r.sequence,crash_reason_name(r.reason),r.build);
+            else lv_label_set_text_fmt(heading,"Unsaved reset: %s\nBuild: %s",crash_reason_name(r.reason),r.build);
+        }
+        if(auto* item=label(crash_screen,""))lv_label_set_text_fmt(item,"UI: %s / %s\nStage: %s\nUptime: %lu ms\nRAM: %lu B | PSRAM: %lu B\nLargest: %lu B | UI stack: %lu B",r.ui.tool,r.ui.screen,r.ui.stage,(unsigned long)r.ui.uptime_ms,(unsigned long)r.ui.heap,(unsigned long)r.ui.psram,(unsigned long)r.ui.largest,(unsigned long)r.ui.stack);
+        if(auto* item=label(crash_screen,""))lv_label_set_text_fmt(item,"Storage: %s / %s\nStage: %s\nUptime: %lu ms\nStorage stack: %lu B",r.storage.tool,r.storage.screen,r.storage.stage,(unsigned long)r.storage.uptime_ms,(unsigned long)r.storage.stack);
         }
         char pos[48];snprintf(pos,sizeof(pos),"Crash %u of %u",crash_page+1,crash_history_count());label(crash_screen,pos);
         if(crash_page)button("Newer crash",[](lv_event_t*){--crash_page;render_crashes();});
