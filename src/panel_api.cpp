@@ -96,7 +96,7 @@ PanelReply time_tools(){
 PanelReply gps_status(){
     if(!tool_policy_enabled("tool:gps/status"))return reply(403,"GPS Status disabled");
     const auto fix=gps_manager_fix();PanelReply r;auto& s=r.body;s="{\"powered\":";s+=gps_manager_powered()?"true":"false";
-    flag(s,"manual",gps_manager_has_owner(GpsClient::Manual));flag(s,"fix",fix.valid);number(s,"satellites",fix.satellites);number(s,"fix_age_ms",fix.valid?long(uint32_t(millis()-fix.fix_ms)):-1);
+    flag(s,"manual",gps_manager_has_owner(GpsClient::Manual));flag(s,"fix",fix.valid);flag(s,"external",fix.external);number(s,"satellites",fix.satellites);number(s,"fix_age_ms",fix.valid?long(uint32_t(millis()-fix.fix_ms)):-1);
     s+=",\"owners\":[";bool first=true;for(unsigned i=0;i<unsigned(GpsClient::Count);++i){auto client=GpsClient(i);if(!gps_manager_has_owner(client))continue;if(!first)s+=',';first=false;quote(s,gps_manager_client_name(client));}s+="]}";return r;
 }
 PanelReply time_tool_action(const char* path,const std::string& body){

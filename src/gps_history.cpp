@@ -54,7 +54,7 @@ void gps_history_tick(bool shutdown){
     const uint32_t now=millis();
     if(!shutdown&&uint32_t(now-checked)<1000)return;checked=now;
     if(attempted&&uint32_t(now-last_attempt)<60000)return;
-    const auto f=shutdown?gps_snapshot():gps_manager_fix();
+    const auto f=shutdown?gps_snapshot():gps_manager_internal_fix();
     if(!f.navigation_ready(now)||!fresh(instance.gps.date)||!fresh(instance.gps.time))return;
 #ifndef TWATCH_SIMULATOR
     // Require a receiver-reported valid fix and acceptable geometry. GSA

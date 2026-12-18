@@ -1,10 +1,10 @@
 #pragma once
 #include "gps_snapshot.h"
 
-// UI task. Only a watch navigation fix can drive markers, routing or logs.
+// UI task. Explicitly configured external navigation fixes are distinct from watch fixes.
 // A phone supplies a temporary view centre, never a synthetic GPS snapshot.
 namespace location {
-enum class Source : uint8_t { None, Watch, Recent, History, Panel, Ble };
+enum class Source : uint8_t { None, Watch, Recent, History, Panel, Ble, External };
 struct Position {
     Source source=Source::None;
     double lat=0,lon=0;

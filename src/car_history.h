@@ -4,7 +4,7 @@
 namespace car_history {
 constexpr unsigned visible_limit=512;
 constexpr unsigned filename_capacity=24;
-enum class Source:uint8_t { Gps,MapCenter,MapPick };
+enum class Source:uint8_t { Gps,MapCenter,MapPick,ExternalGps };
 struct Entry {
     double lat=0,lon=0;
     double x0=0,y0=0; // derived z0 projection, never persisted

@@ -76,7 +76,7 @@ void update(){
     selected=lv_dropdown_get_selected(menu);if(selected>=count)return;
     if(!gps_manager_has_fix()){lv_label_set_text(status,"Waiting for current fix");return;}
     const auto f=gps_manager_fix();const auto& p=current->points[selected];
-    char buf[80];snprintf(buf,sizeof(buf),"%.0f m | bearing %.0f deg",geo_distance_m(f.lat,f.lon,p.lat,p.lon),geo_bearing_deg(f.lat,f.lon,p.lat,p.lon));lv_label_set_text(status,buf);
+    char buf[80];snprintf(buf,sizeof(buf),"%.0f m | bearing %.0f deg%s",geo_distance_m(f.lat,f.lon,p.lat,p.lon),geo_bearing_deg(f.lat,f.lon,p.lat,p.lon),f.external?" | External":"");lv_label_set_text(status,buf);
 }
 void add(){
     if(!points_ready||!gps_manager_has_fix()){lv_label_set_text(status,"Need GPS fix and group access");return;}

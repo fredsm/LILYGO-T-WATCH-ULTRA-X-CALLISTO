@@ -5,6 +5,9 @@
 #include "configuration_screen.h"
 #include "gps_manager.h"
 #include "gps_aga.h"
+#include "gps_external.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
 #include "keyboard_manager.h"
 #include "radio_control_ui.h"
 #include "tool_policy.h"
@@ -134,7 +137,7 @@ static void refresh_details(){
     if(d.ttff_ms!=UINT32_MAX)snprintf(ttff,sizeof(ttff),"%.1f s",d.ttff_ms/1000.0);
     if(d.hdop_valid)snprintf(hdop,sizeof(hdop),"%.2f",double(d.hdop));
     if(d.accuracy_valid)snprintf(accuracy,sizeof(accuracy),"%.1f m",double(d.accuracy_m));
-    const auto fix=gps_manager_fix();
+    const auto fix=gps_manager_internal_fix();
     lv_label_set_text_fmt(details_summary,"%s | %s\nVisible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,fix.fresh(millis(),5000)),gps_fix_quality_text(fix.quality(millis())),visible,used,ttff,hdop,accuracy);
     lv_label_set_text_fmt(orbit_label,"Orbit prediction: %s",gps_manager_orbit_enabled()?"ON":"OFF");
     lv_label_set_text(orbit_status,orbit_save_failed?"Could not save preference":gps_manager_orbit_status());
@@ -262,6 +265,61 @@ static void show_aga(){
     lv_label_set_text(aga_enable,aga_draft.enabled?"Assistance ON":"Assistance OFF");lv_label_set_text(aga_auto,aga_draft.automatic?"Auto refresh ON":"Auto refresh OFF");
     lv_label_set_text(aga_message,"");watch_keyboard_hide(aga_keyboard);lv_scr_load(aga_screen);refresh_aga();
 }
+static lv_obj_t *egp_screen=nullptr,*egp_url=nullptr,*egp_ref=nullptr,*egp_keyboard=nullptr,*egp_mode=nullptr,*egp_format=nullptr,*egp_interval=nullptr,*egp_timeout=nullptr,*egp_age=nullptr,*egp_assist=nullptr,*egp_status=nullptr,*egp_message=nullptr;
+static gps_external::Config egp_draft;
+static const uint8_t egp_intervals[]={1,2,5,10,15,30,60},egp_timeouts[]={1,3,5,10,15},egp_ages[]={5,10,30,60,120};
+template<size_t N> static unsigned egp_index(const uint8_t (&values)[N],uint8_t v,unsigned fallback){
+    for(unsigned i=0;i<N;++i)if(values[i]==v)return i;return fallback;
+}
+static void refresh_egp(){
+    if(!egp_screen||lv_screen_active()!=egp_screen)return;
+    const auto state=gps_external::stats();const auto fix=gps_manager_fix();char age[24]="--";
+    if(state.age_ms!=UINT32_MAX)snprintf(age,sizeof(age),"%lu s",(unsigned long)(state.age_ms/1000));
+    lv_label_set_text_fmt(egp_status,"%s\nActive: %s | Age: %s\nPolls %lu | OK %lu | Failed %lu",state.status,
+        !fix.navigation_ready(millis())?"None":fix.external?"External":"Internal",age,
+        (unsigned long)state.polls,(unsigned long)state.accepted,(unsigned long)state.failures);
+}
+static void show_egp(){
+    if(!egp_screen){
+        egp_screen=owned_screen_create("tool:gps/status","External GPS Provider");
+        lv_obj_add_event_cb(egp_screen,[](lv_event_t*){gps_external::set_editing(true);},LV_EVENT_SCREEN_LOADED,nullptr);
+        lv_obj_add_event_cb(egp_screen,[](lv_event_t*){gps_external::set_editing(false);},LV_EVENT_SCREEN_UNLOADED,nullptr);
+        lv_obj_set_style_bg_color(egp_screen,lv_color_black(),0);lv_obj_set_style_text_color(egp_screen,lv_color_white(),0);
+        lv_obj_set_style_pad_all(egp_screen,16,0);lv_obj_set_style_pad_row(egp_screen,8,0);lv_obj_set_flex_flow(egp_screen,LV_FLEX_FLOW_COLUMN);
+        auto label=[](const char* text){auto* l=lv_label_create(egp_screen);lv_obj_set_width(l,lv_pct(100));lv_label_set_text(l,text);return l;};
+        auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(egp_screen);lv_obj_set_width(b,lv_pct(100));auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;};
+        auto dropdown=[](const char* options){auto* d=lv_dropdown_create(egp_screen);lv_obj_set_width(d,lv_pct(100));lv_dropdown_set_options(d,options);return d;};
+        lv_obj_set_style_text_font(label("Location Provider"),&lv_font_montserrat_24,0);
+        egp_status=label("");
+        label("Location source");egp_mode=dropdown("Internal\nExternal\nHybrid");
+        label("Provider URL");egp_url=lv_textarea_create(egp_screen);lv_obj_set_width(egp_url,lv_pct(100));lv_textarea_set_one_line(egp_url,true);lv_textarea_set_max_length(egp_url,240);
+        label("Response format");egp_format=dropdown("CALLISTO JSON\nNMEA 0183");
+        label("Polling interval (seconds)");egp_interval=dropdown("1\n2\n5\n10\n15\n30\n60");
+        label("Timeout (seconds)");egp_timeout=dropdown("1\n3\n5\n10\n15");
+        label("Maximum location age (seconds)");egp_age=dropdown("5\n10\n30\n60\n120");
+        label("Vault API reference (optional HTTPS)");egp_ref=lv_textarea_create(egp_screen);lv_obj_set_width(egp_ref,lv_pct(100));lv_textarea_set_one_line(egp_ref,true);lv_textarea_set_max_length(egp_ref,128);
+        egp_assist=button("Assist internal GPS: OFF",[](lv_event_t*){egp_draft.assist=!egp_draft.assist;lv_label_set_text(egp_assist,egp_draft.assist?"Assist internal GPS: ON":"Assist internal GPS: OFF");});
+        egp_message=label("");
+        button("Save configuration",[](lv_event_t*){
+            egp_draft.mode=gps_external::Mode(lv_dropdown_get_selected(egp_mode));egp_draft.format=gps_external::Format(lv_dropdown_get_selected(egp_format));
+            egp_draft.interval_s=egp_intervals[lv_dropdown_get_selected(egp_interval)];egp_draft.timeout_s=egp_timeouts[lv_dropdown_get_selected(egp_timeout)];egp_draft.max_age_s=egp_ages[lv_dropdown_get_selected(egp_age)];
+            snprintf(egp_draft.url,sizeof(egp_draft.url),"%s",lv_textarea_get_text(egp_url));snprintf(egp_draft.auth.reference,sizeof(egp_draft.auth.reference),"%s",lv_textarea_get_text(egp_ref));
+            lv_label_set_text(egp_message,gps_external::save(egp_draft)?"Configuration saved":"Invalid configuration or polling busy");refresh_egp();
+        });
+        button("Test saved provider",[](lv_event_t*){lv_label_set_text(egp_message,gps_external::test()?"Testing...":"Test unavailable; check GPS, Wi-Fi and Vault");refresh_egp();});
+        button("Cancel request",[](lv_event_t*){gps_external::cancel();});
+        lv_obj_set_style_text_font(label("Connect Wi-Fi before polling. Local HTTP has no encryption; use HTTPS for credentials. Hybrid uses internal GPS when ready."),&lv_font_montserrat_14,0);
+        button("Back to GPS Details",[](lv_event_t*){watch_keyboard_hide(egp_keyboard);lv_scr_load(details_screen);refresh_details();});
+        egp_keyboard=watch_keyboard_create(egp_screen,KeyboardProfile::Standard);
+        lv_obj_add_event_cb(egp_keyboard,[](lv_event_t*){watch_keyboard_hide(egp_keyboard);},LV_EVENT_READY,nullptr);
+        lv_obj_add_event_cb(egp_keyboard,[](lv_event_t*){watch_keyboard_hide(egp_keyboard);},LV_EVENT_CANCEL,nullptr);
+        for(auto* field:{egp_url,egp_ref})lv_obj_add_event_cb(field,[](lv_event_t* e){watch_keyboard_show(egp_keyboard,static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_CLICKED,nullptr);
+    }
+    egp_draft=gps_external::config();lv_dropdown_set_selected(egp_mode,unsigned(egp_draft.mode));lv_dropdown_set_selected(egp_format,unsigned(egp_draft.format));
+    lv_dropdown_set_selected(egp_interval,egp_index(egp_intervals,egp_draft.interval_s,2));lv_dropdown_set_selected(egp_timeout,egp_index(egp_timeouts,egp_draft.timeout_s,1));lv_dropdown_set_selected(egp_age,egp_index(egp_ages,egp_draft.max_age_s,2));
+    lv_textarea_set_text(egp_url,egp_draft.url);lv_textarea_set_text(egp_ref,egp_draft.auth.reference);lv_label_set_text(egp_assist,egp_draft.assist?"Assist internal GPS: ON":"Assist internal GPS: OFF");
+    lv_label_set_text(egp_message,"");watch_keyboard_hide(egp_keyboard);lv_scr_load(egp_screen);refresh_egp();
+}
 static void show_details(){
     if(!details_screen){
         details_screen=owned_screen_create("tool:gps/status","GPS Details");
@@ -282,6 +340,9 @@ static void show_details(){
         auto* online=lv_button_create(details_screen);lv_obj_set_width(online,lv_pct(100));
         auto* online_label=lv_label_create(online);lv_label_set_text(online_label,"Internet GPS Assistance");lv_obj_center(online_label);
         lv_obj_add_event_cb(online,[](lv_event_t*){show_aga();},LV_EVENT_CLICKED,nullptr);
+        auto* external=lv_button_create(details_screen);lv_obj_set_width(external,lv_pct(100));
+        auto* external_label=lv_label_create(external);lv_label_set_text(external_label,"Location Provider");lv_obj_center(external_label);
+        lv_obj_add_event_cb(external,[](lv_event_t*){show_egp();},LV_EVENT_CLICKED,nullptr);
         auto* orbit=lv_button_create(details_screen);lv_obj_set_width(orbit,lv_pct(100));
         orbit_label=lv_label_create(orbit);lv_obj_center(orbit_label);
         orbit_status=lv_label_create(details_screen);lv_obj_set_width(orbit_status,lv_pct(100));
@@ -316,7 +377,11 @@ static void on_gps_update(lv_timer_t *timer)
 {
     char buf[32];
     bool screen_active = gps_screen_is_active();
-    refresh_details();refresh_aga();
+    refresh_details();refresh_aga();refresh_egp();
+    const bool status_demand=(screen_active||lv_screen_active()==details_screen)&&gps_external::mode()!=gps_external::Mode::Internal&&
+        !power_screen_off()&&!power_screen_locked()&&!pin_lock_active();
+    if(status_demand&&!gps_manager_has_owner(GpsClient::Status))gps_manager_acquire(GpsClient::Status);
+    else if(!status_demand&&gps_manager_has_owner(GpsClient::Status))gps_manager_release(GpsClient::Status);
     if(gps_manager_powered())gps_history_tick();
     if(screen_active||gps_powered!=gps_manager_powered())update_status();
 
@@ -324,6 +389,24 @@ static void on_gps_update(lv_timer_t *timer)
     // even if the user toggled GPS off from this screen and immediately
     // went back home; only refresh the (hidden) labels when the screen
     // is actually loaded, since those are LVGL-cost-only.
+    const auto selected=gps_manager_fix();
+    if(screen_active&&selected.external&&selected.navigation_ready(millis())){
+        lv_label_set_text(val_fix,"External GPS");lv_label_set_text(val_satellites,"--");
+        snprintf(buf,sizeof(buf),"%.5f",selected.lat);lv_label_set_text(val_latitude,buf);
+        snprintf(buf,sizeof(buf),"%.5f",selected.lon);lv_label_set_text(val_longitude,buf);
+        snprintf(buf,sizeof(buf),"%lu ms",(unsigned long)(millis()-selected.fix_ms));lv_label_set_text(val_fix_age,buf);
+        if(selected.accuracy_valid)snprintf(buf,sizeof(buf),"%.1f m",double(selected.accuracy_m));else strcpy(buf,"--");lv_label_set_text(val_accuracy,buf);
+        if(selected.altitude_valid)snprintf(buf,sizeof(buf),"%.1f m",selected.altitude_m);else strcpy(buf,"--");lv_label_set_text(val_altitude,buf);
+        if(selected.speed_valid)snprintf(buf,sizeof(buf),"%.1f km/h",selected.speed_kmph);else strcpy(buf,"--");lv_label_set_text(val_speed,buf);
+        if(selected.course_valid)snprintf(buf,sizeof(buf),"%.1f deg",selected.course_deg);else strcpy(buf,"--");lv_label_set_text(val_course,buf);
+        lv_label_set_text(val_hdop,"--");lv_label_set_text(val_ttff,"--");lv_label_set_text(val_date,"--");lv_label_set_text(val_gps_time,"--");
+        // Do not skip the native UTC synchronization below.
+        screen_active=false;
+    }else if(screen_active&&gps_external::mode()==gps_external::Mode::External){
+        lv_label_set_text(val_fix,"External GPS waiting");
+        for(auto* l:{val_satellites,val_latitude,val_longitude,val_date,val_gps_time,val_altitude,val_speed,val_fix_age,val_hdop,val_accuracy,val_course,val_ttff})lv_label_set_text(l,"--");
+        screen_active=false;
+    }
     if (!gps_powered) {
         clock_screen_set_sat_count(0);
         if (screen_active) {
@@ -341,7 +424,7 @@ static void on_gps_update(lv_timer_t *timer)
     }
 
     // The time service owns sync policy and timezone selection.
-    const auto fix=gps_manager_fix();const auto now=millis();
+    const auto fix=gps_manager_internal_fix();const auto now=millis();
     if (fix.navigation_ready(now) && gps_fresh(instance.gps.date)
         && gps_fresh(instance.gps.time)) {
         struct tm utc={};
@@ -498,9 +581,9 @@ void gps_screen_show(){screen_owner_set(gps_screen,"GPS","GPS Radio");from_tools
 void gps_tools_show(){if(tool_policy_enabled("GPS")){from_tools=true;tool_folder_show("GPS");}}
 void gps_status_tool_show(){if(tool_policy_enabled("tool:gps/status")){screen_owner_set(gps_screen,"tool:gps/status","GPS Status");from_tools=true;update_status();lv_scr_load(gps_screen);}}
 void gps_tools_return(){if(from_tools){if(!tool_folder_return("GPS"))tools_screen_show();return;}update_status();lv_scr_load(gps_screen);}
-bool gps_tools_back(){if(aga_screen&&lv_screen_active()==aga_screen){watch_keyboard_hide(aga_keyboard);lv_scr_load(details_screen);refresh_details();return true;}if(history_screen&&lv_screen_active()==history_screen){lv_scr_load(details_screen);refresh_details();return true;}if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
+bool gps_tools_back(){if(egp_screen&&lv_screen_active()==egp_screen){watch_keyboard_hide(egp_keyboard);lv_scr_load(details_screen);refresh_details();return true;}if(aga_screen&&lv_screen_active()==aga_screen){watch_keyboard_hide(aga_keyboard);lv_scr_load(details_screen);refresh_details();return true;}if(history_screen&&lv_screen_active()==history_screen){lv_scr_load(details_screen);refresh_details();return true;}if(details_screen&&lv_screen_active()==details_screen){update_status();lv_scr_load(gps_screen);return true;}if(!from_tools||!gps_screen_is_active())return false;if(!tool_folder_return("GPS"))tools_screen_show();return true;}
 bool gps_screen_is_active(){return lv_screen_active()==gps_screen;}
 bool gps_screen_is_powered(){return gps_manager_powered();}
-bool gps_screen_has_lock(){return gps_manager_has_fix();}
+bool gps_screen_has_lock(){return gps_manager_internal_has_fix();}
 
 void gps_tools_prepare(){from_tools=true;}

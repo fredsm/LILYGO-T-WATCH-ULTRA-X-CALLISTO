@@ -261,7 +261,7 @@ static void calculate_close(){if(named_job){maps::route_job_cancel();discard_cal
 static void calculate_reset(){service_calculate_pending=false;if(maps::route_job_pending())discard_calculation=true;maps::route_job_cancel();calculated_clear();calculate_close();calculate_message="";calculate_store=-1;loaded_name[0]=0;}
 static void calculate_poll(bool active){
     if(!active){calculate_reset();}
-    else if(!gps_manager_powered()&&calculate_store<0&&!named_job){
+    else if(!gps_manager_location_active()&&calculate_store<0&&!named_job){
         if(maps::route_job_pending())maps::route_job_cancel();
         // GPS loss suspends guidance, not the saved geometry. Keep the
         // original route available for resumption when GPS returns.
@@ -1069,7 +1069,7 @@ static void refresh(bool force)
     const auto fix=gps_manager_fix();
     const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
         !s_manual_pan && !service_session && !observation_origin && !history_origin);
-    const bool has_live=position.source==location::Source::Watch;
+    const bool has_live=position.source==location::Source::Watch||position.source==location::Source::External;
     const double gps_lat=position.lat,gps_lon=position.lon;
 
     double lat, lon;
@@ -1130,7 +1130,7 @@ static void refresh(bool force)
     else snprintf(info,sizeof(info),"z%d",s_zoom);
     if((gps_origin||map_gps_requested)&&!has_live&&!observation_origin){
         const size_t n=std::strlen(info);
-        const char* state=!radio_mode_allows(RadioKind::Gps)?"GPS disabled":gps_manager_powered()?"GPS acquiring":"GPS unavailable";
+        const char* state=!radio_mode_allows(RadioKind::Gps)?"GPS disabled":gps_manager_location_active()?"GPS acquiring":"GPS unavailable";
         if(position.phone()){
             std::snprintf(info+n,sizeof(info)-n,"\n%s | %s %lum %lus",state,
                 position.source==location::Source::Ble?"BLE":"Panel",
@@ -1139,6 +1139,7 @@ static void refresh(bool force)
             std::snprintf(info+n,sizeof(info)-n,"\n%s | Last known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
         }else std::snprintf(info+n,sizeof(info)-n,"\n%s%s",state,position.source==location::Source::None?"":" | Last known");
     }
+    if(position.source==location::Source::External){const size_t n=std::strlen(info);std::snprintf(info+n,sizeof(info)-n,"\nExternal GPS");}
     if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
     if(zoom_slider){const int upper=s_zoom_max>s_zoom_min?s_zoom_max:s_zoom_min+1;if(lv_slider_get_min_value(zoom_slider)!=s_zoom_min||lv_slider_get_max_value(zoom_slider)!=upper)lv_slider_set_range(zoom_slider,s_zoom_min,upper);if(lv_slider_get_value(zoom_slider)!=s_zoom)lv_slider_set_value(zoom_slider,s_zoom,LV_ANIM_OFF);}
 
@@ -1348,7 +1349,7 @@ static void on_tile_timer(lv_timer_t *timer)
             service_calculate_pending=false;
         }else{
             auto f=gps_manager_fix();
-            if(gps_manager_powered()&&f.navigation_ready(millis())&&!maps::route_job_pending()){
+            if(gps_manager_location_active()&&f.navigation_ready(millis())&&!maps::route_job_pending()){
                 maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
                 bool valid=maps::route_point(f.lat,f.lon,q.origin.point)&&maps::route_point(target.lat,target.lon,q.destination.point);
                 service_calculate_pending=false;
@@ -1573,7 +1574,7 @@ static void calculate_render(){
         if(!has_target)label("Select a destination before calculating.");
         else button("Calculate from GPS",[](lv_event_t*){
             auto fix=gps_manager_fix();
-            if(!has_target||!gps_manager_powered()||!fix.navigation_ready(millis())){calculate_message="Waiting for destination and fresh GPS.";calculate_render();return;}
+            if(!has_target||!gps_manager_location_active()||!fix.navigation_ready(millis())){calculate_message="Waiting for destination and fresh GPS.";calculate_render();return;}
             maps::RoutingRequest q;if(!++calculate_id)++calculate_id;q.id=calculate_id;q.profile=calculate_profile;q.avoid_highways=calculate_avoid;q.prefer_trails=calculate_trails;
             if(!maps::route_point(fix.lat,fix.lon,q.origin.point)||!maps::route_point(target.lat,target.lon,q.destination.point)){calculate_message="Invalid coordinates.";calculate_render();return;}
             calculated_clear();route_reset();pending_avoid=q.avoid_highways;pending_trails=q.prefer_trails;
@@ -1624,7 +1625,7 @@ static bool start_manual_recalculate(bool automatic){
     if(recalculate_pending||maps::route_job_pending()||!calculated||!calculated_active||!calculated_guidance.recalculate_available||!has_target||
        !map_screen_is_active()||power_screen_locked()||power_screen_off()||power_shutting_down()||!tool_policy_enabled("tool:gps/map"))return false;
     auto fix=gps_manager_fix();
-    if(!gps_manager_powered()||!fix.navigation_ready(millis()))return false;
+    if(!gps_manager_location_active()||!fix.navigation_ready(millis()))return false;
     if(calculated_epoch!=vault::session_epoch()||(calculated->engine==maps::RouteEngine::Native&&calculated_media!=storage_stats().media_generation))return false;
     if(automatic&&!maps::auto_recalculate_eligible(calculated_guidance,auto_recalculate_gate,millis(),
         auto_recalculate,calculated->engine==maps::RouteEngine::Native,true,maps::route_job_pending()))return false;
@@ -2117,7 +2118,7 @@ static void open_car_actions(){
         // Never store a stale fallback as the current parking position.
         if(!tool_policy_enabled("tool:gps/car")){open_car_error("Car Finder disabled.");return;}
         if(!gps_manager_has_fix()){map_gps_requested=true;gps_manager_acquire(GpsClient::Map);open_car_error("Waiting for a fresh GPS fix. Try again.");return;}
-        auto fix=gps_manager_fix();save_car_at({fix.lat,fix.lon},car_history::Source::Gps,fix.accuracy_valid?fix.accuracy_m:-1);
+        auto fix=gps_manager_fix();save_car_at({fix.lat,fix.lon},fix.external?car_history::Source::ExternalGps:car_history::Source::Gps,fix.accuracy_valid?fix.accuracy_m:-1);
     });
     modal_row("Map center",[](lv_event_t*){save_car_at({s_last_lat,s_last_lon},car_history::Source::MapCenter);});
     modal_row("Pick on map",[](lv_event_t*){map_modal_close();pick_purpose=PickPurpose::Car;picking=true;refresh(false);});
@@ -2425,7 +2426,7 @@ static void show_map()
 
 bool map_screen_guidance_active(){
     if(!map_screen || !map_screen_is_active() || !gps_origin || picking ||
-       service_view_only || !gps_manager_has_owner(GpsClient::Map) || !gps_manager_powered())return false;
+       service_view_only || !gps_manager_has_owner(GpsClient::Map) || !gps_manager_location_active())return false;
     if(calculated && calculated_active)return !calculated_guidance.guidance.arrived;
     if(selected_route>=0 && guidance)return !guidance->arrived;
     return has_target && !calculated && !direct_suspended && !direct_arrived;

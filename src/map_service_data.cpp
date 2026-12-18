@@ -82,7 +82,7 @@ bool valid_map_query(const MapQueryRequest& q){
 }
 bool maps_location(MapLocationSnapshot& out){
     out=MapLocationSnapshot{};if(!allowed()||!tool_policy_enabled("tool:gps/status"))return false;
-    auto f=gps_manager_fix();uint32_t now=millis();
+    auto f=gps_manager_internal_fix();uint32_t now=millis();
     if(gps_manager_powered()&&f.fresh(now,5000)&&f.satellites>=4&&route_point(f.lat,f.lon,out.point)){out.live=true;out.age_ms=now-f.fix_ms;return true;}
     f=gps_snapshot_last_known();if(!f.valid||!route_point(f.lat,f.lon,out.point))return false;
     out.age_ms=now-f.fix_ms;return true;

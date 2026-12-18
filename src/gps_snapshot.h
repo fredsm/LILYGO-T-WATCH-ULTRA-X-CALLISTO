@@ -15,12 +15,16 @@ struct GpsSnapshot {
     bool receiver_fix_known=false, hdop_valid=false, accuracy_valid=false;
     uint8_t receiver_quality=0, fix_type=0;
     float hdop=0, accuracy_m=0;
+    bool external=false;
+    uint32_t external_max_age_ms=0;
+    int64_t utc=0; // provider timestamp, never a watch RTC synchronization
     bool coordinates_valid() const {return std::isfinite(lat)&&std::isfinite(lon)&&std::fabs(lat)<=90&&std::fabs(lon)<=180;}
-    bool fresh(uint32_t now,uint32_t max_age) const {return valid && coordinates_valid() && (!receiver_fix_known||receiver_quality!=0) && fix_type!=1 && uint32_t(now-fix_ms)<max_age;}
-    bool navigation_ready(uint32_t now) const {return fresh(now,5000)&&satellites>=4;}
+    bool fresh(uint32_t now,uint32_t max_age) const {return valid && coordinates_valid() && (!receiver_fix_known||receiver_quality!=0) && fix_type!=1 && uint32_t(now-fix_ms)<max_age&&(!external||uint32_t(now-fix_ms)<external_max_age_ms);}
+    bool navigation_ready(uint32_t now) const {return external?fresh(now,external_max_age_ms)&&(accuracy_valid?accuracy_m>0&&accuracy_m<=100:satellites>=4&&hdop_valid&&hdop>0&&hdop<=5):fresh(now,5000)&&satellites>=4;}
     GpsFixQuality quality(uint32_t now,uint32_t max_age=5000) const {
         if(!valid||!coordinates_valid()||(receiver_fix_known&&!receiver_quality)||fix_type==1)return GpsFixQuality::Unavailable;
-        if(!fresh(now,max_age))return GpsFixQuality::Stale;
+        if(!fresh(now,external?external_max_age_ms:max_age))return GpsFixQuality::Stale;
+        if(external)return navigation_ready(now)?GpsFixQuality::Usable:GpsFixQuality::Weak;
         if(satellites<4||fix_type==2||(hdop_valid&&(!std::isfinite(hdop)||hdop<=0||hdop>5)))return GpsFixQuality::Weak;
         if(receiver_fix_known&&fix_type==3&&hdop_valid&&hdop<=2)return GpsFixQuality::Good;
         return GpsFixQuality::Usable;

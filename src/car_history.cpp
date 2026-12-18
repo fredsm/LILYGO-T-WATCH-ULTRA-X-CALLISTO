@@ -35,7 +35,7 @@ bool enabled(){return tool_policy_enabled("tool:gps/car");}
 void wipe(std::string& data){if(!data.empty())encryption::clear(&data[0],data.size());data.clear();}
 void release(View& v,unsigned& capacity){if(v.entries){encryption::clear(v.entries,capacity*sizeof(Entry));std::free(v.entries);}v=View{};capacity=0;}
 bool name_ok(const char* name){if(!name||strlen(name)>=25)return false;for(;*name;++name)if(unsigned(static_cast<unsigned char>(*name))<32||*name==127||*name==',')return false;return true;}
-bool point_ok(const Entry& e){return std::isfinite(e.lat)&&std::isfinite(e.lon)&&fabs(e.lat)<=90&&fabs(e.lon)<=180&&std::isfinite(e.accuracy)&&e.accuracy>=-1&&e.time>=0&&unsigned(e.source)<=unsigned(Source::MapPick)&&name_ok(e.name);}
+bool point_ok(const Entry& e){return std::isfinite(e.lat)&&std::isfinite(e.lon)&&fabs(e.lat)<=90&&fabs(e.lon)<=180&&std::isfinite(e.accuracy)&&e.accuracy>=-1&&e.time>=0&&unsigned(e.source)<=unsigned(Source::ExternalGps)&&name_ok(e.name);}
 bool digit(char c){return c>='0'&&c<='9';}
 bool filename(const char* s){
     if(!s||strlen(s)!=16||s[7]!='-'||strcmp(s+12,".csv"))return false;
@@ -77,7 +77,7 @@ Result read_month(const char* name,Month& m){
         if(!header){unsigned next=0;char extra;if(sscanf(line,"#CLH1,%u%c",&next,&extra)!=1||!next){r=Result::Invalid;break;}m.next=next;header=true;continue;}
         if(m.count==rows_per_file){r=Result::Limit;break;}
         Entry e;unsigned id=0,source=0;long long when=0;int name_pos=0;
-        if(sscanf(line,"%u,%lld,%lf,%lf,%f,%u,%n",&id,&when,&e.lat,&e.lon,&e.accuracy,&source,&name_pos)!=6||name_pos<=0||source>2||id<=last||id>=m.next||!name_ok(line+name_pos)){r=Result::Invalid;break;}
+        if(sscanf(line,"%u,%lld,%lf,%lf,%f,%u,%n",&id,&when,&e.lat,&e.lon,&e.accuracy,&source,&name_pos)!=6||name_pos<=0||source>3||id<=last||id>=m.next||!name_ok(line+name_pos)){r=Result::Invalid;break;}
         e.id=id;e.time=when;e.source=Source(source);strcpy(e.file,name);strcpy(e.name,line+name_pos);
         if(!point_ok(e)){r=Result::Invalid;break;}auto projected=map_geometry::project({e.lat,e.lon},0);e.x0=projected.x;e.y0=projected.y;last=id;m.entries[m.count++]=e;
     }

@@ -8,6 +8,7 @@
 #include <cstring>
 #include "../../src/radio_control.h"
 #include "../../src/gps_manager.h"
+#include "../../src/gps_external.h"
 #include "../../src/gps_idle.h"
 #include "../../src/power_manager.h"
 #include "../../src/pin_lock_screen.h"
@@ -71,6 +72,20 @@ int main(){
     sim::initialize_screens(sim::create_clock());
     using K=RadioKind;using M=RadioMode;
     for(auto k:{K::Wifi,K::Bluetooth,K::LoRa,K::Gps,K::Nfc})CHECK(radio_mode(k)==M::Auto&&!radio_control_powered(k));
+    // External mode does not claim the physical GPS rail for Maps. Explicit
+    // receiver users remain independent and the default can be restored.
+    {
+        auto original=gps_external::config();auto external=original;
+        external.mode=gps_external::Mode::External;std::strcpy(external.url,"http://192.168.4.1:8080/location");
+        CHECK(gps_external::save(external)&&gps_manager_acquire(GpsClient::Map));
+        CHECK(gps_manager_has_owner(GpsClient::Map)&&!gps_manager_powered()&&gps_manager_location_active());
+        const char reply[]="{\"version\":1,\"latitude\":35,\"longitude\":-80,\"accuracy_m\":5,\"timestamp\":\"2026-12-18T14:30:00Z\",\"valid\":true}";
+        int64_t utc=0;CHECK(gps_external::iso("2026-12-18T14:30:00Z",utc));
+        CHECK(gps_external::sim_publish(reply,sizeof(reply)-1,utc,millis()));
+        CHECK(gps_manager_has_fix()&&gps_manager_fix().external&&!gps_manager_internal_has_fix());
+        gps_manager_release(GpsClient::Map);CHECK(!gps_manager_has_fix()&&!gps_external::snapshot().valid);
+        CHECK(gps_external::save(original));
+    }
     // The requested policy is immediate, actual power is deferred. Repeated
     // taps cannot interrupt driver transactions or restart a stopping radio.
     CHECK(radio_control_set_mode(K::Wifi,M::On));

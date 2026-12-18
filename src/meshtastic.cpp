@@ -541,7 +541,7 @@ static void do_send_position(int32_t lat_i, int32_t lon_i, int32_t alt_m,
                              uint32_t dest_node)
 {
     if(!s_active||!s_position_share||!radio_mode_allows(RadioKind::LoRa)||!radio_mode_allows(RadioKind::Gps)||
-       !gps_manager_has_owner(GpsClient::Mesh)||!gps_manager_has_fix()||(!s_pos_bcast_interval&&dest_node!=0xFFFFFFFFUL))return;
+       !gps_manager_has_owner(GpsClient::Mesh)||!gps_manager_internal_has_fix()||(!s_pos_bcast_interval&&dest_node!=0xFFFFFFFFUL))return;
     // Inner Position protobuf - sfixed32 (wire type 5) for lat/lon,
     // varint for altitude. Same layout the P4 uses.
     uint8_t pos[32];
@@ -878,7 +878,7 @@ static void handle_position(uint32_t node_id, uint32_t ota_dest,
     // request when no fix (sending 0,0 would lie). Don't honour
     // broadcast requests - that would have every node spam-reply.
     if (plen == 0 && ota_dest == s_node_id) {
-        if (s_position_share && s_pos_bcast_interval && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()
+        if (s_position_share && s_pos_bcast_interval && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_internal_has_fix()
             && s_pos_reply_queue_count < 2) {
             s_pos_reply_queue[s_pos_reply_queue_count].dest = node_id;
             s_pos_reply_queue_count++;
@@ -1716,8 +1716,8 @@ void meshtastic_bg_tick()
         s_telemetry_last_ms=now;s_cad_last_ms=now;send_telemetry_broadcast();return;
     }
     if(s_position_share && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) &&
-        now-s_pos_bcast_last_ms>=s_pos_bcast_interval && gps_manager_has_fix()){
-        auto f=gps_manager_fix();s_pos_bcast_last_ms=now;s_cad_last_ms=now;
+        now-s_pos_bcast_last_ms>=s_pos_bcast_interval && gps_manager_internal_has_fix()){
+        auto f=gps_manager_internal_fix();s_pos_bcast_last_ms=now;s_cad_last_ms=now;
         do_send_position((int32_t)lround(f.lat*1e7),(int32_t)lround(f.lon*1e7),
             f.altitude_valid?(int32_t)f.altitude_m:0,0xFFFFFFFFUL);
         if(!s_pos_bcast_interval)meshtastic_set_position_sharing(false,0);
@@ -1797,8 +1797,8 @@ void meshtastic_bg_tick()
         for (uint8_t i = 1; i < s_pos_reply_queue_count; i++)
             s_pos_reply_queue[i - 1] = s_pos_reply_queue[i];
         s_pos_reply_queue_count--;
-        if (s_position_share && s_pos_bcast_interval && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_has_fix()) {
-            auto f=gps_manager_fix();
+        if (s_position_share && s_pos_bcast_interval && radio_mode_allows(RadioKind::Gps) && gps_manager_has_owner(GpsClient::Mesh) && gps_manager_internal_has_fix()) {
+            auto f=gps_manager_internal_fix();
             int32_t lat_i=(int32_t)lround(f.lat*1e7),lon_i=(int32_t)lround(f.lon*1e7);
             int32_t alt_m=f.altitude_valid?(int32_t)f.altitude_m:0;
             s_cad_last_ms = now;

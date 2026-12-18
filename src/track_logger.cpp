@@ -47,6 +47,7 @@ void live_publish(){
 }
 bool pending=false,stopping=false,segment=true,previous=false;
 uint32_t generation=0,started=0,last_sample=0,last_fix=0;
+bool last_external=false;
 double prev_lat=0,prev_lon=0;
 Action submitted;
 std::atomic<bool> done{false},success{false};
@@ -88,12 +89,14 @@ bool finish(){
     bool ok=write_text(out,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"CALLISTO\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>")&&write_text(out,name)&&write_text(out,"</name>\n");
     unsigned count=0;
     while(ok&&r.line(line,sizeof(line))){
-        unsigned split=0,alt_valid=0;double lat=0,lon=0,alt=0;unsigned long epoch=0;end=0;
-        if(std::sscanf(line,"%u,%lf,%lf,%u,%lf,%lu%n",&split,&lat,&lon,&alt_valid,&alt,&epoch,&end)!=6||line[end]||split>1||alt_valid>1||!std::isfinite(lat)||!std::isfinite(lon)||!std::isfinite(alt)||std::fabs(lat)>90||std::fabs(lon)>180||count==limit){ok=false;break;}
+        unsigned split=0,alt_valid=0,external=0;double lat=0,lon=0,alt=0;unsigned long epoch=0;end=0;
+        if(std::sscanf(line,"%u,%lf,%lf,%u,%lf,%lu%n",&split,&lat,&lon,&alt_valid,&alt,&epoch,&end)!=6||split>1||alt_valid>1||!std::isfinite(lat)||!std::isfinite(lon)||!std::isfinite(alt)||std::fabs(lat)>90||std::fabs(lon)>180||count==limit){ok=false;break;}
+        if(line[end]){int tail=0;if(std::sscanf(line+end,",%u%n",&external,&tail)!=1||line[end+tail]||external>1){ok=false;break;}}
         if(!count||split){if(count)ok=write_text(out,"</trkseg>\n");ok=ok&&write_text(out,"<trkseg>\n");}
         char point[192];std::snprintf(point,sizeof(point),"<trkpt lat=\"%.7f\" lon=\"%.7f\">",lat,lon);ok=ok&&write_text(out,point);
         if(alt_valid){std::snprintf(point,sizeof(point),"<ele>%.2f</ele>",alt);ok=ok&&write_text(out,point);}
         if(epoch>=1577836800UL){time_t t=static_cast<time_t>(epoch);tm utc{};if(utc_time(t,utc)&&std::strftime(point,sizeof(point),"<time>%Y-%m-%dT%H:%M:%SZ</time>",&utc))ok=ok&&write_text(out,point);}
+        if(external)ok=ok&&write_text(out,"<src>External GPS</src>");
         ok=ok&&write_text(out,"</trkpt>\n");++count;
     }
     ok=ok&&!r.invalid;
@@ -177,15 +180,16 @@ void track_logger_tick(){
     if(state.paused||pending)return;
     auto now=millis();auto f=gps_manager_fix();
     if(!f.navigation_ready(now)){segment=true;previous=false;state.speed_kmph=0;state.message="Waiting for GPS";return;}
+    if(previous&&last_external!=f.external){segment=true;previous=false;last_fix=UINT32_MAX;}
     if(uint32_t(now-last_sample)<state.interval*1000||f.fix_ms==last_fix)return;
-    last_sample=now;last_fix=f.fix_ms;
+    last_sample=now;last_fix=f.fix_ms;last_external=f.external;
     char line[160];bool altitude=f.altitude_valid&&std::isfinite(f.altitude_m)&&std::fabs(f.altitude_m)<100000;
-    auto epoch=time(nullptr);std::snprintf(line,sizeof(line),"%u,%.7f,%.7f,%u,%.2f,%lu\n",unsigned(segment),f.lat,f.lon,unsigned(altitude),altitude?f.altitude_m:0.,epoch>=1577836800?static_cast<unsigned long>(epoch):0UL);
+    auto epoch=f.external?static_cast<time_t>(f.utc):time(nullptr);std::snprintf(line,sizeof(line),"%u,%.7f,%.7f,%u,%.2f,%lu,%u\n",unsigned(segment),f.lat,f.lon,unsigned(altitude),altitude?f.altitude_m:0.,epoch>=1577836800?static_cast<unsigned long>(epoch):0UL,unsigned(f.external));
     if(!maps::route_point(f.lat,f.lon,pending_live_point)){segment=true;previous=false;return;}
     pending_live_point.starts_segment=segment;
     if(!submit(Action::Sample,line)){fail("SD queue unavailable - use Recover recording");return;}
     if(previous)state.distance_m+=geo_distance_m(prev_lat,prev_lon,f.lat,f.lon);
     prev_lat=f.lat;prev_lon=f.lon;previous=true;segment=false;state.speed_kmph=f.speed_valid&&std::isfinite(f.speed_kmph)?f.speed_kmph:0;
-    ++state.points;state.message="Recording";
+    ++state.points;state.message=f.external?"Recording (external GPS)":"Recording";
     if(state.points>=limit)track_logger_stop();
 }

@@ -2,6 +2,7 @@
 #include "../../src/gps_snapshot.h"
 #include "../../src/gps_aiding.h"
 #include "../../src/gps_aga_protocol.h"
+#include "../../src/gps_external_protocol.h"
 #include "../../src/gps_orbit.h"
 #include "../../src/gps_orbit_monitor.h"
 #include "../../src/gps_history_policy.h"
@@ -128,6 +129,33 @@ void aid_ack_vectors(const uint8_t (&timeAid)[32],const uint8_t (&posAid)[28]){
     CHECK(!signature(cfg,sizeof(cfg),timeSig));
 }
 int main(){
+    {
+        using namespace gps_external;
+        const char json_text[]="{\"version\":1,\"latitude\":35.5,\"longitude\":-80.8,\"accuracy_m\":4.2,\"timestamp\":\"2026-12-18T14:30:00Z\",\"valid\":true,\"speed_mps\":2}";
+        Reading r;int64_t utc=0;CHECK(iso("2026-12-18T14:30:00Z",utc));
+        CHECK(json(json_text,sizeof(json_text)-1,r)&&r.fix.external&&r.fix.satellites==0);
+        CHECK(stamp(r,utc+3,10000,30000)&&r.fix.fix_ms==7000&&r.fix.navigation_ready(10000));
+        CHECK(!r.fix.navigation_ready(37000));
+        CHECK(!stamp(r,utc+30,10000,30000)&&!stamp(r,utc-3,10000,30000));
+        GpsSnapshot native;native.valid=true;native.satellites=6;native.fix_ms=10000;
+        CHECK(!select(Mode::Hybrid,native,r.fix,10000).external);
+        CHECK(select(Mode::External,native,r.fix,10000).external);
+        CHECK(select(Mode::Hybrid,GpsSnapshot{},r.fix,10000).external);
+        CHECK(!select(Mode::External,native,r.fix,40000).valid);
+        const char duplicate[]="{\"version\":1,\"latitude\":35,\"latitude\":36,\"longitude\":0,\"accuracy_m\":5,\"timestamp\":\"2026-12-18T14:30:00Z\",\"valid\":true}";
+        CHECK(!json(duplicate,sizeof(duplicate)-1,r));
+        CHECK(!iso("2026-02-29T14:30:00Z",utc));
+        // Assemble checksummed RMC and matching GGA without relying on
+        // external test services. GGA HDOP is not a metre estimate.
+        char stream[400];size_t used=0;
+        for(auto sentence:{"GPRMC,143000,A,3530.000,N,08048.000,W,1.0,90.0,181226,,","GPGGA,143000,3530.000,N,08048.000,W,1,08,1.0,245.0,M,0,M,,"}){
+            unsigned sum=0;for(auto p=sentence;*p;++p)sum^=uint8_t(*p);
+            used+=std::snprintf(stream+used,sizeof(stream)-used,"$%s*%02X\n",sentence,sum);
+        }
+        CHECK(nmea(stream,used,r)&&r.fix.satellites==8&&!r.fix.accuracy_valid);
+        CHECK(stamp(r,r.utc,1000,30000)&&r.fix.navigation_ready(1000));
+        stream[10]^=1;CHECK(!nmea(stream,used,r));
+    }
     {
         uint8_t frame[gps_aga::frame_size]={0xb5,0x62,0x13,0x20,76,0,0,0,12,0,28,2,29};
         ubx_checksum(frame);tm day{};day.tm_year=128;day.tm_mon=1;day.tm_mday=29;

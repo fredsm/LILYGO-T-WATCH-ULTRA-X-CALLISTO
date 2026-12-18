@@ -157,7 +157,7 @@ bool launch(Point location){
     return true;
 }
 bool ready(GpsSnapshot& fix){
-    fix=gps_manager_fix();
+    fix=gps_manager_internal_fix();
     // A fresh valid RMC/GGA position is enough for regional weather.
     // Satellite count comes in a separate sentence and may be unavailable.
     return gps_manager_powered()&&fix.fresh(millis(),5000)&&valid_location(fix.lat,fix.lon);

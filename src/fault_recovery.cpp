@@ -30,8 +30,8 @@ bool saved=true,booted=false,stable=false;
 uint32_t boot_at=0;
 std::atomic<uint32_t> blocked_low{0},blocked_high{0},blocked_ops{0},errors{0};
 std::atomic<bool> safe{false};
-const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index","gfr:maps/car-history","gfr:gps/assistance"};
-const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder","Maps: car location history","GPS: Internet assistance"};
+const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index","gfr:maps/car-history","gfr:gps/assistance","gfr:gps/external"};
+const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder","Maps: car location history","GPS: Internet assistance","GPS: External provider"};
 uint32_t hash(const char* s){uint32_t h=2166136261u;while(*s)h=(h^uint8_t(*s++))*16777619u;return h?h:1;}
 uint32_t checksum(){uint32_t h=2166136261u;auto* p=reinterpret_cast<const uint8_t*>(&state);for(size_t i=0;i<offsetof(State,checksum);++i)h=(h^p[i])*16777619u;return h;}
 bool core(const char* ref){
@@ -105,7 +105,10 @@ uint32_t suspect(const CrashReport& r){
         if(const char* ref=catalog_ref(c.tool)){if(!core(ref))return hash(ref);}
         return 0;
     }
-    if(active(r.ui)){const char* ref=catalog_ref(r.ui.tool);if(ref&&!core(ref))return hash(ref);}
+    if(active(r.ui)){
+        if(!strcmp(r.ui.tool,"tool:gps/status")&&!strcmp(r.ui.screen,"External GPS Provider"))return hash(op_refs[6]);
+        const char* ref=catalog_ref(r.ui.tool);if(ref&&!core(ref))return hash(ref);
+    }
     return 0;
 }
 void strike(uint32_t key){

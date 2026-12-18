@@ -185,7 +185,7 @@ const char* radio_job_name(RadioJob job){
         case RadioJob::WifiDiscovery:return "WiFi discovery";
         case RadioJob::WifiMonitor:return "WiFi monitor";
         case RadioJob::ApiClient:return "API client";
-        case RadioJob::Maps:return "Maps HTTPS"; case RadioJob::GpsAssist:return "GPS assistance";
+        case RadioJob::Maps:return "Maps HTTPS"; case RadioJob::GpsAssist:return "GPS assistance"; case RadioJob::GpsExternal:return "External GPS";
         default:return "Idle";
     }
 }

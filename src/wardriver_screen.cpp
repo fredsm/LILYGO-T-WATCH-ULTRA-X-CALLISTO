@@ -229,7 +229,7 @@ static void drain_queue() {
     bool tm_valid = false;
 
     RawAp raw;
-    const auto fix=gps_manager_fix();
+    const auto fix=gps_manager_internal_fix();
     const bool fresh=fix.fresh(millis(),5000)&&fix.satellites>=4&&std::isfinite(fix.lat)&&std::isfinite(fix.lon)&&std::abs(fix.lat)<=90&&std::abs(fix.lon)<=180;
     while (ap_queue.receive(raw) == pdTRUE) {
         if(!fresh||uint32_t(millis()-raw.observed_ms)>5000)continue; // never write fabricated 0,0 or stale coordinates
@@ -387,8 +387,8 @@ static bool log_sx(){
     if(!sx_logging)return true;
     auto r=scan_radio_observation();
     if(r.lora==sx_saved.lora&&r.fsk==sx_saved.fsk)return true;
-    if(!gps_manager_has_fix()){sx_saved=r;return true;}
-    const auto pos=gps_manager_fix();const auto profile=wd_radios.value();
+    if(!gps_manager_internal_has_fix()){sx_saved=r;return true;}
+    const auto pos=gps_manager_internal_fix();const auto profile=wd_radios.value();
     struct tm t;clock_screen_get_local_time(&t);
     char row[300];
     int n=snprintf(row,sizeof(row),"%04d-%02d-%02d %02d:%02d:%02d,%.6f,%.6f,%.3f,%d,%.0f,%u,%s,%lu,%.1f,%.1f,%lu,%.1f\n",
@@ -401,7 +401,7 @@ static bool log_sx(){
     sx_saved=r;return true;
 }
 static bool start_wardriving() {
-    if(!tool_policy_enabled("Wardriver")||!gps_manager_has_fix()||!gps_manager_has_owner(GpsClient::Survey)||!storage_stats().accepting)return false;
+    if(!tool_policy_enabled("Wardriver")||!gps_manager_internal_has_fix()||!gps_manager_has_owner(GpsClient::Survey)||!storage_stats().accepting)return false;
     const auto profile=wd_radios.value();if(!profile.any())return false;
     wd_wifi_en=profile.wifi;wd_bt_en=profile.ble;sx_logging=false;sx_log_failed=false;sx_saved={};
     evil_twin_prepare();
@@ -495,7 +495,7 @@ static void on_start_stop(lv_event_t *) {
     } else {
         wardriver_stop();
         lv_obj_clear_state(radio_btn, LV_STATE_DISABLED);lv_obj_clear_state(gps_btn,LV_STATE_DISABLED);
-        bool gps_ok = gps_manager_has_fix();
+        bool gps_ok = gps_manager_internal_has_fix();
         bool sd_ok  = instance.isCardReady();
         bool ready  = gps_ok && sd_ok && wd_radios.value().any();
         lv_obj_set_style_bg_color(start_btn,
@@ -662,7 +662,7 @@ int  wardriver_get_bt_count()   { return total_bt_count   + bt_count;   }
 
 void wardriver_screen_update()
 {
-    bool gps_ok = gps_manager_has_owner(GpsClient::Survey)&&gps_manager_has_fix();
+    bool gps_ok = gps_manager_has_owner(GpsClient::Survey)&&gps_manager_internal_has_fix();
     lv_label_set_text(gps_btn_label,gps_manager_has_owner(GpsClient::Survey)?"Disable GPS":"Enable GPS");
     if(is_running||sx_logging){auto r=scan_radio_observation();lv_label_set_text_fmt(sx_count,"LoRa: %lu | FSK: %lu",(unsigned long)r.lora,(unsigned long)r.fsk);}
     if(sx_log_failed)lv_label_set_text(sx_count,"RF log unavailable");

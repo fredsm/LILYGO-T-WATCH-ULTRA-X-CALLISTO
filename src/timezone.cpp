@@ -249,7 +249,7 @@ bool timezone_set_manual(const struct tm& local,const DateTimeConfig& settings){
     apply_utc(utc,TimeSource::Manual);return true;
 }
 void timezone_gps_fix(const struct tm& utc,double lat,double lon){
-    if(!valid_date(utc)||!gps_manager_has_fix()||!std::isfinite(lat)||!std::isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
+    if(!valid_date(utc)||!gps_manager_internal_has_fix()||!std::isfinite(lat)||!std::isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;
     if(cfg.zone==TimeZoneMode::GpsEstimate){
         int offset=int(std::floor((lon+7.5)/15.0))*60;
         if(offset!=cfg.offset_minutes){auto next=cfg;next.offset_minutes=offset;if(persist(next)){cfg=next;publish_zone();clock_screen_refresh();}}

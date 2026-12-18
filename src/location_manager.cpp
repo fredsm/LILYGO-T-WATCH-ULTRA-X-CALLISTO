@@ -43,9 +43,9 @@ void tick(){
         clear(hint.source);
 }
 Position for_map(const GpsSnapshot& watch,uint32_t now,bool allow_phone){
-    if(gps_manager_powered() && watch.navigation_ready(now)){
+    if(gps_manager_location_active() && watch.navigation_ready(now)){
         clear(hint.source);
-        return {Source::Watch,watch.lat,watch.lon,uint32_t(now-watch.fix_ms),
+        return {watch.external?Source::External:Source::Watch,watch.lat,watch.lon,uint32_t(now-watch.fix_ms),
                 watch.accuracy_valid?watch.accuracy_m:0};
     }
     tick();

@@ -607,3 +607,81 @@ Hardware validation (AGA-I, pending):
    Power or lock, and releases Wi-Fi, task stack and PSRAM after completion.
 6. Confirm provider failure, GPS OFF and no ACK leave normal GPS acquisition
    functional. No performance or battery improvement is claimed until measured.
+
+## EGP-A-F: External GPS Provider
+
+GPS Details > Location Provider stores the mode, GET endpoint, format,
+poll interval, read timeout, maximum age and optional Vault reference in
+NVS ('gps-external'). Default is Internal. No new phone app, BLE transport,
+Panel sharing feature or permanent task is required.
+
+- Internal: existing native GPS behavior.
+- External: Maps, Car Finder, Waypoints, Track Logger and GPS Status use the
+  configured provider; they don't claim the physical GPS rail in Auto.
+  Explicit radio On and native-only consumers retain their physical leases.
+- Hybrid: native navigation-ready fix wins; poll for external data while
+  the native receiver acquires or loses its fix. No synthetic satellite
+  count is added. The external sample never enters the native UART snapshot.
+  GPS history, RTC synchronization, Weather, Mesh/ADS-B, wireless surveys
+  and existing add-on/Maps service APIs retain native-only location semantics.
+
+The endpoint returns a single bounded (2 KiB) response, not a streaming
+connection. Example (substitute a current UTC timestamp at response time):
+
+    {"version":1,"latitude":35.5,"longitude":-80.8,"accuracy_m":4.2,
+     "timestamp":"2026-12-18T14:30:00Z","valid":true,
+     "altitude_m":245.5,"speed_mps":0.0,"heading_deg":90.0}
+
+The first six fields are required; remaining fields optional. UTC uses
+YYYY-MM-DDTHH:MM:SSZ (whole seconds). The watch must have a plausible and
+reasonably accurate UTC clock; it does not set the RTC from the network
+provider. Reject malformed, oversized, duplicate required fields, out-of-range
+coordinates, stale timestamps and results more than two seconds in the future.
+Repeated timestamps do not extend the last sample lifetime. JSON uses reported
+accuracy (at most 100 m for navigation); NMEA requires one checksum-valid RMC
+and matching GGA from the same UTC second and location, optionally GST for
+accuracy. NMEA HDOP is not represented as distance accuracy. A healthy NMEA
+fix requires four satellites and HDOP <= 5. No invented satellite count.
+
+Use an already-connected Wi-Fi station for repeated polls: no automatic radio
+wake or reconnect on each poll. Manual Test may temporarily open Wi-Fi, then
+releases it. HTTP is restricted to numeric local addresses by network policy;
+HTTPS verifies certificates, rejects redirects and supports an origin-bound
+Vault API record (user 'gps-external', detail exact HTTPS origin, GPS grant,
+Bearer/Basic or supported custom fields). No query-string credentials. For
+authenticated providers, the current shared Vault origin validator requires a
+DNS-name HTTPS origin with default port. Location content is not logged.
+Network/Vault/power/owner changes cancel or invalidate pending work.
+
+One request at a time, bounded 8 KiB temporary worker stack and 2 KiB PSRAM
+response; poll interval is a minimum delay after completion, not a real-time
+guarantee. Failure backoff up to 64 seconds. Smart Power/lock pauses foreground
+polls; explicitly running Track Logger can continue with an existing Wi-Fi
+connection, subject to radio/sleep admission. The last sample expires rather
+than maintaining live positioning without a successful update. GPS OFF blocks
+all provider use, including manual Test. Configuration editing pauses automatic
+requests; test results never publish a live position.
+
+Opt-in Assist internal GPS uses a fresh accurate external position as the
+existing AGA-B conservative MGA-INI-POS aid during its normal startup window,
+in Hybrid mode only. Existing synchronized GPS/NTP UTC requirements remain.
+No proprietary assistance download or phone-derived RTC write is required.
+Maps and standalone tools identify external fixes; car history identifies the
+external source; Track Logger starts a new segment at source switches and
+writes GPX src provenance. Existing six-field recovery journal entries are
+still accepted. No new persistent location cache or SD scans.
+
+Validation checklist (pending hardware):
+- Default Internal and existing Maps/Car/Waypoints/Track/GPS history regressions.
+- External with GPS Auto and connected phone hotspot; no GPS rail for those
+  tools; explicit GPS On still powers it, GPS Off stops provider and owners.
+- Hybrid with native fix acquisition/loss, source labels, route following,
+  logger segment boundaries; AGA position ACK if recent synced UTC available.
+- Valid JSON, valid RMC/GGA, bad checksums, stale/duplicate/future timestamps,
+  no fix, malformed/incomplete/oversize response, timeout, disconnected Wi-Fi.
+- Local HTTP with Internet Off, remote denial, HTTPS TLS verification, Vault
+  denial/revocation and source preference persistence/reboot.
+- Foreground lock/Smart Power, background Track, rapid config save/test/cancel,
+  radio conflict, shutdown and repeated worker memory release.
+- Existing centralized recovery can quarantine the external provider screen;
+  ordinary polling failures back off without restarting the device.

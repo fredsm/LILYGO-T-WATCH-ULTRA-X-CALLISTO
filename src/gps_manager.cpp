@@ -15,6 +15,7 @@
 #include <initializer_list>
 #include "gps_aiding.h"
 #include "gps_aga.h"
+#include "gps_external.h"
 #include "timezone.h"
 void clock_screen_set_gps_active(bool active);
 
@@ -209,7 +210,7 @@ void service_aid(){
     if(!receiver_is_m10()){
         finish_aid("Receiver not identified as M10Q");return;
     }
-    if(gps_manager_fix().navigation_ready(now_ms)){
+    if(gps_manager_internal_fix().navigation_ready(now_ms)){
         finish_aid(aid_time_accepted?"Time accepted; already fixed":"Already fixed");return;
     }
     TimeSource source;
@@ -235,18 +236,28 @@ void service_aid(){
         aid_stage=AidStage::WaitTime;aid_step_at=now_ms;aid_state="Time sent; awaiting ACK";return;
     }
     GpsHistoryRecord saved;uint8_t pos[28];
-    if(!gps_history_last(saved)||!gps_aiding::recent_position(int64_t(now),saved.utc)||
-       !gps_aiding::position_frame(saved.lat,saved.lon,pos,uint32_t(int64_t(now)-saved.utc))){
+    const auto ext=gps_external::snapshot();
+    const bool from_external=gps_external::mode()==gps_external::Mode::Hybrid&&gps_external::assist_enabled()&&
+        ext.navigation_ready(now_ms)&&ext.external&&ext.accuracy_valid&&gps_aiding::recent_position(int64_t(now),ext.utc)&&
+        gps_aiding::position_frame(ext.lat,ext.lon,pos,uint32_t(int64_t(now)-ext.utc));
+    if(!from_external&&(!gps_history_last(saved)||!gps_aiding::recent_position(int64_t(now),saved.utc)||
+       !gps_aiding::position_frame(saved.lat,saved.lon,pos,uint32_t(int64_t(now)-saved.utc)))){
+        if(gps_external::mode()==gps_external::Mode::Hybrid&&gps_external::assist_enabled()){aid_state="Waiting for external position";return;}
         finish_aid(aid_time_accepted?"Time accepted; no recent position":"Time unconfirmed; no recent position");return;
     }
     const auto send=gps_service_send_aid(pos,sizeof(pos));
     if(send==Send::Busy){aid_state="Position: UART busy";return;}
     if(send!=Send::Sent){finish_aid("Position UART incomplete");return;}
-    aid_stage=AidStage::WaitPosition;aid_step_at=now_ms;aid_state="Position sent; awaiting ACK";
+    aid_stage=AidStage::WaitPosition;aid_step_at=now_ms;aid_state=from_external?"External position sent; awaiting ACK":"Position sent; awaiting ACK";
 #endif
 }
 void load_cooldown(){if(cooldown_loaded)return;cooldown_loaded=true;Preferences p;if(p.begin("gps-power",true)){auto v=p.getUInt("idle-ms",60000);p.end();if(v<=300000)cooldown_ms=v;}}
 uint32_t client_mask(GpsClient c){return unsigned(c)<unsigned(GpsClient::Count)?1u<<unsigned(c):0;}
+uint32_t external_clients(){return client_mask(GpsClient::Car)|client_mask(GpsClient::Map)|client_mask(GpsClient::Waypoints)|client_mask(GpsClient::Track)|client_mask(GpsClient::Manual)|client_mask(GpsClient::Status);}
+bool receiver_needed(){
+    return owners&&(gps_external::mode()!=gps_external::Mode::External||(owners&~external_clients())||
+        (owners&client_mask(GpsClient::Manual)));
+}
 void enable(){
     cooling=false;power_stats.map_wait=false;
     orbit_grace.active=false;
@@ -298,16 +309,18 @@ bool gps_manager_acquire(GpsClient c){
         case GpsClient::Map:child="tool:gps/map";break;
         case GpsClient::Waypoints:child="tool:gps/waypoints";break;
         case GpsClient::Track:child="tool:gps/track";break;
+        case GpsClient::Status:child="tool:gps/status";break;
         case GpsClient::Adsb:child="tool:api/adsb";break;
         default:break;
     }
     if(child&&!tool_policy_enabled(child))return false;
-    if((owners&b) && powered)return true;
+    gps_external::config();
+    if((owners&b) && (powered||!receiver_needed()))return true;
     if(power_stats.suspended && !rail_ready())return false;
     owners|=b;
     paused&=~b;
     reset_window();
-    enable();
+    if(receiver_needed())enable();
     CALLISTO_LOG(ToolId::Gps, Debug, GpsClaim);
     return true;
 }
@@ -316,13 +329,13 @@ void gps_manager_release(GpsClient c){
     if(c==GpsClient::Map && power_stats.map_wait)disable();
     if(c==GpsClient::Manual)power_stats.suspended=false;
     if(!(owners&b))return;
-    owners&=~b;if(!owners){
+    owners&=~b;if(!(owners&external_clients()))gps_external::stop_demand();if(!owners){
         load_cooldown();
         if(powered&&cooldown_ms&&radio_mode(RadioKind::Gps)==RadioMode::Auto&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&!radio_manager_stats().suspended){cooling=true;released_at=millis();}
         else disable();
     }
 }
-void gps_manager_force_off(){paused=0;owners=0;power_stats.suspended=false;disable();}
+void gps_manager_force_off(){paused=0;owners=0;gps_external::cancel();power_stats.suspended=false;disable();}
 void gps_manager_smart_idle(bool value){
     if(saving!=value){saving=value;reset_window();}
 }
@@ -341,6 +354,18 @@ void gps_manager_tick(){
     const auto now=millis();
     if(uint32_t(now-aga_checked)>=100){
         aga_checked=now;
+        const bool permitted=radio_mode_allows(RadioKind::Gps)&&tool_policy_enabled("GPS")&&!radio_manager_stats().suspended&&!power_shutting_down();
+        // Source changes are reconciled here, never by the HTTPS worker.
+        const bool need_receiver=receiver_needed();
+        if(permitted&&owners&&!power_stats.suspended&&need_receiver!=powered&&rail_ready()){
+            if(need_receiver)enable();
+            else disable();
+        }
+        const bool external_demand=(owners&external_clients())&&
+            (gps_external::mode()!=gps_external::Mode::Hybrid||!gps_manager_internal_has_fix());
+        const bool track=(owners&client_mask(GpsClient::Track))!=0;
+        gps_external::tick(now,external_demand,permitted,
+            !track&&(saving||power_mode()!=PowerMode::Awake||pin_lock_active()||power_screen_off()||power_screen_locked()));
         const bool aga_owned=powered&&owners&&radio_mode_allows(RadioKind::Gps)&&tool_policy_enabled("GPS")&&!radio_manager_stats().suspended&&receiver_is_m10();
         gps_aga::tick(now,aga_owned,aga_owned&&!aid_pending&&aid_time_accepted&&orbit_stage==OrbitStage::Idle,session_fixed,saving||power_mode()!=PowerMode::Awake||pin_lock_active());
     }
@@ -374,7 +399,7 @@ void gps_manager_tick(){
     else if(aid_pending && uint32_t(now-aid_started)>15000)finish_aid("Aid window expired");
     if(allowed && uint32_t(now-checked_at)>=1000){
         checked_at=now;
-        const auto fix=gps_manager_fix();
+        const auto fix=gps_manager_internal_fix();
         const bool ready=fix.navigation_ready(now);
         if(ready && !session_fixed){
             session_fixed=true;power_stats.measured=true;
@@ -407,8 +432,9 @@ uint32_t gps_manager_cooldown_remaining(){if(!cooling||owners)return 0;auto elap
 uint32_t gps_manager_cooldown_setting(){load_cooldown();return cooldown_ms;}
 bool gps_manager_set_cooldown(uint32_t ms){if(ms>300000)return false;Preferences p;if(!p.begin("gps-power",false))return false;bool ok=p.putUInt("idle-ms",ms)==sizeof(uint32_t);p.end();if(ok){cooldown_loaded=true;cooldown_ms=ms;gps_manager_tick();}return ok;}
 void gps_manager_pause_foreground(){
-    const auto mask=client_mask(GpsClient::Car)|client_mask(GpsClient::Map)|client_mask(GpsClient::Waypoints);
+    const auto mask=client_mask(GpsClient::Car)|client_mask(GpsClient::Map)|client_mask(GpsClient::Waypoints)|client_mask(GpsClient::Status);
     paused|=owners&mask;owners&=~mask;
+    if(!(owners&external_clients()))gps_external::stop_demand();
     if(owners)return;
     load_cooldown();
     // Keep the existing Maps acquisition alive across a short screen blank.
@@ -416,7 +442,7 @@ void gps_manager_pause_foreground(){
     if((paused&client_mask(GpsClient::Map)) && powered && !pin_lock_active() &&
        power_save_enabled() && power_options().gps && cooldown_ms && !saving &&
        radio_mode(RadioKind::Gps)==RadioMode::Auto && !power_shutting_down()){
-        if(gps_manager_has_fix()){
+        if(gps_manager_internal_has_fix()){
             cooling=true;released_at=millis();power_stats.map_wait=true;return;
         }
         if(!session_fixed && uint32_t(millis()-aid_started)<map_budget){
@@ -428,7 +454,7 @@ void gps_manager_pause_foreground(){
 }
 void gps_manager_resume_foreground(){
     const auto mask=paused;paused=0;if(!mask||!tool_policy_enabled("GPS")||!radio_mode_allows(RadioKind::Gps)||radio_manager_stats().suspended)return;
-    for(auto client:{GpsClient::Car,GpsClient::Map,GpsClient::Waypoints})
+    for(auto client:{GpsClient::Car,GpsClient::Map,GpsClient::Waypoints,GpsClient::Status})
         if(mask&client_mask(client))gps_manager_acquire(client);
 }
 bool gps_manager_unclaimed(){
@@ -438,10 +464,10 @@ bool gps_manager_powered(){return powered;}
 bool gps_manager_has_owner(GpsClient c){return (owners&client_mask(c))!=0;}
 uint32_t gps_manager_owners(){return owners;}
 const char* gps_manager_client_name(GpsClient c){
-    static const char* const names[]={"Manual","Car Finder","Map","Waypoints","Track Logger","Mesh sharing","ADS-B","Wireless survey","Time sync","Weather"};
+    static const char* const names[]={"Manual","Car Finder","Map","Waypoints","Track Logger","Mesh sharing","ADS-B","Wireless survey","Time sync","Weather","GPS Status"};
     return unsigned(c)<unsigned(GpsClient::Count)?names[unsigned(c)]:"Unknown";
 }
-GpsSnapshot gps_manager_fix(){
+GpsSnapshot gps_manager_internal_fix(){
 #ifdef TWATCH_SIMULATOR
     GpsSnapshot f;
     f.valid=gps_manager_powered()&&instance.gps.location.isValid();
@@ -453,9 +479,18 @@ GpsSnapshot gps_manager_fix(){
     return gps_snapshot();
 #endif
 }
+GpsSnapshot gps_manager_fix(){
+    const auto mode=gps_external::mode();
+    if(mode==gps_external::Mode::Internal)return gps_manager_internal_fix();
+    return gps_external::select(mode,gps_manager_internal_fix(),gps_external::snapshot(),millis());
+}
+bool gps_manager_internal_has_fix(){return gps_manager_powered()&&gps_manager_internal_fix().navigation_ready(millis());}
+bool gps_manager_location_active(){
+    return gps_manager_powered()||(owners&&gps_external::mode()!=gps_external::Mode::Internal&&radio_mode_allows(RadioKind::Gps));
+}
 bool gps_manager_has_fix(){
     auto f=gps_manager_fix();
-    return gps_manager_powered()&&f.navigation_ready(millis());
+    return gps_manager_location_active()&&f.navigation_ready(millis());
 }
 
 bool gps_manager_aiding_enabled(){load_aid();return aid_enabled;}
