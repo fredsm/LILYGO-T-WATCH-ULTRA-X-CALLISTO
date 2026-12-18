@@ -86,21 +86,24 @@ void render();
 void request();
 void release_catalog();
 void capture_profile(MapProfileConfig& c){
-    load_active_profile_config(c);
-    load_online_config(c.online);load_delegated_route_config(c.routing);load_remote_search_config(c.remote_search);
+    if(!load_active_profile_config(c)){
+        load_online_config(c.online);load_delegated_route_config(c.routing);load_remote_search_config(c.remote_search);
+    }
     if(download_draft)c.download=*download_draft;
     map_profile_current(c);
 }
 bool save_download_preferences(){
-    MapProfileConfig c;capture_profile(c);return valid_profile_config(c)&&save_active_profile_config(c);
+    auto c=map_config_scratch<MapProfileConfig>();if(!c)return false;capture_profile(*c);return valid_profile_config(*c)&&save_active_profile_config(*c);
 }
 void apply_profile(unsigned slot){
     if(map_download_busy()){message="Pause the active download before applying a profile.";render();return;}
     auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r){message="Not enough memory.";render();return;}new(r) LayerRules{};
-    Scope scope;MapProfileConfig c;capture_profile(c);bool legacy=false;char name[profile_name_capacity]{};
-    bool ok=load_full_map_profile(slot,name,scope,*r,c,legacy)&&apply_full_map_profile(scope,*r,c);std::free(r);
+    auto scope=map_config_scratch<Scope>();auto c=map_config_scratch<MapProfileConfig>();
+    if(!scope||!c){std::free(r);message="Not enough memory.";render();return;}
+    capture_profile(*c);bool legacy=false;char name[profile_name_capacity]{};
+    bool ok=load_full_map_profile(slot,name,*scope,*r,*c,legacy)&&apply_full_map_profile(*scope,*r,*c);std::free(r);
     if(!ok){message="Profile apply failed; existing settings retained.";render();return;}
-    if(download_draft)*download_draft=c.download;
+    if(download_draft)*download_draft=c->download;
     dirty=false;release_index();release_catalog();std::free(rules);rules=nullptr;map_screen_manager_return(true);
 }
 void pack_request(PackAction action,const char* destination=nullptr);
@@ -175,7 +178,7 @@ void request(){
     job->scope=draft;
     if(job->view==View::Indexes){remove_collections_under(job->scope,track_data_root);remove_collections_under(job->scope,waypoint_group_root);remove_collections_under(job->scope,car_history_root);}
     if(inbox&&view==View::Layers){
-        job->scope=Scope{};
+        new(&job->scope) Scope{};
         std::strcpy(job->scope.primary,in_folder(folder,map_data_root)?map_inbox_root:"/map/inbox");
     }
     std::memcpy(job->folder,folder,sizeof(folder));
@@ -325,11 +328,13 @@ void clear_cache_request(){
 }
 void render(){
     if(!screen)return;
+    if(view==View::Download)crash_mark(CrashLane::UI,"tool:gps/map","Download Map Data","Rebuild download page");
     if(profile_keyboard){watch_keyboard_hide(profile_keyboard);profile_keyboard=nullptr;profile_field=nullptr;}
     lv_obj_clean(screen);
     const char* titles[]={"Select Map Folders","Manage Files","Map Profiles","Archive Details","Map Provider","Index Manager","Download Map Data","Routing Provider","Map Manager","Map Collections","Search Index","Search Provider","Providers"};
     const char* title=view==View::Connectivity&&online_advanced?"Advanced map settings":titles[unsigned(view)];
     screen_owner_set(screen,"tool:gps/map",title);
+    if(view==View::Download)crash_mark(CrashLane::UI,"tool:gps/map","Download Map Data","Render download page");
     label(title,0x55ddff);
     selection_label=nullptr;
     if(view==View::Home||view==View::Collections||view==View::Folders||view==View::Layers||view==View::Profiles){
@@ -549,7 +554,18 @@ void render(){
     button("Map Profiles",[](lv_event_t*){view=View::Profiles;profile_edit=false;profile_detail=-1;profile_confirm_delete=false;release_catalog();render();});
     button("Map Collections",[](lv_event_t*){view=View::Collections;render();});
     button("Providers",[](lv_event_t*){message="";view=View::Providers;render();});
-    button("Download Map Data",[](lv_event_t*){if(!download_draft){auto* p=storage_allocate(1024);if(!p){message="Not enough memory.";render();return;}download_draft=new(p) DownloadRequest{};MapProfileConfig c;if(load_active_profile_config(c))*download_draft=c.download;}download_edit=0;view=View::Download;release_catalog();render();});
+    button("Download Map Data",[](lv_event_t*){
+        if(!recovery_operation_allowed(RecoveryOperation::MapDownload)){message="Downloads quarantined. Use Diagnostics / Recovery Manager.";render();return;}
+        crash_mark(CrashLane::UI,"tool:gps/map","Download Map Data","Load download settings");
+        if(!download_draft){
+            auto request=map_config_scratch<DownloadRequest>();
+            auto c=map_config_scratch<MapProfileConfig>();
+            if(!request||!c){message="Not enough memory.";render();return;}
+            if(load_active_profile_config(*c))*request=c->download;
+            download_draft=request.release();
+        }
+        message="";download_edit=0;view=View::Download;release_catalog();render();
+    });
     button("Index Manager",[](lv_event_t*){release_catalog();view=View::Indexes;index_page=0;request();});
     return;
     }
@@ -571,9 +587,9 @@ void render(){
             char name[profile_name_capacity]{};if(map_profile_name(profile_slot,name,sizeof(name)))lv_textarea_set_text(profile_field,name);
             profile_keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
             lv_obj_add_event_cb(profile_keyboard,[](lv_event_t*){
-                MapProfileConfig c;capture_profile(c);
+                auto c=map_config_scratch<MapProfileConfig>();if(!c){message="Not enough memory.";return;}capture_profile(*c);
                 const char* name=lv_textarea_get_text(profile_field);
-                bool ok=profile_rename?rename_full_map_profile(profile_slot,name):save_full_map_profile(profile_slot,name,draft,*rules,c);
+                bool ok=profile_rename?rename_full_map_profile(profile_slot,name):save_full_map_profile(profile_slot,name,draft,*rules,*c);
                 if(!ok){message="Profile save failed. Check configuration and name.";return;}
                 profile_edit=false;profile_detail=int(profile_slot);message="Profile saved.";render();
             },LV_EVENT_READY,nullptr);
@@ -583,12 +599,14 @@ void render(){
         if(profile_detail>=0){
             unsigned slot=unsigned(profile_detail);char name[profile_name_capacity]{};
             auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r){label("Not enough memory.");button("Back to profiles",[](lv_event_t*){profile_detail=-1;render();});return;}new(r) LayerRules{};
-            Scope s;MapProfileConfig c;bool legacy=false;bool ok=load_full_map_profile(slot,name,s,*r,c,legacy);
+            auto s=map_config_scratch<Scope>();auto config=map_config_scratch<MapProfileConfig>();
+            if(!s||!config){std::free(r);label("Not enough memory.");button("Back to profiles",[](lv_event_t*){profile_detail=-1;render();});return;}
+            const auto& c=*config;bool legacy=false;bool ok=load_full_map_profile(slot,name,*s,*r,*config,legacy);
             if(ok){
                 label(name,0x55ddff);
                 if(legacy)label("Legacy collection-only profile; applying retains current other settings.");
-                char info[100];std::snprintf(info,sizeof(info),"%u collections | %u file overrides",collection_count(s),r->count);label(info);
-                for(unsigned i=0;i<collection_count(s);++i)label(collection_path(s,i));
+                char info[100];std::snprintf(info,sizeof(info),"%u collections | %u file overrides",collection_count(*s),r->count);label(info);
+                for(unsigned i=0;i<collection_count(*s);++i)label(collection_path(*s,i));
                 if(!legacy){
                     label(connectivity_name(c.online.mode));label(c.online.url[0]?c.online.url:"Map provider: not configured");
                     label(route_protocol_name(delegated_route_protocol(c.routing)));label(c.routing.url[0]?c.routing.url:"Routing provider: not configured");
@@ -751,7 +769,7 @@ void map_manager_show(){
     release_catalog();
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
-    if(!load_map_settings(draft,*rules)){draft=Scope{};clear_collections(draft);if(set_collection(draft,map_data_root,true))set_collection(draft,legacy_map_root,true);}
+    if(!load_map_settings(draft,*rules)){new(draft_ptr) Scope{};clear_collections(draft);if(set_collection(draft,map_data_root,true))set_collection(draft,legacy_map_root,true);}
     profile_edit=false;profile_detail=-1;profile_confirm_delete=false;pack_edit=false;pack_confirm=false;pack_changed=false;inbox=false;dirty=rules_dirty=false;view=View::Home;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){
@@ -769,7 +787,7 @@ void map_manager_show(){
 bool map_manager_back(){
     if(!screen||lv_screen_active()!=screen)return false;
     if(busy)return true;
-    if(view==View::Download){download_edit=0;view=View::Home;render();return true;}
+    if(view==View::Download){if(download_edit){download_edit=0;}else view=View::Home;render();return true;}
     if(view==View::SearchIndex){build_discard_confirm=false;view=View::Indexes;index_page=0;request();return true;}
     if(view==View::Indexes){release_index();view=View::Home;render();return true;}
     if(view==View::Pack){if(pack_edit||pack_confirm){pack_edit=false;pack_confirm=false;render();}else pack_back();return true;}

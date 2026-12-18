@@ -11,6 +11,7 @@
 #include "../../src/motion_wake.h"
 #include "../../src/map_search_builder.h"
 #include "../../src/map_scope.h"
+#include "../../src/map_download.h"
 #include "../../src/waypoint_groups.h"
 #include "../../src/storage_manager.h"
 #include "../../src/track_logger.h"
@@ -26,7 +27,9 @@
 static lv_obj_t* label(lv_obj_t* o,const char* t){
     if(lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))return nullptr;
     if(lv_obj_check_type(o,&lv_label_class)&&!std::strcmp(lv_label_get_text(o),t))return o;
-    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* r=label(lv_obj_get_child(o,i),t))return r;
+    // Prefer the foreground modal over identically named map controls
+    // (in particular the guidance Cancel and the modal footer Cancel).
+    for(unsigned i=lv_obj_get_child_count(o);i>0;--i)if(auto* r=label(lv_obj_get_child(o,i-1),t))return r;
     return nullptr;
 }
 static void pump(){for(unsigned i=0;i<60;++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}}
@@ -173,6 +176,15 @@ int main(){
     CHECK(label(lv_screen_active(),"Map Profiles")&&label(lv_screen_active(),"Map Collections"));
     CHECK(label(lv_screen_active(),"Download Map Data")&&label(lv_screen_active(),"Index Manager"));
     CHECK(!label(lv_screen_active(),"Map Provider")&&!label(lv_screen_active(),"Search Provider")&&!label(lv_screen_active(),"Routing Provider"));
+    // Opening the download settings must be passive and repeatable even
+    // without networking or a valid download URL.
+    for(unsigned i=0;i<3;++i){
+        CHECK(click("Download Map Data")&&label(lv_screen_active(),"Edit download URL"));
+        CHECK(label(lv_screen_active(),"Start / resume download")&&!maps::map_download_busy());
+        CHECK(click("Edit download URL")&&map_screen_gps_back());pump();
+        CHECK(label(lv_screen_active(),"Edit download URL"));
+        CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"Map Profiles"));
+    }
     CHECK(click("Providers")&&click("Map Provider"));
     lv_obj_t* provider_dropdown=nullptr;auto* provider_screen=lv_screen_active();
     for(unsigned i=0;i<lv_obj_get_child_count(provider_screen);++i){auto* child=lv_obj_get_child(provider_screen,i);if(lv_obj_check_type(child,&lv_dropdown_class)){provider_dropdown=child;break;}}

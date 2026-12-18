@@ -21,8 +21,8 @@ separate execution policy.
 - **D — Quarantine:** the existing effective tool policy gates catalog tools,
   child tools and services that already honor it. The first attributed
   panic/watchdog quarantines the suspected identity; no files/settings are
-  deleted. Independent Maps index, saved overlay, waypoint and search-index
-  operations have specific admission guards. Ambiguous shared jobs are not
+  deleted. Independent Maps index, saved overlay, waypoint, search-index and
+  Download Map Data operations have specific admission guards. Ambiguous shared jobs are not
   attributed to unrelated UI tools. A tool named in the breadcrumb is a
   suspect, not a proven source.
 - **E — Safe Mode:** three abnormal resets with less than 30 seconds of
@@ -32,7 +32,9 @@ separate execution policy.
   recovery quarantine is separate. Diagnostics, Task Manager, Memory Details,
   Settings and Tools Manager remain available for recovery. Exit is explicit.
   A confirmed startup-stage reset enters Safe Mode immediately, regardless
-  of recorded uptime. If a safe startup also fails, a persistent rescue flag
+  of recorded uptime. An unattributed panic/watchdog within 30 seconds also
+  enters Safe Mode immediately (for example if the first screen load replaced
+  the Startup breadcrumb). If a safe startup also fails, a persistent rescue flag
   branches after basic board/display initialization and before SD, settings,
   and normal tool/service initialization. The minimal Startup Recovery screen
   waits for explicit Retry Safe Startup; it cannot bypass PIN protection or

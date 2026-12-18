@@ -386,8 +386,15 @@ bool load_active_profile_config(MapProfileConfig& c){bool full=false;return read
 bool apply_full_map_profile(const Scope& s,const LayerRules& r,const MapProfileConfig& c){return write_record("settings",nullptr,s,r,&c);}
 bool save_active_profile_config(const MapProfileConfig& c){
     auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r)return false;new(r) LayerRules{};
-    Scope scope;if(!load_map_settings(scope,*r))clear_collections(scope);
-    bool ok=apply_full_map_profile(scope,*r,c);std::free(r);return ok;
+    auto scope=map_config_scratch<Scope>();if(!scope){std::free(r);return false;}
+    // A failed/corrupt combined record must not be overwritten with empty
+    // collections when saving download or provider settings.
+    Preferences p;if(!p.begin("map-catalog",false)){std::free(r);return false;}
+    const bool exists=p.isKey("settings");p.end();
+    if(exists){
+        if(!read_record("settings",scope.get(),r,nullptr,0)){std::free(r);return false;}
+    }else if(!load_map_settings(*scope,*r))clear_collections(*scope);
+    bool ok=apply_full_map_profile(*scope,*r,c);std::free(r);return ok;
 }
 bool load_full_map_profile(unsigned slot,char* name,Scope& s,LayerRules& r,MapProfileConfig& c,bool& legacy){
     if(slot>=profile_limit)return false;char key[12];profile_key(slot,key);bool full=false;
@@ -398,8 +405,8 @@ bool save_full_map_profile(unsigned slot,const char* name,const Scope& s,const L
 }
 bool rename_full_map_profile(unsigned slot,const char* name){
     auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r)return false;new(r) LayerRules{};
-    Scope s;MapProfileConfig c;bool legacy=false;char old[profile_name_capacity]{};
-    bool ok=load_full_map_profile(slot,old,s,*r,c,legacy)&&(legacy?save_map_profile(slot,name,s,*r):save_full_map_profile(slot,name,s,*r,c));std::free(r);return ok;
+    auto s=map_config_scratch<Scope>();auto c=map_config_scratch<MapProfileConfig>();bool legacy=false;char old[profile_name_capacity]{};
+    bool ok=s&&c&&load_full_map_profile(slot,old,*s,*r,*c,legacy)&&(legacy?save_map_profile(slot,name,*s,*r):save_full_map_profile(slot,name,*s,*r,*c));std::free(r);return ok;
 }
 bool save_map_profile(unsigned slot,const char* name,const Scope& scope,const LayerRules& rules){
     if(slot>=profile_limit||!valid_profile_name(name))return false;char key[12];profile_key(slot,key);return write_record(key,name,scope,rules);

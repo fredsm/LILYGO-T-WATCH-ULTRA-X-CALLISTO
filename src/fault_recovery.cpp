@@ -30,8 +30,8 @@ bool saved=true,booted=false,stable=false;
 uint32_t boot_at=0;
 std::atomic<uint32_t> blocked_low{0},blocked_high{0},blocked_ops{0},errors{0};
 std::atomic<bool> safe{false};
-const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index","gfr:maps/car-history","gfr:gps/assistance","gfr:gps/external"};
-const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder","Maps: car location history","GPS: Internet assistance","GPS: External provider"};
+const char* const op_refs[]={"gfr:maps/index","gfr:maps/overlays","gfr:maps/waypoints","gfr:maps/search-index","gfr:maps/car-history","gfr:gps/assistance","gfr:gps/external","gfr:maps/download"};
+const char* const op_names[]={"Maps: basemap index","Maps: saved overlays","Maps: waypoint layers","Maps: search index builder","Maps: car location history","GPS: Internet assistance","GPS: External provider","Maps: Download Map Data"};
 uint32_t hash(const char* s){uint32_t h=2166136261u;while(*s)h=(h^uint8_t(*s++))*16777619u;return h?h:1;}
 uint32_t checksum(){uint32_t h=2166136261u;auto* p=reinterpret_cast<const uint8_t*>(&state);for(size_t i=0;i<offsetof(State,checksum);++i)h=(h^p[i])*16777619u;return h;}
 bool core(const char* ref){
@@ -106,6 +106,7 @@ uint32_t suspect(const CrashReport& r){
         return 0;
     }
     if(active(r.ui)){
+        if(!strcmp(r.ui.tool,"tool:gps/map")&&!strcmp(r.ui.screen,"Download Map Data"))return hash(op_refs[7]);
         if(!strcmp(r.ui.tool,"tool:gps/status")&&!strcmp(r.ui.screen,"External GPS Provider"))return hash(op_refs[6]);
         const char* ref=catalog_ref(r.ui.tool);if(ref&&!core(ref))return hash(ref);
     }
@@ -134,10 +135,14 @@ void recovery_boot(bool abnormal,const CrashReport* report){
         // the next boot. Unknown early faults during Safe Mode also escalate.
         const bool startup=report&&!strcmp(report->ui.screen,"Startup");
         const bool was_safe=state.safe;
-        if(startup||state.early>=3)state.safe=1;
+        const bool fatal=report&&report->reason>=4&&report->reason<=7;
+        const uint32_t owner=fatal?suspect(*report):0;
+        // A panic in early boot with no attributable tool is already a
+        // startup failure, even if a screen load replaced the Startup label.
+        if(startup||state.early>=3||(fatal&&!owner&&elapsed<stable_ms))state.safe=1;
         if(was_safe&&(startup||elapsed<stable_ms))state.rescue=1;
         // Power loss and unknown resets cannot establish tool culpability.
-        if(report&&report->reason>=4&&report->reason<=7)strike(suspect(*report));
+        if(fatal)strike(owner);
         persist();
     }
     publish();

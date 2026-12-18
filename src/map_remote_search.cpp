@@ -98,11 +98,11 @@ bool valid_remote_search_config(const RemoteSearchConfig& c){
     return valid_map_service_endpoint(c.url,c.allow_http,c.auth);
 }
 bool load_remote_search_config(RemoteSearchConfig& c){
-    MapProfileConfig profile;if(load_active_profile_config(profile)){c=profile.remote_search;return true;}
+    auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){c=profile->remote_search;return true;}
     c=RemoteSearchConfig{};Preferences p;if(!p.begin("map-search",true))return false;bool ok=p.getBytesLength("provider")==sizeof(c)&&p.getBytes("provider",&c,sizeof(c))==sizeof(c)&&valid_remote_search_config(c);p.end();if(!ok)c=RemoteSearchConfig{};return ok;
 }
 bool save_remote_search_config(const RemoteSearchConfig& c){
-    if(!valid_remote_search_config(c))return false;MapProfileConfig profile;if(load_active_profile_config(profile)){profile.remote_search=c;return save_active_profile_config(profile);}
+    if(!valid_remote_search_config(c))return false;auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){profile->remote_search=c;return save_active_profile_config(*profile);}
     Preferences p;if(!p.begin("map-search",false))return false;bool ok=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();return ok;
 }
 bool remote_search_wanted(const RemoteSearchConfig& c,const SearchRequest& q,const SearchResults& r){

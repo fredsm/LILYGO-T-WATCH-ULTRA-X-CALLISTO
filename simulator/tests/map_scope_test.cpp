@@ -103,6 +103,15 @@ int main(){
     CHECK(collection_count(restored_scope)==2&&collection_selected(restored_scope,map_data_root)&&collection_selected(restored_scope,"/maps/mapsdata/Waypoints/Hike.csv"));
     CHECK(restored_scope.basemap==BasemapPreference::Hybrid&&layer_rule(restored,layer.path).opacity==60);
     MapProfileConfig active;CHECK(load_active_profile_config(active)&&active.zoom==1);
+    // Download settings use a PSRAM-backed profile buffer and save without
+    // losing collection overrides or other active profile fields.
+    auto scratch=map_config_scratch<MapProfileConfig>();CHECK(scratch&&load_active_profile_config(*scratch));
+    std::strcpy(scratch->download.url,"https://example.test/region.pmtiles");
+    std::strcpy(scratch->download.destination,"/maps/mapsdata/World/region.pmtiles");
+    CHECK(save_active_profile_config(*scratch)&&load_active_profile_config(active));
+    CHECK(active.zoom==1&&!std::strcmp(active.download.url,scratch->download.url));
+    CHECK(load_scope(restored_scope)&&collection_count(restored_scope)==2);
+    scratch.reset();
     CHECK(recover_map_collections(false,true)&&load_scope(restored_scope)&&collection_count(restored_scope)==1&&collection_selected(restored_scope,map_data_root));
     CHECK(recover_map_collections(true)&&load_scope(restored_scope)&&!collection_count(restored_scope));
     CHECK(load_active_profile_config(active)&&active.zoom==1&&map_profile_name(1,name,sizeof(name)));

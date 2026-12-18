@@ -57,7 +57,7 @@ void capture(uint32_t reason,bool abnormal){
         if(live.magic==magic&&memchr(live.build,0,sizeof(live.build))&&terminated(live.ui)&&terminated(live.storage)){
             memcpy(r.build,live.build,sizeof(r.build));r.ui=live.ui;r.storage=live.storage;
             // Legacy Maps guard remains for old, unclassified reports.
-            blocked=(is_maps(r.storage)||is_maps(r.ui))&&
+            blocked=(is_maps(r.storage)||(is_maps(r.ui)&&strcmp(r.ui.screen,"Download Map Data")))&&
                 strcmp(r.storage.screen,"Map index")&&strcmp(r.storage.screen,"Map overlays")&&strcmp(r.storage.screen,"Map waypoints")&&strcmp(r.storage.screen,"Map search builder")&&
                 strcmp(r.storage.stage,"Scan overlay collections")&&strcmp(r.storage.stage,"Load waypoint collections")&&
                 strcmp(r.storage.stage,"List saved waypoint groups")&&strcmp(r.storage.stage,"Read waypoint group");

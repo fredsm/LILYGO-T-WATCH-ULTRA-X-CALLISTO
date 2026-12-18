@@ -165,3 +165,25 @@ Test map tiles alone, then Tracks, then an empty Waypoints root; repeat with one
 saved group, a Vault-protected group and an active editing group. Use the new
 **Deselect Waypoints** recovery action if necessary without losing tracks or
 basemap choices. Verify ordinary standalone Default editing still works.
+
+
+### Download Map Data page and startup recovery
+
+A panic reported in Map Manager while opening Download Map Data showed idle
+storage and 1368 bytes of recorded UI stack headroom. The full profile and
+collection scratch records in the nested LVGL paths are now PSRAM-backed,
+including profile save/apply/details and provider settings. This is a
+stack-risk correction, not a confirmed backtrace diagnosis or hardware result.
+The Download page records entry and render checkpoints before loading
+preferences or constructing widgets. A specifically attributed page panic
+quarantines the download operation rather than the whole Maps tool.
+
+On a backed-up card, open the Download page repeatedly before configuring a
+URL (with and without mounted SD), edit then cancel fields, return to the Map
+Manager, and repeat after saving a valid test configuration. Confirm opening
+does not start a radio or initiate a transfer. Check profile details, apply,
+and provider edits; verify existing collection selections and file rules are
+preserved. Test an explicitly started transfer separately under the existing
+network and SD policies. Record UI stack headroom and crash history.
+If an early boot panic persists, capture the latest startup-stage breadcrumb
+and serial exception/backtrace. Do not repeatedly retry a quarantined page.

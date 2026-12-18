@@ -228,7 +228,7 @@ static void load_auto_recalculate(){
     if(p.begin("map-routing",true)){auto_recalculate=p.getBool("auto-recalc",false);p.end();}
 }
 static bool save_auto_recalculate(bool enabled){
-    maps::MapProfileConfig config;if(maps::load_active_profile_config(config)){config.auto_recalc=enabled;if(!maps::save_active_profile_config(config))return false;auto_recalculate=enabled;return true;}
+    auto config=maps::map_config_scratch<maps::MapProfileConfig>();if(!config)return false;if(maps::load_active_profile_config(*config)){config->auto_recalc=enabled;if(!maps::save_active_profile_config(*config))return false;auto_recalculate=enabled;return true;}
     Preferences p;if(!p.begin("map-routing",false))return false;
     bool ok=p.putBool("auto-recalc",enabled)==1;p.end();
     if(ok)auto_recalculate=enabled;return ok;
@@ -1810,14 +1810,14 @@ static void load_map_ui(){
         show_live_waypoints=layers.getBool("live-waypoints",true);show_tracks=layers.getBool("tracks",true);
         layers.end();
     }
-    maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",maps::valid_routing_graph_path(c.graph)?c.graph:"/maps/index/routing/region.rg2");return;}
+    auto config=maps::map_config_scratch<maps::MapProfileConfig>();if(config&&maps::load_active_profile_config(*config)){const auto& c=*config;show_zoom=c.zoom;show_coords=c.coords;show_zoom_level=c.level;show_search=c.search;show_destination=c.dest;show_recenter=c.recenter;double_tap=c.doubletap;follow_on_open=c.follow;auto_recalculate=c.auto_recalc;auto_recalculate_loaded=true;calculate_engine=c.engine;calculate_profile=maps::TravelProfile(c.travel);calculate_avoid=c.avoid;calculate_trails=c.trails;calculate_fallback=c.fallback;std::snprintf(calculate_graph,sizeof(calculate_graph),"%s",maps::valid_routing_graph_path(c.graph)?c.graph:"/maps/index/routing/region.rg2");return;}
     Preferences p;if(!p.begin("maps-ui",true))return;
     show_zoom=p.getBool("zoom",false);show_coords=p.getBool("coords",false);show_zoom_level=p.getBool("level",false);
     show_search=p.getBool("search",true);show_destination=p.getBool("dest",true);show_recenter=p.getBool("recenter",true);
     double_tap=p.getBool("doubletap",true);follow_on_open=p.getBool("follow",true);p.end();
 }
 static bool toggle_ui(bool& value,const char* key){
-    maps::MapProfileConfig c;if(maps::load_active_profile_config(c)){maps::map_profile_current(c);value=!value;maps::map_profile_current(c);if(maps::save_active_profile_config(c))return true;value=!value;return false;}
+    auto c=maps::map_config_scratch<maps::MapProfileConfig>();if(!c)return false;if(maps::load_active_profile_config(*c)){maps::map_profile_current(*c);value=!value;maps::map_profile_current(*c);if(maps::save_active_profile_config(*c))return true;value=!value;return false;}
     Preferences p;if(!p.begin("maps-ui",false))return false;
     bool ok=p.putBool(key,!value)==1;p.end();if(ok)value=!value;return ok;
 }

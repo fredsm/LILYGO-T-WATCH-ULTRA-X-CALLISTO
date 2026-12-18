@@ -267,9 +267,19 @@ int main(){
     CHECK(!recovery_operation_allowed(RecoveryOperation::MapWaypoints));
     CHECK(recovery_operation_allowed(RecoveryOperation::MapOverlays));
     CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
-    // Repeated unknown early resets lead to persistent Safe Mode.
+    // A download-page panic must isolate the operation, not the whole viewer.
+    fatal={};fatal.reason=4;fatal.ui.uptime_ms=45000;
+    strcpy(fatal.ui.tool,"tool:gps/map");strcpy(fatal.ui.screen,"Download Map Data");
+    strcpy(fatal.ui.stage,"Load download settings");
+    recovery_boot(true,&fatal);
+    CHECK(recovery_tool_allowed("tool:gps/map")&&!recovery_operation_allowed(RecoveryOperation::MapDownload));
+    CHECK(recovery_operation_allowed(RecoveryOperation::MapIndex));
+    CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
+    // An unattributed early panic may occur just after the boot splash.
+    // Go directly to Safe Mode, then rescue if safe startup fails too.
     fatal={};fatal.reason=4;fatal.ui.uptime_ms=1000;
-    recovery_boot(true,&fatal);recovery_boot(true,&fatal);recovery_boot(true,&fatal);
+    recovery_boot(true,&fatal);CHECK(recovery_safe_mode()&&!recovery_rescue_mode());
+    recovery_boot(true,&fatal);CHECK(recovery_rescue_mode());
     CHECK(recovery_safe_mode()&&recovery_tool_allowed("Diagnostics")&&!recovery_tool_allowed("Panel"));
     recovery_boot(false,nullptr);CHECK(recovery_safe_mode()&&recovery_exit_safe_mode());
     CHECK(!recovery_safe_mode()&&recovery_tool_allowed("Panel"));

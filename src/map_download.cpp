@@ -1,4 +1,5 @@
 #include "map_download.h"
+#include "fault_recovery.h"
 #include "map_online_config.h"
 #include "map_remote_archive.h"
 #include "map_library_index.h"
@@ -162,7 +163,7 @@ bool valid_download_request(const DownloadRequest& r){
     return valid_archive_path(r.destination)||suffix(r.destination,".gpx")||suffix(r.destination,".geojson")||suffix(r.destination,".kml");
 }
 bool map_download_start(const DownloadRequest& request){
-    if(!valid_download_request(request)||busy.load()||!storage_stats().accepting||!network_access_enabled()||!radio_mode_allows(RadioKind::Wifi)||radio_job_busy()||online_session_active())return false;
+    if(!recovery_operation_allowed(RecoveryOperation::MapDownload)||!valid_download_request(request)||busy.load()||!storage_stats().accepting||!network_access_enabled()||!radio_mode_allows(RadioKind::Wifi)||radio_job_busy()||online_session_active())return false;
 #ifdef TWATCH_SIMULATOR
     return false;
 #else

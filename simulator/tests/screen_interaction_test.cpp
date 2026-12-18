@@ -71,7 +71,15 @@ lv_obj_t* label(lv_obj_t* root,const char* text,bool exact=false){
  if(lv_obj_check_type(root,&lv_label_class)&&(exact?std::strcmp(lv_label_get_text(root),text)==0:std::strstr(lv_label_get_text(root),text)!=nullptr))return root;
  for(unsigned i=0;i<lv_obj_get_child_count(root);++i)if(auto* found=label(lv_obj_get_child(root,i),text,exact))return found;return nullptr;
 }
-bool click(const char* text){auto* l=label(lv_screen_active(),text,true);if(!l)l=label(lv_screen_active(),text);if(!l){std::fprintf(stderr,"Missing label: %s\n",text);return false;}lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);return true;}
+// Follow LVGL's foreground-first stacking order for interactions. A hidden
+// floating map control or a control behind a modal must not receive the click.
+lv_obj_t* action_label(lv_obj_t* root,const char* text,bool exact){
+ if(lv_obj_has_flag(root,LV_OBJ_FLAG_HIDDEN))return nullptr;
+ for(unsigned i=lv_obj_get_child_count(root);i>0;--i)if(auto* found=action_label(lv_obj_get_child(root,i-1),text,exact))return found;
+ if(lv_obj_check_type(root,&lv_label_class)&&(exact?std::strcmp(lv_label_get_text(root),text)==0:std::strstr(lv_label_get_text(root),text)!=nullptr))return root;
+ return nullptr;
+}
+bool click(const char* text){auto* l=action_label(lv_screen_active(),text,true);if(!l)l=action_label(lv_screen_active(),text,false);if(!l){std::fprintf(stderr,"Missing label: %s\n",text);return false;}lv_obj_send_event(lv_obj_get_parent(l),LV_EVENT_CLICKED,nullptr);return true;}
 bool open(const char* name){std::size_t n;auto* entries=sim::screens(n);sim::show_home();for(size_t i=0;i<n;++i)if(!std::strcmp(name,entries[i].name)){entries[i].show();pump();return true;}return false;}
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"Check failed at %d: %s\n",__LINE__,#x);return 1;}}while(0)
 }

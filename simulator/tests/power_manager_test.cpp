@@ -867,6 +867,9 @@ int main() {
     CHECK(power_back_button_down(millis()+1));power_back_button_up(millis()+2);
     CHECK(!power_is_asleep()&&!power_screen_off()&&pin_lock_unlock_screen_active());
     // Charging-only, including a full battery, permits retentive sleep.
+    // Idle blockers are recorded only with the display blank, as in the
+    // actual Smart Power admission path, not on the PIN entry screen.
+    screenoff();CHECK(power_screen_off());
     sim::hardware.watch.set_usb_power(true);
     sim::hardware.watch.set_charging(true);
     power_usb_connection_changed(true);

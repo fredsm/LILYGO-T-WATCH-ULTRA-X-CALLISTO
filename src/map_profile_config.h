@@ -3,7 +3,19 @@
 #include "map_delegated_route.h"
 #include "map_download.h"
 #include "map_remote_search.h"
+#include "storage_manager.h"
+#include <memory>
+#include <cstdlib>
+#include <new>
+#include <type_traits>
 namespace maps {
+// Large configuration records must not live in nested LVGL call frames.
+// storage_allocate is PSRAM-only on firmware; construction is in place.
+template<class T> auto map_config_scratch(){
+    static_assert(std::is_trivially_destructible<T>::value,"Scratch record must be free-compatible");
+    auto* p=storage_allocate(sizeof(T));
+    return std::unique_ptr<T,decltype(&std::free)>(p?new(p) T{}:nullptr,&std::free);
+}
 struct MapProfileConfig {
     uint32_t version=2;
     OnlineConfig online{};

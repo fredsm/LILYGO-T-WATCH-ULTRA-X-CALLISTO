@@ -76,7 +76,7 @@ bool load_online_provider(unsigned slot,OnlineConfig& c){
 }
 bool save_online_provider(unsigned slot,const OnlineConfig& c){
     if(slot>=online_provider_count||!valid_online_config(c))return false;
-    if(!slot){MapProfileConfig profile;if(load_active_profile_config(profile)){profile.online=c;return save_active_profile_config(profile);}}
+    if(!slot){auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){profile->online=c;return save_active_profile_config(*profile);}}
     Preferences p;if(!p.begin("map-online",false))return false;
     bool ok=p.putBytes(slot?"provider2":"config",&c,sizeof(c))==sizeof(c);p.end();return ok;
 }
