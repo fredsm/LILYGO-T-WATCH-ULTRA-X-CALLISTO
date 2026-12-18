@@ -13,7 +13,7 @@ F1 opens the debug screen catalog; click a screen button to inspect it.
 Mouse clicks act as touch. F4 returns directly to the watch face.
 Power button: click below the watch, or F2 (P when not editing).
 Back button: click below the watch, or F3 (B/Escape when not editing).
-Hold Back for 1.1 seconds to return to the watch face.
+Hold Back for 0.8 seconds to return to the watch face.
 Configure 4x4 favorite tool pages in Tools > Layout Manager > Configure home shortcuts.
 F5 toggles the simulated display; F6 opens the hardware simulation panel.
 Ctrl+Q or the window close button exits.

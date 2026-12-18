@@ -1,3 +1,4 @@
+#include "../../src/navigation_buttons.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/keyboard.hpp"
@@ -13,6 +14,7 @@
 #include <array>
 #include <cstring>
 #include <cstdio>
+static_assert(BACK_HOME_HOLD_MS==800,"Global Back hold must return Home after 800 ms");
 namespace {
 std::array<uint16_t,410*32> buffer{};
 void flush(lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);}

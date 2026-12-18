@@ -220,7 +220,7 @@ face on the next forward swipe. The opposite direction steps back through the
 same pages. Each title-free page fits 16 small tiles (4 columns × 4 rows).
 Additional pages are generated automatically; empty lists skip the favorites
 pages. The Power radio chain and Meshtastic gesture chain also wrap to the
-watch face at their forward endpoints. Hold physical Back for 1.1 seconds to
+watch face at their forward endpoints. Hold physical Back for 0.8 seconds to
 return home via normal exit handlers, without bypassing the PIN lock. An
 unlocked blank display consumes a short wake press as before; continuing to
 hold Back returns Home. The three-second deep-sleep wake remains unchanged.
