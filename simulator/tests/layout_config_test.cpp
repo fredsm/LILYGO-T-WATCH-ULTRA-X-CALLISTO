@@ -15,6 +15,7 @@
 #include "../../src/meshtastic.h"
 #include "../../src/subghz_manager.h"
 #include "../../src/shortcut_registry.h"
+#include "../../src/gps_tool_icons.h"
 #include "../../src/adsb_screen.h"
 #include "../../src/api_tools_screen.h"
 #include "../../src/gps_manager.h"
@@ -50,6 +51,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 namespace {
@@ -68,6 +70,21 @@ lv_obj_t* label(lv_obj_t* root,const char* value){
     for(unsigned i=0;i<lv_obj_get_child_count(root);++i)
         if(auto* o=label(lv_obj_get_child(root,i),value))return o;
     return nullptr;
+}
+constexpr ToolId gps_icons[]={ToolId::Gps,ToolId::GpsStatus,ToolId::Car,ToolId::Map,
+                            ToolId::Waypoints,ToolId::Track,ToolId::SavedPlaces};
+bool gps_icon_on_tile(lv_obj_t* caption,ToolId id,bool compact){
+    if(!caption)return false;
+    auto* tile=lv_obj_get_parent(caption);
+    const auto* expected=gps_tool_icon_descriptor(unsigned(id),compact);
+    if(!expected)return false;
+    for(unsigned i=0;i<lv_obj_get_child_count(tile);++i){
+        auto* child=lv_obj_get_child(tile,i);
+        if(lv_obj_check_type(child,&lv_image_class)&&lv_image_get_src(child)==expected)
+            return !lv_obj_has_flag(child,LV_OBJ_FLAG_CLICKABLE)&&
+                   lv_obj_get_style_image_recolor_opa(child,0)==LV_OPA_COVER;
+    }
+    return false;
 }
 lv_obj_t* textarea(lv_obj_t* root){
     if(lv_obj_check_type(root,&lv_textarea_class))return root;
@@ -89,6 +106,23 @@ constexpr const char* custom=
     "quick.actions=lock,settings\n";
 }
 int main(){
+    // Every GPS artwork has a unique, nonempty, native-size flash alpha mask.
+    for(bool compact : {false,true}){
+        for(unsigned i=0;i<sizeof(gps_icons)/sizeof(gps_icons[0]);++i){
+            auto* icon=gps_tool_icon_descriptor(unsigned(gps_icons[i]),compact);
+            const unsigned size=compact?36:64;
+            CHECK(icon&&icon->header.cf==LV_COLOR_FORMAT_A8&&icon->header.w==size&&
+                  icon->header.h==size&&icon->header.stride==size&&icon->data_size==size*size);
+            bool clear=false,opaque=false;
+            for(unsigned j=0;j<icon->data_size;++j){clear|=icon->data[j]==0;opaque|=icon->data[j]==255;}
+            CHECK(clear&&opaque);
+            for(unsigned j=0;j<i;++j){
+                auto* other=gps_tool_icon_descriptor(unsigned(gps_icons[j]),compact);
+                CHECK(memcmp(icon->data,other->data,icon->data_size)!=0);
+            }
+        }
+        CHECK(!gps_tool_icon_descriptor(unsigned(ToolId::Count),compact));
+    }
     // Ranking is deterministic, unique, bounded, and ignores unavailable tools.
     RecentToolsUsage<14> history;
     for(unsigned i=0;i<14;++i)history.record(i);
@@ -451,6 +485,12 @@ int main(){
     lv_obj_send_event(lv_obj_get_parent(manager_shortcut),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(tools_manager_is_active());
     CHECK(tools_manager_back()&&tool_shortcuts_active());pump();
+    CHECK(layout_set_shortcuts("GPS,tool:gps/status,tool:gps/car,tool:gps/map,tool:gps/waypoints,tool:gps/track,tool:gps/savedplaces")==LayoutResult::Ok);
+    sim::show_home();pump();CHECK(tool_shortcuts_show_first());pump();
+    for(unsigned i=0;i<sizeof(gps_icons)/sizeof(gps_icons[0]);++i){
+        auto id=gps_icons[i];
+        CHECK(gps_icon_on_tile(label(lv_screen_active(),tool_catalog_entry(unsigned(id))->label),id,true));
+    }
     CHECK(layout_set_shortcuts("tool:api/adsb, tool:gps/map, tool:gps/car")==LayoutResult::Ok);
     layout_load();CHECK(layout_config().shortcut_count==3);
     sim::show_home();pump();CHECK(tool_shortcuts_show_first());
@@ -474,13 +514,23 @@ int main(){
     CHECK(map_screen_gps_back()&&tool_folder_active());CHECK(!gps_manager_has_owner(GpsClient::Map));
     CHECK(tool_folder_back()&&tools_screen_is_active());
     tools_screen_show();pump();
-    auto* gps_root=label(lv_screen_active(),"GPS");CHECK(gps_root);
+    auto* gps_root=label(lv_screen_active(),"GPS");CHECK(gps_icon_on_tile(gps_root,ToolId::Gps,false));
     lv_obj_send_event(lv_obj_get_parent(gps_root),LV_EVENT_CLICKED,nullptr);pump();CHECK(tool_folder_active());
-    CHECK(label(lv_screen_active(),"GPS Status")&&label(lv_screen_active(),"Car Finder"));
+    for(unsigned i=1;i<sizeof(gps_icons)/sizeof(gps_icons[0]);++i){
+        auto id=gps_icons[i];
+        CHECK(gps_icon_on_tile(label(lv_screen_active(),tool_catalog_entry(unsigned(id))->label),id,true));
+    }
     auto* status_tile=label(lv_screen_active(),"GPS Status");
     lv_obj_send_event(lv_obj_get_parent(status_tile),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(gps_screen_is_active());sim::back_button_click();pump();CHECK(tool_folder_active());
     sim::back_button_click();pump();CHECK(tools_screen_is_active());
+    for(unsigned i=1;i<sizeof(gps_icons)/sizeof(gps_icons[0]);++i)recent_tools_note(unsigned(gps_icons[i]));
+    recent_tools_show();pump();CHECK(recent_tools_active());
+    for(unsigned i=1;i<sizeof(gps_icons)/sizeof(gps_icons[0]);++i){
+        auto id=gps_icons[i];
+        CHECK(gps_icon_on_tile(label(lv_screen_active(),tool_catalog_entry(unsigned(id))->label),id,true));
+    }
+    CHECK(recent_tools_back()&&tools_screen_is_active());pump();
     CHECK(tool_policy_protected("Bluetooth")&&!tool_policy_set("Bluetooth",false));
     CHECK(tool_catalog_open(ToolId::Bluetooth)&&bluetooth_screen_is_active());
     auto* bt_screen=lv_screen_active();

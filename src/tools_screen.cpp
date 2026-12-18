@@ -59,6 +59,7 @@
 #include "ble_pair_screen.h"
 #include "ble_spoof_screen.h"
 #include "tile_icons.h"
+#include "gps_tool_icons.h"
 #include "mifare_screen.h"
 #include "badusb_screen.h"
 #include "waterfall_screen.h"
@@ -1065,7 +1066,8 @@ void render_recent(){
             lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
             lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
             lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-            tool_art(tile,item.parent?item.parent:item.label,true);
+            if(gps_tool_icon_create(tile,item.id,true))tile_icons_passthrough(tile);
+            else tool_art(tile,item.parent?item.parent:item.label,true);
             lv_obj_add_event_cb(tile,[](lv_event_t* e){
                 recent_open(unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
             },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(item.id)));
@@ -1165,6 +1167,7 @@ bool cache_tile_art(lv_obj_t* tile,unsigned id,bool small){
 }
 void tool_art(lv_obj_t* tile,const char* name,bool small){
     const unsigned id=unsigned(layout_tool_id(name));
+    if(gps_tool_icon_create(tile,id,small))return;
     if(try_cached_art(tile,id,small))return;
     ArtScaleScope scale(small);
     const char* green_symbol=nullptr;
@@ -1295,7 +1298,8 @@ void render_favorites(unsigned page){
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-        tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,true);
+        if(entry.catalog>=0&&gps_tool_icon_create(tile,unsigned(entry.catalog),true))tile_icons_passthrough(tile);
+        else tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,true);
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index>=visible_favorites.size())return;

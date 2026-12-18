@@ -1,6 +1,7 @@
 #include "diagnostic_log.h"
 #include "screen_owner.h"
 #include "shortcut_registry.h"
+#include "gps_tool_icons.h"
 #include "layout_config.h"
 #include "tool_policy.h"
 #include "bluetooth_screen.h"
@@ -169,6 +170,7 @@ bool tool_folder_show(const char* parent){
         ++shown;
         auto* b=lv_button_create(folder);lv_obj_set_size(b,350,60);
         auto* l=lv_label_create(b);lv_label_set_text(l,e->label);lv_obj_center(l);
+        if(auto* icon=gps_tool_icon_create(b,i,true))lv_obj_align(icon,LV_ALIGN_LEFT_MID,8,0);
         lv_obj_add_event_cb(b,[](lv_event_t* ev){
             tool_catalog_open_from_folder(static_cast<ToolId>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(ev))));
             if(tool_folder_active()&&folder_status)lv_label_set_text(folder_status,"Tool busy or unavailable");
