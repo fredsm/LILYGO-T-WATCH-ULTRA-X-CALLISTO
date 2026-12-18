@@ -5,6 +5,7 @@
 #include "lora_radio_screen.h"
 #include "subghz_radio_screen.h"
 #include "tool_policy.h"
+#include "fault_recovery.h"
 #include "layout_config.h"
 #include "shortcut_registry.h"
 #include "car_screen.h"
@@ -171,10 +172,10 @@ bool tool_policy_configured_enabled(const char* ref){
     return true;
 }
 bool tool_policy_enabled(const char* ref){
-    if(!tool_policy_configured_enabled(ref))return false;
+    if(!tool_policy_configured_enabled(ref)||!recovery_tool_allowed(ref))return false;
     int i=builtin(ref);
     const auto* entry=i>=0?tool_catalog_entry(i):nullptr;
-    return !entry||!entry->parent||tool_policy_configured_enabled(entry->parent);
+    return !entry||!entry->parent||(tool_policy_configured_enabled(entry->parent)&&recovery_tool_allowed(entry->parent));
 }
 void tool_policy_load(){
     Preferences p;disabled.clear();

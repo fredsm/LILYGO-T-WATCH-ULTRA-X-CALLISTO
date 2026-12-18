@@ -1,4 +1,5 @@
 #include "diagnostic_log.h"
+#include "fault_recovery.h"
 #include "sd_folders.h"
 #include <cstdio>
 #include "memory_manager.h"
@@ -218,6 +219,7 @@ void write(unsigned source,Level level,Event event,uint32_t duration,uint8_t det
     Record r{b.seq,b.session,timestamp(),duration,uint8_t(source),detail_id,level,event};
     append(b,r);
     if(level<=Level::Error){
+        if(event!=Event::AbnormalBoot)recovery_note_error();
         auto& j=b.journal;
         if(j.count==Retained){
             memmove(j.rows,j.rows+1,(Retained-1)*sizeof(Record));

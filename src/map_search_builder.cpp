@@ -5,6 +5,9 @@
 #include "pmtiles_reader.h"
 #include "map_png_decoder.h"
 #include "storage_manager.h"
+#include "crash_history.h"
+#include "fault_recovery.h"
+#include "tool_policy.h"
 #include <Arduino.h>
 #include <SD.h>
 #include <algorithm>
@@ -178,7 +181,7 @@ void release_workspace(){std::free(workspace);workspace=nullptr;}
 void release_visible(){std::free(visible);visible=nullptr;}
 void report(const State& s,const char* message=""){auto& result=workspace->result;result={};result.phase=s.phase;result.tiles=s.tiles;result.records=s.records;result.postings=s.raw;std::snprintf(result.source,sizeof(result.source),"%s",s.source);if(s.source[0])destination(s.source,result.output,sizeof(result.output));std::snprintf(result.message,sizeof(result.message),"%s",message);if(s.phase==Phase::Sort||s.phase==Phase::Merge||s.phase==Phase::Encode){result.processed=s.pos;result.total=s.raw;}else if(s.phase==Phase::Assemble){uint32_t off[5];if(layout(s,off)){result.total=off[4];result.processed=s.copy;}}}
 bool fail(const State& s,const char* msg){report(s,msg);workspace->result.phase=Phase::Failed;return false;}
-bool work(const char*,const void* data,size_t n){if(n!=sizeof(Job)||!workspace)return false;auto& result=workspace->result;auto& source_validation=workspace->source_validation;auto& job=*static_cast<const Job*>(data);StorageAccess lease;if(!lease)return false;State s{};bool exists=load_state(s);if(job.action!=Action::Discard&&job.revision!=map_source_revision()){report(s,"Map files changed; resume explicitly.");result.phase=Phase::Paused;return true;}
+bool work(const char*,const void* data,size_t n){if(n!=sizeof(Job)||!workspace)return false;auto& result=workspace->result;auto& source_validation=workspace->source_validation;auto& job=*static_cast<const Job*>(data);crash_mark(CrashLane::Storage,"tool:gps/map","Map search builder","Search index step");StorageAccess lease;if(!lease)return false;State s{};bool exists=load_state(s);if(job.action!=Action::Discard&&job.revision!=map_source_revision()){report(s,"Map files changed; resume explicitly.");result.phase=Phase::Paused;return true;}
     if(job.action==Action::Discard){if(!exists)return fail(s,"No valid checkpoint; existing files retained.");if(!cleanup())return fail(s,"Unable to discard staged files.");result={};return true;}
     if(job.action==Action::Start){source_validation={};if(exists||reserved_exists())return fail(s,"Resume or discard existing build first.");std::snprintf(s.source,sizeof(s.source),"%s",job.source);char path[64];destination(s.source,path,sizeof(path));if(SD.exists(path))return fail(s,"Output already exists; no overwrite.");Archive a;pmtiles::Header h{};if(!a.open_path(s.source,&source_validation)||!inspect(a,h,s.identity))return fail(s,"Unsupported or unreadable vector archive.");s.size=a.size();s.cursor=base(h.max_zoom+1);a.close();if(!save_state(s))return fail(s,"Cannot save build checkpoint.");report(s);return true;}
     if(!exists)return fail(s,"No valid build checkpoint.");if(job.action==Action::Resume){source_validation={};Archive a;pmtiles::Header h{};uint32_t id=0;if(!a.open_path(s.source,&source_validation)||a.size()!=s.size||!inspect(a,h,id)||id!=s.identity)return fail(s,"Source changed; discard build and retry.");report(s);return true;}
@@ -189,7 +192,7 @@ void complete(bool ok){auto& result=workspace->result;if(!ok&&result.phase!=Phas
 bool submit(Action action,const char* source=nullptr){auto* job=static_cast<Job*>(storage_allocate(sizeof(Job)));if(!job)return false;new(job) Job{};job->action=action;job->revision=revision;if(source)std::snprintf(job->source,sizeof(job->source),"%s",source);workspace->result=*visible;workspace->retryable=false;done.store(false,std::memory_order_relaxed);pending=true;
     if(!storage_submit_owned_completion(search_index_root,job,sizeof(Job),work,generation,complete,StoragePriority::Background)){pending=false;return false;}return true;}
 bool begin(Action a,const char* path=nullptr){
-    if(pending||running)return false;auto storage=storage_stats();
+    if(pending||running||!tool_policy_enabled("tool:gps/map")||!recovery_operation_allowed(RecoveryOperation::MapSearchIndex))return false;auto storage=storage_stats();
     if(!storage.accepting||storage.usb_handover_pending||storage.upload_reserved)return false;
     const bool new_visible=!visible;
     if(new_visible){auto* p=storage_allocate(sizeof(SearchBuildProgress));if(!p)return false;visible=new(p) SearchBuildProgress{};}

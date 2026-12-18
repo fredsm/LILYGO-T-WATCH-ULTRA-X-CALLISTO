@@ -1,5 +1,6 @@
 #include "diagnostic_log.h"
 #include "screen_owner.h"
+#include "crash_history.h"
 #include "shortcut_registry.h"
 #include "gps_tool_icons.h"
 #include "layout_config.h"
@@ -111,7 +112,9 @@ bool tool_catalog_open(unsigned index){
     const uint32_t started=lv_tick_get();
     auto* before=lv_screen_active();
     if(catalog||shortcut||recent){tool_launch_set_origin(recent?ToolLaunchOrigin::Recent:shortcut?ToolLaunchOrigin::Shortcuts:ToolLaunchOrigin::Tools);launch_id=index;}
+    crash_mark(CrashLane::UI,tool_catalog_entry(index)->reference,tool_catalog_entry(index)->label,"Launch tool");
     actions[index]();
+    if(lv_screen_active()==before){auto owner=screen_owner_get(before);crash_mark(CrashLane::UI,owner.tool,owner.screen,"Ready");}
     if(lv_screen_active()!=before){
         CALLISTO_LOG(index, Info, Launch, lv_tick_get()-started);
         recent_tools_note(index);
@@ -126,7 +129,9 @@ bool tool_catalog_open_home_recent(unsigned index){
     if(!tool_catalog_available(index))return false;
     auto* before=lv_screen_active();
     tool_launch_set_origin(ToolLaunchOrigin::HomeRecent);launch_id=index;
+    crash_mark(CrashLane::UI,tool_catalog_entry(index)->reference,tool_catalog_entry(index)->label,"Launch tool");
     actions[index]();
+    if(lv_screen_active()==before){auto owner=screen_owner_get(before);crash_mark(CrashLane::UI,owner.tool,owner.screen,"Ready");}
     if(lv_screen_active()==before){tool_launch_clear();return false;}
     tool_launch_capture_root();return true;
 }
@@ -137,7 +142,10 @@ bool tool_catalog_open_from_folder(ToolId id){
     if(!entry||!entry->parent||!tool_policy_enabled(entry->reference))return false;
     if(!strcmp(entry->parent,"Time Tools"))time_child=true;
     const uint32_t started=lv_tick_get();
-    auto* before=lv_screen_active();actions[index]();
+    auto* before=lv_screen_active();
+    crash_mark(CrashLane::UI,entry->reference,entry->label,"Launch tool");
+    actions[index]();
+    if(lv_screen_active()==before){auto owner=screen_owner_get(before);crash_mark(CrashLane::UI,owner.tool,owner.screen,"Ready");}
     if(lv_screen_active()!=before){
         CALLISTO_LOG(index, Info, Launch, lv_tick_get()-started);
         recent_tools_note(index);

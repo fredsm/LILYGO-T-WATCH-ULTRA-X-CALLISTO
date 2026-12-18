@@ -1,5 +1,6 @@
 #include "../../src/diagnostic_log.h"
 #include "../../src/crash_history.h"
+#include "../../src/fault_recovery.h"
 #include "../../src/screen_owner.h"
 #include "../../src/diagnostics_manager.h"
 #include "../../src/diagnostics_screen.h"
@@ -114,6 +115,11 @@ int main(){
     CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     auto* crashes=find_label(lv_screen_active(),"Crash History");CHECK(crashes);lv_obj_send_event(lv_obj_get_parent(crashes),LV_EVENT_CLICKED,nullptr);
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));CHECK(find_label(lv_screen_active(),"Build index"));CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
+    auto* recovery_button=find_label(lv_screen_active(),"Recovery Manager");CHECK(recovery_button);
+    lv_obj_send_event(lv_obj_get_parent(recovery_button),LV_EVENT_CLICKED,nullptr);
+    CHECK(find_label(lv_screen_active(),"Maps: basemap index"));
+    CHECK(find_label(lv_screen_active(),"Retry this boot"));
+    CHECK(diagnostics_screen_back()&&diagnostics_screen_is_active());
     crash_maps_retry();CHECK(!crash_maps_blocked());CHECK(crash_history_clear());
     auto* title=find_label(lv_screen_active(),"SYSTEM DIAGNOSTICS");CHECK(title);
     auto* arrow=find_label(lv_screen_active(),LV_SYMBOL_LEFT);CHECK(arrow);
@@ -229,5 +235,60 @@ int main(){
     CHECK(finalState.count+finalState.overwritten+finalState.dropped==initial.count+1000);
     const unsigned recorded=diaglog::read(entries,Capacity);
     for(unsigned i=1;i<recorded;++i)CHECK(entries[i-1].seq>entries[i].seq);
+    // A Maps operation quarantine is durable, independent of crash history,
+    // and does not affect the standalone waypoint tool or other Maps layers.
+    recovery_boot(false,nullptr);
+    CHECK(recovery_count()==1&&!recovery_operation_allowed(RecoveryOperation::MapIndex));
+    CHECK(recovery_tool_allowed("tool:gps/map"));
+    RecoveryItem item{};CHECK(recovery_item(0,item)&&item.strikes==1);
+    CHECK(recovery_retry(item.key)&&recovery_operation_allowed(RecoveryOperation::MapIndex));
+    recovery_boot(false,nullptr);CHECK(!recovery_operation_allowed(RecoveryOperation::MapIndex));
+    CHECK(recovery_retry(item.key)&&recovery_confirm(item.key)&&recovery_count()==0);
+    CrashReport fatal{};fatal.reason=4;fatal.ui.uptime_ms=45000;
+    strcpy(fatal.ui.tool,"Panel");strcpy(fatal.ui.stage,"Request");
+    recovery_boot(true,&fatal);
+    CHECK(!tool_policy_enabled("Panel")&&tool_policy_configured_enabled("Panel"));
+    CHECK(recovery_tool_allowed("Diagnostics")&&recovery_tool_allowed("tool:gps/map"));
+    CHECK(recovery_item(0,item)&&!item.trial);
+    CHECK(recovery_retry(item.key)&&tool_policy_enabled("Panel"));
+    recovery_boot(true,&fatal);CHECK(recovery_item(0,item)&&item.strikes==2&&!item.trial);
+    CHECK(recovery_retry(item.key));sim_preferences_fail_gfr=true;
+    CHECK(!recovery_confirm(item.key)&&!tool_policy_enabled("Panel"));
+    sim_preferences_fail_gfr=false;recovery_boot(false,nullptr);
+    CHECK(recovery_retry(item.key)&&recovery_confirm(item.key));
+    strcpy(fatal.ui.tool,"tool:gps/map");strcpy(fatal.storage.tool,"tool:gps/map");
+    strcpy(fatal.storage.screen,"Map waypoints");strcpy(fatal.storage.stage,"Enumerate directory");
+    recovery_boot(true,&fatal);
+    CHECK(recovery_tool_allowed("tool:gps/map")&&recovery_tool_allowed("tool:gps/waypoints"));
+    CHECK(!recovery_operation_allowed(RecoveryOperation::MapWaypoints));
+    CHECK(recovery_operation_allowed(RecoveryOperation::MapOverlays));
+    CHECK(recovery_item(0,item)&&recovery_retry(item.key)&&recovery_confirm(item.key));
+    // Repeated unknown early resets lead to persistent Safe Mode.
+    fatal={};fatal.reason=4;fatal.ui.uptime_ms=1000;
+    recovery_boot(true,&fatal);recovery_boot(true,&fatal);recovery_boot(true,&fatal);
+    CHECK(recovery_safe_mode()&&recovery_tool_allowed("Diagnostics")&&!recovery_tool_allowed("Panel"));
+    recovery_boot(false,nullptr);CHECK(recovery_safe_mode()&&recovery_exit_safe_mode());
+    CHECK(!recovery_safe_mode()&&recovery_tool_allowed("Panel"));
+    // Recoverable diagnostics never quarantine a tool.
+    recovery_note_error();CHECK(recovery_error_count()==1&&recovery_count()==0);
+    fatal={};fatal.reason=9;fatal.ui.uptime_ms=45000;
+    strcpy(fatal.ui.tool,"Panel");strcpy(fatal.ui.stage,"Request");
+    recovery_boot(true,&fatal);
+    CHECK(recovery_count()==0&&recovery_tool_allowed("Panel"));
+    Preferences corrupt;CHECK(corrupt.begin("gfr",false));uint32_t bad=1;
+    CHECK(corrupt.putBytes("state",&bad,sizeof(bad))==sizeof(bad));corrupt.end();
+    recovery_boot(false,nullptr);CHECK(recovery_safe_mode()&&!recovery_saved());
+    CHECK(recovery_exit_safe_mode()&&recovery_saved());
+    fatal={};fatal.reason=4;fatal.ui.uptime_ms=55000;
+    strcpy(fatal.ui.tool,"Diagnostics");strcpy(fatal.ui.screen,"Startup");strcpy(fatal.ui.stage,"Load watch settings");
+    recovery_boot(true,&fatal);
+    CHECK(recovery_safe_mode()&&!recovery_rescue_mode());
+    recovery_boot(true,&fatal);
+    CHECK(recovery_safe_mode()&&recovery_rescue_mode());
+    recovery_boot(false,nullptr);CHECK(recovery_rescue_mode());
+    sim_preferences_fail_gfr=true;CHECK(!recovery_retry_startup()&&recovery_rescue_mode());
+    sim_preferences_fail_gfr=false;CHECK(recovery_retry_startup()&&!recovery_rescue_mode()&&recovery_safe_mode());
+    recovery_boot(false,nullptr);CHECK(!recovery_rescue_mode()&&recovery_safe_mode());
+    CHECK(recovery_exit_safe_mode());
     return 0;
 }

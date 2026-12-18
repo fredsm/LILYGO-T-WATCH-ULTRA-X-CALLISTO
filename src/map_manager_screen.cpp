@@ -1,4 +1,5 @@
 #include "crash_history.h"
+#include "fault_recovery.h"
 #include "screen_owner.h"
 #include "map_manager_screen.h"
 #include "map_dropdown_style.h"
@@ -105,7 +106,7 @@ void pack_request(PackAction action,const char* destination=nullptr);
 void open_pack(lv_event_t* e);
 bool work(const char*,const void* data,size_t size){
     if(size!=sizeof(Job))return false;
-    const auto& job=*static_cast<const Job*>(data);crash_mark(CrashLane::Storage,"tool:gps/map","Map Manager","Read collections / index");StorageAccess access;
+    const auto& job=*static_cast<const Job*>(data);crash_mark(CrashLane::Storage,"tool:gps/map",job.view==View::Indexes?"Map index":"Map Manager","Read collections / index");StorageAccess access;
     if(!access)return false;
     if(job.view==View::Folders)return job.folders&&list_folders(job.folder,job.page,*job.folders);
     if(job.view==View::Indexes){
@@ -152,6 +153,7 @@ void release_catalog(){
 }
 void request(){
     if(busy)return;loaded=false;
+    if((view==View::Indexes||applying_collections)&&!recovery_operation_allowed(RecoveryOperation::MapIndex)){applying_collections=false;message="Index quarantined. Use Diagnostics / Recovery Manager or Maps recovery.";render();return;}
     if(view==View::Indexes||applying_collections){release_index();auto* mem=storage_allocate(sizeof(IndexReport));if(!mem){message="Not enough memory for index report.";render();return;}index_report=new(mem) IndexReport{};}
     if(view==View::Layers)expanded_file=scoped_limit;
     if(view==View::Layers&&!catalog){

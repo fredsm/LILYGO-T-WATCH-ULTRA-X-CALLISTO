@@ -1,0 +1,29 @@
+#pragma once
+#include <stdint.h>
+struct CrashReport;
+
+// UI-owned recovery state; admission and error counters are safe to read from
+// workers. Never write flash or manipulate UI from a worker.
+enum class RecoveryOperation : uint8_t { MapIndex, MapOverlays, MapWaypoints, MapSearchIndex, Count };
+struct RecoveryItem {
+    uint32_t key;
+    const char* name;
+    uint8_t strikes;
+    bool trial;
+};
+void recovery_boot(bool abnormal,const CrashReport* report);
+void recovery_service();
+bool recovery_tool_allowed(const char* ref);
+bool recovery_operation_allowed(RecoveryOperation op);
+bool recovery_safe_mode();
+bool recovery_rescue_mode();
+bool recovery_retry_startup();
+bool recovery_saved();
+bool recovery_save();
+unsigned recovery_count();
+bool recovery_item(unsigned index,RecoveryItem& out);
+bool recovery_retry(uint32_t key);
+bool recovery_confirm(uint32_t key);
+bool recovery_exit_safe_mode();
+void recovery_note_error();
+uint32_t recovery_error_count();

@@ -1,6 +1,7 @@
 #include "track_logger.h"
 #include "gps_manager.h"
 #include "storage_manager.h"
+#include "crash_history.h"
 #include "memory_manager.h"
 #include "map_scope.h"
 #include "tool_policy.h"
@@ -111,6 +112,7 @@ bool finish(){
 bool work(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Job))return false;StorageAccess lease;if(!lease)return false;
     auto& j=*static_cast<const Job*>(payload);
+    crash_mark(CrashLane::Storage,"tool:gps/track","Track Logger","Recording journal");
     if(j.action==Action::Finish)return finish();
     if(j.action==Action::Sample)return SD.exists(journal)&&append(j.line);
     if(!storage_ensure_map_folders()||SD.exists(journal))return false;

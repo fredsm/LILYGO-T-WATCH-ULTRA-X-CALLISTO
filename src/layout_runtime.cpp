@@ -5,6 +5,8 @@
 #include "internal_flash_gate.h"
 #include "record_mirror.h"
 #include "layout_config.h"
+#include "fault_recovery.h"
+#include "crash_history.h"
 #include "memory_manager.h"
 #include "storage_manager.h"
 #include "power_manager.h"
@@ -412,12 +414,18 @@ bool layout_radio_step(bool forward){
         if(!forward)tools_screen_show();
         return true;
     }
-    if(wifi_radio_screen_is_active()){if(forward)gps_screen_show();else clock_screen_show();}
-    else if(gps_screen_is_active()){if(forward)lora_screen_show();else wifi_radio_screen_show();}
-    else if(lora_screen_is_active()){if(forward)bluetooth_screen_show();else gps_screen_show();}
-    else if(bluetooth_screen_is_active()){if(forward)nfc_screen_show();else lora_screen_show();}
-    else if(nfc_screen_is_active()){if(forward)clock_screen_show();else bluetooth_screen_show();}
-    else return false;
+    int pos=wifi_radio_screen_is_active()?0:gps_screen_is_active()?1:lora_screen_is_active()?2:
+        bluetooth_screen_is_active()?3:nfc_screen_is_active()?4:-1;
+    if(pos<0)return false;
+    static const char* const refs[]={"WiFi","GPS","LoRa Radio","Bluetooth","NFC"};
+    static void(*const open[])()={wifi_radio_screen_show,gps_screen_show,lora_screen_show,bluetooth_screen_show,nfc_screen_show};
+    int delta=forward?1:-1;
+    for(pos+=delta;pos>=0&&pos<5;pos+=delta){
+        if(!recovery_tool_allowed(refs[pos]))continue;
+        crash_mark(CrashLane::UI,refs[pos],refs[pos],"Launch radio page");
+        open[pos]();return true;
+    }
+    clock_screen_show();
     return true;
 }
 void layout_radio_gesture(lv_event_t* e){
@@ -444,7 +452,28 @@ void note_home_tool(HomeTarget target){
         default:break;
     }
 }
+const char* recovery_ref(HomeTarget target){
+    switch(target){
+        case HomeTarget::Time:return "Time Tools";
+        case HomeTarget::Meshtastic:return "Meshtastic";
+        case HomeTarget::Gps:return "GPS";
+        case HomeTarget::LoRa:return "LoRa Radio";
+        case HomeTarget::WifiRadio:return "WiFi";
+        case HomeTarget::Bluetooth:return "Bluetooth";
+        case HomeTarget::Nfc:return "NFC";
+        case HomeTarget::Calendar:return "tool:time/calendar";
+        case HomeTarget::Stopwatch:return "tool:time/stopwatch";
+        case HomeTarget::Timer:return "tool:time/timer";
+        case HomeTarget::Alarm:return "tool:time/alarm";
+        case HomeTarget::Diagnostics:return "Diagnostics";
+        case HomeTarget::TaskManager:return "Task Manager";
+        default:return nullptr;
+    }
+}
 void open_target(HomeTarget target,HomeInput input,bool custom){
+    const char* ref=recovery_ref(target);
+    if(ref&&!recovery_tool_allowed(ref))return;
+    if(ref)crash_mark(CrashLane::UI,ref,ref,"Launch Home target");
     // Power's radio chain and the original horizontal Time/Mesh stacks remain intact.
     // Tools is a launcher, not a launched child. Its show routine consumes
     // Home/Shortcuts origins as a return request, so setting Home before
@@ -489,7 +518,7 @@ bool open_stack(int index,int position,int direction){
 #ifdef TWATCH_ADDON_SDK
         if(id>=LAYOUT_STACK_ADDON_BASE){
             const auto& cfg=layout_config();const unsigned a=id-LAYOUT_STACK_ADDON_BASE;
-            if(a>=cfg.addon_count||!addon_manager_launch(cfg.addon_pool+cfg.addon_offsets[a]))continue;
+            if(a>=cfg.addon_count||!recovery_tool_allowed(cfg.addon_pool+cfg.addon_offsets[a])||!addon_manager_launch(cfg.addon_pool+cfg.addon_offsets[a]))continue;
             // Do not traverse away from an active SDK session before its own cleanup.
             layout_stack_reset();return true;
         }else
@@ -532,7 +561,7 @@ void layout_open_home(HomeInput input){
         return;
     }
 #ifdef TWATCH_ADDON_SDK
-    if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
+    if(current.addon_home[i]&&recovery_tool_allowed(current.addon_pool+current.addon_offsets[current.addon_home[i]-1])&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
 #endif
     // Upgrade the former factory Settings shortcut without invalidating the
     // explicit mappings in imported layouts, including Settings-only recovery.

@@ -1,4 +1,5 @@
 #include "crash_history.h"
+#include "fault_recovery.h"
 #include "diagnostic_log.h"
 #include "firmware_version.h"
 #include <Arduino.h>
@@ -55,11 +56,16 @@ void capture(uint32_t reason,bool abnormal){
         CrashReport r{};r.version=version;r.sequence=count?history[0].sequence+1:1;r.reason=reason;
         if(live.magic==magic&&memchr(live.build,0,sizeof(live.build))&&terminated(live.ui)&&terminated(live.storage)){
             memcpy(r.build,live.build,sizeof(r.build));r.ui=live.ui;r.storage=live.storage;
-            blocked=is_maps(r.storage)||is_maps(r.ui);
+            // Legacy Maps guard remains for old, unclassified reports.
+            blocked=(is_maps(r.storage)||is_maps(r.ui))&&
+                strcmp(r.storage.screen,"Map index")&&strcmp(r.storage.screen,"Map overlays")&&strcmp(r.storage.screen,"Map waypoints")&&strcmp(r.storage.screen,"Map search builder")&&
+                strcmp(r.storage.stage,"Scan overlay collections")&&strcmp(r.storage.stage,"Load waypoint collections")&&
+                strcmp(r.storage.stage,"List saved waypoint groups")&&strcmp(r.storage.stage,"Read waypoint group");
         }else snprintf(r.build,sizeof(r.build),"Unknown");
+        recovery_boot(true,&r);
         r.checksum=hash(r);saved=persist(r);if(history){if(count<crash_history_limit)++count;
         for(unsigned i=count-1;i>0;--i)history[i]=history[i-1];history[0]=r;}
-    }
+    }else recovery_boot(false,nullptr);
     memset(&live,0,sizeof(live));snprintf(live.build,sizeof(live.build),"%s",TWATCH_BUILD_ID);live.magic=magic;initialized=true;
 }
 CrashContext& lane(CrashLane l){return l==CrashLane::UI?live.ui:live.storage;}

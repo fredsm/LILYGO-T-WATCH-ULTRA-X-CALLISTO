@@ -1,5 +1,6 @@
 #include "diagnostic_log.h"
 #include "crash_history.h"
+#include "fault_recovery.h"
 #include "map_tile_loader.h"
 #include "map_png_decoder.h"
 #include "map_pmtiles_provider.h"
@@ -41,7 +42,7 @@ bool index_continue(){auto s=storage_stats();return index_revision==scope_revisi
 bool index_work(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(IndexJob))return false;
     const auto& job=*static_cast<const IndexJob*>(payload);
-    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Index start");
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map index","Index start");
     index_generation=job.generation;index_revision=job.revision;worker_scoped=false;worker_metadata=Metadata{};
     StorageAccess lease;if(!lease||job.revision!=scope_revision.load())return false;
     // An unconfigured collection is empty, never an implicit recursive scan.
@@ -301,7 +302,7 @@ void supersede_tile(){
 }
 bool request_scope_index(uint32_t generation){
     scope_index_maintenance();collect_index();
-    if(index_paused||index_pending||pending||release_index_requested)return false;
+    if(!recovery_operation_allowed(RecoveryOperation::MapIndex)||index_paused||index_pending||pending||release_index_requested)return false;
     if(index_ready&&published_generation==generation&&published_revision==scope_revision.load())return true;
     if(index_failed&&published_generation==generation&&published_revision==scope_revision.load())return false;
     auto* job=static_cast<IndexJob*>(storage_allocate(sizeof(IndexJob)));if(!job)return false;

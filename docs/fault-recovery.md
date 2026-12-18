@@ -1,0 +1,88 @@
+# Global Fault Recovery (GFR)
+
+The ESP32 resets into fresh firmware execution. CALLISTO does not restore the
+previous LVGL screen or resume the interrupted instruction. Durable settings,
+collections and journals can nevertheless trigger the same fault again when a
+tool is reopened, or when boot-time services initialize before Home. GFR preserves those files and settings while imposing a
+separate execution policy.
+
+## GFR-A–H
+
+- **A — Recoverable errors:** the existing diagnostic journal remains the
+  source of error details. GFR counts admitted error/fatal records in RAM
+  (excluding the abnormal-boot report itself). Ordinary failures do not cause
+  permanent quarantine or trigger restarts.
+- **B — Checkpoints:** reuse independent RTC UI and storage breadcrumbs.
+  Catalog launches record the target before initialization; storage jobs with
+  explicit identities identify their operation without filenames or content.
+- **C — Durable decisions:** a checksummed 588-byte NVS record (namespace
+  `gfr`, key `state`) stores a bounded set of stable reference hashes and
+  saturating suspected-reset counts. Crash History remains independent.
+- **D — Quarantine:** the existing effective tool policy gates catalog tools,
+  child tools and services that already honor it. The first attributed
+  panic/watchdog quarantines the suspected identity; no files/settings are
+  deleted. Independent Maps index, saved overlay, waypoint and search-index
+  operations have specific admission guards. Ambiguous shared jobs are not
+  attributed to unrelated UI tools. A tool named in the breadcrumb is a
+  suspect, not a proven source.
+- **E — Safe Mode:** three abnormal resets with less than 30 seconds of
+  recorded uptime enter a durable Safe Mode. An uninterrupted 30 seconds
+  clears the early-reset streak, not the quarantine. Safe startup skips
+  optional radio/add-on autostart and automatic SD mount. Existing SD
+  recovery quarantine is separate. Diagnostics, Task Manager, Memory Details,
+  Settings and Tools Manager remain available for recovery. Exit is explicit.
+  A confirmed startup-stage reset enters Safe Mode immediately, regardless
+  of recorded uptime. If a safe startup also fails, a persistent rescue flag
+  branches after basic board/display initialization and before SD, settings,
+  and normal tool/service initialization. The minimal Startup Recovery screen
+  waits for explicit Retry Safe Startup; it cannot bypass PIN protection or
+  start normal tools. The normal loop is not entered in rescue mode.
+- **F — Recovery Manager:** Diagnostics > Recovery Manager shows one
+  quarantined item at a time, its strike count, current trial state, and
+  logged error count. Retry grants access for the current boot only; it
+  does not launch or replay an operation. After testing, Mark stable removes
+  the entry persistently. A reset restores the guard. Clearing Crash History
+  does not clear quarantine. Invalid metadata enters Safe Mode; failed saves
+  are indicated and trial grants require a successful state save.
+- **G — Overhead and diagnostics:** reuse existing RAM, PSRAM, largest block,
+  UI/SD stack and reset cause reports. State and trial arrays plus atomic
+  admission masks use under 1 KiB of static RAM, no new task, no new
+  periodic scanning, no periodic flash log. Writes occur on abnormal boot,
+  a one-time stable streak reset, or explicit recovery actions.
+- **H — Regression:** simulator diagnostics tests cover persistent operation
+  quarantine, retry reset, successful confirmation, NVS write failure,
+  independent layers, root-tool effective vs configured policy, repeated
+  early resets, brownout non-attribution and invalid metadata.
+
+## Startup and settings isolation
+Boot checkpoints distinguish SD admission, Vault, layout, UI construction,
+settings, radio startup and first frame. Map UI creation is lazy in firmware
+and simulator; no map screen construction or map settings loading at boot.
+A 20-byte internal NVS fallback (watch-ui/fallback) retains the most recently
+saved/loaded clock-face presentation, brightness/dim and vibration settings.
+SD remains authoritative when its settings file is available; when absent or
+quarantined, these preferences can be restored without remounting. Settings
+never previously copied to NVS cannot be reconstructed without their SD file.
+The fallback excludes PIN, Vault, radio, screenshot and power/security policy.
+
+## Hardware checks
+
+1. Boot normally with no recovery entries; confirm Home/Lock, navigation,
+   radios and SD work unchanged.
+2. Confirm the prior waypoint crash fix. If it still panics, open Diagnostics
+   after reboot and verify the relevant Maps operation is quarantined while
+   unaffected tools remain accessible. Check the new Crash History evidence.
+3. Use Retry this boot, test the suspect manually, and confirm stable only
+   when it succeeds. If it panics again, confirm that the guard is restored.
+4. Confirm ordinary restart/deep sleep preserve quarantine, but do not
+   restart the previous screen. Verify clearing Crash History preserves GFR.
+5. Check immediate Safe Mode after a pre-Home fault, then persistent Startup Recovery if Safe Mode itself fails. Verify a manual retry is explicit and only retries Safe Mode. Check Safe Mode behavior with simulator fault injection first, then a
+   controlled hardware validation build. Do not deliberately create brownouts
+   or force repeated faults on a watch with important unsaved data.
+
+Limitations: a fatal CPU exception or watchdog reset cannot be safely caught
+and returned to a tool menu. GFR is a post-reset containment mechanism, not
+an RTOS process sandbox. Shared/unknown background faults without a reliable
+owner use the system-level early-reset guard. Add-ons and legacy direct
+entry points rely on the existing tool-policy admission checks; full
+per-operation attribution requires an explicit checkpoint in each worker.

@@ -2,6 +2,7 @@
 #include "map_scope.h"
 #include "storage_manager.h"
 #include "crash_history.h"
+#include "fault_recovery.h"
 #include <SD.h>
 #include <Preferences.h>
 #include <atomic>
@@ -30,7 +31,7 @@ bool work(const char*,const void* payload,size_t size){
     auto& job=*static_cast<const Job*>(payload);
     worker_revision=job.revision;worker_media=job.media;
     if(!scan_continue())return false;
-    crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Allocate overlay catalog");
+    crash_mark(CrashLane::Storage,"tool:gps/map","Map overlays","Allocate overlay catalog");
     auto* catalog=static_cast<ScopedCatalog*>(storage_allocate(sizeof(ScopedCatalog)));
     GpxData* data=nullptr;
     if(!catalog)return false;new(catalog) ScopedCatalog;
@@ -132,7 +133,7 @@ bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count)
     std::free(draft);return success;
 }
 bool overlay_request(uint32_t gen){
-    if(pending||overlay_recovery_paused())return false;
+    if(!recovery_operation_allowed(RecoveryOperation::MapOverlays)||pending||overlay_recovery_paused())return false;
     auto* mem=storage_allocate(sizeof(Job));if(!mem)return false;
     auto* job=new(mem) Job;if(!load_scope(job->scope)||!collection_count(job->scope)){std::free(job);return false;}
     job->revision=revision.load();job->media=gen;

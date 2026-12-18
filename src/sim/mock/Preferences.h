@@ -6,6 +6,7 @@
 // Session-only NVS for firmware settings. Never writes user data to disk.
 inline bool sim_preferences_fail_vault_anchor=false;
 inline bool sim_preferences_fail_diaglog=false;
+inline bool sim_preferences_fail_gfr=false;
 class Preferences {
     std::string ns;
     bool readonly=true;
@@ -16,7 +17,7 @@ public:
     String getString(const char* key,const char* fallback="")const{auto it=values.find(ns+"/"+key);return it==values.end()?String(fallback):String(it->second);}
     size_t getBytesLength(const char* key)const{auto it=values.find(ns+"/"+key);return it==values.end()?0:it->second.size();}
     size_t getBytes(const char* key,void* dest,size_t n)const{auto it=values.find(ns+"/"+key);if(it==values.end()||n<it->second.size())return 0;memcpy(dest,it->second.data(),it->second.size());return it->second.size();}
-    size_t putBytes(const char* key,const void* src,size_t n){if(readonly||ns.empty()||(ns=="diaglog"&&sim_preferences_fail_diaglog))return 0;values[ns+"/"+key]=std::string(static_cast<const char*>(src),n);return n;}
+    size_t putBytes(const char* key,const void* src,size_t n){if(readonly||ns.empty()||(ns=="diaglog"&&sim_preferences_fail_diaglog)||(ns=="gfr"&&sim_preferences_fail_gfr))return 0;values[ns+"/"+key]=std::string(static_cast<const char*>(src),n);return n;}
     bool isKey(const char* key)const{return values.count(ns+"/"+key)!=0;}
     bool remove(const char* key){return !readonly&&values.erase(ns+"/"+key)>0;}
     bool getBool(const char* key,bool fallback=false)const{

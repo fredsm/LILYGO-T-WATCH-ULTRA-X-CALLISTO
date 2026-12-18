@@ -11,6 +11,7 @@
 #include "lora_screen.h"
 #include "diagnostics_screen.h"
 #include "crash_history.h"
+#include "fault_recovery.h"
 #include "map_scope.h"
 #include "map_overlay_loader.h"
 #include "screen_owner.h"
@@ -57,7 +58,9 @@ lv_obj_t *trial_state=nullptr, *trial_action=nullptr, *trial_message=nullptr;
 lv_obj_t *trial_results[2]={};
 void render_crashes(bool confirm=false);
 void render_map_recovery(int mode=0);
-void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
+void render_recovery(unsigned page=0,int confirm=0);
+void show_recovery(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Recovery Manager");screen_owner_set(crash_screen,"Diagnostics","Recovery Manager");render_recovery();lv_screen_load(crash_screen);}
+void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");screen_owner_set(crash_screen,"Diagnostics","Crash History");render_crashes();lv_screen_load(crash_screen);}
 
 lv_obj_t* label(lv_obj_t* parent, const char* text, bool heading=false) {
     auto* obj=lv_label_create(parent);
@@ -545,6 +548,9 @@ void create() {
     auto* crashes=lv_button_create(body);lv_obj_set_size(crashes,lv_pct(100),44);
     auto* cl=lv_label_create(crashes);lv_label_set_text(cl,"Crash History");lv_obj_center(cl);
     lv_obj_add_event_cb(crashes,[](lv_event_t*){show_crashes();},LV_EVENT_CLICKED,nullptr);
+    auto* recovery=lv_button_create(body);lv_obj_set_size(recovery,lv_pct(100),44);
+    auto* rl=lv_label_create(recovery);lv_label_set_text(rl,"Recovery Manager");lv_obj_center(rl);
+    lv_obj_add_event_cb(recovery,[](lv_event_t*){show_recovery();},LV_EVENT_CLICKED,nullptr);
     auto* logs=lv_button_create(body);lv_obj_set_size(logs,lv_pct(100),44);
     auto* logs_label=lv_label_create(logs);lv_label_set_text(logs_label,"Tool logging");lv_obj_center(logs_label);
     lv_obj_add_event_cb(logs,[](lv_event_t*){show_logs();},LV_EVENT_CLICKED,nullptr);
@@ -599,7 +605,51 @@ bool diagnostics_screen_is_active(){return screen && lv_screen_active()==screen;
 bool diagnostics_screen_back(){if((motion_screen&&lv_screen_active()==motion_screen)||(log_screen&&lv_screen_active()==log_screen)||(crash_screen&&lv_screen_active()==crash_screen)){diagnostics_screen_show();return true;}if(!diagnostics_screen_is_active())return false;tools_screen_show();return true;}
 
 namespace {
+unsigned recovery_page=0;
+uint32_t recovery_key=0;
+void render_recovery(unsigned page,int confirm){
+    screen_owner_set(crash_screen,"Diagnostics","Recovery Manager");
+    lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
+    lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);
+    lv_obj_set_style_pad_hor(crash_screen,30,0);lv_obj_set_style_pad_row(crash_screen,10,0);
+    lv_obj_set_flex_flow(crash_screen,LV_FLEX_FLOW_COLUMN);
+    lv_obj_scroll_to_y(crash_screen,0,LV_ANIM_OFF);
+    auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),44);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
+    label(crash_screen,"RECOVERY MANAGER",true);
+    button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
+    const unsigned count=recovery_count();
+    recovery_page=count?(page<count?page:count-1):0;
+    RecoveryItem item{};recovery_key=recovery_item(recovery_page,item)?item.key:0;
+    if(confirm==1){
+        label(crash_screen,"Allow this suspected tool or operation for this boot? A reset restores its quarantine.");
+        button("Confirm retry",[](lv_event_t*){if(recovery_retry(recovery_key)){tools_screen_apply_layout();}render_recovery(recovery_page);});
+    }else if(confirm==2){
+        label(crash_screen,"Have you tested this operation successfully? Permanently clear its quarantine?");
+        button("Confirm stable",[](lv_event_t*){recovery_confirm(recovery_key);tools_screen_apply_layout();render_recovery(recovery_page);});
+    }else if(confirm==3){
+        label(crash_screen,"Exit Safe Mode? Suspected tools remain quarantined. Restart for normal automatic startup.");
+        button("Confirm exit",[](lv_event_t*){recovery_exit_safe_mode();tools_screen_apply_layout();render_recovery();});
+    }
+    if(confirm){button("Cancel",[](lv_event_t*){render_recovery(recovery_page);});return;}
+    label(crash_screen,recovery_safe_mode()?"Safe Mode: optional tools paused":"Normal mode");
+    if(!recovery_saved()){label(crash_screen,"Recovery flash state unavailable or invalid. Retry may be blocked.");button("Save recovery state",[](lv_event_t*){recovery_save();render_recovery(recovery_page);});}
+    char info[128];snprintf(info,sizeof(info),"Logged errors this boot: %lu\nQuarantined: %u",(unsigned long)recovery_error_count(),count);label(crash_screen,info);
+    if(recovery_safe_mode())button("Exit Safe Mode",[](lv_event_t*){render_recovery(recovery_page,3);});
+    if(recovery_key){
+        snprintf(info,sizeof(info),"%u / %u: %s",recovery_page+1,count,item.name);label(crash_screen,info,true);
+        snprintf(info,sizeof(info),"Suspected resets: %u\n%s",unsigned(item.strikes),item.trial?"Trial allowed for this boot":"Quarantined");label(crash_screen,info);
+        if(!recovery_safe_mode()){
+            if(item.trial)button("Mark stable",[](lv_event_t*){render_recovery(recovery_page,2);});
+            else if(recovery_saved())button("Retry this boot",[](lv_event_t*){render_recovery(recovery_page,1);});
+        }
+        if(recovery_page)button("Previous",[](lv_event_t*){render_recovery(recovery_page-1);});
+        if(recovery_page+1<count)button("Next",[](lv_event_t*){render_recovery(recovery_page+1);});
+    }else label(crash_screen,"No tools quarantined.");
+    label(crash_screen,"Settings and files are preserved. Last active operation is a clue, not proof of the fault.");
+    button("Crash History",[](lv_event_t*){render_crashes();});
+}
 void render_map_recovery(int mode){
+    screen_owner_set(crash_screen,"Diagnostics","Maps Recovery");
     lv_obj_clean(crash_screen);
     auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),48);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
     label(crash_screen,"MAPS RECOVERY",true);
@@ -623,11 +673,13 @@ void render_map_recovery(int mode){
     button("Back to Crash History",[](lv_event_t*){render_crashes();});
 }
 void render_crashes(bool confirm){
+    screen_owner_set(crash_screen,"Diagnostics","Crash History");
     lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
     lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);lv_obj_set_style_pad_hor(crash_screen,30,0);lv_obj_set_style_pad_row(crash_screen,12,0);
     lv_obj_set_flex_flow(crash_screen,LV_FLEX_FLOW_COLUMN);
     auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),44);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
     label(crash_screen,"CRASH HISTORY",true);button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
+    if(!confirm)button("Recovery Manager",[](lv_event_t*){render_recovery();});
     if(!confirm)button("Maps recovery",[](lv_event_t*){render_map_recovery();});
     if(!crash_history_saved())label(crash_screen,"Internal flash write failed; latest report may be RAM only.");
     if(confirm){label(crash_screen,"Delete all stored crash reports?");button("Confirm clear",[](lv_event_t*){crash_history_clear();render_crashes();});button("Cancel",[](lv_event_t*){render_crashes();});return;}

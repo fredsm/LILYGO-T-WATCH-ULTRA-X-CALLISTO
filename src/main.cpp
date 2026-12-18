@@ -147,6 +147,7 @@
 #include "phone_link.h"
 #include "mouse_hid.h"
 #include "boot_recovery.h"
+#include "fault_recovery.h"
 #include "handshake.h"
 #include "nfc_icon.h"
 
@@ -612,7 +613,7 @@ static void update_sd_indicator()
         }else if(storage_needs_remount()&&storage_idle()){
             sd_was_ready=mount_sd_once(false,false,true);
         }
-    }else if(storage_idle()){
+    }else if(!recovery_safe_mode()&&storage_idle()){
         sd_was_ready=mount_sd_once(false,false,storage_needs_remount());
     }
     lv_color_t color=storage_recovery_blocked()?lv_color_make(0xFF,0x66,0x33):
@@ -1493,13 +1494,52 @@ static bool navigation_edge_action(EdgeAction action){
 
 
 
+// Rescue is deliberately independent of the remainder of normal setup/loop.
+// No SD, optional tool screens, radio services or watch settings are started here.
+static bool rescue_boot=false;
+static void show_startup_rescue(lv_obj_t* root){
+    rescue_boot=true;
+    lv_obj_clean(root);
+    lv_obj_set_style_bg_color(root,lv_color_black(),0);
+    lv_obj_set_style_border_width(root,0,0);
+    lv_obj_set_style_pad_top(root,65,0);
+    lv_obj_set_style_pad_hor(root,34,0);
+    lv_obj_set_style_pad_row(root,16,0);
+    lv_obj_set_flex_flow(root,LV_FLEX_FLOW_COLUMN);
+    auto label=[&](const char* text,const lv_font_t* font){
+        auto* l=lv_label_create(root);lv_obj_set_width(l,lv_pct(100));
+        lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_font(l,font,0);
+        lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,text);return l;
+    };
+    label("STARTUP RECOVERY",&lv_font_montserrat_20);
+    label("Safe startup was interrupted. Automatic boot retries stopped.",&lv_font_montserrat_16);
+    CrashReport r{};
+    if(crash_history_read(0,r)){
+        char b[128];snprintf(b,sizeof(b),"%s\nLast startup stage: %s",crash_reason_name(r.reason),r.ui.stage);
+        // Only show fixed startup stage labels; do not expose protected tool data.
+        if(!strcmp(r.ui.screen,"Startup"))label(b,&lv_font_montserrat_16);
+        else label(crash_reason_name(r.reason),&lv_font_montserrat_16);
+    }
+    label("Settings and files are preserved.",&lv_font_montserrat_16);
+    auto* status=label("",&lv_font_montserrat_16);
+    auto* b=lv_button_create(root);lv_obj_set_size(b,lv_pct(100),52);
+    auto* l=lv_label_create(b);lv_label_set_text(l,"Retry Safe Startup");lv_obj_center(l);
+    lv_obj_add_event_cb(b,[](lv_event_t* e){
+        if(recovery_retry_startup())esp_restart();
+        else lv_label_set_text(static_cast<lv_obj_t*>(lv_event_get_user_data(e)),"Could not save recovery state.");
+    },LV_EVENT_CLICKED,status);
+    crash_mark(CrashLane::UI,"Diagnostics","Startup","Rescue screen");
+    lv_refr_now(NULL);
+}
 void setup()
 {
     diaglog::init();
     crash_boot_capture();
+    crash_mark(CrashLane::UI,"Diagnostics","Startup","Core initialization");
     boot_recovery_begin();
+    if(recovery_safe_mode())boot_recovery_flag()=true;
     boot_risk_capture();
-    storage_recovery_begin(boot_recovery_active());
+    storage_recovery_begin(boot_recovery_required(boot_cause()));
     encryption::init(); // Seed secure RNG before ADC/radio initialization.
     WiFi.persistent(false); // Do not store new station passwords in driver NVS.
     radio_manager_init();
@@ -1542,6 +1582,7 @@ void setup()
     spi_bus_init();
     // The vendor MSC setup exposes/formats FFat; keep internal layout
     // private. The SD-only USB reader is initialized separately below.
+    crash_stage(CrashLane::UI,"Board initialization");
     instance.begin(NO_INIT_FATFS | NO_HW_SD); // SD rail/mount owned by guarded mount below
     sx1262_power_boot_off();
     instance.powerControl(POWER_NFC, false); // ensure NFC is off on boot
@@ -1549,6 +1590,7 @@ void setup()
     Serial1.end();
     instance.powerControl(POWER_GPS,false);
     instance.powerControl(POWER_SPEAK,false); // chime owns later amplifier power
+    crash_stage(CrashLane::UI,"Display initialization");
     beginLvglHelper(instance);
     qspi_display_init();
 
@@ -1566,6 +1608,11 @@ void setup()
     // it's visible; the splash stays up through the rest of setup (screen
     // construction) and is swapped for the clock below, held to a minimum time.
     instance.setBrightness(DEVICE_MAX_BRIGHTNESS_LEVEL);
+    if(recovery_rescue_mode()){
+        auto* rescue=lv_obj_create(NULL);
+        screen_owner_set(rescue,"Diagnostics","Startup");
+        lv_scr_load(rescue);show_startup_rescue(rescue);return;
+    }
     lv_obj_t *boot_splash = lv_obj_create(NULL);
     screen_owner_set(boot_splash,"Diagnostics","Startup");
     lv_obj_set_style_bg_color(boot_splash, lv_color_black(), LV_PART_MAIN);
@@ -1579,27 +1626,33 @@ void setup()
     lv_scr_load(boot_splash);
     lv_refr_now(NULL);                       // paint now; no timer handler in setup yet
     uint32_t boot_splash_ms = millis();
+    crash_mark(CrashLane::UI,"Diagnostics","Startup","SD admission");
 
     // Register the USB Mass Storage interface and start the USB stack. Must run
     // after instance.begin() mounts the SD card; the card stays hidden from the
     // host until the USB SD screen mounts it.
-    if(storage_recovery_blocked()){
+    if(storage_recovery_blocked()||recovery_safe_mode()){
         storage_init(false);
         Serial.printf("[sd] recovery quarantine: %s\n",storage_recovery_reason());
     }else sd_was_ready=mount_sd_once(true);
+    crash_stage(CrashLane::UI,"Vault / ID storage");
     vault::init();idwallet::init_storage();
     storage_bind_lvgl();record_mirror::bind_images();
+    crash_stage(CrashLane::UI,"Tool policy / layout");
     tool_policy_load();
     layout_load();
     layout_remote_load();
+    crash_stage(CrashLane::UI,"USB SD initialization");
     usb_sd_init();
 
 
     // Load the saved alarm-clock configuration from the SD card (if present).
+    crash_stage(CrashLane::UI,"Alarm / weather settings");
     alarm_init();
     weather_init();     // restores last ambient reading from NVS (may be blank)
 
     // Build the clock screen
+    crash_stage(CrashLane::UI,"Watch face construction");
     clock_screen = lv_obj_create(NULL);
     lv_obj_set_style_bg_color(clock_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(clock_screen, 0, LV_PART_MAIN);
@@ -1981,12 +2034,14 @@ void setup()
     // Boot only navigation/service-coupled screens. Independent tools construct on first open.
     pin_lock_init(clock_screen);
     gps_screen_create();
+    crash_stage(CrashLane::UI,"Radio and navigation screens");
     lora_screen_create();
     nfc_screen_create();
     meshtastic_screen_create();
     send_message_screen_create();
-    map_screen_create();
+    // Maps is constructed only on explicit launch (including normal boot).
     configuration_screen_create();
+    crash_stage(CrashLane::UI,"Settings and tool launcher");
     settings_screen_create();
     layout_manager_screen_create();
     tools_screen_create();
@@ -1995,6 +2050,7 @@ void setup()
     bluetooth_screen_create();
     lora_radio_screen_create();
     subghz_radio_screen_create();
+    crash_stage(CrashLane::UI,"Optional tool screens");
     deauther_screen_create();
     arp_mitm_screen_create();
     ble_pair_screen_create();
@@ -2019,6 +2075,7 @@ void setup()
     if (onboarding_needed()) onboarding_screen_show();
     else                     lv_scr_load(clock_screen);
     lv_obj_del(boot_splash);
+    crash_mark(CrashLane::UI,"Diagnostics","Startup","Power and input initialization");
     s_last_activity_ms = millis();
 
     power_init();
@@ -2065,6 +2122,7 @@ void setup()
     // that it's mounted. Safe before LoRa is enabled - channels are
     // just data; meshtastic_set_active() reads from s_channels when
     // it starts transmitting.
+    crash_stage(CrashLane::UI,"Saved channels and status");
     meshtastic_load_channels_from_sd();
     realign_status_icons();
     layout_battery_indicators(); // seed packing so a boot-enabled alarm renders immediately
@@ -2087,6 +2145,7 @@ void setup()
 
     // Restore persisted settings from the SD card (if mounted and file exists).
     // Called after the default setBrightness so a saved brightness wins.
+    crash_stage(CrashLane::UI,"Load watch settings");
     settings_screen_load();
 
     // Restore Date & Time after the legacy SD settings have been read.
@@ -2095,6 +2154,7 @@ void setup()
 
     // Saved station access is brokered by WiFi Manager. Legacy /wifi.txt
     // is never automatically imported or allowed to override Vault policy.
+    crash_stage(CrashLane::UI,"Radio startup");
     radio_control_begin(boot_recovery_active());
     if(!boot_recovery_active() && radio_mode_allows(RadioKind::Wifi)){
         boot_risk_set(BootRisk::AutoWifi);
@@ -2103,6 +2163,7 @@ void setup()
     }
     else if(boot_recovery_active())Serial.println("[boot] Recovery: automatic WiFi and add-on startup skipped; manual controls available");
     power_note_activity(millis());
+    crash_stage(CrashLane::UI,"GPS and diagnostics startup");
     gps_service_init();
     i2c_bus_runtime(true);
     diagnostics_init();
@@ -2116,10 +2177,18 @@ void setup()
     static_assert(ARDUINO_RUNNING_CORE == watch_tasks::ui_core, "UI core changed");
 #endif
     watch_tasks::prioritize_ui();
+    crash_mark(CrashLane::UI,"Diagnostics","Startup","First home or onboarding frame");
+    lv_refr_now(NULL);
+    crash_mark(CrashLane::UI,"Diagnostics","Startup complete","Ready");
 }
 
 void loop()
 {
+    if(rescue_boot){
+        // Display/touch service only. No normal loop accessing uninitialized
+        // screens, power policy, storage, radios or add-on tasks.
+        qspi_display_service();lv_timer_handler();delay(10);return;
+    }
     qspi_display_service(); // reap without blocking, request repaint after late recovery
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
@@ -2135,6 +2204,7 @@ void loop()
     const bool check_schedule=maintenance.begin(millis(),grouping);
     api_client_tick(check_schedule);
     DIAG_RUN(Alarm, alarm_service_audio()); // PMU rail cleanup on UI, not I2S worker
+    recovery_service();
     diagnostics_ui_handler(); // UI heartbeat before legacy background calls
     edge_navigation_tick();
     pin_lock_enforce();

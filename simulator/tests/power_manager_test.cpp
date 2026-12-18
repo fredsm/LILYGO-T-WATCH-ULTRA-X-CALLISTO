@@ -210,7 +210,18 @@ int main() {
     settings_screen_load();CHECK(power_get_screenoff_timeout()==0);
     { auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("screenoff_timeout_idx=99\n"); }
     settings_screen_load();CHECK(power_get_screenoff_timeout()==60000);
+    // Preserve watch-face presentation when recovery isolates the SD.
+    {auto f=SD.open("/Settings/settings.txt",FILE_WRITE);f.print("show_secs=0\nscreenoff_timeout_idx=99\n");}
+    settings_screen_load();
     settings_screen_show();
+    auto* seconds=find_action(lv_screen_active(),"Display Seconds");
+    CHECK(seconds&&!lv_obj_has_state(seconds,LV_STATE_CHECKED));
+    // Simulate a fresh default widget while SD is unavailable.
+    lv_obj_add_state(seconds,LV_STATE_CHECKED);
+    storage_media_removed();
+    settings_screen_load();
+    CHECK(!lv_obj_has_state(seconds,LV_STATE_CHECKED));
+    storage_media_inserted();
     auto* dropdown=find_timer(lv_screen_active(),"Screen Off");
     auto* lock_dropdown=find_timer(lv_screen_active(),"Auto Lock");
     CHECK(lock_dropdown && lv_dropdown_get_selected(lock_dropdown)==0 && power_get_autolock_timeout()==300000);

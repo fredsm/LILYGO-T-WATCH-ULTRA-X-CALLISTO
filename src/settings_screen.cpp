@@ -13,6 +13,7 @@
 #include <Preferences.h>
 #include "storage_text.h"
 #include <time.h>
+#include <cstring>
 
 // Defined in main.cpp
 void main_loop_request_lvgl_priority(int cycles);
@@ -1088,9 +1089,34 @@ static void settings_text(StorageText& f){
     f.printf("motion_wake=%d\n",     lv_obj_has_state(motion_wake_switch, LV_STATE_CHECKED) ? 1 : 0);
     f.printf("screenshot=%d\n",      lv_obj_has_state(screenshot_switch,  LV_STATE_CHECKED) ? 1 : 0);
 }
+// A small internal fallback for presentation settings, not a second SD
+// owner. Keep PIN, Vault, radio, screenshot and power/security policies in
+// their existing storage paths. SD remains authoritative when readable.
+struct UiFallback {
+    uint32_t version,flags,brightness,dim_brightness,dim_index;
+};
+static UiFallback ui_fallback_value(){
+    uint32_t flags=0;
+    lv_obj_t* const switches[]={face_switch,hour_format_switch,ampm_switch,secs_switch,show_day_switch,show_date_switch,vibrate_switch};
+    for(unsigned i=0;i<sizeof(switches)/sizeof(*switches);++i)
+        if(lv_obj_has_state(switches[i],LV_STATE_CHECKED))flags|=1u<<i;
+    return {1,flags,uint32_t(s_brightness),uint32_t(s_dim_brightness),lv_dropdown_get_selected(dim_dropdown)};
+}
+static void save_ui_fallback(){
+    if(!settings_screen)return;
+    auto next=ui_fallback_value();
+    Preferences pref;if(!pref.begin("watch-ui",false))return;
+    UiFallback before{};
+    if(pref.getBytesLength("fallback")!=sizeof(before)||pref.getBytes("fallback",&before,sizeof(before))!=sizeof(before)||memcmp(&before,&next,sizeof(next))){
+        pref.putBytes("fallback",&next,sizeof(next));
+    }
+    pref.end();
+}
 static void settings_save_to_sd()
 {
-    if(g_loading||!storage_stats().accepting||usb_sd_is_running())return;
+    if(g_loading)return;
+    save_ui_fallback();
+    if(!storage_stats().accepting||usb_sd_is_running())return;
     StorageText f;settings_text(f);f.commit(SETTINGS_PATH,StorageMode::Replace);
 }
 void settings_backup_begin(){g_loading=true;}
@@ -1110,7 +1136,7 @@ bool settings_backup_end(){
     bool had=SD.exists(SETTINGS_PATH);
     if(had&&!SD.rename(SETTINGS_PATH,bak)){SD.remove(tmp);return false;}
     if(!SD.rename(tmp,SETTINGS_PATH)){if(had)SD.rename(bak,SETTINGS_PATH);SD.remove(tmp);return false;}
-    if(had)SD.remove(bak);return true;
+    if(had)SD.remove(bak);save_ui_fallback();return true;
 }
 
 // Helpers for the load() switch/dropdown application
@@ -1120,6 +1146,24 @@ static void apply_switch(lv_obj_t *sw, bool checked)
     else         lv_obj_clear_state(sw, LV_STATE_CHECKED);
 }
 
+static void restore_ui_fallback(){
+    Preferences pref;UiFallback data{};
+    if(!pref.begin("watch-ui",true))return;
+    const bool valid=pref.getBytesLength("fallback")==sizeof(data)&&pref.getBytes("fallback",&data,sizeof(data))==sizeof(data);
+    pref.end();
+    if(!valid||data.version!=1||data.flags>127||!data.brightness||data.brightness>DEVICE_MAX_BRIGHTNESS_LEVEL||
+        !data.dim_brightness||data.dim_brightness>DEVICE_MAX_BRIGHTNESS_LEVEL||
+        data.dim_index>=sizeof(DIM_TIMEOUT_MS)/sizeof(*DIM_TIMEOUT_MS))return;
+    // Apply via the same UI callbacks without triggering writes.
+    const bool was_loading=g_loading;g_loading=true;
+    lv_obj_t* const switches[]={face_switch,hour_format_switch,ampm_switch,secs_switch,show_day_switch,show_date_switch,vibrate_switch};
+    const lv_event_cb_t changes[]={on_face_changed,on_hour_format_changed,on_ampm_changed,on_secs_changed,on_show_day_changed,on_show_date_changed,on_vibrate_changed};
+    for(unsigned i=0;i<sizeof(switches)/sizeof(*switches);++i){apply_switch(switches[i],(data.flags&(1u<<i))!=0);changes[i](nullptr);}
+    lv_slider_set_value(brightness_slider,data.brightness,LV_ANIM_OFF);on_brightness_changed(nullptr);
+    lv_slider_set_value(dim_brightness_slider,data.dim_brightness,LV_ANIM_OFF);on_dim_brightness_changed(nullptr);
+    lv_dropdown_set_selected(dim_dropdown,data.dim_index);on_dim_timeout_changed(nullptr);
+    g_loading=was_loading;
+}
 void settings_screen_load()
 {
     // Power/security preferences live in internal NVS even without an SD card.
@@ -1148,9 +1192,9 @@ void settings_screen_load()
     power_set_screenoff_timeout(have_off?saved_off:POWER_DEFAULT_SCREENOFF_MS,millis());
     power_set_autolock_timeout(have_lock?saved_lock:POWER_DEFAULT_AUTOLOCK_MS,millis());
     refresh_idle_dropdowns();
+    restore_ui_fallback();
     StorageAccess sd_access;
-    if (!sd_access) { return; }
-    if (!instance.isCardReady()) return;
+    if (!sd_access||!instance.isCardReady()) return;
     // Recover the previous complete settings file if power was interrupted
     // between the two atomic directory renames during restore.
     if(!SD.exists(SETTINGS_PATH)&&SD.exists("/Settings/settings.restore.bak"))SD.rename("/Settings/settings.restore.bak",SETTINGS_PATH);
@@ -1244,6 +1288,7 @@ void settings_screen_load()
     f.close();
     refresh_idle_dropdowns();
     g_loading = false;
+    save_ui_fallback();
 }
 
 // ---- Screenshot toggle: public API ----------------------------------------

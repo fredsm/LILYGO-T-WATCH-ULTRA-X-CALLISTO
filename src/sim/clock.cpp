@@ -53,6 +53,7 @@
 #include "../i2c_bus_manager.h"
 #include "../storage_manager.h"
 #include "../crash_history.h"
+#include "../fault_recovery.h"
 #include "../map_tile_loader.h"
 #include "../mic_rec.h"
 #include "../portscan.h"
