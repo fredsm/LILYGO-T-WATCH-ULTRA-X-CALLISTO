@@ -11,9 +11,7 @@
 #include "map_search_screen.h"
 #include "map_saved_places_screen.h"
 #include "map_manager_screen.h"
-#ifdef TWATCH_SIMULATOR
 #include "tools_screen.h"
-#endif
 #include <Arduino.h>
 #include <array>
 #ifndef TWATCH_SIMULATOR
@@ -100,6 +98,7 @@ bool addon_sdk_detach(){
     return !one||addon_sdk_detach(*one->host);
 }
 void addon_sdk_power_hidden(bool locked){
+    recent_tools_cycle_addon_suspend();
     json_launch_cancel(); // only foreground launch cancellation
     for(auto& a:hosts)hide(a,locked);
 }
@@ -124,14 +123,24 @@ void addon_sdk_ui_tick(){
             if(a.host->publish(firmware_cached_samples(now,millis()))){a.published=true;a.last=now;}
         }
     }
+    recent_tools_cycle_addon_tick();
 }
-bool addon_sdk_handle_back(){
+bool addon_sdk_handle_back(bool physical_back){
     if(json_launch_back())return true;
     if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&addon_manager_screen_back())return true;
     if(power_screen_off()||power_screen_locked()||pin_lock_active())return false;
     for(auto& a:hosts)if(a.host&&a.host->foreground_active()&&!a.renderer->maps_handoff()){
         if(a.renderer->dismiss_keyboard())return true;
+        if(physical_back)recent_tools_cycle_addon_back();
         a.host->request_back();return true;
+    }
+    return false;
+}
+bool addon_sdk_request_home(){
+    if(power_screen_off()||power_screen_locked()||pin_lock_active())return false;
+    if(json_launch_back())return true;
+    for(auto& a:hosts)if(a.host&&a.host->foreground_active()&&!a.renderer->maps_handoff()){
+        a.host->request_exit();return true;
     }
     return false;
 }

@@ -454,6 +454,7 @@ void open_target(HomeTarget target,HomeInput input,bool custom){
     if(direct)tool_launch_set_origin(ToolLaunchOrigin::Home);
     switch(target){
         case HomeTarget::None:break;
+        case HomeTarget::RecentApps:recent_tools_cycle_start();break;
         case HomeTarget::Time:if(custom||input!=HomeInput::SwipeLeft||!tool_shortcuts_show_first())time_screen_show_from_clock();break;
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
         case HomeTarget::Tools:tools_screen_show();break;
@@ -533,6 +534,12 @@ void layout_open_home(HomeInput input){
 #ifdef TWATCH_ADDON_SDK
     if(current.addon_home[i]&&addon_manager_launch(current.addon_pool+current.addon_offsets[current.addon_home[i]-1]))return;
 #endif
+    // Upgrade the former factory Settings shortcut without invalidating the
+    // explicit mappings in imported layouts, including Settings-only recovery.
+    if(input==HomeInput::Back&&(current.home[i]==HomeTarget::RecentApps||
+       (current.home[i]==HomeTarget::Settings&&layout_settings_reachable_without_back(current)))){
+        recent_tools_cycle_start();return;
+    }
     auto* before=lv_screen_active();
     open_target(current.home[i],input,false);
     if(lv_screen_active()!=before&&!tool_shortcuts_active())note_home_tool(current.home[i]);

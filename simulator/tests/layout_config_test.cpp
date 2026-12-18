@@ -105,6 +105,12 @@ int main(){
     CHECK(layout_embedded_valid());
     auto c=layout_defaults();
     CHECK(c.home[0]==HomeTarget::Shortcuts&&c.home[5]==HomeTarget::WifiRadio);
+    CHECK(c.home[4]==HomeTarget::RecentApps&&layout_settings_reachable_without_back(c));
+    auto recent_config=c;
+    CHECK(!parse("home.swipe_down=none\nhome.back=recent_apps",recent_config));
+    CHECK(!parse("home.power.stack=recent_apps",recent_config));
+    CHECK(!parse("home.swipe_up=recent_apps",recent_config));
+    CHECK(parse("home.swipe_down=none\nhome.back=settings",recent_config)&&!layout_settings_reachable_without_back(recent_config));
     CHECK(c.stacks[0].configured&&c.stacks[0].count==2&&c.stacks[0].targets[0]==unsigned(HomeTarget::Shortcuts)&&c.stacks[0].targets[1]==unsigned(HomeTarget::Time));
     CHECK(c.stacks[1].configured&&c.stacks[1].count==1&&c.stacks[2].configured&&c.stacks[2].count==5);
     auto stacks=c;

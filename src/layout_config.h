@@ -22,7 +22,7 @@ enum class LayoutResult:uint8_t { Ok, NoSd, MissingFile, InvalidFile, FlashUnava
 
 enum class HomeTarget:uint8_t {
     None, Time, Meshtastic, Tools, QuickControls, Settings, Gps, LoRa,
-    WifiRadio, Bluetooth, Nfc, Calendar, Stopwatch, Timer, Alarm, Diagnostics, TaskManager, Shortcuts
+    WifiRadio, Bluetooth, Nfc, Calendar, Stopwatch, Timer, Alarm, Diagnostics, TaskManager, Shortcuts, RecentApps
 };
 constexpr unsigned LAYOUT_TOOL_COUNT=TOOL_ROOT_COUNT;
 constexpr unsigned LAYOUT_CONTROL_COUNT=6;
@@ -37,7 +37,7 @@ constexpr unsigned LAYOUT_SHORTCUT_COUNT=LAYOUT_TOOLS_MANAGER_SHORTCUT+1;
 static_assert(LAYOUT_SHORTCUT_COUNT<=255,"Shortcut IDs must fit in uint8_t");
 inline bool layout_is_child(unsigned id){return id>=LAYOUT_CHILD_BASE&&id<LAYOUT_TOOLS_MANAGER_SHORTCUT;}
 constexpr unsigned LAYOUT_STACK_MAX=16;
-constexpr unsigned LAYOUT_STACK_ADDON_BASE=unsigned(HomeTarget::Shortcuts)+1;
+constexpr unsigned LAYOUT_STACK_ADDON_BASE=unsigned(HomeTarget::RecentApps)+1;
 struct HomeStack { bool configured; uint8_t count; uint8_t targets[LAYOUT_STACK_MAX]; };
 inline int layout_stack_index(HomeInput input){
     return input==HomeInput::SwipeLeft?0:input==HomeInput::SwipeRight?1:input==HomeInput::Power?2:-1;
@@ -59,6 +59,7 @@ struct LayoutConfig {
     uint8_t controls[LAYOUT_CONTROL_COUNT], control_count;
     uint8_t actions[LAYOUT_ACTION_COUNT], action_count;
 };
+bool layout_settings_reachable_without_back(const LayoutConfig& config);
 LayoutConfig layout_defaults();
 const LayoutConfig& layout_default_config(); // immutable default or flash emergency layout
 bool layout_prepare(); // UI owner: reserve live config before an apply transaction

@@ -90,18 +90,19 @@ void tool_launch_set_origin(ToolLaunchOrigin origin){tool_launch_clear();launch_
 void tool_launch_capture_root(){launch_root=lv_screen_active();}
 bool tool_launch_return_to_origin(){
     const auto origin=launch_origin;
-    if(origin!=ToolLaunchOrigin::Shortcuts&&origin!=ToolLaunchOrigin::Home&&origin!=ToolLaunchOrigin::Recent)return false;
+    if(origin!=ToolLaunchOrigin::Shortcuts&&origin!=ToolLaunchOrigin::Home&&origin!=ToolLaunchOrigin::Recent&&origin!=ToolLaunchOrigin::HomeRecent)return false;
     tool_launch_clear();
     if(origin==ToolLaunchOrigin::Shortcuts&&tool_shortcuts_resume())return true;
     if(origin==ToolLaunchOrigin::Recent){recent_tools_resume();return true;}
     clock_screen_show();return true;
 }
 bool tool_launch_direct_child(const char* parent){
-    if((launch_origin!=ToolLaunchOrigin::Shortcuts&&launch_origin!=ToolLaunchOrigin::Recent)||launch_root!=lv_screen_active())return false;
+    if((launch_origin!=ToolLaunchOrigin::Shortcuts&&launch_origin!=ToolLaunchOrigin::Recent&&launch_origin!=ToolLaunchOrigin::HomeRecent)||launch_root!=lv_screen_active())return false;
     const auto* entry=tool_catalog_entry(launch_id);
     return entry&&entry->parent&&!strcmp(entry->parent,parent);
 }
-bool tool_launch_home_root(){return launch_origin==ToolLaunchOrigin::Home&&launch_root==lv_screen_active();}
+bool tool_launch_home_root(){return (launch_origin==ToolLaunchOrigin::Home||launch_origin==ToolLaunchOrigin::HomeRecent)&&launch_root==lv_screen_active();}
+bool tool_launch_home_recent(){return launch_origin==ToolLaunchOrigin::HomeRecent;}
 bool tool_launch_time_child(){return time_child;}
 bool tool_catalog_open(unsigned index){
     if(!tool_catalog_available(index))return false;
@@ -119,6 +120,14 @@ bool tool_catalog_open(unsigned index){
         else tool_launch_clear();
     }
     return true;
+}
+bool tool_catalog_open_home_recent(unsigned index){
+    if(!tool_catalog_available(index))return false;
+    auto* before=lv_screen_active();
+    tool_launch_set_origin(ToolLaunchOrigin::HomeRecent);launch_id=index;
+    actions[index]();
+    if(lv_screen_active()==before){tool_launch_clear();return false;}
+    tool_launch_capture_root();return true;
 }
 bool tool_catalog_open(ToolId id){return tool_catalog_open(static_cast<unsigned>(id));}
 bool tool_catalog_open_from_folder(ToolId id){

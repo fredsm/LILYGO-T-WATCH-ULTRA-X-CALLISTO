@@ -14,7 +14,8 @@ bool addon_sdk_detach(); // manager must first stop and join dispatcher/worker
 uint64_t addon_sdk_monotonic_ms();
 void addon_sdk_ui_tick();
 void addon_sdk_power_hidden(bool locked);
-bool addon_sdk_handle_back();
+bool addon_sdk_handle_back(bool physical_back=false);
+bool addon_sdk_request_home();
 bool addon_sdk_sleep_blocked();
 bool addon_sdk_shutdown_poll();
 

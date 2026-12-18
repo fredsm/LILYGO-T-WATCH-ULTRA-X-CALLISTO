@@ -2007,12 +2007,13 @@ static void open_new_waypoint_group(){
     auto* keyboard=watch_keyboard_create(map_modal,KeyboardProfile::Standard);lv_obj_add_event_cb(waypoint_field,[](lv_event_t* e){watch_keyboard_show(static_cast<lv_obj_t*>(lv_event_get_user_data(e)),waypoint_field);},LV_EVENT_FOCUSED,keyboard);
     lv_obj_add_event_cb(keyboard,[](lv_event_t* e){watch_keyboard_hide(static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_READY,nullptr);lv_obj_add_event_cb(keyboard,[](lv_event_t* e){watch_keyboard_hide(static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_CANCEL,nullptr);
 }
-static waypoints::Page waypoint_group_list;
 static void open_waypoint_groups(){
     modal_begin("SAVE WAYPOINT TO");modal_row("+ New group",[](lv_event_t*){open_new_waypoint_group();});
-    auto rc=waypoints::list(waypoint_group_page,waypoint_group_list);if(rc!=vault::Result::Ok)modal_label(vault::text(rc));
-    for(unsigned i=0;i<waypoint_group_list.count;++i)modal_row(waypoint_group_list.names[i],[](lv_event_t* e){auto* label=lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(e)),0);snprintf(waypoint_group,sizeof(waypoint_group),"%s",lv_label_get_text(label));open_waypoint_session();});
-    if(waypoint_group_page)modal_row("Previous page",[](lv_event_t*){--waypoint_group_page;open_waypoint_groups();});if(waypoint_group_list.more)modal_row("Next page",[](lv_event_t*){++waypoint_group_page;open_waypoint_groups();});
+    auto* list=waypoints::allocate_page();
+    const auto rc=list?waypoints::list(waypoint_group_page,*list):vault::Result::Limit;if(rc!=vault::Result::Ok)modal_label(vault::text(rc));
+    if(rc==vault::Result::Ok)for(unsigned i=0;i<list->count;++i)modal_row(list->names[i],[](lv_event_t* e){auto* label=lv_obj_get_child(static_cast<lv_obj_t*>(lv_event_get_target(e)),0);snprintf(waypoint_group,sizeof(waypoint_group),"%s",lv_label_get_text(label));open_waypoint_session();});
+    if(waypoint_group_page)modal_row("Previous page",[](lv_event_t*){--waypoint_group_page;open_waypoint_groups();});if(rc==vault::Result::Ok&&list->more)modal_row("Next page",[](lv_event_t*){++waypoint_group_page;open_waypoint_groups();});
+    waypoints::release_page(list);
     modal_row("Cancel",[](lv_event_t*){open_location_actions(waypoint_save_location);});
 }
 static void open_waypoint_save(map_geometry::Coordinate c){waypoint_save_location=c;if(waypoints::repeat()){strcpy(waypoint_group,waypoints::active());waypoint_repeat=true;open_waypoint_name();}else {waypoint_group_page=0;open_waypoint_groups();}}

@@ -1,6 +1,7 @@
 #include "../../src/task_policy.h"
 #include "json_session.h"
 #include "tool_policy.h"
+#include "tools_screen.h"
 #include "manager_service.h"
 #include "manager_screen.h"
 #include "platform_hooks.h"
@@ -45,7 +46,7 @@ struct Session {
         return false;
     }
     twatch::sdk::Transport transport{[this](const auto& id,const auto& a){return endpoint(id,a);}};
-    twatch::sdk::LvglRenderer renderer{transport,clock_screen_show};
+    twatch::sdk::LvglRenderer renderer{transport,[](){recent_tools_cycle_addon_returned();clock_screen_show();}};
     twatch::sdk::MapsQueryBridge maps_queries{transport.runtime};
     ui::Engine engine{transport};
     lv_obj_t* start_screen=nullptr;

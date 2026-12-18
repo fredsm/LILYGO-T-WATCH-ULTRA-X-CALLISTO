@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 extern void clock_screen_show();
+extern "C" const lv_font_t lv_font_montserrat_clock_96;
 extern void clock_screen_set_analog_face(bool);
 extern void clock_screen_set_12h(bool);
 extern void clock_screen_set_show_ampm(bool);
@@ -79,7 +80,7 @@ int main(){
     if(lv_obj_check_type(child,&lv_spangroup_class))digits=child;
     if(lv_obj_check_type(child,&lv_label_class)&&(!strcmp(lv_label_get_text(child),"AM")||!strcmp(lv_label_get_text(child),"PM")))period=child;
  }
- if(!digits||!period||lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN)||lv_obj_get_style_text_font(period,LV_PART_MAIN)!=&lv_font_montserrat_20)return 20;
+ if(!digits||!period||lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN)||lv_obj_get_style_text_font(period,LV_PART_MAIN)!=&lv_font_montserrat_24)return 20;
  const char* rest=lv_span_get_text(lv_spangroup_get_child(digits,2));
  if(strstr(rest,"AM")||strstr(rest,"PM")||lv_spangroup_get_align(digits)!=LV_TEXT_ALIGN_CENTER)return 21;
  lv_area_t digit_bounds,period_bounds;lv_obj_get_coords(digits,&digit_bounds);lv_obj_get_coords(period,&period_bounds);
@@ -87,6 +88,12 @@ int main(){
  clock_screen_set_show_ampm(false);pump();if(!lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN))return 23;
  clock_screen_set_show_ampm(true);clock_screen_set_show_secs(false);pump();
  if(lv_obj_has_flag(period,LV_OBJ_FLAG_HIDDEN)||strlen(lv_span_get_text(lv_spangroup_get_child(digits,2)))!=2)return 24;
+ lv_point_t old_ref{},new_ref{};
+ lv_text_get_size(&old_ref,"00:00 PM",&lv_font_montserrat_clock_96,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+ lv_text_get_size(&new_ref,"00:00",&lv_font_montserrat_clock_96,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+ const int old_scale=LV_SCALE_NONE*((410-32)*74/100)/old_ref.x;
+ const int enlarged=lv_obj_get_style_transform_scale_x(digits,LV_PART_MAIN);
+ if(enlarged<=old_scale||new_ref.x*enlarged/LV_SCALE_NONE+2*(8+44)>410-32)return 25;
  clock_screen_set_show_secs(true);
  struct tm now{};clock_screen_get_local_time(&now);
  char both[64],day[32],date[32];

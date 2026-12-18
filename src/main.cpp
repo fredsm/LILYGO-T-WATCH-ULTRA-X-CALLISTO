@@ -8,6 +8,7 @@
 #include "lora_radio_screen.h"
 #include "task_policy.h"
 #include "edge_navigation.h"
+#include "navigation_buttons.h"
 #include "panel_screen_share.h"
 #ifdef TWATCH_ADDON_SDK
 #include "platform_hooks.h"
@@ -1173,6 +1174,14 @@ static void resize_clock_text()
     int scale = (LV_SCALE_NONE * usable_w) / natural_w;
     if (scale < CLOCK_TEXT_MIN_SCALE) scale = CLOCK_TEXT_MIN_SCALE;
     if (scale > CLOCK_TEXT_MAX_SCALE) scale = CLOCK_TEXT_MAX_SCALE;
+    // Increase the rendered digit height by approximately 8 px (two 4 px
+    // font steps), while reserving the independent 24 px period label.
+    scale += 8 * LV_SCALE_NONE / 96;
+    lv_point_t digits_size{};
+    lv_text_get_size(&digits_size,clock_show_secs?"00:00:00":"00:00",&lv_font_montserrat_clock_96,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
+    const int digit_budget=screen_w-2*CLOCK_TEXT_PAD_X-(clock_12h&&clock_show_ampm?2*(8+44):0);
+    if(digits_size.x>0&&digit_budget>0){const int limit=LV_SCALE_NONE*digit_budget/digits_size.x;if(scale>limit)scale=limit;}
+    if(scale>CLOCK_TEXT_MAX_SCALE)scale=CLOCK_TEXT_MAX_SCALE;
     clock_text_scale = scale;
 
     // Centre-pivot the transform so the visible centre doesn't drift —
@@ -1231,7 +1240,7 @@ static void update_clock()
             char digits[24];snprintf(digits,sizeof(digits),"%s:%s",hours_buf,rest_buf);
             lv_point_t size{};lv_text_get_size(&size,digits,&lv_font_montserrat_clock_96,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
             const int right=(size.x*clock_text_scale)/(2*LV_SCALE_NONE);
-            lv_obj_align(ampm_label,LV_ALIGN_CENTER,right+8+20,48);
+            lv_obj_align(ampm_label,LV_ALIGN_CENTER,right+8+22,48);
             lv_obj_clear_flag(ampm_label,LV_OBJ_FLAG_HIDDEN);
         }else lv_obj_add_flag(ampm_label,LV_OBJ_FLAG_HIDDEN);
     }
@@ -1321,14 +1330,14 @@ static void navigation_forward_step(){
     else if (settings_screen_is_active() || quick_controls_screen_is_active())
         clock_screen_show();
 }
-static void navigation_back_step(){
+static void navigation_back_normal(){
     if(quick_controls_dismiss())return;
     if(task_manager_cancel_confirmation())return;
     if(onboarding_screen_is_active())return;
     if(settings_power_back())return;
     if(layout_stack_step(false))return;
 #ifdef TWATCH_ADDON_SDK
-    if(addon_sdk_handle_back())return;
+    if(addon_sdk_handle_back(true))return;
 #endif
     if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(nfc_emulator_screen_back()||nfc_saved_screen_back()||date_time_screen_back()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
@@ -1424,20 +1433,27 @@ static void navigation_back_step(){
         clock_screen_show();
     }
 }
+static void navigation_back_step(){
+    const bool cycling=tool_launch_home_recent();
+    auto* before=lv_screen_active();
+    navigation_back_normal();
+    if(cycling&&before!=clock_screen&&lv_screen_active()==clock_screen)recent_tools_cycle_next();
+}
 static void navigation_return_home(){
     if(pin_lock_active()||onboarding_screen_is_active())return;
+    recent_tools_cycle_cancel();
+#ifdef TWATCH_ADDON_SDK
+    if(addon_sdk_request_home())return;
+#endif
     quick_controls_dismiss();
     // Walk the normal exit paths so radio/tools cleanup and configuration
     // commits still run. An asynchronous add-on exit may need another tick.
     for(unsigned i=0;i<16&&lv_screen_active()!=clock_screen;++i){
-        auto* previous=lv_screen_active();
-        navigation_back_step();
-        if(lv_screen_active()==previous){
 #ifdef TWATCH_ADDON_SDK
-            // SDK back requests are cooperative; don't bypass a running session.
-            if(!layout_manager_screen_is_active()&&!tool_shortcuts_active())break;
+        // An active add-on exits cooperatively; never spin on its worker.
+        if(addon_sdk_request_home())return;
 #endif
-        }
+        navigation_back_normal();
     }
 }
 
@@ -1679,9 +1695,9 @@ void setup()
     lv_span_set_text(s_span_rest, "00");
 
     ampm_label=lv_label_create(clock_screen);
-    lv_obj_set_width(ampm_label,40);
+    lv_obj_set_width(ampm_label,44);
     lv_obj_set_style_text_align(ampm_label,LV_TEXT_ALIGN_CENTER,LV_PART_MAIN);
-    lv_obj_set_style_text_font(ampm_label,&lv_font_montserrat_20,LV_PART_MAIN);
+    lv_obj_set_style_text_font(ampm_label,&lv_font_montserrat_24,LV_PART_MAIN);
     lv_obj_set_style_text_color(ampm_label,lv_color_white(),LV_PART_MAIN);
     lv_label_set_text(ampm_label,"AM");
     lv_obj_clear_flag(ampm_label,LV_OBJ_FLAG_CLICKABLE);
@@ -2128,7 +2144,7 @@ void loop()
 
     // The falling edge is latched by the ISR; release/hold are sampled by
     // the UI owner, so one physical press cannot trigger both actions.
-    static bool back_down=false,back_consumed=false;
+    static bool back_down=false,back_consumed=false,back_home_allowed=false;
     static uint32_t back_at=0,last_back_ms=0;
     const uint32_t back_now=millis();
     const bool edge=event_take_back();
@@ -2137,7 +2153,11 @@ void loop()
         panel_screen_physical_input();
         edge_navigation_cancel();
         back_down=true;back_at=back_now;
+        const bool deep_wake=power_mode()==PowerMode::DeepSleep||power_shutting_down();
         back_consumed=power_back_button_down(back_now)||onboarding_screen_is_active();
+        // Waking an unlocked blank display still consumes a short press, but
+        // a continuing hold can return Home. Deep-sleep boot and PIN stay reserved.
+        back_home_allowed=!deep_wake&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!onboarding_screen_is_active();
         if(!back_consumed || (pin_lock_active()&&!power_screen_off())){
             power_note_activity(back_now);dim_reset_activity();
             if(clock_vibrate)instance.vibrator();
@@ -2145,8 +2165,8 @@ void loop()
     }
     if(back_down){
         if(!power_screen_off()&&!power_screen_locked())power_note_activity(back_now);
-        if(!back_consumed&&back_now-back_at>=1500){
-            back_consumed=true;
+        if(back_home_allowed&&back_now-back_at>=BACK_HOME_HOLD_MS){
+            back_home_allowed=false;back_consumed=true;
             if(!power_screen_off()&&!power_screen_locked()&&!pin_lock_active())navigation_return_home();
         }
         if(!low){

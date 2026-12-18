@@ -7,6 +7,8 @@
 #include "../../src/bluetooth_screen.h"
 #include "../../src/nfc_screen.h"
 #include "../../src/settings_screen.h"
+#include "../../src/tools_screen.h"
+#include "../../src/power_manager.h"
 #include "../../src/send_message_screen.h"
 #include <array>
 #include <cstring>
@@ -42,8 +44,14 @@ int main(){
  if(!check(lv_screen_active()==home,"power NFC wraps home"))return 20;
  sim::power_button_click();pump();sim::power_button_click();pump();sim::power_button_click();pump();
  sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"hold Back skips radio chain"))return 21;
- sim::show_home();pump();sim::back_button_click();pump();if(!check(settings_screen_is_active(),"back clock -> settings"))return 9;
+ sim::show_home();pump();sim::back_button_click();pump();if(!check(lv_screen_active()==home,"empty recent history stays Home"))return 9;
+ settings_screen_launch();pump();sim::show_home();pump();sim::back_button_click();pump();if(!check(settings_screen_is_active(),"Home Back opens recent Settings"))return 9;
  sim::power_button_click();pump();if(!check(lv_screen_active()==home,"power settings -> clock"))return 10;
+ sim::back_button_click();pump();if(!check(settings_screen_is_active(),"one-item recent cycle starts"))return 22;
+ sim::back_button_click();pump();if(!check(lv_screen_active()==home,"one-item recent cycle wraps"))return 23;
+ settings_screen_launch();pump();screenoff();
+ if(!check(power_back_button_down(lv_tick_get())&&!power_screen_off()&&settings_screen_is_active(),"short wake preserves active tool"))return 24;
+ sim::back_button_hold();power_back_button_up(lv_tick_get());pump();if(!check(lv_screen_active()==home,"continuing Back hold after wake returns home"))return 25;
  send_message_screen_show();pump();if(!check(compose(),"open original compose keyboard"))return 11;
  auto* area=find(lv_screen_active(),&lv_textarea_class);if(!area)return 12;
  sim::text_input("pbM caf\xc3\xa9");

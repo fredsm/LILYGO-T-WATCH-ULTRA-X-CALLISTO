@@ -22,7 +22,7 @@ static_assert(sizeof(tools)/sizeof(tools[0])==LAYOUT_TOOL_COUNT,"Tool inventory 
 const char* const controls[]={"wifi","bluetooth","gps","lora","nfc","brightness"};
 const char* const actions[]={"settings","lock"};
 const char* const targets[]={"none","time","meshtastic","tools","quick_controls","settings","gps","lora",
-    "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager","shortcuts"};
+    "wifi_radio","bluetooth","nfc","calendar","stopwatch","timer","alarm","diagnostics","task_manager","shortcuts","recent_apps"};
 static_assert(sizeof(targets)/sizeof(*targets)==LAYOUT_STACK_ADDON_BASE,"Home target inventory mismatch");
 const char* const keys[]={"home.swipe_left","home.swipe_right","home.swipe_up","home.swipe_down",
     "home.back","home.power","tools.order","tools.hide","quick.controls","quick.actions",
@@ -193,7 +193,7 @@ bool home_stack_list(char* value,LayoutConfig& c,HomeStack& stack){
 #ifdef TWATCH_ADDON_SDK
         if(id<0){int a=addon_ref(c,token);if(a<0)return false;id=LAYOUT_STACK_ADDON_BASE+a;}
 #endif
-        if(id<=0||stack.count>=LAYOUT_STACK_MAX)return false;
+        if(id<=0||id==int(HomeTarget::RecentApps)||stack.count>=LAYOUT_STACK_MAX)return false;
         // Legacy add-on launches are standalone; their SDK owns the exit lifecycle.
         if((unsigned(id)>=LAYOUT_STACK_ADDON_BASE&&(stack.count||comma))||
            (stack.count&&stack.targets[0]>=LAYOUT_STACK_ADDON_BASE))return false;
@@ -211,6 +211,24 @@ const char* stack_target_name(const LayoutConfig& c,unsigned id){
 #endif
     return nullptr;
 }
+}
+bool layout_settings_reachable_without_back(const LayoutConfig& c){
+    bool quick_settings=false;
+    for(unsigned i=0;i<c.action_count;++i)if(c.actions[i]==0)quick_settings=true;
+    auto reachable=[&](HomeTarget t){return t==HomeTarget::Settings||(t==HomeTarget::QuickControls&&quick_settings);};
+    for(unsigned i=0;i<static_cast<unsigned>(HomeInput::Count);++i){
+        if(i==static_cast<unsigned>(HomeInput::Back))continue;
+        int index=layout_stack_index(static_cast<HomeInput>(i));
+        if(index>=0&&c.stacks[index].configured){
+            for(unsigned j=0;j<c.stacks[index].count;++j)if(c.stacks[index].targets[j]<LAYOUT_STACK_ADDON_BASE&&reachable(static_cast<HomeTarget>(c.stacks[index].targets[j])))return true;
+        }else {
+#ifdef TWATCH_ADDON_SDK
+            if(c.addon_home[i])continue;
+#endif
+            if(reachable(c.home[i]))return true;
+        }
+    }
+    return false;
 }
 static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig& output,bool complete){
     if(!text||length>LAYOUT_MAX_BYTES||memchr(text,0,length))return false;
@@ -236,7 +254,7 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
                 if(id<0){int a=addon_ref(c,value);if(a<0)return false;c.addon_home[key]=uint8_t(a+1);line=next;continue;}
                 c.addon_home[key]=0;
 #endif
-                if(id<0)return false;
+                if(id<0||(id==int(HomeTarget::RecentApps)&&key!=int(HomeInput::Back)))return false;
                 c.home[key]=static_cast<HomeTarget>(id);
             }else if(key==6){
 #ifdef TWATCH_ADDON_SDK
@@ -302,18 +320,15 @@ static bool parse(char* text,size_t length,const LayoutConfig& base,LayoutConfig
         c.addon_home[input]=first>=LAYOUT_STACK_ADDON_BASE?uint8_t(first-LAYOUT_STACK_ADDON_BASE+1):0;
 #endif
     }
-    // Never strand the user without access to Settings.
-    bool quick_settings=false, reachable=false;
-    for(unsigned i=0;i<c.action_count;++i)if(c.actions[i]==0)quick_settings=true;
-    auto check=[&](HomeTarget t){if(t==HomeTarget::Settings||(t==HomeTarget::QuickControls&&quick_settings))reachable=true;};
-    for(unsigned i=0;i<static_cast<unsigned>(HomeInput::Count);++i){
-        int index=layout_stack_index(static_cast<HomeInput>(i));
-        if(index>=0&&c.stacks[index].configured){
-            const auto& stack=c.stacks[index];
-            for(unsigned j=0;j<stack.count;++j)if(stack.targets[j]<LAYOUT_STACK_ADDON_BASE)check(static_cast<HomeTarget>(stack.targets[j]));
-        }else check(c.home[i]);
-    }
-    if(!reachable)return false;
+    // Preserve older profiles whose only Settings path was physical Back.
+    // New recent-apps profiles must provide a separate Settings route.
+    const auto back=c.home[static_cast<unsigned>(HomeInput::Back)];
+    bool back_settings=back==HomeTarget::Settings;
+    if(back==HomeTarget::QuickControls)for(unsigned i=0;i<c.action_count;++i)if(c.actions[i]==0)back_settings=true;
+#ifdef TWATCH_ADDON_SDK
+    if(c.addon_home[static_cast<unsigned>(HomeInput::Back)])back_settings=false;
+#endif
+    if(!layout_settings_reachable_without_back(c)&&!back_settings)return false;
     output=c;return true;
 }
 

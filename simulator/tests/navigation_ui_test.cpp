@@ -29,6 +29,9 @@
 #include "../../src/tools_screen.h"
 #include "../../src/time_screen.h"
 #include "../../src/stopwatch_screen.h"
+#include "../../src/calendar_screen.h"
+#include "../../src/timer_screen.h"
+#include "../../src/alarm_screen.h"
 #include "../../src/watch_display_geometry.h"
 #include "../../src/layout_config.h"
 #include "../../src/shortcut_registry.h"
@@ -535,6 +538,29 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(settings_screen_is_active()&&recent_tools_view().recent[0].count==settings_usage.recent[0].count+1,"Recent Settings opens once"))return 30;
  sim::back_button_click();pump();if(!check(recent_tools_active(),"Settings Back returns to Recent Tools"))return 30;
  sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"leave Recent Tools"))return 30;
+ // Home Back uses a fixed most-recent-first snapshot. An inner page still
+ // consumes ordinary Back; the next press at its root advances the cycle.
+ for(auto id:{ToolId::Calendar,ToolId::Stopwatch,ToolId::Timer,ToolId::Alarm,ToolId::GpsStatus,ToolId::Time})recent_tools_note(unsigned(id));
+ const auto cycle_before=recent_tools_view();
+ sim::back_button_click();pump();if(!check(time_screen_is_active(),"Home Back opens newest recent tool"))return 88;
+ auto* cycle_stopwatch=label(lv_screen_active(),"Stopwatch");
+ if(!check(cycle_stopwatch!=nullptr,"recent Time folder has Stopwatch"))return 88;
+ lv_obj_send_event(lv_obj_get_parent(cycle_stopwatch),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(stopwatch_screen_is_active(),"recent folder child opens"))return 88;
+ sim::back_button_click();pump();if(!check(time_screen_is_active(),"nested Back stays in recent folder"))return 88;
+ const struct {bool (*active)();const char* name;} cycle_steps[]={
+     {gps_screen_is_active,"GPS Status"},{alarm_screen_is_active,"Alarm"},{timer_screen_is_active,"Timer"},
+     {stopwatch_screen_is_active,"Stopwatch"},{calendar_screen_is_active,"Calendar"}};
+ for(const auto& step:cycle_steps){sim::back_button_click();pump();if(!check(step.active(),step.name))return 88;}
+ sim::back_button_click();pump();if(!check(lv_screen_active()==home,"six recent apps wrap to Home"))return 88;
+ const auto cycle_after=recent_tools_view();
+ // Opening the nested Stopwatch is a genuine launch, so it is now newest.
+ if(!check(cycle_after.recent[0].id==unsigned(ToolId::Stopwatch)&&cycle_after.recent[0].count==cycle_before.recent[4].count+1,"cycle itself does not count as launches"))return 88;
+ sim::back_button_click();pump();if(!check(stopwatch_screen_is_active(),"next cycle refreshes history"))return 88;
+ sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"long Back cancels recent cycle"))return 88;
+ settings_screen_launch();pump();sim::back_button_click();pump();
+ sim::back_button_click();pump();if(!check(settings_screen_is_active(),"Settings eligible for Home recent cycle"))return 88;
+ sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"long Back from recent Settings"))return 88;
  for(bool ready:{false,true}){
   sim::hardware.sd_ready=ready;for(int j=0;j<4;++j)pump();
   if(!check(highlighted(home,"SD",ready),"home SD icon follows simulated card"))return 32;

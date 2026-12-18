@@ -29,6 +29,7 @@
 #include "pointer.hpp"
 #include "keyboard.hpp"
 #include "../power_manager.h"
+#include "../navigation_buttons.h"
 #include "../diagnostics_manager.h"
 #include "../pin_lock_screen.h"
 #include <algorithm>
@@ -218,11 +219,13 @@ int main(int argc,char** argv) {
         if(clicked){power_button_up(lv_tick_get());if(power_allow_click() && !sim::startup_active())sim::power_button_click();}
         else power_cancel_press();
     };
-    bool back_contact=false,back_fired=false;uint32_t back_at=0;
+    bool back_contact=false,back_fired=false,back_home_allowed=false;uint32_t back_at=0;
     auto back_down=[&](){
         if(back_contact||sim::startup_active())return;
         back_contact=true;back_at=lv_tick_get();
+        const bool deep_wake=power_mode()==PowerMode::DeepSleep||power_shutting_down();
         back_fired=power_back_button_down(back_at);
+        back_home_allowed=!deep_wake&&!input_blocked()&&!pin_lock_active();
         if(!input_blocked())power_note_activity(back_at);
     };
     auto back_up=[&](bool clicked){
@@ -325,8 +328,8 @@ int main(int argc,char** argv) {
         if(sim::startup_active() || ((pressed || back_contact) && !input_blocked()))power_note_activity(lv_tick_get());
         power_tick(lv_tick_get());
         if(!power_is_asleep() && !power_shutting_down())alarm_tick();
-        if(back_contact&&!back_fired&&lv_tick_get()-back_at>=1500){
-            back_fired=true;if(!input_blocked())sim::back_button_hold();
+        if(back_contact&&back_home_allowed&&lv_tick_get()-back_at>=BACK_HOME_HOLD_MS){
+            back_home_allowed=false;back_fired=true;if(!input_blocked()&&!power_shutting_down())sim::back_button_hold();
         }
         if(!power_screen_locked()){sim::tick();sim::tick_boot();}else{
             scan_radio_tick();wardriver_bg_tick();threatradar_bg_tick();

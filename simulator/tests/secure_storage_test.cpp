@@ -3,6 +3,7 @@
 #endif
 #include "secure_storage.h"
 #include "waypoint_groups.h"
+#include "memory_manager.h"
 #include "encryption_sd.h"
 #include "nfc_profiles.h"
 #include <Preferences.h>
@@ -41,17 +42,6 @@ int main(){
     assert(protected_file.compare(0,5,"TWENC")==0&&protected_file[5]==2);
     assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
     assert(*sim_sd_files[path(Dataset::NfcAfter)]==ordinary);
-    // New group files inherit the sealed key; an unconfigured new file is not treated as a downgrade.
-    assert(waypoints::create("Protected group")==Result::Ok);
-    assert(waypoints::add("Protected group","001",35.1,-80.2,false)==Result::Ok);
-    char group_path[128];assert(waypoints::path("Protected group",group_path,sizeof(group_path)));
-    assert(sim_sd_files[group_path]->compare(0,5,"TWENC")==0);
-    auto* group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1);waypoints::release(group);
-    std::string old=std::string(group_path)+".secure-old",partial=std::string(group_path)+".secure-part";
-    assert(SD.rename(group_path,old.c_str()));{auto f=SD.open(partial.c_str(),FILE_WRITE);assert(f);f.print("interrupted");f.close();}
-    group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1&&SD.exists(group_path)&&!SD.exists(old.c_str())&&!SD.exists(partial.c_str()));waypoints::release(group);
-
-
     // The reference resolves to the same immutable key ID in the TENC header.
     struct Reader {const std::string* value;size_t offset=0;};
     auto reader=[](void* v,uint8_t* p,size_t n){auto& r=*static_cast<Reader*>(v);if(n>r.value->size()-r.offset)return false;memcpy(p,r.value->data()+r.offset,n);r.offset+=n;return true;};
@@ -63,7 +53,6 @@ int main(){
     const std::string original=protected_file;
     assert(set_locked()==Result::Ok);
     assert(read(Dataset::Waypoints,out)==Result::Locked&&out.empty());
-    assert(read_waypoint_group(group_path,out)==Result::Locked&&out.empty());
     assert(read(Dataset::NfcAfter,out)==Result::Ok&&out==ordinary);
     assert(write(Dataset::Waypoints,ordinary,strlen(ordinary))==Result::Locked);
     assert(protected_file==original);
@@ -95,6 +84,30 @@ int main(){
     assert(set_locked()==Result::Ok);
     assert(encryption::start_sd_vault_decryption(path(Dataset::Waypoints),"/denied.txt",storage_stats().media_generation));
     assert(encryption::poll_sd_conversion(exported)&&exported==encryption::Result::Access&&!SD.exists("/denied.txt"));
+    // Complete the legacy-file tests before migrating it (migration removes the file).
+    assert(unlock("a test master passphrase")==Result::Ok);auto_lock();
+    assert(write(Dataset::Waypoints,data,strlen(data))==Result::Ok);
+    // New group files inherit the sealed key; an unconfigured new file is not treated as a downgrade.
+    assert(waypoints::create("Protected group")==Result::Ok);
+    assert(waypoints::add("Protected group","001",35.1,-80.2,false)==Result::Ok);
+    char group_path[128];assert(waypoints::path("Protected group",group_path,sizeof(group_path)));
+    auto stored_group=sim_sd_files.find(group_path);
+    assert(stored_group!=sim_sd_files.end()&&stored_group->second&&stored_group->second->compare(0,5,"TWENC")==0);
+    auto* group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1);waypoints::release(group);
+    std::string old=std::string(group_path)+".secure-old",partial=std::string(group_path)+".secure-part";
+    assert(SD.rename(group_path,old.c_str()));{auto f=SD.open(partial.c_str(),FILE_WRITE);assert(f);f.print("interrupted");f.close();}
+    group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1&&SD.exists(group_path)&&!SD.exists(old.c_str())&&!SD.exists(partial.c_str()));waypoints::release(group);
+    assert(!SD.exists(path(Dataset::Waypoints)));
+    // Page names are temporary, tracked PSRAM; never retain a permanent SRAM table.
+    const auto page_before=tw_memory::stats(MemoryOwner::Maps).bytes;
+    auto* page=waypoints::allocate_page();assert(page&&tw_memory::stats(MemoryOwner::Maps).bytes==page_before+sizeof(waypoints::Page));
+    assert(waypoints::list(0,*page)==Result::Ok&&page->count>=2);waypoints::release_page(page);
+    assert(tw_memory::stats(MemoryOwner::Maps).bytes==page_before);
+    sim_heap_mock::fail_psram=true;assert(!waypoints::allocate_page());sim_heap_mock::fail_psram=false;
+    assert(tw_memory::stats(MemoryOwner::Maps).bytes==page_before);
+    group=waypoints::allocate();assert(group&&waypoints::read("Default",*group)==Result::Ok&&group->count==1&&strcmp(group->points[0].name,"Private waypoint")==0);waypoints::release(group);
+    assert(set_locked()==Result::Ok);
+    assert(read_waypoint_group(group_path,out)==Result::Locked&&out.empty());
     // NVS saved profiles retain their existing plaintext backend until
     // selective protection is enabled; readers have independent grants.
     assert(unlock("a test master passphrase")==Result::Ok);

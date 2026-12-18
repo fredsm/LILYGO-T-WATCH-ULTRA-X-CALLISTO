@@ -66,6 +66,9 @@ globally override that policy or move DMA/ISR data into PSRAM.
 - Audio, GPS, radio, Bluetooth, SPI, I2C and NFC managers already keep small
   control state and use their existing driver lifecycles. Preserve hardware
   buffers, critical synchronization and existing long-lived workers.
+- Waypoint group selection uses short-lived, scrubbed PSRAM pages for the
+  Maps picker and standalone Waypoints dropdown. Both release their name
+  tables after LVGL copies the labels; allocation failure is shown as unavailable.
 - Compare linked DRAM and live heap/contiguous-block readings with both
   radios off and individually enabled before changing driver allocations.
 

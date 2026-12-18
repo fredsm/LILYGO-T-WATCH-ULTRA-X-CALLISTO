@@ -7,7 +7,7 @@ home.swipe_left.stack = shortcuts, time
 home.swipe_right.stack = meshtastic
 home.swipe_up = tools
 home.swipe_down = quick_controls
-home.back = settings
+home.back = recent_apps
 home.power.stack = wifi_radio, gps, lora, bluetooth, nfc
 
 # Exact existing Tools tile names, comma-separated. Listed tiles move to the

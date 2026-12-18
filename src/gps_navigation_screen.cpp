@@ -23,17 +23,17 @@
 namespace {
 using Point=GpsWaypoint;
 waypoints::Group* current=nullptr;unsigned count=0,selected=0;
-char group[waypoint_group_name_capacity]="Default";waypoints::Page group_page;unsigned page=0;
+char group[waypoint_group_name_capacity]="Default";unsigned page=0,group_page_count=0;bool group_page_more=false;
 lv_obj_t *screen,*way,*track,*menu,*name,*keyboard,*status,*track_status,*track_label,*group_menu,*group_count,*group_modal=nullptr,*group_field=nullptr,*mode_label;
 bool track_mode=false;unsigned interval=5;
 lv_obj_t *pause_label,*interval_label;
 bool points_ready=false,letters=false;uint32_t points_epoch=0,points_media=0,points_revision=0;
-vault::Result point_result=vault::Result::Missing;
+vault::Result point_result=vault::Result::Missing,group_listing_result=vault::Result::Missing;
 void auto_name(){if(!current||!points_ready)return;char next[25];waypoints::suggest(*current,letters,next);lv_textarea_set_text(name,next);lv_label_set_text(mode_label,letters?"ABC":"123");}
 void load(){
     selected=0;points_ready=false;points_epoch=vault::session_epoch();points_media=storage_stats().media_generation;points_revision=waypoints::revision();
-    waypoints::release(current);current=waypoints::allocate();count=0;
-    point_result=current?waypoints::read(group,*current):vault::Result::Limit;points_ready=point_result==vault::Result::Ok;
+    waypoints::release(current);current=group_page_count?waypoints::allocate():nullptr;count=0;
+    point_result=current?waypoints::read(group,*current):group_page_count?vault::Result::Limit:group_listing_result;points_ready=point_result==vault::Result::Ok&&current;
     if(points_ready){count=current->count;letters=current->letters;}
 }
 void options(){
@@ -43,10 +43,22 @@ void options(){
     if(points_ready)auto_name();else lv_textarea_set_text(name,"");
 }
 void group_options(){
-    waypoints::list(page,group_page);std::string buf;unsigned choice=0;bool found=false;
-    for(unsigned i=0;i<group_page.count;++i){if(i)buf+='\n';buf+=group_page.names[i];if(!strcmp(group,group_page.names[i])){choice=i;found=true;}}
-    if(!found&&group_page.count){strcpy(group,group_page.names[0]);choice=0;}
+    group_page_count=0;group_page_more=false;group_listing_result=vault::Result::Limit;
+    auto* group_page=waypoints::allocate_page();
+    std::string buf;unsigned choice=0;bool found=false;
+    if(group_page){
+        group_listing_result=waypoints::list(page,*group_page);
+        if(group_listing_result==vault::Result::Ok){
+            group_page_count=group_page->count;group_page_more=group_page->more;
+            if(!group_page_count)group_listing_result=vault::Result::Missing;
+            for(unsigned i=0;i<group_page->count;++i){if(i)buf+='\n';buf+=group_page->names[i];if(!strcmp(group,group_page->names[i])){choice=i;found=true;}}
+            if(!found&&group_page->count){strcpy(group,group_page->names[0]);choice=0;}
+        }
+        waypoints::release_page(group_page);
+    }
+    // LVGL owns a copy of the bounded options. No static second name table.
     lv_dropdown_set_options(group_menu,buf.empty()?"Unavailable":buf.c_str());lv_dropdown_set_selected(group_menu,choice);
+    if(!buf.empty())encryption::clear(&buf[0],buf.size());
 }
 void update(){
     if(!gps_navigation_screen_is_active())return;
@@ -115,8 +127,8 @@ void gps_navigation_screen_create(){
     for(auto* p:{way,track}){lv_obj_set_size(p,410,502);lv_obj_center(p);lv_obj_set_style_bg_color(p,lv_color_black(),0);lv_obj_set_style_border_width(p,0,0);lv_obj_clear_flag(p,LV_OBJ_FLAG_SCROLLABLE);}
     text_label(way,"WAYPOINTS",10);
     group_menu=lv_dropdown_create(way);lv_obj_set_size(group_menu,265,42);lv_obj_align(group_menu,LV_ALIGN_TOP_MID,-34,42);
-    auto* next_group=button(way," > ",142,42,[](lv_event_t*){page=group_page.more?page+1:0;group_options();load();options();});lv_obj_set_width(lv_obj_get_parent(next_group),60);
-    lv_obj_add_event_cb(group_menu,[](lv_event_t*){auto i=lv_dropdown_get_selected(group_menu);if(i<group_page.count){strcpy(group,group_page.names[i]);load();options();}},LV_EVENT_VALUE_CHANGED,nullptr);
+    auto* next_group=button(way," > ",142,42,[](lv_event_t*){page=group_page_more?page+1:0;group_options();load();options();});lv_obj_set_width(lv_obj_get_parent(next_group),60);
+    lv_obj_add_event_cb(group_menu,[](lv_event_t*){auto i=lv_dropdown_get_selected(group_menu);if(i<group_page_count){char selected_group[waypoint_group_name_capacity]{};lv_dropdown_get_selected_str(group_menu,selected_group,sizeof(selected_group));if(waypoints::valid_name(selected_group)){strcpy(group,selected_group);load();options();}}},LV_EVENT_VALUE_CHANGED,nullptr);
     menu=lv_dropdown_create(way);lv_obj_set_size(menu,350,42);lv_obj_align(menu,LV_ALIGN_TOP_MID,0,94);
     group_count=text_label(way,"0 / 128",139);status=text_label(way,"GPS",165);
     name=lv_textarea_create(way);lv_textarea_set_one_line(name,true);lv_textarea_set_max_length(name,24);lv_textarea_set_placeholder_text(name,"Waypoint name");lv_obj_set_size(name,200,42);lv_obj_align(name,LV_ALIGN_TOP_MID,-75,205);
@@ -148,6 +160,6 @@ void gps_navigation_screen_create(){
 void gps_waypoints_show(){show(false);}
 void gps_track_show(){show(true);}
 bool gps_navigation_screen_is_active(){return screen&&lv_screen_active()==screen;}
-void gps_navigation_screen_stop(){close_group_modal();waypoints::release(current);current=nullptr;count=0;points_ready=false;if(menu)lv_dropdown_set_options(menu,"No waypoints");if(name)lv_textarea_set_text(name,"");gps_manager_release(GpsClient::Waypoints);}
+void gps_navigation_screen_stop(){close_group_modal();waypoints::release(current);current=nullptr;count=0;points_ready=false;group_page_count=0;group_page_more=false;group_listing_result=vault::Result::Missing;if(group_menu)lv_dropdown_set_options(group_menu,"Unavailable");if(menu)lv_dropdown_set_options(menu,"No waypoints");if(name)lv_textarea_set_text(name,"");gps_manager_release(GpsClient::Waypoints);}
 void gps_track_start(){track_logger_start(interval);}
 void gps_track_stop(){track_logger_stop();}

@@ -12,6 +12,8 @@ struct Group {GpsWaypoint points[gps_waypoint_limit];unsigned count=0,next_numbe
 struct Page {char names[12][waypoint_group_name_capacity]{};unsigned count=0;bool more=false;};
 Group* allocate();
 void release(Group*);
+Page* allocate_page();
+void release_page(Page*);
 bool valid_name(const char*);
 bool path(const char* group,char* out,size_t capacity);
 bool from_path(const char* path,char* out,size_t capacity);

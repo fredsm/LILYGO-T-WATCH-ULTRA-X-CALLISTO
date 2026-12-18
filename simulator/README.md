@@ -174,7 +174,7 @@ and LoRa shortcuts retain other tools' radio ownership and show an explanation
 when the radio cannot be switched off.
 
 Quick Controls also includes a Settings shortcut beneath the radio tiles.
-The existing Back-from-home Settings shortcut remains available.
+Home Back cycles through up to six recent tools; Settings remains available in Quick Controls.
 
 Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
 Time. Back or a rightward/downward swipe from Time returns to the screen that

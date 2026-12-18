@@ -137,7 +137,7 @@ home.swipe_left = time
 home.swipe_right = meshtastic
 home.swipe_up = tools
 home.swipe_down = quick_controls
-home.back = settings
+home.back = recent_apps
 home.power = wifi_radio
 tools.order = Time, Wardriver, Scanner
 tools.hide =
@@ -166,6 +166,7 @@ Each of the six Home inputs accepts one value:
 | ID | Opens |
 |---|---|
 | `none` | Nothing |
+| `recent_apps` | Up to six recent tools, newest first (Home Back only) |
 | `time` | Time menu |
 | `meshtastic` | Meshtastic screen |
 | `tools` | Built-in Tools menu |
@@ -199,6 +200,15 @@ The previously installed GPS start is migrated once; subsequent explicit Home
 mappings remain configurable. The radio and Meshtastic chains wrap at
 their forward endpoints; reverse navigation, tool exits, editing, and cleanup
 callbacks retain their existing behavior.
+The default physical Back from Home opens the last-used available tools one
+at a time (up to six), then returns Home. Back within a tool retains its
+normal behavior until the tool exits; cycling does not change usage counts or
+reorder the snapshot. If history is empty, Home stays visible. Settings remains
+in Quick Controls and can participate in the history like any other application.
+Legacy `home.back = settings` profiles use the new cycle when another Settings
+path exists. Explicit alternative Back mappings (and recovery profiles with
+Settings only on Back) are preserved. `recent_apps` is reserved for `home.back`.
+
 Wake presses, PIN unlock, three-second shutdown/wake, and boot onboarding are
 not configurable.
 
@@ -210,8 +220,10 @@ face on the next forward swipe. The opposite direction steps back through the
 same pages. Each title-free page fits 16 small tiles (4 columns × 4 rows).
 Additional pages are generated automatically; empty lists skip the favorites
 pages. The Power radio chain and Meshtastic gesture chain also wrap to the
-watch face at their forward endpoints. Hold physical Back for 1.5 seconds to
-return home via normal exit handlers, without bypassing the PIN lock.
+watch face at their forward endpoints. Hold physical Back for 1.1 seconds to
+return home via normal exit handlers, without bypassing the PIN lock. An
+unlocked blank display consumes a short wake press as before; continuing to
+hold Back returns Home. The three-second deep-sleep wake remains unchanged.
 
 **Tools > Layout Manager > Configure home shortcuts** opens a checkbox list.
 Save shortcuts persists the selection in internal flash; physical Back cancels.

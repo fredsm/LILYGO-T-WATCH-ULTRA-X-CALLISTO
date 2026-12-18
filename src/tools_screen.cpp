@@ -8,6 +8,8 @@
 #include "manager_screen.h"
 #include "platform_hooks.h"
 #include "manager_service.h"
+#include "power_manager.h"
+#include "pin_lock_screen.h"
 #endif
 #include "tools_screen.h"
 #include "settings_screen.h"
@@ -966,6 +968,11 @@ constexpr unsigned usage_capacity=usage_addon_base;
 RecentToolsUsage<usage_capacity> recent_usage;
 lv_obj_t* recent_screen=nullptr;
 bool recent_return_shortcuts=false;
+uint8_t recent_cycle_ids[6]{},recent_cycle_count=0,recent_cycle_pos=0;
+#ifdef TWATCH_ADDON_SDK
+lv_obj_t* recent_cycle_home=nullptr;
+bool recent_addon_back_pending=false,recent_addon_return_ready=false;
+#endif
 
 bool recent_item(unsigned id,RecentToolItem& out){
     if(id<TOOL_CATALOG_COUNT){
@@ -1367,6 +1374,57 @@ RecentToolsView recent_tools_view(){
         if(recent_item(selected.frequent[i],out.frequent[out.frequent_count]))++out.frequent_count;
     return out;
 }
+void recent_tools_cycle_cancel(){
+    recent_cycle_count=recent_cycle_pos=0;
+#ifdef TWATCH_ADDON_SDK
+    recent_cycle_home=nullptr;recent_addon_back_pending=recent_addon_return_ready=false;
+#endif
+}
+void recent_tools_cycle_next(){
+    while(recent_cycle_pos<recent_cycle_count){
+        const unsigned id=recent_cycle_ids[recent_cycle_pos++];
+        RecentToolItem item{};if(!recent_item(id,item))continue;
+        if(id<TOOL_CATALOG_COUNT){if(tool_catalog_open_home_recent(id))return;continue;}
+        auto* before=lv_screen_active();
+        tool_launch_set_origin(ToolLaunchOrigin::HomeRecent);
+        if(id==usage_settings)settings_screen_show();
+        else if(id==usage_tools_manager)tools_manager_show();
+#ifdef TWATCH_ADDON_SDK
+        else if(id==usage_addon_manager)addon_manager_screen_show();
+        else if(id>=usage_addon_base&&addon_manager_launch(item.reference))return;
+#endif
+        if(lv_screen_active()!=before){tool_launch_capture_root();return;}
+        tool_launch_clear();
+    }
+    recent_tools_cycle_cancel();
+}
+void recent_tools_cycle_start(){
+    recent_tools_cycle_cancel();
+#ifdef TWATCH_ADDON_SDK
+    recent_cycle_home=lv_screen_active();
+#endif
+    const auto view=recent_tools_view();
+    for(unsigned i=0;i<view.recent_count;++i)recent_cycle_ids[recent_cycle_count++]=uint8_t(view.recent[i].id);
+    recent_tools_cycle_next();
+}
+#ifdef TWATCH_ADDON_SDK
+// An add-on's Back may finish later, after the renderer acknowledges exit.
+// Advance only after the actual Home callback and outside renderer dispatch.
+void recent_tools_cycle_addon_back(){
+    recent_addon_back_pending=recent_cycle_home&&tool_launch_home_recent();
+}
+void recent_tools_cycle_addon_returned(){
+    recent_addon_return_ready=recent_addon_back_pending&&tool_launch_home_recent();
+    recent_addon_back_pending=false;
+}
+void recent_tools_cycle_addon_suspend(){recent_addon_back_pending=recent_addon_return_ready=false;}
+void recent_tools_cycle_addon_tick(){
+    if(!recent_addon_return_ready)return;
+    recent_addon_return_ready=false;
+    if(lv_screen_active()==recent_cycle_home&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!power_shutting_down())recent_tools_cycle_next();
+    else recent_tools_cycle_cancel();
+}
+#endif
 bool recent_tools_active(){return recent_screen&&lv_screen_active()==recent_screen;}
 void recent_tools_show(){recent_return_shortcuts=tool_shortcuts_active();render_recent();}
 void recent_tools_resume(){render_recent();}

@@ -47,6 +47,8 @@ Result save(const char* name,const Group& g){
 }
 Group* allocate(){auto* p=tw_memory::allocate(MemoryOwner::Maps,sizeof(Group));return p?new(p) Group{}:nullptr;}
 void release(Group* g){if(g){encryption::clear(g,sizeof(*g));tw_memory::release(MemoryOwner::Maps,g,sizeof(*g));}}
+Page* allocate_page(){auto* p=tw_memory::allocate(MemoryOwner::Maps,sizeof(Page));return p?new(p) Page{}:nullptr;}
+void release_page(Page* p){if(p){encryption::clear(p,sizeof(*p));tw_memory::release(MemoryOwner::Maps,p,sizeof(*p));}}
 bool valid_name(const char* n){if(!n||!*n||strlen(n)>=waypoint_group_name_capacity||*n=='.')return false;size_t l=strlen(n);if(n[l-1]==' '||n[l-1]=='.')return false;for(;*n;++n)if(static_cast<unsigned char>(*n)<32||static_cast<unsigned char>(*n)==127||strchr("/\\:*?\"<>|",*n))return false;return true;}
 bool path(const char* group,char* out,size_t capacity){if(!valid_name(group))return false;int n=snprintf(out,capacity,"%s/%s.csv",waypoint_group_root,group);return n>0&&size_t(n)<capacity;}
 bool from_path(const char* file,char* out,size_t capacity){size_t p=strlen(waypoint_group_root);if(!file||strncmp(file,waypoint_group_root,p)||file[p]!='/')return false;auto* n=file+p+1;size_t l=strlen(n);if(l<5||l-4>=capacity||strcmp(n+l-4,".csv"))return false;memcpy(out,n,l-4);out[l-4]=0;return valid_name(out);}

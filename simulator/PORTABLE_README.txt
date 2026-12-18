@@ -13,7 +13,7 @@ F1 opens the debug screen catalog; click a screen button to inspect it.
 Mouse clicks act as touch. F4 returns directly to the watch face.
 Power button: click below the watch, or F2 (P when not editing).
 Back button: click below the watch, or F3 (B/Escape when not editing).
-Hold Back for 1.5 seconds to return to the watch face.
+Hold Back for 1.1 seconds to return to the watch face.
 Configure 4x4 favorite tool pages in Tools > Layout Manager > Configure home shortcuts.
 F5 toggles the simulated display; F6 opens the hardware simulation panel.
 Ctrl+Q or the window close button exits.
@@ -68,7 +68,7 @@ open the numeric keypad; enter 5566 to unlock until you set your own PIN.
 Settings > Watch PIN lets you set and confirm a 4-digit PIN. To change an
 existing custom PIN, enter the current PIN first, then the new PIN twice.
 The mock PIN is retained for simulated reboots during the same session.
-The existing Back-from-home Settings shortcut remains available.
+Home Back cycles through up to six recent tools; Settings remains available in Quick Controls.
 
 Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
 Time. Back or a rightward/downward swipe from Time returns to the screen that
