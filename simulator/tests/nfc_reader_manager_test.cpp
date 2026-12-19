@@ -24,6 +24,10 @@ int main(){
     CHECK(!nfc_reader_tick_ready());
     NfcReadResult r;
     const auto baseline=tw_memory::stats(MemoryOwner::NFC).bytes;
+    auto health=nfc_health_stats();NFCReader.fail_init=true;
+    CHECK(!nfc_reader_request(NfcReadMode::Ndef)&&nfc_reader_owner()==NfcOwner::None&&!nfc_reader_powered());
+    auto failed=nfc_health_stats();CHECK(failed.init_attempts==health.init_attempts+1&&failed.init_failures==health.init_failures+1&&failed.health==NfcHealth::Failed);
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);NFCReader.fail_init=false;
     sim_heap_mock::fail_psram=true;
     CHECK(!nfc_reader_request(NfcReadMode::Ndef)&&!nfc_reader_powered());
     sim_heap_mock::fail_psram=false;
@@ -41,6 +45,8 @@ int main(){
     CHECK(!nfc_reader_request(NfcReadMode::CardInfo));
     CHECK(!nfc_reader_take(id+1,r));
     CHECK(nfc_reader_take(id,r)&&r.uid_length==4&&r.payload_kind==NfcPayloadKind::Text&&r.payload_complete);
+    auto successful=nfc_health_stats();CHECK(successful.health==NfcHealth::Ready&&successful.operations[unsigned(NfcOperation::Ndef)].ok==health.operations[unsigned(NfcOperation::Ndef)].ok+1);
+    CHECK(successful.discovered[0]==health.discovered[0]+1);
     CHECK(r.payload_length==11&&!memcmp(r.payload,"SIM NFC tag",11));
     CHECK(r.record_count==1&&r.memory_length==0);
     for(auto byte:r.memory)CHECK(byte==0);
@@ -79,6 +85,7 @@ int main(){
     id=nfc_reader_request(NfcReadMode::CardInfo,1000);CHECK(id);
     lv_tick_inc(1001);nfc_reader_tick();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Timeout&&!nfc_reader_powered());
+    auto timed=nfc_health_stats().operations[unsigned(NfcOperation::Info)];CHECK(timed.timed_out==1&&timed.last_ms>=1000&&timed.max_ms>=timed.last_ms);
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);
     CHECK(nfc_reader_cancel(id));CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled);
     NFCReader.tag_present=true;
@@ -113,6 +120,7 @@ int main(){
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Error&&!nfc_reader_powered());
     NFCReader.fail_discovery=false;
+    CHECK(nfc_health_stats().discovery_errors==health.discovery_errors+1);
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_stop_all();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Cancelled&&!nfc_reader_powered());
     id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id&&nfc_reader_cancel(id));

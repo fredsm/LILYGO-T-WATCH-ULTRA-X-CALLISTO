@@ -146,6 +146,12 @@ int main(){
     assert(!nfc_library::save("../Vault",library));
     assert(nfc_library::export_ndef(library));
     assert(sim_sd_files["/nfc/exports/Private card.ndef"]->compare(0,5,"TWENC")==0);
+    assert(nfc_library::import_ndef("Private card",library,true)&&!strcmp(library.payload,"Private NFC text"));
+    assert(nfc_library::export_native(library));
+    assert(sim_sd_files["/nfc/exports/Private card.nfc"]->compare(0,5,"TWENC")==0);
+    assert(nfc_library::import_native("Private card",library,true)&&!strcmp(library.payload,"Private NFC text"));
+    auto& backup=*sim_sd_files["/nfc/exports/Private card.nfc"];backup.back()^=1;
+    assert(!nfc_library::import_native("Private card",library,true)&&!library.payload[0]);backup.back()^=1;
     nfc_library::Page nfc_page;assert(nfc_library::list("Legacy",0,"Private",nfc_page)&&nfc_page.count==1);
     assert(unlock("a test master passphrase")==Result::Ok);
     strcpy(nfc_grants.refs[1],"tool:nfc/emulator");assert(set_grants(nfc_id,nfc_grants)==Result::Ok);
@@ -153,6 +159,8 @@ int main(){
     assert(set_locked()==Result::Ok);
     assert(!nfc_profile_get(0,profile,ToolId::NfcEmulator));
     assert(!nfc_library::load("Legacy","Private card",library)&&!library.payload[0]);
+    assert(!nfc_library::import_ndef("Private card",library,true)&&!library.payload[0]);
+    assert(!nfc_library::import_native("Private card",library,true)&&!library.payload[0]);
     assert(read_profiles(ToolId::NfcSaved,out)==Result::Locked&&out.empty());
     preferences.remove("protected");preferences.putString("profiles","v1\n");preferences.end();
     assert(read_profiles(ToolId::NfcSaved,out)==Result::Authentication&&out.empty());
@@ -169,5 +177,6 @@ int main(){
     NfcReadResult recovered;assert(nfc_snapshot::decode(reinterpret_cast<const uint8_t*>(out.data()),out.size(),recovered)&&nfc_snapshot::comparable(capture,recovered));
     assert(read_nfc_file(Dataset::NfcBefore,"/nfc/snapshots/after/Test.nfs",out)==Result::Denied&&out.empty());
     assert(!nfc_file_path(Dataset::NfcProfiles,"/nfc/profiles/../Vault.nfc"));
+    std::string oversized(513,'x');assert(write_nfc_file(Dataset::NfcProfiles,"/nfc/exports/TooLarge.nfc",oversized.data(),oversized.size())==Result::Invalid);
     assert(tool_catalog_index("Encryption")==-1);
 }

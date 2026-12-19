@@ -31,11 +31,12 @@ void encode(std::string& out,const char* s){
     const char* digits="0123456789ABCDEF";for(;*s;++s){unsigned char c=*s;out+=digits[c>>4];out+=digits[c&15];}
 }
 int digit(char c){if(c>='0'&&c<='9')return c-'0';if(c>='A'&&c<='F')return c-'A'+10;return -1;}
-bool decode(const std::string& s,char* out,size_t cap){
-    if(s.empty()||s.size()%2||s.size()/2>=cap)return false;
-    for(size_t i=0;i<s.size();i+=2){int a=digit(s[i]),b=digit(s[i+1]);if(a<0||b<0||!(a||b))return false;out[i/2]=char(a*16+b);}
-    out[s.size()/2]=0;return true;
+bool decode(const char* s,size_t size,char* out,size_t cap){
+    if(!size||size%2||size/2>=cap)return false;
+    for(size_t i=0;i<size;i+=2){int a=digit(s[i]),b=digit(s[i+1]);if(a<0||b<0||!(a||b))return false;out[i/2]=char(a*16+b);}
+    out[size/2]=0;return true;
 }
+bool decode(const std::string& s,char* out,size_t cap){return decode(s.data(),s.size(),out,cap);}
 bool persist(const NfcProfile* next){
     std::string data="v1\n";
     for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i)if(next[i].name[0]){
@@ -112,7 +113,7 @@ bool nfc_profile_remove(unsigned slot){
     return persist(next.p);
 }
 bool nfc_profile_from_read(const NfcReadResult& read,NfcProfile& profile){
-    if(read.status!=NfcReadStatus::Ok||read.record_count>1||!read.payload_complete||!read.payload_length||read.payload_length>NFC_PROFILE_PAYLOAD_MAX||memchr(read.payload,0,read.payload_length))return false;
+    if(read.status!=NfcReadStatus::Ok||read.record_count!=1||!read.payload_complete||!read.payload_length||read.payload_length>NFC_PROFILE_PAYLOAD_MAX||memchr(read.payload,0,read.payload_length))return false;
     NfcProfile candidate=profile;candidate.kind=read.payload_kind;
     memcpy(candidate.payload,read.payload,read.payload_length);candidate.payload[read.payload_length]=0;
     if(!nfc_profile_valid(candidate))return false;
@@ -123,7 +124,7 @@ namespace nfc_library {
 using secure_storage::Dataset;
 using vault::Result;
 bool valid_name(const char* p){
-    if(!p)return false;size_t n=strlen(p);
+    if(!p)return false;size_t n=strnlen(p,NFC_PROFILE_NAME_MAX+1);
     if(!n||n>NFC_PROFILE_NAME_MAX||p[0]==' '||p[n-1]==' ')return false;
     for(;*p;++p)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p==' '||*p=='_'||*p=='-'))return false;
     return true;
@@ -133,6 +134,30 @@ static bool path(const char* group,const char* name,char (&out)[96]){
     snprintf(out,sizeof(out),"/nfc/profiles/%s/%s.nfc",group,name);return true;
 }
 static void wipe_data(std::string& s){if(!s.empty())encryption::clear(&s[0],s.size());s.clear();}
+static bool decode_native(const char* name,const std::string& data,NfcProfile& p){
+    p={};
+    if(!valid_name(name)||data.size()<=16||data.size()>512||data.compare(0,13,"CALLISTO-NFC1")||data[13]!='\n'||(data[14]!='T'&&data[14]!='U')||data[15]!=':')return false;
+    p.kind=data[14]=='T'?NfcPayloadKind::Text:NfcPayloadKind::Uri;strcpy(p.name,name);
+    if(decode(data.data()+16,data.size()-16,p.payload,sizeof(p.payload))&&nfc_profile_valid(p))return true;
+    encryption::clear(&p,sizeof(p));p={};return false;
+}
+static void encode_native(const NfcProfile& p,std::string& data){
+    data="CALLISTO-NFC1\n";data+=p.kind==NfcPayloadKind::Text?'T':'U';data+=':';encode(data,p.payload);
+}
+static bool read_import(const char* name,const char* ext,bool from_exports,std::string& data){
+    if(!valid_name(name)||!tool_policy_enabled("tool:nfc/saved"))return false;
+    char file[64];snprintf(file,sizeof(file),"/nfc/%s/%s%s",from_exports?"exports":"imports",name,ext);
+    const auto gen=storage_stats().media_generation,epoch=vault::session_epoch();
+    bool ok=false;
+    if(from_exports)ok=secure_storage::read_nfc_file(Dataset::NfcProfiles,file,data)==Result::Ok;
+    else{
+        StorageAccess access;if(!access)return false;auto f=SD.open(file,FILE_READ);
+        if(f&&!f.isDirectory()&&f.size()&&f.size()<=512){data.resize(f.size());ok=f.read(reinterpret_cast<uint8_t*>(&data[0]),data.size())==data.size();}
+        f.close();
+    }
+    if(!ok||gen!=storage_stats().media_generation||epoch!=vault::session_epoch()){wipe_data(data);return false;}
+    return true;
+}
 bool list(const char* group,unsigned page,const char* filter,Page& out){
     out={};if(!tool_policy_enabled("tool:nfc/saved")||!valid_name(group)||page>1024)return false;
     StorageAccess access;if(!access)return false;
@@ -171,11 +196,7 @@ bool groups(unsigned page,Page& out){
 bool load(const char* group,const char* name,NfcProfile& p){
     p={};char file[96];if(!path(group,name,file))return false;
     std::string data;auto rc=secure_storage::read_nfc_file(Dataset::NfcProfiles,file,data);
-    bool ok=false;
-    if(rc==Result::Ok&&data.size()>=15&&data.compare(0,13,"CALLISTO-NFC1")==0&&data[13]=='\n'&&(data[14]=='T'||data[14]=='U')&&data.size()>16&&data[15]==':'){
-        p.kind=data[14]=='T'?NfcPayloadKind::Text:NfcPayloadKind::Uri;
-        strcpy(p.name,name);ok=decode(data.substr(16),p.payload,sizeof(p.payload))&&nfc_profile_valid(p);
-    }
+    bool ok=rc==Result::Ok&&decode_native(name,data,p);
     wipe_data(data);if(!ok)p={};return ok;
 }
 bool save(const char* group,const NfcProfile& p,bool replace){
@@ -184,7 +205,7 @@ bool save(const char* group,const NfcProfile& p,bool replace){
      std::string old=std::string(file)+".secure-old",part=std::string(file)+".secure-part";
      if(!replace&&(SD.exists(file)||SD.exists(old.c_str())||SD.exists(part.c_str())))return false;}
     if(replace){NfcProfile prior;if(!load(group,p.name,prior))return false;encryption::clear(&prior,sizeof(prior));}
-    std::string data="CALLISTO-NFC1\n";data+=p.kind==NfcPayloadKind::Text?'T':'U';data+=':';encode(data,p.payload);
+    std::string data;encode_native(p,data);
     const auto rc=secure_storage::write_nfc_file(Dataset::NfcProfiles,file,data.data(),data.size(),replace);wipe_data(data);
     return rc==Result::Ok;
 }
@@ -210,15 +231,10 @@ bool migrate_legacy(unsigned& copied){
     }
     nfc_profiles_clear_cache();return ok;
 }
-bool import_ndef(const char* name,NfcProfile& p){
-    p={};if(!valid_name(name)||!tool_policy_enabled("tool:nfc/saved"))return false;
-    char file[64];snprintf(file,sizeof(file),"/nfc/imports/%s.ndef",name);
-    uint8_t bytes[nfc_ndef::MaxMessage];size_t size=0;
-    {StorageAccess access;if(!access)return false;auto f=SD.open(file,FILE_READ);
-     if(!f||f.isDirectory()||!f.size()||f.size()>sizeof(bytes)){f.close();return false;}
-     size=f.size();const bool ok=f.read(bytes,size)==size;f.close();if(!ok){encryption::clear(bytes,sizeof(bytes));return false;}}
+bool import_ndef(const char* name,NfcProfile& p,bool from_exports){
+    p={};std::string bytes;if(!read_import(name,".ndef",from_exports,bytes))return false;
     struct State {NfcProfile& p;unsigned count=0;bool ok=false;};State state{p};strcpy(p.name,name);
-    bool ok=nfc_ndef::walk({bytes,size},[](const nfc_ndef::Record& r,void* ctx){
+    bool ok=nfc_ndef::walk({reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size()},[](const nfc_ndef::Record& r,void* ctx){
         auto& s=*static_cast<State*>(ctx);++s.count;nfc_ndef::Bytes value;const char* prefix=nullptr;
         if(nfc_ndef::text(r,value))s.p.kind=NfcPayloadKind::Text;
         else if(nfc_ndef::uri(r,prefix,value))s.p.kind=NfcPayloadKind::Uri;else return;
@@ -226,7 +242,18 @@ bool import_ndef(const char* name,NfcProfile& p){
         if(n+value.size>NFC_PROFILE_PAYLOAD_MAX||memchr(value.data,0,value.size))return;
         if(n)memcpy(s.p.payload,prefix,n);memcpy(s.p.payload+n,value.data,value.size);s.p.payload[n+value.size]=0;s.ok=true;
     },&state)&&state.count==1&&state.ok&&nfc_profile_valid(p);
-    encryption::clear(bytes,sizeof(bytes));if(!ok)p={};return ok;
+    wipe_data(bytes);if(!ok){encryption::clear(&p,sizeof(p));p={};}return ok;
+}
+bool import_native(const char* name,NfcProfile& p,bool from_exports){
+    p={};std::string data;if(!read_import(name,".nfc",from_exports,data))return false;
+    bool ok=decode_native(name,data,p);wipe_data(data);return ok;
+}
+bool export_native(const NfcProfile& p){
+    if(!valid_name(p.name)||!nfc_profile_valid(p))return false;
+    char file[64];snprintf(file,sizeof(file),"/nfc/exports/%s.nfc",p.name);
+    std::string data;encode_native(p,data);
+    bool ok=secure_storage::write_nfc_file(Dataset::NfcProfiles,file,data.data(),data.size())==Result::Ok;
+    wipe_data(data);return ok;
 }
 bool export_ndef(const NfcProfile& p){
     if(!valid_name(p.name)||!nfc_profile_valid(p))return false;

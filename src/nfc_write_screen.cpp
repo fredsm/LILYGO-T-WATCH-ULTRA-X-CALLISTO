@@ -25,7 +25,8 @@
 void nfc_screen_show();
 
 static lv_obj_t *wr_screen;
-static bool from_saved=false;
+enum class DraftSource : uint8_t { None, Saved, Reader };
+static DraftSource source=DraftSource::None;
 static uint32_t saved_epoch=0,saved_media=0;
 static lv_obj_t *type_dd;
 static lv_obj_t *prefix_dd;     // URL only
@@ -40,8 +41,10 @@ static lv_obj_t *format_btn,*format_label,*field_label;
 enum WrState { WR_IDLE, WR_DISCOVERING, WR_CONFIRM, WR_RESELECT, WR_FORMAT_CHECK };
 static WrState  s_wr_state    = WR_IDLE;
 static bool     s_card_ready  = false;
+static bool     hidden_cancel = false;
 static uint32_t write_started;
 static constexpr uint32_t write_window_ms=60000;
+static bool stale_saved();
 static bool write_expired(){return uint32_t(millis()-write_started)>=write_window_ms;}
 
 // Only allocated during an explicit operation. Both buffers are PSRAM-only.
@@ -136,9 +139,11 @@ static void on_kb_event(lv_event_t *e)
     }
 }
 
-static void stop_writing()
+static void stop_writing(NfcReadStatus outcome=NfcReadStatus::Cancelled)
 {
+    hidden_cancel=false;
     if(s_wr_state!=WR_IDLE){
+        nfc_note_operation(session&&session->format?NfcOperation::Format:NfcOperation::Write,outcome,millis()-write_started);
         s_wr_state=WR_IDLE;
         s_card_ready=false;
         for(auto* field:{type_dd,prefix_dd,lang_ta,value_ta})lv_obj_remove_state(field,LV_STATE_DISABLED);
@@ -154,8 +159,8 @@ static void stop_writing()
         session=nullptr;
     }
 }
-static void done(const char* message,bool success=false){
-    stop_writing();
+static void done(const char* message,bool success=false,NfcReadStatus failure=NfcReadStatus::Error){
+    stop_writing(success?NfcReadStatus::Ok:failure);
     set_status(message,success?lv_color_make(0,0xCC,0x66):lv_color_make(0xCC,0x44,0x44));
 }
 static bool encode_fields(){
@@ -187,7 +192,7 @@ static bool encode_fields(){
     return ok;
 }
 static bool allowed(){
-    return !write_expired()&&!radio_control_nfc_saving()&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&
+    return !hidden_cancel&&!write_expired()&&!radio_control_nfc_saving()&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&
         nfc_write_screen_is_active()&&radio_mode_allows(RadioKind::Nfc)&&
         nfc_reader_owner()==NfcOwner::Writer&&tool_policy_enabled("tool:nfc/reader")&&tool_policy_enabled("tool:nfc/writer");
 }
@@ -230,7 +235,7 @@ static void write_to_card(rfalNfcDevice* dev){
         char msg[110];snprintf(msg,sizeof(msg),"Replace existing %lu bytes with %u bytes? Keep the same tag nearby.",(unsigned long)info.messageLen,unsigned(session->length));
         confirm(msg);return;
     }
-    if(!allowed()){done("Cancelled or timed out");return;}
+    if(!allowed()){done("Cancelled or timed out",false,write_expired()?NfcReadStatus::Timeout:NfcReadStatus::Cancelled);return;}
     if(ndef.ndefPollerWriteRawMessage(session->encoded,uint32_t(session->length))!=ST_ERR_NONE){
         done("Write failed; tag result uncertain. Read tag.");return;
     }
@@ -261,7 +266,7 @@ static void format_step(){
     if(!allowed()||!blank_cc(dev,area)||area!=session->area){done("Tag changed or timed out; no changes");return;}
     NdefClass ndef(&NFCReader);
     if(ndef.ndefPollerContextInitialization(dev)!=ST_ERR_NONE){done("Unsupported format target");return;}
-    if(!allowed()){done("Cancelled or timed out");return;}
+    if(!allowed()){done("Cancelled or timed out",false,write_expired()?NfcReadStatus::Timeout:NfcReadStatus::Cancelled);return;}
     if(ndef.ndefPollerTagFormat(nullptr,0)!=ST_ERR_NONE){done("Format failed; tag result uncertain");return;}
     ndefInfo info={};
     if(ndef.ndefPollerContextInitialization(dev)!=ST_ERR_NONE||
@@ -295,6 +300,7 @@ static void activated(){
     write_to_card(dev);
 }
 static void begin(bool format){
+    if(stale_saved()||power_screen_off()||power_screen_locked()||pin_lock_active()){lv_textarea_set_text(value_ta,"");done("Access changed; reopen Writer");return;}
     if(!format&&!*lv_textarea_get_text(value_ta)){done("Enter a value first");return;}
     auto* mem=tw_memory::allocate(MemoryOwner::NFC,sizeof(WriteSession));
     if(!mem){done("NFC memory unavailable");return;}
@@ -321,10 +327,10 @@ static void on_write_btn(lv_event_t*){
         lv_label_set_text(write_btn_label,"Cancel");lv_obj_add_flag(format_btn,LV_OBJ_FLAG_HIDDEN);
         set_status("Checking same tag...",lv_color_make(0xFF,0xCC,0));return;
     }
-    done("Cancelled");
+    done("Cancelled",false,NfcReadStatus::Cancelled);
 }
 static void on_format_btn(lv_event_t*){
-    if(s_wr_state==WR_IDLE)begin(true);else done("Cancelled");
+    if(s_wr_state==WR_IDLE)begin(true);else done("Cancelled",false,NfcReadStatus::Cancelled);
 }
 
 static lv_obj_t *make_label(const char *text, int y)
@@ -363,7 +369,7 @@ void nfc_write_screen_create()
 {
     if (wr_screen) return;
     wr_screen = owned_screen_create("tool:nfc/writer","nfc write");
-    lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();if(from_saved)lv_textarea_set_text(value_ta,"");},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();lv_textarea_set_text(value_ta,"");},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_set_style_bg_color(wr_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wr_screen, 0, LV_PART_MAIN);
 
@@ -405,7 +411,7 @@ void nfc_write_screen_create()
     // Value
     make_label("Value", 156);
     value_ta = lv_textarea_create(wr_screen);
-    lv_textarea_set_one_line(value_ta, true);
+    lv_textarea_set_one_line(value_ta, false);
     lv_textarea_set_max_length(value_ta, 240);
     lv_obj_set_size(value_ta, 380, 48);
     lv_obj_align(value_ta, LV_ALIGN_TOP_MID, 0, 184);
@@ -464,7 +470,7 @@ void nfc_write_screen_show()
 {
     if((!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer")))return;
     if (!wr_screen) nfc_write_screen_create();
-    from_saved=false;stop_writing();
+    source=DraftSource::None;stop_writing();lv_textarea_set_text(value_ta,"");lv_textarea_set_text(lang_ta,"en");
     lv_label_set_text(write_btn_label, "Write");
     lv_obj_set_style_bg_color(write_btn, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
     set_status("Boot button to return", lv_color_make(0xAA, 0xAA, 0xAA));
@@ -478,14 +484,14 @@ bool nfc_write_screen_is_active()
     return lv_screen_active() == wr_screen;
 }
 
-static bool stale_saved(){return from_saved&&(saved_epoch!=vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()||!tool_policy_enabled("tool:nfc/saved"));}
-bool nfc_write_screen_worker_ready() { return s_wr_state != WR_IDLE || (from_saved&&nfc_write_screen_is_active()&&stale_saved()&&*lv_textarea_get_text(value_ta)); }
+static bool stale_saved(){return source!=DraftSource::None&&(saved_epoch!=vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()||pin_lock_active()||!tool_policy_enabled(source==DraftSource::Saved?"tool:nfc/saved":"tool:nfc/reader"));}
+bool nfc_write_screen_worker_ready() { return s_wr_state != WR_IDLE || (source!=DraftSource::None&&nfc_write_screen_is_active()&&stale_saved()&&*lv_textarea_get_text(value_ta)); }
 void nfc_write_screen_worker()
 {
+    if(s_wr_state!=WR_IDLE&&!spi_bus_ui_ready(SpiClient::Nfc))return;
     if(stale_saved()&&nfc_write_screen_is_active()){stop_writing();lv_textarea_set_text(value_ta,"");set_status("Saved content cleared; access changed",lv_color_make(0xCC,0x44,0x44));return;}
     if (s_wr_state == WR_IDLE) return;
-    if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
-    if(!allowed()){done(write_expired()?"Write timed out":"Cancelled");return;}
+    if(!allowed()){done(write_expired()?"Write timed out":"Cancelled",false,write_expired()?NfcReadStatus::Timeout:NfcReadStatus::Cancelled);return;}
     if(s_wr_state==WR_RESELECT){
         s_wr_state=WR_DISCOVERING;
         if(!start_discovery()){done("Discovery failed");return;}
@@ -502,15 +508,21 @@ void nfc_write_screen_stop(){
     stop_writing();
     set_status("Cancelled",lv_color_make(0xAA,0xAA,0xAA));
 }
+void nfc_write_screen_hidden(){
+    // Clear the editor immediately, but defer RFAL cleanup while a different
+    // SPI consumer owns the bus. A subsequent wake cannot replay this write.
+    if(s_wr_state!=WR_IDLE){hidden_cancel=true;if(spi_bus_ui_ready(SpiClient::Nfc))nfc_write_screen_stop();}
+    if(value_ta)lv_textarea_set_text(value_ta,"");
+}
 
 
-bool nfc_write_screen_prefill(const NfcProfile& p){
-    if(!nfc_profile_valid(p)||!tool_policy_enabled("tool:nfc/saved")||!tool_policy_enabled("tool:nfc/writer")||!tool_policy_enabled("tool:nfc/reader"))return false;
-    nfc_write_screen_show();from_saved=true;saved_epoch=vault::session_epoch();saved_media=storage_stats().media_generation;
+bool nfc_write_screen_prefill(const NfcProfile& p,bool from_reader){
+    if(!nfc_profile_valid(p)||(!from_reader&&!tool_policy_enabled("tool:nfc/saved"))||!tool_policy_enabled("tool:nfc/writer")||!tool_policy_enabled("tool:nfc/reader")||power_screen_off()||power_screen_locked()||pin_lock_active())return false;
+    nfc_write_screen_show();source=from_reader?DraftSource::Reader:DraftSource::Saved;saved_epoch=vault::session_epoch();saved_media=storage_stats().media_generation;
     lv_dropdown_set_selected(type_dd,p.kind==NfcPayloadKind::Uri?1:0);
     lv_dropdown_set_selected(prefix_dd,4);lv_textarea_set_text(value_ta,p.payload);update_type_fields();
     return true;
 }
 bool nfc_write_screen_return_saved(){
-    if(!from_saved)return false;lv_textarea_set_text(value_ta,"");from_saved=false;if(!tool_policy_enabled("tool:nfc/saved"))return false;nfc_saved_screen_show();return true;
+    if(source!=DraftSource::Saved)return false;lv_textarea_set_text(value_ta,"");source=DraftSource::None;if(!tool_policy_enabled("tool:nfc/saved"))return false;nfc_saved_screen_resume();return true;
 }

@@ -5,6 +5,7 @@
 #include <new>
 #include "nfc_emulator.h"
 #include "nfc_saved_screen.h"
+#include "nfc_screen.h"
 #include "nfc_write_screen.h"
 #include "nfc_memory_screen.h"
 #include "radio_manager.h"
@@ -20,6 +21,7 @@
 namespace {
 NfcOwner owner = NfcOwner::None;
 NfcReaderStats stats;
+NfcHealthStats health;
 bool manual_power = false, ready = false, paused = false;
 NfcRequest serial = 0, request = 0;
 NfcReadMode mode;
@@ -29,10 +31,18 @@ void clear_result(){
 }
 uint32_t started, timeout, finished;
 unsigned memory_expected=0,memory_offset=0;
-void power(bool on) {
-    if (on == nfc_reader_powered()) return;
+bool power(bool on) {
+    if (on == nfc_reader_powered()) return !on || health.health!=NfcHealth::Failed;
     instance.powerControl(POWER_NFC, on);
-    if (on) instance.initNFC();
+    if (on) {
+        ++health.init_attempts;
+        if (!nfc_reader_powered() || !instance.initNFC()) {
+            ++health.init_failures;health.health=NfcHealth::Failed;
+            instance.powerControl(POWER_NFC,false);return false;
+        }
+        health.health=NfcHealth::Ready;
+    }
+    return nfc_reader_powered()==on;
 }
 void notify(rfalNfcState state) {
     if (state == RFAL_NFC_STATE_ACTIVATED) ready = true;
@@ -52,6 +62,7 @@ void finish(NfcReadStatus status) {
     }
     result->status = status;
     finished=millis();
+    nfc_note_operation(mode==NfcReadMode::CardInfo?NfcOperation::Info:mode==NfcReadMode::Ndef?NfcOperation::Ndef:NfcOperation::Memory,status,finished-started);
     nfc_reader_release(NfcOwner::Reader);
 }
 void append(const char* fmt, ...) {
@@ -169,6 +180,14 @@ void memory_step() {
 }
 }
 NfcReaderStats nfc_reader_stats(){return stats;}
+NfcHealthStats nfc_health_stats(){return health;}
+void nfc_note_operation(NfcOperation op,NfcReadStatus status,uint32_t duration){
+    if(unsigned(op)>=unsigned(NfcOperation::Count))return;
+    auto& s=health.operations[unsigned(op)];
+    switch(status){case NfcReadStatus::Ok:++s.ok;break;case NfcReadStatus::Error:case NfcReadStatus::Unsupported:++s.failed;break;
+        case NfcReadStatus::Cancelled:++s.cancelled;break;case NfcReadStatus::Timeout:++s.timed_out;break;default:return;}
+    s.last_ms=duration;if(duration>s.max_ms)s.max_ms=duration;
+}
 const char* nfc_technology_name(NfcTechnology t){
     switch(t){case NfcTechnology::A:return "NFC-A";case NfcTechnology::B:return "NFC-B";case NfcTechnology::F:return "NFC-F";case NfcTechnology::V:return "NFC-V";default:return "Unknown";}
 }
@@ -187,8 +206,7 @@ bool nfc_reader_acquire(NfcOwner who) {
         (who==NfcOwner::Emulator&&!tool_policy_enabled("tool:nfc/emulator")) ||
         !spi_bus_ui_ready(SpiClient::Nfc)) return false;
     owner=who;
-    power(true);
-    if(!nfc_reader_powered()){owner=NfcOwner::None;return false;}
+    if(!power(true)){owner=NfcOwner::None;return false;}
     return true;
 }
 void nfc_reader_release(NfcOwner who) {
@@ -204,8 +222,7 @@ bool nfc_reader_set_powered(bool on) {
     if (!on && (owner==NfcOwner::Reader || paused)) finish(NfcReadStatus::Cancelled);
     if (!on && owner!=NfcOwner::None) return false;
     manual_power=on;
-    power(on);
-    if(on&&!nfc_reader_powered()){manual_power=false;return false;}
+    if(!power(on)){manual_power=false;return false;}
     return nfc_reader_powered()==on;
 }
 bool nfc_reader_manual_powered(){return manual_power&&nfc_reader_powered();}
@@ -220,11 +237,12 @@ void nfc_reader_suspend_idle(){
     if(!radio_control_nfc_saving())return;
     manual_power=false;
     if(owner==NfcOwner::Reader && request && result && !timeout && !ready){
-        paused=true;
+        paused=true;++health.pauses;
         nfc_reader_release(NfcOwner::Reader);
     }else if(owner==NfcOwner::None && nfc_reader_powered())power(false);
 }
 void nfc_reader_stop_all() {
+    nfc_screen_clear_result();
     nfc_emulator_stop();
     nfc_saved_screen_stop();
     nfc_memory_screen_stop();
@@ -245,7 +263,8 @@ bool nfc_begin_poll(NfcOwner who,bool all,void (*callback)(rfalNfcState)){
     p.devLimit=1;p.techs2Find=RFAL_NFC_POLL_TECH_A;
     if(all){p.techs2Find|=RFAL_NFC_POLL_TECH_B|RFAL_NFC_POLL_TECH_F|RFAL_NFC_POLL_TECH_V;p.nfcfBR=RFAL_BR_212;}
     p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;p.notifyCb=callback;p.totalDuration=1000U;
-    return NFCReader.rfalNfcDiscover(&p)==ST_ERR_NONE;
+    if(NFCReader.rfalNfcDiscover(&p)==ST_ERR_NONE)return true;
+    ++health.discovery_errors;return false;
 }
 static void discover(){
     if(!nfc_begin_poll(NfcOwner::Reader,mode!=NfcReadMode::Type2Memory,notify))finish(NfcReadStatus::Error);
@@ -333,6 +352,7 @@ void nfc_reader_tick() {
         default:break;
     }
     result->nfca=result->technology==NfcTechnology::A;
+    if(result->technology!=NfcTechnology::Unknown)++health.discovered[unsigned(result->technology)-1];
     if (result->nfca) {
         result->sak=dev->dev.nfca.selRes.sak;
         result->atqa[0]=dev->dev.nfca.sensRes.anticollisionInfo;

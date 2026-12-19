@@ -1425,6 +1425,7 @@ static void navigation_back_normal(){
         badusb_screen_stop();
         tools_screen_show();
     } else if (nfc_memory_screen_is_active()) {
+        if(nfc_memory_screen_back())return;
         nfc_memory_screen_stop();
         nfc_tools_return();
     } else if(alarm_screen_is_active()||stopwatch_screen_is_active()||timer_screen_is_active()||calendar_screen_is_active()){

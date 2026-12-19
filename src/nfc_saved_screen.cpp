@@ -3,6 +3,8 @@
 #include "nfc_emulator_screen.h"
 #include "nfc_profiles.h"
 #include "nfc_write_screen.h"
+#include "nfc_screen.h"
+#include "pin_lock_screen.h"
 #include "storage_manager.h"
 #include "power_manager.h"
 #include "memory_manager.h"
@@ -19,13 +21,15 @@
 
 namespace {
 lv_obj_t *screen=nullptr,*form,*choices,*name,*kind,*payload,*status,*keyboard;
-lv_obj_t *group_field,*filter_field,*group_picker;lv_timer_t* timer=nullptr;
+lv_obj_t *group_field,*filter_field,*group_picker,*import_picker;lv_timer_t* timer=nullptr;
 nfc_library::Page* entries=nullptr;unsigned page=0,group_page=0;bool more_groups=false;
 void clear_entries(){if(entries){encryption::clear(entries,sizeof(*entries));tw_memory::release(MemoryOwner::NFC,entries,sizeof(*entries));entries=nullptr;}}
-char selected_name[25]{},selected_group[25]{};
+char selected_name[25]{},selected_group[25]{},listed_group[25]{};
 NfcRequest pending=0;
 bool confirm_delete=false;
+bool from_reader=false;
 bool loading=false;uint32_t view_epoch=0,view_media=0;
+bool view_valid();
 lv_obj_t* label(const char* t){
     auto* l=lv_label_create(form);lv_obj_set_width(l,lv_pct(100));
     lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);return l;
@@ -38,17 +42,18 @@ void fill(const NfcProfile& p){
 void select_slot(unsigned i){
     confirm_delete=false;encryption::clear(selected_name,sizeof(selected_name));encryption::clear(selected_group,sizeof(selected_group));
     NfcProfile p;
-    const char* group=lv_textarea_get_text(group_field);
-    if(entries&&i&&i<=entries->count&&nfc_library::load(group,entries->names[i-1],p)){
+    const char* group=listed_group;
+    if(view_valid()&&i&&i<=entries->count&&nfc_library::load(group,entries->names[i-1],p)){
         strcpy(selected_name,p.name);strcpy(selected_group,group);
         set_status("Edit saved profile");
     }else set_status(i?"Profile unavailable or protected":"Create a new profile");
-    fill(p);
+    fill(p);encryption::clear(&p,sizeof(p));
 }
 void reload(const char* select=nullptr){
     view_epoch=vault::session_epoch();view_media=storage_stats().media_generation;
     if(!entries){auto* mem=tw_memory::allocate(MemoryOwner::NFC,sizeof(nfc_library::Page));if(!mem){set_status("Not enough PSRAM");return;}entries=new(mem) nfc_library::Page{};}
     const bool ok=nfc_library::list(lv_textarea_get_text(group_field),page,lv_textarea_get_text(filter_field),*entries);
+    snprintf(listed_group,sizeof(listed_group),"%s",lv_textarea_get_text(group_field));
     std::string opts="New profile";unsigned index=0;
     for(unsigned i=0;i<entries->count;++i){opts+='\n';opts+=entries->names[i];if(select&&!strcmp(select,entries->names[i]))index=i+1;}
     loading=true;lv_dropdown_set_options(choices,opts.c_str());lv_dropdown_set_selected(choices,index);loading=false;
@@ -61,8 +66,8 @@ void browse_groups(){
     loading=true;lv_dropdown_set_options(group_picker,opts.c_str());lv_dropdown_set_selected(group_picker,0);loading=false;
     if(!ok)set_status("SD unavailable");
 }
-bool view_valid(){return view_epoch==vault::session_epoch()&&view_media==storage_stats().media_generation&&
-    tool_policy_enabled("tool:nfc/saved")&&!power_screen_off()&&!power_screen_locked();}
+bool view_valid(){return entries&&view_epoch==vault::session_epoch()&&view_media==storage_stats().media_generation&&
+    tool_policy_enabled("tool:nfc/saved")&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active();}
 NfcProfile current(){
     NfcProfile p;if(!view_valid())return p;snprintf(p.name,sizeof(p.name),"%s",lv_textarea_get_text(name));
     snprintf(p.payload,sizeof(p.payload),"%s",lv_textarea_get_text(payload));
@@ -99,7 +104,7 @@ void import(){
     set_status("Tap your NDEF tag (10s)");
 }
 void service(){
-    if(nfc_saved_screen_is_active()&&(view_epoch!=vault::session_epoch()||view_media!=storage_stats().media_generation||((power_screen_off()||power_screen_locked())&&(entries||pending||*lv_textarea_get_text(payload))))){
+    if(nfc_saved_screen_is_active()&&(view_epoch!=vault::session_epoch()||view_media!=storage_stats().media_generation||((power_screen_off()||power_screen_locked()||pin_lock_active())&&(entries||pending||*lv_textarea_get_text(payload))))){
         nfc_saved_screen_stop();nfc_profiles_clear_cache();fill(NfcProfile{});selected_name[0]=0;
         loading=true;lv_dropdown_set_options(choices,"New profile");loading=false;clear_entries();
         view_epoch=vault::session_epoch();view_media=storage_stats().media_generation;
@@ -117,6 +122,14 @@ void button(const char* t,lv_event_cb_t cb){
     auto* b=lv_button_create(form);lv_obj_set_size(b,lv_pct(100),50);
     auto* l=lv_label_create(b);lv_label_set_text(l,t);lv_obj_center(l);
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);
+}
+void import_file(){
+    if(!view_valid()||pending){set_status("Refresh group or finish reading first");return;}
+    NfcProfile p;unsigned mode=lv_dropdown_get_selected(import_picker);
+    const char* file=lv_textarea_get_text(name);
+    bool ok=mode%2?nfc_library::import_native(file,p,mode>=2):nfc_library::import_ndef(file,p,mode>=2);
+    if(ok){selected_name[0]=selected_group[0]=0;confirm_delete=false;loading=true;lv_dropdown_set_selected(choices,0);loading=false;fill(p);}
+    set_status(ok?"Review and Save (new profile)":"Import not found, protected or unsupported");encryption::clear(&p,sizeof(p));
 }
 lv_obj_t* field(const char* title,unsigned max){
     label(title);auto* field=lv_textarea_create(form);lv_obj_set_width(field,lv_pct(100));lv_textarea_set_one_line(field,true);
@@ -136,7 +149,11 @@ void create(){
     auto* title=label("SAVED TAGS");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
     group_field=field("Group (folder)",24);lv_textarea_set_text(group_field,"Default");
     group_picker=lv_dropdown_create(form);lv_obj_set_width(group_picker,lv_pct(100));lv_dropdown_set_options(group_picker,"Enter group name");
-    lv_obj_add_event_cb(group_picker,[](lv_event_t*){if(!loading&&lv_dropdown_get_selected(group_picker)){char group[25];lv_dropdown_get_selected_str(group_picker,group,sizeof(group));lv_textarea_set_text(group_field,group);page=0;reload();}},LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_obj_add_event_cb(group_picker,[](lv_event_t*){if(!loading&&lv_dropdown_get_selected(group_picker)){
+        auto p=current();bool keep=!selected_name[0]&&nfc_profile_valid(p);
+        char group[25];lv_dropdown_get_selected_str(group_picker,group,sizeof(group));lv_textarea_set_text(group_field,group);page=0;reload();
+        if(keep&&view_valid()){fill(p);set_status("Review and Save in selected group");}encryption::clear(&p,sizeof(p));
+    }},LV_EVENT_VALUE_CHANGED,nullptr);
     button("Browse groups",[](lv_event_t*){group_page=0;browse_groups();});
     button("Next groups",[](lv_event_t*){if(more_groups)++group_page;else group_page=0;browse_groups();});
     filter_field=field("Filter names",24);
@@ -155,9 +172,12 @@ void create(){
     button("Rename / move",[](lv_event_t*){rename();});
     button("Delete",[](lv_event_t*){remove();});
     button("Write this content",[](lv_event_t*){auto p=current();if(!nfc_profile_valid(p)||!nfc_write_screen_prefill(p)){set_status("Writer unavailable or invalid content");}});
-    button("Import .ndef by name",[](lv_event_t*){NfcProfile p;if(view_valid()&&nfc_library::import_ndef(lv_textarea_get_text(name),p)){fill(p);set_status("Review and Save");}else set_status("Import not found or unsupported");});
+    label("Import by profile name");import_picker=lv_dropdown_create(form);lv_obj_set_width(import_picker,lv_pct(100));
+    lv_dropdown_set_options(import_picker,"Import .ndef\nImport .nfc\nRestore .ndef export\nRestore .nfc export");
+    button("Import / restore",[](lv_event_t*){import_file();});
     button("Export .ndef",[](lv_event_t*){set_status(nfc_library::export_ndef(current())?"Exported (existing protection applies)":"Export failed or exists");});
-    button("Copy legacy NVS profiles",[](lv_event_t*){unsigned copied=0;bool ok=nfc_library::migrate_legacy(copied);lv_textarea_set_text(group_field,"Legacy");page=0;reload();char msg[80];snprintf(msg,sizeof(msg),"%u copied; NVS retained%s",copied,ok?"":" (check conflicts)");set_status(msg);});
+    button("Export .nfc backup",[](lv_event_t*){set_status(nfc_library::export_native(current())?"Exported (existing protection applies)":"Export failed or exists");});
+    button("Copy legacy NVS profiles",[](lv_event_t*){if(!view_valid()||pending){set_status("Refresh group or finish reading first");return;}unsigned copied=0;bool ok=nfc_library::migrate_legacy(copied);lv_textarea_set_text(group_field,"Legacy");page=0;reload();char msg[80];snprintf(msg,sizeof(msg),"%u copied; NVS retained%s",copied,ok?"":" (check conflicts)");set_status(msg);});
     keyboard=watch_keyboard_create(screen,KeyboardProfile::Compact);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
@@ -167,13 +187,18 @@ void create(){
 }
 void nfc_saved_screen_show(){
     if(!tool_policy_enabled("tool:nfc/saved"))return;
-    if(!screen)create();page=group_page=0;reload();browse_groups();lv_timer_resume(timer);
+    if(!screen)create();from_reader=false;page=group_page=0;reload();browse_groups();lv_timer_resume(timer);
     lv_obj_scroll_to_y(form,0,LV_ANIM_OFF);lv_screen_load(screen);
 }
+bool nfc_saved_screen_prefill(const NfcProfile& profile){
+    if(!nfc_profile_valid(profile)||!tool_policy_enabled("tool:nfc/saved")||power_screen_off()||power_screen_locked()||pin_lock_active())return false;
+    nfc_saved_screen_show();from_reader=true;fill(profile);set_status("Review content, choose group and name, then Save");return true;
+}
+void nfc_saved_screen_resume(){bool parent=from_reader;nfc_saved_screen_show();from_reader=parent;}
 bool nfc_saved_screen_is_active(){return screen&&lv_screen_active()==screen;}
 void nfc_saved_screen_stop(){
     if(pending){nfc_reader_cancel(pending);NfcReadResult discarded;nfc_reader_take(pending,discarded);pending=0;}
-    if(screen){fill(NfcProfile{});encryption::clear(selected_name,sizeof(selected_name));encryption::clear(selected_group,sizeof(selected_group));loading=true;lv_dropdown_set_options(choices,"New profile");lv_dropdown_set_options(group_picker,"Enter group name");loading=false;clear_entries();}
+    if(screen){fill(NfcProfile{});encryption::clear(selected_name,sizeof(selected_name));encryption::clear(selected_group,sizeof(selected_group));encryption::clear(listed_group,sizeof(listed_group));loading=true;lv_dropdown_set_options(choices,"New profile");lv_dropdown_set_options(group_picker,"Enter group name");loading=false;clear_entries();}
     nfc_profiles_clear_cache();
 }
-bool nfc_saved_screen_back(){if(!nfc_saved_screen_is_active())return false;nfc_saved_screen_stop();if(!tool_folder_return("NFC"))tools_screen_show();return true;}
+bool nfc_saved_screen_back(){if(!nfc_saved_screen_is_active())return false;nfc_saved_screen_stop();if(from_reader){from_reader=false;nfc_tools_return();return true;}if(!tool_folder_return("NFC"))tools_screen_show();return true;}

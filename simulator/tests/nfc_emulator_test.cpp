@@ -41,6 +41,14 @@ int main(){
     CHECK(nfc_library::list("Test group",0,"SD-09",page)&&page.count==1);
     NfcProfile sd;CHECK(nfc_library::load("Test group","SD-09",sd)&&!strcmp(sd.payload,"hello"));
     CHECK(nfc_library::export_ndef(sd));CHECK(SD.exists("/nfc/exports/SD-09.ndef"));
+    CHECK(nfc_library::import_ndef("SD-09",sd,true)&&!strcmp(sd.payload,"hello"));
+    CHECK(nfc_library::export_native(sd)&&!nfc_library::export_native(sd));
+    CHECK(nfc_library::import_native("SD-09",sd,true)&&!strcmp(sd.payload,"hello"));
+    CHECK(!nfc_library::import_native("../SD-09",sd,true)&&!sd.payload[0]);
+    {auto f=SD.open("/nfc/imports/Native.nfc",FILE_WRITE);CHECK(f);f.print("CALLISTO-NFC1\nT:6869");f.close();}
+    CHECK(nfc_library::import_native("Native",sd)&&!strcmp(sd.payload,"hi"));
+    {auto f=SD.open("/nfc/imports/Invalid.nfc",FILE_WRITE);CHECK(f);f.print("CALLISTO-NFC2\nT:6869");f.close();}
+    CHECK(!nfc_library::import_native("Invalid",sd)&&!sd.payload[0]);
     {auto f=SD.open("/nfc/imports/Test.ndef",FILE_WRITE);CHECK(f);const uint8_t raw[]={0xd1,1,4,'T',2,'e','n','x'};CHECK(f.write(raw,sizeof(raw))==sizeof(raw));f.close();}
     CHECK(nfc_library::import_ndef("Test",sd)&&!strcmp(sd.payload,"x"));
     CHECK(SD.rename("/nfc/profiles/Test group/SD-08.nfc","/nfc/profiles/Test group/SD-08.nfc.secure-old"));

@@ -14,7 +14,7 @@ struct rfalNfcDiscoverParam {int devLimit,techs2Find,GBLen,nfcfBR;void(*notifyCb
 constexpr int RFAL_NFC_LISTEN_TYPE_NFCA=1,RFAL_NFC_LISTEN_TYPE_NFCB=2,RFAL_NFC_LISTEN_TYPE_NFCF=3,RFAL_NFC_LISTEN_TYPE_NFCV=4;
 struct rfalNfcDevice {int type=RFAL_NFC_LISTEN_TYPE_NFCA,rfInterface=0; struct {struct {struct {uint8_t sak=0;} selRes;struct {uint8_t anticollisionInfo=4,platformInfo=0;} sensRes;} nfca;} dev;uint8_t nfcidLen=4,nfcid[10]={2,0,0,1};};
 struct SimNfc {
- void(*notify)(rfalNfcState)=nullptr;bool pending=false,tag_present=true,fail_discovery=false,fail_memory=false,blank_memory=false;
+ void(*notify)(rfalNfcState)=nullptr;bool pending=false,tag_present=true,fail_init=false,fail_discovery=false,fail_memory=false,blank_memory=false;
  rfalNfcDevice device,listener_peer;
  bool listen_supported=false,listen=false,reader_present=false,command_ready=false;
  int state=RFAL_NFC_STATE_IDLE,discovery_mask=0;

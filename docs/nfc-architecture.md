@@ -213,3 +213,60 @@ same owned tag across captures; save/reload after screen exit; SD eject/USB,
 Vault lock/deny, interrupted named write, protected migration, duplicate
 names and export policy. Confirm no idle NFC rail or retained snapshot/profile
 payload, and compare power/sleep counters with baseline.
+
+### NFC-J/K/L: explicit handoffs, interchange and health
+
+- Reader offers Save tag and Write content only after a complete, supported
+  single-record Text/URI result fits the 220-byte profile limit. These
+  actions open the destination editor with the content for review; they
+  do not save automatically, energize NFC or write to a card. Writer
+  re-encodes the content (Text uses the selected language, default en),
+  not the original raw NDEF message, identity or memory. The Reader's
+  Memory shortcut starts a separate explicit physical-memory capture;
+  raw bytes never become a Saved Tags profile. Back from the snapshot
+  archive closes the archive first.
+- The Reader draft is one PSRAM-only NfcProfile, allocated only after a
+  transferable read and wiped on a new read, screen unload, lock/off,
+  policy or media/Vault epoch change. The existing request budget is
+  unchanged. Reader-origin and Saved-origin Writer navigation are distinct;
+  returning from Writer or Saved Tags does not preserve the previous tag
+  payload. Unloading Writer clears its value; screen lock/off cancels an
+  outstanding write and clears its editor. Foreground Reader waits still
+  follow the existing Smart Power pause/resume contract.
+- Saved Tags imports named plaintext single-record .ndef or versioned
+  CALLISTO-NFC1 .nfc files from /nfc/imports. Export creates the equivalent
+  single-profile .ndef or .nfc in /nfc/exports without overwriting; restore
+  reads that folder via the same dataset-specific Vault grant and policy.
+  Review and explicitly Save to the chosen group. Native backup is content
+  plus kind, with its name derived from the filename (not a whole-group
+  archive). Protected exports remain authenticated TWENC containers even
+  with the .ndef/.nfc extension; restore needs the original configured
+  key and grant. Raw external import never decrypts a container. Reject
+  unsupported formats, invalid names, malformed payloads and oversized
+  inputs. A sealed profile policy cannot be downgraded; configuring a
+  different key after existing profile exports also refuses rather than
+  stranding them. NVS migration remains explicit and non-destructive.
+- Diagnostics Refresh observes the last real controller initialization
+  attempt, counters for initialization/discovery failures, Reader
+  detections per technology, Smart Power pauses, read/write/format
+  outcomes, last and maximum elapsed session time (including tag wait,
+  pauses and confirmation), tracked current/peak NFC PSRAM, allocation
+  failures and dataset protection status. If initialization fails, release
+  the rail and owner; no separate diagnostic probe or retry loop.
+  Health means the last observed initialization result, not an RF range
+  or antenna self-test. Counters are boot-local scalar data only (at most
+  160 bytes for the new statistics structure); no identifiers, payloads,
+  logs, timers, workers, or background SD accesses are added.
+
+Acceptance: read a supported owned tag, transfer to each editor, cancel
+without changing tag or SD, save deliberately, review a profile and write
+only after explicit confirmation; reject multi-record/unsupported transfers.
+Check navigation from Reader, folder and shortcuts, including Back from a
+named snapshot dialog. Verify that card replacement, media removal, PIN
+lock and Vault epoch changes clear drafts and that Smart Power does not
+replay writes. Export and restore plain/protected profiles, tamper with
+a protected backup, revoke the grant or lock the Vault, test duplicate
+names and no plaintext downgrade. Refresh diagnostics while NFC is Off,
+Auto idle and after read/write/format failures; verify no additional
+controller initialization or RF field activation from the refresh.
+Measure real current and UI stack high-water on the watch.

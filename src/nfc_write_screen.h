@@ -8,7 +8,8 @@ bool nfc_write_screen_worker_ready();
 void nfc_write_screen_worker(); // call from loop() — no-op when idle
 
 void nfc_write_screen_stop();
+void nfc_write_screen_hidden();
 
 struct NfcProfile;
-bool nfc_write_screen_prefill(const NfcProfile&);
+bool nfc_write_screen_prefill(const NfcProfile&,bool from_reader=false);
 bool nfc_write_screen_return_saved();

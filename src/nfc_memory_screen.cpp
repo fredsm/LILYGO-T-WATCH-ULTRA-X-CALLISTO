@@ -201,6 +201,10 @@ void nfc_memory_screen_create(){
 }
 void nfc_memory_screen_show(){if((!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory")))return;nfc_memory_screen_create();lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
 bool nfc_memory_screen_is_active(){return lv_screen_active()==screen;}
+bool nfc_memory_screen_back(){
+    if(!nfc_memory_screen_is_active()||!archive_panel||lv_obj_has_flag(archive_panel,LV_OBJ_FLAG_HIDDEN))return false;
+    archive_close();return true;
+}
 void nfc_memory_screen_stop(){
     if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}
     valid[0]=valid[1]=false;showing_saved=false;clear_captures();

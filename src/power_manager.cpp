@@ -19,6 +19,7 @@
 #include "esp_now_link.h"
 #include "wardriver_screen.h"
 #include "nfc_reader_manager.h"
+#include "nfc_screen.h"
 #include "nfc_emulator.h"
 #include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
@@ -803,7 +804,7 @@ void screenlock() {
     vault::auto_lock();vault_screen_power_hidden();idwallet_screen_power_hidden();
     locked = true;
     assist_cancel_all();
-    nfc_emulator_stop();nfc_saved_screen_stop();
+    nfc_emulator_stop();nfc_saved_screen_stop();nfc_screen_clear_result();nfc_write_screen_hidden();
     wifi_discovery_stop();wifi_manager_cancel_connect();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     sync_input();
@@ -827,7 +828,7 @@ void screenoff() {
     if (off) return;
     vault::auto_lock();vault_screen_power_hidden();idwallet_screen_power_hidden();
     assist_cancel_all();
-    nfc_emulator_stop();nfc_saved_screen_stop();
+    nfc_emulator_stop();nfc_saved_screen_stop();nfc_screen_clear_result();nfc_write_screen_hidden();
     wifi_discovery_stop();wifi_manager_cancel_connect();
     scan_screen_stop();radio_analyze_screen_stop();wardriver_screen_hidden();analyze_screen_stop();bt_analyze_screen_stop();waterfall_screen_stop();camera_screen_stop();
     if(power_shutting_down())gps_track_stop();

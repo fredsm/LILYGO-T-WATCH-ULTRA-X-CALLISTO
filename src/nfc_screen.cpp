@@ -9,6 +9,12 @@
 #include "power_manager.h"
 #include "pin_lock_screen.h"
 #include "nfc_memory_screen.h"
+#include "nfc_profiles.h"
+#include "nfc_saved_screen.h"
+#include "memory_manager.h"
+#include "storage_manager.h"
+#include "vault_manager.h"
+#include <new>
 #include "mifare_screen.h"
 #include "tool_policy.h"
 void tools_screen_show();
@@ -29,6 +35,17 @@ static bool from_tools = false;
 static bool child_from_reader=false;
 static NfcRequest read_request = 0;
 static lv_obj_t *info_btn, *memory_btn;
+static lv_obj_t *save_result_btn,*write_result_btn;
+static NfcProfile* draft=nullptr;
+static uint32_t draft_epoch=0,draft_media=0;
+static bool draft_valid(){return draft&&draft_epoch==vault::session_epoch()&&draft_media==storage_stats().media_generation&&
+    !power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&tool_policy_enabled("tool:nfc/reader");}
+static void clear_draft(){
+    if(draft){encryption::clear(draft,sizeof(*draft));tw_memory::release(MemoryOwner::NFC,draft,sizeof(*draft));draft=nullptr;}
+    if(save_result_btn)lv_obj_add_flag(save_result_btn,LV_OBJ_FLAG_HIDDEN);
+    if(write_result_btn)lv_obj_add_flag(write_result_btn,LV_OBJ_FLAG_HIDDEN);
+}
+static void clear_view(){clear_draft();if(data_label&&*lv_label_get_text(data_label))lv_label_set_text(data_label,"");}
 static void cancel_read() {
     if (read_request) {
         nfc_reader_cancel(read_request);
@@ -72,12 +89,21 @@ static void update_ui()
 static void start_read(NfcReadMode mode) {
     if(!tool_policy_enabled("tool:nfc/reader"))return;
     if (read_request) {cancel_read(); update_ui(); return;}
-    read_request=nfc_reader_foreground(mode);
+    clear_view();read_request=nfc_reader_foreground(mode);
     lv_label_set_text(data_label,read_request?"Scanning...\nHold tag near watch":"NFC unavailable or busy");
     update_ui();
 }
 static void on_read_btn(lv_event_t *) {start_read(NfcReadMode::Ndef);}
 static void on_write_btn(lv_event_t *) {cancel_read(); child_from_reader=true;nfc_write_screen_show();}
+static void handoff(bool save){
+    if(!draft_valid()){clear_view();return;}
+    // The Reader unload callback owns and wipes the draft during navigation.
+    NfcProfile p=*draft;
+    child_from_reader=true;
+    bool ok=save?nfc_saved_screen_prefill(p):nfc_write_screen_prefill(p,true);
+    encryption::clear(&p,sizeof(p));
+    if(!ok){child_from_reader=false;lv_label_set_text(data_label,"Destination tool unavailable");clear_draft();}
+}
 static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int x_ofs, int y_ofs,
                            lv_obj_t **out_label)
 {
@@ -139,10 +165,10 @@ void nfc_screen_create()
     memory_btn=make_btn(nfc_screen,"Memory",90,188,&ignored);
     lv_obj_add_event_cb(info_btn,[](lv_event_t*){start_read(NfcReadMode::CardInfo);},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_event_cb(memory_btn,[](lv_event_t*){cancel_read();child_from_reader=true;nfc_memory_screen_show();},LV_EVENT_CLICKED,nullptr);
-    lv_obj_add_event_cb(nfc_screen,[](lv_event_t*){cancel_read();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(nfc_screen,[](lv_event_t*){cancel_read();clear_view();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
     // Scrollable data result panel
     data_panel = lv_obj_create(nfc_screen);
-    lv_obj_set_size(data_panel, 350, 190);
+    lv_obj_set_size(data_panel, 350, 146);
     lv_obj_align(data_panel, LV_ALIGN_TOP_MID, 0, 244);
     lv_obj_set_style_bg_color(data_panel, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_color(data_panel, lv_color_make(0x00, 0x33, 0x00), LV_PART_MAIN);
@@ -158,6 +184,11 @@ void nfc_screen_create()
     lv_obj_set_style_text_font(data_label, &lv_font_montserrat_14, LV_PART_MAIN);
     lv_label_set_long_mode(data_label, LV_LABEL_LONG_WRAP);
     lv_label_set_text(data_label, "");
+    save_result_btn=make_btn(nfc_screen,"Save tag",-90,396,&ignored);
+    write_result_btn=make_btn(nfc_screen,"Write content",90,396,&ignored);
+    lv_obj_add_event_cb(save_result_btn,[](lv_event_t*){handoff(true);},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(write_result_btn,[](lv_event_t*){handoff(false);},LV_EVENT_CLICKED,nullptr);
+    clear_draft();
 
     // Navigation hint
     lv_obj_t *hint = lv_label_create(nfc_screen);
@@ -188,13 +219,15 @@ void nfc_tools_return(){
     if(child_from_reader){child_from_reader=false;if(tool_policy_enabled("tool:nfc/reader")){show_current();return;}}
     if(!tool_folder_return("NFC"))tools_screen_show();
 }
-void nfc_tools_stop(){cancel_read();if(read_btn)update_ui();}
+void nfc_tools_stop(){cancel_read();clear_view();if(read_btn)update_ui();}
+void nfc_screen_clear_result(){clear_view();}
 bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();if(!tool_folder_return("NFC"))tools_screen_show();return true;}
 bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
 bool nfc_screen_worker_ready() { return read_request || nfc_screen_is_active() || nfc_reader_tick_ready(); }
 void nfc_screen_worker() {
     nfc_reader_tick(); // independent of current screen, including automation reads
     if(!nfc_screen_is_active()){cancel_read();return;}
+    if(power_screen_off()||power_screen_locked()||pin_lock_active()||(draft&&!draft_valid()))clear_view();
     if(read_request && nfc_reader_paused() && !power_screen_off() && !power_screen_locked() && !pin_lock_active())
         nfc_reader_resume(read_request);
     bool power=nfc_reader_powered();
@@ -211,6 +244,17 @@ void nfc_screen_worker() {
         if(r.record_count)n+=snprintf(buf+n,sizeof(buf)-n,"Records: %u\n",unsigned(r.record_count));
         snprintf(buf+n,sizeof(buf)-n,"%s",r.text[0]?r.text:r.status==NfcReadStatus::Error?"NDEF read error":r.status==NfcReadStatus::Unsupported?"Unsupported content":"");
     }else snprintf(buf,sizeof(buf),"%s",ok&&r.status==NfcReadStatus::Timeout?"No tag (timeout)":"Read cancelled or failed");
+    if(power_screen_off()||power_screen_locked()||pin_lock_active()){clear_view();update_ui();return;}
+    clear_draft();
+    NfcProfile p;strcpy(p.name,"Read tag");
+    if(ok&&nfc_profile_from_read(r,p)){
+        if(auto* mem=tw_memory::allocate(MemoryOwner::NFC,sizeof(p))){
+            draft=new(mem) NfcProfile(p);draft_epoch=vault::session_epoch();draft_media=storage_stats().media_generation;
+            if(tool_policy_enabled("tool:nfc/saved"))lv_obj_clear_flag(save_result_btn,LV_OBJ_FLAG_HIDDEN);
+            if(tool_policy_enabled("tool:nfc/writer"))lv_obj_clear_flag(write_result_btn,LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    encryption::clear(&p,sizeof(p));
     lv_label_set_text(data_label,buf);lv_obj_scroll_to_y(data_panel,0,LV_ANIM_OFF);update_ui();
 }
 void nfc_screen_set_powered(bool on) {

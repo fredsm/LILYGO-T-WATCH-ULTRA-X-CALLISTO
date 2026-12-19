@@ -11,6 +11,20 @@ enum class NfcTechnology : uint8_t { Unknown, A, B, F, V };
 const char* nfc_technology_name(NfcTechnology technology);
 struct NfcReaderStats { uint32_t completed=0, unsupported=0, errors=0, timeouts=0, cancelled=0; };
 NfcReaderStats nfc_reader_stats();
+// Aggregate, payload-free diagnostics updated only by existing operations.
+enum class NfcHealth : uint8_t { Untested, Ready, Failed };
+enum class NfcOperation : uint8_t { Info, Ndef, Memory, Write, Format, Count };
+struct NfcOperationStats {
+    uint32_t ok=0, failed=0, cancelled=0, timed_out=0, last_ms=0, max_ms=0;
+};
+struct NfcHealthStats {
+    NfcOperationStats operations[unsigned(NfcOperation::Count)]{};
+    uint32_t init_attempts=0, init_failures=0, discovery_errors=0, discovered[4]{}, pauses=0;
+    NfcHealth health=NfcHealth::Untested;
+};
+static_assert(sizeof(NfcHealthStats)<=160,"NFC diagnostics scalar budget");
+NfcHealthStats nfc_health_stats();
+void nfc_note_operation(NfcOperation operation,NfcReadStatus status,uint32_t duration_ms);
 enum class NfcPayloadKind : uint8_t { None, Text, Uri };
 using NfcRequest = uint32_t;
 struct NfcReadResult {

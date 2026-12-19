@@ -67,7 +67,8 @@ struct SimPmu {int getBatteryPercent()const{return sim::hardware.watch.battery()
 constexpr int EXPANDS_SD_DET=10;
 constexpr int LOW=0,HIGH=1;
 struct SimIo { int digitalRead(int)const{return sim::hardware.sd_ready?LOW:HIGH;} };
-struct SimLilyGo { SimIo io; bool installSD(){return sim::hardware.sd_ready;} void uninstallSD(){} SimPmu pmu; void initNFC(){}  SimGps gps; SimRtc rtc; void powerControl(int power,bool on){if(power==POWER_NFC)pmu.nfc=on;else if(power==POWER_RADIO)pmu.radio_rail=on;} void initLoRa(){} void setBrightness(uint8_t v){sim::hardware.watch.set_brightness(v);} void vibrator() {} bool isCardReady() const { return sim::hardware.sd_ready; } };
+#include "nfc.hpp"
+struct SimLilyGo { SimIo io; bool installSD(){return sim::hardware.sd_ready;} void uninstallSD(){} SimPmu pmu; bool initNFC(){return !NFCReader.fail_init;}  SimGps gps; SimRtc rtc; void powerControl(int power,bool on){if(power==POWER_NFC)pmu.nfc=on;else if(power==POWER_RADIO)pmu.radio_rail=on;} void initLoRa(){} void setBrightness(uint8_t v){sim::hardware.watch.set_brightness(v);} void vibrator() {} bool isCardReady() const { return sim::hardware.sd_ready; } };
 inline SimLilyGo instance;
 
 struct SimSerial { void println(const char* s){std::puts(s);} void print(const char* s){std::printf("%s",s);}  template<class... Args> void printf(const char* fmt, Args... args) { std::printf(fmt,args...); } };
@@ -76,8 +77,6 @@ inline SimSerial Serial;
 struct SimUart {void end(){}}; inline SimUart Serial1;
 
 #include "Arduino.h"
-
-#include "nfc.hpp"
 
 struct SimEsp {unsigned getFreeHeap()const{return 16*1024*1024;}};inline SimEsp ESP;
 

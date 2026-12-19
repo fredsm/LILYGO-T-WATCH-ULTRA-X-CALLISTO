@@ -6,6 +6,8 @@
 #include "shortcut_registry.h"
 #include "tool_policy.h"
 #include "tools_screen.h"
+#include "memory_manager.h"
+#include "secure_storage.h"
 #include <lvgl.h>
 #include <cstdio>
 
@@ -14,15 +16,34 @@ lv_obj_t *screen=nullptr,*details=nullptr;
 void refresh(){
     auto state=radio_power_status(RadioKind::Nfc);
     auto stats=nfc_reader_stats();
-    char text[640];
-    snprintf(text,sizeof(text),
+    auto health=nfc_health_stats();auto mem=tw_memory::stats(MemoryOwner::NFC);
+    char text[1400];
+    int n=snprintf(text,sizeof(text),
         "Controller: ST25R3916\nMode: %s\nPower: %s\nConsumer: %s\n\n"
+        "Last initialization: %s\nAttempts: %lu | Failed: %lu\nDiscovery errors: %lu\nReader pauses: %lu\n\n"
         "Discovery: A / B / F / V\nNDEF: driver-dependent\nWrite: A/B/F/V NDEF (driver-dependent)\nFormat: blank Type 2 only\nMemory: Type 2 / standard Type 5 (read-only)\n"
-        "Emulation: deferred (driver)\n\nReader requests (this boot)\n"
-        "Completed: %lu\nUnsupported: %lu\nErrors: %lu\nTimeouts: %lu\nCancelled: %lu",
+        "Emulation: deferred (driver)\n\nReader detections A/B/F/V: %lu/%lu/%lu/%lu\n"
+        "Reader totals: %lu OK | %lu unsupported | %lu errors | %lu timeout | %lu cancelled\n\n"
+        "NFC PSRAM: %lu B (peak %lu B)\nAllocation failures: %lu\n\n"
+        "Profiles: %s\nBefore: %s\nAfter: %s\n\n"
+        "Operations (this boot)\nLast / max elapsed time includes tag wait and confirmation.\n",
         radio_mode_name(state.mode),radio_power_state(state.state),state.consumer,
+        health.health==NfcHealth::Untested?"Not observed":health.health==NfcHealth::Ready?"Succeeded":"Failed",
+        (unsigned long)health.init_attempts,(unsigned long)health.init_failures,(unsigned long)health.discovery_errors,(unsigned long)health.pauses,
+        (unsigned long)health.discovered[0],(unsigned long)health.discovered[1],(unsigned long)health.discovered[2],(unsigned long)health.discovered[3],
         (unsigned long)stats.completed,(unsigned long)stats.unsupported,(unsigned long)stats.errors,
-        (unsigned long)stats.timeouts,(unsigned long)stats.cancelled);
+        (unsigned long)stats.timeouts,(unsigned long)stats.cancelled,
+        (unsigned long)mem.bytes,(unsigned long)mem.peak,(unsigned long)mem.failures,
+        secure_storage::policy_status(secure_storage::Dataset::NfcProfiles),
+        secure_storage::policy_status(secure_storage::Dataset::NfcBefore),
+        secure_storage::policy_status(secure_storage::Dataset::NfcAfter));
+    constexpr const char* names[]={"Card Info","Read NDEF","Memory","Write NDEF","Format"};
+    static_assert(sizeof(names)/sizeof(*names)==unsigned(NfcOperation::Count),"NFC operation labels");
+    for(unsigned i=0;i<unsigned(NfcOperation::Count)&&n>=0&&size_t(n)<sizeof(text);++i){
+        const auto& s=health.operations[i];
+        n+=snprintf(text+n,sizeof(text)-n,"\n%s: %lu OK / %lu failed\n%lu cancelled / %lu timeout\nLast %lu ms | Max %lu ms\n",names[i],
+            (unsigned long)s.ok,(unsigned long)s.failed,(unsigned long)s.cancelled,(unsigned long)s.timed_out,(unsigned long)s.last_ms,(unsigned long)s.max_ms);
+    }
     lv_label_set_text(details,text);
 }
 void create(){

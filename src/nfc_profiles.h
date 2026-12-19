@@ -32,6 +32,10 @@ bool load(const char* group,const char* name,NfcProfile&);
 bool save(const char* group,const NfcProfile&,bool replace=false);
 bool remove(const char* group,const char* name);
 bool migrate_legacy(unsigned& copied);
-bool import_ndef(const char* name,NfcProfile&);
+// External input is ordinary plaintext; an existing exported file is read
+// through the dataset's Vault policy, including authenticated decryption.
+bool import_ndef(const char* name,NfcProfile&,bool from_exports=false);
 bool export_ndef(const NfcProfile&);
+bool import_native(const char* name,NfcProfile&,bool from_exports=false);
+bool export_native(const NfcProfile&);
 }

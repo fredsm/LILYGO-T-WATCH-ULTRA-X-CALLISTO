@@ -111,6 +111,20 @@ static bool has_group_files(const char* root){
     bool ok=storage_visit_directory(root,[](const char*,bool,void* context){*static_cast<bool*>(context)=true;return false;},&any);
     return any||(!ok&&SD.exists(root)); // unknown is not empty
 }
+static bool has_nfc_exports(bool profiles){
+    bool any=false;
+    auto visit=[&](const char* name,bool dir){
+        if(dir||!name)return true;
+        size_t n=strlen(name);
+        auto suffix=[&](const char* ext){size_t z=strlen(ext);if(n<=z)return false;
+            for(size_t i=0;i<z;++i){char c=name[n-z+i];if(c>='A'&&c<='Z')c+=('a'-'A');if(c!=ext[i])return false;}return true;};
+        for(const char* journal:{".secure-old",".secure-part"})if(suffix(journal)){n-=strlen(journal);break;}
+        any=profiles?(suffix(".ndef")||suffix(".nfc")):suffix(".diff");
+        return !any;
+    };
+    bool ok=storage_visit_directory("/nfc/exports",[](const char* n,bool d,void* ctx){return (*static_cast<decltype(visit)*>(ctx))(n,d);},&visit);
+    return any||(!ok&&SD.exists("/nfc/exports"));
+}
 Result configure(Dataset d,const char* key){
     auto* s=spec(d);if(!s||!key||(*key&&!valid_id(key)))return Result::Invalid;
     std::lock_guard<std::mutex> guard(lock);
@@ -120,9 +134,9 @@ Result configure(Dataset d,const char* key){
     Policy p;if(!policy(*s,p))return Result::Io;
     if(d==Dataset::Waypoints&&strcmp(p.id,key)&&has_group_files("/maps/mapsdata/Waypoints"))return Result::Denied;
     if(d==Dataset::CarHistory&&strcmp(p.id,key)&&has_group_files(maps::car_history_root))return Result::Denied;
-    if(strcmp(p.id,key)&&((d==Dataset::NfcProfiles&&has_group_files("/nfc/profiles"))||
+    if(strcmp(p.id,key)&&((d==Dataset::NfcProfiles&&(has_group_files("/nfc/profiles")||has_nfc_exports(true)))||
        (d==Dataset::NfcBefore&&has_group_files("/nfc/snapshots/before"))||
-       (d==Dataset::NfcAfter&&(has_group_files("/nfc/snapshots/after")||has_group_files("/nfc/exports")))))return Result::Denied;
+       (d==Dataset::NfcAfter&&(has_group_files("/nfc/snapshots/after")||has_nfc_exports(false)))))return Result::Denied;
     char id[33]{};auto f=d==Dataset::CarHistory?Format::Missing:d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
     if(f==Format::Invalid||f==Format::Io)return Result::Invalid;
     if((p.sealed&&strcmp(p.id,key))||(f==Format::Protected&&strcmp(id,key)))return Result::Denied;
@@ -284,7 +298,7 @@ bool nfc_file_path(Dataset d,const char* p){
     const char* root=nullptr;const char* ext=nullptr;bool grouped=false;
     if(d==Dataset::NfcProfiles){
         if(!strncmp(p,"/nfc/profiles/",14)){root="/nfc/profiles/";ext=".nfc";grouped=true;}
-        else if(!strncmp(p,"/nfc/exports/",13)){root="/nfc/exports/";ext=".ndef";}
+        else if(!strncmp(p,"/nfc/exports/",13)){root="/nfc/exports/";size_t len=strlen(p);ext=len>=4&&!strcmp(p+len-4,".nfc")?".nfc":".ndef";}
     }else if(d==Dataset::NfcBefore){root="/nfc/snapshots/before/";ext=".nfs";}
     else if(d==Dataset::NfcAfter){
         if(!strncmp(p,"/nfc/exports/",13)){root="/nfc/exports/";ext=".diff";}
@@ -326,7 +340,7 @@ Result write_nfc_file(Dataset d,const char* path,const void* data,size_t size,bo
             wipe(old);if(rc!=Result::Ok)return rc;
         }
     }
-    auto s=*spec(d);s.path=path;
+    auto s=*spec(d);s.path=path;s.limit=nfc_file_limit(d,path);
     // When first sealing a capture policy, protect a pre-existing fixed
     // capture too, otherwise the shared sealed policy would strand it.
     if(d==Dataset::NfcBefore||d==Dataset::NfcAfter){

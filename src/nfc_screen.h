@@ -12,6 +12,8 @@ void nfc_screen_set_powered(bool on);
 
 void nfc_tools_show();
 void nfc_tools_stop();
+// Clear a displayed result without cancelling an interactive wait.
+void nfc_screen_clear_result();
 void nfc_tools_return();
 bool nfc_tools_back();
 

@@ -44,6 +44,9 @@
 #include "../../src/nfc_reader_manager.h"
 #include <LilyGoLib.h>
 #include "../../src/nfc_memory_screen.h"
+#include "../../src/nfc_saved_screen.h"
+#include "../../src/nfc_profiles.h"
+#include "../../src/nfc_diagnostics_screen.h"
 #include "../../src/gatt_explorer_screen.h"
 #include "../../src/voice_screen.h"
 #include "../../src/assist_manager.h"
@@ -416,6 +419,9 @@ int main(){
  radio_control_nfc_idle(true);pump();CHECK(nfc_reader_paused() && !nfc_reader_powered());
  NFCReader.tag_present=true;radio_control_nfc_idle(false);pump();
  CHECK(!nfc_reader_paused() && label(lv_screen_active(),"SIM NFC tag"));
+ CHECK(click("Save tag")&&nfc_saved_screen_is_active()&&!nfc_reader_powered());
+ CHECK(label(lv_screen_active(),"Review content")&&label(lv_screen_active(),"SIM NFC tag"));
+ CHECK(nfc_saved_screen_back()&&nfc_screen_is_active()&&!label(lv_screen_active(),"SIM NFC tag"));
  nfc_write_screen_show();lv_obj_t* value=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_textarea_class))value=o;}
  CHECK(value);lv_textarea_set_text(value,"SIM round trip");
  NFCReader.tag_present=false;CHECK(click("Write"));
@@ -445,7 +451,10 @@ int main(){
  CHECK(sim_ndef_writes==original_writes+1);
  CHECK(nfc_reader_owner()==NfcOwner::None && !nfc_reader_powered());
  nfc_screen_show();CHECK(click("Read"));pump();CHECK(label(lv_screen_active(),"SIM round trip"));
- nfc_write_screen_show();
+ CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==nfc_baseline+sizeof(NfcProfile));
+ CHECK(click("Write content")&&nfc_write_screen_is_active()&&!nfc_reader_powered());
+ CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==nfc_baseline);
+ CHECK(!strcmp(lv_textarea_get_text(value),"SIM round trip")&&sim_ndef_writes==original_writes+1);
  NFCReader.device.type=RFAL_NFC_LISTEN_TYPE_NFCV;sim_ndef_state=NDEF_STATE_INITIALIZED;
  sim_ndef_fail_read=true;CHECK(click("Write"));pump();CHECK(label(lv_screen_active(),"verification failed")&&sim_ndef_writes==original_writes+2);
  sim_ndef_fail_read=false;NFCReader.device.type=RFAL_NFC_LISTEN_TYPE_NFCA;
@@ -458,6 +467,9 @@ int main(){
  NFCReader.blank_memory=true;CHECK(click("Format"));pump();CHECK(label(lv_screen_active(),"Initialize empty")&&sim_ndef_formats==formats);
  CHECK(click("Initialize"));pump();CHECK(label(lv_screen_active(),"Formatted successfully")&&sim_ndef_formats==formats+1);
  CHECK(!nfc_reader_powered()&&nfc_reader_owner()==NfcOwner::None&&tw_memory::stats(MemoryOwner::NFC).bytes==nfc_baseline);
+ auto nfc_health=nfc_health_stats();CHECK(nfc_health.operations[unsigned(NfcOperation::Write)].ok>=1&&nfc_health.operations[unsigned(NfcOperation::Write)].timed_out>=1&&nfc_health.operations[unsigned(NfcOperation::Format)].ok>=1);
+ nfc_diagnostics_screen_show();CHECK(label(lv_screen_active(),"Last initialization: Succeeded")&&label(lv_screen_active(),"Operations (this boot)"));
+ CHECK(click("Refresh")&&!nfc_reader_powered()&&nfc_health_stats().init_attempts==nfc_health.init_attempts);
  CHECK(open("nfc_memory"));CHECK(click("BEFORE"));pump();CHECK(click("AFTER"));pump();CHECK(click("Compare"));CHECK(label(lv_screen_active(),"0 changed pages"));CHECK(click("Save to SD"));pump();CHECK(SD.exists("/nfc_after.txt"));CHECK(click("Saved Captures"));CHECK(label(lv_screen_active(),"AFTER (saved)"));
  CHECK(open("gatt_explorer"));CHECK(click("no name"));pump();CHECK(label(lv_screen_active(),"SVC 0x180F"));
  CHECK(open("map"));lv_image_header_t header{};CHECK(lv_image_decoder_get_info("A:/map/1/0/0.png",&header)==LV_RESULT_OK);CHECK(header.w==256&&header.h==256);
