@@ -37,7 +37,7 @@ bool local_http(const char* url){
     if(*p!='/')return false;
     for(;*p;++p){unsigned char c=*p;if(c<=32||c>=127||c=='#'||c=='?'||c=='@'||c=='\\'||c=='%'||c=='{'||c=='}')return false;}return true;
 }
-bool current(){return !cancelled.load()&&(!authenticated||(vault::state()!=vault::State::Locked&&vault::session_epoch()==result_epoch));}
+bool current(){return !cancelled.load()&&radio_mode_allows(RadioKind::Wifi)&&!power_shutting_down()&&(!authenticated||(vault::state()!=vault::State::Locked&&vault::session_epoch()==result_epoch));}
 void publish(RoutingStatus s){if(!current())s=RoutingStatus::Cancelled;if(s!=RoutingStatus::Ready){std::free(result);result=nullptr;}status=s;done.store(true,std::memory_order_release);}
 #ifdef TWATCH_SIMULATOR
 Job* sim_job=nullptr;

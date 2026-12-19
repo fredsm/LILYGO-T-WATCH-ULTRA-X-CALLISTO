@@ -69,7 +69,72 @@ personal records, Vault records, saved route, or search history is sent;
 only the text explicitly entered by the user. An Online query can itself be
 sensitive. No online search result cache is created.
 
-## PROV-C: Valhalla routing
+## PROV-C: CALLISTO routing (recommended for a CONFLUX adapter)
+
+For any remote routing backend, configure one full URL under Map Manager >
+Providers > Routing Provider, enable it and choose CALLISTO JSON. In Maps >
+Routing Settings choose Delegated (or Auto with Remote fallback enabled).
+For example, the same CONFLUX host could expose `/api/search` and `/api/route`.
+No separate capability, status, polling, tile or graph endpoint is required
+for either service. Both calls are synchronous HTTP POSTs handled by watch
+background tasks; a response must arrive within the configured timeout.
+
+Routing request (`Content-Type: application/json`):
+
+```json
+{
+  "version": 1,
+  "request_id": 17,
+  "profile": "driving",
+  "origin": {"lat": 35.50, "lon": -80.80},
+  "destination": {"lat": 35.51, "lon": -80.81},
+  "via": [],
+  "options": {"avoid_highways": false, "prefer_trails": false, "max_points": 4096}
+}
+```
+
+Return HTTP 200 with the same version and request ID:
+
+```json
+{
+  "version": 1,
+  "request_id": 17,
+  "status": "ok",
+  "distance_m": 1700,
+  "duration_s": 240,
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [[-80.80, 35.50], [-80.805, 35.505], [-80.81, 35.51]]
+  },
+  "maneuvers": [
+    {"point_index": 0, "type": "start", "instruction": "Head toward the destination"},
+    {"point_index": 2, "type": "arrive", "instruction": "Arrive"}
+  ]
+}
+```
+
+* Request coordinates are named `lat`/`lon`; GeoJSON geometry is **longitude,
+  latitude**. All coordinates are decimal WGS84. Supported profiles are
+  `hiking`, `walking`, `cycling`, `driving`. Preserve ordered via points and
+  apply requested preferences where supported by the backend.
+* The geometry must contain at least two points, no more than `max_points`
+  (at most 4096), with endpoints and ordered via vertices within 1 km of the
+  submitted points. Return accurate distance in meters and duration in seconds
+  (unsigned integers). Only coordinates and routing preferences are sent.
+* Maneuvers are optional, limited to 256, sorted by zero-based geometry index.
+  Supported types: `start`, `continue`, `turn_left`, `turn_right`,
+  `slight_left`, `slight_right`, `uturn`, `roundabout`, `arrive`.
+  Unknown types become Continue. Instructions are safely truncated to 95
+  UTF-8 bytes. If simplifying geometry on the server, rebase all maneuver
+  indices and retain via vertices.
+* For a valid request with no path, return HTTP 200 with
+  `{"version":1,"request_id":17,"status":"no_route"}`. Do not return a
+  synthetic straight line or truncated route as a successful result.
+* Maximum response body is 256 KiB. A downloaded route supports local
+  guidance without an ongoing provider connection. A new calculation or
+  manual delegated recalculation needs the provider again.
+
+## PROV-C: Direct Valhalla routing (optional)
 
 Existing CALLISTO JSON endpoint remains the default for Delegated routing.
 Set Map Manager > Providers > Routing Provider > Protocol to Valhalla, enable the

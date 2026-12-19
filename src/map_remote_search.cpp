@@ -118,7 +118,10 @@ bool encode_remote_search_request(const SearchRequest& q,char* out,size_t cap){
     auto text=[&](const char* t){while(*t)if(!add(*t++))return false;return true;};
     if(!text("{\"version\":1,\"query\":\""))return false;
     for(auto p=q.query;*p;++p){unsigned char c=*p;if(c<32||c==127)return false;if((c=='"'||c=='\\')&&!add('\\'))return false;if(!add(char(c)))return false;}
-    return text("\",\"limit\":32}");
+    if(!text("\",\"limit\":32}"))return false;
+    // A byte-limited query may end in a partial UTF-8 character; never send
+    // malformed JSON to the user's endpoint.
+    Json json{out,out+used};return json.skip()&&json.p==json.end;
 }
 bool decode_remote_search_response(const SearchRequest& q,const char* data,size_t size,RemoteSearchResult& out){
     out.count=0;if(!data||!size||size>remote_search_response_limit)return false;Json j{data,data+size};unsigned seen=0;bool ok=j.take('{');

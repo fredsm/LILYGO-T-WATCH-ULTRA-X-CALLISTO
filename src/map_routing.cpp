@@ -13,7 +13,18 @@ bool point_ok(const RoutePoint& p){return p.lat_e7>=-900000000&&p.lat_e7<=900000
 bool instruction_ok(const char* s,size_t n){auto* end=static_cast<const char*>(std::memchr(s,0,n));if(!end)return false;for(;s<end;++s)if(static_cast<unsigned char>(*s)<32||*s==127)return false;return true;}
 
 bool geometry(Json& j,CalculatedRoute& r,unsigned max){if(!j.take('{'))return false;unsigned seen=0;do{char key[32];if(!j.str(key,sizeof(key))||!j.take(':'))return false;if(!std::strcmp(key,"type")){char t[24];if(seen&1||!j.str(t,sizeof(t))||std::strcmp(t,"LineString"))return false;seen|=1;}else if(!std::strcmp(key,"coordinates")){if(seen&2||!j.take('['))return false;seen|=2;do{double lon,lat;if(r.count>=max||!j.take('[')||!j.num(lon)||!j.take(',')||!j.num(lat)||!j.take(']')||!route_point(lat,lon,r.points[r.count]))return false;++r.count;if(j.take(']'))break;if(!j.take(','))return false;}while(true);}else if(!j.skip())return false;if(j.take('}'))return seen==3;}while(j.take(','));return false;}
-bool maneuvers(Json& j,CalculatedRoute& r){if(!j.take('['))return false;if(j.take(']'))return true;do{if(r.maneuver_count>=routing_maneuver_limit||!j.take('{'))return false;Maneuver m;unsigned seen=0;do{char key[32];if(!j.str(key,sizeof(key))||!j.take(':'))return false;if(!std::strcmp(key,"point_index")){uint32_t n;if(seen&1||!j.uint(n)||n>=routing_point_limit)return false;m.point_index=n;seen|=1;}else if(!std::strcmp(key,"instruction")){if(seen&2||!j.str(m.instruction,sizeof(m.instruction)))return false;seen|=2;}else if(!std::strcmp(key,"type")){char t[32];if(seen&4||!j.str(t,sizeof(t)))return false;const char* names[]={"start","continue","turn_left","turn_right","slight_left","slight_right","uturn","roundabout","arrive"};m.type=ManeuverType::Continue;for(unsigned i=0;i<9;++i)if(!std::strcmp(t,names[i]))m.type=ManeuverType(i);seen|=4;}else if(!j.skip())return false;if(j.take('}'))break;if(!j.take(','))return false;}while(true);if(!(seen&1))return false;r.maneuvers[r.maneuver_count++]=m;if(j.take(']'))return true;}while(j.take(','));return false;}
+// CALLISTO LineString must include a waypoint vertex near each requested via,
+// in request order. The tolerance matches endpoint/Valhalla snapping.
+bool ordered_vias(const RoutingRequest& q,const CalculatedRoute& r){
+    unsigned cursor=0;
+    for(unsigned i=0;i<q.via_count;++i){
+        const auto via=route_coordinate(q.via[i].point);
+        while(cursor<r.count&&route_distance(via,route_coordinate(r.points[cursor]))>1000)++cursor;
+        if(cursor==r.count)return false;
+    }
+    return true;
+}
+bool maneuvers(Json& j,CalculatedRoute& r){if(!j.take('['))return false;if(j.take(']'))return true;do{if(r.maneuver_count>=routing_maneuver_limit||!j.take('{'))return false;Maneuver m;unsigned seen=0;do{char key[32];if(!j.str(key,sizeof(key))||!j.take(':'))return false;if(!std::strcmp(key,"point_index")){uint32_t n;if(seen&1||!j.uint(n)||n>=routing_point_limit)return false;m.point_index=n;seen|=1;}else if(!std::strcmp(key,"instruction")){if(seen&2||!j.str(m.instruction,sizeof(m.instruction),true))return false;seen|=2;}else if(!std::strcmp(key,"type")){char t[32];if(seen&4||!j.str(t,sizeof(t)))return false;const char* names[]={"start","continue","turn_left","turn_right","slight_left","slight_right","uturn","roundabout","arrive"};m.type=ManeuverType::Continue;for(unsigned i=0;i<9;++i)if(!std::strcmp(t,names[i]))m.type=ManeuverType(i);seen|=4;}else if(!j.skip())return false;if(j.take('}'))break;if(!j.take(','))return false;}while(true);if(!(seen&1))return false;r.maneuvers[r.maneuver_count++]=m;if(j.take(']'))return true;}while(j.take(','));return false;}
 }
 bool valid_routing_request(const RoutingRequest& r){if(!r.id||unsigned(r.profile)>3||r.via_count>routing_via_limit||r.max_points<2||r.max_points>routing_point_limit||!point_ok(r.origin.point)||!point_ok(r.destination.point))return false;for(unsigned i=0;i<r.via_count;++i)if(!point_ok(r.via[i].point))return false;return true;}
 bool valid_calculated_route(const RoutingRequest& q,const CalculatedRoute& r){
@@ -51,6 +62,6 @@ RoutingStatus decode_routing_response(const RoutingRequest& q,const char* data,s
         if(!good||(bit&&(seen&bit))){ok=false;break;}seen|=bit;if(j.take('}'))break;if(!j.take(',')){ok=false;break;}
     }
     j.ws();if(ok&&j.p==j.end&&(seen&7)==7&&r.request_id==q.id&&!std::strcmp(status,"no_route")){r.count=r.maneuver_count=0;return RoutingStatus::NoRoute;}
-    if(!ok||j.p!=j.end||(seen&63)!=63||std::strcmp(status,"ok")||!valid_calculated_route(q,r)){r.count=r.maneuver_count=0;return RoutingStatus::Invalid;}return RoutingStatus::Ready;
+    if(!ok||j.p!=j.end||(seen&63)!=63||std::strcmp(status,"ok")||!valid_calculated_route(q,r)||!ordered_vias(q,r)){r.count=r.maneuver_count=0;return RoutingStatus::Invalid;}return RoutingStatus::Ready;
 }
 }

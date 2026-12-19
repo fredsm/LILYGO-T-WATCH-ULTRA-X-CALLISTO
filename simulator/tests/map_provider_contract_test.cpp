@@ -59,6 +59,8 @@ int main(){
     CHECK(remote_search_wanted(c,search,*local));local->count=1;CHECK(!remote_search_wanted(c,search,*local));local->count=0;local->report.matched=1;CHECK(!remote_search_wanted(c,search,*local));
     search.filter=SearchFilter::Online;CHECK(remote_search_wanted(c,search,*local));search.filter=SearchFilter::Personal;CHECK(!remote_search_wanted(c,search,*local));search.filter=SearchFilter::All;
     CHECK(encode_remote_search_request(search,body,sizeof(body))&&std::strstr(body,"\\\"quoted\\\"")&&!std::strstr(body,"lat")&&!std::strstr(body,"lon"));std::free(local);
+    SearchRequest unicode;std::strcpy(unicode.query,"Caf\xc3\xa9");CHECK(encode_remote_search_request(unicode,body,sizeof(body)));
+    std::strcpy(unicode.query,"Caf\xc3");CHECK(!encode_remote_search_request(unicode,body,sizeof(body)));
     auto* result_mem=storage_allocate(sizeof(RemoteSearchResult));CHECK(result_mem);auto* results=new(result_mem) RemoteSearchResult{};
     const char* json=R"({"version":1,"results":[{"name":"Caf\u00e9","lat":35,"lon":-80,"category":"coffee","kind":"poi"}]})";
     CHECK(decode_remote_search_response(search,json,std::strlen(json),*results)&&results->count==1&&results->hits[0].kind==SearchKind::Poi&&results->hits[0].location.source==LocationSource::Online&&!std::strcmp(results->hits[0].location.name,"Caf\xc3\xa9"));
@@ -67,6 +69,17 @@ int main(){
     radio_set_mode_policy(RadioKind::Wifi,RadioMode::Off);CHECK(!remote_search_start(c,search));
     radio_set_mode_policy(RadioKind::Wifi,RadioMode::Auto);CHECK(remote_search_start(c,search));remote_search_cancel();RemoteSearchStatus st;RemoteSearchResult* result=nullptr;CHECK(remote_search_poll(st,result)&&st==RemoteSearchStatus::Cancelled&&!result);
     CHECK(remote_search_start(c,search)&&remote_search_sim_complete(json,std::strlen(json))&&remote_search_poll(st,result)&&st==RemoteSearchStatus::Ready&&result&&result->count==1);std::free(result);
+    // The delegated worker uses the same radio admission/revocation policy.
+    DelegatedRouteConfig delegate;delegate.enabled=1;std::strcpy(delegate.url,"https://route.example/query");
+    q.via_count=0;
+    const char* route_response=R"({"version":1,"request_id":77,"status":"ok","distance_m":3000,"duration_s":1500,"geometry":{"type":"LineString","coordinates":[[-80,35],[-80.02,35.02]]}})";
+    CHECK(delegated_route_start(delegate,q)&&delegated_route_sim_complete(route_response,std::strlen(route_response)));
+    RoutingStatus rs;CalculatedRoute* accepted=nullptr;
+    CHECK(delegated_route_poll(rs,accepted)&&rs==RoutingStatus::Ready&&accepted&&accepted->engine==RouteEngine::Delegated);std::free(accepted);
+    CHECK(delegated_route_start(delegate,q)&&delegated_route_sim_complete(route_response,std::strlen(route_response)));
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Off);
+    CHECK(delegated_route_poll(rs,accepted)&&rs==RoutingStatus::Cancelled&&!accepted);
+    radio_set_mode_policy(RadioKind::Wifi,RadioMode::Auto);
     std::strcpy(c.url,"http://192.168.1.4:8080/search");CHECK(!valid_remote_search_config(c));c.allow_http=1;CHECK(valid_remote_search_config(c));std::strcpy(c.auth.reference,"maps-search");CHECK(!valid_remote_search_config(c));c.auth.reference[0]=0;
     CHECK(save_legacy());Scope scope;auto* rule_mem=storage_allocate(sizeof(LayerRules));CHECK(rule_mem);auto* rules=new(rule_mem) LayerRules{};MapProfileConfig config;char name[profile_name_capacity];bool legacy=true;
     CHECK(load_full_map_profile(0,name,scope,*rules,config,legacy)&&!legacy&&!std::strcmp(name,"Old profile")&&config.version==2&&config.remote_search.mode==Connectivity::Offline&&delegated_route_protocol(config.routing)==RouteProtocol::Callisto);
