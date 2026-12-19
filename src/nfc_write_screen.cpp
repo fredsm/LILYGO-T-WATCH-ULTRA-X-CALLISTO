@@ -135,6 +135,11 @@ static void write_to_card()
     rfalNfcDevice *dev=nullptr;
     if(NFCReader.rfalNfcGetActiveDevice(&dev)!=ST_ERR_NONE||!dev){set_status("No active tag",lv_color_make(0xCC,0x44,0x44));return;}
 
+    // This writer is intentionally NFC-A NDEF only. Never try Classic authentication.
+    if(dev->type!=RFAL_NFC_LISTEN_TYPE_NFCA||dev->dev.nfca.selRes.sak==8||
+       dev->dev.nfca.selRes.sak==0x18||dev->dev.nfca.selRes.sak==9){
+        set_status("Unsupported tag for NDEF writing",lv_color_make(0xCC,0x44,0x44));return;
+    }
     NdefClass ndef(&NFCReader);
     ReturnCode err = ndef.ndefPollerContextInitialization(dev);
     if (err != ST_ERR_NONE) {
@@ -224,7 +229,7 @@ static void on_write_btn(lv_event_t *e)
         return;
     }
 
-    if(!nfc_reader_acquire(NfcOwner::Writer)){
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer")||!nfc_reader_acquire(NfcOwner::Writer)){
         memset(s_snap_value,0,sizeof(s_snap_value));
         set_status("NFC unavailable or busy",lv_color_make(0xCC,0x44,0x44));
         return;
@@ -274,7 +279,7 @@ static void style_textarea(lv_obj_t *ta)
 void nfc_write_screen_create()
 {
     if (wr_screen) return;
-    wr_screen = owned_screen_create("tool:nfc/reader","nfc write");
+    wr_screen = owned_screen_create("tool:nfc/writer","nfc write");
     lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_set_style_bg_color(wr_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wr_screen, 0, LV_PART_MAIN);
@@ -363,7 +368,7 @@ void nfc_write_screen_create()
 
 void nfc_write_screen_show()
 {
-    if(!tool_policy_enabled("tool:nfc/reader"))return;
+    if((!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer")))return;
     if (!wr_screen) nfc_write_screen_create();
     stop_writing();
     lv_label_set_text(write_btn_label, "Write");
@@ -387,7 +392,7 @@ void nfc_write_screen_worker()
     const bool expired=write_expired();
     if (expired || radio_control_nfc_saving() || !nfc_write_screen_is_active() ||
         !radio_mode_allows(RadioKind::Nfc) ||
-        nfc_reader_owner()!=NfcOwner::Writer || !tool_policy_enabled("tool:nfc/reader")) {
+        nfc_reader_owner()!=NfcOwner::Writer || (!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer"))) {
         stop_writing();
         set_status(expired?"Write timed out":"Cancelled",lv_color_make(0xCC,0x44,0x44));
         return;

@@ -24,6 +24,7 @@
 #include "../gatt_explorer_screen.h"
 #include "../map_screen.h"
 #include "../nfc_screen.h"
+#include "../nfc_diagnostics_screen.h"
 #include "../nfc_emulator_screen.h"
 #include "../nfc_saved_screen.h"
 #include "../nfc_write_screen.h"

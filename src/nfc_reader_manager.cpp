@@ -17,6 +17,7 @@
 
 namespace {
 NfcOwner owner = NfcOwner::None;
+NfcReaderStats stats;
 bool manual_power = false, ready = false, paused = false;
 NfcRequest serial = 0, request = 0;
 NfcReadMode mode;
@@ -39,6 +40,14 @@ void finish(NfcReadStatus status) {
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}
     if(status!=NfcReadStatus::Ok){result->memory_length=0;memset(result->memory,0,sizeof(result->memory));}
     memory_expected=memory_offset=0;
+    switch(status){
+        case NfcReadStatus::Ok:++stats.completed;break;
+        case NfcReadStatus::Unsupported:++stats.unsupported;break;
+        case NfcReadStatus::Error:++stats.errors;break;
+        case NfcReadStatus::Timeout:++stats.timeouts;break;
+        case NfcReadStatus::Cancelled:++stats.cancelled;break;
+        default:break;
+    }
     result->status = status;
     finished=millis();
     nfc_reader_release(NfcOwner::Reader);
@@ -127,11 +136,22 @@ void memory_step() {
 
 }
 }
+NfcReaderStats nfc_reader_stats(){return stats;}
+const char* nfc_technology_name(NfcTechnology t){
+    switch(t){case NfcTechnology::A:return "NFC-A";case NfcTechnology::B:return "NFC-B";case NfcTechnology::F:return "NFC-F";case NfcTechnology::V:return "NFC-V";default:return "Unknown";}
+}
+const char* nfc_card_family(const NfcReadResult& r){
+    if(r.technology==NfcTechnology::A){
+        switch(r.sak){case 0x00:return "Type 2 candidate (NTAG / Ultralight)";case 0x08:return "Classic 1K compatible";case 0x18:return "Classic 4K compatible";case 0x09:return "Classic Mini compatible";default:if(r.sak&0x20)return "ISO-DEP (Type 4 candidate)";return "Other NFC-A";}
+    }
+    switch(r.technology){case NfcTechnology::B:return "ISO 14443B (Type 4 candidate)";case NfcTechnology::F:return "FeliCa (Type 3 candidate)";case NfcTechnology::V:return "ISO 15693 (Type 5 candidate)";default:return "Unknown card family";}
+}
 bool nfc_reader_powered() { return instance.pmu.isEnableDLDO1(); }
 NfcOwner nfc_reader_owner() { return owner; }
 bool nfc_reader_acquire(NfcOwner who) {
     if (radio_control_nfc_saving() || radio_usb_spi_paused() || who==NfcOwner::None || owner!=NfcOwner::None || !tool_policy_enabled("NFC") ||
         !radio_mode_allows(RadioKind::Nfc) || radio_manager_stats().suspended ||
+        (who==NfcOwner::Writer&&!tool_policy_enabled("tool:nfc/writer")) ||
         (who==NfcOwner::Emulator&&!tool_policy_enabled("tool:nfc/emulator")) ||
         !spi_bus_ui_ready(SpiClient::Nfc)) return false;
     owner=who;
@@ -185,7 +205,9 @@ void nfc_reader_stop_all() {
 }
 static void discover(){
     rfalNfcDiscoverParam p={};
-    p.devLimit=1; p.techs2Find=RFAL_NFC_POLL_TECH_A; p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;
+    p.devLimit=1; p.techs2Find=RFAL_NFC_POLL_TECH_A;
+    if(mode!=NfcReadMode::Type2Memory){p.techs2Find|=RFAL_NFC_POLL_TECH_B|RFAL_NFC_POLL_TECH_F|RFAL_NFC_POLL_TECH_V;p.nfcfBR=RFAL_BR_212;}
+    p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;
     p.notifyCb=notify; p.totalDuration=1000U;
     if (NFCReader.rfalNfcDiscover(&p)!=ST_ERR_NONE) finish(NfcReadStatus::Error);
 }
@@ -263,12 +285,21 @@ void nfc_reader_tick() {
     }
     result->uid_length=dev->nfcidLen>10?10:dev->nfcidLen;
     memcpy(result->uid,dev->nfcid,result->uid_length);
-    result->nfca=dev->type==RFAL_NFC_LISTEN_TYPE_NFCA;
+    switch(dev->type){
+        case RFAL_NFC_LISTEN_TYPE_NFCA:result->technology=NfcTechnology::A;break;
+        case RFAL_NFC_LISTEN_TYPE_NFCB:result->technology=NfcTechnology::B;break;
+        case RFAL_NFC_LISTEN_TYPE_NFCF:result->technology=NfcTechnology::F;break;
+        case RFAL_NFC_LISTEN_TYPE_NFCV:result->technology=NfcTechnology::V;break;
+        default:break;
+    }
+    result->nfca=result->technology==NfcTechnology::A;
     if (result->nfca) {
         result->sak=dev->dev.nfca.selRes.sak;
         result->atqa[0]=dev->dev.nfca.sensRes.anticollisionInfo;
         result->atqa[1]=dev->dev.nfca.sensRes.platformInfo;
     }
+    const bool classic=result->nfca&&(result->sak==8||result->sak==0x18||result->sak==9);
+    if(classic&&mode==NfcReadMode::Ndef){append("Protected Classic memory; NDEF access not supported");finish(NfcReadStatus::Unsupported);return;}
     auto state=mode==NfcReadMode::Ndef?read_ndef(dev):mode==NfcReadMode::Type2Memory?read_memory():NfcReadStatus::Ok;
     if(state!=NfcReadStatus::Pending)finish(state);
 }

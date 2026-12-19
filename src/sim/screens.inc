@@ -64,6 +64,7 @@ SIM_SCREEN(nfc, nfc_screen_create, nfc_screen_show, nfc_screen_is_active, nullpt
 SIM_SCREEN(nfc_write, nfc_write_screen_create, nfc_write_screen_show, nfc_write_screen_is_active, nullptr)
 SIM_SCREEN(nfc_emulator, nullptr, nfc_emulator_screen_show, nfc_emulator_screen_is_active, nfc_emulator_screen_stop)
 SIM_SCREEN(nfc_saved, nullptr, nfc_saved_screen_show, nfc_saved_screen_is_active, nfc_saved_screen_stop)
+SIM_SCREEN(nfc_diagnostics, nullptr, nfc_diagnostics_screen_show, nfc_diagnostics_screen_is_active, nullptr)
 SIM_SCREEN(nfc_memory, nfc_memory_screen_create, nfc_memory_screen_show, nfc_memory_screen_is_active, nullptr)
 SIM_SCREEN(voice, nullptr, show_voice, voice_active, nullptr)
 SIM_SCREEN(wardriver, wardriver_screen_create, wardriver_screen_show, wardriver_screen_is_active, wardriver_screen_stop)

@@ -1599,7 +1599,7 @@ void tool_shortcuts_edit(){
         if(!selected[id])add_choice(parent,parent,false);
         for(unsigned child=TOOL_ROOT_COUNT;child<TOOL_CATALOG_COUNT;++child){
             const auto* e=tool_catalog_entry(child);
-            if(selected[LAYOUT_CHILD_BASE+child-TOOL_ROOT_COUNT]||strcmp(e->parent,parent))continue;
+            if(!tool_catalog_listed(child)||selected[LAYOUT_CHILD_BASE+child-TOOL_ROOT_COUNT]||strcmp(e->parent,parent))continue;
             std::string name=std::string(parent)+" / "+e->label;
             add_choice(e->reference,name.c_str(),false);
         }
@@ -1887,7 +1887,7 @@ void tools_manager_show(){
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i){
         const auto* root=tool_catalog_entry(i);policy_choice(root->reference,root->label);
         for(unsigned j=TOOL_ROOT_COUNT;j<TOOL_CATALOG_COUNT;++j){
-            const auto* child=tool_catalog_entry(j);if(strcmp(child->parent,root->reference))continue;
+            const auto* child=tool_catalog_entry(j);if(!tool_catalog_listed(j)||strcmp(child->parent,root->reference))continue;
             std::string label=std::string(root->label)+" / "+child->label;policy_choice(child->reference,label.c_str());
         }
     }

@@ -259,7 +259,7 @@ int main(){
     CHECK(layout_catalog.status==200&&layout_catalog.body.find("\"reference\":\"Tools Manager\"")!=std::string::npos);
     for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){
         const auto* entry=tool_catalog_entry(i);
-        CHECK(layout_catalog.body.find(std::string("\"reference\":\"")+entry->reference+"\"")!=std::string::npos);
+        CHECK((layout_catalog.body.find(std::string("\"reference\":\"")+entry->reference+"\"")!=std::string::npos)==tool_catalog_listed(i));
     }
     CHECK(panel_api_dispatch(false,"/api/tools","").body.find("\"reference\":\"Tools Manager\"")==std::string::npos);
     const auto recent=panel_api_dispatch(false,"/api/recent-tools","");

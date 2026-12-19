@@ -15,6 +15,9 @@
 #include "map_saved_places_screen.h"
 #include "gps_navigation_screen.h"
 #include "nfc_screen.h"
+#include "nfc_write_screen.h"
+#include "nfc_memory_screen.h"
+#include "nfc_diagnostics_screen.h"
 #include "nfc_emulator_screen.h"
 #include "nfc_saved_screen.h"
 #include "mifare_screen.h"
@@ -81,7 +84,7 @@ lv_obj_t* launch_root=nullptr;
 bool time_child=false;
 }
 bool tool_catalog_available(unsigned index){
-    auto* e=tool_catalog_entry(index);if(!e)return false;
+    auto* e=tool_catalog_entry(index);if(!e||!tool_catalog_listed(index))return false;
     int root=layout_tool_id(e->parent?e->parent:e->reference);
     return root>=0&&!layout_config().hidden[root]&&tool_policy_enabled(e->reference);
 }
@@ -139,7 +142,7 @@ bool tool_catalog_open(ToolId id){return tool_catalog_open(static_cast<unsigned>
 bool tool_catalog_open_from_folder(ToolId id){
     unsigned index=static_cast<unsigned>(id);
     const auto* entry=tool_catalog_entry(index);
-    if(!entry||!entry->parent||!tool_policy_enabled(entry->reference))return false;
+    if(!entry||!tool_catalog_listed(index)||!entry->parent||!tool_policy_enabled(entry->reference))return false;
     if(!strcmp(entry->parent,"Time Tools"))time_child=true;
     const uint32_t started=lv_tick_get();
     auto* before=lv_screen_active();
@@ -171,7 +174,7 @@ bool tool_folder_show(const char* parent){
     lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);lv_obj_set_style_text_color(title,lv_color_white(),0);
     unsigned shown=0;
     for(unsigned i=TOOL_ROOT_COUNT;i<TOOL_CATALOG_COUNT;++i){
-        auto* e=tool_catalog_entry(i);if(strcmp(e->parent,parent)||!tool_policy_enabled(e->reference))continue;
+        auto* e=tool_catalog_entry(i);if(!tool_catalog_listed(i)||strcmp(e->parent,parent)||!tool_policy_enabled(e->reference))continue;
         ++shown;
         auto* b=lv_button_create(folder);lv_obj_set_size(b,350,60);
         auto* l=lv_label_create(b);lv_label_set_text(l,e->label);lv_obj_center(l);

@@ -38,6 +38,11 @@ inline const ToolEntry* tool_catalog_entry(unsigned index){
     static_assert(sizeof(entries)/sizeof(*entries)==TOOL_CATALOG_COUNT,"Tool inventory mismatch");
     return index<TOOL_CATALOG_COUNT?&entries[index]:nullptr;
 }
+// Reserved legacy identities remain valid for existing ACLs and stored layouts,
+// but must never be offered or launched through the production tool catalog.
+inline bool tool_catalog_listed(unsigned i){
+    return i<TOOL_CATALOG_COUNT && i!=unsigned(ToolId::Mifare) && i!=unsigned(ToolId::NfcEmulator);
+}
 // Keep existing layouts, saved tool references and Vault ACLs compatible.
 inline const char* canonical_tool_reference(const char* ref){
     if(!ref)return nullptr;

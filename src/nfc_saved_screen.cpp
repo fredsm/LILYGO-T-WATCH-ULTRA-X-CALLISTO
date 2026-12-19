@@ -62,7 +62,7 @@ void remove(){
 }
 void import(){
     confirm_slot=-1;
-    if(!tool_policy_enabled("tool:nfc/saved")){set_status("Saved Cards disabled");return;}
+    if(!tool_policy_enabled("tool:nfc/saved")){set_status("Saved Tags disabled");return;}
     if(pending){nfc_saved_screen_stop();set_status("Read cancelled");return;}
     pending=nfc_reader_request(NfcReadMode::Ndef);
     if(!pending){set_status("NFC unavailable or busy");return;}
@@ -100,7 +100,7 @@ void create(){
     lv_obj_set_style_bg_color(form,lv_color_black(),0);lv_obj_set_style_border_width(form,0,0);
     lv_obj_set_style_pad_all(form,30,0);lv_obj_set_style_pad_row(form,10,0);
     lv_obj_set_flex_flow(form,LV_FLEX_FLOW_COLUMN);lv_obj_set_scroll_dir(form,LV_DIR_VER);
-    auto* title=label("SAVED CARDS");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
+    auto* title=label("SAVED TAGS");lv_obj_set_style_text_font(title,&lv_font_montserrat_24,0);
     label("Local NDEF profiles only (8 slots). Not card clones.");
     choices=lv_dropdown_create(form);lv_obj_set_width(choices,lv_pct(100));
     lv_obj_add_event_cb(choices,[](lv_event_t*){if(!loading){auto i=lv_dropdown_get_selected(choices);if(i<count)select_slot(slots[i]);}},LV_EVENT_VALUE_CHANGED,nullptr);
@@ -111,11 +111,6 @@ void create(){
     lv_textarea_set_one_line(payload,false);lv_obj_set_height(payload,90);
     button("Save profile",[](lv_event_t*){save();});
     button("Read NDEF content",[](lv_event_t*){import();});
-    button("Open in Emulator",[](lv_event_t*){
-        if(selected_slot<0){set_status("Save the profile first");return;}
-        if(!tool_policy_enabled("tool:nfc/emulator")){set_status("Emulator disabled");return;}
-        nfc_saved_screen_stop();nfc_emulator_screen_show_profile(selected_slot);
-    });
     button("Delete",[](lv_event_t*){remove();});
     keyboard=watch_keyboard_create(screen,KeyboardProfile::Compact);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);

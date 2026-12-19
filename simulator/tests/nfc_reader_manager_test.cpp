@@ -42,6 +42,13 @@ int main(){
     CHECK(nfc_reader_take(id,r)&&r.uid_length==4&&r.payload_kind==NfcPayloadKind::Text&&r.payload_complete);
     CHECK(r.payload_length==11&&!memcmp(r.payload,"SIM NFC tag",11));
     CHECK(!nfc_reader_take(id,r));
+    CHECK(r.technology==NfcTechnology::A);
+    CHECK(NFCReader.discovery_mask==15);
+    for(auto tech:{RFAL_NFC_LISTEN_TYPE_NFCB,RFAL_NFC_LISTEN_TYPE_NFCF,RFAL_NFC_LISTEN_TYPE_NFCV}){
+        NFCReader.device.type=tech;id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_tick();
+        CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&!r.nfca&&r.technology!=NfcTechnology::Unknown);
+    }
+    NFCReader.device.type=RFAL_NFC_LISTEN_TYPE_NFCA;
     CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     CHECK(nfc_reader_set_powered(true));
     CHECK(nfc_reader_acquire(NfcOwner::Writer));
@@ -61,7 +68,12 @@ int main(){
     NFCReader.tag_present=true;
     id=nfc_reader_request(NfcReadMode::Type2Memory);CHECK(id);nfc_reader_tick();nfc_reader_tick();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&r.memory_length==48&&r.memory[0]==16);
+    CHECK(NFCReader.discovery_mask==RFAL_NFC_POLL_TECH_A);
     NFCReader.device.dev.nfca.selRes.sak=8;
+    auto before=nfc_reader_stats();
+    id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Unsupported&&strstr(nfc_card_family(r),"Classic"));
+    CHECK(nfc_reader_stats().unsupported==before.unsupported+1);
     id=nfc_reader_request(NfcReadMode::Type2Memory);CHECK(id);nfc_reader_tick();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Unsupported&&!r.memory_length);
     NFCReader.device.dev.nfca.selRes.sak=0;NFCReader.fail_memory=true;

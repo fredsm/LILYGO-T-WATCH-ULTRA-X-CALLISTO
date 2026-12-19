@@ -19,6 +19,7 @@
 #include "nfc_memory_screen.h"
 #include "nfc_write_screen.h"
 #include "nfc_screen.h"
+#include "nfc_diagnostics_screen.h"
 #include "mifare_screen.h"
 #include "channels_screen.h"
 #include "evil_twin_screen.h"
@@ -64,7 +65,7 @@ bool content_safe(){
        pin_lock_active()||pin_settings_is_active()||pin_challenge_is_active()||onboarding_screen_is_active())return false;
     if(car_screen_history_visible()||map_screen_car_history_visible()||config_backup_screen_is_active()||vault_screen_is_active()||(idwallet_screen_is_active()&&!idwallet_screen_capture_allowed())||webpanel_screen_is_active()||
        sd_manager_screen_is_active()||encryption_screen_is_active()||usb_sd_screen_is_active()||wifi_screen_is_active()||nfc_saved_screen_is_active()||nfc_emulator_screen_is_active()||
-       nfc_memory_screen_is_active()||nfc_write_screen_is_active()||nfc_screen_is_active()||mifare_screen_is_active()||
+       nfc_memory_screen_is_active()||nfc_write_screen_is_active()||nfc_screen_is_active()||nfc_diagnostics_screen_is_active()||mifare_screen_is_active()||
        channels_screen_is_active()||evil_twin_screen_is_active()||deauther_screen_is_active()||
        wpa3_sae_screen_is_active()||arp_mitm_screen_is_active()||ble_spoof_screen_is_active()||
        rid_spoof_screen_is_active()||badusb_screen_is_active()||mouse_screen_is_active()||

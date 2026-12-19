@@ -110,6 +110,8 @@ void stop(const char* ref){
         case ToolId::Waypoints: gps_manager_release(GpsClient::Waypoints);return;
         case ToolId::Track: gps_track_stop();return;
         case ToolId::NfcReader: nfc_tools_stop();nfc_write_screen_stop();nfc_memory_screen_stop();return;
+        case ToolId::NfcWriter: nfc_write_screen_stop();return;
+        case ToolId::NfcMemory: nfc_memory_screen_stop();return;
         case ToolId::Mifare: mifare_screen_stop();return;
         case ToolId::NfcEmulator: nfc_emulator_screen_stop();return;
         case ToolId::NfcSaved: nfc_saved_screen_stop();return;
@@ -174,6 +176,7 @@ bool tool_policy_configured_enabled(const char* ref){
 bool tool_policy_enabled(const char* ref){
     if(!tool_policy_configured_enabled(ref)||!recovery_tool_allowed(ref))return false;
     int i=builtin(ref);
+    if((i==int(ToolId::NfcWriter)||i==int(ToolId::NfcMemory))&&!tool_policy_enabled("tool:nfc/reader"))return false;
     const auto* entry=i>=0?tool_catalog_entry(i):nullptr;
     return !entry||!entry->parent||(tool_policy_configured_enabled(entry->parent)&&recovery_tool_allowed(entry->parent));
 }

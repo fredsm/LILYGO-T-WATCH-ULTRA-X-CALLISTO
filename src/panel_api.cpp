@@ -207,7 +207,7 @@ PanelReply status(){
 }
 PanelReply tools(){
     PanelReply r;auto& s=r.body;s="[";
-    for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){auto* t=tool_catalog_entry(i);if(!t)continue;if(s.size()>1)s+=',';
+    for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){auto* t=tool_catalog_entry(i);if(!t||!tool_catalog_listed(i))continue;if(s.size()>1)s+=',';
         s+="{\"id\":"+std::to_string(i);field(s,"name",t->label);field(s,"reference",t->reference);field(s,"parent",t->parent?t->parent:"");
         flag(s,"enabled",tool_policy_configured_enabled(t->reference));flag(s,"effective",tool_policy_enabled(t->reference));flag(s,"protected",tool_policy_protected(t->reference));s+='}';
     }s+=']';return r;
@@ -224,7 +224,7 @@ PanelReply layout_tools(){
     };
     append("Tools Manager","Tools Manager",nullptr,true);
     for(unsigned i=0;i<TOOL_CATALOG_COUNT;++i){
-        const auto* t=tool_catalog_entry(i);if(t)append(t->reference,t->label,t->parent,false);
+        const auto* t=tool_catalog_entry(i);if(t&&tool_catalog_listed(i))append(t->reference,t->label,t->parent,false);
     }
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_enabled()){

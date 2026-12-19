@@ -7,12 +7,17 @@
 enum class NfcOwner : uint8_t { None, Reader, Writer, Mifare, Emulator };
 enum class NfcReadMode : uint8_t { CardInfo, Ndef, Type2Memory };
 enum class NfcReadStatus : uint8_t { Invalid, Pending, Ok, Timeout, Cancelled, Unsupported, Error };
+enum class NfcTechnology : uint8_t { Unknown, A, B, F, V };
+const char* nfc_technology_name(NfcTechnology technology);
+struct NfcReaderStats { uint32_t completed=0, unsupported=0, errors=0, timeouts=0, cancelled=0; };
+NfcReaderStats nfc_reader_stats();
 enum class NfcPayloadKind : uint8_t { None, Text, Uri };
 using NfcRequest = uint32_t;
 struct NfcReadResult {
     NfcReadStatus status = NfcReadStatus::Invalid;
     uint8_t uid[10] = {}, uid_length = 0, sak = 0, atqa[2] = {};
     bool nfca = false;
+    NfcTechnology technology=NfcTechnology::Unknown;
     // Untrusted tag content. Never execute a URL or treat a UID as authentication.
     char text[512] = {}; // human-readable summary, may be truncated
     NfcPayloadKind payload_kind = NfcPayloadKind::None;
@@ -22,6 +27,8 @@ struct NfcReadResult {
     uint16_t memory_length = 0;
     uint8_t memory[1008] = {}; // Type 2 user data only, starting at page 4
 };
+// Advisory identification; SAK is not proof of a particular chip or identity.
+const char* nfc_card_family(const NfcReadResult& result);
 // Explicit one-shot read. 0 means busy/disabled/invalid. Bounded timeout,
 // no background polling unless requested. A result belongs to its request
 // ID and is consumed on take. Unclaimed results expire after 30 seconds;

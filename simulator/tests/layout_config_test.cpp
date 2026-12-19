@@ -15,6 +15,11 @@
 #include "../../src/meshtastic.h"
 #include "../../src/subghz_manager.h"
 #include "../../src/shortcut_registry.h"
+#include "../../src/nfc_screen.h"
+#include "../../src/nfc_write_screen.h"
+#include "../../src/nfc_memory_screen.h"
+#include "../../src/nfc_diagnostics_screen.h"
+#include "../../src/screen_owner.h"
 #include "../../src/gps_tool_icons.h"
 #include "../../src/adsb_screen.h"
 #include "../../src/api_tools_screen.h"
@@ -254,7 +259,7 @@ int main(){
     CHECK(tool_catalog_shortcut_index("feature:wifi-audit/library")==-1);
     unsigned folders=0;
     for(unsigned i=0;i<TOOL_ROOT_COUNT;++i)if(tool_catalog_entry(i)->kind==ToolKind::Folder)++folders;
-    CHECK(folders==7&&TOOL_CHILD_COUNT==31);
+    CHECK(folders==7&&TOOL_CHILD_COUNT==34);
     const int saved_places=tool_catalog_index("tool:gps/savedplaces");
     CHECK(saved_places==int(ToolId::SavedPlaces));
     CHECK(saved_places>=0&&!strcmp(tool_catalog_entry(saved_places)->parent,"GPS"));
@@ -631,7 +636,19 @@ int main(){
     CHECK(tool_catalog_open(ToolId::Lora));CHECK(lora_radio_screen_is_active()&&!subghz_active());
     CHECK(label(lv_screen_active(),"LoRa TX"));CHECK(lora_radio_screen_back());
     CHECK(tool_catalog_open(ToolId::Nfc));CHECK(tool_folder_active());
-    CHECK(label(lv_screen_active(),"NFC Reader / Writer")&&label(lv_screen_active(),"MIFARE Audit")&&label(lv_screen_active(),"Emulator")&&label(lv_screen_active(),"Saved Cards"));
+    CHECK(label(lv_screen_active(),"NFC Reader")&&label(lv_screen_active(),"NFC Writer")&&label(lv_screen_active(),"NFC Memory")&&label(lv_screen_active(),"Saved Tags")&&label(lv_screen_active(),"NFC Diagnostics"));
+    CHECK(!label(lv_screen_active(),"MIFARE Audit")&&!label(lv_screen_active(),"Emulator"));
+    CHECK(!tool_catalog_open_from_folder(ToolId::Mifare)&&!tool_catalog_open_from_folder(ToolId::NfcEmulator));
+    CHECK(tool_catalog_open_from_folder(ToolId::NfcWriter)&&nfc_write_screen_is_active());
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"tool:nfc/writer"));
+    nfc_tools_return();CHECK(tool_folder_active());
+    CHECK(tool_catalog_open_from_folder(ToolId::NfcMemory)&&nfc_memory_screen_is_active());
+    CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"tool:nfc/memory"));
+    nfc_tools_return();CHECK(tool_folder_active());
+    CHECK(tool_catalog_open_from_folder(ToolId::NfcDiagnostics)&&nfc_diagnostics_screen_is_active());
+    CHECK(nfc_diagnostics_screen_back()&&tool_folder_active());
+    CHECK(tool_policy_set("tool:nfc/writer",false)&&!tool_catalog_open_from_folder(ToolId::NfcWriter));
+    CHECK(tool_policy_set("tool:nfc/writer",true));
     CHECK(tool_folder_back());
     CHECK(tool_catalog_open(ToolId::BleAudit));CHECK(tool_folder_active());
     CHECK(label(lv_screen_active(),"Advertisement Audit")&&label(lv_screen_active(),"GATT Explorer"));
@@ -648,7 +665,7 @@ int main(){
         if(strstr(text," / "))++child_switches;
         if(!strcmp(text,"API Tools / ADS-B Radar"))adsb_box=row;
     }
-    CHECK(child_switches>=TOOL_CHILD_COUNT&&adsb_box&&lv_obj_has_state(adsb_box,LV_STATE_CHECKED));
+    CHECK(child_switches>=TOOL_CHILD_COUNT-2&&adsb_box&&lv_obj_has_state(adsb_box,LV_STATE_CHECKED));
     lv_obj_clear_state(adsb_box,LV_STATE_CHECKED);lv_obj_send_event(adsb_box,LV_EVENT_VALUE_CHANGED,nullptr);pump();
     CHECK(tool_policy_configured_enabled("tool:api/adsb"));
     policy_apply_label=label(lv_screen_active(),"Apply");CHECK(policy_apply_label);lv_obj_send_event(lv_obj_get_parent(policy_apply_label),LV_EVENT_CLICKED,nullptr);pump();

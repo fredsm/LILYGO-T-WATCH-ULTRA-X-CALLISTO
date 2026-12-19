@@ -15,7 +15,7 @@ void tools_screen_show();
 #include <LilyGoLib.h>
 
 static lv_obj_t *nfc_screen;
-static lv_obj_t *toggle_sw;
+static lv_obj_t *toggle_sw,*reader_title;
 static lv_obj_t *status_label;
 static lv_obj_t *read_btn;
 static lv_obj_t *read_btn_label;
@@ -26,6 +26,7 @@ static lv_obj_t *data_label;
 
 static bool nfc_powered = false;
 static bool from_tools = false;
+static bool child_from_reader=false;
 static NfcRequest read_request = 0;
 static lv_obj_t *info_btn, *memory_btn;
 static void cancel_read() {
@@ -76,7 +77,7 @@ static void start_read(NfcReadMode mode) {
     update_ui();
 }
 static void on_read_btn(lv_event_t *) {start_read(NfcReadMode::Ndef);}
-static void on_write_btn(lv_event_t *) {cancel_read(); nfc_write_screen_show();}
+static void on_write_btn(lv_event_t *) {cancel_read(); child_from_reader=true;nfc_write_screen_show();}
 static lv_obj_t *make_btn(lv_obj_t *parent, const char *text, int x_ofs, int y_ofs,
                            lv_obj_t **out_label)
 {
@@ -109,7 +110,7 @@ void nfc_screen_create()
     lv_obj_set_style_border_width(nfc_screen, 0, LV_PART_MAIN);
 
     // Title
-    lv_obj_t *title = lv_label_create(nfc_screen);
+    lv_obj_t *title = reader_title = lv_label_create(nfc_screen);
     lv_obj_set_style_text_color(title, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(title, &lv_font_montserrat_36, LV_PART_MAIN);
     lv_label_set_text(title, "NFC");
@@ -137,7 +138,7 @@ void nfc_screen_create()
     info_btn=make_btn(nfc_screen,"Card Info",-90,188,&ignored);
     memory_btn=make_btn(nfc_screen,"Memory",90,188,&ignored);
     lv_obj_add_event_cb(info_btn,[](lv_event_t*){start_read(NfcReadMode::CardInfo);},LV_EVENT_CLICKED,nullptr);
-    lv_obj_add_event_cb(memory_btn,[](lv_event_t*){cancel_read();nfc_memory_screen_show();},LV_EVENT_CLICKED,nullptr);
+    lv_obj_add_event_cb(memory_btn,[](lv_event_t*){cancel_read();child_from_reader=true;nfc_memory_screen_show();},LV_EVENT_CLICKED,nullptr);
     lv_obj_add_event_cb(nfc_screen,[](lv_event_t*){cancel_read();},LV_EVENT_SCREEN_UNLOADED,nullptr);
     // Scrollable data result panel
     data_panel = lv_obj_create(nfc_screen);
@@ -170,17 +171,23 @@ void nfc_screen_create()
 }
 
 static void show_current() {
+    lv_label_set_text(reader_title,from_tools?"NFC Reader":"NFC");
     nfc_powered=nfc_reader_powered();
     bool enabled=tool_policy_enabled("tool:nfc/reader");
     lv_obj_t* actions[]={read_btn,write_btn,info_btn,memory_btn};
     for(auto* action:actions)if(action){
         if(enabled)lv_obj_clear_flag(action,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(action,LV_OBJ_FLAG_HIDDEN);
     }
+    if(!tool_policy_enabled("tool:nfc/writer"))lv_obj_add_flag(write_btn,LV_OBJ_FLAG_HIDDEN);
+    if(!tool_policy_enabled("tool:nfc/memory"))lv_obj_add_flag(memory_btn,LV_OBJ_FLAG_HIDDEN);
     update_ui(); lv_scr_load(nfc_screen);
 }
-void nfc_screen_show(){from_tools=false;show_current();}
-void nfc_tools_show(){if(tool_policy_enabled("tool:nfc/reader")){from_tools=true;show_current();}}
-void nfc_tools_return(){if(tool_policy_enabled("tool:nfc/reader"))show_current();else if(!tool_folder_return("NFC"))tools_screen_show();}
+void nfc_screen_show(){from_tools=false;child_from_reader=false;show_current();}
+void nfc_tools_show(){if(tool_policy_enabled("tool:nfc/reader")){from_tools=true;child_from_reader=false;show_current();}}
+void nfc_tools_return(){
+    if(child_from_reader){child_from_reader=false;if(tool_policy_enabled("tool:nfc/reader")){show_current();return;}}
+    if(!tool_folder_return("NFC"))tools_screen_show();
+}
 void nfc_tools_stop(){cancel_read();if(read_btn)update_ui();}
 bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();if(!tool_folder_return("NFC"))tools_screen_show();return true;}
 bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
@@ -199,8 +206,9 @@ void nfc_screen_worker() {
     if(ok&&r.uid_length){
         n=snprintf(buf,sizeof(buf),"UID:");
         for(unsigned i=0;i<r.uid_length;i++)n+=snprintf(buf+n,sizeof(buf)-n," %02X",r.uid[i]);
-        n+=snprintf(buf+n,sizeof(buf)-n,"\nNFC-A SAK %02X ATQA %02X %02X\n",r.sak,r.atqa[0],r.atqa[1]);
-        snprintf(buf+n,sizeof(buf)-n,"%s",r.status==NfcReadStatus::Error?"NDEF read error":r.text);
+        n+=snprintf(buf+n,sizeof(buf)-n,"\n%s | %s\n",nfc_technology_name(r.technology),nfc_card_family(r));
+        if(r.nfca)n+=snprintf(buf+n,sizeof(buf)-n,"SAK %02X ATQA %02X %02X\n",r.sak,r.atqa[0],r.atqa[1]);
+        snprintf(buf+n,sizeof(buf)-n,"%s",r.status==NfcReadStatus::Error?"NDEF read error":r.status==NfcReadStatus::Unsupported&&!r.text[0]?"Unsupported content":r.text);
     }else snprintf(buf,sizeof(buf),"%s",ok&&r.status==NfcReadStatus::Timeout?"No tag (timeout)":"Read cancelled or failed");
     lv_label_set_text(data_label,buf);lv_obj_scroll_to_y(data_panel,0,LV_ANIM_OFF);update_ui();
 }
@@ -209,4 +217,4 @@ void nfc_screen_set_powered(bool on) {
     if(toggle_sw)update_ui();
 }
 
-void nfc_tools_prepare(){from_tools=true;}
+void nfc_tools_prepare(){from_tools=true;child_from_reader=false;}

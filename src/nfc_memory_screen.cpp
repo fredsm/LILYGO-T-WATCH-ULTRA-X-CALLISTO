@@ -31,6 +31,7 @@ bool ensure_captures(){
 void clear_captures(){if(slots){memset(static_cast<void*>(slots),0,capture_bytes);tw_memory::release(MemoryOwner::NFC,slots,capture_bytes);slots=nullptr;}}
 bool valid[2]={false,false};
 void show_memory(unsigned slot) {
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory"))return;
     showing_saved=false;
     target=slot;
     if(!valid[slot]){lv_label_set_text(data,"No capture");return;}
@@ -44,6 +45,7 @@ void show_memory(unsigned slot) {
     lv_label_set_text(data,text.c_str());
 }
 void compare() {
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory"))return;
     showing_saved=false;
     if(!valid[0]||!valid[1]){lv_label_set_text(data,"Capture BEFORE and AFTER");return;}
     auto& a=slots[0];auto& b=slots[1];
@@ -57,13 +59,15 @@ void compare() {
     snprintf(line,sizeof(line),"%u changed pages\n",changed);text=std::string(line)+text;lv_label_set_text(data,text.c_str());
 }
 void capture(unsigned slot){
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory"))return;
     if(pending){nfc_memory_screen_stop();lv_label_set_text(status,"Cancelled");return;}
     if(!ensure_captures()){lv_label_set_text(status,"Not enough PSRAM");return;}
     pending=nfc_reader_request(NfcReadMode::Type2Memory);
     if(!pending){lv_label_set_text(status,"NFC unavailable or busy");return;}
     target=slot;valid[slot]=false;lv_label_set_text(status,"Tap your Type 2 tag (10s)");
 }
-void save(){
+void save() {
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory"))return;
     if(pending||!valid[target]){lv_label_set_text(status,"Capture a tag first");return;}
     auto& r=slots[target];
     // Explicit local save only; never automatically persist tag contents.
@@ -76,7 +80,8 @@ void save(){
     if(!text.empty())encryption::clear(&text[0],text.size());
     lv_label_set_text(status,rc==vault::Result::Ok?"Saved (SD Manager)":vault::text(rc));
 }
-void show_saved(){
+void show_saved() {
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory"))return;
     if(pending){lv_label_set_text(status,"Finish capture first");return;}
     std::string text;
     for(unsigned i=0;i<2;++i){
@@ -98,7 +103,7 @@ void button(const char* name,int x,int y,lv_event_cb_t cb){
 }
 void nfc_memory_screen_create(){
     if(screen)return;
-    screen=owned_screen_create("tool:nfc/reader","nfc memory");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
+    screen=owned_screen_create("tool:nfc/memory","nfc memory");lv_obj_set_style_bg_color(screen,lv_color_black(),0);
     auto* title=lv_label_create(screen);lv_label_set_text(title,"NFC Memory");lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,10);
     button("BEFORE",-94,55,[](lv_event_t*){capture(0);});button("AFTER",94,55,[](lv_event_t*){capture(1);});
     button("View BEFORE",-94,107,[](lv_event_t*){if(!pending)show_memory(0);});button("View AFTER",94,107,[](lv_event_t*){if(!pending)show_memory(1);});
@@ -107,11 +112,16 @@ void nfc_memory_screen_create(){
     status=lv_label_create(screen);lv_obj_align(status,LV_ALIGN_TOP_MID,0,263);
     auto* panel=lv_obj_create(screen);lv_obj_set_size(panel,400,174);lv_obj_align(panel,LV_ALIGN_TOP_MID,0,294);lv_obj_set_scroll_dir(panel,LV_DIR_VER);
     data=lv_label_create(panel);lv_obj_set_width(data,lv_pct(100));lv_label_set_long_mode(data,LV_LABEL_LONG_WRAP);lv_label_set_text(data,"Capture your own Type 2 tag.");
-    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_memory_screen_stop();lv_label_set_text(data,"Capture your own Type 2 tag.");},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_memory_screen_stop();showing_saved=false;lv_label_set_text(data,"Capture your own Type 2 tag.");},LV_EVENT_SCREEN_UNLOADED,nullptr);
 }
-void nfc_memory_screen_show(){if(!tool_policy_enabled("tool:nfc/reader"))return;nfc_memory_screen_create();lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
+void nfc_memory_screen_show(){if((!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory")))return;nfc_memory_screen_create();lv_label_set_text(status,"Read-only user memory");lv_scr_load(screen);}
 bool nfc_memory_screen_is_active(){return lv_screen_active()==screen;}
-void nfc_memory_screen_stop(){if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}}
+void nfc_memory_screen_stop(){
+    if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}
+    if(!tool_policy_enabled("tool:nfc/memory")||!tool_policy_enabled("tool:nfc/reader")){
+        valid[0]=valid[1]=false;showing_saved=false;clear_captures();if(data)lv_label_set_text(data,"Tool disabled");
+    }
+}
 bool nfc_memory_screen_worker_ready() { return pending || (showing_saved && saved_epoch != vault::session_epoch()); }
 void nfc_memory_screen_worker(){
     if(showing_saved&&saved_epoch!=vault::session_epoch()){showing_saved=false;lv_label_set_text(data,"Saved view cleared; reopen to authorize.");}
