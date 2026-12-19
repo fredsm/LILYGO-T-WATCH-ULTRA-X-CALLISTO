@@ -19,12 +19,15 @@
 #include <math.h>
 #include <stdio.h>
 #include <string>
+#include <atomic>
+#include <cstdlib>
+#include <new>
 
 namespace {
 using Point=GpsWaypoint;
 waypoints::Group* current=nullptr;unsigned count=0,selected=0;
 char group[waypoint_group_name_capacity]="Default";unsigned page=0,group_page_count=0;bool group_page_more=false;
-lv_obj_t *screen,*way,*track,*menu,*name,*keyboard,*status,*track_status,*track_label,*group_menu,*group_count,*group_modal=nullptr,*group_field=nullptr,*mode_label;
+lv_obj_t *screen,*way,*track,*menu,*name,*keyboard,*status,*track_status,*track_label,*group_menu,*group_count,*group_modal=nullptr,*group_field=nullptr,*mode_label,*live_label,*live_state;
 bool track_mode=false;unsigned interval=5;
 lv_obj_t *pause_label,*interval_label;
 bool points_ready=false,letters=false;uint32_t points_epoch=0,points_media=0,points_revision=0;
@@ -60,6 +63,51 @@ void group_options(){
     lv_dropdown_set_options(group_menu,buf.empty()?"Unavailable":buf.c_str());lv_dropdown_set_selected(group_menu,choice);
     if(!buf.empty())encryption::clear(&buf[0],buf.size());
 }
+// History is a temporary, bounded selection. The page worker owns its
+// result until the release/acquire completion handshake; UI never reads SD
+// directory listings synchronously here.
+lv_obj_t *history_panel=nullptr,*history_body=nullptr,*history_summary=nullptr,*history_prev=nullptr,*history_next=nullptr;
+maps::Scope* history_pick=nullptr;
+maps::FolderPage* history_page_data=nullptr;
+maps::FolderPage* history_staging=nullptr;
+std::atomic<uint32_t> history_token{1};std::atomic<bool> history_done{false};
+bool history_pending=false,history_ok=false;unsigned history_page=0;uint32_t history_media=0,history_epoch=0,history_submitted=0;
+const char* history_message="";
+struct HistoryJob{uint32_t token,media,epoch;unsigned page;bool track;};
+void history_render();void history_request();
+void history_free_page(maps::FolderPage*& p){if(p){encryption::clear(p,sizeof(*p));std::free(p);p=nullptr;}}
+void history_close(){history_token.fetch_add(1);if(history_panel){lv_obj_delete(history_panel);history_panel=history_body=history_summary=history_prev=history_next=nullptr;}history_free_page(history_page_data);if(history_pick){encryption::clear(history_pick,sizeof(*history_pick));std::free(history_pick);history_pick=nullptr;}}
+bool history_current(const HistoryJob& j){auto sd=storage_stats();return j.token==history_token.load()&&sd.accepting&&sd.media_generation==j.media&&vault::session_epoch()==j.epoch&&tool_policy_enabled(j.track?"tool:gps/track":"tool:gps/waypoints");}
+bool history_work(const char*,const void* data,size_t n){
+    if(n!=sizeof(HistoryJob))return false;const auto& j=*static_cast<const HistoryJob*>(data);if(!history_current(j))return false;
+    auto* mem=storage_allocate(sizeof(maps::FolderPage));if(!mem)return false;history_staging=new(mem) maps::FolderPage{};
+    StorageAccess access;if(!access)return false;
+    if(!j.track){auto* groups=waypoints::allocate_page();if(!groups)return false;bool ok=waypoints::list(j.page,*groups,false)==vault::Result::Ok;
+        if(ok){history_staging->more=groups->more;for(unsigned i=0;i<groups->count;++i){snprintf(history_staging->names[i],80,"%s.csv",groups->names[i]);history_staging->files[i]=true;}history_staging->count=groups->count;}waypoints::release_page(groups);return ok&&history_current(j);}
+    constexpr unsigned page_size=12;unsigned skip=j.page*page_size,examined=0;
+    auto visit=[&](const char* name,bool dir){if(!history_current(j)||++examined>32768)return false;if(dir||!name||name[0]=='.')return true;
+        // Track Logger writes canonical GPX filenames. The map loader still
+        // checks the actual document and native recording identifier.
+        size_t len=strlen(name);if(len<=4||len>=80||strcmp(name+len-4,".gpx"))return true;
+        if(skip){--skip;return true;}auto& p=*history_staging;if(p.count==page_size){p.more=true;return false;}
+        strcpy(p.names[p.count],name);p.files[p.count++]=true;return true;};
+    bool ok=storage_visit_directory(maps::track_data_root,[](const char* n,bool d,void* ctx){return (*static_cast<decltype(visit)*>(ctx))(n,d);},&visit);
+    return ok&&history_current(j);
+}
+void history_complete(bool ok){history_ok=ok;history_done.store(true,std::memory_order_release);}
+void history_poll(){
+    if(history_panel&&(power_screen_off()||power_screen_locked()||history_media!=storage_stats().media_generation||history_epoch!=vault::session_epoch()||!tool_policy_enabled(track_mode?"tool:gps/track":"tool:gps/waypoints")))history_close();
+    if(!history_pending||!history_done.load(std::memory_order_acquire))return;history_pending=false;
+    if(history_panel&&history_submitted==history_token.load()){history_free_page(history_page_data);if(history_ok){history_page_data=history_staging;history_staging=nullptr;history_message="";}else history_message="History unavailable. Refresh to retry.";history_render();}
+    history_free_page(history_staging);if(history_panel&&history_submitted!=history_token.load())history_request();
+}
+void history_request(){
+    if(!history_panel)return;if(history_pending){history_message="Waiting for storage...";history_render();return;}history_free_page(history_page_data);lv_obj_scroll_to_y(history_body,0,LV_ANIM_OFF);
+    auto* mem=storage_allocate(sizeof(HistoryJob));if(!mem){history_message="Not enough memory.";history_render();return;}
+    auto* j=new(mem) HistoryJob{history_token.load(),history_media,history_epoch,history_page,track_mode};history_submitted=j->token;history_pending=true;history_done.store(false,std::memory_order_relaxed);history_message="Loading history...";
+    if(!storage_submit_owned_completion(track_mode?maps::track_data_root:waypoint_group_root,j,sizeof(*j),history_work,history_media,history_complete,StoragePriority::Background)){history_pending=false;history_message="SD unavailable. Refresh to retry.";}
+    history_render();
+}
 void update(){
     if(!gps_navigation_screen_is_active())return;
     if(track_mode){
@@ -70,6 +118,10 @@ void update(){
         lv_label_set_text_fmt(track_status,"%s\n%u points | %lu min\n%.2f km | %.1f km/h",t.message,t.points,(unsigned long)(t.elapsed_ms/60000),t.distance_m/1000.,t.speed_kmph);
         return;
     }
+    const char* active=waypoints::active();const char* action=*active?"End live waypoints":"Start live waypoints";
+    if(strcmp(lv_label_get_text(live_label),action))lv_label_set_text(live_label,action);
+    char live[85];snprintf(live,sizeof(live),*active?"Live: %s":"Live: Off",active);
+    if(strcmp(lv_label_get_text(live_state),live)){lv_label_set_text(live_state,live);lv_obj_set_style_text_color(live_state,lv_color_hex(*active?0x69E6BC:0xB5DCE8),0);}
     if(points_epoch!=vault::session_epoch()||points_media!=storage_stats().media_generation||points_revision!=waypoints::revision()){load();options();}
     if(!points_ready){lv_label_set_text(status,vault::text(point_result));return;}
     if(!count){lv_label_set_text(status,gps_manager_has_fix()?"Fix ready - enter a name":"Acquiring GPS fix");return;}
@@ -94,6 +146,34 @@ lv_obj_t* button(lv_obj_t* p,const char* title,int x,int y,lv_event_cb_t cb){
     auto* b=lv_button_create(p);lv_obj_set_size(b,174,45);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;
 }
 lv_obj_t* text_label(lv_obj_t* p,const char* t,int y){auto* l=lv_label_create(p);lv_obj_set_width(l,360);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);return l;}
+void history_render(){
+    if(!history_panel)return;const int scroll=lv_obj_get_scroll_y(history_body);lv_obj_clean(history_body);
+    char summary[88];snprintf(summary,sizeof(summary),"%u / %u selected  |  Page %u",history_pick?maps::collection_count(*history_pick):0u,maps::collection_limit,history_page+1);lv_label_set_text(history_summary,summary);
+    lv_obj_set_state(history_prev,LV_STATE_DISABLED,history_pending||history_page==0);lv_obj_set_state(history_next,LV_STATE_DISABLED,history_pending||!history_page_data||!history_page_data->more);
+    auto message=[&](const char* t){auto* l=lv_label_create(history_body);lv_obj_set_width(l,310);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);};
+    if(*history_message)message(history_message);if(!history_page_data)return;if(!history_page_data->count){message("No saved records on this page.");return;}
+    for(unsigned i=0;i<history_page_data->count;++i){char path[maps::scope_path_capacity];snprintf(path,sizeof(path),"%s/%s",track_mode?maps::track_data_root:waypoint_group_root,history_page_data->names[i]);
+        bool checked=history_pick&&maps::collection_selected(*history_pick,path);auto* b=lv_button_create(history_body);lv_obj_set_size(b,322,48);lv_obj_set_style_radius(b,10,0);lv_obj_set_style_shadow_width(b,0,0);lv_obj_set_style_bg_color(b,lv_color_hex(checked?0x163B40:0x172B39),0);
+        auto* l=lv_label_create(b);char caption[88];snprintf(caption,sizeof(caption),"%s",history_page_data->names[i]);if(!track_mode&&strlen(caption)>4)caption[strlen(caption)-4]=0;lv_label_set_text(l,caption);lv_obj_set_width(l,270);lv_label_set_long_mode(l,LV_LABEL_LONG_DOT);lv_obj_align(l,LV_ALIGN_LEFT_MID,0,0);
+        auto* mark=lv_label_create(b);lv_label_set_text(mark,checked?LV_SYMBOL_OK:"+");lv_obj_align(mark,LV_ALIGN_RIGHT_MID,0,0);lv_obj_set_style_text_color(mark,lv_color_hex(checked?0x69E6BC:0xB5DCE8),0);
+        lv_obj_add_event_cb(b,[](lv_event_t* e){unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));if(!history_pick||!history_page_data||i>=history_page_data->count)return;char path[maps::scope_path_capacity];snprintf(path,sizeof(path),"%s/%s",track_mode?maps::track_data_root:waypoint_group_root,history_page_data->names[i]);if(!maps::set_collection(*history_pick,path,!maps::collection_selected(*history_pick,path))){history_message="Selection limit reached.";}else history_message="";history_render();},LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
+    }
+    lv_obj_update_layout(history_body);lv_obj_scroll_to_y(history_body,scroll,LV_ANIM_OFF);
+}
+void history_open(const maps::Scope* initial=nullptr){
+    history_poll();history_close();watch_keyboard_hide(keyboard);auto* mem=storage_allocate(sizeof(maps::Scope));if(!mem){lv_label_set_text(track_mode?track_status:status,"Not enough memory");return;}history_pick=new(mem) maps::Scope{};maps::clear_collections(*history_pick);if(initial)*history_pick=*initial;
+    history_page=0;history_media=storage_stats().media_generation;history_epoch=vault::session_epoch();history_message="";
+    history_panel=lv_obj_create(screen);lv_obj_set_size(history_panel,356,438);lv_obj_center(history_panel);lv_obj_set_style_bg_color(history_panel,lv_color_hex(0x09141E),0);lv_obj_set_style_bg_opa(history_panel,LV_OPA_COVER,0);lv_obj_set_style_radius(history_panel,18,0);lv_obj_set_style_pad_all(history_panel,8,0);lv_obj_clear_flag(history_panel,LV_OBJ_FLAG_SCROLLABLE);
+    auto* title=text_label(history_panel,track_mode?"TRACK HISTORY":"WAYPOINT HISTORY",0);lv_obj_set_width(title,330);
+    auto* back=button(history_panel,LV_SYMBOL_LEFT " Back",-117,28,[](lv_event_t*){history_close();});lv_obj_set_width(lv_obj_get_parent(back),99);
+    auto* refresh=button(history_panel,LV_SYMBOL_REFRESH,0,28,[](lv_event_t*){history_request();});lv_obj_set_width(lv_obj_get_parent(refresh),52);
+    auto* view=button(history_panel,"View on map",100,28,[](lv_event_t*){if(!history_pick||!maps::collection_count(*history_pick)){history_message="Select one or more records.";history_render();return;}auto rc=maps::maps_open_history(track_mode?maps::MapCaller::TrackLogger:maps::MapCaller::Waypoints,*history_pick);if(rc!=maps::MapServiceStatus::Ready){history_message=maps::map_service_status_name(rc);history_render();}});lv_obj_set_width(lv_obj_get_parent(view),132);
+    history_summary=text_label(history_panel,"",80);lv_obj_set_width(history_summary,330);
+    history_body=lv_obj_create(history_panel);lv_obj_remove_style_all(history_body);lv_obj_set_size(history_body,334,265);lv_obj_align(history_body,LV_ALIGN_TOP_MID,0,107);lv_obj_set_flex_flow(history_body,LV_FLEX_FLOW_COLUMN);lv_obj_set_style_pad_row(history_body,5,0);lv_obj_set_flex_align(history_body,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);lv_obj_set_scroll_dir(history_body,LV_DIR_VER);lv_obj_add_flag(history_body,LV_OBJ_FLAG_SCROLLABLE);
+    history_prev=lv_obj_get_parent(button(history_panel,"Previous",-86,377,[](lv_event_t*){if(history_page&&!history_pending){--history_page;history_request();}}));lv_obj_set_width(history_prev,150);
+    history_next=lv_obj_get_parent(button(history_panel,"Next",86,377,[](lv_event_t*){if(!history_pending&&history_page<1024&&history_page_data&&history_page_data->more){++history_page;history_request();}}));lv_obj_set_width(history_next,150);
+    history_request();
+}
 void close_group_modal(){if(group_modal){watch_keyboard_hide(keyboard);lv_obj_delete(group_modal);group_modal=nullptr;group_field=nullptr;}}
 bool rename_mode=false;
 void edit_group(bool rename){
@@ -136,7 +216,9 @@ void gps_navigation_screen_create(){
     button(way,"Save current",-92,254,[](lv_event_t*){add();});button(way,"Show map",92,254,[](lv_event_t*){if(count){unsigned i=lv_dropdown_get_selected(menu);if(i<count){maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::Waypoints;if(maps::route_point(current->points[i].lat,current->points[i].lon,q.location))maps::maps_open(q);}}});
     button(way,"Delete point",-92,304,[](lv_event_t*){remove_point();});button(way,"New group",92,304,[](lv_event_t*){edit_group(false);});
     button(way,"Rename group",-92,354,[](lv_event_t*){edit_group(true);});button(way,"Delete group",92,354,[](lv_event_t*){close_group_modal();group_modal=lv_obj_create(way);lv_obj_set_size(group_modal,356,195);lv_obj_center(group_modal);text_label(group_modal,"Delete this entire group?",8);button(group_modal,"Confirm delete",0,50,[](lv_event_t*){auto rc=waypoints::delete_group(group);close_group_modal();if(rc!=vault::Result::Ok){lv_label_set_text(status,vault::text(rc));return;}strcpy(group,"Default");page=0;group_options();load();options();});button(group_modal,"Cancel",0,105,[](lv_event_t*){close_group_modal();});});
-    button(way,"End live waypoints",0,410,[](lv_event_t*){if(*waypoints::active()){bool ok=waypoints::select_saved(waypoints::active());waypoints::end();lv_label_set_text(status,ok?"Group saved":"Group saved; select in Maps");}});
+    live_label=button(way,"Start live waypoints",-84,410,[](lv_event_t*){if(*waypoints::active()){waypoints::select_saved(waypoints::active());waypoints::end();}else if(points_ready)waypoints::begin(group,true);update();});lv_obj_set_width(lv_obj_get_parent(live_label),208);
+    auto* history=button(way,"History",122,410,[](lv_event_t*){history_open();});lv_obj_set_width(lv_obj_get_parent(history),125);
+    live_state=text_label(way,"Live: Off",459);lv_obj_set_width(live_state,330);lv_label_set_long_mode(live_state,LV_LABEL_LONG_DOT);lv_obj_set_style_text_font(live_state,&lv_font_montserrat_14,0);
     keyboard=watch_keyboard_create(screen);lv_obj_add_event_cb(name,[](lv_event_t*){watch_keyboard_show(keyboard,name);},LV_EVENT_FOCUSED,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
@@ -148,18 +230,24 @@ void gps_navigation_screen_create(){
         if(!track_logger_running()){interval=interval==1?5:interval==5?15:interval==15?30:1;update();}
     });
     button(track,"Recover",92,225,[](lv_event_t*){track_logger_recover();update();});
-    button(track,"Open Maps",0,280,[](lv_event_t*){maps::MapLaunchRequest q;q.caller=maps::MapCaller::TrackLogger;maps::maps_open(q);});
-    text_label(track,"GPX: mapsdata/Tracks\nSelect tracks in Map Collections",340);
+    button(track,"Open Maps",-92,280,[](lv_event_t*){maps::MapLaunchRequest q;q.caller=maps::MapCaller::TrackLogger;maps::maps_open(q);});
+    button(track,"History",92,280,[](lv_event_t*){history_open();});
     lv_obj_add_event_cb(screen,[](lv_event_t*){
         gps_navigation_screen_stop();
         watch_keyboard_hide(keyboard);
     },LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     lv_timer_create([](lv_timer_t*){update();},1000,nullptr);
+    lv_timer_create([](lv_timer_t*){history_poll();},100,nullptr);
 }
 void gps_waypoints_show(){show(false);}
 void gps_track_show(){show(true);}
+void gps_navigation_history_return(bool tracking,const maps::Scope& selection){
+    auto* copy=static_cast<maps::Scope*>(storage_allocate(sizeof(maps::Scope)));if(copy)new(copy) maps::Scope(selection);
+    show(tracking);if(copy&&gps_navigation_screen_is_active())history_open(copy);if(copy){encryption::clear(copy,sizeof(*copy));std::free(copy);}
+}
 bool gps_navigation_screen_is_active(){return screen&&lv_screen_active()==screen;}
-void gps_navigation_screen_stop(){close_group_modal();waypoints::release(current);current=nullptr;count=0;points_ready=false;group_page_count=0;group_page_more=false;group_listing_result=vault::Result::Missing;if(group_menu)lv_dropdown_set_options(group_menu,"Unavailable");if(menu)lv_dropdown_set_options(menu,"No waypoints");if(name)lv_textarea_set_text(name,"");gps_manager_release(GpsClient::Waypoints);}
+bool gps_navigation_history_back(){if(gps_navigation_screen_is_active()&&history_panel){history_close();return true;}return false;}
+void gps_navigation_screen_stop(){history_close();close_group_modal();waypoints::release(current);current=nullptr;count=0;points_ready=false;group_page_count=0;group_page_more=false;group_listing_result=vault::Result::Missing;if(group_menu)lv_dropdown_set_options(group_menu,"Unavailable");if(menu)lv_dropdown_set_options(menu,"No waypoints");if(name)lv_textarea_set_text(name,"");gps_manager_release(GpsClient::Waypoints);}
 void gps_track_start(){track_logger_start(interval);}
 void gps_track_stop(){track_logger_stop();}

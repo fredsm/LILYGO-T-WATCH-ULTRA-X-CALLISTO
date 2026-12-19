@@ -83,6 +83,19 @@ int main(){
     overlay_cancel();CHECK(!overlay_scene());
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
     CHECK(overlay_scene()->files==3&&overlay_scene()->choice_count==4);
+    // Temporary history uses only selected native GPX files, including a
+    // disabled file explicitly requested by the user, without saving rules.
+    const char* track="/maps/mapsdata/Tracks/Selected.gpx";
+    CHECK(write(track,"<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'/><trkpt lat='35.001' lon='-80'/></trkseg></trk></gpx>"));
+    CHECK(write("/maps/mapsdata/Tracks/Unselected.gpx","<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='1' lon='2'/><trkpt lat='2' lon='3'/></trkseg></trk></gpx>"));
+    CHECK(write("/maps/mapsdata/Tracks/NotRecorded.gpx","<gpx><trk><trkseg><trkpt lat='1' lon='2'/><trkpt lat='2' lon='3'/></trkseg></trk></gpx>"));
+    auto track_rule=layer_rule(rules,track);track_rule.enabled=false;CHECK(set_layer_rule(rules,track_rule)&&save_layer_rules(rules));
+    Scope selection;clear_collections(selection);CHECK(set_collection(selection,track,true)&&set_collection(selection,"/maps/mapsdata/Tracks/NotRecorded.gpx",true));
+    overlay_cancel();CHECK(overlay_request(gen,&selection)&&storage_sim_pump()&&overlay_poll());
+    CHECK(overlay_scene()&&overlay_scene()->temporary&&overlay_scene()->files==1&&overlay_scene()->failed==1&&overlay_scene()->count==2);
+    bool temporary_visibility[2]{};CHECK(!save_overlay_visibility(overlay_scene()->serial,temporary_visibility,2));
+    CHECK(load_scope(scope)&&collection_selected(scope,"/map/Trails"));CHECK(load_layer_rules(rules)&&!layer_rule(rules,track).enabled);
+    CHECK(SD.remove(track)&&SD.remove("/maps/mapsdata/Tracks/Unselected.gpx")&&SD.remove("/maps/mapsdata/Tracks/NotRecorded.gpx"));
     // A selected Tracks folder remains valid after its files are deleted.
     Scope empty;clear_collections(empty);CHECK(set_collection(empty,track_data_root,true));
     CHECK(save_map_settings(empty,rules));

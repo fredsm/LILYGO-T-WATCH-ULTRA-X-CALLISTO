@@ -19,7 +19,7 @@
 #include <new>
 namespace {
 using namespace maps;
-lv_obj_t *screen=nullptr,*field=nullptr,*keyboard=nullptr;
+lv_obj_t *screen=nullptr,*field=nullptr,*keyboard=nullptr,*body=nullptr;
 SavedPlaces* db=nullptr;
 SavedPlace* draft=nullptr;
 enum class View:uint8_t{List,Detail,Edit,Field,Confirm,Transfer};
@@ -59,8 +59,9 @@ void submit(Action a){
     if(!storage_submit_owned_completion(saved_places_root,j,sizeof(Job),work,generation,complete)){busy=false;message="SD unavailable. Refresh.";render();return;}
     render();
 }
-void label(const char* t){auto* l=lv_label_create(screen);lv_obj_set_width(l,340);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);}
-void button(const char* t,lv_event_cb_t cb,uintptr_t value=0){auto* b=lv_button_create(screen);lv_obj_set_width(b,340);auto* l=lv_label_create(b);lv_obj_set_width(l,320);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(value));}
+void label(const char* t){if(!t||!*t)return;auto* l=lv_label_create(body);lv_obj_set_width(l,318);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);lv_obj_set_style_text_color(l,lv_color_hex(0xB5DCE8),0);}
+void button(const char* t,lv_event_cb_t cb,uintptr_t value=0){auto* b=lv_button_create(body);lv_obj_set_width(b,326);lv_obj_set_height(b,LV_SIZE_CONTENT);lv_obj_set_style_min_height(b,46,0);lv_obj_set_style_radius(b,10,0);lv_obj_set_style_bg_color(b,lv_color_hex(0x172B39),0);lv_obj_set_style_shadow_width(b,0,0);lv_obj_set_style_pad_ver(b,10,0);auto* l=lv_label_create(b);lv_obj_set_width(l,270);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_label_set_text(l,t);lv_obj_align(l,LV_ALIGN_LEFT_MID,0,0);auto* arrow=lv_label_create(b);lv_label_set_text(arrow,LV_SYMBOL_RIGHT);lv_obj_align(arrow,LV_ALIGN_RIGHT_MID,0,0);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,reinterpret_cast<void*>(value));}
+void header_button(const char* t,int x,lv_event_cb_t cb,bool disabled){auto* b=lv_button_create(screen);lv_obj_set_size(b,112,37);lv_obj_align(b,LV_ALIGN_TOP_MID,x,57);lv_obj_set_style_bg_color(b,lv_color_hex(0x254354),0);lv_obj_set_style_radius(b,10,0);lv_obj_set_style_shadow_width(b,0,0);auto* l=lv_label_create(b);lv_label_set_text(l,t);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);lv_obj_set_state(b,LV_STATE_DISABLED,disabled);}
 void edit_new(){
     if(!loaded)return;if(!draft){draft=static_cast<SavedPlace*>(storage_allocate(1024));if(!draft)return;}
     new(draft) SavedPlace{};view=View::Edit;selected=0;direct_save=seeded;
@@ -69,7 +70,11 @@ void edit_new(){
 }
 void render(){
     if(!screen||lv_screen_active()!=screen)return;
-    lv_obj_clean(screen);field=keyboard=nullptr;label("SAVED PLACES");
+    lv_obj_clean(screen);field=keyboard=nullptr;
+    auto* title=lv_label_create(screen);lv_label_set_text(title,view==View::List?"SAVED PLACES":view==View::Edit?"EDIT PLACE":view==View::Detail?"PLACE DETAILS":view==View::Transfer?"IMPORT / EXPORT":view==View::Confirm?"DELETE PLACE":"ENTER DETAILS");lv_obj_set_style_text_color(title,lv_color_hex(0xB5DCE8),0);lv_obj_set_style_text_font(title,&lv_font_montserrat_16,0);lv_obj_align(title,LV_ALIGN_TOP_MID,0,30);
+    header_button("Back",-108,[](lv_event_t*){saved_places_back();},busy);
+    header_button("Refresh",108,[](lv_event_t*){if(!db)db=allocate_saved_places();if(db)submit(Action::Load);else{message="Not enough memory.";render();}},busy||view!=View::List);
+    body=lv_obj_create(screen);lv_obj_remove_style_all(body);lv_obj_set_size(body,348,350);lv_obj_align(body,LV_ALIGN_TOP_MID,0,105);lv_obj_set_flex_flow(body,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(body,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);lv_obj_set_style_pad_row(body,8,0);lv_obj_set_scroll_dir(body,LV_DIR_VER);lv_obj_add_flag(body,LV_OBJ_FLAG_SCROLLABLE);
     if(*message)label(message);
     if(busy){label("Working with SD card...");return;}
     if(view==View::Field){
@@ -81,7 +86,7 @@ void render(){
         else if(editing==4){text=draft->tags;limit=95;}
         else if(editing==5){text=draft->notes;limit=191;}
         else{if(draft->lat_e7!=INT32_MAX&&draft->lon_e7!=INT32_MAX)std::snprintf(temp,sizeof(temp),"%.7f,%.7f",draft->lat_e7/1e7,draft->lon_e7/1e7);text=temp;}
-        field=lv_textarea_create(screen);lv_obj_set_width(field,340);lv_textarea_set_one_line(field,true);lv_textarea_set_max_length(field,limit);lv_textarea_set_text(field,text);
+        field=lv_textarea_create(body);lv_obj_set_width(field,340);lv_textarea_set_one_line(field,true);lv_textarea_set_max_length(field,limit);lv_textarea_set_text(field,text);
         if(editing==6)lv_textarea_set_placeholder_text(field,"Latitude,longitude");
         keyboard=watch_keyboard_create(screen,KeyboardProfile::Standard);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){auto* t=lv_textarea_get_text(field);message="";
@@ -96,7 +101,7 @@ void render(){
         },LV_EVENT_READY,nullptr);
         lv_obj_add_event_cb(keyboard,[](lv_event_t*){view=editing?View::Edit:View::List;render();},LV_EVENT_CANCEL,nullptr);watch_keyboard_show(keyboard,field);return;
     }
-    if(!loaded){button("Refresh",[](lv_event_t*){submit(Action::Load);});button("Back",[](lv_event_t*){saved_places_back();});return;}
+    if(!loaded){label("Refresh to load saved places.");return;}
     if(view==View::Edit&&draft){
         const char* names[]={"Name","Address","Category","Tags","Notes","Coordinates"};const char* values[]={draft->name,draft->address,draft->category,draft->tags,draft->notes};char line[240];
         for(unsigned i=0;i<6;++i){if(i<5)std::snprintf(line,sizeof(line),"%s: %s",names[i],values[i]);else if(draft->lat_e7==INT32_MAX)std::snprintf(line,sizeof(line),"Coordinates: required");else std::snprintf(line,sizeof(line),"Coordinates: %.7f, %.7f",draft->lat_e7/1e7,draft->lon_e7/1e7);button(line,[](lv_event_t* e){editing=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));view=View::Field;render();},i+1);}
@@ -110,22 +115,22 @@ void render(){
         button(places_format_name(transfer_format),[](lv_event_t*){transfer_format=PlacesFormat((unsigned(transfer_format)+1)%5);render();});
         button("Import (append unique places)",[](lv_event_t*){submit(Action::Import);});
         button("Export all saved places",[](lv_event_t*){submit(Action::Export);});
-        button("Back",[](lv_event_t*){view=View::List;render();});return;
+        return;
     }
     if(view==View::Confirm){label("Delete this saved place?");button("Confirm delete",[](lv_event_t*){submit(Action::Delete);});button("Cancel",[](lv_event_t*){view=View::Detail;render();});return;}
     if(view==View::Detail){auto* p=find_saved_place(*db,selected);if(p){label(p->name);label(p->address);label(p->category);label(p->tags);label(p->notes);char line[80];std::snprintf(line,sizeof(line),"%.7f, %.7f",p->lat_e7/1e7,p->lon_e7/1e7);label(line);
         button("Show map / navigate",[](lv_event_t*){auto* p=find_saved_place(*db,selected);if(p&&tool_policy_enabled("tool:gps/map")){double lat=p->lat_e7/1e7,lon=p->lon_e7/1e7;if(from_map)map_screen_focus(lat,lon);else{maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::SavedPlaces;if(maps::route_point(lat,lon,q.location))maps::maps_open(q);}}});
         button("Edit",[](lv_event_t*){auto* p=find_saved_place(*db,selected);if(!p)return;if(!draft)draft=static_cast<SavedPlace*>(storage_allocate(1024));if(!draft)return;new(draft) SavedPlace(*p);view=View::Edit;render();});
-        button("Delete",[](lv_event_t*){view=View::Confirm;render();});button("Back to list",[](lv_event_t*){view=View::List;render();});return;}view=View::List;}
-    char line[100];std::snprintf(line,sizeof(line),"Search: %s",query);button(line,[](lv_event_t*){editing=0;view=View::Field;render();});
+        button("Delete",[](lv_event_t*){view=View::Confirm;render();});return;}view=View::List;}
+    char line[100];std::snprintf(line,sizeof(line),"Search: %s",query[0]?query:"All places");button(line,[](lv_event_t*){editing=0;view=View::Field;render();});
     button("Add saved place",[](lv_event_t*){edit_new();});
     button("Import / Export",[](lv_event_t*){view=View::Transfer;render();});
     auto* ids=static_cast<uint32_t*>(storage_allocate(saved_place_limit*sizeof(uint32_t)));if(!ids){label("Not enough memory.");return;}
     unsigned n=search_saved_places(*db,query,ids,saved_place_limit);if(page*8>=n)page=0;
-    std::snprintf(line,sizeof(line),"%u matches / %u places",n,db->count);label(line);
-    for(unsigned i=page*8;i<n&&i<(page+1)*8;++i){auto* p=find_saved_place(*db,ids[i]);if(!p)continue;std::snprintf(line,sizeof(line),"%s%s",p->favorite?"* ":"",p->name);button(line,[](lv_event_t* e){selected=uint32_t(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));view=View::Detail;render();},p->id);}
+    std::snprintf(line,sizeof(line),"%u matches / %u places",n,db->count);label(line);if(!n)label(query[0]?"No matching places.":"No saved places yet.");
+    for(unsigned i=page*8;i<n&&i<(page+1)*8;++i){auto* p=find_saved_place(*db,ids[i]);if(!p)continue;std::snprintf(line,sizeof(line),"%s%s%s%s",p->favorite?"* ":"",p->name,p->category[0]?"\n":"",p->category);button(line,[](lv_event_t* e){selected=uint32_t(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));view=View::Detail;render();},p->id);}
     std::free(ids);if(page)button("Previous page",[](lv_event_t*){--page;render();});if((page+1)*8<n)button("Next page",[](lv_event_t*){++page;render();});
-    button("Refresh",[](lv_event_t*){submit(Action::Load);});button("Back",[](lv_event_t*){saved_places_back();});
+
 }
 void poll(lv_timer_t*){
     if(busy&&done.load(std::memory_order_acquire)){
@@ -137,7 +142,7 @@ void poll(lv_timer_t*){
 }
 void show(bool map,bool seed,double lat,double lon,bool search=false){
     if(busy||!tool_policy_enabled("tool:gps/savedplaces"))return;
-    if(!screen){screen=owned_screen_create("tool:gps/savedplaces","map saved places");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_set_style_pad_top(screen,32,0);lv_obj_set_style_pad_bottom(screen,60,0);lv_obj_set_flex_flow(screen,LV_FLEX_FLOW_COLUMN);lv_obj_set_flex_align(screen,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
+    if(!screen){screen=owned_screen_create("tool:gps/savedplaces","map saved places");lv_obj_set_style_bg_color(screen,lv_color_black(),0);lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_event_cb(screen,[](lv_event_t*){if(!busy)release();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
         lv_timer_create(poll,100,nullptr);}
     if(!db)db=allocate_saved_places();from_map=map;from_search=search;direct_save=seed;seeded=seed;seed_lat=lat;seed_lon=lon;page=0;query[0]=0;view=View::List;message="";loaded=false;

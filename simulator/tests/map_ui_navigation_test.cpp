@@ -15,6 +15,9 @@
 #include "../../src/waypoint_groups.h"
 #include "../../src/storage_manager.h"
 #include "../../src/track_logger.h"
+#include "../../src/gps_navigation_screen.h"
+#include "../../src/map_overlay_loader.h"
+#include "../../src/map_saved_places_screen.h"
 #include "../../src/car_history.h"
 #include "Preferences.h"
 #include "SD.h"
@@ -89,6 +92,9 @@ int main(){
     power_set_save_enabled(true);screenoff();CHECK(power_motion_wake(lv_tick_get())&&!power_motion_glance()&&lv_screen_active()==map);
     power_set_save_enabled(false);
     pump();
+    auto* shortcut=control_at(378,126);CHECK(shortcut);lv_obj_send_event(shortcut,LV_EVENT_CLICKED,nullptr);pump();CHECK(label(lv_screen_active(),"LAYERS"));
+    {auto* back=label(lv_screen_active(),LV_SYMBOL_LEFT " Back");auto* apply=label(lv_screen_active(),"Apply layers");CHECK(back&&apply&&lv_obj_get_parent(lv_obj_get_parent(back))==lv_obj_get_parent(lv_obj_get_parent(apply)));}
+    CHECK(map_screen_gps_back());pump();CHECK(!label(lv_screen_active(),"MAPS MENU")&&!label(lv_screen_active(),"LAYERS"));
     CHECK(menu());
     {auto* back=label(lv_screen_active(),LV_SYMBOL_LEFT " Back");auto* cancel=label(lv_screen_active(),"Cancel");auto* search=label(lv_screen_active(),"Search");CHECK(back&&cancel&&search);
      lv_obj_update_layout(lv_screen_active());lv_area_t a,b;lv_obj_get_coords(back,&a);lv_obj_get_coords(cancel,&b);CHECK(a.y2<b.y1&&b.x1+b.x2>=405&&b.x1+b.x2<=415);}
@@ -244,5 +250,25 @@ int main(){
     CHECK(menu()&&click("Layers")&&click("Car Location History")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("car-history",true));p.end();}
     sim::show_home();pump();CHECK(!map_screen_is_active()&&storage_stats().local_users==0);
+    // Track history selection is temporary even when the persistent collection
+    // includes the whole Tracks root.
+    for(const char* name:{"HistoryA.gpx","HistoryB.gpx","HistoryC.gpx"}){char path[160];snprintf(path,sizeof(path),"%s/%s",maps::track_data_root,name);auto f=SD.open(path,FILE_WRITE);CHECK(f);f.print("<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'/><trkpt lat='35.001' lon='-80'/></trkseg></trk></gpx>");f.close();}
+    gps_track_show();pump();CHECK(click("History")&&label(lv_screen_active(),"TRACK HISTORY"));
+    CHECK(click("HistoryA.gpx")&&click("HistoryB.gpx")&&click("View on map"));pump();
+    CHECK(map_screen_is_active()&&maps::overlay_scene()&&maps::overlay_scene()->temporary&&maps::overlay_scene()->files==2);
+    CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"TRACK HISTORY")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
+    CHECK(gps_navigation_history_back());pump();CHECK(label(lv_screen_active(),"TRACK LOGGER"));
+    CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root));
+    CHECK(waypoints::create("HistoryHike")==vault::Result::Ok&&waypoints::add("HistoryHike","Point A",35.1,-80.1,false)==vault::Result::Ok);
+    CHECK(waypoints::create("HistoryPark")==vault::Result::Ok&&waypoints::add("HistoryPark","Point B",35.2,-80.2,false)==vault::Result::Ok);
+    waypoints::end();gps_waypoints_show();pump();CHECK(click("Start live waypoints")&&label(lv_screen_active(),"End live waypoints"));
+    CHECK(click("End live waypoints")&&label(lv_screen_active(),"Start live waypoints"));
+    CHECK(click("History")&&click("HistoryHike")&&click("HistoryPark")&&click("View on map"));pump();
+    CHECK(map_screen_is_active()&&label(lv_screen_active(),"Groups: 2 / 2 | 2 points"));
+    CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"WAYPOINT HISTORY")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
+    CHECK(gps_navigation_history_back());sim::show_home();pump();
+    saved_places_show();pump();CHECK(label(lv_screen_active(),"SAVED PLACES"));
+    {auto* back=label(lv_screen_active(),"Back");auto* refresh=label(lv_screen_active(),"Refresh");CHECK(back&&refresh&&lv_obj_get_parent(lv_obj_get_parent(back))==lv_screen_active()&&lv_obj_get_parent(lv_obj_get_parent(refresh))==lv_screen_active());}
+    CHECK(click("Refresh")&&label(lv_screen_active(),"SAVED PLACES"));sim::show_home();pump();
     return 0;
 }

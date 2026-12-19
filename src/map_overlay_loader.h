@@ -14,9 +14,9 @@ struct OverlayScene {
     GpxLine lines[overlay_line_budget];
     GpxWaypoint waypoints[overlay_waypoint_budget];
     unsigned count=0,line_count=0,waypoint_count=0,files=0,failed=0;
-    bool truncated=false;
+    bool truncated=false,temporary=false;
 };
-bool overlay_request(uint32_t generation);
+bool overlay_request(uint32_t generation,const Scope* history_selection=nullptr);
 bool overlay_poll();
 void overlay_cancel();
 const OverlayScene* overlay_scene();

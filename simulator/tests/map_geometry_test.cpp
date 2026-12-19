@@ -7,6 +7,11 @@
 using namespace map_geometry;
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 int main(){
+    FitBounds history;history.add(project({35,-80},0));history.add(project({35.01,-80.01},0));
+    const unsigned levels=(1u<<5)|(1u<<10)|(1u<<15);const int fit=history.zoom(5,15,levels,310,372);
+    CHECK(fit==10||fit==15);auto middle=history.center();CHECK(std::abs(middle.lat-35.005)<0.001&&std::abs(middle.lon+80.005)<0.001);
+    FitBounds date_line;date_line.add(project({0,179.9},0));date_line.add(project({0,-179.9},0));CHECK(std::abs(date_line.center().lon)>179.9&&date_line.zoom(0,18,0,310,372)>9);
+    FitBounds single;single.add(project({0,0},0));CHECK(single.zoom(5,15,levels,310,372)==15);
     Pinch pinch;
     CHECK(pinch.sample({50,100},{150,100})==0);
     CHECK(pinch.sample({154,100},{47,100})==0);

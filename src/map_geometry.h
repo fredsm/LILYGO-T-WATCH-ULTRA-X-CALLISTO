@@ -26,6 +26,23 @@ inline Coordinate unproject(Point p,int zoom){
     p.y=std::fmax(0.0,std::fmin(w,p.y));
     return {clamp_lat(std::atan(std::sinh(pi*(1-2*p.y/w)))*180.0/pi),wrap_lon(p.x/w*360.0-180.0)};
 }
+// Bounded history viewport: retain only the projected envelope, handling
+// ordinary antimeridian crossings relative to the first selected point.
+struct FitBounds {
+    unsigned count=0;double anchor=0,minx=0,maxx=0,miny=0,maxy=0;
+    void add(Point p){if(!std::isfinite(p.x)||!std::isfinite(p.y))return;
+        if(!count++){anchor=minx=maxx=p.x;miny=maxy=p.y;return;}
+        if(p.x-anchor>128)p.x-=256;else if(p.x-anchor<-128)p.x+=256;
+        minx=std::fmin(minx,p.x);maxx=std::fmax(maxx,p.x);miny=std::fmin(miny,p.y);maxy=std::fmax(maxy,p.y);
+    }
+    Coordinate center() const{return unproject({(minx+maxx)/2,(miny+maxy)/2},0);}
+    int zoom(int minimum,int maximum,unsigned available,int width,int height) const{
+        if(!count||minimum<0||maximum>30||minimum>maximum||width<=0||height<=0)return minimum;
+        for(int z=maximum;z>=minimum;--z){if(available&&!(available&(1u<<z)))continue;
+            if(std::ldexp(maxx-minx,z)<=width&&std::ldexp(maxy-miny,z)<=height)return z;}
+        return minimum;
+    }
+};
 inline Point screen_point(Coordinate c,Coordinate center,int zoom,double width,double height){
     const auto p=project(c,zoom), m=project(center,zoom);
     const double w=world_size(zoom);

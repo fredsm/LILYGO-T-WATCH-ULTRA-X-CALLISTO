@@ -1,5 +1,6 @@
 #pragma once
 #include "map_routing.h"
+#include "map_scope.h"
 namespace maps {
 // Internal C++ contract; never expose function pointers or struct layouts
 // as an untrusted add-on or HTTP ABI. UI task only for presentation requests.
@@ -37,4 +38,7 @@ bool valid_map_navigation(const MapNavigationRequest&);
 MapServiceStatus maps_navigate(const MapNavigationRequest&);
 // Implemented by the presentation adapter; trusted built-in callers only.
 MapServiceStatus maps_open(const MapLaunchRequest&);
+// Temporary GPS file selection, never saved to the collection settings.
+bool valid_history_selection(MapCaller caller,const Scope& selection);
+MapServiceStatus maps_open_history(MapCaller caller,const Scope& selection);
 }

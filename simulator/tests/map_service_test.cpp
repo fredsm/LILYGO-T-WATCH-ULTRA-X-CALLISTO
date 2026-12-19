@@ -18,5 +18,12 @@ int main(){
     MapNavigationRequest nav;CHECK(!valid_map_navigation(nav));nav.launch.intent=MapIntent::Navigate;CHECK(valid_map_navigation(nav));
     nav.mode=MapNavigationMode::CalculateOffline;CHECK(valid_map_navigation(nav));nav.profile=TravelProfile(255);CHECK(!valid_map_navigation(nav));
     nav.profile=TravelProfile::Walking;nav.mode=MapNavigationMode(255);CHECK(!valid_map_navigation(nav));
+    Scope history;clear_collections(history);CHECK(!valid_history_selection(MapCaller::TrackLogger,history));
+    CHECK(set_collection(history,"/maps/mapsdata/Tracks/one.gpx",true));
+    CHECK(set_collection(history,"/maps/mapsdata/Tracks/two.gpx",true));
+    CHECK(valid_history_selection(MapCaller::TrackLogger,history)&&!valid_history_selection(MapCaller::Waypoints,history));
+    CHECK(set_collection(history,"/maps/mapsdata/Tracks",true)&&!valid_history_selection(MapCaller::TrackLogger,history));
+    clear_collections(history);CHECK(set_collection(history,"/maps/mapsdata/Waypoints/Hike.csv",true));
+    CHECK(valid_history_selection(MapCaller::Waypoints,history)&&!valid_history_selection(MapCaller::GpsTools,history));
     return 0;
 }
