@@ -126,7 +126,9 @@ tags and repeated read/cancel cycles; no idle scan or NFC rail regression.
   Classic, unknown access and unformatted targets are rejected.
 - Replacement requires explicit confirmation; the field is off while waiting,
   then discovery reselects and checks the same tag identifier, technology,
-  access, area and previous message length. An identifier is not cryptographic
+  access, area, previous message length and exact previous message bytes.
+    Replacement refuses existing messages above 512 bytes or if temporary
+    PSRAM allocation/read fails. An identifier is not cryptographic
   authentication. All operations share the original 60-second deadline.
   Writes are attempted once, and a freshly initialized NDEF context reads
   back the raw bytes for exact verification. Failed or uncertain writes are
@@ -440,3 +442,10 @@ traffic, radio OFF and watch lock. Compare total current and sleep
 counters against Auto idle and ordinary polling; do not label controller
 measurements as watch battery measurements. Enable broader or longer
 subscriptions only after those physical acceptance tests.
+
+Reliability review: stops during shared SPI/PMU contention block new claims
+immediately and defer hardware teardown until admission. A genuine wake
+during deferred detector teardown is remembered without extending the trial.
+Foreground memory captures cancel and clear on PIN lock. Disabling Diagnostics
+cancels its own trial. Panel NFC approvals and outstanding results also
+expire on Vault grant edits, without an additional UI-task SD query.

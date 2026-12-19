@@ -133,6 +133,7 @@ int main(){
     CHECK(!nfc_reader_tick_ready() && nfc_reader_expiry_ms(millis())==1);
     lv_tick_inc(1);
     CHECK(nfc_reader_tick_ready());
+    CHECK(!nfc_reader_take(id,r)); // The caller cannot race the expiry service.
     sim::tick(); // Expire an abandoned result even while home is visible.
     CHECK(!nfc_reader_tick_ready());
     CHECK(nfc_reader_status(id)==NfcReadStatus::Invalid);
@@ -158,6 +159,14 @@ int main(){
     CHECK(nfc_reader_owner()==NfcOwner::Writer&&nfc_manager_remaining_ms(NfcOwner::Writer,millis())==0);
     spi_bus_lifecycle_end();nfc_reader_tick();
     CHECK(nfc_reader_owner()==NfcOwner::None&&!nfc_reader_powered());
+    // Global policy stop must not release a live raw lease during SPI handover.
+    CHECK(nfc_reader_acquire(NfcOwner::Writer,60000));
+    CHECK(spi_bus_lifecycle_begin());nfc_reader_stop_all();
+    CHECK(nfc_reader_owner()==NfcOwner::Writer&&nfc_reader_powered()&&nfc_reader_tick_ready());
+    nfc_reader_tick();CHECK(nfc_reader_owner()==NfcOwner::Writer);
+    spi_bus_lifecycle_end();
+    CHECK(!nfc_reader_acquire(NfcOwner::Reader,1000));
+    nfc_reader_tick();CHECK(nfc_reader_owner()==NfcOwner::None&&!nfc_reader_powered());
     CHECK(nfc_reader_set_powered(true));
     CHECK(nfc_manager_power_profile()==NfcPowerProfile::Standby);
     CHECK(nfc_reader_acquire(NfcOwner::Writer,UINT32_MAX));
@@ -211,6 +220,17 @@ int main(){
     CHECK(nfc_detection_state(trial)==NfcDetectionState::Suspended&&!nfc_reader_powered());
     radio_control_nfc_idle(false);nfc_reader_tick();CHECK(!nfc_reader_powered()); // no silent resume
     nfc_detection_user_activity();lv_tick_inc(500);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    CHECK(nfc_detection_cancel(trial)&&!nfc_reader_powered());
+    // A real user wake during a congested bus must not lose the resume event.
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);nfc_reader_tick();
+    CHECK(spi_bus_lifecycle_begin());
+    radio_control_nfc_idle(true);nfc_reader_tick();
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Suspended&&NFCReader.wake_active);
+    radio_control_nfc_idle(false);nfc_detection_user_activity();nfc_reader_tick();
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Suspended);
+    spi_bus_lifecycle_end();nfc_reader_tick();
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Cooldown&&!nfc_reader_powered());
+    lv_tick_inc(500);nfc_reader_tick();CHECK(NFCReader.wake_active);
     CHECK(nfc_detection_cancel(trial)&&!nfc_reader_powered());
     // False measurement events back off, then terminate instead of polling endlessly.
     trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);nfc_reader_tick();

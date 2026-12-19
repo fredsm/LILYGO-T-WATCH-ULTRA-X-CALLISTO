@@ -25,7 +25,8 @@ namespace {
 NfcOwner owner = NfcOwner::None;
 NfcReaderStats stats;
 NfcHealthStats health;
-bool manual_power = false, ready = false, cancel_pending=false, discard_pending=false;
+bool manual_power = false, ready = false, cancel_pending=false, discard_pending=false, stop_all_pending=false;
+bool foreground_read=false;
 uint32_t lease_started=0, lease_duration=0;
 NfcRequest serial = 0, request = 0;
 NfcReadMode mode;
@@ -44,6 +45,7 @@ struct Detection {
     uint8_t uid[10]{},uid_len=0;
     NfcTechnology tech=NfcTechnology::Unknown;
     uint8_t failures=0;
+    bool resume_requested=false;
 } detection;
 NfcDetectionId detection_serial=0;
 NfcDetectionStats detection_stats;
@@ -113,7 +115,11 @@ void notify(rfalNfcState state) {
 void finish(NfcReadStatus status) {
     cancel_pending=false;
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}
-    if(status!=NfcReadStatus::Ok){result->memory_length=0;memset(result->memory,0,sizeof(result->memory));}
+    if(status!=NfcReadStatus::Ok){
+        result->memory_length=0;memset(result->memory,0,sizeof(result->memory));
+        result->payload_kind=NfcPayloadKind::None;result->payload_length=0;
+        result->payload_complete=false;result->record_count=0;memset(result->payload,0,sizeof(result->payload));
+    }
     memory_expected=memory_offset=0;
     switch(status){
         case NfcReadStatus::Ok:++stats.completed;break;
@@ -290,11 +296,11 @@ uint32_t nfc_manager_remaining_ms(NfcOwner who,uint32_t now){
 }
 bool nfc_manager_acquire(NfcOwner who,NfcPowerProfile profile,uint32_t duration_ms) {
     if(!nfc_manager_profile_available(profile)||who<=NfcOwner::None||who>NfcOwner::Emulator)return false;
-    if (radio_control_nfc_saving() || radio_usb_spi_paused() || !tool_policy_enabled("NFC") ||
+    if (stop_all_pending || radio_control_nfc_saving() || radio_usb_spi_paused() || !tool_policy_enabled("NFC") ||
         !radio_mode_allows(RadioKind::Nfc) || radio_manager_stats().suspended ||
         (who==NfcOwner::Writer&&!tool_policy_enabled("tool:nfc/writer")) ||
         (who==NfcOwner::Emulator&&!tool_policy_enabled("tool:nfc/emulator")) ||
-        !spi_bus_ui_ready(SpiClient::Nfc)) return false;
+        !spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34)) return false;
     // Preempt only the detection trial, never another manual owner.
     if(owner==NfcOwner::Detector||detection.read)detection_yield();
     if(owner!=NfcOwner::None)return false;
@@ -315,8 +321,12 @@ void nfc_reader_release(NfcOwner who) {
     if (!manual_power) power(false);
 }
 bool nfc_reader_set_powered(bool on) {
-    if (on && (radio_control_nfc_saving() || radio_usb_spi_paused() || !tool_policy_enabled("NFC") || !radio_mode_allows(RadioKind::Nfc) ||
-               radio_manager_stats().suspended || (!nfc_reader_powered()&&!spi_bus_ui_ready(SpiClient::Nfc)))) return false;
+    if (on && (stop_all_pending || radio_control_nfc_saving() || radio_usb_spi_paused() || !tool_policy_enabled("NFC") || !radio_mode_allows(RadioKind::Nfc) ||
+               radio_manager_stats().suspended || (!nfc_reader_powered()&&(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34))))) return false;
+    if(!on&&nfc_reader_powered()&&(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34))){
+        if(owner==NfcOwner::Reader)cancel_pending=true;
+        return false;
+    }
     if (!on && owner==NfcOwner::Emulator)nfc_emulator_stop();
     if (!on && owner==NfcOwner::Reader){
         if(!spi_bus_ui_ready(SpiClient::Nfc)){cancel_pending=true;return false;}
@@ -367,24 +377,38 @@ void nfc_reader_suspend_idle(){
     if(!radio_control_nfc_saving())return;
     manual_power=false;
     detection_suspend();
-    if(owner!=NfcOwner::None&&spi_bus_ui_ready(SpiClient::Nfc)){
+    if(owner!=NfcOwner::None&&spi_bus_ui_ready(SpiClient::Nfc)&&i2c_bus_ready(0x34)){
         auto previous=owner;end_lease(NfcReadStatus::Cancelled);
         if(previous!=owner)++health.smart_cancels;
     }
-    if(owner==NfcOwner::None&&nfc_reader_powered()&&spi_bus_ui_ready(SpiClient::Nfc))power(false);
+    if(owner==NfcOwner::None&&nfc_reader_powered()&&spi_bus_ui_ready(SpiClient::Nfc)&&i2c_bus_ready(0x34))power(false);
 }
-void nfc_reader_stop_all() {
+static void drain_stop_all(){
+    // A policy/UI callback can run while SD or LoRa owns the shared bus.
+    // Keep the claim until safe teardown; never deactivate underneath it.
+    if(mifare_dict_running()){mifare_dict_request_stop();return;}
+    if(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34))return;
     if(detection_active())nfc_detection_cancel(detection.id);
-    nfc_screen_clear_result();
     nfc_emulator_stop();
-    nfc_saved_screen_stop();
-    nfc_memory_screen_stop();
     nfc_write_screen_stop();
     mifare_screen_stop();
     // All known writers/MIFARE workers are now stopped. A direct UI lease
     // has no outstanding worker and can also be revoked globally.
     if(owner==NfcOwner::Writer||owner==NfcOwner::Mifare)nfc_reader_release(owner);
-    nfc_reader_set_powered(false);
+    stop_all_pending=!nfc_reader_set_powered(false);
+}
+void nfc_reader_stop_all() {
+    stop_all_pending=true;
+    manual_power=false;
+    if(detection_active())nfc_detection_revoke();
+    nfc_screen_clear_result();
+    nfc_saved_screen_stop();
+    nfc_memory_screen_stop();
+    nfc_write_screen_hidden();
+    // Completed unclaimed content must not survive an explicit global stop.
+    // A pending direct request still receives its cancellation status.
+    if(request&&result&&result->status!=NfcReadStatus::Pending){request=0;clear_result();}
+    drain_stop_all();
 }
 bool nfc_classic_sak(uint8_t sak){return sak==8||sak==0x18||sak==9;}
 bool nfc_begin_poll(NfcOwner who,bool all,void (*callback)(rfalNfcState)){
@@ -403,8 +427,10 @@ static void discover(){
     if(!nfc_begin_poll(NfcOwner::Reader,mode!=NfcReadMode::Type2Memory,notify))finish(NfcReadStatus::Error);
 }
 NfcRequest nfc_reader_foreground(NfcReadMode requested){
-    if(requested!=NfcReadMode::Ndef && requested!=NfcReadMode::CardInfo)return 0;
-    return nfc_reader_request(requested,requested==NfcReadMode::CardInfo?NFC_CARD_INFO_MS:NFC_NDEF_READ_MS);
+    if(requested!=NfcReadMode::Ndef && requested!=NfcReadMode::CardInfo && requested!=NfcReadMode::Memory)return 0;
+    const auto id=nfc_reader_request(requested,requested==NfcReadMode::CardInfo?NFC_CARD_INFO_MS:requested==NfcReadMode::Ndef?NFC_NDEF_READ_MS:NFC_MEMORY_READ_MS);
+    if(id)foreground_read=true;
+    return id;
 }
 static NfcRequest request_read(NfcReadMode requested, uint32_t timeout_ms) {
     if(radio_control_nfc_saving()||!radio_mode_allows(RadioKind::Nfc)||radio_manager_stats().suspended)return 0;
@@ -421,7 +447,7 @@ static NfcRequest request_read(NfcReadMode requested, uint32_t timeout_ms) {
     if(!nfc_reader_acquire(NfcOwner::Reader,duration)){clear_result();return 0;}
     if (++serial==0) ++serial;
     request=serial; mode=requested; result->status=NfcReadStatus::Pending;
-    ready=false;cancel_pending=false;discard_pending=false;
+    ready=false;cancel_pending=false;discard_pending=false;foreground_read=false;
     discover();
     return request;
 }
@@ -431,7 +457,9 @@ NfcRequest nfc_reader_request(NfcReadMode requested,uint32_t timeout_ms){
     return request_read(requested,timeout_ms);
 }
 NfcReadStatus nfc_reader_status(NfcRequest id) {
-    return id && id==request ? result->status : NfcReadStatus::Invalid;
+    if(!id||id!=request||!result)return NfcReadStatus::Invalid;
+    if(result->status!=NfcReadStatus::Pending&&millis()-finished>=30000u)return NfcReadStatus::Invalid;
+    return result->status;
 }
 bool nfc_reader_take(NfcRequest id,NfcReadResult& out) {
     auto state=nfc_reader_status(id);
@@ -440,7 +468,7 @@ bool nfc_reader_take(NfcRequest id,NfcReadResult& out) {
 }
 bool nfc_reader_cancel(NfcRequest id) {
     if (nfc_reader_status(id)!=NfcReadStatus::Pending) return false;
-    if(!spi_bus_ui_ready(SpiClient::Nfc)){cancel_pending=true;return true;}
+    if(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34)){cancel_pending=true;return true;}
     finish(NfcReadStatus::Cancelled); return true;
 }
 void nfc_reader_abandon(NfcRequest id){
@@ -455,6 +483,7 @@ static uint32_t result_expiry_ms(uint32_t now){
     return age>=30000u?0u:30000u-age;
 }
 uint32_t nfc_reader_expiry_ms(uint32_t now){
+    if(stop_all_pending)return 0;
     const auto result_due=result_expiry_ms(now);
     const auto lease_due=owner==NfcOwner::None||owner==NfcOwner::Detector?UINT32_MAX:nfc_manager_remaining_ms(owner,now);
     const auto due=detection_due(now);
@@ -462,17 +491,19 @@ uint32_t nfc_reader_expiry_ms(uint32_t now){
     return due<base?due:base;
 }
 bool nfc_reader_tick_ready(){
+    if(stop_all_pending)return true;
     if(owner==NfcOwner::Emulator||owner==NfcOwner::Reader)return true;
     if(detection_active()&&owner==NfcOwner::Detector&&detection_irq())return true;
     if(detection_active()&&((detection.state==NfcDetectionState::Reading&&nfc_reader_status(detection.read)!=NfcReadStatus::Pending)||(detection.state==NfcDetectionState::Result&&nfc_reader_status(detection.read)==NfcReadStatus::Invalid)))return true;
     return (owner!=NfcOwner::None&&radio_control_nfc_saving())||nfc_reader_expiry_ms(millis())==0;
 }
 void nfc_reader_tick(){
+    if(stop_all_pending){drain_stop_all();return;}
     detection_tick();
     if(result_expiry_ms(millis())==0){request=0;clear_result();}
     if(owner==NfcOwner::None||owner==NfcOwner::Detector)return;
     // Never enter the driver while another SPI owner holds the bus.
-    if(!spi_bus_ui_ready(SpiClient::Nfc))return;
+    if(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34))return;
     if(radio_control_nfc_saving()){nfc_reader_suspend_idle();return;}
     if(!radio_mode_allows(RadioKind::Nfc)||!tool_policy_enabled("NFC")){
         end_lease(NfcReadStatus::Cancelled);return;
@@ -482,6 +513,9 @@ void nfc_reader_tick(){
     if(owner==NfcOwner::Emulator){nfc_emulator_tick();return;}
     if(owner!=NfcOwner::Reader)return;
     if(!request||!result||result->status!=NfcReadStatus::Pending){nfc_reader_release(NfcOwner::Reader);return;}
+    if(foreground_read&&(power_screen_off()||power_screen_locked()||pin_lock_active())){
+        finish(NfcReadStatus::Cancelled);return;
+    }
     if(!tool_policy_enabled("tool:nfc/reader")||(mode==NfcReadMode::Memory&&!tool_policy_enabled("tool:nfc/memory"))){
         finish(NfcReadStatus::Cancelled);return;
     }
@@ -520,7 +554,7 @@ void nfc_reader_tick(){
 // the controller's IRQ line is asserted. All state lives on the UI task.
 namespace {
 bool detection_allowed(){
-    return radio_mode_allows(RadioKind::Nfc)&&tool_policy_enabled("NFC")&&tool_policy_enabled("tool:nfc/reader")&&
+    return !stop_all_pending&&radio_mode_allows(RadioKind::Nfc)&&tool_policy_enabled("NFC")&&tool_policy_enabled("tool:nfc/reader")&&
         !radio_usb_spi_paused()&&!radio_manager_stats().suspended&&!power_shutting_down();
 }
 bool detection_awake(){
@@ -556,6 +590,7 @@ void detection_suspend(){
     if(!detection_active()||detection.state==NfcDetectionState::Stopping)return;
     if(detection.state!=NfcDetectionState::Suspended)++detection_stats.suspensions;
     detection.state=NfcDetectionState::Suspended;
+    detection.resume_requested=false;
     memset(detection.uid,0,sizeof(detection.uid));detection.uid_len=0;
     detection_drop(); // retried once SPI becomes available
 }
@@ -582,7 +617,7 @@ uint32_t detection_due(uint32_t now){
     const uint32_t age=now-detection.started;
     const uint32_t life=age>=detection.duration?0:detection.duration-age;
     if(!detection_allowed()||detection.state==NfcDetectionState::Stopping)return 0;
-    if(detection.state==NfcDetectionState::Suspended)return owner==NfcOwner::Detector||detection.read?0:life;
+    if(detection.state==NfcDetectionState::Suspended)return owner==NfcOwner::Detector||detection.read||detection.resume_requested?0:life;
     if(!detection_awake())return 0;
     if(detection.state==NfcDetectionState::Waiting&&owner==NfcOwner::None&&!request)return 0;
     if(detection.state==NfcDetectionState::Cooldown&&owner==NfcOwner::None&&!request){
@@ -598,7 +633,12 @@ void detection_tick(){
     if(!detection_allowed()){detection_end(NfcDetectionState::Invalid);return;}
     if(millis()-detection.started>=detection.duration){detection_end(NfcDetectionState::Expired);return;}
     if(!detection_awake()){detection_suspend();return;}
-    if(detection.state==NfcDetectionState::Suspended){detection_drop();return;}
+    if(detection.state==NfcDetectionState::Suspended){
+        if(detection_drop()&&detection.resume_requested){
+            detection.resume_requested=false;detection_cooldown(500);
+        }
+        return;
+    }
     if(detection.state==NfcDetectionState::Waiting||detection.state==NfcDetectionState::Cooldown){
         if(detection.state==NfcDetectionState::Cooldown&&millis()-detection.cooldown_started<detection.cooldown_ms)return;
         detection_arm();return;
@@ -690,7 +730,12 @@ bool nfc_detection_revoke(){
     detection.state=NfcDetectionState::Stopping;detection.terminal=NfcDetectionState::Invalid;return true;
 }
 void nfc_detection_user_activity(){
-    if(detection.state==NfcDetectionState::Suspended&&detection_awake()&&detection_allowed()&&
-       owner!=NfcOwner::Detector&&!detection.read){detection_cooldown(500);}
+    if(detection.state==NfcDetectionState::Suspended&&detection_awake()&&detection_allowed()){
+        // Remember the genuine wake even if the bus still prevents teardown.
+        detection.resume_requested=true;
+        if(owner!=NfcOwner::Detector&&!detection.read){
+            detection.resume_requested=false;detection_cooldown(500);
+        }
+    }
 }
 NfcDetectionStats nfc_detection_stats(){return detection_stats;}

@@ -33,11 +33,12 @@ namespace {
 enum class Op:uint8_t { Browse, Read, ReadBinary, UploadBegin, UploadChunk, UploadChunk64, UploadBinary, UploadEnd, UploadAbort, UploadPause, UploadResume, UploadRecover, UploadDiscard, UploadProbe, UploadHistory, UploadRecoveryStatus, UploadRecoveryClear, Delete, Mkdir, CreateFile, Move, Copy, DeleteTree, Stat,
     Cards, CardRead, CardSave, CardDelete, CardImport, VaultList, VaultRead, VaultAdd, VaultSecret, VaultUpdate, VaultDelete, VaultGrants, VaultGetGrants, WifiSave, WifiMigrate,
     NfcGroups, NfcList, NfcRead, NfcSave, NfcDelete, NfcExport, NfcImport, NfcImportBytes };
-struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at,queued_ms;bool approved;size_t body_size;char body[1];};
+struct Job {Op op;uint32_t epoch,generation,vault_epoch,approved_at,queued_ms,grant_revision;bool approved;size_t body_size;char body[1];};
 std::atomic<uint32_t> epoch{1};
 std::atomic<bool> done{false};
 bool pending=false;
 uint32_t submitted_epoch=0,submitted_generation=0,submitted_vault_epoch=0;
+uint32_t submitted_grant_revision=0;
 bool submitted_vault=false,submitted_protected=false,submitted_nfc=false;
 // Only one result job at a time. Polling alone cannot renew its deadline.
 std::atomic<uint32_t> verified_bytes{0};
@@ -49,6 +50,7 @@ enum class Approval:uint8_t { None, Pending, Granted, Denied };
 Approval approval=Approval::None;
 std::string approval_kind,approval_target;
 uint32_t approval_at=0,approval_epoch=0,approval_generation=0,approval_vault_epoch=0;
+uint32_t approval_grant_revision=0;
 constexpr uint32_t approval_lifetime=120000;
 struct Upload {uint32_t epoch=0,generation=0;std::string target;size_t bytes=0;bool overwrite=false,paused=false;size_t total=0;std::string fingerprint;};
 Upload upload; // storage worker only
@@ -83,7 +85,7 @@ bool live(const Job& j){return j.epoch==epoch.load(std::memory_order_acquire)&&j
 bool nfc_op(Op op){return op>=Op::NfcGroups;}
 bool vault_op(Op op){return op>=Op::VaultList&&!nfc_op(op);}
 bool vault_live(const Job& j){return live(j)&&vault::state()==vault::State::Unlocked&&vault::session_epoch()==j.vault_epoch;}
-bool nfc_live(const Job& j){return vault_live(j)&&j.approved&&millis()-j.approved_at<approval_lifetime&&tool_policy_enabled("tool:nfc/saved");}
+bool nfc_live(const Job& j){return vault_live(j)&&j.approved&&j.grant_revision==vault::grant_revision()&&millis()-j.approved_at<approval_lifetime&&tool_policy_enabled("tool:nfc/saved");}
 // UI-owner gate; the worker uses only epoch/state and the Vault preflight.
 bool nfc_ui_allowed(){return webpanel_is_running()&&!webpanel_is_paused()&&webpanel_access()==PanelAccess::Manage&&
     !pin_lock_active()&&!power_screen_locked()&&!power_screen_off()&&!power_shutting_down()&&
@@ -771,11 +773,11 @@ void panel_data_tick(){
     if((approval==Approval::Pending||approval==Approval::Granted)&&
        (millis()-approval_at>=approval_lifetime||approval_epoch!=epoch.load()||approval_generation!=storage_stats().media_generation||
         (approval_kind=="vault"&&(vault::state()!=vault::State::Unlocked||vault::session_epoch()!=approval_vault_epoch))||
-        (approval_kind=="nfc"&&(!nfc_ui_allowed()||vault::session_epoch()!=approval_vault_epoch)))){
+        (approval_kind=="nfc"&&(!nfc_ui_allowed()||vault::session_epoch()!=approval_vault_epoch||vault::grant_revision()!=approval_grant_revision)))){
         bool cancel=approval==Approval::Pending;approval=Approval::Denied;if(cancel&&pin_challenge_is_active())pin_challenge_back();
     }
     if(!pending)return;
-    if(submitted_nfc&&submitted_epoch==epoch.load()&&(!nfc_ui_allowed()||approval!=Approval::Granted||approval_kind!="nfc"||submitted_vault_epoch!=vault::session_epoch()||millis()-approval_at>=approval_lifetime))++epoch;
+    if(submitted_nfc&&submitted_epoch==epoch.load()&&(!nfc_ui_allowed()||approval!=Approval::Granted||approval_kind!="nfc"||submitted_vault_epoch!=vault::session_epoch()||submitted_grant_revision!=vault::grant_revision()||millis()-approval_at>=approval_lifetime))++epoch;
     // Never reuse the worker-owned result until it has completed. A timed-out
     // job is invalidated cooperatively and its result is discarded on completion.
     const auto progress=verified_bytes.load();
@@ -897,13 +899,13 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
             if(!tool_policy_enabled("IDWallet")||target.size()!=8||target.find_first_not_of("0123456789abcdef")!=std::string::npos)return response(403,"Invalid card approval");
         }else return response(400,"Unknown approval");
         approval=Approval::Pending;approval_kind=kind;approval_target=target;approval_at=millis();
-        approval_epoch=epoch.load();approval_generation=storage_stats().media_generation;approval_vault_epoch=vault::session_epoch();
+        approval_epoch=epoch.load();approval_generation=storage_stats().media_generation;approval_vault_epoch=vault::session_epoch();approval_grant_revision=vault::grant_revision();
         char title[80];if(kind=="file")snprintf(title,sizeof(title),"Panel: edit settings.txt");else if(kind=="nfc")snprintf(title,sizeof(title),"Panel: NFC profiles (read/edit)");else snprintf(title,sizeof(title),kind=="card"?"Panel: card %.8s":"Panel: Vault %.32s",target.c_str());
         if(!pin_challenge_show(title,[](bool ok){
             bool valid=approval==Approval::Pending&&ok&&webpanel_is_running()&&!pin_lock_active()&&!power_screen_off()&&
                 approval_epoch==epoch.load()&&approval_generation==storage_stats().media_generation&&
                 (approval_kind!="vault"||(vault::state()==vault::State::Unlocked&&vault::session_epoch()==approval_vault_epoch))&&
-                (approval_kind!="nfc"||(nfc_ui_allowed()&&vault::session_epoch()==approval_vault_epoch));
+                (approval_kind!="nfc"||(nfc_ui_allowed()&&vault::session_epoch()==approval_vault_epoch&&vault::grant_revision()==approval_grant_revision));
             approval=valid?Approval::Granted:Approval::Denied;approval_at=millis();
             if(!pin_lock_active()&&!power_screen_off())clock_screen_show();
         })){approval=Approval::Denied;return response(409,"Watch PIN unavailable");}
@@ -947,7 +949,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         const char* tool=is_nfc?"tool:nfc/saved":vault_op(route.op)?"Vault":route.op>=Op::Cards?"IDWallet":"SD Manager";
         if(!tool_policy_enabled(tool))return response(403,"Tool disabled");
         if(vault_op(route.op)&&vault::state()!=vault::State::Unlocked)return response(403,"Unlock Vault on watch");
-        bool approved=is_nfc&&approval==Approval::Granted&&approval_kind=="nfc"&&approval_target=="profiles"&&approval_vault_epoch==vault::session_epoch()&&millis()-approval_at<approval_lifetime;
+        bool approved=is_nfc&&approval==Approval::Granted&&approval_kind=="nfc"&&approval_target=="profiles"&&approval_vault_epoch==vault::session_epoch()&&approval_grant_revision==vault::grant_revision()&&millis()-approval_at<approval_lifetime;
         if(is_nfc&&!approved)return response(403,"Physical watch PIN approval required");
         const bool vault_pin=route.op==Op::VaultRead||route.op==Op::VaultSecret||route.op==Op::VaultUpdate||route.op==Op::VaultDelete||route.op==Op::VaultGrants;
         const bool card_pin=route.op==Op::CardRead||route.op==Op::CardSave;
@@ -961,6 +963,7 @@ PanelReply panel_data_dispatch(bool post,const char* path,const std::string& bod
         const size_t job_bytes=sizeof(Job)+body.size()<1024?1024:sizeof(Job)+body.size();
         auto* j=static_cast<Job*>(storage_allocate(job_bytes));if(!j)return response(503,"Memory unavailable");
         j->approved=approved;j->approved_at=approval_at;j->op=route.op;j->epoch=submitted_epoch=epoch.load();j->generation=submitted_generation=storage_stats().media_generation;j->vault_epoch=submitted_vault_epoch=vault::session_epoch();submitted_nfc=is_nfc;submitted_vault=vault_op(route.op)||is_nfc;
+        j->grant_revision=submitted_grant_revision=approval_grant_revision;
         submitted_protected=approved||route.op>=Op::Cards;
         if(approved&&(vault_pin||card_pin||route.op==Op::UploadEnd))approval=Approval::None;
         j->body_size=body.size();memcpy(j->body,body.c_str(),body.size()+1);erase_result();done.store(false);pending=true;verified_bytes.store(0);last_verified=0;submitted_at=millis();if(++next_id==0)++next_id;submitted_id=next_id;

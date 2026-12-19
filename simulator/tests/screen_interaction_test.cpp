@@ -448,6 +448,10 @@ int main(){
  CHECK(click("Write"));pump();NFCReader.device.nfcid[0]^=1;
  CHECK(click("Replace"));pump();CHECK(label(lv_screen_active(),"Different tag")&&sim_ndef_writes==original_writes);
  NFCReader.device.nfcid[0]^=1;
+ CHECK(click("Write"));pump();CHECK(label(lv_screen_active(),"Replace existing"));
+ sim_ndef.value[0]^=1; // Same identity and length, different original bytes.
+ CHECK(click("Replace"));pump();CHECK(label(lv_screen_active(),"contents or access changed")&&sim_ndef_writes==original_writes);
+ sim_ndef.value[0]^=1;
  CHECK(click("Write"));pump();CHECK(click("Replace"));pump();CHECK(label(lv_screen_active(),"Written successfully"));
  CHECK(sim_ndef_writes==original_writes+1);
  CHECK(nfc_reader_owner()==NfcOwner::None && !nfc_reader_powered());

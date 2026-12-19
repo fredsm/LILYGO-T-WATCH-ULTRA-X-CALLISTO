@@ -71,12 +71,13 @@ void create(){
     auto* detect=lv_button_create(screen);lv_obj_set_size(detect,160,48);lv_obj_align(detect,LV_ALIGN_BOTTOM_MID,88,-24);
     trial_label=lv_label_create(detect);lv_label_set_text(trial_label,"60s trial");lv_obj_center(trial_label);
     lv_obj_add_event_cb(detect,[](lv_event_t*){
+        if(!tool_policy_enabled("tool:nfc/diagnostics"))return;
         if(trial_active())nfc_detection_cancel(trial);
         else trial=nfc_detection_subscribe(NfcReadMode::CardInfo,NFC_DETECTION_MAX_MS,true);
         refresh();
         if(!trial)lv_label_set_text(details,"Trial unavailable: unlock watch, enable NFC/Reader, and end other NFC work. Hardware detection is experimental.");
     },LV_EVENT_CLICKED,nullptr);
-    lv_obj_add_event_cb(screen,[](lv_event_t*){if(trial)nfc_detection_cancel(trial);trial=0;},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
+    lv_obj_add_event_cb(screen,[](lv_event_t*){nfc_diagnostics_screen_stop();},LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 }
 }
 void nfc_diagnostics_screen_show(){
@@ -84,6 +85,7 @@ void nfc_diagnostics_screen_show(){
     if(!screen)create();
     refresh();lv_screen_load(screen);
 }
+void nfc_diagnostics_screen_stop(){if(trial)nfc_detection_cancel(trial);trial=0;}
 bool nfc_diagnostics_screen_is_active(){return screen&&lv_screen_active()==screen;}
 bool nfc_diagnostics_screen_back(){
     if(!nfc_diagnostics_screen_is_active())return false;

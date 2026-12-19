@@ -34,6 +34,9 @@ void auto_lock();
 Result set_locked(); // persistent full lock
 Result set_permitted(); // requires unlocked state
 uint32_t session_epoch();
+// Changes when a validated grant edit is about to commit. Consumers may
+// invalidate already-produced sensitive results without another SD read.
+uint32_t grant_revision();
 Result create(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
 Result unlock(const char* passphrase,uint32_t expected_epoch=UINT32_MAX);
 // Reauthenticate an unlocked Vault and rewrap its existing master key.

@@ -576,6 +576,14 @@ int main(){
     CHECK(job("nfc/save","Default\nOwned\ntext\nchanged\n0").status==409);
     CHECK(job("nfc/list","Default\n0\nOwned").body.find("Owned")!=std::string::npos);
     CHECK(job("nfc/read","Default\nOwned").body.find("hello")!=std::string::npos);
+    // A grant edit invalidates even an already-produced, uncollected result.
+    auto pending_nfc=panel_api_dispatch(true,"/api/data/nfc/read","Default\nOwned");
+    CHECK(pending_nfc.status==202);
+    vault::Grants grants_before;CHECK(vault::get_grants(record_id.c_str(),grants_before)==vault::Result::Ok);
+    CHECK(vault::set_grants(record_id.c_str(),grants_before)==vault::Result::Ok);
+    CHECK(panel_api_dispatch(false,("/api/data/result/"+pending_nfc.body).c_str(),"").status==404);
+    CHECK(job("nfc/groups","0").status==403);
+    CHECK(approve("nfc\nprofiles"));
     CHECK(job("nfc/import-bytes","Preview\nndef\nd101045402656e78").body.find("x")!=std::string::npos);
     CHECK(!SD.exists("/nfc/profiles/Default/Preview.nfc"));
     CHECK(job("nfc/import-bytes","Invalid\nndef\nff").status==400);

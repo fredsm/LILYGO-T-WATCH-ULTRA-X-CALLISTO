@@ -17,6 +17,7 @@
 #include "tool_policy.h"
 #include "keyboard_manager.h"
 #include "spi_bus_manager.h"
+#include "i2c_bus_manager.h"
 #include "nfc_write_screen.h"
 #include <LilyGoLib.h>
 #include <string.h>
@@ -57,6 +58,7 @@ struct WriteSession {
     int technology, previous_state;
     uint8_t uid[10], uid_length;
     bool format, confirmed;
+    uint8_t* previous;
 };
 static WriteSession* session=nullptr;
 static_assert(sizeof(WriteSession)<=1200,"Writer transient memory budget");
@@ -142,6 +144,12 @@ static void on_kb_event(lv_event_t *e)
 
 static void stop_writing(NfcReadStatus outcome=NfcReadStatus::Cancelled)
 {
+    if(s_wr_state!=WR_IDLE&&(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34))){
+        // LVGL callbacks may cancel while SD/LoRa or the PMU bus is busy.
+        // Retain the session/lease until the worker can tear down safely.
+        hidden_cancel=true;
+        return;
+    }
     hidden_cancel=false;
     if(s_wr_state!=WR_IDLE){
         nfc_note_operation(session&&session->format?NfcOperation::Format:NfcOperation::Write,outcome,millis()-write_started);
@@ -155,6 +163,10 @@ static void stop_writing(NfcReadStatus outcome=NfcReadStatus::Cancelled)
         lv_obj_set_style_bg_color(write_btn,lv_color_make(0,0xCC,0x66),LV_PART_MAIN);
     }
     if(session){
+        if(session->previous){
+            memset(session->previous,0,session->previous_length);
+            tw_memory::release(MemoryOwner::NFC,session->previous,session->previous_length);
+        }
         memset(session,0,sizeof(*session));
         tw_memory::release(MemoryOwner::NFC,session,sizeof(*session));
         session=nullptr;
@@ -231,8 +243,22 @@ static void write_to_card(rfalNfcDevice* dev){
         if(session->previous_length!=info.messageLen||session->previous_state!=int(info.state)||session->area!=info.areaLen){
             done("Tag contents or access changed; no write");return;
         }
+        uint32_t actual=0;
+        if(!allowed()||!session->previous||
+           ndef.ndefPollerReadRawMessage(session->scratch,sizeof(session->scratch),&actual)!=ST_ERR_NONE||
+           actual!=session->previous_length||memcmp(session->previous,session->scratch,actual)!=0){
+            done("Tag contents or access changed; no write");return;
+        }
     }else if(info.messageLen){
         session->previous_length=info.messageLen;session->previous_state=int(info.state);session->area=info.areaLen;
+        // Match exact original contents, not only UID and length. Allocate
+        // just the old message in PSRAM, only during replacement.
+        if(info.messageLen>sizeof(session->scratch)){done("Existing NDEF exceeds safe replacement limit");return;}
+        session->previous=static_cast<uint8_t*>(tw_memory::allocate(MemoryOwner::NFC,info.messageLen));
+        if(!session->previous){done("NFC memory unavailable");return;}
+        uint32_t actual=0;
+        if(!allowed()||ndef.ndefPollerReadRawMessage(session->previous,info.messageLen,&actual)!=ST_ERR_NONE||
+           actual!=info.messageLen){done("Cannot verify existing contents; no write");return;}
         char msg[110];snprintf(msg,sizeof(msg),"Replace existing %lu bytes with %u bytes? Keep the same tag nearby.",(unsigned long)info.messageLen,unsigned(session->length));
         confirm(msg);return;
     }
@@ -254,6 +280,7 @@ static void format_step(){
     if(NFCReader.rfalNfcGetActiveDevice(&dev)!=ST_ERR_NONE||!same_tag(dev)){done("Tag changed or removed");return;}
     // Check the ENTIRE advertised user area, four small reads per UI pass.
     for(unsigned i=0;i<4&&session->checked<session->area;++i){
+        if(!allowed()){done("Cancelled or timed out",false,write_expired()?NfcReadStatus::Timeout:NfcReadStatus::Cancelled);return;}
         unsigned offset=session->checked;
         if(offset+16>session->area)offset=session->area-16;
         uint8_t block[16];uint16_t got=0;
@@ -489,7 +516,7 @@ static bool stale_saved(){return source!=DraftSource::None&&(saved_epoch!=vault:
 bool nfc_write_screen_worker_ready() { return s_wr_state != WR_IDLE || (source!=DraftSource::None&&nfc_write_screen_is_active()&&stale_saved()&&*lv_textarea_get_text(value_ta)); }
 void nfc_write_screen_worker()
 {
-    if(s_wr_state!=WR_IDLE&&!spi_bus_ui_ready(SpiClient::Nfc))return;
+    if(s_wr_state!=WR_IDLE&&(!spi_bus_ui_ready(SpiClient::Nfc)||!i2c_bus_ready(0x34)))return;
     if(stale_saved()&&nfc_write_screen_is_active()){stop_writing();lv_textarea_set_text(value_ta,"");set_status("Saved content cleared; access changed",lv_color_make(0xCC,0x44,0x44));return;}
     if (s_wr_state == WR_IDLE) return;
     if(!allowed()){done(write_expired()?"Write timed out":"Cancelled",false,write_expired()?NfcReadStatus::Timeout:NfcReadStatus::Cancelled);return;}

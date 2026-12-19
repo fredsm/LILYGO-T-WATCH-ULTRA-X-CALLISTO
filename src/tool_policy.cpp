@@ -19,6 +19,7 @@
 #include "nfc_saved_screen.h"
 #include "nfc_write_screen.h"
 #include "nfc_memory_screen.h"
+#include "nfc_diagnostics_screen.h"
 #include "wifi_screen.h"
 #include "wifi_lan_screen.h"
 #include "alarm.h"
@@ -147,6 +148,7 @@ void stop(const char* ref){
     else if(is("BLE Audit")){ble_signatures_stop();bpa_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();}
     else if(is("BLE Spoof")){ble_spoof_screen_stop();rid_spoof_screen_stop();}
     else if(is("NFC"))nfc_reader_stop_all();
+    else if(is("tool:nfc/diagnostics"))nfc_diagnostics_screen_stop();
     else if(is("ESP-NOW"))esp_now_link_set_active(false);
     else if(is("API Tools")){adsb_screen_stop();api_client_stop();}
     else if(is("GPS"))gps_screen_power_off();

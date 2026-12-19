@@ -61,6 +61,7 @@ std::mutex mutex;
 std::atomic<State> mode{State::Locked};
 std::atomic<bool> exists{false};
 std::atomic<unsigned> epoch{0};
+std::atomic<uint32_t> grants_revision{0};
 encryption::SessionKey master;
 constexpr size_t history_capacity=32;
 Audit* history=nullptr;size_t head=0,used=0;
@@ -400,6 +401,7 @@ void init(){
 bool configured(){return exists.load();}
 State state(){return mode.load();}
 uint32_t session_epoch(){return epoch.load();}
+uint32_t grant_revision(){return grants_revision.load();}
 const char* text(Result r){switch(r){case Result::Ok:return "Completed";case Result::Locked:return "Vault locked";case Result::Denied:return "Access denied";case Result::Invalid:return "Invalid input";case Result::Authentication:return "Wrong passphrase or damaged Vault";case Result::Io:return "Storage unavailable or write failed";case Result::Missing:return "Vault or record missing";case Result::Exists:return "Already exists";case Result::Limit:return "Vault limit or memory unavailable";default:return "Busy";}}
 const char* kind_text(Kind k){switch(k){case Kind::Note:return "Secure Note";case Kind::Credential:return "Credential";case Kind::Wifi:return "WiFi Network";case Kind::Api:return "API Secret";case Kind::Code:return "Access Code";case Kind::Custom:return "Custom Record";case Kind::File:return "Secure File";case Kind::Key:return "Encryption Key";default:return "Unknown";}}
 void auto_lock(){
@@ -509,7 +511,11 @@ Result set_grants(const char* id,const Grants& grants){
     if(!record_key(*item,key,device,true))return Result::Authentication;
     item->grants=grants;encryption::clear(item->device,sizeof(item->device));
     if(has_grant(grants)&&!wrap(device.view(),key,item->device))return Result::Io;
-    return unchanged(version)?commit(*idx,device):Result::Locked;
+    if(!unchanged(version))return Result::Locked;
+    // Invalidate outstanding NFC approvals before publishing permissions.
+    // A failed commit conservatively requires fresh approval too.
+    ++grants_revision;
+    return commit(*idx,device);
 }
 Result add(const Record& record,const Grants& grants,char* out_id,const char* reference){
     Guard guard;if(!admin())return Result::Locked;if(!valid_record(record)||record.kind==Kind::File||!valid_grants(grants))return Result::Invalid;

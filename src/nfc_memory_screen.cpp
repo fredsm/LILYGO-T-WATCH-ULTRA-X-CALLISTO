@@ -11,6 +11,7 @@
 #include "nfc_profiles.h"
 #include "keyboard_manager.h"
 #include "power_manager.h"
+#include "pin_lock_screen.h"
 #include <lvgl.h>
 #include <LilyGoLib.h>
 #include <SD.h>
@@ -33,7 +34,7 @@ bool current_capture();
 bool ensure_captures(){
     if(slots&&current_capture())return true;
     if(slots){clear_captures();valid[0]=valid[1]=false;}
-    if(power_screen_off()||power_screen_locked()||!tool_policy_enabled("tool:nfc/memory")||!tool_policy_enabled("tool:nfc/reader"))return false;
+    if(power_screen_off()||power_screen_locked()||pin_lock_active()||!tool_policy_enabled("tool:nfc/memory")||!tool_policy_enabled("tool:nfc/reader"))return false;
     capture_epoch=vault::session_epoch();capture_media=storage_stats().media_generation;
     slots=static_cast<NfcReadResult*>(tw_memory::allocate(MemoryOwner::NFC,capture_bytes));
     if(!slots)return false;
@@ -42,7 +43,7 @@ bool ensure_captures(){
 }
 void clear_captures(){if(slots){memset(static_cast<void*>(slots),0,capture_bytes);tw_memory::release(MemoryOwner::NFC,slots,capture_bytes);slots=nullptr;}}
 bool current_capture(){return slots&&capture_epoch==vault::session_epoch()&&capture_media==storage_stats().media_generation&&
-    !power_screen_off()&&!power_screen_locked()&&tool_policy_enabled("tool:nfc/memory")&&tool_policy_enabled("tool:nfc/reader");}
+    !power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&tool_policy_enabled("tool:nfc/memory")&&tool_policy_enabled("tool:nfc/reader");}
 void render(){
     if(!current_capture()||!valid[target]){lv_label_set_text(data,"No capture");return;}
     auto& r=slots[target];const unsigned unit=r.memory_unit,total=r.memory_length/unit;
@@ -74,7 +75,7 @@ void capture(unsigned slot){
     if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory"))return;
     if(pending){nfc_memory_screen_stop();lv_label_set_text(status,"Cancelled");return;}
     if(!ensure_captures()){lv_label_set_text(status,"Not enough PSRAM");return;}
-    pending=nfc_reader_request(NfcReadMode::Memory);
+    pending=nfc_reader_foreground(NfcReadMode::Memory);
     if(!pending){if(!valid[0]&&!valid[1])clear_captures();lv_label_set_text(status,"NFC unavailable or busy");return;}
     target=slot;valid[slot]=false;lv_label_set_text(status,"Tap Type 2 / Type 5 (10s)");
 }
@@ -215,9 +216,9 @@ void nfc_memory_screen_stop(){
     if(data)lv_label_set_text(data,"Capture cleared");
     if(archive_panel)archive_close();
 }
-bool nfc_memory_screen_worker_ready() { return pending || (slots&&(capture_epoch!=vault::session_epoch()||capture_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked())) || (showing_saved && (saved_epoch != vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked())); }
+bool nfc_memory_screen_worker_ready() { return pending || (slots&&!current_capture()) || (showing_saved && (saved_epoch != vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()||pin_lock_active())); }
 void nfc_memory_screen_worker(){
-    if((slots&&(capture_epoch!=vault::session_epoch()||capture_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()))||(showing_saved&&(saved_epoch!=vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()))){nfc_memory_screen_stop();return;}
+    if((slots&&!current_capture())||(showing_saved&&(saved_epoch!=vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()||pin_lock_active()))){nfc_memory_screen_stop();return;}
     if(!pending)return;
     if(!nfc_memory_screen_is_active()){nfc_memory_screen_stop();return;}
     if(nfc_reader_status(pending)==NfcReadStatus::Pending)return;
