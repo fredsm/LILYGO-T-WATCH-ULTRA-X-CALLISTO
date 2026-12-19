@@ -231,10 +231,11 @@ bool migrate_legacy(unsigned& copied){
     }
     nfc_profiles_clear_cache();return ok;
 }
-bool import_ndef(const char* name,NfcProfile& p,bool from_exports){
-    p={};std::string bytes;if(!read_import(name,".ndef",from_exports,bytes))return false;
+bool decode_import(const char* name,const void* data,size_t size,bool native,NfcProfile& p){
+    p={};if(!valid_name(name)||!data||!size||size>512)return false;
+    if(native){std::string bytes(static_cast<const char*>(data),size);bool ok=decode_native(name,bytes,p);wipe_data(bytes);return ok;}
     struct State {NfcProfile& p;unsigned count=0;bool ok=false;};State state{p};strcpy(p.name,name);
-    bool ok=nfc_ndef::walk({reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size()},[](const nfc_ndef::Record& r,void* ctx){
+    bool ok=nfc_ndef::walk({static_cast<const uint8_t*>(data),size},[](const nfc_ndef::Record& r,void* ctx){
         auto& s=*static_cast<State*>(ctx);++s.count;nfc_ndef::Bytes value;const char* prefix=nullptr;
         if(nfc_ndef::text(r,value))s.p.kind=NfcPayloadKind::Text;
         else if(nfc_ndef::uri(r,prefix,value))s.p.kind=NfcPayloadKind::Uri;else return;
@@ -242,7 +243,11 @@ bool import_ndef(const char* name,NfcProfile& p,bool from_exports){
         if(n+value.size>NFC_PROFILE_PAYLOAD_MAX||memchr(value.data,0,value.size))return;
         if(n)memcpy(s.p.payload,prefix,n);memcpy(s.p.payload+n,value.data,value.size);s.p.payload[n+value.size]=0;s.ok=true;
     },&state)&&state.count==1&&state.ok&&nfc_profile_valid(p);
-    wipe_data(bytes);if(!ok){encryption::clear(&p,sizeof(p));p={};}return ok;
+    if(!ok){encryption::clear(&p,sizeof(p));p={};}return ok;
+}
+bool import_ndef(const char* name,NfcProfile& p,bool from_exports){
+    p={};std::string bytes;if(!read_import(name,".ndef",from_exports,bytes))return false;
+    bool ok=decode_import(name,bytes.data(),bytes.size(),false,p);wipe_data(bytes);return ok;
 }
 bool import_native(const char* name,NfcProfile& p,bool from_exports){
     p={};std::string data;if(!read_import(name,".nfc",from_exports,data))return false;

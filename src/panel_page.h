@@ -128,7 +128,7 @@ async function jobBody(path,body){
     }
     catch(e){if(!e.httpStatus||e.httpStatus>=500||transferCanceled){try{await request('data/cancel',id)}catch(_){}}throw e}finally{if(currentJob===id)currentJob=''}
 }
-async function work(fn,refresh=true){if(busy)return;busy=true;let failure='';try{await fn();msg.textContent='Completed'}catch(e){failure=e.message;msg.textContent=failure}finally{busy=false;transferCanceled=false}if(refresh&&!failure)await render()}
+async function work(fn,refresh=true){if(busy)return;busy=true;let failure='';try{await fn();msg.textContent='Completed'}catch(e){failure=e.message;if(tab==='Saved Tags'&&e.httpStatus===403)nfcLanding();msg.textContent=failure}finally{busy=false;transferCanceled=false}if(refresh&&!failure)await render()}
 function joined(p,n){return p==='/'?'/'+n:p+'/'+n}
 function parent(p){return p.slice(0,p.lastIndexOf('/'))||'/'}
 function base64url(buf){let s='';for(let x of new Uint8Array(buf))s+=String.fromCharCode(x);return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')}
@@ -397,6 +397,55 @@ async function filesView(){
  if(filePage)view.append(button('Previous',()=>{filePage--;render()}));if(data.more)view.append(button('Next',()=>{filePage++;render()}))
 }
 function cardEditor(c={}){view.replaceChildren(node('h2',c.id?'Edit card':'New card'));let name=input('Name',c.name||''),category=input('Category',c.category||'Membership'),number=input('ID number',c.number||''),barcode=longInput('Barcode value',c.barcode||''),types=['NONE','QR_CODE','CODE_128','CODE_39','CODE_93','EAN_13','EAN_8','UPC_A','UPC_E','ITF','CODABAR','DATA_MATRIX','PDF_417','AZTEC'],type=select(types.map(x=>[x,x]),c.type||'NONE',()=>{});if(c.type&&!types.includes(c.type)){let o=node('option',c.type);o.value=c.type;type.append(o);type.value=c.type}row('Barcode format',type);let note=longInput('Note',c.note||''),expiry=input('Expiry',c.expiry||''),encoding=input('Encoding',c.encoding||'UTF-8'),color=input('Color','#'+(c.color??0x155c82).toString(16).padStart(6,'0'),'color'),fav=node('input'),sens=node('input');fav.type=sens.type='checkbox';fav.checked=!!c.favorite;sens.checked=!!c.sensitive;let preview=node('div',undefined,'metric'),title=node('strong',name.value||'Card'),num=node('p',number.value||'ID number');preview.append(title,num);function updatePreview(){preview.style.background=color.value;title.textContent=name.value||'Card';num.textContent=number.value||'ID number'};name.oninput=number.oninput=color.oninput=updatePreview;updatePreview();view.append(preview);row('Favorite',fav);row('Sensitive (watch PIN required after save)',sens);view.append(button('Save',()=>work(async()=>{if(c.sensitive)await approve('card',c.id);await job('card/save',c.id||'',name.value,category.value,number.value,barcode.value,type.value,note.value,expiry.value,encoding.value,parseInt(color.value.slice(1),16),fav.checked?1:0,sens.checked?1:0)})),button('Cancel',render));if(c.sensitive)setTimeout(()=>{if(name.isConnected&&!busy){for(let field of [name,category,number,barcode,note,expiry,encoding])field.value='';msg.textContent='Authorized card edit expired';render()}},120000)}
+// NFC library access is intentionally user initiated; no idle refresh or RF commands.
+let nfcDeadline=0;
+async function nfcApprove(){await approve('nfc','profiles');nfcDeadline=Date.now()+115000}
+function nfcLanding(){
+    nfcDeadline=0;
+    view.replaceChildren(node('h2','Saved Tags'),node('p','Unlock Vault on the watch and approve library access with your watch PIN. Access expires after two minutes. Protected profiles require a Panel key grant.','muted'),
+        button('Authorize and browse',()=>work(async()=>{await nfcApprove();await nfcBrowse()},false)));
+}
+function nfcEnd(){return work(async()=>{await request('data/nfc/revoke','');nfcLanding()},false)}
+async function nfcBrowse(group='Default',page=0,filter='',groupPage=0){
+    const groups=await job('nfc/groups',groupPage), profiles=await job('nfc/list',group,page,filter);
+    if(!nfcDeadline||Date.now()>=nfcDeadline||tab!=='Saved Tags'||!token)return;
+    view.replaceChildren(node('h2','Saved Tags'),button('Authorize again',()=>work(async()=>{await nfcApprove();await nfcBrowse(group,page,filter,groupPage)},false)),button('End access',nfcEnd));
+    let g=input('Group',group);g.maxLength=24;
+    let f=input('Name filter',filter);f.maxLength=24;
+    view.append(button('Browse',()=>work(()=>nfcBrowse(g.value,0,f.value,groupPage),false)));
+    let groupRow=node('div');for(let name of groups.names)groupRow.append(button(name,()=>work(()=>nfcBrowse(name),false)));
+    if(groupPage)groupRow.append(button('Previous groups',()=>work(()=>nfcBrowse(group,page,filter,groupPage-1),false)));
+    if(groups.more)groupRow.append(button('Next groups',()=>work(()=>nfcBrowse(group,page,filter,groupPage+1),false)));
+    view.append(groupRow,button('New profile',()=>nfcEditor(g.value)),button('Import from browser',()=>nfcFile(g.value)),
+        button('Import from watch SD',()=>nfcSdImport(g.value,false)),button('Restore watch SD export',()=>nfcSdImport(g.value,true)));
+    table(['Profile','Actions'],profiles.names.map(name=>{let actions=node('div');
+        actions.append(button('Edit',()=>work(async()=>nfcEditor(group,await job('nfc/read',group,name),true),false)),
+            button('Export',()=>{let format=prompt('Export format: ndef or nfc','ndef');if(format==='ndef'||format==='nfc')work(async()=>{await job('nfc/export',group,name,format);alert('Export saved on watch SD; existing files are not overwritten')},false)}),
+            button('Delete',()=>{if(confirm('Delete '+name+'?'))work(async()=>{await job('nfc/delete',group,name);await nfcBrowse(group,0,filter)},false)}));return [name,actions]}));
+    if(page)view.append(button('Previous',()=>work(()=>nfcBrowse(group,page-1,filter,groupPage),false)));
+    if(profiles.more)view.append(button('Next',()=>work(()=>nfcBrowse(group,page+1,filter,groupPage),false)));
+}
+function nfcEditor(group,p={},replace=false){
+    if(!nfcDeadline||Date.now()>=nfcDeadline||tab!=='Saved Tags'||!token)return;
+    view.replaceChildren(node('h2',replace?'Edit profile':'New profile'));
+    let g=input('Group',group),name=input('Name',p.name||''),kind=select([['text','Text'],['uri','URI']],p.kind||'text',()=>{});
+    g.maxLength=name.maxLength=24;g.readOnly=name.readOnly=replace;row('Type',kind);
+    let content=longInput('NDEF content',p.content||'');content.maxLength=220;
+    view.append(button('Save',()=>{if(replace&&!confirm('Replace saved profile?'))return;work(async()=>{await job('nfc/save',g.value,name.value,kind.value,content.value,replace?'1':'0');content.value='';await nfcBrowse(g.value)},false)}),
+        button('Cancel',()=>{content.value='';work(()=>nfcBrowse(group),false)}),button('End access',()=>{content.value='';nfcEnd()}));
+}
+function nfcSdImport(group,restore){
+    let file=prompt('File name in /nfc/'+(restore?'exports':'imports')+' (name.ndef or name.nfc)','');
+    if(!file)return;let m=/^(.+)\.(ndef|nfc)$/i.exec(file);if(!m){msg.textContent='Choose a .ndef or .nfc file';return}
+    work(async()=>nfcEditor(group,await job('nfc/import',m[1],m[2].toLowerCase(),restore?'1':'0')),false);
+}
+function nfcFile(group){
+    let f=node('input');f.type='file';f.accept='.ndef,.nfc';
+    f.onchange=()=>{let file=f.files[0];if(!file)return;let m=/^(.+)\.(ndef|nfc)$/i.exec(file.name);
+        if(!m||file.size===0||file.size>512){msg.textContent='Choose a plaintext .ndef or .nfc file (max 512 bytes)';return}
+        work(async()=>{let bytes=new Uint8Array(await file.arrayBuffer());try{let hex=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');nfcEditor(group,await job('nfc/import-bytes',m[1],m[2].toLowerCase(),hex))}finally{bytes.fill(0);f.value=''}},false)};
+    f.click();
+}
 async function cardsView(){let storage=await api('status');view.append(node('p',(storage.idwallet_storage||'')+(storage.idwallet_sync_age_s<4294967295?' · Last sync '+storage.idwallet_sync_age_s+'s ago':'')),button('Sync to SD',()=>action('idwallet/sync','')));let data=await job('cards',cardPage);view.append(node('p','Sensitive cards require a fresh watch PIN for each view or save. Sensitive deletion is local only. Catima imports from a CSV in /Panel; imports are non-sensitive unless marked later.','muted'),button('Add card',()=>cardEditor()),button('Import Catima CSV',()=>{let p=prompt('Path to CSV in /Panel','/Panel/catima.csv');if(p&&confirm('Import these cards as non-sensitive?'))work(async()=>{let r=await job('card/import',p);alert('Added '+r.added+', skipped '+r.skipped)})}));table(['Card','Sensitive','Action'],data.entries.map(e=>{let b=node('div');if(e.sensitive)b.append(button('Edit (watch PIN)',()=>work(async()=>{await approve('card',e.id);cardEditor(await job('card/read',e.id))},false)));else b.append(button('Edit',()=>work(async()=>cardEditor(await job('card/read',e.id)),false)),button('Delete',()=>{if(confirm('Delete '+e.name+'?'))work(()=>job('card/delete',e.id))}));return[e.name,e.sensitive?'Yes':'No',b]}));view.append(button('Previous',()=>{cardPage=Math.max(0,cardPage-1);render()}),button('Next',()=>{if(data.more){cardPage++;render()}}))}
 async function vaultView(data){view.append(node('p',(data.vault_storage||'')+(data.vault_sync_age_s<4294967295?' · Last sync '+data.vault_sync_age_s+'s ago':'')),button('Sync to SD',()=>action('vault/sync','')));view.append(node('p',data.vault_configured?['Locked','Permitted Lock','Unlocked'][data.vault_state]:'Not configured'),node('p','Unlock on the watch. Reveal an individual record only after entering the physical watch PIN. Encryption keys and secure file contents remain local.','muted'),button('Lock Vault',()=>{if(confirm('Lock Vault?'))action('vault/lock','')}));if(data.vault_state!==2)return;let entries=await job('vault/list',vaultPage);view.append(button('Add record',()=>{view.replaceChildren(node('h2','New Vault record'));let kind=select([['0','Note'],['1','Credential'],['2','WiFi'],['3','API'],['4','Code'],['5','Custom'],['7','Generated key']],1,()=>{});row('Kind',kind);let title=input('Title'),user=input('Username'),secret=input('Secret','','password'),ref=input('Structured reference'),detail=input('Detail / HTTPS origin for API header');view.append(button('Save',()=>work(async()=>{let value=secret.value;secret.value='';await job('vault/add',kind.value,title.value,user.value,value,ref.value,detail.value)})),button('Cancel',render))}));
 table(['Title','Kind','Reference','Action'],entries.map(e=>{let b=node('div');if(e.kind!=='Secure File'&&e.kind!=='Encryption Key')b.append(button('Reveal (watch PIN)',()=>work(async()=>{await approve('vault',e.id);let r=await job('vault/read',e.id);view.replaceChildren(node('h2','Authorized record'));let secret=node('pre',[r.title,r.user,r.secret,r.detail].join('\n'));view.append(secret,button('Hide',render));setTimeout(()=>{secret.textContent='';},30000)},false)),button('Edit record (watch PIN)',()=>work(async()=>{await approve('vault',e.id);let r=await job('vault/read',e.id);view.replaceChildren(node('h2','Authorized edit'));let title=input('Title',r.title),user=input('Username',r.user),secret=input('Secret',r.secret,'password'),detail=longInput('Detail',r.detail);view.append(button('Save (watch PIN)',()=>work(async()=>{await approve('vault',e.id);await job('vault/update',e.id,title.value,user.value,secret.value,detail.value);secret.value=''})),button('Cancel',render));setTimeout(()=>{if(secret.isConnected&&!busy){secret.value=title.value=user.value=detail.value='';msg.textContent='Authorized edit expired';render()}},120000)},false)));b.append(button('Grants',()=>work(async()=>{let grants=await job('vault/get-grants',e.id);view.replaceChildren(node('h2','Tool grants: '+e.title));let tools=await api('tools'),choices=[...new Set([...tools.map(t=>t.reference),...(e.kind==='API Secret'?['SDK HTTPS','Add-on Manager']:[]),...grants])],picked=new Set(grants);view.append(node('p','Select up to four exact tool grants. Existing special grants are preserved unless unchecked.','muted'));for(let ref of choices){let c=node('input');c.type='checkbox';c.checked=picked.has(ref);c.onchange=()=>{if(c.checked&&picked.size>=4){c.checked=false;return}if(c.checked)picked.add(ref);else picked.delete(ref)};row(ref,c)}view.append(button('Save grants',()=>{if(confirm('Replace all grants?'))work(async()=>{await approve('vault',e.id);await job('vault/grants',e.id,...picked)})}),button('Cancel',render))},false)),button('Delete',()=>{if(confirm('Permanently remove '+e.title+' from Vault?'))work(async()=>{await approve('vault',e.id);await job('vault/delete',e.id)})}));return[e.title,e.kind,e.reference,b]}));view.append(button('Previous',()=>{vaultPage=Math.max(0,vaultPage-1);render()}),button('Next',()=>{if(entries.length===8&&vaultPage<2){vaultPage++;render()}}))}
@@ -771,11 +820,11 @@ function scanLogin(){
     return signIn(ticket)
 }
 $('stop').onclick=async()=>{if(confirm('Stop the web server and release its Wi-Fi lease?')){try{await api('stop','')}catch(e){}logout();msg.textContent='Panel stopped or disconnected'}};
-const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Settings','Date & Time','Tools Manager','Layout Manager','Add-on Manager','Task Manager','SD Manager'],'View':['Memory Details','Diagnostics','Network Activity Log'],'Radio':['WiFi','GPS','Bluetooth','LoRa','NFC'],'Tools':['Recent Tools','Time Tools','Scanner','Analyze','Wardriver','WiFi Audit','BLE Audit','BLE Spoof','Mouse','Meshtastic','SX1262 Sub-GHz Radio','Pager','API Tools','ESP-NOW','Mic Rec','Assist','Vault','IDWallet','Panel','Installed add-on tools']};
+const groups={'Overview':['Dashboard','Screen Share'],'Configure & Control':['Settings','Date & Time','Tools Manager','Layout Manager','Add-on Manager','Task Manager','SD Manager'],'View':['Memory Details','Diagnostics','Network Activity Log'],'Radio':['WiFi','GPS','Bluetooth','LoRa','NFC'],'Tools':['Recent Tools','Time Tools','Scanner','Analyze','Wardriver','WiFi Audit','BLE Audit','BLE Spoof','Mouse','Meshtastic','SX1262 Sub-GHz Radio','Pager','API Tools','ESP-NOW','Mic Rec','Assist','Vault','IDWallet','Saved Tags','Panel','Installed add-on tools']};
 const allowedViewOnly=new Set(['Dashboard','Screen Share','Memory Details','Diagnostics','Network Activity Log']);
 const direct={'Layout Manager':'Layout Manager','Task Manager':'Task Manager','Diagnostics':'Diagnostics','Memory Details':'Memory Details','SD Manager':'SD Manager','Date & Time':'Date & Time','Time Tools':'Time Tools','WiFi':'WiFi','Vault':'Vault','IDWallet':'IDWallet','API Tools':'API Tools','Meshtastic':'Meshtastic','GPS':'GPS','tool:gps/status':'GPS','tool:time/alarm':'Time Tools','tool:time/timer':'Time Tools','tool:time/stopwatch':'Time Tools','tool:time/calendar':'Time Tools','tool:wifi-audit/network-activity':'Network Activity Log','LoRa Radio':'LoRa','Bluetooth':'Bluetooth','NFC':'NFC'};
 const restricted=new Set(['Panel','NFC','tool:nfc/reader','tool:nfc/mifare','tool:nfc/emulator','tool:nfc/saved','tool:nfc/writer','tool:nfc/memory','tool:nfc/diagnostics','tool:api/dongle','BLE Spoof','tool:ble-spoof/tests','tool:ble-spoof/rid','Mouse','tool:wifi-audit/evil-twin','tool:wifi-audit/pwn','tool:wifi-audit/deauth','tool:wifi-audit/arp-mitm','tool:wifi-audit/wpa3-sae']);
-function navigate(name){if(busy)return;if(name!=='Settings')showPowerDetails=false;if(tab==='Tools Manager'&&toolsDraft?.pending()&&!confirm('Discard unapplied tool changes?'))return;if(name!=='Date & Time')dateTimeLive=null;if(tab!==name){closeShare();seq++;tab=name}setMenu(false);if(mobileMenu.matches)window.scrollTo(0,0);render()}
+function navigate(name){if(busy)return;if(name!=='Settings')showPowerDetails=false;if(tab==='Tools Manager'&&toolsDraft?.pending()&&!confirm('Discard unapplied tool changes?'))return;if(name!=='Date & Time')dateTimeLive=null;if(tab!==name){if(tab==='Saved Tags'){nfcDeadline=0;request('data/nfc/revoke','').catch(()=>{})}closeShare();seq++;tab=name}setMenu(false);if(mobileMenu.matches)window.scrollTo(0,0);render()}
 for(let [heading,items] of Object.entries(groups)){
  let group=node('details');group.open=true;group.append(node('summary',heading));
  for(let name of items){let b=button(name,()=>navigate(name));b.dataset.tab=name;group.append(b)}$('tabs').append(group)
@@ -790,6 +839,7 @@ function highlight(name){$('menu-toggle').textContent='☰ '+name;for(let b of $
 let sessionWarned=false,extending=false,checkingSession=false;
 function showPaused(){
     if(!token)return;
+    if(tab==='Saved Tags')nfcLanding();
     $('session-prompt').close();
     if(!$('idle-prompt').open){closeShare();$('idle-prompt').showModal()}
 }
@@ -828,6 +878,7 @@ function syncSession(ms){
     sessionTick()
 }
 function sessionTick(){
+    if(tab==='Saved Tags'&&nfcDeadline&&Date.now()>=nfcDeadline)nfcLanding();
     if(!token||!expiry)return;
     const left=Math.max(0,expiry-Date.now()),seconds=Math.ceil(left/1000);
     const label=Math.floor(seconds/60)+'m '+seconds%60+'s';
@@ -1076,6 +1127,7 @@ async function toolLogs(host,viewOnly){
 async function render(){if(!token||busy)return;if(rendering){rerender=true;return}rendering=true;view.inert=true;try{do{rerender=false;await closingShare;if(!token)break;await renderPage()}while(rerender&&token&&!busy)}finally{rendering=false;view.inert=false}}
 async function renderPage(){if(!token||busy)return;let stamp=++seq;let name=tab;if(name!=='Date & Time')dateTimeLive=null;if(name!=='Tools Manager')toolsDraft=null;try{
  if(name==='Backup & Restore'){view.replaceChildren(node('h2',name));highlight('Settings');$('menu-toggle').textContent='☰ Backup & Restore';backupsView();return}
+ if(name==='Saved Tags'){highlight(name);nfcLanding();return}
  if(name==='SD Manager'||name==='IDWallet'){busy=true;try{view.replaceChildren(node('h2',name));highlight(name);if(name==='SD Manager')await filesView();else await cardsView()}finally{busy=false}return}
  if(name==='Screen Share'){view.replaceChildren(node('h2',name));highlight(name);screenView();return}
  const endpoints={Dashboard:'status',Settings:'status','Date & Time':'time','Tools Manager':'tools','Layout Manager':'layout','Add-on Manager':'addons','Task Manager':'tasks','Memory Details':'memory',Diagnostics:'diagnostics','Network Activity Log':'network',WiFi:'wifi',GPS:'status',Bluetooth:'status',LoRa:'status',NFC:'status','Recent Tools':'recent-tools','Time Tools':'time-tools',Meshtastic:'mesh','API Tools':'profiles',Vault:'status','Installed add-on tools':'addons'};

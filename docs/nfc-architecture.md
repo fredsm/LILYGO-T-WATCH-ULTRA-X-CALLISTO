@@ -270,3 +270,76 @@ names and no plaintext downgrade. Refresh diagnostics while NFC is Off,
 Auto idle and after read/write/format failures; verify no additional
 controller initialization or RF field activation from the refresh.
 Measure real current and UI stack high-water on the watch.
+
+### NFC-M: secure Panel Saved Tags management
+
+- Panel > Tools > Saved Tags exposes only ordinary NDEF Text/URI profiles.
+  Browse paged groups, filter/list, review/create/edit/delete profiles,
+  import a bounded plaintext .ndef/.nfc from the browser or SD, and
+  export/restore individual backups on the watch SD. Imports are previews
+  until an explicit save; duplicate names require deliberate replacement
+  in the editor. Browser input is bounded to 512 bytes and the existing
+  220-byte profile payload limit.
+- Requires a Manage session, enabled Saved Tags, awake unlocked watch,
+  fully unlocked Vault, and explicit physical watch PIN approval. The
+  approval is scoped to profiles for at most 120 seconds and is invalidated
+  by lock/off, Vault epoch, media change, Panel pause/end or End access.
+  Protected profiles additionally require the configured key's exact
+  Panel grant and the normal Saved Tags policy. Browser contents are
+  cleared on navigation, pause, logout or local approval expiry; content
+  already revealed to a browser cannot be recalled.
+- Existing sensitive Panel SD job queue and storage policy are reused;
+  no new worker, watch timer, persistent catalog, RF claim or remote tag
+  operation. Generic /nfc file access and NFC screen sharing remain
+  forbidden. Exports stay on the watch SD; protected exports retain the
+  authenticated container, without plaintext downgrade. Raw tag memory,
+  UID, keys and emulation do not enter Panel.
+
+### NFC-N: interrupt wake feasibility (not enabled)
+
+The bundled ST25R3916 RFAL implements rfalWakeUpModeStart,
+rfalWakeUpModeHasWoke and rfalWakeUpModeStop. Its wake-mode worker
+(rfalRunWakeUpModeWorker, called from rfalWorker) consumes measurement
+IRQs and updates RFAL wake state. The board has NFC_INT (GPIO5), but
+CALLISTO currently treats powered NFC as a light-sleep blocker.
+IRQ availability alone does not prove a reliable ESP32-S3 wake source
+or lower total current. Do not arm wake mode, keep the rail on, poll
+RFAL at idle or change Smart Power admission in this release.
+Diagnostics marks tag wake deferred.
+
+Future experiment: measure controller/rail current with and without
+representative tags; validate IRQ polarity, wake-source support, false
+triggers, recovery/deactivation and SPI ownership; compare total current
+and sleep duration against NFC Auto idle. Only enable if measured
+results justify it and OFF still forbids the rail. Emulation remains
+a separate driver/hardware project.
+
+### NFC-O: release freeze and acceptance
+
+Regression targets: NFC NDEF/snapshot validation, reader manager,
+emulator gating, selective secure storage, Panel API and embedded
+Panel JavaScript, original UI interaction and radio/power tests.
+Added authorization, explicit revocation, interchange, duplicate
+rejection, generic SD exclusion, Vault lock and ViewOnly denial tests;
+protected storage tests exact Panel grant admission and revocation.
+Discard both stale snapshots before replacing capture buffers after an
+epoch/media change, rather than reviving a prior capture.
+
+Physical acceptance (not established by simulator or compilation):
+- NFC Off blocks all physical operations; Auto has no powered idle
+  field and returns to idle after completion, cancellation or timeout.
+- Owned A/B/F/V discovery; supported Text/URI read/write/verify and
+  blank Type 2 formatting; Type 2/5 memory capture; unsupported,
+  removed, read-only and oversized cases; verify with another reader.
+- Repeated entry/exit, PIN lock, sleep, SD eject/USB and Vault grant
+  changes; compare NFC PSRAM baseline and stack high-water; no replay
+  of writes or retained capture/draft.
+- Panel Manage approval, unlocked Vault, denied/revoked key grant,
+  expiry, media removal, ViewOnly, import/export/restore and duplicate
+  handling, protected ciphertext and generic path/screen blocking.
+- Measure current and sleep counters with NFC idle, active, cancelled
+  and forced On; no new idle polling from M-O.
+
+Feature freeze after consolidated firmware and simulator CI; physical
+acceptance remains a separate checklist. Tag wake integration and
+emulation are explicitly outside the freeze, not working features.

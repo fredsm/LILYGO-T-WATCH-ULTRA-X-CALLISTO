@@ -27,8 +27,13 @@ unsigned target=0;
 bool showing_saved=false;uint32_t saved_epoch=0,saved_media=0;
 NfcReadResult* slots=nullptr;
 constexpr size_t capture_bytes=2*sizeof(NfcReadResult);
+void clear_captures();
+bool valid[2]={false,false};
+bool current_capture();
 bool ensure_captures(){
-    if(slots)return true;
+    if(slots&&current_capture())return true;
+    if(slots){clear_captures();valid[0]=valid[1]=false;}
+    if(power_screen_off()||power_screen_locked()||!tool_policy_enabled("tool:nfc/memory")||!tool_policy_enabled("tool:nfc/reader"))return false;
     capture_epoch=vault::session_epoch();capture_media=storage_stats().media_generation;
     slots=static_cast<NfcReadResult*>(tw_memory::allocate(MemoryOwner::NFC,capture_bytes));
     if(!slots)return false;
@@ -36,7 +41,6 @@ bool ensure_captures(){
     return true;
 }
 void clear_captures(){if(slots){memset(static_cast<void*>(slots),0,capture_bytes);tw_memory::release(MemoryOwner::NFC,slots,capture_bytes);slots=nullptr;}}
-bool valid[2]={false,false};
 bool current_capture(){return slots&&capture_epoch==vault::session_epoch()&&capture_media==storage_stats().media_generation&&
     !power_screen_off()&&!power_screen_locked()&&tool_policy_enabled("tool:nfc/memory")&&tool_policy_enabled("tool:nfc/reader");}
 void render(){

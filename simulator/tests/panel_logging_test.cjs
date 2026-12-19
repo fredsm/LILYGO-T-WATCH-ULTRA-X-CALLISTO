@@ -178,7 +178,7 @@ async function test(){
   let now=0,extensions=0,ended=false,fail=false,check={session_ms:0,idle_ms:0}
   const sessionSource=script.slice(script.indexOf('let sessionWarned='),script.indexOf('setInterval(sessionTick,'))
   const session=new Function('$','Date','api','logout',`
-    let token='active',viewOnly=false,expiry=0,msg={},closeShare=()=>{};
+    let token='active',tab='Dashboard',nfcDeadline=0,viewOnly=false,expiry=0,msg={},closeShare=()=>{};
     ${sessionSource}
     return {syncSession,sessionTick,checkSession}`)(get,{now:()=>now},async(route,body)=>{
       if(route==='session/check')return check

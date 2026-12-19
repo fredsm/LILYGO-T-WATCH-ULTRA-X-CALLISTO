@@ -318,6 +318,16 @@ static bool nfc_access(Dataset d){
     return d==Dataset::NfcProfiles?tool_policy_enabled("tool:nfc/saved"):
         tool_policy_enabled("tool:nfc/reader")&&tool_policy_enabled("tool:nfc/memory");
 }
+bool nfc_panel_access(){
+    if(!tool_policy_enabled("Panel")||!nfc_access(Dataset::NfcProfiles)||vault::state()!=vault::State::Unlocked)return false;
+    std::lock_guard<std::mutex> guard(lock);
+    Policy p;if(!policy(*spec(Dataset::NfcProfiles),p))return false;
+    if(!p.id[0])return true;
+    vault::Grants grants;const auto epoch=vault::session_epoch();
+    if(vault::get_grants(p.id,grants)!=Result::Ok||epoch!=vault::session_epoch()||vault::state()!=vault::State::Unlocked)return false;
+    for(const auto& ref:grants.refs)if(!strcmp(ref,"Panel"))return true;
+    return false;
+}
 bool nfc_comparison_policy_compatible(){
     Policy a,b;
     return policy(*spec(Dataset::NfcBefore),a)&&policy(*spec(Dataset::NfcAfter),b)&&(!a.id[0]||!strcmp(a.id,b.id));

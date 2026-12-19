@@ -28,6 +28,7 @@
 #include "../../src/pin_lock_screen.h"
 #include "../../src/power_manager.h"
 #include "../../src/radio_power.h"
+#include "../../src/nfc_reader_manager.h"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/startup.hpp"
@@ -566,8 +567,31 @@ int main(){
     CHECK(job("vault/read",record_id).status==403);
     CHECK(job("vault/secret",record_id+"\nnew-secret").status==403);
     CHECK(job("vault/delete",record_id).status==403);
+    // No access with a Manage session alone; profile jobs never invoke NFC RF.
+    const bool nfc_was_powered=nfc_reader_powered();
+    CHECK(job("nfc/groups","0").status==403);
+    CHECK(approve("nfc\nprofiles"));
+    CHECK(job("nfc/groups","0").status==200);
+    CHECK(job("nfc/save","Default\nOwned\ntext\nhello\n0").status==200);
+    CHECK(job("nfc/save","Default\nOwned\ntext\nchanged\n0").status==409);
+    CHECK(job("nfc/list","Default\n0\nOwned").body.find("Owned")!=std::string::npos);
+    CHECK(job("nfc/read","Default\nOwned").body.find("hello")!=std::string::npos);
+    CHECK(job("nfc/import-bytes","Preview\nndef\nd101045402656e78").body.find("x")!=std::string::npos);
+    CHECK(!SD.exists("/nfc/profiles/Default/Preview.nfc"));
+    CHECK(job("nfc/import-bytes","Invalid\nndef\nff").status==400);
+    CHECK(job("nfc/export","Default\nOwned\nnfc").status==200);
+    CHECK(job("nfc/export","Default\nOwned\nndef").status==200);
+    CHECK(job("nfc/export","Default\nOwned\nndef").status==409);
+    CHECK(job("nfc/import","Owned\nnfc\n1").body.find("hello")!=std::string::npos);
+    CHECK(job("read","/nfc/profiles/Default/Owned.nfc").status==403);
+    CHECK(job("nfc/delete","Default\nOwned").status==200);
+    CHECK(nfc_reader_powered()==nfc_was_powered);
+    CHECK(panel_api_dispatch(true,"/api/data/nfc/revoke","").status==200);
+    CHECK(job("nfc/groups","0").status==403);
+    CHECK(approve("nfc\nprofiles"));
     CHECK(vault::set_locked()==vault::Result::Ok);
     CHECK(job("vault/list","0").status==403);
+    CHECK(job("nfc/groups","0").status==403);
     vault_screen_show();
     CHECK(!panel_screen_content_safe());
     auto* records=find(lv_screen_active(),"Records / Search");CHECK(records);
@@ -722,6 +746,7 @@ int main(){
     CHECK(panel_api_dispatch(true,"/api/logs/level","0=0").status==403);
     CHECK(panel_api_dispatch(false,"/api/status","").body.find("\"view_only\":true")!=std::string::npos);
     CHECK(panel_api_dispatch(true,"/api/brightness","99").status==403);
+    CHECK(job("nfc/groups","0").status==403);
     CHECK(panel_api_dispatch(true,"/api/gps/hint","90000000\n180000000\n20\n0").status==403);
     CHECK(panel_api_dispatch(true,"/api/gps/manual","1").status==403);
     CHECK(panel_api_dispatch(true,"/api/task/radio-off","").status==403);

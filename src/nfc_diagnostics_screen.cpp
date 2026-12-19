@@ -22,7 +22,7 @@ void refresh(){
         "Controller: ST25R3916\nMode: %s\nPower: %s\nConsumer: %s\n\n"
         "Last initialization: %s\nAttempts: %lu | Failed: %lu\nDiscovery errors: %lu\nReader pauses: %lu\n\n"
         "Discovery: A / B / F / V\nNDEF: driver-dependent\nWrite: A/B/F/V NDEF (driver-dependent)\nFormat: blank Type 2 only\nMemory: Type 2 / standard Type 5 (read-only)\n"
-        "Emulation: deferred (driver)\n\nReader detections A/B/F/V: %lu/%lu/%lu/%lu\n"
+        "Emulation: deferred (driver)\nLow-power tag wake: deferred (hardware validation)\n\nReader detections A/B/F/V: %lu/%lu/%lu/%lu\n"
         "Reader totals: %lu OK | %lu unsupported | %lu errors | %lu timeout | %lu cancelled\n\n"
         "NFC PSRAM: %lu B (peak %lu B)\nAllocation failures: %lu\n\n"
         "Profiles: %s\nBefore: %s\nAfter: %s\n\n"

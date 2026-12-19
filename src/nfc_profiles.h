@@ -38,4 +38,7 @@ bool import_ndef(const char* name,NfcProfile&,bool from_exports=false);
 bool export_ndef(const NfcProfile&);
 bool import_native(const char* name,NfcProfile&,bool from_exports=false);
 bool export_native(const NfcProfile&);
+// Decode an externally supplied bounded plaintext file; never writes or
+// decrypts a container. Shared by the local importer and Panel file input.
+bool decode_import(const char* name,const void* data,size_t size,bool native,NfcProfile&);
 }

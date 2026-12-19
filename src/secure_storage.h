@@ -35,5 +35,8 @@ vault::Result read_nfc_file(Dataset,const char* path,std::string& out);
 vault::Result write_nfc_file(Dataset,const char* path,const void* data,size_t size,bool replace=false);
 vault::Result remove_nfc_file(Dataset,const char* path);
 bool nfc_comparison_policy_compatible();
+// Panel-only preflight, on storage worker. User must also approve on watch.
+// Protected libraries require an explicit Panel grant on the configured key.
+bool nfc_panel_access();
 
 }

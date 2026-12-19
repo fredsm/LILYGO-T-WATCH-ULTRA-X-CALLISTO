@@ -131,6 +131,11 @@ int main(){
     strcpy(key.title,"NFC storage key");char nfc_id[id_size]{};
     assert(add(key,nfc_grants,nfc_id)==Result::Ok);
     assert(configure(Dataset::NfcProfiles,nfc_id)==Result::Ok);
+    assert(!nfc_panel_access()); // local Saved Tags grant alone is insufficient
+    strcpy(nfc_grants.refs[1],"Panel");assert(set_grants(nfc_id,nfc_grants)==Result::Ok);
+    assert(nfc_panel_access());
+    nfc_grants.refs[1][0]=0;assert(set_grants(nfc_id,nfc_grants)==Result::Ok);
+    assert(!nfc_panel_access());
     auto_lock();
     assert(nfc_profile_save(0,profile)==0);
     assert(preferences.isKey("protected")&&!preferences.isKey("profiles"));
