@@ -93,7 +93,10 @@ int main(){
     CHECK(write(track,"<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'/><trkpt lat='35.001' lon='-80'/></trkseg></trk></gpx>"));
     CHECK(write("/maps/mapsdata/Tracks/Unselected.gpx","<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='1' lon='2'/><trkpt lat='2' lon='3'/></trkseg></trk></gpx>"));
     CHECK(write("/maps/mapsdata/Tracks/NotRecorded.gpx","<gpx><trk><trkseg><trkpt lat='1' lon='2'/><trkpt lat='2' lon='3'/></trkseg></trk></gpx>"));
-    auto track_rule=layer_rule(rules,track);track_rule.enabled=false;CHECK(set_layer_rule(rules,track_rule)&&save_layer_rules(rules));
+    // The combined settings record is authoritative once created. Persist
+    // this fixture there, not in the legacy standalone rules key.
+    auto track_rule=layer_rule(rules,track);track_rule.enabled=false;CHECK(set_layer_rule(rules,track_rule)&&save_map_settings(scope,rules));
+    CHECK(load_layer_rules(rules)&&!layer_rule(rules,track).enabled);
     Scope selection;clear_collections(selection);CHECK(set_collection(selection,track,true)&&set_collection(selection,"/maps/mapsdata/Tracks/NotRecorded.gpx",true));
     overlay_cancel();CHECK(overlay_request(gen,&selection)&&storage_sim_pump()&&overlay_poll());
     CHECK(overlay_scene()&&overlay_scene()->temporary&&overlay_scene()->files==1&&overlay_scene()->failed==1&&overlay_scene()->count==2);
