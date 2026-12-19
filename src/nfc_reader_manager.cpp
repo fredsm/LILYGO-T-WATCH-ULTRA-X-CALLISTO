@@ -79,7 +79,10 @@ void inspect_record(const nfc_ndef::Record& record,void*) {
         append("Text: %.*s\n",int(value.size),(const char*)value.data);
         payload(NfcPayloadKind::Text,nullptr,value);
     }else if(nfc_ndef::uri(record,prefix,value)){
-        append("URL: %s%.*s\n",prefix,int(value.size),(const char*)value.data);
+        const char* name=!strcmp(prefix,"tel:")?"Phone":!strcmp(prefix,"mailto:")?"Email":
+            !*prefix&&value.size>=4&&!memcmp(value.data,"sms:",4)?"SMS":
+            !*prefix&&value.size>=4&&!memcmp(value.data,"geo:",4)?"Location":!strncmp(prefix,"http",4)?"URL":"URI";
+        append("%s: %s%.*s\n",name,prefix,int(value.size),(const char*)value.data);
         payload(NfcPayloadKind::Uri,prefix,value);
     }else if(record.tnf==2){
         // MIME data can contain Wi-Fi credentials, contacts or binary data.
@@ -99,6 +102,7 @@ NfcReadStatus read_ndef(rfalNfcDevice* dev) {
     }
     append("NDEF area: %lu bytes | %s\n",(unsigned long)info.areaLen,
         info.state==NDEF_STATE_READONLY?"Read-only":info.state==NDEF_STATE_READWRITE||info.state==NDEF_STATE_INITIALIZED?"Read/write":"Unknown access");
+    append("Message: %lu bytes\n",(unsigned long)info.messageLen);
     if(info.messageLen>nfc_ndef::MaxMessage){append("Message exceeds reader limit");return NfcReadStatus::Unsupported;}
     if(info.state==NDEF_STATE_INITIALIZED){append("Empty formatted tag");return NfcReadStatus::Ok;}
     // Reuse the already-allocated PSRAM Type 2 memory buffer while reading
@@ -211,7 +215,7 @@ void nfc_reader_stop_all() {
 }
 bool nfc_classic_sak(uint8_t sak){return sak==8||sak==0x18||sak==9;}
 bool nfc_begin_poll(NfcOwner who,bool all,void (*callback)(rfalNfcState)){
-    if((who!=NfcOwner::Reader&&who!=NfcOwner::Writer)||(who==NfcOwner::Writer&&all)||
+    if((who!=NfcOwner::Reader&&who!=NfcOwner::Writer)||
        owner!=who||!callback||!nfc_reader_powered()||
        !radio_mode_allows(RadioKind::Nfc)||radio_control_nfc_saving()||
        radio_usb_spi_paused()||!spi_bus_ui_ready(SpiClient::Nfc))return false;
@@ -314,5 +318,6 @@ void nfc_reader_tick() {
     const bool classic=result->nfca&&nfc_classic_sak(result->sak);
     if(classic&&mode==NfcReadMode::Ndef){append("Protected Classic memory; NDEF access not supported");finish(NfcReadStatus::Unsupported);return;}
     auto state=mode==NfcReadMode::Ndef?read_ndef(dev):mode==NfcReadMode::Type2Memory?read_memory():NfcReadStatus::Ok;
+    if(mode==NfcReadMode::CardInfo)append("Identity only; NDEF not checked");
     if(state!=NfcReadStatus::Pending)finish(state);
 }

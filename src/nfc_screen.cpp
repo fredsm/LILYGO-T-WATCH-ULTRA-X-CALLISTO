@@ -204,11 +204,12 @@ void nfc_screen_worker() {
     bool ok=nfc_reader_take(read_request,r);read_request=0;
     char buf[650]={};size_t n=0;
     if(ok&&r.uid_length){
-        n=snprintf(buf,sizeof(buf),"UID:");
+        n=snprintf(buf,sizeof(buf),"%s | %s\nUID:",nfc_technology_name(r.technology),nfc_card_family(r));
         for(unsigned i=0;i<r.uid_length;i++)n+=snprintf(buf+n,sizeof(buf)-n," %02X",r.uid[i]);
-        n+=snprintf(buf+n,sizeof(buf)-n,"\n%s | %s\n",nfc_technology_name(r.technology),nfc_card_family(r));
+        n+=snprintf(buf+n,sizeof(buf)-n,"\n");
         if(r.nfca)n+=snprintf(buf+n,sizeof(buf)-n,"SAK %02X ATQA %02X %02X\n",r.sak,r.atqa[0],r.atqa[1]);
-        snprintf(buf+n,sizeof(buf)-n,"%s",r.status==NfcReadStatus::Error?"NDEF read error":r.status==NfcReadStatus::Unsupported&&!r.text[0]?"Unsupported content":r.text);
+        if(r.record_count)n+=snprintf(buf+n,sizeof(buf)-n,"Records: %u\n",unsigned(r.record_count));
+        snprintf(buf+n,sizeof(buf)-n,"%s",r.text[0]?r.text:r.status==NfcReadStatus::Error?"NDEF read error":r.status==NfcReadStatus::Unsupported?"Unsupported content":"");
     }else snprintf(buf,sizeof(buf),"%s",ok&&r.status==NfcReadStatus::Timeout?"No tag (timeout)":"Read cancelled or failed");
     lv_label_set_text(data_label,buf);lv_obj_scroll_to_y(data_panel,0,LV_ANIM_OFF);update_ui();
 }

@@ -56,7 +56,7 @@ Reader Card Info and NDEF request NFC-A/B/F/V polling, with 212 kb/s NFC-F.
 Card identity displays the detected technology and advisory family; SAK is
 not proof of a particular chip. NDEF support depends on RFAL detection and
 formatting; Classic protected memory is not treated as writable NDEF.
-Writer remains NFC-A NDEF, and Memory remains read-only Type 2 user area.
+Writer supports driver-detected writable NDEF on A/B/F/V (see D/F below); Memory remains read-only Type 2 user area.
 Diagnostics is local-only and shows live-on-refresh radio status and aggregate
 reader result counters for this boot; no tag payloads or identifiers are logged.
 
@@ -111,3 +111,44 @@ reader fixtures verify successful read, rejection, scratch clearing,
 ownership release and NFC PSRAM baseline restoration. On watch, check A/B/F/V
 discovery on owned tags, NDEF access reporting for empty/read-only/writable
 tags and repeated read/cancel cycles; no idle scan or NFC rail regression.
+
+
+### NFC-D/E/F: Reader, verified Writer and explicit initialization
+
+- Reader displays advisory family, technology, UID, record count, NDEF
+  area, access and message length, and specific read errors. Card Info
+  explicitly does not probe NDEF. Text and common URI types are displayed
+  without executing content or exposing unsupported binary payloads.
+- Writer constructs one bounded NDEF record using the shared codec: Text,
+  URL/custom URI, Phone, Email, SMS or Location URI. The field snapshot is
+  the encoded message, not a truncated UTF-8 string. Discovery uses A/B/F/V;
+  the pinned RFAL driver must detect writable or initialized NDEF and
+  approve the encoded message size, including technology-specific overhead.
+  Classic, unknown access and unformatted targets are rejected.
+- Replacement requires explicit confirmation; the field is off while waiting,
+  then discovery reselects and checks the same tag identifier, technology,
+  access, area and previous message length. An identifier is not cryptographic
+  authentication. All operations share the original 60-second deadline.
+  Writes are attempted once, and a freshly initialized NDEF context reads
+  back the raw bytes for exact verification. Failed or uncertain writes are
+  never silently retried. No automatic formatting.
+- Format is separately invoked and limited to NFC-A Type 2 tags with an
+  existing valid v1.0 capability container, free access, zero static lock
+  bytes and entirely zero-filled advertised user area (16–1008 bytes).
+  Checks are cooperative (four reads per scheduler pass), repeated after
+  explicit confirmation and reselection. Initialize only empty NDEF and
+  re-detect it. No virgin CC guessing, protected tags, destructive erase,
+  configuration pages, or general formatting of other technologies.
+- No additional task/timer, polling at idle or resident message buffer.
+  One transient PSRAM-only session (at most 1200 bytes) contains encoded
+  message, read-back scratch and target metadata, wiped/released on every
+  exit. In Auto, the normal exclusive NFC lease is released immediately
+  after failure, success, timeout, cancellation, screen exit or Smart Power.
+  On hardware, verify resource and power acceptance against A–C and baseline.
+
+Device checklist: owned writable/empty/read-only/undersized Type 2 and
+available Type 3/4/5 fixtures; remove/change the tag at confirmation,
+interrupt by Back/Off/screen off/Smart Power, check one verified write and
+failed verification without retry; initialize an eligible blank CC-backed
+tag and verify that nonempty/protected/unknown tags are rejected. Check
+NFC memory baseline and RF field behavior before and after each operation.

@@ -50,7 +50,7 @@ int main(){
     sim_ndef_raw_override.assign((const char*)multi,sizeof(multi));
     id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&r.record_count==2&&r.payload_length==1);
-    CHECK(strstr(r.text,"https://a"));
+    CHECK(strstr(r.text,"https://a")&&strstr(r.text,"Message:"));
     for(auto byte:r.memory)CHECK(byte==0);
     sim_ndef_raw_override.pop_back();
     id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();
@@ -61,7 +61,7 @@ int main(){
     sim_ndef_raw_override.clear();
     for(auto tech:{RFAL_NFC_LISTEN_TYPE_NFCB,RFAL_NFC_LISTEN_TYPE_NFCF,RFAL_NFC_LISTEN_TYPE_NFCV}){
         NFCReader.device.type=tech;id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_tick();
-        CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&!r.nfca&&r.technology!=NfcTechnology::Unknown);
+        CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&!r.nfca&&r.technology!=NfcTechnology::Unknown&&strstr(r.text,"NDEF not checked"));
     }
     NFCReader.device.type=RFAL_NFC_LISTEN_TYPE_NFCA;
     CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
