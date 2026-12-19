@@ -24,6 +24,8 @@ struct IndexJob {Scope scope;uint32_t generation,revision;bool configured=false;
 SpatialIndex* spatial=nullptr;
 Scope* active_scope=nullptr;
 std::atomic<uint32_t> scope_revision{1};
+std::atomic<uint32_t> missing_revision{0};
+std::atomic<uint32_t> missing_generation{0};
 uint32_t index_revision=0,index_generation=0;
 std::atomic<bool> index_done{false};
 bool index_paused=false,release_index_requested=false;
@@ -99,7 +101,14 @@ TileStatus read_source(const Request& job,const SpatialPack& p,bool overlay){
     {
         StorageAccess lease;
         const bool pair=!overlay&&job.next.z==job.key.z&&intersects_tile(p,job.next);
-        status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path,pair?&job.next:nullptr):TileStatus::Retry;
+        bool missing=false;
+        status=lease?read_pmtiles_tile(job.key,data,size,&encoding,p.path,pair?&job.next:nullptr,&missing):TileStatus::Retry;
+        if(missing&&job.epoch==epoch.load()&&index_generation==job.generation&&index_revision==scope_revision.load()){
+            missing_generation.store(job.generation,std::memory_order_relaxed);
+            if(missing_revision.exchange(index_revision,std::memory_order_release)!=index_revision)
+                CALLISTO_LOG(ToolId::Map,Info,MapFileSkipped,0,uint8_t(FileIssue::Unavailable));
+            std::free(data);return TileStatus::Missing;
+        }
     }
     if(status==TileStatus::Ready){
         if(job.epoch!=epoch.load()){std::free(data);return TileStatus::Cancelled;}
@@ -324,7 +333,7 @@ bool scope_index_zoom_at(map_geometry::Coordinate point,uint32_t generation,uint
 bool scope_region_name(double lat,double lon,uint32_t generation,char* out,size_t capacity){
     if(!out||!capacity)return false;out[0]=0;collect_index();
     if(index_pending||!index_ready||!published_scoped||!spatial||published_generation!=generation||published_revision!=scope_revision.load())return false;
-    const SpatialPack* best=nullptr;for(unsigned i=0;i<spatial->count;++i){const auto& p=spatial->packs[i];if(!p.bounded||lat<p.south||lat>p.north)continue;bool inside=p.west<=p.east?(lon>=p.west&&lon<=p.east):(lon>=p.west||lon<=p.east);if(inside&&(!best||p.area<best->area))best=&p;}
+    const SpatialPack* best=nullptr;for(unsigned i=0;i<spatial->count;++i){if(!pack_eligible(*spatial,i))continue;const auto& p=spatial->packs[i];if(!p.bounded||lat<p.south||lat>p.north)continue;bool inside=p.west<=p.east?(lon>=p.west&&lon<=p.east):(lon>=p.west||lon<=p.east);if(inside&&(!best||p.area<best->area))best=&p;}
     if(!best)return false;const char* base=std::strrchr(best->path,'/');base=base?base+1:best->path;size_t n=std::strlen(base);if(n>8&&!std::strcmp(base+n-8,".pmtiles"))n-=8;n=n<capacity-1?n:capacity-1;std::memcpy(out,base,n);out[n]=0;return n>0;
 }
 
@@ -333,8 +342,30 @@ bool scope_index_failed(uint32_t generation){collect_index();return index_failed
 bool scope_index_paused(){return index_paused;}
 void stop_scope_index(){index_paused=true;release_scope_index();}
 void resume_scope_index(){index_paused=false;}
+bool consume_missing_scope_source(){
+    const auto revision=missing_revision.exchange(0,std::memory_order_acq_rel);
+    return revision&&revision==scope_revision.load()&&missing_generation.load()==storage_stats().media_generation;
+}
 void invalidate_scope_index(){
     scope_revision.fetch_add(1,std::memory_order_acq_rel);index_ready=false;index_failed=false;cancel_tiles();
+}
+void refresh_scope_index_rules(const Scope& scope,const LayerRules& rules){
+    collect_index();cancel_tiles();
+    if(index_pending||tile_pending()||!index_ready||!published_scoped||!spatial||!active_scope||
+        release_index_requested||published_generation!=storage_stats().media_generation||published_revision!=scope_revision.load()){
+        invalidate_scope_index();return;
+    }
+    unsigned count=0;
+    for(unsigned i=0;i<collection_count(scope);++i){
+        const char* path=collection_path(scope,i);
+        if(in_folder(path,track_data_root)||in_folder(path,waypoint_group_root)||in_folder(path,car_history_root))continue;
+        const char* previous=collection_path(*active_scope,count++);
+        if(!previous||std::strcmp(previous,path)){invalidate_scope_index();return;}
+    }
+    if(count!=collection_count(*active_scope)){invalidate_scope_index();return;}
+    active_scope->basemap=scope.basemap;active_scope->overlap=scope.overlap;
+    apply_spatial_rules(*spatial,*active_scope,&rules);
+    published_metadata=worker_metadata=spatial->metadata;
 }
 void release_scope_index(){
     if(!release_index_requested){release_index_requested=true;invalidate_scope_index();}

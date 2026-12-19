@@ -1,8 +1,10 @@
 #include "../../src/map_overlay.h"
+#include "../../src/data_format.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include <cstdio>
 #include <cstring>
+#include <string>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
 int main(){
@@ -27,5 +29,27 @@ int main(){
     auto f=SD.open("/map/test.geojson",FILE_WRITE);CHECK(f);CHECK(f.write(reinterpret_cast<const uint8_t*>(geo),std::strlen(geo))==std::strlen(geo));f.close();
     CHECK(load_overlay("/map/test.geojson",d)==GpxStatus::Ready&&d.line_count==2);
     CHECK(load_overlay("/map/inbox/test.geojson",d)==GpxStatus::Invalid);
+    auto renamed=SD.open("/map/renamed.gpx",FILE_WRITE);CHECK(renamed);renamed.print(geo);renamed.close();
+    CHECK(load_overlay("/map/renamed.gpx",d)==GpxStatus::Ready&&d.line_count==2);
+    auto wrong=SD.open("/map/unknown.gpx",FILE_WRITE);CHECK(wrong);wrong.print("not XML");wrong.close();
+    CHECK(load_overlay("/map/unknown.gpx",d)==GpxStatus::Invalid&&!d.count);
+    auto recorded=SD.open("/map/recorded.txt",FILE_WRITE);CHECK(recorded);
+    recorded.print("<gpx creator=\"CALLISTO Track Logger v1\"><trk><trkseg><trkpt lat=\"1\" lon=\"2\"/><trkpt lat=\"2\" lon=\"3\"/></trkseg></trk></gpx>");recorded.close();
+    CHECK(load_overlay("/map/recorded.txt",d)==GpxStatus::Ready&&d.line_count==1&&d.lines[0].recorded);
+    std::string late="{\"properties\":{\"padding\":\""+std::string(5000,'x')+"\"},\"coordinates\":[-80,35],\"type\":\"Point\"}";
+    auto large=SD.open("/map/late-type.txt",FILE_WRITE);CHECK(large);CHECK(large.print(late.c_str())==late.size());large.close();
+    CHECK(load_overlay("/map/late-type.txt",d)==GpxStatus::Ready&&d.waypoint_count==1);
+    using data_format::identify;using data_format::Type;
+    const char* spoof="{\"properties\":{\"type\":\"Point\"}}";
+    CHECK(identify(spoof,std::strlen(spoof))==Type::Unknown);
+    const char* waypoint="#CALLISTO,WAYPOINTS,1,0,1,1\n";
+    const char* history="#CALLISTO,CAR_HISTORY,1,1\n";
+    const char* future="#CALLISTO,WAYPOINTS,2,0,1,1\n";
+    CHECK(identify(waypoint,std::strlen(waypoint))==Type::Waypoints&&identify(history,std::strlen(history))==Type::CarHistory);
+    CHECK(identify(future,std::strlen(future))==Type::Unknown);
+    uint32_t field=0;const char* digits="4294967295,";
+    CHECK(data_format::uint_field(digits,field,',')&&field==UINT32_MAX&&!*digits);
+    digits="4294967296,";CHECK(!data_format::uint_field(digits,field,','));
+    digits="-1,";CHECK(!data_format::uint_field(digits,field,','));
     return 0;
 }

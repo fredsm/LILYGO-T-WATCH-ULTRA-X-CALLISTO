@@ -408,5 +408,18 @@ int main(){
     new(track_rules) LayerRules{};CHECK(save_map_settings(track_only,*track_rules));std::free(track_rules);
     CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen)&&!meta.zoom_levels);
     release_scope_index();scope_index_maintenance();
+    // A file removed without a map-change notification must signal a rebuild,
+    // not convert a missing archive into an invalid tile or repeat forever.
+    constexpr char disappearing[]="/maps/mapsdata/vanishing.pmtiles";
+    CHECK(write(disappearing,archive(true,true,&mvt)));
+    Scope disappearing_scope;clear_collections(disappearing_scope);CHECK(set_collection(disappearing_scope,disappearing,true));
+    static LayerRules clean_rules;CHECK(save_map_settings(disappearing_scope,clean_rules));
+    CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen)&&meta.zoom_levels);
+    CHECK(SD.remove(disappearing));
+    CHECK(request_tile(key,gen)&&storage_sim_pump()&&poll_tile(result));
+    CHECK(result.status==TileStatus::Missing&&!result.pixels&&consume_missing_scope_source());
+    CHECK(!consume_missing_scope_source());invalidate_scope_index();
+    CHECK(request_scope_index(gen)&&storage_sim_pump()&&scope_index_metadata(meta,gen)&&!meta.zoom_levels);
+    CHECK(!consume_missing_scope_source());release_scope_index();scope_index_maintenance();
     storage_sim_defer(false);return 0;
 }

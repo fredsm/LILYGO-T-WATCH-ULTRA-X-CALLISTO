@@ -1,4 +1,5 @@
 #include "../../src/map_scope.h"
+#include "../../src/data_format.h"
 #include "../../src/map_profile_config.h"
 #include "../../src/map_spatial_index.h"
 #include "../../src/map_archive.h"
@@ -17,7 +18,12 @@ int main(){
     CHECK(!SD.exists("/map"));CHECK(storage_ensure_map_folders());
     sim_sd_dirs.erase("/maps/mapsdata");CHECK(storage_ensure_map_folders()&&SD.exists("/maps/mapsdata"));
     for(const char* p:{"/map/USA/NC/a.pmtiles","/map/USA/NC/Blue Ridge/b.pmtiles.parts","/map/USA/NC/Blue Ridge/b.pmtiles.000","/map/USA/NC/Blue Ridge/hike.gpx","/map/USA/NC/Blue Ridge/camp.geojson","/map/USA/SC/c.pmtiles","/map/World/world.pmtiles","/map/India/i.pmtiles","/map/12/1/2.png"}){
-        auto file=SD.open(p,FILE_WRITE);CHECK(bool(file));file.close();
+        auto file=SD.open(p,FILE_WRITE);CHECK(bool(file));
+        if(std::strstr(p,".pmtiles.parts"))file.print("PMTSPLIT1\n127\n127\n");
+        else if(std::strstr(p,".pmtiles")&&!std::strstr(p,".000"))file.print("PMTiles\x03");
+        else if(std::strstr(p,".gpx"))file.print("<gpx/>");
+        else if(std::strstr(p,".geojson"))file.print("{\"type\":\"FeatureCollection\",\"features\":[]}");
+        file.close();
     }
     Scope s;CHECK(!load_scope(s));CHECK(s.basemap==BasemapPreference::Vector);
     Scope first;clear_collections(first);CHECK(set_collection(first,track_data_root,true));
@@ -71,6 +77,10 @@ int main(){
     {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(peers,cat)&&cat.count==0);}
     CHECK(save_map_settings(peers,rules)&&load_map_settings(restored_scope,restored)&&collection_count(restored_scope)==0&&restored_scope.version==2);
     CHECK(!set_collection(peers,"/maps/inbox",true));
+    CHECK(set_collection(peers,"/maps/mapsdata/World/world.pmtiles",true));
+    {StorageAccess access;CHECK(bool(access));CHECK(list_folders("/maps/mapsdata/World",0,page)&&page.count==1&&page.files[0]);CHECK(scan_scope(peers,cat,false)&&cat.count==1);}
+    CHECK(collection_covers(peers,"/maps/mapsdata/World/world.pmtiles")&&!collection_covers(peers,"/maps/mapsdata/World"));
+    clear_collections(peers);
     CHECK(set_collection(mixed,"/maps/mapsdata/World",true)&&mixed.version==2&&collection_count(mixed)==3);
     auto layer=layer_rule(rules,"/maps/mapsdata/World/world.pmtiles");layer.role=SourceRole::VectorOverlay;layer.opacity=60;layer.group=2;layer.order=3;layer.min_zoom=6;layer.max_zoom=16;
     CHECK(set_layer_rule(rules,layer));mixed.basemap=BasemapPreference::Hybrid;
@@ -79,7 +89,7 @@ int main(){
     CHECK(save_map_profile(1,"Hybrid",mixed,rules)&&load_map_profile(1,name,restored_scope,restored));
     CHECK(layer_rule(restored,layer.path).opacity==60);
     CHECK(SD.exists(track_data_root));
-    auto trk=SD.open("/maps/mapsdata/Tracks/test.gpx",FILE_WRITE);CHECK(bool(trk));trk.close();
+    auto trk=SD.open("/maps/mapsdata/Tracks/test.gpx",FILE_WRITE);CHECK(bool(trk));trk.print("<gpx/>");trk.close();
     auto hidden=SD.open("/maps/mapsdata/Tracks/.recording",FILE_WRITE);CHECK(bool(hidden));hidden.close();
     Scope tracks;clear_collections(tracks);
     CHECK(set_collection(tracks,map_data_root,true));
@@ -91,9 +101,17 @@ int main(){
     {StorageAccess access;CHECK(bool(access));CHECK(scan_scope(tracks,cat));unsigned found=0;for(unsigned i=0;i<cat.count;++i)found+=in_folder(cat.layers[i].path,track_data_root);CHECK(found==1);}
     // Waypoint groups are selectable but never decoded as ordinary map tiles/GPX.
     CHECK(SD.exists("/maps/mapsdata/Waypoints"));
-    {auto f=SD.open("/maps/mapsdata/Waypoints/Hike.csv",FILE_WRITE);CHECK(bool(f));f.print("001,35,-80\n");f.close();}
+    {auto f=SD.open("/maps/mapsdata/Waypoints/Hike.csv",FILE_WRITE);CHECK(bool(f));f.print("#CALLISTO,WAYPOINTS,1,0,2,1\n001,35,-80\n");f.close();}
     CHECK(set_collection(tracks,"/maps/mapsdata/Waypoints/Hike.csv",true));
-    {StorageAccess access;CHECK(bool(access));CHECK(list_folders("/maps/mapsdata/Waypoints",0,page));bool found=false;for(unsigned i=0;i<page.count;++i)found|=page.files[i]&&!std::strcmp(page.names[i],"Hike.csv");CHECK(found);CHECK(scan_scope(tracks,cat));for(unsigned i=0;i<cat.count;++i)CHECK(!in_folder(cat.layers[i].path,"/maps/mapsdata/Waypoints"));}
+    {StorageAccess access;CHECK(bool(access));CHECK(list_folders("/maps/mapsdata/Waypoints",0,page));bool found=false;for(unsigned i=0;i<page.count;++i)found|=page.files[i]&&!std::strcmp(page.names[i],"Hike.csv");CHECK(found);CHECK(scan_scope(tracks,cat));for(unsigned i=0;i<cat.count;++i)CHECK(!in_folder(cat.layers[i].path,"/maps/mapsdata/Waypoints"));
+    CHECK(scan_managed_collections(tracks,cat));found=false;for(unsigned i=0;i<cat.count;++i)found|=cat.layers[i].kind==LayerKind::WaypointGroup&&!std::strcmp(cat.layers[i].path,"/maps/mapsdata/Waypoints/Hike.csv");CHECK(found);}
+    {StorageAccess access;CHECK(bool(access));
+        auto f=SD.open("/maps/mapsdata/World/mislabeled.gpx",FILE_WRITE);CHECK(f);f.print("{\"type\":\"Point\",\"coordinates\":[-80,35]}");f.close();
+        f=SD.open("/maps/mapsdata/World/unknown.txt",FILE_WRITE);CHECK(f);f.print("not map data");f.close();
+        CHECK(scan_managed_collections(tracks,cat));bool geo=false,unknown=false;
+        for(unsigned i=0;i<cat.count;++i){const auto& row=cat.layers[i];if(!strcmp(row.path,"/maps/mapsdata/World/mislabeled.gpx"))geo=row.kind==LayerKind::GeoJSON&&row.issue==FileIssue::None;if(!strcmp(row.path,"/maps/mapsdata/World/unknown.txt"))unknown=row.issue==FileIssue::UnknownFormat;}
+        CHECK(geo&&unknown);CHECK(SD.remove("/maps/mapsdata/World/mislabeled.gpx")&&SD.remove("/maps/mapsdata/World/unknown.txt"));
+    }
     // Recovery is flash-only, keeps other collections, rules, provider settings
     // and named profiles intact, and never removes GPX or waypoint files.
     MapProfileConfig config;config.zoom=1;tracks.basemap=BasemapPreference::Hybrid;

@@ -1,5 +1,8 @@
 #include "map_overlay.h"
 #include "map_scope.h"
+#include "data_format.h"
+#include "map_data_probe.h"
+#include "waypoint_groups.h"
 #include "storage_manager.h"
 #include <SD.h>
 #include <cstring>
@@ -219,9 +222,21 @@ GpxStatus parse_kml(const char* data,size_t size,GpxData& out){
 }
 GpxStatus load_overlay(const char* path,GpxData& out){
     reset(out);if(!map_data_path(path))return GpxStatus::Invalid;
-    const char* ext=std::strrchr(path,'.');if(!ext)return GpxStatus::Invalid;
-    if(!std::strcmp(ext,".gpx"))return load_gpx(path,out);
-    bool json=!std::strcmp(ext,".geojson");if(!json&&std::strcmp(ext,".kml"))return GpxStatus::Invalid;
+    // Read the content identifier, not the filename suffix. Never inspect
+    // protected GPS roots through this generic plaintext geometry reader.
+    if(in_folder(path,waypoint_group_root)||in_folder(path,car_history_root))return GpxStatus::Invalid;
+    data_format::Type type=data_format::Type::Unknown;
+    {
+        StorageAccess lease;if(!lease)return GpxStatus::Unavailable;
+        auto file=SD.open(path,FILE_READ);if(!file)return GpxStatus::Unavailable;
+        auto* probe=static_cast<uint8_t*>(storage_allocate(data_format::probe_limit));
+        if(!probe){file.close();return GpxStatus::Unavailable;}
+        bool readable=false;type=probe_data_file(file,probe,readable);
+        file.close();std::free(probe);
+        if(!readable)return GpxStatus::Unavailable;
+    }
+    if(type==data_format::Type::GPX)return load_gpx(path,out);
+    bool json=type==data_format::Type::GeoJSON;if(!json&&type!=data_format::Type::KML)return GpxStatus::Invalid;
     char* data=nullptr;size_t size=0;
     {
         StorageAccess lease;if(!lease)return GpxStatus::Unavailable;

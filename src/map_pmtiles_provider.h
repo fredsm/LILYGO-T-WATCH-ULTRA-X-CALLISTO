@@ -21,7 +21,7 @@ DirectoryCacheStats pmtiles_cache_stats();
 // Worker-only metadata extraction; gzip shares decoder scratch state.
 bool read_map_attribution(char* out,size_t capacity,const char* name=nullptr,bool include_legacy=true);
 Metadata pmtiles_metadata(const char* name=nullptr);
-TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr,const char* name=nullptr,const TileKey* next=nullptr);
+TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr,const char* name=nullptr,const TileKey* next=nullptr,bool* missing_source=nullptr);
 Metadata offline_metadata();
 bool offline_available();
 TileStatus read_offline_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding=nullptr,const char* name=nullptr,bool* legacy_used=nullptr);

@@ -17,10 +17,10 @@ class Archive {
     char base_[scope_path_capacity]{};
     uint64_t size_=0,part_size_=0;
     unsigned count_=0,current_=0;
-    bool split_=false;
+    bool split_=false,missing_=false,detect_missing_=false;
     bool open_part(unsigned index);
 public:
-    Archive()=default;
+    explicit Archive(bool detect_missing=false):detect_missing_(detect_missing){}
     ~Archive(){close();}
     Archive(const Archive&)=delete;
     Archive& operator=(const Archive&)=delete;
@@ -28,6 +28,7 @@ public:
     bool open_named(const char* name,ArchiveValidation* validation=nullptr);
     bool open_path(const char* path,ArchiveValidation* validation=nullptr);
     bool is_split() const{return split_;}
+    bool missing_source() const{return missing_;}
     unsigned part_count() const{return split_?count_:1;}
     void close();
     uint64_t size() const{return size_;}

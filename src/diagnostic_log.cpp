@@ -107,7 +107,7 @@ const char* message(Event event){
         "Map tile render","Map lower zoom fallback","Map tile sample failed",
         "Map first visible tile","Map viewport filled",
         "RG2 route calculated","RG2 routing limit","RG2 graph invalid","RG2 unavailable or no route",
-        "Map tile decode/render failed","Map tile missing","Map tile retry","Map visible gap recheck"
+        "Map tile decode/render failed","Map tile missing","Map tile retry","Map visible gap recheck","Map file skipped (unrecognized, invalid or unavailable)"
     };
     static_assert(sizeof(messages)/sizeof(*messages)==unsigned(Event::Count),"Missing diagnostic message");
     return event<Event::Count?messages[unsigned(event)]:"Unknown";
@@ -118,10 +118,16 @@ static bool tile_zoom(Event e){
            e==Event::InvalidTile||e==Event::MapParent;
 }
 static bool valid_detail(Event e,uint8_t id){
+    if(e==Event::MapFileSkipped)return id<=5;
     if(tile_zoom(e))return id<=19;
     return write_fault(e)?(id<=33||id==0xff):id<=sd_folders::count;
 }
 const char* describe(const Record& row,char* text,size_t size){
+    if(row.event==Event::MapFileSkipped){
+        const char* const reasons[]={"unspecified","unknown format/version","invalid data","unavailable","unauthorized dataset location/name","unsupported format/limit"};
+        const unsigned id=row.detail_id;
+        snprintf(text,size,"Map file skipped: %s",id<sizeof(reasons)/sizeof(*reasons)?reasons[id]:reasons[0]);return text;
+    }
     if(tile_zoom(row.event)&&row.detail_id){
         snprintf(text,size,"%s (z%u)",message(row.event),unsigned(row.detail_id-1));
         return text;

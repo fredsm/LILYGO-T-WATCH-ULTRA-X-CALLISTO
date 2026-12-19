@@ -12,10 +12,20 @@ struct SpatialPack {
 struct SpatialIndex {SpatialPack packs[scoped_limit];unsigned count=0;bool truncated=false,missing=false;Metadata metadata{};
     uint32_t zoom_bits[max_zoom+1][(scoped_limit+31)/32]{};
     bool buckets_ready=false;uint32_t legacy_zoom_levels=0;
+    Metadata legacy_native{};
+    bool rules_applied=false;
+    uint8_t native_min[scoped_limit]{},native_max[scoped_limit]{};
+    uint32_t eligible[(scoped_limit+31)/32]{};
+
 };
+inline bool pack_eligible(const SpatialIndex& index,unsigned i){
+    return i<index.count&&i<scoped_limit&&(!index.rules_applied||(index.eligible[i/32]&(1u<<(i%32))));
+}
+void apply_spatial_rules(SpatialIndex& index,const Scope& scope,const LayerRules* rules);
 inline uint32_t location_zoom_mask(const SpatialIndex& index,map_geometry::Coordinate c){
     uint32_t mask=index.legacy_zoom_levels;
     for(unsigned i=0;i<index.count;++i){
+        if(!pack_eligible(index,i))continue;
         const auto& p=index.packs[i];
         if(p.bounded&&(c.lat<p.south||c.lat>p.north||
             !(p.west<=p.east?(c.lon>=p.west&&c.lon<=p.east):(c.lon>=p.west||c.lon<=p.east))))continue;

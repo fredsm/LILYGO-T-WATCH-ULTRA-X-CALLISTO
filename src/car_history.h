@@ -1,5 +1,6 @@
 #pragma once
 #include "map_scope.h"
+#include "vault_manager.h"
 #include <stdint.h>
 namespace car_history {
 constexpr unsigned visible_limit=512;
@@ -12,11 +13,12 @@ struct Entry {
     float accuracy=-1;
     uint32_t id=0;
     Source source=Source::Gps;
-    char file[filename_capacity]{},name[25]{};
+    char file[filename_capacity]{},name[25]{},date[9]{}; // derived local mm/dd/yy, never persisted
 };
 enum class Status:uint8_t { Idle,Pending,Ready,Failed,Unavailable,More };
 struct View {Entry* entries=nullptr;unsigned count=0;bool more=false,partial=false;};
 bool valid_path(const char*);
+vault::Result inspect_file(const char* path);
 bool list_folders(unsigned page,maps::FolderPage&);
 // UI-only submission. SD jobs own their payload; completion never touches LVGL.
 bool record(double lat,double lon,Source source,float accuracy=-1,const char* name=nullptr);

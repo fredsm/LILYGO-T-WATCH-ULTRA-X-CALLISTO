@@ -1,5 +1,6 @@
 #pragma once
 #include "map_provider.h"
+#include "map_scope.h"
 #include "map_pmtiles_provider.h"
 namespace maps {
 struct TileResult { TileKey key{};uint32_t generation=0;TileStatus status=TileStatus::Cancelled;uint16_t* pixels=nullptr;char attribution[384]{}; };
@@ -33,7 +34,9 @@ bool scope_index_zoom_at(map_geometry::Coordinate point,uint32_t generation,uint
 bool scope_region_name(double lat,double lon,uint32_t generation,char* out,size_t capacity);
 bool scope_index_pending();
 bool scope_index_failed(uint32_t generation);
+bool consume_missing_scope_source(); // UI only; ignores reports from obsolete index revisions.
 void invalidate_scope_index();
+void refresh_scope_index_rules(const Scope& scope,const LayerRules& rules);
 // UI task: release the live index after any cancelled worker has drained.
 void release_scope_index();
 void scope_index_maintenance();

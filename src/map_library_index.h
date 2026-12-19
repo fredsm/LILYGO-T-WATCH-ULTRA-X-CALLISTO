@@ -12,6 +12,7 @@ struct LibraryEntry {
     LayerKind kind=LayerKind::Archive;
     LibraryStatus status=LibraryStatus::Unreadable;
     uint8_t internal_compression=0,tile_compression=0;
+    FileIssue issue=FileIssue::None;
 };
 struct LibraryIndex {
     LibraryEntry entries[library_limit];

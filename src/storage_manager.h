@@ -47,6 +47,8 @@ bool storage_ensure_map_folders();
 // handles; storage owns the lease.
 using StorageDirectoryVisitor = bool (*)(const char* name,bool directory,void* context);
 bool storage_visit_directory(const char* path,StorageDirectoryVisitor visitor,void* context);
+// Worker-only: distinguish a confirmed absent path from a failed SD read.
+bool storage_path_missing(const char* path);
 void* storage_allocate(size_t bytes); // free() compatible (PSRAM only on hardware, may return null)
 bool storage_submit_owned(const char* path, void* data, size_t bytes, StorageJobFn fn);
 bool storage_submit_write(const char* path, const void* data, size_t bytes, StorageMode mode);

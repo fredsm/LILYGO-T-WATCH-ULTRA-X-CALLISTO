@@ -450,6 +450,21 @@ bool storage_visit_directory(const char* path,StorageDirectoryVisitor visitor,vo
     return result==FR_OK&&close_result==FR_OK;
 #endif
 }
+bool storage_path_missing(const char* path){
+    if(!path||path[0]!='/'||strlen(path)>255)return false;
+    StorageAccess access;if(!access)return false;
+#ifdef TWATCH_SIMULATOR
+    return sim::hardware.sd_ready&&!SD.exists(path);
+#else
+    const auto drive=SdDriveAccess::drive(SD);if(drive>=FF_VOLUMES||drive>9)return false;
+    struct Scratch {char qualified[2+255+1];FILINFO info;};
+    auto* mem=storage_allocate(sizeof(Scratch));if(!mem)return false;
+    auto* scratch=new(mem) Scratch{};
+    scratch->qualified[0]=char('0'+drive);scratch->qualified[1]=':';strcpy(scratch->qualified+2,path);
+    const auto result=f_stat(scratch->qualified,&scratch->info);free(scratch);
+    return result==FR_NO_FILE||result==FR_NO_PATH;
+#endif
+}
 void* storage_allocate(size_t bytes){
     void* p=nullptr;
     if(bytes&&bytes<=budget){

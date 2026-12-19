@@ -95,11 +95,14 @@ int main(){
     CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
     CHECK(click("Layers")&&label(lv_screen_active(),"LAYERS"));
     CHECK(label(lv_screen_active(),"Live Tracker"));
-    // All four choices remain accessible, in order, even while idle.
-    const char* layer_names[]={"Live Tracker","Saved Tracker","Live Waypoints","Saved Waypoints","Car Location History"};
+    // All six choices remain accessible, with live first and saved second.
+    const char* layer_names[]={"Live Waypoints","Live Car Location","Live Tracker","Saved Waypoints","Car Location History","Saved Tracker"};
     int previous=-1;
     for(auto name:layer_names){auto* l=label(lv_screen_active(),name);CHECK(l);int index=lv_obj_get_index(lv_obj_get_parent(l));CHECK(index>previous);previous=index;}
-    CHECK(click("Live Tracker")&&click("Apply layers"));
+    CHECK(click("Live Car Location")&&click("Live Tracker")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-car",true));p.end();}
+    CHECK(menu()&&click("Layers")&&click("Live Car Location")&&click("Apply layers"));
+    {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("live-car",false));p.end();}
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("live-track",true));p.end();}
     CHECK(menu()&&click("Layers")&&click("Live Tracker")&&click("Apply layers"));
     CHECK(menu()&&click("Layers"));
@@ -228,9 +231,14 @@ int main(){
     CHECK(car_history::record(35.5,-80.5,car_history::Source::MapCenter));pump();
     maps::FolderPage car_files;CHECK(maps::list_folders(maps::car_history_root,0,car_files)&&car_files.count==1);
     char selection_label[104];std::snprintf(selection_label,sizeof(selection_label),"[ ] %s",car_files.names[0]);
-    CHECK(menu()&&click("Map Manager")&&click("Map Collections")&&click("Select folders"));
-    CHECK(click("Browse: car_location_history")&&click(selection_label)&&click("Parent folder"));
-    CHECK(click("[ ] Tracks")&&click("[ ] car_location_history"));sim_preferences_fail_map_settings=true;
+    CHECK(menu()&&click("Map Manager")&&click("Map Collections")&&click("Selected Collections"));
+    CHECK(label(lv_screen_active(),waypoint_group_root)&&click("Back")&&click("Browse & Select"));
+    CHECK(!label(lv_screen_active(),"Legacy map root"));
+    auto* car_folder=label(lv_screen_active(),"[ ] car_location_history");CHECK(car_folder);
+    auto* car_row=lv_obj_get_parent(lv_obj_get_parent(car_folder));
+    lv_obj_send_event(lv_obj_get_child(car_row,1),LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(click(selection_label)&&click("Parent folder"));
+    CHECK(click("[ ] Tracks")&&click("[~] car_location_history"));sim_preferences_fail_map_settings=true;
     CHECK(click("Apply collection settings")&&map_screen_is_active());sim_preferences_fail_map_settings=false;
     CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root)&&maps::collection_selected(waypoint_scope,waypoint_group_root)&&maps::collection_selected(waypoint_scope,maps::car_history_root));
     CHECK(menu()&&click("Layers")&&click("Car Location History")&&click("Apply layers"));

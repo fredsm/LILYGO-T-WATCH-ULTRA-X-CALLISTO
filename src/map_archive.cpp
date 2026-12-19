@@ -1,6 +1,7 @@
 #include "map_archive.h"
 #include "map_pmtiles_provider.h"
 #include "map_catalog.h"
+#include "storage_manager.h"
 #include <cstdio>
 #include <cstring>
 namespace maps {
@@ -23,7 +24,7 @@ bool Archive::open_part(unsigned index){
     char path[scope_path_capacity+16];if(!part_path(base_,index,path,sizeof(path)))return false;
     file_.close();file_=SD.open(path,FILE_READ);
     const uint64_t expected=index+1==count_?size_-uint64_t(index)*part_size_:part_size_;
-    if(!file_||uint64_t(file_.size())!=expected){file_.close();return false;}
+    if(!file_||uint64_t(file_.size())!=expected){if(!file_&&detect_missing_)missing_=storage_path_missing(path);file_.close();return false;}
     current_=index;return true;
 }
 bool Archive::open(ArchiveValidation* validation){
@@ -35,7 +36,7 @@ bool Archive::open_named(const char* name,ArchiveValidation* validation){
     return open_path(path,validation);
 }
 bool Archive::open_path(const char* path,ArchiveValidation* validation){
-    close();if(!valid_archive_path(path))return false;
+    close();missing_=false;if(!valid_archive_read_path(path))return false;
     std::snprintf(base_,sizeof(base_),"%s",path);
     // The common path needs only one file open, not a separate FAT existence probe.
     file_=SD.open(base_,FILE_READ);
@@ -43,10 +44,11 @@ bool Archive::open_path(const char* path,ArchiveValidation* validation){
         size_=file_.size();if(size_<127||size_>UINT32_MAX){close();return false;}
         return true;
     }
+    if(!valid_archive_path(path)){if(detect_missing_)missing_=storage_path_missing(base_);return false;}
     if(SD.exists(base_))return false;
     char manifest_path[scope_path_capacity+16];std::snprintf(manifest_path,sizeof(manifest_path),"%s.parts",base_);
     auto manifest=SD.open(manifest_path,FILE_READ);
-    if(!manifest)return false;
+    if(!manifest){if(detect_missing_)missing_=storage_path_missing(base_)&&storage_path_missing(manifest_path);return false;}
     char buf[96];const size_t len=manifest.size();
     if(!len||len>=sizeof(buf)||manifest.read(reinterpret_cast<uint8_t*>(buf),len)!=len){manifest.close();return false;}
     manifest.close();buf[len]=0;

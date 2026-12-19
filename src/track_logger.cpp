@@ -1,4 +1,5 @@
 #include "track_logger.h"
+#include "data_format.h"
 #include "gps_manager.h"
 #include "storage_manager.h"
 #include "crash_history.h"
@@ -86,7 +87,7 @@ bool finish(){
     track_name(name,sizeof(name),stamp,suffix);
     std::snprintf(path,sizeof(path),"%s/%s.gpx",maps::track_data_root,name);
     auto out=SD.open(temporary,FILE_WRITE);if(!out)return false;
-    bool ok=write_text(out,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"CALLISTO\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>")&&write_text(out,name)&&write_text(out,"</name>\n");
+    bool ok=write_text(out,"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"")&&write_text(out,data_format::track_creator)&&write_text(out,"\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><name>")&&write_text(out,name)&&write_text(out,"</name>\n");
     unsigned count=0;
     while(ok&&r.line(line,sizeof(line))){
         unsigned split=0,alt_valid=0,external=0;double lat=0,lon=0,alt=0;unsigned long epoch=0;end=0;

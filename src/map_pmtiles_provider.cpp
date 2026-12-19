@@ -213,7 +213,7 @@ bool read_map_attribution(char* out,size_t capacity,const char* requested,bool i
     if(!out||!capacity)return false;out[0]=0;
     bool metadata_read=false;
     Archive file;Header h;
-    if((valid_archive_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr))&&session_header(file,h)&&supported(h)){
+    if((valid_archive_read_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr))&&session_header(file,h)&&supported(h)){
         uint8_t* data=nullptr;size_t bytes=0;
         if(!h.metadata.length)metadata_read=true;
         else if(read_section(file,h.metadata,h.internal_compression,max_directory_bytes,data,bytes)==TileStatus::Ready){
@@ -241,12 +241,14 @@ Metadata pmtiles_metadata(const char* requested){
     }
     return meta;
 }
-TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding,const char* requested,const TileKey* next){
+TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncoding* encoding,const char* requested,const TileKey* next,bool* missing_source){
     char buf[map_name_capacity];const char* name=resolve(requested,buf);
     data=nullptr;bytes=0;
     uint64_t id=0;if(!tile_id(key.z,key.x,key.y,id))return TileStatus::Invalid;
-    Archive file;
-    if(!valid_map_name(name)&&!valid_archive_path(name))return TileStatus::Missing;
+    Archive file(missing_source!=nullptr);
+    if(missing_source)*missing_source=false;
+    struct MissingReport {const Archive& file;bool* out;~MissingReport(){if(out)*out=file.missing_source();}} report{file,missing_source};
+    if(!valid_map_name(name)&&!valid_archive_read_path(name))return TileStatus::Missing;
     ensure_identity(name);
     if(session&&session->payload&&!room())drop_payload();
     if(session&&session->payload&&session->key==key&&!std::strcmp(session->path,name)&&
@@ -261,7 +263,7 @@ TileStatus read_pmtiles_tile(TileKey key,uint8_t*& data,size_t& bytes,TileEncodi
     }
     uint32_t started=millis();
     ++stats.opens;
-    if(!(valid_archive_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr)))return (valid_archive_path(name)||exists_named(name))?TileStatus::Invalid:TileStatus::Missing;
+    if(!(valid_archive_read_path(name)?file.open_path(name,cache_enabled?&validation:nullptr):file.open_named(name,cache_enabled?&validation:nullptr)))return (valid_archive_read_path(name)||exists_named(name))?TileStatus::Invalid:TileStatus::Missing;
     Header h;
     if(!session_header(file,h)||!supported(h)||(!encoding&&h.tile_type!=2))return TileStatus::Invalid;
     stats.open_ms+=millis()-started;

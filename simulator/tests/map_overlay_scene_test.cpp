@@ -29,6 +29,12 @@ int main(){
     const auto* scene=overlay_scene();CHECK(scene&&scene->files==2&&scene->count==2&&scene->line_count==1&&scene->waypoint_count==1);
     unsigned count=0;
     CHECK(overlay_segments(*scene,{35.0005,-80},16,410,502,10,[](const OverlaySegment& s,void* p){if(s.a.x>=0&&s.b.x<410)++*static_cast<unsigned*>(p);},&count)==1&&count==1);
+    // Recorded GPX is independently switchable from imported trail geometry.
+    static OverlayScene recorded_scene;recorded_scene.count=2;recorded_scene.line_count=1;
+    recorded_scene.points[0]=scene->points[0];recorded_scene.points[1]=scene->points[1];
+    recorded_scene.lines[0]=scene->lines[0];recorded_scene.lines[0].recorded=true;
+    CHECK(overlay_segments(recorded_scene,{35.0005,-80},16,410,502,10,[](const OverlaySegment& s,void* p){if(s.recorded)++*static_cast<unsigned*>(p);},&count,-1,false)==0);
+    count=0;CHECK(overlay_segments(recorded_scene,{35.0005,-80},16,410,502,10,[](const OverlaySegment& s,void* p){if(s.recorded)++*static_cast<unsigned*>(p);},&count,-1,true)==1&&count==1);
     RoutePoint live[4];CHECK(route_point(35,-80,live[0])&&route_point(35.0002,-80,live[1])&&route_point(35.0006,-80,live[2])&&route_point(35.0008,-80,live[3]));
     live[2].starts_segment=true;
     OverlaySegment latest{};auto take=[](const OverlaySegment& s,void* p){*static_cast<OverlaySegment*>(p)=s;};
@@ -40,6 +46,16 @@ int main(){
     RoutePoint slow[10];for(unsigned i=0;i<10;++i)CHECK(route_point(35+i*0.00001,-80,slow[i]));
     // Individual steps are subpixel at this zoom but the aggregate is visible.
     CHECK(live_track_segments(slow,10,{35.00004,-80},15,410,502,10,take,&latest)>0);
+    // Dots are evenly spaced along the line, not merely at recorded points.
+    struct Dots {map_geometry::Point p[128];unsigned n=0;} dots;
+    auto sample=[](map_geometry::Point p,void* v){auto& d=*static_cast<Dots*>(v);if(d.n<128)d.p[d.n++]=p;};
+    CHECK(live_track_dots(live,4,{35.0004,-80},16,410,502,128,7,sample,&dots)>2);
+    const auto gap_a=map_geometry::screen_point(route_coordinate(live[1]),{35.0004,-80},16,410,502);
+    const auto gap_b=map_geometry::screen_point(route_coordinate(live[2]),{35.0004,-80},16,410,502);
+    for(unsigned i=0;i<dots.n;++i)CHECK(dots.p[i].y<=gap_b.y+0.01||dots.p[i].y>=gap_a.y-0.01);
+    dots.n=0;CHECK(live_track_dots(slow,10,{35.00004,-80},18,410,502,128,7,sample,&dots)>1);
+    for(unsigned i=1;i<dots.n;++i)CHECK(std::fabs(std::hypot(dots.p[i].x-dots.p[i-1].x,dots.p[i].y-dots.p[i-1].y)-7)<0.01);
+    dots.n=0;CHECK(live_track_dots(live,4,{35.0004,-80},16,410,502,2,7,sample,&dots)==2);
     float d[2];CHECK(route_distances(scene->points,2,d));
     Guidance g;for(unsigned i=0;i<3;++i)update_guidance(g,scene->points,d,2,{35.0005,-80.001},false);
     CHECK(g.off_route&&g.progress.valid&&g.progress.off_route_m>35);

@@ -2,6 +2,7 @@
 #include "storage_manager.h"
 #include "tool_policy.h"
 #include "car_history.h"
+#include "data_format.h"
 #include <SD.h>
 #include <Preferences.h>
 #include <mutex>
@@ -127,7 +128,7 @@ Result configure(Dataset d,const char* key){
     strcpy(p.id,key);p.sealed=p.sealed||f==Format::Protected;
     return persist(*s,p)?Result::Ok:Result::Io;
 }
-static Result read_file(const Spec* s,std::string& out,bool group=false){
+static Result read_file(const Spec* s,std::string& out,bool group=false,data_format::Type expected=data_format::Type::Unknown){
     wipe(out);if(!s||!authorized(*s))return Result::Denied;
     std::lock_guard<std::mutex> guard(lock);StorageAccess access;if(!access)return Result::Io;
     const auto gen=storage_stats().media_generation;Policy p;if(!policy(*s,p))return Result::Io;
@@ -147,6 +148,7 @@ static Result read_file(const Spec* s,std::string& out,bool group=false){
         if(rc==Result::Missing)rc=Result::Denied;
     }else rc=Result::Limit;
     f.close();if(!current(gen))rc=Result::Io;
+    if(rc==Result::Ok&&expected!=data_format::Type::Unknown&&data_format::identify(out.data(),out.size())!=expected)rc=Result::Invalid;
     // Recover only a readable committed version, never promote an unverified partial write.
     if(group&&rc==Result::Ok){if(recover&&!SD.rename(old.c_str(),s->path))rc=Result::Io;
         if(rc==Result::Ok){if(SD.exists(old.c_str()))SD.remove(old.c_str());if(SD.exists(part.c_str()))SD.remove(part.c_str());}}
@@ -212,18 +214,18 @@ static bool group_path(const char* path){
 }
 Result read_waypoint_group(const char* path,std::string& out){
     if(!group_path(path)){wipe(out);return Result::Invalid;}
-    auto s=*spec(Dataset::Waypoints);s.path=path;return read_file(&s,out,true);
+    auto s=*spec(Dataset::Waypoints);s.path=path;return read_file(&s,out,true,data_format::Type::Waypoints);
 }
 Result write_waypoint_group(const char* path,const void* data,size_t size){
-    if(!group_path(path))return Result::Invalid;
+    if(!group_path(path)||data_format::identify(data,size)!=data_format::Type::Waypoints)return Result::Invalid;
     auto s=*spec(Dataset::Waypoints);s.path=path;return write_file(&s,data,size,true);
 }
 Result read_car_history(const char* path,std::string& out){
     if(!car_history::valid_path(path)){wipe(out);return Result::Invalid;}
-    auto s=*spec(Dataset::CarHistory);s.path=path;return read_file(&s,out,true);
+    auto s=*spec(Dataset::CarHistory);s.path=path;return read_file(&s,out,true,data_format::Type::CarHistory);
 }
 Result write_car_history(const char* path,const void* data,size_t size){
-    if(!car_history::valid_path(path))return Result::Invalid;
+    if(!car_history::valid_path(path)||data_format::identify(data,size)!=data_format::Type::CarHistory)return Result::Invalid;
     auto s=*spec(Dataset::CarHistory);s.path=path;return write_file(&s,data,size,true);
 }
 Result read_profiles(ToolId caller,std::string& out){

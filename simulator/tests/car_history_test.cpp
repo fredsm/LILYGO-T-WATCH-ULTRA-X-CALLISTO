@@ -39,12 +39,23 @@ int main(){
     static maps::ScopedCatalog catalog;CHECK(maps::scan_scope(selected,catalog)&&catalog.count==0);
     maps::Scope one;maps::clear_collections(one);CHECK(maps::set_collection(one,path,true));CHECK(maps::save_map_collections(one));
     CHECK(request_view(&one,0,visible_limit)&&view()->count==2);cancel_view();
+    CHECK(maps::scan_managed_collections(one,catalog)&&catalog.count==1&&catalog.layers[0].kind==maps::LayerKind::CarHistory);
+    static maps::LayerRules rules;auto rule=maps::layer_rule(rules,path);rule.enabled=false;
+    CHECK(maps::set_layer_rule(rules,rule)&&maps::save_map_settings(one,rules));
+    CHECK(request_view(&one,0,visible_limit)&&view()->count==0);cancel_view();
+    CHECK(request_view(nullptr,0,visible_limit)&&view()->count==2);cancel_view();
+    rule.enabled=true;CHECK(maps::set_layer_rule(rules,rule)&&maps::save_map_settings(one,rules));
     // A damaged file remains selectable; it is ignored with a partial report.
     const char* damaged="/maps/mapsdata/car_location_history/2000-01-0000.csv";
     {auto f=SD.open(damaged,FILE_WRITE);CHECK(f);f.print("invalid data\n");f.close();}
     CHECK(maps::list_folders(maps::car_history_root,0,files)&&files.count==2);
     CHECK(request_view(&selected,0,visible_limit)&&view()->count==2&&view()->partial);cancel_view();
-    CHECK(maps::scan_scope(selected,catalog)&&catalog.count==0);CHECK(SD.remove(damaged));
+    CHECK(maps::scan_scope(selected,catalog)&&catalog.count==0);
+    CHECK(maps::scan_managed_collections(selected,catalog)&&catalog.count==2);
+    bool skipped=false;for(unsigned i=0;i<catalog.count;++i)if(!strcmp(catalog.layers[i].path,damaged))skipped=catalog.layers[i].issue==maps::FileIssue::InvalidData;
+    CHECK(skipped);CHECK(SD.remove(damaged));
+    {auto f=SD.open(damaged,FILE_WRITE);CHECK(f);f.print("#CALLISTO,WAYPOINTS,1,0,1,1\n");f.close();}
+    CHECK(request_view(&selected,0,visible_limit)&&view()->count==2&&view()->partial);cancel_view();CHECK(SD.remove(damaged));
     // Cancelled generation must not publish sensitive data or leave a lease.
     storage_sim_defer(true);CHECK(request_view(&selected,0,visible_limit));cancel_view();CHECK(storage_sim_pump()&&!view());
     CHECK(request_view(&selected,0,visible_limit));storage_media_removed();CHECK(storage_sim_pump()&&!view());cancel_view();storage_media_inserted();storage_sim_defer(false);

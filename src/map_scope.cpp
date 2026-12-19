@@ -8,6 +8,11 @@
 #include "pmtiles_reader.h"
 #include "storage_manager.h"
 #include "crash_history.h"
+#include "diagnostic_log.h"
+#include "tool_policy.h"
+#include "data_format.h"
+#include "map_data_probe.h"
+#include "map_overlay.h"
 #include <cstdlib>
 #include <new>
 #include <SD.h>
@@ -15,6 +20,7 @@
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
+#include <initializer_list>
 #include <string>
 namespace maps {
 namespace {
@@ -31,18 +37,67 @@ template<typename F> bool children(const char* folder,F& fn){
         return (*static_cast<F*>(context))(name,directory);
     },&fn);
 }
+// Hidden journals, transaction files and physical split chunks are not
+// logical datasets. Everything else can be inspected, regardless of suffix.
+bool logical_file(const char* name){
+    if(!name||!*name||*name=='.'||ends(name,".secure-old")||ends(name,".secure-part")||ends(name,".part")||ends(name,".tmp"))return false;
+    const char* ext=std::strrchr(name,'.');
+    if(ext&&ext-name>=8&&!std::memcmp(ext-8,".pmtiles",8)&&std::strlen(ext)==4&&std::isdigit(static_cast<unsigned char>(ext[1]))&&std::isdigit(static_cast<unsigned char>(ext[2]))&&std::isdigit(static_cast<unsigned char>(ext[3])))return false;
+    return true;
+}
 void add_layer(ScopedCatalog& out,const char* path,bool primary){
-    char normalized[scope_path_capacity];size_t n=std::strlen(path);LayerKind kind;
-    if(ends(path,".pmtiles.parts")){n-=6;kind=LayerKind::Archive;}
-    else if(ends(path,".pmtiles"))kind=LayerKind::Archive;
-    else if(ends(path,".gpx"))kind=LayerKind::GPX;
-    else if(ends(path,".geojson"))kind=LayerKind::GeoJSON;
-    else if(ends(path,".kml"))kind=LayerKind::KML;
-    else return;
+    if(!logical_file(std::strrchr(path,'/')+1))return;
+    char normalized[scope_path_capacity];size_t n=std::strlen(path);
+    if(ends(path,".pmtiles.parts"))n-=6;
     std::memcpy(normalized,path,n);normalized[n]=0;
     for(unsigned i=0;i<out.count;++i)if(!std::strcmp(out.layers[i].path,normalized)){out.layers[i].primary|=primary;return;}
     if(out.count==scoped_limit){out.truncated=true;return;}
-    auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=kind;item.primary=primary;
+    auto& item=out.layers[out.count++];item=ScopedLayer{};std::memcpy(item.path,normalized,n+1);item.kind=LayerKind::Unknown;item.primary=primary;
+}
+void mark_skipped(ScopedLayer& item,FileIssue issue){
+    item.issue=issue;
+    CALLISTO_LOG(ToolId::Map,Warning,MapFileSkipped,0,uint8_t(issue));
+}
+// Called after directory enumeration has closed all directory handles.
+void inspect_layer(ScopedLayer& item,uint8_t* probe,bool headers){
+    using data_format::Type;
+    Type type=Type::Unknown;
+    auto f=SD.open(item.path,FILE_READ);
+    if(f){
+        bool readable=false;type=probe_data_file(f,probe,readable);f.close();
+        if(!readable){mark_skipped(item,FileIssue::Unavailable);return;}
+    }else if(valid_archive_path(item.path)){
+        // A virtual archive is identified by the manifest AND actual PMTiles
+        // header, never by the .parts filename alone.
+        char manifest[scope_path_capacity+8];std::snprintf(manifest,sizeof(manifest),"%s.parts",item.path);
+        auto m=SD.open(manifest,FILE_READ);
+        if(!m){mark_skipped(item,FileIssue::Unavailable);return;}
+        size_t n=std::min<size_t>(data_format::probe_limit,m.size());
+        if(m.read(probe,n)==n)type=data_format::identify(probe,n);m.close();
+        if(type!=Type::SplitArchive){mark_skipped(item,FileIssue::InvalidData);return;}
+    }else{mark_skipped(item,FileIssue::Unavailable);return;}
+    if(in_folder(item.path,track_data_root)&&type!=Type::GPX){mark_skipped(item,type==Type::Unknown?FileIssue::UnknownFormat:FileIssue::WrongLocation);return;}
+    if(type==Type::PMTiles||type==Type::SplitArchive){
+        if(!valid_archive_read_path(item.path)){mark_skipped(item,FileIssue::WrongLocation);return;}
+        item.kind=LayerKind::Archive;
+        if(headers||type==Type::SplitArchive){
+            Archive archive;uint8_t raw[pmtiles::header_bytes];pmtiles::Header h;
+            if(!archive.open_path(item.path)||!archive.read(0,raw,sizeof(raw))||!pmtiles::parse_header(raw,sizeof(raw),archive.size(),h)){
+                mark_skipped(item,FileIssue::InvalidData);return;}
+            item.tile_type=h.tile_type;
+            if((h.tile_type!=1&&h.tile_type!=2)||(h.internal_compression!=1&&h.internal_compression!=2)||(h.tile_compression!=1&&h.tile_compression!=2))mark_skipped(item,FileIssue::Unsupported);
+        }
+        return;
+    }
+    switch(type){
+        case Type::GPX:item.kind=LayerKind::GPX;break;
+        case Type::GeoJSON:item.kind=LayerKind::GeoJSON;break;
+        case Type::KML:item.kind=LayerKind::KML;break;
+        // Protected GPS readers alone may authenticate/read their datasets.
+        // Never bypass a tool's sealed policy by loading a moved CSV directly.
+        case Type::Waypoints:case Type::CarHistory:case Type::Protected:mark_skipped(item,FileIssue::WrongLocation);break;
+        default:mark_skipped(item,FileIssue::UnknownFormat);break;
+    }
 }
 // Pending paths use small, lazy PSRAM chunks, not the SD worker stack. At
 // most 2048 folders are admitted across a scope. Only one directory is open;
@@ -76,7 +131,7 @@ bool walk(const char* folder,bool primary,ScopedCatalog& out,unsigned& scheduled
         auto visit=[&](const char* name,bool dir){
         if(keep_going&&!keep_going())return false;
         if(entries>=32768){out.truncated=true;return false;}++entries;
-        if(!name||!segment(name,std::strlen(name)))return true;
+        if(!name||*name=='.'||!segment(name,std::strlen(name)))return true;
         char path[scope_path_capacity];if(!join(current.path,name,path)){out.truncated=true;return true;}
         if(dir){
             // Recordings are opt-in even if the entire map data root is selected.
@@ -89,7 +144,10 @@ bool walk(const char* folder,bool primary,ScopedCatalog& out,unsigned& scheduled
         return true;
         };
         crash_stage(CrashLane::Storage,"Enumerate collection directory");
-        if(!children(current.path,visit))out.missing=true;
+        if(!children(current.path,visit)){
+            if(storage_path_missing(current.path))out.missing=true;
+            else return false; // An unreadable directory is not an empty one.
+        }
         if(allocation_failed)return false;
     }
     return !keep_going||keep_going();
@@ -112,6 +170,10 @@ bool valid_folder(const char* path){
 bool valid_archive_path(const char* path){
     return valid_folder(path)&&std::strcmp(path,map_folder_root(path))&&ends(path,".pmtiles")&&std::strlen(std::strrchr(path,'/')+1)>8;
 }
+bool valid_archive_read_path(const char* path){
+    return valid_folder(path)&&std::strcmp(path,map_folder_root(path))&&
+        !in_folder(path,waypoint_group_root)&&!in_folder(path,car_history_root)&&!in_folder(path,track_data_root);
+}
 bool in_folder(const char* path,const char* folder){if(!path||!folder)return false;size_t n=std::strlen(folder);return !std::strncmp(path,folder,n)&&(path[n]==0||path[n]=='/');}
 bool valid_scope(const Scope& s){
     if((s.version!=1&&s.version!=2)||s.count>additional_limit||unsigned(s.basemap)>unsigned(BasemapPreference::Hybrid)||unsigned(s.overlap)>unsigned(OverlapPreference::Coverage))return false;
@@ -127,6 +189,16 @@ unsigned collection_count(const Scope& s){return s.primary[0]?1+s.count:0;}
 const char* collection_path(const Scope& s,unsigned i){return i<collection_count(s)?(i?s.additional[i-1]:s.primary):nullptr;}
 bool collection_selected(const Scope& s,const char* path){
     if(!path)return false;for(unsigned i=0;i<collection_count(s);++i)if(!std::strcmp(collection_path(s,i),path))return true;return false;
+}
+bool collection_path_covers(const char* selection,const char* path){
+    if(!in_folder(path,selection))return false;
+    for(const char* root:{track_data_root,waypoint_group_root,car_history_root})
+        if(in_folder(path,root)&&!in_folder(selection,root))return false;
+    return true;
+}
+bool collection_covers(const Scope& s,const char* path){
+    for(unsigned i=0;i<collection_count(s);++i)if(collection_path_covers(collection_path(s,i),path))return true;
+    return false;
 }
 void clear_collections(Scope& s){s.version=2;s.count=0;std::memset(s.primary,0,sizeof(s.primary));std::memset(s.additional,0,sizeof(s.additional));if(s.overlap==OverlapPreference::Primary)s.overlap=OverlapPreference::Coverage;}
 bool remove_collections_under(Scope& s,const char* root){
@@ -442,15 +514,22 @@ bool list_folders(const char* folder,unsigned page,FolderPage& out){
     if(!std::strcmp(folder,car_history_root))return car_history::list_folders(page,out);
     if(!std::strcmp(folder,waypoint_group_root)){
         auto* groups=waypoints::allocate_page();if(!groups)return false;bool ok=true;
-        for(unsigned half=0;half<2;++half){if(waypoints::list(page*2+half,*groups)!=vault::Result::Ok){ok=false;break;}
+        for(unsigned half=0;half<2;++half){if(waypoints::list(page*2+half,*groups,false)!=vault::Result::Ok){ok=false;break;}
             for(unsigned i=0;i<groups->count;++i){out.files[out.count]=true;std::snprintf(out.names[out.count++],80,"%s.csv",groups->names[i]);}out.more=groups->more;if(!groups->more)break;}
         waypoints::release_page(groups);return ok;
     }
     unsigned skip=page*folder_page_limit;
     auto add=[&](const char* name,bool dir){
-        if(!name||(!dir&&(!(in_folder(folder,track_data_root)&&ends(name,".gpx"))&&!(in_folder(folder,waypoint_group_root)&&ends(name,".csv"))))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return true;
+        if(!name||*name=='.'||(!dir&&!logical_file(name))||!segment(name,std::strlen(name))||(!std::strcmp(folder,"/map")&&(numeric_zoom(name)||!std::strcmp(name,"inbox"))))return true;
+        if(!dir&&ends(name,".pmtiles.parts")){
+            char logical[scope_path_capacity];if(!join(folder,name,logical))return true;
+            logical[std::strlen(logical)-6]=0;
+            if(SD.exists(logical))return true;
+        }
         if(skip){--skip;return true;}if(out.count==folder_page_limit){out.more=true;return false;}
-        out.files[out.count]=!dir;std::snprintf(out.names[out.count++],80,"%s",name);
+        out.files[out.count]=!dir;std::snprintf(out.names[out.count],80,"%s",name);
+        if(!dir&&ends(name,".pmtiles.parts"))out.names[out.count][std::strlen(name)-6]=0;
+        ++out.count;
         return true;
     };
     return children(folder,add)||out.count>0;
@@ -461,25 +540,98 @@ bool scan_scope(const Scope& scope,ScopedCatalog& out,bool inspect_headers,Index
     auto selected=[&](const char* path,bool primary){
         if(!complete||(keep_going&&!keep_going())){complete=false;return;}
         if(in_folder(path,waypoint_group_root)||in_folder(path,car_history_root))return; // Secure waypoint groups have their own bounded cache.
-        if(in_folder(path,track_data_root)&&ends(path,".gpx")){
-            if(SD.exists(path))add_layer(out,path,primary);else out.missing=true;
-        }else if(!walk(path,primary,out,scheduled,entries,keep_going))complete=false;
+        auto file=SD.open(path,FILE_READ);bool regular=file&&!file.isDirectory();file.close();
+        bool virtual_archive=false;
+        if(!regular&&valid_archive_path(path)){char manifest[scope_path_capacity+8];std::snprintf(manifest,sizeof(manifest),"%s.parts",path);virtual_archive=SD.exists(manifest);}
+        if(regular||virtual_archive)add_layer(out,path,primary);
+        else if(!walk(path,primary,out,scheduled,entries,keep_going))complete=false;
     };
     if(scope.primary[0])selected(scope.primary,scope.version==1);
     for(unsigned i=0;i<scope.count;++i){
-        if(scope.primary[0]&&in_folder(scope.additional[i],scope.primary)&&(!in_folder(scope.additional[i],track_data_root)||in_folder(scope.primary,track_data_root)))continue;
-        bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&in_folder(scope.additional[i],scope.additional[j])&&(!in_folder(scope.additional[i],track_data_root)||in_folder(scope.additional[j],track_data_root)))covered=true;
+        if(scope.primary[0]&&collection_path_covers(scope.primary,scope.additional[i]))continue;
+        bool covered=false;for(unsigned j=0;j<scope.count;++j)if(i!=j&&collection_path_covers(scope.additional[j],scope.additional[i]))covered=true;
         if(!covered)selected(scope.additional[i],false);
     }
     if(keep_going&&!keep_going())return false;
     std::sort(out.layers,out.layers+out.count,[](const ScopedLayer& a,const ScopedLayer& b){return std::strcmp(a.path,b.path)<0;});
-    if(inspect_headers&&complete)for(unsigned i=0;i<out.count;++i){
-        if(keep_going&&!keep_going())return false;
-        auto& item=out.layers[i];if(item.kind!=LayerKind::Archive)continue;
-        Archive a;uint8_t bytes[pmtiles::header_bytes];pmtiles::Header h;
-        if(a.open_path(item.path)&&a.read(0,bytes,sizeof(bytes))&&pmtiles::parse_header(bytes,sizeof(bytes),a.size(),h))item.tile_type=h.tile_type;
+    auto* probe=out.count?static_cast<uint8_t*>(storage_allocate(data_format::probe_limit)):nullptr;
+    if(out.count&&!probe){for(unsigned i=0;i<out.count;++i)mark_skipped(out.layers[i],FileIssue::Unavailable);return false;}
+    for(unsigned i=0;i<out.count;++i){
+        if(keep_going&&!keep_going()){std::free(probe);return false;}
+        inspect_layer(out.layers[i],probe,inspect_headers);
     }
-    return complete&&(!keep_going||keep_going())&&!out.missing;
+    std::free(probe);
+    // Confirmed absent selections are a successful (possibly empty) scan.
+    return complete&&(!keep_going||keep_going());
+}
+const char* file_issue_name(FileIssue issue){
+    switch(issue){
+        case FileIssue::UnknownFormat:return "Skipped: unrecognized format or version";
+        case FileIssue::InvalidData:return "Skipped: invalid or damaged data";
+        case FileIssue::Unavailable:return "Skipped: unavailable (SD, Vault or memory)";
+        case FileIssue::WrongLocation:return "Skipped: dataset location or name not authorized";
+        case FileIssue::Unsupported:return "Skipped: unsupported format or archive name";
+        default:return "";
+    }
+}
+bool scan_managed_collections(const Scope& scope,ScopedCatalog& out){
+    if(!valid_scope(scope))return false;
+    if(!scan_scope(scope,out))out.missing=true;
+    GpxData* geometry=nullptr;RoutePoint* points=nullptr;
+    for(unsigned i=0;i<out.count;++i){
+        auto& item=out.layers[i];
+        if(item.issue!=FileIssue::None||(item.kind!=LayerKind::GPX&&item.kind!=LayerKind::GeoJSON&&item.kind!=LayerKind::KML))continue;
+        if(!geometry){auto* mem=storage_allocate(sizeof(GpxData));if(mem)geometry=new(mem) GpxData{};}
+        if(!points)points=static_cast<RoutePoint*>(storage_allocate(route_point_limit*sizeof(RoutePoint)));
+        if(!geometry||!points){mark_skipped(item,FileIssue::Unavailable);continue;}
+        geometry->points=points;geometry->capacity=route_point_limit;
+        auto status=load_overlay(item.path,*geometry);
+        if(status!=GpxStatus::Ready)mark_skipped(item,status==GpxStatus::Unavailable?FileIssue::Unavailable:status==GpxStatus::Limit?FileIssue::Unsupported:FileIssue::InvalidData);
+    }
+    std::free(points);std::free(geometry);
+    for(const char* root:{waypoint_group_root,car_history_root}){
+        bool selected=false;for(unsigned i=0;i<collection_count(scope);++i)selected|=in_folder(collection_path(scope,i),root);
+        if(!selected)continue;
+        if(!tool_policy_enabled(!std::strcmp(root,waypoint_group_root)?"tool:gps/waypoints":"tool:gps/car")){out.missing=true;continue;}
+        auto* page=static_cast<FolderPage*>(storage_allocate(sizeof(FolderPage)));if(!page)return false;
+        for(unsigned offset=0;offset<32;++offset){
+            if(!list_folders(root,offset,*page)){out.missing=true;break;}
+            for(unsigned i=0;i<page->count;++i){char path[scope_path_capacity];if(!join(root,page->names[i],path)||!collection_covers(scope,path))continue;
+                if(out.count==scoped_limit){out.truncated=true;break;}
+                auto& row=out.layers[out.count++];row=ScopedLayer{};std::strcpy(row.path,path);row.kind=LayerKind::Unknown;
+                vault::Result result=vault::Result::Invalid;
+                if(!std::strcmp(root,waypoint_group_root)){
+                    char group[waypoint_group_name_capacity];auto* data=waypoints::allocate();
+                    if(data&&waypoints::from_path(path,group,sizeof(group)))result=waypoints::read(group,*data);
+                    else if(!data)result=vault::Result::Limit;
+                    waypoints::release(data);
+                    if(result==vault::Result::Ok)row.kind=LayerKind::WaypointGroup;
+                }else{
+                    result=car_history::inspect_file(path);
+                    if(result==vault::Result::Ok)row.kind=LayerKind::CarHistory;
+                }
+                if(result!=vault::Result::Ok)mark_skipped(row,result==vault::Result::Invalid?FileIssue::InvalidData:FileIssue::Unavailable);
+            }
+            if(!page->more||out.truncated)break;
+            if(offset==31)out.truncated=true;
+        }
+        std::free(page);
+        // Report noncanonical names without opening them or bypassing the
+        // dataset-specific authorization boundary. Internal recovery files
+        // are not independent data files.
+        auto visit=[&](const char* name,bool directory){
+            if(directory||!logical_file(name)||!segment(name,std::strlen(name)))return true;
+            char path[scope_path_capacity];if(!join(root,name,path)||!collection_covers(scope,path))return true;
+            char group[waypoint_group_name_capacity];
+            if((!std::strcmp(root,waypoint_group_root)&&waypoints::from_path(path,group,sizeof(group)))||
+                (std::strcmp(root,waypoint_group_root)&&car_history::valid_path(path)))return true;
+            if(out.count==scoped_limit){out.truncated=true;return false;}
+            auto& row=out.layers[out.count++];row=ScopedLayer{};row.kind=LayerKind::Unknown;std::strcpy(row.path,path);
+            mark_skipped(row,FileIssue::WrongLocation);return true;
+        };
+        children(root,visit);
+    }
+    return true;
 }
 }
 

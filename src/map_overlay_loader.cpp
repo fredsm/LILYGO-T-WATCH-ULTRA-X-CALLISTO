@@ -1,8 +1,10 @@
 #include "map_overlay_loader.h"
 #include "map_scope.h"
+#include "map_tile_loader.h"
 #include "storage_manager.h"
 #include "crash_history.h"
 #include "fault_recovery.h"
+#include "diagnostic_log.h"
 #include <SD.h>
 #include <Preferences.h>
 #include <atomic>
@@ -52,6 +54,7 @@ bool work(const char*,const void* payload,size_t size){
     unsigned count=0;
     for(unsigned i=0;i<catalog->count;++i){
         const auto& file=catalog->layers[i];
+        if(file.issue!=FileIssue::None||file.kind==LayerKind::Unknown)continue;
         if(file.kind==LayerKind::Archive){
             const auto role=layer_rule(*rules,file.path).role;
             if(role!=SourceRole::VectorOverlay&&role!=SourceRole::RasterOverlay)continue;
@@ -88,9 +91,9 @@ bool work(const char*,const void* payload,size_t size){
             data->points=staging->points+staging->count;data->capacity=remaining<route_point_limit?remaining:route_point_limit;
             crash_stage(CrashLane::Storage,"Load overlay geometry");
             auto status=load_overlay(l.path,*data);
-            if(status!=GpxStatus::Ready){++staging->failed;if(status==GpxStatus::Limit)staging->truncated=true;continue;}
+            if(status!=GpxStatus::Ready){CALLISTO_LOG(ToolId::Map,Warning,MapFileSkipped,0,uint8_t(status==GpxStatus::Unavailable?FileIssue::Unavailable:status==GpxStatus::Limit?FileIssue::Unsupported:FileIssue::InvalidData));++staging->failed;if(status==GpxStatus::Limit)staging->truncated=true;continue;}
             if(data->line_count>overlay_line_budget-staging->line_count||data->waypoint_count>overlay_waypoint_budget-staging->waypoint_count){staging->truncated=true;continue;}
-            for(unsigned j=0;j<data->line_count;++j){auto entry=data->lines[j];entry.recorded=in_folder(l.path,track_data_root);entry.first+=staging->count;staging->lines[staging->line_count++]=entry;}
+            for(unsigned j=0;j<data->line_count;++j){auto entry=data->lines[j];entry.first+=staging->count;staging->lines[staging->line_count++]=entry;}
             for(unsigned j=0;j<data->waypoint_count;++j)staging->waypoints[staging->waypoint_count++]=data->waypoints[j];
             staging->count+=data->count;++staging->files;
         }
@@ -118,18 +121,19 @@ bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count)
     struct Draft {Scope scope;LayerRules rules;};
     auto* mem=storage_allocate(sizeof(Draft));if(!mem)return false;
     auto* draft=new(mem) Draft{};
-    bool success=load_map_settings(draft->scope,draft->rules);
+    bool success=load_map_settings(draft->scope,draft->rules);bool tiled_changed=false;
     // Remove default overrides first to leave space when swapping two choices.
     for(unsigned pass=0;success&&pass<2;++pass){
         for(unsigned i=0;i<count;++i){
             const auto& choice=published->choices[i];
             if(enabled[i]==choice.enabled||enabled[i]!=(pass==0))continue;
             auto rule=layer_rule(draft->rules,choice.path);
-            rule.enabled=enabled[i];
+            rule.enabled=enabled[i];tiled_changed|=choice.tiled;
             if(!set_layer_rule(draft->rules,rule)){success=false;break;}
         }
     }
     if(success)success=save_map_settings(draft->scope,draft->rules);
+    if(success&&tiled_changed)refresh_scope_index_rules(draft->scope,draft->rules);
     std::free(draft);return success;
 }
 bool overlay_request(uint32_t gen){

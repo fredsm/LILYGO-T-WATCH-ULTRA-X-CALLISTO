@@ -5,6 +5,8 @@
 #include "crash_history.h"
 #include "fault_recovery.h"
 #include "map_geometry.h"
+#include "data_format.h"
+#include "diagnostic_log.h"
 #include <SD.h>
 #include <algorithm>
 #include <atomic>
@@ -69,24 +71,29 @@ bool files_before(const char* before,Files& out){
 Result read_month(const char* name,Month& m){
     m.count=0;m.next=1;char path[96];if(!full_path(name,path))return Result::Invalid;
     std::string data;auto r=secure_storage::read_car_history(path,data);if(r!=Result::Ok)return r;
+    if(data_format::identify(data.data(),data.size())!=data_format::Type::CarHistory){wipe(data);return Result::Invalid;}
     size_t pos=0;bool header=false;uint32_t last=0;
     while(pos<data.size()){
         size_t end=data.find('\n',pos);if(end==std::string::npos){r=Result::Invalid;break;}
         size_t len=end-pos;if(!len||len>=128||std::memchr(data.data()+pos,0,len)){r=Result::Invalid;break;}
         char line[128];memcpy(line,data.data()+pos,len);line[len]=0;pos=end+1;
-        if(!header){unsigned next=0;char extra;if(sscanf(line,"#CLH1,%u%c",&next,&extra)!=1||!next){r=Result::Invalid;break;}m.next=next;header=true;continue;}
+        if(!header){uint32_t next=0;const char* fields=line+sizeof(data_format::car_header)-1;if(!data_format::uint_field(fields,next,0)||!next){r=Result::Invalid;break;}m.next=next;header=true;continue;}
         if(m.count==rows_per_file){r=Result::Limit;break;}
-        Entry e;unsigned id=0,source=0;long long when=0;int name_pos=0;
-        if(sscanf(line,"%u,%lld,%lf,%lf,%f,%u,%n",&id,&when,&e.lat,&e.lon,&e.accuracy,&source,&name_pos)!=6||name_pos<=0||source>3||id<=last||id>=m.next||!name_ok(line+name_pos)){r=Result::Invalid;break;}
-        e.id=id;e.time=when;e.source=Source(source);strcpy(e.file,name);strcpy(e.name,line+name_pos);
-        if(!point_ok(e)){r=Result::Invalid;break;}auto projected=map_geometry::project({e.lat,e.lon},0);e.x0=projected.x;e.y0=projected.y;last=id;m.entries[m.count++]=e;
+        Entry e;uint32_t id=0,source=0;uint64_t when=0;const char* fields=line;
+        if(!data_format::uint_field(fields,id,',')||id<=last||id>=m.next||!digit(*fields)){r=Result::Invalid;break;}
+        while(digit(*fields)){unsigned d=unsigned(*fields++-'0');if(when>(uint64_t(INT64_MAX)-d)/10){r=Result::Invalid;break;}when=when*10+d;}
+        if(r!=Result::Ok||*fields++!=','){r=Result::Invalid;break;}
+        int used=0;if(sscanf(fields,"%lf,%lf,%f,%n",&e.lat,&e.lon,&e.accuracy,&used)!=3||used<=0){r=Result::Invalid;break;}
+        fields+=used;if(!data_format::uint_field(fields,source,',')||source>3||!name_ok(fields)){r=Result::Invalid;break;}
+        e.id=id;e.time=static_cast<int64_t>(when);e.source=Source(source);strcpy(e.file,name);strcpy(e.name,fields);
+        if(!point_ok(e)){r=Result::Invalid;break;}auto projected=map_geometry::project({e.lat,e.lon},0);e.x0=projected.x;e.y0=projected.y;time_t local_when=static_cast<time_t>(e.time);struct tm date{};if(e.time>0&&localtime_r(&local_when,&date))strftime(e.date,sizeof(e.date),"%m/%d/%y",&date);last=id;m.entries[m.count++]=e;
     }
     wipe(data);if(!header&&r==Result::Ok)r=Result::Invalid;return r;
 }
 Result write_month(const char* name,const Month& m){
     char path[96],line[128];if(!full_path(name,path))return Result::Invalid;
-    snprintf(line,sizeof(line),"#CLH1,%u\n",unsigned(m.next));std::string data(line);
-    data.reserve(m.count*96+20);
+    snprintf(line,sizeof(line),"%s%u\n",data_format::car_header,unsigned(m.next));std::string data(line);
+    data.reserve(m.count*96+48);
     for(unsigned i=0;i<m.count;++i){const auto& e=m.entries[i];int n=snprintf(line,sizeof(line),"%u,%lld,%.7f,%.7f,%.2f,%u,%s\n",unsigned(e.id),static_cast<long long>(e.time),e.lat,e.lon,e.accuracy,unsigned(e.source),e.name);if(n<=0||size_t(n)>=sizeof(line)){wipe(data);return Result::Invalid;}data.append(line,n);}
     auto r=secure_storage::write_car_history(path,data.data(),data.size());wipe(data);return r;
 }
@@ -147,8 +154,11 @@ bool read_work(const char*,const void* payload,size_t size){
     auto* m=month_alloc();auto* file_mem=storage_allocate(sizeof(Files));auto* files=file_mem?new(file_mem) Files{}:nullptr;View result;unsigned cap=j.limit;
     result.entries=static_cast<Entry*>(storage_allocate(cap*sizeof(Entry)));
     if(!m||!files||!result.entries){month_free(m);std::free(files);release(result,cap);return false;}
+    auto* rules=j.all?nullptr:static_cast<maps::LayerRules*>(storage_allocate(sizeof(maps::LayerRules)));
+    if(!j.all&&!rules){month_free(m);std::free(files);release(result,cap);return false;}
+    if(rules){new(rules) maps::LayerRules{};maps::load_layer_rules(*rules);}
     bool root=j.all||maps::collection_selected(j.scope,maps::car_history_root);unsigned skip=j.offset;bool ok=true;
-    auto read=[&](const char* name){if(!read_current(j)){ok=false;return;}auto r=read_month(name,*m);if(r!=Result::Ok){if(r!=Result::Missing)result.partial=true;return;}
+    auto read=[&](const char* name){if(!read_current(j)){ok=false;return;}if(rules){char path[96];if(!full_path(name,path)||!maps::layer_rule(*rules,path).enabled)return;}auto r=read_month(name,*m);if(r!=Result::Ok){if(r!=Result::Missing){result.partial=true;if(!j.all)CALLISTO_LOG(ToolId::Map,Warning,MapFileSkipped,0,uint8_t(r==Result::Invalid?maps::FileIssue::InvalidData:maps::FileIssue::Unavailable));}return;}
         for(unsigned i=m->count;i>0;--i){if(skip){--skip;continue;}if(result.count==cap){result.more=true;break;}new(result.entries+result.count++) Entry(m->entries[i-1]);}
     };
     if(root){char before[filename_capacity]{};for(unsigned batch=0;batch<max_read_batches&&ok&&!result.more;++batch){if(!read_current(j)||!files_before(before,*files)){ok=false;break;}for(unsigned i=0;i<files->count&&ok&&!result.more;++i)read(files->names[i]);if(!files->more||!files->count)break;strcpy(before,files->names[files->count-1]);if(batch+1==max_read_batches)result.partial=true;}}
@@ -157,12 +167,15 @@ bool read_work(const char*,const void* payload,size_t size){
         for(unsigned i=0;i<maps::collection_count(j.scope);++i){const char* path=maps::collection_path(j.scope,i);if(valid_path(path))selected[count++]=strrchr(path,'/')+1;}
         std::sort(selected,selected+count,[](const char* a,const char* b){return order(a,b)>0;});for(unsigned i=0;i<count&&ok&&!result.more;++i)read(selected[i]);
     }
-    month_free(m);std::free(files);
+    month_free(m);std::free(files);std::free(rules);
     if(!ok||!read_current(j)){release(result,cap);return false;}
     std::lock_guard<std::mutex> guard(view_lock);if(token.load()!=j.token){release(result,cap);return false;}staging=result;staging_capacity=cap;return true;
 }
 void read_complete(bool ok){std::lock_guard<std::mutex> guard(view_lock);pending=false;if(running_token!=token.load()){release(staging,staging_capacity);return;}
     if(ok&&current(view_epoch,view_media)){published=staging;published_capacity=staging_capacity;staging=View{};staging_capacity=0;state=Status::Ready;}else{release(staging,staging_capacity);state=Status::Failed;}}
+}
+vault::Result inspect_file(const char* path){
+    if(!valid_path(path))return Result::Invalid;auto* month=month_alloc();if(!month)return Result::Limit;auto r=read_month(strrchr(path,'/')+1,*month);month_free(month);return r;
 }
 bool valid_path(const char* path){if(!path)return false;size_t n=strlen(maps::car_history_root);return !strncmp(path,maps::car_history_root,n)&&path[n]=='/'&&filename(path+n+1);}
 bool list_folders(unsigned page,maps::FolderPage& out){out.count=0;out.more=false;if(!enabled()||page>=max_batches)return false;

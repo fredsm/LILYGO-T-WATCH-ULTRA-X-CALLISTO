@@ -1,4 +1,5 @@
 #include "crash_history.h"
+#include "diagnostic_log.h"
 #include "map_library_index.h"
 #include "map_archive.h"
 #include "pmtiles_reader.h"
@@ -13,7 +14,7 @@
 #include <initializer_list>
 namespace maps {
 namespace {
-constexpr uint32_t magic=0x4d4c4331,version=3;
+constexpr uint32_t magic=0x4d4c4331,version=4;
 struct Header{uint32_t magic,version,record_size,count,flags,checksum;};
 uint32_t hash(uint32_t h,const void* data,size_t size){
     auto* p=static_cast<const uint8_t*>(data);while(size--)h=(h^*p++)*16777619u;return h;
@@ -21,9 +22,9 @@ uint32_t hash(uint32_t h,const void* data,size_t size){
 bool directory(const char* p){if(SD.exists(p))return true;return SD.mkdir(p);}
 bool valid(const LibraryEntry& e){
     const auto& p=e.pack;
-    if(!std::memchr(p.path,0,sizeof(p.path))||!map_data_path(p.path)||unsigned(e.kind)>unsigned(LayerKind::KML)||unsigned(e.status)>unsigned(LibraryStatus::Overlay))return false;
-    if(e.kind==LayerKind::Archive&&!valid_archive_path(p.path))return false;
-    if(e.status==LibraryStatus::Compatible&&(e.kind!=LayerKind::Archive||(p.tile_type!=1&&p.tile_type!=2)||p.min_zoom>p.max_zoom||p.max_zoom>max_zoom))return false;
+    if(!std::memchr(p.path,0,sizeof(p.path))||!map_data_path(p.path)||unsigned(e.kind)>unsigned(LayerKind::Unknown)||unsigned(e.status)>unsigned(LibraryStatus::Overlay)||unsigned(e.issue)>unsigned(FileIssue::Unsupported))return false;
+    if(e.kind==LayerKind::Archive&&!valid_archive_read_path(p.path))return false;
+    if(e.status==LibraryStatus::Compatible&&(e.issue!=FileIssue::None||e.kind!=LayerKind::Archive||(p.tile_type!=1&&p.tile_type!=2)||p.min_zoom>p.max_zoom||p.max_zoom>max_zoom))return false;
     return std::isfinite(p.west)&&std::isfinite(p.east)&&std::isfinite(p.south)&&std::isfinite(p.north)&&std::isfinite(p.area)&&std::isfinite(p.center_lat)&&std::isfinite(p.center_lon);
 }
 // Ordinary file identity uses length and small head/tail samples. A changed
@@ -41,17 +42,20 @@ bool file_identity(const char* path,uint32_t& identity){
 }
 void inspect(const ScopedLayer& layer,LibraryEntry& e){
     e=LibraryEntry{};std::snprintf(e.pack.path,sizeof(e.pack.path),"%s",layer.path);e.kind=layer.kind;
+    if(layer.issue!=FileIssue::None){e.issue=layer.issue;e.status=LibraryStatus::Unsupported;return;}
+    auto skipped=[&](FileIssue issue){e.issue=issue;CALLISTO_LOG(ToolId::Map,Warning,MapFileSkipped,0,uint8_t(issue));};
     if(layer.kind!=LayerKind::Archive){
-        auto f=SD.open(layer.path,FILE_READ);if(!f)return;
+        auto f=SD.open(layer.path,FILE_READ);if(!f){skipped(FileIssue::Unavailable);return;}
         e.bytes=f.size();uint8_t sample[128];auto n=f.read(sample,sizeof(sample));f.close();
         e.fingerprint=hash(hash(2166136261u,&e.bytes,sizeof(e.bytes)),sample,n>sizeof(sample)?0:n);
+        if(n!=std::min<uint64_t>(e.bytes,sizeof(sample))){skipped(FileIssue::Unavailable);return;}
         e.status=LibraryStatus::Overlay;return;
     }
-    Archive a;if(!a.open_path(layer.path))return;
+    Archive a;if(!a.open_path(layer.path)){skipped(FileIssue::InvalidData);return;}
     e.bytes=a.size();e.parts=a.part_count();uint8_t raw[pmtiles::header_bytes];pmtiles::Header h;
-    if(!a.read(0,raw,sizeof(raw)))return;
+    if(!a.read(0,raw,sizeof(raw))){skipped(FileIssue::Unavailable);return;}
     e.fingerprint=hash(hash(2166136261u,&e.bytes,sizeof(e.bytes)),raw,sizeof(raw));
-    if(!pmtiles::parse_header(raw,sizeof(raw),a.size(),h))return;
+    if(!pmtiles::parse_header(raw,sizeof(raw),a.size(),h)){skipped(FileIssue::InvalidData);return;}
     auto& p=e.pack;p.tile_type=h.tile_type;p.min_zoom=h.min_zoom;p.max_zoom=std::min<int>(h.max_zoom,max_zoom);
     e.internal_compression=h.internal_compression;e.tile_compression=h.tile_compression;
     p.west=h.west;p.east=h.east;p.south=h.south;p.north=h.north;p.bounded=h.has_bounds;
@@ -59,6 +63,7 @@ void inspect(const ScopedLayer& layer,LibraryEntry& e){
     p.center_lat=h.center_lat;p.center_lon=h.center_lon;
     p.has_center=h.center_lat>=-map_geometry::max_lat&&h.center_lat<=map_geometry::max_lat&&h.center_lon>=-180&&h.center_lon<=180;
     e.status=(h.tile_type==1||h.tile_type==2)&&(h.internal_compression==1||h.internal_compression==2)&&(h.tile_compression==1||h.tile_compression==2)&&h.min_zoom<=max_zoom?LibraryStatus::Compatible:LibraryStatus::Unsupported;
+    if(e.status==LibraryStatus::Unsupported)skipped(FileIssue::Unsupported);
 }
 }
 bool possible_duplicate(const LibraryEntry& a,const LibraryEntry& b){
@@ -119,7 +124,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
                 auto* it=std::lower_bound(previous->entries,end,layer.path,[](const LibraryEntry& a,const char* p){return std::strcmp(a.pack.path,p)<0;});
                 if(it!=end&&!std::strcmp(it->pack.path,layer.path))old=it;
             }
-            if(!force&&ordinary&&old&&old->identity==identity&&old->kind==layer.kind&&old->status!=LibraryStatus::Unreadable&&old->parts<=1){
+            if(!force&&layer.issue==FileIssue::None&&ordinary&&old&&old->identity==identity&&old->kind==layer.kind&&old->status!=LibraryStatus::Unreadable&&old->parts<=1){
                 e=*old;++result.reused;
             }else{inspect(layer,e);e.identity=ordinary?identity:0;++result.inspected;}
         }
@@ -133,7 +138,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
             if(selected_scope){
                 bool included=false;
                 for(unsigned k=0;k<collection_count(*selected_scope);++k)
-                    if(in_folder(previous->entries[i].pack.path,collection_path(*selected_scope,k))){included=true;break;}
+                    if(collection_path_covers(collection_path(*selected_scope,k),previous->entries[i].pack.path)){included=true;break;}
                 if(!included)continue;
             }
             auto* end=out.entries+out.count;auto* found=std::lower_bound(out.entries,end,previous->entries[i].pack.path,[](const LibraryEntry& a,const char* p){return std::strcmp(a.pack.path,p)<0;});
@@ -154,7 +159,7 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
         for(unsigned i=0;i<previous->count;++i){
             bool selected=false;
             for(unsigned j=0;j<collection_count(*selected_scope);++j)
-                if(in_folder(previous->entries[i].pack.path,collection_path(*selected_scope,j))){selected=true;break;}
+                if(collection_path_covers(collection_path(*selected_scope,j),previous->entries[i].pack.path)){selected=true;break;}
             if(!selected)previous->entries[kept++]=previous->entries[i];
         }
         if(kept+out.count<=library_limit){
@@ -167,6 +172,6 @@ bool refresh_library_index(LibraryIndex& out,bool force,LibraryRefreshStats* sta
                 result.cache_written=write_library_index(*previous);
         }
     }
-    std::free(previous);result.duration_ms=millis()-start;if(stats)*stats=result;return true;
+    std::free(previous);result.duration_ms=millis()-start;if(stats)*stats=result;return !selected_scope||complete;
 }
 }

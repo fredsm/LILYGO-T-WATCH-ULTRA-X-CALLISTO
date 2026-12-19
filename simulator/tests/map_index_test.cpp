@@ -17,8 +17,15 @@ int main(){
     Scope s;clear_collections(s);CHECK(set_collection(s,"/maps/mapsdata/NC",true));
     CHECK(build_active_index(s,&rules,restored,active)&&active.count==2);
     auto rule=layer_rule(rules,lib.entries[0].pack.path);rule.enabled=false;CHECK(set_layer_rule(rules,rule));
-    CHECK(build_active_index(s,&rules,restored,active)&&active.count==1);
-    CHECK(set_collection(s,"/maps/mapsdata/World",true));CHECK(build_active_index(s,&rules,restored,active)&&active.count==2);
+    apply_spatial_rules(active,s,&rules);
+    CHECK(active.count==2&&!pack_eligible(active,0)&&pack_eligible(active,1));
+    unsigned ranked[3];CHECK(rank_candidates(active,s,{6,0,0},ranked,3)==1&&ranked[0]==1);
+    rule.enabled=true;rule.min_zoom=8;CHECK(set_layer_rule(rules,rule));apply_spatial_rules(active,s,&rules);
+    CHECK(zoom_candidate_count(active,6)==1&&zoom_candidate_count(active,8)==2);
+    rule.min_zoom=0;CHECK(set_layer_rule(rules,rule));apply_spatial_rules(active,s,&rules);
+    CHECK(zoom_candidate_count(active,6)==2);
+    rule.enabled=false;CHECK(set_layer_rule(rules,rule));apply_spatial_rules(active,s,&rules);
+    CHECK(set_collection(s,"/maps/mapsdata/World",true));CHECK(build_active_index(s,&rules,restored,active)&&active.count==3&&zoom_candidate_count(active,6)==2);
     clear_collections(s);CHECK(build_active_index(s,&rules,restored,active)&&!active.count);
     CHECK(!SD.exists("/maps/index/active.bin"));
     // Three independently indexed archives, no gap at either zoom transition.
@@ -72,7 +79,15 @@ int main(){
     CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&stats.inspected==1);
     CHECK(SD.remove("/maps/mapsdata/NC/new.gpx"));
     CHECK(refresh_library_index(lib,false,&stats)&&stats.removed==1&&lib.count==0);
-    active.count=3;
+    // A directly selected file can disappear; preserve scope, prune its row.
+    Scope gone;clear_collections(gone);CHECK(set_collection(gone,"/maps/mapsdata/NC/removed.gpx",true));
+    auto disposable=SD.open("/maps/mapsdata/NC/removed.gpx",FILE_WRITE);CHECK(disposable);disposable.print("<gpx/>");disposable.close();
+    CHECK(refresh_library_index(lib,false,&stats,&gone)&&lib.count==1);
+    CHECK(SD.remove("/maps/mapsdata/NC/removed.gpx"));
+    CHECK(refresh_library_index(lib,false,&stats,&gone)&&lib.count==0&&stats.removed==1&&stats.cache_written);
+    CHECK(read_library_index(restored)&&restored.count==0);
+    CHECK(refresh_library_index(lib,false,&stats,&gone)&&!stats.removed&&!stats.cache_written);
+    active.count=3;active.rules_applied=false;
     for(unsigned i=0;i<3;++i){active.packs[i]=SpatialPack{};active.packs[i].tile_type=1;active.packs[i].min_zoom=i*5;active.packs[i].max_zoom=i*5+8;}
     s.basemap=BasemapPreference::Vector;active.buckets_ready=false;
     unsigned slow[3],fast[3];auto n=rank_candidates(active,s,{6,1,1},slow,3);

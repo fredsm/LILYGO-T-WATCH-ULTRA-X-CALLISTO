@@ -175,10 +175,14 @@ int main(){
  {auto f=SD.open("/gps_waypoints.csv",FILE_WRITE);CHECK(f);f.print("Legacy mark,35.1000000,-80.2000000\n");f.close();}
  gps_tools_show();CHECK(click("Waypoints"));CHECK(gps_manager_has_owner(GpsClient::Waypoints));
  auto find_ta=[](auto&& self,lv_obj_t* o)->lv_obj_t*{if(lv_obj_check_type(o,&lv_textarea_class))return o;for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=self(self,lv_obj_get_child(o,i)))return v;return nullptr;};
- auto* waypoint=find_ta(find_ta,lv_screen_active());CHECK(waypoint);lv_textarea_set_text(waypoint,"Parking test");CHECK(click("Save current"));CHECK(SD.exists("/maps/mapsdata/Waypoints/Default.csv")&&!SD.exists("/gps_waypoints.csv"));
+ auto* waypoint=find_ta(find_ta,lv_screen_active());CHECK(waypoint);lv_textarea_set_text(waypoint,"Parking test");CHECK(click("Save current"));CHECK(SD.exists("/maps/mapsdata/Waypoints/Default.csv")&&SD.exists("/gps_waypoints.csv"));
  // Group files are independent; suggestions are non-mutating and counters survive reload/deletion.
  CHECK(waypoints::create("Trail test")==vault::Result::Ok);
  auto* wg=waypoints::allocate();CHECK(wg);char suggested[25];
+ {auto f=SD.open("/maps/mapsdata/Waypoints/Bad.csv",FILE_WRITE);CHECK(f);f.print("001,35,-80\n");f.close();}
+ CHECK(waypoints::read("Bad",*wg)==vault::Result::Invalid&&wg->count==0);
+ {auto f=SD.open("/maps/mapsdata/Waypoints/Bad.csv",FILE_WRITE);CHECK(f);f.print("#CALLISTO,CAR_HISTORY,1,1\n");f.close();}
+ CHECK(waypoints::read("Bad",*wg)==vault::Result::Invalid&&wg->count==0);CHECK(SD.remove("/maps/mapsdata/Waypoints/Bad.csv"));
  CHECK(waypoints::read("Trail test",*wg)==vault::Result::Ok);waypoints::suggest(*wg,false,suggested);CHECK(!strcmp(suggested,"001"));
  waypoints::suggest(*wg,false,suggested);CHECK(!strcmp(suggested,"001"));
  CHECK(waypoints::add("Trail test","001",35,-80,false)==vault::Result::Ok);

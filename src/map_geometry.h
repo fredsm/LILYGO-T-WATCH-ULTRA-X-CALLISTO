@@ -95,6 +95,24 @@ inline bool clip_wrapped(Point& a,Point& b,int zoom,double width,double height){
     }
     return false;
 }
+// Screen-space dot spacing across consecutive segments, including subpixel
+// samples. Clip before emitting so even world-spanning paths have bounded cost.
+// phase is distance to the next dot; reset it at a real data segment break.
+template<class Sink> inline void dotted_segment(Point a,Point b,int zoom,int width,int height,double spacing,double& phase,unsigned& budget,Sink sink){
+    if(!budget||spacing<=0||width<=0||height<=0)return;
+    const double world=world_size(zoom);
+    if(b.x-a.x>world/2)b.x-=world;else if(b.x-a.x<-world/2)b.x+=world;
+    const double dx=b.x-a.x,dy=b.y-a.y,len=std::hypot(dx,dy);
+    if(!std::isfinite(len)||len<1e-9)return;
+    for(int shift=-1;shift<=1&&budget;++shift){
+        Point start{a.x+shift*world,a.y},end{b.x+shift*world,b.y},c=start,d=end;
+        if(!clip(c,d,width,height))continue;
+        const double lo=std::hypot(c.x-start.x,c.y-start.y),hi=std::hypot(d.x-start.x,d.y-start.y);
+        double pos=phase;if(pos<lo)pos+=std::ceil((lo-pos)/spacing)*spacing;
+        for(;pos<=hi&&pos<len&&budget;pos+=spacing){sink(Point{start.x+dx*pos/len,start.y+dy*pos/len});--budget;}
+    }
+    phase=std::fmod(phase-len,spacing);if(phase<0)phase+=spacing;
+}
 inline const char* cardinal(double bearing){
     static const char* const names[]={"N","NE","E","SE","S","SW","W","NW"};
     return names[int(std::floor((wrap_lon(bearing)+360+22.5)/45.0))%8];
