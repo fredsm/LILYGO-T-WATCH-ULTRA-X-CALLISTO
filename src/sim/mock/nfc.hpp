@@ -53,20 +53,36 @@ struct ndefConstBuffer8 {const uint8_t* buffer;uint8_t length;};
 enum {NDEF_TYPE_RTD_TEXT,NDEF_TYPE_RTD_URI,NDEF_TYPE_MEDIA_WIFI,NDEF_TYPE_RTD_AAR};
 enum {NDEF_URI_PREFIX_NONE,NDEF_URI_PREFIX_HTTP_WWW,NDEF_URI_PREFIX_HTTPS_WWW,NDEF_URI_PREFIX_HTTP,NDEF_URI_PREFIX_HTTPS,NDEF_URI_PREFIX_TEL};
 constexpr int TEXT_ENCODING_UTF8=0;
-struct ndefInfo {};
+enum {NDEF_STATE_INVALID,NDEF_STATE_INITIALIZED,NDEF_STATE_READWRITE,NDEF_STATE_READONLY};
+struct ndefInfo {uint32_t areaLen=0,areaAvalableSpaceLen=0,messageLen=0;int state=NDEF_STATE_READWRITE;};
 struct ndefType {int id=NDEF_TYPE_RTD_TEXT;std::string value="SIM NFC tag";int prefix=0;};
 struct ndefRecord {ndefType type;};
 struct ndefMessage {ndefRecord record;bool has_record=false;};
 struct ndefTypeWifi {ndefConstBuffer bufNetworkSSID,bufNetworkKey;};
 inline ndefType sim_ndef;
+// Binary override for malformed and multiple-record fixtures. Default mock
+// encodes the same on-wire Text/URI records as the firmware reader expects.
+inline std::string sim_ndef_raw_override;
+inline std::string sim_ndef_bytes(){
+    if(!sim_ndef_raw_override.empty())return sim_ndef_raw_override;
+    const bool text=sim_ndef.id==NDEF_TYPE_RTD_TEXT;
+    std::string payload;
+    if(text)payload=std::string("\2en",3);
+    else payload+=char(sim_ndef.prefix);
+    payload+=sim_ndef.value;
+    std::string raw;
+    raw+=char(payload.size()<=255?0xd1:0xc1);raw+=char(1);
+    if(payload.size()>255){raw+=char(0);raw+=char(0);raw+=char(payload.size()>>8);}
+    raw+=char(payload.size());raw+=text?'T':'U';raw+=payload;return raw;
+}
 inline ndefRecord* ndefMessageGetFirstRecord(ndefMessage* m){return m->has_record?&m->record:nullptr;}
 inline ndefRecord* ndefMessageGetNextRecord(ndefRecord*){return nullptr;}
 class NdefClass {
 public:
  explicit NdefClass(SimNfc*){}
  int ndefPollerContextInitialization(rfalNfcDevice*){return 0;}
- int ndefPollerNdefDetect(ndefInfo*){return 0;}
- int ndefPollerReadRawMessage(uint8_t* out,uint32_t size,uint32_t* actual){*actual=std::min(size,uint32_t(sim_ndef.value.size()));std::memcpy(out,sim_ndef.value.data(),*actual);return 0;}
+ int ndefPollerNdefDetect(ndefInfo* info){info->areaLen=504;info->areaAvalableSpaceLen=504;info->messageLen=uint32_t(sim_ndef_bytes().size());info->state=NDEF_STATE_READWRITE;return 0;}
+ int ndefPollerReadRawMessage(uint8_t* out,uint32_t size,uint32_t* actual){auto raw=sim_ndef_bytes();if(raw.size()>size)return 1;*actual=uint32_t(raw.size());std::memcpy(out,raw.data(),*actual);return 0;}
  int ndefMessageDecode(ndefConstBuffer*,ndefMessage* m){m->record.type=sim_ndef;m->has_record=true;return 0;}
  int ndefRecordToType(ndefRecord* r,ndefType* t){*t=r->type;return 0;}
  int ndefGetRtdText(ndefType* t,uint8_t* enc,ndefConstBuffer8* lang,ndefConstBuffer* text){*enc=0;*lang={(const uint8_t*)"en",2};*text={(const uint8_t*)t->value.data(),uint32_t(t->value.size())};return 0;}

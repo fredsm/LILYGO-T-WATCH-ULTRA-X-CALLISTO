@@ -66,3 +66,48 @@ Power pause/resume and Off cancellation, and test writer and memory separately.
 Check folder/shortcut Back, disabled tools, existing Vault grants and Panel
 capture rejection. The simulator tests discovery masks and result routing;
 physical radio interoperability remains unverified.
+
+## NFC-A to NFC-O resource acceptance gate
+
+Baseline: 8b10893 (NFC tool reorganization). The plan is conditional on no
+idle resource regression. Do not add an NFC worker, background scan, periodic
+diagnostic timer, always-on controller, boot-time profile scan, or resident
+data cache. Preserve Auto/On/Off, Smart Power and the UI task's SPI/PMU
+ownership. Compare real hardware current, light-sleep counters, idle NFC
+allocation and UI stack headroom against this baseline before accepting the
+remaining phases. Flash code will grow with features; idle RAM and radio duty
+cycle must not grow merely because a feature is installed. Active operations
+must have a bounded budget, release it on exit, and reject work on pressure.
+
+### NFC-A/B/C foundation
+
+- Reader and Writer share one owner-checked RFAL discovery helper. Card Info
+  remains a cheap identification-only operation; no extra capacity-probe
+  transaction is added. NDEF Read reports the area length and access state
+  from the detection already required by RFAL. Chip family labels remain
+  advisory, not proofs of identity or authentication.
+- Driver assessment (installed pinned RFAL source): poll A/B/F/V; NDEF
+  dispatch for Type 2/3/4/5; no supported Type 1 NDEF dispatch or physical
+  listen mode. Writer remains NFC-A and memory remains Type 2. Actual
+  interoperability and access rights depend on the card and hardware.
+- One complete NDEF message, up to 512 bytes and 32 non-chunked records.
+  The pure codec walks borrowed views with no heap, recursion or record pool;
+  it validates the complete message before calling the visitor. Oversized,
+  truncated, inconsistent, chunked or malformed messages fail closed.
+  Generic caller-buffer encoding is available for the later Writer stage.
+  Read displays UTF-8 Text and URI data; MIME/external/unknown records are
+  reported as metadata only. No execution or automatic persistence.
+- No additional request allocation: NDEF uses the existing Type 2 memory
+  buffer as temporary scratch, wipes it before completion, and does not
+  publish it as a memory snapshot. The result occupies at most 2056 bytes,
+  as before; record count uses prior alignment padding. Saved Tags remains
+  a single-record profile store and rejects multi-record imports explicitly.
+- No expanded writing, automatic formatting, credentials, persistent card
+  library, Panel endpoints, or low-power controller experiment in this batch.
+
+Phase acceptance: native codec fixtures test short/long records, multi-record
+flags, truncation, lengths/count bounds and valid URI prefixes. Simulator
+reader fixtures verify successful read, rejection, scratch clearing,
+ownership release and NFC PSRAM baseline restoration. On watch, check A/B/F/V
+discovery on owned tags, NDEF access reporting for empty/read-only/writable
+tags and repeated read/cancel cycles; no idle scan or NFC rail regression.

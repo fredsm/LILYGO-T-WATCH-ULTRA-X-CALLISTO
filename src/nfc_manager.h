@@ -24,9 +24,11 @@ struct NfcReadResult {
     uint16_t payload_length = 0;
     uint8_t payload[512] = {}; // exact bytes of first supported record
     bool payload_complete = false;
+    uint8_t record_count = 0; // occupies prior alignment padding
     uint16_t memory_length = 0;
     uint8_t memory[1008] = {}; // Type 2 user data only, starting at page 4
 };
+static_assert(sizeof(NfcReadResult)<=2056,"NFC request budget must not grow");
 // Advisory identification; SAK is not proof of a particular chip or identity.
 const char* nfc_card_family(const NfcReadResult& result);
 // Explicit one-shot read. 0 means busy/disabled/invalid. Bounded timeout,

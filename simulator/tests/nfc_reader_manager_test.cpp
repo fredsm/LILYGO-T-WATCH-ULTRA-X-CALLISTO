@@ -41,9 +41,24 @@ int main(){
     CHECK(!nfc_reader_take(id+1,r));
     CHECK(nfc_reader_take(id,r)&&r.uid_length==4&&r.payload_kind==NfcPayloadKind::Text&&r.payload_complete);
     CHECK(r.payload_length==11&&!memcmp(r.payload,"SIM NFC tag",11));
+    CHECK(r.record_count==1&&r.memory_length==0);
+    for(auto byte:r.memory)CHECK(byte==0);
     CHECK(!nfc_reader_take(id,r));
     CHECK(r.technology==NfcTechnology::A);
     CHECK(NFCReader.discovery_mask==15);
+    const uint8_t multi[]={0x91,1,4,'T',2,'e','n','x',0x51,1,2,'U',4,'a'};
+    sim_ndef_raw_override.assign((const char*)multi,sizeof(multi));
+    id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&r.record_count==2&&r.payload_length==1);
+    CHECK(strstr(r.text,"https://a"));
+    for(auto byte:r.memory)CHECK(byte==0);
+    sim_ndef_raw_override.pop_back();
+    id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Error&&!r.payload_complete&&!r.record_count);
+    sim_ndef_raw_override.assign(513,'x');
+    id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Unsupported&&!r.payload_complete);
+    sim_ndef_raw_override.clear();
     for(auto tech:{RFAL_NFC_LISTEN_TYPE_NFCB,RFAL_NFC_LISTEN_TYPE_NFCF,RFAL_NFC_LISTEN_TYPE_NFCV}){
         NFCReader.device.type=tech;id=nfc_reader_request(NfcReadMode::CardInfo);CHECK(id);nfc_reader_tick();
         CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&!r.nfca&&r.technology!=NfcTechnology::Unknown);

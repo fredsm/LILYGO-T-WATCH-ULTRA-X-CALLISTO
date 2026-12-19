@@ -106,7 +106,7 @@ bool nfc_profile_remove(unsigned slot){
     return persist(next.p);
 }
 bool nfc_profile_from_read(const NfcReadResult& read,NfcProfile& profile){
-    if(read.status!=NfcReadStatus::Ok||!read.payload_complete||!read.payload_length||read.payload_length>NFC_PROFILE_PAYLOAD_MAX||memchr(read.payload,0,read.payload_length))return false;
+    if(read.status!=NfcReadStatus::Ok||read.record_count>1||!read.payload_complete||!read.payload_length||read.payload_length>NFC_PROFILE_PAYLOAD_MAX||memchr(read.payload,0,read.payload_length))return false;
     NfcProfile candidate=profile;candidate.kind=read.payload_kind;
     memcpy(candidate.payload,read.payload,read.payload_length);candidate.payload[read.payload_length]=0;
     if(!nfc_profile_valid(candidate))return false;

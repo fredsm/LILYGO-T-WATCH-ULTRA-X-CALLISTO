@@ -1,4 +1,6 @@
 #include "nfc_manager.h"
+#include "nfc_polling.h"
+#include "nfc_ndef.h"
 #include "memory_manager.h"
 #include <new>
 #include "nfc_emulator.h"
@@ -60,50 +62,54 @@ void append(const char* fmt, ...) {
     vsnprintf(result->text+n, sizeof(result->text)-n, fmt, args);
     va_end(args);
 }
-void payload(NfcPayloadKind kind,const ndefConstBuffer& a,const ndefConstBuffer& b) {
-    if(result->payload_kind!=NfcPayloadKind::None) return;
+void payload(NfcPayloadKind kind,const char* prefix,nfc_ndef::Bytes value) {
+    if(result->payload_kind!=NfcPayloadKind::None)return;
+    const size_t prefix_len=prefix?strlen(prefix):0;
+    if(prefix_len>sizeof(result->payload)||value.size>sizeof(result->payload)-prefix_len)return;
     result->payload_kind=kind;
-    if(a.length>sizeof(result->payload)||b.length>sizeof(result->payload)-a.length)return;
-    if((a.length&&!a.buffer)||(b.length&&!b.buffer))return;
-    if(a.length)memcpy(result->payload,a.buffer,a.length);
-    if(b.length)memcpy(result->payload+a.length,b.buffer,b.length);
-    result->payload_length=a.length+b.length;result->payload_complete=true;
+    if(prefix_len)memcpy(result->payload,prefix,prefix_len);
+    if(value.size)memcpy(result->payload+prefix_len,value.data,value.size);
+    result->payload_length=prefix_len+value.size;result->payload_complete=true;
 }
-int bounded(uint32_t n) { return n > 480 ? 480 : static_cast<int>(n); }
+void inspect_record(const nfc_ndef::Record& record,void*) {
+    ++result->record_count;
+    nfc_ndef::Bytes value;
+    const char* prefix=nullptr;
+    if(nfc_ndef::text(record,value)){
+        append("Text: %.*s\n",int(value.size),(const char*)value.data);
+        payload(NfcPayloadKind::Text,nullptr,value);
+    }else if(nfc_ndef::uri(record,prefix,value)){
+        append("URL: %s%.*s\n",prefix,int(value.size),(const char*)value.data);
+        payload(NfcPayloadKind::Uri,prefix,value);
+    }else if(record.tnf==2){
+        // MIME data can contain Wi-Fi credentials, contacts or binary data.
+        // Show only the type, never dump, execute or persist arbitrary bytes.
+        append("MIME: %.*s (%u bytes)\n",int(record.type.size),(const char*)record.type.data,unsigned(record.payload.size));
+    }else if(record.tnf==4){
+        append("External record (%u bytes)\n",unsigned(record.payload.size));
+    }else append("Record TNF %u (%u bytes, content omitted)\n",unsigned(record.tnf),unsigned(record.payload.size));
+}
 NfcReadStatus read_ndef(rfalNfcDevice* dev) {
     NdefClass ndef(&NFCReader);
-    ndefInfo info;
+    ndefInfo info={};
     if (ndef.ndefPollerContextInitialization(dev)!=ST_ERR_NONE ||
         ndef.ndefPollerNdefDetect(&info)!=ST_ERR_NONE) {
         append("No readable NDEF message");
         return NfcReadStatus::Unsupported;
     }
-    uint8_t raw[512] = {};
-    uint32_t actual = 0;
-    if (ndef.ndefPollerReadRawMessage(raw,sizeof(raw),&actual)!=ST_ERR_NONE || actual>sizeof(raw))
-        return NfcReadStatus::Error;
-    ndefMessage msg;
-    ndefConstBuffer buf={raw,actual};
-    if (ndef.ndefMessageDecode(&buf,&msg)!=ST_ERR_NONE) return NfcReadStatus::Error;
-    unsigned count=0;
-    for (ndefRecord* rec=ndefMessageGetFirstRecord(&msg); rec && count<32; rec=ndefMessageGetNextRecord(rec),++count) {
-        ndefType type;
-        if (ndef.ndefRecordToType(rec,&type)!=ST_ERR_NONE) continue;
-        if (type.id==NDEF_TYPE_RTD_TEXT) {
-            uint8_t enc=0; ndefConstBuffer8 lang={}; ndefConstBuffer value={};
-            if (ndef.ndefGetRtdText(&type,&enc,&lang,&value)==ST_ERR_NONE && value.buffer && enc==TEXT_ENCODING_UTF8) {
-                append("Text: %.*s\n",bounded(value.length),(const char*)value.buffer);
-                payload(NfcPayloadKind::Text,{},value);
-            }
-            else append("Text record (unsupported encoding)\n");
-        } else if (type.id==NDEF_TYPE_RTD_URI) {
-            ndefConstBuffer prefix={}, value={};
-            if (ndef.ndefGetRtdUri(&type,&prefix,&value)==ST_ERR_NONE && (!prefix.length||prefix.buffer) && value.buffer) {
-                append("URL: %.*s%.*s\n",bounded(prefix.length),prefix.buffer?(const char*)prefix.buffer:"",bounded(value.length),(const char*)value.buffer);
-                payload(NfcPayloadKind::Uri,prefix,value);
-            }
-        } else append("Record type %d (payload omitted)\n",(int)type.id);
-    }
+    append("NDEF area: %lu bytes | %s\n",(unsigned long)info.areaLen,
+        info.state==NDEF_STATE_READONLY?"Read-only":info.state==NDEF_STATE_READWRITE||info.state==NDEF_STATE_INITIALIZED?"Read/write":"Unknown access");
+    if(info.messageLen>nfc_ndef::MaxMessage){append("Message exceeds reader limit");return NfcReadStatus::Unsupported;}
+    if(info.state==NDEF_STATE_INITIALIZED){append("Empty formatted tag");return NfcReadStatus::Ok;}
+    // Reuse the already-allocated PSRAM Type 2 memory buffer while reading
+    // NDEF; these modes are mutually exclusive. Do not publish raw snapshots.
+    static_assert(nfc_ndef::MaxMessage<=sizeof(NfcReadResult::memory),"NDEF scratch budget");
+    uint32_t actual=0;
+    const auto rc=ndef.ndefPollerReadRawMessage(result->memory,nfc_ndef::MaxMessage,&actual);
+    const bool ok=rc==ST_ERR_NONE && actual==info.messageLen &&
+        nfc_ndef::walk({result->memory,actual},inspect_record,nullptr);
+    memset(result->memory,0,nfc_ndef::MaxMessage);
+    if(!ok){append("Invalid or unsupported NDEF message");return NfcReadStatus::Error;}
     return NfcReadStatus::Ok;
 }
 NfcReadStatus read_memory() {
@@ -203,13 +209,20 @@ void nfc_reader_stop_all() {
     if(owner==NfcOwner::Writer||owner==NfcOwner::Mifare)nfc_reader_release(owner);
     nfc_reader_set_powered(false);
 }
-static void discover(){
+bool nfc_classic_sak(uint8_t sak){return sak==8||sak==0x18||sak==9;}
+bool nfc_begin_poll(NfcOwner who,bool all,void (*callback)(rfalNfcState)){
+    if((who!=NfcOwner::Reader&&who!=NfcOwner::Writer)||(who==NfcOwner::Writer&&all)||
+       owner!=who||!callback||!nfc_reader_powered()||
+       !radio_mode_allows(RadioKind::Nfc)||radio_control_nfc_saving()||
+       radio_usb_spi_paused()||!spi_bus_ui_ready(SpiClient::Nfc))return false;
     rfalNfcDiscoverParam p={};
-    p.devLimit=1; p.techs2Find=RFAL_NFC_POLL_TECH_A;
-    if(mode!=NfcReadMode::Type2Memory){p.techs2Find|=RFAL_NFC_POLL_TECH_B|RFAL_NFC_POLL_TECH_F|RFAL_NFC_POLL_TECH_V;p.nfcfBR=RFAL_BR_212;}
-    p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;
-    p.notifyCb=notify; p.totalDuration=1000U;
-    if (NFCReader.rfalNfcDiscover(&p)!=ST_ERR_NONE) finish(NfcReadStatus::Error);
+    p.devLimit=1;p.techs2Find=RFAL_NFC_POLL_TECH_A;
+    if(all){p.techs2Find|=RFAL_NFC_POLL_TECH_B|RFAL_NFC_POLL_TECH_F|RFAL_NFC_POLL_TECH_V;p.nfcfBR=RFAL_BR_212;}
+    p.GBLen=RFAL_NFCDEP_GB_MAX_LEN;p.notifyCb=callback;p.totalDuration=1000U;
+    return NFCReader.rfalNfcDiscover(&p)==ST_ERR_NONE;
+}
+static void discover(){
+    if(!nfc_begin_poll(NfcOwner::Reader,mode!=NfcReadMode::Type2Memory,notify))finish(NfcReadStatus::Error);
 }
 void nfc_reader_resume(NfcRequest id){
     if(!paused || !id || id!=request || radio_control_nfc_saving())return;
@@ -298,7 +311,7 @@ void nfc_reader_tick() {
         result->atqa[0]=dev->dev.nfca.sensRes.anticollisionInfo;
         result->atqa[1]=dev->dev.nfca.sensRes.platformInfo;
     }
-    const bool classic=result->nfca&&(result->sak==8||result->sak==0x18||result->sak==9);
+    const bool classic=result->nfca&&nfc_classic_sak(result->sak);
     if(classic&&mode==NfcReadMode::Ndef){append("Protected Classic memory; NDEF access not supported");finish(NfcReadStatus::Unsupported);return;}
     auto state=mode==NfcReadMode::Ndef?read_ndef(dev):mode==NfcReadMode::Type2Memory?read_memory():NfcReadStatus::Ok;
     if(state!=NfcReadStatus::Pending)finish(state);

@@ -77,7 +77,7 @@ void service(){
     if(nfc_reader_status(pending)==NfcReadStatus::Pending)return;
     NfcReadResult r;bool ok=nfc_reader_take(pending,r);pending=0;
     auto p=current();if(!p.name[0])strcpy(p.name,"Imported NDEF");
-    if(!ok||!nfc_profile_from_read(r,p)){set_status("No supported complete NDEF text/URL");return;}
+    if(!ok||!nfc_profile_from_read(r,p)){set_status("Requires a single complete NDEF text/URL");return;}
     fill(p);set_status("Review content, then Save. No UID copied.");
 }
 void button(const char* t,lv_event_cb_t cb){

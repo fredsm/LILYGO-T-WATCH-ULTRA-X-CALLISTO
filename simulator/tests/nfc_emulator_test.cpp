@@ -45,6 +45,7 @@ int main(){
     auto id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();NfcReadResult r;
     CHECK(nfc_reader_take(id,r));NfcProfile imported=text;CHECK(nfc_profile_from_read(r,imported));
     CHECK(!strcmp(imported.payload,"SIM NFC tag")&&r.uid_length);
+    r.record_count=2;CHECK(!nfc_profile_from_read(r,imported));r.record_count=1;
     r.payload_complete=false;CHECK(!nfc_profile_from_read(r,imported));
     NfcType4 t;CHECK(t.load(text));CHECK(status(t,read_ndef,0x6986));
     CHECK(status(t,select_app,0x9000));CHECK(status(t,select_cc,0x9000));

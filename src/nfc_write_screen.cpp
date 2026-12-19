@@ -1,5 +1,6 @@
 #include "screen_owner.h"
 #include "nfc_reader_manager.h"
+#include "nfc_polling.h"
 #include "radio_manager.h"
 #include "radio_control.h"
 #include "tool_policy.h"
@@ -59,15 +60,7 @@ static void on_rfal_notify(rfalNfcState st)
 
 static bool start_discovery()
 {
-    rfalNfcDiscoverParam p;
-    memset(&p, 0, sizeof(p));
-    p.devLimit      = 1;
-    p.techs2Find    = RFAL_NFC_POLL_TECH_A;
-    p.GBLen         = RFAL_NFCDEP_GB_MAX_LEN;
-    p.notifyCb      = on_rfal_notify;
-    p.totalDuration = 1000U;
-    p.wakeupEnabled = false;
-    return NFCReader.rfalNfcDiscover(&p)==ST_ERR_NONE;
+    return nfc_begin_poll(NfcOwner::Writer,false,on_rfal_notify);
 }
 
 // Reflect the selected record type: URL shows the prefix dropdown,
@@ -136,8 +129,7 @@ static void write_to_card()
     if(NFCReader.rfalNfcGetActiveDevice(&dev)!=ST_ERR_NONE||!dev){set_status("No active tag",lv_color_make(0xCC,0x44,0x44));return;}
 
     // This writer is intentionally NFC-A NDEF only. Never try Classic authentication.
-    if(dev->type!=RFAL_NFC_LISTEN_TYPE_NFCA||dev->dev.nfca.selRes.sak==8||
-       dev->dev.nfca.selRes.sak==0x18||dev->dev.nfca.selRes.sak==9){
+    if(dev->type!=RFAL_NFC_LISTEN_TYPE_NFCA||nfc_classic_sak(dev->dev.nfca.selRes.sak)){
         set_status("Unsupported tag for NDEF writing",lv_color_make(0xCC,0x44,0x44));return;
     }
     NdefClass ndef(&NFCReader);
