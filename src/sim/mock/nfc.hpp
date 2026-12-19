@@ -45,6 +45,15 @@ struct SimNfc {
  int rfalNfcDataExchangeGetStatus(){if(!reader_present)return 1;if(!command_ready)return ST_ERR_BUSY;command_ready=false;return ST_ERR_NONE;}
  void inject_apdu(const uint8_t* bytes,uint16_t len){if(len<=sizeof(incoming)){memcpy(incoming,bytes,len);incoming_len=len;command_ready=true;}}
  void rfalNfcaPollerSleep(){}
+ bool fail_v_info=false;uint8_t v_blocks=8,v_block_size=4;
+ int rfalNfcvPollerGetSystemInformation(uint8_t,const uint8_t* uid,uint8_t* out,uint16_t cap,uint16_t* got){
+    if(fail_v_info||cap<12||!v_blocks||!v_block_size||!tag_present)return 1;
+    out[0]=0;out[1]=4;memcpy(out+2,uid,8);out[10]=v_blocks-1;out[11]=v_block_size-1;*got=12;return 0;
+ }
+ int rfalNfcvPollerReadSingleBlock(uint8_t,const uint8_t*,uint8_t block,uint8_t* out,uint16_t cap,uint16_t* got){
+    if(!tag_present||fail_memory||block>=v_blocks||cap<unsigned(v_block_size)+1)return 1;
+    out[0]=0;for(unsigned i=0;i<v_block_size;++i)out[1+i]=uint8_t(block*v_block_size+i);*got=v_block_size+1;return 0;
+ }
  int rfalT2TPollerRead(int page,uint8_t* out,int size,uint16_t* received){if(size<16||(fail_memory&&page>0))return 1;for(int i=0;i<16;++i)out[i]=uint8_t(page*4+i);if(blank_memory&&page>0)memset(out,0,16);if(page==0){out[10]=out[11]=0;out[12]=0xe1;out[13]=0x10;out[14]=6;out[15]=0;}*received=16;return 0;}
 };
 inline SimNfc NFCReader;

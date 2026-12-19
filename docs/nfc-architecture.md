@@ -21,7 +21,7 @@ the deadline again before committing and stops after one attempt. A write
 already sent to a tag is allowed to finish. Smart Power cancels a writer still
 waiting for a tag. Wake never replays a write.
 
-Saved Tags holds up to eight local NDEF profiles through secure_storage in NVS
+The legacy NVS backend holds up to eight local NDEF profiles through secure_storage
 (with existing optional Vault encryption/grants) (24-byte name, 220-byte
 content). Create or edit plain text and HTTP(S) URLs, or explicitly read a
 supported complete NDEF record from a tag and review/save its content. No card
@@ -56,7 +56,7 @@ Reader Card Info and NDEF request NFC-A/B/F/V polling, with 212 kb/s NFC-F.
 Card identity displays the detected technology and advisory family; SAK is
 not proof of a particular chip. NDEF support depends on RFAL detection and
 formatting; Classic protected memory is not treated as writable NDEF.
-Writer supports driver-detected writable NDEF on A/B/F/V (see D/F below); Memory remains read-only Type 2 user area.
+Writer supports driver-detected writable NDEF on A/B/F/V (see D/F below); Memory supports read-only Type 2 and bounded standard Type 5 blocks (see G/I).
 Diagnostics is local-only and shows live-on-refresh radio status and aggregate
 reader result counters for this boot; no tag payloads or identifiers are logged.
 
@@ -152,3 +152,64 @@ interrupt by Back/Off/screen off/Smart Power, check one verified write and
 failed verification without retry; initialize an eligible blank CC-backed
 tag and verify that nonempty/protected/unknown tags are rejected. Check
 NFC memory baseline and RF field behavior before and after each operation.
+
+### NFC-G/H/I: Memory inspector and SD library
+
+- Physical memory requests are separate from NDEF reads. The existing Type 2
+  path inspects the CC, reads user pages only and reports advertised access;
+  standard addressed NFC-V Get System Information supplies the block count and
+  block size for Type 5. Only complete captures up to 1008 bytes are accepted.
+  Unknown geometry, extended-address requirements, malformed responses,
+  protected/unreadable blocks and oversized cards fail closed; no partial
+  result or authentication attempts. Type 3/4 use NDEF or Card Info rather
+  than arbitrary physical files, and Classic sectors remain unsupported.
+  All read work is bounded to four transactions per scheduler pass. The
+  existing 2056-byte request allocation is unchanged (summary reduced by
+  two bytes for memory geometry). No new radio owner or scanning service.
+- The memory tool renders eight pages/blocks at a time, toggles hex/ASCII,
+  and compares only captures with matching technology, identifier, start,
+  size and geometry. A UID is advisory, not authorization. RAM slots are
+  wiped on screen exit, lock, policy or media change. Named snapshots use
+  /nfc/snapshots/before and /nfc/snapshots/after, with a bounded CNS1
+  geometry/UID/data record and corruption checksum; Vault provides actual
+  authentication when configured. Choose BEFORE/AFTER, then Named snapshots
+  to save, list or load a named capture. Named saves never overwrite.
+  A matching pair can export a named difference report in /nfc/exports;
+  incompatible capture protection policies refuse report export. Fixed legacy
+  before/after text files stay compatible, with bounded saved-file preview.
+- Saved Tags now uses /nfc/profiles/<group>/<name>.nfc, versioned
+  CALLISTO-NFC1 Text or supported URI records; group/name inputs are ASCII
+  FAT-safe (up to 24 bytes). Eight names per page, group browser, optional name filter, no
+  whole-card index or persistent profile cache. Create, edit, rename/move and
+  confirmed delete act on one file; rename copies first and never removes the
+  source until the copy succeeds. Read NDEF and review, or prefill Writer
+  without automatically energizing or committing. Explicit standard raw
+  single-record NDEF import reads /nfc/imports/<name>.ndef; export creates
+  /nfc/exports/<name>.ndef without overwrite. Under a protected profile policy
+  exports remain encrypted TENC containers rather than plaintext NDEF files.
+  Unsupported binary, multi-record, arbitrary custom schemes and credentials
+  are not imported. No UID included in profiles.
+- Explicit Copy legacy NVS profiles migrates into Legacy group, preserves
+  old slots, uses deterministic fallback names for invalid FAT names, verifies
+  read-back, and refuses conflicting content. It can be repeated after an
+  interruption; no auto-migration or erase. The legacy API and reserved
+  Emulator remain compatible. Existing profile/before/after Vault grants,
+  sealed policies and atomic storage replacement are reused; names remain visible as filesystem metadata. New protected
+  files require the configured key. Protection cannot be changed after
+  named data exists; configure before creating the library. Parent folders
+  are repaired idempotently, never recursively scanned at boot. Panel's
+  existing /nfc path exclusion protects the entire tree.
+- Use SD-backed profiles when SD is available, no silent fallback writes to NVS.
+  No new task or timer: existing Saved Tags UI timer pauses while hidden.
+  Transient storage and crypto operations happen only on explicit actions;
+  snapshot/report encode buffers are PSRAM-only and wiped/released. A report
+  may temporarily allocate 8 KiB PSRAM in addition to two active captures.
+  Hardware current, responsiveness and stack high-water remain acceptance
+  measurements, not inferred from simulator checks.
+
+Physical checks: standard small ISO15693 and Type 2 tags including removed,
+read-only, unsupported and oversized fixtures; compare distinct tags and
+same owned tag across captures; save/reload after screen exit; SD eject/USB,
+Vault lock/deny, interrupted named write, protected migration, duplicate
+names and export policy. Confirm no idle NFC rail or retained snapshot/profile
+payload, and compare power/sleep counters with baseline.

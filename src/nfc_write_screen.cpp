@@ -2,6 +2,10 @@
 #include "nfc_reader_manager.h"
 #include "nfc_polling.h"
 #include "nfc_ndef.h"
+#include "nfc_profiles.h"
+#include "nfc_saved_screen.h"
+#include "vault_manager.h"
+#include "storage_manager.h"
 #include "memory_manager.h"
 #include "power_manager.h"
 #include "pin_lock_screen.h"
@@ -21,6 +25,8 @@
 void nfc_screen_show();
 
 static lv_obj_t *wr_screen;
+static bool from_saved=false;
+static uint32_t saved_epoch=0,saved_media=0;
 static lv_obj_t *type_dd;
 static lv_obj_t *prefix_dd;     // URL only
 static lv_obj_t *lang_ta;       // Text only
@@ -357,7 +363,7 @@ void nfc_write_screen_create()
 {
     if (wr_screen) return;
     wr_screen = owned_screen_create("tool:nfc/writer","nfc write");
-    lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+    lv_obj_add_event_cb(wr_screen,[](lv_event_t*){nfc_write_screen_stop();if(from_saved)lv_textarea_set_text(value_ta,"");},LV_EVENT_SCREEN_UNLOADED,nullptr);
     lv_obj_set_style_bg_color(wr_screen, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_border_width(wr_screen, 0, LV_PART_MAIN);
 
@@ -458,7 +464,7 @@ void nfc_write_screen_show()
 {
     if((!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer")))return;
     if (!wr_screen) nfc_write_screen_create();
-    stop_writing();
+    from_saved=false;stop_writing();
     lv_label_set_text(write_btn_label, "Write");
     lv_obj_set_style_bg_color(write_btn, lv_color_make(0x00, 0xCC, 0x66), LV_PART_MAIN);
     set_status("Boot button to return", lv_color_make(0xAA, 0xAA, 0xAA));
@@ -472,9 +478,11 @@ bool nfc_write_screen_is_active()
     return lv_screen_active() == wr_screen;
 }
 
-bool nfc_write_screen_worker_ready() { return s_wr_state != WR_IDLE; }
+static bool stale_saved(){return from_saved&&(saved_epoch!=vault::session_epoch()||saved_media!=storage_stats().media_generation||power_screen_off()||power_screen_locked()||!tool_policy_enabled("tool:nfc/saved"));}
+bool nfc_write_screen_worker_ready() { return s_wr_state != WR_IDLE || (from_saved&&nfc_write_screen_is_active()&&stale_saved()&&*lv_textarea_get_text(value_ta)); }
 void nfc_write_screen_worker()
 {
+    if(stale_saved()&&nfc_write_screen_is_active()){stop_writing();lv_textarea_set_text(value_ta,"");set_status("Saved content cleared; access changed",lv_color_make(0xCC,0x44,0x44));return;}
     if (s_wr_state == WR_IDLE) return;
     if (!spi_bus_ui_ready(SpiClient::Nfc)) return;
     if(!allowed()){done(write_expired()?"Write timed out":"Cancelled");return;}
@@ -493,4 +501,16 @@ void nfc_write_screen_stop(){
     if(s_wr_state==WR_IDLE)return;
     stop_writing();
     set_status("Cancelled",lv_color_make(0xAA,0xAA,0xAA));
+}
+
+
+bool nfc_write_screen_prefill(const NfcProfile& p){
+    if(!nfc_profile_valid(p)||!tool_policy_enabled("tool:nfc/saved")||!tool_policy_enabled("tool:nfc/writer")||!tool_policy_enabled("tool:nfc/reader"))return false;
+    nfc_write_screen_show();from_saved=true;saved_epoch=vault::session_epoch();saved_media=storage_stats().media_generation;
+    lv_dropdown_set_selected(type_dd,p.kind==NfcPayloadKind::Uri?1:0);
+    lv_dropdown_set_selected(prefix_dd,4);lv_textarea_set_text(value_ta,p.payload);update_type_fields();
+    return true;
+}
+bool nfc_write_screen_return_saved(){
+    if(!from_saved)return false;lv_textarea_set_text(value_ta,"");from_saved=false;if(!tool_policy_enabled("tool:nfc/saved"))return false;nfc_saved_screen_show();return true;
 }

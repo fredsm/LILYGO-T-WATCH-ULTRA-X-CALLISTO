@@ -5,6 +5,8 @@
 #include "../../src/tool_policy.h"
 #include "../../src/sim/screens.hpp"
 #include <LilyGoLib.h>
+#include <SD.h>
+#include "../../src/storage_manager.h"
 #include <array>
 #include <cstring>
 #include <cstdio>
@@ -31,6 +33,20 @@ int main(){
     lv_display_set_flush_cb(d,flush);
     sim::initialize_screens(lv_screen_active());sim::show_home();nfc_reader_stop_all();
     NfcProfile text;strcpy(text.name,"Test");strcpy(text.payload,"hello");
+    sim::hardware.sd_ready=true;storage_init(true);
+    for(unsigned i=0;i<10;++i){NfcProfile p=text;snprintf(p.name,sizeof(p.name),"SD-%02u",i);CHECK(nfc_library::save("Test group",p));}
+    nfc_library::Page page;CHECK(nfc_library::groups(0,page)&&page.count==1&&!strcmp(page.names[0],"Test group"));
+    CHECK(nfc_library::list("Test group",0,"",page)&&page.count==8&&page.more);
+    CHECK(nfc_library::list("Test group",1,"",page)&&page.count==2&&!page.more);
+    CHECK(nfc_library::list("Test group",0,"SD-09",page)&&page.count==1);
+    NfcProfile sd;CHECK(nfc_library::load("Test group","SD-09",sd)&&!strcmp(sd.payload,"hello"));
+    CHECK(nfc_library::export_ndef(sd));CHECK(SD.exists("/nfc/exports/SD-09.ndef"));
+    {auto f=SD.open("/nfc/imports/Test.ndef",FILE_WRITE);CHECK(f);const uint8_t raw[]={0xd1,1,4,'T',2,'e','n','x'};CHECK(f.write(raw,sizeof(raw))==sizeof(raw));f.close();}
+    CHECK(nfc_library::import_ndef("Test",sd)&&!strcmp(sd.payload,"x"));
+    CHECK(SD.rename("/nfc/profiles/Test group/SD-08.nfc","/nfc/profiles/Test group/SD-08.nfc.secure-old"));
+    CHECK(nfc_library::list("Test group",0,"SD-08",page)&&page.count==1);
+    CHECK(nfc_library::load("Test group","SD-08",sd)&&SD.exists("/nfc/profiles/Test group/SD-08.nfc"));
+    CHECK(nfc_library::remove("Test group","SD-09")&&!nfc_library::load("Test group","SD-09",sd));
     CHECK(nfc_profiles_load());CHECK(nfc_profile_save(-1,text)==0);
     CHECK(nfc_profile_save(-1,text)==-1);
     NfcProfile url=text;strcpy(url.name,"URL");url.kind=NfcPayloadKind::Uri;

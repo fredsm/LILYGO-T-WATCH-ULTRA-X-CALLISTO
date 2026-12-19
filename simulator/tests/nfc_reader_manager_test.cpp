@@ -1,4 +1,5 @@
 #include "../../src/nfc_reader_manager.h"
+#include "../../src/nfc_snapshot.h"
 #include "../../src/memory_manager.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/tool_policy.h"
@@ -84,6 +85,20 @@ int main(){
     id=nfc_reader_request(NfcReadMode::Type2Memory);CHECK(id);nfc_reader_tick();nfc_reader_tick();
     CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&r.memory_length==48&&r.memory[0]==16);
     CHECK(NFCReader.discovery_mask==RFAL_NFC_POLL_TECH_A);
+    CHECK(r.memory_unit==4&&r.memory_first==4&&nfc_snapshot::valid(r));
+    uint8_t encoded[nfc_snapshot::MaxBytes];auto n=nfc_snapshot::encode(r,encoded,sizeof(encoded));
+    NfcReadResult recovered;CHECK(n&&nfc_snapshot::decode(encoded,n,recovered)&&nfc_snapshot::comparable(r,recovered));
+    encoded[n-1]^=1;CHECK(!nfc_snapshot::decode(encoded,n,recovered));
+    NFCReader.device.type=RFAL_NFC_LISTEN_TYPE_NFCV;NFCReader.device.nfcidLen=8;
+    id=nfc_reader_request(NfcReadMode::Memory);CHECK(id);nfc_reader_tick();nfc_reader_tick();nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok&&r.memory_unit==4&&r.memory_first==0&&r.memory_length==32&&r.memory[31]==31);
+    CHECK(NFCReader.discovery_mask==15&&!nfc_reader_powered());
+    NFCReader.fail_memory=true;id=nfc_reader_request(NfcReadMode::Memory);CHECK(id);nfc_reader_tick();nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Error&&!r.memory_length);
+    NFCReader.fail_memory=false;NFCReader.fail_v_info=true;
+    id=nfc_reader_request(NfcReadMode::Memory);CHECK(id);nfc_reader_tick();
+    CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Unsupported&&!r.memory_length);
+    NFCReader.fail_v_info=false;NFCReader.device.type=RFAL_NFC_LISTEN_TYPE_NFCA;NFCReader.device.nfcidLen=4;
     NFCReader.device.dev.nfca.selRes.sak=8;
     auto before=nfc_reader_stats();
     id=nfc_reader_request(NfcReadMode::Ndef);CHECK(id);nfc_reader_tick();

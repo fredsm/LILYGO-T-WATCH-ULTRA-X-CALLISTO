@@ -1359,7 +1359,7 @@ static void navigation_back_normal(){
         time_screen_back();
     } else if (nfc_write_screen_is_active()) {
         nfc_write_screen_stop();
-        nfc_tools_return();
+        if(!nfc_write_screen_return_saved())nfc_tools_return();
     } else if (nfc_tools_back()) {
         return;
     } else if (layout_radio_step(false)) {

@@ -6,6 +6,7 @@
 #include "memory_manager.h"
 #include "encryption_sd.h"
 #include "nfc_profiles.h"
+#include "nfc_snapshot.h"
 #include <Preferences.h>
 #include "storage_manager.h"
 #include "tool_policy.h"
@@ -135,16 +136,38 @@ int main(){
     assert(preferences.isKey("protected")&&!preferences.isKey("profiles"));
     assert(read_profiles(ToolId::NfcSaved,out)==Result::Ok&&out.find("v1\n")==0);
     assert(read_profiles(ToolId::NfcEmulator,out)==Result::Denied&&out.empty());
+    // Explicit migration preserves NVS and uses the same sealed profile policy.
+    unsigned copied=0;assert(nfc_library::migrate_legacy(copied)&&copied==1);
+    assert(nfc_library::migrate_legacy(copied)&&copied==1);
+    NfcProfile library;assert(nfc_library::load("Legacy","Private card",library)&&!strcmp(library.payload,"Private NFC text"));
+    assert(preferences.isKey("protected")&&SD.exists("/nfc/profiles/Legacy/Private card.nfc"));
+    assert(sim_sd_files["/nfc/profiles/Legacy/Private card.nfc"]->compare(0,5,"TWENC")==0);
+    assert(!nfc_library::save("Legacy",library));
+    assert(!nfc_library::save("../Vault",library));
+    assert(nfc_library::export_ndef(library));
+    assert(sim_sd_files["/nfc/exports/Private card.ndef"]->compare(0,5,"TWENC")==0);
+    nfc_library::Page nfc_page;assert(nfc_library::list("Legacy",0,"Private",nfc_page)&&nfc_page.count==1);
     assert(unlock("a test master passphrase")==Result::Ok);
     strcpy(nfc_grants.refs[1],"tool:nfc/emulator");assert(set_grants(nfc_id,nfc_grants)==Result::Ok);
     auto_lock();assert(nfc_profile_get(0,profile,ToolId::NfcEmulator)&&!strcmp(profile.payload,"Private NFC text"));
     assert(set_locked()==Result::Ok);
     assert(!nfc_profile_get(0,profile,ToolId::NfcEmulator));
+    assert(!nfc_library::load("Legacy","Private card",library)&&!library.payload[0]);
     assert(read_profiles(ToolId::NfcSaved,out)==Result::Locked&&out.empty());
     preferences.remove("protected");preferences.putString("profiles","v1\n");preferences.end();
     assert(read_profiles(ToolId::NfcSaved,out)==Result::Authentication&&out.empty());
     // Manual v1 containers or unsupported version never fall through to plaintext.
     auto f=SD.open(path(Dataset::NfcBefore),FILE_WRITE);f.print("TWENC");f.close();
     assert(read(Dataset::NfcBefore,out)==Result::Authentication&&out.empty());
+    // Named snapshot storage remains bounded and keeps its dataset policy.
+    NfcReadResult capture;capture.status=NfcReadStatus::Ok;capture.technology=NfcTechnology::A;
+    capture.uid_length=4;capture.memory_first=4;capture.memory_unit=4;capture.memory_length=16;
+    uint8_t snapshot[nfc_snapshot::MaxBytes];size_t bytes=nfc_snapshot::encode(capture,snapshot,sizeof(snapshot));assert(bytes);
+    assert(write_nfc_file(Dataset::NfcAfter,"/nfc/snapshots/after/Test.nfs",snapshot,bytes)==Result::Ok);
+    assert(write_nfc_file(Dataset::NfcAfter,"/nfc/snapshots/after/Test.nfs",snapshot,bytes)==Result::Exists);
+    assert(read_nfc_file(Dataset::NfcAfter,"/nfc/snapshots/after/Test.nfs",out)==Result::Ok);
+    NfcReadResult recovered;assert(nfc_snapshot::decode(reinterpret_cast<const uint8_t*>(out.data()),out.size(),recovered)&&nfc_snapshot::comparable(capture,recovered));
+    assert(read_nfc_file(Dataset::NfcBefore,"/nfc/snapshots/after/Test.nfs",out)==Result::Denied&&out.empty());
+    assert(!nfc_file_path(Dataset::NfcProfiles,"/nfc/profiles/../Vault.nfc"));
     assert(tool_catalog_index("Encryption")==-1);
 }

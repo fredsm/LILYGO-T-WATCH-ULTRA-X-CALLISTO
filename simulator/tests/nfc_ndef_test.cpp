@@ -1,3 +1,4 @@
+#include "../../src/nfc_snapshot.h"
 #include "../../src/nfc_ndef.h"
 #include <cstdio>
 #include <cstring>
@@ -32,5 +33,15 @@ int main(){
     used=0;Record empty{};
     for(unsigned i=0;i<=MaxRecords;++i)CHECK(append(output,sizeof(output),used,empty,i==0,i==MaxRecords));
     CHECK(!walk({output,used},nullptr,nullptr));CHECK(uri_prefix(255)==nullptr);
-    std::puts("Bounded NDEF decoder and encoder verified");return 0;
+    NfcReadResult snap; snap.status=NfcReadStatus::Ok;snap.technology=NfcTechnology::A;
+    snap.uid_length=4;snap.uid[0]=7;snap.memory_first=4;snap.memory_unit=4;snap.memory_length=16;
+    for(unsigned i=0;i<16;++i)snap.memory[i]=uint8_t(i);
+    uint8_t capture[nfc_snapshot::MaxBytes];size_t bytes=nfc_snapshot::encode(snap,capture,sizeof(capture));
+    NfcReadResult restored;CHECK(bytes&&nfc_snapshot::decode(capture,bytes,restored)&&nfc_snapshot::comparable(snap,restored));
+    CHECK(!memcmp(snap.memory,restored.memory,16));restored.uid[0]^=1;CHECK(!nfc_snapshot::comparable(snap,restored));
+    CHECK(!nfc_snapshot::decode(capture,bytes-1,restored));capture[6]^=1;CHECK(!nfc_snapshot::decode(capture,bytes,restored));
+    snap.technology=NfcTechnology::V;snap.uid_length=8;snap.memory_first=0;snap.memory_unit=8;
+    bytes=nfc_snapshot::encode(snap,capture,sizeof(capture));CHECK(bytes&&nfc_snapshot::decode(capture,bytes,restored)&&nfc_snapshot::comparable(snap,restored));
+    snap.memory_unit=0;CHECK(!nfc_snapshot::encode(snap,capture,sizeof(capture)));
+    std::puts("Bounded NDEF and snapshot codecs verified");return 0;
 }

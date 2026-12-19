@@ -2,12 +2,15 @@
 #include "memory_manager.h"
 #include "secure_storage.h"
 #include "storage_manager.h"
+#include "nfc_ndef.h"
+#include <SD.h>
 #include <new>
 #include "tool_policy.h"
 #include <Preferences.h>
 #include <string>
 #include <cstring>
 #include <cstdio>
+#include <initializer_list>
 
 namespace {
 NfcProfile* profiles=nullptr;
@@ -55,6 +58,9 @@ bool nfc_profile_valid(const NfcProfile& p){
     if(p.kind!=NfcPayloadKind::Uri)return false;
     const char* host=nullptr;
     if(!strncmp(p.payload,"https://",8))host=p.payload+8;else if(!strncmp(p.payload,"http://",7))host=p.payload+7;
+    if(!host){
+        for(const char* scheme:{"tel:","mailto:","sms:","geo:"})if(!strncmp(p.payload,scheme,strlen(scheme))){host=p.payload+strlen(scheme);break;}
+    }
     if(!host||!*host||*host=='/'||*host=='?'||*host=='#')return false;
     for(const char* c=p.payload;*c;++c)if(*c==' '||*c=='\\')return false;
     return true;
@@ -111,4 +117,126 @@ bool nfc_profile_from_read(const NfcReadResult& read,NfcProfile& profile){
     memcpy(candidate.payload,read.payload,read.payload_length);candidate.payload[read.payload_length]=0;
     if(!nfc_profile_valid(candidate))return false;
     profile=candidate;return true;
+}
+
+namespace nfc_library {
+using secure_storage::Dataset;
+using vault::Result;
+bool valid_name(const char* p){
+    if(!p)return false;size_t n=strlen(p);
+    if(!n||n>NFC_PROFILE_NAME_MAX||p[0]==' '||p[n-1]==' ')return false;
+    for(;*p;++p)if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p==' '||*p=='_'||*p=='-'))return false;
+    return true;
+}
+static bool path(const char* group,const char* name,char (&out)[96]){
+    if(!valid_name(group)||!valid_name(name))return false;
+    snprintf(out,sizeof(out),"/nfc/profiles/%s/%s.nfc",group,name);return true;
+}
+static void wipe_data(std::string& s){if(!s.empty())encryption::clear(&s[0],s.size());s.clear();}
+bool list(const char* group,unsigned page,const char* filter,Page& out){
+    out={};if(!tool_policy_enabled("tool:nfc/saved")||!valid_name(group)||page>1024)return false;
+    StorageAccess access;if(!access)return false;
+    char dir[64];snprintf(dir,sizeof(dir),"/nfc/profiles/%s",group);
+    if(!SD.exists(dir))return true;
+    unsigned skip=page*page_size;
+    auto visit=[&](const char* entry,bool directory){
+        if(directory||!entry)return true;
+        size_t n=strlen(entry);
+        // A recoverable committed version is discoverable even if interrupted
+        // replacement left only the .secure-old file; never list partials.
+        constexpr char old_suffix[]=".secure-old";
+        if(n>sizeof(old_suffix)-1&&!strcmp(entry+n-sizeof(old_suffix)+1,old_suffix)){
+            n-=sizeof(old_suffix)-1;char canonical[96];int written=snprintf(canonical,sizeof(canonical),"%s/%.*s",dir,int(n),entry);
+            if(written<=0||size_t(written)>=sizeof(canonical)||SD.exists(canonical))return true;
+        }
+        if(n<=4||n>28||memcmp(entry+n-4,".nfc",4))return true;
+        char name[25]{};memcpy(name,entry,n-4);if(!valid_name(name)||(filter&&*filter&&!strstr(name,filter)))return true;
+        if(skip){--skip;return true;}if(out.count==page_size){out.more=true;return false;}
+        strcpy(out.names[out.count++],name);return true;
+    };
+    return storage_visit_directory(dir,[](const char* n,bool d,void* v){return (*static_cast<decltype(visit)*>(v))(n,d);},&visit);
+}
+bool groups(unsigned page,Page& out){
+    out={};if(!tool_policy_enabled("tool:nfc/saved")||page>1024)return false;
+    StorageAccess access;if(!access)return false;
+    if(!SD.exists("/nfc/profiles"))return true;
+    unsigned skip=page*page_size;
+    auto visit=[&](const char* name,bool directory){
+        if(!directory||!valid_name(name))return true;
+        if(skip){--skip;return true;}if(out.count==page_size){out.more=true;return false;}
+        strcpy(out.names[out.count++],name);return true;
+    };
+    return storage_visit_directory("/nfc/profiles",[](const char* n,bool d,void* v){return (*static_cast<decltype(visit)*>(v))(n,d);},&visit);
+}
+bool load(const char* group,const char* name,NfcProfile& p){
+    p={};char file[96];if(!path(group,name,file))return false;
+    std::string data;auto rc=secure_storage::read_nfc_file(Dataset::NfcProfiles,file,data);
+    bool ok=false;
+    if(rc==Result::Ok&&data.size()>=15&&data.compare(0,13,"CALLISTO-NFC1")==0&&data[13]=='\n'&&(data[14]=='T'||data[14]=='U')&&data.size()>16&&data[15]==':'){
+        p.kind=data[14]=='T'?NfcPayloadKind::Text:NfcPayloadKind::Uri;
+        strcpy(p.name,name);ok=decode(data.substr(16),p.payload,sizeof(p.payload))&&nfc_profile_valid(p);
+    }
+    wipe_data(data);if(!ok)p={};return ok;
+}
+bool save(const char* group,const NfcProfile& p,bool replace){
+    char file[96];if(!path(group,p.name,file)||!nfc_profile_valid(p))return false;
+    {StorageAccess access;if(!access)return false;
+     std::string old=std::string(file)+".secure-old",part=std::string(file)+".secure-part";
+     if(!replace&&(SD.exists(file)||SD.exists(old.c_str())||SD.exists(part.c_str())))return false;}
+    if(replace){NfcProfile prior;if(!load(group,p.name,prior))return false;encryption::clear(&prior,sizeof(prior));}
+    std::string data="CALLISTO-NFC1\n";data+=p.kind==NfcPayloadKind::Text?'T':'U';data+=':';encode(data,p.payload);
+    const auto rc=secure_storage::write_nfc_file(Dataset::NfcProfiles,file,data.data(),data.size(),replace);wipe_data(data);
+    return rc==Result::Ok;
+}
+bool remove(const char* group,const char* name){
+    char file[96];NfcProfile prior;if(!path(group,name,file)||!load(group,name,prior))return false;
+    encryption::clear(&prior,sizeof(prior));
+    return secure_storage::remove_nfc_file(Dataset::NfcProfiles,file)==Result::Ok;
+}
+bool migrate_legacy(unsigned& copied){
+    copied=0;if(!nfc_profiles_load(ToolId::NfcSaved)){nfc_profiles_clear_cache();return false;}
+    bool ok=true;
+    for(unsigned i=0;i<NFC_PROFILE_LIMIT;++i){
+        NfcProfile p;if(!nfc_profile_get(i,p,ToolId::NfcSaved))continue;
+        // Deterministic fallback retains content without treating old names as paths.
+        if(!valid_name(p.name))snprintf(p.name,sizeof(p.name),"Slot-%u",i+1);
+        NfcProfile check;
+        if(load("Legacy",p.name,check)){
+            if(check.kind!=p.kind||strcmp(check.payload,p.payload))ok=false;
+        }else if(!save("Legacy",p)||!load("Legacy",p.name,check)||check.kind!=p.kind||strcmp(check.payload,p.payload))ok=false;
+        if(ok)++copied;
+        encryption::clear(&p,sizeof(p));encryption::clear(&check,sizeof(check));
+        if(!ok)break;
+    }
+    nfc_profiles_clear_cache();return ok;
+}
+bool import_ndef(const char* name,NfcProfile& p){
+    p={};if(!valid_name(name)||!tool_policy_enabled("tool:nfc/saved"))return false;
+    char file[64];snprintf(file,sizeof(file),"/nfc/imports/%s.ndef",name);
+    uint8_t bytes[nfc_ndef::MaxMessage];size_t size=0;
+    {StorageAccess access;if(!access)return false;auto f=SD.open(file,FILE_READ);
+     if(!f||f.isDirectory()||!f.size()||f.size()>sizeof(bytes)){f.close();return false;}
+     size=f.size();const bool ok=f.read(bytes,size)==size;f.close();if(!ok){encryption::clear(bytes,sizeof(bytes));return false;}}
+    struct State {NfcProfile& p;unsigned count=0;bool ok=false;};State state{p};strcpy(p.name,name);
+    bool ok=nfc_ndef::walk({bytes,size},[](const nfc_ndef::Record& r,void* ctx){
+        auto& s=*static_cast<State*>(ctx);++s.count;nfc_ndef::Bytes value;const char* prefix=nullptr;
+        if(nfc_ndef::text(r,value))s.p.kind=NfcPayloadKind::Text;
+        else if(nfc_ndef::uri(r,prefix,value))s.p.kind=NfcPayloadKind::Uri;else return;
+        size_t n=prefix?strlen(prefix):0;
+        if(n+value.size>NFC_PROFILE_PAYLOAD_MAX||memchr(value.data,0,value.size))return;
+        if(n)memcpy(s.p.payload,prefix,n);memcpy(s.p.payload+n,value.data,value.size);s.p.payload[n+value.size]=0;s.ok=true;
+    },&state)&&state.count==1&&state.ok&&nfc_profile_valid(p);
+    encryption::clear(bytes,sizeof(bytes));if(!ok)p={};return ok;
+}
+bool export_ndef(const NfcProfile& p){
+    if(!valid_name(p.name)||!nfc_profile_valid(p))return false;
+    uint8_t body[224],wire[240],type=p.kind==NfcPayloadKind::Text?'T':'U';size_t pos=0,used=0;
+    if(type=='T'){body[pos++]=2;body[pos++]='e';body[pos++]='n';}else body[pos++]=0;
+    size_t len=strlen(p.payload);memcpy(body+pos,p.payload,len);
+    char file[64];snprintf(file,sizeof(file),"/nfc/exports/%s.ndef",p.name);
+    bool available=false;{StorageAccess access;if(access)available=!SD.exists(file);}
+    bool ok=available&&nfc_ndef::append(wire,sizeof(wire),used,{1,{&type,1},{},{body,pos+len}},true,true)&&
+        secure_storage::write_nfc_file(Dataset::NfcProfiles,file,wire,used)==Result::Ok;
+    encryption::clear(body,sizeof(body));encryption::clear(wire,sizeof(wire));return ok;
+}
 }

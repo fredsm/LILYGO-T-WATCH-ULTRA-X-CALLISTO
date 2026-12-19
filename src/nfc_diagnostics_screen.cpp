@@ -17,7 +17,7 @@ void refresh(){
     char text[640];
     snprintf(text,sizeof(text),
         "Controller: ST25R3916\nMode: %s\nPower: %s\nConsumer: %s\n\n"
-        "Discovery: A / B / F / V\nNDEF: driver-dependent\nWrite: A/B/F/V NDEF (driver-dependent)\nFormat: blank Type 2 only\nMemory: Type 2 user area\n"
+        "Discovery: A / B / F / V\nNDEF: driver-dependent\nWrite: A/B/F/V NDEF (driver-dependent)\nFormat: blank Type 2 only\nMemory: Type 2 / standard Type 5 (read-only)\n"
         "Emulation: deferred (driver)\n\nReader requests (this boot)\n"
         "Completed: %lu\nUnsupported: %lu\nErrors: %lu\nTimeouts: %lu\nCancelled: %lu",
         radio_mode_name(state.mode),radio_power_state(state.state),state.consumer,

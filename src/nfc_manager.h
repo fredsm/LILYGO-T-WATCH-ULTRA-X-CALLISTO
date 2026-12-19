@@ -5,7 +5,7 @@
 // Main-loop service. All public calls are from the UI/application task;
 // callers must not access RFAL directly or call this from an ISR.
 enum class NfcOwner : uint8_t { None, Reader, Writer, Mifare, Emulator };
-enum class NfcReadMode : uint8_t { CardInfo, Ndef, Type2Memory };
+enum class NfcReadMode : uint8_t { CardInfo, Ndef, Type2Memory, Memory };
 enum class NfcReadStatus : uint8_t { Invalid, Pending, Ok, Timeout, Cancelled, Unsupported, Error };
 enum class NfcTechnology : uint8_t { Unknown, A, B, F, V };
 const char* nfc_technology_name(NfcTechnology technology);
@@ -19,14 +19,15 @@ struct NfcReadResult {
     bool nfca = false;
     NfcTechnology technology=NfcTechnology::Unknown;
     // Untrusted tag content. Never execute a URL or treat a UID as authentication.
-    char text[512] = {}; // human-readable summary, may be truncated
+    char text[510] = {}; // human-readable summary, may be truncated
     NfcPayloadKind payload_kind = NfcPayloadKind::None;
     uint16_t payload_length = 0;
     uint8_t payload[512] = {}; // exact bytes of first supported record
     bool payload_complete = false;
     uint8_t record_count = 0; // occupies prior alignment padding
     uint16_t memory_length = 0;
-    uint8_t memory[1008] = {}; // Type 2 user data only, starting at page 4
+    uint8_t memory_unit = 0, memory_first = 0; // size and first page/block
+    uint8_t memory[1008] = {}; // bounded readable user data
 };
 static_assert(sizeof(NfcReadResult)<=2056,"NFC request budget must not grow");
 // Advisory identification; SAK is not proof of a particular chip or identity.

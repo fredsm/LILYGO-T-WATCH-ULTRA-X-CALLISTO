@@ -117,15 +117,31 @@ NfcReadStatus read_ndef(rfalNfcDevice* dev) {
     return NfcReadStatus::Ok;
 }
 NfcReadStatus read_memory() {
+    if(result->technology==NfcTechnology::V && mode==NfcReadMode::Memory){
+        uint8_t info[32]={};uint16_t got=0;
+        if(result->uid_length!=8||NFCReader.rfalNfcvPollerGetSystemInformation(2,result->uid,info,sizeof(info),&got)!=ST_ERR_NONE||
+           got<12||info[0]!=0||memcmp(info+2,result->uid,8)){append("Type 5 geometry unavailable");return NfcReadStatus::Unsupported;}
+        unsigned pos=10;const auto flags=info[1];
+        if(flags&1)++pos;if(flags&2)++pos;
+        if(!(flags&4)||pos+2>got||(info[pos+1]&0xe0)){append("Type 5 memory layout unsupported");return NfcReadStatus::Unsupported;}
+        const unsigned blocks=unsigned(info[pos])+1,unit=unsigned(info[pos+1])+1;
+        if(blocks*unit>sizeof(result->memory)){append("Memory exceeds capture limit");return NfcReadStatus::Unsupported;}
+        result->memory_unit=unit;result->memory_first=0;
+        memory_expected=blocks*unit;memory_offset=0;
+        append("Type 5: %u blocks x %u bytes; read access only",blocks,unit);
+        return NfcReadStatus::Pending;
+    }
     // Only NFC-A Type 2, free-read capability container, no authentication,
     // no manufacturer, lock, configuration or password pages in snapshots.
-    if (!result->nfca || result->sak!=0) return NfcReadStatus::Unsupported;
+    if (!result->nfca || result->sak!=0){append("Physical memory unavailable; use Card Info or NDEF");return NfcReadStatus::Unsupported;}
     uint8_t block[16]; uint16_t got=0;
     if (NFCReader.rfalT2TPollerRead(0,block,sizeof(block),&got)!=ST_ERR_NONE || got!=16)
         return NfcReadStatus::Error;
     unsigned size=unsigned(block[14])*8;
     if (block[12]!=0xE1 || (block[13]>>4)!=1 || (block[15]&0xF0)!=0 ||
         size<16 || size>sizeof(result->memory)) return NfcReadStatus::Unsupported;
+    result->memory_unit=4;result->memory_first=4;
+    append("Type 2: %u user bytes; %s",size,(block[15]&15)==15?"read-only":(block[15]&15)==0?"write access advertised":"write access restricted");
     memory_expected=size;memory_offset=0;
     return NfcReadStatus::Pending;
 }
@@ -133,6 +149,12 @@ void memory_step() {
     // Small chunks per cooperative scheduler pass so a large tag doesn't
     // monopolize the UI task or SPI bus. No partial data is published.
     for(unsigned pass=0;pass<4&&memory_offset<memory_expected;++pass) {
+        if(result->technology==NfcTechnology::V){
+            uint8_t block[35];uint16_t got=0;const unsigned unit=result->memory_unit;
+            if(NFCReader.rfalNfcvPollerReadSingleBlock(2,result->uid,uint8_t(memory_offset/unit),block,sizeof(block),&got)!=ST_ERR_NONE||
+               got!=unit+1||block[0]!=0){append(" Block unreadable/protected");finish(NfcReadStatus::Error);return;}
+            memcpy(result->memory+memory_offset,block+1,unit);memory_offset+=unit;continue;
+        }
         uint8_t block[16];uint16_t got=0;
         unsigned base=memory_offset+16<=memory_expected?memory_offset:memory_expected-16;
         if(NFCReader.rfalT2TPollerRead(4+base/4,block,sizeof(block),&got)!=ST_ERR_NONE||got!=16){
@@ -247,7 +269,8 @@ NfcRequest nfc_reader_foreground(NfcReadMode requested){
 }
 NfcRequest nfc_reader_request(NfcReadMode requested, uint32_t timeout_ms) {
     if(radio_control_nfc_saving()||!radio_mode_allows(RadioKind::Nfc)||radio_manager_stats().suspended)return 0;
-    if (requested!=NfcReadMode::CardInfo && requested!=NfcReadMode::Ndef && requested!=NfcReadMode::Type2Memory) return 0;
+    if(requested==NfcReadMode::Memory&&(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/memory")))return 0;
+    if (requested!=NfcReadMode::CardInfo && requested!=NfcReadMode::Ndef && requested!=NfcReadMode::Type2Memory && requested!=NfcReadMode::Memory) return 0;
     if(request&&result->status!=NfcReadStatus::Pending&&millis()-finished>=30000){request=0;clear_result();}
     if(request)return 0;
     auto* mem=tw_memory::allocate(MemoryOwner::NFC,sizeof(NfcReadResult));if(!mem)return 0;
@@ -288,7 +311,7 @@ void nfc_reader_tick() {
         return;
     }
     if(!result){nfc_reader_release(NfcOwner::Reader);return;}
-    if (!tool_policy_enabled("NFC")||!radio_mode_allows(RadioKind::Nfc)) {finish(NfcReadStatus::Cancelled); return;}
+    if (!tool_policy_enabled("NFC")||!radio_mode_allows(RadioKind::Nfc)||(mode==NfcReadMode::Memory&&(!tool_policy_enabled("tool:nfc/memory")||!tool_policy_enabled("tool:nfc/reader")))) {finish(NfcReadStatus::Cancelled); return;}
     if (!timeout && !tool_policy_enabled("tool:nfc/reader")){finish(NfcReadStatus::Cancelled);return;}
     if (!timeout && radio_control_nfc_saving() && !ready)return;
     if (timeout && millis()-started>=timeout) {finish(NfcReadStatus::Timeout); return;}
@@ -317,7 +340,7 @@ void nfc_reader_tick() {
     }
     const bool classic=result->nfca&&nfc_classic_sak(result->sak);
     if(classic&&mode==NfcReadMode::Ndef){append("Protected Classic memory; NDEF access not supported");finish(NfcReadStatus::Unsupported);return;}
-    auto state=mode==NfcReadMode::Ndef?read_ndef(dev):mode==NfcReadMode::Type2Memory?read_memory():NfcReadStatus::Ok;
+    auto state=mode==NfcReadMode::Ndef?read_ndef(dev):(mode==NfcReadMode::Type2Memory||mode==NfcReadMode::Memory)?read_memory():NfcReadStatus::Ok;
     if(mode==NfcReadMode::CardInfo)append("Identity only; NDEF not checked");
     if(state!=NfcReadStatus::Pending)finish(state);
 }
