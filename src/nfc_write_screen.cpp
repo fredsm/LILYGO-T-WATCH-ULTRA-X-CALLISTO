@@ -43,9 +43,10 @@ static WrState  s_wr_state    = WR_IDLE;
 static bool     s_card_ready  = false;
 static bool     hidden_cancel = false;
 static uint32_t write_started;
-static constexpr uint32_t write_window_ms=60000;
+static constexpr uint32_t write_window_ms=NFC_WRITE_MS;
 static bool stale_saved();
-static bool write_expired(){return uint32_t(millis()-write_started)>=write_window_ms;}
+static bool write_expired(){return uint32_t(millis()-write_started)>=write_window_ms ||
+    (nfc_reader_owner()==NfcOwner::Writer&&!nfc_manager_remaining_ms(NfcOwner::Writer,millis()));}
 
 // Only allocated during an explicit operation. Both buffers are PSRAM-only.
 struct WriteSession {
@@ -307,7 +308,7 @@ static void begin(bool format){
     session=new(mem) WriteSession{};
     session->format=format;
     if(!format&&!encode_fields()){done("Invalid or oversized record");return;}
-    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer")||!nfc_reader_acquire(NfcOwner::Writer)){
+    if(!tool_policy_enabled("tool:nfc/reader")||!tool_policy_enabled("tool:nfc/writer")||!nfc_reader_acquire(NfcOwner::Writer,NFC_WRITE_MS)){
         done("NFC unavailable or busy");return;
     }
     hide_keyboard();
@@ -503,10 +504,10 @@ void nfc_write_screen_worker()
 
 }
 
-void nfc_write_screen_stop(){
+void nfc_write_screen_stop(NfcReadStatus reason){
     if(s_wr_state==WR_IDLE)return;
-    stop_writing();
-    set_status("Cancelled",lv_color_make(0xAA,0xAA,0xAA));
+    stop_writing(reason);
+    set_status(reason==NfcReadStatus::Timeout?"Write timed out":"Cancelled",lv_color_make(0xAA,0xAA,0xAA));
 }
 void nfc_write_screen_hidden(){
     // Clear the editor immediately, but defer RFAL cleanup while a different

@@ -3,6 +3,9 @@
 #include "../../src/memory_manager.h"
 #include "../../src/sim/screens.hpp"
 #include "../../src/tool_policy.h"
+#include "../../src/spi_bus_manager.h"
+#include "../../src/radio_control.h"
+#include "../../src/power_manager.h"
 #include <LilyGoLib.h>
 #include <array>
 #include <cstdio>
@@ -134,6 +137,111 @@ int main(){
     CHECK(!nfc_reader_tick_ready());
     CHECK(nfc_reader_status(id)==NfcReadStatus::Invalid);
     CHECK(nfc_reader_expiry_ms(millis())==UINT32_MAX);
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
+    // PM-A/C: actual profile never claims unimplemented Low Power Detect.
+    CHECK(nfc_manager_power_profile()==NfcPowerProfile::Off);
+    CHECK(!nfc_manager_profile_available(NfcPowerProfile::LowPowerDetect));
+    const auto init_before=nfc_health_stats().init_attempts;
+    CHECK(!nfc_manager_acquire(NfcOwner::Reader,NfcPowerProfile::LowPowerDetect,1000));
+    CHECK(nfc_health_stats().init_attempts==init_before&&!nfc_reader_powered());
+    // PM-B: raw UI lease has a manager deadline even without a Writer screen.
+    CHECK(nfc_reader_acquire(NfcOwner::Writer,1000));
+    CHECK(nfc_manager_power_profile()==NfcPowerProfile::Normal);
+    CHECK(nfc_manager_remaining_ms(NfcOwner::Writer,millis())==1000);
+    lv_tick_inc(999);CHECK(!nfc_reader_acquire(NfcOwner::Writer,60000));
+    CHECK(nfc_manager_remaining_ms(NfcOwner::Writer,millis())==1);
+    lv_tick_inc(1);CHECK(nfc_reader_tick_ready());nfc_reader_tick();
+    CHECK(nfc_reader_owner()==NfcOwner::None&&!nfc_reader_powered());
+    CHECK(nfc_reader_acquire(NfcOwner::Writer,1000));
+    CHECK(spi_bus_lifecycle_begin());
+    lv_tick_inc(1000);nfc_reader_tick();
+    CHECK(nfc_reader_owner()==NfcOwner::Writer&&nfc_manager_remaining_ms(NfcOwner::Writer,millis())==0);
+    spi_bus_lifecycle_end();nfc_reader_tick();
+    CHECK(nfc_reader_owner()==NfcOwner::None&&!nfc_reader_powered());
+    CHECK(nfc_reader_set_powered(true));
+    CHECK(nfc_manager_power_profile()==NfcPowerProfile::Standby);
+    CHECK(nfc_reader_acquire(NfcOwner::Writer,UINT32_MAX));
+    CHECK(nfc_manager_remaining_ms(NfcOwner::Writer,millis())==NFC_WRITE_MS);
+    lv_tick_inc(NFC_WRITE_MS);nfc_reader_tick();
+    CHECK(nfc_reader_owner()==NfcOwner::None&&nfc_manager_power_profile()==NfcPowerProfile::Standby);
+    CHECK(nfc_reader_set_powered(false));
+    NFCReader.tag_present=false;
+    for(auto mode:{NfcReadMode::CardInfo,NfcReadMode::Ndef,NfcReadMode::Memory}){
+        const uint32_t cap=mode==NfcReadMode::CardInfo?NFC_CARD_INFO_MS:mode==NfcReadMode::Ndef?NFC_NDEF_READ_MS:NFC_MEMORY_READ_MS;
+        id=nfc_reader_request(mode,UINT32_MAX);CHECK(id&&nfc_reader_expiry_ms(millis())==cap);
+        lv_tick_inc(cap-1);nfc_reader_tick();CHECK(nfc_reader_status(id)==NfcReadStatus::Pending);
+        lv_tick_inc(1);nfc_reader_tick();CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Timeout&&!nfc_reader_powered());
+    }
+    // A manual tool leaving while SPI is busy abandons its result; no
+    // 30-second mailbox reservation survives the deferred cancellation.
+    id=nfc_reader_foreground(NfcReadMode::CardInfo);CHECK(id);
+    CHECK(spi_bus_lifecycle_begin());nfc_reader_abandon(id);
+    CHECK(nfc_reader_status(id)==NfcReadStatus::Pending);
+    spi_bus_lifecycle_end();nfc_reader_tick();
+    CHECK(nfc_reader_status(id)==NfcReadStatus::Invalid&&!nfc_reader_powered());
+    CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
+    NFCReader.tag_present=true;
+    power_set_save_enabled(false);screenunlock();screenon();power_note_activity(millis());
+    // PM-D/I: only explicitly authorized trials can arm hardware.
+    CHECK(!nfc_detection_subscribe(NfcReadMode::CardInfo,60000));
+    auto trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);
+    CHECK(!nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true));
+    nfc_reader_tick();CHECK(nfc_detection_state(trial)==NfcDetectionState::Armed);
+    CHECK(nfc_manager_power_profile()==NfcPowerProfile::LowPowerDetect&&NFCReader.wake_active);
+    auto serviced=NFCReader.wake_services;
+    for(int i=0;i<3;++i){CHECK(!nfc_reader_tick_ready());nfc_reader_tick();}
+    CHECK(NFCReader.wake_services==serviced);
+    // IRQ is held pending until the shared bus admits UI service.
+    CHECK(spi_bus_lifecycle_begin());NFCReader.wake_irq=true;nfc_reader_tick();
+    CHECK(NFCReader.wake_services==serviced&&nfc_detection_state(trial)==NfcDetectionState::Armed);
+    spi_bus_lifecycle_end();nfc_reader_tick();nfc_reader_tick();
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Result&&!NFCReader.wake_active&&!nfc_reader_powered());
+    CHECK(nfc_detection_take(trial,r)&&r.status==NfcReadStatus::Ok);
+    CHECK(!nfc_detection_take(trial,r));
+    lv_tick_inc(2000);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    auto duplicates=nfc_detection_stats().duplicates;
+    NFCReader.wake_irq=true;nfc_reader_tick();nfc_reader_tick();
+    CHECK(nfc_detection_stats().duplicates==duplicates+1&&nfc_detection_state(trial)==NfcDetectionState::Cooldown);
+    // Manual preemption must preserve ownership and not rearm before it finishes.
+    lv_tick_inc(4000);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    id=nfc_reader_foreground(NfcReadMode::CardInfo);CHECK(id&&!NFCReader.wake_active);
+    nfc_reader_tick();CHECK(nfc_reader_take(id,r)&&r.status==NfcReadStatus::Ok);
+    lv_tick_inc(2000);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    radio_control_nfc_idle(true);nfc_reader_tick();
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Suspended&&!nfc_reader_powered());
+    radio_control_nfc_idle(false);nfc_reader_tick();CHECK(!nfc_reader_powered()); // no silent resume
+    nfc_detection_user_activity();lv_tick_inc(500);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    CHECK(nfc_detection_cancel(trial)&&!nfc_reader_powered());
+    // False measurement events back off, then terminate instead of polling endlessly.
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);nfc_reader_tick();
+    NFCReader.wake_detected=false;
+    for(unsigned i=1;i<=3;++i){
+        NFCReader.wake_irq=true;nfc_reader_tick();CHECK(!nfc_reader_powered());
+        if(i<3){lv_tick_inc(4000*i);nfc_reader_tick();CHECK(NFCReader.wake_active);}
+    }
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Failed);NFCReader.wake_detected=true;
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,1000,true);CHECK(trial);nfc_reader_tick();
+    lv_tick_inc(1000);nfc_reader_tick();CHECK(nfc_detection_state(trial)==NfcDetectionState::Expired&&!nfc_reader_powered());
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,1000,true);CHECK(trial);nfc_reader_tick();
+    radio_control_nfc_idle(true);nfc_reader_tick();CHECK(nfc_detection_state(trial)==NfcDetectionState::Suspended);
+    lv_tick_inc(1000);nfc_reader_tick();CHECK(nfc_detection_state(trial)==NfcDetectionState::Expired);
+    radio_control_nfc_idle(false);nfc_detection_user_activity();CHECK(!nfc_reader_powered());
+    // Suspended trials can be explicitly revoked even with the rail already off.
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);nfc_reader_tick();
+    radio_control_nfc_idle(true);nfc_reader_tick();CHECK(nfc_detection_revoke());
+    radio_control_nfc_idle(false);nfc_reader_tick();nfc_detection_user_activity();
+    CHECK(nfc_detection_state(trial)==NfcDetectionState::Invalid&&!nfc_reader_powered());
+    // Driver start/stop fault paths return to a safe rail state.
+    NFCReader.fail_wake_start=true;trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);
+    nfc_reader_tick();CHECK(!nfc_reader_powered()&&nfc_detection_state(trial)==NfcDetectionState::Cooldown);
+    CHECK(nfc_detection_cancel(trial));NFCReader.fail_wake_start=false;
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    NFCReader.fail_wake_stop=true;CHECK(nfc_detection_cancel(trial)&&!nfc_reader_powered());
+    NFCReader.fail_wake_stop=false;
+    CHECK(nfc_reader_set_powered(true));
+    trial=nfc_detection_subscribe(NfcReadMode::CardInfo,60000,true);CHECK(trial);nfc_reader_tick();CHECK(NFCReader.wake_active);
+    CHECK(nfc_detection_cancel(trial)&&nfc_manager_power_profile()==NfcPowerProfile::Standby);
+    CHECK(nfc_reader_set_powered(false));
     CHECK(tw_memory::stats(MemoryOwner::NFC).bytes==baseline);
     CHECK(tool_policy_set("NFC",false));CHECK(!nfc_reader_request(NfcReadMode::Ndef));
     CHECK(!nfc_reader_set_powered(true));CHECK(tool_policy_set("NFC",true));

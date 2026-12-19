@@ -502,13 +502,13 @@ PM6 adds NFC power saving, enabled by default under Smart Power on the
 watch and Panel. The Smart Power idle deadline triggers suspension. Blanking
 the display alone leaves the regular radio policy in effect. In Auto, the
 last release powers down NFC. In On, the idle rail is held until suspension
-and restored on wake. Off always blocks use and cancels paused reads.
-Active transactions retain ownership until safe release. A powered NFC
+and restored on wake. Off always blocks use and cancels pending reads.
+Pending manual NFC requests are cancelled at Smart Power entry (NFC-PM-A/B/C); active transactions retain ownership until safe release. A powered NFC
 rail continues to block CPU light sleep.
 
 For hardware validation, compare Auto, On and Off with NFC saving enabled
 and disabled. Check the rail and current before idle, during Smart Power,
-after timer wakes and on user wake. Test a waiting read across wake, a
+after timer wakes and on user wake. Test cancellation of a waiting read without replay on wake, a
 screen change and Off. Verify a late tag stays untouched after 60 seconds
 and a successful write releases the writer immediately. Repeat with shared
 SPI traffic and check for stalled sessions or unexpected restoration.
@@ -741,7 +741,7 @@ in the simulator.
 | Computer USB | Attach while sleeping, enumerate CDC, serial communication, normal flash/bootloader, USB SD mount/read/write/eject/remount (including idle gaps), then return to a wall charger and confirm light sleep resumes. |
 | Wi-Fi station | Reachability, idle modem profile, reconnect latency and service restoration |
 | BLE | Advertising, reconnection and transfers with a peer. Verify sleep blockers |
-| NFC | Reader suspension, glance isolation, intentional resume, 60 s write timeout |
+| NFC | Reader cancellation, glance isolation, explicit restart, 60 s write timeout |
 | GPS | Stationary suspension and reacquisition. Verify continuous tracking and navigation separately |
 | LoRa RX beta | Compare opt-in off/on with a second node sending numbered packets. Record gaps, duplicate delivery and wake errors |
 | Alarm and timer | Alarm, snooze and timer delivery during sleep and overlapping motion or radio activity |

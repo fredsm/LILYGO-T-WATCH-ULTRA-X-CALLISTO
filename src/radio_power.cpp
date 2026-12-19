@@ -325,14 +325,14 @@ RadioPowerStatus radio_power_status(RadioKind kind){
             break;
         case RadioKind::Nfc:
             s.owners=unsigned(nfc_reader_owner());
-            if(nfc_reader_paused())s.consumer="Reader paused";
             if(!s.powered && radio_control_nfc_saving() && s.mode!=RadioMode::Off &&
-               (s.mode==RadioMode::On || nfc_reader_paused()))s.state=RadioPowerState::Suspended;
+               s.mode==RadioMode::On)s.state=RadioPowerState::Suspended;
             switch(nfc_reader_owner()){
                 case NfcOwner::Reader:s.consumer="NFC reader";break;
                 case NfcOwner::Writer:s.consumer="NFC writer";break;
                 case NfcOwner::Mifare:s.consumer="NFC MIFARE";break;
                 case NfcOwner::Emulator:s.consumer="NFC emulator";break;
+                case NfcOwner::Detector:s.consumer="NFC detection trial";break;
                 default:if(s.powered)s.consumer="NFC";break;
             }
             break;

@@ -14,6 +14,12 @@ struct rfalNfcDiscoverParam {int devLimit,techs2Find,GBLen,nfcfBR;void(*notifyCb
 constexpr int RFAL_NFC_LISTEN_TYPE_NFCA=1,RFAL_NFC_LISTEN_TYPE_NFCB=2,RFAL_NFC_LISTEN_TYPE_NFCF=3,RFAL_NFC_LISTEN_TYPE_NFCV=4;
 struct rfalNfcDevice {int type=RFAL_NFC_LISTEN_TYPE_NFCA,rfInterface=0; struct {struct {struct {uint8_t sak=0;} selRes;struct {uint8_t anticollisionInfo=4,platformInfo=0;} sensRes;} nfca;} dev;uint8_t nfcidLen=4,nfcid[10]={2,0,0,1};};
 struct SimNfc {
+ // Hardware wake fixture: IRQ is explicit, not driven by tag_present or time.
+ bool wake_active=false,wake_irq=false,wake_detected=true,fail_wake_start=false,fail_wake_stop=false;
+ unsigned wake_starts=0,wake_stops=0,wake_services=0;
+ bool startWake(){++wake_starts;if(fail_wake_start)return false;wake_active=true;wake_irq=false;return true;}
+ bool stopWake(){++wake_stops;wake_active=false;wake_irq=false;return !fail_wake_stop;}
+ bool serviceWake(){++wake_services;wake_irq=false;return wake_detected;}
  void(*notify)(rfalNfcState)=nullptr;bool pending=false,tag_present=true,fail_init=false,fail_discovery=false,fail_memory=false,blank_memory=false;
  rfalNfcDevice device,listener_peer;
  bool listen_supported=false,listen=false,reader_present=false,command_ready=false;

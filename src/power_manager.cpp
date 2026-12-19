@@ -695,6 +695,7 @@ void power_note_activity(uint32_t now) {
     }
     motion_set_idle(false,now);
     radio_control_nfc_idle(false);
+    nfc_detection_user_activity();
     gps_manager_smart_idle(false);
     restore_idle();
     lifecycle.saving(false,now);

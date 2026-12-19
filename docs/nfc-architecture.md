@@ -13,13 +13,12 @@ automations continue to use the shared `nfc_reader_manager.h` API, now also
 available through `nfc_manager.h`. Hardware ownership is exclusive across reader,
 writer, MIFARE and emulator.
 
-The interactive Reader waits for one tag until Stop or exit. Smart Power can
-pause this wait, release the rail and resume discovery for the same request
-on the visible, unlocked Reader screen. Automation and memory requests keep
-their bounded deadlines. Writer waits up to 60 seconds from Write, checks
-the deadline again before committing and stops after one attempt. A write
-already sent to a tag is allowed to finish. Smart Power cancels a writer still
-waiting for a tag. Wake never replays a write.
+The interactive Reader waits at most 15 seconds for Card Info and 30 seconds
+for NDEF. Memory requests are capped at 10 seconds. Writer/Format has one
+60-second lease from acquisition, including discovery and confirmation.
+Smart Power cancels pending operations; wake never resumes an abandoned
+manual read or write. An already-issued physical write may finish and
+verify before release. See NFC-PM-A/B/C for current deadlines.
 
 The legacy NVS backend holds up to eight local NDEF profiles through secure_storage
 (with existing optional Vault encryption/grants) (24-byte name, 220-byte
@@ -62,7 +61,7 @@ reader result counters for this boot; no tag payloads or identifiers are logged.
 
 Physical validation: compare A/B/F/V detection and NDEF on owned formatted
 fixtures, check Classic identification without authentication, repeat Smart
-Power pause/resume and Off cancellation, and test writer and memory separately.
+Power cancellation and explicit restart, and Off cancellation, and test writer and memory separately.
 Check folder/shortcut Back, disabled tools, existing Vault grants and Panel
 capture rejection. The simulator tests discovery masks and result routing;
 physical radio interoperability remains unverified.
@@ -231,8 +230,8 @@ payload, and compare power/sleep counters with baseline.
   unchanged. Reader-origin and Saved-origin Writer navigation are distinct;
   returning from Writer or Saved Tags does not preserve the previous tag
   payload. Unloading Writer clears its value; screen lock/off cancels an
-  outstanding write and clears its editor. Foreground Reader waits still
-  follow the existing Smart Power pause/resume contract.
+  outstanding write and clears its editor. Foreground Reader waits are now bounded and cancelled by Smart Power
+  (see NFC-PM-A/B/C).
 - Saved Tags imports named plaintext single-record .ndef or versioned
   CALLISTO-NFC1 .nfc files from /nfc/imports. Export creates the equivalent
   single-profile .ndef or .nfc in /nfc/exports without overwriting; restore
@@ -248,7 +247,7 @@ payload, and compare power/sleep counters with baseline.
   stranding them. NVS migration remains explicit and non-destructive.
 - Diagnostics Refresh observes the last real controller initialization
   attempt, counters for initialization/discovery failures, Reader
-  detections per technology, Smart Power pauses, read/write/format
+  detections per technology, Smart Power cancellations, read/write/format
   outcomes, last and maximum elapsed session time (including tag wait,
   pauses and confirmation), tracked current/peak NFC PSRAM, allocation
   failures and dataset protection status. If initialization fails, release
@@ -343,3 +342,101 @@ Physical acceptance (not established by simulator or compilation):
 Feature freeze after consolidated firmware and simulator CI; physical
 acceptance remains a separate checklist. Tag wake integration and
 emulation are explicitly outside the freeze, not working features.
+
+
+### NFC-PM-A/B/C: bounded manual operations and manager profiles
+
+- Manual Card Info 15 s, NDEF 30 s, memory 10 s, write/format 60 s.
+  Existing one-shot callers default to 10 s, with 1 s minimum and
+  mode-specific maximum. All timing uses unsigned elapsed time. The
+  manager grants one immutable Normal lease per owner; raw Reader
+  leases are capped at 30 s, Writer and reserved owners at 60 s.
+  Another acquire cannot renew or replace an active lease.
+- One manager deadline plus prior result-retention expiry feed the
+  existing cooperative scheduler and wake planner. No new worker, timer,
+  idle polling, payload or RF field is introduced. Revoke at the first
+  safe UI/SPI service opportunity; in-flight synchronous driver calls
+  and reserved worker cancellation must finish safely, not cut the rail
+  mid-transaction. No new discovery or mutation after the deadline.
+  Writer still verifies an already-issued write; reserved MIFARE remains
+  hidden and must cooperatively acknowledge stop before release.
+- Smart Power revokes pending manual leases rather than pausing/resuming.
+  Auto returns to Off; ON returns to Standby outside Smart Power;
+  OFF continues blocking every consumer. No automatic restoration of a
+  completed manual operation. Existing reserved emulator follows the
+  same manager deadline, without enabling its unsupported hardware mode.
+- NfcPowerProfile exposes Off, Standby, Normal and LowPowerDetect.
+  Off/Standby are observed states, Normal an operational lease, and
+  LowPowerDetect is reserved and rejected without powering the radio.
+  Normal represents the exclusive operation (including confirmation
+  while the RF field is off), not a measured RF power level. No separate
+  Performance profile. Diagnostics shows actual profile, remaining lease
+  time and Smart Power cancellations.
+- PM-D onward: hardware detection, IRQ servicing, subscriptions,
+  rearming and power measurements. No Automation engine, rule, worker,
+  SDK grant expansion or new sleep blocker added in A-C.
+
+Regression: exact expiry, late tag, repeated acquire not renewing a
+lease, duration clamp, Auto/ON return state, low-power rejection without
+initialization, SPI contention deferring safe cleanup, Smart Power
+cancellation and no replay on wake. Repeat on real hardware and measure
+rail behavior, current and UI headroom before enabling low-power detect.
+
+
+### NFC-PM-D/I: experimental interrupt detection and future consumer interface
+
+The manager now implements a scoped, opt-in (maximum 60 s) detection
+subscription. No Automation engine, persistent enable setting, direct
+SDK grant or background worker is introduced. Production raw Normal
+lease admission remains unchanged. LowPowerDetect is accessible only
+through an explicitly experimental subscription on an awake unlocked
+watch. NFC Diagnostics offers a 60s trial; start with no card, refresh
+to view counters and acknowledge the result without exposing a UID or
+payload. Stop or leave Diagnostics to cancel. The trial is not enabled
+at boot and never silently falls back to software polling.
+
+PM-D hardware adapter: ST25R3916 RFAL wake-up mode with hardware amplitude
+measurement, 500 ms internal interval, delta 4, automatic initial
+reference, software detection and periodic timeout IRQ disabled. These
+are provisional experimental parameters, not calibrated specifications.
+Existing driver IRQ handler only marks pending; manager checks the
+asserted NFC_INT GPIO level in existing scheduler admission and services
+the RFAL wake mode on the UI task only when asserted and SPI is available.
+Stop wake mode before Normal discovery; driver start/stop error resets
+the rail rather than leaving an unknown active state.
+
+PM-E/G interface: one scoped subscription ID; CardInfo or NDEF request,
+state, take once, acknowledge without copying, cancel/revoke. IRQ
+escalates into the existing bounded read mailbox (at most 10 s and never
+beyond remaining subscription life). Normal result holds no RF claim.
+User manual operations preempt the detector; no automatic write. One
+consumer and bounded trial lifetime are intentional admission constraints
+until hardware acceptance; a future Automation engine can multiplex
+its rules and request a subscription through the UI-task manager.
+
+PM-F: Smart Power, blank/locked screen and motion glance suspend detection
+and release its rail/result. An explicit normal activity may rearm an
+unexpired subscription; unrelated timer wakes do not. User OFF, disabled
+tool, USB handover and shutdown revoke it. Expiry includes suspended
+time. No change to powered-NFC light-sleep blocker or wake-source GPIO
+configuration: sleep-capable detection is NOT enabled or validated.
+
+PM-H: one delivered result at a time, duplicate identity suppressed
+until a no-tag timeout or suspension; this is best-effort presence
+deduplication, not authentication or proof of removal. Re-arm after
+2 s, duplicate cooldown 4 s, faults back off 4/8 s and terminate at
+three consecutive failures. Driver failure or no tag does not initiate
+a continuous polling loop. No retained payload after cancellation.
+Use existing wake deadline and scheduler; no new periodic timer.
+
+PM-I acceptance: in simulator exercise no-IRQ idle, SPI contention,
+IRQ to Normal then result, one-shot take, duplicate suppression,
+manual preemption, suspension/rearm only after activity, bounded
+trial expiry, fault backoff, failure shutdown and Auto/ON release state.
+On watch, verify both RFAL start/stop and independent IRQ handling,
+false detections with hand/wrist motion, reference calibration with tag
+absent, repeated approach/removal, A/B/F/V fixtures, shared SPI SD
+traffic, radio OFF and watch lock. Compare total current and sleep
+counters against Auto idle and ordinary polling; do not label controller
+measurements as watch battery measurements. Enable broader or longer
+subscriptions only after those physical acceptance tests.

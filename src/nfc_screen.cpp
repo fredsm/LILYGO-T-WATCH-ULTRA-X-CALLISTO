@@ -48,9 +48,7 @@ static void clear_draft(){
 static void clear_view(){clear_draft();if(data_label&&*lv_label_get_text(data_label))lv_label_set_text(data_label,"");}
 static void cancel_read() {
     if (read_request) {
-        nfc_reader_cancel(read_request);
-        NfcReadResult discarded;
-        nfc_reader_take(read_request, discarded);
+        nfc_reader_abandon(read_request);
         read_request=0;
     }
 }
@@ -90,7 +88,7 @@ static void start_read(NfcReadMode mode) {
     if(!tool_policy_enabled("tool:nfc/reader"))return;
     if (read_request) {cancel_read(); update_ui(); return;}
     clear_view();read_request=nfc_reader_foreground(mode);
-    lv_label_set_text(data_label,read_request?"Scanning...\nHold tag near watch":"NFC unavailable or busy");
+    lv_label_set_text(data_label,read_request?(mode==NfcReadMode::CardInfo?"Scanning (15s)...\nHold tag near watch":"Scanning (30s)...\nHold tag near watch"):"NFC unavailable or busy");
     update_ui();
 }
 static void on_read_btn(lv_event_t *) {start_read(NfcReadMode::Ndef);}
@@ -220,16 +218,15 @@ void nfc_tools_return(){
     if(!tool_folder_return("NFC"))tools_screen_show();
 }
 void nfc_tools_stop(){cancel_read();clear_view();if(read_btn)update_ui();}
-void nfc_screen_clear_result(){clear_view();}
+void nfc_screen_clear_result(){cancel_read();clear_view();}
 bool nfc_tools_back(){if(!from_tools||!nfc_screen_is_active())return false;cancel_read();if(!tool_folder_return("NFC"))tools_screen_show();return true;}
 bool nfc_screen_is_active(){return lv_screen_active()==nfc_screen;}
 bool nfc_screen_worker_ready() { return read_request || nfc_screen_is_active() || nfc_reader_tick_ready(); }
 void nfc_screen_worker() {
-    nfc_reader_tick(); // independent of current screen, including automation reads
-    if(!nfc_screen_is_active()){cancel_read();return;}
+    if(!nfc_screen_is_active()||power_screen_off()||power_screen_locked()||pin_lock_active())cancel_read();
+    nfc_reader_tick(); // independent of current screen, including bounded non-UI reads
+    if(!nfc_screen_is_active())return;
     if(power_screen_off()||power_screen_locked()||pin_lock_active()||(draft&&!draft_valid()))clear_view();
-    if(read_request && nfc_reader_paused() && !power_screen_off() && !power_screen_locked() && !pin_lock_active())
-        nfc_reader_resume(read_request);
     bool power=nfc_reader_powered();
     if(power!=nfc_powered||lv_dropdown_get_selected(toggle_sw)!=static_cast<unsigned>(radio_mode(RadioKind::Nfc)))update_ui();
     if(!read_request||nfc_reader_status(read_request)==NfcReadStatus::Pending)return;

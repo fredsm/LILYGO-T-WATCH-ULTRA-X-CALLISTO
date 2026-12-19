@@ -416,9 +416,10 @@ int main(){
  CHECK(open("nfc"));lv_obj_t* sw=nullptr;for(unsigned i=0;i<lv_obj_get_child_count(lv_screen_active());++i){auto* o=lv_obj_get_child(lv_screen_active(),i);if(lv_obj_check_type(o,&lv_dropdown_class))sw=o;}
  CHECK(sw);lv_dropdown_set_selected(sw,static_cast<unsigned>(RadioMode::Auto));lv_obj_send_event(sw,LV_EVENT_VALUE_CHANGED,nullptr);
  NFCReader.tag_present=false;CHECK(click("Read"));pump();
- radio_control_nfc_idle(true);pump();CHECK(nfc_reader_paused() && !nfc_reader_powered());
+ radio_control_nfc_idle(true);pump();CHECK(!nfc_reader_powered()&&label(lv_screen_active(),"Read cancelled or failed"));
  NFCReader.tag_present=true;radio_control_nfc_idle(false);pump();
- CHECK(!nfc_reader_paused() && label(lv_screen_active(),"SIM NFC tag"));
+ CHECK(!nfc_reader_powered()&&!label(lv_screen_active(),"SIM NFC tag"));
+ CHECK(click("Read"));pump();CHECK(label(lv_screen_active(),"SIM NFC tag"));
  CHECK(click("Save tag")&&nfc_saved_screen_is_active()&&!nfc_reader_powered());
  CHECK(label(lv_screen_active(),"Review content")&&label(lv_screen_active(),"SIM NFC tag"));
  CHECK(nfc_saved_screen_back()&&nfc_screen_is_active()&&!label(lv_screen_active(),"SIM NFC tag"));

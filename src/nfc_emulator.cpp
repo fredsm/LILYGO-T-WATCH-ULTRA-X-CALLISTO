@@ -10,8 +10,6 @@
 namespace {
 NfcType4 tag;
 NfcEmulatorState state=NfcEmulatorState::Idle;
-uint32_t started=0;
-constexpr uint32_t SESSION_MS=60000;
 rfalNfcDiscoverParam params={};
 uint8_t *rx=nullptr;
 uint16_t *rx_len=nullptr;
@@ -64,14 +62,14 @@ bool nfc_emulator_start(const NfcProfile& profile){
     for(unsigned i=1;i<4;++i)params.lmConfigPA.nfcid[i]=uint8_t(random>>(8*(i-1)));
     params.lmConfigPA.SENS_RES[0]=0x04;params.lmConfigPA.SENS_RES[1]=0x00;
     params.lmConfigPA.SEL_RES=0x20; // ISO-DEP / Type 4A
-    started=millis();exchanging=false;
+    exchanging=false;
     return discover();
 }
 void nfc_emulator_stop(){if(nfc_emulator_running())finish(NfcEmulatorState::Idle);}
 void nfc_emulator_tick(){
     if(!nfc_emulator_running())return;
     if(!tool_policy_enabled("tool:nfc/emulator")||nfc_reader_owner()!=NfcOwner::Emulator){finish(NfcEmulatorState::Idle);return;}
-    if(millis()-started>=SESSION_MS){finish(NfcEmulatorState::Timeout);return;}
+    if(!nfc_manager_remaining_ms(NfcOwner::Emulator,millis())){finish(NfcEmulatorState::Timeout);return;}
     if(!spi_bus_ui_ready(SpiClient::Nfc))return;
     NFCReader.rfalNfcWorker();
     auto current=NFCReader.rfalNfcGetState();

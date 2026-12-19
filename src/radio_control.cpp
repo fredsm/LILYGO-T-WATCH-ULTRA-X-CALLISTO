@@ -199,7 +199,7 @@ void reconcile(RadioKind k){
         else if(k==RadioKind::Gps){if(gps_manager_powered())gps_screen_power_off();}
         else if(k==RadioKind::Nfc){
             if(mifare_dict_running()){mifare_dict_request_stop();return;}
-            if(nfc_reader_powered()||nfc_reader_paused()||nfc_reader_owner()!=NfcOwner::None)nfc_reader_stop_all();
+            if(nfc_reader_powered()||nfc_reader_owner()!=NfcOwner::None)nfc_reader_stop_all();
         }
         draining[i]=radio_control_powered(k);
         return;
@@ -290,6 +290,7 @@ bool radio_control_set_mode(RadioKind k,RadioMode mode){
     // Commit the preference, then perform hardware work. Roll back on NVS failure.
     radio_set_mode_policy(k,mode);
     if(!persist()){radio_set_mode_policy(k,old);return false;}
+    if(k==RadioKind::Nfc&&mode==RadioMode::Off)nfc_detection_revoke();
     static constexpr ToolId sources[]={ToolId::Wifi,ToolId::Bluetooth,ToolId::Lora,ToolId::Gps,ToolId::Nfc};
     static_assert(sizeof(sources)/sizeof(*sources)==RADIO_KIND_COUNT,"Update radio logging");
     CALLISTO_LOG(sources[i], Info, ModeChanged);
@@ -305,6 +306,8 @@ bool radio_control_set_mode(RadioKind k,RadioMode mode){
 }
 bool radio_control_usb_pause(){
     if(radio_usb_spi_paused())return false;
+    // A bounded experimental detector must yield to USB handover.
+    if(nfc_detection_revoke())nfc_reader_tick();
     // Never interrupt a transmitting/receiving owner or a live NFC writer.
     if(subghz_busy()||scan_radio_uses(RadioKind::LoRa)||
        nfc_reader_owner()!=NfcOwner::None||mifare_dict_running()||

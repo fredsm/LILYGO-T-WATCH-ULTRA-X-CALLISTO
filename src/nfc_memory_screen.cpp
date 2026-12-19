@@ -210,7 +210,7 @@ bool nfc_memory_screen_back(){
     archive_close();return true;
 }
 void nfc_memory_screen_stop(){
-    if(pending){nfc_reader_cancel(pending);NfcReadResult discard;nfc_reader_take(pending,discard);pending=0;}
+    if(pending){nfc_reader_abandon(pending);pending=0;}
     valid[0]=valid[1]=false;showing_saved=false;clear_captures();
     if(data)lv_label_set_text(data,"Capture cleared");
     if(archive_panel)archive_close();
