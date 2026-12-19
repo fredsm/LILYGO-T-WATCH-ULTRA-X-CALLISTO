@@ -21,13 +21,13 @@ int main(){
     lv_init();sim::hardware.sd_ready=true;storage_init(true);
     assert(encryption::init());vault::init();
     // An empty editor still offers Default, but a Maps collection has no
-    // physical geometry to read until a legacy or committed group exists.
+    // physical geometry to read until a native committed group exists.
     {auto* page=waypoints::allocate_page();assert(page);assert(waypoints::list(0,*page,false)==Result::Ok&&page->count==0);
      assert(waypoints::list(0,*page)==Result::Ok&&page->count==1&&!strcmp(page->names[0],"Default"));waypoints::release_page(page);}
     std::string out;const char* data="Private waypoint,35.1,-80.2\n";const char* ordinary="ordinary capture";
     // A fully locked, unconfigured Vault cannot impede ordinary reads/writes.
     assert(write(Dataset::Waypoints,data,strlen(data))==Result::Ok);
-    {auto* page=waypoints::allocate_page();assert(page);assert(waypoints::list(0,*page,false)==Result::Ok&&page->count==1&&!strcmp(page->names[0],"Default"));waypoints::release_page(page);}
+    {auto* page=waypoints::allocate_page();assert(page);assert(waypoints::list(0,*page,false)==Result::Ok&&page->count==0);waypoints::release_page(page);}
     assert(read(Dataset::Waypoints,out)==Result::Ok&&out==data);
     assert(*sim_sd_files[path(Dataset::Waypoints)]==data);
     assert(create("a test master passphrase")==Result::Ok);
@@ -89,10 +89,16 @@ int main(){
     assert(set_locked()==Result::Ok);
     assert(encryption::start_sd_vault_decryption(path(Dataset::Waypoints),"/denied.txt",storage_stats().media_generation));
     assert(encryption::poll_sd_conversion(exported)&&exported==encryption::Result::Access&&!SD.exists("/denied.txt"));
-    // Complete the legacy-file tests before migrating it (migration removes the file).
+    // Legacy storage remains an independent secure dataset; it is not imported into native groups.
     assert(unlock("a test master passphrase")==Result::Ok);auto_lock();
     assert(write(Dataset::Waypoints,data,strlen(data))==Result::Ok);
-    // New group files inherit the sealed key; an unconfigured new file is not treated as a downgrade.
+    const std::string legacy_ciphertext=*sim_sd_files[path(Dataset::Waypoints)];
+    {auto* group=waypoints::allocate();assert(group&&waypoints::read("Default",*group)==Result::Ok&&group->count==0);waypoints::release(group);}
+    // Native Default and named groups inherit the sealed key; a missing new file
+    // is not a downgrade and legacy records are not silently migrated.
+    assert(waypoints::add("Default","Private waypoint",35.1,-80.2,false)==Result::Ok);
+    char default_path[128];assert(waypoints::path("Default",default_path,sizeof(default_path)));
+    assert(SD.exists(default_path)&&sim_sd_files[default_path]->compare(0,5,"TWENC")==0);
     assert(waypoints::create("Protected group")==Result::Ok);
     assert(waypoints::add("Protected group","001",35.1,-80.2,false)==Result::Ok);
     char group_path[128];assert(waypoints::path("Protected group",group_path,sizeof(group_path)));
@@ -102,11 +108,11 @@ int main(){
     std::string old=std::string(group_path)+".secure-old",partial=std::string(group_path)+".secure-part";
     assert(SD.rename(group_path,old.c_str()));{auto f=SD.open(partial.c_str(),FILE_WRITE);assert(f);f.print("interrupted");f.close();}
     group=waypoints::allocate();assert(group&&waypoints::read("Protected group",*group)==Result::Ok&&group->count==1&&SD.exists(group_path)&&!SD.exists(old.c_str())&&!SD.exists(partial.c_str()));waypoints::release(group);
-    assert(!SD.exists(path(Dataset::Waypoints)));
+    assert(SD.exists(path(Dataset::Waypoints))&&*sim_sd_files[path(Dataset::Waypoints)]==legacy_ciphertext);
     // Page names are temporary, tracked PSRAM; never retain a permanent SRAM table.
     const auto page_before=tw_memory::stats(MemoryOwner::Maps).bytes;
     auto* page=waypoints::allocate_page();assert(page&&tw_memory::stats(MemoryOwner::Maps).bytes==page_before+sizeof(waypoints::Page));
-    assert(waypoints::list(0,*page)==Result::Ok&&page->count>=2);waypoints::release_page(page);
+    assert(waypoints::list(0,*page,false)==Result::Ok&&page->count==2&&!strcmp(page->names[0],"Default"));waypoints::release_page(page);
     assert(tw_memory::stats(MemoryOwner::Maps).bytes==page_before);
     sim_heap_mock::fail_psram=true;assert(!waypoints::allocate_page());sim_heap_mock::fail_psram=false;
     assert(tw_memory::stats(MemoryOwner::Maps).bytes==page_before);

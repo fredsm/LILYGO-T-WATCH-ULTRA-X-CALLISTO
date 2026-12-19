@@ -18,11 +18,15 @@ int main(){
     CHECK(write("/map/Trails/C.kml","<kml><Placemark><Point><coordinates>-80,35</coordinates></Point></Placemark></kml>"));
     CHECK(write("/map/Elsewhere/D.gpx","<gpx><wpt lat='0' lon='0'/></gpx>"));
     static LayerRules rules;auto disabled=layer_rule(rules,"/map/Trails/C.kml");disabled.enabled=false;CHECK(set_layer_rule(rules,disabled)&&save_layer_rules(rules));
-    CHECK(write("/map/Trails/contours.pmtiles","placeholder"));
-    CHECK(write("/map/Trails/base.pmtiles","placeholder"));
+    // Discovery inspects PMTiles v3 magic/version, not merely the suffix.
+    // These header probes test overlay menu classification, not tile decoding.
+    CHECK(write("/map/Trails/contours.pmtiles","PMTiles\x03"));
+    CHECK(write("/map/Trails/base.pmtiles","PMTiles\x03"));
+    CHECK(write("/map/Trails/invalid.pmtiles","placeholder"));
     auto contours=layer_rule(rules,"/map/Trails/contours.pmtiles");
     contours.role=SourceRole::VectorOverlay;contours.opacity=60;contours.priority=30;
-    CHECK(set_layer_rule(rules,contours)&&save_map_settings(scope,rules));
+    auto invalid=layer_rule(rules,"/map/Trails/invalid.pmtiles");invalid.role=SourceRole::VectorOverlay;
+    CHECK(set_layer_rule(rules,invalid)&&set_layer_rule(rules,contours)&&save_map_settings(scope,rules));
     auto gen=storage_stats().media_generation;
     CHECK(overlay_request(gen)&&overlay_pending()&&!overlay_request(gen));
     CHECK(storage_sim_pump()&&overlay_poll());
@@ -67,7 +71,7 @@ int main(){
     bool enabled[4]{};bool hidden=false,tiled=false;
     for(unsigned i=0;i<4;++i){
         const auto& item=scene->choices[i];
-        CHECK(!std::strstr(item.path,"base.pmtiles"));
+        CHECK(!std::strstr(item.path,"base.pmtiles")&&!std::strstr(item.path,"invalid.pmtiles"));
         if(std::strstr(item.path,"C.kml"))hidden=!item.enabled;
         if(item.tiled)tiled=item.enabled&&!std::strcmp(item.path,contours.path);
         enabled[i]=!item.tiled;

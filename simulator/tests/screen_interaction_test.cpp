@@ -172,10 +172,15 @@ int main(){
  gps_tools_show();CHECK(click("Car Finder"));CHECK(gps_manager_has_owner(GpsClient::Car));
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Car));
  sim::show_home();CHECK(!gps_manager_powered());
- {auto f=SD.open("/gps_waypoints.csv",FILE_WRITE);CHECK(f);f.print("Legacy mark,35.1000000,-80.2000000\n");f.close();}
+ // Unidentified legacy CSV stays untouched; only native groups are loaded.
+ const char* legacy_waypoint="Legacy mark,35.1000000,-80.2000000\n";
+ {auto f=SD.open("/gps_waypoints.csv",FILE_WRITE);CHECK(f);f.print(legacy_waypoint);f.close();}
+ {auto* group=waypoints::allocate();CHECK(group);CHECK(waypoints::read("Default",*group)==vault::Result::Ok&&group->count==0);waypoints::release(group);}
+ CHECK(waypoints::add("Default","Existing mark",35.1,-80.2,false)==vault::Result::Ok);
  gps_tools_show();CHECK(click("Waypoints"));CHECK(gps_manager_has_owner(GpsClient::Waypoints));
  auto find_ta=[](auto&& self,lv_obj_t* o)->lv_obj_t*{if(lv_obj_check_type(o,&lv_textarea_class))return o;for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* v=self(self,lv_obj_get_child(o,i)))return v;return nullptr;};
  auto* waypoint=find_ta(find_ta,lv_screen_active());CHECK(waypoint);lv_textarea_set_text(waypoint,"Parking test");CHECK(click("Save current"));CHECK(SD.exists("/maps/mapsdata/Waypoints/Default.csv")&&SD.exists("/gps_waypoints.csv"));
+ {auto f=SD.open("/gps_waypoints.csv",FILE_READ);CHECK(f&&f.size()==strlen(legacy_waypoint));char bytes[64]{};CHECK(f.read(reinterpret_cast<uint8_t*>(bytes),f.size())==strlen(legacy_waypoint)&&!strcmp(bytes,legacy_waypoint));f.close();}
  // Group files are independent; suggestions are non-mutating and counters survive reload/deletion.
  CHECK(waypoints::create("Trail test")==vault::Result::Ok);
  auto* wg=waypoints::allocate();CHECK(wg);char suggested[25];
@@ -266,7 +271,7 @@ int main(){
  if(visible("SAVE WAYPOINT TO",true)){CHECK(click("Default")&&click("Keep adding to this group"));}
  auto* map_name=find_ta(find_ta,lv_screen_active());CHECK(map_name);lv_textarea_set_text(map_name,"Map test");
  CHECK(click("Save"));
- {auto* group=waypoints::allocate();CHECK(group);CHECK(waypoints::read("Default",*group)==vault::Result::Ok&&group->count==3);CHECK(!std::strcmp(group->points[0].name,"Legacy mark")&&!std::strcmp(group->points[1].name,"Parking test")&&!std::strcmp(group->points[2].name,"Map test"));waypoints::release(group);}
+ {auto* group=waypoints::allocate();CHECK(group);CHECK(waypoints::read("Default",*group)==vault::Result::Ok&&group->count==3);CHECK(!std::strcmp(group->points[0].name,"Existing mark")&&!std::strcmp(group->points[1].name,"Parking test")&&!std::strcmp(group->points[2].name,"Map test"));waypoints::release(group);}
  CHECK(location_actions()&&click("End live waypoints"));CHECK(!*waypoints::active());
  CHECK(location_actions()&&click("Save waypoint")&&click("+ New group")&&click("Auto Name"));
  auto* group_field=find_ta(find_ta,lv_screen_active());CHECK(group_field&&*lv_textarea_get_text(group_field));lv_textarea_set_text(group_field,"Map Group");CHECK(click("Save")&&click("Ask every time"));
