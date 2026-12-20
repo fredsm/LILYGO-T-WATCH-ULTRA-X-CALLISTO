@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdlib>
+#include <memory>
 #ifdef TWATCH_SIMULATOR
 #include <map>
 #else
@@ -20,9 +21,14 @@
 
 namespace {
 constexpr unsigned max_path=255,max_name=96;
-struct Request {SdAction action;char path[max_path+1],name[max_name+1];unsigned page;};
+struct Request {SdAction action;char path[max_path+1],name[max_name+1];unsigned page;uint32_t generation;};
 SdView worker_view,view;
 bool pending=false,guarded=false,initializing=false;
+// One preceding result is sufficient for adjacent-page navigation. Its
+// entries are owned by the existing published SdView, not an extra cache.
+std::string last_list_path;
+unsigned last_list_page=0;
+uint32_t last_list_generation=0;
 bool valid_name(const std::string& name){
     if(name.empty()||name.size()>max_name||name=="."||name==".."||name.back()=='.'||name.back()==' ')return false;
     for(unsigned char c:name)if(c<32||c==127||strchr("<>:\"/\\|?*",c))return false;
@@ -47,33 +53,101 @@ bool is_dir(const std::string& path){
     auto f=SD.open(path.c_str(),FILE_READ);bool yes=f&&f.isDirectory();f.close();return yes;
 #endif
 }
-bool list(const std::string& path,unsigned page){
-    size_t skip=size_t(page)*SD_MANAGER_PAGE_SIZE;
-    worker_view.entries.reserve(SD_MANAGER_PAGE_SIZE);
-    auto add=[&](const std::string& name,bool dir,uint64_t size){
-        if(skip){--skip;return true;}
-        if(worker_view.entries.size()>=SD_MANAGER_PAGE_SIZE){worker_view.more=true;return false;}
-        SdEntry entry;entry.name=name;entry.size=size;entry.directory=dir;worker_view.entries.push_back(std::move(entry));return true;
+// List metadata without opening each child or reading file contents.
+template<class Visitor> bool scan_directory(const std::string& path,uint32_t generation,Visitor add){
+    StorageAccess access;if(!access)return false;
+    unsigned visited=0;
+    auto live=[&](){auto st=storage_stats();return st.media&&st.media_generation==generation;};
+    auto visit=[&](const char* name,bool dir,uint64_t size,uint32_t modified){
+        if((++visited%64)==0){
+            if(!live())return false;
+#ifndef TWATCH_SIMULATOR
+            delay(1);
+#endif
+        }
+        return add(name,dir,size,modified);
     };
+    if(!live())return false;
 #ifdef TWATCH_SIMULATOR
     if(!is_dir(path))return false;
     const std::string prefix=path=="/"?path:path+"/";
     for(const auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0&&d.size()>prefix.size()){
-        auto n=d.substr(prefix.size());if(n.find('/')==n.npos&&!add(n,true,0))return true;
+        auto n=d.substr(prefix.size());if(n.find('/')==n.npos&&!visit(n.c_str(),true,0,sim_sd_mtime(d)))return false;
     }
     for(const auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0){
-        auto n=f.first.substr(prefix.size());if(n.find('/')==n.npos&&!add(n,false,f.second->size()))return true;
+        auto n=f.first.substr(prefix.size());if(n.find('/')!=n.npos||n.empty())continue;
+        uint64_t size=0;if(f.second)size=f.second->size();else{auto file=SD.open(f.first.c_str(),FILE_READ);if(!file)return false;size=file.size();file.close();}
+        if(!visit(n.c_str(),false,size,sim_sd_mtime(f.first)))return false;
     }
 #else
-    auto directory=SD.open(path.c_str(),FILE_READ);if(!directory||!directory.isDirectory()){directory.close();return false;}
-    for(auto f=directory.openNextFile();f;f=directory.openNextFile()){
-        if(skip){--skip;f.close();continue;}
-        if(worker_view.entries.size()>=SD_MANAGER_PAGE_SIZE){worker_view.more=true;f.close();break;}
-        std::string name=f.name();auto slash=name.find_last_of('/');if(slash!=name.npos)name.erase(0,slash+1);
-        bool more=add(name,f.isDirectory(),f.size());f.close();if(!more)break;
+    // Use the existing mounted FAT drive and lifecycle lease. This is the
+    // same metadata-only enumeration pattern as storage_visit_directory().
+    const auto drive=SdDriveAccess::drive(SD);if(drive>=FF_VOLUMES||drive>9)return false;
+    struct Scratch {char qualified[2+max_path+1];FF_DIR dir;FILINFO info;};
+    auto* mem=storage_allocate(sizeof(Scratch));if(!mem)return false;
+    auto* scratch=new(mem) Scratch{};
+    scratch->qualified[0]=char('0'+drive);scratch->qualified[1]=':';strcpy(scratch->qualified+2,path.c_str());
+    if(f_opendir(&scratch->dir,scratch->qualified)!=FR_OK){free(scratch);return false;}
+    bool ok=true;FRESULT result=FR_OK;
+    for(;;){
+        result=f_readdir(&scratch->dir,&scratch->info);
+        if(result!=FR_OK||!scratch->info.fname[0])break;
+        const auto& i=scratch->info;
+        // FAT modification timestamps compare chronologically as packed
+        // date/time, without timezone conversion or RTC dependence.
+        const uint32_t modified=i.fdate?(uint32_t(i.fdate)<<16)|i.ftime:0;
+        if(!visit(i.fname,(i.fattrib&AM_DIR)!=0,i.fsize,modified)){ok=false;break;}
     }
-    directory.close();
+    const auto closed=f_closedir(&scratch->dir);free(scratch);
+    if(!ok||result!=FR_OK||closed!=FR_OK)return false;
 #endif
+    return live();
+}
+constexpr unsigned max_display_name=1020; // FAT UTF-8 long name bound
+struct Candidate {char name[max_display_name+1];uint64_t size;uint32_t modified;bool directory;};
+bool newer(uint32_t a,const char* an,uint32_t b,const char* bn){return a!=b?a>b:strcmp(an,bn)<0;}
+// Keep only one page in PSRAM, in a heap of pointers. Scans beyond the
+// current page use a strict name/date boundary rather than allocating an
+// unbounded directory index. Equal timestamps get a deterministic name order.
+bool list(const std::string& path,unsigned page,uint32_t generation){
+    std::unique_ptr<Candidate,decltype(&free)> scratch(static_cast<Candidate*>(storage_allocate(sizeof(Candidate)*SD_MANAGER_PAGE_SIZE)),&free);
+    if(!scratch){worker_view.message="Not enough memory to sort folder.";return false;}
+    Candidate* heap[SD_MANAGER_PAGE_SIZE];
+    SdEntry boundary;bool bounded=false,reverse=false;unsigned first=0;
+    if(page&&view.success&&!view.entries.empty()&&path==last_list_path&&generation==last_list_generation){
+        if(page==last_list_page+1){boundary=view.entries.back();bounded=true;first=page;}
+        else if(page+1==last_list_page){boundary=view.entries.front();bounded=true;reverse=true;first=page;}
+    }
+    // Page zero is always a fresh scan. Nonadjacent requests still get a
+    // globally sorted result, with bounded memory and no stored index.
+    for(unsigned current=first;;++current){
+        unsigned count=0;bool more=false;
+        auto before=[&](uint32_t a,const char* an,uint32_t b,const char* bn){return reverse?newer(b,bn,a,an):newer(a,an,b,bn);};
+        auto compare=[&](const Candidate* a,const Candidate* b){return before(a->modified,a->name,b->modified,b->name);};
+        auto add=[&](const char* name,bool dir,uint64_t size,uint32_t modified){
+            if(strlen(name)>max_display_name)return false;
+            if(bounded&&!before(boundary.modified,boundary.name.c_str(),modified,name))return true;
+            Candidate* candidate;
+            if(count==SD_MANAGER_PAGE_SIZE){
+                more=true;
+                if(!before(modified,name,heap[0]->modified,heap[0]->name))return true;
+                std::pop_heap(heap,heap+count,compare);candidate=heap[count-1];
+            }else{candidate=scratch.get()+count;heap[count++]=candidate;}
+            strcpy(candidate->name,name);candidate->size=size;candidate->directory=dir;candidate->modified=modified;
+            std::push_heap(heap,heap+count,compare);return true;
+        };
+        if(!scan_directory(path,generation,add))return false;
+        std::sort_heap(heap,heap+count,compare);
+        if(current==page){
+            if(reverse)std::reverse(heap,heap+count);
+            worker_view.entries.reserve(count);
+            for(unsigned i=0;i<count;++i){const auto& e=*heap[i];worker_view.entries.push_back({e.name,e.size,e.directory,e.modified});}
+            worker_view.more=reverse?count!=0:more;break;
+        }
+        if(!more||!count)break; // requested page is beyond the folder's end
+        boundary.name=heap[count-1]->name;boundary.modified=heap[count-1]->modified;bounded=true;
+    }
+    last_list_path=path;last_list_page=page;last_list_generation=generation;
     return true;
 }
 bool remove_entry(const std::string& path){
@@ -82,7 +156,7 @@ bool remove_entry(const std::string& path){
     const auto prefix=path+"/";
     for(auto& d:sim_sd_dirs)if(d.compare(0,prefix.size(),prefix)==0)return false;
     for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)return false;
-    return sim_sd_dirs.erase(path)>0;
+    sim_sd_modified.erase(path);return sim_sd_dirs.erase(path)>0;
 #else
     return SD.rmdir(path.c_str()); // deliberately only empty directories
 #endif
@@ -96,8 +170,8 @@ bool rename_entry(const std::string& from,const std::string& to){
         auto prefix=from+"/";
         for(auto& d:sim_sd_dirs)if(d==from||d.compare(0,prefix.size(),prefix)==0)dirs.push_back(d);
         for(auto& f:sim_sd_files)if(f.first.compare(0,prefix.size(),prefix)==0)files.push_back(f.first);
-        for(auto& d:dirs){sim_sd_dirs.erase(d);sim_sd_dirs.insert(to+d.substr(from.size()));}
-        for(auto& f:files){auto data=sim_sd_files[f];sim_sd_files.erase(f);sim_sd_files[to+f.substr(from.size())]=data;}
+        for(auto& d:dirs){auto dest=to+d.substr(from.size());sim_sd_dirs.erase(d);sim_sd_dirs.insert(dest);sim_sd_move_mtime(d,dest);}
+        for(auto& f:files){auto dest=to+f.substr(from.size());auto data=sim_sd_files[f];sim_sd_files.erase(f);sim_sd_files[dest]=data;sim_sd_move_mtime(f,dest);}
         return true;
     }
 #endif
@@ -106,7 +180,7 @@ bool rename_entry(const std::string& from,const std::string& to){
 bool format_card(){
 #ifdef TWATCH_SIMULATOR
     if(!sim::hardware.sd_ready)return false;
-    sim_sd_files.clear();sim_sd_dirs.clear();return true;
+    sim_sd_files.clear();sim_sd_dirs.clear();sim_sd_modified.clear();return true;
 #else
     const auto id=SdDriveAccess::drive(SD);
     if(id>=FF_VOLUMES||id>9||!SD.cardSize())return false;
@@ -273,7 +347,7 @@ bool execute(const char*,const void* data,size_t bytes){
     std::string path=req.path,name=req.name;
     bool ok=false;
     switch(req.action){
-        case SdAction::List:ok=list(path,req.page);break;
+        case SdAction::List:ok=list(path,req.page,req.generation);break;
         case SdAction::CreateFile:{
             auto dest=join(path,name);
             if(is_dir(path)&&!SD.exists(dest.c_str())){// Append-create never truncates a file even if another writer
@@ -334,7 +408,7 @@ bool sd_manager_start(SdAction action,const std::string& path,const std::string&
         if(init) CALLISTO_LOG(ToolId::Sd, Error, InitAllocation);
         return false;
     }
-    *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;
+    *req=Request{};req->action=action;strcpy(req->path,path.c_str());strcpy(req->name,name.c_str());req->page=page;req->generation=expected_generation;
     const bool mutation=action!=SdAction::List;
     if(mutation&&!storage_recovery_start((action==SdAction::Check||action==SdAction::Benchmark)?StorageRisk::HealthCheck:StorageRisk::Maintenance)){
         if(init) CALLISTO_LOG(ToolId::Sd, Warning, InitGuard);

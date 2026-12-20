@@ -4,7 +4,7 @@
 #include <vector>
 
 enum class SdAction:uint8_t { List, CreateFile, CreateFolder, Rename, Delete, Initialize, Format, Check, Benchmark };
-struct SdEntry {std::string name;uint64_t size=0;bool directory=false;};
+struct SdEntry {std::string name;uint64_t size=0;bool directory=false;uint32_t modified=0;};
 struct SdView {
     std::vector<SdEntry> entries;
     std::string message;

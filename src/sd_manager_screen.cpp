@@ -267,7 +267,7 @@ void render(){
         if(directory=="/"){clear_listing();navigate(Mode::Dashboard);}else request_list(parent(directory),0);
     },0,0x203246,toolbar,161,46);
     if(valid)button(LV_SYMBOL_PLUS " New",[](lv_event_t*){navigate(Mode::Create);},0,0x174035,toolbar,87,46);
-    button(LV_SYMBOL_REFRESH,[](lv_event_t*){request_list(directory,page);},0,0x203246,toolbar,80,46);
+    button(LV_SYMBOL_REFRESH,[](lv_event_t*){request_list(directory,0);},0,0x203246,toolbar,80,46);
     auto* list=lv_obj_create(screen);lv_obj_remove_style_all(list);lv_obj_set_width(list,350);
     lv_obj_set_height(list,0);lv_obj_set_flex_grow(list,1);lv_obj_set_flex_flow(list,LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(list,6,0);lv_obj_set_scroll_dir(list,LV_DIR_VER);
@@ -324,7 +324,7 @@ void tick(lv_timer_t*){
                 message="Card changed. Refresh folder.";
             }
             if(mode==Mode::Browse&&st.accepting&&(awaiting_remount||lifecycle_changed)){
-                awaiting_remount=false;request_list(directory,page);return;
+                awaiting_remount=false;request_list(directory,0);return;
             }
             if(card_changed||lifecycle_changed||(usage_finished&&(mode==Mode::Health||mode==Mode::Dashboard)))render();
         }
@@ -344,7 +344,7 @@ void tick(lv_timer_t*){
         // Stay on the initiating maintenance/health page (or dashboard if the user backed out).
     }else{
         clear_listing();
-        if(active&&mode==Mode::Browse){operation_message=message;request_list(directory,page);return;}
+        if(active&&mode==Mode::Browse){operation_message=message;request_list(directory,0);return;}
     }
     // Never load a screen from a background completion.
     if(active)render();

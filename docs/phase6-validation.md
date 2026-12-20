@@ -45,7 +45,11 @@ Targets are engineering goals, not promised results. Record median and worst/p95
 Open SD Manager from Tools and Shortcuts. Verify the dashboard does not list
 files until File Browser opens. Browse nested folders with direct taps, use
 the entry action menu, create/rename/delete a test file, refresh and page
-through a large folder. Back from a file action or editor must return to its
+through a large folder. Verify mixed files and folders are ordered by FAT
+modification timestamp (newest first), including across page boundaries.
+For equal timestamps, names are sorted deterministically; entries without
+dates are last. Refresh returns to the newest page, as does a file mutation.
+Back from a file action or editor must return to its
 parent; Back from the root browser returns to the dashboard. Run folder
 initialization and Storage Health; their results must remain on the initiating
 page. Cancel format and verify data is intact. Safely eject/remount and check

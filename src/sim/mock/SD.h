@@ -14,6 +14,12 @@
 enum {FILE_READ,FILE_WRITE,FILE_APPEND,FILE_UPDATE};
 inline std::map<std::string,std::shared_ptr<std::string>> sim_sd_files;
 inline std::set<std::string> sim_sd_dirs;
+// Synthetic modification order for directory-listing tests. Zero means unknown.
+inline std::map<std::string,uint32_t> sim_sd_modified;
+inline uint32_t sim_sd_revision=0;
+inline void sim_sd_touch(const char* path){sim_sd_modified[path]=++sim_sd_revision;}
+inline uint32_t sim_sd_mtime(const std::string& path){auto it=sim_sd_modified.find(path);return it==sim_sd_modified.end()?0:it->second;}
+inline void sim_sd_move_mtime(const std::string& from,const std::string& to){auto it=sim_sd_modified.find(from);if(it!=sim_sd_modified.end()){auto value=it->second;sim_sd_modified.erase(it);sim_sd_modified[to]=value;}else sim_sd_modified.erase(to);}
 inline std::map<std::string,std::filesystem::path> sim_sd_host_files;
 inline std::set<std::string> sim_sd_generated;
 inline std::filesystem::path sim_sd_root;
@@ -174,7 +180,7 @@ public:
 };
 struct SimSD {
  bool exists(const char* p){return sim::hardware.sd_ready&&(sim_sd_files.count(p)||sim_sd_dirs.count(p));}
- bool mkdir(const char* p){if(!sim::hardware.sd_ready)return false;sim_sd_dirs.insert(p);return true;}
+ bool mkdir(const char* p){if(!sim::hardware.sd_ready)return false;if(sim_sd_dirs.insert(p).second)sim_sd_touch(p);return true;}
  File open(const char* p,int mode=FILE_READ){
   if(!sim::hardware.sd_ready)return {};
   auto it=sim_sd_files.find(p);
@@ -188,20 +194,20 @@ struct SimSD {
   if(!sim_sd_root.empty()&&sim_sd_map_key(p)){
    auto path=sim_sd_generated_path(p,true);if(path.empty())return {};
    File file(path,mode);if(!file)return {};
-   sim_sd_generated.insert(p);sim_sd_host_files[p]=path;sim_sd_files[p]=nullptr;
+   sim_sd_generated.insert(p);sim_sd_host_files[p]=path;sim_sd_files[p]=nullptr;sim_sd_touch(p);
    auto parent=std::filesystem::path(p).parent_path();while(parent!="/"&&!parent.empty()){sim_sd_dirs.insert(parent.generic_string());parent=parent.parent_path();}return file;
   }
   auto& b=sim_sd_files[p];if(!b)b=std::make_shared<std::string>();if(mode==FILE_WRITE)b->clear();
   if(sim_sd_fail_vault_index_write&&mode==FILE_WRITE&&(std::string(p)=="/Vault/index0.tenc"||std::string(p)=="/Vault/index1.tenc")){sim_sd_fail_vault_index_write=false;return {};}
-  return File(b,true,mode==FILE_APPEND);
+  sim_sd_touch(p);return File(b,true,mode==FILE_APPEND);
  }
  bool remove(const char* p){
   if(!sim::hardware.sd_ready)return false;
   if(sim_sd_generated.count(p)){
    auto path=sim_sd_generated_path(p);std::error_code ec;if(path.empty()||!std::filesystem::remove(path,ec)||ec)return false;
-   sim_sd_generated.erase(p);sim_sd_host_files.erase(p);sim_sd_files.erase(p);return true;
+   sim_sd_generated.erase(p);sim_sd_host_files.erase(p);sim_sd_files.erase(p);sim_sd_modified.erase(p);return true;
   }
-  auto it=sim_sd_files.find(p);return it!=sim_sd_files.end()&&it->second&&sim_sd_files.erase(p)>0;
+  auto it=sim_sd_files.find(p);if(it==sim_sd_files.end()||!it->second)return false;sim_sd_files.erase(it);sim_sd_modified.erase(p);return true;
  }
  bool rename(const char* from,const char* to){if(sim_sd_fail_upload_publish&&std::string(from)=="/Panel/.upload.tmp"){sim_sd_fail_upload_publish=false;return false;}if(!sim::hardware.sd_ready||sim_sd_files.count(to))return false;
  if(sim_sd_generated.count(from)){
@@ -209,9 +215,9 @@ struct SimSD {
   if(a.empty()||b.empty()||std::filesystem::exists(b,ec)||ec)return false;
   std::filesystem::rename(a,b,ec);if(ec)return false;
   sim_sd_generated.erase(from);sim_sd_host_files.erase(from);sim_sd_files.erase(from);
-  sim_sd_generated.insert(to);sim_sd_host_files[to]=b;sim_sd_files[to]=nullptr;return true;
+  sim_sd_generated.insert(to);sim_sd_host_files[to]=b;sim_sd_files[to]=nullptr;sim_sd_move_mtime(from,to);return true;
  }
- auto it=sim_sd_files.find(from);if(it==sim_sd_files.end()||!it->second)return false;sim_sd_files[to]=it->second;sim_sd_files.erase(it);return true;}
+ auto it=sim_sd_files.find(from);if(it==sim_sd_files.end()||!it->second)return false;sim_sd_files[to]=it->second;sim_sd_files.erase(it);sim_sd_move_mtime(from,to);return true;}
  uint64_t totalBytes()const{return sim::hardware.sd_ready?32000000000ULL:0;}
  uint64_t usedBytes()const{if(!sim::hardware.sd_ready)return 0;uint64_t n=0;for(const auto& p:sim_sd_files){if(p.second)n+=p.second->size();else{auto h=sim_sd_host_files.find(p.first);if(h!=sim_sd_host_files.end()){std::error_code ec;auto z=std::filesystem::file_size(h->second,ec);if(!ec)n+=z;}}}return n;}
 };

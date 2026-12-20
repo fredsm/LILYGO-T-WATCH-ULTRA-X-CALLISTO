@@ -137,6 +137,39 @@ int main(){
     CHECK(run(SdAction::List,"/Many")&&sd_manager_view().more&&sd_manager_view().entries.size()==SD_MANAGER_PAGE_SIZE);
     CHECK(run(SdAction::List,"/Many","",1)&&!sd_manager_view().more&&sd_manager_view().entries.size()==1);
 
+    // Global modification order across files and folders, not just sorting
+    // the current FAT page. A newest entry with a late name must be first.
+    CHECK(run(SdAction::CreateFolder,"/","Sorted"));
+    for(unsigned i=0;i<85;++i){
+        char name[20];snprintf(name,sizeof(name),"file%03u",i);
+        CHECK(run(SdAction::CreateFile,"/Sorted",name));
+        sim_sd_modified[std::string("/Sorted/")+name]=100+i;
+    }
+    CHECK(run(SdAction::CreateFolder,"/Sorted","zzz-folder"));
+    sim_sd_modified["/Sorted/zzz-folder"]=1000;
+    // Two equal timestamps straddle the ordinary name order; undated is last.
+    sim_sd_modified["/Sorted/file083"]=184;
+    sim_sd_modified["/Sorted/file000"]=0;
+    CHECK(run(SdAction::List,"/Sorted")&&sd_manager_view().more);
+    CHECK(sd_manager_view().entries[0].name=="zzz-folder"&&sd_manager_view().entries[0].directory);
+    CHECK(sd_manager_view().entries[1].name=="file083"&&sd_manager_view().entries[2].name=="file084");
+    std::vector<std::string> sorted;
+    uint32_t prior=UINT32_MAX;
+    for(unsigned p=0;p<3;++p){
+        if(p)CHECK(run(SdAction::List,"/Sorted","",p));
+        for(const auto& e:sd_manager_view().entries){CHECK(e.modified<=prior);prior=e.modified;sorted.push_back(e.name);}
+        CHECK(sd_manager_view().more==(p<2));
+    }
+    CHECK(sorted.size()==86&&sorted.back()=="file000");
+    auto unique=sorted;std::sort(unique.begin(),unique.end());CHECK(std::unique(unique.begin(),unique.end())==unique.end());
+    CHECK(run(SdAction::List,"/Sorted","",1)&&sd_manager_view().entries.front().name==sorted[40]);
+    CHECK(run(SdAction::List,"/Sorted")&&sd_manager_view().entries.front().name==sorted[0]);
+    CHECK(run(SdAction::List,"/Sorted","",2)&&sd_manager_view().entries.front().name==sorted[80]);
+    CHECK(run(SdAction::List,"/Sorted","",3)&&sd_manager_view().entries.empty()&&!sd_manager_view().more);
+    // A refreshed directory reflects new modification metadata immediately.
+    sim_sd_modified["/Sorted/file000"]=1001;
+    CHECK(run(SdAction::List,"/Sorted")&&sd_manager_view().entries.front().name=="file000");
+
     // Browsing and non-overwriting creation share local access with unrelated
     // open files and pending writes; destructive maintenance still excludes them.
     CHECK(storage_local_acquire());
@@ -211,6 +244,8 @@ int main(){
     auto* page_label=find(lv_screen_active(),"Page 1");
     CHECK(lv_obj_has_flag(lv_obj_get_parent(lv_obj_get_parent(page_label)),LV_OBJ_FLAG_SCROLLABLE));
     CHECK(!find(lv_screen_active(),"USB SD")&&!find(lv_screen_active(),"Card maintenance")&&find(lv_screen_active(),LV_SYMBOL_REFRESH));
+    CHECK(click(LV_SYMBOL_RIGHT)&&find(lv_screen_active(),"Page 2"));
+    CHECK(click(LV_SYMBOL_REFRESH)&&find(lv_screen_active(),"Page 1"));
     CHECK(click(LV_SYMBOL_RIGHT)&&find(lv_screen_active(),"Page 2"));
     CHECK(click(LV_SYMBOL_LEFT)&&find(lv_screen_active(),"Page 1"));
     CHECK(click("Nested")&&find(lv_screen_active(),"Folder: /Many/Nested"));
