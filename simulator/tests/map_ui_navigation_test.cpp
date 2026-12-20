@@ -100,6 +100,7 @@ int main(){
      lv_obj_update_layout(lv_screen_active());lv_area_t a,b;lv_obj_get_coords(back,&a);lv_obj_get_coords(cancel,&b);CHECK(a.y2<b.y1&&b.x1+b.x2>=405&&b.x1+b.x2<=415);}
     CHECK(!label(lv_screen_active(),"Saved Routes")&&!label(lv_screen_active(),"Trails")&&!label(lv_screen_active(),"Go to map region"));
     CHECK(click("Layers")&&label(lv_screen_active(),"LAYERS"));
+    CHECK(!label(lv_screen_active(),"Overlays"));
     CHECK(label(lv_screen_active(),"Live Tracker"));
     // All six choices remain accessible, with live first and saved second.
     const char* layer_names[]={"Live Waypoints","Live Car Location","Live Tracker","Saved Waypoints","Car Location History","Saved Tracker"};
@@ -253,6 +254,10 @@ int main(){
     // Track history selection is temporary even when the persistent collection
     // includes the whole Tracks root.
     for(const char* name:{"HistoryA.gpx","HistoryB.gpx","HistoryC.gpx"}){char path[160];snprintf(path,sizeof(path),"%s/%s",maps::track_data_root,name);auto f=SD.open(path,FILE_WRITE);CHECK(f);f.print("<gpx creator='CALLISTO Track Logger v1'><trk><trkseg><trkpt lat='35' lon='-80'/><trkpt lat='35.001' lon='-80'/></trkseg></trk></gpx>");f.close();}
+    map_screen_show_gps();pump();
+    CHECK(maps::overlay_scene()&&maps::overlay_scene()->files>=3);
+    CHECK(menu()&&click("Layers")&&!label(lv_screen_active(),"Overlays")&&!label(lv_screen_active(),"HistoryA.gpx"));
+    CHECK(click("Apply layers"));sim::show_home();pump();
     gps_track_show();pump();CHECK(click("History")&&label(lv_screen_active(),"TRACK HISTORY"));
     CHECK(click("HistoryA.gpx")&&click("HistoryB.gpx")&&click("View on map"));pump();
     CHECK(map_screen_is_active()&&maps::overlay_scene()&&maps::overlay_scene()->temporary&&maps::overlay_scene()->files==2);

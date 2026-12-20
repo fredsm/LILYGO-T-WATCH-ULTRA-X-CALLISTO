@@ -101,7 +101,6 @@ static map_geometry::Coordinate location_action_point{};
 static void modal_back();
 static void restore_menu(maps::MenuTrail trail);
 static void cancel_route_to_menu();
-static lv_obj_t* overlay_choices=nullptr;
 static lv_obj_t* modal_header=nullptr;
 static lv_obj_t* live_track_choice=nullptr;
 static bool show_live_track=true,live_track_draft=true;
@@ -141,8 +140,7 @@ static void clear_waypoint_layer();
 static void discard_waypoint_result();
 static uint32_t seen_live_revision=0;
 static void update_live_track();
-static void update_overlay_choices();
-static void modal_destroy(){history_modal=false;history_selected_point={};history_selected_epoch=history_selected_media=0;overlay_choices=nullptr;live_track_choice=nullptr;if(modal_shell){lv_obj_delete(modal_shell);modal_shell=nullptr;map_modal=nullptr;modal_header=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
+static void modal_destroy(){history_modal=false;history_selected_point={};history_selected_epoch=history_selected_media=0;live_track_choice=nullptr;if(modal_shell){lv_obj_delete(modal_shell);modal_shell=nullptr;map_modal=nullptr;modal_header=nullptr;}if(modal_guard){lv_obj_delete(modal_guard);modal_guard=nullptr;}}
 static void map_modal_close(){modal_destroy();menu_trail.clear();}
 static void open_map_menu();static void open_destination();static void open_map_settings();
 static void open_saved_routes();static void on_calculate(lv_event_t*);
@@ -1097,7 +1095,7 @@ static void overlay_tick(){
     }
     // A finalized track or deleted collection should refresh the saved scene
     // without reopening the map. Retain an in-use route until guidance ends;
-    // defer while editing the layer modal so its draft cannot become stale.
+    // defer while a map modal is open to avoid changing its underlying scene.
     const auto source=maps::map_source_revision();
     if(overlay_requested&&overlay_source_revision!=source&&selected_route<0&&!map_modal&&!route_picker){
         maps::overlay_cancel();overlay_requested=false;overlay_retry_at=0;if(overlay_layer)lv_obj_invalidate(overlay_layer);
@@ -1179,7 +1177,6 @@ static void refresh(bool force,bool animation)
         if(opening_map)crash_stage(CrashLane::UI,"Initialize map layers");
         overlay_tick();
         update_live_track();update_waypoint_layer();update_history_layer();
-        if(overlay_choices)update_overlay_choices();
         fit_history_selection();
     }
     if(opening_map)crash_stage(CrashLane::UI,"Resolve map position");
@@ -1949,9 +1946,6 @@ static void open_saved_routes(){
     calculate_message="";if(!named_submit(maps::RouteStoreAction::List))calculate_message="List unavailable.";calculate_render();
 }
 static uint32_t vector_draft=0;
-static bool overlay_draft[maps::scoped_limit];
-static unsigned overlay_page=0;
-static uint32_t draft_serial=0;
 static void paint_choice(lv_obj_t* button,bool selected){
     auto* mark=lv_obj_get_child(button,1);
     lv_label_set_text(mark,selected?LV_SYMBOL_OK:"-");
@@ -1966,54 +1960,6 @@ static lv_obj_t* layer_choice(lv_obj_t* parent,const char* name,bool selected){
     lv_obj_align(text,LV_ALIGN_LEFT_MID,0,0);
     auto* mark=lv_label_create(b);lv_obj_align(mark,LV_ALIGN_RIGHT_MID,0,0);
     paint_choice(b,selected);return b;
-}
-static const char* overlay_filename(const char* path){
-    const char* slash=std::strrchr(path,'/');return slash?slash+1:path;
-}
-static void draw_overlay_choices(){
-    lv_obj_clean(overlay_choices);
-    const auto* scene=maps::overlay_scene();
-    if(!scene||scene->serial!=draft_serial||!scene->choice_count){
-        lv_obj_add_flag(overlay_choices,LV_OBJ_FLAG_HIDDEN);return;
-    }
-    lv_obj_clear_flag(overlay_choices,LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(lv_label_create(overlay_choices),"Overlays");
-    if(selected_route>=0){
-        lv_label_set_text(lv_label_create(overlay_choices),"End trail guidance to edit.");return;
-    }
-    constexpr unsigned batch=6;
-    const unsigned end=std::min(overlay_page+batch,scene->choice_count);
-    for(unsigned i=overlay_page;i<end;++i){
-        const auto& file=scene->choices[i];
-        const char* name=overlay_filename(file.path);
-        for(unsigned j=0;j<scene->choice_count;++j){
-            if(i!=j&&!std::strcmp(name,overlay_filename(scene->choices[j].path))){name=file.path;break;}
-        }
-        auto* b=layer_choice(overlay_choices,name,overlay_draft[i]);
-        lv_obj_add_event_cb(b,[](lv_event_t* e){
-            unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
-            overlay_draft[i]=!overlay_draft[i];
-            paint_choice(static_cast<lv_obj_t*>(lv_event_get_target(e)),overlay_draft[i]);
-        },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(i)));
-    }
-    if(scene->choice_count>batch){
-        auto* b=lv_button_create(overlay_choices);lv_obj_set_width(b,300);
-        lv_label_set_text(lv_label_create(b),end<scene->choice_count?"More overlays":"First overlays");
-        lv_obj_add_event_cb(b,[](lv_event_t*){
-            const auto* scene=maps::overlay_scene();
-            if(!scene||scene->serial!=draft_serial)return;
-            overlay_page=overlay_page+6<scene->choice_count?overlay_page+6:0;
-            draw_overlay_choices();
-        },LV_EVENT_CLICKED,nullptr);
-    }
-}
-static void update_overlay_choices(){
-    const auto* scene=maps::overlay_scene();
-    const uint32_t serial=scene?scene->serial:0;
-    if(serial==draft_serial)return;
-    draft_serial=serial;overlay_page=0;
-    if(scene)for(unsigned i=0;i<scene->choice_count;++i)overlay_draft[i]=scene->choices[i].enabled;
-    draw_overlay_choices();
 }
 static void update_live_track(){
     const auto live=track_logger_live_view();
@@ -2207,29 +2153,11 @@ static void open_layers(){
         },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(group.bit)));
     }
     modal_label("Vector maps only. Street names start at zoom 12.");
-    draft_serial=0;
-    if(!history_selection){
-    overlay_choices=lv_obj_create(map_modal);lv_obj_remove_style_all(overlay_choices);
-    lv_obj_set_size(overlay_choices,300,LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(overlay_choices,LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(overlay_choices,8,0);
-    lv_obj_add_flag(overlay_choices,LV_OBJ_FLAG_HIDDEN);
-    update_overlay_choices();}
     auto* apply=lv_button_create(modal_header);lv_obj_set_size(apply,116,34);lv_obj_align(apply,LV_ALIGN_BOTTOM_RIGHT,0,0);
     lv_obj_set_style_bg_color(apply,lv_color_hex(0x17634F),0);lv_obj_set_style_radius(apply,12,0);lv_obj_set_style_shadow_width(apply,0,0);
     auto* apply_label=lv_label_create(apply);lv_label_set_text(apply_label,"Apply layers");lv_obj_center(apply_label);
     lv_obj_add_event_cb(apply,[](lv_event_t*){
-        const auto* scene=maps::overlay_scene();
-        bool overlays=false,tiled=false;
-        if(!history_selection&&scene&&scene->serial==draft_serial)for(unsigned i=0;i<scene->choice_count;++i){
-            if(scene->choices[i].enabled!=overlay_draft[i]){
-                overlays=true;tiled|=scene->choices[i].tiled;
-            }
-        }
         const bool vectors=vector_draft!=maps::vector_groups();
-        if(overlays&&(selected_route>=0||!maps::save_overlay_visibility(draft_serial,overlay_draft,scene->choice_count))){
-            modal_label("Could not save overlays. Check the SD card and try again.");return;
-        }
         bool saved=true;
         if(vectors){
             Preferences p;
@@ -2268,13 +2196,7 @@ static void open_layers(){
             else {saved=false;modal_label("Could not save Car Location History visibility.");}}
         if(saved)map_modal_close();
         else if(vectors)modal_label("Could not save all layer settings.");
-        if(overlays){
-            maps::overlay_cancel();overlay_requested=false;overlay_retry_at=0;
-            if(overlay_layer)lv_obj_invalidate(overlay_layer);
-        }
-        if(tiled){hide_tiles();detect_zooms();}
-        else if(vectors&&vectors_saved)hide_tiles(false);
-        if(overlays||(vectors&&vectors_saved))refresh(true);
+        if(vectors&&vectors_saved){hide_tiles(false);refresh(true);}
     },LV_EVENT_CLICKED,nullptr);
 
 }

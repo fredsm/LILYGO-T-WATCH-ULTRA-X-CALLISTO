@@ -10,8 +10,9 @@ constexpr int WATCH_LOCK_SIZE=20;
 constexpr int WATCH_LOCK_TOP_INSET=32;
 constexpr int WATCH_STATUS_GAP=4;
 constexpr int WATCH_GPS_RIGHT_INSET=WATCH_LOCK_RIGHT_INSET+WATCH_LOCK_SIZE+8;
-constexpr int WATCH_KEYBOARD_SIDE_INSET=30;
-constexpr int WATCH_KEYBOARD_BOTTOM_INSET=44;
+constexpr int WATCH_KEYBOARD_SIDE_INSET=6;
+constexpr int WATCH_KEYBOARD_BOTTOM_INSET=10;
+constexpr int WATCH_KEYBOARD_FIELD_SIDE_INSET=30;
 constexpr int WATCH_KEYBOARD_TOP_INSET=40;
 
 inline bool watch_display_contains(int x,int y){

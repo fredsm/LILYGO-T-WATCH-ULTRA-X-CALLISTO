@@ -8,7 +8,10 @@ struct Config {
     maps::MapAuth auth;
 };
 Config config();
+// Nonsecret configuration validation. nullptr means valid.
+const char* configuration_error(const Config&);
 bool save(const Config&);
+const char* save_status();
 bool refresh();
 void cancel();
 void stop_injection();

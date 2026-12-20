@@ -53,19 +53,12 @@ tm download_day{};
 tm read_day{};
 bool read_day_valid=false;
 const char* worker_status="Download failed";
+const char* last_save_status="Not saved yet";
 bool auth_current(){return maps::map_auth_current(cfg.auth,epoch)&&(!maps::map_auth_active(cfg.auth)||vault::grant_revision()==auth_grant);}
-bool valid_config(const Config& c){
-    if(c.version!=1||c.enabled>1||c.automatic>1||!memchr(c.url,0,sizeof(c.url))||!maps::valid_map_auth(c.auth))return false;
-    if(!c.url[0])return !c.enabled&&!maps::map_auth_active(c.auth);
-    char origin[129];if(!maps::map_auth_origin(c.url,origin,sizeof(origin)))return false;
-    // Secrets never go in provider URLs. Use an origin-bound Vault API record.
-    for(auto p=c.url;*p;++p)if(static_cast<unsigned char>(*p)<=32||static_cast<unsigned char>(*p)>=127||*p=='?'||*p=='#'||*p=='\\'||*p=='@')return false;
-    return strcmp(c.url,vendor_url)!=0||maps::map_auth_active(c.auth);
-}
 uint32_t fingerprint(const Config& c){return checksum(c.auth.reference,strlen(c.auth.reference),checksum(c.url,strlen(c.url)));}
 void load(){
     if(loaded)return;loaded=true;Preferences p;
-    if(p.begin("gps-aga",true)){Config candidate;if(p.getBytesLength("provider")==sizeof(candidate)&&p.getBytes("provider",&candidate,sizeof(candidate))==sizeof(candidate)&&valid_config(candidate))cfg=candidate;
+    if(p.begin("gps-aga",true)){Config candidate;if(p.getBytesLength("provider")==sizeof(candidate)&&p.getBytes("provider",&candidate,sizeof(candidate))==sizeof(candidate)&&!configuration_error(candidate))cfg=candidate;
         quota_record=p.isKey("quota")?p.getUInt("quota",UINT32_MAX):0;p.end();}
     provider=fingerprint(cfg);info.status=cfg.enabled?"No cache checked":"Disabled";
 }
@@ -155,12 +148,17 @@ bool start_write(){
 // Never pass the expanded URL to our network audit or diagnostic records.
 constexpr size_t vendor_request_capacity=256;
 char* vendor_request(){
-    auto* mem=storage_allocate(sizeof(vault::Record));if(!mem)return nullptr;
+    auto* mem=storage_allocate(sizeof(vault::Record));if(!mem){worker_status="Not enough memory for Vault lookup";return nullptr;}
     auto* record=new(mem) vault::Record{};
     char* url=nullptr;
-    if(vault::get(ToolId::Gps,cfg.auth.reference,*record)==vault::Result::Ok&&auth_current()&&record->kind==vault::Kind::Api&&
-       memchr(record->user,0,sizeof(record->user))&&memchr(record->detail,0,sizeof(record->detail))&&memchr(record->secret,0,sizeof(record->secret))&&
-       !strcmp(record->user,"gps-aga-chipcode")&&!strcmp(record->detail,vendor_origin)&&chipcode_valid(record->secret)){
+    const auto result=vault::get(ToolId::Gps,cfg.auth.reference,*record);
+    if(result!=vault::Result::Ok||!auth_current())worker_status=result==vault::Result::Missing?"Vault reference not found":"Vault lookup denied/unavailable; check GPS permission";
+    else if(record->kind!=vault::Kind::Api)worker_status="Vault record must be API Secret";
+    else if(!memchr(record->user,0,sizeof(record->user))||strcmp(record->user,"gps-aga-chipcode"))worker_status="Vault username must be gps-aga-chipcode";
+    else if(!memchr(record->detail,0,sizeof(record->detail))||strcmp(record->detail,vendor_origin))worker_status="Vault URL/detail must be the u-blox HTTPS origin only";
+    else if(!memchr(record->secret,0,sizeof(record->secret))||!chipcode_valid(record->secret))worker_status="Vault secret is not a valid 28-character Chipcode";
+    else{
+        worker_status="Could not construct AssistNow request";
         url=static_cast<char*>(storage_allocate(vendor_request_capacity));
         if(url){
               size_t n=snprintf(url,vendor_request_capacity,"%s?data=uporb_3&gnss=gps,gal,glo&chipcode=",vendor_url);
@@ -174,7 +172,7 @@ char* vendor_request(){
             url[n]=0;if(!valid){encryption::clear(url,vendor_request_capacity);std::free(url);url=nullptr;}
         }
     }
-    encryption::clear(record,sizeof(*record));std::free(record);return url;
+    encryption::clear(record,sizeof(*record));std::free(record);if(url)worker_status="Download failed";return url;
 }
 struct Headers{bool encoded=false;};
 bool reserve_request(){
@@ -204,7 +202,7 @@ void worker(void*){
         if(!live()||!network_access_url("GPS assistance",cfg.url)){worker_status="Internet denied";break;}
         if(tw_memory::largest_internal()<20*1024||heap_caps_get_free_size(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)<48*1024){worker_status="Not enough TLS memory";break;}
         const bool direct=!strcmp(cfg.url,vendor_url);
-        if(direct&&!(vendor=vendor_request())){worker_status="Registered chipcode unavailable";break;}
+        if(direct&&!(vendor=vendor_request()))break;
         esp_http_client_config_t http{};http.url=direct?vendor:cfg.url;http.timeout_ms=3000;http.buffer_size=1024;http.disable_auto_redirect=true;http.event_handler=header;http.user_data=&headers;
         if(!tls_configure_verified(http)){worker_status="TLS unavailable";break;}
         client=esp_http_client_init(&http);if(!client)break;
@@ -234,7 +232,12 @@ void worker(void*){
 #endif
 bool start_download(bool automatic){
     if(!recovery_operation_allowed(RecoveryOperation::GpsAssistance)){info.status="Blocked by recovery";return false;}
-    if(!cfg.enabled||op!=Op::Idle||!network_access_enabled()||!radio_mode_allows(RadioKind::Wifi)||radio_job_busy()||radio_session_active()!=RadioSession::None||power_shutting_down()||!tool_policy_enabled("GPS"))return false;
+    if(!cfg.enabled){info.status="Enable and save Internet GPS Assistance first";return false;}
+    if(op!=Op::Idle){info.status="Download or SD cache operation already in progress";return false;}
+    if(!network_access_enabled()){info.status="Global Internet Access is disabled";return false;}
+    if(!radio_mode_allows(RadioKind::Wifi)){info.status="Wi-Fi radio is OFF";return false;}
+    if(radio_job_busy()||radio_session_active()!=RadioSession::None){info.status="Radio busy; try again when available";return false;}
+    if(power_shutting_down()||!tool_policy_enabled("GPS")){info.status="GPS assistance not allowed";return false;}
     if(!utc(download_day,30)){info.status="Need trusted UTC away from day boundary";return false;}
     if(maps::map_auth_active(cfg.auth)&&vault::state()==vault::State::Locked){info.status="Unlock Vault for refresh";return false;}
     if(!tw_memory::optional_stack_ready(stack_size,!wifi_manager_powered())){info.status="Not enough task memory";return false;}
@@ -244,7 +247,7 @@ bool start_download(bool automatic){
     uint32_t ignored=0;
     if(!strcmp(cfg.url,vendor_url)&&!reserve_daily(quota_record.load(),download_day,ignored)){info.status="Daily request limit (or clock rollback)";return false;}
     epoch=vault::session_epoch();auth_grant=vault::grant_revision();cancelled.store(false);done.store(false);op=Op::Download;auto_job=automatic;worker_status="Download failed";
-    if(watch_tasks::start_background(worker,"gps_aga",stack_size,nullptr)!=pdPASS){op=Op::Idle;return false;}
+    if(watch_tasks::start_background(worker,"gps_aga",stack_size,nullptr)!=pdPASS){op=Op::Idle;info.status="Download worker unavailable";return false;}
     info.status="Downloading predictive orbits";return true;
 #endif
 }
@@ -265,11 +268,30 @@ void collect(){
 }
 }
 Config config(){load();return cfg;}
+const char* configuration_error(const Config& c){
+    if(c.version!=1||c.enabled>1||c.automatic>1||!memchr(c.url,0,sizeof(c.url)))return "Invalid configuration";
+    if(!maps::valid_map_auth(c.auth))return "Invalid Vault reference: enter the record reference, not the title or Chipcode";
+    if(!c.url[0])return c.enabled||maps::map_auth_active(c.auth)?"Enter the HTTPS orbit endpoint":nullptr;
+    // The endpoint must never contain a credential or query string.
+    for(auto p=c.url;*p;++p)if(static_cast<unsigned char>(*p)<=32||static_cast<unsigned char>(*p)>=127||*p=='?'||*p=='#'||*p=='\\'||*p=='@')return "Endpoint must not contain spaces, credentials or query parameters";
+    char origin[129];if(!maps::map_auth_origin(c.url,origin,sizeof(origin)))return "HTTPS endpoint must include the full path; use the u-blox preset";
+    if(!strcmp(origin,vendor_origin)){
+        if(strcmp(c.url,vendor_url))return "Use the exact u-blox AssistNow endpoint preset";
+        if(!maps::map_auth_active(c.auth))return "u-blox requires a Vault API reference (not the Chipcode)";
+    }
+    return nullptr;
+}
+const char* save_status(){return last_save_status;}
 bool save(const Config& c){
-    load();if(op!=Op::Idle||!valid_config(c))return false;
-    Preferences p;if(!p.begin("gps-aga",false))return false;
-    bool ok=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();if(!ok)return false;
-    stop_injection();release(cache);cfg=c;provider=fingerprint(cfg);read_tried=false;refresh_tried=false;info.status=cfg.enabled?"No cache checked":"Disabled";return true;
+    load();if(const char* error=configuration_error(c)){last_save_status=error;return false;}
+    if(c.enabled==cfg.enabled&&c.automatic==cfg.automatic&&!strcmp(c.url,cfg.url)&&maps::map_auth_equal(c.auth,cfg.auth)){
+        last_save_status="Configuration already saved";return true;
+    }
+    collect();
+    if(op!=Op::Idle){last_save_status=op==Op::Download?"Download in progress; wait or cancel first":"SD cache operation in progress; wait and retry";return false;}
+    Preferences p;if(!p.begin("gps-aga",false)){last_save_status="Cannot open settings flash";return false;}
+    bool ok=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();if(!ok){last_save_status="Could not write settings to flash (NVS)";return false;}
+    stop_injection();release(cache);cfg=c;provider=fingerprint(cfg);read_tried=false;refresh_tried=false;info.status=cfg.enabled?"No cache checked":"Disabled";last_save_status="Saved; injection on next GPS start";return true;
 }
 bool refresh(){load();bool ok=start_download(false);if(ok){last_refresh=millis();refresh_tried=true;refresh_delay=15u*60000;}return ok;}
 void cancel(){if(op==Op::Download)cancelled.store(true);}

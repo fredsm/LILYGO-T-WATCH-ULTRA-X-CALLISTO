@@ -1,6 +1,7 @@
 #include "../../src/map_download.h"
 #include "../../src/map_remote_archive.h"
 #include "../../src/map_online_config.h"
+#include "../../src/gps_aga.h"
 #include <cstdio>
 #include <initializer_list>
 #include "../../src/map_online_worker.h"
@@ -8,6 +9,7 @@
 #include "../../src/map_online_cache.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
+#include <Preferences.h>
 #include "../../src/network_access.h"
 #include "../../src/radio_manager.h"
 #include <cstdlib>
@@ -15,6 +17,25 @@
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
 int main(){
+    gps_aga::Config assistance;assistance.enabled=1;
+    CHECK(gps_aga::configuration_error(assistance));
+    std::strcpy(assistance.url,"https://assistnow.services.u-blox.com/GetAssistNowData.ashx");
+    CHECK(gps_aga::configuration_error(assistance)); // missing Vault reference
+    std::strcpy(assistance.auth.reference,"gps-aga-ublox");
+    CHECK(!gps_aga::configuration_error(assistance));
+    CHECK(gps_aga::save(assistance)&&gps_aga::save(assistance));
+    CHECK(!std::strcmp(gps_aga::config().auth.reference,"gps-aga-ublox"));
+    assistance.automatic=1;sim_preferences_fail_gps_aga_settings=true;
+    CHECK(!gps_aga::save(assistance)&&std::strstr(gps_aga::save_status(),"NVS")&&!gps_aga::config().automatic);
+    sim_preferences_fail_gps_aga_settings=false;
+    std::strcpy(assistance.auth.reference,"not-a-reference=");
+    CHECK(!gps_aga::save(assistance)&&std::strstr(gps_aga::save_status(),"Vault reference"));
+    std::strcpy(assistance.auth.reference,"gps-aga-ublox");
+    std::strcpy(assistance.url,"https://assistnow.services.u-blox.com");
+    CHECK(gps_aga::configuration_error(assistance));
+    std::strcpy(assistance.url,"https://assistnow.services.u-blox.com/GetAssistNowData.ashx?data=uporb_3");
+    CHECK(gps_aga::configuration_error(assistance));
+    CHECK(gps_aga::save(gps_aga::Config{}));
     MapAuth auth;CHECK(valid_map_auth(auth)&&!map_auth_active(auth));
     std::strcpy(auth.reference,"maps-provider-homeserver");CHECK(valid_map_auth(auth)&&map_auth_active(auth));
     MapAuth other_auth=auth;CHECK(map_auth_equal(auth,other_auth));std::strcpy(other_auth.reference,"bad reference");CHECK(!valid_map_auth(other_auth)&&!map_auth_equal(auth,other_auth));

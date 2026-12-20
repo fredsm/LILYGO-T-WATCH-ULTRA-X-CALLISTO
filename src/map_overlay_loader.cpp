@@ -1,6 +1,5 @@
 #include "map_overlay_loader.h"
 #include "map_scope.h"
-#include "map_tile_loader.h"
 #include "storage_manager.h"
 #include "crash_history.h"
 #include "fault_recovery.h"
@@ -15,9 +14,7 @@ namespace maps {
 namespace {
 OverlayScene* published=nullptr;
 OverlayScene* staging=nullptr;
-uint32_t scene_serial=0;
 void release_scene(OverlayScene* scene){
-    if(scene)std::free(scene->choices);
     std::free(scene);
 }
 std::atomic<uint32_t> revision{1};
@@ -49,42 +46,31 @@ bool work(const char*,const void* payload,size_t size){
     auto* rules=job.history?nullptr:static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));
     if(!job.history&&!rules){std::free(catalog);return false;}if(rules){new(rules) LayerRules;load_layer_rules(*rules);}
     crash_stage(CrashLane::Storage,"Filter overlay catalog");
-    // Compact the existing scan in place before allocating the menu snapshot.
+    // Only enabled geometry belongs to this scene. Tile overlays are owned
+    // by the tile loader, and file selection by Map Collections.
     unsigned count=0;
     for(unsigned i=0;i<catalog->count;++i){
         const auto& file=catalog->layers[i];
-        if(file.issue!=FileIssue::None||file.kind==LayerKind::Unknown||(job.history&&file.kind!=LayerKind::GPX))continue;
-        if(file.kind==LayerKind::Archive){
-            const auto role=layer_rule(*rules,file.path).role;
-            if(role!=SourceRole::VectorOverlay&&role!=SourceRole::RasterOverlay)continue;
-        }
+        if(file.issue!=FileIssue::None||file.kind==LayerKind::Unknown||file.kind==LayerKind::Archive||(job.history&&file.kind!=LayerKind::GPX))continue;
+        if(rules&&!layer_rule(*rules,file.path).enabled)continue;
         catalog->layers[count++]=file;
     }
     catalog->count=count;
-    if(!count){std::free(rules);std::free(catalog);return scan_continue();}
-    if(!scan_continue()){std::free(rules);std::free(catalog);return false;}
+    std::free(rules); // rules are no longer needed once the catalog is filtered
+    if(!count){std::free(catalog);return scan_continue();}
+    if(!scan_continue()){std::free(catalog);return false;}
     crash_stage(CrashLane::Storage,"Allocate overlay geometry");
     auto* memory=storage_allocate(sizeof(OverlayScene));
-    if(!memory){std::free(rules);std::free(catalog);return false;}
+    if(!memory){std::free(catalog);return false;}
     staging=new(memory) OverlayScene;staging->temporary=job.history;
     staging->truncated=catalog->truncated||catalog->missing;
-    staging->choices=static_cast<OverlayFile*>(storage_allocate(count*sizeof(OverlayFile)));
-    if(!staging->choices){std::free(rules);std::free(catalog);return false;}
-    staging->choice_count=count;
-    for(unsigned i=0;i<count;++i){
-        const auto& file=catalog->layers[i];
-        auto* choice=new(staging->choices+i) OverlayFile{};
-        std::strcpy(choice->path,file.path);
-        choice->enabled=job.history||layer_rule(*rules,file.path).enabled;
-        choice->tiled=file.kind==LayerKind::Archive;
-    }
     if(scanned){
         // Primary folder first; catalog order is stable inside each group.
         for(unsigned pass=0;pass<2;++pass)for(unsigned i=0;i<catalog->count;++i){
             if(!scan_continue())goto finish;
             auto& l=catalog->layers[i];
-            if(l.kind==LayerKind::Archive||l.primary!=(pass==0)||!staging->choices[i].enabled)continue;
-            if(!data){data=static_cast<GpxData*>(storage_allocate(sizeof(GpxData)));if(!data){std::free(rules);std::free(catalog);return false;}new(data) GpxData;}
+            if(l.primary!=(pass==0))continue;
+            if(!data){data=static_cast<GpxData*>(storage_allocate(sizeof(GpxData)));if(!data){std::free(catalog);return false;}new(data) GpxData;}
             unsigned remaining=overlay_point_budget-staging->count;
             if(!remaining){staging->truncated=true;continue;}
             data->points=staging->points+staging->count;data->capacity=remaining<route_point_limit?remaining:route_point_limit;
@@ -100,7 +86,7 @@ bool work(const char*,const void* payload,size_t size){
         }
     }
 finish:
-    std::free(data);std::free(rules);std::free(catalog);
+    std::free(data);std::free(catalog);
     return scanned&&scan_continue();
 }
 void complete(bool success){ok=success;done.store(true,std::memory_order_release);}
@@ -115,28 +101,6 @@ bool overlay_set_recovery_paused(bool paused){
     bool saved=p.putBool("overlay-pause",paused)>0;p.end();if(!saved)return false;
     recovery_loaded=true;recovery_paused=paused;overlay_cancel();return true;
 }
-bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count){
-    const auto stats=storage_stats();
-    if(!published||published->temporary||pending||!enabled||published->serial!=serial||published->choice_count!=count||
-       !stats.accepting||stats.media_generation!=published->media)return false;
-    struct Draft {Scope scope;LayerRules rules;};
-    auto* mem=storage_allocate(sizeof(Draft));if(!mem)return false;
-    auto* draft=new(mem) Draft{};
-    bool success=load_map_settings(draft->scope,draft->rules);bool tiled_changed=false;
-    // Remove default overrides first to leave space when swapping two choices.
-    for(unsigned pass=0;success&&pass<2;++pass){
-        for(unsigned i=0;i<count;++i){
-            const auto& choice=published->choices[i];
-            if(enabled[i]==choice.enabled||enabled[i]!=(pass==0))continue;
-            auto rule=layer_rule(draft->rules,choice.path);
-            rule.enabled=enabled[i];tiled_changed|=choice.tiled;
-            if(!set_layer_rule(draft->rules,rule)){success=false;break;}
-        }
-    }
-    if(success)success=save_map_settings(draft->scope,draft->rules);
-    if(success&&tiled_changed)refresh_scope_index_rules(draft->scope,draft->rules);
-    std::free(draft);return success;
-}
 bool overlay_request(uint32_t gen,const Scope* history_selection){
     if(!recovery_operation_allowed(RecoveryOperation::MapOverlays)||pending||overlay_recovery_paused())return false;
     auto* mem=storage_allocate(sizeof(Job));if(!mem)return false;
@@ -150,7 +114,7 @@ bool overlay_request(uint32_t gen,const Scope* history_selection){
 bool overlay_poll(){
     if(!pending||!done.load(std::memory_order_acquire))return false;
     pending=false;bool ready=ok&&submitted==revision.load()&&generation==storage_stats().media_generation;
-    if(ready){release_scene(published);published=staging;if(published){published->serial=++scene_serial;published->media=generation;}}else release_scene(staging);
+    if(ready){release_scene(published);published=staging;}else release_scene(staging);
     staging=nullptr;return ready;
 }
 void overlay_cancel(){revision.fetch_add(1);release_scene(published);published=nullptr;overlay_poll();}

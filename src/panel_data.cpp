@@ -384,11 +384,12 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
     if((j.op==Op::Read||j.op==Op::ReadBinary)&&a.size()==2&&number(a[1],UINT32_MAX,n)){
         auto f=SD.open(path.c_str(),FILE_READ);
         if(!f||directory(path)||n>f.size()||!f.seek(n)){f.close();return response(404,"File unavailable");}
-        size_t cap=j.op==Op::ReadBinary?binary_chunk:chunk;
+        const bool binary=j.op==Op::ReadBinary;
+        const size_t cap=binary?binary_chunk:chunk;
+        const size_t length=std::min(size_t(f.size()-n),cap);
 #ifndef TWATCH_SIMULATOR
-        if(tw_memory::largest_internal()<cap+2048)return response(503,"Low internal memory; stop other tools");
+        if(length&&tw_memory::largest_internal()<panel_read_memory_needed(length,binary)){f.close();return response(503,"Low internal memory; stop other tools");}
 #endif
-        size_t length=std::min(size_t(f.size()-n),cap);
         if(j.op==Op::ReadBinary){
             // Read straight into the response: no second PSRAM staging
             // allocation or full-block copy. Preserve the bounded reply size.
@@ -397,10 +398,11 @@ PanelReply transfer(const Job& j,const std::vector<std::string>& a){
             if(actual!=length||!live(j)){wipe(r.body);return response(503,"Read failed or access changed");}
             return r;
         }
-        auto buf=static_cast<uint8_t*>(storage_allocate(cap));if(!buf)return response(503,"Memory unavailable");
+        if(!length){f.close();return live(j)?response(200,""):response(503,"Read failed");}
+        auto buf=static_cast<uint8_t*>(storage_allocate(length));if(!buf){f.close();return response(503,"Memory unavailable");}
         size_t actual=f.read(buf,length);f.close();
         PanelReply r;r.type="text/plain";if(actual==length&&live(j)){r.body=hex(buf,actual);}else r=response(503,"Read failed");
-        encryption::clear(buf,cap);free(buf);return r;
+        encryption::clear(buf,length);free(buf);return r;
     }
     if(j.op==Op::Mkdir&&a.size()==1)return response(!under(lower_ascii(path),"/backups")&&directory(parent(path))&&!SD.exists(path.c_str())&&SD.mkdir(path.c_str())?200:409,"Create folder");
     if(j.op==Op::CreateFile&&a.size()==1){

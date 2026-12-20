@@ -2,6 +2,8 @@
 #include "panel_api.h"
 constexpr size_t panel_frame_max=128u*1024u;
 constexpr size_t panel_request_max=panel_frame_max+1024u;
+// Reserve contiguous SRAM for the actual reply, not the maximum chunk.
+constexpr size_t panel_read_memory_needed(size_t bytes,bool binary){return (binary?bytes:2*bytes)+2048u;}
 // UI-owner API. Storage jobs run on the existing SD worker and are tagged
 // with the Panel session and media generation. Never wait in the UI loop.
 PanelReply panel_data_dispatch(bool post,const char* path,const std::string& body);

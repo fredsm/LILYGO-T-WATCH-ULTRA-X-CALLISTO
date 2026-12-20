@@ -302,18 +302,18 @@ static void show_aga(){
         aga_auto=button("Auto refresh OFF",[](lv_event_t*){aga_draft.automatic=!aga_draft.automatic;lv_label_set_text(aga_auto,aga_draft.automatic?"Auto refresh ON":"Auto refresh OFF");});
         label("HTTPS orbit endpoint");
         aga_url=lv_textarea_create(aga_screen);lv_obj_set_width(aga_url,lv_pct(100));lv_textarea_set_one_line(aga_url,true);lv_textarea_set_max_length(aga_url,240);
-        button("Use u-blox AssistNow",[](lv_event_t*){lv_textarea_set_text(aga_url,"https://assistnow.services.u-blox.com/GetAssistNowData.ashx");});
-        label("Vault API reference (optional)");
+        button("Use u-blox AssistNow",[](lv_event_t*){lv_textarea_set_text(aga_url,"https://assistnow.services.u-blox.com/GetAssistNowData.ashx");if(!lv_textarea_get_text(aga_ref)[0])lv_textarea_set_text(aga_ref,"gps-aga-ublox");});
+        label("Vault API reference (required for u-blox; not the Chipcode)");
         aga_ref=lv_textarea_create(aga_screen);lv_obj_set_width(aga_ref,lv_pct(100));lv_textarea_set_one_line(aga_ref,true);lv_textarea_set_max_length(aga_ref,128);
         aga_message=label("");
         button("Save configuration",[](lv_event_t*){
             snprintf(aga_draft.url,sizeof(aga_draft.url),"%s",lv_textarea_get_text(aga_url));
             snprintf(aga_draft.auth.reference,sizeof(aga_draft.auth.reference),"%s",lv_textarea_get_text(aga_ref));
-            lv_label_set_text(aga_message,gps_aga::save(aga_draft)?"Saved; injection on next GPS start":"Invalid endpoint or operation busy");refresh_aga();
+            gps_aga::save(aga_draft);lv_label_set_text(aga_message,gps_aga::save_status());refresh_aga();
         });
-        button("Download orbits now",[](lv_event_t*){lv_label_set_text(aga_message,gps_aga::refresh()?"Refresh requested":"Refresh unavailable; check settings, UTC and Wi-Fi");refresh_aga();});
+        button("Download orbits now",[](lv_event_t*){lv_label_set_text(aga_message,gps_aga::refresh()?"Refresh requested":"Refresh not started; see status above");refresh_aga();});
         button("Cancel download",[](lv_event_t*){gps_aga::cancel();});
-        lv_obj_set_style_text_font(label("Raw M10 MGA-ANO only. u-blox: GPS, Galileo, BeiDou, GLONASS; 3 days, max 2 requests/day. Auto refresh uses connected Wi-Fi. No location is sent. Enable Offline aid for injection."),&lv_font_montserrat_14,0);
+        lv_obj_set_style_text_font(label("Raw M10 MGA-ANO only. u-blox: GPS, Galileo, GLONASS; 3 days, max 2 requests/day. Auto refresh uses connected Wi-Fi. No location is sent. Enable Offline aid for injection."),&lv_font_montserrat_14,0);
         button("Back to GPS Details",[](lv_event_t*){watch_keyboard_hide(aga_keyboard);lv_scr_load(details_screen);refresh_details();});
         aga_keyboard=watch_keyboard_create(aga_screen,KeyboardProfile::Standard);
         lv_obj_add_event_cb(aga_keyboard,[](lv_event_t*){watch_keyboard_hide(aga_keyboard);},LV_EVENT_READY,nullptr);

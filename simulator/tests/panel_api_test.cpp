@@ -342,6 +342,12 @@ int main(){
     CHECK(job("upload/end","/Panel/test.bin\n4").status==200);
     CHECK(job("read","/Panel/test.bin\n0").body=="000102ff");
     {auto data=job("read/binary","/Panel/test.bin\n0");CHECK(data.status==200&&data.body==std::string("\0\1\2\377",4)&&!strcmp(data.type,"application/octet-stream"));}
+    static_assert(panel_read_memory_needed(550,true)==2598);
+    static_assert(panel_read_memory_needed(550,false)==3148);
+    {auto f=SD.open("/Panel/tiny.bin",FILE_WRITE);CHECK(f);std::string bytes(550,'x');CHECK(f.write(reinterpret_cast<const uint8_t*>(bytes.data()),bytes.size())==bytes.size());f.close();
+     auto data=job("read/binary","/Panel/tiny.bin\n0");CHECK(data.status==200&&data.body==bytes);
+     auto last=job("read/binary","/Panel/tiny.bin\n550");CHECK(last.status==200&&last.body.empty());
+     CHECK(job("read","/Panel/tiny.bin\n550").body.empty());}
     CHECK(job("upload/begin","/Panel/base64.bin").status==200);
     CHECK(job("upload/chunk64","/Panel/base64.bin\n0\nAAEC_w").status==200);
     CHECK(job("upload/end","/Panel/base64.bin\n4").status==200);

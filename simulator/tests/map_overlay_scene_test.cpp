@@ -19,7 +19,7 @@ int main(){
     CHECK(write("/map/Elsewhere/D.gpx","<gpx><wpt lat='0' lon='0'/></gpx>"));
     static LayerRules rules;auto disabled=layer_rule(rules,"/map/Trails/C.kml");disabled.enabled=false;CHECK(set_layer_rule(rules,disabled)&&save_layer_rules(rules));
     // Discovery inspects PMTiles v3 magic/version, not merely the suffix.
-    // These header probes test overlay menu classification, not tile decoding.
+    // Archives belong to the tile loader, not the geometry scene.
     CHECK(write("/map/Trails/contours.pmtiles","PMTiles\x03"));
     CHECK(write("/map/Trails/base.pmtiles","PMTiles\x03"));
     CHECK(write("/map/Trails/invalid.pmtiles","placeholder"));
@@ -67,26 +67,17 @@ int main(){
     update_guidance(g,scene->points,d,2,{35.0005,-80},false);CHECK(!g.off_route);
     update_guidance(g,scene->points,d,2,{35.001,-80},false);CHECK(g.arrived);
     update_guidance(g,scene->points,d,2,{35,-80},true);CHECK(g.arrived);
-    CHECK(scene->choice_count==4);
-    bool enabled[4]{};bool hidden=false,tiled=false;
-    for(unsigned i=0;i<4;++i){
-        const auto& item=scene->choices[i];
-        CHECK(!std::strstr(item.path,"base.pmtiles")&&!std::strstr(item.path,"invalid.pmtiles"));
-        if(std::strstr(item.path,"C.kml"))hidden=!item.enabled;
-        if(item.tiled)tiled=item.enabled&&!std::strcmp(item.path,contours.path);
-        enabled[i]=!item.tiled;
-    }
-    CHECK(hidden&&tiled);
-    const auto serial=scene->serial;
-    CHECK(!save_overlay_visibility(serial+1,enabled,4));
-    CHECK(save_overlay_visibility(serial,enabled,4));
+    // Manage Files uses the shared collection rules, not a second scene draft.
+    CHECK(load_layer_rules(rules)&&!layer_rule(rules,disabled.path).enabled);
+    disabled.enabled=true;contours.enabled=false;
+    CHECK(set_layer_rule(rules,disabled)&&set_layer_rule(rules,contours)&&save_map_settings(scope,rules));
     CHECK(load_map_settings(scope,rules)&&scope.basemap==BasemapPreference::None);
     CHECK(layer_rule(rules,disabled.path).enabled);
     auto saved=layer_rule(rules,contours.path);
     CHECK(!saved.enabled&&saved.priority==30&&saved.opacity==60&&saved.role==SourceRole::VectorOverlay);
     overlay_cancel();CHECK(!overlay_scene());
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
-    CHECK(overlay_scene()->files==3&&overlay_scene()->choice_count==4);
+    CHECK(overlay_scene()->files==3);
     // Temporary history uses only selected native GPX files, including a
     // disabled file explicitly requested by the user, without saving rules.
     const char* track="/maps/mapsdata/Tracks/Selected.gpx";
@@ -100,8 +91,11 @@ int main(){
     Scope selection;clear_collections(selection);CHECK(set_collection(selection,track,true)&&set_collection(selection,"/maps/mapsdata/Tracks/NotRecorded.gpx",true));
     overlay_cancel();CHECK(overlay_request(gen,&selection)&&storage_sim_pump()&&overlay_poll());
     CHECK(overlay_scene()&&overlay_scene()->temporary&&overlay_scene()->files==1&&overlay_scene()->failed==1&&overlay_scene()->count==2);
-    bool temporary_visibility[2]{};CHECK(!save_overlay_visibility(overlay_scene()->serial,temporary_visibility,2));
     CHECK(load_scope(scope)&&collection_selected(scope,"/map/Trails"));CHECK(load_layer_rules(rules)&&!layer_rule(rules,track).enabled);
+    // A collection containing only disabled geometry must not reserve a scene.
+    Scope hidden_track;clear_collections(hidden_track);CHECK(set_collection(hidden_track,track,true));
+    CHECK(save_map_settings(hidden_track,rules));overlay_cancel();
+    CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll()&&!overlay_scene());
     CHECK(SD.remove(track)&&SD.remove("/maps/mapsdata/Tracks/Unselected.gpx")&&SD.remove("/maps/mapsdata/Tracks/NotRecorded.gpx"));
     // A selected Tracks folder remains valid after its files are deleted.
     Scope empty;clear_collections(empty);CHECK(set_collection(empty,track_data_root,true));
@@ -109,7 +103,6 @@ int main(){
     overlay_cancel();CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
     CHECK(!overlay_scene()&&!overlay_pending());
     CHECK(save_map_settings(scope,rules));
-    CHECK(!save_overlay_visibility(serial,enabled,4));
     CHECK(overlay_request(gen));CHECK(overlay_set_recovery_paused(true)&&overlay_recovery_paused());
     CHECK(storage_sim_pump()&&!overlay_poll()&&!overlay_scene()&&!overlay_pending());
     CHECK(!overlay_request(gen));
@@ -120,10 +113,8 @@ int main(){
     overlay_cancel();
     CHECK(overlay_request(gen));overlay_cancel();CHECK(storage_sim_pump());CHECK(!overlay_poll()&&!overlay_scene()&&!overlay_pending());
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll());
-    const auto before_removal=overlay_scene()->serial;
     CHECK(overlay_request(gen));storage_media_removed();
     CHECK(storage_sim_pump()&&!overlay_poll());
-    CHECK(!save_overlay_visibility(before_removal,enabled,4));
     overlay_cancel();CHECK(!overlay_scene());
     storage_sim_defer(false);return 0;
 }

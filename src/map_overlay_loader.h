@@ -4,12 +4,7 @@
 #include <cstdint>
 namespace maps {
 constexpr unsigned overlay_point_budget=16384,overlay_line_budget=64,overlay_waypoint_budget=256;
-struct OverlayFile {char path[scope_path_capacity];bool enabled,tiled;};
 struct OverlayScene {
-    // Includes hidden overlays, so the menu can restore them without a new scan.
-    OverlayFile* choices=nullptr;
-    unsigned choice_count=0;
-    uint32_t serial=0,media=0;
     RoutePoint points[overlay_point_budget];
     GpxLine lines[overlay_line_budget];
     GpxWaypoint waypoints[overlay_waypoint_budget];
@@ -25,6 +20,4 @@ bool overlay_pending();
 // recordings, live tracking or the basemap tile index.
 bool overlay_recovery_paused();
 bool overlay_set_recovery_paused(bool paused);
-// UI task. Draft order must match the currently published scene.
-bool save_overlay_visibility(uint32_t serial,const bool* enabled,unsigned count);
 }
