@@ -477,7 +477,7 @@ void open_target(HomeTarget target,HomeInput input,bool custom){
     if(direct)tool_launch_set_origin(ToolLaunchOrigin::Home);
     switch(target){
         case HomeTarget::None:break;
-        case HomeTarget::RecentApps:recent_tools_cycle_start();break;
+        case HomeTarget::RecentApps:recent_tools_show_from_home();break;
         case HomeTarget::Time:if(custom||input!=HomeInput::SwipeLeft||!tool_shortcuts_show_first())time_screen_show_from_clock();break;
         case HomeTarget::Meshtastic:meshtastic_mark_read();meshtastic_screen_show();break;
         case HomeTarget::Tools:tools_screen_show();break;
@@ -560,7 +560,7 @@ void layout_open_home(HomeInput input){
     // explicit mappings in imported layouts, including Settings-only recovery.
     if(input==HomeInput::Back&&(current.home[i]==HomeTarget::RecentApps||
        (current.home[i]==HomeTarget::Settings&&layout_settings_reachable_without_back(current)))){
-        recent_tools_cycle_start();return;
+        recent_tools_show_from_home();return;
     }
     open_target(current.home[i],input,false);
 }

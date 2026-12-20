@@ -315,6 +315,7 @@ int main(){
         const int scale=layout_shortcut_art_scale(new_tool.shortcut_grid);
         CHECK(scale==expected_scales[grid_index++]&&scale<previous_art_scale);previous_art_scale=scale;
     }
+    CHECK(layout_tile_art_scale(112,86)==112);
     CHECK(!parse("shortcuts.grid=2x3",new_tool));
     CHECK(!parse("shortcuts.grid=5x5",new_tool));
     CHECK(!parse("shortcuts.grid=",new_tool));
@@ -605,6 +606,10 @@ int main(){
         auto id=gps_icons[i];
         CHECK(gps_icon_on_tile(label(lv_screen_active(),tool_catalog_entry(unsigned(id))->label),id,true));
     }
+    auto* recent_map=label(lv_screen_active(),"Maps");CHECK(recent_map);
+    auto* recent_map_tile=lv_obj_get_parent(recent_map);
+    auto* recent_map_icon=lv_obj_get_child(recent_map_tile,1);
+    CHECK(lv_obj_check_type(recent_map_icon,&lv_image_class)&&lv_image_get_scale(recent_map_icon)>256);
     CHECK(recent_tools_back()&&tools_screen_is_active());pump();
     CHECK(tool_policy_protected("Bluetooth")&&!tool_policy_set("Bluetooth",false));
     CHECK(tool_catalog_open(ToolId::Bluetooth)&&bluetooth_screen_is_active());

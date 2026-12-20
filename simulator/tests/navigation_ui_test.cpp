@@ -343,8 +343,8 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  auto* recent_esp=label(lv_screen_active(),"ESP-NOW");
  if(!check(recent_esp&&lv_obj_get_width(lv_obj_get_parent(recent_esp))==112&&lv_obj_get_height(lv_obj_get_parent(recent_esp))==86,"compact three-column tile"))return 87;
  auto* recent_art=tile_art(recent_esp);
- if(!check(recent_art&&(cached_art(recent_art)||lv_obj_get_child_count(recent_art)>1)&&lv_obj_get_width(recent_art)<esp_width,
-           "recent retains scaled original ESP-NOW artwork"))return 87;
+ if(!check(recent_art&&(cached_art(recent_art)||lv_obj_get_child_count(recent_art)>1)&&lv_obj_get_width(recent_art)==79&&lv_obj_get_width(recent_art)<esp_width,
+           "recent uses enlarged native ESP-NOW artwork"))return 87;
  lv_obj_send_event(lv_obj_get_parent(recent_esp),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(!recent_tools_active(),"recent tile opens tool"))return 87;
  sim::back_button_click();pump();if(!check(recent_tools_active(),"Back returns to Recent Tools"))return 87;
@@ -630,28 +630,30 @@ auto* manager=label(lv_screen_active(),"Tools Manager");
  if(!check(settings_screen_is_active()&&recent_tools_view().recent[0].count==settings_usage.recent[0].count+1,"Recent Settings opens once"))return 30;
  sim::back_button_click();pump();if(!check(recent_tools_active(),"Settings Back returns to Recent Tools"))return 30;
  sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"leave Recent Tools"))return 30;
- // Home Back uses a fixed most-recent-first snapshot. An inner page still
- // consumes ordinary Back; the next press at its root advances the cycle.
+ // Home Back opens the grid, never auto-launches or records a tool.
  for(auto id:{ToolId::Calendar,ToolId::Stopwatch,ToolId::Timer,ToolId::Alarm,ToolId::GpsStatus,ToolId::Time})recent_tools_note(unsigned(id));
- const auto cycle_before=recent_tools_view();
- sim::back_button_click();pump();if(!check(time_screen_is_active(),"Home Back opens newest recent tool"))return 88;
- auto* cycle_stopwatch=label(lv_screen_active(),"Stopwatch");
- if(!check(cycle_stopwatch!=nullptr,"recent Time folder has Stopwatch"))return 88;
- lv_obj_send_event(lv_obj_get_parent(cycle_stopwatch),LV_EVENT_CLICKED,nullptr);pump();
+ const auto list_before=recent_tools_view();
+ sim::back_button_click();pump();if(!check(recent_tools_active()&&same_usage(list_before,recent_tools_view()),"Home Back opens Recent Tools without usage changes"))return 88;
+ auto* recent_time=label(lv_screen_active(),"Time Tools");
+ if(!check(recent_time!=nullptr,"Recent Time tile"))return 88;
+ lv_obj_send_event(lv_obj_get_parent(recent_time),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(time_screen_is_active(),"tap recent Time folder"))return 88;
+ auto* folder_stopwatch=label(lv_screen_active(),"Stopwatch");
+ if(!check(folder_stopwatch!=nullptr,"recent Time folder has Stopwatch"))return 88;
+ lv_obj_send_event(lv_obj_get_parent(folder_stopwatch),LV_EVENT_CLICKED,nullptr);pump();
  if(!check(stopwatch_screen_is_active(),"recent folder child opens"))return 88;
  sim::back_button_click();pump();if(!check(time_screen_is_active(),"nested Back stays in recent folder"))return 88;
- const struct {bool (*active)();const char* name;} cycle_steps[]={
-     {gps_screen_is_active,"GPS Status"},{alarm_screen_is_active,"Alarm"},{timer_screen_is_active,"Timer"},
-     {stopwatch_screen_is_active,"Stopwatch"},{calendar_screen_is_active,"Calendar"}};
- for(const auto& step:cycle_steps){sim::back_button_click();pump();if(!check(step.active(),step.name))return 88;}
- sim::back_button_click();pump();if(!check(lv_screen_active()==home,"six recent apps wrap to Home"))return 88;
- const auto cycle_after=recent_tools_view();
- // Opening the nested Stopwatch is a genuine launch, so it is now newest.
- if(!check(cycle_after.recent[0].id==unsigned(ToolId::Stopwatch)&&cycle_after.recent[0].count==cycle_before.recent[4].count+1,"cycle itself does not count as launches"))return 88;
- sim::back_button_click();pump();if(!check(stopwatch_screen_is_active(),"next cycle refreshes history"))return 88;
- sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"long Back cancels recent cycle"))return 88;
+ sim::back_button_click();pump();if(!check(recent_tools_active(),"folder Back returns Recent Tools"))return 88;
+ sim::back_button_click();pump();if(!check(lv_screen_active()==home,"Recent Tools Back returns Home"))return 88;
+ const auto list_after=recent_tools_view();
+ if(!check(list_after.recent[0].id==unsigned(ToolId::Stopwatch)&&list_after.recent[0].count==list_before.recent[4].count+1,"only explicit tool taps change history"))return 88;
+ sim::back_button_click();pump();if(!check(recent_tools_active()&&same_usage(list_after,recent_tools_view()),"Home Back reopens the recent grid"))return 88;
+ sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"long Back closes Recent Tools"))return 88;
  settings_screen_launch();pump();sim::back_button_click();pump();
- sim::back_button_click();pump();if(!check(settings_screen_is_active(),"Settings eligible for Home recent cycle"))return 88;
+ sim::back_button_click();pump();if(!check(recent_tools_active(),"Home Back opens recent Settings tile"))return 88;
+ auto* settings_tile=label(lv_screen_active(),"Settings");if(!settings_tile)return 88;
+ lv_obj_send_event(lv_obj_get_parent(settings_tile),LV_EVENT_CLICKED,nullptr);pump();
+ if(!check(settings_screen_is_active(),"tap recent Settings"))return 88;
  sim::back_button_hold();pump();if(!check(lv_screen_active()==home,"long Back from recent Settings"))return 88;
  for(bool ready:{false,true}){
   sim::hardware.sd_ready=ready;for(int j=0;j<4;++j)pump();

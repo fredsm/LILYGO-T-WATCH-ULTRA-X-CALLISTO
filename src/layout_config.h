@@ -68,11 +68,13 @@ constexpr unsigned layout_shortcut_capacity(ShortcutGrid grid){
 // a stable scale and the existing compact artwork cache remains reusable.
 constexpr int layout_shortcut_width(ShortcutGrid grid){return (352-5*(layout_shortcut_columns(grid)-1))/layout_shortcut_columns(grid);}
 constexpr int layout_shortcut_height(ShortcutGrid grid){return (386-6*(layout_shortcut_rows(grid)-1))/layout_shortcut_rows(grid);}
-constexpr int layout_shortcut_art_scale(ShortcutGrid grid){
-    const int w=layout_shortcut_width(grid), h=layout_shortcut_height(grid);
+constexpr int layout_tile_art_scale(int w,int h){
     // Use most of the available tile dimension. The 2x2 design scale is
     // 224/256: an 88px clock face becomes 77px, like the Time Tools cards.
     return (w<h?w:h)*92/100*256/180/16*16;
+}
+constexpr int layout_shortcut_art_scale(ShortcutGrid grid){
+    return layout_tile_art_scale(layout_shortcut_width(grid),layout_shortcut_height(grid));
 }
 struct LayoutConfig {
     HomeStack stacks[3];

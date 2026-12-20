@@ -68,7 +68,7 @@ open the numeric keypad; enter 5566 to unlock until you set your own PIN.
 Settings > Watch PIN lets you set and confirm a 4-digit PIN. To change an
 existing custom PIN, enter the current PIN first, then the new PIN twice.
 The mock PIN is retained for simulated reboots during the same session.
-Home Back cycles through up to six recent tools; Settings remains available in Quick Controls.
+Home Back opens the Recent Tools grid; Settings remains available in Quick Controls.
 
 Wardriver follows Time, after the management tiles. Home swipe right-to-left opens
 Time. Back or a rightward/downward swipe from Time returns to the screen that

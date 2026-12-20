@@ -1344,7 +1344,7 @@ static void navigation_back_normal(){
     if(settings_power_back())return;
     if(layout_stack_step(false))return;
 #ifdef TWATCH_ADDON_SDK
-    if(addon_sdk_handle_back(true))return;
+    if(addon_sdk_handle_back())return;
 #endif
     if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||layout_manager_screen_back()||memory_details_screen_back())return;
     if(nfc_diagnostics_screen_back()||nfc_emulator_screen_back()||nfc_saved_screen_back()||date_time_screen_back()||recent_tools_back()||tools_manager_back()||tool_shortcuts_editor_back()||tool_shortcuts_step(false)||tool_folder_back())return;
@@ -1443,14 +1443,10 @@ static void navigation_back_normal(){
     }
 }
 static void navigation_back_step(){
-    const bool cycling=tool_launch_home_recent();
-    auto* before=lv_screen_active();
     navigation_back_normal();
-    if(cycling&&before!=clock_screen&&lv_screen_active()==clock_screen)recent_tools_cycle_next();
 }
 static void navigation_return_home(){
     if(pin_lock_active()||onboarding_screen_is_active())return;
-    recent_tools_cycle_cancel();
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_request_home())return;
 #endif

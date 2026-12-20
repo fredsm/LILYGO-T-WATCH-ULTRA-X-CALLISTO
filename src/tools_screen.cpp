@@ -131,6 +131,8 @@ static void tile_icons_passthrough(lv_obj_t *obj)
 // transparent canvas. This avoids full-tile transform layers and image copies.
 constexpr int ART_FULL_SCALE=160, ART_SMALL_SCALE=80; // LVGL 256 = 1x
 constexpr int ART_DENSE_SCALE=layout_shortcut_art_scale(ShortcutGrid::Grid4x4);
+constexpr int RECENT_TILE_WIDTH=112, RECENT_TILE_HEIGHT=86;
+constexpr int ART_RECENT_SCALE=layout_tile_art_scale(RECENT_TILE_WIDTH,RECENT_TILE_HEIGHT);
 static int art_scale=ART_FULL_SCALE;
 static constexpr int art_px_at(int value,int scale){
     return value>=0?(value*scale+128)/256:-((-value*scale+128)/256);
@@ -962,12 +964,8 @@ constexpr unsigned usage_capacity=usage_addon_base;
 #endif
 RecentToolsUsage<usage_capacity> recent_usage;
 lv_obj_t* recent_screen=nullptr;
-bool recent_return_shortcuts=false;
-uint8_t recent_cycle_ids[6]{},recent_cycle_count=0,recent_cycle_pos=0;
-#ifdef TWATCH_ADDON_SDK
-lv_obj_t* recent_cycle_home=nullptr;
-bool recent_addon_back_pending=false,recent_addon_return_ready=false;
-#endif
+enum class RecentReturn:uint8_t {Tools,Shortcuts,Home};
+RecentReturn recent_return=RecentReturn::Tools;
 
 bool recent_item(unsigned id,RecentToolItem& out){
     if(id<TOOL_CATALOG_COUNT){
@@ -1031,6 +1029,43 @@ void recent_open(unsigned id){
     }
 }
 void tool_art(lv_obj_t* tile,const char* name,bool small,int custom_scale=0);
+// Build native-sized artwork within the caption-free area of any compact tile.
+void fitted_tile_art(lv_obj_t* tile,lv_obj_t* label,const char* name,const char* art_name,
+                     int catalog,int width,int height,int grid_scale,bool gps_compact){
+    const auto* caption_font=lv_obj_get_style_text_font(label,LV_PART_MAIN);
+    lv_point_t caption_size{};
+    lv_text_get_size(&caption_size,name,caption_font,lv_obj_get_style_text_letter_space(label,LV_PART_MAIN),
+        lv_obj_get_style_text_line_space(label,LV_PART_MAIN),width-4,LV_TEXT_FLAG_NONE);
+    const int art_height=std::max(1,height-int(caption_size.y)-8);
+    // Very long captions may need an extra line on the dense layouts.
+    // Fit native artwork above them, without shrinking the card or text.
+    int scale=grid_scale;
+    if(art_px_at(130,scale)>art_height){
+        for(const int candidate:{224,160,144,112,96,80,64}){
+            if(candidate<=grid_scale&&(art_px_at(130,candidate)<=art_height||candidate==64)){
+                scale=candidate;break;
+            }
+        }
+    }
+    auto* gps_icon=catalog>=0?gps_tool_icon_create(tile,unsigned(catalog),gps_compact):nullptr;
+    if(gps_icon){
+        // Reuse the existing immutable masks; size only the icon, not the tile.
+        const int native_px=gps_compact?36:64;
+        const int pixels=std::min(art_height,art_px_at(104,scale));
+        lv_image_set_scale(gps_icon,std::max(1,pixels*256/native_px));
+        lv_obj_align(gps_icon,LV_ALIGN_TOP_MID,0,(art_height-native_px)/2);
+        tile_icons_passthrough(tile);
+    }else{
+        tool_art(tile,art_name,false,scale);
+        // Leave the caption in its own bottom region; decorative artwork
+        // is constructed at the grid's native scale, with no tile transform.
+        const int offset=std::max(0,(art_height-art_px_at(140,scale))/2);
+        if(offset)for(unsigned child=0;child<lv_obj_get_child_count(tile);++child){
+            auto* art=lv_obj_get_child(tile,child);
+            if(art!=label)lv_obj_set_y(art,lv_obj_get_style_y(art,LV_PART_MAIN)+offset);
+        }
+    }
+}
 void render_recent(){
     if(!recent_screen){
         recent_screen=owned_screen_create("Recent Tools","Recent Tools");
@@ -1053,15 +1088,15 @@ void render_recent(){
         for(unsigned i=0;i<count;++i){
             const auto& item=entries[i];auto* tile=make_tile(recent_screen,item.label);
             // 112 x 86 vs the normal 180 x 128 tile. Safe 3-column rectangle.
-            lv_obj_set_size(tile,112,86);lv_obj_set_style_radius(tile,9,0);
+            lv_obj_set_size(tile,RECENT_TILE_WIDTH,RECENT_TILE_HEIGHT);lv_obj_set_style_radius(tile,9,0);
             lv_obj_set_pos(tile,29+(i%3)*120,y+24+(i/3)*92);
             auto* label=lv_obj_get_child(tile,0);lv_obj_set_width(label,108);
             lv_obj_set_style_text_font(label,&lv_font_montserrat_14,0);
             lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
             lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
             lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-            if(gps_tool_icon_create(tile,item.id,true))tile_icons_passthrough(tile);
-            else tool_art(tile,item.parent?item.parent:item.label,true);
+            fitted_tile_art(tile,label,item.label,item.parent?item.parent:item.label,int(item.id),
+                            RECENT_TILE_WIDTH,RECENT_TILE_HEIGHT,ART_RECENT_SCALE,true);
             lv_obj_add_event_cb(tile,[](lv_event_t* e){
                 recent_open(unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
             },LV_EVENT_CLICKED,reinterpret_cast<void*>(uintptr_t(item.id)));
@@ -1131,7 +1166,7 @@ constexpr unsigned art_cache_roots=11;
 tool_art_cache::Entry* art_cache[art_cache_roots][3]{};
 uint8_t art_attempted[art_cache_roots]{};
 size_t art_cache_bytes=0;
-int art_cache_slot(int scale){return scale==ART_FULL_SCALE?0:scale==ART_SMALL_SCALE?1:scale==ART_DENSE_SCALE?2:-1;}
+int art_cache_slot(int scale){return scale==ART_FULL_SCALE?0:scale==ART_RECENT_SCALE?1:scale==ART_DENSE_SCALE?2:-1;}
 int art_cache_index(unsigned id){
     switch(static_cast<ToolId>(id)){
         case ToolId::Time:return 0;case ToolId::Scanner:return 1;
@@ -1322,38 +1357,8 @@ void render_favorites(unsigned page){
         lv_label_set_long_mode(label,LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
         lv_obj_align(label,LV_ALIGN_BOTTOM_MID,0,-5);
-        lv_point_t caption_size{};
-        lv_text_get_size(&caption_size,entry.name,caption_font,lv_obj_get_style_text_letter_space(label,LV_PART_MAIN),
-            lv_obj_get_style_text_line_space(label,LV_PART_MAIN),width-4,LV_TEXT_FLAG_NONE);
-        const int art_height=std::max(1,height-int(caption_size.y)-8);
-        // Very long captions may need an extra line on the dense layouts.
-        // Fit native artwork above them, without shrinking the card or text.
-        int scale=grid_scale;
-        if(art_px_at(130,scale)>art_height){
-            for(const int candidate:{224,160,144,112,96,80,64}){
-                if(candidate<=grid_scale&&(art_px_at(130,candidate)<=art_height||candidate==64)){
-                    scale=candidate;break;
-                }
-            }
-        }
-        auto* gps_icon=entry.catalog>=0?gps_tool_icon_create(tile,unsigned(entry.catalog),gps_compact):nullptr;
-        if(gps_icon){
-            // Reuse the existing immutable masks; size only the icon, not the tile.
-            const int native_px=gps_compact?36:64;
-            const int pixels=std::min(art_height,art_px_at(104,scale));
-            lv_image_set_scale(gps_icon,std::max(1,pixels*256/native_px));
-            lv_obj_align(gps_icon,LV_ALIGN_TOP_MID,0,(art_height-native_px)/2);
-            tile_icons_passthrough(tile);
-        }else{
-            tool_art(tile,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,false,scale);
-            // Leave the caption in its own bottom region; decorative artwork
-            // is constructed at the grid's native scale, with no tile transform.
-            const int offset=std::max(0,(art_height-art_px_at(140,scale))/2);
-            if(offset)for(unsigned child=0;child<lv_obj_get_child_count(tile);++child){
-                auto* art=lv_obj_get_child(tile,child);
-                if(art!=label)lv_obj_set_y(art,lv_obj_get_style_y(art,LV_PART_MAIN)+offset);
-            }
-        }
+        fitted_tile_art(tile,label,entry.name,entry.catalog>=int(TOOL_ROOT_COUNT)?tool_catalog_entry(unsigned(entry.catalog))->parent:entry.name,
+                        entry.catalog,width,height,grid_scale,gps_compact);
         lv_obj_add_event_cb(tile,[](lv_event_t* e){
             unsigned index=static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
             if(index>=visible_favorites.size())return;
@@ -1401,7 +1406,7 @@ void tools_artwork_tick(){
     int scale=ART_FULL_SCALE;
     if(active==tools_screen)parent=s_tools_grid;
     else if(active==favorites_screen){parent=active;scale=layout_shortcut_art_scale(layout_config().shortcut_grid);}
-    else if(active==recent_screen){parent=active;scale=ART_SMALL_SCALE;}
+    else if(active==recent_screen){parent=active;scale=ART_RECENT_SCALE;}
     if(!parent||art_cache_slot(scale)<0||ui_scroll_busy())return;
     static uint32_t last=0;
     const auto now=lv_tick_get();
@@ -1433,65 +1438,16 @@ RecentToolsView recent_tools_view(){
         if(recent_item(selected.frequent[i],out.frequent[out.frequent_count]))++out.frequent_count;
     return out;
 }
-void recent_tools_cycle_cancel(){
-    recent_cycle_count=recent_cycle_pos=0;
-#ifdef TWATCH_ADDON_SDK
-    recent_cycle_home=nullptr;recent_addon_back_pending=recent_addon_return_ready=false;
-#endif
-}
-void recent_tools_cycle_next(){
-    while(recent_cycle_pos<recent_cycle_count){
-        const unsigned id=recent_cycle_ids[recent_cycle_pos++];
-        RecentToolItem item{};if(!recent_item(id,item))continue;
-        if(id<TOOL_CATALOG_COUNT){if(tool_catalog_open_home_recent(id))return;continue;}
-        auto* before=lv_screen_active();
-        tool_launch_set_origin(ToolLaunchOrigin::HomeRecent);
-        if(id==usage_settings)settings_screen_show();
-        else if(id==usage_tools_manager)tools_manager_show();
-#ifdef TWATCH_ADDON_SDK
-        else if(id==usage_addon_manager)addon_manager_screen_show();
-        else if(id>=usage_addon_base&&addon_manager_launch(item.reference))return;
-#endif
-        if(lv_screen_active()!=before){tool_launch_capture_root();return;}
-        tool_launch_clear();
-    }
-    recent_tools_cycle_cancel();
-}
-void recent_tools_cycle_start(){
-    recent_tools_cycle_cancel();
-#ifdef TWATCH_ADDON_SDK
-    recent_cycle_home=lv_screen_active();
-#endif
-    const auto view=recent_tools_view();
-    for(unsigned i=0;i<view.recent_count;++i)recent_cycle_ids[recent_cycle_count++]=uint8_t(view.recent[i].id);
-    recent_tools_cycle_next();
-}
-#ifdef TWATCH_ADDON_SDK
-// An add-on's Back may finish later, after the renderer acknowledges exit.
-// Advance only after the actual Home callback and outside renderer dispatch.
-void recent_tools_cycle_addon_back(){
-    recent_addon_back_pending=recent_cycle_home&&tool_launch_home_recent();
-}
-void recent_tools_cycle_addon_returned(){
-    recent_addon_return_ready=recent_addon_back_pending&&tool_launch_home_recent();
-    recent_addon_back_pending=false;
-}
-void recent_tools_cycle_addon_suspend(){recent_addon_back_pending=recent_addon_return_ready=false;}
-void recent_tools_cycle_addon_tick(){
-    if(!recent_addon_return_ready)return;
-    recent_addon_return_ready=false;
-    if(lv_screen_active()==recent_cycle_home&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!power_shutting_down())recent_tools_cycle_next();
-    else recent_tools_cycle_cancel();
-}
-#endif
 bool recent_tools_active(){return recent_screen&&lv_screen_active()==recent_screen;}
-void recent_tools_show(){recent_return_shortcuts=tool_shortcuts_active();render_recent();}
+void recent_tools_show(){recent_return=tool_shortcuts_active()?RecentReturn::Shortcuts:RecentReturn::Tools;render_recent();}
+void recent_tools_show_from_home(){tool_launch_clear();recent_return=RecentReturn::Home;render_recent();}
 void recent_tools_resume(){render_recent();}
 bool recent_tools_back(){
     if(!recent_tools_active())return false;
-    const bool from_shortcuts=recent_return_shortcuts;
+    const auto origin=recent_return;
     tool_launch_clear();
-    if(!from_shortcuts||!tool_shortcuts_resume())tools_screen_show();
+    if(origin==RecentReturn::Home)clock_screen_show();
+    else if(origin!=RecentReturn::Shortcuts||!tool_shortcuts_resume())tools_screen_show();
     // Release the small grid while elsewhere; next open reconstructs it.
     lv_obj_clean(recent_screen);
     return true;

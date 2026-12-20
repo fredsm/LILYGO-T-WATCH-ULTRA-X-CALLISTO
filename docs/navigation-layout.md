@@ -166,7 +166,7 @@ Each of the six Home inputs accepts one value:
 | ID | Opens |
 |---|---|
 | `none` | Nothing |
-| `recent_apps` | Up to six recent tools, newest first (Home Back only) |
+| `recent_apps` | Recent Tools grid (Home Back only) |
 | `time` | Time menu |
 | `meshtastic` | Meshtastic screen |
 | `tools` | Built-in Tools menu |
@@ -462,4 +462,8 @@ Recent and Most Opened track explicit tool launches from Tools, Shortcuts,
 tool folders and Recent Tools, plus the Settings button in Quick Controls.
 Navigating Home swipe or Power stacks (including a Settings destination or
 custom direct Home mapping) does not record a launch or change usage counts.
-Home Back traverses the existing recent snapshot without recording visits.
+Home Back opens the Recent Tools launcher without recording a visit. Its
+Last Opened and Most Opened sections each hold up to six tools, with artwork
+sized by the same caption-aware native scale as Shortcuts. Tapping a tile
+opens that tool; Back returns to the launcher and then Home. Opening the
+launcher from Tools or Shortcuts preserves that origin instead.

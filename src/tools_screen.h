@@ -43,16 +43,7 @@ void recent_tools_note(unsigned catalog_id);
 void settings_screen_launch();
 RecentToolsView recent_tools_view();
 void recent_tools_show();
+void recent_tools_show_from_home();
 void recent_tools_resume();
 bool recent_tools_active();
 bool recent_tools_back();
-// Physical Home Back traverses a bounded snapshot, without recording launches.
-void recent_tools_cycle_start();
-void recent_tools_cycle_next();
-void recent_tools_cycle_cancel();
-#ifdef TWATCH_ADDON_SDK
-void recent_tools_cycle_addon_back();
-void recent_tools_cycle_addon_returned();
-void recent_tools_cycle_addon_tick();
-void recent_tools_cycle_addon_suspend();
-#endif
