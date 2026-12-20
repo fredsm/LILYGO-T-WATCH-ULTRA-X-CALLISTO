@@ -284,6 +284,7 @@ static void show_history(){
 }
 static lv_obj_t *aga_screen=nullptr,*aga_url=nullptr,*aga_ref=nullptr,*aga_keyboard=nullptr,*aga_status=nullptr,*aga_message=nullptr,*aga_enable=nullptr,*aga_auto=nullptr;
 static gps_aga::Config aga_draft;
+static bool aga_draft_ready=false;
 static void refresh_aga(){
     if(!aga_screen||lv_screen_active()!=aga_screen)return;
     const auto state=gps_aga::stats();
@@ -308,6 +309,7 @@ static void show_aga(){
         aga_ref=lv_textarea_create(aga_screen);lv_obj_set_width(aga_ref,lv_pct(100));lv_textarea_set_one_line(aga_ref,true);lv_textarea_set_max_length(aga_ref,128);
         aga_message=label("");
         button("Save configuration",[](lv_event_t*){
+            if(!aga_draft_ready){lv_label_set_text(aga_message,"Settings not loaded; reopen this page to retry");return;}
             snprintf(aga_draft.url,sizeof(aga_draft.url),"%s",lv_textarea_get_text(aga_url));
             snprintf(aga_draft.auth.reference,sizeof(aga_draft.auth.reference),"%s",lv_textarea_get_text(aga_ref));
             gps_aga::save(aga_draft);lv_label_set_text(aga_message,gps_aga::save_status());refresh_aga();
@@ -322,9 +324,10 @@ static void show_aga(){
         for(auto* field:{aga_url,aga_ref})lv_obj_add_event_cb(field,[](lv_event_t* e){watch_keyboard_show(aga_keyboard,static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_CLICKED,nullptr);
     }
     aga_draft=gps_aga::config();
+    aga_draft_ready=gps_aga::settings_ready();
     lv_textarea_set_text(aga_url,aga_draft.url);lv_textarea_set_text(aga_ref,aga_draft.auth.reference);
     lv_label_set_text(aga_enable,aga_draft.enabled?"Assistance ON":"Assistance OFF");lv_label_set_text(aga_auto,aga_draft.automatic?"Auto refresh ON":"Auto refresh OFF");
-    lv_label_set_text(aga_message,"");watch_keyboard_hide(aga_keyboard);lv_scr_load(aga_screen);refresh_aga();
+    lv_label_set_text(aga_message,aga_draft_ready?"":gps_aga::save_status());watch_keyboard_hide(aga_keyboard);lv_scr_load(aga_screen);refresh_aga();
 }
 static lv_obj_t *egp_screen=nullptr,*egp_url=nullptr,*egp_ref=nullptr,*egp_keyboard=nullptr,*egp_mode=nullptr,*egp_format=nullptr,*egp_interval=nullptr,*egp_timeout=nullptr,*egp_age=nullptr,*egp_assist=nullptr,*egp_status=nullptr,*egp_message=nullptr;
 static gps_external::Config egp_draft;

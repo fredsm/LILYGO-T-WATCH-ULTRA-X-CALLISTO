@@ -1,5 +1,6 @@
 #include "gps_aga.h"
 #include "gps_aga_protocol.h"
+#include "gps_aga_settings.h"
 #include "gps_service.h"
 #include "storage_manager.h"
 #include "network_access.h"
@@ -12,7 +13,6 @@
 #include "vault_manager.h"
 #include "crash_history.h"
 #include "fault_recovery.h"
-#include <Preferences.h>
 #include <SD.h>
 #include <atomic>
 #include <cstdlib>
@@ -33,6 +33,8 @@ struct Header {uint32_t magic,provider,bytes,crc;};
 struct Cache {Header h;uint8_t data[max_bytes];};
 Config cfg;
 bool loaded=false,session=false,read_tried=false,attempted=false,waiting=false,finished=false,auto_job=false;
+bool load_attempted=false;
+uint32_t last_load_attempt=0;
 bool refresh_tried=false;
 bool coverage_probe=false;
 uint32_t probe_at=0;
@@ -56,11 +58,17 @@ const char* worker_status="Download failed";
 const char* last_save_status="Not saved yet";
 bool auth_current(){return maps::map_auth_current(cfg.auth,epoch)&&(!maps::map_auth_active(cfg.auth)||vault::grant_revision()==auth_grant);}
 uint32_t fingerprint(const Config& c){return checksum(c.auth.reference,strlen(c.auth.reference),checksum(c.url,strlen(c.url)));}
-void load(){
-    if(loaded)return;loaded=true;Preferences p;
-    if(p.begin("gps-aga",true)){Config candidate;if(p.getBytesLength("provider")==sizeof(candidate)&&p.getBytes("provider",&candidate,sizeof(candidate))==sizeof(candidate)&&!configuration_error(candidate))cfg=candidate;
-        quota_record=p.isKey("quota")?p.getUInt("quota",UINT32_MAX):0;p.end();}
+bool load(bool explicit_request=false){
+    if(loaded)return true;
+    const auto now=millis();
+    if(!explicit_request&&load_attempted&&uint32_t(now-last_load_attempt)<5000)return false;
+    load_attempted=true;last_load_attempt=now;
+    settings::State persisted;const auto result=settings::load(persisted);
+    if(result!=settings::Result::Ok){quota_record=UINT32_MAX;info.status=last_save_status=settings::text(result);return false;}
+    cfg=persisted.config;quota_record=persisted.quota;loaded=true;
     provider=fingerprint(cfg);info.status=cfg.enabled?"No cache checked":"Disabled";
+    last_save_status=persisted.sequence?"Saved in internal flash":"No configuration saved";
+    return true;
 }
 bool utc(tm& t,unsigned extra_margin=0){
     GpsAidTime trusted;
@@ -178,13 +186,9 @@ struct Headers{bool encoded=false;};
 bool reserve_request(){
     // Persist only just before an HTTPS attempt, after verifying Vault and
     // local network admission. No HTTP request if the reservation fails.
-    Preferences quota;uint32_t next=0;
-    if(!quota.begin("gps-aga",false)){worker_status="Provider quota storage unavailable";return false;}
-    const auto prior=quota.isKey("quota")?quota.getUInt("quota",UINT32_MAX):0;
-    const bool allowed=reserve_daily(prior,download_day,next);
-    const bool saved=allowed&&quota.putUInt("quota",next)==sizeof(next);quota.end();
-    quota_record.store(saved?next:prior);
-    if(!saved){worker_status=allowed?"Provider quota storage unavailable":"Daily request limit (or clock rollback)";return false;}
+    settings::State persisted;const auto result=settings::reserve(cfg,download_day,persisted);
+    quota_record.store(result==settings::Result::Ok||result==settings::Result::QuotaDenied?persisted.quota:UINT32_MAX);
+    if(result!=settings::Result::Ok){worker_status=settings::text(result);return false;}
     return true;
 }
 esp_err_t header(esp_http_client_event_t* e){
@@ -245,7 +249,8 @@ bool start_download(bool automatic){
     (void)automatic;info.status="Provider download unavailable in simulator";return false;
 #else
     uint32_t ignored=0;
-    if(!strcmp(cfg.url,vendor_url)&&!reserve_daily(quota_record.load(),download_day,ignored)){info.status="Daily request limit (or clock rollback)";return false;}
+    const auto quota=quota_record.load();
+    if(!strcmp(cfg.url,vendor_url)&&quota!=UINT32_MAX&&!reserve_daily(quota,download_day,ignored)){info.status="Daily request limit (or clock rollback)";return false;}
     epoch=vault::session_epoch();auth_grant=vault::grant_revision();cancelled.store(false);done.store(false);op=Op::Download;auto_job=automatic;worker_status="Download failed";
     if(watch_tasks::start_background(worker,"gps_aga",stack_size,nullptr)!=pdPASS){op=Op::Idle;info.status="Download worker unavailable";return false;}
     info.status="Downloading predictive orbits";return true;
@@ -267,7 +272,8 @@ void collect(){
     release(staging);
 }
 }
-Config config(){load();return cfg;}
+Config config(){load(true);return cfg;}
+bool settings_ready(){return loaded;}
 const char* configuration_error(const Config& c){
     if(c.version!=1||c.enabled>1||c.automatic>1||!memchr(c.url,0,sizeof(c.url)))return "Invalid configuration";
     if(!maps::valid_map_auth(c.auth))return "Invalid Vault reference: enter the record reference, not the title or Chipcode";
@@ -283,17 +289,24 @@ const char* configuration_error(const Config& c){
 }
 const char* save_status(){return last_save_status;}
 bool save(const Config& c){
-    load();if(const char* error=configuration_error(c)){last_save_status=error;return false;}
-    if(c.enabled==cfg.enabled&&c.automatic==cfg.automatic&&!strcmp(c.url,cfg.url)&&maps::map_auth_equal(c.auth,cfg.auth)){
-        last_save_status="Configuration already saved";return true;
-    }
+    if(const char* error=configuration_error(c)){last_save_status=error;return false;}
+    if(!load(true))return false;
     collect();
     if(op!=Op::Idle){last_save_status=op==Op::Download?"Download in progress; wait or cancel first":"SD cache operation in progress; wait and retry";return false;}
-    Preferences p;if(!p.begin("gps-aga",false)){last_save_status="Cannot open settings flash";return false;}
-    bool ok=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();if(!ok){last_save_status="Could not write settings to flash (NVS)";return false;}
-    stop_injection();release(cache);cfg=c;provider=fingerprint(cfg);read_tried=false;refresh_tried=false;info.status=cfg.enabled?"No cache checked":"Disabled";last_save_status="Saved; injection on next GPS start";return true;
+    settings::State persisted;const auto result=settings::save(c,persisted);
+    if(result!=settings::Result::Ok){
+        if(result==settings::Result::Busy){last_save_status=settings::text(result);return false;}
+        // A publication failure may have left a recoverable successor. Do
+        // not continue using stale settings until the store is read again.
+        stop_injection();release(cache);loaded=false;read_tried=false;refresh_tried=false;
+        quota_record=UINT32_MAX;last_save_status=info.status=settings::text(result);return false;
+    }
+    const bool same=c.enabled==cfg.enabled&&c.automatic==cfg.automatic&&!strcmp(c.url,cfg.url)&&maps::map_auth_equal(c.auth,cfg.auth);
+    quota_record=persisted.quota;
+    if(same){last_save_status="Configuration saved in internal flash";return true;}
+    stop_injection();release(cache);cfg=persisted.config;provider=fingerprint(cfg);read_tried=false;refresh_tried=false;info.status=cfg.enabled?"No cache checked":"Disabled";last_save_status="Saved in internal flash; injection on next GPS start";return true;
 }
-bool refresh(){load();bool ok=start_download(false);if(ok){last_refresh=millis();refresh_tried=true;refresh_delay=15u*60000;}return ok;}
+bool refresh(){if(!load(true))return false;bool ok=start_download(false);if(ok){last_refresh=millis();refresh_tried=true;refresh_delay=15u*60000;}return ok;}
 void cancel(){if(op==Op::Download)cancelled.store(true);}
 void stop_injection(){if(waiting)gps_service_cancel_aid();waiting=false;finished=true;}
 bool uart_busy(){return waiting;}
@@ -309,7 +322,7 @@ Stats stats(){load();auto s=info;s.busy=op!=Op::Idle;s.cache_bytes=cache?cache->
     return s;
 }
 void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixed,bool saving){
-    if(!loaded){if(!owned)return;load();} if(!cfg.enabled&&op==Op::Idle)return;
+    if(!loaded&&(!owned||!load()))return; if(!cfg.enabled&&op==Op::Idle)return;
     if(op==Op::Download&&(power_shutting_down()||!network_access_enabled()||!recovery_operation_allowed(RecoveryOperation::GpsAssistance)||(auto_job&&(!owned||saving||power_screen_off()||power_screen_locked()))))cancel();
     collect();
     if(!cfg.enabled||!tool_policy_enabled("GPS")||power_shutting_down()||!recovery_operation_allowed(RecoveryOperation::GpsAssistance)){

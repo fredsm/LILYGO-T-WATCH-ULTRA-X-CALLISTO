@@ -91,6 +91,7 @@ add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     ../src/sim/mock/connectivity.cpp ../src/sim/mock/radio_ui.cpp
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
     ../src/ble_signatures.cpp ../src/ble_builtin_signatures.cpp ../src/ble_signature_files.cpp ../src/ble_test_profiles.cpp ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
+target_sources(simulator_ui PRIVATE ../src/gps_aga_settings.cpp)
 target_include_directories(simulator_ui PUBLIC ../src/sim/mock "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(simulator_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" ../src)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/firmware_build_id.py" OUTPUT_VARIABLE FW_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE FW_BUILD_RESULT)
@@ -421,6 +422,9 @@ add_test(NAME panel_management_policy COMMAND panel_api_test)
 add_executable(map_online_config_test tests/map_online_config_test.cpp)
 target_link_libraries(map_online_config_test PRIVATE simulator_ui)
 add_test(NAME map_online_configuration COMMAND map_online_config_test)
+add_executable(gps_aga_settings_test tests/gps_aga_settings_test.cpp)
+target_link_libraries(gps_aga_settings_test PRIVATE simulator_ui)
+add_test(NAME gps_aga_settings_migration COMMAND gps_aga_settings_test)
 
 add_executable(map_route_test tests/map_route_test.cpp)
 target_link_libraries(map_route_test PRIVATE simulator_ui)

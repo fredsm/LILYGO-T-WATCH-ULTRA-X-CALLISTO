@@ -901,7 +901,17 @@ staged replacement if the primary is stale or damaged.
 
 Direct u-blox requests are conservatively limited to two admissions each
 trusted UTC day, including manual requests and ambiguous network failures.
-A compact NVS reservation survives reboots and cannot reopen an earlier
+Provider configuration (enable, auto refresh, endpoint and Vault reference)
+and the daily reservation share a 392-byte internal FFat record. Two verified
+alternating slots under `/Settings/gps-aga-*.bin` retain the committed state
+through interrupted publication. On first access, valid legacy `gps-aga/provider`
+and `gps-aga/quota` NVS values are copied and verified before use; the original
+NVS keys remain unchanged. No subsequent assistance settings or quota writes use
+NVS. Other NVS namespaces, Vault secrets and SD caches are unaffected. Neither
+FFat nor NVS is automatically formatted. Missing or damaged committed records
+fail closed rather than restoring a stale quota. Full manual FFat erase is
+outside this recovery guarantee.
+The reservation survives reboots and cannot reopen an earlier
 quota on a clock rollback. The reservation is made on the existing worker
 immediately before the HTTPS request, after local network/Vault checks.
 An unavailable quota store prevents direct requests, not normal GPS.

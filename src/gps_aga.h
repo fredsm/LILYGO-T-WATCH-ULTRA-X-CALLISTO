@@ -8,6 +8,8 @@ struct Config {
     maps::MapAuth auth;
 };
 Config config();
+// Cached UI-task result of reading the committed configuration.
+bool settings_ready();
 // Nonsecret configuration validation. nullptr means valid.
 const char* configuration_error(const Config&);
 bool save(const Config&);

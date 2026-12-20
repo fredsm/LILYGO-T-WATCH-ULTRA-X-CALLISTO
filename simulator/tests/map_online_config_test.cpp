@@ -10,6 +10,7 @@
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include <Preferences.h>
+#include <FFat.h>
 #include "../../src/network_access.h"
 #include "../../src/radio_manager.h"
 #include <cstdlib>
@@ -26,8 +27,10 @@ int main(){
     CHECK(gps_aga::save(assistance)&&gps_aga::save(assistance));
     CHECK(!std::strcmp(gps_aga::config().auth.reference,"gps-aga-ublox"));
     assistance.automatic=1;sim_preferences_fail_gps_aga_settings=true;
-    CHECK(!gps_aga::save(assistance)&&std::strstr(gps_aga::save_status(),"NVS")&&!gps_aga::config().automatic);
+    CHECK(gps_aga::save(assistance)&&gps_aga::config().automatic);
     sim_preferences_fail_gps_aga_settings=false;
+    assistance.automatic=0;sim_ffat_fail_write=true;
+    CHECK(!gps_aga::save(assistance)&&std::strstr(gps_aga::save_status(),"Internal flash")&&gps_aga::config().automatic);
     std::strcpy(assistance.auth.reference,"not-a-reference=");
     CHECK(!gps_aga::save(assistance)&&std::strstr(gps_aga::save_status(),"Vault reference"));
     std::strcpy(assistance.auth.reference,"gps-aga-ublox");
