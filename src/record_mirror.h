@@ -58,6 +58,7 @@ public:
     bool request(bool force=false);
     bool run();
     const char* status();
+    const char* mirror_status();
     uint32_t last_sync()const{return last_sync_.load();}
     const char* root()const{return root_;}
     // Called under the shared flash gate (and SD worker lifecycle admission).

@@ -47,6 +47,10 @@ Result read_user(const char* id,Record&,char* reference=nullptr); // optional re
 Result get_grants(const char* id,Grants&);
 Result set_grants(const char* id,const Grants&);
 Result add(const Record&,const Grants&,char out_id[id_size],const char* reference=nullptr);
+// User-approved provisioning for a trusted built-in consumer. Only creates
+// a missing named record, grants that consumer alone, never edits an existing
+// record, and requires the normal administrative session.
+Result provision(ToolId caller,const Record&,char out_id[id_size],const char* reference);
 Result update(const char* id,const Record&,const char* reference=nullptr); // nullptr preserves existing reference
 Result remove(const char* id);
 // For trusted built-in calling code only. ToolId is always resolved against
@@ -64,6 +68,7 @@ Result get_http_header(const char* package,const char* tool,const char* origin,
                        const char* header,const char* reference,char (&out)[513]);
 // Build a case-sensitive reference with percent-encoded item bytes.
 bool make_reference(const char* tool,const char* feature,const char* item,char out[reference_size]);
+bool valid_named_reference(const char* reference); // excludes reserved WiFi namespace
 // Prefer the first authorized preferred record in a reference namespace;
 // otherwise the first authorized match. Used for automatic WiFi connection.
 Result get_preferred(ToolId caller,const char* prefix,Kind kind,Record&);
@@ -74,7 +79,9 @@ Result read_file(ToolId caller,const char* id,FileConsumer,void*);
 // The calling consumer must discard output unless the result is Ok.
 Result crypt_stream(ToolId caller,const char* id,bool encrypt,uint64_t size,
     encryption::Read,void*,encryption::Write,void*);
+// Explicit administrative save; migrations use replace_existing=false.
 Result wifi_save(const char* ssid,const char* password); // unlocked only
+Result wifi_save(const char* ssid,const char* password,bool replace_existing);
 size_t audit(Audit* out,size_t capacity);
 Result import_file(const char* path,const char* title,const Grants&,char out_id[id_size],const char* reference=nullptr);
 Result export_file(const char* id,const char* path);

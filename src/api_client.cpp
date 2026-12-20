@@ -2,6 +2,7 @@
 #include "radio_manager.h"
 #include "wifi_manager.h"
 #include "vault_manager.h"
+#include "vault_requirements.h"
 #include "tool_policy.h"
 #include "network_access.h"
 #include "memory_manager.h"
@@ -87,8 +88,7 @@ Run transact(const ApiProfile& p){
         auto* record=static_cast<vault::Record*>(tw_memory::allocate(owner,sizeof(vault::Record)));if(!record)return Run::Failed;
         new(record)vault::Record;
         auto status=vault::get(ToolId::Api,h.reference,*record);
-        bool ok=status==vault::Result::Ok&&record->kind==vault::Kind::Api&&!strcmp(record->detail,base)&&!strcasecmp(record->user,h.name);
-        if(ok)for(const char* c=record->secret;*c;++c)if(static_cast<unsigned char>(*c)<32||static_cast<unsigned char>(*c)>=127){ok=false;break;}
+        bool ok=status==vault::Result::Ok&&vault_requirements::api_header(*record,h.name,base);
         if(ok)ok=esp_http_client_set_header(client,h.name,record->secret)==ESP_OK;
         encryption::clear(record,sizeof(*record));tw_memory::release(owner,record,sizeof(*record));
         if(!ok)return Run::Denied;

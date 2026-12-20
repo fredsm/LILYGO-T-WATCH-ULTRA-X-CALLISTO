@@ -53,8 +53,8 @@ bool safe(const char* name,lv_keyboard_mode_t mode){
     if(!ta||!lv_obj_is_visible(ta))return false;
     lv_obj_update_layout(lv_screen_active());
     lv_area_t k,a;lv_obj_get_coords(kb,&k);lv_obj_get_coords(ta,&a);
-    // Only real keys must fit the rounded panel; the keyboard background and
-    // hidden spacers may occupy the clipped corners.
+    // Only the outer QWERTY bottom-row keys intentionally cross the panel
+    // mask. Their inner edges and labels must still be fully visible.
     if(!inside(a)||k.x1<WATCH_KEYBOARD_SIDE_INSET||k.x2>=WATCH_DISPLAY_WIDTH-WATCH_KEYBOARD_SIDE_INSET||
        k.y2>=WATCH_DISPLAY_HEIGHT-WATCH_KEYBOARD_BOTTOM_INSET||a.y2>=k.y1){
         std::fprintf(stderr,"%s: unsafe keyboard (%d,%d)-(%d,%d), field (%d,%d)-(%d,%d)\n",
@@ -63,7 +63,7 @@ bool safe(const char* name,lv_keyboard_mode_t mode){
     auto* matrix=reinterpret_cast<lv_buttonmatrix_t*>(kb);
     unsigned hidden=0,visible=0;
     int32_t bottom_left=WATCH_DISPLAY_WIDTH,bottom_right=0;
-    int32_t hide_width=0,done_width=0,space_width=0;
+    int32_t hide_width=0,done_width=0,space_width=0,mode_width=0,letter_width=0;
     const bool letters=mode==LV_KEYBOARD_MODE_TEXT_LOWER||mode==LV_KEYBOARD_MODE_TEXT_UPPER;
     for(unsigned i=0;i<matrix->btn_cnt;++i){
         if(lv_buttonmatrix_has_button_ctrl(kb,i,LV_BUTTONMATRIX_CTRL_HIDDEN)){
@@ -74,25 +74,42 @@ bool safe(const char* name,lv_keyboard_mode_t mode){
         auto b=matrix->button_areas[i];b.x1+=k.x1;b.x2+=k.x1;b.y1+=k.y1;b.y2+=k.y1;
         const char* key=lv_buttonmatrix_get_button_text(kb,i);
         const int32_t width=lv_area_get_width(&b);
+        const bool bottom=b.y2>=k.y2-5;
+        const bool hide=bottom&&!strcmp(key,LV_SYMBOL_KEYBOARD),done=bottom&&!strcmp(key,LV_SYMBOL_OK);
+        const bool curve_key=letters&&(hide||done);
+        if(letters&&!strcmp(key,"="))return false;
+        if(letters&&!strcmp(key,"1#"))mode_width=width;
+        if(letters&&(!strcmp(key,"q")||!strcmp(key,"Q")))letter_width=width;
         if(letters&&key&&strlen(key)==1&&((key[0]>='a'&&key[0]<='z')||(key[0]>='A'&&key[0]<='Z'))&&width<32)return false;
         if(mode==LV_KEYBOARD_MODE_USER_1&&key&&strlen(key)==1&&key[0]>='0'&&key[0]<='9'&&lv_area_get_width(&b)<60)return false;
-        if(!inside(b)||lv_area_get_width(&b)<20||lv_area_get_height(&b)<35){
+        bool fits=inside(b);
+        if(curve_key){
+            const int32_t inner=hide?b.x2:b.x1,outer=hide?b.x1:b.x2;
+            const lv_point_t center{(b.x1+b.x2)/2,(b.y1+b.y2)/2},corner{outer,b.y2};
+            fits=watch_display_contains(inner,b.y1)&&watch_display_contains(inner,b.y2)&&
+                watch_display_contains(center.x,center.y)&&lv_obj_hit_test(kb,&center);
+            if(!watch_display_contains(corner.x,corner.y)&&lv_obj_hit_test(kb,&corner))return false;
+        }
+        if(!fits||lv_area_get_width(&b)<20||lv_area_get_height(&b)<35){
             std::fprintf(stderr,"%s: clipped or tiny key %s\n",name,lv_buttonmatrix_get_button_text(kb,i));return false;
         }
-        if(b.y2>=k.y2-5){
+        if(bottom){
             if(b.x1<bottom_left)bottom_left=b.x1;if(b.x2>bottom_right)bottom_right=b.x2;
             if(!strcmp(key,LV_SYMBOL_KEYBOARD))hide_width=width;
             if(!strcmp(key,LV_SYMBOL_OK))done_width=width;
             if(!strcmp(key," "))space_width=width;
         }
     }
-    if(hidden!=2||bottom_left<=k.x1+30||bottom_right>=k.x2-30)return false;
-    if(letters&&(matrix->row_cnt!=5||hide_width<50||done_width<50||hide_width<space_width||done_width<space_width))return false;
-    if(!letters&&matrix->row_cnt!=4)return false;
+    if(letters){
+        const int32_t width=lv_area_get_width(&k);
+        if(hidden||matrix->row_cnt!=5||bottom_left>k.x1+5||bottom_right<k.x2-5||
+           hide_width<space_width||done_width<space_width||space_width*100<width*16||
+           space_width*100>width*20||mode_width*10<letter_width*18)return false;
+    }else if(hidden!=2||bottom_left<=k.x1+30||bottom_right>=k.x2-30||matrix->row_cnt!=4)return false;
     std::printf("%s safe (%u visible keys)\n",name,visible);
     return true;
 }
-bool tap_key(const char* text){
+bool tap_key(const char* text,bool curve_extension=false){
     auto* kb=keyboard();if(!kb)return false;
     auto* matrix=reinterpret_cast<lv_buttonmatrix_t*>(kb);
     lv_area_t k;lv_obj_get_coords(kb,&k);
@@ -101,6 +118,11 @@ bool tap_key(const char* text){
         if(strcmp(lv_buttonmatrix_get_button_text(kb,i),text))continue;
         auto b=matrix->button_areas[i];
         pointer={k.x1+(b.x1+b.x2)/2,k.y1+(b.y1+b.y2)/2};
+        if(curve_extension){
+            // Tap inside the formerly unused side area, not the old key.
+            pointer.x=!strcmp(text,LV_SYMBOL_KEYBOARD)?45:WATCH_DISPLAY_WIDTH-46;
+            if(pointer.x<k.x1+b.x1||pointer.x>k.x1+b.x2)return false;
+        }
         if(!watch_display_contains(pointer.x,pointer.y))return false;
         pressed=true;lv_tick_inc(30);sim::dispatch_pointer(input,true);
         pressed=false;lv_tick_inc(30);sim::dispatch_pointer(input,false);pump();return true;
@@ -145,12 +167,13 @@ int main(){
     CHECK(tap_key("/")&&tap_key("@"));CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@"));
     CHECK(tap_key("123"));CHECK(safe("Symbols to numbers",LV_KEYBOARD_MODE_USER_1));
     CHECK(tap_key("#+="));CHECK(tap_key("ABC"));CHECK(safe("Symbols to uppercase",LV_KEYBOARD_MODE_TEXT_UPPER));
-    CHECK(tap_key("_")&&tap_key("-")&&tap_key(".")&&tap_key(":")&&tap_key(",")&&tap_key(";")&&tap_key("@")&&tap_key("/")&&tap_key("="));
-    CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@_-.:,;@/="));
+    CHECK(tap_key("_")&&tap_key("-")&&tap_key(".")&&tap_key(":")&&tap_key(",")&&tap_key(";")&&tap_key("@")&&tap_key("/"));
+    CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@_-.:,;@/"));
     CHECK(tap_key(" ")&&tap_key(LV_SYMBOL_LEFT)&&tap_key("X")&&tap_key(LV_SYMBOL_RIGHT));
-    CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@_-.:,;@/=X "));
-    CHECK(tap_spacer());CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@_-.:,;@/=X "));
-    CHECK(tap_key("1#")&&tap_key("#+=")&&tap_key("`")&&tap_key("~"));
+    CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@_-.:,;@/X "));
+    CHECK(tap_key("1#")&&tap_key("#+="));
+    CHECK(tap_spacer());CHECK(!strcmp(lv_textarea_get_text(field()),"qA/@_-.:,;@/X "));
+    CHECK(tap_key("=")&&tap_key("`")&&tap_key("~"));
     CHECK(tap_key(LV_SYMBOL_KEYBOARD));CHECK(!keyboard());
     CHECK(open("wifi"));CHECK(click("SCAN"));pump(1200);CHECK(click("SIM"));
     CHECK(safe("Wi-Fi password",LV_KEYBOARD_MODE_TEXT_LOWER));
@@ -163,7 +186,17 @@ int main(){
     for(const char* digit:{"0","7","3","2","5","1"})CHECK(tap_key(digit));
     CHECK(!strcmp(lv_textarea_get_text(pass),"073251"));
     CHECK(tap_key("ABC"));CHECK(safe("Vault return to letters",LV_KEYBOARD_MODE_TEXT_LOWER));
-    CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
+    // A touch in the clipped corner, or a drag from the visible extension
+    // into it, must not close the keyboard.
+    pointer={10,487};pressed=true;lv_tick_inc(30);sim::dispatch_pointer(input,true);
+    pressed=false;lv_tick_inc(30);sim::dispatch_pointer(input,false);pump();CHECK(keyboard());
+    pointer={45,465};pressed=true;lv_tick_inc(30);sim::dispatch_pointer(input,true);
+    pointer={10,487};lv_tick_inc(30);sim::dispatch_pointer(input,true);
+    pressed=false;lv_tick_inc(30);sim::dispatch_pointer(input,false);pump();CHECK(keyboard());
+    CHECK(tap_key(LV_SYMBOL_KEYBOARD,true));CHECK(!keyboard());
+    lv_obj_send_event(pass,LV_EVENT_CLICKED,nullptr);pump();
+    CHECK(safe("Vault reopened",LV_KEYBOARD_MODE_TEXT_LOWER));
+    CHECK(tap_key(LV_SYMBOL_OK,true));CHECK(!keyboard());
     CHECK(open("configuration"));focus(field());CHECK(safe("Mesh configuration",LV_KEYBOARD_MODE_TEXT_LOWER));
     CHECK(tap_key(LV_SYMBOL_OK));CHECK(!keyboard());
     CHECK(open("nfc_write"));focus(field());CHECK(safe("NFC text",LV_KEYBOARD_MODE_TEXT_LOWER));

@@ -17,6 +17,7 @@
 #include "encryption_manager.h"
 #include "memory_manager.h"
 #include "vault_manager.h"
+#include "vault_requirements.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Preferences.h>
@@ -191,8 +192,7 @@ bool load_credentials(){
     auto* record=static_cast<vault::Record*>(tw_memory::allocate(MemoryOwner::Panel,sizeof(vault::Record)));
     if(!record)return false;
     new(record)vault::Record;
-    bool ok=vault::get(ToolId::Panel,"panel-auth-login",*record)==vault::Result::Ok&&record->kind==vault::Kind::Credential&&
-        record->user[0]&&strlen(record->secret)>=8&&!strpbrk(record->user,"\r\n")&&!strpbrk(record->secret,"\r\n");
+    bool ok=vault::get(ToolId::Panel,vault_requirements::panel_reference,*record)==vault::Result::Ok&&vault_requirements::panel(*record);
     if(ok){strcpy(session->username,record->user);esp_fill_random(session->salt,sizeof(session->salt));ok=digest_password(session->salt,record->secret,session->password_hash);}
     encryption::clear(record,sizeof(*record));tw_memory::release(MemoryOwner::Panel,record,sizeof(*record));return ok;
 }

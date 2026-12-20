@@ -11,7 +11,8 @@ core service and does not depend on whether the Vault UI tile is visible.
 | Permitted Lock (default) | Only recognized, enabled tools on the record allowlist | Passphrase required | Across reboot |
 | Unlocked | Any recognized, enabled built-in tool (allowlist bypassed) | Allowed | RAM session only |
 
-Initial setup needs a 12–128-byte master passphrase. The watch returns to
+Initial setup accepts a 6-128-byte master passphrase (prefer a longer unique
+passphrase). The watch returns to
 Permitted Lock when exiting Vault, screen locking, screen off, or after five minutes
 of Vault inactivity while the screen remains awake. Explicit full lock is persistent and automatic lock
 events never turn it into Permitted Lock. An interrupted or stale UI unlock
@@ -40,15 +41,19 @@ not an unchecked API accepting arbitrary ToolId values.
   tool ACLs, key wrappers and optional structured references, not clear
   usernames or secret values. WiFi references contain the SSID, but the
   entire index is encrypted; references are never used as filenames.
-- `/Vault/index0.tenc`, `/Vault/index1.tenc`: alternating manifest slots.
+- Internal flash (FFat) is primary. `/Vault/index0.tenc`, `/Vault/index1.tenc`: alternating manifest slots.
   Each commit writes and authenticates a new index then publishes its random
   commit token and slot in NVS. Loading rejects an index whose token differs
   from internal NVS. Record updates write a new random blob, so the previous
   index remains valid until the new commit is published. Interrupted writes
   may leave orphan ciphertext; never automatically fall back to old ACLs.
-- `/Vault/<random-blob-id>.tenc`: encrypted record payload or file data.
+- Internal FFat `/Vault/<random-blob-id>.tenc`: encrypted record payload or file data.
   All metadata and content, including titles, are encrypted independently.
-- All SD operations take StorageAccess leases; long operations run on an
+- Ordinary Vault access takes the internal-flash gate, not an SD lease. The
+  SD `/Vault/` directory is an automatically verified, device-owned mirror;
+  it is not the live database or a portable backup. No SD card is needed to
+  create, read, edit, delete or provision a record. Imports, exports, mirror
+  sync and portable backups need SD StorageAccess. Long operations run on an
   on-demand background task, not the LVGL owner. Key copies and manager
   scratch buffers are wiped when released. UI text storage and caller-owned
   results are not secure-memory enclaves.
@@ -75,10 +80,19 @@ New record and a category: Secure Note, Credential, WiFi Network, API Secret,
 Access Code, Custom Record, Encryption Key. An Encryption Key uses its random
 record key directly in the Vault-managed TENC v2 format; raw bytes are never
 returned to tools. Grant the actual consumer through Permitted tools.
-Assign protection to individual supported datasets from the key record.
-Vault > Data protection settings lists the current assigned key title/reference,
-a suggested Encryption Key title for unconfigured datasets, and exact tool
-grant to use. A key title is not a required identifier; a key can be reused
+Vault > Data Protection Manager has separate Credential Requirements and
+Dataset Encryption pages. Credential Requirements lists exact configured
+references and known consumer constraints without displaying secret values.
+Built-in provisioning requires an unlocked administrative session and grants
+only the requesting tool; duplicates never overwrite existing records.
+SDK and add-on bindings remain request-specific and use their special grants.
+Dataset Encryption assigns an existing key or creates a named random key with
+the dataset's grant; creating a key alone does not enable encryption. The
+new-write policy, key availability and observed data format are separate.
+The GPS backup format inspection is bounded to three slots; it does not
+authenticate their contents. Other multi-file stores are explicitly unverified
+in the overview. Existing sealed policies retain their anti-downgrade safeguards.
+A key title is not a required identifier; a key can be reused
 within its permitted-tool limit. GPS backup enablement stays in GPS Details. See
 [Encryption Manager](encryption-manager.md) for selective storage and recovery. Add secure files via Import secure file. Browse,
 search, edit, reveal/mask values, delete or manage permitted tools for each
@@ -128,8 +142,10 @@ New backups preserve references, and the prior v1 backup format is accepted.
 Older firmware does not understand the new index; keep a pre-upgrade backup
 if rollback is needed.
 
-Only WiFi uses named lookup as a client in this release. Other tools
-can adopt references when their credential integrations are implemented.
+WiFi, GPS, Maps, Panel, API Client and the scoped SDK/add-on credential
+resolvers use references. A title is not a lookup identifier (WiFi derives
+its reference from the SSID); username and detail are consumer-specific
+validation fields.
 
 ## WiFi
 

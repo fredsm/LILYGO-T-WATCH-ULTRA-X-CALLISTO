@@ -388,6 +388,7 @@ bool make_reference(const char* tool,const char* feature,const char* item,char o
     }
     out[n]=0;return true;
 }
+bool valid_named_reference(const char* reference){return valid_reference(reference)&&!wifi_reference(reference);}
 void init(){
     store().describe=describe_store;store().managed=managed_path;
     Guard guard;master.reset();++epoch;Preferences p;
@@ -521,6 +522,19 @@ Result add(const Record& record,const Grants& grants,char* out_id,const char* re
     Guard guard;if(!admin())return Result::Locked;if(!valid_record(record)||record.kind==Kind::File||!valid_grants(grants))return Result::Invalid;
     record_mirror::Access access(store());if(!access)return Result::Io;Heap<Index> idx;Secret device;if(!idx)return Result::Limit;
     unsigned version=epoch.load();auto rc=load(*idx,device);return rc==Result::Ok?add_locked(*idx,device,record,grants,nullptr,out_id,0,version,reference):rc;
+}
+Result provision(ToolId caller,const Record& record,char* out_id,const char* reference){
+    if(!out_id)return Result::Invalid;out_id[0]=0;
+    const auto* tool=tool_catalog_entry(unsigned(caller));
+    if(!tool||caller==ToolId::Vault||!tool_policy_enabled(tool->reference)||!valid_record(record))return Result::Invalid;
+    if(record.kind==Kind::Wifi){
+        char expected[reference_size]{};if(caller!=ToolId::Wifi||!make_reference("wifi","ssid",record.title,expected)||(reference&&strcmp(reference,expected)))return Result::Invalid;
+        Grants grants{};strcpy(grants.refs[0],tool->reference);return add(record,grants,out_id);
+    }
+    if(!valid_named_reference(reference)||record.kind==Kind::File||
+       (record.kind!=Kind::Key&&!record.secret[0]&&!record.fields[0].value[0]&&!record.fields[1].value[0]&&!record.fields[2].value[0]))return Result::Invalid;
+    Grants grants{};snprintf(grants.refs[0],sizeof(grants.refs[0]),"%s",tool->reference);
+    return add(record,grants,out_id,reference);
 }
 Result update(const char* id,const Record& record,const char* requested){
     Guard guard;if(!admin())return Result::Locked;if(!valid_record(record))return Result::Invalid;record_mirror::Access access(store());if(!access)return Result::Io;
@@ -727,15 +741,21 @@ Result get_preferred(ToolId caller,const char* prefix,Kind kind,Record& out){
     if(rc!=Result::Ok)encryption::clear(&out,sizeof(out));
     log_access(ref,selected,rc);return rc;
 }
-Result wifi_save(const char* ssid,const char* password){
+Result wifi_save(const char* ssid,const char* password){return wifi_save(ssid,password,true);}
+Result wifi_save(const char* ssid,const char* password,bool replace_existing){
     if(!ssid||!ssid[0]||strlen(ssid)>32||(password&&strlen(password)>63))return Result::Invalid;
     Record r{};r.kind=Kind::Wifi;r.preferred=1;strcpy(r.title,ssid);if(password)strcpy(r.secret,password);
     Grants grants{};strcpy(grants.refs[0],"WiFi");
-    // Admin-only provisioning. Update an existing same-SSID record rather
-    // than adding duplicates. Preserve its explicit access policy.
+    // Explicit administrative saves can edit an existing record. Migration
+    // must not silently replace credentials already managed by the user.
     Heap<EntryArray> entries;size_t count=0;
     auto rc=entries?list(entries->records,max_records,count):Result::Limit;
-    if(rc==Result::Ok){bool found=false;for(size_t i=0;i<count;++i)if(entries->records[i].kind==Kind::Wifi&&!strcmp(entries->records[i].title,ssid)){rc=update(entries->records[i].id,r);found=true;break;}
+    if(rc==Result::Ok){bool found=false;for(size_t i=0;i<count;++i)if(entries->records[i].kind==Kind::Wifi&&!strcmp(entries->records[i].title,ssid)){
+        const auto* id=entries->records[i].id;found=true;
+        if(replace_existing)rc=update(id,r);
+        else{Heap<Record> existing;Grants existing_grants{};rc=existing?read_user(id,*existing):Result::Limit;
+            if(rc==Result::Ok){if(strcmp(existing->secret,r.secret))rc=Result::Exists;else{rc=get_grants(id,existing_grants);if(rc==Result::Ok&&!allowed(existing_grants,"WiFi"))rc=Result::Denied;}}}
+        break;}
         if(!found){char id[id_size];rc=add(r,grants,id);}}
     encryption::clear(&r,sizeof(r));return rc;
 }

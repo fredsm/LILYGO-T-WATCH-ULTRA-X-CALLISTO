@@ -12,8 +12,11 @@ const char* path(Dataset);
 // Display state without opening the Vault or file.
 const char* policy_status(Dataset);
 // Only configured key metadata (never key material), for the unlocked Vault UI.
-struct ProtectionInfo {char key[vault::id_size]{};const char* status="Unavailable";};
+struct ProtectionInfo {char key[vault::id_size]{};const char* status="Unavailable";const char* data_status="Not checked";bool available=false,sealed=false;};
 bool protection_info(Dataset,ProtectionInfo&);
+// Explicit administrative worker inspection; bounded GPS slots only. Reports
+// observed formats, not successful authentication. No directory scan.
+void inspect_protection_data(Dataset,ProtectionInfo&);
 const ToolEntry* protection_tool(Dataset);
 // Conservatively prevent deletion of configured Vault keys.
 bool key_in_use(const char* id);

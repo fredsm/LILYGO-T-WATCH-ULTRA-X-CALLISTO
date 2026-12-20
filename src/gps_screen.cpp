@@ -5,6 +5,7 @@
 #include "configuration_screen.h"
 #include "gps_manager.h"
 #include "gps_aga.h"
+#include "gps_aga_protocol.h"
 #include "gps_dbd.h"
 #include "gps_external.h"
 #include "power_manager.h"
@@ -302,7 +303,7 @@ static void show_aga(){
         aga_auto=button("Auto refresh OFF",[](lv_event_t*){aga_draft.automatic=!aga_draft.automatic;lv_label_set_text(aga_auto,aga_draft.automatic?"Auto refresh ON":"Auto refresh OFF");});
         label("HTTPS orbit endpoint");
         aga_url=lv_textarea_create(aga_screen);lv_obj_set_width(aga_url,lv_pct(100));lv_textarea_set_one_line(aga_url,true);lv_textarea_set_max_length(aga_url,240);
-        button("Use u-blox AssistNow",[](lv_event_t*){lv_textarea_set_text(aga_url,"https://assistnow.services.u-blox.com/GetAssistNowData.ashx");if(!lv_textarea_get_text(aga_ref)[0])lv_textarea_set_text(aga_ref,"gps-aga-ublox");});
+ button("Use u-blox AssistNow",[](lv_event_t*){lv_textarea_set_text(aga_url,gps_aga::assistnow_url);if(!lv_textarea_get_text(aga_ref)[0])lv_textarea_set_text(aga_ref,gps_aga::assistnow_reference);});
         label("Vault API reference (required for u-blox; not the Chipcode)");
         aga_ref=lv_textarea_create(aga_screen);lv_obj_set_width(aga_ref,lv_pct(100));lv_textarea_set_one_line(aga_ref,true);lv_textarea_set_max_length(aga_ref,128);
         aga_message=label("");

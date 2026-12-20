@@ -2,6 +2,10 @@
 #include "gps_aiding.h"
 #include <cstddef>
 namespace gps_aga {
+inline constexpr char assistnow_url[]="https://assistnow.services.u-blox.com/GetAssistNowData.ashx";
+inline constexpr char assistnow_origin[]="https://assistnow.services.u-blox.com";
+inline constexpr char assistnow_user[]="gps-aga-chipcode";
+inline constexpr char assistnow_reference[]="gps-aga-ublox";
 // Three days for GPS, Galileo, BeiDou and GLONASS, with a small bounded margin.
 constexpr unsigned frame_size=84, max_bytes=42*1024;
 // MIA-M10Q's published predictive/offline support excludes BeiDou; the

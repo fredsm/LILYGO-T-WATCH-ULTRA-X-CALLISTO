@@ -198,6 +198,13 @@ const char* Store::status(){
     if(dirty_.load()||synced_generation_.load()!=storage_stats().media_generation)return "Internal flash / sync pending";
     return "Internal flash / SD up to date";
 }
+const char* Store::mirror_status(){
+    if(running_.load())return "SD Mirror: Synchronizing";
+    if(!sd_ready())return "SD Mirror: Unavailable";
+    if(failed_.load())return "SD Mirror: Sync failed";
+    if(dirty_.load()||synced_generation_.load()!=storage_stats().media_generation)return "SD Mirror: Pending";
+    return "SD Mirror: Synced";
+}
 FlashUsage flash_usage(){return {flash_total.load(),flash_used.load()};}
 void tick(){
     static uint32_t last=0;static bool first=true;auto now=millis();

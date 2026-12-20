@@ -1,6 +1,7 @@
 #include "keyboard_manager.h"
 #include "memory_manager.h"
 #include "watch_display_geometry.h"
+#include <src/core/lv_obj_event_private.h>
 #include <new>
 #include <cstring>
 
@@ -18,8 +19,9 @@ struct Session {
 // User mode is dedicated to a large, digit-only keypad. Keep LVGL's
 // native numeric mode for fields requiring a decimal point or sign.
 constexpr auto digit_mode=LV_KEYBOARD_MODE_USER_1;
-// Keep the LVGL button matrix (one widget, no per-key objects). Hidden,
-// disabled spacer cells narrow the bottom row without accepting touches.
+// Keep the LVGL button matrix (one widget, no per-key objects). Numeric and
+// symbol modes retain hidden spacers. QWERTY uses the curved display itself
+// to clip the outer Hide/Done keys, as on the physical AMOLED and simulator.
 constexpr lv_buttonmatrix_ctrl_t key_ctrl(unsigned value){
     return static_cast<lv_buttonmatrix_ctrl_t>(value);
 }
@@ -29,25 +31,27 @@ constexpr auto edit(unsigned width=4){return key_ctrl(LV_BUTTONMATRIX_CTRL_CHECK
 constexpr auto spacer(unsigned width){return key_ctrl(LV_BUTTONMATRIX_CTRL_HIDDEN|LV_BUTTONMATRIX_CTRL_DISABLED|width);}
 constexpr char gap[]=" "; // hidden; never passed to the insertion callback
 static const char* const lower_map[]={
-    "1#","_","-",".",":",",",";","@","/","=","\n",
+    "1#","_","-",".",":",",",";","@","/","\n",
     "q","w","e","r","t","y","u","i","o","p","\n",
     "a","s","d","f","g","h","j","k","l",LV_SYMBOL_NEW_LINE,"\n",
     "ABC","z","x","c","v","b","n","m",LV_SYMBOL_BACKSPACE,"\n",
-    gap,LV_SYMBOL_KEYBOARD,LV_SYMBOL_LEFT," ",LV_SYMBOL_RIGHT,LV_SYMBOL_OK,gap,""
+    LV_SYMBOL_KEYBOARD,LV_SYMBOL_LEFT," ",LV_SYMBOL_RIGHT,LV_SYMBOL_OK,""
 };
 static const char* const upper_map[]={
-    "1#","_","-",".",":",",",";","@","/","=","\n",
+    "1#","_","-",".",":",",",";","@","/","\n",
     "Q","W","E","R","T","Y","U","I","O","P","\n",
     "A","S","D","F","G","H","J","K","L",LV_SYMBOL_NEW_LINE,"\n",
     "abc","Z","X","C","V","B","N","M",LV_SYMBOL_BACKSPACE,"\n",
-    gap,LV_SYMBOL_KEYBOARD,LV_SYMBOL_LEFT," ",LV_SYMBOL_RIGHT,LV_SYMBOL_OK,gap,""
+    LV_SYMBOL_KEYBOARD,LV_SYMBOL_LEFT," ",LV_SYMBOL_RIGHT,LV_SYMBOL_OK,""
 };
 static const lv_buttonmatrix_ctrl_t letter_ctrl[]={
-    action(),key(),key(),key(),key(),key(),key(),key(),key(),key(),
+    action(8),key(),key(),key(),key(),key(),key(),key(),key(),
     key(),key(),key(),key(),key(),key(),key(),key(),key(),key(),
     key(),key(),key(),key(),key(),key(),key(),key(),key(),edit(),
     action(6),key(),key(),key(),key(),key(),key(),key(),edit(5),
-    spacer(3),action(4),edit(2),key(3),edit(2),action(4),spacer(3)
+    // Full-width bottom row, measured on 410x502: 115/39/69/39/116.
+    // The outer keys' visible/clickable portions are clipped by the panel.
+    action(15),edit(5),key(9),edit(5),action(15)
 };
 static const char* const symbol_map[]={
     "!","@","#","$","%","^","&","*","(",")","\n",
@@ -108,6 +112,15 @@ void keyboard_value(lv_event_t* e){
     if(id==LV_BUTTONMATRIX_BUTTON_NONE||lv_buttonmatrix_has_button_ctrl(kb,id,LV_BUTTONMATRIX_CTRL_HIDDEN))return;
     const char* key=lv_keyboard_get_button_text(kb,id);
     if(!key)return;
+    // A contact may begin inside an outer key and slide into the masked
+    // corner before release. Never turn that release into Hide or Done.
+    if(!strcmp(key,LV_SYMBOL_KEYBOARD)||!strcmp(key,LV_SYMBOL_OK)){
+        auto* indev=lv_indev_active();
+        if(indev&&lv_indev_get_type(indev)==LV_INDEV_TYPE_POINTER){
+            lv_point_t point;lv_indev_get_point(indev,&point);
+            if(!watch_display_contains(point.x,point.y))return;
+        }
+    }
     const auto mode=lv_keyboard_get_mode(kb);
     auto* s=find(kb);
     if(!strcmp(key,"1#")&&text_mode(mode)){
@@ -121,6 +134,13 @@ void keyboard_value(lv_event_t* e){
     // Preserve ordinary character insertion, cursor movement, ready/cancel
     // and the native number/decimal input behavior.
     lv_keyboard_def_event_cb(e);
+}
+void keyboard_hit_test(lv_event_t* e){
+    // LVGL's key cells are rectangular. Reject invisible corner pixels at
+    // object admission instead of relying on the physical touch controller.
+    // The simulator and remote Panel already use this same display mask.
+    auto* hit=lv_event_get_hit_test_info(e);
+    if(hit&&hit->point&&!watch_display_contains(hit->point->x,hit->point->y))hit->res=false;
 }
 int32_t clamp(int32_t value,int32_t lo,int32_t hi){
     return value<lo?lo:value>hi?hi:value;
@@ -218,6 +238,7 @@ lv_obj_t* watch_keyboard_create(lv_obj_t* parent,KeyboardProfile profile){
     // and screen ownership remain unchanged.
     (void)profile;
     lv_obj_add_flag(kb,LV_OBJ_FLAG_FLOATING);
+    lv_obj_add_flag(kb,LV_OBJ_FLAG_ADV_HITTEST);
     lv_obj_clear_flag(kb,LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_pad_all(kb,4,LV_PART_MAIN);
     lv_obj_set_style_pad_row(kb,4,LV_PART_MAIN);
@@ -246,6 +267,7 @@ lv_obj_t* watch_keyboard_create(lv_obj_t* parent,KeyboardProfile profile){
     place_keyboard(kb);
     lv_obj_remove_event_cb_with_user_data(kb,lv_keyboard_def_event_cb,nullptr);
     lv_obj_add_event_cb(kb,keyboard_value,LV_EVENT_VALUE_CHANGED,nullptr);
+    lv_obj_add_event_cb(kb,keyboard_hit_test,LV_EVENT_HIT_TEST,nullptr);
     lv_obj_add_flag(kb,LV_OBJ_FLAG_HIDDEN);
     auto* mem=tw_memory::allocate(MemoryOwner::Keyboard,sizeof(Session));
     auto* s=mem?new(mem) Session{}:nullptr;

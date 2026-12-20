@@ -42,6 +42,22 @@ bool persist(const Spec& s,const Policy& p){
     char v[34]{};v[0]=p.sealed?'1':'0';memcpy(v+1,p.id,33);
     bool ok=p.id[0]?kv.putBytes(s.pref,v,sizeof(v))==sizeof(v):(!kv.isKey(s.pref)||kv.remove(s.pref));kv.end();return ok;
 }
+// Receiver backups can outlive their write policy (including on a removed
+// card). Keep a compact, conservative set of previous key IDs in internal
+// flash. Never release one merely because the current SD card is empty.
+struct HistoricalKeys {char ids[vault::max_records][vault::id_size]{};};
+bool historical(Preferences& kv,HistoricalKeys& h){
+    if(!kv.isKey("dbd_keys"))return true;
+    if(kv.getBytesLength("dbd_keys")!=sizeof(h)||kv.getBytes("dbd_keys",&h,sizeof(h))!=sizeof(h))return false;
+    for(auto& id:h.ids)if(id[0]&&(!memchr(id,0,sizeof(id))||!valid_id(id)))return false;
+    return true;
+}
+bool retain_database_key(const char* id){
+    if(!id[0])return true;Preferences kv;if(!kv.begin("secure_data",false))return false;
+    HistoricalKeys h;if(!historical(kv,h)){kv.end();return false;}
+    char* empty=nullptr;for(auto& item:h.ids){if(!strcmp(item,id)){kv.end();return true;}if(!item[0]&&!empty)empty=item;}
+    if(!empty){kv.end();return false;}strcpy(empty,id);bool ok=kv.putBytes("dbd_keys",&h,sizeof(h))==sizeof(h);kv.end();return ok;
+}
 bool current(uint32_t gen){auto v=storage_stats();return v.media&&!v.usb_owned&&v.media_generation==gen;}
 bool authorized(const Spec& s){return tool_policy_enabled(tool_catalog_entry(unsigned(s.caller))->reference);}
 struct Source {const uint8_t* p;size_t left;};
@@ -100,10 +116,25 @@ const char* path(Dataset d){auto* s=spec(d);return s?s->path:"";}
 bool protection_info(Dataset d,ProtectionInfo& out){
     out={};auto* s=spec(d);Policy p;if(!s||!policy(*s,p))return false;
     memcpy(out.key,p.id,sizeof(out.key));
-    out.status=d==Dataset::GpsDatabase?(p.id[0]?"Encrypted":"Unencrypted"):p.sealed?"Protected":p.id[0]?"Protect on next save":"Off";
+    out.available=true;out.sealed=p.sealed;
+    // This is policy metadata, not an authenticated inspection of all files.
+    out.status=d==Dataset::GpsDatabase?"Not verified":p.sealed?"Previously protected (not verified)":p.id[0]?"Pending encrypted save":"Not verified";
     return true;
 }
 const char* policy_status(Dataset d){ProtectionInfo info;protection_info(d,info);return info.status;}
+void inspect_protection_data(Dataset d,ProtectionInfo& info){
+    if(!info.available)return;
+    if(d!=Dataset::GpsDatabase){info.data_status="Not checked (multiple stores)";return;}
+    StorageAccess access;if(!access){info.data_status="SD unavailable";return;}
+    auto gen=storage_stats().media_generation;bool plain=false,cipher=false,unknown=false;
+    for(auto path:{"/GPS/receiver-a.dbd","/GPS/receiver-b.dbd","/GPS/receiver.part"}){
+        if(!SD.exists(path))continue;auto f=SD.open(path,FILE_READ);char id[33]{};auto format=probe_file(f,id);
+        if(format==Format::Protected)cipher=true;
+        else if(format==Format::Plain){char magic[4]{};if(f.read(reinterpret_cast<uint8_t*>(magic),sizeof(magic))!=sizeof(magic)||memcmp(magic,"GDP1",4))unknown=true;else plain=true;}
+        else unknown=true;f.close();
+    }
+    info.data_status=!current(gen)||unknown?"Unknown / unverified":plain&&cipher?"Mixed formats (unverified)":cipher?"Encrypted format (unverified)":plain?"Plain format (unverified)":"No backup files";
+}
 const ToolEntry* protection_tool(Dataset d){const auto* s=spec(d);return s?tool_catalog_entry(unsigned(s->caller)):nullptr;}
 uint32_t gps_database_revision(){return dbd_revision.load();}
 bool gps_database_key(char (&id)[33]){
@@ -184,6 +215,8 @@ bool key_in_use(const char* id){
     // Called within Vault's own guard: do not take the storage mutex here
     // (storage -> Vault is the only supported lock order).
     for(const auto& s:specs){Policy p;if(!policy(s,p)||!strcmp(p.id,id))return true;}
+    Preferences kv;if(!kv.begin("secure_data",false))return true;HistoricalKeys h;bool ok=historical(kv,h);kv.end();if(!ok)return true;
+    for(auto& item:h.ids)if(!strcmp(item,id))return true;
     return false;
 }
 // A shared sealed policy must never strand existing plaintext group files.
@@ -212,7 +245,9 @@ Result configure(Dataset d,const char* key){
     std::lock_guard<std::mutex> guard(lock);
     if(vault::state()!=vault::State::Unlocked)return Result::Locked;
     auto e=vault::session_epoch();
-    StorageAccess access;if(!access)return Result::Io;
+    // GPS write-policy changes do not inspect/convert the card. Previous keys
+    // are retained conservatively, so this policy can be configured offline.
+    StorageAccess access(d!=Dataset::GpsDatabase);if(d!=Dataset::GpsDatabase&&!access)return Result::Io;
     Policy p;if(!policy(*s,p))return Result::Io;
     if(d==Dataset::Waypoints&&strcmp(p.id,key)&&has_group_files("/maps/mapsdata/Waypoints"))return Result::Denied;
     if(d==Dataset::CarHistory&&strcmp(p.id,key)&&has_group_files(maps::car_history_root))return Result::Denied;
@@ -224,6 +259,7 @@ Result configure(Dataset d,const char* key){
     if((p.sealed&&strcmp(p.id,key))||(f==Format::Protected&&strcmp(id,key)))return Result::Denied;
     if(*key){vault::Record r{};auto rc=vault::read_user(key,r);bool valid=r.kind==vault::Kind::Key;encryption::clear(&r,sizeof(r));if(rc!=Result::Ok)return rc;if(!valid)return Result::Invalid;}
     if(vault::state()!=vault::State::Unlocked||vault::session_epoch()!=e)return Result::Locked;
+    if(d==Dataset::GpsDatabase&&strcmp(p.id,key)&&!retain_database_key(p.id))return Result::Io;
     strcpy(p.id,key);p.sealed=p.sealed||f==Format::Protected;
     if(!persist(*s,p))return Result::Io;
     if(d==Dataset::GpsDatabase)++dbd_revision;

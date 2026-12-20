@@ -40,6 +40,15 @@ int main(){
     wifi_creds_save("legacy","old secret password");
     assert(wifi_creds_legacy_available());
     assert(create(phrase)==Result::Ok);expect_state(State::Unlocked);
+    // A tool may provision only a missing record with its own grant. A
+    // duplicate must never replace credentials or change the original ACL.
+    {Record request{};request.kind=Kind::Credential;strcpy(request.title,"Test Panel");strcpy(request.user,"user");strcpy(request.secret,"test-only-password");
+     char id[id_size]{},duplicate[id_size]{};assert(provision(ToolId::Panel,request,id,"panel-auth-provisiontest")==Result::Ok);
+     strcpy(request.secret,"another-password");assert(provision(ToolId::Gps,request,duplicate,"panel-auth-provisiontest")==Result::Exists&&!duplicate[0]);
+     Grants g{};assert(get_grants(id,g)==Result::Ok&&!strcmp(g.refs[0],"Panel")&&!g.refs[1][0]);
+     auto_lock();assert(provision(ToolId::Panel,request,duplicate,"panel-auth-newtest")==Result::Locked);
+     Record existing{};assert(get(ToolId::Panel,id,existing)==Result::Ok&&!strcmp(existing.secret,"test-only-password"));
+     assert(get(ToolId::Gps,id,existing)==Result::Denied);assert(unlock(phrase)==Result::Ok);assert(vault::remove(id)==Result::Ok);}
     assert(wifi_creds_migrate_to_vault()&&!wifi_creds_legacy_available());
     // Legacy authenticated index is usable before admin unlock, then upgraded.
     Preferences oldpref;assert(oldpref.begin("vault_v1",true));std::string slot=oldpref.getString("anchor","").c_str();
@@ -52,6 +61,9 @@ int main(){
     Record wifi{};wifi.kind=Kind::Wifi;strcpy(wifi.title,"Home WiFi% /");strcpy(wifi.secret,"new password");Grants wifi_grant{};strcpy(wifi_grant.refs[0],"WiFi");
     char wifiid[id_size];assert(add(wifi,wifi_grant,wifiid)==Result::Ok);
     assert(add(wifi,wifi_grant,nullptr)==Result::Exists);
+    assert(wifi_save(wifi.title,"different password",false)==Result::Exists);
+    assert(wifi_save(wifi.title,wifi.secret,false)==Result::Ok);
+    char provisioned[id_size]{};assert(provision(ToolId::Wifi,wifi,provisioned,nullptr)==Result::Exists&&!provisioned[0]);
     Record check{};assert(get(ToolId::Wifi,ref,check)==Result::Ok&&!strcmp(check.secret,"new password"));
     assert(get(ToolId::Wifi,"wifi-ssid-home%20WiFi%25%20%2F",check)==Result::Missing);
     auto_lock();assert(get(ToolId::Mic,ref,check)==Result::Denied);

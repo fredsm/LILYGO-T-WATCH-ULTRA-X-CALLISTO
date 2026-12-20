@@ -24,17 +24,23 @@ Profiles now share a 249-pixel height and up to 398-pixel width (6-pixel
 side margins). The keyboard floats within its owning screen or smaller
 dialog, independent of its scroll padding, with a 10-pixel bottom inset.
 Five rows in QWERTY mode have approximately 45-pixel-high keys and a 22-pixel
-font. The top row includes `1#` and common URL/reference punctuation. Case,
+font. The top row includes a double-width `1#` and common URL/reference
+punctuation (`=` remains on the symbol keyboard). Case,
 backspace, Enter, cursor motion, space, Hide (keyboard icon), and Done retain
-their existing text-entry behavior. The narrower final row uses hidden,
-disabled spacers to keep real keys away from the rounded corners; Hide and
-Done are wider than space. Key colors and pressed feedback are explicit.
+their existing text-entry behavior. The final QWERTY row extends Hide and
+Done into the curved side areas. The physical AMOLED and simulator display
+mask clip the outer rectangular LVGL cells to the visible panel; the keyboard
+hit test also rejects coordinates outside the modeled curve. No new drawing
+layer, key widget or custom rendering buffer is needed. The middle Space key
+is approximately 69 pixels wide (previously 53), and the outer icons remain
+centered in the usable area. Key colors and pressed feedback are explicit.
 
 `1#` opens the existing large four-row digit keypad. Its `#+=` control opens
 the four-row printable ASCII punctuation layout (all 32 characters, with
 `123` returning to digits). `ABC` returns to the previous letter case.
 Signed/decimal numeric fields retain their own number-mode layout. Both
-numeric modes use a 24-pixel font. The separate lock-screen PIN keypad is
+numeric modes use a 24-pixel font. The numeric and full-symbol keyboards
+retain their narrower bottom rows with disabled corner spacers. The separate lock-screen PIN keypad is
 unchanged. No new per-key widgets or task are required.
 
 The desktop simulator masks the rounded corners and rejects new touch
@@ -43,9 +49,11 @@ measurement of the real AMOLED. Confirm margins on hardware before
 tightening them.
 
 The `rounded_keyboard_geometry` regression test opens the original
-keyboard instances, checks every visible key rectangle against the mask,
+keyboard instances, checks every ordinary key rectangle against the mask
+and verifies the curved outer keys' inner edges, centers and hit-test boundary,
 checks active field visibility, and taps edge keys, modes, backspace,
 confirmation, cancellation, common punctuation and cursor edits. It checks
-that corner spacers are disabled and Hide and Done retain large touch areas.
+that remaining corner spacers are disabled and taps in the reclaimed side
+areas activate Hide and Done.
 It also verifies that low input fields
 return to their original positions after editing or screen navigation.

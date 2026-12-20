@@ -27,8 +27,8 @@ namespace gps_aga {
 namespace {
 constexpr unsigned stack_size=8192;
 constexpr char path[]="/GPS/orbit.ano", old[]="/GPS/orbit.old", part[]="/GPS/orbit.part";
-constexpr char vendor_url[]="https://assistnow.services.u-blox.com/GetAssistNowData.ashx";
-constexpr char vendor_origin[]="https://assistnow.services.u-blox.com";
+constexpr auto& vendor_url=assistnow_url;
+constexpr auto& vendor_origin=assistnow_origin;
 struct Header {uint32_t magic,provider,bytes,crc;};
 struct Cache {Header h;uint8_t data[max_bytes];};
 Config cfg;
@@ -154,7 +154,7 @@ char* vendor_request(){
     const auto result=vault::get(ToolId::Gps,cfg.auth.reference,*record);
     if(result!=vault::Result::Ok||!auth_current())worker_status=result==vault::Result::Missing?"Vault reference not found":"Vault lookup denied/unavailable; check GPS permission";
     else if(record->kind!=vault::Kind::Api)worker_status="Vault record must be API Secret";
-    else if(!memchr(record->user,0,sizeof(record->user))||strcmp(record->user,"gps-aga-chipcode"))worker_status="Vault username must be gps-aga-chipcode";
+    else if(!memchr(record->user,0,sizeof(record->user))||strcmp(record->user,assistnow_user))worker_status="Vault username must be gps-aga-chipcode";
     else if(!memchr(record->detail,0,sizeof(record->detail))||strcmp(record->detail,vendor_origin))worker_status="Vault URL/detail must be the u-blox HTTPS origin only";
     else if(!memchr(record->secret,0,sizeof(record->secret))||!chipcode_valid(record->secret))worker_status="Vault secret is not a valid 28-character Chipcode";
     else{

@@ -60,7 +60,7 @@ bool wifi_creds_migrate_to_vault(){
     if(!vault::configured()||vault::state()!=vault::State::Unlocked)return false;
     char name[33]{},pass[64]{};
     if(!legacy_get(name,sizeof(name),pass,sizeof(pass)))return !wifi_creds_legacy_available();
-    auto rc=vault::wifi_save(name,pass);encryption::clear(pass,sizeof(pass));
+    auto rc=vault::wifi_save(name,pass,false);encryption::clear(pass,sizeof(pass));
     if(rc!=vault::Result::Ok)return false;
     // The manager has read back/authenticated the new index before publishing.
     Preferences p;if(!p.begin(ns,false))return false;

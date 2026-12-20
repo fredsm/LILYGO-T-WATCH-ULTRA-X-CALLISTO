@@ -77,6 +77,7 @@ int main(){
     backup.h.bytes=sizeof(entry);backup.h.count=1;memcpy(backup.data,entry,sizeof(entry));
     CHECK(gps_dbd::enabled()&&gps_dbd::sim_store(backup));
     CHECK(sim_sd_files.at("/GPS/receiver-a.dbd")->compare(0,4,"GDP1")==0);
+    const std::string previous_plain=*sim_sd_files.at("/GPS/receiver-a.dbd");
     backup.h.utc+=60;CHECK(gps_dbd::sim_store(backup));
     CHECK(gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback)&&readback.h.utc==backup.h.utc);
     // Corrupt header metadata, not merely a UBX frame; full snapshot checksum rejects it.
@@ -90,7 +91,7 @@ int main(){
     CHECK(vault::add(key,grants,id)==vault::Result::Ok);
     char dbd_key[33]{};CHECK(!secure_storage::gps_database_key(dbd_key));
     secure_storage::ProtectionInfo protection;
-    CHECK(secure_storage::protection_info(secure_storage::Dataset::GpsDatabase,protection)&&!protection.key[0]&&!strcmp(protection.status,"Unencrypted"));
+    CHECK(secure_storage::protection_info(secure_storage::Dataset::GpsDatabase,protection)&&!protection.key[0]&&protection.available&&!strcmp(protection.status,"Not verified"));
     constexpr const char* permits[]={"tool:gps/waypoints","tool:nfc/reader","tool:nfc/reader","tool:nfc/saved","tool:gps/car","GPS"};
     static_assert(sizeof(permits)/sizeof(*permits)==unsigned(secure_storage::Dataset::Count),"Protection grant inventory");
     for(unsigned i=0;i<unsigned(secure_storage::Dataset::Count);++i){
@@ -100,7 +101,7 @@ int main(){
     const auto revision=secure_storage::gps_database_revision();
     CHECK(secure_storage::configure(secure_storage::Dataset::GpsDatabase,id)==vault::Result::Ok);
     CHECK(secure_storage::gps_database_revision()!=revision&&secure_storage::gps_database_key(dbd_key)&&!strcmp(dbd_key,id));
-    CHECK(secure_storage::protection_info(secure_storage::Dataset::GpsDatabase,protection)&&!strcmp(protection.key,id)&&!strcmp(protection.status,"Encrypted"));
+    CHECK(secure_storage::protection_info(secure_storage::Dataset::GpsDatabase,protection)&&!strcmp(protection.key,id)&&!strcmp(protection.status,"Not verified"));
     std::string private_data;CHECK(secure_storage::read(secure_storage::Dataset::GpsDatabase,private_data)==vault::Result::Invalid);
     CHECK(secure_storage::write(secure_storage::Dataset::GpsDatabase,"abc",3)==vault::Result::Invalid);
     CHECK(vault::remove(id)==vault::Result::Denied);
@@ -111,6 +112,11 @@ int main(){
     CHECK(sim_sd_files.at("/GPS/receiver-a.dbd")->compare(0,5,"TWENC")==0);
     backup.h.utc+=60;CHECK(gps_dbd::sim_store(backup));
     CHECK(sim_sd_files.at("/GPS/receiver-b.dbd")->compare(0,5,"TWENC")==0);
+    // Inspection distinguishes observed coexistence from the active policy,
+    // without treating either header as authenticated source data.
+    {auto part=SD.open("/GPS/receiver.part",FILE_WRITE);CHECK(part&&part.write(reinterpret_cast<const uint8_t*>(previous_plain.data()),previous_plain.size())==previous_plain.size());part.close();
+     CHECK(secure_storage::protection_info(secure_storage::Dataset::GpsDatabase,protection));secure_storage::inspect_protection_data(secure_storage::Dataset::GpsDatabase,protection);
+     CHECK(!strcmp(protection.data_status,"Mixed formats (unverified)"));CHECK(SD.remove("/GPS/receiver.part"));}
     CHECK(gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback)&&readback.h.utc==backup.h.utc);
     auto wrong=backup.h.identity;wrong.uid[0]++;CHECK(!gps_dbd::sim_load(wrong,backup.h.utc,readback));
     sim_sd_files.at("/GPS/receiver-b.dbd")->back()^=1;
@@ -120,8 +126,11 @@ int main(){
     CHECK(vault::set_locked()==vault::Result::Ok);CHECK(!gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback));
     CHECK(!gps_dbd::sim_store(backup)&&sim_sd_files.at("/GPS/receiver-a.dbd")->compare(0,5,"TWENC")==0);
     CHECK(vault::unlock("history test master phrase")==vault::Result::Ok);
+    sim::hardware.sd_ready=false;storage_media_removed();
     CHECK(secure_storage::configure(secure_storage::Dataset::GpsDatabase,"")==vault::Result::Ok);
     CHECK(!secure_storage::gps_database_key(dbd_key));
+    CHECK(secure_storage::key_in_use(id)&&vault::remove(id)==vault::Result::Denied); // old backup may still exist on removable media
+    sim::hardware.sd_ready=true;storage_media_inserted();
     CHECK(secure_storage::protection_info(secure_storage::Dataset::GpsDatabase,protection)&&!protection.key[0]);
     CHECK(gps_dbd::enabled()&&vault::set_locked()==vault::Result::Ok);
     CHECK(!gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback)); // old encrypted snapshot not downgraded

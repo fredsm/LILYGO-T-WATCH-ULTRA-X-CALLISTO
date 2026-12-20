@@ -136,7 +136,8 @@ any failure.
 
 1. In Vault, create an **Encryption Key** record (automatically generated).
 2. Grant its key to the desired tool(s) in **Permitted tools**.
-3. Reopen the key and select **Protect** on the desired dataset. GPS
+3. Open Vault > Data Protection Manager > Dataset Encryption, select the
+   desired dataset, select the key and enable encryption. GPS
    waypoints, NFC before/after captures and NFC saved NDEF profiles can be selected independently. NFC profiles remain in NVS; grant Saved Cards for writes, and Emulator if it should read them.
 4. Existing plaintext stays readable until the next successful save. A new
    save is encrypted directly, with no plaintext staging. Cancelling an
@@ -145,6 +146,14 @@ any failure.
    and refuses missing/plaintext/wrong-key replacements. Disabling or
    reassigning a sealed policy is rejected rather than silently converting
    existing data. Configured keys cannot be deleted.
+
+GPS receiver backup is a separate bounded two-slot policy. Changing its
+write policy retains former key IDs in a fixed-size internal NVS set;
+deletion remains blocked even if the currently mounted card lacks those
+older snapshots. The receiver may regenerate a backup in its new policy,
+but never reinterprets a snapshot encrypted under another key as plaintext.
+The general multi-file sealed policy is intentionally not relaxed by a
+header-only mixed-storage check, which would permit plaintext substitution.
 
 Replacement uses temporary and old recovery filenames. A power failure can
 leave `.secure-part` or `.secure-old` files; the original may still be
