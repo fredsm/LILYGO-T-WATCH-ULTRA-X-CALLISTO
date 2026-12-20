@@ -9,7 +9,7 @@
 #include "power_manager.h"
 #include "task_policy.h"
 #include "vault_manager.h"
-#include <Preferences.h>
+#include "flash_preferences.h"
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -99,11 +99,11 @@ bool valid_remote_search_config(const RemoteSearchConfig& c){
 }
 bool load_remote_search_config(RemoteSearchConfig& c){
     auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){c=profile->remote_search;return true;}
-    c=RemoteSearchConfig{};Preferences p;if(!p.begin("map-search",true))return false;bool ok=p.getBytesLength("provider")==sizeof(c)&&p.getBytes("provider",&c,sizeof(c))==sizeof(c)&&valid_remote_search_config(c);p.end();if(!ok)c=RemoteSearchConfig{};return ok;
+    c=RemoteSearchConfig{};if(!map_active_config_fallback_allowed())return false;FlashPreferences p;if(!p.begin("map-search",true))return false;bool ok=p.getBytesLength("provider")==sizeof(c)&&p.getBytes("provider",&c,sizeof(c))==sizeof(c)&&valid_remote_search_config(c);p.end();if(!ok)c=RemoteSearchConfig{};return ok;
 }
 bool save_remote_search_config(const RemoteSearchConfig& c){
-    if(!valid_remote_search_config(c))return false;auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){profile->remote_search=c;return save_active_profile_config(*profile);}
-    Preferences p;if(!p.begin("map-search",false))return false;bool ok=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();return ok;
+    if(!valid_remote_search_config(c))return false;auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){profile->remote_search=c;return save_active_profile_config(*profile);}if(!map_active_config_fallback_allowed())return false;
+    FlashPreferences p;if(!p.begin("map-search",false))return false;bool ok=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();return ok;
 }
 bool remote_search_wanted(const RemoteSearchConfig& c,const SearchRequest& q,const SearchResults& r){
     if(!valid_remote_search_config(c)||c.mode==Connectivity::Offline||!q.query[0]||!std::memchr(q.query,0,sizeof(q.query))||unsigned(q.filter)>unsigned(SearchFilter::Online)||q.filter==SearchFilter::Personal||q.filter==SearchFilter::Imported)return false;

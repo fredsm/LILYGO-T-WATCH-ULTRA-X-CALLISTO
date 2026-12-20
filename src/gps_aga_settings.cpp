@@ -19,6 +19,7 @@ constexpr uint32_t magic=0x31534741u; // AGS1
 struct Record {uint32_t magic=0,sequence=0,quota=0;Config config{};uint8_t reserved[3]{};uint32_t crc=0;};
 static_assert(sizeof(Config)==373&&sizeof(Record)==392&&offsetof(Record,crc)==388,"GPS settings format");
 enum class Read:uint8_t {Missing,Good,Invalid};
+bool initialized_this_boot=false,legacy_checked=false;
 bool valid_quota(uint32_t q){
     if(!q)return true;const auto key=q>>2,count=q&3;if(count<1||count>2)return false;
     tm date{};date.tm_year=int(key/10000)+100;date.tm_mon=int((key/100)%100)-1;date.tm_mday=int(key%100);
@@ -75,6 +76,7 @@ Record make(const Config& c,uint32_t quota,uint32_t sequence){
     r.crc=checksum(&r,offsetof(Record,crc));return r;
 }
 Result initial(State& out){
+    initialized_this_boot=true;
     if(!FFat.exists("/Settings")&&!FFat.mkdir("/Settings"))return Result::WriteFailed;
     const auto r=make(out.config,out.quota,1);
     // Two verified initial copies before the marker is published. An absent
@@ -125,6 +127,23 @@ Result publish(State& out,unsigned active,const Config& c,uint32_t quota){
     if(!write_slot(1-active,next))return Result::WriteFailed;
     assign(out,next);return Result::Ok;
 }
+void retire_matching_legacy(const State& state){
+    // Earlier firmware intentionally retained its NVS migration source.
+    // Only reclaim it on a later boot if an exact normalized configuration
+    // and reservation still match a verified FFat slot. Ambiguous legacy
+    // data or downgrade changes stay in NVS.
+    if(legacy_checked||initialized_this_boot||state.sequence==0)return;legacy_checked=true;
+    State old;bool present=false;if(legacy(old,present)!=Result::Ok||!present)return;
+    bool match=old.quota==state.quota&&equal_config(old.config,state.config);
+    if(!match){Record copy;for(auto* slot:slots)if(read(slot,copy)==Read::Good&&copy.quota==old.quota&&equal_config(copy.config,old.config)){match=true;break;}}
+    if(!match)return;
+#ifdef TWATCH_SIMULATOR
+    Preferences p;if(p.begin("gps-aga",false)){if(p.isKey("provider"))p.remove("provider");if(p.isKey("quota"))p.remove("quota");p.end();}
+#else
+    nvs_handle_t h;if(nvs_open("gps-aga",NVS_READWRITE,&h)!=ESP_OK)return;
+    auto a=nvs_erase_key(h,"provider"),b=nvs_erase_key(h,"quota");if((a==ESP_OK||a==ESP_ERR_NVS_NOT_FOUND)&&(b==ESP_OK||b==ESP_ERR_NVS_NOT_FOUND))nvs_commit(h);nvs_close(h);
+#endif
+}
 }
 const char* text(Result r){switch(r){
     case Result::Ok:return "Settings ready";
@@ -137,7 +156,7 @@ const char* text(Result r){switch(r){
     }return "Settings unavailable";}
 Result load(State& out){
     InternalFlashLease gate;if(!gate)return Result::Busy;if(!FFat.begin(false,"/fs"))return Result::Unavailable;
-    unsigned active=0;return current(out,active);
+    unsigned active=0;auto result=current(out,active);if(result==Result::Ok)retire_matching_legacy(out);return result;
 }
 Result save(const Config& c,State& out){
     if(configuration_error(c))return Result::LegacyInvalid;

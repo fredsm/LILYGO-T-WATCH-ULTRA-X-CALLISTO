@@ -34,6 +34,7 @@
 #include "boot_recovery.h"
 #include "audio_manager.h"
 #include "ui_scroll_busy.h"
+#include "nvs_usage.h"
 #include <lvgl.h>
 #include <Arduino.h>
 #include <stdio.h>
@@ -67,6 +68,8 @@ unsigned startup_page=0,crash_page=0;
 void render_crashes(bool confirm=false,const char* feedback=nullptr);
 void render_map_recovery(int mode=0);
 void render_recovery(unsigned page=0,int confirm=0,const char* feedback=nullptr);
+void render_nvs(unsigned page=0);
+void show_nvs(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","NVS Usage");if(crash_screen){render_nvs();lv_screen_load(crash_screen);}}
 void show_recovery(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Recovery Manager");if(!crash_screen)return;render_recovery();lv_screen_load(crash_screen);}
 void show_crashes(){if(!crash_screen)crash_screen=owned_screen_create("Diagnostics","Crash History");if(!crash_screen)return;startup_page=crash_page=0;render_crashes();lv_screen_load(crash_screen);}
 
@@ -695,6 +698,7 @@ void create(){
     };
     button("Crash History",[](lv_event_t*){show_crashes();});
     button("Recovery Manager",[](lv_event_t*){show_recovery();});
+    button("NVS Usage",[](lv_event_t*){show_nvs();});
     button("Tool logging",[](lv_event_t*){show_logs();});
     button("Live System Reports",[](lv_event_t*){show_reports();});
     button("Motion Diagnostics",[](lv_event_t*){show_motion();});
@@ -726,6 +730,21 @@ bool diagnostics_screen_back(){
 
 namespace {
 unsigned recovery_page=0;
+unsigned nvs_page=0;
+void render_nvs(unsigned page){
+    screen_owner_set(crash_screen,"Diagnostics","NVS Usage");lv_obj_clean(crash_screen);lv_obj_set_style_bg_color(crash_screen,lv_color_black(),0);
+    lv_obj_set_style_pad_top(crash_screen,36,0);lv_obj_set_style_pad_bottom(crash_screen,60,0);lv_obj_set_style_pad_hor(crash_screen,30,0);lv_obj_set_style_pad_row(crash_screen,10,0);lv_obj_set_flex_flow(crash_screen,LV_FLEX_FLOW_COLUMN);lv_obj_scroll_to_y(crash_screen,0,LV_ANIM_OFF);
+    auto button=[](const char* text,lv_event_cb_t cb){auto* b=lv_button_create(crash_screen);lv_obj_set_size(b,lv_pct(100),44);auto* l=lv_label_create(b);lv_label_set_text(l,text);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);};
+    label(crash_screen,"NVS USAGE",true);button("Back to Diagnostics",[](lv_event_t*){diagnostics_screen_show();});
+    auto* report=static_cast<nvs_usage::Report*>(storage_allocate(sizeof(nvs_usage::Report)));if(!report){label(crash_screen,"Memory unavailable; retry.");return;}new(report) nvs_usage::Report{};
+    if(!nvs_usage::snapshot(*report)){label(crash_screen,"NVS statistics unavailable");std::free(report);return;}
+    char text[96];if(report->entry_stats){snprintf(text,sizeof(text),"Entries: %u used / %u total\n%u free (not bytes)",report->used,report->total,report->free);label(crash_screen,text);}
+    label(crash_screen,"Payload sizes exclude NVS overhead. No values are displayed.");
+    constexpr unsigned per_page=6;unsigned pages=report->count?(report->count+per_page-1)/per_page:1;nvs_page=page<pages?page:pages-1;
+    for(unsigned i=nvs_page*per_page;i<report->count&&i<(nvs_page+1)*per_page;++i){const auto& row=report->rows[i];snprintf(text,sizeof(text),"%s: %lu B (%lu keys)",row.name,(unsigned long)row.bytes,(unsigned long)row.keys);label(crash_screen,text);}
+    snprintf(text,sizeof(text),"Page %u / %u%s",nvs_page+1,pages,report->truncated?" (partial)":"");label(crash_screen,text);std::free(report);
+    if(nvs_page)button("Previous",[](lv_event_t*){render_nvs(nvs_page-1);});if(nvs_page+1<pages)button("Next",[](lv_event_t*){render_nvs(nvs_page+1);});button("Refresh",[](lv_event_t*){render_nvs(nvs_page);});
+}
 uint32_t recovery_key=0;
 int recovery_owner=-1;
 void refresh_recovery_layout(){

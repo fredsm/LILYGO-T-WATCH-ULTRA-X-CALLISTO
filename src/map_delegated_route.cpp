@@ -8,7 +8,7 @@
 #include "memory_manager.h"
 #include "task_policy.h"
 #include "vault_manager.h"
-#include <Preferences.h>
+#include "flash_preferences.h"
 #include <atomic>
 #include <cstring>
 #include <strings.h>
@@ -93,8 +93,8 @@ bool valid_delegated_route_config(const DelegatedRouteConfig& c){
     if(!c.url[0])return !c.enabled&&!map_auth_active(c.auth);
     return valid_map_service_endpoint(c.url,c.allow_http,c.auth);
 }
-bool load_delegated_route_config(DelegatedRouteConfig& c){auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){c=profile->routing;return true;}c=DelegatedRouteConfig{};Preferences p;if(!p.begin("map-routing",true))return false;bool ok=p.getBytesLength("delegate")==sizeof(c)&&p.getBytes("delegate",&c,sizeof(c))==sizeof(c)&&valid_delegated_route_config(c);p.end();if(!ok)c=DelegatedRouteConfig{};else if(c.version==1){c.version=2;c.protocol=RouteProtocol::Callisto;}return ok;}
-bool save_delegated_route_config(const DelegatedRouteConfig& c){if(!valid_delegated_route_config(c))return false;auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){profile->routing=c;return save_active_profile_config(*profile);}Preferences p;if(!p.begin("map-routing",false))return false;bool ok=p.putBytes("delegate",&c,sizeof(c))==sizeof(c);p.end();return ok;}
+bool load_delegated_route_config(DelegatedRouteConfig& c){auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){c=profile->routing;return true;}c=DelegatedRouteConfig{};if(!map_active_config_fallback_allowed())return false;FlashPreferences p;if(!p.begin("map-routing",true))return false;bool ok=p.getBytesLength("delegate")==sizeof(c)&&p.getBytes("delegate",&c,sizeof(c))==sizeof(c)&&valid_delegated_route_config(c);p.end();if(!ok)c=DelegatedRouteConfig{};else if(c.version==1){c.version=2;c.protocol=RouteProtocol::Callisto;}return ok;}
+bool save_delegated_route_config(const DelegatedRouteConfig& c){if(!valid_delegated_route_config(c))return false;auto profile=map_config_scratch<MapProfileConfig>();if(!profile)return false;if(load_active_profile_config(*profile)){profile->routing=c;return save_active_profile_config(*profile);}if(!map_active_config_fallback_allowed())return false;FlashPreferences p;if(!p.begin("map-routing",false))return false;bool ok=p.putBytes("delegate",&c,sizeof(c))==sizeof(c);p.end();return ok;}
 bool delegated_route_start(const DelegatedRouteConfig& c,const RoutingRequest& r){
     if(pending.load()||!c.enabled||!valid_delegated_route_config(c)||!valid_routing_request(r)||!radio_mode_allows(RadioKind::Wifi)||radio_job_busy()||power_shutting_down())return false;
     if(map_auth_active(c.auth)&&vault::state()==vault::State::Locked)return false;

@@ -9,15 +9,22 @@ GpsHistoryPolicy policy;
 bool loaded=false,healthy=true,suppress_session=false;
 uint32_t checked=0,last_attempt=0;
 bool attempted=false;
+struct Checkpoint {uint32_t version=2;uint8_t enabled=1,count=0,reserved[2]{};GpsHistoryRecord record{};};
+static_assert(sizeof(Checkpoint)==56,"Compact last-known GPS checkpoint");
 bool save(const GpsHistoryData& next){
     Preferences p;if(!p.begin("gps-history",false)){healthy=false;return false;}
-    const bool ok=p.putBytes("state",&next,sizeof(next))==sizeof(next);
+    Checkpoint checkpoint;checkpoint.enabled=next.enabled;checkpoint.count=next.count?1:0;if(checkpoint.count)checkpoint.record=next.records[0];
+    const bool ok=p.putBytes("state",&checkpoint,sizeof(checkpoint))==sizeof(checkpoint);
     p.end();healthy=ok;if(ok)data=next;return ok;
 }
 void load(){
     if(loaded)return;loaded=true;
     Preferences p;if(!p.begin("gps-history",false)){healthy=false;data.enabled=0;return;}
     if(p.isKey("state")){
+        if(p.getBytesLength("state")==sizeof(Checkpoint)){
+            Checkpoint c;bool ok=p.getBytes("state",&c,sizeof(c))==sizeof(c)&&c.version==2&&c.enabled<=1&&c.count<=1&&(!c.count||gps_history_record_valid(c.record));
+            p.end();if(ok){data.enabled=c.enabled;data.count=c.count;if(c.count)data.records[0]=c.record;}else{healthy=false;data.enabled=0;}return;
+        }
         GpsHistoryData read;
         bool ok=p.getBytesLength("state")==sizeof(read)&&p.getBytes("state",&read,sizeof(read))==sizeof(read)&&
             read.version==1&&read.enabled<=1&&read.count<=10;
@@ -27,6 +34,7 @@ void load(){
             // Expose only the newest legacy checkpoint; next successful
             // normal save replaces the older records in flash.
             if(data.count>1){data.count=1;for(unsigned i=1;i<10;++i)data.records[i]=GpsHistoryRecord{};}
+            p.end();save(data);return; // atomic replacement; failed write retains legacy checkpoint
         }else{healthy=false;data.enabled=0;}
     }
     p.end();

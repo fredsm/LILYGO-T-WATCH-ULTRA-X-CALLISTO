@@ -15,6 +15,8 @@ struct CrashReport {
 };
 constexpr unsigned crash_history_limit=10;
 void crash_boot_capture();
+// UI task only, after stable startup; bounded archive work.
+void crash_history_service();
 void crash_mark(CrashLane lane,const char* tool,const char* screen,const char* stage);
 void crash_stage(CrashLane lane,const char* stage);
 void crash_storage_done();

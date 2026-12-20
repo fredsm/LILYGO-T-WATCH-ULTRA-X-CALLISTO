@@ -17,6 +17,7 @@
 #include <array>
 #include <thread>
 #include <Preferences.h>
+#include "../../src/flash_preferences.h"
 #include <cstdio>
 #include <cstring>
 #define CHECK(e) do {if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
@@ -124,6 +125,8 @@ int main(){
     CHECK(diagnostics_screen_is_active());
     CHECK(!strcmp(screen_owner_get(lv_screen_active()).tool,"Diagnostics"));
     CHECK(!find_label(lv_screen_active(),"POWER CYCLES SINCE BOOT")&&find_label(lv_screen_active(),"Live System Reports"));
+    auto* nvs_button=find_label(lv_screen_active(),"NVS Usage");CHECK(nvs_button);lv_obj_send_event(lv_obj_get_parent(nvs_button),LV_EVENT_CLICKED,nullptr);
+    CHECK(find_label(lv_screen_active(),"NVS USAGE")&&find_label(lv_screen_active(),"No values are displayed"));CHECK(diagnostics_screen_back());
     crash_mark(CrashLane::Storage,"tool:gps/map","Map Viewer","Build index");crash_sim_reset(4);
     CrashReport report{};CHECK(crash_history_read(0,report)&&!strcmp(report.storage.stage,"Build index")&&crash_maps_blocked());
     crash_mark(CrashLane::UI,"Diagnostics","System Diagnostics","Ready");crash_sim_reset(9);
@@ -603,5 +606,13 @@ int main(){
     crash_sim_reset(9);CHECK(crash_history_count()==2);
     CHECK(crash_history_read(0,report)&&report.sequence==201&&report.version==2);
     CHECK(crash_history_read(1,report)&&report.sequence==200&&!strcmp(report.build,"legacy-build-prefix")&&report.version==2);
+    // Late archive preserves early recovery evidence. A second boot can
+    // retire only the verified archived legacy slot, without losing reports.
+    for(unsigned i=0;i<crash_history_limit;++i){lv_tick_inc(300);crash_history_service();}
+    CHECK(old_crashes.begin("crashlog",true)&&old_crashes.isKey("c9"));old_crashes.end();
+    flash_preferences_sim_reboot();crash_sim_reset(9);
+    for(unsigned i=0;i<crash_history_limit;++i){lv_tick_inc(300);crash_history_service();}
+    CHECK(old_crashes.begin("crashlog",true)&&!old_crashes.isKey("c9"));old_crashes.end();
+    bool found_archived=false;for(unsigned i=0;i<crash_history_count();++i)if(crash_history_read(i,report)&&report.sequence==200)found_archived=true;CHECK(found_archived);
     return 0;
 }

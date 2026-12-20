@@ -20,6 +20,7 @@
 #include "../../src/map_saved_places_screen.h"
 #include "../../src/car_history.h"
 #include "Preferences.h"
+#include "../../src/flash_preferences.h"
 #include "SD.h"
 #include "watch_gsi2_fixture.hpp"
 #include <lvgl.h>
@@ -245,8 +246,8 @@ int main(){
     auto* car_row=lv_obj_get_parent(lv_obj_get_parent(car_folder));
     lv_obj_send_event(lv_obj_get_child(car_row,1),LV_EVENT_CLICKED,nullptr);pump();
     CHECK(click(selection_label)&&click("Parent folder"));
-    CHECK(click("[ ] Tracks")&&click("[~] car_location_history"));sim_preferences_fail_map_settings=true;
-    CHECK(click("Apply collection settings")&&map_screen_is_active());sim_preferences_fail_map_settings=false;
+    CHECK(click("[ ] Tracks")&&click("[~] car_location_history"));sim_flash_preferences_fail_key="settings";
+    CHECK(click("Apply collection settings")&&map_screen_is_active());sim_flash_preferences_fail_key=nullptr;
     CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root)&&maps::collection_selected(waypoint_scope,waypoint_group_root)&&maps::collection_selected(waypoint_scope,maps::car_history_root));
     CHECK(menu()&&click("Layers")&&click("Car Location History")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(!p.getBool("car-history",true));p.end();}

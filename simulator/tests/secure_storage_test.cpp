@@ -8,6 +8,7 @@
 #include "nfc_profiles.h"
 #include "nfc_snapshot.h"
 #include <Preferences.h>
+#include "../../src/flash_preferences.h"
 #include "storage_manager.h"
 #include "tool_policy.h"
 #include <SD.h>
@@ -120,12 +121,12 @@ int main(){
     group=waypoints::allocate();assert(group&&waypoints::read("Default",*group)==Result::Ok&&group->count==1&&strcmp(group->points[0].name,"Private waypoint")==0);waypoints::release(group);
     assert(set_locked()==Result::Ok);
     assert(read_waypoint_group(group_path,out)==Result::Locked&&out.empty());
-    // NVS saved profiles retain their existing plaintext backend until
+    // Internal saved profiles retain their existing plaintext format until
     // selective protection is enabled; readers have independent grants.
     assert(unlock("a test master passphrase")==Result::Ok);
     NfcProfile profile{};strcpy(profile.name,"Private card");strcpy(profile.payload,"Private NFC text");
     assert(nfc_profiles_load()&&nfc_profile_save(-1,profile)==0);
-    Preferences preferences;assert(preferences.begin("nfc_profiles",false));
+    FlashPreferences preferences;assert(preferences.begin("nfc_profiles",false));
     assert(preferences.getString("profiles","").length()>0);
     Grants nfc_grants{};strcpy(nfc_grants.refs[0],"tool:nfc/saved");
     strcpy(key.title,"NFC storage key");char nfc_id[id_size]{};
@@ -141,7 +142,7 @@ int main(){
     assert(preferences.isKey("protected")&&!preferences.isKey("profiles"));
     assert(read_profiles(ToolId::NfcSaved,out)==Result::Ok&&out.find("v1\n")==0);
     assert(read_profiles(ToolId::NfcEmulator,out)==Result::Denied&&out.empty());
-    // Explicit migration preserves NVS and uses the same sealed profile policy.
+    // Explicit SD copy preserves original internal profiles and sealed policy.
     unsigned copied=0;assert(nfc_library::migrate_legacy(copied)&&copied==1);
     assert(nfc_library::migrate_legacy(copied)&&copied==1);
     NfcProfile library;assert(nfc_library::load("Legacy","Private card",library)&&!strcmp(library.payload,"Private NFC text"));

@@ -3,6 +3,7 @@
 #include <new>
 #include "tool_policy.h"
 #include <Preferences.h>
+#include "flash_preferences.h"
 #include "status_cache.h"
 #include <cstring>
 #include <cstdio>
@@ -22,6 +23,11 @@ uint32_t revision=0;
 bool keep_history=false,vibrate=true,dirty=false,save_failed=false;
 uint32_t last_flush=0;
 constexpr uint32_t cooldown=30000;
+struct TextBuffer {
+    size_t size;char* data;
+    explicit TextBuffer(size_t n):size(n),data(static_cast<char*>(tw_memory::allocate(MemoryOwner::BLEAudit,n))){if(data)data[0]=0;}
+    ~TextBuffer(){if(data)tw_memory::release(MemoryOwner::BLEAudit,data,size);}
+};
 int nibble(char c){
     if(c>='0'&&c<='9')return c-'0';
     if(c>='A'&&c<='F')return c-'A'+10;
@@ -46,40 +52,40 @@ bool field_matches(const BleSignature& r,const uint8_t* p,size_t n){
     for(unsigned i=0;i<r.pattern_len;++i)if((p[i]&r.mask[i])!=(r.pattern[i]&r.mask[i]))return false;
     return true;
 }
-// Single bounded NVS record; changes publish only after successful write.
+// Single bounded internal flash record; changes publish after verified write.
 // The SD JSON adapter uses the same transactional replacement path.
 bool persist(const BleSignature* items,unsigned n){
-    char buf[3072]{};
+    TextBuffer storage(3072);auto* buf=storage.data;if(!buf)return false;
     size_t used=0;
     for(unsigned i=0;i<n;++i){
         const auto& r=items[i];char pattern[49];ble_signature_format_pattern(r,pattern,sizeof(pattern));
-        int wrote=snprintf(buf+used,sizeof(buf)-used,"%s|%s|%u|%d|%u|%s|%u\n",r.label,r.name,(unsigned)r.name_match,(int)r.min_rssi,(unsigned)r.ad_type,pattern,r.enabled?1u:0u);
-        if(wrote<0||size_t(wrote)>=sizeof(buf)-used)return false;
+        int wrote=snprintf(buf+used,storage.size-used,"%s|%s|%u|%d|%u|%s|%u\n",r.label,r.name,(unsigned)r.name_match,(int)r.min_rssi,(unsigned)r.ad_type,pattern,r.enabled?1u:0u);
+        if(wrote<0||size_t(wrote)>=storage.size-used)return false;
         used+=size_t(wrote);
     }
-    Preferences p;if(!p.begin("ble-signatures",false))return false;
-    bool ok=used?p.putString("rules",buf)==used:(p.remove("rules"),!p.isKey("rules"));
+    FlashPreferences p;if(!p.begin("ble-signatures",false))return false;
+    bool ok=used?p.putString("rules",buf)==used:p.remove("rules");
     p.end();return ok;
 }
 bool save_history(){
     if(!keep_history||!dirty)return true;
-    char buf[1600]{};
+    TextBuffer storage(1600);auto* buf=storage.data;if(!buf){save_failed=true;return false;}
     size_t used=0;
     // oldest first, so restore preserves the ring ordering
     for(unsigned i=alerts;i>0;--i){
         const auto& a=history[(head+BLE_ALERT_MAX-(i-1))%BLE_ALERT_MAX];
-        int n=snprintf(buf+used,sizeof(buf)-used,"%s|%d|%lu|%s\n",a.label,int(a.rssi),(unsigned long)a.seen_ms,a.utc);
-        if(n<0||size_t(n)>=sizeof(buf)-used){save_failed=true;return false;}
+        int n=snprintf(buf+used,storage.size-used,"%s|%d|%lu|%s\n",a.label,int(a.rssi),(unsigned long)a.seen_ms,a.utc);
+        if(n<0||size_t(n)>=storage.size-used){save_failed=true;return false;}
         used+=size_t(n);
     }
-    Preferences p;
+    FlashPreferences p;
     if(!p.begin("ble-signatures",false)){save_failed=true;return false;}
-    bool ok=used?p.putString("history",buf)==used:(p.remove("history"),!p.isKey("history"));
+    bool ok=used?p.putString("history",buf)==used:p.remove("history");
     p.end();save_failed=!ok;if(ok)dirty=false;return ok;
 }
 void restore_history(const char* raw){
     if(strlen(raw)>=1600)return;
-    char buf[1600];strcpy(buf,raw);
+    TextBuffer storage(1600);auto* buf=storage.data;if(!buf){save_failed=true;return;}strcpy(buf,raw);
     char* p=buf;
     while(*p&&alerts<BLE_ALERT_MAX){
         char* end=strchr(p,'\n');if(!end)break;*end=0;
@@ -159,15 +165,16 @@ void ble_signatures_load(){
     if(!history){tw_memory::release(MemoryOwner::BLEAudit,rules,BLE_SIGNATURE_MAX*sizeof(BleSignature));rules=nullptr;return;}
     for(unsigned i=0;i<BLE_SIGNATURE_MAX;++i)new(rules+i) BleSignature{};
     for(unsigned i=0;i<BLE_ALERT_MAX;++i)new(history+i) BleSignatureAlert{};
-    loaded=true;
-    Preferences p;if(!p.begin("ble-signatures",true))return;
-    auto raw=p.getString("rules","");
-    selected_builtins=p.getUInt("builtins",0)&BLE_BUILTIN_ALL;
-    keep_history=p.getBool("keep-history",false);vibrate=p.getBool("vibrate",true);
-    if(keep_history){auto saved=p.getString("history","");restore_history(saved.c_str());}
+    auto release=[&]{loaded=false;count=alerts=head=0;tw_memory::release(MemoryOwner::BLEAudit,rules,BLE_SIGNATURE_MAX*sizeof(BleSignature));tw_memory::release(MemoryOwner::BLEAudit,history,BLE_ALERT_MAX*sizeof(BleSignatureAlert));rules=nullptr;history=nullptr;};
+    Preferences p;const bool flags_available=p.begin("ble-signatures",true);
+    FlashPreferences files;if(!files.begin("ble-signatures",true)){p.end();release();return;}
+    auto raw=files.getString("rules","");
+    selected_builtins=flags_available?p.getUInt("builtins",0)&BLE_BUILTIN_ALL:0;
+    keep_history=flags_available&&p.getBool("keep-history",false);vibrate=!flags_available||p.getBool("vibrate",true);
+    save_failed=false;if(keep_history){auto saved=files.getString("history","");restore_history(saved.c_str());}
     p.end();
-    if(raw.length()>3071)return;
-    char buf[3072];raw.toCharArray(buf,sizeof(buf));
+    if(!files.good()||save_failed||raw.length()>3071){release();return;}loaded=true;
+    TextBuffer storage(3072);auto* buf=storage.data;if(!buf){release();return;}raw.toCharArray(buf,storage.size);
     char* pos=buf;
     while(*pos&&count<BLE_SIGNATURE_MAX){
         char* end=strchr(pos,'\n');if(!end)break;*end=0;
@@ -258,8 +265,8 @@ uint32_t ble_signatures_alert_revision(){return revision;}
 bool ble_signatures_clear_alerts(){
     ble_signatures_load();if(!loaded)return false;
     if(keep_history){
-        Preferences p;if(!p.begin("ble-signatures",false))return false;
-        p.remove("history");bool ok=!p.isKey("history");p.end();if(!ok)return false;
+        FlashPreferences p;if(!p.begin("ble-signatures",false))return false;
+        bool ok=p.remove("history");p.end();if(!ok)return false;
     }
     alerts=0;dirty=false;save_failed=false;++revision;return true;
 }
@@ -268,7 +275,8 @@ bool ble_signatures_set_keep_history(bool on){
     ble_signatures_load();if(!loaded)return false;if(on==keep_history)return true;
     Preferences p;if(!p.begin("ble-signatures",false))return false;
     // Remove the old snapshot before changing the preference, including on enable.
-    p.remove("history");bool ok=!p.isKey("history")&&p.putBool("keep-history",on)>0;p.end();
+    FlashPreferences files;if(!files.begin("ble-signatures",false))return false;
+    bool ok=files.remove("history")&&p.putBool("keep-history",on)>0;p.end();
     if(!ok)return false;
     keep_history=on;dirty=on&&alerts;save_failed=false;return save_history();
 }

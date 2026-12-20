@@ -113,6 +113,7 @@
 #include "diagnostics_manager.h"
 #include "diagnostic_log.h"
 #include "crash_history.h"
+#include "flash_preferences.h"
 #include "screen_owner.h"
 #include "spi_bus_manager.h"
 #include "i2c_bus_manager.h"
@@ -2409,6 +2410,9 @@ void loop()
     if(tracing_startup)startup_trace_mark(StartupStage::LoopSecondUi,millis());
     pin_lock_enforce();
     diagnostics_ui_handler();
+    if(!interacting&&!transition&&!power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&!recovery_safe_mode()){
+        crash_history_service();flash_preferences_service();
+    }
     if (power_shutting_down()) return;
     static BackgroundProfile previous=BackgroundProfile::Normal;
     const bool grouped=grouping && check_schedule;

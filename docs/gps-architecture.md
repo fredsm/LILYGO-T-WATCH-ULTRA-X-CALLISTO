@@ -970,3 +970,13 @@ hardware measurements. Record GPS Details and the assistance outcomes.
    Logger. Compare first navigation-ready time; record UI stack headroom,
    internal RAM and PSRAM. Verify normal navigation and tracker recording
    are unchanged. Compare repeated trials, not a single TTFF observation.
+
+### NVS-A-G storage update
+
+Maps configuration, layer rules, collection selections, named profiles and provider
+records now use internal FFat, independent of SD. The former NVS keys are
+verified one-time migration sources; map schemas and storage/index policy are
+unchanged. External GPS config uses the same bounded internal store. GPS
+last-known location saves a compact 56-byte checkpoint in NVS, preserving the
+newest valid legacy location. See `internal-record-storage.md` for the
+migration and cleanup contract.

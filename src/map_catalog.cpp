@@ -2,7 +2,7 @@
 #include "map_archive.h"
 #include "pmtiles_reader.h"
 #include "map_geometry.h"
-#include <Preferences.h>
+#include "flash_preferences.h"
 #include <SD.h>
 #include <cstring>
 #include <cstdio>
@@ -53,7 +53,7 @@ bool scan_catalog(Catalog& out){
 }
 void selected_map(char* out,size_t cap){
     if(!out||!cap)return;std::snprintf(out,cap,"region.pmtiles");
-    Preferences p;if(!p.begin("map-catalog",true))return;
+    FlashPreferences p;if(!p.begin("map-catalog",true))return;
     if(p.isKey("active")){
         char name[map_name_capacity]{};size_t n=p.getBytesLength("active");
         if(n>0&&n<=sizeof(name)&&p.getBytes("active",name,sizeof(name))==n&&name[n-1]==0&&std::strlen(name)==n-1&&(!name[0]||valid_map_name(name)))std::snprintf(out,cap,"%s",name);
@@ -61,7 +61,7 @@ void selected_map(char* out,size_t cap){
 }
 bool select_map(const char* name){
     if(!name||(*name&&!valid_map_name(name)))return false;
-    Preferences p;if(!p.begin("map-catalog",false))return false;
+    FlashPreferences p;if(!p.begin("map-catalog",false))return false;
     const size_t n=std::strlen(name)+1;bool ok=p.putBytes("active",name,n)==n;p.end();return ok;
 }
 }

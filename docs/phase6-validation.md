@@ -99,3 +99,22 @@ CI green is necessary, not sufficient. Record actual results, failures and exact
 ## TRK-G live layer
 
 Start Track Logger, pan Maps away from the GPS fix and return to the recording area. Confirm the cyan line appears without selecting a collection and grows even with a stationary viewport. Pause/resume, hide via Layers and Apply, leave and reopen Maps, and show again; the logger point count must continue independently of visibility. Confirm only acknowledged samples appear, breaks are not connected, and stopping/failure removes the dynamic layer and returns its PSRAM. Select Tracks to display the finalized recording; verify no double rendering from the live layer. Repeat with low PSRAM, display off/lock, dense tracks and overlapping guidance; measure frame time and recovery without inferring hardware performance from simulator tests.
+
+## NVS-A-G hardware validation
+
+1. Back up/export sensitive records and use a non-erasing flash. Record
+   Diagnostics > NVS Usage before upgrade. Confirm PIN, Vault and radio modes.
+2. Open Maps Manager; compare active selection, file overrides, all saved
+   profiles and provider references. Save one profile and one collection;
+   restart and verify. No recursive SD index is triggered by migration.
+3. With SD removed, verify Internet/External GPS configuration, last-known
+   fix after restart, legacy NFC slots (plain and protected) and BLE rules.
+   Confirm Vault lock/grant denial and protected NFC save/read still work.
+4. Compare NVS Usage after the watch has settled, been awake/unlocked and
+   completed two boots. Only verified migrated keys should be retired;
+   ambiguous legacy values should remain. Recovery and startup checkpoints
+   must still function if FFat is unavailable.
+5. Verify crash history before/after the deferred archive and restart.
+   Run failure injection in simulator before deliberate hardware interruption.
+   Measure UI stack headroom, input latency and free NVS entries; no measured
+   hardware improvement is claimed until verified.

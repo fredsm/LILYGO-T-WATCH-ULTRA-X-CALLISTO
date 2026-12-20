@@ -159,7 +159,7 @@ Replacement uses temporary and old recovery filenames. A power failure can
 leave `.secure-part` or `.secure-old` files; the original may still be
 plaintext following an interrupted first protected save. Inspect and recover
 manually; FAT does not guarantee secure erase. A separate Vault backup and
-copy of external encrypted files and protected NVS profiles are required for recovery; Vault's backup
+copy of external encrypted files and protected internal FFat profiles are required for recovery; Vault's backup
 does not include tool-owned files or their device-local policies. On a new
 watch reapprove grants and reassign the policy to the existing v2 file.
 The header and policy are not an anti-rollback database.

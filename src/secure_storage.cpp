@@ -5,6 +5,7 @@
 #include "data_format.h"
 #include <SD.h>
 #include <Preferences.h>
+#include "flash_preferences.h"
 #include <mutex>
 #include <atomic>
 #include <cstring>
@@ -17,7 +18,7 @@ constexpr Spec specs[]={
     {"GPS waypoints","/gps_waypoints.csv","waypoints",ToolId::Waypoints,8192},
     {"NFC before capture","/nfc_before.txt","nfc_before",ToolId::NfcReader,8192},
     {"NFC after capture","/nfc_after.txt","nfc_after",ToolId::NfcReader,8192},
-    {"NFC saved profiles","NVS:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999},
+    {"NFC saved profiles","FFat:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999},
     {"Car location history","/maps/mapsdata/car_location_history","car_history",ToolId::Car,4096},
     {"GPS receiver backup","/GPS/receiver-a.dbd","gps_dbd",ToolId::Gps,0}
 };
@@ -46,17 +47,31 @@ bool persist(const Spec& s,const Policy& p){
 // card). Keep a compact, conservative set of previous key IDs in internal
 // flash. Never release one merely because the current SD card is empty.
 struct HistoricalKeys {char ids[vault::max_records][vault::id_size]{};};
+constexpr uint32_t historical_magic=0x324b4244;
+struct CompactKeys {uint32_t magic=historical_magic,count=0;uint8_t ids[vault::max_records][16]{};};
+uint8_t hex_digit(char c){return uint8_t(c<='9'?c-'0':c-'a'+10);}
 bool historical(Preferences& kv,HistoricalKeys& h){
     if(!kv.isKey("dbd_keys"))return true;
-    if(kv.getBytesLength("dbd_keys")!=sizeof(h)||kv.getBytes("dbd_keys",&h,sizeof(h))!=sizeof(h))return false;
-    for(auto& id:h.ids)if(id[0]&&(!memchr(id,0,sizeof(id))||!valid_id(id)))return false;
+    const size_t bytes=kv.getBytesLength("dbd_keys");
+    if(bytes==sizeof(h)){
+        if(kv.getBytes("dbd_keys",&h,sizeof(h))!=sizeof(h))return false;
+        for(auto& id:h.ids)if(id[0]&&(!memchr(id,0,sizeof(id))||!valid_id(id)))return false;
+        return true;
+    }
+    CompactKeys compact;if(bytes<8||bytes>sizeof(compact)||kv.getBytes("dbd_keys",&compact,bytes)!=bytes||compact.magic!=historical_magic||compact.count>vault::max_records||bytes!=8+16*compact.count)return false;
+    constexpr char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<compact.count;++i){for(unsigned j=0;j<16;++j){h.ids[i][j*2]=hex[compact.ids[i][j]>>4];h.ids[i][j*2+1]=hex[compact.ids[i][j]&15];}h.ids[i][32]=0;}
     return true;
+}
+bool store_historical(Preferences& kv,const HistoricalKeys& h){
+    CompactKeys compact;for(auto& id:h.ids)if(id[0]){auto* out=compact.ids[compact.count++];for(unsigned j=0;j<16;++j)out[j]=uint8_t(hex_digit(id[j*2])<<4|hex_digit(id[j*2+1]));}
+    const size_t bytes=8+16*compact.count;return kv.putBytes("dbd_keys",&compact,bytes)==bytes;
 }
 bool retain_database_key(const char* id){
     if(!id[0])return true;Preferences kv;if(!kv.begin("secure_data",false))return false;
     HistoricalKeys h;if(!historical(kv,h)){kv.end();return false;}
-    char* empty=nullptr;for(auto& item:h.ids){if(!strcmp(item,id)){kv.end();return true;}if(!item[0]&&!empty)empty=item;}
-    if(!empty){kv.end();return false;}strcpy(empty,id);bool ok=kv.putBytes("dbd_keys",&h,sizeof(h))==sizeof(h);kv.end();return ok;
+    char* empty=nullptr;for(auto& item:h.ids){if(!strcmp(item,id)){if(kv.getBytesLength("dbd_keys")==sizeof(h))store_historical(kv,h);kv.end();return true;}if(!item[0]&&!empty)empty=item;}
+    if(!empty){kv.end();return false;}strcpy(empty,id);bool ok=store_historical(kv,h);kv.end();return ok;
 }
 bool current(uint32_t gen){auto v=storage_stats();return v.media&&!v.usb_owned&&v.media_generation==gen;}
 bool authorized(const Spec& s){return tool_policy_enabled(tool_catalog_entry(unsigned(s.caller))->reference);}
@@ -87,10 +102,10 @@ Format probe(const Spec& s,char id[33]){
     if(!SD.exists(s.path))return Format::Missing;
     auto f=SD.open(s.path,FILE_READ);auto rc=probe_file(f,id);f.close();return rc;
 }
-// NVS profile data stays in NVS; the Vault key itself is still fetched
-// from the authenticated SD Vault. Legacy plaintext uses the original key.
+// Profiles use internal FFat; legacy NVS keys are read-only migration sources.
+// Vault key resolution and authenticated encryption remain unchanged.
 constexpr char profile_ns[]="nfc_profiles",plain_key[]="profiles",cipher_key[]="protected";
-bool profile_cipher(Preferences& p,std::string& data){
+bool profile_cipher(FlashPreferences& p,std::string& data){
     size_t n=p.getBytesLength(cipher_key);
     if(n<encryption::vault_header_bytes+encryption::tag_bytes||n>encryption::vault_encrypted_size(3999))return false;
     data.resize(n);return p.getBytes(cipher_key,&data[0],n)==n;
@@ -105,8 +120,8 @@ Result decrypt_profiles(ToolId caller,const std::string& cipher,const char* id,s
     if(rc!=Result::Ok)wipe(out);return rc;
 }
 Format profile_probe(char id[33]){
-    Preferences kv;if(!kv.begin(profile_ns,false))return Format::Io;
-    if(!kv.isKey(cipher_key)){bool plain=kv.isKey(plain_key);kv.end();return plain?Format::Plain:Format::Missing;}
+    FlashPreferences kv;if(!kv.begin(profile_ns,false))return Format::Io;
+    if(!kv.isKey(cipher_key)){bool plain=kv.isKey(plain_key);bool healthy=kv.good();kv.end();return !healthy?Format::Io:plain?Format::Plain:Format::Missing;}
     std::string cipher;bool ok=profile_cipher(kv,cipher)&&id_from(cipher,id);kv.end();return ok?Format::Protected:Format::Invalid;
 }
 
@@ -370,10 +385,10 @@ Result write_car_history(const char* path,const void* data,size_t size){
 Result read_profiles(ToolId caller,std::string& out){
     wipe(out);if(caller!=ToolId::NfcSaved&&caller!=ToolId::NfcEmulator)return Result::Denied;
     std::lock_guard<std::mutex> guard(lock);const auto& s=*spec(Dataset::NfcProfiles);Policy p;if(!policy(s,p))return Result::Io;
-    Preferences kv;if(!kv.begin(profile_ns,false))return Result::Io;
+    FlashPreferences kv;if(!kv.begin(profile_ns,false))return Result::Io;
     if(!kv.isKey(cipher_key)){
         if(p.sealed){kv.end();return Result::Authentication;}
-        out=kv.getString(plain_key,"v1\n").c_str();kv.end();
+        out=kv.getString(plain_key,"v1\n").c_str();bool healthy=kv.good();kv.end();if(!healthy){wipe(out);return Result::Io;}
         if(out.size()>s.limit){wipe(out);return Result::Limit;}return Result::Ok;
     }
     std::string cipher;char id[33]{};
@@ -385,7 +400,7 @@ Result write_profiles(const std::string& data){
     const auto& s=*spec(Dataset::NfcProfiles);
     if(!authorized(s)||data.size()>s.limit||data.find(char(0))!=std::string::npos)return Result::Invalid;
     std::lock_guard<std::mutex> guard(lock);Policy p;if(!policy(s,p))return Result::Io;
-    Preferences kv;if(!kv.begin(profile_ns,false))return Result::Io;
+    FlashPreferences kv;if(!kv.begin(profile_ns,false))return Result::Io;
     char id[33]{};bool had=kv.isKey(cipher_key);
     if(had){
         std::string cipher,old;
@@ -404,7 +419,7 @@ Result write_profiles(const std::string& data){
     Policy prior=p;strcpy(p.id,id);p.sealed=true;
     if(!persist(s,p)){kv.end();return Result::Io;}
     if(kv.putBytes(cipher_key,cipher.data(),cipher.size())!=cipher.size()){persist(s,prior);kv.end();return Result::Io;}
-    bool ok=!kv.isKey(plain_key)||kv.remove(plain_key);kv.end();return ok?Result::Ok:Result::Io;
+    bool ok=kv.remove(plain_key);kv.end();return ok?Result::Ok:Result::Io;
 }
 
 // File names are deliberately restricted to ASCII FAT-safe identifiers.

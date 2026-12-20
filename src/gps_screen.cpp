@@ -331,6 +331,7 @@ static void show_aga(){
 }
 static lv_obj_t *egp_screen=nullptr,*egp_url=nullptr,*egp_ref=nullptr,*egp_keyboard=nullptr,*egp_mode=nullptr,*egp_format=nullptr,*egp_interval=nullptr,*egp_timeout=nullptr,*egp_age=nullptr,*egp_assist=nullptr,*egp_status=nullptr,*egp_message=nullptr;
 static gps_external::Config egp_draft;
+static bool egp_draft_ready=false;
 static const uint8_t egp_intervals[]={1,2,5,10,15,30,60},egp_timeouts[]={1,3,5,10,15},egp_ages[]={5,10,30,60,120};
 template<size_t N> static unsigned egp_index(const uint8_t (&values)[N],uint8_t v,unsigned fallback){
     for(unsigned i=0;i<N;++i)if(values[i]==v)return i;return fallback;
@@ -365,10 +366,11 @@ static void show_egp(){
         egp_assist=button("Assist internal GPS: OFF",[](lv_event_t*){egp_draft.assist=!egp_draft.assist;lv_label_set_text(egp_assist,egp_draft.assist?"Assist internal GPS: ON":"Assist internal GPS: OFF");});
         egp_message=label("");
         button("Save configuration",[](lv_event_t*){
+            if(!egp_draft_ready){lv_label_set_text(egp_message,"Settings not loaded; reopen this page to retry");return;}
             egp_draft.mode=gps_external::Mode(lv_dropdown_get_selected(egp_mode));egp_draft.format=gps_external::Format(lv_dropdown_get_selected(egp_format));
             egp_draft.interval_s=egp_intervals[lv_dropdown_get_selected(egp_interval)];egp_draft.timeout_s=egp_timeouts[lv_dropdown_get_selected(egp_timeout)];egp_draft.max_age_s=egp_ages[lv_dropdown_get_selected(egp_age)];
             snprintf(egp_draft.url,sizeof(egp_draft.url),"%s",lv_textarea_get_text(egp_url));snprintf(egp_draft.auth.reference,sizeof(egp_draft.auth.reference),"%s",lv_textarea_get_text(egp_ref));
-            lv_label_set_text(egp_message,gps_external::save(egp_draft)?"Configuration saved":"Invalid configuration or polling busy");refresh_egp();
+            lv_label_set_text(egp_message,gps_external::save(egp_draft)?"Configuration saved in internal flash":"Save failed; check settings, storage or active polling");refresh_egp();
         });
         button("Test saved provider",[](lv_event_t*){lv_label_set_text(egp_message,gps_external::test()?"Testing...":"Test unavailable; check GPS, Wi-Fi and Vault");refresh_egp();});
         button("Cancel request",[](lv_event_t*){gps_external::cancel();});
@@ -379,10 +381,10 @@ static void show_egp(){
         lv_obj_add_event_cb(egp_keyboard,[](lv_event_t*){watch_keyboard_hide(egp_keyboard);},LV_EVENT_CANCEL,nullptr);
         for(auto* field:{egp_url,egp_ref})lv_obj_add_event_cb(field,[](lv_event_t* e){watch_keyboard_show(egp_keyboard,static_cast<lv_obj_t*>(lv_event_get_target(e)));},LV_EVENT_CLICKED,nullptr);
     }
-    egp_draft=gps_external::config();lv_dropdown_set_selected(egp_mode,unsigned(egp_draft.mode));lv_dropdown_set_selected(egp_format,unsigned(egp_draft.format));
+    egp_draft=gps_external::config();egp_draft_ready=gps_external::settings_ready();lv_dropdown_set_selected(egp_mode,unsigned(egp_draft.mode));lv_dropdown_set_selected(egp_format,unsigned(egp_draft.format));
     lv_dropdown_set_selected(egp_interval,egp_index(egp_intervals,egp_draft.interval_s,2));lv_dropdown_set_selected(egp_timeout,egp_index(egp_timeouts,egp_draft.timeout_s,1));lv_dropdown_set_selected(egp_age,egp_index(egp_ages,egp_draft.max_age_s,2));
     lv_textarea_set_text(egp_url,egp_draft.url);lv_textarea_set_text(egp_ref,egp_draft.auth.reference);lv_label_set_text(egp_assist,egp_draft.assist?"Assist internal GPS: ON":"Assist internal GPS: OFF");
-    lv_label_set_text(egp_message,"");watch_keyboard_hide(egp_keyboard);lv_scr_load(egp_screen);refresh_egp();
+    lv_label_set_text(egp_message,egp_draft_ready?"":"Settings unavailable; reopen to retry");watch_keyboard_hide(egp_keyboard);lv_scr_load(egp_screen);refresh_egp();
 }
 static void show_details(){
     if(!details_screen){

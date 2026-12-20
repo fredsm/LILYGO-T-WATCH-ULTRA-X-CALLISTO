@@ -6,6 +6,7 @@
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include "Preferences.h"
+#include "../../src/flash_preferences.h"
 #include <cstdio>
 #include <cstring>
 #define CHECK(e) do{if(!(e)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#e);return 1;}}while(0)
@@ -137,21 +138,21 @@ int main(){
     // rewrite, preserving the file rules, named profile and provider settings.
     Scope selection;clear_collections(selection);CHECK(set_collection(selection,track_data_root,true));
     CHECK(set_collection(selection,"/maps/mapsdata/Waypoints",true));
-    sim_preferences_fail_map_settings=true;
+    sim_flash_preferences_fail_key="settings";
     CHECK(!save_map_settings(selection,rules)&&save_map_collections(selection));
     CHECK(load_map_settings(restored_scope,restored)&&collection_selected(restored_scope,track_data_root)&&collection_selected(restored_scope,"/maps/mapsdata/Waypoints"));
     CHECK(layer_rule(restored,layer.path).opacity==60&&load_active_profile_config(active)&&active.zoom==1);
-    {Preferences p;CHECK(p.begin("map-catalog",true));CHECK(p.getBytesLength("collections")<128);p.end();}
-    sim_preferences_fail_map_collections=true;
+    {FlashPreferences p;CHECK(p.begin("map-catalog",true));CHECK(p.getBytesLength("collections")<128);p.end();}
+    sim_flash_preferences_fail_key="collections";
     CHECK(set_collection(selection,track_data_root,false)&&!save_map_collections(selection));
     CHECK(load_scope(restored_scope)&&collection_selected(restored_scope,track_data_root));
-    sim_preferences_fail_map_settings=sim_preferences_fail_map_collections=false;
+    sim_flash_preferences_fail_key=nullptr;
     // Applying the exact original full profile supersedes the collection
     // override even if removing the stale key fails.
-    sim_preferences_fail_map_collections_remove=true;
+    sim_flash_preferences_fail_remove_key="collections";
     CHECK(apply_full_map_profile(tracks,rules,config)&&load_scope(restored_scope));
     CHECK(collection_count(restored_scope)==collection_count(tracks)&&collection_selected(restored_scope,map_data_root));
-    sim_preferences_fail_map_collections_remove=false;
+    sim_flash_preferences_fail_remove_key=nullptr;
     sim::hardware.sd_ready=true;CHECK(SD.exists("/maps/mapsdata/Tracks/test.gpx")&&SD.exists("/maps/mapsdata/Waypoints/Hike.csv"));
     Scope only;clear_collections(only);CHECK(set_collection(only,track_data_root,true));
     CHECK(remove_collections_under(only,track_data_root)&&valid_scope(only)&&!collection_count(only));

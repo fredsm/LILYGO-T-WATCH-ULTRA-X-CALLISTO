@@ -16,7 +16,7 @@
 #include <cstdlib>
 #include <new>
 #include <SD.h>
-#include <Preferences.h>
+#include "flash_preferences.h"
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
@@ -240,7 +240,7 @@ struct CollectionHeader {
 };
 constexpr uint32_t collections_magic=0x434f4c31;
 constexpr size_t collections_max=sizeof(CollectionHeader)+collection_limit*scope_path_capacity;
-uint8_t* read_collections(Preferences& p,size_t& n){
+uint8_t* read_collections(FlashPreferences& p,size_t& n){
     n=p.getBytesLength("collections");
     if(n<sizeof(CollectionHeader)||n>collections_max)return nullptr;
     auto* bytes=static_cast<uint8_t*>(storage_allocate(n));if(!bytes)return nullptr;
@@ -249,11 +249,12 @@ uint8_t* read_collections(Preferences& p,size_t& n){
     const bool valid=h.magic==collections_magic&&h.kind<=uint8_t(CollectionBase::Combined)&&h.count<=collection_limit&&checksum(bytes,n)==expected;
     h.checksum=expected;if(!valid){std::free(bytes);return nullptr;}return bytes;
 }
-bool restore_collections(Preferences& p,CollectionBase kind,uint32_t base,Scope& out){
-    size_t n=0;auto* bytes=read_collections(p,n);if(!bytes)return false;
+bool restore_collections(FlashPreferences& p,CollectionBase kind,uint32_t base,Scope& out,bool* invalid=nullptr){
+    if(invalid)*invalid=false;
+    size_t n=0;auto* bytes=read_collections(p,n);if(!bytes){if(invalid)*invalid=p.isKey("collections")||!p.good();return false;}
     const auto& h=*reinterpret_cast<const CollectionHeader*>(bytes);
     if(h.kind!=uint8_t(kind)||h.base!=base){std::free(bytes);return false;}
-    auto* tmp=static_cast<Scope*>(storage_allocate(sizeof(Scope)));if(!tmp){std::free(bytes);return false;}
+    auto* tmp=static_cast<Scope*>(storage_allocate(sizeof(Scope)));if(!tmp){if(invalid)*invalid=true;std::free(bytes);return false;}
     new(tmp) Scope;clear_collections(*tmp);tmp->version=h.version;tmp->basemap=BasemapPreference(h.basemap);tmp->overlap=OverlapPreference(h.overlap);
     size_t pos=sizeof(h);bool ok=true;
     for(unsigned i=0;i<h.count;++i){
@@ -264,7 +265,7 @@ bool restore_collections(Preferences& p,CollectionBase kind,uint32_t base,Scope&
         std::memcpy(i?tmp->additional[i-1]:tmp->primary,bytes+pos,len);pos+=len;
     }
     tmp->count=h.count?h.count-1:0;
-    ok=ok&&pos==n&&valid_scope(*tmp);if(ok)out=*tmp;
+    ok=ok&&pos==n&&valid_scope(*tmp);if(ok)out=*tmp;else if(invalid)*invalid=true;
     std::free(tmp);std::free(bytes);return ok;
 }
 bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config=nullptr,bool* extended=nullptr,uint32_t* identity=nullptr);
@@ -276,15 +277,16 @@ bool load_scope(Scope& s){
     // the UI or storage stack when a legacy/unconfigured record is read.
     auto reset=[&]{s.version=1;s.count=0;s.basemap=BasemapPreference::Vector;s.overlap=OverlapPreference::Priority;
         std::memset(s.primary,0,sizeof(s.primary));std::strcpy(s.primary,legacy_map_root);std::memset(s.additional,0,sizeof(s.additional));};
-    reset();Preferences p;if(!p.begin("map-catalog",true))return false;
+    reset();FlashPreferences p;if(!p.begin("map-catalog",true))return false;
+    if(p.isKey("settings")||!p.good())return false; // never silently fall back from a damaged active profile
     bool ok=p.getBytesLength("scope")==sizeof(s)&&p.getBytes("scope",&s,sizeof(s))==sizeof(s)&&valid_scope(s);
     const bool legacy=p.isKey("scope");
-    if(ok)restore_collections(p,CollectionBase::Legacy,checksum(reinterpret_cast<const uint8_t*>(&s),sizeof(s)),s);
+    if(ok){bool invalid=false;restore_collections(p,CollectionBase::Legacy,checksum(reinterpret_cast<const uint8_t*>(&s),sizeof(s)),s,&invalid);if(invalid)ok=false;}
     else {reset();if(!legacy&&!p.isKey("settings"))ok=restore_collections(p,CollectionBase::Empty,0,s);}
     p.end();return ok;
 }
 bool save_scope(const Scope& s){
-    if(!valid_scope(s))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
+    if(!valid_scope(s))return false;FlashPreferences p;if(!p.begin("map-catalog",false))return false;
     bool ok=p.putBytes("scope",&s,sizeof(s))==sizeof(s);if(ok&&!p.isKey("settings")&&p.isKey("collections"))p.remove("collections");p.end();return ok;
 }
 namespace {
@@ -308,13 +310,13 @@ bool decode_rules(const uint8_t* bytes,size_t n,LayerRules* out){
 }
 bool load_layer_rules(LayerRules& r){
     if(read_record("settings",nullptr,&r,nullptr,0))return true;
-    r.count=0;r.version=2;Preferences p;if(!p.begin("map-catalog",true))return false;
+    r.count=0;r.version=2;FlashPreferences p;if(!p.begin("map-catalog",true))return false;
     const size_t n=p.getBytesLength("rules");auto* buf=n>=2&&n<=sizeof(r)?static_cast<uint8_t*>(storage_allocate(n)):nullptr;
     bool ok=buf&&p.getBytes("rules",buf,n)==n&&decode_rules(buf,n,&r);
     std::free(buf);p.end();if(!ok)r.count=0;return ok;
 }
 bool save_layer_rules(const LayerRules& r){
-    if(!valid_rules(r))return false;Preferences p;if(!p.begin("map-catalog",false))return false;
+    if(!valid_rules(r))return false;FlashPreferences p;if(!p.begin("map-catalog",false))return false;
     size_t n=offsetof(LayerRules,items)+size_t(r.count)*sizeof(LayerRule);
     bool ok=p.putBytes("rules",&r,n)==n;p.end();return ok;
 }
@@ -326,12 +328,13 @@ bool valid_profile_name(const char* n){
 }
 bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_t cap,MapProfileConfig* config,bool* extended,uint32_t* identity){
     if(extended)*extended=false;
-    Preferences p;if(!p.begin("map-catalog",true))return false;
+    FlashPreferences p;if(!p.begin("map-catalog",true))return false;
     const size_t n=p.getBytesLength(key);
     const size_t min=sizeof(SettingsHeader)+offsetof(LayerRules,items);
     if(n<min||n>sizeof(SettingsHeader)+sizeof(LayerRules)+sizeof(MapProfileConfig)){p.end();return false;}
     auto* buf=static_cast<uint8_t*>(storage_allocate(n));if(!buf){p.end();return false;}
     bool ok=p.getBytes(key,buf,n)==n;p.end();
+    if(!ok){std::free(buf);return false;}
     auto* h=reinterpret_cast<SettingsHeader*>(buf);
     auto* r=buf+sizeof(SettingsHeader);
     size_t rule_size=n-sizeof(SettingsHeader);bool old_full=h->magic==0x4d415032,full=old_full||h->magic==0x4d415033;
@@ -356,9 +359,9 @@ bool read_record(const char* key,Scope* scope,LayerRules* rules,char* name,size_
             decode_rules(r,rule_size,nullptr)&&std::memchr(h->name,0,sizeof(h->name));
         if(ok&&identity)*identity=expected;
         if(ok&&scope&&!std::strcmp(key,"settings")){
-            Preferences selected;if(selected.begin("map-catalog",true)){
-                restore_collections(selected,CollectionBase::Combined,expected,h->scope);selected.end();
-            }
+            FlashPreferences selected;if(selected.begin("map-catalog",true)){
+                bool invalid=false;restore_collections(selected,CollectionBase::Combined,expected,h->scope,&invalid);selected.end();if(invalid)ok=false;
+            }else ok=false;
         }
     }
     if(ok){if(scope)*scope=h->scope;if(rules)decode_rules(r,rule_size,rules);if(extended)*extended=full;if(config&&full)*config=*extra;
@@ -372,7 +375,7 @@ bool write_record(const char* key,const char* name,const Scope& scope,const Laye
     std::memset(buf,0,n);auto* h=new(buf) SettingsHeader{};h->scope=scope;h->size=n;
     if(name)std::snprintf(h->name,sizeof(h->name),"%s",name);
     std::memcpy(buf+sizeof(SettingsHeader),&rules,rule_bytes);if(config){h->magic=0x4d415033;std::memcpy(buf+sizeof(SettingsHeader)+rule_bytes,config,sizeof(*config));}h->checksum=checksum(buf,n);
-    Preferences p;bool ok=p.begin("map-catalog",false);
+    FlashPreferences p;bool ok=p.begin("map-catalog",false);
     if(ok){
         if(!std::strcmp(key,"settings")){
             // A full update may deliberately restore the old base scope.
@@ -401,11 +404,15 @@ void profile_key(unsigned slot,char* key){std::snprintf(key,12,"profile%u",slot)
 }
 bool load_map_settings(Scope& scope,LayerRules& rules){
     if(read_record("settings",&scope,&rules,nullptr,0))return true;
-    bool ok=load_scope(scope);load_layer_rules(rules);return ok;
+    FlashPreferences p;if(!p.begin("map-catalog",true)||p.isKey("settings"))return false;
+    const bool scope_present=p.isKey("scope")||p.isKey("collections");const bool rules_present=p.isKey("rules");if(!p.good())return false;
+    const bool scope_ok=load_scope(scope),rules_ok=load_layer_rules(rules);
+    if((scope_present&&!scope_ok)||(rules_present&&!rules_ok))return false;
+    if(!scope_ok)clear_collections(scope);return true;
 }
 bool save_map_collections(const Scope& scope){
     if(!valid_scope(scope))return false;
-    Preferences p;if(!p.begin("map-catalog",false))return false;
+    FlashPreferences p;if(!p.begin("map-catalog",false))return false;
     CollectionBase kind=CollectionBase::Empty;uint32_t base=0;
     if(p.isKey("settings")){
         if(!read_record("settings",nullptr,nullptr,nullptr,0,nullptr,nullptr,&base)){p.end();return false;}
@@ -442,8 +449,8 @@ bool save_map_settings(const Scope& scope,const LayerRules& rules){
     new(config) MapProfileConfig{};bool full=false;
     bool readable=read_record("settings",nullptr,nullptr,nullptr,0,config,&full);
     // Never discard an existing profile simply because it could not be read.
-    Preferences p;bool known=p.begin("map-catalog",true);const bool exists=known&&p.isKey("settings");p.end();
-    bool ok=(!exists||readable)&&write_record("settings",nullptr,scope,rules,full?config:nullptr);
+    FlashPreferences p;bool known=p.begin("map-catalog",true);const bool exists=known&&p.isKey("settings");p.end();
+    bool ok=known&&p.good()&&(!exists||readable)&&write_record("settings",nullptr,scope,rules,full?config:nullptr);
     std::free(config);return ok;
 }
 bool valid_profile_config(const MapProfileConfig& c){
@@ -455,17 +462,21 @@ bool valid_profile_config(const MapProfileConfig& c){
     return (!c.download.url[0]&&!c.download.destination[0]&&!map_auth_active(c.download.auth))||valid_download_request(c.download);
 }
 bool load_active_profile_config(MapProfileConfig& c){bool full=false;return read_record("settings",nullptr,nullptr,nullptr,0,&c,&full)&&full;}
+bool map_active_config_fallback_allowed(){
+    FlashPreferences p;if(!p.begin("map-catalog",true))return false;const bool exists=p.isKey("settings");if(!p.good())return false;
+    if(!exists)return true;bool full=false;return read_record("settings",nullptr,nullptr,nullptr,0,nullptr,&full)&&!full;
+}
 bool apply_full_map_profile(const Scope& s,const LayerRules& r,const MapProfileConfig& c){return write_record("settings",nullptr,s,r,&c);}
 bool save_active_profile_config(const MapProfileConfig& c){
     auto* r=static_cast<LayerRules*>(storage_allocate(sizeof(LayerRules)));if(!r)return false;new(r) LayerRules{};
     auto scope=map_config_scratch<Scope>();if(!scope){std::free(r);return false;}
     // A failed/corrupt combined record must not be overwritten with empty
     // collections when saving download or provider settings.
-    Preferences p;if(!p.begin("map-catalog",false)){std::free(r);return false;}
+    FlashPreferences p;if(!p.begin("map-catalog",false)){std::free(r);return false;}
     const bool exists=p.isKey("settings");p.end();
     if(exists){
         if(!read_record("settings",scope.get(),r,nullptr,0)){std::free(r);return false;}
-    }else if(!load_map_settings(*scope,*r))clear_collections(*scope);
+    }else if(!load_map_settings(*scope,*r)){std::free(r);return false;}
     bool ok=apply_full_map_profile(*scope,*r,c);std::free(r);return ok;
 }
 bool load_full_map_profile(unsigned slot,char* name,Scope& s,LayerRules& r,MapProfileConfig& c,bool& legacy){
@@ -490,7 +501,7 @@ bool map_profile_name(unsigned slot,char* name,size_t capacity){
     if(slot>=profile_limit)return false;char key[12];profile_key(slot,key);return read_record(key,nullptr,nullptr,name,capacity);
 }
 bool delete_map_profile(unsigned slot){
-    if(slot>=profile_limit)return false;char key[12];profile_key(slot,key);Preferences p;if(!p.begin("map-catalog",false))return false;bool ok=p.remove(key);p.end();return ok;
+    if(slot>=profile_limit)return false;char key[12];profile_key(slot,key);FlashPreferences p;if(!p.begin("map-catalog",false))return false;bool ok=p.remove(key);p.end();return ok;
 }
 const char* source_role_name(SourceRole role){switch(role){case SourceRole::Base:return "Basemap";case SourceRole::VectorOverlay:return "Vector overlay";case SourceRole::RasterOverlay:return "Raster overlay";default:return "Automatic";}}
 SourceRole effective_role(SourceRole role,uint8_t tile_type){

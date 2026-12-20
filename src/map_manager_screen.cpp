@@ -66,6 +66,7 @@ View folders_parent=View::Collections;
 struct Job{FolderPage* folders=nullptr;Scope scope;char folder[scope_path_capacity];unsigned page;View view;bool force=false,validate=false;};
 std::atomic<bool> done{false};
 bool busy=false,ok=false,loaded=false,dirty=false,rules_dirty=false;
+bool settings_ready=true;
 lv_obj_t* selection_label=nullptr;
 uint32_t generation=0;
 const char* message="";
@@ -437,6 +438,7 @@ void render(){
 }
 void render_content(){
     selection_label=nullptr;
+    if(!settings_ready){label("Map settings unavailable. Reopen or retry; existing settings are preserved.",0xffda45);button("Retry settings",[](lv_event_t*){map_manager_show();});return;}
     if(view==View::Collections||view==View::SelectedCollections||view==View::Folders||view==View::Layers||view==View::Profiles){
         char selection[64];std::snprintf(selection,sizeof(selection),"%u selected collections%s",collection_count(draft),dirty?" (unsaved)":"");selection_label=label(selection,0x55ddff);
     }
@@ -889,7 +891,7 @@ void map_manager_show(){
     release_catalog();
     if(!draft_ptr){auto* mem=storage_allocate(sizeof(Scope));if(!mem)return;draft_ptr=new(mem) Scope{};}
     if(!rules){auto* mem=storage_allocate(sizeof(LayerRules));if(!mem)return;rules=new(mem) LayerRules{};}
-    if(!load_map_settings(draft,*rules)){new(draft_ptr) Scope{};clear_collections(draft);}
+    settings_ready=load_map_settings(draft,*rules);
     profile_edit=false;profile_detail=-1;profile_confirm_delete=false;download_edit=online_edit=routing_edit=search_edit=0;online_advanced=cache_clear_confirm=build_discard_confirm=false;pack_edit=false;pack_confirm=false;pack_changed=file_rules_applied=false;inbox=false;dirty=rules_dirty=false;view=View::Home;page=0;message="";
     std::snprintf(folder,sizeof(folder),"%s",map_data_root);
     if(!screen){

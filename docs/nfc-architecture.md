@@ -190,7 +190,7 @@ NFC memory baseline and RF field behavior before and after each operation.
   exports remain encrypted TENC containers rather than plaintext NDEF files.
   Unsupported binary, multi-record, arbitrary custom schemes and credentials
   are not imported. No UID included in profiles.
-- Explicit Copy legacy NVS profiles migrates into Legacy group, preserves
+- Explicit Copy legacy profiles migrates into Legacy group, preserves
   old slots, uses deterministic fallback names for invalid FAT names, verifies
   read-back, and refuses conflicting content. It can be repeated after an
   interruption; no auto-migration or erase. The legacy API and reserved

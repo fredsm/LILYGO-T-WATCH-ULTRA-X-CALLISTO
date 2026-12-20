@@ -18,6 +18,7 @@ class Preferences {
     bool readonly=true;
     inline static std::map<std::string,std::string> values;
 public:
+    template<class Visit> static void visitMetadata(Visit visit){for(auto& item:values){auto pos=item.first.find('/');auto name=item.first.substr(0,pos);visit(name.c_str(),item.second.size());}}
     bool begin(const char* name,bool ro=false){ns=name;readonly=ro;return true;}
     void end(){ns.clear();readonly=true;}
     String getString(const char* key,const char* fallback="")const{auto it=values.find(ns+"/"+key);return it==values.end()?String(fallback):String(it->second);}

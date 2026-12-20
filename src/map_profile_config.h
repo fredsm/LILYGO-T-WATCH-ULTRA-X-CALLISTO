@@ -28,6 +28,8 @@ struct MapProfileConfig {
 };
 bool valid_profile_config(const MapProfileConfig&);
 bool load_active_profile_config(MapProfileConfig&);
+// Legacy provider keys are only eligible when no full active profile exists.
+bool map_active_config_fallback_allowed();
 bool save_active_profile_config(const MapProfileConfig&);
 bool load_full_map_profile(unsigned,char*,Scope&,LayerRules&,MapProfileConfig&,bool& legacy);
 bool save_full_map_profile(unsigned,const char*,const Scope&,const LayerRules&,const MapProfileConfig&);

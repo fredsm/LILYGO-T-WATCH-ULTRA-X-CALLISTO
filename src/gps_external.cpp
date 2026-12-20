@@ -9,7 +9,7 @@
 #include "storage_manager.h"
 #include "fault_recovery.h"
 #include <Arduino.h>
-#include <Preferences.h>
+#include "flash_preferences.h"
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -24,6 +24,7 @@ namespace {
 constexpr unsigned stack_size=8192;
 Config cfg;
 bool loaded=false,pending=false,testing=false,attempted=false,demand_before=false,editing=false;
+bool load_attempted=false;uint32_t load_at=0;
 uint32_t epoch=0,latest_epoch=0,attempt_at=0,delay_ms=0,failures=0;
 Stats info;
 Reading result;
@@ -39,10 +40,14 @@ struct Guard{Guard(){portENTER_CRITICAL(&mutex);}~Guard(){portEXIT_CRITICAL(&mut
 #endif
 GpsSnapshot latest;
 void publish(const GpsSnapshot& f){Guard lock;latest=f;}
-void load(){
-    if(loaded)return;loaded=true;Preferences p;
-    if(p.begin("gps-external",true)){Config c;if(p.getBytesLength("provider")==sizeof(c)&&p.getBytes("provider",&c,sizeof(c))==sizeof(c)&&valid_config(c))cfg=c;p.end();}
+bool load(bool explicit_request=false){
+    if(loaded)return true;const auto now=millis();if(!explicit_request&&load_attempted&&uint32_t(now-load_at)<5000)return false;
+    load_attempted=true;load_at=now;FlashPreferences p;
+    if(!p.begin("gps-external",true)){info.status="Internal flash unavailable; retry";return false;}
+    if(p.isKey("provider")){Config c;if(p.getBytesLength("provider")!=sizeof(c)||p.getBytes("provider",&c,sizeof(c))!=sizeof(c)||!valid_config(c)){info.status="Provider settings unavailable or invalid";return false;}cfg=c;}
+    if(!p.good()){info.status="Internal flash unavailable; retry";return false;}p.end();loaded=true;
     active_mode.store(cfg.mode);active_assist.store(cfg.assist!=0);info.status=cfg.mode==Mode::Internal?"Internal GPS":"Waiting for provider";
+    return true;
 }
 bool decode(const char* data,size_t size,Reading& r){return cfg.format==Format::Json?json(data,size,r):nmea(data,size,r);}
 bool allowed(){return tool_policy_enabled("GPS")&&recovery_operation_allowed(RecoveryOperation::GpsExternal)&&radio_mode_allows(RadioKind::Gps)&&radio_mode_allows(RadioKind::Wifi)&&!power_shutting_down()&&!radio_manager_stats().suspended;}
@@ -127,16 +132,21 @@ bool valid_config(const Config& c){
     if(maps::map_auth_active(c.auth)){char origin[129];if(!secure||!maps::map_auth_origin(c.url,origin,sizeof(origin)))return false;}
     return true;
 }
-Config config(){load();return cfg;}
+Config config(){load(true);return cfg;}
+bool settings_ready(){return loaded;}
 bool save(const Config& c){
-    load();if(pending||!valid_config(c))return false;Preferences p;if(!p.begin("gps-external",false))return false;
-    bool saved=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();if(!saved)return false;
+    if(!load(true)||pending||!valid_config(c))return false;FlashPreferences p;if(!p.begin("gps-external",false))return false;
+    bool saved=p.putBytes("provider",&c,sizeof(c))==sizeof(c);p.end();if(!saved){
+        // Publication may have left a recoverable successor. Reload before
+        // polling so a stale cached endpoint cannot outlive that resolution.
+        loaded=false;active_mode.store(Mode::Internal);active_assist.store(false);publish({});info.status="Internal flash settings save failed";return false;
+    }
     publish({});cfg=c;active_mode.store(cfg.mode);active_assist.store(cfg.assist!=0);attempted=false;failures=0;info.status="Configuration saved";return true;
 }
 Mode mode(){return active_mode.load();}
 bool assist_enabled(){return active_assist.load();}
 GpsSnapshot snapshot(){Guard lock;return latest;}
-bool test(){load();return start(true);}
+bool test(){return load(true)&&start(true);}
 void cancel(){cancelled.store(true);publish({});demand_before=false;}
 void stop_demand(){if(pending&&!testing)cancelled.store(true);publish({});demand_before=false;}
 void set_editing(bool active){
@@ -145,7 +155,7 @@ void set_editing(bool active){
     if(!active){attempted=false;demand_before=false;}
 }
 void tick(uint32_t now,bool demand,bool permit,bool saving){
-    load();
+    if(!load())return;
     if(cfg.mode==Mode::Internal&&!pending)return;
     if(!maps::map_auth_current(cfg.auth,latest_epoch)&&snapshot().valid)publish({});
     demand=demand&&cfg.mode!=Mode::Internal&&permit&&allowed()&&!saving;

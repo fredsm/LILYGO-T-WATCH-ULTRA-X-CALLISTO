@@ -177,7 +177,7 @@ void create(){
     button("Import / restore",[](lv_event_t*){import_file();});
     button("Export .ndef",[](lv_event_t*){set_status(nfc_library::export_ndef(current())?"Exported (existing protection applies)":"Export failed or exists");});
     button("Export .nfc backup",[](lv_event_t*){set_status(nfc_library::export_native(current())?"Exported (existing protection applies)":"Export failed or exists");});
-    button("Copy legacy NVS profiles",[](lv_event_t*){if(!view_valid()||pending){set_status("Refresh group or finish reading first");return;}unsigned copied=0;bool ok=nfc_library::migrate_legacy(copied);lv_textarea_set_text(group_field,"Legacy");page=0;reload();char msg[80];snprintf(msg,sizeof(msg),"%u copied; NVS retained%s",copied,ok?"":" (check conflicts)");set_status(msg);});
+    button("Copy legacy profiles",[](lv_event_t*){if(!view_valid()||pending){set_status("Refresh group or finish reading first");return;}unsigned copied=0;bool ok=nfc_library::migrate_legacy(copied);lv_textarea_set_text(group_field,"Legacy");page=0;reload();char msg[80];snprintf(msg,sizeof(msg),"%u copied; originals retained%s",copied,ok?"":" (check conflicts)");set_status(msg);});
     keyboard=watch_keyboard_create(screen,KeyboardProfile::Compact);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);

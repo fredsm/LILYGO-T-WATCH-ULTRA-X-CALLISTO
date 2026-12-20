@@ -12,6 +12,7 @@ struct Config {
 };
 bool valid_config(const Config&);
 Config config();
+bool settings_ready();
 bool save(const Config&);
 Mode mode();
 bool assist_enabled();
