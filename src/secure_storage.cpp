@@ -97,16 +97,88 @@ Format profile_probe(char id[33]){
 }
 const char* label(Dataset d){auto* s=spec(d);return s?s->label:"Unknown";}
 const char* path(Dataset d){auto* s=spec(d);return s?s->path:"";}
-const char* policy_status(Dataset d){
-    auto* s=spec(d);Policy p;if(!s||!policy(*s,p))return "Unavailable";
-    if(d==Dataset::GpsDatabase)return p.id[0]?"Enabled (encrypted)":"Off";
-    return p.sealed?"Protected":p.id[0]?"Protect on next save":"Off";
+bool protection_info(Dataset d,ProtectionInfo& out){
+    out={};auto* s=spec(d);Policy p;if(!s||!policy(*s,p))return false;
+    memcpy(out.key,p.id,sizeof(out.key));
+    out.status=d==Dataset::GpsDatabase?(p.id[0]?"Encrypted":"Unencrypted"):p.sealed?"Protected":p.id[0]?"Protect on next save":"Off";
+    return true;
 }
+const char* policy_status(Dataset d){ProtectionInfo info;protection_info(d,info);return info.status;}
+const ToolEntry* protection_tool(Dataset d){const auto* s=spec(d);return s?tool_catalog_entry(unsigned(s->caller)):nullptr;}
 uint32_t gps_database_revision(){return dbd_revision.load();}
 bool gps_database_key(char (&id)[33]){
     Policy p;id[0]=0;
     if(!policy(*spec(Dataset::GpsDatabase),p)||!p.id[0])return false;
     memcpy(id,p.id,sizeof(id));return true;
+}
+bool gps_database_policy(GpsDatabasePolicy& out){
+    out={};out.revision=dbd_revision.load();Policy p;
+    if(!policy(*spec(Dataset::GpsDatabase),p)||out.revision!=dbd_revision.load())return false;
+    memcpy(out.key,p.id,sizeof(out.key));
+    if(out.encrypted()){out.epoch=vault::session_epoch();out.grant=vault::grant_revision();}
+    out.loaded=true;return true;
+}
+bool gps_database_current(const GpsDatabasePolicy& p){
+    return p.loaded&&p.revision==dbd_revision.load()&&(!p.encrypted()||
+        (p.epoch==vault::session_epoch()&&p.grant==vault::grant_revision()&&vault::state()!=vault::State::Locked));
+}
+namespace {
+bool gps_slot(const char* path){return path&&(!strcmp(path,"/GPS/receiver-a.dbd")||!strcmp(path,"/GPS/receiver-b.dbd")||!strcmp(path,"/GPS/receiver.part"));}
+// Plain snapshots carry a checksum over the entire database, including its
+// identity and age metadata. This detects accidental corruption, not forgery.
+struct PlainDatabase {uint32_t magic=0x31504447u,bytes=0,checksum=0;}; // GDP1
+uint32_t database_checksum(const void* data,size_t size){
+    uint32_t h=2166136261u;auto* p=static_cast<const uint8_t*>(data);
+    while(size--){h^=*p++;h*=16777619u;}return h;
+}
+struct DatabaseOutput {uint8_t* p;size_t cap,used=0;};
+bool database_output(void* v,const uint8_t* data,size_t n){
+    auto& o=*static_cast<DatabaseOutput*>(v);if(n>o.cap-o.used)return false;
+    memcpy(o.p+o.used,data,n);o.used+=n;return true;
+}
+}
+GpsDatabaseRead gps_database_read(const GpsDatabasePolicy& p,const char* path,void* data,size_t cap,size_t& used){
+    using R=GpsDatabaseRead;used=0;
+    if(!gps_slot(path)||!data||!cap||cap>gps_database_limit)return R::Invalid;
+    if(!gps_database_current(p)||!authorized(*spec(Dataset::GpsDatabase)))return R::Unavailable;
+    auto f=SD.open(path,FILE_READ);if(!f)return storage_path_missing(path)?R::Missing:R::Unavailable;
+    char id[33]{};auto format=probe_file(f,id);const auto size=f.size();
+    if(format==Format::Io)return R::Unavailable;
+    if(format==Format::Invalid)return R::Invalid;
+    if(format==Format::Protected){
+        if(!p.encrypted()||strcmp(id,p.key))return R::OtherPolicy;
+        if(size>encryption::vault_encrypted_size(cap))return R::Invalid;
+        DatabaseOutput out{static_cast<uint8_t*>(data),cap};
+        auto rc=vault::crypt_stream(ToolId::Gps,p.key,false,size,file_read,&f,database_output,&out);
+        if(!gps_database_current(p))return R::Unavailable;
+        if(rc!=Result::Ok)return rc==Result::Authentication||rc==Result::Invalid?R::Invalid:R::Unavailable;
+        used=out.used;return R::Good;
+    }
+    PlainDatabase h;
+    if(size<sizeof(h))return R::Invalid;
+    if(f.read(reinterpret_cast<uint8_t*>(&h),sizeof(h))!=sizeof(h))return R::Unavailable;
+    if(h.magic!=PlainDatabase{}.magic||!h.bytes||h.bytes>cap||size!=sizeof(h)+h.bytes)return R::Invalid;
+    if(p.encrypted())return R::OtherPolicy;
+    if(f.read(static_cast<uint8_t*>(data),h.bytes)!=h.bytes)return R::Unavailable;
+    if(database_checksum(data,h.bytes)!=h.checksum)return R::Invalid;
+    if(!gps_database_current(p))return R::Unavailable;
+    used=h.bytes;return R::Good;
+}
+vault::Result gps_database_write(const GpsDatabasePolicy& p,const char* path,const void* data,size_t size){
+    if(!gps_slot(path)||!data||!size||size>gps_database_limit)return Result::Invalid;
+    if(!gps_database_current(p)||!authorized(*spec(Dataset::GpsDatabase)))return Result::Denied;
+    if(SD.exists(path))return Result::Exists;
+    auto f=SD.open(path,FILE_WRITE);if(!f)return Result::Io;
+    Result rc=Result::Io;
+    if(p.encrypted()){
+        Source src{static_cast<const uint8_t*>(data),size};
+        rc=vault::crypt_stream(ToolId::Gps,p.key,true,size,memory_read,&src,file_write,&f);
+    }else{
+        PlainDatabase h;h.bytes=uint32_t(size);h.checksum=database_checksum(data,size);
+        if(f.write(reinterpret_cast<const uint8_t*>(&h),sizeof(h))==sizeof(h)&&
+           f.write(static_cast<const uint8_t*>(data),size)==size)rc=Result::Ok;
+    }
+    f.flush();f.close();return gps_database_current(p)?rc:Result::Denied;
 }
 bool key_in_use(const char* id){
     // Called within Vault's own guard: do not take the storage mutex here

@@ -37,6 +37,7 @@ Page page=Page::Home;
 State rendered_state=State::PermittedLock;
 struct UiData {
     Entry entries[max_records]{};size_t count=0;
+    bool protection_keys_loaded=false;
     Record editing{};char reference[reference_size]{};Grants grants{};encryption::SessionKey confirm_key;
 };
 UiData* ui=nullptr;
@@ -136,6 +137,11 @@ void submit(Job* j){
     render();lv_timer_resume(timer);
 }
 void fetch_list(){page=Page::List;auto* j=request(Op::List);if(j)submit(j);else render();}
+void fetch_protection(){
+    page=Page::Protection;
+    if(ui){ui->count=0;ui->protection_keys_loaded=false;encryption::clear(ui->entries,sizeof(ui->entries));}
+    auto* j=request(Op::List);if(j)submit(j);else render();
+}
 bool read_form(){
     Record r=ui->editing;
     bool ok=copy(r.title,value(0))&&copy(r.user,value(1))&&copy(r.secret,value(2))&&copy(r.detail,value(3));
@@ -197,7 +203,7 @@ void render(){
             label(state()==State::Unlocked?"UNLOCKED":state()==State::Locked?"LOCKED":"PERMITTED LOCK");
             if(state()==State::Unlocked){
                 button("Records / Search",[](lv_event_t*){fetch_list();});
-                button("Data protection settings",[](lv_event_t*){go(Page::Protection);});
+                button("Data protection settings",[](lv_event_t*){fetch_protection();});
                 button("New record",[](lv_event_t*){if(!ensure_ui()){show_error("Not enough PSRAM for Vault.");return;}ui->editing=Record{};ui->reference[0]=0;ui->grants=Grants{};editing_existing=false;revealed=false;go(Page::Edit);});
                 button("Import secure file",[](lv_event_t*){go(Page::Import);});
                 button("Encrypted backup",[](lv_event_t*){go(Page::Backup);});
@@ -286,7 +292,7 @@ void render(){
         if(editing_existing){
             button("Permitted tools",[](lv_event_t*){go(Page::Grants);});
             if(ui->editing.kind==Kind::Key){
-                label("Random key managed by Vault. Grant the dataset's tool first. Protection applies to the next save; existing plaintext is unchanged.");
+                label("Random key managed by Vault. Grant the dataset's tool first. Protection applies to the next save. GPS backup is managed in GPS Details.");
                 for(unsigned i=0;i<unsigned(secure_storage::Dataset::Count);++i){
                     auto title=std::string("Protect: ")+secure_storage::label(secure_storage::Dataset(i));
                     label((std::string(secure_storage::label(secure_storage::Dataset(i)))+": "+secure_storage::policy_status(secure_storage::Dataset(i))).c_str());
@@ -298,10 +304,34 @@ void render(){
             button("Delete record",[](lv_event_t*){go(Page::Delete);});
         }
     }else if(page==Page::Protection){
-        label("Cancel a pending protection policy before first encrypted save. Existing encrypted data is never converted to plaintext.");
+        label("Data Protection Manager");
+        label("For each protected dataset, use an Encryption Key record and grant the listed tool in Permitted tools. Titles are suggestions; one key may protect several datasets.");
+        if(!ui->protection_keys_loaded)label("Could not load key titles. Refresh to try again.");
+        button("Refresh key list",[](lv_event_t*){fetch_protection();});
         for(unsigned i=0;i<unsigned(secure_storage::Dataset::Count);++i){
-            auto title=std::string("Cancel: ")+secure_storage::label(secure_storage::Dataset(i));
-            label((std::string(secure_storage::label(secure_storage::Dataset(i)))+": "+secure_storage::policy_status(secure_storage::Dataset(i))).c_str());
+            const auto dataset=secure_storage::Dataset(i);
+            secure_storage::ProtectionInfo info;
+            const bool available=secure_storage::protection_info(dataset,info);
+            const char* policy=info.status;
+            auto title=std::string(dataset==secure_storage::Dataset::GpsDatabase?"Disable encryption: ":"Cancel: ")+secure_storage::label(dataset);
+            auto detail=std::string(secure_storage::label(dataset))+": "+policy+"\nKey: ";
+            if(!available)detail+="Policy unavailable";
+            else if(!info.key[0])detail+=std::string("Not assigned\nSuggested title: ")+secure_storage::label(dataset)+" key";
+            else if(!ui->protection_keys_loaded)detail+="Assigned (title unavailable)";
+            else{
+                const Entry* found=nullptr;
+                for(size_t k=0;k<ui->count;++k)if(ui->entries[k].kind==Kind::Key&&!strcmp(ui->entries[k].id,info.key)){found=&ui->entries[k];break;}
+                if(found){detail+=found->title;if(found->reference[0])detail+=std::string("\nReference: ")+found->reference;}
+                else detail+="Assigned key missing from Vault";
+            }
+            if(const auto* tool=secure_storage::protection_tool(dataset)){
+                detail+=std::string("\nPermit: ")+tool->reference;
+                if(strcmp(tool->label,tool->reference))detail+=std::string(" (")+tool->label+")";
+            }
+            if(dataset==secure_storage::Dataset::NfcProfiles)detail+="\nFor legacy emulation: tool:nfc/emulator";
+            label(detail.c_str());
+            if(dataset==secure_storage::Dataset::GpsDatabase){if(strcmp(policy,"Encrypted"))continue;}
+            else if(strcmp(policy,"Protect on next save"))continue;
             button(title.c_str(),[](lv_event_t* e){auto* j=request(Op::Unprotect);if(j){j->arg[0]=char(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));submit(j);}},i);
         }
     }else if(page==Page::Grants){
@@ -357,11 +387,12 @@ void tick(lv_timer_t*){
             message=j->op==Op::ChangePassphrase&&j->result==Result::Ok?"Master passphrase changed.":text(j->result);
             if(j->result==Result::Ok&&state()==State::Unlocked&&j->epoch==session_epoch()){
                 if((j->op==Op::List||j->op==Op::Read)&&!ensure_ui()){scrub();page=Page::Home;message="Not enough PSRAM for Vault.";release(j);render();return;}
-                if(j->op==Op::List){ui->count=j->count;memcpy(ui->entries,j->entries,ui->count*sizeof(Entry));page=Page::List;}
+                if(j->op==Op::List){ui->count=j->count;memcpy(ui->entries,j->entries,ui->count*sizeof(Entry));if(page==Page::Protection)ui->protection_keys_loaded=true;else page=Page::List;}
                 else if(j->op==Op::Read){ui->editing=j->record;strcpy(ui->reference,j->reference);ui->grants=j->grants;strcpy(selected,j->id);editing_existing=true;revealed=false;page=Page::Edit;}
                 else if(j->op==Op::Unlock&&open_records_after_unlock){
                     open_records_after_unlock=false;release(j);touch();fetch_list();return;
-                }else{scrub();page=Page::Home;}
+                }else if(j->op==Op::Unprotect&&page==Page::Protection){message="Protection updated.";}
+                else{scrub();page=Page::Home;}
             }else if(j->result==Result::Ok||state()!=State::Unlocked){
                 if(page!=Page::Unlock&&page!=Page::Setup&&page!=Page::Restore){scrub();page=Page::Home;}
                 if(j->result==Result::Ok){scrub();page=Page::Home;}

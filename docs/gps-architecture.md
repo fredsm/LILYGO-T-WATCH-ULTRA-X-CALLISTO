@@ -815,12 +815,16 @@ and battery-backed RAM retention. The watch does not calculate or modify
 the orbit records. UBX-MGA-DBD snapshots are opaque, receiver-private data;
 Internet MGA-ANO assistance remains a separate cache and injection path.
 
-To opt in, create a Vault encryption key, grant it to GPS, and assign it to
-the **GPS receiver backup** protected dataset. Enable both Offline aid and
-Orbit prediction and start a new physical GPS session. A fully locked Vault,
-missing key, missing SD, USB storage ownership, denied grant, or unverified
-receiver disables the SD backup path without preventing ordinary acquisition.
-Permitted Lock can use an explicitly granted key.
+GPS Details > Receiver backup controls SD backup and restore (default ON).
+Offline aid and Orbit prediction must also be enabled. Vault controls only
+optional encryption: create an Encryption Key, grant it to GPS, and select
+Protect: GPS receiver backup. With no key configured, GPS stores checksummed
+plaintext and never accesses Vault for the backup. An unreadable policy or a
+configured but unavailable key blocks the optional backup instead of silently
+writing plaintext. Permitted Lock supports an explicitly granted key.
+Disable encryption in Vault > Data protection settings; the GPS backup switch
+is unaffected. Missing SD, USB ownership, or unverified receiver also prevent
+backup without preventing ordinary acquisition.
 
 Capture is attempted only during an existing awake receiver session, after
 at least 60 seconds, a live fix and a recent idle orbit report with usable
@@ -832,15 +836,21 @@ rejected dumps are not saved. A failed capture is not repeatedly retried in
 the same session. Successful saves are spaced at least 30 minutes apart.
 There is no new GPS lease, shutdown delay, task, or forced wake.
 
-The existing storage worker saves authenticated encrypted snapshots to
-`/GPS/receiver-a.dbd` and `/GPS/receiver-b.dbd`. It reads both slots, writes
-the inactive slot, and authenticates the result before reporting success.
-The previous usable snapshot is preserved during an interrupted write. Read
-uses the newest eligible authenticated slot, or the older valid one if
-necessary. Media generation, Vault session/grants and key policy changes
-invalidate pending work. There is no plaintext SD fallback. The bounded dump
-is 48 KiB plus a 64-byte header; optional buffers use PSRAM, with at most two
-such buffers present during a save. Queue payloads are cleared when released.
+The existing storage worker saves snapshots to `/GPS/receiver-a.dbd` and
+`/GPS/receiver-b.dbd`. The secure-storage boundary chooses the encoding:
+Vault-authenticated TENC when encryption is configured, or a GDP1 envelope
+with a checksum over the entire plaintext snapshot (not authentication).
+GPS writes `/GPS/receiver.part`, verifies it, and publishes the inactive
+slot. Reads recover a valid staged file after interrupted publication.
+Policy changes do not reinterpret old files as plaintext: GPS regenerates a
+snapshot under the new policy, verifies publication, then removes the obsolete
+other-policy snapshot. This is file replacement, not secure FAT erasure.
+Until a new capture succeeds, previous-policy backups may remain on SD but
+are not eligible for restore. Disabling backup itself does not delete files.
+Media generation, GPS lifecycle changes and encryption policy revisions
+invalidate pending work; Vault lock/grant changes matter only for encrypted
+mode. The bounded dump is 48 KiB plus a 64-byte header; optional PSRAM buffers
+remain limited to two during a save. Queue payloads are cleared when released.
 
 Restore requires matching verified physical chip ID and firmware, trusted UTC,
 and a successful receiver time-aid ACK. The host allows a maximum snapshot
@@ -903,8 +913,9 @@ No credential, query-expanded URL, or position is logged or exported.
 Offline aid is the master gate for database restore and predictive orbit
 injection; disabling it cancels transactions and clears time-aid ACK
 eligibility. Explicit internet downloads remain available independently.
-Orbit prediction controls native AssistNow Autonomous and the receiver
-database backup; the internet switch controls the provider cache. They
+Orbit prediction controls native AssistNow Autonomous. Receiver backup has
+its own GPS setting; Vault controls only its optional encryption. The internet
+switch controls the provider cache. They
 share one acknowledged UART transport. Database restoration has priority,
 then NAV-ORB is requested and given at most two seconds to report updated
 coverage. The provider skips satellites with fresh, known usable predicted
@@ -916,7 +927,7 @@ ring is admitted only with the active GPS UART because the pinned ESP32-S3
 driver otherwise exposes only its 128-byte FIFO, smaller than a DBD frame.
 
 GPS Details now reports separate time and position aids, sent uncertainty,
-position age, authenticated backup age at read, receiver database frame
+position age, validated backup age at read, receiver database frame
 counts, current-day internet cache count, accepted, retained, rejected and
 unconfirmed messages. These values are diagnostic evidence, not proof of a
 particular TTFF improvement. The same exclusive UART parser is reused in
@@ -934,8 +945,8 @@ hardware measurements. Record GPS Details and the assistance outcomes.
 2. Enable Offline aid alone, cycle GPS, and verify time/position ACKs, age
    and uncertainty. A manual RTC change must remove trust until GPS/NTP sync.
 3. Enable Orbit prediction and keep GPS active/awake long enough to collect
-   usable autonomous orbits. Configure the GPS backup Vault key and verify
-   encrypted SD backup. Cycle GPS, reboot, and test overnight power-off.
+   usable autonomous orbits. Verify unencrypted SD backup first; then configure the optional GPS backup
+   Vault key and verify encrypted backup. Cycle GPS, reboot, and test overnight power-off.
    Compare initial coverage, backup eligibility and DBD ACK counts.
 4. Register the receiver with the exported UBX frames; configure the
    Chipcode in Vault. Download once, inspect provider status and cache, then

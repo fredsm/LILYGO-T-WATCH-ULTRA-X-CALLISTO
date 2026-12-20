@@ -11,11 +11,31 @@ const char* label(Dataset);
 const char* path(Dataset);
 // Display state without opening the Vault or file.
 const char* policy_status(Dataset);
+// Only configured key metadata (never key material), for the unlocked Vault UI.
+struct ProtectionInfo {char key[vault::id_size]{};const char* status="Unavailable";};
+bool protection_info(Dataset,ProtectionInfo&);
+const ToolEntry* protection_tool(Dataset);
 // Conservatively prevent deletion of configured Vault keys.
 bool key_in_use(const char* id);
-// Receiver-private database never permits plaintext. Returns only configured key ID.
+// Legacy query: returns true only when an encryption key is configured.
 bool gps_database_key(char (&id)[33]);
 uint32_t gps_database_revision();
+// GPS owns the backup lifecycle and slot selection. This boundary owns the
+// protection policy and file encoding; no key means plain, not disabled.
+struct GpsDatabasePolicy {
+    char key[33]{};
+    uint32_t revision=0,epoch=0,grant=0;
+    bool loaded=false;
+    bool encrypted() const {return key[0]!=0;}
+};
+enum class GpsDatabaseRead:uint8_t {Missing,Invalid,Unavailable,Good,OtherPolicy};
+constexpr size_t gps_database_limit=48*1024+64;
+bool gps_database_policy(GpsDatabasePolicy&);
+bool gps_database_current(const GpsDatabasePolicy&);
+// Called on the existing SD worker with StorageAccess held. Only the two GPS
+// slots and their staging file are accepted. Reads never downgrade a policy.
+GpsDatabaseRead gps_database_read(const GpsDatabasePolicy&,const char* path,void* data,size_t capacity,size_t& used);
+vault::Result gps_database_write(const GpsDatabasePolicy&,const char* path,const void* data,size_t size);
 // Admin-only: assign a previously created Encryption Key (empty = disable
 // before first protected write). Existing plaintext is not migrated.
 vault::Result configure(Dataset,const char* key_id);

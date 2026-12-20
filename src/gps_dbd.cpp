@@ -8,6 +8,7 @@
 #include "crash_history.h"
 #include <Arduino.h>
 #include <SD.h>
+#include <Preferences.h>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -15,13 +16,16 @@
 
 namespace gps_dbd {
 namespace {
-constexpr const char* slots[]={"/GPS/receiver-a.dbd","/GPS/receiver-b.dbd"};
+constexpr const char* slots[]={"/GPS/receiver-a.dbd","/GPS/receiver-b.dbd","/GPS/receiver.part"};
+constexpr unsigned part=2;
 struct Context {
     gps_orbit::Identity identity;
-    char key[33]{};
-    uint32_t epoch=0,grant=0,revision=0,media=0,session=0,utc=0,uncertainty=0;
+    secure_storage::GpsDatabasePolicy protection;
+    uint32_t lifecycle=0,media=0,session=0,utc=0,uncertainty=0;
 };
 Context live,work;
+bool preference_loaded=false,backup_enabled=true;
+std::atomic<uint32_t> lifecycle_revision{0};
 bool active=false,read_tried=false,read_abandoned=false,capture_tried=false,restoring=false,waiting=false,capturing=false;
 uint32_t session=0,started=0,capture_at=0,sent_at=0,last_saved=0,read_at=0,capture_attempt=0;
 bool saved_once=false;
@@ -34,47 +38,37 @@ Blob* staging=nullptr; // worker publishes only through done's release/acquire
 enum class Job:uint8_t {None,Read,Write};
 Job job=Job::None;
 std::atomic<bool> done{false},ok{false};
+std::atomic<bool> obsolete_left{false};
 const char* message="No backup checked";
 Blob* allocate(){auto* p=storage_allocate(sizeof(Blob));return p?new(p) Blob:nullptr;}
 void release(Blob*& p){if(p){encryption::clear(p,sizeof(Blob));std::free(p);p=nullptr;}}
 bool current(const Context& c){
     auto sd=storage_stats();
-    return c.epoch==vault::session_epoch()&&c.grant==vault::grant_revision()&&
-        c.revision==secure_storage::gps_database_revision()&&vault::state()!=vault::State::Locked&&
+    return c.lifecycle==lifecycle_revision.load()&&secure_storage::gps_database_current(c.protection)&&
         sd.media_generation==c.media&&sd.media&&!sd.usb_owned&&
         tool_policy_enabled("GPS")&&recovery_operation_allowed(RecoveryOperation::GpsAssistance);
 }
-struct Buffer {uint8_t* p;size_t left,used=0;};
-bool memory_in(void* v,uint8_t* p,size_t n){auto& b=*static_cast<Buffer*>(v);if(n>b.left-b.used)return false;memcpy(p,b.p+b.used,n);b.used+=n;return true;}
-bool memory_out(void* v,const uint8_t* p,size_t n){auto& b=*static_cast<Buffer*>(v);if(n>b.left-b.used)return false;memcpy(b.p+b.used,p,n);b.used+=n;return true;}
-bool file_in(void* v,uint8_t* p,size_t n){return static_cast<File*>(v)->read(p,n)==n;}
-bool file_out(void* v,const uint8_t* p,size_t n){return static_cast<File*>(v)->write(p,n)==n;}
-enum class Slot:uint8_t {Missing,Invalid,Unavailable,Good};
+using Slot=secure_storage::GpsDatabaseRead;
+static_assert(sizeof(Blob)==secure_storage::gps_database_limit,"GPS backup limit");
 Slot read_slot(unsigned i,Blob& b){
     if(!current(work))return Slot::Unavailable;
-    File f=SD.open(slots[i],FILE_READ);
-    if(!f)return storage_path_missing(slots[i])?Slot::Missing:Slot::Unavailable;
-    auto size=f.size();
-    if(size<encryption::vault_encrypted_size(sizeof(Header)+20)||size>encryption::vault_encrypted_size(sizeof(Blob))){f.close();return Slot::Invalid;}
-    Buffer output{reinterpret_cast<uint8_t*>(&b),sizeof(b)};
-    auto result=vault::crypt_stream(ToolId::Gps,work.key,false,size,file_in,&f,memory_out,&output);
-    f.close();
+    size_t used=0;auto result=secure_storage::gps_database_read(work.protection,slots[i],&b,sizeof(b),used);
     if(!current(work))return Slot::Unavailable;
-    if(result==vault::Result::Authentication||result==vault::Result::Invalid)return Slot::Invalid;
-    if(result!=vault::Result::Ok)return Slot::Unavailable;
-    return valid(b,output.used)&&b.h.identity.matches(work.identity)?Slot::Good:Slot::Invalid;
+    if(result!=Slot::Good)return result;
+    return valid(b,used)&&b.h.identity.matches(work.identity)?Slot::Good:Slot::Invalid;
 }
-// Read both authenticated slots without keeping two plaintext dumps in RAM.
-int newest(Blob& scratch,bool& unavailable){
+// Recover an interrupted publication as well as the two committed slots,
+// without keeping two database dumps in RAM.
+int newest(Blob& scratch,bool& unavailable,Slot* states=nullptr){
     auto usable=[&](){return eligible(scratch.h,work.identity,work.utc,work.uncertainty);};
-    auto a=read_slot(0,scratch);
-    const bool first_good=a==Slot::Good&&usable();
-    const auto first=first_good?scratch.h.utc:0;
-    auto b=read_slot(1,scratch);
-    unavailable=a==Slot::Unavailable||b==Slot::Unavailable;
-    if(b==Slot::Good&&usable()&&scratch.h.utc>=first)return 1;
-    if(first_good){if(read_slot(0,scratch)==Slot::Good&&usable())return 0;unavailable=true;}
-    return -1;
+    int best=-1;uint32_t latest=0;unavailable=false;
+    for(unsigned i=0;i<=part;++i){
+        auto state=read_slot(i,scratch);if(states)states[i]=state;
+        if(state==Slot::Unavailable)unavailable=true;
+        if(state==Slot::Good&&usable()&&scratch.h.utc>=latest){best=int(i);latest=scratch.h.utc;}
+    }
+    if(best>=0&&best!=int(part)&&(read_slot(unsigned(best),scratch)!=Slot::Good||!usable())){unavailable=true;return -1;}
+    return best;
 }
 bool read_work(const char*,const void*,size_t){
     crash_mark(CrashLane::Storage,"tool:gps/status","GPS assistance","Read receiver backup");
@@ -83,26 +77,39 @@ bool read_work(const char*,const void*,size_t){
     bool unavailable=false;return newest(*staging,unavailable)>=0&&current(work);
 }
 bool write_work(const char*,const void* data,size_t size){
+    obsolete_left.store(false);
     crash_mark(CrashLane::Storage,"tool:gps/status","GPS assistance","Save receiver backup");
     StorageAccess access;if(!access||!current(work))return false;
     const auto& b=*static_cast<const Blob*>(data);
     if(!valid(b,size)||!b.h.identity.matches(work.identity))return false;
     auto* scratch=allocate();if(!scratch)return false;
-    bool unavailable=false;const int prior=newest(*scratch,unavailable);
+    Slot states[3]{};bool unavailable=false;int prior=newest(*scratch,unavailable,states);
     // Unknown I/O or permission failure must not destroy a previous backup.
     bool saved=false;
     if(!unavailable&&current(work)&&(SD.exists("/GPS")||SD.mkdir("/GPS"))){
-        const unsigned target=prior==0?1:0;
-        if(!SD.exists(slots[target])||SD.remove(slots[target])){
-            File f=SD.open(slots[target],FILE_WRITE);
-            if(f){
-                Buffer input{const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(&b)),size};
-                auto rc=vault::crypt_stream(ToolId::Gps,work.key,true,size,memory_in,&input,file_out,&f);
-                f.flush();f.close();
-                saved=rc==vault::Result::Ok&&current(work)&&read_slot(target,*scratch)==Slot::Good&&
+        auto vacant=[&](unsigned i){return states[i]==Slot::Missing||states[i]==Slot::Invalid;};
+        auto replace=[&](unsigned i){return current(work)&&(!SD.exists(slots[i])||SD.remove(slots[i]));};
+        // Never overwrite a recoverable staged snapshot. Promote it before
+        // the next save, even if it belongs to the previous encryption mode
+        // and an invalid or empty committed slot is available.
+        if(prior==int(part)||(states[part]==Slot::OtherPolicy&&(vacant(0)||vacant(1)))){
+            unsigned target=vacant(0)?0:vacant(1)?1:0;
+            if(!replace(target)||!SD.rename(slots[part],slots[target])){release(scratch);return false;}
+            if(prior==int(part))prior=int(target);
+            states[target]=states[part];states[part]=Slot::Missing;
+        }
+        const unsigned target=prior==0?1:prior==1?0:vacant(0)?0:vacant(1)?1:0;
+        if(replace(part)){
+            auto rc=secure_storage::gps_database_write(work.protection,slots[part],&b,size);
+            const bool verified=rc==vault::Result::Ok&&current(work)&&read_slot(part,*scratch)==Slot::Good&&
                     scratch->h.bytes==b.h.bytes&&memcmp(&scratch->h,&b.h,sizeof(Header))==0&&
                     memcmp(scratch->data,b.data,b.h.bytes)==0;
-            }
+            saved=verified&&replace(target)&&SD.rename(slots[part],slots[target]);
+            // A mode/key change never destroys the previous snapshot until
+            // GPS has regenerated and verified its replacement. Remove only
+            // a positively identified obsolete policy file, never on failure.
+            if(saved&&states[1-target]==Slot::OtherPolicy)
+                obsolete_left.store(!current(work)||!SD.remove(slots[1-target]));
         }
     }
     release(scratch);return saved;
@@ -120,13 +127,13 @@ void collect(){
     auto kind=job;job=Job::None;bool success=ok.load()&&current(work);
     if(kind==Job::Read){
         if(success&&active&&!read_abandoned&&work.session==live.session&&!blob&&uint32_t(millis()-read_at)<5000){
-            blob=staging;staging=nullptr;message="Backup authenticated";
+            blob=staging;staging=nullptr;message=work.protection.encrypted()?"Backup authenticated":"Backup checksum verified";
             evidence.age_seconds=int(work.utc-blob->h.utc);evidence.expected=blob->h.count;
         }
         else if(active&&work.session==live.session)message="No usable receiver backup";
         release(staging);
     }else{
-        if(success){last_saved=millis();saved_once=true;capture_tried=false;message="Receiver backup saved";}
+        if(success){last_saved=millis();saved_once=true;capture_tried=false;message=obsolete_left.load()?"Backup saved; previous format remains":work.protection.encrypted()?"Receiver backup saved (encrypted)":"Receiver backup saved (plain)";}
         else message="Receiver backup not saved";
     }
 }
@@ -173,28 +180,47 @@ void end(){
     if(capturing||restoring||waiting)message="Receiver backup interrupted";
     active=false;stop_transfer();checking_coverage=false;read_abandoned=true;read_tried=capture_tried=false;
 }
+bool enabled(){
+    if(!preference_loaded){preference_loaded=true;Preferences p;
+        if(p.begin("gps-power",true)){backup_enabled=p.getUInt("dbd-backup",1)==1;p.end();}}
+    return backup_enabled;
+}
+bool set_enabled(bool value){
+    if(enabled()==value)return true;
+    Preferences p;if(!p.begin("gps-power",false))return false;
+    bool saved=p.putUInt("dbd-backup",value?1:0)==sizeof(uint32_t);p.end();if(!saved)return false;
+    backup_enabled=value;++lifecycle_revision;end();saved_once=false;
+    message=value?"Backup enabled":"Backup disabled";return true;
+}
 bool busy(){return checking_coverage||capturing||restoring||(active&&blob&&read_tried)||
-    (active&&live.key[0]&&!read_abandoned&&(!read_tried||(job==Job::Read&&work.session==live.session)));}
+    (active&&live.protection.loaded&&!read_abandoned&&(!read_tried||(job==Job::Read&&work.session==live.session)));}
 bool wire_busy(){return capturing||restoring||checking_coverage;}
 const char* status(){return message;}
 Stats stats(){return evidence;}
 void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixed,bool live_fix,bool quiet){
     collect();
+    if(!preference_loaded&&!owned)return;
+    if(!enabled()){if(active)end();message="Backup disabled";return;}
     if(!owned||quiet){
         if(active){if(capturing||restoring)message="Receiver backup interrupted";stop_transfer();checking_coverage=false;read_abandoned=true;read_tried=true;}
         return;
+    }
+    // A changed Vault policy starts a fresh backup context, not a new GPS
+    // radio session. Previous queued work remains revision-bound.
+    if(active&&live.protection.revision!=secure_storage::gps_database_revision()){
+        end();saved_once=false;
     }
     const auto obs=gps_service_observation();
     if(!active){
         active=true;started=receiver_started;capture_attempt=now-1000;live={};live.session=++session;read_tried=capture_tried=read_abandoned=false;
         evidence={};checking_coverage=false;
-        live.epoch=vault::session_epoch();live.grant=vault::grant_revision();live.revision=secure_storage::gps_database_revision();
+        live.lifecycle=lifecycle_revision.load();
         live.media=storage_stats().media_generation;
-        if(!secure_storage::gps_database_key(live.key))message="Backup disabled: choose Vault key";
-        else message="Waiting for receiver identity";
+        if(!secure_storage::gps_database_policy(live.protection))message="Backup encryption policy unavailable";
+        else message=live.protection.encrypted()?"Encrypted backup: waiting for receiver identity":"Plain backup: waiting for receiver identity";
     }
-    if(!live.key[0])return;
-    if(!current(live)||!storage_stats().accepting){stop_transfer();checking_coverage=false;read_abandoned=read_tried=capture_tried=true;message="Backup unavailable: Vault, policy or SD";return;}
+    if(!live.protection.loaded)return;
+    if(!current(live)||!storage_stats().accepting){stop_transfer();checking_coverage=false;read_abandoned=read_tried=capture_tried=true;message=live.protection.encrypted()?"Encrypted backup unavailable: Vault, policy or SD":"Backup unavailable: policy or SD";return;}
     if(!obs.identity.complete()){if(blob)stop_transfer();if(uint32_t(now-started)>=15000){read_tried=true;checking_coverage=false;message="Receiver identity unverified";}return;}
     if(!live.identity.complete())live.identity=obs.identity;
     if(!live.identity.matches(obs.identity)){stop_transfer();checking_coverage=false;read_abandoned=read_tried=capture_tried=true;message="Receiver identity changed";return;}
@@ -256,11 +282,10 @@ void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixe
 }
 #ifdef TWATCH_SIMULATOR
 static bool sim_context(const gps_orbit::Identity& id,uint32_t utc){
-    if(job!=Job::None||active)return false;
+    if(job!=Job::None||active||!enabled())return false;
     live={};live.identity=id;live.utc=utc;live.uncertainty=5;live.session=++session;
-    live.epoch=vault::session_epoch();live.grant=vault::grant_revision();
-    live.revision=secure_storage::gps_database_revision();live.media=storage_stats().media_generation;
-    return secure_storage::gps_database_key(live.key)&&current(live);
+    live.lifecycle=lifecycle_revision.load();live.media=storage_stats().media_generation;
+    return secure_storage::gps_database_policy(live.protection)&&current(live);
 }
 bool sim_store(const Blob& sample){
     if(!valid(sample,sizeof(Header)+sample.h.bytes)||!sim_context(sample.h.identity,sample.h.utc))return false;

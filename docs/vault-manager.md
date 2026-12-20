@@ -75,7 +75,11 @@ New record and a category: Secure Note, Credential, WiFi Network, API Secret,
 Access Code, Custom Record, Encryption Key. An Encryption Key uses its random
 record key directly in the Vault-managed TENC v2 format; raw bytes are never
 returned to tools. Grant the actual consumer through Permitted tools.
-Assign protection to individual supported datasets from the key record. See
+Assign protection to individual supported datasets from the key record.
+Vault > Data protection settings lists the current assigned key title/reference,
+a suggested Encryption Key title for unconfigured datasets, and exact tool
+grant to use. A key title is not a required identifier; a key can be reused
+within its permitted-tool limit. GPS backup enablement stays in GPS Details. See
 [Encryption Manager](encryption-manager.md) for selective storage and recovery. Add secure files via Import secure file. Browse,
 search, edit, reveal/mask values, delete or manage permitted tools for each
 record. Editing and permission changes require Unlocked mode. A new WiFi

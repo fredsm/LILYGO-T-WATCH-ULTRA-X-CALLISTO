@@ -4,6 +4,8 @@ namespace gps_dbd {
 // UI-owned state machine. Does not own GPS power or a task.
 void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixed,bool live_fix,bool quiet);
 void end();
+bool enabled();
+bool set_enabled(bool);
 bool busy();
 bool wire_busy();
 const char* status();

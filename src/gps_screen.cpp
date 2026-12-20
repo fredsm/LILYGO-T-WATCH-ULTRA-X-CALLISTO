@@ -46,6 +46,8 @@ static lv_obj_t *val_speed;
 static lv_obj_t *val_fix_age,*val_fix,*val_hdop,*val_accuracy,*val_course,*val_ttff;
 static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=nullptr,*aid_label=nullptr;
 static lv_obj_t *orbit_label=nullptr,*orbit_status=nullptr;
+static lv_obj_t *backup_label=nullptr;
+static bool backup_save_failed=false;
 static bool orbit_save_failed=false;
 static lv_obj_t* orbit_diagnostics=nullptr;
 static lv_obj_t* aid_diagnostics=nullptr;
@@ -163,6 +165,7 @@ static void refresh_details(){
     lv_label_set_text_fmt(details_summary,"%s | %s\nVisible %s / Used %s\nTTFF %s | HDOP %s\nHorizontal std. dev.: %s",fix_text(d,fix.fresh(millis(),5000)),gps_fix_quality_text(fix.quality(millis())),visible,used,ttff,hdop,accuracy);
     lv_label_set_text_fmt(orbit_label,"Orbit prediction: %s",gps_manager_orbit_enabled()?"ON":"OFF");
     lv_label_set_text(orbit_status,orbit_save_failed?"Could not save preference":gps_manager_orbit_status());
+    lv_label_set_text_fmt(backup_label,"Receiver backup: %s%s",gps_dbd::enabled()?"ON":"OFF",backup_save_failed?" (save failed)":"");
     const auto orbit=gps_manager_orbit_stats();
     char counts[4][12];
     const int values[]={orbit.usable,orbit.before,orbit.matched,orbit.startup};
@@ -407,6 +410,11 @@ static void show_details(){
         lv_obj_add_event_cb(orbit,[](lv_event_t*){
             orbit_save_failed=!gps_manager_set_orbit(!gps_manager_orbit_enabled());
             refresh_details();
+        },LV_EVENT_CLICKED,nullptr);
+        auto* backup=lv_button_create(details_screen);lv_obj_set_width(backup,lv_pct(100));
+        backup_label=lv_label_create(backup);lv_obj_center(backup_label);
+        lv_obj_add_event_cb(backup,[](lv_event_t*){
+            backup_save_failed=!gps_dbd::set_enabled(!gps_dbd::enabled());refresh_details();
         },LV_EVENT_CLICKED,nullptr);
         orbit_diagnostics=lv_label_create(details_screen);lv_obj_set_width(orbit_diagnostics,lv_pct(100));
         lv_obj_set_style_text_font(orbit_diagnostics,&lv_font_montserrat_16,0);
