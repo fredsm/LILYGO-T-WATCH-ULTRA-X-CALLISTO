@@ -3,7 +3,7 @@
 #include "map_route.h"
 struct TrackStatus {
     bool recording=false,paused=false,busy=false;
-    unsigned points=0,interval=5;
+    unsigned points=0,interval=5,persisted_points=0,unsaved_points=0;
     uint32_t elapsed_ms=0;
     double distance_m=0,speed_kmph=0;
     const char* message="Idle";

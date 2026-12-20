@@ -1,5 +1,6 @@
 #pragma once
 #include "gps_snapshot.h"
+#include "gps_map_marker.h"
 #include "map_geometry.h"
 #include <algorithm>
 
@@ -53,7 +54,7 @@ public:
         return out;
     }
     void sample(const GpsSnapshot& f,bool live,uint32_t now){
-        if(!live||!f.navigation_ready(now)){reset();return;}
+        if(!live||!motion_sample(f,now)){reset();return;}
         if(active_&&external_==f.external&&sample_ms_==f.fix_ms)return;
         const Coordinate next{f.lat,f.lon};
         const bool same=active_&&external_==f.external;

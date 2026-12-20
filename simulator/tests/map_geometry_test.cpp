@@ -92,7 +92,8 @@ int main(){
     CHECK(motion.frame(5200).point.lon>before_drive.point.lon);
     CHECK(std::abs(motion.frame(5900).point.lon-motion.frame(8500).point.lon)<1e-10);
     CHECK(f.speed_kmph==100); // raw sample never mutated
-    // A stale fix or a radio shutdown immediately removes the live marker.
+    // A stale fix or a radio shutdown stops interpolation; the marker policy
+    // independently retains the accepted position.
     motion.sample(f,true,10000);
     CHECK(!motion.frame(10000).valid);
     f.fix_ms=10100;motion.sample(f,true,10100);
@@ -120,6 +121,27 @@ int main(){
     f.external=false;f.course_valid=true;f.course_deg=90;f.fix_ms=4000;
     f.accuracy_m=40;motion.sample(f,true,4000); // poor accuracy: no prediction
     CHECK(std::abs(motion.frame(4900).point.lon)<1e-8);
+    // GPS marker grace is presentation-only, including with smoothing OFF.
+    using gps_display::MarkerStyle;
+    GpsSnapshot three;three.valid=true;three.satellites=3;three.lat=35;three.lon=-80;three.fix_ms=1000;
+    CHECK(gps_display::marker_sample(three,1000)&&!three.navigation_ready(1000));
+    motion.reset();motion.sample(three,true,1000);CHECK(motion.frame(1000).valid);
+    CHECK(gps_display::marker_sample(three,8000)&&!gps_display::marker_sample(three,8001));
+    CHECK(!gps_display::motion_sample(three,6000));
+    CHECK(gps_display::marker_style(true,false,true,false,7000)==MarkerStyle::SolidRed);
+    CHECK(gps_display::marker_style(true,false,true,false,7001)==MarkerStyle::HollowRed);
+    three.satellites=2;CHECK(!gps_display::marker_sample(three,2000)&&!gps_display::explicit_no_fix(three));
+    three.receiver_fix_known=true;three.receiver_quality=0;CHECK(gps_display::explicit_no_fix(three));
+    CHECK(gps_display::marker_style(true,false,true,true,1)==MarkerStyle::HollowGrey);
+    CHECK(gps_display::marker_style(false,false,true,true,1)==MarkerStyle::Hidden);
+    CHECK(gps_display::marker_style(true,true,true,false,100)==MarkerStyle::HollowRed);
+    CHECK(gps_display::marker_style(true,false,false,false,100)==MarkerStyle::HollowRed);
+    char age[32];CHECK(!gps_display::marker_age_label(MarkerStyle::HollowRed,60000,age,sizeof(age)));
+    CHECK(gps_display::marker_age_label(MarkerStyle::HollowRed,3000000,age,sizeof(age))&&!std::strcmp(age,"(50 mins ago)"));
+    CHECK(gps_display::marker_age_label(MarkerStyle::HollowGrey,7200000,age,sizeof(age))&&!std::strcmp(age,"(2 hrs ago)"));
+    CHECK(gps_display::marker_age_label(MarkerStyle::HollowRed,86400000,age,sizeof(age))&&!std::strcmp(age,"(1 day ago)"));
+    CHECK(!gps_display::marker_age_label(MarkerStyle::SolidRed,3000000,age,sizeof(age)));
+    CHECK(!gps_display::marker_age_label(MarkerStyle::HollowGrey,gps_display::unknown_age,age,sizeof(age)));
     char path[80];
     CHECK(maps::png_path({18,262143,262143},path,sizeof(path)));
     CHECK(!std::strcmp(path,"A:/map/18/262143/262143.png"));

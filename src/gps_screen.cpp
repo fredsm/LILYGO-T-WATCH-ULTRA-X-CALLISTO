@@ -169,7 +169,7 @@ static void refresh_history(){
     if(!history_screen)return;
     displayed_history=gps_history_data();
     const auto& data=displayed_history;
-    lv_label_set_text_fmt(history_state,"%s | %u / 10 records\nLocal storage only; not a live fix",gps_history_status(),unsigned(data.count));
+    lv_label_set_text_fmt(history_state,"%s | %u saved\nLast-known location; not a live fix",gps_history_status(),unsigned(data.count));
     lv_label_set_text(lv_obj_get_child(history_toggle,0),data.enabled?"Disable & clear":"Enable history");
     lv_label_set_text(lv_obj_get_child(history_clear,0),"Clear history");
     lv_obj_clean(history_list);

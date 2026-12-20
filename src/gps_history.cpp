@@ -22,7 +22,12 @@ void load(){
         bool ok=p.getBytesLength("state")==sizeof(read)&&p.getBytes("state",&read,sizeof(read))==sizeof(read)&&
             read.version==1&&read.enabled<=1&&read.count<=10;
         for(unsigned i=0;ok&&i<read.count;++i)ok=gps_history_record_valid(read.records[i])&&(!i||read.records[i].utc<read.records[i-1].utc);
-        if(ok)data=read;else{healthy=false;data.enabled=0;}
+        if(ok){
+            data=read;
+            // Expose only the newest legacy checkpoint; next successful
+            // normal save replaces the older records in flash.
+            if(data.count>1){data.count=1;for(unsigned i=1;i<10;++i)data.records[i]=GpsHistoryRecord{};}
+        }else{healthy=false;data.enabled=0;}
     }
     p.end();
 }

@@ -6,6 +6,7 @@
 #include "../../src/gps_orbit.h"
 #include "../../src/gps_orbit_monitor.h"
 #include "../../src/gps_history_policy.h"
+#include "../../src/track_sampling.h"
 #include "../../src/gps_nmea_diagnostics.h"
 #include <cstdio>
 #include "../../src/pcm_wav.h"
@@ -262,16 +263,32 @@ int main(){
     CHECK(diag.details(1200).visible==5);
     CHECK(!diag.details(12000).fix_known&&!diag.details(12000).visible_valid);
     diag.reset(13000);CHECK(diag.details(13000).ttff_ms==UINT32_MAX&&!diag.details(13000).visible_valid);
+    // Independent recording deadline uses an unrecorded earlier fix once,
+    // preserving its acquisition time even if the receiver loses its fix.
+    TrackSampler sample;sample.begin(1000,5000);
+    GpsSnapshot track;track.valid=true;track.satellites=4;track.lat=35;track.lon=-80;track.fix_ms=1000;
+    sample.offer(track,1000,1800000000);CHECK(sample.due(1000,5000)&&sample.split);sample.recorded(1000);
+    track.fix_ms=3000;track.lat+=0.001;sample.offer(track,4000,1800000003);CHECK(!sample.due(4000,5000));
+    auto no_fix=track;no_fix.valid=false;sample.offer(no_fix,6000,1800000005);
+    CHECK(sample.due(6000,5000)&&sample.utc==1800000002&&!sample.split);sample.recorded(6000);
+    sample.offer(no_fix,11000,1800000010);CHECK(!sample.due(11000,5000));
+    track.fix_ms=19000;sample.offer(track,19000,1800000018);CHECK(sample.due(19000,5000)&&sample.split);sample.recorded(19000);
+    sample.discontinuity();sample.offer(track,24000,1800000023);CHECK(!sample.due(24000,5000));
+    track.fix_ms=24100;sample.offer(track,24100,1800000023);CHECK(sample.due(24100,5000)&&sample.split);
+    // External candidates must not outlive source authorization/freshness.
+    track.external=true;track.external_max_age_ms=1000;track.accuracy_valid=true;track.accuracy_m=5;track.fix_ms=25000;
+    sample.offer(track,25000,1800000024);CHECK(sample.available&&sample.split);
+    sample.offer(track,26000,1800000025);CHECK(!sample.available);
     GpsHistoryData history,next;GpsHistoryPolicy hp;GpsHistoryRecord hr;
     hr.lat=35;hr.lon=-80;hr.utc=1800000000;hr.satellites=8;
     CHECK(hp.propose(history,hr,1000,false,next)&&next.count==1);history=next;hp.committed(1000);
     CHECK(!hp.propose(history,hr,62000,false,next));
     hr.utc+=60;hr.lat+=0.002;
     CHECK(!hp.propose(history,hr,2000,false,next));
-    CHECK(hp.propose(history,hr,62000,false,next)&&next.count==2);history=next;hp.committed(62000);
-    hr.utc+=300;CHECK(hp.propose(history,hr,362000,false,next)&&next.count==2);history=next;hp.committed(362000);
+    CHECK(hp.propose(history,hr,62000,false,next)&&next.count==1);history=next;hp.committed(62000);
+    hr.utc+=300;CHECK(hp.propose(history,hr,362000,false,next)&&next.count==1);history=next;hp.committed(362000);
     for(unsigned i=0;i<12;++i){hr.utc+=60;hr.lat+=0.002;CHECK(hp.propose(history,hr,422000+i*60000,false,next));history=next;hp.committed(422000+i*60000);}
-    CHECK(history.count==10&&history.records[0].lat==hr.lat);
+    CHECK(history.count==1&&history.records[0].lat==hr.lat);
     history.enabled=0;hr.utc+=60;CHECK(!hp.propose(history,hr,1500000,true,next));
     GpsSnapshot quality;quality.valid=true;quality.lat=35;quality.lon=-80;quality.fix_ms=100;quality.satellites=8;
     CHECK(quality.quality(100)==GpsFixQuality::Usable&&quality.navigation_ready(100));
@@ -297,6 +314,16 @@ int main(){
     GpsSnapshot invalid;CHECK(gps_snapshot_publish(3,invalid));CHECK(!gps_snapshot().valid&&gps_snapshot_last_known().lat==35.5);
     invalid.valid=true;invalid.lat=100;CHECK(gps_snapshot_publish(3,invalid));CHECK(gps_snapshot_last_known().lat==35.5);
     CHECK(gps_snapshot_publish(3,f));
+    // The Maps cache accepts three satellites, but does not overwrite the
+    // accepted position on a weak/no-fix sample or a receiver restart.
+    auto map_fix=f;map_fix.satellites=3;CHECK(gps_snapshot_publish(3,map_fix));
+    CHECK(gps_snapshot_map_last_known().valid&&gps_snapshot_map_last_known().satellites==3);
+    map_fix.satellites=2;map_fix.lat=36;CHECK(gps_snapshot_publish(3,map_fix));
+    CHECK(gps_snapshot_last_known().lat==36&&gps_snapshot_map_last_known().lat==35.5);
+    map_fix.satellites=5;map_fix.receiver_fix_known=true;map_fix.receiver_quality=0;
+    CHECK(gps_snapshot_publish(3,map_fix)&&gps_snapshot_map_last_known().lat==35.5);
+    gps_snapshot_session(4,false);CHECK(!gps_snapshot().valid&&gps_snapshot_map_last_known().lat==35.5);
+    gps_snapshot_session(3,true);CHECK(gps_snapshot_publish(3,f));
     std::thread reader([]{for(int i=0;i<1000;++i){auto v=gps_snapshot();CHECK(!v.valid || (v.lat==35.5 && v.lon==-80.5));}});
     for(int i=0;i<1000;++i){gps_snapshot_session(3,true);CHECK(gps_snapshot_publish(3,f));}
     reader.join();

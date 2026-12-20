@@ -3,6 +3,7 @@
 #include "idwallet_screen.h"
 #include "assist_manager.h"
 #include "gps_manager.h"
+#include "track_logger.h"
 #include "map_screen.h"
 #include "car_screen.h"
 #include "gps_navigation_screen.h"
@@ -1445,7 +1446,9 @@ void deepsleep(){
                 else{wardriver_bg_tick();final_storage_retried=true;}
             }
 #endif
-            if(webpanel_is_running()||storage_stats().upload_reserved)blocked|=BlockStorage;
+            // A track stop may need several ordered batch/finalize jobs.
+            track_logger_tick();
+            if(track_logger_running()||webpanel_is_running()||storage_stats().upload_reserved)blocked|=BlockStorage;
             if(!blocked){storage_release_image_cache();storage_suspend();}
         }else if(stage==PowerStage::Draining){
             if(!storage_idle())blocked|=BlockStorage;

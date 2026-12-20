@@ -13,6 +13,9 @@
 namespace location {
 namespace {
 Position hint;
+#ifdef TWATCH_SIMULATOR
+GpsSnapshot sim_map_last;
+#endif
 uint32_t received=0,peer=0;
 bool permitted(Source source,uint32_t token){
     if(pin_lock_active() || power_screen_off() || power_screen_locked() || power_shutting_down() ||
@@ -42,27 +45,47 @@ void tick(){
     if(uint32_t(millis()-received)>=hint_lifetime-hint.age_ms || !permitted(hint.source,peer))
         clear(hint.source);
 }
-Position for_map(const GpsSnapshot& watch,uint32_t now,bool allow_phone){
-    if(gps_manager_location_active() && watch.navigation_ready(now)){
+Position for_map(const GpsSnapshot& watch,uint32_t now,bool allow_phone,MapMarker* marker){
+    using namespace gps_display;
+    const bool active=gps_manager_location_active();
+    const bool accepted=active&&marker_sample(watch,now);
+    if(accepted){
         clear(hint.source);
-        return {watch.external?Source::External:Source::Watch,watch.lat,watch.lon,uint32_t(now-watch.fix_ms),
+        Position p{watch.external?Source::External:Source::Watch,watch.lat,watch.lon,uint32_t(now-watch.fix_ms),
                 watch.accuracy_valid?watch.accuracy_m:0};
+        if(marker)*marker={p,MarkerStyle::SolidRed};
+#ifdef TWATCH_SIMULATOR
+        // The simulator synthesizes fixes in gps_manager_internal_fix rather
+        // than running the UART publisher. Mirror its Maps-only cache here.
+        if(!watch.external)sim_map_last=watch;
+#endif
+        return p;
     }
+    Position last_position;
+#ifdef TWATCH_SIMULATOR
+    const auto last=sim_map_last.valid?sim_map_last:gps_snapshot_map_last_known();
+#else
+    const auto last=gps_snapshot_map_last_known();
+#endif
+    if(last.valid&&last.coordinates_valid())
+        last_position={Source::Recent,last.lat,last.lon,uint32_t(now-last.fix_ms),last.accuracy_valid?last.accuracy_m:0};
+    else{
+        GpsHistoryRecord saved;
+        if(gps_history_last(saved)&&gps_history_record_valid(saved)){
+            const int64_t age=int64_t(time(nullptr))-saved.utc;
+            last_position={Source::History,saved.lat,saved.lon,
+                age>=0?uint64_t(age)*1000:unknown_age,(saved.flags&HistoryAccuracy)?saved.accuracy:0};
+        }
+    }
+    if(marker)*marker={last_position,marker_style(last_position.source!=Source::None,last_position.source==Source::History,
+        gps_manager_powered(),!watch.external&&explicit_no_fix(watch),last_position.age_ms)};
     tick();
     if(allow_phone && hint.phone()){
         Position p=hint;
         p.age_ms+=uint32_t(millis()-received);
         if(p.age_ms<hint_lifetime)return p;
     }
-    const auto last=gps_snapshot_last_known();
-    if(last.valid && last.coordinates_valid())
-        return {Source::Recent,last.lat,last.lon,uint32_t(now-last.fix_ms),last.accuracy_valid?last.accuracy_m:0};
-    GpsHistoryRecord saved;
-    if(!gps_history_last(saved) || !gps_history_record_valid(saved))return {};
-    const int64_t age=int64_t(time(nullptr))-saved.utc;
-    return {Source::History,saved.lat,saved.lon,
-            age>=0 && age<4294967?uint32_t(age*1000):UINT32_MAX,
-            (saved.flags&HistoryAccuracy)?saved.accuracy:0};
+    return last_position;
 }
 bool weather_reusable(const GpsSnapshot& f,uint32_t now){
     // Weather covers a region. Do not forward companion positions to a service.

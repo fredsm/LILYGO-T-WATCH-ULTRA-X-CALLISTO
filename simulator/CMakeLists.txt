@@ -263,6 +263,13 @@ target_link_libraries(audio_gps_service_test PRIVATE Threads::Threads)
 add_test(NAME audio_gps_ownership COMMAND audio_gps_service_test)
 set_tests_properties(audio_gps_ownership PROPERTIES TIMEOUT 10)
 
+add_executable(track_logger_test tests/track_logger_test.cpp ../src/track_logger.cpp ../src/map_route.cpp)
+target_include_directories(track_logger_test PRIVATE ../src/sim/mock ../src)
+target_compile_definitions(track_logger_test PRIVATE TWATCH_SIMULATOR=1)
+target_link_libraries(track_logger_test PRIVATE lvgl)
+add_test(NAME gps_track_ram_checkpoints COMMAND track_logger_test)
+set_tests_properties(gps_track_ram_checkpoints PROPERTIES TIMEOUT 20)
+
 add_executable(power_lifecycle_test tests/power_lifecycle_test.cpp ../src/power_lifecycle.cpp)
 add_test(NAME peripheral_power_lifecycle COMMAND power_lifecycle_test)
 add_executable(cpu_policy_test tests/cpu_policy_test.cpp)

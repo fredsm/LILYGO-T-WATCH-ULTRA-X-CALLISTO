@@ -36,3 +36,6 @@ GpsSnapshot gps_snapshot();
 
 // Last valid location in this boot, even when the receiver is off. Not a live fix.
 GpsSnapshot gps_snapshot_last_known();
+// Separate internal Maps cache: never replace an accepted 3+ satellite
+// location with a sub-three-satellite or explicit no-fix sample.
+GpsSnapshot gps_snapshot_map_last_known();

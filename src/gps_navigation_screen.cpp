@@ -115,7 +115,7 @@ void update(){
         lv_label_set_text(track_label,t.recording?"STOP":t.busy?"Saving":"START");
         lv_label_set_text(pause_label,t.paused?"Resume":"Pause");
         lv_label_set_text_fmt(interval_label,"Interval: %u s",interval);
-        lv_label_set_text_fmt(track_status,"%s\n%u points | %lu min\n%.2f km | %.1f km/h",t.message,t.points,(unsigned long)(t.elapsed_ms/60000),t.distance_m/1000.,t.speed_kmph);
+        lv_label_set_text_fmt(track_status,"%s\n%u pts | %u pending | %lu min\n%.2f km | %.1f km/h",t.message,t.points,t.unsaved_points,(unsigned long)(t.elapsed_ms/60000),t.distance_m/1000.,t.speed_kmph);
         return;
     }
     const char* active=waypoints::active();const char* action=*active?"End live waypoints":"Start live waypoints";

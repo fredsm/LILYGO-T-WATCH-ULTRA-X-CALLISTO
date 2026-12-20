@@ -78,7 +78,8 @@ void main_loop_request_lvgl_priority(int cycles);
 
 static lv_obj_t *map_screen;
 static lv_obj_t *tile_imgs[TILES];
-static lv_obj_t *marker,*motion_heading;
+static lv_obj_t *marker,*marker_age,*motion_heading;
+static gps_display::MarkerStyle drawn_marker_style=gps_display::MarkerStyle::Hidden;
 static gps_display::MotionFilter display_motion;
 static bool smooth_gps_movement=true;
 static uint32_t motion_frame_at=0,motion_camera_at=0;
@@ -1105,17 +1106,33 @@ static void overlay_tick(){
         overlay_generation=stats.media_generation;overlay_source_revision=source;overlay_requested=maps::overlay_request(overlay_generation,history_tracks()?history_selection:nullptr);if(!overlay_requested)overlay_retry_at=millis()+2000;
     }
 }
-static void render_motion_marker(const gps_display::Frame& frame){
+static void render_motion_marker(const gps_display::Frame& frame,gps_display::MarkerStyle style,uint64_t age=gps_display::unknown_age){
+    using gps_display::MarkerStyle;
     if(!frame.valid||s_last_zoom<0){
-        show_obj(marker,false);show_obj(motion_heading,false);return;
+        show_obj(marker,false);show_obj(marker_age,false);show_obj(motion_heading,false);return;
     }
     const auto p=map_geometry::screen_point(frame.point,{s_last_lat,s_last_lon},s_last_zoom,MAP_W,MAP_H);
     if(p.x< -7||p.x>=MAP_W+7||p.y< -7||p.y>=MAP_H+7){
-        show_obj(marker,false);show_obj(motion_heading,false);return;
+        show_obj(marker,false);show_obj(marker_age,false);show_obj(motion_heading,false);return;
     }
     const int x=int(p.x),y=int(p.y);
+    if(style!=drawn_marker_style){
+        drawn_marker_style=style;
+        const bool solid=style==MarkerStyle::SolidRed;
+        lv_obj_set_style_bg_opa(marker,solid?LV_OPA_COVER:LV_OPA_TRANSP,LV_PART_MAIN);
+        lv_obj_set_style_border_color(marker,lv_color_hex(solid?0x401010:style==MarkerStyle::HollowGrey?0xAAAAAA:0xFF3333),LV_PART_MAIN);
+        lv_obj_set_style_border_width(marker,solid?1:3,LV_PART_MAIN);
+    }
     lv_obj_set_pos(marker,x-7,y-7);show_obj(marker,true);
-    if(frame.heading_valid){
+    char age_text[32];
+    if(gps_display::marker_age_label(style,age,age_text,sizeof(age_text))){
+        if(std::strcmp(lv_label_get_text(marker_age),age_text))lv_label_set_text(marker_age,age_text);
+        const bool right=x+10+110<=MAP_W;
+        lv_obj_set_style_text_align(marker_age,right?LV_TEXT_ALIGN_LEFT:LV_TEXT_ALIGN_RIGHT,LV_PART_MAIN);
+        lv_obj_set_pos(marker_age,std::max(0,right?x+10:x-120),std::max(0,std::min(MAP_H-16,y-7)));
+        show_obj(marker_age,true);
+    }else show_obj(marker_age,false);
+    if(style==MarkerStyle::SolidRed&&frame.heading_valid){
         // Quantize the visual chevron to avoid needless trigonometry and
         // invalidation for subpixel heading changes. North is up.
         const int angle=(int(frame.heading+2.5)/5*5)%360;
@@ -1167,20 +1184,24 @@ static void refresh(bool force,bool animation)
     }
     if(opening_map)crash_stage(CrashLane::UI,"Resolve map position");
     const auto fix=gps_manager_fix();
-    const auto position=location::for_map(fix,millis(),(gps_origin||map_gps_requested) &&
-        !s_manual_pan && !service_session && !observation_origin && !history_origin);
-    const bool has_live=position.source==location::Source::Watch||position.source==location::Source::External;
     const uint32_t now=millis();
+    location::MapMarker gps_marker;
+    const auto position=location::for_map(fix,now,(gps_origin||map_gps_requested) &&
+        !s_manual_pan && !service_session && !observation_origin && !history_origin,&gps_marker);
+    const bool display_current=position.source==location::Source::Watch||position.source==location::Source::External;
+    // Keep the original strict navigation eligibility independent of the map marker.
+    const bool has_live=gps_manager_location_active()&&fix.navigation_ready(now);
     gps_display::Frame frame;
-    if(smooth_gps_movement){
-        display_motion.sample(fix,has_live,now);
+    if(smooth_gps_movement&&display_current){
+        display_motion.sample(fix,gps_display::motion_sample(fix,now),now);
         frame=display_motion.frame(now);
-    }else if(has_live){
-        // Original behaviour: show the live fix directly, without
-        // interpolation, prediction or heading animation.
-        frame.point={position.lat,position.lon};frame.valid=true;
+    }else display_motion.reset();
+    // Without a fresh motion sample draw the actual last accepted location,
+    // never a predicted coordinate or a companion phone hint.
+    if(!frame.valid&&gps_marker.style!=gps_display::MarkerStyle::Hidden){
+        frame.point={gps_marker.position.lat,gps_marker.position.lon};frame.valid=true;
     }
-    const double gps_lat=frame.valid?frame.point.lat:position.lat,gps_lon=frame.valid?frame.point.lon:position.lon;
+    const double gps_lat=display_current&&frame.valid?frame.point.lat:position.lat,gps_lon=display_current&&frame.valid?frame.point.lon:position.lon;
 
     double lat, lon;
     if (s_manual_pan) {
@@ -1210,7 +1231,7 @@ static void refresh(bool force,bool animation)
     update_tile_status();
 
     // Only a fresh, selected GPS source can drive the display filter.
-    render_motion_marker(frame);
+    render_motion_marker(frame,gps_marker.style,gps_marker.position.age_ms);
 
     // Info badge with provenance suffix. Pre-format with snprintf and
     // pass to lv_label_set_text (rather than lv_label_set_text_fmt)
@@ -1229,7 +1250,7 @@ static void refresh(bool force,bool animation)
             std::snprintf(info+n,sizeof(info)-n,"\n%s | %s %lum %lus",state,
                 position.source==location::Source::Ble?"BLE":"Panel",
                 (unsigned long)position.accuracy_m,(unsigned long)(position.age_ms/1000));
-        }else if(position.source!=location::Source::None && position.age_ms!=UINT32_MAX){
+        }else if(position.source!=location::Source::None && position.age_ms!=gps_display::unknown_age){
             std::snprintf(info+n,sizeof(info)-n,"\n%s | Last known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
         }else std::snprintf(info+n,sizeof(info)-n,"\n%s%s",state,position.source==location::Source::None?"":" | Last known");
     }
@@ -1447,11 +1468,12 @@ static bool motion_tick(){
     // or external-provider poll. The one-second refresh discovers new fixes
     // when the display filter is inactive.
     const auto fix=gps_manager_fix();
-    const bool live=gps_manager_location_active()&&fix.navigation_ready(now);
+    const auto sample_now=millis();
+    const bool live=gps_manager_location_active()&&gps_display::motion_sample(fix,sample_now);
     const bool changed_source=display_motion.external()!=fix.external;
-    display_motion.sample(fix,live,now);
+    display_motion.sample(fix,live,sample_now);
     if(!live||changed_source){refresh(false);return true;}
-    const auto frame=display_motion.frame(now);
+    const auto frame=display_motion.frame(sample_now);
     if(!s_manual_pan&&!picking&&!map_modal&&!calculate_panel&&!route_picker&&
        uint32_t(now-motion_camera_at)>=gps_display::camera_ms){
         const auto p=map_geometry::screen_point(frame.point,{s_last_lat,s_last_lon},s_last_zoom,MAP_W,MAP_H);
@@ -1461,7 +1483,7 @@ static bool motion_tick(){
             refresh(false,true);return true;
         }
     }
-    render_motion_marker(frame);return false;
+    render_motion_marker(frame,gps_display::MarkerStyle::SolidRed);return false;
 }
 
 static void on_tile_timer(lv_timer_t *timer)
@@ -2474,11 +2496,19 @@ void map_screen_create()
     lv_obj_set_style_radius(marker, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(marker, lv_color_make(0xFF, 0x33, 0x33), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(marker, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_border_color(marker, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_border_width(marker, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(marker, lv_color_hex(0x401010), LV_PART_MAIN);
+    lv_obj_set_style_border_width(marker, 1, LV_PART_MAIN);
     lv_obj_set_style_pad_all(marker, 0, LV_PART_MAIN);
     lv_obj_clear_flag(marker, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
     lv_obj_set_pos(marker,MAP_W/2-7,MAP_H/2-7);
+    show_obj(marker,false);
+    marker_age=lv_label_create(map_screen);
+    lv_obj_set_width(marker_age,110);lv_label_set_text(marker_age,"");
+    lv_obj_set_style_text_font(marker_age,&lv_font_montserrat_14,0);
+    lv_obj_set_style_text_color(marker_age,lv_color_white(),0);
+    lv_obj_set_style_bg_color(marker_age,lv_color_black(),0);
+    lv_obj_set_style_bg_opa(marker_age,LV_OPA_70,0);
+    lv_obj_clear_flag(marker_age,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE));show_obj(marker_age,false);
     motion_heading=lv_line_create(map_screen);
     lv_obj_set_size(motion_heading,32,32);
     lv_obj_set_style_line_color(motion_heading,lv_color_make(0xff,0x55,0x55),0);

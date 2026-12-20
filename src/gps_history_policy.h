@@ -37,8 +37,10 @@ struct GpsHistoryPolicy {
         const bool refresh=old.count&&r.utc-previous.utc>=300;
         if(!shutdown&&session_saved&&(!interval||(!moved&&!refresh)))return false;
         if(shutdown&&old.count&&!moved&&!refresh&&session_saved&&gps_history_distance(previous,r)<10)return false;
-        next=old;
-        if(moved){for(unsigned i=next.count<10?next.count:9;i>0;--i)next.records[i]=next.records[i-1];if(next.count<10)++next.count;}
+        // Keep the persisted last-known checkpoint, not a movement history.
+        // Retain the existing on-flash layout for safe migration.
+        next=old;next.count=1;
+        for(unsigned i=1;i<10;++i)next.records[i]=GpsHistoryRecord{};
         next.records[0]=r;return true;
     }
     void committed(uint32_t now){written=true;session_saved=true;last_write=now;}
