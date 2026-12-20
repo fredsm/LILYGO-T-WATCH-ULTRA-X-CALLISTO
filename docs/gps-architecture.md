@@ -559,7 +559,7 @@ Providers:
   API record with user 'gps-aga-chipcode', detail
   'https://assistnow.services.u-blox.com', and the registered base64 chipcode in
   the secret field. Grant GPS access to that record and enter its reference.
-  The watch requests uporb_3 for GPS/Galileo/BeiDou/GLONASS. The expanded request URL
+  The watch requests uporb_3 for GPS/Galileo/GLONASS (MIA-M10Q predictive support). The expanded request URL
   exists only in the HTTPS worker; no coordinates are included. This requires
   a valid provider registration and compatible service entitlement.
 - Custom HTTPS provider / Conflux: GET endpoint returns raw complete UBX
@@ -580,7 +580,7 @@ personal coordinates. A checksum detects corruption, not malicious forgery;
 provider origin and SD contents must be trusted.
 
 Injection requires the existing AGA-B accepted UTC assistance and trusted
-GPS/NTP RTC time (see OFA-A–C below). Only matching UTC-day frames
+GPS/NTP RTC time (see OFA-A–C below). Only receiver-supported, matching UTC-day frames
 are sent, once per satellite, one outstanding ACK at a time. Stop on missing or
 negative ACK, fix, GPS release, power saving, lock or 60-second session window.
 A successful automatic refresh retries no sooner than six hours; failures
@@ -823,8 +823,10 @@ receiver disables the SD backup path without preventing ordinary acquisition.
 Permitted Lock can use an explicitly granted key.
 
 Capture is attempted only during an existing awake receiver session, after
-at least 60 seconds, a live fix and a recent idle autonomous-orbit report
-with usable satellites. Each DBD frame is checked, and the receiver's final
+at least 60 seconds, a live fix and a recent idle orbit report with usable
+satellite data (autonomous predictions, provider predictions or sufficiently
+current ephemeris). The receiver decides which records are exported in its
+opaque dump. Each DBD frame is checked, and the receiver's final
 ACK must confirm the entire received message count. Incomplete, oversized or
 rejected dumps are not saved. A failed capture is not repeatedly retried in
 the same session. Successful saves are spaced at least 30 minutes apart.
@@ -845,8 +847,9 @@ and a successful receiver time-aid ACK. The host allows a maximum snapshot
 age of 72 hours including both clock uncertainty estimates; this is a
 conservative restore policy, not a promise that every orbit is valid for 72
 hours. The receiver independently assesses its records. Skip restore if the
-receiver already reports the saved satellite coverage, a fix arrives, the
-storage read exceeds five seconds, or the 60-second startup window closes.
+receiver already reports usable orbits for the saved satellite coverage,
+a fix arrives, the storage read exceeds five seconds, or the 60-second startup
+window closes.
 Send one validated DBD frame at a time, require its ACK, and stop on failure.
 GPS Details shows the current backup/restore outcome. Hardware TTFF and
 receiver ACK verification remain necessary before treating this as proven.
@@ -876,12 +879,12 @@ credential handling is added here.
 
 The registered Chipcode uses the existing GPS-scoped Vault API record
 (user: gps-aga-chipcode, detail: https://assistnow.services.u-blox.com).
-The direct HTTPS request asks for uporb_3 and gps,gal,bds,glo. Almanac,
+The direct HTTPS request asks for uporb_3 and gps,gal,glo. Almanac,
 Live Orbits and arbitrary receiver commands are intentionally not requested:
 the cache accepts only complete, valid UBX-MGA-ANO records. A custom HTTPS
 provider continues to use the same dated format. The maximum cache is 42 KiB
-in optional PSRAM (three days for the four supported constellations,
-including BeiDou SVs 1-63). Only today's dated records are transmitted; UTC
+in optional PSRAM (including space for BeiDou records from custom providers).
+Only today's MIA-M10Q-supported GPS/Galileo/GLONASS records are transmitted; UTC
 uncertainty crossing midnight prevents selection. Cached data is retained
 over offline sessions. Loading checks an eligible previous or validated
 staged replacement if the primary is stale or damaged.

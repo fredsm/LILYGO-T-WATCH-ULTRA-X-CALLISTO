@@ -143,8 +143,7 @@ void restore(uint32_t now,bool ready,bool fixed,const gps_orbit::Observation& ob
         message=fixed?"Fix acquired; backup skipped":"Backup expired, incompatible or restore window closed";
         stop_transfer();return;
     }
-    if(!restoring&&observation.coverage_valid&&uint32_t(now-observation.coverage_at)<15000&&
-       observation.coverage.count(&blob->h.coverage)==blob->h.coverage.count()){
+    if(!restoring&&retained(blob->h,observation,now)){
         message="Receiver retained backup orbits";stop_transfer();return;
     }
     if(!ready||(!restoring&&!observation.coverage_valid&&uint32_t(now-started)<5000))return;
@@ -220,6 +219,9 @@ void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixe
     }
     if(blob){restore(now,ready,fixed,obs);return;}
     if(job!=Job::None){
+        // Never let a queued job belonging to a previous physical session
+        // prevent provider assistance in this session.
+        if(work.session!=live.session){read_abandoned=read_tried=true;message="Previous backup job pending";return;}
         if(job==Job::Read&&(fixed||uint32_t(now-read_at)>=5000)){read_abandoned=true;message="Backup read window closed";}
         return;
     }
@@ -233,17 +235,18 @@ void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixe
             message="Backup read unavailable";
         }else message=fixed?"Fix acquired; backup read skipped":"Backup read skipped: no trusted time or late";
     }
-    // Capture only after a live fix and a fresh idle autonomous-orbit report.
+    // Capture only after a live fix and a fresh idle orbit report. Provider
+    // predictions and broadcast ephemeris also qualify; the receiver owns
+    // the combined database and decides which records are dumpable.
     // No forced wake, shutdown delay or rail extension. Failed dumps do not retry
     // in this physical receiver session; periodic saves at most every 30 minutes.
-    if(!live_fix||uint32_t(now-started)<60000||!obs.fresh(now)||obs.busy||!obs.enabled||
-       !obs.coverage_valid||uint32_t(now-obs.coverage_at)>90000||!obs.coverage.count())return;
+    if(!live_fix||uint32_t(now-started)<60000||!capture_ready(obs,now))return;
     if(capture_tried||uint32_t(now-capture_attempt)<1000)return;
     capture_attempt=now;
     if(saved_once&&uint32_t(now-last_saved)<1800000)return;
     GpsAidTime time;if(!timezone_gps_time(time))return;
     blob=allocate();if(!blob){capture_tried=true;message="Backup PSRAM unavailable";return;}
-    blob->h=Header{};blob->h.identity=obs.identity;blob->h.coverage=obs.coverage;
+    blob->h=Header{};blob->h.identity=obs.identity;blob->h.coverage=obs.available;
     blob->h.utc=live.utc=uint32_t(time.epoch);blob->h.uncertainty=live.uncertainty=time.uncertainty;
     auto result=gps_service_begin_dbd(blob->data,capacity);
     if(result==gps_orbit::Send::Busy){release(blob);return;}

@@ -4,6 +4,17 @@
 namespace gps_aga {
 // Three days for GPS, Galileo, BeiDou and GLONASS, with a small bounded margin.
 constexpr unsigned frame_size=84, max_bytes=42*1024;
+// MIA-M10Q's published predictive/offline support excludes BeiDou; the
+// receiver can still acquire BeiDou from satellites and calculate native orbits.
+inline bool m10q_predictive_supported(unsigned gnss){return gnss==0||gnss==2||gnss==6;}
+// Preserve a current-day cache first, otherwise any validated copy. The
+// staging file can be the sole surviving copy after interrupted publication.
+inline bool recover_stage(bool primary_good,bool primary_today,bool old_good,bool old_today,bool part_good,bool part_today){
+    return (part_today&&!primary_today&&!old_today)||(part_good&&!primary_good&&!old_good);
+}
+inline bool rotate_primary(bool primary_good,bool primary_today,bool old_today){
+    return primary_today||(primary_good&&!old_today);
+}
 inline bool date_ok(unsigned y,unsigned m,unsigned d){
     if(y<20||y>99||m<1||m>12||d<1)return false;
     const unsigned days[]={31,28,31,30,31,30,31,31,30,31,30,31};
@@ -12,7 +23,8 @@ inline bool date_ok(unsigned y,unsigned m,unsigned d){
 inline bool ano_frame(const uint8_t* p,unsigned n){
     gps_aiding::Signature s;
     if(n!=frame_size||!gps_aiding::signature(p,n,s)||s.id!=0x20||p[6]!=0||p[7]!=0||p[8]==0||p[9]>6||!date_ok(p[10],p[11],p[12]))return false;
-    // Only the four M10 constellations requested, with bounded SV IDs.
+    // Accept the provider format for four constellations, with bounded SV IDs.
+    // Receiver-specific eligibility is checked separately before injection.
     return (p[9]==0&&p[8]<=32)||(p[9]==2&&p[8]<=36)||(p[9]==3&&p[8]<=63)||(p[9]==6&&p[8]<=32);
 }
 inline bool same_day(const uint8_t* p,const tm& utc){
@@ -21,7 +33,7 @@ inline bool same_day(const uint8_t* p,const tm& utc){
 inline bool validate(const uint8_t* p,size_t n,const tm* day=nullptr){
     if(!p||!n||n>max_bytes||n%frame_size)return false;
     bool match=!day;
-    for(size_t i=0;i<n;i+=frame_size){if(!ano_frame(p+i,frame_size))return false;if(day&&same_day(p+i,*day))match=true;}
+    for(size_t i=0;i<n;i+=frame_size){if(!ano_frame(p+i,frame_size))return false;if(day&&m10q_predictive_supported(p[i+9])&&same_day(p+i,*day))match=true;}
     return match;
 }
 inline uint32_t day_key(const tm& day){

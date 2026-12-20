@@ -28,6 +28,14 @@ inline bool valid(const Blob& b,size_t size){
 inline bool eligible(const Header& h,const gps_orbit::Identity& id,int64_t utc,unsigned uncertainty){
     return h.tag==magic&&h.identity.matches(id)&&h.utc>=1577836800u&&h.uncertainty<=300&&uncertainty<=300&&utc>=h.utc&&utc-h.utc+uncertainty+h.uncertainty<=max_age;
 }
+inline bool capture_ready(const gps_orbit::Observation& obs,uint32_t now){
+    return obs.fresh(now)&&!obs.busy&&obs.enabled&&obs.coverage_valid&&
+        uint32_t(now-obs.coverage_at)<=90000&&obs.available.count();
+}
+inline bool retained(const Header& h,const gps_orbit::Observation& obs,uint32_t now){
+    return obs.coverage_valid&&uint32_t(now-obs.coverage_at)<15000&&
+        obs.available.count(&h.coverage)==h.coverage.count();
+}
 enum class CaptureState:uint8_t { Idle, Receiving, Complete, Failed };
 struct CaptureProgress {CaptureState state=CaptureState::Idle;unsigned bytes=0,count=0;};
 // Only one capture per receiver session at a time. Complete UBX envelopes are

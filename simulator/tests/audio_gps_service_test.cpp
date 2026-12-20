@@ -113,6 +113,26 @@ void dbd_vectors(){
     blob.h.bytes=c.progress.bytes;blob.h.count=c.progress.count;
     CHECK(valid(blob,sizeof(Header)+344));CHECK(!valid(blob,sizeof(Header)+343));
     CHECK(eligible(blob.h,blob.h.identity,blob.h.utc+max_age-10,5));
+    // Provider-only coverage is usable for backup even before the receiver
+    // has created any autonomous estimates. Stale coverage must not suppress restore.
+    gps_orbit::Observation observation;
+    observation.status_valid=observation.coverage_valid=observation.enabled=true;
+    observation.status_at=observation.coverage_at=100;
+    observation.available.sv[0]=1;
+    CHECK(capture_ready(observation,100)&&retained(blob.h,observation,100));
+    CHECK(!capture_ready(observation,6600)&&!retained(blob.h,observation,15100));
+    observation.busy=true;CHECK(!capture_ready(observation,100));
+    observation.available.sv[0]=2;CHECK(!retained(blob.h,observation,100));
+    // Preserve an interrupted publication and an eligible previous cache.
+    CHECK(gps_aga::recover_stage(false,false,false,false,true,true));
+    CHECK(gps_aga::recover_stage(true,false,true,false,true,true));
+    CHECK(!gps_aga::recover_stage(true,true,false,false,true,true));
+    CHECK(!gps_aga::recover_stage(false,false,true,true,true,true));
+    CHECK(gps_aga::rotate_primary(true,true,true));
+    CHECK(!gps_aga::rotate_primary(true,false,true));
+    CHECK(!gps_aga::rotate_primary(false,false,false));
+    CHECK(gps_aga::m10q_predictive_supported(0)&&gps_aga::m10q_predictive_supported(2)&&gps_aga::m10q_predictive_supported(6));
+    CHECK(!gps_aga::m10q_predictive_supported(3)&&!gps_aga::m10q_predictive_supported(5));
     CHECK(!eligible(blob.h,blob.h.identity,blob.h.utc+max_age-9,5));
     CHECK(!eligible(blob.h,blob.h.identity,blob.h.utc-1,5));
     auto other=blob.h.identity;other.uid[0]++;CHECK(!eligible(blob.h,other,blob.h.utc,5));
@@ -203,6 +223,7 @@ int main(){
         frame[3]=0x80;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
         frame[3]=0x20;frame[10]=27;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
         frame[10]=28;frame[9]=3;ubx_checksum(frame);CHECK(gps_aga::validate(frame,sizeof(frame)));
+        day.tm_mday=29;CHECK(!gps_aga::validate(frame,sizeof(frame),&day));
         frame[8]=63;ubx_checksum(frame);CHECK(gps_aga::validate(frame,sizeof(frame)));
         frame[8]=64;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
         frame[8]=1;frame[9]=5;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));

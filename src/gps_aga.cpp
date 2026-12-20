@@ -103,23 +103,35 @@ bool write_work(const char*,const void* data,size_t n){
     StorageAccess access;if(!access||n!=sizeof(Cache))return false;
     const auto& c=*static_cast<const Cache*>(data);if(!valid_cache(c))return false;
     if(!SD.exists("/GPS")&&!SD.mkdir("/GPS"))return false;
-    if(SD.exists(part)&&!SD.remove(part))return false;
-    File f=SD.open(part,FILE_WRITE);if(!f)return false;
-    bool ok=f.write(reinterpret_cast<const uint8_t*>(&c.h),sizeof(Header))==sizeof(Header)&&f.write(c.data,c.h.bytes)==c.h.bytes;
-    f.flush();f.close();if(!ok)return false;
     auto* check=allocate();if(!check)return false;
-    ok=read_file(part,*check);
-    if(!ok){release(check);return false;}
+    auto finish=[&](bool ok){release(check);return ok;};
+    // A prior interrupted publication can leave the only usable copy in
+    // .part. Recover it before reusing that filename as a staging area.
+    const bool primary_good=read_file(path,*check);
+    const bool primary_today=primary_good&&validate(check->data,check->h.bytes,&download_day);
+    const bool old_good=read_file(old,*check);
+    bool old_today=old_good&&validate(check->data,check->h.bytes,&download_day);
+    const bool part_good=read_file(part,*check);
+    const bool part_today=part_good&&validate(check->data,check->h.bytes,&download_day);
+    if(recover_stage(primary_good,primary_today,old_good,old_today,part_good,part_today)){
+        if(SD.exists(old)&&!SD.remove(old))return finish(false);
+        if(!SD.rename(part,old))return finish(false);
+        old_today=part_today;
+    }
+    if(SD.exists(part)&&!SD.remove(part))return finish(false);
+    File f=SD.open(part,FILE_WRITE);if(!f)return finish(false);
+    bool ok=f.write(reinterpret_cast<const uint8_t*>(&c.h),sizeof(Header))==sizeof(Header)&&f.write(c.data,c.h.bytes)==c.h.bytes;
+    f.flush();f.close();if(!ok)return finish(false);
+    ok=read_file(part,*check)&&memcmp(&c.h,&check->h,sizeof(Header))==0&&memcmp(c.data,check->data,c.h.bytes)==0;
+    if(!ok)return finish(false);
     // Preserve the last known-good copy even if replacement is interrupted.
     if(SD.exists(path)){
-        const bool good=read_file(path,*check);
-        if(good||!SD.exists(old)){
-            if(SD.exists(old)&&!SD.remove(old)){release(check);return false;}
-            if(!SD.rename(path,old)){release(check);return false;}
-        }else if(!read_file(old,*check)||!SD.remove(path)){release(check);return false;}
+        if(rotate_primary(primary_good,primary_today,old_today)){
+            if(SD.exists(old)&&!SD.remove(old))return finish(false);
+            if(!SD.rename(path,old))return finish(false);
+        }else if(!SD.remove(path))return finish(false);
     }
-    release(check);
-    return SD.rename(part,path);
+    return finish(SD.rename(part,path));
 }
 void complete(bool ok){success.store(ok);done.store(true,std::memory_order_release);}
 bool submit(Op kind,void* data,size_t bytes,StorageJobFn fn){
@@ -151,7 +163,7 @@ char* vendor_request(){
        !strcmp(record->user,"gps-aga-chipcode")&&!strcmp(record->detail,vendor_origin)&&chipcode_valid(record->secret)){
         url=static_cast<char*>(storage_allocate(vendor_request_capacity));
         if(url){
-            size_t n=snprintf(url,vendor_request_capacity,"%s?data=uporb_3&gnss=gps,gal,bds,glo&chipcode=",vendor_url);
+              size_t n=snprintf(url,vendor_request_capacity,"%s?data=uporb_3&gnss=gps,gal,glo&chipcode=",vendor_url);
             const char hex[]="0123456789ABCDEF";bool valid=true;
             for(const unsigned char* p=reinterpret_cast<const unsigned char*>(record->secret);*p;++p){
                 unsigned char c=*p;
@@ -288,6 +300,7 @@ void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixe
     if(!cache&&!read_tried&&trusted&&op==Op::Idle&&!saving&&!power_screen_locked()){read_tried=true;if(!start_read())info.status="Orbit cache unavailable";}
     info.today_frames=0;bool tomorrow_available=false;
     if(cache&&trusted){const auto tomorrow=following_day(day);for(size_t i=0;i<cache->h.bytes;i+=frame_size){
+        if(!m10q_predictive_supported(cache->data[i+9]))continue;
         if(same_day(cache->data+i,day))++info.today_frames;
         else if(same_day(cache->data+i,tomorrow))tomorrow_available=true;
     }}
@@ -324,7 +337,7 @@ void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixe
     }
     while(offset<cache->h.bytes){
         const auto* p=cache->data+offset;unsigned gnss=p[9];uint64_t bit=uint64_t(1)<<(p[8]-1);
-        if(!same_day(p,day)||(seen[gnss]&bit)){offset+=frame_size;continue;}
+        if(!m10q_predictive_supported(gnss)||!same_day(p,day)||(seen[gnss]&bit)){offset+=frame_size;continue;}
         if(fresh&&observation.available.contains(gnss,p[8])){seen[gnss]|=bit;offset+=frame_size;++info.retained;continue;}
         auto result=gps_service_send_aid(p,frame_size);
         if(result==Send::Busy)return;
