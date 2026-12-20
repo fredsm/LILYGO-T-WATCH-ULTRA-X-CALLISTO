@@ -2,6 +2,8 @@
 #include "gps_manager.h"
 #include "tool_policy.h"
 #include "status_cache.h"
+#include "i2c_bus_manager.h"
+#include "gps_aiding.h"
 #include "event_manager.h"
 #include "radio_manager.h"
 #include "storage_manager.h"
@@ -49,6 +51,49 @@ bool valid_date(const struct tm& t){
     return seconds!=-1&&copy.tm_year==t.tm_year&&copy.tm_mon==t.tm_mon&&copy.tm_mday==t.tm_mday;
 }
 time_t epoch(struct tm t){t.tm_isdst=0;return mktime(&t);}
+// NVS has its own CRC. Version and source are encoded in the tag.
+struct TrustAnchor { uint32_t tag=0, utc=0; };
+static_assert(sizeof(TrustAnchor)==8,"Compact UTC trust record");
+constexpr uint32_t trust_tag=0x54494d10;
+TrustAnchor anchor;
+bool anchor_restored=false, anchor_saved=false, rtc_sampled=false, rtc_attempted=false;
+uint32_t rtc_at=0, rtc_epoch=0, rtc_attempt_at=0;
+bool valid_anchor(const TrustAnchor& a){
+    return (a.tag==trust_tag+unsigned(TimeSource::Gps)||a.tag==trust_tag+unsigned(TimeSource::Ntp))&&
+        a.utc>=1577836800u&&a.utc<2871763200u;
+}
+bool clear_anchor(){
+    anchor=TrustAnchor{};anchor_saved=false;rtc_sampled=false;rtc_attempted=false;
+    Preferences p;if(!p.begin("date_time",false))return false;
+    const bool ok=!p.isKey("aid-time")||p.remove("aid-time");p.end();return ok;
+}
+void load_anchor(){
+    anchor=TrustAnchor{};rtc_sampled=false;rtc_attempted=false;anchor_restored=false;anchor_saved=false;
+    Preferences p;if(!p.begin("date_time",true))return;
+    TrustAnchor a;
+    const bool ok=p.getBytesLength("aid-time")==sizeof(a)&&p.getBytes("aid-time",&a,sizeof(a))==sizeof(a);
+    p.end();if(ok&&valid_anchor(a)){anchor=a;anchor_restored=true;anchor_saved=true;}
+}
+// Read actual hardware, not the extrapolated status cache. No I2C retry loop.
+enum class RtcCheck { Ok, Unavailable, Invalid };
+RtcCheck read_rtc(uint32_t& result){
+    if(!ui_task_is_owner()||!i2c_bus_ready(0x51))return RtcCheck::Unavailable;
+    const auto failures=i2c_bus_failures();
+    const bool integrity=instance.rtc.isClockIntegrityGuaranteed(), running=instance.rtc.isRunning();
+    struct tm t{};instance.rtc.getDateTime(&t);
+    if(i2c_bus_failures()!=failures)return RtcCheck::Unavailable;
+    if(!integrity||!running||!valid_date(t))return RtcCheck::Invalid;
+    result=uint32_t(epoch(t));return RtcCheck::Ok;
+}
+void establish_anchor(const struct tm& t,TimeSource source){
+    rtc_sampled=false;rtc_attempted=false;anchor_restored=false;anchor_saved=false;
+    const uint32_t stamp=uint32_t(epoch(t));uint32_t read=0;
+    if(read_rtc(read)!=RtcCheck::Ok||read<stamp||read-stamp>2){clear_anchor();return;}
+    anchor.tag=trust_tag+unsigned(source);anchor.utc=stamp;
+    rtc_epoch=read;rtc_at=millis();rtc_sampled=true;
+    Preferences p;
+    if(p.begin("date_time",false)){anchor_saved=p.putBytes("aid-time",&anchor,sizeof(anchor))==sizeof(anchor);p.end();}
+}
 void utc_breakdown(time_t stamp,struct tm& utc){
 #ifdef _WIN32
     gmtime_s(&utc,&stamp);
@@ -95,6 +140,7 @@ void cancel(){
 void apply_utc(const struct tm& t,TimeSource source){
     instance.rtc.setDateTime(t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec);
     instance.rtc.hwClockRead();status_cache_sample_clock();
+    if(source==TimeSource::Gps||source==TimeSource::Ntp)establish_anchor(t,source);
 #ifndef TWATCH_SIMULATOR
     struct timeval tv={epoch(t),0};settimeofday(&tv,nullptr); // TLS and other UTC consumers
 #endif
@@ -164,6 +210,7 @@ void timezone_load_on_boot(){
         }
         persist(cfg);
     }
+    load_anchor();
     publish_zone();loaded=true;cancel();synced=false;attempted=false;attempt_ok=false;previous_wifi=false;previous_gps=false;status="Not synchronized";
 #ifndef TWATCH_SIMULATOR
     // Seed the system UTC clock from the battery-backed RTC even offline.
@@ -245,7 +292,10 @@ bool timezone_set_manual(const struct tm& local,const DateTimeConfig& settings){
         time_t stamp=t-offset*60;utc_breakdown(stamp,utc);
         if(timezone_offset_minutes(c,utc)==offset){matched=true;break;}
     }
-    if(!matched||!valid_date(utc)||!timezone_save(c))return false;
+    if(!matched||!valid_date(utc))return false;
+    // Do not alter hardware time while a stale trusted anchor could survive reboot.
+    if(!clear_anchor()){status="Could not clear trusted UTC";return false;}
+    if(!timezone_save(c))return false;
     apply_utc(utc,TimeSource::Manual);return true;
 }
 void timezone_gps_fix(const struct tm& utc,double lat,double lon){
@@ -328,6 +378,31 @@ const char* timezone_status(){
     return status;
 }
 bool timezone_last_sync(struct tm* utc,TimeSource* source){if(!synced)return false;if(utc)*utc=last_utc;if(source)*source=last_source;return true;}
+bool timezone_gps_time(GpsAidTime& out){
+    out=GpsAidTime{};
+    if(!valid_anchor(anchor)||!ui_task_is_owner())return false;
+    const uint32_t now=millis();
+    if(!rtc_sampled||uint32_t(now-rtc_at)>=30000){
+        if(rtc_attempted&&uint32_t(now-rtc_attempt_at)<1000)return false;
+        rtc_attempted=true;rtc_attempt_at=now;
+        uint32_t read=0;const auto check=read_rtc(read);
+        if(check==RtcCheck::Unavailable)return false;
+        const uint32_t elapsed=uint32_t(now-rtc_at)/1000;
+        const int64_t delta=int64_t(read)-rtc_epoch-elapsed;
+        // Allow rounding and conservative oscillator drift, reject clock jumps.
+        if(check==RtcCheck::Invalid||read<anchor.utc||
+           (rtc_sampled&&(delta>5+int64_t(elapsed)/10000||delta< -5-int64_t(elapsed)/10000))){
+            clear_anchor();return false;
+        }
+        rtc_epoch=read;rtc_at=now;rtc_sampled=true;
+    }
+    out.epoch=int64_t(rtc_epoch)+uint32_t(now-rtc_at)/1000;
+    const int64_t age=out.epoch-anchor.utc;
+    if(age<0||age>gps_aiding::max_time_age){clear_anchor();return false;}
+    out.age=uint32_t(age);out.uncertainty=gps_aiding::time_uncertainty(int32_t(age));
+    out.source=TimeSource(anchor.tag-trust_tag);out.restored=anchor_restored;out.persisted=anchor_saved;
+    utc_breakdown(time_t(out.epoch),out.utc);return true;
+}
 bool timezone_running(){return running.load()||gps_waiting||requested;}
 
 int32_t timezone_last_sync_age_seconds(){

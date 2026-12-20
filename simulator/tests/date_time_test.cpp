@@ -29,6 +29,7 @@ int main(){
     lv_display_set_flush_cb(d,[](lv_display_t* d,const lv_area_t*,uint8_t*){lv_display_flush_ready(d);});
     auto* home=sim::create_clock();sim::initialize_screens(home);
     CHECK(timezone_config().source==TimeSource::Gps);
+    GpsAidTime trusted;CHECK(!timezone_gps_time(trusted));
     WiFi.begin("SIM");timezone_bg_tick();CHECK(!timezone_last_sync(nullptr,nullptr)); // no default internet time request
     WiFi.disconnect();timezone_bg_tick();
     DateTimeConfig c=timezone_config();c.zone=TimeZoneMode::Eastern;c.daylight=true;
@@ -57,6 +58,9 @@ int main(){
     WiFi.disconnect();CHECK(!timezone_sync_now());
     WiFi.begin("SIM");timezone_bg_tick();CHECK(!timezone_last_sync(nullptr,nullptr)); // manual interval
     CHECK(timezone_sync_now());timezone_bg_tick();TimeSource s;CHECK(timezone_last_sync(&utc,&s)&&s==TimeSource::Ntp);
+    CHECK(timezone_gps_time(trusted)&&trusted.source==TimeSource::Ntp&&!trusted.restored&&trusted.persisted);
+    timezone_load_on_boot();CHECK(!timezone_last_sync(nullptr,nullptr));
+    CHECK(timezone_gps_time(trusted)&&trusted.source==TimeSource::Ntp&&trusted.restored);
     c=timezone_config();c.interval=TimeInterval::OnConnection;CHECK(timezone_save(c));timezone_load_on_boot();
     timezone_bg_tick();CHECK(timezone_last_sync(nullptr,&s)&&s==TimeSource::Ntp);
     c.interval=TimeInterval::Hourly;CHECK(timezone_save(c));timezone_load_on_boot();timezone_bg_tick();
@@ -114,6 +118,19 @@ int main(){
     CHECK(date_time_screen_back()&&settings_screen_is_active());
     CHECK(tool_catalog_open(ToolId::DateTime)&&date_time_screen_is_active());
     CHECK(date_time_screen_back());
+    // GPS-derived UTC survives reboot, but an oscillator-stop flag or a
+    // manual time edit cannot be used for MGA assistance.
+    timezone_load_on_boot();CHECK(timezone_gps_time(trusted)&&trusted.source==TimeSource::Gps&&trusted.restored);
+    instance.rtc.integrity=false;timezone_load_on_boot();CHECK(!timezone_gps_time(trusted));
+    instance.rtc.integrity=true;timezone_load_on_boot();CHECK(!timezone_gps_time(trusted));
+    c=timezone_config();c.source=TimeSource::Ntp;c.interval=TimeInterval::Manual;CHECK(timezone_save(c));
+    CHECK(timezone_sync_now());timezone_bg_tick();CHECK(timezone_gps_time(trusted));
+    const auto saved_base=instance.rtc.base;
+    instance.rtc.base+=31*86400;timezone_load_on_boot();CHECK(!timezone_gps_time(trusted));
+    instance.rtc.base=saved_base;timezone_load_on_boot();CHECK(!timezone_gps_time(trusted));
+    CHECK(timezone_sync_now());timezone_bg_tick();CHECK(timezone_gps_time(trusted));
+    CHECK(timezone_set_manual(date(2026,12,5,14),c));
+    timezone_load_on_boot();CHECK(!timezone_gps_time(trusted));
     std::puts("Date & Time settings, DST, manual UTC, NTP fixture and GPS ownership passed");
     return 0;
 }

@@ -374,6 +374,8 @@ Streaming RTE1 verification removes a full route allocation during save. Session
 Live snapshots include receiver GGA quality, GSA dimension, HDOP and GST horizontal standard deviation when available. Fix metadata expires after five seconds; visible-satellite diagnostics retain their independent ten-second window. Explicit no-fix and invalid coordinates are rejected by freshness checks. Navigation uses a fresh position and at least four used satellites; weak fixes remain usable under this existing navigation policy, while history requires acceptable HDOP and no known 2D fix. Weather deliberately accepts fresh coordinates without requiring a satellite count. Quality labels are informational, not an accuracy guarantee. TTFF denotes the first receiver GGA fix in the session, not necessarily the first navigation-ready fix. Firmware and hardware validation remain required.
 
 ## GPS-F6 receiver assistance (experimental)
+
+Historical initial implementation; the later AGA and OFA sections supersede its eligibility/transport limits.
 The Ultra documentation identifies u-blox MIA-M10Q. Pinned LilyGoLib b3df890 maps main GNSS power to BLDO1 and backup to LDO1/VRTC; POWER_GPS toggles BLDO1, not the backup rail. Actual backup retention across sleep/shutdown requires measurement. GPS Details offers Offline aid, enabled by default unless the user saved Off. On a new powered session, after one second and with an owner, the manager attempts one bounded MGA-INI UTC frame only for the model identified by LilyGoLib, using a GPS/NTP sync no older than six hours and 30 s uncertainty. It optionally sends a position hint from enabled GPS history no older than 15 minutes with a conservative uncertainty estimate of 1 km plus 100 m per second of age. If synchronized UTC or UART capacity is unavailable before transmission, the manager checks again at one-second intervals during the first ten seconds. It never repeats a partially sent frame. No network, reset, config writes or additional lease. UART sends are unconfirmed, not evidence of receiver acceptance. No host ephemeris export/import or online orbit download yet. Compare first fix and navigation-ready time over at least five trials each: retained session, short main-rail off, long off, aid off/on, same sky view. Never call a rail cycle a cold start without verifying backup data loss. Check OFF, lock and deep sleep; compare current draw and fix quality. References: LilyGoLib b3df890 src/GPS.cpp and src/LilyGoWatchUltra.cpp; u-blox M10 SPG interface description UBX-MGA-INI; MIA-M10Q integration manual UBX-21028173.
 
 ## AGA-A / AGA-B: bounded receiver assistance transport
@@ -394,10 +396,8 @@ stops this attempt; a partially transmitted frame is never replayed.
 The position hint gets independent UART admission retries. Each ACK wait
 is at most two seconds and the entire startup attempt is capped at 15s;
 fix acquisition continues in parallel. GPS Off/session end cancels the
-transaction. Time still requires a GPS/NTP sync in this boot, now within
-24 hours, with a conservative uncertainty increasing from 30s by 1s per
-1000s elapsed; stale or manual time is not sent. Position still requires
-opted-in history and an age below 15 minutes. GPS Details separates receiver
+transaction. The current time and position eligibility policies are in OFA-A–C below;
+manual time is not sent and saved position requires opted-in history. GPS Details separates receiver
 TTFF and time to first navigation-ready fix (one-second sampling).
 
 References: u-blox M10 SPG 5.10 interface description UBX-21035062,
@@ -559,7 +559,7 @@ Providers:
   API record with user 'gps-aga-chipcode', detail
   'https://assistnow.services.u-blox.com', and the registered base64 chipcode in
   the secret field. Grant GPS access to that record and enter its reference.
-  The watch requests uporb_3 for GPS/Galileo/GLONASS. The expanded request URL
+  The watch requests uporb_3 for GPS/Galileo/BeiDou/GLONASS. The expanded request URL
   exists only in the HTTPS worker; no coordinates are included. This requires
   a valid provider registration and compatible service entitlement.
 - Custom HTTPS provider / Conflux: GET endpoint returns raw complete UBX
@@ -571,7 +571,7 @@ Providers:
 The cache is independent of Maps and stored in /GPS/orbit.ano, with a staged
 file and a previous committed copy for interrupted-write recovery. It is
 provider-bound, length/checksum checked and restricted to complete 84-byte
-MGA-ANO frames for GPS, Galileo and GLONASS. Maximum response is 32,760 bytes;
+MGA-ANO frames for GPS, Galileo, BeiDou and GLONASS. Maximum response is 42 KiB;
 large buffers are allocated in PSRAM only. Cache reads and writes use owned,
 generation-checked SD jobs. An unsuccessful refresh does not replace the old
 cache. With no SD, downloaded data is usable only within an active GPS session.
@@ -579,8 +579,8 @@ The cache stores public predictive orbits, never a receiver database or
 personal coordinates. A checksum detects corruption, not malicious forgery;
 provider origin and SD contents must be trusted.
 
-Injection requires the existing AGA-B accepted UTC assistance and synchronized
-GPS/NTP time in the current boot (within 24 hours). Only matching UTC-day frames
+Injection requires the existing AGA-B accepted UTC assistance and trusted
+GPS/NTP RTC time (see OFA-A–C below). Only matching UTC-day frames
 are sent, once per satellite, one outstanding ACK at a time. Stop on missing or
 negative ACK, fix, GPS release, power saving, lock or 60-second session window.
 A successful automatic refresh retries no sooner than six hours; failures
@@ -589,11 +589,9 @@ cache contains current-day data. A normal cold boot without trusted UTC may
 require NTP or a GPS fix before internet or cached assistance can be used.
 The cache may be saved even if no GPS consumer is active, using manual refresh.
 
-AGA-H is not enabled: DBD frame-validation groundwork is present, but capture,
-encrypted persistence and restore require verified SEC-UNIQID/firmware identity,
-complete database ACK/count validation, Vault authorization and real hardware
-proof. Never feed DBD from an Internet endpoint or copy one receiver's database
-to another. No DBD command is sent by these changes.
+AGA-H originally provided only DBD frame-validation groundwork. OFA-D-F below
+adds the guarded receiver-private backup and restore path. Never feed DBD from
+an Internet endpoint or copy one receiver database to another.
 
 Hardware validation (AGA-I, pending):
 1. Confirm default-off behaviour, GPS radio Auto/On/Off and no SD boot scan.
@@ -758,3 +756,193 @@ location > Car > Cancel/Back, waypoint group/session/name > Back, Save Place
 > Cancel, Maps Menu > Layers/Settings/Destination/Route/Manager > Back,
 including lock/wake and saved profile changes. Confirm unsaved drafts are
 discarded and successful actions still return to the viewport.
+
+### OFA-A–C: offline first-fix foundation
+
+GPS/NTP clock updates establish an eight-byte UTC/source anchor in internal
+NVS after verifying the PCF85063 RTC readback. GPS assistance and daily
+provider prediction selection share the trusted RTC clock. The ordinary Date
+& Time source, local offset, and this-boot synchronization UI remain separate.
+On reboot the anchor is eligible only when RTC integrity/running state and
+calendar are valid and age is at most 30 days. Uncertainty is five seconds
+plus 100 ppm of elapsed age (rounded up). A clock jump, oscillator failure,
+expired anchor, or manual clock setting invalidates assistance trust. Failed
+I2C reads suspend assistance; normal acquisition remains available. Active
+trust is sampled at most every 30 seconds (failed samples may retry after one
+second), not at each GPS tick. Manual clock writes require removal of the
+old anchor first; otherwise the edit reports failure rather than creating a
+misleading trusted clock. Daily provider selection skips uncertain midnight
+boundaries. Existing firmware installations acquire an anchor on their next
+successful GPS/NTP clock sync.
+
+The existing last-known location checkpoint is only a coarse acquisition
+hint. Its eligibility has a 24-hour absolute ceiling, a 1 km minimum initial
+position error, a 300 m/s unknown-travel allowance (including clock
+uncertainty), and a 3,000 km uncertainty ceiling. Reject rather than clamp
+positions beyond that ceiling; without movement evidence this effectively
+limits reuse to about 2 h 46 min. External GPS keeps its existing freshness
+and accuracy checks. These estimates are policy allowances, not guaranteed
+bounds or replacements for measured fixes. No new location history, SD
+writes, or change to navigation/Maps acceptance is involved.
+
+The existing UART parser reads MON-VER and SEC-UNIQID v2 using bounded,
+read-only polls during the first 15 seconds of an eligible M10 receiver
+session. A firmware/hardware fingerprint and six-byte chip ID are held in
+RAM. The GPS Details registration section described below displays the live
+identity on demand; no automatic external transmission occurs. On a normal
+receiver stop, the freshest observed autonomous-orbit satellite bitset is
+saved as a compact (at most 56-byte) identity-bound NVS checkpoint when
+changed. GPS Details displays verified/partial/unverified identity, usable
+orbit count, startup count (first observation within 15 seconds), previous
+checkpoint count, intersection only when live identity matches, and trusted
+UTC age/uncertainty. A boot checkpoint is marked as such; write failure leaves
+RAM evidence available. Overlap is evidence only, not proof that orbit
+predictions survived shutdown (the receiver can learn new data). The
+checkpoint is not the receiver orbit database.
+
+No tasks, libraries, stack allocation changes, or new radio leases were
+added. Receiver database capture/restore, its age/compatibility policy and
+SD backup remain subsequent OFA work. No receiver reset or flash configuration
+writes are introduced. Validate on hardware with a successful initial GPS
+clock sync, GPS off/on, reboot and full shutdown, and compare startup orbit
+counts and time/position ACKs against the first navigation-ready time.
+
+
+### OFA-D-F: receiver database backup and restore
+
+The receiver remains responsible for autonomous orbit generation, validity
+and battery-backed RAM retention. The watch does not calculate or modify
+the orbit records. UBX-MGA-DBD snapshots are opaque, receiver-private data;
+Internet MGA-ANO assistance remains a separate cache and injection path.
+
+To opt in, create a Vault encryption key, grant it to GPS, and assign it to
+the **GPS receiver backup** protected dataset. Enable both Offline aid and
+Orbit prediction and start a new physical GPS session. A fully locked Vault,
+missing key, missing SD, USB storage ownership, denied grant, or unverified
+receiver disables the SD backup path without preventing ordinary acquisition.
+Permitted Lock can use an explicitly granted key.
+
+Capture is attempted only during an existing awake receiver session, after
+at least 60 seconds, a live fix and a recent idle autonomous-orbit report
+with usable satellites. Each DBD frame is checked, and the receiver's final
+ACK must confirm the entire received message count. Incomplete, oversized or
+rejected dumps are not saved. A failed capture is not repeatedly retried in
+the same session. Successful saves are spaced at least 30 minutes apart.
+There is no new GPS lease, shutdown delay, task, or forced wake.
+
+The existing storage worker saves authenticated encrypted snapshots to
+`/GPS/receiver-a.dbd` and `/GPS/receiver-b.dbd`. It reads both slots, writes
+the inactive slot, and authenticates the result before reporting success.
+The previous usable snapshot is preserved during an interrupted write. Read
+uses the newest eligible authenticated slot, or the older valid one if
+necessary. Media generation, Vault session/grants and key policy changes
+invalidate pending work. There is no plaintext SD fallback. The bounded dump
+is 48 KiB plus a 64-byte header; optional buffers use PSRAM, with at most two
+such buffers present during a save. Queue payloads are cleared when released.
+
+Restore requires matching verified physical chip ID and firmware, trusted UTC,
+and a successful receiver time-aid ACK. The host allows a maximum snapshot
+age of 72 hours including both clock uncertainty estimates; this is a
+conservative restore policy, not a promise that every orbit is valid for 72
+hours. The receiver independently assesses its records. Skip restore if the
+receiver already reports the saved satellite coverage, a fix arrives, the
+storage read exceeds five seconds, or the 60-second startup window closes.
+Send one validated DBD frame at a time, require its ACK, and stop on failure.
+GPS Details shows the current backup/restore outcome. Hardware TTFF and
+receiver ACK verification remain necessary before treating this as proven.
+
+
+### AssistNow device registration export
+
+GPS Details exposes live, checksum-verified MON-VER software and hardware
+strings, optional FWVER, PROTVER and MOD extensions, and SEC-UNIQID v2 chip ID
+in hexadecimal. Missing information is shown as unavailable; no guessed
+versions are used. The original two UBX response frames are retained in RAM
+for the active physical receiver session. Identity backup/checkpoint layout
+is unchanged.
+
+With internal GPS active, Offline aid and Orbit prediction enabled, and SD
+mounted, select Export AssistNow registration. The existing SD worker writes
+/gps-assistnow-registration.json with the exact two full hexadecimal UBX
+messages and a YOUR_ZTP_TOKEN placeholder. Replace the placeholder on the
+computer, not on the watch, and submit to the official Thingstream ZTP API.
+This explicit export contains the receiver identifier, not location history
+or any actual provisioning token. Do not share the file publicly. Delete it
+when no longer necessary. No automatic network request or on-device ZTP
+credential handling is added here.
+
+
+### OFA-G-I: internet predictions, coordination and diagnostic evidence
+
+The registered Chipcode uses the existing GPS-scoped Vault API record
+(user: gps-aga-chipcode, detail: https://assistnow.services.u-blox.com).
+The direct HTTPS request asks for uporb_3 and gps,gal,bds,glo. Almanac,
+Live Orbits and arbitrary receiver commands are intentionally not requested:
+the cache accepts only complete, valid UBX-MGA-ANO records. A custom HTTPS
+provider continues to use the same dated format. The maximum cache is 42 KiB
+in optional PSRAM (three days for the four supported constellations,
+including BeiDou SVs 1-63). Only today's dated records are transmitted; UTC
+uncertainty crossing midnight prevents selection. Cached data is retained
+over offline sessions. Loading checks an eligible previous or validated
+staged replacement if the primary is stale or damaged.
+
+Direct u-blox requests are conservatively limited to two admissions each
+trusted UTC day, including manual requests and ambiguous network failures.
+A compact NVS reservation survives reboots and cannot reopen an earlier
+quota on a clock rollback. The reservation is made on the existing worker
+immediately before the HTTPS request, after local network/Vault checks.
+An unavailable quota store prevents direct requests, not normal GPS.
+Automatic refresh is opportunistic (connected Wi-Fi, active GPS, awake),
+uses a six-hour retry interval for the vendor and can refresh on the last
+cached day. Custom providers keep the existing 15-minute failure retry.
+No credential, query-expanded URL, or position is logged or exported.
+
+Offline aid is the master gate for database restore and predictive orbit
+injection; disabling it cancels transactions and clears time-aid ACK
+eligibility. Explicit internet downloads remain available independently.
+Orbit prediction controls native AssistNow Autonomous and the receiver
+database backup; the internet switch controls the provider cache. They
+share one acknowledged UART transport. Database restoration has priority,
+then NAV-ORB is requested and given at most two seconds to report updated
+coverage. The provider skips satellites with fresh, known usable predicted
+or autonomous orbits or sufficiently current ephemeris. Unknown or expired
+records do not suppress injection. No extra radio leases, sleep overrides or
+receiver resets are used; the physical startup window remains 60 seconds.
+Natural navigation-ready fixes stop injection immediately. A 512-byte TX
+ring is admitted only with the active GPS UART because the pinned ESP32-S3
+driver otherwise exposes only its 128-byte FIFO, smaller than a DBD frame.
+
+GPS Details now reports separate time and position aids, sent uncertainty,
+position age, authenticated backup age at read, receiver database frame
+counts, current-day internet cache count, accepted, retained, rejected and
+unconfirmed messages. These values are diagnostic evidence, not proof of a
+particular TTFF improvement. The same exclusive UART parser is reused in
+the one-time UI fallback, avoiding a duplicated raw-registration buffer.
+
+### OFA-J: hardware validation checklist
+
+Run firmware build and simulator CI on the combined OFA batch; inspect the
+linked memory report (no baseline or budget changes). Flash on the watch
+only after successful build. No guarantee of TTFF is asserted before
+hardware measurements. Record GPS Details and the assistance outcomes.
+
+1. With a clear sky, establish a trusted RTC and record a baseline with
+   Offline aid, Orbit prediction and Internet GPS Assistance disabled.
+2. Enable Offline aid alone, cycle GPS, and verify time/position ACKs, age
+   and uncertainty. A manual RTC change must remove trust until GPS/NTP sync.
+3. Enable Orbit prediction and keep GPS active/awake long enough to collect
+   usable autonomous orbits. Configure the GPS backup Vault key and verify
+   encrypted SD backup. Cycle GPS, reboot, and test overnight power-off.
+   Compare initial coverage, backup eligibility and DBD ACK counts.
+4. Register the receiver with the exported UBX frames; configure the
+   Chipcode in Vault. Download once, inspect provider status and cache, then
+   cycle GPS with Wi-Fi off. Compare retained, accepted and rejected frames.
+   Confirm quota persists across reboot and the third direct request is
+   refused. Verify no current-day injection near an uncertain UTC boundary.
+5. Exercise denied grant, full Vault lock, missing/ejected SD, corrupt
+   backup/cache, stale RTC, radio OFF, and interrupted transfer. Ordinary
+   acquisition must remain possible without restart or quarantine.
+6. Repeat outdoor walking/driving (passenger testing) with Maps and Track
+   Logger. Compare first navigation-ready time; record UI stack headroom,
+   internal RAM and PSRAM. Verify normal navigation and tracker recording
+   are unchanged. Compare repeated trials, not a single TTFF observation.

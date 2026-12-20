@@ -34,6 +34,8 @@ struct Cache {Header h;uint8_t data[max_bytes];};
 Config cfg;
 bool loaded=false,session=false,read_tried=false,attempted=false,waiting=false,finished=false,auto_job=false;
 bool refresh_tried=false;
+bool coverage_probe=false;
+uint32_t probe_at=0;
 uint32_t last_refresh=0,refresh_delay=0,session_at=0,sent_at=0,next_at=0,media=0;
 size_t offset=0;
 uint64_t seen[7]{};
@@ -45,8 +47,13 @@ Op op=Op::Idle;
 std::atomic<bool> done{false},success{false},cancelled{false};
 uint32_t provider=0;
 uint32_t epoch=0;
+uint32_t auth_grant=0;
+std::atomic<uint32_t> quota_record{0};
 tm download_day{};
+tm read_day{};
+bool read_day_valid=false;
 const char* worker_status="Download failed";
+bool auth_current(){return maps::map_auth_current(cfg.auth,epoch)&&(!maps::map_auth_active(cfg.auth)||vault::grant_revision()==auth_grant);}
 bool valid_config(const Config& c){
     if(c.version!=1||c.enabled>1||c.automatic>1||!memchr(c.url,0,sizeof(c.url))||!maps::valid_map_auth(c.auth))return false;
     if(!c.url[0])return !c.enabled&&!maps::map_auth_active(c.auth);
@@ -58,13 +65,19 @@ bool valid_config(const Config& c){
 uint32_t fingerprint(const Config& c){return checksum(c.auth.reference,strlen(c.auth.reference),checksum(c.url,strlen(c.url)));}
 void load(){
     if(loaded)return;loaded=true;Preferences p;
-    if(p.begin("gps-aga",true)){Config candidate;if(p.getBytesLength("provider")==sizeof(candidate)&&p.getBytes("provider",&candidate,sizeof(candidate))==sizeof(candidate)&&valid_config(candidate))cfg=candidate;p.end();}
+    if(p.begin("gps-aga",true)){Config candidate;if(p.getBytesLength("provider")==sizeof(candidate)&&p.getBytes("provider",&candidate,sizeof(candidate))==sizeof(candidate)&&valid_config(candidate))cfg=candidate;
+        quota_record=p.isKey("quota")?p.getUInt("quota",UINT32_MAX):0;p.end();}
     provider=fingerprint(cfg);info.status=cfg.enabled?"No cache checked":"Disabled";
 }
-bool utc(tm& t){
-    TimeSource source;const auto age=timezone_last_sync_age_seconds();
-    if(!timezone_last_sync(nullptr,&source)||!gps_aiding::recent_sync(age,source==TimeSource::Gps||source==TimeSource::Ntp))return false;
-    time_t now=time(nullptr);return gmtime_r(&now,&t)&&t.tm_year>=120&&t.tm_year<=199;
+bool utc(tm& t,unsigned extra_margin=0){
+    GpsAidTime trusted;
+    if(!timezone_gps_time(trusted))return false;
+    // Daily prediction records: don't assert the UTC day if the RTC's
+    // uncertainty extends across midnight.
+    const auto& u=trusted.utc;
+    const unsigned second=u.tm_hour*3600u+u.tm_min*60u+u.tm_sec;
+    if(second<trusted.uncertainty||second+trusted.uncertainty+extra_margin>=86400)return false;
+    t=u;return true;
 }
 Cache* allocate(){return static_cast<Cache*>(storage_allocate(sizeof(Cache)));}
 void release(Cache*& c){std::free(c);c=nullptr;}
@@ -78,7 +91,12 @@ bool read_work(const char*,const void*,size_t){
     crash_mark(CrashLane::Storage,"tool:gps/status","GPS assistance","Read orbit cache");
     StorageAccess access;if(!access)return false;
     staging=allocate();if(!staging)return false;
-    return read_file(path,*staging)||read_file(old,*staging);
+    const bool primary=read_file(path,*staging);
+    if(primary&&(!read_day_valid||validate(staging->data,staging->h.bytes,&read_day)))return true;
+    // A valid but expired primary must not hide an eligible previous cache.
+    if(read_file(old,*staging)&&(!read_day_valid||validate(staging->data,staging->h.bytes,&read_day)))return true;
+    if(read_file(part,*staging)&&(!read_day_valid||validate(staging->data,staging->h.bytes,&read_day)))return true;
+    return (primary&&read_file(path,*staging))||read_file(old,*staging)||read_file(part,*staging);
 }
 bool write_work(const char*,const void* data,size_t n){
     crash_mark(CrashLane::Storage,"tool:gps/status","GPS assistance","Write orbit cache");
@@ -110,6 +128,7 @@ bool submit(Op kind,void* data,size_t bytes,StorageJobFn fn){
     return true;
 }
 bool start_read(){
+    read_day_valid=utc(read_day);
     auto* token=storage_allocate(1);if(!token)return false;
     if(!submit(Op::Read,token,1,read_work))return false;
     info.status="Reading orbit cache";return true;
@@ -122,17 +141,17 @@ bool start_write(){
 #ifndef TWATCH_SIMULATOR
 // The registered chipcode stays in Vault; only the HTTPS request contains it.
 // Never pass the expanded URL to our network audit or diagnostic records.
-constexpr size_t vendor_request_capacity=1800;
+constexpr size_t vendor_request_capacity=256;
 char* vendor_request(){
     auto* mem=storage_allocate(sizeof(vault::Record));if(!mem)return nullptr;
     auto* record=new(mem) vault::Record{};
     char* url=nullptr;
-    if(vault::get(ToolId::Gps,cfg.auth.reference,*record)==vault::Result::Ok&&maps::map_auth_current(cfg.auth,epoch)&&record->kind==vault::Kind::Api&&
+    if(vault::get(ToolId::Gps,cfg.auth.reference,*record)==vault::Result::Ok&&auth_current()&&record->kind==vault::Kind::Api&&
        memchr(record->user,0,sizeof(record->user))&&memchr(record->detail,0,sizeof(record->detail))&&memchr(record->secret,0,sizeof(record->secret))&&
-       !strcmp(record->user,"gps-aga-chipcode")&&!strcmp(record->detail,vendor_origin)&&record->secret[0]){
+       !strcmp(record->user,"gps-aga-chipcode")&&!strcmp(record->detail,vendor_origin)&&chipcode_valid(record->secret)){
         url=static_cast<char*>(storage_allocate(vendor_request_capacity));
         if(url){
-            size_t n=snprintf(url,vendor_request_capacity,"%s?data=uporb_3&gnss=gps,gal,glo&chipcode=",vendor_url);
+            size_t n=snprintf(url,vendor_request_capacity,"%s?data=uporb_3&gnss=gps,gal,bds,glo&chipcode=",vendor_url);
             const char hex[]="0123456789ABCDEF";bool valid=true;
             for(const unsigned char* p=reinterpret_cast<const unsigned char*>(record->secret);*p;++p){
                 unsigned char c=*p;
@@ -146,6 +165,18 @@ char* vendor_request(){
     encryption::clear(record,sizeof(*record));std::free(record);return url;
 }
 struct Headers{bool encoded=false;};
+bool reserve_request(){
+    // Persist only just before an HTTPS attempt, after verifying Vault and
+    // local network admission. No HTTP request if the reservation fails.
+    Preferences quota;uint32_t next=0;
+    if(!quota.begin("gps-aga",false)){worker_status="Provider quota storage unavailable";return false;}
+    const auto prior=quota.isKey("quota")?quota.getUInt("quota",UINT32_MAX):0;
+    const bool allowed=reserve_daily(prior,download_day,next);
+    const bool saved=allowed&&quota.putUInt("quota",next)==sizeof(next);quota.end();
+    quota_record.store(saved?next:prior);
+    if(!saved){worker_status=allowed?"Provider quota storage unavailable":"Daily request limit (or clock rollback)";return false;}
+    return true;
+}
 esp_err_t header(esp_http_client_event_t* e){
     if(e->event_id==HTTP_EVENT_ON_HEADER&&e->header_key&&e->header_value&&!strcasecmp(e->header_key,"Content-Encoding")&&strcasecmp(e->header_value,"identity"))static_cast<Headers*>(e->user_data)->encoded=true;
     return ESP_OK;
@@ -154,7 +185,7 @@ void worker(void*){
     tw_memory::stack_enter(MemoryOwner::GpsAssist,stack_size);
     WifiTemporaryLease wifi;esp_http_client_handle_t client=nullptr;Headers headers;bool ok=false;char* vendor=nullptr;
     const uint32_t start=millis();
-    auto live=[&](){return !cancelled.load()&&network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended&&!power_shutting_down()&&maps::map_auth_current(cfg.auth,epoch)&&uint32_t(millis()-start)<30000;};
+    auto live=[&](){return !cancelled.load()&&network_access_enabled()&&radio_mode_allows(RadioKind::Wifi)&&!radio_manager_stats().suspended&&!power_shutting_down()&&tool_policy_enabled("GPS")&&recovery_operation_allowed(RecoveryOperation::GpsAssistance)&&auth_current()&&uint32_t(millis()-start)<30000;};
     do{
         if(!live()||(auto_job&&!wifi_manager_connected())){worker_status="Refresh cancelled";break;}
         if(wifi_manager_open_temporary(RadioJob::GpsAssist,wifi,auto_job)!=WifiTemporaryResult::Connected){worker_status="Wi-Fi unavailable";break;}
@@ -166,9 +197,12 @@ void worker(void*){
         if(!tls_configure_verified(http)){worker_status="TLS unavailable";break;}
         client=esp_http_client_init(&http);if(!client)break;
         uint32_t e=0;if((!direct&&(!maps::map_auth_apply_for(client,cfg.auth,cfg.url,e,ToolId::Gps,"gps-aga")||(maps::map_auth_active(cfg.auth)&&e!=epoch)))||!live()){worker_status="Vault access denied";break;}
-        if(esp_http_client_set_header(client,"Accept-Encoding","identity")!=ESP_OK||esp_http_client_set_header(client,"Accept","application/octet-stream")!=ESP_OK||esp_http_client_open(client,0)!=ESP_OK)break;
+        if(esp_http_client_set_header(client,"Accept-Encoding","identity")!=ESP_OK||esp_http_client_set_header(client,"Accept","application/octet-stream")!=ESP_OK||!live()||(direct&&!reserve_request())||!live()||esp_http_client_open(client,0)!=ESP_OK)break;
         int64_t length=esp_http_client_fetch_headers(client);bool chunked=esp_http_client_is_chunked_response(client);
-        if(esp_http_client_get_status_code(client)!=200||headers.encoded||(!chunked&&(length<=0||length>max_bytes))){worker_status="Provider response rejected";break;}
+        const int status=esp_http_client_get_status_code(client);
+        if(status!=200||headers.encoded||(!chunked&&(length<=0||length>max_bytes))){
+            worker_status=status==401||status==403?"Provider authentication/entitlement denied":status==429?"Provider request limit reached":"Provider response rejected";break;
+        }
         staging=allocate();if(!staging){worker_status="Orbit memory unavailable";break;}
         size_t used=0,cap=chunked?max_bytes:size_t(length);
         while(used<cap&&live()){
@@ -189,13 +223,15 @@ void worker(void*){
 bool start_download(bool automatic){
     if(!recovery_operation_allowed(RecoveryOperation::GpsAssistance)){info.status="Blocked by recovery";return false;}
     if(!cfg.enabled||op!=Op::Idle||!network_access_enabled()||!radio_mode_allows(RadioKind::Wifi)||radio_job_busy()||radio_session_active()!=RadioSession::None||power_shutting_down()||!tool_policy_enabled("GPS"))return false;
-    if(!utc(download_day)){info.status="Need synchronized UTC";return false;}
+    if(!utc(download_day,30)){info.status="Need trusted UTC away from day boundary";return false;}
     if(maps::map_auth_active(cfg.auth)&&vault::state()==vault::State::Locked){info.status="Unlock Vault for refresh";return false;}
     if(!tw_memory::optional_stack_ready(stack_size,!wifi_manager_powered())){info.status="Not enough task memory";return false;}
 #ifdef TWATCH_SIMULATOR
     (void)automatic;info.status="Provider download unavailable in simulator";return false;
 #else
-    epoch=vault::session_epoch();cancelled.store(false);done.store(false);op=Op::Download;auto_job=automatic;worker_status="Download failed";
+    uint32_t ignored=0;
+    if(!strcmp(cfg.url,vendor_url)&&!reserve_daily(quota_record.load(),download_day,ignored)){info.status="Daily request limit (or clock rollback)";return false;}
+    epoch=vault::session_epoch();auth_grant=vault::grant_revision();cancelled.store(false);done.store(false);op=Op::Download;auto_job=automatic;worker_status="Download failed";
     if(watch_tasks::start_background(worker,"gps_aga",stack_size,nullptr)!=pdPASS){op=Op::Idle;return false;}
     info.status="Downloading predictive orbits";return true;
 #endif
@@ -207,11 +243,11 @@ void collect(){
         if(ok&&media==storage_stats().media_generation){release(cache);cache=staging;staging=nullptr;info.status="Orbit cache loaded";}else info.status="No usable orbit cache";
     }else if(kind==Op::Download){
         tm day{};
-        if(ok&&!cancelled.load()&&maps::map_auth_current(cfg.auth,epoch)&&utc(day)&&validate(staging->data,staging->h.bytes,&day)){
+        if(ok&&!cancelled.load()&&auth_current()&&tool_policy_enabled("GPS")&&recovery_operation_allowed(RecoveryOperation::GpsAssistance)&&utc(day)&&validate(staging->data,staging->h.bytes,&day)){
             if(attempted)stop_injection();release(cache);cache=staging;staging=nullptr;offset=0;info.status="Orbit downloaded (RAM)";
             refresh_delay=6u*3600000;
             if(start_write())info.status="Saving orbit cache";
-        }else{info.status=worker_status;refresh_delay=15u*60000;}
+        }else{info.status=worker_status;refresh_delay=!strcmp(cfg.url,vendor_url)?6u*3600000:15u*60000;}
     }else info.status=ok&&media==storage_stats().media_generation?"Orbit cache saved":"Orbit cache not saved";
     release(staging);
 }
@@ -230,10 +266,15 @@ bool uart_busy(){return waiting;}
 void session_end(){
     stop_injection();session=false;read_tried=false;
     if(op==Op::Download&&auto_job)cancel();
-    release(cache);
+    release(cache);info.today_frames=0;
 }
-Stats stats(){load();auto s=info;s.busy=op!=Op::Idle;return s;}
-void tick(uint32_t now,bool owned,bool ready,bool fixed,bool saving){
+Stats stats(){load();auto s=info;s.busy=op!=Op::Idle;s.cache_bytes=cache?cache->h.bytes:0;
+    tm day{};const auto quota=quota_record.load();
+    if(!strcmp(cfg.url,vendor_url)&&utc(day)&&quota!=UINT32_MAX)s.requests_today=(quota>>2)==day_key(day)?int(quota&3):0;
+    else s.requests_today=-1;
+    return s;
+}
+void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixed,bool saving){
     if(!loaded){if(!owned)return;load();} if(!cfg.enabled&&op==Op::Idle)return;
     if(op==Op::Download&&(power_shutting_down()||!network_access_enabled()||!recovery_operation_allowed(RecoveryOperation::GpsAssistance)||(auto_job&&(!owned||saving||power_screen_off()||power_screen_locked()))))cancel();
     collect();
@@ -242,18 +283,26 @@ void tick(uint32_t now,bool owned,bool ready,bool fixed,bool saving){
         session_end();return;
     }
     if(!owned){if(session)session_end();else if(op==Op::Idle)release(cache);return;}
-    if(!session){session=true;session_at=now;attempted=false;finished=false;offset=0;memset(seen,0,sizeof(seen));info.accepted=info.rejected=0;info.injection="Waiting for time aid";}
+    if(!session){session=true;session_at=receiver_started;attempted=false;finished=false;coverage_probe=false;offset=0;memset(seen,0,sizeof(seen));info.accepted=info.rejected=info.unconfirmed=info.retained=0;info.injection="Waiting for time aid";}
     tm day{};bool trusted=utc(day);
-    if(!cache&&!read_tried&&op==Op::Idle&&!saving&&!power_screen_locked()){read_tried=true;if(!start_read())info.status="Orbit cache unavailable";}
-    bool usable=false;if(cache&&trusted){for(size_t i=0;i<cache->h.bytes;i+=frame_size)if(same_day(cache->data+i,day)){usable=true;break;}}
+    if(!cache&&!read_tried&&trusted&&op==Op::Idle&&!saving&&!power_screen_locked()){read_tried=true;if(!start_read())info.status="Orbit cache unavailable";}
+    info.today_frames=0;bool tomorrow_available=false;
+    if(cache&&trusted){const auto tomorrow=following_day(day);for(size_t i=0;i<cache->h.bytes;i+=frame_size){
+        if(same_day(cache->data+i,day))++info.today_frames;
+        else if(same_day(cache->data+i,tomorrow))tomorrow_available=true;
+    }}
+    const bool usable=info.today_frames!=0;
     if(!finished&&!waiting&&!attempted){
         if(!trusted)info.injection="Waiting for synchronized UTC";
         else if(!cache)info.injection="Waiting for orbit cache";
         else if(!usable)info.injection="No orbit data for current UTC day";
         else if(!ready)info.injection="Waiting for receiver time ACK";
     }
-    if(!usable&&cfg.automatic&&trusted&&op==Op::Idle&&!saving&&!power_screen_off()&&!power_screen_locked()&&wifi_manager_connected()&&(!refresh_tried||uint32_t(now-last_refresh)>=refresh_delay)){
-        refresh_tried=true;last_refresh=now;refresh_delay=15u*60000;start_download(true);
+    // A prefetch on the final cached day must not replace valid data while
+    // it is being injected for the first fix. Refresh after acquisition.
+    const bool needs_refresh=!usable||(fixed&&!strcmp(cfg.url,vendor_url)&&!tomorrow_available);
+    if(needs_refresh&&cfg.automatic&&trusted&&op==Op::Idle&&!saving&&!power_screen_off()&&!power_screen_locked()&&wifi_manager_connected()&&(!refresh_tried||uint32_t(now-last_refresh)>=refresh_delay)){
+        refresh_tried=true;last_refresh=now;refresh_delay=!strcmp(cfg.url,vendor_url)?6u*3600000:15u*60000;start_download(true);
     }
     if(fixed||uint32_t(now-session_at)>60000||saving||power_screen_locked()){if(!finished){stop_injection();info.injection=fixed?"Fix acquired":"Injection window closed";}return;}
     if(waiting&&(!ready||!usable)){stop_injection();info.injection="Orbit injection interrupted";return;}
@@ -263,19 +312,26 @@ void tick(uint32_t now,bool owned,bool ready,bool fixed,bool saving){
         auto ack=gps_service_aid_reply();
         if(ack.result==Result::None&&uint32_t(now-sent_at)<2000)return;
         gps_service_cancel_aid();waiting=false;
-        if(ack.result!=Result::Accepted){++info.rejected;stop_injection();info.injection="Orbit ACK missing or rejected";return;}
+        if(ack.result!=Result::Accepted){if(ack.result==Result::Rejected)++info.rejected;else ++info.unconfirmed;stop_injection();info.injection="Orbit ACK missing or rejected";return;}
         ++info.accepted;
     }
     if(attempted&&uint32_t(now-next_at)<50)return;
+    const auto observation=gps_service_observation();
+    const bool fresh=observation.coverage_valid&&uint32_t(now-observation.coverage_at)<15000;
+    if(!attempted&&!fresh){
+        if(!coverage_probe){coverage_probe=true;probe_at=now;if(!gps_service_poll_orbits(true))probe_at=now-2000;}
+        if(uint32_t(now-probe_at)<2000){info.injection="Checking receiver orbit coverage";return;}
+    }
     while(offset<cache->h.bytes){
         const auto* p=cache->data+offset;unsigned gnss=p[9];uint64_t bit=uint64_t(1)<<(p[8]-1);
         if(!same_day(p,day)||(seen[gnss]&bit)){offset+=frame_size;continue;}
+        if(fresh&&observation.available.contains(gnss,p[8])){seen[gnss]|=bit;offset+=frame_size;++info.retained;continue;}
         auto result=gps_service_send_aid(p,frame_size);
         if(result==Send::Busy)return;
         if(result!=Send::Sent&&result!=Send::Simulated){stop_injection();info.injection="Orbit UART failure";return;}
         seen[gnss]|=bit;offset+=frame_size;attempted=true;next_at=sent_at=now;waiting=result==Send::Sent;
         if(!waiting)++info.accepted;info.injection="Injecting cached orbit";return;
     }
-    finished=true;info.injection=info.accepted?"Orbit frames accepted":"No matching orbit frames";
+    finished=true;info.injection=info.accepted?"Orbit frames accepted":info.retained?"Receiver already has usable orbits":"No matching orbit frames";
 }
 }

@@ -40,6 +40,14 @@ bool gps_manager_set_cooldown(uint32_t ms);
 bool gps_manager_aiding_enabled();
 bool gps_manager_set_aiding(bool enabled);
 const char* gps_manager_aiding_status();
+struct GpsAidStats {
+    const char* time="Not attempted";
+    const char* position="Not attempted";
+    int position_age_seconds=-1;
+    uint32_t position_error_cm=0;
+    uint16_t time_error_seconds=0;
+};
+GpsAidStats gps_manager_aid_stats();
 const char* gps_manager_receiver_status();
 // AssistNow Autonomous uses the receiver's own broadcast orbit data.
 bool gps_manager_orbit_enabled();
@@ -47,7 +55,9 @@ bool gps_manager_set_orbit(bool enabled);
 const char* gps_manager_orbit_status();
 struct GpsOrbitStats {
     const char* activity="Unknown";
-    int usable=-1,before=-1,matched=-1;
+    int usable=-1,before=-1,matched=-1,startup=-1;
+    const char* identity="Unverified";
+    bool prior_from_boot=false,prior_saved=false;
     bool waiting=false;
 };
 GpsOrbitStats gps_manager_orbit_stats();

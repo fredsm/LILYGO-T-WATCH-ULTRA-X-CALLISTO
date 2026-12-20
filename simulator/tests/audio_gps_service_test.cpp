@@ -2,6 +2,7 @@
 #include "../../src/gps_snapshot.h"
 #include "../../src/gps_aiding.h"
 #include "../../src/gps_aga_protocol.h"
+#include "../../src/gps_dbd_protocol.h"
 #include "../../src/gps_external_protocol.h"
 #include "../../src/gps_orbit.h"
 #include "../../src/gps_orbit_monitor.h"
@@ -45,7 +46,7 @@ constexpr bool monitor_vectors(){
     uint8_t db[46]={0xb5,0x62,1,0x34,38,0,0,0,0,0,1,5,0,0,
         0,1,0,0,0,0x41, 2,1,0,0,0,0x5e, 3,2,0,0,0,0x40,
         0,3,0,0,0,0x5f, 0,4,0,0,0,0x21};
-    if(!feed_nav(m,db,4000)||m.sample.coverage.count()!=2)return false;
+    if(!feed_nav(m,db,4000)||m.sample.coverage.count()!=2||m.sample.available.count()!=3||!m.sample.available.contains(0,4))return false;
     auto prior=m.sample.coverage;
     m.reset();
     db[15]=2;
@@ -91,6 +92,41 @@ template<unsigned N>
 void ubx_checksum(uint8_t (&frame)[N]){
     uint8_t a=0,b=0;for(unsigned i=2;i<N-2;++i){a+=frame[i];b+=a;}
     frame[N-2]=a;frame[N-1]=b;
+}
+void dbd_vectors(){
+    using namespace gps_dbd;
+    uint8_t poll_msg[8];poll(poll_msg);const auto a=poll_msg[6],b=poll_msg[7];ubx_checksum(poll_msg);CHECK(a==poll_msg[6]&&b==poll_msg[7]);
+    uint8_t entry[172]={0xb5,0x62,0x13,0x80,164,0};
+    entry[20]=0xb5;entry[21]=0x62;ubx_checksum(entry);
+    uint8_t terminal[16]={0xb5,0x62,0x13,0x60,8,0,1,0,0,0x80,2,0,0,0};ubx_checksum(terminal);
+    static Blob blob;
+    Capture c;
+    auto feed=[&](const uint8_t* p,unsigned n,uint32_t now){for(unsigned i=0;i<n;++i)c.feed(p[i],now);};
+    c.start(blob.data,capacity);
+    feed(entry,80,10);feed(entry+80,92,20);
+    uint8_t unrelated[20]={0xb5,0x62,1,0x34,12,0,0xb5,0x62,0x13,0x80};ubx_checksum(unrelated);
+    feed(unrelated,sizeof(unrelated),30);CHECK(c.progress.count==1);
+    feed(entry,sizeof(entry),40);feed(terminal,sizeof(terminal),50);
+    CHECK(c.progress.state==CaptureState::Complete&&c.progress.count==2&&c.progress.bytes==344);
+    blob.h=Header{};blob.h.identity.verified=3;blob.h.identity.uid[0]=5;blob.h.identity.firmware=77;
+    blob.h.coverage.sv[0]=1;blob.h.utc=1800000000;blob.h.uncertainty=5;
+    blob.h.bytes=c.progress.bytes;blob.h.count=c.progress.count;
+    CHECK(valid(blob,sizeof(Header)+344));CHECK(!valid(blob,sizeof(Header)+343));
+    CHECK(eligible(blob.h,blob.h.identity,blob.h.utc+max_age-10,5));
+    CHECK(!eligible(blob.h,blob.h.identity,blob.h.utc+max_age-9,5));
+    CHECK(!eligible(blob.h,blob.h.identity,blob.h.utc-1,5));
+    auto other=blob.h.identity;other.uid[0]++;CHECK(!eligible(blob.h,other,blob.h.utc,5));
+    other=blob.h.identity;other.firmware++;CHECK(!eligible(blob.h,other,blob.h.utc,5));
+    blob.h.count=1;CHECK(!valid(blob,sizeof(Header)+344));blob.h.count=2;
+    blob.data[7]^=1;CHECK(!valid(blob,sizeof(Header)+344));blob.data[7]^=1;
+    c.start(blob.data,capacity);feed(entry,sizeof(entry),60);feed(terminal,sizeof(terminal),61);
+    CHECK(c.progress.state==CaptureState::Failed); // terminal count mismatch
+    c.start(blob.data,171);feed(entry,sizeof(entry),70);CHECK(c.progress.state==CaptureState::Failed);
+    c.start(blob.data,capacity);entry[170]^=1;feed(entry,sizeof(entry),80);CHECK(c.progress.state==CaptureState::Failed);entry[170]^=1;
+    c.start(blob.data,capacity);feed(entry,12,90);feed(entry+12,sizeof(entry)-12,1000);CHECK(c.progress.state==CaptureState::Failed);
+    c.start(blob.data,capacity);feed(entry,sizeof(entry),1100);c.stop();feed(terminal,sizeof(terminal),1200);
+    CHECK(c.progress.state==CaptureState::Idle);
+    c.start(blob.data,capacity);terminal[10]=0;ubx_checksum(terminal);feed(terminal,sizeof(terminal),1300);CHECK(c.progress.state==CaptureState::Failed);
 }
 void aid_ack_vectors(const uint8_t (&timeAid)[32],const uint8_t (&posAid)[28]){
     using namespace gps_aiding;
@@ -166,25 +202,81 @@ int main(){
         frame[13]^=1;CHECK(!gps_aga::validate(frame,sizeof(frame)));frame[13]^=1;
         frame[3]=0x80;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
         frame[3]=0x20;frame[10]=27;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
-        frame[10]=28;frame[9]=3;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
+        frame[10]=28;frame[9]=3;ubx_checksum(frame);CHECK(gps_aga::validate(frame,sizeof(frame)));
+        frame[8]=63;ubx_checksum(frame);CHECK(gps_aga::validate(frame,sizeof(frame)));
+        frame[8]=64;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
+        frame[8]=1;frame[9]=5;ubx_checksum(frame);CHECK(!gps_aga::validate(frame,sizeof(frame)));
         uint8_t dbd[20]={0xb5,0x62,0x13,0x80,12,0};
         ubx_checksum(dbd);CHECK(gps_aga::dbd_frame(dbd,sizeof(dbd)));
         CHECK(!gps_aga::validate(dbd,sizeof(dbd)));
         dbd[7]^=1;CHECK(!gps_aga::dbd_frame(dbd,sizeof(dbd)));
+        CHECK(gps_aga::max_bytes>=3*84*(32+36+63+32));
+        uint32_t quota=0,next=0;day.tm_mday=29;
+        CHECK(gps_aga::reserve_daily(quota,day,next)&&(next&3)==1);quota=next;
+        CHECK(gps_aga::reserve_daily(quota,day,next)&&(next&3)==2);quota=next;
+        CHECK(!gps_aga::reserve_daily(quota,day,next));
+        day.tm_mday=28;CHECK(!gps_aga::reserve_daily(quota,day,next));
+        day.tm_mday=29;day=gps_aga::following_day(day);CHECK(day.tm_mon==2&&day.tm_mday==1);
+        CHECK(gps_aga::reserve_daily(quota,day,next)&&(next&3)==1);
+        CHECK(!gps_aga::reserve_daily(UINT32_MAX,day,next));
+        day.tm_mon=11;day.tm_mday=31;day=gps_aga::following_day(day);CHECK(day.tm_year==129&&day.tm_mon==0&&day.tm_mday==1);
+        CHECK(gps_aga::chipcode_valid("ABCDEFGHIJKLMNOPQRSTUVWXY+/="));
+        CHECK(!gps_aga::chipcode_valid("short")&&!gps_aga::chipcode_valid("ABCDEFGHIJKLMNOPQRSTUVWXY?/= "));
+        gps_orbit::Coverage coverage;coverage.sv[2]=uint64_t(1)<<62;
+        CHECK(coverage.contains(3,63)&&!coverage.contains(3,64)&&!coverage.contains(2,63)&&!coverage.contains(3,0)&&!coverage.contains(5,63));
     }
+    dbd_vectors();
     CHECK(orbit_vectors());
+    CHECK(monitor_vectors());
+    gps_orbit::Monitor idmon;
+    uint8_t ver[138]={0xb5,0x62,0x0a,4,130,0};
+    memcpy(ver+6,"ROM SPG 5.10 (7b202e)",21);
+    memcpy(ver+36,"000A0000",8);
+    memcpy(ver+46,"FWVER=SPG 5.10",14);
+    memcpy(ver+76,"PROTVER=34.10",13);
+    memcpy(ver+106,"MOD=MAX-M10S",12);
+    uint8_t uid[18]={0xb5,0x62,0x27,3,10,0,2,0,0,0,1,2,3,4,5,6};
+    CHECK(!feed_nav(idmon,ver,100,true)&&!idmon.sample.identity.complete());
+    CHECK(!idmon.sample.version.software[0]);
+    CHECK(feed_nav(idmon,ver,101)&&idmon.sample.identity.verified==1);
+    CHECK(!strcmp(idmon.sample.version.software,"ROM SPG 5.10 (7b202e)"));
+    CHECK(!strcmp(idmon.sample.version.hardware,"000A0000"));
+    CHECK(!strcmp(idmon.sample.version.firmware,"SPG 5.10"));
+    CHECK(!strcmp(idmon.sample.version.protocol,"34.10"));
+    CHECK(!strcmp(idmon.sample.version.model,"MAX-M10S"));
+    gps_orbit::RegistrationFrames registration;
+    idmon.copy_registration(registration);CHECK(!registration.complete());
+    CHECK(registration.mon_size==sizeof(ver)&&!memcmp(registration.mon,ver,sizeof(ver)));
+    CHECK(!feed_nav(idmon,uid,102,true)&&idmon.sample.identity.verified==1);
+    CHECK(feed_nav(idmon,uid,103)&&idmon.sample.identity.complete());
+    idmon.copy_registration(registration);CHECK(registration.complete());
+    CHECK(!memcmp(registration.uid,uid,sizeof(uid)));
+    char body[gps_orbit::RegistrationFrames::json_capacity];
+    CHECK(registration.json(body,sizeof(body))&&strstr(body,"\"token\": \"YOUR_ZTP_TOKEN\"")&&
+          strstr(body,"B56227030A0002000000010203040506")&&strstr(body,"B5620A048200"));
+    CHECK(!registration.json(body,sizeof(body)-1));
+    // Corrupt update does not replace published display data.
+    ver[6]='X';CHECK(!feed_nav(idmon,ver,103,true)&&!strcmp(idmon.sample.version.software,"ROM SPG 5.10 (7b202e)"));
+    auto identity=idmon.sample.identity;
+    uid[15]=7;CHECK(feed_nav(idmon,uid,104)&&!identity.matches(idmon.sample.identity));
+    idmon.reset();CHECK(!idmon.sample.identity.complete()&&!idmon.sample.version.hardware[0]);
+    uint8_t identity_poll[8];gps_orbit::identity_poll(true,identity_poll);
+    CHECK(identity_poll[6]==0x2a&&identity_poll[7]==0xa5);
+    CHECK(gps_aiding::uncertainty_cm(0,2000)==200000);
+    CHECK(gps_aiding::uncertainty_cm(9996)>0&&gps_aiding::uncertainty_cm(9997)==0);
+
     tm utc{};utc.tm_year=126;utc.tm_mon=11;utc.tm_mday=15;uint8_t timeAid[32],posAid[28];
     CHECK(gps_aiding::time_frame(utc,timeAid)&&timeAid[0]==0xb5&&timeAid[6]==0x10&&timeAid[9]==0x80&&timeAid[10]==0xea&&timeAid[11]==7&&timeAid[22]==30);
-    CHECK(gps_aiding::position_frame(35,-80,posAid)&&posAid[6]==1&&posAid[4]==20);
-    CHECK(gps_aiding::uncertainty_cm(0)==100000 && gps_aiding::uncertainty_cm(900)==9100000);
-    CHECK(gps_aiding::uncertainty_cm(UINT32_MAX)==10000000);
-    CHECK(gps_aiding::position_frame(35,-80,posAid,0)&&posAid[22]==0xa0&&posAid[23]==0x86&&posAid[24]==1&&posAid[25]==0);
+    CHECK(gps_aiding::position_frame(35,-80,posAid,100000)&&posAid[6]==1&&posAid[4]==20);
+    CHECK(gps_aiding::uncertainty_cm(0)==100000 && gps_aiding::uncertainty_cm(900)==27100000);
+    CHECK(gps_aiding::uncertainty_cm(UINT32_MAX)==0 && gps_aiding::uncertainty_cm(10000)==0);
+    CHECK(gps_aiding::position_frame(35,-80,posAid,100000)&&posAid[22]==0xa0&&posAid[23]==0x86&&posAid[24]==1&&posAid[25]==0);
     for(auto p:{timeAid,posAid}){unsigned n=p[4];uint8_t a=0,b=0;for(unsigned i=2;i<n+6;++i){a+=p[i];b+=a;}CHECK(p[n+6]==a&&p[n+7]==b);}
-    CHECK(!gps_aiding::position_frame(91,0,posAid));CHECK(!gps_aiding::recent_sync(-1,true)&&!gps_aiding::recent_sync(0,false)&&gps_aiding::recent_sync(60,true));
-    CHECK(gps_aiding::recent_position(1800000900,1800000000)&&!gps_aiding::recent_position(1800000901,1800000000));
+    CHECK(!gps_aiding::position_frame(91,0,posAid,100000));CHECK(!gps_aiding::recent_sync(-1,true)&&!gps_aiding::recent_sync(0,false)&&gps_aiding::recent_sync(60,true));
+    CHECK(gps_aiding::recent_position(1800086400,1800000000)&&!gps_aiding::recent_position(1800086401,1800000000));
     aid_ack_vectors(timeAid,posAid);
-    CHECK(gps_aiding::recent_sync(86400,true)&&!gps_aiding::recent_sync(86401,true));
-    CHECK(gps_aiding::time_uncertainty(0)==30&&gps_aiding::time_uncertainty(86400)==116);
+    CHECK(gps_aiding::recent_sync(2592000,true)&&!gps_aiding::recent_sync(2592001,true));
+    CHECK(gps_aiding::time_uncertainty(0)==5&&gps_aiding::time_uncertainty(2592000)==265);
     CHECK(gps_aiding::time_frame(utc,timeAid,116)&&timeAid[22]==116&&timeAid[23]==0);
     uint8_t h[44];
     auto word=[&](int off){return uint32_t(h[off]) | uint32_t(h[off+1])<<8 |

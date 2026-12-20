@@ -479,7 +479,7 @@ void* storage_allocate(size_t bytes){
     if(!p){Guard guard(mux);++stats.allocation_failures;}
     return p;
 }
-static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn,bool checked,uint32_t generation,StorageCompletionFn completion,StoragePriority priority=StoragePriority::Normal){
+static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn fn,bool checked,uint32_t generation,StorageCompletionFn completion,StoragePriority priority=StoragePriority::Normal,bool sensitive=false){
     bool ok=false;
     void* superseded=nullptr;
     {
@@ -488,7 +488,7 @@ static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn f
                    fn && jobs && worker && local_allowed() && !usb_handover && (!checked||stats.media_generation==generation);
         // Keep two slots for settings, and merge pending replacements of
         // the same settings file (e.g. dragging the brightness slider).
-        const bool preference=valid && !completion && fn==replace_file && strncmp(path,"/Settings/",10)==0;
+        const bool preference=valid && !sensitive && !completion && fn==replace_file && strncmp(path,"/Settings/",10)==0;
         if(preference){
             for(unsigned i=count;i>0;--i){
                 Job& j=jobs[(head+i-1)%capacity];
@@ -504,13 +504,13 @@ static bool submit_owned(const char* path,void* data,size_t bytes,StorageJobFn f
         if(!ok && valid && count<(preference?capacity:capacity-2) &&
            in_flight_bytes+bytes <= (preference?budget:budget-preference_reserve)){
             Job& j=jobs[(head+count)%capacity];
-            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=false;j.completion=completion;j.queued_at=millis();j.priority=preference?StoragePriority::Critical:priority;
+            strcpy(j.path,path);j.data=data;j.bytes=bytes;j.fn=fn;j.maintenance=false;j.generation=stats.media_generation;j.sensitive=sensitive;j.completion=completion;j.queued_at=millis();j.priority=preference?StoragePriority::Critical:priority;
             ++count;in_flight_bytes+=bytes;record_admission();++stats.accepted;ok=true;
         }
         if(!ok)++stats.rejected;
     }
     free(superseded);
-    if(!ok){free(data);return false;}
+    if(!ok){release_payload(data,bytes,sensitive);return false;}
 #ifdef TWATCH_SIMULATOR
     if(!deferred)while(run_one()){}
 #else
@@ -523,6 +523,12 @@ bool storage_submit_owned(const char* path,void* data,size_t bytes,StorageJobFn 
 }
 bool storage_submit_owned_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion,StoragePriority priority){
     return submit_owned(path,data,bytes,fn,true,generation,completion,priority);
+}
+bool storage_submit_sensitive_completion(const char* path,void* data,size_t bytes,StorageJobFn fn,uint32_t generation,StorageCompletionFn completion){
+    return submit_owned(path,data,bytes,fn,true,generation,completion,StoragePriority::Background,true);
+}
+bool storage_submit_sensitive_replace_completion(const char* path,void* data,size_t bytes,uint32_t generation,StorageCompletionFn completion){
+    return storage_submit_sensitive_completion(path,data,bytes,replace_file,generation,completion);
 }
 static bool submit_tracked_owned(void* data,size_t bytes,StorageJobFn fn,uint32_t expected_generation,bool exclusive,bool sensitive=false,StorageCompletionFn completion=nullptr,bool upload_control=false){
     bool ok=false;

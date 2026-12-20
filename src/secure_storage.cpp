@@ -6,6 +6,7 @@
 #include <SD.h>
 #include <Preferences.h>
 #include <mutex>
+#include <atomic>
 #include <cstring>
 
 namespace secure_storage {
@@ -17,10 +18,12 @@ constexpr Spec specs[]={
     {"NFC before capture","/nfc_before.txt","nfc_before",ToolId::NfcReader,8192},
     {"NFC after capture","/nfc_after.txt","nfc_after",ToolId::NfcReader,8192},
     {"NFC saved profiles","NVS:nfc_profiles","nfc_profiles",ToolId::NfcSaved,3999},
-    {"Car location history","/maps/mapsdata/car_location_history","car_history",ToolId::Car,4096}
+    {"Car location history","/maps/mapsdata/car_location_history","car_history",ToolId::Car,4096},
+    {"GPS receiver backup","/GPS/receiver-a.dbd","gps_dbd",ToolId::Gps,0}
 };
 const Spec* spec(Dataset d){auto i=unsigned(d);return i<unsigned(Dataset::Count)?&specs[i]:nullptr;}
 std::mutex lock;
+std::atomic<uint32_t> dbd_revision{0};
 struct Policy {char id[33]{};bool sealed=false;};
 bool valid_id(const char* id){if(!id||strlen(id)!=32)return false;for(;*id;++id)if(!((*id>='0'&&*id<='9')||(*id>='a'&&*id<='f')))return false;return true;}
 bool policy(const Spec& s,Policy& p){
@@ -96,7 +99,14 @@ const char* label(Dataset d){auto* s=spec(d);return s?s->label:"Unknown";}
 const char* path(Dataset d){auto* s=spec(d);return s?s->path:"";}
 const char* policy_status(Dataset d){
     auto* s=spec(d);Policy p;if(!s||!policy(*s,p))return "Unavailable";
+    if(d==Dataset::GpsDatabase)return p.id[0]?"Enabled (encrypted)":"Off";
     return p.sealed?"Protected":p.id[0]?"Protect on next save":"Off";
+}
+uint32_t gps_database_revision(){return dbd_revision.load();}
+bool gps_database_key(char (&id)[33]){
+    Policy p;id[0]=0;
+    if(!policy(*spec(Dataset::GpsDatabase),p)||!p.id[0])return false;
+    memcpy(id,p.id,sizeof(id));return true;
 }
 bool key_in_use(const char* id){
     // Called within Vault's own guard: do not take the storage mutex here
@@ -137,13 +147,15 @@ Result configure(Dataset d,const char* key){
     if(strcmp(p.id,key)&&((d==Dataset::NfcProfiles&&(has_group_files("/nfc/profiles")||has_nfc_exports(true)))||
        (d==Dataset::NfcBefore&&has_group_files("/nfc/snapshots/before"))||
        (d==Dataset::NfcAfter&&(has_group_files("/nfc/snapshots/after")||has_nfc_exports(false)))))return Result::Denied;
-    char id[33]{};auto f=d==Dataset::CarHistory?Format::Missing:d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
+    char id[33]{};auto f=(d==Dataset::CarHistory||d==Dataset::GpsDatabase)?Format::Missing:d==Dataset::NfcProfiles?profile_probe(id):probe(*s,id);
     if(f==Format::Invalid||f==Format::Io)return Result::Invalid;
     if((p.sealed&&strcmp(p.id,key))||(f==Format::Protected&&strcmp(id,key)))return Result::Denied;
     if(*key){vault::Record r{};auto rc=vault::read_user(key,r);bool valid=r.kind==vault::Kind::Key;encryption::clear(&r,sizeof(r));if(rc!=Result::Ok)return rc;if(!valid)return Result::Invalid;}
     if(vault::state()!=vault::State::Unlocked||vault::session_epoch()!=e)return Result::Locked;
     strcpy(p.id,key);p.sealed=p.sealed||f==Format::Protected;
-    return persist(*s,p)?Result::Ok:Result::Io;
+    if(!persist(*s,p))return Result::Io;
+    if(d==Dataset::GpsDatabase)++dbd_revision;
+    return Result::Ok;
 }
 static Result read_file(const Spec* s,std::string& out,bool group=false,data_format::Type expected=data_format::Type::Unknown,bool require_policy=false){
     wipe(out);if(!s||!authorized(*s))return Result::Denied;
@@ -214,12 +226,12 @@ static Result write_file(const Spec* s,const void* data,size_t size,bool group=f
     return Result::Ok;
 }
 Result read(Dataset d,std::string& out){
-    if(d==Dataset::CarHistory)return Result::Invalid;
+    if(d==Dataset::CarHistory||d==Dataset::GpsDatabase)return Result::Invalid;
     if(d==Dataset::NfcProfiles)return read_profiles(ToolId::NfcSaved,out);
     return read_file(spec(d),out,d==Dataset::NfcBefore||d==Dataset::NfcAfter);
 }
 Result write(Dataset d,const void* data,size_t size){
-    if(d==Dataset::CarHistory)return Result::Invalid;
+    if(d==Dataset::CarHistory||d==Dataset::GpsDatabase)return Result::Invalid;
     if(d==Dataset::NfcProfiles){if(!data||size>3999)return Result::Invalid;return write_profiles(std::string(static_cast<const char*>(data),size));}
     return write_file(spec(d),data,size,d==Dataset::NfcBefore||d==Dataset::NfcAfter);
 }

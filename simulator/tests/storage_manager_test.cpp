@@ -242,6 +242,14 @@ int main(){
     CHECK(submit("/Test/tile",'T',StoragePriority::Interactive));
     while(storage_sim_pump()){}
     CHECK(order=="RT");
+    static bool sensitive_called=false,sensitive_ok=false;
+    auto complete=+[](bool ok){sensitive_called=true;sensitive_ok=ok;};
+    auto* sensitive=static_cast<char*>(storage_allocate(1));CHECK(sensitive);*sensitive='S';
+    CHECK(storage_submit_sensitive_completion("/Test/sensitive",sensitive,1,record,storage_stats().media_generation,complete));
+    CHECK(storage_sim_pump()&&sensitive_called&&sensitive_ok&&order=="RTS");
+    sensitive_called=false;sensitive=static_cast<char*>(storage_allocate(1));CHECK(sensitive);
+    CHECK(!storage_submit_sensitive_completion("/Test/sensitive",sensitive,1,record,storage_stats().media_generation+1,complete));
+    CHECK(!sensitive_called);
     auto failures=storage_stats().allocation_failures;
     CHECK(storage_allocate(0)==nullptr);
     CHECK(storage_allocate(3*1024*1024)==nullptr);

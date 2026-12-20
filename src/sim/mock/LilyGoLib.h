@@ -26,9 +26,12 @@ struct SimGpsValue {
 struct SimGps {SimGpsValue location,date,time,satellites,altitude,speed,course;};
 struct SimRtc {
  inline static std::time_t base=1795608000;inline static uint32_t base_at=0;
+ inline static bool integrity=true,running=true;
+ bool isClockIntegrityGuaranteed()const{return integrity;}
+ bool isRunning()const{return running;}
  void setDateTime(int y,int m,int d,int h,int min,int sec){
   struct tm t={};t.tm_year=y-1900;t.tm_mon=m-1;t.tm_mday=d;t.tm_hour=h;t.tm_min=min;t.tm_sec=sec;
-  base=std::mktime(&t);base_at=lv_tick_get();
+  base=std::mktime(&t);base_at=lv_tick_get();integrity=true;
  } void hwClockRead(){}
  void getDateTime(struct tm* out) const {
   // A fixed simulated epoch advances with LVGL, not the computer's clock.

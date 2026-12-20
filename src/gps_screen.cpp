@@ -5,6 +5,7 @@
 #include "configuration_screen.h"
 #include "gps_manager.h"
 #include "gps_aga.h"
+#include "gps_dbd.h"
 #include "gps_external.h"
 #include "power_manager.h"
 #include "pin_lock_screen.h"
@@ -24,6 +25,9 @@
 #include <time.h>
 #include <initializer_list>
 #include "status_cache.h"
+#include "storage_manager.h"
+#include <atomic>
+#include <cstdlib>
 
 // Defined in main.cpp
 void clock_screen_set_gps_active(bool active);
@@ -44,6 +48,24 @@ static lv_obj_t *details_screen=nullptr,*details_summary=nullptr,*details_stats=
 static lv_obj_t *orbit_label=nullptr,*orbit_status=nullptr;
 static bool orbit_save_failed=false;
 static lv_obj_t* orbit_diagnostics=nullptr;
+static lv_obj_t* aid_diagnostics=nullptr;
+static lv_obj_t* receiver_information=nullptr;
+static lv_obj_t* registration_status=nullptr;
+enum class RegistrationExport:uint8_t {Idle,Waiting,Unavailable,Pending,Saved,Failed};
+static std::atomic<RegistrationExport> registration_export{RegistrationExport::Idle};
+static void export_registration(){
+    if(registration_export.load()==RegistrationExport::Pending||!tool_policy_enabled("tool:gps/status")||pin_lock_active())return;
+    constexpr unsigned cap=gps_orbit::RegistrationFrames::json_capacity;
+    auto* data=static_cast<char*>(storage_allocate(cap));
+    if(!data){registration_export=RegistrationExport::Unavailable;return;}
+    unsigned size=0;
+    if(!gps_service_registration_json(data,cap,size)){
+        std::free(data);registration_export=RegistrationExport::Waiting;return;
+    }
+    registration_export=RegistrationExport::Pending;
+    if(!storage_submit_sensitive_replace_completion("/gps-assistnow-registration.json",data,size,storage_stats().media_generation,
+        [](bool ok){registration_export=ok?RegistrationExport::Saved:RegistrationExport::Failed;}))registration_export=RegistrationExport::Unavailable;
+}
 static lv_obj_t *history_screen=nullptr,*history_list=nullptr,*history_state=nullptr,*history_toggle=nullptr,*history_clear=nullptr;
 static GpsHistoryData displayed_history;
 static lv_obj_t *signal_rows[GpsDetails::max_signals]{},*signal_labels[GpsDetails::max_signals]{},*signal_bars[GpsDetails::max_signals]{};
@@ -142,14 +164,48 @@ static void refresh_details(){
     lv_label_set_text_fmt(orbit_label,"Orbit prediction: %s",gps_manager_orbit_enabled()?"ON":"OFF");
     lv_label_set_text(orbit_status,orbit_save_failed?"Could not save preference":gps_manager_orbit_status());
     const auto orbit=gps_manager_orbit_stats();
-    char counts[3][12];
-    const int values[]={orbit.usable,orbit.before,orbit.matched};
-    for(unsigned i=0;i<3;++i){
+    char counts[4][12];
+    const int values[]={orbit.usable,orbit.before,orbit.matched,orbit.startup};
+    for(unsigned i=0;i<4;++i){
         if(values[i]<0)snprintf(counts[i],sizeof(counts[i]),"--");
         else snprintf(counts[i],sizeof(counts[i]),"%d",values[i]);
     }
-    lv_label_set_text_fmt(orbit_diagnostics,"Prediction: %s%s\nUsable orbits: %s\nPrior session: %s | Matched: %s",
-        orbit.activity,orbit.waiting?" (waiting)":"",counts[0],counts[1],counts[2]);
+    GpsAidTime trusted;char utc_status[72]="Untrusted / unavailable";
+    if(timezone_gps_time(trusted))snprintf(utc_status,sizeof(utc_status),"%s%s, %lu min, +/- %u s",
+        trusted.source==TimeSource::Gps?"GPS":"NTP",trusted.restored?" (restored)":trusted.persisted?"":" (RAM)",
+        (unsigned long)(trusted.age/60),unsigned(trusted.uncertainty));
+    lv_label_set_text_fmt(orbit_diagnostics,"Prediction: %s%s\nUsable orbits: %s | Startup: %s\nPrior%s: %s | Overlap: %s\nReceiver identity: %s\nAid UTC: %s\nReceiver backup: %s",
+        orbit.activity,orbit.waiting?" (waiting)":"",counts[0],counts[3],orbit.prior_from_boot?" (boot)":orbit.before>=0&&!orbit.prior_saved?" (RAM)":"",counts[1],counts[2],orbit.identity,utc_status,gps_dbd::status());
+    const auto aid=gps_manager_aid_stats();const auto backup=gps_dbd::stats();const auto internet=gps_aga::stats();
+    char time_error[16]="--",position_age[16]="--",position_error[16]="--",backup_age[16]="--";
+    if(aid.time_error_seconds)snprintf(time_error,sizeof(time_error),"%u s",unsigned(aid.time_error_seconds));
+    if(aid.position_age_seconds>=0)snprintf(position_age,sizeof(position_age),"%u s",unsigned(aid.position_age_seconds));
+    if(aid.position_error_cm)snprintf(position_error,sizeof(position_error),"%lu m",(unsigned long)(aid.position_error_cm/100));
+    if(backup.age_seconds>=0)snprintf(backup_age,sizeof(backup_age),"%u min",unsigned(backup.age_seconds/60));
+    lv_label_set_text_fmt(aid_diagnostics,"Time aid: %s | +/- %s\nPosition aid: %s\nAge: %s | +/- %s\nBackup age at read: %s\nDBD ACKs: %u/%u | Captured: %u\nInternet: %s\nToday's frames: %u\nAccepted: %u | Retained: %u\nRejected: %u | No ACK: %u",
+        aid.time,time_error,aid.position,position_age,position_error,backup_age,backup.accepted,backup.expected,backup.captured,
+        internet.injection,internet.today_frames,internet.accepted,internet.retained,internet.rejected,internet.unconfirmed);
+    const auto receiver=gps_service_observation();
+    char uid[13]="--";
+    if(receiver.identity.verified&2){
+        constexpr char hex[]="0123456789ABCDEF";
+        for(unsigned i=0;i<6;++i){uid[2*i]=hex[receiver.identity.uid[i]>>4];uid[2*i+1]=hex[receiver.identity.uid[i]&15];}
+        uid[12]=0;
+    }
+    const auto value=[](const char* s){return *s?s:"--";};
+    lv_label_set_text_fmt(receiver_information,"Receiver information\nModel: %s\nHardware: %s\nSoftware: %s\nFirmware: %s\nProtocol: %s\nChip ID: %s",
+        value(receiver.version.model),value(receiver.version.hardware),value(receiver.version.software),
+        value(receiver.version.firmware),value(receiver.version.protocol),uid);
+    const char* export_status="Exports receiver ID and version messages to SD; no token included.";
+    switch(registration_export.load()){
+        case RegistrationExport::Waiting:export_status="Receiver messages not ready. Start internal GPS and retry.";break;
+        case RegistrationExport::Unavailable:export_status="SD or memory unavailable. Retry.";break;
+        case RegistrationExport::Pending:export_status="Saving registration file...";break;
+        case RegistrationExport::Saved:export_status="Saved /gps-assistnow-registration.json";break;
+        case RegistrationExport::Failed:export_status="Registration export failed. Retry.";break;
+        default:break;
+    }
+    lv_label_set_text(registration_status,export_status);
     lv_label_set_text_fmt(aid_label,"Offline aid: %s",gps_manager_aiding_enabled()?"ON":"OFF");
     const auto power=gps_manager_power_stats();
     char nav_ready[24]="--";
@@ -227,7 +283,8 @@ static gps_aga::Config aga_draft;
 static void refresh_aga(){
     if(!aga_screen||lv_screen_active()!=aga_screen)return;
     const auto state=gps_aga::stats();
-    lv_label_set_text_fmt(aga_status,"%s\n%s\nAccepted: %u  Unconfirmed: %u",state.status,state.injection,state.accepted,state.rejected);
+    char quota[16]="--";if(state.requests_today>=0)snprintf(quota,sizeof(quota),"%d/2",state.requests_today);
+    lv_label_set_text_fmt(aga_status,"%s\n%s\nCache: %u B | Today: %u\nAccepted: %u | Retained: %u\nRejected: %u | No ACK: %u\nu-blox requests today: %s",state.status,state.injection,state.cache_bytes,state.today_frames,state.accepted,state.retained,state.rejected,state.unconfirmed,quota);
 }
 static void show_aga(){
     if(!aga_screen){
@@ -253,7 +310,7 @@ static void show_aga(){
         });
         button("Download orbits now",[](lv_event_t*){lv_label_set_text(aga_message,gps_aga::refresh()?"Refresh requested":"Refresh unavailable; check settings, UTC and Wi-Fi");refresh_aga();});
         button("Cancel download",[](lv_event_t*){gps_aga::cancel();});
-        lv_obj_set_style_text_font(label("Provider returns raw M10 MGA-ANO frames. Auto refresh uses connected Wi-Fi only. No location is sent. Keep time/position aid enabled."),&lv_font_montserrat_14,0);
+        lv_obj_set_style_text_font(label("Raw M10 MGA-ANO only. u-blox: GPS, Galileo, BeiDou, GLONASS; 3 days, max 2 requests/day. Auto refresh uses connected Wi-Fi. No location is sent. Enable Offline aid for injection."),&lv_font_montserrat_14,0);
         button("Back to GPS Details",[](lv_event_t*){watch_keyboard_hide(aga_keyboard);lv_scr_load(details_screen);refresh_details();});
         aga_keyboard=watch_keyboard_create(aga_screen,KeyboardProfile::Standard);
         lv_obj_add_event_cb(aga_keyboard,[](lv_event_t*){watch_keyboard_hide(aga_keyboard);},LV_EVENT_READY,nullptr);
@@ -353,6 +410,15 @@ static void show_details(){
         },LV_EVENT_CLICKED,nullptr);
         orbit_diagnostics=lv_label_create(details_screen);lv_obj_set_width(orbit_diagnostics,lv_pct(100));
         lv_obj_set_style_text_font(orbit_diagnostics,&lv_font_montserrat_16,0);
+        aid_diagnostics=lv_label_create(details_screen);lv_obj_set_width(aid_diagnostics,lv_pct(100));
+        lv_obj_set_style_text_font(aid_diagnostics,&lv_font_montserrat_16,0);
+        receiver_information=lv_label_create(details_screen);lv_obj_set_width(receiver_information,lv_pct(100));
+        lv_obj_set_style_text_font(receiver_information,&lv_font_montserrat_16,0);
+        auto* registration_button=lv_button_create(details_screen);lv_obj_set_width(registration_button,lv_pct(100));
+        auto* registration_label=lv_label_create(registration_button);lv_label_set_text(registration_label,"Export AssistNow registration");lv_obj_center(registration_label);
+        lv_obj_add_event_cb(registration_button,[](lv_event_t*){export_registration();refresh_details();},LV_EVENT_CLICKED,nullptr);
+        registration_status=lv_label_create(details_screen);lv_obj_set_width(registration_status,lv_pct(100));
+        lv_obj_set_style_text_font(registration_status,&lv_font_montserrat_14,0);
         details_summary=lv_label_create(details_screen);lv_obj_set_width(details_summary,lv_pct(100));
         auto* note=lv_label_create(details_screen);lv_obj_set_width(note,lv_pct(100));
         lv_label_set_text(note,"Signal strength (dB-Hz)\nStrongest 16 reported signals; -- if unavailable");

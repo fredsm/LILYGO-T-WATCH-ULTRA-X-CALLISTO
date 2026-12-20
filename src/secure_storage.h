@@ -6,13 +6,16 @@
 // Each dataset has an independent persistent write policy; existing encrypted
 // data stays encrypted even when no default key was configured.
 namespace secure_storage {
-enum class Dataset : uint8_t { Waypoints, NfcBefore, NfcAfter, NfcProfiles, CarHistory, Count };
+enum class Dataset : uint8_t { Waypoints, NfcBefore, NfcAfter, NfcProfiles, CarHistory, GpsDatabase, Count };
 const char* label(Dataset);
 const char* path(Dataset);
 // Display state without opening the Vault or file.
 const char* policy_status(Dataset);
 // Conservatively prevent deletion of configured Vault keys.
 bool key_in_use(const char* id);
+// Receiver-private database never permits plaintext. Returns only configured key ID.
+bool gps_database_key(char (&id)[33]);
+uint32_t gps_database_revision();
 // Admin-only: assign a previously created Encryption Key (empty = disable
 // before first protected write). Existing plaintext is not migrated.
 vault::Result configure(Dataset,const char* key_id);

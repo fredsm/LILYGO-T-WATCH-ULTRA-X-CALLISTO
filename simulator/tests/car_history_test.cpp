@@ -1,4 +1,5 @@
 #include "../../src/car_history.h"
+#include "../../src/gps_dbd.h"
 #include "../../src/car_finder.h"
 #include "../../src/map_scope.h"
 #include "../../src/secure_storage.h"
@@ -69,8 +70,37 @@ int main(){
     CHECK(clear_all()&&mutation_status()==Status::Ready);
     // The separate Car Finder Vault policy encrypts new files and denies locked reads.
     CHECK(vault::create("history test master phrase")==vault::Result::Ok);
-    vault::Record key{};key.kind=vault::Kind::Key;strcpy(key.title,"Car history key");vault::Grants grants{};strcpy(grants.refs[0],"tool:gps/car");char id[vault::id_size]{};
+    vault::Record key{};key.kind=vault::Kind::Key;strcpy(key.title,"Car history key");vault::Grants grants{};strcpy(grants.refs[0],"tool:gps/car");strcpy(grants.refs[1],"GPS");char id[vault::id_size]{};
     CHECK(vault::add(key,grants,id)==vault::Result::Ok);
+    char dbd_key[33]{};CHECK(!secure_storage::gps_database_key(dbd_key));
+    const auto revision=secure_storage::gps_database_revision();
+    CHECK(secure_storage::configure(secure_storage::Dataset::GpsDatabase,id)==vault::Result::Ok);
+    CHECK(secure_storage::gps_database_revision()!=revision&&secure_storage::gps_database_key(dbd_key)&&!strcmp(dbd_key,id));
+    std::string private_data;CHECK(secure_storage::read(secure_storage::Dataset::GpsDatabase,private_data)==vault::Result::Invalid);
+    CHECK(secure_storage::write(secure_storage::Dataset::GpsDatabase,"abc",3)==vault::Result::Invalid);
+    CHECK(vault::remove(id)==vault::Result::Denied);
+    // Two slots are encrypted with the selected key, recover from damaged
+    // newest slot without reading or sending partial plaintext.
+    static gps_dbd::Blob backup,readback;
+    backup.h.identity.verified=3;backup.h.identity.uid[0]=1;backup.h.identity.firmware=42;
+    backup.h.coverage.sv[0]=1;backup.h.utc=1800000000;backup.h.uncertainty=5;
+    uint8_t entry[20]={0xb5,0x62,0x13,0x80,12,0};
+    uint8_t a=0,b=0;for(unsigned i=2;i<18;++i){a+=entry[i];b+=a;}entry[18]=a;entry[19]=b;
+    backup.h.bytes=sizeof(entry);backup.h.count=1;memcpy(backup.data,entry,sizeof(entry));
+    CHECK(gps_dbd::sim_store(backup));
+    CHECK(sim_sd_files.at("/GPS/receiver-a.dbd")->compare(0,5,"TWENC")==0);
+    backup.h.utc+=60;CHECK(gps_dbd::sim_store(backup));
+    CHECK(sim_sd_files.at("/GPS/receiver-b.dbd")->compare(0,5,"TWENC")==0);
+    CHECK(gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback)&&readback.h.utc==backup.h.utc);
+    auto wrong=backup.h.identity;wrong.uid[0]++;CHECK(!gps_dbd::sim_load(wrong,backup.h.utc,readback));
+    sim_sd_files.at("/GPS/receiver-b.dbd")->back()^=1;
+    CHECK(gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback)&&readback.h.utc==backup.h.utc-60);
+    CHECK(!gps_dbd::sim_load(backup.h.identity,backup.h.utc+gps_dbd::max_age,readback));
+    vault::auto_lock();CHECK(gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback));
+    CHECK(vault::set_locked()==vault::Result::Ok);CHECK(!gps_dbd::sim_load(backup.h.identity,backup.h.utc,readback));
+    CHECK(vault::unlock("history test master phrase")==vault::Result::Ok);
+    CHECK(secure_storage::configure(secure_storage::Dataset::GpsDatabase,"")==vault::Result::Ok);
+    CHECK(!secure_storage::gps_database_key(dbd_key));
     CHECK(secure_storage::configure(secure_storage::Dataset::CarHistory,id)==vault::Result::Ok);vault::auto_lock();
     CHECK(record(35.4,-80.5,Source::Gps)&&mutation_status()==Status::Ready);
     CHECK(maps::list_folders(maps::car_history_root,0,files)&&files.count==1);snprintf(path,sizeof(path),"%s/%s",maps::car_history_root,files.names[0]);

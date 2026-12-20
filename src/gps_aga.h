@@ -15,7 +15,11 @@ void stop_injection();
 bool uart_busy();
 void session_end();
 // Called only from GPS manager on the UI task. Does not acquire GPS.
-void tick(uint32_t now,bool owned,bool ready,bool fixed,bool saving);
-struct Stats {const char* status="Disabled";const char* injection="Not attempted";unsigned accepted=0,rejected=0;bool busy=false;};
+void tick(uint32_t now,uint32_t receiver_started,bool owned,bool ready,bool fixed,bool saving);
+struct Stats {
+    const char* status="Disabled";const char* injection="Not attempted";
+    unsigned accepted=0,rejected=0,unconfirmed=0,retained=0,cache_bytes=0,today_frames=0;
+    int requests_today=-1;bool busy=false;
+};
 Stats stats();
 }

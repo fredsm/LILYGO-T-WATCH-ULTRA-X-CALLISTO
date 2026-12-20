@@ -32,6 +32,16 @@ bool timezone_sync_now();
 const char* timezone_status();
 bool timezone_last_sync(struct tm* utc,TimeSource* source);
 bool timezone_running();
+// UI-owned assistance clock. Never accepts manually set or unverified UTC.
+struct GpsAidTime {
+    struct tm utc{};
+    int64_t epoch=0;
+    uint32_t age=0;
+    uint16_t uncertainty=0;
+    TimeSource source=TimeSource::Rtc;
+    bool restored=false,persisted=false;
+};
+bool timezone_gps_time(GpsAidTime& out);
 // Seconds since this boot's last successful clock update; -1 if none.
 int32_t timezone_last_sync_age_seconds();
 void timezone_format_sync_age(char* out,size_t size);

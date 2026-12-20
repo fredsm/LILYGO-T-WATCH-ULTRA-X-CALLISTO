@@ -18,20 +18,26 @@ inline bool time_frame(const tm& t,uint8_t (&p)[32],uint16_t uncertainty_s=30){
     put16(q+16,uncertainty_s);frame(p,24);return true;
 }
 // Conservative, deliberately broad position uncertainty; no claim of a live fix.
-// Allow 1 km initial error plus 100 m/s travel. Keep the broad default for unknown ages.
-constexpr uint32_t uncertainty_cm(uint32_t age_s){
-    return age_s>=990?10000000u:100000u+age_s*10000u;
+// Unknown movement: 300 m/s travel allowance, skip rather than clamp.
+// The useful bound is a policy limit, not a receiver guarantee.
+constexpr uint32_t max_position_age=86400, max_position_error_cm=300000000;
+inline uint32_t uncertainty_cm(uint32_t age_s,float accuracy_m=0){
+    if(age_s>max_position_age||!std::isfinite(accuracy_m)||accuracy_m<0||
+       accuracy_m>max_position_error_cm/100)return 0;
+    double error=(accuracy_m>1000?accuracy_m:1000)*100.0+double(age_s)*30000;
+    return error>max_position_error_cm?0:uint32_t(std::ceil(error));
 }
-inline bool position_frame(double lat,double lon,uint8_t (&p)[28],uint32_t age_s=UINT32_MAX){
-    if(!std::isfinite(lat)||!std::isfinite(lon)||std::fabs(lat)>90||std::fabs(lon)>180)return false;
+inline bool position_frame(double lat,double lon,uint8_t (&p)[28],uint32_t error_cm){
+    if(!error_cm||error_cm>max_position_error_cm||!std::isfinite(lat)||!std::isfinite(lon)||std::fabs(lat)>90||std::fabs(lon)>180)return false;
     memset(p,0,sizeof(p));auto* q=p+6;q[0]=1;
     put32(q+4,uint32_t(int32_t(std::lround(lat*1e7))));put32(q+8,uint32_t(int32_t(std::lround(lon*1e7))));
-    put32(q+16,uncertainty_cm(age_s));frame(p,20);return true;
+    put32(q+16,error_cm);frame(p,20);return true;
 }
-inline bool recent_sync(int32_t age,bool gps_or_ntp){return gps_or_ntp&&age>=0&&age<=86400;}
-// Allow one day of previously synchronized UTC with a conservative drift allowance.
-constexpr uint16_t time_uncertainty(int32_t age_s){return uint16_t(30+(age_s>0?age_s/1000:0));}
-inline bool recent_position(int64_t now,int64_t saved){return saved>=1577836800LL&&now>=saved&&now-saved<=900;}
+constexpr uint32_t max_time_age=30u*86400;
+inline bool recent_sync(int32_t age,bool gps_or_ntp){return gps_or_ntp&&age>=0&&uint32_t(age)<=max_time_age;}
+// 5 s initial allowance plus 100 ppm RTC drift, rounded upward.
+constexpr uint16_t time_uncertainty(int32_t age_s){return uint16_t(5+(age_s>0?(uint32_t(age_s)+9999)/10000:0));}
+inline bool recent_position(int64_t now,int64_t saved){return saved>=1577836800LL&&now>=saved&&now-saved<=max_position_age;}
 
 // CFG-NAVSPG-ACKAIDING, RAM only. The data ACK (not this config write)
 // establishes whether an assistance message was accepted by the receiver.
