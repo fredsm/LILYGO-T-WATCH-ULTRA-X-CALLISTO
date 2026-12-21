@@ -94,9 +94,9 @@ CI green is necessary, not sufficient. Record actual results, failures and exact
 ## TRK recorder and Maps validation
 
 1. Start Track Logger with a usable GPS fix, verify Task Manager shows one Track Logger row alongside the GPS radio. Navigate Home, Waypoints and Maps; blank/lock/wake with Smart Power both on and off. Confirm sample count increases without reopening Track Logger.
-2. Pause/resume, interrupt the GPS fix, then Stop via Task Manager. Verify a nonempty GPX in /maps/mapsdata/Tracks and the prior basemap/collection is unchanged. Check the track in a desktop GPX viewer and verify segment breaks and UTC/altitude where available.
-3. Select the map data root alone (no recorded track), then individually select a GPX and finally select Tracks from Map Collections. Confirm the layers/Trails list, forward/reverse guidance and collection removal behave as expected. Check simultaneous Maps navigation and logger recording.
-4. On a backed-up test card, interrupt a recording, remount and use Recover in Track Logger. Verify only finalized GPX layers are discoverable, partial journal tails are ignored, no old track is overwritten and a prior published GPX is not duplicated. Check explicit GPS Off, SD eject/USB export, shutdown and queue pressure. Validate finalization latency and memory; the current recorder stops at 8000 points (about 11 hours at five-second cadence).
+2. Pause/resume, interrupt the GPS fix, then Stop via Task Manager. Verify a nonempty native .trk in /maps/mapsdata/Tracks and the prior basemap/collection is unchanged. In History select one track, Export GPX, and check /GPS/TrackExports in a desktop GPX viewer; verify segment breaks and UTC/altitude where available.
+3. Select the map data root alone (no recorded track), then individually select a native .trk or existing GPX and finally select Tracks from Map Collections. Confirm the layers/Trails list, forward/reverse guidance and collection removal behave as expected. Check simultaneous Maps navigation and logger recording.
+4. On a backed-up test card, interrupt a recording, remount and use Recover in Track Logger. Verify only finalized tracks are discoverable, torn block tails recover without duplicates, a corrupt complete block fails safely, and no old track is overwritten. Check explicit GPS Off, SD eject/USB export, shutdown and queue pressure. Validate finalization latency and memory; the native recorder rotates at 65,536 points per file.
 5. Convert a copy of a legacy CSV on desktop and compare session/point counts; elapsed times are not absolute timestamps. Verify the original is unchanged.
 
 
@@ -122,3 +122,21 @@ Start Track Logger, pan Maps away from the GPS fix and return to the recording a
    Run failure injection in simulator before deliberate hardware interruption.
    Measure UI stack headroom, input latency and free NVS entries; no measured
    hardware improvement is claimed until verified.
+
+
+### TRP-A-G track performance and integrity
+
+* Record for four hours at 5 s; count points and compare the native file
+  bytes to the expected ~54 KB for ~2,881 eligible observations. Check the
+  selected cadence and acquisition availability; do not assume file size
+  alone proves correct sampling. Repeat with pause/resume and GPS loss.
+* Open the saved recording in History and Map Collections, then pan/zoom
+  quickly at overview and street zoom, including the final portion of a
+  track longer than 8,192 points. Compare old GPX and new native file
+  first-render time, frame responsiveness, stack headroom and PSRAM.
+  Repeat with multiple selected tracks and constrained memory.
+* Confirm segment breaks never become connecting lines. Exercise lock,
+  screen blanking, closing Maps, USB handover and SD eject on a test card.
+  Recover a torn block, reject a corrupted whole block, and compare the
+  explicit GPX export with the original point count, time and coordinates.
+  Verify export cancellation and duplicate name protection.

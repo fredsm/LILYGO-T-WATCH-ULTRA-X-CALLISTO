@@ -4,6 +4,7 @@
 #include "../../src/crash_history.h"
 #include "../../src/map_scope.h"
 #include "../../src/map_gpx.h"
+#include "../../src/track_file.h"
 #include <SD.h>
 #include <algorithm>
 #include <cstdio>
@@ -15,24 +16,23 @@ uint32_t clock_ms=100;
 GpsSnapshot fix;
 bool owner=false, reject=false;
 struct Pending { void* data=nullptr;size_t size=0;StorageJobFn work=nullptr;StorageCompletionFn complete=nullptr; } job;
-constexpr char journal[]="/maps/mapsdata/Tracks/.recording";
+constexpr char journal[]="/maps/mapsdata/Tracks/.recording.trk";
 void tick(unsigned elapsed=100,bool location=true){
     clock_ms+=elapsed;
     fix.valid=location;fix.fix_ms=clock_ms;fix.lat+=0.000001;
     track_logger_tick();
 }
-void finish_job(bool partial=false){
+void finish_job(bool partial=false,bool ambiguous=false){
     CHECK(job.data);auto j=job;job={};
     bool ok=j.work(maps::track_data_root,j.data,j.size);
     std::free(j.data);
     if(partial){
         CHECK(ok);
         auto& bytes=*sim_sd_files.at(journal);
-        // Simulate two complete records followed by an interrupted third.
-        size_t pos=0;for(int i=0;i<3;++i){pos=bytes.find('\n',pos);CHECK(pos!=std::string::npos);++pos;}
-        bytes.resize(pos+3);ok=false;
+        // A torn block cannot be acknowledged even if some points were written.
+        bytes.resize(track_format::header_bytes+track_format::block_header_bytes+2*sizeof(track_format::Record)+3);ok=false;
     }
-    j.complete(ok);
+    j.complete(ok&&!ambiguous);
 }
 void drain(){
     for(unsigned i=0;track_logger_running()&&i<100;++i){
@@ -46,6 +46,12 @@ unsigned saved_points(){
     for(const auto& entry:sim_sd_files)if(entry.first.size()>4&&entry.first.substr(entry.first.size()-4)==".gpx"){
         CHECK(entry.second);
         auto& xml=*entry.second;size_t pos=0;while((pos=xml.find("<trkpt ",pos))!=std::string::npos){++n;++pos;}
+    }
+    for(const auto& entry:sim_sd_files)if(track_format::native_name(entry.first.c_str())&&entry.first!=journal){
+        auto file=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block b;
+        CHECK(track_format::read_header(file,h));unsigned count=0;
+        for(;;){auto rc=track_format::read_block(file,b,count);if(rc==track_format::Read::End)break;CHECK(rc==track_format::Read::Ready);count+=b.count();}
+        n+=count;
     }
     return n;
 }
@@ -93,12 +99,46 @@ int main(){
     CHECK(!track_logger_running()&&track_logger_status().unsaved_points==5);
     track_logger_recover();drain();
     CHECK(saved_points()==69&&track_logger_status().unsaved_points==0);
+    // Entire ambiguous block persisted: recover without duplicating RAM.
+    start();for(unsigned i=0;i<4;++i)tick(1000);track_logger_stop();if(!job.data)tick();finish_job(false,true);tick();
+    CHECK(track_logger_status().unsaved_points==5);track_logger_recover();drain();
+    CHECK(saved_points()==74&&track_logger_status().unsaved_points==0);
     // Longer than one GPX loader limit. Preserve the overview and rotate
-    // files while still logging, then drain every remaining sample.
+    // files only at the native limit, then drain every remaining sample.
     start();const auto first=track_logger_live_view().points[0];
     for(unsigned i=1;i<8200;++i){tick(1000);while(job.data){finish_job();tick();}}
     CHECK(track_logger_status().recording&&track_logger_status().points==8200);
     auto live=track_logger_live_view();CHECK(live.count<=8000&&live.count>4000&&live.points[0].lat_e7==first.lat_e7);
     track_logger_stop();drain();
-    CHECK(saved_points()==8269&&!SD.exists(journal)&&track_logger_status().unsaved_points==0);
+    CHECK(saved_points()==8274&&!SD.exists(journal)&&track_logger_status().unsaved_points==0);
+    // Four hours, 5 s interval: exact samples, small file, no GPX rewrite.
+    size_t before_bytes=0;for(const auto& e:sim_sd_files)if(e.second)before_bytes+=e.second->size();
+    track_logger_start(5);CHECK(job.data);finish_job();tick();
+    for(unsigned i=0;i<14400;++i){tick(1000);while(job.data){finish_job();tick();}}
+    CHECK(track_logger_status().points>=2880&&track_logger_status().points<=2881);
+    const auto points=track_logger_status().points;track_logger_stop();drain();
+    CHECK(saved_points()==8274+points);
+    size_t after_bytes=0;for(const auto& e:sim_sd_files)if(e.second)after_bytes+=e.second->size();
+    std::printf("4h/5s: %u points, %zu bytes\n",points,after_bytes-before_bytes);
+    CHECK(after_bytes-before_bytes<55000);
+    // Native rotation keeps both parts and the precise count, even when
+    // the first part fills during a checkpoint with more RAM queued.
+    const unsigned rotation_count=track_format::file_point_limit+5;
+    start();for(unsigned i=1;i<rotation_count;++i){tick(1000);while(job.data){finish_job();tick();}}
+    CHECK(track_logger_status().points==rotation_count);track_logger_stop();drain();
+    const auto total_saved=8274+points+rotation_count;CHECK(saved_points()==total_saved);
+    // Reboot/disk-only recovery: one valid block and a torn next block.
+    auto f=SD.open(journal,FILE_WRITE);CHECK(track_format::write_header(f,{0,999,5}));
+    track_format::Record records[2]={track_format::make(350000000,-800000000,1700000000,-234,true,true,true),track_format::make(350000001,-800000000,1700000005,0,false,false,false)};
+    track_format::Block b;CHECK(track_format::prepare(b,0,records,2)&&track_format::write_block(f,b));
+    CHECK(track_format::prepare(b,2,records,2)&&f.write(b.header,track_format::block_header_bytes)==track_format::block_header_bytes);f.close();
+    track_logger_recover();drain();CHECK(!SD.exists(journal)&&saved_points()==total_saved+2);
+    // Legacy journal survives the firmware upgrade.
+    const char* legacy="/maps/mapsdata/Tracks/.recording";f=SD.open(legacy,FILE_WRITE);
+    const char* legacy_data="TRK1,0,998\n1,35.0,-80.0,1,12.3,1700000000,0\n";
+    CHECK(f.write(reinterpret_cast<const uint8_t*>(legacy_data),strlen(legacy_data))==strlen(legacy_data));f.close();
+    track_logger_recover();drain();CHECK(!SD.exists(legacy)&&saved_points()==total_saved+3);
+    // CRC failure in a complete block is not treated as a torn tail.
+    f=SD.open(journal,FILE_WRITE);CHECK(track_format::write_header(f,{0,997,5})&&track_format::prepare(b,0,records,2));b.records[0].bytes[0]^=1;
+    CHECK(track_format::write_block(f,b));f.close();track_logger_recover();drain();CHECK(SD.exists(journal));
 }

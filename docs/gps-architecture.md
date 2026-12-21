@@ -15,7 +15,7 @@ The central UI-owned service stores one reliable last-known timestamped location
 * Car Finder saves a parking position and displays distance and direction.
 * Maps uses local SD tiles at /map/z/x/y.png and cached location when no live fix exists.
 * Waypoints holds up to 128 named positions per group under `/maps/mapsdata/Waypoints/*.csv`. Default starts empty until first save; old unidentified files are never imported. Group CSV requires a `#CALLISTO,WAYPOINTS,1,` metadata row for numeric/alphabetic sequence counters and the subsequent existing name/latitude/longitude rows. Names remain limited to 24 characters. The active editing session has no independent GPS lease; every point is persisted immediately. Maps can select individual groups or the folder, with a 512-point PSRAM cache, projected coordinates, and density-aware labels. Search streams groups and retains the normal result budget. The shared Waypoints Vault key policy applies to all files; group-wide key changes after creation are blocked rather than allowing a downgrade or stranding plaintext groups.
-* Track Logger starts only on request and retains its GPS lease across screen changes, lock and display blanking. The 1/5/15/30 s sampling deadline runs independently of receiver updates on the UI service tick. The newest eligible unrecorded fix can be sampled at the deadline even during a temporary internal fix loss, with its original acquisition time (watch UTC estimated using monotonic fix age; external provider UTC when available). Already recorded fixes are never replayed. A cached unchanged position is not duplicated at a missed-fix deadline. Pauses, source changes and gaps of at least 15 s between eligible fixes break segments. A bounded 256-record PSRAM buffer receives samples immediately; every 60 s, or when full/stopping, immutable batches of at most 64 records append to /maps/mapsdata/Tracks/.recording through the storage worker. RAM records are reclaimed only on acknowledged completion. Under queue pressure recording continues until the buffer fills; then it reports the stall and starts a new segment when recording resumes. Stop drains batches before GPX finalization; controlled shutdown services the same pipeline before storage admission closes. Accepted write failures retain unconfirmed RAM and stop recording; explicit Recover validates the journal identity, acknowledged-prefix checksum and complete ambiguous batch lines, finalizes the durable portion (ignoring partial tail), and writes the remaining RAM into a new part. No blind re-append. Sudden power loss can lose uncheckpointed RAM and persistent SD failure prevents a guarantee of final save. If a valid journal cannot be verified, the pending RAM remains blocked for recovery rather than writing duplicates. Each GPX part rotates at 8000 points, without ending the recording, to respect the GPX parser budget. Parts use unique UTC/undated names and are accessible through Track Logger History and Map Collections. No network access is involved. Legacy /gps_tracks.csv can be converted on desktop using tools/convert_tracks.py (original retained, no fabricated timestamps).
+* Track Logger starts only on request and retains its GPS lease across screen changes, lock and display blanking. The 1/5/15/30 s sampling deadline runs independently of receiver updates on the UI service tick. The newest eligible unrecorded fix can be sampled at the deadline even during a temporary internal fix loss, with its original acquisition time (watch UTC estimated using monotonic fix age; external provider UTC when available). Already recorded fixes are never replayed. A cached unchanged position is not duplicated at a missed-fix deadline. Pauses, source changes and gaps of at least 15 s between eligible fixes break segments. A bounded 256-record PSRAM buffer receives samples immediately; every 60 s, or when full/stopping, immutable batches of at most 64 records append checksummed blocks to /maps/mapsdata/Tracks/.recording.trk through the storage worker. RAM records are reclaimed only on acknowledged completion. Under queue pressure recording continues until the buffer fills; then it reports the stall and starts a new segment when recording resumes. Stop drains batches before native track publication; controlled shutdown services the same pipeline before storage admission closes. Accepted write failures retain unconfirmed RAM and stop recording; explicit Recover validates the journal identity, acknowledged-prefix checksum and complete ambiguous blocks, publishes the durable portion (recovering only a torn tail), and writes the remaining RAM into a new part. No blind re-append. Sudden power loss can lose uncheckpointed RAM and persistent SD failure prevents a guarantee of final save. If a valid journal cannot be verified, the pending RAM remains blocked for recovery rather than writing duplicates. Each native part rotates at 65,536 points, without ending the recording; the saved path remains native and GPX is an explicit export. Parts use unique UTC/undated names and are accessible through Track Logger History and Map Collections. No network access is involved. Legacy /gps_tracks.csv can be converted on desktop using tools/convert_tracks.py (original retained, no fabricated timestamps).
 
 ## Mesh privacy and API tools
 Meshtastic Configuration separates identity announcements (default on), device telemetry (default off), and GPS sharing (default off). Old broadcast settings are not migrated to active location sharing. Location sharing acquires GPS only while mesh is active and answers position requests only when opted in with a fresh fix. The Once interval sends a single broadcast and releases its lease; it is not restored at boot.
@@ -980,3 +980,52 @@ unchanged. External GPS config uses the same bounded internal store. GPS
 last-known location saves a compact 56-byte checkpoint in NVS, preserving the
 newest valid legacy location. See `internal-record-storage.md` for the
 migration and cleanup contract.
+
+
+### TRP-A-G: compact recording and bounded track display
+
+New Track Logger sessions use a canonical, little-endian CTRK1 recording
+in `/maps/mapsdata/Tracks` with extension `.trk`. A 24-byte checksummed
+header records the session UTC, filename suffix and selected interval.
+Each point uses 16 bytes: signed E7 latitude/longitude, UTC seconds (zero
+if unknown), and signed centimetre altitude with altitude-valid,
+segment-break and external-source flags. A 32-byte block header carries
+the first ordinal, point count, coordinate bounds and CRC32 over the
+header and points. A block contains at most 64 points. The existing
+sampling contract and one-minute asynchronous checkpoint are retained;
+the 256-point pending RAM buffer is not discarded on admission failure.
+
+The hidden `.recording.trk` is already the native format. A checkpoint
+acknowledges only a verified complete block. Stop validates the journal
+and publishes by same-directory rename rather than constructing XML.
+The recorder rotates at 65,536 points per file (not 8,000). Explicit
+Recover validates confirmed prefix and ambiguous batch identity; a torn
+tail can be copied to a verified recovery file before publication.
+Complete corrupted blocks are rejected, not silently dropped. Legacy
+`.recording` journals can still be recovered to GPX, and saved GPX
+files remain readable without conversion. New tracks are not encrypted
+by this format; CRC is for integrity, not authentication.
+
+Track History and Map Collections accept both recorded GPX and CTRK1.
+History offers **Export GPX** for one selected native track, streaming
+verified points to `/GPS/TrackExports` without changing the original.
+Existing exports are not overwritten.
+
+Map workers preproject eligible recorded points to eight-byte world
+coordinates and calculate 64-point block envelopes. Maps admits up to
+65,536 projected points per scene (aggregate PSRAM limit), falls back
+to a bounded overview when full detail cannot be admitted, and marks
+limited scenes. Raw route geometry remains within the existing route
+budget; simplified overviews are not offered as precise navigation
+routes. Rendering rejects off-screen blocks, simplifies within the
+viewport, retains discontinuities and reuses clipped draw commands
+across partial LVGL invalidations. The display budget is 768 saved-track
+segments and 512 live dots; exceptionally dense views may be limited.
+Existing GPS/radio, SD leasing, sampling, layer controls and navigation
+ownership are unchanged.
+
+Simulator regression: four hours of valid synthetic fixes at a five-second
+interval produced 2,881 samples and 53,800 bytes. The previous isolated
+GPX baseline was 291,192 bytes for the same point count; the reported
+1.2 MB watch file needs separate inspection to establish its actual contents.
+See the hardware checklist for actual size, map frame time and memory tests.

@@ -8,6 +8,8 @@ struct OverlayScene {
     RoutePoint points[overlay_point_budget];
     GpxLine lines[overlay_line_budget];
     GpxWaypoint waypoints[overlay_waypoint_budget];
+    TrackGeometry tracks[overlay_line_budget]{};
+    map_geometry::FitBounds track_bounds{};
     unsigned count=0,line_count=0,waypoint_count=0,files=0,failed=0;
     bool truncated=false,temporary=false;
 };
@@ -15,6 +17,7 @@ bool overlay_request(uint32_t generation,const Scope* history_selection=nullptr)
 bool overlay_poll();
 void overlay_cancel();
 const OverlayScene* overlay_scene();
+uint32_t overlay_scene_revision(); // UI only; changes on publication or release
 bool overlay_pending();
 // UI-only persistent recovery switch. Does not modify collection settings,
 // recordings, live tracking or the basemap tile index.

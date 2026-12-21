@@ -967,16 +967,44 @@ static void gps_layer_dot(lv_layer_t* layer,map_geometry::Point p,uint32_t color
     d.border_color=lv_color_black();d.border_width=1;d.border_opa=LV_OPA_COVER;
     const int x=int(p.x),y=int(p.y);lv_area_t a{x-radius,y-radius,x+radius,y+radius};lv_draw_rect(layer,&d,&a);
 }
+// LVGL may draw a viewport in multiple partial areas. Generate track line
+// and dot commands once per *view*, not once per draw callback. Coordinates
+// are clipped and the cache is UI-owned, optional and released on exit.
+struct CachedTrackLine {float ax,ay,bx,by;uint8_t line,flags;};
+struct CachedTrackDot {int16_t x,y;};
+struct TrackFrame {
+    double saved_lat=0,saved_lon=0,live_lat=0,live_lon=0;
+    int saved_zoom=-1,live_zoom=-1,route=-2;uint32_t scene_revision=0,live_revision=0;
+    bool tracks=false;unsigned lines=0,dots=0;
+    CachedTrackLine saved[2048];CachedTrackDot live[512];
+};
+static TrackFrame* track_frame=nullptr;static uint32_t track_frame_retry=0;
+static void release_track_frame(){std::free(track_frame);track_frame=nullptr;track_frame_retry=0;}
+static TrackFrame* ensure_track_frame(){
+    if(!track_frame&&(!track_frame_retry||int32_t(millis()-track_frame_retry)>=0)){
+        auto* mem=storage_allocate(sizeof(TrackFrame));if(mem)track_frame=new(mem) TrackFrame;else track_frame_retry=millis()+5000;
+    }return track_frame;
+}
+static bool track_clip(lv_layer_t* layer,double ax,double ay,double bx,double by,int margin){const auto& c=layer->_clip_area;return std::max(ax,bx)+margin>=c.x1&&std::min(ax,bx)-margin<=c.x2&&std::max(ay,by)+margin>=c.y1&&std::min(ay,by)-margin<=c.y2;}
+static void draw_overlay_segment(const maps::OverlaySegment& seg,void* context){
+    auto* layer=static_cast<lv_layer_t*>(context);if(seg.recorded&&!track_clip(layer,seg.a.x,seg.a.y,seg.b.x,seg.b.y,4))return;
+    lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=int(seg.line)==selected_route?5:seg.boundary?2:3;d.color=lv_color_hex(int(seg.line)==selected_route?0xFFDA45:seg.boundary?0x66DD88:seg.recorded?saved_track_color:0x55DDFF);
+    d.p1={float(seg.a.x),float(seg.a.y)};d.p2={float(seg.b.x),float(seg.b.y)};lv_draw_line(layer,&d);
+}
 static void overlay_draw(lv_event_t* e){
     const auto* scene=maps::overlay_scene();
     auto* layer=lv_event_get_layer(e);if(!layer)return;
     if(scene){
-    maps::overlay_segments(*scene,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,2048,
-        [](const maps::OverlaySegment& seg,void* context){
-            lv_draw_line_dsc_t d;lv_draw_line_dsc_init(&d);d.width=int(seg.line)==selected_route?5:seg.boundary?2:3;d.color=lv_color_hex(int(seg.line)==selected_route?0xFFDA45:seg.boundary?0x66DD88:seg.recorded?saved_track_color:0x55DDFF);
-            d.p1={float(seg.a.x),float(seg.a.y)};d.p2={float(seg.b.x),float(seg.b.y)};
-            lv_draw_line(static_cast<lv_layer_t*>(context),&d);
-        },layer,selected_route,history_tracks()||show_tracks);
+        const bool tracks=history_tracks()||show_tracks;bool has_tracks=false;
+        for(unsigned i=0;i<scene->line_count;++i)if(scene->lines[i].recorded&&(tracks||int(i)==selected_route)){has_tracks=true;break;}
+        auto* frame=has_tracks?ensure_track_frame():nullptr;
+        if(frame){auto revision=maps::overlay_scene_revision();
+            if(frame->saved_zoom!=s_zoom||frame->saved_lat!=s_last_lat||frame->saved_lon!=s_last_lon||frame->scene_revision!=revision||frame->route!=selected_route||frame->tracks!=tracks){
+                frame->lines=0;maps::overlay_segments(*scene,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,2048,[](const maps::OverlaySegment& seg,void* ctx){auto& f=*static_cast<TrackFrame*>(ctx);if(f.lines<2048)f.saved[f.lines++]={float(seg.a.x),float(seg.a.y),float(seg.b.x),float(seg.b.y),uint8_t(seg.line),uint8_t((seg.boundary?1:0)|(seg.recorded?2:0))};},frame,selected_route,tracks);
+                frame->saved_zoom=s_zoom;frame->saved_lat=s_last_lat;frame->saved_lon=s_last_lon;frame->scene_revision=revision;frame->route=selected_route;frame->tracks=tracks;
+            }
+            for(unsigned i=0;i<frame->lines;++i){const auto& l=frame->saved[i];draw_overlay_segment({{l.ax,l.ay},{l.bx,l.by},bool(l.flags&1),l.line,bool(l.flags&2)},layer);}
+        }else maps::overlay_segments(*scene,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,2048,draw_overlay_segment,layer,selected_route,tracks);
     for(unsigned i=0;i<scene->waypoint_count;++i){
         auto p=map_geometry::screen_point(maps::route_coordinate(scene->waypoints[i].point),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
         if(p.x<4||p.y<4||p.x>=MAP_W-4||p.y>=MAP_H-4)continue;
@@ -989,8 +1017,15 @@ static void overlay_draw(lv_event_t* e){
     if(!history_selection&&show_live_track&&!power_screen_locked()&&!power_screen_off()){
         const auto live=track_logger_live_view();
         if(live.active&&live.points){
-            maps::live_track_dots(live.points,live.count,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,1024,7,
-                [](map_geometry::Point p,void* context){gps_layer_dot(static_cast<lv_layer_t*>(context),p,live_track_color,2);},layer);
+            auto* frame=ensure_track_frame();
+            if(frame){
+                if(frame->live_zoom!=s_zoom||frame->live_lat!=s_last_lat||frame->live_lon!=s_last_lon||frame->live_revision!=live.revision){
+                    frame->dots=0;maps::live_track_dots(live.points,live.count,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,512,7,[](map_geometry::Point p,void* ctx){auto& f=*static_cast<TrackFrame*>(ctx);if(f.dots<512)f.live[f.dots++]={int16_t(p.x),int16_t(p.y)};},frame,live.projected,live.bounds);
+                    frame->live_zoom=s_zoom;frame->live_lat=s_last_lat;frame->live_lon=s_last_lon;frame->live_revision=live.revision;
+                }
+                for(unsigned i=0;i<frame->dots;++i){auto& p=frame->live[i];if(track_clip(layer,p.x,p.y,p.x,p.y,3))gps_layer_dot(layer,{double(p.x),double(p.y)},live_track_color,2);}
+            }else maps::live_track_dots(live.points,live.count,{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H,512,7,
+                [](map_geometry::Point p,void* context){auto* l=static_cast<lv_layer_t*>(context);if(track_clip(l,p.x,p.y,p.x,p.y,3))gps_layer_dot(l,p,live_track_color,2);},layer,live.projected,live.bounds);
             // Mark the first/latest point even when there is no visible segment.
             if(live.count){
                 auto p=map_geometry::screen_point(maps::route_coordinate(live.points[live.count-1]),{s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
@@ -1076,7 +1111,7 @@ static void route_reset(){
 }
 static bool route_select(unsigned index){
     const auto* scene=maps::overlay_scene();if(!scene||index>=scene->line_count)return false;
-    const auto& l=scene->lines[index];if(l.boundary||l.count<2||l.count>maps::route_point_limit)return false;
+    const auto& l=scene->lines[index];if(l.boundary||l.simplified||l.count<2||l.count>maps::route_point_limit)return false;
     route_reset();
     route_cumulative=static_cast<float*>(storage_allocate(l.count*sizeof(float)<1024?1024:l.count*sizeof(float)));
     guidance=static_cast<maps::Guidance*>(storage_allocate(sizeof(maps::Guidance)));
@@ -1153,7 +1188,7 @@ static void fit_history_selection(){
     const bool track=history_tracks();const auto* scene=maps::overlay_scene();
     if(track?(!overlay_requested||maps::overlay_pending()):!waypoint_loaded)return;
     history_fit_pending=false;map_geometry::FitBounds bounds;
-    if(track){if(scene)for(unsigned i=0;i<scene->count;++i)bounds.add(map_geometry::project(maps::route_coordinate(scene->points[i]),0));}
+    if(track){if(scene){bounds=scene->track_bounds;if(!bounds.count)for(unsigned i=0;i<scene->count;++i)bounds.add(map_geometry::project(maps::route_coordinate(scene->points[i]),0));}}
     else for(unsigned i=0;i<waypoint_count;++i)bounds.add({waypoint_overlay[i].x,waypoint_overlay[i].y});
     if(!bounds.count)return;
     auto center=bounds.center();s_manual_pan=true;s_view_lat=center.lat;s_view_lon=center.lon;
@@ -1533,7 +1568,7 @@ static void on_tile_timer(lv_timer_t *timer)
         }
     }
     if(lv_screen_active()!=map_screen||power_screen_off()||power_screen_locked()){
-        display_motion.reset();
+        release_track_frame();display_motion.reset();
         if(tiles||loaded_tiles||waiting_tiles||retry_waiting||maps::source_pending())hide_tiles();
         maps::TileResult discard;if(maps::source_poll(discard))free(discard.pixels);
         if(!suspended&&overlay_requested){route_reset();maps::overlay_cancel();overlay_requested=false;}if(!suspended)maps::overlay_poll();
@@ -1611,7 +1646,7 @@ static void on_trails(lv_event_t*){
     auto* scene=maps::overlay_scene();
     if(!scene){auto* l=lv_label_create(route_picker);lv_label_set_text(l,"No loaded overlays yet");return;}
     for(unsigned i=0;i<scene->line_count;++i){
-        const auto& line=scene->lines[i];if(line.boundary||line.count<2)continue;
+        const auto& line=scene->lines[i];if(line.boundary||line.simplified||line.count<2)continue;
         char title[96];std::snprintf(title,sizeof(title),"%u. %s (%u points)",i+1,line.name[0]?line.name:"Unnamed route",line.count);
         button(title,[](lv_event_t* e){
             unsigned i=unsigned(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
@@ -2644,7 +2679,8 @@ bool map_screen_gps_back(){if(map_search_back())return true;if(saved_places_back
         default:gps_tools_return();break;
     }return true;
 }if(history_origin){history_origin=false;gps_history_screen_return();return true;}if(observation_origin){observation_origin=false;threat_radar_screen_show();return true;}if(!gps_origin)return false;gps_tools_return();return true;}
-void map_screen_stop(){trails_from_route=false;secondary_menu.clear();action_menu.clear();display_motion.reset();history_save_pending=false;clear_history_layer();clear_waypoint_layer();has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;hide_tiles();maps::source_release_configuration();maps::release_scope_index();picking=false;gps_manager_release(GpsClient::Map);}
+void map_screen_stop(){
+    release_track_frame();trails_from_route=false;secondary_menu.clear();action_menu.clear();display_motion.reset();history_save_pending=false;clear_history_layer();clear_waypoint_layer();has_target=direct_arrived=false;map_gps_requested=false;secondary_screen=nullptr;secondary_launch=false;map_modal_close();tap_pending=false;if(route_picker){lv_obj_delete(route_picker);route_picker=nullptr;}service_clear();calculate_reset();route_reset();maps::overlay_cancel();overlay_requested=false;hide_tiles();maps::source_release_configuration();maps::release_scope_index();picking=false;gps_manager_release(GpsClient::Map);}
 void map_screen_focus(double lat, double lon)
 {
     if(!tool_policy_enabled("tool:gps/map")||!isfinite(lat)||!isfinite(lon)||fabs(lat)>90||fabs(lon)>180)return;secondary_menu.clear();action_menu.clear();secondary_screen=nullptr;calculate_reset();route_reset();service_view_only=false;history_origin=false;observation_origin=false;gps_origin=true;picking=false;direct_suspended=false;direct_arrived=false;has_target=true;target={lat,lon};gps_manager_acquire(GpsClient::Map);

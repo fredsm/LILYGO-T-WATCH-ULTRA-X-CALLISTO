@@ -7,7 +7,7 @@
 
 // Content identifiers only; no filename, folder, storage or UI dependency.
 namespace data_format {
-enum class Type:uint8_t {Unknown,PMTiles,GPX,GeoJSON,KML,Waypoints,CarHistory,Protected,SplitArchive};
+enum class Type:uint8_t {Unknown,PMTiles,GPX,GeoJSON,KML,Waypoints,CarHistory,Protected,SplitArchive,NativeTrack};
 inline constexpr char waypoint_header[]="#CALLISTO,WAYPOINTS,1,";
 inline constexpr char car_header[]="#CALLISTO,CAR_HISTORY,1,";
 inline constexpr char track_creator[]="CALLISTO Track Logger v1";
@@ -59,6 +59,7 @@ inline Type identify(const void* data,size_t size){
     const char* p=static_cast<const char*>(data);const char* end=p+size;
     if(starts(p,end,"PMTiles")&&size>=8&&static_cast<unsigned char>(p[7])==3)return Type::PMTiles;
     if(starts(p,end,"PMTSPLIT1\n"))return Type::SplitArchive;
+    if(size>=8&&!std::memcmp(p,"CTRK1\r\n",8))return Type::NativeTrack;
     if(starts(p,end,"TWENC"))return Type::Protected;
     if(starts(p,end,waypoint_header))return Type::Waypoints;
     if(starts(p,end,car_header))return Type::CarHistory;

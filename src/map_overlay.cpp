@@ -4,6 +4,7 @@
 #include "map_data_probe.h"
 #include "waypoint_groups.h"
 #include "storage_manager.h"
+#include "track_file.h"
 #include <SD.h>
 #include <cstring>
 #include <cstdlib>
@@ -220,6 +221,45 @@ GpxStatus parse_kml(const char* data,size_t size,GpxData& out){
     auto* k=new(mem) Kml{data,data+size,sink};bool ok=k->run();k->~Kml();std::free(mem);
     if(!ok){reset(out);return sink.limit?GpxStatus::Limit:GpxStatus::Invalid;}return GpxStatus::Ready;
 }
+GpxStatus load_native_track(const char* path,GpxData& out,TrackGeometry* detail,unsigned detail_budget,bool (*keep_going)()){
+    reset(out);if(!valid_output(out)||!map_data_path(path)||!in_folder(path,track_data_root))return GpxStatus::Invalid;
+    StorageAccess lease;if(!lease)return GpxStatus::Unavailable;
+    auto file=SD.open(path,FILE_READ);track_format::Header h;
+    if(!file)return GpxStatus::Unavailable;
+    if(!track_format::read_header(file,h))return GpxStatus::Invalid;
+    if(file.size()>track_format::header_bytes+size_t(track_format::file_point_limit)*(sizeof(track_format::Record)+track_format::block_header_bytes))return GpxStatus::Limit;
+    TrackGeometry full;
+    if(detail&&detail_budget){
+        const unsigned estimate=unsigned(std::min<size_t>(track_format::file_point_limit,(file.size()-track_format::header_bytes)/sizeof(track_format::Record)));
+        if(estimate&&estimate<=detail_budget){full.points=static_cast<TrackProjected*>(storage_allocate(size_t(estimate)*sizeof(TrackProjected)));if(full.points)full.capacity=estimate;}
+    }
+    auto* block=static_cast<track_format::Block*>(storage_allocate(sizeof(track_format::Block)));
+    if(!block){track_geometry_release(full);return GpxStatus::Unavailable;}
+    const auto generation=storage_stats().media_generation;GpxStatus result=GpxStatus::Ready;
+    unsigned total=0,stride=1,last_kept=0;bool split=false;RoutePoint last{};
+    auto compact=[&](){unsigned write=0;bool gap=false;for(unsigned i=0;i<out.count;++i){gap|=out.points[i].starts_segment;if(!(i&1)){auto p=out.points[i];p.starts_segment|=gap;out.points[write++]=p;gap=false;}}split|=gap;out.count=write;stride*=2;last_kept=(write-1)*stride;};
+    for(;;){
+        if(storage_stats().media_generation!=generation||(keep_going&&!keep_going())){result=GpxStatus::Unavailable;break;}
+        const auto r=track_format::read_block(file,*block,total);if(r==track_format::Read::End)break;if(r!=track_format::Read::Ready){result=r==track_format::Read::Io?GpxStatus::Unavailable:GpxStatus::Invalid;break;}
+        for(unsigned i=0;i<block->count();++i){
+            const auto& record=block->records[i];RoutePoint p{record.lat(),record.lon(),record.split()||!total};last=p;split|=p.starts_segment;
+            if(full.points){if(full.count==full.capacity)track_geometry_release(full);else full.points[full.count++]=track_project(p);}
+            if(total%stride==0){
+                if(out.count==out.capacity){if(out.capacity<2){result=GpxStatus::Limit;break;}compact();}
+                if(total%stride==0){p.starts_segment|=split;out.points[out.count++]=p;last_kept=total;split=false;}
+            }
+            ++total;
+        }
+        if(result!=GpxStatus::Ready)break;
+    }
+    file.close();std::free(block);
+    if(result==GpxStatus::Ready&&!total)result=GpxStatus::Invalid;
+    if(result==GpxStatus::Ready&&last_kept!=total-1){if(out.count==out.capacity){if(out.capacity<2)result=GpxStatus::Limit;else compact();}if(result==GpxStatus::Ready){last.starts_segment|=split;out.points[out.count++]=last;}}
+    if(result!=GpxStatus::Ready){track_geometry_release(full);reset(out);return result;}
+    out.line_count=1;auto& line=out.lines[0];line=GpxLine{};line.track=line.recorded=true;line.count=out.count;line.simplified=out.count<total;
+    const char* name=std::strrchr(path,'/');name=name?name+1:path;std::snprintf(line.name,sizeof(line.name),"%s",name);
+    if(detail)*detail=full;else track_geometry_release(full);return GpxStatus::Ready;
+}
 GpxStatus load_overlay(const char* path,GpxData& out){
     reset(out);if(!map_data_path(path))return GpxStatus::Invalid;
     // Read the content identifier, not the filename suffix. Never inspect
@@ -236,6 +276,7 @@ GpxStatus load_overlay(const char* path,GpxData& out){
         if(!readable)return GpxStatus::Unavailable;
     }
     if(type==data_format::Type::GPX)return load_gpx(path,out);
+    if(type==data_format::Type::NativeTrack)return load_native_track(path,out);
     bool json=type==data_format::Type::GeoJSON;if(!json&&type!=data_format::Type::KML)return GpxStatus::Invalid;
     char* data=nullptr;size_t size=0;
     {

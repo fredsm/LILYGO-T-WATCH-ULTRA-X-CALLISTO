@@ -76,7 +76,7 @@ void inspect_layer(ScopedLayer& item,uint8_t* probe,bool headers){
         if(m.read(probe,n)==n)type=data_format::identify(probe,n);m.close();
         if(type!=Type::SplitArchive){mark_skipped(item,FileIssue::InvalidData);return;}
     }else{mark_skipped(item,FileIssue::Unavailable);return;}
-    if(in_folder(item.path,track_data_root)&&type!=Type::GPX){mark_skipped(item,type==Type::Unknown?FileIssue::UnknownFormat:FileIssue::WrongLocation);return;}
+    if(in_folder(item.path,track_data_root)&&type!=Type::GPX&&type!=Type::NativeTrack){mark_skipped(item,type==Type::Unknown?FileIssue::UnknownFormat:FileIssue::WrongLocation);return;}
     if(type==Type::PMTiles||type==Type::SplitArchive){
         if(!valid_archive_read_path(item.path)){mark_skipped(item,FileIssue::WrongLocation);return;}
         item.kind=LayerKind::Archive;
@@ -91,6 +91,7 @@ void inspect_layer(ScopedLayer& item,uint8_t* probe,bool headers){
     }
     switch(type){
         case Type::GPX:item.kind=LayerKind::GPX;break;
+        case Type::NativeTrack:if(in_folder(item.path,track_data_root))item.kind=LayerKind::NativeTrack;else mark_skipped(item,FileIssue::WrongLocation);break;
         case Type::GeoJSON:item.kind=LayerKind::GeoJSON;break;
         case Type::KML:item.kind=LayerKind::KML;break;
         // Protected GPS readers alone may authenticate/read their datasets.
@@ -591,7 +592,7 @@ bool scan_managed_collections(const Scope& scope,ScopedCatalog& out){
     GpxData* geometry=nullptr;RoutePoint* points=nullptr;
     for(unsigned i=0;i<out.count;++i){
         auto& item=out.layers[i];
-        if(item.issue!=FileIssue::None||(item.kind!=LayerKind::GPX&&item.kind!=LayerKind::GeoJSON&&item.kind!=LayerKind::KML))continue;
+        if(item.issue!=FileIssue::None||(item.kind!=LayerKind::GPX&&item.kind!=LayerKind::NativeTrack&&item.kind!=LayerKind::GeoJSON&&item.kind!=LayerKind::KML))continue;
         if(!geometry){auto* mem=storage_allocate(sizeof(GpxData));if(mem)geometry=new(mem) GpxData{};}
         if(!points)points=static_cast<RoutePoint*>(storage_allocate(route_point_limit*sizeof(RoutePoint)));
         if(!geometry||!points){mark_skipped(item,FileIssue::Unavailable);continue;}

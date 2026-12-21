@@ -1,12 +1,15 @@
 #include "../../src/map_overlay_loader.h"
 #include "../../src/map_overlay_view.h"
 #include "../../src/map_guidance.h"
+#include "../../src/track_file.h"
+#include "../../src/track_export.h"
 #include "../../src/map_scope.h"
 #include "../../src/storage_manager.h"
 #include "SD.h"
 #include "Preferences.h"
 #include <cstdio>
 #include <cstring>
+#include <string>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 using namespace maps;
 static bool write(const char* path,const char* text){auto f=SD.open(path,FILE_WRITE);if(!f)return false;bool ok=f.write(reinterpret_cast<const uint8_t*>(text),std::strlen(text))==std::strlen(text);f.close();return ok;}
@@ -97,6 +100,44 @@ int main(){
     CHECK(save_map_settings(hidden_track,rules));overlay_cancel();
     CHECK(overlay_request(gen)&&storage_sim_pump()&&overlay_poll()&&!overlay_scene());
     CHECK(SD.remove(track)&&SD.remove("/maps/mapsdata/Tracks/Unselected.gpx")&&SD.remove("/maps/mapsdata/Tracks/NotRecorded.gpx"));
+    // A saved native track exceeds the previous GPX point limit, yet retains
+    // full display detail and a bounded route overview. Export is explicit.
+    const char* native="/maps/mapsdata/Tracks/Long.trk";
+    auto f=SD.open(native,FILE_WRITE);CHECK(track_format::write_header(f,{1700000000,0,5}));
+    track_format::Block block;
+    for(unsigned first=0;first<9000;first+=track_format::block_limit){
+        track_format::Record pts[track_format::block_limit];unsigned n=std::min(track_format::block_limit,9000-first);
+        for(unsigned i=0;i<n;++i){unsigned idx=first+i;pts[i]=track_format::make(350000000+int(idx)*1000,-800000000,1700000000+idx*5,-234,true,idx==0||idx==4500,idx==0);}
+        CHECK(track_format::prepare(block,first,pts,n)&&track_format::write_block(f,block));
+    }
+    const auto original_size=f.size();f.close();
+    Scope native_selection;clear_collections(native_selection);CHECK(set_collection(native_selection,native,true));
+    overlay_cancel();CHECK(overlay_request(gen,&native_selection)&&storage_sim_pump()&&overlay_poll());
+    scene=overlay_scene();CHECK(scene&&scene->files==1&&scene->line_count==1&&scene->lines[0].recorded&&scene->lines[0].simplified);
+    CHECK(scene->tracks[0].count==9000&&scene->tracks[0].bounds&&scene->track_bounds.count==9000&&!scene->truncated);
+    CHECK(scene->tracks[0].points[4500].split());
+    // Dense, straight sections are reduced to a bounded display workload;
+    // later points remain visible at high zoom, even beyond point 8192.
+    unsigned segments=0;auto increment=[](const OverlaySegment&,void* p){++*static_cast<unsigned*>(p);};
+    CHECK(overlay_segments(*scene,{35.45,-80},8,410,502,768,increment,&segments)>0&&segments<768);
+    segments=0;CHECK(overlay_segments(*scene,{35.899,-80},17,410,502,768,increment,&segments)>0&&segments<768);
+    CHECK(track_export::gpx(native,[](void*){return false;})==track_export::Result::Cancelled);
+    CHECK(!SD.exists("/GPS/TrackExports/.export.part"));
+    CHECK(track_export::gpx(native)==track_export::Result::Saved);
+    CHECK(track_export::gpx(native)==track_export::Result::Exists);
+    auto exported=SD.open("/GPS/TrackExports/Long.gpx",FILE_READ);CHECK(exported&&exported.size()>original_size);
+    std::string xml(exported.size(),'\0');CHECK(exported.read(reinterpret_cast<uint8_t*>(&xml[0]),xml.size())==xml.size());exported.close();
+    CHECK(xml.find("<ele>-2.34</ele>")!=std::string::npos&&xml.find("<src>External GPS</src>")!=std::string::npos&&xml.find("<time>2023-11-14T22:13:20Z</time>")!=std::string::npos);
+    unsigned exported_points=0;for(size_t i=0;(i=xml.find("<trkpt ",i))!=std::string::npos;++i)++exported_points;CHECK(exported_points==9000);
+    f=SD.open(native,FILE_READ);CHECK(f&&f.size()==original_size);f.close();CHECK(!SD.exists("/GPS/TrackExports/.export.part"));
+    // Reject a complete, corrupted native block rather than plotting it.
+    const char* bad="/maps/mapsdata/Tracks/Bad.trk";f=SD.open(bad,FILE_WRITE);CHECK(track_format::write_header(f,{0,0,5}));
+    auto pt=track_format::make(350000000,-800000000,0,0,false,true,false);
+    CHECK(track_format::prepare(block,0,&pt,1));block.records[0].bytes[0]^=1;CHECK(track_format::write_block(f,block));f.close();
+    CHECK(track_export::gpx(bad)==track_export::Result::Invalid&&!SD.exists("/GPS/TrackExports/Bad.gpx")&&!SD.exists("/GPS/TrackExports/.export.part"));
+    CHECK(set_collection(native_selection,bad,true));overlay_cancel();CHECK(overlay_request(gen,&native_selection)&&storage_sim_pump()&&overlay_poll());
+    CHECK(overlay_scene()&&overlay_scene()->files==1&&overlay_scene()->failed==1);
+    overlay_cancel();CHECK(SD.remove(native)&&SD.remove(bad));
     // A selected Tracks folder remains valid after its files are deleted.
     Scope empty;clear_collections(empty);CHECK(set_collection(empty,track_data_root,true));
     CHECK(save_map_settings(empty,rules));

@@ -768,7 +768,7 @@ void render_content(){
             if(inbox)label(collection_count(draft)==1?"Import inbox - destination: selected collection":"Select exactly one collection to import an archive.",0x55ddff);
             unsigned skipped=0;for(unsigned i=0;i<catalog->count;++i)skipped+=catalog->layers[i].issue!=FileIssue::None;
             char summary[80];std::snprintf(summary,sizeof(summary),"%u discovered files, %u skipped%s",catalog->count,skipped,catalog->truncated?" (limit reached)":"");label(summary);
-            const char* kinds[]={"PMTiles","GPX","GeoJSON","KML","Waypoint group","Car location history","Unknown data"};
+            const char* kinds[]={"PMTiles","GPX","GeoJSON","KML","Waypoint group","Car location history","Unknown data","Recorded track"};
             const unsigned end=std::min(catalog->count,(layer_page+1)*4);
             for(unsigned i=layer_page*4;i<end;++i){
                 auto& item=catalog->layers[i];auto rule=layer_rule(*rules,item.path);

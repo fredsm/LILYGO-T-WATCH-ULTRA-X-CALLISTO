@@ -6,7 +6,7 @@ constexpr size_t scope_path_capacity=192;
 constexpr unsigned additional_limit=7, scoped_limit=128, folder_page_limit=24;
 enum class BasemapPreference:uint8_t {Vector,Raster,VectorOnly,RasterOnly,None,Hybrid};
 enum class OverlapPreference:uint8_t {Priority,Primary,Coverage};
-enum class LayerKind:uint8_t {Archive,GPX,GeoJSON,KML,WaypointGroup,CarHistory,Unknown};
+enum class LayerKind:uint8_t {Archive,GPX,GeoJSON,KML,WaypointGroup,CarHistory,Unknown,NativeTrack};
 enum class FileIssue:uint8_t {None,UnknownFormat,InvalidData,Unavailable,WrongLocation,Unsupported};
 const char* file_issue_name(FileIssue issue);
 struct Scope {

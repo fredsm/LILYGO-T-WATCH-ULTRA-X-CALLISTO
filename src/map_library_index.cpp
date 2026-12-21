@@ -22,7 +22,7 @@ uint32_t hash(uint32_t h,const void* data,size_t size){
 bool directory(const char* p){if(SD.exists(p))return true;return SD.mkdir(p);}
 bool valid(const LibraryEntry& e){
     const auto& p=e.pack;
-    if(!std::memchr(p.path,0,sizeof(p.path))||!map_data_path(p.path)||unsigned(e.kind)>unsigned(LayerKind::Unknown)||unsigned(e.status)>unsigned(LibraryStatus::Overlay)||unsigned(e.issue)>unsigned(FileIssue::Unsupported))return false;
+    if(!std::memchr(p.path,0,sizeof(p.path))||!map_data_path(p.path)||unsigned(e.kind)>unsigned(LayerKind::NativeTrack)||unsigned(e.status)>unsigned(LibraryStatus::Overlay)||unsigned(e.issue)>unsigned(FileIssue::Unsupported))return false;
     if(e.kind==LayerKind::Archive&&!valid_archive_read_path(p.path))return false;
     if(e.status==LibraryStatus::Compatible&&(e.issue!=FileIssue::None||e.kind!=LayerKind::Archive||(p.tile_type!=1&&p.tile_type!=2)||p.min_zoom>p.max_zoom||p.max_zoom>max_zoom))return false;
     return std::isfinite(p.west)&&std::isfinite(p.east)&&std::isfinite(p.south)&&std::isfinite(p.north)&&std::isfinite(p.area)&&std::isfinite(p.center_lat)&&std::isfinite(p.center_lon);

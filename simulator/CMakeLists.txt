@@ -92,6 +92,7 @@ add_library(simulator_ui STATIC ${SCREEN_SOURCES}
     ../src/sim/mock/mesh_ui.cpp ../src/sim/mock/network_ui.cpp
     ../src/ble_signatures.cpp ../src/ble_builtin_signatures.cpp ../src/ble_signature_files.cpp ../src/ble_test_profiles.cpp ../src/sim/mock/device_ui.cpp ../src/sim/mock/analysis_ui.cpp ../src/sim/mock/security_ui.cpp ../src/sim/mock/observation_ui.cpp ../src/sim/mock/filesystem.cpp)
 target_sources(simulator_ui PRIVATE ../src/gps_aga_settings.cpp ../src/flash_preferences.cpp ../src/nvs_usage.cpp)
+target_sources(simulator_ui PRIVATE ../src/track_export.cpp)
 target_include_directories(simulator_ui PUBLIC ../src/sim/mock "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(simulator_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" ../src)
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/firmware_build_id.py" OUTPUT_VARIABLE FW_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE FW_BUILD_RESULT)

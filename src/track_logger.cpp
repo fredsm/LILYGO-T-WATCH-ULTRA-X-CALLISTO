@@ -1,5 +1,6 @@
 #include "track_logger.h"
 #include "track_sampling.h"
+#include "track_file.h"
 #include <algorithm>
 #include "data_format.h"
 #include "gps_manager.h"
@@ -20,54 +21,72 @@
 #include <new>
 
 namespace {
-constexpr char journal[]="/maps/mapsdata/Tracks/.recording";
+constexpr char journal[]="/maps/mapsdata/Tracks/.recording.trk";
+constexpr char legacy_journal[]="/maps/mapsdata/Tracks/.recording";
+constexpr char recovery_stage[]="/maps/mapsdata/Tracks/.recovering.trk";
 constexpr char temporary[]="/maps/mapsdata/Tracks/.finalizing";
-constexpr unsigned limit=8000; // Below Maps GPX route_point_limit (8192).
+constexpr unsigned live_limit=8000,legacy_limit=8000;
+constexpr unsigned limit=track_format::file_point_limit; // independent of the GPX parser
 constexpr unsigned buffer_limit=256,batch_limit=64;
 constexpr uint32_t checkpoint_ms=60000;
-enum class Action {Start,Batch,Finish,Rotate,Recover};
-struct Record {char line[112];};
-struct Job {Action action;unsigned count,confirmed,suffix;uint32_t confirmed_hash;size_t confirmed_bytes;unsigned long stamp;Record records[batch_limit];};
+enum class Action {Start,RecoverStart,Batch,Finish,Rotate,Recover,RecoverDisk};
+using track_format::Record;
+struct Job {Action action;unsigned count,confirmed,suffix,interval;uint32_t confirmed_hash;size_t confirmed_bytes;unsigned long stamp;Record records[batch_limit];};
 TrackStatus state;
 maps::RoutePoint* live_points=nullptr;
+maps::TrackProjected* live_projected=nullptr;
+maps::TrackBounds* live_bounds=nullptr;
+constexpr unsigned live_blocks=(live_limit+maps::track_render_block-1)/maps::track_render_block;
 Record* records=nullptr;
 unsigned live_count=0,queued=0,inflight=0,part_written=0,part_suffix=0;
 unsigned worker_suffix=0,worker_recovered=0;
 size_t part_bytes=0,worker_header_bytes=0;
 constexpr uint32_t initial_hash=2166136261u;
 uint32_t part_hash=initial_hash;
-uint32_t hash_line(uint32_t h,const char* line){for(;*line&&*line!='\n';++line)h=(h^uint8_t(*line))*16777619u;return (h^uint8_t('\n'))*16777619u;}
+
 unsigned long stamp=0;
 uint32_t live_revision=0;
 void live_release(){
-    tw_memory::release(MemoryOwner::TrackLive,live_points,limit*sizeof(maps::RoutePoint));live_points=nullptr;live_count=0;++live_revision;
+    tw_memory::release(MemoryOwner::TrackLive,live_points,live_limit*sizeof(maps::RoutePoint));live_points=nullptr;live_count=0;++live_revision;
+    tw_memory::release(MemoryOwner::TrackLive,live_projected,live_limit*sizeof(maps::TrackProjected));live_projected=nullptr;
+    tw_memory::release(MemoryOwner::TrackLive,live_bounds,live_blocks*sizeof(maps::TrackBounds));live_bounds=nullptr;
 }
 void live_begin(){
     live_release();
 #ifndef TWATCH_SIMULATOR
-    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<384*1024+limit*sizeof(maps::RoutePoint))return;
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<384*1024+live_limit*sizeof(maps::RoutePoint))return;
 #endif
-    live_points=static_cast<maps::RoutePoint*>(tw_memory::allocate(MemoryOwner::TrackLive,limit*sizeof(maps::RoutePoint)));
+    live_points=static_cast<maps::RoutePoint*>(tw_memory::allocate(MemoryOwner::TrackLive,live_limit*sizeof(maps::RoutePoint)));
+    if(!live_points)return;
+#ifndef TWATCH_SIMULATOR
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<384*1024+live_limit*sizeof(maps::TrackProjected)+live_blocks*sizeof(maps::TrackBounds))return;
+#endif
+    live_projected=static_cast<maps::TrackProjected*>(tw_memory::allocate(MemoryOwner::TrackLive,live_limit*sizeof(maps::TrackProjected)));
+    if(live_projected)live_bounds=static_cast<maps::TrackBounds*>(tw_memory::allocate(MemoryOwner::TrackLive,live_blocks*sizeof(maps::TrackBounds)));
 }
 void live_publish(maps::RoutePoint point){
     if(!live_points)return;
-    if(live_count==limit){
+    if(live_count==live_limit){
         // Compact only the acknowledged older half, retaining the whole
         // journey as an overview and the newest half at full resolution.
         // Propagate skipped discontinuities rather than inventing a bridge.
-        constexpr unsigned old=limit/2;
+        constexpr unsigned old=live_limit/2;
         unsigned out=1;
         for(unsigned i=2;i<old;i+=2){
             auto point=live_points[i];
             point.starts_segment=point.starts_segment||live_points[i-1].starts_segment;
-            live_points[out++]=point;
+            live_points[out]=point;if(live_projected){auto p=live_projected[i];p.y_flags=(p.y_flags&0x7fffffffu)|(uint32_t(point.starts_segment)<<31);live_projected[out]=p;}++out;
         }
-        live_points[out++]=live_points[old-1];
+        live_points[out]=live_points[old-1];if(live_projected)live_projected[out]=live_projected[old-1];++out;
         std::memmove(live_points+out,live_points+old,(live_count-old)*sizeof(*live_points));
+        if(live_projected)std::memmove(live_projected+out,live_projected+old,(live_count-old)*sizeof(*live_projected));
         live_count=out+live_count-old;
+        if(live_bounds)for(unsigned i=0;i<(live_count+maps::track_render_block-1)/maps::track_render_block;++i)live_bounds[i]=maps::track_bounds(live_projected,live_count,i);
     }
     new(live_points+live_count) maps::RoutePoint(point);
+    if(live_projected)live_projected[live_count]=maps::track_project(point);
     ++live_count;++live_revision;
+    if(live_bounds){unsigned block=(live_count-1)/maps::track_render_block;live_bounds[block]=maps::track_bounds(live_projected,live_count,block);}
 }
 bool pending=false,stopping=false,previous=false,part_open=false,checkpoint=false,failed=false;
 bool ambiguous_batch=false;
@@ -77,7 +96,6 @@ TrackSampler sampler;
 Action submitted;
 std::atomic<bool> done{false},success{false};
 bool write_text(File& file,const char* s){auto n=std::strlen(s);return file.write(reinterpret_cast<const uint8_t*>(s),n)==n;}
-bool append(const char* s){auto f=SD.open(journal,FILE_APPEND);if(!f)return false;bool ok=write_text(f,s);f.flush();f.close();return ok;}
 struct Reader {
     File& f;uint8_t buf[512];size_t pos=0,n=0;bool invalid=false;
     int get(){if(pos==n){n=f.read(buf,sizeof(buf));pos=0;if(!n){if(f.position()<f.size())invalid=true;return -1;}}return buf[pos++];}
@@ -103,9 +121,9 @@ bool identical(const char* a,const char* b){
         if(x.read(left,n)!=n||y.read(right,n)!=n||std::memcmp(left,right,n))return false;remaining-=n;
     }return true;
 }
-bool finish(){
-    if(!SD.exists(journal))return storage_path_missing(journal);
-    auto in=SD.open(journal,FILE_READ);if(!in||in.size()>2*1024*1024)return false;
+bool finish_legacy(){
+    if(!SD.exists(legacy_journal))return storage_path_missing(legacy_journal);
+    auto in=SD.open(legacy_journal,FILE_READ);if(!in||in.size()>2*1024*1024)return false;
     Reader r{in};char line[160],name[80],path[192];unsigned long stamp=0;unsigned suffix=0;int end=0;
     if(!r.line(line,sizeof(line))||std::sscanf(line,"TRK1,%lu,%u%n",&stamp,&suffix,&end)!=2||line[end]||suffix>=1000)return false;
     track_name(name,sizeof(name),stamp,suffix);
@@ -115,7 +133,7 @@ bool finish(){
     unsigned count=0;
     while(ok&&r.line(line,sizeof(line))){
         unsigned split=0,alt_valid=0,external=0;double lat=0,lon=0,alt=0;unsigned long epoch=0;end=0;
-        if(std::sscanf(line,"%u,%lf,%lf,%u,%lf,%lu%n",&split,&lat,&lon,&alt_valid,&alt,&epoch,&end)!=6||split>1||alt_valid>1||!std::isfinite(lat)||!std::isfinite(lon)||!std::isfinite(alt)||std::fabs(lat)>90||std::fabs(lon)>180||count==limit){ok=false;break;}
+        if(std::sscanf(line,"%u,%lf,%lf,%u,%lf,%lu%n",&split,&lat,&lon,&alt_valid,&alt,&epoch,&end)!=6||split>1||alt_valid>1||!std::isfinite(lat)||!std::isfinite(lon)||!std::isfinite(alt)||std::fabs(lat)>90||std::fabs(lon)>180||count==legacy_limit){ok=false;break;}
         if(line[end]){int tail=0;if(std::sscanf(line+end,",%u%n",&external,&tail)!=1||line[end+tail]||external>1){ok=false;break;}}
         if(!count||split){if(count)ok=write_text(out,"</trkseg>\n");ok=ok&&write_text(out,"<trkseg>\n");}
         char point[192];std::snprintf(point,sizeof(point),"<trkpt lat=\"%.7f\" lon=\"%.7f\">",lat,lon);ok=ok&&write_text(out,point);
@@ -128,69 +146,129 @@ bool finish(){
     if(count)ok=ok&&write_text(out,"</trkseg>\n");
     ok=ok&&write_text(out,"</trk></gpx>\n");out.flush();out.close();in.close();
     if(!ok){SD.remove(temporary);return false;}
-    if(!count){SD.remove(temporary);return SD.remove(journal);}
+    if(!count){SD.remove(temporary);return SD.remove(legacy_journal);}
     if(SD.exists(path)){
-        // Restart after successful publish but before journal cleanup.
+        // Restart after successful publish but before legacy_journal cleanup.
         if(!identical(temporary,path))return false;
         if(!SD.remove(temporary))return false;
     }else if(!SD.rename(temporary,path))return false;
     maps::notify_map_change(path);
-    return SD.remove(journal);
+    return SD.remove(legacy_journal);
 }
-bool start_part(unsigned long session_stamp){
-    if(!storage_ensure_map_folders()||!storage_path_missing(journal))return false;
+// The legacy text journal is recoverable after an upgrade, but new recordings
+// are native-only. The active file is already the final format; stop normally
+// requires only validation and a same-directory rename.
+void native_path(char (&path)[192],const track_format::Header& h){char name[80];track_name(name,sizeof(name),h.stamp,h.suffix);std::snprintf(path,sizeof(path),"%s/%s.trk",maps::track_data_root,name);}
+bool same_header(const track_format::Header& h,const Job& j){return h.stamp==j.stamp&&h.suffix==j.suffix&&h.interval==j.interval;}
+bool start_part(unsigned long session_stamp,unsigned interval){
+    if(!storage_ensure_map_folders()||!storage_path_missing(journal)||!storage_path_missing(legacy_journal))return false;
     for(unsigned i=0;i<1000;++i){
-        char path[192],header[80],name[80];track_name(name,sizeof(name),session_stamp,i);
-        std::snprintf(path,sizeof(path),"%s/%s.gpx",maps::track_data_root,name);
+        track_format::Header h{uint32_t(session_stamp),i,interval};char path[192];native_path(path,h);
         if(!storage_path_missing(path)){if(SD.exists(path))continue;return false;}
-        std::snprintf(header,sizeof(header),"TRK1,%lu,%u\n",session_stamp,i);
-        if(!append(header))return false;
-        worker_suffix=i;worker_header_bytes=std::strlen(header);return true;
+        auto f=SD.open(journal,FILE_WRITE);if(!f)return false;
+        bool ok=track_format::write_header(f,h);f.flush();f.close();if(!ok)return false;
+        auto check=SD.open(journal,FILE_READ);track_format::Header got;
+        ok=track_format::read_header(check,got)&&got.stamp==h.stamp&&got.suffix==h.suffix&&got.interval==h.interval&&check.size()==track_format::header_bytes;
+        check.close();if(!ok)return false;worker_suffix=i;worker_header_bytes=track_format::header_bytes;return true;
     }return false;
 }
-// Explicit recovery after an ambiguous batch: verify the journal identity
-// and its complete unacknowledged lines before acknowledging any RAM data.
-// A partial final line is ignored by finish(), never appended to.
-bool recover_batch(const Job& j){
-    auto f=SD.open(journal,FILE_READ);if(!f||f.size()>2*1024*1024)return false;
-    Reader r{f};char line[160],header[80];
-    std::snprintf(header,sizeof(header),"TRK1,%lu,%u",j.stamp,j.suffix);
-    if(!r.line(line,sizeof(line))||std::strcmp(line,header))return false;
-    unsigned n=0;uint32_t hash=initial_hash;
-    while(r.line(line,sizeof(line))){
-        if(n<j.confirmed)hash=hash_line(hash,line);
-        else{
-            const unsigned i=n-j.confirmed;
-            if(i>=j.count||std::strlen(line)+1!=std::strlen(j.records[i].line)||
-               std::strncmp(line,j.records[i].line,std::strlen(line)))return false;
+struct Scan {track_format::Header header;unsigned count=0;uint32_t hash=initial_hash;size_t bytes=track_format::header_bytes;bool partial=false;};
+// A recovery scan accepts a torn *tail* only. A complete block must pass
+// sequence, bounds, CRC and record checks. A RAM-backed recovery also proves
+// the acknowledged prefix and any complete ambiguous batch, byte for byte.
+bool scan_native(File& f,Scan& out,const Job* expected,bool allow_partial){
+    if(!track_format::read_header(f,out.header)||(expected&&!same_header(out.header,*expected)))return false;
+    auto* block=static_cast<track_format::Block*>(storage_allocate(sizeof(track_format::Block)));if(!block)return false;
+    const auto media=storage_stats().media_generation;
+    bool ok=true;bool prefix_checked=!expected||expected->confirmed==0;
+    if(expected&&expected->confirmed==0&&(expected->confirmed_hash!=initial_hash||expected->confirmed_bytes!=track_format::header_bytes))ok=false;
+    while(ok){
+        if(!storage_stats().accepting||storage_stats().media_generation!=media){ok=false;break;}
+        auto r=track_format::read_block(f,*block,out.count);
+        if(r==track_format::Read::End)break;
+        if(r==track_format::Read::Partial&&allow_partial){if(expected&&out.count>expected->confirmed){ok=false;break;}out.partial=true;break;}
+        if(r!=track_format::Read::Ready){ok=false;break;}
+        unsigned n=block->count();
+        if(expected){
+            if(out.count<expected->confirmed){if(n>expected->confirmed-out.count){ok=false;break;}}
+            else if(out.count!=expected->confirmed||n!=expected->count||!n||memcmp(block->records,expected->records,n*sizeof(Record))){ok=false;break;}
         }
-        if(++n>limit)return false;
+        out.hash=track_format::digest(block->records,n*sizeof(Record),out.hash);out.count+=n;out.bytes+=block->size();
+        if(expected&&out.count==expected->confirmed){prefix_checked=out.hash==expected->confirmed_hash&&out.bytes==expected->confirmed_bytes;if(!prefix_checked){ok=false;break;}}
     }
-    if(r.invalid||n<j.confirmed||hash!=j.confirmed_hash)return false;
-    f.close();
-    if(!finish())return false;
-    worker_recovered=n-j.confirmed;return true;
+    std::free(block);return ok&&prefix_checked&&(!expected||out.count>=expected->confirmed)&&(!out.partial||allow_partial);
+}
+bool copy_prefix(const char* source,const char* target,size_t bytes){
+    if(SD.exists(target)&&!SD.remove(target))return false;
+    auto in=SD.open(source,FILE_READ),out=SD.open(target,FILE_WRITE);if(!in||!out)return false;
+    auto* buf=static_cast<uint8_t*>(storage_allocate(1024));if(!buf)return false;bool ok=true;
+    for(size_t left=bytes;left&&ok;){size_t n=std::min<size_t>(left,1024);ok=in.read(buf,n)==n&&out.write(buf,n)==n;left-=n;}
+    out.flush();out.close();in.close();std::free(buf);return ok;
+}
+bool finish_native(const Job* expected,bool recover){
+    char path[192];Scan scan;
+    if(!SD.exists(journal)){
+        if(!storage_path_missing(journal))return false;
+        if(!expected)return true;
+        // A previous rename may have succeeded despite an ambiguous result.
+        track_format::Header h{uint32_t(expected->stamp),expected->suffix,expected->interval};native_path(path,h);
+        if(!SD.exists(path)){worker_recovered=0;return expected->confirmed==0&&storage_path_missing(path);}
+        auto final=SD.open(path,FILE_READ);bool ok=scan_native(final,scan,expected,false);final.close();
+        if(ok)worker_recovered=scan.count-expected->confirmed;return ok;
+    }
+    auto in=SD.open(journal,FILE_READ);bool ok=scan_native(in,scan,expected,recover);in.close();if(!ok)return false;
+    if(!scan.count){if(!SD.remove(journal))return false;worker_recovered=0;return true;}
+    native_path(path,scan.header);
+    const char* publish=journal;
+    if(scan.partial){
+        if(!copy_prefix(journal,recovery_stage,scan.bytes))return false;
+        auto check=SD.open(recovery_stage,FILE_READ);Scan verified;ok=scan_native(check,verified,expected,false)&&verified.count==scan.count&&verified.hash==scan.hash&&verified.bytes==scan.bytes&&verified.header.stamp==scan.header.stamp&&verified.header.suffix==scan.header.suffix&&verified.header.interval==scan.header.interval;check.close();if(!ok)return false;
+        publish=recovery_stage;
+    }
+    if(SD.exists(path)){
+        if(!identical(publish,path))return false;
+        if(!SD.remove(publish))return false;
+    }else if(!SD.rename(publish,path))return false;
+    // In a torn-tail recovery the original remains until publication succeeds.
+    if(scan.partial&&!SD.remove(journal))return false;
+    maps::notify_map_change(path);worker_recovered=expected?scan.count-expected->confirmed:0;return true;
 }
 bool work(const char*,const void* payload,size_t bytes){
     if(bytes!=sizeof(Job))return false;StorageAccess lease;if(!lease)return false;
     auto& j=*static_cast<const Job*>(payload);
     crash_mark(CrashLane::Storage,"tool:gps/track","Track Logger","Recording journal");
-    if(j.action==Action::Finish||j.action==Action::Rotate)return finish();
-    if(j.action==Action::Recover)return recover_batch(j);
+    if(j.action==Action::Finish||j.action==Action::Rotate)return finish_native(&j,false);
+    if(j.action==Action::Recover)return finish_native(&j,true);
+    if(j.action==Action::RecoverDisk){
+        if(SD.exists(legacy_journal)){if(!storage_path_missing(journal))return false;return finish_legacy();}
+        if(!storage_path_missing(legacy_journal))return false;return finish_native(nullptr,true);
+    }
     if(j.action==Action::Batch){
         if(!SD.exists(journal)||!j.count||j.count>batch_limit)return false;
-        auto f=SD.open(journal,FILE_APPEND);if(!f||f.size()!=j.confirmed_bytes)return false;
-        bool ok=true;for(unsigned i=0;ok&&i<j.count;++i)ok=write_text(f,j.records[i].line);
-        f.flush();f.close();return ok;
+        auto* block=static_cast<track_format::Block*>(storage_allocate(sizeof(track_format::Block)));if(!block)return false;
+        bool ok=track_format::prepare(*block,j.confirmed,j.records,j.count);
+        // Validate identity and expected length before appending. Never retry
+        // an ambiguous append; explicit recovery checks the complete prefix.
+        auto check=SD.open(journal,FILE_READ);track_format::Header h;
+        ok=ok&&track_format::read_header(check,h)&&same_header(h,j)&&check.size()==j.confirmed_bytes;check.close();
+        if(ok){auto f=SD.open(journal,FILE_APPEND);ok=f&&f.size()==j.confirmed_bytes&&track_format::write_block(f,*block);if(f)f.flush();f.close();}
+        if(ok){check=SD.open(journal,FILE_READ);ok=check&&check.size()==j.confirmed_bytes+block->size()&&check.seek(j.confirmed_bytes)&&track_format::read_block(check,*block,j.confirmed)==track_format::Read::Ready&&block->count()==j.count&&!memcmp(block->records,j.records,j.count*sizeof(Record));check.close();}
+        std::free(block);return ok;
     }
-    return start_part(j.stamp);
+    if(j.action==Action::RecoverStart&&SD.exists(journal)){
+        auto file=SD.open(journal,FILE_READ);track_format::Header h;
+        if(!track_format::read_header(file,h)||file.size()!=track_format::header_bytes||h.stamp!=j.stamp||h.interval!=j.interval)return false;
+        char path[192];native_path(path,h);if(!storage_path_missing(path))return false;
+        worker_suffix=h.suffix;worker_header_bytes=track_format::header_bytes;return true;
+    }
+    return start_part(j.stamp,j.interval);
 }
 void complete(bool ok){success.store(ok,std::memory_order_relaxed);done.store(true,std::memory_order_release);}
 bool submit(Action a,unsigned count=0){
     if(pending||count>batch_limit||count>queued)return false;
     auto* mem=storage_allocate(sizeof(Job));if(!mem)return false;
     auto* j=new(mem) Job{};
-    j->action=a;j->count=count;j->confirmed=part_written;j->suffix=part_suffix;j->confirmed_hash=part_hash;j->confirmed_bytes=part_bytes;j->stamp=stamp;
+    j->action=a;j->count=count;j->confirmed=part_written;j->suffix=part_suffix;j->interval=state.interval;j->confirmed_hash=part_hash;j->confirmed_bytes=part_bytes;j->stamp=stamp;
     if(count)std::memcpy(j->records,records,count*sizeof(Record));
     submitted=a;done=false;pending=true;
     if(!storage_submit_owned_completion(maps::track_data_root,j,sizeof(Job),work,generation,complete)){pending=false;return false;}
@@ -210,7 +288,7 @@ void fail(const char* msg){
 }
 void saved(){
     stopping=false;failed=false;part_open=false;checkpoint=false;ambiguous_batch=false;
-    release_records();state.message="GPX saved / no pending recording";
+    release_records();state.message="Track saved / no pending recording";
 }
 // Drive ordered work without blocking the UI or dropping samples on queue
 // rejection. Accepted failures are never blindly retried.
@@ -236,10 +314,10 @@ void service_storage(uint32_t now){
         state.message="SD queue busy - RAM retained";
         if(stopping&&uint32_t(now-stop_since)>=10000)fail("SD queue unavailable - Recover");
     }
-    else if(stopping)state.message="Saving GPX...";
+    else if(stopping)state.message="Saving track...";
 }
 }
-TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording};}
+TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording,live_projected,live_bounds};}
 TrackStatus track_logger_status(){auto s=state;s.busy=pending||stopping;s.unsaved_points=queued;if(s.recording)s.elapsed_ms=millis()-started;return s;}
 bool track_logger_running(){return state.recording||pending||stopping;}
 void track_logger_start(unsigned interval){
@@ -253,7 +331,7 @@ void track_logger_start(unsigned interval){
     generation=sd.media_generation;started=millis();last_checkpoint=started;last_submit_attempt=started-100;
     sampler.begin(started,state.interval*1000);previous=false;queued=inflight=part_written=0;
     part_open=checkpoint=ambiguous_batch=false;
-    auto now=time(nullptr);stamp=now>=1577836800?static_cast<unsigned long>(now):0UL;
+    auto now=time(nullptr);stamp=now>=track_format::min_utc&&int64_t(now)<track_format::max_utc?static_cast<unsigned long>(now):0UL;
     if(!submit(Action::Start)){release_records();gps_manager_release(GpsClient::Track);state.message="SD queue unavailable";return;}
     state.recording=true;live_begin();state.message="Starting...";
 }
@@ -265,7 +343,7 @@ void track_logger_pause(){
 void track_logger_stop(){
     if(!state.recording)return;
     state.elapsed_ms=millis()-started;state.recording=state.paused=false;live_release();gps_manager_release(GpsClient::Track);
-    stopping=true;stop_since=millis();checkpoint=true;state.message="Saving GPX...";
+    stopping=true;stop_since=millis();checkpoint=true;state.message="Saving track...";
     service_storage(millis());
 }
 void track_logger_recover(){
@@ -276,12 +354,12 @@ void track_logger_recover(){
     // new journal may be created only when absence is confirmed.
     generation=sd.media_generation;
     if(!sd.accepting){state.message="SD unavailable";return;}
-    if(queued&&part_open){
+    if(part_open){
         if(!submit(Action::Recover,ambiguous_batch?inflight:0)){state.message="SD queue unavailable";return;}
     }else if(queued){
         // No part is open. A new journal is safe only if none exists.
-        if(!submit(Action::Start)){state.message="SD queue unavailable";return;}
-    }else if(!submit(Action::Finish)){state.message="SD unavailable";return;}
+        if(!submit(Action::RecoverStart)){state.message="SD queue unavailable";return;}
+    }else if(!submit(Action::RecoverDisk)){state.message="SD unavailable";return;}
     failed=false;stopping=true;stop_since=millis();checkpoint=true;state.message="Recovering...";
 }
 void track_logger_tick(){
@@ -294,9 +372,9 @@ void track_logger_tick(){
         }
         if(stopping)stop_since=now;
         switch(submitted){
-        case Action::Start:part_open=true;part_written=0;part_hash=initial_hash;part_bytes=worker_header_bytes;part_suffix=worker_suffix;if(state.recording)state.message="Waiting for GPS";break;
+        case Action::Start:case Action::RecoverStart:part_open=true;part_written=0;part_hash=initial_hash;part_bytes=worker_header_bytes;part_suffix=worker_suffix;if(state.recording)state.message="Waiting for GPS";break;
         case Action::Batch:
-            for(unsigned i=0;i<inflight;++i){part_hash=hash_line(part_hash,records[i].line);part_bytes+=std::strlen(records[i].line);}
+            part_hash=track_format::digest(records,inflight*sizeof(Record),part_hash);part_bytes+=track_format::block_header_bytes+inflight*sizeof(Record);
             acknowledge(inflight);part_written+=inflight;inflight=0;
             if(!queued){checkpoint=false;last_checkpoint=now;}
             if(state.recording)state.message=state.paused?"Paused":"Recording";
@@ -304,7 +382,7 @@ void track_logger_tick(){
         case Action::Recover:
             acknowledge(worker_recovered);inflight=0;ambiguous_batch=false;part_open=false;part_written=0;break;
         case Action::Rotate:part_open=false;part_written=0;break;
-        case Action::Finish:saved();break;
+        case Action::Finish:case Action::RecoverDisk:saved();break;
         }
     }
     if(state.recording){
@@ -326,9 +404,9 @@ void track_logger_tick(){
                     if(maps::route_point(c.lat,c.lon,point)){
                         point.starts_segment=sampler.split;
                         const bool altitude=c.altitude_valid&&std::isfinite(c.altitude_m)&&std::fabs(c.altitude_m)<100000;
-                        std::snprintf(records[queued].line,sizeof(Record::line),"%u,%.7f,%.7f,%u,%.2f,%lu,%u\n",
-                            unsigned(point.starts_segment),c.lat,c.lon,unsigned(altitude),altitude?c.altitude_m:0.,
-                            sampler.utc>=1577836800&&sampler.utc<4102444800LL?static_cast<unsigned long>(sampler.utc):0UL,unsigned(c.external));
+                        records[queued]=track_format::make(point.lat_e7,point.lon_e7,
+                            sampler.utc>=track_format::min_utc&&sampler.utc<track_format::max_utc?uint32_t(sampler.utc):0,
+                            altitude?int32_t(std::llround(c.altitude_m*100)):0,altitude,point.starts_segment,c.external);
                         ++queued;++state.points;live_publish(point);
                         if(previous&&!point.starts_segment)state.distance_m+=geo_distance_m(prev_lat,prev_lon,c.lat,c.lon);
                         prev_lat=c.lat;prev_lon=c.lon;previous=true;

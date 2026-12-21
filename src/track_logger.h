@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "map_route.h"
+#include "track_projection.h"
 struct TrackStatus {
     bool recording=false,paused=false,busy=false;
     unsigned points=0,interval=5,persisted_points=0,unsaved_points=0;
@@ -15,6 +16,8 @@ struct TrackLiveView {
     unsigned count=0;
     uint32_t revision=0;
     bool active=false;
+    const maps::TrackProjected* projected=nullptr;
+    const maps::TrackBounds* bounds=nullptr;
 };
 TrackLiveView track_logger_live_view();
 TrackStatus track_logger_status();
