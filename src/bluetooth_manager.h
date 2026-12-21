@@ -37,7 +37,7 @@ uint32_t ble_stack_epoch();
 // Exclusive GAP/GATT procedures. A passive scan can be promoted only if it
 // is the sole scanner; never evict other owners. Connection owners recycle
 // their host on release so no stale GATT registrations or callbacks remain.
-enum class BleOwner : uint8_t { None, TestAdvertisement, RemoteIdTest, GattExplorer, Mouse };
+enum class BleOwner : uint8_t { None, TestAdvertisement, RemoteIdTest, GattExplorer, Mouse, SmartLinkSetup };
 BleOwner ble_exclusive_owner();
 bool ble_exclusive_acquire(BleOwner owner);
 bool ble_scan_promote(ble_scan_cb_t sole_scanner,BleOwner owner);

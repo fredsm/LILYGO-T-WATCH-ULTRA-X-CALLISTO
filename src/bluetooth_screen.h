@@ -13,6 +13,9 @@ void bluetooth_screen_create();
 void bluetooth_screen_show();
 bool bluetooth_screen_is_active();
 bool bluetooth_screen_is_powered();
+// Setup dialog is local-only and is cancelled on leaving the screen.
+bool bluetooth_screen_pairing_visible();
+bool bluetooth_screen_pairing_allowed();
 
 // UI wrapper; the manual power claim lives in Bluetooth Manager.
 void bluetooth_screen_set_powered(bool on);

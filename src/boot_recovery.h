@@ -38,7 +38,7 @@ inline const char* boot_recovery_description(){
 // startup operation if the processor resets before it can return an error.
 // This is evidence of timing, not a claim that the operation caused the reset.
 enum class BootRisk : uint8_t { None, BleControllerInit, BleControllerEnable,
-    BleHostInit, BleHostEnable, MouseGatt, AutoWifi };
+    BleHostInit, BleHostEnable, MouseGatt, AutoWifi, SmartLinkGatt };
 #ifndef TWATCH_SIMULATOR
 void boot_risk_set(BootRisk risk);
 void boot_risk_capture();

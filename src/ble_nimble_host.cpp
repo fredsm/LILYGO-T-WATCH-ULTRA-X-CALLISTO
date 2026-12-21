@@ -231,7 +231,7 @@ bool ble_host_start(BleReportSink cb){
         // Initialize the standard host identity store, but do not expose
         // any connectable service or authorize bonding in this checkpoint.
         ble_hs_cfg.sm_io_cap=BLE_HS_IO_NO_INPUT_OUTPUT;
-        ble_hs_cfg.sm_bonding=0;ble_hs_cfg.sm_mitm=0;ble_hs_cfg.sm_sc=0;
+        ble_hs_cfg.sm_bonding=0;ble_hs_cfg.sm_mitm=0;ble_hs_cfg.sm_sc=0;ble_hs_cfg.sm_sc_only=0;
         ble_store_config_init();
         ble_npl_event_init(&stop_event,marker,nullptr);event_up=true;
         exited=false;

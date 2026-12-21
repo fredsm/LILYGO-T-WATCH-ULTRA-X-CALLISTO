@@ -4,6 +4,8 @@
 #include "ble_link_power.h"
 #include "bluetooth_manager.h"
 #include "ble_gatt_inspector.h"
+#include "ble_smart_link_gatt.h"
+#include "bluetooth_screen.h"
 #include "wifi_manager.h"
 #include "wifi_creds.h"
 #include "wifi_beacon_manager.h"
@@ -148,7 +150,7 @@ void stop_consumers(RadioKind k){
         stop_observation(k);bt_analyze_screen_stop();camera_screen_stop();
         if(ble_signatures_monitoring())ble_signatures_stop();ble_pair_screen_stop();drone_screen_stop();gatt_explorer_screen_stop();
         ble_spoof_screen_stop();rid_spoof_screen_stop();flipper_stop();
-        phone_link_stop();mouse_hid_stop();
+        phone_link_stop();smart_gatt_stop();mouse_hid_stop();
     }else if(k==RadioKind::Wifi){
         stop_observation(k);analyze_screen_stop();waterfall_screen_stop();
         wifi_discovery_stop();wifi_manager_cancel_connect();wifi_audit_screen_stop();
@@ -409,6 +411,7 @@ void radio_control_tick(){
     if(state==DriverState::Working)return;
     bluetooth_manager_tick();
     ble_inspect_tick();
+    smart_gatt_tick(bluetooth_screen_pairing_allowed());
     bool completed=state==DriverState::Ready;
     if(completed){
         auto i=idx(driver_kind);

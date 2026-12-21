@@ -1,5 +1,9 @@
 # Phone Link — companion app per iPhone
 
+> Historical companion: the legacy unauthenticated Threat Radar BLE service
+> is disabled. The Android-first replacement is specified in
+> [Smart Link v1](SMART-LINK.md). This page is not the new companion app.
+
 Dashboard Web Bluetooth che mostra il **Threat Radar** del T-Watch Ultra sul
 telefono: banner "ti seguono?", lista dei contatti in co-movimento, allerta
 sonora quando un contatto passa a PROBABILE, pulsante per azzerare la memoria

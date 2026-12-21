@@ -59,6 +59,9 @@
 #include "../../src/badusb.h"
 #include "../../src/mic_rec.h"
 #include "../../src/bluetooth_manager.h"
+#include "../../src/bluetooth_screen.h"
+#include "../../src/ble_smart_link_gatt.h"
+#include "../../src/panel_screen_share.h"
 #include "../../src/ble_spoof_screen.h"
 #include "../../src/ble_signatures.h"
 #include "esp_bt.h"
@@ -500,7 +503,17 @@ int main(){
  CHECK(open("wifi_audit"));CHECK(click("ARP Audit"));CHECK(label(lv_screen_active(),"Cached LAN sweep mappings"));
  CHECK(wifi_arp_screen_back());CHECK(click("Camera Discovery"));CHECK(!wifi_beacon_active());
  CHECK(open("portscan"));CHECK(click("START"));pump();CHECK(portscan_result_count()==2);CHECK(!portscan_is_running());CHECK(label(lv_screen_active(),"80"));
- CHECK(open("ble_pair"));CHECK(bpa_count()==2);
+ CHECK(open("bluetooth"));CHECK(click("Pair phone"));pump(200);
+ CHECK(bluetooth_screen_pairing_visible()&&smart_gatt_active()&&!panel_screen_content_safe());
+ smart_gatt_sim_connect(21);pump(200);
+ smart_gatt_sim_compare(42);pump(400);
+ CHECK(label(lv_screen_active(),"000042",true)&&click("Confirm"));
+ smart_gatt_sim_security(true,true,true);pump(400);
+ CHECK(label(lv_screen_active(),"Secure test session ready")&&!panel_screen_content_safe());
+ CHECK(click("Stop"));pump(200);
+ CHECK(!smart_gatt_active()&&!bluetooth_screen_pairing_visible());
+ CHECK(click("Pair phone"));pump(200);CHECK(smart_gatt_active());
+ CHECK(open("ble_pair"));CHECK(!smart_gatt_active()&&bpa_count()==2);
  // Inspect the intended device rather than whichever duplicate button is
  // foremost. The second mock peripheral has no raw advertisement payload.
  auto inspect_device=[](const char* name){auto* title=label(lv_screen_active(),name,true);if(!title)return false;auto* action=action_label(lv_obj_get_parent(title),"Inspect advert",true);if(!action)return false;lv_obj_send_event(lv_obj_get_parent(action),LV_EVENT_CLICKED,nullptr);return true;};

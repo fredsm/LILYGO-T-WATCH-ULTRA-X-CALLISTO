@@ -3,6 +3,10 @@
 #include "radio_manager.h"
 #include "bluetooth_screen.h"
 #include "bluetooth_manager.h"
+#include "ble_smart_link_gatt.h"
+#include "pin_lock_screen.h"
+#include "power_manager.h"
+#include "webpanel.h"
 
 #include <LilyGoLib.h>
 #include <esp_bt.h>
@@ -21,6 +25,134 @@ static lv_obj_t *val_tx_power;
 static lv_obj_t *val_scans;
 static lv_obj_t *val_scan_type;
 static lv_obj_t *val_connections;
+static lv_obj_t *pairing_cover,*pairing_message,*pairing_number,*pairing_time,*pairing_accept,*pairing_cancel;
+static lv_timer_t* pairing_timer=nullptr;
+static uint32_t shown_generation=0,shown_number=0;
+static SmartGattState shown_state=SmartGattState::Idle;
+static SmartGattEnd shown_end=SmartGattEnd::None;
+static uint32_t shown_seconds=UINT32_MAX;
+
+bool bluetooth_screen_pairing_visible(){
+    return pairing_cover&&bluetooth_screen_is_active()&&!lv_obj_has_flag(pairing_cover,LV_OBJ_FLAG_HIDDEN);
+}
+bool bluetooth_screen_pairing_allowed(){
+    return bluetooth_screen_pairing_visible()&&!pin_lock_active()&&!power_screen_off()&&
+        !power_screen_locked()&&!power_shutting_down()&&!webpanel_is_running();
+}
+static void pairing_close(){
+    smart_gatt_stop();shown_generation=shown_number=0;
+    shown_state=SmartGattState::Idle;shown_end=SmartGattEnd::None;shown_seconds=UINT32_MAX;
+    if(pairing_timer){lv_timer_delete(pairing_timer);pairing_timer=nullptr;}
+    if(pairing_cover){
+        auto* old=pairing_cover;
+        // Clear the displayed number before the deferred deletion and hide
+        // immediately. No pairing UI allocations persist between sessions.
+        if(pairing_number)lv_label_set_text(pairing_number,"");
+        lv_obj_add_flag(old,LV_OBJ_FLAG_HIDDEN);
+        pairing_cover=pairing_message=pairing_number=pairing_time=pairing_accept=pairing_cancel=nullptr;
+        lv_obj_delete_async(old);
+    }
+}
+static const char* pairing_end_message(SmartGattEnd end){
+    switch(end){
+        case SmartGattEnd::Timeout:return "Setup timed out";
+        case SmartGattEnd::Disconnected:return "Phone disconnected";
+        case SmartGattEnd::Rejected:return "Pairing declined";
+        case SmartGattEnd::Security:return "Secure pairing failed";
+        case SmartGattEnd::Busy:return "Bluetooth busy or unavailable";
+        case SmartGattEnd::Driver:return "Bluetooth setup failed";
+        case SmartGattEnd::ContextLost:return "Local approval cancelled";
+        default:return "Setup stopped";
+    }
+}
+static void pairing_refresh(lv_timer_t*){
+    if(!bluetooth_screen_pairing_visible())return;
+    if(!bluetooth_screen_pairing_allowed()){pairing_close();return;}
+    const auto s=smart_gatt_snapshot();
+    const char* message="";
+    switch(s.state){
+        case SmartGattState::Advertising:message="Connect from Android\nLook for CALLISTO";break;
+        case SmartGattState::Securing:message="Waiting for secure pairing";break;
+        case SmartGattState::Compare:message="Confirm only if the phone\nshows the same number";break;
+        case SmartGattState::Confirming:message="Confirm on your phone";break;
+        case SmartGattState::BondApproval:message="Secure existing bond\nAllow this test session?";break;
+        case SmartGattState::Ready:message="Secure test session ready\nCapabilities available";break;
+        case SmartGattState::Stopping:message="Stopping Bluetooth setup...";break;
+        case SmartGattState::Ended:message=pairing_end_message(s.end);break;
+        default:message="Bluetooth setup unavailable";break;
+    }
+    if(s.state!=shown_state||s.end!=shown_end||s.generation!=shown_generation||s.number!=shown_number){
+        lv_label_set_text(pairing_message,message);
+        if(s.state==SmartGattState::Compare)lv_label_set_text_fmt(pairing_number,"%06lu",(unsigned long)s.number);
+        else lv_label_set_text(pairing_number,"");
+        shown_generation=s.generation;shown_number=s.number;shown_state=s.state;shown_end=s.end;
+        const bool confirm=s.state==SmartGattState::Compare||s.state==SmartGattState::BondApproval;
+        if(confirm)lv_obj_clear_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(pairing_accept,LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(lv_obj_get_child(pairing_cancel,0),
+            s.state==SmartGattState::Ended||s.state==SmartGattState::Idle?"Close":s.state==SmartGattState::Ready?"Stop":"Cancel");
+    }
+    const auto seconds=(s.remaining_ms+999)/1000;
+    if(shown_seconds!=seconds){
+        shown_seconds=seconds;
+        if(seconds)lv_label_set_text_fmt(pairing_time,"%lu s remaining",(unsigned long)seconds);
+        else lv_label_set_text(pairing_time,"");
+    }
+}
+static lv_obj_t* pairing_button(lv_obj_t* parent,const char* text,int w,int x,int y,lv_event_cb_t cb){
+    auto* button=lv_button_create(parent);if(!button)return nullptr;
+    lv_obj_set_size(button,w,48);lv_obj_align(button,LV_ALIGN_CENTER,x,y);
+    auto* label=lv_label_create(button);if(!label){lv_obj_delete(button);return nullptr;}
+    lv_label_set_text(label,text);lv_obj_center(label);
+    lv_obj_add_event_cb(button,cb,LV_EVENT_CLICKED,nullptr);return button;
+}
+static bool create_pairing_dialog();
+static void pairing_start(lv_event_t*){
+    if(pin_lock_active()||power_screen_off()||power_screen_locked()||power_shutting_down()||webpanel_is_running())return;
+    if(pairing_cover||!create_pairing_dialog())return;
+    lv_label_set_text(pairing_message,"Starting Bluetooth setup...");
+    smart_gatt_start();pairing_refresh(nullptr);
+}
+static bool create_pairing_dialog(){
+    pairing_cover=lv_obj_create(bt_screen_root);
+    if(!pairing_cover)return false;
+    lv_obj_set_size(pairing_cover,lv_pct(100),lv_pct(100));lv_obj_center(pairing_cover);
+    lv_obj_set_style_bg_color(pairing_cover,lv_color_black(),0);lv_obj_set_style_bg_opa(pairing_cover,LV_OPA_COVER,0);
+    lv_obj_set_style_text_color(pairing_cover,lv_color_white(),0);
+    lv_obj_set_style_border_width(pairing_cover,0,0);lv_obj_set_style_radius(pairing_cover,0,0);
+    lv_obj_clear_flag(pairing_cover,LV_OBJ_FLAG_SCROLLABLE);
+    auto* title=lv_label_create(pairing_cover);
+    pairing_message=lv_label_create(pairing_cover);
+    pairing_number=lv_label_create(pairing_cover);
+    pairing_time=lv_label_create(pairing_cover);
+    if(!title||!pairing_message||!pairing_number||!pairing_time){pairing_close();return false;}
+    lv_label_set_text(title,"BLE Smart Link");
+    lv_obj_set_style_text_font(title,&lv_font_montserrat_28,0);lv_obj_align(title,LV_ALIGN_CENTER,0,-138);
+    lv_obj_set_width(pairing_message,300);
+    lv_obj_set_style_text_align(pairing_message,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_set_style_text_font(pairing_message,&lv_font_montserrat_18,0);
+    lv_obj_align(pairing_message,LV_ALIGN_CENTER,0,-65);
+    lv_obj_set_style_text_font(pairing_number,&lv_font_montserrat_36,0);
+    lv_obj_align(pairing_number,LV_ALIGN_CENTER,0,0);
+    lv_obj_align(pairing_time,LV_ALIGN_CENTER,0,48);
+    pairing_accept=pairing_button(pairing_cover,"Confirm",140,-77,111,[](lv_event_t*){
+        if(bluetooth_screen_pairing_allowed())smart_gatt_confirm(shown_generation,shown_number,true);
+        pairing_refresh(nullptr);
+    });
+    pairing_cancel=pairing_button(pairing_cover,"Cancel",140,77,111,[](lv_event_t*){
+        if(bluetooth_screen_pairing_allowed()&&(shown_state==SmartGattState::Compare||shown_state==SmartGattState::BondApproval))
+            smart_gatt_confirm(shown_generation,shown_number,false);
+        pairing_close();
+    });
+    if(!pairing_accept||!pairing_cancel){pairing_close();return false;}
+    pairing_timer=lv_timer_create(pairing_refresh,200,nullptr);
+    if(!pairing_timer){pairing_close();return false;}
+    return true;
+}
+static void create_pairing_ui(){
+    pairing_button(bt_screen_root,"Pair phone",180,0,171,pairing_start);
+    lv_obj_add_event_cb(bt_screen_root,[](lv_event_t*){pairing_close();},LV_EVENT_SCREEN_UNLOADED,nullptr);
+}
 
 static bool radio_is_on(){return radio_control_powered(RadioKind::Bluetooth);}
 
@@ -190,6 +322,8 @@ void bluetooth_screen_create()
     make_data_row(data_panel, "Active Scans",&val_scans);
     make_data_row(data_panel, "Scan Type",   &val_scan_type);
     make_data_row(data_panel, "Connections", &val_connections);
+
+    create_pairing_ui();
 
     // If the controller is already running (something else brought it
     // up before this screen was opened), reflect that on the toggle so

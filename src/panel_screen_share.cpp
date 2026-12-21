@@ -30,6 +30,7 @@
 #include "rid_spoof_screen.h"
 #include "badusb_screen.h"
 #include "mouse_screen.h"
+#include "bluetooth_screen.h"
 #include "calmati_remote_screen.h"
 #include "calmati_targets_screen.h"
 #include "calmati_result_screen.h"
@@ -68,7 +69,7 @@ bool content_safe(){
        nfc_memory_screen_is_active()||nfc_write_screen_is_active()||nfc_screen_is_active()||nfc_diagnostics_screen_is_active()||mifare_screen_is_active()||
        channels_screen_is_active()||evil_twin_screen_is_active()||deauther_screen_is_active()||
        wpa3_sae_screen_is_active()||arp_mitm_screen_is_active()||ble_spoof_screen_is_active()||
-       rid_spoof_screen_is_active()||badusb_screen_is_active()||mouse_screen_is_active()||
+       rid_spoof_screen_is_active()||badusb_screen_is_active()||mouse_screen_is_active()||bluetooth_screen_pairing_visible()||
        calmati_remote_screen_is_active()||calmati_targets_screen_is_active()||calmati_result_screen_is_active())return false;
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_foreground_screen_active())return false;

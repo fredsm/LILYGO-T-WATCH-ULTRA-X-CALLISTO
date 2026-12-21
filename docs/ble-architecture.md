@@ -61,6 +61,56 @@ Next milestones, in order:
    request management. Smart Power governs connection parameters and energy
    across the layers.
 
+## Stage 2A-2C: Smart Link GATT setup (Android first)
+
+The phone is the BLE central/client; CALLISTO is the peripheral/server. See
+[Smart Link v1 wire contract and Android test procedure](../phoneapp/SMART-LINK.md).
+This is a temporary setup/test capability, **not** a trusted phone service or
+an Internet gateway. The old Threat Radar Phone Link remains disabled.
+
+- `ble_smart_link_protocol.h` specifies the independent service UUID family,
+  a fixed 12-byte capabilities record and the reserved control envelope.
+  Version 1.0 reports SecurePairing only; frame limit and CoC PSM are zero.
+- `ble_smart_link_gatt.cpp` registers one service and four characteristics on
+  the existing NimBLE host. Control/RX/TX are reserved; no data or control
+  writes are accepted and no indications are sent in this checkpoint.
+- Bluetooth > **Pair phone** creates the local setup dialog on demand. Only
+  one central is allowed. Advertising is limited to 60 seconds at 100-150 ms
+  intervals. Connection security/local approval has a separate 30-second
+  limit; the approved test session lasts at most 120 seconds.
+- Security: LE Secure Connections only, MITM authentication, bonding,
+  128-bit keys, watch DisplayYesNo numeric comparison. The user must match
+  the digits on both devices. Legacy/unsupported pairing actions fail closed.
+  An existing SC-authenticated bond also requires explicit local approval
+  of every test session. No bond is silently removed or replaced.
+- Capability reads require a live encrypted, authenticated bonded link,
+  the current locally approved session and an unexpired deadline. The
+  stored SC attribute is verified on approval; the temporary key record
+  is wiped, never logged. Do not mistake an encrypted link for application
+  trust: Stage 4 must separately authorize service access.
+- Eight fixed-size events in an on-demand PSRAM queue cross from host to UI.
+  The UI consumes at most eight events per tick; overflow revokes access.
+  No application payload buffer or permanent background task is allocated.
+  UI confirmation includes the current session generation and displayed
+  number; stale confirmations are rejected. The pairing dialog is excluded
+  from local screenshots and Panel screen capture/control.
+- Leaving the screen, lock/screen-off, cancel, Off, shutdown, timeout and
+  disconnect stop the test. No reconnect or advertising retry is initiated
+  automatically. A failed teardown retains the exclusive lease, with bounded
+  retry cadence; no new owner is admitted until host cleanup completes.
+  Existing manual ON is restored using the manager's existing policy.
+- The temporary SmartLinkSetup exclusive lease prevents disruption of
+  Scanner, BLE Audit, GATT Explorer and Mouse. A persistent phone link will
+  need a shared connection lease/coexistence design in Stage 4; do not allow
+  this temporary exclusive lease to become an always-on phone connection.
+  PM8 protects the test session without requesting adaptive intervals.
+
+Next 2D-2F: capability negotiation and session setup, bounded GATT fallback
+framing/backpressure, diagnostics and transport validation. Stage 3 supplies
+CoC; Stage 4 supplies trusted device enrollment/revocation, persistent
+reconnection and service authorization. The Android native companion app
+will use this same wire contract; it is not yet implemented.
+
 ### Checkpoint validation
 
 Run the existing firmware and simulator CI builds. The new

@@ -1,6 +1,7 @@
 #include "../../src/bluetooth_manager.h"
 #include "../../src/ble_nimble_host.h"
 #include "../../src/ble_gatt_inspector.h"
+#include "../../src/ble_smart_link_gatt.h"
 #include "../../src/ble_link_power.h"
 #include "../../src/mouse_hid.h"
 #include "hardware.hpp"
@@ -153,5 +154,100 @@ int main(){
     ble_host_sim_fail(false,false,true);mouse_hid_stop();CHECK(mouse_hid_is_stopping()&&bluetooth_manager_exclusive_active());
     ble_host_sim_fail(false,false,false);ticks+=1001;bluetooth_manager_tick();mouse_hid_tick();
     CHECK(!mouse_hid_is_running()&&!bluetooth_manager_powered()&&!bluetooth_manager_exclusive_active());
+    // Stage 2A: stable wire contract, explicit no-data-yet capability flags.
+    uint8_t caps[smart_link::capability_bytes]{};
+    const uint8_t expected_caps[]={1,0,12,0,1,0,0,0,0,0,0,0};
+    smart_link::encode_capabilities(caps);
+    CHECK(!memcmp(caps,expected_caps,sizeof(caps)));
+    smart_link::Capabilities decoded{};
+    CHECK(smart_link::decode_capabilities(caps,sizeof(caps),decoded));
+    CHECK(!smart_link::decode_capabilities(caps,sizeof(caps)-1,decoded));
+    caps[0]=2;CHECK(!smart_link::decode_capabilities(caps,sizeof(caps),decoded));caps[0]=1;
+    caps[4]=3;CHECK(!smart_link::decode_capabilities(caps,sizeof(caps),decoded));caps[4]=1;
+    const uint8_t hello[]={1,1,1,0,0,0};
+    smart_link::ControlHeader hdr{};
+    CHECK(smart_link::decode_control(hello,sizeof(hello),hdr)&&hdr.request_id==1);
+    CHECK(!smart_link::decode_control(hello,sizeof(hello)-1,hdr));
+    // 2B/C: admission, bounded discovery, current local confirmation and
+    // authenticated bond are all required. No automatic re-advertising.
+    CHECK(ble_scan_add(first));
+    CHECK(!smart_gatt_start()&&ble_scan_active());
+    ble_scan_remove(first);
+    sim_heap_mock::fail_psram=true;
+    CHECK(!smart_gatt_start()&&!bluetooth_manager_powered());
+    sim_heap_mock::fail_psram=false;
+    smart_gatt_sim_fail_start(true);
+    CHECK(!smart_gatt_start()&&!bluetooth_manager_powered());
+    smart_gatt_sim_fail_start(false);
+    CHECK(smart_gatt_start()&&ble_exclusive_owner()==BleOwner::SmartLinkSetup&&ble_host_advertising());
+    CHECK(!ble_scan_add(first)&&!ble_exclusive_acquire(BleOwner::Mouse));
+    CHECK(!smart_gatt_capabilities(12,caps));
+    smart_gatt_sim_connect(12);smart_gatt_tick(true);
+    CHECK(smart_gatt_snapshot().state==SmartGattState::Securing);
+    smart_gatt_sim_compare(42);smart_gatt_tick(true);
+    auto prompt=smart_gatt_snapshot();
+    CHECK(prompt.state==SmartGattState::Compare&&prompt.number==42);
+    CHECK(!smart_gatt_confirm(prompt.generation-1,42,true));
+    CHECK(!smart_gatt_confirm(prompt.generation,43,true));
+    CHECK(!smart_gatt_capabilities(12,caps));
+    CHECK(smart_gatt_confirm(prompt.generation,42,true));
+    CHECK(!smart_gatt_confirm(prompt.generation,42,true));
+    CHECK(!smart_gatt_capabilities(12,caps));
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(smart_gatt_snapshot().state==SmartGattState::Ready);
+    CHECK(smart_gatt_capabilities(12,caps)&&!memcmp(caps,expected_caps,sizeof(caps)));
+    CHECK(!smart_gatt_capabilities(13,caps));
+    // The callback gates reads immediately (before UI receives disconnect).
+    smart_gatt_sim_disconnect();CHECK(!smart_gatt_capabilities(12,caps));
+    smart_gatt_tick(true);CHECK(!smart_gatt_active()&&!bluetooth_manager_powered());
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(12);smart_gatt_tick(true);
+    smart_gatt_sim_compare(42);smart_gatt_tick(true);
+    CHECK(!smart_gatt_confirm(prompt.generation,42,true)); // stale UI approval
+    prompt=smart_gatt_snapshot();CHECK(smart_gatt_confirm(prompt.generation,42,false));
+    CHECK(!smart_gatt_active()&&!smart_gatt_capabilities(12,caps));
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(1);smart_gatt_tick(true);
+    smart_gatt_sim_unsupported_pairing();smart_gatt_tick(true);
+    CHECK(smart_gatt_snapshot().end==SmartGattEnd::Security&&!smart_gatt_active());
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(1);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,false);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&!smart_gatt_capabilities(1,caps));
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(1);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,true,15);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&!smart_gatt_capabilities(1,caps));
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(1);smart_gatt_tick(true);
+    smart_gatt_sim_compare(123456);smart_gatt_tick(true);
+    // Security completion must not bypass an outstanding local comparison.
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&!smart_gatt_capabilities(1,caps));
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(1);smart_gatt_tick(true);
+    for(int i=0;i<9;++i)smart_gatt_sim_compare(123456);
+    smart_gatt_tick(true);CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::Driver);
+    // Restored strong bonds still require explicit local test approval.
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(2);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    prompt=smart_gatt_snapshot();CHECK(prompt.state==SmartGattState::BondApproval);
+    CHECK(!smart_gatt_capabilities(2,caps));
+    CHECK(smart_gatt_confirm(prompt.generation,0,true)&&smart_gatt_capabilities(2,caps));
+    smart_gatt_tick(false);CHECK(!smart_gatt_active()&&!smart_gatt_capabilities(2,caps));
+    CHECK(smart_gatt_start());ticks+=60001;smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&smart_gatt_snapshot().end==SmartGattEnd::Timeout);
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(3);smart_gatt_tick(true);
+    smart_gatt_sim_compare(123456);smart_gatt_tick(true);
+    ticks+=30001;CHECK(!smart_gatt_confirm(smart_gatt_snapshot().generation,123456,true));
+    smart_gatt_tick(true);CHECK(!smart_gatt_active());
+    CHECK(smart_gatt_start());smart_gatt_sim_connect(3);smart_gatt_tick(true);
+    smart_gatt_sim_security(true,true,true);smart_gatt_tick(true);
+    CHECK(smart_gatt_confirm(smart_gatt_snapshot().generation,0,true));
+    ticks+=120001;CHECK(!smart_gatt_capabilities(3,caps));smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&!bluetooth_manager_powered());
+    CHECK(bluetooth_manager_set_powered(true));CHECK(smart_gatt_start());
+    ble_host_sim_fail(false,false,true);smart_gatt_stop();
+    CHECK(smart_gatt_snapshot().state==SmartGattState::Stopping&&ble_exclusive_owner()==BleOwner::SmartLinkSetup);
+    ble_host_sim_fail(false,false,false);ticks+=1001;bluetooth_manager_tick();smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&bluetooth_manager_ready()&&!bluetooth_manager_exclusive_active());
+    CHECK(smart_gatt_start());radio_set_mode_policy(K::Bluetooth,M::Off);smart_gatt_tick(true);
+    CHECK(!smart_gatt_active()&&!bluetooth_manager_powered());
+    radio_set_mode_policy(K::Bluetooth,M::Auto);
+    CHECK(!tw_memory::stats(MemoryOwner::Bluetooth).bytes);
     return 0;
 }

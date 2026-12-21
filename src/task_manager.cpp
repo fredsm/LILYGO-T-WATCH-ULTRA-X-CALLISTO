@@ -35,6 +35,7 @@
 #include "meshtastic.h"
 #include "esp_now_link.h"
 #include "phone_link.h"
+#include "ble_smart_link_gatt.h"
 #include "scan_engine.h"
 #include "evil_portal.h"
 #include "flipper.h"
@@ -72,7 +73,7 @@ static const Task TASKS[] = {
     { "GPS radio",        gps_screen_is_powered,   gps_off },
     { "LoRa / Meshtastic",meshtastic_is_active,    mesh_off },
     { "ESP-NOW link",     esp_now_link_is_active,  espnow_off },
-    { "Phone link (BLE)", phone_link_active,       phone_link_stop },
+    { "BLE Smart Link setup", smart_gatt_active,   smart_gatt_stop },
     { "Bluetooth (manual)", bluetooth_manager_manual_powered, stop_bluetooth_manual },
     { "BLE Audit",         audit_running,           stop_audit },
     { "BLE test TX",       ble_advertiser_active,    stop_ble_advertiser },
