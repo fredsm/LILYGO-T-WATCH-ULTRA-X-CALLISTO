@@ -2160,15 +2160,15 @@ static void playback_start(){
     playback_footer=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_footer);lv_obj_set_size(playback_footer,354,56);lv_obj_set_pos(playback_footer,28,426);
     lv_obj_clear_flag(playback_footer,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
     playback_speed=playback_control(playback_footer,8,2,54,52,"1x",[](lv_event_t*){if(playback_current()){playback_clock.change_speed(millis());playback_labels();}});
-    playback_slider=lv_slider_create(playback_footer);lv_obj_set_size(playback_slider,130,12);lv_obj_set_pos(playback_slider,76,22);
+    playback_slider=lv_slider_create(playback_footer);lv_obj_set_size(playback_slider,186,12);lv_obj_set_pos(playback_slider,76,22);
     lv_obj_set_style_bg_opa(playback_slider,LV_OPA_30,0);lv_obj_set_style_bg_color(playback_slider,lv_color_hex(0xB5DCE8),0);
     lv_obj_set_style_bg_color(playback_slider,lv_color_hex(0x76D4EE),LV_PART_INDICATOR);lv_obj_set_style_pad_all(playback_slider,7,LV_PART_KNOB);
     lv_obj_set_ext_click_area(playback_slider,12);lv_obj_clear_flag(playback_slider,lv_obj_flag_t(LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_ADV_HITTEST));
     lv_slider_set_range(playback_slider,0,std::max(1u,t->count()-1));lv_slider_set_value(playback_slider,0,LV_ANIM_OFF);
     if(t->count()==1)lv_obj_add_state(playback_slider,LV_STATE_DISABLED);
     for(auto code:{LV_EVENT_PRESSED,LV_EVENT_VALUE_CHANGED,LV_EVENT_RELEASED,LV_EVENT_PRESS_LOST})lv_obj_add_event_cb(playback_slider,playback_scrub_event,code,nullptr);
-    playback_pause=playback_control(playback_footer,220,2,72,52,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_replay();else if(playback_current()){playback_clock.toggle(millis());playback_labels();}});
-    playback_control(playback_footer,297,2,52,52,"Stop",stop,true);
+    playback_pause=playback_control(playback_footer,276,2,72,52,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_replay();else if(playback_current()){playback_clock.toggle(millis());playback_labels();}});
+
     // Fit only on entry; replay and explicit seeks do not change zoom.
     s_manual_pan=true;s_zoom=t->bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-160);
     auto center=t->bounds.center();s_view_lat=center.lat;s_view_lon=center.lon;

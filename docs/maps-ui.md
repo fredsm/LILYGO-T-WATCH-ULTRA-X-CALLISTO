@@ -64,7 +64,7 @@ eligible dated samples. Coordinates, zoom and associated GPS acquisition /
 source information wrap inside the compact upper-left badge, alongside Search.
 Playback uses a translucent green-text date/status header near the top,
 a large red close control, and a horizontal sampled-location scrubber at
-the bottom flanked by speed, pause/resume (Replay on completion) and Stop.
+the bottom flanked by speed and pause/resume (Replay on completion).
 Touching and dragging the scrubber holds the playback clock; releasing
 resumes only if playback was playing at the start of the drag. While paused,
 seeking stays paused, and seeking after completion rebuilds the bounded
@@ -75,4 +75,4 @@ scrubbing; an explicitly selected off-screen position can recenter on
 release while preserving zoom. No tile loading is triggered by each drag
 step. Replay restarts the animation at the chosen speed and preserves
 both zoom and map center; only entry into playback initially fits the trip.
-Both Stop controls and all existing lifecycle exits release the timeline.
+The top red close control is the sole on-screen Stop button; it and all existing lifecycle exits release the timeline.

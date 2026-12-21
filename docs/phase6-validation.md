@@ -220,8 +220,8 @@ Start Track Logger, pan Maps away from the GPS fix and return to the recording a
 - With coordinates/zoom enabled and GPS acquiring or using a last-known fix,
   check that the upper-left badge wraps without clipping Search or the
   curved display edges. Verify Play is reachable at lower left.
-- In playback, check the date/status contrast, top red close button and
-  bottom slider/speed/pause/stop touch targets on the physical watch.
+- In playback, check the date/status contrast, top red close (Stop) button and
+  extended bottom slider/speed/pause touch targets on the physical watch.
 - Scrub while playing, paused and finished. Holding the slider must suspend
   progression; release resumes only when originally playing. Verify the
   UTC label and marker change, and an off-screen sought location recenters

@@ -318,9 +318,9 @@ int main(){
     CHECK(maps::overlay_scene()&&maps::overlay_scene()->files>=3);
     // Normal collection playback includes the enabled saved layers; a
     // screen-off must release the active playback without leaving Maps.
-    {auto* play=label(lv_screen_active(),"Play");CHECK(safe_button(play));lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(play),&a);CHECK(a.y1>=415&&a.x1<80);tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);CHECK(label(lv_screen_active(),"Stop"));}
+    {auto* play=label(lv_screen_active(),"Play");CHECK(safe_button(play));lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(play),&a);CHECK(a.y1>=415&&a.x1<80);tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);CHECK(label(lv_screen_active(),LV_SYMBOL_CLOSE));}
     screenoff();pump();CHECK(power_screen_off());screenon();pump();
-    CHECK(map_screen_is_active()&&!label(lv_screen_active(),"Stop"));
+    CHECK(map_screen_is_active()&&!label(lv_screen_active(),LV_SYMBOL_CLOSE));
     CHECK(menu()&&click("Layers")&&!label(lv_screen_active(),"Overlays")&&!label(lv_screen_active(),"HistoryA.gpx"));
     CHECK(click("Apply layers"));sim::show_home();pump();
     gps_track_show();pump();CHECK(click("History")&&label(lv_screen_active(),"TRACK HISTORY"));
@@ -329,7 +329,7 @@ int main(){
     // Playback uses the already-published temporary scene. Pause/resume and
     // speed changes must not reload it or change the persistent collection.
     const auto playback_scene=maps::overlay_scene_revision();const auto playback_writes=storage_stats().write_calls;
-    CHECK(click("Play")&&label(lv_screen_active(),"Pause")&&label(lv_screen_active(),"Stop"));
+    CHECK(click("Play")&&label(lv_screen_active(),"Pause")&&label(lv_screen_active(),LV_SYMBOL_CLOSE));
     // Hold/drag while playing: no automatic advance during the contact,
     // and release resumes automatically. Then inspect manually paused seek.
     {auto* slider=find_slider(lv_screen_active(),true);CHECK(slider);lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(slider,&a);
@@ -338,7 +338,7 @@ int main(){
      touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);lv_timer_handler();CHECK(label(lv_screen_active(),"Pause"));}
     CHECK(click("Pause")&&label(lv_screen_active(),"Resume"));
     {auto* slider=find_slider(lv_screen_active(),true);CHECK(slider);lv_area_t a;lv_obj_update_layout(lv_screen_active());lv_obj_get_coords(slider,&a);
-     CHECK(a.y1>430&&safe_button(label(lv_screen_active(),"1x"))&&safe_button(label(lv_screen_active(),"Resume"))&&safe_button(label(lv_screen_active(),"Stop"))&&safe_button(label(lv_screen_active(),LV_SYMBOL_CLOSE)));
+     CHECK(a.y1>430&&lv_obj_get_width(slider)>=186&&safe_button(label(lv_screen_active(),"1x"))&&safe_button(label(lv_screen_active(),"Resume"))&&!label(lv_screen_active(),"Stop")&&safe_button(label(lv_screen_active(),LV_SYMBOL_CLOSE)));
      tap(a.x1+3,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));
      tap(a.x2-3,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)>=lv_slider_get_max_value(slider)-1&&label(lv_screen_active(),"Resume"));
      tap(a.x1+4,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));}
@@ -347,8 +347,9 @@ int main(){
     // immediate state transition without depending on that old dwell time.
     {auto* resume=label(lv_screen_active(),"Resume");CHECK(resume);lv_obj_send_event(lv_obj_get_parent(resume),LV_EVENT_CLICKED,nullptr);CHECK(label(lv_screen_active(),"Pause"));}
     CHECK(maps::overlay_scene_revision()==playback_scene&&storage_stats().write_calls==playback_writes);
-    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"Play")&&!label(lv_screen_active(),"Stop"));
-    CHECK(click("Play")&&click(LV_SYMBOL_CLOSE)&&map_screen_is_active()&&!find_slider(lv_screen_active(),true));
+    CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"Play")&&!label(lv_screen_active(),LV_SYMBOL_CLOSE));
+    CHECK(click("Play"));
+    {auto* close=label(lv_screen_active(),LV_SYMBOL_CLOSE);CHECK(safe_button(close));lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(close),&a);tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);CHECK(map_screen_is_active()&&!find_slider(lv_screen_active(),true)&&!label(lv_screen_active(),LV_SYMBOL_CLOSE));}
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"TRACK HISTORY")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
     CHECK(gps_navigation_history_back());pump();CHECK(label(lv_screen_active(),"TRACK LOGGER"));
     CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root));
@@ -370,7 +371,7 @@ int main(){
     CHECK(map_screen_is_active()&&label(lv_screen_active(),"Groups: 5 / 5 | 321 points (sampled/limited)"));
     CHECK(click("Play")&&label(lv_screen_active(),"Pause"));
     maps::notify_map_change(waypoint_group_root);pump();
-    CHECK(map_screen_is_active()&&!label(lv_screen_active(),"Stop"));
+    CHECK(map_screen_is_active()&&!label(lv_screen_active(),LV_SYMBOL_CLOSE));
     CHECK(label(lv_screen_active(),"Play"));
     CHECK(map_screen_gps_back());pump();CHECK(gps_navigation_history_back());sim::show_home();pump();
     // Car Finder's explicit file picker is independent of the disabled
@@ -412,7 +413,7 @@ int main(){
     car_screen_show();pump();CHECK(click("History")&&click("Select files for map")&&label(lv_screen_active(),"0 / 8 selected  |  Page 1"));
     CHECK(click("[ ] 2024-01-0000.csv")&&click("View on map")&&click("Play"));
     CHECK(tool_policy_set("tool:gps/car",false));pump();
-    CHECK(!map_screen_is_active()&&!car_history::view()&&!label(lv_screen_active(),"Stop"));
+    CHECK(!map_screen_is_active()&&!car_history::view()&&!label(lv_screen_active(),LV_SYMBOL_CLOSE));
     CHECK(tool_policy_set("tool:gps/car",true));sim::show_home();pump();
     // Normal Maps chronologically plays all three enabled saved layers,
     // retaining the same snapshot through completion and replay.
@@ -440,12 +441,12 @@ int main(){
     tap(scrub_area.x2-2,(scrub_area.y1+scrub_area.y2)/2);CHECK(label(lv_screen_active(),"Resume"));
     CHECK(click("Resume"));for(unsigned i=0;i<3000&&!label(lv_screen_active(),"Replay");++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}
     CHECK(label(lv_screen_active(),"Replay")&&lv_slider_get_value(zoom)==manual_zoom);
-    CHECK(click("Replay")&&label(lv_screen_active(),"Stop")&&lv_slider_get_value(zoom)==manual_zoom);
+    CHECK(click("Replay")&&label(lv_screen_active(),LV_SYMBOL_CLOSE)&&lv_slider_get_value(zoom)==manual_zoom);
     CHECK(maps::overlay_scene_revision()==mixed_scene&&car_history::view()->entries==mixed_cars);
     // Invalidate the borrowed buffers while the playback slider has touch focus.
     touch_point={scrub_area.x1+6,(scrub_area.y1+scrub_area.y2)/2};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();
     CHECK(label(lv_screen_active(),"Resume"));
-    storage_media_removed();pump();CHECK(!label(lv_screen_active(),"Stop")&&!car_history::view()&&!find_slider(lv_screen_active(),true));
+    storage_media_removed();pump();CHECK(!label(lv_screen_active(),LV_SYMBOL_CLOSE)&&!car_history::view()&&!find_slider(lv_screen_active(),true));
     touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);pump();
     storage_media_inserted();pump();sim::show_home();pump();CHECK(storage_stats().local_users==0);
     saved_places_show();pump();CHECK(label(lv_screen_active(),"SAVED PLACES"));
