@@ -22,6 +22,14 @@ struct TrackLiveView {
 TrackLiveView track_logger_live_view();
 TrackStatus track_logger_status();
 bool track_logger_running();
+// UI task only. One pending reminder per continuous stationary episode.
+bool track_logger_stationary_reminder_pending();
+void track_logger_dismiss_stationary_reminder();
+// The automatic Stop uses the normal asynchronous recorder pipeline. Do
+// not claim success until it has acknowledged finalization.
+enum class TrackAutoStopNotice : uint8_t { None, Finalizing, Saved, RecoveryRequired };
+TrackAutoStopNotice track_logger_auto_stop_notice();
+void track_logger_dismiss_auto_stop_notice();
 void track_logger_start(unsigned interval);
 void track_logger_pause();
 void track_logger_stop();

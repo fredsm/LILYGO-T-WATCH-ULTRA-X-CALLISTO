@@ -15,6 +15,10 @@
 #include "storage_manager.h"
 #include "secure_storage.h"
 #include "tool_policy.h"
+#include "panel_screen_share.h"
+#include "ui_scroll_busy.h"
+#include "alarm.h"
+#include "timer_screen.h"
 #include <LilyGoLib.h>
 #include <SD.h>
 #include <string.h>
@@ -300,3 +304,85 @@ bool gps_navigation_history_back(){if(gps_navigation_screen_is_active()&&history
 void gps_navigation_screen_stop(){history_close();close_group_modal();waypoints::release(current);current=nullptr;count=0;points_ready=false;group_page_count=0;group_page_more=false;group_listing_result=vault::Result::Missing;if(group_menu)lv_dropdown_set_options(group_menu,"Unavailable");if(menu)lv_dropdown_set_options(menu,"No waypoints");if(name)lv_textarea_set_text(name,"");gps_manager_release(GpsClient::Waypoints);}
 void gps_track_start(){track_logger_start(interval);}
 void gps_track_stop(){track_logger_stop();}
+
+namespace {
+lv_obj_t* track_reminder=nullptr;
+lv_obj_t* reminder_origin=nullptr;
+enum class ReminderKind : uint8_t { None, Stationary, AutoSaved, AutoRecovery };
+ReminderKind shown_reminder=ReminderKind::None;
+ReminderKind pending_reminder(){
+    const auto notice=track_logger_auto_stop_notice();
+    if(notice==TrackAutoStopNotice::Saved)return ReminderKind::AutoSaved;
+    if(notice==TrackAutoStopNotice::RecoveryRequired)return ReminderKind::AutoRecovery;
+    return track_logger_stationary_reminder_pending()?ReminderKind::Stationary:ReminderKind::None;
+}
+void close_track_reminder(){if(track_reminder)lv_obj_delete(track_reminder);}
+bool reminder_awake(){return !power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&!power_motion_glance()&&
+    !pin_lock_active()&&!pin_settings_is_active()&&!pin_challenge_is_active()&&!alarm_is_ringing()&&
+    !(timer_expired()&&timer_screen_is_active());}
+bool reminder_button(lv_obj_t* card,const char* title,int x,int y,int width,uint32_t color,lv_event_cb_t cb){
+    auto* b=lv_button_create(card);if(!b)return false;
+    lv_obj_set_size(b,width,58);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);
+    lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
+    auto* label=lv_label_create(b);if(!label)return false;
+    lv_label_set_text(label,title);lv_obj_set_style_text_color(label,lv_color_white(),0);
+    lv_obj_set_style_text_font(label,&lv_font_montserrat_20,0);lv_obj_center(label);
+    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return true;
+}
+void reminder_action(bool stop){
+    const bool allowed=reminder_awake()&&shown_reminder==ReminderKind::Stationary&&pending_reminder()==shown_reminder&&reminder_origin==lv_screen_active();
+    close_track_reminder();
+    if(!allowed)return;
+    if(stop)track_logger_stop();else track_logger_pause();
+    update();
+}
+}
+bool gps_track_reminder_visible(){return track_reminder!=nullptr;}
+bool gps_track_reminder_cancel(){
+    if(!track_reminder||!reminder_awake())return false;
+    if(reminder_origin==lv_screen_active()&&pending_reminder()==shown_reminder){
+        if(shown_reminder==ReminderKind::Stationary)track_logger_dismiss_stationary_reminder();
+        else track_logger_dismiss_auto_stop_notice();
+    }
+    close_track_reminder();return true;
+}
+void gps_track_reminder_tick(){
+    const auto kind=pending_reminder();
+    if(kind==ReminderKind::None||!reminder_awake()||
+       (track_reminder&&(kind!=shown_reminder||reminder_origin!=lv_screen_active()||lv_obj_get_child_count(lv_layer_top())>1||lv_obj_get_child_count(lv_layer_sys()))))close_track_reminder();
+    if(track_reminder||kind==ReminderKind::None||!reminder_awake())return;
+    // Defer rather than overlay a PIN, sensitive tool, keyboard, other
+    // top-layer modal or active touch. Screen capture already rejects the
+    // top layer, so the recording reminder remains local to the watch.
+    static uint32_t last_attempt=0;
+    const auto now=lv_tick_get();if(uint32_t(now-last_attempt)<250)return;last_attempt=now;
+    if(ui_scroll_busy()||!panel_screen_content_safe())return;
+    track_reminder=lv_obj_create(lv_layer_top());if(!track_reminder)return;
+    reminder_origin=lv_screen_active();shown_reminder=kind;
+    lv_obj_add_event_cb(track_reminder,[](lv_event_t* e){if(lv_event_get_target(e)==track_reminder){track_reminder=reminder_origin=nullptr;shown_reminder=ReminderKind::None;}},LV_EVENT_DELETE,nullptr);
+    lv_obj_set_size(track_reminder,LV_PCT(100),LV_PCT(100));lv_obj_center(track_reminder);
+    lv_obj_set_style_bg_color(track_reminder,lv_color_black(),0);lv_obj_set_style_bg_opa(track_reminder,LV_OPA_70,0);
+    lv_obj_set_style_border_width(track_reminder,0,0);lv_obj_set_style_pad_all(track_reminder,0,0);
+    lv_obj_clear_flag(track_reminder,LV_OBJ_FLAG_SCROLLABLE);lv_obj_clear_flag(track_reminder,LV_OBJ_FLAG_GESTURE_BUBBLE);
+    lv_obj_add_flag(track_reminder,LV_OBJ_FLAG_CLICKABLE);
+    auto* card=lv_obj_create(track_reminder);if(!card){close_track_reminder();return;}
+    lv_obj_set_size(card,350,255);lv_obj_center(card);lv_obj_set_style_pad_all(card,0,0);
+    lv_obj_set_style_bg_color(card,lv_color_hex(0x172330),0);lv_obj_set_style_border_color(card,lv_color_hex(0x64748B),0);
+    lv_obj_set_style_radius(card,18,0);lv_obj_clear_flag(card,LV_OBJ_FLAG_SCROLLABLE);lv_obj_clear_flag(card,LV_OBJ_FLAG_GESTURE_BUBBLE);
+    auto* message=lv_label_create(card);if(!message){close_track_reminder();return;}
+    lv_obj_set_width(message,320);lv_label_set_long_mode(message,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(message,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(message,lv_color_white(),0);
+    lv_obj_set_style_text_align(message,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_align(message,LV_ALIGN_TOP_MID,0,22);
+    if(kind==ReminderKind::Stationary){
+        lv_label_set_text(message,"Stationary for 15 minutes\nStill recording.\nAuto-stop at 60 minutes.");
+        if(!reminder_button(card,"Pause",-80,104,146,0x245B89,[](lv_event_t*){reminder_action(false);})||
+           !reminder_button(card,"Stop",80,104,146,0xA33737,[](lv_event_t*){reminder_action(true);})||
+           !reminder_button(card,"Cancel",0,176,306,0x404C5A,[](lv_event_t*){gps_track_reminder_cancel();}))close_track_reminder();
+    }else{
+        lv_label_set_text(message,kind==ReminderKind::AutoSaved?
+            "Live Tracker stopped\nStationary for 60 minutes.\nYour track has been saved.":
+            "Live Tracker stopped\nStationary for 60 minutes.\nSave incomplete.\nUse Recover in Track Logger.");
+        if(!reminder_button(card,"OK",0,176,306,0x245B89,[](lv_event_t*){gps_track_reminder_cancel();}))close_track_reminder();
+    }
+}

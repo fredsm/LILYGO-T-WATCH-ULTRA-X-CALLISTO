@@ -1317,6 +1317,7 @@ static void update_clock()
 
 // Shared firmware/simulator navigation actions. No GPIO or timing here.
 static void navigation_forward_step(){
+    if(gps_track_reminder_cancel())return;
     if(task_manager_cancel_confirmation())return;
     if(layout_stack_step(true))return;
     if(pin_challenge_back()||config_backup_screen_back()||idwallet_screen_back()||pin_settings_back()||usb_sd_screen_back()||sd_manager_screen_back()||encryption_screen_back()||vault_screen_back()||tool_folder_back())return;
@@ -1339,6 +1340,7 @@ static void navigation_forward_step(){
         clock_screen_show();
 }
 static void navigation_back_normal(){
+    if(gps_track_reminder_cancel())return;
     if(quick_controls_dismiss())return;
     if(task_manager_cancel_confirmation())return;
     if(onboarding_screen_is_active())return;
@@ -1448,6 +1450,7 @@ static void navigation_back_step(){
 }
 static void navigation_return_home(){
     if(pin_lock_active()||onboarding_screen_is_active())return;
+    gps_track_reminder_cancel();
 #ifdef TWATCH_ADDON_SDK
     if(addon_sdk_request_home())return;
 #endif
@@ -2252,11 +2255,12 @@ void loop()
     DIAG_RUN(HardwareEvents, instance.loop()); // required for power button and PMU event dispatch
     if(tracing_startup)startup_trace_mark(StartupStage::LoopPower,millis());
     DIAG_RUN(Power, power_tick(millis(), false)); // process the hold first, inactivity after touch/Back
-    if (power_shutting_down()) { delay(5); return; }
+    if (power_shutting_down()) { gps_track_reminder_tick(); delay(5); return; }
     if(tracing_startup)startup_trace_mark(StartupStage::LoopWifi,millis());
     wifi_manager_tick();
     if(tracing_startup)startup_trace_mark(StartupStage::LoopRadio,millis());
     radio_control_tick();
+    gps_track_reminder_tick();
     if(tracing_startup)startup_trace_mark(StartupStage::LoopMouse,millis());
     mouse_hid_tick();
     if(tracing_startup)startup_trace_mark(StartupStage::LoopLayout,millis());

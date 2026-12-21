@@ -239,6 +239,32 @@ int main(){
  CHECK(gps_manager_has_owner(GpsClient::Track));screenon();gps_track_show();CHECK(click("STOP"));pump(1000);
  CHECK(!gps_manager_powered());power_set_save_enabled(false);
  CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
+ // The reminder is global, but is deferred while the screen is blank.
+ // Advance fresh simulated receiver fixes rather than jumping the clock
+ // across a GPS gap. No rendering loop is needed for every observation.
+ gps_track_show();CHECK(click("START"));pump(1000);sim::show_home();screenoff();
+ auto still=[&](){for(unsigned i=0;i<901;++i){lv_tick_inc(1000);sim::tick();lv_timer_handler();}};
+ still();CHECK(track_logger_stationary_reminder_pending()&&!gps_track_reminder_visible()&&power_screen_off());
+ screenon();pump(1000);CHECK(gps_track_reminder_visible()&&track_logger_status().recording);
+ screenlock();pump(1000);CHECK(!gps_track_reminder_visible()&&track_logger_stationary_reminder_pending());
+ screenunlock();pump(1000);CHECK(gps_track_reminder_visible());
+ auto reminder_click=[&](const char* title){auto* item=action_label(lv_layer_top(),title,true);if(!item)return false;lv_obj_update_layout(lv_layer_top());lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(item),&a);const int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;sample(x,y,true);sample(x,y,false);return true;};
+ auto* underlying=lv_screen_active();CHECK(reminder_click("Cancel"));pump(1000);
+ CHECK(!gps_track_reminder_visible()&&lv_screen_active()==underlying&&track_logger_status().recording&&!track_logger_status().paused);
+ sim::hardware.gps_lat+=0.00004;still();CHECK(gps_track_reminder_visible());
+ CHECK(reminder_click("Pause"));CHECK(track_logger_status().recording&&track_logger_status().paused&&!gps_track_reminder_visible());
+ gps_track_show();pump();CHECK(click("Resume"));sim::show_home();still();CHECK(gps_track_reminder_visible());
+ CHECK(reminder_click("Stop"));pump(1000);CHECK(!track_logger_running()&&!gps_track_reminder_visible()&&!gps_manager_has_owner(GpsClient::Track));
+ CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording.trk"));sim::hardware.gps_lat=original_lat;
+ // A 15-minute reminder left unanswered cannot prevent the hard Stop.
+ // While blanked, finalization and the one-time result notice remain local.
+ gps_track_show();CHECK(click("START"));pump(1000);sim::show_home();still();
+ CHECK(gps_track_reminder_visible()&&track_logger_status().recording);
+ screenoff();still();still();still();pump(1000);
+ CHECK(!track_logger_running()&&!gps_manager_has_owner(GpsClient::Track)&&!SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
+ CHECK(power_screen_off()&&!gps_track_reminder_visible()&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Saved);
+ screenon();pump(1000);CHECK(gps_track_reminder_visible()&&label(lv_layer_top(),"Your track has been saved."));
+ CHECK(reminder_click("OK"));pump(1000);CHECK(!gps_track_reminder_visible()&&track_logger_auto_stop_notice()==TrackAutoStopNotice::None);
  // Legacy interrupted final sample: preserve complete samples and publish a valid GPX.
  {auto f=SD.open("/maps/mapsdata/Tracks/.recording",FILE_WRITE);CHECK(bool(f));
  f.print("TRK1,0,999\n1,35.0000000,-80.0000000,0,0.00,0\n1,35.0010000,-80.0010000,0,0.00,0\n0,35.");f.close();}

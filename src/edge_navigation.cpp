@@ -8,6 +8,7 @@
 #include "quick_controls_screen.h"
 #include "pin_lock_screen.h"
 #include "power_manager.h"
+#include "gps_navigation_screen.h"
 #ifdef TWATCH_SIMULATOR
 #include "sim/startup.hpp"
 #else
@@ -41,7 +42,7 @@ bool allowed(){
     if(sim::startup_active())return false;
 #endif
     return !power_screen_off()&&!power_screen_locked()&&!power_shutting_down()&&
-        !pin_lock_active()&&!onboarding_screen_is_active();
+        !pin_lock_active()&&!onboarding_screen_is_active()&&!gps_track_reminder_visible();
 }
 
 void read_pointer(lv_indev_t* input,lv_indev_data_t* data){

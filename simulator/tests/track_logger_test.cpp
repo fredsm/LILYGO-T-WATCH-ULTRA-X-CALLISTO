@@ -207,6 +207,68 @@ int main(){
     tick(100,true,0);track_logger_stop();
     CHECK(track_logger_status().points==257&&track_logger_status().unsaved_points==257);
     reject=false;drain();total_saved+=257;CHECK(saved_points()==total_saved);
+    // Stationary reminder is independent of the SD checkpoint and of the
+    // 5 s sampling filter. It never changes the recording or live geometry.
+    start(5);const auto reminder_revision=track_logger_live_view().revision;
+    auto still=[&](unsigned steps){for(unsigned i=0;i<steps;++i){tick(5000,true,0);if(job.data){finish_job();track_logger_tick();}}};
+    tick(5000,true,0.00001);tick(5000,true,-0.00001); // within the 3 m anchor
+    still(177);CHECK(!track_logger_stationary_reminder_pending());
+    still(1);CHECK(track_logger_stationary_reminder_pending()&&track_logger_status().recording&&!track_logger_status().paused);
+    CHECK(track_logger_status().points==1&&track_logger_live_view().revision==reminder_revision);
+    track_logger_dismiss_stationary_reminder();still(180);
+    CHECK(!track_logger_stationary_reminder_pending()&&track_logger_status().points==1);
+    // Movement rearms it, but not until a full new 15-minute episode.
+    tick(5000,true,0.00004);still(179);CHECK(!track_logger_stationary_reminder_pending());
+    still(1);CHECK(track_logger_stationary_reminder_pending());
+    track_logger_pause();CHECK(!track_logger_stationary_reminder_pending()&&track_logger_status().paused);
+    still(180);CHECK(!track_logger_stationary_reminder_pending());
+    track_logger_pause();still(1);still(179);CHECK(!track_logger_stationary_reminder_pending());
+    still(1);CHECK(track_logger_stationary_reminder_pending());
+    // Stale/no-fix time does not prove that the watch remained stationary.
+    tick(15000,false,0);CHECK(!track_logger_stationary_reminder_pending());
+    still(1);clock_ms+=900000;track_logger_tick();CHECK(!track_logger_stationary_reminder_pending());
+    if(job.data){finish_job();track_logger_tick();}
+    still(1);still(179);CHECK(!track_logger_stationary_reminder_pending());
+    still(1);CHECK(track_logger_stationary_reminder_pending());
+    track_logger_stop();CHECK(!track_logger_stationary_reminder_pending());
+    total_saved+=track_logger_status().points;drain();CHECK(saved_points()==total_saved);
+    // The 60-minute boundary uses the same anchor and ignores Cancel.
+    start(5);still(180);CHECK(track_logger_stationary_reminder_pending());
+    track_logger_dismiss_stationary_reminder();still(539);
+    CHECK(track_logger_status().recording&&track_logger_status().points==1&&!track_logger_stationary_reminder_pending());
+    CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::None);
+    tick(5000,true,0);
+    CHECK(!track_logger_status().recording&&!owner&&!track_logger_live_view().active&&track_logger_status().points==2);
+    CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::Finalizing);
+    drain();total_saved+=2;CHECK(saved_points()==total_saved&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Saved);
+    track_logger_dismiss_auto_stop_notice();CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::None);
+    // Movement, pause/resume and a missing-fix gap must each start a fresh
+    // 60-minute episode. A paused recording never automatically stops.
+    start(5);still(719);CHECK(track_logger_status().recording);
+    tick(5000,true,0.00004);still(719);CHECK(track_logger_status().recording);
+    track_logger_pause();still(721);CHECK(track_logger_status().recording&&track_logger_status().paused);
+    track_logger_pause();still(1);still(719);CHECK(track_logger_status().recording);
+    tick(15000,false,0);clock_ms+=3600000;track_logger_tick();CHECK(track_logger_status().recording);
+    if(job.data){finish_job();track_logger_tick();}
+    still(1);still(719);CHECK(track_logger_status().recording&&track_logger_stationary_reminder_pending());
+    // Even with the reminder still pending, Stop must occur at 60 minutes.
+    // An ambiguous SD result cannot be advertised as saved.
+    tick(5000,true,0);CHECK(!track_logger_status().recording&&!owner&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Finalizing);
+    CHECK(job.data);finish_job(false,true);tick();
+    CHECK(!track_logger_running()&&track_logger_auto_stop_notice()==TrackAutoStopNotice::RecoveryRequired);
+    const auto auto_points=track_logger_status().points;
+    track_logger_recover();CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::Finalizing);drain();
+    total_saved+=auto_points;CHECK(saved_points()==total_saved&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Saved);
+    track_logger_dismiss_auto_stop_notice();CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::None);
+    // Even a stalled accepted journal-open job cannot keep the tracker or
+    // GPS lease running past the stationary limit. Finish in queue order.
+    track_logger_start(5);CHECK(job.data&&owner);tick(100,true,0);
+    for(unsigned i=0;i<719;++i)tick(5000,true,0);
+    CHECK(track_logger_status().recording&&track_logger_status().points==0);
+    tick(5000,true,0);
+    CHECK(!track_logger_status().recording&&!owner&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Finalizing&&track_logger_status().points==1);
+    drain();++total_saved;CHECK(saved_points()==total_saved&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Saved);
+    track_logger_dismiss_auto_stop_notice();
     // Reboot/disk-only recovery: one valid block and a torn next block.
     auto f=SD.open(journal,FILE_WRITE);CHECK(track_format::write_header(f,{0,999,5}));
     track_format::Record records[2]={track_format::make(350000000,-800000000,1700000000,-234,true,true,true),track_format::make(350000001,-800000000,1700000005,0,false,false,false)};

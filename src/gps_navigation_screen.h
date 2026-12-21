@@ -15,3 +15,7 @@ void gps_navigation_screen_stop();
 
 void gps_track_start();
 void gps_track_stop();
+// UI task only; does not load a screen, wake or unlock the watch.
+void gps_track_reminder_tick();
+bool gps_track_reminder_visible();
+bool gps_track_reminder_cancel();

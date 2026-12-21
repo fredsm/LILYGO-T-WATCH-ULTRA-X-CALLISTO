@@ -97,6 +97,29 @@ bool ambiguous_batch=false;
 uint32_t generation=0,started=0,last_checkpoint=0,last_submit_attempt=0,stop_since=0;
 double prev_lat=0,prev_lon=0;
 TrackSampler sampler;
+// Independent of the sampling deadline and SD checkpoint. Only actual,
+// usable GPS observations count towards the stationary interval.
+struct StationaryReminder {
+    double lat=0,lon=0;
+    uint32_t since=0,last=0;
+    bool active=false,external=false,ready=false,dismissed=false;
+    void reset(){active=ready=dismissed=false;}
+    bool observe(const GpsSnapshot& f,uint32_t now){
+        if(active&&uint32_t(now-last)>=TrackSampler::gap_ms)reset();
+        if(!f.navigation_ready(now)||uint32_t(now-f.fix_ms)>=TrackSampler::gap_ms)return false;
+        if(active&&external==f.external&&last==f.fix_ms)return false;
+        if(!active||external!=f.external||uint32_t(f.fix_ms-last)>=TrackSampler::gap_ms||
+           ((lat!=f.lat||lon!=f.lon)&&geo_distance_m(lat,lon,f.lat,f.lon)>=min_track_movement_m)){
+            reset();active=true;external=f.external;lat=f.lat;lon=f.lon;since=now;
+        }
+        last=f.fix_ms;
+        const auto elapsed=uint32_t(now-since);
+        if(elapsed>=15u*60u*1000u)ready=true;
+        // Cancel only suppresses the reminder, never this safety threshold.
+        return elapsed>=60u*60u*1000u;
+    }
+} stationary;
+TrackAutoStopNotice auto_stop_notice=TrackAutoStopNotice::None;
 Action submitted;
 std::atomic<bool> done{false},success{false};
 // Called only on the UI task, with the caller guaranteeing buffer space.
@@ -302,12 +325,14 @@ void acknowledge(unsigned n){
 void release_records(){std::free(records);records=nullptr;}
 void fail(const char* msg){
     if(state.recording)state.elapsed_ms=millis()-started;
-    live_release();state.recording=state.paused=stopping=false;
+    stationary.reset();live_release();state.recording=state.paused=stopping=false;
     gps_manager_release(GpsClient::Track);failed=true;state.message=msg;
+    if(auto_stop_notice==TrackAutoStopNotice::Finalizing)auto_stop_notice=TrackAutoStopNotice::RecoveryRequired;
 }
 void saved(){
     stopping=false;failed=false;part_open=false;checkpoint=false;ambiguous_batch=false;
     release_records();state.message="Track saved / no pending recording";
+    if(auto_stop_notice==TrackAutoStopNotice::Finalizing)auto_stop_notice=TrackAutoStopNotice::Saved;
 }
 // Drive ordered work without blocking the UI or dropping samples on queue
 // rejection. Accepted failures are never blindly retried.
@@ -339,6 +364,12 @@ void service_storage(uint32_t now){
 TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording,live_projected,live_bounds};}
 TrackStatus track_logger_status(){auto s=state;s.busy=pending||stopping;s.unsaved_points=queued;if(s.recording)s.elapsed_ms=millis()-started;return s;}
 bool track_logger_running(){return state.recording||pending||stopping;}
+bool track_logger_stationary_reminder_pending(){return state.recording&&!state.paused&&stationary.ready&&!stationary.dismissed&&uint32_t(millis()-stationary.last)<TrackSampler::gap_ms;}
+void track_logger_dismiss_stationary_reminder(){if(track_logger_stationary_reminder_pending())stationary.dismissed=true;}
+TrackAutoStopNotice track_logger_auto_stop_notice(){return auto_stop_notice;}
+void track_logger_dismiss_auto_stop_notice(){
+    if(auto_stop_notice==TrackAutoStopNotice::Saved||auto_stop_notice==TrackAutoStopNotice::RecoveryRequired)auto_stop_notice=TrackAutoStopNotice::None;
+}
 void track_logger_start(unsigned interval){
     if(track_logger_running()||!tool_policy_enabled("tool:gps/track"))return;
     if(failed){state.message="Recover pending recording first";return;}
@@ -348,7 +379,7 @@ void track_logger_start(unsigned interval){
     for(unsigned i=0;i<buffer_capacity;++i)new(records+i) Record{};
     state=TrackStatus{};state.interval=interval==1||interval==15||interval==30?interval:5;
     generation=sd.media_generation;started=millis();last_checkpoint=started;last_submit_attempt=started-100;
-    sampler.begin(started,state.interval*1000);previous=false;queued=inflight=part_written=0;
+    sampler.begin(started,state.interval*1000);stationary.reset();previous=false;queued=inflight=part_written=0;
     part_open=checkpoint=ambiguous_batch=false;
     auto now=time(nullptr);stamp=now>=track_format::min_utc&&int64_t(now)<track_format::max_utc?static_cast<unsigned long>(now):0UL;
     if(!submit(Action::Start)){release_records();gps_manager_release(GpsClient::Track);state.message="SD queue unavailable";return;}
@@ -356,7 +387,7 @@ void track_logger_start(unsigned interval){
 }
 void track_logger_pause(){
     if(!state.recording)return;
-    state.paused=!state.paused;sampler.discontinuity();previous=false;state.speed_kmph=0;
+    state.paused=!state.paused;stationary.reset();sampler.discontinuity();previous=false;state.speed_kmph=0;
     state.message=state.paused?"Paused":"Waiting for GPS";
 }
 void track_logger_stop(){
@@ -377,7 +408,7 @@ void track_logger_stop(){
             }
         }
     }
-    state.elapsed_ms=now-started;state.recording=state.paused=false;live_release();gps_manager_release(GpsClient::Track);
+    state.elapsed_ms=now-started;state.recording=state.paused=false;stationary.reset();live_release();gps_manager_release(GpsClient::Track);
     stopping=true;stop_since=now;checkpoint=true;state.message="Saving track...";
     service_storage(now);
 }
@@ -396,6 +427,7 @@ void track_logger_recover(){
         if(!submit(Action::RecoverStart)){state.message="SD queue unavailable";return;}
     }else if(!submit(Action::RecoverDisk)){state.message="SD unavailable";return;}
     failed=false;stopping=true;stop_since=millis();checkpoint=true;state.message="Recovering...";
+    if(auto_stop_notice==TrackAutoStopNotice::RecoveryRequired)auto_stop_notice=TrackAutoStopNotice::Finalizing;
 }
 void track_logger_tick(){
     const auto now=millis();
@@ -429,8 +461,16 @@ void track_logger_tick(){
         }
         if(!gps_manager_has_owner(GpsClient::Track)||!tool_policy_enabled("tool:gps/track")){track_logger_stop();return;}
         static uint32_t last_check=0;
-        if(!state.paused&&(part_open||state.points)&&uint32_t(now-last_check)>=100){
-            last_check=now;const auto f=gps_manager_fix();sampler.offer(f,now,time(nullptr));
+        if(!state.paused&&uint32_t(now-last_check)>=100){
+            last_check=now;const auto f=gps_manager_fix();
+            if(stationary.observe(f,now)){
+                auto_stop_notice=TrackAutoStopNotice::Finalizing;
+                track_logger_stop();return;
+            }
+            // A pending journal-open job must not postpone the safety
+            // deadline. Keep the normal sampling gate and storage ordering.
+            if(!part_open&&!state.points){service_storage(now);return;}
+            sampler.offer(f,now,time(nullptr));
             if(!f.navigation_ready(now)){state.speed_kmph=0;state.message="Waiting for GPS";}
             if(sampler.due(now,state.interval*1000)){
                 const auto& c=sampler.candidate;maps::RoutePoint point;

@@ -48,6 +48,7 @@
 #include "../pin_lock_screen.h"
 #include "../diagnostics_screen.h"
 #include "../task_manager.h"
+#include "../gps_navigation_screen.h"
 #include "../status_cache.h"
 #include "../timezone.h"
 #include "../i2c_bus_manager.h"
