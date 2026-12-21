@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include "map_route.h"
 #include "track_projection.h"
+constexpr unsigned track_recording_part_points=8000;
 struct TrackStatus {
     bool recording=false,paused=false,busy=false,recovery_required=false;
     unsigned points=0,interval=5,persisted_points=0,unsaved_points=0;
@@ -18,6 +19,7 @@ struct TrackLiveView {
     bool active=false;
     const maps::TrackProjected* projected=nullptr;
     const maps::TrackBounds* bounds=nullptr;
+    const uint32_t* utc=nullptr; // aligned with points; zero = unknown, null = optional allocation unavailable
 };
 TrackLiveView track_logger_live_view();
 TrackStatus track_logger_status();

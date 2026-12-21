@@ -25,8 +25,8 @@ constexpr char journal[]="/maps/mapsdata/Tracks/.recording.trk";
 constexpr char legacy_journal[]="/maps/mapsdata/Tracks/.recording";
 constexpr char recovery_stage[]="/maps/mapsdata/Tracks/.recovering.trk";
 constexpr char temporary[]="/maps/mapsdata/Tracks/.finalizing";
-constexpr unsigned live_limit=8000,legacy_limit=8000;
-constexpr unsigned limit=track_format::file_point_limit; // independent of the GPX parser
+constexpr unsigned live_limit=track_recording_part_points,legacy_limit=8000;
+constexpr unsigned wire_limit=track_format::file_point_limit; // retain the existing format/recovery limit
 constexpr unsigned buffer_limit=256,batch_limit=64;
 // One extra PSRAM record guarantees admission of the final observation
 // even while the normal sample queue is completely full.
@@ -41,9 +41,13 @@ TrackStatus state;
 maps::RoutePoint* live_points=nullptr;
 maps::TrackProjected* live_projected=nullptr;
 maps::TrackBounds* live_bounds=nullptr;
+uint32_t* live_utc=nullptr;
 constexpr unsigned live_blocks=(live_limit+maps::track_render_block-1)/maps::track_render_block;
 Record* records=nullptr;
 unsigned live_count=0,queued=0,queued_points=0,inflight=0,part_written=0,part_points=0,part_suffix=0;
+// Admission-side part counters include pending samples. Storage drains the
+// same ordered records and may lag the current live part by a checkpoint.
+unsigned admitted_points=0,admitted_entries=0;
 uint32_t pause_utc=0,pause_ms=0;
 unsigned worker_suffix=0,worker_recovered=0;
 size_t part_bytes=0,worker_header_bytes=0;
@@ -52,10 +56,12 @@ uint32_t part_hash=initial_hash;
 
 unsigned long stamp=0;
 uint32_t live_revision=0;
+void live_clear(){live_count=0;++live_revision;}
 void live_release(){
     tw_memory::release(MemoryOwner::TrackLive,live_points,live_limit*sizeof(maps::RoutePoint));live_points=nullptr;live_count=0;++live_revision;
     tw_memory::release(MemoryOwner::TrackLive,live_projected,live_limit*sizeof(maps::TrackProjected));live_projected=nullptr;
     tw_memory::release(MemoryOwner::TrackLive,live_bounds,live_blocks*sizeof(maps::TrackBounds));live_bounds=nullptr;
+    tw_memory::release(MemoryOwner::TrackLive,live_utc,live_limit*sizeof(uint32_t));live_utc=nullptr;
 }
 void live_begin(){
     live_release();
@@ -65,32 +71,29 @@ void live_begin(){
     live_points=static_cast<maps::RoutePoint*>(tw_memory::allocate(MemoryOwner::TrackLive,live_limit*sizeof(maps::RoutePoint)));
     if(!live_points)return;
 #ifndef TWATCH_SIMULATOR
-    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<384*1024+live_limit*sizeof(maps::TrackProjected)+live_blocks*sizeof(maps::TrackBounds))return;
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)>=384*1024+live_limit*sizeof(maps::TrackProjected)+live_blocks*sizeof(maps::TrackBounds)){
+#else
+    {
 #endif
     live_projected=static_cast<maps::TrackProjected*>(tw_memory::allocate(MemoryOwner::TrackLive,live_limit*sizeof(maps::TrackProjected)));
     if(live_projected)live_bounds=static_cast<maps::TrackBounds*>(tw_memory::allocate(MemoryOwner::TrackLive,live_blocks*sizeof(maps::TrackBounds)));
-}
-void live_publish(maps::RoutePoint point){
-    if(!live_points)return;
-    if(live_count==live_limit){
-        // Compact only the acknowledged older half, retaining the whole
-        // journey as an overview and the newest half at full resolution.
-        // Propagate skipped discontinuities rather than inventing a bridge.
-        constexpr unsigned old=live_limit/2;
-        unsigned out=1;
-        for(unsigned i=2;i<old;i+=2){
-            auto point=live_points[i];
-            point.starts_segment=point.starts_segment||live_points[i-1].starts_segment;
-            live_points[out]=point;if(live_projected){auto p=live_projected[i];p.y_flags=(p.y_flags&0x7fffffffu)|(uint32_t(point.starts_segment)<<31);live_projected[out]=p;}++out;
-        }
-        live_points[out]=live_points[old-1];if(live_projected)live_projected[out]=live_projected[old-1];++out;
-        std::memmove(live_points+out,live_points+old,(live_count-old)*sizeof(*live_points));
-        if(live_projected)std::memmove(live_projected+out,live_projected+old,(live_count-old)*sizeof(*live_projected));
-        live_count=out+live_count-old;
-        if(live_bounds)for(unsigned i=0;i<(live_count+maps::track_render_block-1)/maps::track_render_block;++i)live_bounds[i]=maps::track_bounds(live_projected,live_count,i);
     }
+#ifndef TWATCH_SIMULATOR
+    if(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT)<384*1024+live_limit*sizeof(uint32_t))return;
+#endif
+    live_utc=static_cast<uint32_t*>(tw_memory::allocate(MemoryOwner::TrackLive,live_limit*sizeof(uint32_t)));
+}
+bool part_full(unsigned points,unsigned entries){return points>=track_recording_part_points||entries>=wire_limit;}
+void next_live_part(){admitted_points=admitted_entries=0;live_clear();}
+void admit_record(bool point){
+    if(part_full(admitted_points,admitted_entries))next_live_part();
+    ++admitted_entries;if(point)++admitted_points;
+}
+void live_publish(maps::RoutePoint point,uint32_t utc){
+    if(!live_points||live_count>=live_limit)return;
     new(live_points+live_count) maps::RoutePoint(point);
     if(live_projected)live_projected[live_count]=maps::track_project(point);
+    if(live_utc)live_utc[live_count]=utc;
     ++live_count;++live_revision;
     if(live_bounds){unsigned block=(live_count-1)/maps::track_render_block;live_bounds[block]=maps::track_bounds(live_projected,live_count,block);}
 }
@@ -101,24 +104,36 @@ double prev_lat=0,prev_lon=0;
 TrackSampler sampler;
 // Independent of the sampling deadline and SD checkpoint. Only actual,
 // usable GPS observations count towards the stationary interval.
-struct StationaryReminder {
+struct StationaryAnchor {
+    enum class Observation {Ignored,Started,Continued};
     double lat=0,lon=0;
     uint32_t since=0,last=0;
-    bool active=false,external=false,ready=false,dismissed=false;
-    void reset(){active=ready=dismissed=false;}
-    bool observe(const GpsSnapshot& f,uint32_t now){
+    bool active=false,external=false;
+    void reset(){active=false;}
+    Observation observe(const GpsSnapshot& f,uint32_t now,double radius){
         if(active&&uint32_t(now-last)>=TrackSampler::gap_ms)reset();
-        if(!f.navigation_ready(now)||uint32_t(now-f.fix_ms)>=TrackSampler::gap_ms)return false;
-        if(active&&external==f.external&&last==f.fix_ms)return false;
+        if(!f.navigation_ready(now)||uint32_t(now-f.fix_ms)>=TrackSampler::gap_ms)return Observation::Ignored;
+        if(active&&external==f.external&&last==f.fix_ms)return Observation::Ignored;
         if(!active||external!=f.external||uint32_t(f.fix_ms-last)>=TrackSampler::gap_ms||
-           ((lat!=f.lat||lon!=f.lon)&&geo_distance_m(lat,lon,f.lat,f.lon)>=min_track_movement_m)){
-            reset();active=true;external=f.external;lat=f.lat;lon=f.lon;since=now;
+           ((lat!=f.lat||lon!=f.lon)&&geo_distance_m(lat,lon,f.lat,f.lon)>=radius)){
+            active=true;external=f.external;lat=f.lat;lon=f.lon;since=now;last=f.fix_ms;return Observation::Started;
         }
         last=f.fix_ms;
-        const auto elapsed=uint32_t(now-since);
-        if(elapsed>=15u*60u*1000u)ready=true;
-        // Cancel only suppresses the reminder, never this safety threshold.
-        return elapsed>=60u*60u*1000u;
+        return Observation::Continued;
+    }
+    bool elapsed(uint32_t now,uint32_t duration)const{return active&&uint32_t(now-last)<TrackSampler::gap_ms&&uint32_t(now-since)>=duration;}
+};
+struct StationaryReminder {
+    StationaryAnchor reminder,auto_stop;
+    bool ready=false,dismissed=false;
+    void reset(){reminder.reset();auto_stop.reset();ready=dismissed=false;}
+    bool observe(const GpsSnapshot& f,uint32_t now){
+        using O=StationaryAnchor::Observation;
+        const auto r=reminder.observe(f,now,3.0);
+        if(!reminder.active||r==O::Started)ready=dismissed=false;
+        if(r==O::Continued&&reminder.elapsed(now,15u*60u*1000u))ready=true;
+        const auto a=auto_stop.observe(f,now,10.0);
+        return a==O::Continued&&auto_stop.elapsed(now,60u*60u*1000u);
     }
 } stationary;
 TrackAutoStopNotice auto_stop_notice=TrackAutoStopNotice::None;
@@ -130,11 +145,12 @@ std::atomic<bool> done{false},success{false};
 void append_sample(maps::RoutePoint point,double movement,uint32_t now,bool publish_live){
     const auto& c=sampler.candidate;
     const bool altitude=c.altitude_valid&&std::isfinite(c.altitude_m)&&std::fabs(c.altitude_m)<100000;
-    records[queued]=track_format::make(point.lat_e7,point.lon_e7,
-        sampler.utc>=track_format::min_utc&&sampler.utc<track_format::max_utc?uint32_t(sampler.utc):0,
+    admit_record(true);if(admitted_points==1)point.starts_segment=true;
+    const uint32_t utc=sampler.utc>=track_format::min_utc&&sampler.utc<track_format::max_utc?uint32_t(sampler.utc):0;
+    records[queued]=track_format::make(point.lat_e7,point.lon_e7,utc,
         altitude?int32_t(std::llround(c.altitude_m*100)):0,altitude,point.starts_segment,c.external);
     ++queued;++queued_points;++state.points;
-    if(publish_live)live_publish(point);
+    if(publish_live)live_publish(point,utc);
     state.distance_m+=movement;
     prev_lat=c.lat;prev_lon=c.lon;previous=true;
     sampler.recorded(now);
@@ -350,15 +366,19 @@ void service_storage(uint32_t now){
         fail("SD unavailable - Recover recording");return;
     }
     if(uint32_t(now-last_submit_attempt)<100)return;
-    if(queued&&(stopping||queued>=buffer_limit||uint32_t(now-last_checkpoint)>=checkpoint_ms))checkpoint=true;
+    if(queued&&(stopping||queued>=buffer_limit||part_full(part_points+queued_points,part_written+queued)||uint32_t(now-last_checkpoint)>=checkpoint_ms))checkpoint=true;
     Action a=Action::Batch;unsigned n=0;
     if(!part_open){
         if(stopping&&!queued){saved();return;}
         a=Action::Start;
-    }else if(part_written==limit){
+    }else if(part_full(part_points,part_written)){
         a=stopping&&!queued?Action::Finish:Action::Rotate;
     }else if(queued&&checkpoint){
-        n=std::min(std::min(queued,batch_limit),limit-part_written);
+        const unsigned cap=std::min(std::min(queued,batch_limit),wire_limit-part_written);
+        // Pause metadata occupies wire entries, but never counts toward the
+        // 8000 GPS-point limit. Stop this batch exactly at the boundary.
+        unsigned points=part_points;
+        while(n<cap&&points<track_recording_part_points){points+=!records[n].pause();++n;}
     }else if(stopping){a=Action::Finish;}
     else return;
     last_submit_attempt=now;
@@ -369,7 +389,7 @@ void service_storage(uint32_t now){
     else if(stopping)state.message="Saving track...";
 }
 }
-TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording,live_projected,live_bounds};}
+TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording,live_projected,live_bounds,live_utc};}
 TrackStatus track_logger_status(){auto s=state;s.busy=pending||stopping;s.recovery_required=failed;s.unsaved_points=queued_points;if(s.recording)s.elapsed_ms=millis()-started;return s;}
 bool track_logger_running(){return state.recording||pending||stopping;}
 TrackRecoveryCheck track_logger_probe_recovery(){
@@ -380,7 +400,7 @@ TrackRecoveryCheck track_logger_probe_recovery(){
     if(!legacy_missing&&SD.exists(legacy_journal))return TrackRecoveryCheck::Required;
     return native_missing&&legacy_missing?TrackRecoveryCheck::Clear:TrackRecoveryCheck::Unavailable;
 }
-bool track_logger_stationary_reminder_pending(){return state.recording&&!state.paused&&stationary.ready&&!stationary.dismissed&&uint32_t(millis()-stationary.last)<TrackSampler::gap_ms;}
+bool track_logger_stationary_reminder_pending(){return state.recording&&!state.paused&&stationary.ready&&!stationary.dismissed&&stationary.reminder.elapsed(millis(),15u*60u*1000u);}
 void track_logger_dismiss_stationary_reminder(){if(track_logger_stationary_reminder_pending())stationary.dismissed=true;}
 TrackAutoStopNotice track_logger_auto_stop_notice(){return auto_stop_notice;}
 void track_logger_dismiss_auto_stop_notice(){
@@ -395,7 +415,7 @@ void track_logger_start(unsigned interval){
     for(unsigned i=0;i<buffer_capacity;++i)new(records+i) Record{};
     state=TrackStatus{};state.interval=interval==1||interval==15||interval==30?interval:5;
     generation=sd.media_generation;started=millis();last_checkpoint=started;last_submit_attempt=started-100;
-    sampler.begin(started,state.interval*1000);stationary.reset();previous=false;queued=queued_points=inflight=part_written=part_points=0;pause_utc=pause_ms=0;
+    sampler.begin(started,state.interval*1000);stationary.reset();previous=false;queued=queued_points=inflight=part_written=part_points=0;admitted_points=admitted_entries=0;pause_utc=pause_ms=0;
     part_open=checkpoint=ambiguous_batch=false;
     auto now=time(nullptr);stamp=now>=track_format::min_utc&&int64_t(now)<track_format::max_utc?static_cast<unsigned long>(now):0UL;
     if(!submit(Action::Start)){release_records();gps_manager_release(GpsClient::Track);state.message="SD queue unavailable";return;}
@@ -417,7 +437,7 @@ void track_logger_pause(){
             // Keep one terminal-point slot. If SD is blocked and even the
             // small reserve is full, remain paused until storage drains.
             if(queued>=buffer_capacity-1){checkpoint=true;state.message="RAM full - wait to resume";return;}
-            records[queued++]=track_format::make_pause(pause_utc,utc);checkpoint=true;
+            admit_record(false);records[queued++]=track_format::make_pause(pause_utc,utc);checkpoint=true;
         }
         pause_utc=pause_ms=0;
     }
@@ -483,7 +503,12 @@ void track_logger_tick(){
             break;
         case Action::Recover:
             acknowledge(worker_recovered);inflight=0;ambiguous_batch=false;part_open=false;part_written=part_points=0;break;
-        case Action::Rotate:part_open=false;part_written=part_points=0;break;
+        case Action::Rotate:
+            // If no record of the next part was admitted while SD completed
+            // the old one, clear its live geometry now. Otherwise it was
+            // already cleared on admission; preserve the new part's points.
+            if(state.recording&&part_full(admitted_points,admitted_entries))next_live_part();
+            part_open=false;part_written=part_points=0;break;
         case Action::Finish:case Action::RecoverDisk:saved();break;
         }
     }

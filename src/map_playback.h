@@ -19,6 +19,36 @@ inline unsigned span_budget(uint32_t seconds){
     }
     return sampling::playback_limit;
 }
+// Live playback owns a small immutable sample, not the recorder's buffers.
+// Record order is authoritative even if the GPS clock is corrected.
+class LiveSnapshot {
+    sampling::Point points_[sampling::playback_target]{};
+    unsigned count_=0;
+public:
+    map_geometry::FitBounds bounds{};
+    bool build(const RoutePoint* points,const TrackProjected* projected,const uint32_t* utc,unsigned count){
+        count_=0;bounds={};
+        if(!points||!count)return false;
+        const unsigned budget=std::min(count,count<=100?100u:count<=500?150u:count<=2000?300u:sampling::playback_target);
+        sampling::Sampler<> sampler(points_,budget);
+        for(unsigned i=0;i<count;++i){
+            sampling::Point p{};
+            const auto stamp=utc?sampling::utc_or_zero(utc[i]):0;
+            if(projected)p={projected[i].x,projected[i].y(),stamp,0,uint8_t(projected[i].split()?sampling::Start:0),0};
+            else if(!sampling::make(p,points[i].lat_e7/1e7,points[i].lon_e7/1e7,stamp,0,sampling::Kind::Track,points[i].starts_segment))return false;
+            if(!sampler.push(p))return false;
+            bounds.add(p.world());
+        }
+        count_=sampler.finish();return count_!=0;
+    }
+    unsigned count()const{return count_;}
+    bool point(unsigned i,sampling::Point& out)const{if(i>=count_)return false;out=points_[i];return true;}
+    unsigned elapsed_ms(unsigned i)const{return count_?unsigned(uint64_t(std::min(i,count_))*duration_ms(count_)/count_):0;}
+    unsigned interval_ms(unsigned i)const{return i<count_?elapsed_ms(i+1)-elapsed_ms(i):0;}
+    unsigned min_interval_ms()const{return count_?duration_ms(count_)/count_:0;}
+};
+static_assert(sizeof(LiveSnapshot)<=6656,"Live playback sample must remain lightweight");
+
 // Borrows only the immutable Map Sampling buffers; the UI must discard this
 // timeline before dereferencing a changed snapshot. No storage or LVGL work.
 class Timeline {

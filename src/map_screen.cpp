@@ -261,10 +261,11 @@ static bool pending_avoid=false,pending_trails=true;
 static const char* recalculate_notice="";
 static uint32_t calculated_tick=0,calculated_epoch=0,calculated_media=0;
 static void refresh(bool force,bool animation=false);
-static lv_obj_t *playback_btn=nullptr,*playback_panel=nullptr,*playback_marker=nullptr,*playback_footer=nullptr,*playback_close=nullptr,*playback_slider=nullptr;
+static lv_obj_t *playback_btn=nullptr,*playback_live_btn=nullptr,*playback_panel=nullptr,*playback_marker=nullptr,*playback_footer=nullptr,*playback_close=nullptr,*playback_slider=nullptr;
 static bool playback_scrubbing=false,playback_resume_after_scrub=false,playback_slider_sync=false;
 static lv_obj_t *playback_time=nullptr,*playback_status=nullptr,*playback_pause=nullptr,*playback_speed=nullptr;
 static maps::playback::Timeline* playback_timeline=nullptr;
+static maps::playback::LiveSnapshot* playback_live=nullptr;
 static maps::playback::Clock playback_clock;
 static maps::sampling::Point playback_point{};
 static bool playback_active(){return playback_clock.state()!=maps::playback::State::Idle;}
@@ -275,6 +276,7 @@ static void playback_tick();
 static void playback_render_marker();
 static void playback_validate();
 static void playback_start();
+static void playback_start_live();
 static void route_reset();
 static char loaded_name[maps::named_route_name_max+1]{};
 static void calculated_clear(){
@@ -1050,7 +1052,29 @@ static void overlay_draw(lv_event_t* e){
     }
     // Draw the recording beneath waypoint pins so marking a location does
     // not obscure the recorded waypoint with the live trail.
-    if(!history_selection&&show_live_track&&!power_screen_locked()&&!power_screen_off()){
+    if(playback_live&&playback_active()&&!power_screen_locked()&&!power_screen_off()){
+        // Draw only the frozen part while replaying; the recorder may have
+        // advanced or rotated into a different file in the meantime.
+        auto visit=[](auto emit){
+            maps::TrackViewport viewport({s_last_lat,s_last_lon},s_zoom,MAP_W,MAP_H);
+            for(unsigned i=0;i<playback_live->count();++i){
+                maps::sampling::Point p{};if(!playback_live->point(i,p))continue;
+                auto screen=viewport.screen(p);
+                if(screen.x>=-3&&screen.x<MAP_W+3&&screen.y>=-3&&screen.y<MAP_H+3)emit(screen);
+            }
+        };
+        const auto color=playback_color(live_track_color);
+        auto draw=[&](map_geometry::Point p){if(track_clip(layer,p.x,p.y,p.x,p.y,3))gps_layer_dot(layer,p,color,2);};
+        // Reuse the normal live dot frame if available; no new render
+        // buffer. Project again only when the viewport actually changes.
+        if(auto* frame=track_frame){
+            if(frame->live_zoom!=s_zoom||frame->live_lat!=s_last_lat||frame->live_lon!=s_last_lon){
+                frame->dots=0;visit([&](map_geometry::Point p){frame->live[frame->dots++]={int16_t(p.x),int16_t(p.y)};});
+                frame->live_zoom=s_zoom;frame->live_lat=s_last_lat;frame->live_lon=s_last_lon;
+            }
+            for(unsigned i=0;i<frame->dots;++i){const auto& p=frame->live[i];draw({double(p.x),double(p.y)});}
+        }else visit(draw);
+    }else if(!history_selection&&show_live_track&&!power_screen_locked()&&!power_screen_off()){
         const auto live=track_logger_live_view();
         if(live.active&&live.points){
             auto* frame=ensure_track_frame();
@@ -1624,6 +1648,7 @@ static void on_tile_timer(lv_timer_t *timer)
     }
     update_live_track();update_waypoint_layer();update_history_layer();
     if(history_save_pending&&!map_modal&&!calculate_panel&&!route_picker&&car_history::mutation_status()!=car_history::Status::Pending){history_save_pending=false;if(car_history::mutation_status()==car_history::Status::Failed)open_car_error("Car location saved. History write failed; check SD or Vault access.");}
+    if(playback_live)playback_tick();
     if(maps::consume_map_change()|maps::consume_missing_scope_source()){
         hide_tiles();maps::invalidate_scope_index();detect_zooms();refresh(true);return;
     }
@@ -1644,7 +1669,7 @@ static void on_tile_timer(lv_timer_t *timer)
         }
         return;
     }
-    playback_tick();
+    if(!playback_live)playback_tick();
     if(pan_dirty){pan_refresh_at=millis();refresh(false);return;}
     if(s_last_zoom<0)return;
     if(motion_tick())return;
@@ -1972,14 +1997,18 @@ struct PlaybackSources {
 static PlaybackSources playback_bound{},playback_cached{};
 static bool playback_available=false;
 static uint32_t playback_check_at=0;
-static PlaybackSources playback_sources(){
+static PlaybackSources playback_context(){
     PlaybackSources s;
     if(!map_screen_is_active()||!gps_origin||(service_session&&!history_selection)||observation_origin||history_origin||
        power_screen_off()||power_screen_locked()||power_shutting_down()||crash_maps_blocked()||
-       !tool_policy_enabled("tool:gps/map")||opening_map||scoped_metadata_wait||map_modal||calculate_panel||
+       !tool_policy_enabled("tool:gps/map")||opening_map||map_modal||calculate_panel||
        route_picker||picking||has_target||calculated_active||selected_route>=0||maps::route_job_pending())return s;
     const auto sd=storage_stats();if(!sd.accepting||sd.usb_owned||!media_available||!instance.isCardReady())return s;
     s.allowed=true;s.epoch=vault::session_epoch();s.media=sd.media_generation;s.source=maps::map_source_revision();
+    return s;
+}
+static PlaybackSources playback_sources(){
+    auto s=playback_context();if(!s.allowed||scoped_metadata_wait)return {};
     if((history_tracks()||(!history_selection&&show_tracks))&&tool_policy_enabled("tool:gps/track")&&
        recovery_operation_allowed(RecoveryOperation::MapOverlays)&&!maps::overlay_recovery_paused()){
         if(maps::overlay_pending()||!overlay_requested||overlay_source_revision!=s.source||overlay_generation!=s.media||!overlay_sample_saved)return {};
@@ -1999,7 +2028,17 @@ static PlaybackSources playback_sources(){
     }
     return s;
 }
-static void playback_validate(){if(playback_active()&&!(playback_sources()==playback_bound))playback_stop();}
+static bool live_playback_context(const PlaybackSources& s){
+    return s.allowed&&!history_selection&&show_live_track&&tool_policy_enabled("tool:gps/track");
+}
+static bool playback_snapshot_valid(){
+    if(!playback_live)return playback_sources()==playback_bound;
+    const auto s=playback_context();
+    // Do not bind a live snapshot to saved map revisions or the recorder's
+    // active part/revision. It owns its data, including across file rotation.
+    return live_playback_context(s)&&s.epoch==playback_bound.epoch&&s.media==playback_bound.media;
+}
+static void playback_validate(){if(playback_active()&&!playback_snapshot_valid())playback_stop();}
 static bool playback_has_dates(const PlaybackSources& s){
     if(!s.allowed)return false;
     if(s.scene)for(unsigned i=0;i<s.scene->line_count;++i)if(s.scene->lines[i].recorded){
@@ -2016,13 +2055,16 @@ static void playback_stop(){
     // Invalidate logical state before removing interactive widgets. LVGL
     // may deliver PRESS_LOST while deleting a slider that holds touch focus.
     const bool was_active=playback_active();playback_clock={};playback_point={};playback_bound={};playback_cached={};playback_available=false;playback_check_at=0;
-    playback_release();playback_scrubbing=playback_resume_after_scrub=playback_slider_sync=false;
+    playback_release();
+    if(playback_live){if(track_frame)track_frame->live_zoom=-1;encryption::clear(playback_live,sizeof(*playback_live));tw_memory::release(MemoryOwner::Maps,playback_live,sizeof(*playback_live));playback_live=nullptr;}
+    playback_scrubbing=playback_resume_after_scrub=playback_slider_sync=false;
     playback_slider=playback_pause=playback_speed=playback_time=playback_status=nullptr;
     if(playback_panel){auto* obj=playback_panel;playback_panel=nullptr;lv_obj_delete(obj);}
     if(playback_footer){auto* obj=playback_footer;playback_footer=nullptr;lv_obj_delete(obj);}
     if(playback_close){auto* obj=playback_close;playback_close=nullptr;lv_obj_delete(obj);}
     if(playback_marker){auto* obj=playback_marker;playback_marker=nullptr;lv_obj_delete(obj);}
     if(playback_btn)show_obj(playback_btn,false);
+    if(playback_live_btn)show_obj(playback_live_btn,false);
     if(was_active&&credit_label){lv_obj_set_width(credit_label,270);lv_obj_align(credit_label,LV_ALIGN_BOTTOM_MID,0,-72);}
     if(was_active&&overlay_layer)lv_obj_invalidate(overlay_layer);
 }
@@ -2039,9 +2081,9 @@ static void playback_labels(){
     if(!playback_panel)return;
     using maps::playback::State;using maps::sampling::Kind;
     const auto state=playback_clock.state();
-    const char* kind=playback_point.kind()==Kind::Waypoint?"Waypoint":playback_point.kind()==Kind::CarHistory?"Car history":"Track";
+    const char* kind=playback_live?"Live track":playback_point.kind()==Kind::Waypoint?"Waypoint":playback_point.kind()==Kind::CarHistory?"Car history":"Track";
     const char* event="";
-    if(playback_point.kind()==Kind::Track){
+    if(!playback_live&&playback_point.kind()==Kind::Track){
         const auto flags=playback_point.flags;
         if(flags&maps::sampling::GapAfter)event=" | Break";
         else if(flags&maps::sampling::End)event=" | End";
@@ -2049,13 +2091,13 @@ static void playback_labels(){
     }
     if(playback_timeline&&playback_timeline->timing_limited())event=" | Timing limited";
     char line[80];time_t utc=static_cast<time_t>(playback_point.utc);struct tm date{};
-    if(gmtime_r(&utc,&date)&&strftime(line,sizeof(line),"%Y-%m-%d %H:%M:%S UTC",&date))lv_label_set_text(playback_time,line);
+    if(playback_point.dated()&&gmtime_r(&utc,&date)&&strftime(line,sizeof(line),"%Y-%m-%d %H:%M:%S UTC",&date))lv_label_set_text(playback_time,line);
     else lv_label_set_text(playback_time,"UTC unavailable");
     snprintf(line,sizeof(line),"%s | %u/%u%s",kind,playback_clock.index()+1,playback_clock.count(),state==State::Finished?" | Finished":state==State::Paused?" | Paused":event);
     lv_label_set_text(playback_status,line);
     lv_label_set_text(playback_pause,state==State::Finished?"Replay":state==State::Paused?"Resume":"Pause");
     lv_label_set_text(playback_speed,playback_clock.speed()==0?"0.5x":playback_clock.speed()==2?"2x":"1x");
-    lv_obj_set_style_bg_color(playback_marker,lv_color_hex(playback_point.kind()==Kind::Waypoint?saved_waypoint_color:playback_point.kind()==Kind::CarHistory?car_history_color:saved_track_color),0);
+    lv_obj_set_style_bg_color(playback_marker,lv_color_hex(playback_live?live_track_color:playback_point.kind()==Kind::Waypoint?saved_waypoint_color:playback_point.kind()==Kind::CarHistory?car_history_color:saved_track_color),0);
     if(playback_slider&&!playback_scrubbing){
         playback_slider_sync=true;
         if(lv_slider_get_value(playback_slider)!=int(playback_clock.index()))lv_slider_set_value(playback_slider,playback_clock.index(),LV_ANIM_OFF);
@@ -2084,11 +2126,16 @@ static bool playback_build(const PlaybackSources& sources){
 }
 static bool playback_current(){
     if(!playback_active())return false;
-    if(!(playback_sources()==playback_bound)){playback_stop();refresh(false);return false;}
+    if(!playback_snapshot_valid()){playback_stop();refresh(false);return false;}
     return true;
 }
 static bool playback_seek(unsigned index,bool playing){
     if(!playback_current())return false;
+    if(playback_live){
+        maps::sampling::Point point{};
+        if(!playback_live->point(index,point)||!playback_clock.seek(index,millis(),playback_live->elapsed_ms(index),playback_live->interval_ms(index),playing))return false;
+        playback_point=point;playback_labels();return true;
+    }
     if(!playback_build(playback_bound))return false;
     auto* t=playback_timeline;maps::sampling::Point point{};
     if(t->count()!=playback_clock.count()||!t->point(index,point)||
@@ -2144,12 +2191,8 @@ static void playback_scrub_event(lv_event_t* e){
         playback_labels();playback_focus_scrub();
     }
 }
-static void playback_start(){
-    const auto sources=playback_sources();if(!playback_has_dates(sources))return;
-    playback_stop();
-    if(!playback_build(sources)||!playback_timeline->point(0,playback_point)){playback_stop();return;}
-    auto* t=playback_timeline;
-    playback_bound=sources;playback_clock.start(t->count(),millis(),t->interval_ms(0),t->min_interval_ms());tap_pending=false;history_fit_pending=false;
+static void playback_start_view(unsigned count,const map_geometry::FitBounds& bounds,unsigned first_interval,unsigned min_interval){
+    playback_clock.start(count,millis(),first_interval,min_interval);tap_pending=false;history_fit_pending=false;
     playback_marker=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_marker);lv_obj_set_size(playback_marker,22,22);
     lv_obj_set_style_radius(playback_marker,LV_RADIUS_CIRCLE,0);lv_obj_set_style_bg_opa(playback_marker,LV_OPA_COVER,0);
     lv_obj_set_style_border_width(playback_marker,3,0);lv_obj_set_style_border_color(playback_marker,lv_color_white(),0);
@@ -2172,30 +2215,47 @@ static void playback_start(){
     // Extend native slider hit testing across both non-clickable labels and
     // the surrounding panel. Keep the thin bar and one existing event path.
     lv_obj_set_ext_click_area(playback_slider,32);lv_obj_clear_flag(playback_slider,lv_obj_flag_t(LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_ADV_HITTEST));
-    lv_slider_set_range(playback_slider,0,std::max(1u,t->count()-1));lv_slider_set_value(playback_slider,0,LV_ANIM_OFF);
-    if(t->count()==1)lv_obj_add_state(playback_slider,LV_STATE_DISABLED);
+    lv_slider_set_range(playback_slider,0,std::max(1u,count-1));lv_slider_set_value(playback_slider,0,LV_ANIM_OFF);
+    if(count==1)lv_obj_add_state(playback_slider,LV_STATE_DISABLED);
     for(auto code:{LV_EVENT_PRESSED,LV_EVENT_VALUE_CHANGED,LV_EVENT_RELEASED,LV_EVENT_PRESS_LOST})lv_obj_add_event_cb(playback_slider,playback_scrub_event,code,nullptr);
     playback_pause=playback_control(playback_footer,4,0,86,52,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_replay();else if(playback_current()){playback_clock.toggle(millis());playback_labels();}});
     // Map attribution remains visible in the space between these controls.
     if(credit_label){lv_obj_set_width(credit_label,206);lv_obj_align(credit_label,LV_ALIGN_TOP_MID,14,376);}
 
     // Fit only on entry; replay and explicit seeks do not change zoom.
-    s_manual_pan=true;s_zoom=t->bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-210);
-    auto world=map_geometry::project(t->bounds.center(),0);world.y+=std::ldexp(24.,-s_zoom);
+    s_manual_pan=true;s_zoom=bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-210);
+    auto world=map_geometry::project(bounds.center(),0);world.y+=std::ldexp(24.,-s_zoom);
     auto center=map_geometry::unproject(world,0);s_view_lat=center.lat;s_view_lon=center.lon;
     lv_obj_invalidate(overlay_layer);playback_labels();refresh(true);
+}
+static void playback_start(){
+    const auto sources=playback_sources();if(!playback_has_dates(sources))return;
+    playback_stop();
+    if(!playback_build(sources)||!playback_timeline->point(0,playback_point)){playback_stop();return;}
+    auto* t=playback_timeline;playback_bound=sources;
+    playback_start_view(t->count(),t->bounds,t->interval_ms(0),t->min_interval_ms());
+}
+static void playback_start_live(){
+    const auto context=playback_context();if(scoped_metadata_wait||!live_playback_context(context))return;
+    const auto live=track_logger_live_view();if(!live.active||!live.points||live.count<2)return;
+    playback_stop();
+    auto* memory=tw_memory::allocate(MemoryOwner::Maps,sizeof(maps::playback::LiveSnapshot));
+    if(!memory)return;
+    playback_live=new(memory) maps::playback::LiveSnapshot;
+    if(!playback_live->build(live.points,live.projected,live.utc,live.count)||!playback_live->point(0,playback_point)){playback_stop();return;}
+    playback_bound=context;if(track_frame)track_frame->live_zoom=-1;
+    playback_start_view(playback_live->count(),playback_live->bounds,playback_live->interval_ms(0),playback_live->min_interval_ms());
 }
 static void playback_tick(){
     const uint32_t now=millis();
     if(!playback_active()&&playback_check_at&&int32_t(now-playback_check_at)<0)return;
     playback_check_at=now+250;
-    const auto sources=playback_sources();
     if(playback_active()){
-        if(!(sources==playback_bound)){playback_stop();refresh(false);return;}
+        if(!playback_snapshot_valid()){playback_stop();refresh(false);return;}
         if(!playback_clock.ready(now))return;
         const auto before=playback_clock.state();maps::sampling::Point next{};
         const unsigned index=playback_clock.index()+1,count=playback_clock.count();
-        if(index<count&&(!playback_timeline||!playback_timeline->point(index,next))){playback_stop();refresh(false);return;}
+        if(index<count&&!(playback_live?playback_live->point(index,next):playback_timeline&&playback_timeline->point(index,next))){playback_stop();refresh(false);return;}
         if(playback_clock.tick(now,playback_timeline?playback_timeline->interval_ms(index):0)){
             playback_point=next;playback_labels();
         }else if(before!=playback_clock.state()){
@@ -2203,8 +2263,15 @@ static void playback_tick(){
         }
         return;
     }
+    const auto sources=playback_sources();
     if(!(sources==playback_cached)){playback_cached=sources;playback_available=playback_has_dates(sources);}
     if(playback_btn)show_obj(playback_btn,playback_available);
+    if(playback_live_btn){
+        const auto live=track_logger_live_view();
+        const bool eligible=!scoped_metadata_wait&&live_playback_context(playback_context())&&live.active&&live.points&&live.count>=2;
+        if(eligible&&lv_obj_get_y(playback_live_btn)!=(playback_available?366:426))lv_obj_set_pos(playback_live_btn,36,playback_available?366:426);
+        show_obj(playback_live_btn,eligible);
+    }
 }
 static void load_map_ui(){
     // Feature groups and GPS presentation apply across all map profiles.
@@ -2302,7 +2369,7 @@ static void update_live_track(){
     const auto live=track_logger_live_view();
     if(live.revision!=seen_live_revision){
         seen_live_revision=live.revision;
-        if(show_live_track&&overlay_layer)lv_obj_invalidate(overlay_layer);
+        if(show_live_track&&overlay_layer&&!playback_live)lv_obj_invalidate(overlay_layer);
     }
     if(live_track_choice){
         auto* label=lv_obj_get_child(live_track_choice,0);
@@ -2899,6 +2966,9 @@ void map_screen_create()
     playback_btn=floating_button(36,426,76,52,[](lv_event_t*){playback_start();});
     {auto* l=lv_label_create(playback_btn);lv_label_set_text(l,"Play");lv_obj_set_style_text_color(l,lv_color_white(),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_18,0);lv_obj_center(l);}
     show_obj(playback_btn,false);
+    playback_live_btn=floating_button(36,366,108,52,[](lv_event_t*){playback_start_live();});
+    {auto* l=lv_label_create(playback_live_btn);lv_label_set_text(l,"Live play");lv_obj_set_style_text_color(l,lv_color_hex(live_track_color),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_18,0);lv_obj_center(l);}
+    show_obj(playback_live_btn,false);
     recentre_btn=floating_button(183,442,44,44,on_recentre);icon_art(recentre_btn,MapIcon::Recenter);
     menu_btn=floating_button(maps::menu_art::x,maps::menu_art::y,maps::menu_art::size,maps::menu_art::size,[](lv_event_t*){if(map_modal)map_modal_close();else open_map_menu();});
     icon_art(menu_btn,MapIcon::Menu);

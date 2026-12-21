@@ -43,6 +43,38 @@ int main(){
     CHECK(playback::duration_ms(0)==0&&playback::duration_ms(1)==2000&&playback::duration_ms(64)<7000);
     CHECK(playback::duration_ms(400)==30000&&playback::duration_ms(512)==30000);
     CHECK(playback::span_budget(1800)==64&&playback::span_budget(36000)==400&&playback::span_budget(UINT32_MAX)==512);
+    // The current recording part is borrowed for one pass only. A clock
+    // correction, duplicate timestamp or missing UTC must not reorder it.
+    static std::array<RoutePoint,8000> live{};
+    static std::array<TrackProjected,8000> projected{};
+    static std::array<uint32_t,8000> utc{};
+    for(unsigned i=0;i<live.size();++i){
+        live[i]={350000000+int32_t(i*100),-800000000,i==0};
+        const auto origin=p(0,base);
+        const unsigned turn_at=4000;
+        projected[i]={origin.x+std::min(i,turn_at)*2048u,(origin.y+(i>turn_at?(i-turn_at)*1024u:0u))|(i==0?0x80000000u:0)};
+        utc[i]=base+uint32_t(live.size()-i); // descending UTC, ascending record order
+    }
+    playback::LiveSnapshot snapshot;
+    CHECK(snapshot.build(live.data(),projected.data(),utc.data(),live.size()));
+    CHECK(snapshot.count()<=sampling::playback_target&&snapshot.count()>100&&snapshot.bounds.count==live.size());
+    const unsigned fixed_count=snapshot.count();
+    CHECK(snapshot.point(0,q)&&q.x==projected.front().x&&q.utc==utc.front());
+    CHECK(snapshot.point(fixed_count-1,q)&&q.x==projected.back().x&&q.utc==utc.back());
+    uint32_t prior_utc=UINT32_MAX;bool retained_turn=false;
+    for(unsigned i=0;i<fixed_count;++i){CHECK(snapshot.point(i,q)&&q.utc<prior_utc);prior_utc=q.utc;retained_turn|=q.utc==utc[4000];}
+    CHECK(retained_turn);
+    const auto first_x=projected.front().x;
+    projected.fill({});utc.fill(0);live.fill({}); // simulate recorder rotation/reuse
+    CHECK(snapshot.point(0,q)&&q.x==first_x&&q.utc==base+8000&&snapshot.count()==fixed_count);
+    CHECK(snapshot.elapsed_ms(fixed_count)==playback::duration_ms(fixed_count));
+    playback::Clock live_clock;live_clock.start(fixed_count,0,snapshot.interval_ms(0),snapshot.min_interval_ms());
+    CHECK(live_clock.seek(fixed_count-1,100,snapshot.elapsed_ms(fixed_count-1),snapshot.interval_ms(fixed_count-1),false));
+    CHECK(live_clock.index()==fixed_count-1&&live_clock.state()==playback::State::Paused);
+    RoutePoint short_live[]={{350000000,-800000000,true},{350000100,-800000000,false},{350000200,-800000000,false}};
+    CHECK(snapshot.build(short_live,nullptr,nullptr,3)&&snapshot.count()==3);
+    sampling::Point middle{};CHECK(sampling::make(middle,35.00001,-80,0,0,sampling::Kind::Track));
+    CHECK(snapshot.point(1,q)&&!q.dated()&&q.x==middle.x&&q.y==middle.y);
     // Poll at the existing UI timer's cadence, rounded to 20ms as in
     // the simulator. Normal scheduler quantization must not accumulate.
     for(unsigned n:{1u,7u,64u,144u,400u,512u})for(unsigned speed:{0u,1u,2u}){

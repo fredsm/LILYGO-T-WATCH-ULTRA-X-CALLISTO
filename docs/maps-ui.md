@@ -79,3 +79,12 @@ release while preserving zoom. No tile loading is triggered by each drag
 step. Replay restarts the animation at the chosen speed and preserves
 both zoom and map center; only entry into playback initially fits the trip.
 The top red close control is the sole on-screen Stop button; it and all existing lifecycle exits release the timeline.
+
+## Live track playback
+
+Enable Live Tracker and record at least two points in the current part.
+The cyan Live play button appears at lower left (above saved Play when
+both are eligible). It opens the same map playback controls. X, Pause,
+Resume, Replay and the scrubber control only the overview, never the
+logger. The snapshot is fixed at entry; close and reopen to include newer
+points or the next recording part. Unknown UTC displays as unavailable.

@@ -174,6 +174,27 @@ int main(){
     CHECK(track_logger_live_view().active);
     CHECK(menu()&&click("Layers")&&click("Live Tracker")&&click("Apply layers"));
     {Preferences p;CHECK(p.begin("maps-ui",true));CHECK(p.getBool("live-track",false));p.end();}
+    // Live playback freezes the current part and does not pause the logger.
+    const double prev_lat=sim::hardware.gps_lat;
+    sim::hardware.gps_lat+=.0001;pump();pump();
+    CHECK(track_logger_live_view().count>=2&&safe_button(label(lv_screen_active(),"Live play")));
+    CHECK(click("Live play")&&label_prefix(lv_screen_active(),"Live track | ")&&label(lv_screen_active(),LV_SYMBOL_CLOSE));
+    CHECK(click("Pause")&&label(lv_screen_active(),"Resume"));
+    auto* live_slider=find_slider(lv_screen_active(),true);CHECK(live_slider);
+    const int live_max=lv_slider_get_max_value(live_slider);const unsigned live_count=track_logger_live_view().count;
+    sim::hardware.gps_lat+=.0001;pump();pump();
+    CHECK(track_logger_live_view().count>live_count&&track_logger_status().recording&&!track_logger_status().paused);
+    CHECK(lv_slider_get_max_value(live_slider)==live_max&&label(lv_screen_active(),"Resume"));
+    maps::notify_map_change(maps::track_data_root);pump();
+    CHECK(label(lv_screen_active(),"Resume")&&lv_slider_get_max_value(live_slider)==live_max);
+    // Keep the display awake through a normal checkpoint while paused.
+    // The background writer must persist new GPS records independently.
+    const unsigned before_checkpoint=track_logger_status().persisted_points;
+    for(unsigned i=0;i<55;++i){power_note_activity(lv_tick_get());pump();}
+    CHECK(track_logger_status().persisted_points>before_checkpoint&&track_logger_status().recording&&!track_logger_status().paused);
+    CHECK(label(lv_screen_active(),"Resume")&&lv_slider_get_max_value(live_slider)==live_max);
+    CHECK(map_screen_gps_back());pump();CHECK(track_logger_live_view().active&&!label(lv_screen_active(),LV_SYMBOL_CLOSE)&&label(lv_screen_active(),"Live play"));
+    sim::hardware.gps_lat=prev_lat;pump();pump();
     CHECK(menu()&&click("Layers"));track_logger_stop();pump();CHECK(label(lv_screen_active(),"Live Tracker"));
     CHECK(click("Buildings")&&click("Cancel")&&label(lv_screen_active(),"MAPS MENU"));
     CHECK(menu()&&click("Layers")&&click("Buildings")&&map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"MAPS MENU"));

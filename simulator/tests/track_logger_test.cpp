@@ -106,14 +106,32 @@ int main(){
     start();for(unsigned i=0;i<4;++i)tick(1000);track_logger_stop();if(!job.data)tick();finish_job(false,true);tick();
     CHECK(track_logger_status().unsaved_points==5);track_logger_recover();drain();
     CHECK(saved_points()==75&&track_logger_status().unsaved_points==0);
-    // Longer than one GPX loader limit. Preserve the overview and rotate
-    // files only at the native limit, then drain every remaining sample.
-    start();const auto first=track_logger_live_view().points[0];
-    for(unsigned i=1;i<8200;++i){tick(1000);while(job.data){finish_job();tick();}}
+    // Rotate at 8000 actual points, not wire records. Keep publishing live
+    // samples while the old part's checkpoint/rotation is still pending.
+    fix.external=true;fix.external_max_age_ms=5000;fix.accuracy_valid=true;fix.accuracy_m=3;fix.utc=1800000000;
+    start();CHECK(track_logger_live_view().utc&&track_logger_live_view().utc[0]==fix.utc);
+    track_logger_pause();fix.utc+=5;tick(5000,true,0);track_logger_pause();CHECK(!track_logger_status().paused);
+    for(unsigned i=1;i<7999;++i){++fix.utc;tick(1000);while(job.data){finish_job();tick();}}
+    ++fix.utc;tick(1000);CHECK(job.data&&track_logger_live_view().count==8000&&track_logger_live_view().utc[7999]==fix.utc);
+    const auto last_old=track_logger_live_view().points[7999].lat_e7;
+    ++fix.utc;tick(1000);const auto first_new_utc=fix.utc;
+    auto live=track_logger_live_view();CHECK(live.count==1&&live.utc[0]==first_new_utc&&live.points[0].starts_segment&&live.points[0].lat_e7!=last_old);
+    while(job.data){finish_job();tick();}
+    CHECK(track_logger_live_view().count==1&&track_logger_live_view().utc[0]==first_new_utc&&saved_points()==8075&&owner);
+    for(unsigned i=8001;i<8200;++i){++fix.utc;tick(1000);while(job.data){finish_job();tick();}}
     CHECK(track_logger_status().recording&&track_logger_status().points==8200);
-    auto live=track_logger_live_view();CHECK(live.count<=8000&&live.count>4000&&live.points[0].lat_e7==first.lat_e7);
+    live=track_logger_live_view();CHECK(live.count==200&&live.utc[0]==first_new_utc&&live.utc[199]==fix.utc);
     track_logger_stop();drain();
     CHECK(saved_points()==8275&&!SD.exists(journal)&&track_logger_status().unsaved_points==0);
+    unsigned old_parts=0,new_parts=0;
+    for(const auto& entry:sim_sd_files){if(!track_format::native_name(entry.first.c_str()))continue;
+        auto file=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block block;
+        CHECK(track_format::read_header(file,h));unsigned seq=0,points_in_file=0,pause_count=0;uint32_t first_utc=0;
+        while(track_format::read_block(file,block,seq,h.version)==track_format::Read::Ready){for(unsigned i=0;i<block.count();++i){const auto& r=block.records[i];if(r.pause())++pause_count;else{if(!points_in_file){first_utc=r.utc();CHECK(r.split());}++points_in_file;}}seq+=block.count();}
+        if(first_utc==1800000000){CHECK(points_in_file==8000&&pause_count==1);++old_parts;}
+        if(first_utc==first_new_utc){CHECK(points_in_file==200&&!pause_count);++new_parts;}
+    }CHECK(old_parts==1&&new_parts==1);
+    fix.external=false;fix.accuracy_valid=false;
     // Four hours, 5 s interval: exact samples, small file, no GPX rewrite.
     size_t before_bytes=0;for(const auto& e:sim_sd_files)if(e.second)before_bytes+=e.second->size();
     track_logger_start(5);CHECK(job.data);finish_job();tick();
@@ -124,12 +142,25 @@ int main(){
     size_t after_bytes=0;for(const auto& e:sim_sd_files)if(e.second)after_bytes+=e.second->size();
     std::printf("4h/5s: %u points, %zu bytes\n",points,after_bytes-before_bytes);
     CHECK(after_bytes-before_bytes<55000);
-    // Native rotation keeps both parts and the precise count, even when
-    // the first part fills during a checkpoint with more RAM queued.
-    const unsigned rotation_count=track_format::file_point_limit+5;
-    start();for(unsigned i=1;i<rotation_count;++i){tick(1000);while(job.data){finish_job();tick();}}
+    // Multiple exact boundaries, with no next sample admitted until the
+    // rotation completes: the old trail clears, and GPS remains owned.
+    const unsigned rotation_count=2*track_recording_part_points+5;
+    start();for(unsigned i=1;i<rotation_count;++i){tick(1000);while(job.data){finish_job();tick();}
+        if((i+1)%track_recording_part_points==0)CHECK(track_logger_live_view().count==0&&track_logger_status().persisted_points==i+1&&owner);}
+    CHECK(track_logger_live_view().count==5&&track_logger_live_view().points[0].starts_segment);
     CHECK(track_logger_status().points==rotation_count);track_logger_stop();drain();
     auto total_saved=8275+points+rotation_count;CHECK(saved_points()==total_saved);
+    // An ambiguous rename during rotation must preserve queued points of
+    // the next part, validate the published old file, and avoid duplicates.
+    start();for(unsigned i=1;i<track_recording_part_points;++i){tick(1000);if(i+1<track_recording_part_points)while(job.data){finish_job();tick();}}
+    CHECK(job.data&&track_logger_live_view().count==track_recording_part_points);
+    tick(1000);CHECK(track_logger_live_view().count==1);
+    while(track_logger_status().persisted_points<track_recording_part_points){CHECK(job.data);finish_job();tick();}
+    CHECK(job.data&&track_logger_status().unsaved_points==1);finish_job(false,true);tick();
+    CHECK(!track_logger_running()&&track_logger_status().recovery_required&&track_logger_status().unsaved_points==1&&!owner&&!track_logger_live_view().utc);
+    CHECK(saved_points()==total_saved+track_recording_part_points);
+    track_logger_recover();drain();total_saved+=track_recording_part_points+1;
+    CHECK(saved_points()==total_saved&&!SD.exists(journal)&&!track_logger_status().recovery_required);
     // A fresh observation every 5 s at an identical location must not
     // grow either the live track or the SD queue, nor invalidate its frame.
     start(5);const auto origin=fix.lat;const auto stationary_revision=track_logger_live_view().revision;
@@ -261,10 +292,17 @@ int main(){
     CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::Finalizing);
     drain();total_saved+=2;CHECK(saved_points()==total_saved&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Saved);
     track_logger_dismiss_auto_stop_notice();CHECK(track_logger_auto_stop_notice()==TrackAutoStopNotice::None);
+    // Movement between 3 and 10 m resets only the reminder, never the
+    // independent one-hour anchor. Recording continues until exactly 60 min.
+    start(5);
+    for(unsigned i=0;i<719;++i){tick(5000,true,i%2?-0.00005:0.00005);if(job.data){finish_job();track_logger_tick();}CHECK(track_logger_status().recording&&!track_logger_stationary_reminder_pending());}
+    tick(5000,true,-0.00005);CHECK(!track_logger_status().recording&&!owner&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Finalizing);
+    const auto drift_points=track_logger_status().points;drain();total_saved+=drift_points;CHECK(saved_points()==total_saved&&track_logger_auto_stop_notice()==TrackAutoStopNotice::Saved);
+    track_logger_dismiss_auto_stop_notice();
     // Movement, pause/resume and a missing-fix gap must each start a fresh
     // 60-minute episode. A paused recording never automatically stops.
     start(5);still(719);CHECK(track_logger_status().recording);
-    tick(5000,true,0.00004);still(719);CHECK(track_logger_status().recording);
+    tick(5000,true,0.00010);still(719);CHECK(track_logger_status().recording);
     track_logger_pause();still(721);CHECK(track_logger_status().recording&&track_logger_status().paused);
     track_logger_pause();still(1);still(719);CHECK(track_logger_status().recording);
     tick(15000,false,0);clock_ms+=3600000;track_logger_tick();CHECK(track_logger_status().recording);
