@@ -89,6 +89,7 @@ static int motion_angle=-1;
 static lv_point_precise_t motion_heading_points[3];
 static lv_obj_t *info_badge;
 static lv_obj_t *info_label;
+static lv_obj_t *gps_info_label;
 static lv_obj_t *status_label;
 static lv_obj_t *credit_label;
 static lv_obj_t *zoom_in_btn, *zoom_out_btn, *recentre_btn;
@@ -935,6 +936,9 @@ static void render_navigation(map_geometry::Coordinate center,const GpsSnapshot&
     show_obj(recentre_btn,!playback_active()&&show_recenter&&!picking&&!observation_origin&&!calculate_panel&&!route_picker);
     show_obj(zoom_in_btn,show_zoom&&!picking&&!calculate_panel&&!route_picker);show_obj(zoom_out_btn,show_zoom&&!picking&&!calculate_panel&&!route_picker);show_obj(zoom_slider,show_zoom&&!picking&&!calculate_panel&&!route_picker);
     show_obj(info_badge,!playback_active()&&(show_coords||show_zoom_level||zoom_hint())&&!guidance_visible&&!observation_origin);
+    const bool gps_info_visible=!playback_active()&&!guidance_visible&&!observation_origin&&*lv_label_get_text(gps_info_label);
+    show_obj(gps_info_label,gps_info_visible);
+    if(history_selection)lv_obj_set_y(history_selection_badge,gps_info_visible?152:132);
     show_obj(crosshair,picking);show_obj(recalc_btn,false);
     show_obj(pin_dot,false);show_obj(pin_label,false);show_obj(route_line,false);show_obj(nav_arrow,false);
     lv_obj_set_width(nav_label,320);lv_obj_center(nav_label);
@@ -1306,29 +1310,30 @@ static void refresh(bool force,bool animation)
     // Only a fresh, selected GPS source can drive the display filter.
     render_motion_marker(frame,gps_marker.style,gps_marker.position.age_ms);
 
-    // Info badge with provenance suffix. Pre-format with snprintf and
+    // Coordinate and GPS provenance badges. Pre-format with snprintf and
     // pass to lv_label_set_text (rather than lv_label_set_text_fmt)
     // to dodge LVGL's builtin vsnprintf, which has trouble with %s
     // args trailing %.4f doubles on RV32 soft-float (same bug we hit
     // on the P4).
     char info[96];
     if(zoom_hint())snprintf(info,sizeof(info),"Zoom %d%s",s_zoom,s_zoom==s_zoom_max?" (max)":s_zoom==s_zoom_min?" (min)":"");
-    else if(show_coords&&show_zoom_level)snprintf(info,sizeof(info),"z%d  %.4f\n%.4f",s_zoom,lat,lon);
-    else if(show_coords)snprintf(info,sizeof(info),"%.4f\n%.4f",lat,lon);
+    else if(show_coords&&show_zoom_level)snprintf(info,sizeof(info),"z%d  %.4f, %.4f",s_zoom,lat,lon);
+    else if(show_coords)snprintf(info,sizeof(info),"%.4f, %.4f",lat,lon);
     else snprintf(info,sizeof(info),"z%d",s_zoom);
+    if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
+    char gps_info[96]{};
     if((gps_origin||map_gps_requested)&&!has_live&&!observation_origin){
-        const size_t n=std::strlen(info);
         const char* state=!radio_mode_allows(RadioKind::Gps)?"GPS disabled":gps_manager_location_active()?"GPS acquiring":"GPS unavailable";
         if(position.phone()){
-            std::snprintf(info+n,sizeof(info)-n,"\n%s\n%s %lum %lus",state,
+            std::snprintf(gps_info,sizeof(gps_info),"%s | %s %lum %lus",state,
                 position.source==location::Source::Ble?"BLE":"Panel",
                 (unsigned long)position.accuracy_m,(unsigned long)(position.age_ms/1000));
         }else if(position.source!=location::Source::None && position.age_ms!=gps_display::unknown_age){
-            std::snprintf(info+n,sizeof(info)-n,"\n%s\nLast known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
-        }else std::snprintf(info+n,sizeof(info)-n,"\n%s%s",state,position.source==location::Source::None?"":"\nLast known");
+            std::snprintf(gps_info,sizeof(gps_info),"%s | Last known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
+        }else std::snprintf(gps_info,sizeof(gps_info),"%s%s",state,position.source==location::Source::None?"":" | Last known");
     }
-    if(position.source==location::Source::External){const size_t n=std::strlen(info);std::snprintf(info+n,sizeof(info)-n,"\nExternal GPS");}
-    if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
+    if(position.source==location::Source::External){const size_t n=std::strlen(gps_info);std::snprintf(gps_info+n,sizeof(gps_info)-n,"%sExternal GPS",n?"\n":"");}
+    if(std::strcmp(lv_label_get_text(gps_info_label),gps_info))lv_label_set_text(gps_info_label,gps_info);
     if(zoom_slider){const int upper=s_zoom_max>s_zoom_min?s_zoom_max:s_zoom_min+1;if(lv_slider_get_min_value(zoom_slider)!=s_zoom_min||lv_slider_get_max_value(zoom_slider)!=upper)lv_slider_set_range(zoom_slider,s_zoom_min,upper);if(lv_slider_get_value(zoom_slider)!=s_zoom)lv_slider_set_value(zoom_slider,s_zoom,LV_ANIM_OFF);}
 
     // Plot every other node we've heard a position from. Always uses
@@ -2018,6 +2023,7 @@ static void playback_stop(){
     if(playback_close){auto* obj=playback_close;playback_close=nullptr;lv_obj_delete(obj);}
     if(playback_marker){auto* obj=playback_marker;playback_marker=nullptr;lv_obj_delete(obj);}
     if(playback_btn)show_obj(playback_btn,false);
+    if(was_active&&credit_label){lv_obj_set_width(credit_label,270);lv_obj_align(credit_label,LV_ALIGN_BOTTOM_MID,0,-72);}
     if(was_active&&overlay_layer)lv_obj_invalidate(overlay_layer);
 }
 static void playback_render_marker(){
@@ -2107,7 +2113,7 @@ static void playback_focus_scrub(){
     const double scale=std::ldexp(1.,s_last_zoom),world=map_geometry::world_size(s_last_zoom);
     double dx=p.x*scale-center.x;if(dx>world/2)dx-=world;else if(dx<-world/2)dx+=world;
     const double x=MAP_W/2.+dx,y=MAP_H/2.+p.y*scale-center.y;
-    if(x<22||x>MAP_W-62||y<82||y>MAP_H-90){const auto c=map_geometry::unproject(p,0);s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;refresh(true);}
+    if(x<22||x>MAP_W-62||y<82||y>MAP_H-150){const auto c=map_geometry::unproject(p,0);s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;refresh(true);}
 }
 static void playback_scrub_event(lv_event_t* e){
     using maps::playback::State;
@@ -2148,30 +2154,35 @@ static void playback_start(){
     lv_obj_set_style_radius(playback_marker,LV_RADIUS_CIRCLE,0);lv_obj_set_style_bg_opa(playback_marker,LV_OPA_COVER,0);
     lv_obj_set_style_border_width(playback_marker,3,0);lv_obj_set_style_border_color(playback_marker,lv_color_white(),0);
     lv_obj_clear_flag(playback_marker,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE));
-    // Use the rounded display's safe upper/bottom insets, leaving the middle
-    // free for map rendering, pan and the existing vertical zoom controls.
-    playback_panel=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_panel);lv_obj_set_size(playback_panel,258,50);lv_obj_set_pos(playback_panel,54,12);
+    // Keep the top clear except for Stop. The labels and slider form one
+    // touch zone within the safe rounded lower edge of the display.
+    playback_panel=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_panel);lv_obj_set_size(playback_panel,322,73);lv_obj_set_pos(playback_panel,44,413);
     lv_obj_set_style_radius(playback_panel,12,0);lv_obj_set_style_bg_color(playback_panel,lv_color_hex(0x071825),0);lv_obj_set_style_bg_opa(playback_panel,LV_OPA_60,0);
     lv_obj_clear_flag(playback_panel,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
-    playback_time=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_time,&lv_font_montserrat_16,0);lv_obj_set_style_text_color(playback_time,lv_color_hex(0xB0FFB8),0);lv_obj_align(playback_time,LV_ALIGN_TOP_MID,0,5);
-    playback_status=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_status,&lv_font_montserrat_14,0);lv_obj_set_style_text_color(playback_status,lv_color_hex(0xB0FFB8),0);lv_obj_align(playback_status,LV_ALIGN_TOP_MID,0,26);
+    playback_time=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_time,&lv_font_montserrat_16,0);lv_obj_set_style_text_color(playback_time,lv_color_hex(0xB0FFB8),0);lv_obj_align(playback_time,LV_ALIGN_TOP_MID,0,51);lv_obj_clear_flag(playback_time,LV_OBJ_FLAG_CLICKABLE);
+    playback_status=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_status,&lv_font_montserrat_14,0);lv_obj_set_style_text_color(playback_status,lv_color_hex(0xB0FFB8),0);lv_obj_align(playback_status,LV_ALIGN_TOP_MID,0,4);lv_obj_clear_flag(playback_status,LV_OBJ_FLAG_CLICKABLE);
     auto stop=[](lv_event_t*){playback_stop();refresh(false);};
-    playback_close=lv_obj_get_parent(playback_control(map_screen,320,25,56,56,LV_SYMBOL_CLOSE,stop,true));
-    playback_footer=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_footer);lv_obj_set_size(playback_footer,354,56);lv_obj_set_pos(playback_footer,28,426);
+    playback_close=lv_obj_get_parent(playback_control(map_screen,326,46,56,56,LV_SYMBOL_CLOSE,stop,true));
+    playback_footer=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_footer);lv_obj_set_size(playback_footer,394,52);lv_obj_set_pos(playback_footer,8,361);
     lv_obj_clear_flag(playback_footer,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
-    playback_speed=playback_control(playback_footer,8,2,54,52,"1x",[](lv_event_t*){if(playback_current()){playback_clock.change_speed(millis());playback_labels();}});
-    playback_slider=lv_slider_create(playback_footer);lv_obj_set_size(playback_slider,186,12);lv_obj_set_pos(playback_slider,76,22);
+    playback_speed=playback_control(playback_footer,336,0,54,52,"1x",[](lv_event_t*){if(playback_current()){playback_clock.change_speed(millis());playback_labels();}});
+    playback_slider=lv_slider_create(playback_panel);lv_obj_set_size(playback_slider,298,12);lv_obj_set_pos(playback_slider,12,29);
     lv_obj_set_style_bg_opa(playback_slider,LV_OPA_30,0);lv_obj_set_style_bg_color(playback_slider,lv_color_hex(0xB5DCE8),0);
     lv_obj_set_style_bg_color(playback_slider,lv_color_hex(0x76D4EE),LV_PART_INDICATOR);lv_obj_set_style_pad_all(playback_slider,7,LV_PART_KNOB);
-    lv_obj_set_ext_click_area(playback_slider,12);lv_obj_clear_flag(playback_slider,lv_obj_flag_t(LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_ADV_HITTEST));
+    // Extend native slider hit testing across both non-clickable labels and
+    // the surrounding panel. Keep the thin bar and one existing event path.
+    lv_obj_set_ext_click_area(playback_slider,32);lv_obj_clear_flag(playback_slider,lv_obj_flag_t(LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_ADV_HITTEST));
     lv_slider_set_range(playback_slider,0,std::max(1u,t->count()-1));lv_slider_set_value(playback_slider,0,LV_ANIM_OFF);
     if(t->count()==1)lv_obj_add_state(playback_slider,LV_STATE_DISABLED);
     for(auto code:{LV_EVENT_PRESSED,LV_EVENT_VALUE_CHANGED,LV_EVENT_RELEASED,LV_EVENT_PRESS_LOST})lv_obj_add_event_cb(playback_slider,playback_scrub_event,code,nullptr);
-    playback_pause=playback_control(playback_footer,276,2,72,52,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_replay();else if(playback_current()){playback_clock.toggle(millis());playback_labels();}});
+    playback_pause=playback_control(playback_footer,4,0,86,52,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_replay();else if(playback_current()){playback_clock.toggle(millis());playback_labels();}});
+    // Map attribution remains visible in the space between these controls.
+    if(credit_label){lv_obj_set_width(credit_label,206);lv_obj_align(credit_label,LV_ALIGN_TOP_MID,14,376);}
 
     // Fit only on entry; replay and explicit seeks do not change zoom.
-    s_manual_pan=true;s_zoom=t->bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-160);
-    auto center=t->bounds.center();s_view_lat=center.lat;s_view_lon=center.lon;
+    s_manual_pan=true;s_zoom=t->bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-210);
+    auto world=map_geometry::project(t->bounds.center(),0);world.y+=std::ldexp(24.,-s_zoom);
+    auto center=map_geometry::unproject(world,0);s_view_lat=center.lat;s_view_lon=center.lon;
     lv_obj_invalidate(overlay_layer);playback_labels();refresh(true);
 }
 static void playback_tick(){
@@ -2833,24 +2844,30 @@ void map_screen_create()
     lv_label_set_text(car_label, "CAR");
     lv_obj_add_flag(car_label, LV_OBJ_FLAG_HIDDEN);
 
-    // Info badge floating at the top: "MAP z<level> lat,lon"
+    // Coordinate badge above Search; the separate GPS status stays below it.
     info_badge = lv_obj_create(map_screen);
-    lv_obj_set_size(info_badge, 144, LV_SIZE_CONTENT);
+    lv_obj_set_size(info_badge, 244, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(info_badge, lv_color_black(), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(info_badge, LV_OPA_70, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(info_badge, LV_OPA_40, LV_PART_MAIN);
     lv_obj_set_style_border_width(info_badge, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(info_badge, 6, LV_PART_MAIN);
     lv_obj_set_style_pad_hor(info_badge, 5, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(info_badge, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(info_badge, 2, LV_PART_MAIN);
     lv_obj_clear_flag(info_badge, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
     lv_obj_align(info_badge, LV_ALIGN_TOP_MID, 0, 8);
 
     info_label = lv_label_create(info_badge);
     lv_obj_set_style_text_color(info_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
     lv_obj_set_style_text_font(info_label, &lv_font_montserrat_14, LV_PART_MAIN);
-    lv_obj_set_width(info_label,134);lv_label_set_long_mode(info_label,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(info_label,LV_TEXT_ALIGN_LEFT,0);
+    lv_obj_set_width(info_label,234);lv_label_set_long_mode(info_label,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(info_label,LV_TEXT_ALIGN_CENTER,0);
     lv_label_set_text(info_label, "MAPS");
     lv_obj_align(info_label,LV_ALIGN_TOP_LEFT,0,0);
+
+    gps_info_label=lv_label_create(map_screen);lv_obj_set_width(gps_info_label,250);lv_label_set_long_mode(gps_info_label,LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_font(gps_info_label,&lv_font_montserrat_14,0);lv_obj_set_style_text_color(gps_info_label,lv_color_hex(0x00FF00),0);
+    lv_obj_set_style_text_align(gps_info_label,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_bg_color(gps_info_label,lv_color_black(),0);lv_obj_set_style_bg_opa(gps_info_label,LV_OPA_40,0);
+    lv_obj_set_style_radius(gps_info_label,6,0);lv_obj_set_style_pad_hor(gps_info_label,5,0);lv_obj_set_style_pad_ver(gps_info_label,3,0);
+    lv_label_set_text(gps_info_label,"");lv_obj_align(gps_info_label,LV_ALIGN_TOP_MID,0,80);lv_obj_clear_flag(gps_info_label,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_flag(gps_info_label,LV_OBJ_FLAG_HIDDEN);
 
     credit_label=lv_label_create(map_screen);
     lv_obj_set_width(credit_label,270);lv_label_set_long_mode(credit_label,LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -2912,7 +2929,6 @@ void map_screen_create()
     recalc_btn=floating_button(84,104,116,42,[](lv_event_t*){if(recalculate_pending)maps::route_job_cancel();else start_manual_recalculate();refresh(true);});
     auto* recalc_label=lv_label_create(recalc_btn);lv_label_set_text(recalc_label,"Recalc");lv_obj_center(recalc_label);
     show_obj(recalc_btn,false);show_obj(zoom_slider,false);
-    lv_obj_align(info_badge,LV_ALIGN_TOP_LEFT,36,28);lv_obj_set_style_bg_opa(info_badge,LV_OPA_40,0);
     lv_obj_align(credit_label,LV_ALIGN_BOTTOM_MID,0,-72);
     lv_obj_set_style_text_font(status_label,&lv_font_montserrat_14,0);lv_obj_set_width(status_label,290);lv_label_set_long_mode(status_label,LV_LABEL_LONG_WRAP);
     lv_obj_align(status_label,LV_ALIGN_CENTER,0,80);lv_obj_set_style_bg_opa(status_label,LV_OPA_40,0);

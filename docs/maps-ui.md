@@ -60,11 +60,14 @@ Waypoints displays the active live group or Live: Off and has an explicit Start/
 ## Playback floating controls and scrubber
 
 Play appears at the lower left when the enabled saved map snapshot has
-eligible dated samples. Coordinates, zoom and associated GPS acquisition /
-source information wrap inside the compact upper-left badge, alongside Search.
-Playback uses a translucent green-text date/status header near the top,
-a large red close control, and a horizontal sampled-location scrubber at
-the bottom flanked by speed and pause/resume (Replay on completion).
+eligible dated samples. Zoom and both coordinates share one centered line
+above Search. A separate badge below Search displays GPS acquisition / source
+information even when the coordinate and zoom labels are off.
+Playback keeps a large red close control at the upper right. A translucent
+bottom panel places the track/status label above a wide horizontal scrubber
+and the UTC date/time below it. Touch anywhere in that panel, including
+either label, to control the scrubber. Pause/resume (Replay on completion)
+sits immediately above the panel near the left edge; speed sits near the right edge.
 Touching and dragging the scrubber holds the playback clock; releasing
 resumes only if playback was playing at the start of the drag. While paused,
 seeking stays paused, and seeking after completion rebuilds the bounded

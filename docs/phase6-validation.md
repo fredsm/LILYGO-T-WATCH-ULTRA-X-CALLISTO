@@ -218,10 +218,14 @@ Start Track Logger, pan Maps away from the GPS fix and return to the recording a
 ### Playback scrubber and floating controls
 
 - With coordinates/zoom enabled and GPS acquiring or using a last-known fix,
-  check that the upper-left badge wraps without clipping Search or the
-  curved display edges. Verify Play is reachable at lower left.
-- In playback, check the date/status contrast, top red close (Stop) button and
-  extended bottom slider/speed/pause touch targets on the physical watch.
+  check that the centered top badge fits zoom and coordinates on one line
+  above Search and avoids the curved display edges. GPS status should be
+  visible below Search, including when coordinates/zoom are disabled.
+  Verify Play is reachable at lower left.
+- In playback, check the date/status contrast, upper-right red close (Stop)
+  button, bottom scrub panel, and pause-left/speed-right touch targets on
+  the physical watch. Drag across both label rows and the bar; each must
+  operate the same slider, without panning the map.
 - Scrub while playing, paused and finished. Holding the slider must suspend
   progression; release resumes only when originally playing. Verify the
   UTC label and marker change, and an off-screen sought location recenters

@@ -8,6 +8,7 @@
 #include "../../src/sim/screens.hpp"
 #include "../../src/sim/clock.hpp"
 #include "../../src/sim/pointer.hpp"
+#include "../../src/sim/mock/hardware.hpp"
 #include "../../src/watch_display_geometry.h"
 #include "../../src/power_manager.h"
 #include "../../src/motion_wake.h"
@@ -201,12 +202,17 @@ int main(){
     CHECK(menu());CHECK(!map_screen_pinch(true,{120,230},{280,230}));auto* toggle=control_at(maps::menu_art::x+20,maps::menu_art::y+20);CHECK(toggle);lv_obj_send_event(toggle,LV_EVENT_CLICKED,nullptr);pump();CHECK(!label(lv_screen_active(),"MAPS MENU"));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: OFF"));
     CHECK(label(lv_screen_active(),"Zoom slider: ON"));CHECK(click(LV_SYMBOL_LEFT " Back")&&label(lv_screen_active(),"MAPS MENU"));
     CHECK(control_at(378,191));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: ON"));CHECK(map_screen_gps_back());pump();CHECK(!control_at(378,191));
+    const bool previous_fix=sim::hardware.gps_fix;sim::hardware.gps_fix=false;
     CHECK(menu()&&click("Map Settings")&&click("Coordinates: OFF")&&click("Zoom level: OFF"));
     CHECK(map_screen_gps_back());pump();if(label(lv_screen_active(),"MAPS MENU")){CHECK(map_screen_gps_back());pump();}
-    {auto* info=find_label_prefix(lv_screen_active(),"z");auto* search=label(lv_screen_active(),"Search");CHECK(info&&search);
-     lv_obj_update_layout(lv_screen_active());lv_area_t a,b,text;lv_obj_get_coords(lv_obj_get_parent(info),&a);lv_obj_get_coords(lv_obj_get_parent(search),&b);lv_obj_get_coords(info,&text);
-     CHECK(a.y1<40&&a.x2<b.x1&&text.y1>=a.y1&&text.y2<=a.y2&&watch_display_contains(a.x1,a.y1));}
+    {auto* info=find_label_prefix(lv_screen_active(),"z");auto* search=label(lv_screen_active(),"Search");auto* gps=find_label_prefix(lv_screen_active(),"GPS ");CHECK(info&&search&&gps);
+     lv_obj_update_layout(lv_screen_active());lv_area_t a,b,text,g;lv_obj_get_coords(lv_obj_get_parent(info),&a);lv_obj_get_coords(lv_obj_get_parent(search),&b);lv_obj_get_coords(info,&text);lv_obj_get_coords(gps,&g);
+     CHECK(a.y1>=4&&a.y2<b.y1&&g.y1>b.y2&&g.x2<338&&text.y1>=a.y1&&text.y2<=a.y2&&watch_display_contains(a.x1,a.y1)&&watch_display_contains(a.x2,a.y1));
+     const auto* value=lv_label_get_text(info);CHECK(std::strchr(value,',')&&!std::strchr(value,'\n'));
+     lv_point_t size{};lv_text_get_size(&size,"z22  -90.0000, -180.0000",&lv_font_montserrat_14,0,0,1000,LV_TEXT_FLAG_NONE);CHECK(size.x<=lv_obj_get_width(info));}
     CHECK(menu()&&click("Map Settings")&&click("Coordinates: ON")&&click("Zoom level: ON"));CHECK(map_screen_gps_back());pump();if(label(lv_screen_active(),"MAPS MENU")){CHECK(map_screen_gps_back());pump();}
+    CHECK(!find_label_prefix(lv_screen_active(),"z")&&find_label_prefix(lv_screen_active(),"GPS "));
+    sim::hardware.gps_fix=previous_fix;pump();if(previous_fix)CHECK(!find_label_prefix(lv_screen_active(),"GPS "));
     CHECK(menu()&&click("Route")&&label(lv_screen_active(),"Routing Settings"));
     CHECK(label(lv_screen_active(),"Saved Routes")&&label(lv_screen_active(),"Trails"));
     CHECK(click("Trails")&&label(lv_screen_active(),"TRAILS"));
@@ -330,18 +336,27 @@ int main(){
     // speed changes must not reload it or change the persistent collection.
     const auto playback_scene=maps::overlay_scene_revision();const auto playback_writes=storage_stats().write_calls;
     CHECK(click("Play")&&label(lv_screen_active(),"Pause")&&label(lv_screen_active(),LV_SYMBOL_CLOSE));
-    // Hold/drag while playing: no automatic advance during the contact,
-    // and release resumes automatically. Then inspect manually paused seek.
+    // Hold/drag the track-label row while playing: no automatic advance
+    // during the contact, and release resumes automatically.
     {auto* slider=find_slider(lv_screen_active(),true);CHECK(slider);lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(slider,&a);
-     touch_point={a.x1+5,(a.y1+a.y2)/2};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();CHECK(label(lv_screen_active(),"Resume"));
+     touch_point={a.x1+5,a.y1-18};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();CHECK(label(lv_screen_active(),"Resume"));
      touch_point.x=(a.x1+a.x2)/2;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();const auto held=lv_slider_get_value(slider);pump();CHECK(lv_slider_get_value(slider)==held&&label(lv_screen_active(),"Resume"));
      touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);lv_timer_handler();CHECK(label(lv_screen_active(),"Pause"));}
     CHECK(click("Pause")&&label(lv_screen_active(),"Resume"));
     {auto* slider=find_slider(lv_screen_active(),true);CHECK(slider);lv_area_t a;lv_obj_update_layout(lv_screen_active());lv_obj_get_coords(slider,&a);
-     CHECK(a.y1>430&&lv_obj_get_width(slider)>=186&&safe_button(label(lv_screen_active(),"1x"))&&safe_button(label(lv_screen_active(),"Resume"))&&!label(lv_screen_active(),"Stop")&&safe_button(label(lv_screen_active(),LV_SYMBOL_CLOSE)));
+     auto* panel=lv_obj_get_parent(slider);auto* date=lv_obj_get_child(panel,0);auto* track=lv_obj_get_child(panel,1);lv_area_t d,t,p,s,c,r;
+     lv_obj_get_coords(date,&d);lv_obj_get_coords(track,&t);lv_obj_get_coords(panel,&p);
+     auto* speed=label(lv_screen_active(),"1x");auto* resume=label(lv_screen_active(),"Resume");auto* close=label(lv_screen_active(),LV_SYMBOL_CLOSE);
+     CHECK(a.y1>430&&lv_obj_get_width(slider)>=298&&safe_button(speed)&&safe_button(resume)&&!label(lv_screen_active(),"Stop")&&safe_button(close));
+     lv_obj_get_coords(lv_obj_get_parent(speed),&s);lv_obj_get_coords(lv_obj_get_parent(resume),&r);lv_obj_get_coords(lv_obj_get_parent(close),&c);
+     CHECK(t.y2<a.y1&&d.y1>a.y2&&d.y2<=p.y2&&d.y1>460&&r.x1<=12&&s.x2>=397&&r.y2==p.y1-1&&s.y2==p.y1-1&&c.x1>=320&&c.y1>30&&c.y2<110);
+     CHECK(watch_display_contains(p.x1,p.y1)&&watch_display_contains(p.x2,p.y1)&&watch_display_contains(p.x1,p.y2)&&watch_display_contains(p.x2,p.y2));
      tap(a.x1+3,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));
-     tap(a.x2-3,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)>=lv_slider_get_max_value(slider)-1&&label(lv_screen_active(),"Resume"));
-     tap(a.x1+4,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));}
+     // Both label rows and the surrounding full-width panel control the
+     // same scrubber, with no separate clock or pan gesture.
+     tap((d.x1+d.x2)/2,(d.y1+d.y2)/2);CHECK(lv_slider_get_value(slider)>1&&lv_slider_get_value(slider)<lv_slider_get_max_value(slider)&&label(lv_screen_active(),"Resume"));
+     tap(p.x2-3,(d.y1+d.y2)/2);CHECK(lv_slider_get_value(slider)>=lv_slider_get_max_value(slider)-1&&label(lv_screen_active(),"Resume"));
+     tap(p.x1+4,(t.y1+t.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));}
     CHECK(click("1x")&&label(lv_screen_active(),"2x"));
     // A short overview can complete in the 1.2s pump at 2x. Check the
     // immediate state transition without depending on that old dwell time.
@@ -444,7 +459,7 @@ int main(){
     CHECK(click("Replay")&&label(lv_screen_active(),LV_SYMBOL_CLOSE)&&lv_slider_get_value(zoom)==manual_zoom);
     CHECK(maps::overlay_scene_revision()==mixed_scene&&car_history::view()->entries==mixed_cars);
     // Invalidate the borrowed buffers while the playback slider has touch focus.
-    touch_point={scrub_area.x1+6,(scrub_area.y1+scrub_area.y2)/2};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();
+    touch_point={scrub_area.x1+6,scrub_area.y2+17};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();
     CHECK(label(lv_screen_active(),"Resume"));
     storage_media_removed();pump();CHECK(!label(lv_screen_active(),LV_SYMBOL_CLOSE)&&!car_history::view()&&!find_slider(lv_screen_active(),true));
     touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);pump();
