@@ -351,13 +351,16 @@ int main(){
     CHECK(!audio_idle()&&!audio_acquire(AudioClient::Chime));
     audio_service();CHECK(audio_idle());
 
-    GpsNmeaDiagnostics diag;
-    diag.reset(100);
+    GpsNmeaDiagnostics::SatelliteTable satellite_table;
+    GpsNmeaDiagnostics diag(&satellite_table);
+    GpsNmeaDiagnostics without_table; // emulate unavailable optional PSRAM
+    diag.reset(100);without_table.reset(100);
+    CHECK(diag.has_satellite_table()&&!without_table.has_satellite_table());
     auto nmea=[&](const char* text,uint32_t now){
-        uint8_t sum=0;diag.feed('$',now);
-        for(const char* p=text;*p;++p){sum^=uint8_t(*p);diag.feed(*p,now);}
+        uint8_t sum=0;diag.feed('$',now);without_table.feed('$',now);
+        for(const char* p=text;*p;++p){sum^=uint8_t(*p);diag.feed(*p,now);without_table.feed(*p,now);}
         char end[8];snprintf(end,sizeof(end),"*%02X\r\n",unsigned(sum));
-        for(const char* p=end;*p;++p)diag.feed(*p,now);
+        for(const char* p=end;*p;++p){diag.feed(*p,now);without_table.feed(*p,now);}
     };
     nmea("GPGGA,120000,3500.0,N,08000.0,W,1,08,0.9,100.0,M,0,M,,",1100);
     nmea("GPGSA,A,3,01,02,03,04,,,,,,,,,1.1,0.9,0.8",1100);
@@ -367,8 +370,11 @@ int main(){
     auto gd=diag.details(1100);
     CHECK(gd.visible_valid&&gd.visible==5&&gd.signal_count==5&&gd.signals[0].prn==4);
     CHECK(gd.fix_known&&gd.quality==1&&gd.used==8&&gd.ttff_ms==1000&&gd.hdop_valid);
+    auto lean=without_table.details(1100);
+    CHECK(!lean.visible_valid&&lean.signal_count==0&&lean.fix_known&&lean.quality==gd.quality&&lean.used==gd.used&&lean.fix_type==gd.fix_type&&lean.ttff_ms==gd.ttff_ms&&lean.hdop_valid&&lean.hdop==gd.hdop);
     nmea("GPGST,120000,1,1,1,0,3,4,5",1200);
     CHECK(diag.details(1200).accuracy_valid&&diag.details(1200).accuracy_m==5);
+    CHECK(without_table.details(1200).accuracy_valid&&without_table.details(1200).accuracy_m==5);
     CHECK(!diag.fix_details(6100).fix_known);
     CHECK(!diag.fix_details(6100).accuracy_valid);
     CHECK(diag.details(6100).visible_valid);

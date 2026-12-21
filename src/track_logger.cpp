@@ -28,7 +28,11 @@ constexpr char temporary[]="/maps/mapsdata/Tracks/.finalizing";
 constexpr unsigned live_limit=8000,legacy_limit=8000;
 constexpr unsigned limit=track_format::file_point_limit; // independent of the GPX parser
 constexpr unsigned buffer_limit=256,batch_limit=64;
+// One extra PSRAM record guarantees admission of the final observation
+// even while the normal sample queue is completely full.
+constexpr unsigned buffer_capacity=buffer_limit+1;
 constexpr uint32_t checkpoint_ms=60000;
+constexpr double min_track_movement_m=3.0;
 enum class Action {Start,RecoverStart,Batch,Finish,Rotate,Recover,RecoverDisk};
 using track_format::Record;
 struct Job {Action action;unsigned count,confirmed,suffix,interval;uint32_t confirmed_hash;size_t confirmed_bytes;unsigned long stamp;Record records[batch_limit];};
@@ -95,6 +99,21 @@ double prev_lat=0,prev_lon=0;
 TrackSampler sampler;
 Action submitted;
 std::atomic<bool> done{false},success{false};
+// Called only on the UI task, with the caller guaranteeing buffer space.
+// Start/normal samples and the terminal observation use the same wire
+// encoding and distance accounting. Stop need not publish live geometry.
+void append_sample(maps::RoutePoint point,double movement,uint32_t now,bool publish_live){
+    const auto& c=sampler.candidate;
+    const bool altitude=c.altitude_valid&&std::isfinite(c.altitude_m)&&std::fabs(c.altitude_m)<100000;
+    records[queued]=track_format::make(point.lat_e7,point.lon_e7,
+        sampler.utc>=track_format::min_utc&&sampler.utc<track_format::max_utc?uint32_t(sampler.utc):0,
+        altitude?int32_t(std::llround(c.altitude_m*100)):0,altitude,point.starts_segment,c.external);
+    ++queued;++state.points;
+    if(publish_live)live_publish(point);
+    state.distance_m+=movement;
+    prev_lat=c.lat;prev_lon=c.lon;previous=true;
+    sampler.recorded(now);
+}
 bool write_text(File& file,const char* s){auto n=std::strlen(s);return file.write(reinterpret_cast<const uint8_t*>(s),n)==n;}
 struct Reader {
     File& f;uint8_t buf[512];size_t pos=0,n=0;bool invalid=false;
@@ -324,9 +343,9 @@ void track_logger_start(unsigned interval){
     if(track_logger_running()||!tool_policy_enabled("tool:gps/track"))return;
     if(failed){state.message="Recover pending recording first";return;}
     auto sd=storage_stats();if(!sd.accepting||!gps_manager_acquire(GpsClient::Track)){state.message="GPS or SD unavailable";return;}
-    records=static_cast<Record*>(storage_allocate(buffer_limit*sizeof(Record)));
+    records=static_cast<Record*>(storage_allocate(buffer_capacity*sizeof(Record)));
     if(!records){gps_manager_release(GpsClient::Track);state.message="Track RAM unavailable";return;}
-    for(unsigned i=0;i<buffer_limit;++i)new(records+i) Record{};
+    for(unsigned i=0;i<buffer_capacity;++i)new(records+i) Record{};
     state=TrackStatus{};state.interval=interval==1||interval==15||interval==30?interval:5;
     generation=sd.media_generation;started=millis();last_checkpoint=started;last_submit_attempt=started-100;
     sampler.begin(started,state.interval*1000);previous=false;queued=inflight=part_written=0;
@@ -342,9 +361,25 @@ void track_logger_pause(){
 }
 void track_logger_stop(){
     if(!state.recording)return;
-    state.elapsed_ms=millis()-started;state.recording=state.paused=false;live_release();gps_manager_release(GpsClient::Track);
-    stopping=true;stop_since=millis();checkpoint=true;state.message="Saving track...";
-    service_storage(millis());
+    const auto now=millis();
+    // On an authorized, unpaused Stop, capture the latest eligible
+    // observation even if it is within 3 m or before the next deadline.
+    // A previously skipped observation retains its real acquisition time;
+    // an already stored fix or a fix from a paused/revoked session does not.
+    if(!state.paused&&gps_manager_has_owner(GpsClient::Track)&&tool_policy_enabled("tool:gps/track")){
+        sampler.offer(gps_manager_fix(),now,time(nullptr));
+        if(sampler.terminal_ready()&&queued<buffer_capacity){
+            const auto& c=sampler.candidate;maps::RoutePoint point;
+            if(maps::route_point(c.lat,c.lon,point)){
+                point.starts_segment=sampler.split;
+                const double movement=previous&&!point.starts_segment?geo_distance_m(prev_lat,prev_lon,c.lat,c.lon):0.0;
+                append_sample(point,movement,now,false);
+            }
+        }
+    }
+    state.elapsed_ms=now-started;state.recording=state.paused=false;live_release();gps_manager_release(GpsClient::Track);
+    stopping=true;stop_since=now;checkpoint=true;state.message="Saving track...";
+    service_storage(now);
 }
 void track_logger_recover(){
     if(track_logger_running()||!tool_policy_enabled("tool:gps/track"))return;
@@ -398,20 +433,23 @@ void track_logger_tick(){
             last_check=now;const auto f=gps_manager_fix();sampler.offer(f,now,time(nullptr));
             if(!f.navigation_ready(now)){state.speed_kmph=0;state.message="Waiting for GPS";}
             if(sampler.due(now,state.interval*1000)){
-                if(queued==buffer_limit){state.message="RAM full - waiting for SD";sampler.split=true;}
-                else{
-                    const auto& c=sampler.candidate;maps::RoutePoint point;
-                    if(maps::route_point(c.lat,c.lon,point)){
-                        point.starts_segment=sampler.split;
-                        const bool altitude=c.altitude_valid&&std::isfinite(c.altitude_m)&&std::fabs(c.altitude_m)<100000;
-                        records[queued]=track_format::make(point.lat_e7,point.lon_e7,
-                            sampler.utc>=track_format::min_utc&&sampler.utc<track_format::max_utc?uint32_t(sampler.utc):0,
-                            altitude?int32_t(std::llround(c.altitude_m*100)):0,altitude,point.starts_segment,c.external);
-                        ++queued;++state.points;live_publish(point);
-                        if(previous&&!point.starts_segment)state.distance_m+=geo_distance_m(prev_lat,prev_lon,c.lat,c.lon);
-                        prev_lat=c.lat;prev_lon=c.lon;previous=true;
+                const auto& c=sampler.candidate;maps::RoutePoint point;
+                if(maps::route_point(c.lat,c.lon,point)){
+                    point.starts_segment=sampler.split;
+                    const bool connected=previous&&!point.starts_segment;
+                    const double movement=connected?geo_distance_m(prev_lat,prev_lon,c.lat,c.lon):0.0;
+                    // Filter before touching either the pending SD records or
+                    // live geometry. Keep the last STORED position as the
+                    // anchor so slow, cumulative motion is not lost. Real
+                    // discontinuities and the first point always survive.
+                    if(connected&&movement<min_track_movement_m){
                         state.speed_kmph=f.navigation_ready(now)&&c.speed_valid&&std::isfinite(c.speed_kmph)?c.speed_kmph:0;
-                        sampler.recorded(now);state.message=c.external?"Recording (external GPS)":"Recording";
+                        if(queued<buffer_limit)state.message=c.external?"Recording (external GPS)":"Recording";
+                        sampler.skipped(now);
+                    }else if(queued==buffer_limit){state.message="RAM full - waiting for SD";sampler.split=true;}
+                    else{
+                        state.speed_kmph=f.navigation_ready(now)&&c.speed_valid&&std::isfinite(c.speed_kmph)?c.speed_kmph:0;
+                        append_sample(point,movement,now,true);state.message=c.external?"Recording (external GPS)":"Recording";
                     }
                 }
             }

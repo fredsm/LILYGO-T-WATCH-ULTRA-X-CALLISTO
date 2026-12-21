@@ -28,7 +28,13 @@ class GpsNmeaDiagnostics {
         GpsSignal sats[per_group];
     };
     struct Mode {char talker[3]{};uint8_t system=0,type=0;uint32_t at=0;};
-    Group g[groups]{};
+public:
+    // Only GSV visibility/signal reporting needs this large optional table.
+    // Its owner supplies storage before the parser starts; GGA, GSA, GST,
+    // fix quality and TTFF never depend on it.
+    struct SatelliteTable {Group entries[groups]{};};
+private:
+    SatelliteTable* satellites=nullptr;
     Mode modes[groups]{};
     char line[160]{};
     unsigned len=0;
@@ -80,7 +86,7 @@ class GpsNmeaDiagnostics {
             for(auto& x:modes)if(x.talker[0]&&!strcmp(x.talker,talker)&&x.system==system){slot=&x;break;}
             if(!slot)for(auto& x:modes)if(!x.talker[0]||!recent(now,x.at)){slot=&x;break;}
             if(slot){memcpy(slot->talker,talker,3);slot->system=uint8_t(system);slot->type=uint8_t(m);slot->at=now;}
-        }else if(!strcmp(type,"GSV")&&n>=4){
+        }else if(!strcmp(type,"GSV")&&n>=4&&satellites){
             unsigned total,msg,visible;
             if(!number(fields[1],total,16)||!number(fields[2],msg,16)||!number(fields[3],visible,255)||!msg||msg>total)return;
             unsigned signal=0;
@@ -88,8 +94,8 @@ class GpsNmeaDiagnostics {
             if(tail>1)return;
             if(tail==1&&!number(fields[n-1],signal,255))return;
             Group* slot=nullptr;
-            for(auto& x:g)if(x.talker[0]&&!strcmp(x.talker,talker)&&x.signal==signal){slot=&x;break;}
-            if(!slot&&msg==1)for(auto& x:g)if(!x.talker[0]||!recent(now,x.at)){slot=&x;break;}
+            for(auto& x:satellites->entries)if(x.talker[0]&&!strcmp(x.talker,talker)&&x.signal==signal){slot=&x;break;}
+            if(!slot&&msg==1)for(auto& x:satellites->entries)if(!x.talker[0]||!recent(now,x.at)){slot=&x;break;}
             if(!slot)return;
             if(msg==1){
                 *slot=Group{};memcpy(slot->talker,talker,3);slot->signal=uint8_t(signal);
@@ -108,8 +114,12 @@ class GpsNmeaDiagnostics {
         }
     }
 public:
+    explicit GpsNmeaDiagnostics(SatelliteTable* table=nullptr):satellites(table){}
+    // Initialization only, before either parser path can see this instance.
+    void attach_satellite_table(SatelliteTable& table){satellites=&table;}
+    bool has_satellite_table()const{return satellites!=nullptr;}
     void reset(uint32_t now){
-        for(auto& x:g)x=Group{};for(auto& m:modes)m=Mode{};
+        if(satellites)for(auto& x:satellites->entries)x=Group{};for(auto& m:modes)m=Mode{};
         len=0;collecting=false;start=now;gga_at=gst_at=0;first=UINT32_MAX;errors=0;
         has_gga=has_gst=has_hdop=false;quality=0;used=0;hdop=accuracy=0;
     }
@@ -132,6 +142,8 @@ public:
     }
     GpsDetails details(uint32_t now)const{
         auto d=fix_details(now);
+        if(!satellites)return d;
+        const auto& g=satellites->entries;
         // Deduplicate PRNs within the same talker across signal-ID groups.
         // Prefer the strongest signal. GN mixed-talker reports may overlap.
         for(unsigned i=0;i<groups;++i){
@@ -159,3 +171,6 @@ public:
         return d;
     }
 };
+
+// Prevent accidentally reserving the GSV table in the always-resident core.
+static_assert(sizeof(GpsNmeaDiagnostics)<=512,"GPS fix parser static RAM budget");

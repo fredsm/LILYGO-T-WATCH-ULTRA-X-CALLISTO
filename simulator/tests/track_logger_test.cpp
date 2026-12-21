@@ -17,9 +17,9 @@ GpsSnapshot fix;
 bool owner=false, reject=false;
 struct Pending { void* data=nullptr;size_t size=0;StorageJobFn work=nullptr;StorageCompletionFn complete=nullptr; } job;
 constexpr char journal[]="/maps/mapsdata/Tracks/.recording.trk";
-void tick(unsigned elapsed=100,bool location=true){
+void tick(unsigned elapsed=100,bool location=true,double latitude_delta=0.00004){
     clock_ms+=elapsed;
-    fix.valid=location;fix.fix_ms=clock_ms;fix.lat+=0.000001;
+    fix.valid=location;fix.fix_ms=clock_ms;fix.lat+=latitude_delta;
     track_logger_tick();
 }
 void finish_job(bool partial=false,bool ambiguous=false){
@@ -55,8 +55,8 @@ unsigned saved_points(){
     }
     return n;
 }
-void start(){
-    track_logger_start(1);CHECK(job.data&&owner);finish_job();tick();CHECK(track_logger_status().points==1);
+void start(unsigned interval=1){
+    track_logger_start(interval);CHECK(job.data&&owner);finish_job();tick();CHECK(track_logger_status().points==1);
 }
 }
 extern "C" uint32_t lv_tick_get(){return clock_ms;}
@@ -91,18 +91,18 @@ int main(){
     CHECK(track_logger_status().persisted_points==0);
     finish_job();tick();CHECK(track_logger_status().persisted_points==62&&track_logger_status().unsaved_points==2);
     track_logger_stop();CHECK(!owner&&!track_logger_live_view().active);
-    drain();CHECK(saved_points()==64&&track_logger_status().unsaved_points==0);
+    drain();CHECK(saved_points()==65&&track_logger_status().unsaved_points==0); // terminal observation after last checkpoint
     // Ambiguous partial batch: retain RAM, verify complete prefix, and
     // finalize remaining samples separately without replaying the prefix.
     start();for(unsigned i=0;i<4;++i)tick(1000);
     track_logger_stop();if(!job.data)tick();CHECK(job.data);finish_job(true);tick();
     CHECK(!track_logger_running()&&track_logger_status().unsaved_points==5);
     track_logger_recover();drain();
-    CHECK(saved_points()==69&&track_logger_status().unsaved_points==0);
+    CHECK(saved_points()==70&&track_logger_status().unsaved_points==0);
     // Entire ambiguous block persisted: recover without duplicating RAM.
     start();for(unsigned i=0;i<4;++i)tick(1000);track_logger_stop();if(!job.data)tick();finish_job(false,true);tick();
     CHECK(track_logger_status().unsaved_points==5);track_logger_recover();drain();
-    CHECK(saved_points()==74&&track_logger_status().unsaved_points==0);
+    CHECK(saved_points()==75&&track_logger_status().unsaved_points==0);
     // Longer than one GPX loader limit. Preserve the overview and rotate
     // files only at the native limit, then drain every remaining sample.
     start();const auto first=track_logger_live_view().points[0];
@@ -110,14 +110,14 @@ int main(){
     CHECK(track_logger_status().recording&&track_logger_status().points==8200);
     auto live=track_logger_live_view();CHECK(live.count<=8000&&live.count>4000&&live.points[0].lat_e7==first.lat_e7);
     track_logger_stop();drain();
-    CHECK(saved_points()==8274&&!SD.exists(journal)&&track_logger_status().unsaved_points==0);
+    CHECK(saved_points()==8275&&!SD.exists(journal)&&track_logger_status().unsaved_points==0);
     // Four hours, 5 s interval: exact samples, small file, no GPX rewrite.
     size_t before_bytes=0;for(const auto& e:sim_sd_files)if(e.second)before_bytes+=e.second->size();
     track_logger_start(5);CHECK(job.data);finish_job();tick();
     for(unsigned i=0;i<14400;++i){tick(1000);while(job.data){finish_job();tick();}}
     CHECK(track_logger_status().points>=2880&&track_logger_status().points<=2881);
-    const auto points=track_logger_status().points;track_logger_stop();drain();
-    CHECK(saved_points()==8274+points);
+    const auto sampled=track_logger_status().points;track_logger_stop();const auto points=track_logger_status().points;drain();
+    CHECK(points>=sampled&&points<=sampled+1&&saved_points()==8275+points);
     size_t after_bytes=0;for(const auto& e:sim_sd_files)if(e.second)after_bytes+=e.second->size();
     std::printf("4h/5s: %u points, %zu bytes\n",points,after_bytes-before_bytes);
     CHECK(after_bytes-before_bytes<55000);
@@ -126,7 +126,87 @@ int main(){
     const unsigned rotation_count=track_format::file_point_limit+5;
     start();for(unsigned i=1;i<rotation_count;++i){tick(1000);while(job.data){finish_job();tick();}}
     CHECK(track_logger_status().points==rotation_count);track_logger_stop();drain();
-    const auto total_saved=8274+points+rotation_count;CHECK(saved_points()==total_saved);
+    auto total_saved=8275+points+rotation_count;CHECK(saved_points()==total_saved);
+    // A fresh observation every 5 s at an identical location must not
+    // grow either the live track or the SD queue, nor invalidate its frame.
+    start(5);const auto origin=fix.lat;const auto stationary_revision=track_logger_live_view().revision;
+    for(unsigned i=0;i<24;++i){
+        tick(5000,true,0);if(job.data){finish_job();tick(100,true,0);}
+        CHECK(track_logger_status().points==1&&track_logger_live_view().count==1&&track_logger_live_view().revision==stationary_revision);
+        CHECK(track_logger_status().distance_m==0);
+    }
+    CHECK(track_logger_status().persisted_points==1&&track_logger_status().unsaved_points==0&&!job.data);
+    CHECK(sim_sd_files.at(journal)->size()==track_format::header_bytes+track_format::block_header_bytes+sizeof(track_format::Record));
+    // Small cumulative movement: compare with the last stored position,
+    // not the latest observation. Only the third step crosses 3 m.
+    tick(5000,true,0.00001);tick(5000,true,0.00001);
+    CHECK(track_logger_status().points==1&&track_logger_live_view().revision==stationary_revision);
+    tick(5000,true,0.00001);
+    CHECK(track_logger_status().points==2&&track_logger_live_view().count==2&&track_logger_live_view().revision==stationary_revision+1);
+    CHECK(track_logger_status().distance_m>=3&&track_logger_status().distance_m<4&&track_logger_status().unsaved_points==1);
+    // Pause/resume at the same coordinates still records a segment boundary.
+    track_logger_pause();tick(5000,true,0);track_logger_pause();tick(5000,true,0);
+    CHECK(track_logger_status().points==3&&track_logger_live_view().points[2].starts_segment);
+    tick(5000,true,0);CHECK(track_logger_status().points==3);
+    // Retracing a real journey is not globally deduplicated.
+    tick(5000,true,origin-fix.lat);
+    CHECK(track_logger_status().points==4&&track_logger_live_view().points[3].lat_e7==track_logger_live_view().points[0].lat_e7);
+    // A genuine fix interruption must separate the next valid point even
+    // if the receiver reacquires at exactly the same location.
+    tick(16000,false,0);tick(1000,true,0);
+    CHECK(track_logger_status().points==5&&track_logger_live_view().points[4].starts_segment);
+    track_logger_stop();drain();total_saved+=5;
+    CHECK(saved_points()==total_saved&&!SD.exists(journal));
+    // Stop while stationary: use the latest authorized observation, even
+    // before the next five-second sampling deadline, and keep its true UTC.
+    fix.external=true;fix.external_max_age_ms=5000;fix.accuracy_valid=true;fix.accuracy_m=3;fix.utc=1900000000;
+    start(5);const auto stop_origin=track_logger_live_view().points[0];
+    fix.utc+=5;tick(5000,true,0);
+    CHECK(track_logger_status().points==1);
+    fix.utc+=1;tick(1000,true,0.000005);
+    const auto last_utc=fix.utc;const int32_t last_lat=int32_t(std::llround(fix.lat*1e7));
+    CHECK(track_logger_status().points==1&&track_logger_live_view().count==1);
+    track_logger_stop();CHECK(track_logger_status().points==2&&!track_logger_live_view().active);
+    drain();total_saved+=2;CHECK(saved_points()==total_saved);
+    bool checked_terminal=false;
+    for(const auto& entry:sim_sd_files){
+        if(!track_format::native_name(entry.first.c_str()))continue;
+        auto file=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block block;
+        CHECK(track_format::read_header(file,h));
+        if(track_format::read_block(file,block,0)!=track_format::Read::Ready||block.records[0].utc()!=1900000000)continue;
+        CHECK(block.count()==2&&block.records[0].lat()==stop_origin.lat_e7&&block.records[1].lat()==last_lat&&block.records[1].utc()==last_utc&&block.records[1].external()&&!block.records[1].split());
+        checked_terminal=true;
+    }
+    CHECK(checked_terminal);
+    // Expired external data must not become a fake endpoint.
+    fix.utc+=100;start(5);fix.utc+=5;tick(5000,true,0);tick(6000,false,0);
+    CHECK(track_logger_status().points==1);
+    track_logger_stop();drain();++total_saved;CHECK(saved_points()==total_saved);
+    fix.external=false;fix.accuracy_valid=false;
+    // The latest eligible internal observation may be retained if GPS is
+    // subsequently lost; its original acquisition time is not replaced.
+    start(5);tick(5000,true,0);tick(6000,false,0);track_logger_stop();
+    CHECK(track_logger_status().points==2);drain();total_saved+=2;CHECK(saved_points()==total_saved);
+    // Stopping a paused session must not record movement during the pause.
+    start(5);track_logger_pause();tick(5000,true,0.001);
+    track_logger_stop();CHECK(track_logger_status().points==1);
+    drain();++total_saved;CHECK(saved_points()==total_saved);
+    // No valid observation at all: do not fabricate start or stop points.
+    track_logger_start(5);CHECK(job.data);finish_job();tick(100,false,0);
+    track_logger_stop();drain();CHECK(saved_points()==total_saved);
+    // Stop before the asynchronous journal-opening job finishes: a valid
+    // observation still survives, without requiring synchronous SD I/O.
+    fix.valid=true;fix.fix_ms=clock_ms;
+    track_logger_start(5);CHECK(job.data);track_logger_stop();
+    CHECK(track_logger_status().points==1&&track_logger_status().unsaved_points==1);
+    drain();++total_saved;CHECK(saved_points()==total_saved);
+    // An occupied normal queue must still have space for the endpoint,
+    // even when all 256 normal records are awaiting SD admission.
+    start();reject=true;for(unsigned i=1;i<256;++i)tick(1000);
+    CHECK(!job.data&&track_logger_status().points==256&&track_logger_status().unsaved_points==256);
+    tick(100,true,0);track_logger_stop();
+    CHECK(track_logger_status().points==257&&track_logger_status().unsaved_points==257);
+    reject=false;drain();total_saved+=257;CHECK(saved_points()==total_saved);
     // Reboot/disk-only recovery: one valid block and a torn next block.
     auto f=SD.open(journal,FILE_WRITE);CHECK(track_format::write_header(f,{0,999,5}));
     track_format::Record records[2]={track_format::make(350000000,-800000000,1700000000,-234,true,true,true),track_format::make(350000001,-800000000,1700000005,0,false,false,false)};

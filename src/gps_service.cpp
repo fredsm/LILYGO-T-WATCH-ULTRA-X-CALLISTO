@@ -5,6 +5,8 @@
 #include "event_manager.h"
 #ifndef TWATCH_SIMULATOR
 #include <LilyGoLib.h>
+#include "memory_manager.h"
+#include <new>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
@@ -299,6 +301,15 @@ void gps_service_cancel_aid(){
 }
 void gps_service_init(){
     if(uart_guard)return;
+    // This service lives for the whole boot. Keep optional GSV details in
+    // PSRAM and allocate once before starting the exclusive parser. No
+    // internal fallback; fix quality, aiding and ordinary navigation still
+    // work when the optional satellite table cannot be allocated.
+    if(!diagnostics.has_satellite_table()){
+        using Table=GpsNmeaDiagnostics::SatelliteTable;
+        if(auto* mem=tw_memory::allocate(MemoryOwner::Diagnostics,sizeof(Table)))
+            diagnostics.attach_satellite_table(*new(mem) Table{});
+    }
     uart_guard=xSemaphoreCreateMutexStatic(&uart_storage);
     if(uart_guard && xTaskCreatePinnedToCore(parser_task,"gps_uart",3072,nullptr,2,&worker,0)!=pdPASS)
         worker=nullptr; // bounded UI fallback, never fail boot

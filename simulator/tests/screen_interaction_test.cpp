@@ -7,6 +7,7 @@
 #include "../../src/gps_screen.h"
 #include "../../src/gps_navigation_screen.h"
 #include "../../src/track_logger.h"
+#include "../../src/track_file.h"
 #include "esp_heap_caps.h"
 #include "../../src/memory_manager.h"
 #include "../../src/task_manager.h"
@@ -205,10 +206,13 @@ int main(){
 
  sim::show_home();CHECK(!gps_manager_powered());
  gps_tools_show();CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
- CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/maps/mapsdata/Tracks/.recording"));
+ CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
  auto live=track_logger_live_view();CHECK(live.active&&live.points&&live.count>0&&live.points[0].starts_segment);
  const unsigned before_background=live.count;const auto before_revision=live.revision;
- screenoff();pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));screenon();
+ const double original_lat=sim::hardware.gps_lat;
+ screenoff();pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));
+ live=track_logger_live_view();CHECK(live.active&&live.count==before_background&&live.revision==before_revision);
+ sim::hardware.gps_lat+=0.00005;pump(6000);screenon();
  live=track_logger_live_view();CHECK(live.active&&live.count>before_background&&live.revision!=before_revision);
  sim::show_home();pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));
  unsigned logger_task=task_manager_count();for(unsigned i=0;i<task_manager_count();++i)if(!std::strcmp(task_manager_name(i),"Track Logger"))logger_task=i;
@@ -219,13 +223,23 @@ int main(){
  CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(click("Resume"));pump(6000);
  live=track_logger_live_view();CHECK(live.count>paused_count&&live.points[paused_count].starts_segment);
  CHECK(click("STOP"));CHECK(!track_logger_live_view().active&&!track_logger_live_view().points&&tw_memory::stats(MemoryOwner::TrackLive).bytes==0);pump(1000);CHECK(!gps_manager_has_owner(GpsClient::Track));
- CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording"));
+ CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
+ sim::hardware.gps_lat=original_lat;
+ bool native_saved=false;
+ for(const auto& entry:sim_sd_files){
+    if(entry.first.find("/maps/mapsdata/Tracks/Track-")!=0||!track_format::native_name(entry.first.c_str()))continue;
+    auto f=SD.open(entry.first.c_str(),FILE_READ);track_format::Header h;track_format::Block b;
+    CHECK(track_format::read_header(f,h)&&h.interval==5&&track_format::read_block(f,b,0)==track_format::Read::Ready);
+    native_saved=true;
+ }
+ CHECK(native_saved);
  // The optional PSRAM layer can fail without disrupting journal recording.
  power_set_save_enabled(true);gps_track_show();sim_heap_mock::fail_psram=true;CHECK(click("START"));sim_heap_mock::fail_psram=false;
  CHECK(track_logger_live_view().active&&!track_logger_live_view().points);screenoff();pump(6000);
  CHECK(gps_manager_has_owner(GpsClient::Track));screenon();gps_track_show();CHECK(click("STOP"));pump(1000);
  CHECK(!gps_manager_powered());power_set_save_enabled(false);
- // Interrupted final sample: preserve complete samples and publish a valid GPX.
+ CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
+ // Legacy interrupted final sample: preserve complete samples and publish a valid GPX.
  {auto f=SD.open("/maps/mapsdata/Tracks/.recording",FILE_WRITE);CHECK(bool(f));
  f.print("TRK1,0,999\n1,35.0000000,-80.0000000,0,0.00,0\n1,35.0010000,-80.0010000,0,0.00,0\n0,35.");f.close();}
  track_logger_recover();pump(1000);
