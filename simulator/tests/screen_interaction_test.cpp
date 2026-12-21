@@ -21,6 +21,7 @@
 #include "Preferences.h"
 #include "../../src/car_screen.h"
 #include "../../src/car_finder.h"
+#include "../../src/car_screen.h"
 #include "../../src/scan_engine.h"
 #include "../../src/scan_screen.h"
 #include "../../src/scan_radio.h"
@@ -177,6 +178,41 @@ int main(){
  CHECK(gps_manager_cooldown_remaining()>0);CHECK(gps_manager_set_cooldown(0));CHECK(!gps_manager_powered());
  gps_tools_show();CHECK(click("Car Finder"));CHECK(gps_manager_has_owner(GpsClient::Car));
  screenoff();CHECK(!gps_manager_powered());screenon();CHECK(gps_manager_has_owner(GpsClient::Car));
+ auto car_control=[](const char* text)->lv_obj_t*{auto* l=action_label(lv_screen_active(),text,false);return l?lv_obj_get_parent(l):nullptr;};
+ auto touch_car=[&](const char* text){auto* b=car_control(text);if(!b)return false;lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(b,&a);const int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;sample(x,y,true);sample(x,y,false);return true;};
+ CHECK(!car_finder_has()&&!car_control("Find Car"));
+ auto* save_car=car_control("SAVE CAR LOCATION");CHECK(save_car);lv_obj_update_layout(lv_screen_active());lv_area_t save_area;lv_obj_get_coords(save_car,&save_area);
+ CHECK(lv_obj_get_width(save_car)==350&&lv_obj_get_height(save_car)==78&&save_area.y1<300&&watch_display_contains(save_area.x1,save_area.y1)&&watch_display_contains(save_area.x2,save_area.y2));
+ CHECK(touch_car("SAVE CAR LOCATION"));pump(1000);
+ CHECK(car_finder_has()&&car_control("Find Car")&&car_control("MAP")&&car_control("CLEAR")&&!gps_manager_has_owner(GpsClient::Car)&&!gps_manager_powered()&&!car_screen_guidance_active());
+ double parked_lat=0,parked_lon=0;CHECK(car_finder_get(&parked_lat,&parked_lon));
+ // Reopen and wake a saved-location view without requesting GPS.
+ sim::show_home();gps_tools_show();CHECK(click("Car Finder"));CHECK(car_control("Find Car")&&!gps_manager_has_owner(GpsClient::Car));
+ screenoff();pump(1000);screenon();pump(1000);CHECK(!gps_manager_powered()&&!car_screen_guidance_active());
+ CHECK(radio_control_set_mode(RadioKind::Gps,RadioMode::Off));pump(200);
+ CHECK(touch_car("Find Car"));CHECK(car_control("Find Car")&&!gps_manager_has_owner(GpsClient::Car));
+ CHECK(radio_control_set_mode(RadioKind::Gps,RadioMode::Auto));pump(200);
+ // Find explicitly claims GPS; waiting and distance guidance keep normal
+ // navigation semantics. Back releases only the Car lease.
+ CHECK(gps_manager_acquire(GpsClient::Manual));sim::hardware.gps_fix=false;
+ CHECK(touch_car("Find Car"));CHECK(!car_control("Find Car")&&gps_manager_has_owner(GpsClient::Car)&&car_screen_guidance_active());
+ const auto initial_lat=sim::hardware.gps_lat;sim::hardware.gps_lat+=0.0005;sim::hardware.gps_fix=true;pump(1200);
+ CHECK(car_screen_guidance_active()&&power_navigation_active());CHECK(car_screen_back());
+ CHECK(car_control("Find Car")&&!gps_manager_has_owner(GpsClient::Car)&&gps_manager_has_owner(GpsClient::Manual)&&!car_screen_guidance_active());
+ gps_manager_release(GpsClient::Manual);CHECK(!gps_manager_powered());
+ // Updating from a passive view requires an explicit new save, not an
+ // automatic overwrite when the radio acquires a fix.
+ CHECK(touch_car("Update to current location"));CHECK(car_control("SAVE NEW LOCATION")&&gps_manager_has_owner(GpsClient::Car)&&!car_screen_guidance_active());
+ double old_lat=0,old_lon=0;CHECK(car_finder_get(&old_lat,&old_lon)&&old_lat==parked_lat&&old_lon==parked_lon);
+ CHECK(car_screen_back()&&car_control("Find Car")&&!gps_manager_has_owner(GpsClient::Car));
+ CHECK(touch_car("Update to current location"));pump(1000);CHECK(touch_car("SAVE NEW LOCATION"));pump(1000);
+ CHECK(car_finder_get(&old_lat,&old_lon)&&old_lat==sim::hardware.gps_lat&&car_control("Find Car")&&!gps_manager_has_owner(GpsClient::Car));
+ // Map remains an explicit navigation action with its independent lease;
+ // returning to the car tool presents the passive view again.
+ CHECK(touch_car("MAP"));pump(200);CHECK(map_screen_is_active()&&gps_manager_has_owner(GpsClient::Map)&&!gps_manager_has_owner(GpsClient::Car));
+ CHECK(map_screen_gps_back()&&car_screen_is_active()&&car_control("Find Car")&&!gps_manager_has_owner(GpsClient::Car)&&!gps_manager_has_owner(GpsClient::Map));
+ CHECK(touch_car("CLEAR"));CHECK(!car_finder_has()&&!car_control("Find Car")&&car_control("SAVE CAR LOCATION")&&!gps_manager_has_owner(GpsClient::Car));
+ sim::hardware.gps_lat=initial_lat;
  sim::show_home();CHECK(!gps_manager_powered());
  // Unidentified legacy CSV stays untouched; only native groups are loaded.
  const char* legacy_waypoint="Legacy mark,35.1000000,-80.2000000\n";

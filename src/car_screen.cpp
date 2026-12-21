@@ -4,9 +4,11 @@
 #include "car_screen.h"
 #include "car_finder.h"
 #include "power_manager.h"
+#include "pin_lock_screen.h"
 #include "storage_manager.h"
 #include "vault_manager.h"
 #include <cstring>
+#include <initializer_list>
 #include "gps_screen.h"
 #include "tools_screen.h"
 #include <lvgl.h>
@@ -28,11 +30,15 @@ static lv_obj_t *s_dist     = nullptr;   // big distance number
 static lv_obj_t *s_hint     = nullptr;   // "cammina per orientare" / coords
 static lv_obj_t *s_save_btn = nullptr;   // SALVA / AGGIORNA
 static lv_obj_t *s_save_lbl = nullptr;
+static lv_obj_t *s_find_btn = nullptr;
 static lv_obj_t *s_map_btn  = nullptr;   // MAPPA (only when saved)
 static lv_obj_t *s_clr_btn  = nullptr;   // CANCELLA (only when saved)
 static lv_timer_t *s_timer  = nullptr;
 static bool      s_active   = false;
 static bool      s_guiding  = false;
+enum class CarView : uint8_t { Park, Saved, Find, Update };
+static CarView s_view=CarView::Park;
+static CarView s_layout=static_cast<CarView>(0xff);
 static lv_obj_t* history_panel=nullptr;
 static unsigned history_offset=0;
 static constexpr unsigned history_page_size=8;
@@ -42,6 +48,13 @@ static bool history_requested=false,history_detail=false,history_confirm=false,h
 static const char* history_notice="";
 static car_history::Status history_last=car_history::Status::Idle;
 static void render_history();
+static void refresh();
+// Leaving explicitly requested guidance also releases only the Car claim.
+// Other GPS consumers and the configured Auto warm-retention policy remain
+// entirely under GPS Manager ownership.
+static void saved_view(){s_view=CarView::Saved;s_guiding=false;gps_manager_release(GpsClient::Car);}
+static bool car_awake(){return !power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!power_shutting_down();}
+static bool car_controls_allowed(){return s_active&&car_screen_is_active()&&!history_panel&&car_awake()&&tool_policy_enabled("tool:gps/car");}
 static void close_history(){if(!history_panel)return;car_history::cancel_view();lv_obj_delete(history_panel);history_panel=nullptr;encryption::clear(&history_selected,sizeof(history_selected));history_requested=history_detail=history_confirm=history_mutating=false;if(s_timer)lv_timer_set_period(s_timer,1000);}
 static bool history_valid(){return history_panel&&history_epoch==vault::session_epoch()&&history_media==storage_stats().media_generation&&tool_policy_enabled("tool:gps/car")&&!power_screen_off()&&!power_screen_locked();}
 static void history_reload(){car_history::cancel_view();history_requested=false;history_last=car_history::Status::Idle;history_retry=0;history_detail=history_confirm=false;encryption::clear(&history_selected,sizeof(history_selected));render_history();}
@@ -58,7 +71,7 @@ static void render_history(){
         char text[75];snprintf(text,sizeof(text),"%.5f, %.5f",history_selected.lat,history_selected.lon);history_label(text);
         history_label(history_selected.source==car_history::Source::ExternalGps?"Saved from external GPS":history_selected.source==car_history::Source::Gps?"Saved from GPS":history_selected.source==car_history::Source::MapCenter?"Saved from map center":"Picked on map");
         if(history_selected.accuracy>=0){snprintf(text,sizeof(text),"GPS accuracy: %.1f m",history_selected.accuracy);history_label(text);}if(history_selected.name[0])history_label(history_selected.name);
-        history_button("Set as current car location",[](lv_event_t*){if(!history_valid())return;if(car_finder_restore(history_selected.lat,history_selected.lon))close_history();else{history_notice="Could not save current location.";render_history();}});
+        history_button("Set as current car location",[](lv_event_t*){if(!history_valid())return;if(car_finder_restore(history_selected.lat,history_selected.lon)){saved_view();close_history();refresh();}else{history_notice="Could not save current location.";render_history();}});
         history_button("Navigate on Maps",[](lv_event_t*){if(!history_valid())return;maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::CarFinder;if(maps::route_point(history_selected.lat,history_selected.lon,q.location))maps::maps_open(q);});
         history_button("Delete entry",[](lv_event_t*){history_confirm=true;history_clear_all=false;render_history();});history_button("Back to history",[](lv_event_t*){history_detail=false;render_history();});return;}
     history_button("Back to Car Finder",[](lv_event_t*){close_history();});
@@ -111,14 +124,47 @@ static void show(lv_obj_t *o, bool v)
     else   lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void layout_view(){
+    if(s_layout==s_view)return;
+    s_layout=s_view;
+    const bool guidance=s_view==CarView::Find;
+    const bool capture=s_view==CarView::Park||s_view==CarView::Update;
+    lv_obj_align(s_hint,LV_ALIGN_TOP_MID,0,guidance?329:160);
+    lv_obj_set_size(s_save_btn,capture?350:344,capture?78:60);
+    lv_obj_set_style_text_font(s_save_lbl,capture?&lv_font_montserrat_20:&lv_font_montserrat_18,LV_PART_MAIN);
+    if(capture)lv_obj_align(s_save_btn,LV_ALIGN_TOP_MID,0,250);
+    else lv_obj_align(s_save_btn,LV_ALIGN_BOTTOM_MID,0,-34);
+    // Preserve the original direction display and its bottom controls.
+    // The idle view has more room; space the Map/Clear buttons accordingly.
+    for(auto* btn:{s_map_btn,s_clr_btn})lv_obj_set_size(btn,guidance?164:172,guidance?52:60);
+    const int map_bottom=guidance?-98:s_view==CarView::Update?-50:-112;
+    lv_obj_align(s_map_btn,LV_ALIGN_BOTTOM_MID,guidance?-86:-89,map_bottom);
+    lv_obj_align(s_clr_btn,LV_ALIGN_BOTTOM_MID,guidance?86:89,map_bottom);
+}
+
 static void refresh()
 {
-    const auto fix=gps_manager_fix();
-    bool lock=gps_manager_has_fix();
     double clat, clon;
-    bool has = car_finder_get(&clat, &clon);
-    if(!has)s_guiding=false;
-    else if(!lock)s_guiding=true;
+    const bool has = car_finder_get(&clat, &clon);
+    // Reconcile a location changed by History/Maps without treating its
+    // existence as a request for guidance. An explicitly revoked Car claim
+    // never restarts GPS automatically.
+    if(!has){s_view=CarView::Park;s_guiding=false;}
+    else if(s_view==CarView::Park||((s_view==CarView::Find||s_view==CarView::Update)&&!gps_manager_has_owner(GpsClient::Car)))saved_view();
+    layout_view();
+    show(s_map_btn,has);show(s_clr_btn,has);show(s_find_btn,has&&s_view==CarView::Saved);
+    if(s_view==CarView::Saved){
+        s_guiding=false;show(s_arrow,false);show(s_dist,false);show(s_hint,true);
+        lv_label_set_text(s_save_lbl,LV_SYMBOL_GPS "  Update to current location");
+        char hint[64];snprintf(hint,sizeof(hint),"car: %.5f, %.5f",clat,clon);lv_label_set_text(s_hint,hint);
+        lv_label_set_text(s_status,"Car location saved");
+        lv_obj_set_style_text_color(s_status,lv_color_hex(0x00CC66),LV_PART_MAIN);
+        return; // No GPS observations or navigation hold in the saved view.
+    }
+
+    const bool owned=gps_manager_has_owner(GpsClient::Car);
+    const auto fix=owned?gps_manager_fix():GpsSnapshot{};
+    const bool lock=owned&&gps_manager_location_active()&&fix.navigation_ready(millis());
 
     if (!has) {
         // Nothing parked yet — just the SAVE prompt.
@@ -126,15 +172,25 @@ static void refresh()
         show(s_hint, true);
         lv_label_set_text(s_save_lbl, LV_SYMBOL_GPS "  SAVE CAR LOCATION");
         lv_label_set_text(s_hint, "Parking? Tap to save\nyour car's location here.");
-        lv_label_set_text(s_status, lock ? (fix.external?"External GPS ready":"GPS ready") : "Waiting for GPS fix...");
+        lv_label_set_text(s_status, lock ? (fix.external?"External GPS ready":"GPS ready") : owned?"Waiting for GPS fix...":"Tap Save to acquire GPS");
         lv_obj_set_style_text_color(s_status,
             lock ? lv_color_make(0x00, 0xCC, 0x66) : lv_color_make(0xFF, 0xCC, 0x00), LV_PART_MAIN);
         return;
     }
 
-    // A car is saved — show recall UI.
-    show(s_map_btn, true); show(s_clr_btn, true);
-    lv_label_set_text(s_save_lbl, LV_SYMBOL_GPS "  UPDATE");
+    // Updating a saved location needs a fix, but not navigation. Keep the
+    // existing saved coordinate until the user explicitly confirms the save.
+    if(s_view==CarView::Update){
+        s_guiding=false;show(s_arrow,false);show(s_dist,false);show(s_hint,true);
+        lv_label_set_text(s_save_lbl,LV_SYMBOL_GPS "  SAVE NEW LOCATION");
+        lv_label_set_text(s_hint,"Current car location kept\nuntil you save a new one.");
+        lv_label_set_text(s_status,lock?"GPS ready - save new location":"Waiting for GPS fix...");
+        lv_obj_set_style_text_color(s_status,lv_color_hex(lock?0x00CC66:0xFFCC00),LV_PART_MAIN);
+        return;
+    }
+
+    // Only an explicit Find Car request reaches the original guidance UI.
+    lv_label_set_text(s_save_lbl, LV_SYMBOL_GPS "  Update to current location");
 
     char hint[64];
     snprintf(hint, sizeof(hint), "car: %.5f, %.5f", clat, clon);
@@ -142,6 +198,7 @@ static void refresh()
     show(s_hint, true);
 
     if (!lock) {
+        s_guiding=true;
         show(s_arrow, false); show(s_dist, true);
         lv_label_set_text(s_dist, "-- m");
         lv_label_set_text(s_status, "Car saved - waiting for GPS fix");
@@ -180,29 +237,50 @@ static void refresh()
 
 static void on_save(lv_event_t *)
 {
-    if (!(gps_manager_has_fix())) {
+    if(!car_controls_allowed())return;
+    if(s_view==CarView::Saved){
+        // Update is still available without silently keeping GPS on or
+        // overwriting an old location before a new fix is confirmed.
+        if(!gps_manager_acquire(GpsClient::Car)){lv_label_set_text(s_status,"GPS unavailable");return;}
+        s_view=CarView::Update;refresh();return;
+    }
+    if(!gps_manager_has_owner(GpsClient::Car)&&!gps_manager_acquire(GpsClient::Car)){
+        lv_label_set_text(s_status,"GPS unavailable");return;
+    }
+    if (!gps_manager_has_fix()) {
         lv_label_set_text(s_status, "No GPS fix: location not saved");
         lv_obj_set_style_text_color(s_status, lv_color_make(0xFF, 0x66, 0x00), LV_PART_MAIN);
         return;
     }
     const auto fix=gps_manager_fix();
     if(!car_finder_save(fix.lat,fix.lon,fix.external?car_history::Source::ExternalGps:car_history::Source::Gps,fix.accuracy_valid?fix.accuracy_m:-1)){lv_label_set_text(s_status,"Could not save car location");return;}
-    refresh();if(!car_finder_history_queued())lv_label_set_text(s_status,"Car saved; history not queued");
+    saved_view();refresh();if(!car_finder_history_queued())lv_label_set_text(s_status,"Car saved; history not queued");
+}
+
+static void on_find(lv_event_t *){
+    if(!car_controls_allowed()||s_view!=CarView::Saved||!car_finder_has())return;
+    if(!gps_manager_acquire(GpsClient::Car)){lv_label_set_text(s_status,"GPS unavailable");return;}
+    s_view=CarView::Find;refresh();
 }
 
 static void on_clear(lv_event_t *)
 {
+    if(!car_controls_allowed()||!car_finder_has())return;
     if(!car_finder_clear()){lv_label_set_text(s_status,"Could not remove car location");return;}
+    s_view=CarView::Park;s_guiding=false;
+    // Clearing a location is not a request to start another GPS session.
+    gps_manager_release(GpsClient::Car);
     refresh();
 }
 
 static void on_map(lv_event_t *)
 {
+    if(!car_controls_allowed())return;
     double clat, clon;
     if (car_finder_get(&clat, &clon)){maps::MapLaunchRequest q;q.intent=maps::MapIntent::Navigate;q.caller=maps::MapCaller::CarFinder;if(maps::route_point(clat,clon,q.location))maps::maps_open(q);}
 }
 
-static void on_timer(lv_timer_t *) { if (car_screen_is_active()) {if(history_panel)history_tick();else {refresh();auto status=car_history::mutation_status();if(status==car_history::Status::Failed)lv_label_set_text(s_status,"Car history update failed");else if(status==car_history::Status::Pending)lv_label_set_text(s_status,"Saving car history...");}} }
+static void on_timer(lv_timer_t *) { if (car_screen_is_active()) {if(history_panel)history_tick();else if(car_awake()) {refresh();auto status=car_history::mutation_status();if(status==car_history::Status::Failed)lv_label_set_text(s_status,"Car history update failed");else if(status==car_history::Status::Pending)lv_label_set_text(s_status,"Saving car history...");}} }
 
 static lv_obj_t *make_btn(const char *txt, lv_align_t al, int ox, int oy, int w,
                           lv_color_t border, lv_event_cb_t cb, lv_obj_t **lbl_out)
@@ -284,6 +362,10 @@ static void car_screen_create()
     lv_obj_set_height(s_save_btn, 60);
     lv_obj_set_style_text_font(s_save_lbl, &lv_font_montserrat_18, LV_PART_MAIN);
     lv_label_set_text(s_save_lbl, LV_SYMBOL_GPS "  SAVE CAR LOCATION");
+    lv_obj_t* find_label=nullptr;
+    s_find_btn=make_btn("Find Car",LV_ALIGN_TOP_MID,0,210,350,lv_color_hex(0x00CC66),on_find,&find_label);
+    lv_obj_set_height(s_find_btn,78);lv_obj_set_style_text_font(find_label,&lv_font_montserrat_24,LV_PART_MAIN);
+    show(s_find_btn,false);
 
     auto* history=make_btn("History",LV_ALIGN_TOP_MID,0,80,138,lv_color_hex(0x91B5CE),open_history,nullptr);lv_obj_set_height(history,34);
     s_timer = lv_timer_create(on_timer, 1000, NULL);
@@ -292,18 +374,23 @@ static void car_screen_create()
 void car_screen_show()
 {
     if(!tool_policy_enabled("tool:gps/car"))return;
-    gps_manager_acquire(GpsClient::Car); // history and active saved location work even with GPS Off
     if (!s_screen) car_screen_create();
+    if(car_finder_has())saved_view();
+    else{s_view=CarView::Park;s_guiding=false;if(car_awake())gps_manager_acquire(GpsClient::Car);}
     s_active = true;
     refresh();
     lv_scr_load(s_screen);
 }
 
 bool car_screen_guidance_active(){
-    return s_guiding && s_active && car_screen_is_active() &&
+    return s_view==CarView::Find && s_guiding && s_active && car_screen_is_active() && !history_panel &&
            gps_manager_location_active() && gps_manager_has_owner(GpsClient::Car);
 }
 bool car_screen_is_active(){return s_screen&&lv_screen_active()==s_screen;}
 bool car_screen_history_visible(){return car_screen_is_active()&&history_panel;}
-bool car_screen_back(){if(!car_screen_history_visible())return false;if(history_confirm){history_confirm=false;render_history();}else if(history_detail){history_detail=false;render_history();}else close_history();return true;}
-void car_screen_stop(){close_history();s_active=false;gps_manager_release(GpsClient::Car);}
+bool car_screen_back(){
+    if(car_screen_history_visible()){if(history_confirm){history_confirm=false;render_history();}else if(history_detail){history_detail=false;render_history();}else close_history();return true;}
+    if(car_screen_is_active()&&(s_view==CarView::Find||s_view==CarView::Update)&&car_finder_has()){saved_view();refresh();return true;}
+    return false;
+}
+void car_screen_stop(){close_history();s_active=false;s_guiding=false;s_view=CarView::Park;gps_manager_release(GpsClient::Car);}

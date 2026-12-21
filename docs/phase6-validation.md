@@ -91,6 +91,10 @@ CI green is necessary, not sufficient. Record actual results, failures and exact
    Check for stale pixels, leaked leases and worker stack headroom.
 
 
+## Car Finder saved view
+
+With GPS Auto and no other GPS owners, open the empty Car Finder and save a valid location using the larger raised Save button. Confirm the saved view shows Find Car, Map and Clear without a Car GPS claim or navigation hold; configured GPS warm retention may still run. Reopen and blank/wake without acquiring Car GPS. Find Car should claim GPS, hide its button and show the existing arrow/distance; Back returns to the saved view and releases only the Car claim. Verify GPS Off prevents Find, a separate Manual/Track lease survives, Update starts acquisition but preserves the old location until explicit save, Map navigation/back retains its existing routing behavior, and Clear releases the claim. Restore a history entry and confirm the same passive view. Test without SD and with history write failure; the active position must remain usable.
+
 ## TRK recorder and Maps validation
 
 1. Start Track Logger with a usable GPS fix, verify Task Manager shows one Track Logger row alongside the GPS radio. Navigate Home, Waypoints and Maps; blank/lock/wake with Smart Power both on and off. Confirm sample count increases without reopening Track Logger.
