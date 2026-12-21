@@ -55,3 +55,24 @@ The stacked-layer icon below Destination and above Zoom + opens Layers directly.
 Track Logger > History and Waypoints > History provide paged, multi-select saved sessions/groups with Refresh, Previous/Next and View on map. Up to eight individual files can be selected across pages. The selected dataset is loaded on the existing SD worker as a temporary history session; it overrides only the GPS/geometry display, not the basemap collection, persistent file enablement, or layer settings. Other GPS history/live overlays are hidden for this view. The recording format identifier is validated on load and protected waypoint groups are read through the existing authorization policy. The viewport fits the loaded points using available map zooms; existing overlay and waypoint capacity limits still apply. A status badge reports loaded records/groups and points. Back returns to the picker with its selection, and leaving the picker discards it. Media/session changes and screen lock cancel the temporary view.
 
 Waypoints displays the active live group or Live: Off and has an explicit Start/End live waypoints toggle. Adding a waypoint continues the existing active-group behavior. Saved Places uses a fixed Back/Refresh header and a scrollable card list, including search, add, import/export and category/favorite details.
+
+
+## Playback floating controls and scrubber
+
+Play appears at the lower left when the enabled saved map snapshot has
+eligible dated samples. Coordinates, zoom and associated GPS acquisition /
+source information wrap inside the compact upper-left badge, alongside Search.
+Playback uses a translucent green-text date/status header near the top,
+a large red close control, and a horizontal sampled-location scrubber at
+the bottom flanked by speed, pause/resume (Replay on completion) and Stop.
+Touching and dragging the scrubber holds the playback clock; releasing
+resumes only if playback was playing at the start of the drag. While paused,
+seeking stays paused, and seeking after completion rebuilds the bounded
+reference index from the already-published snapshot rather than reading
+saved files. The slider selects chronological retained sample positions,
+not arbitrary interpolated GPS positions. The UTC label updates while
+scrubbing; an explicitly selected off-screen position can recenter on
+release while preserving zoom. No tile loading is triggered by each drag
+step. Replay restarts the animation at the chosen speed and preserves
+both zoom and map center; only entry into playback initially fits the trip.
+Both Stop controls and all existing lifecycle exits release the timeline.

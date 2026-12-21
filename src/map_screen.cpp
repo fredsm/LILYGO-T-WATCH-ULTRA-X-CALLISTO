@@ -260,7 +260,8 @@ static bool pending_avoid=false,pending_trails=true;
 static const char* recalculate_notice="";
 static uint32_t calculated_tick=0,calculated_epoch=0,calculated_media=0;
 static void refresh(bool force,bool animation=false);
-static lv_obj_t *playback_btn=nullptr,*playback_panel=nullptr,*playback_marker=nullptr;
+static lv_obj_t *playback_btn=nullptr,*playback_panel=nullptr,*playback_marker=nullptr,*playback_footer=nullptr,*playback_close=nullptr,*playback_slider=nullptr;
+static bool playback_scrubbing=false,playback_resume_after_scrub=false,playback_slider_sync=false;
 static lv_obj_t *playback_time=nullptr,*playback_status=nullptr,*playback_pause=nullptr,*playback_speed=nullptr;
 static maps::playback::Timeline* playback_timeline=nullptr;
 static maps::playback::Clock playback_clock;
@@ -1312,19 +1313,19 @@ static void refresh(bool force,bool animation)
     // on the P4).
     char info[96];
     if(zoom_hint())snprintf(info,sizeof(info),"Zoom %d%s",s_zoom,s_zoom==s_zoom_max?" (max)":s_zoom==s_zoom_min?" (min)":"");
-    else if(show_coords&&show_zoom_level)snprintf(info,sizeof(info),"z%d %.4f, %.4f",s_zoom,lat,lon);
-    else if(show_coords)snprintf(info,sizeof(info),"%.4f, %.4f",lat,lon);
+    else if(show_coords&&show_zoom_level)snprintf(info,sizeof(info),"z%d  %.4f\n%.4f",s_zoom,lat,lon);
+    else if(show_coords)snprintf(info,sizeof(info),"%.4f\n%.4f",lat,lon);
     else snprintf(info,sizeof(info),"z%d",s_zoom);
     if((gps_origin||map_gps_requested)&&!has_live&&!observation_origin){
         const size_t n=std::strlen(info);
         const char* state=!radio_mode_allows(RadioKind::Gps)?"GPS disabled":gps_manager_location_active()?"GPS acquiring":"GPS unavailable";
         if(position.phone()){
-            std::snprintf(info+n,sizeof(info)-n,"\n%s | %s %lum %lus",state,
+            std::snprintf(info+n,sizeof(info)-n,"\n%s\n%s %lum %lus",state,
                 position.source==location::Source::Ble?"BLE":"Panel",
                 (unsigned long)position.accuracy_m,(unsigned long)(position.age_ms/1000));
         }else if(position.source!=location::Source::None && position.age_ms!=gps_display::unknown_age){
-            std::snprintf(info+n,sizeof(info)-n,"\n%s | Last known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
-        }else std::snprintf(info+n,sizeof(info)-n,"\n%s%s",state,position.source==location::Source::None?"":" | Last known");
+            std::snprintf(info+n,sizeof(info)-n,"\n%s\nLast known %lu %s",state,(unsigned long)(position.age_ms<60000?position.age_ms/1000:position.age_ms/60000),position.age_ms<60000?"s":"min");
+        }else std::snprintf(info+n,sizeof(info)-n,"\n%s%s",state,position.source==location::Source::None?"":"\nLast known");
     }
     if(position.source==location::Source::External){const size_t n=std::strlen(info);std::snprintf(info+n,sizeof(info)-n,"\nExternal GPS");}
     if(std::strcmp(lv_label_get_text(info_label),info))lv_label_set_text(info_label,info);
@@ -1939,8 +1940,8 @@ static void icon_art(lv_obj_t* b,MapIcon icon,bool search_text=false){
     }
     if(search_text){auto* l=lv_label_create(b);lv_label_set_text(l,"Search");lv_obj_set_style_text_font(l,&lv_font_montserrat_16,0);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_obj_align(l,LV_ALIGN_LEFT_MID,42,0);}
 }
-static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
-    auto* b=lv_button_create(map_screen);lv_obj_set_size(b,w,h);lv_obj_set_pos(b,x,y);
+static lv_obj_t* floating_button_on(lv_obj_t* parent,int x,int y,int w,int h,lv_event_cb_t cb){
+    auto* b=lv_button_create(parent);lv_obj_set_size(b,w,h);lv_obj_set_pos(b,x,y);
     lv_obj_set_style_radius(b,h/2,0);lv_obj_set_style_bg_color(b,lv_color_hex(0x071825),0);
     lv_obj_set_style_bg_opa(b,LV_OPA_30,0);lv_obj_set_style_bg_opa(b,LV_OPA_60,LV_STATE_PRESSED);
     lv_obj_set_style_border_width(b,1,0);lv_obj_set_style_border_color(b,lv_color_hex(0xB5DCE8),0);
@@ -1948,6 +1949,7 @@ static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){
     lv_obj_clear_flag(b,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
     lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return b;
 }
+static lv_obj_t* floating_button(int x,int y,int w,int h,lv_event_cb_t cb){return floating_button_on(map_screen,x,y,w,h,cb);}
 // Snapshot identity is checked before every borrowed-reference access and
 // before presenting a finished marker. No playback worker or extra SD job.
 struct PlaybackSources {
@@ -2006,10 +2008,15 @@ static void playback_release(){
     if(playback_timeline){encryption::clear(playback_timeline,sizeof(*playback_timeline));std::free(playback_timeline);playback_timeline=nullptr;}
 }
 static void playback_stop(){
-    playback_release();
-    if(playback_panel){lv_obj_delete(playback_panel);playback_panel=nullptr;playback_time=playback_status=playback_pause=playback_speed=nullptr;}
-    if(playback_marker){lv_obj_delete(playback_marker);playback_marker=nullptr;}
+    // Invalidate logical state before removing interactive widgets. LVGL
+    // may deliver PRESS_LOST while deleting a slider that holds touch focus.
     const bool was_active=playback_active();playback_clock={};playback_point={};playback_bound={};playback_cached={};playback_available=false;playback_check_at=0;
+    playback_release();playback_scrubbing=playback_resume_after_scrub=playback_slider_sync=false;
+    playback_slider=playback_pause=playback_speed=playback_time=playback_status=nullptr;
+    if(playback_panel){auto* obj=playback_panel;playback_panel=nullptr;lv_obj_delete(obj);}
+    if(playback_footer){auto* obj=playback_footer;playback_footer=nullptr;lv_obj_delete(obj);}
+    if(playback_close){auto* obj=playback_close;playback_close=nullptr;lv_obj_delete(obj);}
+    if(playback_marker){auto* obj=playback_marker;playback_marker=nullptr;lv_obj_delete(obj);}
     if(playback_btn)show_obj(playback_btn,false);
     if(was_active&&overlay_layer)lv_obj_invalidate(overlay_layer);
 }
@@ -2043,43 +2050,128 @@ static void playback_labels(){
     lv_label_set_text(playback_pause,state==State::Finished?"Replay":state==State::Paused?"Resume":"Pause");
     lv_label_set_text(playback_speed,playback_clock.speed()==0?"0.5x":playback_clock.speed()==2?"2x":"1x");
     lv_obj_set_style_bg_color(playback_marker,lv_color_hex(playback_point.kind()==Kind::Waypoint?saved_waypoint_color:playback_point.kind()==Kind::CarHistory?car_history_color:saved_track_color),0);
+    if(playback_slider&&!playback_scrubbing){
+        playback_slider_sync=true;
+        if(lv_slider_get_value(playback_slider)!=int(playback_clock.index()))lv_slider_set_value(playback_slider,playback_clock.index(),LV_ANIM_OFF);
+        playback_slider_sync=false;
+    }
     playback_render_marker();
 }
-static lv_obj_t* playback_control(int x,int w,const char* title,lv_event_cb_t cb){
-    auto* b=lv_button_create(playback_panel);lv_obj_set_size(b,w,50);lv_obj_set_pos(b,x,48);lv_obj_set_style_radius(b,12,0);
-    lv_obj_set_style_bg_color(b,lv_color_hex(0x20634E),0);lv_obj_set_style_text_color(b,lv_color_white(),0);
-    lv_obj_clear_flag(b,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
-    auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_set_style_text_font(l,&lv_font_montserrat_18,0);lv_obj_center(l);
-    lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;
+static lv_obj_t* playback_control(lv_obj_t* parent,int x,int y,int w,int h,const char* title,lv_event_cb_t cb,bool danger=false){
+    auto* b=floating_button_on(parent,x,y,w,h,cb);
+    if(danger){lv_obj_set_style_bg_color(b,lv_color_hex(0x932B38),0);lv_obj_set_style_bg_opa(b,LV_OPA_70,0);}
+    auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_set_style_text_color(l,lv_color_white(),0);
+    lv_obj_set_style_text_font(l,parent==map_screen?&lv_font_montserrat_22:&lv_font_montserrat_16,0);lv_obj_center(l);return l;
 }
-static void playback_start(){
-    const auto sources=playback_sources();if(!playback_has_dates(sources))return;
-    playback_stop();
-    auto* memory=storage_allocate(sizeof(maps::playback::Timeline));if(!memory)return;
+// Build from the immutable published map buffers, including when seeking or
+// replaying after completion has released the previous timeline allocation.
+static bool playback_build(const PlaybackSources& sources){
+    if(playback_timeline)return true;
+    auto* memory=storage_allocate(sizeof(maps::playback::Timeline));if(!memory)return false;
     auto* t=new(memory) maps::playback::Timeline;playback_timeline=t;bool ok=true;
     if(sources.scene)for(unsigned i=0;i<sources.scene->line_count&&ok;++i)if(sources.scene->lines[i].recorded){
         const auto& tr=sources.scene->tracks[i];ok=t->add_points(tr.points,tr.count,&tr.timing);
     }
     ok=ok&&t->add_records<WaypointRender,&WaypointRender::point>(sources.wp,sources.wp_count,maps::sampling::Kind::Waypoint)&&
         t->add_records<car_history::Entry,&car_history::Entry::map_point>(sources.cars,sources.car_count,maps::sampling::Kind::CarHistory);
-    if(!ok||!t->build()||!t->point(0,playback_point)){playback_stop();return;}
+    if(!ok||!t->build()){playback_release();return false;}return true;
+}
+static bool playback_current(){
+    if(!playback_active())return false;
+    if(!(playback_sources()==playback_bound)){playback_stop();refresh(false);return false;}
+    return true;
+}
+static bool playback_seek(unsigned index,bool playing){
+    if(!playback_current())return false;
+    if(!playback_build(playback_bound))return false;
+    auto* t=playback_timeline;maps::sampling::Point point{};
+    if(t->count()!=playback_clock.count()||!t->point(index,point)||
+       !playback_clock.seek(index,millis(),t->elapsed_ms(index),t->interval_ms(index),playing)){
+        playback_stop();refresh(false);return false;
+    }
+    playback_point=point;playback_labels();return true;
+}
+static void playback_replay(){
+    using maps::playback::State;
+    if(playback_clock.state()!=State::Finished||!playback_current())return;
+    // Restart only the clock/marker. Keep zoom, viewport and chosen speed.
+    if(playback_seek(0,true)){if(overlay_layer)lv_obj_invalidate(overlay_layer);}
+    else if(playback_status)lv_label_set_text(playback_status,"Playback memory unavailable");
+}
+static void playback_focus_scrub(){
+    // A user-requested seek may land off-screen at a manually chosen zoom.
+    // Recenter once on release if obscured/off-screen; never pan per tick
+    // or load tiles continuously while the slider is dragged.
+    if(!playback_marker||s_last_zoom<0)return;
+    const auto p=playback_point.world();const auto center=map_geometry::project({s_last_lat,s_last_lon},s_last_zoom);
+    const double scale=std::ldexp(1.,s_last_zoom),world=map_geometry::world_size(s_last_zoom);
+    double dx=p.x*scale-center.x;if(dx>world/2)dx-=world;else if(dx<-world/2)dx+=world;
+    const double x=MAP_W/2.+dx,y=MAP_H/2.+p.y*scale-center.y;
+    if(x<22||x>MAP_W-62||y<82||y>MAP_H-90){const auto c=map_geometry::unproject(p,0);s_manual_pan=true;s_view_lat=c.lat;s_view_lon=c.lon;refresh(true);}
+}
+static void playback_scrub_event(lv_event_t* e){
+    using maps::playback::State;
+    if(playback_slider_sync||!playback_slider||!playback_current())return;
+    const auto code=lv_event_get_code(e);
+    if(code==LV_EVENT_PRESSED){
+        playback_scrubbing=true;playback_resume_after_scrub=playback_clock.state()==State::Playing;
+        if(playback_resume_after_scrub)playback_clock.toggle(millis());
+        playback_labels();return;
+    }
+    if(code==LV_EVENT_VALUE_CHANGED){
+        const unsigned index=unsigned(lv_slider_get_value(playback_slider));
+        if(index>=playback_clock.count()||index==playback_clock.index())return;
+        const bool was_finished=playback_clock.state()==State::Finished;
+        const bool playing=!playback_scrubbing&&playback_clock.state()==State::Playing;
+        if(!playback_seek(index,playing)){
+            if(!playback_slider)return; // snapshot invalidated during seek
+            playback_scrubbing=playback_resume_after_scrub=false;playback_labels();
+            if(playback_status)lv_label_set_text(playback_status,"Playback memory unavailable");return;
+        }
+        // Re-enter the dimmed playback state when scrubbing after completion.
+        if(was_finished&&overlay_layer)lv_obj_invalidate(overlay_layer);
+        if(!playback_scrubbing)playback_focus_scrub();return;
+    }
+    if((code==LV_EVENT_RELEASED||code==LV_EVENT_PRESS_LOST)&&playback_scrubbing){
+        const bool resume=playback_resume_after_scrub;playback_scrubbing=playback_resume_after_scrub=false;
+        if(resume&&playback_clock.state()==State::Paused)playback_clock.toggle(millis());
+        playback_labels();playback_focus_scrub();
+    }
+}
+static void playback_start(){
+    const auto sources=playback_sources();if(!playback_has_dates(sources))return;
+    playback_stop();
+    if(!playback_build(sources)||!playback_timeline->point(0,playback_point)){playback_stop();return;}
+    auto* t=playback_timeline;
     playback_bound=sources;playback_clock.start(t->count(),millis(),t->interval_ms(0),t->min_interval_ms());tap_pending=false;history_fit_pending=false;
     playback_marker=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_marker);lv_obj_set_size(playback_marker,22,22);
     lv_obj_set_style_radius(playback_marker,LV_RADIUS_CIRCLE,0);lv_obj_set_style_bg_opa(playback_marker,LV_OPA_COVER,0);
     lv_obj_set_style_border_width(playback_marker,3,0);lv_obj_set_style_border_color(playback_marker,lv_color_white(),0);
     lv_obj_clear_flag(playback_marker,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE));
-    playback_panel=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_panel);lv_obj_set_size(playback_panel,322,106);lv_obj_set_pos(playback_panel,44,34);
-    lv_obj_set_style_radius(playback_panel,16,0);lv_obj_set_style_bg_color(playback_panel,lv_color_hex(0x071825),0);lv_obj_set_style_bg_opa(playback_panel,LV_OPA_COVER,0);
-    lv_obj_clear_flag(playback_panel,lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
-    playback_time=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_time,&lv_font_montserrat_16,0);lv_obj_set_style_text_color(playback_time,lv_color_white(),0);lv_obj_align(playback_time,LV_ALIGN_TOP_MID,0,6);
-    playback_status=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_status,&lv_font_montserrat_14,0);lv_obj_set_style_text_color(playback_status,lv_color_white(),0);lv_obj_align(playback_status,LV_ALIGN_TOP_MID,0,27);
-    playback_pause=playback_control(7,108,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_start();else{playback_clock.toggle(millis());playback_labels();}});
-    playback_speed=playback_control(121,80,"1x",[](lv_event_t*){playback_clock.change_speed(millis());playback_labels();});
-    playback_control(207,108,"Stop",[](lv_event_t*){playback_stop();refresh(false);});
-    // Fit once; leave tile loading, pan and zoom on their existing paths.
-    s_manual_pan=true;s_zoom=t->bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-220);
-    auto center=t->bounds.center();auto world=map_geometry::project(center,0);world.y-=std::ldexp(52.,-s_zoom);
-    center=map_geometry::unproject(world,0);s_view_lat=center.lat;s_view_lon=center.lon;
+    // Use the rounded display's safe upper/bottom insets, leaving the middle
+    // free for map rendering, pan and the existing vertical zoom controls.
+    playback_panel=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_panel);lv_obj_set_size(playback_panel,258,50);lv_obj_set_pos(playback_panel,54,12);
+    lv_obj_set_style_radius(playback_panel,12,0);lv_obj_set_style_bg_color(playback_panel,lv_color_hex(0x071825),0);lv_obj_set_style_bg_opa(playback_panel,LV_OPA_60,0);
+    lv_obj_clear_flag(playback_panel,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
+    playback_time=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_time,&lv_font_montserrat_16,0);lv_obj_set_style_text_color(playback_time,lv_color_hex(0xB0FFB8),0);lv_obj_align(playback_time,LV_ALIGN_TOP_MID,0,5);
+    playback_status=lv_label_create(playback_panel);lv_obj_set_style_text_font(playback_status,&lv_font_montserrat_14,0);lv_obj_set_style_text_color(playback_status,lv_color_hex(0xB0FFB8),0);lv_obj_align(playback_status,LV_ALIGN_TOP_MID,0,26);
+    auto stop=[](lv_event_t*){playback_stop();refresh(false);};
+    playback_close=lv_obj_get_parent(playback_control(map_screen,320,25,56,56,LV_SYMBOL_CLOSE,stop,true));
+    playback_footer=lv_obj_create(map_screen);lv_obj_remove_style_all(playback_footer);lv_obj_set_size(playback_footer,354,56);lv_obj_set_pos(playback_footer,28,426);
+    lv_obj_clear_flag(playback_footer,lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_GESTURE_BUBBLE));
+    playback_speed=playback_control(playback_footer,8,2,54,52,"1x",[](lv_event_t*){if(playback_current()){playback_clock.change_speed(millis());playback_labels();}});
+    playback_slider=lv_slider_create(playback_footer);lv_obj_set_size(playback_slider,130,12);lv_obj_set_pos(playback_slider,76,22);
+    lv_obj_set_style_bg_opa(playback_slider,LV_OPA_30,0);lv_obj_set_style_bg_color(playback_slider,lv_color_hex(0xB5DCE8),0);
+    lv_obj_set_style_bg_color(playback_slider,lv_color_hex(0x76D4EE),LV_PART_INDICATOR);lv_obj_set_style_pad_all(playback_slider,7,LV_PART_KNOB);
+    lv_obj_set_ext_click_area(playback_slider,12);lv_obj_clear_flag(playback_slider,lv_obj_flag_t(LV_OBJ_FLAG_GESTURE_BUBBLE|LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_ADV_HITTEST));
+    lv_slider_set_range(playback_slider,0,std::max(1u,t->count()-1));lv_slider_set_value(playback_slider,0,LV_ANIM_OFF);
+    if(t->count()==1)lv_obj_add_state(playback_slider,LV_STATE_DISABLED);
+    for(auto code:{LV_EVENT_PRESSED,LV_EVENT_VALUE_CHANGED,LV_EVENT_RELEASED,LV_EVENT_PRESS_LOST})lv_obj_add_event_cb(playback_slider,playback_scrub_event,code,nullptr);
+    playback_pause=playback_control(playback_footer,220,2,72,52,"Pause",[](lv_event_t*){if(playback_clock.state()==maps::playback::State::Finished)playback_replay();else if(playback_current()){playback_clock.toggle(millis());playback_labels();}});
+    playback_control(playback_footer,297,2,52,52,"Stop",stop,true);
+    // Fit only on entry; replay and explicit seeks do not change zoom.
+    s_manual_pan=true;s_zoom=t->bounds.zoom(s_zoom_min,s_zoom_max,zoom_levels,MAP_W-90,MAP_H-160);
+    auto center=t->bounds.center();s_view_lat=center.lat;s_view_lon=center.lon;
     lv_obj_invalidate(overlay_layer);playback_labels();refresh(true);
 }
 static void playback_tick(){
@@ -2743,21 +2835,22 @@ void map_screen_create()
 
     // Info badge floating at the top: "MAP z<level> lat,lon"
     info_badge = lv_obj_create(map_screen);
-    lv_obj_set_size(info_badge, LV_SIZE_CONTENT, 36);
+    lv_obj_set_size(info_badge, 144, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(info_badge, lv_color_black(), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(info_badge, LV_OPA_70, LV_PART_MAIN);
     lv_obj_set_style_border_width(info_badge, 0, LV_PART_MAIN);
     lv_obj_set_style_radius(info_badge, 6, LV_PART_MAIN);
-    lv_obj_set_style_pad_hor(info_badge, 10, LV_PART_MAIN);
-    lv_obj_set_style_pad_ver(info_badge, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(info_badge, 5, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(info_badge, 4, LV_PART_MAIN);
     lv_obj_clear_flag(info_badge, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE));
     lv_obj_align(info_badge, LV_ALIGN_TOP_MID, 0, 8);
 
     info_label = lv_label_create(info_badge);
     lv_obj_set_style_text_color(info_label, lv_color_make(0x00, 0xFF, 0x00), LV_PART_MAIN);
-    lv_obj_set_style_text_font(info_label, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_set_style_text_font(info_label, &lv_font_montserrat_14, LV_PART_MAIN);
+    lv_obj_set_width(info_label,134);lv_label_set_long_mode(info_label,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(info_label,LV_TEXT_ALIGN_LEFT,0);
     lv_label_set_text(info_label, "MAPS");
-    lv_obj_center(info_label);
+    lv_obj_align(info_label,LV_ALIGN_TOP_LEFT,0,0);
 
     credit_label=lv_label_create(map_screen);
     lv_obj_set_width(credit_label,270);lv_label_set_long_mode(credit_label,LV_LABEL_LONG_SCROLL_CIRCULAR);
@@ -2786,7 +2879,7 @@ void map_screen_create()
     destination_btn=floating_button(324,38,42,42,[](lv_event_t*){open_destination();});icon_art(destination_btn,MapIcon::Destination);
     history_selection_badge=lv_label_create(map_screen);lv_obj_set_style_bg_color(history_selection_badge,lv_color_hex(0x071825),0);lv_obj_set_style_bg_opa(history_selection_badge,LV_OPA_80,0);lv_obj_set_style_text_color(history_selection_badge,lv_color_white(),0);lv_obj_set_style_text_font(history_selection_badge,&lv_font_montserrat_14,0);lv_obj_set_style_pad_all(history_selection_badge,6,0);lv_obj_set_style_radius(history_selection_badge,8,0);lv_obj_set_width(history_selection_badge,265);lv_label_set_long_mode(history_selection_badge,LV_LABEL_LONG_WRAP);lv_obj_set_pos(history_selection_badge,36,132);lv_obj_add_flag(history_selection_badge,LV_OBJ_FLAG_HIDDEN);
     layers_btn=floating_button(338,99,54,54,[](lv_event_t*){menu_trail.clear();open_layers();});lv_obj_set_ext_click_area(layers_btn,2);icon_art(layers_btn,MapIcon::Layers);
-    playback_btn=floating_button(18,186,76,54,[](lv_event_t*){playback_start();});lv_obj_set_style_bg_opa(playback_btn,LV_OPA_80,0);
+    playback_btn=floating_button(36,426,76,52,[](lv_event_t*){playback_start();});
     {auto* l=lv_label_create(playback_btn);lv_label_set_text(l,"Play");lv_obj_set_style_text_color(l,lv_color_white(),0);lv_obj_set_style_text_font(l,&lv_font_montserrat_18,0);lv_obj_center(l);}
     show_obj(playback_btn,false);
     recentre_btn=floating_button(183,442,44,44,on_recentre);icon_art(recentre_btn,MapIcon::Recenter);
@@ -2819,7 +2912,7 @@ void map_screen_create()
     recalc_btn=floating_button(84,104,116,42,[](lv_event_t*){if(recalculate_pending)maps::route_job_cancel();else start_manual_recalculate();refresh(true);});
     auto* recalc_label=lv_label_create(recalc_btn);lv_label_set_text(recalc_label,"Recalc");lv_obj_center(recalc_label);
     show_obj(recalc_btn,false);show_obj(zoom_slider,false);
-    lv_obj_align(info_badge,LV_ALIGN_TOP_LEFT,48,90);lv_obj_set_style_bg_opa(info_badge,LV_OPA_30,0);
+    lv_obj_align(info_badge,LV_ALIGN_TOP_LEFT,36,28);lv_obj_set_style_bg_opa(info_badge,LV_OPA_40,0);
     lv_obj_align(credit_label,LV_ALIGN_BOTTOM_MID,0,-72);
     lv_obj_set_style_text_font(status_label,&lv_font_montserrat_14,0);lv_obj_set_width(status_label,290);lv_label_set_long_mode(status_label,LV_LABEL_LONG_WRAP);
     lv_obj_align(status_label,LV_ALIGN_CENTER,0,80);lv_obj_set_style_bg_opa(status_label,LV_OPA_40,0);

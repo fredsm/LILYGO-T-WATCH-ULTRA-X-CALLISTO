@@ -212,6 +212,9 @@ public:
     bool timing_limited()const{return limited_;}
     unsigned interval_ms(unsigned i)const{return i<count_?intervals_[i]:0;}
     unsigned min_interval_ms()const{return min_interval_;}
+    // Prefix duration for an explicit seek, calculated from the existing
+    // bounded schedule. No secondary index or coordinate allocation.
+    unsigned elapsed_ms(unsigned index)const{unsigned elapsed=0;for(unsigned i=0;i<std::min(index,count_);++i)elapsed+=intervals_[i];return elapsed;}
 };
 static_assert(sizeof(Timeline)<=8192,"Playback index and timing scratch must remain lightweight");
 
@@ -233,6 +236,12 @@ public:
         *this={};count_=count;state_=count?State::Playing:State::Idle;if(!count_)return;
         minimum_=minimum?minimum:duration_ms(count_)/count_;current_=first_interval?first_interval:uniform(0);
         step_=interval();due_=now+step_;
+    }
+    bool seek(unsigned index,uint32_t now,unsigned elapsed,unsigned current,bool playing){
+        const unsigned duration=duration_ms(count_);
+        if(state_==State::Idle||index>=count_||!current||elapsed>duration||current>duration-elapsed)return false;
+        index_=index;elapsed_=elapsed;current_=current;state_=playing?State::Playing:State::Paused;
+        step_=interval();due_=now+step_;return true;
     }
     void toggle(uint32_t now){
         if(state_==State::Playing)state_=State::Paused;

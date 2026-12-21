@@ -213,3 +213,19 @@ Start Track Logger, pan Maps away from the GPS fix and return to the recording a
   stop, completion, map exit, SD eject, Vault/session or policy change.
   Confirm no new SD reads when playback advances. Record duration and
   PSRAM/stack headroom on physical watch; simulator is not a hardware test.
+
+
+### Playback scrubber and floating controls
+
+- With coordinates/zoom enabled and GPS acquiring or using a last-known fix,
+  check that the upper-left badge wraps without clipping Search or the
+  curved display edges. Verify Play is reachable at lower left.
+- In playback, check the date/status contrast, top red close button and
+  bottom slider/speed/pause/stop touch targets on the physical watch.
+- Scrub while playing, paused and finished. Holding the slider must suspend
+  progression; release resumes only when originally playing. Verify the
+  UTC label and marker change, and an off-screen sought location recenters
+  without changing zoom. The slider selects actual retained samples.
+- Manually zoom/pan, allow playback to finish, then Replay. Zoom, center and
+  animation speed must remain unchanged. Stop or SD/Vault/policy invalidation
+  during a drag must clear controls safely, with no stale reference access.

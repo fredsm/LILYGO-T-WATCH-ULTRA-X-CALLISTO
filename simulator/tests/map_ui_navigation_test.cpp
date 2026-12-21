@@ -47,6 +47,22 @@ static bool label_prefix(lv_obj_t* o,const char* prefix){
     for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(label_prefix(lv_obj_get_child(o,i),prefix))return true;
     return false;
 }
+static lv_obj_t* find_label_prefix(lv_obj_t* o,const char* prefix){
+    if(lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))return nullptr;
+    if(lv_obj_check_type(o,&lv_label_class)&&!std::strncmp(lv_label_get_text(o),prefix,std::strlen(prefix)))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* r=find_label_prefix(lv_obj_get_child(o,i),prefix))return r;
+    return nullptr;
+}
+static lv_obj_t* find_slider(lv_obj_t* o,bool horizontal,bool visible=true){
+    if(visible&&lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))return nullptr;
+    if(lv_obj_check_type(o,&lv_slider_class)&&((lv_obj_get_width(o)>lv_obj_get_height(o))==horizontal))return o;
+    for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* d=find_slider(lv_obj_get_child(o,i),horizontal,visible))return d;
+    return nullptr;
+}
+static bool safe_button(lv_obj_t* text){
+    if(!text)return false;lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(text),&a);
+    return watch_display_contains(a.x1,a.y1)&&watch_display_contains(a.x2,a.y1)&&watch_display_contains(a.x1,a.y2)&&watch_display_contains(a.x2,a.y2);
+}
 static lv_obj_t* find_dropdown(lv_obj_t* o){
     if(lv_obj_check_type(o,&lv_dropdown_class))return o;
     for(unsigned i=0;i<lv_obj_get_child_count(o);++i)if(auto* d=find_dropdown(lv_obj_get_child(o,i)))return d;
@@ -185,6 +201,12 @@ int main(){
     CHECK(menu());CHECK(!map_screen_pinch(true,{120,230},{280,230}));auto* toggle=control_at(maps::menu_art::x+20,maps::menu_art::y+20);CHECK(toggle);lv_obj_send_event(toggle,LV_EVENT_CLICKED,nullptr);pump();CHECK(!label(lv_screen_active(),"MAPS MENU"));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: OFF"));
     CHECK(label(lv_screen_active(),"Zoom slider: ON"));CHECK(click(LV_SYMBOL_LEFT " Back")&&label(lv_screen_active(),"MAPS MENU"));
     CHECK(control_at(378,191));CHECK(menu()&&click("Map Settings")&&click("Zoom slider: ON"));CHECK(map_screen_gps_back());pump();CHECK(!control_at(378,191));
+    CHECK(menu()&&click("Map Settings")&&click("Coordinates: OFF")&&click("Zoom level: OFF"));
+    CHECK(map_screen_gps_back());pump();if(label(lv_screen_active(),"MAPS MENU")){CHECK(map_screen_gps_back());pump();}
+    {auto* info=find_label_prefix(lv_screen_active(),"z");auto* search=label(lv_screen_active(),"Search");CHECK(info&&search);
+     lv_obj_update_layout(lv_screen_active());lv_area_t a,b,text;lv_obj_get_coords(lv_obj_get_parent(info),&a);lv_obj_get_coords(lv_obj_get_parent(search),&b);lv_obj_get_coords(info,&text);
+     CHECK(a.y1<40&&a.x2<b.x1&&text.y1>=a.y1&&text.y2<=a.y2&&watch_display_contains(a.x1,a.y1));}
+    CHECK(menu()&&click("Map Settings")&&click("Coordinates: ON")&&click("Zoom level: ON"));CHECK(map_screen_gps_back());pump();if(label(lv_screen_active(),"MAPS MENU")){CHECK(map_screen_gps_back());pump();}
     CHECK(menu()&&click("Route")&&label(lv_screen_active(),"Routing Settings"));
     CHECK(label(lv_screen_active(),"Saved Routes")&&label(lv_screen_active(),"Trails"));
     CHECK(click("Trails")&&label(lv_screen_active(),"TRAILS"));
@@ -296,7 +318,7 @@ int main(){
     CHECK(maps::overlay_scene()&&maps::overlay_scene()->files>=3);
     // Normal collection playback includes the enabled saved layers; a
     // screen-off must release the active playback without leaving Maps.
-    CHECK(click("Play")&&label(lv_screen_active(),"Stop"));
+    {auto* play=label(lv_screen_active(),"Play");CHECK(safe_button(play));lv_area_t a;lv_obj_get_coords(lv_obj_get_parent(play),&a);CHECK(a.y1>=415&&a.x1<80);tap((a.x1+a.x2)/2,(a.y1+a.y2)/2);CHECK(label(lv_screen_active(),"Stop"));}
     screenoff();pump();CHECK(power_screen_off());screenon();pump();
     CHECK(map_screen_is_active()&&!label(lv_screen_active(),"Stop"));
     CHECK(menu()&&click("Layers")&&!label(lv_screen_active(),"Overlays")&&!label(lv_screen_active(),"HistoryA.gpx"));
@@ -308,14 +330,25 @@ int main(){
     // speed changes must not reload it or change the persistent collection.
     const auto playback_scene=maps::overlay_scene_revision();const auto playback_writes=storage_stats().write_calls;
     CHECK(click("Play")&&label(lv_screen_active(),"Pause")&&label(lv_screen_active(),"Stop"));
+    // Hold/drag while playing: no automatic advance during the contact,
+    // and release resumes automatically. Then inspect manually paused seek.
+    {auto* slider=find_slider(lv_screen_active(),true);CHECK(slider);lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(slider,&a);
+     touch_point={a.x1+5,(a.y1+a.y2)/2};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();CHECK(label(lv_screen_active(),"Resume"));
+     touch_point.x=(a.x1+a.x2)/2;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();const auto held=lv_slider_get_value(slider);pump();CHECK(lv_slider_get_value(slider)==held&&label(lv_screen_active(),"Resume"));
+     touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);lv_timer_handler();CHECK(label(lv_screen_active(),"Pause"));}
     CHECK(click("Pause")&&label(lv_screen_active(),"Resume"));
+    {auto* slider=find_slider(lv_screen_active(),true);CHECK(slider);lv_area_t a;lv_obj_update_layout(lv_screen_active());lv_obj_get_coords(slider,&a);
+     CHECK(a.y1>430&&safe_button(label(lv_screen_active(),"1x"))&&safe_button(label(lv_screen_active(),"Resume"))&&safe_button(label(lv_screen_active(),"Stop"))&&safe_button(label(lv_screen_active(),LV_SYMBOL_CLOSE)));
+     tap(a.x1+3,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));
+     tap(a.x2-3,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)>=lv_slider_get_max_value(slider)-1&&label(lv_screen_active(),"Resume"));
+     tap(a.x1+4,(a.y1+a.y2)/2);CHECK(lv_slider_get_value(slider)<=1&&label(lv_screen_active(),"Resume"));}
     CHECK(click("1x")&&label(lv_screen_active(),"2x"));
     // A short overview can complete in the 1.2s pump at 2x. Check the
     // immediate state transition without depending on that old dwell time.
     {auto* resume=label(lv_screen_active(),"Resume");CHECK(resume);lv_obj_send_event(lv_obj_get_parent(resume),LV_EVENT_CLICKED,nullptr);CHECK(label(lv_screen_active(),"Pause"));}
     CHECK(maps::overlay_scene_revision()==playback_scene&&storage_stats().write_calls==playback_writes);
     CHECK(map_screen_gps_back());pump();CHECK(map_screen_is_active()&&label(lv_screen_active(),"Play")&&!label(lv_screen_active(),"Stop"));
-    CHECK(click("Play")&&click("Stop")&&map_screen_is_active());
+    CHECK(click("Play")&&click(LV_SYMBOL_CLOSE)&&map_screen_is_active()&&!find_slider(lv_screen_active(),true));
     CHECK(map_screen_gps_back());pump();CHECK(label(lv_screen_active(),"TRACK HISTORY")&&label(lv_screen_active(),"2 / 8 selected  |  Page 1"));
     CHECK(gps_navigation_history_back());pump();CHECK(label(lv_screen_active(),"TRACK LOGGER"));
     CHECK(maps::load_scope(waypoint_scope)&&maps::collection_selected(waypoint_scope,maps::track_data_root));
@@ -394,8 +427,26 @@ int main(){
     }
     CHECK(seen_track&&seen_waypoint&&seen_car&&label(lv_screen_active(),"Replay"));
     CHECK(maps::overlay_scene_revision()==mixed_scene&&car_history::view()&&car_history::view()->entries==mixed_cars);
-    CHECK(click("Replay")&&label(lv_screen_active(),"Stop"));
-    storage_media_removed();pump();CHECK(!label(lv_screen_active(),"Stop")&&!car_history::view());
+    // Finished playback had released its index; scrub can reconstruct it
+    // from the same snapshot and stay paused for inspection. Then Replay
+    // must preserve a manual zoom change rather than fitting a second time.
+    auto* scrub=find_slider(lv_screen_active(),true);CHECK(scrub);lv_area_t scrub_area;lv_obj_update_layout(lv_screen_active());lv_obj_get_coords(scrub,&scrub_area);
+    CHECK(lv_slider_get_value(scrub)==lv_slider_get_max_value(scrub));
+    tap(scrub_area.x1+4,(scrub_area.y1+scrub_area.y2)/2);CHECK(label(lv_screen_active(),"Resume")&&lv_slider_get_value(scrub)<=2);
+    auto* zoom=find_slider(lv_screen_active(),false,false);CHECK(zoom);const int initial_zoom=lv_slider_get_value(zoom);
+    const int requested=initial_zoom>lv_slider_get_min_value(zoom)?lv_slider_get_min_value(zoom):lv_slider_get_max_value(zoom);
+    lv_slider_set_value(zoom,requested,LV_ANIM_OFF);lv_obj_send_event(zoom,LV_EVENT_RELEASED,nullptr);pump();const int manual_zoom=lv_slider_get_value(zoom);
+    CHECK(manual_zoom!=initial_zoom);
+    tap(scrub_area.x2-2,(scrub_area.y1+scrub_area.y2)/2);CHECK(label(lv_screen_active(),"Resume"));
+    CHECK(click("Resume"));for(unsigned i=0;i<3000&&!label(lv_screen_active(),"Replay");++i){lv_tick_inc(20);sim::tick();lv_timer_handler();}
+    CHECK(label(lv_screen_active(),"Replay")&&lv_slider_get_value(zoom)==manual_zoom);
+    CHECK(click("Replay")&&label(lv_screen_active(),"Stop")&&lv_slider_get_value(zoom)==manual_zoom);
+    CHECK(maps::overlay_scene_revision()==mixed_scene&&car_history::view()->entries==mixed_cars);
+    // Invalidate the borrowed buffers while the playback slider has touch focus.
+    touch_point={scrub_area.x1+6,(scrub_area.y1+scrub_area.y2)/2};touch_down=true;lv_tick_inc(20);sim::dispatch_pointer(touch_input,true);lv_timer_handler();
+    CHECK(label(lv_screen_active(),"Resume"));
+    storage_media_removed();pump();CHECK(!label(lv_screen_active(),"Stop")&&!car_history::view()&&!find_slider(lv_screen_active(),true));
+    touch_down=false;lv_tick_inc(20);sim::dispatch_pointer(touch_input,false);pump();
     storage_media_inserted();pump();sim::show_home();pump();CHECK(storage_stats().local_users==0);
     saved_places_show();pump();CHECK(label(lv_screen_active(),"SAVED PLACES"));
     {auto* back=label(lv_screen_active(),"Back");auto* refresh=label(lv_screen_active(),"Refresh");CHECK(back&&refresh&&lv_obj_get_parent(lv_obj_get_parent(back))==lv_screen_active()&&lv_obj_get_parent(lv_obj_get_parent(refresh))==lv_screen_active());}

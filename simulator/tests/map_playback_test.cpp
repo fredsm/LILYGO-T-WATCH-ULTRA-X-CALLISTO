@@ -134,6 +134,19 @@ int main(){
         CHECK(t.build()&&t.effective_seconds()==seconds&&t.count()==12);unsigned duration=0;
         for(unsigned i=0;i<t.count();++i){CHECK(t.interval_ms(i)>=40);duration+=t.interval_ms(i);}CHECK(duration==playback::duration_ms(t.count()));
     }
+    // Seek updates the clock's proportional schedule prefix, retains speed,
+    // and can restart after completion without replaying earlier intervals.
+    const auto n=natural.count(),idx=1u;clock.start(n,100,natural.interval_ms(0),natural.min_interval_ms());
+    clock.change_speed(100);CHECK(clock.speed()==2);
+    CHECK(clock.seek(idx,200,natural.elapsed_ms(idx),natural.interval_ms(idx),false));
+    CHECK(clock.state()==playback::State::Paused&&clock.index()==idx&&!clock.ready(50000));
+    CHECK(!clock.seek(n,200,0,40,true)&&clock.index()==idx);
+    clock.toggle(1000);const auto step=(natural.elapsed_ms(idx)+natural.interval_ms(idx))/2-natural.elapsed_ms(idx)/2;
+    CHECK(!clock.tick(1000+step-1)&&clock.tick(1000+step,natural.interval_ms(idx+1))&&clock.index()==idx+1);
+    CHECK(clock.seek(n-1,2000,natural.elapsed_ms(n-1),natural.interval_ms(n-1),true));
+    const auto tail=natural.elapsed_ms(n)/2-natural.elapsed_ms(n-1)/2;
+    CHECK(!clock.tick(2000+tail)&&clock.state()==playback::State::Finished);
+    CHECK(clock.seek(0,3000,0,natural.interval_ms(0),true)&&clock.speed()==2&&clock.index()==0);
     // A long UI stall never skips a marker or loops through points.
     clock.start(400,0);CHECK(clock.tick(5000)&&clock.index()==1&&!clock.tick(5000));
     return 0;
