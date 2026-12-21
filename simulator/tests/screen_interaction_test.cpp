@@ -8,6 +8,8 @@
 #include "../../src/gps_navigation_screen.h"
 #include "../../src/track_logger.h"
 #include "../../src/track_file.h"
+#include "../../src/storage_manager.h"
+#include "../../src/watch_display_geometry.h"
 #include "esp_heap_caps.h"
 #include "../../src/memory_manager.h"
 #include "../../src/task_manager.h"
@@ -205,8 +207,21 @@ int main(){
  CHECK(waypoints::rename_group("Trail test","Renamed trail")==vault::Result::Ok);CHECK(waypoints::read("Renamed trail",*wg)==vault::Result::Ok&&wg->count==gps_waypoint_limit);CHECK(waypoints::delete_group("Renamed trail")==vault::Result::Ok);waypoints::release(wg);
 
  sim::show_home();CHECK(!gps_manager_powered());
- gps_tools_show();CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
- CHECK(click("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
+ gps_tools_show();storage_sim_defer(true);CHECK(click("Track Logger"));CHECK(!gps_manager_powered());
+ auto track_control=[](const char* title)->lv_obj_t*{auto* l=action_label(lv_screen_active(),title,true);return l?lv_obj_get_parent(l):nullptr;};
+ auto touch_track=[&](const char* title){auto* b=track_control(title);if(!b||lv_obj_has_state(b,LV_STATE_DISABLED))return false;lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(b,&a);const int x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;sample(x,y,true);sample(x,y,false);return true;};
+ CHECK(track_control("Checking SD...")&&lv_obj_has_state(track_control("Checking SD..."),LV_STATE_DISABLED)&&!track_logger_running());
+ CHECK(!track_control("Pause")&&!track_control("Recover"));
+ while(storage_sim_pump()){}storage_sim_defer(false);pump(200);
+ CHECK(track_control("START")&&!lv_obj_has_state(track_control("START"),LV_STATE_DISABLED));
+ CHECK(track_control("Interval: 5 s")&&!track_control("Pause")&&!track_control("Recover"));
+ // All controls must have comfortable target sizes and fit the curved display.
+ for(auto title:{"START","Interval: 5 s","Open Maps","History"}){
+    auto* b=track_control(title);CHECK(b);lv_obj_update_layout(lv_screen_active());lv_area_t a;lv_obj_get_coords(b,&a);
+    CHECK(lv_obj_get_height(b)>=74&&lv_obj_get_width(b)>=172&&watch_display_contains(a.x1,a.y1)&&watch_display_contains(a.x2,a.y2));
+ }
+ CHECK(touch_track("START"));pump(6000);CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
+ CHECK(track_control("STOP")&&track_control("Pause")&&!track_control("Interval: 5 s")&&!track_control("Recover"));
  auto live=track_logger_live_view();CHECK(live.active&&live.points&&live.count>0&&live.points[0].starts_segment);
  const unsigned before_background=live.count;const auto before_revision=live.revision;
  const double original_lat=sim::hardware.gps_lat;
@@ -218,11 +233,14 @@ int main(){
  unsigned logger_task=task_manager_count();for(unsigned i=0;i<task_manager_count();++i)if(!std::strcmp(task_manager_name(i),"Track Logger"))logger_task=i;
  CHECK(logger_task<task_manager_count()&&task_manager_running(logger_task));
  gps_tools_show();CHECK(click("Waypoints"));CHECK(gps_manager_has_owner(GpsClient::Track));
- sim::show_home();gps_tools_show();CHECK(click("Track Logger"));CHECK(click("Pause"));pump(1000);
+ sim::show_home();gps_tools_show();CHECK(click("Track Logger"));CHECK(touch_track("Pause"));pump(1000);
+ CHECK(track_control("Resume")&&!track_control("Pause")&&!track_control("Recover"));
  const unsigned paused_count=track_logger_live_view().count;pump(6000);CHECK(track_logger_live_view().count==paused_count);
- CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(click("Resume"));pump(6000);
+ CHECK(gps_manager_has_owner(GpsClient::Track));CHECK(touch_track("Resume"));pump(6000);
  live=track_logger_live_view();CHECK(live.count>paused_count&&live.points[paused_count].starts_segment);
- CHECK(click("STOP"));CHECK(!track_logger_live_view().active&&!track_logger_live_view().points&&tw_memory::stats(MemoryOwner::TrackLive).bytes==0);pump(1000);CHECK(!gps_manager_has_owner(GpsClient::Track));
+ CHECK(touch_track("STOP"));CHECK(!track_logger_live_view().active&&!track_logger_live_view().points&&tw_memory::stats(MemoryOwner::TrackLive).bytes==0);
+ CHECK(track_control("Saving...")&&lv_obj_has_state(track_control("Saving..."),LV_STATE_DISABLED)&&!track_control("Pause")&&!track_control("Recover"));
+ pump(2000);CHECK(!gps_manager_has_owner(GpsClient::Track));CHECK(track_control("START")&&!track_control("Pause")&&!track_control("Recover"));
  CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording.trk"));
  sim::hardware.gps_lat=original_lat;
  bool native_saved=false;
@@ -268,7 +286,17 @@ int main(){
  // Legacy interrupted final sample: preserve complete samples and publish a valid GPX.
  {auto f=SD.open("/maps/mapsdata/Tracks/.recording",FILE_WRITE);CHECK(bool(f));
  f.print("TRK1,0,999\n1,35.0000000,-80.0000000,0,0.00,0\n1,35.0010000,-80.0010000,0,0.00,0\n0,35.");f.close();}
- track_logger_recover();pump(1000);
+ gps_track_show();pump(200);CHECK(track_control("Recover")&&!track_control("START")&&!track_control("Pause")&&!track_control("Interval: 5 s"));
+ CHECK(touch_track("Recover"));pump(2000);CHECK(track_control("START")&&!track_control("Recover"));
+ storage_suspend();pump(1100);CHECK(track_control("START")&&lv_obj_has_state(track_control("START"),LV_STATE_DISABLED)&&!track_control("Recover"));
+ storage_resume();pump(1100);CHECK(track_control("START")&&!lv_obj_has_state(track_control("START"),LV_STATE_DISABLED));
+ // If an external Stop finishes during a physical press on Stop, releasing
+ // the finger must not activate the newly displayed Start control.
+ CHECK(touch_track("START"));pump(1000);auto* stop_control=track_control("STOP");CHECK(stop_control);
+ lv_obj_update_layout(lv_screen_active());lv_area_t stop_area;lv_obj_get_coords(stop_control,&stop_area);
+ const int stop_x=(stop_area.x1+stop_area.x2)/2,stop_y=(stop_area.y1+stop_area.y2)/2;
+ sample(stop_x,stop_y,true);track_logger_stop();pump(2100);CHECK(track_control("START")&&!track_logger_running());
+ sample(stop_x,stop_y,false);pump(200);CHECK(!track_logger_running()&&!gps_manager_has_owner(GpsClient::Track));
  CHECK(!SD.exists("/maps/mapsdata/Tracks/.recording"));
  static maps::RoutePoint recorded[8];static maps::GpxData gpx;gpx.points=recorded;gpx.capacity=8;
  CHECK(maps::load_gpx("/maps/mapsdata/Tracks/Track-undated-999.gpx",gpx)==maps::GpxStatus::Ready&&gpx.count==2&&recorded[1].starts_segment);

@@ -362,8 +362,16 @@ void service_storage(uint32_t now){
 }
 }
 TrackLiveView track_logger_live_view(){return {live_points,live_count,live_revision,state.recording,live_projected,live_bounds};}
-TrackStatus track_logger_status(){auto s=state;s.busy=pending||stopping;s.unsaved_points=queued;if(s.recording)s.elapsed_ms=millis()-started;return s;}
+TrackStatus track_logger_status(){auto s=state;s.busy=pending||stopping;s.recovery_required=failed;s.unsaved_points=queued;if(s.recording)s.elapsed_ms=millis()-started;return s;}
 bool track_logger_running(){return state.recording||pending||stopping;}
+TrackRecoveryCheck track_logger_probe_recovery(){
+    StorageAccess access;if(!access)return TrackRecoveryCheck::Unavailable;
+    const bool native_missing=storage_path_missing(journal);
+    if(!native_missing&&SD.exists(journal))return TrackRecoveryCheck::Required;
+    const bool legacy_missing=storage_path_missing(legacy_journal);
+    if(!legacy_missing&&SD.exists(legacy_journal))return TrackRecoveryCheck::Required;
+    return native_missing&&legacy_missing?TrackRecoveryCheck::Clear:TrackRecoveryCheck::Unavailable;
+}
 bool track_logger_stationary_reminder_pending(){return state.recording&&!state.paused&&stationary.ready&&!stationary.dismissed&&uint32_t(millis()-stationary.last)<TrackSampler::gap_ms;}
 void track_logger_dismiss_stationary_reminder(){if(track_logger_stationary_reminder_pending())stationary.dismissed=true;}
 TrackAutoStopNotice track_logger_auto_stop_notice(){return auto_stop_notice;}

@@ -36,6 +36,46 @@ char group[waypoint_group_name_capacity]="Default";unsigned page=0,group_page_co
 lv_obj_t *screen,*way,*track,*menu,*name,*keyboard,*status,*track_status,*track_label,*group_menu,*group_count,*group_modal=nullptr,*group_field=nullptr,*mode_label,*live_label,*live_state;
 bool track_mode=false;unsigned interval=5;
 lv_obj_t *pause_label,*interval_label;
+enum class TrackPrimaryAction : uint8_t { None, Start, Stop, Recover, RetryCheck };
+TrackPrimaryAction track_primary_action=TrackPrimaryAction::None;
+TrackRecoveryCheck recovery_check=TrackRecoveryCheck::Unknown,recovery_worker_result=TrackRecoveryCheck::Unknown;
+std::atomic<bool> recovery_done{false};
+bool recovery_pending=false,recovery_discard=false;
+uint32_t recovery_media=0;
+void invalidate_recovery_check(){recovery_check=TrackRecoveryCheck::Unknown;if(recovery_pending)recovery_discard=true;}
+bool recovery_check_work(const char*,const void*,size_t n){
+    if(n!=1)return false;
+    recovery_worker_result=track_logger_probe_recovery();
+    return recovery_worker_result!=TrackRecoveryCheck::Unavailable;
+}
+void recovery_check_complete(bool ok){if(!ok)recovery_worker_result=TrackRecoveryCheck::Unavailable;recovery_done.store(true,std::memory_order_release);}
+void finish_recovery_check(){
+    if(recovery_pending&&recovery_done.load(std::memory_order_acquire)){
+        if(!recovery_discard)recovery_check=recovery_worker_result;
+        recovery_pending=recovery_discard=false;
+    }
+}
+TrackRecoveryCheck check_track_recovery(const TrackStatus& t,const StorageStats& sd){
+    if(recovery_media!=sd.media_generation||!sd.accepting||t.recording||t.busy||t.recovery_required){invalidate_recovery_check();recovery_media=sd.media_generation;}
+    finish_recovery_check();
+    if(t.recovery_required)return TrackRecoveryCheck::Required;
+    if(!sd.accepting)return TrackRecoveryCheck::Unavailable;
+    if(t.recording||t.busy)return TrackRecoveryCheck::Unknown;
+    // Only query on entry, after recording, media change, or explicit retry.
+    // No worker or SD polling is added while the screen is hidden/locked.
+    if(recovery_check==TrackRecoveryCheck::Unknown&&!recovery_pending&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()&&!power_shutting_down()&&tool_policy_enabled("tool:gps/track")){
+        auto* token=storage_allocate(1);
+        if(!token)recovery_check=TrackRecoveryCheck::Unavailable;
+        else{
+            *static_cast<uint8_t*>(token)=0;recovery_worker_result=TrackRecoveryCheck::Unavailable;
+            recovery_pending=true;recovery_done.store(false,std::memory_order_relaxed);
+            if(!storage_submit_owned_completion(maps::track_data_root,token,1,recovery_check_work,recovery_media,recovery_check_complete,StoragePriority::Background)){
+                recovery_pending=false;recovery_check=TrackRecoveryCheck::Unavailable;
+            }else finish_recovery_check(); // simulator may complete inline
+        }
+    }
+    return recovery_check;
+}
 bool points_ready=false,letters=false;uint32_t points_epoch=0,points_media=0,points_revision=0;
 vault::Result point_result=vault::Result::Missing,group_listing_result=vault::Result::Missing;
 void auto_name(){if(!current||!points_ready)return;char next[25];waypoints::suggest(*current,letters,next);lv_textarea_set_text(name,next);lv_label_set_text(mode_label,letters?"ABC":"123");}
@@ -162,11 +202,38 @@ void history_request(){
 void update(){
     if(!gps_navigation_screen_is_active())return;
     if(track_mode){
-        auto t=track_logger_status();
-        lv_label_set_text(track_label,t.recording?"STOP":t.busy?"Saving":"START");
-        lv_label_set_text(pause_label,t.paused?"Resume":"Pause");
-        lv_label_set_text_fmt(interval_label,"Interval: %u s",interval);
-        lv_label_set_text_fmt(track_status,"%s\n%u pts | %u pending | %lu min\n%.2f km | %.1f km/h",t.message,t.points,t.unsaved_points,(unsigned long)(t.elapsed_ms/60000),t.distance_m/1000.,t.speed_kmph);
+        const auto t=track_logger_status();const auto sd=storage_stats();
+        const auto recovery=check_track_recovery(t,sd);
+        const char* title="START";const char* message=t.message;
+        TrackPrimaryAction action=TrackPrimaryAction::None;
+        uint32_t color=0x22694E;
+        if(t.recording){title="STOP";action=TrackPrimaryAction::Stop;color=0xA33737;}
+        else if(t.busy){title=!strcmp(t.message,"Recovering...")?"Recovering...":"Saving...";color=0x404C5A;}
+        else if(recovery==TrackRecoveryCheck::Required){title="Recover";color=0x80501B;if(sd.accepting)action=TrackPrimaryAction::Recover;message=!sd.accepting?"SD unavailable - recovery pending":t.recovery_required?t.message:"Unfinished track found";}
+        else if(!sd.accepting){message="SD unavailable";}
+        else if(recovery==TrackRecoveryCheck::Clear)action=TrackPrimaryAction::Start;
+        else if(recovery==TrackRecoveryCheck::Unavailable){title="Retry SD check";action=TrackPrimaryAction::RetryCheck;color=0x245B89;message="Unable to check SD";}
+        else{title="Checking SD...";message="Checking for unfinished tracks";color=0x404C5A;}
+        auto* primary=lv_obj_get_parent(track_label);
+        // If the recorder finishes while the finger is still down on Stop,
+        // cancel that contact before reusing the same target for Start.
+        if(action!=track_primary_action&&lv_obj_has_state(primary,LV_STATE_PRESSED)){
+            for(auto* input=lv_indev_get_next(nullptr);input;input=lv_indev_get_next(input))
+                if(lv_indev_get_type(input)==LV_INDEV_TYPE_POINTER&&lv_indev_get_state(input)==LV_INDEV_STATE_PRESSED)lv_indev_wait_release(input);
+        }
+        if(action!=track_primary_action||strcmp(lv_label_get_text(track_label),title)){
+            lv_label_set_text(track_label,title);lv_obj_set_style_bg_color(primary,lv_color_hex(color),0);
+        }
+        track_primary_action=action;lv_obj_set_state(primary,LV_STATE_DISABLED,action==TrackPrimaryAction::None);
+        auto* pause=lv_obj_get_parent(pause_label);auto* cadence=lv_obj_get_parent(interval_label);
+        lv_obj_set_state(pause,LV_STATE_DISABLED,!t.recording);
+        lv_obj_set_flag(pause,LV_OBJ_FLAG_HIDDEN,!t.recording);
+        if(strcmp(lv_label_get_text(pause_label),t.paused?"Resume":"Pause"))lv_label_set_text(pause_label,t.paused?"Resume":"Pause");
+        const bool show_interval=!t.recording&&!t.busy&&recovery!=TrackRecoveryCheck::Required;
+        lv_obj_set_flag(cadence,LV_OBJ_FLAG_HIDDEN,!show_interval);lv_obj_set_state(cadence,LV_STATE_DISABLED,!show_interval);
+        char cadence_text[28];snprintf(cadence_text,sizeof(cadence_text),"Interval: %u s",interval);
+        if(strcmp(lv_label_get_text(interval_label),cadence_text))lv_label_set_text(interval_label,cadence_text);
+        lv_label_set_text_fmt(track_status,"%s\n%u pts | %u pending | %lu min\n%.2f km | %.1f km/h | %u s",message,t.points,t.unsaved_points,(unsigned long)(t.elapsed_ms/60000),t.distance_m/1000.,t.speed_kmph,t.recording||t.busy?t.interval:interval);
         return;
     }
     const char* active=waypoints::active();const char* action=*active?"End live waypoints":"Start live waypoints";
@@ -189,12 +256,28 @@ void add(){
 }
 void remove_point(){if(!count)return;auto rc=waypoints::remove(group,lv_dropdown_get_selected(menu));if(rc!=vault::Result::Ok){lv_label_set_text(status,vault::text(rc));return;}load();options();update();}
 void track_toggle(){
-    if(track_logger_status().recording)track_logger_stop();
-    else gps_track_start();
+    if(!gps_navigation_screen_is_active()||!track_mode||power_screen_off()||power_screen_locked()||pin_lock_active()||!tool_policy_enabled("tool:gps/track"))return;
+    const auto t=track_logger_status();const auto sd=storage_stats();const auto action=track_primary_action;
+    // Never reinterpret a stale Stop/Recover tap as Start after an automatic
+    // state change. Direct events must obey the same guards as touch.
+    if(action==TrackPrimaryAction::Stop&&t.recording)track_logger_stop();
+    else if(!t.recording&&!t.busy&&sd.accepting){
+        const auto check=check_track_recovery(t,sd);
+        if(action==TrackPrimaryAction::Start&&check==TrackRecoveryCheck::Clear)gps_track_start();
+        else if(action==TrackPrimaryAction::Recover&&check==TrackRecoveryCheck::Required)track_logger_recover();
+        else if(action==TrackPrimaryAction::RetryCheck&&check==TrackRecoveryCheck::Unavailable)invalidate_recovery_check();
+    }
     update();
 }
 lv_obj_t* button(lv_obj_t* p,const char* title,int x,int y,lv_event_cb_t cb){
     auto* b=lv_button_create(p);lv_obj_set_size(b,174,45);lv_obj_align(b,LV_ALIGN_TOP_MID,x,y);auto* l=lv_label_create(b);lv_label_set_text(l,title);lv_obj_center(l);lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,nullptr);return l;
+}
+lv_obj_t* track_button(const char* title,int x,int y,int width,int height,uint32_t color,lv_event_cb_t cb){
+    auto* label=button(track,title,x,y,cb);auto* b=lv_obj_get_parent(label);
+    lv_obj_set_size(b,width,height);lv_obj_set_style_radius(b,14,0);lv_obj_set_style_shadow_width(b,0,0);
+    lv_obj_set_style_bg_color(b,lv_color_hex(color),0);lv_obj_set_style_bg_color(b,lv_color_hex(0x353F49),LV_STATE_DISABLED);
+    lv_obj_set_style_text_color(label,lv_color_white(),0);lv_obj_set_style_text_font(label,&lv_font_montserrat_22,0);
+    return label;
 }
 lv_obj_t* text_label(lv_obj_t* p,const char* t,int y){auto* l=lv_label_create(p);lv_obj_set_width(l,360);lv_label_set_long_mode(l,LV_LABEL_LONG_WRAP);lv_obj_set_style_text_align(l,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(l,lv_color_white(),0);lv_label_set_text(l,t);lv_obj_align(l,LV_ALIGN_TOP_MID,0,y);return l;}
 void history_render(){
@@ -246,7 +329,7 @@ void show(bool t){
     if(!screen)gps_navigation_screen_create();
     gps_navigation_screen_stop();
     track_mode=t;
-    if(t){lv_obj_add_flag(way,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(track,LV_OBJ_FLAG_HIDDEN);}
+    if(t){invalidate_recovery_check();lv_obj_add_flag(way,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(track,LV_OBJ_FLAG_HIDDEN);}
     else{gps_manager_acquire(GpsClient::Waypoints);group_options();load();options();lv_obj_add_flag(track,LV_OBJ_FLAG_HIDDEN);lv_obj_clear_flag(way,LV_OBJ_FLAG_HIDDEN);}
     screen_owner_set(screen,track_mode?"tool:gps/track":"tool:gps/waypoints",track_mode?"Track Logger":"Waypoints");lv_scr_load(screen);update();
 }
@@ -275,23 +358,25 @@ void gps_navigation_screen_create(){
     keyboard=watch_keyboard_create(screen);lv_obj_add_event_cb(name,[](lv_event_t*){watch_keyboard_show(keyboard,name);},LV_EVENT_FOCUSED,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_READY,nullptr);
     lv_obj_add_event_cb(keyboard,[](lv_event_t*){watch_keyboard_hide(keyboard);},LV_EVENT_CANCEL,nullptr);
-    text_label(track,"TRACK LOGGER",22);
-    track_status=text_label(track,"Idle",70);
-    track_label=button(track,"START",-92,170,[](lv_event_t*){track_toggle();});
-    pause_label=button(track,"Pause",92,170,[](lv_event_t*){track_logger_pause();update();});
-    interval_label=button(track,"Interval: 5 s",-92,225,[](lv_event_t*){
-        if(!track_logger_running()){interval=interval==1?5:interval==5?15:interval==15?30:1;update();}
+    lv_obj_set_style_pad_all(track,0,0);
+    auto* track_heading=text_label(track,"TRACK LOGGER",26);lv_obj_set_style_text_font(track_heading,&lv_font_montserrat_24,0);
+    track_status=text_label(track,"Idle",65);lv_obj_set_style_text_font(track_status,&lv_font_montserrat_18,0);
+    track_label=track_button("START",0,170,350,78,0x22694E,[](lv_event_t*){track_toggle();});
+    lv_obj_set_style_text_font(track_label,&lv_font_montserrat_24,0);
+    pause_label=track_button("Pause",0,261,350,74,0x245B89,[](lv_event_t*){if(track_mode&&gps_navigation_screen_is_active()&&track_logger_status().recording&&!power_screen_off()&&!power_screen_locked()&&!pin_lock_active()){track_logger_pause();update();}});
+    interval_label=track_button("Interval: 5 s",0,261,350,74,0x245B89,[](lv_event_t*){
+        if(track_mode&&gps_navigation_screen_is_active()&&!track_logger_running()&&!lv_obj_has_flag(lv_obj_get_parent(interval_label),LV_OBJ_FLAG_HIDDEN)){interval=interval==1?5:interval==5?15:interval==15?30:1;update();}
     });
-    button(track,"Recover",92,225,[](lv_event_t*){track_logger_recover();update();});
-    button(track,"Open Maps",-92,280,[](lv_event_t*){maps::MapLaunchRequest q;q.caller=maps::MapCaller::TrackLogger;maps::maps_open(q);});
-    button(track,"History",92,280,[](lv_event_t*){history_open();});
+    track_button("Open Maps",-89,349,172,74,0x29465A,[](lv_event_t*){maps::MapLaunchRequest q;q.caller=maps::MapCaller::TrackLogger;maps::maps_open(q);});
+    track_button("History",89,349,172,74,0x29465A,[](lv_event_t*){history_open();});
+    lv_obj_add_flag(lv_obj_get_parent(pause_label),LV_OBJ_FLAG_HIDDEN);lv_obj_add_state(lv_obj_get_parent(pause_label),LV_STATE_DISABLED);
     lv_obj_add_event_cb(screen,[](lv_event_t*){
         gps_navigation_screen_stop();
         watch_keyboard_hide(keyboard);
     },LV_EVENT_SCREEN_UNLOAD_START,nullptr);
 
     lv_timer_create([](lv_timer_t*){update();},1000,nullptr);
-    lv_timer_create([](lv_timer_t*){history_poll();},100,nullptr);
+    lv_timer_create([](lv_timer_t*){history_poll();if(recovery_pending&&recovery_done.load(std::memory_order_acquire)&&track_mode&&gps_navigation_screen_is_active())update();},100,nullptr);
 }
 void gps_waypoints_show(){show(false);}
 void gps_track_show(){show(true);}

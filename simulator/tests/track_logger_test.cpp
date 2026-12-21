@@ -14,7 +14,7 @@
 namespace {
 uint32_t clock_ms=100;
 GpsSnapshot fix;
-bool owner=false, reject=false;
+bool owner=false, reject=false,readable=true,stat_failure=false;
 struct Pending { void* data=nullptr;size_t size=0;StorageJobFn work=nullptr;StorageCompletionFn complete=nullptr; } job;
 constexpr char journal[]="/maps/mapsdata/Tracks/.recording.trk";
 void tick(unsigned elapsed=100,bool location=true,double latitude_delta=0.00004){
@@ -68,10 +68,10 @@ bool tool_policy_enabled(const char*){return true;}
 void crash_mark(CrashLane,const char*,const char*,const char*){}
 double geo_distance_m(double a,double b,double c,double d){return maps::route_distance({a,b},{c,d});}
 void maps::notify_map_change(const char*){}
-bool storage_local_acquire(){return true;}
+bool storage_local_acquire(){return readable;}
 void storage_local_release(){}
 bool storage_ensure_map_folders(){return true;}
-bool storage_path_missing(const char* p){return !SD.exists(p);}
+bool storage_path_missing(const char* p){return !stat_failure&&!SD.exists(p);}
 void* storage_allocate(size_t n){return std::malloc(n);}
 StorageStats storage_stats(){StorageStats s;s.accepting=true;s.media_generation=1;return s;}
 bool storage_submit_owned_completion(const char*,void* p,size_t n,StorageJobFn f,uint32_t,StorageCompletionFn c,StoragePriority){
@@ -79,6 +79,9 @@ bool storage_submit_owned_completion(const char*,void* p,size_t n,StorageJobFn f
 }
 int main(){
     fix.valid=true;fix.satellites=8;fix.lat=35;fix.lon=-80;
+    CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Clear&&!track_logger_status().recovery_required);
+    readable=false;CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Unavailable);readable=true;
+    stat_failure=true;CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Unavailable);stat_failure=false;
     start();
     const auto header=*sim_sd_files.at(journal);
     for(unsigned i=0;i<59;++i)tick(1000);
@@ -96,7 +99,8 @@ int main(){
     // finalize remaining samples separately without replaying the prefix.
     start();for(unsigned i=0;i<4;++i)tick(1000);
     track_logger_stop();if(!job.data)tick();CHECK(job.data);finish_job(true);tick();
-    CHECK(!track_logger_running()&&track_logger_status().unsaved_points==5);
+    CHECK(!track_logger_running()&&track_logger_status().unsaved_points==5&&track_logger_status().recovery_required);
+    CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Required);
     track_logger_recover();drain();
     CHECK(saved_points()==70&&track_logger_status().unsaved_points==0);
     // Entire ambiguous block persisted: recover without duplicating RAM.
@@ -274,12 +278,14 @@ int main(){
     track_format::Record records[2]={track_format::make(350000000,-800000000,1700000000,-234,true,true,true),track_format::make(350000001,-800000000,1700000005,0,false,false,false)};
     track_format::Block b;CHECK(track_format::prepare(b,0,records,2)&&track_format::write_block(f,b));
     CHECK(track_format::prepare(b,2,records,2)&&f.write(b.header,track_format::block_header_bytes)==track_format::block_header_bytes);f.close();
-    track_logger_recover();drain();CHECK(!SD.exists(journal)&&saved_points()==total_saved+2);
+    CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Required&&!track_logger_status().recovery_required);
+    track_logger_recover();drain();CHECK(!SD.exists(journal)&&saved_points()==total_saved+2&&track_logger_probe_recovery()==TrackRecoveryCheck::Clear);
     // Legacy journal survives the firmware upgrade.
     const char* legacy="/maps/mapsdata/Tracks/.recording";f=SD.open(legacy,FILE_WRITE);
     const char* legacy_data="TRK1,0,998\n1,35.0,-80.0,1,12.3,1700000000,0\n";
     CHECK(f.write(reinterpret_cast<const uint8_t*>(legacy_data),strlen(legacy_data))==strlen(legacy_data));f.close();
-    track_logger_recover();drain();CHECK(!SD.exists(legacy)&&saved_points()==total_saved+3);
+    CHECK(track_logger_probe_recovery()==TrackRecoveryCheck::Required);
+    track_logger_recover();drain();CHECK(!SD.exists(legacy)&&saved_points()==total_saved+3&&track_logger_probe_recovery()==TrackRecoveryCheck::Clear);
     // CRC failure in a complete block is not treated as a torn tail.
     f=SD.open(journal,FILE_WRITE);CHECK(track_format::write_header(f,{0,997,5})&&track_format::prepare(b,0,records,2));b.records[0].bytes[0]^=1;
     CHECK(track_format::write_block(f,b));f.close();track_logger_recover();drain();CHECK(SD.exists(journal));
